@@ -40,11 +40,11 @@ GPU_ONLY = _srt(**EXPORTER, **{"power-exporter-port": 9401})
 WITH_CPU = _srt(**EXPORTER, **{"power-exporter-port": 9401, "cpu-power-exporter": {"source": "acpi"}})
 
 
-def _point(agentic: str, prefix: str = "dsv4", framework: str = "dynamo-vllm", **env):
+def _point(agentic: str, **env):
     if agentic == "1":
         env.update(CONC="4", CONC_LIST="4", IS_MULTINODE="true")
     return _multinode(
-        IS_AGENTIC=agentic, MODEL_PREFIX=prefix, PRECISION="fp8", FRAMEWORK=framework, **env
+        IS_AGENTIC=agentic, MODEL_PREFIX="dsv4", PRECISION="fp8", FRAMEWORK="dynamo-vllm", **env
     )
 
 
