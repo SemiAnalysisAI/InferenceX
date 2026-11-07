@@ -96,6 +96,7 @@ Eval selection, the `--no-evals` / `--evals-only` / `--all-evals` flags, and cha
 - Disaggregated multi-node results add `prefill_gpu_energy_j`, `decode_gpu_energy_j`, `prefill_avg_power_w`, `decode_avg_power_w`, `prefill_joules_per_input_token` and `decode_joules_per_output_token`.
   - Role energy covers the whole formal benchmark window, not kernel-level phases.
   - Role watts = role energy ÷ window duration ÷ role GPU count.
+  - Roles and their GPU counts come from the manifest's `expected_devices`. When the workflow's role GPU counts (`PREFILL_GPUS`, `DECODE_GPUS`, aggregate or service GPUs) disagree with that placement, power still publishes and the sidecar adds `warnings: ["topology_env_mismatch_warning"]` with `warning_details`. A planned device that was never sampled still withholds power.
 - A valid GPU leg also publishes `workers[]`: one entry per worker per host, with `role`, the manifest's `worker_idx`, `hosts` (that one host), `num_gpus` and `avg_power_w`.
   - A worker spanning trays repeats its index once per host, so it can be modeled per tray.
   - `workers[]` is omitted when a GPU belongs to two workers.
