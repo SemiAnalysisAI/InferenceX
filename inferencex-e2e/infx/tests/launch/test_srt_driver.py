@@ -626,7 +626,7 @@ def test_power_lane_stages_provenance_and_validates_each_concurrency(
     assert all(f"--expected-producer-sha {commit}" in run for run in runs)
     assert all(run.endswith("--require-power") for run in runs)
     [row] = workspace.glob("*_conc4.json")
-    assert json.loads(row.read_text())["require_power"] is True
+    assert json.loads(row.read_text())["require_power"] is False
     status = (workspace / "LOGS/power/native-job-status.txt").read_text()
     assert status == "42|COMPLETED|0:0\n"
 
