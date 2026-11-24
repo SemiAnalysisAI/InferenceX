@@ -13586,3 +13586,10 @@
   description:
     - "Add Qwen3.8-Flash-Next FP8 SGLang AgentX with native NEXTN MTP on MI355X (lmsysorg/sglang-rocm:v0.5.23-rocm10-mi35x-20261128, digest-pinned, no patches). TP1 with the aiter attention backend on GPU KV at concurrency 1, 2, 4, 8, 12 and 16; TP1 with FP8 E4M3 target/draft KV and HiCache DRAM offload (298 GB) at 24 and 48. Admission and decode CUDA graphs are 2x CONC."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5292
+
+- config-keys:
+    - minimaxm31flash-fp4-b300-dynamo-vllm-agentic-dspark-agg-dram
+  scenario-type: [agentic-coding]
+  description:
+    - "Add MiniMax-M3.1-Flash B300 Dynamo + vLLM TP2/TP4 AgentX points with CPU KV offload."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5204
