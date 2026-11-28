@@ -13525,8 +13525,8 @@
   scenario-type: [agentic-coding]
 
 - config-keys:
-    - kimik3.1-fp4-b200-vllm-agentic-dspark-tp8pp2-agg
-    - kimik3.1-fp4-b200-vllm-agentic-dspark-tp16-agg
+    - kimik3.1-fp4-b200-dynamo-vllm-agentic-dspark-tp8pp2-agg
+    - kimik3.1-fp4-b200-dynamo-vllm-agentic-dspark-tp16-agg
   scenario-type: [agentic-coding]
   description:
     - "Add Kimi-K3.1-Pro B200 vLLM AgentX configs on vllm/vllm-openai:kimi-k31-x86_64-cu135-7074371."
