@@ -31,8 +31,8 @@ base:
         speculative-num-steps: 3
         speculative-eagle-topk: 1
         speculative-num-draft-tokens: 4
-        # The gfx950 monokernel serves verify steps of one or two running requests.
-        enable-amd-monokernel: true
+        # enable-amd-monokernel stays off: SGLang a987a5b194 checks the NextN
+        # draft's decode graphs, which glm53_nextn_hip never serves.
         watchdog-timeout: 1800
         enable-metrics: true
       env:
