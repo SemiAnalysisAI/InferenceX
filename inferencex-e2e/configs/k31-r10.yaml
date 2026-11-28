@@ -228,3 +228,50 @@ kimik31-r10-3p3d-umbp-c480-cap128:
           additional-settings:
           - TOTAL_CPU_DRAM_GB=1799
           - DECODE_CPU_DRAM_GB=1799
+
+# 3P3D c480 cap128 with router session affinity 60 s.
+kimik31-r10-3p3d-umbp-c480-cap128-ttl60:
+  image: yukiozzz/vllm-openai-rocm@sha256:ef3620bc1ac6de9c9c372c2d3246375f4d4945f7bd57578f4ead762ba646624d
+  model: moonshotai/Kimi-K3.1-Pro
+  model-prefix: kimik3.1
+  runner: cluster:mi355x-amds
+  precision: fp4
+  framework: vllm
+  router:
+    name: vllm-router
+    version: 0.1.17
+  kv-p2p-transfer: moriio
+  multinode: true
+  disagg: true
+  srt-recipe-dir: kimik31/vllm/mi355x-fp4/agentx
+  scenarios:
+    agentic-coding:
+    - dram-utilization: 0.6
+      search-space:
+      - spec-decoding: mtp
+        conc-list:
+        - 480
+        kv-offloading: dram
+        kv-offload-backend:
+          name: umbp
+        srt-recipe: disagg-umbp-3p3d-c480-cap128-ttl60.yaml
+        prefill:
+          num-worker: 3
+          tp: 8
+          dcp-size: 8
+          ep: 8
+          dp-attn: false
+          additional-settings:
+          - TOTAL_CPU_DRAM_GB=1799
+          - K31_CLEAN_RUN_ID=k31-umbp-3p3d-c480-cap128-ttl60-1128
+          - K31_MODEL_METADATA_MANIFEST=/infmax-workspace/benchmarks/multi_node/srt-slurm-recipes/configs/k31-pro-metadata-6d0a0202.json
+          - MODEL_PATH=/var/lib/hf-hub-cache/models--moonshotai--Kimi-K3.1-Pro/snapshots/6d0a0202956796543364d666ab19c6ad1a494ee1
+        decode:
+          num-worker: 3
+          tp: 8
+          dcp-size: 8
+          ep: 1
+          dp-attn: false
+          additional-settings:
+          - TOTAL_CPU_DRAM_GB=1799
+          - DECODE_CPU_DRAM_GB=1799
