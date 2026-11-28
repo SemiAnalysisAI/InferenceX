@@ -121,7 +121,6 @@ base:
         hicache-write-policy: write_back
         speculative-algorithm: DSPARK
         speculative-dspark-block-size: 5
-        speculative-num-steps: 5
         reasoning-parser: auto
         tool-call-parser: auto
         watchdog-timeout: 3600
@@ -179,7 +178,6 @@ base:
         expert-distribution-recorder-buffer-size: 1000
         speculative-algorithm: DSPARK
         speculative-dspark-block-size: 5
-        speculative-num-steps: 5
         reasoning-parser: auto
         tool-call-parser: auto
         watchdog-timeout: 3600
