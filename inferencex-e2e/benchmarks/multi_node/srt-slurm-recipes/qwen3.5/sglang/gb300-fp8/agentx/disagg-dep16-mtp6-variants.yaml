@@ -3,7 +3,7 @@ base:
   dynamo:
     install: true
     source:
-      rev: 61c37bc33c3e88da3facaa39fa2b5caf616740ba
+      rev: 99875cbf869d37eb0980a5fbc47a42176e606486
   health_check:
     max_attempts: 1440
     interval_seconds: 10
