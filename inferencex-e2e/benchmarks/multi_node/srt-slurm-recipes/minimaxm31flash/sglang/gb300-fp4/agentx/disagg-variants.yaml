@@ -293,6 +293,7 @@ override_4p_dep4_dep16_si20_linker:
         expert-parallel-size: 16
         max-running-requests: 768
         stream-interval: 20
+        expert-balancedness-report-mode: server_log
 
 override_3p_dep4_dep16_si20_linker:
   name: minimaxm31flash-fp4-gb300-dynamo-sglang-agentx-disagg-3p-dep4-dep16-si20-linker
