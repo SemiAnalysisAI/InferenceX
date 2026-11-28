@@ -693,7 +693,7 @@ override_4p_dep4_dep16_si20_linker_x1126_kd:
 # Decode workers run no store client, so they start a lend-only client.
 override_4p_dep4_dep16_si20_linker_x1126_hb:
   name: minimaxm31flash-fp4-gb300-dynamo-sglang-agentx-disagg-4p-dep4-dep16-si20-linker-x1126-hb
-  services:
+  services: &gb300-x1126-hb-services
     - *gb300-x1126-ka-etcd
     # The master log gets segment use by role every 60 s, master counters, and
     # the segment each sampled object lands in (same page sample as the
@@ -710,7 +710,8 @@ override_4p_dep4_dep16_si20_linker_x1126_hb:
         import json, os, re, threading, time, urllib.parse, urllib.request, zlib
         import msgpack, zmq
 
-        ADMIN = "http://127.0.0.1:9003"
+        ADMIN = None  # found at startup: srtctl passes --metrics_port
+        PORTS = [int(x) for x in os.environ.get("L3OBS_PORTS", "8702,9003").split(",")]
         PERIOD = float(os.environ.get("L3OBS_PERIOD", "60"))
         MOD = int(os.environ.get("L3OBS_SAMPLE_MOD", "64"))
         PLACE_MOD = int(os.environ.get("L3OBS_PLACE_MOD", "16"))
@@ -721,8 +722,8 @@ override_4p_dep4_dep16_si20_linker_x1126_hb:
         lock = threading.Lock()
 
 
-        def get(path):
-            with urllib.request.urlopen(ADMIN + path, timeout=10) as r:
+        def get(path, base=None):
+            with urllib.request.urlopen((base or ADMIN) + path, timeout=10) as r:
                 return r.read().decode()
 
 
@@ -823,12 +824,21 @@ override_4p_dep4_dep16_si20_linker_x1126_hb:
 
 
         time.sleep(5)
-        while True:
-            try:
-                refresh_segments()
-                break
-            except Exception:
+        t_err = 0
+        while ADMIN is None:
+            for port in PORTS:
+                try:
+                    get("/get_segments_detail", f"http://127.0.0.1:{port}")
+                    ADMIN = f"http://127.0.0.1:{port}"
+                    break
+                except Exception as e:
+                    if time.time() - t_err > 30:
+                        print(f"L3OBS waiting for master admin on port {port}: {e!r}", flush=True)
+            if ADMIN is None:
+                t_err = t_err if time.time() - t_err <= 30 else time.time()
                 time.sleep(5)
+        print(f"L3OBS using {ADMIN}, sample 1/{MOD}, place 1/{PLACE_MOD}", flush=True)
+        refresh_segments()
         threading.Thread(target=stats_loop, daemon=True).start()
         events_loop()
         PY
@@ -868,3 +878,22 @@ override_4p_dep4_dep16_si20_linker_x1126_hb:
         MOONCAKE_DEVICE: "@fabric.rdma-devices"
         MOONCAKE_HBM_SEGMENT_SIZE: 20gb
         MC_STORE_CLIENT_METRIC_INTERVAL: "60"
+
+# The same, with only the prefill workers lending HBM.
+override_4p_dep4_dep16_si20_linker_x1126_hp:
+  name: minimaxm31flash-fp4-gb300-dynamo-sglang-agentx-disagg-4p-dep4-dep16-si20-linker-x1126-hp
+  services: *gb300-x1126-hb-services
+  roles:
+    prefill:
+      nodes: 4
+      env:
+        <<: *gb300-linker-prefill-env
+        MOONCAKE_GLOBAL_SEGMENT_SIZE: 200gb
+        MOONCAKE_HBM_SEGMENT_SIZE: 64gb
+        SGLANG_LINKER_ACCESS_LOG_MOD: "64"
+        SGLANG_LINKER_TOUCH_INTERVAL_S: "0"
+        MC_STORE_CLIENT_METRIC_INTERVAL: "60"
+        MC_TE_METRIC: "1"
+        MC_TE_METRIC_INTERVAL_SECONDS: "60"
+      args: *gb300-dep4-linker-prefill-args
+    decode: *gb300-dep16-decode
