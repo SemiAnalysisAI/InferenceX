@@ -13746,3 +13746,17 @@
     - "Framework changes in the new image: the amd_kernels DEP8 routes and static expert placement (vllm-project/vllm#69097, stacked on #67850, with the kernels of Inferact/amd-kernels#12), the cross-DP prefill delayer (#65655) and hold (#66927); these four vLLM PRs are unmerged; from main, the fused compressed-KV insert (#67364), the one-launch sparse-MLA ragged top-k (#67365) and the DSpark draft packed_modules_mapping (#65647)."
     - "Draft data type unchanged: the DSpark draft (mtp.0-2 in the target checkpoint) runs as shipped, with FP8 E4M3 32x32 UE8M0 block-scaled attention, shared-expert and main_proj weights run as MXFP8, MXFP4 routed experts (a8w4), BF16 gate, norms and the shared LM head, and the KV cache dtype it inherits from the target (fp8_ds_mla by default, per-tensor fp8_e4m3 at DP2 c128-c384 and DEP8). At DEP8, the amd_kernels routes keep the same MXFP8 and BF16 weight codes, scales and activation formats as the stock path."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5195
+
+- config-keys:
+    - dsv41flash-fp4-mi355x-atom-agentic-dspark
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Update the image to rocm/atom-dev:nightly_202612031117@sha256:ef8293cd19b40344b4e755f7b0934bb961c4ee8e844758b7de84a7ce5e8cf7b9 in the master config and the AToMesh frontend container_image."
+    - "Run DEP8 (TP8, EP8, DP attention) at concurrency 128, 256, 384 and 512 with 48 routed experts per rank (top-6), the shared expert as a separate FP8 GEMM, share_cache DP routing, adaptive prefill admission, 4 API servers, online EPLB (no redundant experts, no placement file) and KV offload to CPU DRAM through a 2 x 256 GiB Mooncake Store on the inference node."
+    - "Enable share-cache lockstep placement (--dp-share-cache-lockstep) on the DEP8 and DEP4 points."
+    - "Configure DEP4 at concurrency 64 with the same structure as DEP8 on 4 GPUs: 2 API servers and a 2 x 128 GiB Mooncake Store, with KV offload to CPU DRAM."
+    - "Run TP8 at concurrency 1, 2 and 4 and TP4 at concurrency 4, 8, 16 and 32 (8 and 16 on a BF16 KV cache)."
+    - "Remove the recipe variants that no configuration row selects (TP2, and TP4 at concurrency 1 and 2)."
+    - "DSpark draft precision follows the checkpoint: the draft is not merged into the target MoE, the draft lm_head runs in BF16 and the draft MoE returns BF16. Throughput runs use the harness-injected golden AL; evals use real acceptance."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5271
