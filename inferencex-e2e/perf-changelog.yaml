@@ -13555,4 +13555,4 @@
     - agentic-coding
   description:
     - "Add Qwen3.8-Flash-Next FP8 SGLang AgentX with native NEXTN MTP on B200 (lmsysorg/sglang:v0.5.23-cu130, digest-pinned, no patches). TP2/EP2 on GPU KV at concurrency 1, 4, 8 and 16; TP4/EP4 at 1 and 2; TP2/EP2 with FP8 E4M3 target/draft KV and HiCache DRAM offload (200 GB per rank) at 24, 32 and 48. Admission and decode CUDA graphs are 2x CONC."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/TBD
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5290
