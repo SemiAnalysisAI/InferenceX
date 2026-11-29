@@ -13555,4 +13555,4 @@
     - agentic-coding
   description:
     - "Add a TP4/EP4 search-space entry with FP8 E4M3 target/draft KV and HiCache DRAM offload (100 GB per rank) at concurrency 16, 24 and 32 on the same digest-pinned lmsysorg/sglang:v0.5.23-cu130 image. Existing TP2 and TP4 GPU-KV points are unchanged and rerun with the new curve."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/TBD
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5289
