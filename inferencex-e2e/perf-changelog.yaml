@@ -13564,6 +13564,30 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5281
 
 - config-keys:
+    - qwen3.8next-fp8-b200-sglang-agentic-mtp
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add Qwen3.8-Flash-Next FP8 SGLang AgentX with native NEXTN MTP on B200 (lmsysorg/sglang:v0.5.23-cu130, digest-pinned, no patches). TP2/EP2 on GPU KV at concurrency 1, 4, 8 and 16; TP4/EP4 at 1 and 2; TP2/EP2 with FP8 E4M3 target/draft KV and HiCache DRAM offload (200 GB per rank) at 24, 32 and 48. Admission and decode CUDA graphs are 2x CONC."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5290
+
+- config-keys:
+    - qwen3.8next-fp8-b300-sglang-agentic-mtp
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add Qwen3.8-Flash-Next FP8 SGLang AgentX with native NEXTN MTP on B300 (lmsysorg/sglang:v0.5.23-cu130, digest-pinned, no patches). TP1 on GPU KV at concurrency 1, 2, 8 and 16; TP2/EP2 at 1 and 2; TP1 with FP8 E4M3 target/draft KV and HiCache DRAM offload (298 GB) at 24 and 48. Admission and decode CUDA graphs are 2x CONC."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5291
+
+- config-keys:
+    - qwen3.8next-fp8-mi355x-sglang-agentic-mtp
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add Qwen3.8-Flash-Next FP8 SGLang AgentX with native NEXTN MTP on MI355X (lmsysorg/sglang-rocm:v0.5.23-rocm10-mi35x-20261128, digest-pinned, no patches). TP1 with the aiter attention backend on GPU KV at concurrency 1, 2, 4, 8, 12 and 16; TP1 with FP8 E4M3 target/draft KV and HiCache DRAM offload (298 GB) at 24 and 48. Admission and decode CUDA graphs are 2x CONC."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5292
+
+- config-keys:
     - qwen3.5-fp8-h100-sglang-agentic
     - qwen3.5-fp8-h100-sglang-agentic-mtp
   description:
