@@ -1,0 +1,173 @@
+base:
+  schema: 2
+  name: qwen3.8next-fp8-b300-sglang-agentic
+  resources:
+    gpu_type: b300
+    gpus_per_node: 8
+  frontend:
+    type: sglang
+    enable_multiple_frontends: false
+  observability:
+    enabled: false
+    tachometer:
+      enabled: false
+  engine: sglang
+  roles:
+    agg:
+      nodes: 1
+      args:
+        served-model-name: Qwen/Qwen3.8-Flash-Next-FP8
+        trust-remote-code: true
+        # TP8 is not used: the checkpoint's 128-wide FP8 blocks do not split across 8 ranks.
+        tensor-parallel-size: 4
+        expert-parallel-size: 4
+        data-parallel-size: 1
+        mem-fraction-static: 0.85
+        chunked-prefill-size: 8192
+        linear-attn-prefill-backend: flashinfer
+        linear-attn-decode-backend: flashinfer
+        # Flashinfer linear-attn decode on SM100+ requires a bfloat16 state.
+        mamba-ssm-dtype: bfloat16
+        speculative-algorithm: NEXTN
+        speculative-num-steps: 3
+        speculative-eagle-topk: 1
+        speculative-num-draft-tokens: 4
+        reasoning-parser: auto
+        stream-interval: 50
+        scheduler-recv-interval: 10
+        tokenizer-worker-num: 6
+        enable-metrics: true
+        enable-cache-report: true
+      env:
+        PYTHONNOUSERSITE: '1'
+        # Outlast AIPerf's 300 s client connection pool.
+        SGLANG_TIMEOUT_KEEP_ALIVE: '1800'
+  benchmark:
+    env:
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
+
+override_tp1_c1:
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 1
+        expert-parallel-size: 1
+        max-running-requests: 2
+        cuda-graph-max-bs-decode: 2
+  benchmark:
+    env:
+      CONC: '1'
+      KV_OFFLOADING: none
+
+override_tp1_c2:
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 1
+        expert-parallel-size: 1
+        max-running-requests: 4
+        cuda-graph-max-bs-decode: 4
+  benchmark:
+    env:
+      CONC: '2'
+      KV_OFFLOADING: none
+
+override_tp1_c8:
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 1
+        expert-parallel-size: 1
+        max-running-requests: 16
+        cuda-graph-max-bs-decode: 16
+        enable-linear-replayssm-spec: true
+  benchmark:
+    env:
+      CONC: '8'
+      KV_OFFLOADING: none
+
+override_tp1_c16:
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 1
+        expert-parallel-size: 1
+        max-running-requests: 32
+        cuda-graph-max-bs-decode: 32
+        enable-linear-replayssm-spec: true
+  benchmark:
+    env:
+      CONC: '16'
+      KV_OFFLOADING: none
+
+override_tp2_c1:
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 2
+        expert-parallel-size: 2
+        max-running-requests: 2
+        cuda-graph-max-bs-decode: 2
+  benchmark:
+    env:
+      CONC: '1'
+      KV_OFFLOADING: none
+
+override_tp2_c2:
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 2
+        expert-parallel-size: 2
+        max-running-requests: 4
+        cuda-graph-max-bs-decode: 4
+  benchmark:
+    env:
+      CONC: '2'
+      KV_OFFLOADING: none
+
+override_tp1_c24_hicache:
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 1
+        expert-parallel-size: 1
+        max-running-requests: 48
+        cuda-graph-max-bs-decode: 48
+        enable-linear-replayssm-spec: true
+        kv-cache-dtype: fp8_e4m3
+        speculative-draft-kv-cache-dtype: fp8_e4m3
+        mamba-radix-cache-strategy: extra_buffer_lazy
+        mamba-track-interval: 256
+        enable-hierarchical-cache: true
+        hicache-size: 298
+        hicache-io-backend: kernel
+        hicache-mem-layout: page_first
+        hicache-write-policy: write_back
+  benchmark:
+    env:
+      CONC: '24'
+      KV_OFFLOADING: dram
+
+override_tp1_c48_hicache:
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 1
+        expert-parallel-size: 1
+        max-running-requests: 96
+        cuda-graph-max-bs-decode: 96
+        enable-linear-replayssm-spec: true
+        kv-cache-dtype: fp8_e4m3
+        speculative-draft-kv-cache-dtype: fp8_e4m3
+        mamba-radix-cache-strategy: extra_buffer_lazy
+        mamba-track-interval: 256
+        enable-hierarchical-cache: true
+        hicache-size: 298
+        hicache-io-backend: kernel
+        hicache-mem-layout: page_first
+        hicache-write-policy: write_back
+  benchmark:
+    env:
+      CONC: '48'
+      KV_OFFLOADING: dram
