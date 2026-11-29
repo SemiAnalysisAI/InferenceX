@@ -39,6 +39,7 @@ base:
         speculative-num-draft-tokens: 4
         enable-metrics: true
         enable-cache-report: true
+        hybrid-cache-checkpoints-level: 3
       env:
         PYTHONNOUSERSITE: '1'
         SGLANG_USE_AITER: '1'
