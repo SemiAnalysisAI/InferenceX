@@ -5208,6 +5208,26 @@ minimaxm31flash-fp4-gb200-dynamo-sglang-agentic-dspark-agg:
 
 # The DEP8 + DEP16 linker points on the 2026-11-17 staging nightly with the
 # Dynamo it bundles.
+minimaxm31flash-fp4-gb200-dynamo-sglang-agentic-dspark-agg-n1121:
+  image: lmsysorg/sglang-staging:nightly-cu134-20261121-5f5ef46-arm64-r4@sha256:f6105c840a053bb27152a38864acdd0939fe8cdb980290ee0834f0b43208c7ef
+  model: MiniMaxAI/MiniMax-M3.1-Flash
+  model-prefix: minimaxm31flash
+  runner: cluster:gb200-nv
+  precision: fp4
+  framework: dynamo-sglang
+  router: { name: dynamo-router, version: "1.8.0.dev20261121" }
+  multinode: true
+  disagg: false
+  srt-recipe-dir: minimaxm31flash/sglang/gb200-fp4/agentx
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - spec-decoding: mtp
+        kv-offloading: none
+        conc-list: [1, 8, 15]
+        srt-recipe: agg-n1121-variants.yaml:override_tp4_mrr2
+        worker: { num-worker: 1, gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false }
+
 minimaxm31flash-fp4-gb200-dynamo-sglang-agentic-dspark-disagg-linker-d1115:
   image: lmsysorg/sglang-staging:nightly-cu134-20261117-209741e@sha256:bef5d6ea6cda16763d56ad8ac6bb386aec4183646aa3e1c4160c9043a44122b7
   model: MiniMaxAI/MiniMax-M3.1-Flash
