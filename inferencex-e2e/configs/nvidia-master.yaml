@@ -7130,6 +7130,11 @@ minimaxm31flash-fp4-gb300-dynamo-sglang-agentic-dspark-agg:
         worker: { num-worker: 1, gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false }
       - spec-decoding: mtp
         kv-offloading: none
+        conc-list: [4]
+        srt-recipe: agg-variants.yaml:override_tp4_c4
+        worker: { num-worker: 1, gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false }
+      - spec-decoding: mtp
+        kv-offloading: none
         conc-list: [18]
         srt-recipe: agg-variants.yaml:override_tp4_c18
         worker: { num-worker: 1, gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false }
