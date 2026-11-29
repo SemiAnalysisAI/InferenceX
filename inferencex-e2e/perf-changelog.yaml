@@ -13562,3 +13562,14 @@
   description:
     - "Add vLLM-Omni v0.32.0 Wan2.2-T2V-A14B FP8 rows (--quantization fp8) on 1, 2, 4 and 8 B300 GPUs with the BF16 rows' wan22.yaml release-v1 workload and layouts."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5281
+
+- config-keys:
+    - kimik3.1-fp4-gb300-llmd-vllm-agentic-dspark-mooncake-dcp8-disagg
+    - kimik3.1-fp4-gb300-llmd-vllm-agentic-dspark-mooncake-dep32-disagg
+  scenario-type: [agentic-coding]
+  description:
+    - "Optimize llm-d-router v1.0.0 EPP routing profiles across disaggregated Kimi-K3.1-Pro GB300 AgentX topologies (zero vLLM flag changes) and move utilization-detector to flowControl.saturationDetector."
+    - "DEP32 1P1D (c=960): replace 1s session-affinity prefill routing with estimate token-producer + approx-prefix-cache-producer (512-token blocks, 262144 max prefix, 16384-entry LRU) feeding token-load-scorer (131072 threshold; prefill weights token-load/active-request/kv-cache 16/8/4), and raise decode kv-cache-utilization-scorer weight 3 -> 5 (active/queue/kv 5/3/5)."
+    - "Hybrid DP4xTP8xDCP8 3P1D (c=448) and 2P1D (c=256): route multi-prefill via estimate token-producer + approx-prefix-cache-producer (1408-token blocks, 262144 max prefix, 5000-entry LRU) feeding token-load-scorer (262144 threshold; prefill weights 16/8/4), with single-decode pass-through routing (decode-filter + max-score-picker)."
+    - "1P5D (c=44 and c=104): drop unused session-affinity-scorer and single-prefill scoring (prefill-filter + max-score-picker) while keeping active-request/queue/kv-cache (5/3/3) decode scoring without approx-prefix-cache-producer."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX

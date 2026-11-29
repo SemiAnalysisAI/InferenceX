@@ -100,19 +100,24 @@ base:
             prefill: always-disagg-pd-decider
       - type: prefill-filter
       - type: decode-filter
+      - type: token-producer
+        parameters:
+          estimate: {}
+      - type: approx-prefix-cache-producer
+        parameters:
+          autoTune: false
+          blockSizeTokens: 512
+          maxPrefixTokensToMatch: 262144
+          lruCapacityPerServer: 16384
       - type: inflight-load-producer
         parameters:
+          prefixMatchInfoProducerName: approx-prefix-cache-producer
           addEstimatedOutputTokens: false
           syncCrossReplicaState: false
-      - type: session-affinity-scorer
+      - type: token-load-scorer
         parameters:
-          profileName: prefill
-          strategy: session_id
-          sessionIdConfig:
-            sources:
-            - header: x-session-id
-            evictionTtlSeconds: 1
-            evictionSweepSeconds: 1
+          inFlightLoadProducerName: inflight-load-producer
+          queueThresholdTokens: 131072
       - type: active-request-scorer
         parameters:
           idleThreshold: 0
@@ -132,28 +137,29 @@ base:
         - pluginRef: metrics-data-source
           extractors:
           - pluginRef: core-metrics-extractor
+      flowControl:
+        saturationDetector:
+          pluginRef: utilization-detector
       schedulingProfiles:
       - name: prefill
         plugins:
         - pluginRef: prefill-filter
-        - pluginRef: utilization-detector
-        - pluginRef: active-request-scorer
+        - pluginRef: token-load-scorer
           weight: 16
-        - pluginRef: queue-scorer
+        - pluginRef: active-request-scorer
           weight: 8
-        - pluginRef: session-affinity-scorer
+        - pluginRef: kv-cache-utilization-scorer
           weight: 4
         - pluginRef: max-score-picker
       - name: decode
         plugins:
         - pluginRef: decode-filter
-        - pluginRef: utilization-detector
         - pluginRef: active-request-scorer
           weight: 5
         - pluginRef: queue-scorer
           weight: 3
         - pluginRef: kv-cache-utilization-scorer
-          weight: 3
+          weight: 5
         - pluginRef: max-score-picker
 
   engine:

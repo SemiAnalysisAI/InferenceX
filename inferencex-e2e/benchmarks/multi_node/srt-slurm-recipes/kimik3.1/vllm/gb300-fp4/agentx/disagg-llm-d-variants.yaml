@@ -103,15 +103,6 @@ base:
         parameters:
           addEstimatedOutputTokens: false
           syncCrossReplicaState: false
-      - type: session-affinity-scorer
-        parameters:
-          profileName: prefill
-          strategy: session_id
-          sessionIdConfig:
-            sources:
-            - header: x-session-id
-            evictionTtlSeconds: 1
-            evictionSweepSeconds: 1
       - type: active-request-scorer
         parameters:
           idleThreshold: 0
@@ -131,22 +122,17 @@ base:
         - pluginRef: metrics-data-source
           extractors:
           - pluginRef: core-metrics-extractor
+      flowControl:
+        saturationDetector:
+          pluginRef: utilization-detector
       schedulingProfiles:
       - name: prefill
         plugins:
         - pluginRef: prefill-filter
-        - pluginRef: utilization-detector
-        - pluginRef: active-request-scorer
-          weight: 16
-        - pluginRef: queue-scorer
-          weight: 8
-        - pluginRef: session-affinity-scorer
-          weight: 4
         - pluginRef: max-score-picker
       - name: decode
         plugins:
         - pluginRef: decode-filter
-        - pluginRef: utilization-detector
         - pluginRef: active-request-scorer
           weight: 5
         - pluginRef: queue-scorer
@@ -479,6 +465,79 @@ override_1p3d_mns256_eval:
         enable-auto-tool-choice: true
 
 override_hyb4_3p1d:
+  frontend: &override_hyb_frontend
+    epp_config:
+      plugins:
+      - type: metrics-data-source
+        parameters:
+          scheme: http
+          path: /metrics
+          insecureSkipVerify: true
+          families:
+          - "vllm:num_requests_waiting"
+          - "vllm:num_requests_running"
+          - "vllm:kv_cache_usage_perc"
+      - type: core-metrics-extractor
+        parameters:
+          engineConfigs:
+          - name: vllm
+            queuedRequestsSpec: "vllm:num_requests_waiting"
+            runningRequestsSpec: "vllm:num_requests_running"
+            kvUsageSpec: "vllm:kv_cache_usage_perc"
+            loraSpec: ""
+            cacheInfoSpec: ""
+      - type: always-disagg-pd-decider
+      - type: disagg-profile-handler
+        parameters:
+          deciders:
+            prefill: always-disagg-pd-decider
+      - type: prefill-filter
+      - type: decode-filter
+      - type: token-producer
+        parameters:
+          estimate: {}
+      - type: approx-prefix-cache-producer
+        parameters:
+          autoTune: false
+          blockSizeTokens: 1408
+          maxPrefixTokensToMatch: 262144
+          lruCapacityPerServer: 5000
+      - type: inflight-load-producer
+        parameters:
+          prefixMatchInfoProducerName: approx-prefix-cache-producer
+          addEstimatedOutputTokens: false
+          syncCrossReplicaState: false
+      - type: token-load-scorer
+        parameters:
+          inFlightLoadProducerName: inflight-load-producer
+          queueThresholdTokens: 262144
+      - type: active-request-scorer
+        parameters:
+          idleThreshold: 0
+          inFlightLoadProducerName: inflight-load-producer
+      - type: kv-cache-utilization-scorer
+      - type: max-score-picker
+      - type: utilization-detector
+        parameters:
+          queueDepthThreshold: 100000
+          kvCacheUtilThreshold: 1.0
+          headroom: 1.0
+          metricsStalenessThreshold: "3600s"
+      schedulingProfiles:
+      - name: prefill
+        plugins:
+        - pluginRef: prefill-filter
+        - pluginRef: token-load-scorer
+          weight: 16
+        - pluginRef: active-request-scorer
+          weight: 8
+        - pluginRef: kv-cache-utilization-scorer
+          weight: 4
+        - pluginRef: max-score-picker
+      - name: decode
+        plugins:
+        - pluginRef: decode-filter
+        - pluginRef: max-score-picker
   engine:
     set_visible_devices: true
   roles:
@@ -524,6 +583,7 @@ override_hyb4_3p1d:
         eplb-config: *eplb_cfg
 
 override_hyb4_3p1d_eval:
+  frontend: *override_hyb_frontend
   engine:
     set_visible_devices: true
   roles:
@@ -543,6 +603,7 @@ override_hyb4_3p1d_eval:
         enable-auto-tool-choice: true
 
 override_hyb4_2p1d_lpt4k:
+  frontend: *override_hyb_frontend
   engine:
     # Lets vLLM bind each spawned worker to its GPU's NUMA node.
     set_visible_devices: true
@@ -563,6 +624,7 @@ override_hyb4_2p1d_lpt4k:
         eplb-config: null
 
 override_hyb4_2p1d_lpt4k_eval:
+  frontend: *override_hyb_frontend
   engine:
     set_visible_devices: true
   roles:
