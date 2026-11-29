@@ -13,6 +13,7 @@ Ulysses 1, 2 and 4 on 2, 4 and 8 GPUs) using `wan22.yaml` `release-v1`: four
 prompts by five seeds, one warmup, 40 UniPC steps, and 81 silent frames at 16 fps
 and 832×480; its `smoke` set sends the same request controls for one case.
 `wan22-fp8-b200-vllm-omni-video` runs the B200 BF16 recipes with `--quantization fp8`.
+`wan22-fp8-b300-vllm-omni-video` runs the B300 BF16 recipes with `--quantization fp8`.
 A workload change adds the next `release-v<N>` set, or a new spec file when it changes the
 model or a generation parameter (`video-generation/specs/README.md`).
 Config presence is not GPU or quality qualification.
