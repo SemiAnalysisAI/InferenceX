@@ -213,3 +213,27 @@ override_tp4_c4_draft_kv_auto:
         max-running-requests: 2
         cuda-graph-max-bs-decode: 4
         mem-fraction-static: 0.8
+
+override_tp8_c1:
+  name: minimaxm31flash-fp4-gb300-dynamo-sglang-agentx-agg-tp8-c1
+  roles:
+    agg:
+      nodes: 2
+      env:
+        NCCL_MNNVL_ENABLE: "1"
+        NCCL_CUMEM_ENABLE: "1"
+        NVSHMEM_REMOTE_TRANSPORT: none
+        SGLANG_USE_MESSAGE_QUEUE_BROADCASTER: "0"
+        TORCH_DISTRIBUTED_DEFAULT_TIMEOUT: "1800"
+      args:
+        tensor-parallel-size: 8
+        chunked-prefill-size: 32768
+        page-size: 128
+        speculative-num-steps: 1
+        speculative-eagle-topk: 1
+        speculative-num-draft-tokens: 8
+        disable-attn-tp-gather: true
+        stream-interval: 20
+        max-running-requests: 2
+        cuda-graph-max-bs-decode: 2
+        mem-fraction-static: 0.8

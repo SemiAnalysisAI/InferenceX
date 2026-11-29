@@ -7149,6 +7149,26 @@ minimaxm31flash-fp4-gb300-dynamo-sglang-agentic-dspark-agg:
         srt-recipe: agg-variants.yaml:override_tp4_c18_draft_kv_auto
         worker: { num-worker: 1, gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false }
 
+minimaxm31flash-fp4-gb300-dynamo-sglang-agentic-dspark-agg-tp8:
+  image: lmsysorg/sglang-staging:nightly-cu134-20261121-5f5ef46-arm64-r4@sha256:f6105c840a053bb27152a38864acdd0939fe8cdb980290ee0834f0b43208c7ef
+  model: MiniMaxAI/MiniMax-M3.1-Flash
+  model-prefix: minimaxm31flash
+  runner: cluster:gb300-nv
+  precision: fp4
+  framework: dynamo-sglang
+  router: { name: dynamo-router, version: "1.8.0.dev20261121" }
+  multinode: true
+  disagg: false
+  srt-recipe-dir: minimaxm31flash/sglang/gb300-fp4/agentx
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - spec-decoding: mtp
+        kv-offloading: none
+        conc-list: [1]
+        srt-recipe: agg-variants.yaml:override_tp8_c1
+        worker: { num-worker: 1, gpus-per-worker: 8, tp: 8, ep: 1, dp-attn: false }
+
 minimaxm31flash-fp4-gb300-dynamo-sglang-agentic-dspark-disagg:
   image: lmsysorg/sglang:nightly-cu134-20261030-e371881@sha256:a82fff791d7dc1e5cfdfde9022487c60c079286fd54684950d55b787eb2e673a
   model: MiniMaxAI/MiniMax-M3.1-Flash
