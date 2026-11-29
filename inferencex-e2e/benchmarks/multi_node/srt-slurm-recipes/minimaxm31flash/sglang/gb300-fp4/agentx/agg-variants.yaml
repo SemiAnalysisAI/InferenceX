@@ -5,8 +5,8 @@ base:
   identity:
     model: {}
     frameworks:
-      dynamo: "1.7.0.dev20261030"
-      sglang: "0.0.0.dev1+ge3718813e"
+      dynamo: "1.8.0.dev20261121"
+      sglang: "0.0.0.dev1+g93edbeb3a"
   dynamo:
     install: false
     request_plane: tcp
@@ -83,17 +83,6 @@ base:
       AIPERF_USE_DYNAMO_CONV_AWARE_ROUTING: "0"
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: "sglang:"
 
-override_tp4_c1:
-  name: minimaxm31flash-fp4-gb300-dynamo-sglang-agentx-agg-tp4-c1
-  roles:
-    agg:
-      args:
-        tensor-parallel-size: 4
-        chunked-prefill-size: 32768
-        max-running-requests: 2
-        cuda-graph-max-bs-decode: 2
-        mem-fraction-static: 0.8
-
 override_tp4_monokernel_c1:
   name: minimaxm31flash-fp4-gb300-dynamo-sglang-agentx-agg-tp4-monokernel-c1
   roles:
@@ -119,93 +108,108 @@ override_tp4_c4:
   name: minimaxm31flash-fp4-gb300-dynamo-sglang-agentx-agg-tp4-c4
   roles:
     agg:
+      env:
+        SGLANG_MINIMAX_M3_LOW_BATCH_MOE: "1"
+        SGLANG_MINIMAX_M3_LOW_BATCH_FRONT: "1"
+        SGLANG_MINIMAX_M3_TINY_ROUTER_MAX_TOKENS: "64"
+        SGLANG_MINIMAX_M3_LOW_BATCH_OPROJ: "1"
+        SGLANG_MINIMAX_M3_LOW_BATCH_ATTN_AR: mnnvl
+        SGLANG_MINIMAX_M3_PREFILL_AUTOTUNE: "1"
+        SGLANG_TORCH_SYMM_MEM_AR_MAX_MB: "32"
+        SGLANG_TORCH_SYMM_MEM_TWO_SHOT: "1"
       args:
         tensor-parallel-size: 4
         chunked-prefill-size: 32768
-        max-running-requests: 8
-        cuda-graph-max-bs-decode: 8
-        mem-fraction-static: 0.8
-
-override_tp4_c8:
-  name: minimaxm31flash-fp4-gb300-dynamo-sglang-agentx-agg-tp4-c8
-  roles:
-    agg:
-      args:
-        tensor-parallel-size: 4
-        chunked-prefill-size: 32768
-        max-running-requests: 16
-        cuda-graph-max-bs-decode: 16
-        mem-fraction-static: 0.8
-
-override_tp4_c16:
-  name: minimaxm31flash-fp4-gb300-dynamo-sglang-agentx-agg-tp4-c16
-  roles:
-    agg:
-      args:
-        tensor-parallel-size: 4
-        chunked-prefill-size: 32768
-        max-running-requests: 32
-        cuda-graph-max-bs-decode: 32
-        mem-fraction-static: 0.8
-
-override_tp4_hicache_spf_c24:
-  name: minimaxm31flash-fp4-gb300-dynamo-sglang-agentx-agg-tp4-hicache-spf-c24
-  roles:
-    agg:
-      args:
-        tensor-parallel-size: 4
-        chunked-prefill-size: 8192
-        max-running-requests: 48
-        cuda-graph-max-bs-decode: 48
-        mem-fraction-static: 0.87
-        enable-hierarchical-cache: true
-        hicache-size: 180
-        hicache-write-policy: write_back
-        schedule-policy: shortest-prefill-first
-        prefill-decode-interval: 32
+        page-size: 128
+        speculative-num-steps: 1
+        speculative-eagle-topk: 1
+        speculative-num-draft-tokens: 8
+        disable-attn-tp-gather: true
+        enable-torch-symm-mem: true
         stream-interval: 20
+        max-running-requests: 2
+        cuda-graph-max-bs-decode: 4
+        mem-fraction-static: 0.8
 
-override_tp2_hicache_spf_c40:
-  name: minimaxm31flash-fp4-gb300-dynamo-sglang-agentx-agg-tp2-hicache-spf-c40
+override_tp4_c18:
+  name: minimaxm31flash-fp4-gb300-dynamo-sglang-agentx-agg-tp4-c18
   roles:
     agg:
+      env:
+        SGLANG_MINIMAX_M3_LOW_BATCH_MOE: "1"
+        SGLANG_MINIMAX_M3_LOW_BATCH_FRONT: "1"
+        SGLANG_MINIMAX_M3_TINY_ROUTER_MAX_TOKENS: "64"
+        SGLANG_MINIMAX_M3_LOW_BATCH_OPROJ: "1"
+        SGLANG_MINIMAX_M3_LOW_BATCH_ATTN_AR: mnnvl
+        SGLANG_MINIMAX_M3_PREFILL_AUTOTUNE: "1"
+        SGLANG_TORCH_SYMM_MEM_AR_MAX_MB: "32"
+        SGLANG_TORCH_SYMM_MEM_TWO_SHOT: "1"
       args:
-        tensor-parallel-size: 2
-        chunked-prefill-size: 8192
-        max-running-requests: 80
-        cuda-graph-max-bs-decode: 80
-        mem-fraction-static: 0.87
-        enable-hierarchical-cache: true
-        hicache-size: 180
-        hicache-write-policy: write_back
-        schedule-policy: shortest-prefill-first
-        prefill-decode-interval: 32
+        tensor-parallel-size: 4
+        chunked-prefill-size: 32768
+        page-size: 128
+        speculative-num-steps: 1
+        speculative-eagle-topk: 1
+        speculative-num-draft-tokens: 8
+        disable-attn-tp-gather: true
+        enable-torch-symm-mem: true
         stream-interval: 20
+        max-running-requests: 2
+        cuda-graph-max-bs-decode: 4
+        mem-fraction-static: 0.8
 
-override_tp2_hicache_c40:
-  name: minimaxm31flash-fp4-gb300-dynamo-sglang-agentx-agg-tp2-hicache-c40
+override_tp4_c18_draft_kv_auto:
+  name: minimaxm31flash-fp4-gb300-dynamo-sglang-agentx-agg-tp4-c18-draft-kv-auto
   roles:
     agg:
+      env:
+        SGLANG_MINIMAX_M3_LOW_BATCH_MOE: "1"
+        SGLANG_MINIMAX_M3_LOW_BATCH_FRONT: "1"
+        SGLANG_MINIMAX_M3_TINY_ROUTER_MAX_TOKENS: "64"
+        SGLANG_MINIMAX_M3_LOW_BATCH_OPROJ: "1"
+        SGLANG_MINIMAX_M3_LOW_BATCH_ATTN_AR: mnnvl
+        SGLANG_MINIMAX_M3_PREFILL_AUTOTUNE: "1"
+        SGLANG_TORCH_SYMM_MEM_AR_MAX_MB: "32"
+        SGLANG_TORCH_SYMM_MEM_TWO_SHOT: "1"
       args:
-        tensor-parallel-size: 2
+        tensor-parallel-size: 4
         chunked-prefill-size: 32768
-        max-running-requests: 80
-        cuda-graph-max-bs-decode: 80
-        mem-fraction-static: 0.87
-        enable-hierarchical-cache: true
-        hicache-size: 180
-        hicache-write-policy: write_back
+        page-size: 128
+        speculative-num-steps: 1
+        speculative-eagle-topk: 1
+        speculative-num-draft-tokens: 8
+        speculative-draft-kv-cache-dtype: auto
+        disable-attn-tp-gather: true
+        enable-torch-symm-mem: true
+        stream-interval: 20
+        max-running-requests: 2
+        cuda-graph-max-bs-decode: 4
+        mem-fraction-static: 0.8
 
-override_tp2_hicache_c44:
-  name: minimaxm31flash-fp4-gb300-dynamo-sglang-agentx-agg-tp2-hicache-c44
+override_tp4_c4_draft_kv_auto:
+  name: minimaxm31flash-fp4-gb300-dynamo-sglang-agentx-agg-tp4-c4-draft-kv-auto
   roles:
     agg:
+      env:
+        SGLANG_MINIMAX_M3_LOW_BATCH_MOE: "1"
+        SGLANG_MINIMAX_M3_LOW_BATCH_FRONT: "1"
+        SGLANG_MINIMAX_M3_TINY_ROUTER_MAX_TOKENS: "64"
+        SGLANG_MINIMAX_M3_LOW_BATCH_OPROJ: "1"
+        SGLANG_MINIMAX_M3_LOW_BATCH_ATTN_AR: mnnvl
+        SGLANG_MINIMAX_M3_PREFILL_AUTOTUNE: "1"
+        SGLANG_TORCH_SYMM_MEM_AR_MAX_MB: "32"
+        SGLANG_TORCH_SYMM_MEM_TWO_SHOT: "1"
       args:
-        tensor-parallel-size: 2
+        tensor-parallel-size: 4
         chunked-prefill-size: 32768
-        max-running-requests: 88
-        cuda-graph-max-bs-decode: 88
-        mem-fraction-static: 0.87
-        enable-hierarchical-cache: true
-        hicache-size: 180
-        hicache-write-policy: write_back
+        page-size: 128
+        speculative-num-steps: 1
+        speculative-eagle-topk: 1
+        speculative-num-draft-tokens: 8
+        speculative-draft-kv-cache-dtype: auto
+        disable-attn-tp-gather: true
+        enable-torch-symm-mem: true
+        stream-interval: 20
+        max-running-requests: 2
+        cuda-graph-max-bs-decode: 4
+        mem-fraction-static: 0.8
