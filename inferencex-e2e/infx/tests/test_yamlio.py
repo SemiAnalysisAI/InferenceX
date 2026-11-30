@@ -1,3 +1,5 @@
+import re
+
 import pytest
 import yaml
 
@@ -93,3 +95,48 @@ def test_a_deep_alias_chain_loads_as_pyyaml_builds_it():
     while isinstance(node, list):
         depth, node = depth + 1, node[0]
     assert (depth, node, loaded["first"] is loaded["k1199"]) == (1200, "x", True)
+
+
+def test_text_errors_keep_pyyamls_snippet_without_a_chained_cause():
+    with pytest.raises(yaml.YAMLError) as error:
+        yamlio.safe_load("a: [1\n")
+
+    assert str(error.value) == (
+        'while parsing a flow sequence\n  in "<unicode string>", line 1, column 4:\n'
+        "    a: [1\n       ^\nexpected ',' or ']', but got '<stream end>'\n"
+        '  in "<unicode string>", line 2, column 1:\n    \n    ^'
+    )
+    assert (error.value.__cause__, error.value.__context__) == (None, None)
+
+
+@pytest.mark.parametrize(
+    "loader", [yaml.SafeLoader, yamlio.UniqueKeySafeLoader, yamlio.UniqueKeyLoader]
+)
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        ("command: [pyt?hon3, -m]\n", "expected ',' or ']', but got '?'"),
+        ("a: 1\nb: x\ty\n", "found character '\\t' that cannot start any token"),
+    ],
+)
+def test_text_pyyaml_rejects_and_libyaml_accepts_still_fails(loader, text, message):
+    with pytest.raises(yaml.YAMLError, match=re.escape(message)):
+        yamlio.load(text, loader)
+
+
+def test_a_byte_order_mark_inside_a_document_is_content():
+    assert yamlio.safe_load("a: 1\n\ufeffb: 2\n") == {"a": 1, "\ufeffb": 2}
+
+
+def test_nesting_deeper_than_pyyaml_can_compose_raises_recursion_error():
+    with pytest.raises(RecursionError):
+        yamlio.safe_load("[" * 100_000 + "]" * 100_000)
+
+
+def test_nesting_within_pyyamls_reach_loads_whole():
+    loaded = yamlio.safe_load("[" * 300 + "x" + "]" * 300)
+
+    depth = 0
+    while isinstance(loaded, list):
+        depth, loaded = depth + 1, loaded[0]
+    assert (depth, loaded) == (300, "x")
