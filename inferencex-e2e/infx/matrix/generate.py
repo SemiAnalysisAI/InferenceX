@@ -48,9 +48,10 @@ def seq_len_to_str(isl: int, osl: int) -> str:
 def freeze_config_value(value: Any) -> Any:
     """Return ``value`` with dicts and lists turned into sorted tuples so it can be hashed."""
     if isinstance(value, dict):
-        return tuple(sorted((key, freeze_config_value(item)) for key, item in value.items()))
+        items = ((key, freeze_config_value(item)) for key, item in value.items())
+        return "object", tuple(sorted(items))
     if isinstance(value, list):
-        return tuple(freeze_config_value(item) for item in value)
+        return "array", tuple(freeze_config_value(item) for item in value)
     return value
 
 
@@ -1334,6 +1335,7 @@ def _expand_configs(
             isl, osl = sequence[Fields.ISL.value], sequence[Fields.OSL.value]
             if seq_filter and (isl, osl) not in seq_filter:
                 continue
+            emitted = set()
             for benchmark in sequence[Fields.SEARCH_SPACE.value]:
                 if not node_allowed:
                     continue
@@ -1349,6 +1351,10 @@ def _expand_configs(
                         if ep is not None:
                             ep = min(ep, full_sweep.max_ep)
                     benchmark = {**benchmark, Fields.EP.value: ep}
+                    identity = freeze_config_value(benchmark)
+                    if identity in emitted:
+                        continue
+                    emitted.add(identity)
                 values = _fixed_sequence_concurrencies(
                     benchmark,
                     multinode=multinode,

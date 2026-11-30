@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from hypothesis import given, strategies as st
+
 from infx.results.agentic.backends.dynamo_vllm import DynamoVllmBackend
 from infx.results.agentic.backends.sglang import SglangBackend
 from infx.results.agentic.backends.vllm import VllmBackend
@@ -41,6 +43,27 @@ def test_kv_cache_pool_tokens_from_sglang_per_rank_lines() -> None:
     )
 
     assert SglangBackend.kv_cache_pool_tokens_from_server_log(log) == 2200
+
+
+@given(
+    st.dictionaries(
+        st.tuples(st.integers(0, 3), st.integers(0, 3), st.integers(0, 3)),
+        st.integers(1, 10**6),
+        min_size=2,
+        max_size=5,
+    ),
+    st.data(),
+)
+def test_sglang_kv_pool_sums_each_rank_once_however_its_tag_is_spaced(ranks, data) -> None:
+    gaps = st.text(" \t", min_size=1, max_size=3)
+    lines = [
+        f"[2026-06-23 01:10:14 DP{dp}{data.draw(gaps)}TP{tp}{data.draw(gaps)}EP{ep}] "
+        f"max_total_num_tokens={tokens}"
+        for (dp, tp, ep), tokens in ranks.items()
+        for _ in range(data.draw(st.integers(1, 3)))
+    ]
+    log = "\n".join(data.draw(st.permutations(lines)))
+    assert SglangBackend.kv_cache_pool_tokens_from_server_log(log) == sum(ranks.values())
 
 
 def test_dynamo_vllm_uses_vllm_server_log_capacity_parser(tmp_path: Path) -> None:

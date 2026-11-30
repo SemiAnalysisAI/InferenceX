@@ -24,7 +24,8 @@ from types import MappingProxyType
 import pytest
 from hypothesis import given, strategies as st
 
-from infx.results.agentic.artifacts import iter_trace_blobs
+from infx.results.agentic.artifacts import _error_category, iter_trace_blobs
+from infx.results.agentic.common import stats_for
 from infx.results.agentic.request_metrics import (
     compute_qps_stats,
     compute_request_metrics,
@@ -2194,6 +2195,38 @@ def test_qps_windows_exclude_right_boundary_and_preserve_duplicates(offsets, exp
         assert "p95_qps" not in flat
     else:
         assert flat["p95_qps"] == pytest.approx(expected_p95)
+
+
+@given(st.lists(st.integers(0, 80), min_size=2, max_size=30))
+def test_qps_counts_every_completion_in_its_half_open_one_second_window(eighths):
+    # Completions on a 125 ms grid, so every window edge is exact in binary.
+    records = [
+        {"metadata": {"request_end_ns": 1_000_000_000 + eighth * 125_000_000}} for eighth in eighths
+    ]
+    ends = sorted(1 + eighth / 8 for eighth in eighths)
+    flat, nested = compute_qps_stats(records)
+    if ends[-1] == ends[0]:
+        assert (flat, nested) == ({}, {})
+        return
+    counts = []
+    while ends[0] + len(counts) + 1 <= ends[-1]:
+        start = ends[0] + len(counts)
+        counts.append(sum(start <= end < start + 1 for end in ends))
+    assert nested["samples"] == len(counts)
+    if counts:
+        assert flat == stats_for("qps", [float(count) for count in counts])
+    else:
+        assert flat == {"mean_qps": len(ends) / (ends[-1] - ends[0])}
+
+
+@given(st.text(), st.text(" \t\r\n", max_size=4), st.booleans())
+def test_error_category_ignores_surrounding_blank_space(message, blank, wrapped):
+    error = {"message": blank + message + blank} if wrapped else blank + message + blank
+    category = _error_category(error)
+    assert category == _error_category(message)
+    assert 0 < len(category) <= 120
+    if not message.strip():
+        assert category == "unknown"
 
 
 @pytest.mark.parametrize("invalid_turn", [-1, -3, 2])

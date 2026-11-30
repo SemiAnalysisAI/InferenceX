@@ -1090,3 +1090,44 @@ def test_reuse_is_authorized_by_the_latest_comment_of_a_writer_whatever_its_asso
         assert run_id == int(authorized[-1]["body"].removeprefix("/use "))
     else:
         assert (comment, run_id) == (None, None)
+
+
+CONCLUSIONS = st.sampled_from([
+    "success", "failure", "cancelled", "skipped", "timed_out", "action_required", "neutral",
+    "stale", "startup_failure", None,
+])
+
+
+@given(CONCLUSIONS, st.booleans())
+def test_a_source_run_is_reusable_by_its_conclusion_and_whether_it_was_pinned(conclusion, pinned):
+    run = {
+        "id": 42, "event": "pull_request", "status": "completed", "conclusion": conclusion,
+        "path": ".github/workflows/run-sweep.yml", "head_sha": "abc123",
+    }
+    # A pinned run is a maintainer's choice, so a fail-fast sweep cut short still qualifies.
+    accepted = conclusion == "success" or (pinned and conclusion in {"failure", "cancelled"})
+    with patch.object(reuse, "artifact_names", lambda *args: {"results_bmk"}):
+        if accepted:
+            reuse.validate_reusable_run("o/r", "run-sweep.yml", run, "token", allow_failed=pinned)
+        else:
+            with pytest.raises(RuntimeError, match="has conclusion"):
+                reuse.validate_reusable_run(
+                    "o/r", "run-sweep.yml", run, "token", allow_failed=pinned
+                )
+
+
+@given(
+    st.sampled_from(["/reuse-sweep-run", "/use", "/custom.run"]),
+    st.integers(1, 10**12),
+    st.text(" \t", min_size=1, max_size=3),
+    st.sampled_from(["", "\n", "\r\n", "\n\n", "\n \t\n"]),
+)
+def test_a_run_id_pins_only_from_its_commands_own_line(command, run_id, gap, line_break):
+    body = f"{command}{gap}{line_break}{run_id}"
+    custom = command if command == "/custom.run" else "/reuse-sweep-run"
+    if not line_break:
+        expected = (True, run_id)
+    else:
+        # A bare /use pins nothing, and the id on a later line is just text.
+        expected = (False, None) if command == "/use" else (True, None)
+    assert reuse.parse_reuse_command(body, custom) == expected

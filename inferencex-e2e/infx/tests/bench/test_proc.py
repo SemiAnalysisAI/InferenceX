@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import signal
+
 from infx.bench import proc
 
 
@@ -36,3 +38,19 @@ def test_tee_reports_a_command_that_cannot_start(tmp_path, capsys):
     assert err.startswith(f"+ {missing} --flag\nERROR: cannot run {missing}: ")
     assert "No such file or directory" in err
     assert log.read_bytes() == b""
+
+
+def test_after_a_signal_relay_starts_nothing_keeps_the_first_signal_and_restores_handlers(tmp_path):
+    received = []
+    previous = {sig: signal.signal(sig, lambda signum, _: received.append(signum)) for sig in proc.SIGNALS}
+    try:
+        with proc.RelaySignals() as relay:
+            signal.raise_signal(signal.SIGTERM)
+            signal.raise_signal(signal.SIGHUP)
+            rc = relay.run([str(tmp_path / "never-started")])
+        signal.raise_signal(signal.SIGINT)
+    finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+    assert rc == 128 + signal.SIGTERM
+    assert received == [signal.SIGINT]

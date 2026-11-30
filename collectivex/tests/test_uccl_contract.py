@@ -16,6 +16,11 @@ from pathlib import Path
 from typing import ClassVar
 from unittest import mock
 
+import numpy as np
+from hypothesis import given, settings
+from hypothesis import strategies as st
+from hypothesis.extra import numpy as hnp
+
 try:
     import torch as _torch
 except Exception:  # torch is absent in the plain CPU test image; the math checks run on CI
@@ -416,6 +421,43 @@ class LowLatencyKernelCast(unittest.TestCase):
         self.assertEqual(float(values[0, 0].float()), 240.0)
         amax = torch.tensor([[126 / 64, 0.0], [1.0, 110 / 64]]).clamp(min=1e-4)
         self.assertTrue(torch.equal(scales, amax * torch.tensor(1 / 240.0, dtype=torch.float32)))
+
+    @staticmethod
+    def _lattice_rows():
+        """One row per block amax k/64 (k = 1..256) holding every lattice value from -k/64 to k/64,
+        in 128-value blocks that each lead with the amax."""
+        rows = np.zeros((256, 5, 128), dtype=np.float32)
+        for k in range(1, 257):
+            values = np.arange(-k, k + 1, dtype=np.float32)
+            for block, start in enumerate(range(0, values.size, 127)):
+                chunk = values[start:start + 127]
+                rows[k - 1, block, 0] = k
+                rows[k - 1, block, 1:1 + chunk.size] = chunk
+        return rows.reshape(256, 640)
+
+    @settings(derandomize=True, deadline=None, max_examples=30)
+    @given(
+        st.sampled_from(["float8_e4m3fnuz", "float8_e4m3fn"]),
+        st.integers(-16, 4),
+        hnp.arrays(np.float32, st.tuples(st.integers(0, 2), st.just(640)),
+                   elements=st.floats(-1e4, 1e4, width=32)),
+    )
+    def test_every_block_casts_at_one_correctly_rounded_float32_division(
+            self, dtype, exponent, noise):
+        # The whole activation lattice at one binary magnitude, where an ulp off in the scale moves
+        # values that sit on FP8 rounding midpoints, plus arbitrary bf16 rows.
+        torch = _torch
+        fp8_dtype = getattr(torch, dtype)
+        fp8_max = 240.0 if dtype.endswith("fnuz") else 448.0
+        lattice = self._lattice_rows() * np.float32(2.0**exponent / 64)
+        x = torch.from_numpy(np.concatenate([lattice, noise])).to(torch.bfloat16)
+        values, scales = self.legacy.kernel_cast_to_fp8(x, fp8_dtype, fp8_max)
+        blocks = x.float().numpy().reshape(x.shape[0], -1, 128)
+        amax = np.maximum(np.abs(blocks).max(axis=2), np.float32(1e-4))
+        scale = np.float32(fp8_max) / amax
+        expected = torch.from_numpy((blocks * scale[..., None]).reshape(x.shape)).to(fp8_dtype)
+        self.assertTrue(torch.equal(values.view(torch.uint8), expected.view(torch.uint8)))
+        self.assertTrue(torch.equal(scales, torch.from_numpy(amax * np.float32(1 / fp8_max))))
 
 
 if __name__ == "__main__":

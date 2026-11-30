@@ -1154,3 +1154,22 @@ def test_added_lines_are_the_appended_lines_and_any_deletion_is_rejected(kept, a
         else:
             added = process_changelog.get_added_lines(base, head_sha, "perf-changelog.yaml")
             assert added == "\n".join(appended)
+
+
+@settings(max_examples=8)
+@given(
+    kept=st.lists(CHANGELOG_LINE, min_size=1, max_size=4),
+    blank=st.sampled_from(["", " ", "\t", "  "]),
+    appended=st.lists(CHANGELOG_LINE.filter(str.strip), min_size=1, max_size=3),
+    data=st.data(),
+)
+def test_deleting_only_blank_lines_still_reads_the_appended_lines(kept, blank, appended, data):
+    at = data.draw(st.integers(0, len(kept)))
+    base = [*kept[:at], blank, *kept[at:]]
+    with tempfile.TemporaryDirectory() as tmp, contextlib.chdir(tmp):
+        base_sha, head_sha = _scratch_changelog_commits(
+            Path(tmp), "".join(f"{line}\n" for line in base),
+            "".join(f"{line}\n" for line in kept + appended),
+        )
+        added = process_changelog.get_added_lines(base_sha, head_sha, "perf-changelog.yaml")
+    assert added == "\n".join(appended)

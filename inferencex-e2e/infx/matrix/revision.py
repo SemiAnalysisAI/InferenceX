@@ -314,7 +314,8 @@ class _ForkServer:
 
     def kill(self) -> None:
         """Kill the server and its forks, ignoring a server that already exited."""
-        with suppress(ProcessLookupError):
+        # Darwin's killpg skips zombies and answers EPERM, not ESRCH, when no live member is left.
+        with suppress(ProcessLookupError, PermissionError):
             os.killpg(self._process.pid, signal.SIGKILL)
 
     def __exit__(self, error_type: type[BaseException] | None, *_: object) -> None:

@@ -35,8 +35,8 @@ def _hosts(names: Iterable[str]) -> re.Pattern[str] | None:
         return None
     # The tail takes a domain or an interface alias (node01.cluster.example, node01-ib0) with it.
     return re.compile(
-        r"(?<![A-Za-z0-9_.-])(?:" + "|".join(sorted(stems, key=len, reverse=True))
-        + r")(?:[.-][A-Za-z0-9]+)*(?![A-Za-z0-9_])"
+        r"(?<![A-Za-z0-9.-])(?:" + "|".join(sorted(stems, key=len, reverse=True))
+        + r")(?:[.-][A-Za-z0-9]+)*(?![A-Za-z0-9])"
     )
 
 
