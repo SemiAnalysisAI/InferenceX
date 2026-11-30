@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import functools
 import io
+import re
 import threading
 from collections import OrderedDict
 from collections.abc import Callable, Iterator
@@ -76,14 +77,20 @@ def _replay(stream: IO[Any], data: str | bytes) -> IO[Any]:
     return replay
 
 
+_SCANNED_APART = re.compile(r"(?:^|[\s\[{,])!|[|>][-+0-9]*#", re.MULTILINE)
+
+
 def _scanned_alike(text: str) -> bool:
     """Whether libyaml's scanner reads ``text`` as PyYAML's does: PyYAML rejects tabs in places
-    libyaml accepts them, ends a plain scalar in a flow collection at a question mark, and reads
-    a byte order mark after the start as content."""
+    libyaml accepts them, ends a plain scalar in a flow collection at a question mark, reads
+    a byte order mark after the start as content, resolves an empty scalar under the
+    non-specific ``!`` tag to None where libyaml gives an empty string, and rejects a comment
+    right after a block scalar indicator."""
     return (
         "\t" not in text
         and "\ufeff" not in text
         and not ("?" in text and ("[" in text or "{" in text))
+        and not _SCANNED_APART.search(text)
     )
 
 
