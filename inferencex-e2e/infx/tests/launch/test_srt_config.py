@@ -10,12 +10,15 @@ from types import SimpleNamespace
 
 import pytest
 import yaml
+from hypothesis import HealthCheck, given, settings
+from hypothesis import strategies as st
 
 from infx.clusters import Cluster, load_inventory
 from infx.clusters.slurm import slurm_settings
 from infx.launch.backends.slurm import SlurmBackend
 from infx.launch.context import Launch, LaunchError
-from infx.launch.drivers.srt.checkout import Checkout, compute_workspace
+from infx.launch.drivers.srt import write_single_node_job
+from infx.launch.drivers.srt.checkout import Checkout, compute_workspace, install_srtctl
 from infx.launch.drivers.srt.config import SrtJob, binder_inputs, pyxis_spelling, render, write
 from infx.launch.drivers.srt.lanes import SrtLane
 from infx.launch.drivers.srt.power import NO_POWER, PowerDecision
@@ -410,3 +413,89 @@ def test_cpu_power_binds_the_clusters_grace_exporter_or_fails_before_binding(tmp
     assert binder_inputs(record, settings, SrtLane(), request, cpu)[:2] == (9401, "acpi")
     gpu_only = PowerDecision(dcgm=True, agentx=False)
     assert binder_inputs(record, settings, SrtLane(), request, gpu_only)[:2] == (9401, None)
+
+
+USES_TMP_PATH = settings(max_examples=25, suppress_health_check=[HealthCheck.function_scoped_fixture])
+
+
+@USES_TMP_PATH
+@given(
+    dram=st.integers(1024, 4_000_000),
+    per_node=st.sampled_from([1, 2, 4, 8]),
+    exclusive=st.booleans(),
+    data=st.data(),
+)
+def test_single_node_jobs_sharing_a_node_never_request_more_than_its_dram(
+    tmp_path, dram, per_node, exclusive, data
+):
+    record = {
+        "gpus-per-node": per_node, "arch": "x86_64", "scheduler": "slurm", "available-cpu-dram-mib": dram,
+        "slurm": {"partition": "batch", "exclusive": True,
+                  "srt-slurm": {"network-interface": "", "single-node-exclusive": exclusive}},
+    }  # fmt: skip
+    node = load_inventory({"labels": {"cluster:c": ["c_0"]}, "clusters": {"c": record}}).clusters["c"]
+    staged = SimpleNamespace(stage_image=lambda image, single_node: SimpleNamespace(reference="/sq/i.sqsh"))
+    run = SimpleNamespace(
+        cluster=node, srt=slurm_settings(node).srt_slurm, workspace=tmp_path, account=None, backend=staged
+    )
+    cuts = sorted(data.draw(st.sets(st.integers(1, per_node - 1))) if per_node > 1 else set())
+    gpus = [high - low for low, high in zip([0, *cuts], [*cuts, per_node], strict=True)]
+    gpus = [count for count in gpus if data.draw(st.booleans())] or gpus[:1]
+
+    requested = []
+    for count in gpus:
+        write_single_node_job(
+            run, SimpleNamespace(gpu_count=count, image="i"), SimpleNamespace(root=tmp_path), "60"
+        )
+        rendered = yaml.safe_load((tmp_path / "srtslurm.yaml").read_text())
+        requested.append(rendered["default_sbatch_directives"]["mem"])
+
+    if exclusive:
+        assert requested == ["0"] * len(gpus)
+        return
+    mib = [int(mem.removesuffix("M")) for mem in requested]
+    assert sum(mib) <= dram
+    for count, share in zip(gpus, mib, strict=True):
+        assert 0 < share * per_node <= dram * count < (share + 1) * per_node
+
+
+FAKE_UV = r"""#!/bin/bash
+printf '%s %s\n' "$1" "${UV_LINK_MODE-unset}" >> "$FAKE_UV_LOG"
+if [[ "$1" == venv ]]; then
+  dest="${@: -1}"; mkdir -p "$dest/bin"; printf '#!/bin/sh\n' > "$dest/bin/srtctl"; chmod +x "$dest/bin/srtctl"
+fi
+"""
+
+
+@USES_TMP_PATH
+@given(
+    inherited=st.sampled_from([None, "hardlink", "symlink", "clone", "copy"]),
+    python=st.sampled_from([None, "3.12"]),
+)
+def test_srtctl_installs_copy_files_whatever_link_mode_the_runner_sets(tmp_path, inherited, python):
+    tools = tmp_path / "bin"
+    tools.mkdir(exist_ok=True)
+    (tools / "uv").write_text(FAKE_UV)
+    (tools / "uv").chmod(0o755)
+    log = tmp_path / "uv.log"
+    log.unlink(missing_ok=True)
+    record = cluster(slurm={"account": "bench"})
+    request = SrtRequest.from_env({
+        "RUNNER_NAME": "c_0", "GITHUB_WORKSPACE": str(tmp_path), "IMAGE": "i", "FRAMEWORK": "sglang",
+        "MODEL_PREFIX": "m", "PRECISION": "fp8", "SPEC_DECODING": "none", "RESULT_FILENAME": "r",
+        "IS_AGENTIC": "0", "RUN_EVAL": "false", "EVAL_ONLY": "false",
+    })  # fmt: skip
+    life = Lifecycle()
+    launch = Launch(record, SlurmBackend(record, request, life), request, life, LaunchPath.SRT_MULTI)
+    run = SrtRun.create(launch, request)
+    run.env.update(PATH=f"{tools}:/usr/bin:/bin", FAKE_UV_LOG=str(log))
+    run.env.pop("UV_LINK_MODE", None)
+    if inherited is not None:
+        run.env["UV_LINK_MODE"] = inherited
+
+    checkout = Checkout(tmp_path / "srt-slurm", "sha")
+    checkout.root.mkdir(exist_ok=True)
+
+    install_srtctl(run, checkout, python=python)
+
+    assert log.read_text().splitlines() == ["venv copy", "pip copy"]
