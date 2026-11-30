@@ -3203,6 +3203,13 @@ class TestExpandConfigKeys:
             "gptoss-fp8-b200-sglang",
         ]
 
+    @pytest.mark.xfail(strict=True, reason=(
+        "expand_config_keys globs a key that exists as written, so the planner, which passes "
+        "resolved literal keys, generates 'axb' for a changelog entry naming config 'a?b'"
+    ))
+    def test_a_key_that_exists_as_written_selects_only_itself(self):
+        assert expand_config_keys(["a?b"], ["a?b", "axb"]) == ["a?b"]
+
 
 def test_require_power_is_scoped_to_one_multinode_fixed_sequence(
     sample_multinode_config, sample_runner_config, tmp_path

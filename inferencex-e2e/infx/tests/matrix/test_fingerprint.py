@@ -241,6 +241,23 @@ def test_a_row_digest_ignores_key_order_and_naming_fields_but_no_other_field():
         assert recipe_fingerprint({**row, key: value}, Path("/nonexistent")) != digest, key
 
 
+@pytest.mark.xfail(strict=True, raises=TypeError, reason=(
+    "_digest runs json.dumps(sort_keys=True) outside the BIND_ERRORS guard, so a recipe mapping "
+    "with both int and str keys raises TypeError instead of the documented ValueError"
+))
+def test_a_recipe_that_cannot_be_digested_raises_value_error_naming_it(project):
+    path = project / MULTI / "disagg.yaml"
+    recipe = yaml.safe_load(path.read_text())
+    recipe["override_a"]["roles"]["decode"]["args"]["cuda-graph-bs"] = {1: "one", "two": 2}
+    path.write_text(yaml.safe_dump(recipe, sort_keys=False))
+    master = load_config_files([str(project / "configs/master.yaml")])
+    runners = load_runner_file(str(project / "configs/runners.yaml"))
+    [row, *_] = generate_config_matrix(["multi"], master, runners, eval_mode="none", root=project)
+
+    with pytest.raises(ValueError, match=r"disagg\.yaml:override_a"):
+        recipe_fingerprint(row, project)
+
+
 def test_the_planner_binds_a_script_installed_version_from_the_row(project):
     edit(project, f"{MULTI}/disagg.yaml", lambda recipe: recipe["base"].update(
         setup_script="vllm-router.sh"))  # fmt: skip
