@@ -13567,5 +13567,5 @@
     - minimaxm31flash-fp4-gb200-dynamo-sglang-agentic-dspark-agg-n1121
   scenario-type: [agentic-coding]
   description:
-    - "Add MiniMax-M3.1-Flash NVFP4 GB200 Dynamo SGLang aggregated TP4 AgentX points at concurrency 1, 8 and 15 on a new key with a staging image. Published keys are unchanged and not rerun."
+    - "Add MiniMax-M3.1-Flash NVFP4 GB200 Dynamo SGLang aggregated TP4 AgentX points at concurrency 1, 8 and 15 on a new key with a staging image; the Dynamo frontend runs the reasoning and tool-call parsers. Published keys are unchanged and not rerun."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5294
