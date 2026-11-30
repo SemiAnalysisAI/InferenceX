@@ -49,8 +49,6 @@ base:
       nodes: 1
       env:
         PYTHONNOUSERSITE: '1'
-        # Serve from the pre-seeded shared HF cache with no Hub API calls.
-        HF_HUB_OFFLINE: '1'
         TOKENSPEED_QWEN4_EXP_QSA_TOPK_PATH: auto
         # A 2 GB score budget keeps QSA prefill top-k on the single-pass logits path.
         TOKENSPEED_QWEN4_EXP_QSA_MAX_LOGITS_MB: '2048'
