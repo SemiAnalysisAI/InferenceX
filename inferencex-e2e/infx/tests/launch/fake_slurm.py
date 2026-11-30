@@ -8,11 +8,15 @@ on a developer machine.
 
 from __future__ import annotations
 
+import atexit
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import sys
+import tempfile
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -34,7 +38,7 @@ esac
 printf '%s\n' "$*" >> "$FAKE_LOG_DIR/uv.log"
 if [[ "$1" == venv ]]; then
   dest="${@: -1}"; mkdir -p "$dest/bin"
-  printf '#!/bin/bash\nexec "%s" "$@"\n' "$FAKE_PYTHON" > "$dest/bin/python"; chmod +x "$dest/bin/python"
+  ln -f "${0%/*}/.venv-python" "$dest/bin/python"
 fi
 """,
     "make": r"""
@@ -195,18 +199,46 @@ print("4242")
 """
 
 
-def install_fakes(directory: Path) -> Path:
-    """Write the fake binaries into ``directory`` and return it."""
-    directory.mkdir(parents=True, exist_ok=True)
-    for name, body in _BASH_FAKES.items():
-        binary = directory / name
-        binary.write_text(f"#!/bin/bash\n{body.strip()}\n")
-        binary.chmod(0o755)
+def _texts() -> dict[str, str]:
+    """Each fake's file name and text. ``uv venv`` links ``.venv-python`` as the venv's python."""
+    texts = {name: f"#!/bin/bash\n{body.strip()}\n" for name, body in _BASH_FAKES.items()}
     for name, body in {"srtctl": _SRTCTL, "sbatch": _SBATCH}.items():
-        binary = directory / name
-        binary.write_text(f"#!/bin/sh\nexec {shlex.quote(sys.executable)} -c {shlex.quote(body.lstrip())} \"$@\"\n")
-        binary.chmod(0o755)
+        command = f"exec {shlex.quote(sys.executable)} -c {shlex.quote(body.lstrip())}"
+        texts[name] = f'#!/bin/sh\n{command} "$@"\n'
+    texts[".venv-python"] = f'#!/bin/bash\nexec "{sys.executable}" "$@"\n'
+    return texts
+
+
+@cache
+def _masters() -> Path:
+    """This process's read-only fakes, written once.
+
+    macOS assesses each newly written executable on its first run, about 25 ms apiece, and a
+    hard link shares the assessed file. Read-only, so a test can only replace its own link.
+    """
+    masters = Path(tempfile.mkdtemp(prefix="infx-fakes-"))
+    atexit.register(shutil.rmtree, masters, ignore_errors=True)
+    for name, text in _texts().items():
+        (masters / name).write_text(text)
+        (masters / name).chmod(0o555)
+    return masters
+
+
+def install_fakes(directory: Path) -> Path:
+    """Link the fake binaries into ``directory`` and return it."""
+    directory.mkdir(parents=True, exist_ok=True)
+    masters = _masters()
+    for name in _texts():
+        (directory / name).hardlink_to(masters / name)
     return directory
+
+
+def replace_fake(directory: Path, name: str, text: str) -> None:
+    """Make ``directory``'s fake ``name`` an executable with ``text``, leaving other tests' alone."""
+    binary = directory / name
+    binary.unlink(missing_ok=True)
+    binary.write_text(text)
+    binary.chmod(0o755)
 
 
 def _sandboxed(value: str, sandbox: Path) -> str:
@@ -285,7 +317,6 @@ def base_env(*, fakes: Path, logs: Path, workspace: Path, sandbox: Path) -> dict
         USER="runner",
         GITHUB_WORKSPACE=str(workspace),
         FAKE_LOG_DIR=str(logs),
-        FAKE_PYTHON=sys.executable,
         FAKE_SRT_COMMIT="0123456789abcdef0123456789abcdef01234567",
         ENROOT_IMPORT_TIME_LIMIT="10",
         SALLOC_TIME_LIMIT="10",
