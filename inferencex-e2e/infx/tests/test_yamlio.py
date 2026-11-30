@@ -140,3 +140,42 @@ def test_nesting_within_pyyamls_reach_loads_whole():
     while isinstance(loaded, list):
         depth, loaded = depth + 1, loaded[0]
     assert (depth, loaded) == (300, "x")
+
+
+def test_safe_load_after_a_unique_key_load_of_the_same_text_is_independent_of_it():
+    accepted = "env: &e {A: '1'}\nroles: {agg: {env: *e}}\n"
+    rejected = "a: 1\na: 2\n"
+    first = yamlio.load(accepted, yamlio.UniqueKeySafeLoader)
+    first["env"]["A"] = "changed"
+    with pytest.raises(yaml.YAMLError, match="found duplicate key 'a'"):
+        yamlio.load(rejected, yamlio.UniqueKeySafeLoader)
+
+    loaded = yamlio.safe_load(accepted)
+
+    assert (loaded, loaded["env"] is loaded["roles"]["agg"]["env"]) == (
+        {"env": {"A": "1"}, "roles": {"agg": {"env": {"A": "1"}}}},
+        True,
+    )
+    assert yamlio.safe_load(rejected) == {"a": 2}
+
+
+def test_repeated_stream_loads_return_independent_values(tmp_path):
+    path = tmp_path / "runners.yaml"
+    path.write_text("labels:\n  h100: [a, b]\n")
+    with path.open() as stream:
+        first = yamlio.load(stream, yamlio.UniqueKeySafeLoader)
+    first["labels"]["h100"].append("c")
+
+    with path.open() as stream:
+        assert yamlio.load(stream, yamlio.UniqueKeySafeLoader) == {"labels": {"h100": ["a", "b"]}}
+
+
+def test_unique_key_loader_rejects_merge_keys_a_merging_loader_accepted_first():
+    text = "base: &b {x: 1}\nk: {<<: *b, y: 2}\n"
+
+    assert yamlio.load(text, yamlio.UniqueKeySafeLoader) == {
+        "base": {"x": 1},
+        "k": {"x": 1, "y": 2},
+    }
+    with pytest.raises(yaml.constructor.ConstructorError, match="tag:yaml.org,2002:merge"):
+        yamlio.load(text, yamlio.UniqueKeyLoader)

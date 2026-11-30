@@ -5,7 +5,9 @@ from __future__ import annotations
 import contextlib
 import functools
 import io
-from collections.abc import Iterator
+import threading
+from collections import OrderedDict
+from collections.abc import Callable, Iterator
 from typing import IO, Any
 
 import yaml
@@ -16,7 +18,7 @@ from infx import fastcopy
 
 _MERGE_TAG = "tag:yaml.org,2002:merge"
 _VALUE_TAG = "tag:yaml.org,2002:value"
-_CACHED_TEXT_CHARACTERS = 128 * 1024
+_CACHED_TEXTS = 512
 _NATIVE_DEPTH = 200
 _LOADER_TABLES = (
     "yaml_constructors",
@@ -108,26 +110,51 @@ def _yaml_load(stream: str | bytes | IO[Any], loader: type) -> Any:
     return yaml.load(retry, Loader=loader)  # noqa: S506
 
 
-@functools.lru_cache(maxsize=512)
-def _parse(text: str, loader: type) -> Any:
-    """Return ``yaml.load(text, Loader=loader)``, parsed once per text and loader."""
-    return _yaml_load(text, loader)
+_parsed: OrderedDict[tuple[str, type], Any] = OrderedDict()
+_parsed_lock = threading.Lock()
+
+
+def _parse(text: str, stream: Callable[[], str | IO[str]], loader: type) -> Any:
+    """Return ``yaml.load(stream(), Loader=loader)`` for a ``stream()`` that holds ``text``.
+
+    Each text is parsed once per process and loader while it is among the last 512 parsed, and
+    a ``SafeLoader`` text takes the value ``UniqueKeySafeLoader`` built from it, the same value
+    wherever that stricter loader accepts a text. Only values are kept: a text that fails raises
+    again on every load.
+    """
+    keys = [(text, loader), *([(text, UniqueKeySafeLoader)] if loader is yaml.SafeLoader else [])]
+    with _parsed_lock:
+        for key in keys:
+            if key in _parsed:
+                _parsed.move_to_end(key)
+                return _parsed[key]
+    value = _yaml_load(stream(), loader)
+    with _parsed_lock:
+        _parsed[text, loader] = value
+        if len(_parsed) > _CACHED_TEXTS:
+            _parsed.popitem(last=False)
+    return value
 
 
 def load(stream: str | IO[str], loader: type = yaml.SafeLoader) -> Any:
     """Return what ``yaml.load(stream, Loader=loader)`` returns or raises.
 
-    A ``str`` of at most 128 KiB is parsed once per process and loader, and every call gets a
-    fresh deep copy. Streams and larger texts are parsed on each call. Constructors added to a
-    loader after it parsed a text do not apply to that cached text.
+    A ``str``, or the text a text stream holds, is parsed once per process and loader, and
+    every call gets a fresh deep copy. Constructors added to a loader after it parsed a text do
+    not apply to that cached text. Other streams are parsed on each call.
     """
-    if type(stream) is not str or len(stream) > _CACHED_TEXT_CHARACTERS:
+    if type(stream) is str:
+        text, replay = stream, functools.partial(str, stream)
+    elif isinstance(stream, io.TextIOBase):
+        text = stream.read()
+        replay = functools.partial(_replay, stream, text)
+    else:
         return _yaml_load(stream, loader)
-    value = _parse(stream, loader)
+    value = _parse(text, replay, loader)
     try:
         return fastcopy.deepcopy(value)
     except RecursionError:
-        return _yaml_load(stream, loader)
+        return _yaml_load(replay(), loader)
 
 
 def safe_load(stream: str | IO[str]) -> Any:
