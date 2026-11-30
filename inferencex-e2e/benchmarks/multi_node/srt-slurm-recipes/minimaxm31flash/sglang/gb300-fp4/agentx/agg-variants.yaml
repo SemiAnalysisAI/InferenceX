@@ -243,3 +243,4 @@ override_tp4_c18_frontend_parsers:
         mem-fraction-static: 0.8
         dyn-reasoning-parser: minimax_m3
         dyn-tool-call-parser: minimax_m3
+        tool-call-parser: null
