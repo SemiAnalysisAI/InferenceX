@@ -1,7 +1,7 @@
 # Crusoe m6 point pd2m6c8s1_1128 (P90 interactivity 353 tok/s/user, 2,534 tok/s/GPU) as an SA recipe:
 # 1P1D c8, prefill TP8 DCP8 eager, decode TP8 max-num-seqs 1 with decode_backend latency_specialized,
 # DSpark num_speculative_tokens 7, MoRIIO WRITE mode (the m6 run used READ), no KV offload, consistent_hash router.
-# Image aigmkt/vllm:apex-di; launch scaffolding (NIC placeholders, caches) from disagg-shardq576-1p3d-ms6.yaml,
+# Image aigmkt/vllm:apex-di-2 (apex-di + seungrokj/mum#78); launch scaffolding (NIC placeholders, caches) from disagg-shardq576-1p3d-ms6.yaml,
 # setup script k31-apex-di.sh (no ShardQ image verification).
 schema: 2
 identity:
@@ -29,7 +29,7 @@ frontend:
   enable_multiple_frontends: false
   placement:
     node: head
-  container_image: registry-1.docker.io#aigmkt/vllm:sha256:92ec3334ab60b9e198fc273bb160a74791e7d118cfd2dee8d96fabd7f2d23174
+  container_image: registry-1.docker.io#aigmkt/vllm:sha256:f9f267edaebf4e9fc45d5cd6987c08a84e0e1a38dd872b0fccc7234b2a2f5dc7
   args:
     policy: consistent_hash
     prefill-policy: consistent_hash
@@ -50,7 +50,7 @@ engine:
   connector: moriio
 roles:
   prefill:
-    container: registry-1.docker.io#aigmkt/vllm:sha256:92ec3334ab60b9e198fc273bb160a74791e7d118cfd2dee8d96fabd7f2d23174
+    container: registry-1.docker.io#aigmkt/vllm:sha256:f9f267edaebf4e9fc45d5cd6987c08a84e0e1a38dd872b0fccc7234b2a2f5dc7
     nodes: 1
     workers: 1
     gpus: 8
@@ -233,7 +233,7 @@ roles:
       PYTHONNOUSERSITE: '1'
       VLLM_SERVER_DEV_MODE: '0'
       KV_OFFLOAD_BACKEND: none
-    container: registry-1.docker.io#aigmkt/vllm:sha256:92ec3334ab60b9e198fc273bb160a74791e7d118cfd2dee8d96fabd7f2d23174
+    container: registry-1.docker.io#aigmkt/vllm:sha256:f9f267edaebf4e9fc45d5cd6987c08a84e0e1a38dd872b0fccc7234b2a2f5dc7
 benchmark:
   env:
     AIPERF_BENCHMARK_GRACE_PERIOD: '30'

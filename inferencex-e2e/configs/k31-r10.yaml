@@ -326,7 +326,7 @@ kimik31-r10-1p2d-ms16:
 # 1P1D c8 with decode max-num-seqs 1: the Crusoe m6 point pd2m6c8s1_1128 (P90 interactivity 353 tok/s/user),
 # on aigmkt/vllm:apex-di.
 kimik31-r10-1p1d-c8-dseqs1:
-  image: aigmkt/vllm@sha256:92ec3334ab60b9e198fc273bb160a74791e7d118cfd2dee8d96fabd7f2d23174
+  image: aigmkt/vllm@sha256:f9f267edaebf4e9fc45d5cd6987c08a84e0e1a38dd872b0fccc7234b2a2f5dc7
   model: moonshotai/Kimi-K3.1-Pro
   model-prefix: kimik3.1
   runner: cluster:mi355x-amds
