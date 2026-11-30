@@ -65,7 +65,8 @@ base:
         served-model-name: MiniMaxAI/MiniMax-M3.1-Flash
         trust-remote-code: true
         reasoning-parser: minimax-m3
-        tool-call-parser: minimax-m3
+        dyn-reasoning-parser: minimax_m3
+        dyn-tool-call-parser: minimax_m3
         moe-runner-backend: flashinfer_trtllm_routed
         speculative-algorithm: DSPARK
         speculative-dspark-block-size: 7
