@@ -1,16 +1,19 @@
 """Tests for changelog-driven sweep generation."""
 
+import contextlib
 import io
 import json
 import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 import yaml
+from hypothesis import assume, given, settings, strategies as st
 
 from infx.matrix import plan as process_changelog
 from infx.matrix import revision
@@ -1009,3 +1012,55 @@ def test_added_lines_keep_an_added_line_that_starts_with_pluses(commit_changelog
     base = commit_changelog("- a\n")
     head = commit_changelog("- a\n++ b\n")
     assert process_changelog.get_added_lines(base, head, "perf-changelog.yaml") == "++ b"
+
+
+CHANGELOG_LINE = st.builds(
+    str.__add__,
+    st.sampled_from(["", "- ", "--", "---", "+", "++", "+++", "@@ "]),
+    st.text(alphabet="-+@ ab:#", max_size=4),
+)
+
+
+def _scratch_changelog_commits(root, *texts):
+    def git(*args):
+        return subprocess.run(
+            ["git", *args], cwd=root, check=True, capture_output=True, text=True,
+        ).stdout.strip()
+
+    git("init", "-q")
+    git("config", "user.name", "Test")
+    git("config", "user.email", "test@example.com")
+    shas = []
+    for text in texts:
+        (root / "perf-changelog.yaml").write_text(text)
+        git("add", ".")
+        git("commit", "-qm", "changelog", "--allow-empty")
+        shas.append(git("rev-parse", "HEAD"))
+    return shas
+
+
+@settings(max_examples=12)
+@given(
+    kept=st.lists(CHANGELOG_LINE, min_size=1, max_size=4),
+    appended=st.lists(CHANGELOG_LINE.filter(str.strip), min_size=1, max_size=4),
+    data=st.data(),
+)
+def test_added_lines_are_the_appended_lines_and_any_deletion_is_rejected(kept, appended, data):
+    head = list(kept)
+    non_blank = [line for line in kept if line.strip()]
+    deleted = non_blank and data.draw(st.booleans())
+    if deleted:
+        gone = data.draw(st.sampled_from(non_blank))
+        assume(gone not in appended)
+        head.remove(gone)
+    with tempfile.TemporaryDirectory() as tmp, contextlib.chdir(tmp):
+        base, head_sha = _scratch_changelog_commits(
+            Path(tmp), "".join(f"{line}\n" for line in kept),
+            "".join(f"{line}\n" for line in head + appended),
+        )
+        if deleted:
+            with pytest.raises(ValueError, match="Deletions are not allowed"):
+                process_changelog.get_added_lines(base, head_sha, "perf-changelog.yaml")
+        else:
+            added = process_changelog.get_added_lines(base, head_sha, "perf-changelog.yaml")
+            assert added == "\n".join(appended)
