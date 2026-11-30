@@ -1088,21 +1088,26 @@ CHANGELOG_LINE = st.builds(
 
 
 def _scratch_changelog_commits(root, *texts):
-    def git(*args):
-        return subprocess.run(
-            ["git", *args], cwd=root, check=True, capture_output=True, text=True,
-        ).stdout.strip()
+    """Commit each of ``texts`` as perf-changelog.yaml in turn in a new repository at ``root``.
 
-    git("init", "-q")
-    git("config", "user.name", "Test")
-    git("config", "user.email", "test@example.com")
-    shas = []
-    for text in texts:
-        (root / "perf-changelog.yaml").write_text(text)
-        git("add", ".")
-        git("commit", "-qm", "changelog", "--allow-empty")
-        shas.append(git("rev-parse", "HEAD"))
-    return shas
+    One ``git fast-import`` writes every commit, so an example spawns two processes, not nine.
+    """
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+    stream = b""
+    for mark, text in enumerate(texts, start=1):
+        content = text.encode()
+        stream += (
+            f"commit refs/heads/main\nmark :{mark}\n"
+            "committer Test <test@example.com> 0 +0000\ndata 9\nchangelog\n"
+            f"M 100644 inline perf-changelog.yaml\ndata {len(content)}\n"
+        ).encode() + content + b"\n"
+    marks = root / ".git/scratch-marks"
+    subprocess.run(
+        ["git", "fast-import", "--quiet", f"--export-marks={marks}"],
+        cwd=root, input=stream, check=True,
+    )  # fmt: skip
+    shas = dict(line.split() for line in marks.read_text().splitlines())
+    return [shas[f":{mark}"] for mark in range(1, len(texts) + 1)]
 
 
 @settings(max_examples=12)
