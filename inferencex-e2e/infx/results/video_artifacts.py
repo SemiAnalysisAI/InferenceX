@@ -147,13 +147,17 @@ def validate_video_artifacts(
             run = read_object(bundle / cell["run"]["path"])
             if read_object(bundle / cell["power"]["path"]).get("valid") is not True:
                 raise ValueError(f"{name}: invalid native power measurement")
-            # The sweep manifest row, not the bundle, names the framework, so a dropped
-            # attestation is caught.
+            # The sweep manifest row, not the bundle, names the framework, so a dropped or
+            # foreign attestation is caught.
             if row["framework"] not in UNATTESTED and "attestation" not in cell:
                 raise ValueError(f"{name}: missing engine work attestation")
             if "attestation" in cell:
                 attestation = read_object(bundle / _reference(inventory, cell["attestation"]))
-                if attestation.get("valid") is not True:
+                if (
+                    attestation.get("valid") is not True
+                    or attestation.get("runtime") != row["framework"]
+                    or attestation.get("bundle_type") != "h3_work_attestation"
+                ):
                     raise ValueError(f"{name}: engine work attestation failed")
             plan = run.get("plan")
             plan_sha = hashlib.sha256(
@@ -171,10 +175,18 @@ def validate_video_artifacts(
                 or plan.get("model_id") != row["model"]
             ):
                 raise ValueError(f"{name}: selected workload plan mismatch")
+            repetitions, cases = plan.get("repetitions"), plan.get("cases")
+            if (
+                not isinstance(repetitions, int)
+                or repetitions <= 0
+                or not isinstance(cases, list)
+                or not cases
+            ):
+                raise ValueError(f"{name}: invalid measured workload population")
             expected_slots = {
                 f"measurement-r{repetition:03d}-c{index:03d}": {**case, "repetition": repetition}
-                for repetition in range(1, plan["repetitions"] + 1)
-                for index, case in enumerate(plan["cases"], 1)
+                for repetition in range(1, repetitions + 1)
+                for index, case in enumerate(cases, 1)
             }
             summary = run.get("summary", {})
             measured = [r for r in run.get("records", []) if r.get("phase") == "measurement"]

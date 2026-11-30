@@ -648,7 +648,10 @@ def test_startup_failure_preserves_declared_plan_and_engine_identity(tmp_path, s
         ("population", "request population"),
         ("missing_media", "reference mismatch"),
         ("power", "invalid native power"),
+        ("empty_plan", "invalid measured workload population"),
         ("attestation", "work attestation failed"),
+        ("runtime", "work attestation failed"),
+        ("bundle_type", "work attestation failed"),
         ("receipt", "missing engine work attestation"),
         ("head", "CI identity mismatch"),
     ],
@@ -664,8 +667,8 @@ def test_reuse_rejects_resealed_bundles_with_altered_evidence(tmp_path, fault, m
     reference = (
         None
         if fault == "head"
-        else cell[fault]
-        if fault in ("power", "attestation", "receipt")
+        else cell["attestation" if fault in ("runtime", "bundle_type") else fault]
+        if fault in ("power", "attestation", "receipt", "runtime", "bundle_type")
         else cell["run"]
     )
     path = bundle / ("manifest.json" if reference is None else reference["path"])
@@ -673,10 +676,17 @@ def test_reuse_rejects_resealed_bundles_with_altered_evidence(tmp_path, fault, m
     if fault == "population":
         doc["summary"].update(scheduled=1, valid=1)
         doc["records"] = doc["records"][:1]
+    elif fault == "empty_plan":
+        doc["plan"]["repetitions"] = 0
+        doc["plan_sha256"] = video_spec.plan_sha256(doc["plan"])
+        doc["records"] = [r for r in doc["records"] if r.get("phase") != "measurement"]
+        doc["summary"].update(scheduled=0, valid=0)
     elif fault == "missing_media":
         doc["records"][0]["artifact_path"] = "artifacts/missing.mp4"
     elif fault in ("power", "attestation"):
         doc["valid"] = False
+    elif fault in ("runtime", "bundle_type"):
+        doc[fault] = "other"
     elif fault == "receipt":
         del doc["attestation"], cell["attestation"]
     else:
