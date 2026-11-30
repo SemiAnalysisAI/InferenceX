@@ -1,7 +1,46 @@
+import itertools
+
 import pytest
 import yaml
 
 from infx import yamlio
+from infx.tests.object_graphs import graphs, mutable_parts, same_graph
+
+LOADERS = (yaml.SafeLoader, yamlio.UniqueKeyLoader, yamlio.UniqueKeySafeLoader)
+
+
+def outcome(load, text, loader):
+    try:
+        return "value", load(text, loader)
+    except yaml.YAMLError as error:
+        return "error", (type(error), str(error))
+
+
+def assert_loads_as_pyyaml(text):
+    for loader in LOADERS:
+        kind, expected = outcome(lambda t, l: yaml.load(t, Loader=l), text, loader)  # noqa: S506
+        results = [outcome(yamlio.load, text, loader) for _ in range(2)]
+        for result in results:
+            assert result[0] == kind, (loader, text)
+            if kind == "error":
+                assert result[1] == expected, (loader, text)
+            else:
+                assert same_graph(result[1], expected), (loader, text)
+        if kind == "value":
+            assert not mutable_parts(results[0][1]) & mutable_parts(results[1][1]), (loader, text)
+
+
+def test_every_short_text_loads_as_pyyaml_loads_it_on_a_miss_and_a_hit():
+    alphabet = "a1:- \n&*[]{},!?<|#"
+    for length in range(4):
+        for chars in itertools.product(alphabet, repeat=length):
+            assert_loads_as_pyyaml("".join(chars))
+
+
+def test_every_small_shared_or_cyclic_graph_round_trips_as_pyyaml_loads_it():
+    for root in graphs(("dict", "list"), max_containers=2, max_slots=1):
+        assert_loads_as_pyyaml(yaml.safe_dump(root))
+        assert_loads_as_pyyaml(yaml.safe_dump(root, default_flow_style=True))
 
 
 def test_stream_errors_name_the_file_with_pyyamls_wording(tmp_path):

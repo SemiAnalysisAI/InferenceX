@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import itertools
+
 import subprocess
 
 import pytest
@@ -217,6 +219,68 @@ def test_raw_correction_rejects_whitespace_only_history_change() -> None:
             additions=0,
             corrections=1,
         )
+
+
+CANONICAL = "https://github.com/SemiAnalysisAI/InferenceX/pull/{}"
+HISTORY_EDITS = {
+    "none": (lambda raw: raw, True),
+    "canonical link fix": (lambda raw: raw.replace(CANONICAL.format(1), CANONICAL.format(9)), True),
+    "placeholder link": (lambda raw: raw.replace(CANONICAL.format(1), "XXX"), False),
+    "quoted same link": (lambda raw: raw.replace(CANONICAL.format(1), f'"{CANONICAL.format(1)}"'), False),
+    "description": (lambda raw: raw.replace("Update k1", "Update k1!"), False),
+    "trailing space": (lambda raw: raw.replace("  description:\n", "  description: \n"), False),
+    "link fix and space": (
+        lambda raw: raw.replace(CANONICAL.format(1), CANONICAL.format(9)).replace(
+            "  description:\n", "  description: \n"
+        ),
+        False,
+    ),
+    "entry inserted first": (lambda raw: raw_block("k0", CANONICAL.format(5)) + "\n" + raw, False),
+}
+APPENDED_LINKS = {"own": CANONICAL.format(7), "placeholder": "XXX", "other PR": CANONICAL.format(8)}
+
+
+def raw_block(key: str, link: str) -> str:
+    return f'- config-keys:\n    - {key}\n  description:\n    - "Update {key}"\n  pr-link: {link}\n'
+
+
+def accepts(base: str, head: str, pr_number: int | None) -> bool:
+    try:
+        additions, corrections = compare_entries(
+            parse_changelog(base.encode(), "base"), parse_changelog(head.encode(), "head"), pr_number
+        )
+        validate_raw_change(base.encode(), head.encode(), len(additions), corrections)
+    except ChangelogValidationError:
+        return False
+    return True
+
+
+@pytest.mark.parametrize("pr_number", [None, 7])
+@pytest.mark.parametrize("base_ends_blank", [False, True])
+def test_validator_accepts_exactly_appends_and_link_fixes_of_a_bounded_edit_space(
+    pr_number: int | None, base_ends_blank: bool
+) -> None:
+    base = raw_block("k1", CANONICAL.format(1)) + ("\n" if base_ends_blank else "")
+    blank_line = "" if base_ends_blank else "\n"
+    allowed_links = {"own", "other PR"} if pr_number is None else {"own", "placeholder"}
+    for (edit, history_ok), count in itertools.product(HISTORY_EDITS.values(), range(3)):
+        for links in itertools.product(APPENDED_LINKS, repeat=count):
+            blocks = [raw_block(f"n{i}", APPENDED_LINKS[name]) for i, name in enumerate(links)]
+            for first, between, tail in itertools.product(("", "\n", "\n\n"), repeat=3):
+                if (count < 2 and between) or (not count and first):
+                    continue
+                head = edit(base) + (first + between.join(blocks) if blocks else "") + tail
+                if not count:
+                    expected = history_ok and not tail
+                else:
+                    expected = (
+                        edit(base) == base
+                        and first == blank_line
+                        and (count == 1 or between == "\n")
+                        and not tail
+                        and set(links) <= allowed_links
+                    )
+                assert accepts(base, head, pr_number) is expected, (head, pr_number)
 
 
 def test_matrix_compatible_check_rejects_missing_final_newline(

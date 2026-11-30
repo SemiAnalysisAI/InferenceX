@@ -187,6 +187,8 @@ def test_dominance_requires_removed_points_to_be_dominated():
         (point("c56", 13058, 114.2), "between c64 and c48"),
         (point("above", 14500, 114.2), None),
         (point("past", 5000, 140.0), None),
+        (point("on-c48", 11792, 133.7), "c48"),
+        (point("on-c64", 15322, 103.5), "c64"),
     ],
 )
 def test_dominance_covers_points_under_the_head_frontier_segment(removed, covered_by):
