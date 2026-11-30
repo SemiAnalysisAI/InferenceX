@@ -5149,7 +5149,7 @@ minimaxm31flash-fp4-b300-dynamo-vllm-agentic-dspark-disagg:
         decode: { num-worker: 1, gpus-per-worker: 4, tp: 4, ep: 4, dp-attn: true }
 
 minimaxm31flash-fp4-b300-dynamo-vllm-agentic-dspark-agg-dram:
-  image: vllm/vllm-openai:minimax-m31-flash-x86_64-cu135-f7d7346@sha256:11558bfaa7cc7827977573d707adb3764a08aedeaa2f1c2bbe9cb5a20af84518
+  image: vllm/vllm-openai:minimax-m31-flash-x86_64-cu135-9e77ae7@sha256:3103503bae604be3ee896e0b47e647c4b82130f35842e94b0bce5f21612492a2
   model: MiniMaxAI/MiniMax-M3.1-Flash
   model-prefix: minimaxm31flash
   runner: cluster:b300-dsxe

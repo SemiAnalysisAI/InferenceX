@@ -13593,3 +13593,10 @@
   description:
     - "Add MiniMax-M3.1-Flash B300 Dynamo + vLLM TP2/TP4 AgentX points with CPU KV offload."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5204
+
+- config-keys:
+    - minimaxm31flash-fp4-b300-dynamo-vllm-agentic-dspark-agg-dram
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the MiniMax-M3.1-Flash B300 vLLM CPU KV offload image from f7d7346 to 9e77ae7."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5204
