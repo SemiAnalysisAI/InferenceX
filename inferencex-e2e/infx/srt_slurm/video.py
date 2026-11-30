@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import functools
 import importlib.util
 import json
 import os
@@ -214,15 +215,26 @@ def load_spec(name: str, *, root: Path, set_id: str) -> dict[str, Any]:
     if not re.fullmatch(r"[A-Za-z0-9_-]+", set_id):
         raise ValueError(f"VIDEO_SET must name a workload set of {name}: {set_id!r}")
     helper = path.with_name("video_spec.py")
+    return deepcopy(_spec_plan(helper, path, helper.read_bytes(), path.read_bytes(), set_id))
+
+
+@functools.lru_cache(maxsize=64)
+def _spec_plan(
+    helper: Path, path: Path, helper_source: bytes, source: bytes, set_id: str
+) -> dict[str, Any]:
+    """``load_spec``'s plan from the helper and spec with these contents, computed once per
+    process. Callers copy it."""
     module_spec = importlib.util.spec_from_file_location("video_workload_spec", helper)
     if module_spec is None or module_spec.loader is None:
         raise ValueError(f"cannot load workload helper: {helper}")
     module = importlib.util.module_from_spec(module_spec)
     module_spec.loader.exec_module(module)
-    source = module.load_spec(path)
-    if set_id not in source["sets"]:
-        raise ValueError(f"VIDEO_SET {set_id!r} is not defined in {name}")
-    plan = module.plan_for(source, set_id)
+    spec = module.load_spec(path)
+    if set_id not in spec["sets"]:
+        raise ValueError(f"VIDEO_SET {set_id!r} is not defined in {path.name}")
+    plan = module.plan_for(spec, set_id)
+    if (helper.read_bytes(), path.read_bytes()) != (helper_source, source):
+        raise RuntimeError(f"{path} or {helper} changed while it was loaded")
     return {"plan": plan, "plan_sha256": module.plan_sha256(plan)}
 
 
