@@ -2659,6 +2659,20 @@ class TestAgenticGeneration:
         assert evals
         assert all("require-power" not in row for row in evals)
 
+    def test_every_agentic_row_runs_its_search_space_spec_decoding(
+        self, agentic_config, sample_runner_config, generate_agentic_sweep,
+    ):
+        config, benchmark = agentic_config
+        specs = ["none", "mtp", "draft_model"]
+        entry = next(iter(config.values()))
+        entry["scenarios"]["agentic-coding"][0]["search-space"] = [
+            {**benchmark, "spec-decoding": spec, "conc-list": [4, 8]} for spec in specs
+        ]
+        rows = generate_agentic_sweep(config, sample_runner_config)
+        assert sorted(row["spec-decoding"] for row in rows) == sorted(specs * 2)
+        identities = {(row["spec-decoding"], json.dumps(row["conc"])) for row in rows}
+        assert len(identities) == len(rows)
+
     def test_point_order_and_input_preservation(
         self, agentic_config, sample_runner_config, generate_agentic_sweep,
     ):

@@ -445,3 +445,38 @@ def test_na_rows_marked_with_the_pass_emoji_still_publish_as_passing(case):
     body, status = signoff_publish.verdict_body(content, SHA, KEY)
     assert status == "success"
     assert signoff_publish.parse_verdict(body.split("\n", 1)[1])[0] == statuses
+
+
+WARN_CHECKS = {4, 13, 14, 15, 16, 18}
+NO_FAIL_CHECKS = {4, 14, 15, 16}
+EMOJI = {"PASS": "✅", "N/A": "➖", "WARN": "⚠️", "FAIL": "❌"}  # noqa: RUF001
+
+
+@st.composite
+def allowed_verdicts(draw):
+    # The worst status any row may take, so passing, warning and failing verdicts are all common.
+    worst = draw(st.sampled_from(["PASS", "WARN", "FAIL"]))
+    statuses = {}
+    for check in signoff_publish.CHECKS:
+        options = ["PASS", "N/A"]
+        options += ["WARN"] if check in WARN_CHECKS and worst != "PASS" else []
+        options += ["FAIL"] if check not in NO_FAIL_CHECKS and worst == "FAIL" else []
+        statuses[check] = draw(st.sampled_from(options))
+    values = set(statuses.values())
+    header = REJECT if "FAIL" in values else WARN if "WARN" in values else PASS
+    rows = [
+        f"{EMOJI[status]} Check {check} (Requirement): {status} — Reason {check}."
+        for check, status in statuses.items()
+    ]
+    return statuses, header + "\n\n" + "\n".join(draw(st.permutations(rows)))
+
+
+@given(allowed_verdicts())
+def test_any_allowed_verdict_publishes_with_its_severity_and_only_its_own_notices(case):
+    statuses, content = case
+    body, status = signoff_publish.verdict_body(content, SHA, KEY)
+    values = set(statuses.values())
+    assert status == ("failure" if "FAIL" in values else "warning" if "WARN" in values else "success")
+    assert "did not produce a valid verdict" not in body
+    assert (signoff_publish.ESCALATION in body) == (statuses[14] == "WARN")
+    assert (signoff_publish.NVIDIA_OVERVIEW_WARNING in body) == (statuses[16] == "WARN")
