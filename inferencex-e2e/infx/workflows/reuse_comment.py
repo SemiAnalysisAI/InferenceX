@@ -21,7 +21,12 @@ BOT_STATUS = ("+1", "-1")
 
 
 def warn_outside_pr(
-    repo: str, pr_number: int, comment: dict[str, Any], run: dict[str, Any], token: str
+    repo: str,
+    pr_number: int,
+    comment: dict[str, Any],
+    run: dict[str, Any],
+    head_sha: str,
+    token: str,
 ) -> None:
     """Post a warning comment once for a reuse source outside the PR."""
     marker = f"<!-- reuse-outside-pr request={comment['id']} run={run['id']} -->"
@@ -31,7 +36,6 @@ def warn_outside_pr(
         for c in comments
     ):
         return
-    head_sha = str(run.get("head_sha") or "")
     source_pr = reuse.run_pr_number(repo, run, token)
     origin_en = f"from PR #{source_pr}, " if source_pr else ""
     origin_zh = f"来自 PR #{source_pr}，" if source_pr else ""
@@ -75,24 +79,24 @@ def acknowledge(repo: str, event: dict[str, Any], token: str) -> int:
         return 0
 
     try:
-        allowed = set(reuse.DEFAULT_ALLOWED_AUTHOR_ASSOCIATIONS)
-        if comment.get("author_association") not in allowed:
-            raise RuntimeError("Reuse requires an OWNER, MEMBER, or COLLABORATOR request.")
+        login = str((comment.get("user") or {}).get("login") or "")
+        if not login or not reuse.can_authorize_reuse(repo, login, token):
+            raise RuntimeError("Reuse requires a request from a user with write access.")
         matched, pinned_run_id = reuse.parse_reuse_command(body)
         if not matched:
             raise RuntimeError("Usage: /use <run_id> or /reuse-sweep-run [run_id]")
-        selected, _ = reuse.find_reuse_request(repo, pr_number, token, "/reuse-sweep-run", allowed)
+        selected, _ = reuse.find_reuse_request(repo, pr_number, token, "/reuse-sweep-run")
         if selected is None or selected.get("id") != comment_id:
             raise RuntimeError("A newer reuse request supersedes this comment.")
         pr = github.api(repo, f"/pulls/{pr_number}", token)
         if pr.get("state") != "open":
             raise RuntimeError(f"PR #{pr_number} is not open.")
         run = reuse.resolve_reusable_run(repo, "run-sweep.yml", pr_number, pr, token, pinned_run_id)
-        head_sha = str(run.get("head_sha") or "")
+        head_sha = reuse.source_head_sha(repo, run, token)
         outside_pr = head_sha not in reuse.pr_commit_shas(repo, pr_number, token)
 
         latest = github.api(repo, comment_path, token)
-        selected, _ = reuse.find_reuse_request(repo, pr_number, token, "/reuse-sweep-run", allowed)
+        selected, _ = reuse.find_reuse_request(repo, pr_number, token, "/reuse-sweep-run")
         if (
             any(latest.get(key) != comment.get(key) for key in ("body", "updated_at"))
             or selected is None
@@ -109,7 +113,7 @@ def acknowledge(repo: str, event: dict[str, Any], token: str) -> int:
         message = f"Reuse accepted / 复用请求已接受: PR #{pr_number}, run {run['id']} ({run['conclusion']})."
         if outside_pr:
             try:
-                warn_outside_pr(repo, pr_number, comment, run, token)
+                warn_outside_pr(repo, pr_number, comment, run, head_sha, token)
             except Exception as exc:  # noqa: BLE001
                 print(f"::warning::Could not post outside-PR warning comment: {exc}")
             print(

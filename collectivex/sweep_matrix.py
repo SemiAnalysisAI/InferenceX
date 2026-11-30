@@ -44,29 +44,45 @@ BACKEND_PRECISIONS = {
     "deepep-v2": ("bf16", "fp8"),
     "mori": ("bf16", "fp8"),
     "uccl-ep": ("bf16", "fp8"),
-    # Native DS_FP8E3M4 dispatch, low-latency decode only (the mode/phase gate below), and off
-    # every deployed path -- see OFF_PATH_PRECISIONS.
+    # Native DS_FP8E3M4 dispatch, low-latency prefill and decode (the mode gate below).
     "nccl-ep": ("bf16", "fp8"),
     # FlashInfer FP8 is dispatch-side only (scales as a fourth payload, combine stays BF16),
     # and uses the same per-128-block e4m3 recipe as deepep-v2/uccl-ep so the axis is
     # comparable. vLLM selects it on this transport for DeepSeek blockwise FP8 from v0.29.0.
     "flashinfer-ep": ("bf16", "fp8"),
 }
-# Precisions a backend REALIZES but that no serving engine can select on that transport. Kept
-# out of the default matrix so a production sweep measures deployable configurations, and still
-# reachable by naming the precision explicitly (`--precisions fp8`) for transport comparison.
-# TensorRT-LLM, the one engine with an NCCL EP selector, never asks NCCL EP to quantize: its NcclEP
-# sends DeepSeek-FP8 activations in BF16 (`uses_internal_fp8_dispatch = False`), so nccl-ep's
-# DS_FP8E3M4 row is the library's. Declared here rather than on the adapter because this
-# generator must resolve the matrix with no vendor imports.
-OFF_PATH_PRECISIONS = {"nccl-ep": ("fp8",)}
 # Short shard-ID slug per non-normal mode. Normal-mode shard IDs carry no mode
 # segment so existing references stay valid; a low-latency shard adds "-ll".
 _MODE_SLUG = {"low-latency": "ll"}
 
 
+def _mode_phases() -> dict[str, dict[str, list[str]]]:
+    """Resolve backend phase overrides over the shared mode schedule."""
+    overrides = SWEEP.get("backend_mode_phases", {})
+    if not isinstance(overrides, dict):
+        raise SystemExit("backend_mode_phases must be an object")
+    for backend, modes in overrides.items():
+        if backend not in SWEEP_BACKENDS:
+            raise SystemExit(f"unknown backend_mode_phases backend {backend!r}")
+        if not isinstance(modes, dict):
+            raise SystemExit(f"backend_mode_phases[{backend!r}] must be an object")
+        for mode, phases in modes.items():
+            if mode not in SWEEP["modes"]:
+                raise SystemExit(f"unknown backend_mode_phases mode {mode!r}")
+            if not isinstance(phases, list) or any(
+                not isinstance(phase, str) or phase not in SWEEP["workload"]["token_ladders"]
+                for phase in phases
+            ):
+                raise SystemExit(f"invalid backend_mode_phases phases for {backend!r}/{mode!r}")
+    return {
+        backend: {mode: overrides.get(backend, {}).get(mode, phases)
+                  for mode, phases in SWEEP["modes"].items()}
+        for backend in SWEEP_BACKENDS
+    }
+
+
 def _ll_runnable(platform: dict[str, Any], backend: str, ep: int) -> bool:
-    """Whether this SKU/backend/EP cell can run the low-latency decode kernels.
+    """Whether this SKU/backend/EP cell can run the low-latency kernels.
 
     Capability is data-driven from the platform registry's optional ``ll_backends``
     map (backend -> runnable EP degrees), mirroring ``backends`` for normal mode. A SKU
@@ -127,8 +143,11 @@ def _shard(sku: str, shard_id: str, backend: str, cases: list[dict[str, Any]],
     return {
         "id": shard_id,
         "sku": sku,
-        # runs-on label: the SKU unless the registry names the pool's runners.
+        # runs-on labels: the SKU unless the registry names the pool's runners, plus the partition
+        # label on pools whose runners are split by Slurm partition.
         "runner": PLATFORMS[sku].get("runner_label", sku),
+        "runner_partition": (f"partition:{PLATFORMS[sku]['runner_partition']}"
+                             if "runner_partition" in PLATFORMS[sku] else ""),
         "backend": backend,
         "launcher": PLATFORMS[sku]["launcher"],
         **{field: first[field] for field in ("nodes", "gpus_per_node", "scale_up_domain")},
@@ -183,7 +202,6 @@ def _swap_shard(sku: str, profile_name: str) -> tuple[list[dict[str, Any]], dict
 def resolve_matrix(
     backend: str = "all",
     only_sku: str = "",
-    exclude_skus: str = "",
     ep_sizes: str = "",
     precisions: str = "",
     modes: str = "",
@@ -191,6 +209,7 @@ def resolve_matrix(
     swap_profile: str = "smoke",
 ) -> dict[str, Any]:
     """Resolve the selected suites into allocation-sized shards."""
+    mode_phases = _mode_phases()
     selected_suites = _comma_subset("suites", suites, SUITES)
     if not selected_suites:
         raise SystemExit("--suites selects no suite")
@@ -210,9 +229,6 @@ def resolve_matrix(
 
     if only_sku and only_sku not in PLATFORMS:
         raise SystemExit(f"unknown --only-sku {only_sku!r}; have {sorted(PLATFORMS)}")
-    excluded = _comma_subset("exclude-skus", exclude_skus, PLATFORMS)
-    if only_sku in excluded:
-        raise SystemExit("--only-sku and --exclude-skus select disjoint pools")
 
     timing = SWEEP["timing"]
     # Passed through as an object keyed by the sweep.json names. runtime/config.py maps each
@@ -237,7 +253,7 @@ def resolve_matrix(
 
     selected_skus = [
         sku for sku in sorted(PLATFORMS)
-        if not (only_sku and sku != only_sku) and sku not in excluded
+        if not (only_sku and sku != only_sku)
     ]
     for sku in selected_skus if "ep" in selected_suites else ():
         platform = PLATFORMS[sku]
@@ -252,22 +268,14 @@ def resolve_matrix(
                         continue
                     runnable = ep in runnable_eps
                     backend_precisions = BACKEND_PRECISIONS[target]
-                    # Off-path precisions are dropped unless the caller named the precision
-                    # explicitly, so the default matrix carries only deployable configurations.
-                    off_path = OFF_PATH_PRECISIONS.get(target, ())
                     supported = [
                         precision for precision in SWEEP["precisions"]
                         if precision in backend_precisions
-                        and (precision not in off_path or precision in selected_precisions)
                     ]
                     if runnable:
-                        # A runnable cell fans out over the modes it realizes at this
-                        # phase (normal everywhere; low-latency only where the mode is
-                        # decode-scoped in sweep.json AND the cell is capability-gated in),
-                        # crossed with the selected precisions.
                         cell_modes = [
                             mode for mode in SWEEP["modes"]
-                            if phase in SWEEP["modes"][mode]
+                            if phase in mode_phases[target][mode]
                             and (not selected_modes or mode in selected_modes)
                             and (mode == "normal" or _ll_runnable(platform, target, ep))
                         ]
@@ -288,9 +296,7 @@ def resolve_matrix(
                         emit_precisions = sorted(supported)[:1]
                     for mode in cell_modes:
                         for precision in emit_precisions:
-                            if target == "nccl-ep" and precision == "fp8" and (
-                                mode != "low-latency" or phase != "decode"
-                            ):
+                            if target == "nccl-ep" and precision == "fp8" and mode != "low-latency":
                                 continue
                             case = {
                                 "suite": SWEEP["suite"],
@@ -365,7 +371,6 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="CollectiveX matrix resolver")
     parser.add_argument("--backend", default="all")
     parser.add_argument("--only-sku", "--sku", dest="only_sku", default="")
-    parser.add_argument("--exclude-skus", default="")
     parser.add_argument("--ep-sizes", default="")
     parser.add_argument("--precisions", default="",
                         help="comma-separated subset of configs/sweep.json precisions")
@@ -394,7 +399,6 @@ def main() -> int:
     matrix = resolve_matrix(
         backend=args.backend,
         only_sku=args.only_sku,
-        exclude_skus=args.exclude_skus,
         ep_sizes=args.ep_sizes,
         precisions=args.precisions,
         modes=args.modes,

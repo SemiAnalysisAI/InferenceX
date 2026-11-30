@@ -28,10 +28,18 @@ from pydantic import (
 )
 
 from infx.bench.agentic.traces import LOADERS
+from infx.results.published_metrics import X_AXES, x_axes
 
 from . import github
 from .github import VerificationError
-from .models import Contract, identity, normalized_image
+from .models import (
+    DATASET_PROVENANCE_UNAVAILABLE,
+    Contract,
+    Family,
+    family_keys,
+    identity,
+    normalized_image,
+)
 
 if TYPE_CHECKING:
     from infx.klaud.lifecycle import Session
@@ -62,6 +70,15 @@ class Prose(Contract):
     zh: Text = Field(description="Natural Simplified Chinese translation; preserve identifiers")
 
 
+class Dashboard(Contract):
+    """A point on each dashboard x axis at its default statistic: P90 for AgentX, else median."""
+
+    intvty: Number | None = None
+    e2el_ms: Number | None = None
+    ttft_ms: Number | None = None
+    e2e_norm_intvty: Number | None = None
+
+
 class Values(Contract):
     total_tps_gpu: Number | None = None
     output_tps_gpu: Number | None = None
@@ -69,6 +86,7 @@ class Values(Contract):
     tpot_ms: Number | None = None
     latency_statistic: Literal["mean", "median"] = "mean"
     request_errors: Annotated[int, Field(ge=0)] | None = None
+    dashboard: Dashboard = Field(default_factory=Dashboard)
 
 
 def dataset_slug(value: str) -> str | None:
@@ -151,8 +169,27 @@ class Retirement(Contract):
     points: list[Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]] = Field(min_length=1)
 
 
+class KeyBaseline(Contract):
+    """The old image of one key of a mixed-image family and the observation it froze from.
+
+    A key whose image has no published observation has no ``date``, freezes nothing and lists
+    its current ``points``, whose deltas stay N/A.
+    """
+
+    image: str = Field(pattern=r"^[A-Za-z0-9_./:@+-]+$")
+    date: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    points: list[Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def unbaselined(self) -> Self:
+        """Return the key, raising ValueError unless exactly an unbaselined key lists points."""
+        if (self.date is None) != bool(self.points):
+            raise ValueError("Only a key without a published baseline lists its points")
+        return self
+
+
 class Baseline(Contract):
-    family: str = Field(pattern=r"^configs/[^/:]+-master\.yaml:[^\s:]+$")
+    family: Family
     date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
     image: str = Field(pattern=r"^[A-Za-z0-9_./:@+-]+$")
     goal: Prose
@@ -160,6 +197,7 @@ class Baseline(Contract):
     points: list[Point]
     evals: list[Evaluation] = Field(default_factory=list)
     retirements: list[Retirement] = Field(default_factory=list)
+    keys: dict[str, KeyBaseline] = Field(default_factory=dict)
 
     @field_validator("sources")
     @classmethod
@@ -180,7 +218,7 @@ class Baseline(Contract):
 
     @model_validator(mode="after")
     def distinct(self) -> Self:
-        """Return the baseline, raising ValueError on duplicates or invalid retirements."""
+        """Return the baseline, raising ValueError on duplicates, invalid retirements or keys."""
         unique_points(self.points)
         unique_evals(self.evals)
         retired = [key for retirement in self.retirements for key in retirement.points]
@@ -192,14 +230,25 @@ class Baseline(Contract):
             raise ValueError("Only a retirement after the baseline date can exempt a point")
         if self.points and len(retired) == len(self.points):
             raise ValueError("A baseline needs at least one point that is not retired")
+        observed = {(key.date, normalized_image(key.image)) for key in self.keys.values()}
+        skipped = {point for key in self.keys.values() for point in key.points}
+        if self.keys and (
+            sorted(self.keys) != family_keys(self.family)
+            or len({image for _, image in observed}) < 2
+            or (self.date, normalized_image(self.image)) not in observed
+            or skipped & {point.key for point in self.points}
+        ):
+            raise ValueError("Per-key baselines must name every family key and several images")
         return self
 
     @model_serializer(mode="wrap")
     def compatible(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
-        """Return the serialized baseline, omitting ``retirements`` when it is empty."""
+        """Return the serialized baseline, omitting ``retirements`` and ``keys`` when empty."""
         data = handler(self)
         if not self.retirements:
             data.pop("retirements", None)
+        if not self.keys:
+            data.pop("keys", None)
         return data
 
 
@@ -315,30 +364,69 @@ def label_workload(label: str) -> tuple[int, int] | None:
     return (int(match[1]), int(match[2])) if match else None
 
 
+def request_counts(row: dict) -> tuple[int | None, int | None]:
+    """The failed and requested counts of result ``row`` without AgentX warmup requests.
+
+    AgentX accounting counts an errored warmup record as both warmup and error, so profiling
+    errors are the records dropped beyond warmup. Either count is None when unreported.
+    """
+    if "request_metrics" in row.get("metrics", row):
+        accounting = row.get("request_accounting", {})
+        warmup = accounting.get("records_warmup_dropped")
+        dropped, total = accounting.get("records_dropped_total"), accounting.get("records_total")
+        if warmup is None or dropped is None or total is None:
+            return None, None
+        return dropped - warmup, total - warmup
+    outcome = row.get("benchmark_outcome", {})
+    return outcome.get("failed"), outcome.get("requested")
+
+
+def dashboard_axes(benchmark_type: str | None, metrics: dict) -> Dashboard:
+    """The dashboard x-axis values of public-shaped ``metrics``, latencies converted to ms."""
+    axes = x_axes({"benchmark_type": benchmark_type, "metrics": metrics})
+    return Dashboard(
+        intvty=axes["intvty"],
+        e2el_ms=axes["e2el"] * 1000 if axes["e2el"] is not None else None,
+        ttft_ms=axes["ttft"] * 1000 if axes["ttft"] is not None else None,
+        e2e_norm_intvty=axes["e2e_norm_intvty"],
+    )
+
+
 def values(row: dict) -> Values:
-    """Return the throughput, latency in ms and error count of result ``row``.
+    """Return the throughput, latency in ms, error count and dashboard axes of result ``row``.
 
     Collector and API metrics are seconds, and only this presentation layer converts to ms.
+    Disaggregated output throughput is per decode GPU, the basis the public API publishes.
     """
     metrics = row.get("metrics", row)
     if "request_metrics" in metrics:
         request = metrics["request_metrics"]
         throughput = request["throughput"]["per_gpu"]
+        output = throughput.get("output_tput_tps")
+        if output is not None and row.get("disagg") and row.get("num_decode_gpu"):
+            output *= row["num_gpus"] / row["num_decode_gpu"]
         ttft = request["latency"]["ttft"].get("mean")
         tpot = request["latency"]["tpot"].get("mean")
+        flat = {
+            f"{statistic}_{name}": value
+            for name, stats in request["latency"].items()
+            for statistic, value in stats.items()
+        }
         return Values(
             total_tps_gpu=throughput.get("total_tput_tps"),
-            output_tps_gpu=throughput.get("output_tput_tps"),
+            output_tps_gpu=output,
             ttft_ms=ttft * 1000 if ttft is not None else None,
             tpot_ms=tpot * 1000 if tpot is not None else None,
-            request_errors=row.get("request_accounting", {}).get("records_error_dropped"),
+            request_errors=request_counts(row)[0],
+            dashboard=dashboard_axes("agentic_traces", flat),
         )
     return Values(
         total_tps_gpu=metrics.get("tput_per_gpu"),
         output_tps_gpu=metrics.get("output_tput_per_gpu"),
         ttft_ms=metrics["mean_ttft"] * 1000 if metrics.get("mean_ttft") is not None else None,
         tpot_ms=metrics["mean_tpot"] * 1000 if metrics.get("mean_tpot") is not None else None,
-        request_errors=row.get("benchmark_outcome", {}).get("failed"),
+        request_errors=request_counts(row)[0],
+        dashboard=dashboard_axes(row.get("benchmark_type"), metrics),
     )
 
 
@@ -462,11 +550,12 @@ def point_table(
     ``context`` adds the shared settings caption.
     """
     old = {point.key: point for point in baseline.points} if baseline else {}
+    unbaselined = unbaselined_reasons(baseline)
     heading, labels, settings = point_layout(points)
     rows, issues = [], {}
     for point, label in zip(points, labels, strict=False):
         previous = old.get(point.key)
-        unmatched = mismatch(previous, point)
+        unmatched = unbaselined.get(point.key) or mismatch(previous, point)
         comparable = unmatched is None
         a, b = previous.values if previous else Values(), point.values
         rows.append(
@@ -571,6 +660,20 @@ def retirement_reasons(baseline: Baseline) -> dict[str, str]:
     }
 
 
+def unbaselined_reasons(baseline: Baseline | None) -> dict[str, str]:
+    """Each point of a key without a published baseline and why its deltas stay N/A."""
+    names: dict[str, list[str]] = {}
+    images: dict[str, str] = {}
+    for name, key in baseline.keys.items() if baseline else ():
+        for point in key.points:
+            names.setdefault(point, []).append(name)
+            images[point] = key.image
+    return {
+        point: f"no published baseline for {', '.join(keys)} on `{images[point]}`"
+        for point, keys in names.items()
+    }
+
+
 def baseline_table(baseline: Baseline, *, context: bool = True) -> str:
     """Return the Markdown table of the frozen ``baseline`` points with notes.
 
@@ -626,8 +729,20 @@ def render_body(baseline: Baseline) -> str:
     _, _, settings = point_layout(baseline.points)
     sources = ", ".join(f"[API {i + 1}]({url})" for i, url in enumerate(baseline.sources)) or "N/A"
     meta = " · ".join(part for part in (settings, f"Sources: {sources}") if part)
+
+    def old(unpublished: str) -> str:
+        """Each key's old image and date, with ``unpublished`` for a key without a baseline."""
+        return (
+            "; ".join(
+                f"`{key}` {row.date or unpublished} · `{row.image}`"
+                for key, row in baseline.keys.items()
+            )
+            or f"{baseline.date} · `{baseline.image}`"
+        )
+
     english = (
-        f"**Goal:** {baseline.goal.en}  \n**Baseline:** {baseline.date} · `{baseline.image}`  \n{meta}\n\n"
+        f"**Goal:** {baseline.goal.en}  \n**Baseline:** {old('no published baseline')}  \n"
+        f"{meta}\n\n"
         + baseline_table(baseline, context=False)
         + "\n\n"
         + (eval_table(baseline.evals, None, compare=False) if baseline.evals else "**Eval:** N/A")
@@ -635,7 +750,7 @@ def render_body(baseline: Baseline) -> str:
         "runs and deletes its branch."
     )
     chinese = (
-        f"**目标：**{baseline.goal.zh}  \n**基线：**{baseline.date} · `{baseline.image}`  \n"
+        f"**目标：**{baseline.goal.zh}  \n**基线：**{old('无已发布基线')}  \n"
         + meta.replace("Mean latency", "平均延迟")
         .replace("Median latency", "中位延迟")
         .replace("Sources:", "来源：")
@@ -757,15 +872,36 @@ def reported_runs(session: Session, pull: dict) -> set[int]:
     }
 
 
-def latest_next(session: Session, pull: dict) -> Prose | None:
-    """Return the next step of the session's latest attempt report on ``pull``, or None."""
-    attempts = [
+def attempt_comments(session: Session, pull: dict) -> list[dict]:
+    """Return the comments holding the session's attempt reports on ``pull``."""
+    return [
         c
         for c in github.items(session.repository, f"issues/{pull['number']}/comments?per_page=100")
         if c["user"]["login"] == "Klaud-Cold"
         and re.fullmatch(r"run-\d+-\d+", name := c["body"].split("\n", 1)[0].rpartition(":")[2])
         and c["body"].startswith(marker(session, name))
     ]
+
+
+def reported_repairs(session: Session, pull: dict | None) -> int:
+    """Return the highest repair number among the session's attempt reports on ``pull``.
+
+    Without a PR or a repair report it is 0.
+    """
+    if not pull:
+        return 0
+    numbers = [0]
+    for comment in attempt_comments(session, pull):
+        value = json.loads(comment["body"].split("\n", 1)[1].split("\n-->", 1)[0])
+        record = value.get("record", value)
+        if record["kind"] == "repair":
+            numbers.append(record["number"])
+    return max(numbers)
+
+
+def latest_next(session: Session, pull: dict) -> Prose | None:
+    """Return the next step of the session's latest attempt report on ``pull``, or None."""
+    attempts = attempt_comments(session, pull)
     if not attempts:
         return None
     body = max(attempts, key=lambda c: c["id"])["body"]
@@ -891,6 +1027,18 @@ def publish(session: Session, record: Baseline | Attempt) -> None:
     name = f"run-{record.run_id}-{record.run_attempt}"
     previous = stored(session, pull, name)
     baseline = baseline_for(session, pull)
+    if (
+        baseline
+        and baseline.evals
+        and record.evals
+        and not {(row.key, row.suite, row.metric) for row in baseline.evals}
+        & {(row.key, row.suite, row.metric) for row in record.evals}
+    ):
+        print(
+            f"::warning::Klaud: none of the {len(record.evals)} evals of run {record.run_id} "
+            "match a frozen baseline eval; the eval identity (topology, suite or metric) "
+            "drifted from the baseline."
+        )
     text = render_attempt(record, baseline, session.repository)
     packed = record.model_dump(by_alias=True)
     chunks = []
@@ -940,23 +1088,13 @@ def upsert(session: Session, pull: dict, name: str, data: str, text: str) -> Non
     github.write(session.repository, path, "PATCH" if previous else "POST", {"body": body})
 
 
-def publish_final(
-    session: Session, run: dict, evidence: tuple[dict, list[dict], list[dict]]
-) -> None:
-    """Publish the final report of passed sweep ``run`` built from its verified ``evidence``.
+def final_points(run: dict, matrix: dict, rows: list[dict]) -> list[Point]:
+    """The points of passed sweep ``run``, one per result row of ``rows`` and in their order.
 
-    Normal finish and recovery publish the same artifact-derived report. Mixed images raise
-    VerificationError.
+    Labels and settings come from the canonical ``matrix`` entry each row reproduces.
     """
-    from infx.results.eval_artifacts import eval_key
-
-    from .validation import benchmark_entries, expected_evals
-
-    matrix, rows, eval_rows = evidence
     generated = {
-        (entry["recipe-fingerprint"], int(conc)): {**entry, "conc": int(conc)}
-        for entry in benchmark_entries(matrix)
-        for conc in (entry["conc"] if isinstance(entry["conc"], list) else [entry["conc"]])
+        (entry["recipe-fingerprint"], entry["conc"]): entry for entry in matrix_points(matrix)
     }
     points = []
     for row in rows:
@@ -974,7 +1112,14 @@ def publish_final(
                 head=run["head_sha"],
             )
         )
-    evaluations = [
+    return points
+
+
+def final_evals(run: dict, eval_rows: list[dict]) -> list[Evaluation]:
+    """The evals of passed sweep ``run`` from its aggregate ``eval_rows``, by concurrency."""
+    from infx.results.eval_artifacts import eval_key
+
+    return [
         Evaluation(
             key=identity(eval_key(row)),
             suite=row.get("eval_suite") or "gsm8k",
@@ -988,6 +1133,21 @@ def publish_final(
         )
         for row in sorted(eval_rows, key=lambda row: (int(row["conc"]), row.get("eval_suite", "")))
     ]
+
+
+def publish_final(
+    session: Session, run: dict, evidence: tuple[dict, list[dict], list[dict]]
+) -> None:
+    """Publish the final report of passed sweep ``run`` built from its verified ``evidence``.
+
+    Normal finish and recovery publish the same artifact-derived report. Mixed images raise
+    VerificationError.
+    """
+    from .validation import expected_evals
+
+    matrix, rows, eval_rows = evidence
+    points = final_points(run, matrix, rows)
+    evaluations = final_evals(run, eval_rows)
     images = {row["image"] for row in rows}
     if len(images) != 1:
         raise VerificationError("Final report contains mixed images")
@@ -1009,7 +1169,7 @@ def publish_final(
                 en="Mark ready for maintainer review.",
                 zh="标记为就绪，等待维护者审查。",
             ),
-            benchmarks_expected=len(generated),
+            benchmarks_expected=len(matrix_points(matrix)),
             benchmarks_passed=len(points),
             evals_expected=len(expected_evals(matrix)),
             evals_passed=len(expected_evals(matrix)),
@@ -1088,11 +1248,31 @@ def matrix_points(matrix: dict) -> list[dict]:
     ]
 
 
-def missing_baseline_points(matrix: dict, baseline: Baseline) -> list[Point]:
-    """Frozen baseline points that ``matrix`` cannot reproduce and the baseline did not retire."""
+def missing_baseline_points(matrix: dict, baseline: Baseline) -> list[str]:
+    """Keys of frozen baseline points and unbaselined-key points that ``matrix`` cannot reproduce.
+
+    Retired points are exempt.
+    """
     covered = {point_key(point) for point in matrix_points(matrix)}
     covered.update(key for retirement in baseline.retirements for key in retirement.points)
-    return [point for point in baseline.points if point.key not in covered]
+    roster = [point.key for point in baseline.points]
+    roster += [key for row in baseline.keys.values() for key in row.points]
+    return [key for key in roster if key not in covered]
+
+
+def unpublished_keys(matrix: dict, baseline: Baseline) -> list[str]:
+    """Baselined keys of a mixed-image ``baseline`` whose old image has no published point."""
+    passed = {point.key for point in baseline.points if point.result == "passed"}
+    images = {
+        normalized_image(entry["image"])
+        for entry in matrix_points(matrix)
+        if point_key(entry) in passed
+    }
+    return [
+        key
+        for key, row in baseline.keys.items()
+        if row.date is not None and normalized_image(row.image) not in images
+    ]
 
 
 def check_baseline_coverage(
@@ -1122,6 +1302,135 @@ def check_baseline_coverage(
         raise VerificationError("Final matrix omits or changes frozen baseline points")
 
 
+MAX_THROUGHPUT_DROP = 0.3
+MAX_DASHBOARD_REGRESSION = 0.1
+# The name a regression reports for each Dashboard field
+DASHBOARD_AXES = {
+    "intvty": "interactivity",
+    "e2el_ms": "E2E latency",
+    "ttft_ms": "TTFT",
+    "e2e_norm_intvty": "E2E normalized interactivity",
+}
+# Regressions on these fields only warn, however large
+WARN_ONLY_AXES = ("e2e_norm_intvty",)
+MIN_EVAL_RETENTION = 0.5
+MIN_EVAL_SCORE = 0.5
+# Published scores of these suites sit above 0.9, while BFCL and GPQA legitimately score lower.
+FLOORED_EVAL_SUITES = (
+    "gsm8k",
+    "kimi_tool_call_schema",
+    "kimi_tool_call_schema_full",
+    "minimax_m3_full",
+)
+
+
+def request_error_rate(row: dict) -> float | None:
+    """The share of result ``row``'s profiled requests that errored, or None without a count."""
+    errors, total = request_counts(row)
+    return errors / total if errors is not None and total else None
+
+
+def check_regressions(
+    run: dict, evidence: tuple[dict, list[dict], list[dict]], baseline: Baseline
+) -> None:
+    """Raise VerificationError if passed final sweep ``run`` regressed against ``baseline``.
+
+    Validation is blocked by a matched point whose output throughput fell more than
+    MAX_THROUGHPUT_DROP or cannot be compared (missing or zero), by one that got more than
+    MAX_DASHBOARD_REGRESSION worse on a dashboard x axis both sides report, except WARN_ONLY_AXES,
+    which only print a workflow warning, and by any point whose
+    profiled request error rate exceeds the serving client's MAX_FAILURE_RATE. A frozen point
+    without a dataset is assumed to share the new corpus, and only a different known corpus is
+    skipped. An eval is blocked below MIN_EVAL_RETENTION of its baseline score, and
+    FLOORED_EVAL_SUITES below MIN_EVAL_SCORE whatever the baseline. Labels come from the
+    canonical matrix, never artifact text.
+    """
+    from infx.bench_serving.benchmark_outcome import MAX_FAILURE_RATE
+
+    from .validation import COVERAGE_LABELS, eval_labels
+
+    matrix, rows, eval_rows = evidence
+    old = {point.key: point for point in baseline.points}
+    unbaselined = unbaselined_reasons(baseline)
+    slower, failing, unknown = [], [], []
+    worse: dict[str, list[str]] = {field: [] for field in DASHBOARD_AXES}
+    for point, row in zip(final_points(run, matrix, rows), rows, strict=True):
+        rate = request_error_rate(row)
+        if rate is not None and rate > MAX_FAILURE_RATE:
+            failing.append(f"{point.label} ({rate:.0%})")
+        previous = old.get(point.key)
+        if point.key in unbaselined or not previous or previous.result != "passed":
+            continue
+        if (
+            previous.scenario != point.scenario
+            or previous.values.latency_statistic != point.values.latency_statistic
+            or (previous.dataset and point.dataset and previous.dataset != point.dataset)
+        ):
+            continue
+        a, b = previous.values.output_tps_gpu, point.values.output_tps_gpu
+        if not a or b is None:
+            unknown.append(point.label)
+        elif b < (1 - MAX_THROUGHPUT_DROP) * a:
+            slower.append(f"{point.label} ({delta(a, b)})")
+        for field in DASHBOARD_AXES:
+            a, b = getattr(previous.values.dashboard, field), getattr(point.values.dashboard, field)
+            if not a or b is None:
+                continue
+            if X_AXES[field.removesuffix("_ms")] == "max":
+                regressed = b < (1 - MAX_DASHBOARD_REGRESSION) * a
+            else:
+                regressed = b > (1 + MAX_DASHBOARD_REGRESSION) * a
+            if regressed:
+                worse[field].append(f"{point.label} ({delta(a, b)})")
+    labels = {identity(key): label for key, label in eval_labels(matrix).items()}
+    frozen = {
+        (row.key, row.suite, row.metric): row.score
+        for row in baseline.evals
+        if row.result == "passed" and row.score is not None
+    }
+    dropped, weak = [], []
+    for row in final_evals(run, eval_rows):
+        reference = frozen.get((row.key, row.suite, row.metric))
+        if row.score is None:
+            continue
+        if reference is not None and row.score < MIN_EVAL_RETENTION * reference:
+            dropped.append(f"{labels[row.key]} ({row.score:.0%} vs {reference:.0%})")
+        elif row.suite in FLOORED_EVAL_SUITES and row.score < MIN_EVAL_SCORE:
+            weak.append(f"{labels[row.key]} ({row.score:.0%})")
+    problems = [
+        f"{reason} at {', '.join(items[:COVERAGE_LABELS])}"
+        + (f" and {len(items) - COVERAGE_LABELS} more" if len(items) > COVERAGE_LABELS else "")
+        for reason, items in (
+            (f"output tok/s/GPU fell more than {MAX_THROUGHPUT_DROP:.0%}", slower),
+            *(
+                (
+                    f"dashboard {name} "
+                    + ("rose" if field.endswith("_ms") else "fell")
+                    + f" more than {MAX_DASHBOARD_REGRESSION:.0%}",
+                    worse[field],
+                )
+                for field, name in DASHBOARD_AXES.items()
+                if field not in WARN_ONLY_AXES
+            ),
+            (f"request errors exceed {MAX_FAILURE_RATE:.0%}", failing),
+            ("output throughput cannot be compared (missing or zero)", unknown),
+            (f"eval score fell below {MIN_EVAL_RETENTION:.0%} of its baseline", dropped),
+            (f"eval score below {MIN_EVAL_SCORE:.0%}", weak),
+        )
+        if items
+    ]
+    for field in WARN_ONLY_AXES:
+        if worse[field]:
+            print(
+                f"::warning::Klaud: dashboard {DASHBOARD_AXES[field]} fell more than "
+                f"{MAX_DASHBOARD_REGRESSION:.0%} at {', '.join(worse[field])}"
+            )
+    if problems:
+        raise VerificationError(
+            "Final sweep cannot be validated against the frozen baseline: " + "; ".join(problems)
+        )
+
+
 @dataclass(frozen=True)
 class Publication:
     """A candidate's source-date public rows, each with its producer run ID, attempt and head.
@@ -1140,59 +1449,57 @@ class Publication:
 
 
 def publication(repository: str, context: dict, model: str) -> Publication:
-    """Fetch the source-date rows of ``context``'s source workload for display ``model``.
+    """Fetch the source-date rows of ``context``'s source curve for display ``model``.
 
-    ISL/OSL are not filtered: that would erase other curves of the original family.
+    A mixed-image family fetches each key's own ``sources`` observation instead. Speculation,
+    disaggregation and ISL/OSL are not filtered, since that would erase other keys or workloads
+    of the family.
     """
     from .api import fetch
 
     source = context["source"]
-    feed = fetch("benchmarks", model=model, date=source["date"])
-    info = fetch("workflow-info", date=source["date"])
-    producers = {int(row["github_run_id"]): row for row in info.payload["runs"]}
-    heads: dict[int, set[str]] = {}
-    for row in info.payload["runConfigs"]:
-        if row.get("head_sha"):
-            heads.setdefault(int(row["github_run_id"]), set()).add(row["head_sha"])
+    observed: dict[str, set[str]] = {}
+    for row in context.get("sources", {}).values() or [source]:
+        observed.setdefault(row["date"], set()).add(normalized_image(row["image"]))
+    urls: list[str] = []
+    changelogs: list[dict] = []
     rows: list[tuple[dict, int | None, int | None, str | None]] = []
-    for row in feed.payload:
-        if not isinstance(row, dict) or not isinstance(row.get("image"), str):
-            continue
-        if any(
-            (
-                normalized_image(row[key]) != normalized_image(source[key])
-                if key == "image"
-                else row.get(key) != source[key]
+    for published, images in observed.items():
+        feed = fetch("benchmarks", model=model, date=published)
+        info = fetch("workflow-info", date=published)
+        producers = {int(row["github_run_id"]): row for row in info.payload["runs"]}
+        heads: dict[int, set[str]] = {}
+        for row in info.payload["runConfigs"]:
+            if row.get("head_sha"):
+                heads.setdefault(int(row["github_run_id"]), set()).add(row["head_sha"])
+        for row in feed.payload:
+            if not isinstance(row, dict) or not isinstance(row.get("image"), str):
+                continue
+            if normalized_image(row["image"]) not in images or any(
+                row.get(key) != source[key]
+                for key in ("model", "hardware", "framework", "precision")
+            ):
+                continue
+            producer = re.fullmatch(
+                r"https://github.com/"
+                + re.escape(repository)
+                + r"/actions/runs/(\d+)(?:/attempts/(\d+))?",
+                row.get("run_url") or "",
             )
-            for key in (
-                "model",
-                "hardware",
-                "framework",
-                "precision",
-                "spec_method",
-                "disagg",
-                "image",
+            run_id = int(producer[1]) if producer else None
+            run_attempt = int(producer[2]) if producer and producer[2] else None
+            proven = (
+                run_id in producers
+                and len(heads.get(run_id, ())) == 1
+                and (run_attempt is None or run_attempt <= int(producers[run_id]["run_attempt"]))
             )
-        ):
-            continue
-        producer = re.fullmatch(
-            r"https://github.com/"
-            + re.escape(repository)
-            + r"/actions/runs/(\d+)(?:/attempts/(\d+))?",
-            row.get("run_url") or "",
-        )
-        run_id = int(producer[1]) if producer else None
-        run_attempt = int(producer[2]) if producer and producer[2] else None
-        proven = (
-            run_id in producers
-            and len(heads.get(run_id, ())) == 1
-            and (run_attempt is None or run_attempt <= int(producers[run_id]["run_attempt"]))
-        )
-        head = next(iter(heads[run_id])) if proven else None
-        if not (isinstance(head, str) and re.fullmatch(r"[0-9a-f]{40}", head)):
-            head = None
-        rows.append((row, run_id, run_attempt, head))
-    return Publication([feed.url, info.url], info.payload["changelogs"], rows)
+            head = next(iter(heads[run_id])) if proven else None
+            if not (isinstance(head, str) and re.fullmatch(r"[0-9a-f]{40}", head)):
+                head = None
+            rows.append((row, run_id, run_attempt, head))
+        urls += [feed.url, info.url]
+        changelogs += info.payload["changelogs"]
+    return Publication(urls, changelogs, rows)
 
 
 MODEL_COLUMNS = (
@@ -1445,24 +1752,34 @@ def resolve_baseline(
     ``matrix`` is the candidate family's canonical matrix at the candidate base. ``producers``
     holds the families producer revisions regenerated themselves, so nothing here runs a
     revision's code. Legacy fingerprints may be absent, but exact producer provenance and a
-    unique workload/topology/concurrency match are required. Raw API data stays private.
+    unique workload/topology/concurrency match are required. A mixed-image family freezes each
+    point only from rows of its own current image. Raw API data stays private.
     """
     from fnmatch import fnmatchcase
 
     from infx.results.identity import public_config_key
 
-    from .api import fetch
+    from .api import fetch, normalized_interactivity
     from .validation import PRODUCER_UNAVAILABLE
 
     public = publication(repository, context, model)
     old_image = context["source"]["image"]
+    key_sources = context.get("sources", {})
+    unbaselined = context.get("unbaselined-keys", {})
+    old_images = {normalized_image(row["image"]) for row in key_sources.values()} or {
+        normalized_image(old_image)
+    }
     entries = {point_key(entry): entry for entry in matrix_points(matrix)}
-    if not entries or any(
-        normalized_image(entry["image"]) != normalized_image(old_image)
-        for entry in entries.values()
+    if not entries or {normalized_image(entry["image"]) for entry in entries.values()} != (
+        old_images | {normalized_image(image) for image in unbaselined.values()}
     ):
         raise VerificationError("Baseline source image no longer matches the selected base")
     current = {key: public_point(entry) for key, entry in entries.items()}
+    entries = {
+        key: entry
+        for key, entry in entries.items()
+        if normalized_image(entry["image"]) in old_images
+    }
 
     def current_key(entry: dict) -> str | None:
         """Return the current-family key of producer ``entry``, or None if it has none.
@@ -1479,33 +1796,39 @@ def resolve_baseline(
         return keys[0] if keys else None
 
     historical: dict[str, list[tuple[dict, dict]]] = {}
-    additions: dict[str, list[tuple[str, dict]]] = {}
+    additions: dict[tuple[str, str], list[tuple[str, dict]]] = {}
     published: dict[str, Point] = {}
     unverified: list[dict] = []
     sources = list(public.sources)
-    datasets: dict[tuple[int, int | None], str | None] = {}
+    datasets: dict[tuple[int, int | None], str] = {}
+    result_ids: dict[str, int] = {}
 
     def dataset(row: dict, run_id: int, run_attempt: int | None) -> str | None:
         """The corpus the dashboard linked to the producer run of a published AgentX row."""
-        if row.get("benchmark_type") != "agentic_traces" or row.get("id") is None:
+        if row.get("benchmark_type") != "agentic_traces":
             return None
         if (run_id, run_attempt) not in datasets:
+            if row.get("id") is None:
+                raise VerificationError(DATASET_PROVENANCE_UNAVAILABLE)
             feed = fetch("benchmark-siblings", benchmark=int(row["id"]))
             sku = feed.payload.get("sku") if isinstance(feed.payload, dict) else None
-            if not isinstance(sku, dict) or str(sku.get("github_run_id")) != str(run_id):
-                raise VerificationError("Public baseline dataset provenance is unavailable")
-            slug = sku.get("dataset_slug")
-            datasets[run_id, run_attempt] = (
-                dataset_slug(slug) if isinstance(slug, str) and slug.strip() else None
-            )
+            slug = sku.get("dataset_slug") if isinstance(sku, dict) else None
+            corpus = dataset_slug(slug) if isinstance(slug, str) else None
+            if not corpus or str(sku.get("github_run_id")) != str(run_id):
+                raise VerificationError(DATASET_PROVENANCE_UNAVAILABLE)
+            datasets[run_id, run_attempt] = corpus
             sources.append(feed.url)
         return datasets[run_id, run_attempt]
 
-    published_family = public_config_key(candidate.family.split(":", 1)[1])
+    published_keys = [public_config_key(key) for key in family_keys(candidate.family)]
     family_runs = {
         int(change["workflow_run_id"])
         for change in public.changelogs
-        if any(fnmatchcase(published_family, key) for key in change["config_keys"])
+        if any(
+            fnmatchcase(published, key)
+            for published in published_keys
+            for key in change["config_keys"]
+        )
     }
     for row, run_id, run_attempt, head in public.rows:
         if head is None:
@@ -1531,16 +1854,18 @@ def resolve_baseline(
         if len(matches) != 1:
             raise VerificationError("Public baseline recipe identity is ambiguous or mismatched")
         key = current_key(matches[0]) or point_key(matches[0])
+        image = normalized_image(row["image"])
+        if key in current and current[key]["image"] != image:
+            continue
         if key in published:
             raise VerificationError("Duplicate public baseline point")
-        if head not in additions:
-            additions[head] = [
+        if (head, image) not in additions:
+            additions[head, image] = [
                 (point_key(point), point)
                 for point, _ in historical[head]
-                if normalized_image(point["image"]) == normalized_image(old_image)
-                and current_key(point) is None
+                if normalized_image(point["image"]) == image and current_key(point) is None
             ]
-        entries.update(additions[head])
+        entries.update(additions[head, image])
         entry = entries[key]
         published[key] = Point(
             key=key,
@@ -1554,11 +1879,18 @@ def resolve_baseline(
             head=head,
             run_attempt=run_attempt,
         )
+        if row.get("benchmark_type") == "agentic_traces":
+            result_ids[key] = int(row["id"])
     identities = [public_point(entry) for entry in entries.values()]
     if any(any(_matches_public_point(row, point) for point in identities) for row in unverified):
         raise VerificationError("Public baseline producer provenance is unavailable")
     if not published:
         raise VerificationError("No verified public baseline points for the selected family")
+    if result_ids:
+        normalized, urls = normalized_interactivity(list(result_ids.values()))
+        sources += urls
+        for key, result in result_ids.items():
+            published[key].values.dashboard.e2e_norm_intvty = normalized.get(result)
     points = sorted(
         (
             published.get(key)
@@ -1590,13 +1922,34 @@ def resolve_baseline(
         retirements=retirements(
             repository, candidate.base, context["source"]["date"], points, current
         ),
+        keys=dict(
+            sorted(
+                {
+                    **{
+                        key: KeyBaseline(date=row["date"], image=row["image"])
+                        for key, row in key_sources.items()
+                    },
+                    **{
+                        key: KeyBaseline(
+                            image=image,
+                            points=sorted(
+                                point
+                                for point, fields in current.items()
+                                if fields["image"] == normalized_image(image)
+                            ),
+                        )
+                        for key, image in unbaselined.items()
+                    },
+                }.items()
+            )
+        ),
     )
 
 
 def prepare_baseline(session: Session, context: dict, model: str, goal: Prose) -> Baseline:
     """The baseline preflight selection froze for this session's candidate, with ``goal``.
 
-    It must be bound to the candidate, its base, its source observation and ``model``.
+    It must be bound to the candidate, its base, its source observations and ``model``.
     """
     preflight_file = Path(os.environ["KLAUD_EVIDENCE"]) / "baseline-preflight.json"
     if not preflight_file.exists():
@@ -1614,6 +1967,20 @@ def prepare_baseline(session: Session, context: dict, model: str, goal: Prose) -
         or preflight.baseline.date != context["source"]["date"]
         or normalized_image(preflight.baseline.image)
         != normalized_image(context["source"]["image"])
+        or {
+            key: (row.date, normalized_image(row.image))
+            for key, row in preflight.baseline.keys.items()
+        }
+        != {
+            **{
+                key: (row["date"], normalized_image(row["image"]))
+                for key, row in context.get("sources", {}).items()
+            },
+            **{
+                key: (None, normalized_image(image))
+                for key, image in context.get("unbaselined-keys", {}).items()
+            },
+        }
     ):
         raise VerificationError("Baseline preflight does not match this candidate")
     return preflight.baseline.model_copy(update={"goal": goal})

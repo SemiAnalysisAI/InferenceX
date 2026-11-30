@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import copy
+import io
 import json
 import subprocess
+import zipfile
 from urllib.parse import parse_qsl
 
 import pytest
@@ -17,7 +19,7 @@ def request_case(monkeypatch):
 
 def make_request_case(monkeypatch) -> dict:
     comment = {
-        "id": 41, "body": "/use 123", "author_association": "MEMBER",
+        "id": 41, "body": "/use 123", "user": {"login": "maintainer"},
         "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z",
     }
     case = {
@@ -57,6 +59,10 @@ def make_request_case(monkeypatch) -> dict:
             reaction_id = int(path.rsplit("/", 1)[-1])
             case["reactions"][:] = [r for r in case["reactions"] if r["id"] != reaction_id]
             return None
+        if path == "/collaborators/maintainer/permission":
+            return {"permission": "write", "role_name": "maintain"}
+        if path == "/collaborators/triager/permission":
+            return {"permission": "read", "role_name": "triage"}
         if path == "/issues/comments/41":
             return copy.deepcopy(case["comment"])
         if path == "/issues/comments/41/reactions":
@@ -137,6 +143,33 @@ def test_source_outside_pr_is_accepted_then_warned_once(request_case, capsys):
     assert "::warning::Reuse source run 123 head tested-sha is not part of PR #7" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("on_pr", [True, False])
+def test_external_source_warning_uses_recorded_pr_head(request_case, monkeypatch, capsys, on_pr):
+    head = "75745991a66c" + "1" * 28
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as bundle:
+        bundle.writestr("source_identity.json", json.dumps({
+            "pr_number": 900, "head_sha": head, "merge_sha": "2" * 40, "evals_only": False,
+            "agentx_fast": False, "all_evals": False, "fail_fast": True,
+        }))
+    monkeypatch.setattr(acknowledgment.github, "download", lambda repo, path, token: (
+        buffer.getvalue() if path == "/actions/artifacts/5/zip" else None
+    ))
+    request_case["run"].update(
+        event="workflow_dispatch", path=".github/workflows/e2e-tests.yml", head_branch="main",
+        head_sha="main-sha", display_title="e2e Test - External PR #900 @ 75745991a66c",
+    )
+    request_case["artifacts"].append({"name": "source-identity", "id": 5, "expired": False})
+    request_case["commits"] = [{"sha": head if on_pr else "different-sha"}]
+    assert acknowledgment.acknowledge("example/project", event_for(request_case), "test-token") == 0
+    assert bot_status(request_case) == ["+1"]
+    if on_pr:
+        assert request_case["posted"] == []
+        return
+    assert "(from PR #900, commit `75745991a66c`)" in request_case["posted"][0]["body"]
+    assert f"::warning::Reuse source run 123 head {head} is not part" in capsys.readouterr().out
+
+
 def test_warning_comment_failure_keeps_acceptance(request_case):
     request_case["commits"] = [{"sha": "different-sha"}]
     request_case["fail_warning"] = True
@@ -150,7 +183,7 @@ def test_source_in_pr_posts_no_warning(request_case):
 
 
 @pytest.mark.parametrize("problem,reason", [
-    ("unauthorized", "OWNER, MEMBER, or COLLABORATOR"),
+    ("unauthorized", "write access"),
     ("syntax", "Usage:"),
     ("closed", "not open"),
     ("workflow", "expected .github/workflows/run-sweep.yml"),
@@ -164,7 +197,7 @@ def test_source_in_pr_posts_no_warning(request_case):
 def test_rejects_invalid_requests_without_approving(request_case, capsys, problem, reason):
     case = request_case
     if problem == "unauthorized":
-        case["comment"]["author_association"] = "CONTRIBUTOR"
+        case["comment"]["user"] = {"login": "triager"}
     elif problem == "syntax":
         case["comment"]["body"] = "/use nope"
     elif problem == "closed":

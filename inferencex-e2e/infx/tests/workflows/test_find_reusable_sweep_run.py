@@ -1,15 +1,65 @@
 from __future__ import annotations
 
+import io
 import json
 import os
 import shutil
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
 
 import pytest
 
 from infx.workflows import reuse
+
+can_authorize_reuse = reuse.can_authorize_reuse
+
+
+@pytest.fixture(autouse=True)
+def write_access(monkeypatch):
+    monkeypatch.setattr(
+        reuse, "can_authorize_reuse", lambda repo, login, token: login == "maintainer"
+    )
+
+
+@pytest.mark.parametrize("access,allowed", [
+    ({"permission": "admin", "role_name": "admin"}, True),
+    ({"permission": "write", "role_name": "maintain"}, True),
+    ({"permission": "write", "role_name": "write"}, True),
+    ({"permission": "write", "role_name": "release-manager"}, False),
+    ({"permission": "read", "role_name": "triage"}, False),
+    ({"permission": "read", "role_name": "read"}, False),
+    ({"permission": "none", "role_name": "none"}, False),
+])
+def test_only_write_access_can_authorize_reuse(monkeypatch, access, allowed):
+    paths = []
+
+    def api(repo, path, token):
+        paths.append(path)
+        return access
+
+    monkeypatch.setattr(reuse.github, "api", api)
+    assert can_authorize_reuse("example/project", "dependabot[bot]", "token") is allowed
+    assert paths == ["/collaborators/dependabot%5Bbot%5D/permission"]
+
+
+def test_a_login_github_does_not_know_cannot_authorize_reuse(monkeypatch):
+    def api(repo, path, token):
+        raise reuse.github.APIError(path, "gh: Not Found (HTTP 404)")
+
+    monkeypatch.setattr(reuse.github, "api", api)
+    assert can_authorize_reuse("example/project", "ghost", "token") is False
+
+
+def test_a_failed_permission_lookup_is_not_read_as_no_access(monkeypatch):
+    def api(repo, path, token):
+        raise reuse.github.APIError(path, "gh: Bad Gateway (HTTP 502)")
+
+    monkeypatch.setattr(reuse.github, "api", api)
+    with pytest.raises(reuse.github.APIError):
+        can_authorize_reuse("example/project", "maintainer", "token")
+
 
 
 @pytest.mark.parametrize("token_present", [False, True])
@@ -83,17 +133,17 @@ def test_find_reuse_authorization_uses_latest_allowed_comment(monkeypatch, older
         return [
             {
                 "created_at": "2026-05-13T00:00:00Z",
-                "author_association": "MEMBER",
+                "user": {"login": "maintainer"},
                 "body": older,
             },
             {
                 "created_at": "2026-05-13T00:03:00Z",
-                "author_association": "CONTRIBUTOR",
+                "user": {"login": "outsider"},
                 "body": "/use 222",
             },
             {
                 "created_at": "2026-05-13T00:02:00Z",
-                "author_association": "OWNER",
+                "user": {"login": "maintainer"},
                 "body": "approved\n" + newer,
             },
         ]
@@ -105,7 +155,6 @@ def test_find_reuse_authorization_uses_latest_allowed_comment(monkeypatch, older
         1321,
         "token",
         "/reuse-sweep-run",
-        {"OWNER", "MEMBER", "COLLABORATOR"},
     ) == (True, 333)
 
 
@@ -114,12 +163,12 @@ def test_find_reuse_authorization_lets_newer_no_arg_unpin_older_pin(monkeypatch)
         return [
             {
                 "created_at": "2026-05-13T00:00:00Z",
-                "author_association": "OWNER",
+                "user": {"login": "maintainer"},
                 "body": "/use 111",
             },
             {
                 "created_at": "2026-05-13T00:01:00Z",
-                "author_association": "OWNER",
+                "user": {"login": "maintainer"},
                 "body": "/reuse-sweep-run",
             },
         ]
@@ -131,7 +180,6 @@ def test_find_reuse_authorization_lets_newer_no_arg_unpin_older_pin(monkeypatch)
         1321,
         "token",
         "/reuse-sweep-run",
-        {"OWNER", "MEMBER", "COLLABORATOR"},
     ) == (True, None)
 
 
@@ -140,7 +188,7 @@ def test_find_reuse_authorization_ignores_inline_mentions(monkeypatch) -> None:
         return [
             {
                 "created_at": "2026-05-13T00:00:00Z",
-                "author_association": "OWNER",
+                "user": {"login": "maintainer"},
                 "body": "please run /reuse-sweep-run 111 after merge",
             },
         ]
@@ -152,7 +200,6 @@ def test_find_reuse_authorization_ignores_inline_mentions(monkeypatch) -> None:
         1321,
         "token",
         "/reuse-sweep-run",
-        {"OWNER", "MEMBER", "COLLABORATOR"},
     ) == (False, None)
 
 
@@ -188,7 +235,7 @@ def test_main_checks_source_before_skipping_pr_synchronize(
     comments = [
         {
             "created_at": "2026-05-13T00:00:00Z",
-            "author_association": "MEMBER",
+            "user": {"login": "maintainer"},
             "body": "/reuse-sweep-run",
         },
     ]
@@ -246,6 +293,10 @@ def test_main_checks_source_before_skipping_pr_synchronize(
     assert outputs["reuse-enabled"] == "false"
     assert outputs["skip-pr-sweep"] == "true"
     assert outputs["reuse-source-pr-number"] == "1321"
+    # video-reuse-check validates exactly this run.
+    assert outputs["reuse-source-run-id"] == "123"
+    assert outputs["reuse-source-run-attempt"] == "1"
+    assert outputs["reuse-source-head-sha"] == "abc123"
 
 
 def test_main_allows_pr_synchronize_without_reuse_authorization(
@@ -256,7 +307,7 @@ def test_main_allows_pr_synchronize_without_reuse_authorization(
         return [
             {
                 "created_at": "2026-05-13T00:00:00Z",
-                "author_association": "CONTRIBUTOR",
+                "user": {"login": "outsider"},
                 "body": "/reuse-sweep-run",
             },
         ]
@@ -360,7 +411,7 @@ def test_main_enables_pinned_reuse_without_sweep_label(monkeypatch, tmp_path, la
     comments = [
         {
             "created_at": "2026-05-13T00:00:00Z",
-            "author_association": "OWNER",
+            "user": {"login": "maintainer"},
             "body": f"{command} 25763404168",
         },
     ]
@@ -447,7 +498,7 @@ def test_main_reports_outside_run_source_pr(monkeypatch, tmp_path) -> None:
     def fake_paginated_github_api(repo, path, token, item_key, params=None):
         return {
             "/issues/1321/comments": [{
-                "created_at": "2026-05-13T00:00:00Z", "author_association": "OWNER",
+                "created_at": "2026-05-13T00:00:00Z", "user": {"login": "maintainer"},
                 "body": "/use 77",
             }],
             "/pulls/1321/commits": [{"sha": "abc123"}],
@@ -470,11 +521,125 @@ def test_main_reports_outside_run_source_pr(monkeypatch, tmp_path) -> None:
     assert outputs["reuse-source-pr-number"] == "900"
 
 
+EXTERNAL_RUN = {
+    "id": 88, "event": "workflow_dispatch", "status": "completed", "conclusion": "success",
+    "path": ".github/workflows/e2e-tests.yml", "pull_requests": [], "head_branch": "main",
+    "head_sha": "main-sha", "display_title": "e2e Test - External PR #900 @ 75745991a66c",
+}
+
+
+EXTERNAL_HEAD = "75745991a66c" + "1" * 28
+
+
+def identity_zip(**changes) -> bytes:
+    identity = {
+        "pr_number": 900, "head_sha": EXTERNAL_HEAD, "merge_sha": "2" * 40,
+        "evals_only": False, "agentx_fast": False, "all_evals": True, "fail_fast": True,
+        **changes,
+    }
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as bundle:
+        member = zipfile.ZipInfo("source_identity.json", (2026, 1, 1, 0, 0, 0))
+        bundle.writestr(member, json.dumps(identity))
+    return buffer.getvalue()
+
+
+def run_external_reuse(monkeypatch, tmp_path, run, source_labels=(), identity=None):
+    def fake_github_api(repo, path, token, params=None):
+        return {
+            "/commits/merge-sha/pulls": [{"number": 1321}],
+            "/pulls/1321": {"merged_at": "2026-05-13T00:01:00Z", "labels": []},
+            "/pulls/900": {"labels": [{"name": name} for name in source_labels]},
+            "/actions/runs/88": run,
+        }[path]
+
+    def fake_paginated_github_api(repo, path, token, item_key, params=None):
+        return {
+            "/issues/1321/comments": [{
+                "created_at": "2026-05-13T00:00:00Z", "user": {"login": "maintainer"},
+                "body": "/use 88",
+            }],
+            "/pulls/1321/commits": [{"sha": "abc123"}],
+            "/actions/runs/88/artifacts": [{"name": "results_bmk"}] + (
+                [{"name": "source-identity", "id": 5}] if identity is not None else []
+            ),
+        }[path]
+
+    def fake_download(repo, path, token):
+        assert path == "/actions/artifacts/5/zip"
+        return identity
+
+    output_path = tmp_path / "outputs"
+    monkeypatch.setenv("GITHUB_TOKEN", "token")
+    monkeypatch.setattr(reuse.github, "api", fake_github_api)
+    monkeypatch.setattr(reuse.github, "paginate", fake_paginated_github_api)
+    monkeypatch.setattr(reuse.github, "download", fake_download)
+    monkeypatch.setattr(reuse.sys, "argv", [
+        "find_reusable_sweep_run.py", "--repo", "SemiAnalysisAI/InferenceX",
+        "--commit-sha", "merge-sha", "--event-name", "push", "--ref", "refs/heads/main",
+        "--github-output", str(output_path),
+    ])
+    assert reuse.main() == 0
+    return dict(line.split("=", 1) for line in output_path.read_text().splitlines())
+
+
+def test_main_reuses_pinned_trusted_external_sweep(monkeypatch, tmp_path) -> None:
+    outputs = run_external_reuse(monkeypatch, tmp_path, EXTERNAL_RUN)
+    assert outputs["reuse-enabled"] == "true"
+    assert outputs["reuse-source-run-id"] == "88"
+    assert outputs["reuse-source-pr-number"] == "900"
+    assert outputs["reuse-source-head-sha"] == "main-sha"
+
+
+def test_main_reports_recorded_external_head_and_ignores_current_labels(
+    monkeypatch, tmp_path,
+) -> None:
+    outputs = run_external_reuse(
+        monkeypatch, tmp_path, EXTERNAL_RUN, ["agentx-fast"], identity_zip(),
+    )
+    assert outputs["reuse-enabled"] == "true"
+    assert outputs["reuse-source-pr-number"] == "900"
+    assert outputs["reuse-source-head-sha"] == EXTERNAL_HEAD
+
+
+@pytest.mark.parametrize("archive,reason", [
+    (identity_zip(evals_only=True), "External source PR #900 .*evals-only"),
+    (identity_zip(pr_number=901), "disagrees with its title"),
+    (identity_zip(head_sha="f" * 40), "disagrees with its title"),
+    (identity_zip(agentx_fast="false"), "malformed source-identity"),
+    (b"not a zip", "unreadable source-identity"),
+], ids=["evals-only", "pr-number", "head-sha", "malformed", "unreadable"])
+def test_main_rejects_by_recorded_external_identity(monkeypatch, tmp_path, archive, reason) -> None:
+    with pytest.raises(RuntimeError, match=reason):
+        run_external_reuse(monkeypatch, tmp_path, EXTERNAL_RUN, identity=archive)
+
+
+@pytest.mark.parametrize("change", [
+    {"display_title": "e2e Test - nightly"},
+    {"head_branch": "feature"},
+    {"path": ".github/workflows/other.yml"},
+    {"event": "push"},
+])
+def test_main_rejects_untrusted_dispatch_source(monkeypatch, tmp_path, change) -> None:
+    with pytest.raises(RuntimeError, match="not a pull_request run|is from"):
+        run_external_reuse(monkeypatch, tmp_path, {**EXTERNAL_RUN, **change})
+
+
+def test_main_rejects_external_sweep_with_incompatible_modifier(monkeypatch, tmp_path) -> None:
+    with pytest.raises(RuntimeError, match="External source PR #900 .*agentx-fast"):
+        run_external_reuse(monkeypatch, tmp_path, EXTERNAL_RUN, ["agentx-fast"])
+
+
+def test_unpinned_validation_rejects_external_sweep() -> None:
+    with pytest.raises(RuntimeError, match="not a pull_request run"):
+        reuse.validate_reusable_run("example/project", "run-sweep.yml", EXTERNAL_RUN, "token")
+
+
 def test_main_enables_explicitly_pinned_failed_run(monkeypatch, tmp_path) -> None:
     comments = [
         {
             "created_at": "2026-05-13T00:00:00Z",
-            "author_association": "OWNER",
+            "user": {"login": "maintainer"},
             "body": "/reuse-sweep-run 25763404168",
         },
     ]
@@ -545,7 +710,7 @@ def test_main_resolves_no_arg_command_to_latest_head_sweep(monkeypatch, tmp_path
     comments = [
         {
             "created_at": "2026-05-13T00:00:00Z",
-            "author_association": "OWNER",
+            "user": {"login": "maintainer"},
             "body": "/reuse-sweep-run",
         },
     ]
@@ -625,7 +790,7 @@ def test_main_no_arg_picks_run_for_older_pr_commit(monkeypatch, tmp_path) -> Non
     comments = [
         {
             "created_at": "2026-05-13T00:00:00Z",
-            "author_association": "OWNER",
+            "user": {"login": "maintainer"},
             "body": "/reuse-sweep-run",
         },
     ]
@@ -749,7 +914,7 @@ def test_main_accepts_all_evals_with_non_canary_full_sweep_label(
     comments = [
         {
             "created_at": "2026-05-13T00:00:00Z",
-            "author_association": "OWNER",
+            "user": {"login": "maintainer"},
             "body": "/reuse-sweep-run 25763404168",
         },
     ]
@@ -827,7 +992,7 @@ def test_main_rejects_incompatible_label_for_reuse(
     comments = [
         {
             "created_at": "2026-05-13T00:00:00Z",
-            "author_association": "OWNER",
+            "user": {"login": "maintainer"},
             "body": "/reuse-sweep-run 25763404168",
         },
     ]

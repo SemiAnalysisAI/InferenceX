@@ -23,7 +23,7 @@ NA_ROW_WITH_PASS_EMOJI = re.compile(
     r"^([ \t]*(?:[-*+] )?)✅( Check [0-9]+ \([^\r\n]+\): N/A — \S.*)$", re.MULTILINE
 )
 ESCALATION = (
-    "⚠️ Pareto coverage needs additional review: @functionstackx @cquil11 @Oseltamivir @adibarra. "
+    "⚠️ Pareto coverage needs additional review. "
     "At least 5 points per affected throughput-versus-E2EL frontier are highly recommended. "
     "Below 5, or when coverage cannot be verified, merge only with an explicit, recorded admin bypass "
     "for the assessed commit; this advisory comment does not grant or enforce a bypass."
@@ -33,7 +33,8 @@ NVIDIA_OVERVIEW_WARNING = (
     "model/framework coverage is missing or unverified. See Check 16."
 )
 INVALID = (
-    f"{REJECT}\n\nThe verifier did not produce a valid verdict. Retry the sign-off verification."
+    "## **VERIFICATION FAILED**\n\n"
+    "The verifier did not produce a valid verdict. Retry the sign-off verification."
 )
 
 
@@ -63,7 +64,7 @@ def parse_verdict(verdict: str) -> tuple[dict[int, str], list[str]]:
         emoji, check_number, status = match.groups()
         check = int(check_number)
         allowed = {"PASS", "N/A", "WARN"} if check in {4, 14, 15, 16} else {"PASS", "N/A", "FAIL"}
-        if check == 13:
+        if check in {13, 18}:
             allowed.add("WARN")
         if check not in CHECKS:
             errors.append(f"Line {number}: Check {check} does not exist; use Checks 0-18.")

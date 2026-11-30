@@ -171,7 +171,7 @@ def build_result(benchmark: Mapping[str, Any], env: Mapping[str, str]) -> dict[s
         if disagg:
             raise ValueError("Disaggregated mode requires multinode setup.")
 
-        require_environment(env, ["TP", "EP_SIZE", "DP_ATTENTION"])
+        require_environment(env, ["TP", "EP_SIZE", "DP_ATTENTION", "GPU_COUNT"])
         tp_size = int(env["TP"])
         ep_size = int(env["EP_SIZE"])
         dp_attention = env["DP_ATTENTION"]
@@ -183,7 +183,9 @@ def build_result(benchmark: Mapping[str, Any], env: Mapping[str, str]) -> dict[s
             ep=ep_size,
         )
         validate_parallelism(parallelism)
-        num_gpus = parallelism.gpus_per_worker
+        num_gpus = int(env["GPU_COUNT"])
+        if num_gpus <= 0:
+            raise ValueError("GPU_COUNT must be a positive integer")
 
         single_node_data = {
             "is_multinode": False,
@@ -279,6 +281,7 @@ def aggregate_power_result(
             aggregate_gpus=aggregate_gpus,
             expected_producer_sha=env.get("POWER_PRODUCER_SHA") or None,
             logs_root=Path(env.get("POWER_RESULT_ROOT", "LOGS")),
+            expected_cpu=env.get("CPU_POWER") == "1",
             validation_result=validation_path,
             require_power=require_power,
         )

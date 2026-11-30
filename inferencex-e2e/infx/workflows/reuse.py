@@ -6,7 +6,8 @@ commit maps unambiguously to one pull request and a maintainer has left a
 ``/use <run_id>`` or legacy ``/reuse-sweep-run`` comment.
 The legacy command may omit the source run ID; without one, the latest successful
 ``pull_request`` ``run-sweep.yml`` run for the PR head is used. A pinned run ID may
-come from any PR; its commit need not be part of the PR being merged.
+come from any PR, or be a trusted external-PR ``e2e-tests.yml`` dispatch; its commit
+need not be part of the PR being merged.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ import os
 import re
 import sys
 from typing import Any
+from urllib.parse import quote
 
 from infx import github
 
@@ -27,9 +29,12 @@ from .sweep_runs import (
     has_reusable_result_artifacts as has_reusable_result_artifacts,
     pr_commit_shas as pr_commit_shas,
     run_pr_number as run_pr_number,
+    source_head_sha as source_head_sha,
+    source_identity,
+    trusted_external_pr,
 )
 
-DEFAULT_ALLOWED_AUTHOR_ASSOCIATIONS = ("OWNER", "MEMBER", "COLLABORATOR")
+REUSE_PERMISSIONS = frozenset({"admin", "maintain", "write"})
 REUSE_INCOMPATIBLE_LABELS = {"evals-only", "agentx-fast"}
 
 
@@ -86,14 +91,24 @@ def parse_reuse_command(body: str, command: str = "/reuse-sweep-run") -> tuple[b
     return True, int(run_id) if run_id else None
 
 
+def can_authorize_reuse(repo: str, login: str, token: str) -> bool:
+    """Return whether ``login`` has write access to ``repo``; an unknown login has none."""
+    try:
+        access = github.api(repo, f"/collaborators/{quote(login, safe='')}/permission", token)
+    except github.APIError as exc:
+        if exc.status == 404:
+            return False
+        raise
+    return all(access.get(key) in REUSE_PERMISSIONS for key in ("permission", "role_name"))
+
+
 def find_reuse_request(
     repo: str,
     pr_number: int,
     token: str,
     command: str,
-    allowed_author_associations: set[str],
 ) -> tuple[dict[str, Any] | None, int | None]:
-    """Find the most recent maintainer-authorized reuse comment on a PR."""
+    """Find the most recent reuse comment on a PR whose author has write access."""
     comments = github.paginate(
         repo,
         f"/issues/{pr_number}/comments",
@@ -101,14 +116,16 @@ def find_reuse_request(
         "",
     )
     comments.sort(key=lambda comment: str(comment.get("created_at") or ""))
+    authorized: dict[str, bool] = {}
     for comment in reversed(comments):
-        association = str(comment.get("author_association") or "")
-        if association not in allowed_author_associations:
-            continue
         matches, pinned_run_id = parse_reuse_command(str(comment.get("body") or ""), command)
         if not matches:
             continue
-        return comment, pinned_run_id
+        login = str((comment.get("user") or {}).get("login") or "")
+        if login not in authorized:
+            authorized[login] = bool(login) and can_authorize_reuse(repo, login, token)
+        if authorized[login]:
+            return comment, pinned_run_id
     return None, None
 
 
@@ -117,16 +134,9 @@ def find_reuse_authorization(
     pr_number: int,
     token: str,
     command: str,
-    allowed_author_associations: set[str],
 ) -> tuple[bool, int | None]:
     """Return whether an allowed reuse command exists on the PR, and the run ID it pins if any."""
-    comment, pinned_run_id = find_reuse_request(
-        repo,
-        pr_number,
-        token,
-        command,
-        allowed_author_associations,
-    )
+    comment, pinned_run_id = find_reuse_request(repo, pr_number, token, command)
     return comment is not None, pinned_run_id
 
 
@@ -173,7 +183,8 @@ def validate_reusable_run(
 ) -> None:
     """Fail closed unless an Actions run is a valid reusable source run."""
     run_id = int(run["id"])
-    if run.get("event") != "pull_request":
+    external_pr = trusted_external_pr(run) if allow_failed else None
+    if run.get("event") != "pull_request" and external_pr is None:
         raise RuntimeError(f"Reusable source run {run_id} is not a pull_request run.")
     if run.get("status") != "completed":
         raise RuntimeError(f"Reusable source run {run_id} is not completed.")
@@ -186,7 +197,7 @@ def validate_reusable_run(
         )
     expected_path = workflow_path(workflow_id)
     run_path = str(run.get("path") or "")
-    if run_path and run_path != expected_path:
+    if external_pr is None and run_path and run_path != expected_path:
         raise RuntimeError(
             f"Reusable source run {run_id} is from {run_path}, expected {expected_path}."
         )
@@ -247,6 +258,22 @@ def resolve_reusable_run(
         token,
         allow_failed=pinned_run_id is not None,
     )
+    if pinned_run_id is not None and (external_pr := trusted_external_pr(run)) is not None:
+        if (identity := source_identity(repo, run, token)) is not None:
+            modifiers = {
+                label
+                for label in incompatible_labels
+                if identity.get(label.replace("-", "_")) is True
+            }
+        else:
+            # Runs without a source-identity artifact fall back to the tested PR's current labels.
+            source = github.api(repo, f"/pulls/{external_pr}", token)
+            modifiers = incompatible_labels.intersection(label_names(source))
+        if modifiers:
+            raise RuntimeError(
+                f"External source PR #{external_pr} uses reuse-incompatible label(s): "
+                f"{', '.join(sorted(modifiers))}."
+            )
     return run
 
 
@@ -269,21 +296,12 @@ def main() -> int:
         help="Comma-separated PR labels that make sweep artifacts ineligible for reuse.",
     )
     parser.add_argument("--pinned-run-command", default="/reuse-sweep-run")
-    parser.add_argument(
-        "--allowed-author-associations",
-        default=",".join(DEFAULT_ALLOWED_AUTHOR_ASSOCIATIONS),
-        help="Comma-separated GitHub author_association values allowed to pin a source run.",
-    )
     parser.add_argument("--github-output", default=os.environ.get("GITHUB_OUTPUT"))
     args = parser.parse_args()
 
     token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
     if not token:
         raise RuntimeError("GH_TOKEN or GITHUB_TOKEN is required")
-    allowed_author_associations = {
-        value.strip() for value in args.allowed_author_associations.split(",") if value.strip()
-    }
-
     incompatible_labels = {
         value.strip() for value in args.reuse_incompatible_label.split(",") if value.strip()
     }
@@ -302,11 +320,12 @@ def main() -> int:
                 args.pr_number,
                 token,
                 args.pinned_run_command,
-                allowed_author_associations,
             )
+            # The selected run lets video-reuse-check validate it against this head's plan.
+            source: dict[str, str] = {}
             if authorized:
                 pr = github.api(args.repo, f"/pulls/{args.pr_number}", token)
-                resolve_reusable_run(
+                run = resolve_reusable_run(
                     args.repo,
                     args.workflow_id,
                     args.pr_number,
@@ -316,6 +335,11 @@ def main() -> int:
                     incompatible_labels=incompatible_labels,
                     command=args.pinned_run_command,
                 )
+                source = {
+                    "source_run_id": str(run["id"]),
+                    "source_run_attempt": str(run.get("run_attempt") or "1"),
+                    "source_head_sha": source_head_sha(args.repo, run, token),
+                }
             outputs = result(
                 enabled=False,
                 skip_pr_sweep=authorized,
@@ -325,6 +349,7 @@ def main() -> int:
                     else f"PR #{args.pr_number} has no {args.pinned_run_command} authorization"
                 ),
                 source_pr_number=str(args.pr_number),
+                **source,
             )
         write_outputs(args.github_output, outputs)
         print(json.dumps(outputs, indent=2))
@@ -354,7 +379,6 @@ def main() -> int:
                 pr_number,
                 token,
                 args.pinned_run_command,
-                allowed_author_associations,
             )
             if authorized:
                 authorized_prs.append(pr_number)
@@ -376,7 +400,6 @@ def main() -> int:
         pr_number,
         token,
         args.pinned_run_command,
-        allowed_author_associations,
     )
     if not authorized:
         outputs = result(
@@ -403,7 +426,7 @@ def main() -> int:
     )
     run_id = int(run["id"])
     reason = f"PR #{pr_number} approved sweep reuse from run {run_id}"
-    head_sha = str(run.get("head_sha") or "")
+    head_sha = source_head_sha(args.repo, run, token)
     if head_sha in pr_commit_shas(args.repo, pr_number, token):
         source_pr: int | None = pr_number
     else:

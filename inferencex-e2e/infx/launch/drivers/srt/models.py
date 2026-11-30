@@ -9,11 +9,14 @@ MODEL_PATH: the ``hf:<MODEL>`` its recipe is bound to maps to it.
 from __future__ import annotations
 
 import os
+import tempfile
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from infx.clusters.slurm import slurm_settings
+from infx.launch import proc
 from infx.launch.context import LaunchError
 from infx.launch.drivers.srt.config import volume_path
 from infx.launch.policy import Match, any_of, point_settings
@@ -38,7 +41,7 @@ class Override:
 OVERRIDES: dict[str, tuple[Override, ...]] = {
     "b300-dsxe": (
         Override(
-            Match(frameworks=any_of("vllm"), model_glob="*/DeepSeek-V4-Pro-0813"),
+            Match(frameworks=any_of("vllm", "dynamo-sglang"), model_glob="*/DeepSeek-V4-Pro-0813"),
             entry="DeepSeek-V4-Pro-0813@scratch",
         ),
         Override(Match(model_glob="*/DeepSeek-V4-Pro-0813"), entry="DeepSeek-V4-Pro-0813"),
@@ -51,7 +54,6 @@ OVERRIDES: dict[str, tuple[Override, ...]] = {
         Override(
             Match(any_of("dsr1"), any_of("fp8"), any_of("dynamo-sglang")), entry="deepseek-r1-0528"
         ),
-        Override(Match(any_of("dsv4"), frameworks=any_of("dynamo-vllm")), entry="DeepSeek-V4-Pro"),
         Override(
             Match(any_of("dsr1"), any_of("fp4"), any_of("dynamo-trt")),
             served_name="deepseek-r1-fp4",
@@ -70,8 +72,12 @@ OVERRIDES: dict[str, tuple[Override, ...]] = {
         ),
     ),
     "h200-dgxc": (
+        Override(
+            Match(any_of("glm5.3flash"), any_of("fp8"), any_of("sglang"), agentic=True),
+            require_config=True,
+            single_node_staged=True,
+        ),
         Override(Match(model_glob="*/Muse-Spark-Open-816B-A42B-NVFP4"), single_node_staged=True),
-        Override(Match(any_of("dsv4")), require_config=True),
         Override(
             Match(any_of("dsr1"), any_of("fp8"), any_of("dynamo-trt")),
             served_name="DeepSeek-R1-0528",
@@ -83,7 +89,6 @@ OVERRIDES: dict[str, tuple[Override, ...]] = {
     ),
     "mi355x-amds": (
         Override(Match(any_of("dsr1"), any_of("fp8"), any_of("sglang-disagg")), hub=True),
-        Override(Match(any_of("qwen3.5"), any_of("fp4"), any_of("sglang-disagg")), hub=True),
     ),
 }
 
@@ -189,21 +194,13 @@ def single_node_model_path(cluster: Cluster, request: LaunchRequest) -> str:
 
 SHARED_HF_CACHE_LANES: dict[str, tuple[Match, ...]] = {
     "mi355x-amds": (
-        Match(agentic=True, model_glob="MiniMaxAI/MiniMax-M3*"),
-        Match(agentic=True, model_glob="amd/MiniMax-M3*"),
+        Match(agentic=True, model_glob="MiniMaxAI/MiniMax-M3.1-*"),
+        Match(agentic=True, model_glob="amd/MiniMax-M3.1-*"),
         Match(agentic=True, model_glob="zai-org/GLM-5.2-FP8"),
+        Match(agentic=True, model_glob="zai-org/GLM-5.3-Flash"),
         Match(agentic=True, model_glob="deepseek-ai/DeepSeek-V4.1-Flash"),
         Match(agentic=True, model_glob="amd/Muse-Spark-Open-*"),
-        Match(
-            frameworks=any_of("vllm", "atom"),
-            agentic=True,
-            model_glob="deepseek-ai/DeepSeek-V4-Pro",
-        ),
-        Match(
-            frameworks=any_of("vllm", "atom"),
-            agentic=True,
-            model_glob="deepseek-ai/DeepSeek-V4-Pro-0813",
-        ),
+        Match(model_glob="MiniMaxAI/MiniMax-H3"),
     ),
 }
 
@@ -212,3 +209,33 @@ def single_node_hf_cache(cluster: Cluster, request: LaunchRequest) -> Path:
     """The HF hub cache a single-node job mounts at HF_HUB_CACHE."""
     shared = any(rule(request) for rule in SHARED_HF_CACHE_LANES.get(cluster.id, ()))
     return volume_path(cluster, "shared-hf-hub-cache" if shared else "hf-hub-cache")
+
+
+HUB_DOWNLOAD_CLUSTERS = frozenset({"a100-cw", "h100-dsxe"})
+"""Clusters whose launcher downloads a video model into the hub cache before it submits.
+
+Their login node writes the same shared cache that the job then reads offline.
+"""
+# No tested model view loads the Ref2VA weights; vLLM-Omni reads only Ref2VA/model_index.json.
+VIDEO_HUB_EXCLUDE = "Ref2VA/*/*"
+HF_HUB = "huggingface_hub==2.4.0"
+
+
+def download_video_model(
+    cluster: Cluster, env: Mapping[str, str], hf_cache: Path, model: str, revision: str
+) -> None:
+    """Download ``model`` at ``revision`` into ``hf_cache`` on a ``HUB_DOWNLOAD_CLUSTERS`` cluster.
+
+    Cached files are skipped, so a complete snapshot costs one Hub listing.
+    """
+    if cluster.id not in HUB_DOWNLOAD_CLUSTERS:
+        return
+    download = [
+        "uv", "tool", "run", "--from", HF_HUB, "hf", "download", model, "--revision", revision,
+        "--cache-dir", hf_cache, "--exclude", VIDEO_HUB_EXCLUDE,
+    ]  # fmt: skip
+    # A runner's HF_HOME can be a read-only model store, and the Hub client keeps its xet cache there.
+    with tempfile.TemporaryDirectory() as xet_cache:
+        hub_env = {**env, "HF_HUB_DISABLE_PROGRESS_BARS": "1", "HF_XET_CACHE": xet_cache}
+        if proc.run(download, env=hub_env).returncode:
+            raise LaunchError(f"could not download {model} at {revision} into {hf_cache}")

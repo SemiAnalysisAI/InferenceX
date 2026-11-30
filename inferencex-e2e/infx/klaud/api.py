@@ -5,6 +5,7 @@ from __future__ import annotations
 import gzip
 import hashlib
 import io
+import itertools
 import json
 import math
 import os
@@ -14,8 +15,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections import Counter
-from collections.abc import Callable
-from datetime import UTC, datetime
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from typing import Any, Never
 
 from pydantic import ValidationError
@@ -32,11 +34,14 @@ ENDPOINTS = {
     "workflow-info": PUBLIC + "/api/v1/workflow-info",
     "evaluations": PUBLIC + "/api/v1/evaluations",
     "benchmark-siblings": PUBLIC + "/api/v1/benchmark-siblings",
+    "options": PUBLIC + "/api/v1/views/options",
+    "derived-agentic-metrics": PUBLIC + "/api/v1/derived-agentic-metrics",
 }
 USER_AGENT = "InferenceX-Klaud-Cold/1.0"
 MAX_BYTES = 16 * 1024 * 1024
 RETRY_DELAYS_SECONDS = (0.5, 1.5)
 KLAUD_JOB = re.compile(r"(?:^| / )klaud \| ", re.IGNORECASE)
+KLAUD_QUEUE_MAX_AGE = timedelta(hours=6)
 
 
 class ReadError(ValueError):
@@ -78,16 +83,22 @@ def fetch(
     date: str | None = None,
     exact: bool = True,
     benchmark: int | None = None,
+    ids: list[int] | None = None,
+    benchmark_type: str | None = None,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     opener: Callable[..., Any] | None = None,
     sleeper: Callable[[float], None] = time.sleep,
 ) -> Feed:
     """GET one ``resource`` from ENDPOINTS and return it as a Feed.
 
-    ``model``, ``date``, ``benchmark`` and ``token`` fill the query or auth header where the
+    ``model``, ``date``, ``benchmark``, ``ids``, ``benchmark_type`` and ``token`` fill the query or auth header where the
     resource takes them. Retries transient failures, then raises ReadError with a fixed code.
     """
     query = {}
+    if resource == "derived-agentic-metrics":
+        if not ids:
+            raise ReadError("benchmark-ids-required")
+        query["ids"] = ",".join(str(int(value)) for value in ids)
     if resource == "benchmark-siblings":
         if benchmark is None:
             raise ReadError("benchmark-id-required")
@@ -102,6 +113,8 @@ def fetch(
         query["date"] = date
         if resource == "benchmarks" and exact:
             query["exact"] = "true"
+    if resource == "workflow-info" and benchmark_type:
+        query["benchmarkType"] = benchmark_type
     url = ENDPOINTS[resource] + ("?" + urllib.parse.urlencode(query) if query else "")
     headers = {"Accept": "application/json", "User-Agent": USER_AGENT}
     if resource == "scheduler":
@@ -196,6 +209,29 @@ def feed_issues(feed: Feed | None, now: datetime, policy: Policy) -> list[str]:
     return issues
 
 
+DERIVED_IDS_PER_REQUEST = 200
+
+
+def normalized_interactivity(ids: list[int]) -> tuple[dict[int, float], list[str]]:
+    """Each persisted AgentX result's P90 E2E normalized interactivity and the URLs read.
+
+    The dashboard reads this axis from derived-agentic-metrics, never the row. IDs without
+    stored traces are omitted. Raises ReadError on an unreadable response.
+    """
+    values: dict[int, float] = {}
+    urls = []
+    for batch in itertools.batched(sorted(set(ids)), DERIVED_IDS_PER_REQUEST):
+        feed = fetch("derived-agentic-metrics", ids=list(batch))
+        if not isinstance(feed.payload, dict):
+            raise ReadError("invalid-derived-payload")
+        for key, row in feed.payload.items():
+            value = row.get("p90_e2e_norm_intvty") if isinstance(row, dict) else None
+            if isinstance(value, int | float) and value > 0:
+                values[int(key)] = value
+        urls.append(feed.url)
+    return values, urls
+
+
 def catalog(images: Feed | None, now: datetime, policy: Policy) -> tuple[list[dict], list[str]]:
     """Return one catalog item per public image row plus the sorted feed issue codes."""
     issues = [f"images:{issue}" for issue in feed_issues(images, now, policy)]
@@ -240,6 +276,12 @@ def fetch_catalog(policy: Policy) -> tuple[list[dict], list[str]]:
     return catalog(images, datetime.now(UTC), policy)
 
 
+def display_models() -> dict[str, str]:
+    """Map each public model key to the display model the benchmarks API accepts."""
+    options = fetch("options").payload["models"]
+    return {key: entry["name"] for entry in options for key in entry["dbKeys"]}
+
+
 def fresh(value: Any, now: datetime, policy: Policy) -> bool:
     """Return True if timestamp ``value`` is within the response age limit at ``now``."""
     try:
@@ -252,12 +294,37 @@ def fresh(value: Any, now: datetime, policy: Policy) -> bool:
         return False
 
 
-def cluster_headroom(feed: Feed, policy: Policy, now: datetime) -> dict[str, int]:
-    """Return the idle nodes of each cluster that waiting Klaud jobs have not already requested.
+@dataclass(frozen=True)
+class Capacity:
+    """Nodes of each cluster in one scheduler snapshot.
 
-    Clusters a waiting human job could run on, and clusters without headroom, are omitted.
+    ``idle`` holds schedulable less allocated nodes of clusters that no waiting human job could run
+    on and whose oldest waiting Klaud job is at most KLAUD_QUEUE_MAX_AGE old. ``queued`` holds the
+    nodes waiting Klaud jobs request and ``size`` every cluster's schedulable nodes.
+    """
+
+    idle: dict[str, int]
+    queued: dict[str, int]
+    size: dict[str, int]
+
+    def headroom(self, committed: Mapping[str, int]) -> dict[str, int]:
+        """Return the idle nodes of each cluster that Klaud work has not requested or committed.
+
+        ``committed`` is the expected demand of claimed families. Their queued jobs are part of
+        it, so only the larger of the two is subtracted. Clusters without headroom are omitted.
+        """
+        return {
+            cluster: free
+            for cluster, idle in self.idle.items()
+            if (free := idle - max(self.queued.get(cluster, 0), committed.get(cluster, 0))) > 0
+        }
+
+
+def cluster_capacity(feed: Feed, policy: Policy, now: datetime) -> Capacity | None:
+    """Return the cluster capacity in scheduler ``feed``, or None if the snapshot is unusable.
+
     A queued job without a node count needs one node, and jobs already holding a runner are
-    counted in allocatedNodes. Malformed or duplicate scheduler status yields no clusters.
+    counted in allocatedNodes. Stale, stalled, malformed or duplicate scheduler status is unusable.
     """
     try:
         raw = feed.payload
@@ -272,9 +339,10 @@ def cluster_headroom(feed: Feed, policy: Policy, now: datetime) -> dict[str, int
             or snapshot["stalled"] is not False
             or not -policy.clock_skew_seconds <= snapshot_age <= policy.scheduler_max_age_seconds
         ):
-            return {}
+            return None
         human: set[str] = set()
         klaud: Counter[str] = Counter()
+        oldest: dict[str, datetime] = {}
         for job in snapshot["queue"]:
             nodes = 1 if job["nodeCount"] is None else job["nodeCount"]
             labels, runner = job["clusterIds"], job["runnerName"]
@@ -285,35 +353,45 @@ def cluster_headroom(feed: Feed, policy: Policy, now: datetime) -> dict[str, int
                 or not all(isinstance(label, str) for label in labels)
                 or not isinstance(runner, str | None)
             ):
-                return {}
+                return None
             if runner is not None:
                 continue
             if KLAUD_JOB.search(job["name"]):
+                queued_at = utc(job["queuedAt"])
                 for label in set(labels):
                     klaud[label] += nodes
+                    oldest[label] = min(oldest.get(label, queued_at), queued_at)
             else:
                 human.update(labels)
-        headroom: dict[str, int] = {}
+        idle: dict[str, int] = {}
+        size: dict[str, int] = {}
         seen: set[str] = set()
         for metric in snapshot["packingMetrics"]:
             label = metric["clusterLabel"]
             if not isinstance(label, str) or not label.startswith("cluster:") or label in seen:
-                return {}
+                return None
             seen.add(label)
             schedulable, allocated = metric["schedulableNodes"], metric["allocatedNodes"]
             if type(schedulable) is not int or type(allocated) is not int or allocated < 0:
                 continue
-            free = schedulable - allocated - klaud[label]
-            if label not in human and free > 0:
-                headroom[label.removeprefix("cluster:")] = free
-        return headroom
+            cluster = label.removeprefix("cluster:")
+            size[cluster] = schedulable
+            stale = label in oldest and utc(now) - oldest[label] > KLAUD_QUEUE_MAX_AGE
+            if label not in human and not stale:
+                idle[cluster] = schedulable - allocated
+        queued = {
+            label.removeprefix("cluster:"): nodes
+            for label, nodes in klaud.items()
+            if label.startswith("cluster:")
+        }
+        return Capacity(idle=idle, queued=queued, size=size)
     except (KeyError, ValueError, TypeError, AttributeError):
-        return {}
+        return None
 
 
-def fetch_capacity(policy: Policy) -> dict[str, int]:
-    """Return per-cluster idle headroom from the private scheduler status feed."""
-    return cluster_headroom(
+def fetch_capacity(policy: Policy) -> Capacity | None:
+    """Return cluster capacity from the private scheduler status feed, None if it is unusable."""
+    return cluster_capacity(
         fetch("scheduler", token=os.environ.get("KLAUD_DASHBOARD_API_KEY")),
         policy,
         datetime.now(UTC),

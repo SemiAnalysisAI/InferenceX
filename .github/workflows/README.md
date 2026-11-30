@@ -34,7 +34,7 @@ usage: python -m infx.matrix.generate full-sweep
     [--no-evals | --evals-only] [--all-evals]
     [--smoke] [--trim-conc]
     [--runner-node-filter RUNNER_NODE_FILTER]
-    [--scenario-type {fixed-seq-len,agentic-coding} [{fixed-seq-len,agentic-coding} ...]]
+    [--scenario-type {fixed-seq-len,agentic-coding,video-generation} [{fixed-seq-len,agentic-coding,video-generation} ...]]
     [--model-prefix MODEL_PREFIX [MODEL_PREFIX ...]]
     [--precision PRECISION [PRECISION ...]]
     [--framework FRAMEWORK [FRAMEWORK ...]]
@@ -109,7 +109,7 @@ usage: python -m infx.matrix.generate test-config
     [--no-evals | --evals-only] [--all-evals]
     [--smoke] [--trim-conc]
     [--runner-node-filter RUNNER_NODE_FILTER]
-    [--scenario-type {fixed-seq-len,agentic-coding} [{fixed-seq-len,agentic-coding} ...]]
+    [--scenario-type {fixed-seq-len,agentic-coding,video-generation} [{fixed-seq-len,agentic-coding,video-generation} ...]]
     --config-keys CONFIG_KEYS [CONFIG_KEYS ...]
     [--conc CONC [CONC ...]]
     [--exp-names EXP_NAMES [EXP_NAMES ...]]
@@ -177,7 +177,10 @@ All primary labels run the full selected concurrency matrix. Modifiers require
 a primary label: `all-evals` expands eligible evals while retaining throughput;
 `evals-only` suppresses throughput; `agentx-fast` uses one extra AgentX warmup
 request after mandatory primers and a 20-minute profile, leaving fixed-sequence
-and eval settings canonical. `all-evals`/`evals-only` reject changelog additions
+and eval settings canonical; `evals-last` holds the eval jobs until every
+throughput job has finished with any result, where by default they start
+alongside throughput. `evals-last` applies to same-repository sweeps only and
+its runs stay reusable. `all-evals`/`evals-only` reject changelog additions
 with `append-only: true` or `no-evals: true`. Do not reuse an `evals-only` or
 `agentx-fast` run. For lowest-concurrency smoke, dispatch `e2e-tests.yml` with
 `trim-conc: true`; no PR label trims concurrency.
@@ -186,8 +189,31 @@ Labels authorize same-repository sweeps on draft or ready PRs. Marking ready
 does not dispatch a sweep. Changing a recognized primary or modifier label
 cancels the active sweep; another starts only if a primary label remains.
 To retrigger an already-labeled PR, remove and reapply its primary label.
-Merge conflicts block sweeps. Queue priority comes from the PR diff and
-review state, not priority labels.
+Merge conflicts block sweeps. Queue priority comes from the PR diff and the
+PR description's checklist, not priority labels. When
+`PRIORITY_SCHEDULER_ENABLED` is true, each sweep's setup job uploads a
+`scheduling-facts.json` artifact. It keys every queued job by the token in its
+`ci-job-<token>` runner label and lists the facts the classifier credited
+(framework, model prefix, precision, speculative decoding, multi-node, AgentX,
+eval-only and node count), plus whether the PR is patchwork and whether its
+checklist is complete. The priority scheduler scores jobs from those facts.
+Its weights are not kept in this repository. A checklist is complete when
+every item under its `Checklist` heading is checked, except conditional items
+("If ...", "Before merging ...") that do not apply yet. The checklist is read
+when the sweep starts, so later edits count from the next sweep. Trusted
+external sweeps classify the approved PR diff the same way. Manual
+`e2e-tests.yml` and `profile.yml` dispatches of a revision not yet on `main`
+classify its diff from the merge base only for patchwork, so engine-patching
+branches are still flagged. Klaud runs and revisions already on `main` stay
+unclassified and report every fact of each job.
+
+Patchwork classification requires concrete evidence of engine/runtime source
+changes, a local engine build, or a fork/image containing unmerged changes.
+Runtime tuning through environment variables (including `K31MK_*`) or CLI/config
+options does not qualify by itself, nor does a dev/nightly image tag. The
+classifier must cite the file and code, command, or explicit provenance behind
+its verdict; unknown provenance alone does not qualify. Actual patching still
+counts when configured through YAML or environment variables.
 
 The canary is the lowest-concurrency non-eval candidate among single-node
 fixed-sequence 1k/1k, 8k/1k, or AgentX entries, falling back to multi-node AgentX.
@@ -196,6 +222,10 @@ without a canary; otherwise all matrices require canary success. Fail-fast
 cancels siblings within each matrix family, not every independent family.
 Find the first actual failure before treating a cancelled run as a flake.
 Manual `e2e-tests.yml` has no canary and defaults `fail-fast` to false.
+
+## Speculative acceptance gate
+
+AgentX throughput forces speculative acceptance to the committed golden acceptance length (AL). The acceptance gate, milestone M1 of [#1651](https://github.com/SemiAnalysisAI/InferenceX/issues/1651), measures each agentic speculative eval's real AL on the eval's own server, in the same Slurm job, before the eval runs. `run-sweep.yml` and `e2e-tests.yml` call [`al-gate-prompts.yml`](al-gate-prompts.yml) for the SPEED-Bench prompts before their agentic eval jobs, and `collect-evals.yml` tabulates the verdicts. The gate is report-only: a verdict, a skipped gate or a failed measurement never fails the eval or the run. See [the speculative acceptance gate](../../inferencex-e2e/infx/evals/EVALS.md#speculative-acceptance-gate) for how it is planned, run, and skipped.
 
 ## Changelog Conflict Recovery
 
@@ -238,8 +268,16 @@ Remove and re-add the primary sweep label to approve the new SHA. The trusted
 dispatcher never checks out or executes PR code itself.
 
 This proof of concept produces benchmark and evaluation artifacts through the
-End-to-End Tests workflow. Those runs are not yet eligible for
-`/use`, which currently accepts only `run-sweep.yml` runs. The PoC
+End-to-End Tests workflow. The dispatch also uploads a `source-identity`
+artifact (PR number, full approved head SHA, merge SHA, and the `evals-only`,
+`agentx-fast`, `all-evals`, and fail-fast modifiers) and `changelog-metadata`.
+When the matrix selects video, it also uploads `video-sweep-manifest` and runs
+`validate-video-results`, because video reuse requires that manifest.
+A pinned `/use <run_id>` accepts these runs; reuse and staging report the
+recorded PR head and judge modifiers from the recorded dispatch rather than the
+PR's current labels. Older runs without the artifact fall back to the run title
+and the PR's current labels. On the fork PR, `/stage-results <run_id>` stages
+such a run when its recorded head is one of the PR's commits. The PoC
 also fans out the selected matrix immediately. It does not reproduce
 `run-sweep.yml`'s canary-first sequencing: no label runs a canary here, and
 only `full-sweep-fail-fast` sets fail-fast, so the other two primary labels
@@ -251,7 +289,7 @@ behave identically.
 run. The push-to-`main` `merge-ingest.yml` run ignores it.
 
 An authorized maintainer can reuse an eligible completed sweep without keeping
-a primary sweep label on the PR, although staging its results requires one:
+a primary sweep label on the PR:
 
 ```
 /use <run_id>
@@ -270,15 +308,19 @@ Acceptance does not
 certify a green full sweep. Verify coverage and pin the run ID when a full sweep
 is required by the review process.
 
-The latest matching comment across both names by an `OWNER`, `MEMBER`, or `COLLABORATOR` wins.
+The latest matching comment across both names by a user with write access to the repository wins.
 The bot reacts with 👍 after validating the request, or 👎 on rejection. When the
 pinned run's commit is not part of the PR, it also posts one warning comment for
 that request and run; reuse still proceeds. Details are in the Actions run summary.
 Edits replace the bot's old reaction. `/use <run_id>` also triggers `stage-results.yml`.
 Staging requires a primary sweep label on the PR and a source run created while
-one was applied. It posts a staging comment, or a rejection comment when the PR
-has no primary label. Comments do not trigger or cancel GPU sweeps. Later commits
-skip a new sweep after changelog/matrix and source-run validation. Merge-time
+one was applied. A PR without a primary label can instead stage only the run
+pinned by its latest authorized `/use <run_id>`, after the same validation that
+acknowledges the request. It posts a staging comment, or a rejection comment
+when neither applies. Comments do not trigger or cancel GPU sweeps. Later commits
+skip a new sweep after changelog/matrix and source-run validation. When the PR
+plans video rows, `video-reuse-check` also runs Merge Ingest's video validation of
+the pinned run against the PR merge ref. Merge-time
 validation remains authoritative; an acknowledgment cannot override expired or
 invalid artifacts. Reuse is rejected while the PR currently carries
 `evals-only` or `agentx-fast`, checked when `/use` is acknowledged and at merge
@@ -293,24 +335,67 @@ pushes a synchronization commit, waits for checks, then merges.
 
 At merge, `merge-ingest.yml` ("Merge Ingest") publishes the reused sweep. It
 runs on pushes to `main` that change `inferencex-e2e/perf-changelog.yaml`. Its
-single `ingest` job resolves the merge commit's PR, reuse command, and source
-run with `infx.workflows.reuse`, computes the changelog delta with
-`infx.matrix.plan`, and fails before uploading or dispatching anything unless
-reuse is validly authorized. It then uploads merge-time `changelog-metadata`
-and sends one `repository_dispatch` to InferenceX-app: `ingest-agentic-results`
+single `ingest` job first computes the changelog delta with `infx.matrix.plan`.
+For entries with results, it resolves the merge commit's PR, reuse command, and
+source run with `infx.workflows.reuse`, and fails before uploading or dispatching
+anything unless reuse is validly authorized. It then uploads merge-time `changelog-metadata`
+and sends one `repository_dispatch` to the app repository (`APP_REPO`, below): `ingest-agentic-results`
 (with `database-target: production`) when the delta has agentic entries,
 otherwise `ingest-results`. The payload's `source-run-id` is the reused PR
-`run-sweep.yml` run and its `merge-run-id` is the Merge Ingest run.
+`run-sweep.yml` run and its `merge-run-id` is the Merge Ingest run. The delta
+leaves out entries whose `pr-link` is a pull request in another repository,
+unless it has the number of the pull request the push merged; when none remain,
+Merge Ingest uploads and dispatches nothing. Recovery applies the same rule.
+
+For a nonempty delta consisting entirely of `retired: true` entries, the planner
+verifies that the selected configs existed in the base and are absent from the
+head. There are no result artifacts to reuse: merge these PRs directly after
+review and required checks, without `/use` or `merge_with_reuse`. Merge Ingest
+uploads the validated changelog metadata but skips reuse lookup and database
+dispatch. Empty or mixed deltas do not receive this exception. Ingest recovery
+excludes retired entries from mixed changes and rejects retirement-only changes.
 
 The app downloads source artifacts, keeps the newest upload for each exact
 artifact name, and ingests them with changelog metadata from the merge run. The
 normal ingestion code skips failed benchmark rows. Benchmark rows and public
 links retain source-run provenance. Source coverage is authoritative, so later
-matrix/eval policy changes do not invalidate reuse.
+matrix/eval policy changes do not invalidate reuse. Video is the exception: Merge
+Ingest publishes only when the merge commit's video rows have the recipe
+fingerprints of the reused run's `video-sweep-manifest`.
+
+When the app's ingest finishes, on success or failure, it sends
+`ingest-results-completed` back with per-run counts (benchmark, eval, trace and
+power rows: new, duplicate, skipped, unmapped, failed). `ingest-results-callback.yml`
+checks that `merge-run-id` is a Merge Ingest push to `main`, resolves the PR merged
+by that commit, and posts one comment per merge run, updated in place on reruns
+(marker `<!-- ingest-results-report merge-run=<id> -->`).
 
 Reuse fails closed when authorized but ineligible or invalid. Pushes to `main`
 never run a sweep: `run-sweep.yml` is PR-only, and without reuse authorization
 the Merge Ingest run fails and nothing is benchmarked or ingested.
+
+## Stored Artifact Sanitization
+
+Benchmark, multi-node, SpeedBench AL, profile, CollectiveX and OperatorX jobs run
+`Redact stored artifacts` (`python -m infx.results.redact`) on the files they upload, right
+before the first upload. Profile traces are redacted before they are uploaded or pushed to the
+trace storage repository. The rules are the app's `log-redaction.ts`, and both repositories test
+them against the same vectors. The `h3-results` video bundle is not redacted, because its
+`SHA256SUMS` and evidence digests seal every file.
+
+## Repository Scope
+
+Scheduled and run-completion jobs (Klaud, the runner offline digest,
+`close-inactive`, scheduled AL gate prompt warming, video quality scoring) and
+the pull request bots (Claude review, recipe reminder, infx diff comment,
+CODEOWNER sign-off verification) run only in `SemiAnalysisAI/InferenceX`.
+Sweeps, CI, staging, ingest, and manual dispatches run in any repository,
+configured by these repository variables:
+
+| Variable          | Default                                                       | Effect                                                                                                                                                                                                                                                         |
+| ----------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `APP_REPO`        | `SemiAnalysisAI/InferenceX-app`                               | App repository that `merge-ingest`, `recover-reused-ingest`, `operatorx-sweep`, and `stage-results` dispatch ingest, video, and staging events to, and the only source the ingest and staging callbacks accept. `FRONTEND_PAT` must be able to dispatch to it. |
+| `STAGING_APP_URL` | Required, no default                                          | Origin of that app's staging site, without a trailing slash. Staged-run comments link to it, and the staging callback accepts chart links only on it. Set it to the app repository's own `STAGING_APP_URL`; the callback fails while it is unset.               |
 
 ## Validation Architecture
 

@@ -25,6 +25,7 @@ def verdict(
     draft_warning=False,
     body_warning=False,
     nvidia_warning=False,
+    regression_warning=False,
     prefix="",
 ):
     rows = [
@@ -65,7 +66,12 @@ def verdict(
     else:
         rows.append("➖ Check 16 (NVIDIA overview): N/A — No affected NVIDIA configurations.")
     rows.append("➖ Check 17 (Metrics publication): N/A — No affected serving paths.")
-    rows.append("➖ Check 18 (Recipe consistency): N/A — No recipe or image changes.")
+    if regression_warning:
+        expanded.append(
+            "⚠️ Check 18 (Recipe consistency): WARN — x tp4 conc 64: TTFT +14.2% (0.70 s to 0.80 s)."
+        )
+    else:
+        rows.append("➖ Check 18 (Recipe consistency): N/A — No recipe or image changes.")
     return (
         header
         + "\n\n"
@@ -246,6 +252,7 @@ def test_update_errors_other_than_missing_comment_propagate(publish):
         ),
         (verdict(PASS, nvidia_warning=True), True),
         (verdict(REJECT, nvidia_warning=True), True),
+        (verdict(PASS, regression_warning=True), True),
         (
             verdict().replace(
                 "➖ Check 16 (NVIDIA overview): N/A — No affected NVIDIA configurations.\n", ""
@@ -294,12 +301,12 @@ def test_update_errors_other_than_missing_comment_propagate(publish):
         (verdict().replace("PASS — curve-a: 5/5.", "PASS — "), True),
     ],
 )
-def test_invalid_or_failed_verification_publishes_rejection(
+def test_invalid_or_failed_verification_publishes_verifier_failure(
     publish, content, succeeded
 ):
     result = publish(content, succeeded=succeeded)
     assert result["comments"][0]["body"] == (
-        marker() + "\n## ❌❌❌ **REJECTED** ❌❌❌\n\n"
+        marker() + "\n## **VERIFICATION FAILED**\n\n"
         "The verifier did not produce a valid verdict. Retry the sign-off verification.\n\n"
         f"Assessed commit: `{SHA}`.\n"
     )
@@ -317,10 +324,9 @@ def test_coverage_warning_escalates_once_without_masking_other_failures(
     )
     body = result["comments"][0]["body"]
     assert body.startswith(marker() + "\n" + header)
-    assert body.count("@functionstackx") == 1
-    assert body.count("@cquil11") == 1
-    assert body.count("@Oseltamivir") == 1
-    assert body.count("@adibarra") == 1
+    escalation = [line for line in body.splitlines() if "needs additional review" in line]
+    assert len(escalation) == 1
+    assert "@" not in escalation[0]
     assert "does not grant or enforce a bypass" in body
     assert f"Assessed commit: `{SHA}`" in body
     assert len(result["writes"]) == 1
@@ -331,7 +337,8 @@ def test_coverage_warning_escalates_once_without_masking_other_failures(
     [(False, False), (True, False), (False, True), (True, True)],
 )
 @pytest.mark.parametrize(
-    "advisory_warning", ["reuse_warning", "draft_warning", "body_warning", "nvidia_warning"]
+    "advisory_warning",
+    ["reuse_warning", "draft_warning", "body_warning", "nvidia_warning", "regression_warning"],
 )
 def test_advisory_warning_preserves_verdict_and_only_coverage_escalates(
     publish, failure, coverage_warning, advisory_warning
@@ -352,13 +359,15 @@ def test_advisory_warning_preserves_verdict_and_only_coverage_escalates(
         "nvidia_warning": (
             "⚠️ Check 16 (NVIDIA overview): WARN — Kimi-K3 / vLLM on B300: missing listing."
         ),
+        "regression_warning": (
+            "⚠️ Check 18 (Recipe consistency): WARN — x tp4 conc 64: TTFT +14.2% (0.70 s to 0.80 s)."
+        ),
     }[advisory_warning]
     assert expected_warning in body.split("<details>")[0]
     assert body.split("<details>")[0].count("❗❗ WARNING ❗❗") == (
         1 if advisory_warning == "nvidia_warning" else 0
     )
     assert ("Pareto coverage needs additional review" in body) == coverage_warning
-    assert ("@functionstackx" in body) == coverage_warning
     assert ("❌ Check 1 (Sweep): FAIL" in body) == failure
     assert "did not produce a valid verdict" not in body
     assert len(result["writes"]) == 1

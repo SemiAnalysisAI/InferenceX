@@ -19,8 +19,6 @@ base:
   roles:
     agg:
       nodes: 1
-      workers: 1
-      gpus: 4
       # Serve flags follow the cookbook's GB300 cells at
       # https://docs.sglang.io/cookbook/autoregressive/MiniMax/MiniMax-M3.1.
       args:
@@ -33,6 +31,8 @@ base:
         speculative-algorithm: DSPARK
         speculative-dspark-block-size: 7
         speculative-use-block-verification: true
+        # FP8 draft KV, as vLLM's DSpark drafter uses; bf16 costs ~10 GB of HBM per rank.
+        speculative-draft-kv-cache-dtype: fp8_e4m3
         cuda-graph-backend-prefill: breakable
         tokenizer-worker-num: 8
         watchdog-timeout: 3600
@@ -78,7 +78,7 @@ override_tp4_hicache_c64:
         chunked-prefill-size: 32768
         max-running-requests: 128
         cuda-graph-max-bs-decode: 128
-        mem-fraction-static: 0.8
+        mem-fraction-static: 0.87
         enable-hierarchical-cache: true
         hicache-size: 180
         hicache-write-policy: write_back
@@ -87,9 +87,30 @@ override_tp4_hicache_c64:
       CONC: '64'
       KV_OFFLOADING: dram
 
+# TP2 with L2 HiCache: two-GPU engines at 180 GB per rank, inside their share of the
+# node's 920,000 MiB of host DRAM. The scheduler batch is 2x CONC and the decode graph batch matches it.
+
+zip_override_tp2_hicache:
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 2
+        moe-runner-backend: flashinfer_trtllm_routed
+        chunked-prefill-size: 32768
+        max-running-requests: [64, 80, 88]
+        cuda-graph-max-bs-decode: [64, 80, 88]
+        mem-fraction-static: 0.87
+        enable-hierarchical-cache: true
+        hicache-size: 180
+        hicache-write-policy: write_back
+  benchmark:
+    env:
+      CONC: ['32', '40', '44']
+      KV_OFFLOADING: dram
+
 # High-Throughput cell: TP4 with EP4 (MegaMoE). The scheduler batch and decode graph
 # batch are the cookbook's 128. Above conc 32 L2 HiCache spills KV to host DRAM; the
-# per-rank pool keeps all four ranks inside the node's 920,000 MiB step memory cap.
+# per-rank pool keeps all four ranks inside the node's 920,000 MiB of host DRAM.
 
 override_tp4_ep4_c32:
   roles:
@@ -117,7 +138,7 @@ override_tp4_ep4_hicache_c64:
         chunked-prefill-size: 32768
         max-running-requests: 128
         cuda-graph-max-bs-decode: 128
-        mem-fraction-static: 0.8
+        mem-fraction-static: 0.87
         enable-hierarchical-cache: true
         hicache-size: 175
         hicache-write-policy: write_back
@@ -137,7 +158,7 @@ override_tp4_ep4_hicache_c128:
         chunked-prefill-size: 32768
         max-running-requests: 128
         cuda-graph-max-bs-decode: 128
-        mem-fraction-static: 0.8
+        mem-fraction-static: 0.87
         enable-hierarchical-cache: true
         hicache-size: 175
         hicache-write-policy: write_back

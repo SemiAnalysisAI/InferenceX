@@ -1,0 +1,56 @@
+schema: 2
+name: wan22-sglang-agg-cfg2-ulysses2
+
+resources:
+  gpu_type: h100
+
+services:
+  - name: video-server
+    args:
+      - --model-view
+      - snapshot
+      - --
+      - /opt/sglang/bin/python3
+      - -m
+      - evaluator.srt_selected
+      - serve
+      - --model-type
+      - diffusion
+      - --model-path
+      - "{model_path}"
+      - --model-id
+      - "{model_id}"
+      - --revision
+      - "{model_revision}"
+      - --num-gpus
+      - "{gpus_per_node}"
+      # Deployment only: CFG branches on two GPU groups, Ulysses sequence parallelism within each.
+      - --cfg-parallel-size
+      - "2"
+      - --ulysses-degree
+      - "2"
+      - --tp-size
+      - "1"
+      - --encoder-parallel
+      - auto
+      # SGLang takes the UniPC shift from this flag and ignores the request field.
+      - --flow-shift
+      - "12.0"
+      - --warmup-resolutions
+      - 832x480
+      # The release set reuses each prompt across five seeds; cached text embeddings would skip work.
+      - --disable-conditioning-cache
+      - --performance-mode
+      - speed
+      - --host
+      - 0.0.0.0
+      - --port
+      - "30283"
+      - --enable-torch-compile
+      - "false"
+      - --dit-cpu-offload
+      - "false"
+    env:
+      VIDEO_RUNTIME_REVISION: 297e54fd105e974cdf401e5b4d20253a22c16f90
+    readiness:
+      timeout_seconds: 3600

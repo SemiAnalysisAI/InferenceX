@@ -108,18 +108,25 @@ def _headline(document: dict) -> tuple:
     )
 
 
-def render(documents: list[dict]) -> str:
-    documents = sorted(documents, key=_identity)
+
+
+def _invalid_banner(documents: list[dict]) -> list[str]:
+    # The leg is already red (each benchmark entrypoint returns nonzero on a non-success
+    # outcome); call the count out loudly so it is not lost in the per-row table.
     invalid = [d for d in documents if d["outcome"]["status"] != "success"]
-    lines = ["## CollectiveX EP results", ""]
-    if invalid:
-        # The leg is already red (ep_harness.run_sweep returns nonzero on a non-success
-        # outcome); call the count out loudly so it is not lost in the per-row table.
-        lines.append(
-            f"> **{len(invalid)} of {len(documents)} outcome(s) INVALID** — "
-            "the leg fails; see the outcome column below."
-        )
-        lines.append("")
+    if not invalid:
+        return []
+    return [f"> **{len(invalid)} of {len(documents)} outcome(s) INVALID** — "
+            "the leg fails; see the outcome column below.", ""]
+
+
+def render(documents: list[dict]) -> str:
+    return render_ep(documents)
+
+
+def render_ep(documents: list[dict]) -> str:
+    documents = sorted(documents, key=_identity)
+    lines = ["## CollectiveX EP results", "", *_invalid_banner(documents)]
     lines += [
         "| ver | sku | backend | mode | precision | suite | phase | routing | ep | topo "
         "| wire | outcome | T* | p50* us | p99* us | min50 us | skew us |",

@@ -15,7 +15,6 @@ base:
   roles:
     agg:
       nodes: 1
-      workers: 1
       args:
         served-model-name: Qwen/Qwen3.5-397B-A17B-FP8
         tokenizer-path: Qwen/Qwen3.5-397B-A17B-FP8
@@ -53,6 +52,9 @@ base:
         SGLANG_MAMBA_SSM_DTYPE: bfloat16
         # Outlast AIPerf's 300 s client connection pool.
         SGLANG_TIMEOUT_KEEP_ALIVE: '1800'
+        ROCM_QUICK_REDUCE_QUANTIZATION: NONE
+        # aiter scales an explicit mem-fraction-static by 0.85 above 8k context; keep the 0.8 set above.
+        SGLANG_AITER_HONOR_EXPLICIT_MEM_FRACTION: '1'
   benchmark:
     env:
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
@@ -66,7 +68,6 @@ base:
 override_tp4_c1:
   roles:
     agg:
-      gpus: 4
       args:
         tensor-parallel-size: 4
         max-running-requests: 2
@@ -79,7 +80,6 @@ override_tp4_c1:
 override_tp4_c4:
   roles:
     agg:
-      gpus: 4
       args:
         tensor-parallel-size: 4
         max-running-requests: 8
@@ -92,7 +92,6 @@ override_tp4_c4:
 override_tp4_c8:
   roles:
     agg:
-      gpus: 4
       args:
         tensor-parallel-size: 4
         max-running-requests: 16
@@ -105,7 +104,6 @@ override_tp4_c8:
 override_tp4_c12:
   roles:
     agg:
-      gpus: 4
       args:
         tensor-parallel-size: 4
         max-running-requests: 24
@@ -118,7 +116,6 @@ override_tp4_c12:
 override_tp4_c14:
   roles:
     agg:
-      gpus: 4
       args:
         tensor-parallel-size: 4
         max-running-requests: 28
@@ -131,14 +128,13 @@ override_tp4_c14:
 override_tp4_hicache_c16:
   roles:
     agg:
-      gpus: 4
       args:
         tensor-parallel-size: 4
         max-running-requests: 32
         cuda-graph-max-bs-decode: 32
         enable-hierarchical-cache: true
         hicache-ratio: 1.5
-        hicache-write-policy: write_through_selective
+        hicache-write-policy: write_through
         hicache-io-backend: kernel
         hicache-mem-layout: page_first
   benchmark:
@@ -149,14 +145,13 @@ override_tp4_hicache_c16:
 override_tp4_hicache_c18:
   roles:
     agg:
-      gpus: 4
       args:
         tensor-parallel-size: 4
         max-running-requests: 36
         cuda-graph-max-bs-decode: 36
         enable-hierarchical-cache: true
         hicache-ratio: 1.5
-        hicache-write-policy: write_through_selective
+        hicache-write-policy: write_through
         hicache-io-backend: kernel
         hicache-mem-layout: page_first
   benchmark:
@@ -167,14 +162,13 @@ override_tp4_hicache_c18:
 override_tp4_hicache_c20:
   roles:
     agg:
-      gpus: 4
       args:
         tensor-parallel-size: 4
         max-running-requests: 40
         cuda-graph-max-bs-decode: 40
         enable-hierarchical-cache: true
         hicache-ratio: 1.5
-        hicache-write-policy: write_through_selective
+        hicache-write-policy: write_through
         hicache-io-backend: kernel
         hicache-mem-layout: page_first
   benchmark:
@@ -185,14 +179,13 @@ override_tp4_hicache_c20:
 override_tp4_hicache_c22:
   roles:
     agg:
-      gpus: 4
       args:
         tensor-parallel-size: 4
         max-running-requests: 44
         cuda-graph-max-bs-decode: 44
         enable-hierarchical-cache: true
         hicache-ratio: 1.5
-        hicache-write-policy: write_through_selective
+        hicache-write-policy: write_through
         hicache-io-backend: kernel
         hicache-mem-layout: page_first
   benchmark:
@@ -203,14 +196,13 @@ override_tp4_hicache_c22:
 override_tp4_hicache_c24:
   roles:
     agg:
-      gpus: 4
       args:
         tensor-parallel-size: 4
         max-running-requests: 48
         cuda-graph-max-bs-decode: 48
         enable-hierarchical-cache: true
         hicache-ratio: 1.5
-        hicache-write-policy: write_through_selective
+        hicache-write-policy: write_through
         hicache-io-backend: kernel
         hicache-mem-layout: page_first
   benchmark:
@@ -221,14 +213,13 @@ override_tp4_hicache_c24:
 override_tp4_hicache_c28:
   roles:
     agg:
-      gpus: 4
       args:
         tensor-parallel-size: 4
         max-running-requests: 56
         cuda-graph-max-bs-decode: 56
         enable-hierarchical-cache: true
         hicache-ratio: 1.5
-        hicache-write-policy: write_through_selective
+        hicache-write-policy: write_through
         hicache-io-backend: kernel
         hicache-mem-layout: page_first
   benchmark:
@@ -239,7 +230,6 @@ override_tp4_hicache_c28:
 override_tp4_hicache_c32:
   roles:
     agg:
-      gpus: 4
       args:
         tensor-parallel-size: 4
         max-running-requests: 64
@@ -247,7 +237,7 @@ override_tp4_hicache_c32:
         enable-hierarchical-cache: true
         hicache-ratio: 1.5
         hicache-size: 253
-        hicache-write-policy: write_through_selective
+        hicache-write-policy: write_through
         hicache-io-backend: kernel
         hicache-mem-layout: page_first
   benchmark:
@@ -258,7 +248,6 @@ override_tp4_hicache_c32:
 override_tp4_hicache_c36:
   roles:
     agg:
-      gpus: 4
       args:
         tensor-parallel-size: 4
         max-running-requests: 72
@@ -266,7 +255,7 @@ override_tp4_hicache_c36:
         enable-hierarchical-cache: true
         hicache-ratio: 1.5
         hicache-size: 253
-        hicache-write-policy: write_through_selective
+        hicache-write-policy: write_through
         hicache-io-backend: kernel
         hicache-mem-layout: page_first
   benchmark:
@@ -277,7 +266,6 @@ override_tp4_hicache_c36:
 override_tp4_hicache_c40:
   roles:
     agg:
-      gpus: 4
       args:
         tensor-parallel-size: 4
         max-running-requests: 80
@@ -285,7 +273,7 @@ override_tp4_hicache_c40:
         enable-hierarchical-cache: true
         hicache-ratio: 1.5
         hicache-size: 253
-        hicache-write-policy: write_through_selective
+        hicache-write-policy: write_through
         hicache-io-backend: kernel
         hicache-mem-layout: page_first
   benchmark:
@@ -296,7 +284,6 @@ override_tp4_hicache_c40:
 override_tp4_hicache_c48:
   roles:
     agg:
-      gpus: 4
       args:
         tensor-parallel-size: 4
         max-running-requests: 96
@@ -304,7 +291,7 @@ override_tp4_hicache_c48:
         enable-hierarchical-cache: true
         hicache-ratio: 1.5
         hicache-size: 253
-        hicache-write-policy: write_through_selective
+        hicache-write-policy: write_through
         hicache-io-backend: kernel
         hicache-mem-layout: page_first
   benchmark:
@@ -315,7 +302,6 @@ override_tp4_hicache_c48:
 override_tp4_hicache_c56:
   roles:
     agg:
-      gpus: 4
       args:
         tensor-parallel-size: 4
         max-running-requests: 112
@@ -323,7 +309,7 @@ override_tp4_hicache_c56:
         enable-hierarchical-cache: true
         hicache-ratio: 1.5
         hicache-size: 253
-        hicache-write-policy: write_through_selective
+        hicache-write-policy: write_through
         hicache-io-backend: kernel
         hicache-mem-layout: page_first
   benchmark:
@@ -334,7 +320,6 @@ override_tp4_hicache_c56:
 override_tp4_hicache_c64:
   roles:
     agg:
-      gpus: 4
       args:
         tensor-parallel-size: 4
         max-running-requests: 128
@@ -342,7 +327,7 @@ override_tp4_hicache_c64:
         enable-hierarchical-cache: true
         hicache-ratio: 1.5
         hicache-size: 374
-        hicache-write-policy: write_through_selective
+        hicache-write-policy: write_through
         hicache-io-backend: kernel
         hicache-mem-layout: page_first
   benchmark:
@@ -353,7 +338,6 @@ override_tp4_hicache_c64:
 override_tp4_hicache_c72:
   roles:
     agg:
-      gpus: 4
       args:
         tensor-parallel-size: 4
         max-running-requests: 144
@@ -361,7 +345,7 @@ override_tp4_hicache_c72:
         enable-hierarchical-cache: true
         hicache-ratio: 1.5
         hicache-size: 374
-        hicache-write-policy: write_through_selective
+        hicache-write-policy: write_through
         hicache-io-backend: kernel
         hicache-mem-layout: page_first
   benchmark:
@@ -372,7 +356,6 @@ override_tp4_hicache_c72:
 override_tp4_hicache_c80:
   roles:
     agg:
-      gpus: 4
       args:
         tensor-parallel-size: 4
         max-running-requests: 160
@@ -380,7 +363,7 @@ override_tp4_hicache_c80:
         enable-hierarchical-cache: true
         hicache-ratio: 1.5
         hicache-size: 374
-        hicache-write-policy: write_through_selective
+        hicache-write-policy: write_through
         hicache-io-backend: kernel
         hicache-mem-layout: page_first
   benchmark:
