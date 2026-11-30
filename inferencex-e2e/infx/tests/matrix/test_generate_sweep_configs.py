@@ -3503,10 +3503,6 @@ JSON_METADATA = st.recursive(
 )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="freeze_config_value maps [] and {}, or {'a': 1} and [['a', 1]], to one tuple",
-)
 @given(st.lists(st.tuples(JSON_METADATA, st.integers(1, 64)), min_size=1, max_size=8))
 @example([([], 1), ({}, 1)])
 def test_trimming_keeps_rows_whose_metadata_differ_only_in_container_type(rows):
@@ -3518,7 +3514,6 @@ def test_trimming_keeps_rows_whose_metadata_differ_only_in_container_type(rows):
     assert len(trim_conc(entries)) == len(distinct)
 
 
-@pytest.mark.xfail(strict=True, reason="--max-ep clamps EP, so entries above it collapse into one")
 @settings(suppress_health_check=[HealthCheck.function_scoped_fixture], max_examples=40)
 @given(
     space=st.lists(
