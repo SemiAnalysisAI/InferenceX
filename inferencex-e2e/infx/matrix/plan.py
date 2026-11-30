@@ -467,7 +467,9 @@ def build_plan(
                 selected_config_scenarios,
             )
 
-        resolved_entries.sort(key=lambda item: not item[0].all_evals)
+        resolved_entries.sort(
+            key=lambda item: (not item[0].all_evals, item[0].eval_min_prefill_ep or 0)
+        )
 
         for entry, all_configs in resolved_entries:
             entry_scenarios = tuple(entry.scenario_type or DEFAULT_SCENARIO_TYPES)
