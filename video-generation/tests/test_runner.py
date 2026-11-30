@@ -14,6 +14,7 @@ import re
 import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from email import policy
 from email.parser import BytesParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -23,6 +24,7 @@ from types import SimpleNamespace
 import pytest
 
 from evaluator import cli, runner
+from infx.bench.video import run_complete
 from specs import video_spec
 
 
@@ -812,6 +814,21 @@ def test_serving_failed_warmup_never_submits_measured_requests(
     assert run["summary"]["not_started"] == 4
     assert run["measurement"]["warmup_status"] == "failed"
     assert run["serving"]["peak_client_in_flight"] == 0
+
+
+def test_serving_cell_with_more_requests_in_flight_than_declared_is_not_complete(
+    plan, tmp_path, mocked_media, fixture_server, monkeypatch
+):
+    plan["warmup_runs"] = 0
+    pair = threading.Barrier(2)
+    endpoint, _ = fixture_server(before_submit=lambda: pair.wait(timeout=2))
+    monkeypatch.setattr(
+        runner, "ThreadPoolExecutor", lambda max_workers: ThreadPoolExecutor(max_workers + 1)
+    )
+    output = tmp_path / "over-submitted"
+    with pytest.raises(ValueError, match="exceed declared serving concurrency"):
+        execute(plan, output, endpoint, serving_concurrency=1)
+    assert not run_complete(json.loads((output / "run.json").read_text()))
 
 
 def test_watchdog_deadline_wins_over_socket_teardown_errors(

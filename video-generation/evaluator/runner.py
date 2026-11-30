@@ -35,7 +35,7 @@ from typing import Any
 from specs.video_spec import canonical_json_bytes, schema_version
 
 from .media import X264_PRESET_OPTIONS
-from .serving import settings as serving_settings, summarize as serving_summary
+from .serving import settings as serving_settings, summarize as serving_summary, validate_window
 
 
 H3_MODEL_ID = "MiniMaxAI/MiniMax-H3"
@@ -1169,6 +1169,8 @@ def run_plan(
         if end == measured_start:
             end = time.monotonic()
         run["measurement"].update(end_monotonic_seconds=end, wall_seconds=end - measured_start)
+        # No later stage rechecks the window; raising leaves run.json partial, which fails the cell.
+        validate_window(run)
         run["serving"] = serving_summary(run)
     else:
         run["measurement"]["wall_seconds"] = (
