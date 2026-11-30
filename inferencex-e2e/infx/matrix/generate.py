@@ -1416,7 +1416,7 @@ def expand_config_keys(config_keys: Iterable[str], available_keys: Iterable[str]
     available = list(available_keys)
     seen = {}
     for key in config_keys:
-        if "*" in key or "?" in key:
+        if ("*" in key or "?" in key) and key not in available:
             matches = fnmatch.filter(available, key)
             if not matches:
                 raise ValueError(
