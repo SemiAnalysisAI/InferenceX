@@ -1,0 +1,45 @@
+kimik31-charwu-1p2d-k3s4-c16:
+  image: charles5/vllm-k31-pd@sha256:dd3653a1d450e070533227827a4a345e84db41f26fb8d4e1118f08ee95364049
+  model: moonshotai/Kimi-K3.1-Pro
+  model-prefix: kimik3.1
+  runner: cluster:mi355x-amds
+  precision: fp4
+  framework: vllm
+  router:
+    name: vllm-router
+    version: 0.1.17
+  kv-p2p-transfer: moriio
+  multinode: true
+  disagg: true
+  srt-recipe-dir: kimik31/vllm/mi355x-fp4/agentx
+  scenarios:
+    agentic-coding:
+    - dram-utilization: 0.6
+      search-space:
+      - spec-decoding: mtp
+        conc-list:
+        - 16
+        kv-offloading: dram
+        kv-offload-backend:
+          name: simplecpu
+        srt-recipe: disagg-charwu-1p2d-k3s4-c16.yaml
+        prefill:
+          num-worker: 1
+          tp: 8
+          dcp-size: 8
+          ep: 8
+          dp-attn: false
+          additional-settings:
+          - TOTAL_CPU_DRAM_GB=1024
+          - K31_CLEAN_RUN_ID=k31-charwu-1p2d-k3s4-c16-1130b
+          - K31_MODEL_METADATA_MANIFEST=/infmax-workspace/benchmarks/multi_node/srt-slurm-recipes/configs/k31-pro-metadata-6d0a0202.json
+          - MODEL_PATH=/var/lib/hf-hub-cache/models--moonshotai--Kimi-K3.1-Pro/snapshots/6d0a0202956796543364d666ab19c6ad1a494ee1
+        decode:
+          num-worker: 2
+          tp: 8
+          dcp-size: 1
+          ep: 1
+          dp-attn: false
+          additional-settings:
+          - TOTAL_CPU_DRAM_GB=1024
+          - DECODE_CPU_DRAM_GB=1024

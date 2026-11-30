@@ -1,0 +1,270 @@
+# charwu 1P2D (local run pd2p1d2k3b_1130 on Crusoe) translated to srt-slurm: 1 prefill (TP8 DCP8, aiter_mega_moe,
+# eager) + 2 decode workers (TP8 DCP1, latency_specialized decode monokernels, max-num-seqs 4, 3 DSpark draft tokens,
+# CUDA graphs 4/8/12/16; with 3 draft tokens the hybrid attention page is 1152 tokens, so prefix-match-unit and the
+# prefill's cp-kv-cache-interleave-size are 1152), MoRIIO READ mode, decode MultiConnector chain_loads (SimpleCPUOffload 128 GB/rank with
+# divergent hits, then MoRIIO), AgentX c16. Workers run charles5/vllm-k31-pd = img28 + vLLM k31-m6-offload-chain
+# (cd9056448b); the frontend image only provides vllm-router 0.1.17.
+# Deviations from the local run (pd_job.sh):
+# - srt-slurm fills MoRIIO's proxy_ip / proxy_ping_port / http_port / host_ip / handshake_port / notify_port and binds
+#   the API port; read_mode defaults to true (patch 901), as locally.
+# - draft Inferact/Kimi-K3.1-Pro-DSpark by HF id at revision e4e6e626 (same model.safetensors as local 50f5a10c);
+#   CI sets the golden synthetic acceptance for 3 tokens (3.08, as locally).
+# - router: decode-policy kv_aware (local cache_aware --balance-abs-threshold 4); prefill / default policy
+#   consistent_hash as locally (one prefill worker).
+# - NCCL / Gloo interfaces and HCAs come from the cluster fabric; MORI_IB_GID_INDEX=1 (Crusoe RoCE) is left to
+#   MoRI's detection; no KFD monitor sidecar and no decode warm-up (PD_DWARM) before the first transfer.
+schema: 2
+identity:
+  model:
+    revision: 6d0a0202956796543364d666ab19c6ad1a494ee1
+slurm:
+  time_limit: 04:00:00
+sbatch_directives:
+  mem: '0'
+srun_options:
+  container-remap-root: ''
+  container-writable: ''
+  mem: '0'
+  container-workdir: /infmax-workspace
+  overlap: ''
+container_mounts:
+  /dev/infiniband: /dev/infiniband
+extra_mount:
+- /usr/lib/x86_64-linux-gnu/libibverbs/libionic-rdmav34.so:/usr/lib/x86_64-linux-gnu/libibverbs/libionic-rdmav34.so:ro
+resources:
+  gpu_type: mi355x
+  gpus_per_node: 8
+frontend:
+  type: vllm-router
+  enable_multiple_frontends: false
+  placement:
+    node: head
+  container_image: registry-1.docker.io#yukiozzz/vllm-openai-rocm:sha256:ef3620bc1ac6de9c9c372c2d3246375f4d4945f7bd57578f4ead762ba646624d
+  args:
+    policy: consistent_hash
+    prefill-policy: consistent_hash
+    decode-policy: kv_aware
+    kv-aware-session-affinity-ttl-secs: 1
+    log-level: info
+  env:
+    K31_ROUTER_ONLY: '1'
+    PATH: /opt/runtime-venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+observability:
+  enabled: false
+  tachometer:
+    enabled: false
+health_check:
+  interval_seconds: 10
+  max_attempts: 720
+engine:
+  type: vllm
+  connector: moriio
+roles:
+  prefill:
+    container: registry-1.docker.io#charles5/vllm-k31-pd:sha256:dd3653a1d450e070533227827a4a345e84db41f26fb8d4e1118f08ee95364049
+    nodes: 1
+    workers: 1
+    gpus: 8
+    args:
+      served-model-name: moonshotai/Kimi-K3.1-Pro
+      tensor-parallel-size: 8
+      trust-remote-code: true
+      language-model-only: true
+      load-format: fastsafetensors
+      kv-cache-dtype: fp8
+      block-size: 64
+      max-model-len: 1048576
+      enable-prefix-caching: true
+      mamba-ssm-cache-dtype: float32
+      mamba-cache-mode: align
+      attention-config: '{"indexer_kv_dtype":"mxfp4"}'
+      hf-overrides: '{"text_config":{"dsa_config":{"indexer_use_fp8":true}}}'
+      speculative-config: '{"model":"Inferact/Kimi-K3.1-Pro-DSpark","revision":"e4e6e6261e9f8b6d5f249f9627eb6b109d762d5f","num_speculative_tokens":3,"method":"dspark","draft_sample_method":"probabilistic","rejection_sample_method":"synthetic","synthetic_acceptance_length":3.08}'
+      kv-transfer-config: '{"kv_connector":"MoRIIOConnector","kv_role":"kv_producer","kv_load_failure_policy":"fail","kv_connector_extra_config":{"backend":"rdma","read_mode":true,"defer_timeout":3600,"use_dmabuf_kv":true}}'
+      seed: 7
+      stream-interval: 10
+      disable-uvicorn-access-log: true
+      prefix-match-unit: 1152
+      moe-backend: aiter_mega_moe
+      max-num-seqs: 32
+      max-num-batched-tokens: 16384
+      gpu-memory-utilization: 0.94
+      additional-config: '{"kda_prefill_backend":"fused"}'
+      compilation-config: '{"mode":3,"cudagraph_mode":"FULL_AND_PIECEWISE","max_cudagraph_capture_size":10240,"custom_ops":["+fused_rms_norm_gated"],"cudagraph_capture_sizes":[4,8,12,16,20,24,28,32,36,40,44,48,52,56,60,64,68,72,76,80,84,88,92,96,100,104,108,112,116,120,124,128,132,136,140,144,148,152,156,160,164,168,172,176,180,184,188,192,224,256,288,320,352,384,416,448,480,512,640,768,896,1024,1280,1536,1792,2048,2560,3072,3584,4096,4608,5120,6144,6400,7168,8192,8704,10240]}'
+      decode-context-parallel-size: 8
+      dcp-comm-backend: a2a
+      cp-kv-cache-interleave-size: 1152
+      enforce-eager: true
+      long-prefill-token-threshold: 4096
+    env:
+      PATH: /configs/k31-worker-bin:/opt/runtime-venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+      HOME: /private-state/k31-clean-home
+      HF_HOME: /private-state/huggingface
+      HF_HUB_CACHE: /private-state/huggingface/hub
+      HF_HUB_OFFLINE: '0'
+      K31_ROUTER_ONLY: '0'
+      VLLM_ROCM_USE_AITER: '1'
+      VLLM_USE_V2_MODEL_RUNNER: '1'
+      VLLM_ROCM_USE_AITER_MOE_SITUV2: '1'
+      AITER_BF16_FP8_MOE_BOUND: '0'
+      VLLM_ROCM_USE_AITER_FLYDSL_SPARSE_MLA: '1'
+      AITER_FLYDSL_SPARSE_MLA: '1'
+      VLLM_SSM_CONV_STATE_LAYOUT: DS
+      VLLM_KV_CACHE_LAYOUT: BLHNC
+      SAFETENSORS_FAST_GPU: '1'
+      HIP_FORCE_DEV_KERNARG: '1'
+      VLLM_ENGINE_READY_TIMEOUT_S: '7200'
+      VLLM_EXECUTE_MODEL_TIMEOUT_SECONDS: '1200'
+      VLLM_FASTSAFETENSORS_QUEUE_SIZE: '-1'
+      PYTHONHASHSEED: '42'
+      HSA_ENABLE_IPC_MODE_LEGACY: '1'
+      HSA_NO_SCRATCH_RECLAIM: '1'
+      THP_MEM_ALLOC_ENABLE: '1'
+      NCCL_DMABUF_ENABLE: '0'
+      NCCL_IB_HCA: '@fabric.rdma-devices'
+      NCCL_SOCKET_IFNAME: '@fabric.socket-ifname'
+      GLOO_SOCKET_IFNAME: '@fabric.socket-ifname'
+      MORI_IO_ENABLE_NOTIFICATION: '0'
+      MORI_IO_QP_MAX_CQE: '32768'
+      MORI_IO_QP_MAX_SEND_WR: '16384'
+      MORI_IO_QP_MAX_SGE: '2'
+      MORI_IO_SQ_BACKOFF_TIMEOUT_US: '50000'
+      MORI_IO_TC: '104'
+      MORI_RDMA_TC: '104'
+      MORI_IO_TC_DISABLE: '0'
+      FLYDSL_RUNTIME_CACHE_DIR: /private-state/kernel-cache/charwu-img28-cd905644/flydsl
+      TRITON_CACHE_DIR: /private-state/kernel-cache/charwu-img28-cd905644/triton
+      VLLM_CACHE_ROOT: /private-state/kernel-cache/charwu-img28-cd905644/vllm
+      VLLM_USE_BREAKABLE_CUDAGRAPH: '1'
+      VLLM_K3_SP_PREFILL: '1'
+      VLLM_ROCM_K31_MEGA_MOE_LARGE_M_MIN_ROWS: '1'
+      VLLM_ROCM_K31_MEGA_MOE_MTPR: '2048'
+      MORI_SHMEM_HEAP_SIZE: 4G
+      AITER_MEGA_MOE_PRELOAD: '1'
+      AITER_MEGA_LARGE_M: '1'
+      AITER_MEGA_LARGE_M_A4W4: '1'
+      VLLM_ROCM_K31_LATENT_UP_PROJ_DP: '1'
+      VLLM_ROCM_K31_SHARED_EXPERT_DP: '1'
+      VLLM_ROCM_MEM_HEADROOM_GIB: '8'
+      NCCL_BUFFSIZE: '1048576'
+      VLLM_ROCM_DCP_A2A_CHUNK_ROWS: '2048'
+      VLLM_ROCM_DCP_KVGATHER_CHUNK_BYTES: '536870912'
+      VLLM_ROCM_DCP_AITER_ALLGATHER: '1'
+      VLLM_ROCM_DSA_DCP_PAD_KEY_GATHER: '1'
+      MORI_APP_LOG_LEVEL: warn
+      VLLM_MORIIO_LOG_READ_BYTES: '1'
+      VLLM_KIMI_AKR: '0'
+  decode:
+    container: registry-1.docker.io#charles5/vllm-k31-pd:sha256:dd3653a1d450e070533227827a4a345e84db41f26fb8d4e1118f08ee95364049
+    nodes: 2
+    workers: 2
+    gpus: 8
+    args:
+      served-model-name: moonshotai/Kimi-K3.1-Pro
+      tensor-parallel-size: 8
+      trust-remote-code: true
+      language-model-only: true
+      load-format: fastsafetensors
+      kv-cache-dtype: fp8
+      block-size: 64
+      max-model-len: 1048576
+      enable-prefix-caching: true
+      mamba-ssm-cache-dtype: float32
+      mamba-cache-mode: align
+      attention-config: '{"indexer_kv_dtype":"mxfp4"}'
+      hf-overrides: '{"text_config":{"dsa_config":{"indexer_use_fp8":true}}}'
+      speculative-config: '{"model":"Inferact/Kimi-K3.1-Pro-DSpark","revision":"e4e6e6261e9f8b6d5f249f9627eb6b109d762d5f","num_speculative_tokens":3,"method":"dspark","draft_sample_method":"probabilistic","rejection_sample_method":"synthetic","synthetic_acceptance_length":3.08}'
+      kv-transfer-config: '{"kv_connector":"MultiConnector","kv_role":"kv_both","kv_connector_extra_config":{"chain_loads":true,"connectors":[{"kv_connector":"SimpleCPUOffloadConnector","kv_role":"kv_both","kv_connector_extra_config":{"cpu_bytes_to_use_per_rank":128000000000,"lazy_offload":false,"divergent_hits":true}},{"kv_connector":"MoRIIOConnector","kv_role":"kv_consumer","kv_load_failure_policy":"fail","kv_connector_extra_config":{"backend":"rdma","read_mode":true,"defer_timeout":3600,"use_dmabuf_kv":true}}]}}'
+      seed: 7
+      stream-interval: 10
+      disable-uvicorn-access-log: true
+      prefix-match-unit: 1152
+      moe-backend: auto
+      max-num-seqs: 4
+      max-num-batched-tokens: 512
+      gpu-memory-utilization: 0.95
+      additional-config: '{"kda_prefill_backend":"fused","decode_backend":"latency_specialized"}'
+      compilation-config: '{"mode":3,"cudagraph_mode":"FULL_AND_PIECEWISE","max_cudagraph_capture_size":16,"custom_ops":["+fused_rms_norm_gated"],"cudagraph_capture_sizes":[4,8,12,16]}'
+    env:
+      PATH: /configs/k31-worker-bin:/opt/runtime-venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+      HOME: /private-state/k31-clean-home
+      HF_HOME: /private-state/huggingface
+      HF_HUB_CACHE: /private-state/huggingface/hub
+      HF_HUB_OFFLINE: '0'
+      K31_ROUTER_ONLY: '0'
+      VLLM_ROCM_USE_AITER: '1'
+      VLLM_USE_V2_MODEL_RUNNER: '1'
+      VLLM_ROCM_USE_AITER_MOE_SITUV2: '1'
+      AITER_BF16_FP8_MOE_BOUND: '0'
+      VLLM_ROCM_USE_AITER_FLYDSL_SPARSE_MLA: '1'
+      AITER_FLYDSL_SPARSE_MLA: '1'
+      VLLM_SSM_CONV_STATE_LAYOUT: DS
+      VLLM_KV_CACHE_LAYOUT: BLHNC
+      SAFETENSORS_FAST_GPU: '1'
+      HIP_FORCE_DEV_KERNARG: '1'
+      VLLM_ENGINE_READY_TIMEOUT_S: '7200'
+      VLLM_EXECUTE_MODEL_TIMEOUT_SECONDS: '1200'
+      VLLM_FASTSAFETENSORS_QUEUE_SIZE: '-1'
+      PYTHONHASHSEED: '42'
+      HSA_ENABLE_IPC_MODE_LEGACY: '1'
+      HSA_NO_SCRATCH_RECLAIM: '1'
+      THP_MEM_ALLOC_ENABLE: '1'
+      NCCL_DMABUF_ENABLE: '0'
+      NCCL_IB_HCA: '@fabric.rdma-devices'
+      NCCL_SOCKET_IFNAME: '@fabric.socket-ifname'
+      GLOO_SOCKET_IFNAME: '@fabric.socket-ifname'
+      MORI_IO_ENABLE_NOTIFICATION: '0'
+      MORI_IO_QP_MAX_CQE: '32768'
+      MORI_IO_QP_MAX_SEND_WR: '16384'
+      MORI_IO_QP_MAX_SGE: '2'
+      MORI_IO_SQ_BACKOFF_TIMEOUT_US: '50000'
+      MORI_IO_TC: '104'
+      MORI_RDMA_TC: '104'
+      MORI_IO_TC_DISABLE: '0'
+      FLYDSL_RUNTIME_CACHE_DIR: /private-state/kernel-cache/charwu-img28-cd905644/flydsl
+      TRITON_CACHE_DIR: /private-state/kernel-cache/charwu-img28-cd905644/triton
+      VLLM_CACHE_ROOT: /private-state/kernel-cache/charwu-img28-cd905644/vllm
+      VLLM_USE_BREAKABLE_CUDAGRAPH: '1'
+      VLLM_KIMI_SD_DSA_PROLOGUE: '1'
+      VLLM_KIMI_SD_DSA_FRONT: '1'
+      VLLM_KIMI_AKR: kda,moe
+      VLLM_KIMI_AKR_K1: '1'
+      VLLM_KIMI_AKR_K2: '0'
+      VLLM_KIMI_AKR_KDA_DECODE: '0'
+      VLLM_KIMI_AKR_ROUTER: '0'
+      VLLM_KIMI_AKR_EXPERTS: '0'
+      VLLM_KIMI_AKR_LATENT_AR: '0'
+      VLLM_KIMI_AKR_SLOT_FOLD: '0'
+      VLLM_K31_DRAFT_MONO: '1'
+      VLLM_K31_DRAFT_MONO_MARKOV: '0'
+      MORI_APP_LOG_LEVEL: warn
+      VLLM_MORIIO_LOG_READ_BYTES: '1'
+benchmark:
+  env:
+    AIPERF_BENCHMARK_GRACE_PERIOD: '30'
+    AGENTIC_WARMUP_GRACE_PERIOD: '300'
+    AIPERF_FAILED_REQUEST_THRESHOLD: '0.1'
+    AIPERF_DYNAMO_SESSION_TIMEOUT_SECONDS: '1800'
+    AIPERF_HTTP_X_SESSION_ID_FROM_CORRELATION_ID: 'true'
+    AIPERF_HTTP_X_DYNAMO_SESSION_ID_FROM_CORRELATION_ID: 'true'
+    AIPERF_USE_DYNAMO_CONV_AWARE_ROUTING: '0'
+    AIPERF_EXPERIMENTAL_FAST: '0'
+setup_script: k31-charwu-pd.sh
+services: []
+environment:
+  KV_OFFLOADING: dram
+  KV_OFFLOAD_BACKEND: simplecpu
+  TOTAL_CPU_DRAM_GB: '1024'
+  DECODE_CPU_DRAM_GB: '1024'
+  KV_P2P_TRANSFER: moriio
+  K31_CLEAN_RUN_ID: k31-charwu-1p2d-k3s4-c16-1130b
+telemetry:
+  storage_subdir: power
+  startup_timeout_seconds: 300
+  required: false
+name: k31-charwu-1p2d-k3s4-c16
+host_setup:
+  nodes: workers
+  timeout_seconds: 1800
+  commands:
+  - IBDEVICES=rdma0,rdma1,rdma2,rdma3,rdma4,rdma5,rdma6,rdma7 bash "${GITHUB_WORKSPACE}/runners/srt-slurm/hooks/mi355x-amds/setup.sh"
