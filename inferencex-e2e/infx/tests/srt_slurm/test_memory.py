@@ -171,3 +171,8 @@ def test_shadow_engines_cannot_each_duplicate_the_logical_worker_budget():
 def test_fractional_mib_share_cannot_become_unlimited_slurm_memory():
     with pytest.raises(ValueError, match="less than one MiB"):
         bind_memory(recipe({"agg": {}}), 1, 8, {"agg": WorkerResources(1, 1)})
+
+
+def test_a_recipe_reserving_too_few_nodes_is_rejected_instead_of_crashing_srtctl():
+    with pytest.raises(ValueError, match="reserves 1 node"):
+        bind_memory(recipe({"agg": {}}), 8000, 8, {"agg": WorkerResources(1, 16)})
