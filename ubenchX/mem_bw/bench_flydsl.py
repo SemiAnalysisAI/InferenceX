@@ -7,6 +7,11 @@ configuration of a parameter search on MI355X (``CONFIGS``); ``--search`` repeat
 the search on the local GPU and prints the configurations it finds. Each line also
 shows ``b.copy_(a)`` timed in the same process. Prints to stdout only.
 
+Warning: this is a temporary, AMD-only measurement with a custom kernel. Results
+for every other GPU in ``results/`` come from ``bench.py`` and stock
+``b.copy_(a)``, so comparing them with this script's results is not fair to
+that hardware.
+
 Requires a ROCm build of torch with triton, and ``pip install flydsl==0.5.5``.
 
 Usage: python ubenchX/mem_bw/bench_flydsl.py [--search]
