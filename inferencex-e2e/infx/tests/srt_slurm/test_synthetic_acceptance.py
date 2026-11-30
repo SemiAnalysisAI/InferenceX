@@ -11,6 +11,8 @@ from typing import Any
 
 import pytest
 import yaml
+from hypothesis import HealthCheck, given, settings
+from hypothesis import strategies as st
 
 from infx.golden_al_distribution import GOLDEN_DIR
 from infx.srt_slurm.synthetic_acceptance import (
@@ -18,6 +20,7 @@ from infx.srt_slurm.synthetic_acceptance import (
     build_overrides,
     plan_commands,
     selected_recipes,
+    spec_parameters,
 )
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -1119,4 +1122,99 @@ def test_synthetic_throughput_drops_kimi_vllm_parsers(
         assert parsers.items() <= args.items()
     else:
         assert parsers.keys().isdisjoint(args)
+
+
+READS_GOLDEN_DIR = settings(max_examples=30, suppress_health_check=[HealthCheck.function_scoped_fixture])
+JSON_SCALAR = st.none() | st.booleans() | st.integers(-2, 2) | st.sampled_from(["true", "True", "1", ""])
+
+
+@given(
+    decoding=st.sampled_from(["DSpark", "dspark", "MTP", "Eagle"]),
+    rejection=st.just({}) | st.builds(lambda value: {"use_rejection_sampling": value}, JSON_SCALAR),
+)
+def test_trtllm_dspark_drafts_sample_probabilistically_only_under_rejection_sampling(
+    decoding: str, rejection: dict[str, Any]
+) -> None:
+    config = {"decoding_type": decoding, "max_draft_len": 4, "speculative_model": "m", **rejection}
+
+    spec = spec_parameters({"args": {"speculative_config": config}}, "trtllm")
+
+    if decoding.lower() != "dspark":
+        assert "draft_sample_method" not in spec
+    elif rejection.get("use_rejection_sampling") is True:
+        assert spec["draft_sample_method"] == "probabilistic"
+    else:
+        assert spec["draft_sample_method"] == "greedy"
+
+
+KIMI_PARSERS = {
+    "enable-auto-tool-choice": True,
+    "tool-call-parser": "kimi_k3",
+    "reasoning-parser": "kimi_k3",
+}
+
+
+@READS_GOLDEN_DIR
+@given(
+    present=st.sets(st.sampled_from(sorted(KIMI_PARSERS))),
+    prefix=st.sampled_from(["kimik3", "dsv4"]),
+    eval_only=st.sampled_from(["true", "false"]),
+)
+def test_synthetic_kimi_throughput_unsets_exactly_the_parsers_its_role_sets(
+    golden_dir: Path, present: set[str], prefix: str, eval_only: str
+) -> None:
+    recipe = vllm_recipe("dspark", draft_sample_method="probabilistic")
+    parsers = {key: KIMI_PARSERS[key] for key in present}
+    recipe["roles"]["agg"]["args"].update(parsers, **{"kv-cache-dtype": "fp8"})
+    env = {**ENV, "MODEL_PREFIX": prefix, "SPEC_DECODING": "dspark", "EVAL_ONLY": eval_only}
+
+    args = apply_native(recipe, build_overrides(recipe, "vllm", env, golden_dir=golden_dir))
+
+    kept = args["roles"]["agg"]["args"]
+    assert kept["kv-cache-dtype"] == "fp8"
+    synthetic = prefix == "kimik3" and eval_only == "false"
+    assert {key: kept[key] for key in KIMI_PARSERS if key in kept} == ({} if synthetic else parsers)
+
+
+SPEC_ROLES = {
+    "none": {"tensor-parallel-size": 8},
+    "plain": {"method": "dspark", "num_speculative_tokens": 3},
+    "adaptive": {"method": "dspark", "num_speculative_tokens": 3, "enable_adaptive_verification": True},
+    "forced": {
+        "method": "dspark", "num_speculative_tokens": 3, "enable_adaptive_verification": True,
+        "rejection_sample_method": "synthetic", "synthetic_acceptance_length": 9,
+    },
+}  # fmt: skip
+
+
+def spec_role(kind: str) -> dict[str, Any]:
+    if kind == "none":
+        return {"args": dict(SPEC_ROLES["none"])}
+    return {"args": {"speculative-config": json.dumps(SPEC_ROLES[kind])}}
+
+
+@READS_GOLDEN_DIR
+@given(
+    names=st.sampled_from([("agg",), ("prefill", "decode")]),
+    kinds=st.lists(st.sampled_from(sorted(SPEC_ROLES)), min_size=2, max_size=2),
+)
+def test_adaptive_verification_is_never_replaced_by_a_synthetic_acceptance_length(
+    golden_dir: Path, names: tuple[str, ...], kinds: list[str]
+) -> None:
+    roles = {name: spec_role(kind) for name, kind in zip(names, kinds, strict=False)}
+    recipe = {"roles": roles}
+    framework = "vllm" if names == ("agg",) else "vllm-disagg"
+    env = {**ENV, "SPEC_DECODING": "dspark"}
+
+    length = acceptance_length(recipe, framework, env, golden_dir=golden_dir)
+    result = apply_native(recipe, build_overrides(recipe, framework, env, golden_dir=golden_dir))
+
+    if kinds[len(names) - 1] in {"adaptive", "forced"}:
+        assert length is None
+    for name, kind in zip(names, kinds, strict=False):
+        if kind in {"adaptive", "forced"}:
+            spec = json.loads(result["roles"][name]["args"]["speculative-config"])
+            assert spec["enable_adaptive_verification"] is True
+            assert spec.get("rejection_sample_method") != "synthetic"
+            assert "synthetic_acceptance_length" not in spec
 
