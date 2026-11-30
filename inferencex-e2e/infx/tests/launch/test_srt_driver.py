@@ -251,14 +251,14 @@ def video_env(harness, cluster_id: str, **overrides: str) -> dict[str, str]:
     return {**harness.env, **VIDEO_ENV, "RUNNER_NAME": runner, **overrides}
 
 
-def test_video_point_serves_the_video_service_and_stages_every_concurrency(harness):
+def test_video_point_stages_every_concurrency_and_fails_without_valid_power(harness):
     workspace = harness.workspace
     allocation = "cpu=16,gres/gpu=8,mem=128G,node=1"
     env = video_env(
         harness, "b200-nscale", SALLOC_TIME_LIMIT="75",
         FAKE_STATE=f"COMPLETED|0:0|gpu03|1791547200|1791548100|1791551700|{allocation}",
     )
-    assert_ok(launch(env, harness.config, workspace))
+    assert launch(env, harness.config, workspace).returncode == 1
 
     [call] = srtctl_calls(harness.logs)
     argv = call["argv"]
@@ -282,9 +282,10 @@ def test_video_point_serves_the_video_service_and_stages_every_concurrency(harne
         aggregate = json.loads((workspace / f"point-identity_conc{conc}.json").read_text())
         assert (aggregate["max_concurrency"], aggregate["num_gpus"], aggregate["valid"]) == (conc, 2, 4)
         assert aggregate["power_valid"] == 0  # the fake retains no manifest: never measured
-        assert (workspace / f"power_validation_point-identity_conc{conc}.json").is_file()
+        sidecar = json.loads((workspace / f"power_validation_point-identity_conc{conc}.json").read_text())
+        assert "manifest_missing" in sidecar["reasons"]
     summary = json.loads((workspace / "point-identity.json").read_text())
-    assert summary["scenario_type"] == "video-generation" and summary["status"] == "complete"
+    assert summary["scenario_type"] == "video-generation" and summary["status"] == "failed"
     bundle = workspace / "h3-results"
     matrix = json.loads((bundle / "serving-smoke.json").read_text())
     assert [cell["concurrency"] for cell in matrix["cells"]] == [1, 2]
@@ -300,19 +301,6 @@ def test_video_point_serves_the_video_service_and_stages_every_concurrency(harne
     }
     assert (workspace / "srt-video-logs.tar.gz").stat().st_size > 0
     assert lines(harness.logs, "scancel") == []
-
-
-def test_video_point_requiring_power_fails_without_a_native_package(harness):
-    env = video_env(harness, "h100-cw", REQUIRE_POWER="1")
-    result = launch(env, harness.config, harness.workspace)
-    assert result.returncode == 1
-    ci = json.loads((harness.workspace / "h3-results/ci.json").read_text())
-    assert ci["slurm_job"] == {"job_id": "42", "state": "succeeded", "raw": "COMPLETED|0:0"}
-    aggregate = json.loads((harness.workspace / "point-identity_conc1.json").read_text())
-    assert aggregate["power_valid"] == 0
-    assert "manifest_missing" in json.loads(
-        (harness.workspace / "power_validation_point-identity_conc1.json").read_text()
-    )["reasons"]
 
 
 @pytest.mark.parametrize("require_power", ["0", "1"])
