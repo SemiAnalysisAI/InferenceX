@@ -41,11 +41,13 @@ def json_rows(paths: Iterable[Path]) -> Iterable[tuple[Path, dict[str, Any]]]:
 
 
 def freeze_identity_value(value: Any) -> Any:
-    """Convert nested JSON values into deterministic, hashable identities."""
+    """Convert nested JSON values into deterministic, hashable identities that keep objects and
+    lists apart, so ``{"a": 1}`` and ``[["a", 1]]`` never share one."""
     if isinstance(value, dict):
-        return tuple(sorted((key, freeze_identity_value(item)) for key, item in value.items()))
+        items = ((key, freeze_identity_value(item)) for key, item in value.items())
+        return "object", tuple(sorted(items))
     if isinstance(value, (list, tuple)):
-        return tuple(freeze_identity_value(item) for item in value)
+        return "array", tuple(freeze_identity_value(item) for item in value)
     return value
 
 

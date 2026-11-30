@@ -260,3 +260,31 @@ def test_metrics_count_reported_usage_or_else_the_retokenized_text(points):
     assert output_lens == expected
     assert metrics.total_output == sum(expected)
     assert metrics.completed == sum(success for success, _, _ in points)
+
+
+@settings(max_examples=30, suppress_health_check=[HealthCheck.function_scoped_fixture])
+@given(warmups=st.integers(1, 6), limit=st.none() | st.integers(1, 3))
+def test_warmup_sends_every_request_within_the_concurrency_limit(monkeypatch, warmups, limit):
+    state = Namespace(in_flight=0, peak=0, calls=0)
+
+    async def serve(request_func_input, pbar=None):
+        state.calls += 1
+        state.in_flight += 1
+        state.peak = max(state.peak, state.in_flight)
+        await asyncio.sleep(0)
+        state.in_flight -= 1
+        return client.RequestFuncOutput(success=True, latency=1.0, ttft=0.1, output_tokens=3)
+
+    monkeypatch.setitem(client.ASYNC_REQUEST_FUNCS, 'fake', serve)
+    kwargs = {
+        'backend': 'fake', 'api_url': 'http://x/v1/completions', 'base_url': 'http://x',
+        'model_id': 'm', 'model_name': None, 'tokenizer': None, 'logprobs': None, 'best_of': 1,
+        'input_requests': [('prompt', 5, 3, None)], 'request_rate': float('inf'),
+        'burstiness': 1.0, 'disable_tqdm': True, 'num_warmups': warmups, 'profile': False,
+        'selected_percentile_metrics': ['ttft'], 'selected_percentiles': [99],
+        'ignore_eos': False, 'goodput_config_dict': {}, 'max_concurrency': limit,
+        'lora_modules': None,
+    }
+    asyncio.run(client.benchmark(**kwargs))
+    assert state.calls == warmups + 1
+    assert state.peak == min(warmups, limit or warmups)

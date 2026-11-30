@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 
 import pytest
-from hypothesis import given, strategies as st
+from hypothesis import example, given, strategies as st
 
 from infx.results.artifacts import agentic_key
 from infx.results.eval_artifacts import (
@@ -1493,6 +1493,39 @@ def test_single_node_agentic_identities_separate_spec_decoding_and_disagg(a, b, 
     first = {**agentic_result(conc), "spec_decoding": a[0], "disagg": a[1]}
     second = {**agentic_result(conc), "spec_decoding": b[0], "disagg": b[1]}
     assert (agentic_key(first) == agentic_key(second)) == (a == b)
+
+
+KV_OFFLOADING = st.sampled_from([None, "", "none", "dram", "ssd"])
+JSON_VALUES = st.recursive(
+    st.none() | st.integers(-3, 3) | st.text("ab", max_size=2),
+    lambda inner: st.lists(inner, max_size=3)
+    | st.dictionaries(st.text("ab", max_size=2), inner, max_size=3),
+    max_leaves=8,
+)
+
+
+def kv_offload_setting(mode, backend):
+    """The offload setting a point ran with: an empty mode or backend is none."""
+    mode = mode or "none"
+    return mode, None if mode == "none" else (backend or "")
+
+
+@given(
+    st.tuples(KV_OFFLOADING, JSON_VALUES), st.tuples(KV_OFFLOADING, JSON_VALUES), st.booleans()
+)
+@example(("dram", {"name": "lmcache"}), ("dram", [["name", "lmcache"]]), False)
+@example(("ssd", [{}]), ("ssd", [[]]), True)
+def test_agentic_identities_differ_exactly_when_the_kv_offload_settings_differ(
+    a, b, multinode
+) -> None:
+    identities = set()
+    for mode, backend in (a, b):
+        row = {**agentic_result(), "kv_offloading": mode, "kv_offload_backend": backend}
+        row.pop("offloading")
+        if multinode:
+            row.update(is_multinode=True, prefill_tp=4, decode_tp=8)
+        identities.add(agentic_key(row))
+    assert len(identities) == (1 if kv_offload_setting(*a) == kv_offload_setting(*b) else 2)
 
 
 def recased(draw, text: str) -> str:
