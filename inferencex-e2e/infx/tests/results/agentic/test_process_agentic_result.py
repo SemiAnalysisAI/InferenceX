@@ -22,6 +22,7 @@ from pathlib import Path
 from types import MappingProxyType
 
 import pytest
+from hypothesis import given, strategies as st
 
 from infx.results.agentic.artifacts import iter_trace_blobs
 from infx.results.agentic.request_metrics import (
@@ -2204,3 +2205,45 @@ def test_expected_output_tokens_ignore_out_of_range_trace_turns(invalid_turn):
     _, metrics = compute_request_metrics(records, traces=traces)
     assert metrics["tokens"]["output_expected"]["mean"] == 20
     assert metrics["tokens"]["output_expected"]["std"] == 9
+
+
+TOKEN_COUNT = st.integers(0, 10**6).map(float)
+
+
+@st.composite
+def disaggregated_trtllm_counters(draw):
+    prefill = draw(st.lists(st.tuples(TOKEN_COUNT, TOKEN_COUNT), min_size=1, max_size=3))
+    prefill = [(cached, cached + extra + 1) for cached, extra in prefill]
+    decode = draw(st.lists(st.tuples(TOKEN_COUNT, TOKEN_COUNT), min_size=1, max_size=3))
+    roles = {f"ctx{i}": "prefill" for i in range(len(prefill))}
+    roles |= {f"gen{i}": draw(st.sampled_from(["decode", "backend"])) for i in range(len(decode))}
+    suffix = draw(st.sampled_from(["", "_total"]))
+    counts = dict(zip(roles, prefill + decode, strict=True))
+    metrics = {
+        f"trtllm_prompt_tokens{suffix}": _trtllm_series(
+            "counter", "total", {url: queried for url, (_, queried) in counts.items()}
+        ),
+        f"trtllm_prompt_cached_tokens{suffix}": _trtllm_series(
+            "counter", "total", {url: cached for url, (cached, _) in counts.items()}
+        ),
+        "trtllm_kv_cache_hit_rate": _trtllm_series(
+            "gauge", "avg", {url: draw(st.floats(0, 1)) for url in roles}
+        ),
+        **_trtllm_roles(roles),
+    }
+    hits = sum(cached for cached, _ in prefill)
+    queries = sum(queried for _, queried in prefill)
+    return metrics, hits, queries
+
+
+@given(disaggregated_trtllm_counters())
+def test_trtllm_disaggregated_hit_rate_counts_only_prefill_window_counters(case):
+    metrics, hits, queries = case
+    flat, nested, _ = compute_server_metrics(
+        {"metrics": metrics}, framework="dynamo-trt", records=[]
+    )
+    assert flat["server_gpu_cache_hit_rate"] == pytest.approx(hits / queries)
+    assert flat["server_overall_cache_hit_rate"] == flat["server_gpu_cache_hit_rate"]
+    assert (nested["cache"]["prefix_cache_hits"], nested["cache"]["prefix_cache_queries"]) == (
+        hits, queries,
+    )

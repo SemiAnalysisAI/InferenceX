@@ -5,6 +5,7 @@ import subprocess
 from copy import deepcopy
 
 import pytest
+from hypothesis import given, strategies as st
 
 from infx import github
 from infx.workflows import signoff_publish
@@ -422,3 +423,25 @@ def test_metrics_check_is_published_independently_of_architecture(
     assert body == marker() + "\n" + content + f"\n\nAssessed commit: `{SHA}`.\n"
     result = publish(content)
     assert result["comments"][0]["body"] == body
+
+
+@st.composite
+def passing_verdict_with_na_slips(draw):
+    statuses = {
+        check: draw(st.sampled_from(["PASS", "N/A"])) for check in signoff_publish.CHECKS
+    }
+    rows = []
+    for check, status in statuses.items():
+        emoji = "✅" if status == "PASS" or draw(st.booleans()) else "➖"  # noqa: RUF001
+        bullet = draw(st.sampled_from(["", "- ", "* "]))
+        rows.append(f"{bullet}{emoji} Check {check} (Requirement): {status} — Reason {check}.")
+    return statuses, PASS + "\n\n" + "\n".join(draw(st.permutations(rows)))
+
+
+@given(passing_verdict_with_na_slips())
+def test_na_rows_marked_with_the_pass_emoji_still_publish_as_passing(case):
+    statuses, content = case
+    assert signoff_publish.verdict_errors(content) == []
+    body, status = signoff_publish.verdict_body(content, SHA, KEY)
+    assert status == "success"
+    assert signoff_publish.parse_verdict(body.split("\n", 1)[1])[0] == statuses

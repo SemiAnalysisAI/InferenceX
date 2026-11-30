@@ -3,10 +3,12 @@
 import json
 import math
 import re
+import tempfile
 from pathlib import Path
 
 import pytest
 import yaml
+from hypothesis import given, strategies as st
 
 from infx.golden_al_distribution import (
     GOLDEN_DIR,
@@ -203,3 +205,25 @@ def test_cli_show_marks_every_cell_of_an_empty_thinking_mode(tmp_path, capsys) -
         "tokens  thinking_on  thinking_off",
         "1       1.50         -",
     ]
+
+
+MODE_VALUES = st.one_of(
+    st.none(),
+    st.dictionaries(st.integers(1, 8), st.floats(1, 2)),
+    st.lists(st.floats(1, 2), max_size=3),
+    st.text(max_size=4),
+    st.integers(),
+    st.booleans(),
+)
+
+
+@given(st.dictionaries(st.sampled_from(sorted(THINKING_MODES)), MODE_VALUES, min_size=1))
+def test_curves_load_only_when_each_thinking_mode_maps_draft_lengths(modes) -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / "m_mtp.yaml").write_text(yaml.safe_dump({"m": modes}))
+        loadable = all(cells is None or isinstance(cells, dict) for cells in modes.values())
+        if loadable:
+            assert load_curve("m_mtp", Path(tmp)).modes == modes
+        else:
+            with pytest.raises(ValueError, match="Expected draft lengths"):
+                load_curve("m_mtp", Path(tmp))

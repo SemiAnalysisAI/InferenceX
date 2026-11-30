@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import pytest
+from hypothesis import given, strategies as st
 
 from infx.workflows.prepare_perf_changelog_merge import (
     canonicalize_appended_links,
@@ -191,3 +192,27 @@ def test_conflict_resolution_still_rejects_another_prs_unmerged_entry() -> None:
 
     with pytest.raises(ChangelogValidationError, match="pull/42"):
         resolve_conflict_bytes(base, pr, main, 42, "SemiAnalysisAI/InferenceX")
+
+
+@given(
+    base_keys=st.lists(st.sampled_from("abcd"), min_size=1, max_size=4),
+    main_keys=st.lists(st.sampled_from("efg"), max_size=3),
+    pr_key=st.sampled_from("abcdh"),
+)
+def test_pr_entry_survives_conflicts_even_when_it_repeats_a_pre_merge_base_entry(
+    base_keys, main_keys, pr_key
+) -> None:
+    link = "https://github.com/SemiAnalysisAI/InferenceX/pull/{}"
+    base = b"\n".join(block(key, link.format(n)) for n, key in enumerate(base_keys, 1))
+    main = b"\n".join(
+        [base, *(block(key, link.format(n)) for n, key in enumerate(main_keys, 100))]
+    )
+    pr = base + b"\n" + block(pr_key, "XXX")
+
+    result = resolve_conflict_bytes(base, pr, main, 42, "SemiAnalysisAI/InferenceX")
+
+    assert result.startswith(main)
+    entries = parse_changelog(result, "result")
+    assert entries[:-1] == parse_changelog(main, "main")
+    assert entries[-1]["config-keys"] == [pr_key]
+    assert entries[-1]["pr-link"] == link.format(42)

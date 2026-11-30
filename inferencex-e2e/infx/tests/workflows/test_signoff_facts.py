@@ -5,6 +5,7 @@ import subprocess
 
 import pytest
 import yaml
+from hypothesis import given, strategies as st
 
 from infx.klaud.models import Feed
 from infx.matrix.validation import VIDEO_SPEC_DIR
@@ -398,3 +399,39 @@ def test_matrix_at_generates_llm_points_only_and_runs_no_revision_code(tmp_path,
     assert {
         key: ([conc for _, conc in points], messages) for key, (points, messages) in matrix.items()
     } == {"llm": ([2], []), "video": ([], [])}
+
+
+@st.composite
+def head_frontier(draw):
+    size = draw(st.integers(2, 6))
+    intvty = sorted(draw(st.sets(st.integers(10, 400), min_size=size, max_size=size)))
+    tput = sorted(draw(st.sets(st.integers(1000, 20000), min_size=size, max_size=size)))[::-1]
+    frontier = [point(f"f{i}", y, x) for i, (x, y) in enumerate(zip(intvty, tput, strict=True))]
+    decoys = [
+        point(f"d{i}", base["tput_per_gpu"] * scale, base["mean_intvty"] * scale)
+        for i, (base, scale) in enumerate(
+            draw(st.lists(st.tuples(st.sampled_from(frontier), st.floats(0.3, 0.95)), max_size=4))
+        )
+    ]
+    after = draw(st.permutations(frontier + decoys))
+    low = draw(st.integers(0, size - 2))
+    share = draw(st.floats(0.05, 0.95))
+    a, b = frontier[low], frontier[low + 1]
+    x = a["mean_intvty"] + share * (b["mean_intvty"] - a["mean_intvty"])
+    line = a["tput_per_gpu"] + share * (b["tput_per_gpu"] - a["tput_per_gpu"])
+    return after, x, line
+
+
+@given(head_frontier(), st.floats(0.5, 0.999))
+def test_removed_point_under_any_head_frontier_segment_is_covered(case, below):
+    after, x, line = case
+    report = signoff_facts.dominance([point("removed", line * below, x)], after)
+    assert report["removed"][0]["dominated_by"] is not None
+    assert report["undominated_removed"] == []
+
+
+@given(head_frontier(), st.floats(1.001, 2.0))
+def test_removed_point_above_every_head_frontier_segment_is_uncovered(case, above):
+    after, x, line = case
+    report = signoff_facts.dominance([point("removed", line * above, x)], after)
+    assert report["removed"] == [{"label": "removed", "dominated_by": None}]

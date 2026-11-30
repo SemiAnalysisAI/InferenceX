@@ -8,8 +8,10 @@ import subprocess
 import sys
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
+from hypothesis import given, strategies as st
 
 from infx.workflows import reuse
 
@@ -1043,3 +1045,50 @@ def test_main_rejects_incompatible_label_for_reuse(
         match=rf"reuse-incompatible.*{incompatible_label}",
     ):
         reuse.main()
+
+
+ROLES = st.sampled_from(["admin", "maintain", "write", "triage", "read", "none"])
+
+
+@st.composite
+def reuse_comment_histories(draw):
+    logins = ["alice", "bob", "carol", "dave"]
+    access = {login: (draw(ROLES), draw(ROLES)) for login in logins}
+    minutes = draw(st.lists(st.integers(0, 59), unique=True, min_size=1, max_size=6))
+    comments = [
+        {
+            "created_at": f"2026-05-13T00:{minute:02d}:00Z",
+            "user": {"login": draw(st.sampled_from(logins))},
+            "author_association": draw(st.sampled_from(["OWNER", "MEMBER", "COLLABORATOR", "NONE"])),
+            "body": f"/use {100 + index}",
+        }
+        for index, minute in enumerate(minutes)
+    ]
+    return access, comments
+
+
+@given(reuse_comment_histories())
+def test_reuse_is_authorized_by_the_latest_comment_of_a_writer_whatever_its_association(case):
+    access, comments = case
+    writers = {"admin", "maintain", "write"}
+
+    def api(repo, path, token):
+        login = path.removeprefix("/collaborators/").removesuffix("/permission")
+        permission, role = access[login]
+        return {"permission": permission, "role_name": role}
+
+    with (
+        patch.object(reuse, "can_authorize_reuse", can_authorize_reuse),
+        patch.object(reuse.github, "api", api),
+        patch.object(reuse.github, "paginate", lambda *args, **kwargs: list(comments)),
+    ):
+        comment, run_id = reuse.find_reuse_request("example/project", 7, "token", "/reuse-sweep-run")
+    authorized = [
+        item for item in sorted(comments, key=lambda item: item["created_at"])
+        if set(access[item["user"]["login"]]) <= writers
+    ]
+    if authorized:
+        assert comment is authorized[-1]
+        assert run_id == int(authorized[-1]["body"].removeprefix("/use "))
+    else:
+        assert (comment, run_id) == (None, None)

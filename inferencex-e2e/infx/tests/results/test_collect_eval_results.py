@@ -1,6 +1,7 @@
 """Tests for eval result aggregation."""
 
 import json
+import math
 import os
 import subprocess
 import sys
@@ -8,6 +9,7 @@ from copy import deepcopy
 from pathlib import Path
 
 import pytest
+from hypothesis import given, strategies as st
 
 from infx.results.collect_eval_results import collect_eval_rows, detect_lm_eval_jsons
 from infx.results.evals import (
@@ -752,3 +754,28 @@ def test_collect_eval_rows_accepts_bfcl_compatibility_and_ignores_native_report(
     assert {row["task"]: row["score"] for row in rows} == tasks
     assert {row["score_name"] for row in rows} == {"accuracy"}
     assert {row["source"] for row in rows} == {str(compatibility_path)}
+
+
+STDERR_VALUES = (
+    st.none() | st.booleans() | st.integers(-5, 5) | st.floats() | st.text(max_size=4)
+    | st.lists(st.integers(), max_size=2)
+)
+
+
+@given(strict_se=STDERR_VALUES, flex_se=STDERR_VALUES)
+def test_published_standard_errors_are_finite_non_negative_numbers_or_null(
+    strict_se, flex_se
+) -> None:
+    data = {
+        "results": {"gsm8k": {
+            "exact_match,strict-match": 0.5, "exact_match_stderr,strict-match": strict_se,
+            "exact_match,flexible-extract": 0.4, "exact_match_stderr,flexible-extract": flex_se,
+        }},
+        "configs": {"gsm8k": {"filter_list": [
+            {"name": "strict-match"}, {"name": "flexible-extract"},
+        ]}},
+    }
+    [row] = build_rows(data, {}, source="results.json")
+    for published, raw in ((row["em_strict_se"], strict_se), (row["em_flexible_se"], flex_se)):
+        valid = type(raw) in {int, float} and math.isfinite(raw) and raw >= 0
+        assert published == (raw if valid else None)

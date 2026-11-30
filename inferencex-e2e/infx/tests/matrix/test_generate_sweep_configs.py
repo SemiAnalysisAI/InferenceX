@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from hypothesis import HealthCheck, given, settings, strategies as st
 
 from infx.matrix import generate as generate_sweep_configs
 from infx.matrix.generate import (
@@ -3290,3 +3291,75 @@ def test_single_node_fixed_sequence_validates_explicit_allocation(
         rows = expand_full_sweep(sample_single_node_config, sample_runner_config)
         assert rows
         assert all(row["gpus-per-worker"] == gpus for row in rows)
+
+
+PREFIX_CHAIN = ["ds", "dsr1", "dsr1flash", "dsv4", "dsv41flash"]
+
+
+@settings(suppress_health_check=[HealthCheck.function_scoped_fixture], max_examples=40)
+@given(
+    present=st.sets(st.sampled_from(PREFIX_CHAIN), min_size=1),
+    data=st.data(),
+)
+def test_model_prefix_filter_selects_exactly_the_requested_prefixes(
+    sample_single_node_config, sample_runner_config, full_sweep_args_single_node, present, data,
+):
+    entry = sample_single_node_config["dsr1-fp8-mi300x-sglang"]
+    configs = {f"{prefix}-fp8-mi300x-sglang": {**entry, "model-prefix": prefix} for prefix in present}
+    requested = data.draw(st.lists(st.sampled_from(sorted(present)), min_size=1, unique=True))
+    args = copy.copy(full_sweep_args_single_node)
+    args.model_prefix = requested
+    result = generate_matrix(generate_full_sweep, args, configs, sample_runner_config)
+    assert {row["model-prefix"] for row in result} == set(requested)
+
+
+@st.composite
+def bundle_rows(draw):
+    rows = []
+    for index in range(draw(st.integers(1, 8))):
+        row = {
+            "gpus-per-worker": 8, "tp": draw(st.sampled_from([1, 2, 4, 8])), "model": "m",
+            "srt-recipe": "agentic.yaml", "conc": draw(st.sampled_from([1, 2, 4, 8, 16])),
+            "recipe-fingerprint": f"{index:064x}", "run-eval": draw(st.booleans()),
+        }
+        if draw(st.booleans()):
+            framework = draw(st.sampled_from(["lm-eval", "kimi-vendor"]))
+            row |= {"run-eval": True, "eval-only": True, "eval-framework": framework,
+                    "eval-suite": "" if framework == "lm-eval" else "kimi_full"}
+        rows.append(row)
+    return rows
+
+
+@given(bundle_rows())
+def test_trimming_keeps_one_lowest_conc_row_per_deployment_and_every_standalone_eval(rows):
+    def group(row):
+        if row.get("eval-only"):
+            return row["tp"], row["eval-framework"], row["eval-suite"]
+        return row["tp"], None, None
+
+    groups = {}
+    for row in rows:
+        groups.setdefault(group(row), []).append(row)
+    result = trim_conc(rows)
+    assert sorted(map(group, result), key=str) == sorted(groups, key=str)
+    for row in result:
+        members = groups[group(row)]
+        assert row["conc"] == min(member["conc"] for member in members)
+        assert row["run-eval"] == any(member["run-eval"] for member in members)
+
+
+@given(bundle_rows())
+def test_smoke_rows_are_throughput_without_evals_or_evals_without_idle_rows(rows):
+    from infx.matrix.generate import smoke_entries
+
+    result = smoke_entries(rows)
+    benchmarks = [row for row in result if not row.get("eval-only")]
+    evals = [row for row in result if row.get("eval-only")]
+    assert not any(row["run-eval"] for row in benchmarks)
+    assert all(row["run-eval"] for row in evals)
+    assert {row["tp"] for row in benchmarks} == {
+        row["tp"] for row in rows if not row.get("eval-only")
+    }
+    assert {(row["tp"], row.get("eval-framework")) for row in evals} == {
+        (row["tp"], row.get("eval-framework")) for row in rows if row["run-eval"]
+    }

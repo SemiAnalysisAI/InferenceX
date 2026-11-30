@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from hypothesis import HealthCheck, given, settings, strategies as st
 from pydantic import ValidationError
 from infx.workflows import benchmark_schema
 from infx.matrix.validation import (
@@ -1524,3 +1525,49 @@ def test_multinode_resources_belong_to_worker_objects():
             "gpus-per-worker": 8, "conc-list": [1],
             "worker": {"gpus-per-worker": 8, "tp": 8, "ep": 1, "dp-attn": False},
         })
+
+
+CONC = st.integers(-2, 64)
+
+
+@given(
+    conc_list=st.none() | st.lists(CONC, min_size=1, max_size=4),
+    conc_start=st.none() | CONC,
+    conc_end=st.none() | CONC,
+)
+def test_search_space_concurrency_is_one_positive_unique_list_or_one_positive_range(
+    conc_list, conc_start, conc_end
+):
+    fields = {"conc-list": conc_list, "conc-start": conc_start, "conc-end": conc_end}
+    entry = {
+        "gpus-per-worker": 4, "tp": 4,
+        **{key: value for key, value in fields.items() if value is not None},
+    }
+    if conc_list is not None:
+        valid = (
+            conc_start is None and conc_end is None
+            and min(conc_list) > 0 and len(set(conc_list)) == len(conc_list)
+        )
+    else:
+        valid = conc_start is not None and conc_end is not None and 0 < conc_start <= conc_end
+    if valid:
+        SingleNodeSearchSpaceEntry(**entry)
+    else:
+        with pytest.raises(ValidationError):
+            SingleNodeSearchSpaceEntry(**entry)
+
+
+@settings(suppress_health_check=[HealthCheck.function_scoped_fixture])
+@given(data=st.data())
+def test_matrix_rows_accept_only_kebab_case_keys(
+    data, valid_single_node_matrix_entry, valid_multinode_matrix_entry
+):
+    schema, valid = data.draw(st.sampled_from([
+        (SingleNodeMatrixEntry, valid_single_node_matrix_entry),
+        (MultiNodeMatrixEntry, valid_multinode_matrix_entry),
+    ]))
+    key = data.draw(st.sampled_from(sorted(key for key in valid if "-" in key)))
+    row = copy.deepcopy(valid)
+    row[key.replace("-", "_")] = row.pop(key)
+    with pytest.raises(ValidationError):
+        schema(**row)

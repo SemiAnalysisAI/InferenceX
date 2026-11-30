@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 
 import pytest
+from hypothesis import given, strategies as st
 
 from infx.results.artifacts import agentic_key
 from infx.results.eval_artifacts import (
@@ -1482,3 +1483,34 @@ def test_dedupe_leaves_rows_without_the_selected_result_filename(tmp_path: Path)
     assert dedupe_reran_evals(tmp_path) == []
     assert aggregate.read_bytes() == before
     assert any("duplicate" in error for error in inspect_eval_artifacts(tmp_path)[1])
+
+
+SPEC = st.sampled_from(["none", "mtp", "eagle", "draft_model"])
+
+
+@given(st.tuples(SPEC, st.booleans()), st.tuples(SPEC, st.booleans()), st.integers(1, 512))
+def test_single_node_agentic_identities_separate_spec_decoding_and_disagg(a, b, conc) -> None:
+    first = {**agentic_result(conc), "spec_decoding": a[0], "disagg": a[1]}
+    second = {**agentic_result(conc), "spec_decoding": b[0], "disagg": b[1]}
+    assert (agentic_key(first) == agentic_key(second)) == (a == b)
+
+
+def recased(draw, text: str) -> str:
+    return "".join(c.upper() if draw(st.booleans()) else c for c in text)
+
+
+@given(
+    st.data(),
+    st.sampled_from(["vllm", "sglang", "trt"]),
+    st.sampled_from(["fp4", "fp8", "bf16"]),
+)
+def test_eval_identity_ignores_the_case_of_framework_and_precision(
+    data, framework, precision
+) -> None:
+    row = {**single_eval_result(16), "framework": framework, "precision": precision}
+    shouted = {
+        **row,
+        "framework": recased(data.draw, framework),
+        "precision": recased(data.draw, precision),
+    }
+    assert eval_key(shouted) == eval_key(row)
