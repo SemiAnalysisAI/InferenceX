@@ -28,8 +28,9 @@ recipe directory under
 Start from an existing combination. Keep its frozen workload, model revision,
 concurrency population, and measurement boundary. To change a deployment, edit its
 row. To add a deployment that must stay separately selectable, copy the row under a
-distinct key with its own recipe. A new model, engine API, topology, or model-view
-format needs maintainer adapter validation before it can be a recipe-only
+distinct key with its own recipe. A new model needs a reviewed row in `MODELS`
+([specs/README.md](specs/README.md)). A new request family, engine API, topology, or
+model-view format needs maintainer adapter validation before it can be a recipe-only
 contribution.
 A workload change adds the next `release-v<N>` set, or a new spec file when it changes the
 model or a generation parameter ([specs/README.md](specs/README.md)).

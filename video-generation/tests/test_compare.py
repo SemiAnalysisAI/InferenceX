@@ -211,8 +211,8 @@ def silent_plan_bundle(tmp_path, name, model_id):
 def test_wan22_bundles_without_duration_or_audio_compare(tmp_path, media_stub):
     analysis, comparison = media_stub
     analysis["audio"] = {"present": False}
-    baseline = silent_plan_bundle(tmp_path, "baseline", compare.WAN22_MODEL_ID)
-    candidate = silent_plan_bundle(tmp_path, "candidate", compare.WAN22_MODEL_ID)
+    baseline = silent_plan_bundle(tmp_path, "baseline", "Wan-AI/Wan2.2-T2V-A14B-Diffusers")
+    candidate = silent_plan_bundle(tmp_path, "candidate", "Wan-AI/Wan2.2-T2V-A14B-Diffusers")
     result = compare_runs(baseline, candidate, policy=POLICY)
     assert result["summary"]["measurement_slots"] == 2
     assert result["candidate"]["summary"]["valid"] == 2

@@ -20,6 +20,7 @@ from infx.launch import proc
 from infx.launch.context import LaunchError
 from infx.launch.drivers.srt.config import volume_path
 from infx.launch.policy import Match, any_of, point_settings
+from infx.srt_slurm.video import spec_module
 
 if TYPE_CHECKING:
     from infx.clusters import Cluster
@@ -200,7 +201,6 @@ SHARED_HF_CACHE_LANES: dict[str, tuple[Match, ...]] = {
         Match(agentic=True, model_glob="zai-org/GLM-5.3-Flash"),
         Match(agentic=True, model_glob="deepseek-ai/DeepSeek-V4.1-Flash"),
         Match(agentic=True, model_glob="amd/Muse-Spark-Open-*"),
-        Match(model_glob="MiniMaxAI/MiniMax-H3"),
     ),
 }
 
@@ -208,6 +208,13 @@ SHARED_HF_CACHE_LANES: dict[str, tuple[Match, ...]] = {
 def single_node_hf_cache(cluster: Cluster, request: LaunchRequest) -> Path:
     """The HF hub cache a single-node job mounts at HF_HUB_CACHE."""
     shared = any(rule(request) for rule in SHARED_HF_CACHE_LANES.get(cluster.id, ()))
+    return volume_path(cluster, "shared-hf-hub-cache" if shared else "hf-hub-cache")
+
+
+def video_hf_cache(cluster: Cluster, package: Path, model: str) -> Path:
+    """The HF hub cache a video job mounts at HF_HUB_CACHE: the shared one on the clusters that
+    ``model``'s row of the harness at ``package`` names."""
+    shared = cluster.id in spec_module(package).MODELS[model].shared_hf_cache
     return volume_path(cluster, "shared-hf-hub-cache" if shared else "hf-hub-cache")
 
 

@@ -9,8 +9,7 @@ from infx.matrix.validation import VIDEO_SPEC_DIR
 from infx.srt_slurm.workload import NATIVE_TELEMETRY_BLOCK, SHARED_BLOCKS, TELEMETRY_BLOCK, VIDEO_BLOCK
 
 ROOT = Path(__file__).resolve().parents[2]
-# A model whose reviewed row adds nothing: infx.matrix.changed binds the base in a subprocess,
-# which a row patched in by a test would not reach.
+# A model the harness has a row for, served through the fixture spec below.
 VIDEO_MODEL = "Wan-AI/Wan2.2-T2V-A14B-Diffusers"
 VIDEO_SPEC = "fixture.yaml"
 VIDEO_SET = "release-v1"
@@ -54,15 +53,22 @@ def write_shared_blocks(project: Path) -> None:
         (project / path).write_text(text)
 
 
-def write_video_specs(repository: Path, model: str = VIDEO_MODEL) -> None:
-    """Put the workload helper and a one-case spec serving ``model`` beside the project."""
+def write_video_specs(repository: Path, model: str = VIDEO_MODEL, **generation: object) -> None:
+    """Put the workload helper and a one-case spec serving ``model`` beside the project.
+
+    The spec requests the Wan2.2 cell in one step, with ``generation`` over it.
+    """
     specs = repository / VIDEO_SPEC_DIR
     specs.mkdir(parents=True, exist_ok=True)
     shutil.copy(ROOT.parent / VIDEO_SPEC_DIR / "video_spec.py", specs / "video_spec.py")
     (specs / VIDEO_SPEC).write_text(yaml.safe_dump({
         "schema_version": 1,
         "model": {"id": model, "revision": "a" * 40},
-        "generation": {"num_inference_steps": 1, "width": 16, "height": 16},
+        "generation": {
+            "width": 832, "height": 480, "frame_count": 81, "fps": 16, "num_inference_steps": 1,
+            "guidance_scale": 1.0, "guidance_scale_2": 1.0, "boundary_ratio": 0.875,
+            "flow_shift": 12.0, "negative_prompt": "", **generation,
+        },
         "prompts": {"fixture": {"text": "a fixture prompt", "requires_motion": False, "requires_sound": False}},
         "sets": {VIDEO_SET: {
             "plan_id": "fixture-plan", "repetitions": 1, "warmup_runs": 0,
@@ -118,7 +124,7 @@ def video_fragment(**args: str) -> dict:
             "--model-path", "{model_path}", "--model-id", "{model_id}",
             "--revision", "{model_revision}", "--num-gpus", "{gpus_per_node}",
             "--disable-conditioning-cache", "--host", "0.0.0.0", "--port", VIDEO_PORT,
-            "--performance-mode", "speed",
+            "--performance-mode", "speed", "--flow-shift", "12.0",
             *(token for flag, value in args.items() for token in (f"--{flag}", value)),
         ],
         "env": {"VIDEO_RUNTIME_REVISION": "b" * 40},

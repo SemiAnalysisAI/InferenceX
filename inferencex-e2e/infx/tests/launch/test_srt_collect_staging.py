@@ -101,9 +101,11 @@ def test_video_identity_carries_the_size_computed_from_the_run_tree_and_returns_
 
     identity = json.loads((run.workspace / "video-identity.json").read_text())
     assert plan == identity["workload_plan"] and plan["plan_id"] == "fixture-plan"
-    # The fixture spec: 3 latent frames of one patch plus 2 audio tokens, in one pass.
+    # The fixture spec: 3 latent frames of 52 x 30 patches plus 2 audio tokens, in one pass.
     size = identity["workload_size"]
-    assert (size["latent_tokens"], size["dit_forward_passes"], size["dit_flops_per_clip"]) == (5, 1, 110)
+    assert (size["latent_tokens"], size["dit_forward_passes"], size["dit_flops_per_clip"]) == (
+        4682, 1, 2 * 4682 + 4 * 4682**2,
+    )  # fmt: skip
 
 
 @pytest.mark.parametrize(

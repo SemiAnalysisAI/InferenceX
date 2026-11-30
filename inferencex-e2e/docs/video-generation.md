@@ -52,10 +52,16 @@ or vLLM-Omni's `OMNI_DIFFUSION_PROMPT_EMBED_CACHE=0` in the selected recipe.
 Each engine accepts only the flags, spelled in full, environment variables and
 preambles that `_REVIEWED` in [`video.py`](../infx/srt_slurm/video.py) registers
 for it, each flag and switch at most once, and SGLang rows must set
-`--performance-mode speed`. `_REVIEWED_MODELS` beside it holds what one model
-adds: the flags only its rows may pass, and the vLLM-Omni caches its rows must
-turn off. The binder refuses anything else before submission, and a model with no row,
-so a new setting needs a reviewed change there and every new model needs one row.
+`--performance-mode speed`. `MODELS` in
+[`video_spec.py`](../../video-generation/specs/video_spec.py) holds one row per model:
+its request family, each engine it is reviewed on with the model view and the flags only
+its rows may pass, the vLLM-Omni caches its rows must turn off, and the clusters whose
+shared HF hub cache holds its snapshot. The binder, the runner and the launcher read that
+row and branch on no model id elsewhere. The binder refuses anything else before
+submission: a model with no row, a plan `validate_plan` refuses, a model view other than
+the row's, and an SGLang flag that must carry a plan value and does not. So a new setting
+needs a reviewed change, and a new model of a family in `FAMILIES` needs a spec, its
+recipes and one row.
 `_PRECISION_FLAGS` ties flags to the row's `precision`: a vLLM-Omni `fp8` row must pass
 `--quantization fp8` and a `bf16` row may not. SGLang has reviewed only `bf16`.
 It forwards every point's image as `VIDEO_CONTAINER_IMAGE`. The video matrix row
@@ -69,11 +75,12 @@ service-discovery and power variables are rejected before submission. Inherited
 credentials are not copied into the receipt. The rendered recipe fingerprint
 includes the declared settings.
 
-The Python entrypoint validates the workload and GPU identity, prepares an
-explicitly selected model view, records the final command, then starts it.
-It adds no engine flags or performance environment defaults. For Wan2.2 on
-SGLang it also requires `--flow-shift` and the checkpoint's `boundary_ratio` to
-equal the plan, because SGLang reads neither from a request. SGLang's Wan2.2
+The Python entrypoint requires the mounted spec to give the bound plan hash, checks
+the GPU identity, prepares the selected model view, records the final command, then
+starts it. It adds no engine flags or performance environment defaults. SGLang reads
+neither the Wan2.2 flow shift nor the boundary from a request: the binder requires
+`--flow-shift` to equal the plan, and the entrypoint requires the checkpoint's
+`boundary_ratio` to, since only the snapshot holds it. SGLang's Wan2.2
 requests set `x264_preset: ultrafast` and `output_compression: 63` (CRF 18),
 the libx264 encoding vLLM-Omni v0.32.0 delivers by default. The SGLang child
 checks the assigned UUID order before importing its engine. The previous B200

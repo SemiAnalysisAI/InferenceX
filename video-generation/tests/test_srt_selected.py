@@ -159,19 +159,11 @@ def test_selected_server_requires_the_recipe_gpus_and_snapshot_path(tmp_path, mo
 
 
 @pytest.mark.parametrize(
-    ("runtime", "flow_shift", "boundary_ratio", "message"),
-    [
-        ("sglang", ["--flow-shift", "12.0"], 0.875, None),
-        ("sglang", ["--flow_shift=12.0"], 0.875, None),
-        ("sglang", ["--flow-shift", "5.0"], 0.875, "flow_shift 5.0"),
-        ("sglang", [], 0.875, "flow_shift None"),
-        ("sglang", ["--flow-shift", "12.0", "--flow_shift", "5.0"], 0.875, "flow_shift None"),
-        ("sglang", ["--flow-shift", "12.0"], 0.9, "boundary_ratio 0.9"),
-        ("vllm-omni", [], 0.9, None),
-    ],
+    ("runtime", "boundary_ratio", "message"),
+    [("sglang", 0.875, None), ("sglang", 0.9, "boundary_ratio 0.9"), ("vllm-omni", 0.9, None)],
 )
-def test_sglang_wan22_launch_must_serve_the_controls_its_requests_omit(
-    tmp_path, monkeypatch, runtime, flow_shift, boundary_ratio, message
+def test_sglang_wan22_launch_must_serve_the_boundary_its_checkpoint_holds(
+    tmp_path, monkeypatch, runtime, boundary_ratio, message
 ):
     plan = video_spec.plan_for(video_spec.load_spec(PACKAGE / "specs/wan22.yaml"), "smoke")
     model = tmp_path / "model"
@@ -183,7 +175,7 @@ def test_sglang_wan22_launch_must_serve_the_controls_its_requests_omit(
     monkeypatch.setattr(srt_selected.os, "execvpe", lambda file, argv, env: executed.append(argv))
     monkeypatch.setenv("VIDEO_RECIPE_ENV_KEYS", "[]")
     monkeypatch.setenv("VIDEO_CONTAINER_IMAGE", "example/engine:v1@sha256:" + "b" * 64)
-    command = ["engine", "serve", str(model), *flow_shift]
+    command = ["engine", "serve", str(model)]
 
     def serve():
         srt_selected.serve(

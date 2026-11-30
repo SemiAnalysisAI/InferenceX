@@ -13,13 +13,7 @@ from pathlib import Path
 from infx.bench.video import cell_dir, read_object, window_file, write_json
 from specs import video_spec
 
-from .runner import (
-    SGLANG_WAN22_SERVER_CONTROLS,
-    WAN22_MODEL_ID,
-    run_plan,
-    sglang_flow_shift,
-    validate_plan,
-)
+from .runner import run_plan
 
 RECORDED_ENGINE_ENV = (
     "PYTHONPATH",
@@ -170,10 +164,11 @@ def benchmark_window(run: dict, *, utc_minus_monotonic: float) -> dict:
 
 
 def selected_plan(path: Path, set_id: str, expected_sha256: str) -> dict:
+    """The plan the binder validated: the selected set's plan, if it has the bound hash."""
     spec = video_spec.load_spec(path)
     if set_id not in spec["sets"]:
         raise ValueError(f"unknown selected workload set: {set_id}")
-    plan = validate_plan(video_spec.plan_for(spec, set_id))
+    plan = video_spec.plan_for(spec, set_id)
     if video_spec.plan_sha256(plan) != expected_sha256:
         raise ValueError("selected workload plan does not match the bound plan_sha256")
     return plan
@@ -203,14 +198,6 @@ def server_parallelism(runtime: str, argv: list[str]) -> dict:
     }
 
 
-def sglang_wan22_server_controls(model_path: Path, command: list[str]) -> dict:
-    """The Wan2.2 controls an SGLang launch would serve, read where SGLang reads them."""
-    return {
-        "flow_shift": sglang_flow_shift(command),
-        "boundary_ratio": read_object(model_path / "model_index.json").get("boundary_ratio"),
-    }
-
-
 def serve(
     plan: dict,
     *,
@@ -224,19 +211,19 @@ def serve(
 ) -> None:
     if not model_path.is_dir():
         raise ValueError("the pinned model snapshot is unavailable")
-    if model_view == "h3-fl2va" and runtime != "vllm-omni":
-        raise ValueError(f"model view {model_view!r} is for vllm-omni, not {runtime}")
     if not command or any(not isinstance(part, str) or not part for part in command):
         raise ValueError("the video server requires a complete engine command")
     snapshot = str(model_path)
     if command.count(snapshot) != 1:
         raise ValueError("the engine command must contain the model snapshot path exactly once")
-    if runtime == "sglang" and plan["model_id"] == WAN22_MODEL_ID:
-        served = sglang_wan22_server_controls(model_path, command)
-        for control in SGLANG_WAN22_SERVER_CONTROLS:
-            if served[control] != plan["generation"][control]:
+    family = video_spec.FAMILIES[video_spec.MODELS[plan["model_id"]].family]
+    if runtime == "sglang" and family.sglang_checkpoint:
+        # Only the snapshot holds these; the binder checks the controls a flag sets.
+        served = read_object(model_path / "model_index.json")
+        for control in family.sglang_checkpoint:
+            if served.get(control) != plan["generation"][control]:
                 raise ValueError(
-                    f"SGLang would serve {control} {served[control]!r}, "
+                    f"SGLang would serve {control} {served.get(control)!r}, "
                     f"not the plan's {plan['generation'][control]!r}"
                 )
 

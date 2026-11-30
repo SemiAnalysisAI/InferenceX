@@ -132,7 +132,6 @@ def run_video(launch: Launch) -> int:
         package = video_package(run.workspace)
         if not package.is_dir():
             raise LaunchError(f"video-generation harness not found at {package}")
-        hf_cache = models.single_node_hf_cache(run.cluster, request)
         time_limit = str(request.salloc_time_limit)
         root = Path(tempfile.mkdtemp(prefix="srt-video.", dir=run.workspace))
         checkout = prepare_single_node(run, root, power=True)
@@ -141,6 +140,7 @@ def run_video(launch: Launch) -> int:
         selected, bound, runtime_args = submit.bound_arguments(root / "arguments")
         event.set(recipe=selected.removeprefix(f"{run.workspace}/"))
         plan = collect.stage_video_identity(run, Path(bound))
+        hf_cache = models.video_hf_cache(run.cluster, package, request.model)
         models.download_video_model(
             run.cluster, run.env, hf_cache, request.model, plan["model_revision"]
         )

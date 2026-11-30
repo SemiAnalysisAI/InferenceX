@@ -1,18 +1,39 @@
 import hashlib
 import json
+import math
 import re
 import sys
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-
-import yaml
 
 DEFAULT_SPEC = Path(__file__).with_name("h3.yaml")
 _REVISION = re.compile(r"[0-9a-f]{40}")
 _MAX_SEED = 2**63
+MAX_SLOTS = 10000
 _ROOT_KEYS = {
     1: {"schema_version", "model", "generation", "prompts", "sets", "reference"},
     2: {"schema_version", "model", "generation", "prompts", "sets", "fairness"},
+}
+# Options a preset fixes in x264's SEI header. Tunes change none of them. evaluator/media.py
+# checks them in each delivered clip, so a plan may request only these presets.
+X264_PRESET_OPTIONS = {
+    "ultrafast": {
+        "cabac": "0",
+        "ref": "1",
+        "analyse": "0:0",
+        "me": "dia",
+        "subme": "0",
+        "mixed_ref": "0",
+        "trellis": "0",
+        "8x8dct": "0",
+        "bframes": "0",
+        "weightp": "0",
+        "scenecut": "0",
+        "mbtree": "0",
+        "aq": "0",
+    },
 }
 
 
@@ -38,9 +59,10 @@ def _fields(value: Any, where: str, keys: set[str]) -> dict[str, Any]:
     return value
 
 
-def _text(value: Any, where: str) -> None:
-    if not isinstance(value, str) or not value.strip():
-        raise ValueError(f"{where} must be a nonempty string")
+def _text(value: Any, where: str, *, limit: int | None = None) -> None:
+    if not isinstance(value, str) or not value.strip() or (limit and len(value) > limit):
+        bound = f" of at most {limit} characters" if limit else ""
+        raise ValueError(f"{where} must be a nonempty string{bound}")
 
 
 def _flag(value: Any, where: str) -> None:
@@ -57,6 +79,19 @@ def _integer(value: Any, where: str, *, minimum: int, below: int | None = None) 
     ):
         bound = f"in [{minimum}, {below})" if below is not None else f">= {minimum}"
         raise ValueError(f"{where} must be an integer {bound}")
+
+
+def _positive(value: Any, name: str, *, maximum: float, integer: bool = False) -> None:
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not 0 < value <= maximum
+        or not math.isfinite(value)
+        or (integer and not isinstance(value, int))
+    ):
+        raise ValueError(
+            f"{name} must be a positive {'integer' if integer else 'number'} <= {maximum}"
+        )
 
 
 def _validate_case(case: Any, where: str, prompts: dict[str, Any]) -> None:
@@ -123,6 +158,9 @@ def _validate_workload_size(size: Any, generation: dict[str, Any]) -> None:
 
 def load_spec(path: str | Path) -> dict[str, Any]:
     """Parse and validate a spec file; raise ValueError naming the first bad field."""
+    # Imported here: the quality scorer reads this module's preset table without PyYAML.
+    import yaml
+
     spec = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
     version = spec.get("schema_version") if isinstance(spec, dict) else None
     if type(version) is not int or version not in _ROOT_KEYS:
@@ -293,6 +331,256 @@ def plan_for(
     if (plan["repetitions"], plan["warmup_runs"]) != counts:
         plan["plan_id"] += f"-r{plan['repetitions']}-w{plan['warmup_runs']}"
     return plan
+
+
+_PLAN_CASE_FIELDS = {"case_id", "prompt", "seed", "requires_motion", "requires_sound"}
+_H3_CONTROLS = {
+    "duration_seconds",
+    "aspect_ratio",
+    "width",
+    "height",
+    "frame_count",
+    "fps",
+    "audio_sample_rate_hz",
+    "audio_channels",
+    "num_inference_steps",
+    "flow_shift",
+    "audio_flow_shift",
+}
+_H3_CELL = {
+    "aspect_ratio": "16:9",
+    "width": 1344,
+    "height": 768,
+    "fps": 24,
+    "audio_sample_rate_hz": 32000,
+    "audio_channels": 2,
+}
+# H3 snaps each requested duration to its own delivered frame count.
+_H3_DURATION_FRAMES = ((4, 107), (5, 124), (8, 192))
+# Wan2.2 T2V is silent and takes its geometry, cadence, and both CFG scales per request.
+# Each control is required so no server default can stand in for the workload.
+_WAN22_CONTROLS = {
+    "width",
+    "height",
+    "frame_count",
+    "fps",
+    "num_inference_steps",
+    "guidance_scale",
+    "guidance_scale_2",
+    "boundary_ratio",
+    "flow_shift",
+    "negative_prompt",
+}
+_WAN22_CELL = {"width": 832, "height": 480, "frame_count": 81, "fps": 16}
+
+
+def _plan_case(case: Any, name: str) -> None:
+    if not isinstance(case, dict) or set(case) != _PLAN_CASE_FIELDS:
+        raise ValueError(f"{name} must declare exactly {sorted(_PLAN_CASE_FIELDS)}")
+    _text(case["case_id"], f"{name}.case_id", limit=200)
+    _text(case["prompt"], f"{name}.prompt", limit=32000)
+    seed = case["seed"]
+    if isinstance(seed, bool) or not isinstance(seed, int) or not 0 <= seed < _MAX_SEED:
+        raise ValueError(f"{name}.seed must be an integer in [0, 2**63)")
+    for field in ("requires_motion", "requires_sound"):
+        if not isinstance(case[field], bool):
+            raise ValueError(f"{name}.{field} must be an explicit boolean")
+
+
+def _h3_generation(generation: dict[str, Any]) -> None:
+    if set(generation) - _H3_CONTROLS:
+        raise ValueError("unsupported generation controls must not be silently ignored")
+    _positive(
+        generation.get("num_inference_steps"),
+        "generation.num_inference_steps",
+        maximum=1000,
+        integer=True,
+    )
+    for field in ("flow_shift", "audio_flow_shift"):
+        _positive(generation.get(field), f"generation.{field}", maximum=1000)
+    if (
+        any(generation.get(key) != value for key, value in _H3_CELL.items())
+        or (
+            generation.get("duration_seconds"),
+            generation.get("frame_count"),
+        )
+        not in _H3_DURATION_FRAMES
+    ):
+        raise ValueError(
+            "this runner supports the 16:9 1344x768 24 fps H3 cell with 32 kHz stereo audio"
+            " and 4s/107, 5s/124, or 8s/192 frames"
+        )
+
+
+def _wan22_generation(generation: dict[str, Any]) -> None:
+    if set(generation) != _WAN22_CONTROLS:
+        raise ValueError(f"Wan2.2 generation must declare exactly {sorted(_WAN22_CONTROLS)}")
+    if any(generation[key] != value for key, value in _WAN22_CELL.items()):
+        raise ValueError("this runner supports the Wan2.2 832x480 16 fps 81-frame cell")
+    _positive(
+        generation["num_inference_steps"],
+        "generation.num_inference_steps",
+        maximum=1000,
+        integer=True,
+    )
+    for field in ("guidance_scale", "guidance_scale_2", "flow_shift"):
+        _positive(generation[field], f"generation.{field}", maximum=1000)
+    boundary = generation["boundary_ratio"]
+    if isinstance(boundary, bool) or not isinstance(boundary, (int, float)) or not 0 < boundary < 1:
+        raise ValueError("generation.boundary_ratio must be a number in (0, 1)")
+    if not isinstance(generation["negative_prompt"], str):
+        raise ValueError("generation.negative_prompt must be an explicit string")
+
+
+@dataclass(frozen=True)
+class Family:
+    """One request and clip contract, shared by every model that is served the same way.
+
+    ``generation`` refuses a generation block outside the contract, ``schema_versions`` are the
+    plan schemas the family reads, and ``audio`` says whether its clips carry sound. SGLang
+    serves the controls of ``sglang_flags`` and ``sglang_checkpoint`` from its launch and reads
+    neither from a request: each flag must be given the number of the generation control it
+    maps to, and each checkpoint control must equal that key of the snapshot's model_index.json.
+    """
+
+    generation: Callable[[dict[str, Any]], None]
+    schema_versions: frozenset[int]
+    audio: bool
+    sglang_flags: Mapping[str, str]
+    sglang_checkpoint: tuple[str, ...]
+
+
+FAMILIES = {
+    "h3": Family(
+        generation=_h3_generation,
+        schema_versions=frozenset({1, 2}),
+        audio=True,
+        sglang_flags={},
+        sglang_checkpoint=(),
+    ),
+    "wan22": Family(
+        generation=_wan22_generation,
+        # Schema 2's fairness block seals the H3 schedule and its audio encoding.
+        schema_versions=frozenset({1}),
+        audio=False,
+        # SGLang 297e54fd accepts both as request fields, but its Wan pipeline reads the shift
+        # from --flow-shift and the boundary from the checkpoint.
+        sglang_flags={"--flow-shift": "flow_shift"},
+        sglang_checkpoint=("boundary_ratio",),
+    ),
+}
+
+
+@dataclass(frozen=True)
+class EngineReview:
+    """What one engine's rows of a model select and may pass.
+
+    ``model_view`` is the ``--model-view`` they select. ``flags`` holds the flags only this
+    model's rows may pass; a value set limits what a flag may be given and None allows any value.
+    """
+
+    model_view: str
+    flags: Mapping[str, frozenset[str] | None]
+
+
+@dataclass(frozen=True)
+class VideoModel:
+    """What the binder, the runner and the launcher decide by model, so a new model is one row.
+
+    ``family`` names the model's row of ``FAMILIES`` and ``engines`` holds each engine it is
+    reviewed on. ``vllm_omni_default_on`` names the --cache-config keys vLLM-Omni turns on by
+    default for the model; its rows must pass each as false. ``shared_hf_cache`` names the
+    clusters whose shared HF hub cache holds the snapshot.
+    """
+
+    family: str
+    engines: Mapping[str, EngineReview]
+    vllm_omni_default_on: tuple[str, ...]
+    shared_hf_cache: frozenset[str]
+
+
+MODELS = {
+    "MiniMaxAI/MiniMax-H3": VideoModel(
+        family="h3",
+        engines={
+            # The pipeline the spec's workload names.
+            "sglang": EngineReview("snapshot", {"--model-variant": frozenset({"fl2va"})}),
+            # vLLM-Omni is tested on the FL2VA partition of the snapshot only.
+            "vllm-omni": EngineReview("h3-fl2va", {}),
+        },
+        vllm_omni_default_on=("minimax_h3_adaln_cache",),
+        shared_hf_cache=frozenset({"mi355x-amds"}),
+    ),
+    "Wan-AI/Wan2.2-T2V-A14B-Diffusers": VideoModel(
+        family="wan22",
+        engines={"sglang": EngineReview("snapshot", {}), "vllm-omni": EngineReview("snapshot", {})},
+        vllm_omni_default_on=(),
+        shared_hf_cache=frozenset(),
+    ),
+}
+
+
+def validate_plan(plan: dict[str, Any]) -> dict[str, Any]:
+    """Check everything a run needs of a plan, without making a request; return its JSON form.
+
+    The binder calls this before a job is submitted, and ``vgbench run`` before a request is
+    sent. Workload policy, such as the schema version 2 prompt count and warmup rules, is
+    validated once by ``load_spec``. Unknown root metadata is preserved in the plan digest.
+    """
+    if not isinstance(plan, dict):
+        raise ValueError("plan must be an object")
+    try:
+        frozen = json.loads(canonical_json_bytes(plan))
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("plan must contain finite JSON values") from exc
+    for field in ("plan_id", "model_id", "model_revision"):
+        _text(frozen.get(field), field, limit=1000)
+    if frozen["model_id"] not in MODELS:
+        raise ValueError(
+            f"video model {frozen['model_id']!r} requires a reviewed row in MODELS "
+            "(video-generation/specs/video_spec.py)"
+        )
+    family = FAMILIES[MODELS[frozen["model_id"]].family]
+    if not re.fullmatch(r"[a-fA-F0-9]{40}", frozen["model_revision"]):
+        raise ValueError("model_revision must be an immutable 40-character commit")
+    version = schema_version(frozen)
+    if version not in family.schema_versions:
+        raise ValueError(
+            f"{frozen['model_id']} plans use schema {sorted(family.schema_versions)}, not {version}"
+        )
+    if version == 2:
+        fairness = frozen.get("fairness")
+        encoding = fairness.get("encoding") if isinstance(fairness, dict) else None
+        if (
+            not isinstance(encoding, dict)
+            or not isinstance(encoding.get("preset"), str)
+            or type(encoding.get("crf")) is not int
+        ):
+            raise ValueError("schema 2 plans must request fairness.encoding preset and integer crf")
+        if encoding["preset"] not in X264_PRESET_OPTIONS:
+            raise ValueError(
+                f"fairness.encoding preset {encoding['preset']} has no verifiable x264 options"
+            )
+    generation = frozen.get("generation")
+    if not isinstance(generation, dict):
+        raise ValueError("generation must be an object with explicit controls")
+    family.generation(generation)
+    cases = frozen.get("cases")
+    if not isinstance(cases, list) or not cases:
+        raise ValueError("cases must be a nonempty array")
+    for index, case in enumerate(cases):
+        _plan_case(case, f"cases[{index}]")
+    if len({case["case_id"] for case in cases}) != len(cases):
+        raise ValueError("case_id must be unique")
+    if frozen.get("warmup_case") is not None:
+        _plan_case(frozen["warmup_case"], "warmup_case")
+    _positive(frozen.get("repetitions"), "repetitions", maximum=MAX_SLOTS, integer=True)
+    warmups = frozen.get("warmup_runs")
+    if isinstance(warmups, bool) or not isinstance(warmups, int) or warmups < 0:
+        raise ValueError("warmup_runs must be an explicit nonnegative integer")
+    if len(cases) * frozen["repetitions"] + warmups > MAX_SLOTS:
+        raise ValueError(f"plan exceeds {MAX_SLOTS} total requests")
+    return frozen
 
 
 def workload_size(spec: dict[str, Any]) -> dict[str, Any]:

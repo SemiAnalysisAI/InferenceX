@@ -14,6 +14,8 @@ from itertools import zip_longest
 from pathlib import Path
 from typing import Any
 
+from specs.video_spec import X264_PRESET_OPTIONS
+
 
 IMPLEMENTATION_VERSION = "1.1.0"
 SILENCE_AMPLITUDE = 1e-4  # -80 dBFS sample threshold, also used for RMS presence.
@@ -22,24 +24,6 @@ FROZEN_MAE = 1.0 / 1024.0
 SPECTRAL_WINDOW_SAMPLES = 1024
 # An MP4 records the codec family, not which encoder produced it.
 _DECODED_VIDEO_CODEC = {"libx264": "h264"}
-# Options a preset fixes in x264's SEI header. Tunes change none of them.
-X264_PRESET_OPTIONS = {
-    "ultrafast": {
-        "cabac": "0",
-        "ref": "1",
-        "analyse": "0:0",
-        "me": "dia",
-        "subme": "0",
-        "mixed_ref": "0",
-        "trellis": "0",
-        "8x8dct": "0",
-        "bframes": "0",
-        "weightp": "0",
-        "scenecut": "0",
-        "mbtree": "0",
-        "aq": "0",
-    },
-}
 
 
 def _libraries() -> tuple[Any, Any]:

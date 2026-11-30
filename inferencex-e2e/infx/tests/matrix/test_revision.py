@@ -225,9 +225,10 @@ def test_nested_snapshot_keeps_the_video_specs_the_binder_loads(generation_repo,
     git("add", ".")
     git("commit", "-qm", "relocate project beside the video harness")
     monkeypatch.chdir(root / "inferencex-e2e")
-    expected = video.load_spec("h3-v2.yaml", root=ROOT, set_id="release-v1")
+    expected = video.load_spec("h3-v2.yaml", root=ROOT, set_id="release-v1")["plan_sha256"]
     with revision.snapshot("HEAD") as inputs:
-        assert video.load_spec("h3-v2.yaml", root=inputs.root, set_id="release-v1") == expected
+        bound = video.load_spec("h3-v2.yaml", root=inputs.root, set_id="release-v1")
+    assert bound["plan_sha256"] == expected
 
 
 LEGACY_GENERATOR = """\

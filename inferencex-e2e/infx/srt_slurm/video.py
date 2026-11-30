@@ -9,6 +9,7 @@ from collections.abc import Iterable, Iterator, Mapping
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
+from types import ModuleType
 from typing import Any
 
 import yaml
@@ -187,8 +188,25 @@ def spec_model_path(hf_hub_cache: str, model: str, revision: str) -> str:
     return str(cache / f"models--{model.replace('/', '--')}" / "snapshots" / revision)
 
 
+def spec_module(package: Path) -> ModuleType:
+    """The spec module of the harness at ``package``, loaded by path: infx cannot import it."""
+    helper = package / SPEC_DIR / "video_spec.py"
+    module_spec = importlib.util.spec_from_file_location("video_workload_spec", helper)
+    if module_spec is None or module_spec.loader is None:
+        raise ValueError(f"cannot load workload helper: {helper}")
+    module = importlib.util.module_from_spec(module_spec)
+    module_spec.loader.exec_module(module)
+    return module
+
+
 def load_spec(name: str, *, root: Path, set_id: str) -> dict[str, Any]:
-    """The selected set of the YAML workload ``name`` under the harness's ``specs`` directory."""
+    """The validated plan of set ``set_id`` of the YAML workload ``name`` under the harness's
+    ``specs`` directory, with the reviewed row and the family of the model it serves.
+
+    The tree at ``root`` builds and hashes its plan, so a revision keeps its own fingerprints.
+    The plan contract and the model table are this checkout's, as the registries below are:
+    infx.matrix.changed binds base revisions that predate them.
+    """
     if name != PurePosixPath(name).name or not name.endswith((".yaml", ".yml")):
         raise ValueError(
             f"VIDEO_SPEC must name a YAML file under {VIDEO_PACKAGE}/{SPEC_DIR}: {name!r}"
@@ -198,17 +216,19 @@ def load_spec(name: str, *, root: Path, set_id: str) -> dict[str, Any]:
         raise ValueError(f"video spec not found: {path}")
     if not re.fullmatch(r"[A-Za-z0-9_-]+", set_id):
         raise ValueError(f"VIDEO_SET must name a workload set of {name}: {set_id!r}")
-    helper = path.with_name("video_spec.py")
-    module_spec = importlib.util.spec_from_file_location("video_workload_spec", helper)
-    if module_spec is None or module_spec.loader is None:
-        raise ValueError(f"cannot load workload helper: {helper}")
-    module = importlib.util.module_from_spec(module_spec)
-    module_spec.loader.exec_module(module)
-    source = module.load_spec(path)
+    bound = spec_module(video_package(root))
+    source = bound.load_spec(path)
     if set_id not in source["sets"]:
         raise ValueError(f"VIDEO_SET {set_id!r} is not defined in {name}")
-    plan = module.plan_for(source, set_id)
-    return {"plan": plan, "plan_sha256": module.plan_sha256(plan)}
+    reviewed = spec_module(video_package(repository_root()))
+    plan = reviewed.validate_plan(bound.plan_for(source, set_id))
+    model = reviewed.MODELS[plan["model_id"]]
+    return {
+        "plan": plan,
+        "plan_sha256": bound.plan_sha256(plan),
+        "model": model,
+        "family": reviewed.FAMILIES[model.family],
+    }
 
 
 def _argument(command: list[str], flag: str) -> str:
@@ -232,9 +252,9 @@ def _bind_command(
     revision: str,
     port: str,
     gpus: int,
-) -> list[str]:
-    """Render the engine command, check the values the binder owns and return the engine's own
-    arguments."""
+) -> tuple[str, list[str]]:
+    """Render the engine command and check the values the binder owns; return the selected model
+    view and the engine's own arguments."""
     values = {
         "model_path": model_path,
         "model_id": model,
@@ -277,7 +297,7 @@ def _bind_command(
         if _argument(command, flag) != value:
             raise ValueError(f"video engine {flag} must match the bound value {value!r}")
     _argument(command, "--host")
-    return arguments
+    return parsed.model_view, arguments
 
 
 @dataclass(frozen=True)
@@ -321,7 +341,7 @@ _REVIEWED = {
             "--performance-mode": frozenset({"speed"}),
             "--enable-torch-compile": None,
             "--dit-cpu-offload": None,
-            # The plan pins it; srt_selected and the attestation compare.
+            # A family that lists it in sglang_flags pins it to the plan.
             "--flow-shift": None,
             # Copies SGLANG.dense_attention in attestation.py, which infx has no import path to.
             "--attention-backend": frozenset(
@@ -394,30 +414,6 @@ _REVIEWED = {
     ),
 }
 
-
-@dataclass(frozen=True)
-class _ReviewedModel:
-    """What one model adds to the engine registries, so a new model is one row.
-
-    ``flags`` maps each runtime to the flags only this model's rows may pass on it, with value
-    sets as in ``_Reviewed``. ``vllm_omni_default_on`` names the --cache-config keys vLLM-Omni
-    turns on by default for the model; its rows must pass each as false.
-    """
-
-    flags: Mapping[str, Mapping[str, frozenset[str] | None]]
-    vllm_omni_default_on: tuple[str, ...]
-
-
-_REVIEWED_MODELS = {
-    "MiniMaxAI/MiniMax-H3": _ReviewedModel(
-        # The pipeline the spec's workload names.
-        flags={"sglang": {"--model-variant": frozenset({"fl2va"})}, "vllm-omni": {}},
-        vllm_omni_default_on=("minimax_h3_adaln_cache",),
-    ),
-    "Wan-AI/Wan2.2-T2V-A14B-Diffusers": _ReviewedModel(
-        flags={"sglang": {}, "vllm-omni": {}}, vllm_omni_default_on=()
-    ),
-}
 
 # The flags each precision a row declares must pass, per engine, so the label names what ran: an
 # fp8 row has to quantize and a bf16 row may not. vLLM-Omni's --quantization fp8 converts the BF16
@@ -494,6 +490,14 @@ def _refuse_cached_vllm_omni(
             )
 
 
+def _gives(value: str | None, number: float) -> bool:
+    """Whether a flag's ``value`` is ``number``, however the recipe writes it."""
+    try:
+        return value is not None and float(value) == number
+    except ValueError:
+        return False
+
+
 def bind_video(
     recipe: Mapping[str, Any], environment: Mapping[str, str], *, root: Path
 ) -> dict[str, Any]:
@@ -521,7 +525,7 @@ def bind_video(
     benchmark = bound.setdefault("benchmark", {})
     workload = benchmark.setdefault("env", {})
     runtime = _required(environment, "FRAMEWORK")
-    arguments = _bind_command(
+    view, arguments = _bind_command(
         service,
         runtime=runtime,
         model=model,
@@ -541,17 +545,20 @@ def bind_video(
     if not re.fullmatch(r"[0-9a-f]{40}", revision):
         raise ValueError("video service requires a pinned VIDEO_RUNTIME_REVISION")
     reviewed = _REVIEWED[runtime]
-    # Only a model's row can name a cache its engine defaults on, and vLLM-Omni has no later check.
-    if model not in _REVIEWED_MODELS:
-        raise ValueError(f"video model {model!r} requires a reviewed row in _REVIEWED_MODELS")
-    additions = _REVIEWED_MODELS[model]
+    served = spec["model"].engines.get(runtime)
+    if served is None:
+        raise ValueError(f"video model {model!r} has no reviewed {reviewed.engine} row")
+    if view != served.model_view:
+        raise ValueError(
+            f"{reviewed.engine} rows of {model} select --model-view {served.model_view}, not {view}"
+        )
     precision = bound["model"]["precision"]
     precision_flags = _PRECISION_FLAGS[runtime].get(precision)
     if precision_flags is None:
         raise ValueError(f"{reviewed.engine} video rows have no reviewed {precision} precision")
     # Only the row's precision grants a precision flag, even if a registry above lists it.
     owned = {flag for spec in _PRECISION_FLAGS[runtime].values() for flag in spec}
-    allowed = {**reviewed.flags, **additions.flags[runtime]}
+    allowed = {**reviewed.flags, **served.flags}
     flags = _refuse_unreviewed(
         replace(
             reviewed,
@@ -566,7 +573,17 @@ def bind_video(
         service.get("preamble"),
     )
     if runtime == "vllm-omni":
-        _refuse_cached_vllm_omni(model, additions.vllm_omni_default_on, flags.get("--cache-config"))
+        _refuse_cached_vllm_omni(
+            model, spec["model"].vllm_omni_default_on, flags.get("--cache-config")
+        )
+    else:
+        generation = spec["plan"]["generation"]
+        for flag, control in spec["family"].sglang_flags.items():
+            if not _gives(flags.get(flag), generation[control]):
+                raise ValueError(
+                    f"SGLang serves {control} from {flag}, not from a request: the recipe "
+                    f"must pass the plan's {generation[control]!r}"
+                )
     values = {
         "MODEL": model,
         "CONC_LIST": " ".join(map(str, concurrencies)),

@@ -32,18 +32,22 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from specs.video_spec import canonical_json_bytes, schema_version
+from specs.video_spec import (
+    FAMILIES,
+    MODELS,
+    _positive,
+    _text,
+    canonical_json_bytes,
+    schema_version,
+    validate_plan,
+)
 
-from .media import X264_PRESET_OPTIONS
 from .serving import settings as serving_settings, summarize as serving_summary
 
 
-H3_MODEL_ID = "MiniMaxAI/MiniMax-H3"
-WAN22_MODEL_ID = "Wan-AI/Wan2.2-T2V-A14B-Diffusers"
 RUNTIMES = {"sglang", "vllm-omni"}
 MAX_JSON_BYTES = 1024 * 1024
 MAX_MEDIA_BYTES = 512 * 1024 * 1024
-MAX_SLOTS = 10000
 SOCKET_TIMEOUT_SECONDS = 30.0
 # A job is seen as done only at the next poll, so latency includes up to one interval.
 POLL_INTERVAL_SECONDS = 0.1
@@ -56,48 +60,6 @@ _CHUNK_BYTES = 64 * 1024
 _ERROR_EXCERPT_CHARS = 300
 _PAID_MINIMAX_DOMAINS = ("minimax.io", "minimaxi.com")
 _EVENT_LOCK = threading.Lock()
-_CASE_FIELDS = {"case_id", "prompt", "seed", "requires_motion", "requires_sound"}
-_GENERATION_CONTROLS = {
-    "duration_seconds",
-    "aspect_ratio",
-    "width",
-    "height",
-    "frame_count",
-    "fps",
-    "audio_sample_rate_hz",
-    "audio_channels",
-    "num_inference_steps",
-    "flow_shift",
-    "audio_flow_shift",
-}
-_H3_CELL = {
-    "aspect_ratio": "16:9",
-    "width": 1344,
-    "height": 768,
-    "fps": 24,
-    "audio_sample_rate_hz": 32000,
-    "audio_channels": 2,
-}
-# H3 snaps each requested duration to its own delivered frame count.
-_H3_DURATION_FRAMES = ((4, 107), (5, 124), (8, 192))
-# Wan2.2 T2V is silent and takes its geometry, cadence, and both CFG scales per request.
-# Each control is required so no server default can stand in for the workload.
-_WAN22_CONTROLS = {
-    "width",
-    "height",
-    "frame_count",
-    "fps",
-    "num_inference_steps",
-    "guidance_scale",
-    "guidance_scale_2",
-    "boundary_ratio",
-    "flow_shift",
-    "negative_prompt",
-}
-_WAN22_CELL = {"width": 832, "height": 480, "frame_count": 81, "fps": 16}
-# SGLang 297e54fd accepts both as request fields, but its Wan pipeline reads the shift from
-# --flow-shift and the boundary from the checkpoint's model_index.json, so the launch binds them.
-SGLANG_WAN22_SERVER_CONTROLS = ("boundary_ratio", "flow_shift")
 # SGLang has no crf field; it encodes with crf = int((1 - output_compression / 100) * 51).
 SGLANG_OUTPUT_COMPRESSION = {18: 63}
 # vLLM-Omni v0.32.0 delivers Wan2.2 at libx264 ultrafast CRF 18; SGLang defaults to fast CRF 25.
@@ -109,24 +71,6 @@ _SGLANG_WAN22_ENCODING = {
 
 def _digest(value: Any) -> str:
     return hashlib.sha256(canonical_json_bytes(value)).hexdigest()
-
-
-def _positive(value: Any, name: str, *, maximum: float, integer: bool = False) -> None:
-    if (
-        isinstance(value, bool)
-        or not isinstance(value, (int, float))
-        or not 0 < value <= maximum
-        or not math.isfinite(value)
-        or (integer and not isinstance(value, int))
-    ):
-        raise ValueError(
-            f"{name} must be a positive {'integer' if integer else 'number'} <= {maximum}"
-        )
-
-
-def _text(value: Any, name: str, *, limit: int = 1000) -> None:
-    if not isinstance(value, str) or not value.strip() or len(value) > limit:
-        raise ValueError(f"{name} must be a nonempty string of at most {limit} characters")
 
 
 def valid_numerical_identity(identity: Any, runtime_revision: str) -> bool:
@@ -165,140 +109,8 @@ def valid_numerical_identity(identity: Any, runtime_revision: str) -> bool:
     )
 
 
-def sglang_flow_shift(argv: list[str]) -> float | None:
-    """The UniPC shift an SGLang command sets, or None unless exactly one flag sets it.
-
-    SGLang's parser reads `_` as `-` in a flag name, takes `--flag value` or `--flag=value`,
-    and lets a repeated flag override, so every spelling counts.
-    """
-    values = []
-    for part, following in zip(argv, [*argv[1:], ""]):
-        flag, equals, value = part.partition("=")
-        if flag.startswith("--") and flag[2:].replace("_", "-") == "flow-shift":
-            values.append(value if equals else following)
-    return float(values[0]) if len(values) == 1 else None
-
-
 def requested_encoding(plan: dict[str, Any]) -> dict[str, Any] | None:
     return plan["fairness"]["encoding"] if schema_version(plan) == 2 else None
-
-
-def _case(case: Any, name: str) -> None:
-    if not isinstance(case, dict) or set(case) != _CASE_FIELDS:
-        raise ValueError(f"{name} must declare exactly {sorted(_CASE_FIELDS)}")
-    _text(case["case_id"], f"{name}.case_id", limit=200)
-    _text(case["prompt"], f"{name}.prompt", limit=32000)
-    seed = case["seed"]
-    if isinstance(seed, bool) or not isinstance(seed, int) or not 0 <= seed < 2**63:
-        raise ValueError(f"{name}.seed must be an integer in [0, 2**63)")
-    for field in ("requires_motion", "requires_sound"):
-        if not isinstance(case[field], bool):
-            raise ValueError(f"{name}.{field} must be an explicit boolean")
-
-
-def _h3_generation(generation: dict[str, Any]) -> None:
-    if set(generation) - _GENERATION_CONTROLS:
-        raise ValueError("unsupported generation controls must not be silently ignored")
-    _positive(
-        generation.get("num_inference_steps"),
-        "generation.num_inference_steps",
-        maximum=1000,
-        integer=True,
-    )
-    for field in ("flow_shift", "audio_flow_shift"):
-        _positive(generation.get(field), f"generation.{field}", maximum=1000)
-    if (
-        any(generation.get(key) != value for key, value in _H3_CELL.items())
-        or (
-            generation.get("duration_seconds"),
-            generation.get("frame_count"),
-        )
-        not in _H3_DURATION_FRAMES
-    ):
-        raise ValueError(
-            "this runner supports the 16:9 1344x768 24 fps H3 cell with 32 kHz stereo audio"
-            " and 4s/107, 5s/124, or 8s/192 frames"
-        )
-
-
-def _wan22_generation(generation: dict[str, Any]) -> None:
-    if set(generation) != _WAN22_CONTROLS:
-        raise ValueError(f"Wan2.2 generation must declare exactly {sorted(_WAN22_CONTROLS)}")
-    if any(generation[key] != value for key, value in _WAN22_CELL.items()):
-        raise ValueError("this runner supports the Wan2.2 832x480 16 fps 81-frame cell")
-    _positive(
-        generation["num_inference_steps"],
-        "generation.num_inference_steps",
-        maximum=1000,
-        integer=True,
-    )
-    for field in ("guidance_scale", "guidance_scale_2", "flow_shift"):
-        _positive(generation[field], f"generation.{field}", maximum=1000)
-    boundary = generation["boundary_ratio"]
-    if isinstance(boundary, bool) or not isinstance(boundary, (int, float)) or not 0 < boundary < 1:
-        raise ValueError("generation.boundary_ratio must be a number in (0, 1)")
-    if not isinstance(generation["negative_prompt"], str):
-        raise ValueError("generation.negative_prompt must be an explicit string")
-
-
-def validate_plan(plan: dict[str, Any]) -> dict[str, Any]:
-    """Check the structure a run needs, without making a request.
-
-    Workload policy, such as the schema version 2 prompt count and warmup rules, is validated once
-    by ``specs/video_spec.py``. Unknown root metadata is preserved in the plan digest.
-    """
-    if not isinstance(plan, dict):
-        raise ValueError("plan must be an object")
-    try:
-        frozen = json.loads(canonical_json_bytes(plan))
-    except (TypeError, ValueError, OverflowError) as exc:
-        raise ValueError("plan must contain finite JSON values") from exc
-    for field in ("plan_id", "model_id", "model_revision"):
-        _text(frozen.get(field), field)
-    if frozen["model_id"] not in (H3_MODEL_ID, WAN22_MODEL_ID):
-        raise ValueError(f"this runner supports only {H3_MODEL_ID} and {WAN22_MODEL_ID}")
-    if not re.fullmatch(r"[a-fA-F0-9]{40}", frozen["model_revision"]):
-        raise ValueError("model_revision must be an immutable 40-character commit")
-    if schema_version(frozen) not in (1, 2):
-        raise ValueError("schema_version must be 1 or 2")
-    if frozen["model_id"] == WAN22_MODEL_ID and schema_version(frozen) != 1:
-        raise ValueError("Wan2.2 plans use schema 1; schema 2 fairness is H3-specific")
-    if schema_version(frozen) == 2:
-        fairness = frozen.get("fairness")
-        encoding = fairness.get("encoding") if isinstance(fairness, dict) else None
-        if (
-            not isinstance(encoding, dict)
-            or not isinstance(encoding.get("preset"), str)
-            or type(encoding.get("crf")) is not int
-        ):
-            raise ValueError("schema 2 plans must request fairness.encoding preset and integer crf")
-        if encoding["preset"] not in X264_PRESET_OPTIONS:
-            raise ValueError(
-                f"fairness.encoding preset {encoding['preset']} has no verifiable x264 options"
-            )
-    generation = frozen.get("generation")
-    if not isinstance(generation, dict):
-        raise ValueError("generation must be an object with explicit controls")
-    if frozen["model_id"] == WAN22_MODEL_ID:
-        _wan22_generation(generation)
-    else:
-        _h3_generation(generation)
-    cases = frozen.get("cases")
-    if not isinstance(cases, list) or not cases:
-        raise ValueError("cases must be a nonempty array")
-    for index, case in enumerate(cases):
-        _case(case, f"cases[{index}]")
-    if len({case["case_id"] for case in cases}) != len(cases):
-        raise ValueError("case_id must be unique")
-    if frozen.get("warmup_case") is not None:
-        _case(frozen["warmup_case"], "warmup_case")
-    _positive(frozen.get("repetitions"), "repetitions", maximum=MAX_SLOTS, integer=True)
-    warmups = frozen.get("warmup_runs")
-    if isinstance(warmups, bool) or not isinstance(warmups, int) or warmups < 0:
-        raise ValueError("warmup_runs must be an explicit nonnegative integer")
-    if len(cases) * frozen["repetitions"] + warmups > MAX_SLOTS:
-        raise ValueError(f"plan exceeds {MAX_SLOTS} total requests")
-    return frozen
 
 
 def _slots(plan: dict[str, Any]) -> list[dict[str, Any]]:
@@ -344,15 +156,14 @@ def _wan22_payload(plan: dict[str, Any], slot: dict[str, Any], runtime: str) -> 
         "num_outputs_per_prompt": 1,
     }
     if runtime == "sglang":
-        for control in SGLANG_WAN22_SERVER_CONTROLS:
+        family = FAMILIES["wan22"]
+        for control in (*family.sglang_flags.values(), *family.sglang_checkpoint):
             del request[control]
         request |= _SGLANG_WAN22_ENCODING
     return request
 
 
-def _payload(plan: dict[str, Any], slot: dict[str, Any], runtime: str) -> dict[str, Any]:
-    if plan["model_id"] == WAN22_MODEL_ID:
-        return _wan22_payload(plan, slot, runtime)
+def _h3_payload(plan: dict[str, Any], slot: dict[str, Any], runtime: str) -> dict[str, Any]:
     generation = plan["generation"]
     encoding = requested_encoding(plan)
     target = {
@@ -399,6 +210,13 @@ def _payload(plan: dict[str, Any], slot: dict[str, Any], runtime: str) -> dict[s
         "num_outputs_per_prompt": 1,
         "extra_params": extra,
     }
+
+
+_PAYLOADS = {"h3": _h3_payload, "wan22": _wan22_payload}
+
+
+def _payload(plan: dict[str, Any], slot: dict[str, Any], runtime: str) -> dict[str, Any]:
+    return _PAYLOADS[MODELS[plan["model_id"]].family](plan, slot, runtime)
 
 
 def _provider_metrics(reply: dict[str, Any]) -> dict[str, float] | None:
@@ -790,7 +608,7 @@ def run_plan(
         ("runtime_revision", runtime_revision),
         ("hardware_label", hardware_label),
     ):
-        _text(value, field)
+        _text(value, field, limit=1000)
     if not re.fullmatch(r"[a-fA-F0-9]{40}", runtime_revision):
         raise ValueError(
             "runtime_revision must be an operator-declared immutable 40-character commit"
@@ -799,14 +617,6 @@ def run_plan(
         if not valid_numerical_identity(numerical_identity, runtime_revision):
             raise ValueError(
                 "numerical_identity must contain a complete matching server configuration"
-            )
-    if runtime == "sglang" and plan["model_id"] == WAN22_MODEL_ID:
-        # These requests omit the shift, so only the recorded launch shows which one was served.
-        if numerical_identity is None or (
-            sglang_flow_shift(numerical_identity["server_argv"]) != plan["generation"]["flow_shift"]
-        ):
-            raise ValueError(
-                "SGLang Wan2.2 runs need a sealed server launch whose --flow-shift equals the plan"
             )
     _positive(timeout_seconds, "timeout_seconds", maximum=86400)
     safe_endpoint, parts, api_path = _endpoint(endpoint)
@@ -838,6 +648,7 @@ def run_plan(
     slots = _slots(plan)
     payloads = {slot["slot_id"]: _payload(plan, slot, runtime) for slot in slots}
     encoding = requested_encoding(plan)
+    audio_required = FAMILIES[MODELS[plan["model_id"]].family].audio
     directory = Path(output_dir)
     directory.mkdir(parents=True, exist_ok=False)
     (directory / "artifacts").mkdir()
@@ -943,7 +754,7 @@ def run_plan(
             "requires_motion": slot["requires_motion"],
             "requires_sound": slot["requires_sound"],
             "requires_picture": True,
-            "audio_required": plan["model_id"] != WAN22_MODEL_ID,
+            "audio_required": audio_required,
         }
         expected["duration_seconds"] = expected["frame_count"] / expected["fps"]
         if encoding:

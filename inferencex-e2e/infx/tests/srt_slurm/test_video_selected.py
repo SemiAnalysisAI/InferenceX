@@ -208,15 +208,67 @@ def test_a_model_row_reviews_its_flags_for_that_model_only(native_fragment, tmp_
         video.prepare(write(raw), other, root=project)
 
 
-def test_a_model_without_a_reviewed_row_is_refused(tmp_path):
+FIXTURE = {**ENV, "FRAMEWORK": "sglang", "MODEL": VIDEO_MODEL, "VIDEO_SPEC": VIDEO_SPEC, "VIDEO_SET": VIDEO_SET}  # fmt: skip
+ROW = """
+MODELS["example/video-model"] = VideoModel(
+    family="wan22",
+    engines={"sglang": EngineReview("snapshot", {})},
+    vllm_omni_default_on=(),
+    shared_hf_cache=frozenset(),
+)
+"""
+PREVIEW = (
+    "import json, sys; from evaluator import runner; from specs import video_spec; "
+    "plan = video_spec.plan_for(video_spec.load_spec(sys.argv[1]), sys.argv[2]); "
+    "print(json.dumps(runner.preview_plan(plan, runtime='sglang')['slots'][0]['request']))"
+)
+
+
+def test_a_new_model_needs_only_a_spec_a_recipe_and_one_row(tmp_path, monkeypatch):
     project = tmp_path / "repository/inferencex-e2e"
+    # The binder reviews with its own checkout's table: make the fixture tree that checkout.
+    monkeypatch.setenv("INFERENCEX_REPOSITORY_ROOT", str(project))
     write_shared_blocks(project)
-    write_video_specs(project.parent, model="example/unlisted-model")
+    write_video_specs(project.parent, model="example/video-model")
     recipe = tmp_path / "agg-tp2.yaml"
     recipe.write_text(yaml.safe_dump(video_fragment()))
-    unlisted = {**ENV, "FRAMEWORK": "sglang", "MODEL": "example/unlisted-model", "VIDEO_SPEC": VIDEO_SPEC, "VIDEO_SET": VIDEO_SET}
-    with pytest.raises(ValueError, match="'example/unlisted-model' requires a reviewed row"):
-        video.prepare(recipe, unlisted, root=project)
+    point = {**FIXTURE, "MODEL": "example/video-model"}
+    with pytest.raises(ValueError, match="'example/video-model' requires a reviewed row"):
+        video.prepare(recipe, point, root=project)
+
+    package = video.video_package(project)
+    with (package / "specs/video_spec.py").open("a") as table:
+        table.write(ROW)
+    assert video.prepare(recipe, point, root=project)["model"]["path"] == "hf:example/video-model"
+    # The checked-in runner, reading the table of the fixture tree.
+    harness = os.pathsep.join(map(str, (package, video.video_package(ROOT))))
+    request = subprocess.run(
+        [sys.executable, "-c", PREVIEW, str(package / "specs" / VIDEO_SPEC), VIDEO_SET],
+        env={**os.environ, "PYTHONPATH": harness}, capture_output=True, text=True, check=False,
+    )  # fmt: skip
+    assert request.returncode == 0, request.stderr
+    assert json.loads(request.stdout)["model"] == "example/video-model"
+
+
+@pytest.mark.parametrize(("generation", "arguments", "refusal"), [
+    ({"frame_count": 121}, {}, "the Wan2.2 832x480 16 fps 81-frame cell"),
+    ({}, {"--flow-shift": "5.0"}, "must pass the plan's 12.0"),
+    ({}, {"--flow-shift": None}, "must pass the plan's 12.0"),
+    ({}, {"--model-view": "h3-fl2va"}, "select --model-view snapshot, not h3-fl2va"),
+])  # fmt: skip
+def test_a_plan_or_recipe_its_model_cannot_serve_is_refused_at_bind(tmp_path, generation, arguments, refusal):
+    project = tmp_path / "repository/inferencex-e2e"
+    write_shared_blocks(project)
+    write_video_specs(project.parent, **generation)
+    fragment = video_fragment()
+    args = fragment["services"][0]["args"]
+    for flag, value in arguments.items():
+        at = args.index(flag)
+        args[at : at + 2] = [flag, value] if value else []
+    recipe = tmp_path / "agg-tp2.yaml"
+    recipe.write_text(yaml.safe_dump(fragment))
+    with pytest.raises(ValueError, match=re.escape(refusal)):
+        video.prepare(recipe, FIXTURE, root=project)
 
 
 def test_vllm_omni_recipe_must_turn_off_a_cache_its_engine_defaults_on(native_fragment):

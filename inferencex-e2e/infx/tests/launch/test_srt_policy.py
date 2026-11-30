@@ -7,6 +7,7 @@ from huggingface_hub.utils import filter_repo_objects
 
 from infx.clusters import Cluster, load_inventory
 from infx.clusters.slurm import SrtSlurmSettings
+from infx.config import repository_root
 from infx.launch import policy
 from infx.launch.context import LaunchError
 from infx.launch.drivers.srt import models
@@ -168,6 +169,15 @@ def test_minimax_shared_cache_keeps_m31_but_excludes_retired_m3(tmp_path, model,
     c.bind_id("mi355x-amds")
     assert single_node_hf_cache(c, request(MODEL=model, IS_AGENTIC="1")) == tmp_path / directory
 
+
+def test_a_video_model_reads_the_shared_hub_cache_on_the_clusters_its_row_names(tmp_path):
+    c, package = cluster(tmp_path), repository_root().parent / "video-generation"
+    assert models.video_hf_cache(c, package, "MiniMaxAI/MiniMax-H3") == tmp_path / "hub"
+
+    c.bind_id("mi355x-amds")
+    assert models.video_hf_cache(c, package, "MiniMaxAI/MiniMax-H3") == tmp_path / "shared-hub"
+    wan22 = "Wan-AI/Wan2.2-T2V-A14B-Diffusers"
+    assert models.video_hf_cache(c, package, wan22) == tmp_path / "hub"
 
 
 def test_video_models_download_only_where_the_login_node_fills_the_cache(tmp_path, monkeypatch):
