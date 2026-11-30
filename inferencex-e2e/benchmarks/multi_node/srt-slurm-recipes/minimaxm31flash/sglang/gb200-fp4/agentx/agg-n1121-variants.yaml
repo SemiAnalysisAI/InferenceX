@@ -1,0 +1,113 @@
+schema: 2
+
+base:
+  name: minimaxm31flash-fp4-gb200-dynamo-sglang-agentx-agg
+  identity:
+    model: {}
+    frameworks:
+      dynamo: "1.8.0.dev20261121"
+      sglang: "0.0.0.dev1+g93edbeb3a"
+  dynamo:
+    install: false
+    request_plane: tcp
+    event_plane: zmq
+  environment:
+    HF_HUB_CACHE: /hf_hub_cache
+  observability:
+    tachometer:
+      enabled: false
+  slurm:
+    time_limit: "4:00:00"
+  health_check:
+    max_attempts: 1440
+    interval_seconds: 10
+  resources:
+    gpu_type: gb200
+    gpus_per_node: 4
+  services:
+    - name: etcd
+      type: etcd
+      placement:
+        node: infra
+    - name: otel-collector
+      type: otel-collector
+      enabled: false
+  frontend:
+    type: dynamo
+    enable_multiple_frontends: false
+    env:
+      DYN_ROUTER_TEMPERATURE: "0"
+      DYN_ROUTER_QUEUE_THRESHOLD: None
+      DYN_ROUTER_ACTIVE_REQUEST_EXPIRY_SECS: "3600"
+      DYN_TCP_CONNECT_TIMEOUT: "120"
+      DYN_TOKENIZER: "fastokens"
+      DYN_TOKENIZER_CACHE: "1"
+      DYN_TOKENIZER_CACHE_BYTES: "8000000000"
+    args:
+      router-mode: kv
+      router-session-affinity-ttl-secs: "14400"
+      active-decode-blocks-threshold: "None"
+      active-prefill-tokens-threshold: "None"
+      active-prefill-tokens-threshold-frac: "None"
+  engine: sglang
+  roles:
+    agg:
+      nodes: 1
+      env:
+        PYTHONUNBUFFERED: "1"
+        PYTHONNOUSERSITE: "1"
+        FMHA_SM100_ALLOW_JIT: "1"
+        SGLANG_TIMEOUT_KEEP_ALIVE: "1800"
+        DYN_BACKEND_ADMISSION_ENGINE_REQUEST_LIMIT: "10000"
+        DYN_BACKEND_ADMISSION_ENGINE_REQUEST_WAITING_LIMIT: "10000"
+        DYN_BACKEND_ADMISSION_REQUEST_QUEUE_LIMIT: "10000"
+      args:
+        served-model-name: MiniMaxAI/MiniMax-M3.1-Flash
+        trust-remote-code: true
+        reasoning-parser: minimax-m3
+        dyn-reasoning-parser: minimax_m3
+        dyn-tool-call-parser: minimax_m3
+        moe-runner-backend: flashinfer_trtllm_routed
+        speculative-algorithm: DSPARK
+        speculative-dspark-block-size: 7
+        speculative-use-block-verification: true
+        speculative-draft-kv-cache-dtype: fp8_e4m3
+        cuda-graph-backend-prefill: breakable
+        router-mode: kv
+        router-session-affinity-ttl-secs: "14400"
+        watchdog-timeout: 3600
+        enable-metrics: true
+      kv_events: true
+  benchmark:
+    env:
+      AIPERF_HTTP_X_DYNAMO_SESSION_ID_FROM_CORRELATION_ID: "true"
+      AIPERF_USE_DYNAMO_CONV_AWARE_ROUTING: "0"
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: "sglang:"
+
+override_tp4_mrr2:
+  name: minimaxm31flash-fp4-gb200-dynamo-sglang-agentx-agg-n1121-tp4-mrr2
+  roles:
+    agg:
+      env:
+        SGLANG_MINIMAX_M3_LOW_BATCH_MOE: "1"
+        SGLANG_MINIMAX_M3_LOW_BATCH_FRONT: "1"
+        SGLANG_MINIMAX_M3_TINY_ROUTER_MAX_TOKENS: "64"
+        SGLANG_MINIMAX_M3_LOW_BATCH_OPROJ: "1"
+        SGLANG_MINIMAX_M3_LOW_BATCH_ATTN_AR: mnnvl
+        SGLANG_MINIMAX_M3_PREFILL_AUTOTUNE: "1"
+        SGLANG_TORCH_SYMM_MEM_AR_MAX_MB: "32"
+        SGLANG_TORCH_SYMM_MEM_TWO_SHOT: "1"
+      args:
+        tensor-parallel-size: 4
+        chunked-prefill-size: 32768
+        page-size: 128
+        speculative-num-steps: 1
+        speculative-eagle-topk: 1
+        speculative-num-draft-tokens: 8
+        speculative-draft-kv-cache-dtype: auto
+        disable-attn-tp-gather: true
+        enable-torch-symm-mem: true
+        stream-interval: 20
+        max-running-requests: 2
+        cuda-graph-max-bs-decode: 4
+        mem-fraction-static: 0.8
