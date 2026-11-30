@@ -3,16 +3,15 @@ from __future__ import annotations
 import io
 import json
 import os
-import shutil
 import subprocess
 import sys
 import zipfile
-from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 from hypothesis import given, strategies as st
 
+from infx.tests.trees import copy_package
 from infx.workflows import reuse
 
 can_authorize_reuse = reuse.can_authorize_reuse
@@ -68,8 +67,7 @@ def test_a_failed_permission_lookup_is_not_read_as_no_access(monkeypatch):
 def test_reuse_entrypoints_preserve_outputs_and_errors_without_installation(
     tmp_path, token_present,
 ):
-    root = Path(__file__).resolve().parents[3]
-    shutil.copytree(root / "infx", tmp_path / "infx", ignore=shutil.ignore_patterns("__pycache__"))
+    copy_package(tmp_path / "infx")
     command = ["-m", "infx.workflows.reuse"]
     env = {key: value for key, value in os.environ.items()
            if key not in {"PYTHONPATH", "GH_TOKEN", "GITHUB_TOKEN", "GITHUB_OUTPUT"}}

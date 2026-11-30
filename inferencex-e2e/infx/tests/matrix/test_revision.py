@@ -13,6 +13,7 @@ import yaml
 from infx.matrix import revision
 from infx.matrix.validation import VIDEO_SPEC_DIR
 from infx.srt_slurm import video
+from infx.tests.trees import clone_contents, copy_package
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -25,26 +26,27 @@ def git_in(root):
     return git
 
 
-@pytest.fixture
-def generation_repo(tmp_path, monkeypatch):
-    """An isolated history containing the real generator and controlled inputs."""
-    shutil.copytree(ROOT / "infx", tmp_path / "infx", ignore=shutil.ignore_patterns("__pycache__"))
-    (tmp_path / "configs").mkdir()
-    (tmp_path / "configs/amd-master.yaml").write_text("{}\n")
-    (tmp_path / "configs/runners.yaml").write_text(
+@pytest.fixture(scope="session")
+def generation_history(tmp_path_factory):
+    """The history ``generation_repo`` copies, built once per test process."""
+    root = tmp_path_factory.mktemp("generation-history")
+    copy_package(root / "infx")
+    (root / "configs").mkdir()
+    (root / "configs/amd-master.yaml").write_text("{}\n")
+    (root / "configs/runners.yaml").write_text(
         "labels: {fixture: [node-a], 'cluster:fixture': [node-a]}\n"
         "clusters:\n  fixture: {gpus-per-node: 8, arch: x86_64, scheduler: slurm,\n"
         "    slurm: {partition: batch, exclusive: true}}\n"
     )
-    (tmp_path / "infx/data.bin").write_bytes(b"\x00\nblob\xff\n")
-    (tmp_path / "infx/data 中文\t\r\n.bin").write_bytes(b"named asset")
-    (tmp_path / "infx/data-link").symlink_to("data.bin")
-    (tmp_path / ".gitattributes").write_text("infx/data.bin export-ignore\n")
-    recipe = tmp_path / "benchmarks/single_node/srt-slurm-recipes/fixture/recipe.yaml"
+    (root / "infx/data.bin").write_bytes(b"\x00\nblob\xff\n")
+    (root / "infx/data 中文\t\r\n.bin").write_bytes(b"named asset")
+    (root / "infx/data-link").symlink_to("data.bin")
+    (root / ".gitattributes").write_text("infx/data.bin export-ignore\n")
+    recipe = root / "benchmarks/single_node/srt-slurm-recipes/fixture/recipe.yaml"
     recipe.parent.mkdir(parents=True)
     recipe.write_text("{}\n")
 
-    git = git_in(tmp_path)
+    git = git_in(root)
     git("init", "-q")
     git("config", "user.name", "Test")
     git("config", "user.email", "test@example.com")
@@ -58,16 +60,23 @@ def generation_repo(tmp_path, monkeypatch):
                 "search-space": [{"gpus-per-worker": 1, "tp": 1, "conc-list": [conc], "srt-recipe": "recipe.yaml"}],
             }]},
         }}
-        (tmp_path / "configs/nvidia-master.yaml").write_text(yaml.safe_dump(master))
+        (root / "configs/nvidia-master.yaml").write_text(yaml.safe_dump(master))
         git("add", ".")
         git("commit", "-qm", name)
         git("tag", name)
 
-    (tmp_path / "configs/nvidia-master.yaml").write_text("invalid working tree\n")
-    for path in (tmp_path / "infx").rglob("*.py"):
+    (root / "configs/nvidia-master.yaml").write_text("invalid working tree\n")
+    for path in (root / "infx").rglob("*.py"):
         path.write_text('raise RuntimeError("working tree source was used")\n')
+    return root
+
+
+@pytest.fixture
+def generation_repo(generation_history, tmp_path, monkeypatch):
+    """An isolated history containing the real generator and controlled inputs."""
+    clone_contents(generation_history, tmp_path)
     monkeypatch.chdir(tmp_path)
-    return tmp_path, git
+    return tmp_path, git_in(tmp_path)
 
 
 @pytest.mark.parametrize("ref,expected", [

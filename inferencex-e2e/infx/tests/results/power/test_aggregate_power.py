@@ -238,11 +238,10 @@ def test_power_sidecars_keep_audit_precision_and_omit_nonfinite_metrics(power_ar
 
 
 def test_packaged_power_runs_from_isolated_package(power_artifacts, tmp_path):
-    import shutil
+    from infx.tests.trees import copy_package
 
-    repo = Path(__file__).resolve().parents[4]
     isolated = tmp_path / "package-only"
-    shutil.copytree(repo / "infx", isolated / "infx", ignore=shutil.ignore_patterns("__pycache__"))
+    copy_package(isolated / "infx")
     result = subprocess.run(
         [sys.executable, "-E", "-S", "-m", power_artifacts["script"], *power_artifacts["args"]],
         cwd=isolated, env={"PATH": "/usr/bin:/bin"},

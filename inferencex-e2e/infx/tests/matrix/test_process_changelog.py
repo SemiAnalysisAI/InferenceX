@@ -21,6 +21,7 @@ from infx.matrix import revision
 from infx.matrix.generate import generate_test_config_sweep
 from infx.matrix.validation import validate_master_config
 from infx.tests.srt_recipes import single_node_fragment, write_shared_blocks
+from infx.tests.trees import copy_package
 from infx.workflows import benchmark_schema
 
 
@@ -454,8 +455,7 @@ def planning_inputs() -> tuple[dict, dict]:
 @pytest.fixture
 def planning_repo(tmp_path, monkeypatch):
     """Real CLI/config/generator wiring with small, independent input recipes."""
-    source = Path(__file__).resolve().parents[3]
-    shutil.copytree(source / "infx", tmp_path / "infx", ignore=shutil.ignore_patterns("__pycache__"))
+    copy_package(tmp_path / "infx")
     (tmp_path / "configs").mkdir()
     (tmp_path / "configs/amd-master.yaml").write_text("{}\n")
     master, runners = planning_inputs()

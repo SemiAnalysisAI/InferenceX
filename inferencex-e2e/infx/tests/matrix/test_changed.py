@@ -24,8 +24,8 @@ from infx.tests.srt_recipes import (
     write_shared_blocks,
     write_video_specs,
 )
+from infx.tests.trees import copy_package
 
-ROOT = Path(__file__).resolve().parents[3]
 RECIPES = "benchmarks/single_node/srt-slurm-recipes/fixture"
 UNBOUND_RECIPE = "video/agg-ulysses.yaml"
 
@@ -44,7 +44,7 @@ def git(root: Path, *args: str) -> str:
 
 def test_keys_with_changed_recipes_or_points_are_listed(tmp_path, monkeypatch, capsys):
     project = tmp_path / "inferencex-e2e"
-    shutil.copytree(ROOT / "infx", project / "infx", ignore=shutil.ignore_patterns("__pycache__"))
+    copy_package(project / "infx")
     (project / RECIPES / "video").mkdir(parents=True)
     write_shared_blocks(project)
     write_video_specs(tmp_path)
@@ -128,7 +128,7 @@ def write_fixed(root: Path, master: dict, edited: dict) -> None:
 
 def fixed_project(root: Path, master: dict = BASE_MASTER, **recipes: dict) -> None:
     """A project of fixed-sequence keys with the real generator and extra ``recipes``, tagged ``base``."""
-    shutil.copytree(ROOT / "infx", root / "infx", ignore=shutil.ignore_patterns("__pycache__"))
+    copy_package(root / "infx")
     (root / RECIPES).mkdir(parents=True)
     write_shared_blocks(root)
     (root / ".gitignore").write_text("__pycache__/\n")
