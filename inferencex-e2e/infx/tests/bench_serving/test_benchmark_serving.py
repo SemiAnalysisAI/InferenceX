@@ -6,6 +6,8 @@ from argparse import Namespace
 from unittest.mock import AsyncMock
 
 import pytest
+from hypothesis import HealthCheck, given, settings
+from hypothesis import strategies as st
 
 from infx.bench_serving import benchmark_serving as client
 
@@ -210,3 +212,51 @@ def test_profiler_shutdown_is_not_part_of_the_measured_duration(monkeypatch):
 
     assert result['duration'] == 4.0
     assert result['request_throughput'] == 0.5
+
+
+PAD = st.sampled_from(['', ' ', '  '])
+METADATA = st.dictionaries(
+    st.text('abcxyz019_-', max_size=6).map('meta_'.__add__),
+    st.lists(st.text(st.characters(blacklist_categories=('Cs',)), max_size=8), min_size=1,
+             max_size=4).map('='.join),
+    max_size=4,
+)
+
+
+@settings(max_examples=30, suppress_health_check=[HealthCheck.function_scoped_fixture])
+@given(metadata=METADATA, pads=st.lists(st.tuples(PAD, PAD), min_size=4, max_size=4))
+def test_each_metadata_item_saves_everything_after_its_first_equals_sign(
+    tmp_path, monkeypatch, metadata, pads,
+):
+    stub_benchmark(monkeypatch, {'completed': 1})
+    items = [f'{left}{key}{right}={value}'
+             for (key, value), (left, right) in zip(metadata.items(), pads, strict=False)]
+
+    client.main(cli_args(tmp_path, metadata=items))
+
+    saved = json.loads((tmp_path / 'result.json').read_text())
+    assert {key: saved[key] for key in metadata} == {
+        key: value.strip() for key, value in metadata.items()
+    }
+
+
+@pytest.mark.filterwarnings('ignore:All requests failed')
+@given(st.lists(st.tuples(st.booleans(), st.integers(0, 20), st.integers(0, 50)), max_size=8))
+def test_metrics_count_reported_usage_or_else_the_retokenized_text(points):
+    outputs = [
+        client.RequestFuncOutput(
+            generated_text=' '.join(['w'] * words), success=success, latency=1.0, ttft=0.1,
+            output_tokens=reported,
+        )
+        for success, words, reported in points
+    ]
+    requests = [('p', 5, 1, None)] * len(points)
+
+    metrics, output_lens = client.calculate_metrics(
+        requests, outputs, 2.0, WordTokenizer(), [50], {},
+    )
+
+    expected = [(reported or words) if success else 0 for success, words, reported in points]
+    assert output_lens == expected
+    assert metrics.total_output == sum(expected)
+    assert metrics.completed == sum(success for success, _, _ in points)

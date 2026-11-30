@@ -5,6 +5,8 @@ import json
 
 import pytest
 from aiohttp import web
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from infx.bench_serving import backend_request_func as req
 
@@ -90,3 +92,48 @@ def test_sse_comment_and_event_lines_are_not_parsed_as_data(endpoint):
     assert output.error == ""
     assert output.success is True
     assert output.generated_text == "hi"
+
+
+LINE = st.text(st.characters(blacklist_categories=("Cs", "Cc")), max_size=12)
+EVENT = st.one_of(
+    st.tuples(st.just("token"), LINE),
+    st.tuples(st.just("comment"), LINE),
+    st.tuples(st.just("event"), st.text("abcdefgh", min_size=1, max_size=12)),
+    st.tuples(st.just("usage"), st.integers(1, 10_000)),
+    st.tuples(st.just("error"), st.text("abcdefgh ", min_size=1, max_size=12)),
+)
+
+
+def sse_wire(endpoint: str, event: tuple[str, object]) -> object:
+    """One generated event as the server sends it, raw bytes for non-data lines."""
+    kind, value = event
+    if kind == "comment":
+        return f": {value}\n\n".encode()
+    if kind == "event":
+        return f"event: {value}\n".encode()
+    if kind == "usage":
+        return {"choices": [], "usage": {"completion_tokens": value}}
+    if kind == "error":
+        return {"error": {"message": value, "code": 400}}
+    if endpoint == "completions":
+        return {"choices": [{"text": value}]}
+    return {"choices": [{"delta": {"content": value}}]}
+
+
+@settings(max_examples=40)
+@given(endpoint=st.sampled_from(sorted(REQUEST)), events=st.lists(EVENT, max_size=8))
+def test_a_stream_succeeds_exactly_when_tokens_arrive_before_any_error(endpoint, events):
+    output = stream(endpoint, [*(sse_wire(endpoint, event) for event in events), "[DONE]"])
+
+    kinds = [kind for kind, _ in events]
+    ended = kinds.index("error") if "error" in kinds else len(events)
+    read = events[:ended]
+    tokens = [value for kind, value in read if kind == "token"]
+    assert output.success is (bool(tokens) and ended == len(events))
+    assert output.generated_text == "".join(tokens)
+    usage = [value for kind, value in read if kind == "usage"]
+    assert output.output_tokens == (usage[-1] if usage else 0)
+    if ended < len(events):
+        assert events[ended][1] in output.error
+    elif tokens:
+        assert output.error == ""

@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pytest
 import yaml
+from hypothesis import HealthCheck, given, settings
+from hypothesis import strategies as st
 
 from infx.srt_slurm import single_node
 from infx.srt_slurm.single_node import main, runtime_arguments, select_recipe, submission_fields
@@ -434,6 +436,23 @@ def test_submission_manifest(tmp_path, record, expected):
             submission_fields(path)
     else:
         assert submission_fields(path) == expected
+
+
+JSON = st.recursive(
+    st.none() | st.booleans() | st.integers() | st.floats(allow_nan=False) | st.text(max_size=8),
+    lambda inner: st.lists(inner, max_size=3) | st.dictionaries(st.text(max_size=4), inner, max_size=3),
+    max_leaves=6,
+)
+
+
+@settings(max_examples=30, suppress_health_check=[HealthCheck.function_scoped_fixture])
+@given(record=JSON.filter(lambda value: not isinstance(value, dict)))
+def test_a_manifest_that_is_not_a_json_object_is_rejected_as_invalid(tmp_path, record):
+    path = tmp_path / "submission.json"
+    path.write_text(json.dumps(record))
+
+    with pytest.raises(ValueError, match="not a JSON object"):
+        submission_fields(path)
 
 
 def test_runtime_container_options_remain_native_mapping(point):
