@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import itertools
+
 import pytest
 
 from infx.workflows.prepare_perf_changelog_merge import (
@@ -191,3 +193,40 @@ def test_conflict_resolution_still_rejects_another_prs_unmerged_entry() -> None:
 
     with pytest.raises(ChangelogValidationError, match="pull/42"):
         resolve_conflict_bytes(base, pr, main, 42, "SemiAnalysisAI/InferenceX")
+
+
+def test_conflict_resolution_is_main_plus_the_remaining_contribution_for_every_small_merge() -> None:
+    own = "https://github.com/SemiAnalysisAI/InferenceX/pull/42"
+    parent = block("parent-config", "https://github.com/SemiAnalysisAI/InferenceX/pull/41")
+    main_entries = {"other": block("main-config", "https://github.com/SemiAnalysisAI/InferenceX/pull/40"),
+                    "parent": parent}
+    pr_keys = {"first": "first-config", "second": "second-config", "parent": "parent-config"}
+    pr_links = {"placeholder": "XXX", "own": own,
+                "foreign": "https://github.com/SemiAnalysisAI/InferenceX/pull/40"}
+
+    def appended(raw: bytes, blocks: list[bytes]) -> bytes:
+        return raw + (b"" if raw.endswith(b"\n\n") else b"\n") + b"\n".join(blocks) if blocks else raw
+
+    for base_ends_blank in (False, True):
+        base = block("base-config", "https://github.com/SemiAnalysisAI/InferenceX/pull/1")
+        base += b"\n" if base_ends_blank else b""
+        for main_picks in itertools.chain.from_iterable(
+            itertools.product(main_entries, repeat=size) for size in range(3)
+        ):
+            main = appended(base, [main_entries[pick] for pick in main_picks])
+            on_main = {"parent-config" for pick in main_picks if pick == "parent"}
+            choices = list(itertools.product(pr_keys, pr_links))
+            for pairs in itertools.chain(
+                itertools.product(choices, repeat=1), itertools.product(choices, repeat=2)
+            ):
+                pr = appended(base, [block(pr_keys[key], pr_links[link]) for key, link in pairs])
+                remaining = [pr_keys[key] for key, _ in pairs if pr_keys[key] not in on_main]
+                bad_link = any(
+                    link == "foreign" and pr_keys[key] not in on_main for key, link in pairs
+                )
+                if bad_link or not remaining:
+                    with pytest.raises(ChangelogValidationError):
+                        resolve_conflict_bytes(base, pr, main, 42, "SemiAnalysisAI/InferenceX")
+                    continue
+                result = resolve_conflict_bytes(base, pr, main, 42, "SemiAnalysisAI/InferenceX")
+                assert result == appended(main, [block(key, own) for key in remaining]), (main, pr)
