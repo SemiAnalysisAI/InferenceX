@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from hypothesis import HealthCheck, given, settings, strategies as st
+from hypothesis import HealthCheck, example, given, settings, strategies as st
 
 from infx.matrix import generate as generate_sweep_configs
 from infx.matrix.generate import (
@@ -3363,3 +3363,118 @@ def test_smoke_rows_are_throughput_without_evals_or_evals_without_idle_rows(rows
     assert {(row["tp"], row.get("eval-framework")) for row in evals} == {
         (row["tp"], row.get("eval-framework")) for row in rows if row["run-eval"]
     }
+
+
+SCALARS = st.none() | st.integers(-3, 3) | st.text("ab", max_size=2)
+# Backend metadata as recipes write it: objects of scalars, non-empty scalar lists and objects.
+NESTED_METADATA = SCALARS | st.recursive(
+    st.dictionaries(st.text("ab", max_size=2), SCALARS | st.lists(SCALARS, min_size=1, max_size=3),
+                    max_size=3),
+    lambda inner: st.dictionaries(st.text("ab", max_size=2), inner, max_size=3),
+    max_leaves=6,
+)
+
+
+@given(st.lists(st.tuples(NESTED_METADATA, st.integers(1, 64)), min_size=1, max_size=8))
+def test_trimming_groups_rows_by_nested_metadata_whatever_its_key_order(rows):
+    def reordered(value):
+        if isinstance(value, dict):
+            return {key: reordered(value[key]) for key in reversed(list(value))}
+        if isinstance(value, list):
+            return [reordered(item) for item in value]
+        return value
+
+    entries = [
+        {"model": "m", "tp": 8, "conc": conc,
+         "kv-offload-backend": reordered(metadata) if index % 2 else metadata}
+        for index, (metadata, conc) in enumerate(rows)
+    ]
+    lowest = {}
+    for metadata, conc in rows:
+        key = json.dumps(metadata, sort_keys=True)
+        lowest[key] = min(conc, lowest.get(key, conc))
+    result = trim_conc(entries)
+    assert {
+        json.dumps(row["kv-offload-backend"], sort_keys=True): row["conc"] for row in result
+    } == lowest
+    assert len(result) == len(lowest)
+
+
+@settings(suppress_health_check=[HealthCheck.function_scoped_fixture], max_examples=40)
+@given(
+    space=st.lists(
+        st.tuples(st.sampled_from([1, 2, 4, 8]), st.integers(0, 3), st.integers(0, 3)),
+        min_size=1, max_size=4, unique_by=lambda entry: entry[0],
+    ),
+    max_tp=st.sampled_from([-1, 0, 1, 2, 3, 4, 8, 16]),
+)
+def test_max_tp_keeps_exactly_the_rows_within_it_without_clamping_larger_ones(
+    sample_runner_config, full_sweep_args_single_node, space, max_tp,
+):
+    config = {"max-tp-case": {
+        "image": "image", "model": "model", "model-prefix": "test", "precision": "fp8",
+        "framework": "sglang", "runner": "mi300x", "multinode": False,
+        "scenarios": {"fixed-seq-len": [{"isl": 1024, "osl": 1024, "search-space": [
+            {"gpus-per-worker": tp, "tp": tp, "conc-start": 4 << low,
+             "conc-end": 4 << (low + extra)}
+            for tp, low, extra in space
+        ]}]},
+    }}
+
+    def rows(limit):
+        args = copy.copy(full_sweep_args_single_node)
+        args.max_tp = limit
+        return generate_matrix(generate_full_sweep, args, config, sample_runner_config)
+
+    unbounded = rows(None)
+    assert rows(max_tp) == [row for row in unbounded if 0 < max_tp and row["tp"] <= max_tp]
+
+
+JSON_METADATA = st.recursive(
+    SCALARS,
+    lambda inner: st.lists(inner, max_size=3)
+    | st.dictionaries(st.text("ab", max_size=2), inner, max_size=3),
+    max_leaves=8,
+)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="freeze_config_value maps [] and {}, or {'a': 1} and [['a', 1]], to one tuple",
+)
+@given(st.lists(st.tuples(JSON_METADATA, st.integers(1, 64)), min_size=1, max_size=8))
+@example([([], 1), ({}, 1)])
+def test_trimming_keeps_rows_whose_metadata_differ_only_in_container_type(rows):
+    entries = [
+        {"model": "m", "tp": 8, "conc": conc, "kv-offload-backend": metadata}
+        for metadata, conc in rows
+    ]
+    distinct = {json.dumps(metadata, sort_keys=True) for metadata, _ in rows}
+    assert len(trim_conc(entries)) == len(distinct)
+
+
+@pytest.mark.xfail(strict=True, reason="--max-ep clamps EP, so entries above it collapse into one")
+@settings(suppress_health_check=[HealthCheck.function_scoped_fixture], max_examples=40)
+@given(
+    space=st.lists(
+        st.tuples(st.sampled_from([4, 8]), st.sampled_from([1, 2, 4, 8])),
+        min_size=1, max_size=4, unique=True,
+    ),
+    max_ep=st.sampled_from([1, 2, 4, 8, None]),
+)
+@example(space=[(8, 8), (8, 4)], max_ep=4)
+def test_full_sweep_rows_are_unique_whatever_the_ep_limit(
+    sample_runner_config, full_sweep_args_single_node, space, max_ep,
+):
+    config = {"max-ep-case": {
+        "image": "image", "model": "model", "model-prefix": "test", "precision": "fp4",
+        "framework": "sglang", "runner": "b200", "multinode": False,
+        "scenarios": {"fixed-seq-len": [{"isl": 1024, "osl": 1024, "search-space": [
+            {"gpus-per-worker": 8, "tp": tp, "ep": ep, "conc-start": 4, "conc-end": 8}
+            for tp, ep in space
+        ]}]},
+    }}
+    args = copy.copy(full_sweep_args_single_node)
+    args.max_ep = max_ep
+    rows = generate_matrix(generate_full_sweep, args, config, sample_runner_config)
+    assert len({json.dumps(row, sort_keys=True) for row in rows}) == len(rows)
