@@ -81,6 +81,13 @@ def _measured(
             )
 
 
+def _runner_sku(root: Path, sums: dict[str, str]) -> str:
+    """The SKU prefix of the sealed CI runner name, such as ``h100`` in ``h100-dgxc-new_00``."""
+    if sums.get("ci.json") != _digest(root / "ci.json"):
+        raise ValueError("ci.json does not match SHA256SUMS")
+    return json.loads((root / "ci.json").read_bytes())["ci"]["runner_name"].split("-", 1)[0]
+
+
 def _unscored_reason(
     root: Path,
     sums: dict[str, str],
@@ -136,7 +143,13 @@ def _score_bundle(
             archive.extractall(root)
     sums = _checksums(root)
     pairs, unscored = [], []
+    covered = descriptor.get("hardware")
     for plan, record, candidate in _measured(root, sums, run_id, artifact_id):
+        if plan.get("model_id") != descriptor["model_id"]:
+            continue  # another model's bundle is scored against its own descriptor
+        if covered is not None and _runner_sku(root, sums) not in covered:
+            # References whose noise came from another GPU generation show a different scene.
+            break
         failure = _unscored_reason(root, sums, plan, record, candidate, descriptor, references)
         if failure is not None:
             reason, fields = failure

@@ -177,3 +177,43 @@ def test_refuses_a_reference_asset_that_differs_from_the_descriptor(tmp_path):
     (references / "changed.mp4").write_bytes(tampered)
     assert _score(descriptor, references, tmp_path / "out", f"7={bundle}") == 2
     assert not (tmp_path / "out").exists()
+
+
+def _reseal(bundle: Path) -> None:
+    (bundle / "SHA256SUMS").write_text(
+        "".join(
+            f"{_sha(path)}  {path.relative_to(bundle).as_posix()}\n"
+            for path in sorted(bundle.rglob("*"))
+            if path.is_file() and path.name != "SHA256SUMS"
+        )
+    )
+
+
+def test_leaves_another_models_bundle_to_that_models_descriptor(tmp_path):
+    descriptor, references, bundle = _setup(tmp_path)
+    run_path = bundle / "gpu/c1/baseline/run.json"
+    run = json.loads(run_path.read_text())
+    run["plan"]["model_id"] = "Wan-AI/Wan2.2-T2V-A14B-Diffusers"
+    run_path.write_text(json.dumps(run))
+    _reseal(bundle)
+    assert _score(descriptor, references, tmp_path / "out", f"7={bundle}") == 0
+    quality = json.loads((tmp_path / "out/quality.json").read_bytes())
+    assert (quality["pairs"], quality["unscored"], quality["unreadable"]) == ([], [], [])
+
+
+def test_scores_a_bundle_only_against_references_for_its_gpu(tmp_path):
+    descriptor, references, bundle = _setup(tmp_path)
+    (bundle / "ci.json").write_text(json.dumps({"ci": {"runner_name": "b300-dsxe_04"}}))
+    _reseal(bundle)
+    spec = json.loads(descriptor.read_text())
+    for name, hardware in (("hopper", ["h100", "h200"]), ("blackwell", ["b200", "b300"])):
+        covered = tmp_path / f"{name}.json"
+        covered.write_text(json.dumps({**spec, "hardware": hardware}))
+        assert _score(covered, references, tmp_path / name, f"7={bundle}") == 0
+    hopper = json.loads((tmp_path / "hopper/quality.json").read_bytes())
+    blackwell = json.loads((tmp_path / "blackwell/quality.json").read_bytes())
+    assert (hopper["pairs"], hopper["unscored"]) == ([], [])
+    assert sorted(pair["candidate"]["case_id"] for pair in blackwell["pairs"]) == [
+        "changed",
+        "same",
+    ]
