@@ -293,14 +293,21 @@ def _dominates(a: dict, b: dict) -> bool:
 
 
 def _cover(point: dict, others: list[dict]) -> str | None:
-    """What covers a removed point: a dominating point, or the frontier segment over it.
+    """Name a head point at least as good as the removed point on both metrics, or else the
+    frontier segment over it.
 
     The segment is the straight line between the two adjacent non-dominated points that
     bracket the point's interactivity. Nothing covers a point outside their range.
     """
-    cover = next((other for other in others if _dominates(other, point)), None)
-    if cover:
-        return cover["label"]
+    covers = [other for other in others if _dominates(other, point)]
+    covers += [
+        other
+        for other in others
+        if other["tput_per_gpu"] == point["tput_per_gpu"]
+        and other["mean_intvty"] == point["mean_intvty"]
+    ]
+    if covers:
+        return covers[0]["label"]
     x, y = "mean_intvty", "tput_per_gpu"
     frontier = sorted(
         (other for other in others if not any(_dominates(o, other) for o in others)),
