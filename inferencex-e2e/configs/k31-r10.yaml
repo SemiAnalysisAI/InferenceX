@@ -184,7 +184,7 @@ kimik31-r10-2p3d-umbp:
 
 # 3P3D c480: kimik31-r10-2p3d-umbp with a third prefill worker and decode max-num-seqs 128.
 kimik31-r10-3p3d-umbp-c480-cap128:
-  image: yukiozzz/vllm-openai-rocm@sha256:ef3620bc1ac6de9c9c372c2d3246375f4d4945f7bd57578f4ead762ba646624d
+  image: aigmkt/vllm@sha256:92ec3334ab60b9e198fc273bb160a74791e7d118cfd2dee8d96fabd7f2d23174
   model: moonshotai/Kimi-K3.1-Pro
   model-prefix: kimik3.1
   runner: cluster:mi355x-amds
@@ -231,7 +231,7 @@ kimik31-r10-3p3d-umbp-c480-cap128:
 
 # kimik31-r10-1p3d with decode max-num-seqs 6 and a decode graph at every size.
 kimik31-r10-1p3d-ms6:
-  image: yukiozzz/vllm-openai-rocm@sha256:7e871297ebe710e62092a16f59b7f20e1c0d1c30eb71e576d0fd7bc450d15055
+  image: aigmkt/vllm@sha256:92ec3334ab60b9e198fc273bb160a74791e7d118cfd2dee8d96fabd7f2d23174
   model: moonshotai/Kimi-K3.1-Pro
   model-prefix: kimik3.1
   runner: cluster:mi355x-amds
@@ -278,7 +278,7 @@ kimik31-r10-1p3d-ms6:
 
 # kimik31-r10-1p2d with decode max-num-seqs 16 and a decode graph at every size.
 kimik31-r10-1p2d-ms16:
-  image: yukiozzz/vllm-openai-rocm@sha256:7e871297ebe710e62092a16f59b7f20e1c0d1c30eb71e576d0fd7bc450d15055
+  image: aigmkt/vllm@sha256:92ec3334ab60b9e198fc273bb160a74791e7d118cfd2dee8d96fabd7f2d23174
   model: moonshotai/Kimi-K3.1-Pro
   model-prefix: kimik3.1
   runner: cluster:mi355x-amds

@@ -26,7 +26,7 @@ frontend:
   enable_multiple_frontends: false
   placement:
     node: head
-  container_image: registry-1.docker.io#yukiozzz/vllm-openai-rocm:sha256:7e871297ebe710e62092a16f59b7f20e1c0d1c30eb71e576d0fd7bc450d15055
+  container_image: registry-1.docker.io#aigmkt/vllm:sha256:92ec3334ab60b9e198fc273bb160a74791e7d118cfd2dee8d96fabd7f2d23174
   args:
     policy: kv_aware
     prefill-policy: kv_aware
@@ -48,7 +48,7 @@ engine:
   connector: moriio
 roles:
   prefill:
-    container: registry-1.docker.io#yukiozzz/vllm-openai-rocm:sha256:7e871297ebe710e62092a16f59b7f20e1c0d1c30eb71e576d0fd7bc450d15055
+    container: registry-1.docker.io#aigmkt/vllm:sha256:92ec3334ab60b9e198fc273bb160a74791e7d118cfd2dee8d96fabd7f2d23174
     nodes: 1
     workers: 1
     gpus: 8
@@ -378,7 +378,7 @@ roles:
       UMBP_ALLOW_4K_FALLBACK: '0'
       K31_EXPERIMENT_FP8_PV: '1'
       VLLM_SWA_FINE_GRAINED_PREFIX_HITS: '1'
-    container: registry-1.docker.io#yukiozzz/vllm-openai-rocm:sha256:7e871297ebe710e62092a16f59b7f20e1c0d1c30eb71e576d0fd7bc450d15055
+    container: registry-1.docker.io#aigmkt/vllm:sha256:92ec3334ab60b9e198fc273bb160a74791e7d118cfd2dee8d96fabd7f2d23174
 benchmark:
   env:
     AIPERF_BENCHMARK_GRACE_PERIOD: '30'
@@ -389,11 +389,11 @@ benchmark:
     AIPERF_HTTP_X_DYNAMO_SESSION_ID_FROM_CORRELATION_ID: 'true'
     AIPERF_USE_DYNAMO_CONV_AWARE_ROUTING: '0'
     AIPERF_EXPERIMENTAL_FAST: '0'
-setup_script: k31-shardq-r56.sh
+setup_script: k31-apex-di.sh
 services:
 - name: umbp-master
   type: generic
-  container: registry-1.docker.io#yukiozzz/vllm-openai-rocm:sha256:7e871297ebe710e62092a16f59b7f20e1c0d1c30eb71e576d0fd7bc450d15055
+  container: registry-1.docker.io#aigmkt/vllm:sha256:92ec3334ab60b9e198fc273bb160a74791e7d118cfd2dee8d96fabd7f2d23174
   placement:
     node: head
   start: before_workers
