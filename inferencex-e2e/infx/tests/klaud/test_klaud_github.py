@@ -533,6 +533,54 @@ def test_recovery_lease_frees_once_the_holders_reconcile_job_ends(
                        if taken else [])
 
 
+@pytest.mark.parametrize(("rival", "taken", "holder"), [(None, True, 200), (201, False, 201)])
+def test_a_recovery_lease_changes_hands_only_by_fast_forward(monkeypatch, rival, taken, holder):
+    name = f"klaud/recovery-42-{CANDIDATE_ID}"
+    owner = lambda run: json.dumps({"run-attempt": 1, "run-id": run}, sort_keys=True)  # noqa: E731
+    commits = {
+        "a" * 40: {"tree": {"sha": "tree"}, "parents": [], "message": "base"},
+        "held": {"tree": {"sha": "tree"}, "parents": ["a" * 40], "message": owner(100)},
+    }
+    refs = {name: "held"}
+
+    def descends(sha, ancestor):
+        while sha != ancestor:
+            if not commits[sha]["parents"]:
+                return False
+            sha = commits[sha]["parents"][0]
+        return True
+
+    def write(_repository, path, method, payload=None):
+        if path == "git/commits":
+            sha = f"commit-{len(commits)}"
+            commits[sha] = {**payload, "tree": {"sha": payload["tree"]}}
+            if rival:
+                commits["rival"] = {"tree": {"sha": "tree"}, "parents": ["held"], "message": owner(rival)}
+                refs[name] = "rival"
+            return {"sha": sha}
+        assert (path, method) == ("git/refs/heads/" + name, "PATCH")
+        if payload["force"] is not True and not descends(payload["sha"], refs[name]):
+            raise subprocess.CalledProcessError(1, ["gh", "api"], stderr="gh: HTTP 422")
+        refs[name] = payload["sha"]
+        return {}
+
+    monkeypatch.setenv("GITHUB_RUN_ID", "200")
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "1")
+    monkeypatch.setattr(claims, "commits", {})
+    monkeypatch.setattr(github, "items", lambda _r, path, _key=None: (
+        [{"ref": "refs/heads/" + name, "object": {"sha": refs[name]}}]
+        if path == "git/matching-refs/heads/" + name else pytest.fail(path)))
+    monkeypatch.setattr(github, "read", lambda _r, path: {
+        "path": ".github/workflows/klaud-plan.yml", "head_branch": "main",
+        "status": "completed", "conclusion": "success",
+    } if path == "actions/runs/100" else commits[path.removeprefix("git/commits/")])
+    monkeypatch.setattr(github, "write", write)
+    candidate = OwnedCandidate(id=CANDIDATE_ID, family=FAMILY, base="a" * 40)
+
+    assert claims.recovery_lease("example/project", 42, candidate) is taken
+    assert json.loads(commits[refs[name]]["message"]) == {"run-attempt": 1, "run-id": holder}
+
+
 @pytest.mark.parametrize("other_recovery", ["in_progress", "completed"])
 def test_sweep_frees_klaud_work_only_after_its_session_and_final_sweep_end(
     monkeypatch, other_recovery
