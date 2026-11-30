@@ -207,7 +207,7 @@ roles:
       VLLM_MORIIO_LOG_READ_BYTES: '1'
       VLLM_KIMI_SD_DSA_PROLOGUE: '1'
       VLLM_KIMI_SD_DSA_FRONT: '1'
-      VLLM_K31_DRAFT_MONO: '1'
+      VLLM_K31_DRAFT_MONO: '0'
       VLLM_K31_DRAFT_MONO_MARKOV: '0'
       VLLM_KIMI_SD_WIDE_DSA: 24:aiter,32:aiter,40:aiter
       VLLM_KIMI_AKR: kda,moe
