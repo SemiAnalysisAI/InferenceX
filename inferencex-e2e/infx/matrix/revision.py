@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tempfile
 import threading
-from collections.abc import Iterator, Sequence
+from collections.abc import Container, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass
@@ -165,23 +165,42 @@ class Revision:
         )
         return json.loads(result.stdout)
 
-    def generate_each(self, requests: Sequence[GenerateRequest], workers: int) -> list[list[dict]]:
+    def generate_each(
+        self,
+        requests: Sequence[GenerateRequest],
+        workers: int,
+        *,
+        failures: Container[int] = (),
+    ) -> list[list[dict] | subprocess.CalledProcessError]:
         """``generate(*request)`` for every request, in order.
 
         A module-layout revision runs each request in a fork of a process that already imported
         its generator's imports, so a request skips interpreter start-up and imports. A request
         that does not exit 0 there is run again as its own process, which raises what
-        ``generate`` raises. A fork reads stdin from /dev/null and writes stdout to a file, and
-        shares state its preloaded imports created; generators that depend on any of that need
-        ``INFX_FORK_GENERATORS=0``, which runs every request as its own process.
+        ``generate`` raises, or, for a request whose index is in ``failures``, gives its
+        CalledProcessError in place of rows. A fork reads stdin from /dev/null and writes stdout
+        to a file, and shares state its preloaded imports created; generators that depend on any
+        of that need ``INFX_FORK_GENERATORS=0``, which runs every request as its own process.
         """
+
+        def own_process(
+            index: int, request: GenerateRequest
+        ) -> list[dict] | subprocess.CalledProcessError:
+            """``generate(*request)``, or its CalledProcessError if ``failures`` has ``index``."""
+            try:
+                return self.generate(*request)
+            except subprocess.CalledProcessError as error:
+                if index not in failures:
+                    raise
+                return error
+
         if (
             os.environ.get("INFX_FORK_GENERATORS") == "0"
             or not hasattr(os, "fork")
             or not (self.root / GENERATOR.module_path).is_file()
         ):
             with ThreadPoolExecutor(workers) as pool:
-                return list(pool.map(lambda request: self.generate(*request), requests))
+                return list(pool.map(own_process, range(len(requests)), requests))
         with tempfile.TemporaryDirectory(prefix="infx-generate-") as outputs, ExitStack() as stack:
             started = [
                 stack.enter_context(_ForkServer(self, GENERATOR))
@@ -192,7 +211,9 @@ class Revision:
                 servers.put(server)
             stopping = threading.Event()
 
-            def run(index: int, request: GenerateRequest) -> list[dict]:
+            def run(
+                index: int, request: GenerateRequest
+            ) -> list[dict] | subprocess.CalledProcessError:
                 """Return request ``index``'s rows from a fork, or its own process on failure."""
                 output = Path(outputs, f"{index}.json")
                 server = servers.get()
@@ -203,7 +224,7 @@ class Revision:
                 if stopping.is_set():
                     raise RuntimeError("generate_each was interrupted")
                 if code != 0:
-                    return self.generate(*request)
+                    return own_process(index, request)
                 return json.loads(output.read_text())
 
             pool = ThreadPoolExecutor(workers)

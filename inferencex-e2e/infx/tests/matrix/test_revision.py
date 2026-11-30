@@ -126,6 +126,18 @@ def test_batch_generation_raises_the_generators_own_failure(generation_repo):
     assert "absent" in error.value.stderr
 
 
+@pytest.mark.parametrize("fork", ["1", "0"])
+def test_batch_generation_with_failures_returns_each_failure_in_place(generation_repo, monkeypatch, fork):
+    monkeypatch.setenv("INFX_FORK_GENERATORS", fork)
+    requests = [(["absent"], ["--no-evals"], None), (["fixture"], ["--no-evals"], None)]
+    with revision.snapshot("newer") as inputs:
+        failed, rows = inputs.generate_each(requests, 2, failures={0})
+
+    assert isinstance(failed, subprocess.CalledProcessError)
+    assert "absent" in failed.stderr
+    assert [(row["model"], row["conc"]) for row in rows] == [("newer", 6)]
+
+
 @pytest.mark.parametrize("flush", [False, True])
 def test_batch_generation_fails_like_each_run_when_an_import_writes_to_stdout(
     generation_repo, flush
