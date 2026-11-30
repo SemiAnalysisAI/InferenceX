@@ -123,10 +123,6 @@ override_tp4_c8:
     env:
       CONC: '8'
 
-# TP2 at 16, 20 and 24 agents with an FP8 (E4M3) KV cache and HiCache host-DRAM
-# offload. The rest of the server is the tp2 recipe above. FP8 KV grows the GPU KV
-# pool 1.9x (2.10M to 3.96M tokens at c16); HiCache keeps evicted prefixes in host memory
-# (50 GB per rank) instead of dropping them. Admission is 2x CONC, as in tp2_c16.
 override_tp2_c16_hicache:
   roles:
     agg:
