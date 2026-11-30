@@ -6,6 +6,7 @@ from collections import Counter
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from hypothesis import given, settings, strategies as st
 
 from infx.klaud import __main__ as klaud
 from infx.klaud import claims, github, lifecycle, reporting
@@ -1107,3 +1108,107 @@ def test_finishing_validated_posts_use_for_the_verified_final_sweep_once(
 
     uses = [write for write in writes if write[2].startswith("/use")]
     assert uses == ([("POST", "issues/7/comments", "/use 9")] if posted else [])
+
+
+SESSION_REPORTS = st.lists(st.tuples(
+    st.sampled_from([("initial", 0), ("final", 0), *(("repair", n) for n in range(1, 6)),
+                     ("infrastructure-retry", 1), ("infrastructure-retry", 2)]),
+    st.sampled_from(["Klaud-Cold", "maintainer"]), st.booleans()), max_size=6)  # fmt: skip
+
+
+@settings(max_examples=40)
+@given(SESSION_REPORTS)
+def test_recovery_reports_the_highest_repair_its_session_published(reports):
+    with pytest.MonkeyPatch.context() as mp:
+        world = ended_session_sweep(mp, conclusion="success")
+        mp.setattr(world.session, "validation", lambda _run: None)
+        world.comments.extend(
+            {**attempt_report(world, 10 + index, kind, number, chunked), "user": {"login": author}}
+            for index, ((kind, number), author, chunked) in enumerate(reports)
+        )
+
+        assert lifecycle.reconcile(world.session, NOW) is True
+
+    repairs = [number for (kind, number), author, _ in reports
+               if kind == "repair" and author == "Klaud-Cold"]  # fmt: skip
+    assert world.finished == [CandidateOutcome(
+        outcome="validated", phase="final-sweep", pull_request=7, run_ids=[9],
+        repairs_used=max(repairs, default=0),
+    )]  # fmt: skip
+
+
+@settings(max_examples=40)
+@given(st.lists(st.tuples(st.sampled_from(["Klaud-Cold", "maintainer"]),
+                          st.sampled_from(["success", "failure", "cancelled", "skipped", None])),
+                max_size=4))  # fmt: skip
+def test_recovery_leaves_a_session_alone_only_for_maintainer_runs_that_did_work(late):
+    with pytest.MonkeyPatch.context() as mp:
+        world = ended_session_sweep(mp, sessions=("failure",))
+        runs = [world.sweep, *(
+            {**world.sweep, "id": 99 + index, "actor": {"login": actor}, "conclusion": conclusion,
+             "status": "in_progress" if conclusion is None else "completed",
+             "created_at": "2026-10-20T00:00:00Z", "updated_at": "2026-10-20T00:00:01Z"}
+            for index, (actor, conclusion) in enumerate(late))]  # fmt: skip
+        serve = github.items
+        mp.setattr(github, "items", lambda repository, path, key=None: (
+            runs if path.startswith("actions/workflows/run-sweep.yml/runs?per_page=100&created=")
+            else serve(repository, path, key)))  # fmt: skip
+
+        if any(actor == "maintainer" and conclusion != "skipped" for actor, conclusion in late):
+            with pytest.raises(github.VerificationError, match="leave them intact"):
+                world.session.runs()
+        else:
+            assert world.session.runs() == runs
+
+
+LABELS = st.sampled_from([SCHEDULED, UNSCHEDULED])
+WAITING_JOBS = st.lists(st.builds(gpu_job, st.integers(101, 149), labels=LABELS), min_size=1,
+                        max_size=2)  # fmt: skip
+ATTEMPT_JOBS = {
+    "waiting": WAITING_JOBS,
+    "ran": st.tuples(
+        st.builds(gpu_job, st.integers(150, 199), st.just("gpu-0"),
+                  st.sampled_from(["success", "cancelled"]), labels=LABELS),
+        st.lists(st.builds(gpu_job, st.integers(101, 149), labels=LABELS), max_size=1),
+    ).map(lambda jobs: [jobs[0], *jobs[1]]),
+    "failed": st.tuples(
+        st.builds(gpu_job, st.integers(150, 199), st.just("gpu-0"), st.just("failure"),
+                  labels=LABELS),
+        WAITING_JOBS,
+    ).map(lambda jobs: [jobs[0], *jobs[1]]),
+    "idle": st.just([]),
+}  # fmt: skip
+ATTEMPTS = st.sampled_from(sorted(ATTEMPT_JOBS)).flatmap(lambda kind: st.tuples(
+    st.just(kind), ATTEMPT_JOBS[kind],
+    st.lists(st.sampled_from([HOSTED, gpu_job(200, conclusion="skipped"),
+                              gpu_job(201, "gpu-0", "success", copied=True)]), max_size=2),
+))  # fmt: skip
+
+
+@settings(max_examples=150)
+@given(current=ATTEMPTS, previous=ATTEMPTS)
+def test_recovery_stops_a_final_sweep_only_when_its_last_two_attempts_never_got_a_runner(
+    current, previous
+):
+    """Hosted, skipped and copied jobs ride along with each attempt's own GPU jobs."""
+    starved = current[0] == previous[0] == "waiting"
+    preempted = current[0] != "failed"
+    current, previous = ([*extra, *jobs] for _, jobs, extra in (current, previous))
+    with pytest.MonkeyPatch.context() as mp:
+        world = ended_session_sweep(mp, attempt=2)
+        world.listings["actions/runs/9/attempts/2/jobs?per_page=100"] = current
+        world.listings["actions/runs/9/attempts/1/jobs?per_page=100"] = previous
+        world.listings.update(
+            (f"check-runs/{job['id']}/annotations?per_page=100", []) for job in current
+        )
+        if not starved and preempted:
+            with pytest.raises(lifecycle.AwaitingRerun, match="Reran preempted run"):
+                lifecycle.reconcile(world.session, NOW)
+        else:
+            assert lifecycle.reconcile(world.session, NOW) is True
+
+    assert world.finished == (
+        [NO_CAPACITY] if starved else [] if preempted
+        else [CandidateOutcome(outcome="no-outcome", phase="cleanup", pull_request=7,
+                               run_ids=[9], repairs_used=0)]
+    )  # fmt: skip
