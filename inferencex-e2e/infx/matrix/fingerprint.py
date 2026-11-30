@@ -73,11 +73,10 @@ def recipe_fingerprint(entry: Mapping[str, Any], root: Path) -> str:
     if not entry.get("srt-recipe"):
         return row_fingerprint(entry)
     try:
-        recipes = _concrete_recipes(entry, root)
+        return _digest({"row": _row_identity(entry), "recipe": _concrete_recipes(entry, root)})
     except BIND_ERRORS as error:
         point = f"{entry.get('exp-name')} conc {entry.get('conc')}"
         raise ValueError(f"{entry['srt-recipe']} ({point}): {error}") from error
-    return _digest({"row": _row_identity(entry), "recipe": recipes})
 
 
 def engine_environment(entry: Mapping[str, Any], root: Path) -> str:
