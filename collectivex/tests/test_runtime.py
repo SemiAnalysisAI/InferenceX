@@ -24,6 +24,9 @@ import unittest
 from unittest import mock
 import urllib.error
 
+from hypothesis import given, settings
+from hypothesis import strategies as st
+
 
 RUNTIME = Path(__file__).resolve().parents[1] / "runtime"
 BENCH = Path(__file__).resolve().parents[1] / "bench"
@@ -141,6 +144,39 @@ class ImageDigestResolutionTests(unittest.TestCase):
         self.assertEqual(probe.resolve_image_digest(image, opener=answering(404)), "")
         for opener in (answering(429), answering(500), down, _FakeRegistry(self.DIGEST)):
             self.assertFalse(probe.image_tag_missing(image, opener=opener))
+
+    @settings(derandomize=True, deadline=None)
+    @given(
+        st.booleans(),
+        st.sampled_from([200, 401, 403, 404, 429, 500]) | st.integers(400, 599),
+        st.sampled_from([None, "anonymous", "token", "authenticated"]),
+        st.sampled_from([DIGEST, "sha256:nothex", ""]),
+    )
+    def test_a_tag_is_missing_only_when_the_registry_answers_404(
+            self, challenged, status, unreachable, digest) -> None:
+        # The manifest HEAD answers `status`, after the anonymous token dance when `challenged`,
+        # and the `unreachable` request never reaches the registry.
+        def open_(request, timeout=None):
+            url = request if isinstance(request, str) else request.full_url
+            step = ("token" if "scope=" in url
+                    else "authenticated" if request.get_header("Authorization") else "anonymous")
+            if step == unreachable:
+                raise OSError("no route")
+            if step == "token":
+                return _FakeRegistry._Response(body=json.dumps({"token": "anonymous"}).encode())
+            code = 401 if challenged and step == "anonymous" else status
+            if code == 200:
+                return _FakeRegistry._Response(headers={"Docker-Content-Digest": digest})
+            challenge = {"WWW-Authenticate": 'Bearer realm="https://auth.example/token"'}
+            raise urllib.error.HTTPError(url, code, "no", challenge if code == 401 else {}, None)
+
+        steps = ["anonymous"] + (["token", "authenticated"] if challenged or status == 401 else [])
+        answer = 0 if unreachable in steps else status
+        registry = types.SimpleNamespace(open=open_)
+        image = "ghcr.io/org/image:tag"
+        self.assertEqual(probe.image_tag_missing(image, opener=registry), answer == 404)
+        self.assertEqual(probe.resolve_image_digest(image, opener=registry),
+                         digest if answer == 200 and digest == self.DIGEST else "")
 
 
 # The staged squash path is a pure function of platform + image reference (keying it by run
@@ -1068,6 +1104,41 @@ esac
                                    **dict.fromkeys(self.shards[1:], "rc=0")}, output)
 
 
+_SEPARATORS = st.sampled_from(list(" \t\n:,;()[]<>\"'/@|="))
+# Upper-case words and long numbers, which no mask may touch.
+_WORDS = st.from_regex(r"[G-Z]{1,6}", fullmatch=True) | st.integers(10**4, 10**8).map(str)
+_IPV4 = st.tuples(*[st.integers(0, 255)] * 4).map(lambda octets: ".".join(map(str, octets)))
+
+
+@st.composite
+def _log_line(draw):
+    """(host names, a log line that names them as Slurm, DNS and interface aliases spell them
+    among addresses and other words, the line with every host and address masked)."""
+    hosts, spellings = [], []
+    for base in draw(st.lists(st.from_regex(r"[g-z]{2,6}(-[g-z]{2,6})?", fullmatch=True),
+                              min_size=1, max_size=3, unique=True)):
+        domain = draw(st.from_regex(r"[a-z]{2,8}(\.[a-z]{2,8}){0,2}", fullmatch=True))
+        number = draw(st.none() | st.integers(0, 999))
+        stem = base if number is None else base + draw(st.sampled_from(["", "-"]))
+        label = stem if number is None else f"{stem}{number:02d}"
+        hosts.append(draw(st.sampled_from([label, f"{label}.{domain}"])))
+        spellings += [label, f"{label}.{domain}", f"{label}-ib0"]
+        if number is not None:
+            other = draw(st.integers(0, 999))
+            spellings += [f"{stem}{other}", f"{stem}[{number:02d}-{other:02d}]",
+                          f"{stem}[{number},{other}]"]
+    tokens = draw(st.lists(
+        st.sampled_from(spellings).map(lambda name: (name, "<host>"))
+        | _IPV4.map(lambda address: (address, "<ipv4>"))
+        | _WORDS.map(lambda word: (word, word)),
+        min_size=1, max_size=12,
+    ))
+    gaps = draw(st.lists(_SEPARATORS, min_size=len(tokens) + 1, max_size=len(tokens) + 1))
+    text = gaps[0] + "".join(raw + gap for (raw, _), gap in zip(tokens, gaps[1:]))
+    masked = gaps[0] + "".join(mask + gap for (_, mask), gap in zip(tokens, gaps[1:]))
+    return hosts, text, masked
+
+
 class LogTailRedaction(unittest.TestCase):
     """Failure paths print a log tail into the CI job log, which is public."""
 
@@ -1106,6 +1177,12 @@ class LogTailRedaction(unittest.TestCase):
         ):
             with self.subTest(text=text):
                 self.assertEqual(redact.redact(text, hosts), expected)
+
+    @settings(derandomize=True, deadline=None)
+    @given(_log_line())
+    def test_every_address_and_every_spelling_of_a_given_host_is_masked(self, case) -> None:
+        hosts, text, expected = case
+        self.assertEqual(redact.redact(text, hosts), expected)
 
     LOG = ("gpu-node07:4242:4242 [0] NCCL WARN connect to 10.20.30.40<29551> failed\n"
            "srun: error: gpu-node[07-08]: tasks 0-15: Exited with exit code 1, see login-2\n"
