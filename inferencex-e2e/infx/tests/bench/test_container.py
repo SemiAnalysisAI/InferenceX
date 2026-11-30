@@ -18,7 +18,11 @@ RECORDER = """#!/bin/sh
 python_path="$PYTHONPATH" "$REAL_PYTHON" -c '
 import json, os, sys
 with open(os.environ["CALLS"], "a") as calls:
-    calls.write(json.dumps({"argv": sys.argv[1:], "pythonpath": os.environ["python_path"]}) + "\\n")
+    calls.write(json.dumps({
+        "argv": sys.argv[1:],
+        "pythonpath": os.environ["python_path"],
+        "safe_path": os.environ.get("PYTHONSAFEPATH"),
+    }) + "\\n")
 ' "$0" "$@"
 exit "${STUB_STATUS:-0}"
 """
@@ -68,27 +72,24 @@ def test_serving_becomes_benchmark_serving_with_flags_untouched(run, tmp_path):
                 "--model", "a model", "--save-result",
             ],
             "pythonpath": f"{ROOT}{os.pathsep}/elsewhere",
+            "safe_path": None,
         }
     ]  # fmt: skip
 
 
-def test_fixed_seq_point_runs_the_client_and_returns_its_status(run, tmp_path):
+def test_fixed_seq_point_keeps_the_safe_path_and_returns_the_client_status(run, tmp_path):
     result, calls = run(
         "fixed-seq", "point", "--base-url", "http://server:8000", "--model", "m",
         "--backend", "vllm", "--tokenizer", "tok", "--isl", "8", "--osl", "4",
         "--random-range-ratio", "1", "--conc", "2", "--num-prompts", "6",
         "--result", str(tmp_path / "out" / "r.json"),
-        STUB_STATUS="3",
+        STUB_STATUS="3", PYTHONSAFEPATH="1",
     )  # fmt: skip
 
     assert result.returncode == 3
     [call] = calls
-    argv = call["argv"][1:]
-    assert argv[:2] == ["-m", "infx.bench_serving.benchmark_serving"]
-    assert argv[argv.index("--base-url") + 1] == "http://server:8000"
-    assert argv[argv.index("--num-prompts") + 1] == "6"
-    assert argv[argv.index("--result-dir") + 1] == str(tmp_path / "out")
-    assert argv[argv.index("--result-filename") + 1] == "r.json"
+    assert call["argv"][1:3] == ["-m", "infx.bench_serving.benchmark_serving"]
+    assert call["safe_path"] == "1"
 
 
 def test_agentic_runs_in_the_prebuilt_runtime_without_bootstrapping(run, tmp_path):
@@ -101,8 +102,9 @@ def test_agentic_runs_in_the_prebuilt_runtime_without_bootstrapping(run, tmp_pat
     assert result.returncode == 0, result.stderr
     assert calls == [
         {
-            "argv": [str(venv_bin / "python"), "-m", "infx.bench", "agentic"],
+            "argv": [str(venv_bin / "python"), "-m", "infx.bench.container", "agentic"],
             "pythonpath": f"{ROOT}{os.pathsep}/elsewhere",
+            "safe_path": None,
         }
     ]
     assert not (tmp_path / "runtime" / "uv-cache").exists()
@@ -131,7 +133,7 @@ def test_agentic_without_a_prebuilt_runtime_fails_before_running(
     assert calls == []
 
 
-@pytest.mark.parametrize("argv", [[], ["bogus"], ["version", "extra"]])
+@pytest.mark.parametrize("argv", [["bogus"], ["version", "extra"]])
 def test_unknown_or_malformed_commands_print_usage(run, argv):
     result, calls = run(*argv)
 

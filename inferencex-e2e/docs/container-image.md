@@ -73,12 +73,16 @@ docker run --rm --network host --user "$(id -u):$(id -g)" \
 ### AgentX
 
 `agentic` reads its configuration from the environment
-([AgentX replay](agentx-standalone.md) explains the scenario). The image already
-sets `RESULT_DIR=/results`, `AGENTIC_OUTPUT_DIR=/results`, `EVAL_ONLY=false`,
-`IS_MULTINODE=false`, and `AIPERF_RUNTIME_DIR`. Put the rest in an env file:
+([AgentX replay](agentx-standalone.md) explains the scenario). The image sets only
+`AIPERF_RUNTIME_DIR`. Put every other input in an env file, including the output
+directories and the `EVAL_ONLY` and `IS_MULTINODE` flags:
 
 ```bash
 cat > agentx.env <<'EOF'
+RESULT_DIR=/results
+AGENTIC_OUTPUT_DIR=/results
+EVAL_ONLY=false
+IS_MULTINODE=false
 AIPERF_SERVER_URL=http://127.0.0.1:8000
 MODEL=deepseek-ai/DeepSeek-V4.1-Flash
 MODEL_PREFIX=dsv41flash
@@ -215,4 +219,4 @@ Nothing publishes until a maintainer completes these steps.
 | Docker Hub (optional) | Create the organization and repository, for example `semianalysis/inferencex-bench`, and a read/write access token. In the `container-image` environment, add secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` and variable `DOCKERHUB_IMAGE=semianalysis/inferencex-bench` |
 | Runners | GitHub-hosted `ubuntu-latest` and `ubuntu-24.04-arm`; public repositories use both free. No GPU or self-hosted runner is needed |
 | Tag protection | A ruleset on `image-v*` tags that allows only release maintainers to create, update, or delete them |
-| Dependabot | `.github/dependabot.yml` reports security updates to the base images |
+| Dependabot | `.github/dependabot.yml` opens a weekly PR when the pinned base image or `uv` image has a new digest |

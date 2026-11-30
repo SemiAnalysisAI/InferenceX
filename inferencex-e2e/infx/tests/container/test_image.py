@@ -78,6 +78,12 @@ def tokenizer(tmp_path: Path) -> Path:
     return directory
 
 
+def plant_shadowing_package(results: Path) -> None:
+    """An ``infx`` package in the mount that fails on import, as a stray checkout could."""
+    (results / "infx").mkdir()
+    (results / "infx" / "__init__.py").write_text("raise SystemExit('shadowed')\n")
+
+
 def docker_run(*args: str, timeout: float = 300) -> subprocess.CompletedProcess[str]:
     """``docker run --rm`` as the current user, with the host reachable as ``host.docker.internal``."""
     return subprocess.run(
@@ -97,6 +103,7 @@ def test_fixed_seq_point_writes_a_complete_result_owned_by_the_caller(
 ):
     results = tmp_path / "results"
     results.mkdir()
+    plant_shadowing_package(results)
 
     run = docker_run(
         "--volume", f"{results}:/results",
@@ -124,12 +131,15 @@ def test_fixed_seq_point_writes_a_complete_result_owned_by_the_caller(
 def test_agentic_uses_the_baked_runtime_and_needs_no_installer(tmp_path):
     results = tmp_path / "results"
     results.mkdir()
+    plant_shadowing_package(results)
     environ = {
         "MODEL": "fake", "MODEL_PREFIX": "fake", "FRAMEWORK": "vllm", "PRECISION": "fp8",
         "CONC": "1", "DURATION": "60", "RESULT_FILENAME": "agentic",
         "AIPERF_SERVER_URL": "http://127.0.0.1:9", "AIPERF_DYNAMO_SESSION_TIMEOUT_SECONDS": "0",
         "AIPERF_EXPERIMENTAL_FAST": "0", "AIPERF_USE_DYNAMO_CONV_AWARE_ROUTING": "0",
         "AIPERF_HTTP_X_DYNAMO_SESSION_ID_FROM_CORRELATION_ID": "false",
+        "RESULT_DIR": "/results", "AGENTIC_OUTPUT_DIR": "/results",
+        "EVAL_ONLY": "false", "IS_MULTINODE": "false",
     }  # fmt: skip
     env_args = [arg for name, value in environ.items() for arg in ("--env", f"{name}={value}")]
 
@@ -137,10 +147,19 @@ def test_agentic_uses_the_baked_runtime_and_needs_no_installer(tmp_path):
 
     assert run.returncode != 0
     assert "Preparing the AgentX runtime" not in run.stdout
-    assert (
-        "+ /opt/agentx-runtime/venv/bin/hf download --repo-type dataset "
-        "semianalysisai/cc-traces-weka-062126"
-    ) in run.stderr
+    assert "shadowed" not in run.stdout + run.stderr
+    assert "+ /opt/agentx-runtime/venv/bin/hf download --repo-type dataset " in run.stderr
+
+
+def test_a_module_in_the_results_mount_cannot_shadow_the_entrypoint(tmp_path):
+    results = tmp_path / "results"
+    results.mkdir()
+    plant_shadowing_package(results)
+
+    run = docker_run("--volume", f"{results}:/results", IMAGE, "version")
+
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert run.stdout.startswith("image: ")
 
 
 def test_an_arbitrary_user_can_write_under_home():

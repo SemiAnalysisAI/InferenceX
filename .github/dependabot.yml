@@ -61,7 +61,8 @@ updates:
   directory: "/inferencex-e2e/docker"
   schedule:
     interval: "weekly"
-  open-pull-requests-limit: 0
+  # Digest bumps for the pinned base images arrive as version updates, so allow one open PR.
+  open-pull-requests-limit: 1
   groups:
     security:
       applies-to: security-updates

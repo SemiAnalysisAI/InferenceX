@@ -20,7 +20,7 @@ RUN UV_PROJECT_ENVIRONMENT=/opt/venv uv sync --locked --no-dev --no-install-proj
         --extra bench-client --python /usr/local/bin/python3.12
 
 COPY infx/bench/agentic/requirements.txt /src/agentx-requirements.txt
-# Same commands as infx.bench.agentic.venv.bootstrap, run once at build time instead of per job.
+# The runtime infx.bench.agentic.venv.bootstrap builds per job, from the same requirements.txt.
 # requirements.txt leaves transitive versions open, so the exact Python and the resolution date
 # are pinned here to make rebuilds of one version install the same runtime.
 RUN uv python install 3.11.18 \
@@ -56,16 +56,15 @@ LABEL org.opencontainers.image.title="InferenceX benchmark client" \
       org.opencontainers.image.revision="${VCS_REF}"
 
 # HOME must be writable for any `--user`, which has no passwd entry and would otherwise get `/`.
+# PYTHONSAFEPATH keeps the working directory, the caller's /results mount, off sys.path, so a
+# file there cannot shadow a module.
 ENV PATH=/opt/venv/bin:$PATH \
     HOME=/tmp \
     PYTHONPATH=/opt/inferencex \
+    PYTHONSAFEPATH=1 \
     PYTHONUNBUFFERED=1 \
     HF_HOME=/cache/huggingface \
     AIPERF_RUNTIME_DIR=/opt/agentx-runtime \
-    RESULT_DIR=/results \
-    AGENTIC_OUTPUT_DIR=/results \
-    EVAL_ONLY=false \
-    IS_MULTINODE=false \
     INFERENCEX_IMAGE_VERSION=${IMAGE_VERSION} \
     INFERENCEX_REVISION=${VCS_REF}
 

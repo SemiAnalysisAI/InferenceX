@@ -42,13 +42,16 @@ def serving(argv: list[str]) -> NoReturn:
     _exec([PYTHON, "-m", "infx.bench_serving.benchmark_serving", *argv], _child_env())
 
 
-def agentic(argv: list[str]) -> NoReturn:
+def agentic(argv: list[str]) -> int:
     """Run ``agentic`` inside the image's pre-built AgentX runtime, so nothing is installed."""
     env.require("AIPERF_RUNTIME_DIR")
     runtime = Runtime.for_job(os.environ)
+    if runtime.active():
+        return bench_main(["agentic", *argv], keep_safe_path=True)
     if not os.access(runtime.python, os.X_OK):
         raise env.BenchError(f"no AgentX runtime interpreter at {runtime.python}")
-    runtime.exec_python(["-m", "infx.bench", "agentic", *argv], _child_env())
+    # Through this entrypoint again, so the runtime's children also keep PYTHONSAFEPATH.
+    return runtime.exec_python(["-m", "infx.bench.container", "agentic", *argv], _child_env())
 
 
 def version() -> int:
@@ -70,12 +73,13 @@ def main(argv: list[str]) -> int:
         return 0
     command = argv[0] if argv else None
     if command in DELEGATED:
-        return bench_main(argv)
+        # The working directory is the caller's /results mount, so children keep PYTHONSAFEPATH.
+        return bench_main(argv, keep_safe_path=True)
     try:
         if command == "serving":
             serving(argv[1:])
         elif command == "agentic":
-            agentic(argv[1:])
+            return agentic(argv[1:])
         elif argv == ["version"]:
             return version()
     except env.BenchError as error:
