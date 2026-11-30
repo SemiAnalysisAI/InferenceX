@@ -86,6 +86,7 @@ base:
   benchmark:
     env:
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: "vllm:"
+      AIPERF_USE_DYNAMO_CONV_AWARE_ROUTING: "0"
 
 override_tp8pp2_c1:
   roles:
