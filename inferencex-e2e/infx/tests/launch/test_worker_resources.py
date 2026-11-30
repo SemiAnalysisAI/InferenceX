@@ -23,3 +23,13 @@ def test_aggregate_multinode_request_uses_active_logical_worker_only():
         'PREFILL_NUM_WORKERS': '1', 'PREFILL_GPUS_PER_WORKER': '16',
         'DECODE_NUM_WORKERS': '0', 'DECODE_GPUS_PER_WORKER': '16',
     }) == {'agg': WorkerResources(1, 16)}
+
+
+@pytest.mark.parametrize('flags', [{'IS_MULTINODE': 'TRUE'}, {'IS_MULTINODE': 'true', 'DISAGG': '1'}])
+def test_a_misspelled_topology_flag_fails_instead_of_choosing_a_layout(flags):
+    environment = {
+        'GPU_COUNT': '8', 'PREFILL_NUM_WORKERS': '1', 'PREFILL_GPUS_PER_WORKER': '8',
+        'DECODE_NUM_WORKERS': '1', 'DECODE_GPUS_PER_WORKER': '8', **flags,
+    }
+    with pytest.raises(ValueError, match='must be true or false'):
+        worker_resources(environment)

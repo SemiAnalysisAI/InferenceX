@@ -64,7 +64,13 @@ def bind_memory(
     except ValidationError as error:
         raise ValueError(f"srtctl rejects the bound recipe: {error}") from error
     nodes = [f"memory-node-{index}" for index in range(config.engine_node_count)]
-    endpoints = config.allocate_worker_endpoints(nodes)
+    try:
+        endpoints = config.allocate_worker_endpoints(nodes)
+    except IndexError as error:
+        # srtctl's simple allocator indexes past the reserved nodes instead of rejecting them.
+        raise ValueError(
+            f"the recipe reserves {len(nodes)} node(s), too few for the requested workers"
+        ) from error
     processes = config.worker_processes(endpoints)
     steps = [
         (endpoint.mode, node, endpoint.gpus_on_node(rank))
