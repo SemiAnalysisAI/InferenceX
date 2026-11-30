@@ -1,0 +1,163 @@
+schema: 2
+base:
+  name: glm5.3-gb300-dynamo-vllm-agg
+  identity:
+    frameworks:
+      vllm: "0.34.1rc1.dev102+gd6f7e5421"
+      dynamo: "92b661bdadc8bc168d0f9e0ac80fd41e357c23a7"
+  # ai-dynamo/dynamo tag v1.6.0-minimax-m3.1-flash-dev.1: the published wheels and Dynamo main import
+  # vLLM KV spec classes that the vLLM nightly removed (ai-dynamo/dynamo#18841).
+  dynamo:
+    install: true
+    source:
+      rev: "92b661bdadc8bc168d0f9e0ac80fd41e357c23a7"
+    request_plane: tcp
+    event_plane: zmq
+  slurm:
+    time_limit: "04:00:00"
+  # Loading the 464 GB checkpoint and capturing CUDA graphs can take most of an hour.
+  health_check:
+    interval_seconds: 10
+    max_attempts: 720
+  resources:
+    gpu_type: gb300
+    gpus_per_node: 4
+  observability:
+    tachometer:
+      enabled: false
+  environment:
+    PYTHONHASHSEED: '0'
+  services:
+  - name: etcd
+    type: etcd
+    placement:
+      node: infra
+  # One aggregated worker: the frontend's default routing. Dynamo's frontend renders and tokenizes the chats (in Rust)
+  # and parses tools and reasoning, so the engine gets no vLLM API-server flags.
+  frontend:
+    type: dynamo
+    enable_multiple_frontends: false
+    env:
+      DYN_LOG: warn
+      HF_HOME: /hf_hub_cache
+      HF_HUB_CACHE: /hf_hub_cache
+      DYN_TCP_CONNECT_TIMEOUT: '120'
+      DYN_TOKENIZER_CACHE_BYTES: '8000000000'
+      # Dynamo builds from source here; its cudarc crate rejects the image's CUDA 13.5 toolkit,
+      # so build against the 13.3 bindings (cudarc loads libcuda at run time).
+      CUDARC_CUDA_VERSION: '13030'
+      # The PyPI placeholder for aisimulate 0.13.0.dev1 pins a sha256 the hosted wheel no longer matches.
+      PIP_EXTRA_INDEX_URL: https://pypi.nvidia.com
+  engine:
+    type: vllm
+    connector: null
+  # VLLM_GLM53_C1V: the image's opt-in one-request decode path. Inside vLLM's FULL CUDA graphs of the MTP decode and
+  # draft steps, fused NVFP4 decode kernels (compiled with NVRTC at boot) run the listed stages as vLLM ops: MoE, dense
+  # FFN, sparse-MLA attention and the MTP draft stage. vLLM keeps its scheduler, speculator, sampler and rejection
+  # sampler; prefill and mixed steps run the stock layers. STRICT fails the boot unless every listed stage engages.
+  roles:
+    agg:
+      env:
+        HF_HOME: /hf_hub_cache
+        HF_HUB_CACHE: /hf_hub_cache
+        PYTHONUNBUFFERED: '1'
+        VLLM_ENGINE_READY_TIMEOUT_S: '7200'
+        VLLM_RPC_TIMEOUT: '600000'
+        VLLM_HTTP_TIMEOUT_KEEP_ALIVE: '900'
+        DYN_TCP_CONNECT_TIMEOUT: '120'
+        CUDARC_CUDA_VERSION: '13030'
+        PIP_EXTRA_INDEX_URL: https://pypi.nvidia.com
+        VLLM_GLM53_C1V: '1'
+        VLLM_GLM53_C1V_PDL: '1'
+        VLLM_GLM53_C1V_STRICT: '1'
+        VLLM_GLM53_DECODE_GEMM: '1'
+        # At boot each node packs its ranks' attention weights from the checkpoint and compiles the stage kernels into
+        # these container-local dirs (node NVMe); nothing persists across servers.
+        VLLM_GLM53_C1V_CACHE: /tmp/glm53_c1v/weights
+        VLLM_GLM53_C1_CACHE: /tmp/glm53_c1v/kernels
+        # Each defaults to 0: the MTP verify tail as two Triton launches, no metadata work that the decode graphs never
+        # read, one prep launch per steady-state step, and the attention stage's index-key completion on a side stream.
+        VLLM_GLM53_C1FUSE: '1'
+        VLLM_GLM53_C1FUSE_META: '1'
+        VLLM_GLM53_C1FUSE_PREP: '1'
+        VLLM_GLM53_C1FUSE_KEYS: '1'
+      args:
+        served-model-name: nvidia/GLM-5.3-NVFP4
+        # GLM-5.3 emits the GLM-4.7 tool-call format.
+        dyn-tool-call-parser: glm47
+        dyn-reasoning-parser: glm45
+        kv-cache-dtype: fp8
+        # FlashMLA sparse (DSA) attention needs 64-token blocks; the backend is what auto picks on GB300 with
+        # FP8 KV, pinned so every role runs the same one.
+        block-size: 64
+        attention-backend: FLASHINFER_MLA_SPARSE
+        enable-prefix-caching: true
+        # The one-request attention stage bounds the context, its step margin included, at 1,048,576 tokens.
+        max-model-len: 1048448
+        max-num-batched-tokens: 16384
+        gpu-memory-utilization: 0.9
+        # The AgentX maximum (docs/PR_REVIEW_CHECKLIST.md). vLLM still emits a request's first and final
+        # output at once, so this only cuts streaming overhead; it does not delay first content.
+        stream-interval: 60
+        # The MoE stage reads vLLM's NVFP4 experts in place, in the flashinfer_cutlass layout (prefill runs it too).
+        moe-backend: flashinfer_cutlass
+        # MTP with K=3: the draft MTP layer runs in BF16 as shipped, its MoE in vLLM's Triton layout, which the draft
+        # stage reads in place. Greedy drafting (the draft stage is off for probabilistic drafting) and standard
+        # verification; throughput runs replace verification with the golden AL (2.94 at K=3), and the drafter still runs.
+        speculative-config: '{"method":"mtp","num_speculative_tokens":3,"moe_backend":"triton","draft_sample_method":"greedy","rejection_sample_method":"standard"}'
+        # One running request: a subagent turn waits for its sibling instead of sharing its decode steps, which set the
+        # p90 interactivity tail at two rows.
+        max-num-seqs: 1
+        # Graphs cover one row, (K+1) rows for MTP decode, and piecewise prefill up to 8192 tokens.
+        compilation-config: '{"cudagraph_mode":"FULL_AND_PIECEWISE","cudagraph_capture_sizes":[1,4,8,16,24,32,40,48,56,64,72,80,88,96,104,112,120,128,136,144,152,160,168,176,184,192,200,208,216,224,232,240,248,256,320,384,448,512,576,640,704,768,832,896,960,1024,1536,2048,3072,4096,6144,8192]}'
+  srun_options:
+    container-remap-root: ''
+  benchmark:
+    placement:
+      node: head
+    env:
+      # The client settings of disagg-pp4-variants.yaml: per-(sub)session X-Session-ID, no conversation-aware routing.
+      AIPERF_HTTP_X_DYNAMO_SESSION_ID_FROM_CORRELATION_ID: 'false'
+      AIPERF_HTTP_X_SESSION_ID_FROM_CORRELATION_ID: 'true'
+      AIPERF_USE_DYNAMO_CONV_AWARE_ROUTING: '0'
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'vllm:'
+
+override_tp8_c1: &override_tp8_c1
+  name: glm5.3-gb300-dynamo-vllm-agg-tp8-c1
+  roles:
+    agg:
+      nodes: 2
+      env:
+        # Tensor parallelism across trays runs over MNNVL.
+        NCCL_CUMEM_ENABLE: '1'
+        NCCL_MNNVL_ENABLE: '1'
+        NCCL_NVLS_ENABLE: '1'
+        # htds (TP8 only): the draft steps read their input rows from an FP32 token table built at boot. dglue (TP8
+        # only): the draft stage writes the draft tokens and positions itself.
+        VLLM_GLM53_C1V_STAGES: dense,moe,attn,draft,htds,dglue
+      args:
+        tensor-parallel-size: 8
+        # Fixed KV pool: the decode stages keep their weight packs and peer mailboxes beside it.
+        kv-cache-memory-bytes: 110G
+        # vLLM's NUMA binding swaps the process-wide multiprocessing executable per spawn, and the headless follower
+        # spawns its four workers at once: the swaps race ('Executable was changed during NUMA binding context') and
+        # the TP8 group never forms. Unbound workers on both trays.
+        no-numa-bind: true
+
+# Evals verify for real (no synthetic acceptance) on the same engine.
+override_tp8_c1_eval: *override_tp8_c1
+
+override_tp4_c1: &override_tp4_c1
+  name: glm5.3-gb300-dynamo-vllm-agg-tp4-c1
+  roles:
+    agg:
+      nodes: 1
+      env:
+        VLLM_GLM53_C1V_STAGES: dense,moe,attn,draft
+      args:
+        tensor-parallel-size: 4
+        # Fixed KV pool: the decode stages keep their weight packs and peer mailboxes beside it.
+        kv-cache-memory-bytes: 96G
+
+# Evals verify for real (no synthetic acceptance) on the same engine.
+override_tp4_c1_eval: *override_tp4_c1

@@ -9375,6 +9375,118 @@ glm5.3-fp4-b300-sglang-agentic-mtp:
     - search-space:
       - { gpus-per-worker: 8, tp: 8, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: hicache }, conc-list: [22, 24, 25, 28], srt-recipe: agentic.yaml }
 
+glm5.3-fp4-gb300-dynamo-vllm-agentic-mtp-disagg:
+  image: vllm/vllm-openai:glm53-arm64-cu135-d6f7e54@sha256:9412be469b0def16cb6b50a7eb6a1c10dc34895c6fe6b398007d3e71062982b0
+  model: nvidia/GLM-5.3-NVFP4
+  model-prefix: glm5.3
+  runner: cluster:gb300-nv
+  precision: fp4
+  framework: dynamo-vllm
+  router:
+    name: dynamo-router
+    version: "92b661bdadc8bc168d0f9e0ac80fd41e357c23a7"
+  kv-p2p-transfer: nixl
+  multinode: true
+  disagg: true
+  srt-recipe-dir: glm5.3/vllm/gb300-fp4/agentx
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - spec-decoding: mtp
+        kv-offloading: dram
+        kv-offload-backend: { name: vllm-offloading }
+        conc-list: [704]
+        srt-recipe: disagg-pp4-variants.yaml:override_6p1d_pp4_dep16_c704
+        eval-srt-recipe: disagg-pp4-variants.yaml:override_6p1d_pp4_dep16_c704_eval
+        power: true
+        prefill: { num-worker: 6, gpus-per-worker: 4, tp: 1, pp: 4, ep: 1, dp-attn: false }
+        decode: { num-worker: 1, gpus-per-worker: 16, tp: 16, ep: 16, dp-attn: true }
+      - spec-decoding: mtp
+        kv-offloading: dram
+        kv-offload-backend: { name: vllm-offloading }
+        conc-list: [544]
+        srt-recipe: disagg-pp4-variants.yaml:override_5p1d_pp4_dp8tp4_c544
+        eval-srt-recipe: disagg-pp4-variants.yaml:override_5p1d_pp4_dp8tp4_c544_eval
+        power: true
+        prefill: { num-worker: 5, gpus-per-worker: 4, tp: 1, pp: 4, ep: 1, dp-attn: false }
+        decode: { num-worker: 1, gpus-per-worker: 32, tp: 4, ep: 32, dp-attn: true }
+      - spec-decoding: mtp
+        kv-offloading: dram
+        kv-offload-backend: { name: vllm-offloading }
+        conc-list: [312]
+        srt-recipe: disagg-pp4-variants.yaml:override_4p1d_pp4_dp8tp4_c312
+        eval-srt-recipe: disagg-pp4-variants.yaml:override_4p1d_pp4_dp8tp4_c312_eval
+        power: true
+        prefill: { num-worker: 4, gpus-per-worker: 4, tp: 1, pp: 4, ep: 1, dp-attn: false }
+        decode: { num-worker: 1, gpus-per-worker: 32, tp: 4, ep: 32, dp-attn: true }
+      - spec-decoding: mtp
+        kv-offloading: dram
+        kv-offload-backend: { name: vllm-offloading }
+        conc-list: [150]
+        srt-recipe: disagg-pp4-variants.yaml:override_2p1d_pp4_dp8tp4_c150
+        eval-srt-recipe: disagg-pp4-variants.yaml:override_2p1d_pp4_dp8tp4_c150_eval
+        power: true
+        prefill: { num-worker: 2, gpus-per-worker: 4, tp: 1, pp: 4, ep: 1, dp-attn: false }
+        decode: { num-worker: 1, gpus-per-worker: 32, tp: 4, ep: 32, dp-attn: true }
+      - spec-decoding: mtp
+        kv-offloading: dram
+        kv-offload-backend: { name: vllm-offloading }
+        conc-list: [140]
+        srt-recipe: disagg-pp4-variants.yaml:override_3p1d_pp4_dp8tp4_c140
+        eval-srt-recipe: disagg-pp4-variants.yaml:override_3p1d_pp4_dp8tp4_c140_eval
+        power: true
+        prefill: { num-worker: 3, gpus-per-worker: 4, tp: 1, pp: 4, ep: 1, dp-attn: false }
+        decode: { num-worker: 1, gpus-per-worker: 32, tp: 4, ep: 32, dp-attn: true }
+      - spec-decoding: mtp
+        kv-offloading: dram
+        kv-offload-backend: { name: vllm-offloading }
+        conc-list: [112]
+        srt-recipe: disagg-pp4-variants.yaml:override_3p1d_pp4_dp8tp4_c112
+        eval-srt-recipe: disagg-pp4-variants.yaml:override_3p1d_pp4_dp8tp4_c112_eval
+        power: true
+        prefill: { num-worker: 3, gpus-per-worker: 4, tp: 1, pp: 4, ep: 1, dp-attn: false }
+        decode: { num-worker: 1, gpus-per-worker: 32, tp: 4, ep: 32, dp-attn: true }
+      - spec-decoding: mtp
+        kv-offloading: dram
+        kv-offload-backend: { name: vllm-offloading }
+        conc-list: [48]
+        srt-recipe: disagg-pp4-variants.yaml:override_2p1d_pp4_dp8tp4_c48
+        eval-srt-recipe: disagg-pp4-variants.yaml:override_2p1d_pp4_dp8tp4_c48_eval
+        power: true
+        prefill: { num-worker: 2, gpus-per-worker: 4, tp: 1, pp: 4, ep: 1, dp-attn: false }
+        decode: { num-worker: 1, gpus-per-worker: 32, tp: 4, ep: 32, dp-attn: true }
+
+glm5.3-fp4-gb300-dynamo-vllm-agentic-mtp-agg:
+  image: vllm/vllm-openai:glm53-arm64-cu135-d6f7e54@sha256:9412be469b0def16cb6b50a7eb6a1c10dc34895c6fe6b398007d3e71062982b0
+  model: nvidia/GLM-5.3-NVFP4
+  model-prefix: glm5.3
+  runner: cluster:gb300-nv
+  precision: fp4
+  framework: dynamo-vllm
+  router:
+    name: dynamo-router
+    version: "92b661bdadc8bc168d0f9e0ac80fd41e357c23a7"
+  multinode: true
+  disagg: false
+  srt-recipe-dir: glm5.3/vllm/gb300-fp4/agentx
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - spec-decoding: mtp
+        kv-offloading: none
+        conc-list: [1]
+        srt-recipe: agg-variants.yaml:override_tp8_c1
+        eval-srt-recipe: agg-variants.yaml:override_tp8_c1_eval
+        power: true
+        worker: { num-worker: 1, gpus-per-worker: 8, tp: 8, ep: 1, dp-attn: false }
+      - spec-decoding: mtp
+        kv-offloading: none
+        conc-list: [1]
+        srt-recipe: agg-variants.yaml:override_tp4_c1
+        eval-srt-recipe: agg-variants.yaml:override_tp4_c1_eval
+        power: true
+        worker: { num-worker: 1, gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false }
+
 glm5.3flash-fp8-b300-sglang-agentic-mtp:
   image: lmsysorg/sglang:v0.5.22-cu130@sha256:e3a4f06001a29542fc4a8638536d9ffc5eb9c9942b08603c09b19a56eae4a1ae
   model: zai-org/GLM-5.3-Flash

@@ -13586,3 +13586,15 @@
   description:
     - "Add Qwen3.8-Flash-Next FP8 SGLang AgentX with native NEXTN MTP on MI355X (lmsysorg/sglang-rocm:v0.5.23-rocm10-mi35x-20261128, digest-pinned, no patches). TP1 with the aiter attention backend on GPU KV at concurrency 1, 2, 4, 8, 12 and 16; TP1 with FP8 E4M3 target/draft KV and HiCache DRAM offload (298 GB) at 24 and 48. Admission and decode CUDA graphs are 2x CONC."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5292
+
+- config-keys:
+    - glm5.3-fp4-gb300-dynamo-vllm-agentic-mtp-disagg
+    - glm5.3-fp4-gb300-dynamo-vllm-agentic-mtp-agg
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add GLM-5.3 NVFP4 AgentX on GB300 with Dynamo + vLLM and MTP (vllm/vllm-openai:glm53-arm64-cu135-d6f7e54, digest-pinned, no patches; Dynamo 92b661bdad)."
+    - "Disaggregated: PP4 prefill workers with a 766 GiB host-DRAM KV tier (vLLM OffloadingConnector), NIXL KV transfer and the Dynamo KV router. DEP16 decode with 3 draft tokens at concurrency 704 (6 prefill workers); DP8 x TP4 decode with 6 draft tokens at 544 (5 prefill workers), 312 (4), 150 (2), 140 (3), 112 (3) and 48 (2)."
+    - "Aggregated concurrency 1: TP8 over two trays and TP4 on one tray, with 3 draft tokens."
+    - "FP8 KV cache. Every point sets power: true and runs its evals on an identical _eval recipe."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX

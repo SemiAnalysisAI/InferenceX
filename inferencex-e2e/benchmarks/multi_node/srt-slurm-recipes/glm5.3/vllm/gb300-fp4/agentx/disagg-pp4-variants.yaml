@@ -1,0 +1,446 @@
+schema: 2
+base:
+  name: glm5.3-gb300-dynamo-vllm-disagg-pp4
+  identity:
+    frameworks:
+      vllm: "0.34.1rc1.dev102+gd6f7e5421"
+      dynamo: "92b661bdadc8bc168d0f9e0ac80fd41e357c23a7"
+  # ai-dynamo/dynamo tag v1.6.0-minimax-m3.1-flash-dev.1: the published wheels and Dynamo main import
+  # vLLM KV spec classes that the vLLM nightly removed (ai-dynamo/dynamo#18841).
+  dynamo:
+    install: true
+    source:
+      rev: "92b661bdadc8bc168d0f9e0ac80fd41e357c23a7"
+    request_plane: tcp
+    event_plane: zmq
+    # Dynamo's in-process dynamo.vllm workers, which parse tools and reasoning.
+    sidecar: false
+  slurm:
+    time_limit: "04:00:00"
+  resources:
+    gpu_type: gb300
+    gpus_per_node: 4
+  observability:
+    tachometer:
+      enabled: false
+  health_check:
+    max_attempts: 1440
+    interval_seconds: 5
+  environment:
+    PYTHONHASHSEED: '0'
+  services:
+  - name: etcd
+    type: etcd
+    placement:
+      node: infra
+  frontend:
+    type: dynamo
+    enable_multiple_frontends: false
+    numa_bind: true
+    # KV router that predicts prefix caches from its own routing (no KV events); hard session affinity keeps a
+    # session on its prefill worker and decode DP rank.
+    args:
+      router-mode: kv
+      router-session-affinity-ttl-secs: 14400
+      no-router-kv-events: true
+    env:
+      DYN_ROUTER_SESSION_AFFINITY_MODE: hard
+      DYN_ROUTER_TEMPERATURE: '0'
+      DYN_ROUTER_ACTIVE_REQUEST_EXPIRY_SECS: '3600'
+      DYN_LOG: warn
+      HF_HOME: /hf_hub_cache
+      HF_HUB_CACHE: /hf_hub_cache
+      DYN_TCP_CONNECT_TIMEOUT: '120'
+      DYN_TOKENIZER_CACHE_BYTES: '8000000000'
+      # Dynamo builds from source here; its cudarc crate rejects the image's CUDA 13.5 toolkit,
+      # so build against the 13.3 bindings (cudarc loads libcuda at run time).
+      CUDARC_CUDA_VERSION: '13030'
+      # The PyPI placeholder for aisimulate 0.13.0.dev1 pins a sha256 the hosted wheel no longer matches.
+      PIP_EXTRA_INDEX_URL: https://pypi.nvidia.com
+    # Decode-rank placement by active request count: Dynamo's default decode cost (the rank's resident KV
+    # blocks) ignores the max-num-seqs cap, so with hard affinity it places new sessions on full ranks.
+    router_policy_config:
+      worker_selection:
+        decode: decode-least-active
+        instances:
+        - name: decode-least-active
+          type: dynamo-default-cost-fn
+          parameters:
+            decode_active_request_weight: 10000000.0
+    placement:
+      node: dedicated
+  engine:
+    type: vllm
+    connector: null
+    dp_launch_mode: per_node
+    # Keeps vLLM's automatic NUMA binding (each worker under numactl on its GPU's node), which srtctl's
+    # default --device-ids disables; it needs the spawn start method (worker env below).
+    set_visible_devices: true
+  roles:
+    prefill:
+      kv_events: false
+      env: &worker_env
+        HF_HOME: /hf_hub_cache
+        HF_HUB_CACHE: /hf_hub_cache
+        PYTHONUNBUFFERED: '1'
+        VLLM_ENGINE_READY_TIMEOUT_S: '7200'
+        VLLM_RPC_TIMEOUT: '600000'
+        VLLM_EXECUTE_MODEL_TIMEOUT_SECONDS: '1800'
+        VLLM_HTTP_TIMEOUT_KEEP_ALIVE: '900'
+        VLLM_USE_V2_MODEL_RUNNER: '1'
+        VLLM_RANDOMIZE_DP_DUMMY_INPUTS: '1'
+        VLLM_ALLREDUCE_USE_SYMM_MEM: '0'
+        DYN_TCP_CONNECT_TIMEOUT: '120'
+        CUDARC_CUDA_VERSION: '13030'
+        PIP_EXTRA_INDEX_URL: https://pypi.nvidia.com
+        # NIXL over the RDMA rails, overriding any image or site UCX presets; without them UCX also probes
+        # cuda_ipc over MNNVL or falls back to TCP across trays.
+        UCX_TLS: rc,cuda_copy
+        UCX_NET_DEVICES: '@fabric.rdma-device-ports'
+        UCX_MEMTYPE_CACHE: 'n'
+        UCX_MEMTYPE_REG_WHOLE: 'n'
+        UCX_CUDA_IPC_ENABLE_MNNVL: 'n'
+        UCX_RNDV_PIPELINE_ERROR_HANDLING: 'y'
+        # UCX's transport modules from the NIXL wheel; without them NIXL reports that accelerated IB support
+        # was not found and spends more CPU time per transferred GB.
+        UCX_MODULE_DIR: /usr/local/lib/python3.14/dist-packages/nixl_cu13.libs/ucx
+        # Logging only: UCX prints the protocol and transport it picks per operation.
+        UCX_PROTO_INFO: 'y'
+        # vLLM's automatic NUMA binding needs the spawn start method (engine.set_visible_devices above).
+        VLLM_WORKER_MULTIPROC_METHOD: spawn
+        NCCL_IB_HCA: '@fabric.rdma-devices'
+        NCCL_CUMEM_ENABLE: '1'
+        NCCL_MNNVL_ENABLE: '1'
+        WITH_NVIDIA_PEERMEM: '0'
+      args:
+        served-model-name: nvidia/GLM-5.3-NVFP4
+        # GLM-5.3 emits the GLM-4.7 tool-call format.
+        dyn-tool-call-parser: glm47
+        dyn-reasoning-parser: glm45
+        kv-cache-dtype: fp8
+        # FlashMLA sparse (DSA) attention needs 64-token blocks; the backend is what auto picks on GB300 with
+        # FP8 KV, pinned so every role runs the same one.
+        block-size: 64
+        attention-backend: FLASHINFER_MLA_SPARSE
+        max-model-len: 1048576
+        enable-prefix-caching: true
+        gpu-memory-utilization: 0.9
+        # The AgentX maximum (docs/PR_REVIEW_CHECKLIST.md). vLLM still emits a request's first and final
+        # output at once, so this only cuts streaming overhead; it does not delay first content.
+        stream-interval: 60
+        # Throughput runs replace verification with the golden AL (2.94 at K=3); the drafter still runs.
+        speculative-config: '{"method":"mtp","num_speculative_tokens":3,"draft_sample_method":"greedy","rejection_sample_method":"standard"}'
+        tensor-parallel-size: 1
+        pipeline-parallel-size: 4
+        # NIXL must be a producer with PP > 1, and its 120 s KV lease (default 30 s) outlasts decode-side
+        # waits. Host tier: an exclusive OffloadingConnector region in anonymous memory (/dev/shm is too
+        # small); 766 GiB plus the process memory stays within the 920,000 MiB per-tray DRAM cap.
+        kv-transfer-config: '{"kv_connector":"MultiConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"connectors":[{"kv_connector":"NixlConnector","kv_role":"kv_producer","kv_buffer_device":"cuda","kv_connector_extra_config":{"backends":["UCX"],"kv_lease_duration":120}},{"kv_connector":"OffloadingConnector","kv_role":"kv_both","kv_connector_extra_config":{"cpu_bytes_to_use":822486237184,"block_size":64,"exclusive":true,"host_memory":"anonymous"}}]}}'
+        max-num-seqs: 16
+        max-num-batched-tokens: 16384
+    decode:
+      nodes: 4
+      env:
+        <<: *worker_env
+        NCCL_NVLS_ENABLE: '1'
+      args:
+        served-model-name: nvidia/GLM-5.3-NVFP4
+        dyn-tool-call-parser: glm47
+        dyn-reasoning-parser: glm45
+        kv-cache-dtype: fp8
+        block-size: 64
+        attention-backend: FLASHINFER_MLA_SPARSE
+        max-model-len: 1048576
+        enable-prefix-caching: true
+        gpu-memory-utilization: 0.9
+        stream-interval: 60
+        speculative-config: '{"method":"mtp","num_speculative_tokens":3,"draft_sample_method":"greedy","rejection_sample_method":"standard"}'
+        enable-expert-parallel: true
+        kv-transfer-config: '{"kv_connector":"NixlConnector","kv_role":"kv_both","kv_load_failure_policy":"fail","kv_buffer_device":"cuda","kv_connector_extra_config":{"backends":["UCX"],"kv_lease_duration":120}}'
+        tensor-parallel-size: 1
+        data-parallel-size: 16
+        data-parallel-rpc-port: 13345
+        max-num-batched-tokens: 2048
+        # FULL graphs for uniform decode steps, piecewise ones for admission steps instead of eager.
+        compilation-config: '{"cudagraph_mode":"FULL_AND_PIECEWISE"}'
+  sbatch_directives:
+    cpus-per-task: '144'
+    mem: '0'
+  srun_options:
+    container-remap-root: ''
+  benchmark:
+    env:
+      # Per-(sub)session X-Session-ID: with X-Dynamo-Session-ID aiperf would also send the parent session on
+      # subagents, and Dynamo would bind every subagent of a parent to one prefill worker and decode rank.
+      AIPERF_HTTP_X_DYNAMO_SESSION_ID_FROM_CORRELATION_ID: 'false'
+      AIPERF_HTTP_X_SESSION_ID_FROM_CORRELATION_ID: 'true'
+      AIPERF_USE_DYNAMO_CONV_AWARE_ROUTING: '0'
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'vllm:'
+    placement:
+      node: dedicated
+
+override_6p1d_pp4_dep16_c704: &override_6p1d_pp4_dep16_c704
+  name: glm5.3-gb300-dynamo-vllm-disagg-pp4-6p1d-dep16-c704
+  roles:
+    prefill:
+      nodes: 6
+      env:
+        VLLM_SUF_ADMISSION: '1'
+        VLLM_SUF_AGING: '0'
+        VLLM_SUF_YIELD: '1'
+        VLLM_SUF_YIELD_RETRY_S: '0.5'
+        VLLM_SUF_GUARD_SCAN_BUDGET: '1'
+        VLLM_SUF_GUARD_ALLOC_ONLY: '1'
+        VLLM_SUF_AGE_CAP_S: '120'
+        VLLM_SUF_SMALL_BYPASS: '16384'
+        VLLM_GLM53_SMLA_UNION: '1'
+        VLLM_PRESTORE: '1'
+        VLLM_PRESTORE_LAYERED: '1'
+        VLLM_GLM53_EVICT: slru
+        OMP_NUM_THREADS: '1'
+        OPENBLAS_NUM_THREADS: '1'
+        MKL_NUM_THREADS: '1'
+        VLLM_GLM53_INDEXER: fusedb
+        VLLM_GLM53_IX_DEFINES: IX_BLOCK_SAMPLES
+        VLLM_GLM53_IX_INTERVAL: '32'
+        VLLM_GLM53_PGLUE: '1'
+        VLLM_PPIPE_SWAP: kernel
+      args:
+        # CuTe DSL NVFP4 MoE on prefill; the BF16 MTP layer keeps its own MoE backend.
+        moe-backend: flashinfer_cutedsl
+        max-num-seqs: 64
+    decode:
+      env:
+        VLLM_DP_SOFT_RANK: '1'
+        VLLM_DP_SOFT_RANK_POOL: '4'
+        OMP_NUM_THREADS: '1'
+        OPENBLAS_NUM_THREADS: '1'
+        MKL_NUM_THREADS: '1'
+        VLLM_GLM53_CUTE_SWAPAB: only
+        VLLM_GLM53_CUTE_ROUTE_TILE: '64'
+        VLLM_GLM53_CUTE_EW: '16:15'
+        VLLM_GLM53_GVRFIX_R2: '1'
+        VLLM_KDRAFT_DRAFT_M1: '1'
+        VLLM_KDRAFT_GLUE2: '1'
+        VLLM_KWSFC_FC1: clc+mmaj
+        VLLM_KMOE_TOPK: '1'
+        VLLM_KMOE_TOPK_MIN_ROWS: '49'
+        VLLM_KHTMOE_H1B: '1'
+        VLLM_HTD3_A2A: fix3r
+        VLLM_DVP_COMM_V: '3'
+        VLLM_KDRAFT_GLUE3: '1'
+        VLLM_GLM53_KMLA: 'on'
+        # Quoted: a bare 3:2:16:11 is a YAML 1.1 sexagesimal int.
+        VLLM_KB7E_PF: '3:2:16:11'
+      args:
+        max-num-seqs: 15
+        # More decode KV; prefill-sized graphs capped at 64 tokens.
+        gpu-memory-utilization: 0.97
+        compilation-config: '{"cudagraph_mode":"FULL_AND_PIECEWISE","max_prefill_cudagraph_capture_tokens":64}'
+
+# Evals verify for real (no synthetic acceptance) on the same engine.
+override_6p1d_pp4_dep16_c704_eval: *override_6p1d_pp4_dep16_c704
+
+override_5p1d_pp4_dp8tp4_c544: &override_5p1d_pp4_dp8tp4_c544
+  name: glm5.3-gb300-dynamo-vllm-disagg-pp4-5p1d-dp8tp4-c544
+  roles:
+    prefill:
+      nodes: 5
+      env:
+        VLLM_SUF_ADMISSION: '1'
+        VLLM_SUF_AGING: '0'
+        VLLM_SUF_YIELD: '1'
+        VLLM_SUF_YIELD_RETRY_S: '0.5'
+        VLLM_SUF_GUARD_SCAN_BUDGET: '1'
+        VLLM_SUF_GUARD_ALLOC_ONLY: '1'
+        VLLM_SUF_AGE_CAP_S: '120'
+        VLLM_SUF_SMALL_BYPASS: '16384'
+        VLLM_PRESTORE: '1'
+        VLLM_PRESTORE_LAYERED: '1'
+        VLLM_GLM53_EVICT: slru
+        VLLM_GLM53_SMLA_UNION: '1'
+        OMP_NUM_THREADS: '1'
+        OPENBLAS_NUM_THREADS: '1'
+        MKL_NUM_THREADS: '1'
+        VLLM_GLM53_PGLUE: '1'
+        VLLM_DP_VOCAB_PARALLEL_HEAD: '1'
+        VLLM_GLM53_INDEXER: fusedb
+        VLLM_GLM53_IX_DEFINES: IX_BLOCK_SAMPLES
+        VLLM_GLM53_IX_INTERVAL: '32'
+        VLLM_PPIPE_SWAP: kernel
+      args:
+        speculative-config: '{"method":"mtp","num_speculative_tokens":6,"draft_sample_method":"greedy","rejection_sample_method":"standard"}'
+        # CuTe DSL NVFP4 MoE on prefill; the BF16 MTP layer keeps its own MoE backend.
+        moe-backend: flashinfer_cutedsl
+        max-num-seqs: 64
+        gpu-memory-utilization: 0.95
+    decode:
+      nodes: 8
+      env:
+        VLLM_GLM53_DECODE_GEMM: '1'
+        VLLM_DP_VOCAB_PARALLEL_HEAD: '1'
+        VLLM_GLM53_CUTE_SWAPAB: only
+        VLLM_GLM53_CUTE_ROUTE_TILE: '64'
+        VLLM_GLM53_CUTE_EW: '16:15'
+        VLLM_KMOE_CLOSE_EARLY: '1'
+        VLLM_KMOE_TOPK: '1'
+        VLLM_GLM53_KMLA: 'on'
+        VLLM_GLM53_KMLA_HEADS: '16'
+      args:
+        speculative-config: '{"method":"mtp","num_speculative_tokens":6,"draft_sample_method":"greedy","rejection_sample_method":"standard"}'
+        tensor-parallel-size: 4
+        data-parallel-size: 8
+        max-num-seqs: 16
+        # More decode KV; prefill-sized graphs capped at 128 tokens.
+        gpu-memory-utilization: 0.97
+        compilation-config: '{"cudagraph_mode":"FULL_AND_PIECEWISE","max_prefill_cudagraph_capture_tokens":128}'
+
+# Evals verify for real (no synthetic acceptance) on the same engine.
+override_5p1d_pp4_dp8tp4_c544_eval: *override_5p1d_pp4_dp8tp4_c544
+
+override_4p1d_pp4_dp8tp4_c312: &override_4p1d_pp4_dp8tp4_c312
+  name: glm5.3-gb300-dynamo-vllm-disagg-pp4-4p1d-dp8tp4-c312
+  roles:
+    prefill:
+      nodes: 4
+      env:
+        VLLM_SUF_ADMISSION: '1'
+        VLLM_SUF_AGING: '3000'
+        VLLM_SUF_YIELD: '1'
+        VLLM_DP_VOCAB_PARALLEL_HEAD: '1'
+      args:
+        speculative-config: '{"method":"mtp","num_speculative_tokens":6,"draft_sample_method":"greedy","rejection_sample_method":"standard"}'
+    decode:
+      nodes: 8
+      env:
+        VLLM_GLM53_DECODE_GEMM: '1'
+        VLLM_DP_VOCAB_PARALLEL_HEAD: '1'
+        VLLM_GLM53_CUTE_SWAPAB: only
+        VLLM_KMOE_CLOSE_EARLY: '1'
+        VLLM_KMOE_TOPK: '1'
+        VLLM_GLM53_KMLA: 'on'
+        VLLM_GLM53_KMLA_HEADS: '16'
+      args:
+        speculative-config: '{"method":"mtp","num_speculative_tokens":6,"draft_sample_method":"greedy","rejection_sample_method":"standard"}'
+        tensor-parallel-size: 4
+        data-parallel-size: 8
+        max-num-seqs: 10
+
+# Evals verify for real (no synthetic acceptance) on the same engine.
+override_4p1d_pp4_dp8tp4_c312_eval: *override_4p1d_pp4_dp8tp4_c312
+
+override_2p1d_pp4_dp8tp4_c150: &override_2p1d_pp4_dp8tp4_c150
+  name: glm5.3-gb300-dynamo-vllm-disagg-pp4-2p1d-dp8tp4-c150
+  roles:
+    prefill:
+      nodes: 2
+      env:
+        VLLM_SUF_ADMISSION: '1'
+        VLLM_SUF_AGING: '3000'
+        VLLM_SUF_YIELD: '1'
+        VLLM_DP_VOCAB_PARALLEL_HEAD: '1'
+      args:
+        speculative-config: '{"method":"mtp","num_speculative_tokens":6,"draft_sample_method":"greedy","rejection_sample_method":"standard"}'
+    decode:
+      nodes: 8
+      env:
+        VLLM_GLM53_DECODE_GEMM: '1'
+        VLLM_DP_VOCAB_PARALLEL_HEAD: '1'
+        VLLM_GLM53_CUTE_SWAPAB: only
+      args:
+        speculative-config: '{"method":"mtp","num_speculative_tokens":6,"draft_sample_method":"greedy","rejection_sample_method":"standard"}'
+        tensor-parallel-size: 4
+        data-parallel-size: 8
+        max-num-seqs: 6
+
+# Evals verify for real (no synthetic acceptance) on the same engine.
+override_2p1d_pp4_dp8tp4_c150_eval: *override_2p1d_pp4_dp8tp4_c150
+
+override_3p1d_pp4_dp8tp4_c140: &override_3p1d_pp4_dp8tp4_c140
+  name: glm5.3-gb300-dynamo-vllm-disagg-pp4-3p1d-dp8tp4-c140
+  roles:
+    prefill:
+      nodes: 3
+      env:
+        VLLM_SUF_ADMISSION: '1'
+        VLLM_SUF_AGING: '3000'
+        VLLM_SUF_YIELD: '1'
+        VLLM_DP_VOCAB_PARALLEL_HEAD: '1'
+      args:
+        speculative-config: '{"method":"mtp","num_speculative_tokens":6,"draft_sample_method":"greedy","rejection_sample_method":"standard"}'
+    decode:
+      nodes: 8
+      env:
+        VLLM_GLM53_DECODE_GEMM: '1'
+        VLLM_DP_VOCAB_PARALLEL_HEAD: '1'
+        VLLM_GLM53_CUTE_SWAPAB: only
+        VLLM_GLM53_CUTE_ROUTE_TILE: '64'
+        VLLM_GLM53_CUTE_EW: '16:15'
+        VLLM_GLM53_KMLA: 'on'
+        VLLM_GLM53_KMLA_HEADS: '16'
+        VLLM_KMOE_CLOSE_EARLY: '1'
+        VLLM_KMOE_TOPK: '1'
+      args:
+        speculative-config: '{"method":"mtp","num_speculative_tokens":6,"draft_sample_method":"greedy","rejection_sample_method":"standard"}'
+        tensor-parallel-size: 4
+        data-parallel-size: 8
+        max-num-seqs: 5
+
+# Evals verify for real (no synthetic acceptance) on the same engine.
+override_3p1d_pp4_dp8tp4_c140_eval: *override_3p1d_pp4_dp8tp4_c140
+
+override_3p1d_pp4_dp8tp4_c112: &override_3p1d_pp4_dp8tp4_c112
+  name: glm5.3-gb300-dynamo-vllm-disagg-pp4-3p1d-dp8tp4-c112
+  roles:
+    prefill:
+      nodes: 3
+      env:
+        VLLM_SUF_ADMISSION: '1'
+        VLLM_SUF_AGING: '3000'
+        VLLM_SUF_YIELD: '1'
+        VLLM_DP_VOCAB_PARALLEL_HEAD: '1'
+      args:
+        speculative-config: '{"method":"mtp","num_speculative_tokens":6,"draft_sample_method":"greedy","rejection_sample_method":"standard"}'
+    decode:
+      nodes: 8
+      env:
+        VLLM_GLM53_DECODE_GEMM: '1'
+        VLLM_DP_VOCAB_PARALLEL_HEAD: '1'
+        VLLM_GLM53_CUTE_SWAPAB: only
+        VLLM_GLM53_CUTE_ROUTE_TILE: '64'
+        VLLM_GLM53_CUTE_EW: '16:15'
+      args:
+        speculative-config: '{"method":"mtp","num_speculative_tokens":6,"draft_sample_method":"greedy","rejection_sample_method":"standard"}'
+        tensor-parallel-size: 4
+        data-parallel-size: 8
+        max-num-seqs: 4
+
+# Evals verify for real (no synthetic acceptance) on the same engine.
+override_3p1d_pp4_dp8tp4_c112_eval: *override_3p1d_pp4_dp8tp4_c112
+
+override_2p1d_pp4_dp8tp4_c48: &override_2p1d_pp4_dp8tp4_c48
+  name: glm5.3-gb300-dynamo-vllm-disagg-pp4-2p1d-dp8tp4-c48
+  roles:
+    prefill:
+      nodes: 2
+      env:
+        VLLM_SUF_ADMISSION: '1'
+        VLLM_SUF_AGING: '3000'
+        VLLM_SUF_YIELD: '1'
+        VLLM_DP_VOCAB_PARALLEL_HEAD: '1'
+      args:
+        speculative-config: '{"method":"mtp","num_speculative_tokens":6,"draft_sample_method":"greedy","rejection_sample_method":"standard"}'
+    decode:
+      nodes: 8
+      env:
+        VLLM_GLM53_DECODE_GEMM: '1'
+        VLLM_DP_VOCAB_PARALLEL_HEAD: '1'
+        VLLM_GLM53_CUTE_SWAPAB: only
+      args:
+        speculative-config: '{"method":"mtp","num_speculative_tokens":6,"draft_sample_method":"greedy","rejection_sample_method":"standard"}'
+        tensor-parallel-size: 4
+        data-parallel-size: 8
+        max-num-seqs: 3
+
+# Evals verify for real (no synthetic acceptance) on the same engine.
+override_2p1d_pp4_dp8tp4_c48_eval: *override_2p1d_pp4_dp8tp4_c48
