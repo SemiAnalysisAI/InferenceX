@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 
 import pytest
-from hypothesis import given, strategies as st
+from hypothesis import example, given, strategies as st
 
 from infx.results.artifacts import agentic_key
 from infx.results.eval_artifacts import (
@@ -1513,6 +1513,8 @@ def kv_offload_setting(mode, backend):
 @given(
     st.tuples(KV_OFFLOADING, JSON_VALUES), st.tuples(KV_OFFLOADING, JSON_VALUES), st.booleans()
 )
+@example(("dram", {"name": "lmcache"}), ("dram", [["name", "lmcache"]]), False)
+@example(("ssd", [{}]), ("ssd", [[]]), True)
 def test_agentic_identities_differ_exactly_when_the_kv_offload_settings_differ(
     a, b, multinode
 ) -> None:
