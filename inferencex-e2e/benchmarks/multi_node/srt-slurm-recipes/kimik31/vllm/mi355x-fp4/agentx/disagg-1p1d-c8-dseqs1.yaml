@@ -1,6 +1,6 @@
 # Crusoe m6 point pd2m6c8s1_1128 (P90 interactivity 353 tok/s/user, 2,534 tok/s/GPU) as an SA recipe:
 # 1P1D c8, prefill TP8 DCP8 eager, decode TP8 max-num-seqs 1 with decode_backend latency_specialized,
-# DSpark num_speculative_tokens 7, MoRIIO READ mode, no KV offload, consistent_hash router.
+# DSpark num_speculative_tokens 7, MoRIIO WRITE mode (the m6 run used READ), no KV offload, consistent_hash router.
 # Launch scaffolding (setup script, NIC placeholders, caches) from disagg-shardq576-1p3d-ms6.yaml.
 schema: 2
 identity:
@@ -82,7 +82,7 @@ roles:
       max-num-batched-tokens: 16384
       long-prefill-token-threshold: 4096
       additional-config: '{"kda_prefill_backend":"fused"}'
-      kv-transfer-config: '{"kv_connector":"MoRIIOConnector","kv_role":"kv_producer","kv_load_failure_policy":"fail","kv_connector_extra_config":{"backend":"rdma","read_mode":true,"defer_timeout":3600,"use_dmabuf_kv":true}}'
+      kv-transfer-config: '{"kv_connector":"MoRIIOConnector","kv_role":"kv_producer","kv_load_failure_policy":"fail","kv_connector_extra_config":{"backend":"rdma","read_mode":false,"defer_timeout":3600,"use_dmabuf_kv":true}}'
     env:
       VLLM_ROCM_USE_AITER: '1'
       VLLM_USE_V2_MODEL_RUNNER: '1'
@@ -173,7 +173,7 @@ roles:
       max-num-batched-tokens: 512
       additional-config: '{"kda_prefill_backend":"fused","decode_backend":"latency_specialized"}'
       compilation-config: '{"mode":3,"cudagraph_mode":"FULL_AND_PIECEWISE","max_cudagraph_capture_size":16,"custom_ops":["+fused_rms_norm_gated"],"cudagraph_capture_sizes":[2,4,6,8,10,12,14,16]}'
-      kv-transfer-config: '{"kv_connector":"MoRIIOConnector","kv_role":"kv_consumer","kv_load_failure_policy":"fail","kv_connector_extra_config":{"backend":"rdma","read_mode":true,"defer_timeout":3600,"use_dmabuf_kv":true}}'
+      kv-transfer-config: '{"kv_connector":"MoRIIOConnector","kv_role":"kv_consumer","kv_load_failure_policy":"fail","kv_connector_extra_config":{"backend":"rdma","read_mode":false,"use_dmabuf_kv":true}}'
     env:
       VLLM_ROCM_USE_AITER: '1'
       VLLM_USE_V2_MODEL_RUNNER: '1'
