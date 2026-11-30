@@ -1104,7 +1104,7 @@ esac
                                    **dict.fromkeys(self.shards[1:], "rc=0")}, output)
 
 
-_SEPARATORS = st.sampled_from(list(" \t\n:,;()[]<>\"'/@|="))
+_SEPARATORS = st.sampled_from(list(" \t\n:,;()[]<>\"'/@|=_"))
 # Upper-case words and long numbers, which no mask may touch.
 _WORDS = st.from_regex(r"[G-Z]{1,6}", fullmatch=True) | st.integers(10**4, 10**8).map(str)
 _IPV4 = st.tuples(*[st.integers(0, 255)] * 4).map(lambda octets: ".".join(map(str, octets)))
