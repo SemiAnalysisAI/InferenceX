@@ -9,6 +9,7 @@ client. Each concurrency selects its own override:
 | Concurrency | Maximum running requests | Decode monokernel | PLE table | Host KV store |
 | ---: | ---: | --- | --- | ---: |
 | 1, 2, 4, 8 | 1 | on | GPU | 200 GB |
+| 4, 8 | 2 | on | GPU | 200 GB |
 | 20 | 6 | off | GPU | 200 GB |
 | 36 | 12 | off | pinned host | 200 GB |
 | 56 | 35 | off | pinned host | 200 GB |
@@ -22,8 +23,11 @@ three MTP steps and four verify tokens. The MTP draft steps reuse the target
 step's QSA top-k selection (`index_share_for_mtp_iteration`).
 
 From concurrency 1 to 8 the running cap is 1 and `decode-monokernel` runs
-each decoder layer's decode step as one persistent kernel launch, which
-lowers time per output token at the cost of time to first token. From 36 up,
+each decoder layer's decode step as one persistent kernel launch, so every
+decode step serves one request at the single-request rate and the other
+sessions wait for their first token. Concurrency 4 and 8 also run with a
+running cap of 2, two requests per monokernel launch: queued sessions reach
+their first token sooner, at a lower per-user decode rate. From 36 up,
 the 51.2 GB PLE table stays in pinned host memory (`ple_offload_embedding`)
 so that HBM holds more KV cache.
 
@@ -60,5 +64,5 @@ Eval-only runs remove synthetic acceptance and verify for real with the
 recipe's `triton` sampler, since ROCm has no FlashInfer sampler. Acceptance
 lengths are not stored in the recipe.
 
-The full MI355X sweep and real-verification evals must qualify all nine
+The full MI355X sweep and real-verification evals must qualify all eleven
 points before merging.

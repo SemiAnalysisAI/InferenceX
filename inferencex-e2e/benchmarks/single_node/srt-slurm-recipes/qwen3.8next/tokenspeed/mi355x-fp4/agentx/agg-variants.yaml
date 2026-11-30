@@ -140,6 +140,30 @@ override_tp1_c8:
     env:
       CONC: '8'
 
+override_tp1_c4_cap2:
+  roles:
+    agg:
+      args:
+        # Two requests per monokernel launch: queued sessions reach their first token
+        # sooner than under a running cap of 1, at a lower per-user decode rate.
+        decode-monokernel: true
+        max-num-seqs: 2
+        max-cudagraph-capture-size: 2
+  benchmark:
+    env:
+      CONC: '4'
+
+override_tp1_c8_cap2:
+  roles:
+    agg:
+      args:
+        decode-monokernel: true
+        max-num-seqs: 2
+        max-cudagraph-capture-size: 2
+  benchmark:
+    env:
+      CONC: '8'
+
 override_tp1_c20:
   roles:
     agg:
