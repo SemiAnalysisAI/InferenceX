@@ -1,9 +1,13 @@
-"""PyYAML loading that parses each repeated text once per process."""
+"""PyYAML loading on libyaml that parses each repeated text once per process."""
 
 from __future__ import annotations
 
+import contextlib
 import functools
-from collections.abc import Iterator
+import io
+import threading
+from collections import OrderedDict
+from collections.abc import Callable, Iterator
 from typing import IO, Any
 
 import yaml
@@ -14,29 +18,143 @@ from infx import fastcopy
 
 _MERGE_TAG = "tag:yaml.org,2002:merge"
 _VALUE_TAG = "tag:yaml.org,2002:value"
-_CACHED_TEXT_CHARACTERS = 128 * 1024
+_CACHED_TEXTS = 512
+_NATIVE_DEPTH = 200
+_LOADER_TABLES = (
+    "yaml_constructors",
+    "yaml_multi_constructors",
+    "yaml_implicit_resolvers",
+    "yaml_path_resolvers",
+)
 
 
-@functools.lru_cache(maxsize=512)
-def _parse(text: str, loader: type) -> Any:
-    """Return ``yaml.load(text, Loader=loader)``, parsed once per text and loader."""
-    return yaml.load(text, Loader=loader)  # noqa: S506
+class _TooDeepError(Exception):
+    """A document nests deeper than ``_NATIVE_DEPTH`` nodes."""
+
+
+class _NativeLoader(yaml.CSafeLoader):
+    """libyaml's safe loader that stops composing a document nested deeper than
+    ``_NATIVE_DEPTH`` nodes, before libyaml's recursion can exhaust the C stack."""
+
+    _depth = 0
+
+    def descend_resolver(self, current_node: Any, current_index: Any) -> None:
+        """Count one more level of nesting, raising ``_TooDeepError`` past the limit."""
+        self._depth += 1
+        if self._depth > _NATIVE_DEPTH:
+            raise _TooDeepError
+        super().descend_resolver(current_node, current_index)
+
+    def ascend_resolver(self) -> None:
+        """Count one level of nesting less."""
+        self._depth -= 1
+        super().ascend_resolver()
+
+
+_twins: dict[type, type] = {}
+
+
+def _native_twin(loader: type) -> type | None:
+    """A libyaml loader that shares ``loader``'s constructors and resolvers, or None when
+    ``loader`` is not a safe loader of this module or libyaml is missing."""
+    if loader not in _NATIVE_LOADERS or not yaml.__with_libyaml__:
+        return None
+    twin = _twins.get(loader)
+    if twin is None or any(
+        getattr(twin, name) is not getattr(loader, name) for name in _LOADER_TABLES
+    ):
+        tables = {name: getattr(loader, name) for name in _LOADER_TABLES}
+        twin = _twins[loader] = type(loader.__name__, (_NativeLoader,), tables)
+    return twin
+
+
+def _replay(stream: IO[Any], data: str | bytes) -> IO[Any]:
+    """A stream that gives ``data`` again under ``stream``'s name, as PyYAML marks name it."""
+    replay: IO[Any] = io.StringIO(data) if isinstance(data, str) else io.BytesIO(data)
+    if hasattr(stream, "name"):
+        replay.name = stream.name  # type: ignore[misc]
+    return replay
+
+
+def _scanned_alike(text: str) -> bool:
+    """Whether libyaml's scanner reads ``text`` as PyYAML's does: PyYAML rejects tabs in places
+    libyaml accepts them, ends a plain scalar in a flow collection at a question mark, and reads
+    a byte order mark after the start as content."""
+    return (
+        "\t" not in text
+        and "\ufeff" not in text
+        and not ("?" in text and ("[" in text or "{" in text))
+    )
+
+
+def _yaml_load(stream: str | bytes | IO[Any], loader: type) -> Any:
+    """Return what ``yaml.load(stream, Loader=loader)`` returns or raises.
+
+    The safe loaders of this module parse text that both scanners read alike on libyaml, with
+    the same constructors and resolvers. A document libyaml cannot load, or one nested deeper
+    than ``_NATIVE_DEPTH`` nodes, is parsed again by PyYAML's own loader: errors keep PyYAML's
+    wording, marks and snippets, and a document too deep for PyYAML's recursive composer still
+    fails as it does there.
+    """
+    twin = _native_twin(loader)
+    if twin is None:
+        return yaml.load(stream, Loader=loader)  # noqa: S506
+    if isinstance(stream, (str, bytes)):
+        data, retry = stream, stream
+    else:
+        data = stream.read()
+        retry = _replay(stream, data)
+    if isinstance(data, str) and _scanned_alike(data):
+        with contextlib.suppress(Exception):
+            return yaml.load(data, Loader=twin)  # noqa: S506
+    return yaml.load(retry, Loader=loader)  # noqa: S506
+
+
+_parsed: OrderedDict[tuple[str, type], Any] = OrderedDict()
+_parsed_lock = threading.Lock()
+
+
+def _parse(text: str, stream: Callable[[], str | IO[str]], loader: type) -> Any:
+    """Return ``yaml.load(stream(), Loader=loader)`` for a ``stream()`` that holds ``text``.
+
+    Each text is parsed once per process and loader while it is among the last 512 parsed, and
+    a ``SafeLoader`` text takes the value ``UniqueKeySafeLoader`` built from it, the same value
+    wherever that stricter loader accepts a text. Only values are kept: a text that fails raises
+    again on every load.
+    """
+    keys = [(text, loader), *([(text, UniqueKeySafeLoader)] if loader is yaml.SafeLoader else [])]
+    with _parsed_lock:
+        for key in keys:
+            if key in _parsed:
+                _parsed.move_to_end(key)
+                return _parsed[key]
+    value = _yaml_load(stream(), loader)
+    with _parsed_lock:
+        _parsed[text, loader] = value
+        if len(_parsed) > _CACHED_TEXTS:
+            _parsed.popitem(last=False)
+    return value
 
 
 def load(stream: str | IO[str], loader: type = yaml.SafeLoader) -> Any:
     """Return what ``yaml.load(stream, Loader=loader)`` returns or raises.
 
-    A ``str`` of at most 128 KiB is parsed once per process and loader, and every call gets a
-    fresh deep copy. Streams and larger texts are parsed on each call. Constructors added to a
-    loader after it parsed a text do not apply to that cached text.
+    A ``str``, or the text a text stream holds, is parsed once per process and loader, and
+    every call gets a fresh deep copy. Constructors added to a loader after it parsed a text do
+    not apply to that cached text. Other streams are parsed on each call.
     """
-    if type(stream) is not str or len(stream) > _CACHED_TEXT_CHARACTERS:
-        return yaml.load(stream, Loader=loader)  # noqa: S506
-    value = _parse(stream, loader)
+    if type(stream) is str:
+        text, replay = stream, functools.partial(str, stream)
+    elif isinstance(stream, io.TextIOBase):
+        text = stream.read()
+        replay = functools.partial(_replay, stream, text)
+    else:
+        return _yaml_load(stream, loader)
+    value = _parse(text, replay, loader)
     try:
         return fastcopy.deepcopy(value)
     except RecursionError:
-        return yaml.load(stream, Loader=loader)  # noqa: S506
+        return _yaml_load(replay(), loader)
 
 
 def safe_load(stream: str | IO[str]) -> Any:
@@ -144,3 +262,5 @@ def construct_unique_safe_set(loader: UniqueKeySafeLoader, node: yaml.Node) -> I
 UniqueKeyLoader.add_constructor(BaseResolver.DEFAULT_MAPPING_TAG, construct_unique_mapping)
 UniqueKeySafeLoader.add_constructor(BaseResolver.DEFAULT_MAPPING_TAG, construct_unique_safe_mapping)
 UniqueKeySafeLoader.add_constructor("tag:yaml.org,2002:set", construct_unique_safe_set)
+
+_NATIVE_LOADERS = frozenset({yaml.SafeLoader, UniqueKeyLoader, UniqueKeySafeLoader})

@@ -15,8 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import yaml
-
+from infx import yamlio
 from infx.config import MASTER_CONFIGS, repository_root
 
 FACTS_VERSION = 1
@@ -48,7 +47,7 @@ def criteria_catalog(root: Path) -> dict[str, frozenset[str]]:
                 collect(item)
 
     for config in MASTER_CONFIGS:
-        collect(yaml.safe_load((root / config).read_text()))
+        collect(yamlio.safe_load((root / config).read_text()))
     return {field: frozenset(found) for field, found in values.items()}
 
 

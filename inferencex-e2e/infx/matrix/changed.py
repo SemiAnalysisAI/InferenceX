@@ -19,6 +19,7 @@ from .revision import NESTED_PROJECT, REPOSITORY_PATHS, SNAPSHOT_PATHS, Revision
 from .validation import config_root, load_config_files, load_runner_file
 
 Matrix = dict[str, tuple[dict[tuple[str, int], dict[str, Any]], list[str]]]
+VIDEO_FLAGS = ["--no-evals", "--scenario-type", "video-generation"]
 
 
 def _points(rows: list[dict], root: Path) -> tuple[dict, list[str]]:
@@ -56,17 +57,17 @@ def head_matrix(master: dict, runners: dict, root: Path) -> Matrix:
     return {key: config_points(key, master, runners, root) for key in master}
 
 
-def _base_video_points(revision: Revision, key: str, single: str) -> tuple[dict, list[str]]:
-    """The video points of config ``key`` at ``revision``, or its generator's failure as an error.
+def _base_video_points(
+    rows: list[dict] | subprocess.CalledProcessError, root: Path
+) -> tuple[dict, list[str]]:
+    """The video points of a config key at a revision rooted at ``root``, or its generator's
+    failure as an error.
 
     That generator exits when a video recipe cannot be bound, where head records the error per key.
     """
-    flags = ["--no-evals", "--scenario-type", "video-generation"]
-    try:
-        rows = revision.generate([key], flags, [single])
-    except subprocess.CalledProcessError as error:
-        return {}, [error.stderr.strip().rsplit("\n", 1)[-1]]
-    return _points(rows, revision.root)
+    if isinstance(rows, subprocess.CalledProcessError):
+        return {}, [rows.stderr.strip().rsplit("\n", 1)[-1]]
+    return _points(rows, root)
 
 
 def same_inputs(ref: str, revision: Revision, config_files: list[str], runner_config: str) -> bool:
@@ -129,20 +130,34 @@ def base_matrix(
         singles = {key: configs / f"changed-{index}.yaml" for index, key in enumerate(master)}
 
         def generate(keys: list[str]) -> Matrix:
-            """Run ``ref``'s generator for each of ``keys`` and return their points."""
+            """Run ``ref``'s generator for each of ``keys`` and return their points.
+
+            The video scenarios of each key run as their own requests, whose failures are recorded
+            as the key's errors.
+            """
             if not keys:
                 return {}
             for key in keys:
                 singles[key].write_text(yaml.safe_dump({key: master[key]}, sort_keys=False))
-            requests = [([key], ["--no-evals"], [str(singles[key])]) for key in keys]
-            rows = revision.generate_each(requests, os.cpu_count() or 1)
+            video_keys = [
+                key for key in keys if "video-generation" in master[key].get("scenarios", {})
+            ]
+            requests = [
+                *(([key], ["--no-evals"], [str(singles[key])]) for key in keys),
+                *(([key], VIDEO_FLAGS, [str(singles[key])]) for key in video_keys),
+            ]
+            workers = os.cpu_count() or 1
+            if video_keys:
+                failures = range(len(keys), len(requests))
+                rows = revision.generate_each(requests, workers, failures=failures)
+            else:
+                rows = revision.generate_each(requests, workers)
+            video = dict(zip(video_keys, rows[len(keys) :], strict=True))
             generated: Matrix = {}
-            for key, key_rows in zip(keys, rows, strict=True):
+            for key, key_rows in zip(keys, rows[: len(keys)], strict=True):
                 points, errors = _points(key_rows, revision.root)
-                if "video-generation" in master[key].get("scenarios", {}):
-                    video_points, video_errors = _base_video_points(
-                        revision, key, str(singles[key])
-                    )
+                if key in video:
+                    video_points, video_errors = _base_video_points(video[key], revision.root)
                     points.update(video_points)
                     errors.extend(video_errors)
                 generated[key] = (points, errors)

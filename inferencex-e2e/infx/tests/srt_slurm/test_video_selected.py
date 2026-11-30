@@ -342,3 +342,38 @@ def test_fragment_extends_the_shared_blocks_and_may_not_restate_their_keys(tmp_p
     ):
         with pytest.raises(ValueError, match=f"agg-tp1.yaml: remove {refusal}"):
             compose(declared, **blocks)
+
+
+def test_load_spec_follows_edits_to_the_spec_and_its_helper(tmp_path):
+    specs = tmp_path / "video-generation" / "specs"
+    specs.mkdir(parents=True)
+    helper = (
+        "import json\n"
+        "from pathlib import Path\n"
+        "def load_spec(path):\n"
+        "    return json.loads(Path(path).read_text())\n"
+        "def plan_for(spec, set_id):\n"
+        "    return {'set': set_id, 'frames': spec['sets'][set_id]}\n"
+        "def plan_sha256(plan):\n"
+        "    return 'sha-{frames}'.format(**plan)\n"
+    )
+    (specs / "video_spec.py").write_text(helper)
+    spec = specs / "s.yaml"
+    root = tmp_path / "inferencex-e2e"
+
+    spec.write_text('{"sets": {"a": 8}}')
+    first = video.load_spec("s.yaml", root=root, set_id="a")
+    first["plan"]["frames"] = 0
+    again = video.load_spec("s.yaml", root=root, set_id="a")
+    spec.write_text('{"sets": {"a": 16}}')
+    edited_spec = video.load_spec("s.yaml", root=root, set_id="a")
+    (specs / "video_spec.py").write_text(helper.replace("'sha-{frames}'", "'v2-{frames}'"))
+    edited_helper = video.load_spec("s.yaml", root=root, set_id="a")
+    spec.write_text('{"sets": {"a": 8}}')
+
+    assert (again, edited_spec, edited_helper, video.load_spec("s.yaml", root=root, set_id="a")) == (
+        {"plan": {"set": "a", "frames": 8}, "plan_sha256": "sha-8"},
+        {"plan": {"set": "a", "frames": 16}, "plan_sha256": "sha-16"},
+        {"plan": {"set": "a", "frames": 16}, "plan_sha256": "v2-16"},
+        {"plan": {"set": "a", "frames": 8}, "plan_sha256": "v2-8"},
+    )

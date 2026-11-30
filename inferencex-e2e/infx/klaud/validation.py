@@ -61,8 +61,7 @@ def canonical_matrix(repository: str, head: str, family: str) -> dict:
     Candidate source is data only. A future generator-policy change can require manual
     inspection of an older run; it cannot silently waive points or required evals.
     """
-    import yaml
-
+    from infx import yamlio
     from infx.matrix.fingerprint import recipe_fingerprint
     from infx.matrix.generate import generate_test_config_sweep, mark_eval_entries
     from infx.matrix.validation import (
@@ -75,8 +74,8 @@ def canonical_matrix(repository: str, head: str, family: str) -> dict:
     OwnedCandidate(id="0" * 16 + "-" + "0" * 16, family=family, base=head)
     source, keys = family.split(":", 1)[0], family_keys(family)
     prefix = project_prefix(repository, head)
-    master = yaml.safe_load(github.file_at(repository, head, prefix + source))
-    runners = yaml.safe_load(github.file_at(repository, head, prefix + "configs/runners.yaml"))
+    master = yamlio.safe_load(github.file_at(repository, head, prefix + source))
+    runners = yamlio.safe_load(github.file_at(repository, head, prefix + "configs/runners.yaml"))
     family_config = {key: master[key] for key in keys}
     with tempfile.TemporaryDirectory(prefix="klaud-recipes-") as temp:
         root = Path(temp)
@@ -175,11 +174,13 @@ def producer_keys(producer: Revision, family: str) -> list[str]:
     """
     import yaml
 
+    from infx import yamlio
+
     present: set[str] = set()
     for path in map(Path, producer.master_configs):
         if path.is_file():
             try:
-                master = yaml.safe_load(path.read_text())
+                master = yamlio.safe_load(path.read_text())
             except yaml.YAMLError as error:
                 raise ValueError(f"{path.name} is not valid YAML") from error
             if isinstance(master, dict):
