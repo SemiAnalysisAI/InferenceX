@@ -13586,11 +13586,13 @@
   description:
     - "Add Qwen3.8-Flash-Next FP8 SGLang AgentX with native NEXTN MTP on MI355X (lmsysorg/sglang-rocm:v0.5.23-rocm10-mi35x-20261128, digest-pinned, no patches). TP1 with the aiter attention backend on GPU KV at concurrency 1, 2, 4, 8, 12 and 16; TP1 with FP8 E4M3 target/draft KV and HiCache DRAM offload (298 GB) at 24 and 48. Admission and decode CUDA graphs are 2x CONC."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5292
+
+- config-keys:
     - dsv41flash-fp4-b200-vllm-agentic-dspark
   scenario-type:
     - agentic-coding
   description:
     - "Move the image from vllm/vllm-openai:cu134-nightly-40941f2c4ba96fba0a7e282a5355e89cd74d9ac5 (vLLM 0.33.0rc1.dev573+g40941f2c4, CUDA 13.4, built 2026-11-03) to vllm/vllm-openai:cu135-nightly-70b67cf80585b671b57ea748232ff6c68e7ba4d7 (vLLM 0.34.1rc1.dev319+g70b67cf80, CUDA 13.5, built 2026-11-28)."
     - "The recipe, search space and every engine argument are unchanged, so this is an image-only A/B and all points are regenerated on the new image."
-    - "Measured on the B200 single-node DP8/EP8 point at concurrency 576 with the AgentX client (3600 s cold, kv-offloading none, one replica): six cold gates on the new image give 3,252,778-3,271,498 tok/s (mean 3,266,190, 0.6% spread). The published image rerun on the same node under the same protocol gives 3,093,248 tok/s (99.5% of the published row, median of seven gates; best gate 3,108,725 = 100.03%), so the image accounts for about +5.7% node-matched. Mean TTFT p50 falls from about 2,440 ms to about 1,965 ms and requests rise from about 79.7k to about 82.8k at the same concurrency."
+    - "Measured on the B200 single-node DP8/EP8 point at concurrency 576 with the AgentX client (3600 s cold, kv-offloading none, one replica): six cold gates on the new image give 3,252,778-3,271,498 tok/s (mean 3,266,191, 0.6% spread). The published image rerun on the same node under the same protocol gives 3,092,806 tok/s (99.5% of the published row, median of eight gates; best gate 3,108,725 = 100.03%), so the image accounts for about +5.7% node-matched. Median TTFT p50 falls from 2,451 ms to 1,960 ms and completed requests rise from 79,212 to 82,762 at the same concurrency."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5296
