@@ -13586,3 +13586,11 @@
   description:
     - "Add Qwen3.8-Flash-Next FP8 SGLang AgentX with native NEXTN MTP on MI355X (lmsysorg/sglang-rocm:v0.5.23-rocm10-mi35x-20261128, digest-pinned, no patches). TP1 with the aiter attention backend on GPU KV at concurrency 1, 2, 4, 8, 12 and 16; TP1 with FP8 E4M3 target/draft KV and HiCache DRAM offload (298 GB) at 24 and 48. Admission and decode CUDA graphs are 2x CONC."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5292
+
+- config-keys:
+    - qwen3.8next-fp4-mi355x-tokenspeed-agentic-mtp
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add Qwen3.8-Flash-Next Quark MXFP4 (FP8 attention, FP8 PLE) TokenSpeed AgentX with native MTP (3 steps, 4 verify tokens) on MI355X with the 20261130 nightly wheels and the digest-pinned ROCm 7.2.4 runner image. TP1 with FP8 E4M3 KV and a kvstore host KV cache (200 GB, 300 GB at concurrency 108) at concurrency 1, 2, 4, 8, 20, 36, 56, 80 and 108: the decode monokernel with one running request at 1 to 8, and the PLE table in pinned host memory from 36."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5298
