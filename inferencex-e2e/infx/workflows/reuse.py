@@ -338,7 +338,6 @@ def main() -> int:
                 source = {
                     "source_run_id": str(run["id"]),
                     "source_run_attempt": str(run.get("run_attempt") or "1"),
-                    "source_head_sha": source_head_sha(args.repo, run, token),
                 }
             outputs = result(
                 enabled=False,

@@ -156,7 +156,6 @@ jobs:
             skip-pr-sweep: ${{ steps.gate.outputs.skip-pr-sweep }}
             source-run-id: ${{ steps.gate.outputs.reuse-source-run-id }}
             source-run-attempt: ${{ steps.gate.outputs.reuse-source-run-attempt }}
-            source-head-sha: ${{ steps.gate.outputs.reuse-source-head-sha }}
         steps:
             - name: Checkout code
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -180,15 +179,15 @@ jobs:
                     --ref "${GITHUB_REF}" \
                     --workflow-id "run-sweep.yml"
 
-    # Merge Ingest's video validation, run before merge: a push after /use that changes a
-    # video row fails here instead of leaving the merge with nothing to publish.
+    # A push after /use that changes a video row fails here instead of leaving the merge with
+    # nothing to publish. The reused run's validate-video-results job already checked its bundles.
     video-reuse-check:
         name: video-reuse-check
         needs: reuse-sweep-gate
         if: needs.reuse-sweep-gate.outputs.skip-pr-sweep == 'true'
         runs-on: ubuntu-latest
         permissions:
-            actions: read # Download the reused run's artifacts.
+            actions: read # Download the reused run's manifest and list its jobs.
             contents: read
         steps:
             - name: Checkout code
@@ -218,26 +217,27 @@ jobs:
                   video=$(jq '(.single_node.video // []) | length > 0' "$RUNNER_TEMP/plan.json")
                   echo "video=$video" >> "$GITHUB_OUTPUT"
 
-            - name: Download the reused video bundles and matrix
+            - name: Download the reused sweep manifest
               if: steps.plan.outputs.video == 'true'
               uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
               with:
                   github-token: ${{ github.token }}
                   run-id: ${{ needs.reuse-sweep-gate.outputs.source-run-id }}
-                  pattern: '{h3-results-*,video-sweep-manifest}'
-                  path: video-artifacts
+                  name: video-sweep-manifest
+                  path: video-sweep-manifest
 
-            - name: Validate the reused run against the merged video rows
+            - name: Require the reused run swept and validated the merged video rows
               if: steps.plan.outputs.video == 'true'
               env:
+                  GH_TOKEN: ${{ github.token }}
                   SOURCE_RUN_ID: ${{ needs.reuse-sweep-gate.outputs.source-run-id }}
                   SOURCE_RUN_ATTEMPT: ${{ needs.reuse-sweep-gate.outputs.source-run-attempt }}
-                  SOURCE_HEAD_SHA: ${{ needs.reuse-sweep-gate.outputs.source-head-sha }}
               run: |
                   source "$GITHUB_WORKSPACE/inferencex-e2e/benchmarks/check_env.sh"
-                  check_env_vars GITHUB_WORKSPACE RUNNER_TEMP SOURCE_RUN_ID SOURCE_RUN_ATTEMPT SOURCE_HEAD_SHA
-                  python3 -m infx.results.video_artifacts --artifacts-dir video-artifacts \
-                    --run-id "$SOURCE_RUN_ID" --run-attempt "$SOURCE_RUN_ATTEMPT" --head-sha "$SOURCE_HEAD_SHA" \
+                  check_env_vars GITHUB_WORKSPACE RUNNER_TEMP GITHUB_REPOSITORY GH_TOKEN SOURCE_RUN_ID SOURCE_RUN_ATTEMPT
+                  python3 -m infx.workflows.video_reuse_check --repo "$GITHUB_REPOSITORY" \
+                    --run-id "$SOURCE_RUN_ID" --run-attempt "$SOURCE_RUN_ATTEMPT" \
+                    --manifest video-sweep-manifest/sweep_manifest.json \
                     --merged-plan "$RUNNER_TEMP/plan.json"
 
     setup:

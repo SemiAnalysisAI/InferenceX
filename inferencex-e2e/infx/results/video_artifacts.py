@@ -84,6 +84,18 @@ def require_merged_rows(swept: dict[str, dict], merged: dict[str, dict]) -> None
     )
 
 
+def swept_rows(sweep: dict, merged_plan: Path | None = None) -> dict[str, dict]:
+    """Return the manifest's video rows by fingerprint; a merged plan must plan the same rows."""
+    rows = sweep["matrix"].get("single_node", {}).get("video", [])
+    if not rows:
+        raise ValueError("video sweep manifest has no selected video deployments")
+    swept = _by_fingerprint(rows, "selected")
+    if merged_plan is not None:
+        merged = read_object(merged_plan).get("single_node", {}).get("video", [])
+        require_merged_rows(swept, _by_fingerprint(merged, "merged"))
+    return swept
+
+
 def validate_video_artifacts(
     root: Path,
     *,
@@ -104,13 +116,7 @@ def validate_video_artifacts(
     # "Re-run failed jobs" keeps the manifest of the attempt that last ran its writer.
     if (run_id, head_sha) != (source_run, head) or int(sweep["run-attempt"]) > int(run_attempt):
         raise ValueError("video sweep manifest disagrees with trusted run/head/attempt identity")
-    rows = sweep["matrix"].get("single_node", {}).get("video", [])
-    if not rows:
-        raise ValueError("video sweep manifest has no selected video deployments")
-    expected = _by_fingerprint(rows, "selected")
-    if merged_plan is not None:
-        merged = read_object(merged_plan).get("single_node", {}).get("video", [])
-        require_merged_rows(expected, _by_fingerprint(merged, "merged"))
+    expected = swept_rows(sweep, merged_plan)
     newest = {}
     for path in root.glob(f"h3-results-{source_run}-*"):
         match = VIDEO_ARTIFACT.fullmatch(path.name)

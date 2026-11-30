@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from infx.workflows import reuse
+from infx.workflows import reuse, video_reuse_check
 
 can_authorize_reuse = reuse.can_authorize_reuse
 
@@ -296,7 +296,6 @@ def test_main_checks_source_before_skipping_pr_synchronize(
     # video-reuse-check validates exactly this run.
     assert outputs["reuse-source-run-id"] == "123"
     assert outputs["reuse-source-run-attempt"] == "1"
-    assert outputs["reuse-source-head-sha"] == "abc123"
 
 
 def test_main_allows_pr_synchronize_without_reuse_authorization(
@@ -1043,3 +1042,43 @@ def test_main_rejects_incompatible_label_for_reuse(
         match=rf"reuse-incompatible.*{incompatible_label}",
     ):
         reuse.main()
+
+
+VALIDATED = [{"name": "validate-video-results", "conclusion": "success"}]
+
+
+@pytest.mark.parametrize("jobs,merged,refusal", [
+    (VALIDATED, "1", None),
+    ([{"name": "validate-video-results", "conclusion": "skipped"}], "1", "conclusions ['skipped']"),
+    ([{"name": "setup", "conclusion": "success"}], "1", "conclusions []"),
+    (reuse.github.APIError("jobs", "gh: Bad Gateway (HTTP 502)"), "1", "HTTP 502"),
+    (VALIDATED, "2", "merged video matrix differs"),
+])
+def test_video_reuse_check_requires_the_swept_rows_and_the_source_validation(
+    monkeypatch, tmp_path, capsys, jobs, merged, refusal
+) -> None:
+    manifest, plan = tmp_path / "sweep_manifest.json", tmp_path / "plan.json"
+    swept = {"single_node": {"video": [{"recipe-fingerprint": "1" * 64}]}}
+    manifest.write_text(json.dumps({"matrix": swept}))
+    plan.write_text(json.dumps({"single_node": {"video": [{"recipe-fingerprint": merged * 64}]}}))
+
+    def paginate(repo, path, token, item_key):
+        # The pinned attempt also lists the jobs it carried over from earlier attempts.
+        assert (path, item_key) == ("/actions/runs/123/attempts/2/jobs", "jobs")
+        if isinstance(jobs, Exception):
+            raise jobs
+        return jobs
+
+    monkeypatch.setattr(video_reuse_check.github, "paginate", paginate)
+    monkeypatch.setenv("GH_TOKEN", "token")
+    monkeypatch.setattr(sys, "argv", [
+        "video_reuse_check", "--repo", "example/project", "--run-id", "123", "--run-attempt", "2",
+        "--manifest", str(manifest), "--merged-plan", str(plan),
+    ])
+    if refusal is None:
+        video_reuse_check.main()
+        return
+    with pytest.raises(SystemExit) as refused:
+        video_reuse_check.main()
+    assert refused.value.code == 1
+    assert refusal in capsys.readouterr().err
