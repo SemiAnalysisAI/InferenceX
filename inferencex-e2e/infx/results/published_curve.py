@@ -26,6 +26,7 @@ from typing import Any
 
 import yaml
 
+from infx import yamlio
 from infx.config import MASTER_CONFIGS, repository_root
 from infx.klaud.api import ReadError, fetch
 from infx.matrix.revision import Revision, snapshot
@@ -77,7 +78,7 @@ def model_key(configs: list[Path], hf_model: str) -> str | None:
     keys = {
         str(config.get("model-prefix"))
         for path in configs
-        for config in (yaml.safe_load(path.read_text()) or {}).values()
+        for config in (yamlio.safe_load(path.read_text()) or {}).values()
         if isinstance(config, dict) and str(config.get("model")).casefold() == hf_model.casefold()
     }
     return keys.pop() if len(keys) == 1 else None
@@ -168,7 +169,7 @@ def points(
     configs = [
         (key, config)
         for path in revision.master_configs
-        for key, config in (yaml.safe_load(Path(path).read_text()) or {}).items()
+        for key, config in (yamlio.safe_load(Path(path).read_text()) or {}).items()
         if isinstance(config, dict)
         and config.get("model-prefix") in models
         and str(config.get("precision")).lower() == precision
@@ -218,7 +219,7 @@ def variant(revision: Revision, point: dict) -> dict[str, Any]:
     selector, _ = bound_variant(run, point_environment(run), revision.root, expand=expand_variants)
     path = point["srt-recipe"].partition(":")[0]
     text = (revision.root / path).read_text()
-    expanded = expand_variants(yaml.safe_load(text), selector)
+    expanded = expand_variants(yamlio.safe_load(text), selector)
     if len(expanded) != 1:
         raise ValueError(f"{path}:{selector} expands to {len(expanded)} variants, not one")
     return {"path": path, "selector": selector, "text": text, "recipe": expanded[0][1]}

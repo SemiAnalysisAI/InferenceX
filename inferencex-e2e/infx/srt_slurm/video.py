@@ -13,6 +13,7 @@ from typing import Any
 
 import yaml
 
+from infx import yamlio
 from infx.bench.env import BenchError
 from infx.bench.video import CREDENTIAL_ENV, parse_args
 from infx.config import repository_root
@@ -174,7 +175,7 @@ def compose_video_recipe(path: Path, *, root: Path) -> dict[str, Any]:
     Each fragment service also merges over the shared service of the same name. The fragment
     may extend what the shared blocks set but not restate it.
     """
-    raw = yaml.safe_load(path.read_text())
+    raw = yamlio.safe_load(path.read_text())
     if not isinstance(raw, dict):
         raise ValueError(f"{path}: recipe must be a mapping")
     shared = merge_blocks(_block(root / VIDEO_BLOCK), _block(root / NATIVE_TELEMETRY_BLOCK))
