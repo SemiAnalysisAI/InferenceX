@@ -32,20 +32,6 @@ def colorize_delta(
     return f"{delta_str} {pct_str}"
 
 
-def compute_delta_str(
-    current: float | None,
-    baseline: float | None,
-    higher_is_better: bool = True,
-    fmt: str = ".4f",
-) -> str:
-    """Compute a colored delta string between current and baseline values."""
-    if current is None or baseline is None or baseline == 0:
-        return "N/A"
-    delta = current - baseline
-    pct = (delta / baseline) * 100
-    return colorize_delta(delta, pct, higher_is_better, fmt)
-
-
 def extract_hardware(runner: str) -> str:
     """The GPU of a runner label such as cluster:b200-nscale, the key ingestion stores."""
     return runner.lower().rpartition(":")[2].split("-", 1)[0]

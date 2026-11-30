@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from typing import Sequence
-
 from operatorx.core import parallel
 from operatorx.core.op import Op, OpSpec
 
@@ -18,10 +16,6 @@ def get(type: str) -> OpSpec:
     if type not in _REGISTRY:
         raise KeyError(f"unknown op type: {type!r}")
     return _REGISTRY[type]
-
-
-def all_ops() -> Sequence[OpSpec]:
-    return tuple(_REGISTRY.values())
 
 
 def validate(op: Op) -> Op:
