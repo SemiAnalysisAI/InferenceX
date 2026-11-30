@@ -1,6 +1,7 @@
 """Tests for changelog-driven sweep generation."""
 
 import io
+import itertools
 import json
 import os
 import shutil
@@ -243,6 +244,59 @@ def test_append_only_delta_rejects_removed_existing_point():
         assert "remove existing concurrency" in str(error)
     else:
         raise AssertionError("removing an existing point should reject append-only mode")
+
+
+def test_append_only_delta_adds_exactly_the_new_points_of_every_small_revision_pair():
+    def subsets(values):
+        return [set(c) for n in range(len(values) + 1) for c in itertools.combinations(values, n)]
+
+    def rows(points, images, as_lists):
+        out = []
+        for tp in (4, 8):
+            concs = sorted(points[tp])
+            if as_lists and concs:
+                out.append(_fixed_matrix_row(concs, image=images[tp], tp=tp))
+            elif not as_lists:
+                out.extend(_fixed_matrix_row(conc, image=images[tp], tp=tp) for conc in concs)
+        return out
+
+    stable = {4: "old", 8: "old"}
+    for base_4, base_8, head_4, head_8 in itertools.product(
+        subsets((1, 2)), subsets((1, 2)), subsets((1, 2, 4)), subsets((1, 2, 4))
+    ):
+        base_points, head_points = {4: base_4, 8: base_8}, {4: head_4, 8: head_8}
+        for image_4, image_8, base_lists, head_lists in itertools.product(
+            ("old", "new"), ("old", "new"), (False, True), (False, True)
+        ):
+            images = {4: image_4, 8: image_8}
+            base = rows(base_points, stable, base_lists)
+            head = rows(head_points, images, head_lists)
+            kept = {tp for tp in (4, 8) if images[tp] == "old" and head_points[tp]}
+            added = {
+                (tp, conc)
+                for tp in (4, 8)
+                for conc in head_points[tp] - (base_points[tp] if tp in kept else set())
+            }
+            valid = (
+                any(base_points.values())
+                and all(tp in kept and points <= head_points[tp]
+                        for tp, points in base_points.items() if points)
+                and added
+                and all(images[tp] == "old" for tp, _ in added)
+            )
+            if not valid:
+                with pytest.raises(ValueError):
+                    process_changelog.append_only_delta(base, head)
+                continue
+            delta = process_changelog.append_only_delta(base, head)
+            emitted = [
+                (row["tp"], conc)
+                for row in delta
+                for conc in (row["conc"] if isinstance(row["conc"], list) else [row["conc"]])
+            ]
+            assert sorted(emitted) == sorted(added), (base, head)
+            for row in delta:
+                assert any({**row, "conc": 0} == {**source, "conc": 0} for source in head)
 
 
 def test_append_only_scope_allows_additive_top_level_restructuring(tmp_path):

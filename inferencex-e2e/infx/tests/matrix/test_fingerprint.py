@@ -1,5 +1,6 @@
 """Recipe fingerprints change with the recipe a point runs, not with concurrency or clusters."""
 
+import itertools
 from pathlib import Path
 
 import pytest
@@ -221,6 +222,23 @@ def test_rows_without_an_srt_recipe_hash_the_row_alone():
     assert recipe_fingerprint(row, Path("/nonexistent")) == (
         "adfebb88b80b867b258d2e9f972eb51f9f8c8bb2ae2bef10ab80ca8226913878"
     )
+
+
+def test_a_row_digest_ignores_key_order_and_naming_fields_but_no_other_field():
+    nested = {"tp": 8, "ep": 1, "dp-attn": False}
+    row = {"image": "img", "model": "m", "prefill": nested, "conc": 4, "exp-name": "x"}
+    digest = recipe_fingerprint(row, Path("/nonexistent"))
+    for outer in itertools.permutations(row):
+        for inner in itertools.permutations(nested):
+            reordered = {key: {k: nested[k] for k in inner} if key == "prefill" else row[key]
+                         for key in outer}
+            assert recipe_fingerprint(reordered, Path("/nonexistent")) == digest
+    for key, value in [("conc", 64), ("exp-name", "y"), ("recipe-fingerprint", "z")]:
+        assert recipe_fingerprint({**row, key: value}, Path("/nonexistent")) == digest
+    changes = [("image", "img2"), ("model", 1), ("prefill", {**nested, "ep": 2}),
+               ("prefill", {**nested, "dp-attn": 0}), ("extra", None)]
+    for key, value in changes:
+        assert recipe_fingerprint({**row, key: value}, Path("/nonexistent")) != digest, key
 
 
 def test_the_planner_binds_a_script_installed_version_from_the_row(project):

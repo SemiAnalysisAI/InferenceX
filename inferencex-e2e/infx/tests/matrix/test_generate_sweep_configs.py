@@ -1,6 +1,7 @@
 """Comprehensive tests for infx.matrix.generate."""
 import argparse
 import copy
+import itertools
 import json
 import os
 import subprocess
@@ -3290,3 +3291,50 @@ def test_single_node_fixed_sequence_validates_explicit_allocation(
         rows = expand_full_sweep(sample_single_node_config, sample_runner_config)
         assert rows
         assert all(row["gpus-per-worker"] == gpus for row in rows)
+
+
+def test_a_concurrency_range_multiplies_by_the_step_and_ends_exactly_at_the_end():
+    from infx.matrix.generate import _concurrency_range
+
+    for start, end, step in itertools.product(range(1, 65), range(1, 65), range(2, 6)):
+        values = _concurrency_range(start, end, step)
+        if start > end:
+            assert values == []
+            continue
+        assert values[0] == start and values[-1] == end, (start, end, step)
+        assert all(b == a * step for a, b in zip(values, values[1:-1], strict=False)), values
+        assert all(a < b <= a * step for a, b in zip(values, values[1:], strict=False)), values
+
+
+def matrix_row_grid():
+    for tp, conc, multinode, run_eval, offload in itertools.product(
+        (1, 2), (4, 16), (False, True), (False, True), ("none", "cpu")
+    ):
+        row = {"model": "m", "model-prefix": "p", "runner": "r", "framework": "f",
+               "precision": "fp8", "isl": 8192, "osl": 1024, "exp-name": f"e{conc}",
+               "kv-offloading": offload}
+        if multinode:
+            worker = {"tp": tp, "ep": 1, "dp-attn": False, "num-worker": 1}
+            row |= {"prefill": worker, "decode": worker, "conc": [conc, conc * 2], "eval-conc": conc}
+        else:
+            row |= {"tp": tp, "ep": 1, "dp-attn": False, "conc": conc}
+        if run_eval:
+            row |= {"run-eval": True, "eval-framework": "lm-eval", "eval-suite": ""}
+        yield row
+
+
+def test_trimming_and_eval_deduplication_are_idempotent_on_every_pair_of_rows():
+    from infx.matrix.generate import _eval_concs, app_eval_identity, drop_app_colliding_evals
+
+    grid = list(matrix_row_grid())
+    for pair in itertools.chain(((row,) for row in grid), itertools.combinations(grid, 2)):
+        trimmed = trim_conc(copy.deepcopy(list(pair)))
+        assert trim_conc(copy.deepcopy(trimmed)) == trimmed, pair
+        assert any(row.get("run-eval") for row in trimmed) == any(row.get("run-eval") for row in pair)
+        deduplicated = drop_app_colliding_evals(copy.deepcopy(list(pair)))
+        claims = [app_eval_identity(row, conc) for row in deduplicated if row.get("run-eval")
+                  for conc in _eval_concs(row)]
+        assert len(claims) == len(set(claims)), pair
+        assert drop_app_colliding_evals(copy.deepcopy(deduplicated)) == deduplicated, pair
+        assert {app_eval_identity(row, conc) for row in pair if row.get("run-eval")
+                for conc in _eval_concs(row)} == set(claims), pair
