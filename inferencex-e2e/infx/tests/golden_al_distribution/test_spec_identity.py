@@ -142,6 +142,17 @@ def test_trtllm_relaxed_acceptance_is_its_own_verifier() -> None:
     assert run.verify == Fact("relaxed", "explicit")
 
 
+def test_trtllm_dspark_rejection_sampling_matches_the_kimi_k31_draft_sampler() -> None:
+    config = {
+        "decoding_type": "DSpark", "max_draft_len": 4,
+        "speculative_model": "Inferact/Kimi-K3.1-Pro-DSpark", "use_rejection_sampling": True,
+    }  # fmt: skip
+    result = audit("kimik3.1", _role(speculative_config=config), "dynamo-trt")
+    assert result["curve"] == "kimi-k3.1-pro__dspark__kimi-k3.1-pro-dspark__probabilistic-block"
+    assert not [f for f in result["findings"] if f[1] == "draft_sample"]
+    assert ["mismatch", "verify", "standard (documented)", "block (explicit)"] in result["findings"]
+
+
 def test_atom_verifier_is_unknown_and_reported_unverified() -> None:
     args = {"method": "dspark", "num-speculative-tokens": 4, "draft-model": "Inferact/Kimi-K3-DSpark"}
     findings = audit("kimik3", _role(**args), "atom")["findings"]
@@ -176,6 +187,27 @@ def test_tokenspeed_identity_keeps_unread_semantics_unknown(
     assert run.kv_cache_dtype == Fact("bf16", "explicit")
     assert run.draft_kv_cache_dtype == Fact(None, "default")
     assert run.verify == run.draft_sample == run.adaptive == Fact(None, "unknown")
+
+
+def test_tokenspeed_dspark_reads_its_draft_and_explicit_verifier() -> None:
+    run = run_collection("kimik3.1", _role(**{
+        "speculative-algorithm": "DSPARK", "speculative-num-steps": 5,
+        "speculative-draft-model-path": "Inferact/Kimi-K3.1-Pro-DSpark-preview",
+        "enable-speculative-sampling": True, "speculative-rejection-sample-method": "block",
+    }), "tokenspeed")
+    assert run.draft == "Inferact/Kimi-K3.1-Pro-DSpark-preview"
+    assert run.verify == Fact("block", "explicit")
+
+
+def test_snapshot_arguments_keep_tokenspeed_sampling_mode() -> None:
+    role = _role(**{
+        "speculative-algorithm": "DSPARK", "speculative-num-steps": 5,
+        "speculative-draft-model-path": "Inferact/Kimi-K3.1-Pro-DSpark",
+        "enable-speculative-sampling": True, "speculative-rejection-sample-method": "block",
+        "kv-cache-dtype": "fp8",
+    })
+    result = audit("kimik3.1", {"args": spec_arguments(role)}, "tokenspeed")
+    assert result["curve"] == "kimi-k3.1-pro__dspark__kimi-k3.1-pro-dspark__probabilistic-block"
 
 
 def test_adaptive_run_is_reported() -> None:
