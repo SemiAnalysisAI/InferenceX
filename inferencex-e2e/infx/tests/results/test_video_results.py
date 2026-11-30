@@ -83,7 +83,7 @@ def test_service_planned_gpus_validate_with_clip_normalized_energy(tmp_path):
     workspace.mkdir()
     rc = video.run(
         logs_root=pkg.logs_root, workspace=workspace, result_filename="h3_video", concurrencies=[4],
-        gpu_count=4, expected_producer_sha="a" * 40, identity=IDENTITY, require_power=True,
+        gpu_count=4, expected_producer_sha="a" * 40, identity=IDENTITY,
     )
     assert rc == 0
     aggregate = json.loads((workspace / "h3_video_conc4.json").read_text())
@@ -117,7 +117,7 @@ def test_video_power_rejects_unjoined_server_gpu_identity(tmp_path, fault):
     workspace.mkdir()
     assert video.run(
         logs_root=pkg.logs_root, workspace=workspace, result_filename="h3_video", concurrencies=[4],
-        gpu_count=4, expected_producer_sha="a" * 40, identity=IDENTITY, require_power=True,
+        gpu_count=4, expected_producer_sha="a" * 40, identity=IDENTITY,
     ) == 1
     aggregate = json.loads((workspace / "h3_video_conc4.json").read_text())
     sidecar = json.loads((workspace / "power_validation_h3_video_conc4.json").read_text())
