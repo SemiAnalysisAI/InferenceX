@@ -1,5 +1,6 @@
 import json
 import sys
+import tempfile
 import threading
 from collections import Counter
 from datetime import timedelta
@@ -8,6 +9,7 @@ from urllib.parse import parse_qs
 
 import pytest
 import yaml
+from hypothesis import given, settings, strategies as st
 
 from infx.klaud import __main__ as klaud
 from infx.klaud import api, claims, github, lifecycle, reporting, validation
@@ -970,3 +972,295 @@ def test_a_parked_sessions_summary_names_its_scheduled_rerun(
         tmp_path / "diagnostics.json",
     )  # fmt: skip
     assert (tmp_path / "summary.md").read_text().startswith(summary + " / ")
+
+
+REPEATED = ("failed", "incompatible", "inconclusive")
+OUTCOME_LABELS = st.sampled_from([
+    None, "no-outcome", *REPEATED, "validated", "already-updated", "duplicate", "route-mismatch",
+    "missing-assets", "weights-missing", "infra-node-fault", "infra-hf-rate-limit",
+    "cluster-time-limit", "no-capacity", "agent-not-started", "closed-by-maintainer",
+])  # fmt: skip
+
+
+@given(label=OUTCOME_LABELS, previous=OUTCOME_LABELS, cooldown=st.integers(1, 168),
+       phase=st.sampled_from([None, "resolve", "targeted", "final-sweep", "cleanup"]))  # fmt: skip
+def test_a_failure_right_after_another_holds_at_least_three_days(label, previous, phase, cooldown):
+    alone = klaud.hold(label, phase, None, cooldown)
+
+    held = klaud.hold(label, phase, previous, cooldown)
+
+    if label in REPEATED and previous in REPEATED:
+        assert held == max(alone, timedelta(hours=72))
+    else:
+        assert held == alone
+
+
+MASTER_CONFIGS = ("nvidia-master.yaml", "amd-master.yaml")
+
+
+@given(backlog=st.fixed_dictionaries(dict.fromkeys(MASTER_CONFIGS, st.integers(0, 10))),
+       offered=st.lists(st.sampled_from(MASTER_CONFIGS), max_size=24))  # fmt: skip
+def test_a_wave_fills_each_master_configs_review_backlog_to_its_cap_and_no_further(
+    backlog, offered
+):
+    wave = klaud.WaveCapacity({"a": 1000}, {"a": 1000}, set(), backlog)
+    taken = Counter()
+
+    for number, config in enumerate(offered):
+        candidate = {"family": f"configs/{config}:key-{number}", "clusters": ["a"],
+                     "node-demand": 1, "sweep-node-demand": 1}  # fmt: skip
+        if wave.blocker(candidate) is None:
+            wave.take(candidate)
+            taken[config] += 1
+
+    for config in MASTER_CONFIGS:
+        assert taken[config] == min(offered.count(config), max(0, 8 - backlog[config]))
+
+
+WAVE_CLUSTERS = ("a", "b", "c")
+REGENERATION_CANDIDATES = st.lists(
+    st.fixed_dictionaries({
+        "family": st.integers(0, 5), "image": st.integers(0, 3),
+        "clusters": st.lists(st.sampled_from(WAVE_CLUSTERS), min_size=1, max_size=3,
+                             unique=True).map(sorted),
+        "demand": st.integers(1, 4), "sweep": st.integers(1, 10), "proceed": st.booleans(),
+    }),
+    min_size=2, max_size=14, unique_by=lambda drawn: (drawn["family"], drawn["image"]),
+)  # fmt: skip
+
+
+@given(drawn=REGENERATION_CANDIDATES, max_candidates=st.integers(1, 5),
+       active=st.integers(0, 3),
+       headroom=st.fixed_dictionaries(
+           dict.fromkeys(WAVE_CLUSTERS, st.integers(0, 10))))  # fmt: skip
+def test_regeneration_prepares_alternates_only_for_candidates_the_wave_can_take(
+    drawn, max_candidates, active, headroom
+):
+    contexts = [
+        {**wave_context(f"family-{item['family']}", item["clusters"], item["demand"],
+                        item["sweep"]),
+         "id": candidate_id(f"family-{item['family']}", f"{item['image']:016x}")}
+        for item in drawn
+    ]  # fmt: skip
+    proceeding = {
+        context["id"]: item["proceed"] for context, item in zip(contexts, drawn, strict=True)
+    }
+    review = {"decisions": [
+        {"candidate-id": context["id"], "decision": "proceed" if proceeding[context["id"]]
+         else "uncertain", "family": context["family"], "pull-requests": [], "reason": "Reviewed"}
+        for context in contexts
+    ]}  # fmt: skip
+    excluded = {context["family"] for context in contexts if not proceeding[context["id"]]}
+    eligible = [
+        context for context in contexts
+        if proceeding[context["id"]] and context["family"] not in excluded
+        and all(headroom[cluster] >= context["node-demand"] for cluster in context["clusters"])
+    ]  # fmt: skip
+    published = []
+    with pytest.MonkeyPatch.context() as mp, tempfile.TemporaryDirectory() as scratch:
+        directory = Path(scratch)
+        (directory / "candidates.json").write_text(json.dumps(contexts))
+        (directory / klaud.CLUSTER_STATE).write_text(json.dumps({
+            "committed-demand": {}, "infra-backoff": [], "headroom": headroom,
+            "size": dict.fromkeys(WAVE_CLUSTERS, 10), "finished-backlog": {}}))  # fmt: skip
+        mp.setenv("GITHUB_REPOSITORY", "example/project")
+        mp.setenv("KLAUD_PR_REVIEW", json.dumps(review))
+        mp.setattr(reporting, "publication", lambda _repository, candidate, _model: (
+            published.append(candidate["id"]) or SimpleNamespace(heads=[])))  # fmt: skip
+
+        klaud.regenerate_producers(directory, max_candidates, active_sessions=active)
+
+    slots = max(0, max_candidates - active)
+    prepared = [context for context in contexts if context["id"] in published]
+    per_cluster = Counter(cluster for context in prepared for cluster in context["clusters"])
+    assert published == [context["id"] for context in prepared]
+    assert len(prepared) <= (slots + 5 if slots else 0)
+    assert all(context in eligible for context in prepared)
+    assert len({context["family"] for context in prepared}) == len(prepared)
+    assert max(per_cluster.values(), default=0) <= 3
+    if len(prepared) < (slots + 5 if slots else 0):
+        assert all(
+            context["family"] in {other["family"] for other in prepared}
+            or any(per_cluster[cluster] == 3 for cluster in context["clusters"])
+            for context in eligible
+        )
+
+
+RETRIED_NEXT_WAVE = ("no-capacity", "agent-not-started")
+
+
+@given(st.lists(st.sampled_from([
+    "fresh", *RETRIED_NEXT_WAVE, None, "no-outcome", *REPEATED, "validated", "already-updated",
+    "closed-by-maintainer", "baseline-point-mismatch", "cluster-time-limit",
+]), max_size=12))  # fmt: skip
+def test_cooldown_offers_untried_candidates_then_only_those_that_never_got_a_session(outcomes):
+    candidates = [{"id": candidate_id(f"family-{n}")} for n in range(len(outcomes))]
+    recent = {
+        candidate["id"]: label
+        for candidate, label in zip(candidates, outcomes, strict=True)
+        if label != "fresh"
+    }
+
+    ordered = klaud.order_by_cooldown(candidates, recent)
+
+    assert ordered == [
+        *(candidate for candidate, label in zip(candidates, outcomes, strict=True)
+          if label == "fresh"),
+        *(candidate for candidate, label in zip(candidates, outcomes, strict=True)
+          if label in RETRIED_NEXT_WAVE),
+    ]  # fmt: skip
+
+
+@settings(max_examples=25)
+@given(reason=st.sampled_from([
+    "baseline-point-mismatch", "Public baseline dataset provenance is unavailable",
+    "Baseline producer family cannot be regenerated", "No verified public baseline points",
+]), hours=st.floats(0.5, 120))  # fmt: skip
+def test_a_baseline_deferral_holds_its_candidate_for_three_days_only_for_stale_baselines(
+    reason, hours
+):
+    candidate = candidate_id("stale-baseline")
+    with pytest.MonkeyPatch.context() as mp:
+        serve_history(
+            mp,
+            [workflow_run(1, "schedule", hours=hours)],
+            {1: [plan_artifact(11)]},
+            {11: {"candidates": [],
+                  "selection": {"baseline-deferral-reasons": {candidate: reason}}}},
+        )  # fmt: skip
+
+        history = klaud.recent_candidate_outcomes("example/project", 24)
+
+    stale = reason in (
+        "baseline-point-mismatch",
+        "Public baseline dataset provenance is unavailable",
+    )
+    assert history.recent == ({candidate: reason} if stale and hours < 72 else {})
+
+
+@settings(max_examples=25)
+@given(image=st.integers(0, 2**64 - 1), hours=st.floats(0.5, 200),
+       reason=st.sampled_from(["cluster-time-limit", "infra-node-fault", None]))  # fmt: skip
+def test_a_cluster_time_limit_holds_its_family_for_a_week_whatever_the_image(image, hours, reason):
+    tried = candidate_id("slow-family", f"{image:016x}")
+    with pytest.MonkeyPatch.context() as mp:
+        serve_history(
+            mp,
+            [workflow_run(1, "schedule", hours=hours)],
+            {1: [session(10, tried, hours)]},
+            {10: outcome("failed", "final-sweep", reason=reason)},
+        )
+
+        history = klaud.recent_candidate_outcomes("example/project", 24)
+
+    held = reason == "cluster-time-limit" and hours < 168
+    assert history.held_families == ({identity("slow-family")[:16]} if held else set())
+
+
+SELECTED_ENTRY = {
+    "model-prefix": "dsr1", "runner": "cluster:a", "framework": "sglang", "precision": "fp4",
+    "spec-decoding": "none", "scenario-type": "agentic-coding", "tp": 8, "ep": 1,
+    "dp-attn": False, "image": "example/image:1", "exp-name": "fixture",
+    "recipe-fingerprint": "f" * 64,
+}  # fmt: skip
+CONCURRENCIES = st.sets(st.sampled_from([1, 2, 4, 8]), min_size=1)
+
+
+@settings(max_examples=30)
+@given(frozen=CONCURRENCIES, generated=CONCURRENCIES, budget=st.none() | st.integers(0, 5000))
+def test_select_claims_a_candidate_only_within_budget_and_when_its_family_keeps_its_baseline(
+    frozen, generated, budget
+):
+    context = wave_context("only", ["a"])
+    review = {"decisions": [{"candidate-id": context["id"], "decision": "proceed",
+                             "family": context["family"], "pull-requests": [],
+                             "reason": "No overlap"}]}  # fmt: skip
+
+    def resolve(_repository, candidate, _context, _model, _goal, _producers, _matrix):
+        return reporting.Baseline(
+            family=candidate.family, date="2026-09-19", image="example/image:1",
+            goal=reporting.Prose(en="Check the baseline.", zh="检查基线。"), sources=[],
+            points=[reporting.Point(
+                key=reporting.point_key({**SELECTED_ENTRY, "conc": conc}),
+                label=reporting.point_label({**SELECTED_ENTRY, "conc": conc}), conc=conc,
+                scenario="agentic-coding", values=reporting.Values(), result="passed",
+            ) for conc in sorted(frozen)],
+        )  # fmt: skip
+
+    claimed = []
+    with pytest.MonkeyPatch.context() as mp, tempfile.TemporaryDirectory() as scratch:
+        directory = Path(scratch)
+        (directory / "candidates.json").write_text(json.dumps([context]))
+        (directory / "producers.json").write_text("{}\n")
+        (directory / klaud.CLUSTER_STATE).write_text(json.dumps(
+            {"committed-demand": {}, "infra-backoff": [], "finished-backlog": {}}))
+        for name, value in (("GITHUB_REPOSITORY", "example/project"), ("GITHUB_RUN_ID", "42"),
+                            ("KLAUD_PR_REVIEW", json.dumps(review))):  # fmt: skip
+            mp.setenv(name, value)
+        mp.delenv("GITHUB_OUTPUT", raising=False)
+        mp.delenv("GITHUB_STEP_SUMMARY", raising=False)
+        mp.setattr(github, "api_budget", lambda: budget)
+        mp.setattr(klaud, "fetch_capacity", lambda _policy: api.Capacity(
+            idle={"a": 8}, queued={}, size={"a": 8}))  # fmt: skip
+        mp.setattr(reporting, "resolve_baseline", resolve)
+        mp.setattr(validation, "canonical_matrix", lambda *_: {
+            "single_node": {"all": [{**SELECTED_ENTRY, "conc": sorted(generated)}]}})
+        mp.setattr(claims, "claim_family", lambda *args: claimed.append(args[1].id) or True)
+
+        klaud.select(directory, 5)
+
+        selection = json.loads((directory / "selection.json").read_text())
+
+    low = budget is not None and budget < 1000
+    missing = len(frozen - generated)
+    assert claimed == selection["candidates"] == (
+        [] if low or missing else [context["id"]])
+    assert selection["deferred-reason"] == ("api-budget-low" if low else None)
+    assert selection["baseline-mismatch-candidates"] == (
+        [{"id": context["id"], "reason": "baseline-point-mismatch", "missing-points": missing}]
+        if missing and not low else []
+    )
+
+
+@settings(max_examples=25)
+@given(st.integers(1, 6).flatmap(lambda runs: st.tuples(
+    st.just(runs), st.one_of(st.just("runs"), st.integers(1, runs)))))
+def test_any_unreadable_history_listing_fails_the_plan_instead_of_dropping_holds(drawn):
+    runs, failing = drawn
+    with pytest.MonkeyPatch.context() as mp:
+        serve_history(
+            mp,
+            [workflow_run(run, "schedule", hours=run) for run in range(1, runs + 1)],
+            {run: [session(run * 10, candidate_id(f"held-{run}"), run)]
+             for run in range(1, runs + 1)},
+            {run * 10: outcome("failed") for run in range(1, runs + 1)},
+        )  # fmt: skip
+        served = klaud.github_items
+        prefix = RUNS if failing == "runs" else f"actions/runs/{failing}/"
+
+        def items(repository, path, key):
+            if path.startswith(prefix):
+                raise github.ListingUnavailable("Incomplete GitHub listing")
+            return served(repository, path, key)
+
+        mp.setattr(klaud, "github_items", items)
+
+        with pytest.raises(api.ReadError, match="candidate-history-unavailable"):
+            klaud.recent_candidate_outcomes("example/project", 24)
+
+
+@settings(max_examples=30)
+@given(active=st.integers(0, 6), running=st.one_of(st.integers(0, 6), st.none()))
+def test_select_leaves_every_slot_a_session_holds_however_it_was_counted(active, running):
+    capacity = api.Capacity(idle=dict.fromkeys("abcd", 4), queued={}, size=dict.fromkeys("abcd", 4))
+    contexts = [wave_context(name, [name]) for name in "abcd"]
+    with pytest.MonkeyPatch.context() as mp, tempfile.TemporaryDirectory() as scratch:
+        selection, _ = select_wave(
+            Path(scratch), mp, contexts, lambda _policy: capacity, active=active,
+            running=unreadable_runs if running is None else lambda _repository: running,
+        )  # fmt: skip
+
+    taken = 0 if running is None else max(0, 5 - max(active, running))
+    assert selection["candidates"] == [context["id"] for context in contexts[:taken]]
+    assert selection["deferred-reason"] == (
+        "active-sessions-unavailable" if running is None and active < 5 else None)

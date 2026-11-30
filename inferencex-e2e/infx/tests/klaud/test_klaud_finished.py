@@ -2,6 +2,7 @@ import os
 import subprocess
 
 import pytest
+from hypothesis import given, strategies as st
 
 from infx.klaud import finished, github, reporting
 from infx.klaud.models import OwnedCandidate, Ownership, utc
@@ -284,3 +285,40 @@ def test_recovery_syncs_finished_prs_against_live_work_before_the_sweep_marks_op
     ]
     assert blocked_written
     assert output.startswith("active-sessions=")
+
+
+CURVE_KEYS = ("agg", "disagg", "mtp")
+
+
+@given(keys=st.sets(st.sampled_from(CURVE_KEYS), min_size=1).map(sorted),
+       frozen=st.sampled_from([OLD, "nvcr.io/nvidia/sglang:v1"]),
+       states=st.fixed_dictionaries(dict.fromkeys(CURVE_KEYS, st.sampled_from(
+           ["kept", "moved", "removed"]))),
+       others=st.dictionaries(st.sampled_from([
+           "configs/nvidia-master.yaml:agg", "configs/nvidia-master.yaml:disagg",
+           "configs/nvidia-master.yaml:other", "configs/amd-master.yaml:agg"]),
+           st.sampled_from([OLD, NEW]), max_size=4))  # fmt: skip
+def test_a_finished_pr_is_superseded_only_by_a_change_to_its_own_curve_keys(
+    keys, frozen, states, others
+):
+    family = "configs/nvidia-master.yaml:" + ",".join(keys)
+    record = reporting.Baseline(
+        family=family, date="2026-10-19", image=frozen,
+        goal=reporting.Prose(en="Check the baseline.", zh="检查基线。"),
+        sources=["https://inferencex.semianalysis.com/api/v1/benchmarks"], points=[],
+    )  # fmt: skip
+    images = {name: image for name, image in others.items() if name.rsplit(":", 1)[1] not in keys}
+    for key in keys:
+        if states[key] != "removed":
+            images[f"configs/nvidia-master.yaml:{key}"] = (
+                frozen if states[key] == "kept" else "example/sglang:v9"
+            )
+
+    reason = finished.superseded("Summary\n" + reporting.baseline_marker(record) + "\n", images)
+
+    changed = [key for key in keys if states[key] != "kept"]
+    if not changed:
+        assert reason is None
+    else:
+        assert reason is not None
+        assert any(f"config key `{key}` of this family" in reason[0] for key in changed)

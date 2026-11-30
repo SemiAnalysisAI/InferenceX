@@ -1,9 +1,12 @@
+import base64
+import io
 import json
 import os
 import re
 import shlex
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import timedelta
 from pathlib import Path
@@ -11,7 +14,9 @@ from types import SimpleNamespace
 
 import pytest
 import yaml
+from hypothesis import given, settings, strategies as st
 
+from infx.bench.agentic.traces import LOADERS
 from infx.klaud import __main__ as klaud
 from infx.klaud import api, claims, github, lifecycle, reporting, validation
 from infx.klaud.models import (
@@ -4280,3 +4285,629 @@ def test_attempt_rejects_unnumbered_infrastructure_retries():
     with pytest.raises(ValueError, match="numbered 1 or 2"):
         reporting.Attempt.model_validate(record)
     assert reporting.Attempt.model_validate({**record, "number": 2}).number == 2
+
+
+CLOSED_PULLS = st.lists(st.fixed_dictionaries({
+    "family": st.sampled_from("abc"), "image": st.sampled_from("01"),
+    "author": st.sampled_from(["Klaud-Cold", "maintainer"]), "merged": st.booleans(),
+    "closer": st.sampled_from(["Klaud-Cold", "maintainer"]), "days": st.integers(0, 9),
+    "requeued": st.booleans(),
+}), max_size=10)  # fmt: skip
+
+
+@given(CLOSED_PULLS)
+def test_a_requeued_close_never_holds_its_family(drawn):
+    now = klaud.datetime(2026, 10, 25, tzinfo=klaud.UTC)
+    pulls = [
+        {"number": number, "user": {"login": pull["author"]},
+         "closed_at": stamp(now - timedelta(days=pull["days"])),
+         "updated_at": stamp(now - timedelta(days=pull["days"])),
+         "merged_at": "2026-10-01T00:00:00Z" if pull["merged"] else None,
+         "labels": [{"name": "klaud-requeue"}] if pull["requeued"] else [],
+         "head": {"ref": f"klaud/auto-{pull['family'] * 16}-{pull['image'] * 16}"}}
+        for number, pull in enumerate(drawn, 1)
+    ]  # fmt: skip
+
+    def closed_families(listed):
+        def read(_repository, path):
+            if path.startswith("pulls?state=closed&"):
+                return listed
+            return {"closed_by": {"login": drawn[int(path.split("/")[1]) - 1]["closer"]}}
+
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(klaud, "github_read", read)
+            return klaud.maintainer_closed_families("example/project", now)
+
+    held, requeued = closed_families(pulls)
+
+    unlabeled = [pull for pull in pulls if not pull["labels"]]
+    assert held == closed_families(unlabeled)[0]
+    assert requeued == {
+        pull["head"]["ref"].removeprefix("klaud/auto-")
+        for pull, drawn_pull in zip(pulls, drawn, strict=True)
+        if drawn_pull["requeued"] and drawn_pull["author"] == "Klaud-Cold"
+        and not drawn_pull["merged"] and drawn_pull["days"] <= 7
+    }  # fmt: skip
+
+
+@given(st.sets(st.sampled_from([
+    "full-sweep-enabled", "non-canary-full-sweep-enabled", "full-sweep-fail-fast", "all-evals",
+    "evals-only", "agentx-fast", "klaud-finished", "klaud-requeue", "documentation",
+])))  # fmt: skip
+def test_a_validated_pr_must_carry_full_sweep_fail_fast_as_its_only_sweep_label(labels):
+    session = lifecycle.Session(
+        "example/project", {"id": 42}, OwnedCandidate(id=CANDIDATE_ID, family=FAMILY, base="a" * 40)
+    )
+    pull = {"number": 7, "head": {"sha": "c" * 40}, "merged_at": None, "draft": False,
+            "state": "open", "labels": [{"name": name} for name in sorted(labels)]}
+    run = {"id": 9, "event": "pull_request", "head_sha": "c" * 40, "run_attempt": 1,
+           "created_at": "2026-10-15T00:00:00Z", "status": "completed", "conclusion": "success"}
+    validated = []
+    outcome = CandidateOutcome(
+        outcome="validated", phase="final-sweep", pull_request=7, run_ids=[9], repairs_used=0
+    )
+    sweeps = labels - {"klaud-finished", "klaud-requeue", "documentation"}
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(session, "pulls", lambda: [pull])
+        mp.setattr(session, "runs", lambda: [run])
+        mp.setattr(session, "validation", validated.append)
+        if sweeps == {"full-sweep-fail-fast"}:
+            session.verify(outcome, require_report=False)
+            assert validated == [run]
+        else:
+            with pytest.raises(github.VerificationError, match="incompatible sweep labels"):
+                session.verify(outcome, require_report=False)
+            assert validated == []
+
+
+@given(finished=st.booleans(), jobs=st.lists(st.tuples(
+    st.sampled_from(["Reconcile interrupted candidates", "Run candidate x / Klaud Cold",
+                     "Select candidates"]),
+    st.sampled_from(["completed", "in_progress", "queued"])), max_size=5))  # fmt: skip
+def test_a_recovery_lease_changes_hands_once_the_holders_run_or_reconcile_job_ends(
+    finished, jobs
+):
+    created = []
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("GITHUB_RUN_ID", "200")
+        mp.setenv("GITHUB_RUN_ATTEMPT", "1")
+        mp.setattr(claims, "ref", lambda _r, _name: {"object": {"sha": "b" * 40}})
+        mp.setattr(claims, "record", lambda _r, _value: {"run-id": 100, "run-attempt": 2})
+        mp.setattr(github, "read", lambda _r, path: {
+            "path": ".github/workflows/klaud-plan.yml", "head_branch": "main",
+            "status": "completed" if finished else "in_progress",
+            "conclusion": "success" if finished else None,
+        } if path == "actions/runs/100" else pytest.fail(path))  # fmt: skip
+        mp.setattr(github, "items", lambda _r, path, _key=None: (
+            [{"name": name, "status": status} for name, status in jobs]
+            if path == "actions/runs/100/attempts/2/jobs?per_page=100" else pytest.fail(path)))
+        mp.setattr(claims, "create", lambda _r, name, owner, _base, _previous: (
+            created.append((name, owner)) or True))  # fmt: skip
+        candidate = OwnedCandidate(id=CANDIDATE_ID, family=FAMILY, base="a" * 40)
+
+        taken = claims.recovery_lease("example/project", 42, candidate)
+
+    expected = finished or ("Reconcile interrupted candidates", "completed") in jobs
+    assert taken is expected
+    assert created == ([(f"klaud/recovery-42-{CANDIDATE_ID}", {"run-id": 200, "run-attempt": 1})]
+                       if expected else [])  # fmt: skip
+
+
+@settings(max_examples=50)
+@given(st.lists(st.sampled_from(
+    ["success", "skipped", "cancelled", "failure", "timed_out", "cancelled-timeout"]),
+    min_size=1, max_size=5))  # fmt: skip
+def test_recovery_waits_for_a_rerun_only_while_no_job_of_the_cancelled_sweep_failed(jobs):
+    with pytest.MonkeyPatch.context() as mp:
+        world = ended_session_sweep(mp, jobs=jobs)
+        preempted = not {"failure", "timed_out", "cancelled-timeout"} & set(jobs)
+        if preempted:
+            with pytest.raises(lifecycle.AwaitingRerun, match="waiting for its rerun"):
+                lifecycle.reconcile(world.session, lifecycle.utc("2026-10-15T00:10:00Z"))
+        else:
+            assert lifecycle.reconcile(world.session, lifecycle.utc("2026-10-15T00:10:00Z"))
+
+    assert world.finished == ([] if preempted else [UNEXPECTED_ERROR])
+
+
+@given(st.one_of(
+    st.binary(max_size=64).map(lambda data: (
+        {"type": "file", "encoding": "base64", "size": len(data),
+         "content": base64.b64encode(data).decode()}, data)),
+    st.fixed_dictionaries({
+        "type": st.sampled_from(["file", "dir", "symlink", "submodule"]),
+        "encoding": st.sampled_from(["base64", "none"]),
+        "size": st.sampled_from([4 * 1024 * 1024 + 1, 64 * 1024 * 1024]),
+        "content": st.just(""),
+    }).map(lambda contents: (contents, None)),
+    st.lists(st.fixed_dictionaries({"type": st.sampled_from(["file", "dir"]),
+                                    "name": st.sampled_from(["recipe.yaml", "blocks"])}),
+             max_size=3).map(lambda listing: (listing, None)),
+    st.sampled_from([None, "recipe", 7]).map(lambda contents: (contents, None)),
+))  # fmt: skip
+def test_source_reads_return_only_bounded_base64_file_contents(response):
+    contents, data = response
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(github, "read", lambda _repository, path: (
+            contents if path == f"contents/recipes?ref={'a' * 40}" else pytest.fail(path)))
+        if data is None:
+            with pytest.raises(github.VerificationError, match="Source data unavailable"):
+                github.file_at("example/project", "a" * 40, "recipes")
+        else:
+            assert github.file_at("example/project", "a" * 40, "recipes") == data
+
+
+CORPUS_SLUG = st.from_regex(r"[a-z0-9][a-z0-9-]{0,24}", fullmatch=True)
+
+
+def corpus_spellings(slug):
+    """Ways ingest, loaders and agents name the corpus whose dashboard slug is ``slug``."""
+    loaders = [name for name, dataset in LOADERS.items() if dataset.rsplit("/", 1)[1] == slug]
+    organization = st.from_regex(r"[a-z0-9]{1,12}", fullmatch=True)
+    return st.sampled_from([slug, *loaders]) | st.builds(
+        "{}{}/{}{}{}".format, st.sampled_from(["", " "]), organization, st.just(slug),
+        st.sampled_from(["", "/"]), st.sampled_from(["", "\n"]))  # fmt: skip
+
+
+@given(spellings=st.one_of(CORPUS_SLUG, st.sampled_from(
+    [dataset.rsplit("/", 1)[1] for dataset in LOADERS.values()])).flatmap(
+    lambda slug: st.tuples(st.just(slug), corpus_spellings(slug), corpus_spellings(slug))),
+    other=CORPUS_SLUG)  # fmt: skip
+def test_every_spelling_of_a_replay_corpus_compares_as_its_dashboard_slug(spellings, other):
+    slug, frozen, measured = spellings
+    row = {"dataset": {"source_type": "public_dataset", "hf_dataset_name": measured}}
+    baseline = reporting.Baseline(
+        family=f"configs/nvidia-master.yaml:{KEY}", date="2026-09-19", image="example/image:1",
+        goal=reporting.Prose(en="Update the image.", zh="更新镜像。"), sources=[],
+        points=[agentx_point(frozen, output_tps_gpu=10.0)],
+    )  # fmt: skip
+
+    def notes(dataset):
+        point = agentx_point(dataset, output_tps_gpu=12.0, request_errors=0)
+        return [line for line in reporting.point_table([point], baseline).splitlines()
+                if "Δ N/A" in line]  # fmt: skip
+
+    assert reporting.row_dataset(row) == slug
+    assert baseline.points[0].dataset == slug
+    assert notes(reporting.row_dataset(row)) == []
+    assert notes(other) == ([] if other == slug
+                            else [f"**Note:** All rows: Δ N/A: dataset {slug} vs {other}."])
+
+
+EVAL_ROWS = st.lists(st.fixed_dictionaries({
+    "samples": st.none() | st.integers(1, 2000), "frozen": st.booleans(),
+    "frozen_samples": st.none() | st.integers(1, 2000),
+}), min_size=1, max_size=4)  # fmt: skip
+
+
+@given(drawn=EVAL_ROWS, compare=st.booleans())
+def test_eval_samples_show_old_and_new_counts_only_beside_a_frozen_eval(drawn, compare):
+    def evaluation(number, samples):
+        return reporting.Evaluation(key=f"{number:064x}", suite="gsm8k", metric="em_strict",
+                                    label=f"c{number}", score=0.9, samples=samples,
+                                    result="passed")  # fmt: skip
+
+    rows = [evaluation(number, item["samples"]) for number, item in enumerate(drawn, 1)]
+    baseline = reporting.Baseline(
+        family=f"configs/nvidia-master.yaml:{KEY}", date="2026-09-19", image="example/image:1",
+        goal=reporting.Prose(en="Update the image.", zh="更新镜像。"), sources=[], points=[],
+        evals=[evaluation(number, item["frozen_samples"])
+               for number, item in enumerate(drawn, 1) if item["frozen"]],
+    )  # fmt: skip
+
+    text = reporting.eval_table(rows, baseline, compare=compare)
+
+    for number, item in enumerate(drawn, 1):
+        [cell] = [line.split(" | ")[2].removesuffix(" |") for line in text.splitlines()
+                  if line.startswith(f"| gsm8k/em_strict · c{number} |")]  # fmt: skip
+        new = "N/A" if item["samples"] is None else f"{item['samples']:,}"
+        if not (compare and item["frozen"]):
+            assert cell == new
+        elif item["samples"] is not None and item["frozen_samples"] == item["samples"]:
+            assert cell == f"{new} each"
+        else:
+            old = "N/A" if item["frozen_samples"] is None else f"{item['frozen_samples']:,}"
+            assert cell == f"{old}/{new} (old/new)"
+
+
+@given(kind=st.sampled_from(["initial", "repair", "infrastructure-retry", "final"]),
+       number=st.integers(0, 8))  # fmt: skip
+def test_attempts_number_initial_zero_repairs_one_to_five_and_retries_one_or_two(kind, number):
+    record = {
+        "kind": kind, "number": number, "head": "c" * 40, "image": "example/image:2",
+        "run-id": 7, "run-attempt": 2, "status": "queued",
+        "change": {"en": "Rerun.", "zh": "重跑。"}, "next": {"en": "Wait.", "zh": "等待。"},
+        "benchmarks-expected": 0, "benchmarks-passed": 0, "evals-expected": 0,
+        "evals-passed": 0, "points": [],
+    }  # fmt: skip
+    valid = {"initial": number == 0, "repair": 1 <= number <= 5,
+             "infrastructure-retry": 1 <= number <= 2, "final": True}[kind]  # fmt: skip
+
+    if valid:
+        assert reporting.Attempt.model_validate(record).number == number
+    else:
+        with pytest.raises(ValueError, match=r"numbered 1 or 2|five-repair budget"):
+            reporting.Attempt.model_validate(record)
+
+
+@given(st.lists(st.fixed_dictionaries({
+    "errors": st.none() | st.integers(0, 3), "result": st.sampled_from(["passed", "failed"]),
+}), min_size=1, max_size=5))  # fmt: skip
+def test_baseline_notes_name_rows_as_the_table_labels_them(drawn):
+    points = [
+        agentx_point("cc", output_tps_gpu=10.0, request_errors=item["errors"]).model_copy(update={
+            "key": f"{conc:064x}", "label": f"AgentX c{conc} TP8 EP1 {conc:06x}", "conc": conc,
+            "result": item["result"]})
+        for conc, item in zip((1, 2, 4, 8, 16), drawn, strict=False)
+    ]  # fmt: skip
+    baseline = reporting.Baseline(
+        family=f"configs/nvidia-master.yaml:{KEY}", date="2026-09-19", image="example/image:1",
+        goal=reporting.Prose(en="Update the image.", zh="更新镜像。"), sources=[], points=points,
+    )  # fmt: skip
+
+    text = reporting.baseline_table(baseline)
+
+    notes = re.findall(r"\*\*Note:\*\* (.+?): ([^:]+)\.", text)
+    named = {reason: labels.split(", ") for labels, reason in notes if labels != "All rows"}
+    for point in points:
+        reasons = [*([point.result] if point.result != "passed" else []),
+                   *([f"{point.values.request_errors} request error"
+                      + ("s" if point.values.request_errors != 1 else "")]
+                     if point.values.request_errors else [])]  # fmt: skip
+        for reason in reasons:
+            assert reason in {reason for _, reason in notes}
+            assert reason not in named or f"c{point.conc}" in named[reason]
+    assert all(re.fullmatch(r"c\d+", label) for labels in named.values() for label in labels)
+
+
+@given(requested=st.integers(1, 2000).flatmap(
+    lambda requested: st.tuples(st.just(requested), st.integers(0, requested))))
+def test_a_fixed_sequence_result_counts_every_request_it_did_not_complete(requested):
+    from infx.bench_serving.benchmark_outcome import benchmark_outcome
+    from infx.results.fixed_sequence import build_result
+
+    total, completed = requested
+    raw = {
+        "max_concurrency": 4, "model_id": "m", "num_prompts": total, "completed": completed,
+        "total_token_throughput": 800.0, "output_throughput": 400.0,
+        "mean_ttft_ms": 100.0, "mean_tpot_ms": 10.0,
+        "benchmark_outcome": benchmark_outcome(total, completed),
+    }  # fmt: skip
+    env = {
+        "RUNNER_TYPE": "h100", "FRAMEWORK": "sglang", "PRECISION": "fp8", "SPEC_DECODING": "none",
+        "ISL": "1024", "OSL": "1024", "DISAGG": "false", "MODEL_PREFIX": "dsr1", "IMAGE": "i:1",
+        "TP": "8", "EP_SIZE": "1", "DP_ATTENTION": "false", "GPU_COUNT": "8",
+    }  # fmt: skip
+
+    assert reporting.values(build_result(raw, env)).request_errors == total - completed
+
+
+TOPOLOGIES = st.fixed_dictionaries({"tp": st.sampled_from([1, 2, 4, 8, 16]),
+                                    "ep": st.sampled_from([1, 2, 8]), "dp-attn": st.booleans()})
+
+
+@given(workers=st.integers(1, 4), prefill=TOPOLOGIES, decode=TOPOLOGIES, legacy=st.booleans())
+def test_an_aggregate_multinode_point_matches_the_encodings_the_app_publishes(
+    workers, prefill, decode, legacy
+):
+    entry = {
+        "model-prefix": "dsv4", "runner": "cluster:b200-nscale", "framework": "dynamo-sglang",
+        "precision": "fp4", "spec-decoding": "mtp", "disagg": False,
+        "scenario-type": "agentic-coding", "kv-offloading": "dram", "conc": 4,
+        "image": "example/image:1",
+        "prefill": {**prefill, "num-worker": workers, "gpus-per-worker": 8},
+        "decode": {**decode, "num-worker": 0, "gpus-per-worker": 8},
+    }  # fmt: skip
+    published = {
+        f"{role}_{field}": value
+        for role in ("prefill", "decode")
+        for field, value in (("tp", prefill["tp"]), ("ep", prefill["ep"]),
+                             ("dp_attention", prefill["dp-attn"]),
+                             ("num_workers", 0 if legacy else workers))
+    }  # fmt: skip
+    row = {
+        "model": "dsv4", "hardware": "b200", "framework": "dynamo-sglang", "precision": "fp4",
+        "spec_method": "mtp", "disagg": False, "is_multinode": not legacy,
+        "benchmark_type": "agentic_traces", "isl": None, "osl": None, "offload_mode": "on",
+        "conc": 4, "image": "example/image:1", **published,
+    }  # fmt: skip
+
+    assert reporting._matches_public_point(row, reporting.public_point(entry)) is (
+        not legacy or workers == 1
+    )
+
+
+@settings(max_examples=50)
+@given(st.lists(st.sampled_from(["accepted", "refused-ended", "refused-running"]), min_size=1,
+                max_size=4))  # fmt: skip
+def test_finish_goes_on_past_a_refused_cancel_only_once_that_run_ended(cancels):
+    session = lifecycle.Session(
+        "example/project", {"id": 42}, OwnedCandidate(id=CANDIDATE_ID, family=FAMILY, base="a" * 40)
+    )
+    pull = {"number": 7, "head": {"sha": "c" * 40}, "merged_at": None, "draft": True,
+            "state": "closed", "labels": []}
+    current = {
+        9 + number: {"id": 9 + number, "event": "pull_request", "head_sha": "c" * 40,
+                     "run_attempt": 1, "created_at": f"2026-10-15T00:0{number}:00Z",
+                     "status": "in_progress", "conclusion": None}
+        for number in range(len(cancels))
+    }  # fmt: skip
+    cancelled = []
+
+    def write(_repository, path, _method, _payload=None):
+        if match := re.fullmatch(r"actions/runs/(\d+)/cancel", path):
+            run_id = int(match[1])
+            cancelled.append(run_id)
+            if cancels[run_id - 9] != "refused-running":
+                current[run_id] = {**current[run_id], "status": "completed",
+                                   "conclusion": "cancelled"}  # fmt: skip
+            if cancels[run_id - 9] != "accepted":
+                raise subprocess.CalledProcessError(1, ["gh", "api"])
+        return {}
+
+    outcome = CandidateOutcome(outcome="failed", phase="targeted", pull_request=7,
+                               run_ids=sorted(current), repairs_used=0)  # fmt: skip
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(session, "pulls", lambda: [pull])
+        mp.setattr(session, "runs", lambda: list(current.values()))
+        mp.setattr(session, "refresh", lambda _pull: pull)
+        mp.setattr(claims, "release_family", lambda *_: None)
+        mp.setattr(github, "items", lambda *_args: [])
+        mp.setattr(github, "read", lambda _repository, path: current[int(path.split("/")[2])])
+        mp.setattr(github, "write", write)
+        if "refused-running" in cancels:
+            with pytest.raises(subprocess.CalledProcessError):
+                session.finish(outcome)
+            assert cancelled == sorted(current)[: cancels.index("refused-running") + 1]
+        else:
+            assert session.finish(outcome).run_ids == sorted(current)
+            assert cancelled == sorted(current)
+
+
+@settings(max_examples=30)
+@given(st.sets(st.sampled_from([*lifecycle.SWEEP_LABELS, "klaud-error", "documentation"])))
+def test_finishing_a_failed_candidate_closes_its_pr_with_every_label_in_place(labels):
+    with pytest.MonkeyPatch.context() as mp:
+        world = ended_session_sweep(mp, conclusion="failure", sessions=("failure",))
+        world.pull["labels"] = [{"name": name} for name in sorted(labels)]
+        world.reads[f"git/ref/heads/{world.session.branch}"] = {"object": {"sha": "c" * 40}}
+        mp.setattr(lifecycle, "subprocess_ready", lambda *_args, **_kwargs: None)
+        mp.setattr(lifecycle.Session, "finish", REAL_FINISH)
+        serve = github.write
+
+        def write(repository, path, method, payload=None):
+            if (method, path) == ("PATCH", "pulls/7"):
+                world.pull["state"] = "closed"
+            if (method, path) == ("DELETE", f"git/refs/heads/{world.session.branch}"):
+                world.listings[f"git/matching-refs/heads/{world.session.branch}"] = []
+            return serve(repository, path, method, payload)
+
+        mp.setattr(github, "write", write)
+
+        outcome = world.session.finish(CandidateOutcome(
+            outcome="failed", phase="final-sweep", pull_request=7, run_ids=[9], repairs_used=1,
+        ))  # fmt: skip
+
+        assert [path for _, path in world.writes if path.startswith("issues/7/labels")] == []
+        assert world.pull["state"] == "closed"
+        world.session.verify(outcome)
+
+
+def test_scheduler_bookkeeping_on_final_jobs_never_changes_the_matrix_verdict(
+    monkeypatch, family_configs
+):
+    master, runners = family_configs
+    master = {"agg": master["fixture"]}
+    files = {
+        "configs/nvidia-master.yaml": yaml.safe_dump(master),
+        "configs/runners.yaml": yaml.safe_dump(runners),
+        "benchmarks/single_node/srt-slurm-recipes/fixture/recipe.yaml":
+            yaml.safe_dump(single_node_fragment(1)).encode(),
+        **{path: text.encode() for path, text in shared_blocks().items()},
+    }  # fmt: skip
+    monkeypatch.setattr(github, "read", lambda *_: {"tree": [{"path": "configs"}]})
+    monkeypatch.setattr(github, "file_at", lambda _repo, _head, path: files[path])
+    head, family = "a" * 40, "configs/nvidia-master.yaml:agg"
+    canonical = validation.canonical_matrix("example/project", head, family)
+    rows = canonical["single_node"]["all"]
+
+    @given(st.lists(st.fixed_dictionaries({}, optional={
+        "priority": st.sampled_from(["1.000", "0.250", "12.5"]),
+        "queue-token": st.from_regex(r"[0-9a-f]{8,32}", fullmatch=True),
+    }), min_size=len(rows), max_size=len(rows)))  # fmt: skip
+    def accepted(bookkeeping):
+        matrix = {
+            **canonical,
+            "single_node": {"all": [
+                {**row, **extra} for row, extra in zip(rows, bookkeeping, strict=True)]},
+            "changelog_metadata": {"head_ref": head, "entries": [{"config-keys": ["agg"]}]},
+        }  # fmt: skip
+        validation.check_matrix(matrix, canonical, head, family)
+
+    accepted()
+
+
+ROUTING = st.fixed_dictionaries({
+    "runner": st.sampled_from(["h200", "cluster:h200-a", "cluster:h200-b"]),
+    "recipe": st.sampled_from([None, "recipes/h200.yaml", "recipes/h200-mtp.yaml"]),
+    "fingerprint": st.sampled_from(["fingerprint", "current-fingerprint"]),
+})  # fmt: skip
+
+
+@settings(max_examples=25)
+@given(ROUTING)
+def test_a_published_point_freezes_once_under_its_current_key_whatever_its_routing(routing):
+    entry = {
+        "model-prefix": "Model", "runner": "h200", "framework": "trt", "precision": "fp8",
+        "spec-decoding": "mtp", "disagg": False, "image": "nvcr.io#nvidia/trtllm:1",
+        "conc": [1, 2], "isl": 8000, "osl": 1000, "gpus-per-worker": 8, "tp": 8, "ep": 1,
+        "recipe-fingerprint": "fingerprint",
+    }  # fmt: skip
+    recipe = {"srt-recipe": routing["recipe"]} if routing["recipe"] else {}
+    current_entry = {**entry, "runner": routing["runner"],
+                     "recipe-fingerprint": routing["fingerprint"], **recipe}  # fmt: skip
+    current = {"single_node": {"all": [current_entry]}}
+    public_row = {
+        "model": "Model", "hardware": "h200", "framework": "trt", "precision": "fp8",
+        "spec_method": "mtp", "disagg": False, "is_multinode": False,
+        "benchmark_type": "single_turn", "isl": 8000, "osl": 1000, "offload_mode": "off",
+        "conc": 1, "image": "nvcr.io#nvidia/trtllm:1", "prefill_tp": 8, "prefill_ep": 1,
+        "prefill_dp_attention": False, "prefill_num_workers": 0, "decode_tp": 8, "decode_ep": 1,
+        "decode_dp_attention": False, "decode_num_workers": 0,
+        "recipe_fingerprint": "fingerprint",
+        "run_url": "https://github.com/example/project/actions/runs/42",
+        "tput_per_gpu": 10.0, "output_tput_per_gpu": 8.0, "mean_ttft": 0.1, "mean_tpot": 0.02,
+    }  # fmt: skip
+    feeds = {
+        "benchmarks": [public_row],
+        "workflow-info": {
+            "runs": [{"github_run_id": "42", "run_attempt": 1}],
+            "runConfigs": [{"github_run_id": "42", "head_sha": "b" * 40}],
+            "changelogs": [{"workflow_run_id": "42", "config_keys": ["test-family"]}],
+        },
+        "evaluations": [],
+    }  # fmt: skip
+    candidate = OwnedCandidate(id=CANDIDATE_ID, family="configs/nvidia-master.yaml:test-family",
+                               base="a" * 40)  # fmt: skip
+    context = {"source": {
+        "date": "2026-09-19", "image": "nvcr.io/nvidia/trtllm:1", "model": "Model",
+        "hardware": "h200", "framework": "trt", "precision": "fp8", "spec_method": "mtp",
+        "disagg": False,
+    }}  # fmt: skip
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(api, "fetch", lambda resource, **_kwargs: Feed(
+            url=f"https://inferencex.semianalysis.com/api/v1/{resource}",
+            retrieved_at="2026-09-20T00:00:00Z", sha256="0" * 64, payload=feeds[resource]))
+        baseline = reporting.resolve_baseline(
+            "example/project", candidate, context, "Model",
+            reporting.Prose(en="Update the image.", zh="更新镜像。"),
+            {"b" * 40: {"single_node": {"all": [entry]}}}, current,
+        )  # fmt: skip
+
+    assert [(point.key, point.conc, point.result) for point in baseline.points] == [
+        (reporting.point_key({**current_entry, "conc": 1}), 1, "passed"),
+        (reporting.point_key({**current_entry, "conc": 2}), 2, "unavailable"),
+    ]
+    assert reporting.missing_baseline_points(current, baseline) == []
+
+
+def test_final_coverage_accepts_only_the_retirements_the_candidate_base_derives(monkeypatch):
+    baseline = frozen_dsr1_baseline(monkeypatch)
+    [derived] = baseline.retirements
+    candidate = OwnedCandidate(id=CANDIDATE_ID, family=FAMILY, base="a" * 40)
+    keys = [point.key for point in baseline.points]
+
+    @given(points=st.lists(st.sampled_from(keys), min_size=1, max_size=3, unique=True),
+           changes=st.fixed_dictionaries({}, optional={
+               "date": st.sampled_from(["2026-05-21", "2026-07-16", "2026-07-18"]),
+               "isl": st.sampled_from([1024, 8192]),
+               "scenario": st.sampled_from(["Single-turn 1k1k", "Single-turn 8k1k"]),
+               "pr_link": st.sampled_from(["https://github.com/example/project/pull/2263",
+                                           "https://github.com/other/project/pull/2263"]),
+           }), kept=st.booleans())  # fmt: skip
+    def rederived(points, changes, kept):
+        recorded = [derived.model_copy(update={**changes, "points": points})] if kept else []
+        record = baseline.model_copy(update={"retirements": recorded})
+        final = {"single_node": {"all": [dsr1_point(8192, [1, 2])]}}
+        if recorded == baseline.retirements:
+            reporting.check_baseline_coverage("example/project", candidate, final, record)
+            return
+        with pytest.raises(github.VerificationError, match=r"retirements do not match MODELS\.md"):
+            reporting.check_baseline_coverage("example/project", candidate, final, record)
+
+    rederived()
+
+
+@given(planner=st.booleans(), attempt=st.integers(1, 6),
+       session=st.sampled_from(["", "0", "1", "2", "3", "12"]))  # fmt: skip
+def test_a_session_gate_starts_only_first_attempts_and_later_sessions_before_reading_github(
+    planner, attempt, session
+):
+    with pytest.MonkeyPatch.context() as mp, tempfile.TemporaryDirectory() as scratch:
+        output = Path(scratch) / "output"
+        for name, value in (("GITHUB_RUN_ID", "42" if planner else "4202"),
+                            ("GITHUB_RUN_ATTEMPT", str(attempt)), ("KLAUD_PARENT_RUN", "42"),
+                            ("KLAUD_SESSION", session),
+                            ("GITHUB_OUTPUT", str(output))):  # fmt: skip
+            mp.setenv(name, value)
+        mp.setattr(sys, "argv", ["klaud", "resume-check"])
+        mp.setattr(sys, "stdout", io.StringIO())
+        for name in ("read", "items", "write"):
+            mp.setattr(github, name, lambda *_args: pytest.fail("GitHub API call"))
+        mp.setattr(lifecycle, "current_session", lambda: pytest.fail("session state read"))
+        if not planner and attempt == 1 and int(session or "0") >= 2:
+            with pytest.raises(pytest.fail.Exception, match="session state read"):
+                klaud.main()
+            return
+
+        assert klaud.main() == 0
+        assert output.read_text() == f"run={str(planner and attempt == 1).lower()}\nresume=false\n"
+
+
+CHOICE_CLUSTERS = ("h100-cw", "h100-dsxe", "h100-nv")
+
+
+@given(families=st.dictionaries(
+    st.from_regex(r"[a-z]{1,8}", fullmatch=True),
+    st.tuples(st.sets(st.sampled_from(CHOICE_CLUSTERS), min_size=1), st.integers(1, 8)),
+    max_size=6),
+    headroom=st.dictionaries(st.sampled_from(CHOICE_CLUSTERS), st.integers(0, 8)))  # fmt: skip
+def test_choose_offers_a_family_only_when_every_target_cluster_has_room_for_it(
+    families, headroom
+):
+    source = {
+        "model": "dsr1", "hardware": "h100", "framework": "sglang", "precision": "fp8",
+        "spec_method": "none", "disagg": False, "benchmark_type": "agentic_traces", "isl": None,
+        "osl": None, "image": "example/image:stable", "date": "2026-09-19",
+    }  # fmt: skip
+    items = [{"source-status": "baseline", "source-id": "1", "source": source,
+              "benchmark-age-days": 0}]  # fmt: skip
+    index = {klaud.observation_key(source): {
+        f"configs/nvidia-master.yaml:{name}": klaud.Family(frozenset(clusters), demand, demand,
+                                                           False)
+        for name, (clusters, demand) in families.items()
+    }}  # fmt: skip
+
+    chosen = klaud.choose(items, headroom, set(), index)
+
+    assert sorted(candidate["family"] for candidate in chosen) == sorted(
+        f"configs/nvidia-master.yaml:{name}" for name, (clusters, demand) in families.items()
+        if all(headroom.get(cluster, 0) >= demand for cluster in clusters)
+    )  # fmt: skip
+
+
+@settings(max_examples=30)
+@given(action=st.sampled_from(["success", "failure", "cancelled", "skipped"]),
+       end=st.sampled_from([None, "parked", "finished", "corrupt"]),
+       marker=st.booleans())  # fmt: skip
+def test_diagnostics_verify_a_park_only_when_the_agent_step_succeeded_right_after_it(
+    action, end, marker
+):
+    with pytest.MonkeyPatch.context() as mp, tempfile.TemporaryDirectory() as scratch:
+        evidence = Path(scratch)
+        world = ended_session_sweep(mp, conclusion=None, sessions=(None,))
+        if marker:
+            world.comments.append(park_comment(world, 1))
+        if end:
+            (evidence / "session-end.json").write_text(
+                "{" if end == "corrupt" else json.dumps({"status": end}))
+        mp.setattr(lifecycle, "current_session", lambda: world.session)
+        mp.setenv("KLAUD_SESSION", "1")
+        mp.setenv("KLAUD_EVIDENCE", str(evidence))
+        mp.delenv("GITHUB_STEP_SUMMARY", raising=False)
+        mp.setattr(sys, "stdout", io.StringIO())
+        output = evidence / "diagnostics.json"
+
+        verified = klaud.save_diagnostics(
+            evidence / "execution.json", evidence / "structured.json", action, output
+        )
+
+        diagnostics = json.loads(output.read_text())
+    parked = action == "success" and end == "parked" and marker
+    assert verified is parked
+    if parked:
+        assert diagnostics["session-state"] == "parked"
+        assert diagnostics["candidate-outcome"] is None
+    else:
+        assert diagnostics["candidate-outcome"]["outcome"] == "no-outcome"
+
