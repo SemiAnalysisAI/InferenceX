@@ -1448,7 +1448,7 @@ h3-bf16-mi355x-sglang-video:
   scenarios:
     video-generation:
       - spec: h3-v2.yaml
-        set: release-v1
+        set: release-v2
         search-space:
           - gpus: 1
             srt-recipe: video/agg-ulysses.yaml
@@ -1475,7 +1475,7 @@ h3-bf16-mi355x-vllm-omni-video:
   scenarios:
     video-generation:
       - spec: h3-v2.yaml
-        set: release-v1
+        set: release-v2
         search-space:
           - gpus: 1
             srt-recipe: video/agg-ulysses.yaml
