@@ -983,3 +983,56 @@ override_4p_dep4_dep16_si20_linker_x1126_p116:
         MC_TE_METRIC_INTERVAL_SECONDS: "60"
       args: *gb300-dep4-linker-prefill-args
     decode: *gb300-dep16-decode
+
+# n0 with decode KV reserved after prefill finishes.
+override_4p_dep4_dep16_si20_linker_x1126_pc:
+  name: minimaxm31flash-fp4-gb300-dynamo-sglang-agentx-disagg-4p-dep4-dep16-si20-linker-x1126-pc
+  services: *gb300-x1126-hb-services
+  roles:
+    prefill:
+      <<: *gb300-x1126-n0-prefill
+      args: &gb300-x1126-pc-prefill-args
+        <<: *gb300-dep4-linker-prefill-args
+        disaggregation-decode-allocation-policy: prefill_complete
+    decode: &gb300-x1126-pc-decode
+      nodes: 4
+      args:
+        tensor-parallel-size: 16
+        attn-dp-size: 16
+        expert-parallel-size: 16
+        max-running-requests: 768
+        stream-interval: 20
+        disaggregation-decode-allocation-policy: prefill_complete
+
+# The same, with each decode GPU lending 40 GiB of HBM to the store.
+override_4p_dep4_dep16_si20_linker_x1126_pcd:
+  name: minimaxm31flash-fp4-gb300-dynamo-sglang-agentx-disagg-4p-dep4-dep16-si20-linker-x1126-pcd
+  services: *gb300-x1126-hb-services
+  roles:
+    prefill:
+      <<: *gb300-x1126-n0-prefill
+      args: *gb300-x1126-pc-prefill-args
+    decode:
+      <<: *gb300-x1126-pc-decode
+      env:
+        MOONCAKE_PROTOCOL: rdma
+        MOONCAKE_DEVICE: "@fabric.rdma-devices"
+        MOONCAKE_HBM_SEGMENT_SIZE: 40gb
+        MC_STORE_CLIENT_METRIC_INTERVAL: "60"
+
+# pc with each prefill GPU lending 116 GiB of HBM to the store.
+override_4p_dep4_dep16_si20_linker_x1126_pcp:
+  name: minimaxm31flash-fp4-gb300-dynamo-sglang-agentx-disagg-4p-dep4-dep16-si20-linker-x1126-pcp
+  services: *gb300-x1126-hb-services
+  roles:
+    prefill:
+      nodes: 4
+      env:
+        <<: *gb300-linker-prefill-env
+        MOONCAKE_GLOBAL_SEGMENT_SIZE: 200gb
+        MOONCAKE_HBM_SEGMENT_SIZE: 116gb
+        MC_STORE_CLIENT_METRIC_INTERVAL: "60"
+        MC_TE_METRIC: "1"
+        MC_TE_METRIC_INTERVAL_SECONDS: "60"
+      args: *gb300-x1126-pc-prefill-args
+    decode: *gb300-x1126-pc-decode
