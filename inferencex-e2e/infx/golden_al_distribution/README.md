@@ -33,7 +33,7 @@ SGLang MTP synthetic throughput, the connector rejects a generation role whose
 `speculative-num-steps + 1`. Manual acceptance-length settings are not needed.
 Eval-only runs remove synthetic settings and use real verification.
 
-TokenSpeed MTP and DSPARK recipes use the same automatic selection from
+TokenSpeed MTP, DFLASH and DSPARK recipes use the same automatic selection from
 `speculative-num-steps`, with `speculative-num-draft-tokens` equal to the step
 count plus one and `speculative-eagle-topk: 1`. A DSPARK recipe drafts
 `probabilistic` with `enable-speculative-sampling: true` and `greedy` without
@@ -43,10 +43,11 @@ connector sets `synthetic-acceptance-length` and the required
 `enable-speculative-sampling` and `speculative-rejection-sample-method`: the
 greedy sampler rejects sampled verification, and the synthetic length conflicts
 with block verification. Eval-only and fixed-sequence runs remove that length
-and verify for real: MTP with `sampling-backend: flashinfer`, DSPARK with the
-recipe's own, platform-specific verification settings. TokenSpeed's connector
-accepts explicit MTP and DSPARK flags; other speculative algorithms and the
-JSON `speculative-config` shorthand are rejected.
+and verify for real: MTP with `sampling-backend: flashinfer`, DFLASH with
+`sampling-backend: triton` and `enable-speculative-sampling: true`, DSPARK with
+the recipe's own, platform-specific verification settings. TokenSpeed's
+connector accepts explicit MTP, DFLASH and DSPARK flags; other speculative
+algorithms and the JSON `speculative-config` shorthand are rejected.
 
 vLLM supports this through synthetic rejection sampling. For example, an EAGLE3 run can inject the selected YAML value through `synthetic_acceptance_length`:
 
@@ -190,7 +191,7 @@ Before accepting an updated curve, reviewers should verify:
 
 - Do not hard-code synthetic acceptance lengths in SRT recipes, master configs, or launchers. Do not add manual `SYNTHETIC_ACCEPTANCE_LENGTH`, vLLM `synthetic_acceptance_length`, SGLang `SGLANG_SIMULATE_ACC_LEN`, or TRT-LLM `TLLM_SPEC_DECODE_FORCE_NUM_ACCEPTED_TOKENS` settings. The engine examples above show what the connector injects, not what a recipe should set.
 - Submit recipes through the srt driver (`infx/launch/drivers/srt/`). It runs the [`infx/srt_slurm` connector](../srt_slurm/synthetic_acceptance.py), which applies native SRT `--set` / `--unset` overrides. Calling upstream `srtctl` directly skips this selection.
-- Keep the speculative method, draft model, draft-token count, and relevant sampling settings explicit in the recipe. The connector combines the generation role's settings (decode, otherwise aggregated), after caller overrides, with `MODEL_PREFIX` and `THINKING_MODE` to select the curve. For Kimi DSpark, set `draft_sample_method` to `greedy` or `probabilistic`.
+- Keep the speculative method, draft model, draft-token count, and relevant sampling settings explicit in the recipe. The connector combines the generation role's settings (decode, otherwise aggregated), after caller overrides, with `MODEL_PREFIX` and `THINKING_MODE` to select the curve. For Kimi DSpark, set `draft_sample_method` to `greedy` or `probabilistic`; a TRT-LLM DSpark `speculative_config` drafts `probabilistic` with `use_rejection_sampling: true` and `greedy` without it.
 - Eval-only and non-AgentX runs use real verification, and the connector removes stale synthetic settings. Non-speculative roles receive no simulation settings. `RUN_EVAL` does not disable simulation for the throughput portion.
 - Missing golden curves or unmeasured draft lengths fail before submission. Add measured golden data for a new combination instead of a guessed or hard-coded length.
 

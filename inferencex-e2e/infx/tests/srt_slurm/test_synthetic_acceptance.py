@@ -136,6 +136,31 @@ def test_tokenspeed_plan_uses_effective_mtp_depth_and_restores_real_sampling(
     assert recipe == original
 
 
+def test_tokenspeed_dflash_forces_greedy_throughput_and_restores_sampled_verification(
+    tmp_path: Path, golden_dir: Path
+) -> None:
+    recipe = {"roles": {"agg": {"args": {
+        "speculative-algorithm": "DFLASH",
+        "speculative-draft-model-path": "RadixArk/Muse-Spark-Open-DFlash2",
+        "speculative-num-steps": 3, "speculative-num-draft-tokens": 4,
+        "speculative-eagle-topk": 1, "sampling-backend": "triton",
+        "enable-speculative-sampling": True,
+    }}}}
+    environment = {**ENV, "MODEL_PREFIX": "musespark", "SPEC_DECODING": "draft_model"}
+    throughput = apply_native(
+        recipe, build_overrides(recipe, "tokenspeed", environment, golden_dir=golden_dir)
+    )
+    args = throughput["roles"]["agg"]["args"]
+    assert args["synthetic-acceptance-length"] == 3.4
+    assert args["sampling-backend"] == "greedy"
+    assert "enable-speculative-sampling" not in args
+    evaluation = apply_native(throughput, build_overrides(
+        throughput, "tokenspeed", {**environment, "EVAL_ONLY": "true"},
+        golden_dir=tmp_path / "absent",
+    ))
+    assert evaluation == recipe
+
+
 def tokenspeed_dspark(**args: Any) -> dict[str, Any]:
     return {"roles": {"agg": {"args": {
         "speculative-algorithm": "DSPARK",
@@ -181,6 +206,39 @@ def test_tokenspeed_greedy_dspark_has_no_kimi_k31_curve(golden_dir: Path) -> Non
         )
 
 
+def trtllm_dspark(**config: Any) -> dict[str, Any]:
+    return {"roles": {"decode": {"args": {"speculative_config": {
+        "decoding_type": "DSpark", "max_draft_len": 4,
+        "speculative_model": "Inferact/Kimi-K3.1-Pro-DSpark", **config,
+    }}, "env": {}}}}
+
+
+def test_trtllm_dspark_rejection_sampling_selects_the_probabilistic_curve(
+    golden_dir: Path,
+) -> None:
+    curve = "kimi-k3.1-pro__dspark__kimi-k3.1-pro-dspark__probabilistic-block.yaml"
+    (golden_dir / curve).write_text(yaml.safe_dump({"kimi-k3.1-pro": {"thinking_on": {4: 3.46}}}))
+    recipe = trtllm_dspark(use_rejection_sampling=True)
+    environment = {**ENV, "MODEL_PREFIX": "kimik3.1"}
+    result = apply_native(
+        recipe, build_overrides(recipe, "dynamo-trt", environment, golden_dir=golden_dir)
+    )
+    assert result["roles"]["decode"]["env"] == {"TLLM_SPEC_DECODE_FORCE_NUM_ACCEPTED_TOKENS": "2.46"}
+
+
+@pytest.mark.parametrize("config", [{}, {"use_rejection_sampling": False}])
+def test_trtllm_dspark_without_rejection_sampling_has_no_kimi_k31_curve(
+    golden_dir: Path, config: dict[str, Any]
+) -> None:
+    with pytest.raises(
+        ValueError, match=r"No kimik3\.1 dspark golden curve .* draft sampling 'greedy'"
+    ):
+        build_overrides(
+            trtllm_dspark(**config), "dynamo-trt", {**ENV, "MODEL_PREFIX": "kimik3.1"},
+            golden_dir=golden_dir,
+        )
+
+
 @pytest.mark.parametrize("environment", [{"IS_AGENTIC": "0"}, {"SPEC_DECODING": "none"}])
 def test_tokenspeed_non_synthetic_runs_remove_forced_acceptance(
     tmp_path: Path, environment: dict[str, str]
@@ -203,8 +261,8 @@ def test_tokenspeed_non_synthetic_runs_remove_forced_acceptance(
     ({"speculative-eagle-topk": 2}, "topk 1"),
     ({"speculative-algorithm": "DSPARK", "speculative-num-draft-tokens": 3}, "must equal"),
     ({"speculative-algorithm": "DSPARK", "speculative-eagle-topk": 2}, "topk 1"),
-    ({"speculative-algorithm": "DFLASH"}, "MTP and DSPARK"),
-    ({"speculative-config": {"method": "mtp"}}, "explicit MTP or DSPARK flags"),
+    ({"speculative-algorithm": "EAGLE3"}, "MTP, DFLASH and DSPARK"),
+    ({"speculative-config": {"method": "mtp"}}, "explicit MTP, DFLASH or DSPARK flags"),
 ])
 def test_tokenspeed_rejects_unsupported_speculation(golden_dir: Path, change, message) -> None:
     recipe = {"roles": {"agg": {"args": {
