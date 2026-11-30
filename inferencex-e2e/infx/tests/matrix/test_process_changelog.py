@@ -635,6 +635,22 @@ def test_overlapping_scenarios_preserve_eval_precedence_and_buckets(changelog_ru
     assert all(r["eval-only"] is True for r in output["evals"] + output["agentic_evals"])
 
 
+@pytest.mark.xfail(strict=True, reason=(
+    "build_plan lets the first entry naming a config claim its eval scenarios, so an "
+    "eval-min-prefill-ep entry listed first drops the evals a later unrestricted entry selects"
+))
+def test_eval_selection_does_not_depend_on_changelog_entry_order(changelog_run):
+    restricted = {"config-keys": ["multi"], "eval-min-prefill-ep": 2}
+    unrestricted = {"config-keys": ["multi"]}
+
+    forward = changelog_run([restricted, unrestricted])
+    backward = changelog_run([unrestricted, restricted])
+
+    assert [r["conc"] for r in backward["multinode_evals"]] == [[16, 32, 64]]
+    for bucket in ("multinode_evals", "multinode_agentic_evals"):
+        assert forward[bucket] == backward[bucket]
+
+
 @pytest.mark.parametrize("skip", [False, True])
 def test_no_evals_preserves_throughput_and_other_entries(changelog_run, skip):
     output = changelog_run([{"no-evals": skip}, {"config-keys": ["multi"]}])
