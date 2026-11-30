@@ -127,7 +127,9 @@ def test_batch_generation_raises_the_generators_own_failure(generation_repo):
 
 
 @pytest.mark.parametrize("fork", ["1", "0"])
-def test_batch_generation_with_failures_returns_each_failure_in_place(generation_repo, monkeypatch, fork):
+def test_batch_generation_with_failures_returns_each_failure_in_place(
+    generation_repo, monkeypatch, fork
+):
     monkeypatch.setenv("INFX_FORK_GENERATORS", fork)
     requests = [(["absent"], ["--no-evals"], None), (["fixture"], ["--no-evals"], None)]
     with revision.snapshot("newer") as inputs:
@@ -151,6 +153,31 @@ def test_batch_generation_fails_like_each_run_when_an_import_writes_to_stdout(
     with revision.snapshot("HEAD") as inputs, pytest.raises(json.JSONDecodeError):
         inputs.generate_each([(["fixture"], ["--no-evals"], None)] * 3, 1)
 
+
+
+def test_batch_generation_imports_a_requests_lazy_imports_once_more_for_later_forks(
+    generation_repo,
+):
+    _, git = generation_repo
+    Path("infx/lazy_probe.py").write_text(
+        "from pathlib import Path\n"
+        "with (Path(__file__).parent / 'imports.log').open('a') as log:\n"
+        "    log.write('imported\\n')\n"
+    )
+    source = git("show", "newer:infx/matrix/generate.py")
+    main = "def main() -> list[dict]:\n"
+    Path("infx/matrix/generate.py").write_text(
+        source.replace(main, main + "    import infx.lazy_probe\n", 1)
+    )
+    git("add", "infx/lazy_probe.py", "infx/matrix/generate.py")
+    git("commit", "-qm", "lazy import")
+
+    with revision.snapshot("HEAD") as inputs:
+        batches = inputs.generate_each([(["fixture"], ["--no-evals"], None)] * 4, 1)
+        imports = (inputs.root / "infx/imports.log").read_text().splitlines()
+
+    rows = [[(row["model"], row["conc"]) for row in rows] for rows in batches]
+    assert (rows, imports) == ([[("newer", 6)]] * 4, ["imported"] * 2)
 
 
 def test_historical_generation_rejects_missing_inputs(generation_repo):

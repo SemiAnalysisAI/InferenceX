@@ -63,6 +63,12 @@ for node in ast.parse(spec.loader.get_source(module)).body:
                  {"__name__": "__infx_preload__", "__package__": spec.parent})
         except BaseException:
             pass
+def preload(names):
+    for name in names:
+        try:
+            importlib.import_module(name)
+        except BaseException:
+            pass
 for line in sys.stdin:
     arguments, output = json.loads(line)
     pid = os.fork()
@@ -73,9 +79,19 @@ for line in sys.stdin:
         os.dup2(os.open(output, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 1)
         sys.argv = [module, *arguments]
         sys.modules["__main__"] = types.ModuleType("__main__")
-        runpy._run_module_as_main(module)
+        preloaded = set(sys.modules)
+        try:
+            runpy._run_module_as_main(module)
+        finally:
+            with open(output + ".modules", "w") as imported:
+                json.dump([name for name in sys.modules if name not in preloaded], imported)
         raise SystemExit
     print(f"\\n{reply}{os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])}", flush=True)
+    try:
+        with open(output + ".modules") as imported:
+            preload(json.load(imported))
+    except (OSError, ValueError):
+        pass
 """
 
 GenerateRequest = tuple[Sequence[str], Sequence[str], Sequence[str] | None]
@@ -175,12 +191,13 @@ class Revision:
         """``generate(*request)`` for every request, in order.
 
         A module-layout revision runs each request in a fork of a process that already imported
-        its generator's imports, so a request skips interpreter start-up and imports. A request
-        that does not exit 0 there is run again as its own process, which raises what
-        ``generate`` raises, or, for a request whose index is in ``failures``, gives its
-        CalledProcessError in place of rows. A fork reads stdin from /dev/null and writes stdout
-        to a file, and shares state its preloaded imports created; generators that depend on any
-        of that need ``INFX_FORK_GENERATORS=0``, which runs every request as its own process.
+        its generator's imports and every module its earlier requests imported, so a request
+        skips interpreter start-up and imports. A request that does not exit 0 there is run
+        again as its own process, which raises what ``generate`` raises, or, for a request whose
+        index is in ``failures``, gives its CalledProcessError in place of rows. A fork reads
+        stdin from /dev/null and writes stdout to a file, and shares state its preloaded imports
+        created; generators that depend on any of that need ``INFX_FORK_GENERATORS=0``, which
+        runs every request as its own process.
         """
 
         def own_process(
@@ -265,7 +282,8 @@ class Revision:
 class _ForkServer:
     """A process in ``revision``'s environment that preloads ``tool``'s imports and forks.
 
-    Each fork runs the tool as ``__main__`` with stdout in the request's output file.
+    Each fork runs the tool as ``__main__`` with stdout in the request's output file. After each
+    fork the server imports the modules it imported, so later forks find them loaded.
     """
 
     def __init__(self, revision: Revision, tool: Tool) -> None:
