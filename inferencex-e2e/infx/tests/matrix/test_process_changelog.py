@@ -21,7 +21,7 @@ from infx.matrix import revision
 from infx.matrix.generate import generate_test_config_sweep
 from infx.matrix.validation import validate_master_config
 from infx.tests.srt_recipes import single_node_fragment, write_shared_blocks
-from infx.tests.trees import copy_package
+from infx.tests.trees import clone_contents, copy_package
 from infx.workflows import benchmark_schema
 
 
@@ -452,29 +452,40 @@ def planning_inputs() -> tuple[dict, dict]:
     return master, runners
 
 
+def write_planning_inputs(root: Path) -> tuple[dict, dict]:
+    """Write the planning project (package, configs and recipes) under ``root``."""
+    copy_package(root / "infx")
+    (root / "configs").mkdir()
+    (root / "configs/amd-master.yaml").write_text("{}\n")
+    master, runners = planning_inputs()
+    (root / "configs/runners.yaml").write_text(yaml.safe_dump(runners))
+    (root / "configs/nvidia-master.yaml").write_text(yaml.safe_dump(master, sort_keys=False))
+    write_shared_blocks(root)
+    single = root / "benchmarks/single_node/srt-slurm-recipes/fixture/recipe.yaml"
+    single.parent.mkdir(parents=True)
+    single.write_text(yaml.safe_dump(single_node_fragment(8)))
+    multi = root / "benchmarks/multi_node/srt-slurm-recipes/fixture/recipe.yaml"
+    multi.parent.mkdir(parents=True)
+    multi.write_text("schema: 2\nroles:\n  prefill: {nodes: 1}\n  decode: {nodes: 1}\n")
+    return master, runners
+
+
 @pytest.fixture
 def planning_repo(tmp_path, monkeypatch):
     """Real CLI/config/generator wiring with small, independent input recipes."""
-    copy_package(tmp_path / "infx")
-    (tmp_path / "configs").mkdir()
-    (tmp_path / "configs/amd-master.yaml").write_text("{}\n")
-    master, runners = planning_inputs()
-    (tmp_path / "configs/runners.yaml").write_text(yaml.safe_dump(runners))
-    (tmp_path / "configs/nvidia-master.yaml").write_text(yaml.safe_dump(master, sort_keys=False))
-    write_shared_blocks(tmp_path)
-    single = tmp_path / "benchmarks/single_node/srt-slurm-recipes/fixture/recipe.yaml"
-    single.parent.mkdir(parents=True)
-    single.write_text(yaml.safe_dump(single_node_fragment(8)))
-    multi = tmp_path / "benchmarks/multi_node/srt-slurm-recipes/fixture/recipe.yaml"
-    multi.parent.mkdir(parents=True)
-    multi.write_text("schema: 2\nroles:\n  prefill: {nodes: 1}\n  decode: {nodes: 1}\n")
+    master, runners = write_planning_inputs(tmp_path)
     monkeypatch.chdir(tmp_path)
     return tmp_path, master, runners
 
 
-@pytest.fixture
-def committed_planning_repo(planning_repo):
-    root, _, _ = planning_repo
+@pytest.fixture(scope="session")
+def planning_history(tmp_path_factory):
+    """The planning project committed as base, then with one changelog entry as head.
+
+    Built once per test process. ``committed_planning_repo`` copies it.
+    """
+    root = tmp_path_factory.mktemp("planning-history")
+    write_planning_inputs(root)
     entry = {"config-keys": ["single"], "description": ["Fixture change"],
              "pr-link": "https://github.com/SemiAnalysisAI/InferenceX/pull/1",
              "scenario-type": ["fixed-seq-len"], "no-evals": True}
@@ -492,6 +503,14 @@ def committed_planning_repo(planning_repo):
     git("commit", "-qm", "head")
     head = git("rev-parse", "HEAD")
     return root, base, head
+
+
+@pytest.fixture
+def committed_planning_repo(planning_history, tmp_path, monkeypatch):
+    history, base, head = planning_history
+    clone_contents(history, tmp_path)
+    monkeypatch.chdir(tmp_path)
+    return tmp_path, base, head
 
 
 @pytest.mark.parametrize("nested_layout", [False, True])
