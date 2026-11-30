@@ -936,3 +936,33 @@ override_4p_dep4_dep16_si20_linker_x1126_c06:
       <<: *gb300-dep16-decode
       env:
         SGLANG_DISAGG_DECODE_MAX_PREALLOC_TOKENS: "600000"
+
+# The 1M cap with prefill allowed to run once before decode admits the request.
+override_4p_dep4_dep16_si20_linker_x1126_o1:
+  name: minimaxm31flash-fp4-gb300-dynamo-sglang-agentx-disagg-4p-dep4-dep16-si20-linker-x1126-o1
+  services: *gb300-x1126-hb-services
+  roles:
+    prefill: &gb300-x1126-o1-prefill
+      <<: *gb300-x1126-n0-prefill
+      args:
+        <<: *gb300-dep4-linker-prefill-args
+        optimistic-prefill-attempts: 1
+    decode:
+      <<: *gb300-dep16-decode
+      env:
+        SGLANG_DISAGG_DECODE_MAX_PREALLOC_TOKENS: "1000000"
+
+# The same, with each decode GPU lending 40 GiB of HBM to the store.
+override_4p_dep4_dep16_si20_linker_x1126_o1d:
+  name: minimaxm31flash-fp4-gb300-dynamo-sglang-agentx-disagg-4p-dep4-dep16-si20-linker-x1126-o1d
+  services: *gb300-x1126-hb-services
+  roles:
+    prefill: *gb300-x1126-o1-prefill
+    decode:
+      <<: *gb300-dep16-decode
+      env:
+        SGLANG_DISAGG_DECODE_MAX_PREALLOC_TOKENS: "1000000"
+        MOONCAKE_PROTOCOL: rdma
+        MOONCAKE_DEVICE: "@fabric.rdma-devices"
+        MOONCAKE_HBM_SEGMENT_SIZE: 40gb
+        MC_STORE_CLIENT_METRIC_INTERVAL: "60"
