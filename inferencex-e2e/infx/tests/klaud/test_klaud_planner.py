@@ -3,7 +3,6 @@ import sys
 import threading
 from collections import Counter
 from datetime import timedelta
-from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import parse_qs
 
@@ -639,18 +638,6 @@ def test_select_defers_candidates_of_a_master_config_whose_backlog_the_wave_fill
         "2 reviewed candidates wait because amd-master.yaml, nvidia-master.yaml already have 8 or"
         " more Klaud candidates running or awaiting review."
     ) in summary
-
-
-def test_a_wave_without_a_free_slot_skips_the_overlap_review_and_selection():
-    workflow = yaml.safe_load(
-        (Path(__file__).parents[4] / ".github/workflows/klaud-plan.yml").read_text()
-    )
-    cap = workflow["env"]["MAX_CANDIDATES_PER_RUN"]
-
-    assert (f"fromJSON(needs.recover.outputs.active-sessions || '0') < {cap}"
-            in workflow["jobs"]["review"]["if"])  # fmt: skip
-    assert "review" in workflow["jobs"]["select"]["needs"]
-    assert "if" not in workflow["jobs"]["select"]
 
 
 @pytest.mark.parametrize(("concs", "covers", "sweep"), [

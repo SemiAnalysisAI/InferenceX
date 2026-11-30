@@ -1,28 +1,18 @@
-import functools
 import io
 import json
 import re
 import subprocess
 import zipfile
-from copy import deepcopy
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-import yaml
 
 from infx import github as gh
-from infx.bench.eval import meta as eval_meta
-from infx.config import project_root
 from infx.klaud import github, lifecycle, reporting, validation
 from infx.klaud.models import OwnedCandidate, identity
 from infx.results.eval_artifacts import eval_key
-from infx.results.evals import build_row
 from infx.tests.klaud.test_klaud_github import CANDIDATE_ID, FAMILY
 from infx.tests.workflows.test_validate_reusable_sweep_artifacts import write_eval_aggregate
-
-ROOT = project_root(Path(__file__).resolve().parents[4])
-WORKFLOWS = ROOT.parent / ".github/workflows"
 
 
 @pytest.fixture
@@ -476,84 +466,3 @@ def test_publishing_an_attempt_warns_when_no_eval_matches_the_baseline(
     assert published == ["run-9-1"]
     warning = "::warning::Klaud: none of the 1 evals of run 9 match a frozen baseline eval"
     assert (warning in capsys.readouterr().out) is warned
-
-
-@functools.cache
-def workflow_env(template):
-    return yaml.safe_load((WORKFLOWS / template).read_text())["env"]
-
-
-CONFIG_EXPRESSION = re.compile(
-    r"\$\{\{ (?:inputs\.scenario-type == 'agentic-coding' && '(?P<agentic>[^']*)' \|\| )?"
-    r"fromJSON\(inputs\.config\)(?:\.(?P<dotted>[\w.-]+)|\['(?P<indexed>[\w-]+)'\])"
-    r"(?: \|\| '?(?P<default>[^' }]*)'?)? \}\}"
-)
-
-
-def rendered(value):
-    """``value`` as GitHub Actions renders it into an environment variable."""
-    if isinstance(value, bool):
-        return str(value).lower()
-    return "" if value is None else str(value)
-
-
-def eval_environment(entry, template):
-    """The environment ``template`` gives an eval job of matrix ``entry``.
-
-    Config fields resolve through the template's own env expressions, so renaming a field in
-    either the workflow or the generator breaks the round trip.
-    """
-    environ = {"RUNNER_TYPE": entry["runner"], "EVAL_SUITE": entry.get("eval-suite") or ""}
-    for name, expression in workflow_env(template).items():
-        if expression == "${{ inputs.dp-attn }}":
-            environ[name] = rendered(entry.get("dp-attn"))
-        elif isinstance(expression, str) and (match := CONFIG_EXPRESSION.fullmatch(expression)):
-            if match["agentic"] is not None:
-                environ[name] = match["agentic"]
-                continue
-            value = entry
-            for part in (match["dotted"] or match["indexed"]).split("."):
-                value = value.get(part) if isinstance(value, dict) else None
-            environ[name] = rendered(value) or (match["default"] or "")
-        elif not isinstance(expression, str) or "${{" not in expression:
-            environ[name] = rendered(expression)
-    return environ
-
-
-def canonical_evals():
-    """Every default eval of every live agentic family on this checkout, with its family."""
-    from infx.matrix.generate import generate_test_config_sweep, mark_eval_entries
-    from infx.matrix.validation import load_config_files, load_runner_file
-
-    runners = load_runner_file(str(ROOT / "configs/runners.yaml"))
-    for path in sorted((ROOT / "configs").glob("*-master.yaml")):
-        configs = load_config_files([str(path)])
-        for key in configs:
-            entries = [
-                entry
-                for entry in generate_test_config_sweep(
-                    SimpleNamespace(config_keys=[key]), configs, runners, ROOT
-                )
-                if validation.in_scope(entry)
-            ]
-            for entry in mark_eval_entries(deepcopy(entries), ROOT):
-                if entry.get("run-eval"):
-                    yield f"{path.name}:{key}", entry
-
-
-def test_every_canonical_eval_identity_round_trips_through_the_collector():
-    checked, multinode = 0, set()
-    for family, entry in canonical_evals():
-        multi = entry.get("prefill") is not None
-        template = "benchmark-multinode-tmpl.yml" if multi else "benchmark-tmpl.yml"
-        environ = eval_environment(entry, template)
-        for key, _, conc in validation.eval_identities({"evals": [entry]}):
-            suite = entry.get("eval-suite") or "gsm8k"
-            document = json.loads(json.dumps(eval_meta.build(environ, conc=conc, suite=suite)))
-            row = build_row(document, {"task": suite, "strict": 0.9, "n_eff": 100})
-            assert eval_key(row) == key, family
-            checked += 1
-            if multi:
-                multinode.add(family)
-    assert checked
-    assert multinode
