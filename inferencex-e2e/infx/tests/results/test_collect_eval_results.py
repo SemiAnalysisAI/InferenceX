@@ -9,15 +9,15 @@ from pathlib import Path
 
 import pytest
 
-from infx.results.collect_eval_results import (
+from infx.results.collect_eval_results import collect_eval_rows, detect_lm_eval_jsons
+from infx.results.evals import (
     EVAL_RESULT_FORMAT,
     build_row,
-    collect_eval_rows,
-    detect_lm_eval_jsons,
+    build_rows,
+    extract_metrics,
     result_concurrency,
-)
-from infx.results.evals import (
-    build_rows, extract_metrics, select_latest_result, select_latest_results,
+    select_latest_result,
+    select_latest_results,
 )
 
 
@@ -300,7 +300,7 @@ def test_result_readers_recognize_format_markers(
     ("results.json", None),
 ])
 def test_result_readers_parse_concurrency_suffixes(name: str, expected: int | None) -> None:
-    assert result_concurrency(Path(name)) == expected
+    assert result_concurrency(name) == expected
 
 
 def test_build_row_preserves_sequence_lengths() -> None:

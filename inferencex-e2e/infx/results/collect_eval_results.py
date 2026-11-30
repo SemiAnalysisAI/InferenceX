@@ -7,13 +7,10 @@ from typing import Any
 from tabulate import tabulate
 
 from infx.results.evals import (
-    EVAL_RESULT_FORMAT as EVAL_RESULT_FORMAT,
     as_int,
-    build_row as build_row,
     build_rows,
     read_eval_results,
-    result_concurrency as _result_concurrency,
-    result_order as result_order,
+    result_concurrency,
     select_latest_results,
 )
 
@@ -69,11 +66,6 @@ def find_eval_sets(root: Path) -> list[Path]:
     return out
 
 
-def result_concurrency(path: Path) -> int | None:
-    """Extract a batched eval concurrency from a staged result filename."""
-    return _result_concurrency(path.name)
-
-
 def detect_lm_eval_jsons(d: Path, batched: bool = False) -> list[Path]:
     """Return the latest collector-compatible eval result JSONs.
 
@@ -124,7 +116,7 @@ def collect_eval_rows(root: Path) -> list[dict[str, Any]]:
         for lm_path in select_latest_results(results, batched=batched):
             row_meta = meta
             if batched:
-                conc = result_concurrency(lm_path)
+                conc = result_concurrency(lm_path.name)
                 if conc is None or (allowed_concs is not None and conc not in allowed_concs):
                     continue
                 row_meta = {**meta, "conc": conc}
