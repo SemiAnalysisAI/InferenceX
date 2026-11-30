@@ -604,9 +604,17 @@ def test_reuse_validates_every_selected_native_deployment_and_preserves_checkout
     with pytest.raises(ValueError, match="trusted run/head"):
         validate_video_artifacts(artifacts, run_id="124", run_attempt="2", head_sha="c" * 40)
     with pytest.raises(ValueError, match="trusted run/head/attempt"):
-        validate_video_artifacts(artifacts, run_id="123", run_attempt="3", head_sha="c" * 40)
+        validate_video_artifacts(artifacts, run_id="123", run_attempt="1", head_sha="c" * 40)
     with pytest.raises(TypeError):  # The trusted identity cannot be left out.
         validate_video_artifacts(artifacts)
+    # "Re-run failed jobs" on deployment 2 alone: attempt 3 adds its bundle, the manifest stays.
+    _bundle(tmp_path, artifacts, "2" * 64, "3")
+    rerun = validate_video_artifacts(artifacts, run_id="123", run_attempt="3", head_sha="c" * 40)
+    assert rerun["source_run_attempt"] == "3"
+    assert [artifact["name"] for artifact in rerun["artifacts"]] == [
+        expected[0],
+        "h3-results-123-3-" + "2" * 64,
+    ]
 
 
 # An identity file staged before the size existed has no workload_size key.
@@ -714,7 +722,7 @@ def test_reuse_requires_an_attestation_unless_the_framework_is_exempt(tmp_path):
     "fault,match",
     [
         ("newest_corrupted", "checksum mismatch"),
-        ("after_manifest", "after the sweep manifest"),
+        ("after_trusted", "after the trusted attempt"),
         ("unselected", "extra="),
     ],
 )
@@ -731,7 +739,7 @@ def test_reuse_counts_only_the_newest_attempt_of_each_selected_deployment(tmp_pa
     if fault == "newest_corrupted":
         newest = artifacts / ("h3-results-123-2-" + "2" * 64)
         next(newest.rglob("*.mp4")).write_bytes(b"corrupted")
-    elif fault == "after_manifest":
+    elif fault == "after_trusted":
         _bundle(tmp_path, artifacts, "2" * 64, "3")
     else:
         _bundle(tmp_path, artifacts, "3" * 64, "2")

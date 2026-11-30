@@ -113,8 +113,10 @@ Every job also retains its bound plan and engine identity before startup; failed
 startup bundles retain that declaration and cannot pass qualification.
 Power producer/exporter provenance is copied before the bundle is hashed.
 
-The `video-sweep-manifest` artifact retains the complete selected matrix for the
-current attempt and is replaced on rerun; earlier result bundles remain immutable.
+The `video-sweep-manifest` artifact retains the complete selected matrix and is replaced
+when the job that writes it reruns; earlier result bundles remain immutable. "Re-run failed
+jobs" on any other job keeps the manifest of an earlier attempt, which the run's later
+attempts still accept.
 Only full video sweeps upload this reuse marker. PR
 validation and merge ingestion require every selected deployment and concurrency
 from each deployment's newest bundle up to the trusted run attempt, consistent CI identity, valid native power, the

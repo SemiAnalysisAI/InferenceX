@@ -96,12 +96,13 @@ def validate_video_artifacts(
 
     The workflow supplies trusted run/head identity. ``git_commit`` remains the
     actual executed checkout, which can be the PR merge commit rather than its head.
-    Each deployment counts only its newest bundle up to the manifest attempt, so a
+    Each deployment counts only its newest bundle up to the trusted attempt, so a
     rerun's measurement replaces the earlier one and an older attempt never fills a hole.
     """
     sweep = read_object(root / "video-sweep-manifest/sweep_manifest.json")
-    source_run, attempt, head = str(sweep["run-id"]), str(sweep["run-attempt"]), sweep["head"]
-    if (run_id, run_attempt, head_sha) != (source_run, attempt, head):
+    source_run, head = str(sweep["run-id"]), sweep["head"]
+    # "Re-run failed jobs" keeps the manifest of the attempt that last ran its writer.
+    if (run_id, head_sha) != (source_run, head) or int(sweep["run-attempt"]) > int(run_attempt):
         raise ValueError("video sweep manifest disagrees with trusted run/head/attempt identity")
     rows = sweep["matrix"].get("single_node", {}).get("video", [])
     if not rows:
@@ -115,8 +116,8 @@ def validate_video_artifacts(
         match = VIDEO_ARTIFACT.fullmatch(path.name)
         if not match or not path.is_dir():
             continue
-        if int(match[2]) > int(attempt):
-            raise ValueError(f"{path.name}: bundle from an attempt after the sweep manifest")
+        if int(match[2]) > int(run_attempt):
+            raise ValueError(f"{path.name}: bundle from an attempt after the trusted attempt")
         newest[match[3]] = max(newest.get(match[3], "0"), match[2], key=int)
     if newest.keys() != expected.keys():
         raise ValueError(
@@ -230,7 +231,7 @@ def validate_video_artifacts(
     return {
         "version": 1,
         "source_run_id": source_run,
-        "source_run_attempt": attempt,
+        "source_run_attempt": run_attempt,
         "source_head_sha": head,
         "artifacts": selected,
     }
