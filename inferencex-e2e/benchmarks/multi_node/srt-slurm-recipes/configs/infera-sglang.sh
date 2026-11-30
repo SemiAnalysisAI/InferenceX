@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Install Infera, at the master config's router version, into the stock SGLang image for the
-# infera-sglang points. amd-infera's Linux x86_64 wheel on PyPI bundles the infera-router
+# Infera points. amd-infera's Linux x86_64 wheel on PyPI bundles the infera-router
 # binary next to the infera.engine.sglang worker wrapper, so the master's router version is the
 # Infera version. Only nats-py is missing from the lmsysorg ROCm image; --no-deps keeps every
 # package the image ships (torch, sglang, transformers, ...) at its pinned version.
