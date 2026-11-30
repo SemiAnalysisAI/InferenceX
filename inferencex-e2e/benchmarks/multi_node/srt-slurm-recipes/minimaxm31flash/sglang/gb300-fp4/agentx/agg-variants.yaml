@@ -213,3 +213,33 @@ override_tp4_c4_draft_kv_auto:
         max-running-requests: 2
         cuda-graph-max-bs-decode: 4
         mem-fraction-static: 0.8
+
+override_tp4_c18_frontend_parsers:
+  name: minimaxm31flash-fp4-gb300-dynamo-sglang-agentx-agg-tp4-c18-frontend-parsers
+  roles:
+    agg:
+      env:
+        SGLANG_MINIMAX_M3_LOW_BATCH_MOE: "1"
+        SGLANG_MINIMAX_M3_LOW_BATCH_FRONT: "1"
+        SGLANG_MINIMAX_M3_TINY_ROUTER_MAX_TOKENS: "64"
+        SGLANG_MINIMAX_M3_LOW_BATCH_OPROJ: "1"
+        SGLANG_MINIMAX_M3_LOW_BATCH_ATTN_AR: mnnvl
+        SGLANG_MINIMAX_M3_PREFILL_AUTOTUNE: "1"
+        SGLANG_TORCH_SYMM_MEM_AR_MAX_MB: "32"
+        SGLANG_TORCH_SYMM_MEM_TWO_SHOT: "1"
+      args:
+        tensor-parallel-size: 4
+        chunked-prefill-size: 32768
+        page-size: 128
+        speculative-num-steps: 1
+        speculative-eagle-topk: 1
+        speculative-num-draft-tokens: 8
+        speculative-draft-kv-cache-dtype: auto
+        disable-attn-tp-gather: true
+        enable-torch-symm-mem: true
+        stream-interval: 20
+        max-running-requests: 2
+        cuda-graph-max-bs-decode: 4
+        mem-fraction-static: 0.8
+        dyn-reasoning-parser: minimax_m3
+        dyn-tool-call-parser: minimax_m3
