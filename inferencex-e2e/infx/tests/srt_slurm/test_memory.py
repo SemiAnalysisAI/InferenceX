@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from infx.launch.memory import gpu_share_mib
 from infx.launch.resources import WorkerResources
 from infx.srt_slurm.memory import bind_memory
 
@@ -176,3 +177,9 @@ def test_fractional_mib_share_cannot_become_unlimited_slurm_memory():
 def test_a_recipe_reserving_too_few_nodes_is_rejected_instead_of_crashing_srtctl():
     with pytest.raises(ValueError, match="reserves 1 node"):
         bind_memory(recipe({"agg": {}}), 8000, 8, {"agg": WorkerResources(1, 16)})
+
+
+def test_a_share_is_at_most_the_whole_node_and_more_gpus_than_it_has_are_refused():
+    assert gpu_share_mib(8001, 8, 8) == 8001
+    with pytest.raises(ValueError, match="exceed the physical node"):
+        gpu_share_mib(8001, 9, 8)
