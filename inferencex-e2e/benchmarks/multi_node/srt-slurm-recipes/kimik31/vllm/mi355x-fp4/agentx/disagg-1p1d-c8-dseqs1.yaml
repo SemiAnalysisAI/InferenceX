@@ -1,0 +1,256 @@
+# Crusoe m6 point pd2m6c8s1_1128 (P90 interactivity 353 tok/s/user, 2,534 tok/s/GPU) as an SA recipe:
+# 1P1D c8, prefill TP8 DCP8 eager, decode TP8 max-num-seqs 1 with decode_backend latency_specialized,
+# DSpark num_speculative_tokens 7, MoRIIO READ mode, no KV offload, consistent_hash router.
+# Launch scaffolding (setup script, NIC placeholders, caches) from disagg-shardq576-1p3d-ms6.yaml.
+schema: 2
+identity:
+  model:
+    revision: 6d0a0202956796543364d666ab19c6ad1a494ee1
+slurm:
+  time_limit: 04:00:00
+sbatch_directives:
+  mem: '0'
+srun_options:
+  container-remap-root: ''
+  container-writable: ''
+  mem: '0'
+  container-workdir: /infmax-workspace
+  overlap: ''
+container_mounts:
+  /dev/infiniband: /dev/infiniband
+extra_mount:
+- /usr/lib/x86_64-linux-gnu/libibverbs/libionic-rdmav34.so:/usr/lib/x86_64-linux-gnu/libibverbs/libionic-rdmav34.so:ro
+resources:
+  gpu_type: mi355x
+  gpus_per_node: 8
+frontend:
+  type: vllm-router
+  enable_multiple_frontends: false
+  placement:
+    node: head
+  container_image: registry-1.docker.io#yukiozzz/vllm-openai-rocm:sha256:ef3620bc1ac6de9c9c372c2d3246375f4d4945f7bd57578f4ead762ba646624d
+  args:
+    policy: consistent_hash
+    prefill-policy: consistent_hash
+    decode-policy: consistent_hash
+    log-level: info
+  env:
+    K31_ROUTER_ONLY: '1'
+    PATH: /opt/runtime-venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+observability:
+  enabled: false
+  tachometer:
+    enabled: false
+health_check:
+  interval_seconds: 10
+  max_attempts: 720
+engine:
+  type: vllm
+  connector: moriio
+roles:
+  prefill:
+    container: registry-1.docker.io#yukiozzz/vllm-openai-rocm:sha256:ef3620bc1ac6de9c9c372c2d3246375f4d4945f7bd57578f4ead762ba646624d
+    nodes: 1
+    workers: 1
+    gpus: 8
+    args:
+      served-model-name: moonshotai/Kimi-K3.1-Pro
+      trust-remote-code: true
+      tensor-parallel-size: 8
+      load-format: fastsafetensors
+      language-model-only: true
+      max-model-len: 1048576
+      enable-prefix-caching: true
+      kv-cache-dtype: fp8
+      stream-interval: 10
+      seed: 7
+      speculative-config: '{"model":"Inferact/Kimi-K3.1-Pro-DSpark","num_speculative_tokens":7,"method":"dspark","attention_backend":"KIMI_K3_FLYDSL_SWA_GQA","draft_sample_method":"probabilistic","rejection_sample_method":"block","revision":"e4e6e6261e9f8b6d5f249f9627eb6b109d762d5f"}'
+      attention-config: '{"indexer_kv_dtype":"mxfp4"}'
+      hf-overrides: '{"text_config":{"dsa_config":{"indexer_use_fp8":true}}}'
+      prefix-match-unit: 1280
+      mamba-ssm-cache-dtype: float32
+      mamba-cache-mode: align
+      block-size: 64
+      enable-prompt-tokens-details: true
+      moe-backend: aiter_mega_moe
+      gpu-memory-utilization: 0.94
+      decode-context-parallel-size: 8
+      dcp-comm-backend: a2a
+      cp-kv-cache-interleave-size: 1280
+      enforce-eager: true
+      max-num-seqs: 32
+      max-num-batched-tokens: 16384
+      long-prefill-token-threshold: 4096
+      additional-config: '{"kda_prefill_backend":"fused"}'
+      kv-transfer-config: '{"kv_connector":"MoRIIOConnector","kv_role":"kv_producer","kv_load_failure_policy":"fail","kv_connector_extra_config":{"backend":"rdma","read_mode":true,"defer_timeout":3600,"use_dmabuf_kv":true}}'
+    env:
+      VLLM_ROCM_USE_AITER: '1'
+      VLLM_USE_V2_MODEL_RUNNER: '1'
+      VLLM_ROCM_USE_AITER_MOE_SITUV2: '1'
+      AITER_BF16_FP8_MOE_BOUND: '0'
+      VLLM_ROCM_USE_AITER_FLYDSL_SPARSE_MLA: '1'
+      AITER_FLYDSL_SPARSE_MLA: '1'
+      VLLM_SSM_CONV_STATE_LAYOUT: DS
+      VLLM_KV_CACHE_LAYOUT: BLHNC
+      SAFETENSORS_FAST_GPU: '1'
+      HIP_FORCE_DEV_KERNARG: '1'
+      VLLM_ENGINE_READY_TIMEOUT_S: '7200'
+      VLLM_EXECUTE_MODEL_TIMEOUT_SECONDS: '1200'
+      VLLM_FASTSAFETENSORS_QUEUE_SIZE: '-1'
+      PYTHONHASHSEED: '42'
+      HSA_ENABLE_IPC_MODE_LEGACY: '1'
+      HSA_NO_SCRATCH_RECLAIM: '1'
+      THP_MEM_ALLOC_ENABLE: '1'
+      NCCL_DMABUF_ENABLE: '0'
+      MORI_IO_ENABLE_NOTIFICATION: '0'
+      MORI_IO_QP_MAX_CQE: '32768'
+      MORI_IO_QP_MAX_SEND_WR: '16384'
+      MORI_IO_QP_MAX_SGE: '2'
+      MORI_IO_SQ_BACKOFF_TIMEOUT_US: '50000'
+      MORI_IO_TC: '104'
+      MORI_RDMA_TC: '104'
+      MORI_IO_TC_DISABLE: '0'
+      VLLM_USE_BREAKABLE_CUDAGRAPH: '1'
+      MORI_APP_LOG_LEVEL: warn
+      VLLM_MORIIO_LOG_READ_BYTES: '1'
+      VLLM_K3_SP_PREFILL: '1'
+      VLLM_ROCM_K31_MEGA_MOE_LARGE_M_MIN_ROWS: '1'
+      VLLM_ROCM_K31_MEGA_MOE_MTPR: '2048'
+      MORI_SHMEM_HEAP_SIZE: 4G
+      AITER_MEGA_MOE_PRELOAD: '1'
+      AITER_MEGA_LARGE_M: '1'
+      AITER_MEGA_LARGE_M_A4W4: '1'
+      VLLM_ROCM_K31_LATENT_UP_PROJ_DP: '1'
+      VLLM_ROCM_K31_SHARED_EXPERT_DP: '1'
+      VLLM_ROCM_MEM_HEADROOM_GIB: '8'
+      NCCL_BUFFSIZE: '1048576'
+      VLLM_ROCM_DCP_A2A_CHUNK_ROWS: '2048'
+      VLLM_ROCM_DCP_KVGATHER_CHUNK_BYTES: '536870912'
+      VLLM_ROCM_DCP_AITER_ALLGATHER: '1'
+      VLLM_ROCM_DSA_DCP_PAD_KEY_GATHER: '1'
+      VLLM_KIMI_AKR: '0'
+      PATH: /configs/k31-worker-bin:/opt/runtime-venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+      HOME: /private-state/k31-clean-home
+      HF_HOME: /private-state/huggingface
+      HF_HUB_CACHE: /private-state/huggingface/hub
+      HF_HUB_OFFLINE: '0'
+      NCCL_IB_HCA: '@fabric.rdma-devices'
+      NCCL_SOCKET_IFNAME: '@fabric.socket-ifname'
+      GLOO_SOCKET_IFNAME: '@fabric.socket-ifname'
+      AITER_JIT_DIR: /private-state/kernel-cache/shardq576-r48/aiter
+      TRITON_CACHE_DIR: /private-state/kernel-cache/shardq576-r48/triton
+      TORCHINDUCTOR_CACHE_DIR: /private-state/kernel-cache/shardq576-r48/inductor
+      K31_ROUTER_ONLY: '0'
+      PYTHONNOUSERSITE: '1'
+      VLLM_SERVER_DEV_MODE: '0'
+      KV_OFFLOAD_BACKEND: none
+  decode:
+    nodes: 1
+    workers: 1
+    gpus: 8
+    args:
+      served-model-name: moonshotai/Kimi-K3.1-Pro
+      trust-remote-code: true
+      tensor-parallel-size: 8
+      load-format: fastsafetensors
+      language-model-only: true
+      max-model-len: 1048576
+      enable-prefix-caching: true
+      kv-cache-dtype: fp8
+      stream-interval: 10
+      seed: 7
+      speculative-config: '{"model":"Inferact/Kimi-K3.1-Pro-DSpark","num_speculative_tokens":7,"method":"dspark","attention_backend":"KIMI_K3_FLYDSL_SWA_GQA","draft_sample_method":"probabilistic","rejection_sample_method":"block","revision":"e4e6e6261e9f8b6d5f249f9627eb6b109d762d5f"}'
+      attention-config: '{"indexer_kv_dtype":"mxfp4"}'
+      hf-overrides: '{"text_config":{"dsa_config":{"indexer_use_fp8":true}}}'
+      prefix-match-unit: 1280
+      mamba-ssm-cache-dtype: float32
+      mamba-cache-mode: align
+      block-size: 64
+      enable-prompt-tokens-details: true
+      moe-backend: auto
+      gpu-memory-utilization: 0.95
+      max-num-seqs: 1
+      max-num-batched-tokens: 512
+      additional-config: '{"kda_prefill_backend":"fused","decode_backend":"latency_specialized"}'
+      compilation-config: '{"mode":3,"cudagraph_mode":"FULL_AND_PIECEWISE","max_cudagraph_capture_size":16,"custom_ops":["+fused_rms_norm_gated"],"cudagraph_capture_sizes":[2,4,6,8,10,12,14,16]}'
+      kv-transfer-config: '{"kv_connector":"MoRIIOConnector","kv_role":"kv_consumer","kv_load_failure_policy":"fail","kv_connector_extra_config":{"backend":"rdma","read_mode":true,"defer_timeout":3600,"use_dmabuf_kv":true}}'
+    env:
+      VLLM_ROCM_USE_AITER: '1'
+      VLLM_USE_V2_MODEL_RUNNER: '1'
+      VLLM_ROCM_USE_AITER_MOE_SITUV2: '1'
+      AITER_BF16_FP8_MOE_BOUND: '0'
+      VLLM_ROCM_USE_AITER_FLYDSL_SPARSE_MLA: '1'
+      AITER_FLYDSL_SPARSE_MLA: '1'
+      VLLM_SSM_CONV_STATE_LAYOUT: DS
+      VLLM_KV_CACHE_LAYOUT: BLHNC
+      SAFETENSORS_FAST_GPU: '1'
+      HIP_FORCE_DEV_KERNARG: '1'
+      VLLM_ENGINE_READY_TIMEOUT_S: '7200'
+      VLLM_EXECUTE_MODEL_TIMEOUT_SECONDS: '1200'
+      VLLM_FASTSAFETENSORS_QUEUE_SIZE: '-1'
+      PYTHONHASHSEED: '42'
+      HSA_ENABLE_IPC_MODE_LEGACY: '1'
+      HSA_NO_SCRATCH_RECLAIM: '1'
+      THP_MEM_ALLOC_ENABLE: '1'
+      NCCL_DMABUF_ENABLE: '0'
+      MORI_IO_ENABLE_NOTIFICATION: '0'
+      MORI_IO_QP_MAX_CQE: '32768'
+      MORI_IO_QP_MAX_SEND_WR: '16384'
+      MORI_IO_QP_MAX_SGE: '2'
+      MORI_IO_SQ_BACKOFF_TIMEOUT_US: '50000'
+      MORI_IO_TC: '104'
+      MORI_RDMA_TC: '104'
+      MORI_IO_TC_DISABLE: '0'
+      VLLM_USE_BREAKABLE_CUDAGRAPH: '1'
+      MORI_APP_LOG_LEVEL: warn
+      VLLM_MORIIO_LOG_READ_BYTES: '1'
+      VLLM_KIMI_SD_DSA_PROLOGUE: '1'
+      VLLM_KIMI_AKR: kda,moe
+      VLLM_KIMI_AKR_K1: '1'
+      VLLM_KIMI_AKR_K2: '0'
+      VLLM_KIMI_AKR_KDA_DECODE: '0'
+      VLLM_KIMI_AKR_ROUTER: '0'
+      VLLM_KIMI_AKR_EXPERTS: '0'
+      VLLM_KIMI_AKR_LATENT_AR: '0'
+      VLLM_KIMI_AKR_SLOT_FOLD: '0'
+      PATH: /configs/k31-worker-bin:/opt/runtime-venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+      HOME: /private-state/k31-clean-home
+      HF_HOME: /private-state/huggingface
+      HF_HUB_CACHE: /private-state/huggingface/hub
+      HF_HUB_OFFLINE: '0'
+      NCCL_IB_HCA: '@fabric.rdma-devices'
+      NCCL_SOCKET_IFNAME: '@fabric.socket-ifname'
+      GLOO_SOCKET_IFNAME: '@fabric.socket-ifname'
+      AITER_JIT_DIR: /private-state/kernel-cache/shardq576-r48/aiter
+      TRITON_CACHE_DIR: /private-state/kernel-cache/shardq576-r48/triton
+      TORCHINDUCTOR_CACHE_DIR: /private-state/kernel-cache/shardq576-r48/inductor
+      K31_ROUTER_ONLY: '0'
+      PYTHONNOUSERSITE: '1'
+      VLLM_SERVER_DEV_MODE: '0'
+      KV_OFFLOAD_BACKEND: none
+    container: registry-1.docker.io#yukiozzz/vllm-openai-rocm:sha256:ef3620bc1ac6de9c9c372c2d3246375f4d4945f7bd57578f4ead762ba646624d
+benchmark:
+  env:
+    AIPERF_BENCHMARK_GRACE_PERIOD: '30'
+    AGENTIC_WARMUP_GRACE_PERIOD: '300'
+    AIPERF_FAILED_REQUEST_THRESHOLD: '0.1'
+    AIPERF_DYNAMO_SESSION_TIMEOUT_SECONDS: '1800'
+    AIPERF_HTTP_X_SESSION_ID_FROM_CORRELATION_ID: 'true'
+    AIPERF_HTTP_X_DYNAMO_SESSION_ID_FROM_CORRELATION_ID: 'true'
+    AIPERF_USE_DYNAMO_CONV_AWARE_ROUTING: '0'
+    AIPERF_EXPERIMENTAL_FAST: '0'
+setup_script: k31-shardq-r56.sh
+environment:
+  KV_OFFLOADING: none
+  KV_P2P_TRANSFER: moriio
+  K31_CLEAN_RUN_ID: k31-1p1d-c8-dseqs1-1130
+telemetry:
+  storage_subdir: power
+  startup_timeout_seconds: 300
+  required: false
+name: k31-1p1d-c8-dseqs1
+host_setup:
+  nodes: workers
+  timeout_seconds: 1800
+  commands:
+  - IBDEVICES=rdma0,rdma1,rdma2,rdma3,rdma4,rdma5,rdma6,rdma7 bash "${GITHUB_WORKSPACE}/runners/srt-slurm/hooks/mi355x-amds/setup.sh"
