@@ -1,15 +1,19 @@
 import functools
 import io
 import json
+import math
 import re
 import subprocess
+import tempfile
 import zipfile
 from copy import deepcopy
+from fractions import Fraction
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 import yaml
+from hypothesis import given, settings, strategies as st
 
 from infx import github as gh
 from infx.bench.eval import meta as eval_meta
@@ -557,3 +561,120 @@ def test_every_canonical_eval_identity_round_trips_through_the_collector():
                 multinode.add(family)
     assert checked
     assert multinode
+
+
+STATUS_FORMS = st.sampled_from(
+    ["Something went wrong (HTTP {})", "HTTP {}", "HTTP {}: Bad Gateway"]
+)
+HINTS = st.sampled_from(["", "\nTry authenticating with:  gh auth login"])
+TRANSPORT_FAILURES = (
+    "read tcp 10.0.0.1:443: read: connection reset by peer",
+    'Get "https://api.github.com/repos": unexpected EOF',
+    "net/http: TLS handshake timeout",
+    "dial tcp 140.82.112.6:443: i/o timeout",
+)
+TRANSIENT_FAILURES = st.one_of(
+    st.just(None),
+    st.builds("gh: {}{}\n".format, st.builds(str.format, STATUS_FORMS, st.integers(500, 599)),
+              HINTS),
+    st.sampled_from(TRANSPORT_FAILURES).map(lambda text: text + "\n"),
+).map(lambda stderr: (stderr, True))  # fmt: skip
+PERMANENT_FAILURES = st.one_of(
+    st.just(""),
+    st.builds("gh: {}{}\n{}".format, st.builds(str.format, STATUS_FORMS, st.integers(400, 499)),
+              HINTS, st.sampled_from(["", *TRANSPORT_FAILURES])),
+).map(lambda stderr: (stderr, False))  # fmt: skip
+
+
+@pytest.mark.parametrize("call", ["read", "download"])
+@settings(max_examples=60)
+@given(failures=st.lists(st.one_of(TRANSIENT_FAILURES, PERMANENT_FAILURES), max_size=4))
+def test_reads_repeat_only_transient_failures_and_at_most_three_times(call, failures):
+    """A None failure times out; any other is gh's stderr."""
+    errors = [
+        subprocess.TimeoutExpired(["gh", "api"], 60) if stderr is None
+        else subprocess.CalledProcessError(
+            1, ["gh", "api"], stderr=stderr if call == "read" else stderr.encode())
+        for stderr, _ in failures
+    ]  # fmt: skip
+    attempts = next(
+        (number for number, (_, transient) in enumerate(failures[:3], 1) if not transient),
+        min(len(failures) + 1, 3),
+    )
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w") as bundle:
+        bundle.writestr("plan.json", '{"ok": true}')
+    calls, delays = [], []
+
+    def respond(*args, **_kwargs):
+        calls.append(args)
+        if len(calls) <= len(errors):
+            raise errors[len(calls) - 1]
+        if call == "read":
+            return {"ok": True}
+        return subprocess.CompletedProcess(args[0], 0, archive.getvalue(), b"")
+
+    with pytest.MonkeyPatch.context() as mp, tempfile.TemporaryDirectory() as scratch:
+        mp.setattr(github, "sleep", delays.append)
+        mp.setattr(github.sys, "stderr", io.StringIO())
+        if call == "read":
+            mp.setattr(gh, "api", respond)
+            run = functools.partial(github.read, "example/project", "pulls/7")
+        else:
+            mp.setattr(github.subprocess, "run", respond)
+            run = functools.partial(
+                github.download_json, "example/project", ARTIFACT, Path(scratch)
+            )
+        if attempts <= len(errors):
+            with pytest.raises(type(errors[attempts - 1])) as raised:
+                run()
+            assert raised.value is errors[attempts - 1]
+        elif call == "read":
+            assert run() == {"ok": True}
+        else:
+            run()
+            assert json.loads((Path(scratch) / "plan.json").read_text()) == {"ok": True}
+
+    assert len(calls) == attempts
+    assert delays == [1, 4][: attempts - 1]
+
+
+def profiled_row(failed, profiled, warmup, warmup_errors):
+    """An AgentX c8 row that dropped ``warmup`` warmup requests, ``warmup_errors`` of which
+    errored, and ``failed`` of its ``profiled`` requests."""
+    return {**agentx_row(8, 100.0), "request_accounting": {
+        "records_total": warmup + profiled, "records_profiled": profiled - failed,
+        "records_dropped_total": warmup + failed, "records_warmup_dropped": warmup,
+        "records_error_dropped": failed + warmup_errors, "error_categories": {},
+    }}  # fmt: skip
+
+
+@given(counts=st.integers(1, 2000).flatmap(
+           lambda profiled: st.tuples(st.integers(0, profiled), st.just(profiled))),
+       warmup=st.integers(0, 200).flatmap(
+           lambda warmup: st.tuples(st.just(warmup), st.integers(0, warmup))))  # fmt: skip
+def test_only_profiled_request_errors_count_toward_the_error_gate(counts, warmup):
+    failed, profiled = counts
+    row = profiled_row(failed, profiled, *warmup)
+    evidence = (AGENTX_MATRIX, [agentx_row(4, 100.0), row], [agentx_eval_row(8, 0.95)])
+
+    assert reporting.values(row).request_errors == failed
+    if Fraction(failed, profiled) > Fraction(1, 20):
+        with pytest.raises(github.VerificationError, match=r"request errors exceed 5% at AgentX"):
+            reporting.check_regressions(FINAL_RUN, evidence, agentx_baseline())
+    else:
+        reporting.check_regressions(FINAL_RUN, evidence, agentx_baseline())
+
+
+@given(prefill=st.integers(1, 64), decode=st.integers(1, 64), disagg=st.booleans(),
+       published=st.floats(1.0, 10_000.0))  # fmt: skip
+def test_disaggregated_output_throughput_compares_per_decode_gpu(
+    prefill, decode, disagg, published
+):
+    gpus = prefill + decode
+    per_gpu = published * decode / gpus if disagg else published
+    row = {**agentx_row(4, per_gpu), "disagg": disagg, "num_gpus": gpus, "num_decode_gpu": decode}
+    evidence = (AGENTX_MATRIX, [row, agentx_row(8, published)], [agentx_eval_row(8, 0.95)])
+
+    assert math.isclose(reporting.values(row).output_tps_gpu, published)
+    reporting.check_regressions(FINAL_RUN, evidence, agentx_baseline(output=published))
