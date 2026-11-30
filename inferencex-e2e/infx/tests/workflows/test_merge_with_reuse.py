@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import json
 import os
 import subprocess
@@ -1260,6 +1261,56 @@ class TestMergePrFullFlow:
             "-m",
             "chore: refresh PR #7 for sweep reuse [skip-sweep]",
         )
+
+
+def test_merge_happens_only_after_every_gate_for_every_outcome_combination(capsys, monkeypatch):
+    monkeypatch.setenv("GH_TOKEN", "token")
+    monkeypatch.setattr("infx.workflows.merge_with_reuse.changelog_path", lambda: "perf-changelog.yaml")
+    pushed, stale = "p" * 40, "a" * 40
+    conflicts = {"none": (0, True), "changelog resolved": (1, True),
+                 "changelog unresolved": (1, False), "other file": (1, True)}
+    heads = {"current": (pushed, pushed), "lagging": (stale, pushed, pushed),
+             "never": (stale, stale), "moved after checks": (pushed, "c" * 40)}
+    git_ops = make_mock_git_ops()
+    for run, conflict, head, failing_check, all_checks, merged in itertools.product(
+        (None, 123), conflicts, heads, (None, 0, 1, 2), (0, 1), (True, False)
+    ):
+        events = []
+        pull = make_mock_pull()
+        head_values = iter(heads[head])
+        pull.update.side_effect = lambda: setattr(pull.head, "sha", next(head_values))
+        pull.create_issue_comment.side_effect = lambda body: events.append(body)
+        pull.merge.side_effect = lambda **kw: (
+            events.append(("merge", kw["sha"])),
+            SimpleNamespace(merged=merged, sha="m" * 40, message="no"),
+        )[1]
+        shas = iter([stale] + [pushed] * 9)
+        git_ops.rev_parse.side_effect = lambda *_: next(shas)
+        git_ops.merge.return_value = conflicts[conflict][0]
+        git_ops.diff_name_only_unmerged.return_value = (
+            "README.md" if conflict == "other file" else "perf-changelog.yaml"
+        )
+        git_ops.push.side_effect = lambda *_: events.append("push")
+        checks = iter([1 if index == failing_check else 0 for index in range(3)])
+        with (
+            patch("infx.workflows.merge_with_reuse.find_eligible_run", return_value=run),
+            patch("infx.workflows.merge_with_reuse.resolve_changelog_conflict",
+                  return_value=conflicts[conflict][1]),
+            patch("infx.workflows.merge_with_reuse.canonicalize_changelog"),
+            patch("infx.workflows.merge_with_reuse.wait_for_check", side_effect=lambda *a, **k: next(checks)),
+            patch("infx.workflows.merge_with_reuse.wait_for_checks", return_value=all_checks),
+        ):
+            rc = merge_pr(7, repo="example/repo", head_lag_retries=1, head_lag_delay=0,
+                          _git_ops=git_ops, _gh=make_mock_gh(pull))
+        prepared = run is not None and conflict in ("none", "changelog resolved")
+        gates = prepared and head in ("current", "lagging") and failing_check is None and not all_checks
+        expected = ["/use 123", "push"] if prepared else []
+        if gates:
+            expected.append(("merge", pushed))
+        outcome = (run, conflict, head, failing_check, all_checks, merged)
+        assert events == expected, outcome
+        assert (rc == 0) is (gates and merged), outcome
+    capsys.readouterr()
 
 
 

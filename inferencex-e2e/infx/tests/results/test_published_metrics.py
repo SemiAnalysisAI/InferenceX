@@ -1,6 +1,7 @@
 """A published row's derived interactivity, frontier, line, GPUs, tok/$ and engine source."""
 
 import argparse
+import itertools
 
 import pytest
 
@@ -103,3 +104,25 @@ def test_published_adds_curve_gpus_price_and_engine():
 def test_engine_source_reads_a_commit_but_not_a_date_from_the_image_tag(framework, image, source):
     found = metrics.engine_source({"framework": framework, "image": image})
     assert (found["repository"], found["commit"]) == source
+
+
+@pytest.mark.parametrize(("axes", "sign"), [(("p90_intvty", "tput_per_gpu"), 1), (("p90_e2el", "tput_per_gpu"), -1)])
+def test_frontier_is_the_non_dominated_set_of_every_small_line(axes, sign):
+    grid = [(x, y) for x in (1, 2, 3) for y in (1, 2, 3)]
+    for size in range(5):
+        for coords in itertools.product(grid, repeat=size):
+            rows = [{"metrics": {axes[0]: x, "tput_per_gpu": y}} for x, y in coords]
+            signed = {id(row): (sign * row["metrics"][axes[0]], row["metrics"]["tput_per_gpu"]) for row in rows}
+            front = metrics.frontier(rows, axes)
+            kept = [signed[id(row)] for row in front]
+            assert [x for x, _ in kept] == sorted({x for x, _ in kept}), coords
+            assert [y for _, y in kept] == sorted({y for _, y in kept}, reverse=True), coords
+
+            def beats(a, b):
+                return a[0] >= b[0] and a[1] >= b[1] and a != b
+
+            for value in kept:
+                assert not any(beats(other, value) for other in signed.values()), coords
+            for row in rows:
+                if not any(row is chosen for chosen in front):
+                    assert any(beats(v, signed[id(row)]) or v == signed[id(row)] for v in kept), coords
