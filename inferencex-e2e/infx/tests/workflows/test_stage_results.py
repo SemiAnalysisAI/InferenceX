@@ -4,9 +4,11 @@ import json
 import zipfile
 
 import pytest
+from hypothesis import HealthCheck, given, settings, strategies as st
 
 from infx import github
 from infx.workflows import stage_results
+from infx.workflows.sweep_runs import FULL_SWEEP_LABELS
 
 
 @pytest.fixture
@@ -345,3 +347,43 @@ def test_recovery_pr_rejects_unauthorized_or_invalid_reuse_source(staging):
     with pytest.raises(RuntimeError, match="Pinned reuse source is not reusable: .*not completed"):
         stage_results.request("example/project", staging["event"], "token")
     assert "cannot be staged" in staging["comments"][-1]
+
+
+@st.composite
+def label_history(draw):
+    events, applied = [], False
+    names = st.sampled_from([*FULL_SWEEP_LABELS, "documentation"])
+    for name in draw(st.lists(names, unique=True, max_size=3)):
+        minutes = sorted(draw(st.sets(st.integers(-5, 5), max_size=4)))
+        for index, minute in enumerate(minutes):
+            events.append({
+                "event": "unlabeled" if index % 2 else "labeled", "label": {"name": name},
+                "created_at": f"2026-09-01T{12 + minute // 60:02d}:{minute % 60:02d}:00Z",
+            })
+            ends = minutes[index + 1] if index + 1 < len(minutes) else 6
+            if name in FULL_SWEEP_LABELS and index % 2 == 0 and minute <= 0 < ends:
+                applied = True
+    return draw(st.permutations(events)), applied
+
+
+@settings(suppress_health_check=[HealthCheck.function_scoped_fixture])
+@given(
+    history=label_history(),
+    current=st.lists(st.sampled_from([*FULL_SWEEP_LABELS, "documentation"]), unique=True),
+    body=st.sampled_from(["/stage-results", "/stage-results 123"]),
+)
+def test_staging_follows_label_history_at_run_creation_whatever_the_current_labels(
+    staging, history, current, body,
+):
+    events, applied = history
+    staging["event"]["comment"]["body"] = body
+    staging["responses"]["/pulls/7"]["labels"] = [{"name": name} for name in current]
+    staging["responses"]["/issues/7/timeline"] = events
+    staging["comments"].clear()
+    if applied:
+        assert stage_results.request("example/project", staging["event"], "token")["run-id"] == "123"
+        assert staging["comments"] == []
+    else:
+        with pytest.raises(RuntimeError):
+            stage_results.request("example/project", staging["event"], "token")
+        assert len(staging["comments"]) == 1

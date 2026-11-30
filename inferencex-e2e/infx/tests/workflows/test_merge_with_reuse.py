@@ -15,6 +15,7 @@ from unittest.mock import MagicMock, patch
 import git as gitpython
 import pytest
 import requests
+from hypothesis import given, strategies as st
 
 from infx.workflows.merge_with_reuse import (
     changelog_path,
@@ -1656,3 +1657,39 @@ def test_merge_from_nested_directory_survives_historical_checkout(
         assert Path.cwd() == project
         assert repo.active_branch.name == "main"
         assert f"pr-7-reuse-{os.getpid()}" not in repo.heads
+
+
+@st.composite
+def check_run_histories(draw):
+    runs, expected, next_id = [], {}, 1
+    keys = draw(st.lists(st.tuples(st.sampled_from(["ci", "setup"]), st.integers(1, 3)),
+                         unique=True, min_size=1, max_size=5))
+    for name, workflow in keys:
+        minutes = draw(st.lists(st.integers(0, 59), unique=True, min_size=1, max_size=3))
+        queued = draw(st.integers(0, 2))
+        key_runs = []
+        for minute in minutes:
+            key_runs.append(make_check_run(
+                name=name, started_at=f"2024-01-01T00:{minute:02d}:00Z", cr_id=next_id,
+                check_suite_id=workflow * 100, conclusion=draw(st.sampled_from(["success", "failure"])),
+            ))
+            next_id += 1
+        for _ in range(queued):
+            key_runs.append(make_check_run(
+                name=name, status="queued", conclusion=None, started_at=None, cr_id=next_id,
+                check_suite_id=workflow * 100,
+            ))
+            next_id += 1
+        newest = key_runs[-1] if queued else key_runs[minutes.index(max(minutes))]
+        expected[name, workflow] = newest.id
+        runs.extend(key_runs)
+    return draw(st.permutations(runs)), expected
+
+
+@given(check_run_histories())
+def test_each_check_keeps_only_its_newest_run_per_workflow(case):
+    runs, expected = case
+    suites = {workflow * 100: (workflow, "pull_request") for workflow in (1, 2, 3)}
+    latest = _latest_check_runs(runs, suites)
+    assert {(run.name, run.check_suite_id // 100): run.id for run in latest} == expected
+    assert len(latest) == len(expected)
