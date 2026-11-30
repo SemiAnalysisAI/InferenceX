@@ -15,6 +15,7 @@ from infx.tests.srt_recipes import (
     VIDEO_MODEL,
     VIDEO_SET,
     VIDEO_SPEC,
+    video_fragment,
     write_shared_blocks,
     write_video_specs,
 )
@@ -205,6 +206,17 @@ def test_a_model_row_reviews_its_flags_for_that_model_only(native_fragment, tmp_
     other = {**selected, "MODEL": VIDEO_MODEL, "VIDEO_SPEC": VIDEO_SPEC, "VIDEO_SET": VIDEO_SET}
     with pytest.raises(ValueError, match="argument '--model-variant'"):
         video.prepare(write(raw), other, root=project)
+
+
+def test_a_model_without_a_reviewed_row_is_refused(tmp_path):
+    project = tmp_path / "repository/inferencex-e2e"
+    write_shared_blocks(project)
+    write_video_specs(project.parent, model="example/unlisted-model")
+    recipe = tmp_path / "agg-tp2.yaml"
+    recipe.write_text(yaml.safe_dump(video_fragment()))
+    unlisted = {**ENV, "FRAMEWORK": "sglang", "MODEL": "example/unlisted-model", "VIDEO_SPEC": VIDEO_SPEC, "VIDEO_SET": VIDEO_SET}
+    with pytest.raises(ValueError, match="'example/unlisted-model' requires a reviewed row"):
+        video.prepare(recipe, unlisted, root=project)
 
 
 def test_vllm_omni_recipe_must_turn_off_a_cache_its_engine_defaults_on(native_fragment):

@@ -414,9 +414,10 @@ _REVIEWED_MODELS = {
         flags={"sglang": {"--model-variant": frozenset({"fl2va"})}, "vllm-omni": {}},
         vllm_omni_default_on=("minimax_h3_adaln_cache",),
     ),
+    "Wan-AI/Wan2.2-T2V-A14B-Diffusers": _ReviewedModel(
+        flags={"sglang": {}, "vllm-omni": {}}, vllm_omni_default_on=()
+    ),
 }
-# A model without a row adds nothing to its engine's registry.
-_NO_ADDITIONS = _ReviewedModel(flags={name: {} for name in _REVIEWED}, vllm_omni_default_on=())
 
 # The flags each precision a row declares must pass, per engine, so the label names what ran: an
 # fp8 row has to quantize and a bf16 row may not. vLLM-Omni's --quantization fp8 converts the BF16
@@ -540,7 +541,10 @@ def bind_video(
     if not re.fullmatch(r"[0-9a-f]{40}", revision):
         raise ValueError("video service requires a pinned VIDEO_RUNTIME_REVISION")
     reviewed = _REVIEWED[runtime]
-    additions = _REVIEWED_MODELS.get(model, _NO_ADDITIONS)
+    # Only a model's row can name a cache its engine defaults on, and vLLM-Omni has no later check.
+    if model not in _REVIEWED_MODELS:
+        raise ValueError(f"video model {model!r} requires a reviewed row in _REVIEWED_MODELS")
+    additions = _REVIEWED_MODELS[model]
     precision = bound["model"]["precision"]
     precision_flags = _PRECISION_FLAGS[runtime].get(precision)
     if precision_flags is None:
