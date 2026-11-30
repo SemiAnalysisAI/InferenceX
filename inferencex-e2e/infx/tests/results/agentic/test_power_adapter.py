@@ -6,10 +6,12 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from hypothesis import given, strategies as st
 
 from infx.tests.results.power.test_aggregate_power_multinode import PRODUCER_SHA, build_package
 
@@ -537,3 +539,25 @@ def test_multinode_failure_clears_stale_metrics_when_verdict_write_fails(
     aggregate = json.loads(aggregate_path.read_text())
     assert aggregate["power_valid"] == 0
     assert "avg_power_w" not in aggregate
+
+
+NON_OBJECT_JSON = st.recursive(
+    st.none() | st.booleans() | st.integers() | st.floats(allow_nan=False) | st.text(max_size=5),
+    lambda children: st.lists(children, max_size=3),
+    max_leaves=5,
+)
+
+
+@given(non_object=NON_OBJECT_JSON, in_aggregate=st.booleans())
+def test_any_non_object_profile_json_is_an_invalid_power_artifact(non_object, in_aggregate):
+    from infx.results.agentic.power_adapter import build_power_window
+
+    with tempfile.TemporaryDirectory() as tmp:
+        result_dir = _write_artifacts(Path(tmp))
+        artifacts = result_dir / "aiperf_artifacts"
+        if in_aggregate:
+            (artifacts / "profile_export_aiperf.json").write_text(json.dumps(non_object))
+        else:
+            with (artifacts / "profile_export.jsonl").open("a") as rows:
+                rows.write(json.dumps(non_object) + "\n")
+        assert build_power_window(result_dir) == (None, ["profile_artifacts_invalid"])
