@@ -297,7 +297,9 @@ a primary sweep label on the PR:
 
 Keep the command and required run ID on one line. This pins an eligible completed
 `run-sweep.yml` PR run, including failed or cancelled runs with usable results. The
-run may come from any PR; its commit need not be part of this one.
+run may come from any PR; its commit need not be part of this one. `merge_with_reuse`
+pins only a successful run on one of the PR's own commits, so a PR that reuses any
+other run is merged by hand with the pin trailers, as described below.
 
 The legacy `/reuse-sweep-run <run_id>` remains equivalent. Bare `/reuse-sweep-run`
 selects the latest successful eligible run automatically; bare `/use` is rejected.
@@ -342,22 +344,37 @@ Reuse-Head-Sha: <PR head SHA>
 
 They name the run and attempt the PR's reuse request selected when its checks passed,
 and the head the PR merged at. Merge Ingest publishes only this pin. A reuse comment
-posted, edited or deleted after the merge, a change of write access and a later attempt
-of the run change nothing. A squash commit without the trailers publishes nothing:
-Merge Ingest fails at "Require sweep reuse"; recover with the
+posted, edited or deleted after the merge and a change of write access change nothing.
+A later attempt of the run is never published. Merge Ingest fails unless the run is
+still completed at the pinned attempt. A squash commit without the trailers publishes
+nothing, and Merge Ingest fails at "Require sweep reuse". Recover from either failure
+with the [ingest recovery command](../../.claude/commands/recover-failed-ingest.md).
+
+`merge_with_reuse` refuses a fork PR. On any other PR it pins only a successful
+`run-sweep.yml` run on one of the PR's own commits, and its own `/use` replaces any
+other reuse request. Squash-merge by hand an external PR, an ingest-recovery PR, and a
+PR that reuses any other run, such as one from another PR or a failed run with usable
+results. Use the same three trailers as the commit body, after the reuse request is
+accepted. An ingest-recovery PR uses the copy of this merge in the
 [ingest recovery command](../../.claude/commands/recover-failed-ingest.md).
 
-`merge_with_reuse` cannot merge an external PR or an ingest-recovery PR. Squash-merge
-those with the same three trailers as the commit body, after the reuse request is
-accepted and the run is complete:
+Set `PR` and `RUN_ID`. Set `RUN_ATTEMPT` to the attempt of the run whose results you
+reviewed, and `HEAD_SHA` to the full 40-character SHA of the PR head commit you
+reviewed. Do not read the attempt or the head from GitHub at merge time. A rerun or a
+commit pushed after your review would then be merged and pinned unreviewed.
 
 ```bash
-HEAD_SHA=$(gh pr view "$PR" --json headRefOid --jq .headRefOid)
-RUN_ATTEMPT=$(gh api "repos/SemiAnalysisAI/InferenceX/actions/runs/$RUN_ID" --jq .run_attempt)
+: "${PR:?}" "${RUN_ID:?}" "${RUN_ATTEMPT:?}" "${HEAD_SHA:?}" &&
+test "$(gh api "repos/SemiAnalysisAI/InferenceX/actions/runs/$RUN_ID" \
+  --jq '"\(.status) \(.run_attempt)"')" = "completed $RUN_ATTEMPT" &&
 gh pr merge "$PR" --squash --match-head-commit "$HEAD_SHA" --body "Reuse-Run-Id: $RUN_ID
 Reuse-Run-Attempt: $RUN_ATTEMPT
 Reuse-Head-Sha: $HEAD_SHA"
 ```
+
+The command refuses to merge when a value is unset, when the run is not completed at
+`RUN_ATTEMPT`, or when the PR head is no longer `HEAD_SHA`. Run it as one `&&` chain,
+because an interactive shell runs the next line even after a line fails.
 
 The head trailer must be the head the PR merges at. No commit message can contain the
 SHA of its own PR head, so trailers that the default squash message copies from a PR's
