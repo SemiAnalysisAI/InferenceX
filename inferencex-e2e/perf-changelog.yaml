@@ -13642,3 +13642,13 @@
   description:
     - "Retire the GLM-5.2 GB300 Dynamo SGLang AgentX configs and delete their recipes; the GLM-5.3 keys above replace them. The agg TP4/TP8 concurrency-1 points are replaced by the megakernel points (TP4 at concurrency 4, TP8 at concurrency 4 and 1), and the disagg 1P x 5D concurrency-30 and 1P x 3D concurrency-40 points by the megakernel disaggregated points."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5242
+
+- config-keys:
+    - dsv41flash-fp4-gb300-dynamo-sglang-agentic-agg
+    - dsv41flash-fp4-gb300-dynamo-sglang-agentic-dspark-disagg-hicache
+  scenario-type: [agentic-coding]
+  description:
+    - "Replace the aggregated concurrency-1 point (override_tp4_c1, 1-node TP4 EP1) with override_tp8_c1 (2-node 8-GPU TP8 EP2, --ep-num-redundant-experts 384, NCCL_CUMEM_ENABLE=1, NCCL_MNNVL_ENABLE=1) using the NVIDIA megakernel (sgl-project/sgl-nvidia-mega#94 auto-selects SGLANG_DSV4_KV_LAYOUT=v41_new, attn_core_lean, moe_balanced, and TP8 slots with no manual slot list or KV layout override)."
+    - "Move the agg key to the current SGLang nightly (digest-pinned, Dynamo sidecar mode) and drop the obsolete API-v2 SGLANG_NVIDIA_MEGAKERNEL_SLOTS list from override_tp4_mk8 (c4), override_tp4_cap2 (c8), and override_tp4_cap6 (c32) so all aggregated points run with the plugin's default slot selection on megakernel API v4."
+    - "Keep the disagg key unchanged and list both keys to rerun the full curve together."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5312
