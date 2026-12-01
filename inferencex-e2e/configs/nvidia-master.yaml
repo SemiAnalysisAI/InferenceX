@@ -3891,6 +3891,91 @@ minimaxm31flash-fp4-b300-dynamo-vllm-agentic-dspark-disagg:
         prefill: { num-worker: 1, gpus-per-worker: 2, tp: 2, ep: 2, dp-attn: true }
         decode: { num-worker: 1, gpus-per-worker: 4, tp: 4, ep: 4, dp-attn: true }
 
+minimaxm31flash-fp4-b300-dynamo-vllm-agentic-dspark-cu135-agg:
+  image: vllm/vllm-openai:minimax-m31-flash-x86_64-cu135-3a94b79@sha256:bf27723eb93ad059dcfc47b70351a71b555d0b5124dc4009556cc54b1793daa3
+  model: MiniMaxAI/MiniMax-M3.1-Flash
+  model-prefix: minimaxm31flash
+  runner: cluster:b300-dsxe
+  precision: fp4
+  framework: dynamo-vllm
+  router:
+    name: dynamo-router
+    version: 1.6.0.dev20261023
+  multinode: true
+  disagg: false
+  srt-recipe-dir: minimaxm31flash/vllm/b300-fp4/agentx
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - spec-decoding: mtp
+        kv-offloading: none
+        conc-list: [5]
+        srt-recipe: agg-tp8-cu135-variants.yaml:override_tp8_c5
+        eval-srt-recipe: agg-tp8-cu135-variants.yaml:override_tp8_c5_eval
+        worker: { num-worker: 1, gpus-per-worker: 8, tp: 8, ep: 1, dp-attn: false }
+      - spec-decoding: mtp
+        kv-offloading: none
+        conc-list: [17]
+        srt-recipe: agg-cu135-variants.yaml:override_tp4_c17
+        eval-srt-recipe: agg-cu135-variants.yaml:override_tp4_c17_eval
+        worker: { num-worker: 1, gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false }
+      - spec-decoding: mtp
+        kv-offloading: none
+        conc-list: [20]
+        srt-recipe: agg-cu135-variants.yaml:override_tp4_c20
+        eval-srt-recipe: agg-cu135-variants.yaml:override_tp4_c20_eval
+        worker: { num-worker: 1, gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false }
+
+minimaxm31flash-fp4-b300-dynamo-vllm-agentic-dspark-cu135-disagg:
+  image: vllm/vllm-openai:minimax-m31-flash-x86_64-cu135-3a94b79@sha256:bf27723eb93ad059dcfc47b70351a71b555d0b5124dc4009556cc54b1793daa3
+  model: MiniMaxAI/MiniMax-M3.1-Flash
+  model-prefix: minimaxm31flash
+  runner: cluster:b300-dsxe
+  precision: fp4
+  framework: dynamo-vllm
+  router:
+    name: dynamo-router
+    version: 1.6.0.dev20261023
+  kv-p2p-transfer: nixl
+  multinode: true
+  disagg: true
+  srt-recipe-dir: minimaxm31flash/vllm/b300-fp4/agentx
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - spec-decoding: mtp
+        kv-offloading: dram
+        kv-offload-backend: { name: mooncake, version: ed1b346b0cf3f6b04a1aa33c877b6e0f212a39a4 }
+        conc-list: [128, 144]
+        srt-recipe: disagg-1node-cu135-variants.yaml:override_1p1d_dep2_dep4
+        eval-srt-recipe: disagg-1node-cu135-variants.yaml:override_1p1d_dep2_dep4_eval
+        prefill: { num-worker: 1, gpus-per-worker: 2, tp: 2, ep: 2, dp-attn: true }
+        decode: { num-worker: 1, gpus-per-worker: 4, tp: 4, ep: 4, dp-attn: true }
+      - spec-decoding: mtp
+        kv-offloading: dram
+        kv-offload-backend: { name: mooncake, version: ed1b346b0cf3f6b04a1aa33c877b6e0f212a39a4 }
+        conc-list: [192]
+        srt-recipe: disagg-cu135-variants.yaml:override_1p1d_dep4_dep8_c192
+        eval-srt-recipe: disagg-cu135-variants.yaml:override_1p1d_dep4_dep8_c192_eval
+        prefill: { num-worker: 1, gpus-per-worker: 4, tp: 4, ep: 4, dp-attn: true }
+        decode: { num-worker: 1, gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true }
+      - spec-decoding: mtp
+        kv-offloading: dram
+        kv-offload-backend: { name: mooncake, version: ed1b346b0cf3f6b04a1aa33c877b6e0f212a39a4 }
+        conc-list: [256]
+        srt-recipe: disagg-cu135-variants.yaml:override_1p1d_dep4_dep8_c256
+        eval-srt-recipe: disagg-cu135-variants.yaml:override_1p1d_dep4_dep8_c256_eval
+        prefill: { num-worker: 1, gpus-per-worker: 4, tp: 4, ep: 4, dp-attn: true }
+        decode: { num-worker: 1, gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true }
+      - spec-decoding: mtp
+        kv-offloading: dram
+        kv-offload-backend: { name: mooncake, version: ed1b346b0cf3f6b04a1aa33c877b6e0f212a39a4 }
+        conc-list: [384]
+        srt-recipe: disagg-cu135-variants.yaml:override_2p1d_dep4_dep8_c384
+        eval-srt-recipe: disagg-cu135-variants.yaml:override_2p1d_dep4_dep8_c384_eval
+        prefill: { num-worker: 2, gpus-per-worker: 4, tp: 4, ep: 4, dp-attn: true }
+        decode: { num-worker: 1, gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true }
+
 # MiniMax-M3.1-Flash AgentX on GB200 with SGLang: day-zero image from the SGLang
 # cookbook (https://docs.sglang.io/cookbook/autoregressive/MiniMax/MiniMax-M3.1),
 # manifest digest verified 2026-10-24.
