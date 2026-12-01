@@ -363,3 +363,44 @@ kimik31-r10-1p1d-c8-dseqs1:
           dcp-size: 1
           ep: 1
           dp-attn: false
+
+# The same point with MoRIIO WRITE mode B (seungrokj/mum#77), no prefill NCCL_BUFFSIZE, decode memory 0.94 and
+# ROCPROFILER_REGISTER_ENABLED=0: the Crusoe run pd2apexdi2wc8s1_1201 (2,525 tok/s/GPU, P90 interactivity 352).
+kimik31-r10-1p1d-c8-dseqs1-write:
+  image: aigmkt/vllm@sha256:f9f267edaebf4e9fc45d5cd6987c08a84e0e1a38dd872b0fccc7234b2a2f5dc7
+  model: moonshotai/Kimi-K3.1-Pro
+  model-prefix: kimik3.1
+  runner: cluster:mi355x-amds
+  precision: fp4
+  framework: vllm
+  router:
+    name: vllm-router
+    version: 0.1.17
+  kv-p2p-transfer: moriio
+  multinode: true
+  disagg: true
+  srt-recipe-dir: kimik31/vllm/mi355x-fp4/agentx
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - spec-decoding: mtp
+        conc-list:
+        - 8
+        kv-offloading: none
+        srt-recipe: disagg-1p1d-c8-dseqs1-write.yaml
+        prefill:
+          num-worker: 1
+          tp: 8
+          dcp-size: 8
+          ep: 8
+          dp-attn: false
+          additional-settings:
+          - K31_CLEAN_RUN_ID=k31-1p1d-c8-dseqs1-write-1201
+          - K31_MODEL_METADATA_MANIFEST=/infmax-workspace/benchmarks/multi_node/srt-slurm-recipes/configs/k31-pro-metadata-6d0a0202.json
+          - MODEL_PATH=/var/lib/hf-hub-cache/models--moonshotai--Kimi-K3.1-Pro/snapshots/6d0a0202956796543364d666ab19c6ad1a494ee1
+        decode:
+          num-worker: 1
+          tp: 8
+          dcp-size: 1
+          ep: 1
+          dp-attn: false
