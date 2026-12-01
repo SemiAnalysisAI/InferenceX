@@ -50,30 +50,8 @@ def is_video(point: Mapping[str, Any]) -> bool:
 
 def point_environment(point: Mapping[str, Any]) -> dict[str, str]:
     """The workflow environment the launcher reads for ``point``."""
-    if is_video(point):
-        return {
-            "IMAGE": point["image"],
-            "MODEL": point["model"],
-            "MODEL_PREFIX": point["model-prefix"],
-            "PRECISION": point["precision"],
-            "FRAMEWORK": point["framework"],
-            "SPEC_DECODING": "none",
-            "SCENARIO_TYPE": "video-generation",
-            "IS_AGENTIC": "0",
-            "IS_MULTINODE": "false",
-            "ISL": "0",
-            "OSL": "0",
-            "RUN_EVAL": "false",
-            "EVAL_ONLY": "false",
-            "REQUIRE_POWER": "0",
-            "VIDEO_SPEC": point["spec"],
-            "VIDEO_SET": point["set"],
-            "GPU_COUNT": str(point["gpus"]),
-            "CONC_LIST": " ".join(map(str, point["conc-list"])),
-            "HF_HUB_CACHE": HF_HUB_CACHE,
-            "RESULT_FILENAME": point["exp-name"],
-        }
     agentic = point.get("scenario-type") == "agentic-coding"
+    sequence = not (agentic or is_video(point))
     environment = {
         "IMAGE": point["image"],
         "MODEL": point["model"],
@@ -83,20 +61,33 @@ def point_environment(point: Mapping[str, Any]) -> dict[str, str]:
         "SPEC_DECODING": point["spec-decoding"],
         "IS_AGENTIC": "1" if agentic else "0",
         "IS_MULTINODE": "true" if "prefill" in point else "false",
-        "ISL": "0" if agentic else str(point["isl"]),
-        "OSL": "0" if agentic else str(point["osl"]),
-        "RANDOM_RANGE_RATIO": RANDOM_RANGE_RATIO,
-        "THINKING_MODE": THINKING_MODE,
+        "ISL": str(point["isl"]) if sequence else "0",
+        "OSL": str(point["osl"]) if sequence else "0",
         "RUN_EVAL": "false",
         "EVAL_ONLY": "false",
         "REQUIRE_POWER": "1" if point.get("require-power") else "0",
-        "ROUTER_METADATA": json.dumps(point["router"]) if point.get("router") else "",
-        "KV_OFFLOAD_BACKEND_METADATA": (
+    }
+    if is_video(point):
+        return {
+            **environment,
+            "SCENARIO_TYPE": "video-generation",
+            "VIDEO_SPEC": point["spec"],
+            "VIDEO_SET": point["set"],
+            "GPU_COUNT": str(point["gpus"]),
+            "CONC_LIST": " ".join(map(str, point["conc-list"])),
+            "HF_HUB_CACHE": HF_HUB_CACHE,
+            "RESULT_FILENAME": point["exp-name"],
+        }
+    environment.update(
+        RANDOM_RANGE_RATIO=RANDOM_RANGE_RATIO,
+        THINKING_MODE=THINKING_MODE,
+        ROUTER_METADATA=json.dumps(point["router"]) if point.get("router") else "",
+        KV_OFFLOAD_BACKEND_METADATA=(
             json.dumps(point["kv-offload-backend"])
             if agentic and point.get("kv-offload-backend")
             else ""
         ),
-    }
+    )
     if agentic:
         environment["KV_OFFLOADING"] = str(point["kv-offloading"])
     if "prefill" in point:
