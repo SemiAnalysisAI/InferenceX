@@ -14,7 +14,7 @@ from typing import Any
 import yaml
 
 from infx.bench.env import BenchError
-from infx.bench.video import CREDENTIAL_ENV, parse_args
+from infx.bench.video import parse_args
 from infx.config import repository_root
 from infx.srt_slurm.single_node import srun_overrides
 from infx.srt_slurm.workload import (
@@ -36,21 +36,6 @@ VIDEO_PACKAGE = "video-generation"
 SPEC_DIR = "specs"
 PACKAGE_MOUNT = "/video-package"
 RESULT_DIR = "/logs/video"
-VIDEO_ENV = (
-    "MODEL",
-    "CONC_LIST",
-    "RESULT_FILENAME",
-    "RESULT_DIR",
-    "REQUIRE_POWER",
-    "VIDEO_SPEC_PATH",
-    "VIDEO_MODEL_PATH",
-    "VIDEO_RESULT_DIR",
-    "VIDEO_SET",
-    "VIDEO_PLAN_SHA256",
-    "VIDEO_CONTAINER_IMAGE",
-    "VIDEO_RUNTIME",
-    "VIDEO_RUNTIME_REVISION",
-)
 _SERVER = "video-server"
 # Every key a recipe may set. The config row, VIDEO_BLOCK and the binder supply the rest: the
 # image, the node pool, the client and every srun option.
@@ -77,42 +62,6 @@ _SERVICE_ENV = (
     "GPU_COUNT",
 )
 _RECIPE_ENV_KEYS = "VIDEO_RECIPE_ENV_KEYS"
-# The server recipe pins VIDEO_RUNTIME_REVISION itself; the binder copies it to the client.
-_RESERVED_ENV = (
-    set(VIDEO_ENV)
-    | set(_SERVICE_ENV)
-    | {
-        _RECIPE_ENV_KEYS,
-        "CUDA_VISIBLE_DEVICES",
-        "VGBENCH_GPU_UUIDS",
-        "SRT_MEASUREMENT_WINDOW_DIR",
-    }
-) - {"VIDEO_RUNTIME_REVISION"}
-
-
-def _declared_server_env_keys(recipe: Mapping[str, Any], server: Mapping[str, Any]) -> list[str]:
-    """Validate recipe env scopes and name only values declared for the server."""
-    scopes = [
-        ("environment", recipe.get("environment")),
-        ("benchmark.env", (recipe.get("benchmark") or {}).get("env")),
-    ]
-    scopes.extend(
-        (f"services[{index}].env", service.get("env"))
-        for index, service in enumerate(recipe.get("services") or [])
-    )
-    for scope, values in scopes:
-        if values is None:
-            continue
-        if not isinstance(values, Mapping):
-            raise ValueError(f"{scope} must map environment names to values")
-        for name in values:
-            if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
-                raise ValueError(f"{scope} has an invalid environment name: {name!r}")
-            if name in _RESERVED_ENV or name.startswith("SRT_SERVICE_"):
-                raise ValueError(f"{scope}.{name} is owned by the launcher or runtime")
-            if CREDENTIAL_ENV.search(name):
-                raise ValueError(f"{scope}.{name} could expose a credential in the launch receipt")
-    return sorted(set(recipe.get("environment") or {}) | set(server.get("env") or {}))
 
 
 def video_package(root: Path) -> Path:
@@ -253,7 +202,10 @@ def _bind_command(
     if not isinstance(args, list):
         raise ValueError("video service args must declare the engine command")
     service["args"] = [render(arg) for arg in args]
-    service["env"] = {key: render(value) for key, value in service.get("env", {}).items()}
+    env = service.get("env", {})
+    if not isinstance(env, Mapping):
+        raise ValueError("video service env must map environment names to values")
+    service["env"] = {key: render(value) for key, value in env.items()}
     try:
         parsed = parse_args(["serve", *service["args"]])
     except (SystemExit, ValueError, BenchError) as error:
@@ -516,7 +468,6 @@ def bind_video(
     bound.update((key, deepcopy(value)) for key, value in recipe.items() if key not in bound)
     bound["resources"] = {**bound.get("resources", {}), "gpus_per_node": gpus}
     [service] = bound["services"]
-    recipe_env_keys = _declared_server_env_keys(bound, service)
     benchmark = bound.setdefault("benchmark", {})
     workload = benchmark.setdefault("env", {})
     runtime = _required(environment, "FRAMEWORK")
@@ -532,9 +483,7 @@ def bind_video(
     if runtime == "sglang":
         if service["args"].count("--disable-conditioning-cache") != 1:
             raise ValueError("fairness workload requires --disable-conditioning-cache")
-    elif {**(bound.get("environment") or {}), **service["env"]}.get(
-        "OMNI_DIFFUSION_PROMPT_EMBED_CACHE"
-    ) != "0":
+    elif service["env"].get("OMNI_DIFFUSION_PROMPT_EMBED_CACHE") != "0":
         raise ValueError("fairness workload requires OMNI_DIFFUSION_PROMPT_EMBED_CACHE=0")
     revision = str((service.get("env") or {}).get("VIDEO_RUNTIME_REVISION", ""))
     if not re.fullmatch(r"[0-9a-f]{40}", revision):
@@ -558,7 +507,7 @@ def bind_video(
             required=reviewed.required | frozenset(precision_flags),
         ),
         arguments,
-        {**(bound.get("environment") or {}), **service["env"]},
+        service["env"],
         service.get("preamble"),
     )
     if runtime == "vllm-omni":
@@ -580,9 +529,9 @@ def bind_video(
     }
     workload.update(values)
     service["env"] = {
-        **(service.get("env") or {}),
+        **service["env"],
         **{k: values[k] for k in _SERVICE_ENV},
-        _RECIPE_ENV_KEYS: json.dumps(recipe_env_keys),
+        _RECIPE_ENV_KEYS: json.dumps(sorted(service["env"])),
     }
     if (bound.get("telemetry") or {}).get("enabled") is True:
         benchmark["concurrencies"] = list(concurrencies)
