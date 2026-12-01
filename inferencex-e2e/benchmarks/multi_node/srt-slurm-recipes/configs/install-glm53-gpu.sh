@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+set -eo pipefail
+
+readonly PUBLIC_REPOSITORY="https://github.com/amdsiloai/vllm-plugins.git"
+readonly PUBLIC_PATH="vllm-glm53"
+readonly SOURCE_HASH="5e74f7c094828bcaeb82c9b8a28458f7a70fd48e"
+# The public main-branch commit is bound by this exact recipe revision.
+readonly AMDSILOAI_PUBLISHED_COMMIT="8dabb3d8cbc723ab82530e200e41ed9c17d8bcfc"
+readonly PUBLIC_CHECKOUT="/tmp/vllm-glm53-${AMDSILOAI_PUBLISHED_COMMIT}"
+source /infmax-workspace/benchmarks/check_env.sh
+check_env_vars AMDSILOAI_PUBLISHED_COMMIT PUBLIC_REPOSITORY PUBLIC_PATH SOURCE_HASH PUBLIC_CHECKOUT
+if [[ ! "$AMDSILOAI_PUBLISHED_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+    echo "ERROR: AMDSILOAI_PUBLISHED_COMMIT must be a public main-branch commit with 40 lowercase hex digits." >&2
+    exit 64
+fi
+
+python3 - "$PUBLIC_REPOSITORY" "$AMDSILOAI_PUBLISHED_COMMIT" "$PUBLIC_CHECKOUT" "$PUBLIC_PATH" "$SOURCE_HASH" <<'PY'
+from pathlib import Path
+import hashlib
+import json
+import subprocess
+import sys
+
+repository, commit, checkout, package, source = sys.argv[1:]
+if subprocess.run(["git", "ls-remote", "--exit-code", repository, commit], capture_output=True).returncode:
+    raise SystemExit("ERROR: exact public package revision is not on an advertised repository branch/tag")
+out = Path(checkout)
+if out.exists():
+    raise SystemExit("ERROR: public source cache already exists; refusing to reuse an unchecked checkout")
+subprocess.run(["git", "init", "--quiet", str(out)], check=True)
+subprocess.run(["git", "-C", str(out), "remote", "add", "origin", repository], check=True)
+subprocess.run(["git", "-C", str(out), "fetch", "--depth", "1", "origin", commit], check=True)
+subprocess.run(["git", "-C", str(out), "checkout", "--detach", "FETCH_HEAD"], check=True)
+if subprocess.check_output(["git", "-C", str(out), "rev-parse", "HEAD"], text=True).strip() != commit:
+    raise SystemExit("ERROR: fetched package commit changed")
+root = out / package
+if not root.is_dir():
+    raise SystemExit("ERROR: approved vllm-glm53 package path is missing")
+# Bind all 69 published source files to the exact reviewed contents.
+manifest_path = root / "MANIFEST.sha256"
+assert hashlib.sha256(manifest_path.read_bytes()).hexdigest() == "c0a329465a355831a31f9b8063e0ae07645897448d398284324ab90b1f37d10c"
+manifest = {}
+for line in manifest_path.read_text().splitlines():
+    file_hash, relative = line.split("  ", 1)
+    assert relative not in manifest, relative
+    assert len(file_hash) == 64, relative
+    manifest[relative] = file_hash
+assert len(manifest) == 69, len(manifest)
+for relative, expected in sorted(manifest.items()):
+    actual = hashlib.sha256((root / relative).read_bytes()).hexdigest()
+    assert actual == expected, relative
+proc = subprocess.run(["python3", "-m", "pip", "install", "--no-deps", "--no-build-isolation", "."],
+                      cwd=root, check=True)
+returncode = proc.returncode
+if returncode:
+    raise SystemExit(returncode)
+# Check the distribution's entry-point uniqueness and public-commit version.
+code = r'''
+from importlib.metadata import distribution, entry_points
+from pathlib import Path
+import json
+
+wanted = entry_points(group="vllm.general_plugins", name="glm53")
+records = []
+for ep in wanted:
+    if ep.dist.name == "vllm-glm53":
+        records.append(ep)
+assert len(records) == 1, f"glm53 entry point mismatch: {list(wanted)!r}"
+assert records[0].value == "vllm_glm53:register", records[0]
+d = distribution("vllm-glm53")
+version = d.version
+assert version == "0.1.0+g" + COMMIT_SHORT or version.startswith("0.1.0+g" + COMMIT_SHORT), version
+print(json.dumps({"public_commit": COMMIT, "distribution": d.name,
+                 "installed_version": version,
+                 "entry_point": records[0].value,
+                 "installed_files_count": len(list(d.files or []))},
+                sort_keys=True))
+'''
+env = dict(__import__("os").environ)
+env["COMMIT"] = commit
+env["COMMIT_SHORT"] = commit[:12]
+result = subprocess.run(["python3", "-c", code], env=env, check=True, capture_output=True, text=True)
+(root / "INSTALLED.provenance.json").write_text(json.dumps({
+    "hosted_repository": repository,
+    "exact_commit": commit,
+    "package": package,
+    "original_source_commit": source,
+    "code_entry_point_check": result.stdout.strip(),
+}, indent=2) + "\n")
+print(result.stdout, end="")
+print("PACKAGE READY; vLLM worker must now register this plugin as part of serving startup")
+PY

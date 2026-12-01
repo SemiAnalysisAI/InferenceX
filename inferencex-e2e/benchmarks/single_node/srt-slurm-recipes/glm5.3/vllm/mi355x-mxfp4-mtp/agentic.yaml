@@ -1,0 +1,115 @@
+base:
+  schema: 2
+  name: glm5.3-mxfp4-mi355x-vllm-dcp-mtp
+  resources:
+    gpu_type: mi355x
+    gpus_per_node: 8
+  frontend:
+    type: vllm
+    enable_multiple_frontends: false
+  observability:
+    enabled: false
+    tachometer:
+      enabled: false
+  engine:
+    type: vllm
+    connector: null
+  health_check:
+    interval_seconds: 10
+    max_attempts: 360
+
+  setup_script: install-glm53-gpu.sh
+  roles:
+    agg:
+      nodes: 1
+      args:
+        served-model-name: amdsilo/GLM-5.3-Quark-MXFP4-AttnFP8
+        trust-remote-code: true
+        tensor-parallel-size: 8
+        decode-context-parallel-size: 8
+        cp-kv-cache-interleave-size: 1
+        attention-config: '{"sparse_mla_force_mqa":true}'
+        kv-cache-dtype: fp8
+        gpu-memory-utilization: 0.9
+        max-model-len: 1048576
+        max-num-batched-tokens: 16384
+        max-num-seqs: 256
+        block-size: 64
+        compilation-config: '{"pass_config":{"fuse_rope_kvcache_cat_mla":true},"use_inductor_graph_partition":true}'
+        hf-overrides: '{"use_index_cache":true,"index_topk_freq":4,"index_share_for_mtp_iteration":false}'
+        async-scheduling: true
+        speculative-config: '{"method":"mtp","num_speculative_tokens":3}'
+        enable-prefix-caching: true
+      env:
+        VLLM_ROCM_USE_AITER: '1'
+        VLLM_ROCM_USE_AITER_FUSION_SHARED_EXPERTS: '1'
+        VLLM_ROCM_USE_AITER_MHA: '0'
+        VLLM_ROCM_USE_AITER_FP4BMM: '0'
+        VLLM_ROCM_AITER_MOE_DISPATCH_POLICY: '0'
+        # The MODELS.md baseline lists GLM-5.3 for integer all-reduce.
+        VLLM_ROCM_QUICK_REDUCE_QUANTIZATION: INT4
+        VLLM_USE_V2_MODEL_RUNNER: '1'
+        VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS: '0'
+        AITER_USE_FLYDSL_MOE_SORTING: '1'
+        SAFETENSORS_FAST_GPU: '1'
+        VLLM_HTTP_TIMEOUT_KEEP_ALIVE: '900'
+        GLM_DEC_MOE_MAX: '16'
+        GLM_MOE_GRAPH: '1'
+        OMP_NUM_THREADS: '1'
+        PYTHONUNBUFFERED: '1'
+        PYTHONNOUSERSITE: '1'
+        PYTORCH_HIP_ALLOC_CONF: expandable_segments:True
+        HF_HUB_CACHE: /mnt/hf_hub_cache
+        HF_HUB_OFFLINE: '1'
+        TORCH_HOME: /scratch/torch
+        GLM_KERNEL_CACHE: /scratch/vllm-glm53-kernels
+        HF_XET_DISABLE: '1'
+  benchmark:
+    env:
+      AIPERF_HTTP_TCP_USER_TIMEOUT: '900000'
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'vllm:'
+      VLLM_GLMS_REQUIRED_SCHEMA: TP8_DCP8_MTP3_NORMAL_3600
+      AIPERF_LIVE_FAILED_REQUEST_THRESHOLD: '0.25'
+
+override_c1:
+  roles:
+    agg:
+      args:
+        max-num-seqs: 2
+  benchmark:
+    env:
+      CONC: '1'
+
+override_c2:
+  roles:
+    agg:
+      args:
+        max-num-seqs: 2
+  benchmark:
+    env:
+      CONC: '2'
+
+override_c4:
+  benchmark:
+    env:
+      CONC: '4'
+
+override_c8:
+  benchmark:
+    env:
+      CONC: '8'
+
+override_c16:
+  benchmark:
+    env:
+      CONC: '16'
+
+override_c32:
+  benchmark:
+    env:
+      CONC: '32'
+
+override_c64:
+  benchmark:
+    env:
+      CONC: '64'

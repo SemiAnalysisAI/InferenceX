@@ -1492,6 +1492,26 @@ h3-bf16-mi355x-sglang-video:
             srt-recipe: video/agg-ulysses.yaml
             conc-list: [1]
 
+glm5.3-mxfp4-mi355x-vllm-agentic-plugin:
+  image: vllm/vllm-openai-rocm:nightly-de7cf7f8cb5dc47d2e65207e0fabbe2c8f0d73b3@sha256:001bb9087d9d56b390069434babbd799c39a254be2f0c7ca7b3a2174c243a3a8
+  model: amdsilo/GLM-5.3-Quark-MXFP4-AttnFP8
+  model-prefix: glm5.3
+  runner: cluster:mi355x-amds
+  precision: mxfp4
+  framework: vllm
+  multinode: false
+  srt-recipe-dir: glm5.3/vllm/mi355x-mxfp4-mtp
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - { gpus-per-worker: 8, tp: 8, ep: 1, dcp-size: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [1], srt-recipe: agentic.yaml }
+      - { gpus-per-worker: 8, tp: 8, ep: 1, dcp-size: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [2], srt-recipe: agentic.yaml }
+      - { gpus-per-worker: 8, tp: 8, ep: 1, dcp-size: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [4], srt-recipe: agentic.yaml }
+      - { gpus-per-worker: 8, tp: 8, ep: 1, dcp-size: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [8], srt-recipe: agentic.yaml }
+      - { gpus-per-worker: 8, tp: 8, ep: 1, dcp-size: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [16], srt-recipe: agentic.yaml }
+      - { gpus-per-worker: 8, tp: 8, ep: 1, dcp-size: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [32], srt-recipe: agentic.yaml }
+      - { gpus-per-worker: 8, tp: 8, ep: 1, dcp-size: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [64], srt-recipe: agentic.yaml }
+
 h3-bf16-mi355x-vllm-omni-video:
   image: vllm/vllm-omni-rocm:v0.30.0@sha256:265843be84c74b19eb8ccac669ae8fd7a5281df7ea310f6588851fd1a374d3ac
   model: MiniMaxAI/MiniMax-H3

@@ -13651,3 +13651,14 @@
     - "Add Qwen3.8-Flash-Next Quark MXFP4 (FP8 attention, FP8 PLE) TokenSpeed AgentX with native MTP (3 steps, 4 verify tokens) on MI355X with the 20261130 nightly wheels and the digest-pinned ROCm 7.2.4 runner image. TP1 with FP8 E4M3 KV and a kvstore host KV cache (200 GB, 300 GB at concurrency 108) at concurrency 1, 2, 4, 8, 20, 36, 56, 80 and 108: the decode monokernel with one running request at 1 to 8 and with two running requests as additional points at 4 and 8, and the PLE table in pinned host memory from 36."
     - "No index_share_for_mtp_iteration: each MTP draft step runs its own QSA indexer and top-k selection instead of reusing the target step's."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5305
+
+- config-keys:
+    - glm5.3-mxfp4-mi355x-vllm-agentic-plugin
+  scenario-type:
+    - agentic-coding
+  append-only: true
+  description:
+    - "Preview GLM-5.3 AMD MXFP4 attention-FP8 on MI355X with the public amdsiloai/vllm-plugins vllm-glm53 package and vLLM TP8/DCP8 native MTP3. The seven full 3600-second AgentX points run at c1/2/4/8/16/32/64, without host KV offload. Synthetic acceptance comes from the existing glm5.3 MTP identity; real acceptance and accuracy remain separate measurements."
+    - "The exact public package is amdsiloai/vllm-plugins commit 8dabb3d8cbc723ab82530e200e41ed9c17d8bcfc, at vllm-glm53. Its setup_script installs the out-of-tree plugin before workers start. It replaces model behavior inside the serving container, so this PR includes a numbered runtime-modification waiver. It does not claim the image runs as shipped or an upstream-accepted patch."
+    - "The existing GLM-5.3 model support matrix grandfathering covers the tested INT4 configuration. This preview does not replace the native SGLang recipe or claim an official GLM-5.3 engine assignment. Actual plugin registration, model loading, real MTP precision handling and evaluation are measured by the preview, not by local preparation."
+  pr-link: PENDING
