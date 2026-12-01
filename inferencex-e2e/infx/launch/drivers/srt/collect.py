@@ -6,7 +6,6 @@ Logs are staged on every exit path, and always before the job's outputs are dele
 from __future__ import annotations
 
 import contextlib
-import importlib.util
 import os
 import shutil
 import sys
@@ -37,7 +36,7 @@ from infx.launch.artifacts import (
 from infx.launch.backends.base import BackendError, JobState, JobStatus
 from infx.launch.drivers.srt.config import EXPORTER_PROVENANCE
 from infx.launch.drivers.srt.run import SrtRun, require
-from infx.srt_slurm.video import SPEC_DIR, video_package
+from infx.srt_slurm.video import SPEC_DIR, spec_helper, video_package
 
 if TYPE_CHECKING:
     from infx.launch.backends.base import Job
@@ -151,18 +150,13 @@ def finalize_single_node_results(run: SrtRun, logs: Path, producer_sha: str) -> 
 def stage_video_identity(run: SrtRun, bound: Path) -> dict[str, Any]:
     """Retain the selected workload and its size before startup; return the workload plan.
 
-    The size comes from the run tree's own ``video_spec.py``, loaded by path as the binder
-    loads it. A plan whose hash differs from the bound recipe's, or a spec that cannot give a
-    size, fails the launch here.
+    The size comes from the run tree's own ``video_spec.py``, loaded as the binder loads it. A
+    plan whose hash differs from the bound recipe's, or a spec that cannot give a size, fails the
+    launch here.
     """
     environment = yaml.safe_load(bound.read_text())["benchmark"]["env"]
-    specs = video_package(run.workspace) / SPEC_DIR
-    module_spec = importlib.util.spec_from_file_location(
-        "video_workload_spec", specs / "video_spec.py"
-    )
-    helper = importlib.util.module_from_spec(module_spec)
-    module_spec.loader.exec_module(helper)
-    spec = helper.load_spec(specs / run.request.env["VIDEO_SPEC"])
+    helper = spec_helper(run.workspace)
+    spec = helper.load_spec(video_package(run.workspace) / SPEC_DIR / run.request.env["VIDEO_SPEC"])
     plan = helper.plan_for(spec, environment["VIDEO_SET"])
     digest = helper.plan_sha256(plan)
     if digest != environment["VIDEO_PLAN_SHA256"]:
@@ -311,7 +305,6 @@ def collect(
             if power.agentx:
                 power_rc = collect_agentic_power_results(
                     status,
-                    job.id,
                     logs,
                     infmax,
                     *audit,

@@ -1166,7 +1166,7 @@ def test_agentic_collector_preserves_archive_when_result_python_is_missing(
     if collector == "shared":
         completed = JobStatus(JobState.SUCCEEDED, "COMPLETED|0:0", 0)
         rc = collect_agentic_power_results(
-            completed, "12345", pkg.logs_root, source, workspace, "point", PRODUCER_SHA, [4],
+            completed, pkg.logs_root, source, workspace, "point", PRODUCER_SHA, [4],
             results_python=result_python,
         )  # fmt: skip
         archive_name = "server-logs.tar.gz"
@@ -1180,8 +1180,6 @@ def test_agentic_collector_preserves_archive_when_result_python_is_missing(
     bundle_server_logs(pkg.logs_root, workspace / archive_name)
     assert rc == (0 if result_python else 1)
     with tarfile.open(workspace / archive_name) as archive:
-        if collector == "shared":
-            assert "./power/native-job-status.txt" in archive.getnames()
         assert f"./agentic/conc_4/{stem}.json" in archive.getnames()
     aggregate = json.loads((workspace / "point_conc4.json").read_text())
     if result_python:

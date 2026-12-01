@@ -301,7 +301,10 @@ V2_EDITED = {"sets": V1 | {"release-v2": 3}}
         (
             [
                 {"sets": V1},
-                {"sets": V1, "loader": "\n\ndef plan_sha256(plan):\n    return _sha256([plan])\n"},
+                {
+                    "sets": V1,
+                    "loader": "\n\ndef plan_sha256(plan):\n    return canonical_sha256([plan])\n",
+                },
             ],
             "clip.yaml release-v1: plan changed",
         ),

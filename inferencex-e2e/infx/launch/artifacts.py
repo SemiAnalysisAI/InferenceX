@@ -165,7 +165,6 @@ def bundle_server_logs(logs_dir: Path, archive: Path) -> None:
 
 def collect_agentic_power_results(
     status: JobStatus,
-    job_id: str,
     logs_dir: Path,
     source_dir: Path,
     workspace: Path,
@@ -179,15 +178,11 @@ def collect_agentic_power_results(
 ) -> int:
     """Stage the AgentX power audit inputs and validate each concurrency's power window.
 
-    ``power/native-job-status.txt`` records the job's final ``status`` for the audit, and
-    only a successful job passes. Every step runs; returns the last failing step's code.
+    Only a successful job passes. Every step runs; returns the last failing step's code.
     """
     if not concurrencies:
         return 1
     logs_dir, workspace = logs_dir.resolve(), workspace.resolve()
-    power_dir = logs_dir / "power"
-    power_dir.mkdir(parents=True, exist_ok=True)
-    (power_dir / "native-job-status.txt").write_text(f"{job_id}|{status.raw}\n")
     rc = 0 if status.succeeded else 1
 
     try:

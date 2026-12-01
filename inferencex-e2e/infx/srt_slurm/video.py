@@ -6,29 +6,30 @@ import json
 import os
 import re
 from collections.abc import Iterable, Iterator, Mapping
-from copy import deepcopy
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
+from types import ModuleType
 from typing import Any
 
 import yaml
 
 from infx.bench.env import BenchError
-from infx.bench.video import CREDENTIAL_ENV, parse_args
+from infx.bench.video import parse_args
 from infx.config import repository_root
 from infx.srt_slurm.single_node import srun_overrides
 from infx.srt_slurm.workload import (
     BOUND_RECIPE,
     NATIVE_TELEMETRY_BLOCK,
-    POWER_FLAGS,
     VIDEO_BLOCK,
     _block,
     _lookup,
     _positive,
     _required,
     add_fabric_argument,
+    bind_telemetry,
     merge_blocks,
     parse_concurrencies,
+    point_recipe,
     resolve_fabric,
 )
 
@@ -36,21 +37,6 @@ VIDEO_PACKAGE = "video-generation"
 SPEC_DIR = "specs"
 PACKAGE_MOUNT = "/video-package"
 RESULT_DIR = "/logs/video"
-VIDEO_ENV = (
-    "MODEL",
-    "CONC_LIST",
-    "RESULT_FILENAME",
-    "RESULT_DIR",
-    "REQUIRE_POWER",
-    "VIDEO_SPEC_PATH",
-    "VIDEO_MODEL_PATH",
-    "VIDEO_RESULT_DIR",
-    "VIDEO_SET",
-    "VIDEO_PLAN_SHA256",
-    "VIDEO_CONTAINER_IMAGE",
-    "VIDEO_RUNTIME",
-    "VIDEO_RUNTIME_REVISION",
-)
 _SERVER = "video-server"
 # Every key a recipe may set. The config row, VIDEO_BLOCK and the binder supply the rest: the
 # image, the node pool, the client and every srun option.
@@ -77,47 +63,23 @@ _SERVICE_ENV = (
     "GPU_COUNT",
 )
 _RECIPE_ENV_KEYS = "VIDEO_RECIPE_ENV_KEYS"
-# The server recipe pins VIDEO_RUNTIME_REVISION itself; the binder copies it to the client.
-_RESERVED_ENV = (
-    set(VIDEO_ENV)
-    | set(_SERVICE_ENV)
-    | {
-        _RECIPE_ENV_KEYS,
-        "CUDA_VISIBLE_DEVICES",
-        "VGBENCH_GPU_UUIDS",
-        "SRT_MEASUREMENT_WINDOW_DIR",
-    }
-) - {"VIDEO_RUNTIME_REVISION"}
-
-
-def _declared_server_env_keys(recipe: Mapping[str, Any], server: Mapping[str, Any]) -> list[str]:
-    """Validate recipe env scopes and name only values declared for the server."""
-    scopes = [
-        ("environment", recipe.get("environment")),
-        ("benchmark.env", (recipe.get("benchmark") or {}).get("env")),
-    ]
-    scopes.extend(
-        (f"services[{index}].env", service.get("env"))
-        for index, service in enumerate(recipe.get("services") or [])
-    )
-    for scope, values in scopes:
-        if values is None:
-            continue
-        if not isinstance(values, Mapping):
-            raise ValueError(f"{scope} must map environment names to values")
-        for name in values:
-            if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
-                raise ValueError(f"{scope} has an invalid environment name: {name!r}")
-            if name in _RESERVED_ENV or name.startswith("SRT_SERVICE_"):
-                raise ValueError(f"{scope}.{name} is owned by the launcher or runtime")
-            if CREDENTIAL_ENV.search(name):
-                raise ValueError(f"{scope}.{name} could expose a credential in the launch receipt")
-    return sorted(set(recipe.get("environment") or {}) | set(server.get("env") or {}))
+_REVISION = re.compile(r"[0-9a-f]{40}")
 
 
 def video_package(root: Path) -> Path:
     """The video harness beside the end-to-end project ``root`` in the repository."""
     return root.parent / VIDEO_PACKAGE
+
+
+def spec_helper(root: Path) -> ModuleType:
+    """The ``video_spec.py`` of the harness beside ``root``, loaded by path from that tree."""
+    helper = video_package(root) / SPEC_DIR / "video_spec.py"
+    module_spec = importlib.util.spec_from_file_location("video_workload_spec", helper)
+    if module_spec is None or module_spec.loader is None:
+        raise ValueError(f"cannot load workload helper: {helper}")
+    module = importlib.util.module_from_spec(module_spec)
+    module_spec.loader.exec_module(module)
+    return module
 
 
 def _set_keys(block: Mapping[str, Any], prefix: tuple[str, ...]) -> Iterator[tuple[str, ...]]:
@@ -179,7 +141,7 @@ def spec_model_path(hf_hub_cache: str, model: str, revision: str) -> str:
     """Where the HF hub cache the job mounts holds ``model`` at ``revision``."""
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*", model):
         raise ValueError(f"MODEL must be an org/name Hugging Face repo id: {model!r}")
-    if not re.fullmatch(r"[0-9a-f]{40}", revision):
+    if not _REVISION.fullmatch(revision):
         raise ValueError(f"spec model.revision must be a 40-hex commit: {revision!r}")
     cache = PurePosixPath(hf_hub_cache)
     if not cache.is_absolute():
@@ -198,12 +160,7 @@ def load_spec(name: str, *, root: Path, set_id: str) -> dict[str, Any]:
         raise ValueError(f"video spec not found: {path}")
     if not re.fullmatch(r"[A-Za-z0-9_-]+", set_id):
         raise ValueError(f"VIDEO_SET must name a workload set of {name}: {set_id!r}")
-    helper = path.with_name("video_spec.py")
-    module_spec = importlib.util.spec_from_file_location("video_workload_spec", helper)
-    if module_spec is None or module_spec.loader is None:
-        raise ValueError(f"cannot load workload helper: {helper}")
-    module = importlib.util.module_from_spec(module_spec)
-    module_spec.loader.exec_module(module)
+    module = spec_helper(root)
     source = module.load_spec(path)
     if set_id not in source["sets"]:
         raise ValueError(f"VIDEO_SET {set_id!r} is not defined in {name}")
@@ -253,7 +210,10 @@ def _bind_command(
     if not isinstance(args, list):
         raise ValueError("video service args must declare the engine command")
     service["args"] = [render(arg) for arg in args]
-    service["env"] = {key: render(value) for key, value in service.get("env", {}).items()}
+    env = service.get("env", {})
+    if not isinstance(env, Mapping):
+        raise ValueError("video service env must map environment names to values")
+    service["env"] = {key: render(value) for key, value in env.items()}
     try:
         parsed = parse_args(["serve", *service["args"]])
     except (SystemExit, ValueError, BenchError) as error:
@@ -280,6 +240,13 @@ def _bind_command(
     return arguments
 
 
+_CREDENTIAL_ENV = re.compile(
+    r"(?:^|_)(?:TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIALS?|AUTH|BEARER|"
+    r"API_KEY|ACCESS_KEY|PRIVATE_KEY|SSH_KEY)(?:_|$)",
+    re.IGNORECASE,
+)
+
+
 @dataclass(frozen=True)
 class _Reviewed:
     """One engine's reviewed lossless settings.
@@ -295,6 +262,14 @@ class _Reviewed:
     env: Mapping[str, frozenset[str] | None]
     preambles: frozenset[str]
     required: frozenset[str]
+
+    def __post_init__(self) -> None:
+        for name in self.env:
+            if _CREDENTIAL_ENV.search(name):
+                raise ValueError(
+                    f"{self.engine} environment variable {name} could expose a credential "
+                    "in the launch receipt"
+                )
 
 
 _REVIEWED = {
@@ -507,16 +482,11 @@ def bind_video(
     model_path = spec_model_path(
         _required(environment, "HF_HUB_CACHE"), model, spec["plan"]["model_revision"]
     )
-    bound = {key: deepcopy(value) for key, value in recipe.items() if key in ("schema", "name")}
-    bound["model"] = {
-        "path": f"hf:{model}",
-        "container": image,
-        "precision": _required(environment, "PRECISION"),
-    }
-    bound.update((key, deepcopy(value)) for key, value in recipe.items() if key not in bound)
+    bound = point_recipe(
+        recipe, model=model, image=image, precision=_required(environment, "PRECISION")
+    )
     bound["resources"] = {**bound.get("resources", {}), "gpus_per_node": gpus}
     [service] = bound["services"]
-    recipe_env_keys = _declared_server_env_keys(bound, service)
     benchmark = bound.setdefault("benchmark", {})
     workload = benchmark.setdefault("env", {})
     runtime = _required(environment, "FRAMEWORK")
@@ -532,12 +502,10 @@ def bind_video(
     if runtime == "sglang":
         if service["args"].count("--disable-conditioning-cache") != 1:
             raise ValueError("fairness workload requires --disable-conditioning-cache")
-    elif {**(bound.get("environment") or {}), **service["env"]}.get(
-        "OMNI_DIFFUSION_PROMPT_EMBED_CACHE"
-    ) != "0":
+    elif service["env"].get("OMNI_DIFFUSION_PROMPT_EMBED_CACHE") != "0":
         raise ValueError("fairness workload requires OMNI_DIFFUSION_PROMPT_EMBED_CACHE=0")
-    revision = str((service.get("env") or {}).get("VIDEO_RUNTIME_REVISION", ""))
-    if not re.fullmatch(r"[0-9a-f]{40}", revision):
+    revision = service["env"].get("VIDEO_RUNTIME_REVISION", "")
+    if not _REVISION.fullmatch(revision):
         raise ValueError("video service requires a pinned VIDEO_RUNTIME_REVISION")
     reviewed = _REVIEWED[runtime]
     additions = _REVIEWED_MODELS.get(model, _NO_ADDITIONS)
@@ -558,7 +526,7 @@ def bind_video(
             required=reviewed.required | frozenset(precision_flags),
         ),
         arguments,
-        {**(bound.get("environment") or {}), **service["env"]},
+        service["env"],
         service.get("preamble"),
     )
     if runtime == "vllm-omni":
@@ -580,15 +548,11 @@ def bind_video(
     }
     workload.update(values)
     service["env"] = {
-        **(service.get("env") or {}),
+        **service["env"],
         **{k: values[k] for k in _SERVICE_ENV},
-        _RECIPE_ENV_KEYS: json.dumps(recipe_env_keys),
+        _RECIPE_ENV_KEYS: json.dumps(sorted(service["env"])),
     }
-    if (bound.get("telemetry") or {}).get("enabled") is True:
-        benchmark["concurrencies"] = list(concurrencies)
-        required = environment.get("REQUIRE_POWER", "0") in POWER_FLAGS
-        bound["telemetry"]["required"] = required
-        workload["REQUIRE_POWER"] = "1" if required else "0"
+    bind_telemetry(bound, environment, concurrencies, multinode=False)
     return bound
 
 

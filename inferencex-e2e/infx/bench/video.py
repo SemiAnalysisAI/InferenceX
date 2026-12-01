@@ -10,11 +10,7 @@ from typing import Any
 from infx.bench import env
 
 JOB_STATUS = "native-job-status.json"
-CREDENTIAL_ENV = re.compile(
-    r"(?:^|_)(?:TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIALS?|AUTH|BEARER|"
-    r"API_KEY|ACCESS_KEY|PRIVATE_KEY|SSH_KEY)(?:_|$)",
-    re.IGNORECASE,
-)
+EVIDENCE_KIND = "srt_slurm_h3_service"
 
 
 def cell_dir(concurrency: int) -> str:

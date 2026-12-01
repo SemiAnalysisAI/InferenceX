@@ -157,6 +157,18 @@ def test_sglang_recipe_binds_only_reviewed_settings(native_fragment, args, env, 
         video.prepare(write(raw), {**ENV, "FRAMEWORK": "sglang"}, root=ROOT)
 
 
+def test_a_reviewed_entry_refuses_a_credential_like_env_name():
+    with pytest.raises(ValueError, match="HF_TOKEN could expose a credential"):
+        video._Reviewed(
+            engine="SGLang",
+            switches=frozenset(),
+            flags={},
+            env={"HF_TOKEN": None},
+            preambles=frozenset(),
+            required=frozenset(),
+        )
+
+
 def test_an_fp8_row_must_quantize_on_an_engine_that_reviewed_fp8(native_fragment):
     raw, write = native_fragment
     fp8 = {**ENV, "PRECISION": "fp8"}
