@@ -13588,6 +13588,62 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5292
 
 - config-keys:
+    - dsv41flash-fp4-gb300-dynamo-sglang-agentic-agg
+    - dsv41flash-fp4-gb300-dynamo-sglang-agentic-dspark-disagg-hicache
+  scenario-type: [agentic-coding]
+  description:
+    - "Move every agg point after c1 onto the NVIDIA megakernel configuration of override_tp4_c1. c4 runs override_tp4_mk8 (max-running-requests 8, decode CUDA graph batch 8, prefill-decode-interval 192), replacing override_tp4_c4 (FlashMLA without the megakernel, batch 128, prefill-decode-interval 0)."
+    - "Add c8 (override_tp4_cap2) and c32 (override_tp4_cap6): max-running-requests and decode CUDA graph batch capped at 2 and 6, prefill-decode-interval 96 and swa-prefix-tails 4096. Drop c16 (override_tp4_c16): the new c32 point has higher throughput per GPU and higher interactivity."
+    - "Move the agg key to nightly-dev-cu13-20261120-03fde9cc (Dynamo 1.8.0.dev20261119, SGLang 0.0.0.dev1+g03fde9cc3) and the disagg key to nightly-dev-cu13-20261128-96367507 (Dynamo 1.8.0.dev20261127, SGLang 0.0.0.dev1+g963675078), both pinned by digest. The 20261120 agg image carries the FlashInfer 0.7.4 fix while keeping megakernel API v2 and the existing megakernel slot set for agg TP4. The 20261128 disagg image adds the stream-fenced HiCache write_back eviction path (sgl-project/sglang#50469, #52437) and lifts the 1024-row decode limits in fused mHC post and FlashInfer MXFP8 autotune (sgl-project/sglang#53032); disagg roles drop the obsolete speculative-num-steps 5 flag now rejected for DSpark by sgl-project/sglang#50299 (matching agg, which resolves speculative-num-steps 1 from speculative-dspark-block-size 5)."
+    - "SGLang 1.0 option renames on this image (sgl-project/sglang#51074): data-parallel-size N plus enable-dp-attention becomes attn-dp-size N on every disagg role; decode SGLANG_OPT_DSV41_ENGRAM_PEER_SHARDS=1 becomes --engram-config lookup peer_read; agg SGLANG_ENABLE_DSV41_ENGRAM_HOST_TABLE=1 with layout per_rank becomes --engram-config placement cpu. The parallel layout and Engram placement are unchanged."
+    - "Replace the disagg points (6 prefill workers + DEP32 c3018, 7 + DEP16 c5540, 9 + DEP16 c7480) with 6 prefill workers + DEP32 at c4000 (override_6p1d_dep2_dep32_b24_c4000: decode max-running-requests 768, CUDA graph batch 24, 128 extra slots, soft session affinity and decode active-request weight 1000000), 12 + DEP32 at c10288 (override_12p1d_dep2_dep32_b72_c10288: 2304, batch 72), 7 + DEP16 at c6600 (override_7p1d_dep2_dep16_b128_c6600: 2048, batch 128) and 8 + DEP16 at c7600 (override_8p1d_dep2_dep16_b160_c7600: 2560, batch 160). Every prefill worker is TP2 DEP2 and every decode worker DEP32 or DEP16, as before."
+    - "Disagg prefill shares one Engram table across all prefill GPUs with --engram-config replication group_shards (sgl-project/sglang#50471; host memory, GPU memory at c10288), group_size the prefill GPU count and group_store a fresh directory under the job's log directory; this replaces SGLANG_ENABLE_DSV41_ENGRAM_HOST_TABLE per_rank. Prefill hicache-ratio 2.7 (c4000), 3.0 (c10288) and 2.9 (DEP16), mem-fraction-static 0.89 at c10288, 0.85 elsewhere. Prefill stream-interval 32 is kept on the DEP16 points only (SGLang default on DEP32, as measured). No change to quantization, KV cache dtype, checkpoint or the DSpark spec method."
+    - "Run both keys in Dynamo SGLang sidecar mode (dynamo.sidecar: true): each worker runs stock SGLang on its Rust server (sglang.api.v1 gRPC) beside the Dynamo sidecar, instead of python -m dynamo.sglang. This needs srt-slurm v2.74.1 (NVIDIA/srt-slurm#641), so the shared srt-slurm submodule moves from cc9db05 to v2.74.1; both runner patches still apply. Sidecar arguments: --grpc-startup-deadline-secs 3600 and --dyn-tool-call-parser/--dyn-reasoning-parser deepseek_v41, because the sidecar otherwise registers SGLang's resolved parser name (deepseekv41), which Dynamo does not recognize. Every role sets grpc-response-timeout-secs 3600: SGLang's native gRPC server otherwise ends a request that waits 300 s for its first or next chunk, which dropped about 8% of requests at c4000. Drop the dynamo.sglang-only worker settings: prefill router-mode and router-session-affinity-ttl-secs, decode router-mode, and decode DYN_SGL_GATEWAY_WORKERS. Drop tokenizer-backend fastokens from every role: the Rust server refuses it at startup because it would ignore it (the Dynamo frontend still tokenizes with fastokens). Every role sets disable-multimodal: the Rust server has no multimodal pipeline for deepseek_v41 and refuses to start without it. On disagg, the KV bootstrap registry now shares the Rust server's api port; the 20261128 disagg image answers decode's bootstrap heartbeat on /health without a generation probe (sgl-project/sglang#51790), so a busy prefill worker is no longer dropped. Decode no longer sets skip-tokenizer-init: on the Rust server, stop strings are matched by SGLang, which rejects requests with stop when it has no tokenizer, so every eval request failed. Other engine, frontend and benchmark settings are unchanged."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5065
+
+- config-keys:
+    - qwen3.8next-fp8-h200-sglang-agentic-mtp
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add a TP2/EP2 search-space entry with HiCache DRAM KV offload (kv-offloading: dram, backend hicache) at concurrency 16, 20 and 24, on the same lmsysorg/sglang:v0.5.23-cu130 image (digest-pinned). The existing GPU-KV entries (TP2 at 1/8/12/14/16, TP4 at 1/8) are unchanged; override_tp2_c16 now names KV_OFFLOADING none so that the c16 stock and HiCache points each select one variant."
+    - "The new points store the KV cache in FP8 E4M3 (kv-cache-dtype fp8_e4m3) and add HiCache with hicache-size 50 per rank, kernel IO backend, page_first layout and write_back policy. Every other server setting is the tp2 recipe; admission and decode CUDA graphs are 2x CONC (32, 40, 48)."
+    - "No patch, no setup script and no new image."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5297
+
+- config-keys:
+    - minimaxm31flash-fp4-gb300-dynamo-sglang-agentic-dspark-agg
+    - minimaxm31flash-fp4-gb300-dynamo-sglang-agentic-dspark-disagg
+  description:
+    - "Move both keys to lmsysorg/sglang:nightly-cu134-20261121-5f5ef46-arm64@sha256:6f3b855f7569306698db965b7dc81987f2de9251910fa36b4280e7a266cb2f03 with Dynamo router 1.8.0.dev20261121. SGLang 1.0 sets attention DP with attn-dp-size, so the recipes replace data-parallel-size plus enable-dp-attention with it."
+    - "Aggregated: keep TP4 at concurrency 1 (monokernel), 4, 8 and 16; drop the plain TP4 c1 point and the four HiCache points (TP4 c24, TP2 c40 twice, TP2 c44)."
+    - "Disaggregated: replace the DEP2-prefill HiCache points with DEP4 prefill and one DEP16 decode worker (stream interval 20) on the SGLang unified-cache external linker backed by Mooncake, in prefetch mode: 3P at concurrency 500, 4P at 680, 6P at 900. Each prefill rank mounts a 190 GB Mooncake segment and each decode node runs four 190 GB stores; the infra node holds no store."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5021
+  scenario-type: [agentic-coding]
+
+- config-keys:
+    - glm5.3-fp4-gb300-dynamo-sglang-agentic-agg-megakernel
+    - glm5.3-fp4-gb300-dynamo-sglang-agentic-disagg-megakernel
+    - glm5.3-fp4-gb300-dynamo-sglang-agentic-disagg
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add GLM-5.3 NVFP4 GB300 Dynamo SGLang AgentX on lmsysorg/sglang:nightly-dev-20261121-a8ac8659 (digest-pinned), which includes sgl-project/sglang#46210 and bundles sgl-nvidia-mega main with sgl-project/sgl-nvidia-mega#24. The disaggregated recipes install Dynamo 1.8.0.dev20261119 and use it as the router; the aggregated megakernel points use the Dynamo runtime the image ships. MTP with golden acceptance from the glm-5.3-nvfp4 curve; HiCache DRAM KV offload on the disaggregated points."
+    - "glm5.3-fp4-gb300-dynamo-sglang-agentic-agg-megakernel: one aggregated TP4 worker on one node at concurrency 4, and one TP8 worker over two nodes at concurrency 4 and 1, with no KV offload. The concurrency-4 points allow 4 running requests (--max-running-requests 4 --cuda-graph-max-bs-decode 4) and the TP8 concurrency-1 point allows 1. All run with the NVIDIA megakernel (--enable-nvidia-megakernel) and SGLANG_ENABLE_NV_MEGA_RUNTIME_OPTIMIZATION=1. NEXTN MTP with 3 steps and 4 draft tokens; FP8 E4M3 KV cache, --attention-backend dsa --dsa-decode-backend trtllm, --moe-runner-backend flashinfer_trtllm, --disable-shared-experts-fusion and --enable-torch-symm-mem."
+    - "glm5.3-fp4-gb300-dynamo-sglang-agentic-disagg-megakernel: NIXL transfer, TP1 PP4 prefill with decode and prefill CUDA graphs off, and TP4 decode (5 draft steps) with the megakernel: 1P x 5D at concurrency 30 and 1P x 3D at 40."
+    - "glm5.3-fp4-gb300-dynamo-sglang-agentic-disagg: the GLM-5.2 GB300 Dynamo SGLang disaggregated recipes on GLM-5.3 and this image, without the megakernel: 1P x 1D DEP8 at concurrency 56, 3P x 1D DEP8 at 216 and 264, and 4P x 1D DEP16 at 256. For SGLang 1.0, prefill passes --disable-decode-cuda-graph --disable-prefill-cuda-graph instead of --disable-cuda-graph, and DEP decode passes --attn-dp-size N instead of --dp-size N --enable-dp-attention and --moe-a2a-backend flashinfer_nvlink_one_sided instead of flashinfer."
+    - "Add the GLM-5.3-NVFP4 checkpoint to the gb300-nv model list."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5242
+
+- config-keys:
+    - glm5.2-fp4-gb300-dynamo-sglang-agentic-agg
+    - glm5.2-fp4-gb300-dynamo-sglang-agentic-disagg
+  retired: true
+  description:
+    - "Retire the GLM-5.2 GB300 Dynamo SGLang AgentX configs and delete their recipes; the GLM-5.3 keys above replace them. The agg TP4/TP8 concurrency-1 points are replaced by the megakernel points (TP4 at concurrency 4, TP8 at concurrency 4 and 1), and the disagg 1P x 5D concurrency-30 and 1P x 3D concurrency-40 points by the megakernel disaggregated points."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5242
+
+- config-keys:
     - dsv41flash-fp4-mi355x-vllm-agentic-dspark
   scenario-type:
     - agentic-coding

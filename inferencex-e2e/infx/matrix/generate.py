@@ -1010,8 +1010,6 @@ def _video_entries(
     conc_filter: list[int] | None = None,
 ) -> list[dict]:
     """One job per deployment: every listed concurrency runs against the same video server."""
-    if config.get(Fields.MULTINODE.value, False):
-        raise ValueError("video-generation scenarios run on one node; multinode is not supported")
     concurrencies = [
         conc
         for conc in benchmark[Fields.CONC_LIST.value]
