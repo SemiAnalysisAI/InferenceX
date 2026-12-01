@@ -13696,3 +13696,13 @@
     - "C8/10 use Triton DSA, EAGLE MTP 3/1/4, admission/decode graph caps of twice the concurrency, and HiCache with a host-to-device KV ratio of 1.0 and selective write-through."
     - "C16/24 use TP8/DCP4 with GPU-resident FP8 KV (no HiCache), Triton DSA, EAGLE MTP 3/1/4, admission/decode graph caps of twice the concurrency, eager prefill, and the prefill delayer with at most two prefill requests per batch."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5168
+
+- config-keys:
+    - dsv41flash-fp4-mi355x-vllm-agentic-dspark-dep8
+  scenario-type: [agentic-coding]
+  description:
+    - "Add DeepSeek-V4.1-Flash FP4 AgentX on MI355X at DEP8 (TP1 x DP8 with expert parallelism over the 8 ranks) behind a consistent-hash vLLM router at concurrency 256, 512 and 1024; concurrency below 256 keeps the TP2/TP4 entries. Image is yiranwu1997/vllm-amd:deepseek-v41-flash-hold-3a97f87: vllm/vllm-openai-rocm:deepseek-v41-flash-8a13616 (vLLM ROCm nightly with the amd_kernels bridge) with the reworked cross-DP prefill hold of vllm-project/vllm#66927 at 3a97f879c8 and without the prefill delayer."
+    - "Experts run on AITER MegaMoE over MoRI (--moe-backend aiter_mega_moe, --all2all-backend mori) with the per-tensor-scale FP8 KV cache (--kv-cache-dtype fp8_e4m3), engram tables in HBM sharded across the DP ranks, max-num-seqs 128 (160 at concurrency 1024)."
+    - "Prefill uses the cost-based cross-DP prefill hold (--enable-prefill-hold, keeping default prefill-schedule-interval 1): --prefill-hold-ttft-weight 0.15 with --prefill-hold-max-wait 1.5 at concurrency 256, 0.16 with 1.0 at concurrency 512, and 1.0 with 1.0 at concurrency 1024. All amd_kernels routes are enabled (--kernel-config) with the static 49-slot-per-rank expert placement expert_plan_S49.npz."
+    - "The router runs with a LD_PRELOAD shim that raises its listen() backlog from 128 to 4096 at every concurrency: vllm-router 0.1.14 hard-codes 128, which resets connections in the AgentX warm-up burst (reproducible at concurrency 1024, intermittent at 512)."
+  pr-link: TBD

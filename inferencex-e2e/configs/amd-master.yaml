@@ -945,6 +945,23 @@ dsv41flash-fp4-mi355x-vllm-agentic-dspark-umbp:
       - { gpus-per-worker: 2, tp: 2, dp-attn: true, kv-offloading: dram, kv-offload-backend: { name: umbp, version: "1.2.3.post1" }, spec-decoding: mtp, conc-list: [256], router: { name: vllm-router, version: "0.1.14" }, srt-recipe: agentic.yaml:override_dp2_umbp_c256 }
       - { gpus-per-worker: 2, tp: 2, dp-attn: true, kv-offloading: dram, kv-offload-backend: { name: umbp, version: "1.2.3.post1" }, spec-decoding: mtp, conc-list: [384], router: { name: vllm-router, version: "0.1.14" }, srt-recipe: agentic.yaml:override_dp2_umbp_c384 }
 
+dsv41flash-fp4-mi355x-vllm-agentic-dspark-dep8:
+  # vllm/vllm-openai-rocm:deepseek-v41-flash-8a13616 (ROCm nightly main 647a76866 + amd_kernels bridge) plus one
+  # layer that updates the cross-DP prefill hold to vllm-project/vllm#66927 at 3a97f879c8 and removes the prefill
+  # delayer. Personal test image until the build is published under vllm/.
+  image: yiranwu1997/vllm-amd:deepseek-v41-flash-hold-3a97f87@sha256:abe832afba88c38ecf0e7da4269ef58d98b4624754a047f7aa8fb2f8fb5ea54a
+  model: deepseek-ai/DeepSeek-V4.1-Flash
+  model-prefix: dsv41flash
+  runner: cluster:mi355x-amds
+  precision: fp4
+  framework: vllm
+  multinode: false
+  srt-recipe-dir: dsv41flash/vllm/mi355x-fp4-mtp
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - { gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true, kv-offloading: none, spec-decoding: mtp, conc-list: [256, 512, 1024], router: { name: vllm-router, version: "0.1.14" }, srt-recipe: agentic.yaml }
+
 minimaxm31flash-fp4-mi355x-vllm-agentic-dspark:
   image: vllm/vllm-openai-rocm:minimax-m31-flash-75bc8cf1@sha256:f8e8ab239e5edb7c3070c5802fc7fc0cbb889513bf81183dfc98ce1c77e1dfe1
   model: amd/MiniMax-M3.1-Flash-Quark-MXFP4
