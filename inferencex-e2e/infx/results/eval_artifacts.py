@@ -276,13 +276,6 @@ def raw_eval_key_rows(
     return rows, errors
 
 
-def validate_eval_artifacts(
-    artifacts_dir: Path,
-) -> list[str]:
-    """Validate raw and aggregate eval artifacts agree."""
-    return inspect_eval_artifacts(artifacts_dir)[1]
-
-
 def inspect_eval_artifacts(
     artifacts_dir: Path,
 ) -> tuple[list[tuple[Any, ...]], list[str]]:

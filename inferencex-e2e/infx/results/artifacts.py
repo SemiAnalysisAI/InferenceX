@@ -275,60 +275,6 @@ def duplicate_identity_errors(
     return errors
 
 
-def validate_fixed_artifacts(
-    artifacts_dir: Path,
-) -> list[str]:
-    """Return duplicate-identity errors for the fixed-sequence rows in ``artifacts_dir``."""
-    actual_rows = actual_benchmark_key_rows(artifacts_dir)
-    return duplicate_identity_errors("fixed-sequence", actual_rows)
-
-
-def validate_agentic_artifacts(
-    artifacts_dir: Path,
-) -> list[str]:
-    """Return errors where the agentic point, raw and aggregate artifacts in ``artifacts_dir`` disagree.
-
-    Raw dirs of attempts replaced by a later rerun still download and are ignored.
-    """
-    point_files = agentic_point_files(artifacts_dir)
-    point_rows = agentic_keys_from_paths(point_files)
-    errors = duplicate_identity_errors("agentic point", point_rows)
-
-    results_bmk = artifacts_dir / "results_bmk"
-    if results_bmk.is_dir():
-        aggregate_rows = agentic_keys_from_paths(results_bmk.glob("*.json"))
-        errors.extend(duplicate_identity_errors("agentic aggregate", aggregate_rows))
-        errors.extend(
-            validate_identity_set(
-                "agentic aggregate",
-                set(point_rows),
-                set(aggregate_rows),
-            )
-        )
-
-    point_names = {
-        path.relative_to(artifacts_dir).parts[0].removeprefix("bmk_") for path in point_files
-    }
-    superseded_names = {
-        path.relative_to(artifacts_dir).parts[0].removeprefix("bmk_")
-        for path in artifacts_dir.glob("bmk_agentic_*/**/*.json")
-    } - point_names
-    raw_names = {
-        path.name
-        for path in artifacts_dir.iterdir()
-        if path.is_dir() and path.name.startswith("agentic_")
-    } - superseded_names
-    if point_names != raw_names:
-        missing_raw = point_names - raw_names
-        extra_raw = raw_names - point_names
-        for name in sorted(missing_raw):
-            errors.append(f"missing raw agentic artifact dir: {name}")
-        for name in sorted(extra_raw):
-            errors.append(f"unexpected raw agentic artifact dir: {name}")
-
-    return errors
-
-
 def validate_run_stats(artifacts_dir: Path, required: bool) -> list[str]:
     """Return an error when ``required`` and ``artifacts_dir`` holds no run-stats JSON, else []."""
     if not required:
