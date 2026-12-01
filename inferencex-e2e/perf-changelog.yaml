@@ -13701,7 +13701,6 @@
     - glm5.3-mxfp4-mi355x-vllm-agentic-plugin
   scenario-type:
     - agentic-coding
-  append-only: true
   description:
     - "Preview GLM-5.3 AMD MXFP4 attention-FP8 on MI355X with the public amdsiloai/vllm-plugins vllm-glm53 package and vLLM TP8/DCP8 native MTP3. The seven full 3600-second AgentX points run at c1/2/4/8/16/32/64, without host KV offload. Synthetic acceptance comes from the existing glm5.3 MTP identity; real acceptance and accuracy remain separate measurements."
     - "The exact public package is amdsiloai/vllm-plugins commit 1ae4d11a89b410e151f022cf0091856a3f360542, at vllm-glm53. Its setup_script installs the out-of-tree plugin before workers start. It replaces model behavior inside the serving container, so this PR includes a numbered runtime-modification waiver. It does not claim the image runs as shipped or an upstream-accepted patch."
