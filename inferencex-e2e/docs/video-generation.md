@@ -7,9 +7,9 @@ not fit one 80 GB GPU), and vLLM-Omni the same B200, H200, H100, A100 and MI355X
 `h3-v2.yaml` `release-v2`: 20 distinct measured prompts, a separate warmup, 49 denoising
 updates, and 124 frames at 24 fps and 1344×768. A five-second request produces
 124/24 seconds of video. Wan2.2-T2V-A14B runs vLLM-Omni on 1, 2, 4 and 8
-H100, H200, B200 or B300 GPUs and SGLang on 1, 2, 4 and 8 H200 GPUs and 4 and
-8 H100 GPUs (CFG parallel 1 x Ulysses 1 on one GPU, then CFG parallel 2 x
-Ulysses 1, 2 and 4 on 2, 4 and 8 GPUs) using `wan22-v2.yaml` `release-v1`: the
+B200 or B300 GPUs and 2, 4 and 8 H100 or H200 GPUs, and SGLang on 2, 4 and 8
+H200 GPUs and 4 and 8 H100 GPUs (CFG parallel 1 x Ulysses 1 on one GPU, then
+CFG parallel 2 x Ulysses 1, 2 and 4 on 2, 4 and 8 GPUs) using `wan22-v2.yaml` `release-v1`: the
 same 20 prompts, seeds and warmup, 40 UniPC steps, and 81 silent frames at 16 fps
 and 1280×720.
 `wan22-fp8-b200-vllm-omni-video` runs the B200 BF16 recipes with `--quantization fp8`.
