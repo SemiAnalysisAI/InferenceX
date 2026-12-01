@@ -356,8 +356,15 @@ def build_overrides(
                     # Only the triton sampler reads the DFlash2 draft distribution.
                     overrides += ["--set", f'{prefix}.args.sampling-backend="triton"']
                     overrides += ["--set", f"{prefix}.args.enable-speculative-sampling=true"]
-                # DSPARK keeps the recipe's verification, which depends on the platform.
-                elif worker_spec.get("method") == "mtp":
+                # DSPARK keeps the recipe's verification, which depends on the platform. So
+                # does MTP with a recipe's real-verification sampler, such as triton on ROCm,
+                # which has no FlashInfer sampler; none, or one that synthetic acceptance
+                # runs on, becomes FlashInfer.
+                elif worker_spec.get("method") == "mtp" and args.get("sampling-backend") in (
+                    None,
+                    "greedy",
+                    "sonic",
+                ):
                     overrides += ["--set", f'{prefix}.args.sampling-backend="flashinfer"']
         elif worker_engine == "atom":
             key = "spec-decode-acceptance-length"
