@@ -1,0 +1,29 @@
+name: slurm-probe
+run-name: K31 memlock CPU probe
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: k31-memlock-cpu-probe
+  cancel-in-progress: false
+jobs:
+  probe:
+    name: K31 memlock CPU RDMA
+    runs-on: [self-hosted, "cluster:mi355x-amds", "nodes:1"]
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Register CPU memory without and with memlock adjustment
+        shell: bash
+        run: |
+          set -eo pipefail
+          export PROBE_ROOT="$GITHUB_WORKSPACE/.github/probe/k31-memlock"
+          timeout 25m srun --partition=compute --nodes=1 --ntasks=1 --cpus-per-task=2 --mem=4G --exclusive --gres=none --exclude=mia1-p01-g09,mia1-p01-g11 --time=20 --job-name=k31-memlock-cpu bash "$PROBE_ROOT/host.sh" 2>&1 | tee memlock-probe.log
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: k31-memlock-cpu
+          path: memlock-probe.log
