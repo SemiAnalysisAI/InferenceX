@@ -7025,7 +7025,7 @@ kimik3.1-fp4-b300-dynamo-vllm-agentic-dspark-mooncake-dcp8-disagg:
         decode: { num-worker: 5, gpus-per-worker: 8, tp: 8, dcp-size: 8, ep: 1, dp-attn: false }
 
 dsv41flash-fp4-b200-vllm-agentic-dspark:
-  image: vllm/vllm-openai:cu134-nightly-40941f2c4ba96fba0a7e282a5355e89cd74d9ac5@sha256:13e92fcd97268013d13d07fb97d80803227cf0beae0161f8dce95a8200eaafb0
+  image: vllm/vllm-openai:cu135-nightly-70b67cf80585b671b57ea748232ff6c68e7ba4d7@sha256:ce09a415c379eea4cc7259763675bbeb4f89aabf59813121f7dd2acdf90d2536
   model: deepseek-ai/DeepSeek-V4.1-Flash
   model-prefix: dsv41flash
   runner: cluster:b200-nscale
