@@ -13,8 +13,6 @@ work attestation from the engine's own startup arguments and log.
 
 from __future__ import annotations
 
-import csv
-import math
 import os
 import shutil
 import subprocess
@@ -32,6 +30,7 @@ from infx.bench.video import (
     window_file,
     write_json,
 )
+from infx.results.power import multinode
 
 from ._io import file_sha256
 from .attestation import POLICIES, attest
@@ -92,33 +91,22 @@ def _ci_context(environ: dict[str, str]) -> dict:
 
 
 def _samples(power_dir: Path) -> tuple[list[dict], list[str], int]:
-    """Per-scrape total and per-GPU watts from srt-slurm's samples.csv, and its malformed rows."""
-    path = power_dir / "samples.csv"
+    """Per-scrape total and per-GPU watts from the samples.csv rows InferenceX's power validator
+    keeps, and how many data rows it drops."""
+    path = power_dir / multinode.SAMPLES_FILENAME
     if not path.is_file():
         return [], [], 0
+    rows, _ = multinode.read_samples(path)
     scrapes: dict[int, dict] = {}
     uuids: list[str] = []
-    malformed = 0
-    with path.open(newline="") as stream:
-        for row in csv.DictReader(stream):
-            try:
-                seq, stamp, watts = (
-                    int(row["scrape_seq"]),
-                    float(row["timestamp_unix"]),
-                    float(row["power_w"]),
-                )
-            except (KeyError, TypeError, ValueError):
-                malformed += 1
-                continue
-            if not (math.isfinite(stamp) and math.isfinite(watts)):
-                malformed += 1
-                continue
-            uuid = row.get("gpu_uuid") or f"{row.get('hostname')}/{row.get('gpu_index')}"
-            if uuid not in uuids:
-                uuids.append(uuid)
-            scrape = scrapes.setdefault(seq, {"unix_seconds": stamp, "per_gpu_watts": {}})
-            scrape["unix_seconds"] = min(scrape["unix_seconds"], stamp)
-            scrape["per_gpu_watts"][uuid] = watts
+    for row in rows:
+        if row.gpu_uuid not in uuids:
+            uuids.append(row.gpu_uuid)
+        scrape = scrapes.setdefault(
+            row.scrape_seq, {"unix_seconds": row.timestamp_unix, "per_gpu_watts": {}}
+        )
+        scrape["unix_seconds"] = min(scrape["unix_seconds"], row.timestamp_unix)
+        scrape["per_gpu_watts"][row.gpu_uuid] = row.power_w
     series = []
     for seq in sorted(scrapes):
         scrape = scrapes[seq]
@@ -131,7 +119,8 @@ def _samples(power_dir: Path) -> tuple[list[dict], list[str], int]:
                 "per_gpu_watts": dict(sorted(scrape["per_gpu_watts"].items())),
             }
         )
-    return series, uuids, malformed
+    data_rows = len(path.read_bytes().splitlines()) - 1
+    return series, uuids, max(data_rows - len(rows), 0)
 
 
 def _power(

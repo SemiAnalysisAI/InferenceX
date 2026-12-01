@@ -385,6 +385,7 @@ def test_bundle_counts_malformed_power_samples_instead_of_hiding_them(tmp_path):
         writer = csv.writer(stream)
         writer.writerow([1, 1070.0, 70, "node", 0, "GPU-x", "n/a"])
         writer.writerow([1, 1071.0, 71, "node", 0, "GPU-x", "nan"])
+        writer.writerow([1, 1072.0, 72, "node", 0, "GPU-x", "-5.0"])
     output = tmp_path / "h3-results"
     srt_bundle.build_bundle(
         video_dir=logs / "video",
@@ -398,7 +399,7 @@ def test_bundle_counts_malformed_power_samples_instead_of_hiding_them(tmp_path):
         environ={"PATH": os.environ["PATH"], "GITHUB_SHA": "b" * 40},
     )
     power = json.loads((output / "gpu/c1/power.json").read_text())
-    assert power["malformed_sample_rows"] == 2
+    assert power["malformed_sample_rows"] == 3
     assert power["semantics"]["sensor"] is None and power["semantics"]["scope"] is None
     assert len(power["sample_series"]) == 70
 
