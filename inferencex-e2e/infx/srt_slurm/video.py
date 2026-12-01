@@ -8,6 +8,7 @@ import re
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
+from types import ModuleType
 from typing import Any
 
 import yaml
@@ -67,6 +68,17 @@ _RECIPE_ENV_KEYS = "VIDEO_RECIPE_ENV_KEYS"
 def video_package(root: Path) -> Path:
     """The video harness beside the end-to-end project ``root`` in the repository."""
     return root.parent / VIDEO_PACKAGE
+
+
+def spec_helper(root: Path) -> ModuleType:
+    """The ``video_spec.py`` of the harness beside ``root``, loaded by path from that tree."""
+    helper = video_package(root) / SPEC_DIR / "video_spec.py"
+    module_spec = importlib.util.spec_from_file_location("video_workload_spec", helper)
+    if module_spec is None or module_spec.loader is None:
+        raise ValueError(f"cannot load workload helper: {helper}")
+    module = importlib.util.module_from_spec(module_spec)
+    module_spec.loader.exec_module(module)
+    return module
 
 
 def _set_keys(block: Mapping[str, Any], prefix: tuple[str, ...]) -> Iterator[tuple[str, ...]]:
@@ -147,12 +159,7 @@ def load_spec(name: str, *, root: Path, set_id: str) -> dict[str, Any]:
         raise ValueError(f"video spec not found: {path}")
     if not re.fullmatch(r"[A-Za-z0-9_-]+", set_id):
         raise ValueError(f"VIDEO_SET must name a workload set of {name}: {set_id!r}")
-    helper = path.with_name("video_spec.py")
-    module_spec = importlib.util.spec_from_file_location("video_workload_spec", helper)
-    if module_spec is None or module_spec.loader is None:
-        raise ValueError(f"cannot load workload helper: {helper}")
-    module = importlib.util.module_from_spec(module_spec)
-    module_spec.loader.exec_module(module)
+    module = spec_helper(root)
     source = module.load_spec(path)
     if set_id not in source["sets"]:
         raise ValueError(f"VIDEO_SET {set_id!r} is not defined in {name}")
