@@ -141,3 +141,43 @@ The initial migration also resolves compatibility issues that `srtctl migrate` c
 - Post-eval selection uses native `post_eval.command` and `post_eval.passthrough_env` with [`srt_eval.sh`](../srt_eval.sh). TRT AgentX recipes declare their existing Dynamo fork with `dynamo.source.git`; launchers no longer rewrite the srt-slurm source.
 
 Append a new entry to the physical end of `perf-changelog.yaml`, covering the listed config keys, when `infx.matrix.changed` lists any; add none when it lists none. Preserve all historical bytes. When you append an entry, validate the PR with `full-sweep-fail-fast`, including evals, before following the repository's review and artifact-reuse merge process.
+
+
+## K3.1 Pro DI
+
+The `kimik31-di-*` points in `configs/amd-master.yaml` pin the same public image for
+P, D, the router and the UMBP master. No serving source is patched during setup.
+`kimik31-di-latency` selects the two variants in `disagg-latency-variants.yaml`;
+`kimik31-di-umbp` selects the four variants in `disagg-umbp-variants.yaml`.
+
+| Variant | Topology | Concurrency | D max sequences | Draft tokens | Offload |
+|---|---|---:|---:|---:|---|
+| `override_1p1d_c8` | 1P1D | 8 | 1 | 7 | None |
+| `override_1p2d_c16` | 1P2D | 16 | 2 | 7 | None |
+| `override_1p3d_c48` | 1P3D | 48 | 6 | 4 | Distributed UMBP |
+| `override_1p2d_c64` | 1P2D | 64 | 16 | 4 | Distributed UMBP |
+| `override_2p3d_c264` | 2P3D | 264 | 96 | 4 | Distributed UMBP |
+| `override_3p3d_c480` | 3P3D | 480 | 128 | 4 | Distributed UMBP |
+
+From `inferencex-e2e/`, inspect the fully bound recipes before submission:
+
+```bash
+uv run --extra recipes infx generate --config-key 'kimik31-di-*' --output-dir /tmp/k31-di-recipes
+```
+
+Performance uses the released DSpark golden curve (K4: 3.46, K7: 4.16) and
+3600-second AgentX profiling. Accuracy evaluation uses real rejection sampling.
+All roles set `HIPBLASLT_WORKSPACE_SIZE=98304` (96 MiB). Compiled P roles explicitly
+set `decode_cudagraph_capture_request_sizes=[]`; the c8 P role runs eager. The c8 WRITE point sets
+`ROCPROFILER_REGISTER_ENABLED=0` on both roles and uses `write_prefill_dcp_size=8`
+on D for P DCP8 to D DCP1 transfer.
+
+`k31-pro-di.sh` prepares caches and, for UMBP points, starts the pool with
+`k31-pro-di-umbp-pool.sh`. Each UMBP worker node needs 1799 GB of 2 MiB HugeTLB-backed
+DRAM plus two 2 GiB scratch arenas. Anonymous-page fallback is disabled. The
+`k31-worker-bin/vllm` wrapper raises soft memlock to the hard limit and supervises
+pool health. These requirements target the declared `mi355x-amds` cluster.
+
+The c16 point uses MoRIIO WRITE without CPU offload, P GMU 0.94 and D GMU 0.95,
+D sequence limit 2 and graph sizes [8, 16]. P uses consistent hashing; D uses
+cache-aware routing with balance-abs-threshold 4.
