@@ -10,6 +10,7 @@ from typing import Any
 from infx.bench import env
 
 JOB_STATUS = "native-job-status.json"
+EVIDENCE_KIND = "srt_slurm_h3_service"
 
 
 def cell_dir(concurrency: int) -> str:

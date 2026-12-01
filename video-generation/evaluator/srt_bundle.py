@@ -14,7 +14,6 @@ work attestation from the engine's own startup arguments and log.
 from __future__ import annotations
 
 import csv
-import hashlib
 import math
 import os
 import shutil
@@ -25,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from infx.bench.video import (
+    EVIDENCE_KIND,
     JOB_STATUS,
     cell_dir,
     read_object,
@@ -33,22 +33,14 @@ from infx.bench.video import (
     write_json,
 )
 
+from ._io import file_sha256
 from .attestation import POLICIES, attest
 
-EVIDENCE_KIND = "srt_slurm_h3_service"
 TASK_ID = "video-generation"
 MODE = "serving-smoke"
 BUNDLE_TYPE = "h3_serving_smoke_matrix"
 RECEIPT_BUNDLE_TYPE = "srt_slurm_h3_service_receipt"
 POWER_SCHEMA = "1.0.0"
-
-
-def _hash(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1 << 20), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def _iso(unix: float) -> str:
@@ -378,7 +370,10 @@ def build_bundle(
         if runtime in POLICIES:
             attestation = attest(runtime, server_log, plan, run.get("records") or [], precision)
             write_json(target / "attestation.json", attestation)
-            attested = {"sha256": _hash(target / "attestation.json"), "valid": attestation["valid"]}
+            attested = {
+                "sha256": file_sha256(target / "attestation.json"),
+                "valid": attestation["valid"],
+            }
         summary = run.get("summary") or {}
         complete = run_complete(run)
         if not complete:
@@ -393,7 +388,7 @@ def build_bundle(
             "evidence_kind": EVIDENCE_KIND,
             "job_id": f"github-{run_id}-{attempt}-c{concurrency}",
             "execution_id": f"slurm-{job.get('job_id') or 'unknown'}",
-            "spec_sha256": _hash(target / "spec.json") if cell_spec is not None else None,
+            "spec_sha256": file_sha256(target / "spec.json") if cell_spec is not None else None,
             "plan_sha256": run.get("plan_sha256"),
             "status": "complete" if complete else "failed",
             "measurement_status": "complete" if complete else "incomplete",
@@ -407,7 +402,7 @@ def build_bundle(
             "roles": {
                 "baseline": {
                     "run_path": "baseline/run.json",
-                    "run_sha256": _hash(target / "baseline" / "run.json"),
+                    "run_sha256": file_sha256(target / "baseline" / "run.json"),
                     "run_status": run.get("status"),
                     "status": "complete" if complete else "failed",
                     "started_at": run.get("started_at"),
@@ -417,7 +412,7 @@ def build_bundle(
             },
             "power": {
                 "path": "power.json",
-                "sha256": _hash(target / "power.json"),
+                "sha256": file_sha256(target / "power.json"),
                 "valid": power["valid"],
                 "invalid_reasons": power["invalid_reasons"],
             },
@@ -447,7 +442,7 @@ def build_bundle(
                 },
                 "receipt": {
                     "path": f"{relative}/gpu-job.json",
-                    "sha256": _hash(target / "gpu-job.json"),
+                    "sha256": file_sha256(target / "gpu-job.json"),
                 },
                 "power": {
                     "path": f"{relative}/power.json",
@@ -461,7 +456,7 @@ def build_bundle(
         if aggregate is not None:
             cell["aggregate"] = {
                 "path": f"{relative}/aggregate.json",
-                "sha256": _hash(target / "aggregate.json"),
+                "sha256": file_sha256(target / "aggregate.json"),
             }
         cells.append(cell)
     finished = _iso(time.time())
@@ -533,7 +528,8 @@ def build_bundle(
     }
     write_json(output / "ci.json", ci_state)
     evidence = {
-        path.relative_to(output).as_posix(): _hash(path) for path in sorted(output.rglob("*.json"))
+        path.relative_to(output).as_posix(): file_sha256(path)
+        for path in sorted(output.rglob("*.json"))
     }
     manifest = {
         **identity,
@@ -557,7 +553,7 @@ def build_bundle(
     }
     write_json(output / "manifest.json", manifest)
     lines = [
-        f"{_hash(path)}  {path.relative_to(output).as_posix()}"
+        f"{file_sha256(path)}  {path.relative_to(output).as_posix()}"
         for path in sorted(output.rglob("*"))
         if path.is_file()
     ]
