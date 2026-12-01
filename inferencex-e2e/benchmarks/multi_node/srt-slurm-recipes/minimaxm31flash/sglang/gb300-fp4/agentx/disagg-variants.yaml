@@ -1036,3 +1036,56 @@ override_4p_dep4_dep16_si20_linker_x1126_pcp:
         MC_TE_METRIC_INTERVAL_SECONDS: "60"
       args: *gb300-x1126-pc-prefill-args
     decode: *gb300-x1126-pc-decode
+
+# pcp on the r7 image.
+override_4p_dep4_dep16_si20_linker_x1126_ph0:
+  name: minimaxm31flash-fp4-gb300-dynamo-sglang-agentx-disagg-4p-dep4-dep16-si20-linker-x1126-ph0
+  services: *gb300-x1126-hb-services
+  roles:
+    prefill:
+      nodes: 4
+      env:
+        <<: *gb300-linker-prefill-env
+        MOONCAKE_GLOBAL_SEGMENT_SIZE: 200gb
+        MOONCAKE_HBM_SEGMENT_SIZE: 116gb
+        MC_STORE_CLIENT_METRIC_INTERVAL: "60"
+        MC_TE_METRIC: "1"
+        MC_TE_METRIC_INTERVAL_SECONDS: "60"
+      args: *gb300-x1126-pc-prefill-args
+    decode: *gb300-x1126-pc-decode
+
+# The same, with restored prefixes kept for their request up to 30% of the pool.
+override_4p_dep4_dep16_si20_linker_x1126_ph3:
+  name: minimaxm31flash-fp4-gb300-dynamo-sglang-agentx-disagg-4p-dep4-dep16-si20-linker-x1126-ph3
+  services: *gb300-x1126-hb-services
+  roles:
+    prefill:
+      nodes: 4
+      env:
+        <<: *gb300-linker-prefill-env
+        MOONCAKE_GLOBAL_SEGMENT_SIZE: 200gb
+        MOONCAKE_HBM_SEGMENT_SIZE: 116gb
+        MC_STORE_CLIENT_METRIC_INTERVAL: "60"
+        MC_TE_METRIC: "1"
+        MC_TE_METRIC_INTERVAL_SECONDS: "60"
+        SGLANG_LINKER_PREFETCH_HOLD_RATIO: "0.3"
+      args: *gb300-x1126-pc-prefill-args
+    decode: *gb300-x1126-pc-decode
+
+# The same, up to 50% of the pool.
+override_4p_dep4_dep16_si20_linker_x1126_ph5:
+  name: minimaxm31flash-fp4-gb300-dynamo-sglang-agentx-disagg-4p-dep4-dep16-si20-linker-x1126-ph5
+  services: *gb300-x1126-hb-services
+  roles:
+    prefill:
+      nodes: 4
+      env:
+        <<: *gb300-linker-prefill-env
+        MOONCAKE_GLOBAL_SEGMENT_SIZE: 200gb
+        MOONCAKE_HBM_SEGMENT_SIZE: 116gb
+        MC_STORE_CLIENT_METRIC_INTERVAL: "60"
+        MC_TE_METRIC: "1"
+        MC_TE_METRIC_INTERVAL_SECONDS: "60"
+        SGLANG_LINKER_PREFETCH_HOLD_RATIO: "0.5"
+      args: *gb300-x1126-pc-prefill-args
+    decode: *gb300-x1126-pc-decode
