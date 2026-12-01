@@ -13651,3 +13651,12 @@
     - "Add Qwen3.8-Flash-Next Quark MXFP4 (FP8 attention, FP8 PLE) TokenSpeed AgentX with native MTP (3 steps, 4 verify tokens) on MI355X with the 20261130 nightly wheels and the digest-pinned ROCm 7.2.4 runner image. TP1 with FP8 E4M3 KV and a kvstore host KV cache (200 GB, 300 GB at concurrency 108) at concurrency 1, 2, 4, 8, 20, 36, 56, 80 and 108: the decode monokernel with one running request at 1 to 8 and with two running requests as additional points at 4 and 8, and the PLE table in pinned host memory from 36."
     - "No index_share_for_mtp_iteration: each MTP draft step runs its own QSA indexer and top-k selection instead of reusing the target step's."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5305
+
+- config-keys:
+  - kimik31-di-latency
+  - kimik31-di-umbp
+  description:
+  - 'Add the K3.1 Pro DI Pareto recipes with the pinned public ROCm image: 1P1D c8, 1P2D c16, 1P3D c48, 1P2D c64, 2P3D c264
+    and 3P3D c480. Use MoRIIO WRITE without CPU offload for the c16 K7/seq2 point. Preserve the released DSpark golden acceptance,
+    MoRIIO WRITE, UMBP topology and full profiling; disable prefill decode graph capture and use a 96 MiB hipBLASLt workspace.'
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5313
