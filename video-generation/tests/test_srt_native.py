@@ -289,6 +289,13 @@ def _checksums(output):
 
 def test_bundle_joins_cells_power_and_identity_into_the_app_layout(tmp_path):
     logs, workspace = _native_job(tmp_path)
+    for sidecar in workspace.glob("power_validation_*.json"):
+        validation = json.loads(sidecar.read_text())
+        validation["producer"].update(
+            source_metric="gpu_power_usage",
+            power_scope="gpu_device_power_as_reported_by_amd_device_metrics_exporter",
+        )
+        sidecar.write_text(json.dumps(validation))
     output = tmp_path / "h3-results"
     environ = {
         "GITHUB_RUN_ID": "123",
@@ -358,6 +365,12 @@ def test_bundle_joins_cells_power_and_identity_into_the_app_layout(tmp_path):
         )
         power = json.loads((output / cell["power"]["path"]).read_text())
         assert power["valid"] and power["phases"] == cell["power"]["phases"]
+        assert power["source"] == "srt-slurm"
+        assert power["semantics"]["sensor"] == "gpu_power_usage"
+        assert (
+            power["semantics"]["scope"]
+            == "gpu_device_power_as_reported_by_amd_device_metrics_exporter"
+        )
         assert power["phases"]["measurement"]["aggregate"]["joules_per_valid_clip"] == 18000.25
         assert power["phases"]["measurement"]["aggregate"]["observed_peak_power_w"] == 1201.0
         assert len(power["sample_series"]) == 70 and set(power["per_gpu"]) == set(
@@ -382,10 +395,11 @@ def test_bundle_counts_malformed_power_samples_instead_of_hiding_them(tmp_path):
         result_filename="r",
         concurrencies=[1],
         output=output,
-        environ={"PATH": os.environ["PATH"]},
+        environ={"PATH": os.environ["PATH"], "GITHUB_SHA": "b" * 40},
     )
     power = json.loads((output / "gpu/c1/power.json").read_text())
     assert power["malformed_sample_rows"] == 2
+    assert power["semantics"]["sensor"] is None and power["semantics"]["scope"] is None
     assert len(power["sample_series"]) == 70
 
 
@@ -404,7 +418,7 @@ def test_power_sample_is_valid_only_when_it_reads_every_server_gpu(tmp_path):
         result_filename="r",
         concurrencies=[1],
         output=output,
-        environ={"PATH": os.environ["PATH"]},
+        environ={"PATH": os.environ["PATH"], "GITHUB_SHA": "b" * 40},
     )
     series = json.loads((output / "gpu/c1/power.json").read_text())["sample_series"]
     assert [sample["valid"] for sample in series[4:7]] == [True, False, True]
@@ -428,7 +442,7 @@ def test_only_runtimes_with_a_policy_are_gated_on_work_attestation(tmp_path, run
         result_filename="r",
         concurrencies=[1],
         output=output,
-        environ={"PATH": os.environ["PATH"]},
+        environ={"PATH": os.environ["PATH"], "GITHUB_SHA": "b" * 40},
     )
     [cell] = json.loads((output / "serving-smoke.json").read_text())["cells"]
     receipt = json.loads((output / cell["receipt"]["path"]).read_text())
@@ -452,7 +466,7 @@ def test_bundle_marks_a_missing_or_short_cell_failed(tmp_path):
         result_filename="r",
         concurrencies=[1, 4],
         output=output,
-        environ={"PATH": os.environ["PATH"]},
+        environ={"PATH": os.environ["PATH"], "GITHUB_SHA": "b" * 40},
     )
     assert result["status"] == "failed"
     assert json.loads((output / "ci.json").read_text())["phase"] == "failed"
@@ -465,17 +479,34 @@ def test_bundle_marks_a_missing_or_short_cell_failed(tmp_path):
     assert any("c4: run.json missing" in f for f in result["failures"])
 
 
-def _bundle(tmp_path, artifacts, fingerprint, attempt):
+def test_bundle_refuses_an_unknown_executed_commit(tmp_path):
+    logs, workspace = _native_job(tmp_path, concurrencies=(1,))
+    with pytest.raises(ValueError, match="executed commit is unknown"):
+        srt_bundle.build_bundle(
+            video_dir=logs / "video",
+            power_dir=logs / "power",
+            server_log=logs / "service_video-server.out",
+            precision="bf16",
+            workspace=workspace,
+            result_filename="r",
+            concurrencies=[1],
+            output=tmp_path / "h3-results",
+            environ={"PATH": os.environ["PATH"]},
+        )
+
+
+def _bundle(tmp_path, artifacts, fingerprint, attempt, framework="sglang"):
     name = f"h3-results-123-{attempt}-{fingerprint}"
     fixture = tmp_path / name
     fixture.mkdir()
     logs, workspace = _native_job(fixture)
+    for path in fixture.rglob("*.json"):
+        path.write_text(path.read_text().replace('"sglang"', f'"{framework}"'))
     env = {
         "GITHUB_RUN_ID": "123",
         "GITHUB_RUN_ATTEMPT": attempt,
         "GITHUB_HEAD_SHA": "c" * 40,
         "GITHUB_SHA": "b" * 40,
-        "RECIPE_FINGERPRINT": fingerprint,
         "VIDEO_ARTIFACT_NAME": name,
     }
     srt_bundle.build_bundle(
@@ -491,20 +522,20 @@ def _bundle(tmp_path, artifacts, fingerprint, attempt):
     )
 
 
-def _sweep(tmp_path, attempts=("2", "2")):
+def _sweep(tmp_path, attempts=("2", "2"), framework="sglang"):
     artifacts = tmp_path / "artifacts"
-    artifacts.mkdir()
+    artifacts.mkdir(parents=True)
     rows = []
     for index, (runner, attempt) in enumerate(
         zip(("cluster:h200", "cluster:b200"), attempts, strict=True), start=1
     ):
         fingerprint = str(index) * 64
-        _bundle(tmp_path, artifacts, fingerprint, attempt)
+        _bundle(tmp_path, artifacts, fingerprint, attempt, framework)
         rows.append(
             {
                 "recipe-fingerprint": fingerprint,
                 "runner": runner,
-                "framework": "sglang",
+                "framework": framework,
                 "gpus": 2,
                 "conc-list": [1, 2],
                 "model": PLAN["model_id"],
@@ -518,7 +549,6 @@ def _sweep(tmp_path, attempts=("2", "2")):
                 "run-id": 123,
                 "run-attempt": 2,
                 "head": "c" * 40,
-                "video-full-sweep": True,
                 "matrix": {"single_node": {"video": rows}},
             }
         )
@@ -575,21 +605,20 @@ def test_reuse_validates_every_selected_native_deployment_and_preserves_checkout
         validate_video_artifacts(artifacts, run_id="124", run_attempt="2", head_sha="c" * 40)
     with pytest.raises(ValueError, match="trusted run/head/attempt"):
         validate_video_artifacts(artifacts, run_id="123", run_attempt="3", head_sha="c" * 40)
-    path = artifacts / "video-sweep-manifest/sweep_manifest.json"
-    manifest = json.loads(path.read_text())
-    manifest["video-full-sweep"] = False
-    path.write_text(json.dumps(manifest))
-    with pytest.raises(ValueError, match="requires a full video sweep"):
-        validate_video_artifacts(artifacts, run_id="123", run_attempt="2", head_sha="c" * 40)
+    with pytest.raises(TypeError):  # The trusted identity cannot be left out.
+        validate_video_artifacts(artifacts)
 
 
-def test_startup_failure_preserves_declared_plan_and_engine_identity(tmp_path):
+# An identity file staged before the size existed has no workload_size key.
+@pytest.mark.parametrize("staged_size", [{"workload_size": {"latent_tokens": 37710}}, {}])
+def test_startup_failure_preserves_declared_plan_and_engine_identity(tmp_path, staged_size):
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     identity = {
         "plan_sha256": PLAN_SHA,
         "workload_plan": PLAN,
         "engine": {"name": "vllm-omni", "revision": "a" * 40},
+        **staged_size,
     }
     (workspace / "video-identity.json").write_text(json.dumps(identity))
     output = tmp_path / "bundle"
@@ -602,11 +631,13 @@ def test_startup_failure_preserves_declared_plan_and_engine_identity(tmp_path):
         result_filename="r",
         concurrencies=[1, 2],
         output=output,
+        environ={"GITHUB_SHA": "b" * 40},
     )
     manifest = json.loads((output / "manifest.json").read_text())
     matrix = json.loads((output / "serving-smoke.json").read_text())
     assert result["status"] == "failed" and result["power_verified"] is False
     assert {key: manifest[key] for key in identity} == identity
+    assert manifest["workload_size"] == staged_size.get("workload_size")
     assert matrix["engine"] == identity["engine"] and matrix["plan"] == identity["workload_plan"]
     assert "video-identity.json" in manifest["evidence"]
 
@@ -616,8 +647,12 @@ def test_startup_failure_preserves_declared_plan_and_engine_identity(tmp_path):
     [
         ("population", "request population"),
         ("missing_media", "reference mismatch"),
-        ("power", "unverified native"),
+        ("power", "invalid native power"),
+        ("empty_plan", "invalid measured workload population"),
         ("attestation", "work attestation failed"),
+        ("runtime", "work attestation failed"),
+        ("bundle_type", "work attestation failed"),
+        ("receipt", "missing engine work attestation"),
         ("head", "CI identity mismatch"),
     ],
 )
@@ -630,17 +665,30 @@ def test_reuse_rejects_resealed_bundles_with_altered_evidence(tmp_path, fault, m
     matrix = json.loads(matrix_path.read_text())
     cell = matrix["cells"][0]
     reference = (
-        None if fault == "head" else cell[fault if fault in ("power", "attestation") else "run"]
+        None
+        if fault == "head"
+        else cell["attestation" if fault in ("runtime", "bundle_type") else fault]
+        if fault in ("power", "attestation", "receipt", "runtime", "bundle_type")
+        else cell["run"]
     )
     path = bundle / ("manifest.json" if reference is None else reference["path"])
     doc = json.loads(path.read_text())
     if fault == "population":
         doc["summary"].update(scheduled=1, valid=1)
         doc["records"] = doc["records"][:1]
+    elif fault == "empty_plan":
+        doc["plan"]["repetitions"] = 0
+        doc["plan_sha256"] = video_spec.plan_sha256(doc["plan"])
+        doc["records"] = [r for r in doc["records"] if r.get("phase") != "measurement"]
+        doc["summary"].update(scheduled=0, valid=0)
     elif fault == "missing_media":
         doc["records"][0]["artifact_path"] = "artifacts/missing.mp4"
     elif fault in ("power", "attestation"):
         doc["valid"] = False
+    elif fault in ("runtime", "bundle_type"):
+        doc[fault] = "other"
+    elif fault == "receipt":
+        del doc["attestation"], cell["attestation"]
     else:
         doc["ci"]["head_sha"] = "d" * 40
     path.write_text(json.dumps(doc))
@@ -650,6 +698,16 @@ def test_reuse_rejects_resealed_bundles_with_altered_evidence(tmp_path, fault, m
     _reseal(bundle)
     with pytest.raises(ValueError, match=match):
         validate_video_artifacts(artifacts, run_id="123", run_attempt="2", head_sha="c" * 40)
+
+
+def test_reuse_requires_an_attestation_unless_the_framework_is_exempt(tmp_path):
+    from infx.results.video_artifacts import validate_video_artifacts
+
+    identity = {"run_id": "123", "run_attempt": "2", "head_sha": "c" * 40}
+    exempt = _sweep(tmp_path / "exempt", framework="vllm-omni")
+    assert len(validate_video_artifacts(exempt, **identity)["artifacts"]) == 2
+    with pytest.raises(ValueError, match="missing engine work attestation"):
+        validate_video_artifacts(_sweep(tmp_path / "unknown", framework="unlisted"), **identity)
 
 
 @pytest.mark.parametrize(
