@@ -66,7 +66,7 @@ jobs:
           [[ "$artifacts" != "[]" ]] || echo "Run $RUN_ID has no h3-results artifacts; nothing to score."
 
   score:
-    name: Score H3 clips against references
+    name: Score ${{ matrix.model }} clips against references
     needs: find
     if: needs.find.outputs.artifacts != '[]'
     runs-on: ubuntu-latest
@@ -74,6 +74,16 @@ jobs:
     permissions:
       actions: read # Download the run's h3-results artifacts.
       contents: read # Check out main and download the reference release.
+    strategy:
+      fail-fast: false
+      matrix:
+        # Each descriptor scores only bundles of its model (and of its GPUs when it lists
+        # `hardware`); the artifact name is what the app reads.
+        include:
+          - { model: MiniMax-H3, descriptor: h3-v2.json, artifact: h3-quality }
+          - { model: Wan2.2 Hopper, descriptor: wan22-hopper.json, artifact: wan22-hopper-quality }
+    env:
+      DESCRIPTOR: ${{ matrix.descriptor }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -84,7 +94,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ARTIFACTS: ${{ needs.find.outputs.artifacts }}
         run: |
-          tag=$(jq -r .release.tag video-generation/reference/h3-v2.json)
+          tag=$(jq -r .release.tag "video-generation/reference/$DESCRIPTOR")
           gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern '*.mp4' \
             --dir "$RUNNER_TEMP/references"
           mkdir "$RUNNER_TEMP/bundles"
@@ -100,10 +110,16 @@ jobs:
           done
           uv run --no-project --python 3.12 --with 'av==16.1.0' --with 'numpy==2.3.5' \
             python -m evaluator.cli score-quality "${bundles[@]}" \
-            --descriptor reference/h3-v2.json --references "$RUNNER_TEMP/references" \
-            --run-id "$RUN_ID" --source-revision "$GITHUB_SHA" --output "$RUNNER_TEMP/h3-quality"
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+            --descriptor "reference/$DESCRIPTOR" --references "$RUNNER_TEMP/references" \
+            --run-id "$RUN_ID" --source-revision "$GITHUB_SHA" --output "$RUNNER_TEMP/quality"
+      - name: Keep the attachment only when it lists a bundle
+        id: listed
+        run: |
+          listed=$(jq '(.pairs + .unscored + .unreadable) | length > 0' "$RUNNER_TEMP/quality/quality.json")
+          echo "listed=$listed" >> "$GITHUB_OUTPUT"
+      - if: steps.listed.outputs.listed == 'true'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: h3-quality-${{ env.RUN_ID }}-${{ env.RUN_ATTEMPT }}
-          path: ${{ runner.temp }}/h3-quality
+          name: ${{ matrix.artifact }}-${{ env.RUN_ID }}-${{ env.RUN_ATTEMPT }}
+          path: ${{ runner.temp }}/quality
           if-no-files-found: error

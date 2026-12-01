@@ -1,6 +1,8 @@
-# MiniMax-H3 Diffusers reference
+# Diffusers references
 
-This command produces reference media for the selected frozen H3 workload. It
+These commands produce reference media for a selected frozen workload:
+MiniMax-H3 below, and [Wan2.2-T2V-A14B](#wan22-t2v-a14b) with the same environment.
+The MiniMax-H3 command produces reference media for the selected frozen H3 workload. It
 does not benchmark serving latency, publish results, or establish cross-engine
 quality. A selected subset is recorded as a subset. The original float32 video
 and audio are retained alongside the MP4, before lossy encoding.
@@ -98,3 +100,44 @@ To deliberately refresh dependencies, edit `requirements.in`, resolve for the sa
 Python/platform with `uv pip compile --generate-hashes`, and inspect the chosen
 wheels and hashes before replacing the lock. Revalidate imports and schedules;
 do not silently substitute an upstream branch or latest package at execution time.
+
+## Wan2.2-T2V-A14B
+
+[`specs/wan22.yaml`](../specs/wan22.yaml) is a frozen schema-1 spec without a
+`fairness` block, so `evaluator/reference.py` pins its reference contract: the
+model card's `WanPipeline` with a float32 VAE and bfloat16 text encoder and
+experts, at the Diffusers archive above. vLLM-Omni and SGLang draw the initial
+latents from a generator on the GPU, and the drawn values differ between GPU
+generations, so each case seeds a generator on the reference's CUDA device instead
+of the CPU. A reference set therefore applies only to the GPUs that draw the same
+noise as the GPU that generated it. The scheduler is the snapshot's UniPC at
+the spec's `flow_shift` 12.0 (40 updates over 41 sigma points). Each request sends
+the spec's negative prompt, both guidance scales and size; the pipeline must report
+the spec's `boundary_ratio`. The clip is silent: each case retains `video.npy` and
+`reference.mp4`, encoded with libx264 ultrafast, CRF 18 and yuv420p, the encoding
+of the engines' measured Wan2.2 clips. `release-v1` has 20 measured cases and no
+separate warmup case.
+
+The check reads the scheduler config from the snapshot and loads no weights:
+
+```sh
+WAN22_SNAPSHOT=/path/to/hf-hub-cache/models--Wan-AI--Wan2.2-T2V-A14B-Diffusers/snapshots/5be7df9619b54f4e2667b2755bc6a756675b5cd7
+
+HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 "$REFERENCE_ENV/bin/python" \
+  -m evaluator.reference --spec specs/wan22.yaml --set release-v1 --case all \
+  --check --snapshot "$WAN22_SNAPSHOT"
+```
+
+Generation uses one 80 GB H100 per process with whole-model CPU offload, so plan
+for about 80 GB of host RAM per process:
+
+```sh
+HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 "$REFERENCE_ENV/bin/python" \
+  -m evaluator.reference --spec specs/wan22.yaml --set release-v1 \
+  --case drum-taps-s11 --snapshot "$WAN22_SNAPSHOT" --output "$REFERENCE_OUTPUT" \
+  --device cuda:0 --encoder-threads 1
+```
+
+[`wan22-hopper.json`](wan22-hopper.json) records the set generated on H100: its
+release, the contract above, the runner SKUs it covers (`h100`, `h200`) and each
+case's asset, size and SHA256.

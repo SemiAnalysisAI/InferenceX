@@ -59,10 +59,14 @@ environment, GPU and algorithm identity.
 [Video Quality](../.github/workflows/video-quality.yml) scores every measured clip
 of a finished Run Sweep against the Diffusers references. It runs main's code on a
 GitHub-hosted runner and reads the sweep's `h3-results-*` artifacts only as data.
-[`reference/h3-v2.json`](reference/h3-v2.json) names the reference release, the
-generation settings and implementation identity, and each case's prompt, seed,
-MP4 SHA256 and size. The job downloads the release assets, rejects any asset whose
-hash differs from the descriptor, and runs:
+One descriptor per workload names the reference release, the generation settings
+and implementation identity, and each case's prompt, seed, MP4 SHA256 and size:
+[`reference/h3-v2.json`](reference/h3-v2.json) for MiniMax-H3 and
+[`reference/wan22-hopper.json`](reference/wan22-hopper.json) for Wan2.2-T2V-A14B on
+H100 and H200. The Wan2.2 engines draw their initial noise on the GPU, and that noise
+differs between GPU generations, so a Wan2.2 descriptor lists the runner SKUs it
+covers in `hardware`. For each descriptor the job downloads the release assets,
+rejects any asset whose hash differs from the descriptor, and runs:
 
 ```bash
 python -m evaluator.cli score-quality <artifact-id>=<bundle.zip|dir> ... \
@@ -70,14 +74,18 @@ python -m evaluator.cli score-quality <artifact-id>=<bundle.zip|dir> ... \
   --run-id <run> --source-revision <git-sha> --output <new-dir>
 ```
 
-A clip is scored only when its recorded prompt, seed, model and generation
-settings equal the descriptor; `compare_media` then compares every decoded frame.
+A descriptor scores only bundles of its own model and, when it lists `hardware`,
+only bundles whose sealed `ci.json` runner name starts with one of those SKUs. A clip is scored only when its
+recorded prompt, seed, model and generation settings equal the descriptor; `compare_media` then compares every decoded frame.
 Other clips are listed under `unscored` with a reason: `invalid_candidate`,
 `checksum_mismatch`, `no_reference`, or `settings_mismatch` with the differing
-fields. A bundle that cannot be read is listed under `unreadable` and the others are still
-scored. Each deployment contributes its newest bundle up to the scored attempt. The
-`h3-quality-<run>-<attempt>` artifact holds `quality.json`, a copy of
-the descriptor and `SHA256SUMS`. PSNR measures technical fidelity to one reference
+fields. The model and runner SKU are read from the sealed manifest and `ci.json` first, so a
+bundle another descriptor covers stays out even when it is broken. A covered bundle that
+cannot be read is listed under `unreadable` and the others are still scored. Each
+deployment contributes its newest bundle up to the scored attempt. The
+`h3-quality-<run>-<attempt>` and `wan22-hopper-quality-<run>-<attempt>` artifacts each hold
+`quality.json`, a copy of the descriptor and `SHA256SUMS`, and are uploaded only when
+the run has a bundle that descriptor covers. PSNR measures technical fidelity to one reference
 implementation, so `quality_status` stays `unjudged`. To score an earlier run,
 dispatch the workflow with its `run_id` and `run_attempt`.
 

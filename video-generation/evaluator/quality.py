@@ -81,6 +81,20 @@ def _measured(
             )
 
 
+def _sealed(root: Path, sums: dict[str, str], name: str) -> dict:
+    if sums.get(name) != _digest(root / name):
+        raise ValueError(f"{name} does not match SHA256SUMS")
+    return json.loads((root / name).read_bytes())
+
+
+def _runner_sku(root: Path, sums: dict[str, str]) -> str:
+    """The SKU prefix of the sealed CI runner name, such as ``h100`` in ``h100-dgxc-new_00``."""
+    runner = _sealed(root, sums, "ci.json")["ci"]["runner_name"]
+    if not isinstance(runner, str) or not runner:
+        raise ValueError("ci.json names no runner")
+    return runner.split("-", 1)[0]
+
+
 def _unscored_reason(
     root: Path,
     sums: dict[str, str],
@@ -135,8 +149,20 @@ def _score_bundle(
         with zipfile.ZipFile(path) as archive:
             archive.extractall(root)
     sums = _checksums(root)
+    # Settle ownership before reading the rest, so another descriptor's broken bundle stays out
+    # of this attachment. A bundle sealed before the manifest carried a workload_plan names its
+    # model per cell below and has no ci.json, so a descriptor bound to GPUs leaves it alone.
+    model = (_sealed(root, sums, "manifest.json").get("workload_plan") or {}).get("model_id")
+    covered = descriptor.get("hardware")
+    if model not in (None, descriptor["model_id"]) or (model is None and covered is not None):
+        return [], []
+    if covered is not None and _runner_sku(root, sums) not in covered:
+        # References whose noise came from another GPU generation show a different scene.
+        return [], []
     pairs, unscored = [], []
     for plan, record, candidate in _measured(root, sums, run_id, artifact_id):
+        if plan.get("model_id") != descriptor["model_id"]:
+            continue  # another model's bundle is scored against its own descriptor
         failure = _unscored_reason(root, sums, plan, record, candidate, descriptor, references)
         if failure is not None:
             reason, fields = failure
