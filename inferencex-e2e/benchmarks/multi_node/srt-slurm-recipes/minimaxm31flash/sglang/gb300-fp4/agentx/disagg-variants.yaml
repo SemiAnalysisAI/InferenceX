@@ -267,7 +267,7 @@ override_4p_dep4_dep16_si20_linker:
       env: &gb300-linker-prefill-env
         MOONCAKE_PROTOCOL: rdma
         MOONCAKE_DEVICE: "@fabric.rdma-devices"
-        # Per worker, split across its TP ranks: 190 GB per DEP4 rank.
+        # Per rank: each DEP4 rank mounts 190 GB, 760 GB per prefill node.
         MOONCAKE_GLOBAL_SEGMENT_SIZE: 190gb
         MOONCAKE_STANDALONE_STORAGE: "0"
       args: &gb300-dep4-linker-prefill-args
