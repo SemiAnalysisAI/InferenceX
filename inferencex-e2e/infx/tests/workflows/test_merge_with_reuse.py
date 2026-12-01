@@ -1720,6 +1720,8 @@ def test_merge_from_nested_directory_survives_historical_checkout(
         assert origin.git.show("legacy-pr:inferencex-e2e/perf-changelog.yaml") == (
             base + contribution.replace("XXX", "https://github.com/SemiAnalysisAI/InferenceX/pull/7")
         ).rstrip("\n")
+        pushed_head = origin.commit("refs/heads/legacy-pr").hexsha
+        assert read_pin(pull.merge.call_args.kwargs["commit_message"], pushed_head) == PIN
     else:
         with pytest.raises(RuntimeError, match="controlled fetch failure"):
             merge_pr(7, _git_ops=git_ops, _gh=gh)
