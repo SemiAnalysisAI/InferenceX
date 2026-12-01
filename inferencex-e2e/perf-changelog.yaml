@@ -13696,3 +13696,12 @@
     - "C8/10 use Triton DSA, EAGLE MTP 3/1/4, admission/decode graph caps of twice the concurrency, and HiCache with a host-to-device KV ratio of 1.0 and selective write-through."
     - "C16/24 use TP8/DCP4 with GPU-resident FP8 KV (no HiCache), Triton DSA, EAGLE MTP 3/1/4, admission/decode graph caps of twice the concurrency, eager prefill, and the prefill delayer with at most two prefill requests per batch."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5168
+
+- config-keys:
+    - dsv41flash-fp4-h200-vllm-agentic-dspark
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Move dsv41flash-fp4-h200-vllm-agentic-dspark to vllm/vllm-openai:nightly-335dd77b09161c5d63139b4e7ae51bb9928305b1 (digest sha256:66f19872e759e7d74f0729c4c7068eaaf71bc8b35f613573c36062a81be8cb3d)."
+    - "Add TP4 concurrency 4, 8, 16, 32 and 64 with native vLLM CPU KV offload (256 GiB)."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
