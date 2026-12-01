@@ -136,6 +136,29 @@ def test_tokenspeed_plan_uses_effective_mtp_depth_and_restores_real_sampling(
     assert recipe == original
 
 
+def test_tokenspeed_mtp_evals_keep_the_recipes_real_sampler(
+    tmp_path: Path, golden_dir: Path
+) -> None:
+    recipe = {"roles": {"agg": {"args": {
+        "speculative-algorithm": "MTP", "speculative-num-steps": 3,
+        "speculative-num-draft-tokens": 4, "speculative-eagle-topk": 1,
+        "sampling-backend": "triton",
+    }}}}
+    throughput = apply_native(
+        recipe, build_overrides(recipe, "tokenspeed", ENV, golden_dir=golden_dir)
+    )
+    assert throughput["roles"]["agg"]["args"] == {
+        **recipe["roles"]["agg"]["args"],
+        "synthetic-acceptance-length": 2.4, "sampling-backend": "greedy",
+    }
+    stale = copy.deepcopy(recipe)
+    stale["roles"]["agg"]["args"]["synthetic-acceptance-length"] = 2.4
+    evaluation = apply_native(stale, build_overrides(
+        stale, "tokenspeed", {**ENV, "EVAL_ONLY": "true"}, golden_dir=tmp_path / "absent",
+    ))
+    assert evaluation == recipe
+
+
 def test_tokenspeed_dflash_forces_greedy_throughput_and_restores_sampled_verification(
     tmp_path: Path, golden_dir: Path
 ) -> None:
