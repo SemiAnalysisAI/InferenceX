@@ -13651,4 +13651,4 @@
   description:
     - "Move the GLM-5.2 MXFP4 and GLM-5.3 Quark MXFP4 MI355X SGLang AgentX configs to lmsysorg/sglang-rocm:v0.5.23-rocm10-mi35x-20261120, whose sgl-amd-mono (32a1220) serves both checkpoints on the gfx950 monokernel. Later images run SGLang's EAGLE draft capture check, which rejects the monokernel's NextN draft. All points rerun on the new image."
     - "TP8/EP1 C1, C2 and C4 enable the AMD monokernel with EAGLE MTP 3/1/4 (the NextN draft needs a power-of-two draft width), the auto MoE runner and admission/decode graph caps of 80. GLM-5.2 gains a TP8/EP1 C4 point next to its TP4/EP4 HiCache C4. TP4 points keep MTP 5/1/6."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5306
