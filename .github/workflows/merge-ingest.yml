@@ -25,7 +25,6 @@ jobs:
         permissions:
             actions: read # Read workflow runs and artifacts.
             contents: read
-            issues: read # Read issue comments.
             pull-requests: read # Read PR metadata.
         steps:
             - name: Checkout code
@@ -79,20 +78,24 @@ jobs:
               if: steps.plan.outputs.entries == 'true' && steps.plan.outputs.retirement-only != 'true'
               env:
                   GH_TOKEN: ${{ github.token }}
+                  PULL_REQUEST: ${{ steps.merged.outputs.number }}
               run: |
                   python3 -m infx.workflows.reuse \
                     --repo "${GITHUB_REPOSITORY}" \
                     --commit-sha "${GITHUB_SHA}" \
                     --event-name "${GITHUB_EVENT_NAME}" \
                     --ref "${GITHUB_REF}" \
-                    --workflow-id "run-sweep.yml"
+                    --workflow-id "run-sweep.yml" \
+                    ${PULL_REQUEST:+--pr-number "$PULL_REQUEST"}
 
             - name: Require sweep reuse
               if: >-
                   steps.plan.outputs.entries == 'true' && steps.plan.outputs.retirement-only != 'true'
                   && steps.reuse.outputs.reuse-enabled != 'true'
+              env:
+                  REASON: ${{ steps.reuse.outputs.reuse-reason }}
               run: |
-                  echo "::error::Pushes to main never run sweeps. Post an authorized /use <run_id> reuse command on the PR before merging."
+                  echo "::error::Nothing is published: $REASON. Pushes to main never run sweeps, and Merge Ingest publishes only the run the squash commit pins. Merge with infx.workflows.merge_with_reuse, which writes the pin; recover this merge with .claude/commands/recover-failed-ingest.md."
                   exit 1
 
             - name: Summarize reused source

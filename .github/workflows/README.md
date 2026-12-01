@@ -331,14 +331,45 @@ command, remove and re-add the primary sweep label.
 
 `uv run --extra workflows python -m infx.workflows.merge_with_reuse <pr-number>` is the supported merge path for reuse.
 It merges `main`, preserves changelog bytes, fixes an appended `XXX` PR link,
-pushes a synchronization commit, waits for checks, then merges.
+pushes a synchronization commit, waits for checks, then squash-merges. The squash
+commit message pins the source with three trailers:
+
+```
+Reuse-Run-Id: <run_id>
+Reuse-Run-Attempt: <run_attempt>
+Reuse-Head-Sha: <PR head SHA>
+```
+
+They name the run and attempt the PR's reuse request selected when its checks passed,
+and the head the PR merged at. Merge Ingest publishes only this pin. A reuse comment
+posted, edited or deleted after the merge, a change of write access and a later attempt
+of the run change nothing. A squash commit without the trailers publishes nothing:
+Merge Ingest fails at "Require sweep reuse"; recover with the
+[ingest recovery command](../../.claude/commands/recover-failed-ingest.md).
+
+`merge_with_reuse` cannot merge an external PR or an ingest-recovery PR. Squash-merge
+those with the same three trailers as the commit body, after the reuse request is
+accepted and the run is complete:
+
+```bash
+HEAD_SHA=$(gh pr view "$PR" --json headRefOid --jq .headRefOid)
+RUN_ATTEMPT=$(gh api "repos/SemiAnalysisAI/InferenceX/actions/runs/$RUN_ID" --jq .run_attempt)
+gh pr merge "$PR" --squash --match-head-commit "$HEAD_SHA" --body "Reuse-Run-Id: $RUN_ID
+Reuse-Run-Attempt: $RUN_ATTEMPT
+Reuse-Head-Sha: $HEAD_SHA"
+```
+
+The head trailer must be the head the PR merges at. No commit message can contain the
+SHA of its own PR head, so trailers that the default squash message copies from a PR's
+commits are refused.
 
 At merge, `merge-ingest.yml` ("Merge Ingest") publishes the reused sweep. It
 runs on pushes to `main` that change `inferencex-e2e/perf-changelog.yaml`. Its
 single `ingest` job first computes the changelog delta with `infx.matrix.plan`.
-For entries with results, it resolves the merge commit's PR, reuse command, and
-source run with `infx.workflows.reuse`, and fails before uploading or dispatching
-anything unless reuse is validly authorized. It then uploads merge-time `changelog-metadata`
+For entries with results, `infx.workflows.reuse` reads the pin from the squash commit
+of the merged PR and validates the source run, which must still be completed at the
+pinned attempt. It fails before uploading or dispatching anything when the commit has
+no pin or the run fails validation. It then uploads merge-time `changelog-metadata`
 and sends one `repository_dispatch` to the app repository (`APP_REPO`, below): `ingest-agentic-results`
 (with `database-target: production`) when the delta has agentic entries,
 otherwise `ingest-results`. The payload's `source-run-id` is the reused PR

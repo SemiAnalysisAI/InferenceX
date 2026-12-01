@@ -23,6 +23,27 @@ def write_access(monkeypatch):
     )
 
 
+HEAD = "0123456789abcdef0123456789abcdef01234567"
+PUSH = [
+    "find_reusable_sweep_run.py", "--repo", "SemiAnalysisAI/InferenceX",
+    "--commit-sha", "merge-sha", "--event-name", "push", "--ref", "refs/heads/main",
+]
+
+
+def squash_commit(run_id, run_attempt=1):
+    return {"commit": {"message": (
+        "Add a config (#1321)\n\n"
+        f"Reuse-Run-Id: {run_id}\nReuse-Run-Attempt: {run_attempt}\nReuse-Head-Sha: {HEAD}"
+    )}}
+
+
+def merged_pr(labels=(), **changes):
+    return {
+        "merged_at": "2026-05-13T00:01:00Z", "merge_commit_sha": "merge-sha",
+        "labels": [{"name": name} for name in labels], "head": {"sha": HEAD}, **changes,
+    }
+
+
 @pytest.mark.parametrize("access,allowed", [
     ({"permission": "admin", "role_name": "admin"}, True),
     ({"permission": "write", "role_name": "maintain"}, True),
@@ -403,120 +424,142 @@ def test_validate_reusable_run_rejects_non_success_run_by_default(conclusion) ->
         raise AssertionError(f"expected an unpinned {conclusion} run to be rejected")
 
 
-@pytest.mark.parametrize("labels,command", [
-    ([], "/reuse-sweep-run"), ([], "/use"), (["documentation"], "/use"),
-    (["full-sweep-enabled"], "/use"),
-])
-def test_main_enables_pinned_reuse_without_sweep_label(monkeypatch, tmp_path, labels, command) -> None:
-    comments = [
-        {
-            "created_at": "2026-05-13T00:00:00Z",
-            "user": {"login": "maintainer"},
-            "body": f"{command} 25763404168",
-        },
-    ]
-    run = {
-        "id": 25763404168,
-        "event": "pull_request",
-        "status": "completed",
-        "conclusion": "success",
-        "path": ".github/workflows/run-sweep.yml",
-        "pull_requests": [{"number": 1321}],
-        "run_attempt": 1,
-        "html_url": "https://github.com/SemiAnalysisAI/InferenceX/actions/runs/25763404168",
-        "head_sha": "abc123",
-    }
-
+def run_merge_ingest(monkeypatch, tmp_path, api, pages, pr_number="1321"):
+    """Run the push-to-main path against fake GitHub responses keyed by path."""
     def fake_github_api(repo, path, token, params=None):
-        if path == "/commits/merge-sha/pulls":
-            return [{"number": 1321}]
-        if path == "/pulls/1321":
-            return {
-                "merged_at": "2026-05-13T00:01:00Z",
-                "labels": [{"name": name} for name in labels],
-                "head": {"sha": "abc123"},
-            }
-        if path == "/actions/runs/25763404168":
-            return run
-        raise AssertionError(f"unexpected GitHub API path: {path}")
+        if path not in api:
+            raise AssertionError(f"unexpected GitHub API path: {path}")
+        return api[path]
 
     def fake_paginated_github_api(repo, path, token, item_key, params=None):
-        if path == "/issues/1321/comments":
-            return comments
-        if path == "/pulls/1321/commits":
-            return [{"sha": "abc123"}]
-        if path == "/actions/runs/25763404168/artifacts":
-            return [{"name": "results_bmk"}]
-        raise AssertionError(f"unexpected paginated GitHub API path: {path}")
-
-    output_path = tmp_path / "outputs"
-    monkeypatch.setenv("GITHUB_TOKEN", "token")
-    monkeypatch.setattr(reuse.github, "api", fake_github_api)
-    monkeypatch.setattr(reuse.github, "paginate", fake_paginated_github_api)
-    monkeypatch.setattr(
-        reuse.sys,
-        "argv",
-        [
-            "find_reusable_sweep_run.py",
-            "--repo",
-            "SemiAnalysisAI/InferenceX",
-            "--commit-sha",
-            "merge-sha",
-            "--event-name",
-            "push",
-            "--ref",
-            "refs/heads/main",
-            "--github-output",
-            str(output_path),
-        ],
-    )
-
-    assert reuse.main() == 0
-
-    outputs = dict(line.split("=", 1) for line in output_path.read_text().splitlines())
-    assert outputs["reuse-enabled"] == "true"
-    assert outputs["reuse-source-run-id"] == "25763404168"
-    assert outputs["reuse-source-pr-number"] == "1321"
-    assert outputs["reuse-source-head-sha"] == "abc123"
-
-
-def test_main_reports_outside_run_source_pr(monkeypatch, tmp_path) -> None:
-    run = {
-        "id": 77, "event": "pull_request", "status": "completed", "conclusion": "success",
-        "path": ".github/workflows/run-sweep.yml", "pull_requests": [],
-        "head_sha": "other-sha", "head_branch": "other-branch",
-    }
-
-    def fake_github_api(repo, path, token, params=None):
-        return {
-            "/commits/merge-sha/pulls": [{"number": 1321}],
-            "/pulls/1321": {"merged_at": "2026-05-13T00:01:00Z", "labels": []},
-            "/actions/runs/77": run,
-            "/commits/other-sha/pulls": [{"number": 900, "head": {"ref": "other-branch"}}],
-        }[path]
-
-    def fake_paginated_github_api(repo, path, token, item_key, params=None):
-        return {
-            "/issues/1321/comments": [{
-                "created_at": "2026-05-13T00:00:00Z", "user": {"login": "maintainer"},
-                "body": "/use 77",
-            }],
-            "/pulls/1321/commits": [{"sha": "abc123"}],
-            "/actions/runs/77/artifacts": [{"name": "results_bmk"}],
-        }[path]
+        if path not in pages:
+            raise AssertionError(f"unexpected paginated GitHub API path: {path}")
+        return pages[path]
 
     output_path = tmp_path / "outputs"
     monkeypatch.setenv("GITHUB_TOKEN", "token")
     monkeypatch.setattr(reuse.github, "api", fake_github_api)
     monkeypatch.setattr(reuse.github, "paginate", fake_paginated_github_api)
     monkeypatch.setattr(reuse.sys, "argv", [
-        "find_reusable_sweep_run.py", "--repo", "SemiAnalysisAI/InferenceX",
-        "--commit-sha", "merge-sha", "--event-name", "push", "--ref", "refs/heads/main",
+        *PUSH, *(["--pr-number", pr_number] if pr_number else []),
         "--github-output", str(output_path),
     ])
-
     assert reuse.main() == 0
-    outputs = dict(line.split("=", 1) for line in output_path.read_text().splitlines())
+    return dict(line.split("=", 1) for line in output_path.read_text().splitlines())
+
+
+SWEEP_RUN = {
+    "id": 25763404168,
+    "event": "pull_request",
+    "status": "completed",
+    "conclusion": "success",
+    "path": ".github/workflows/run-sweep.yml",
+    "pull_requests": [{"number": 1321}],
+    "run_attempt": 3,
+    "html_url": "https://github.com/SemiAnalysisAI/InferenceX/actions/runs/25763404168",
+    "head_sha": "abc123",
+}
+SWEEP_PAGES = {
+    "/pulls/1321/commits": [{"sha": "abc123"}],
+    "/actions/runs/25763404168/artifacts": [{"name": "results_bmk"}],
+}
+
+
+@pytest.mark.parametrize("labels", [
+    [], ["documentation"], ["full-sweep-enabled"], ["non-canary-full-sweep-enabled", "all-evals"],
+])
+def test_main_reuses_the_run_and_attempt_the_squash_commit_pins(
+    monkeypatch, tmp_path, labels,
+) -> None:
+    outputs = run_merge_ingest(monkeypatch, tmp_path, {
+        "/pulls/1321": merged_pr(labels),
+        "/commits/merge-sha": squash_commit(25763404168, 3),
+        "/actions/runs/25763404168": SWEEP_RUN,
+    }, SWEEP_PAGES)
+
+    assert outputs["reuse-enabled"] == "true"
+    assert outputs["reuse-source-run-id"] == "25763404168"
+    assert outputs["reuse-source-run-attempt"] == "3"
+    assert outputs["reuse-source-pr-number"] == "1321"
+    assert outputs["reuse-source-head-sha"] == "abc123"
+
+
+def test_main_ignores_a_reuse_comment_posted_after_the_merge(monkeypatch, tmp_path) -> None:
+    later = {**SWEEP_RUN, "id": 222, "run_attempt": 1}
+    outputs = run_merge_ingest(monkeypatch, tmp_path, {
+        "/pulls/1321": merged_pr(),
+        "/commits/merge-sha": squash_commit(25763404168, 3),
+        "/actions/runs/25763404168": SWEEP_RUN,
+        "/actions/runs/222": later,
+    }, {
+        **SWEEP_PAGES,
+        "/issues/1321/comments": [{
+            "created_at": "2026-05-13T00:05:00Z", "user": {"login": "maintainer"},
+            "body": "/use 222",
+        }],
+        "/actions/runs/222/artifacts": [{"name": "results_bmk"}],
+    })
+
+    assert outputs["reuse-source-run-id"] == "25763404168"
+    assert outputs["reuse-source-run-attempt"] == "3"
+
+
+def test_main_refuses_a_pinned_run_that_was_rerun(monkeypatch, tmp_path) -> None:
+    with pytest.raises(RuntimeError, match="at attempt 3, but the merge commit pinned attempt 2"):
+        run_merge_ingest(monkeypatch, tmp_path, {
+            "/pulls/1321": merged_pr(),
+            "/commits/merge-sha": squash_commit(25763404168, 2),
+            "/actions/runs/25763404168": SWEEP_RUN,
+        }, SWEEP_PAGES)
+
+
+PLANTED = f"Reuse-Run-Id: 222\nReuse-Run-Attempt: 1\nReuse-Head-Sha: {'f' * 40}"
+GENUINE = f"Reuse-Run-Id: 25763404168\nReuse-Run-Attempt: 3\nReuse-Head-Sha: {HEAD}"
+
+
+@pytest.mark.parametrize("body,reason", [
+    (PLANTED, "but the PR merged at"),
+    (f"* a PR commit\n\n{PLANTED}\n\n{GENUINE}", "exactly one"),
+    (GENUINE.replace("Attempt: 3", "Attempt: 0"), "exactly one"),
+    (GENUINE.rsplit("\n", 1)[0], "exactly one"),
+], ids=["another-head", "repeated", "attempt-zero", "no-head"])
+def test_main_refuses_pin_trailers_not_written_for_this_merge(
+    monkeypatch, tmp_path, body, reason,
+) -> None:
+    with pytest.raises(RuntimeError, match=reason):
+        run_merge_ingest(monkeypatch, tmp_path, {
+            "/pulls/1321": merged_pr(),
+            "/commits/merge-sha": {"commit": {"message": f"Add a config (#1321)\n\n{body}"}},
+            "/actions/runs/25763404168": SWEEP_RUN,
+            "/actions/runs/222": {**SWEEP_RUN, "id": 222, "run_attempt": 1},
+        }, {**SWEEP_PAGES, "/actions/runs/222/artifacts": [{"name": "results_bmk"}]})
+
+
+def test_main_refuses_a_commit_that_is_not_the_pull_request_merge(monkeypatch, tmp_path) -> None:
+    with pytest.raises(RuntimeError, match="not the merge commit of PR #1321"):
+        run_merge_ingest(monkeypatch, tmp_path, {
+            "/pulls/1321": merged_pr(merge_commit_sha="another-sha"),
+            "/commits/merge-sha": squash_commit(25763404168, 3),
+            "/actions/runs/25763404168": SWEEP_RUN,
+        }, SWEEP_PAGES)
+
+
+def test_main_reports_outside_run_source_pr(monkeypatch, tmp_path) -> None:
+    run = {
+        "id": 77, "event": "pull_request", "status": "completed", "conclusion": "success",
+        "path": ".github/workflows/run-sweep.yml", "pull_requests": [], "run_attempt": 1,
+        "head_sha": "other-sha", "head_branch": "other-branch",
+    }
+    outputs = run_merge_ingest(monkeypatch, tmp_path, {
+        "/pulls/1321": merged_pr(),
+        "/commits/merge-sha": squash_commit(77),
+        "/actions/runs/77": run,
+        "/commits/other-sha/pulls": [{"number": 900, "head": {"ref": "other-branch"}}],
+    }, {
+        "/pulls/1321/commits": [{"sha": "abc123"}],
+        "/actions/runs/77/artifacts": [{"name": "results_bmk"}],
+    })
+
     assert outputs["reuse-source-run-id"] == "77"
     assert outputs["reuse-source-pr-number"] == "900"
 
@@ -524,6 +567,7 @@ def test_main_reports_outside_run_source_pr(monkeypatch, tmp_path) -> None:
 EXTERNAL_RUN = {
     "id": 88, "event": "workflow_dispatch", "status": "completed", "conclusion": "success",
     "path": ".github/workflows/e2e-tests.yml", "pull_requests": [], "head_branch": "main",
+    "run_attempt": 1,
     "head_sha": "main-sha", "display_title": "e2e Test - External PR #900 @ 75745991a66c",
 }
 
@@ -545,42 +589,22 @@ def identity_zip(**changes) -> bytes:
 
 
 def run_external_reuse(monkeypatch, tmp_path, run, source_labels=(), identity=None):
-    def fake_github_api(repo, path, token, params=None):
-        return {
-            "/commits/merge-sha/pulls": [{"number": 1321}],
-            "/pulls/1321": {"merged_at": "2026-05-13T00:01:00Z", "labels": []},
-            "/pulls/900": {"labels": [{"name": name} for name in source_labels]},
-            "/actions/runs/88": run,
-        }[path]
-
-    def fake_paginated_github_api(repo, path, token, item_key, params=None):
-        return {
-            "/issues/1321/comments": [{
-                "created_at": "2026-05-13T00:00:00Z", "user": {"login": "maintainer"},
-                "body": "/use 88",
-            }],
-            "/pulls/1321/commits": [{"sha": "abc123"}],
-            "/actions/runs/88/artifacts": [{"name": "results_bmk"}] + (
-                [{"name": "source-identity", "id": 5}] if identity is not None else []
-            ),
-        }[path]
-
     def fake_download(repo, path, token):
         assert path == "/actions/artifacts/5/zip"
         return identity
 
-    output_path = tmp_path / "outputs"
-    monkeypatch.setenv("GITHUB_TOKEN", "token")
-    monkeypatch.setattr(reuse.github, "api", fake_github_api)
-    monkeypatch.setattr(reuse.github, "paginate", fake_paginated_github_api)
     monkeypatch.setattr(reuse.github, "download", fake_download)
-    monkeypatch.setattr(reuse.sys, "argv", [
-        "find_reusable_sweep_run.py", "--repo", "SemiAnalysisAI/InferenceX",
-        "--commit-sha", "merge-sha", "--event-name", "push", "--ref", "refs/heads/main",
-        "--github-output", str(output_path),
-    ])
-    assert reuse.main() == 0
-    return dict(line.split("=", 1) for line in output_path.read_text().splitlines())
+    return run_merge_ingest(monkeypatch, tmp_path, {
+        "/pulls/1321": merged_pr(),
+        "/commits/merge-sha": squash_commit(88),
+        "/pulls/900": {"labels": [{"name": name} for name in source_labels]},
+        "/actions/runs/88": run,
+    }, {
+        "/pulls/1321/commits": [{"sha": "abc123"}],
+        "/actions/runs/88/artifacts": [{"name": "results_bmk"}] + (
+            [{"name": "source-identity", "id": 5}] if identity is not None else []
+        ),
+    })
 
 
 def test_main_reuses_pinned_trusted_external_sweep(monkeypatch, tmp_path) -> None:
@@ -636,148 +660,14 @@ def test_unpinned_validation_rejects_external_sweep() -> None:
 
 
 def test_main_enables_explicitly_pinned_failed_run(monkeypatch, tmp_path) -> None:
-    comments = [
-        {
-            "created_at": "2026-05-13T00:00:00Z",
-            "user": {"login": "maintainer"},
-            "body": "/reuse-sweep-run 25763404168",
-        },
-    ]
-    run = {
-        "id": 25763404168,
-        "event": "pull_request",
-        "status": "completed",
-        "conclusion": "failure",
-        "path": ".github/workflows/run-sweep.yml",
-        "run_attempt": 1,
-        "html_url": "https://github.com/SemiAnalysisAI/InferenceX/actions/runs/25763404168",
-        "head_sha": "abc123",
-    }
+    outputs = run_merge_ingest(monkeypatch, tmp_path, {
+        "/pulls/1321": merged_pr(["full-sweep-enabled"]),
+        "/commits/merge-sha": squash_commit(25763404168, 3),
+        "/actions/runs/25763404168": {**SWEEP_RUN, "conclusion": "failure"},
+    }, SWEEP_PAGES)
 
-    def fake_github_api(repo, path, token, params=None):
-        if path == "/commits/merge-sha/pulls":
-            return [{"number": 1321}]
-        if path == "/pulls/1321":
-            return {
-                "merged_at": "2026-05-13T00:01:00Z",
-                "labels": [{"name": "full-sweep-enabled"}],
-                "head": {"sha": "abc123"},
-            }
-        if path == "/actions/runs/25763404168":
-            return run
-        raise AssertionError(f"unexpected GitHub API path: {path}")
-
-    def fake_paginated_github_api(repo, path, token, item_key, params=None):
-        if path == "/issues/1321/comments":
-            return comments
-        if path == "/pulls/1321/commits":
-            return [{"sha": "abc123"}]
-        if path == "/actions/runs/25763404168/artifacts":
-            return [{"name": "results_bmk"}]
-        raise AssertionError(f"unexpected paginated GitHub API path: {path}")
-
-    output_path = tmp_path / "outputs"
-    monkeypatch.setenv("GITHUB_TOKEN", "token")
-    monkeypatch.setattr(reuse.github, "api", fake_github_api)
-    monkeypatch.setattr(reuse.github, "paginate", fake_paginated_github_api)
-    monkeypatch.setattr(
-        reuse.sys,
-        "argv",
-        [
-            "find_reusable_sweep_run.py",
-            "--repo",
-            "SemiAnalysisAI/InferenceX",
-            "--commit-sha",
-            "merge-sha",
-            "--event-name",
-            "push",
-            "--ref",
-            "refs/heads/main",
-            "--github-output",
-            str(output_path),
-        ],
-    )
-
-    assert reuse.main() == 0
-
-    outputs = dict(line.split("=", 1) for line in output_path.read_text().splitlines())
     assert outputs["reuse-enabled"] == "true"
     assert outputs["reuse-source-run-id"] == "25763404168"
-
-
-@pytest.mark.parametrize("labels", [[], ["full-sweep-enabled"]])
-def test_main_resolves_no_arg_command_to_latest_head_sweep(monkeypatch, tmp_path, labels) -> None:
-    comments = [
-        {
-            "created_at": "2026-05-13T00:00:00Z",
-            "user": {"login": "maintainer"},
-            "body": "/reuse-sweep-run",
-        },
-    ]
-    run = {
-        "id": 25763404168,
-        "event": "pull_request",
-        "status": "completed",
-        "conclusion": "success",
-        "path": ".github/workflows/run-sweep.yml",
-        "pull_requests": [{"number": 1321}],
-        "run_attempt": 1,
-        "html_url": "https://github.com/SemiAnalysisAI/InferenceX/actions/runs/25763404168",
-        "head_sha": "abc123",
-    }
-
-    def fake_github_api(repo, path, token, params=None):
-        if path == "/commits/merge-sha/pulls":
-            return [{"number": 1321}]
-        if path == "/pulls/1321":
-            return {
-                "merged_at": "2026-05-13T00:01:00Z",
-                "labels": [{"name": name} for name in labels],
-                "head": {"sha": "abc123", "ref": "feature-branch"},
-            }
-        raise AssertionError(f"unexpected GitHub API path: {path}")
-
-    def fake_paginated_github_api(repo, path, token, item_key, params=None):
-        if path == "/issues/1321/comments":
-            return comments
-        if path == "/pulls/1321/commits":
-            return [{"sha": "abc123"}]
-        if path == "/actions/workflows/run-sweep.yml/runs":
-            assert params["branch"] == "feature-branch"
-            return [run]
-        if path == "/actions/runs/25763404168/artifacts":
-            return [{"name": "results_bmk"}]
-        raise AssertionError(f"unexpected paginated GitHub API path: {path}")
-
-    output_path = tmp_path / "outputs"
-    monkeypatch.setenv("GITHUB_TOKEN", "token")
-    monkeypatch.setattr(reuse.github, "api", fake_github_api)
-    monkeypatch.setattr(reuse.github, "paginate", fake_paginated_github_api)
-    monkeypatch.setattr(
-        reuse.sys,
-        "argv",
-        [
-            "find_reusable_sweep_run.py",
-            "--repo",
-            "SemiAnalysisAI/InferenceX",
-            "--commit-sha",
-            "merge-sha",
-            "--event-name",
-            "push",
-            "--ref",
-            "refs/heads/main",
-            "--github-output",
-            str(output_path),
-        ],
-    )
-
-    assert reuse.main() == 0
-
-    outputs = dict(line.split("=", 1) for line in output_path.read_text().splitlines())
-    assert outputs["reuse-enabled"] == "true"
-    assert outputs["reuse-source-run-id"] == "25763404168"
-    assert outputs["reuse-source-pr-number"] == "1321"
-    assert outputs["reuse-source-head-sha"] == "abc123"
 
 
 def test_main_no_arg_picks_run_for_older_pr_commit(monkeypatch, tmp_path) -> None:
@@ -807,11 +697,8 @@ def test_main_no_arg_picks_run_for_older_pr_commit(monkeypatch, tmp_path) -> Non
     }
 
     def fake_github_api(repo, path, token, params=None):
-        if path == "/commits/merge-sha/pulls":
-            return [{"number": 1347}]
         if path == "/pulls/1347":
             return {
-                "merged_at": "2026-05-13T00:01:00Z",
                 "labels": [{"name": "full-sweep-enabled"}],
                 "head": {
                     "sha": "f862cb8b126e2437ee793951919f40c23bba3a6f",
@@ -847,11 +734,15 @@ def test_main_no_arg_picks_run_for_older_pr_commit(monkeypatch, tmp_path) -> Non
             "--repo",
             "SemiAnalysisAI/InferenceX",
             "--commit-sha",
-            "merge-sha",
+            "f862cb8b126e2437ee793951919f40c23bba3a6f",
             "--event-name",
-            "push",
+            "pull_request",
+            "--event-action",
+            "synchronize",
+            "--pr-number",
+            "1347",
             "--ref",
-            "refs/heads/main",
+            "refs/pull/1347/merge",
             "--github-output",
             str(output_path),
         ],
@@ -860,127 +751,28 @@ def test_main_no_arg_picks_run_for_older_pr_commit(monkeypatch, tmp_path) -> Non
     assert reuse.main() == 0
 
     outputs = dict(line.split("=", 1) for line in output_path.read_text().splitlines())
-    assert outputs["reuse-enabled"] == "true"
+    assert outputs["skip-pr-sweep"] == "true"
     assert outputs["reuse-source-run-id"] == "25763466401"
     assert outputs["reuse-source-pr-number"] == "1347"
     assert outputs["reuse-source-head-sha"] == "f6b43f745a7df3653d677b30372b05d3bec6f153"
 
 
-def test_main_disables_reuse_without_pinned_comment(monkeypatch, tmp_path) -> None:
-    def fake_github_api(repo, path, token, params=None):
-        if path == "/commits/merge-sha/pulls":
-            return [{"number": 1321}]
-        raise AssertionError(f"unexpected GitHub API path: {path}")
+def test_main_publishes_nothing_when_the_squash_commit_has_no_pin(monkeypatch, tmp_path) -> None:
+    outputs = run_merge_ingest(monkeypatch, tmp_path, {
+        "/pulls/1321": merged_pr(),
+        "/commits/merge-sha": {"commit": {"message": "Add a config (#1321)"}},
+        "/actions/runs/25763404168": SWEEP_RUN,
+    }, {
+        **SWEEP_PAGES,
+        "/issues/1321/comments": [{
+            "created_at": "2026-05-13T00:00:00Z", "user": {"login": "maintainer"},
+            "body": "/use 25763404168",
+        }],
+    })
 
-    def fake_paginated_github_api(repo, path, token, item_key, params=None):
-        if path == "/issues/1321/comments":
-            return []
-        raise AssertionError(f"unexpected paginated GitHub API path: {path}")
-
-    output_path = tmp_path / "outputs"
-    monkeypatch.setenv("GITHUB_TOKEN", "token")
-    monkeypatch.setattr(reuse.github, "api", fake_github_api)
-    monkeypatch.setattr(reuse.github, "paginate", fake_paginated_github_api)
-    monkeypatch.setattr(
-        reuse.sys,
-        "argv",
-        [
-            "find_reusable_sweep_run.py",
-            "--repo",
-            "SemiAnalysisAI/InferenceX",
-            "--commit-sha",
-            "merge-sha",
-            "--event-name",
-            "push",
-            "--ref",
-            "refs/heads/main",
-            "--github-output",
-            str(output_path),
-        ],
-    )
-
-    assert reuse.main() == 0
-
-    outputs = dict(line.split("=", 1) for line in output_path.read_text().splitlines())
     assert outputs["reuse-enabled"] == "false"
-    assert outputs["reuse-source-pr-number"] == "1321"
-    assert outputs["reuse-reason"] == "PR #1321 has no /reuse-sweep-run authorization"
-
-
-def test_main_accepts_all_evals_with_non_canary_full_sweep_label(
-    monkeypatch,
-    tmp_path,
-) -> None:
-    comments = [
-        {
-            "created_at": "2026-05-13T00:00:00Z",
-            "user": {"login": "maintainer"},
-            "body": "/reuse-sweep-run 25763404168",
-        },
-    ]
-    run = {
-        "id": 25763404168,
-        "event": "pull_request",
-        "status": "completed",
-        "conclusion": "success",
-        "path": ".github/workflows/run-sweep.yml",
-        "pull_requests": [{"number": 1321}],
-        "run_attempt": 1,
-        "html_url": "https://github.com/SemiAnalysisAI/InferenceX/actions/runs/25763404168",
-        "head_sha": "abc123",
-    }
-
-    def fake_github_api(repo, path, token, params=None):
-        if path == "/commits/merge-sha/pulls":
-            return [{"number": 1321}]
-        if path == "/pulls/1321":
-            return {
-                "merged_at": "2026-05-13T00:01:00Z",
-                "labels": [
-                    {"name": "non-canary-full-sweep-enabled"},
-                    {"name": "all-evals"},
-                ],
-                "head": {"sha": "abc123"},
-            }
-        if path == "/actions/runs/25763404168":
-            return run
-        raise AssertionError(f"unexpected GitHub API path: {path}")
-
-    def fake_paginated_github_api(repo, path, token, item_key, params=None):
-        if path == "/issues/1321/comments":
-            return comments
-        if path == "/pulls/1321/commits":
-            return [{"sha": "abc123"}]
-        if path == "/actions/runs/25763404168/artifacts":
-            return [{"name": "results_bmk"}]
-        raise AssertionError(f"unexpected paginated GitHub API path: {path}")
-
-    output_path = tmp_path / "outputs"
-    monkeypatch.setenv("GITHUB_TOKEN", "token")
-    monkeypatch.setattr(reuse.github, "api", fake_github_api)
-    monkeypatch.setattr(reuse.github, "paginate", fake_paginated_github_api)
-    monkeypatch.setattr(
-        reuse.sys,
-        "argv",
-        [
-            "find_reusable_sweep_run.py",
-            "--repo",
-            "SemiAnalysisAI/InferenceX",
-            "--commit-sha",
-            "merge-sha",
-            "--event-name",
-            "push",
-            "--ref",
-            "refs/heads/main",
-            "--github-output",
-            str(output_path),
-        ],
-    )
-
-    assert reuse.main() == 0
-
-    outputs = dict(line.split("=", 1) for line in output_path.read_text().splitlines())
-    assert outputs["reuse-enabled"] == "true"
+    assert outputs["reuse-source-run-id"] == ""
+    assert "no reuse pin" in outputs["reuse-reason"]
 
 
 @pytest.mark.parametrize("incompatible_label", ["evals-only", "agentx-fast"])
@@ -989,57 +781,11 @@ def test_main_rejects_incompatible_label_for_reuse(
     tmp_path,
     incompatible_label,
 ) -> None:
-    comments = [
-        {
-            "created_at": "2026-05-13T00:00:00Z",
-            "user": {"login": "maintainer"},
-            "body": "/reuse-sweep-run 25763404168",
-        },
-    ]
-
-    def fake_github_api(repo, path, token, params=None):
-        if path == "/commits/merge-sha/pulls":
-            return [{"number": 1321}]
-        if path == "/pulls/1321":
-            return {
-                "merged_at": "2026-05-13T00:01:00Z",
-                "labels": [
-                    {"name": "full-sweep-enabled"},
-                    {"name": incompatible_label},
-                ],
-                "head": {"sha": "abc123"},
-            }
-        raise AssertionError(f"unexpected GitHub API path: {path}")
-
-    def fake_paginated_github_api(repo, path, token, item_key, params=None):
-        if path == "/issues/1321/comments":
-            return comments
-        raise AssertionError(f"unexpected paginated GitHub API path: {path}")
-
-    output_path = tmp_path / "outputs"
-    monkeypatch.setenv("GITHUB_TOKEN", "token")
-    monkeypatch.setattr(reuse.github, "api", fake_github_api)
-    monkeypatch.setattr(reuse.github, "paginate", fake_paginated_github_api)
-    monkeypatch.setattr(
-        reuse.sys,
-        "argv",
-        [
-            "find_reusable_sweep_run.py",
-            "--repo",
-            "SemiAnalysisAI/InferenceX",
-            "--commit-sha",
-            "merge-sha",
-            "--event-name",
-            "push",
-            "--ref",
-            "refs/heads/main",
-            "--github-output",
-            str(output_path),
-        ],
-    )
-
     with pytest.raises(
         RuntimeError,
         match=rf"reuse-incompatible.*{incompatible_label}",
     ):
-        reuse.main()
+        run_merge_ingest(monkeypatch, tmp_path, {
+            "/pulls/1321": merged_pr(["full-sweep-enabled", incompatible_label]),
+            "/commits/merge-sha": squash_commit(25763404168, 3),
+        }, {})

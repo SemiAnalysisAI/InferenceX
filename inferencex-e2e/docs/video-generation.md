@@ -134,8 +134,9 @@ Run Sweep's `video-reuse-check` job runs the same validation before merge. On ea
 to a same-repository PR with an accepted `/use`, it plans the PR merge ref and validates
 the pinned run against it, so a video row changed after the sweep fails on the PR.
 `merge_with_reuse` waits for it. A merge with no push after `/use`, and a fork PR, are
-checked only by Merge Ingest. To clear a failure, remove and re-add the primary sweep
-label to sweep the current head, then `/use` the new run.
+checked only by Merge Ingest. Merge Ingest validates the run at the attempt the squash
+commit pins, so a later attempt of the run is never published. To clear a failure, remove
+and re-add the primary sweep label to sweep the current head, then `/use` the new run.
 
 After authorized reuse and merge, Merge Ingest uploads `video-publication-selection.json`
 as the `video-publication-selection` artifact. Its version 1 payload records

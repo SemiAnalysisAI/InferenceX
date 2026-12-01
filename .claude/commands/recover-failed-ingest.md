@@ -209,11 +209,15 @@ skipped. Merge only with explicit authorization; never bypass failed or pending
 checks. Admin merge is allowed only when passing checks leave repository policy as
 the sole blocker. Do not use `merge_with_reuse` here. It posts its own
 `/use <run_id>` chosen from the recovery PR's commits, which supersedes the pinned
-source and finds no sweep. Merge directly:
+source and finds no sweep. Merge Ingest publishes only the run the squash commit pins,
+so merge directly with the pin trailers as the commit body:
 
 ```bash
+HEAD_SHA=$(gh pr view "$RECOVERY_PR" -R SemiAnalysisAI/InferenceX --json headRefOid --jq .headRefOid)
 gh pr merge "$RECOVERY_PR" -R SemiAnalysisAI/InferenceX --squash --admin \
-  --match-head-commit "$(git rev-parse HEAD)"
+  --match-head-commit "$HEAD_SHA" --body "Reuse-Run-Id: $SOURCE_RUN_ID
+Reuse-Run-Attempt: $SOURCE_RUN_ATTEMPT
+Reuse-Head-Sha: $HEAD_SHA"
 ```
 
 ## Verify the exact publication
