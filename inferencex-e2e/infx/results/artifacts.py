@@ -94,23 +94,6 @@ def benchmark_key(row: dict[str, Any]) -> tuple[Any, ...]:
     )
 
 
-def actual_benchmark_key_rows(
-    artifacts_dir: Path,
-) -> list[tuple[Any, ...]]:
-    """Build actual fixed-sequence identity rows from results_bmk."""
-    paths = (artifacts_dir / "results_bmk").glob("*.json")
-    return [
-        benchmark_key(row)
-        for _, row in json_rows(paths)
-        if row.get("scenario_type") != "agentic-coding"
-    ]
-
-
-def actual_benchmark_keys(artifacts_dir: Path) -> set[tuple[Any, ...]]:
-    """Build the set of actual fixed-sequence identities."""
-    return set(actual_benchmark_key_rows(artifacts_dir))
-
-
 def freeze_identity_value(value: Any) -> Any:
     """Convert nested JSON values into deterministic, hashable identities."""
     if isinstance(value, dict):
@@ -215,22 +198,6 @@ def superseded_attempt_files(paths: Iterable[Path]) -> set[Path]:
     }
 
 
-def agentic_keys_from_paths(paths: Iterable[Path]) -> list[tuple[Any, ...]]:
-    """Build agentic identity rows from aggregate or point-result paths."""
-    return [
-        agentic_key(row)
-        for _, row in json_rows(paths)
-        if row.get("scenario_type") == "agentic-coding"
-    ]
-
-
-def actual_agentic_keys(artifacts_dir: Path) -> set[tuple[Any, ...]]:
-    """Build actual agentic identities from aggregate and point results."""
-    paths = list((artifacts_dir / "results_bmk").glob("*.json"))
-    paths.extend(agentic_point_files(artifacts_dir))
-    return set(agentic_keys_from_paths(paths))
-
-
 def validate_identity_set(
     label: str,
     expected: set[tuple[Any, ...]],
@@ -273,12 +240,3 @@ def duplicate_identity_errors(
     if len(duplicates) > 20:
         errors.append(f"  ... and {len(duplicates) - 20} more identities")
     return errors
-
-
-def validate_run_stats(artifacts_dir: Path, required: bool) -> list[str]:
-    """Return an error when ``required`` and ``artifacts_dir`` holds no run-stats JSON, else []."""
-    if not required:
-        return []
-    if list((artifacts_dir / "run-stats").glob("*.json")):
-        return []
-    return ["missing run-stats artifact for fixed-sequence benchmarks"]
