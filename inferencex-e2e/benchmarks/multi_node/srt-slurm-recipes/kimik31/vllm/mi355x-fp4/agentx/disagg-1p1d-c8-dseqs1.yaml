@@ -125,7 +125,6 @@ roles:
       VLLM_ROCM_K31_LATENT_UP_PROJ_DP: '1'
       VLLM_ROCM_K31_SHARED_EXPERT_DP: '1'
       VLLM_ROCM_MEM_HEADROOM_GIB: '8'
-      NCCL_BUFFSIZE: '1048576'
       VLLM_ROCM_DCP_A2A_CHUNK_ROWS: '2048'
       VLLM_ROCM_DCP_KVGATHER_CHUNK_BYTES: '536870912'
       VLLM_ROCM_DCP_AITER_ALLGATHER: '1'
@@ -170,7 +169,7 @@ roles:
       block-size: 64
       enable-prompt-tokens-details: true
       moe-backend: auto
-      gpu-memory-utilization: 0.95
+      gpu-memory-utilization: 0.94
       max-num-seqs: 1
       max-num-batched-tokens: 512
       additional-config: '{"kda_prefill_backend":"fused","decode_backend":"latency_specialized"}'
