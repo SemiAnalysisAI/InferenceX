@@ -163,6 +163,26 @@ jobs:
                   pattern: '{h3-results-*,video-sweep-manifest}'
                   path: video-artifacts
 
+            # A re-run that starts after "Resolve reused sweep" can upload under an earlier attempt's
+            # name. A run still completed at the pinned attempt here has uploaded nothing since the merge.
+            - name: Require the pinned attempt after the download
+              if: steps.plan.outputs.video == 'true'
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  PULL_REQUEST: ${{ steps.merged.outputs.number }}
+              run: |
+                  source "$GITHUB_WORKSPACE/inferencex-e2e/benchmarks/check_env.sh"
+                  check_env_vars GITHUB_REPOSITORY GITHUB_SHA GITHUB_EVENT_NAME GITHUB_REF RUNNER_TEMP PULL_REQUEST
+                  python3 -m infx.workflows.reuse \
+                    --repo "${GITHUB_REPOSITORY}" \
+                    --commit-sha "${GITHUB_SHA}" \
+                    --event-name "${GITHUB_EVENT_NAME}" \
+                    --ref "${GITHUB_REF}" \
+                    --workflow-id "run-sweep.yml" \
+                    --pr-number "${PULL_REQUEST}" \
+                    --github-output "$RUNNER_TEMP/reuse-recheck"
+                  grep -qx 'reuse-enabled=true' "$RUNNER_TEMP/reuse-recheck"
+
             - name: Validate reused video coverage
               if: steps.plan.outputs.video == 'true'
               env:
