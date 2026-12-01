@@ -179,7 +179,8 @@ override_tp8_c1:
         tensor-parallel-size: 8
         expert-parallel-size: 1
         # The gfx950 monokernel serves verify steps of one or two running requests (4 or 8 rows).
-        # Its NextN draft needs a power-of-two draft width, so MTP runs 3/1/4 here, and it
+        # Its NextN draft's row-table Triton kernel (tl.arange) needs a power-of-two draft
+        # width, so MTP runs 3/1/4 here (5/1/6 fails to compile), and the monokernel
         # accepts only the aiter/auto MoE runner.
         enable-amd-monokernel: true
         speculative-num-steps: 3
@@ -199,7 +200,8 @@ override_tp8_c2:
         tensor-parallel-size: 8
         expert-parallel-size: 1
         # The gfx950 monokernel serves verify steps of one or two running requests (4 or 8 rows).
-        # Its NextN draft needs a power-of-two draft width, so MTP runs 3/1/4 here, and it
+        # Its NextN draft's row-table Triton kernel (tl.arange) needs a power-of-two draft
+        # width, so MTP runs 3/1/4 here (5/1/6 fails to compile), and the monokernel
         # accepts only the aiter/auto MoE runner.
         enable-amd-monokernel: true
         speculative-num-steps: 3
@@ -219,7 +221,8 @@ override_tp8_c4:
         tensor-parallel-size: 8
         expert-parallel-size: 1
         # The gfx950 monokernel serves verify steps of one or two running requests (4 or 8 rows).
-        # Its NextN draft needs a power-of-two draft width, so MTP runs 3/1/4 here, and it
+        # Its NextN draft's row-table Triton kernel (tl.arange) needs a power-of-two draft
+        # width, so MTP runs 3/1/4 here (5/1/6 fails to compile), and the monokernel
         # accepts only the aiter/auto MoE runner.
         enable-amd-monokernel: true
         speculative-num-steps: 3
