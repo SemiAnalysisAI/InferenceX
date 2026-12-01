@@ -22,8 +22,10 @@ import subprocess
 import sys
 
 repository, commit, checkout, package, source = sys.argv[1:]
-if subprocess.run(["git", "ls-remote", "--exit-code", repository, commit], capture_output=True).returncode:
-    raise SystemExit("ERROR: exact public package revision is not on an advertised repository branch/tag")
+result = subprocess.run(["git", "ls-remote", "--exit-code", repository, "refs/heads/main"],
+                        capture_output=True, text=True, check=True)
+if result.stdout != f"{commit}\trefs/heads/main\n":
+    raise SystemExit("ERROR: public main-branch commit does not match the reviewed recipe pin")
 out = Path(checkout)
 if out.exists():
     raise SystemExit("ERROR: public source cache already exists; refusing to reuse an unchecked checkout")
