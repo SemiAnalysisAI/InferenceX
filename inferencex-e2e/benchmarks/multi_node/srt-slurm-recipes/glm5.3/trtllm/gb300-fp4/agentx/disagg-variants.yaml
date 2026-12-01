@@ -343,14 +343,15 @@ override_5p1d_dep16_c260_b16_mtp3:
     env:
       DYN_ROUTER_SESSION_AFFINITY_TTL_SECS: '14400'
       DYN_ROUTER_SESSION_AFFINITY_MODE: soft
-    worker_selection:
-      decode: decode-least-loaded
-      instances:
-        - name: decode-least-loaded
-          type: dynamo-two-tier-cost-fn
-          parameters:
-            balance_abs_threshold: 1
-            balance_rel_threshold: 1.1
+    router_policy_config:
+      worker_selection:
+        decode: decode-least-loaded
+        instances:
+          - name: decode-least-loaded
+            type: dynamo-two-tier-cost-fn
+            parameters:
+              balance_abs_threshold: 1
+              balance_rel_threshold: 1.1
   roles:
     prefill:
       nodes: 5
