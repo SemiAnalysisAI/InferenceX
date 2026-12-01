@@ -13610,3 +13610,13 @@
     - "The new points store the KV cache in FP8 E4M3 (kv-cache-dtype fp8_e4m3) and add HiCache with hicache-size 50 per rank, kernel IO backend, page_first layout and write_back policy. Every other server setting is the tp2 recipe; admission and decode CUDA graphs are 2x CONC (32, 40, 48)."
     - "No patch, no setup script and no new image."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5297
+
+- config-keys:
+    - minimaxm31flash-fp4-gb300-dynamo-sglang-agentic-dspark-agg
+    - minimaxm31flash-fp4-gb300-dynamo-sglang-agentic-dspark-disagg
+  description:
+    - "Move both keys to lmsysorg/sglang:nightly-cu134-20261121-5f5ef46-arm64@sha256:6f3b855f7569306698db965b7dc81987f2de9251910fa36b4280e7a266cb2f03 with Dynamo router 1.8.0.dev20261121. SGLang 1.0 sets attention DP with attn-dp-size, so the recipes replace data-parallel-size plus enable-dp-attention with it."
+    - "Aggregated: keep TP4 at concurrency 1 (monokernel), 4, 8 and 16; drop the plain TP4 c1 point and the four HiCache points (TP4 c24, TP2 c40 twice, TP2 c44)."
+    - "Disaggregated: replace the DEP2-prefill HiCache points with DEP4 prefill and one DEP16 decode worker (stream interval 20) on the SGLang unified-cache external linker backed by Mooncake, in prefetch mode: 3P at concurrency 500, 4P at 680, 6P at 900. Each prefill rank mounts a 190 GB Mooncake segment and each decode node runs four 190 GB stores; the infra node holds no store."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5021
+  scenario-type: [agentic-coding]
