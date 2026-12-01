@@ -26,7 +26,7 @@ AL 取决于工作负载：草稿模型的预测在某些领域比其他领域�
 
 对于 Qwen3.5 的 srt-slurm 启动，srt 驱动会运行 `infx/srt_slurm/synthetic_acceptance.py` 连接器，在应用调用方覆盖设置后，根据生成角色的 `speculative-num-steps` 和 `THINKING_MODE` 选择已提交的曲线。验证 token 不计为额外的 MTP 步数。对于采用合成接受的 SGLang MTP 吞吐测试，如果生成角色缺少 `speculative-num-draft-tokens`，或者其值不是等于 `speculative-num-steps + 1` 的整数，连接器会拒绝启动。无需手动设置接受长度。仅评测运行会移除合成设置并使用真实验证。
 
-TokenSpeed MTP 和 DSPARK 配置同样根据 `speculative-num-steps` 自动选择黄金 AL，要求
+TokenSpeed MTP、DFLASH 和 DSPARK 配置同样根据 `speculative-num-steps` 自动选择黄金 AL，要求
 `speculative-num-draft-tokens` 等于步数加一，且 `speculative-eagle-topk: 1`。
 DSPARK 配置设置 `enable-speculative-sampling: true` 时为 `probabilistic` 草稿采样，
 未设置时为 `greedy`；设置了 `speculative-rejection-sample-method` 时以其为验证器。
@@ -34,8 +34,9 @@ DSPARK 配置设置 `enable-speculative-sampling: true` 时为 `probabilistic` �
 `sampling-backend: greedy`，并移除 `enable-speculative-sampling` 和
 `speculative-rejection-sample-method`：greedy 采样器不接受采样验证，合成接受长度也与块验证冲突。
 仅评测和固定序列长度运行会移除该接受长度并进行真实验证：MTP 使用
-`sampling-backend: flashinfer`，DSPARK 保留配置自身与平台相关的验证设置。
-TokenSpeed 连接器接受显式 MTP 和 DSPARK 参数，拒绝其他投机算法和 JSON `speculative-config` 简写。
+`sampling-backend: flashinfer`，DFLASH 使用 `sampling-backend: triton` 和
+`enable-speculative-sampling: true`，DSPARK 保留配置自身与平台相关的验证设置。
+TokenSpeed 连接器接受显式 MTP、DFLASH 和 DSPARK 参数，拒绝其他投机算法和 JSON `speculative-config` 简写。
 
 vLLM 通过合成拒绝采样支持这一策略。例如，EAGLE3 运行可以通过 `synthetic_acceptance_length` 注入所选 YAML 值：
 
@@ -178,7 +179,7 @@ gh workflow run speedbench-al.yml \
 
 - 不要在 SRT 方案、主配置或启动器中硬编码合成接受长度，也不要手动添加 `SYNTHETIC_ACCEPTANCE_LENGTH`、vLLM `synthetic_acceptance_length`、SGLang `SGLANG_SIMULATE_ACC_LEN` 或 TRT-LLM `TLLM_SPEC_DECODE_FORCE_NUM_ACCEPTED_TOKENS` 设置。上文的引擎示例展示的是连接器注入的内容，而不是方案应设置的内容。
 - 通过 srt 驱动（`infx/launch/drivers/srt/`）提交方案。它会运行 [`infx/srt_slurm` 连接器](../srt_slurm/synthetic_acceptance.py)，以原生 SRT `--set` / `--unset` 覆盖应用设置。直接调用上游 `srtctl` 会跳过这一选择。
-- 在方案中显式保留投机方法、draft 模型、draft token 数和相关采样设置。连接器会在调用方覆盖之后，把生成角色（decode，否则为 aggregated）的设置与 `MODEL_PREFIX` 和 `THINKING_MODE` 组合来选择曲线。Kimi DSpark 需将 `draft_sample_method` 设为 `greedy` 或 `probabilistic`。
+- 在方案中显式保留投机方法、draft 模型、draft token 数和相关采样设置。连接器会在调用方覆盖之后，把生成角色（decode，否则为 aggregated）的设置与 `MODEL_PREFIX` 和 `THINKING_MODE` 组合来选择曲线。Kimi DSpark 需将 `draft_sample_method` 设为 `greedy` 或 `probabilistic`；TRT-LLM DSpark 的 `speculative_config` 设置 `use_rejection_sampling: true` 时为 `probabilistic` 草稿采样，未设置时为 `greedy`。
 - 仅评测和非 AgentX 运行使用真实验证，连接器会移除陈旧的合成设置。非投机角色不会收到模拟设置。`RUN_EVAL` 不会关闭吞吐部分的模拟。
 - 缺少黄金曲线或 draft 长度未测量时，会在提交前失败。新组合应补充实测黄金数据，而不是使用猜测或硬编码的长度。
 
