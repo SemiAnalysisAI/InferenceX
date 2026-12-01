@@ -9356,7 +9356,7 @@ wan22-bf16-h100-sglang-video:
         set: release-v1
         search-space:
           - gpus: 4
-            srt-recipe: video/agg-cfg2-ulysses2.yaml
+            srt-recipe: video/agg-ulysses4.yaml
             conc-list: [1]
           - gpus: 8
             srt-recipe: video/agg-cfg2-ulysses4.yaml

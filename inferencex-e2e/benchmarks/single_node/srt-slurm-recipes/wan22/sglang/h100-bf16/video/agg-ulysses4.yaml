@@ -1,5 +1,5 @@
 schema: 2
-name: wan22-sglang-agg-cfg2-ulysses2
+name: wan22-sglang-agg-ulysses4
 
 resources:
   gpu_type: h100
@@ -24,11 +24,13 @@ services:
       - "{model_revision}"
       - --num-gpus
       - "{gpus_per_node}"
-      # Deployment only: CFG branches on two GPU groups, Ulysses sequence parallelism within each.
+      # Deployment only: CFG branches run one after the other and Ulysses splits the sequence over all
+      # four GPUs. With CFG on two GPU pairs, 720P activations overflow the 12.8 GB that two 26.6 GB
+      # transformers leave free on an 80 GB card.
       - --cfg-parallel-size
-      - "2"
+      - "1"
       - --ulysses-degree
-      - "2"
+      - "4"
       - --tp-size
       - "1"
       - --encoder-parallel
