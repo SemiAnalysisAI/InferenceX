@@ -2,7 +2,7 @@
 
 InferenceX owns the recipes in this directory. For every NVIDIA srt-slurm launch, the srt driver ([`infx/launch/drivers/srt/checkout.py`](../../../infx/launch/drivers/srt/checkout.py)) makes a job-local Git clone of the pinned submodule and copies this entire tree into `recipes/`. It records the actual revision in `srt-slurm-sha.txt`; power lanes copy that revision into `power-producer-sha.txt` for result validation.
 
-The shared version is the Git submodule pointer at [`utils/srt-slurm`](../../../utils/srt-slurm), currently [`82c557f2c9cb754af0f33c85a3eb7ab8fea2d2d5`](https://github.com/NVIDIA/srt-slurm/commit/82c557f2c9cb754af0f33c85a3eb7ab8fea2d2d5) ([v2.74.1](https://github.com/NVIDIA/srt-slurm/releases/tag/v2.74.1)). Update that submodule pointer when upgrading, then run the recipe and integration checks. Do not add model-specific checkout branches to launchers.
+The shared version is the Git submodule pointer at [`utils/srt-slurm`](../../../utils/srt-slurm), currently [`9736dd51a3c4facd93a1c2db169b640a4507823f`](https://github.com/NVIDIA/srt-slurm/commit/9736dd51a3c4facd93a1c2db169b640a4507823f) ([v2.79.0](https://github.com/NVIDIA/srt-slurm/releases/tag/v2.79.0)). Update that submodule pointer when upgrading, then run the recipe and integration checks. Do not add model-specific checkout branches to launchers.
 
 InferenceX requires srt-slurm 2.0 or newer and `schema: 2` recipes. Legacy recipe layouts are unsupported; migrate them before adding them to this tree.
 
