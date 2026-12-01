@@ -557,6 +557,44 @@ dsr1-fp8-mi355x-sglang-disagg-mtp:
           ep: 1
           dp-attn: false
 
+dsr1-fp4-mi355x-sglang-disagg-tbo-ab:
+  image: lmsysorg/sglang-rocm:v0.5.17-rocm720-mi35x-20260809
+  model: amd/DeepSeek-R1-0528-MXFP4-v2
+  model-prefix: dsr1
+  runner: cluster:mi355x-amds
+  precision: fp4
+  framework: sglang-disagg
+  router: { name: sglang-router, version: "0.3.2" }
+  kv-p2p-transfer: mori
+  multinode: true
+  disagg: true
+  srt-recipe-dir: dsr1/sglang/mi355x-fp4/8k1k
+  scenarios:
+    fixed-seq-len:
+    - isl: 8192
+      osl: 1024
+      search-space:
+      - spec-decoding: "none"
+        conc-list: [128, 256, 512]
+        srt-recipe: disagg-variants.yaml:override_stp_1p1d_dep8
+        prefill:
+          num-worker: 1
+          gpus-per-worker: 8
+          tp: 8
+          ep: 8
+          dp-attn: true
+        decode: {num-worker: 1, gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true}
+      - spec-decoding: "none"
+        conc-list: [128, 256, 512]
+        srt-recipe: disagg-variants.yaml:override_stp_1p1d_dep8_decode_no_tbo
+        prefill:
+          num-worker: 1
+          gpus-per-worker: 8
+          tp: 8
+          ep: 8
+          dp-attn: true
+        decode: {num-worker: 1, gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true}
+
 dsr1-fp4-mi355x-sglang-disagg:
   image: lmsysorg/sglang-rocm:v0.5.17-rocm720-mi35x-20260809
   model: amd/DeepSeek-R1-0528-MXFP4-v2
