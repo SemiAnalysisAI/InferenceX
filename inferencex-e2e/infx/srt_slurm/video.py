@@ -489,7 +489,7 @@ def bind_video(
             raise ValueError("fairness workload requires --disable-conditioning-cache")
     elif service["env"].get("OMNI_DIFFUSION_PROMPT_EMBED_CACHE") != "0":
         raise ValueError("fairness workload requires OMNI_DIFFUSION_PROMPT_EMBED_CACHE=0")
-    revision = str((service.get("env") or {}).get("VIDEO_RUNTIME_REVISION", ""))
+    revision = service["env"].get("VIDEO_RUNTIME_REVISION", "")
     if not _REVISION.fullmatch(revision):
         raise ValueError("video service requires a pinned VIDEO_RUNTIME_REVISION")
     reviewed = _REVIEWED[runtime]
