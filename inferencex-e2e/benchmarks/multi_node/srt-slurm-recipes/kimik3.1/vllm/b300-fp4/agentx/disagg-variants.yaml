@@ -215,8 +215,7 @@ base:
       AIPERF_DYNAMO_SESSION_TIMEOUT_SECONDS: "14400"
 
 # Concurrency 1: DSpark drafts 7 tokens; decode graphs cover 8 to 64 rows. With 7 draft tokens the draft's
-# sliding-window KV group has 1536-token blocks, so prefix matches use 1536-token units. Decode turns on the
-# image's small-batch decode kernels (the K31_* switches of the latency_specialized backend).
+# sliding-window KV group has 1536-token blocks, so prefix matches use 1536-token units.
 override_1p1d_k7:
   roles:
     prefill: &override_1p1d_k7_prefill
@@ -226,46 +225,6 @@ override_1p1d_k7:
         speculative-config: &spec_k7 '{"model":"Inferact/Kimi-K3.1-Pro-DSpark","revision":"e4e6e6261e9f8b6d5f249f9627eb6b109d762d5f","method":"dspark","num_speculative_tokens":7,"draft_sample_method":"probabilistic","rejection_sample_method":"block"}'
     decode: &override_1p1d_k7_decode
       nodes: 1
-      env:
-        <<: &ll_decode_env
-          K31_DCPV8: "1"
-          K31_E32: "1"
-          K31_EXP8: "1"
-          K31_EXP8W: "1"
-          K31_KDA8: "1"
-          K31_KDA8_LEAN: "12:1-8"
-          K31_KDA8_TABLE: "12:1-8;6:1"
-          K31_NP1: "1"
-          K31_NP1_MAX_REQS: "8"
-          K31_S20J: "1"
-          K31_S20OPU: "1"
-          K31_S20QAF: "1"
-          K31_S21E32W: "16"
-          K31_S21N8: "1"
-          K31_S21T8M: "1"
-          K31_S21T8T: "1"
-          K31_S21W40: "1"
-          K31_S22DG: "1"
-          K31_S22IP: "1"
-          K31_S22LC: "1"
-          K31_S22SP: "1"
-          K31_S22T56: "1"
-          K31_S23DR: "1"
-          K31_S23G4: "1"
-          K31_S23KS: "1"
-          K31_S24FM: "1"
-          K31_S31AR: "1"
-          K31_S31DG: "1"
-          K31_S31FC: "1"
-          K31_S31MK: "1"
-          K31_T8M: "1"
-          K31_T8T: "1"
-          K31_T8T_POLL0: "1"
-          K31_T8T_SD15: "1"
-          K31_T8T_VOTE: "1"
-          K31_TCS: "1"
-          K31_TCS45: "1"
-          K31_W112: "1"
       args: &override_1p1d_k7_decode_args
         prefix-match-unit: 1536
         max-cudagraph-capture-size: 64
@@ -299,10 +258,6 @@ override_1p3d_k5:
         speculative-config: &spec_k5 '{"model":"Inferact/Kimi-K3.1-Pro-DSpark","revision":"e4e6e6261e9f8b6d5f249f9627eb6b109d762d5f","method":"dspark","num_speculative_tokens":5,"draft_sample_method":"probabilistic","rejection_sample_method":"block"}'
     decode: &override_1p3d_k5_decode
       nodes: 3
-      env:
-        <<: *ll_decode_env
-        # Lays the small-batch decode kernels out for the 6 verify rows of 5 draft tokens.
-        K31_S30K: "6"
       args: &override_1p3d_k5_decode_args
         max-cudagraph-capture-size: 384
         compilation-config: '{"cudagraph_capture_sizes":[6,12,18,24,30,36,42,48,54,60,66,72,78,84,90,96,102,108,114,120,126,132,138,144,150,156,162,168,174,180,186,192,198,204,210,216,222,228,234,240,246,252,258,264,270,276,282,288,294,300,306,312,318,324,330,336,342,348,354,360,366,372,378,384]}'
@@ -327,23 +282,19 @@ override_1p3d_k5_eval:
         dyn-reasoning-parser: kimi_k3
         dyn-enable-structural-tag: true
 
-# One prefill and two decode workers; DSpark drafts 4 tokens. Decode turns on the image's small-batch
-# decode kernels. Prefill turns on expert-parallel load balancing (EPLB, no redundant experts) and raises the
+# One prefill and two decode workers; DSpark drafts 4 tokens. Prefill turns on expert-parallel load balancing (EPLB, no redundant experts) and raises the
 # indexer logits budget to 4096 MB (VLLM_SPARSE_INDEXER_MAX_LOGITS_MB), as at 2P3D c264 and 4P5D c640.
 override_1p2d_k4:
   roles:
     prefill: &override_1p2d_k4_prefill
       nodes: 1
       env:
-        # Lighter host-side work per eager prefill step; same outputs.
-        K31_CPU1: "1"
         VLLM_SPARSE_INDEXER_MAX_LOGITS_MB: "4096"
       args: &override_1p2d_k4_prefill_args
         enable-eplb: true
         eplb-config: '{"window_size":1000,"step_interval":1500,"num_redundant_experts":0,"log_balancedness":true,"log_balancedness_interval":50}'
     decode: &override_1p2d_k4_decode
       nodes: 2
-      env: *ll_decode_env
       args: &override_1p2d_k4_decode_args {}
 
 override_1p2d_k4_eval:
@@ -371,32 +322,20 @@ override_1p2d_k4_eval:
 # chunks compute the logits in fewer calls; the frontend sends each request to the least-loaded decode
 # worker with no session affinity. Prefill turns on expert-parallel load balancing
 # (EPLB, no redundant experts): it moves experts between ranks every 1500 steps from the last 1000 steps' load,
-# so the busiest rank waits less; the computation is the same. Prefill and decode use 704-token prefix-match
-# units with sub-block sliding-window KV hits and the DSpark draft's tail hit rule, as at 4P5D c640. Decode
-# runs the MoE of steps above 128 rows on the image's TRT-LLM MoE engine (VLLM_K31_WIDE_ENGINES); steps of up
-# to 128 rows keep the default engine, and both engines use the checkpoint's MXFP4 weights.
+# so the busiest rank waits less; the computation is the same.
 override_2p3d_k5:
   roles:
     prefill: &override_2p3d_k5_prefill
       nodes: 2
       env:
-        K31_CPU1: "1"
-        VLLM_SWA_FINE_GRAINED_HITS: "1"
-        VLLM_DFLASH_SWA_TAIL_HITS: "1"
         VLLM_SPARSE_INDEXER_MAX_LOGITS_MB: "4096"
       args: &override_2p3d_k5_prefill_args
         speculative-config: *spec_k5
-        prefix-match-unit: 704
         enable-eplb: true
         eplb-config: '{"window_size":1000,"step_interval":1500,"num_redundant_experts":0,"log_balancedness":true,"log_balancedness_interval":50}'
     decode: &override_2p3d_k5_decode
       nodes: 3
-      env:
-        VLLM_SWA_FINE_GRAINED_HITS: "1"
-        VLLM_DFLASH_SWA_TAIL_HITS: "1"
-        VLLM_K31_WIDE_ENGINES: "65-1024:trtllm"
       args: &override_2p3d_k5_decode_args
-        prefix-match-unit: 704
         gpu-memory-utilization: 0.98
         max-num-seqs: 128
         no-enable-flashinfer-autotune: null
@@ -432,9 +371,6 @@ override_4p5d_k5:
   roles:
     prefill: &override_4p5d_k5_prefill
       nodes: 4
-      env:
-        # Lighter host-side work per eager prefill step; same outputs.
-        K31_CPU1: "1"
       args: &override_4p5d_k5_prefill_args
         speculative-config: *spec_k5
     decode: &override_4p5d_k5_decode
@@ -468,49 +404,38 @@ override_4p5d_k5_eval:
         dyn-reasoning-parser: kimi_k3
         dyn-enable-structural-tag: true
 
-# Concurrency 640: the 4P5D settings with 704-token prefix-match units. Sliding-window KV hits use sub-block
-# hash units (VLLM_SWA_FINE_GRAINED_HITS) and the DSpark draft's tail hit rule (VLLM_DFLASH_SWA_TAIL_HITS),
-# so the draft's sliding-window group keeps prefix-cache hits at 704-token granularity. Prefill turns on
-# expert-parallel load balancing (EPLB, no redundant experts): it moves experts between ranks every 1500 steps
+# Concurrency 640: the 4P5D settings. Prefill turns on expert-parallel load balancing (EPLB, no redundant experts): it moves experts between ranks every 1500 steps
 # from the last 1000 steps' load, so the busiest rank waits less; the computation is the same. Prefill raises
 # the indexer logits budget to 4096 MB (VLLM_SPARSE_INDEXER_MAX_LOGITS_MB), as at 2P3D c264.
-override_4p5d_k5_pmu704:
+override_4p5d_k5_eplb:
   roles:
-    prefill: &override_4p5d_k5_pmu704_prefill
+    prefill: &override_4p5d_k5_eplb_prefill
       <<: *override_4p5d_k5_prefill
       env:
-        K31_CPU1: "1"
-        VLLM_SWA_FINE_GRAINED_HITS: "1"
-        VLLM_DFLASH_SWA_TAIL_HITS: "1"
         VLLM_SPARSE_INDEXER_MAX_LOGITS_MB: "4096"
-      args: &override_4p5d_k5_pmu704_prefill_args
+      args: &override_4p5d_k5_eplb_prefill_args
         <<: *override_4p5d_k5_prefill_args
-        prefix-match-unit: 704
         enable-eplb: true
         eplb-config: '{"window_size":1000,"step_interval":1500,"num_redundant_experts":0,"log_balancedness":true,"log_balancedness_interval":50}'
-    decode: &override_4p5d_k5_pmu704_decode
+    decode: &override_4p5d_k5_eplb_decode
       <<: *override_4p5d_k5_decode
-      env:
-        VLLM_SWA_FINE_GRAINED_HITS: "1"
-        VLLM_DFLASH_SWA_TAIL_HITS: "1"
-      args: &override_4p5d_k5_pmu704_decode_args
+      args: &override_4p5d_k5_eplb_decode_args
         <<: *override_4p5d_k5_decode_args
-        prefix-match-unit: 704
 
-override_4p5d_k5_pmu704_eval:
+override_4p5d_k5_eplb_eval:
   roles:
     prefill:
-      <<: *override_4p5d_k5_pmu704_prefill
+      <<: *override_4p5d_k5_eplb_prefill
       args:
-        <<: *override_4p5d_k5_pmu704_prefill_args
+        <<: *override_4p5d_k5_eplb_prefill_args
         reasoning-parser: kimi_k3
         dyn-tool-call-parser: kimi_k3
         dyn-reasoning-parser: kimi_k3
         dyn-enable-structural-tag: true
     decode:
-      <<: *override_4p5d_k5_pmu704_decode
+      <<: *override_4p5d_k5_eplb_decode
       args:
-        <<: *override_4p5d_k5_pmu704_decode_args
+        <<: *override_4p5d_k5_eplb_decode_args
         reasoning-parser: kimi_k3
         dyn-tool-call-parser: kimi_k3
         dyn-reasoning-parser: kimi_k3
