@@ -185,101 +185,6 @@ dsr1-fp8-mi355x-sglang-mtp:
         srt-recipe: 8k1k.yaml
         cpu-power: true
 
-# MI355X FP8 AgentX, TP4 only. The grid follows the TP4 band of the B200 FP8
-# AgentX arm so the two SKUs are directly comparable point for point, with the
-# HiCache band extended to concurrency 80 to reach into the throughput end that
-# the host-DRAM tier makes available. TP2 is out of reach: the ~400 GB FP8
-# checkpoint leaves too little KV headroom there for the 256k-capped AgentX
-# corpus.
-qwen3.5-fp8-mi355x-sglang-agentic-mtp:
-  image: lmsysorg/sglang-rocm:v0.5.23-rocm720-mi35x-20261109
-  model: Qwen/Qwen3.5-397B-A17B-FP8
-  model-prefix: qwen3.5
-  runner: cluster:mi355x-amds
-  precision: fp8
-  framework: sglang
-  multinode: false
-  srt-recipe-dir: qwen3.5/sglang/mi355x-fp8-mtp
-  scenarios:
-    agentic-coding:
-    # CONC 64-80 HiCache pools take the 3 TB policy share per GPU.
-    - search-space:
-      - { gpus-per-worker: 4, tp: 4, ep: 1, spec-decoding: mtp, kv-offloading: none, conc-list: [1, 4, 8, 12, 14], srt-recipe: agentic.yaml }
-      - { gpus-per-worker: 4, tp: 4, ep: 1, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: hicache }, conc-list: [16, 18, 20, 22, 24, 28, 32, 36, 40, 48, 56, 64, 72, 80], srt-recipe: agentic.yaml }
-
-# MI325X official matrix selected from the complete 62-point fast sweep. TP2
-# peaks at c4, TP4/TEP4 at c40, and TP8/TEP8 at c64; the next point beyond each
-# knee is retained to document the throughput cliff.
-qwen3.5-fp8-mi325x-sglang-agentic-mtp:
-  image: lmsysorg/sglang:v0.5.22-rocm720-mi30x@sha256:58b6bc333f527c88fe5ff1b4bd8d17e82214eabcb3044549117159878967c930
-  model: Qwen/Qwen3.5-397B-A17B-FP8
-  model-prefix: qwen3.5
-  runner: cluster:mi325x-amd
-  precision: fp8
-  framework: sglang
-  multinode: false
-  srt-recipe-dir: qwen3.5/sglang/mi325x-fp8-mtp
-  scenarios:
-    agentic-coding:
-    - search-space:
-      - { gpus-per-worker: 2, tp: 2, ep: 2, spec-decoding: mtp, kv-offloading: none, conc-list: [1, 4, 6], srt-recipe: agentic.yaml }
-      - { gpus-per-worker: 4, tp: 4, ep: 1, spec-decoding: mtp, kv-offloading: none, conc-list: [1, 8, 16, 32, 40, 48], srt-recipe: agentic.yaml }
-      - { gpus-per-worker: 4, tp: 4, ep: 4, spec-decoding: mtp, kv-offloading: none, conc-list: [4, 16, 32, 40, 48], srt-recipe: agentic.yaml }
-      - { gpus-per-worker: 8, tp: 8, ep: 1, spec-decoding: mtp, kv-offloading: none, conc-list: [1, 4, 8, 12, 16, 24, 32, 40, 48, 64, 80], srt-recipe: agentic.yaml }
-      - { gpus-per-worker: 8, tp: 8, ep: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [4, 16, 24, 32, 40, 48, 64], srt-recipe: agentic.yaml }
-
-# MI355X FP8 AgentX via ATOM with MTP (3 draft tokens), TP4 only, following the
-# standalone recipe (ROCm/ATOM PR 2592). CONC 1-40 serve off the GPU prefix
-# cache; CONC 48-80 add the LMCache DRAM tier at 363 GB per rank (253 GB KV +
-# 110 GB GDN state), within the TP4 share of node DRAM.
-qwen3.5-fp8-mi355x-atom-agentic-mtp:
-  image: rocm/atom-dev:nightly_202610181506
-  model: Qwen/Qwen3.5-397B-A17B-FP8
-  model-prefix: qwen3.5
-  runner: cluster:mi355x-amds
-  precision: fp8
-  framework: atom
-  multinode: false
-  srt-recipe-dir: qwen3.5/atom/mi355x-fp8-mtp
-  scenarios:
-    agentic-coding:
-    - search-space:
-      - { gpus-per-worker: 4, tp: 4, ep: 1, kv-offloading: none, conc-list: [1, 4, 8, 16, 24, 32, 40], spec-decoding: mtp, srt-recipe: agentic.yaml }
-      - { gpus-per-worker: 4, tp: 4, ep: 1, kv-offloading: dram, kv-offload-backend: { name: lmcache, version: "0.5.6.dev139+gf22dec28" }, conc-list: [48, 56, 64, 80], spec-decoding: mtp, srt-recipe: agentic.yaml }
-
-qwen3.5-fp4-mi355x-atom-agentic-mtp:
-  image: rocm/atom-dev:nightly_202611131030
-  model: amd/Qwen3.5-397B-A17B-MXFP4-AttnFP8-V2
-  model-prefix: qwen3.5
-  runner: cluster:mi355x-amds
-  precision: fp4
-  framework: atom
-  multinode: false
-  srt-recipe-dir: qwen3.5/atom/mi355x-fp4-mtp
-  scenarios:
-    agentic-coding:
-    - search-space:
-      - { gpus-per-worker: 4, tp: 4, ep: 1, kv-offloading: none, conc-list: [1, 4, 8, 16, 24, 32, 40], spec-decoding: mtp, srt-recipe: 'agentic.yaml:override_tp4_*' }
-      - { gpus-per-worker: 4, tp: 4, ep: 1, kv-offloading: dram, kv-offload-backend: { name: lmcache, version: "0.5.6.dev139+gf22dec28" }, conc-list: [48, 56, 64, 80], spec-decoding: mtp, srt-recipe: 'agentic.yaml:override_tp4_*' }
-      - { gpus-per-worker: 2, tp: 2, ep: 1, kv-offloading: none, conc-list: [12], spec-decoding: mtp, srt-recipe: 'agentic.yaml:override_tp2_*' }
-      - { gpus-per-worker: 2, tp: 2, ep: 1, kv-offloading: dram, kv-offload-backend: { name: lmcache, version: "0.5.6.dev139+gf22dec28" }, conc-list: [16, 20, 24, 32, 40], spec-decoding: mtp, srt-recipe: 'agentic.yaml:override_tp2_*' }
-
-qwen3.5-fp4-mi355x-sglang-agentic-mtp:
-  image: lmsysorg/sglang-rocm:v0.5.23-rocm720-mi35x-20261109
-  model: amd/Qwen3.5-397B-A17B-MXFP4-AttnFP8-V2
-  model-prefix: qwen3.5
-  runner: cluster:mi355x-amds
-  precision: fp4
-  framework: sglang
-  multinode: false
-  srt-recipe-dir: qwen3.5/sglang/mi355x-fp4-mtp
-  scenarios:
-    agentic-coding:
-    - search-space:
-      - { gpus-per-worker: 4, tp: 4, ep: 1, spec-decoding: mtp, kv-offloading: none, conc-list: [1, 4, 8, 12, 16], srt-recipe: agentic.yaml }
-      - { gpus-per-worker: 2, tp: 2, ep: 1, spec-decoding: mtp, kv-offloading: none, conc-list: [1, 4, 8, 12], srt-recipe: agentic.yaml }
-      - { gpus-per-worker: 2, tp: 2, ep: 1, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: hicache }, conc-list: [16, 20, 24, 28, 32, 36, 40], srt-recipe: agentic.yaml }
-
 # Qwen3.8-Flash-Next Quark MXFP4 MoE (MTP experts included), FP8 attention and
 # FP8 PLE, AgentX on MI355X via SGLang with native NEXTN MTP (3 steps,
 # eagle-topk 1, 4 draft tokens). TP1: the ~116 GiB checkpoint fits on one MI355X.
@@ -300,22 +205,49 @@ qwen3.8next-fp4-mi355x-sglang-agentic-mtp:
       - { gpus-per-worker: 1, tp: 1, ep: 1, spec-decoding: mtp, kv-offloading: none, conc-list: [1, 2, 4, 8, 12, 16], srt-recipe: agentic.yaml }
       - { gpus-per-worker: 1, tp: 1, ep: 1, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: hicache }, conc-list: [24, 48, 80], srt-recipe: agentic.yaml }
 
-# AgentX Pareto sweep for Qwen3.5 FP8 on MI300X. The fast discovery run peaks
-# at c24; c32 records the post-knee throughput and latency cliff.
-qwen3.5-fp8-mi300x-sglang-agentic-mtp:
-  image: lmsysorg/sglang-rocm:v0.5.23-rocm10-mi30x-20261109@sha256:cf4774ef2c3940576378e32152698843b1d693d16804ffc7c74c4a4b1091cde5
-  model: Qwen/Qwen3.5-397B-A17B-FP8
-  model-prefix: qwen3.5
-  runner: cluster:mi300x-amd
+qwen3.8next-fp8-mi355x-sglang-agentic-mtp:
+  image: lmsysorg/sglang-rocm:v0.5.23-rocm10-mi35x-20261128@sha256:08e2fbd5eb8efc4221f5f2bc9a83e818c5099456efd72edef825c2d045fdcca0
+  model: Qwen/Qwen3.8-Flash-Next-FP8
+  model-prefix: qwen3.8next
+  runner: cluster:mi355x-amds
   precision: fp8
   framework: sglang
   multinode: false
-  srt-recipe-dir: qwen3.5/sglang/mi300x-fp8-mtp
+  srt-recipe-dir: qwen3.8next/sglang/mi355x-fp8-mtp
   scenarios:
     agentic-coding:
     - search-space:
-      - { gpus-per-worker: 8, tp: 8, ep: 1, spec-decoding: mtp, kv-offloading: none, conc-list: [4, 16, 20, 24, 32], srt-recipe: agentic.yaml }
-      - { gpus-per-worker: 8, tp: 8, ep: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [4, 16, 20, 24, 32], srt-recipe: agentic.yaml }
+      - { gpus-per-worker: 1, tp: 1, ep: 1, spec-decoding: mtp, kv-offloading: none, conc-list: [1, 2, 4, 8, 12, 16], srt-recipe: agentic.yaml }
+      - { gpus-per-worker: 1, tp: 1, ep: 1, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: hicache }, conc-list: [24, 48], srt-recipe: agentic.yaml }
+
+qwen3.8next-fp4-mi355x-tokenspeed-agentic-mtp:
+  image: lightseekorg/tokenspeed-runner-amd:rocm7.2.4-pytorch-2.14.0-gfx950@sha256:25949b7a6306e9fbc0165091cc67d9bded9965ed1d664b55f9966e7df0b05e51
+  model: amd/Qwen3.8-Flash-Next-Quark-MXFP4-AttnFP8-PLEFP8
+  model-prefix: qwen3.8next
+  runner: cluster:mi355x-amds
+  precision: fp4
+  framework: tokenspeed
+  multinode: false
+  router: { name: smg, version: 1.16.0.post20261121 }
+  srt-recipe-dir: qwen3.8next/tokenspeed/mi355x-fp4/agentx
+  scenarios:
+    agentic-coding:
+    # A TP1 worker's memory limit is its 1/8 share of the node's 3,079,397 MiB:
+    # 384,924 MiB. At concurrency 108 the host KV store (300 GB, 286,102 MiB),
+    # the snapshot pool (4 GB, 3,815 MiB) and the pinned PLE table (51.2 GB,
+    # 48,828 MiB) take 338,745 MiB, leaving 46,179 MiB for the server processes.
+    - search-space:
+      - { gpus-per-worker: 1, tp: 1, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: kvstore }, conc-list: [1], srt-recipe: agg-variants.yaml:override_tp1_c1 }
+      - { gpus-per-worker: 1, tp: 1, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: kvstore }, conc-list: [2], srt-recipe: agg-variants.yaml:override_tp1_c2 }
+      - { gpus-per-worker: 1, tp: 1, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: kvstore }, conc-list: [4], srt-recipe: agg-variants.yaml:override_tp1_c4 }
+      - { gpus-per-worker: 1, tp: 1, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: kvstore }, conc-list: [8], srt-recipe: agg-variants.yaml:override_tp1_c8 }
+      - { gpus-per-worker: 1, tp: 1, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: kvstore }, conc-list: [4], srt-recipe: agg-variants.yaml:override_tp1_c4_cap2 }
+      - { gpus-per-worker: 1, tp: 1, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: kvstore }, conc-list: [8], srt-recipe: agg-variants.yaml:override_tp1_c8_cap2 }
+      - { gpus-per-worker: 1, tp: 1, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: kvstore }, conc-list: [20], srt-recipe: agg-variants.yaml:override_tp1_c20 }
+      - { gpus-per-worker: 1, tp: 1, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: kvstore }, conc-list: [36], srt-recipe: agg-variants.yaml:override_tp1_c36 }
+      - { gpus-per-worker: 1, tp: 1, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: kvstore }, conc-list: [56], srt-recipe: agg-variants.yaml:override_tp1_c56 }
+      - { gpus-per-worker: 1, tp: 1, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: kvstore }, conc-list: [80], srt-recipe: agg-variants.yaml:override_tp1_c80 }
+      - { gpus-per-worker: 1, tp: 1, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: kvstore }, conc-list: [108], srt-recipe: agg-variants.yaml:override_tp1_c108 }
 
 glm5.3flash-fp8-mi300x-sglang-agentic-mtp:
   image: lmsysorg/sglang:v0.5.23-rocm10-mi30x@sha256:84615bde43049c4380587b267b0163455c4916173535cb1c3574fc3e9f35abcf

@@ -138,7 +138,6 @@ override_2p2d_tep4_tep8b31_c240_mc:
         TRTLLM_KV_SWA_FORK_ANCHOR: '1'
         NCCL_MIN_NCHANNELS: '64'
         NCCL_MAX_NCHANNELS: '64'
-        MUSESPARK_OPEN_EXPERT_PLACEMENT: /configs/musespark-gb300-prefill-expert-placement.json
         TRTLLM_MCB_DIAG: '1'
         GLOG_logtostderr: '1'
         WITH_NVIDIA_PEERMEM: '0'
@@ -396,7 +395,6 @@ override_2p3d_tep4_tep8b16_c244_mc:
         TRTLLM_KV_SWA_FORK_ANCHOR: '1'
         NCCL_MIN_NCHANNELS: '64'
         NCCL_MAX_NCHANNELS: '64'
-        MUSESPARK_OPEN_EXPERT_PLACEMENT: /configs/musespark-gb300-prefill-expert-placement.json
         TRTLLM_MCB_DIAG: '1'
         GLOG_logtostderr: '1'
         WITH_NVIDIA_PEERMEM: '0'
@@ -872,7 +870,6 @@ override_1p2d_tep4_tep8b4_c58:
         HF_HUB_OFFLINE: '1'
         MIMALLOC_ARENA_RESERVE: '0'
         MPI_UCX_TLS: rc,ud,sm,self
-        MUSESPARK_OPEN_EXPERT_PLACEMENT: /configs/musespark-gb300-prefill-expert-placement.json
         NCCL_CUMEM_ENABLE: '1'
         NCCL_GRAPH_MIXING_SUPPORT: '0'
         NCCL_MAX_NCHANNELS: '64'
@@ -1070,7 +1067,6 @@ override_1p3d_tep4_tep8b2_c54:
         HF_HUB_OFFLINE: '1'
         MIMALLOC_ARENA_RESERVE: '0'
         MPI_UCX_TLS: rc,ud,sm,self
-        MUSESPARK_OPEN_EXPERT_PLACEMENT: /configs/musespark-gb300-prefill-expert-placement.json
         NCCL_CUMEM_ENABLE: '1'
         NCCL_GRAPH_MIXING_SUPPORT: '0'
         NCCL_MAX_NCHANNELS: '64'
@@ -1267,7 +1263,6 @@ override_1p4d_tep4_tep8b1_c44:
         HF_HUB_OFFLINE: '1'
         MIMALLOC_ARENA_RESERVE: '0'
         MPI_UCX_TLS: rc,ud,sm,self
-        MUSESPARK_OPEN_EXPERT_PLACEMENT: /configs/musespark-gb300-prefill-expert-placement.json
         NCCL_CUMEM_ENABLE: '1'
         NCCL_GRAPH_MIXING_SUPPORT: '0'
         NCCL_MAX_NCHANNELS: '64'
@@ -1496,7 +1491,6 @@ override_2p3d_tep4_tep4b40_c244_mc:
         TRTLLM_KV_SWA_FORK_ANCHOR: '1'
         NCCL_MIN_NCHANNELS: '64'
         NCCL_MAX_NCHANNELS: '64'
-        MUSESPARK_OPEN_EXPERT_PLACEMENT: /configs/musespark-gb300-prefill-expert-placement.json
         TRTLLM_MCB_DIAG: '1'
         GLOG_logtostderr: '1'
         WITH_NVIDIA_PEERMEM: '0'
