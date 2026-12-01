@@ -7721,13 +7721,13 @@ dsv41flash-fp4-gb300-sglang-agentic-dspark:
       - { gpus-per-worker: 2, tp: 2, ep: 2, dp-attn: true, kv-offloading: none, spec-decoding: mtp, conc-list: [64, 128, 160], router: { name: sglang-router, version: "0.3.2" }, srt-recipe: agentic.yaml }
       - { gpus-per-worker: 4, tp: 4, ep: 1, kv-offloading: none, spec-decoding: mtp, conc-list: [1, 4, 16], srt-recipe: agentic.yaml }
 dsv41flash-fp4-gb300-dynamo-sglang-agentic-agg:
-  image: lmsysorg/sglang:nightly-dev-cu13-20261120-03fde9cc@sha256:d6f6d9720febe26aad1e40649a401cddd8504feb1d70de6b7ea374ff71785931
+  image: lmsysorg/sglang:nightly-dev-cu13-20261201-64f2f82a@sha256:1f2a1a575a425bb9aeb842019d32e122ae21550816fd02488fb8c98849d6f0b4
   model: deepseek-ai/DeepSeek-V4.1-Flash
   model-prefix: dsv41flash
   runner: cluster:gb300-nv
   precision: fp4
   framework: dynamo-sglang
-  router: { name: dynamo-router, version: "1.8.0.dev20261119" }
+  router: { name: dynamo-router, version: "1.8.0.dev20261130" }
   multinode: true
   disagg: false
   srt-recipe-dir: dsv41flash/sglang/gb300-fp4/agentx
@@ -7736,12 +7736,12 @@ dsv41flash-fp4-gb300-dynamo-sglang-agentic-agg:
     - search-space:
       - spec-decoding: mtp
         conc-list: [1]
-        srt-recipe: agg-variants.yaml:override_tp4_c1
+        srt-recipe: agg-variants.yaml:override_tp8_c1
         worker:
           num-worker: 1
-          gpus-per-worker: 4
-          tp: 4
-          ep: 1
+          gpus-per-worker: 8
+          tp: 8
+          ep: 2
           dp-attn: false
       - spec-decoding: mtp
         conc-list: [4]

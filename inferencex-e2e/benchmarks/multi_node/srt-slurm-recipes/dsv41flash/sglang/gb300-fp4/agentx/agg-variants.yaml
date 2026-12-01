@@ -5,8 +5,8 @@ base:
   identity:
     model: {}
     frameworks:
-      dynamo: "1.8.0.dev20261119"
-      sglang: "0.0.0.dev1+g03fde9cc3"
+      dynamo: "1.8.0.dev20261130"
+      sglang: "0.0.0.dev1+g64f2f82a2"
   dynamo:
     install: false
     request_plane: tcp
@@ -109,14 +109,16 @@ base:
       # The client splits this value on whitespace, so it has none.
       AIPERF_EXTRA_INPUTS: '{"chat_template_kwargs":{"reasoning_effort":"high","thinking":true},"temperature":1}'
 
-override_tp4_c1:
-  name: dsv41flash-fp4-gb300-dynamo-sglang-agentx-agg-tp4ep1-c1
+override_tp8_c1:
+  name: dsv41flash-fp4-gb300-dynamo-sglang-agentx-agg-tp8ep2-c1
   roles:
     agg:
+      nodes: 2
       args:
         engram-config: '{"placement":"cpu"}'
-        tensor-parallel-size: 4
-        expert-parallel-size: 1
+        tensor-parallel-size: 8
+        expert-parallel-size: 2
+        ep-num-redundant-experts: 384
         mem-fraction-static: 0.91
         kv-cache-dtype: fp8_e4m3
         dsv4-attn-backend: flashmla
@@ -133,12 +135,11 @@ override_tp4_c1:
         enable-metrics-for-all-schedulers: true
       env:
         SGLANG_SPEC_TP_SYNC: rng,-dspark-accept-sample
-        SGLANG_NVIDIA_MEGAKERNEL_SLOTS: hop_a,moe,gate,attn,embed,two_shot,markov,draft_lm_head,aux_mean_stats,gate_wide,shared_ll,hop_a_batch2,engram,attn_qkv_a,attn_qkv_a_bf16,index_q_mxfp8_in,attn_indexer,hc_prenorm,hop_b,hop_b_wide,early_trigger,hop_b_start_trigger,draft,draft_moe,draft_gate,draft_tail,draft_post,draft_seam,draft_attn,draft_qfront,draft_wo_a,draft_swapab,draft_qkv_a,draft_prenorm,draft_qkv_a_ll,draft_wo_b_ll,sched_ahead,req_pos_once,kv_before_wait,target_lm_head,hop_b_quad_trigger,lm_head_pinned_tactic
         SGLANG_ENABLE_NV_MEGA_RUNTIME_OPTIMIZATION: "1"
         SGLANG_SIMULATE_ACC_GREEDY: "0"
         SGLANG_OPT_DSV41_DSPARK_SIM_DRAW_AHEAD: "1"
-        NCCL_CUMEM_ENABLE: "0"
-        NCCL_MNNVL_ENABLE: "0"
+        NCCL_CUMEM_ENABLE: "1"
+        NCCL_MNNVL_ENABLE: "1"
 
 override_tp4_mk8:
   name: dsv41flash-fp4-gb300-dynamo-sglang-agentx-agg-tp4ep1-mk8
@@ -164,7 +165,6 @@ override_tp4_mk8:
         enable-metrics-for-all-schedulers: true
       env:
         SGLANG_SPEC_TP_SYNC: rng,-dspark-accept-sample
-        SGLANG_NVIDIA_MEGAKERNEL_SLOTS: hop_a,moe,gate,attn,embed,two_shot,markov,draft_lm_head,aux_mean_stats,gate_wide,shared_ll,hop_a_batch2,engram,attn_qkv_a,attn_qkv_a_bf16,index_q_mxfp8_in,attn_indexer,hc_prenorm,hop_b,hop_b_wide,early_trigger,hop_b_start_trigger,draft,draft_moe,draft_gate,draft_tail,draft_post,draft_seam,draft_attn,draft_qfront,draft_wo_a,draft_swapab,draft_qkv_a,draft_prenorm,draft_qkv_a_ll,draft_wo_b_ll,sched_ahead,req_pos_once,kv_before_wait,target_lm_head,hop_b_quad_trigger,lm_head_pinned_tactic
         SGLANG_ENABLE_NV_MEGA_RUNTIME_OPTIMIZATION: "1"
         SGLANG_SIMULATE_ACC_GREEDY: "0"
         SGLANG_OPT_DSV41_DSPARK_SIM_DRAW_AHEAD: "1"
@@ -195,7 +195,6 @@ override_tp4_cap2:
         enable-metrics-for-all-schedulers: true
       env:
         SGLANG_SPEC_TP_SYNC: rng,-dspark-accept-sample
-        SGLANG_NVIDIA_MEGAKERNEL_SLOTS: hop_a,moe,gate,attn,embed,two_shot,markov,draft_lm_head,aux_mean_stats,gate_wide,shared_ll,hop_a_batch2,engram,attn_qkv_a,attn_qkv_a_bf16,index_q_mxfp8_in,attn_indexer,hc_prenorm,hop_b,hop_b_wide,early_trigger,hop_b_start_trigger,draft,draft_moe,draft_gate,draft_tail,draft_post,draft_seam,draft_attn,draft_qfront,draft_wo_a,draft_swapab,draft_qkv_a,draft_prenorm,draft_qkv_a_ll,draft_wo_b_ll,sched_ahead,req_pos_once,kv_before_wait,target_lm_head,hop_b_quad_trigger,lm_head_pinned_tactic
         SGLANG_ENABLE_NV_MEGA_RUNTIME_OPTIMIZATION: "1"
         SGLANG_SIMULATE_ACC_GREEDY: "0"
         SGLANG_OPT_DSV41_DSPARK_SIM_DRAW_AHEAD: "1"
@@ -226,7 +225,6 @@ override_tp4_cap6:
         enable-metrics-for-all-schedulers: true
       env:
         SGLANG_SPEC_TP_SYNC: rng,-dspark-accept-sample
-        SGLANG_NVIDIA_MEGAKERNEL_SLOTS: hop_a,moe,gate,attn,embed,two_shot,markov,draft_lm_head,aux_mean_stats,gate_wide,shared_ll,hop_a_batch2,engram,attn_qkv_a,attn_qkv_a_bf16,index_q_mxfp8_in,attn_indexer,hc_prenorm,hop_b,hop_b_wide,early_trigger,hop_b_start_trigger,draft,draft_moe,draft_gate,draft_tail,draft_post,draft_seam,draft_attn,draft_qfront,draft_wo_a,draft_swapab,draft_qkv_a,draft_prenorm,draft_qkv_a_ll,draft_wo_b_ll,sched_ahead,req_pos_once,kv_before_wait,target_lm_head,hop_b_quad_trigger,lm_head_pinned_tactic
         SGLANG_ENABLE_NV_MEGA_RUNTIME_OPTIMIZATION: "1"
         SGLANG_SIMULATE_ACC_GREEDY: "0"
         SGLANG_OPT_DSV41_DSPARK_SIM_DRAW_AHEAD: "1"
