@@ -240,6 +240,13 @@ def _bind_command(
     return arguments
 
 
+_CREDENTIAL_ENV = re.compile(
+    r"(?:^|_)(?:TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIALS?|AUTH|BEARER|"
+    r"API_KEY|ACCESS_KEY|PRIVATE_KEY|SSH_KEY)(?:_|$)",
+    re.IGNORECASE,
+)
+
+
 @dataclass(frozen=True)
 class _Reviewed:
     """One engine's reviewed lossless settings.
@@ -255,6 +262,14 @@ class _Reviewed:
     env: Mapping[str, frozenset[str] | None]
     preambles: frozenset[str]
     required: frozenset[str]
+
+    def __post_init__(self) -> None:
+        for name in self.env:
+            if _CREDENTIAL_ENV.search(name):
+                raise ValueError(
+                    f"{self.engine} environment variable {name} could expose a credential "
+                    "in the launch receipt"
+                )
 
 
 _REVIEWED = {

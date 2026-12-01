@@ -32,12 +32,6 @@ ENV = {
     "HF_HUB_CACHE": "/mnt/hf_hub_cache",
     "RESULT_FILENAME": "h3-native-release",
 }
-# Names that could expose a credential in the launch receipt.
-CREDENTIAL_ENV = re.compile(
-    r"(?:^|_)(?:TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIALS?|AUTH|BEARER|"
-    r"API_KEY|ACCESS_KEY|PRIVATE_KEY|SSH_KEY)(?:_|$)",
-    re.IGNORECASE,
-)
 
 
 @pytest.mark.parametrize("spec", ["h3-v2.yaml", "h3.yaml"])
@@ -163,6 +157,18 @@ def test_sglang_recipe_binds_only_reviewed_settings(native_fragment, args, env, 
         video.prepare(write(raw), {**ENV, "FRAMEWORK": "sglang"}, root=ROOT)
 
 
+def test_a_reviewed_entry_refuses_a_credential_like_env_name():
+    with pytest.raises(ValueError, match="HF_TOKEN could expose a credential"):
+        video._Reviewed(
+            engine="SGLang",
+            switches=frozenset(),
+            flags={},
+            env={"HF_TOKEN": None},
+            preambles=frozenset(),
+            required=frozenset(),
+        )
+
+
 def test_an_fp8_row_must_quantize_on_an_engine_that_reviewed_fp8(native_fragment):
     raw, write = native_fragment
     fp8 = {**ENV, "PRECISION": "fp8"}
@@ -285,13 +291,6 @@ def test_bound_selected_service_executes_its_engine_and_retains_launch_receipts(
     assert "VIDEO_RECIPE_ENV_KEYS" not in launch["environment"]
     assert child["gpu_uuids"].split(",") == launch["gpu_uuids"] == spec["gpu_uuids"]
     assert launch["model_revision"] == spec["baseline"]["model_revision"]
-    # Any reviewed name can reach this receipt, so none may name a credential.
-    assert not [
-        (runtime, name)
-        for runtime, reviewed in video._REVIEWED.items()
-        for name in reviewed.env
-        if CREDENTIAL_ENV.search(name)
-    ]
 
 
 def test_recipe_sets_only_allowlisted_keys_on_the_one_shared_server(tmp_path):
