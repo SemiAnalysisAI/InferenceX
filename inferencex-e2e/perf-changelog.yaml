@@ -13644,6 +13644,15 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5242
 
 - config-keys:
+    - qwen3.8next-fp4-mi355x-tokenspeed-agentic-mtp
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add Qwen3.8-Flash-Next Quark MXFP4 (FP8 attention, FP8 PLE) TokenSpeed AgentX with native MTP (3 steps, 4 verify tokens) on MI355X with the 20261130 nightly wheels and the digest-pinned ROCm 7.2.4 runner image. TP1 with FP8 E4M3 KV and a kvstore host KV cache (200 GB, 300 GB at concurrency 108) at concurrency 1, 2, 4, 8, 20, 36, 56, 80 and 108: the decode monokernel with one running request at 1 to 8 and with two running requests as additional points at 4 and 8, and the PLE table in pinned host memory from 36."
+    - "No index_share_for_mtp_iteration: each MTP draft step runs its own QSA indexer and top-k selection instead of reusing the target step's."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5305
+
+- config-keys:
     - qwen3.5-fp8-mi325x-sglang-agentic-mtp
   description:
     - "Update SGLang image from lmsysorg/sglang:v0.5.22-rocm720-mi30x to v0.5.23-rocm720-mi30x."
