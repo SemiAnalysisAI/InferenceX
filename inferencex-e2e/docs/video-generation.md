@@ -64,10 +64,10 @@ records the digest in its launch receipt.
 The SGLang work attestation fails when the engine log shows cache-dit running.
 
 The launch receipt records the server `env` values after binding. Use `env` only for
-nonsecret settings: credential-like names and launcher-owned workload, device,
-service-discovery and power variables are rejected before submission. Inherited
-credentials are not copied into the receipt. The rendered recipe fingerprint
-includes the declared settings.
+nonsecret settings. A recipe can pass the server only the names in
+`_REVIEWED[runtime].env`, and the registry refuses a credential-like name when it is
+built. Inherited credentials are not copied into the receipt. The rendered recipe
+fingerprint includes the declared settings.
 
 The Python entrypoint validates the workload and GPU identity, prepares an
 explicitly selected model view, records the final command, then starts it.
