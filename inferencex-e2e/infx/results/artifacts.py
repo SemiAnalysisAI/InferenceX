@@ -40,60 +40,6 @@ def json_rows(paths: Iterable[Path]) -> Iterable[tuple[Path, dict[str, Any]]]:
                 yield path, row
 
 
-def benchmark_key(row: dict[str, Any]) -> tuple[Any, ...]:
-    """Build a fixed-sequence identity from one result row."""
-    if as_bool(row.get("is_multinode", False)):
-        return (
-            "multi",
-            row.get("hw"),
-            row.get("infmax_model_prefix"),
-            row.get("framework"),
-            row.get("precision"),
-            row.get("spec_decoding", "none"),
-            as_bool(row.get("disagg", False)),
-            as_int(row.get("isl")),
-            as_int(row.get("osl")),
-            as_int(row.get("prefill_tp")),
-            as_int(row.get("prefill_pp", 1), 1),
-            as_int(row.get("prefill_dcp_size", 1), 1),
-            as_int(row.get("prefill_pcp_size", 1), 1),
-            *(
-                ("dwdp", as_int(row["prefill_dwdp_size"], 1))
-                if as_int(row.get("prefill_dwdp_size", 1), 1) > 1
-                else ()
-            ),
-            as_int(row.get("prefill_ep", 1)),
-            as_bool(row.get("prefill_dp_attention", False)),
-            as_int(row.get("prefill_num_workers", 0)),
-            as_int(row.get("decode_tp")),
-            as_int(row.get("decode_pp", 1), 1),
-            as_int(row.get("decode_dcp_size", 1), 1),
-            as_int(row.get("decode_pcp_size", 1), 1),
-            as_int(row.get("decode_ep", 1)),
-            as_bool(row.get("decode_dp_attention", False)),
-            as_int(row.get("decode_num_workers", 0)),
-            as_int(row.get("conc")),
-        )
-    return (
-        "single",
-        row.get("hw"),
-        row.get("infmax_model_prefix"),
-        row.get("framework"),
-        row.get("precision"),
-        row.get("spec_decoding", "none"),
-        as_bool(row.get("disagg", False)),
-        as_int(row.get("isl")),
-        as_int(row.get("osl")),
-        as_int(row.get("tp")),
-        as_int(row.get("pp", 1), 1),
-        as_int(row.get("dcp_size", 1), 1),
-        as_int(row.get("pcp_size", 1), 1),
-        as_int(row.get("ep", 1)),
-        as_bool(row.get("dp_attention", False)),
-        as_int(row.get("conc")),
-    )
-
-
 def freeze_identity_value(value: Any) -> Any:
     """Convert nested JSON values into deterministic, hashable identities."""
     if isinstance(value, dict):

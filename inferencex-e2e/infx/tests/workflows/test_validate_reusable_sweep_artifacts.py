@@ -6,10 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from infx.results.artifacts import (
-    agentic_key,
-    benchmark_key,
-)
+from infx.results.artifacts import agentic_key
 from infx.results.evals import result_error, result_order
 from infx.results.eval_artifacts import (
     dedupe_reran_evals,
@@ -239,27 +236,6 @@ def write_raw_batched_eval_artifact(
         )
 
 
-def fixed_result(conc: int) -> dict:
-    return {
-        "hw": "h100",
-        "infmax_model_prefix": "gptoss",
-        "framework": "vllm",
-        "precision": "fp8",
-        "spec_decoding": "none",
-        "disagg": False,
-        "isl": 1024,
-        "osl": 1024,
-        "gpus-per-worker": 2, "tp": 2,
-        "pp": 1,
-        "dcp_size": 1,
-        "pcp_size": 1,
-        "ep": 1,
-        "dp_attention": False,
-        "conc": conc,
-        "is_multinode": False,
-    }
-
-
 def agentic_result(conc: int = 16) -> dict:
     return {
         "hw": "b200-nscale",
@@ -281,7 +257,6 @@ def agentic_result(conc: int = 16) -> dict:
 
 def test_single_node_reusable_keys_normalize_legacy_parallelism_and_separate_variants() -> None:
     cases = (
-        ("fixed", benchmark_key, fixed_result(16)),
         ("agentic", agentic_key, agentic_result()),
         ("eval", eval_key, single_eval_result(16)),
     )
@@ -324,7 +299,7 @@ def test_multinode_keys_normalize_legacy_parallelism_and_separate_topologies() -
         "conc": 64,
     }
 
-    for identity in (benchmark_key, agentic_key, eval_key):
+    for identity in (agentic_key, eval_key):
         legacy_row = dict(row)
         for field in (
             "prefill_pp",
