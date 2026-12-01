@@ -43,6 +43,9 @@ base:
         VLLM_ENGINE_READY_TIMEOUT_S: '7200'
         VLLM_USE_RUST_FRONTEND: '1'
         PYTHONUNBUFFERED: '1'
+        # BF16 activations for the Humming MXFP4 MoE. Braces are doubled because
+        # srtctl formats environment values.
+        VLLM_HUMMING_INPUT_QUANT_CONFIG: '{{"allow_fallback":false}}'
   benchmark:
     env:
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'vllm:'
