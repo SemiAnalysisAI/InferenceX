@@ -14,7 +14,7 @@ from typing import Any
 import yaml
 
 from infx.bench.env import BenchError
-from infx.bench.video import parse_args
+from infx.bench.video import VIDEO_PACKAGE, parse_args, video_package
 from infx.config import repository_root
 from infx.srt_slurm.single_node import srun_overrides
 from infx.srt_slurm.workload import (
@@ -33,7 +33,6 @@ from infx.srt_slurm.workload import (
     resolve_fabric,
 )
 
-VIDEO_PACKAGE = "video-generation"
 SPEC_DIR = "specs"
 PACKAGE_MOUNT = "/video-package"
 RESULT_DIR = "/logs/video"
@@ -64,11 +63,6 @@ _SERVICE_ENV = (
 )
 _RECIPE_ENV_KEYS = "VIDEO_RECIPE_ENV_KEYS"
 _REVISION = re.compile(r"[0-9a-f]{40}")
-
-
-def video_package(root: Path) -> Path:
-    """The video harness beside the end-to-end project ``root`` in the repository."""
-    return root.parent / VIDEO_PACKAGE
 
 
 def spec_helper(root: Path) -> ModuleType:

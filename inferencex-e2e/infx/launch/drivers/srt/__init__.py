@@ -16,6 +16,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from infx.bench.video import video_package
 from infx.clusters.slurm import SlurmSettings
 from infx.config import repository_root
 from infx.launch import policy
@@ -46,7 +47,7 @@ from infx.launch.request import (
     SingleNodeRequest,
     VideoRequest,
 )
-from infx.srt_slurm.video import PACKAGE_MOUNT, video_package
+from infx.srt_slurm.video import PACKAGE_MOUNT
 from infx.srt_slurm.workload import (
     BOUND_RECIPE,
     selects_dedicated_discovery,

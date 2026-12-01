@@ -2,6 +2,8 @@ import csv
 import hashlib
 import json
 import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -580,9 +582,18 @@ def test_reuse_validates_every_selected_native_deployment_and_preserves_checkout
 
     artifacts = _sweep(tmp_path, attempts=("1", "2"))
     _bundle(tmp_path, artifacts, "2" * 64, "1")
-    selection = validate_video_artifacts(
-        artifacts, run_id="123", run_attempt="2", head_sha="c" * 40
+    # The workflows run the validator on a Python without site-packages.
+    output = tmp_path / "selection.json"
+    validator = [sys.executable, "-S", "-m", "infx.results.video_artifacts"]
+    identity = ["--run-id", "123", "--run-attempt", "2", "--head-sha", "c" * 40]
+    e2e = Path(__file__).resolve().parents[2] / "inferencex-e2e"
+    subprocess.run(
+        [*validator, "--artifacts-dir", artifacts, *identity, "--selection-output", output],
+        cwd=tmp_path,
+        env={**os.environ, "PYTHONPATH": str(e2e)},
+        check=True,
     )
+    selection = json.loads(output.read_text())
     expected = ["h3-results-123-1-" + "1" * 64, "h3-results-123-2-" + "2" * 64]
     assert selection == {
         "version": 1,

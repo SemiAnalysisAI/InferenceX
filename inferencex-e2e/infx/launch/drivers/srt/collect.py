@@ -18,7 +18,7 @@ import yaml
 
 from infx.bench.env import InputError
 from infx.bench.eval import meta as eval_meta
-from infx.bench.video import JOB_STATUS, read_object, write_json
+from infx.bench.video import JOB_STATUS, read_object, video_package, write_json
 from infx.launch.artifacts import (
     ArtifactError,
     build_video_bundle,
@@ -36,7 +36,7 @@ from infx.launch.artifacts import (
 from infx.launch.backends.base import BackendError, JobState, JobStatus
 from infx.launch.drivers.srt.config import EXPORTER_PROVENANCE
 from infx.launch.drivers.srt.run import SrtRun, require
-from infx.srt_slurm.video import SPEC_DIR, spec_helper, video_package
+from infx.srt_slurm.video import SPEC_DIR, spec_helper
 
 if TYPE_CHECKING:
     from infx.launch.backends.base import Job

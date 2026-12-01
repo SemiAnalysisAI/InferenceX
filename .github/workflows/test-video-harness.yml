@@ -5,6 +5,7 @@ on:
     paths: &video-harness-paths
       - 'video-generation/**'
       - 'inferencex-e2e/infx/bench/video.py'
+      - 'inferencex-e2e/infx/config.py'
       - 'inferencex-e2e/infx/results/power/**'
       - 'inferencex-e2e/infx/results/video_artifacts.py'
       - '.github/workflows/test-video-harness.yml'

@@ -32,8 +32,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from specs.video_spec import canonical_json_bytes, schema_version
+from specs.video_spec import canonical_json_bytes, canonical_sha256, schema_version
 
+from ._io import file_sha256
 from .media import X264_PRESET_OPTIONS
 from .serving import settings as serving_settings, summarize as serving_summary
 
@@ -105,10 +106,6 @@ _SGLANG_WAN22_ENCODING = {
     "x264_preset": "ultrafast",
     "output_compression": SGLANG_OUTPUT_COMPRESSION[18],
 }
-
-
-def _digest(value: Any) -> str:
-    return hashlib.sha256(canonical_json_bytes(value)).hexdigest()
 
 
 def _positive(value: Any, name: str, *, maximum: float, integer: bool = False) -> None:
@@ -426,7 +423,7 @@ def preview_plan(plan: dict[str, Any], *, runtime: str = "sglang") -> dict[str, 
     return {
         "evidence_kind": "request_preview_no_generation",
         "plan_id": frozen["plan_id"],
-        "plan_sha256": _digest(frozen),
+        "plan_sha256": canonical_sha256(frozen),
         "runtime": runtime,
         "measurement_count": len(frozen["cases"]) * frozen["repetitions"],
         "warmup_count": frozen["warmup_runs"],
@@ -827,7 +824,7 @@ def run_plan(
 
     media_evaluator = {
         "implementation_version": IMPLEMENTATION_VERSION,
-        "source_sha256": hashlib.sha256(Path(media_source_file).read_bytes()).hexdigest(),
+        "source_sha256": file_sha256(Path(media_source_file)),
         "pyav_version": av.__version__,
         "numpy_version": numpy.__version__,
         "ffmpeg_libraries": {
@@ -842,7 +839,7 @@ def run_plan(
     directory.mkdir(parents=True, exist_ok=False)
     (directory / "artifacts").mkdir()
     (directory / "requests").mkdir()
-    plan_sha256 = _digest(plan)
+    plan_sha256 = canonical_sha256(plan)
     _write_json(directory / "plan.json", plan, exclusive=True)
     configuration: dict[str, Any] = {
         "runtime": runtime,
@@ -853,7 +850,7 @@ def run_plan(
         "endpoint": safe_endpoint,
         "identity_verification": "operator_declared",
         "plan_sha256": plan_sha256,
-        "client_source_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+        "client_source_sha256": file_sha256(Path(__file__)),
         "media_evaluator": media_evaluator,
         "client_environment": {
             "python": platform.python_version(),
@@ -878,10 +875,8 @@ def run_plan(
         from . import serving as serving_module
 
         configuration["serving"] = serving
-        configuration["serving_source_sha256"] = hashlib.sha256(
-            Path(serving_module.__file__).read_bytes()
-        ).hexdigest()
-    configuration["configuration_sha256"] = _digest(configuration)
+        configuration["serving_source_sha256"] = file_sha256(Path(serving_module.__file__))
+    configuration["configuration_sha256"] = canonical_sha256(configuration)
     _write_json(directory / "configuration.json", configuration, exclusive=True)
     scheduled = len(plan["cases"]) * plan["repetitions"]
     run: dict[str, Any] = {
@@ -987,7 +982,10 @@ def run_plan(
                 raise ValueError("request exceeds byte limit")
             # fsync the intent BEFORE the first byte can leave this client.
             _event(
-                journal, "attempt_started", slot_id=slot["slot_id"], payload_sha256=_digest(payload)
+                journal,
+                "attempt_started",
+                slot_id=slot["slot_id"],
+                payload_sha256=canonical_sha256(payload),
             )
             record["attempted"] = True
             record["outcome"] = "transport_error"

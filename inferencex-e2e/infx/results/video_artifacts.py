@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import json
 import re
 from pathlib import Path, PurePosixPath
 
-from infx.bench.video import read_object, write_json
+from infx.bench.video import file_sha256, harness_module, read_object, write_json
+from infx.config import repository_root
 
 VIDEO_ARTIFACT = re.compile(r"h3-results-([0-9]+)-([0-9]+)-([0-9a-f]{64})")
 # vLLM-Omni logs cannot tie requests to parameters, so it has no attestation policy.
@@ -28,10 +28,7 @@ def _inventory(root: Path) -> tuple[dict[str, str], str]:
         if path.is_symlink():
             raise ValueError(f"{root.name}: symlink in bundle")
         if path.is_file() and path != root / "SHA256SUMS":
-            with path.open("rb") as stream:
-                actual[path.relative_to(root).as_posix()] = hashlib.file_digest(
-                    stream, "sha256"
-                ).hexdigest()
+            actual[path.relative_to(root).as_posix()] = file_sha256(path)
     if actual != expected:
         raise ValueError(f"{root.name}: checksum mismatch or incomplete inventory")
     return actual, hashlib.sha256(sums).hexdigest()
@@ -107,6 +104,7 @@ def validate_video_artifacts(
     if not rows:
         raise ValueError("video sweep manifest has no selected video deployments")
     expected = _by_fingerprint(rows, "selected")
+    plan_sha256 = harness_module(repository_root(), "specs.video_spec").plan_sha256
     if merged_plan is not None:
         merged = read_object(merged_plan).get("single_node", {}).get("video", [])
         require_merged_rows(expected, _by_fingerprint(merged, "merged"))
@@ -160,18 +158,9 @@ def validate_video_artifacts(
                 ):
                     raise ValueError(f"{name}: engine work attestation failed")
             plan = run.get("plan")
-            plan_sha = hashlib.sha256(
-                json.dumps(
-                    plan,
-                    sort_keys=True,
-                    separators=(",", ":"),
-                    ensure_ascii=False,
-                    allow_nan=False,
-                ).encode()
-            ).hexdigest()
             if (
                 not isinstance(plan, dict)
-                or run.get("plan_sha256") != plan_sha
+                or run.get("plan_sha256") != plan_sha256(plan)
                 or plan.get("model_id") != row["model"]
             ):
                 raise ValueError(f"{name}: selected workload plan mismatch")

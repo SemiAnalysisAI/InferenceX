@@ -16,14 +16,20 @@ incomplete cell (valid clips != scheduled).
 from __future__ import annotations
 
 import argparse
-import hashlib
 import os
 import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from infx.bench.video import EVIDENCE_KIND, cell_dir, read_object, run_complete, window_file
+from infx.bench.video import (
+    EVIDENCE_KIND,
+    cell_dir,
+    file_sha256,
+    read_object,
+    run_complete,
+    window_file,
+)
 from infx.results.power import multinode
 from infx.results.power.audit import audit_summary
 from infx.results.power.common import _write_json_atomic
@@ -33,10 +39,6 @@ SERVICE = "video-server"
 VIDEO_DIR = "video"
 POWER_DIR = "power"
 IDENTITY = ("cluster", "model", "image", "framework", "precision", "spec")
-
-
-def _sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def _server_gpu_uuids(logs_root: Path, gpu_count: int) -> tuple[str, ...]:
@@ -146,7 +148,7 @@ def run(
             aggregate = build_aggregate(
                 cell_run, read_object(bench), concurrency=concurrency, gpu_count=gpu_count,
                 identity=identity, run_path=run_path.relative_to(logs_root).as_posix(),
-                run_sha256=_sha256(run_path),
+                run_sha256=file_sha256(run_path),
             )  # fmt: skip
         except (OSError, ValueError) as error:
             print(f"[video] c{concurrency}: unusable video result: {error}", file=sys.stderr)

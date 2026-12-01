@@ -5,8 +5,6 @@ import sys
 from pathlib import Path
 from typing import Any
 
-import yaml
-
 DEFAULT_SPEC = Path(__file__).with_name("h3.yaml")
 _REVISION = re.compile(r"[0-9a-f]{40}")
 _MAX_SEED = 2**63
@@ -123,6 +121,9 @@ def _validate_workload_size(size: Any, generation: dict[str, Any]) -> None:
 
 def load_spec(path: str | Path) -> dict[str, Any]:
     """Parse and validate a spec file; raise ValueError naming the first bad field."""
+    # Only parsing needs PyYAML; the video validator hashes plans on a Python without it.
+    import yaml
+
     spec = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
     version = spec.get("schema_version") if isinstance(spec, dict) else None
     if type(version) is not int or version not in _ROOT_KEYS:
