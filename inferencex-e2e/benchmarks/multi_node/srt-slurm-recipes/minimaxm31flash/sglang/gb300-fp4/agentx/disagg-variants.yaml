@@ -1089,3 +1089,102 @@ override_4p_dep4_dep16_si20_linker_x1126_ph5:
         SGLANG_LINKER_PREFETCH_HOLD_RATIO: "0.5"
       args: *gb300-x1126-pc-prefill-args
     decode: *gb300-x1126-pc-decode
+
+# pcd on the r8 image.
+override_4p_dep4_dep16_si20_linker_x1126_r1:
+  name: minimaxm31flash-fp4-gb300-dynamo-sglang-agentx-disagg-4p-dep4-dep16-si20-linker-x1126-r1
+  services: *gb300-x1126-hb-services
+  roles:
+    prefill: &gb300-x1126-r1-prefill
+      <<: *gb300-x1126-n0-prefill
+      args: *gb300-x1126-pc-prefill-args
+    decode: &gb300-x1126-r1-decode
+      <<: *gb300-x1126-pc-decode
+      env: &gb300-x1126-r1-decode-env
+        MOONCAKE_PROTOCOL: rdma
+        MOONCAKE_DEVICE: "@fabric.rdma-devices"
+        MOONCAKE_HBM_SEGMENT_SIZE: 40gb
+        MC_STORE_CLIENT_METRIC_INTERVAL: "60"
+
+# r1 with each decode GPU lending 70 GiB.
+override_4p_dep4_dep16_si20_linker_x1126_r2:
+  name: minimaxm31flash-fp4-gb300-dynamo-sglang-agentx-disagg-4p-dep4-dep16-si20-linker-x1126-r2
+  services: *gb300-x1126-hb-services
+  roles:
+    prefill: *gb300-x1126-r1-prefill
+    decode:
+      <<: *gb300-x1126-pc-decode
+      env:
+        <<: *gb300-x1126-r1-decode-env
+        MOONCAKE_HBM_SEGMENT_SIZE: 70gb
+
+# r1 with the decode radix cache.
+override_4p_dep4_dep16_si20_linker_x1126_r5:
+  name: minimaxm31flash-fp4-gb300-dynamo-sglang-agentx-disagg-4p-dep4-dep16-si20-linker-x1126-r5
+  services: *gb300-x1126-hb-services
+  roles:
+    prefill: *gb300-x1126-r1-prefill
+    decode:
+      nodes: 4
+      env: *gb300-x1126-r1-decode-env
+      args:
+        tensor-parallel-size: 16
+        attn-dp-size: 16
+        expert-parallel-size: 16
+        max-running-requests: 768
+        stream-interval: 20
+        disaggregation-decode-allocation-policy: prefill_complete
+        disaggregation-decode-enable-radix-cache: true
+
+# r1 with EPLB and fused MoE routing on decode.
+override_4p_dep4_dep16_si20_linker_x1126_r6:
+  name: minimaxm31flash-fp4-gb300-dynamo-sglang-agentx-disagg-4p-dep4-dep16-si20-linker-x1126-r6
+  services: *gb300-x1126-hb-services
+  roles:
+    prefill: *gb300-x1126-r1-prefill
+    decode:
+      nodes: 4
+      env:
+        <<: *gb300-x1126-r1-decode-env
+        SGLANG_OPT_MEGAMOE_FUSED_ROUTING: "1"
+      args:
+        tensor-parallel-size: 16
+        attn-dp-size: 16
+        expert-parallel-size: 16
+        max-running-requests: 768
+        stream-interval: 20
+        disaggregation-decode-allocation-policy: prefill_complete
+        enable-eplb: true
+        eplb-rebalance-num-iterations: 3000
+
+# pcp with soft session affinity and a load-first prefill selector.
+override_4p_dep4_dep16_si20_linker_x1126_r7:
+  name: minimaxm31flash-fp4-gb300-dynamo-sglang-agentx-disagg-4p-dep4-dep16-si20-linker-x1126-r7
+  services: *gb300-x1126-hb-services
+  frontend:
+    env:
+      DYN_ROUTER_SESSION_AFFINITY_MODE: soft
+    args:
+      router-session-affinity-ttl-secs: "15"
+    worker_selection:
+      prefill: prefill-least-loaded
+      instances:
+      - name: prefill-least-loaded
+        type: dynamo-two-tier-cost-fn
+        parameters:
+          cache_threshold: 1.0
+  roles:
+    prefill:
+      nodes: 4
+      env:
+        <<: *gb300-linker-prefill-env
+        MOONCAKE_GLOBAL_SEGMENT_SIZE: 200gb
+        MOONCAKE_HBM_SEGMENT_SIZE: 116gb
+        MC_STORE_CLIENT_METRIC_INTERVAL: "60"
+        MC_TE_METRIC: "1"
+        MC_TE_METRIC_INTERVAL_SECONDS: "60"
+      args:
+        <<: *gb300-x1126-pc-prefill-args
+        router-session-affinity-ttl-secs: "15"
+    decode: *gb300-x1126-pc-decode
+
