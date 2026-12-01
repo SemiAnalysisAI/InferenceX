@@ -250,7 +250,6 @@ def validate_video_results(
     result_filename: str,
     concurrencies: Sequence[int],
     gpu_count: int,
-    require_power: bool,
     identity: Mapping[str, str],
 ) -> int:
     """Join every concurrency's video result to the native power package under ``logs_dir``."""
@@ -261,7 +260,6 @@ def validate_video_results(
         "--expected-producer-sha", producer_sha,
         "--concurrencies", *map(str, concurrencies),
         *(f"--{name}={value}" for name, value in identity.items()),
-        *(["--require-power"] if require_power else []),
     ]  # fmt: skip
     return proc.run(argv, env=_results_env(), cwd=workspace).returncode
 
