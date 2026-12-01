@@ -1,21 +1,22 @@
 # VideoGenX Standard v0.1
 
-Draft. Scope: MiniMax-H3 ([`specs/h3-v2.yaml`](specs/h3-v2.yaml) set `release-v1`)
-and Wan2.2-T2V-A14B ([`specs/wan22.yaml`](specs/wan22.yaml) set `release-v1`),
-lossless tier only, one node with 1, 2, 4 or 8 GPUs, concurrency 1, on SGLang and
-vLLM-Omni. Not every deployment runs all four GPU counts; the
+Draft. Scope: MiniMax-H3 ([`specs/h3-v2.yaml`](specs/h3-v2.yaml) set `release-v2`)
+and Wan2.2-T2V-A14B ([`specs/wan22-v2.yaml`](specs/wan22-v2.yaml) set `release-v1`),
+which share the same 20 prompts, seeds and warmup. One node with 1, 2, 4 or 8 GPUs,
+concurrency 1, on SGLang and vLLM-Omni, in the BF16 [precision tier](#precision-tiers)
+and, on vLLM-Omni, the FP8 tier. Not every deployment runs all four GPU counts; the
 [deployment list](../inferencex-e2e/docs/video-generation.md) has the current set.
 Scope owner: `@edwingao28`.
 
-Changing a rule bumps the version. Adding a model under unchanged rules does not:
-the PR adds the model's spec with its `release-v1` set.
+Changing a rule bumps the version. Two additions under unchanged rules do not: a
+new model, whose PR adds its spec with a `release-v1` set, and an engine's FP8
+method, whose PR adds it to the [precision table](#precision-tiers).
 [Trust boundary](#trust-boundary) states what a merge requires.
 
 ## Rules for a result
 
 A result counts toward VideoGenX v0.1 only when it meets every rule below. Rule 12
-defines the latency metric; every other rule blocks a result that breaks it. One
-exemption: Wan2.2 is exempt from rule 5 until it moves to spec schema 2 in v0.2.
+defines the latency metric; every other rule blocks a result that breaks it.
 
 | # | Rule | Why | Owner |
 | --- | --- | --- | --- |
@@ -25,15 +26,29 @@ exemption: Wan2.2 is exempt from rule 5 until it moves to spec schema 2 in v0.2.
 | 4 | Concurrency 1. | Rule 11's zero failure tolerance and fixed sample count assume one request at a time. | `@edwingao28` |
 | 5 | Every engine encodes with libx264 `ultrafast`, CRF 18 and yuv420p; H3 adds AAC audio at 32 kHz stereo. | Encoding time is inside the measured latency. | `@functionstackx` |
 | 6 | No work is reused across requests: the prompt-embedding (conditioning) cache is off. | Every request does the full work. | `@functionstackx` |
-| 7 | Only the [lossless tier](#lossless-tier) is published. The rule is the same for every engine; [Enforcement on main](#enforcement-on-main) states the evidence behind it for each one. | Lossy speedups change the output and need paired quality scores, which v0.1 does not have. | `@functionstackx` |
-| 8 | A row may use only engine settings and optimizations that a registry lists as reviewed. The registry, not the submitter, decides; anything outside it counts as lossy. | A new technique cannot enter the lossless ranking unreviewed. | `@SemiAnalysisAI/core` |
+| 7 | Every result belongs to one [precision tier](#precision-tiers), BF16 or FP8, which its row declares in `precision`. The engine flags must match the declared tier, and nothing outside the tier's list may change what is computed. Results of different tiers are never merged into one curve. | FP8 changes the output, and v0.1 has no score that compares an FP8 clip with its BF16 twin, so FP8 is shown beside BF16 and never ranked against it. Every other lossy speedup would need that missing score too. | `@functionstackx` |
+| 8 | A row may use only engine settings and optimizations that a registry lists as reviewed. The registry, not the submitter, decides; anything outside it is refused. | A new technique cannot enter either tier unreviewed. | `@SemiAnalysisAI/core` |
 | 9 | All configuration lives in the recipe and the master config row: no launcher or client change, no cache patching, no launch flags outside the recipe, no secrets in settings. | The recipe fingerprint describes the whole deployment. | `@edwingao28` |
 | 10 | Every clip passes the technical checks: it decodes fully; video is H.264 yuv420p at a stable resolution; frame count matches and fps is within 0.1% with even frame spacing; duration is within one frame; the picture is not blank; frames change where the prompt needs motion. H3 audio is AAC at 32 kHz stereo with continuous timestamps, above −80 dBFS where the prompt needs sound. | A clip that fails cannot count toward speed. | `@functionstackx` |
 | 11 | A deployment qualifies only when its warmup clip is valid, all 20 measured clips are valid and its native power is valid. | The median is taken over the complete population. | `@functionstackx` |
 | 12 | Latency per clip is `submit_to_media_seconds`: the time from submit until the finished MP4 is downloaded, including encoding and polling. Charts use the median over the valid measured clips; the warmup is not counted. | One definition for every engine. | `@functionstackx` |
 | 13 | The qualifying run is a full regular sweep whose video rows carry the same recipe fingerprints as the merged commit's video rows, and whose `validate-video-results` job passed. A maintainer selects it with `/use <run_id>`; it may come from any PR. Merging publishes that run; nothing reruns on `main`. | The published number is the reviewed number. | `@SemiAnalysisAI/core` |
 
-## Lossless tier
+## Precision tiers
+
+The two tiers run the same workload and pass the same checks. They differ only in
+the precision of the DiT's linear layers.
+
+- **BF16.** Weights and activations are BF16 throughout. This is the lossless
+  tier.
+- **FP8.** Inside the DiT's transformer blocks, the linear layers run in FP8: the
+  weights are quantized at load and the activations at run time. The attention
+  computation, the embedders, the text encoder and the VAE stay BF16. An engine
+  enters the tier through a reviewed FP8 method in the precision table,
+  `_PRECISION_FLAGS` in [`srt_slurm/video.py`](../inferencex-e2e/infx/srt_slurm/video.py). In v0.1
+  only vLLM-Omni has one, `--quantization fp8`.
+
+In both tiers:
 
 - Allowed, because they change how the work is scheduled, not what is computed:
   tensor, Ulysses, ring and CFG parallelism; text-encoder tensor parallelism; VAE
@@ -44,12 +59,12 @@ exemption: Wan2.2 is exempt from rule 5 until it moves to spec schema 2 in v0.2.
   time counts toward latency like any other work. SGLang's `--performance-mode`
   values `auto` (its default) and `memory` choose these settings from free GPU
   memory, so SGLang rows set `--performance-mode speed`, which can turn on FSDP at
-  2 or more GPUs. #5220 (open) enforces `speed` at bind time.
-- Not allowed: changing any workload or encoding setting; weights or activations in
-  any precision other than BF16, including FP8, FP4 and other quantization;
-  quantized attention, such as INT8 query-key products; work reused across
-  requests; step caching such as TeaCache or FirstBlockCache; sparse attention;
-  LoRA; launch flags or patches outside the recipe.
+  2 or more GPUs.
+- Not allowed: changing any workload or encoding setting; any precision the tier
+  does not name, including FP4 and FP8 outside the DiT's linear layers; quantized
+  attention, such as INT8 query-key products; work reused across requests; step
+  caching such as TeaCache or FirstBlockCache; sparse attention; LoRA; launch flags
+  or patches outside the recipe.
 
 ## Recorded, not gating
 
@@ -58,11 +73,11 @@ These values are recorded with each result and never block it.
 - Frozen-frame fraction. No calibrated threshold exists yet.
 - Reference PSNR, as [Reference PSNR](README.md#reference-psnr) describes.
   `quality_status` stays `unjudged`, and Wan2.2 has no reference, so its clips stay
-  unscored. Lossless engines and layouts already spread widely in PSNR against one
+  unscored. BF16 engines and layouts already spread widely in PSNR against one
   reference, so the score cannot gate.
 - TF32 and other settings that change how FP32 matrix multiplies compute or
-  accumulate. They are not weight or activation precisions, which the lossless
-  tier fixes at BF16.
+  accumulate. They are not weight or activation precisions, which the precision
+  tiers fix.
 
 ## v0.1 deliverables
 
@@ -72,7 +87,7 @@ These do not gate a single result. They are what v0.1 delivers as a project.
 | --- | --- | --- | --- |
 | VLM judge calibration | A VLM judge is calibrated offline against human-rated clips; v0.1 requires only the calibration report. The judge never blocks publication, and the dashboard does not change in v0.1. | The technical checks cannot tell whether a clip shows its prompt. | `@edwingao28` |
 | Engine coverage | SGLang, vLLM-Omni and Sol-Engine all run under these rules. | Every engine in scope is measured the same way. | `@edwingao28` |
-| Workload size | Each workload states its size per clip: latent tokens, DiT forward passes (denoising steps × guidance branches) and estimated DiT FLOPs. The size describes the workload and never ranks results; results from different workloads are never merged into one curve. | Video seconds do not measure work: H3 (5.17 s) and Wan2.2 (5.06 s) are nearly the same length, yet H3 needs about 1.29× the DiT compute per clip. | `@edwingao28` |
+| Workload size | Each workload states its size per clip: latent tokens, DiT forward passes (denoising steps × guidance branches) and estimated DiT FLOPs. The size describes the workload and never ranks results; results from different workloads are never merged into one curve. | Video seconds do not measure work: H3 (5.17 s) and Wan2.2 (5.06 s) are nearly the same length, yet Wan2.2 at 1280x720 needs about 3.0× H3's DiT compute per clip (519 against 171 PFLOP, estimated). | `@edwingao28` |
 
 ## Trust boundary
 
