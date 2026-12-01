@@ -7854,6 +7854,23 @@ dsv41flash-fp4-gb300-dynamo-sglang-agentic-dspark-disagg-hicache:
           tp: 16
           ep: 16
           dp-attn: true
+      - spec-decoding: mtp
+        conc-list: [9000]
+        srt-recipe: disagg-dep16-hicache-variants.yaml:override_8p1d_dep2_dep16_b192_c9000
+        kv-offloading: dram
+        kv-offload-backend: { name: hicache }
+        prefill:
+          num-worker: 8
+          gpus-per-worker: 2
+          tp: 2
+          ep: 2
+          dp-attn: true
+        decode:
+          num-worker: 1
+          gpus-per-worker: 16
+          tp: 16
+          ep: 16
+          dp-attn: true
 
 dsv41flash-fp4-gb300-dynamo-vllm-agentic-dspark-agg:
   image: vllm/vllm-openai:cu134-nightly-aarch64-01fba62-1111d@sha256:9aa51d63c0f9e408a6a38df5aaeac2794da5de766d7398035a380bdf3d41389a

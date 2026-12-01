@@ -79,6 +79,7 @@ base:
         SGLANG_MOONCAKE_CUSTOM_MEM_POOL: "True"
         SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK: "65536"
         SGLANG_OPT_DSV41_BF16_INDEX_LOGITS: "1"
+        SGLANG_OPT_DSV41_ENGRAM_HOST_STAGING: "1"
         SGLANG_OPT_DSV41_MEGA_MHC_PREFILL: "1"
         NCCL_MNNVL_ENABLE: "1"
         NCCL_CUMEM_ENABLE: "1"
@@ -141,7 +142,10 @@ base:
         SGLANG_OPT_DEEPGEMM_MEGA_GATE: "1"
         SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK: "16384"
         SGLANG_OPT_DSV41_BF16_INDEX_LOGITS: "1"
+        SGLANG_OPT_DSV41_BLOCKWISE_REJECTION: "1"
         SGLANG_OPT_DSV41_MEGA_MHC_PREFILL: "1"
+        SGLANG_OPT_DSV41_VERIFY_INDEXER_BF16_K_REUSE: "1"
+        SGLANG_OPT_FP8_WO_A_FUSED_INVROPE: "1"
         NCCL_MNNVL_ENABLE: "1"
         NCCL_CUMEM_ENABLE: "1"
         MC_FORCE_MNNVL: "1"
@@ -223,8 +227,6 @@ override_6p1d_dep2_dep32_b24_c4000:
         engram-config: '{"placement":"cpu","replication":"group_shards","group_size":12,"group_store":"/logs/engram-group-store"}'
     decode:
       nodes: 8
-      env:
-        SGLANG_OPT_DSV41_BLOCKWISE_REJECTION: "1"
       args:
         tensor-parallel-size: 32
         attn-dp-size: 32
@@ -246,8 +248,6 @@ override_12p1d_dep2_dep32_b72_c10288:
         engram-config: '{"placement":"gpu","replication":"group_shards","group_size":24,"group_store":"/logs/engram-group-store"}'
     decode:
       nodes: 8
-      env:
-        SGLANG_OPT_DSV41_BLOCKWISE_REJECTION: "1"
       args:
         tensor-parallel-size: 32
         attn-dp-size: 32
@@ -286,3 +286,20 @@ override_8p1d_dep2_dep16_b160_c7600:
       args:
         max-running-requests: 2560
         cuda-graph-max-bs-decode: 160
+
+override_8p1d_dep2_dep16_b192_c9000:
+  name: dsv41flash-fp4-gb300-dynamo-sglang-agentx-disagg-dep16-hicache-8p1d-dep2-dep16-b192-c9000
+  roles:
+    prefill:
+      nodes: 4
+      args:
+        stream-interval: 32
+        hicache-ratio: 2.9
+        mem-fraction-static: 0.85
+        engram-config: '{"placement":"cpu","replication":"group_shards","group_size":16,"group_store":"/logs/engram-group-store"}'
+    decode:
+      args:
+        mem-fraction-static: 0.72
+        max-running-requests: 3072
+        cuda-graph-max-bs-decode: 192
+        disaggregation-decode-extra-slots: 128
