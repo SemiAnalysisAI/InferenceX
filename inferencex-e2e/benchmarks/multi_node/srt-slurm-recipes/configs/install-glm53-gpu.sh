@@ -5,7 +5,7 @@ readonly PUBLIC_REPOSITORY="https://github.com/amdsiloai/vllm-plugins.git"
 readonly PUBLIC_PATH="vllm-glm53"
 readonly SOURCE_HASH="5e74f7c094828bcaeb82c9b8a28458f7a70fd48e"
 # The public main-branch commit is bound by this exact recipe revision.
-readonly AMDSILOAI_PUBLISHED_COMMIT="8dabb3d8cbc723ab82530e200e41ed9c17d8bcfc"
+readonly AMDSILOAI_PUBLISHED_COMMIT="1ae4d11a89b410e151f022cf0091856a3f360542"
 readonly PUBLIC_CHECKOUT="/tmp/vllm-glm53-${AMDSILOAI_PUBLISHED_COMMIT}"
 source /infmax-workspace/benchmarks/check_env.sh
 check_env_vars AMDSILOAI_PUBLISHED_COMMIT PUBLIC_REPOSITORY PUBLIC_PATH SOURCE_HASH PUBLIC_CHECKOUT

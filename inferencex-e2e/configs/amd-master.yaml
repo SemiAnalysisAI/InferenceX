@@ -1390,7 +1390,7 @@ h3-bf16-mi355x-sglang-video:
 
 glm5.3-mxfp4-mi355x-vllm-agentic-plugin:
   image: vllm/vllm-openai-rocm:nightly-de7cf7f8cb5dc47d2e65207e0fabbe2c8f0d73b3@sha256:001bb9087d9d56b390069434babbd799c39a254be2f0c7ca7b3a2174c243a3a8
-  model: amdsilo/GLM-5.3-Quark-MXFP4-AttnFP8
+  model: amd/GLM-5.3-Quark-MXFP4-AttnFP8
   model-prefix: glm5.3
   runner: cluster:mi355x-amds
   precision: mxfp4
