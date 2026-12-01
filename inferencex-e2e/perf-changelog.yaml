@@ -13696,3 +13696,16 @@
     - "C8/10 use Triton DSA, EAGLE MTP 3/1/4, admission/decode graph caps of twice the concurrency, and HiCache with a host-to-device KV ratio of 1.0 and selective write-through."
     - "C16/24 use TP8/DCP4 with GPU-resident FP8 KV (no HiCache), Triton DSA, EAGLE MTP 3/1/4, admission/decode graph caps of twice the concurrency, eager prefill, and the prefill delayer with at most two prefill requests per batch."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5168
+
+- config-keys:
+    - glm5.3-fp4-gb300-llmd-sglang-agentic-agg-megakernel
+    - glm5.3-fp4-gb300-llmd-sglang-agentic-disagg-megakernel
+    - glm5.3-fp4-gb300-llmd-sglang-agentic-disagg
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add GLM-5.3 NVFP4 GB300 llm-d + SGLang (llmd-sglang) AgentX configs on lmsysorg/sglang:nightly-dev-20261121-a8ac8659 (digest-pinned, same image and SGLang engine flags as PR #5242) behind llm-d-router v1.0.0 (ghcr.io/llm-d/llm-d-router-consolidated:v1.0.0) with SGLang native Prometheus metrics scraping (sglang:num_queue_reqs, sglang:num_running_reqs, sglang:token_usage), llm-d-sidecar on disaggregated decode workers (--kv-connector=sglang), and MTP golden acceptance wired for llmd-sglang."
+    - "glm5.3-fp4-gb300-llmd-sglang-agentic-agg-megakernel: aggregated TP4 at concurrency 4 and two-node TP8 at concurrency 4 and 1 with NVIDIA megakernel and NEXTN MTP (3 steps, 4 draft tokens), no KV offload."
+    - "glm5.3-fp4-gb300-llmd-sglang-agentic-disagg-megakernel: disaggregated NIXL + HiCache DRAM offload with TP1 PP4 prefill and megakernel TP4 decode (1P x 5D at concurrency 30 and 1P x 3D at 40), using active-request (weight 5) + queue (3) + KV-utilization (3) decode scoring."
+    - "glm5.3-fp4-gb300-llmd-sglang-agentic-disagg: disaggregated NIXL + HiCache DRAM offload with TP1 PP4 prefill and DEP8/DEP16 decode (1P x 1D DEP8 at concurrency 56, 3P x 1D DEP8 at 216 and 264 with 185 GB HiCache, and 4P x 1D DEP16 at 256), using prefix-aware token-load prefill routing (approx-prefix-cache-producer blockSizeTokens=256, maxPrefixTokensToMatch=1048576, lruCapacityPerServer=100156; token-load-scorer weight 16, active-request-scorer 8, kv-cache-utilization-scorer 4) on the multi-prefill points."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX

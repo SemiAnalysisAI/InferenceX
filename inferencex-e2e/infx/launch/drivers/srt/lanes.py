@@ -55,7 +55,13 @@ SRT_LANES: dict[tuple[str, LaunchPath], SrtLane] = {
     ),
     ("gb200-nv", LaunchPath.SRT_MULTI): SrtLane(
         frameworks=any_of(
-            "dynamo-sglang", "dynamo-trt", "dynamo-vllm", "llmd-vllm", "sglang", "vllm"
+            "dynamo-sglang",
+            "dynamo-trt",
+            "dynamo-vllm",
+            "llmd-sglang",
+            "llmd-vllm",
+            "sglang",
+            "vllm",
         ),
         setup_scripts={"dynamo-sglang": "install-torchao.sh"},
         mounts=(

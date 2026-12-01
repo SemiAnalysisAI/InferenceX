@@ -28,6 +28,7 @@ ENGINES = {
     "vllm": "vllm",
     "dynamo-vllm": "vllm",
     "llmd-vllm": "vllm",
+    "llmd-sglang": "sglang",
     "dynamo-sglang": "sglang",
     "trt": "trtllm",
     "dynamo-trt": "trtllm",

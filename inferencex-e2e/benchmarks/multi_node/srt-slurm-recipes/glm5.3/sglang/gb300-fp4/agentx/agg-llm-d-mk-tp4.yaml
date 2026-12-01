@@ -1,0 +1,143 @@
+schema: 2
+name: glm5.3-fp4-gb300-llmd-sglang-agentx-agg-mk-tp4-c4-mrr4-mtp3
+identity:
+  model: {}
+  container: {}
+  frameworks:
+    sglang: 0.0.0.dev1+ga8ac86595
+resources:
+  gpu_type: gb300
+  gpus_per_node: 4
+dynamo:
+  install: false
+observability:
+  tachometer:
+    enabled: false
+frontend:
+  type: llm-d
+  enable_multiple_frontends: false
+  container_image: "ghcr.io/llm-d/llm-d-router-consolidated:v1.0.0@sha256:644be0359dfb462527b7cb9a4e535b42fe8cc900ed382bd62bc06d6ba26a1810"
+  env:
+    GOGC: "400"
+    GOMEMLIMIT: "20GiB"
+  args:
+    v: 1
+    allow-experimental-plugins: true
+    grpc-max-recv-msg-size: "32MiB"
+    grpc-max-send-msg-size: "32MiB"
+    tracing: false
+    metrics-endpoint-auth: false
+  epp_config:
+    plugins:
+      - type: metrics-data-source
+        parameters:
+          scheme: http
+          path: /metrics
+          insecureSkipVerify: true
+          families:
+            - "sglang:num_queue_reqs"
+            - "sglang:num_running_reqs"
+            - "sglang:token_usage"
+      - type: core-metrics-extractor
+        parameters:
+          engineConfigs:
+            - name: sglang
+              queuedRequestsSpec: "sglang:num_queue_reqs"
+              runningRequestsSpec: "sglang:num_running_reqs"
+              kvUsageSpec: "sglang:token_usage"
+              loraSpec: ""
+              cacheInfoSpec: ""
+      - type: inflight-load-producer
+        parameters:
+          addEstimatedOutputTokens: false
+          syncCrossReplicaState: false
+      - type: active-request-scorer
+        parameters:
+          idleThreshold: 0
+          inFlightLoadProducerName: inflight-load-producer
+      - type: queue-scorer
+      - type: kv-cache-utilization-scorer
+      - type: max-score-picker
+      - type: utilization-detector
+        parameters:
+          queueDepthThreshold: 100000
+          kvCacheUtilThreshold: 1.0
+          headroom: 1.0
+          metricsStalenessThreshold: "3600s"
+    dataLayer:
+      injectDefaults: false
+      sources:
+        - pluginRef: metrics-data-source
+          extractors:
+            - pluginRef: core-metrics-extractor
+    flowControl:
+      saturationDetector:
+        pluginRef: utilization-detector
+    schedulingProfiles:
+      - name: default
+        plugins:
+          - pluginRef: active-request-scorer
+            weight: 5
+          - pluginRef: queue-scorer
+            weight: 3
+          - pluginRef: kv-cache-utilization-scorer
+            weight: 3
+          - pluginRef: max-score-picker
+engine: sglang
+roles:
+  agg:
+    workers: 1
+    nodes: 1
+    gpus: 4
+    env:
+      PYTHONNOUSERSITE: '1'
+      PYTHONUNBUFFERED: '1'
+      PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
+      SGLANG_ENABLE_NV_MEGA_RUNTIME_OPTIMIZATION: '1'
+      SGLANG_TIMEOUT_KEEP_ALIVE: '900'
+      TORCH_DISTRIBUTED_DEFAULT_TIMEOUT: '1800'
+    args:
+      served-model-name: nvidia/GLM-5.3-NVFP4
+      trust-remote-code: true
+      quantization: modelopt_fp4
+      tensor-parallel-size: 4
+      expert-parallel-size: 1
+      chunked-prefill-size: 8192
+      max-prefill-tokens: 8192
+      context-length: 1048576
+      mem-fraction-static: 0.83
+      # The GLM-5.3 megakernel spec refuses any other KV dtype, DSA decode kernel or MoE runner.
+      kv-cache-dtype: fp8_e4m3
+      attention-backend: dsa
+      dsa-decode-backend: trtllm
+      moe-runner-backend: flashinfer_trtllm
+      disable-shared-experts-fusion: true
+      enable-nvidia-megakernel: true
+      enable-torch-symm-mem: true
+      speculative-algorithm: NEXTN
+      speculative-eagle-topk: 1
+      speculative-num-steps: 3
+      speculative-num-draft-tokens: 4
+      reasoning-parser: glm45
+      tool-call-parser: glm47
+      weight-loader-prefetch-checkpoints: true
+      model-loader-extra-config: '{"enable_multithread_load":true}'
+      watchdog-timeout: 1800
+      enable-cache-report: true
+      enable-metrics: true
+      max-running-requests: 4
+      cuda-graph-max-bs-decode: 4
+health_check:
+  max_attempts: 540
+  interval_seconds: 10
+benchmark:
+  env:
+    AIPERF_HTTP_TCP_USER_TIMEOUT: '900000'
+    AIPERF_HTTP_X_SESSION_ID_FROM_CORRELATION_ID: 'true'
+    AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
+sbatch_directives:
+  mem: '0'
+  cpus-per-task: '144'
+srun_options:
+  mem: '0'
+  container-remap-root: ''

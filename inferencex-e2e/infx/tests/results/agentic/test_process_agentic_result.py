@@ -1453,7 +1453,7 @@ def test_processor_ignores_server_warmup_metrics_for_headline_stats(
     assert agg["server_metrics"]["tokens"]["prompt_total"] == 1000
 
 
-@pytest.mark.parametrize("framework", ["sglang", "dynamo-sglang"])
+@pytest.mark.parametrize("framework", ["sglang", "dynamo-sglang", "llmd-sglang"])
 def test_processor_normalizes_sglang_server_metrics(tmp_path: Path, framework: str):
     result_dir = _write_fixture(tmp_path)
     artifact = result_dir / "aiperf_artifacts"

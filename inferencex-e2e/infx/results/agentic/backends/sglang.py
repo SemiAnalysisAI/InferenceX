@@ -26,10 +26,10 @@ class SglangBackend(ServerMetricsBackend):
     _DP_SIZE_RE = re.compile(r"\bdp_size=(?P<dp_size>\d+)\b")
 
     def matches(self, metrics: dict[str, dict[str, Any]], framework: str) -> bool:
-        """Return True for sglang: metric names, or for an empty scrape when ``framework`` is sglang."""
+        """Return True for sglang: metrics, or an empty scrape when ``framework`` is SGLang."""
         metric_names = set(metrics)
         return any(name.startswith("sglang:") for name in metric_names) or (
-            not metrics and framework.lower() == "sglang"
+            not metrics and framework.lower() in {"sglang", "llmd-sglang"}
         )
 
     def populate(

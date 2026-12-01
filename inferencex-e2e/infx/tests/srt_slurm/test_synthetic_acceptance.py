@@ -535,6 +535,16 @@ def test_kimi_curve_requires_an_explicit_supported_sampler(
             },
         ),
         (
+            "llmd-sglang",
+            {"speculative-algorithm": "EAGLE", "speculative-num-steps": 3},
+            {},
+            {
+                "SGLANG_SIMULATE_ACC_LEN": "2.4",
+                "SGLANG_SIMULATE_ACC_METHOD": "match-expected",
+                "SGLANG_SIMULATE_ACC_TOKEN_MODE": "real-draft-token",
+            },
+        ),
+        (
             "trt",
             {
                 "speculative_config": {
@@ -595,7 +605,9 @@ def test_dflash_rejects_invalid_verification_block(golden_dir: Path, width: Any)
     "environment",
     [{"EVAL_ONLY": "true"}, {"IS_AGENTIC": "0"}, {"SPEC_DECODING": "none"}],
 )
-@pytest.mark.parametrize("framework", ["vllm", "vllm-disagg", "sglang", "dynamo-sglang", "trt"])
+@pytest.mark.parametrize(
+    "framework", ["vllm", "vllm-disagg", "sglang", "dynamo-sglang", "llmd-sglang", "trt"]
+)
 def test_real_runs_clear_synthetic_without_a_curve(
     tmp_path: Path, framework: str, environment: dict[str, str]
 ) -> None:
