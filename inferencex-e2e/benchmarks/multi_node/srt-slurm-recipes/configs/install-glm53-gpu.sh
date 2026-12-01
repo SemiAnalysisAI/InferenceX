@@ -56,32 +56,43 @@ proc = subprocess.run(["python3", "-m", "pip", "install", "--no-deps", "--no-bui
 returncode = proc.returncode
 if returncode:
     raise SystemExit(returncode)
-# Check the distribution's entry-point uniqueness and public-commit version.
-code = r'''
+# setup.py uses git --short HEAD (seven digits), so require that exact clean
+# public prefix rather than accepting a truncated or silently dirty wheel.
+expected_version = "0.1.0+g" + commit[:7]
+# Bind the embedded original-source attestation independently of this git checkout.
+provenance = json.loads((root / "PROVENANCE.json").read_text())
+assert provenance["source_attestation"]["original_commit"] == source
+assert provenance["package"]["source_file_count"] == 69
+code = f'''
 from importlib.metadata import distribution, entry_points
-from pathlib import Path
 import json
 
+public_commit = {json.dumps(commit)}
+expected_version = {json.dumps(expected_version)}
+from vllm.plugins import load_plugins_by_group
 wanted = entry_points(group="vllm.general_plugins", name="glm53")
-records = []
-for ep in wanted:
-    if ep.dist.name == "vllm-glm53":
-        records.append(ep)
-assert len(records) == 1, f"glm53 entry point mismatch: {list(wanted)!r}"
+records = [ep for ep in wanted if ep.dist.name == "vllm-glm53"]
+assert len(records) == 1, f"glm53 entry point mismatch: {{list(wanted)!r}}"
 assert records[0].value == "vllm_glm53:register", records[0]
+assert set(load_plugins_by_group("vllm.general_plugins")).issuperset({{"glm53"}})
 d = distribution("vllm-glm53")
-version = d.version
-assert version == "0.1.0+g" + COMMIT_SHORT or version.startswith("0.1.0+g" + COMMIT_SHORT), version
-print(json.dumps({"public_commit": COMMIT, "distribution": d.name,
-                 "installed_version": version,
+assert d.version == expected_version, d.version
+register = records[0].load()
+register()
+print(json.dumps({{"public_commit": public_commit,
+                 "distribution": d.name,
+                 "installed_version": d.version,
+                 "framework_registration": "completed (GPU/model not started)",
                  "entry_point": records[0].value,
-                 "installed_files_count": len(list(d.files or []))},
+                 "installed_files_count": len(list(d.files or []))}},
                 sort_keys=True))
 '''
-env = dict(__import__("os").environ)
-env["COMMIT"] = commit
-env["COMMIT_SHORT"] = commit[:12]
-result = subprocess.run(["python3", "-c", code], env=env, check=True, capture_output=True, text=True)
+result = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True)
+if result.returncode:
+    print("PACKAGE VERIFICATION FAILED interpreter:", sys.executable, file=sys.stderr)
+    print("CHILD STDOUT:", result.stdout, file=sys.stderr)
+    print("CHILD STDERR:", result.stderr, file=sys.stderr)
+    raise SystemExit(result.returncode)
 (root / "INSTALLED.provenance.json").write_text(json.dumps({
     "hosted_repository": repository,
     "exact_commit": commit,
@@ -90,5 +101,5 @@ result = subprocess.run(["python3", "-c", code], env=env, check=True, capture_ou
     "code_entry_point_check": result.stdout.strip(),
 }, indent=2) + "\n")
 print(result.stdout, end="")
-print("PACKAGE READY; vLLM worker must now register this plugin as part of serving startup")
+print("PACKAGE AND REGISTER CHECK PASSED; vLLM worker startup and model precision still need runtime logs")
 PY
