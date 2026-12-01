@@ -13685,4 +13685,4 @@
   description:
     - "Retire all Qwen3.5-397B-A17B serving benchmarks across NVIDIA and AMD and remove their unused recipes, launch routing and checkpoint mappings."
     - "Keep historical results, the SPEED-Bench collector and its B300 checkpoint mappings, the golden AL curve, eval thresholds and OperatorX shapes."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/PRNUM
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5316
