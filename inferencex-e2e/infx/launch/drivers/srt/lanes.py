@@ -67,7 +67,7 @@ SRT_LANES: dict[tuple[str, LaunchPath], SrtLane] = {
             ),
         ),
         shared_run_root=(
-            Match(any_of("kimik3.1", "qwen3.5", "glm5.2")),
+            Match(any_of("kimik3.1", "glm5.2")),
             Match(any_of("dsv41flash"), frameworks=any_of("dynamo-vllm")),
         ),
     ),
