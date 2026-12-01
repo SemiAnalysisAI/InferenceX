@@ -342,7 +342,6 @@ def test_single_node_native_power_is_bound_and_retained(
     assert (workspace / "exporter-image.sha256").read_text().rstrip("\n").endswith(staged)
     assert (workspace / "LOGS/power/samples.csv").read_text() == "retained native samples\n"
     assert (workspace / "LOGS/power/power-producer-sha.txt").read_text() == env["FAKE_SRT_COMMIT"] + "\n"
-    assert (workspace / "LOGS/power/native-job-status.txt").read_text() == "42|COMPLETED|0:0\n"
     assert (workspace / "LOGS/point-identity.json").is_file()
     assert (workspace / "power-producer-sha.txt").read_text() == env["FAKE_SRT_COMMIT"] + "\n"
 
@@ -625,9 +624,6 @@ def test_power_lane_stages_provenance_and_validates_each_concurrency(
     assert all(f"--expected-producer-sha {commit}" in run for run in runs)
     required = lane == "agentx" or require_power == "1"
     assert all(run.endswith("--require-power") is required for run in runs)
-    if lane == "agentx":
-        status = (workspace / "LOGS/power/native-job-status.txt").read_text()
-        assert status == "42|COMPLETED|0:0\n"
 
 
 @pytest.mark.parametrize(("point", "required"), [

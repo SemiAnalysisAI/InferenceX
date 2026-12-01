@@ -119,17 +119,16 @@ def test_cleanup_outputs_retries_then_removes_nfs_files(tmp_path, monkeypatch, b
     (JobStatus(JobState.SUCCEEDED, "COMPLETED|0:0", 0), 0),
     (JobStatus(JobState.FAILED, "FAILED|1:0", 1), 1),
 ])  # fmt: skip
-def test_power_collection_records_the_job_status_and_stages_results_either_way(tmp_path, status, rc):
+def test_power_collection_fails_a_failed_job_and_stages_results_either_way(tmp_path, status, rc):
     logs, source, workspace = tmp_path / "logs", tmp_path / "src", tmp_path / "ws"
     source.mkdir()
     workspace.mkdir()
     (source / "point_conc4.json").write_text("{}")
 
     assert collect_agentic_power_results(
-        status, "42", logs, source, workspace, "point", "sha", [4], results_python="true",
+        status, logs, source, workspace, "point", "sha", [4], results_python="true",
     ) == rc  # fmt: skip
 
-    assert (logs / "power" / "native-job-status.txt").read_text() == f"42|{status.raw}\n"
     assert (workspace / "point_conc4.json").exists()
 
 
@@ -165,7 +164,6 @@ def test_agentic_collection_requires_declared_cpu_and_keeps_gpu_valid(tmp_path):
     status = JobStatus(JobState.SUCCEEDED, "COMPLETED|0:0", 0)
     assert collect_agentic_power_results(
         status,
-        "42",
         pkg.logs_root,
         source,
         workspace,

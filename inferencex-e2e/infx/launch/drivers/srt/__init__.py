@@ -108,10 +108,7 @@ def run_single_node(launch: Launch) -> int:
     submit.request_al_gate(run)
     eval_args = submit.eval_args(run.env, submit.SINGLE_NODE_EVAL_COMMAND)
 
-    def finalize(logs: Path, job_id: str, status: JobStatus) -> int:
-        if native_power:
-            (logs / "power").mkdir(parents=True, exist_ok=True)
-            (logs / "power/native-job-status.txt").write_text(f"{job_id}|{status.raw}\n")
+    def finalize(logs: Path, _job_id: str, _status: JobStatus) -> int:
         return collect.finalize_single_node_results(run, logs, checkout.commit)
 
     arguments = ["--set", "benchmark.stream_output=true", *runtime_args, *eval_args]

@@ -311,7 +311,6 @@ def collect(
             if power.agentx:
                 power_rc = collect_agentic_power_results(
                     status,
-                    job.id,
                     logs,
                     infmax,
                     *audit,
