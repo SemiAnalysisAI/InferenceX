@@ -13651,3 +13651,38 @@
     - "Add Qwen3.8-Flash-Next Quark MXFP4 (FP8 attention, FP8 PLE) TokenSpeed AgentX with native MTP (3 steps, 4 verify tokens) on MI355X with the 20261130 nightly wheels and the digest-pinned ROCm 7.2.4 runner image. TP1 with FP8 E4M3 KV and a kvstore host KV cache (200 GB, 300 GB at concurrency 108) at concurrency 1, 2, 4, 8, 20, 36, 56, 80 and 108: the decode monokernel with one running request at 1 to 8 and with two running requests as additional points at 4 and 8, and the PLE table in pinned host memory from 36."
     - "No index_share_for_mtp_iteration: each MTP draft step runs its own QSA indexer and top-k selection instead of reusing the target step's."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5305
+
+- config-keys:
+    - qwen3.5-fp8-mi355x-sglang-agentic-mtp
+    - qwen3.5-fp8-mi325x-sglang-agentic-mtp
+    - qwen3.5-fp8-mi355x-atom-agentic-mtp
+    - qwen3.5-fp4-mi355x-atom-agentic-mtp
+    - qwen3.5-fp4-mi355x-sglang-agentic-mtp
+    - qwen3.5-fp8-mi300x-sglang-agentic-mtp
+    - qwen3.5-fp8-b200-sglang-agentic-mtp
+    - qwen3.5-fp4-gb300-dynamo-trt-agentic-disagg
+    - qwen3.5-fp4-gb300-dynamo-sglang-agentic-agg
+    - qwen3.5-fp4-gb300-dynamo-sglang-agentic-disagg
+    - qwen3.5-fp4-gb300-dynamo-sglang-agentic-pp2-mooncake
+    - qwen3.5-fp4-gb300-dynamo-sglang-agentic-pp-pareto
+    - qwen3.5-fp4-gb300-dynamo-sglang-agentic-agg-pareto
+    - qwen3.5-fp8-gb300-dynamo-sglang-agentic-pp-pareto
+    - qwen3.5-fp8-gb300-dynamo-sglang-agentic-agg-pareto
+    - qwen3.5-fp8-b300-sglang-agentic-mtp
+    - qwen3.5-fp4-b300-sglang-agentic-mtp
+    - qwen3.5-fp4-b300-sglang-agentic-mtp-pareto
+    - qwen3.5-fp4-b300-dynamo-sglang-agentic-pareto
+    - qwen3.5-fp8-h100-sglang-agentic
+    - qwen3.5-fp8-h200-sglang-agentic-mtp
+    - qwen3.5-fp8-h200-sglang-agentic-hicache-mtp
+    - qwen3.5-fp8-h100-sglang-agentic-mtp
+    - qwen3.5-fp4-b200-sglang-agentic-mtp
+    - qwen3.5-fp4-gb200-dynamo-sglang-agentic-mtp
+    - qwen3.5-fp8-b200-dynamo-sglang-agentic-disagg-mtp
+    - qwen3.5-fp8-b300-dynamo-sglang-agentic-disagg
+    - qwen3.5-fp8-gb300-dynamo-sglang-agentic-pp-midcurve
+  retired: true
+  description:
+    - "Retire all Qwen3.5-397B-A17B serving benchmarks across NVIDIA and AMD and remove their unused recipes, launch routing and checkpoint mappings."
+    - "Keep historical results, the SPEED-Bench collector and its B300 checkpoint mappings, the golden AL curve, eval thresholds and OperatorX shapes."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/PRNUM
