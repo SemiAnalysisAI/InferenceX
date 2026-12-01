@@ -69,7 +69,7 @@ python -m evaluator.cli score-quality <artifact-id>=<bundle.zip|dir> ... \
 runner 名以这些 SKU 开头的 bundle 评分。只有记录的 prompt、seed、模型与生成参数都与描述文件一致时才评分，随后由
 `compare_media` 比较全部解码帧。其余视频列在 `unscored` 中并注明原因：
 `invalid_candidate`、`checksum_mismatch`、`no_reference`，或 `settings_mismatch`
-及不一致的字段。无法读取的 bundle 列在 `unreadable` 中，其余 bundle 照常评分。
+及不一致的字段。评分前先从封存的 manifest 与 `ci.json` 读取模型和 runner SKU，因此属于其他描述文件的 bundle 即使损坏也不会列入。属于本描述文件但无法读取的 bundle 列在 `unreadable` 中，其余 bundle 照常评分。
 每个部署只取不晚于该 attempt 的最新 bundle。`h3-quality-<run>-<attempt>` 与 `wan22-hopper-quality-<run>-<attempt>` 产物各自包含
 `quality.json`、描述文件副本和 `SHA256SUMS`，只在运行中有该描述文件覆盖的 bundle 时上传。PSNR 只衡量相对单一参考实现的技术保真度，因此
 `quality_status` 仍为 `unjudged`。如需为较早的运行补算，按其 `run_id` 与

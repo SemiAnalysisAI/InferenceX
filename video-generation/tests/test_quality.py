@@ -196,23 +196,45 @@ def test_leaves_another_models_bundle_to_that_models_descriptor(tmp_path):
     run["plan"]["model_id"] = "Wan-AI/Wan2.2-T2V-A14B-Diffusers"
     run_path.write_text(json.dumps(run))
     _reseal(bundle)
-    assert _score(descriptor, references, tmp_path / "out", f"7={bundle}") == 0
-    quality = json.loads((tmp_path / "out/quality.json").read_bytes())
-    assert (quality["pairs"], quality["unscored"], quality["unreadable"]) == ([], [], [])
+    # A broken bundle whose manifest names another model is left out too, not listed unreadable.
+    broken = shutil.copytree(bundle, tmp_path / "broken")
+    (broken / "serving-smoke.json").unlink()
+    (broken / "manifest.json").write_text(
+        json.dumps({"run_id": "41", "workload_plan": {"model_id": run["plan"]["model_id"]}})
+    )
+    _reseal(broken)
+    # A descriptor bound to GPUs also leaves the older bundle, which has no ci.json, alone.
+    covered = tmp_path / "covered.json"
+    covered.write_text(json.dumps({**json.loads(descriptor.read_text()), "hardware": ["h100"]}))
+    for spec in (descriptor, covered):
+        output = tmp_path / spec.stem
+        assert _score(spec, references, output, f"7={bundle}", f"8={broken}") == 0
+        quality = json.loads((output / "quality.json").read_bytes())
+        assert (quality["pairs"], quality["unscored"], quality["unreadable"]) == ([], [], [])
 
 
 def test_scores_a_bundle_only_against_references_for_its_gpu(tmp_path):
     descriptor, references, bundle = _setup(tmp_path)
     (bundle / "ci.json").write_text(json.dumps({"ci": {"runner_name": "b300-dsxe_04"}}))
+    (bundle / "manifest.json").write_text(
+        json.dumps({"run_id": "41", "workload_plan": {"model_id": SETTINGS["model_id"]}})
+    )
     _reseal(bundle)
+    # A bundle sealed outside Actions has no runner name; it is unreadable, not fatal.
+    local = shutil.copytree(bundle, tmp_path / "local")
+    (local / "ci.json").write_text(json.dumps({"ci": {"runner_name": None}}))
+    _reseal(local)
     spec = json.loads(descriptor.read_text())
     for name, hardware in (("hopper", ["h100", "h200"]), ("blackwell", ["b200", "b300"])):
         covered = tmp_path / f"{name}.json"
         covered.write_text(json.dumps({**spec, "hardware": hardware}))
-        assert _score(covered, references, tmp_path / name, f"7={bundle}") == 0
+        assert _score(covered, references, tmp_path / name, f"7={bundle}", f"8={local}") == 0
     hopper = json.loads((tmp_path / "hopper/quality.json").read_bytes())
     blackwell = json.loads((tmp_path / "blackwell/quality.json").read_bytes())
     assert (hopper["pairs"], hopper["unscored"]) == ([], [])
+    assert hopper["unreadable"] == [
+        {"artifact_id": 8, "error": "ValueError: ci.json names no runner"}
+    ]
     assert sorted(pair["candidate"]["case_id"] for pair in blackwell["pairs"]) == [
         "changed",
         "same",

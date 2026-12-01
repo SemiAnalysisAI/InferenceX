@@ -79,8 +79,10 @@ only bundles whose sealed `ci.json` runner name starts with one of those SKUs. A
 recorded prompt, seed, model and generation settings equal the descriptor; `compare_media` then compares every decoded frame.
 Other clips are listed under `unscored` with a reason: `invalid_candidate`,
 `checksum_mismatch`, `no_reference`, or `settings_mismatch` with the differing
-fields. A bundle that cannot be read is listed under `unreadable` and the others are still
-scored. Each deployment contributes its newest bundle up to the scored attempt. The
+fields. The model and runner SKU are read from the sealed manifest and `ci.json` first, so a
+bundle another descriptor covers stays out even when it is broken. A covered bundle that
+cannot be read is listed under `unreadable` and the others are still scored. Each
+deployment contributes its newest bundle up to the scored attempt. The
 `h3-quality-<run>-<attempt>` and `wan22-hopper-quality-<run>-<attempt>` artifacts each hold
 `quality.json`, a copy of the descriptor and `SHA256SUMS`, and are uploaded only when
 the run has a bundle that descriptor covers. PSNR measures technical fidelity to one reference
