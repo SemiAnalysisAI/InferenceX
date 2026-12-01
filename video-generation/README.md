@@ -23,7 +23,7 @@ artifact identity, reuse validation and post-merge publication.
 ## VideoGenX Standard
 
 [`STANDARD.md`](STANDARD.md) holds the rules a result must meet to count toward
-VideoGenX v0.1, the lossless tier, and what the code on `main` checks today.
+VideoGenX v0.1, the BF16 and FP8 precision tiers, and what the code on `main` checks today.
 [`SUBMITTING.md`](SUBMITTING.md) walks through adding or changing a deployment.
 
 ## Entry points

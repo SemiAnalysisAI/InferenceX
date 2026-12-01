@@ -20,7 +20,7 @@
 ## VideoGenX 标准
 
 [`STANDARD.md`](STANDARD.md)（英文）写明结果计入 VideoGenX v0.1 须满足的规则、
-无损档的范围，以及 `main` 上的代码目前检查到哪一步。新增或修改部署的步骤见
+BF16 和 FP8 两个精度档的范围，以及 `main` 上的代码目前检查到哪一步。新增或修改部署的步骤见
 [`SUBMITTING.md`](SUBMITTING.md)（英文）。
 
 ## 入口

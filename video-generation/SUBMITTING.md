@@ -132,7 +132,7 @@ Inspect the run's artifacts:
 - For SGLang, each cell's `gpu/c*/attestation.json` checks, from the engine's own
   startup arguments and log, that no cache-dit config, quantization or LoRA is set,
   that the conditioning cache is off, and that every request ran the declared shape,
-  seed and denoising steps. It does not prove the whole lossless tier;
+  seed and denoising steps. It does not prove the whole BF16 tier;
   [Enforcement on main](STANDARD.md#enforcement-on-main) lists what it misses. A
   failed attestation leaves the cell unverified.
 
