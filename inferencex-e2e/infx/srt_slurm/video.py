@@ -6,7 +6,6 @@ import json
 import os
 import re
 from collections.abc import Iterable, Iterator, Mapping
-from copy import deepcopy
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -20,15 +19,16 @@ from infx.srt_slurm.single_node import srun_overrides
 from infx.srt_slurm.workload import (
     BOUND_RECIPE,
     NATIVE_TELEMETRY_BLOCK,
-    POWER_FLAGS,
     VIDEO_BLOCK,
     _block,
     _lookup,
     _positive,
     _required,
     add_fabric_argument,
+    bind_telemetry,
     merge_blocks,
     parse_concurrencies,
+    point_recipe,
     resolve_fabric,
 )
 
@@ -459,13 +459,9 @@ def bind_video(
     model_path = spec_model_path(
         _required(environment, "HF_HUB_CACHE"), model, spec["plan"]["model_revision"]
     )
-    bound = {key: deepcopy(value) for key, value in recipe.items() if key in ("schema", "name")}
-    bound["model"] = {
-        "path": f"hf:{model}",
-        "container": image,
-        "precision": _required(environment, "PRECISION"),
-    }
-    bound.update((key, deepcopy(value)) for key, value in recipe.items() if key not in bound)
+    bound = point_recipe(
+        recipe, model=model, image=image, precision=_required(environment, "PRECISION")
+    )
     bound["resources"] = {**bound.get("resources", {}), "gpus_per_node": gpus}
     [service] = bound["services"]
     benchmark = bound.setdefault("benchmark", {})
@@ -533,11 +529,7 @@ def bind_video(
         **{k: values[k] for k in _SERVICE_ENV},
         _RECIPE_ENV_KEYS: json.dumps(sorted(service["env"])),
     }
-    if (bound.get("telemetry") or {}).get("enabled") is True:
-        benchmark["concurrencies"] = list(concurrencies)
-        required = environment.get("REQUIRE_POWER", "0") in POWER_FLAGS
-        bound["telemetry"]["required"] = required
-        workload["REQUIRE_POWER"] = "1" if required else "0"
+    bind_telemetry(bound, environment, concurrencies, multinode=False)
     return bound
 
 

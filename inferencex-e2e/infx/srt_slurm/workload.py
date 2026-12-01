@@ -324,6 +324,46 @@ def _bind_components(bound: dict[str, Any], environment: Mapping[str, str]) -> N
                 raise ValueError(f"{pin} is not the master router {version}")
 
 
+def point_recipe(
+    recipe: Mapping[str, Any], *, model: str, image: str, precision: str
+) -> dict[str, Any]:
+    """A copy of ``recipe`` serving the point's model; its identity names that model and image."""
+    bound = {key: deepcopy(value) for key, value in recipe.items() if key in ("schema", "name")}
+    bound["model"] = {
+        **recipe.get("model", {}),
+        "path": f"hf:{model}",
+        "container": image,
+        "precision": precision,
+    }
+    bound.update((key, deepcopy(value)) for key, value in recipe.items() if key not in bound)
+    identity = bound.get("identity") or {}
+    if isinstance(identity.get("model"), dict):
+        identity["model"]["repo"] = model
+    if isinstance(identity.get("container"), dict):
+        identity["container"]["image"] = image.replace("#", "/", 1)
+    return bound
+
+
+def bind_telemetry(
+    bound: dict[str, Any],
+    environment: Mapping[str, str],
+    concurrencies: list[int],
+    *,
+    multinode: bool,
+) -> None:
+    """Measure power at ``concurrencies`` when the recipe enables telemetry."""
+    if (bound.get("telemetry") or {}).get("enabled") is not True:
+        return
+    bound["benchmark"]["concurrencies"] = concurrencies
+    required = environment.get("REQUIRE_POWER", "0") in POWER_FLAGS
+    # A multi-node point measures power by default; only its power field makes srtctl skip
+    # the benchmark when telemetry fails.
+    required = required or (multinode and environment.get("POWER") == "1")
+    bound["telemetry"]["required"] = required
+    if not multinode:
+        bound["benchmark"]["env"]["REQUIRE_POWER"] = "1" if required else "0"
+
+
 def bind_workload(
     recipe: Mapping[str, Any],
     environment: Mapping[str, str],
@@ -339,19 +379,9 @@ def bind_workload(
     from the tuning it pairs with.
     """
     image, model = _required(environment, "IMAGE"), _required(environment, "MODEL")
-    bound = {key: deepcopy(value) for key, value in recipe.items() if key in ("schema", "name")}
-    bound["model"] = {
-        **recipe.get("model", {}),
-        "path": f"hf:{model}",
-        "container": image,
-        "precision": _required(environment, "PRECISION"),
-    }
-    bound.update((key, deepcopy(value)) for key, value in recipe.items() if key not in bound)
-    identity = bound.get("identity") or {}
-    if isinstance(identity.get("model"), dict):
-        identity["model"]["repo"] = model
-    if isinstance(identity.get("container"), dict):
-        identity["container"]["image"] = image.replace("#", "/", 1)
+    bound = point_recipe(
+        recipe, model=model, image=image, precision=_required(environment, "PRECISION")
+    )
     benchmark = bound.setdefault("benchmark", {})
     workload = benchmark.setdefault("env", {})
     for name in (
@@ -389,15 +419,7 @@ def bind_workload(
         for name, value in (client_env or {}).items()
         if not (name == "HF_HUB_CACHE" and "HF_HOME" in workload)
     )
-    if (bound.get("telemetry") or {}).get("enabled") is True:
-        benchmark["concurrencies"] = concurrencies
-        required = environment.get("REQUIRE_POWER", "0") in POWER_FLAGS
-        # A multi-node point measures power by default; only its power field makes srtctl skip
-        # the benchmark when telemetry fails.
-        required = required or (multinode and environment.get("POWER") == "1")
-        bound["telemetry"]["required"] = required
-        if not multinode:
-            workload["REQUIRE_POWER"] = "1" if required else "0"
+    bind_telemetry(bound, environment, concurrencies, multinode=multinode)
     if agentic and not multinode:
         workload["ENABLE_AGENTX_POWER"] = (
             "1" if (bound.get("telemetry") or {}).get("enabled") is True else "0"
