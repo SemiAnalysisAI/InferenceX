@@ -13704,4 +13704,4 @@
     - agentic-coding
   description:
     - "Rerun Kimi K3.1 Pro AgentX on B300 with the translation-adjusted probabilistic-block DSpark golden AL from #5335 for the single-node and Mooncake disaggregated vLLM configurations."
-  pr-link: PRLINK_PLACEHOLDER
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5336
