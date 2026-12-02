@@ -13720,3 +13720,11 @@
   description:
     - "Rerun every video config on one shared workload of 20 long prompts plus a separate warmup (h3-v2.yaml release-v2, wan22-v2.yaml release-v1), with Wan2.2 at 1280x720."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5309
+
+- config-keys:
+    - kimik31-di-latency
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Compare the pinned dbbc9e3 image at 1P1D c8 and 1P2D c16 using the current golden AL, K7, MoRIIO WRITE and no CPU offload."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5313
