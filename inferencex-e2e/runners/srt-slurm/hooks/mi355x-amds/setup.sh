@@ -60,6 +60,15 @@ if (( after_total - after_free < used )); then
     exit 1
 fi
 if (( after_free > reserved )); then
-    echo "Host preparation could not reclaim all unused hugepages" >&2
-    exit 1
+    # A single surplus 2 MiB page can remain after nr_hugepages shrinks.
+    # No-offload workers do not need this page; retain all other failure gates.
+    surplus=$(read_hugepage_value HugePages_Surp)
+    page_kib=$(read_hugepage_value Hugepagesize)
+    if [[ "${KV_OFFLOADING:-}" == none ]] &&
+        (( after_free - reserved == 1 && surplus == 1 && page_kib == 2048 )); then
+        echo "Warning: leaving one surplus 2 MiB hugepage for a no-offload workload" >&2
+    else
+        echo "Host preparation could not reclaim all unused hugepages" >&2
+        exit 1
+    fi
 fi

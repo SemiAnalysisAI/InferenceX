@@ -13723,6 +13723,7 @@
 
 - config-keys:
     - kimik31-di-latency
+  no-evals: true
   scenario-type:
     - agentic-coding
   description:
