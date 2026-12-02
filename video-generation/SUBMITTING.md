@@ -124,8 +124,8 @@ every label and modifier.
 The qualifying run is a full sweep of the final changelog matrix on a commit in the
 PR. Its `validate-video-results` job must pass. That job checks the
 [reuse conditions](../inferencex-e2e/docs/video-generation.md) against the retained
-evidence of every selected deployment. A valid `release-v1` deployment needs 20
-valid measured C1 clips plus its separate warmup. Keep failed attempts. An ad hoc
+evidence of every selected deployment. A valid deployment of a schema version 2
+set needs 20 valid measured C1 clips plus its separate warmup. Keep failed attempts. An ad hoc
 diagnostic run cannot replace the qualifying sweep.
 
 Inspect the run's artifacts:

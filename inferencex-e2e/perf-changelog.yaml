@@ -13696,3 +13696,27 @@
     - "C8/10 use Triton DSA, EAGLE MTP 3/1/4, admission/decode graph caps of twice the concurrency, and HiCache with a host-to-device KV ratio of 1.0 and selective write-through."
     - "C16/24 use TP8/DCP4 with GPU-resident FP8 KV (no HiCache), Triton DSA, EAGLE MTP 3/1/4, admission/decode graph caps of twice the concurrency, eager prefill, and the prefill delayer with at most two prefill requests per batch."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5168
+
+- config-keys:
+    - h3-bf16-a100-sglang-video
+    - h3-bf16-a100-vllm-omni-video
+    - h3-bf16-b200-sglang-video
+    - h3-bf16-b200-vllm-omni-video
+    - h3-bf16-h100-sglang-video
+    - h3-bf16-h100-vllm-omni-video
+    - h3-bf16-h200-sglang-video
+    - h3-bf16-h200-vllm-omni-video
+    - h3-bf16-mi355x-sglang-video
+    - h3-bf16-mi355x-vllm-omni-video
+    - wan22-bf16-b200-vllm-omni-video
+    - wan22-bf16-b300-vllm-omni-video
+    - wan22-bf16-h100-sglang-video
+    - wan22-bf16-h100-vllm-omni-video
+    - wan22-bf16-h200-sglang-video
+    - wan22-bf16-h200-vllm-omni-video
+    - wan22-fp8-b200-vllm-omni-video
+    - wan22-fp8-b300-vllm-omni-video
+  scenario-type: [video-generation]
+  description:
+    - "Rerun every video config on one shared workload of 20 long prompts plus a separate warmup (h3-v2.yaml release-v2, wan22-v2.yaml release-v1), with Wan2.2 at 1280x720."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5309
