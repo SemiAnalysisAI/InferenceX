@@ -44,6 +44,7 @@ log_dir=$(mktemp -d /private-state/umbp-pool-XXXXXX)
     printf 'Pool memlock KiB: soft=%s hard=%s\n' "$(ulimit -Sl)" "$(ulimit -Hl)"
     exec env MORI_IO_RDMA_NIC_IDX="$UMBP_POOL_NIC_IDX" MORI_IO_NUM_NICS_PER_TRANSFER="$UMBP_POOL_NICS_PER_TRANSFER" MORI_IO_QP_MAX_RD_ATOMIC="$UMBP_POOL_MAX_RD_ATOMIC" MORI_APP_LOG_LEVEL=info /usr/local/bin/umbp_standalone_server "$UMBP_STANDALONE_ADDRESS"
 ) > "$log_dir/server.log" 2>&1 &
+# Setup and exec vLLM share one Slurm step; its lifetime owns this background pool.
 server_pid=$!
 tail --pid="$server_pid" -n +1 -F "$log_dir/server.log" &
 printf '%s\n' "$server_pid" > "$log_dir/server.pid"

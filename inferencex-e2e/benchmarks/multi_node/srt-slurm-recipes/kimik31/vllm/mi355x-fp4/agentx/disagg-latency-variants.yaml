@@ -247,6 +247,7 @@ base:
     command:
     - bash
     - -c
+    # The launch workflow exports GITHUB_WORKSPACE as the inferencex-e2e project root.
     - exec bash "${GITHUB_WORKSPACE}/benchmarks/multi_node/srt-slurm-recipes/configs/k31-host-memory.sh"
     readiness:
       log:
