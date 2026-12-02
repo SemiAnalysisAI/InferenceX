@@ -27,6 +27,10 @@ base:
       nodes: 1
       args:
         served-model-name: amd/GLM-5.3-Quark-MXFP4-AttnFP8
+        # The exact shipped vLLM exposes glm47 through lazy parser registration.
+        # It makes GLM reasoning metadata available for front-end comparisons;
+        # this does not modify the independent memory-probe SDMA failure.
+        reasoning-parser: glm47
         trust-remote-code: true
         tensor-parallel-size: 8
         decode-context-parallel-size: 8
