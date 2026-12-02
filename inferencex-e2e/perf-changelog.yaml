@@ -13698,8 +13698,7 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5168
 
 - config-keys:
-  - kimik3.1-fp4-mi355x-vllm-agentic-disagg-mtp-latency
-  - kimik3.1-fp4-mi355x-vllm-agentic-disagg-mtp-umbp
+  - kimik3.1-fp4-mi355x-vllm-agentic-disagg-mtp
   description:
   - 'Add the K3.1 Pro DI Pareto recipes with the pinned public ROCm image: 1P1D c8, 1P2D c16, 1P3D c48, 1P2D c64, 2P3D c264
     and 3P3D c480. Use MoRIIO WRITE without CPU offload for the c16 K7/seq2 point. Preserve the released DSpark golden acceptance,

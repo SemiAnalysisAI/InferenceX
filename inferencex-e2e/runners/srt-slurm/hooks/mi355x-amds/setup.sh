@@ -71,6 +71,12 @@ if (( after_total - after_free < used )); then
     exit 1
 fi
 if (( after_free > reserved )); then
-    echo "Host preparation could not reclaim all unused hugepages" >&2
-    exit 1
+    if [[ "${HOST_MEMORY_PREPARE:-}" == thp ]]; then
+        # THP does not require an empty HugeTLB pool. Keep residual pages visible
+        # without failing startup; other recipes retain the existing check.
+        echo "Warning: host preparation left $after_free free hugepages (reserved=$reserved)" >&2
+    else
+        echo "Host preparation could not reclaim all unused hugepages" >&2
+        exit 1
+    fi
 fi

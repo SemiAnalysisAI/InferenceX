@@ -145,10 +145,10 @@ Append a new entry to the physical end of `perf-changelog.yaml`, covering the li
 
 ## K3.1 Pro DI
 
-The `kimik3.1-fp4-mi355x-vllm-agentic-disagg-mtp-*` points in `configs/amd-master.yaml` pin the same public image for
+The `kimik3.1-fp4-mi355x-vllm-agentic-disagg-mtp` points in `configs/amd-master.yaml` pin the same public image for
 P, D, the router and the UMBP master. No serving source is patched during setup.
-`kimik3.1-fp4-mi355x-vllm-agentic-disagg-mtp-latency` selects the two variants in `disagg-latency-variants.yaml`;
-`kimik3.1-fp4-mi355x-vllm-agentic-disagg-mtp-umbp` selects the four variants in `disagg-umbp-variants.yaml`.
+`kimik3.1-fp4-mi355x-vllm-agentic-disagg-mtp` selects all six points: two variants in
+`disagg-latency-variants.yaml` and four in `disagg-umbp-variants.yaml`.
 
 | Variant | Topology | Concurrency | D max sequences | Draft tokens | Offload |
 |---|---|---:|---:|---:|---|
