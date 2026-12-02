@@ -8348,11 +8348,11 @@ musespark-fp4-gb300-dynamo-sglang-agentic-dflash-agg:
 
 # Muse Spark Open GB300 on the sgl-muse-mega NVIDIA megakernel
 # (https://github.com/facebookresearch/sgl-muse-mega): SGLang 5884e4fec with the plugin at
-# 0775fc6 (simulated acceptance on the fused path, contexts up to 1M) and ai-dynamo
-# 1.7.0.dev20261026 from the base nightly. One TP8 worker over two nodes at concurrency 1, linear
-# DFlash2 chain of 7 drafts, greedy requests.
+# e2ec302 (simulated acceptance on the fused path, contexts up to 1M, the DFlash2 draft LM head in
+# bf16) and ai-dynamo 1.7.0.dev20261026 from the base nightly. One TP8 worker over two nodes at
+# concurrency 1, linear DFlash2 chain of 7 drafts, greedy requests.
 musespark-fp4-gb300-dynamo-sglang-agentic-dflash-mk-agg:
-  image: lmsysorg/sglang:dev-0775fc6-20261112-cu13-arm64@sha256:a200999b436614183cb4805a97ac4a0dc9c082da0c5149e62cf891c325317d83
+  image: lmsysorg/sglang:dev-e2ec302-20261202-cu13-arm64@sha256:9a804771309944286e2e9ab3a599b93cc0431ffcb667518ff365dc46a6d03be2
   model: meta-models/Muse-Spark-Open-816B-A42B-NVFP4
   model-prefix: musespark
   runner: cluster:gb300-nv
