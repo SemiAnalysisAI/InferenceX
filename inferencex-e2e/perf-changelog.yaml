@@ -13728,4 +13728,4 @@
     - "Update the TokenSpeed wheels from the November 24 nightly (lightseekorg/tokenspeed@c75135ef6) to the December 2 nightly (lightseekorg/tokenspeed@9bdb146b8), which includes lightseekorg/tokenspeed PRs 3976-3980: gfx950 kernels for Kimi-K3.1's KVP decode top-k merge and DCP records, KVP8 decode query gather, KDA prefill conv and retained verify, decode MoE, dense GEMMs and AttnRes collectives, DSA prefill top-k and MXFP4 MoE prefill stage 1."
     - "Retune concurrency 16-48: c16 max-num-seqs 8 -> 12 and prefill-decode-interval 80 -> 32; c24 max-num-seqs 12 -> 16, interval 64 -> 32 and min interval 24 -> 16; c32 interval 64 -> 32 and min interval 24 -> 12; c48 interval 80 -> 24 and gpu-memory-utilization 0.95 -> 0.93."
     - "Concurrency 1, 4 and 8, topology, speculative decoding, KV store settings, tokenspeed-scheduler 0.1.58 and tokenspeed-smg 1.16.0.post20261121 are unchanged."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/TBD
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5342
