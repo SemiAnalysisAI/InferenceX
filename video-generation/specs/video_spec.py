@@ -304,9 +304,8 @@ def plan_for(
 
 
 def workload_size(spec: dict[str, Any]) -> dict[str, Any]:
-    """One clip's latent tokens, DiT forward passes and estimated DiT FLOPs, with their inputs."""
-    if "workload_size" not in spec:
-        raise ValueError("the spec declares no workload_size")
+    """One clip's latent tokens, DiT forward passes and estimated DiT FLOPs, with the
+    ``workload_size`` inputs the spec declares."""
     declared, generation = spec["workload_size"], spec["generation"]
     model = declared["model"]
     patch = model["latent_patch_pixels"]

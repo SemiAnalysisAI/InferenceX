@@ -132,13 +132,6 @@ def test_workload_size_is_computed_from_generation_and_the_declared_inputs(
     }
 
 
-def test_workload_size_refuses_a_spec_without_the_inputs(
-    spec: dict[str, Any], tmp_path: Path
-) -> None:
-    with pytest.raises(ValueError, match="the spec declares no workload_size"):
-        video_spec.workload_size(_load(spec, tmp_path))
-
-
 def test_workload_size_stays_outside_the_plan_and_both_hashes(sized: dict[str, Any]) -> None:
     unsized = {key: value for key, value in sized.items() if key != "workload_size"}
     assert video_spec.plan_for(sized, "s") == video_spec.plan_for(unsized, "s")

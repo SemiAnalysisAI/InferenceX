@@ -23,6 +23,7 @@ from typing import Any
 
 from infx.bench.video import (
     EVIDENCE_KIND,
+    IDENTITY,
     JOB_STATUS,
     cell_dir,
     read_object,
@@ -293,12 +294,12 @@ def build_bundle(
     failures: list[str] = []
     cells = []
     measured: dict[int, bool] = {}  # concurrency -> complete with valid power, before attestation
-    declared_path = workspace / "video-identity.json"
+    declared_path = workspace / IDENTITY
     declared = read_object(declared_path) if declared_path.is_file() else None
     plan = declared["workload_plan"] if declared else None
     identity = {key: declared[key] for key in ("plan_sha256", "engine")} if declared else None
     if declared:
-        write_json(output / "video-identity.json", declared)
+        write_json(output / IDENTITY, declared)
     for concurrency in concurrencies:
         relative = cell_dir(concurrency)
         target, source_cell = output / relative, video_dir / relative

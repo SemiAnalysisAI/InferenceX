@@ -102,7 +102,6 @@ def test_selected_server_executes_recipe_command_and_records_selected_environmen
     )
     srt_selected.serve(
         plan,
-        plan_sha256=video_spec.plan_sha256(plan),
         runtime=runtime,
         runtime_revision="a" * 40,
         model_path=model,
@@ -146,7 +145,6 @@ def test_selected_server_requires_the_recipe_gpus_and_snapshot_path(tmp_path, mo
     monkeypatch.setattr(srt_selected, "cuda_devices", lambda: ["GPU-1", "GPU-2"])
     monkeypatch.setattr(srt_selected, "KFD", tmp_path / "no-kfd")
     kwargs = {
-        "plan_sha256": video_spec.plan_sha256(plan),
         "runtime_revision": "a" * 40,
         "model_path": model,
         "output": tmp_path / "server",
@@ -190,7 +188,6 @@ def test_sglang_wan22_launch_must_serve_the_controls_its_requests_omit(
     def serve():
         srt_selected.serve(
             plan,
-            plan_sha256=video_spec.plan_sha256(plan),
             runtime=runtime,
             runtime_revision="a" * 40,
             model_path=model,
@@ -280,7 +277,6 @@ def test_rocm_server_names_hip_devices_by_board_serial(tmp_path, monkeypatch):
     output = tmp_path / "server"
     srt_selected.serve(
         plan,
-        plan_sha256=video_spec.plan_sha256(plan),
         runtime="sglang",
         runtime_revision="a" * 40,
         model_path=model,
@@ -328,7 +324,6 @@ def test_server_prefetches_the_snapshot_only_when_the_recipe_asks(tmp_path, monk
         monkeypatch.delenv("VIDEO_PREFETCH_MODEL", raising=False)
     srt_selected.serve(
         plan,
-        plan_sha256=video_spec.plan_sha256(plan),
         runtime="sglang",
         runtime_revision="a" * 40,
         model_path=model,
