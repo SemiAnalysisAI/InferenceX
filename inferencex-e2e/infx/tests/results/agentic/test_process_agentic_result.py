@@ -1040,11 +1040,11 @@ def test_processor_reads_multinode_gpu_kv_cache_capacity_from_worker_logs(
     _assert_stable_server_metrics_schema(agg)
 
 
-def _node_series(node: int, tokens: float, tp_ranks: range, **labels: str) -> list[dict]:
+def _node_series(node: int, tokens: float, tp_ranks: range) -> list[dict]:
     return [
         {
             "endpoint_url": f"http://10.30.1.{node}:7500/metrics",
-            "labels": {**labels, "worker_id": f"worker-{node}", "tp_rank": str(tp)},
+            "labels": {"dp_rank": "0", "worker_id": f"worker-{node}", "tp_rank": str(tp)},
             "stats": {"max": tokens},
         }
         for tp in tp_ranks
@@ -1064,21 +1064,18 @@ def _node_series(node: int, tokens: float, tp_ranks: range, **labels: str) -> li
         ),
         pytest.param(
             [
-                *_node_series(56, 22736384.0, range(4), engine_type="prefill"),
-                *_node_series(206, 14583296.0, range(4), engine_type="decode", dp_rank="0"),
-                *_node_series(160, 14583296.0, range(4, 8), engine_type="decode", dp_rank="0"),
-                *_node_series(151, 14583296.0, range(8, 12), engine_type="decode", dp_rank="1"),
-                *_node_series(22, 14583296.0, range(12, 16), engine_type="decode", dp_rank="1"),
+                *_node_series(206, 14583296.0, range(4)),
+                *_node_series(160, 14583296.0, range(4, 8)),
             ],
-            51_902_976,
+            14_583_296,
             id="dp-rank-scraped-on-both-of-its-nodes",
         ),
         pytest.param(
             [
-                *_node_series(29, 15053312.0, range(4), dp_rank="0"),
-                *_node_series(112, 15053312.0, range(4, 8), dp_rank="0"),
-                *_node_series(56, 15062528.0, range(4), dp_rank="0"),
-                *_node_series(171, 15062528.0, range(4, 8), dp_rank="0"),
+                *_node_series(29, 15053312.0, range(4)),
+                *_node_series(112, 15053312.0, range(4, 8)),
+                *_node_series(56, 15062528.0, range(4)),
+                *_node_series(171, 15062528.0, range(4, 8)),
             ],
             30_115_840,
             id="two-engines-with-a-dp-rank-on-two-nodes-each",

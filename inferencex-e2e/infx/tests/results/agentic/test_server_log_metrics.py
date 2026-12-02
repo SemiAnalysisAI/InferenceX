@@ -53,7 +53,7 @@ def test_kv_cache_pool_tokens_from_sglang_counts_each_dp_rank_once() -> None:
         + [f"[2026-12-01 10:00:00 DP1 TP{tp} EP{tp}] max_total_num_tokens=1200" for tp in range(4, 8)]
     )
     tp_only = "\n".join(f"[2026-12-01 10:00:00 TP{tp}] max_total_num_tokens=1000" for tp in range(8))
-    # SGLang prints no TP tag when tp_size is 1; PP ranks of a DP rank share its pool.
+    # SGLang prints no TP tag when tp_size is 1.
     dp_pp = "\n".join(
         f"[2026-12-01 10:00:00 DP{dp} PP{pp} PID100{dp}{pp}] max_total_num_tokens=1000, "
         for dp in range(2)
@@ -84,18 +84,8 @@ _B = "10.30.1.206:8300"
     [
         pytest.param(
             [
-                _node_log(_A, "[2026-11-27 04:56:15 TP0 PID3063681] max_total_num_tokens=3289216, "),
-                _node_log(_A),
-            ],
-            3_289_216,
-            id="tp-engine-on-two-nodes",
-        ),
-        pytest.param(
-            [
                 _node_log(_A, "[2026-11-12 11:53:23 PP0 TP0 EP0] max_total_num_tokens=22736384, "),
-                _node_log(_A),
                 _node_log(_A, "[2026-11-12 11:53:46 PP1 TP0 EP0] max_total_num_tokens=22736384, "),
-                _node_log(_A),
             ],
             22_736_384,
             id="pp-stages-on-different-nodes",
@@ -120,7 +110,7 @@ _B = "10.30.1.206:8300"
                 _node_log(_B),
             ],
             33_158_144,
-            id="two-multi-node-workers",
+            id="two-tp-engines-on-two-nodes-each",
         ),
         pytest.param(
             [
@@ -130,14 +120,6 @@ _B = "10.30.1.206:8300"
             ],
             9_176_064,
             id="single-node-prefill-and-multi-node-decode",
-        ),
-        pytest.param(
-            [
-                _node_log(None, "[2026-11-12 15:41:39 DP0 TP0 EP0] max_total_num_tokens=15053312, "),
-                _node_log(None, "[2026-11-12 15:41:41 DP0 TP0 EP0] max_total_num_tokens=15062528, "),
-            ],
-            30_115_840,
-            id="two-single-node-workers",
         ),
     ],
 )

@@ -151,7 +151,7 @@ class SglangBackend(ServerMetricsBackend):
         metrics: dict[str, dict[str, Any]],  # noqa: ARG002
         server_logs: Iterable[str | None],
     ) -> int | None:
-        """Return the SGLang KV pool size summed over the engines in ``server_logs``, ignoring ``metrics``."""
+        """Return the summed SGLang KV pool size parsed from ``server_logs``, ignoring ``metrics``."""
         return sum_server_log_capacities(
             self._engine_logs(server_logs),
             self.kv_cache_pool_tokens_from_server_log,
