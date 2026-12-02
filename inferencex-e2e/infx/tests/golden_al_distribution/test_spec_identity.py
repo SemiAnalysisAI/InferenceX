@@ -10,7 +10,7 @@ from infx.golden_al_distribution.identity import (
     load_identities,
     parse_identity,
 )
-from infx.srt_slurm.spec_identity import audit, run_collection
+from infx.srt_slurm.spec_identity import audit, run_collection, spec_arguments
 
 DEFAULT = {"value": None, "source": "default"}
 CHAIN = {"value": "chain", "source": "documented"}
@@ -57,6 +57,31 @@ def test_verify_selector_wins_and_unknown_verifiers_keep_the_general_curve(tmp_p
     (tmp_path / "identities.yaml").write_text(yaml.safe_dump(identities))
     with pytest.raises(ValueError, match="verify None; curves need verify=block"):
         curve_name("m", spec, tmp_path, None)
+
+
+def test_draft_kv_cache_dtype_selector_wins_for_matching_runs(tmp_path) -> None:
+    fp8 = _identity("m")
+    fp8["select"]["draft_kv_cache_dtype"] = "fp8"
+    identities = {"general": _identity("m"), "fp8": fp8}
+    (tmp_path / "identities.yaml").write_text(yaml.safe_dump(identities))
+    for dtype in ("fp8", "fp8_e4m3", "FP8"):
+        assert curve_name("m", {"method": "mtp", "kv_cache_dtype": dtype}, tmp_path) == "fp8"
+    for spec in ({"method": "mtp"}, {"method": "mtp", "kv_cache_dtype": "auto"}):
+        assert curve_name("m", spec, tmp_path) == "general"
+    assert curve_name("m", {"method": "mtp", "kv_cache_dtype": "bf16"}, tmp_path) == "general"
+    del identities["general"]
+    (tmp_path / "identities.yaml").write_text(yaml.safe_dump(identities))
+    with pytest.raises(ValueError, match="curves need draft_kv_cache_dtype=fp8"):
+        curve_name("m", {"method": "mtp"}, tmp_path)
+
+
+def test_draft_kv_cache_dtype_selector_names_the_curve_and_is_normalized() -> None:
+    data = _identity("m")
+    data["select"]["draft_kv_cache_dtype"] = "fp8"
+    assert canonical_name("m", parse_identity("x", data)) == "m__mtp__native__default-default__draft-kv-fp8"
+    data["select"]["draft_kv_cache_dtype"] = "fp8_e4m3"
+    with pytest.raises(ValueError, match="normalized dtype"):
+        parse_identity("bad", data)
 
 
 @pytest.mark.parametrize(
@@ -142,10 +167,72 @@ def test_trtllm_relaxed_acceptance_is_its_own_verifier() -> None:
     assert run.verify == Fact("relaxed", "explicit")
 
 
+def test_trtllm_dspark_rejection_sampling_matches_the_kimi_k31_draft_sampler() -> None:
+    config = {
+        "decoding_type": "DSpark", "max_draft_len": 4,
+        "speculative_model": "Inferact/Kimi-K3.1-Pro-DSpark", "use_rejection_sampling": True,
+    }  # fmt: skip
+    result = audit("kimik3.1", _role(speculative_config=config), "dynamo-trt")
+    assert result["curve"] == "kimi-k3.1-pro__dspark__kimi-k3.1-pro-dspark__probabilistic-block"
+    assert not [f for f in result["findings"] if f[1] == "draft_sample"]
+    assert ["mismatch", "verify", "standard (documented)", "block (explicit)"] in result["findings"]
+
+
 def test_atom_verifier_is_unknown_and_reported_unverified() -> None:
     args = {"method": "dspark", "num-speculative-tokens": 4, "draft-model": "Inferact/Kimi-K3-DSpark"}
     findings = audit("kimik3", _role(**args), "atom")["findings"]
     assert ["unverified", "verify", "unknown", "block (explicit)"] in findings
+
+
+@pytest.mark.parametrize(
+    ("topk", "topology"),
+    [
+        (1, Fact("chain", "explicit")),
+        (4, Fact("tree-topk4", "explicit")),
+        (None, Fact(None, "unknown")),
+    ],
+)
+def test_tokenspeed_identity_keeps_unread_semantics_unknown(
+    topk: int | None, topology: Fact
+) -> None:
+    args = {
+        "speculative-algorithm": "MTP",
+        "speculative-num-steps": 3,
+        "speculative-draft-model-quantization": "modelopt_mixed",
+        "kv-cache-dtype": "bfloat16",
+        "sampling-backend": "greedy",
+    }
+    if topk is not None:
+        args["speculative-eagle-topk"] = topk
+    run = run_collection("qwen3.8next", _role(**args), "tokenspeed")
+    assert run.engine == "tokenspeed"
+    assert run.draft == "native"
+    assert run.topology == topology
+    assert run.draft_precision == Fact("modelopt_mixed", "explicit")
+    assert run.kv_cache_dtype == Fact("bf16", "explicit")
+    assert run.draft_kv_cache_dtype == Fact(None, "default")
+    assert run.verify == run.draft_sample == run.adaptive == Fact(None, "unknown")
+
+
+def test_tokenspeed_dspark_reads_its_draft_and_explicit_verifier() -> None:
+    run = run_collection("kimik3.1", _role(**{
+        "speculative-algorithm": "DSPARK", "speculative-num-steps": 5,
+        "speculative-draft-model-path": "Inferact/Kimi-K3.1-Pro-DSpark-preview",
+        "enable-speculative-sampling": True, "speculative-rejection-sample-method": "block",
+    }), "tokenspeed")
+    assert run.draft == "Inferact/Kimi-K3.1-Pro-DSpark-preview"
+    assert run.verify == Fact("block", "explicit")
+
+
+def test_snapshot_arguments_keep_tokenspeed_sampling_mode() -> None:
+    role = _role(**{
+        "speculative-algorithm": "DSPARK", "speculative-num-steps": 5,
+        "speculative-draft-model-path": "Inferact/Kimi-K3.1-Pro-DSpark",
+        "enable-speculative-sampling": True, "speculative-rejection-sample-method": "block",
+        "kv-cache-dtype": "fp8",
+    })
+    result = audit("kimik3.1", {"args": spec_arguments(role)}, "tokenspeed")
+    assert result["curve"] == "kimi-k3.1-pro__dspark__kimi-k3.1-pro-dspark__probabilistic-block"
 
 
 def test_adaptive_run_is_reported() -> None:
@@ -176,3 +263,8 @@ def test_precision_and_kv_cache_dtypes_are_read_per_engine() -> None:
     config = {"decoding_type": "MTP", "max_draft_len": 3}
     trt = _role(speculative_config=config, kv_cache_config={"dtype": "fp8"})
     assert run_collection("dsv4", trt, "dynamo-trt").kv_cache_dtype == Fact("fp8", "explicit")
+
+
+def test_snapshot_arguments_keep_the_tilert_model_profile() -> None:
+    role = _role(model="dsv41", **{"with-mtp": True, "num-mtp": 5, "model-weights-dir": "/w"})
+    assert spec_arguments(role) == {"model": "dsv41", "with-mtp": True, "num-mtp": 5}

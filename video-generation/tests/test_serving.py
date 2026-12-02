@@ -1,0 +1,41 @@
+"""Hand-worked serving metrics; synthetic request timings, never GPU evidence."""
+
+from evaluator.serving import settings, summarize
+
+
+def sample_run():
+    records = []
+    for index in range(11):
+        latency = index + 1
+        start = index * 12
+        records.append(
+            {
+                "slot_id": str(index),
+                "phase": "measurement",
+                "attempted": True,
+                "status": "succeeded" if index < 10 else "failed",
+                "outcome": "completed" if index < 10 else "provider_failed",
+                "submit_to_media_seconds": latency if index < 10 else None,
+                "media": {"valid": True, "video": {"duration_seconds": 8}} if index < 10 else None,
+                "timing_window": {
+                    "start_monotonic_seconds": start,
+                    "transport_end_monotonic_seconds": start + latency,
+                },
+            }
+        )
+    return {
+        "configuration": {"serving": settings(1)},
+        "records": records,
+        "measurement": {"wall_seconds": 132},
+    }
+
+
+def test_percentiles_throughput_and_failure_denominators():
+    metrics = summarize(sample_run())
+    latency = metrics["client_ready_latency_seconds"]
+    assert latency["sample_count"] == 10
+    assert latency["p50"] == 5.5
+    assert latency["p90"] == 9
+    assert latency["p95"] is None
+    assert metrics["valid_video_seconds_per_second"] == 80 / 132
+    assert metrics["outcomes"]["provider_failed"] == 1

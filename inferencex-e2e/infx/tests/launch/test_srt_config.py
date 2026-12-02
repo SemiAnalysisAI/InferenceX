@@ -1,10 +1,12 @@
 """srtslurm.yaml rendering from controlled cluster records."""
 
+import getpass
+import os
 import shutil
 import subprocess
 import sys
-from types import SimpleNamespace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -103,7 +105,7 @@ def test_the_profile_renders_its_facts_and_mounts_a_volume_at_a_second_target():
         "nodes": "all",
     }
     assert config["output_dir"] == "/share/outputs"
-    assert config["default_sbatch_directives"] == {"cpus-per-task": "128"}
+    assert config["default_sbatch_directives"] == {"cpus-per-task": "128", "mem": "0"}
     assert "model_paths" not in config
     assert (config["visible_devices_env"], config["default_gpu_exporter"]) == ("ROCR_VISIBLE_DEVICES", None)
     assert (config["network_interface"], config["use_exclusive_sbatch_directive"]) == ("eno0", True)
@@ -116,6 +118,76 @@ def test_rendered_exporter_defaults_resolve_for_native_telemetry(exporter):
     ClusterConfig.Schema().load(config)
     recipe = {"schema": 2, "name": "point", "telemetry": {"enabled": True}}
     assert resolve_config_with_defaults(recipe, config)["telemetry"]["dcgm_exporter"]["port"] == exporter["port"]
+
+
+HOOK = {"host-setup": {"script": "runners/hooks/setup.sh", "timeout-s": 1200}}
+
+
+@pytest.mark.parametrize(("srt", "hook"), [(HOOK, ["bash /ws/runners/hooks/setup.sh"]), ({}, [])])
+def test_a_rapl_cpu_exporter_grants_after_the_cluster_hook_and_restores_at_teardown(srt, hook):
+    config = render(cluster(srt=srt), job(single_node=True, cpu_power_source="rapl"))
+    ClusterConfig.Schema().load(config)
+    resolved = resolve_config_with_defaults({"schema": 2, "name": "point"}, config)["host_setup"]
+    assert resolved["commands"][: len(hook)] == hook
+    assert len(resolved["commands"]) == len(hook) + 1
+    assert resolved["teardown"] == ["sudo -n chown root /sys/class/powercap/intel-rapl/intel-rapl:*/energy_uj"]
+    assert not resolved.get("ignore_failure")
+
+
+@pytest.mark.parametrize(("slurm", "srt"), [({"exclusive": False}, {}), ({}, {"single-node-exclusive": False})])
+def test_a_rapl_cpu_exporter_on_shared_nodes_fails_the_inventory(slurm, srt):
+    rapl = {"cpu-power-exporter": {"source": "rapl"}}
+    with pytest.raises(ValueError, match="rapl cpu-power-exporter needs exclusive"):
+        cluster(slurm=slurm, srt={**rapl, **srt})
+    assert cluster(slurm=slurm, srt={**srt, "cpu-power-exporter": {"source": "acpi"}})
+
+
+@pytest.fixture
+def run_rapl_grant(tmp_path):
+    """Run the rendered grant under bash against counters in ``tmp_path`` with a fake sudo."""
+    sudo = tmp_path / "bin" / "sudo"
+    sudo.parent.mkdir()
+    sudo.write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> {tmp_path / "sudo.log"}\nexit "$SUDO_RC"\n')
+    sudo.chmod(0o755)
+    root = tmp_path / "powercap"
+
+    def run(counters: dict[str, int], sudo_rc: int = 0):
+        for zone, mode in counters.items():
+            counter = root / "intel-rapl" / zone / "energy_uj"
+            counter.parent.mkdir(parents=True)
+            counter.write_text("1")
+            counter.chmod(mode)
+        (grant,) = render(cluster(), job(cpu_power_source="rapl"))["default_host_setup"]["commands"]
+        env = {"PATH": f"{sudo.parent}:/usr/bin:/bin", "SUDO_RC": str(sudo_rc)}
+        script = grant.replace("/sys/class/powercap", str(root))
+        result = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True)
+        log = tmp_path / "sudo.log"
+        return result, log.read_text().splitlines() if log.exists() else []
+
+    return run
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads mode-000 counters")
+def test_the_rapl_grant_chowns_only_unreadable_package_counters(run_rapl_grant, tmp_path):
+    result, calls = run_rapl_grant({"intel-rapl:0": 0o444, "intel-rapl:1": 0o000, "intel-rapl:1/intel-rapl:1:0": 0o000})
+    counter = tmp_path / "powercap/intel-rapl/intel-rapl:1/energy_uj"
+    assert (result.returncode, calls) == (0, [f"-n chown {getpass.getuser()} {counter}"])
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads mode-000 counters")
+@pytest.mark.parametrize("counters", [{"intel-rapl:0": 0o000}, {}], ids=["sudo-refused", "no-rapl"])
+def test_a_failed_rapl_grant_warns_without_failing_the_job(run_rapl_grant, counters):
+    result, _ = run_rapl_grant(counters, sudo_rc=1)
+    assert result.returncode == 0
+    assert "CPU power will be missing" in result.stderr
+
+
+@pytest.mark.parametrize("source", [None, "acpi"])
+def test_a_job_without_a_rapl_cpu_exporter_keeps_the_cluster_host_setup(source):
+    config = render(cluster(srt=HOOK), job(cpu_power_source=source))
+    assert config["default_host_setup"] == {
+        "commands": ["bash /ws/runners/hooks/setup.sh"], "timeout_seconds": 1200,
+    }  # fmt: skip
 
 
 @pytest.mark.parametrize("source,target", [("/absolute", "/config"), ("../escape", "/config"), ("", "/config"), ("config.json", "relative")])
@@ -137,7 +209,7 @@ def test_node_exclusions_cpus_and_image_aliases_are_rendered():
         srt={"container-aliases": ["dynamo-sglang", "dynamo-vllm"], "nginx-aliases": ["nginx-sqsh"]},
     )  # fmt: skip
     config = render(record, job())
-    assert config["default_sbatch_directives"] == {"exclude": "node-1,node-2", "cpus-per-task": "192"}
+    assert config["default_sbatch_directives"] == {"exclude": "node-1,node-2", "cpus-per-task": "192", "mem": "0"}
     assert config["containers"] == {
         "dynamo-sglang": "/sq/image.sqsh",
         "dynamo-vllm": "/sq/image.sqsh",
@@ -145,6 +217,15 @@ def test_node_exclusions_cpus_and_image_aliases_are_rendered():
         "nginx-sqsh": "/sq/nginx.sqsh",
     }
     assert config["default_partition"] == "batch"
+
+
+def test_multi_node_exclusions_apply_to_multi_node_jobs_only():
+    record = cluster(slurm={"exclude": ["node-1"]}, srt={"multi-node-exclude": ["node-2"]})
+    assert render(record, job(single_node=True))["default_sbatch_directives"]["exclude"] == "node-1"
+    assert render(record, job())["default_sbatch_directives"]["exclude"] == "node-1,node-2"
+    only_multi = cluster(srt={"multi-node-exclude": ["node-2"]})
+    assert "exclude" not in render(only_multi, job(single_node=True)).get("default_sbatch_directives", {})
+    assert render(only_multi, job())["default_sbatch_directives"]["exclude"] == "node-2"
 
 
 @pytest.mark.parametrize(("image", "spelling"), [
@@ -239,11 +320,12 @@ def test_single_node_jobs_skip_the_segment_and_typed_gres_replaces_gpus_per_node
     assert render(shared, job(single_node=True))["use_exclusive_sbatch_directive"] is False
     multi = render(cluster(slurm={"exclusive": False}, srt={"segment-directive": True}), job())
     assert (multi["use_segment_sbatch_directive"], multi["use_exclusive_sbatch_directive"]) == (True, False)
-    assert "use_gpus_per_node_directive" not in multi and "default_sbatch_directives" not in multi
+    assert "use_gpus_per_node_directive" not in multi
+    assert multi["default_sbatch_directives"] == {"mem": "0"}
 
 
 def test_the_cpu_request_follows_the_clusters_unit():
-    assert render(cluster(slurm={"cpus-per-gpu": 24}), job())["default_sbatch_directives"] == {"cpus-per-gpu": "24"}
+    assert render(cluster(slurm={"cpus-per-gpu": 24}), job())["default_sbatch_directives"] == {"cpus-per-gpu": "24", "mem": "0"}
     with pytest.raises(ValueError, match="not both"):
         cluster(slurm={"cpus-per-task": 192, "cpus-per-gpu": 24})
 

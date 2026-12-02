@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from collections.abc import Mapping
 from pathlib import Path
@@ -24,6 +25,7 @@ from infx.golden_al_distribution.identity import (
     Fact,
     compare,
     load_identities,
+    normalize_kv_dtype,
     normalize_method,
 )
 from infx.srt_slurm.synthetic_acceptance import ENGINES, spec_parameters, verifier
@@ -31,15 +33,24 @@ from infx.srt_slurm.synthetic_acceptance import ENGINES, spec_parameters, verifi
 # Arguments of a generation role that describe speculative decoding, per engine spelling.
 SPEC_ARGUMENTS = (
     "speculative", "with-mtp", "num-mtp", "method", "num-speculative-tokens", "draft-model",
-    "kv-cache-dtype", "kv_cache_dtype", "kv_cache_config",
+    "kv-cache-dtype", "kv_cache_dtype", "kv_cache_config", "enable-speculative-sampling",
 )  # fmt: skip
-# Spellings of one KV cache dtype; "auto" leaves the engine default.
-DTYPE_ALIASES = {"fp8_e4m3": "fp8", "bfloat16": "bf16", "auto": None}
 DEFAULT = Fact(None, "default")
 UNKNOWN = Fact(None, "unknown")
 CHAIN = Fact("chain", "documented")
 # Adaptive verification is an opt-in engine flag.
 NOT_ADAPTIVE = Fact(False, "documented")
+# A Hugging Face cache path names its repo as models--<org>--<name>.
+HF_CACHE_REPO = re.compile(r"models--([^/]+)--([^/]+)")
+
+
+def speculation_facts(model_prefix: str, spec: Mapping[str, Any]) -> tuple[str, str]:
+    """A drafting role's method in the identity vocabulary and its draft model: the repo the
+    engine loads, or ``native`` when the served checkpoint drafts for itself."""
+    model = str(spec.get("model") or "")
+    if cached := HF_CACHE_REPO.search(model):
+        model = f"{cached[1]}/{cached[2]}"
+    return normalize_method(model_prefix, str(spec.get("method", ""))), model or "native"
 
 
 def _set(value: Any) -> Fact:
@@ -70,8 +81,13 @@ def _sglang(args: Mapping[str, Any], method: str) -> dict[str, Fact]:
     }
 
 
-def _trtllm() -> dict[str, Fact]:
-    return {"draft_sample": DEFAULT, "adaptive": NOT_ADAPTIVE, "topology": CHAIN}
+def _trtllm(spec: Mapping[str, Any]) -> dict[str, Fact]:
+    sampler = spec.get("draft_sample_method")
+    return {
+        "draft_sample": DEFAULT if sampler is None else Fact(sampler, "documented"),
+        "adaptive": NOT_ADAPTIVE,
+        "topology": CHAIN,
+    }
 
 
 def _atom(method: str) -> dict[str, Fact]:
@@ -83,10 +99,18 @@ def _atom(method: str) -> dict[str, Fact]:
     }
 
 
+def _tokenspeed(args: Mapping[str, Any]) -> dict[str, Fact]:
+    topk = args.get("speculative-eagle-topk")
+    topology = (
+        Fact("chain" if topk == 1 else f"tree-topk{topk}", "explicit")
+        if isinstance(topk, int) and not isinstance(topk, bool)
+        else UNKNOWN
+    )
+    return {"draft_sample": UNKNOWN, "adaptive": UNKNOWN, "topology": topology}
+
+
 def _dtype(value: Any) -> Fact:
-    if isinstance(value, str):
-        value = DTYPE_ALIASES.get(value.lower(), value.lower())
-    return _set(value)
+    return _set(normalize_kv_dtype(value))
 
 
 def _precision(args: Mapping[str, Any], spec: Mapping[str, Any], engine: str) -> dict[str, Fact]:
@@ -100,6 +124,9 @@ def _precision(args: Mapping[str, Any], spec: Mapping[str, Any], engine: str) ->
     elif engine == "sglang":
         draft = args.get("speculative-draft-model-quantization")
         draft_kv = args.get("speculative-draft-kv-cache-dtype")
+    elif engine == "tokenspeed":
+        draft = args.get("speculative-draft-model-quantization")
+        draft_kv = None
     else:
         draft = draft_kv = None
     unread = engine == "tilert"  # TileRT's draft settings are not readable here
@@ -127,9 +154,10 @@ def run_collection(model_prefix: str, role: Mapping[str, Any], framework: str) -
     facts = {
         "vllm": lambda: _vllm(spec),
         "sglang": lambda: _sglang(args, method),
-        "trtllm": _trtllm,
+        "trtllm": lambda: _trtllm(spec),
         "atom": lambda: _atom(method),
         "tilert": _tilert,
+        "tokenspeed": lambda: _tokenspeed(args),
     }[engine]()
     facts |= _precision(args, spec, engine)
     facts["verify"] = verifier(role, engine)
@@ -160,7 +188,9 @@ def audit(
 
 def spec_arguments(role: Mapping[str, Any]) -> dict[str, Any]:
     """The speculative arguments of a role, as the snapshot records them."""
-    return {k: v for k, v in (role.get("args") or {}).items() if k.startswith(SPEC_ARGUMENTS)}
+    args = (role.get("args") or {}).items()
+    # TileRT's draft method follows its model profile.
+    return {k: v for k, v in args if k.startswith(SPEC_ARGUMENTS) or k == "model"}
 
 
 def snapshot(matrix: list[Mapping[str, Any]], root: Path) -> list[dict[str, Any]]:
