@@ -5,9 +5,10 @@ from __future__ import annotations
 import argparse
 import hashlib
 import re
+import sys
 from pathlib import Path, PurePosixPath
 
-from infx.bench.video import file_sha256, harness_module, read_object, write_json
+from infx.bench.video import file_sha256, read_object, video_package, write_json
 from infx.config import repository_root
 
 VIDEO_ARTIFACT = re.compile(r"h3-results-([0-9]+)-([0-9]+)-([0-9a-f]{64})")
@@ -102,13 +103,13 @@ def validate_video_artifacts(
     if not rows:
         raise ValueError("video sweep manifest has no selected video deployments")
     expected = _by_fingerprint(rows, "selected")
-    project = repository_root()
-    plan_sha256 = harness_module(project, "specs.video_spec").plan_sha256
-    # A runtime the harness does not know still needs an attestation.
-    unattested = (
-        harness_module(project, "evaluator.runner").RUNTIMES
-        - harness_module(project, "evaluator.attestation").POLICIES.keys()
-    )
+    harness = str(video_package(repository_root()))
+    # First on the path, so an installed evaluator or specs package cannot stand in for it.
+    if sys.path[:1] != [harness]:
+        sys.path.insert(0, harness)
+    from evaluator.attestation import UNATTESTED
+    from specs.video_spec import plan_sha256
+
     if merged_plan is not None:
         merged = read_object(merged_plan).get("single_node", {}).get("video", [])
         require_merged_rows(expected, _by_fingerprint(merged, "merged"))
@@ -151,7 +152,7 @@ def validate_video_artifacts(
                 raise ValueError(f"{name}: invalid native power measurement")
             # The sweep manifest row, not the bundle, names the framework, so a dropped or
             # foreign attestation is caught.
-            if row["framework"] not in unattested and "attestation" not in cell:
+            if row["framework"] not in UNATTESTED and "attestation" not in cell:
                 raise ValueError(f"{name}: missing engine work attestation")
             if "attestation" in cell:
                 attestation = read_object(bundle / _reference(inventory, cell["attestation"]))

@@ -76,8 +76,9 @@ SGLANG = Policy(
     # null, so the log line is the only evidence.
     optimizations={"cache-dit": re.compile(r"Enabling cache-dit on ")},
 )
-# vLLM-Omni logs cannot tie requests to parameters, so it has no attestation policy.
 POLICIES: dict[str, Policy] = {"sglang": SGLANG}
+# vLLM-Omni logs cannot tie requests to parameters, so it has no attestation policy.
+UNATTESTED = frozenset({"vllm-omni"})
 
 # SGLang's log grammar. A progress fragment cannot span a line break, so interleaved
 # access-log lines split the denoise bar without corrupting any "<step>/<total> [" match.

@@ -2,13 +2,10 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import importlib
 import json
 import re
-import sys
 from collections.abc import Mapping
 from pathlib import Path
-from types import ModuleType
 from typing import Any
 
 from infx.bench import env
@@ -22,17 +19,6 @@ IDENTITY = "video-identity.json"
 def video_package(root: Path) -> Path:
     """The video harness beside the end-to-end project ``root`` in the repository."""
     return root.parent / VIDEO_PACKAGE
-
-
-def harness_module(root: Path, name: str) -> ModuleType:
-    """Import ``name``, such as ``specs.video_spec``, from the video harness beside ``root``.
-
-    Python caches the import by name, so a process reads one harness: its own checkout's.
-    """
-    package = str(video_package(root))
-    if package not in sys.path:
-        sys.path.append(package)
-    return importlib.import_module(name)
 
 
 def file_sha256(path: Path) -> str:
