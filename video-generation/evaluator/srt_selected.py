@@ -298,6 +298,8 @@ def serve(
         "environment": recorded_env,
         "image_digest": env["VIDEO_CONTAINER_IMAGE"].rpartition("@sha256:")[2],
         "slurm_job_id": env.get("SLURM_JOB_ID"),
+        # This entry point's start, before any model prefetch and the engine's own startup.
+        "started_at_unix": time.time(),
     }
     write_json(output / "launch.json", launch)
     if env.get(PREFETCH_ENV) == "1":

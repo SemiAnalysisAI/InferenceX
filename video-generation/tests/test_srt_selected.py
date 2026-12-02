@@ -81,6 +81,7 @@ def test_selected_server_executes_recipe_command_and_records_selected_environmen
         "run",
         lambda query, **_: subprocess.CompletedProcess(query, 0, stdout=listed),
     )
+    monkeypatch.setattr(srt_selected.time, "time", lambda: 1_000_000.25)
     output = tmp_path / "server"
     command = (
         [
@@ -175,6 +176,7 @@ def test_selected_server_executes_recipe_command_and_records_selected_environmen
     assert "SECRET_TOKEN" not in launch["environment"]
     assert executed[0][2]["VGBENCH_GPU_UUIDS"] == "GPU-1,GPU-2"
     assert launch["image_digest"] == "b" * 64
+    assert launch["started_at_unix"] == 1_000_000.25
     if runtime == "vllm-omni":
         assert spec["baseline"]["model_path"] == executed[0][1][2]
         assert (tmp_path / "storage").is_dir()
