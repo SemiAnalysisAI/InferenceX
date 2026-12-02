@@ -5,8 +5,8 @@ base:
   identity:
     model: {}
     frameworks:
-      dynamo: "1.8.0.dev20261127"
-      sglang: "0.0.0.dev1+g963675078"
+      dynamo: "1.8.0.dev20261201"
+      sglang: "0.0.0.dev1+g0361759ad"
   dynamo:
     install: false
     request_plane: tcp
