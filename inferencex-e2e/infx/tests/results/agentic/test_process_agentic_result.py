@@ -1521,7 +1521,9 @@ def test_processor_normalizes_sglang_server_metrics(tmp_path: Path, framework: s
                 },
             }
         )
-        (result_dir / "server.log").write_text("max_total_num_tokens=1000, dp_size=1")
+        (result_dir / "server.log").write_text(
+            "\n".join(f"[2026-12-01 10:00:00 TP{tp}] max_total_num_tokens=1000" for tp in (0, 1))
+        )
     with open(artifact / "server_metrics_export.json", "w") as f:
         json.dump(server_metrics, f)
 
@@ -1544,11 +1546,8 @@ def test_processor_normalizes_sglang_server_metrics(tmp_path: Path, framework: s
     assert agg["server_metrics"]["tokens"]["prompt_total"] == 1000
     assert agg["server_metrics"]["tokens"]["generation_total"] == 200
     if framework == "dynamo-sglang":
-        assert agg["server_metrics"]["kv_cache"]["gpu_total_tokens"] is None
-        assert agg["kv_cache_pool_tokens"] is None
-        assert any(
-            "rank replicas are not normalized" in warning for warning in agg["warnings"]
-        )
+        assert agg["server_metrics"]["kv_cache"]["gpu_total_tokens"] == 1000
+        assert agg["kv_cache_pool_tokens"] == 1000
 
 
 def test_processor_normalizes_trtllm_server_metrics(tmp_path: Path):
@@ -2199,7 +2198,6 @@ def test_builder_uses_explicit_inputs_without_environment_or_file_access(monkeyp
 @pytest.mark.parametrize("framework,metric_names", [
     ("atom", ["atom:prompt_tokens"]),
     ("trtllm", ["trtllm_kv_cache_max_blocks"]),
-    ("dynamo-sglang", ["sglang:num_requests_total"]),
 ])
 def test_builder_does_not_consume_logs_when_backend_does_not_use_them(framework, metric_names):
     def unavailable_logs():
@@ -2213,10 +2211,6 @@ def test_builder_does_not_consume_logs_when_backend_does_not_use_them(framework,
     )
     assert result["kv_cache_pool_tokens"] is None
     assert result["num_requests_successful"] == 0
-    if framework == "dynamo-sglang":
-        assert result["warnings"] == [
-            "Dynamo-SGLang logical KV capacity is unsupported: rank replicas are not normalized"
-        ]
 
 
 @pytest.mark.parametrize("override,message", [

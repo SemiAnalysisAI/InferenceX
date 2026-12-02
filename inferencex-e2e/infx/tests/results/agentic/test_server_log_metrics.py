@@ -43,6 +43,18 @@ def test_kv_cache_pool_tokens_from_sglang_per_rank_lines() -> None:
     assert SglangBackend.kv_cache_pool_tokens_from_server_log(log) == 2200
 
 
+def test_kv_cache_pool_tokens_from_sglang_counts_each_dp_rank_once() -> None:
+    # Every TP/EP rank of a DP rank logs that DP rank's pool.
+    log = "\n".join(
+        [f"[2026-12-01 10:00:00 DP0 TP{tp} EP{tp}] max_total_num_tokens=1000" for tp in range(4)]
+        + [f"[2026-12-01 10:00:00 DP1 TP{tp} EP{tp}] max_total_num_tokens=1200" for tp in range(4, 8)]
+    )
+    tp_only = "\n".join(f"[2026-12-01 10:00:00 TP{tp}] max_total_num_tokens=1000" for tp in range(8))
+
+    assert SglangBackend.kv_cache_pool_tokens_from_server_log(log) == 2200
+    assert SglangBackend.kv_cache_pool_tokens_from_server_log(tp_only) == 1000
+
+
 def test_dynamo_vllm_uses_vllm_server_log_capacity_parser(tmp_path: Path) -> None:
     worker_log = tmp_path / "watchtower-worker.out"
     worker_log.write_text(
