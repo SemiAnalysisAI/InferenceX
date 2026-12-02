@@ -13696,3 +13696,12 @@
     - "C8/10 use Triton DSA, EAGLE MTP 3/1/4, admission/decode graph caps of twice the concurrency, and HiCache with a host-to-device KV ratio of 1.0 and selective write-through."
     - "C16/24 use TP8/DCP4 with GPU-resident FP8 KV (no HiCache), Triton DSA, EAGLE MTP 3/1/4, admission/decode graph caps of twice the concurrency, eager prefill, and the prefill delayer with at most two prefill requests per batch."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5168
+
+- config-keys:
+    - kimik3.1-fp4-b300-vllm-agentic-dspark
+    - kimik3.1-fp4-b300-dynamo-vllm-agentic-dspark-mooncake-dcp8-disagg
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Rerun Kimi K3.1 Pro AgentX on B300 with the translation-adjusted probabilistic-block DSpark golden AL from #5335 for the single-node and Mooncake disaggregated vLLM configurations."
+  pr-link: PRLINK_PLACEHOLDER
