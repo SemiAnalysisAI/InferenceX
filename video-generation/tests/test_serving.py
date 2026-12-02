@@ -64,3 +64,21 @@ def test_clips_of_different_decoded_lengths_have_no_single_delivered_length():
     metrics = summarize(run)
     assert metrics["delivered_clip_seconds"] is None
     assert metrics["valid_video_seconds"] == 79
+
+
+def test_each_replica_reports_its_own_clips_and_any_overlap():
+    run = sample_run()
+    run["configuration"]["serving"] = settings(2, replicas=2)
+    for index, record in enumerate(run["records"]):
+        record["replica"] = index % 2
+
+    def per_replica():
+        return [
+            (r["valid_clip_count"], r["client_ready_p50_seconds"], r["peak_client_in_flight"])
+            for r in summarize(run)["per_replica"]
+        ]
+
+    assert per_replica() == [(5, 5, 1), (5, 6, 1)]
+    # Requests 0 and 2 of replica 0 run 0-1 s and 24-27 s; start the later one inside the first.
+    run["records"][2]["timing_window"]["start_monotonic_seconds"] = 0.5
+    assert per_replica() == [(5, 5, 2), (5, 6, 1)]

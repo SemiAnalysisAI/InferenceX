@@ -47,6 +47,21 @@ def test_video_generation_and_smoke_keep_one_server_job(master):
         srt_recipe_references(master)
 
 
+def test_replica_row_keeps_one_request_in_flight_on_each_gpu(master):
+    [space] = master["video"]["scenarios"]["video-generation"][0]["search-space"]
+    space.update({"gpus": 4, "srt-recipe": "video/agg-dp.yaml", "conc-list": [4]})
+    srt_recipe_references(master)
+    [row] = generate_config_matrix(["video"], master, RUNNERS, scenario_types=VIDEO)
+    assert (row["gpus"], row["conc-list"]) == (4, [4])
+    assert row["srt-recipe"].endswith("/video/video/agg-dp.yaml")
+    rule = r"'conc-list' is \[1\], but a video-generation row must list exactly \[4\]"
+    with pytest.raises(ValueError, match=rule):
+        validate_matrix([{**row, "conc-list": [1]}])
+    space["conc-list"] = [1]
+    with pytest.raises(ValueError, match=rule):
+        srt_recipe_references(master)
+
+
 def test_video_row_must_name_a_released_set_and_pin_its_image_by_digest(master):
     [row] = generate_config_matrix(["video"], master, RUNNERS, scenario_types=VIDEO)
     with pytest.raises(ValueError, match=r"set\n +String should match pattern '\^release-v"):

@@ -2,13 +2,16 @@ from __future__ import annotations
 
 import ctypes
 import hashlib
+import http.client
 import json
 import os
 import subprocess
 import sys
+import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from infx.bench.video import cell_dir, deployment, read_object, window_file, write_json
@@ -222,6 +225,74 @@ def sglang_wan22_server_controls(model_path: Path, command: list[str]) -> dict:
     }
 
 
+def pinned_devices(env: dict[str, str]) -> list[str]:
+    """The GPUs a process launched with ``env`` sees. CUDA reads its mask once, so a child asks."""
+    code = (
+        "import json; from evaluator import srt_selected as s; print(json.dumps(s.cuda_devices()))"
+    )
+    probe = subprocess.run(
+        [sys.executable, "-c", code], env=env, check=True, capture_output=True, text=True
+    )
+    return json.loads(probe.stdout)
+
+
+def _healthy(port: int) -> bool:
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        connection.request("GET", "/health")
+        return connection.getresponse().status == 200
+    except (OSError, http.client.HTTPException):
+        return False
+    finally:
+        connection.close()
+
+
+def supervise(children: list[subprocess.Popen], ports: list[int], port: int) -> None:
+    """Answer /health on ``port`` only while every replica does; return once any replica exits."""
+
+    def running() -> bool:
+        return all(child.poll() is None for child in children)
+
+    class Health(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200 if running() and all(map(_healthy, ports)) else 503)
+            self.end_headers()
+
+        def log_message(self, *_):
+            pass
+
+    with ThreadingHTTPServer(("", port), Health) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        while running():
+            time.sleep(0.5)
+        server.shutdown()
+
+
+def serve_replicas(argv: list[str], env: dict[str, str], replicas: list[dict]) -> None:
+    """Run one engine per replica on its own GPU and port until any of them exits."""
+    at = argv.index("--port")
+    environments = []
+    for index, replica in enumerate(replicas):
+        [device] = replica["gpu_uuids"]
+        pinned = {**env, "CUDA_VISIBLE_DEVICES": device, "VGBENCH_GPU_UUIDS": device}
+        if pinned_devices(pinned) != [device]:
+            raise RuntimeError(f"replica {index} does not see exactly its assigned GPU")
+        if "VLLM_OMNI_SERVER_STORAGE__PATH" in env:
+            storage = Path(env["VLLM_OMNI_SERVER_STORAGE__PATH"]) / f"replica-{index}"
+            storage.mkdir(parents=True, exist_ok=True)
+            pinned["VLLM_OMNI_SERVER_STORAGE__PATH"] = str(storage)
+        environments.append(pinned)
+    children: list[subprocess.Popen] = []
+    try:
+        for replica, pinned in zip(replicas, environments, strict=True):
+            engine = [*argv[: at + 1], str(replica["port"]), *argv[at + 2 :]]
+            children.append(subprocess.Popen(engine, env=pinned))
+        supervise(children, [replica["port"] for replica in replicas], int(argv[at + 1]))
+    finally:
+        for child in children:
+            child.terminate()
+
+
 def serve(
     plan: dict,
     *,
@@ -232,6 +303,7 @@ def serve(
     output: Path,
     command: list[str],
     model_view: str,
+    replicas: int = 1,
 ) -> None:
     if not model_path.is_dir():
         raise ValueError("the pinned model snapshot is unavailable")
@@ -254,7 +326,13 @@ def serve(
     uuids = gpu_devices()
     if len(uuids) != gpus:
         raise RuntimeError("visible GPU count differs from the native recipe")
-    layout = deployment(runtime, command, gpus)
+    if replicas != 1:
+        if replicas != gpus or len(set(uuids)) != gpus or KFD.exists():
+            raise RuntimeError("replica serving pins one distinct CUDA GPU per replica")
+        if command.count("--port") != 1:
+            raise ValueError("replica serving renumbers exactly one --port in the engine command")
+    # Each replica is its own one-GPU engine, so the layout is one engine's.
+    layout = deployment(runtime, command, gpus if replicas == 1 else 1)
     env = os.environ.copy()
     env["VGBENCH_GPU_UUIDS"] = ",".join(uuids)
     recorded_env = _recipe_environment(env)
@@ -281,7 +359,7 @@ def serve(
                 "model_revision": plan["model_revision"],
                 "argv": argv,
             },
-            "serving": {"mode": "closed_loop"},
+            "serving": {"mode": "closed_loop", **({} if replicas == 1 else {"replicas": replicas})},
             "server": {key: facts[key] for key in SERVER_KEYS[runtime] if facts[key] is not None},
             "deployment": layout,
             "gpu_hardware": gpu_hardware(uuids),
@@ -301,10 +379,20 @@ def serve(
         # This entry point's start, before any model prefetch and the engine's own startup.
         "started_at_unix": time.time(),
     }
+    if replicas != 1:
+        # The base port answers for all replicas, so each engine listens one above the last.
+        base = int(argv[argv.index("--port") + 1])
+        launch["replicas"] = [
+            {"port": base + 1 + index, "gpu_uuids": [device]} for index, device in enumerate(uuids)
+        ]
     write_json(output / "launch.json", launch)
     if env.get(PREFETCH_ENV) == "1":
         prefetch_snapshot(model_path)
-    os.execvpe(argv[0], argv, env)
+    if replicas == 1:
+        os.execvpe(argv[0], argv, env)
+    else:
+        serve_replicas(argv, env, launch["replicas"])
+        raise RuntimeError("a video server replica exited")
 
 
 def _sglang_main() -> None:
@@ -320,12 +408,15 @@ def _sglang_main() -> None:
     main()
 
 
-def _sealed_identity(path: Path) -> dict:
-    """The sealed server launch as the run's numerical identity, which run_plan validates."""
+def _sealed_launch(path: Path) -> dict:
     try:
-        launch = read_object(path)
+        return read_object(path)
     except (OSError, ValueError) as error:
         raise ValueError("the client requires the sealed server launch before requests") from error
+
+
+def _sealed_identity(launch: dict) -> dict:
+    """The sealed server launch as the run's numerical identity, which run_plan validates."""
     return {
         "runtime_revision": launch.get("runtime_revision"),
         "image_digest": launch.get("image_digest"),
@@ -347,7 +438,11 @@ def run_matrix(
     window_dir: Path,
     request_seconds: float,
 ) -> dict[int, dict]:
-    numerical_identity = _sealed_identity(output / "server" / "launch.json")
+    launch = _sealed_launch(output / "server" / "launch.json")
+    numerical_identity = _sealed_identity(launch)
+    if "replicas" in launch:
+        host = endpoint.rpartition(":")[0]
+        endpoint = [f"{host}:{replica['port']}" for replica in launch["replicas"]]
     results = {}
     for concurrency in concurrencies:
         cell = output / cell_dir(concurrency)

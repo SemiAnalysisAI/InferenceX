@@ -111,6 +111,7 @@ def build_aggregate(
         "plan_sha256": run.get("plan_sha256"),
         "generation": plan.get("generation"),
         "max_concurrency": concurrency,
+        **({"replicas": serving["replicas"]} if "replicas" in serving else {}),
         "serving_mode": serving.get("mode"),
         "scheduled": summary.get("scheduled"),
         "completed": summary.get("completed"),

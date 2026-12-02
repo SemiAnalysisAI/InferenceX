@@ -155,6 +155,41 @@ def test_matrix_runs_every_concurrency_against_one_server_and_publishes_windows(
     assert window["benchmark_start_time_unix"] == contract["benchmark_start_time_unix"]
 
 
+def test_matrix_sends_each_replica_its_own_requests_on_the_port_the_server_sealed(
+    tmp_path, monkeypatch
+):
+    endpoints = []
+
+    def fake_run_plan(plan, output, **kwargs):
+        endpoints.append(kwargs["endpoint"])
+        return _run(kwargs["serving_concurrency"])
+
+    monkeypatch.setattr(srt_selected, "run_plan", fake_run_plan)
+    logs = tmp_path / "logs"
+    (logs / "power/windows").mkdir(parents=True)
+    (logs / "video/server").mkdir(parents=True)
+    launch = {
+        "gpu_uuids": ["GPU-0", "GPU-1"],
+        "replicas": [
+            {"port": 30284, "gpu_uuids": ["GPU-0"]},
+            {"port": 30285, "gpu_uuids": ["GPU-1"]},
+        ],
+    }
+    (logs / "video/server/launch.json").write_text(json.dumps(launch))
+    srt_selected.run_matrix(
+        PLAN,
+        runtime="vllm-omni",
+        runtime_revision="7" * 40,
+        endpoint="http://10.0.0.1:30283",
+        output=logs / "video",
+        concurrencies=[2],
+        gpus=2,
+        window_dir=logs / "power/windows",
+        request_seconds=900,
+    )
+    assert endpoints == [["http://10.0.0.1:30284", "http://10.0.0.1:30285"]]
+
+
 def _server_log(records):
     """An SGLang log whose startup and per-request lines attest each record ran the plan."""
     generation = PLAN["generation"]
@@ -730,6 +765,7 @@ def _sweep(tmp_path, attempts=("2", "2"), framework="sglang"):
                 "framework": framework,
                 "gpus": 2,
                 "conc-list": [1, 2],
+                "srt-recipe": "recipes/h3/video/agg-tp2.yaml",
                 "model": PLAN["model_id"],
             }
         )
@@ -910,6 +946,19 @@ def test_reuse_requires_an_attestation_unless_the_framework_is_exempt(tmp_path):
     assert len(validate_video_artifacts(exempt, **identity)["artifacts"]) == 2
     with pytest.raises(ValueError, match="missing engine work attestation"):
         validate_video_artifacts(_sweep(tmp_path / "unknown", framework="unlisted"), **identity)
+
+
+def test_reuse_requires_a_replica_row_to_measure_the_plan_once_per_replica(tmp_path):
+    from infx.results.video_artifacts import validate_video_artifacts
+
+    artifacts = _sweep(tmp_path)
+    manifest_path = artifacts / "video-sweep-manifest/sweep_manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    # Each fixture cell holds the plan's four clips once; two replicas owe eight.
+    manifest["matrix"]["single_node"]["video"][0]["srt-recipe"] = "recipes/h3/video/agg-dp.yaml"
+    manifest_path.write_text(json.dumps(manifest))
+    with pytest.raises(ValueError, match="1{64}: incomplete measured request population"):
+        validate_video_artifacts(artifacts, run_id="123", run_attempt="2", head_sha="c" * 40)
 
 
 @pytest.mark.parametrize(

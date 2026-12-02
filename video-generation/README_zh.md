@@ -26,9 +26,13 @@ diffusion 引擎在单节点上提供服务，选定的冻结 YAML 工作负载�
 与绑定值一致。
 
 - `serve` 记录封存的服务端 spec 与启动信息，然后在任务的 GPU 上 exec
-  引擎（`sglang` 或 `vllm-omni`）。
-- `client` 对服务端点以并发度 1 运行同一计划（校验后的行只携带这一个
-  `CONC_LIST`），写入 `gpu/c1/` 单元并发布其测量窗口。
+  引擎（`sglang` 或 `vllm-omni`）。使用 `agg-dp.yaml` recipe（`--replicas`）时，
+  它改为每张 GPU 运行一个引擎，各自绑定到自己的 GPU 和端口，并且只有在所有引擎
+  都健康时才对 `/health` 返回成功。
+- `client` 对服务端点以并发度 1 运行同一计划，写入 `gpu/c1/` 单元并发布其测量
+  窗口。面对 N 个副本时，它让每个副本始终只有一个在途请求，每个副本预热一次，
+  每个副本完整测量一遍计划，并写入 `gpu/cN/`。校验后的行不会携带其他
+  `CONC_LIST`。
 
 任务结束后，launcher 运行 `python -m evaluator.cli srt-finalize`，把各单元、
 其功耗校验边车与服务端记录合并为仪表盘摄入的

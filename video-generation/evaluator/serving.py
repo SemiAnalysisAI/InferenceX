@@ -6,20 +6,26 @@ import math
 import statistics
 
 
-def settings(concurrency: int) -> dict:
+def settings(concurrency: int, replicas: int | None = None) -> dict:
+    if replicas is not None and replicas != concurrency:
+        raise ValueError("replica serving keeps exactly one request in flight per replica")
     if type(concurrency) is not int or not 1 <= concurrency <= 32:
         raise ValueError("serving concurrency must be an integer in [1, 32]")
-    return {"mode": "closed_loop", "concurrency": concurrency}
+    return {
+        "mode": "closed_loop",
+        "concurrency": concurrency,
+        **({} if replicas is None else {"replicas": replicas}),
+    }
 
 
 def _finite(value: object) -> bool:
     return type(value) in (int, float) and math.isfinite(value)
 
 
-def _peak_in_flight(run: dict) -> int:
+def _peak_in_flight(records: list[dict]) -> int:
     """The most measurement requests in transport at one moment."""
     events = []
-    for record in run["records"]:
+    for record in records:
         if record["phase"] == "measurement" and record["attempted"]:
             timing = record["timing_window"]
             events.append((timing["start_monotonic_seconds"], 1))
@@ -68,6 +74,23 @@ def valid_measured(run: dict) -> list[dict]:
     ]
 
 
+def _per_replica(records: list[dict], load: dict) -> list[dict]:
+    """Each replica's own measured requests: how many overlapped and their median latency."""
+    rows = []
+    for replica in range(load["replicas"]):
+        own = [r for r in records if r["phase"] == "measurement" and r.get("replica") == replica]
+        valid = [r["submit_to_media_seconds"] for r in valid_measured({"records": own})]
+        rows.append(
+            {
+                "replica": replica,
+                "valid_clip_count": len(valid),
+                "client_ready_p50_seconds": statistics.median(valid) if valid else None,
+                "peak_client_in_flight": _peak_in_flight(own),
+            }
+        )
+    return rows
+
+
 def summarize(run: dict) -> dict:
     load = run["configuration"]["serving"]
     records = [r for r in run["records"] if r["phase"] == "measurement"]
@@ -106,7 +129,8 @@ def summarize(run: dict) -> dict:
         "observed_submission_rate_per_second": sum(r["attempted"] for r in records) / wall
         if wall > 0
         else None,
-        "peak_client_in_flight": _peak_in_flight(run),
+        "peak_client_in_flight": _peak_in_flight(run["records"]),
+        **({"per_replica": _per_replica(records, load)} if "replicas" in load else {}),
         # Decoded clip length: null unless every valid clip decoded to the same length.
         "delivered_clip_seconds": durations[0] if seconds and len(set(durations)) == 1 else None,
         "valid_video_seconds": seconds,

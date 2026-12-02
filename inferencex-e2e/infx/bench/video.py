@@ -5,7 +5,7 @@ import json
 import math
 import re
 from collections.abc import Mapping, Sequence
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from infx.bench import env
@@ -66,6 +66,14 @@ def deployment(runtime: str, argv: Sequence[str], gpus: int) -> dict[str, Any]:
     return {"gpu_factors": factors, **{key: passed.get(key) for key in _SETTINGS}}
 
 
+REPLICA_RECIPE = "agg-dp.yaml"
+
+
+def recipe_replicas(recipe: str, gpus: int) -> int:
+    """The independent one-GPU servers a video row runs: its GPU count under agg-dp, else one."""
+    return gpus if PurePosixPath(recipe).name == REPLICA_RECIPE else 1
+
+
 def cell_dir(concurrency: int) -> str:
     return f"gpu/c{concurrency}"
 
@@ -101,6 +109,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     commands = parser.add_subparsers(dest="action", required=True)
     server = commands.add_parser("serve")
     server.add_argument("--model-view", required=True, choices=("snapshot", "h3-fl2va"))
+    server.add_argument("--replicas", type=int, default=1)
     server.add_argument("command", nargs=argparse.REMAINDER)
     client = commands.add_parser("client")
     client.add_argument("--request-seconds", required=True, type=float)
@@ -152,6 +161,7 @@ def main(argv: list[str]) -> int:
                 output=output / "server",
                 command=args.command,
                 model_view=args.model_view,
+                replicas=args.replicas,
             )
             return 0
 

@@ -21,7 +21,8 @@ RUN = {
     "started_at": "2026-10-17T00:00:00Z", "finished_at": "2026-10-17T00:10:00Z",
     "measurement": {"boundary": "submit_to_downloaded_media", "concurrency": 4, "warmup_runs": 1,
                     "wall_seconds": 60.0, "start_monotonic_seconds": 10.0, "end_monotonic_seconds": 70.0},
-    "serving": {"mode": "closed_loop", "concurrency": 4, "valid_video_seconds_per_second": 0.3,
+    "serving": {"mode": "closed_loop", "concurrency": 4, "replicas": 4,
+                "valid_video_seconds_per_second": 0.3,
                 "delivered_clip_seconds": 4.5, "valid_video_seconds": 18.0,
                 "client_ready_latency_seconds": {"p50": 118.0}},
     "records": [],
@@ -92,6 +93,7 @@ def test_service_planned_gpus_validate_with_clip_normalized_energy(tmp_path):
     assert sidecar["power_valid"] is True and sidecar["reasons"] == []
     assert set(sidecar["per_gpu_role"].values()) == {"video-server"}
     assert aggregate["power_valid"] == 1
+    assert (aggregate["num_gpus"], aggregate["max_concurrency"], aggregate["replicas"]) == (4, 4, 4)
     # Four clips over 60 seconds; the fixture devices draw 300, 300, 400, 400 W.
     assert aggregate["joules_per_successful_query"] == pytest.approx(21000)
     assert "joules_per_output_token" not in aggregate
