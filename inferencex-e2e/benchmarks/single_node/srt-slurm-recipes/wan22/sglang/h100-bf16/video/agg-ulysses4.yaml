@@ -1,8 +1,8 @@
 schema: 2
-name: wan22-sglang-agg-tp1
+name: wan22-sglang-agg-ulysses4
 
 resources:
-  gpu_type: h200
+  gpu_type: h100
 
 services:
   - name: video-server
@@ -24,11 +24,11 @@ services:
       - "{model_revision}"
       - --num-gpus
       - "{gpus_per_node}"
-      # Deployment only: one GPU runs both CFG branches with no sequence parallelism.
+      # CFG parallel on two GPU pairs runs out of memory at 720p, so Ulysses spans all four GPUs.
       - --cfg-parallel-size
       - "1"
       - --ulysses-degree
-      - "1"
+      - "4"
       - --tp-size
       - "1"
       - --encoder-parallel
@@ -37,8 +37,7 @@ services:
       - --flow-shift
       - "12.0"
       - --warmup-resolutions
-      - 832x480
-      # The release set reuses each prompt across five seeds; cached text embeddings would skip work.
+      - 1280x720
       - --disable-conditioning-cache
       - --performance-mode
       - speed
