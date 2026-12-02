@@ -13725,5 +13725,5 @@
     - dsv41flash-fp4-h100-vllm-agentic-dspark
   scenario-type: [agentic-coding]
   description:
-    - "Update the vLLM image from nightly-00b6c4c5 to nightly-1b7ddf0e."
+    - "Update the vLLM image from nightly-00b6c4c5 to nightly-1b7ddf0e and leave gpu-memory-utilization unset."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5340
