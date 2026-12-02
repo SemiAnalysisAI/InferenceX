@@ -172,9 +172,10 @@ set `decode_cudagraph_capture_request_sizes=[]`; the c8 P role runs eager. The c
 `ROCPROFILER_REGISTER_ENABLED=0` on both roles and uses `write_prefill_dcp_size=8`
 on D for P DCP8 to D DCP1 transfer.
 
-A host-native `before_workers` service enables madvise THP when the host has it
-set to `never`, then runs `sync`, drops page caches and compacts memory once on
-each worker node. The cluster's host setup and RAPL hooks remain unchanged.
+`HOST_MEMORY_PREPARE=thp` opts into the existing MI355X host setup hook: enable
+madvise THP if disabled, then run `sync`, `drop_caches=3` and `compact_memory=1`
+once per node before startup. No resident preparation service is needed; RAPL
+and the cluster setup timeout are preserved.
 
 `k31-pro-di.sh` prepares caches and starts `k31-pro-di-umbp-pool.sh` for UMBP
 points. Each pool uses 1799 GB of DRAM and two 2 GiB scratch arenas, with

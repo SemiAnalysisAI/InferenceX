@@ -44,7 +44,18 @@ fi
 # partial-node worker GPUs 0..TP-1, all on node 0, so a DRAM KV tier and the weight
 # staging buffers must fit in node 0's free pages. Pinning while reclaiming page
 # cache stalls ranks minutes apart and past the engine's startup barrier.
-if [[ "${KV_OFFLOADING:-}" == dram ]]; then
+if [[ "${HOST_MEMORY_PREPARE:-}" == thp ]]; then
+    thp=/sys/kernel/mm/transparent_hugepage/enabled
+    case "$(cat "$thp")" in
+        *'[madvise]'*|*'[always]'*) ;;
+        *'[never]'*) printf 'madvise\n' | sudo -n tee "$thp" >/dev/null ;;
+        *) echo "Unsupported THP mode" >&2; exit 1 ;;
+    esac
+    sync
+    printf '3\n' | sudo -n tee /proc/sys/vm/drop_caches >/dev/null
+    printf '1\n' | sudo -n tee /proc/sys/vm/compact_memory >/dev/null
+    cat "$thp"
+elif [[ "${KV_OFFLOADING:-}" == dram ]]; then
     sync
     echo 1 | sudo -n tee /proc/sys/vm/drop_caches >/dev/null
 fi

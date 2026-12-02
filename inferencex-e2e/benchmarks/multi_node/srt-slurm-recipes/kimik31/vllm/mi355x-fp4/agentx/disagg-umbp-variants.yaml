@@ -378,23 +378,6 @@ base:
       AIPERF_EXPERIMENTAL_FAST: '0'
   setup_script: k31-pro-di.sh
   services:
-  - name: host-memory
-    type: generic
-    host_native: true
-    placement:
-      node: workers
-    start: before_workers
-    critical: true
-    inherit_discovery_env: false
-    command:
-    - bash
-    - -c
-    # The launch workflow exports GITHUB_WORKSPACE as the inferencex-e2e project root.
-    - exec bash "${GITHUB_WORKSPACE}/benchmarks/multi_node/srt-slurm-recipes/configs/k31-host-memory.sh"
-    readiness:
-      log:
-        pattern: K31 host memory ready
-      timeout_seconds: 1800
   - name: umbp-master
     type: generic
     placement:
@@ -414,6 +397,7 @@ base:
       port: 25190
       timeout_seconds: 900
   environment:
+    HOST_MEMORY_PREPARE: thp
     KV_OFFLOADING: dram
     KV_OFFLOAD_BACKEND: umbp
     TOTAL_CPU_DRAM_GB: '1799'
