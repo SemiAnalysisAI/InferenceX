@@ -138,6 +138,10 @@ def _events(tmp_path: Path) -> list[str]:
             {"KV_OFFLOADING": "dram", "KV_OFFLOAD_BACKEND": "none"},
             "KV_OFFLOAD_BACKEND is required",
         ),
+        (
+            {"KV_OFFLOADING": "dram-nvme"},
+            "KV_OFFLOAD_BACKEND is required when KV_OFFLOADING=dram-nvme",
+        ),
         ({"KV_OFFLOADING": "cpu"}, "unsupported KV_OFFLOADING value 'cpu'"),
         ({"KV_OFFLOADING": None}, "  - KV_OFFLOADING"),
         (
@@ -162,6 +166,11 @@ def test_points_that_cannot_be_measured_fail_before_setup(tmp_path, overrides, m
 
 def test_standalone_srt_slurm_point_needs_no_kv_offload_declaration(tmp_path):
     plan = Plan.from_env(_point(tmp_path, IS_AGENTIC=None, KV_OFFLOADING=None))
+    assert plan.result_filename == "agentx"
+
+
+def test_tiered_kv_offload_point_is_measurable(tmp_path):
+    plan = Plan.from_env(_point(tmp_path, KV_OFFLOADING="dram-nvme", KV_OFFLOAD_BACKEND="umbp"))
     assert plan.result_filename == "agentx"
 
 

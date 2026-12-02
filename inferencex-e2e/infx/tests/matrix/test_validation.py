@@ -282,7 +282,8 @@ class TestSingleNodeMatrixEntry:
 
 class TestAgenticMatrixEntries:
 
-    def test_arbitrary_backend_is_valid_for_single_node_agentic_entry(self):
+    @pytest.mark.parametrize("mode", ["dram", "dram-nvme"])
+    def test_arbitrary_backend_is_valid_for_single_node_agentic_entry(self, mode):
         entry = SingleNodeAgenticMatrixEntry(**{
             "image": "cquil/vllm-openai:v0.21.0-8813c92",
             "model": "deepseek-ai/DeepSeek-V4-Pro",
@@ -297,13 +298,13 @@ class TestAgenticMatrixEntries:
             "ep": 1,
             "dp-attn": False,
             "conc": 1,
-            "kv-offloading": "dram",
+            "kv-offloading": mode,
             "kv-offload-backend": {"name": "future-backend"},
             "duration": 3600,
-            "exp-name": "dsv4_tp8_conc1_kvdram-future-backend",
+            "exp-name": f"dsv4_tp8_conc1_kv{mode}-future-backend",
             "scenario-type": "agentic-coding",
         })
-        assert entry.kv_offloading == "dram"
+        assert entry.kv_offloading == mode
         assert entry.kv_offload_backend.name == "future-backend"
         assert entry.kv_offload_backend.version is None
 
@@ -420,6 +421,30 @@ class TestAgenticMatrixEntries:
                 "conc-list": [1, 2],
             })
 
+    @pytest.mark.parametrize(("tiers", "mode"), [
+        ("none", "none"), ([], "none"), ("dram", "dram"), (["dram"], "dram"),
+        (["dram", "nvme"], "dram-nvme"), (["nvme", "dram"], "dram-nvme"),
+    ])  # fmt: skip
+    def test_kv_offloading_tiers_become_one_canonical_string(self, tiers, mode):
+        backend = {} if mode == "none" else {"kv-offload-backend": {"name": "umbp"}}
+        entry = AgenticCodingSearchSpaceEntry(**{
+            "gpus-per-worker": 8, "tp": 8, "kv-offloading": tiers, "conc-list": [1], **backend,
+        })
+        assert entry.kv_offloading == mode
+
+    @pytest.mark.parametrize(("tiers", "message"), [
+        (["nvme"], "'nvme' requires 'dram'"),
+        (["dram", "dram"], "repeats a tier"),
+        (["none"], "Input should be 'dram' or 'nvme'"),
+        ("dram-nvme", "Input should be 'none' or 'dram'"),
+        (["dram", "nvme"], "kv-offload-backend is required when kv-offloading is 'dram-nvme'"),
+    ])  # fmt: skip
+    def test_kv_offloading_rejects_invalid_tiers(self, tiers, message):
+        with pytest.raises(ValidationError, match=message):
+            AgenticCodingSearchSpaceEntry(**{
+                "gpus-per-worker": 8, "tp": 8, "kv-offloading": tiers, "conc-list": [1],
+            })
+
     def test_single_node_agentic_requires_explicit_kv_offloading(self):
         with pytest.raises(ValidationError, match="kv-offloading"):
             AgenticCodingSearchSpaceEntry(**{
@@ -427,11 +452,12 @@ class TestAgenticMatrixEntries:
                 "conc-list": [1, 2],
             })
 
-    def test_dram_kv_offload_rejects_per_worker_hardware(self):
+    @pytest.mark.parametrize("tiers", ["dram", ["dram", "nvme"]])
+    def test_dram_kv_offload_rejects_per_worker_hardware(self, tiers):
         with pytest.raises(ValidationError, match="per-worker 'hardware'"):
             AgenticCodingConfig(**{
                 "search-space": [{
-                    "kv-offloading": "dram",
+                    "kv-offloading": tiers,
                     "kv-offload-backend": {"name": "mooncake"},
                     "prefill": {"hardware": "gb200", "num-worker": 1, "gpus-per-worker": 4, "tp": 4, "ep": 1, "dp-attn": False},
                     "decode": {"hardware": "b200", "num-worker": 1, "gpus-per-worker": 4, "tp": 4, "ep": 1, "dp-attn": False},
