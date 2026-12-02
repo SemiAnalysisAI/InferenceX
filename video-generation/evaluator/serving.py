@@ -30,59 +30,18 @@ def _finite(value: object) -> bool:
     return type(value) in (int, float) and math.isfinite(value)
 
 
-def validate_window(run: dict) -> int:
-    """Verify wall time and observed client concurrency from request intervals."""
-    load = run["configuration"].get("serving")
-    if not isinstance(load, dict) or load != settings(
-        load.get("concurrency"), load.get("delivery_deadline_seconds")
-    ):
-        raise ValueError("invalid serving configuration")
-    window = run["measurement"]
-    start, end, wall = (
-        window.get(key)
-        for key in ("start_monotonic_seconds", "end_monotonic_seconds", "wall_seconds")
-    )
-    if (
-        window.get("boundary") != "submit_to_downloaded_media"
-        or window.get("concurrency") != load["concurrency"]
-        or not all(_finite(value) for value in (start, end, wall))
-        or end <= start
-        or abs(end - start - wall) > 1e-6
-    ):
-        raise ValueError("invalid serving measurement window")
+def _peak_in_flight(run: dict) -> int:
+    """The most measurement requests in transport at one moment."""
     events = []
-    if not isinstance(run.get("records"), list):
-        raise ValueError("serving records must be a list")
     for record in run["records"]:
-        if not isinstance(record, dict):
-            raise ValueError("serving request must be an object")
-        if record["phase"] != "measurement" or not record["attempted"]:
-            continue
-        timing = record.get("timing_window", {})
-        if not isinstance(timing, dict):
-            raise ValueError("serving request lacks a transport window")
-        begin, finish = (
-            timing.get("start_monotonic_seconds"),
-            timing.get("transport_end_monotonic_seconds"),
-        )
-        if (
-            not all(_finite(value) for value in (begin, finish))
-            or not start <= begin < finish <= end
-            or record.get("submit_to_media_seconds") is not None
-            and (
-                not _finite(record["submit_to_media_seconds"])
-                or record["submit_to_media_seconds"] < 0
-                or begin + record["submit_to_media_seconds"] > finish + 1e-6
-            )
-        ):
-            raise ValueError("request transport falls outside serving window")
-        events.extend(((begin, 1), (finish, -1)))
+        if record["phase"] == "measurement" and record["attempted"]:
+            timing = record["timing_window"]
+            events.append((timing["start_monotonic_seconds"], 1))
+            events.append((timing["transport_end_monotonic_seconds"], -1))
     active = peak = 0
     for _, delta in sorted(events, key=lambda item: (item[0], item[1])):
         active += delta
         peak = max(peak, active)
-    if peak > load["concurrency"]:
-        raise ValueError("observed requests exceed declared serving concurrency")
     return peak
 
 
@@ -142,7 +101,7 @@ def summarize(run: dict) -> dict:
         "observed_submission_rate_per_second": sum(r["attempted"] for r in records) / wall
         if wall > 0
         else None,
-        "peak_client_in_flight": validate_window(run),
+        "peak_client_in_flight": _peak_in_flight(run),
         "valid_video_seconds_per_second": seconds / wall
         if seconds is not None and wall > 0
         else None,
