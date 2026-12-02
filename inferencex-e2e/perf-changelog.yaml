@@ -13696,3 +13696,11 @@
     - "C8/10 use Triton DSA, EAGLE MTP 3/1/4, admission/decode graph caps of twice the concurrency, and HiCache with a host-to-device KV ratio of 1.0 and selective write-through."
     - "C16/24 use TP8/DCP4 with GPU-resident FP8 KV (no HiCache), Triton DSA, EAGLE MTP 3/1/4, admission/decode graph caps of twice the concurrency, eager prefill, and the prefill delayer with at most two prefill requests per batch."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5168
+
+- config-keys:
+    - musespark-fp4-h200-sglang-agentic-dflash
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Update Muse Spark Open FP4 H200 SGLang image to lmsysorg/sglang:nightly-dev-cu13-20261201-64f2f82a."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5327
