@@ -13342,6 +13342,7 @@
     - "Draft data type unchanged: the DSpark draft from the checkpoint's dspark/ subfolder runs as shipped, with MXFP8 attention and MLP projections, BF16 fc, norms and the shared target embedding and LM head, and an FP8 E4M3 draft KV cache."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5090
 
+- config-keys:
     - minimaxm31flash-fp4-mi355x-atom-agentic-dspark
   scenario-type:
     - agentic-coding
