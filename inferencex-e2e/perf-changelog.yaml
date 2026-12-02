@@ -13696,3 +13696,11 @@
     - "C8/10 use Triton DSA, EAGLE MTP 3/1/4, admission/decode graph caps of twice the concurrency, and HiCache with a host-to-device KV ratio of 1.0 and selective write-through."
     - "C16/24 use TP8/DCP4 with GPU-resident FP8 KV (no HiCache), Triton DSA, EAGLE MTP 3/1/4, admission/decode graph caps of twice the concurrency, eager prefill, and the prefill delayer with at most two prefill requests per batch."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5168
+
+- config-keys:
+    - glm5.3-fp4-gb300-dynamo-trt-agentic-disagg-mtp
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add GB300 AgentX coverage for GLM-5.3 NVFP4 with disaggregated Dynamo TensorRT-LLM sidecars, FP8 KV cache, DRAM KV offload, and native MTP."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5148
