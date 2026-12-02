@@ -1040,18 +1040,59 @@ def test_processor_reads_multinode_gpu_kv_cache_capacity_from_worker_logs(
     _assert_stable_server_metrics_schema(agg)
 
 
-def test_processor_falls_back_to_sglang_max_total_num_tokens(tmp_path: Path):
+def _node_series(node: int, tokens: float, tp_ranks: range, **labels: str) -> list[dict]:
+    return [
+        {
+            "endpoint_url": f"http://10.30.1.{node}:7500/metrics",
+            "labels": {**labels, "worker_id": f"worker-{node}", "tp_rank": str(tp)},
+            "stats": {"max": tokens},
+        }
+        for tp in tp_ranks
+    ]
+
+
+@pytest.mark.parametrize(
+    ("series", "expected"),
+    [
+        pytest.param(
+            [
+                {"labels": {"dp_rank": "0"}, "stats": {"max": 1000.0}},
+                {"labels": {"dp_rank": "1"}, "stats": {"max": 1200.0}},
+            ],
+            2200,
+            id="dp-ranks",
+        ),
+        pytest.param(
+            [
+                *_node_series(56, 22736384.0, range(4), engine_type="prefill"),
+                *_node_series(206, 14583296.0, range(4), engine_type="decode", dp_rank="0"),
+                *_node_series(160, 14583296.0, range(4, 8), engine_type="decode", dp_rank="0"),
+                *_node_series(151, 14583296.0, range(8, 12), engine_type="decode", dp_rank="1"),
+                *_node_series(22, 14583296.0, range(12, 16), engine_type="decode", dp_rank="1"),
+            ],
+            51_902_976,
+            id="dp-rank-scraped-on-both-of-its-nodes",
+        ),
+        pytest.param(
+            [
+                *_node_series(29, 15053312.0, range(4), dp_rank="0"),
+                *_node_series(112, 15053312.0, range(4, 8), dp_rank="0"),
+                *_node_series(56, 15062528.0, range(4), dp_rank="0"),
+                *_node_series(171, 15062528.0, range(4, 8), dp_rank="0"),
+            ],
+            30_115_840,
+            id="two-engines-with-a-dp-rank-on-two-nodes-each",
+        ),
+    ],
+)
+def test_processor_falls_back_to_sglang_max_total_num_tokens(
+    tmp_path: Path, series: list[dict], expected: int
+):
     result_dir = _write_fixture(tmp_path)
     artifact = result_dir / "aiperf_artifacts"
     server_metrics = {
         "metrics": {
-            "sglang:max_total_num_tokens": {
-                "type": "gauge",
-                "series": [
-                    {"labels": {"dp_rank": "0"}, "stats": {"max": 1000.0}},
-                    {"labels": {"dp_rank": "1"}, "stats": {"max": 1200.0}},
-                ],
-            },
+            "sglang:max_total_num_tokens": {"type": "gauge", "series": series},
             "sglang:token_usage": {
                 "type": "gauge",
                 "series": [{"stats": {"max": 0.25}}],
@@ -1067,7 +1108,7 @@ def test_processor_falls_back_to_sglang_max_total_num_tokens(tmp_path: Path):
         env_overrides={"FRAMEWORK": "sglang"},
     )
 
-    assert agg["server_metrics"]["kv_cache"]["gpu_total_tokens"] == 2200
+    assert agg["server_metrics"]["kv_cache"]["gpu_total_tokens"] == expected
     assert agg["server_metrics"]["kv_cache"]["gpu_usage_pct"] == pytest.approx(0.25)
     _assert_stable_server_metrics_schema(agg)
 
