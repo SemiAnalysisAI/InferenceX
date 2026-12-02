@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from typing import Any
 
 from infx.results.agentic.common import (
@@ -25,6 +25,7 @@ class SglangBackend(ServerMetricsBackend):
     _DP_RANK_RE = re.compile(r"\bDP(?P<dp>\d+)\b")
     _MAX_TOKENS_RE = re.compile(r"\bmax_total_num_tokens=(?P<tokens>\d+)\b")
     _DP_SIZE_RE = re.compile(r"\b(?:attn_)?dp_size(?:=|': )(\d+)\b")
+    _DIST_INIT_ADDR_RE = re.compile(r"dist_init_addr(?:=|': )'([^']+)'")
 
     def matches(self, metrics: dict[str, dict[str, Any]], framework: str) -> bool:
         """Return True for sglang: metric names, or for an empty scrape when ``framework`` is sglang."""
@@ -149,11 +150,26 @@ class SglangBackend(ServerMetricsBackend):
         metrics: dict[str, dict[str, Any]],  # noqa: ARG002
         server_logs: Iterable[str | None],
     ) -> int | None:
-        """Return the summed SGLang KV pool size parsed from ``server_logs``, ignoring ``metrics``."""
+        """Return the SGLang KV pool size summed over the engines in ``server_logs``, ignoring ``metrics``."""
         return sum_server_log_capacities(
-            server_logs,
+            self._engine_logs(server_logs),
             self.kv_cache_pool_tokens_from_server_log,
         )
+
+    @classmethod
+    def _engine_logs(cls, server_logs: Iterable[str | None]) -> Iterator[str | None]:
+        """Yield one log per engine, joining the node logs that name the same dist_init_addr.
+
+        Every node of a multi-node engine logs the leader's dist_init_addr, and each PP stage
+        logs the engine's pool on its own node.
+        """
+        by_addr: dict[str, list[str]] = {}
+        for log in server_logs:
+            if log and (match := cls._DIST_INIT_ADDR_RE.search(log)):
+                by_addr.setdefault(match.group(1), []).append(log)
+            else:
+                yield log
+        yield from map("\n".join, by_addr.values())
 
     @classmethod
     def kv_cache_pool_tokens_from_server_log(cls, server_log: str | None) -> int | None:

@@ -1521,13 +1521,7 @@ def test_processor_normalizes_sglang_server_metrics(tmp_path: Path, framework: s
                 },
             }
         )
-        # One TP8 engine on two nodes: only TP rank 0, on the leader node, logs the pool.
-        (result_dir.parent / "watchtower-node-a_agg_w0.out").write_text(
-            "[2026-11-27 04:56:15 TP0 PID3063681] max_total_num_tokens=3289216, "
-        )
-        (result_dir.parent / "watchtower-node-b_agg_w0.out").write_text(
-            "[2026-11-27 04:44:32 TP4 PID4017010] Load weight begin. avail mem=274.33 GB"
-        )
+        (result_dir / "server.log").write_text("max_total_num_tokens=1000, dp_size=1")
     with open(artifact / "server_metrics_export.json", "w") as f:
         json.dump(server_metrics, f)
 
@@ -1550,8 +1544,8 @@ def test_processor_normalizes_sglang_server_metrics(tmp_path: Path, framework: s
     assert agg["server_metrics"]["tokens"]["prompt_total"] == 1000
     assert agg["server_metrics"]["tokens"]["generation_total"] == 200
     if framework == "dynamo-sglang":
-        assert agg["server_metrics"]["kv_cache"]["gpu_total_tokens"] == 3_289_216
-        assert agg["kv_cache_pool_tokens"] == 3_289_216
+        assert agg["server_metrics"]["kv_cache"]["gpu_total_tokens"] == 1000
+        assert agg["kv_cache_pool_tokens"] == 1000
         assert "warnings" not in agg
 
 

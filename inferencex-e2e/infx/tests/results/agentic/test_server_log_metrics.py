@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from infx.results.agentic.backends.dynamo_vllm import DynamoVllmBackend
 from infx.results.agentic.backends.sglang import SglangBackend
 from infx.results.agentic.backends.vllm import VllmBackend
@@ -9,6 +11,7 @@ from infx.results.agentic.artifacts import (
     find_server_log_paths,
     load_server_log_head,
 )
+from infx.results.agentic.server_metrics import compute_server_metrics
 
 
 def test_kv_cache_pool_tokens_from_server_log_missing() -> None:
@@ -60,19 +63,95 @@ def test_kv_cache_pool_tokens_from_sglang_counts_each_dp_rank_once() -> None:
         f"[2026-11-27 04:51:54 PP{pp} PID293872{pp}] max_total_num_tokens=5886848, "
         for pp in range(4)
     )
-    # Dynamo logs server args as a dict; with DP attention only DP0 TP0 logs its pool.
-    dp_attention = "\n".join(
-        [
-            "[2026-11-27 04:43:56] server_args={'tp_size': 8, 'dp_size': 1, 'attn_dp_size': 8}",
-            "[2026-11-27 05:00:50 DP0 TP0 EP0 PID1894743] max_total_num_tokens=3481536, ",
-        ]
-    )
 
     assert SglangBackend.kv_cache_pool_tokens_from_server_log(log) == 2200
     assert SglangBackend.kv_cache_pool_tokens_from_server_log(tp_only) == 1000
     assert SglangBackend.kv_cache_pool_tokens_from_server_log(dp_pp) == 2000
     assert SglangBackend.kv_cache_pool_tokens_from_server_log(pp_only) == 5_886_848
-    assert SglangBackend.kv_cache_pool_tokens_from_server_log(dp_attention) == 27_852_288
+
+
+def _node_log(dist_init_addr: str | None, *lines: str, attn_dp_size: int = 1) -> str:
+    server_args = {"dist_init_addr": dist_init_addr, "dp_size": 1, "attn_dp_size": attn_dp_size}
+    return "\n".join([f"[2026-11-12 11:44:35] {server_args=}", *lines])
+
+
+_A = "10.30.1.56:8300"
+_B = "10.30.1.206:8300"
+
+
+@pytest.mark.parametrize(
+    ("server_logs", "expected"),
+    [
+        pytest.param(
+            [
+                _node_log(_A, "[2026-11-27 04:56:15 TP0 PID3063681] max_total_num_tokens=3289216, "),
+                _node_log(_A),
+            ],
+            3_289_216,
+            id="tp-engine-on-two-nodes",
+        ),
+        pytest.param(
+            [
+                _node_log(_A, "[2026-11-12 11:53:23 PP0 TP0 EP0] max_total_num_tokens=22736384, "),
+                _node_log(_A),
+                _node_log(_A, "[2026-11-12 11:53:46 PP1 TP0 EP0] max_total_num_tokens=22736384, "),
+                _node_log(_A),
+            ],
+            22_736_384,
+            id="pp-stages-on-different-nodes",
+        ),
+        pytest.param(
+            [
+                _node_log(
+                    _A,
+                    "[2026-11-27 05:00:50 DP0 TP0 EP0 PID1894743] max_total_num_tokens=3481536, ",
+                    attn_dp_size=8,
+                ),
+                _node_log(_A, attn_dp_size=8),
+            ],
+            27_852_288,
+            id="dp-attention-on-two-nodes",
+        ),
+        pytest.param(
+            [
+                _node_log(_A, "[2026-11-12 10:51:07 TP0] max_total_num_tokens=17055744, "),
+                _node_log(_A),
+                _node_log(_B, "[2026-11-12 10:51:12 TP0] max_total_num_tokens=16102400, "),
+                _node_log(_B),
+            ],
+            33_158_144,
+            id="two-multi-node-workers",
+        ),
+        pytest.param(
+            [
+                _node_log(None, "[2026-11-27 04:51:54 PP0 PID2938722] max_total_num_tokens=5886848, "),
+                _node_log(_A, "[2026-11-27 04:56:15 TP0 PID3063681] max_total_num_tokens=3289216, "),
+                _node_log(_A),
+            ],
+            9_176_064,
+            id="single-node-prefill-and-multi-node-decode",
+        ),
+        pytest.param(
+            [
+                _node_log(None, "[2026-11-12 15:41:39 DP0 TP0 EP0] max_total_num_tokens=15053312, "),
+                _node_log(None, "[2026-11-12 15:41:41 DP0 TP0 EP0] max_total_num_tokens=15062528, "),
+            ],
+            30_115_840,
+            id="two-single-node-workers",
+        ),
+    ],
+)
+def test_dynamo_sglang_kv_capacity_counts_each_engine_once(
+    server_logs: list[str], expected: int
+) -> None:
+    _, nested, _ = compute_server_metrics(
+        {"metrics": {"sglang:num_requests_total": {"series": []}}},
+        framework="dynamo-sglang",
+        records=[],
+        server_logs=server_logs,
+    )
+
+    assert nested["kv_cache"]["gpu_total_tokens"] == expected
 
 
 def test_dynamo_vllm_uses_vllm_server_log_capacity_parser(tmp_path: Path) -> None:
