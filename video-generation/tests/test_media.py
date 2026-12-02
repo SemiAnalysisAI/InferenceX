@@ -292,6 +292,26 @@ def test_real_cpu_encoding_checks_streams_and_x264_settings(tmp_path):
         "video.codec",
         "audio.codec",
     }
+    silent = encode_media(tmp_path / "silent.mp4", fps=24, frame_count=124, audio_mode="absent")
+    silent_expected = {
+        **{key: expected[key] for key in ("width", "height", "fps", "frame_count")},
+        "audio_required": False,
+        "encoding": {
+            key: encoding[key] for key in ("video_codec", "preset", "crf", "pixel_format")
+        },
+    }
+    result = analyze_media(silent, silent_expected)
+    assert result["valid"] is True
+    assert {
+        check["name"]: check["status"]
+        for check in result["checks"]
+        if check["name"]
+        in {"video.codec", "video.pixel_format", "audio.codec", "video.encoder_settings"}
+    } == {
+        "video.codec": "passed",
+        "video.pixel_format": "passed",
+        "video.encoder_settings": "passed",
+    }
 
 
 def test_optional_av_boundary_and_partial_freeze_gates_are_explicit(tmp_path):

@@ -303,6 +303,8 @@ def main() -> None:
     parser.add_argument("--audio-bitrate", type=int)
     args = parser.parse_args()
     plan = video_spec.plan_for(video_spec.load_spec(args.spec), args.set)
+    if "reference_identity" not in plan.get("fairness", {}):
+        parser.error(f"{args.spec.name} names no fairness.reference_identity to reproduce")
     cases = select_cases(plan, args.case)
     identity = runtime_identity(plan)
     from diffusers import ComponentsManager, ModularPipeline  # noqa: F401
