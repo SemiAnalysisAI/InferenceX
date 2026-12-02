@@ -98,6 +98,7 @@ def validate_video_artifacts(
     actual executed checkout, which can be the PR merge commit rather than its head.
     Each deployment counts only its newest bundle up to the manifest attempt, so a
     rerun's measurement replaces the earlier one and an older attempt never fills a hole.
+    ``not_run`` is the merged plan's declared non-results, or None without a merged plan.
     """
     sweep = read_object(root / "video-sweep-manifest/sweep_manifest.json")
     source_run, attempt, head = str(sweep["run-id"]), str(sweep["run-attempt"]), sweep["head"]
@@ -107,9 +108,12 @@ def validate_video_artifacts(
     if not rows:
         raise ValueError("video sweep manifest has no selected video deployments")
     expected = _by_fingerprint(rows, "selected")
+    not_run = None
     if merged_plan is not None:
-        merged = read_object(merged_plan).get("single_node", {}).get("video", [])
+        plan = read_object(merged_plan)
+        merged = plan.get("single_node", {}).get("video", [])
         require_merged_rows(expected, _by_fingerprint(merged, "merged"))
+        not_run = plan["video_not_run"]
     newest = {}
     for path in root.glob(f"h3-results-{source_run}-*"):
         match = VIDEO_ARTIFACT.fullmatch(path.name)
@@ -233,6 +237,7 @@ def validate_video_artifacts(
         "source_run_attempt": attempt,
         "source_head_sha": head,
         "artifacts": selected,
+        "not_run": not_run,
     }
 
 

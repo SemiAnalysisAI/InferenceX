@@ -116,6 +116,13 @@ Every job also retains its bound plan and engine identity before startup; failed
 startup bundles retain that declaration and cannot pass qualification.
 Power producer/exporter provenance is copied before the bundle is hashed.
 
+A video scenario lists the GPU counts it deliberately leaves out under `not-run`, each with a
+`reason` (`exceeds-gpu-memory`, `exceeds-request-time-limit` or `unsupported-by-engine`) and a
+`note`. A listed count cannot also be in `search-space`. The plan copies them to
+`video_not_run`, which the sweep manifest retains, and Merge Ingest copies the merge commit's
+to `not_run` in the publication selection. They are not matrix rows: they schedule nothing
+and change no recipe fingerprint.
+
 The `video-sweep-manifest` artifact retains the complete selected matrix for the
 current attempt and is replaced on rerun; earlier result bundles remain immutable.
 Only full video sweeps upload this reuse marker. PR

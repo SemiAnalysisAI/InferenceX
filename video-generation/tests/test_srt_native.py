@@ -600,6 +600,7 @@ def test_reuse_validates_every_selected_native_deployment_and_preserves_checkout
             }
             for name in expected
         ],
+        "not_run": None,
     }
     with pytest.raises(ValueError, match="trusted run/head"):
         validate_video_artifacts(artifacts, run_id="124", run_attempt="2", head_sha="c" * 40)
@@ -757,8 +758,10 @@ def test_reuse_requires_the_merged_video_rows_to_be_the_swept_rows(tmp_path, fau
     first, second = sweep["matrix"]["single_node"]["video"]
     plan = tmp_path / "plan.json"
 
+    not_run = [{"cluster": "h100", "gpus": 1, "reason": "exceeds-gpu-memory"}]
+
     def validate(single_node):
-        plan.write_text(json.dumps({"single_node": single_node}))
+        plan.write_text(json.dumps({"single_node": single_node, "video_not_run": not_run}))
         return validate_video_artifacts(
             artifacts,
             run_id="123",
@@ -768,7 +771,8 @@ def test_reuse_requires_the_merged_video_rows_to_be_the_swept_rows(tmp_path, fau
         )
 
     planned = {"video": [second, first], "8k1k": [{"exp-name": "llm"}]}
-    assert len(validate(planned)["artifacts"]) == 2
+    selection = validate(planned)
+    assert len(selection["artifacts"]) == 2 and selection["not_run"] == not_run
     changed = {**second, "recipe-fingerprint": "3" * 64}
     merged = {
         "recipe": {"video": [first, changed]},
