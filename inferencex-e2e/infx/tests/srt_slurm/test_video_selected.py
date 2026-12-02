@@ -9,6 +9,7 @@ import pytest
 import yaml
 
 from infx.config import repository_root
+from infx.matrix.validation import VIDEO_SPEC_DIR
 from infx.srt_slurm import video
 from infx.srt_slurm.workload import NATIVE_TELEMETRY_BLOCK, VIDEO_BLOCK
 from infx.tests.srt_recipes import (
@@ -215,6 +216,9 @@ def test_a_model_row_reviews_its_flags_for_that_model_only(native_fragment, tmp_
     project = tmp_path / "repository/inferencex-e2e"
     write_shared_blocks(project)
     write_video_specs(project.parent)
+    # An older checkout's helper lacks the registry's constant; the binder reviews with its own.
+    with (project.parent / VIDEO_SPEC_DIR / "video_spec.py").open("a") as helper:
+        helper.write("del SGLANG_DENSE_ATTENTION\n")
     other = {**selected, "MODEL": VIDEO_MODEL, "VIDEO_SPEC": VIDEO_SPEC, "VIDEO_SET": VIDEO_SET}
     with pytest.raises(ValueError, match="argument '--model-variant'"):
         video.prepare(write(raw), other, root=project)

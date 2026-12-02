@@ -120,6 +120,7 @@ def test_staged_video_identity_is_the_one_the_binder_wrote(tmp_path: Path, monke
     identity = json.loads((run.workspace / "video-identity.json").read_text())
     assert plan == identity["workload_plan"] and plan["plan_id"] == "fixture-plan"
     assert identity["plan_sha256"] == yaml.safe_load(bound.read_text())["benchmark"]["env"]["VIDEO_PLAN_SHA256"]
+    assert identity["engine"] == {"name": "sglang", "revision": "b" * 40}
     # The fixture spec: 3 latent frames of one patch plus 2 audio tokens, in one pass.
     size = identity["workload_size"]
     assert (size["latent_tokens"], size["dit_forward_passes"], size["dit_flops_per_clip"]) == (5, 1, 110)

@@ -46,6 +46,20 @@ jobs:
           --with 'av==16.1.0' --with 'numpy==2.3.5'
           --with 'pyyaml>=6,<7' --with 'pytest==9.2.0'
           python -m pytest -q
+      - name: Import the client and hash a file on the serving image's Python 3.10
+        working-directory: video-generation
+        env:
+          PYTHONPATH: ${{ github.workspace }}/inferencex-e2e
+        run: |
+          uv run --no-project --python 3.10 python - <<'EOF'
+          import hashlib
+          from pathlib import Path
+          from evaluator import runner, srt_selected
+          from infx.bench import video
+          path = Path(srt_selected.__file__)
+          expected = hashlib.sha256(path.read_bytes()).hexdigest()
+          assert runner.file_sha256(path) == video.file_sha256(path) == expected
+          EOF
       - name: Lint and format
         run: |
           uvx ruff@0.14.0 check video-generation
