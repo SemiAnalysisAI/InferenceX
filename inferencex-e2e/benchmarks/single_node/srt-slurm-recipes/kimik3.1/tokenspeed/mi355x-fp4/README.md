@@ -24,10 +24,10 @@ Each concurrency has its own override:
 | 1           | 1         | 1              | 7             | 0                         | 0                             | no prefill graphs, no Host L2 |
 | 4           | 1         | 2              | 7             | 0                         | 0                             | no prefill graphs, no Host L2 |
 | 8           | 8         | 8              | 7             | 64                        | 0                             |       |
-| 16          | 8         | 8              | 5             | 80                        | 8                             |       |
-| 24          | 8         | 12             | 5             | 64                        | 24                            | short prefill first |
-| 32          | 8         | 16             | 5             | 64                        | 24                            | short prefill first, mixed batches |
-| 48          | 8         | 48             | 5             | 80                        | 4                             | mixed batches |
+| 16          | 8         | 12             | 5             | 32                        | 8                             |       |
+| 24          | 8         | 16             | 5             | 32                        | 16                            | short prefill first |
+| 32          | 8         | 16             | 5             | 32                        | 12                            | short prefill first, mixed batches |
+| 48          | 8         | 48             | 5             | 24                        | 4                             | mixed batches, 0.93 GPU memory utilization |
 
 Decode graphs are captured up to `max-num-seqs`, and a cap below the
 concurrency queues the extra sessions. From concurrency 8, each GPU stores one
@@ -43,10 +43,15 @@ let prefill and decode share an iteration. The caps keep decode batches small
 and the intervals keep prefill from interrupting decode; both lower TPOT at the
 cost of time to first token.
 
-The recipe installs the November 24 TokenSpeed, kernel, kernel-amd and engine
+Concurrency 48 leaves more GPU memory free (0.93 utilization) because prefill
+kernels that spill registers need scratch memory at peak load. The runner image
+sets `HSA_NO_SCRATCH_RECLAIM=1`, so when that allocation fails the runtime
+aborts the GPU queue instead of running the kernel at lower occupancy.
+
+The recipe installs the December 2 TokenSpeed, kernel, kernel-amd and engine
 wheels by release URL and SHA256, `tokenspeed-scheduler` `0.1.58` from PyPI,
 and `tokenspeed-smg` `1.16.0.post20261121`, the gateway that TokenSpeed
-revision pins. On gfx950 the November 24 kernels run each MoE layer's
+revision pins. On gfx950 the December 2 kernels run each MoE layer's
 post-attention work as one launch in decode steps that hold one request. The
 runner image, pinned by digest in the master config,
 provides ROCm torch; `tokenspeed-nightly-rocm.sh` installs the pinned packages

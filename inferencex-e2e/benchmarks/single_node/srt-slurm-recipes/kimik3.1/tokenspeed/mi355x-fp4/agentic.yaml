@@ -6,11 +6,11 @@ base:
       revision: d9e99b0792a5e93b78ea9bea62a68167e36ddd9e
     container: {}
     frameworks:
-      tokenspeed: 0.1.1.post20261124
-      tokenspeed-kernel: 0.1.5.post20261124
-      tokenspeed-kernel-amd: 0.1.4.post20261124
+      tokenspeed: 0.1.1.post20261202
+      tokenspeed-kernel: 0.1.5.post20261202
+      tokenspeed-kernel-amd: 0.1.4.post20261202
       tokenspeed-scheduler: 0.1.58
-      tokenspeed-engine: 0.1.1.post20261124
+      tokenspeed-engine: 0.1.1.post20261202
   resources:
     gpu_type: mi355x
     gpus_per_node: 8
@@ -39,11 +39,11 @@ base:
   engine: tokenspeed
   setup_script: tokenspeed-nightly-rocm.sh
   environment:
-    TOKENSPEED_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-nightly-v0.1.1.post20261124/tokenspeed-0.1.1.post20261124-py3-none-any.whl#sha256=59fc4189d6dedfbe1fe66bd3f9ecacad4dcf922b9d78d262acb666cccd069428
-    TOKENSPEED_KERNEL_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-kernel-nightly-v0.1.5.post20261124-rocm72/tokenspeed_kernel-0.1.5.post20261124-cp312-cp312-manylinux_2_28_x86_64.whl#sha256=918ae12fe2f257e192dbae615b2051dca3b80d46ff720814023696373ba228b7
-    TOKENSPEED_KERNEL_AMD_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-kernel-amd-nightly-v0.1.4.post20261124/tokenspeed_kernel_amd-0.1.4.post20261124-py3-none-any.whl#sha256=7ce6964c0798a293244b4f566329ffd6e950e190706ba9cab36fe03d3d2d9004
+    TOKENSPEED_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-nightly-v0.1.1.post20261202/tokenspeed-0.1.1.post20261202-py3-none-any.whl#sha256=e9fc6e03f30280f18d36d0cdc2604c6ccaaaa768edf03da602eae672c1530430
+    TOKENSPEED_KERNEL_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-kernel-nightly-v0.1.5.post20261202-rocm72/tokenspeed_kernel-0.1.5.post20261202-cp312-cp312-manylinux_2_28_x86_64.whl#sha256=6f4dd0d5906e70cee62474fddeb87cf8dab18dac9212237d0ccf0421e7755ca3
+    TOKENSPEED_KERNEL_AMD_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-kernel-amd-nightly-v0.1.4.post20261202/tokenspeed_kernel_amd-0.1.4.post20261202-py3-none-any.whl#sha256=c69791a7834fc53d40580c8999034564853c08b7949ca9d79f3f21706514d046
     TOKENSPEED_SCHEDULER_VERSION: 0.1.58
-    TOKENSPEED_ENGINE_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-engine-v0.1.1.post20261124/tokenspeed_engine-0.1.1.post20261124-cp312-abi3-manylinux_2_28_x86_64.whl#sha256=f9802a8fb1560cf3c29f8f1d4520c98c3ca877dc8e498087c9e788412abb644e
+    TOKENSPEED_ENGINE_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-engine-v0.1.1.post20261202/tokenspeed_engine-0.1.1.post20261202-cp312-abi3-manylinux_2_28_x86_64.whl#sha256=ba3dd99410b54afab7474da65484ae0ccbcbce15c22361e03c203cdec248df67
   roles:
     agg:
       nodes: 1
@@ -157,14 +157,14 @@ override_tp8_dcp8_c16:
   roles:
     agg:
       args:
-        max-num-seqs: 8
-        max-cudagraph-capture-size: 8
-        cudagraph-capture-sizes: [1, 2, 3, 4, 5, 6, 7, 8]
+        max-num-seqs: 12
+        max-cudagraph-capture-size: 12
+        cudagraph-capture-sizes: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
         kv-parallel-size: 8
         decode-context-parallel-size: 8
         prefill-graph-capture-sizes: [256, 512, 1024, 1536, 2048, 3072]
         prefill-graph-max-tokens: 3072
-        prefill-decode-interval: 80
+        prefill-decode-interval: 32
         # At least 8 decode rounds after every prefill chunk, also once a prompt waited the full interval.
         prefill-decode-min-interval: 8
   benchmark:
@@ -176,15 +176,15 @@ override_tp8_dcp8_c24:
   roles:
     agg:
       args:
-        max-num-seqs: 12
-        max-cudagraph-capture-size: 12
-        cudagraph-capture-sizes: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+        max-num-seqs: 16
+        max-cudagraph-capture-size: 16
+        cudagraph-capture-sizes: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
         kv-parallel-size: 8
         decode-context-parallel-size: 8
         prefill-graph-capture-sizes: [256, 512, 1024, 1536, 2048, 3072]
         prefill-graph-max-tokens: 3072
-        prefill-decode-interval: 64
-        prefill-decode-min-interval: 24
+        prefill-decode-interval: 32
+        prefill-decode-min-interval: 16
         enable-short-prefill-first: true
   benchmark:
     env:
@@ -202,8 +202,8 @@ override_tp8_dcp8_c32:
         decode-context-parallel-size: 8
         prefill-graph-capture-sizes: [256, 512, 1024, 1536, 2048, 3072]
         prefill-graph-max-tokens: 3072
-        prefill-decode-interval: 64
-        prefill-decode-min-interval: 24
+        prefill-decode-interval: 32
+        prefill-decode-min-interval: 12
         enable-short-prefill-first: true
         enable-mixed-batch: true
   benchmark:
@@ -222,9 +222,11 @@ override_tp8_dcp8_c48:
         decode-context-parallel-size: 8
         prefill-graph-capture-sizes: [256, 512, 1024, 1536, 2048, 3072]
         prefill-graph-max-tokens: 3072
-        prefill-decode-interval: 80
+        prefill-decode-interval: 24
         prefill-decode-min-interval: 4
         enable-mixed-batch: true
+        # At 0.95, spilling prefill kernels can miss scratch at peak load; with reclaim off, the queue aborts.
+        gpu-memory-utilization: 0.93
   benchmark:
     env:
       CONC: '48'
