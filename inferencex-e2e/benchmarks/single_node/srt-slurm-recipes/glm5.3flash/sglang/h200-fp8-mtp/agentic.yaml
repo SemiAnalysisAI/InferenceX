@@ -37,6 +37,9 @@ base:
         # Keep v0.5.22's Mamba state pool; v1.0.0's Glm5Next override shrinks it to 0.25/extra_buffer_lazy.
         mamba-full-memory-ratio: 0.9
         mamba-radix-cache-strategy: extra_buffer
+        # Keep v0.5.22's per-chunk, uncapped Mamba prefix-cache checkpoints; v1.0.0's default
+        # level 2 keeps one state per path.
+        hybrid-cache-checkpoints-level: 3
       env:
         PYTHONNOUSERSITE: '1'
         SGLANG_NVFP4_CKPT_FP8_NEXTN_MOE: '0'

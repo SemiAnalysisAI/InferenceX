@@ -13725,5 +13725,5 @@
     - glm5.3flash-fp8-h200-sglang-agentic-mtp
   scenario-type: [agentic-coding]
   description:
-    - "Update SGLang image from v0.5.22-cu130 to v1.0.0-cu130, pinning the prior Mamba memory ratio and radix cache strategy."
+    - "Update SGLang image from v0.5.22-cu130 to v1.0.0-cu130, keeping v0.5.22 Mamba prefix-cache settings."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5341
