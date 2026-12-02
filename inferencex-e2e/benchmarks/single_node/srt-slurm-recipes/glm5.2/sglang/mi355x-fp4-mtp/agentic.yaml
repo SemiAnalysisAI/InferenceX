@@ -47,9 +47,8 @@ base:
       AIPERF_HTTP_TCP_USER_TIMEOUT: '900000'
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
 
-# One variant per point. TP4: admission is 2x CONC and the decode graph batch
-# follows it up to 64. TP8 monokernel points use 80 for both. The TP4 HiCache tier
-# is 180 GB per rank.
+# One variant per point. Admission is 2x CONC; the decode graph batch follows it
+# up to 64. The TP4 HiCache tier is 180 GB per rank.
 override_tp4_c4_hicache:
   roles:
     agg:
@@ -209,18 +208,12 @@ override_tp8_c1:
       args:
         tensor-parallel-size: 8
         expert-parallel-size: 1
-        # The gfx950 monokernel serves verify steps of one or two running requests (4 or 8 rows).
-        # Its NextN draft's row-table Triton kernel (tl.arange) needs a power-of-two draft
-        # width, so MTP runs 3/1/4 here (5/1/6 fails to compile), and the monokernel
-        # accepts only the aiter/auto MoE runner.
-        enable-amd-monokernel: true
-        speculative-num-steps: 3
-        speculative-num-draft-tokens: 4
-        moe-runner-backend: auto
-        max-running-requests: 80
-        cuda-graph-max-bs-decode: 80
+        moe-runner-backend: gluon
         speculative-moe-runner-backend: auto
+        # SGLang #48397 fixes Gluon FP32 partial stores beyond 2 GiB.
         chunked-prefill-size: 32768
+        max-running-requests: 2
+        cuda-graph-max-bs-decode: 2
   benchmark:
     env:
       CONC: '1'
@@ -232,42 +225,13 @@ override_tp8_c2:
       args:
         tensor-parallel-size: 8
         expert-parallel-size: 1
-        # The gfx950 monokernel serves verify steps of one or two running requests (4 or 8 rows).
-        # Its NextN draft's row-table Triton kernel (tl.arange) needs a power-of-two draft
-        # width, so MTP runs 3/1/4 here (5/1/6 fails to compile), and the monokernel
-        # accepts only the aiter/auto MoE runner.
-        enable-amd-monokernel: true
-        speculative-num-steps: 3
-        speculative-num-draft-tokens: 4
-        moe-runner-backend: auto
-        max-running-requests: 80
-        cuda-graph-max-bs-decode: 80
+        moe-runner-backend: gluon
         speculative-moe-runner-backend: auto
+        # SGLang #48397 fixes Gluon FP32 partial stores beyond 2 GiB.
         chunked-prefill-size: 32768
+        max-running-requests: 4
+        cuda-graph-max-bs-decode: 4
   benchmark:
     env:
       CONC: '2'
-      KV_OFFLOADING: none
-
-override_tp8_c4:
-  roles:
-    agg:
-      args:
-        tensor-parallel-size: 8
-        expert-parallel-size: 1
-        # The gfx950 monokernel serves verify steps of one or two running requests (4 or 8 rows).
-        # Its NextN draft's row-table Triton kernel (tl.arange) needs a power-of-two draft
-        # width, so MTP runs 3/1/4 here (5/1/6 fails to compile), and the monokernel
-        # accepts only the aiter/auto MoE runner.
-        enable-amd-monokernel: true
-        speculative-num-steps: 3
-        speculative-num-draft-tokens: 4
-        moe-runner-backend: auto
-        max-running-requests: 80
-        cuda-graph-max-bs-decode: 80
-        speculative-moe-runner-backend: auto
-        chunked-prefill-size: 32768
-  benchmark:
-    env:
-      CONC: '4'
       KV_OFFLOADING: none
