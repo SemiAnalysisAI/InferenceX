@@ -100,6 +100,9 @@ def summarize(run: dict) -> dict:
         if wall > 0
         else None,
         "peak_client_in_flight": _peak_in_flight(run),
+        # Decoded clip length: null unless every valid clip decoded to the same length.
+        "delivered_clip_seconds": durations[0] if seconds and len(set(durations)) == 1 else None,
+        "valid_video_seconds": seconds,
         "valid_video_seconds_per_second": seconds / wall
         if seconds is not None and wall > 0
         else None,

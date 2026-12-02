@@ -22,6 +22,7 @@ RUN = {
     "measurement": {"boundary": "submit_to_downloaded_media", "concurrency": 4, "warmup_runs": 1,
                     "wall_seconds": 60.0, "start_monotonic_seconds": 10.0, "end_monotonic_seconds": 70.0},
     "serving": {"mode": "closed_loop", "concurrency": 4, "valid_video_seconds_per_second": 0.3,
+                "delivered_clip_seconds": 4.5, "valid_video_seconds": 18.0,
                 "client_ready_latency_seconds": {"p50": 118.0}},
     "records": [],
     "summary": {"scheduled": 4, "completed": 4, "valid": 4, "failed": 0, "not_started": 0,
@@ -94,6 +95,9 @@ def test_service_planned_gpus_validate_with_clip_normalized_energy(tmp_path):
     # Four clips over 60 seconds; the fixture devices draw 300, 300, 400, 400 W.
     assert aggregate["joules_per_successful_query"] == pytest.approx(21000)
     assert "joules_per_output_token" not in aggregate
+    # Clip length and total video are their own fields; `duration` stays the measured window.
+    assert (aggregate["delivered_clip_seconds"], aggregate["valid_video_seconds"]) == (4.5, 18.0)
+    assert aggregate["duration"] == 60.0
     assert aggregate["power_audit"]["source"] == "power_validation_h3_video_conc4.json"
     summary = json.loads((workspace / "h3_video.json").read_text())
     assert summary["cells"]["4"]["status"] == "complete" and summary["status"] == "complete"

@@ -98,6 +98,8 @@ def build_aggregate(
         "clips_per_hour": valid_per_second * 3600
         if isinstance(valid_per_second, (int, float))
         else None,
+        "delivered_clip_seconds": serving.get("delivered_clip_seconds"),
+        "valid_video_seconds": serving.get("valid_video_seconds"),
         "valid_video_seconds_per_second": serving.get("valid_video_seconds_per_second"),
         "measurement_wall_seconds": measurement.get("wall_seconds"),
         "benchmark_start_time_unix": bench.get("benchmark_start_time_unix"),
