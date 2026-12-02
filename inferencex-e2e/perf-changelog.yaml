@@ -13720,3 +13720,10 @@
   description:
     - "Rerun every video config on one shared workload of 20 long prompts plus a separate warmup (h3-v2.yaml release-v2, wan22-v2.yaml release-v1), with Wan2.2 at 1280x720."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5309
+
+- config-keys:
+    - dsv41flash-fp4-h100-vllm-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the vLLM image from nightly-00b6c4c5 to nightly-1b7ddf0e."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5340
