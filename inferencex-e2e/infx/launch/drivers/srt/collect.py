@@ -14,11 +14,9 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-import yaml
-
 from infx.bench.env import InputError
 from infx.bench.eval import meta as eval_meta
-from infx.bench.video import JOB_STATUS, read_object, video_package, write_json
+from infx.bench.video import IDENTITY, JOB_STATUS, read_object, video_package, write_json
 from infx.launch.artifacts import (
     ArtifactError,
     build_video_bundle,
@@ -36,7 +34,6 @@ from infx.launch.artifacts import (
 from infx.launch.backends.base import BackendError, JobState, JobStatus
 from infx.launch.drivers.srt.config import EXPORTER_PROVENANCE
 from infx.launch.drivers.srt.run import SrtRun, require
-from infx.srt_slurm.video import SPEC_DIR, spec_helper
 
 if TYPE_CHECKING:
     from infx.launch.backends.base import Job
@@ -148,30 +145,10 @@ def finalize_single_node_results(run: SrtRun, logs: Path, producer_sha: str) -> 
 
 
 def stage_video_identity(run: SrtRun, bound: Path) -> dict[str, Any]:
-    """Retain the selected workload and its size before startup; return the workload plan.
-
-    The size comes from the run tree's own ``video_spec.py``, loaded as the binder loads it. A
-    plan whose hash differs from the bound recipe's, or a spec that cannot give a size, fails the
-    launch here.
-    """
-    environment = yaml.safe_load(bound.read_text())["benchmark"]["env"]
-    helper = spec_helper(run.workspace)
-    spec = helper.load_spec(video_package(run.workspace) / SPEC_DIR / run.request.env["VIDEO_SPEC"])
-    plan = helper.plan_for(spec, environment["VIDEO_SET"])
-    digest = helper.plan_sha256(plan)
-    if digest != environment["VIDEO_PLAN_SHA256"]:
-        raise ValueError("bound video identity disagrees with the selected workload")
-    identity = {
-        "plan_sha256": digest,
-        "workload_plan": plan,
-        "workload_size": helper.workload_size(spec),
-        "engine": {
-            "name": environment["VIDEO_RUNTIME"],
-            "revision": environment["VIDEO_RUNTIME_REVISION"],
-        },
-    }
-    write_json(run.workspace / "video-identity.json", identity)
-    return plan
+    """Retain the identity the binder wrote beside ``bound`` before startup; return its plan."""
+    identity = read_object(bound.with_name(IDENTITY))
+    write_json(run.workspace / IDENTITY, identity)
+    return identity["workload_plan"]
 
 
 def write_video_job_status(logs: Path, job_id: str, status: JobStatus) -> None:

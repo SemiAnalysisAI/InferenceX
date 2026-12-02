@@ -42,7 +42,7 @@ def test_fairness_requires_disabled_cross_request_caches(native_fragment, spec):
         video.prepare(write(), selected, root=ROOT)
 
     raw["services"][0]["args"].append("--disable-conditioning-cache")
-    recipe = video.prepare(write(raw), selected, root=ROOT)
+    recipe, _ = video.prepare(write(raw), selected, root=ROOT)
     [server] = recipe["services"]
     assert server["args"][-1] == "--disable-conditioning-cache"
     assert server["env"]["VIDEO_CONTAINER_IMAGE"] == selected["IMAGE"]
@@ -59,7 +59,7 @@ def test_fairness_requires_disabled_cross_request_caches(native_fragment, spec):
         video.prepare(write(raw), selected, root=ROOT)
 
     server_env["OMNI_DIFFUSION_PROMPT_EMBED_CACHE"] = "0"
-    recipe = video.prepare(write(raw), selected, root=ROOT)
+    recipe, _ = video.prepare(write(raw), selected, root=ROOT)
     assert recipe["services"][0]["env"]["OMNI_DIFFUSION_PROMPT_EMBED_CACHE"] == "0"
 
 
@@ -184,7 +184,7 @@ def test_an_fp8_row_must_quantize_on_an_engine_that_reviewed_fp8(native_fragment
         video.prepare(write(raw), fp8, root=ROOT)
 
     server["args"][-1] = "fp8"
-    assert video.prepare(write(raw), fp8, root=ROOT)["model"]["precision"] == "fp8"
+    assert video.prepare(write(raw), fp8, root=ROOT)[0]["model"]["precision"] == "fp8"
 
     server.update(args=sglang_args, env={"VIDEO_RUNTIME_REVISION": "b" * 40})
     with pytest.raises(ValueError, match="SGLang video rows have no reviewed fp8 precision"):
@@ -248,7 +248,7 @@ def test_bound_selected_service_executes_its_engine_and_retains_launch_receipts(
     # Reviewed SGLang names stand in for any recipe setting.
     raw["services"][0]["env"]["SGLANG_USE_AITER"] = "{model_revision}"
     environment = {**ENV, "FRAMEWORK": "sglang", "HF_HUB_CACHE": str(tmp_path / "cache")}
-    bound = video.prepare(write(raw), environment, root=ROOT)
+    bound, _ = video.prepare(write(raw), environment, root=ROOT)
     [server] = bound["services"]
     server["args"][3:7] = [sys.executable, str(engine)]
     assert bound["resources"]["gpus_per_node"] == 2
@@ -291,6 +291,7 @@ def test_bound_selected_service_executes_its_engine_and_retains_launch_receipts(
     assert "VIDEO_RECIPE_ENV_KEYS" not in launch["environment"]
     assert child["gpu_uuids"].split(",") == launch["gpu_uuids"] == spec["gpu_uuids"]
     assert launch["model_revision"] == spec["baseline"]["model_revision"]
+    assert launch["plan_sha256"] == bound["benchmark"]["env"]["VIDEO_PLAN_SHA256"]
 
 
 def test_recipe_sets_only_allowlisted_keys_on_the_one_shared_server(tmp_path):

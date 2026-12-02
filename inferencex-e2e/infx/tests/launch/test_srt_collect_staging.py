@@ -4,10 +4,9 @@ from __future__ import annotations
 
 import json
 import shutil
-from collections.abc import Callable
+import sys
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
 
 import pytest
 import yaml
@@ -16,8 +15,17 @@ from infx.launch.drivers.srt import collect
 from infx.launch.drivers.srt.config import EXPORTER_PROVENANCE
 from infx.launch.lifecycle import Lifecycle
 from infx.matrix.validation import VIDEO_SPEC_DIR
-from infx.srt_slurm.video import load_spec
-from infx.tests.srt_recipes import VIDEO_SET, VIDEO_SPEC, write_video_specs
+from infx.srt_slurm import video
+from infx.srt_slurm.workload import BOUND_RECIPE
+from infx.tests.srt_recipes import (
+    VIDEO_IMAGE,
+    VIDEO_MODEL,
+    VIDEO_SET,
+    VIDEO_SPEC,
+    video_fragment,
+    write_shared_blocks,
+    write_video_specs,
+)
 
 
 class _Backend:
@@ -81,50 +89,51 @@ def test_power_package_is_staged_beside_the_result(tmp_path: Path) -> None:
     assert (workspace / "point.json").is_file()
 
 
-def _video_point(tmp_path: Path) -> tuple[SimpleNamespace, Path]:
-    workspace = tmp_path / "workspace"
-    workspace.mkdir()
+def _video_binding(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Aim the video binder's command line at a fixture point; return the spec it reads."""
+    project = tmp_path / "inferencex-e2e"
+    write_shared_blocks(project)
     write_video_specs(tmp_path)
-    bound = tmp_path / "bound.yaml"
-    bound.write_text(yaml.safe_dump({"benchmark": {"env": {
-        "VIDEO_SET": VIDEO_SET, "VIDEO_RUNTIME": "sglang", "VIDEO_RUNTIME_REVISION": "b" * 40,
-        "VIDEO_PLAN_SHA256": load_spec(VIDEO_SPEC, root=workspace, set_id=VIDEO_SET)["plan_sha256"],
-    }}}))  # fmt: skip
-    run = SimpleNamespace(workspace=workspace, request=SimpleNamespace(env={"VIDEO_SPEC": VIDEO_SPEC}))
-    return run, bound
+    recipe = project / "video.yaml"
+    recipe.write_text(yaml.safe_dump(video_fragment()))
+    point = {
+        "IMAGE": VIDEO_IMAGE, "MODEL": VIDEO_MODEL, "PRECISION": "bf16", "FRAMEWORK": "sglang",
+        "GPU_COUNT": "2", "CONC_LIST": "1", "VIDEO_SPEC": VIDEO_SPEC, "VIDEO_SET": VIDEO_SET,
+        "HF_HUB_CACHE": "/mnt/hf_hub_cache", "RESULT_FILENAME": "point",
+        "INFERENCEX_REPOSITORY_ROOT": str(project),
+    }  # fmt: skip
+    for name, value in point.items():
+        monkeypatch.setenv(name, value)
+    argv = ["video", "prepare", str(recipe), str(tmp_path / "arguments"), "--fabric", "{}"]
+    monkeypatch.setattr(sys, "argv", argv)
+    return tmp_path / VIDEO_SPEC_DIR / VIDEO_SPEC
 
 
-def test_video_identity_carries_the_size_computed_from_the_run_tree_and_returns_the_plan(tmp_path: Path) -> None:
-    run, bound = _video_point(tmp_path)
+def test_staged_video_identity_is_the_one_the_binder_wrote(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _video_binding(tmp_path, monkeypatch)
+    video.main()
+    bound = tmp_path / BOUND_RECIPE
+    run = SimpleNamespace(workspace=tmp_path / "workspace")
 
     plan = collect.stage_video_identity(run, bound)
 
     identity = json.loads((run.workspace / "video-identity.json").read_text())
     assert plan == identity["workload_plan"] and plan["plan_id"] == "fixture-plan"
+    assert identity["plan_sha256"] == yaml.safe_load(bound.read_text())["benchmark"]["env"]["VIDEO_PLAN_SHA256"]
     # The fixture spec: 3 latent frames of one patch plus 2 audio tokens, in one pass.
     size = identity["workload_size"]
     assert (size["latent_tokens"], size["dit_forward_passes"], size["dit_flops_per_clip"]) == (5, 1, 110)
 
 
-@pytest.mark.parametrize(
-    ("edit", "message"),
-    [
-        (lambda spec: spec.pop("workload_size"), "declares no workload_size"),
-        # The bound recipe keeps the plan hash of the spec as the binder read it.
-        (
-            lambda spec: spec["generation"].update(num_inference_steps=2),
-            "bound video identity disagrees with the selected workload",
-        ),
-    ],
-)
-def test_video_identity_refuses_a_spec_without_a_size_or_edited_after_binding(
-    tmp_path: Path, edit: Callable[[dict[str, Any]], Any], message: str
+def test_video_binding_refuses_a_spec_without_a_size(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    run, bound = _video_point(tmp_path)
-    path = tmp_path / VIDEO_SPEC_DIR / VIDEO_SPEC
+    path = _video_binding(tmp_path, monkeypatch)
     spec = yaml.safe_load(path.read_text())
-    edit(spec)
+    del spec["workload_size"]
     path.write_text(yaml.safe_dump(spec))
 
-    with pytest.raises(ValueError, match=message):
-        collect.stage_video_identity(run, bound)
+    with pytest.raises(SystemExit):
+        video.main()
+    assert "the spec declares no workload_size" in capsys.readouterr().err
+    assert not (tmp_path / "video-identity.json").exists()

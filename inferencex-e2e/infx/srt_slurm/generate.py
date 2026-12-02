@@ -210,7 +210,7 @@ def bound_variant(
     fingerprints hash them as written.
     """
     if is_video(point):
-        return None, prepare_video(root / point["srt-recipe"], environment, root=root)
+        return None, prepare_video(root / point["srt-recipe"], environment, root=root)[0]
     if "prefill" not in point:
         selected, recipe = select_recipe(
             str(root / point["srt-recipe"]),

@@ -14,7 +14,7 @@ from typing import Any
 import yaml
 
 from infx.bench.env import BenchError
-from infx.bench.video import VIDEO_PACKAGE, parse_args, video_package
+from infx.bench.video import IDENTITY, VIDEO_PACKAGE, parse_args, video_package, write_json
 from infx.config import repository_root
 from infx.srt_slurm.single_node import srun_overrides
 from infx.srt_slurm.workload import (
@@ -144,7 +144,8 @@ def spec_model_path(hf_hub_cache: str, model: str, revision: str) -> str:
 
 
 def load_spec(name: str, *, root: Path, set_id: str) -> dict[str, Any]:
-    """The selected set of the YAML workload ``name`` under the harness's ``specs`` directory."""
+    """The selected set of the YAML workload ``name`` under the harness's ``specs`` directory,
+    its plan hash and the workload size the spec declares, None when it declares none."""
     if name != PurePosixPath(name).name or not name.endswith((".yaml", ".yml")):
         raise ValueError(
             f"VIDEO_SPEC must name a YAML file under {VIDEO_PACKAGE}/{SPEC_DIR}: {name!r}"
@@ -159,7 +160,8 @@ def load_spec(name: str, *, root: Path, set_id: str) -> dict[str, Any]:
     if set_id not in source["sets"]:
         raise ValueError(f"VIDEO_SET {set_id!r} is not defined in {name}")
     plan = module.plan_for(source, set_id)
-    return {"plan": plan, "plan_sha256": module.plan_sha256(plan)}
+    size = module.workload_size(source) if "workload_size" in source else None
+    return {"plan": plan, "plan_sha256": module.plan_sha256(plan), "workload_size": size}
 
 
 def _argument(command: list[str], flag: str) -> str:
@@ -464,8 +466,9 @@ def _refuse_cached_vllm_omni(
 
 def bind_video(
     recipe: Mapping[str, Any], environment: Mapping[str, str], *, root: Path
-) -> dict[str, Any]:
-    """Write the point's model, image, GPU count, concurrencies and video paths into ``recipe``."""
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Write the point's model, image, GPU count, concurrencies and video paths into ``recipe``;
+    return it and the job's video identity: the plan, its hash, its size and the engine."""
     image, model = _required(environment, "IMAGE"), _required(environment, "MODEL")
     gpus = _positive(_required(environment, "GPU_COUNT"), "GPU_COUNT")
     concurrencies = parse_concurrencies(_required(environment, "CONC_LIST"))
@@ -547,7 +550,13 @@ def bind_video(
         _RECIPE_ENV_KEYS: json.dumps(sorted(service["env"])),
     }
     bind_telemetry(bound, environment, concurrencies, multinode=False)
-    return bound
+    identity = {
+        "plan_sha256": spec["plan_sha256"],
+        "workload_plan": spec["plan"],
+        "workload_size": spec["workload_size"],
+        "engine": {"name": runtime, "revision": revision},
+    }
+    return bound, identity
 
 
 def runtime_arguments(environment: Mapping[str, str]) -> list[str]:
@@ -560,8 +569,11 @@ def runtime_arguments(environment: Mapping[str, str]) -> list[str]:
     ]
 
 
-def prepare(recipe: Path, environment: Mapping[str, str], *, root: Path) -> dict[str, Any]:
-    """Compose and bind ``recipe`` for ``environment``: the one recipe the launcher submits."""
+def prepare(
+    recipe: Path, environment: Mapping[str, str], *, root: Path
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Compose and bind ``recipe`` for ``environment``: the one recipe the launcher submits, and
+    the job's video identity."""
     return bind_video(compose_video_recipe(recipe, root=root), environment, root=root)
 
 
@@ -574,10 +586,12 @@ def main() -> None:
     add_fabric_argument(command)
     parsed = parser.parse_args()
     try:
-        root = repository_root()
-        recipe = resolve_fabric(prepare(parsed.recipe, os.environ, root=root), parsed.fabric)
+        recipe, identity = prepare(parsed.recipe, os.environ, root=repository_root())
+        if identity["workload_size"] is None:
+            raise ValueError("the spec declares no workload_size")
         config = parsed.output.with_name(BOUND_RECIPE)
-        config.write_text(yaml.safe_dump(recipe, sort_keys=False))
+        config.write_text(yaml.safe_dump(resolve_fabric(recipe, parsed.fabric), sort_keys=False))
+        write_json(parsed.output.with_name(IDENTITY), identity)
         arguments = runtime_arguments(os.environ)
         parsed.output.write_bytes(
             "\0".join([str(parsed.recipe), str(config), *arguments, ""]).encode()
