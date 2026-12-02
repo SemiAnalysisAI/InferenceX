@@ -631,8 +631,8 @@ def test_power_lane_stages_provenance_and_validates_each_concurrency(
 
 
 @pytest.mark.parametrize(("point", "required"), [
-    ({"MODEL_PREFIX": "qwen3.5", "FRAMEWORK": "dynamo-trt", "MODEL": "nvidia/Qwen3.5-397B-A17B-NVFP4"}, False),
-    ({"MODEL_PREFIX": "qwen3.5", "FRAMEWORK": "dynamo-trt", "MODEL": "nvidia/Qwen3.5-397B-A17B-NVFP4", "REQUIRE_POWER": "1"}, True),
+    ({"MODEL_PREFIX": "glm5.2", "FRAMEWORK": "dynamo-trt", "MODEL": "nvidia/GLM-5.2-NVFP4"}, False),
+    ({"MODEL_PREFIX": "glm5.2", "FRAMEWORK": "dynamo-trt", "MODEL": "nvidia/GLM-5.2-NVFP4", "REQUIRE_POWER": "1"}, True),
 ])  # fmt: skip
 def test_nvl72_agentx_point_measures_gpu_and_cpu_power_by_default(harness, point, required):
     adapter = harness.tmp / "results-python"
@@ -664,8 +664,8 @@ def test_nvl72_point_with_dedicated_discovery_skips_default_power(harness):
         for kind in ("etcd", "nats")
     )
     env = lane_env(
-        harness, "gb300-nv", LANE_FRAGMENT + dedicated, MODEL_PREFIX="qwen3.5", PRECISION="fp8",
-        FRAMEWORK="dynamo-sglang", MODEL="Qwen/Qwen3.5-397B-A17B-FP8",
+        harness, "gb300-nv", LANE_FRAGMENT + dedicated, MODEL_PREFIX="dsr1", PRECISION="fp8",
+        FRAMEWORK="dynamo-sglang", MODEL="deepseek-ai/DeepSeek-R1-0528",
     )  # fmt: skip
     assert_ok(launch(env, harness.config, harness.workspace))
 
@@ -689,8 +689,8 @@ def test_a_frontend_image_of_its_own_is_staged_like_the_main_image(harness):
         "      disaggregation-transfer-backend: nixl\n",
     )
     env = lane_env(
-        harness, "gb300-nv", lane + frontend, MODEL_PREFIX="qwen3.5", PRECISION="fp8",
-        FRAMEWORK="dynamo-sglang", MODEL="Qwen/Qwen3.5-397B-A17B-FP8",
+        harness, "gb300-nv", lane + frontend, MODEL_PREFIX="dsr1", PRECISION="fp8",
+        FRAMEWORK="dynamo-sglang", MODEL="deepseek-ai/DeepSeek-R1-0528",
     )  # fmt: skip
     assert_ok(launch(env, harness.config, harness.workspace))
 
@@ -1053,8 +1053,8 @@ CPU_POWER_POINTS = {
         harness, cluster_id, EVAL_ONLY="true", MAX_MODEL_LEN="1024"
     ),
     "multi-node": lambda harness, cluster_id: lane_env(
-        harness, cluster_id, LANE_FRAGMENT + POWER_TELEMETRY, MODEL_PREFIX="qwen3.5", PRECISION="fp8",
-        FRAMEWORK="dynamo-sglang", MODEL="Qwen/Qwen3.5-397B-A17B-FP8", POWER="1",
+        harness, cluster_id, LANE_FRAGMENT + POWER_TELEMETRY, MODEL_PREFIX="dsr1", PRECISION="fp8",
+        FRAMEWORK="dynamo-sglang", MODEL="deepseek-ai/DeepSeek-R1-0528", POWER="1",
     ),
 }  # fmt: skip
 
@@ -1243,10 +1243,10 @@ def test_launch_cpu_expectation_reaches_fixed_sequence_processor(harness, monkey
         harness,
         "gb300-nv",
         LANE_FRAGMENT + POWER_TELEMETRY,
-        MODEL_PREFIX="qwen3.5",
+        MODEL_PREFIX="dsr1",
         PRECISION="fp8",
         FRAMEWORK="dynamo-sglang",
-        MODEL="Qwen/Qwen3.5-397B-A17B-FP8",
+        MODEL="deepseek-ai/DeepSeek-R1-0528",
         REQUIRE_POWER="1",
         POWER="1",
         CPU_POWER="1",
