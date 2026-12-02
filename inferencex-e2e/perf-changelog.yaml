@@ -13698,6 +13698,30 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5168
 
 - config-keys:
+    - h3-bf16-a100-sglang-video
+    - h3-bf16-a100-vllm-omni-video
+    - h3-bf16-b200-sglang-video
+    - h3-bf16-b200-vllm-omni-video
+    - h3-bf16-h100-sglang-video
+    - h3-bf16-h100-vllm-omni-video
+    - h3-bf16-h200-sglang-video
+    - h3-bf16-h200-vllm-omni-video
+    - h3-bf16-mi355x-sglang-video
+    - h3-bf16-mi355x-vllm-omni-video
+    - wan22-bf16-b200-vllm-omni-video
+    - wan22-bf16-b300-vllm-omni-video
+    - wan22-bf16-h100-sglang-video
+    - wan22-bf16-h100-vllm-omni-video
+    - wan22-bf16-h200-sglang-video
+    - wan22-bf16-h200-vllm-omni-video
+    - wan22-fp8-b200-vllm-omni-video
+    - wan22-fp8-b300-vllm-omni-video
+  scenario-type: [video-generation]
+  description:
+    - "Rerun every video config on one shared workload of 20 long prompts plus a separate warmup (h3-v2.yaml release-v2, wan22-v2.yaml release-v1), with Wan2.2 at 1280x720."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5309
+
+- config-keys:
     - glm5.3-mxfp4-mi355x-vllm-agentic-plugin
   scenario-type:
     - agentic-coding
@@ -13706,4 +13730,5 @@
     - "The exact public package is amdsiloai/vllm-plugins commit 1ae4d11a89b410e151f022cf0091856a3f360542, at vllm-glm53. Its setup_script installs the out-of-tree plugin before workers start. It replaces model behavior inside the serving container, so this PR includes a numbered runtime-modification waiver. It does not claim the image runs as shipped or an upstream-accepted patch."
     - "The existing GLM-5.3 model support matrix grandfathering covers the tested INT4 configuration. This preview does not replace the native SGLang recipe or claim an official GLM-5.3 engine assignment. Actual plugin registration, model loading, real MTP precision handling and evaluation are measured by the preview, not by local preparation."
     - "Correct the serving recipe's reasoning metadata contract with --reasoning-parser glm47, not the unregistered glm47_moe alias. The setup_script now checks that actual Glm47MoeParserReasoningAdapter support, all 69 public-package source hashes, the unique vllm_glm53:register entry point, public-source origin metadata, and exact version 0.1.0+g1ae4d11 from the package's git --short HEAD contract before loading weights. Exact-image negative probing rejects the wrong alias with child KeyError preserved. These additional checks bind the explicitly reviewed installer and recipe change rather than silently choosing a different image, package, precision or pipeline; the actual independent SDMA error remains disclosed in the numbered waiver and is not claimed resolved by parser configuration."
+    - "Remove PYTORCH_HIP_ALLOC_CONF expandable_segments from the recipe. AITER reports that expandable-segment pointers cannot be IPC-exported, while the plugin SDMA landing pool is torch memory shared through HIP IPC. The plugin README TP8/DCP8 configuration does not set this allocator override."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5322
