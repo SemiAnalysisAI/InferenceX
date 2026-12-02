@@ -17,7 +17,7 @@ def api(lib, name, result, args):
 if len(sys.argv) == 1:
     failed = False
     for mode in ("inherited", "8MiB", "hard"):
-        for pages in ("anonymous", "hugetlb"):
+        for pages in ("anonymous", "thp"):
             result = subprocess.run([sys.executable, __file__, mode, pages], check=False)
             if result.returncode:
                 failed = True
@@ -46,16 +46,24 @@ deallocpd = api(verbs, "ibv_dealloc_pd", C.c_int, [C.c_void_p])
 regmr = api(verbs, "ibv_reg_mr", C.c_void_p, [C.c_void_p,C.c_void_p,C.c_size_t,C.c_int])
 deregmr = api(verbs, "ibv_dereg_mr", C.c_int, [C.c_void_p])
 size = 64 * 1024 * 1024
-flags = 2 | 32 | (0x40000 | (21 << 26) if pages == "hugetlb" else 0)
+flags = 2 | 32
 ptr = mmap(None, size, 3, flags, -1, 0)
 if ptr == C.c_void_p(-1).value:
     emit(event="mmap_error", mode=mode, pages=pages, errno=C.get_errno())
     sys.exit(2)
+madvise = api(libc, "madvise", C.c_int, [C.c_void_p, C.c_size_t, C.c_int])
+if pages == "thp":
+    emit(event="madvise", advice="HUGEPAGE", result=madvise(ptr, size, 14), errno=C.get_errno())
 count = C.c_int()
 devices = getlist(C.byref(count))
 try:
     for offset in range(0, size, 4096):
         C.c_ubyte.from_address(ptr + offset).value = 0
+    if pages == "thp":
+        C.set_errno(0)
+        rc = madvise(ptr, size, 25)
+        emit(event="madvise", advice="COLLAPSE", result=rc, errno=C.get_errno())
+    emit(event="smaps", mode=mode, pages=pages, values=[x for x in Path("/proc/self/smaps_rollup").read_text().splitlines() if x.startswith(("AnonHugePages:", "Locked:"))])
     if not devices or not count.value:
         raise RuntimeError("No RDMA devices available")
     for i in range(count.value):
