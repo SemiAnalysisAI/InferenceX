@@ -5,8 +5,8 @@ base:
   identity:
     model: {}
     frameworks:
-      dynamo: "1.8.0.dev20261119"
-      sglang: "0.0.0.dev1+g03fde9cc3"
+      dynamo: "1.8.0.dev20261201"
+      sglang: "0.0.0.dev1+g0361759ad"
   dynamo:
     install: false
     request_plane: tcp
@@ -73,6 +73,12 @@ base:
       env:
         PYTHONNOUSERSITE: "1"
         PYTHONUNBUFFERED: "1"
+        SGLANG_SPEC_TP_SYNC: rng,-dspark-accept-sample
+        SGLANG_ENABLE_NV_MEGA_RUNTIME_OPTIMIZATION: "1"
+        SGLANG_SIMULATE_ACC_GREEDY: "0"
+        SGLANG_OPT_DSV41_DSPARK_SIM_DRAW_AHEAD: "1"
+        NCCL_CUMEM_ENABLE: "0"
+        NCCL_MNNVL_ENABLE: "0"
         # Dynamo 1.7 backend admission rejects turns with 529 once the engine is full;
         # the SGLang scheduler queues them instead.
         DYN_BACKEND_ADMISSION_ENGINE_REQUEST_LIMIT: "10000"
@@ -82,10 +88,19 @@ base:
         served-model-name: deepseek-ai/DeepSeek-V4.1-Flash
         disable-multimodal: true
         trust-remote-code: true
-        mem-fraction-static: 0.8
+        engram-config: '{"placement":"cpu"}'
+        tensor-parallel-size: 4
+        expert-parallel-size: 1
+        mem-fraction-static: 0.91
+        kv-cache-dtype: fp8_e4m3
+        dsv4-attn-backend: flashmla
+        moe-a2a-backend: none
+        enable-nvidia-megakernel: true
+        startup-weight-load-mode: serial
+        enable-decoder-swa-bounded-replay: true
+        context-length: 1048576
         chunked-prefill-size: 16384
-        # Admission never exceeds the captured decode graph batch.
-        cuda-graph-max-bs-decode: 64
+        schedule-policy: lpm
         speculative-algorithm: DSPARK
         speculative-dspark-block-size: 5
         reasoning-parser: auto
@@ -93,6 +108,7 @@ base:
         watchdog-timeout: 3600
         grpc-response-timeout-secs: 3600
         enable-metrics: true
+        enable-metrics-for-all-schedulers: true
         stream-interval: 32
   sbatch_directives:
     mem: "0"
@@ -109,126 +125,49 @@ base:
       # The client splits this value on whitespace, so it has none.
       AIPERF_EXTRA_INPUTS: '{"chat_template_kwargs":{"reasoning_effort":"high","thinking":true},"temperature":1}'
 
-override_tp4_c1:
-  name: dsv41flash-fp4-gb300-dynamo-sglang-agentx-agg-tp4ep1-c1
+override_tp8_c1:
+  name: dsv41flash-fp4-gb300-dynamo-sglang-agentx-agg-tp8ep2-c1
   roles:
     agg:
+      nodes: 2
       args:
-        engram-config: '{"placement":"cpu"}'
-        tensor-parallel-size: 4
-        expert-parallel-size: 1
-        mem-fraction-static: 0.91
-        kv-cache-dtype: fp8_e4m3
-        dsv4-attn-backend: flashmla
-        moe-a2a-backend: none
-        enable-nvidia-megakernel: true
-        startup-weight-load-mode: serial
-        enable-decoder-swa-bounded-replay: true
-        context-length: 1048576
+        tensor-parallel-size: 8
+        expert-parallel-size: 2
+        ep-num-redundant-experts: 384
         max-running-requests: 1
         cuda-graph-max-bs-decode: 1
         prefill-decode-interval: 16
-        schedule-policy: lpm
         swa-prefix-tails: 128
-        enable-metrics-for-all-schedulers: true
       env:
-        SGLANG_SPEC_TP_SYNC: rng,-dspark-accept-sample
-        SGLANG_NVIDIA_MEGAKERNEL_SLOTS: hop_a,moe,gate,attn,embed,two_shot,markov,draft_lm_head,aux_mean_stats,gate_wide,shared_ll,hop_a_batch2,engram,attn_qkv_a,attn_qkv_a_bf16,index_q_mxfp8_in,attn_indexer,hc_prenorm,hop_b,hop_b_wide,early_trigger,hop_b_start_trigger,draft,draft_moe,draft_gate,draft_tail,draft_post,draft_seam,draft_attn,draft_qfront,draft_wo_a,draft_swapab,draft_qkv_a,draft_prenorm,draft_qkv_a_ll,draft_wo_b_ll,sched_ahead,req_pos_once,kv_before_wait,target_lm_head,hop_b_quad_trigger,lm_head_pinned_tactic
-        SGLANG_ENABLE_NV_MEGA_RUNTIME_OPTIMIZATION: "1"
-        SGLANG_SIMULATE_ACC_GREEDY: "0"
-        SGLANG_OPT_DSV41_DSPARK_SIM_DRAW_AHEAD: "1"
-        NCCL_CUMEM_ENABLE: "0"
-        NCCL_MNNVL_ENABLE: "0"
+        NCCL_CUMEM_ENABLE: "1"
+        NCCL_MNNVL_ENABLE: "1"
 
 override_tp4_mk8:
   name: dsv41flash-fp4-gb300-dynamo-sglang-agentx-agg-tp4ep1-mk8
   roles:
     agg:
       args:
-        engram-config: '{"placement":"cpu"}'
-        tensor-parallel-size: 4
-        expert-parallel-size: 1
-        mem-fraction-static: 0.91
-        kv-cache-dtype: fp8_e4m3
-        dsv4-attn-backend: flashmla
-        moe-a2a-backend: none
-        enable-nvidia-megakernel: true
-        startup-weight-load-mode: serial
-        enable-decoder-swa-bounded-replay: true
-        context-length: 1048576
         max-running-requests: 8
         cuda-graph-max-bs-decode: 8
         prefill-decode-interval: 192
-        schedule-policy: lpm
         swa-prefix-tails: 128
-        enable-metrics-for-all-schedulers: true
-      env:
-        SGLANG_SPEC_TP_SYNC: rng,-dspark-accept-sample
-        SGLANG_NVIDIA_MEGAKERNEL_SLOTS: hop_a,moe,gate,attn,embed,two_shot,markov,draft_lm_head,aux_mean_stats,gate_wide,shared_ll,hop_a_batch2,engram,attn_qkv_a,attn_qkv_a_bf16,index_q_mxfp8_in,attn_indexer,hc_prenorm,hop_b,hop_b_wide,early_trigger,hop_b_start_trigger,draft,draft_moe,draft_gate,draft_tail,draft_post,draft_seam,draft_attn,draft_qfront,draft_wo_a,draft_swapab,draft_qkv_a,draft_prenorm,draft_qkv_a_ll,draft_wo_b_ll,sched_ahead,req_pos_once,kv_before_wait,target_lm_head,hop_b_quad_trigger,lm_head_pinned_tactic
-        SGLANG_ENABLE_NV_MEGA_RUNTIME_OPTIMIZATION: "1"
-        SGLANG_SIMULATE_ACC_GREEDY: "0"
-        SGLANG_OPT_DSV41_DSPARK_SIM_DRAW_AHEAD: "1"
-        NCCL_CUMEM_ENABLE: "0"
-        NCCL_MNNVL_ENABLE: "0"
 
 override_tp4_cap2:
   name: dsv41flash-fp4-gb300-dynamo-sglang-agentx-agg-tp4ep1-cap2
   roles:
     agg:
       args:
-        engram-config: '{"placement":"cpu"}'
-        tensor-parallel-size: 4
-        expert-parallel-size: 1
-        mem-fraction-static: 0.91
-        kv-cache-dtype: fp8_e4m3
-        dsv4-attn-backend: flashmla
-        moe-a2a-backend: none
-        enable-nvidia-megakernel: true
-        startup-weight-load-mode: serial
-        enable-decoder-swa-bounded-replay: true
-        context-length: 1048576
         max-running-requests: 2
         cuda-graph-max-bs-decode: 2
         prefill-decode-interval: 96
-        schedule-policy: lpm
         swa-prefix-tails: 4096
-        enable-metrics-for-all-schedulers: true
-      env:
-        SGLANG_SPEC_TP_SYNC: rng,-dspark-accept-sample
-        SGLANG_NVIDIA_MEGAKERNEL_SLOTS: hop_a,moe,gate,attn,embed,two_shot,markov,draft_lm_head,aux_mean_stats,gate_wide,shared_ll,hop_a_batch2,engram,attn_qkv_a,attn_qkv_a_bf16,index_q_mxfp8_in,attn_indexer,hc_prenorm,hop_b,hop_b_wide,early_trigger,hop_b_start_trigger,draft,draft_moe,draft_gate,draft_tail,draft_post,draft_seam,draft_attn,draft_qfront,draft_wo_a,draft_swapab,draft_qkv_a,draft_prenorm,draft_qkv_a_ll,draft_wo_b_ll,sched_ahead,req_pos_once,kv_before_wait,target_lm_head,hop_b_quad_trigger,lm_head_pinned_tactic
-        SGLANG_ENABLE_NV_MEGA_RUNTIME_OPTIMIZATION: "1"
-        SGLANG_SIMULATE_ACC_GREEDY: "0"
-        SGLANG_OPT_DSV41_DSPARK_SIM_DRAW_AHEAD: "1"
-        NCCL_CUMEM_ENABLE: "0"
-        NCCL_MNNVL_ENABLE: "0"
 
 override_tp4_cap6:
   name: dsv41flash-fp4-gb300-dynamo-sglang-agentx-agg-tp4ep1-cap6
   roles:
     agg:
       args:
-        engram-config: '{"placement":"cpu"}'
-        tensor-parallel-size: 4
-        expert-parallel-size: 1
-        mem-fraction-static: 0.91
-        kv-cache-dtype: fp8_e4m3
-        dsv4-attn-backend: flashmla
-        moe-a2a-backend: none
-        enable-nvidia-megakernel: true
-        startup-weight-load-mode: serial
-        enable-decoder-swa-bounded-replay: true
-        context-length: 1048576
         max-running-requests: 6
         cuda-graph-max-bs-decode: 6
         prefill-decode-interval: 96
-        schedule-policy: lpm
         swa-prefix-tails: 4096
-        enable-metrics-for-all-schedulers: true
-      env:
-        SGLANG_SPEC_TP_SYNC: rng,-dspark-accept-sample
-        SGLANG_NVIDIA_MEGAKERNEL_SLOTS: hop_a,moe,gate,attn,embed,two_shot,markov,draft_lm_head,aux_mean_stats,gate_wide,shared_ll,hop_a_batch2,engram,attn_qkv_a,attn_qkv_a_bf16,index_q_mxfp8_in,attn_indexer,hc_prenorm,hop_b,hop_b_wide,early_trigger,hop_b_start_trigger,draft,draft_moe,draft_gate,draft_tail,draft_post,draft_seam,draft_attn,draft_qfront,draft_wo_a,draft_swapab,draft_qkv_a,draft_prenorm,draft_qkv_a_ll,draft_wo_b_ll,sched_ahead,req_pos_once,kv_before_wait,target_lm_head,hop_b_quad_trigger,lm_head_pinned_tactic
-        SGLANG_ENABLE_NV_MEGA_RUNTIME_OPTIMIZATION: "1"
-        SGLANG_SIMULATE_ACC_GREEDY: "0"
-        SGLANG_OPT_DSV41_DSPARK_SIM_DRAW_AHEAD: "1"
-        NCCL_CUMEM_ENABLE: "0"
-        NCCL_MNNVL_ENABLE: "0"
