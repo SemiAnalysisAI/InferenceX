@@ -44,7 +44,18 @@ fi
 # partial-node worker GPUs 0..TP-1, all on node 0, so a DRAM KV tier and the weight
 # staging buffers must fit in node 0's free pages. Pinning while reclaiming page
 # cache stalls ranks minutes apart and past the engine's startup barrier.
-if [[ "${KV_OFFLOADING:-}" == dram ]]; then
+if [[ "${HOST_MEMORY_PREPARE:-}" == thp ]]; then
+    thp=/sys/kernel/mm/transparent_hugepage/enabled
+    case "$(cat "$thp")" in
+        *'[madvise]'*|*'[always]'*) ;;
+        *'[never]'*) printf 'madvise\n' | sudo -n tee "$thp" >/dev/null ;;
+        *) echo "Unsupported THP mode" >&2; exit 1 ;;
+    esac
+    sync
+    printf '3\n' | sudo -n tee /proc/sys/vm/drop_caches >/dev/null
+    printf '1\n' | sudo -n tee /proc/sys/vm/compact_memory >/dev/null
+    cat "$thp"
+elif [[ "${KV_OFFLOADING:-}" == dram ]]; then
     sync
     echo 1 | sudo -n tee /proc/sys/vm/drop_caches >/dev/null
 fi
@@ -60,13 +71,10 @@ if (( after_total - after_free < used )); then
     exit 1
 fi
 if (( after_free > reserved )); then
-    # A single surplus 2 MiB page can remain after nr_hugepages shrinks.
-    # No-offload workers do not need this page; retain all other failure gates.
-    surplus=$(read_hugepage_value HugePages_Surp)
-    page_kib=$(read_hugepage_value Hugepagesize)
-    if [[ "${KV_OFFLOADING:-}" == none ]] &&
-        (( after_free - reserved == 1 && surplus == 1 && page_kib == 2048 )); then
-        echo "Warning: leaving one surplus 2 MiB hugepage for a no-offload workload" >&2
+    if [[ "${HOST_MEMORY_PREPARE:-}" == thp ]]; then
+        # THP does not require an empty HugeTLB pool. Keep residual pages visible
+        # without failing startup; other recipes retain the existing check.
+        echo "Warning: host preparation left $after_free free hugepages (reserved=$reserved)" >&2
     else
         echo "Host preparation could not reclaim all unused hugepages" >&2
         exit 1

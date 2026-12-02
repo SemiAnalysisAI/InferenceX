@@ -13722,10 +13722,10 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5309
 
 - config-keys:
-    - kimik31-di-latency
+  - kimik3.1-fp4-mi355x-vllm-agentic-disagg-mtp
   no-evals: true
   scenario-type:
-    - agentic-coding
+  - agentic-coding
   description:
-    - "Compare the pinned dbbc9e3 image at 1P1D c8 and 1P2D c16 using the current golden AL, K7, MoRIIO WRITE and no CPU offload."
+  - Run the 278c367 image with THP host preparation at 1P3D c48 (D seq5, K4) and 1P2D c16 (D seq1, K7), using the current golden AL.
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5343

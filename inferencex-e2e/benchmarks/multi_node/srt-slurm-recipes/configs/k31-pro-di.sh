@@ -8,3 +8,6 @@ if [[ "$K31_ROUTER_ONLY" == 1 ]]; then
 fi
 check_env_vars HOME KV_OFFLOAD_BACKEND AITER_JIT_DIR TRITON_CACHE_DIR TORCHINDUCTOR_CACHE_DIR
 mkdir -p "$HOME" "$AITER_JIT_DIR" "$TRITON_CACHE_DIR" "$TORCHINDUCTOR_CACHE_DIR"
+if [[ $KV_OFFLOAD_BACKEND == umbp ]]; then
+    bash /configs/k31-pro-di-umbp-pool.sh
+fi

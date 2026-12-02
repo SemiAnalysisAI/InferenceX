@@ -236,27 +236,14 @@ base:
       AIPERF_EXPERIMENTAL_FAST: '0'
   setup_script: k31-pro-di.sh
   environment:
+    HOST_MEMORY_PREPARE: thp
     KV_OFFLOADING: none
     KV_P2P_TRANSFER: moriio
   telemetry:
     storage_subdir: power
     startup_timeout_seconds: 300
     required: false
-override_1p1d_c8:
-  frontend:
-    args:
-      decode-policy: consistent_hash
-  roles:
-    decode:
-      nodes: 1
-      workers: 1
-      args:
-        gpu-memory-utilization: 0.94
-        max-num-seqs: 1
-        compilation-config: '{"mode":3,"cudagraph_mode":"FULL_AND_PIECEWISE","max_cudagraph_capture_size":16,"custom_ops":["+fused_rms_norm_gated"],"cudagraph_capture_sizes":[2,4,6,8,10,12,14,16]}'
-  environment:
-    K31_CLEAN_RUN_ID: kimik31-di-1p1d-c8-dseqs1
-  name: kimik31-di-1p1d-c8-dseqs1
+
 override_1p2d_c16:
   frontend:
     args:
@@ -271,8 +258,8 @@ override_1p2d_c16:
       workers: 2
       args:
         gpu-memory-utilization: 0.95
-        max-num-seqs: 2
-        compilation-config: '{"mode":3,"cudagraph_mode":"FULL_AND_PIECEWISE","max_cudagraph_capture_size":16,"custom_ops":["+fused_rms_norm_gated"],"cudagraph_capture_sizes":[8,16]}'
+        max-num-seqs: 1
+        compilation-config: '{"mode":3,"cudagraph_mode":"FULL_AND_PIECEWISE","max_cudagraph_capture_size":8,"custom_ops":["+fused_rms_norm_gated"],"cudagraph_capture_sizes":[8]}'
   environment:
-    K31_CLEAN_RUN_ID: kimik31-di-1p2d-c16-dseqs2
-  name: kimik31-di-1p2d-c16-dseqs2
+    K31_CLEAN_RUN_ID: kimik31-di-1p2d-c16-dseqs1
+  name: kimik31-di-1p2d-c16-dseqs1
