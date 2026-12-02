@@ -69,7 +69,7 @@ base:
   engine: sglang
   roles:
     prefill:
-      nodes: 5
+      nodes: 4
       env:
         PYTHONUNBUFFERED: "1"
         SGLANG_DSV4_KV_LAYOUT: v41_new
@@ -117,9 +117,11 @@ base:
         # Local host-DRAM tier: device-evicted prefixes reload from host memory off the
         # forward path; an external L3 lookup blocks each layer of the forward.
         enable-hierarchical-cache: true
+        hicache-ratio: 2.9
         hicache-mem-layout: page_first_direct
         hicache-io-backend: direct
         hicache-write-policy: write_back
+        mem-fraction-static: 0.85
         speculative-algorithm: DSPARK
         speculative-dspark-block-size: 5
         reasoning-parser: auto
@@ -223,7 +225,6 @@ override_6p1d_dep2_dep32_b24_c4000:
       nodes: 3
       args:
         hicache-ratio: 2.7
-        mem-fraction-static: 0.85
         engram-config: '{"placement":"cpu","replication":"group_shards","group_size":12,"group_store":"/logs/engram-group-store"}'
     decode:
       nodes: 8
@@ -261,11 +262,8 @@ override_7p1d_dep2_dep16_b128_c6600:
   name: dsv41flash-fp4-gb300-dynamo-sglang-agentx-disagg-dep16-hicache-7p1d-dep2-dep16-b128-c6600
   roles:
     prefill:
-      nodes: 4
       args:
         stream-interval: 32
-        hicache-ratio: 2.9
-        mem-fraction-static: 0.85
         engram-config: '{"placement":"cpu","replication":"group_shards","group_size":14,"group_store":"/logs/engram-group-store"}'
     decode:
       args:
@@ -276,11 +274,8 @@ override_8p1d_dep2_dep16_b160_c7600:
   name: dsv41flash-fp4-gb300-dynamo-sglang-agentx-disagg-dep16-hicache-8p1d-dep2-dep16-b160-c7600
   roles:
     prefill:
-      nodes: 4
       args:
         stream-interval: 32
-        hicache-ratio: 2.9
-        mem-fraction-static: 0.85
         engram-config: '{"placement":"cpu","replication":"group_shards","group_size":16,"group_store":"/logs/engram-group-store"}'
     decode:
       args:
@@ -291,11 +286,8 @@ override_8p1d_dep2_dep16_b192_c9000:
   name: dsv41flash-fp4-gb300-dynamo-sglang-agentx-disagg-dep16-hicache-8p1d-dep2-dep16-b192-c9000
   roles:
     prefill:
-      nodes: 4
       args:
         stream-interval: 32
-        hicache-ratio: 2.9
-        mem-fraction-static: 0.85
         engram-config: '{"placement":"cpu","replication":"group_shards","group_size":16,"group_store":"/logs/engram-group-store"}'
     decode:
       args:
