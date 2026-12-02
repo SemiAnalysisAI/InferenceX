@@ -35,6 +35,9 @@ def _run(concurrency, scheduled=4, valid=4, status="complete"):
                     "artifact_path": f"artifacts/{slot_id}.mp4",
                     "sha256": hashlib.sha256(b"clip").hexdigest(),
                     "timing_window": {"end_monotonic_seconds": 150.0},
+                    "submit_to_accepted_seconds": 0.5,
+                    "submit_to_terminal_seconds": 117.5,
+                    "submit_to_media_seconds": 118.0,
                 }
             )
     return {
@@ -174,6 +177,7 @@ def _server_log(records):
         }
         lines += ["[10-17 00:01:00] Sampling params:", *(f"  {k}: {v}" for k, v in fields.items())]
         lines.append("\r".join(f"denoise: | {step}/{steps} [" for step in range(steps + 1)))
+        lines += record.get("stage_lines", [])
     return "\n".join(lines) + "\n"
 
 
@@ -199,7 +203,8 @@ def _native_job(tmp_path, concurrencies=(1, 2), power_valid=True):
         },
     }
     (video / "server/spec.json").write_text(json.dumps(bound))
-    (video / "server/launch.json").write_text(json.dumps({"slurm_job_id": "77", "argv": ["x"]}))
+    launch = {"slurm_job_id": "77", "argv": ["x"], "started_at_unix": 1_000_000.0}
+    (video / "server/launch.json").write_text(json.dumps(launch))
     power.mkdir()
     with (power / "samples.csv").open("w", newline="") as stream:
         writer = csv.writer(stream)
@@ -424,8 +429,93 @@ def test_power_sample_is_valid_only_when_it_reads_every_server_gpu(tmp_path):
     assert [sample["valid"] for sample in series[4:7]] == [True, False, True]
 
 
-@pytest.mark.parametrize("runtime,verified", [("sglang", False), ("vllm-omni", True)])
-def test_only_runtimes_with_a_policy_are_gated_on_work_attestation(tmp_path, runtime, verified):
+def test_bundle_splits_clip_time_by_source_and_records_the_cold_start(tmp_path):
+    logs, workspace = _native_job(tmp_path, concurrencies=(1,))
+    run_path = logs / "video/gpu/c1/baseline/run.json"
+    run = json.loads(run_path.read_text())
+    clips = [
+        (0.5, 100.5, 101.0, 0.5, 90.0, 2.0),
+        (0.25, 102.25, 103.25, 0.25, 92.0, 2.5),
+        (0.75, 104.75, 105.0, 0.25, 94.0, 3.0),
+        (1.0, 107.0, 109.0, 0.5, 96.0, 3.5),
+    ]
+    for record, (accepted, terminal, media, encode, denoise, decode) in zip(run["records"], clips):
+        record.update(
+            submit_to_accepted_seconds=accepted,
+            submit_to_terminal_seconds=terminal,
+            submit_to_media_seconds=media,
+            stage_lines=[
+                f"[10-17 00:01:01] [TextEncodingStage] finished in {encode:.4f} seconds",
+                f"[10-17 00:01:02] [DenoisingStage] average time per step: {denoise / 50:.4f} seconds",
+                f"[10-17 00:01:02] [DenoisingStage] finished in {denoise:.4f} seconds",
+                f"[10-17 00:01:03] [DecodingStage] finished in {decode:.4f} seconds",
+            ],
+        )
+    warmup = {
+        **run["records"][0],
+        "slot_id": "warmup-001",
+        "job_id": "c1-warmup-001",
+        "phase": "warmup",
+        "submit_to_media_seconds": 130.5,
+        "timing_window": {"start_utc": "2026-10-17T00:02:00.000000Z"},
+        "stage_lines": [],
+    }
+    run["records"].insert(0, warmup)
+    run_path.write_text(json.dumps(run))
+    (logs / "service_video-server.out").write_text(_server_log(run["records"]))
+    (logs / "server_ready.json").write_text('{"schema_version": 1, "ready_at_unix": 1000300.5}')
+    output = tmp_path / "h3-results"
+    srt_bundle.build_bundle(
+        video_dir=logs / "video",
+        power_dir=logs / "power",
+        server_log=logs / "service_video-server.out",
+        precision="bf16",
+        workspace=workspace,
+        result_filename="r",
+        concurrencies=[1],
+        output=output,
+        environ={"PATH": os.environ["PATH"], "GITHUB_SHA": "b" * 40},
+    )
+    [cell] = json.loads((output / "serving-smoke.json").read_text())["cells"]
+    assert cell["metrics"]["time_breakdown"] == {
+        "population": "valid measured clips",
+        "sample_count": 4,
+        "client_measured": {
+            "submit_to_accepted_median_seconds": 0.625,
+            "accepted_to_terminal_median_seconds": 103.0,
+            "terminal_to_media_median_seconds": 0.75,
+        },
+        "engine_reported": {
+            "source": "pipeline stage timers in the engine log",
+            "stage_median_seconds": {
+                "TextEncodingStage": 0.375,
+                "DenoisingStage": 93.0,
+                "DecodingStage": 2.75,
+            },
+            "unavailable_reason": None,
+            "not_covered": "request intake, queueing, work between or outside stages, client "
+            "polling and download; the stages do not sum to the client latency",
+        },
+        "cold_start": {
+            "server_entry_started_at": "1970-01-12T13:46:40.000000Z",
+            "launcher_ready_at": "1970-01-12T13:51:40.500000Z",
+            "first_request_started_at": "2026-10-17T00:02:00.000000Z",
+            "first_request_submit_to_media_seconds": 130.5,
+            "steady_submit_to_media_median_seconds": 104.125,
+        },
+    }
+
+
+@pytest.mark.parametrize(
+    "runtime,verified,no_stages",
+    [
+        ("sglang", False, "the engine log lacks one matching stage record per valid measured clip"),
+        ("vllm-omni", True, "no stage evidence: this engine has no log policy"),
+    ],
+)
+def test_only_runtimes_with_a_policy_are_gated_on_work_attestation(
+    tmp_path, runtime, verified, no_stages
+):
     logs, workspace = _native_job(tmp_path, concurrencies=(1,))
     (logs / "service_video-server.out").unlink()
     run_path = logs / "video/gpu/c1/baseline/run.json"
@@ -450,6 +540,10 @@ def test_only_runtimes_with_a_policy_are_gated_on_work_attestation(tmp_path, run
     assert result["power_verified"] is True and receipt["power_verified"] is True
     assert ("attestation" in cell) is (runtime == "sglang")
     assert (output / "gpu/c1/attestation.json").exists() is (runtime == "sglang")
+    assert cell["metrics"]["time_breakdown"]["engine_reported"] == {
+        "stage_median_seconds": None,
+        "unavailable_reason": no_stages,
+    }
 
 
 def test_bundle_marks_a_missing_or_short_cell_failed(tmp_path):

@@ -137,6 +137,11 @@ Inspect the run's artifacts:
   arguments and log, that every request ran the declared shape, seed, and denoising
   steps without step caching, quantization, LoRA, or sparse attention. A failed
   attestation leaves the cell unverified.
+- Each cell's `metrics.time_breakdown` in `serving-smoke.json` says where a clip's
+  time goes, by source: client-measured segment medians, the engine's own stage
+  timers (null with a reason for an engine without a log policy; they do not sum to
+  the client latency), and the cold start, with the warmup clip beside the steady
+  median. It gates nothing.
 
 Never hand-edit a bundle to make its result eligible. If a deployment fails, see
 [Troubleshoot a run](#troubleshoot-a-run).

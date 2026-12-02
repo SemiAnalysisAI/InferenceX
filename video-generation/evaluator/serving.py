@@ -57,14 +57,21 @@ def _quantiles(ordered: list) -> dict:
     }
 
 
+def valid_measured(run: dict) -> list[dict]:
+    """The measured requests whose media passed the technical contract."""
+    return [
+        r
+        for r in run["records"]
+        if r["phase"] == "measurement"
+        and r["status"] == "succeeded"
+        and (r.get("media") or {}).get("valid") is True
+    ]
+
+
 def summarize(run: dict) -> dict:
     load = run["configuration"]["serving"]
     records = [r for r in run["records"] if r["phase"] == "measurement"]
-    valid = [
-        r
-        for r in records
-        if r["status"] == "succeeded" and (r.get("media") or {}).get("valid") is True
-    ]
+    valid = valid_measured(run)
     values = [r.get("submit_to_media_seconds") for r in valid]
     complete = bool(values) and all(_finite(value) and value >= 0 for value in values)
     values = sorted(values) if complete else []

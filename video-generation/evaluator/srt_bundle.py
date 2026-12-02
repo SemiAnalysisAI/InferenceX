@@ -18,6 +18,7 @@ import hashlib
 import math
 import os
 import shutil
+import statistics
 import subprocess
 import time
 from datetime import datetime, timezone
@@ -34,6 +35,7 @@ from infx.bench.video import (
 )
 
 from .attestation import POLICIES, attest
+from .serving import valid_measured
 
 EVIDENCE_KIND = "srt_slurm_h3_service"
 TASK_ID = "video-generation"
@@ -343,6 +345,69 @@ def _failure(slurm_job: dict, server_log: Path, runs: dict[int, dict]) -> dict:
     return {"class": "unknown", "evidence": None}
 
 
+def _engine_stages(valid: list[dict], attestation: dict | None) -> dict:
+    """Engine-reported stage medians, or why there are none; never an estimate."""
+    if attestation is None:
+        reason = "no stage evidence: this engine has no log policy"
+        return {"stage_median_seconds": None, "unavailable_reason": reason}
+    by_slot = {r["slot_id"]: r["engine_stage_seconds"] for r in attestation["requests"]}
+    clips = [by_slot[r["slot_id"]] for r in valid]
+    if not clips or not all(c and c.keys() == clips[0].keys() for c in clips):
+        reason = "the engine log lacks one matching stage record per valid measured clip"
+        return {"stage_median_seconds": None, "unavailable_reason": reason}
+    return {
+        "source": "pipeline stage timers in the engine log",
+        "stage_median_seconds": {
+            name: statistics.median(c[name] for c in clips) for name in clips[0]
+        },
+        "unavailable_reason": None,
+        "not_covered": "request intake, queueing, work between or outside stages, client "
+        "polling and download; the stages do not sum to the client latency",
+    }
+
+
+def _time_breakdown(
+    run: dict, attestation: dict | None, launch: dict | None, ready: dict | None
+) -> dict:
+    """Where a clip's time goes and what a cold start costs, each figure under its source."""
+    valid = valid_measured(run)
+    accepted = [r["submit_to_accepted_seconds"] for r in valid]
+    terminal = [r["submit_to_terminal_seconds"] for r in valid]
+    media = [r["submit_to_media_seconds"] for r in valid]
+
+    def median(values: list[float]) -> float | None:
+        return statistics.median(values) if values else None
+
+    warmup = next((r for r in run["records"] if r["phase"] == "warmup"), None)
+    return {
+        "population": "valid measured clips",
+        "sample_count": len(valid),
+        "client_measured": {
+            "submit_to_accepted_median_seconds": median(accepted),
+            # Terminal is seen at the next status poll, so this segment carries up to one
+            # configuration.limits.poll_interval_seconds.
+            "accepted_to_terminal_median_seconds": median(
+                [end - start for start, end in zip(accepted, terminal)]
+            ),
+            "terminal_to_media_median_seconds": median(
+                [end - start for start, end in zip(terminal, media)]
+            ),
+        },
+        "engine_reported": _engine_stages(valid, attestation),
+        # Three clocks: the server node's, the launcher's after its readiness probe passed,
+        # and the client's. The first request is the warmup clip, which no median includes.
+        "cold_start": {
+            "server_entry_started_at": _iso(launch["started_at_unix"]) if launch else None,
+            "launcher_ready_at": _iso(ready["ready_at_unix"]) if ready else None,
+            "first_request_started_at": warmup["timing_window"]["start_utc"] if warmup else None,
+            "first_request_submit_to_media_seconds": warmup["submit_to_media_seconds"]
+            if warmup
+            else None,
+            "steady_submit_to_media_median_seconds": median(media),
+        },
+    }
+
+
 def build_bundle(
     *,
     video_dir: Path,
@@ -364,6 +429,9 @@ def build_bundle(
     server = video_dir / "server"
     spec = read_object(server / "spec.json") if (server / "spec.json").is_file() else None
     launch = read_object(server / "launch.json") if (server / "launch.json").is_file() else None
+    # srt-slurm writes this marker beside its service logs once the readiness probe has passed.
+    ready_path = server_log.with_name("server_ready.json")
+    ready = read_object(ready_path) if ready_path.is_file() else None
     series, sampled_uuids, malformed = _samples(power_dir)
     gpu_uuids = list(spec["gpu_uuids"]) if spec else sampled_uuids
     run_id = environ.get("GITHUB_RUN_ID", "local")
@@ -438,7 +506,7 @@ def build_bundle(
         power = _power(validation, series, run, bench, gpu_uuids, malformed)
         write_json(target / "power.json", power)
         # Only runtimes with a work-attestation policy are attested and gated on it.
-        attested = None
+        attested = attestation = None
         runtime = configuration.get("runtime")
         if runtime in POLICIES:
             attestation = attest(runtime, server_log, plan, run.get("records") or [], precision)
@@ -505,6 +573,7 @@ def build_bundle(
                     "latency_median_seconds": summary.get("latency_median_seconds"),
                     "serving": run.get("serving"),
                     "measurement": run.get("measurement"),
+                    "time_breakdown": _time_breakdown(run, attestation, launch, ready),
                 },
                 "run": {
                     "path": f"{relative}/baseline/run.json",
