@@ -141,7 +141,7 @@ jobs:
         with:
           name: image-${{ matrix.arch }}
           path: ${{ runner.temp }}/image.tar
-          retention-days: 1
+          retention-days: 7
           compression-level: 0
           if-no-files-found: error
 
@@ -209,7 +209,7 @@ jobs:
         with:
           name: image-digest-${{ matrix.arch }}
           path: ${{ runner.temp }}/digests/*
-          retention-days: 1
+          retention-days: 7
           if-no-files-found: error
 
   merge:

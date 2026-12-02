@@ -214,7 +214,7 @@ Nothing publishes until a maintainer completes these steps.
 | Item | Setup |
 | --- | --- |
 | Publishing switch | Repository variable `IMAGE_PUBLISH_ENABLED=true` |
-| GitHub environment | Create `container-image`. Optionally require reviewers and limit deployments to `main` and `image-v*` tags |
+| GitHub environment | Create `container-image`. Optionally require reviewers and limit deployments to `main` and `image-v*` tags. With reviewers, approve within 7 days, while the tested image artifacts are kept; after that, re-run the workflow |
 | GHCR | No account needed; the job's `GITHUB_TOKEN` pushes `ghcr.io/semianalysisai/inferencex-bench`. After the first push, set the package's visibility to public and link it to this repository |
 | Docker Hub (optional) | Create the organization and repository, for example `semianalysis/inferencex-bench`, and a read/write access token. In the `container-image` environment, add secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` and variable `DOCKERHUB_IMAGE=semianalysis/inferencex-bench` |
 | Runners | GitHub-hosted `ubuntu-latest` and `ubuntu-24.04-arm`; public repositories use both free. No GPU or self-hosted runner is needed |

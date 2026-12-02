@@ -44,7 +44,8 @@ def serving(argv: list[str]) -> NoReturn:
 
 def agentic(argv: list[str]) -> int:
     """Run ``agentic`` inside the image's pre-built AgentX runtime, so nothing is installed."""
-    env.require("AIPERF_RUNTIME_DIR")
+    # agentic.run falls back to the source tree, which the image user cannot write.
+    env.require("AIPERF_RUNTIME_DIR", "AGENTIC_OUTPUT_DIR")
     runtime = Runtime.for_job(os.environ)
     if runtime.active():
         return bench_main(["agentic", *argv], keep_safe_path=True)

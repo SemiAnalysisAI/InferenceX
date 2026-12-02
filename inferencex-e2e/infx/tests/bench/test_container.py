@@ -97,7 +97,9 @@ def test_agentic_runs_in_the_prebuilt_runtime_without_bootstrapping(run, tmp_pat
     venv_bin.mkdir(parents=True)
     executable(venv_bin / "python", RECORDER)
 
-    result, calls = run("agentic", AIPERF_RUNTIME_DIR=str(tmp_path / "runtime"))
+    result, calls = run(
+        "agentic", AIPERF_RUNTIME_DIR=str(tmp_path / "runtime"), AGENTIC_OUTPUT_DIR=str(tmp_path)
+    )
 
     assert result.returncode == 0, result.stderr
     assert calls == [
@@ -111,16 +113,17 @@ def test_agentic_runs_in_the_prebuilt_runtime_without_bootstrapping(run, tmp_pat
 
 
 @pytest.mark.parametrize(
-    ("runtime_dir", "error"),
+    ("runtime_dir", "output_dir", "error"),
     [
-        (None, "  - AIPERF_RUNTIME_DIR"),
-        ("empty", "no AgentX runtime interpreter at {tmp}/empty/venv/bin/python"),
+        (None, True, "  - AIPERF_RUNTIME_DIR"),
+        ("empty", False, "  - AGENTIC_OUTPUT_DIR"),
+        ("empty", True, "no AgentX runtime interpreter at {tmp}/empty/venv/bin/python"),
     ],
 )
-def test_agentic_without_a_prebuilt_runtime_fails_before_running(
-    run, tmp_path, runtime_dir, error
+def test_agentic_without_a_prebuilt_runtime_or_output_dir_fails_before_running(
+    run, tmp_path, runtime_dir, output_dir, error
 ):
-    environ = {}
+    environ = {"AGENTIC_OUTPUT_DIR": str(tmp_path)} if output_dir else {}
     if runtime_dir:
         (tmp_path / runtime_dir).mkdir()
         environ["AIPERF_RUNTIME_DIR"] = str(tmp_path / runtime_dir)
