@@ -148,9 +148,11 @@ def sum_stat(
 ) -> float | None:
     """Sum the preferred stat over engines of ``metric_names``, or None when no series has one.
 
-    Endpoints whose series differ only in rank labels and ``worker_id`` can be nodes of one
-    engine, so the engines are the endpoints exporting the rank position (the rank labels of
-    one series) that the most endpoints export; each adds the mean of its rank copies.
+    An exporter is the series of one endpoint that share all non-rank labels. Exporters whose
+    label sets (labels without rank labels and ``worker_id``) match can be nodes of one engine,
+    so the engines are the exporters of the rank position (the rank labels of one series) that
+    the most exporters export; each adds the mean of its rank copies. This assumes engines
+    sharing a label set have the same rank layout.
     """
     names = [metric_names] if isinstance(metric_names, str) else metric_names
     copies: defaultdict[tuple[Any, ...], list[float]] = defaultdict(list)
@@ -169,11 +171,11 @@ def sum_stat(
             )
             position = frozenset(pair for pair in pairs if pair[0] in _SHARD_RANK_LABELS)
             label_set = name, frozenset(pair for pair in pairs - position if pair[0] != "worker_id")
-            endpoint = label_set, series.get("endpoint_url"), pairs - position
-            exporters[label_set][position].add(endpoint)
-            copies[endpoint].append(value)
+            exporter = label_set, series.get("endpoint_url"), pairs - position
+            exporters[label_set][position].add(exporter)
+            copies[exporter].append(value)
     engines = set().union(*(max(positions.values(), key=len) for positions in exporters.values()))
-    total = sum(statistics.mean(copies[endpoint]) for endpoint in copies if endpoint in engines)
+    total = sum(statistics.mean(copies[exporter]) for exporter in copies if exporter in engines)
     return total if copies else None
 
 
