@@ -108,7 +108,6 @@ def main(argv: list[str]) -> int:
             model = env.require("VIDEO_MODEL_PATH")["VIDEO_MODEL_PATH"]
             srt_selected.serve(
                 plan,
-                plan_sha256=native["VIDEO_PLAN_SHA256"],
                 runtime=native["VIDEO_RUNTIME"],
                 runtime_revision=native["VIDEO_RUNTIME_REVISION"],
                 model_path=Path(model),

@@ -213,7 +213,6 @@ def sglang_wan22_server_controls(model_path: Path, command: list[str]) -> dict:
 def serve(
     plan: dict,
     *,
-    plan_sha256: str,
     runtime: str,
     runtime_revision: str,
     model_path: Path,
@@ -278,7 +277,7 @@ def serve(
         "runtime_revision": runtime_revision,
         "model_id": plan["model_id"],
         "model_revision": plan["model_revision"],
-        "plan_sha256": plan_sha256,
+        "plan_sha256": video_spec.plan_sha256(plan),
         "gpu_uuids": uuids,
         "argv": argv,
         "environment": recorded_env,
