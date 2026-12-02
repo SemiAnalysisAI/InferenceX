@@ -271,7 +271,8 @@ class _Reviewed:
 
 
 def _registry() -> dict[str, _Reviewed]:
-    """Each engine's reviewed settings, read from this checkout's harness when a row binds."""
+    """Each engine's reviewed settings, from the binder's own harness: a tree it binds can be an
+    older checkout whose helper lacks the names read here."""
     harness = spec_helper(repository_root())
     return {
         # SGLang's log attestation runs after the sweep and sees only the settings it names; this
