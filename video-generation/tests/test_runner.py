@@ -418,20 +418,27 @@ def test_cli_run_records_the_declared_numerical_identity(
     assert run["configuration"]["numerical_identity"] == identity
 
 
-def test_request_encoding_comes_from_the_plan(tmp_path):
-    path = Path(__file__).resolve().parents[1] / "specs/h3-v2.yaml"
+@pytest.mark.parametrize("spec", ["h3-v2.yaml", "wan22-v2.yaml"])
+def test_request_encoding_comes_from_the_plan(tmp_path, spec):
+    path = Path(__file__).resolve().parents[1] / "specs" / spec
     plan = video_spec.plan_for(video_spec.load_spec(path), "release-v1")
     plan["fairness"]["encoding"]["crf"] = 23
     vllm = runner.preview_plan(plan, runtime="vllm-omni")["slots"][0]["request"]
     assert vllm["extra_params"]["video_codec_options"] == {"preset": "ultrafast", "crf": "23"}
     output = tmp_path / "not-created"
+    identity = {
+        "runtime_revision": RUNTIME_REVISION,
+        "image_digest": "a" * 64,
+        "server_argv": ["sglang", "serve", "--flow-shift", "12.0"],
+        "server_environment": {"CACHE": "0"},
+        "gpu_topology": {"gpu_uuids": ["GPU-fixture"]},
+    }
     with pytest.raises(ValueError, match="SGLang cannot request CRF 23"):
-        execute(plan, output, "http://127.0.0.1:1")
+        execute(plan, output, "http://127.0.0.1:1", numerical_identity=identity)
     assert not output.exists()
     plan["fairness"]["encoding"].update(preset="veryfast", crf=18)
     with pytest.raises(ValueError, match="veryfast has no verifiable x264 options"):
-        execute(plan, output, "http://127.0.0.1:1")
-    assert not output.exists()
+        runner.validate_plan(plan)
 
 
 def test_http_failure_is_durable_never_retried_and_aborts_unknown_jobs(
@@ -610,10 +617,24 @@ def test_missing_controls_fail_before_output(plan, tmp_path, mocked_media):
     del plan["generation"]["num_inference_steps"]
     with pytest.raises(ValueError, match="num_inference_steps"):
         runner.preview_plan(plan)
-    output = tmp_path / "not-created"
-    with pytest.raises(ValueError, match="num_inference_steps"):
-        execute(plan, output, "http://127.0.0.1:1")
-    assert not output.exists()
+    plan_path, output = tmp_path / "plan.json", tmp_path / "not-created"
+    plan_path.write_text(json.dumps(plan))
+    code = cli.main(
+        [
+            "run",
+            str(plan_path),
+            "--execute",
+            "--endpoint",
+            "http://127.0.0.1:1",
+            "--runtime-revision",
+            RUNTIME_REVISION,
+            "--hardware-label",
+            "LOCAL HTTP FIXTURE",
+            "--output",
+            str(output),
+        ]
+    )
+    assert code == 2 and not output.exists()
 
 
 def test_unsupported_or_inconsistent_generation_contracts_are_rejected(plan):

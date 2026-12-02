@@ -94,17 +94,18 @@ _WAN22_CONTROLS = {
     "flow_shift",
     "negative_prompt",
 }
-_WAN22_CELL = {"width": 832, "height": 480, "frame_count": 81, "fps": 16}
+_WAN22_CELLS = (
+    {"width": 832, "height": 480, "frame_count": 81, "fps": 16},
+    {"width": 1280, "height": 720, "frame_count": 81, "fps": 16},
+)
 # SGLang 297e54fd accepts both as request fields, but its Wan pipeline reads the shift from
 # --flow-shift and the boundary from the checkpoint's model_index.json, so the launch binds them.
 SGLANG_WAN22_SERVER_CONTROLS = ("boundary_ratio", "flow_shift")
 # SGLang has no crf field; it encodes with crf = int((1 - output_compression / 100) * 51).
 SGLANG_OUTPUT_COMPRESSION = {18: 63}
 # vLLM-Omni v0.32.0 delivers Wan2.2 at libx264 ultrafast CRF 18; SGLang defaults to fast CRF 25.
-_SGLANG_WAN22_ENCODING = {
-    "x264_preset": "ultrafast",
-    "output_compression": SGLANG_OUTPUT_COMPRESSION[18],
-}
+# A schema 1 Wan2.2 plan declares no encoding, so SGLang requests vLLM-Omni's.
+_WAN22_SCHEMA_1_ENCODING = {"preset": "ultrafast", "crf": 18}
 
 
 def _digest(value: Any) -> str:
@@ -183,6 +184,20 @@ def requested_encoding(plan: dict[str, Any]) -> dict[str, Any] | None:
     return plan["fairness"]["encoding"] if schema_version(plan) == 2 else None
 
 
+def _sglang_encoding(encoding: dict[str, Any]) -> dict[str, Any]:
+    if encoding["crf"] not in SGLANG_OUTPUT_COMPRESSION:
+        raise ValueError(f"SGLang cannot request CRF {encoding['crf']}")
+    return {
+        "x264_preset": encoding["preset"],
+        "output_compression": SGLANG_OUTPUT_COMPRESSION[encoding["crf"]],
+    }
+
+
+def _vllm_omni_codec_options(encoding: dict[str, Any]) -> dict[str, str]:
+    # vLLM-Omni v0.32.0's video response encoder applies these over crf 18 for every model.
+    return {"preset": encoding["preset"], "crf": str(encoding["crf"])}
+
+
 def _case(case: Any, name: str) -> None:
     if not isinstance(case, dict) or set(case) != _CASE_FIELDS:
         raise ValueError(f"{name} must declare exactly {sorted(_CASE_FIELDS)}")
@@ -224,8 +239,11 @@ def _h3_generation(generation: dict[str, Any]) -> None:
 def _wan22_generation(generation: dict[str, Any]) -> None:
     if set(generation) != _WAN22_CONTROLS:
         raise ValueError(f"Wan2.2 generation must declare exactly {sorted(_WAN22_CONTROLS)}")
-    if any(generation[key] != value for key, value in _WAN22_CELL.items()):
-        raise ValueError("this runner supports the Wan2.2 832x480 16 fps 81-frame cell")
+    cell = {key: generation[key] for key in ("width", "height", "frame_count", "fps")}
+    if cell not in _WAN22_CELLS:
+        raise ValueError(
+            "this runner supports the Wan2.2 832x480 and 1280x720 16 fps 81-frame cells"
+        )
     _positive(
         generation["num_inference_steps"],
         "generation.num_inference_steps",
@@ -261,8 +279,6 @@ def validate_plan(plan: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("model_revision must be an immutable 40-character commit")
     if schema_version(frozen) not in (1, 2):
         raise ValueError("schema_version must be 1 or 2")
-    if frozen["model_id"] == WAN22_MODEL_ID and schema_version(frozen) != 1:
-        raise ValueError("Wan2.2 plans use schema 1; schema 2 fairness is H3-specific")
     if schema_version(frozen) == 2:
         fairness = frozen.get("fairness")
         encoding = fairness.get("encoding") if isinstance(fairness, dict) else None
@@ -343,10 +359,13 @@ def _wan22_payload(plan: dict[str, Any], slot: dict[str, Any], runtime: str) -> 
         "negative_prompt": generation["negative_prompt"],
         "num_outputs_per_prompt": 1,
     }
+    encoding = requested_encoding(plan)
     if runtime == "sglang":
         for control in SGLANG_WAN22_SERVER_CONTROLS:
             del request[control]
-        request |= _SGLANG_WAN22_ENCODING
+        request |= _sglang_encoding(encoding or _WAN22_SCHEMA_1_ENCODING)
+    elif encoding:
+        request["extra_params"] = {"video_codec_options": _vllm_omni_codec_options(encoding)}
     return request
 
 
@@ -378,10 +397,7 @@ def _payload(plan: dict[str, Any], slot: dict[str, Any], runtime: str) -> dict[s
             "audio_flow_shift": generation["audio_flow_shift"],
         }
         if encoding:
-            if encoding["crf"] not in SGLANG_OUTPUT_COMPRESSION:
-                raise ValueError(f"SGLang cannot request CRF {encoding['crf']}")
-            request["x264_preset"] = encoding["preset"]
-            request["output_compression"] = SGLANG_OUTPUT_COMPRESSION[encoding["crf"]]
+            request |= _sglang_encoding(encoding)
         return request
     extra = {
         "task": "t2va",
@@ -389,7 +405,7 @@ def _payload(plan: dict[str, Any], slot: dict[str, Any], runtime: str) -> dict[s
         "audio_flow_shift": generation["audio_flow_shift"],
     }
     if encoding:
-        extra["video_codec_options"] = {"preset": encoding["preset"], "crf": str(encoding["crf"])}
+        extra["video_codec_options"] = _vllm_omni_codec_options(encoding)
     return {
         **common,
         "width": generation["width"],
@@ -785,10 +801,7 @@ def run_plan(
     job from violating the declared concurrency, remaining slots are not submitted.
     Native media decoding observes a cooperative, not preemptive, deadline.
     """
-    frozen = validate_plan(plan)
     serving = serving_settings(serving_concurrency, delivery_deadline_seconds)
-    if runtime not in RUNTIMES:
-        raise ValueError("runtime must be sglang or vllm-omni")
     for field, value in (
         ("runtime_revision", runtime_revision),
         ("hardware_label", hardware_label),
@@ -803,12 +816,10 @@ def run_plan(
             raise ValueError(
                 "numerical_identity must contain a complete matching server configuration"
             )
-        canonical_json_bytes(numerical_identity)
-    if runtime == "sglang" and frozen["model_id"] == WAN22_MODEL_ID:
+    if runtime == "sglang" and plan["model_id"] == WAN22_MODEL_ID:
         # These requests omit the shift, so only the recorded launch shows which one was served.
         if numerical_identity is None or (
-            sglang_flow_shift(numerical_identity["server_argv"])
-            != frozen["generation"]["flow_shift"]
+            sglang_flow_shift(numerical_identity["server_argv"]) != plan["generation"]["flow_shift"]
         ):
             raise ValueError(
                 "SGLang Wan2.2 runs need a sealed server launch whose --flow-shift equals the plan"
@@ -840,21 +851,21 @@ def run_plan(
         },
     }
 
-    slots = _slots(frozen)
-    payloads = {slot["slot_id"]: _payload(frozen, slot, runtime) for slot in slots}
-    encoding = requested_encoding(frozen)
+    slots = _slots(plan)
+    payloads = {slot["slot_id"]: _payload(plan, slot, runtime) for slot in slots}
+    encoding = requested_encoding(plan)
     directory = Path(output_dir)
     directory.mkdir(parents=True, exist_ok=False)
     (directory / "artifacts").mkdir()
     (directory / "requests").mkdir()
-    plan_sha256 = _digest(frozen)
-    _write_json(directory / "plan.json", frozen, exclusive=True)
+    plan_sha256 = _digest(plan)
+    _write_json(directory / "plan.json", plan, exclusive=True)
     configuration: dict[str, Any] = {
         "runtime": runtime,
         "runtime_revision": runtime_revision,
         "hardware_label": hardware_label,
-        "model_id": frozen["model_id"],
-        "model_revision": frozen["model_revision"],
+        "model_id": plan["model_id"],
+        "model_revision": plan["model_revision"],
         "endpoint": safe_endpoint,
         "identity_verification": "operator_declared",
         "plan_sha256": plan_sha256,
@@ -888,14 +899,14 @@ def run_plan(
         ).hexdigest()
     configuration["configuration_sha256"] = _digest(configuration)
     _write_json(directory / "configuration.json", configuration, exclusive=True)
-    scheduled = len(frozen["cases"]) * frozen["repetitions"]
+    scheduled = len(plan["cases"]) * plan["repetitions"]
     run: dict[str, Any] = {
         "bundle_version": "0.1.0",
         "bundle_type": "mvp_run",
         "run_id": "video-" + uuid.uuid4().hex,
-        "plan_id": frozen["plan_id"],
+        "plan_id": plan["plan_id"],
         "plan_sha256": plan_sha256,
-        "plan": frozen,
+        "plan": plan,
         "configuration": configuration,
         "evidence_kind": "operator_endpoint",
         "started_at": _timestamp(),
@@ -904,7 +915,7 @@ def run_plan(
         "measurement": {
             "boundary": "submit_to_validated_media",
             "concurrency": 1,
-            "warmup_runs": frozen["warmup_runs"],
+            "warmup_runs": plan["warmup_runs"],
             "wall_seconds": 0.0,
         },
         "records": [],
@@ -944,11 +955,11 @@ def run_plan(
     def attempt(slot: dict, *, defer_validation: bool = False) -> dict:
         nonlocal abort_reason, interrupted
         expected = {
-            **frozen["generation"],
+            **plan["generation"],
             "requires_motion": slot["requires_motion"],
             "requires_sound": slot["requires_sound"],
             "requires_picture": True,
-            "audio_required": frozen["model_id"] != WAN22_MODEL_ID,
+            "audio_required": plan["model_id"] != WAN22_MODEL_ID,
         }
         expected["duration_seconds"] = expected["frame_count"] / expected["fps"]
         if encoding:

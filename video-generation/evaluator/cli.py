@@ -1,4 +1,4 @@
-"""Controlled video-generation CI, full-stream comparison, and portable evidence reports."""
+"""Controlled video-generation CI and full-stream comparison."""
 
 from __future__ import annotations
 
@@ -66,7 +66,7 @@ def _mvp_command(arguments: argparse.Namespace) -> int:
             return 0 if result["status"] == "complete" else 1
 
         if arguments.command == "run":
-            from .runner import preview_plan, run_plan
+            from .runner import preview_plan, run_plan, validate_plan
 
             plan = _load_mvp_object(arguments.plan)
             from .serving import settings
@@ -96,7 +96,7 @@ def _mvp_command(arguments: argparse.Namespace) -> int:
             previous_sigterm = signal.signal(signal.SIGTERM, interrupt_run)
             try:
                 result = run_plan(
-                    plan,
+                    validate_plan(plan),
                     arguments.output,
                     endpoint=arguments.endpoint,
                     runtime=arguments.runtime,
@@ -120,20 +120,6 @@ def _mvp_command(arguments: argparse.Namespace) -> int:
             receipt["run_json"] = str((arguments.output / "run.json").resolve())
             print(json.dumps(receipt, indent=2, sort_keys=True, allow_nan=False))
             return 0 if result.get("status") == "complete" else 1
-
-        if arguments.command == "compare":
-            from .compare import compare_runs
-            from .report import write_report
-
-            result = compare_runs(
-                arguments.baseline,
-                arguments.candidate,
-                policy=_load_mvp_object(arguments.policy),
-            )
-            if arguments.report is not None:
-                write_report(result, arguments.report)
-            print(json.dumps(result, indent=2, sort_keys=True, allow_nan=False))
-            return {"pass": 0, "fail": 1, "inconclusive": 2}[result["overall_status"]]
 
         if arguments.command == "score-quality":
             from .quality import score_quality
@@ -232,17 +218,7 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument(
         "--numerical-identity",
         type=Path,
-        help="JSON server identity (image digest, argv, environment, GPU topology) that lets compare gate same-configuration fidelity",
-    )
-
-    compare = subparsers.add_parser(
-        "compare", help="compare paired run bundles and return a CI exit code"
-    )
-    compare.add_argument("baseline", type=Path)
-    compare.add_argument("candidate", type=Path)
-    compare.add_argument("--policy", required=True, type=Path)
-    compare.add_argument(
-        "--report", type=Path, help="new portable HTML report plus a local media-assets directory"
+        help="JSON server identity (image digest, argv, environment, GPU topology) recorded in the run configuration",
     )
 
     score = subparsers.add_parser(
