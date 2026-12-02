@@ -21,7 +21,8 @@ from .base import ServerMetricsBackend, counter_int
 
 class SglangBackend(ServerMetricsBackend):
     name = "sglang"
-    _RANK_RE = re.compile(r"\b(?:DP(?P<dp>\d+)\s+)?TP\d+(?:\s+EP\d+)?\b")
+    _TP_RANK_RE = re.compile(r"\bTP\d+\b")
+    _DP_RANK_RE = re.compile(r"\bDP(?P<dp>\d+)\b")
     _MAX_TOKENS_RE = re.compile(r"\bmax_total_num_tokens=(?P<tokens>\d+)\b")
     _DP_SIZE_RE = re.compile(r"\bdp_size=(?P<dp_size>\d+)\b")
 
@@ -178,9 +179,9 @@ class SglangBackend(ServerMetricsBackend):
             tokens = int(size_match.group("tokens"))
             if tokens <= 0:
                 continue
-            tag_match = cls._RANK_RE.search(line)
-            if tag_match:
-                per_dp[tag_match.group("dp") or "0"] = tokens
+            if cls._TP_RANK_RE.search(line):
+                dp_match = cls._DP_RANK_RE.search(line)
+                per_dp[dp_match.group("dp") if dp_match else "0"] = tokens
             else:
                 bare_total += tokens
                 bare_count += 1

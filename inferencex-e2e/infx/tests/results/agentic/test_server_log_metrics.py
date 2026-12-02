@@ -50,9 +50,16 @@ def test_kv_cache_pool_tokens_from_sglang_counts_each_dp_rank_once() -> None:
         + [f"[2026-12-01 10:00:00 DP1 TP{tp} EP{tp}] max_total_num_tokens=1200" for tp in range(4, 8)]
     )
     tp_only = "\n".join(f"[2026-12-01 10:00:00 TP{tp}] max_total_num_tokens=1000" for tp in range(8))
+    # SGLang prefixes PP (and MOE_DP) between DP and TP.
+    dp_pp = "\n".join(
+        f"[2026-12-01 10:00:00 DP{dp} PP{pp} TP{dp}] max_total_num_tokens=1000"
+        for dp in range(2)
+        for pp in range(2)
+    )
 
     assert SglangBackend.kv_cache_pool_tokens_from_server_log(log) == 2200
     assert SglangBackend.kv_cache_pool_tokens_from_server_log(tp_only) == 1000
+    assert SglangBackend.kv_cache_pool_tokens_from_server_log(dp_pp) == 2000
 
 
 def test_dynamo_vllm_uses_vllm_server_log_capacity_parser(tmp_path: Path) -> None:
