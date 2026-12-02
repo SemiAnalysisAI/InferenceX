@@ -65,7 +65,6 @@ base:
         OMP_NUM_THREADS: '1'
         PYTHONUNBUFFERED: '1'
         PYTHONNOUSERSITE: '1'
-        PYTORCH_HIP_ALLOC_CONF: expandable_segments:True
         HF_HUB_CACHE: /mnt/hf_hub_cache
         HF_HUB_OFFLINE: '1'
         TORCH_HOME: /scratch/torch
