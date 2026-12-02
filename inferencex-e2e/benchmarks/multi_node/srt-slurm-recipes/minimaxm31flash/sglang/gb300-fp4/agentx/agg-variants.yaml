@@ -122,6 +122,44 @@ override_tp8_c4:
         cuda-graph-max-bs-decode: 2
         mem-fraction-static: 0.8
 
+override_tp8_c4_exp:
+  name: minimaxm31flash-fp4-gb300-dynamo-sglang-agentx-agg-tp8-c4-exp
+  roles:
+    agg:
+      nodes: 2
+      env:
+        NCCL_MNNVL_ENABLE: "1"
+        NCCL_CUMEM_ENABLE: "1"
+        NVSHMEM_REMOTE_TRANSPORT: none
+        TORCH_DISTRIBUTED_DEFAULT_TIMEOUT: "1800"
+        SGLANG_MINIMAX_M3_LOW_BATCH_MOE: "1"
+        SGLANG_MINIMAX_M3_TINY_ROUTER_MAX_TOKENS: "64"
+        SGLANG_ENABLE_NV_MEGA_RUNTIME_OPTIMIZATION: "1"
+        SGLANG_MINIMAX_M3_LOW_BATCH_OPROJ: "1"
+        SGLANG_MINIMAX_M3_LOW_BATCH_ATTN_AR: mnnvl
+        SGLANG_MINIMAX_M3_LOW_BATCH_SPARSE_ATTN: "1"
+        SGLANG_MINIMAX_M3_LOW_BATCH_SPARSE_ATTN_CLUSTER: "1"
+        SGLANG_TORCH_SYMM_MEM_AR_MAX_MB: "32"
+        SGLANG_TORCH_SYMM_MEM_TWO_SHOT: "1"
+        SGLANG_MINIMAX_M3_NORM_MXFP8: "1"
+        SGLANG_MINIMAX_M3_QKNORM_ROPE_STORE: "1"
+        SGLANG_MINIMAX_M3_FINALIZE_EARLY_RELEASE: "1"
+        SGLANG_DSPARK_TOP_P_ONE_CALL: "1"
+        SGLANG_DSPARK_FUSED_KV_WRITE_FP8: "1"
+      args:
+        tensor-parallel-size: 8
+        chunked-prefill-size: 32768
+        page-size: 128
+        speculative-num-steps: 1
+        speculative-eagle-topk: 1
+        speculative-num-draft-tokens: 8
+        disable-attn-tp-gather: true
+        enable-torch-symm-mem: true
+        stream-interval: 20
+        max-running-requests: 4
+        cuda-graph-max-bs-decode: 4
+        mem-fraction-static: 0.8
+
 override_tp4_c18:
   name: minimaxm31flash-fp4-gb300-dynamo-sglang-agentx-agg-tp4-c18
   roles:
