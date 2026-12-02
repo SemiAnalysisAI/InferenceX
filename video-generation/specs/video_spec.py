@@ -12,6 +12,13 @@ _ROOT_KEYS = {
     1: {"schema_version", "model", "generation", "prompts", "sets", "reference"},
     2: {"schema_version", "model", "generation", "prompts", "sets", "fairness"},
 }
+# AttentionBackendEnum at sgl-project/sglang@297e54fd105e974cdf401e5b4d20253a22c16f90
+# (python/sglang/multimodal_gen/runtime/platforms/interface.py) less its sparse,
+# SageAttention, FP8 and no-attention members. The infx video binder and the work attestation
+# both check SGLang rows against it.
+SGLANG_DENSE_ATTENTION = frozenset(
+    {"fa", "fa2", "torch_sdpa", "torch_cudnn_sdpa", "dynamic_cudnn_sdpa", "aiter"}
+)
 
 
 def canonical_json_bytes(value: Any) -> bytes:

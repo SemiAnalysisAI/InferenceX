@@ -48,11 +48,17 @@ The binder substitutes `{model_path}`, `{model_id}`,
 model, revision, port, or GPU-count mismatches before submission. Other native
 srt-slurm service placeholders retain their existing meaning. For every video
 spec, the binder also requires SGLang's `--disable-conditioning-cache`
-or vLLM-Omni's `OMNI_DIFFUSION_PROMPT_EMBED_CACHE=0` in the selected recipe.
+or vLLM-Omni's `OMNI_DIFFUSION_PROMPT_EMBED_CACHE=0` in the selected recipe,
+and on a ROCm GPU the engine's `ROCM_QUICK_REDUCE_QUANTIZATION=NONE` or
+`VLLM_ROCM_QUICK_REDUCE_QUANTIZATION=NONE`; every video recipe names its
+`resources.gpu_type`, so the binder can tell a ROCm GPU.
 Each engine accepts only the flags, spelled in full, environment variables and
-preambles that `_REVIEWED` in [`video.py`](../infx/srt_slurm/video.py) registers
+preambles that `_registry()` in [`video.py`](../infx/srt_slurm/video.py) registers
 for it, each flag and switch at most once, and SGLang rows must set
-`--performance-mode speed`. `_REVIEWED_MODELS` beside it holds what one model
+`--performance-mode speed`. SGLang's `--attention-backend` takes only the dense
+backends `SGLANG_DENSE_ATTENTION` in
+[`video_spec.py`](../../video-generation/specs/video_spec.py) names, the set its
+work attestation checks. `_REVIEWED_MODELS` beside `_registry()` holds what one model
 adds: the flags only its rows may pass, and the vLLM-Omni caches its rows must
 turn off. The binder refuses anything else before submission, so a new setting
 needs a reviewed change there, and a new model with its own settings needs one row.
@@ -65,7 +71,7 @@ The SGLang work attestation fails when the engine log shows cache-dit running.
 
 The launch receipt records the server `env` values after binding. Use `env` only for
 nonsecret settings. A recipe can pass the server only the names in
-`_REVIEWED[runtime].env`, and the registry refuses a credential-like name when it is
+`_registry()[runtime].env`, and the registry refuses a credential-like name when it is
 built. Inherited credentials are not copied into the receipt. The rendered recipe
 fingerprint includes the declared settings.
 

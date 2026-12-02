@@ -17,6 +17,8 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from specs.video_spec import SGLANG_DENSE_ATTENTION
+
 from .media import _check
 
 SCHEMA_VERSION = "1.0.0"
@@ -67,18 +69,14 @@ SGLANG = Policy(
         "ring_degree",
         "cfg_parallel_degree",
     ),
-    # AttentionBackendEnum at sgl-project/sglang@297e54fd105e974cdf401e5b4d20253a22c16f90
-    # (python/sglang/multimodal_gen/runtime/platforms/interface.py) less its sparse,
-    # SageAttention, FP8 and no-attention members.
-    dense_attention=frozenset(
-        {"fa", "fa2", "torch_sdpa", "torch_cudnn_sdpa", "dynamic_cudnn_sdpa", "aiter"}
-    ),
+    dense_attention=SGLANG_DENSE_ATTENTION,
     dit_dtypes={"bf16": "torch.bfloat16"},
     # What SGLang logs when it mounts cache-dit on one transformer or on two.
     # SGLANG_CACHE_DIT_ENABLED and per-request cache-dit leave server_args.cache_dit_config
     # null, so the log line is the only evidence.
     optimizations={"cache-dit": re.compile(r"Enabling cache-dit on ")},
 )
+# vLLM-Omni logs cannot tie requests to parameters, so it has no attestation policy.
 POLICIES: dict[str, Policy] = {"sglang": SGLANG}
 
 # SGLang's log grammar. A progress fragment cannot span a line break, so interleaved

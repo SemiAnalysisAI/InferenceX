@@ -249,7 +249,9 @@ class _Reviewed:
 
     A row may give its engine only these flags, spelled in full, environment variables and
     preambles; anything else is refused, so a new engine option enters VideoGenX v0.1 only by
-    review here. A value set limits what a setting may be given; None allows any value.
+    review here. A value set limits what a setting may be given; None allows any value. Every
+    row must give the ``required`` flags and switches and set the ``required_env`` variables,
+    and a ROCm row the ``rocm_env`` variables too.
     """
 
     engine: str
@@ -258,6 +260,8 @@ class _Reviewed:
     env: Mapping[str, frozenset[str] | None]
     preambles: frozenset[str]
     required: frozenset[str]
+    required_env: frozenset[str]
+    rocm_env: frozenset[str]
 
     def __post_init__(self) -> None:
         for name in self.env:
@@ -268,111 +272,121 @@ class _Reviewed:
                 )
 
 
-_REVIEWED = {
-    # SGLang's log attestation runs after the sweep and sees only the settings it names; this
-    # refuses any other setting before a GPU runs it.
-    "sglang": _Reviewed(
-        engine="SGLang",
-        switches=frozenset({"--disable-conditioning-cache"}),
-        flags={
-            "--model-type": None,
-            "--model-path": None,
-            "--model-id": None,
-            "--revision": None,
-            "--num-gpus": None,
-            "--host": None,
-            "--port": None,
-            "--tp-size": None,
-            "--ulysses-degree": None,
-            "--cfg-parallel-size": None,
-            "--encoder-parallel": None,
-            "--warmup-resolutions": None,
-            "--warmup-num-frames": None,
-            # auto and memory pick offload and sharding from free GPU memory.
-            "--performance-mode": frozenset({"speed"}),
-            "--enable-torch-compile": None,
-            "--dit-cpu-offload": None,
-            # The plan pins it; srt_selected and the attestation compare.
-            "--flow-shift": None,
-            # Copies SGLANG.dense_attention in attestation.py, which infx has no import path to.
-            "--attention-backend": frozenset(
-                {"fa", "fa2", "torch_sdpa", "torch_cudnn_sdpa", "dynamic_cudnn_sdpa", "aiter"}
+def _registry() -> dict[str, _Reviewed]:
+    """Each engine's reviewed settings, read from this checkout's harness when a row binds."""
+    harness = spec_helper(repository_root())
+    return {
+        # SGLang's log attestation runs after the sweep and sees only the settings it names; this
+        # refuses any other setting before a GPU runs it.
+        "sglang": _Reviewed(
+            engine="SGLang",
+            switches=frozenset({"--disable-conditioning-cache"}),
+            flags={
+                "--model-type": None,
+                "--model-path": None,
+                "--model-id": None,
+                "--revision": None,
+                "--num-gpus": None,
+                "--host": None,
+                "--port": None,
+                "--tp-size": None,
+                "--ulysses-degree": None,
+                "--cfg-parallel-size": None,
+                "--encoder-parallel": None,
+                "--warmup-resolutions": None,
+                "--warmup-num-frames": None,
+                # auto and memory pick offload and sharding from free GPU memory.
+                "--performance-mode": frozenset({"speed"}),
+                "--enable-torch-compile": None,
+                "--dit-cpu-offload": None,
+                # The plan pins it; srt_selected and the attestation compare.
+                "--flow-shift": None,
+                "--attention-backend": harness.SGLANG_DENSE_ATTENTION,
+            },
+            env={
+                "HF_HUB_OFFLINE": None,
+                "TRANSFORMERS_OFFLINE": None,
+                "PYTHONPATH": None,
+                "PYTHONUNBUFFERED": None,
+                "ROCM_QUICK_REDUCE_QUANTIZATION": frozenset({"NONE"}),
+                "SGLANG_USE_AITER": None,
+                "VIDEO_RUNTIME_REVISION": None,
+                "VIDEO_SERVER_PORT": None,
+            },
+            preambles=frozenset(),
+            # Every fairness workload turns off conditioning reuse across requests.
+            required=frozenset({"--performance-mode", "--disable-conditioning-cache"}),
+            required_env=frozenset(),
+            # A ROCm row pins quick all-reduce unquantized, not inheriting the image's setting.
+            rocm_env=frozenset({"ROCM_QUICK_REDUCE_QUANTIZATION"}),
+        ),
+        # vLLM-Omni has no log attestation, so this is its only check. --cache-config is judged by
+        # its JSON.
+        "vllm-omni": _Reviewed(
+            engine="vLLM-Omni",
+            switches=frozenset({"--omni", "--trust-remote-code", "--vae-use-tiling"}),
+            flags={
+                "--served-model-name": None,
+                "--host": None,
+                "--port": None,
+                "--num-gpus": None,
+                "--init-timeout": None,
+                "--stage-init-timeout": None,
+                "--task-type": None,
+                "--tensor-parallel-size": None,
+                "--cfg-parallel-size": None,
+                "--usp": None,
+                "--ring": None,
+                "--text-encoder-tp-size": None,
+                "--vae-parallel-mode": None,
+                "--vae-patch-parallel-size": None,
+                "--diffusion-attention-backend": frozenset(
+                    {
+                        "FLASH_ATTN",
+                        "TORCH_SDPA",
+                        "CUDNN_ATTN",
+                        "FLASHINFER_ATTN",
+                        "FLASH_ATTN_HUB",
+                        "FLASH_ATTN_3_HUB",
+                        "TRTLLM_ATTN",
+                    }
+                ),
+                "--cache-config": None,
+            },
+            env={
+                "HF_HUB_OFFLINE": None,
+                "TRANSFORMERS_OFFLINE": None,
+                "OMNI_DIFFUSION_PROMPT_EMBED_CACHE": frozenset({"0"}),
+                "PYTHONPATH": None,
+                "PYTHONUNBUFFERED": None,
+                "VIDEO_PREFETCH_MODEL": None,
+                "VIDEO_RUNTIME_REVISION": None,
+                "VIDEO_SERVER_PORT": None,
+                "VLLM_OMNI_SERVER_STORAGE__PATH": None,
+                "VLLM_OMNI_VIDEO_SYNC_TIMEOUT": None,
+                "VLLM_ROCM_QUICK_REDUCE_QUANTIZATION": frozenset({"NONE"}),
+                "VLLM_WORKER_MULTIPROC_METHOD": None,
+            },
+            # ROCm vLLM starts only with HIP_VISIBLE_DEVICES set, numbered inside the GPU mask.
+            preambles=frozenset(
+                {"export HIP_VISIBLE_DEVICES=$(seq -s, 0 $(( {gpus_per_node} - 1 )))"}
             ),
-        },
-        env={
-            "HF_HUB_OFFLINE": None,
-            "TRANSFORMERS_OFFLINE": None,
-            "PYTHONPATH": None,
-            "PYTHONUNBUFFERED": None,
-            "ROCM_QUICK_REDUCE_QUANTIZATION": frozenset({"NONE"}),
-            "SGLANG_USE_AITER": None,
-            "VIDEO_RUNTIME_REVISION": None,
-            "VIDEO_SERVER_PORT": None,
-        },
-        preambles=frozenset(),
-        required=frozenset({"--performance-mode"}),
-    ),
-    # vLLM-Omni has no log attestation, so this is its only check. --cache-config is judged by
-    # its JSON.
-    "vllm-omni": _Reviewed(
-        engine="vLLM-Omni",
-        switches=frozenset({"--omni", "--trust-remote-code", "--vae-use-tiling"}),
-        flags={
-            "--served-model-name": None,
-            "--host": None,
-            "--port": None,
-            "--num-gpus": None,
-            "--init-timeout": None,
-            "--stage-init-timeout": None,
-            "--task-type": None,
-            "--tensor-parallel-size": None,
-            "--cfg-parallel-size": None,
-            "--usp": None,
-            "--ring": None,
-            "--text-encoder-tp-size": None,
-            "--vae-parallel-mode": None,
-            "--vae-patch-parallel-size": None,
-            "--diffusion-attention-backend": frozenset(
-                {
-                    "FLASH_ATTN",
-                    "TORCH_SDPA",
-                    "CUDNN_ATTN",
-                    "FLASHINFER_ATTN",
-                    "FLASH_ATTN_HUB",
-                    "FLASH_ATTN_3_HUB",
-                    "TRTLLM_ATTN",
-                }
-            ),
-            "--cache-config": None,
-        },
-        env={
-            "HF_HUB_OFFLINE": None,
-            "TRANSFORMERS_OFFLINE": None,
-            "OMNI_DIFFUSION_PROMPT_EMBED_CACHE": None,
-            "PYTHONPATH": None,
-            "PYTHONUNBUFFERED": None,
-            "VIDEO_PREFETCH_MODEL": None,
-            "VIDEO_RUNTIME_REVISION": None,
-            "VIDEO_SERVER_PORT": None,
-            "VLLM_OMNI_SERVER_STORAGE__PATH": None,
-            "VLLM_OMNI_VIDEO_SYNC_TIMEOUT": None,
-            "VLLM_ROCM_QUICK_REDUCE_QUANTIZATION": frozenset({"NONE"}),
-            "VLLM_WORKER_MULTIPROC_METHOD": None,
-        },
-        # ROCm vLLM starts only with HIP_VISIBLE_DEVICES set, numbered inside the GPU mask.
-        preambles=frozenset({"export HIP_VISIBLE_DEVICES=$(seq -s, 0 $(( {gpus_per_node} - 1 )))"}),
-        required=frozenset(),
-    ),
-}
+            required=frozenset(),
+            # Every fairness workload turns off prompt-embedding reuse across requests.
+            required_env=frozenset({"OMNI_DIFFUSION_PROMPT_EMBED_CACHE"}),
+            rocm_env=frozenset({"VLLM_ROCM_QUICK_REDUCE_QUANTIZATION"}),
+        ),
+    }
 
 
 @dataclass(frozen=True)
 class _ReviewedModel:
     """What one model adds to the engine registries, so a new model is one row.
 
-    ``flags`` maps each runtime to the flags only this model's rows may pass on it, with value
-    sets as in ``_Reviewed``. ``vllm_omni_default_on`` names the --cache-config keys vLLM-Omni
-    turns on by default for the model; its rows must pass each as false.
+    ``flags`` maps a runtime to the flags only this model's rows may pass on it, with value sets
+    as in ``_Reviewed``; a runtime it omits gains none. ``vllm_omni_default_on`` names the
+    --cache-config keys vLLM-Omni turns on by default for the model; its rows must pass each as
+    false.
     """
 
     flags: Mapping[str, Mapping[str, frozenset[str] | None]]
@@ -387,7 +401,7 @@ _REVIEWED_MODELS = {
     ),
 }
 # A model without a row adds nothing to its engine's registry.
-_NO_ADDITIONS = _ReviewedModel(flags={name: {} for name in _REVIEWED}, vllm_omni_default_on=())
+_NO_ADDITIONS = _ReviewedModel(flags={}, vllm_omni_default_on=())
 
 # The flags each precision a row declares must pass, per engine, so the label names what ran: an
 # fp8 row has to quantize and a bf16 row may not. vLLM-Omni's --quantization fp8 converts the BF16
@@ -438,7 +452,7 @@ def _refuse_unreviewed(
         if flag in given:
             raise ValueError(f"{engine} argument {flag} is given twice")
         given.add(flag)
-    missing = sorted(reviewed.required - values.keys())
+    missing = sorted((reviewed.required - given) | (reviewed.required_env - env.keys()))
     if missing:
         raise ValueError(f"{engine} rows must set {', '.join(missing)}")
     return values
@@ -496,15 +510,10 @@ def bind_video(
         port=workload["VIDEO_SERVER_PORT"],
         gpus=gpus,
     )
-    if runtime == "sglang":
-        if service["args"].count("--disable-conditioning-cache") != 1:
-            raise ValueError("fairness workload requires --disable-conditioning-cache")
-    elif service["env"].get("OMNI_DIFFUSION_PROMPT_EMBED_CACHE") != "0":
-        raise ValueError("fairness workload requires OMNI_DIFFUSION_PROMPT_EMBED_CACHE=0")
     revision = service["env"].get("VIDEO_RUNTIME_REVISION", "")
     if not _REVISION.fullmatch(revision):
         raise ValueError("video service requires a pinned VIDEO_RUNTIME_REVISION")
-    reviewed = _REVIEWED[runtime]
+    reviewed = _registry()[runtime]
     additions = _REVIEWED_MODELS.get(model, _NO_ADDITIONS)
     precision = bound["model"]["precision"]
     precision_flags = _PRECISION_FLAGS[runtime].get(precision)
@@ -512,7 +521,13 @@ def bind_video(
         raise ValueError(f"{reviewed.engine} video rows have no reviewed {precision} precision")
     # Only the row's precision grants a precision flag, even if a registry above lists it.
     owned = {flag for spec in _PRECISION_FLAGS[runtime].values() for flag in spec}
-    allowed = {**reviewed.flags, **additions.flags[runtime]}
+    # Without a gpu_type srt-slurm takes the cluster's, hiding a ROCm row; AMD Instinct GPUs,
+    # the only ROCm ones InferenceX runs, are named mi*.
+    gpu_type = bound["resources"].get("gpu_type")
+    if not gpu_type:
+        raise ValueError("video recipe must name its resources.gpu_type")
+    rocm = gpu_type.startswith("mi")
+    allowed = {**reviewed.flags, **additions.flags.get(runtime, {})}
     flags = _refuse_unreviewed(
         replace(
             reviewed,
@@ -521,6 +536,7 @@ def bind_video(
                 **{flag: frozenset({value}) for flag, value in precision_flags.items()},
             },
             required=reviewed.required | frozenset(precision_flags),
+            required_env=reviewed.required_env | (reviewed.rocm_env if rocm else frozenset()),
         ),
         arguments,
         service["env"],

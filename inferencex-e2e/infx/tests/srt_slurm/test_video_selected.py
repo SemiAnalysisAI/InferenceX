@@ -35,7 +35,7 @@ ENV = {
 
 
 @pytest.mark.parametrize("spec", ["h3-v2.yaml", "h3.yaml"])
-def test_fairness_requires_disabled_cross_request_caches(native_fragment, spec):
+def test_fairness_requires_disabled_cross_request_caches_and_rocm_quantization(native_fragment, spec):
     raw, write = native_fragment
     selected = {**ENV, "FRAMEWORK": "sglang", "VIDEO_SPEC": spec, "GPU_COUNT": "4"}
     with pytest.raises(ValueError, match="--disable-conditioning-cache"):
@@ -48,17 +48,30 @@ def test_fairness_requires_disabled_cross_request_caches(native_fragment, spec):
     assert server["env"]["VIDEO_CONTAINER_IMAGE"] == selected["IMAGE"]
     assert recipe["benchmark"]["env"]["VIDEO_CONTAINER_IMAGE"] == selected["IMAGE"]
 
+    # A ROCm row also pins quick all-reduce unquantized, so every row names its GPU.
+    del raw["resources"]["gpu_type"]
+    with pytest.raises(ValueError, match="resources.gpu_type"):
+        video.prepare(write(raw), selected, root=ROOT)
+    raw["resources"]["gpu_type"] = "mi355x"
+    with pytest.raises(ValueError, match="SGLang rows must set ROCM_QUICK_REDUCE_QUANTIZATION"):
+        video.prepare(write(raw), selected, root=ROOT)
+    raw["services"][0]["env"]["ROCM_QUICK_REDUCE_QUANTIZATION"] = "NONE"
+    video.prepare(write(raw), selected, root=ROOT)
+
     _as_vllm(raw)
     selected["FRAMEWORK"] = "vllm-omni"
-    with pytest.raises(ValueError, match="OMNI_DIFFUSION_PROMPT_EMBED_CACHE=0"):
+    with pytest.raises(ValueError, match="rows must set OMNI_DIFFUSION_PROMPT_EMBED_CACHE"):
         video.prepare(write(raw), selected, root=ROOT)
 
     server_env = raw["services"][0]["env"]
     server_env["OMNI_DIFFUSION_PROMPT_EMBED_CACHE"] = "1"
-    with pytest.raises(ValueError, match="OMNI_DIFFUSION_PROMPT_EMBED_CACHE=0"):
+    with pytest.raises(ValueError, match="OMNI_DIFFUSION_PROMPT_EMBED_CACHE='1' is not a reviewed"):
         video.prepare(write(raw), selected, root=ROOT)
 
     server_env["OMNI_DIFFUSION_PROMPT_EMBED_CACHE"] = "0"
+    with pytest.raises(ValueError, match="rows must set VLLM_ROCM_QUICK_REDUCE_QUANTIZATION"):
+        video.prepare(write(raw), selected, root=ROOT)
+    server_env["VLLM_ROCM_QUICK_REDUCE_QUANTIZATION"] = "NONE"
     recipe, _ = video.prepare(write(raw), selected, root=ROOT)
     assert recipe["services"][0]["env"]["OMNI_DIFFUSION_PROMPT_EMBED_CACHE"] == "0"
 
@@ -166,6 +179,8 @@ def test_a_reviewed_entry_refuses_a_credential_like_env_name():
             env={"HF_TOKEN": None},
             preambles=frozenset(),
             required=frozenset(),
+            required_env=frozenset(),
+            rocm_env=frozenset(),
         )
 
 
