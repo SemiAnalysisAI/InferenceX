@@ -49,8 +49,10 @@ base:
         context-length: 1048576
         page-size: 256
         mem-fraction-static: 0.82
-        # Keep the pre-v1.0.0 mamba state share; the GLM-5 Next override defaults to 0.25.
+        # Keep the pre-v1.0.0 mamba state share and radix strategy; the GLM-5 Next override
+        # defaults them to 0.25 and extra_buffer_lazy.
         mamba-full-memory-ratio: 0.9
+        mamba-radix-cache-strategy: extra_buffer
         chunked-prefill-size: 8192
         max-prefill-tokens: 8192
         prefill-decode-interval: 0

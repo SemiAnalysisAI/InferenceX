@@ -13701,5 +13701,5 @@
     - glm5.3flash-fp8-mi300x-sglang-agentic-mtp
   scenario-type: [agentic-coding]
   description:
-    - "Update GLM-5.3-Flash FP8 MI300X SGLang image to v1.0.0-rocm10-mi30x and pin mamba-full-memory-ratio 0.9."
+    - "Update GLM-5.3-Flash FP8 MI300X SGLang image to v1.0.0-rocm10-mi30x, keeping v0.5.23 mamba cache settings."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5320
