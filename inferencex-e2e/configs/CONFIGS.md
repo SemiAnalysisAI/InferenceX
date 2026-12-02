@@ -129,8 +129,8 @@ The below list describes what each field is:
       - For multinode entries, set them independently inside each `prefill` and `decode` worker block. A worker pool allocates `num-worker * gpus-per-worker` GPUs.
   - `agentic-coding`: Agentic trace replay benchmarks using real conversation traces. Each entry has:
     - `search-space`: Same structure as `fixed-seq-len` search-space entries, plus `kv-offloading` (required for single-node entries) and `kv-offload-backend` (required when offloading, forbidden otherwise).
-      - `kv-offloading` lists the offload tiers the point uses, from `dram` and `nvme`, in any order and without repeats. `[]` means no offloading. `nvme` requires `dram`, because every SSD backend keeps a DRAM buffer. The scalars `none` and `dram` are shorthand for `[]` and `[dram]`.
-      - Matrix points, the `KV_OFFLOADING` environment variable, and the result field `kv_offloading` carry one string: the tiers in the order `dram`, `nvme`, joined with `-`. Its values are `none`, `dram`, and `dram-nvme`.
+      - `kv-offloading` lists the offload tiers the point uses, from `dram` and `nvme`, in any order and without repeats. `[]` means no offloading. The scalars `none` and `dram` are shorthand for `[]` and `[dram]`.
+      - Matrix points, the `KV_OFFLOADING` environment variable, and the result field `kv_offloading` carry one string: the tiers in the order `dram`, `nvme`, joined with `-`. Its values are `none`, `dram`, `nvme`, and `dram-nvme`.
 
 `router` and `kv-p2p-transfer` may be omitted independently. Router metadata
 requires non-empty `name` and `version` strings. Its `version` must be the

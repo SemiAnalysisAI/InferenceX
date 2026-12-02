@@ -138,6 +138,7 @@ def _events(tmp_path: Path) -> list[str]:
             {"KV_OFFLOADING": "dram", "KV_OFFLOAD_BACKEND": "none"},
             "KV_OFFLOAD_BACKEND is required",
         ),
+        ({"KV_OFFLOADING": "nvme"}, "KV_OFFLOAD_BACKEND is required when KV_OFFLOADING=nvme"),
         (
             {"KV_OFFLOADING": "dram-nvme"},
             "KV_OFFLOAD_BACKEND is required when KV_OFFLOADING=dram-nvme",

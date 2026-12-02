@@ -282,7 +282,7 @@ class TestSingleNodeMatrixEntry:
 
 class TestAgenticMatrixEntries:
 
-    @pytest.mark.parametrize("mode", ["dram", "dram-nvme"])
+    @pytest.mark.parametrize("mode", ["dram", "nvme", "dram-nvme"])
     def test_arbitrary_backend_is_valid_for_single_node_agentic_entry(self, mode):
         entry = SingleNodeAgenticMatrixEntry(**{
             "image": "cquil/vllm-openai:v0.21.0-8813c92",
@@ -423,7 +423,7 @@ class TestAgenticMatrixEntries:
 
     @pytest.mark.parametrize(("tiers", "mode"), [
         ("none", "none"), ([], "none"), ("dram", "dram"), (["dram"], "dram"),
-        (["dram", "nvme"], "dram-nvme"), (["nvme", "dram"], "dram-nvme"),
+        (["nvme"], "nvme"), (["dram", "nvme"], "dram-nvme"), (["nvme", "dram"], "dram-nvme"),
     ])  # fmt: skip
     def test_kv_offloading_tiers_become_one_canonical_string(self, tiers, mode):
         backend = {} if mode == "none" else {"kv-offload-backend": {"name": "umbp"}}
@@ -433,7 +433,6 @@ class TestAgenticMatrixEntries:
         assert entry.kv_offloading == mode
 
     @pytest.mark.parametrize(("tiers", "message"), [
-        (["nvme"], "'nvme' requires 'dram'"),
         (["dram", "dram"], "repeats a tier"),
         (["none"], "Input should be 'dram' or 'nvme'"),
         ("dram-nvme", "Input should be 'none' or 'dram'"),

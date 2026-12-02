@@ -138,21 +138,16 @@ class KVOffloadBackendMetadata(BaseModel):
 def kv_offloading_mode(value: str | list[str]) -> str:
     """Return the canonical ``kv-offloading`` string, joining a tier list as ``dram-nvme``.
 
-    Raise ValueError for a repeated tier or ``nvme`` without ``dram``.
+    Raise ValueError for a repeated tier.
     """
     if not isinstance(value, list):
         return value
     if len(set(value)) != len(value):
         raise ValueError(f"{Fields.KV_OFFLOADING.value} repeats a tier: {value}")
-    if "nvme" in value and "dram" not in value:
-        raise ValueError(
-            f"{Fields.KV_OFFLOADING.value} tier 'nvme' requires 'dram': "
-            "every SSD backend keeps a DRAM buffer"
-        )
     return "-".join(tier for tier in ("dram", "nvme") if tier in value) or "none"
 
 
-KVOffloading = Literal["none", "dram", "dram-nvme"]
+KVOffloading = Literal["none", "dram", "nvme", "dram-nvme"]
 KVOffloadingTiers = Annotated[
     Literal["none", "dram"] | list[Literal["dram", "nvme"]], AfterValidator(kv_offloading_mode)
 ]

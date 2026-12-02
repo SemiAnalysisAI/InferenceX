@@ -94,12 +94,12 @@ def _validate_kv_offload(env: Mapping[str, str]) -> None:
     if mode == "none":
         if backend:
             raise inputs.InputError("KV_OFFLOAD_BACKEND must be empty when KV_OFFLOADING=none")
-    elif mode in {"dram", "dram-nvme"}:
+    elif mode in {"dram", "nvme", "dram-nvme"}:
         if not backend or backend == "none":
             raise inputs.InputError(f"KV_OFFLOAD_BACKEND is required when KV_OFFLOADING={mode}")
     else:
         raise inputs.InputError(
-            f"unsupported KV_OFFLOADING value {mode!r} (expected one of: none, dram, dram-nvme)"
+            f"unsupported KV_OFFLOADING value {mode!r} (expected one of: none, dram, nvme, dram-nvme)"
         )
 
 
