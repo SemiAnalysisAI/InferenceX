@@ -50,16 +50,29 @@ def test_kv_cache_pool_tokens_from_sglang_counts_each_dp_rank_once() -> None:
         + [f"[2026-12-01 10:00:00 DP1 TP{tp} EP{tp}] max_total_num_tokens=1200" for tp in range(4, 8)]
     )
     tp_only = "\n".join(f"[2026-12-01 10:00:00 TP{tp}] max_total_num_tokens=1000" for tp in range(8))
-    # SGLang prefixes PP (and MOE_DP) between DP and TP.
+    # SGLang prints no TP tag when tp_size is 1; PP ranks of a DP rank share its pool.
     dp_pp = "\n".join(
-        f"[2026-12-01 10:00:00 DP{dp} PP{pp} TP{dp}] max_total_num_tokens=1000"
+        f"[2026-12-01 10:00:00 DP{dp} PP{pp} PID100{dp}{pp}] max_total_num_tokens=1000, "
         for dp in range(2)
         for pp in range(2)
+    )
+    pp_only = "\n".join(
+        f"[2026-11-27 04:51:54 PP{pp} PID293872{pp}] max_total_num_tokens=5886848, "
+        for pp in range(4)
+    )
+    # Dynamo logs server args as a dict; with DP attention only DP0 TP0 logs its pool.
+    dp_attention = "\n".join(
+        [
+            "[2026-11-27 04:43:56] server_args={'tp_size': 8, 'dp_size': 1, 'attn_dp_size': 8}",
+            "[2026-11-27 05:00:50 DP0 TP0 EP0 PID1894743] max_total_num_tokens=3481536, ",
+        ]
     )
 
     assert SglangBackend.kv_cache_pool_tokens_from_server_log(log) == 2200
     assert SglangBackend.kv_cache_pool_tokens_from_server_log(tp_only) == 1000
     assert SglangBackend.kv_cache_pool_tokens_from_server_log(dp_pp) == 2000
+    assert SglangBackend.kv_cache_pool_tokens_from_server_log(pp_only) == 5_886_848
+    assert SglangBackend.kv_cache_pool_tokens_from_server_log(dp_attention) == 27_852_288
 
 
 def test_dynamo_vllm_uses_vllm_server_log_capacity_parser(tmp_path: Path) -> None:
