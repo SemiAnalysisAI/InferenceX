@@ -47,7 +47,7 @@ def test_kv_cache_pool_tokens_from_sglang_per_rank_lines() -> None:
 
 
 def test_kv_cache_pool_tokens_from_sglang_counts_each_dp_rank_once() -> None:
-    # Every TP/EP rank of a DP rank logs that DP rank's pool.
+    # SGLang logs the pool on TP rank 0 only, once per PP stage; repeats of a DP rank count once.
     log = "\n".join(
         [f"[2026-12-01 10:00:00 DP0 TP{tp} EP{tp}] max_total_num_tokens=1000" for tp in range(4)]
         + [f"[2026-12-01 10:00:00 DP1 TP{tp} EP{tp}] max_total_num_tokens=1200" for tp in range(4, 8)]
