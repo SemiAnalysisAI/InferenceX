@@ -13727,4 +13727,4 @@
     - agentic-coding
   description:
     - "Compare the pinned dbbc9e3 image at 1P1D c8 and 1P2D c16 using the current golden AL, K7, MoRIIO WRITE and no CPU offload."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5313
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5343
