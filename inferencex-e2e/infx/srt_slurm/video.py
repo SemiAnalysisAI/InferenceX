@@ -250,8 +250,7 @@ class _Reviewed:
     A row may give its engine only these flags, spelled in full, environment variables and
     preambles; anything else is refused, so a new engine option enters VideoGenX v0.1 only by
     review here. A value set limits what a setting may be given; None allows any value. Every
-    row must give the ``required`` flags and switches and set the ``required_env`` variables,
-    and a ROCm row the ``rocm_env`` variables too.
+    row must give the ``required`` flags and switches and set the ``required_env`` variables.
     """
 
     engine: str
@@ -261,7 +260,6 @@ class _Reviewed:
     preambles: frozenset[str]
     required: frozenset[str]
     required_env: frozenset[str]
-    rocm_env: frozenset[str]
 
     def __post_init__(self) -> None:
         for name in self.env:
@@ -317,8 +315,6 @@ def _registry() -> dict[str, _Reviewed]:
             # Every fairness workload turns off conditioning reuse across requests.
             required=frozenset({"--performance-mode", "--disable-conditioning-cache"}),
             required_env=frozenset(),
-            # A ROCm row pins quick all-reduce unquantized, not inheriting the image's setting.
-            rocm_env=frozenset({"ROCM_QUICK_REDUCE_QUANTIZATION"}),
         ),
         # vLLM-Omni has no log attestation, so this is its only check. --cache-config is judged by
         # its JSON.
@@ -374,7 +370,6 @@ def _registry() -> dict[str, _Reviewed]:
             required=frozenset(),
             # Every fairness workload turns off prompt-embedding reuse across requests.
             required_env=frozenset({"OMNI_DIFFUSION_PROMPT_EMBED_CACHE"}),
-            rocm_env=frozenset({"VLLM_ROCM_QUICK_REDUCE_QUANTIZATION"}),
         ),
     }
 
@@ -521,12 +516,6 @@ def bind_video(
         raise ValueError(f"{reviewed.engine} video rows have no reviewed {precision} precision")
     # Only the row's precision grants a precision flag, even if a registry above lists it.
     owned = {flag for spec in _PRECISION_FLAGS[runtime].values() for flag in spec}
-    # Without a gpu_type srt-slurm takes the cluster's, hiding a ROCm row; AMD Instinct GPUs,
-    # the only ROCm ones InferenceX runs, are named mi*.
-    gpu_type = bound["resources"].get("gpu_type")
-    if not gpu_type:
-        raise ValueError("video recipe must name its resources.gpu_type")
-    rocm = gpu_type.startswith("mi")
     allowed = {**reviewed.flags, **additions.flags.get(runtime, {})}
     flags = _refuse_unreviewed(
         replace(
@@ -536,7 +525,6 @@ def bind_video(
                 **{flag: frozenset({value}) for flag, value in precision_flags.items()},
             },
             required=reviewed.required | frozenset(precision_flags),
-            required_env=reviewed.required_env | (reviewed.rocm_env if rocm else frozenset()),
         ),
         arguments,
         service["env"],

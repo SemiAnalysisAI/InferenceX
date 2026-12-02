@@ -48,10 +48,7 @@ The binder substitutes `{model_path}`, `{model_id}`,
 model, revision, port, or GPU-count mismatches before submission. Other native
 srt-slurm service placeholders retain their existing meaning. For every video
 spec, the binder also requires SGLang's `--disable-conditioning-cache`
-or vLLM-Omni's `OMNI_DIFFUSION_PROMPT_EMBED_CACHE=0` in the selected recipe,
-and on a ROCm GPU the engine's `ROCM_QUICK_REDUCE_QUANTIZATION=NONE` or
-`VLLM_ROCM_QUICK_REDUCE_QUANTIZATION=NONE`; every video recipe names its
-`resources.gpu_type`, so the binder can tell a ROCm GPU.
+or vLLM-Omni's `OMNI_DIFFUSION_PROMPT_EMBED_CACHE=0` in the selected recipe.
 Each engine accepts only the flags, spelled in full, environment variables and
 preambles that `_registry()` in [`video.py`](../infx/srt_slurm/video.py) registers
 for it, each flag and switch at most once, and SGLang rows must set
