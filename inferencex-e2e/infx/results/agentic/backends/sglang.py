@@ -25,7 +25,7 @@ class SglangBackend(ServerMetricsBackend):
     _DP_RANK_RE = re.compile(r"\bDP(?P<dp>\d+)\b")
     _MAX_TOKENS_RE = re.compile(r"\bmax_total_num_tokens=(?P<tokens>\d+)\b")
     _DP_SIZE_RE = re.compile(r"\b(?:attn_)?dp_size(?:=|': )(\d+)\b")
-    _DIST_INIT_ADDR_RE = re.compile(r"dist_init_addr': '([^']+)'")
+    _DIST_INIT_ADDR_RE = re.compile(r"dist_init_addr(?:=|': )'([^']+)'")
     _CAPACITY_LINE_RE = re.compile(r"^.*(?:max_total_num_tokens=|dp_size).*$", re.MULTILINE)
 
     def matches(self, metrics: dict[str, dict[str, Any]], framework: str) -> bool:

@@ -92,6 +92,15 @@ _B = "10.30.1.206:8300"
         ),
         pytest.param(
             [
+                f"[2026-11-12 11:44:35] server_args=ServerArgs(dp_size=1, dist_init_addr='{_A}')\n"
+                f"[2026-11-12 11:53:23 PP{pp} TP0 EP0] max_total_num_tokens=22736384, "
+                for pp in range(2)
+            ],
+            22_736_384,
+            id="pp-stages-on-different-nodes-serverargs-form",
+        ),
+        pytest.param(
+            [
                 _node_log(
                     _A,
                     "[2026-11-27 05:00:50 DP0 TP0 EP0 PID1894743] max_total_num_tokens=3481536, ",
