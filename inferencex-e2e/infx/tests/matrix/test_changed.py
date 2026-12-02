@@ -127,10 +127,7 @@ def write_fixed(root: Path, master: dict, edited: dict) -> None:
 def fixed_project(
     root: Path, master: dict = BASE_MASTER, repository: Path | None = None, **recipes: dict
 ) -> None:
-    """A project of fixed-sequence keys with the real generator and extra ``recipes``, tagged ``base``.
-
-    ``repository`` is the checkout a nested project belongs to; files already in it are kept.
-    """
+    """A project of fixed-sequence keys with the real generator and extra ``recipes``, tagged ``base``."""
     repository = repository or root
     shutil.copytree(ROOT / "infx", root / "infx", ignore=shutil.ignore_patterns("__pycache__"))
     (root / RECIPES).mkdir(parents=True, exist_ok=True)
@@ -212,24 +209,18 @@ def test_a_base_with_the_same_code_and_recipes_still_reports_every_difference(tm
 
 BINDER = "infx/srt_slurm/generate.py"
 WARMED = {"warmup-num-frames": "7"}
-TUNED = "benchmarks/single_node/srt-slurm-recipes/fixture/tuned.yaml"
-# Appended to a project's binder: a change to how it binds a recipe that sets warmup-num-frames.
 RENDERS = """
 _bind = bound_variant
-
-
-def bound_variant(point, environment, root, **inputs):
-    name, recipe = _bind(point, environment, root, **inputs)
+def bound_variant(*args, **inputs):
+    name, recipe = _bind(*args, **inputs)
     return name, {**recipe, "warm": True} if "warmup-num-frames" in str(recipe) else recipe
 """
 REFUSES = """
 _bind = bound_variant
-
-
-def bound_variant(point, environment, root, **inputs):
-    name, recipe = _bind(point, environment, root, **inputs)
+def bound_variant(*args, **inputs):
+    name, recipe = _bind(*args, **inputs)
     if "warmup-num-frames" in str(recipe):
-        raise ValueError("warmup-num-frames is retired:\\n  remove it")
+        raise ValueError("warmup-num-frames is retired")
     return name, recipe
 """
 
@@ -279,7 +270,7 @@ def test_a_base_row_the_bases_own_binder_refuses_is_reported_at_the_base(tmp_pat
     assert changes(report) == [("tuned", 1, 1, [2], [2])]
     assert report["errors"] == [{
         "config-key": "tuned", "revision": "base",
-        "error": f"{TUNED} (dsr1_1024_128 conc 2): warmup-num-frames is retired:\n  remove it",
+        "error": f"{RECIPES}/tuned.yaml (dsr1_1024_128 conc 2): warmup-num-frames is retired",
     }]  # fmt: skip
 
 

@@ -22,27 +22,23 @@ Matrix = dict[str, tuple[dict[tuple[str, int], dict[str, Any]], list[str]]]
 
 
 def _base_fingerprint(row: dict, base: Revision) -> str:
-    """The recipe fingerprint ``base``'s own code gives ``row``, one of its generator's rows.
+    """The fingerprint ``base``'s generator printed on ``row``, else its fingerprinter's.
 
-    That is the one its generator printed on the row, else its fingerprinter's. Raise ValueError
-    with the fingerprinter's message when it cannot render the row's recipe.
+    Raise ValueError with the fingerprinter's message when it cannot render the row's recipe.
     """
     if "recipe-fingerprint" in row:
         return row["recipe-fingerprint"]
-    # One row per call: the fingerprinter exits on the first row it cannot render.
     try:
-        [fingerprint] = base.fingerprints([row])
+        return base.fingerprints([row])[0]
     except subprocess.CalledProcessError as error:
         raise ValueError(error.stderr.rpartition("\nValueError: ")[2].strip()) from error
-    return fingerprint
 
 
 def _points(rows: list[dict], root: Path, base: Revision | None = None) -> tuple[dict, list[str]]:
     """Expand generated rows into one point per concurrency, keyed by (fingerprint, conc).
 
-    This code fingerprints each row against ``root``'s recipes; rows that ``base`` generated
-    take that revision's own fingerprint instead. Return the points and the messages of rows
-    whose recipe could not be fingerprinted.
+    Rows that ``base`` generated take its own fingerprint. Return the points and the messages
+    of rows whose recipe could not be fingerprinted.
     """
     points, errors = {}, []
     for row in rows:
@@ -79,8 +75,7 @@ def head_matrix(master: dict, runners: dict, root: Path) -> Matrix:
 def _base_video_points(revision: Revision, key: str, single: str) -> tuple[dict, list[str]]:
     """The video points of config ``key`` at ``revision``, or its generator's failure as an error.
 
-    That generator fingerprints every video row, and exits when a video recipe cannot be bound,
-    where head records the error per key.
+    That generator exits when a video recipe cannot be bound, where head records the error per key.
     """
     flags = ["--no-evals", "--scenario-type", "video-generation"]
     try:
@@ -138,9 +133,6 @@ def base_matrix(
     head: Callable[[], Matrix],
 ) -> Matrix:
     """Generate the matrix of each config key at git ``ref``, as points and fingerprint errors.
-
-    ``ref``'s own code fingerprints its rows, so a working-tree change to how a recipe renders
-    shows as changed points.
 
     A key ``unchanged`` names takes ``head``'s points instead of running ``ref``'s generator:
     the same generator on the same inputs gives the same rows. A key whose head rows have no
