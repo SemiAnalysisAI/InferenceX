@@ -87,6 +87,21 @@ print(json.dumps({{"public_commit": public_commit,
                  "installed_files_count": len(list(d.files or []))}},
                 sort_keys=True))
 '''
+# Validate the required CLI parser before loading any checkpoint. It is a
+# distinct API contract and is not a fallback for a later GPU failure.
+probe = subprocess.run([sys.executable, "-I", "-c",
+    'from vllm.reasoning import ReasoningParserManager; '
+    'from vllm.reasoning.glm47_moe_reasoning_parser import Glm47MoeParserReasoningAdapter; '
+    'actual=ReasoningParserManager.get_reasoning_parser("glm47"); '
+    'assert actual is Glm47MoeParserReasoningAdapter, actual; '
+    'print("GLM47 PARSER OK with exact nightly; model and GPU not started")'],
+    capture_output=True, text=True)
+print(probe.stdout, end="")
+if probe.returncode:
+    print("PARSER VERIFICATION FAILED interpreter:", sys.executable, file=sys.stderr)
+    print("CHILD STDOUT:", probe.stdout, file=sys.stderr)
+    print("CHILD STDERR:", probe.stderr, file=sys.stderr)
+    raise SystemExit(probe.returncode)
 result = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True)
 if result.returncode:
     print("PACKAGE VERIFICATION FAILED interpreter:", sys.executable, file=sys.stderr)
