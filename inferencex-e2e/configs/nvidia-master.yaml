@@ -7491,7 +7491,7 @@ h3-bf16-a100-sglang-video:
   scenarios:
     video-generation:
       - spec: h3-v2.yaml
-        set: release-v1
+        set: release-v2
         search-space:
           - gpus: 2
             srt-recipe: video/agg-tp2.yaml
@@ -7515,7 +7515,7 @@ h3-bf16-a100-vllm-omni-video:
   scenarios:
     video-generation:
       - spec: h3-v2.yaml
-        set: release-v1
+        set: release-v2
         search-space:
           - gpus: 2
             srt-recipe: video/agg-tp2.yaml
@@ -7539,7 +7539,7 @@ h3-bf16-h100-sglang-video:
   scenarios:
     video-generation:
       - spec: h3-v2.yaml
-        set: release-v1
+        set: release-v2
         search-space:
           - gpus: 2
             srt-recipe: video/agg-tp2.yaml
@@ -7563,7 +7563,7 @@ h3-bf16-h100-vllm-omni-video:
   scenarios:
     video-generation:
       - spec: h3-v2.yaml
-        set: release-v1
+        set: release-v2
         search-space:
           - gpus: 2
             srt-recipe: video/agg-tp2.yaml
@@ -7587,7 +7587,7 @@ h3-bf16-h200-sglang-video:
   scenarios:
     video-generation:
       - spec: h3-v2.yaml
-        set: release-v1
+        set: release-v2
         search-space:
           - gpus: 1
             srt-recipe: video/agg-ulysses.yaml
@@ -7614,7 +7614,7 @@ h3-bf16-h200-vllm-omni-video:
   scenarios:
     video-generation:
       - spec: h3-v2.yaml
-        set: release-v1
+        set: release-v2
         search-space:
           - gpus: 1
             srt-recipe: video/agg-ulysses.yaml
@@ -7641,7 +7641,7 @@ h3-bf16-b200-sglang-video:
   scenarios:
     video-generation:
       - spec: h3-v2.yaml
-        set: release-v1
+        set: release-v2
         search-space:
           - gpus: 1
             srt-recipe: video/agg-ulysses.yaml
@@ -7668,7 +7668,7 @@ h3-bf16-b200-vllm-omni-video:
   scenarios:
     video-generation:
       - spec: h3-v2.yaml
-        set: release-v1
+        set: release-v2
         search-space:
           - gpus: 1
             srt-recipe: video/agg-ulysses.yaml
@@ -7694,12 +7694,9 @@ wan22-bf16-h200-vllm-omni-video:
   srt-recipe-dir: wan22/vllm-omni/h200-bf16
   scenarios:
     video-generation:
-      - spec: wan22.yaml
+      - spec: wan22-v2.yaml
         set: release-v1
         search-space:
-          - gpus: 1
-            srt-recipe: video/agg-tp1.yaml
-            conc-list: [1]
           - gpus: 2
             srt-recipe: video/agg-cfg2.yaml
             conc-list: [1]
@@ -7721,7 +7718,7 @@ wan22-bf16-b200-vllm-omni-video:
   srt-recipe-dir: wan22/vllm-omni/b200-bf16
   scenarios:
     video-generation:
-      - spec: wan22.yaml
+      - spec: wan22-v2.yaml
         set: release-v1
         search-space:
           - gpus: 1
@@ -7748,7 +7745,7 @@ wan22-fp8-b200-vllm-omni-video:
   srt-recipe-dir: wan22/vllm-omni/b200-fp8
   scenarios:
     video-generation:
-      - spec: wan22.yaml
+      - spec: wan22-v2.yaml
         set: release-v1
         search-space:
           - gpus: 1
@@ -7775,7 +7772,7 @@ wan22-bf16-b300-vllm-omni-video:
   srt-recipe-dir: wan22/vllm-omni/b300-bf16
   scenarios:
     video-generation:
-      - spec: wan22.yaml
+      - spec: wan22-v2.yaml
         set: release-v1
         search-space:
           - gpus: 1
@@ -7802,7 +7799,7 @@ wan22-fp8-b300-vllm-omni-video:
   srt-recipe-dir: wan22/vllm-omni/b300-fp8
   scenarios:
     video-generation:
-      - spec: wan22.yaml
+      - spec: wan22-v2.yaml
         set: release-v1
         search-space:
           - gpus: 1
@@ -7829,12 +7826,9 @@ wan22-bf16-h100-vllm-omni-video:
   srt-recipe-dir: wan22/vllm-omni/h100-bf16
   scenarios:
     video-generation:
-      - spec: wan22.yaml
+      - spec: wan22-v2.yaml
         set: release-v1
         search-space:
-          - gpus: 1
-            srt-recipe: video/agg-tp1.yaml
-            conc-list: [1]
           - gpus: 2
             srt-recipe: video/agg-cfg2.yaml
             conc-list: [1]
@@ -7856,12 +7850,9 @@ wan22-bf16-h200-sglang-video:
   srt-recipe-dir: wan22/sglang/h200-bf16
   scenarios:
     video-generation:
-      - spec: wan22.yaml
+      - spec: wan22-v2.yaml
         set: release-v1
         search-space:
-          - gpus: 1
-            srt-recipe: video/agg-tp1.yaml
-            conc-list: [1]
           - gpus: 2
             srt-recipe: video/agg-cfg2.yaml
             conc-list: [1]
@@ -7883,11 +7874,11 @@ wan22-bf16-h100-sglang-video:
   srt-recipe-dir: wan22/sglang/h100-bf16
   scenarios:
     video-generation:
-      - spec: wan22.yaml
+      - spec: wan22-v2.yaml
         set: release-v1
         search-space:
           - gpus: 4
-            srt-recipe: video/agg-cfg2-ulysses2.yaml
+            srt-recipe: video/agg-ulysses4.yaml
             conc-list: [1]
           - gpus: 8
             srt-recipe: video/agg-cfg2-ulysses4.yaml

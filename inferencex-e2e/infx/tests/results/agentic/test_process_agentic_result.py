@@ -1488,8 +1488,19 @@ def test_processor_normalizes_sglang_server_metrics(tmp_path: Path, framework: s
             },
             "sglang:realtime_tokens": {
                 "type": "counter",
+                # Each TP rank repeats its engine's count; dp_rank and endpoint name engines.
                 "series": [
-                    {"labels": {"mode": "prefill_compute"}, "stats": {"total": 500.0}}
+                    {
+                        "endpoint_url": url,
+                        "labels": {"mode": "prefill_compute", "dp_rank": dp, "tp_rank": tp},
+                        "stats": {"total": total},
+                    }
+                    for url, dp, tp_ranks, total in (
+                        ("http://worker-0/metrics", "0", ("0", "1"), 200.0),
+                        ("http://worker-0/metrics", "1", ("2", "3"), 200.0),
+                        ("http://worker-1/metrics", "0", ("0", "1"), 100.0),
+                    )
+                    for tp in tp_ranks
                 ],
             },
         }
