@@ -1,6 +1,6 @@
 """Hand-worked serving metrics; synthetic request timings, never GPU evidence."""
 
-from evaluator.serving import settings, summarize
+from evaluator.serving import _quantiles, settings, summarize
 
 
 def sample_run():
@@ -35,7 +35,22 @@ def test_percentiles_throughput_and_failure_denominators():
     latency = metrics["client_ready_latency_seconds"]
     assert latency["sample_count"] == 10
     assert latency["p50"] == 5.5
-    assert latency["p90"] == 9
+    assert latency["p90"] is None
     assert latency["p95"] is None
+    assert latency["withheld"] == {
+        "p90": {"reason": "sample_count_below_floor", "sample_floor": 29},
+        "p95": {"reason": "sample_count_below_floor", "sample_floor": 59},
+    }
     assert metrics["valid_video_seconds_per_second"] == 80 / 132
     assert metrics["outcomes"]["provider_failed"] == 1
+
+
+def test_tail_percentiles_wait_for_a_sample_that_can_bound_them():
+    # 1 - 0.9**29 = 0.953 and 1 - 0.95**59 = 0.952 are the first to reach 0.95.
+    at_p90_floor = _quantiles(list(range(1, 30)))
+    assert at_p90_floor["p90"] == 27
+    assert at_p90_floor["p95"] is None
+    assert list(at_p90_floor["withheld"]) == ["p95"]
+    at_p95_floor = _quantiles(list(range(1, 60)))
+    assert (at_p95_floor["p90"], at_p95_floor["p95"]) == (54, 57)
+    assert at_p95_floor["withheld"] == {}
