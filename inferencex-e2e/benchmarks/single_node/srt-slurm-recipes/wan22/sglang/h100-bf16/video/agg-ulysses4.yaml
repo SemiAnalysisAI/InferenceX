@@ -24,9 +24,7 @@ services:
       - "{model_revision}"
       - --num-gpus
       - "{gpus_per_node}"
-      # Deployment only: CFG branches run one after the other and Ulysses splits the sequence over all
-      # four GPUs. With CFG on two GPU pairs, 720P activations overflow the 12.8 GB that two 26.6 GB
-      # transformers leave free on an 80 GB card.
+      # CFG parallel on two GPU pairs runs out of memory at 720p, so Ulysses spans all four GPUs.
       - --cfg-parallel-size
       - "1"
       - --ulysses-degree

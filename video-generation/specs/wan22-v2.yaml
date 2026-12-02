@@ -17,8 +17,7 @@ generation:
   guidance_scale_2: 3.0
   # The A14B expert switch, equal to the checkpoint's model_index.json value.
   boundary_ratio: 0.875
-  # The official A14B T2V UniPC sigma shift, which does not depend on size; no engine default may
-  # stand in for it.
+  # The official A14B T2V UniPC sigma shift, which does not depend on size.
   flow_shift: 12.0
   negative_prompt: ""
 

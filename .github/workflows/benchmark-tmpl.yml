@@ -96,8 +96,6 @@ env:
   PORT: '8888'
   INFMAX_CONTAINER_WORKSPACE: '/workspace'
   ENROOT_IMPORT_TIME_LIMIT: '120'
-  # The slowest video deployment, 720p Wan2.2 on two Hopper GPUs, takes about 600 s per
-  # request, so its 21-request set holds the node for about 3.7 hours.
   SALLOC_TIME_LIMIT: ${{ inputs.scenario-type == 'video-generation' && '300' || '480' }}
   IS_MULTINODE: 'false'
   REQUIRE_POWER: ${{ inputs.require-power && '1' || '0' }}
