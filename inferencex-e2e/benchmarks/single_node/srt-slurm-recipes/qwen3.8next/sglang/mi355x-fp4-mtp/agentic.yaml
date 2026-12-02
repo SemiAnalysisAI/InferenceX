@@ -15,10 +15,7 @@ base:
     tachometer:
       enabled: false
   engine: sglang
-  # The image (lmsysorg/sglang-rocm v1.0.0-rocm10-mi35x-20261202) is used as shipped, with no
-  # patches. It includes the sglang#53137 fix for the monokernel draft capture check (which
-  # the 20261124 image lacked), the FlyDSL kernels (ROCm/aiter#5992, #5993, #6496, #6670),
-  # and the merged sglang#45196 and #48649.
+  # No patches; the image is used as shipped.
   roles:
     agg:
       nodes: 1
@@ -74,10 +71,8 @@ base:
 # c1 and c2 run the FlyDSL monokernel (--enable-amd-monokernel) for MTP target verify
 # and draft. Its verify writes the per-draft intermediate SSM states, so ReplaySSM is
 # off, and its prelude reads the PLE table on the GPU, so the table is not offloaded.
-# Admission equals the concurrency. These points also set SGLANG_USE_AITER, which the
-# monokernel requires (the image sets it too), so they form their own GSM8K eval group.
-# Every point uses mem-fraction-static as given instead of the aiter backend's 0.85
-# scaling.
+# Admission equals the concurrency. Every point uses mem-fraction-static as given
+# instead of the aiter backend's 0.85 scaling.
 override_c1:
   roles:
     agg:
@@ -118,10 +113,9 @@ override_c2:
 # is 0.88, used as given. c12 and c24 admit 2x CONC and serve from GPU KV; c48 and c80
 # add HiCache host-DRAM offload and admit 128 requests. HiCache takes the point's 299 GB
 # DRAM share from the matrix generator (hicache-size 298); TOTAL_CPU_DRAM_GB records it.
-# The prefill CUDA graph backend is breakable (the AMD
-# reference recipes get it from an SGLang default change that this image lacks), which
-# captures the GDN prefill on static per-bucket tables; a batch outside the captured
-# buckets runs eagerly. c80 caches only the prompt on
+# The prefill CUDA graph backend is breakable, which captures the GDN prefill on
+# static per-bucket tables; a batch outside the captured buckets runs eagerly. c80
+# caches only the prompt on
 # finish and keeps at most two Mamba states per path.
 override_c12:
   roles:
