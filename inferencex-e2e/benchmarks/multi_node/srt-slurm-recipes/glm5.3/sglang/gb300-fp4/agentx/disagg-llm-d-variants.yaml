@@ -220,8 +220,9 @@ override_1p1d_pp4_dep8_c56:
 
 override_3p1d_pp4_dep8_c216:
   name: glm5.3-fp4-gb300-llmd-sglang-agentx-disagg-3p1d-pp4-dep8-c216
-  # Multi-prefill + single DEP decode: prefix-aware token-load prefill routing
-  # so cached turns stay warm in prefill HBM + HiCache without hot-spotting.
+  # Multi-prefill + single DEP decode: match Dynamo's KV-aware + 3600s session-affinity
+  # prefill routing so turns stay pinned to warm prefill HBM + HiCache while new sessions
+  # land on the highest-prefix-overlap / least-loaded prefill worker.
   frontend: &override_multi_p_frontend
     epp_config:
       plugins:
@@ -268,15 +269,26 @@ override_3p1d_pp4_dep8_c216:
             prefixMatchInfoProducerName: approx-prefix-cache-producer
             addEstimatedOutputTokens: false
             syncCrossReplicaState: false
+        - type: session-affinity-scorer
+          parameters:
+            profileName: prefill
+            strategy: session_id
+            sessionIdConfig:
+              sources:
+                - header: x-session-id
+              evictionTtlSeconds: 3600
+              evictionSweepSeconds: 60
+        - type: prefix-cache-scorer
+          parameters:
+            prefixMatchInfoProducerName: approx-prefix-cache-producer
         - type: token-load-scorer
           parameters:
             inFlightLoadProducerName: inflight-load-producer
-            queueThresholdTokens: 262144
+            queueThresholdTokens: 6000000
         - type: active-request-scorer
           parameters:
             idleThreshold: 0
             inFlightLoadProducerName: inflight-load-producer
-        - type: kv-cache-utilization-scorer
         - type: max-score-picker
         - type: utilization-detector
           parameters:
@@ -288,11 +300,13 @@ override_3p1d_pp4_dep8_c216:
         - name: prefill
           plugins:
             - pluginRef: prefill-filter
-            - pluginRef: token-load-scorer
+            - pluginRef: session-affinity-scorer
               weight: 16
+            - pluginRef: prefix-cache-scorer
+              weight: 16
+            - pluginRef: token-load-scorer
+              weight: 4
             - pluginRef: active-request-scorer
-              weight: 8
-            - pluginRef: kv-cache-utilization-scorer
               weight: 4
             - pluginRef: max-score-picker
         - name: decode
