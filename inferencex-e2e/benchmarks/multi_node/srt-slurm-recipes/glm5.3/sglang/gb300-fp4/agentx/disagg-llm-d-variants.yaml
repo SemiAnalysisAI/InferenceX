@@ -320,7 +320,8 @@ override_3p1d_pp4_dep8_c216:
         # The default 19,19,20,20 split also gives the last stage the LM head and MTP draft layer.
         SGLANG_PP_LAYER_PARTITION: 20,20,20,18
       args:
-        tokenizer-backend: fastokens
+        # Scale multi-process HTTP/chat-template workers while keeping default HF
+        # encode_prompt_segments (segment LRU cache + rayon encode_batch).
         tokenizer-worker-num: 4
     decode:
       nodes: 2
@@ -335,7 +336,6 @@ override_3p1d_pp4_dep8_c216:
         disable-radix-cache: true
         max-running-requests: 256
         cuda-graph-max-bs-decode: 32
-        tokenizer-backend: fastokens
         tokenizer-worker-num: 8
 
 override_3p1d_pp4_dep8_c264:
@@ -351,7 +351,6 @@ override_3p1d_pp4_dep8_c264:
         max-prefill-tokens: 8192
         mem-fraction-static: 0.88
         hicache-size: 185
-        tokenizer-backend: fastokens
         tokenizer-worker-num: 4
     decode:
       nodes: 2
@@ -367,7 +366,6 @@ override_3p1d_pp4_dep8_c264:
         mem-fraction-static: 0.94
         max-running-requests: 256
         cuda-graph-max-bs-decode: 32
-        tokenizer-backend: fastokens
         tokenizer-worker-num: 8
 
 override_4p1d_pp4_dep16_c256:
@@ -377,7 +375,6 @@ override_4p1d_pp4_dep16_c256:
     prefill:
       nodes: 4
       args:
-        tokenizer-backend: fastokens
         tokenizer-worker-num: 4
     decode:
       nodes: 4
@@ -393,5 +390,4 @@ override_4p1d_pp4_dep16_c256:
         # Divided across the 16 DP ranks: 32 per rank, the decode graph batch.
         max-running-requests: 512
         cuda-graph-max-bs-decode: 32
-        tokenizer-backend: fastokens
         tokenizer-worker-num: 8
