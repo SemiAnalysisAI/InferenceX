@@ -4,6 +4,7 @@ import ctypes
 import hashlib
 import json
 import os
+import subprocess
 import sys
 import time
 import uuid
@@ -89,6 +90,29 @@ def rocm_devices() -> list[str]:
 def gpu_devices() -> list[str]:
     """The visible GPUs in engine order, named as the cluster's power exporter labels them."""
     return rocm_devices() if KFD.exists() else cuda_devices()
+
+
+def gpu_hardware(uuids: list[str]) -> dict:
+    """Each assigned GPU's model, memory and driver as nvidia-smi reports them, or why not."""
+    query = [
+        "nvidia-smi",
+        "--query-gpu=uuid,name,memory.total,driver_version",
+        "--format=csv,noheader,nounits",
+    ]
+    try:
+        listed = subprocess.run(query, check=True, capture_output=True, text=True, timeout=60)
+        rows = {
+            key: rest for key, *rest in (line.split(", ") for line in listed.stdout.splitlines())
+        }
+        gpus = [
+            {"uuid": key, "name": name, "memory_total_mib": int(memory), "driver_version": driver}
+            for key in uuids
+            for name, memory, driver in [rows[key]]
+        ]
+    # A host without the NVIDIA query (ROCm) still serves; the record says why it is empty.
+    except (OSError, subprocess.SubprocessError, LookupError, ValueError) as error:
+        return {"source": query[0], "gpus": None, "unavailable_reason": repr(error)}
+    return {"source": query[0], "gpus": gpus, "unavailable_reason": None}
 
 
 def _recipe_environment(env: dict[str, str]) -> dict[str, str]:
@@ -260,6 +284,7 @@ def serve(
             "serving": {"mode": "closed_loop"},
             "server": {key: facts[key] for key in SERVER_KEYS[runtime] if facts[key] is not None},
             "deployment": layout,
+            "gpu_hardware": gpu_hardware(uuids),
         },
     )
     launch = {

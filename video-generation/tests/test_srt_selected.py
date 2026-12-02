@@ -1,6 +1,7 @@
 """The native YAML route preserves the selected request and model-view contract."""
 
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -70,6 +71,16 @@ def test_selected_server_executes_recipe_command_and_records_selected_environmen
     monkeypatch.setenv("VLLM_OMNI_SERVER_STORAGE__PATH", str(tmp_path / "storage"))
     monkeypatch.setenv("SECRET_TOKEN", "never-record")
     monkeypatch.setenv("VIDEO_CONTAINER_IMAGE", "example/engine:v1@sha256:" + "b" * 64)
+    listed = (
+        "GPU-2, NVIDIA H100 80GB HBM3, 81559, 570.124.06\n"
+        "GPU-9, NVIDIA H100 80GB HBM3, 81559, 570.124.06\n"
+        "GPU-1, NVIDIA H200, 143771, 570.124.06\n"
+    )
+    monkeypatch.setattr(
+        srt_selected.subprocess,
+        "run",
+        lambda query, **_: subprocess.CompletedProcess(query, 0, stdout=listed),
+    )
     output = tmp_path / "server"
     command = (
         [
@@ -135,6 +146,24 @@ def test_selected_server_executes_recipe_command_and_records_selected_environmen
             "vae_tiling": True,
         }
     )
+    assert spec["gpu_hardware"] == {
+        "source": "nvidia-smi",
+        "gpus": [
+            {
+                "uuid": "GPU-1",
+                "name": "NVIDIA H200",
+                "memory_total_mib": 143771,
+                "driver_version": "570.124.06",
+            },
+            {
+                "uuid": "GPU-2",
+                "name": "NVIDIA H100 80GB HBM3",
+                "memory_total_mib": 81559,
+                "driver_version": "570.124.06",
+            },
+        ],
+        "unavailable_reason": None,
+    }
     assert spec["baseline"]["name"] == launch["runtime"] == runtime
     assert spec["baseline"]["revision"] == launch["runtime_revision"] == "a" * 40
     assert spec["baseline"]["argv"] == launch["argv"] == executed[0][1]
@@ -287,6 +316,11 @@ def test_rocm_server_names_hip_devices_by_board_serial(tmp_path, monkeypatch):
     monkeypatch.setattr(srt_selected, "KFD", kfd)
     monkeypatch.setattr(srt_selected, "PCI_DEVICES", tmp_path / "pci")
     monkeypatch.setattr(srt_selected.ctypes, "CDLL", {"libamdhip64.so": Hip()}.__getitem__)
+
+    def no_nvidia_smi(query, **_):
+        raise FileNotFoundError(2, "No such file or directory")
+
+    monkeypatch.setattr(srt_selected.subprocess, "run", no_nvidia_smi)
     executed = []
     monkeypatch.setattr(
         srt_selected.os, "execvpe", lambda file, argv, env: executed.append((argv, env))
@@ -315,6 +349,11 @@ def test_rocm_server_names_hip_devices_by_board_serial(tmp_path, monkeypatch):
     spec = json.loads((output / "spec.json").read_text())
     launch = json.loads((output / "launch.json").read_text())
     assert spec["gpu_uuids"] == launch["gpu_uuids"] == ["PCB-F5", "PCB-05"]
+    assert spec["gpu_hardware"] == {
+        "source": "nvidia-smi",
+        "gpus": None,
+        "unavailable_reason": "FileNotFoundError(2, 'No such file or directory')",
+    }
     assert executed[0][1]["VGBENCH_GPU_UUIDS"] == "PCB-F5,PCB-05"
 
 
