@@ -4,7 +4,8 @@ Cross-engine speed numbers compare only when each engine generated the declared 
 declared way: same resolution, frame count, seed and denoising steps, without step caching,
 quantization, LoRA, sparse attention or reused conditioning. The client cannot observe any of
 that; the engine's log can. The document keeps the log's SHA256, selected server arguments,
-per-request parameters and check results, never log text, paths, hosts or addresses.
+per-request parameters, stage timers and check results, never log text, paths, hosts or
+addresses.
 """
 
 from __future__ import annotations
@@ -92,6 +93,7 @@ _IPC_FALLBACK = "IPC all-to-all (multi-rank) unavailable"
 _SAMPLING = re.compile(r"^\[[^\]\n]*\] Sampling params:\n((?:[ \t]+\w+: .*\n)*)", re.M)
 _FIELD = re.compile(r"^[ \t]+(\w+): (.*)$", re.M)
 _PROGRESS = re.compile(r"(\d+)/(\d+) \[")
+_STAGE = re.compile(r"\[(\w+)\] finished in (\d+\.\d+) seconds")
 # Logged sampling field -> plan.generation key; the seed comes from the client record.
 _PLAN_FIELDS = {
     "width": "width",
@@ -214,10 +216,15 @@ def _requests(text: str, generation: Mapping[str, Any], records: list[dict]) -> 
             "completed": max((step for step, _ in progress), default=None),
             "totals": sorted({total for _, total in progress}),
         }
+        stages = _STAGE.findall(region)
+        timers = {name: float(seconds) for name, seconds in stages}
         attested.append(
             {
                 "slot_id": record.get("slot_id"),
                 "job_id": record["job_id"],
+                # The engine's own pipeline stage timers, recorded and never checked. A stage
+                # logged twice cannot be assigned to one request.
+                "engine_stage_seconds": timers if timers and len(timers) == len(stages) else None,
                 "checks": [
                     _check(
                         "request.server_record",

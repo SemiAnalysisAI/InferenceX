@@ -75,6 +75,38 @@ def test_sglang_log_attests_that_every_request_did_the_declared_work(log, plan, 
     assert "203.0.113.1" not in json.dumps(document)
 
 
+def test_attestation_records_each_request_stage_timers_without_judging_them(tmp_path):
+    fast = {
+        "InputValidationStage": 0.0,
+        "MiniMaxH3PartitionAdmissionStage": 0.0,
+        "MiniMaxH3TextEncodingStage": 0.0597,
+        "MiniMaxH3VisualEncodingStage": 0.0,
+        "MiniMaxH3AudioEncodingStage": 0.0,
+        "MiniMaxH3LatentPreparationStage": 0.0143,
+        "MiniMaxH3TimestepPreparationStage": 0.0002,
+        "MiniMaxH3DenoisingStage": 33.7355,
+        "MiniMaxH3DecodingStage": 0.7746,
+    }
+    first = {
+        **fast,
+        "MiniMaxH3TextEncodingStage": 2.1419,
+        "MiniMaxH3LatentPreparationStage": 0.0125,
+        "MiniMaxH3DenoisingStage": 33.6126,
+        "MiniMaxH3DecodingStage": 0.8338,
+    }
+    stage = "[11-04 11:03:04] [MiniMaxH3DecodingStage] finished in 0.7746 seconds\n"
+    twice = tmp_path / "server.out"
+    twice.write_text(LOG.read_text(encoding="utf-8").replace(stage, stage * 2), encoding="utf-8")
+
+    clean, repeated = (attest("sglang", log, PLAN, RECORDS, "bf16") for log in (LOG, twice))
+
+    assert [
+        [request["engine_stage_seconds"] for request in document["requests"]]
+        for document in (clean, repeated)
+    ] == [[first, fast], [first, None]]
+    assert repeated["valid"] is True
+
+
 def test_attestation_records_where_the_engine_placed_the_weights(tmp_path):
     placement = {
         "dit_cpu_offload": True,
