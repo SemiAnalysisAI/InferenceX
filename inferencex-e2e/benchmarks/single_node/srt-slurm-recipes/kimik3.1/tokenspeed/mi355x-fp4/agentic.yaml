@@ -157,14 +157,14 @@ override_tp8_dcp8_c16:
   roles:
     agg:
       args:
-        max-num-seqs: 12
-        max-cudagraph-capture-size: 12
-        cudagraph-capture-sizes: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+        max-num-seqs: 8
+        max-cudagraph-capture-size: 8
+        cudagraph-capture-sizes: [1, 2, 3, 4, 5, 6, 7, 8]
         kv-parallel-size: 8
         decode-context-parallel-size: 8
         prefill-graph-capture-sizes: [256, 512, 1024, 1536, 2048, 3072]
         prefill-graph-max-tokens: 3072
-        prefill-decode-interval: 32
+        prefill-decode-interval: 80
         # At least 8 decode rounds after every prefill chunk, also once a prompt waited the full interval.
         prefill-decode-min-interval: 8
   benchmark:
@@ -176,15 +176,15 @@ override_tp8_dcp8_c24:
   roles:
     agg:
       args:
-        max-num-seqs: 16
-        max-cudagraph-capture-size: 16
-        cudagraph-capture-sizes: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+        max-num-seqs: 12
+        max-cudagraph-capture-size: 12
+        cudagraph-capture-sizes: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
         kv-parallel-size: 8
         decode-context-parallel-size: 8
         prefill-graph-capture-sizes: [256, 512, 1024, 1536, 2048, 3072]
         prefill-graph-max-tokens: 3072
-        prefill-decode-interval: 32
-        prefill-decode-min-interval: 16
+        prefill-decode-interval: 64
+        prefill-decode-min-interval: 24
         enable-short-prefill-first: true
   benchmark:
     env:
@@ -202,8 +202,8 @@ override_tp8_dcp8_c32:
         decode-context-parallel-size: 8
         prefill-graph-capture-sizes: [256, 512, 1024, 1536, 2048, 3072]
         prefill-graph-max-tokens: 3072
-        prefill-decode-interval: 32
-        prefill-decode-min-interval: 12
+        prefill-decode-interval: 64
+        prefill-decode-min-interval: 24
         enable-short-prefill-first: true
         enable-mixed-batch: true
   benchmark:
@@ -222,11 +222,9 @@ override_tp8_dcp8_c48:
         decode-context-parallel-size: 8
         prefill-graph-capture-sizes: [256, 512, 1024, 1536, 2048, 3072]
         prefill-graph-max-tokens: 3072
-        prefill-decode-interval: 24
+        prefill-decode-interval: 80
         prefill-decode-min-interval: 4
         enable-mixed-batch: true
-        # At 0.95, spilling prefill kernels can miss scratch at peak load; with reclaim off, the queue aborts.
-        gpu-memory-utilization: 0.93
   benchmark:
     env:
       CONC: '48'
