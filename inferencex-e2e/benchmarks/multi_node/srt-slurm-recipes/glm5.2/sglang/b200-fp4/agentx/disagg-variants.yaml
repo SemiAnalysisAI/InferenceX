@@ -58,9 +58,8 @@ base:
         disaggregation-mode: prefill
         disaggregation-transfer-backend: nixl
         tensor-parallel-size: 8
-        data-parallel-size: 8
+        attn-dp-size: 8
         expert-parallel-size: 8
-        enable-dp-attention: true
         enable-dp-lm-head: true
         load-balance-method: total_tokens
         chunked-prefill-size: 65536
@@ -70,7 +69,7 @@ base:
         dsa-decode-backend: trtllm
         moe-runner-backend: flashinfer_cutlass
         fp4-gemm-backend: flashinfer_cutlass
-        enable-flashinfer-allreduce-fusion: true
+        flashinfer-allreduce-fusion-backend: auto
         weight-loader-prefetch-checkpoints: true
         model-loader-extra-config: '{"enable_multithread_load": true}'
         mem-fraction-static: 0.8
@@ -127,7 +126,7 @@ base:
         fp4-gemm-backend: flashinfer_cutlass
         skip-tokenizer-init: true
         stream-interval: 30
-        enable-flashinfer-allreduce-fusion: true
+        flashinfer-allreduce-fusion-backend: auto
         weight-loader-prefetch-checkpoints: true
         model-loader-extra-config: '{"enable_multithread_load": true}'
         disaggregation-decode-extra-slots: 0
@@ -176,7 +175,6 @@ override_1p4d_tp4_c48:
         tensor-parallel-size: 4
         data-parallel-size: 1
         expert-parallel-size: 1
-        enable-dp-attention: false
         enable-dp-lm-head: false
         max-running-requests: 16
         cuda-graph-max-bs-decode: 16
@@ -197,9 +195,8 @@ override_1p1d_c64:
         SGLANG_DISAGGREGATION_ENGINE_INIT_TIMEOUT: '1800'
       args:
         tensor-parallel-size: 8
-        data-parallel-size: 8
+        attn-dp-size: 8
         expert-parallel-size: 8
-        enable-dp-attention: true
         enable-dp-lm-head: true
         max-running-requests: 128
         cuda-graph-max-bs-decode: 128

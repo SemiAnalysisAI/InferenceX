@@ -156,8 +156,7 @@ override_tp8_dp8attn_c32:
     agg:
       args:
         tensor-parallel-size: 8
-        data-parallel-size: 8
-        enable-dp-attention: true
+        attn-dp-size: 8
         enable-dp-lm-head: true
         # Aligns the DP ranks' prefills to cut idle time in the shared MoE passes.
         enable-prefill-delayer: true
