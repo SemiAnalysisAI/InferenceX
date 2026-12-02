@@ -190,7 +190,8 @@ clip stays unscored.
 During execution, the native `recipe.lock.yaml` and the scheduler job record identify
 the submitted configuration. Inspect `logs/video/server/launch.json` for the actual
 argv, environment, and assigned GPU UUIDs. `spec.json` retains the selected model
-and workload. Service startup failures are in `logs/service_video-server.out` and
+and workload and the layout that argv deploys (`deployment`; its `gpu_factors`
+multiply to the GPU count). Service startup failures are in `logs/service_video-server.out` and
 `logs/sweep_<job>.log`. Client failures remain in each cell's `baseline/run.json`.
 Native power failures retain `power-validation.json`. When you report a problem,
 keep the run ID, attempt, source head, executed checkout, recipe fingerprint, and

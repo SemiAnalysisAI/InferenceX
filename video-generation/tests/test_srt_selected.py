@@ -98,6 +98,11 @@ def test_selected_server_executes_recipe_command_and_records_selected_environmen
             "2",
             "--ring",
             "1",
+            "--vae-patch-parallel-size",
+            "2",
+            "--quantization",
+            "fp8",
+            "--vae-use-tiling",
         ]
     )
     srt_selected.serve(
@@ -118,6 +123,17 @@ def test_selected_server_executes_recipe_command_and_records_selected_environmen
         {"tp_size": 1, "ulysses_degree": 2, "dit_cpu_offload": False}
         if runtime == "sglang"
         else {"tp_size": 1, "ulysses_degree": 2}
+    )
+    factors = {"tp_size": 1, "cfg_parallel_size": None, "ulysses_degree": 2, "ring_degree": None}
+    assert {key: value for key, value in spec["deployment"].items() if value is not None} == (
+        {"gpu_factors": factors, "dit_cpu_offload": False}
+        if runtime == "sglang"
+        else {
+            "gpu_factors": {**factors, "ring_degree": 1},
+            "vae_patch_parallel_size": 2,
+            "quantization": "fp8",
+            "vae_tiling": True,
+        }
     )
     assert spec["baseline"]["name"] == launch["runtime"] == runtime
     assert spec["baseline"]["revision"] == launch["runtime_revision"] == "a" * 40
@@ -155,6 +171,9 @@ def test_selected_server_requires_the_recipe_gpus_and_snapshot_path(tmp_path, mo
         srt_selected.serve(plan, runtime="sglang", gpus=4, **kwargs)
     with pytest.raises(ValueError, match="model snapshot path exactly once"):
         srt_selected.serve(plan, runtime="sglang", gpus=2, **{**kwargs, "command": ["python3"]})
+    unfilled = [*kwargs["command"], "--cfg-parallel-size", "2", "--ulysses-degree", "2"]
+    with pytest.raises(ValueError, match="do not multiply to 2 GPUs"):
+        srt_selected.serve(plan, runtime="sglang", gpus=2, **{**kwargs, "command": unfilled})
     assert not (tmp_path / "server").exists()
 
 
@@ -282,7 +301,15 @@ def test_rocm_server_names_hip_devices_by_board_serial(tmp_path, monkeypatch):
         model_path=model,
         gpus=2,
         output=output,
-        command=["/opt/venv/bin/python3", "-m", "evaluator.srt_selected", "serve", str(model)],
+        command=[
+            "/opt/venv/bin/python3",
+            "-m",
+            "evaluator.srt_selected",
+            "serve",
+            str(model),
+            "--ulysses-degree",
+            "2",
+        ],
         model_view="snapshot",
     )
     spec = json.loads((output / "spec.json").read_text())
