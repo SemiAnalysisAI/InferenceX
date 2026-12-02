@@ -16,6 +16,8 @@
 # The chat template's only thinking switch is enable_thinking (default on; false closes
 # the reasoning block). Dispatch with -f 'thinking-kwargs={"enable_thinking": true}'.
 # Sampling follows generation_config.json: temperature 1.0, top_p 0.99, both modes.
+# Thinking is a per-request chat_template_kwargs setting, so each DSpark level starts
+# ONE server and benchmarks every thinking mode against it (8 starts, not 16).
 #
 # Usage (inside vllm/vllm-openai:amazon-fmr-ergo, on a B300 node):
 #   export MODEL=Amazon-FMR/Ergo-mxfp8
@@ -91,9 +93,9 @@ nvidia-smi
 # Ergo is not staged: CI points MODEL_PATH at the writable download root, so the first
 # run downloads the 1.17 TB checkpoint there and later runs reuse it.
 if [[ -n "${MODEL_PATH:-}" ]]; then
-    if [[ ! -d "$MODEL_PATH" || -z "$(ls -A "$MODEL_PATH" 2>/dev/null)" ]]; then
-        hf download "$MODEL" --local-dir "$MODEL_PATH"
-    fi
+    # Always call hf download: it skips complete files and resumes partial ones, so a run
+    # cancelled mid-download does not leave later runs serving a truncated checkpoint.
+    hf download "$MODEL" --local-dir "$MODEL_PATH" || { echo "CRITICAL: download of $MODEL failed"; exit 1; }
 else
     if [[ "$SERVE_MODEL" != /* ]]; then hf download "$SERVE_MODEL"; fi
 fi
@@ -103,9 +105,7 @@ fi
 DRAFT_DIR="/workspace/draft_models"
 mkdir -p "$DRAFT_DIR"
 DRAFT_MODEL_PATH="$DRAFT_DIR/${DRAFT_MODEL##*/}"
-if [[ ! -d "$DRAFT_MODEL_PATH" || -z "$(ls -A "$DRAFT_MODEL_PATH" 2>/dev/null)" ]]; then
-    hf download "$DRAFT_MODEL" --local-dir "$DRAFT_MODEL_PATH"
-fi
+hf download "$DRAFT_MODEL" --local-dir "$DRAFT_MODEL_PATH" || { echo "CRITICAL: download of $DRAFT_MODEL failed"; exit 1; }
 
 # Some nodes run another service on the default port; serve on a free one instead.
 if ! python3 -c 'import socket, sys; socket.socket().bind(("0.0.0.0", int(sys.argv[1])))' "$PORT" 2>/dev/null; then
@@ -187,7 +187,7 @@ trap 'cleanup_server' EXIT
 
 declare -A AL_RESULT
 
-run_cell() {
+bench_mode() {
     local mode="$1" mtp="$2"
     local think_args=()
     local temperature="$TEMPERATURE"
@@ -201,9 +201,54 @@ run_cell() {
         fi
     fi
 
+    local acc_before drf_before acc_after drf_after
+    acc_before=$(fetch_metric "$PORT" "vllm:spec_decode_num_accepted_tokens_total")
+    drf_before=$(fetch_metric "$PORT" "vllm:spec_decode_num_drafts_total")
+
+    python3 "$BENCH_DRIVER" \
+        --model "$SERVE_MODEL" \
+        --port "$PORT" \
+        --dataset-name speed_bench \
+        --dataset-path "$SPEEDBENCH_DIR" \
+        --speed-bench-category "$CATEGORY" \
+        --speed-bench-output-len "$SPEEDBENCH_OUTPUT_LEN" \
+        --num-prompts -1 \
+        --max-concurrency "$CONCURRENCY" \
+        --save-result \
+        --save-detailed \
+        --result-dir "$RESULTS_DIR" \
+        --result-filename "speedbench_${mode}_mtp${mtp}" \
+        --trust-remote-code \
+        --temperature "$temperature" \
+        --top-p "$TOP_P" \
+        "${think_args[@]}"
+    local bench_rc=$?
+    if [[ $bench_rc -ne 0 ]]; then
+        echo "  -> benchmark client exited rc=$bench_rc (thinking=$mode dspark=$mtp); cell will be N/A"
+        AL_RESULT["${mode}_${mtp}"]="N/A"
+        return
+    fi
+
+    acc_after=$(fetch_metric "$PORT" "vllm:spec_decode_num_accepted_tokens_total")
+    drf_after=$(fetch_metric "$PORT" "vllm:spec_decode_num_drafts_total")
+
+    local delta_acc delta_drf al
+    delta_acc=$(awk "BEGIN {printf \"%d\", $acc_after - $acc_before}")
+    delta_drf=$(awk "BEGIN {printf \"%d\", $drf_after - $drf_before}")
+    if [[ "$delta_drf" -gt 0 ]]; then
+        al=$(awk "BEGIN {printf \"%.2f\", 1 + ($delta_acc / $delta_drf)}")
+    else
+        al="N/A"
+    fi
+    echo "  -> thinking=$mode DSPARK=$mtp AL=$al (accepted=$delta_acc drafts=$delta_drf)"
+    AL_RESULT["${mode}_${mtp}"]="$al"
+}
+
+run_level() {
+    local mtp="$1" mode
     echo ""
     echo "=========================================="
-    echo "  Cell: thinking=$mode  DSPARK=$mtp  category=$CATEGORY"
+    echo "  Level: DSPARK=$mtp  thinking=[$THINKING_MODES]  category=$CATEGORY"
     echo "=========================================="
 
     local serve_args=(
@@ -232,68 +277,27 @@ run_cell() {
         --draft-kv-pool
     )
 
-    local server_log="$RESULTS_DIR/server_${mode}_mtp${mtp}.log"
+    local server_log="$RESULTS_DIR/server_mtp${mtp}.log"
     vllm serve "$SERVE_MODEL" "${serve_args[@]}" > "$server_log" 2>&1 &
     SERVER_PID=$!
 
     if ! PYTHONSAFEPATH=1 PYTHONPATH="$repo_root${PYTHONPATH:+:$PYTHONPATH}" python3 -m infx.bench wait \
             --url "http://0.0.0.0:${PORT}/health" --pid "$SERVER_PID" --log "$server_log"; then
-        echo "  -> server failed to start (thinking=$mode dspark=$mtp), recording N/A"
-        AL_RESULT["${mode}_${mtp}"]="N/A"
+        echo "  -> server failed to start (dspark=$mtp), recording N/A for every mode"
+        for mode in $THINKING_MODES; do AL_RESULT["${mode}_${mtp}"]="N/A"; done
         cleanup_server
         return
     fi
 
-    local acc_before drf_before acc_after drf_after
-    acc_before=$(fetch_metric "$PORT" "vllm:spec_decode_num_accepted_tokens_total")
-    drf_before=$(fetch_metric "$PORT" "vllm:spec_decode_num_drafts_total")
-
-    python3 "$BENCH_DRIVER" \
-        --model "$SERVE_MODEL" \
-        --port "$PORT" \
-        --dataset-name speed_bench \
-        --dataset-path "$SPEEDBENCH_DIR" \
-        --speed-bench-category "$CATEGORY" \
-        --speed-bench-output-len "$SPEEDBENCH_OUTPUT_LEN" \
-        --num-prompts -1 \
-        --max-concurrency "$CONCURRENCY" \
-        --save-result \
-        --save-detailed \
-        --result-dir "$RESULTS_DIR" \
-        --result-filename "speedbench_${mode}_mtp${mtp}" \
-        --trust-remote-code \
-        --temperature "$temperature" \
-        --top-p "$TOP_P" \
-        "${think_args[@]}"
-    local bench_rc=$?
-    if [[ $bench_rc -ne 0 ]]; then
-        echo "  -> benchmark client exited rc=$bench_rc (thinking=$mode dspark=$mtp); cell will be N/A"
-        AL_RESULT["${mode}_${mtp}"]="N/A"
-        cleanup_server
-        return
-    fi
-
-    acc_after=$(fetch_metric "$PORT" "vllm:spec_decode_num_accepted_tokens_total")
-    drf_after=$(fetch_metric "$PORT" "vllm:spec_decode_num_drafts_total")
-
-    local delta_acc delta_drf al
-    delta_acc=$(awk "BEGIN {printf \"%d\", $acc_after - $acc_before}")
-    delta_drf=$(awk "BEGIN {printf \"%d\", $drf_after - $drf_before}")
-    if [[ "$delta_drf" -gt 0 ]]; then
-        al=$(awk "BEGIN {printf \"%.2f\", 1 + ($delta_acc / $delta_drf)}")
-    else
-        al="N/A"
-    fi
-    echo "  -> thinking=$mode DSPARK=$mtp AL=$al (accepted=$delta_acc drafts=$delta_drf)"
-    AL_RESULT["${mode}_${mtp}"]="$al"
+    for mode in $THINKING_MODES; do
+        bench_mode "$mode" "$mtp"
+    done
 
     cleanup_server
 }
 
-for mode in $THINKING_MODES; do
-    for mtp in $MTP_LIST; do
-        run_cell "$mode" "$mtp"
-    done
+for mtp in $MTP_LIST; do
+    run_level "$mtp"
 done
 
 emit_mode_block() {
