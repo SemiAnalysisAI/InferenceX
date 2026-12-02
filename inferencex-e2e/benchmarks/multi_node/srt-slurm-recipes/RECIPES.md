@@ -13,7 +13,7 @@ Store every recipe at `<model-prefix>/<engine>/<gpu>-<precision>/<workload>/<rec
 ```text
 dsr1/sglang/b200-fp4/8k1k/disagg-stp-mtp-variants.yaml
 glm5.2/sglang/h200-fp8/agentx/disagg-1p1d-pcp8-tp8-dp8-mtp6-hicache.yaml
-qwen3.5/trtllm/gb300-fp4/agentx/disagg-variants.yaml
+glm5.2/trtllm/gb300-fp4/agentx/disagg-variants.yaml
 ```
 
 - Use the master config's `model-prefix` and `precision` labels. Engines are `sglang`, `vllm`, `trtllm`, `atom`, and `tilert`. Frontend selection remains explicit inside the recipe. Hardware directories use GPU types such as `b200` and `gb300`, rather than cluster names.
@@ -114,7 +114,7 @@ The planner selects variants without srtctl ([`variants.py`](../../../infx/srt_s
 uv run python -m infx.matrix.changed --base origin/main
 ```
 
-The base matrix comes from the base revision's own generator, and both sides are fingerprinted under their own recipes. Each listed key shows its point counts and the points (fingerprint and concurrency) that were added or removed. `--config-files` limits the comparison, and `--json` prints a machine-readable report.
+The base matrix comes from the base revision's own generator, and each side is fingerprinted by its own code under its own recipes. Each listed key shows its point counts and the points (fingerprint and concurrency) that were added or removed. `--config-files` limits the comparison, and `--json` prints a machine-readable report.
 
 ## Migration and validation
 
