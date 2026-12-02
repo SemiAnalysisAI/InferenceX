@@ -136,10 +136,11 @@ Inspect the run's artifacts:
 - Each cell's `gpu/c*/attestation.json` checks, from the engine's own startup
   arguments and log, that every request ran the declared shape, seed, and denoising
   steps without step caching, quantization, LoRA, or sparse attention. A failed
-  attestation leaves the cell unverified.
+  attestation leaves the cell unverified. A vLLM-Omni log shows less: its attestation
+  checks quantization and each request, and lists the rest under `server.declared_only`.
 - Each cell's `metrics.time_breakdown` in `serving-smoke.json` says where a clip's
   time goes, by source: client-measured segment medians, the engine's own stage
-  timers (null with a reason for an engine without a log policy; they do not sum to
+  timers (null with a reason when the engine's log carries none; they do not sum to
   the client latency), and the cold start, with the warmup clip beside the steady
   median. It gates nothing.
 
