@@ -279,6 +279,70 @@ def _completion(run: dict) -> dict:
     }
 
 
+# Slurm's own verdict on the allocation: a host-memory kill, or a node the job lost.
+_SLURM_FAILURES = {
+    "OUT_OF_MEMORY": "out-of-memory",
+    "NODE_FAIL": "infrastructure",
+    "BOOT_FAIL": "infrastructure",
+    "PREEMPTED": "infrastructure",
+}
+# srt-slurm's two messages for a server that never passes its readiness probe.
+_START_FAILURES = {
+    "before its readiness probe passed": "engine-start-failed",
+    "was not ready within": "engine-start-timeout",
+}
+_REQUEST_FAILURES = {
+    "timed_out": "request-timeout",
+    "invalid_media": "invalid-media",
+    "provider_failed": "request-failed",
+    "provider_cancelled": "request-failed",
+    "transport_error": "request-failed",
+    "validation_error": "request-failed",
+}
+
+
+def _first_line(log: Path, *parts: str) -> str | None:
+    """The first line of ``log`` holding every part, ignoring case; None if none or unreadable."""
+    try:
+        with log.open(errors="replace") as stream:
+            for line in stream:
+                if all(part in line.lower() for part in parts):
+                    return line.strip()[:500]
+    except OSError:
+        pass
+    return None
+
+
+def _failure(slurm_job: dict, server_log: Path, runs: dict[int, dict]) -> dict:
+    """Why a failed job failed, by the first evidence on disk that names a cause.
+
+    No Slurm job, Slurm's state, an out-of-memory line in the server log, srt-slurm's readiness
+    message, then the first request that gave no valid clip. Without any of them the class is
+    unknown.
+    """
+    if slurm_job["job_id"] is None:
+        return {"class": "not-submitted", "evidence": "no Slurm job was recorded"}
+    raw = slurm_job["raw"]
+    if slurm_class := _SLURM_FAILURES.get(raw.partition("|")[0]):
+        return {"class": slurm_class, "evidence": f"slurm state {raw}"}
+    if line := _first_line(server_log, "out of memory"):
+        return {"class": "out-of-memory", "evidence": f"{server_log.name}: {line}"}
+    sweep_log = server_log.with_name(f"sweep_{slurm_job['job_id']}.log")
+    for message, start_class in _START_FAILURES.items():
+        if line := _first_line(sweep_log, "services[video-server]", message):
+            return {"class": start_class, "evidence": f"{sweep_log.name}: {line}"}
+    for concurrency, run in runs.items():
+        for record in run.get("records") or []:
+            outcome = record.get("outcome")
+            if outcome in _REQUEST_FAILURES:
+                error = f": {record['error']}" if record.get("error") else ""
+                return {
+                    "class": _REQUEST_FAILURES[outcome],
+                    "evidence": f"c{concurrency} {record.get('slot_id')}: {outcome}{error}",
+                }
+    return {"class": "unknown", "evidence": None}
+
+
 def build_bundle(
     *,
     video_dir: Path,
@@ -312,6 +376,7 @@ def build_bundle(
     failures: list[str] = []
     cells = []
     measured: dict[int, bool] = {}  # concurrency -> complete with valid power, before attestation
+    runs: dict[int, dict] = {}
     declared_path = workspace / "video-identity.json"
     declared = read_object(declared_path) if declared_path.is_file() else None
     plan = declared["workload_plan"] if declared else None
@@ -337,7 +402,7 @@ def build_bundle(
             cells.append(cell)
             continue
         shutil.copytree(source_cell / "baseline", target / "baseline", dirs_exist_ok=True)
-        run = read_object(target / "baseline" / "run.json")
+        run = runs[concurrency] = read_object(target / "baseline" / "run.json")
         configuration = run.get("configuration") or {}
         identity = {
             "plan_sha256": run.get("plan_sha256"),
@@ -471,6 +536,7 @@ def build_bundle(
     # REQUIRE_POWER (the launcher's call).
     status = "complete" if cells and all(c["status"] == "complete" for c in cells) else "failed"
     power_verified = bool(cells) and all(measured.get(c["concurrency"], False) for c in cells)
+    failure = None if status == "complete" else _failure(slurm_job, server_log, runs)
     ci = _ci_context(environ)
     identity = identity or {"plan_sha256": None, "engine": None}
     artifact_name = environ.get("VIDEO_ARTIFACT_NAME")
@@ -503,6 +569,7 @@ def build_bundle(
             )
         },
         "failures": failures,
+        "failure": failure,
     }
     write_json(output / "serving-smoke.json", matrix)
     ci_state = {
@@ -530,6 +597,7 @@ def build_bundle(
         "status": status,
         "power_verified": power_verified,
         "failures": failures,
+        "failure": failure,
     }
     write_json(output / "ci.json", ci_state)
     evidence = {
@@ -571,4 +639,5 @@ def build_bundle(
             for c in cells
         ],
         "failures": failures,
+        "failure": failure,
     }

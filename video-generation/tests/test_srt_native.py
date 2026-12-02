@@ -332,7 +332,7 @@ def test_bundle_joins_cells_power_and_identity_into_the_app_layout(tmp_path):
     ]
     assert matrix["completion"]["valid"] == 8 and matrix["scheduled"] == 8
     assert (manifest["run_id"], manifest["run_attempt"], ci["run_id"]) == ("123", "2", "123")
-    assert ci["phase"] == "complete"
+    assert ci["phase"] == "complete" and ci["failure"] is None
     assert (
         manifest["git_commit"] == ci["source_sha"] and manifest["workload_plan"] == matrix["plan"]
     )
@@ -477,6 +477,99 @@ def test_bundle_marks_a_missing_or_short_cell_failed(tmp_path):
     assert cells[1]["status"] == "failed" and cells[1]["completion"]["valid"] == 3
     assert cells[4]["status"] == "failed" and "run" not in cells[4]
     assert any("c4: run.json missing" in f for f in result["failures"])
+
+
+READINESS = "(http GET :30283/health); see /out/77/logs/service_video-server.out"
+
+
+@pytest.mark.parametrize(
+    "source,text,expected",
+    [
+        ("slurm", "OUT_OF_MEMORY|0:125", ("out-of-memory", "slurm state OUT_OF_MEMORY|0:125")),
+        ("slurm", "NODE_FAIL|1:0", ("infrastructure", "slurm state NODE_FAIL|1:0")),
+        ("slurm", "FAILED|1:0", ("unknown", None)),
+        (
+            "server",
+            "torch.OutOfMemoryError: CUDA out of memory. Tried to allocate 2.00 GiB.",
+            (
+                "out-of-memory",
+                "service_video-server.out: torch.OutOfMemoryError: CUDA out of memory. "
+                "Tried to allocate 2.00 GiB.",
+            ),
+        ),
+        (
+            "sweep",
+            "RuntimeError: services[video-server] exited with code 1 on node before its "
+            f"readiness probe passed {READINESS}",
+            (
+                "engine-start-failed",
+                "sweep_77.log: RuntimeError: services[video-server] exited with code 1 on node "
+                f"before its readiness probe passed {READINESS}",
+            ),
+        ),
+        (
+            "sweep",
+            f"RuntimeError: services[video-server] on node was not ready within 1800s {READINESS}",
+            (
+                "engine-start-timeout",
+                "sweep_77.log: RuntimeError: services[video-server] on node was not ready within "
+                f"1800s {READINESS}",
+            ),
+        ),
+        (
+            "timed_out",
+            "attempt timed out; server completion may be unknown",
+            (
+                "request-timeout",
+                "c1 measurement-r001-c004: timed_out: attempt timed out; server completion may "
+                "be unknown",
+            ),
+        ),
+        (
+            "provider_failed",
+            "provider job reported failed; provider text omitted",
+            (
+                "request-failed",
+                "c1 measurement-r001-c004: provider_failed: provider job reported failed; "
+                "provider text omitted",
+            ),
+        ),
+        ("invalid_media", None, ("invalid-media", "c1 measurement-r001-c004: invalid_media")),
+    ],
+)
+def test_failed_bundle_names_its_failure_class_from_evidence_on_disk(
+    tmp_path, source, text, expected
+):
+    logs, workspace = _native_job(tmp_path, concurrencies=(1,))
+    run = _run(1, valid=3)
+    if source == "slurm":
+        job = {"job_id": "77", "state": "failed", "raw": text, "alloc_tres": None}
+        (logs / "power/native-job-status.json").write_text(json.dumps(job))
+    elif source == "server":
+        with (logs / "service_video-server.out").open("a") as stream:
+            stream.write(text + "\n")
+    elif source == "sweep":
+        (logs / "sweep_77.log").write_text(f"ERROR Error during sweep\n{text}\n")
+    else:
+        slot = {"slot_id": "measurement-r001-c004", "phase": "measurement", "attempted": True}
+        run["records"].append({**slot, "status": "failed", "outcome": source, "error": text})
+    (logs / "video/gpu/c1/baseline/run.json").write_text(json.dumps(run))
+    output = tmp_path / "h3-results"
+    result = srt_bundle.build_bundle(
+        video_dir=logs / "video",
+        power_dir=logs / "power",
+        server_log=logs / "service_video-server.out",
+        precision="bf16",
+        workspace=workspace,
+        result_filename="r",
+        concurrencies=[1],
+        output=output,
+        environ={"PATH": os.environ["PATH"], "GITHUB_SHA": "b" * 40},
+    )
+    failure = dict(zip(("class", "evidence"), expected, strict=True))
+    assert result["status"] == "failed"
+    assert json.loads((output / "ci.json").read_text())["failure"] == failure
+    assert json.loads((output / "serving-smoke.json").read_text())["failure"] == failure
 
 
 def test_bundle_refuses_an_unknown_executed_commit(tmp_path):
@@ -637,6 +730,7 @@ def test_startup_failure_preserves_declared_plan_and_engine_identity(tmp_path, s
     manifest = json.loads((output / "manifest.json").read_text())
     matrix = json.loads((output / "serving-smoke.json").read_text())
     assert result["status"] == "failed" and result["power_verified"] is False
+    assert matrix["failure"] == {"class": "not-submitted", "evidence": "no Slurm job was recorded"}
     assert {key: manifest[key] for key in identity} == identity
     assert manifest["workload_size"] == staged_size.get("workload_size")
     assert matrix["engine"] == identity["engine"] and matrix["plan"] == identity["workload_plan"]

@@ -116,6 +116,13 @@ Every job also retains its bound plan and engine identity before startup; failed
 startup bundles retain that declaration and cannot pass qualification.
 Power producer/exporter provenance is copied before the bundle is hashed.
 
+A failed bundle's `serving-smoke.json` and `ci.json` carry `failure`: a `class` and the
+`evidence` line it was read from. The classes are `not-submitted`, `out-of-memory`,
+`infrastructure`, `engine-start-failed`, `engine-start-timeout`, `request-timeout`,
+`request-failed`, `invalid-media` and `unknown`. `_failure` in
+[`srt_bundle.py`](../../video-generation/evaluator/srt_bundle.py) holds the evidence each
+class needs; a failure with none of it is `unknown`.
+
 A video scenario lists the GPU counts it deliberately leaves out under `not-run`, each with a
 `reason` (`exceeds-gpu-memory`, `exceeds-request-time-limit` or `unsupported-by-engine`) and a
 `note`. A listed count cannot also be in `search-space`. The plan copies them to
