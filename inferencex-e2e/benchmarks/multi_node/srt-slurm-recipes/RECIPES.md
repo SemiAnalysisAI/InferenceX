@@ -145,10 +145,10 @@ Append a new entry to the physical end of `perf-changelog.yaml`, covering the li
 
 ## K3.1 Pro DI
 
-The `kimik31-di-*` points in `configs/amd-master.yaml` pin the same public image for
+The `kimik3.1-fp4-mi355x-vllm-agentic-disagg-mtp-*` points in `configs/amd-master.yaml` pin the same public image for
 P, D, the router and the UMBP master. No serving source is patched during setup.
-`kimik31-di-latency` selects the two variants in `disagg-latency-variants.yaml`;
-`kimik31-di-umbp` selects the four variants in `disagg-umbp-variants.yaml`.
+`kimik3.1-fp4-mi355x-vllm-agentic-disagg-mtp-latency` selects the two variants in `disagg-latency-variants.yaml`;
+`kimik3.1-fp4-mi355x-vllm-agentic-disagg-mtp-umbp` selects the four variants in `disagg-umbp-variants.yaml`.
 
 | Variant | Topology | Concurrency | D max sequences | Draft tokens | Offload |
 |---|---|---:|---:|---:|---|
@@ -162,7 +162,7 @@ P, D, the router and the UMBP master. No serving source is patched during setup.
 From `inferencex-e2e/`, inspect the fully bound recipes before submission:
 
 ```bash
-uv run --extra recipes infx generate --config-key 'kimik31-di-*' --output-dir /tmp/k31-di-recipes
+uv run --extra recipes infx generate --config-key 'kimik3.1-fp4-mi355x-vllm-agentic-disagg-mtp-*' --output-dir /tmp/k31-di-recipes
 ```
 
 Performance uses the released DSpark golden curve (K4: 3.46, K7: 4.16) and
@@ -172,12 +172,18 @@ set `decode_cudagraph_capture_request_sizes=[]`; the c8 P role runs eager. The c
 `ROCPROFILER_REGISTER_ENABLED=0` on both roles and uses `write_prefill_dcp_size=8`
 on D for P DCP8 to D DCP1 transfer.
 
-`k31-pro-di.sh` prepares caches and, for UMBP points, starts the pool with
-`k31-pro-di-umbp-pool.sh`. Each UMBP worker node needs 1799 GB of 2 MiB HugeTLB-backed
-DRAM plus two 2 GiB scratch arenas. Anonymous-page fallback is disabled. The
-`k31-worker-bin/vllm` wrapper raises soft memlock to the hard limit before starting native vLLM. These requirements target the declared `mi355x-amds` cluster.
-A native `before_workers` service reserves hugepages on worker nodes and restores
-the prior reservation on exit; the cluster owns host preparation and RAPL access.
+A host-native `before_workers` service enables madvise THP when the host has it
+set to `never`, then runs `sync`, drops page caches and compacts memory once on
+each worker node. The cluster's host setup and RAPL hooks remain unchanged.
+
+`k31-pro-di.sh` prepares caches and starts `k31-pro-di-umbp-pool.sh` for UMBP
+points. Each pool uses 1799 GB of DRAM and two 2 GiB scratch arenas, with
+`UMBP_HOST_USE_THP=1`, prefaulting enabled, and explicit HugeTLB allocation
+disabled. No `vm.nr_hugepages` reservation is needed. The pool process inherits
+these settings and logs THP coverage; its `smaps_rollup` is retained at readiness.
+Partial THP coverage uses 4 KiB MR accounting and is visible in the native warning.
+The 512 GiB MR cap is for fully THP-backed buffers. The worker wrapper raises soft
+memlock to the hard limit, and the pool keeps `MORI_IO_QP_MAX_RD_ATOMIC=1`.
 
 The c16 point uses MoRIIO WRITE without CPU offload, P GMU 0.94 and D GMU 0.95,
 D sequence limit 2 and graph sizes [8, 16]. P uses consistent hashing; D uses

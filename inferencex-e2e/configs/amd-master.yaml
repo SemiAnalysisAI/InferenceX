@@ -1519,8 +1519,8 @@ h3-bf16-mi355x-vllm-omni-video:
             srt-recipe: video/agg-ulysses.yaml
             conc-list: [1]
 
-kimik31-di-latency:
-  image: vllm/vllm-openai-rocm:kimi-k31-dbbc9e3@sha256:722f6795dc2734ba5d9a95b60df55337611032bae320c302adc7eea8c1eccebb
+kimik3.1-fp4-mi355x-vllm-agentic-disagg-mtp-latency:
+  image: vllm/vllm-openai-rocm:kimi-k31-278c367@sha256:b600bb42f82e3ce0102eb10a8deb80d83b7f4f300da19e65271b828e1925b6d2
   model: moonshotai/Kimi-K3.1-Pro
   model-prefix: kimik3.1
   runner: cluster:mi355x-amds
@@ -1580,8 +1580,8 @@ kimik31-di-latency:
           dcp-size: 1
           ep: 1
           dp-attn: false
-kimik31-di-umbp:
-  image: vllm/vllm-openai-rocm:kimi-k31-dbbc9e3@sha256:722f6795dc2734ba5d9a95b60df55337611032bae320c302adc7eea8c1eccebb
+kimik3.1-fp4-mi355x-vllm-agentic-disagg-mtp-umbp:
+  image: vllm/vllm-openai-rocm:kimi-k31-278c367@sha256:b600bb42f82e3ce0102eb10a8deb80d83b7f4f300da19e65271b828e1925b6d2
   model: moonshotai/Kimi-K3.1-Pro
   model-prefix: kimik3.1
   runner: cluster:mi355x-amds

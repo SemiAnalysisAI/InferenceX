@@ -235,6 +235,23 @@ base:
       AIPERF_USE_DYNAMO_CONV_AWARE_ROUTING: '0'
       AIPERF_EXPERIMENTAL_FAST: '0'
   setup_script: k31-pro-di.sh
+  services:
+  - name: host-memory
+    type: generic
+    host_native: true
+    placement:
+      node: workers
+    start: before_workers
+    critical: true
+    inherit_discovery_env: false
+    command:
+    - bash
+    - -c
+    - exec bash "${GITHUB_WORKSPACE}/benchmarks/multi_node/srt-slurm-recipes/configs/k31-host-memory.sh"
+    readiness:
+      log:
+        pattern: K31 host memory ready
+      timeout_seconds: 1800
   environment:
     KV_OFFLOADING: none
     KV_P2P_TRANSFER: moriio

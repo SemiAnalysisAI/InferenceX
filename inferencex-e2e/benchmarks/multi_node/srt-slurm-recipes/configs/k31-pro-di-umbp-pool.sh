@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 set -eo pipefail
 source /infmax-workspace/benchmarks/check_env.sh
-check_env_vars MORI_RDMA_TC MORI_IO_TC MORI_IO_TC_DISABLE HEAD_NODE_IP NCCL_SOCKET_IFNAME NCCL_IB_HCA UMBP_ENDPOINT UMBP_DRAM_CAPACITY UMBP_DISTRIBUTED_DRAM_PAGE_SIZE UMBP_DRAM_USE_HUGEPAGES UMBP_DRAM_HUGEPAGE_SIZE UMBP_DRAM_NUMA_NODE UMBP_DRAM_MAX_MR_BYTES UMBP_POOL_MAX_RD_ATOMIC
+check_env_vars MORI_RDMA_TC MORI_IO_TC MORI_IO_TC_DISABLE HEAD_NODE_IP NCCL_SOCKET_IFNAME NCCL_IB_HCA UMBP_ENDPOINT UMBP_DRAM_CAPACITY UMBP_DISTRIBUTED_DRAM_PAGE_SIZE UMBP_DRAM_USE_HUGEPAGES UMBP_DRAM_NUMA_NODE UMBP_DRAM_MAX_MR_BYTES UMBP_POOL_MAX_RD_ATOMIC UMBP_HOST_USE_THP UMBP_DRAM_PREFAULT MORI_UMBP_LOG_LEVEL
 check_env_vars UMBP_DISTRIBUTED_RANGED_SCRATCH_BYTES UMBP_DISTRIBUTED_RANGED_SCRATCH_USE_HUGEPAGES UMBP_ALLOW_4K_FALLBACK
 check_env_vars UMBP_DISTRIBUTED_RANGED_SCRATCH_NUMA UMBP_POOL_NIC_IDX UMBP_POOL_NICS_PER_TRANSFER
 check_env_vars UMBP_DISTRIBUTED_CACHE_REMOTE_FETCHES UMBP_DISTRIBUTED_RANGED_LOCALITY_PREFETCH UMBP_DISTRIBUTED_RANGED_WHOLE_OBJECT_CACHE
 [[ $UMBP_DISTRIBUTED_CACHE_REMOTE_FETCHES == 0 && $UMBP_DISTRIBUTED_RANGED_LOCALITY_PREFETCH == 0 && $UMBP_DISTRIBUTED_RANGED_WHOLE_OBJECT_CACHE == 0 ]]
-[[ $UMBP_DISTRIBUTED_RANGED_SCRATCH_USE_HUGEPAGES == 1 && $UMBP_ALLOW_4K_FALLBACK == 0 ]]
+[[ $UMBP_HOST_USE_THP == 1 && $UMBP_DRAM_PREFAULT == 1 ]]
+[[ $UMBP_DRAM_USE_HUGEPAGES == 0 && $UMBP_DISTRIBUTED_RANGED_SCRATCH_USE_HUGEPAGES == 0 ]]
 [[ $UMBP_DISTRIBUTED_RANGED_SCRATCH_NUMA == 1 ]]
 [[ $UMBP_POOL_MAX_RD_ATOMIC == 1 ]]
 printf 'RDMA traffic class: MORI_RDMA_TC=%s MORI_IO_TC=%s MORI_IO_TC_DISABLE=%s\n' "$MORI_RDMA_TC" "$MORI_IO_TC" "$MORI_IO_TC_DISABLE"
@@ -33,19 +34,7 @@ export UMBP_IO_ENGINE_PORT=25300
 export UMBP_PEER_SERVICE_PORT=25200
 export UMBP_STANDALONE_ADDRESS="unix://$UMBP_ENDPOINT"
 export IBDEVICES="$NCCL_IB_HCA"
-[[ $UMBP_DRAM_USE_HUGEPAGES == 1 && $UMBP_DRAM_HUGEPAGE_SIZE == 2097152 ]]
 (( UMBP_DRAM_MAX_MR_BYTES > 0 && UMBP_DRAM_MAX_MR_BYTES <= 549755813888 ))
-page_kb=$(awk '/^Hugepagesize:/ {print $2}' /proc/meminfo)
-free_pages=$(awk '/^HugePages_Free:/ {print $2}' /proc/meminfo)
-reserved_pages=$(awk '/^HugePages_Rsvd:/ {print $2}' /proc/meminfo)
-(( page_kb * 1024 == UMBP_DRAM_HUGEPAGE_SIZE ))
-(( (free_pages - reserved_pages) * page_kb * 1024 >= UMBP_DRAM_CAPACITY + 2 * UMBP_DISTRIBUTED_RANGED_SCRATCH_BYTES ))
-IFS=',' read -r -a numa_nodes <<< "$UMBP_DRAM_NUMA_NODE"
-for numa_node in "${numa_nodes[@]}"; do
-    [[ $numa_node =~ ^[0-9]+$ ]]
-    read -r numa_free < "/sys/devices/system/node/node${numa_node}/hugepages/hugepages-2048kB/free_hugepages"
-    (( numa_free * 2097152 >= (UMBP_DRAM_CAPACITY + ${#numa_nodes[@]} - 1) / ${#numa_nodes[@]} ))
-done
 [[ ! -e $UMBP_ENDPOINT ]]
 mkdir -p "$(dirname "$UMBP_ENDPOINT")"
 log_dir=$(mktemp -d /private-state/umbp-pool-XXXXXX)
@@ -58,41 +47,25 @@ log_dir=$(mktemp -d /private-state/umbp-pool-XXXXXX)
 server_pid=$!
 tail --pid="$server_pid" -n +1 -F "$log_dir/server.log" &
 printf '%s\n' "$server_pid" > "$log_dir/server.pid"
-for ((attempt=0; attempt<900; attempt++)); do
+deadline=$((SECONDS + 900))
+while (( SECONDS < deadline )); do
     kill -0 "$server_pid"
-    if [[ -S $UMBP_ENDPOINT ]]; then
+    if [[ -S $UMBP_ENDPOINT ]] && timeout 30 /opt/runtime-venv/bin/python - <<'PY'
+import os
+from mori.cpp import UMBPClient, UMBPConfig, UMBPStandaloneProcessConfig
+
+config = UMBPConfig()
+standalone = UMBPStandaloneProcessConfig()
+standalone.address = os.environ["UMBP_STANDALONE_ADDRESS"]
+standalone.auto_start = False
+standalone.startup_timeout_ms = 2000
+config.standalone_process = standalone
+client = UMBPClient(config)
+PY
+    then
         cat "/proc/$server_pid/limits" > "$log_dir/server.limits"
-        cat "$log_dir/server.limits"
-        if grep -Eq 'falling back to.*4 KiB|4096-byte pages' "$log_dir/server.log"; then
-            echo "UMBP fell back from HugeTLB; inspect $log_dir/server.log" >&2
-            kill -TERM "$server_pid"
-            exit 1
-        fi
-        if ! grep -q '2097152-byte pages' "$log_dir/server.log"; then
-            echo "UMBP did not confirm 2 MiB backing; inspect $log_dir/server.log" >&2
-            kill -TERM "$server_pid"
-            exit 1
-        fi
-        if ! grep -Eq 'ranged scratch:.*by NUMA node.*2048 KiB pages \(hugetlb\)' "$log_dir/server.log"; then
-            echo "UMBP scratch did not confirm NUMA HugeTLB backing; inspect $log_dir/server.log" >&2
-            kill -TERM "$server_pid"
-            exit 1
-        fi
-        # Native scratch logging describes the first arena. Check the process
-        # total too so a later arena's anonymous fallback cannot go unnoticed.
-        cat "/proc/$server_pid/smaps" > "$log_dir/server.smaps"
-        hugetlb_kb=$(awk '/^(Private|Shared)_Hugetlb:/ {sum += $2} END {printf "%.0f\n", sum}' "$log_dir/server.smaps")
-        if (( hugetlb_kb * 1024 < UMBP_DRAM_CAPACITY + 2 * UMBP_DISTRIBUTED_RANGED_SCRATCH_BYTES )); then
-            echo "UMBP mapped fewer HugeTLB bytes than pool plus scratch; inspect $log_dir/server.smaps" >&2
-            kill -TERM "$server_pid"
-            exit 1
-        fi
-        printf 'UMBP HugeTLB mapped bytes: %s\n' "$((hugetlb_kb * 1024))"
-        if ! grep -q 'cache_remote_fetches=false ranged_locality_prefetch=false ranged_whole_object_cache=false' "$log_dir/server.log"; then
-            echo "UMBP did not confirm disabled remote read retention; inspect $log_dir/server.log" >&2
-            kill -TERM "$server_pid"
-            exit 1
-        fi
+        cat "/proc/$server_pid/smaps_rollup" > "$log_dir/server.smaps_rollup"
+        grep -E '^(Rss|AnonHugePages|Swap):' "$log_dir/server.smaps_rollup"
         echo "UMBP pool ready at $UMBP_ENDPOINT; log: $log_dir/server.log"
         exit 0
     fi

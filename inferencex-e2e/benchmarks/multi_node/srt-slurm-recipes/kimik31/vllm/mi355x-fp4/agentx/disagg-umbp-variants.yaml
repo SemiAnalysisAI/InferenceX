@@ -190,20 +190,20 @@ base:
         UMBP_DISTRIBUTED_RANGED_LOCALITY_PREFETCH: '0'
         UMBP_DISTRIBUTED_RANGED_WHOLE_OBJECT_CACHE: '0'
         UMBP_DISTRIBUTED_RANGED_SCRATCH_BYTES: '2147483648'
-        UMBP_DISTRIBUTED_RANGED_SCRATCH_USE_HUGEPAGES: '1'
+        UMBP_DISTRIBUTED_RANGED_SCRATCH_USE_HUGEPAGES: '0'
         UMBP_DISTRIBUTED_RANGED_SCRATCH_NUMA: '1'
         UMBP_DRAM_HIGH_WM: '.99'
         UMBP_DRAM_LOW_WM: '.97'
         UMBP_SSD_ENABLED: '0'
-        UMBP_DRAM_USE_HUGEPAGES: '1'
-        UMBP_DRAM_HUGEPAGE_SIZE: '2097152'
+        UMBP_DRAM_USE_HUGEPAGES: '0'
         UMBP_DRAM_PREFAULT: '1'
+        UMBP_HOST_USE_THP: '1'
         UMBP_DRAM_NUMA_NODE: 0,1
-        UMBP_DRAM_MAX_MR_BYTES: '137438953472'
+        UMBP_DRAM_MAX_MR_BYTES: '549755813888'
         UMBP_POOL_MAX_RD_ATOMIC: '1'
         UMBP_POOL_NIC_IDX: '0'
         UMBP_POOL_NICS_PER_TRANSFER: '1'
-        UMBP_ALLOW_4K_FALLBACK: '0'
+        UMBP_ALLOW_4K_FALLBACK: '1'
         K31_EXPERIMENT_FP8_PV: '1'
         VLLM_SWA_FINE_GRAINED_PREFIX_HITS: '1'
         VLLM_PREFILL_ADMISSION_SHARE: '0.5'
@@ -350,20 +350,20 @@ base:
         UMBP_DISTRIBUTED_RANGED_LOCALITY_PREFETCH: '0'
         UMBP_DISTRIBUTED_RANGED_WHOLE_OBJECT_CACHE: '0'
         UMBP_DISTRIBUTED_RANGED_SCRATCH_BYTES: '2147483648'
-        UMBP_DISTRIBUTED_RANGED_SCRATCH_USE_HUGEPAGES: '1'
+        UMBP_DISTRIBUTED_RANGED_SCRATCH_USE_HUGEPAGES: '0'
         UMBP_DISTRIBUTED_RANGED_SCRATCH_NUMA: '1'
         UMBP_DRAM_HIGH_WM: '.99'
         UMBP_DRAM_LOW_WM: '.97'
         UMBP_SSD_ENABLED: '0'
-        UMBP_DRAM_USE_HUGEPAGES: '1'
-        UMBP_DRAM_HUGEPAGE_SIZE: '2097152'
+        UMBP_DRAM_USE_HUGEPAGES: '0'
         UMBP_DRAM_PREFAULT: '1'
+        UMBP_HOST_USE_THP: '1'
         UMBP_DRAM_NUMA_NODE: 0,1
-        UMBP_DRAM_MAX_MR_BYTES: '137438953472'
+        UMBP_DRAM_MAX_MR_BYTES: '549755813888'
         UMBP_POOL_MAX_RD_ATOMIC: '1'
         UMBP_POOL_NIC_IDX: '0'
         UMBP_POOL_NICS_PER_TRANSFER: '1'
-        UMBP_ALLOW_4K_FALLBACK: '0'
+        UMBP_ALLOW_4K_FALLBACK: '1'
         K31_EXPERIMENT_FP8_PV: '1'
         VLLM_SWA_FINE_GRAINED_PREFIX_HITS: '1'
   benchmark:
@@ -378,7 +378,7 @@ base:
       AIPERF_EXPERIMENTAL_FAST: '0'
   setup_script: k31-pro-di.sh
   services:
-  - name: umbp-hugepages
+  - name: host-memory
     type: generic
     host_native: true
     placement:
@@ -389,14 +389,10 @@ base:
     command:
     - bash
     - -c
-    - exec bash "${GITHUB_WORKSPACE}/benchmarks/multi_node/srt-slurm-recipes/configs/k31-umbp-hugepages.sh"
-    env:
-      UMBP_POOL_BYTES: '1799000000000'
-      UMBP_HUGEPAGE_MARGIN_PCT: '2'
-      UMBP_HUGEPAGE_TOLERANCE_PCT: '1'
+    - exec bash "${GITHUB_WORKSPACE}/benchmarks/multi_node/srt-slurm-recipes/configs/k31-host-memory.sh"
     readiness:
       log:
-        pattern: UMBP hugepages ready
+        pattern: K31 host memory ready
       timeout_seconds: 1800
   - name: umbp-master
     type: generic
