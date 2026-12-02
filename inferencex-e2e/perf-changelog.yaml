@@ -13726,4 +13726,4 @@
   scenario-type: [agentic-coding]
   description:
     - "Rerun the unchanged GLM-5.2 NVFP4 GB300 Dynamo TensorRT-LLM AgentX config to collect GPU and Grace CPU power."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5338
