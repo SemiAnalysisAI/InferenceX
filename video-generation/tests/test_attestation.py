@@ -1,5 +1,6 @@
 import hashlib
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -43,6 +44,26 @@ RECORDS = _records("6b0e85dd-c34b-448e-8f9e-f66139721dd3", "5f8fc4dc-811a-480f-a
 WAN_RECORDS = _records(
     "42abb7ff-66b0-4ba4-a989-18bdcc19208e", "f15ae171-54c3-4156-bd11-8005030cfa61"
 )
+
+# Sanitized excerpts of real vLLM-Omni 0.32.0 server logs, cut the same way. A one-GPU server
+# runs its worker in the API server process and logs it; multi-GPU workers log nothing.
+OMNI_WAN_PLAN = {"generation": {**WAN_PLAN["generation"], "width": 1280, "height": 720}}
+OMNI_WAN_PLAN["generation"].update(guidance_scale=4.0, guidance_scale_2=3.0)
+OMNI_FP8 = (  # Wan2.2 FP8 on 1 B200
+    Path(__file__).parent / "fixtures/vllm-omni-wan22-fp8-server.log",
+    OMNI_WAN_PLAN,
+    _records(
+        "video_gen_ab211adc31bd4facb5e3a481d171950f", "video_gen_a483428e638643e39a0902c03842ec75"
+    ),
+)
+OMNI_H3 = (  # H3 BF16 on 2 B200
+    Path(__file__).parent / "fixtures/vllm-omni-h3-server.log",
+    PLAN,
+    _records(
+        "video_gen_3641ed7e84204566bcd61f2e80665e8a", "video_gen_bdadf3210da144239f9d3a3cedb546ed"
+    ),
+)
+OMNI_WORKER_FACTS = {"attention_backends", "sequence_parallel", "compiled_components"}
 
 
 def _failed(document):
@@ -194,3 +215,142 @@ def test_attestation_fails_when_the_log_shows_a_lossy_optimization(tmp_path, cle
     assert (document["valid"], _failed(document)) == (False, {"server.optimizations"})
     [check] = [c for c in document["server"]["checks"] if c["name"] == "server.optimizations"]
     assert check["observed"] == ["cache-dit"]
+
+
+@pytest.mark.parametrize(
+    "clean,precision,quantization,args,observed,unseen,parameters",
+    [
+        (
+            OMNI_FP8,
+            "fp8",
+            {
+                "argument": "fp8",
+                "configs_built": ["fp8"],
+                "linear_kernels": [
+                    "CutlassFP8ScaledMMLinearKernel for Fp8PerTensorOnlineLinearMethod"
+                ],
+            },
+            "host model model_tag port quantization served_model_name",
+            {
+                "vllm_version": ["0.32.0"],
+                "attention_backends": ["TRTLLM_ATTN"],
+                "sequence_parallel": ["sp_size=1, ulysses=1, ring=1, use_ulysses_low=True"],
+                "compiled_components": ["transformer", "transformer_2"],
+                "model_load_gib": ["37.9209"],
+            },
+            set(),
+            {
+                "steps": 40,
+                "guidance": 4.0,
+                "guidance_2": 3.0,
+                "frames": 81,
+                "height": 720,
+                "width": 1280,
+                "fps": 16.0,
+                "seed": 11,
+            },
+        ),
+        (
+            OMNI_H3,
+            "bf16",
+            {"argument": None, "configs_built": [], "linear_kernels": []},
+            "host model model_tag port served_model_name trust_remote_code",
+            {"vllm_version": ["0.32.0"]},
+            OMNI_WORKER_FACTS,
+            {
+                "steps": 49,
+                "guidance": None,
+                "guidance_2": None,
+                "frames": 124,
+                "height": 768,
+                "width": 1344,
+                "fps": 24.0,
+                "seed": 11,
+            },
+        ),
+    ],
+    ids=["wan22-fp8-one-gpu", "h3-bf16-two-gpus"],
+)
+def test_vllm_omni_log_attests_the_work_it_shows_and_lists_what_it_cannot(
+    clean, precision, quantization, args, observed, unseen, parameters
+):
+    log, plan, records = clean
+    document = attest("vllm-omni", log, plan, records, precision)
+
+    assert (document["valid"], _failed(document)) == (True, set())
+    server = document["server"]
+    assert server["observed"] == {**observed, "non_default_args": args.split()}
+    assert {check["name"]: check["observed"] for check in server["checks"]} == {
+        "server.args": 1,
+        "server.quantization": quantization,
+    }
+    assert set(server["declared_only"]) & OMNI_WORKER_FACTS == unseen
+    assert {"step_cache", "conditioning_cache", "flow_shift"} <= set(server["declared_only"])
+    steps = plan["generation"]["num_inference_steps"]
+    assert [
+        {check["name"]: check["observed"] for check in request["checks"]}
+        for request in document["requests"]
+    ] == 2 * [
+        {
+            "request.server_record": 1,
+            "request.parameters": parameters,
+            "request.denoise_steps": {"completed": steps, "totals": [steps]},
+        }
+    ]
+    assert "203.0.113.1" not in json.dumps(document) and "/model" not in json.dumps(document)
+
+
+def _overlap(text):
+    first, second = re.findall(r"^.*Video sampling params.*\n", text, re.M)
+    return text.replace(second, "").replace(first, first + second)
+
+
+@pytest.mark.parametrize(
+    "clean,precision,edit,failed",
+    [
+        (OMNI_FP8, "bf16", str, {"server.quantization"}),
+        (OMNI_H3, "fp8", str, {"server.quantization"}),
+        (
+            OMNI_H3,
+            "bf16",
+            lambda text: text.replace("non-default args:", "args:"),
+            {"server.args", "server.quantization"},
+        ),
+        (
+            OMNI_FP8,
+            "fp8",
+            lambda text: text.replace("steps=40 guidance=4.0", "steps=40 guidance=1.0"),
+            {"request.parameters"},
+        ),
+        (
+            OMNI_FP8,
+            "fp8",
+            lambda text: text.replace("40/40 [", "39/40 ["),
+            {"request.denoise_steps"},
+        ),
+        (
+            OMNI_FP8,
+            "fp8",
+            _overlap,
+            {"request.server_record", "request.parameters", "request.denoise_steps"},
+        ),
+    ],
+    ids=[
+        "fp8_undeclared",
+        "fp8_not_applied",
+        "arguments_not_logged",
+        "other_guidance",
+        "stopped_early",
+        "overlapping_requests",
+    ],
+)
+def test_vllm_omni_attestation_fails_when_the_log_does_not_prove_the_declared_work(
+    tmp_path, clean, precision, edit, failed
+):
+    source, plan, records = clean
+    log = tmp_path / "server.out"
+    log.write_text(edit(source.read_text(encoding="utf-8")), encoding="utf-8")
+
+    document = attest("vllm-omni", log, plan, records, precision)
+
+    assert (document["valid"], _failed(document)) == (False, failed)

@@ -11,7 +11,7 @@ from pathlib import Path, PurePosixPath
 from infx.bench.video import read_object, write_json
 
 VIDEO_ARTIFACT = re.compile(r"h3-results-([0-9]+)-([0-9]+)-([0-9a-f]{64})")
-# vLLM-Omni logs cannot tie requests to parameters, so it has no attestation policy.
+# vLLM-Omni bundles sealed without its policy carry no attestation.
 UNATTESTED = frozenset({"vllm-omni"})
 
 

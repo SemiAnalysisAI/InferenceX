@@ -510,7 +510,12 @@ def test_bundle_splits_clip_time_by_source_and_records_the_cold_start(tmp_path):
     "runtime,verified,no_stages",
     [
         ("sglang", False, "the engine log lacks one matching stage record per valid measured clip"),
-        ("vllm-omni", True, "no stage evidence: this engine has no log policy"),
+        (
+            "vllm-omni",
+            False,
+            "the engine log lacks one matching stage record per valid measured clip",
+        ),
+        ("unlisted", True, "no stage evidence: this engine has no log policy"),
     ],
 )
 def test_only_runtimes_with_a_policy_are_gated_on_work_attestation(
@@ -538,8 +543,8 @@ def test_only_runtimes_with_a_policy_are_gated_on_work_attestation(
     receipt = json.loads((output / cell["receipt"]["path"]).read_text())
     assert cell["verified"] is verified and receipt["measurement_verified"] is verified
     assert result["power_verified"] is True and receipt["power_verified"] is True
-    assert ("attestation" in cell) is (runtime == "sglang")
-    assert (output / "gpu/c1/attestation.json").exists() is (runtime == "sglang")
+    assert ("attestation" in cell) is not verified
+    assert (output / "gpu/c1/attestation.json").exists() is not verified
     assert cell["metrics"]["time_breakdown"]["engine_reported"] == {
         "stage_median_seconds": None,
         "unavailable_reason": no_stages,
@@ -894,6 +899,14 @@ def test_reuse_requires_an_attestation_unless_the_framework_is_exempt(tmp_path):
 
     identity = {"run_id": "123", "run_attempt": "2", "head_sha": "c" * 40}
     exempt = _sweep(tmp_path / "exempt", framework="vllm-omni")
+    # Sealed before vLLM-Omni had a policy: no attestation.
+    for bundle in exempt.glob("h3-results-*"):
+        matrix_path = bundle / "serving-smoke.json"
+        matrix = json.loads(matrix_path.read_text())
+        for cell in matrix["cells"]:
+            del cell["attestation"]
+        matrix_path.write_text(json.dumps(matrix))
+        _reseal(bundle)
     assert len(validate_video_artifacts(exempt, **identity)["artifacts"]) == 2
     with pytest.raises(ValueError, match="missing engine work attestation"):
         validate_video_artifacts(_sweep(tmp_path / "unknown", framework="unlisted"), **identity)

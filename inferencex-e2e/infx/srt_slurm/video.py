@@ -341,8 +341,8 @@ _REVIEWED = {
         preambles=frozenset(),
         required=frozenset({"--performance-mode"}),
     ),
-    # vLLM-Omni has no log attestation, so this is its only check. --cache-config is judged by
-    # its JSON.
+    # vLLM-Omni's log attestation sees quantization and each request's sampling only, so this
+    # is the only check of every other setting. --cache-config is judged by its JSON.
     "vllm-omni": _Reviewed(
         engine="vLLM-Omni",
         switches=frozenset({"--omni", "--trust-remote-code", "--vae-use-tiling"}),
