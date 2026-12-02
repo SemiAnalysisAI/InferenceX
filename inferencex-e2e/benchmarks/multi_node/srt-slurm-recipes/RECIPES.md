@@ -114,7 +114,7 @@ The planner selects variants without srtctl ([`variants.py`](../../../infx/srt_s
 uv run python -m infx.matrix.changed --base origin/main
 ```
 
-The base matrix comes from the base revision's own generator, and both sides are fingerprinted under their own recipes. Each listed key shows its point counts and the points (fingerprint and concurrency) that were added or removed. `--config-files` limits the comparison, and `--json` prints a machine-readable report.
+The base matrix comes from the base revision's own generator, and each side is fingerprinted by its own code against its own recipes, so a change to how the binder renders a recipe lists the keys it affects. A base row that the base's code cannot render has no fingerprint: it is compared by its matrix fields alone and reported with the base's error. Each listed key shows its point counts and the points (fingerprint and concurrency) that were added or removed. `--config-files` limits the comparison, and `--json` prints a machine-readable report.
 
 ## Migration and validation
 

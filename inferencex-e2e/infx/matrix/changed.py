@@ -21,15 +21,35 @@ from .validation import config_root, load_config_files, load_runner_file
 Matrix = dict[str, tuple[dict[tuple[str, int], dict[str, Any]], list[str]]]
 
 
-def _points(rows: list[dict], root: Path) -> tuple[dict, list[str]]:
+def _base_fingerprint(row: dict, base: Revision) -> str:
+    """The recipe fingerprint ``base``'s own code gives ``row``, one of its generator's rows.
+
+    That is the one its generator printed on the row, else its fingerprinter's. Raise ValueError
+    with the fingerprinter's message when it cannot render the row's recipe.
+    """
+    if "recipe-fingerprint" in row:
+        return row["recipe-fingerprint"]
+    # One row per call: the fingerprinter exits on the first row it cannot render.
+    try:
+        [fingerprint] = base.fingerprints([row])
+    except subprocess.CalledProcessError as error:
+        raise ValueError(error.stderr.rpartition("\nValueError: ")[2].strip()) from error
+    return fingerprint
+
+
+def _points(rows: list[dict], root: Path, base: Revision | None = None) -> tuple[dict, list[str]]:
     """Expand generated rows into one point per concurrency, keyed by (fingerprint, conc).
 
-    Return the points and the messages of rows whose recipe could not be fingerprinted.
+    This code fingerprints each row against ``root``'s recipes; rows that ``base`` generated
+    take that revision's own fingerprint instead. Return the points and the messages of rows
+    whose recipe could not be fingerprinted.
     """
     points, errors = {}, []
     for row in rows:
         try:
-            fingerprint = recipe_fingerprint(row, root)
+            fingerprint = (
+                recipe_fingerprint(row, root) if base is None else _base_fingerprint(row, base)
+            )
             identity = fingerprint
         except ValueError as error:
             fingerprint = None
@@ -59,14 +79,15 @@ def head_matrix(master: dict, runners: dict, root: Path) -> Matrix:
 def _base_video_points(revision: Revision, key: str, single: str) -> tuple[dict, list[str]]:
     """The video points of config ``key`` at ``revision``, or its generator's failure as an error.
 
-    That generator exits when a video recipe cannot be bound, where head records the error per key.
+    That generator fingerprints every video row, and exits when a video recipe cannot be bound,
+    where head records the error per key.
     """
     flags = ["--no-evals", "--scenario-type", "video-generation"]
     try:
         rows = revision.generate([key], flags, [single])
     except subprocess.CalledProcessError as error:
         return {}, [error.stderr.strip().rsplit("\n", 1)[-1]]
-    return _points(rows, revision.root)
+    return _points(rows, revision.root, revision)
 
 
 def same_inputs(ref: str, revision: Revision, config_files: list[str], runner_config: str) -> bool:
@@ -118,6 +139,9 @@ def base_matrix(
 ) -> Matrix:
     """Generate the matrix of each config key at git ``ref``, as points and fingerprint errors.
 
+    ``ref``'s own code fingerprints its rows, so a working-tree change to how a recipe renders
+    shows as changed points.
+
     A key ``unchanged`` names takes ``head``'s points instead of running ``ref``'s generator:
     the same generator on the same inputs gives the same rows. A key whose head rows have no
     fingerprint is still generated, because its messages name the revision's own paths.
@@ -138,7 +162,7 @@ def base_matrix(
             rows = revision.generate_each(requests, os.cpu_count() or 1)
             generated: Matrix = {}
             for key, key_rows in zip(keys, rows, strict=True):
-                points, errors = _points(key_rows, revision.root)
+                points, errors = _points(key_rows, revision.root, revision)
                 if "video-generation" in master[key].get("scenarios", {}):
                     video_points, video_errors = _base_video_points(
                         revision, key, str(singles[key])
