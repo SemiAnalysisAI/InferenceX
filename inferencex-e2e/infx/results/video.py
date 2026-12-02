@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import os
+import statistics
 import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -33,6 +34,11 @@ SERVICE = "video-server"
 VIDEO_DIR = "video"
 POWER_DIR = "power"
 IDENTITY = ("cluster", "model", "image", "framework", "precision", "spec")
+# What the peak_memory_mb each engine reports for a request covers.
+PEAK_MEMORY_SCOPE = {
+    "sglang": "SGLang's own peak memory usage figure for the request; devices covered not stated",
+    "vllm-omni": "primary rank's caching-allocator high-water mark for the request",
+}
 
 
 def _sha256(path: Path) -> str:
@@ -52,6 +58,26 @@ def _server_gpu_uuids(logs_root: Path, gpu_count: int) -> tuple[str, ...]:
     return tuple(uuids)
 
 
+def _engine_peak_memory(run: Mapping[str, Any], runtime: Any) -> dict[str, Any]:
+    """Engine-reported peak memory over the valid measured clips that carry one."""
+    peaks = [
+        record["provider_metrics"]["peak_memory_mb"]
+        for record in run.get("records") or []
+        if record.get("phase") == "measurement"
+        and record.get("status") == "succeeded"
+        and (record.get("media") or {}).get("valid") is True
+        and "peak_memory_mb" in (record.get("provider_metrics") or {})
+    ]
+    if peaks and runtime not in PEAK_MEMORY_SCOPE:
+        raise ValueError(f"engine {runtime!r} reports peak memory with no recorded scope")
+    return {
+        "engine_peak_memory_samples": len(peaks),
+        "engine_peak_memory_mb_max": max(peaks) if peaks else None,
+        "engine_peak_memory_mb_median": statistics.median(peaks) if peaks else None,
+        "engine_peak_memory_scope": PEAK_MEMORY_SCOPE[runtime] if peaks else None,
+    }
+
+
 def build_aggregate(
     run: Mapping[str, Any],
     bench: Mapping[str, Any],
@@ -68,6 +94,7 @@ def build_aggregate(
     measurement = run.get("measurement") or {}
     plan = run.get("plan") or {}
     valid_per_second = summary.get("valid_clips_per_second")
+    runtime = (run.get("configuration") or {}).get("runtime")
     return {
         "schema_version": 1,
         "scenario_type": SCENARIO_TYPE,
@@ -75,7 +102,7 @@ def build_aggregate(
         **{key: identity.get(key) for key in IDENTITY},
         "model_id": plan.get("model_id"),
         "model_revision": plan.get("model_revision"),
-        "runtime": (run.get("configuration") or {}).get("runtime"),
+        "runtime": runtime,
         "runtime_revision": (run.get("configuration") or {}).get("runtime_revision"),
         "num_gpus": gpu_count,
         "is_multinode": False,
@@ -102,6 +129,7 @@ def build_aggregate(
         "valid_video_seconds": serving.get("valid_video_seconds"),
         "valid_video_seconds_per_second": serving.get("valid_video_seconds_per_second"),
         "measurement_wall_seconds": measurement.get("wall_seconds"),
+        **_engine_peak_memory(run, runtime),
         "benchmark_start_time_unix": bench.get("benchmark_start_time_unix"),
         "benchmark_end_time_unix": bench.get("benchmark_end_time_unix"),
         "duration": bench.get("duration"),
