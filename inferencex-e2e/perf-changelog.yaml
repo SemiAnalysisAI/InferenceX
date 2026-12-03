@@ -13746,3 +13746,13 @@
     - "Framework changes in the new image: the amd_kernels DEP8 routes and static expert placement (vllm-project/vllm#69097, stacked on #67850, with the kernels of Inferact/amd-kernels#12), the cross-DP prefill delayer (#65655) and hold (#66927); these four vLLM PRs are unmerged; from main, the fused compressed-KV insert (#67364), the one-launch sparse-MLA ragged top-k (#67365) and the DSpark draft packed_modules_mapping (#65647)."
     - "Draft data type unchanged: the DSpark draft (mtp.0-2 in the target checkpoint) runs as shipped, with FP8 E4M3 32x32 UE8M0 block-scaled attention, shared-expert and main_proj weights run as MXFP8, MXFP4 routed experts (a8w4), BF16 gate, norms and the shared LM head, and the KV cache dtype it inherits from the target (fp8_ds_mla by default, per-tensor fp8_e4m3 at DP2 c128-c384 and DEP8). At DEP8, the amd_kernels routes keep the same MXFP8 and BF16 weight codes, scales and activation formats as the stock path."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5195
+
+- config-keys:
+    - dsv41flash-fp4-mi355x-sglang-agentic-dspark-disagg
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add c512, c768, and c1024 MI355X DeepSeek-V4.1-Flash FP4 SGLang AgentX PD points on the existing 11-11 release image, with two TP2 prefill workers and one TP4 decode worker on one node."
+    - "Use prefill HiCache with a host-to-device KV ratio of 1.25, Mooncake on one RDMA rail, DSpark, and SGLang Model Gateway with cache-aware prefill, a 1,073,741,824-node radix tree, and least-requests decode routing."
+    - "Register GPU KV through the host peer-memory path and raise the worker memlock soft limit before registration."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5345
