@@ -138,6 +138,7 @@ override_tp4_c14_hicache:
       CONC: '14'
       KV_OFFLOADING: dram
 
+# The dense c16 point, selected only at dcp-size 1; the matrix runs c16 on the DCP4 variant below.
 override_tp4_c16_hicache:
   roles:
     agg:
@@ -155,24 +156,25 @@ override_tp4_c16_hicache:
       CONC: '16'
       KV_OFFLOADING: dram
 
-override_tp4_c20_hicache:
+# sgl-project/sglang#45205 lets a host tier sit under DCP4; 256 GB a rank leaves the DSA indexer its host allocation and fits two groups on a node.
+override_tp4_dcp4_c16:
   roles:
     agg:
       args:
         tensor-parallel-size: 4
         expert-parallel-size: 4
-        max-running-requests: 40
-        cuda-graph-max-bs-decode: 40
+        decode-context-parallel-size: 4
+        max-running-requests: 32
+        cuda-graph-max-bs-decode: 32
         cuda-graph-backend-prefill: breakable
         enable-hierarchical-cache: true
-        hicache-size: 180
-        hicache-write-policy: write_back
+        hicache-size: 256
+        hicache-write-policy: write_through
   benchmark:
     env:
-      CONC: '20'
+      CONC: '16'
       KV_OFFLOADING: dram
 
-# sgl-project/sglang#45205 lets a host tier sit under DCP4; 256 GB a rank leaves the DSA indexer its host allocation and fits two groups on a node.
 override_tp4_dcp4_c24:
   roles:
     agg:
