@@ -52,7 +52,25 @@ fi
 sglang_source=$(mktemp -d /tmp/sglang-dflash-v2.XXXXXXXX) || exit 1
 curl -fsSL --retry 3 "https://codeload.github.com/maocheng23/sglang/tar.gz/$SGLANG_REVISION" |
     tar -xz --strip-components=1 -C "$sglang_source" || exit 1
+# The PR changes Python and Triton code. Its source tree also needs the image's native extensions.
+python3 - "$sglang_source/python/sglang" <<'PYEXT' || exit 1
+from importlib.util import find_spec
+from pathlib import Path
+import sys
+
+installed = Path(find_spec("sglang").origin).resolve().parent
+overlay = Path(sys.argv[1])
+for library in installed.rglob("*.so"):
+    target = overlay / library.relative_to(installed)
+    if not target.exists():
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.symlink_to(library.resolve())
+PYEXT
 export PYTHONPATH="$sglang_source/python${PYTHONPATH:+:$PYTHONPATH}"
+if ! python3 -c 'from sglang.srt.mem_cache.rust_tree_core.extension import bindings'; then
+    export SGLANG_RUST_BUILD_MODE=auto
+    python3 -c 'from sglang.srt.mem_cache.rust_tree_core.extension import bindings' || exit 1
+fi
 python3 -c 'from sglang.srt.speculative.domino_corrector import CorrectorDraftSampler' || exit 1
 echo "Using $DRAFT_MODEL@$DRAFT_REVISION with SGLang $SGLANG_REVISION"
 
