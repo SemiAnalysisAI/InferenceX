@@ -155,6 +155,10 @@ labels:
     - gb300-nv_15
     - gb300-nv_16
     - gb300-nv_17
+  rtx5090:
+    - rtx5090-exo_00
+  rtx6000pro:
+    - rtx6000pro-exo_00
   cluster:a100-cw:
     - a100-cw_00
     - a100-cw_01
@@ -334,6 +338,10 @@ labels:
     - mi355x-amds_07
     - mi355x-amds_08
     - mi355x-amds_09
+  cluster:rtx5090-exo:
+    - rtx5090-exo_00
+  cluster:rtx6000pro-exo:
+    - rtx6000pro-exo_00
 clusters:
   a100-cw:
     gpus-per-node: 8
@@ -400,7 +408,6 @@ clusters:
         DeepSeek-V4.1-Flash: {root: data-models, dir: DeepSeek-V4.1-Flash}
         Kimi-K3.1-Pro: {root: scratch, dir: Kimi-K3.1-Pro}
         Muse-Spark-Open-816B-A42B-NVFP4: {root: data-models, dir: Muse-Spark-Open-816B-A42B-NVFP4}
-        Qwen3.5-397B-A17B-FP8: {root: data-models, dir: Qwen3.5-397B-A17B-FP8}
     scheduler: slurm
     slurm:
       partition: batch_1
@@ -436,7 +443,6 @@ clusters:
         GLM-5.3-Flash: {root: hf-hub-cache, dir: GLM-5.3-Flash}
         Kimi-K3.1-Pro: {root: hf-hub-cache, dir: Kimi-K3.1-Pro}
         Muse-Spark-Open-816B-A42B-NVFP4: {root: hf-hub-cache, dir: Muse-Spark-Open-816B-A42B-NVFP4}
-        Qwen3.5-397B-A17B-FP8: {root: hf-hub-cache, dir: Qwen3.5-397B-A17B-FP8}
     scheduler: slurm
     slurm:
       partition: main
@@ -500,8 +506,6 @@ clusters:
         Kimi-K3.1-Pro: {root: scratch, dir: Kimi-K3.1-Pro}
         MiniMax-M3.1-Flash: {root: data-models, dir: MiniMax-M3.1-Flash}
         Muse-Spark-Open-816B-A42B-NVFP4: {root: data-models, dir: Muse-Spark-Open-816B-A42B-NVFP4}
-        Qwen3.5-397B-A17B-FP8: {root: scratch, dir: Qwen3.5-397B-A17B-FP8}
-        Qwen3.5-397B-A17B-NVFP4: {root: scratch, dir: Qwen3.5-397B-A17B-NVFP4}
         Qwen3.8-Flash-Next-NVFP4: {root: scratch, dir: Qwen3.8-Flash-Next-NVFP4}
     scheduler: slurm
     slurm:
@@ -625,7 +629,6 @@ clusters:
         MiniMax-M3.1-Flash: {root: lustre-models, dir: MiniMax-M3.1-Flash}
         GLM-5.3-Flash: {root: lustre-models, dir: GLM-5.3-Flash}
         GLM-5.3-Flash-NVFP4: {root: lustre-models, dir: GLM-5.3-Flash-NVFP4}
-        Qwen3.5-397B-A17B-NVFP4-V2: {root: lustre-models, dir: Qwen3.5-397B-A17B-NVFP4-V2}
         Muse-Spark-Open-816B-A42B-NVFP4: {root: lustre-models, dir: Muse-Spark-Open-816B-A42B-NVFP4}
         GLM-5.2-NVFP4: {root: sa-shared-models, dir: GLM-5.2-NVFP4}
         DeepSeek-R1-0528: {root: numa1, dir: DeepSeek-R1-0528}
@@ -684,12 +687,10 @@ clusters:
         GLM-5.2-NVFP4: {root: scratch, dir: GLM-5.2-NVFP4}
         GLM-5.3-Flash: {root: data-models, dir: GLM-5.3-Flash}
         GLM-5.3-Flash-NVFP4: {root: data-models, dir: GLM-5.3-Flash-NVFP4}
+        GLM-5.3-NVFP4: {root: data-models, dir: GLM-5.3-NVFP4}
         Kimi-K3.1-Pro: {root: scratch, dir: Kimi-K3.1-Pro}
         MiniMax-M3.1-Flash: {root: data-models, dir: MiniMax-M3.1-Flash}
         Muse-Spark-Open-816B-A42B-NVFP4: {root: data-models, dir: Muse-Spark-Open-816B-A42B-NVFP4}
-        Qwen3.5-397B-A17B-FP8: {root: scratch, dir: Qwen3.5-397B-A17B-FP8}
-        Qwen3.5-397B-A17B-NVFP4-V2: {root: scratch, dir: Qwen3.5-397B-A17B-NVFP4-V2}
-        Qwen3.5-397B-A17B-NVFP4: {root: scratch, dir: Qwen3.5-397B-A17B-NVFP4-V2}
     scheduler: slurm
     slurm:
       partition: batch_1
@@ -699,7 +700,10 @@ clusters:
       exclusive: false
       # 2026-11-05: c003's local NVMe extracted containers with zero-filled blocks (libcuda stub),
       # and c008 twice read back empty Triton cache files. Remove after ops checks both disks.
-      exclude: [im-gb300-r01-c003, im-gb300-r01-c008]
+      # 2026-11-12: c001's /scratch fails unsquashfs with EUCLEAN (Structure needs cleaning).
+      # 2026-11-17/18: r01-c004, r03-c013 and r03-c017 read corrupt container files
+      # (invalid ELF header, null bytes, Exec format error).
+      exclude: [im-gb300-r01-c001, im-gb300-r01-c003, im-gb300-r01-c004, im-gb300-r01-c008, im-gb300-r03-c013, im-gb300-r03-c017]
       volumes:
         hf-hub-cache: {path: /data/home/sa-shared/gharunners/hf-hub-cache}
         aiperf-cache: {path: /data/home/sa-shared/gharunners/ai-perf-cache}
@@ -833,13 +837,10 @@ clusters:
         Kimi-K3.1-Pro: {root: hf-hub-cache, dir: models--moonshotai--Kimi-K3.1-Pro/snapshots/d9e99b0792a5e93b78ea9bea62a68167e36ddd9e}
         DeepSeek-R1-0528-MXFP4-v2: {root: it-share-data, dir: DeepSeek-R1-0528-MXFP4-v2}
         GLM-5.3: {root: it-share-data, dir: GLM-5.3}
-        Qwen3.5-397B-A17B-FP8: {root: it-share-data, dir: Qwen3.5-397B-A17B-FP8}
     scheduler: slurm
     slurm:
       partition: compute
       exclusive: true
-      # Known bad nodes.
-      exclude: [mia1-p01-g11]
       gres: "gpu:{gpus}"
       cpus-per-task: 128
       srun-args: [--container-remap-root, --container-writable]
@@ -885,3 +886,61 @@ clusters:
           visible_devices_env: ROCR_VISIBLE_DEVICES
           default_gpu_exporter: *amd-exporter
           nginx_raise_ulimit: false
+  rtx5090-exo:
+    gpus-per-node: 2
+    available-cpu-dram-mib: 109_472
+    arch: x86_64
+    scheduler: slurm
+    slurm:
+      partition: rtx5090
+      exclusive: true
+      gres: "gpu:rtx5090:{gpus}"
+      cpus-per-gpu: 24
+      volumes:
+        hf-hub-cache: {path: /home/inferencex/models/hf-hub-cache}
+        aiperf-cache: {path: /home/inferencex/.cache/inferencex/aiperf-cache}
+      squash:
+        dir: /home/inferencex/.cache/inferencex/squash
+        visibility: shared
+        import: submit-host
+        lock-timeout-s: 3600
+        single-node-import: true
+      srt-slurm:
+        extra:
+          default_gpu_exporter:
+            container_image: nvcr.io#nvidia/k8s/dcgm-exporter:4.5.2-4.8.1-ubuntu22.04
+            port: 9401
+            command: "dcgm-exporter --collect-interval=1000 --address :{port} -f /configs/dcgm-counters-noprof.csv"
+        network-interface: ""
+        gpus-per-node-directive: false
+        agentic-volume-mounts:
+          aiperf-cache: /aiperf_mmap_cache
+  rtx6000pro-exo:
+    gpus-per-node: 4
+    available-cpu-dram-mib: 109_467
+    arch: x86_64
+    scheduler: slurm
+    slurm:
+      partition: rtxpro6000
+      exclusive: true
+      gres: "gpu:rtxpro6000:{gpus}"
+      cpus-per-gpu: 16
+      volumes:
+        hf-hub-cache: {path: /home/inferencex/models/hf-hub-cache}
+        aiperf-cache: {path: /home/inferencex/.cache/inferencex/aiperf-cache}
+      squash:
+        dir: /home/inferencex/.cache/inferencex/squash
+        visibility: shared
+        import: submit-host
+        lock-timeout-s: 3600
+        single-node-import: true
+      srt-slurm:
+        extra:
+          default_gpu_exporter:
+            container_image: nvcr.io#nvidia/k8s/dcgm-exporter:4.5.2-4.8.1-ubuntu22.04
+            port: 9401
+            command: "dcgm-exporter --collect-interval=1000 --address :{port} -f /configs/dcgm-counters-noprof.csv"
+        network-interface: ""
+        gpus-per-node-directive: false
+        agentic-volume-mounts:
+          aiperf-cache: /aiperf_mmap_cache
