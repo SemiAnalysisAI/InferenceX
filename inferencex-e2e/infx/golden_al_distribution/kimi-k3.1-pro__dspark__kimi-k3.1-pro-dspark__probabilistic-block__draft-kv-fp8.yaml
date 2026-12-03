@@ -12,7 +12,7 @@ kimi-k3.1-pro:
     1: 1.86
     2: 2.56
     3: 3.09
-    4: 3.363  # Uses the translation-adjusted BF16 draft-KV estimate from #5335.
+    4: 3.363
     5: 3.85
     6: 4.04
     7: 4.15
