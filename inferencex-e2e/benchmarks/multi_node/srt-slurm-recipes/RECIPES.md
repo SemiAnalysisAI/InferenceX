@@ -147,8 +147,8 @@ Append a new entry to the physical end of `perf-changelog.yaml`, covering the li
 
 The `kimik3.1-fp4-mi355x-vllm-agentic-disagg-mtp` points in `configs/amd-master.yaml` pin the same public image for
 P, D, the router and the UMBP master. No serving source is patched during setup.
-`kimik3.1-fp4-mi355x-vllm-agentic-disagg-mtp` selects all six points: two variants in
-`disagg-latency-variants.yaml` and four in `disagg-umbp-variants.yaml`.
+`kimik3.1-fp4-mi355x-vllm-agentic-disagg-mtp` selects all five points: two variants in
+`disagg-latency-variants.yaml` and three in `disagg-umbp-variants.yaml`.
 
 | Variant | Topology | Concurrency | D max sequences | Draft tokens | Offload |
 |---|---|---:|---:|---:|---|
@@ -157,7 +157,6 @@ P, D, the router and the UMBP master. No serving source is patched during setup.
 | `override_1p3d_c48` | 1P3D | 48 | 6 | 4 | Distributed UMBP |
 | `override_1p2d_c64` | 1P2D | 64 | 16 | 4 | Distributed UMBP |
 | `override_2p3d_c264` | 2P3D | 264 | 96 | 4 | Distributed UMBP |
-| `override_3p3d_c480` | 3P3D | 480 | 128 | 4 | Distributed UMBP |
 
 From `inferencex-e2e/`, inspect the fully bound recipes before submission:
 
