@@ -1188,3 +1188,50 @@ override_4p_dep4_dep16_si20_linker_x1126_r7:
         router-session-affinity-ttl-secs: "15"
     decode: *gb300-x1126-pc-decode
 
+# r1 with a store lease taken right after each write.
+override_4p_dep4_dep16_si20_linker_x1126_s1:
+  name: minimaxm31flash-fp4-gb300-dynamo-sglang-agentx-disagg-4p-dep4-dep16-si20-linker-x1126-s1
+  services: *gb300-x1126-hb-services
+  roles:
+    prefill:
+      <<: *gb300-x1126-n0-prefill
+      args:
+        <<: *gb300-x1126-pc-prefill-args
+        unified-cache-external-linker-config: '{"load_mode":"prefetch","enable_group_semantics":false,"lease_on_put":true}'
+    decode: *gb300-x1126-r1-decode
+
+# r1 with store lookups that stop at the first missing page.
+override_4p_dep4_dep16_si20_linker_x1126_s2:
+  name: minimaxm31flash-fp4-gb300-dynamo-sglang-agentx-disagg-4p-dep4-dep16-si20-linker-x1126-s2
+  services: *gb300-x1126-hb-services
+  roles:
+    prefill:
+      <<: *gb300-x1126-n0-prefill
+      args:
+        <<: *gb300-x1126-pc-prefill-args
+        unified-cache-external-linker-config: '{"load_mode":"prefetch","enable_group_semantics":false,"exists_probe_pages":64}'
+    decode: *gb300-x1126-r1-decode
+
+# r1 with lookups that also renew the pages held on device.
+override_4p_dep4_dep16_si20_linker_x1126_s3:
+  name: minimaxm31flash-fp4-gb300-dynamo-sglang-agentx-disagg-4p-dep4-dep16-si20-linker-x1126-s3
+  services: *gb300-x1126-hb-services
+  roles:
+    prefill:
+      <<: *gb300-x1126-n0-prefill
+      args:
+        <<: *gb300-x1126-pc-prefill-args
+        unified-cache-external-linker-config: '{"load_mode":"prefetch","enable_group_semantics":false,"renew_prefix_on_lookup":true}'
+    decode: *gb300-x1126-r1-decode
+
+# s1, s2 and s3 together.
+override_4p_dep4_dep16_si20_linker_x1126_s4:
+  name: minimaxm31flash-fp4-gb300-dynamo-sglang-agentx-disagg-4p-dep4-dep16-si20-linker-x1126-s4
+  services: *gb300-x1126-hb-services
+  roles:
+    prefill:
+      <<: *gb300-x1126-n0-prefill
+      args:
+        <<: *gb300-x1126-pc-prefill-args
+        unified-cache-external-linker-config: '{"load_mode":"prefetch","enable_group_semantics":false,"lease_on_put":true,"exists_probe_pages":64,"renew_prefix_on_lookup":true}'
+    decode: *gb300-x1126-r1-decode
