@@ -2052,6 +2052,38 @@ def test_vllm_decode_local_prefill_still_counts():
     assert nested["cache"]["overall_cache_hit_rate"] == pytest.approx(980 / 1100)
 
 
+def test_vllm_aggregated_backend_keeps_external_hits():
+    """Aggregated dynamo workers are labelled backend; with no prefill worker, offload hits stay."""
+    backend = {"dynamo_component": "backend", "worker_id": "w0"}
+    metrics = {
+        "metrics": {
+            "vllm:prompt_tokens_by_source": {
+                "type": "counter",
+                "series": _vllm_by_source(backend, 700.0, 200.0, 100.0),
+            },
+        }
+    }
+    _, nested, _ = compute_server_metrics(metrics, framework="dynamo-vllm", records=[])
+    assert nested["cache"]["gpu_cache_hit_rate"] == pytest.approx(0.7)
+    assert nested["cache"]["external_cache_hit_rate"] == pytest.approx(0.2)
+    assert nested["cache"]["overall_cache_hit_rate"] == pytest.approx(0.9)
+
+
+def test_vllm_unmatched_srt_endpoints_warn():
+    raw = {
+        "metrics": {
+            "vllm:prompt_tokens_by_source": {
+                "type": "counter",
+                "series": _vllm_by_source({}, 970.0, 0.0, 30.0, "http://node-a:8000/metrics"),
+            },
+        }
+    }
+    _, _, warnings = compute_server_metrics(
+        raw, framework="llmd-vllm", records=[], endpoint_roles={"10.0.0.1:8000": "prefill"}
+    )
+    assert any("match no scraped endpoint_url" in w for w in warnings)
+
+
 def test_vllm_unlabelled_disagg_uses_srt_endpoint_roles():
     """llm-d scrapes carry only endpoint_url; SRT_*_ENDPOINTS supplies the role."""
     p_url, d_url = "http://10.0.0.1:8000/metrics", "http://10.0.0.2:8000/metrics"

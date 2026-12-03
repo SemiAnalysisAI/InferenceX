@@ -31,11 +31,15 @@ def compute_server_metrics(
     Raises ValueError when no backend adapter matches.
     """
     metrics = index_server_metrics(server_metrics)
-    if endpoint_roles:
-        metrics = copy.deepcopy(metrics)
-        label_endpoint_roles(metrics, endpoint_roles)
     flat = SERVER_CACHE_FLAT_FIELDS.copy()
     warnings: list[str] = []
+    if endpoint_roles:
+        metrics = copy.deepcopy(metrics)
+        if metrics and not label_endpoint_roles(metrics, endpoint_roles):
+            warnings.append(
+                "SRT_PREFILL_ENDPOINTS/SRT_DECODE_ENDPOINTS match no scraped endpoint_url; "
+                "unlabelled server metrics are summed across every worker"
+            )
     nested = empty_server_metrics(bool(metrics), len(metrics))
     adapter = detect_backend(metrics, framework)
 
@@ -92,8 +96,12 @@ def endpoint_roles_from_env(env: Mapping[str, str]) -> dict[str, str]:
 
 def label_endpoint_roles(
     metrics: dict[str, dict[str, Any]], endpoint_roles: Mapping[str, str]
-) -> None:
-    """Set ``component`` on series without a role label whose scrape endpoint has a known role."""
+) -> bool:
+    """Set ``component`` on unlabelled series whose endpoint has a known role.
+
+    Returns whether any series endpoint matched ``endpoint_roles``.
+    """
+    matched = False
     for entry in metrics.values():
         series_list = entry.get("series") if isinstance(entry, dict) else None
         for series in series_list if isinstance(series_list, list) else ():
@@ -102,8 +110,10 @@ def label_endpoint_roles(
             role = endpoint_roles.get(urlsplit(str(series["endpoint_url"])).netloc)
             if role is None:
                 continue
+            matched = True
             labels = series.get("labels")
             if not isinstance(labels, dict):
                 labels = series["labels"] = {}
             if not (labels.get("dynamo_component") or labels.get("component")):
                 labels["component"] = role
+    return matched

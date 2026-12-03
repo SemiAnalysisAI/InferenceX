@@ -45,18 +45,31 @@ class VllmBackend(ServerMetricsBackend):
 
         # A disaggregated decode worker receives each prompt's KV from prefill and reports it
         # as external_kv_transfer; that is a handoff, not reuse, and counts the prompt twice.
-        # Counters without a per-source split are kept to prefill when roles are known.
+        # Counters without a per-source split are kept to prefill when roles are known; each
+        # hits/queries pair shares one gate. A decode worker's own offload hits share the
+        # external_kv_transfer label and cannot be separated, so they are dropped too.
+        prefix_filter = _prefill_series_filter(
+            metrics, ["vllm:prefix_cache_hits", "vllm:prefix_cache_queries"]
+        )
+        external_filter = _prefill_series_filter(
+            metrics, ["vllm:external_prefix_cache_hits", "vllm:external_prefix_cache_queries"]
+        )
+        by_source_filter = (
+            _not_decode_kv_transfer
+            if _prefill_series_filter(metrics, "vllm:prompt_tokens_by_source")
+            else None
+        )
         prefix_hits = sum_stat(
             metrics,
             "vllm:prefix_cache_hits",
             preferred_keys=("total", "sum", "max", "avg"),
-            series_filter=_prefill_series_filter(metrics, "vllm:prefix_cache_hits"),
+            series_filter=prefix_filter,
         )
         prefix_queries = sum_stat(
             metrics,
             "vllm:prefix_cache_queries",
             preferred_keys=("total", "sum", "max", "avg"),
-            series_filter=_prefill_series_filter(metrics, "vllm:prefix_cache_queries"),
+            series_filter=prefix_filter,
         )
         gpu_rate = rate(prefix_hits, prefix_queries)
         flat["server_gpu_cache_hit_rate"] = gpu_rate
@@ -65,13 +78,13 @@ class VllmBackend(ServerMetricsBackend):
             metrics,
             "vllm:external_prefix_cache_hits",
             preferred_keys=("total", "sum", "max", "avg"),
-            series_filter=_prefill_series_filter(metrics, "vllm:external_prefix_cache_hits"),
+            series_filter=external_filter,
         )
         external_queries = sum_stat(
             metrics,
             "vllm:external_prefix_cache_queries",
             preferred_keys=("total", "sum", "max", "avg"),
-            series_filter=_prefill_series_filter(metrics, "vllm:external_prefix_cache_queries"),
+            series_filter=external_filter,
         )
         external_rate = rate(external_hits, external_queries)
         flat["server_external_cache_hit_rate"] = external_rate
@@ -82,7 +95,7 @@ class VllmBackend(ServerMetricsBackend):
             "vllm:prompt_tokens_by_source",
             "source",
             preferred_keys=("total", "sum", "max", "avg"),
-            series_filter=_not_decode_kv_transfer,
+            series_filter=by_source_filter,
         )
         if prompt_by_source:
             local_cache_hit = prompt_by_source.get("local_cache_hit")
@@ -271,14 +284,14 @@ def _role(series: dict[str, Any]) -> str:
 
 def _prefill_series_filter(
     metrics: dict[str, dict[str, Any]],
-    metric_name: str,
+    metric_names: str | list[str],
 ) -> Callable[[dict[str, Any]], bool] | None:
-    """Return a filter keeping prefill series of ``metric_name`` when it has any, else None."""
+    """Return a filter keeping prefill series of ``metric_names`` when they have any, else None."""
 
     def is_prefill(series: dict[str, Any]) -> bool:
         return _role(series) == "prefill"
 
-    return is_prefill if any(map(is_prefill, metric_series(metrics, metric_name))) else None
+    return is_prefill if any(map(is_prefill, metric_series(metrics, metric_names))) else None
 
 
 def _not_decode_kv_transfer(series: dict[str, Any]) -> bool:
