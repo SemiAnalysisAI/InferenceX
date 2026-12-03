@@ -32,3 +32,31 @@ jobs:
           APP_REPO: ${{ vars.APP_REPO || 'SemiAnalysisAI/InferenceX-app' }}
           STAGING_APP_URL: ${{ vars.STAGING_APP_URL }}
         run: python3 -m infx.workflows.stage_results_callback
+      # The step above has validated every payload field sent here.
+      - name: Request Computer verification of the staged run
+        if: >-
+          vars.COMPUTER_VERIFY_WEBHOOK_URL != '' &&
+          github.event.action == 'stage-results-completed' &&
+          github.event.client_payload.stage-succeeded == 'true'
+        continue-on-error: true
+        env:
+          WEBHOOK_URL: ${{ vars.COMPUTER_VERIFY_WEBHOOK_URL }}
+          WEBHOOK_TOKEN: ${{ secrets.COMPUTER_VERIFY_WEBHOOK_TOKEN }} # zizmor: ignore[secrets-outside-env]
+          STAGING_APP_URL: ${{ vars.STAGING_APP_URL }}
+        run: |
+          jq -c --arg repo "$GITHUB_REPOSITORY" --arg server "$GITHUB_SERVER_URL" --arg staging "$STAGING_APP_URL" '
+            .client_payload as $p | {
+              repository: $repo,
+              pr_number: $p["pr-number"],
+              pr_url: "\($server)/\($repo)/pull/\($p["pr-number"])",
+              run_id: $p["run-id"],
+              run_url: "\($server)/\($repo)/actions/runs/\($p["run-id"])",
+              run_date: $p["run-date"],
+              requested_by: $p["requested-by"],
+              staging_site: $staging,
+              chart_links: ($p["chart-links"] // [])
+            }' "$GITHUB_EVENT_PATH" |
+            curl -fsS --max-time 30 -X POST "$WEBHOOK_URL" \
+              -H "Authorization: Bearer $WEBHOOK_TOKEN" \
+              -H 'Content-Type: application/json' \
+              --data-binary @-
