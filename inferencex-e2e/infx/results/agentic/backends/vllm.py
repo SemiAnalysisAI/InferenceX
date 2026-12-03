@@ -43,9 +43,9 @@ class VllmBackend(ServerMetricsBackend):
         flat["total_prompt_tokens"] = counter_int(prompt_total)
         flat["total_generation_tokens"] = counter_int(generation_total)
 
-        # Disagg decode workers receive every prompt's KV from prefill and report it as
-        # external_kv_transfer; counting them pushes the hit rate above theoretical,
-        # so each cache metric is restricted to prefill series when it has any.
+        # A disaggregated decode worker receives each prompt's KV from prefill and reports it
+        # as external_kv_transfer; that is a handoff, not reuse, and counts the prompt twice.
+        # Counters without a per-source split are kept to prefill when roles are known.
         prefix_hits = sum_stat(
             metrics,
             "vllm:prefix_cache_hits",
@@ -82,7 +82,7 @@ class VllmBackend(ServerMetricsBackend):
             "vllm:prompt_tokens_by_source",
             "source",
             preferred_keys=("total", "sum", "max", "avg"),
-            series_filter=_prefill_series_filter(metrics, "vllm:prompt_tokens_by_source"),
+            series_filter=_not_decode_kv_transfer,
         )
         if prompt_by_source:
             local_cache_hit = prompt_by_source.get("local_cache_hit")
@@ -264,16 +264,27 @@ def first_counter_total(
     return None
 
 
+def _role(series: dict[str, Any]) -> str:
+    """Return the ``prefill``/``decode``/``router``/``combined`` role of ``series``."""
+    return _source_id(series).split("|", 1)[0]
+
+
 def _prefill_series_filter(
     metrics: dict[str, dict[str, Any]],
     metric_name: str,
 ) -> Callable[[dict[str, Any]], bool] | None:
-    """Return a filter keeping prefill-role series of ``metric_name`` when it has any, else None."""
+    """Return a filter keeping prefill series of ``metric_name`` when it has any, else None."""
 
     def is_prefill(series: dict[str, Any]) -> bool:
-        return _source_id(series).split("|", 1)[0] == "prefill"
+        return _role(series) == "prefill"
 
     return is_prefill if any(map(is_prefill, metric_series(metrics, metric_name))) else None
+
+
+def _not_decode_kv_transfer(series: dict[str, Any]) -> bool:
+    """Return False for a decode worker's prefill->decode ``external_kv_transfer`` series."""
+    is_transfer = label_value(series, "source") == "external_kv_transfer"
+    return not (is_transfer and _role(series) == "decode")
 
 
 def _vllm_sources(metrics: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
