@@ -150,30 +150,18 @@ SpeculativeConfig.apply_draft_overrides = _infx_apply_draft_overrides_without_kv
 """)
 print(f"Patched {path}")
 PYPATCH
-    # Log each attention layer's resolved KV dtype, so every level can check the draft's.
-    VLLM_LOG_CONFIG="/workspace/vllm-kv-dtype-logging.json"
-    cat > "$VLLM_LOG_CONFIG" <<'JSON'
-{"version": 1, "disable_existing_loggers": false,
- "formatters": {"vllm": {"format": "%(levelname)s %(asctime)s [%(name)s] %(message)s"}},
- "handlers": {"vllm": {"class": "logging.StreamHandler", "formatter": "vllm", "level": "DEBUG", "stream": "ext://sys.stdout"}},
- "loggers": {"vllm": {"handlers": ["vllm"], "level": "INFO", "propagate": false},
-             "vllm.model_executor.layers.attention.attention": {"handlers": ["vllm"], "level": "DEBUG", "propagate": false}}}
-JSON
-    export VLLM_LOGGING_CONFIG_PATH="$VLLM_LOG_CONFIG"
 fi
 
-# The draft's layers are the only ones with Ergo-dspark's 32768-token window (the
-# target's local layers use 512). Fail when any of them did not get the requested dtype.
+# The model loader's backend table tags each attention row with its KV dtype; an untagged
+# row uses the model dtype (BF16). Fail unless every draft attention row is tagged.
 check_draft_kv_dtype() {
     local server_log="$1"
     [[ -z "$DRAFT_KV_CACHE_DTYPE" ]] && return 0
-    local draft_lines wrong
-    draft_lines=$(grep -E "kv_cache_dtype=[^,]+, sliding_window=32768" "$server_log" | sort -u)
-    wrong=$(grep -v "kv_cache_dtype=$DRAFT_KV_CACHE_DTYPE," <<<"$draft_lines" || true)
-    echo "  Draft KV dtypes: $(grep -oE "kv_cache_dtype=[^,]+" <<<"$draft_lines" | sort | uniq -c | tr -s ' \n' ' ')"
-    if [[ -z "$draft_lines" || -n "$wrong" ]]; then
-        echo "CRITICAL: draft layers did not resolve to kv_cache_dtype=$DRAFT_KV_CACHE_DTYPE" >&2
-        grep -E "kv_cache_dtype=.*sliding_window" "$server_log" | sort -u | head -20 >&2
+    local rows
+    rows=$(grep -A6 "Backends selected for Qwen3DSparkForCausalLM" "$server_log" | grep -E "^[^|]*attention +\|" | sort -u)
+    echo "  Draft attention backends: ${rows:-none logged}"
+    if [[ -z "$rows" ]] || grep -qv "\[kv_cache=$DRAFT_KV_CACHE_DTYPE\]" <<<"$rows"; then
+        echo "CRITICAL: draft attention did not resolve to kv_cache=$DRAFT_KV_CACHE_DTYPE" >&2
         return 1
     fi
 }
