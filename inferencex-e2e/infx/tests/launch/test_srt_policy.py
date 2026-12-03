@@ -128,6 +128,23 @@ def test_a_points_own_model_path_is_what_its_job_serves(tmp_path, monkeypatch):
     assert job_env(c, point, served)["MODEL_PATH"] == "/point/m"
 
 
+@pytest.mark.parametrize(("directory", "local"), [
+    ("nvme/new-revision", True),
+    ("nvme-other/new-revision", False),
+    ("nvme/../shared/new-revision", False),
+    ("shared/new-revision", False),
+])
+def test_explicit_checkpoint_preserves_node_local_visibility(tmp_path, directory, local):
+    path = str(tmp_path / directory)
+    point = request(MODEL="org/M", MODEL_PATH=path,
+                    PREFILL_ADDITIONAL_SETTINGS=f'["MODEL_PATH={path}"]')
+    c = cluster(tmp_path)
+    found = checkpoint(c, point)
+    assert bool(found and found.node_local) is local
+    assert served_path(c, point, found) == path
+    assert model_paths(c, point, path) == {"hf:org/M": path}
+
+
 @pytest.mark.parametrize(("model", "agentic", "overrides", "paths"), [
     ("org/M", "0", (), {"hf:org/M": "nvme/m"}),
     ("org/Unstaged", "0", (), LaunchError),

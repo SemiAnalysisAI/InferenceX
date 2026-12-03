@@ -13753,5 +13753,7 @@
   - 'Add the K3.1 Pro DI Pareto recipes with the pinned public ROCm image: 1P1D c8, 1P2D c16, 1P3D c48, 1P2D c64
     and 2P3D c264. Use MoRIIO WRITE without CPU offload for the c16 K7/seq2 point. Preserve the released DSpark golden acceptance,
     MoRIIO WRITE, UMBP topology and full profiling; disable prefill decode graph capture and use a 96 MiB hipBLASLt workspace.
-    Use the kimi-k31-278c367 image, THP-backed UMBP pools and host cache cleanup plus compaction before worker startup.'
+    Use the kimi-k31-278c367 image, THP-backed UMBP pools and host cache cleanup plus compaction before worker startup.
+    Pin target 80aff651 and DSpark 50f5a10 with the matching target snapshot path; use the shared worker memlock helper
+    and remove the unused indexer_use_fp8 override. Manage distributed UMBP pools through the shared services lifecycle; set the c48 decode sequence limit to 5.'
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5313

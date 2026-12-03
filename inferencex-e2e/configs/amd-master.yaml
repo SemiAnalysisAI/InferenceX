@@ -1459,7 +1459,7 @@ kimik3.1-fp4-mi355x-vllm-agentic-disagg-mtp:
           dp-attn: false
           additional-settings:
           - K31_CLEAN_RUN_ID=kimik31-di-1p1d-c8-dseqs1
-          - MODEL_PATH=/var/lib/hf-hub-cache/models--moonshotai--Kimi-K3.1-Pro/snapshots/6d0a0202956796543364d666ab19c6ad1a494ee1
+          - MODEL_PATH=/var/lib/hf-hub-cache/models--moonshotai--Kimi-K3.1-Pro/snapshots/80aff651e9b2d2f5b9f70f92a0a7a77054418e16
         decode:
           num-worker: 1
           gpus-per-worker: 8
@@ -1481,7 +1481,7 @@ kimik3.1-fp4-mi355x-vllm-agentic-disagg-mtp:
           dp-attn: false
           additional-settings:
           - K31_CLEAN_RUN_ID=kimik31-di-1p2d-c16-dseqs2
-          - MODEL_PATH=/var/lib/hf-hub-cache/models--moonshotai--Kimi-K3.1-Pro/snapshots/6d0a0202956796543364d666ab19c6ad1a494ee1
+          - MODEL_PATH=/var/lib/hf-hub-cache/models--moonshotai--Kimi-K3.1-Pro/snapshots/80aff651e9b2d2f5b9f70f92a0a7a77054418e16
         decode:
           num-worker: 2
           gpus-per-worker: 8
@@ -1505,8 +1505,8 @@ kimik3.1-fp4-mi355x-vllm-agentic-disagg-mtp:
           dp-attn: false
           additional-settings:
           - TOTAL_CPU_DRAM_GB=1799
-          - K31_CLEAN_RUN_ID=kimik31-di-1p3d-ms6
-          - MODEL_PATH=/var/lib/hf-hub-cache/models--moonshotai--Kimi-K3.1-Pro/snapshots/6d0a0202956796543364d666ab19c6ad1a494ee1
+          - K31_CLEAN_RUN_ID=kimik31-di-1p3d-ms5
+          - MODEL_PATH=/var/lib/hf-hub-cache/models--moonshotai--Kimi-K3.1-Pro/snapshots/80aff651e9b2d2f5b9f70f92a0a7a77054418e16
         decode:
           num-worker: 3
           gpus-per-worker: 8
@@ -1534,7 +1534,7 @@ kimik3.1-fp4-mi355x-vllm-agentic-disagg-mtp:
           additional-settings:
           - TOTAL_CPU_DRAM_GB=1799
           - K31_CLEAN_RUN_ID=kimik31-di-1p2d-ms16
-          - MODEL_PATH=/var/lib/hf-hub-cache/models--moonshotai--Kimi-K3.1-Pro/snapshots/6d0a0202956796543364d666ab19c6ad1a494ee1
+          - MODEL_PATH=/var/lib/hf-hub-cache/models--moonshotai--Kimi-K3.1-Pro/snapshots/80aff651e9b2d2f5b9f70f92a0a7a77054418e16
         decode:
           num-worker: 2
           gpus-per-worker: 8
@@ -1562,7 +1562,7 @@ kimik3.1-fp4-mi355x-vllm-agentic-disagg-mtp:
           additional-settings:
           - TOTAL_CPU_DRAM_GB=1799
           - K31_CLEAN_RUN_ID=kimik31-di-2p3d-umbp
-          - MODEL_PATH=/var/lib/hf-hub-cache/models--moonshotai--Kimi-K3.1-Pro/snapshots/6d0a0202956796543364d666ab19c6ad1a494ee1
+          - MODEL_PATH=/var/lib/hf-hub-cache/models--moonshotai--Kimi-K3.1-Pro/snapshots/80aff651e9b2d2f5b9f70f92a0a7a77054418e16
         decode:
           num-worker: 3
           gpus-per-worker: 8

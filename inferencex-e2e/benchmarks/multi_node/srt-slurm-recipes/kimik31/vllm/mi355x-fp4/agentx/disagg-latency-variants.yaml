@@ -2,7 +2,7 @@ schema: 2
 base:
   identity:
     model:
-      revision: 6d0a0202956796543364d666ab19c6ad1a494ee1
+      revision: 80aff651e9b2d2f5b9f70f92a0a7a77054418e16
   slurm:
     time_limit: 04:00:00
   sbatch_directives:
@@ -58,9 +58,8 @@ base:
         kv-cache-dtype: fp8
         stream-interval: 10
         seed: 7
-        speculative-config: '{"model":"Inferact/Kimi-K3.1-Pro-DSpark","num_speculative_tokens":7,"method":"dspark","attention_backend":"KIMI_K3_FLYDSL_SWA_GQA","draft_sample_method":"probabilistic","rejection_sample_method":"block","revision":"e4e6e6261e9f8b6d5f249f9627eb6b109d762d5f"}'
+        speculative-config: '{"model":"Inferact/Kimi-K3.1-Pro-DSpark","num_speculative_tokens":7,"method":"dspark","attention_backend":"KIMI_K3_FLYDSL_SWA_GQA","draft_sample_method":"probabilistic","rejection_sample_method":"block","revision":"50f5a10c9385fb9a225c534dda8f7a1f5ae87110"}'
         attention-config: '{"indexer_kv_dtype":"mxfp4"}'
-        hf-overrides: '{"text_config":{"dsa_config":{"indexer_use_fp8":true}}}'
         prefix-match-unit: 1280
         mamba-ssm-cache-dtype: float32
         mamba-cache-mode: align
@@ -124,7 +123,7 @@ base:
         VLLM_ROCM_DCP_AITER_ALLGATHER: '1'
         VLLM_ROCM_DSA_DCP_PAD_KEY_GATHER: '1'
         VLLM_KIMI_AKR: '0'
-        PATH: /configs/k31-worker-bin:/opt/runtime-venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+        PATH: /opt/runtime-venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
         HOME: /private-state/k31-clean-home
         HF_HOME: /private-state/huggingface
         HF_HUB_CACHE: /private-state/huggingface/hub
@@ -152,9 +151,8 @@ base:
         kv-cache-dtype: fp8
         stream-interval: 10
         seed: 7
-        speculative-config: '{"model":"Inferact/Kimi-K3.1-Pro-DSpark","num_speculative_tokens":7,"method":"dspark","attention_backend":"KIMI_K3_FLYDSL_SWA_GQA","draft_sample_method":"probabilistic","rejection_sample_method":"block","revision":"e4e6e6261e9f8b6d5f249f9627eb6b109d762d5f"}'
+        speculative-config: '{"model":"Inferact/Kimi-K3.1-Pro-DSpark","num_speculative_tokens":7,"method":"dspark","attention_backend":"KIMI_K3_FLYDSL_SWA_GQA","draft_sample_method":"probabilistic","rejection_sample_method":"block","revision":"50f5a10c9385fb9a225c534dda8f7a1f5ae87110"}'
         attention-config: '{"indexer_kv_dtype":"mxfp4"}'
-        hf-overrides: '{"text_config":{"dsa_config":{"indexer_use_fp8":true}}}'
         prefix-match-unit: 1280
         mamba-ssm-cache-dtype: float32
         mamba-cache-mode: align
@@ -209,7 +207,7 @@ base:
         VLLM_KIMI_AKR_EXPERTS: '0'
         VLLM_KIMI_AKR_LATENT_AR: '0'
         VLLM_KIMI_AKR_SLOT_FOLD: '0'
-        PATH: /configs/k31-worker-bin:/opt/runtime-venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+        PATH: /opt/runtime-venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
         HOME: /private-state/k31-clean-home
         HF_HOME: /private-state/huggingface
         HF_HUB_CACHE: /private-state/huggingface/hub

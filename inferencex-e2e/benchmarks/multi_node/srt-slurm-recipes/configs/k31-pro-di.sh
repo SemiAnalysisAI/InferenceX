@@ -3,11 +3,13 @@ set -eo pipefail
 source /infmax-workspace/benchmarks/check_env.sh
 check_env_vars K31_ROUTER_ONLY
 if [[ "$K31_ROUTER_ONLY" == 1 ]]; then
-    /opt/runtime-venv/bin/python -c 'import importlib.metadata as m; print("vllm-router", m.version("vllm-router"))'
     exit 0
 fi
+source /configs/raise-memlock-soft-limit.sh
 check_env_vars HOME KV_OFFLOAD_BACKEND AITER_JIT_DIR TRITON_CACHE_DIR TORCHINDUCTOR_CACHE_DIR
 mkdir -p "$HOME" "$AITER_JIT_DIR" "$TRITON_CACHE_DIR" "$TORCHINDUCTOR_CACHE_DIR"
 if [[ $KV_OFFLOAD_BACKEND == umbp ]]; then
-    bash /configs/k31-pro-di-umbp-pool.sh
+    check_env_vars SLURM_JOB_ID
+    # The service and worker have separate rootfs but share node-local host shm.
+    ln -sfnT "/umbp-host/k31-${SLURM_JOB_ID}" /run/k31-umbp
 fi

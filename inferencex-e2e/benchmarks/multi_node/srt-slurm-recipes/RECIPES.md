@@ -146,7 +146,7 @@ Append a new entry to the physical end of `perf-changelog.yaml`, covering the li
 ## K3.1 Pro DI
 
 The `kimik3.1-fp4-mi355x-vllm-agentic-disagg-mtp` points in `configs/amd-master.yaml` pin the same public image for
-P, D, the router and the UMBP master. No serving source is patched during setup.
+P, D, the router and the UMBP services. No serving source is patched during setup.
 `kimik3.1-fp4-mi355x-vllm-agentic-disagg-mtp` selects all five points: two variants in
 `disagg-latency-variants.yaml` and three in `disagg-umbp-variants.yaml`.
 
@@ -154,17 +154,17 @@ P, D, the router and the UMBP master. No serving source is patched during setup.
 |---|---|---:|---:|---:|---|
 | `override_1p1d_c8` | 1P1D | 8 | 1 | 7 | None |
 | `override_1p2d_c16` | 1P2D | 16 | 2 | 7 | None |
-| `override_1p3d_c48` | 1P3D | 48 | 6 | 4 | Distributed UMBP |
+| `override_1p3d_c48` | 1P3D | 48 | 5 | 4 | Distributed UMBP |
 | `override_1p2d_c64` | 1P2D | 64 | 16 | 4 | Distributed UMBP |
 | `override_2p3d_c264` | 2P3D | 264 | 96 | 4 | Distributed UMBP |
 
 From `inferencex-e2e/`, inspect the fully bound recipes before submission:
 
 ```bash
-uv run --extra recipes infx generate --config-key 'kimik3.1-fp4-mi355x-vllm-agentic-disagg-mtp-*' --output-dir /tmp/k31-di-recipes
+uv run --extra recipes infx generate --config-key 'kimik3.1-fp4-mi355x-vllm-agentic-disagg-mtp' --output-dir /tmp/k31-di-recipes
 ```
 
-Performance uses the released DSpark golden curve (K4: 3.46, K7: 4.16) and
+Performance uses the shared [DSpark golden curve](../../../infx/golden_al_distribution/kimi-k3.1-pro__dspark__kimi-k3.1-pro-dspark__probabilistic-block.yaml) and
 3600-second AgentX profiling. Accuracy evaluation uses real rejection sampling.
 All roles set `HIPBLASLT_WORKSPACE_SIZE=98304` (96 MiB). Compiled P roles explicitly
 set `decode_cudagraph_capture_request_sizes=[]`; the c8 P role runs eager. The c8 WRITE point sets
@@ -176,14 +176,14 @@ madvise THP if disabled, then run `sync`, `drop_caches=3` and `compact_memory=1`
 once per node before startup. No resident preparation service is needed; RAPL
 and the cluster setup timeout are preserved.
 
-`k31-pro-di.sh` prepares caches and starts `k31-pro-di-umbp-pool.sh` for UMBP
-points. Each pool uses 1799 GB of DRAM and two 2 GiB scratch arenas, with
-`UMBP_HOST_USE_THP=1`, prefaulting enabled, and explicit HugeTLB allocation
-disabled. No `vm.nr_hugepages` reservation is needed. The pool process inherits
-these settings and logs THP coverage; its `smaps_rollup` is retained at readiness.
-Partial THP coverage uses 4 KiB MR accounting and is visible in the native warning.
-The 512 GiB MR cap is for fully THP-backed buffers. The worker wrapper raises soft
-memlock to the hard limit, and the pool keeps `MORI_IO_QP_MAX_RD_ATOMIC=1`.
+SA `services` starts the UMBP master, then one pool per worker node, and owns
+readiness, logs, failure monitoring and teardown. The service and worker share
+job-scoped sockets through node-local `/dev/shm`; `k31-pro-di.sh` connects the
+worker's endpoint path and prepares its JIT directories. Workers reuse
+`raise-memlock-soft-limit.sh`; each pool raises its own soft limit in its service preamble.
+Each pool keeps 1799 GB of DRAM, two 2 GiB scratch arenas, prefaulted THP,
+`MORI_IO_QP_MAX_RD_ATOMIC=1` and a 512 GiB MR cap. Explicit HugeTLB allocation
+is disabled. Native logs report THP coverage; partial coverage uses 4 KiB MR accounting.
 
 The c16 point uses MoRIIO WRITE without CPU offload, P GMU 0.94 and D GMU 0.95,
 D sequence limit 2 and graph sizes [8, 16]. P uses consistent hashing; D uses
