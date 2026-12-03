@@ -65,23 +65,17 @@ base:
         VLLM_ROCM_USE_AITER_MOE_SITUV2: '1'
         AITER_BF16_FP8_MOE_BOUND: '0'
         VLLM_ROCM_USE_AITER_FLYDSL_SPARSE_MLA: '1'
-        AITER_FLYDSL_SPARSE_MLA: '1'
         VLLM_SSM_CONV_STATE_LAYOUT: DS
         VLLM_KV_CACHE_LAYOUT: BLHNC
-        SAFETENSORS_FAST_GPU: '1'
-        HIP_FORCE_DEV_KERNARG: '1'
         VLLM_ENGINE_READY_TIMEOUT_S: '7200'
         VLLM_EXECUTE_MODEL_TIMEOUT_SECONDS: '1200'
         VLLM_FASTSAFETENSORS_QUEUE_SIZE: '-1'
         PYTHONHASHSEED: '42'
-        HSA_ENABLE_IPC_MODE_LEGACY: '1'
         THP_MEM_ALLOC_ENABLE: '1'
         NCCL_DMABUF_ENABLE: '0'
         MORI_IO_ENABLE_NOTIFICATION: '0'
         MORI_IO_QP_MAX_SGE: '2'
-        MORI_IO_TC: '104'
         MORI_RDMA_TC: '104'
-        MORI_IO_TC_DISABLE: '0'
         VLLM_K3_SP_PREFILL: '1'
         AITER_MEGA_MOE_PRELOAD: '1'
         AITER_MEGA_LARGE_M: '1'
@@ -102,8 +96,6 @@ base:
         AITER_JIT_DIR: /private-state/kernel-cache/shardq576-r48/aiter
         TRITON_CACHE_DIR: /private-state/kernel-cache/shardq576-r48/triton
         TORCHINDUCTOR_CACHE_DIR: /private-state/kernel-cache/shardq576-r48/inductor
-        PYTHONNOUSERSITE: '1'
-        VLLM_SERVER_DEV_MODE: '0'
     decode:
       gpus: 8
       args:
@@ -130,24 +122,17 @@ base:
         VLLM_ROCM_USE_AITER_MOE_SITUV2: '1'
         AITER_BF16_FP8_MOE_BOUND: '0'
         VLLM_ROCM_USE_AITER_FLYDSL_SPARSE_MLA: '1'
-        AITER_FLYDSL_SPARSE_MLA: '1'
         VLLM_SSM_CONV_STATE_LAYOUT: DS
         VLLM_KV_CACHE_LAYOUT: BLHNC
-        SAFETENSORS_FAST_GPU: '1'
-        HIP_FORCE_DEV_KERNARG: '1'
         VLLM_ENGINE_READY_TIMEOUT_S: '7200'
         VLLM_EXECUTE_MODEL_TIMEOUT_SECONDS: '1200'
         VLLM_FASTSAFETENSORS_QUEUE_SIZE: '-1'
         PYTHONHASHSEED: '42'
-        HSA_ENABLE_IPC_MODE_LEGACY: '1'
         THP_MEM_ALLOC_ENABLE: '1'
         NCCL_DMABUF_ENABLE: '0'
         MORI_IO_ENABLE_NOTIFICATION: '0'
         MORI_IO_QP_MAX_SGE: '2'
-        MORI_IO_TC: '104'
         MORI_RDMA_TC: '104'
-        MORI_IO_TC_DISABLE: '0'
-        VLLM_KIMI_AKR_K2: '0'
         PATH: /opt/runtime-venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
         HOME: /private-state/k31-clean-home
         HF_HOME: /private-state/huggingface
@@ -159,8 +144,6 @@ base:
         AITER_JIT_DIR: /private-state/kernel-cache/shardq576-r48/aiter
         TRITON_CACHE_DIR: /private-state/kernel-cache/shardq576-r48/triton
         TORCHINDUCTOR_CACHE_DIR: /private-state/kernel-cache/shardq576-r48/inductor
-        PYTHONNOUSERSITE: '1'
-        VLLM_SERVER_DEV_MODE: '0'
   benchmark:
     env:
       AIPERF_BENCHMARK_GRACE_PERIOD: '30'
@@ -201,7 +184,6 @@ override_1p1d_c8:
         additional-config: '{"kda_prefill_backend":"fused"}'
         kv-transfer-config: '{"kv_connector":"MoRIIOConnector","kv_role":"kv_producer","kv_load_failure_policy":"fail","kv_connector_extra_config":{"backend":"rdma","read_mode":false,"defer_timeout":3600,"use_dmabuf_kv":true}}'
       env:
-        HSA_NO_SCRATCH_RECLAIM: '1'
         MORI_IO_QP_MAX_CQE: '32768'
         MORI_IO_QP_MAX_SEND_WR: '16384'
         MORI_IO_SQ_BACKOFF_TIMEOUT_US: '50000'
@@ -227,7 +209,6 @@ override_1p1d_c8:
         max-num-seqs: 1
         compilation-config: '{"mode":3,"cudagraph_mode":"FULL_AND_PIECEWISE","max_cudagraph_capture_size":16,"custom_ops":["+fused_rms_norm_gated"],"cudagraph_capture_sizes":[2,4,6,8,10,12,14,16]}'
       env: &latency_decode_env
-        HSA_NO_SCRATCH_RECLAIM: '1'
         MORI_IO_QP_MAX_CQE: '32768'
         MORI_IO_QP_MAX_SEND_WR: '16384'
         MORI_IO_SQ_BACKOFF_TIMEOUT_US: '50000'
@@ -238,7 +219,6 @@ override_1p1d_c8:
         VLLM_KIMI_SD_DSA_PROLOGUE: '1'
         VLLM_KIMI_SD_DSA_FRONT: '1'
         VLLM_K31_DRAFT_MONO: '1'
-        VLLM_K31_DRAFT_MONO_MARKOV: '0'
         VLLM_KIMI_SD_WIDE_DSA: 24:aiter,32:aiter,40:aiter
         VLLM_KIMI_AKR: kda,moe
         VLLM_KIMI_AKR_K1: '1'
@@ -266,7 +246,6 @@ override_1p2d_c16:
       workers: 1
       args: *latency_prefill_args
       env:
-        HSA_NO_SCRATCH_RECLAIM: '1'
         MORI_IO_QP_MAX_CQE: '32768'
         MORI_IO_QP_MAX_SEND_WR: '16384'
         MORI_IO_SQ_BACKOFF_TIMEOUT_US: '50000'
@@ -323,38 +302,16 @@ override_1p2d_c64:
         cache-aware-prefill-admission: true
         kernel-config: '{"amd_kernels":{"disabled_routes":["moe","norm","overlap"]}}'
       env: &umbp_prefill_env
-        AITER_FLYDSL_STAGE2_FP8: '0'
         VLLM_ROCM_AITER_MLA_ASM_PADDING: asm
-        VLLM_ROCM_AITER_MLA_DCP_VERIFY: asm
         VLLM_ROCM_QUICK_REDUCE_QUANTIZATION: NONE
-        VLLM_USE_DIRECT_DCP_A2A: '0'
-        VLLM_USE_DIRECT_DCP_Q_GATHER: '0'
-        VLLM_USE_DIRECT_DCP_KV_GATHER: '0'
         HSA_NO_SCRATCH_RECLAIM: '0'
         VLLM_USE_BREAKABLE_CUDAGRAPH: '0'
-        VLLM_ROCM_DSA_DCP_GLOBAL_KEY_PREFILL: '1'
-        VLLM_ROCM_DSA_DCP_ROWSHARD_PREFILL: '1'
         PYTORCH_CUDA_ALLOC_CONF: backend:native,expandable_segments:False
-        VLLM_K3_FUSED_INDEXER_PREP: '1'
-        VLLM_K3_DSA_FUSED_NORM_GATE: '1'
-        VLLM_K3_KDA_FB_STRIDED: '1'
-        VLLM_K3_ATTN_RES_REGTILE: '1'
-        VLLM_K3_LATENT_NORM_UP_PROJ: '1'
         VLLM_ROCM_MEM_HEADROOM_GIB: '5'
-        VLLM_ROCM_DCP_VUP_RS: '0'
-        VLLM_ROCM_DSA_MULTISTREAM: '0'
-        VLLM_K3_SP_PREFILL_MIN_TOKENS: '4096'
-        VLLM_K31_BEAT_EAGERPREP: '1'
-        VLLM_K31_BEAT_DRAFTMETA: '1'
-        VLLM_K31_CPRR_NATIVE96: '0'
-        VLLM_K31_CPRR_SPLIT96: '0'
-        VLLM_ROCM_K3_MOE_ROW_TAIL: '1'
-        VLLM_ROCM_K3_MOE_ROW_TAIL_MIN_TOKENS: '8192'
         MORI_DISABLE_AUTO_XGMI: '1'
         OMP_NUM_THREADS: '8'
         MORI_SHMEM_HEAP_SIZE: 3G
         VLLM_ROCM_K31_MEGA_MOE_MTPR: '4096'
-        VLLM_ROCM_K31_SHARED_EXPERT_MXFP4: '0'
         NCCL_BUFFSIZE: '1048576'
         VLLM_ROCM_ALL_GATHER_USE_PYNCCL: '1'
         VLLM_DCP_A2A_USE_PYNCCL: '1'
@@ -365,20 +322,11 @@ override_1p2d_c64:
         MORI_IO_QP_MAX_RD_ATOMIC: '1'
         UMBP_DRAM_HOST_REGISTER: '1'
         MORI_UMBP_LOG_LEVEL: info
-        VLLM_KIMI_AKR: '1'
-        VLLM_KIMI_AKR_K1: '0'
-        VLLM_KIMI_AKR_K2: '0'
         VLLM_KIMI_AKR_QGATHER: '0'
-        VLLM_KIMI_AKR_FINALNORM: '0'
-        VLLM_KIMI_AKR_SHARDED: '0'
         VLLM_ROCM_K31_MEGA_MOE_MAIN_MTPR: '1024'
-        VLLM_ROCM_DCP_FORCE_KVGATHER: '0'
         VLLM_ROCM_DCP_SHARDQ: '1'
-        VLLM_ROCM_DCP_SHARDQ_FP8_Q: '1'
         VLLM_ROCM_MLA_FP8_KV: '1'
-        VLLM_DCP_Q_REPLICATE: '0'
         K31_EXPERIMENT_FP8_PV: '1'
-        VLLM_SWA_FINE_GRAINED_PREFIX_HITS: '1'
         VLLM_PREFILL_ADMISSION_SHARE: '0.5'
       nodes: 1
       workers: 1
@@ -401,35 +349,15 @@ override_1p2d_c64:
         max-num-batched-tokens: 80
         compilation-config: '{"mode":3,"cudagraph_mode":"FULL_AND_PIECEWISE","max_cudagraph_capture_size":80,"custom_ops":["+fused_rms_norm_gated"],"cudagraph_capture_sizes":[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80]}'
       env: &umbp_decode_env
-        AITER_FLYDSL_STAGE2_FP8: '0'
         VLLM_ROCM_AITER_MLA_ASM_PADDING: asm
-        VLLM_ROCM_AITER_MLA_DCP_VERIFY: asm
         VLLM_ROCM_QUICK_REDUCE_QUANTIZATION: NONE
-        VLLM_USE_DIRECT_DCP_A2A: '0'
-        VLLM_USE_DIRECT_DCP_Q_GATHER: '0'
-        VLLM_USE_DIRECT_DCP_KV_GATHER: '0'
         HSA_NO_SCRATCH_RECLAIM: '0'
         VLLM_USE_BREAKABLE_CUDAGRAPH: '0'
         VLLM_ROCM_DCP_AITER_ALLGATHER: '1'
-        VLLM_ROCM_DSA_DCP_GLOBAL_KEY_PREFILL: '1'
-        VLLM_ROCM_DSA_DCP_ROWSHARD_PREFILL: '1'
         PYTORCH_CUDA_ALLOC_CONF: backend:native,expandable_segments:False
-        VLLM_K3_FUSED_INDEXER_PREP: '1'
-        VLLM_K3_DSA_FUSED_NORM_GATE: '1'
-        VLLM_K3_KDA_FB_STRIDED: '1'
-        VLLM_K3_ATTN_RES_REGTILE: '1'
-        VLLM_K3_LATENT_NORM_UP_PROJ: '1'
         VLLM_ROCM_MEM_HEADROOM_GIB: '5'
         VLLM_ROCM_DCP_VUP_RS: '1'
         VLLM_ROCM_DSA_MULTISTREAM: '1'
-        VLLM_K3_SP_PREFILL: '0'
-        VLLM_K3_SP_PREFILL_MIN_TOKENS: '4096'
-        VLLM_K31_BEAT_EAGERPREP: '1'
-        VLLM_K31_BEAT_DRAFTMETA: '1'
-        VLLM_K31_CPRR_NATIVE96: '0'
-        VLLM_K31_CPRR_SPLIT96: '0'
-        VLLM_ROCM_K3_MOE_ROW_TAIL: '1'
-        VLLM_ROCM_K3_MOE_ROW_TAIL_MIN_TOKENS: '8192'
         MORI_DISABLE_AUTO_XGMI: '1'
         OMP_NUM_THREADS: '8'
         MORI_SHMEM_HEAP_SIZE: 3G
@@ -439,7 +367,6 @@ override_1p2d_c64:
         AITER_MEGA_LARGE_M_A4W4: '1'
         VLLM_ROCM_K31_LATENT_UP_PROJ_DP: '1'
         VLLM_ROCM_K31_SHARED_EXPERT_DP: '1'
-        VLLM_ROCM_K31_SHARED_EXPERT_MXFP4: '0'
         NCCL_BUFFSIZE: '1048576'
         VLLM_ROCM_ALL_GATHER_USE_PYNCCL: '1'
         VLLM_DCP_A2A_USE_PYNCCL: '1'
@@ -450,21 +377,13 @@ override_1p2d_c64:
         MORI_IO_QP_MAX_RD_ATOMIC: '1'
         UMBP_DRAM_HOST_REGISTER: '1'
         MORI_UMBP_LOG_LEVEL: info
-        VLLM_KIMI_AKR: '1'
-        VLLM_KIMI_AKR_K1: '0'
         VLLM_KIMI_AKR_QGATHER: '0'
-        VLLM_KIMI_AKR_FINALNORM: '0'
-        VLLM_KIMI_AKR_SHARDED: '0'
         VLLM_ROCM_DCP_KVGATHER_CHUNK_BYTES: '536870912'
         VLLM_ROCM_K31_MEGA_MOE_MAIN_MTPR: '1024'
         VLLM_ROCM_DCP_A2A_CHUNK_ROWS: '2048'
-        VLLM_ROCM_DCP_FORCE_KVGATHER: '0'
         VLLM_ROCM_DCP_SHARDQ: '1'
-        VLLM_ROCM_DCP_SHARDQ_FP8_Q: '1'
         VLLM_ROCM_MLA_FP8_KV: '1'
-        VLLM_DCP_Q_REPLICATE: '0'
         K31_EXPERIMENT_FP8_PV: '1'
-        VLLM_SWA_FINE_GRAINED_PREFIX_HITS: '1'
       nodes: 2
       workers: 2
   services: &umbp_services
@@ -517,12 +436,9 @@ override_1p2d_c64:
         UMBP_HOST_USE_THP: '1'
         UMBP_DRAM_NUMA_NODE: 0,1
         UMBP_DRAM_MAX_MR_BYTES: '549755813888'
-        UMBP_ALLOW_4K_FALLBACK: '1'
         MORI_IO_QP_MAX_RD_ATOMIC: '1'
         MORI_IO_RDMA_NIC_IDX: '0'
         MORI_IO_NUM_NICS_PER_TRANSFER: '1'
-        HSA_ENABLE_IPC_MODE_LEGACY: '1'
-        HIP_FORCE_DEV_KERNARG: '1'
         HSA_NO_SCRATCH_RECLAIM: '0'
         THP_MEM_ALLOC_ENABLE: '1'
         MORI_DISABLE_AUTO_XGMI: '1'
@@ -533,8 +449,6 @@ override_1p2d_c64:
         MORI_IO_QP_MAX_CQE: '16384'
         MORI_IO_QP_MAX_SGE: '2'
         MORI_RDMA_TC: '104'
-        MORI_IO_TC: '104'
-        MORI_IO_TC_DISABLE: '0'
         MORI_IO_ENABLE_NOTIFICATION: '0'
         MORI_IO_LOG_LEVEL: info
         UMBP_DRAM_HOST_REGISTER: '1'
