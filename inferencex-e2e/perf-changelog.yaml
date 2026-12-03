@@ -13720,3 +13720,11 @@
   description:
     - "Rerun every video config on one shared workload of 20 long prompts plus a separate warmup (h3-v2.yaml release-v2, wan22-v2.yaml release-v1), with Wan2.2 at 1280x720."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5309
+
+- config-keys:
+    - kimik3.1-fp4-mi355x-vllm-agentic-dspark
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Switch to the vllm/vllm-openai-rocm:kimi-k31-020490a image (kk31-amd-kernels vLLM on the ROCm 10 nightly) and move the FP8-KV draft attention at concurrency 16-48 from TRITON_ATTN to KIMI_K3_FLYDSL_SWA_GQA."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5196
