@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import signal
 import stat
 import sys
 from pathlib import Path
@@ -64,62 +63,6 @@ def _mvp_command(arguments: argparse.Namespace) -> int:
             )
             print(json.dumps(result, indent=2, sort_keys=True, allow_nan=False))
             return 0 if result["status"] == "complete" else 1
-
-        if arguments.command == "run":
-            from .runner import preview_plan, run_plan, validate_plan
-
-            plan = _load_mvp_object(arguments.plan)
-            from .serving import settings
-
-            serving = settings(arguments.serving_concurrency, arguments.delivery_deadline_seconds)
-            if not arguments.execute:
-                result = preview_plan(plan, runtime=arguments.runtime)
-                if serving:
-                    result["serving"] = serving
-                print(json.dumps(result, indent=2, sort_keys=True, allow_nan=False))
-                return 0
-            required = (
-                "endpoint",
-                "runtime_revision",
-                "hardware_label",
-                "output",
-            )
-            missing = [name.replace("_", "-") for name in required if not getattr(arguments, name)]
-            if missing:
-                raise ValueError(
-                    "--execute also requires " + ", ".join("--" + name for name in missing)
-                )
-
-            def interrupt_run(_signum, _frame):
-                raise KeyboardInterrupt
-
-            previous_sigterm = signal.signal(signal.SIGTERM, interrupt_run)
-            try:
-                result = run_plan(
-                    validate_plan(plan),
-                    arguments.output,
-                    endpoint=arguments.endpoint,
-                    runtime=arguments.runtime,
-                    runtime_revision=arguments.runtime_revision,
-                    hardware_label=arguments.hardware_label,
-                    timeout_seconds=arguments.timeout_seconds,
-                    api_key_env=arguments.api_key_env,
-                    serving_concurrency=arguments.serving_concurrency,
-                    delivery_deadline_seconds=arguments.delivery_deadline_seconds,
-                    numerical_identity=(
-                        _load_mvp_object(arguments.numerical_identity)
-                        if arguments.numerical_identity
-                        else None
-                    ),
-                )
-            finally:
-                signal.signal(signal.SIGTERM, previous_sigterm)
-            receipt = {
-                key: result.get(key) for key in ("run_id", "evidence_kind", "status", "summary")
-            }
-            receipt["run_json"] = str((arguments.output / "run.json").resolve())
-            print(json.dumps(receipt, indent=2, sort_keys=True, allow_nan=False))
-            return 0 if result.get("status") == "complete" else 1
 
         if arguments.command == "score-quality":
             from .quality import score_quality
@@ -184,42 +127,6 @@ def _parser() -> argparse.ArgumentParser:
     srt_finalize.add_argument("--result-filename", required=True)
     srt_finalize.add_argument("--concurrencies", nargs="+", type=int, required=True)
     srt_finalize.add_argument("--output", required=True, type=Path)
-
-    run = subparsers.add_parser("run", help="preview a video plan; --execute explicitly submits it")
-    run.add_argument("plan", type=Path)
-    run.add_argument("--runtime", choices=("sglang", "vllm-omni"), default="sglang")
-    run.add_argument(
-        "--execute", action="store_true", help="submit real requests to your video server"
-    )
-    run.add_argument("--endpoint", help="self-hosted server base URL, without /v1/videos")
-    run.add_argument(
-        "--runtime-revision", help="operator-declared exact server code/container revision"
-    )
-    run.add_argument(
-        "--hardware-label", help="operator-declared hardware, precision, and topology label"
-    )
-    run.add_argument(
-        "--output", type=Path, help="new output directory; existing paths are never overwritten"
-    )
-    run.add_argument("--timeout-seconds", type=float, default=3600)
-    run.add_argument(
-        "--api-key-env", help="name of an environment variable containing a bearer token"
-    )
-    run.add_argument(
-        "--serving-concurrency",
-        type=int,
-        help="opt into closed-loop delivery load with 1-32 concurrent requests; validation is separate",
-    )
-    run.add_argument(
-        "--delivery-deadline-seconds",
-        type=float,
-        help="optional submit-to-downloaded-media deadline for technical goodput; not an attempt timeout",
-    )
-    run.add_argument(
-        "--numerical-identity",
-        type=Path,
-        help="JSON server identity (image digest, argv, environment, GPU topology) recorded in the run configuration",
-    )
 
     score = subparsers.add_parser(
         "score-quality",
