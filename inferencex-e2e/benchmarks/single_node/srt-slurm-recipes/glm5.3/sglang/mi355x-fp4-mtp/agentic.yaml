@@ -172,6 +172,79 @@ override_tp4_c20_hicache:
       CONC: '20'
       KV_OFFLOADING: dram
 
+# sgl-project/sglang#45205 lets a host tier sit under DCP4; 256 GB a rank leaves the DSA indexer its host allocation and fits two groups on a node.
+override_tp4_dcp4_c24:
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 4
+        expert-parallel-size: 4
+        decode-context-parallel-size: 4
+        max-running-requests: 48
+        cuda-graph-max-bs-decode: 48
+        cuda-graph-backend-prefill: breakable
+        enable-hierarchical-cache: true
+        hicache-size: 256
+        hicache-write-policy: write_through
+  benchmark:
+    env:
+      CONC: '24'
+      KV_OFFLOADING: dram
+
+override_tp4_dcp4_c32:
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 4
+        expert-parallel-size: 4
+        decode-context-parallel-size: 4
+        max-running-requests: 64
+        cuda-graph-max-bs-decode: 64
+        cuda-graph-backend-prefill: breakable
+        enable-hierarchical-cache: true
+        hicache-size: 256
+        hicache-write-policy: write_through
+  benchmark:
+    env:
+      CONC: '32'
+      KV_OFFLOADING: dram
+
+override_tp4_dcp4_c40:
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 4
+        expert-parallel-size: 4
+        decode-context-parallel-size: 4
+        max-running-requests: 80
+        cuda-graph-max-bs-decode: 64
+        cuda-graph-backend-prefill: breakable
+        enable-hierarchical-cache: true
+        hicache-size: 256
+        hicache-write-policy: write_through
+  benchmark:
+    env:
+      CONC: '40'
+      KV_OFFLOADING: dram
+
+override_tp4_dcp4_c48:
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 4
+        expert-parallel-size: 4
+        decode-context-parallel-size: 4
+        max-running-requests: 96
+        cuda-graph-max-bs-decode: 64
+        cuda-graph-backend-prefill: breakable
+        enable-hierarchical-cache: true
+        hicache-size: 256
+        hicache-write-policy: write_through
+  benchmark:
+    env:
+      CONC: '48'
+      KV_OFFLOADING: dram
+
 override_tp8_c1:
   roles:
     agg:
