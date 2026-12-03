@@ -9,7 +9,13 @@ import pytest
 import yaml
 
 from infx.srt_slurm import single_node
-from infx.srt_slurm.single_node import main, runtime_arguments, select_recipe, submission_fields
+from infx.srt_slurm.single_node import (
+    accepted_job_fields,
+    main,
+    runtime_arguments,
+    select_recipe,
+    submission_fields,
+)
 from infx.srt_slurm.synthetic_acceptance import Planned, plan_commands
 from infx.srt_slurm.variants import expand_variants
 
@@ -434,6 +440,53 @@ def test_submission_manifest(tmp_path, record, expected):
             submission_fields(path)
     else:
         assert submission_fields(path) == expected
+
+
+ACCEPTED = {"schema_version": 1, "status": "accepted", "submission_index": 1, "slurm_job_id": "42",
+            "output_dir": "/shared/42", "job_name": "job"}
+SUBMITTED = {**ACCEPTED, "status": "submitted"}
+FAILED = {"schema_version": 1, "status": "error", "code": "metadata_write_failed",
+          "error": "Could not write job metadata", "submission_index": 1}
+
+
+def write_records(tmp_path: Path, records: list[dict]) -> Path:
+    path = tmp_path / "submission.json"
+    path.write_text("".join(json.dumps(record) + "\n" for record in records))
+    return path
+
+
+@pytest.mark.parametrize("records,expected", [
+    ([ACCEPTED, SUBMITTED], ("42", "/shared/42")),
+    ([ACCEPTED], "did not submit"),
+    ([ACCEPTED, SUBMITTED, {**SUBMITTED, "slurm_job_id": "43"}], "did not submit"),
+    ([ACCEPTED, FAILED], r"\[metadata_write_failed\] Could not write job metadata"),
+    ([ACCEPTED, SUBMITTED, FAILED], r"\[metadata_write_failed\]"),
+    ([], "not JSON object records"),
+])  # fmt: skip
+def test_submission_manifest_records(tmp_path, records, expected):
+    path = write_records(tmp_path, records)
+    if isinstance(expected, tuple):
+        assert submission_fields(path) == expected
+    else:
+        with pytest.raises(ValueError, match=expected):
+            submission_fields(path)
+
+
+@pytest.mark.parametrize("records,expected", [
+    ([SUBMITTED], ("42", "/shared/42")),
+    ([ACCEPTED, SUBMITTED], ("42", "/shared/42")),
+    ([ACCEPTED, FAILED], ("42", "/shared/42")),
+    ([ACCEPTED, {**FAILED, "slurm_job_id": "42", "output_dir": "/shared/42"}], ("42", "/shared/42")),
+    ([FAILED], None),
+    ([ACCEPTED, {**ACCEPTED, "slurm_job_id": "43", "output_dir": "/shared/43"}], None),
+])  # fmt: skip
+def test_cleanup_finds_the_job_slurm_accepted(tmp_path, records, expected):
+    path = write_records(tmp_path, records)
+    if expected is None:
+        with pytest.raises(ValueError):
+            accepted_job_fields(path)
+    else:
+        assert accepted_job_fields(path) == expected
 
 
 def test_runtime_container_options_remain_native_mapping(point):
