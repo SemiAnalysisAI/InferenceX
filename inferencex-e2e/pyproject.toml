@@ -36,6 +36,8 @@ test = [
     "matplotlib==3.11.2",
     "numpy==2.5.4",
     "packaging==26.3",
+    "pandas==3.1.2",
+    "pyarrow==26.0.1",
     "pytest==9.2.0",
     "pytest-xdist==3.8.0",
     "torch==2.15.0",

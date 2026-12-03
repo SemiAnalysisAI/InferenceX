@@ -2,7 +2,7 @@ name: Claude Code
 
 on:
   pull_request:
-    types: [ready_for_review]
+    types: [ready_for_review, labeled]
 
 permissions:
   contents: read
@@ -17,6 +17,18 @@ jobs:
     if: >-
       github.repository == 'SemiAnalysisAI/InferenceX'
       && contains(fromJson('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.pull_request.author_association)
+      && !github.event.pull_request.draft
+      && (
+        contains(github.event.pull_request.labels.*.name, 'full-sweep-enabled')
+        || contains(github.event.pull_request.labels.*.name, 'non-canary-full-sweep-enabled')
+        || contains(github.event.pull_request.labels.*.name, 'full-sweep-fail-fast')
+      )
+      && (
+        github.event.action == 'ready_for_review'
+        || github.event.label.name == 'full-sweep-enabled'
+        || github.event.label.name == 'non-canary-full-sweep-enabled'
+        || github.event.label.name == 'full-sweep-fail-fast'
+      )
     permissions:
       contents: read
       pull-requests: write # Publish PR feedback.
