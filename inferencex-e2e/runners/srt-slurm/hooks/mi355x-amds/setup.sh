@@ -36,7 +36,9 @@ target=$((used + reserved))
 echo "MI355X host memory before preparation:"
 grep -E '^(MemFree|MemAvailable|HugePages_Total|HugePages_Free|HugePages_Rsvd|HugePages_Surp|Hugetlb):' "$meminfo"
 
-if (( target < total )); then
+# nr_hugepages controls persistent pages; the total also includes kernel-managed surplus pages.
+persistent=$(<"$nr_hugepages")
+if (( target < persistent )); then
     printf '%s\n' "$target" | sudo -n tee "$nr_hugepages" >/dev/null
 fi
 
@@ -59,7 +61,8 @@ if (( after_total - after_free < used )); then
     echo "Host preparation released hugepages that were in use" >&2
     exit 1
 fi
-if (( after_free > reserved )); then
+after_persistent=$(<"$nr_hugepages")
+if (( after_free > reserved && after_persistent > target )); then
     echo "Host preparation could not reclaim all unused hugepages" >&2
     exit 1
 fi
