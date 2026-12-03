@@ -13748,22 +13748,9 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5195
 
 - config-keys:
-    - kimik3.1-fp4-b200-dynamo-vllm-agentic-dspark
-    - kimik3.1-fp4-gb200-vllm-agentic-dspark-tp8pp2-agg
-    - kimik3.1-fp4-gb200-vllm-agentic-dspark-tp16-disagg
-    - kimik3.1-fp4-gb200-vllm-agentic-dspark-tp16-agg
-    - kimik3.1-fp4-gb200-vllm-agentic-dspark-tp16dcp16-disagg
-    - kimik3.1-fp4-gb200-vllm-agentic-dspark-tp8pp2-disagg
-    - kimik3.1-fp4-gb300-dynamo-vllm-agentic-dspark-mooncake-dcp8-disagg
-    - kimik3.1-fp4-gb300-dynamo-vllm-agentic-dspark-mooncake-dep16-disagg
-    - kimik3.1-fp4-gb300-dynamo-vllm-agentic-dspark-mooncake-dep32-disagg
-    - kimik3.1-fp4-gb300-dynamo-vllm-agentic-dspark-mooncake-agg
-    - kimik3.1-fp4-gb300-llmd-vllm-agentic-dspark-mooncake-dcp8-disagg
-    - kimik3.1-fp4-gb300-llmd-vllm-agentic-dspark-mooncake-dep32-disagg
-    - kimik3.1-fp4-gb300-llmd-vllm-agentic-dspark-mooncake-agg
     - kimik3.1-fp4-mi355x-vllm-agentic-dspark
   scenario-type:
     - agentic-coding
   description:
-    - "Rerun Kimi K3.1 Pro vLLM AgentX on B200, GB200, GB300 and MI355X with the translation-adjusted probabilistic-block DSpark calibration from #5335."
+    - "Rerun Kimi K3.1 Pro AgentX on MI355X with the translation-adjusted probabilistic-block DSpark calibration from #5335."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5337
