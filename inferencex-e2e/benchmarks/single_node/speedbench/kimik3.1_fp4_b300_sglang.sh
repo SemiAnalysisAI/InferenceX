@@ -15,6 +15,7 @@ SERVE_MODEL="${MODEL_PATH}"
 DRAFT_MODEL="RadixArk/Kimi-K3.1-Dflash2-Preview-v2"
 DRAFT_REVISION="b5459bb8e22fd543ef08cfd882696ca2ec28d9ef"
 SGLANG_REVISION="c5d7eed6c54f476e1223c9b11619133da828da2a"
+SGLANG_ARCHIVE_SHA256="8d0c444937d569ced2c842bac3cff98ee189458b40835bcd09d8ce51007a334a"
 MODEL_KEY="$(basename "$SERVE_MODEL" | tr '[:upper:]' '[:lower:]')"
 # Client settings of the K3.1 DSpark curve's vLLM collection, so the two curves differ only
 # in the drafter.
@@ -48,10 +49,15 @@ if [[ ! -s "$DRAFT_PATH/model.safetensors" ]]; then
     exit 1
 fi
 
-# The v2 transformer corrector is implemented by sgl-project/sglang#52165.
+# The v2 transformer corrector is implemented by sgl-project/sglang#52165. The upstream repo
+# serves the PR head commit through the PR ref, independent of the contributor's fork.
 sglang_source=$(mktemp -d /tmp/sglang-dflash-v2.XXXXXXXX) || exit 1
-curl -fsSL --retry 3 "https://codeload.github.com/maocheng23/sglang/tar.gz/$SGLANG_REVISION" |
-    tar -xz --strip-components=1 -C "$sglang_source" || exit 1
+sglang_archive="$sglang_source.tar.gz"
+curl -fsSL --retry 3 -o "$sglang_archive" \
+    "https://codeload.github.com/sgl-project/sglang/tar.gz/$SGLANG_REVISION" || exit 1
+echo "$SGLANG_ARCHIVE_SHA256  $sglang_archive" | sha256sum -c - || exit 1
+tar -xzf "$sglang_archive" --strip-components=1 -C "$sglang_source" || exit 1
+rm -f "$sglang_archive"
 # The PR changes Python and Triton code. Its source tree also needs the image's native extensions.
 python3 - "$sglang_source/python/sglang" <<'PYEXT' || exit 1
 from importlib.util import find_spec

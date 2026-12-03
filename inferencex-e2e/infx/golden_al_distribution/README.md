@@ -179,6 +179,7 @@ Before accepting an updated curve, reviewers should verify:
 | Kimi K3 | DSpark (probabilistic draft) | [`kimi-k3__dspark__kimi-k3-dspark__probabilistic-default.yaml`](kimi-k3__dspark__kimi-k3-dspark__probabilistic-default.yaml) |
 | Kimi K3.1 Pro | DSpark (probabilistic draft, block verify) | [`kimi-k3.1-pro__dspark__kimi-k3.1-pro-dspark__probabilistic-block.yaml`](kimi-k3.1-pro__dspark__kimi-k3.1-pro-dspark__probabilistic-block.yaml) |
 | Kimi K3.1 Pro | DSpark (probabilistic draft, block verify, fp8 draft KV) | [`kimi-k3.1-pro__dspark__kimi-k3.1-pro-dspark__probabilistic-block__draft-kv-fp8.yaml`](kimi-k3.1-pro__dspark__kimi-k3.1-pro-dspark__probabilistic-block__draft-kv-fp8.yaml) |
+| Kimi K3.1 Pro | DFLASH (RadixArk draft, block verify) | [`kimi-k3.1-pro__dflash__kimi-k3.1-dflash2-preview__default-block.yaml`](kimi-k3.1-pro__dflash__kimi-k3.1-dflash2-preview__default-block.yaml) |
 | Kimi K3.1 Pro | DFLASH (RadixArk v2 draft, block verify) | [`kimi-k3.1-pro__dflash__kimi-k3.1-dflash2-preview-v2__default-block.yaml`](kimi-k3.1-pro__dflash__kimi-k3.1-dflash2-preview-v2__default-block.yaml) |
 | MiniMax-M3 | EAGLE3 | [`minimax-m3__eagle3__minimax-m3-eagle3__default-default.yaml`](minimax-m3__eagle3__minimax-m3-eagle3__default-default.yaml) |
 | MiniMax-M3 | EAGLE3 (GQA) | [`minimax-m3__eagle3__minimax-m3-eagle3-gqa__default-default.yaml`](minimax-m3__eagle3__minimax-m3-eagle3-gqa__default-default.yaml) |
@@ -203,12 +204,13 @@ Every curve file is named `<model>__<method>__<draft>__<draft_sample>-<verify>.y
 
 [`identities.yaml`](identities.yaml) gives each curve two blocks. A new curve needs both before it merges; a test checks each file name against them.
 
-`select` decides which runs use the curve. `curve_name` returns the most specific matching curve (the one declaring the most of `draft_family`, `draft_sample`, `verify` and `draft_kv_cache_dtype`) and fails when none match or the most specific ones tie.
+`select` decides which runs use the curve. `curve_name` returns the most specific matching curve (the one declaring the most of `draft`, `draft_family`, `draft_sample`, `verify` and `draft_kv_cache_dtype`) and fails when none match or the most specific ones tie.
 
 | Key | Meaning |
 | --- | --- |
 | `model_prefixes` | InferenceX model prefixes that use the curve |
 | `method` | `mtp`, `eagle3`, `dspark` or `dflash`. SGLang `EAGLE` and `NEXTN` mean the model's native `mtp` head, except MiniMax-M3's EAGLE, which is `eagle3` |
+| `draft` | Only where one model's curves differ by draft repo: the run's draft model must name the same repo (an `org/name` id, a local copy or a Hugging Face cache path, compared by repo name). It must equal the curve's `collection.draft`. A curve without this key covers the method's other drafts |
 | `draft_family` | Only where one model's curves differ by draft: `gqa` when the draft model id contains `gqa`, else `default` |
 | `draft_sample` | Only where one model's curves differ by draft sampler: the run's `draft_sample_method` must equal it |
 | `verify` | Only where one model's curves differ by verifier: `standard`, `block` or `relaxed`. The run's verifier is read as the audit reads it; an unknown verifier (ATOM, TileRT) never matches a curve that sets `verify` |

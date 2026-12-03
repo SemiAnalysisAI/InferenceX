@@ -75,6 +75,43 @@ def test_draft_kv_cache_dtype_selector_wins_for_matching_runs(tmp_path) -> None:
         curve_name("m", {"method": "mtp"}, tmp_path)
 
 
+def test_draft_selector_wins_for_its_repo_and_the_general_curve_keeps_other_drafts(tmp_path) -> None:
+    v2 = _identity("m")
+    v2["select"]["draft"] = v2["collection"]["draft"] = "Org/Draft-v2"
+    identities = {"general": _identity("m"), "v2": v2}
+    (tmp_path / "identities.yaml").write_text(yaml.safe_dump(identities))
+    for model in (
+        "Org/Draft-v2",
+        "/models/draft-v2",
+        "/hf/hub/models--Org--Draft-v2/snapshots/0123abcd",
+    ):
+        assert curve_name("m", {"method": "mtp", "model": model}, tmp_path) == "v2"
+    for spec in ({"method": "mtp"}, {"method": "mtp", "model": "Org/Draft"}):
+        assert curve_name("m", spec, tmp_path) == "general"
+    del identities["general"]
+    (tmp_path / "identities.yaml").write_text(yaml.safe_dump(identities))
+    with pytest.raises(ValueError, match="curves need draft=Org/Draft-v2"):
+        curve_name("m", {"method": "mtp", "model": "Org/Draft"}, tmp_path)
+
+
+def test_draft_selector_must_name_the_collection_draft() -> None:
+    data = _identity("m")
+    data["select"]["draft"] = "Org/Other"
+    with pytest.raises(ValueError, match="select draft must equal the collection's draft"):
+        parse_identity("bad", data)
+
+
+@pytest.mark.parametrize(
+    ("draft", "curve"),
+    [
+        ("RadixArk/Kimi-K3.1-Dflash2-Preview", "kimi-k3.1-pro__dflash__kimi-k3.1-dflash2-preview__default-block"),
+        ("RadixArk/Kimi-K3.1-Dflash2-Preview-v2", "kimi-k3.1-pro__dflash__kimi-k3.1-dflash2-preview-v2__default-block"),
+    ],
+)  # fmt: skip
+def test_kimi_k31_dflash_runs_select_the_curve_of_the_draft_they_serve(draft, curve) -> None:
+    assert curve_name("kimik3.1", {"method": "dflash", "model": draft}) == curve
+
+
 def test_draft_kv_cache_dtype_selector_names_the_curve_and_is_normalized() -> None:
     data = _identity("m")
     data["select"]["draft_kv_cache_dtype"] = "fp8"
