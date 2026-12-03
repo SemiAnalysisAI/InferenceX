@@ -13722,6 +13722,14 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5309
 
 - config-keys:
+    - kimik3.1-fp4-mi355x-vllm-agentic-dspark
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Switch to the vllm/vllm-openai-rocm:kimi-k31-020490a image (kk31-amd-kernels vLLM on the ROCm 10 nightly) and move the FP8-KV draft attention at concurrency 16-48 from TRITON_ATTN to KIMI_K3_FLYDSL_SWA_GQA."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5196
+
+- config-keys:
     - dsv41flash-fp4-mi355x-vllm-agentic-dspark
     - dsv41flash-fp4-mi355x-vllm-agentic-dspark-tp8-c1
     - dsv41flash-fp4-mi355x-vllm-agentic-dspark-umbp
