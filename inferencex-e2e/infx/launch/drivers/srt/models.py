@@ -113,16 +113,10 @@ class Checkpoint:
 def checkpoint(cluster: Cluster, request: LaunchRequest) -> Checkpoint | None:
     """MODEL's staged checkpoint on ``cluster``, or None when the cluster stages none.
 
-    A point's MODEL_PATH on a node-local volume keeps that volume's visibility;
-    other explicit paths return None. Raises ``LaunchError`` when the checkpoint
-    must be readable here and is not.
+    None too when the point's additional-settings name a MODEL_PATH of its own. Raises
+    ``LaunchError`` when the checkpoint must be readable here and is not.
     """
     if "MODEL_PATH" in point_settings(request):
-        path = Path(os.path.normpath(request.env["MODEL_PATH"]))
-        for name, volume in cluster.scheduler_settings.volumes.items():
-            root = volume_path(cluster, name)
-            if volume.visibility == "node-local" and path.is_relative_to(root):
-                return Checkpoint(name, str(path.relative_to(root)), True)
         return None
     volumes = cluster.scheduler_settings.volumes
     entries = cluster.models.entries
@@ -155,7 +149,7 @@ def host_path(cluster: Cluster, model: Checkpoint) -> Path:
 def served_path(cluster: Cluster, request: LaunchRequest, model: Checkpoint | None) -> str | None:
     """What an srt-slurm job serves: ``model``, else the point's own MODEL_PATH setting.
 
-    An explicit path outside node-local volumes has no ``model`` record.
+    A point with a MODEL_PATH setting has no ``model``: ``checkpoint`` stages none for it.
     """
     if model is not None:
         return str(host_path(cluster, model))
