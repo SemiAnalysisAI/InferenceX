@@ -38,6 +38,15 @@ MAX_MODEL_LEN="16384"
 MAX_NUM_SEQS="64"
 
 DRAFT_MODEL="Amazon-FMR/Ergo-dspark"
+# Unset: the draft inherits --kv-cache-dtype fp8 and --kv-cache-dtype-skip-layers
+# sliding_window. Every Ergo-dspark layer is sliding_attention, so that keeps the whole
+# draft KV cache in BF16. A wrapper collector sets DRAFT_KV_CACHE_DTYPE to quantize it.
+DRAFT_KV_CACHE_DTYPE="${DRAFT_KV_CACHE_DTYPE:-}"
+COLLECTOR="${COLLECTOR:-ergo_fp4_b300_vllm.sh}"
+DRAFT_KV_ARG=""
+if [[ -n "$DRAFT_KV_CACHE_DTYPE" ]]; then
+    DRAFT_KV_ARG=", \"kv_cache_dtype\": \"$DRAFT_KV_CACHE_DTYPE\""
+fi
 
 MODEL_KEY="$(basename "$SERVE_MODEL" | tr '[:upper:]' '[:lower:]')"
 # AL is concurrency-independent (per-token accept/reject; no spec-disable-by-batch is
@@ -106,6 +115,68 @@ DRAFT_DIR="/workspace/draft_models"
 mkdir -p "$DRAFT_DIR"
 DRAFT_MODEL_PATH="$DRAFT_DIR/${DRAFT_MODEL##*/}"
 hf download "$DRAFT_MODEL" --local-dir "$DRAFT_MODEL_PATH" || { echo "CRITICAL: download of $DRAFT_MODEL failed"; exit 1; }
+
+if [[ -n "$DRAFT_KV_CACHE_DTYPE" ]]; then
+    # vLLM copies the target's cache config into the draft's and overrides only its
+    # dtype, so the sliding_window skip would still return every draft layer to BF16.
+    # Clear the skip list in the draft's copy; the target keeps its BF16 sliding layers.
+    python3 - <<'PYPATCH' || { echo "CRITICAL: could not patch the draft KV skip list"; exit 1; }
+import inspect
+from pathlib import Path
+import vllm.config.speculative as speculative
+
+source = inspect.getsource(speculative.SpeculativeConfig.apply_draft_overrides)
+assert "_DRAFT_VLLM_CONFIG_OVERRIDES" in source, source
+assert any(row[0] == "kv_cache_dtype" for row in speculative._DRAFT_VLLM_CONFIG_OVERRIDES)
+path = Path(speculative.__file__)
+text = path.read_text()
+marker = "# infx: draft KV skip-list patch"
+if marker not in text:
+    path.write_text(text + f"""
+
+{marker}
+_infx_apply_draft_overrides = SpeculativeConfig.apply_draft_overrides
+
+
+def _infx_apply_draft_overrides_without_kv_skip(self, vllm_config):
+    vllm_config = _infx_apply_draft_overrides(self, vllm_config)
+    if self.kv_cache_dtype is not None:
+        cache_config = replace(vllm_config.cache_config, kv_cache_dtype_skip_layers=[])
+        vllm_config = replace(vllm_config, cache_config=cache_config)
+    return vllm_config
+
+
+SpeculativeConfig.apply_draft_overrides = _infx_apply_draft_overrides_without_kv_skip
+""")
+print(f"Patched {path}")
+PYPATCH
+    # Log each attention layer's resolved KV dtype, so every level can check the draft's.
+    VLLM_LOG_CONFIG="/workspace/vllm-kv-dtype-logging.json"
+    cat > "$VLLM_LOG_CONFIG" <<'JSON'
+{"version": 1, "disable_existing_loggers": false,
+ "formatters": {"vllm": {"format": "%(levelname)s %(asctime)s [%(name)s] %(message)s"}},
+ "handlers": {"vllm": {"class": "logging.StreamHandler", "formatter": "vllm", "level": "DEBUG", "stream": "ext://sys.stdout"}},
+ "loggers": {"vllm": {"handlers": ["vllm"], "level": "INFO", "propagate": false},
+             "vllm.model_executor.layers.attention.attention": {"handlers": ["vllm"], "level": "DEBUG", "propagate": false}}}
+JSON
+    export VLLM_LOGGING_CONFIG_PATH="$VLLM_LOG_CONFIG"
+fi
+
+# The draft's layers are the only ones with Ergo-dspark's 32768-token window (the
+# target's local layers use 512). Fail when any of them did not get the requested dtype.
+check_draft_kv_dtype() {
+    local server_log="$1"
+    [[ -z "$DRAFT_KV_CACHE_DTYPE" ]] && return 0
+    local draft_lines wrong
+    draft_lines=$(grep -E "kv_cache_dtype=[^,]+, sliding_window=32768" "$server_log" | sort -u)
+    wrong=$(grep -v "kv_cache_dtype=$DRAFT_KV_CACHE_DTYPE," <<<"$draft_lines" || true)
+    echo "  Draft KV dtypes: $(grep -oE "kv_cache_dtype=[^,]+" <<<"$draft_lines" | sort | uniq -c | tr -s ' \n' ' ')"
+    if [[ -z "$draft_lines" || -n "$wrong" ]]; then
+        echo "CRITICAL: draft layers did not resolve to kv_cache_dtype=$DRAFT_KV_CACHE_DTYPE" >&2
+        grep -E "kv_cache_dtype=.*sliding_window" "$server_log" | sort -u | head -20 >&2
+        return 1
+    fi
+}
 
 # Some nodes run another service on the default port; serve on a free one instead.
 if ! python3 -c 'import socket, sys; socket.socket().bind(("0.0.0.0", int(sys.argv[1])))' "$PORT" 2>/dev/null; then
@@ -273,7 +344,7 @@ run_level() {
         --max-num-seqs "$MAX_NUM_SEQS"
         --max-model-len "$MAX_MODEL_LEN"
         --attention-config '{"disable_flashinfer_q_quantization":true,"use_trtllm_attention":true,"flashinfer_balanced_decode":true,"flash_attn_balanced_decode":true}'
-        --speculative-config "{\"method\": \"dspark\", \"model\": \"$DRAFT_MODEL_PATH\", \"num_speculative_tokens\": $mtp, \"attention_backend\": \"FLASH_ATTN\", \"draft_sample_method\": \"probabilistic\", \"rejection_sample_method\": \"block\"}"
+        --speculative-config "{\"method\": \"dspark\", \"model\": \"$DRAFT_MODEL_PATH\", \"num_speculative_tokens\": $mtp, \"attention_backend\": \"FLASH_ATTN\", \"draft_sample_method\": \"probabilistic\", \"rejection_sample_method\": \"block\"$DRAFT_KV_ARG}"
         --draft-kv-pool
     )
 
@@ -287,6 +358,10 @@ run_level() {
         for mode in $THINKING_MODES; do AL_RESULT["${mode}_${mtp}"]="N/A"; done
         cleanup_server
         return
+    fi
+    if ! check_draft_kv_dtype "$server_log"; then
+        cleanup_server
+        exit 1
     fi
 
     for mode in $THINKING_MODES; do
@@ -314,8 +389,8 @@ emit_mode_block() {
     if [[ " $THINKING_MODES " == *" off "* ]]; then
         echo "# thinking_off: temperature=$TEMPERATURE, chat_template_kwargs: $CHAT_TEMPLATE_KWARGS_OFF"
     fi
-    echo "# Measured on $MODEL_KEY (B300 TP8 EP, vLLM DSpark, draft: $DRAFT_MODEL, probabilistic drafting, block rejection), per num_speculative_tokens."
-    echo "# Auto-generated by benchmarks/single_node/speedbench/ergo_fp4_b300_vllm.sh (speedbench-al.yml)."
+    echo "# Measured on $MODEL_KEY (B300 TP8 EP, vLLM DSpark, draft: $DRAFT_MODEL, probabilistic drafting, block rejection${DRAFT_KV_CACHE_DTYPE:+, draft KV cache $DRAFT_KV_CACHE_DTYPE}), per num_speculative_tokens."
+    echo "# Auto-generated by benchmarks/single_node/speedbench/$COLLECTOR (speedbench-al.yml)."
     echo "#"
     echo "# key = num_speculative_tokens (DSpark level); value = golden AL"
     echo "${MODEL_KEY}:"
