@@ -6,24 +6,10 @@ import math
 import statistics
 
 
-def settings(concurrency: int | None, deadline_seconds: float | None = None) -> dict | None:
-    if concurrency is None:
-        if deadline_seconds is not None:
-            raise ValueError("delivery deadline requires --serving-concurrency")
-        return None
+def settings(concurrency: int) -> dict:
     if type(concurrency) is not int or not 1 <= concurrency <= 32:
         raise ValueError("serving concurrency must be an integer in [1, 32]")
-    if deadline_seconds is not None and (
-        type(deadline_seconds) not in (int, float)
-        or not math.isfinite(deadline_seconds)
-        or not 0 < deadline_seconds <= 86400
-    ):
-        raise ValueError("delivery deadline must be finite and in (0, 86400] seconds")
-    return {
-        "mode": "closed_loop",
-        "concurrency": concurrency,
-        "delivery_deadline_seconds": deadline_seconds,
-    }
+    return {"mode": "closed_loop", "concurrency": concurrency}
 
 
 def _finite(value: object) -> bool:
@@ -65,12 +51,6 @@ def summarize(run: dict) -> dict:
     complete = bool(values) and all(_finite(value) and value >= 0 for value in values)
     values = sorted(values) if complete else []
     wall = run["measurement"]["wall_seconds"]
-    deadline = load["delivery_deadline_seconds"]
-    on_time = (
-        sum(value <= deadline for value in values)
-        if deadline is not None and (complete or not valid)
-        else None
-    )
     durations = [(r.get("media") or {}).get("video", {}).get("duration_seconds") for r in valid]
     seconds = sum(durations) if all(_finite(value) and value > 0 for value in durations) else None
     result = {
@@ -104,13 +84,6 @@ def summarize(run: dict) -> dict:
         "peak_client_in_flight": _peak_in_flight(run),
         "valid_video_seconds_per_second": seconds / wall
         if seconds is not None and wall > 0
-        else None,
-        "deadline_met_valid_clips": on_time,
-        "deadline_attainment_fraction": on_time / len(records)
-        if on_time is not None and records
-        else None,
-        "deadline_goodput_clips_per_second": on_time / wall
-        if on_time is not None and wall > 0
         else None,
     }
     return result
