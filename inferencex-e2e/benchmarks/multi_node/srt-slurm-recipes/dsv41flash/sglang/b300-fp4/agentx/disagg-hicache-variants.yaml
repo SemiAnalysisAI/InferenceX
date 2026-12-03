@@ -71,6 +71,7 @@ base:
         SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK: "33792"
         SGLANG_OPT_DSV41_BF16_INDEX_LOGITS: "1"
         SGLANG_OPT_DSV41_MEGA_MHC_PREFILL: "1"
+        SGLANG_OPT_ENGRAM_EXTEND_HASH: "1"
         NCCL_CUMEM_ENABLE: "1"
         # B300 nodes exchange KV over AWS EFA.
         MOONCAKE_PROTOCOL: efa
@@ -103,8 +104,8 @@ base:
         swa-prefix-tails: 2048
         enable-decoder-swa-bounded-replay: true
         enable-encoder-swa-bounded-replay: true
-        # Engram tables stay in HBM: a GPU gather from host memory crosses PCIe on B300.
-        engram-config: '{"lookup":"peer_read"}'
+        # At DEP2 each GPU's share of the Engram tables is 94 GiB and does not fit in HBM beside the weights.
+        engram-config: '{"placement":"cpu"}'
         enable-hierarchical-cache: true
         hicache-ratio: 1.2
         hicache-mem-layout: page_first_direct
