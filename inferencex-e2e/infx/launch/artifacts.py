@@ -250,7 +250,6 @@ def validate_video_results(
     result_filename: str,
     concurrencies: Sequence[int],
     gpu_count: int,
-    require_power: bool,
     identity: Mapping[str, str],
 ) -> int:
     """Join every concurrency's video result to the native power package under ``logs_dir``."""
@@ -261,7 +260,6 @@ def validate_video_results(
         "--expected-producer-sha", producer_sha,
         "--concurrencies", *map(str, concurrencies),
         *(f"--{name}={value}" for name, value in identity.items()),
-        *(["--require-power"] if require_power else []),
     ]  # fmt: skip
     return proc.run(argv, env=_results_env(), cwd=workspace).returncode
 
@@ -275,11 +273,13 @@ def build_video_bundle(
     output: Path,
     result_filename: str,
     concurrencies: Sequence[int],
+    precision: str,
 ) -> int:
     """Assemble the app-facing video bundle from the job's results and validation sidecars."""
     argv = [
         results_python, "-P", "-m", "evaluator.cli", "srt-finalize",
         "--video-dir", str(logs_dir / "video"), "--power-dir", str(logs_dir / "power"),
+        "--server-log", str(logs_dir / "service_video-server.out"), "--precision", precision,
         "--workspace", str(workspace), "--result-filename", result_filename,
         "--output", str(output), "--concurrencies", *map(str, concurrencies),
     ]  # fmt: skip

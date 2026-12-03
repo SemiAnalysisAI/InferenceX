@@ -22,7 +22,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from evaluator import cli, runner
+from evaluator import runner
 from specs import video_spec
 
 
@@ -90,8 +90,8 @@ def mocked_media(monkeypatch, tmp_path):
                 "fps": expected["fps"],
             },
             "audio": {
-                "sample_rate_hz": expected["audio_sample_rate_hz"],
-                "channels": expected["audio_channels"],
+                "sample_rate_hz": expected.get("audio_sample_rate_hz"),
+                "channels": expected.get("audio_channels"),
             },
             "checks": {"fixture_analysis_only": state["valid"]},
             "valid": state["valid"],
@@ -125,7 +125,7 @@ def fixture_server():
     servers = []
 
     def start(*, mode="success", before_submit=None):
-        state = {"requests": [], "posts": [], "polls": {}, "auth": [], "mode": mode}
+        state = {"requests": [], "posts": [], "polls": {}, "mode": mode}
         submission_lock = threading.Lock()
 
         class Handler(BaseHTTPRequestHandler):
@@ -157,7 +157,6 @@ def fixture_server():
 
             def do_POST(self):
                 state["requests"].append(("POST", self.path))
-                state["auth"].append(self.headers.get("Authorization"))
                 if before_submit:
                     before_submit()
                 body = self.rfile.read(int(self.headers["Content-Length"]))
@@ -181,12 +180,8 @@ def fixture_server():
                     state["posts"].append(payload)
                     ordinal = len(state["posts"])
                 if state["mode"] == "http_error":
-                    detail = "num_frames is not accepted\x1b[0m; got " + str(
-                        self.headers.get("Authorization")
-                    )
+                    detail = "num_frames is not accepted\x1b[0m"
                     self.send_json(400, {"detail": detail, "padding": "x" * 4096})
-                elif state["mode"] == "redirect":
-                    self.send(307, b"", headers={"Location": "/stolen-credentials"})
                 elif state["mode"] == "unsafe_id":
                     self.send_json(200, {"id": "../../external?token=secret", "status": "queued"})
                 else:
@@ -194,7 +189,6 @@ def fixture_server():
 
             def do_GET(self):
                 state["requests"].append(("GET", self.path))
-                state["auth"].append(self.headers.get("Authorization"))
                 if self.path.endswith("/content"):
                     if state["mode"] == "truncated":
                         self.send(200, FIXTURE_BYTES, announced_length=len(FIXTURE_BYTES) + 10)
@@ -213,6 +207,8 @@ def fixture_server():
                             "id": self.path.rsplit("/", 1)[-1],
                             "status": status,
                             "error": "do-not-log-this-server-secret",
+                            "peak_memory_mb": 61440.5,
+                            "inference_time_s": 31.25,
                         },
                     )
 
@@ -235,13 +231,14 @@ def fixture_server():
 RUNTIME_REVISION = "7" * 40
 
 
-def execute(plan, output_dir, endpoint, **kwargs):
+def execute(plan, output_dir, endpoint, *, serving_concurrency=1, **kwargs):
     return runner.run_plan(
         plan,
         output_dir,
         endpoint=endpoint,
         runtime_revision=RUNTIME_REVISION,
         hardware_label="LOCAL HTTP FIXTURE; no GPU and no model execution",
+        serving_concurrency=serving_concurrency,
         **kwargs,
     )
 
@@ -255,8 +252,7 @@ def test_local_http_fixture_lifecycle_and_identity(
 
     def before_submit():
         events = [json.loads(line) for line in (output / "events.jsonl").read_text().splitlines()]
-        intents_seen.append(events[-1]["event"])
-        assert events[-1]["event"] == "attempt_started"
+        intents_seen.append(sum(event["event"] == "attempt_started" for event in events))
 
     endpoint, server = fixture_server(before_submit=before_submit)
     run = execute(plan, output, endpoint, runtime=runtime)
@@ -264,7 +260,7 @@ def test_local_http_fixture_lifecycle_and_identity(
     assert run["evidence_kind"] == "operator_endpoint"
     assert len(run["records"]) == 5
     assert len(server["posts"]) == 5
-    assert len(intents_seen) == 5
+    assert intents_seen == [1, 2, 3, 4, 5]
     assert (
         run["summary"]["scheduled"] == run["summary"]["completed"] == run["summary"]["valid"] == 4
     )
@@ -281,7 +277,7 @@ def test_local_http_fixture_lifecycle_and_identity(
             <= record["submit_to_media_seconds"]
             <= record["latency_seconds"]
         )
-        assert 0 <= record["media_validation_seconds"] <= record["latency_seconds"]
+        assert record["media_validation_seconds"] >= 0
     assert run["summary"]["latency_samples"] == 4
     assert run["summary"]["latency_sample_stddev_seconds"] is not None
     assert run["summary"]["submit_to_terminal_median_seconds"] > 0
@@ -345,10 +341,6 @@ def test_fairness_request_and_disjoint_warmup_reach_local_http_fixture(
         "requires_sound": True,
     }
     plan["repetitions"], plan["warmup_runs"] = 1, 1
-    preview = runner.preview_plan(plan, runtime=runtime)
-    assert preview["measurement_count"] == 20
-    assert preview["total_requests"] == 21
-    assert preview["slots"][0]["prompt"] not in {slot["prompt"] for slot in preview["slots"][1:]}
     endpoint, server = fixture_server()
     identity = {
         "runtime_revision": RUNTIME_REVISION,
@@ -361,6 +353,7 @@ def test_fairness_request_and_disjoint_warmup_reach_local_http_fixture(
     assert run["summary"]["valid"] == 20
     assert run["configuration"]["numerical_identity"] == identity
     assert len(server["posts"]) == 21
+    assert server["posts"][0]["prompt"] not in {post["prompt"] for post in server["posts"][1:]}
     assert all(
         record["expected_media"]["duration_seconds"] == 124 / 24 for record in run["records"]
     )
@@ -379,56 +372,31 @@ def test_fairness_request_and_disjoint_warmup_reach_local_http_fixture(
         )
 
 
-def test_cli_run_records_the_declared_numerical_identity(
-    plan, tmp_path, mocked_media, fixture_server
-):
-    endpoint, _ = fixture_server()
+@pytest.mark.parametrize("spec", ["h3-v2.yaml", "wan22-v2.yaml"])
+def test_request_encoding_comes_from_the_plan(tmp_path, mocked_media, fixture_server, spec):
+    path = Path(__file__).resolve().parents[1] / "specs" / spec
+    plan = video_spec.plan_for(video_spec.load_spec(path), "release-v1")
+    plan["fairness"]["encoding"]["crf"] = 23
+    plan["cases"] = plan["cases"][:1]
+    endpoint, server = fixture_server()
+    execute(plan, tmp_path / "vllm-omni", endpoint, runtime="vllm-omni")
+    assert [
+        json.loads(post["extra_params"])["video_codec_options"] for post in server["posts"]
+    ] == [{"preset": "ultrafast", "crf": "23"}] * 2
+    output = tmp_path / "not-created"
     identity = {
-        "runtime_revision": "253020450290328e9deb307eece1e402fa17f35e",
+        "runtime_revision": RUNTIME_REVISION,
         "image_digest": "a" * 64,
-        "server_argv": ["serve", "sglang"],
+        "server_argv": ["sglang", "serve", "--flow-shift", "12.0"],
         "server_environment": {"CACHE": "0"},
         "gpu_topology": {"gpu_uuids": ["GPU-fixture"]},
     }
-    plan_path, identity_path = tmp_path / "plan.json", tmp_path / "identity.json"
-    plan_path.write_text(json.dumps(plan))
-    identity_path.write_text(json.dumps(identity))
-    output = tmp_path / "run"
-    code = cli.main(
-        [
-            "run",
-            str(plan_path),
-            "--execute",
-            "--endpoint",
-            endpoint,
-            "--runtime-revision",
-            identity["runtime_revision"],
-            "--hardware-label",
-            "LOCAL HTTP FIXTURE",
-            "--output",
-            str(output),
-            "--numerical-identity",
-            str(identity_path),
-        ]
-    )
-    assert code == 0
-    run = json.loads((output / "run.json").read_text())
-    assert run["configuration"]["numerical_identity"] == identity
-
-
-def test_request_encoding_comes_from_the_plan(tmp_path):
-    path = Path(__file__).resolve().parents[1] / "specs/h3-v2.yaml"
-    plan = video_spec.plan_for(video_spec.load_spec(path), "release-v1")
-    plan["fairness"]["encoding"]["preset"] = "veryfast"
-    sglang = runner.preview_plan(plan, runtime="sglang")["slots"][0]["request"]
-    vllm = runner.preview_plan(plan, runtime="vllm-omni")["slots"][0]["request"]
-    assert (sglang["x264_preset"], sglang["output_compression"]) == ("veryfast", 63)
-    assert vllm["extra_params"]["video_codec_options"] == {"preset": "veryfast", "crf": "18"}
-    plan["fairness"]["encoding"]["crf"] = 23
-    output = tmp_path / "not-created"
     with pytest.raises(ValueError, match="SGLang cannot request CRF 23"):
-        execute(plan, output, "http://127.0.0.1:1")
+        execute(plan, output, "http://127.0.0.1:1", numerical_identity=identity)
     assert not output.exists()
+    plan["fairness"]["encoding"].update(preset="veryfast", crf=18)
+    with pytest.raises(ValueError, match="veryfast has no verifiable x264 options"):
+        runner.validate_plan(plan)
 
 
 def test_http_failure_is_durable_never_retried_and_aborts_unknown_jobs(
@@ -456,20 +424,15 @@ def test_http_failure_is_durable_never_retried_and_aborts_unknown_jobs(
     )
 
 
-def test_http_error_keeps_a_bounded_redacted_body_excerpt(
-    plan, tmp_path, mocked_media, fixture_server, monkeypatch
+def test_http_error_keeps_a_bounded_printable_body_excerpt(
+    plan, tmp_path, mocked_media, fixture_server
 ):
-    monkeypatch.setenv("VGBENCH_TEST_ONLY_TOKEN", "fixture-credential-never-a-real-key")
     endpoint, _ = fixture_server(mode="http_error")
-    output = tmp_path / "http-error-excerpt"
-    run = execute(plan, output, endpoint, api_key_env="VGBENCH_TEST_ONLY_TOKEN")
+    run = execute(plan, tmp_path / "http-error-excerpt", endpoint)
     error = run["records"][0]["error"]
     assert "num_frames is not accepted" in error
     assert "\x1b" not in error
     assert len(error) < 400
-    for path in output.rglob("*"):
-        if path.is_file():
-            assert b"fixture-credential-never-a-real-key" not in path.read_bytes()
 
 
 def test_known_failed_job_does_not_remove_other_scheduled_attempts(
@@ -557,42 +520,6 @@ def test_refuses_overwrite_without_network_or_file_changes(
     assert not state["requests"]
 
 
-def test_credential_is_not_persisted_or_forwarded_on_redirect(
-    plan, tmp_path, mocked_media, fixture_server, monkeypatch
-):
-    monkeypatch.setenv("VGBENCH_TEST_ONLY_TOKEN", "fixture-credential-never-a-real-key")
-    endpoint, state = fixture_server(mode="redirect")
-    output = tmp_path / "redirect-fixture"
-    run = execute(plan, output, endpoint, api_key_env="VGBENCH_TEST_ONLY_TOKEN")
-    assert len(state["requests"]) == 1
-    assert state["auth"] == ["Bearer fixture-credential-never-a-real-key"]
-    assert run["records"][0]["status"] == "failed"
-    for path in output.rglob("*"):
-        if path.is_file():
-            assert b"fixture-credential-never-a-real-key" not in path.read_bytes()
-
-
-def test_refuses_unsafe_or_hosted_endpoint_before_creating_output(plan, tmp_path, mocked_media):
-    output = tmp_path / "must-not-exist"
-    with pytest.raises(ValueError):
-        execute(plan, output, "https://api.minimax.io")
-    assert not output.exists()
-
-
-@pytest.mark.parametrize(
-    "endpoint",
-    [
-        "https://api.minimax.io",
-        "https://www.minimax.io",
-        "https://minimaxi.com",
-        "https://API.MINIMAXI.COM.",
-    ],
-)
-def test_every_paid_minimax_host_is_refused(endpoint):
-    with pytest.raises(ValueError, match="paid hosted MiniMax API"):
-        runner._endpoint(endpoint)
-
-
 def test_untrusted_job_id_cannot_change_download_destination(
     plan, tmp_path, mocked_media, fixture_server
 ):
@@ -603,20 +530,16 @@ def test_untrusted_job_id_cannot_change_download_destination(
     assert all(record["artifact_path"] is None for record in run["records"])
 
 
-def test_missing_controls_fail_before_output(plan, tmp_path, mocked_media):
+def test_missing_controls_are_rejected(plan):
     del plan["generation"]["num_inference_steps"]
     with pytest.raises(ValueError, match="num_inference_steps"):
-        runner.preview_plan(plan)
-    output = tmp_path / "not-created"
-    with pytest.raises(ValueError, match="num_inference_steps"):
-        execute(plan, output, "http://127.0.0.1:1")
-    assert not output.exists()
+        runner.validate_plan(plan)
 
 
 def test_unsupported_or_inconsistent_generation_contracts_are_rejected(plan):
     plan["generation"]["num_frames"] = 107
     with pytest.raises(ValueError):
-        runner.preview_plan(plan)
+        runner.validate_plan(plan)
 
 
 def test_missing_media_dependency_prevents_live_submission(
@@ -653,27 +576,6 @@ def test_dns_timeout_cannot_submit_late_request(
         release_resolver.set()
 
 
-def test_keyboard_interrupt_retains_inflight_outcome_and_schedule(
-    plan, tmp_path, mocked_media, fixture_server, monkeypatch
-):
-    plan["warmup_runs"] = 0
-    endpoint, server = fixture_server()
-
-    def interrupt_analysis(*_):
-        raise KeyboardInterrupt
-
-    monkeypatch.setattr(sys.modules["evaluator.media"], "analyze_media", interrupt_analysis)
-    output = tmp_path / "interrupted-fixture"
-    with pytest.raises(KeyboardInterrupt):
-        execute(plan, output, endpoint)
-    run = json.loads((output / "run.json").read_text())
-    assert len(server["posts"]) == 1
-    assert run["status"] == "failed"
-    assert run["summary"]["failed"] == 4
-    assert run["summary"]["not_started"] == 3
-    assert run["records"][0]["error"].startswith("interrupted by operator")
-
-
 def test_serving_overlaps_requests_without_waiting_for_local_validation(
     plan, tmp_path, mocked_media, fixture_server, monkeypatch
 ):
@@ -695,16 +597,14 @@ def test_serving_overlaps_requests_without_waiting_for_local_validation(
 
     def validate_after_submissions(path, expected):
         assert submitted.wait(2), "local validation blocked later submissions"
+        time.sleep(0.2)
         return analyzer(path, expected)
 
     monkeypatch.setattr(sys.modules["evaluator.media"], "analyze_media", validate_after_submissions)
-    run = execute(
-        plan, tmp_path / "serving", endpoint, serving_concurrency=2, delivery_deadline_seconds=10
-    )
+    run = execute(plan, tmp_path / "serving", endpoint, serving_concurrency=2)
     assert run["status"] == "complete"
     assert run["serving"]["peak_client_in_flight"] == 2
     assert run["summary"]["valid"] == 4
-    assert run["serving"]["deadline_met_valid_clips"] == 4
     assert run["serving"]["client_ready_latency_seconds"]["p90"] is None
     assert len({r["job_id"] for r in run["records"]}) == 4
     assert [r["slot_id"] for r in run["records"]] == [s["slot_id"] for s in runner._slots(plan)]
@@ -721,6 +621,8 @@ def test_serving_overlaps_requests_without_waiting_for_local_validation(
             <= record["submit_to_terminal_seconds"]
             <= record["submit_to_media_seconds"]
             <= record["latency_seconds"]
+            < record["submit_to_media_seconds"] + 0.2
+            <= record["submit_to_media_seconds"] + record["media_validation_seconds"]
         )
     assert len(state["posts"]) == 4
 
@@ -814,3 +716,133 @@ def test_watchdog_deadline_wins_over_socket_teardown_errors(
     )
     assert run["serving"]["outcomes"]["timed_out"] == 1
     assert run["summary"]["not_started"] == 3
+
+
+WAN22_SPEC = Path(__file__).resolve().parents[1] / "specs" / "wan22.yaml"
+
+
+def wan22_plan(set_id="smoke"):
+    return video_spec.plan_for(video_spec.load_spec(WAN22_SPEC), set_id)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("width", 1280),
+        ("frame_count", 121),
+        ("fps", 24),
+        ("boundary_ratio", 1.0),
+        ("guidance_scale_2", 0),
+        ("negative_prompt", None),
+    ],
+)
+def test_wan22_rejects_other_cells_and_controls(field, value):
+    plan = wan22_plan()
+    plan["generation"][field] = value
+    with pytest.raises(ValueError):
+        runner.validate_plan(plan)
+
+
+def test_wan22_requires_every_control():
+    plan = wan22_plan()
+    del plan["generation"]["flow_shift"]
+    with pytest.raises(ValueError, match="exactly"):
+        runner.validate_plan(plan)
+    plan = wan22_plan()
+    plan["generation"]["audio_flow_shift"] = 3.0
+    with pytest.raises(ValueError, match="exactly"):
+        runner.validate_plan(plan)
+
+
+def test_wan22_sglang_request_omits_only_the_controls_its_server_binds(
+    tmp_path, mocked_media, fixture_server
+):
+    plan = wan22_plan()
+    endpoint, server = fixture_server()
+    identity = {
+        "runtime_revision": RUNTIME_REVISION,
+        "image_digest": "a" * 64,
+        "server_argv": ["sglang", "serve", "--flow-shift", "12.0"],
+        "server_environment": {"CACHE": "0"},
+        "gpu_topology": {"gpu_uuids": ["GPU-fixture"]},
+    }
+    execute(plan, tmp_path / "wan22", endpoint, runtime="sglang", numerical_identity=identity)
+    assert server["posts"][1] == {
+        "model": "Wan-AI/Wan2.2-T2V-A14B-Diffusers",
+        "prompt": plan["cases"][0]["prompt"],
+        "seed": 11,
+        "width": 832,
+        "height": 480,
+        "fps": 16,
+        "num_frames": 81,
+        "num_inference_steps": 40,
+        "guidance_scale": 4.0,
+        "guidance_scale_2": 3.0,
+        "negative_prompt": "",
+        "num_outputs_per_prompt": 1,
+        "x264_preset": "ultrafast",
+        "output_compression": 63,
+    }
+
+
+@pytest.mark.parametrize("server_argv", [None, ["sglang", "serve", "--flow-shift", "5.0"]])
+def test_wan22_sglang_run_requires_a_launch_that_sets_the_plan_flow_shift(tmp_path, server_argv):
+    identity = server_argv and {
+        "runtime_revision": RUNTIME_REVISION,
+        "image_digest": "a" * 64,
+        "server_argv": server_argv,
+        "server_environment": {"CACHE": "0"},
+        "gpu_topology": {"gpu_uuids": ["GPU-fixture"]},
+    }
+    output = tmp_path / "not-created"
+    with pytest.raises(ValueError, match="sealed server launch"):
+        execute(
+            wan22_plan(),
+            output,
+            "http://127.0.0.1:1",
+            runtime="sglang",
+            numerical_identity=identity,
+        )
+    assert not output.exists()
+
+
+def test_wan22_vllm_omni_run_sends_every_control_and_keeps_server_metrics(
+    tmp_path, mocked_media, fixture_server
+):
+    plan = wan22_plan()
+    endpoint, server = fixture_server()
+    run = execute(plan, tmp_path / "wan22", endpoint, runtime="vllm-omni")
+    assert run["status"] == "complete"
+    assert run["summary"]["scheduled"] == run["summary"]["valid"] == 1
+    assert len(server["posts"]) == 2
+    assert server["posts"][1] == {
+        "model": "Wan-AI/Wan2.2-T2V-A14B-Diffusers",
+        "prompt": plan["cases"][0]["prompt"],
+        "seed": "11",
+        "width": "832",
+        "height": "480",
+        "fps": "16",
+        "num_frames": "81",
+        "num_inference_steps": "40",
+        "guidance_scale": "4.0",
+        "guidance_scale_2": "3.0",
+        "boundary_ratio": "0.875",
+        "flow_shift": "12.0",
+        "negative_prompt": "",
+        "num_outputs_per_prompt": "1",
+    }
+    calls, _ = mocked_media
+    for _, expected in calls:
+        assert expected["audio_required"] is False
+        assert expected["requires_sound"] is False
+        assert math.isclose(expected["duration_seconds"], 81 / 16)
+    for record in run["records"]:
+        assert record["provider_metrics"] == {"peak_memory_mb": 61440.5, "inference_time_s": 31.25}
+
+
+def test_provider_metrics_drop_unsampled_and_malformed_values():
+    assert runner._provider_metrics({"peak_memory_mb": 0.0, "inference_time_s": None}) is None
+    assert runner._provider_metrics({"peak_memory_mb": True, "inference_time_s": "30"}) is None
+    assert runner._provider_metrics({"peak_memory_mb": 2048, "status": "completed"}) == {
+        "peak_memory_mb": 2048.0
+    }

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import os
 import re
@@ -13,10 +14,16 @@ from typing import Any
 import yaml
 
 from infx.config import repository_root
+from infx.fastcopy import deepcopy
+from infx.launch.resources import worker_resources
+from infx.srt_slurm.memory import bind_memory, bind_worker_resources
 from infx.srt_slurm.synthetic_acceptance import ENGINES, selected_recipes, spec_parameters
+from infx.srt_slurm.variants import expand_variants
 from infx.srt_slurm.workload import (
     BOUND_RECIPE,
     NATIVE,
+    NATIVE_TELEMETRY_BLOCK,
+    SHARED_BLOCKS,
     CpuPowerSource,
     add_cpu_power_source_argument,
     add_fabric_argument,
@@ -24,6 +31,7 @@ from infx.srt_slurm.workload import (
     bind_workload,
     check_setup_script,
     compose_recipe,
+    point_concurrency,
     resolve_fabric,
 )
 
@@ -32,6 +40,7 @@ DCP_FLAGS = {
     "sglang": ("dcp-size", "decode-context-parallel-size"),
     "vllm": ("decode-context-parallel-size",),
     "atom": ("decode-context-parallel-size",),
+    "tokenspeed": ("decode-context-parallel-size",),
 }
 
 
@@ -80,12 +89,85 @@ def parallelism_constraints(
     raise ValueError(f"Unsupported single-node SRT engine: {engine!r}")
 
 
+Variants = list[tuple[str | None, dict[str, Any]]]
+
+
+def _matching(
+    recipes: Variants, environment: Mapping[str, str], path: str, agentic: bool
+) -> tuple[list[tuple[str, dict[str, Any]]], list[str]]:
+    """Bind each variant to the point; return those that fit and why the others do not."""
+    matches = []
+    errors = []
+    for name, recipe in recipes:
+        try:
+            recipe = bind_workload(recipe, environment, agentic=agentic, multinode=False)
+            bind_worker_resources(recipe, worker_resources(environment))
+            recipe["roles"]["agg"]["nodes"] = 1
+            validate_recipe(recipe, environment)
+            bind_speculation(recipe, environment)
+        except ValueError as exc:
+            errors.append(f"{name}: {exc}")
+        except (KeyError, TypeError) as exc:
+            errors.append(f"{name}: missing or malformed field {exc}")
+        else:
+            matches.append((f"{path}:{name}" if name else path, recipe))
+    return matches, errors
+
+
+def _recipe_texts(path: str, root: Path, agentic: bool, native: bool) -> tuple[str, ...]:
+    """The text of every file ``compose_recipe`` reads for a single-node fragment."""
+    blocks = [SHARED_BLOCKS[agentic, False], *([NATIVE_TELEMETRY_BLOCK] if native else [])]
+    return (Path(path).read_text(), *((root / block).read_text() for block in blocks))
+
+
+@functools.lru_cache(maxsize=256)
+def _planner_variants(
+    texts: tuple[str, ...],
+    path: str,
+    root: Path,
+    agentic: bool,
+    native: bool,
+    cpu_power_source: CpuPowerSource | None,
+    selector: str,
+) -> Variants:
+    """The variants ``expand_variants`` selects from the files that hold ``texts``, composed
+    once per process. Callers copy a variant before they bind it."""
+    raw = compose_recipe(
+        Path(path),
+        agentic=agentic,
+        multinode=False,
+        root=root,
+        gpu_power=NATIVE if native else None,
+        cpu_power_source=cpu_power_source,
+    )
+    variants = expand_variants(raw, selector or None)
+    if _recipe_texts(path, root, agentic, native) != texts:
+        raise RuntimeError(f"{path} changed while it was composed")
+    return variants
+
+
+def _other_conc(recipe: Mapping[str, Any], conc: str) -> bool:
+    """Whether ``bind_workload`` is sure to reject ``recipe`` for naming a CONC other than ``conc``.
+
+    True only where nothing ``bind_workload`` reads before that check can raise an error that
+    ``_matching`` does not record as a mismatch.
+    """
+    benchmark, identity = recipe.get("benchmark"), recipe.get("identity")
+    workload = benchmark.get("env") if type(benchmark) is dict else None
+    return (
+        type(workload) is dict
+        and "CONC" in workload
+        and str(workload["CONC"]) != conc
+        and (not identity or type(identity) is dict)
+    )
+
+
 def select_recipe(
     config: str,
     environment: Mapping[str, str],
     *,
     root: Path | None = None,
-    expand: Callable[..., list[tuple[str | None, dict[str, Any]]]] = selected_recipes,
+    expand: Callable[..., Variants] = selected_recipes,
     cpu_power_source: CpuPowerSource | None = None,
 ) -> tuple[str, dict[str, Any]]:
     """Resolve a matrix point to one native variant, never submit an entire sweep.
@@ -97,28 +179,36 @@ def select_recipe(
     """
     path, _, selector = config.partition(":")
     agentic = environment["IS_AGENTIC"] == "1"
+    root = root or repository_root()
+    native = environment.get("EVAL_ONLY") != "true"
+    if expand is expand_variants:
+        # The planner binds every point of a fragment: compose it once and bind only the
+        # variants that can be this point's. Anything but one match takes the full path below.
+        try:
+            conc = str(point_concurrency(environment))
+            texts = _recipe_texts(path, root, agentic, native)
+            variants = _planner_variants(
+                texts, path, root, agentic, native, cpu_power_source, selector
+            )
+            likely = [
+                (name, deepcopy(recipe))
+                for name, recipe in variants
+                if not _other_conc(recipe, conc)
+            ]
+            matches, _ = _matching(likely, environment, path, agentic)
+        except Exception:  # noqa: BLE001
+            matches = []
+        if len(matches) == 1:
+            return matches[0]
     raw = compose_recipe(
         Path(path),
         agentic=agentic,
         multinode=False,
-        root=root or repository_root(),
-        gpu_power=NATIVE if environment.get("EVAL_ONLY") != "true" else None,
+        root=root,
+        gpu_power=NATIVE if native else None,
         cpu_power_source=cpu_power_source,
     )
-    recipes = expand(raw, selector or None)
-    matches = []
-    errors = []
-    for name, recipe in recipes:
-        try:
-            recipe = bind_workload(recipe, environment, agentic=agentic, multinode=False)
-            validate_recipe(recipe, environment)
-            bind_speculation(recipe, environment)
-        except ValueError as exc:
-            errors.append(f"{name}: {exc}")
-        except (KeyError, TypeError) as exc:
-            errors.append(f"{name}: missing or malformed field {exc}")
-        else:
-            matches.append((f"{path}:{name}" if name else path, recipe))
+    matches, errors = _matching(expand(raw, selector or None), environment, path, agentic)
     if len(matches) != 1:
         detail = "; ".join(errors) if not matches else ", ".join(name for name, _ in matches)
         raise ValueError(f"Expected exactly one matching single-node SRT recipe; {detail}")
@@ -145,10 +235,6 @@ def validate_recipe(recipe: dict[str, Any], environment: Mapping[str, str]) -> N
     expected = {
         "engine": (engine, SINGLE_NODE_ENGINES[environment["FRAMEWORK"]]),
         **parallelism_constraints(engine, args, environment),
-        "gpus": (role["gpus"], int(environment["GPU_COUNT"])),
-        "nodes": (role["nodes"], 1),
-        "workers": (role["workers"], 1),
-        "roles": (set(recipe["roles"]), {"agg"}),
         "benchmark type": (benchmark["type"], "custom"),
         "SPEC_DECODING": (
             speculation,
@@ -158,7 +244,7 @@ def validate_recipe(recipe: dict[str, Any], environment: Mapping[str, str]) -> N
         ),
         "AgentX client": (benchmark.get("command", "").endswith("srt_agentic.sh"), agentic),
     }
-    for name in ("CONC", "KV_OFFLOADING", "TOTAL_CPU_DRAM_GB"):
+    for name in ("CONC", "KV_OFFLOADING"):
         if name in workload:
             expected[name] = (str(workload[name]), environment[name])
     if engine == "atom":
@@ -225,13 +311,28 @@ def runtime_arguments(config: str, environment: Mapping[str, str]) -> list[str]:
     return [*overrides, "--set", 'benchmark.env.RESULT_DIR="/logs"']
 
 
-def submission_fields(path: Path) -> tuple[str, str]:
-    """Accept exactly one successful native JSON submission, never scrape prose."""
-    record = json.loads(path.read_text())
-    if not isinstance(record, dict):
-        raise ValueError("SRT submission manifest is not a JSON object")
-    if record.get("status") != "submitted":
-        raise ValueError("SRT did not submit a job")
+def manifest_records(path: Path) -> list[dict[str, Any]]:
+    """The records ``srtctl apply --json`` wrote, one JSON object per line.
+
+    A submission writes ``accepted`` once Slurm takes the job, then ``submitted`` when it
+    finished; a failure writes an ``error`` record with a ``code`` and an ``error`` message.
+    """
+    records = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+    if not records or not all(isinstance(record, dict) for record in records):
+        raise ValueError("SRT submission manifest is not JSON object records")
+    return records
+
+
+def manifest_failures(records: list[dict[str, Any]]) -> list[str]:
+    """Every ``error`` record as ``[code] message``."""
+    return [
+        f"[{record.get('code', 'unknown')}] {record.get('error', '')}".rstrip()
+        for record in records
+        if record.get("status") == "error"
+    ]
+
+
+def _job_fields(record: Mapping[str, Any]) -> tuple[str, str]:
     job_id = str(record["slurm_job_id"])
     output = str(record["output_dir"])
     if not job_id.isascii() or not job_id.isdecimal() or int(job_id) <= 0:
@@ -239,6 +340,35 @@ def submission_fields(path: Path) -> tuple[str, str]:
     if not Path(output).is_absolute() or "\n" in output:
         raise ValueError("SRT output directory must be absolute")
     return job_id, output
+
+
+def submission_fields(path: Path) -> tuple[str, str]:
+    """Accept exactly one successful native JSON submission, never scrape prose."""
+    records = manifest_records(path)
+    if failures := manifest_failures(records):
+        raise ValueError("srtctl reported " + "; ".join(failures))
+    statuses = {record.get("status") for record in records}
+    submitted = [record for record in records if record.get("status") == "submitted"]
+    if len(submitted) != 1 or not statuses <= {"accepted", "submitted"}:
+        raise ValueError("SRT did not submit a job")
+    return _job_fields(submitted[0])
+
+
+def accepted_job_fields(path: Path) -> tuple[str, str]:
+    """The one job Slurm accepted, for exit cleanup, even when its submission then failed.
+
+    A failure after Slurm accepted the job leaves the job's ``accepted`` record, and possibly
+    a failure record carrying its ID, but no ``submitted`` record; the job may still be queued
+    or running.
+    """
+    jobs = {
+        _job_fields(record)
+        for record in manifest_records(path)
+        if "slurm_job_id" in record and "output_dir" in record
+    }
+    if len(jobs) != 1:
+        raise ValueError("SRT submission manifest names no single accepted job")
+    return jobs.pop()
 
 
 def main() -> None:
@@ -250,6 +380,8 @@ def main() -> None:
     prepare.add_argument("output", type=Path)
     add_fabric_argument(prepare)
     add_cpu_power_source_argument(prepare)
+    prepare.add_argument("--available-memory-mib", type=int, required=True)
+    prepare.add_argument("--gpus-per-node", type=int, required=True)
     submitted = commands.add_parser("submission")
     submitted.add_argument("manifest", type=Path)
     parsed = parser.parse_args()
@@ -261,6 +393,12 @@ def main() -> None:
                 parsed.recipe, os.environ, cpu_power_source=parsed.cpu_power_source
             )
             recipe = resolve_fabric(recipe, parsed.fabric)
+            bind_memory(
+                recipe,
+                parsed.available_memory_mib,
+                parsed.gpus_per_node,
+                worker_resources(os.environ),
+            )
             check_setup_script(recipe, Path(parsed.recipe.partition(":")[0]), repository_root())
             arguments = runtime_arguments(parsed.recipe, os.environ)
             config = parsed.output.with_name(BOUND_RECIPE)

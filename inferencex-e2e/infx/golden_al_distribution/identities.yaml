@@ -37,6 +37,19 @@ deepseek-v4.1-flash__dspark__native__probabilistic-block:
     draft_kv_cache_dtype: {value: null, source: unknown}
     kv_cache_dtype: {value: null, source: unknown}
 
+ergo-mxfp8__dspark__ergo-dspark__probabilistic-block:
+  select: {model_prefixes: [ergo], method: dspark}
+  collection:
+    engine: vllm
+    draft: Amazon-FMR/Ergo-dspark
+    draft_sample: {value: probabilistic, source: explicit}
+    verify: {value: block, source: explicit}
+    adaptive: {value: false, source: documented}
+    topology: {value: chain, source: documented}
+    draft_precision: {value: bf16, source: documented}
+    draft_kv_cache_dtype: {value: null, source: default}
+    kv_cache_dtype: {value: fp8, source: explicit}
+
 glm-5.2-fp8__mtp__native__default-default:
   select: {model_prefixes: [glm5.2], method: mtp}
   collection:
@@ -128,17 +141,30 @@ kimi-k3.1-pro__dflash__kimi-k3.1-dflash2-preview__default-block:
     draft_kv_cache_dtype: {value: fp8, source: explicit}
     kv_cache_dtype: {value: fp8, source: explicit}
 
-kimi-k3.1-pro__dspark__kimi-k3.1-pro-dspark-preview__probabilistic-block:
+kimi-k3.1-pro__dspark__kimi-k3.1-pro-dspark__probabilistic-block:
   select: {model_prefixes: [kimik3.1], method: dspark, draft_sample: probabilistic}
   collection:
     engine: vllm
-    draft: Inferact/Kimi-K3.1-Pro-DSpark-preview
+    draft: Inferact/Kimi-K3.1-Pro-DSpark
     draft_sample: {value: probabilistic, source: explicit}
     verify: {value: block, source: explicit}
     adaptive: {value: false, source: documented}
     topology: {value: chain, source: documented}
     draft_precision: {value: null, source: default}
     draft_kv_cache_dtype: {value: null, source: default}
+    kv_cache_dtype: {value: fp8, source: explicit}
+
+kimi-k3.1-pro__dspark__kimi-k3.1-pro-dspark__probabilistic-block__draft-kv-fp8:
+  select: {model_prefixes: [kimik3.1], method: dspark, draft_sample: probabilistic, draft_kv_cache_dtype: fp8}
+  collection:
+    engine: vllm
+    draft: Inferact/Kimi-K3.1-Pro-DSpark
+    draft_sample: {value: probabilistic, source: explicit}
+    verify: {value: block, source: explicit}
+    adaptive: {value: false, source: documented}
+    topology: {value: chain, source: documented}
+    draft_precision: {value: null, source: default}
+    draft_kv_cache_dtype: {value: fp8, source: explicit}
     kv_cache_dtype: {value: fp8, source: explicit}
 
 minimax-m3__eagle3__minimax-m3-eagle3__default-default:

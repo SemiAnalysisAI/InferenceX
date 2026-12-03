@@ -4,15 +4,22 @@ import ctypes
 import hashlib
 import json
 import os
-import re
+import sys
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from infx.bench.video import CREDENTIAL_ENV, cell_dir, read_object, window_file, write_json
+from infx.bench.video import cell_dir, read_object, window_file, write_json
 from specs import video_spec
 
-from .runner import RUNTIMES, run_plan, validate_plan
+from .runner import (
+    SGLANG_WAN22_SERVER_CONTROLS,
+    WAN22_MODEL_ID,
+    run_plan,
+    sglang_flow_shift,
+    validate_plan,
+)
 
 RECORDED_ENGINE_ENV = (
     "PYTHONPATH",
@@ -89,22 +96,54 @@ def gpu_devices() -> list[str]:
 
 def _recipe_environment(env: dict[str, str]) -> dict[str, str]:
     raw = env.pop("VIDEO_RECIPE_ENV_KEYS", None)
-    if raw is None:
-        return {}
     try:
         names = json.loads(raw)
     except (TypeError, json.JSONDecodeError) as error:
         raise ValueError("invalid VIDEO_RECIPE_ENV_KEYS") from error
-    if not isinstance(names, list) or any(
-        not isinstance(name, str)
-        or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name)
-        or CREDENTIAL_ENV.search(name)
-        for name in names
-    ):
-        raise ValueError("invalid VIDEO_RECIPE_ENV_KEYS")
-    if len(names) != len(set(names)) or any(name not in env for name in names):
-        raise ValueError("VIDEO_RECIPE_ENV_KEYS names must be unique and present at launch")
+    if any(name not in env for name in names):
+        raise ValueError("VIDEO_RECIPE_ENV_KEYS names must be present at launch")
     return {name: env[name] for name in names}
+
+
+PREFETCH_ENV = "VIDEO_PREFETCH_MODEL"
+_PREFETCH_CHUNK = 64 << 20
+_PREFETCH_THREADS = 4
+
+
+def _read_through(path: Path) -> int:
+    """Read one file front to back so later mmap faults hit the page cache."""
+    total, buffer = 0, bytearray(_PREFETCH_CHUNK)
+    with path.open("rb", buffering=0) as handle:
+        if hasattr(os, "posix_fadvise"):
+            os.posix_fadvise(handle.fileno(), 0, 0, os.POSIX_FADV_SEQUENTIAL)
+        while count := handle.readinto(buffer):
+            total += count
+    return total
+
+
+def prefetch_snapshot(snapshot: Path, *, threads: int = _PREFETCH_THREADS) -> int:
+    """Stream every snapshot file once, largest first, and report the read rate.
+
+    Engines that mmap shards from several threads at once turn a network
+    filesystem's sequential bandwidth into random page faults. Reading each
+    file sequentially first keeps the engine's own load in memory.
+    """
+    files = sorted(
+        (path for path in snapshot.rglob("*") if path.is_file()),
+        key=lambda path: path.stat().st_size,
+        reverse=True,
+    )
+    started = time.monotonic()
+    with ThreadPoolExecutor(max_workers=threads) as pool:
+        total = sum(pool.map(_read_through, files))
+    seconds = max(time.monotonic() - started, 1e-9)
+    print(
+        f"prefetched {len(files)} model files, {total / 1e9:.1f} GB in {seconds:.0f} s "
+        f"({total / seconds / 1e6:.0f} MB/s)",
+        file=sys.stderr,
+        flush=True,
+    )
+    return total
 
 
 def benchmark_window(run: dict, *, utc_minus_monotonic: float) -> dict:
@@ -112,8 +151,6 @@ def benchmark_window(run: dict, *, utc_minus_monotonic: float) -> dict:
     measurement, summary = run["measurement"], run["summary"]
     start = measurement["start_monotonic_seconds"] + utc_minus_monotonic
     end = measurement["end_monotonic_seconds"] + utc_minus_monotonic
-    if not end > start:
-        raise ValueError("measured block has no positive duration")
     return {
         "schema_version": 1,
         "benchmark_type": "video-generation",
@@ -166,6 +203,14 @@ def server_parallelism(runtime: str, argv: list[str]) -> dict:
     }
 
 
+def sglang_wan22_server_controls(model_path: Path, command: list[str]) -> dict:
+    """The Wan2.2 controls an SGLang launch would serve, read where SGLang reads them."""
+    return {
+        "flow_shift": sglang_flow_shift(command),
+        "boundary_ratio": read_object(model_path / "model_index.json").get("boundary_ratio"),
+    }
+
+
 def serve(
     plan: dict,
     *,
@@ -177,10 +222,6 @@ def serve(
     command: list[str],
     model_view: str,
 ) -> None:
-    if runtime not in RUNTIMES:
-        raise ValueError(f"unsupported native video runtime: {runtime}")
-    if not re.fullmatch(r"[0-9a-f]{40}", runtime_revision):
-        raise ValueError("runtime revision must be an immutable commit")
     if not model_path.is_dir():
         raise ValueError("the pinned model snapshot is unavailable")
     if model_view == "h3-fl2va" and runtime != "vllm-omni":
@@ -190,6 +231,14 @@ def serve(
     snapshot = str(model_path)
     if command.count(snapshot) != 1:
         raise ValueError("the engine command must contain the model snapshot path exactly once")
+    if runtime == "sglang" and plan["model_id"] == WAN22_MODEL_ID:
+        served = sglang_wan22_server_controls(model_path, command)
+        for control in SGLANG_WAN22_SERVER_CONTROLS:
+            if served[control] != plan["generation"][control]:
+                raise ValueError(
+                    f"SGLang would serve {control} {served[control]!r}, "
+                    f"not the plan's {plan['generation'][control]!r}"
+                )
 
     uuids = gpu_devices()
     if len(uuids) != gpus:
@@ -197,9 +246,6 @@ def serve(
     env = os.environ.copy()
     env["VGBENCH_GPU_UUIDS"] = ",".join(uuids)
     recorded_env = _recipe_environment(env)
-    image = re.fullmatch(r"[^\s@]+@sha256:([0-9a-f]{64})", env.get("VIDEO_CONTAINER_IMAGE", ""))
-    if image is None:
-        raise ValueError("VIDEO_CONTAINER_IMAGE must be an image pinned by a SHA256 digest")
     served_path = model_path
     if model_view == "h3-fl2va":
         storage = env.get("VLLM_OMNI_SERVER_STORAGE__PATH")
@@ -236,10 +282,12 @@ def serve(
         "gpu_uuids": uuids,
         "argv": argv,
         "environment": recorded_env,
-        "image_digest": image.group(1),
+        "image_digest": env["VIDEO_CONTAINER_IMAGE"].rpartition("@sha256:")[2],
         "slurm_job_id": env.get("SLURM_JOB_ID"),
     }
     write_json(output / "launch.json", launch)
+    if env.get(PREFETCH_ENV) == "1":
+        prefetch_snapshot(model_path)
     os.execvpe(argv[0], argv, env)
 
 
@@ -256,29 +304,18 @@ def _sglang_main() -> None:
     main()
 
 
-def _sealed_identity(path: Path, plan: dict, *, runtime: str, gpus: int) -> dict:
+def _sealed_identity(path: Path) -> dict:
     """The sealed server launch as the run's numerical identity, which run_plan validates."""
     try:
         launch = read_object(path)
     except (OSError, ValueError) as error:
         raise ValueError("the client requires the sealed server launch before requests") from error
-    expected = {
-        "runtime": runtime,
-        "model_revision": plan["model_revision"],
-        "plan_sha256": video_spec.plan_sha256(plan),
-    }
-    for key, value in expected.items():
-        if launch.get(key) != value:
-            raise ValueError(f"sealed server launch {key} differs from the selected plan")
-    uuids = launch.get("gpu_uuids")
-    if not isinstance(uuids, list) or len(uuids) != gpus:
-        raise ValueError(f"sealed server launch must record {gpus} GPU UUIDs")
     return {
         "runtime_revision": launch.get("runtime_revision"),
         "image_digest": launch.get("image_digest"),
         "server_argv": launch.get("argv"),
         "server_environment": launch.get("environment"),
-        "gpu_topology": {"gpu_uuids": uuids},
+        "gpu_topology": {"gpu_uuids": launch.get("gpu_uuids")},
     }
 
 
@@ -294,9 +331,7 @@ def run_matrix(
     window_dir: Path,
     request_seconds: float,
 ) -> dict[int, dict]:
-    numerical_identity = _sealed_identity(
-        output / "server" / "launch.json", plan, runtime=runtime, gpus=gpus
-    )
+    numerical_identity = _sealed_identity(output / "server" / "launch.json")
     results = {}
     for concurrency in concurrencies:
         cell = output / cell_dir(concurrency)

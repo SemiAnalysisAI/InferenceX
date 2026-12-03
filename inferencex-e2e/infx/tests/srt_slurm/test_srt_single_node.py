@@ -8,8 +8,16 @@ from pathlib import Path
 import pytest
 import yaml
 
-from infx.srt_slurm.single_node import main, runtime_arguments, select_recipe, submission_fields
+from infx.srt_slurm import single_node
+from infx.srt_slurm.single_node import (
+    accepted_job_fields,
+    main,
+    runtime_arguments,
+    select_recipe,
+    submission_fields,
+)
 from infx.srt_slurm.synthetic_acceptance import Planned, plan_commands
+from infx.srt_slurm.variants import expand_variants
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "utils/srt-slurm/src"))
@@ -42,7 +50,7 @@ def point(tmp_path, monkeypatch):
     env = {
         "FRAMEWORK": "sglang", "MODEL": "test/model", "IMAGE": "test:tag", "PRECISION": "fp8",
         "TP": "4", "GPU_COUNT": "4", "PP_SIZE": "1", "DCP_SIZE": "1", "PCP_SIZE": "1",
-        "EP_SIZE": "1", "DP_ATTENTION": "false", "SPEC_DECODING": "none", "IS_AGENTIC": "0",
+        "EP_SIZE": "1", "DP_ATTENTION": "false", "SPEC_DECODING": "none", "IS_AGENTIC": "0", "IS_MULTINODE": "false",
         "RUN_EVAL": "false", "EVAL_ONLY": "false", "ISL": "256", "OSL": "64",
         "RANDOM_RANGE_RATIO": "0.5", "CONC": "2", "RESULT_FILENAME": "point-identity",
         "MODEL_PREFIX": "test",
@@ -58,7 +66,7 @@ def test_native_binding_submits_one_point_and_keeps_server_settings(point):
     assert actual["model"] == {"path": "hf:test/model", "container": "test:tag", "precision": "fp8"}
     assert actual["srun_options"] == {"gpus-per-node": "4"}
     assert actual["benchmark"] == {"type": "custom", "command": "bash client.sh", "env": {
-        "MODEL": "test/model", "ISL": "256", "OSL": "64", "RANDOM_RANGE_RATIO": "0.5",
+        "MODEL": "test/model", "ISL": "256", "OSL": "64", "RANDOM_RANGE_RATIO": "0.5", "GPU_COUNT": "4",
         "USE_CHAT_TEMPLATE": "false",
         "CONC": "2", "RESULT_FILENAME": "point-identity",
         "RUN_EVAL": "false", "EVAL_ONLY": "false", "RESULT_DIR": "/logs",
@@ -125,7 +133,7 @@ def test_agentx_fragments_are_composed_and_bound_to_the_point(point):
     assert selected == f"{path}:override_c2"
     assert bound["model"] == {"path": "hf:test/model", "container": "other:tag", "precision": "fp8"}
     assert bound["benchmark"] == {
-        "type": "custom", "command": "bash srt_agentic.sh", "env": {"CONC": "2", "MODEL": "test/model", "REQUIRE_POWER": "0", "ENABLE_AGENTX_POWER": "1"},
+        "type": "custom", "command": "bash srt_agentic.sh", "env": {"CONC": "2", "MODEL": "test/model", "GPU_COUNT": "4", "REQUIRE_POWER": "0", "ENABLE_AGENTX_POWER": "1"},
         "concurrencies": [2],
     }
     path.write_text(yaml.safe_dump({"base": {**recipe, "model": {"container": "stale:tag"}}}))
@@ -133,15 +141,15 @@ def test_agentx_fragments_are_composed_and_bound_to_the_point(point):
         select_recipe(f"{path}:base", agentic)
 
 
-def test_a_variant_with_another_dram_budget_is_rejected(point):
+def test_a_variant_with_another_offloading_mode_is_rejected(point):
     path, recipe, env = point
     path.write_text(yaml.safe_dump({"base": recipe, "override_c2_dram": {"benchmark": {"env": {
-        "CONC": "2", "KV_OFFLOADING": "dram", "TOTAL_CPU_DRAM_GB": "865",
-    }}}}))  # fmt: skip
-    dram = {**env, "IS_AGENTIC": "1", "KV_OFFLOADING": "dram", "TOTAL_CPU_DRAM_GB": "865"}
+        "CONC": "2", "KV_OFFLOADING": "dram",
+    }}}}))
+    dram = {**env, "IS_AGENTIC": "1", "KV_OFFLOADING": "dram"}
     assert select_recipe(str(path), dram)[0] == f"{path}:override_c2_dram"
-    with pytest.raises(ValueError, match=r"TOTAL_CPU_DRAM_GB: recipe/matrix '865' != '1731'"):
-        select_recipe(str(path), {**dram, "TOTAL_CPU_DRAM_GB": "1731"})
+    with pytest.raises(ValueError, match=r"KV_OFFLOADING: recipe/matrix 'dram' != 'none'"):
+        select_recipe(str(path), {**dram, "KV_OFFLOADING": "none"})
 
 
 def test_ambiguous_native_variants_are_rejected(point):
@@ -168,7 +176,8 @@ def test_prepare_refuses_an_arguments_file_named_like_the_bound_recipe(
         monkeypatch.setenv(name, value)
     output = tmp_path / "job" / "recipe.yaml"
     output.parent.mkdir()
-    argv = ["single_node", "prepare", f"{path}:base", str(output), "--fabric", "{}"]
+    argv = ["single_node", "prepare", f"{path}:base", str(output), "--fabric", "{}",
+            "--available-memory-mib", "8000", "--gpus-per-node", "8"]
     monkeypatch.setattr(sys, "argv", argv)
     with pytest.raises(SystemExit) as exit_info:
         main()
@@ -214,6 +223,84 @@ def test_concurrency_selects_its_variant_before_binding(point):
         select_recipe(f"{path}:zip_override_conc[1]", env)
     with pytest.raises(ValueError, match="exactly one"):
         select_recipe(str(path), {**env, "CONC": "8"})
+
+
+CONC_VARIANTS = {"zip_override_conc": {"benchmark": {"env": {"CONC": ["2", "4"]}}}}
+OTHER_POINT = {"benchmark": {"env": {"CONC": "4"}}}
+
+
+@pytest.mark.parametrize(("blocks", "selector", "inputs"), [
+    (CONC_VARIANTS, "", {}),
+    (CONC_VARIANTS, "", {"CONC": "8"}),
+    (CONC_VARIANTS, "", {"CONC": "02"}),
+    (CONC_VARIANTS, "", {"IMAGE": ""}),
+    (CONC_VARIANTS, ":zip_override_conc[1]", {}),
+    (CONC_VARIANTS, ":zip_override_conc[1]", {"CONC": "4"}),
+    (CONC_VARIANTS, ":base", {}),
+    ({"override_first": {}, "override_second": {}}, "", {}),
+    ({"override_fit": {}, "override_other": {**OTHER_POINT, "identity": ["malformed"]}}, "", {}),
+    ({"override_fit": {}, "override_other": {"benchmark": {"env": ["CONC=4"]}}}, "", {}),
+    ({"override_fit": {}, "override_other": {"benchmark": "bash client.sh"}}, "", {}),
+])  # fmt: skip
+def test_the_planner_selects_what_binding_every_variant_selects(point, blocks, selector, inputs):
+    path, recipe, env = point
+    path.write_text(yaml.safe_dump({"base": recipe, **blocks}))
+
+    def selection(expand):
+        try:
+            return select_recipe(f"{path}{selector}", {**env, **inputs}, expand=expand)
+        except Exception as error:  # noqa: BLE001
+            return type(error), str(error)
+
+    assert selection(expand_variants) == selection(lambda raw, selector: expand_variants(raw, selector))
+
+
+def test_planner_selections_of_one_point_share_no_state(point):
+    path, recipe, env = point
+    cached = {**recipe, "model": {"cache": {"dir": "/models"}}}
+    path.write_text(yaml.safe_dump({"base": cached, "override_only": {}}))
+
+    _, first = select_recipe(str(path), env, expand=expand_variants)
+    first["model"]["cache"]["dir"] = "/elsewhere"
+    first["roles"]["agg"]["args"]["max-running-requests"] = 1
+    _, second = select_recipe(str(path), env, expand=expand_variants)
+
+    assert second["model"]["cache"] == {"dir": "/models"}
+    assert second["roles"]["agg"]["args"]["max-running-requests"] == 32
+
+
+def test_the_planner_composes_a_fragment_once_and_binds_only_its_points_variants(point, monkeypatch):
+    path, recipe, env = point
+    path.write_text(yaml.safe_dump({"base": recipe, "zip_override_conc": {
+        "benchmark": {"env": {"CONC": ["2", "4", "8"]}},
+    }}))  # fmt: skip
+    calls = []
+    for name in ("compose_recipe", "bind_workload"):
+        def counted(*args, _name=name, _call=getattr(single_node, name), **kwargs):
+            calls.append(_name)
+            return _call(*args, **kwargs)
+
+        monkeypatch.setattr(single_node, name, counted)
+
+    bound = [
+        select_recipe(str(path), {**env, "CONC": conc}, expand=expand_variants)[1]["benchmark"]["env"]["CONC"]
+        for conc in ("2", "4", "8")
+    ]
+
+    assert bound == ["2", "4", "8"]
+    assert calls == ["compose_recipe", "bind_workload", "bind_workload", "bind_workload"]
+
+
+def test_the_planner_sees_an_edit_to_the_telemetry_block_it_composed(point, tmp_path):
+    path, _, env = point
+    block = tmp_path / "configs/srt-recipes/telemetry-native.yaml"
+
+    _, before = select_recipe(str(path), env, expand=expand_variants)
+    block.write_text(yaml.safe_dump({"telemetry": {"enabled": True, "required": False, "interval": 7}}))
+    _, after = select_recipe(str(path), env, expand=expand_variants)
+
+    assert "interval" not in before["telemetry"]
+    assert after["telemetry"]["interval"] == 7
 
 
 def test_eval_binding_changes_context_without_changing_selected_concurrency(point):
@@ -324,6 +411,20 @@ def test_sglang_decode_context_parallel_size_must_match_the_point(point, flag):
         runtime_arguments(f"{path}:base", env)
 
 
+def test_tokenspeed_decode_context_parallel_size_must_match_the_point(point):
+    path, recipe, env = point
+    recipe["engine"] = "tokenspeed"
+    recipe["roles"]["agg"]["args"] = {
+        "attn-tp-size": 4, "data-parallel-size": 1, "ep-size": 1,
+        "pipeline-parallel-size": 1, "decode-context-parallel-size": 4,
+    }
+    path.write_text(yaml.safe_dump({"base": recipe}))
+    env = {**env, "FRAMEWORK": "tokenspeed"}
+    runtime_arguments(f"{path}:base", {**env, "DCP_SIZE": "4"})
+    with pytest.raises(ValueError, match=r"DCP_SIZE: recipe/matrix '1' != '4'"):
+        runtime_arguments(f"{path}:base", env)
+
+
 @pytest.mark.parametrize("record,expected", [
     ({"status": "submitted", "slurm_job_id": "42", "output_dir": "/shared/42"}, ("42", "/shared/42")),
     ({"status": "error"}, None),
@@ -339,6 +440,53 @@ def test_submission_manifest(tmp_path, record, expected):
             submission_fields(path)
     else:
         assert submission_fields(path) == expected
+
+
+ACCEPTED = {"schema_version": 1, "status": "accepted", "submission_index": 1, "slurm_job_id": "42",
+            "output_dir": "/shared/42", "job_name": "job"}
+SUBMITTED = {**ACCEPTED, "status": "submitted"}
+FAILED = {"schema_version": 1, "status": "error", "code": "metadata_write_failed",
+          "error": "Could not write job metadata", "submission_index": 1}
+
+
+def write_records(tmp_path: Path, records: list[dict]) -> Path:
+    path = tmp_path / "submission.json"
+    path.write_text("".join(json.dumps(record) + "\n" for record in records))
+    return path
+
+
+@pytest.mark.parametrize("records,expected", [
+    ([ACCEPTED, SUBMITTED], ("42", "/shared/42")),
+    ([ACCEPTED], "did not submit"),
+    ([ACCEPTED, SUBMITTED, {**SUBMITTED, "slurm_job_id": "43"}], "did not submit"),
+    ([ACCEPTED, FAILED], r"\[metadata_write_failed\] Could not write job metadata"),
+    ([ACCEPTED, SUBMITTED, FAILED], r"\[metadata_write_failed\]"),
+    ([], "not JSON object records"),
+])  # fmt: skip
+def test_submission_manifest_records(tmp_path, records, expected):
+    path = write_records(tmp_path, records)
+    if isinstance(expected, tuple):
+        assert submission_fields(path) == expected
+    else:
+        with pytest.raises(ValueError, match=expected):
+            submission_fields(path)
+
+
+@pytest.mark.parametrize("records,expected", [
+    ([SUBMITTED], ("42", "/shared/42")),
+    ([ACCEPTED, SUBMITTED], ("42", "/shared/42")),
+    ([ACCEPTED, FAILED], ("42", "/shared/42")),
+    ([ACCEPTED, {**FAILED, "slurm_job_id": "42", "output_dir": "/shared/42"}], ("42", "/shared/42")),
+    ([FAILED], None),
+    ([ACCEPTED, {**ACCEPTED, "slurm_job_id": "43", "output_dir": "/shared/43"}], None),
+])  # fmt: skip
+def test_cleanup_finds_the_job_slurm_accepted(tmp_path, records, expected):
+    path = write_records(tmp_path, records)
+    if expected is None:
+        with pytest.raises(ValueError):
+            accepted_job_fields(path)
+    else:
+        assert accepted_job_fields(path) == expected
 
 
 def test_runtime_container_options_remain_native_mapping(point):
