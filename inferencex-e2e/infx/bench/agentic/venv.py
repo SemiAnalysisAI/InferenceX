@@ -88,6 +88,13 @@ def bootstrap(runtime: Runtime) -> int:
         )
     if not (_executable(runtime.agentx) and _executable(runtime.hf)):
         raise BenchError(f"isolated AgentX environment is incomplete at {runtime.venv}")
+    # Test only: overlay agentx-harness test/stagger-first-requests (8a0cebaaa,
+    # agentx-v1.0.14 + ai-dynamo/aiperf#1796) onto the 1.0.14 install.
+    site_packages = runtime.venv / "lib" / f"python{PYTHON_VERSION}" / "site-packages"
+    overlay = Path(__file__).with_name("stagger_overlay")
+    for src in sorted(overlay.rglob("*.py")):
+        shutil.copyfile(src, site_packages / src.relative_to(overlay))
+        print(f"AGENTX_STAGGER_OVERLAY {src.relative_to(overlay)}", flush=True)
     return 0
 
 
