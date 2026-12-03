@@ -24,21 +24,18 @@ def sample_run():
             }
         )
     return {
-        "configuration": {"serving": settings(1, 5)},
+        "configuration": {"serving": settings(1)},
         "records": records,
         "measurement": {"wall_seconds": 132},
     }
 
 
-def test_percentiles_goodput_and_failure_denominators():
+def test_percentiles_throughput_and_failure_denominators():
     metrics = summarize(sample_run())
     latency = metrics["client_ready_latency_seconds"]
     assert latency["sample_count"] == 10
     assert latency["p50"] == 5.5
     assert latency["p90"] == 9
     assert latency["p95"] is None
-    assert metrics["deadline_met_valid_clips"] == 5
-    assert metrics["deadline_attainment_fraction"] == 5 / 11
-    assert metrics["deadline_goodput_clips_per_second"] == 5 / 132
     assert metrics["valid_video_seconds_per_second"] == 80 / 132
     assert metrics["outcomes"]["provider_failed"] == 1
