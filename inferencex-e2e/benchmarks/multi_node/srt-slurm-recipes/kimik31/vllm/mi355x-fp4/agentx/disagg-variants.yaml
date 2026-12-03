@@ -287,7 +287,7 @@ override_1p2d_c64:
         compilation-config: '{"mode":3,"cudagraph_mode":"FULL_AND_PIECEWISE","max_cudagraph_capture_size":4096,"custom_ops":["+fused_rms_norm_gated"],"cudagraph_capture_sizes":[256,512,768,1024,1536,2048,3072,4096],"decode_cudagraph_capture_request_sizes":[]}'
         speculative-config: '{"model":"Inferact/Kimi-K3.1-Pro-DSpark","num_speculative_tokens":4,"method":"dspark","attention_backend":"KIMI_K3_FLYDSL_SWA_GQA","draft_sample_method":"probabilistic","rejection_sample_method":"block"}'
         additional-config: '{"kda_prefill_backend":"fused","k31_pd_preparation":true,"k31_sp_aux_projection":true}'
-        kv-transfer-config: '{"kv_connector":"MultiConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"connectors":[{"kv_connector":"MoRIIOConnector","kv_role":"kv_producer","kv_load_failure_policy":"fail","kv_connector_extra_config":{"backend":"rdma","read_mode":false,"defer_timeout":300,"use_dmabuf_kv":true}},{"kv_connector":"UMBPStoreConnector","kv_role":"kv_both","kv_load_failure_policy":"fail","kv_connector_extra_config":{"mode":"standalone","endpoint":"/private-state/umbp/pool.sock","startup_timeout_ms":300000,"timeout_ms":300000,"lookup_timeout_ms":1000,"lookup_async":false,"lazy_offload":false,"enable_lookup":true,"save_decode_cache":true}}]}}'
+        kv-transfer-config: '{"kv_connector":"MultiConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"connectors":[{"kv_connector":"MoRIIOConnector","kv_role":"kv_producer","kv_load_failure_policy":"fail","kv_connector_extra_config":{"backend":"rdma","read_mode":false,"defer_timeout":300,"use_dmabuf_kv":true}},{"kv_connector":"UMBPStoreConnector","kv_role":"kv_both","kv_load_failure_policy":"fail","kv_connector_extra_config":{"mode":"standalone","endpoint":"/logs/umbp/pool.sock","startup_timeout_ms":300000,"timeout_ms":300000,"lookup_timeout_ms":1000,"lookup_async":false,"lazy_offload":false,"enable_lookup":true,"save_decode_cache":true}}]}}'
         cp-kv-cache-interleave-size: 1
         scheduling-policy: shortest_prefill_first
         prefix-cache-retention-interval: 0
@@ -330,7 +330,7 @@ override_1p2d_c64:
         dcp-comm-backend: a2a
         speculative-config: '{"model":"Inferact/Kimi-K3.1-Pro-DSpark","num_speculative_tokens":4,"method":"dspark","attention_backend":"KIMI_K3_FLYDSL_SWA_GQA","draft_sample_method":"probabilistic","rejection_sample_method":"block"}'
         additional-config: '{"kda_prefill_backend":"fused","k31_pd_preparation":true,"k31_sp_aux_projection":true}'
-        kv-transfer-config: '{"kv_connector":"MultiConnector","kv_role":"kv_both","kv_load_failure_policy":"fail","kv_connector_extra_config":{"connectors":[{"kv_connector":"MoRIIOConnector","kv_role":"kv_consumer","kv_load_failure_policy":"fail","kv_connector_extra_config":{"backend":"rdma","read_mode":false,"use_dmabuf_kv":true}},{"kv_connector":"UMBPStoreConnector","kv_role":"kv_both","kv_load_failure_policy":"fail","kv_connector_extra_config":{"mode":"standalone","endpoint":"/private-state/umbp/pool.sock","startup_timeout_ms":300000,"timeout_ms":300000,"lookup_timeout_ms":1000,"lookup_async":false,"lazy_offload":false,"enable_lookup":true,"save_decode_cache":true}}]}}'
+        kv-transfer-config: '{"kv_connector":"MultiConnector","kv_role":"kv_both","kv_load_failure_policy":"fail","kv_connector_extra_config":{"connectors":[{"kv_connector":"MoRIIOConnector","kv_role":"kv_consumer","kv_load_failure_policy":"fail","kv_connector_extra_config":{"backend":"rdma","read_mode":false,"use_dmabuf_kv":true}},{"kv_connector":"UMBPStoreConnector","kv_role":"kv_both","kv_load_failure_policy":"fail","kv_connector_extra_config":{"mode":"standalone","endpoint":"/logs/umbp/pool.sock","startup_timeout_ms":300000,"timeout_ms":300000,"lookup_timeout_ms":1000,"lookup_async":false,"lazy_offload":false,"enable_lookup":true,"save_decode_cache":true}}]}}'
         cp-kv-cache-interleave-size: 1
         scheduling-policy: fcfs
         prefix-cache-retention-interval: 0
@@ -407,8 +407,12 @@ override_1p2d_c64:
       command:
         - /usr/local/bin/umbp_standalone_server
       preamble: |
-        ulimit -Sl "$(ulimit -Hl)"
-        mkdir -p /private-state/umbp
+        source /infmax-workspace/benchmarks/check_env.sh
+        check_env_vars SLURM_JOB_ID
+        bash /configs/raise-memlock-soft-limit.sh
+        umask 077
+        mkdir -p "/umbp-host/k31-${SLURM_JOB_ID}"
+        ln -sfnT "/umbp-host/k31-${SLURM_JOB_ID}" /logs/umbp
       env:
         UMBP_DRAM_CAPACITY: '1799000000000'
         UMBP_DISTRIBUTED_MEDIUM: DRAM
@@ -453,7 +457,7 @@ override_1p2d_c64:
         UMBP_PEER_SERVICE_PORT: '25200'
         IBDEVICES: '@fabric.rdma-devices'
         MORI_APP_LOG_LEVEL: info
-        UMBP_STANDALONE_ADDRESS: unix:///private-state/umbp/pool.sock
+        UMBP_STANDALONE_ADDRESS: unix:///logs/umbp/pool.sock
       readiness:
         log:
           pattern: \[StandaloneServer\] running on .* backend=configured
@@ -465,8 +469,8 @@ override_1p2d_c64:
     TOTAL_CPU_DRAM_GB: '1799'
     DECODE_CPU_DRAM_GB: '1799'
   name: kimik31-di-1p2d-ms16
-  # Pool and worker share the socket in a rootfs isolated by job, image and remap mode.
-  reuse_container: true
+  container_mounts: &umbp_mounts
+    /dev/shm: /umbp-host
 override_1p3d_c48:
   frontend: *umbp_frontend
   roles:
@@ -479,7 +483,7 @@ override_1p3d_c48:
         dcp-comm-backend: a2a
         speculative-config: '{"model":"Inferact/Kimi-K3.1-Pro-DSpark","num_speculative_tokens":4,"method":"dspark","attention_backend":"KIMI_K3_FLYDSL_SWA_GQA","draft_sample_method":"probabilistic","rejection_sample_method":"block"}'
         additional-config: '{"kda_prefill_backend":"fused","k31_pd_preparation":true,"k31_sp_aux_projection":true}'
-        kv-transfer-config: '{"kv_connector":"MultiConnector","kv_role":"kv_both","kv_load_failure_policy":"fail","kv_connector_extra_config":{"connectors":[{"kv_connector":"MoRIIOConnector","kv_role":"kv_consumer","kv_load_failure_policy":"fail","kv_connector_extra_config":{"backend":"rdma","read_mode":false,"use_dmabuf_kv":true}},{"kv_connector":"UMBPStoreConnector","kv_role":"kv_both","kv_load_failure_policy":"fail","kv_connector_extra_config":{"mode":"standalone","endpoint":"/private-state/umbp/pool.sock","startup_timeout_ms":300000,"timeout_ms":300000,"lookup_timeout_ms":1000,"lookup_async":false,"lazy_offload":false,"enable_lookup":true,"save_decode_cache":true}}]}}'
+        kv-transfer-config: '{"kv_connector":"MultiConnector","kv_role":"kv_both","kv_load_failure_policy":"fail","kv_connector_extra_config":{"connectors":[{"kv_connector":"MoRIIOConnector","kv_role":"kv_consumer","kv_load_failure_policy":"fail","kv_connector_extra_config":{"backend":"rdma","read_mode":false,"use_dmabuf_kv":true}},{"kv_connector":"UMBPStoreConnector","kv_role":"kv_both","kv_load_failure_policy":"fail","kv_connector_extra_config":{"mode":"standalone","endpoint":"/logs/umbp/pool.sock","startup_timeout_ms":300000,"timeout_ms":300000,"lookup_timeout_ms":1000,"lookup_async":false,"lazy_offload":false,"enable_lookup":true,"save_decode_cache":true}}]}}'
         cp-kv-cache-interleave-size: 1
         scheduling-policy: fcfs
         prefix-cache-retention-interval: 0
@@ -495,7 +499,7 @@ override_1p3d_c48:
   services: *umbp_services
   environment: *umbp_environment
   name: kimik31-di-1p3d-ms5
-  reuse_container: true
+  container_mounts: *umbp_mounts
 override_2p3d_c264:
   frontend: *umbp_frontend
   roles:
@@ -512,7 +516,7 @@ override_2p3d_c264:
         dcp-comm-backend: a2a
         speculative-config: '{"model":"Inferact/Kimi-K3.1-Pro-DSpark","num_speculative_tokens":4,"method":"dspark","attention_backend":"KIMI_K3_FLYDSL_SWA_GQA","draft_sample_method":"probabilistic","rejection_sample_method":"block"}'
         additional-config: '{"kda_prefill_backend":"fused","k31_pd_preparation":true,"k31_sp_aux_projection":true}'
-        kv-transfer-config: '{"kv_connector":"MultiConnector","kv_role":"kv_both","kv_load_failure_policy":"fail","kv_connector_extra_config":{"connectors":[{"kv_connector":"MoRIIOConnector","kv_role":"kv_consumer","kv_load_failure_policy":"fail","kv_connector_extra_config":{"backend":"rdma","read_mode":false,"use_dmabuf_kv":true}},{"kv_connector":"UMBPStoreConnector","kv_role":"kv_both","kv_load_failure_policy":"fail","kv_connector_extra_config":{"mode":"standalone","endpoint":"/private-state/umbp/pool.sock","startup_timeout_ms":300000,"timeout_ms":300000,"lookup_timeout_ms":1000,"lookup_async":false,"lazy_offload":false,"enable_lookup":true,"save_decode_cache":true}}]}}'
+        kv-transfer-config: '{"kv_connector":"MultiConnector","kv_role":"kv_both","kv_load_failure_policy":"fail","kv_connector_extra_config":{"connectors":[{"kv_connector":"MoRIIOConnector","kv_role":"kv_consumer","kv_load_failure_policy":"fail","kv_connector_extra_config":{"backend":"rdma","read_mode":false,"use_dmabuf_kv":true}},{"kv_connector":"UMBPStoreConnector","kv_role":"kv_both","kv_load_failure_policy":"fail","kv_connector_extra_config":{"mode":"standalone","endpoint":"/logs/umbp/pool.sock","startup_timeout_ms":300000,"timeout_ms":300000,"lookup_timeout_ms":1000,"lookup_async":false,"lazy_offload":false,"enable_lookup":true,"save_decode_cache":true}}]}}'
         cp-kv-cache-interleave-size: 1
         scheduling-policy: fcfs
         prefix-cache-retention-interval: 0
@@ -528,4 +532,4 @@ override_2p3d_c264:
   services: *umbp_services
   environment: *umbp_environment
   name: kimik31-di-2p3d-umbp
-  reuse_container: true
+  container_mounts: *umbp_mounts
