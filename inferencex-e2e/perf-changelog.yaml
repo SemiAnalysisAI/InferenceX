@@ -13725,4 +13725,4 @@
     - glm5.3flash-fp4-gb300-dynamo-sglang-agentic-disagg
   description:
     - "Add GLM-5.3-Flash NVFP4 AgentX disaggregated serving on GB300 with Dynamo, SGLang MTP, Mooncake KV transfer, and FP8 KV cache."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5354
