@@ -13720,3 +13720,9 @@
   description:
     - "Rerun every video config on one shared workload of 20 long prompts plus a separate warmup (h3-v2.yaml release-v2, wan22-v2.yaml release-v1), with Wan2.2 at 1280x720."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5309
+
+- config-keys:
+    - glm5.3flash-fp4-gb300-dynamo-sglang-agentic-disagg
+  description:
+    - "Add GLM-5.3-Flash NVFP4 AgentX disaggregated serving on GB300 with Dynamo, SGLang MTP, Mooncake KV transfer, and FP8 KV cache."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
