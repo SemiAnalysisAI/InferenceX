@@ -13753,4 +13753,4 @@
     - agentic-coding
   description:
     - "Reapply #5196 (reverted in #5357): the vllm/vllm-openai-rocm:kimi-k31-020490a image (kk31-amd-kernels vLLM on the ROCm 10 nightly) and KIMI_K3_FLYDSL_SWA_GQA draft attention at concurrency 16-48, rerun on the current Kimi DSpark golden AL curves (#5250, #5335)."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/PRNUM
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5360
