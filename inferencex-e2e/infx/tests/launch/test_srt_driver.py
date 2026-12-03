@@ -718,8 +718,8 @@ def test_submission_failure_code_propagates_and_cancels_the_job(harness, shape):
     if shape == "single":
         env = single_node_env(harness, "mi355x-amds", FAKE_SRTCTL_RC="7", FAKE_ACTIVE=str(active))
     else:
-        env = lane_env(harness, "b300-dsxe", MODEL_PREFIX="dsr1", PRECISION="fp4", FRAMEWORK="dynamo-trt",
-                       MODEL="deepseek-r1-fp4", FAKE_SRTCTL_RC="7", FAKE_ACTIVE=str(active))  # fmt: skip
+        env = lane_env(harness, "b300-dsxe", MODEL_PREFIX="glm5.2", PRECISION="fp4", FRAMEWORK="dynamo-trt",
+                       MODEL="nvidia/GLM-5.2-NVFP4", FAKE_SRTCTL_RC="7", FAKE_ACTIVE=str(active))  # fmt: skip
     result = launch(env, harness.config, harness.workspace)
     assert result.returncode == 7, result.stderr[-4000:]
     assert lines(harness.logs, "scancel") == ["42"]
@@ -734,8 +734,8 @@ def test_a_manifest_that_is_not_a_json_object_fails_as_a_launch_error(harness, s
     if shape == "single":
         env = single_node_env(harness, "mi355x-amds", FAKE_MANIFEST='["42"]')
     else:
-        env = lane_env(harness, "b300-dsxe", MODEL_PREFIX="dsr1", PRECISION="fp4", FRAMEWORK="dynamo-trt",
-                       MODEL="deepseek-r1-fp4", FAKE_MANIFEST='["42"]')  # fmt: skip
+        env = lane_env(harness, "b300-dsxe", MODEL_PREFIX="glm5.2", PRECISION="fp4", FRAMEWORK="dynamo-trt",
+                       MODEL="nvidia/GLM-5.2-NVFP4", FAKE_MANIFEST='["42"]')  # fmt: skip
     result = launch(env, harness.config, harness.workspace)
     assert result.returncode == 1, result.stderr[-4000:]
     assert "Traceback" not in result.stderr
@@ -755,8 +755,8 @@ def test_sigterm_while_streaming_cancels_the_job_and_exits_143(harness, shape):
     if shape == "single":
         env = single_node_env(harness, "h100-cw", **extra)
     elif shape == "multi":
-        env = lane_env(harness, "b300-dsxe", MODEL_PREFIX="dsr1", PRECISION="fp4", FRAMEWORK="dynamo-trt",
-                       MODEL="deepseek-r1-fp4", **extra)  # fmt: skip
+        env = lane_env(harness, "b300-dsxe", MODEL_PREFIX="glm5.2", PRECISION="fp4", FRAMEWORK="dynamo-trt",
+                       MODEL="nvidia/GLM-5.2-NVFP4", **extra)  # fmt: skip
     else:
         env = video_env(harness, "b200-nscale", **extra)
     command = [sys.executable, "-m", "infx.launch", "--runner-config", str(harness.config), "run"]
