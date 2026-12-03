@@ -1,0 +1,118 @@
+schema: 2
+
+base:
+  name: dsv41flash-fp4-b300-dynamo-sglang-agentx-agg
+  identity:
+    model: {}
+    container: {}
+    frameworks:
+      dynamo: "1.8.0.dev20261202"
+      sglang: "0.0.0.dev1+gdaba845f5"
+  dynamo:
+    install: false
+    request_plane: tcp
+    event_plane: zmq
+    sidecar: true
+    sidecar_args:
+      - --grpc-startup-deadline-secs
+      - "3600"
+      - --dyn-tool-call-parser
+      - deepseek_v41
+      - --dyn-reasoning-parser
+      - deepseek_v41
+  observability:
+    tachometer:
+      enabled: false
+  slurm:
+    time_limit: "6:00:00"
+  health_check:
+    max_attempts: 1440
+    interval_seconds: 10
+  resources:
+    gpu_type: b300
+    gpus_per_node: 8
+  services:
+    - name: etcd
+      type: etcd
+      placement:
+        node: infra
+  frontend:
+    type: dynamo
+    enable_multiple_frontends: false
+    env:
+      DYN_ROUTER_TEMPERATURE: "0"
+      DYN_ROUTER_QUEUE_THRESHOLD: None
+      DYN_ROUTER_ACTIVE_REQUEST_EXPIRY_SECS: "3600"
+      DYN_TOKENIZER: "fastokens"
+      DYN_TOKENIZER_CACHE: "1"
+      DYN_TOKENIZER_CACHE_BYTES: "8000000000"
+      DYN_TCP_CHANNEL_BUFFER: "128"
+      DYN_TCP_REQUEST_TIMEOUT: "60"
+    args:
+      router-mode: kv
+      router-session-affinity-ttl-secs: "14400"
+      active-decode-blocks-threshold: "None"
+      active-prefill-tokens-threshold: "None"
+      active-prefill-tokens-threshold-frac: "None"
+  engine: sglang
+  roles:
+    agg:
+      nodes: 1
+      env:
+        PYTHONNOUSERSITE: "1"
+        PYTHONUNBUFFERED: "1"
+        # Dynamo backend admission rejects turns with 529 once the engine is full;
+        # the SGLang scheduler queues them instead.
+        DYN_BACKEND_ADMISSION_ENGINE_REQUEST_LIMIT: "10000"
+        DYN_BACKEND_ADMISSION_ENGINE_REQUEST_WAITING_LIMIT: "10000"
+        DYN_BACKEND_ADMISSION_REQUEST_QUEUE_LIMIT: "10000"
+      args:
+        served-model-name: deepseek-ai/DeepSeek-V4.1-Flash
+        disable-multimodal: true
+        trust-remote-code: true
+        tensor-parallel-size: 4
+        expert-parallel-size: 1
+        mem-fraction-static: 0.8
+        enable-decoder-swa-bounded-replay: true
+        cuda-graph-backend-prefill: disabled
+        cuda-graph-max-bs-decode: 64
+        speculative-algorithm: DSPARK
+        speculative-dspark-block-size: 5
+        reasoning-parser: auto
+        tool-call-parser: auto
+        watchdog-timeout: 3600
+        grpc-response-timeout-secs: 3600
+        enable-metrics: true
+        weight-loader-prefetch-checkpoints: true
+  sbatch_directives:
+    mem: "0"
+  srun_options:
+    container-remap-root: ""
+    mem: "0"
+  benchmark:
+    env:
+      AIPERF_HTTP_X_DYNAMO_SESSION_ID_FROM_CORRELATION_ID: "true"
+      AIPERF_USE_DYNAMO_CONV_AWARE_ROUTING: "0"
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: "sglang:"
+      # Warmup can leave bytes unacknowledged past AIPerf's 30 s default.
+      AIPERF_HTTP_TCP_USER_TIMEOUT: "900000"
+      # The client splits this value on whitespace, so it has none.
+      AIPERF_EXTRA_INPUTS: '{"chat_template_kwargs":{"reasoning_effort":"high","thinking":true},"temperature":1}'
+
+override_tp4_c1:
+  name: dsv41flash-fp4-b300-dynamo-sglang-agentx-agg-tp4-c1
+  roles:
+    agg:
+      args:
+        chunked-prefill-size: 16384
+        max-running-requests: 1
+
+override_tp4_c16:
+  name: dsv41flash-fp4-b300-dynamo-sglang-agentx-agg-tp4-c16
+  roles:
+    agg:
+      args:
+        chunked-prefill-size: 8192
+        max-running-requests: 16
+        prefill-decode-interval: 16
+        schedule-policy: shortest-prefill-first

@@ -1,0 +1,240 @@
+schema: 2
+
+base:
+  name: dsv41flash-fp4-b300-dynamo-sglang-agentx-disagg-hicache
+  identity:
+    model: {}
+    container: {}
+    frameworks:
+      dynamo: "1.8.0.dev20261202"
+      sglang: "0.0.0.dev1+gdaba845f5"
+  dynamo:
+    install: false
+    request_plane: tcp
+    event_plane: zmq
+    sidecar: true
+    sidecar_args:
+      - --grpc-startup-deadline-secs
+      - "3600"
+      - --dyn-tool-call-parser
+      - deepseek_v41
+      - --dyn-reasoning-parser
+      - deepseek_v41
+  observability:
+    tachometer:
+      enabled: false
+  slurm:
+    time_limit: "6:00:00"
+  health_check:
+    max_attempts: 1440
+    interval_seconds: 10
+  resources:
+    gpu_type: b300
+    gpus_per_node: 8
+  services:
+    - name: etcd
+      type: etcd
+      placement:
+        node: infra
+  frontend:
+    type: dynamo
+    enable_multiple_frontends: false
+    numa_bind: true
+    placement:
+      node: first_decode
+    env:
+      DYN_ROUTER_TEMPERATURE: "0"
+      DYN_ROUTER_QUEUE_THRESHOLD: None
+      DYN_ROUTER_ACTIVE_REQUEST_EXPIRY_SECS: "3600"
+      DYN_TOKENIZER: "fastokens"
+      DYN_TOKENIZER_CACHE: "1"
+      DYN_TOKENIZER_CACHE_BYTES: "8000000000"
+      DYN_TCP_CHANNEL_BUFFER: "128"
+      DYN_TCP_REQUEST_TIMEOUT: "60"
+    args:
+      router-mode: kv
+      router-session-affinity-ttl-secs: "14400"
+      active-decode-blocks-threshold: "None"
+      active-prefill-tokens-threshold: "None"
+      active-prefill-tokens-threshold-frac: "None"
+  engine: sglang
+  roles:
+    prefill:
+      nodes: 1
+      env:
+        PYTHONUNBUFFERED: "1"
+        SGLANG_DSV4_KV_LAYOUT: v41_new
+        SGLANG_DISAGGREGATION_BOOTSTRAP_TIMEOUT: "3600"
+        SGLANG_DISAGGREGATION_WAITING_TIMEOUT: "3600"
+        SGLANG_ENABLE_PREFILL_WAR_READ_DONE: "1"
+        # The largest chunk a rank prefills is 32768 tokens.
+        SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK: "33792"
+        SGLANG_OPT_DSV41_BF16_INDEX_LOGITS: "1"
+        SGLANG_OPT_DSV41_MEGA_MHC_PREFILL: "1"
+        NCCL_CUMEM_ENABLE: "1"
+        # B300 nodes exchange KV over AWS EFA.
+        MOONCAKE_PROTOCOL: efa
+        # The two non-EFA InfiniBand HCAs otherwise shift every NIC index EfaTransport selects.
+        MC_MS_FILTERS: "@fabric.rdma-devices"
+        MC_ENABLE_DEST_DEVICE_AFFINITY: "1"
+        MC_TCP_BIND_ADDRESS: "{node}"
+        FI_EFA_ENABLE_SHM_TRANSFER: "0"
+        # Dynamo backend admission rejects turns with 529 once a DP rank is full;
+        # the prefill scheduler queues them instead.
+        DYN_BACKEND_ADMISSION_ENGINE_REQUEST_LIMIT: "10000"
+        DYN_BACKEND_ADMISSION_ENGINE_REQUEST_WAITING_LIMIT: "10000"
+        DYN_BACKEND_ADMISSION_REQUEST_QUEUE_LIMIT: "10000"
+      args:
+        served-model-name: deepseek-ai/DeepSeek-V4.1-Flash
+        disable-multimodal: true
+        trust-remote-code: true
+        tensor-parallel-size: 2
+        attn-dp-size: 2
+        expert-parallel-size: 2
+        enable-dp-lm-head: true
+        enable-dp-attention-local-control-broadcast: true
+        moe-a2a-backend: megamoe
+        dsv4-attn-backend: flashmla_mega
+        disaggregation-transfer-backend: mooncake
+        chunked-prefill-size: 65536
+        max-prefill-tokens: 32768
+        max-running-requests: 256
+        mem-fraction-static: 0.8
+        swa-prefix-tails: 2048
+        enable-decoder-swa-bounded-replay: true
+        enable-encoder-swa-bounded-replay: true
+        # Engram tables stay in HBM: a GPU gather from host memory crosses PCIe on B300.
+        engram-config: '{"lookup":"peer_read"}'
+        enable-hierarchical-cache: true
+        hicache-ratio: 1.2
+        hicache-mem-layout: page_first_direct
+        hicache-io-backend: direct
+        hicache-write-policy: write_back
+        speculative-algorithm: DSPARK
+        speculative-dspark-block-size: 5
+        reasoning-parser: auto
+        tool-call-parser: auto
+        watchdog-timeout: 3600
+        grpc-response-timeout-secs: 3600
+        enable-metrics: true
+        weight-loader-prefetch-checkpoints: true
+        weight-loader-drop-cache-after-load: false
+        model-loader-extra-config: '{"enable_multithread_load":true}'
+      kv_events: true
+    decode:
+      nodes: 1
+      env:
+        PYTHONUNBUFFERED: "1"
+        SGLANG_DSV4_KV_LAYOUT: v41_new
+        SGLANG_DISAGGREGATION_BOOTSTRAP_TIMEOUT: "3600"
+        SGLANG_DISAGGREGATION_WAITING_TIMEOUT: "3600"
+        SGLANG_OPT_DEEPGEMM_MEGA_GATE: "1"
+        SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK: "16384"
+        SGLANG_OPT_DSV41_BF16_INDEX_LOGITS: "1"
+        SGLANG_OPT_DSV41_MEGA_MHC_PREFILL: "1"
+        NCCL_CUMEM_ENABLE: "1"
+        MOONCAKE_PROTOCOL: efa
+        MC_MS_FILTERS: "@fabric.rdma-devices"
+        MC_ENABLE_DEST_DEVICE_AFFINITY: "1"
+        MC_TCP_BIND_ADDRESS: "{node}"
+        FI_EFA_ENABLE_SHM_TRANSFER: "0"
+        DYN_BACKEND_ADMISSION_ENGINE_REQUEST_LIMIT: "10000"
+        DYN_BACKEND_ADMISSION_ENGINE_REQUEST_WAITING_LIMIT: "10000"
+        DYN_BACKEND_ADMISSION_REQUEST_QUEUE_LIMIT: "10000"
+      args:
+        served-model-name: deepseek-ai/DeepSeek-V4.1-Flash
+        disable-multimodal: true
+        trust-remote-code: true
+        tensor-parallel-size: 8
+        attn-dp-size: 8
+        expert-parallel-size: 8
+        enable-dp-lm-head: true
+        enable-dp-attention-local-control-broadcast: true
+        enable-fp32-lm-head: true
+        moe-a2a-backend: megamoe
+        dsv4-attn-backend: flashmla_mega
+        disaggregation-transfer-backend: mooncake
+        disaggregation-decode-polling-interval: 8
+        stream-interval: 32
+        swa-prefix-tails: 2048
+        enable-decoder-swa-bounded-replay: true
+        mem-fraction-static: 0.75
+        engram-config: '{"lookup":"peer_read"}'
+        enable-eplb: true
+        ep-num-redundant-experts: 16
+        eplb-rebalance-num-iterations: 15000
+        expert-distribution-recorder-buffer-size: 1000
+        speculative-algorithm: DSPARK
+        speculative-dspark-block-size: 5
+        reasoning-parser: auto
+        tool-call-parser: auto
+        watchdog-timeout: 3600
+        grpc-response-timeout-secs: 3600
+        enable-metrics: true
+        weight-loader-prefetch-checkpoints: true
+        weight-loader-drop-cache-after-load: false
+        model-loader-extra-config: '{"enable_multithread_load":true}'
+      kv_events: false
+  sbatch_directives:
+    mem: "0"
+  srun_options:
+    container-remap-root: ""
+    mem: "0"
+  benchmark:
+    placement:
+      node: last_decode
+    env:
+      AIPERF_HTTP_X_DYNAMO_SESSION_ID_FROM_CORRELATION_ID: "true"
+      AIPERF_USE_DYNAMO_CONV_AWARE_ROUTING: "0"
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: "sglang:"
+      # Warmup can leave bytes unacknowledged past AIPerf's 30 s default.
+      AIPERF_HTTP_TCP_USER_TIMEOUT: "900000"
+      # The client splits this value on whitespace, so it has none.
+      AIPERF_EXTRA_INPUTS: '{"chat_template_kwargs":{"reasoning_effort":"high","thinking":true},"temperature":1}'
+
+override_2p1d_dep2_dep8_b18_c256:
+  name: dsv41flash-fp4-b300-dynamo-sglang-agentx-disagg-hicache-2p1d-dep2-dep8-b18-c256
+  roles:
+    decode:
+      args:
+        max-running-requests: 144
+        cuda-graph-max-bs-decode: 18
+        disaggregation-decode-extra-slots: 36
+
+override_2p1d_dep2_dep8_b40_c768:
+  name: dsv41flash-fp4-b300-dynamo-sglang-agentx-disagg-hicache-2p1d-dep2-dep8-b40-c768
+  roles:
+    decode:
+      args:
+        max-running-requests: 320
+        cuda-graph-max-bs-decode: 40
+        disaggregation-decode-extra-slots: 80
+
+override_3p1d_dep2_dep8_b72_c1280:
+  name: dsv41flash-fp4-b300-dynamo-sglang-agentx-disagg-hicache-3p1d-dep2-dep8-b72-c1280
+  roles:
+    decode:
+      args:
+        max-running-requests: 576
+        cuda-graph-max-bs-decode: 72
+        disaggregation-decode-extra-slots: 144
+
+override_4p1d_dep2_dep8_b132_c2048:
+  name: dsv41flash-fp4-b300-dynamo-sglang-agentx-disagg-hicache-4p1d-dep2-dep8-b132-c2048
+  roles:
+    decode:
+      args:
+        max-running-requests: 1056
+        cuda-graph-max-bs-decode: 132
+        disaggregation-decode-extra-slots: 264
+
+override_5p1d_dep2_dep8_b168_c3584:
+  name: dsv41flash-fp4-b300-dynamo-sglang-agentx-disagg-hicache-5p1d-dep2-dep8-b168-c3584
+  roles:
+    prefill:
+      nodes: 2
+    decode:
+      args:
+        max-running-requests: 1344
+        cuda-graph-max-bs-decode: 168
+        disaggregation-decode-extra-slots: 336
