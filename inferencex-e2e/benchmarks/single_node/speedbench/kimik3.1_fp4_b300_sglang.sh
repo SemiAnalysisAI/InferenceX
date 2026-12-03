@@ -42,8 +42,11 @@ fi
 if [[ ! -e "$MODEL_PATH" || -w "$MODEL_PATH" ]]; then
     hf download "$MODEL" --local-dir "$MODEL_PATH"
 fi
-DRAFT_PATH=$(hf download "$DRAFT_MODEL" --revision "$DRAFT_REVISION") || exit 1
-test -s "$DRAFT_PATH/model.safetensors" || exit 1
+DRAFT_PATH=$(python3 -c 'import sys; from huggingface_hub import snapshot_download; print(snapshot_download(sys.argv[1], revision=sys.argv[2]))' "$DRAFT_MODEL" "$DRAFT_REVISION") || exit 1
+if [[ ! -s "$DRAFT_PATH/model.safetensors" ]]; then
+    echo "Missing pinned draft weights at $DRAFT_PATH/model.safetensors" >&2
+    exit 1
+fi
 
 # The v2 transformer corrector is implemented by sgl-project/sglang#52165.
 sglang_source=$(mktemp -d /tmp/sglang-dflash-v2.XXXXXXXX) || exit 1
