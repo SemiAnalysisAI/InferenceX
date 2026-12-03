@@ -1,0 +1,147 @@
+schema: 2
+name: dsv41flash-fp4-mi355x-sglang-agentic-dspark-disagg
+engine: sglang
+setup_script: raise-memlock-soft-limit.sh
+slurm:
+  time_limit: '08:00:00'
+sbatch_directives:
+  mem: '0'
+srun_options:
+  container-remap-root: ''
+  container-writable: ''
+  mem: '0'
+container_mounts:
+  /dev/infiniband: /dev/infiniband
+extra_mount:
+  - /usr/lib/x86_64-linux-gnu/libibverbs/libionic-rdmav34.so:/usr/lib/x86_64-linux-gnu/libibverbs/libionic-rdmav34.so:ro
+  - /etc/libibverbs.d/ionic.driver:/etc/libibverbs.d/ionic.driver:ro
+resources:
+  gpu_type: mi355x
+  gpus_per_node: 8
+frontend:
+  type: sglang-router
+  enable_multiple_frontends: false
+  placement:
+    node: head
+  env:
+    SGLANG_ROUTER_P2C_LOAD_METRIC: least_requests
+  args:
+    prefill-policy: cache_aware
+    decode-policy: power_of_two
+    request-id-headers: x-correlation-id
+    dp-aware: true
+    max-tree-size: 1073741824
+    connect-timeout-secs: 900
+    request-timeout-secs: 14400
+    disable-health-check: true
+    disable-retries: true
+    disable-circuit-breaker: true
+observability:
+  enabled: false
+  tachometer:
+    enabled: false
+health_check:
+  max_attempts: 720
+  interval_seconds: 5
+roles:
+  prefill:
+    nodes: 1
+    args:
+      <<: &engine_args
+        trust-remote-code: true
+        speculative-algorithm: DSPARK
+        speculative-dspark-block-size: 5
+        enforce-shared-experts-fusion: true
+        fp8-gemm-backend: aiter
+        cuda-graph-backend-prefill: disabled
+        reasoning-parser: auto
+        tool-call-parser: auto
+        tokenizer-backend: fastokens
+        tokenizer-worker-num: 2
+        image-processor-backend: pil
+        watchdog-timeout: 3600
+        enable-metrics: true
+        disaggregation-transfer-backend: mooncake
+        disaggregation-ib-device: rdma2
+        enable-decoder-swa-bounded-replay: true
+        enable-dp-attention: true
+        enable-dp-lm-head: true
+        enable-dp-attention-local-control-broadcast: true
+        load-balance-method: follow_bootstrap_room
+      tensor-parallel-size: 2
+      data-parallel-size: 2
+      expert-parallel-size: 2
+      mem-fraction-static: 0.85
+      chunked-prefill-size: 32768
+      swa-prefix-tails: 2048
+      schedule-policy: shortest-prefill-first
+      max-running-requests: 512
+      cuda-graph-max-bs-decode: 128
+      enable-hierarchical-cache: true
+      hicache-ratio: 1.25
+    env: &engine_env
+      PYTHONNOUSERSITE: '1'
+      PYTHONUNBUFFERED: '1'
+      HF_HOME: /hf_hub_cache
+      HF_HUB_CACHE: /hf_hub_cache/hub
+      HUGGINGFACE_HUB_CACHE: /hf_hub_cache/hub
+      NCCL_SOCKET_IFNAME: '@fabric.socket-ifname'
+      GLOO_SOCKET_IFNAME: '@fabric.socket-ifname'
+      MC_GID_INDEX: '@fabric.rdma-gid-index'
+      MC_MAX_MR_SIZE: '1073741824'
+      MC_IB_TIMEOUT: '18'
+      MC_RDMA_NOTIFY_ENABLED: '0'
+      MC_HIP_KFD_PIN_FIX: '0'
+      MC_DISABLE_HIP: '1'
+      # Register GPU KV through peer memory to avoid the KFD dma-buf pin charge.
+      MOONCAKE_DISABLE_HIP_DMABUF: '1'
+      RDMAV_FORK_SAFE: '1'
+      SGLANG_ENABLE_DSV41_ENGRAM_HOST_TABLE: '1'
+      SGLANG_DSV41_ENGRAM_HOST_TABLE_LAYOUT: per_rank
+      HSA_USERPTR_FOR_PAGED_MEM: '0'
+      HSA_NO_SCRATCH_RECLAIM: '1'
+      HSA_ENABLE_QUEUE_FAULT_MESSAGE: '1'
+      SGLANG_DISAGGREGATION_BOOTSTRAP_TIMEOUT: '3600'
+      SGLANG_DISAGGREGATION_WAITING_TIMEOUT: '3600'
+      SGLANG_DISAGGREGATION_FORCE_QUERY_PREFILL_DP_RANK: '1'
+      SGLANG_TIMEOUT_KEEP_ALIVE: '900'
+      SGLANG_DEFAULT_THINKING: '1'
+      SGLANG_DSV41_REASONING_EFFORT: high
+      SGLANG_USE_AITER: '1'
+      SGLANG_USE_ROCM700A: '0'
+      TRITON_HIP_USE_ASYNC_COPY: '0'
+      ROCM_QUICK_REDUCE_QUANTIZATION: INT8
+      SGLANG_OPT_HIP_OPUS_SPARSE_PREFILL: 'true'
+      SGLANG_HIP_FP4_INDEXER_ROWGROUP: '1'
+      TORCH_BLAS_PREFER_HIPBLASLT: '1'
+      GPU_MAX_HW_QUEUES: '5'
+      SGLANG_SHARED_EXPERT_TP1: '1'
+      SGLANG_DP_SHARED_EXPERT_LOCAL: '1'
+      SGLANG_DP_USE_GATHERV: '1'
+      SGLANG_DP_USE_REDUCE_SCATTER: '1'
+      SGLANG_AITER_CAPTURE_COPY_IN: '1'
+      SGLANG_HIP_DSV41_INDEX_K_PAGE8: '1'
+      SGLANG_CUDA_COREDUMP_BEFORE_CRASH: '0'
+      SGLANG_PYSPY_DUMP_BEFORE_CRASH: '0'
+  decode:
+    nodes: colocate
+    args:
+      <<: *engine_args
+      tensor-parallel-size: 4
+      data-parallel-size: 4
+      expert-parallel-size: 4
+      mem-fraction-static: 0.84
+      swa-prefix-tails: 0
+      max-running-requests: 1024
+      cuda-graph-max-bs-decode: 256
+    env:
+      <<: *engine_env
+      SGLANG_TRITON_LOAD_WARNING_THRESHOLD_GB: '1000'
+benchmark:
+  placement:
+    node: head
+  env:
+    AIPERF_HTTP_X_SMG_ROUTING_KEY_FROM_CORRELATION_ID: 'true'
+    AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
+    AIPERF_HTTP_TCP_USER_TIMEOUT: '900000'
+    AGENTIC_WARMUP_GRACE_PERIOD: '3600'

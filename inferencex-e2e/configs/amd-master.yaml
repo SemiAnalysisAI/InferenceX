@@ -1256,6 +1256,29 @@ dsv41flash-fp4-mi355x-sglang-agentic-dspark:
       - { gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false, kv-offloading: none, spec-decoding: mtp, conc-list: [1, 2, 4, 8, 16], srt-recipe: agentic.yaml }
       - { gpus-per-worker: 2, tp: 2, ep: 1, dp-attn: true, kv-offloading: none, spec-decoding: mtp, conc-list: [32, 64], srt-recipe: agentic.yaml }
 
+dsv41flash-fp4-mi355x-sglang-agentic-dspark-disagg:
+  image: lmsysorg/sglang-rocm:v0.5.23-rocm10-mi35x-20261111
+  model: deepseek-ai/DeepSeek-V4.1-Flash
+  model-prefix: dsv41flash
+  runner: cluster:mi355x-amds
+  precision: fp4
+  framework: sglang
+  kv-p2p-transfer: mooncake
+  router: { name: sglang-router, version: "0.3.2" }
+  multinode: true
+  disagg: true
+  srt-recipe-dir: dsv41flash/sglang/mi355x-fp4/agentx
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - spec-decoding: mtp
+        conc-list: [512, 768, 1024]
+        kv-offloading: dram
+        kv-offload-backend: { name: hicache }
+        srt-recipe: disagg-2p1d-hicache.yaml
+        prefill: { num-worker: 2, gpus-per-worker: 2, tp: 2, ep: 2, dp-attn: true }
+        decode: { num-worker: 1, gpus-per-worker: 4, tp: 4, ep: 4, dp-attn: true }
+
 musespark-fp4-mi355x-sglang-agentic-dflash:
   image: lmsysorg/sglang-rocm:muse-spark-open-mi355-1106@sha256:d231181df079a5b271a0459d024492c84a36caf8cb26ee019abad29e17eea4d2
   model: amd/Muse-Spark-Open-816B-A42B-Quark-MXFP4
