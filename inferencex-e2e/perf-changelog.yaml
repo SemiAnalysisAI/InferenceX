@@ -13764,3 +13764,10 @@
     - "Retire the GLM-5.2 FP8 H200 Dynamo SGLang AgentX configs and delete their recipes. The KV pool of an 8xH200 FP8 TP8 worker capped inputs at about 219k tokens (218,362 to 219,514 across the three recipes), so SGLang rejected every longer turn with a 400 abort: 12-15% of profiling requests in each published run. The pinned Dynamo builds (1.3.0.dev1 and 1.5.0.dev20260913) predate ai-dynamo/dynamo#15065 and returned those rejections as HTTP 200 with a one-token completion, so the 10% error gate did not see them."
     - "The AgentX trace set has turns up to 950,586 input tokens and about 18% of turns exceed the pool. The longest turn needs roughly 60 GB of KV per GPU at TP8, more than the 49 GB free after the FP8 weights load, so one 8xH200 node cannot serve the full trace set at any mem-fraction-static. The four published runs are purged in SemiAnalysisAI/InferenceX-app#1949."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5379
+
+- config-keys:
+    - glm5.2-fp8-mi325x-sglang-agentic-mtp
+  description:
+    - "Update the SGLang image from lmsysorg/sglang:v0.5.23-rocm720-mi30x to lmsysorg/sglang:v1.0.0-rocm720-mi30x."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5376
+  scenario-type: [agentic-coding]
