@@ -6,9 +6,7 @@ base:
     model: {}
     container: {}
   dynamo:
-    install: true
-    source:
-      wheel: "1.8.0.dev20261119"
+    install: false
   environment:
     HF_HUB_OFFLINE: "1"
     HF_HUB_CACHE: /hf_hub_cache
@@ -72,10 +70,13 @@ base:
         SGLANG_OPT_UNIFIED_CACHE_FREE_OUT_OF_WINDOW_SLOTS: "1"
         SGLANG_DISAGGREGATION_THREAD_POOL_SIZE: "32"
         SGLANG_DISAGGREGATION_QUEUE_SIZE: "8"
+        SGLANG_ENABLE_DFLASH_DRAFT_KV_RING: "1"
+        FLASHINFER_TRTLLM_GEN_MULTI_WAVE_KV_SPLIT: "2"
       args:
         chunked-prefill-size: 32768
         context-length: 1048576
         cuda-graph-max-bs-decode: 64
+        disable-prefill-cuda-graph: true
         disaggregation-transfer-backend: mooncake
         dyn-reasoning-parser: muse
         dyn-tool-call-parser: muse
@@ -103,7 +104,7 @@ base:
         speculative-draft-model-path: "RadixArk/Muse-Spark-Open-DFlash2"
         speculative-draft-model-revision: "46c90f412549c472941a68382d91a99e5e6372a0"
         speculative-num-draft-tokens: 8
-        stream-interval: 20
+        stream-interval: 60
         swa-full-tokens-ratio: 0.16
         tensor-parallel-size: 8
         trust-remote-code: true
@@ -127,10 +128,12 @@ base:
         SGLANG_FLASHINFER_NVFP4_PER_TOKEN_ACTIVATION: "0"
         SGLANG_MOONCAKE_CUSTOM_MEM_POOL: "True"
         SGLANG_OPT_UNIFIED_CACHE_FREE_OUT_OF_WINDOW_SLOTS: "1"
-        SGLANG_TRTLLM_MHA_FULL_ATTN_KV_SPLITS: "16"
         SGLANG_DISAGGREGATION_THREAD_POOL_SIZE: "32"
         SGLANG_DISAGGREGATION_QUEUE_SIZE: "8"
         SGLANG_DISAGG_PREFILL_EARLY_SEND_CACHED_PREFIX: "0"
+        SGLANG_ENABLE_DFLASH_DRAFT_KV_RING: "1"
+        SGLANG_OPT_DFLASH_SPARSE_VERIFY: "1"
+        FLASHINFER_TRTLLM_GEN_MULTI_WAVE_KV_SPLIT: "2"
       args:
         context-length: 1048576
         disaggregation-transfer-backend: mooncake
@@ -153,7 +156,7 @@ base:
         speculative-draft-model-path: "RadixArk/Muse-Spark-Open-DFlash2"
         speculative-draft-model-revision: "46c90f412549c472941a68382d91a99e5e6372a0"
         speculative-num-draft-tokens: 8
-        stream-interval: 20
+        stream-interval: 60
         swa-full-tokens-ratio: 0.1
         tensor-parallel-size: 8
         trust-remote-code: true
@@ -176,25 +179,40 @@ base:
       AIPERF_HTTP_X_DYNAMO_SESSION_ID_FROM_CORRELATION_ID: "true"
       AIPERF_USE_DYNAMO_CONV_AWARE_ROUTING: "0"
       AGENTIC_WARMUP_GRACE_PERIOD: "3600"
+      AIPERF_EXTRA_INPUTS: '{"chat_template_kwargs":{"current_date":""}}'
 
-override_3p4d_tp8_tp8_c672:
+override_3p4d_tp8_tp8_c680:
   roles:
     prefill:
       nodes: 6
+      env:
+        SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK: "4096"
+        SGLANG_ENABLE_NV_MEGA_RUNTIME_OPTIMIZATION: "1"
       args:
-        hicache-size: 175
+        hicache-size: 180
+        mem-fraction-static: 0.91
+        page-size: 128
     decode:
       nodes: 8
+      env:
+        SGLANG_ENABLE_NV_MEGA_RUNTIME_OPTIMIZATION: "1"
       args:
-        cuda-graph-max-bs-decode: 56
-        max-running-requests: 56
-        disaggregation-decode-extra-slots: 56
-        disable-flashinfer-autotune: true
+        cuda-graph-max-bs-decode: 48
+        max-running-requests: 48
+        disaggregation-decode-extra-slots: 48
+        swa-full-tokens-ratio: 0.2
+        page-size: 128
   frontend:
+    placement:
+      node: first_decode
+    numa_bind: true
     args:
       router-session-affinity-mode: soft
       router-session-affinity-ttl-secs: 14400
       router-decode-active-request-weight: 100000
+  benchmark:
+    placement:
+      node: first_decode
 
 override_1p2d_tp8_tp8_c176:
   roles:
@@ -209,20 +227,9 @@ override_1p2d_tp8_tp8_c176:
         max-running-requests: 24
         disaggregation-decode-extra-slots: 24
         disable-flashinfer-autotune: true
-
-override_1p3d_tp8_tp8_c192:
-  roles:
-    prefill:
-      nodes: 2
-      args:
-        hicache-size: 180
-    decode:
-      nodes: 6
-      args:
-        cuda-graph-max-bs-decode: 20
-        max-running-requests: 20
-        disaggregation-decode-extra-slots: 20
-        disable-flashinfer-autotune: true
   frontend:
-    args:
-      router-decode-active-request-weight: 100000
+    placement:
+      node: first_decode
+  benchmark:
+    placement:
+      node: first_decode
