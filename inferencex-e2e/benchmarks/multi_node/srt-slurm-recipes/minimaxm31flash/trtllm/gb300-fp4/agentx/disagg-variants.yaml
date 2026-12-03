@@ -8,10 +8,6 @@ base:
     PIP_CONFIG_FILE: /dev/null
     PIP_INDEX_URL: https://pypi.org/simple
     PIP_EXTRA_INDEX_URL: https://pypi.nvidia.com
-  services:
-  - name: otel-collector
-    type: otel-collector
-    enabled: false
   resources:
     gpu_type: gb300
     gpus_per_node: 4
@@ -24,20 +20,16 @@ base:
   roles:
     prefill:
       env:
-        TLLM_LOG_LEVEL: INFO
         TRTLLM_SERVER_DISABLE_GC: '1'
         TRTLLM_WORKER_DISABLE_GC: '1'
-        TRTLLM_ENABLE_PDL: '1'
         NCCL_GRAPH_MIXING_SUPPORT: '0'
-        PYTHONNOUSERSITE: '1'
-        TQDM_DISABLE: '1'
+        TRTLLM_ENABLE_PDL: '1'
+        TLLM_LOG_LEVEL: INFO
         HF_HUB_OFFLINE: '1'
-        TRANSFORMERS_OFFLINE: '1'
+        PYTHONNOUSERSITE: '1'
         PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
-        TRTLLM_KV_LAYERWISE_ONBOARD: '0'
-        TRTLLM_KV_ONBOARD_CTAS: '12'
-        TRTLLM_KV_TRANSFER_NUM_THREADS: '4'
-        PYTHONDONTWRITEBYTECODE: '1'
+        TRANSFORMERS_OFFLINE: '1'
+        TORCH_EXTENSIONS_DIR: /tmp/torch_ext-prefill
         DYN_ROUTER_MODE: kv
         DYN_ROUTER_SESSION_AFFINITY_TTL_SECS: '14400'
         DYN_ENGINE_CONV_AFFINITY: '1'
@@ -45,139 +37,113 @@ base:
         DYN_TOOL_CALL_PARSER: minimax_m3
         DYN_CUSTOM_JINJA_TEMPLATE: /model/chat_template.jinja
       args:
-        disable_overlap_scheduler: true
-        cuda_graph_config: null
         trust_remote_code: true
-        max_seq_len: 1048576
         attn_backend: TRTLLM
         enable_chunked_prefill: true
-        allreduce_strategy: AUTO
-        moe_config:
-          backend: TRTLLM
-          use_low_precision_moe_combine: false
+        moe_config: {}
         sparse_attention_config:
           algorithm: minimax_m3
           implementation: msa
+          indexer_kv_dtype: nvfp4
           sparse_disable_index_value: true
           fuse_qkv_index_projection: true
         kv_cache_config:
-          dtype: nvfp4
-          tokens_per_block: 128
-          use_kv_cache_manager_v2: true
           free_gpu_memory_fraction: 0.94
           enable_block_reuse: true
           block_reuse_config:
             policy: per_conversation
+          tokens_per_block: 128
+          use_kv_cache_manager_v2: true
+          dtype: nvfp4
           iteration_stats_interval: 20
-        speculative_config:
-          decoding_type: DSpark
-          max_draft_len: 7
-          block_size: 7
-          use_rejection_sampling: true
-          advanced_sampling_mode: no_topk
-          attention_backend: TRTLLM
-          speculative_model: /model/dspark
+        cuda_graph_config: null
+        disable_overlap_scheduler: true
+        print_iter_log: true
+        enable_iter_perf_stats: true
+        stream_interval: 20
+        enable_autotuner: true
+        reasoning_parser: minimax_m3
+        return_perf_metrics: true
+        enable_tokenization_cache: true
+        iter_perf_stats_interval: 20
+        max_seq_len: 1048576
         cache_transceiver_config:
           backend: NIXL
           transceiver_runtime: PYTHON
-          max_tokens_in_buffer: 524288
-          kv_transfer_timeout_ms: 600000
-          kv_cache_bounce_size_mb: 1024
           agent_bounce_buffer_enable: true
-          agent_bounce_params:
-            max_average_descriptor_size: 4MB
-            min_descriptor_count: '1'
-        enable_autotuner: true
-        enable_tokenization_cache: true
-        stream_interval: 20
-        reasoning_parser: minimax_m3
-        print_iter_log: false
-        enable_iter_perf_stats: true
-        iter_perf_stats_interval: 20
-        return_perf_metrics: true
+          kv_cache_bounce_size_mb: 512
+          kv_transfer_sender_future_timeout_ms: 20
+          kv_transfer_timeout_ms: 600000
         backend: pytorch
         gpus_per_node: 4
         env_overrides:
           TRTLLM_DISAGG_ROLE: context
     decode:
       env:
-        TLLM_LOG_LEVEL: INFO
         TRTLLM_SERVER_DISABLE_GC: '1'
         TRTLLM_WORKER_DISABLE_GC: '1'
-        TRTLLM_ENABLE_PDL: '1'
         NCCL_GRAPH_MIXING_SUPPORT: '0'
-        PYTHONNOUSERSITE: '1'
-        TQDM_DISABLE: '1'
+        TRTLLM_ENABLE_PDL: '1'
+        TLLM_LOG_LEVEL: INFO
         HF_HUB_OFFLINE: '1'
-        TRANSFORMERS_OFFLINE: '1'
+        PYTHONNOUSERSITE: '1'
         PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
-        TRTLLM_KV_LAYERWISE_ONBOARD: '0'
-        TRTLLM_KV_ONBOARD_CTAS: '12'
+        TRANSFORMERS_OFFLINE: '1'
+        TORCH_EXTENSIONS_DIR: /tmp/torch_ext-decode
         TRTLLM_M31_NO_MIX: '1'
         TRTLLM_M31_NO_MIX_DECODE_INTERVAL: '1'
-        TRTLLM_KV_TRANSFER_NUM_THREADS: '4'
-        PYTHONDONTWRITEBYTECODE: '1'
         DYN_ROUTER_MODE: least-loaded
         DYN_REASONING_PARSER: minimax_m3
         DYN_TOOL_CALL_PARSER: minimax_m3
         DYN_CUSTOM_JINJA_TEMPLATE: /model/chat_template.jinja
       args:
-        max_num_tokens: 16384
-        disable_overlap_scheduler: false
-        cuda_graph_config:
-          enable_padding: true
         trust_remote_code: true
-        max_seq_len: 1048576
         attn_backend: TRTLLM
         enable_chunked_prefill: true
-        allreduce_strategy: AUTO
-        moe_config:
-          backend: TRTLLM
-          use_low_precision_moe_combine: false
+        moe_config: {}
         sparse_attention_config:
           algorithm: minimax_m3
           implementation: msa
+          indexer_kv_dtype: nvfp4
           sparse_disable_index_value: true
           fuse_qkv_index_projection: true
         kv_cache_config:
-          dtype: nvfp4
           tokens_per_block: 128
           use_kv_cache_manager_v2: true
-          free_gpu_memory_fraction: 0.94
+          dtype: nvfp4
           iteration_stats_interval: 20
+        cuda_graph_config:
+          enable_padding: true
+        disable_overlap_scheduler: false
+        print_iter_log: true
+        enable_iter_perf_stats: true
+        stream_interval: 20
+        enable_autotuner: true
+        reasoning_parser: minimax_m3
+        return_perf_metrics: true
         speculative_config:
           decoding_type: DSpark
           max_draft_len: 7
           block_size: 7
-          use_rejection_sampling: true
-          advanced_sampling_mode: no_topk
           attention_backend: TRTLLM
           speculative_model: /model/dspark
+        enable_tokenization_cache: true
+        iter_perf_stats_interval: 20
+        max_seq_len: 1048576
         cache_transceiver_config:
           backend: NIXL
           transceiver_runtime: PYTHON
-          max_tokens_in_buffer: 524288
-          kv_transfer_timeout_ms: 600000
-          kv_cache_bounce_size_mb: 1024
           agent_bounce_buffer_enable: true
-          agent_bounce_params:
-            max_average_descriptor_size: 4MB
-            min_descriptor_count: '1'
-        enable_autotuner: true
-        enable_tokenization_cache: true
-        stream_interval: 20
-        reasoning_parser: minimax_m3
-        print_iter_log: false
-        enable_iter_perf_stats: true
-        iter_perf_stats_interval: 20
-        return_perf_metrics: true
+          kv_cache_bounce_size_mb: 512
+          kv_transfer_sender_future_timeout_ms: 20
+          kv_transfer_timeout_ms: 600000
         backend: pytorch
         gpus_per_node: 4
   frontend:
     type: dynamo
     enable_multiple_frontends: false
     placement:
-      node: head
+      node: dedicated
     args:
       router-mode: kv
     env:
@@ -186,9 +152,13 @@ base:
       DYN_TOKENIZER: fastokens
       DYN_TOKENIZER_CACHE_BYTES: '8589934592'
       DYN_REQUEST_PLANE: tcp
-      DYN_FRONTEND_ENABLE_KV_EVENTS: '0'
+      # Session affinity is set on the frontend; the engine publishes no KV events, so the router
+      # predicts cache state itself.
+      DYN_ROUTER_SESSION_AFFINITY_TTL_SECS: '14400'
+      DYN_ROUTER_USE_KV_EVENTS: 'false'
   health_check:
     interval_seconds: 5
+    max_attempts: 1080
     extra_fatal_log_patterns:
     - Hang detected after \d+ seconds
     - Fatal error detected, initiating shutdown
@@ -212,190 +182,422 @@ base:
     tachometer:
       enabled: false
   sbatch_directives:
+    # Replaces the runner exclude list, so it repeats r01-c003 and r01-c008.
+    # r02-c001 showed slow prefill KV hand-off; drop it once the node is checked.
+    exclude: im-gb300-r01-c003,im-gb300-r01-c008,im-gb300-r02-c001
     exclusive: ''
     mem: '0'
     no-requeue: ''
   dynamo:
     install: true
     source:
-      wheel: 1.7.0.dev20261028
+      wheel: 1.7.0.dev20261030
     request_plane: tcp
   identity:
     frameworks:
-      tensorrt_llm: 1.4.0a0.dev202611061956
-      dynamo: 1.7.0.dev20261028
-override_disagg_1p3d_tp4_tp4_mtp7_c36:
+      tensorrt_llm: 1.4.0a0.dev202612012241
+      dynamo: 1.7.0.dev20261030
+override_2p1d_dp4_dp16_mtp7_c260:
+  services:
+  - name: otel-collector
+    type: otel-collector
+    enabled: false
+  - name: mooncake-master
+    type: mooncake-master
+    placement:
+      node: head
+    critical: true
+    args:
+    - --eviction_ratio=0.05
+    - --eviction_high_watermark_ratio=0.9
+    - --default_kv_lease_ttl=2000
+    env:
+      GLOG_logtostderr: '1'
+      GLOG_v: '0'
+    options:
+      store_config:
+        model_key: minimax-m3-1-flash_vv2
+        metadata_server: P2PHANDSHAKE
+        protocol: rdma
+        namespace: trtllm
+        device_name: '@fabric.rdma-devices'
+  - name: m31-mooncake-late-donor
+    command:
+    - bash
+    - -c
+    - |
+      set -o pipefail
+      source /infmax-workspace/benchmarks/check_env.sh || exit 1
+      check_env_vars MC_LATE_DONOR_SETTLE_S MC_LATE_DONOR_MAX_GIB MC_LATE_DONOR_MIN_GIB MC_LATE_DONOR_NUMA_FLOOR_GIB MC_LATE_DONOR_HEAD_EXTRA_GIB MC_LATE_DONOR_CG_MARGIN_GIB MC_LATE_DONOR_OVERHEAD_GIB MC_LATE_DONOR_NICS_PER_NUMA MOONCAKE_PROTOCOL MC_LATE_DONOR_MODE
+      ts() { echo "[$(date +%H:%M:%S)] [m31-late-donor $(hostname -s)] $*"; }
+      settle=${MC_LATE_DONOR_SETTLE_S}
+      cap=${MC_LATE_DONOR_MAX_GIB}
+      minlend=${MC_LATE_DONOR_MIN_GIB}
+      nfloor=${MC_LATE_DONOR_NUMA_FLOOR_GIB}
+      head_extra=${MC_LATE_DONOR_HEAD_EXTRA_GIB}
+      cgmargin=${MC_LATE_DONOR_CG_MARGIN_GIB}
+      overhead=${MC_LATE_DONOR_OVERHEAD_GIB}
+      nicmax=${MC_LATE_DONOR_NICS_PER_NUMA}
+      proto=${MOONCAKE_PROTOCOL}
+      srv=trtllm-serve
+      if [[ "${MC_LATE_DONOR_MODE}" != numa || "$proto" != rdma ]]; then
+          ts "only MC_LATE_DONOR_MODE=numa over rdma is wired here; not lending"
+          exit 1
+      fi
+      master="{infra_ip}:{master_port}"
+      mkdir -p /logs/mooncake
+      ts "frontend healthy; settling ${settle}s before sizing"
+      sleep "$settle"
+      hn=$(hostname -s)
+      # Dynamo's frontend runs on the head node; donors run only on decode nodes.
+      ishead=0
+      declare -A nfree=() nnics=() nlend=()
+      for f in /sys/devices/system/node/node*/meminfo; do
+          k=${f%/meminfo}; k=${k##*node}
+          read -r t fr fp sh an <<< "$(awk '/MemTotal:/{t=$4} /MemFree:/{f=$4} /FilePages:/{fp=$4} /Shmem:/{s=$4} /AnonPages:/{a=$4} END{print t, f, fp, s, a}' "$f")"
+          [[ -n "${t:-}" ]] && (( t > 0 )) || continue
+          ts "before: NUMA $k free $(( fr / 1048576 )) GiB, file $(( fp / 1048576 )) (shmem $(( sh / 1048576 ))), anon $(( an / 1048576 )) of $(( t / 1048576 )) GiB"
+          rec=$(( fp - sh )); (( rec < 0 )) && rec=0
+          nfree[$k]=$(( (fr + rec / 2) / 1048576 ))
+      done
+      for d in /sys/class/infiniband/*; do
+          [[ "$(cat "$d/ports/1/link_layer" 2>/dev/null)" == InfiniBand && "$(cat "$d/ports/1/state" 2>/dev/null)" == *ACTIVE* ]] || continue
+          k=$(cat "$d/device/numa_node" 2>/dev/null); dev=${d##*/}
+          [[ -n "$k" ]] || continue
+          c0=${nnics[$k]:-}
+          if [[ -z "$c0" ]]; then nnics[$k]=$dev; elif (( $(tr ',' '\n' <<< "$c0" | wc -l) < nicmax )); then nnics[$k]="$c0,$dev"; fi
+      done
+      cgmax=0; cgcur=0
+      j=$(awk -F: '{print $3}' /proc/self/cgroup | sed -E 's|(job_[0-9]+)/.*|\1|')
+      a=$(cat "/sys/fs/cgroup$j/memory.max" 2>/dev/null); b=$(cat "/sys/fs/cgroup$j/memory.current" 2>/dev/null)
+      [[ "$a" =~ ^[0-9]+$ ]] && cgmax=$(( a / 1073741824 ))
+      [[ "$b" =~ ^[0-9]+$ ]] && cgcur=$(( b / 1073741824 ))
+      numas=()
+      for k in "${!nnics[@]}"; do [[ -n "${nfree[$k]:-}" ]] && numas+=("$k"); done
+      if (( ${#numas[@]} == 0 )); then ts "no NUMA node with ACTIVE IB NICs; not lending"; exit 0; fi
+      sum=0
+      for k in "${numas[@]}"; do
+          fl=$(( nfloor + ishead * head_extra / ${#numas[@]} ))
+          l=$(( nfree[$k] - fl - overhead )); (( l < 0 )) && l=0
+          nlend[$k]=$l; sum=$(( sum + l ))
+          ts "NUMA $k free ${nfree[$k]} GiB (incl. half the reclaimable file cache), floor $fl, plan $l GiB on ${nnics[$k]}"
+      done
+      limit=$sum
+      if (( cgmax > 0 )); then
+          room=$(( cgmax - cgcur - cgmargin - overhead * ${#numas[@]} ))
+          ts "job cgroup max $cgmax GiB, current $cgcur GiB, room for lending $room GiB (margin $cgmargin)"
+          (( room < limit )) && limit=$room
+      fi
+      (( cap > 0 && cap < limit )) && limit=$cap
+      (( limit < 0 )) && limit=0
+      if (( limit < sum && sum > 0 )); then
+          ts "clamping plan $sum -> $limit GiB"
+          for k in "${numas[@]}"; do nlend[$k]=$(( nlend[$k] * limit / sum )); done
+      fi
+      n=0
+      for k in "${numas[@]}"; do
+          l=${nlend[$k]}
+          if (( l < minlend )); then ts "NUMA $k would lend $l GiB < min $minlend; skip"; continue; fi
+          ts "NUMA $k lending $l GiB (MPOL_BIND $k, NICs ${nnics[$k]})"
+          numactl --membind="$k" --cpunodebind="$k" "$srv" mooncake_donor --master_server_address "$master" \
+              --segment_size "${l}GiB" --protocol "$proto" --device_name "${nnics[$k]}" \
+              --run_dir /logs/mooncake --ready_file "/logs/mooncake/late_donor_${hn}_numa$k.ready" \
+              --stats_interval 60 > "/logs/mooncake/late_donor_${hn}_numa$k.log" 2>&1 &
+          n=$(( n + 1 ))
+      done
+      ts "started $n donor(s); master $master"
+      wait
+    env:
+      MC_LATE_DONOR_MAX_GIB: '415'
+      MC_LATE_DONOR_MODE: numa
+      MC_LATE_DONOR_NUMA_FLOOR_GIB: '32'
+      MC_LATE_DONOR_HEAD_EXTRA_GIB: '40'
+      MC_LATE_DONOR_CG_MARGIN_GIB: '24'
+      MC_LATE_DONOR_SETTLE_S: '30'
+      MOONCAKE_PROTOCOL: rdma
+      MC_LATE_DONOR_MIN_GIB: '32'
+      MC_LATE_DONOR_OVERHEAD_GIB: '2'
+      MC_LATE_DONOR_NICS_PER_NUMA: '2'
+    placement:
+      node: decode
+    start: after_frontend
+    critical: false
   roles:
     prefill:
-      nodes: 1
+      nodes: 2
+      workers: 2
+      gpus: 4
+      env:
+        TRTLLM_KV_SEND_SLICE_DEADLINE_S: '30'
+        TRTLLM_M31_KV_SEND_REAP_FIX: '1'
+        TRITON_CACHE_DIR: /tmp/triton-prefill
+        HF_MODULES_CACHE: /tmp/hf_modules-prefill
+        FLASHINFER_WORKSPACE_BASE: /tmp/flashinfer-prefill
+        CUDA_CACHE_PATH: /tmp/cuda_cache-prefill
+        HF_DATASETS_OFFLINE: '1'
+        MIMALLOC_PURGE_DELAY: '0'
+        OMP_NUM_THREADS: '1'
+        TLLM_PROFILE_LOG_RANKS: all
+        TORCHINDUCTOR_CACHE_DIR: /tmp/inductor-prefill
+        TRTLLM_KV_TRANSFER_NUM_THREADS: '8'
+        TRTLLM_SERVE_ENABLE_MSGSPEC: '1'
+        MINIMAX_MSA_Q8KV4_V_SCALE_LAYOUT: quad4
+        TRTLLM_DISAGG_SHARED_DRAFT_KV: '0'
+        TRTLLM_KV_LAYERWISE_ONBOARD: '1'
+        TRTLLM_M3_MSA_V1_DECODE: '1'
+        TRTLLM_SOLOPT_GEMM_PIN: '1'
+        TRTLLM_SOLOPT_NORM_MXFP8: '1'
+        TRTLLM_SOLOPT_MARKOV_FUSED: '1'
+        TRTLLM_SOLOPT_ROUTER_CAT: '1'
+        TRTLLM_SOLOPT_LMHEAD: '1'
+        TRTLLM_M31_AR_NVFP4: '0'
+        TRTLLM_M31_DECODE_FUSION: '0'
+        TRTLLM_M31_FAST_SAMPLER: '0'
+        TRTLLM_M31_LOWM_GEMM: '1'
+        TRTLLM_M31_MOE_AR: '0'
+        TRTLLM_M31_NO_MIX: '1'
+        TRTLLM_M31_NO_MIX_DECODE_INTERVAL: '1'
+        TRTLLM_M31_PREFILL: '1'
+        TRTLLM_M31_PREFILL2: '1'
+        TRTLLM_MOONCAKE_CHAIN: '1'
+        TRTLLM_MOONCAKE_CHAIN_ASYNC: '1'
+        TRTLLM_MOONCAKE_CHAIN_COPY: kernel
+        TRTLLM_MOONCAKE_CHAIN_RING_GIB: '24'
+        TRTLLM_MOONCAKE_PUT_THREADS: '6'
+        TRTLLM_MOONCAKE_EXCLUSIVE: '1'
+        TRTLLM_MOONCAKE_EXCL_DELETE_DELAY_S: '3.0'
+        TRTLLM_MOONCAKE_EXCL_DELETE_RETRY_S: '1.5'
+        TRTLLM_MOONCAKE_EXCL_DELETE_TRIES: '4'
+        TRTLLM_MOONCAKE_MASTER_EXTRA_ARGS: --eviction_high_watermark_ratio=0.9 --default_kv_lease_ttl=2000
+        TRTLLM_M31_CTX_SRF: '1'
+        TRTLLM_SOLOPT_MXFP8_SMALLM_TUNE: '1'
+        TRTLLM_SOLOPT_PREP_LEAN: '1'
+        TRTLLM_SOLOPT_PREP_HOOKS: '1'
+        TRTLLM_M31_FMHA_2CTA: '1'
+        TRTLLM_SOLOPT_MMEGA_DIRECT: '1'
+        TRTLLM_SOLOPT_NORM_NVFP4_MOE: '1'
+        TRTLLM_M31_CTX_SRF_PROBE: '1'
+        TRTLLM_KV_ESTIMATION_NO_HOST_TIER: '1'
+        TLLM_PREFIX_TOKEN_CACHE_MAX_CHARS: '268435456'
+        TLLM_PREFIX_TOKEN_CACHE_ENTRIES: '2048'
+        TRTLLM_M31_ADP_PLACE_NEWMATCH: '1'
+        TRTLLM_M31_L1_PREFIX: '1'
+        TRTLLM_M31_L1_PREFIX_CHARS: '32768'
+        TRTLLM_M31_L1_PREFIX_BLOCK: '512'
+        TRTLLM_M31_L1_PREFIX_MIN_CHARS: '1024'
+        TRTLLM_M31_L1_PREFIX_CAP_RATIO: '1.5'
+        TRTLLM_M31_L1_PREFIX_CAP_SLACK: '4'
+        TRTLLM_M31_L1_PREFIX_MAX_ENTRIES: '8192'
+        TRTLLM_M31_L1_PREFIX_TTL_S: '900'
+        TRTLLM_M31_CTX_SELECT_JIT: '1'
+        TRTLLM_M31_CTX_INSERT_JIT_DIR: /tmp/brbport-ctxins
+        TRTLLM_M31_FI_FP4_QUANT: '1'
+        TRTLLM_M31_FI_MXFP8_QUANT: '1'
+        TRTLLM_M31_FI_MXFP8_QUANT_MIN_ROWS: '8192'
+        TRTLLM_M31_PREFILL2_LPT: '1'
+        TRTLLM_M31_ROUTER_CFG: '1'
+        TRTLLM_M31_CTX_SHARED_EXPERT_STREAM: '1'
+        TRTLLM_ITER_STATS_GPU_MEM_ASYNC_MS: '1000'
+        TRTLLM_M31_CACHE_KV_STATS_LAYOUT: '1'
+        TRTLLM_M31_GEN_TOKEN_ARRAY: '1'
+        TRTLLM_MOONCAKE_KEYS_PY: '1'
+        TRTLLM_MOONCAKE_CARRY: '1'
+        TRTLLM_M31_NVFP4_PROXY_FIX: '1'
+        TRTLLM_M31_K2Q_LPT_COUNT_SORT: skip
+        TRTLLM_M31_CTX_LATE_SCHED: '1'
+        TRTLLM_M31_CTX_SRF_AGE_ITERS: '128'
+        TRTLLM_M31_MSA_CORE_REGS: '1'
+        TRTLLM_M31_MSA_CORE_EXIT: '1'
+        TRTLLM_M31_MSA_C1: '1'
+        TRTLLM_M31_NORM_MXFP8_PREFILL: '1'
+        TRTLLM_M31_MSA_PROXY_LADDER: '1'
+        TRTLLM_M31_MOE_TMA_GATHER: '1'
+        TRTLLM_M31_MOE_FIN_VALID: '1'
+        TRTLLM_M31_MOE_FIN_JIT_DIR: /tmp/m31-moe-fin-jit
+        TRTLLM_M31_MSA_CORE_EPI: '1'
+        MEGAMOE_COMBINE_FORMAT: 32e4m3xe8m0
+        TRTLLM_M31_CTX_SHARED_STREAM_ORDERED_FREE: '1'
+        TRTLLM_M31_MEGAMOE_PRIME_WS: '1'
+        FLASHINFER_CUBIN_DIR: /opt/flashinfer_cubins
       args:
-        modeling_v2: require
-        tensor_parallel_size: 4
-        max_batch_size: 8
-        max_num_tokens: 16384
-        moe_expert_parallel_size: 1
-        enable_attention_dp: false
-        sparse_attention_config:
-          indexer_kv_dtype: fp8
+        disable_mm_encoder: false
+        moe_config:
+          backend: MEGAMOE_CUTEDSL
         kv_cache_config:
-          host_cache_size: 170000000000
-    decode:
-      nodes: 3
-      args:
-        modeling_v2: require
-        tensor_parallel_size: 4
-        max_batch_size: 1
-        cuda_graph_config:
-          batch_sizes:
+          event_buffer_max_size: 0
+          host_cache_size: 158913789952
+        num_postprocess_workers: 8
+        torch_compile_config:
+          enable_fullgraph: true
+          enable_inductor: false
+          enable_piecewise_cuda_graph: true
+          capture_num_tokens:
           - 1
-        moe_expert_parallel_size: 1
-        enable_attention_dp: false
-        sparse_attention_config:
-          indexer_kv_dtype: fp8
-        kv_cache_config:
-          enable_block_reuse: true
-          block_reuse_config:
-            policy: per_conversation
-          host_cache_size: 170000000000
-  health_check:
-    max_attempts: 1080
-  name: disagg-1p3d-tp4-tp4-mtp7-c36
-override_disagg_1p3d_tp4_tp4_mtp7_c56:
-  roles:
-    prefill:
-      nodes: 1
-      env:
-        TRTLLM_ITER_STATS_GPU_MEM_ASYNC_MS: '1000'
-        TRTLLM_M31_V2_NVFP4_IDXK: '1'
-        TORCH_EXTENSIONS_DIR: /tmp/torch_ext-prefill
-      args:
-        modeling_v2: require
+          - 512
+          - 1024
+          - 2048
+          enable_userbuffers: true
+          max_num_streams: 3
+        scheduler_config:
+          capacity_scheduler_policy: MAX_UTILIZATION
+        modeling_v2: 'off'
+        kv_connector_config:
+          connector: mooncake-store
         tensor_parallel_size: 4
-        max_batch_size: 8
+        moe_expert_parallel_size: 4
+        pipeline_parallel_size: 1
+        enable_attention_dp: true
+        max_batch_size: 80
         max_num_tokens: 16384
-        moe_expert_parallel_size: 1
-        enable_attention_dp: false
-        sparse_attention_config:
-          indexer_kv_dtype: nvfp4
-        kv_cache_config:
-          host_cache_size: 170000000000
+        attention_dp_config:
+          kv_cache_routing_conversation_affinity: true
+          kv_cache_routing_new_conv_placement: least_tokens
+      mooncake_store_config:
+        global_segment_size: 0
+        local_buffer_size: 1073741824
+        role: both
+        transfer_batch_size: 64
+        stage_through_host: false
+        staging_buffer_bytes: 1073741824
+        async_load: true
+        async_load_workers: 2
+        group_blocks: false
+        soft_pin_ttl_ms: 3600000
+        stats_interval: 60.0
     decode:
-      nodes: 3
+      nodes: 4
+      workers: 1
+      gpus: 16
       env:
-        TRTLLM_ITER_STATS_GPU_MEM_ASYNC_MS: '1000'
-        TORCH_EXTENSIONS_DIR: /tmp/torch_ext-decode
-        TRTLLM_M31_V2_NVFP4_IDXK: '1'
-        TRTLLM_M31_MSA_INDEXER_V2: '1'
-        TRTLLM_M31_MSA_SELECT_1K: '1'
-        TRTLLM_M31_ENABLE_REJ_V3: '1'
-        TRTLLM_M31_ENABLE_VERIFY_FUSED_PROBS: '1'
-        TRTLLM_M31_ENABLE_VERIFY_PROBS_JIT: '1'
-        TRTLLM_M31_ENABLE_VERIFY_FUSED_PROBS_WIDE: '1'
-        TRTLLM_M31_TP4_WIDE_FUSED_DECODE_MAX_TOKENS: '48'
-        TRTLLM_M31_TP4_NVFP4_SELECT_EARLY_MAX_ROWS: '64'
-        TRTLLM_M31_TP4_ROUTER_TC_ROW_TILES: '1'
-        TRTLLM_M31_SPEC_PADDING_ROWFILL: '1'
-        TRTLLM_M31_ENABLE_REJ_SLOTS: '1'
-        TRTLLM_M31_MOE_ROUTING_SINGLE_CTA: '1'
-        TRTLLM_M31_ENABLE_STEP_PROLOGUE_FOLD_TP4: '1'
-        TRTLLM_M31_ENABLE_CAPTURE_COPY_KERNEL_TP4: '1'
-        TRTLLM_M31_ENABLE_TAIL_NODE_PDL_TP4: '1'
-        TRTLLM_M31_ENABLE_DRAFT_PREP_FUSE_TP4: '1'
-        TRTLLM_M31_TP4_NVFP4_IDXK_PRODUCER: '1'
-        TRTLLM_M31_WIDE_KEEP_ALL_AT_ONE: '1'
+        TRTLLM_KV_SEND_SLICE_DEADLINE_S: '30'
+        TRTLLM_M31_KV_SEND_REAP_FIX: '1'
+        TRITON_CACHE_DIR: /tmp/triton-decode
+        HF_MODULES_CACHE: /tmp/hf_modules-decode
+        FLASHINFER_WORKSPACE_BASE: /tmp/flashinfer-decode
+        CUDA_CACHE_PATH: /tmp/cuda_cache-decode
+        HF_DATASETS_OFFLINE: '1'
+        MIMALLOC_PURGE_DELAY: '0'
+        OMP_NUM_THREADS: '1'
+        TLLM_PROFILE_LOG_RANKS: all
+        TORCHINDUCTOR_CACHE_DIR: /tmp/inductor-decode
+        TRTLLM_KV_TRANSFER_NUM_THREADS: '8'
+        TRTLLM_SERVE_ENABLE_MSGSPEC: '1'
+        TRTLLM_SOLOPT_MMEGA_RUNGS: 16,32,48,64
+        MINIMAX_MSA_Q8KV4_V_SCALE_LAYOUT: quad4
+        TRTLLM_DISAGG_SHARED_DRAFT_KV: '0'
+        TRTLLM_KV_LAYERWISE_ONBOARD: '1'
+        TRTLLM_M3_MSA_V1_DECODE: '1'
+        TRTLLM_SOLOPT_GEMM_PIN: '1'
+        TRTLLM_SOLOPT_NORM_MXFP8: '1'
+        TRTLLM_SOLOPT_MARKOV_FUSED: '1'
+        TRTLLM_SOLOPT_ROUTER_CAT: '1'
+        TRTLLM_SOLOPT_LMHEAD: '1'
+        TRTLLM_M31_AR_NVFP4: '0'
+        TRTLLM_M31_DECODE_FUSION: '0'
+        TRTLLM_M31_FAST_SAMPLER: '0'
+        TRTLLM_M31_LOWM_GEMM: '1'
+        TRTLLM_M31_MOE_AR: '0'
+        TRTLLM_M31_PREFILL: '1'
+        TRTLLM_M31_PREFILL2: '1'
+        TRTLLM_MOONCAKE_CHAIN: '1'
+        TRTLLM_MOONCAKE_CHAIN_ASYNC: '1'
+        TRTLLM_MOONCAKE_CHAIN_COPY: kernel
+        TRTLLM_MOONCAKE_CHAIN_RING_GIB: '24'
+        TRTLLM_MOONCAKE_PUT_THREADS: '6'
+        TRTLLM_MOONCAKE_EXCLUSIVE: '1'
+        TRTLLM_MOONCAKE_EXCL_DELETE_DELAY_S: '3.0'
+        TRTLLM_MOONCAKE_EXCL_DELETE_RETRY_S: '1.5'
+        TRTLLM_MOONCAKE_EXCL_DELETE_TRIES: '4'
+        TRTLLM_MOONCAKE_MASTER_EXTRA_ARGS: --eviction_high_watermark_ratio=0.9 --default_kv_lease_ttl=2000
+        TRTLLM_M31_CTX_SRF: '1'
+        TRTLLM_SOLOPT_MXFP8_SMALLM_TUNE: '1'
+        TRTLLM_SOLOPT_PREP_LEAN: '1'
+        TRTLLM_SOLOPT_PREP_HOOKS: '1'
+        TRTLLM_M31_FMHA_2CTA: '1'
+        TRTLLM_SOLOPT_MMEGA_DIRECT: '1'
+        TRTLLM_SOLOPT_NORM_NVFP4_MOE: '1'
+        TRTLLM_M31_CTX_SRF_PROBE: '1'
+        TRTLLM_KV_ESTIMATION_NO_HOST_TIER: '1'
+        TLLM_PREFIX_TOKEN_CACHE_MAX_CHARS: '268435456'
+        TLLM_PREFIX_TOKEN_CACHE_ENTRIES: '2048'
+        TRTLLM_M31_DECODE_KVFULL_GUARD: '1'
+        TRTLLM_M31_ADP_PLACE_NEWMATCH: '1'
+        TRTLLM_M31_L1_PREFIX: '1'
+        TRTLLM_M31_L1_PREFIX_CHARS: '32768'
+        TRTLLM_M31_L1_PREFIX_BLOCK: '512'
+        TRTLLM_M31_L1_PREFIX_MIN_CHARS: '1024'
+        TRTLLM_M31_L1_PREFIX_CAP_RATIO: '1.5'
+        TRTLLM_M31_L1_PREFIX_CAP_SLACK: '4'
+        TRTLLM_M31_L1_PREFIX_MAX_ENTRIES: '8192'
+        TRTLLM_M31_L1_PREFIX_TTL_S: '900'
+        TRTLLM_M31_GEN_TOKEN_ARRAY: '1'
+        TRTLLM_SOLOPT_PREP_HOOKS_ALL_ROLES: '1'
+        TRTLLM_M31_DRAFT_GEN_INIT_WINDOW: '1'
+        MEGAMOE_EXCHANGE_V2: '1'
+        MEGAMOE_L2PF_MB: '32'
+        MEGAMOE_TAIL1: '1'
+        TRTLLM_M31_LMHEAD_TP: '4'
+        TRTLLM_MOONCAKE_KEYS_PY: '1'
+        TRTLLM_MOONCAKE_CARRY: '1'
+        TRTLLM_M31_GEN_FUSE_ROUTE: '1'
+        TRTLLM_M31_GEN_FUSE_ADDNORM: '1'
+        MEGAMOE_L2PF_MODE: prefix
+        TRTLLM_M31_TP2_MSA_FUSED: '1'
+        TRTLLM_M31_D16P_NORM: '1'
+        TRTLLM_M31_D16P_PROD: '1'
+        TRTLLM_M31_D16P_PROD_JIT_DIR: /tmp/d16p_prod_jit-decode
+        TRTLLM_M31_D16P_TAIL_ARGMAX: '1'
+        TRTLLM_M31_D16P_TAIL_GLUE: '1'
+        FLASHINFER_CUBIN_DIR: /opt/flashinfer_cubins
+        TRTLLM_M31_DEP_MXDRAFT: '1'
       args:
-        modeling_v2: require
-        tensor_parallel_size: 4
-        max_batch_size: 2
-        cuda_graph_config:
-          batch_sizes:
-          - 1
-          - 2
-        moe_expert_parallel_size: 1
-        enable_attention_dp: false
-        sparse_attention_config:
-          indexer_kv_dtype: nvfp4
+        disable_mm_encoder: false
+        moe_config:
+          backend: MEGAMOE_CUTEDSL
+          max_num_tokens: 64
         kv_cache_config:
-          enable_block_reuse: true
-          block_reuse_config:
-            policy: per_conversation
-          host_cache_size: 170000000000
-  health_check:
-    max_attempts: 1080
-  name: disagg-1p3d-tp4-tp4-mtp7-c56
-override_disagg_1p3d_tp4_tp4_mtp7_c76:
-  roles:
-    prefill:
-      nodes: 1
-      env:
-        TRTLLM_ITER_STATS_GPU_MEM_ASYNC_MS: '1000'
-        TRTLLM_M31_V2_NVFP4_IDXK: '1'
-        TORCH_EXTENSIONS_DIR: /tmp/torch_ext-prefill
-      args:
-        modeling_v2: require
-        tensor_parallel_size: 4
-        max_batch_size: 8
-        max_num_tokens: 16384
-        moe_expert_parallel_size: 1
-        enable_attention_dp: false
-        sparse_attention_config:
-          indexer_kv_dtype: nvfp4
-        kv_cache_config:
-          host_cache_size: 170000000000
-    decode:
-      nodes: 3
-      env:
-        TRTLLM_ITER_STATS_GPU_MEM_ASYNC_MS: '1000'
-        TORCH_EXTENSIONS_DIR: /tmp/torch_ext-decode
-        TRTLLM_M31_V2_NVFP4_IDXK: '1'
-        TRTLLM_M31_MSA_INDEXER_V2: '1'
-        TRTLLM_M31_MSA_SELECT_1K: '1'
-        TRTLLM_M31_ENABLE_REJ_V3: '1'
-        TRTLLM_M31_ENABLE_VERIFY_FUSED_PROBS: '1'
-        TRTLLM_M31_ENABLE_VERIFY_PROBS_JIT: '1'
-        TRTLLM_M31_ENABLE_VERIFY_FUSED_PROBS_WIDE: '1'
-        TRTLLM_M31_TP4_WIDE_FUSED_DECODE_MAX_TOKENS: '48'
-        TRTLLM_M31_TP4_NVFP4_SELECT_EARLY_MAX_ROWS: '64'
-        TRTLLM_M31_TP4_ROUTER_TC_ROW_TILES: '1'
-        TRTLLM_M31_SPEC_PADDING_ROWFILL: '1'
-        TRTLLM_M31_ENABLE_REJ_SLOTS: '1'
-        TRTLLM_M31_MOE_ROUTING_SINGLE_CTA: '1'
-        TRTLLM_M31_ENABLE_STEP_PROLOGUE_FOLD_TP4: '1'
-        TRTLLM_M31_ENABLE_CAPTURE_COPY_KERNEL_TP4: '1'
-        TRTLLM_M31_ENABLE_TAIL_NODE_PDL_TP4: '1'
-        TRTLLM_M31_ENABLE_DRAFT_PREP_FUSE_TP4: '1'
-        TRTLLM_M31_TP4_NVFP4_IDXK_PRODUCER: '1'
-        TRTLLM_M31_WIDE_KEEP_ALL_AT_ONE: '1'
-      args:
-        modeling_v2: require
-        tensor_parallel_size: 4
-        max_batch_size: 4
+          free_gpu_memory_fraction: 0.97
+          enable_block_reuse: false
+          event_buffer_max_size: 0
+          host_cache_size: 0
         cuda_graph_config:
           batch_sizes:
           - 1
           - 2
           - 3
           - 4
-        moe_expert_parallel_size: 1
-        enable_attention_dp: false
-        sparse_attention_config:
-          indexer_kv_dtype: nvfp4
-        kv_cache_config:
-          enable_block_reuse: true
-          block_reuse_config:
-            policy: per_conversation
-          host_cache_size: 170000000000
-  health_check:
-    max_attempts: 1080
-  name: disagg-1p3d-tp4-tp4-mtp7-c76
-override_disagg_1p4d_tp4_tp8_mtp7_c60:
+          - 5
+          - 6
+          - 7
+          - 8
+        num_postprocess_workers: 8
+        scheduler_config:
+          capacity_scheduler_policy: MAX_UTILIZATION
+        modeling_v2: 'off'
+        tensor_parallel_size: 16
+        moe_expert_parallel_size: 16
+        pipeline_parallel_size: 1
+        enable_attention_dp: true
+        max_batch_size: 8
+        max_num_tokens: 2048
+  name: disagg-2p1d-dp4-dp16-mtp7-c260
+override_1p3d_tp4_tp16_mtp7_c8_lowlat:
+  services:
+  - name: otel-collector
+    type: otel-collector
+    enabled: false
   roles:
     prefill:
       nodes: 1
+      workers: 1
+      gpus: 4
       env:
         TRTLLM_ITER_STATS_GPU_MEM_ASYNC_MS: '1000'
+        TQDM_DISABLE: '1'
+        TRTLLM_KV_LAYERWISE_ONBOARD: '0'
+        TRTLLM_KV_ONBOARD_CTAS: '12'
+        TRTLLM_KV_TRANSFER_NUM_THREADS: '4'
         TRTLLM_M31_V2_NVFP4_IDXK: '1'
-        TORCH_EXTENSIONS_DIR: /tmp/torch_ext-prefill
       args:
         modeling_v2: require
         tensor_parallel_size: 4
@@ -403,13 +605,28 @@ override_disagg_1p4d_tp4_tp8_mtp7_c60:
         max_num_tokens: 16384
         moe_expert_parallel_size: 1
         enable_attention_dp: false
-        sparse_attention_config:
-          indexer_kv_dtype: nvfp4
+        allreduce_strategy: AUTO
+        moe_config:
+          backend: TRTLLM
         kv_cache_config:
           host_cache_size: 170000000000
+        speculative_config:
+          decoding_type: DSpark
+          max_draft_len: 7
+          block_size: 7
+          use_rejection_sampling: true
+          advanced_sampling_mode: no_topk
+          attention_backend: TRTLLM
+          speculative_model: /model/dspark
     decode:
-      nodes: 8
+      nodes: 12
+      workers: 3
+      gpus: 16
       env:
+        TQDM_DISABLE: '1'
+        TRTLLM_KV_LAYERWISE_ONBOARD: '0'
+        TRTLLM_KV_ONBOARD_CTAS: '12'
+        TRTLLM_KV_TRANSFER_NUM_THREADS: '4'
         TRTLLM_M31_V2_NVFP4_IDXK: '1'
         TRTLLM_M31_MSA_INDEXER_V2: '1'
         TRTLLM_M31_MSA_SELECT_1K: '1'
@@ -451,263 +668,774 @@ override_disagg_1p4d_tp4_tp8_mtp7_c60:
         TRTLLM_M31_ENABLE_S1_LOAD_HOIST: '1'
         TRTLLM_M31_ENABLE_S1_SINGLE_XCHG: '1'
         TRTLLM_M31_ENABLE_S2_EARLY_Q: '1'
-        TORCH_EXTENSIONS_DIR: /tmp/torch_ext-decode
+        TRTLLM_M31_ENABLE_S1_IDXK_PREFETCH: '1'
+        TRTLLM_M31_ENABLE_AR1_MAX_CARVEOUT: '1'
+        TRTLLM_M31_ENABLE_MOE_EARLY_TRIM: '1'
+        TRTLLM_M31_ENABLE_MOE_ROUTER_PAIR: '1'
+        TRTLLM_M31_ENABLE_MOE_LAST_FC1_EARLY: '1'
+        TRTLLM_M31_ENABLE_LC8_SHFL_MERGE: '1'
+        TRTLLM_M31_ENABLE_DRAFT_SWIGLU_EPI: '1'
+        TRTLLM_M31_ENABLE_DRAFT_QK_NORM_ROPE_EPI: '1'
+        TRTLLM_M31_ENABLE_ALLGATHER_CAST_ILP: '1'
+        TRTLLM_M31_ENABLE_LC8_LEAN_DEQUANT: '1'
+        TRTLLM_M31_ENABLE_S2_MAXIMA_DBUF: '1'
+        TRTLLM_M31_ENABLE_SHARDED_DRAW_CLUSTER: '1'
+        TRTLLM_M31_ENABLE_SHARDED_DRAW_EARLY_POLL: '1'
+        TRTLLM_M31_ENABLE_DRAFT_OD_SEQ: '1'
+        TRTLLM_M31_ENABLE_DRAFT_OD_PUSH: '1'
+        TRTLLM_M31_ENABLE_MOE_TOPK_SORTED: '1'
+        TRTLLM_M31_ENABLE_MOE_LOGIT_POLL_LATE: '1'
+        TRTLLM_M31_MOE_POLL_TUNE_NS: '300'
+        TRTLLM_M31_ENABLE_DRAFT_PREP_FOLD: '1'
+        TRTLLM_M31_ENABLE_DRAFT_PREP_SPLITK: '1'
+        TRTLLM_M31_ENABLE_AR_PUSH_EARLY_PARITY: '1'
+        TRTLLM_M31_ENABLE_AR_STRAIGHT_EPILOGUE: '1'
+        TRTLLM_M31_ENABLE_PAGE_APPEND_INCR: '1'
+        TRTLLM_M31_ENABLE_MOE_EXPERT_SPLIT: '1'
+        TRTLLM_M31_ENABLE_HYBRID_VOCAB16: '1'
+        TRTLLM_M31_ENABLE_DRAFT_PREP_OVERLAP: '1'
+        TRTLLM_M31_ENABLE_AR_STRAIGHT_W16: '1'
+        TRTLLM_M31_ENABLE_DRAFT_PREP_EARLY_PUSH: '1'
       args:
         modeling_v2: require
-        tensor_parallel_size: 8
+        tensor_parallel_size: 16
         max_batch_size: 1
+        max_num_tokens: 16384
         cuda_graph_config:
           batch_sizes:
           - 1
         moe_expert_parallel_size: 1
         enable_attention_dp: false
-        sparse_attention_config:
-          indexer_kv_dtype: nvfp4
+        allreduce_strategy: AUTO
+        moe_config:
+          backend: TRTLLM
         kv_cache_config:
+          free_gpu_memory_fraction: 0.94
           enable_block_reuse: true
           block_reuse_config:
             policy: per_conversation
           host_cache_size: 170000000000
-  health_check:
-    max_attempts: 1080
-  name: disagg-1p4d-tp4-tp8-mtp7-c60
-override_disagg_4p1d_dp2_dp8_mtp7_c320:
+        speculative_config:
+          use_rejection_sampling: true
+          advanced_sampling_mode: no_topk
+        moe_tensor_parallel_size: 16
+  name: disagg-1p3d-tp4-tp16-mtp7-c8-lowlat
+override_2p12d_dp4_tp4_mtp7_c190:
+  services:
+  - name: otel-collector
+    type: otel-collector
+    enabled: false
+  - name: mooncake-master
+    type: mooncake-master
+    placement:
+      node: head
+    critical: true
+    args:
+    - --eviction_ratio=0.05
+    - --eviction_high_watermark_ratio=0.9
+    - --default_kv_lease_ttl=2000
+    env:
+      GLOG_logtostderr: '1'
+      GLOG_v: '0'
+    options:
+      store_config:
+        model_key: minimax-m3-1-flash_vv2
+        metadata_server: P2PHANDSHAKE
+        protocol: rdma
+        namespace: trtllm
+        device_name: '@fabric.rdma-devices'
+  - name: m31-mooncake-late-donor
+    command:
+    - bash
+    - -c
+    - |
+      set -o pipefail
+      source /infmax-workspace/benchmarks/check_env.sh || exit 1
+      check_env_vars MC_LATE_DONOR_SETTLE_S MC_LATE_DONOR_MAX_GIB MC_LATE_DONOR_MIN_GIB MC_LATE_DONOR_NUMA_FLOOR_GIB MC_LATE_DONOR_HEAD_EXTRA_GIB MC_LATE_DONOR_CG_MARGIN_GIB MC_LATE_DONOR_OVERHEAD_GIB MC_LATE_DONOR_NICS_PER_NUMA MOONCAKE_PROTOCOL MC_LATE_DONOR_MODE
+      ts() { echo "[$(date +%H:%M:%S)] [m31-late-donor $(hostname -s)] $*"; }
+      settle=${MC_LATE_DONOR_SETTLE_S}
+      cap=${MC_LATE_DONOR_MAX_GIB}
+      minlend=${MC_LATE_DONOR_MIN_GIB}
+      nfloor=${MC_LATE_DONOR_NUMA_FLOOR_GIB}
+      head_extra=${MC_LATE_DONOR_HEAD_EXTRA_GIB}
+      cgmargin=${MC_LATE_DONOR_CG_MARGIN_GIB}
+      overhead=${MC_LATE_DONOR_OVERHEAD_GIB}
+      nicmax=${MC_LATE_DONOR_NICS_PER_NUMA}
+      proto=${MOONCAKE_PROTOCOL}
+      srv=trtllm-serve
+      if [[ "${MC_LATE_DONOR_MODE}" != numa || "$proto" != rdma ]]; then
+          ts "only MC_LATE_DONOR_MODE=numa over rdma is wired here; not lending"
+          exit 1
+      fi
+      master="{infra_ip}:{master_port}"
+      mkdir -p /logs/mooncake
+      ts "frontend healthy; settling ${settle}s before sizing"
+      sleep "$settle"
+      hn=$(hostname -s)
+      # Dynamo's frontend runs on the head node; donors run only on decode nodes.
+      ishead=0
+      declare -A nfree=() nnics=() nlend=()
+      for f in /sys/devices/system/node/node*/meminfo; do
+          k=${f%/meminfo}; k=${k##*node}
+          read -r t fr fp sh an <<< "$(awk '/MemTotal:/{t=$4} /MemFree:/{f=$4} /FilePages:/{fp=$4} /Shmem:/{s=$4} /AnonPages:/{a=$4} END{print t, f, fp, s, a}' "$f")"
+          [[ -n "${t:-}" ]] && (( t > 0 )) || continue
+          ts "before: NUMA $k free $(( fr / 1048576 )) GiB, file $(( fp / 1048576 )) (shmem $(( sh / 1048576 ))), anon $(( an / 1048576 )) of $(( t / 1048576 )) GiB"
+          rec=$(( fp - sh )); (( rec < 0 )) && rec=0
+          nfree[$k]=$(( (fr + rec / 2) / 1048576 ))
+      done
+      for d in /sys/class/infiniband/*; do
+          [[ "$(cat "$d/ports/1/link_layer" 2>/dev/null)" == InfiniBand && "$(cat "$d/ports/1/state" 2>/dev/null)" == *ACTIVE* ]] || continue
+          k=$(cat "$d/device/numa_node" 2>/dev/null); dev=${d##*/}
+          [[ -n "$k" ]] || continue
+          c0=${nnics[$k]:-}
+          if [[ -z "$c0" ]]; then nnics[$k]=$dev; elif (( $(tr ',' '\n' <<< "$c0" | wc -l) < nicmax )); then nnics[$k]="$c0,$dev"; fi
+      done
+      cgmax=0; cgcur=0
+      j=$(awk -F: '{print $3}' /proc/self/cgroup | sed -E 's|(job_[0-9]+)/.*|\1|')
+      a=$(cat "/sys/fs/cgroup$j/memory.max" 2>/dev/null); b=$(cat "/sys/fs/cgroup$j/memory.current" 2>/dev/null)
+      [[ "$a" =~ ^[0-9]+$ ]] && cgmax=$(( a / 1073741824 ))
+      [[ "$b" =~ ^[0-9]+$ ]] && cgcur=$(( b / 1073741824 ))
+      numas=()
+      for k in "${!nnics[@]}"; do [[ -n "${nfree[$k]:-}" ]] && numas+=("$k"); done
+      if (( ${#numas[@]} == 0 )); then ts "no NUMA node with ACTIVE IB NICs; not lending"; exit 0; fi
+      sum=0
+      for k in "${numas[@]}"; do
+          fl=$(( nfloor + ishead * head_extra / ${#numas[@]} ))
+          l=$(( nfree[$k] - fl - overhead )); (( l < 0 )) && l=0
+          nlend[$k]=$l; sum=$(( sum + l ))
+          ts "NUMA $k free ${nfree[$k]} GiB (incl. half the reclaimable file cache), floor $fl, plan $l GiB on ${nnics[$k]}"
+      done
+      limit=$sum
+      if (( cgmax > 0 )); then
+          room=$(( cgmax - cgcur - cgmargin - overhead * ${#numas[@]} ))
+          ts "job cgroup max $cgmax GiB, current $cgcur GiB, room for lending $room GiB (margin $cgmargin)"
+          (( room < limit )) && limit=$room
+      fi
+      (( cap > 0 && cap < limit )) && limit=$cap
+      (( limit < 0 )) && limit=0
+      if (( limit < sum && sum > 0 )); then
+          ts "clamping plan $sum -> $limit GiB"
+          for k in "${numas[@]}"; do nlend[$k]=$(( nlend[$k] * limit / sum )); done
+      fi
+      n=0
+      for k in "${numas[@]}"; do
+          l=${nlend[$k]}
+          if (( l < minlend )); then ts "NUMA $k would lend $l GiB < min $minlend; skip"; continue; fi
+          ts "NUMA $k lending $l GiB (MPOL_BIND $k, NICs ${nnics[$k]})"
+          numactl --membind="$k" --cpunodebind="$k" "$srv" mooncake_donor --master_server_address "$master" \
+              --segment_size "${l}GiB" --protocol "$proto" --device_name "${nnics[$k]}" \
+              --run_dir /logs/mooncake --ready_file "/logs/mooncake/late_donor_${hn}_numa$k.ready" \
+              --stats_interval 60 > "/logs/mooncake/late_donor_${hn}_numa$k.log" 2>&1 &
+          n=$(( n + 1 ))
+      done
+      ts "started $n donor(s); master $master"
+      wait
+    env:
+      MC_LATE_DONOR_MAX_GIB: '415'
+      MC_LATE_DONOR_MODE: numa
+      MC_LATE_DONOR_NUMA_FLOOR_GIB: '32'
+      MC_LATE_DONOR_HEAD_EXTRA_GIB: '40'
+      MC_LATE_DONOR_CG_MARGIN_GIB: '24'
+      MC_LATE_DONOR_SETTLE_S: '30'
+      MOONCAKE_PROTOCOL: rdma
+      MC_LATE_DONOR_MIN_GIB: '32'
+      MC_LATE_DONOR_OVERHEAD_GIB: '2'
+      MC_LATE_DONOR_NICS_PER_NUMA: '2'
+    placement:
+      node: decode
+    start: after_frontend
+    critical: false
   roles:
     prefill:
       nodes: 2
+      workers: 2
+      gpus: 4
       env:
-        TRTLLM_DISAGG_SHARED_DRAFT_KV: '0'
-        TRTLLM_M31_ADP_RESIZE_GUARD: '1'
-        TRTLLM_M31_CTX_SRF: '1'
-        TRTLLM_M31_CTX_SRF_AGE_ITERS: '128'
+        TRITON_CACHE_DIR: /tmp/triton-prefill
+        HF_MODULES_CACHE: /tmp/hf_modules-prefill
+        FLASHINFER_WORKSPACE_BASE: /tmp/flashinfer-prefill
+        CUDA_CACHE_PATH: /tmp/cuda_cache-prefill
+        HF_DATASETS_OFFLINE: '1'
+        MIMALLOC_PURGE_DELAY: '0'
+        OMP_NUM_THREADS: '1'
+        TLLM_PROFILE_LOG_RANKS: all
+        TORCHINDUCTOR_CACHE_DIR: /tmp/inductor-prefill
+        TRTLLM_KV_TRANSFER_NUM_THREADS: '8'
+        TRTLLM_SERVE_ENABLE_MSGSPEC: '1'
+        TLLM_ROUTER_SPILL_LOG: '1'
+        TRTLLM_M3_MSA_V1_DECODE: '0'
+        TRTLLM_M31_NO_MIX: '1'
+        TRTLLM_M31_NO_MIX_DECODE_INTERVAL: '1'
+        TRTLLM_M31_AR_NVFP4: '0'
+        TRTLLM_M31_MOE_AR: '0'
+        TRTLLM_M31_LOWM_GEMM: '0'
+        TRTLLM_M31_FAST_SAMPLER: '0'
         TRTLLM_M31_PREFILL: '1'
-        TRTLLM_M3_MSA_V1_DECODE: '1'
-        MINIMAX_MSA_Q8KV4_V_SCALE_LAYOUT: quad4
-        TORCH_EXTENSIONS_DIR: /tmp/torch_ext-prefill
         TRTLLM_M31_PREFILL2: '1'
-        TRTLLM_M31_PREFIX_ROUTE: '1'
-        TRTLLM_M31_ENABLE_DEP2CTX: '1'
-        TRTLLM_M31_DISABLE_DEP2CTX_NORMQ: '1'
-        TRTLLM_M31_MSA_PREWARM_SPLIT_ALL: '1'
-        TRTLLM_M31_ENABLE_DEP2CTX_PROXY_LADDER: '1'
-        TRTLLM_M31_DEQ_I16: '1'
+        TRTLLM_M31_DECODE_FUSION: '0'
+        TRTLLM_DISAGG_SHARED_DRAFT_KV: '0'
+        TRTLLM_KV_LAYERWISE_ONBOARD: '1'
+        TRTLLM_M31_CTX_SRF: '1'
         TRTLLM_M31_CTX_SRF_PROBE: '1'
-        TRTLLM_M31_ENABLE_DEP2CTX_FUSED_PROLOGUE: '1'
-        TRTLLM_M31_SM103_TP2_TARGET: '1'
-        TRTLLM_M31_DISABLE_TOPP_DET: '1'
-        TRTLLM_M31_DISABLE_SOFTMAX_MC: '1'
-        TRTLLM_M31_DISABLE_REJ_MC: '1'
-        TRTLLM_M31_DISABLE_REJ_SLOTS: '1'
+        TLLM_PREFIX_TOKEN_CACHE_MAX_CHARS: '268435456'
+        TLLM_PREFIX_TOKEN_CACHE_ENTRIES: '2048'
         TRTLLM_M31_CTX_SELECT_JIT: '1'
-        TRTLLM_M31_CTX_INSERT_JIT_DIR: /tmp/ctx-insert-jit
+        TRTLLM_M31_CTX_INSERT_JIT_DIR: /tmp/brbport-ctxins
+        TRTLLM_M31_FI_FP4_QUANT: '1'
+        TRTLLM_M31_FI_MXFP8_QUANT: '1'
+        TRTLLM_M31_FI_MXFP8_QUANT_MIN_ROWS: '8192'
+        TRTLLM_M31_PREFILL2_LPT: '1'
+        TRTLLM_M31_ROUTER_CFG: '1'
+        TRTLLM_M31_CTX_SHARED_EXPERT_STREAM: '1'
+        TRTLLM_ITER_STATS_GPU_MEM_ASYNC_MS: '1000'
+        TRTLLM_M31_CACHE_KV_STATS_LAYOUT: '1'
+        TRTLLM_M31_GEN_TOKEN_ARRAY: '1'
+        TRTLLM_M31_NVFP4_PROXY_FIX: '1'
+        TRTLLM_M31_K2Q_LPT_COUNT_SORT: skip
+        TRTLLM_M31_ADP_PLACE_NEWMATCH: '1'
+        TRTLLM_M31_L1_PREFIX: '1'
+        TRTLLM_M31_L1_PREFIX_CHARS: '32768'
+        TRTLLM_M31_L1_PREFIX_BLOCK: '512'
+        TRTLLM_M31_L1_PREFIX_MIN_CHARS: '1024'
+        TRTLLM_M31_L1_PREFIX_CAP_RATIO: '1.5'
+        TRTLLM_M31_L1_PREFIX_CAP_SLACK: '4'
+        TRTLLM_M31_L1_PREFIX_MAX_ENTRIES: '8192'
+        TRTLLM_M31_L1_PREFIX_TTL_S: '900'
+        TRTLLM_M31_CTX_SRF_AGE_ITERS: '128'
+        TRTLLM_M31_MSA_CORE_REGS: '1'
+        TRTLLM_M31_MSA_CORE_EXIT: '1'
+        TRTLLM_M31_MSA_C1: '1'
+        TRTLLM_M31_NORM_MXFP8_PREFILL: '1'
+        TRTLLM_M31_MSA_PROXY_LADDER: '1'
+        TRTLLM_M31_MOE_TMA_GATHER: '1'
+        TRTLLM_M31_MOE_FIN_VALID: '1'
+        TRTLLM_M31_MOE_FIN_JIT_DIR: /tmp/m31-moe-fin-jit
+        TRTLLM_M31_MSA_CORE_EPI: '1'
+        TRTLLM_MOONCAKE_CHAIN: '1'
+        TRTLLM_MOONCAKE_CHAIN_ASYNC: '1'
+        TRTLLM_MOONCAKE_CHAIN_COPY: kernel
+        TRTLLM_MOONCAKE_EXCLUSIVE: '1'
+        TRTLLM_MOONCAKE_EXCL_DELETE_DELAY_S: '3.0'
+        TRTLLM_MOONCAKE_EXCL_DELETE_RETRY_S: '1.5'
+        TRTLLM_MOONCAKE_EXCL_DELETE_TRIES: '4'
+        TRTLLM_MOONCAKE_MASTER_EXTRA_ARGS: --eviction_high_watermark_ratio=0.9 --default_kv_lease_ttl=2000
+        TRTLLM_MOONCAKE_CHAIN_RING_GIB: '24'
+        TRTLLM_MOONCAKE_PUT_THREADS: '6'
+        TRTLLM_KV_ESTIMATION_NO_HOST_TIER: '1'
+        TRTLLM_MOONCAKE_KEYS_PY: '1'
+        TRTLLM_MOONCAKE_CARRY: '1'
+        TRTLLM_M31_CTX_LATE_SCHED: '1'
+        MEGAMOE_COMBINE_FORMAT: 32e4m3xe8m0
+        TRTLLM_M31_CTX_SHARED_STREAM_ORDERED_FREE: '1'
+        TRTLLM_M31_MEGAMOE_PRIME_WS: '1'
+        FLASHINFER_CUBIN_DIR: /opt/flashinfer_cubins
       args:
-        modeling_v2: auto
-        tensor_parallel_size: 2
-        max_batch_size: 40
-        max_num_tokens: 8192
-        moe_expert_parallel_size: 2
+        disable_mm_encoder: false
+        moe_config:
+          backend: MEGAMOE_CUTEDSL
+        kv_cache_config:
+          event_buffer_max_size: 0
+          host_cache_size: 158913789952
+        num_postprocess_workers: 8
+        torch_compile_config:
+          enable_fullgraph: true
+          enable_inductor: false
+          enable_piecewise_cuda_graph: true
+          capture_num_tokens:
+          - 1
+          - 512
+          - 1024
+          - 2048
+          enable_userbuffers: true
+          max_num_streams: 3
+        scheduler_config:
+          capacity_scheduler_policy: MAX_UTILIZATION
+        modeling_v2: 'off'
+        kv_connector_config:
+          connector: mooncake-store
+        tensor_parallel_size: 4
+        moe_expert_parallel_size: 4
+        pipeline_parallel_size: 1
         enable_attention_dp: true
+        max_batch_size: 80
+        max_num_tokens: 16384
         attention_dp_config:
           kv_cache_routing_conversation_affinity: true
           kv_cache_routing_new_conv_placement: least_tokens
-        sparse_attention_config:
-          indexer_kv_dtype: nvfp4
-          sparse_init_blocks: 0
-          sparse_local_blocks: 1
-        kv_cache_config:
-          host_cache_size: 200000000000
-        perf_metrics_output_dir: /logs/perf_metrics
-        prefill_cuda_graph_backend: breakable
-        prefill_capture_num_tokens:
-        - 1
-        - 2
-        - 4
-        - 8
-        - 16
-        - 32
-        - 64
-        - 128
-        - 256
-        - 512
-        - 768
-        - 1024
-        - 1280
-        - 1536
-        - 1792
-        - 2048
-        - 2304
-        - 2560
-        - 2816
-        - 3072
+      mooncake_store_config:
+        global_segment_size: 0
+        local_buffer_size: 1073741824
+        role: both
+        transfer_batch_size: 64
+        stage_through_host: false
+        staging_buffer_bytes: 1073741824
+        async_load: true
+        async_load_workers: 2
+        group_blocks: false
+        soft_pin_ttl_ms: 3600000
+        stats_interval: 60.0
     decode:
-      nodes: 2
+      nodes: 12
+      workers: 12
+      gpus: 4
       env:
+        TRITON_CACHE_DIR: /tmp/triton-decode
+        HF_MODULES_CACHE: /tmp/hf_modules-decode
+        FLASHINFER_WORKSPACE_BASE: /tmp/flashinfer-decode
+        CUDA_CACHE_PATH: /tmp/cuda_cache-decode
+        HF_DATASETS_OFFLINE: '1'
+        MIMALLOC_PURGE_DELAY: '0'
+        OMP_NUM_THREADS: '1'
+        TLLM_PROFILE_LOG_RANKS: all
+        TORCHINDUCTOR_CACHE_DIR: /tmp/inductor-decode
+        TRTLLM_KV_TRANSFER_NUM_THREADS: '8'
+        TRTLLM_SERVE_ENABLE_MSGSPEC: '1'
+        TLLM_ROUTER_SPILL_LOG: '1'
+        TRTLLM_M3_MSA_V1_DECODE: '0'
+        TRTLLM_M31_AR_NVFP4: '0'
+        TRTLLM_M31_MOE_AR: '0'
+        TRTLLM_M31_LOWM_GEMM: '0'
+        TRTLLM_M31_FAST_SAMPLER: '0'
+        TRTLLM_M31_PREFILL: '1'
+        TRTLLM_M31_PREFILL2: '1'
+        TRTLLM_M31_DECODE_FUSION: '0'
         TRTLLM_DISAGG_SHARED_DRAFT_KV: '0'
-        TRTLLM_M31_ADP_RESIZE_GUARD: '1'
-        TRTLLM_KV_TRANSFER_IDLE_POLL_SKIP: '0'
-        TRTLLM_M3_MSA_V1_DECODE: '1'
-        MINIMAX_MSA_Q8KV4_V_SCALE_LAYOUT: quad4
-        TORCH_EXTENSIONS_DIR: /tmp/torch_ext-decode
-        TRTLLM_M31_LOWM_GEMM: '1'
-        TRTLLM_M31_FAST_SAMPLER: '1'
-        TRTLLM_M31_DISABLE_TOPP_DET: '1'
-        TRTLLM_M31_DISABLE_SOFTMAX_MC: '1'
-        TRTLLM_M31_DISABLE_REJ_MC: '1'
-        TRTLLM_M31_DISABLE_REJ_SLOTS: '1'
-        TRTLLM_M31_ENABLE_DEP: '1'
-        TRTLLM_M31_FMHA_2CTA: '1'
-        TRTLLM_M31_LOGITS_CAST_VEC: '1'
-        TRTLLM_M31_SPEC_PADDING_ROWFILL: '1'
-        TRTLLM_M31_DECODE_KVFULL_GUARD: '1'
-        TRTLLM_M31_RESV_DEBUG: '1'
-        TRTLLM_M31_SHARED_CORUN: tile128+gate
-        TRTLLM_M31_DENSE_TACTIC_PIN: '1'
-        TRTLLM_M31_PADDING_ONEHOT_NOSYNC: '1'
-        TRTLLM_M31_MOE_PIN_TUNER_SPACE: '1'
-        TRTLLM_M31_MOE_TACTIC_PIN: 512:16,22;768:32,4;1024:32,6;1280:64,1;1536:64,1;640:32,4;896:32,4
-        TRTLLM_M31_DENSE_PREFETCH: '0'
-        TRTLLM_M31_A2A_PUSH_REDUCE: '1'
-        TRTLLM_M31_ROUTER_CHAIN: '1'
-        TRTLLM_M31_FMHA_BALANCE: '1'
+        TRTLLM_KV_LAYERWISE_ONBOARD: '1'
+        TRTLLM_M31_CTX_SRF: '1'
+        TRTLLM_M31_CTX_SRF_PROBE: '1'
+        TLLM_PREFIX_TOKEN_CACHE_MAX_CHARS: '268435456'
+        TLLM_PREFIX_TOKEN_CACHE_ENTRIES: '2048'
+        TRTLLM_M31_GEN_TOKEN_ARRAY: '1'
+        TRTLLM_M31_ADP_PLACE_NEWMATCH: '1'
+        TRTLLM_M31_L1_PREFIX: '1'
+        TRTLLM_M31_L1_PREFIX_CHARS: '32768'
+        TRTLLM_M31_L1_PREFIX_BLOCK: '512'
+        TRTLLM_M31_L1_PREFIX_MIN_CHARS: '1024'
+        TRTLLM_M31_L1_PREFIX_CAP_RATIO: '1.5'
+        TRTLLM_M31_L1_PREFIX_CAP_SLACK: '4'
+        TRTLLM_M31_L1_PREFIX_MAX_ENTRIES: '8192'
+        TRTLLM_M31_L1_PREFIX_TTL_S: '900'
+        TRTLLM_MOONCAKE_CHAIN: '1'
+        TRTLLM_MOONCAKE_CHAIN_ASYNC: '1'
+        TRTLLM_MOONCAKE_CHAIN_COPY: kernel
+        TRTLLM_MOONCAKE_EXCLUSIVE: '1'
+        TRTLLM_MOONCAKE_EXCL_DELETE_DELAY_S: '3.0'
+        TRTLLM_MOONCAKE_EXCL_DELETE_RETRY_S: '1.5'
+        TRTLLM_MOONCAKE_EXCL_DELETE_TRIES: '4'
+        TRTLLM_MOONCAKE_MASTER_EXTRA_ARGS: --eviction_high_watermark_ratio=0.9 --default_kv_lease_ttl=2000
+        TRTLLM_MOONCAKE_CHAIN_RING_GIB: '24'
+        TRTLLM_MOONCAKE_PUT_THREADS: '6'
+        TRTLLM_M31_DRAFT_GEN_INIT_WINDOW: '1'
+        TRTLLM_MOONCAKE_KEYS_PY: '1'
+        TRTLLM_MOONCAKE_CARRY: '1'
+        TRTLLM_M31_D16P_TP4_QKVFOLD: '1'
+        FLASHINFER_CUBIN_DIR: /opt/flashinfer_cubins
+        TRTLLM_M31_MOE_ROUTING_SINGLE_CTA: '1'
+        TRTLLM_M31_TP4_ROUTER_TC_ROW_TILES: '1'
+        TRTLLM_M31_ENABLE_STEP_PROLOGUE_FOLD_TP4: '1'
+        TRTLLM_M31_ENABLE_CAPTURE_COPY_KERNEL_TP4: '1'
+        TRTLLM_M31_ENABLE_TAIL_NODE_PDL_TP4: '1'
+        TRTLLM_M31_ENABLE_DRAFT_PREP_FUSE_TP4: '1'
+        TRTLLM_M31_ENABLE_AR_NOPDL: '1'
+        TRTLLM_M31_V2_NVFP4_IDXK: '1'
+        TRTLLM_M31_MSA_INDEXER_V2: '1'
+        TRTLLM_M31_MSA_SELECT_1K: '1'
+        TRTLLM_M31_TP4_NVFP4_SELECT_EARLY_MAX_ROWS: '64'
+        TRTLLM_M31_TP4_NVFP4_IDXK_PRODUCER: '1'
+        TRTLLM_M31_ENABLE_INDEXER_RP: '1'
+        TRTLLM_M31_ENABLE_MOE_READER_FAST_TP4: '1'
+        TRTLLM_M31_ENABLE_MOE_CLUSTER2_TP4: '1'
+        TRTLLM_M31_ENABLE_MOE_B1WIDE_TP4: '1'
+        TRTLLM_M31_ENABLE_MOE_B2LAG_TP4: '1'
+        TRTLLM_M31_ENABLE_VERIFY_FUSED_TP4: '1'
+        TRTLLM_M31_ENABLE_FC_SHARD_TP4: '1'
       args:
-        modeling_v2: auto
-        tensor_parallel_size: 8
-        max_batch_size: 40
+        disable_mm_encoder: false
+        moe_config:
+          backend: TRTLLM
+        kv_cache_config:
+          free_gpu_memory_fraction: 0.94
+          enable_block_reuse: false
+          event_buffer_max_size: 0
+          host_cache_size: 34359738368
         cuda_graph_config:
           batch_sizes:
           - 1
           - 2
-          - 4
-          - 8
-          - 10
-          - 12
-          - 14
-          - 16
-          - 20
-          - 24
-          - 28
-          - 32
-          - 40
-        moe_expert_parallel_size: 8
-        enable_attention_dp: true
-        attention_dp_config:
-          kv_cache_routing_conversation_affinity: false
-          kv_cache_routing_new_conv_placement: least_tokens
-        sparse_attention_config:
-          indexer_kv_dtype: nvfp4
-          sparse_init_blocks: 0
-          sparse_local_blocks: 1
-        kv_cache_config:
-          enable_block_reuse: false
-          host_cache_size: 0
-        perf_metrics_output_dir: /logs/perf_metrics
-  health_check:
-    max_attempts: 840
-  name: disagg-4p1d-dp2-dp8-mtp7-c320
-override_disagg_5p1d_dp2_dp16_mtp7_c300:
+        num_postprocess_workers: 8
+        scheduler_config:
+          capacity_scheduler_policy: MAX_UTILIZATION
+        modeling_v2: require
+        tensor_parallel_size: 4
+        moe_expert_parallel_size: 1
+        pipeline_parallel_size: 1
+        enable_attention_dp: false
+        max_batch_size: 2
+        max_num_tokens: 16384
+  name: disagg-2p12d-dp4-tp4-mtp7-c190
+override_4p1d_dp4_dp16_mtp7_c600:
+  services:
+  - name: otel-collector
+    type: otel-collector
+    enabled: false
+  - name: mooncake-master
+    type: mooncake-master
+    placement:
+      node: head
+    critical: true
+    args:
+    - --eviction_ratio=0.05
+    - --eviction_high_watermark_ratio=0.9
+    - --default_kv_lease_ttl=2000
+    env:
+      GLOG_logtostderr: '1'
+      GLOG_v: '0'
+    options:
+      store_config:
+        model_key: minimax-m3-1-flash_vv2
+        metadata_server: P2PHANDSHAKE
+        protocol: rdma
+        namespace: trtllm
+        device_name: '@fabric.rdma-devices'
+  - name: m31-mooncake-late-donor
+    command:
+    - bash
+    - -c
+    - |
+      set -o pipefail
+      source /infmax-workspace/benchmarks/check_env.sh || exit 1
+      check_env_vars MC_LATE_DONOR_SETTLE_S MC_LATE_DONOR_MAX_GIB MC_LATE_DONOR_MIN_GIB MC_LATE_DONOR_NUMA_FLOOR_GIB MC_LATE_DONOR_HEAD_EXTRA_GIB MC_LATE_DONOR_CG_MARGIN_GIB MC_LATE_DONOR_OVERHEAD_GIB MC_LATE_DONOR_NICS_PER_NUMA MOONCAKE_PROTOCOL MC_LATE_DONOR_MODE
+      ts() { echo "[$(date +%H:%M:%S)] [m31-late-donor $(hostname -s)] $*"; }
+      settle=${MC_LATE_DONOR_SETTLE_S}
+      cap=${MC_LATE_DONOR_MAX_GIB}
+      minlend=${MC_LATE_DONOR_MIN_GIB}
+      nfloor=${MC_LATE_DONOR_NUMA_FLOOR_GIB}
+      head_extra=${MC_LATE_DONOR_HEAD_EXTRA_GIB}
+      cgmargin=${MC_LATE_DONOR_CG_MARGIN_GIB}
+      overhead=${MC_LATE_DONOR_OVERHEAD_GIB}
+      nicmax=${MC_LATE_DONOR_NICS_PER_NUMA}
+      proto=${MOONCAKE_PROTOCOL}
+      srv=trtllm-serve
+      if [[ "${MC_LATE_DONOR_MODE}" != numa || "$proto" != rdma ]]; then
+          ts "only MC_LATE_DONOR_MODE=numa over rdma is wired here; not lending"
+          exit 1
+      fi
+      master="{infra_ip}:{master_port}"
+      mkdir -p /logs/mooncake
+      ts "frontend healthy; settling ${settle}s before sizing"
+      sleep "$settle"
+      hn=$(hostname -s)
+      # Dynamo's frontend runs on the head node; donors run only on decode nodes.
+      ishead=0
+      declare -A nfree=() nnics=() nlend=()
+      for f in /sys/devices/system/node/node*/meminfo; do
+          k=${f%/meminfo}; k=${k##*node}
+          read -r t fr fp sh an <<< "$(awk '/MemTotal:/{t=$4} /MemFree:/{f=$4} /FilePages:/{fp=$4} /Shmem:/{s=$4} /AnonPages:/{a=$4} END{print t, f, fp, s, a}' "$f")"
+          [[ -n "${t:-}" ]] && (( t > 0 )) || continue
+          ts "before: NUMA $k free $(( fr / 1048576 )) GiB, file $(( fp / 1048576 )) (shmem $(( sh / 1048576 ))), anon $(( an / 1048576 )) of $(( t / 1048576 )) GiB"
+          rec=$(( fp - sh )); (( rec < 0 )) && rec=0
+          nfree[$k]=$(( (fr + rec / 2) / 1048576 ))
+      done
+      for d in /sys/class/infiniband/*; do
+          [[ "$(cat "$d/ports/1/link_layer" 2>/dev/null)" == InfiniBand && "$(cat "$d/ports/1/state" 2>/dev/null)" == *ACTIVE* ]] || continue
+          k=$(cat "$d/device/numa_node" 2>/dev/null); dev=${d##*/}
+          [[ -n "$k" ]] || continue
+          c0=${nnics[$k]:-}
+          if [[ -z "$c0" ]]; then nnics[$k]=$dev; elif (( $(tr ',' '\n' <<< "$c0" | wc -l) < nicmax )); then nnics[$k]="$c0,$dev"; fi
+      done
+      cgmax=0; cgcur=0
+      j=$(awk -F: '{print $3}' /proc/self/cgroup | sed -E 's|(job_[0-9]+)/.*|\1|')
+      a=$(cat "/sys/fs/cgroup$j/memory.max" 2>/dev/null); b=$(cat "/sys/fs/cgroup$j/memory.current" 2>/dev/null)
+      [[ "$a" =~ ^[0-9]+$ ]] && cgmax=$(( a / 1073741824 ))
+      [[ "$b" =~ ^[0-9]+$ ]] && cgcur=$(( b / 1073741824 ))
+      numas=()
+      for k in "${!nnics[@]}"; do [[ -n "${nfree[$k]:-}" ]] && numas+=("$k"); done
+      if (( ${#numas[@]} == 0 )); then ts "no NUMA node with ACTIVE IB NICs; not lending"; exit 0; fi
+      sum=0
+      for k in "${numas[@]}"; do
+          fl=$(( nfloor + ishead * head_extra / ${#numas[@]} ))
+          l=$(( nfree[$k] - fl - overhead )); (( l < 0 )) && l=0
+          nlend[$k]=$l; sum=$(( sum + l ))
+          ts "NUMA $k free ${nfree[$k]} GiB (incl. half the reclaimable file cache), floor $fl, plan $l GiB on ${nnics[$k]}"
+      done
+      limit=$sum
+      if (( cgmax > 0 )); then
+          room=$(( cgmax - cgcur - cgmargin - overhead * ${#numas[@]} ))
+          ts "job cgroup max $cgmax GiB, current $cgcur GiB, room for lending $room GiB (margin $cgmargin)"
+          (( room < limit )) && limit=$room
+      fi
+      (( cap > 0 && cap < limit )) && limit=$cap
+      (( limit < 0 )) && limit=0
+      if (( limit < sum && sum > 0 )); then
+          ts "clamping plan $sum -> $limit GiB"
+          for k in "${numas[@]}"; do nlend[$k]=$(( nlend[$k] * limit / sum )); done
+      fi
+      n=0
+      for k in "${numas[@]}"; do
+          l=${nlend[$k]}
+          if (( l < minlend )); then ts "NUMA $k would lend $l GiB < min $minlend; skip"; continue; fi
+          ts "NUMA $k lending $l GiB (MPOL_BIND $k, NICs ${nnics[$k]})"
+          numactl --membind="$k" --cpunodebind="$k" "$srv" mooncake_donor --master_server_address "$master" \
+              --segment_size "${l}GiB" --protocol "$proto" --device_name "${nnics[$k]}" \
+              --run_dir /logs/mooncake --ready_file "/logs/mooncake/late_donor_${hn}_numa$k.ready" \
+              --stats_interval 60 > "/logs/mooncake/late_donor_${hn}_numa$k.log" 2>&1 &
+          n=$(( n + 1 ))
+      done
+      ts "started $n donor(s); master $master"
+      wait
+    env:
+      MC_LATE_DONOR_MAX_GIB: '415'
+      MC_LATE_DONOR_MODE: numa
+      MC_LATE_DONOR_NUMA_FLOOR_GIB: '32'
+      MC_LATE_DONOR_HEAD_EXTRA_GIB: '40'
+      MC_LATE_DONOR_CG_MARGIN_GIB: '24'
+      MC_LATE_DONOR_SETTLE_S: '30'
+      MOONCAKE_PROTOCOL: rdma
+      MC_LATE_DONOR_MIN_GIB: '32'
+      MC_LATE_DONOR_OVERHEAD_GIB: '2'
+      MC_LATE_DONOR_NICS_PER_NUMA: '2'
+    placement:
+      node: decode
+    start: after_frontend
+    critical: false
   roles:
     prefill:
-      nodes: 3
+      nodes: 4
+      workers: 4
+      gpus: 4
       env:
-        TRTLLM_DISAGG_SHARED_DRAFT_KV: '0'
-        TRTLLM_M31_ADP_RESIZE_GUARD: '1'
-        TRTLLM_M31_CTX_SRF: '1'
-        TRTLLM_M31_CTX_SRF_AGE_ITERS: '128'
-        TRTLLM_M31_PREFILL: '1'
-        TRTLLM_M3_MSA_V1_DECODE: '1'
+        TRTLLM_KV_SEND_SLICE_DEADLINE_S: '30'
+        TRTLLM_M31_KV_SEND_REAP_FIX: '1'
+        TRITON_CACHE_DIR: /tmp/triton-prefill
+        HF_MODULES_CACHE: /tmp/hf_modules-prefill
+        FLASHINFER_WORKSPACE_BASE: /tmp/flashinfer-prefill
+        CUDA_CACHE_PATH: /tmp/cuda_cache-prefill
+        HF_DATASETS_OFFLINE: '1'
+        MIMALLOC_PURGE_DELAY: '0'
+        OMP_NUM_THREADS: '1'
+        TLLM_PROFILE_LOG_RANKS: all
+        TORCHINDUCTOR_CACHE_DIR: /tmp/inductor-prefill
+        TRTLLM_KV_TRANSFER_NUM_THREADS: '8'
+        TRTLLM_SERVE_ENABLE_MSGSPEC: '1'
         MINIMAX_MSA_Q8KV4_V_SCALE_LAYOUT: quad4
-        TORCH_EXTENSIONS_DIR: /tmp/torch_ext-prefill
+        TRTLLM_DISAGG_SHARED_DRAFT_KV: '0'
+        TRTLLM_KV_LAYERWISE_ONBOARD: '1'
+        TRTLLM_M3_MSA_V1_DECODE: '1'
+        TRTLLM_SOLOPT_GEMM_PIN: '1'
+        TRTLLM_SOLOPT_NORM_MXFP8: '1'
+        TRTLLM_SOLOPT_MARKOV_FUSED: '1'
+        TRTLLM_SOLOPT_ROUTER_CAT: '1'
+        TRTLLM_SOLOPT_LMHEAD: '1'
+        TRTLLM_M31_AR_NVFP4: '0'
+        TRTLLM_M31_DECODE_FUSION: '0'
+        TRTLLM_M31_FAST_SAMPLER: '0'
+        TRTLLM_M31_LOWM_GEMM: '1'
+        TRTLLM_M31_MOE_AR: '0'
+        TRTLLM_M31_NO_MIX: '1'
+        TRTLLM_M31_NO_MIX_DECODE_INTERVAL: '1'
+        TRTLLM_M31_PREFILL: '1'
         TRTLLM_M31_PREFILL2: '1'
-        TRTLLM_M31_PREFIX_ROUTE: '1'
-        TRTLLM_M31_ENABLE_DEP2CTX: '1'
-        TRTLLM_M31_DISABLE_DEP2CTX_NORMQ: '1'
-        TRTLLM_M31_MSA_PREWARM_SPLIT_ALL: '1'
-        TRTLLM_M31_ENABLE_DEP2CTX_PROXY_LADDER: '1'
-        TRTLLM_M31_DEQ_I16: '1'
+        TRTLLM_MOONCAKE_CHAIN: '1'
+        TRTLLM_MOONCAKE_CHAIN_ASYNC: '1'
+        TRTLLM_MOONCAKE_CHAIN_COPY: kernel
+        TRTLLM_MOONCAKE_CHAIN_RING_GIB: '24'
+        TRTLLM_MOONCAKE_PUT_THREADS: '6'
+        TRTLLM_MOONCAKE_EXCLUSIVE: '1'
+        TRTLLM_MOONCAKE_EXCL_DELETE_DELAY_S: '3.0'
+        TRTLLM_MOONCAKE_EXCL_DELETE_RETRY_S: '1.5'
+        TRTLLM_MOONCAKE_EXCL_DELETE_TRIES: '4'
+        TRTLLM_MOONCAKE_MASTER_EXTRA_ARGS: --eviction_high_watermark_ratio=0.9 --default_kv_lease_ttl=2000
+        TRTLLM_M31_CTX_SRF: '1'
+        TRTLLM_SOLOPT_MXFP8_SMALLM_TUNE: '1'
+        TRTLLM_SOLOPT_PREP_LEAN: '1'
+        TRTLLM_SOLOPT_PREP_HOOKS: '1'
+        TRTLLM_M31_FMHA_2CTA: '1'
+        TRTLLM_SOLOPT_MMEGA_DIRECT: '1'
+        TRTLLM_SOLOPT_NORM_NVFP4_MOE: '1'
         TRTLLM_M31_CTX_SRF_PROBE: '1'
-        TRTLLM_M31_ENABLE_DEP2CTX_FUSED_PROLOGUE: '1'
-        TRTLLM_M31_SM103_TP2_TARGET: '1'
-        TRTLLM_M31_DISABLE_TOPP_DET: '1'
-        TRTLLM_M31_DISABLE_SOFTMAX_MC: '1'
-        TRTLLM_M31_DISABLE_REJ_MC: '1'
-        TRTLLM_M31_DISABLE_REJ_SLOTS: '1'
+        TRTLLM_KV_ESTIMATION_NO_HOST_TIER: '1'
+        TLLM_PREFIX_TOKEN_CACHE_MAX_CHARS: '268435456'
+        TLLM_PREFIX_TOKEN_CACHE_ENTRIES: '2048'
+        TRTLLM_M31_ADP_PLACE_NEWMATCH: '1'
+        TRTLLM_M31_L1_PREFIX: '1'
+        TRTLLM_M31_L1_PREFIX_CHARS: '32768'
+        TRTLLM_M31_L1_PREFIX_BLOCK: '512'
+        TRTLLM_M31_L1_PREFIX_MIN_CHARS: '1024'
+        TRTLLM_M31_L1_PREFIX_CAP_RATIO: '1.5'
+        TRTLLM_M31_L1_PREFIX_CAP_SLACK: '4'
+        TRTLLM_M31_L1_PREFIX_MAX_ENTRIES: '8192'
+        TRTLLM_M31_L1_PREFIX_TTL_S: '900'
+        TRTLLM_M31_CTX_SELECT_JIT: '1'
+        TRTLLM_M31_CTX_INSERT_JIT_DIR: /tmp/brbport-ctxins
+        TRTLLM_M31_FI_FP4_QUANT: '1'
+        TRTLLM_M31_FI_MXFP8_QUANT: '1'
+        TRTLLM_M31_FI_MXFP8_QUANT_MIN_ROWS: '8192'
+        TRTLLM_M31_PREFILL2_LPT: '1'
+        TRTLLM_M31_ROUTER_CFG: '1'
+        TRTLLM_M31_CTX_SHARED_EXPERT_STREAM: '1'
+        TRTLLM_ITER_STATS_GPU_MEM_ASYNC_MS: '1000'
+        TRTLLM_M31_CACHE_KV_STATS_LAYOUT: '1'
+        TRTLLM_M31_GEN_TOKEN_ARRAY: '1'
+        TRTLLM_MOONCAKE_KEYS_PY: '1'
+        TRTLLM_MOONCAKE_CARRY: '1'
+        TRTLLM_M31_NVFP4_PROXY_FIX: '1'
+        TRTLLM_M31_K2Q_LPT_COUNT_SORT: skip
+        TRTLLM_M31_CTX_LATE_SCHED: '1'
+        TRTLLM_M31_CTX_SRF_AGE_ITERS: '128'
+        TRTLLM_M31_MSA_CORE_REGS: '1'
+        TRTLLM_M31_MSA_CORE_EXIT: '1'
+        TRTLLM_M31_MSA_C1: '1'
+        TRTLLM_M31_NORM_MXFP8_PREFILL: '1'
+        TRTLLM_M31_MSA_PROXY_LADDER: '1'
+        TRTLLM_M31_MOE_TMA_GATHER: '1'
+        TRTLLM_M31_MOE_FIN_VALID: '1'
+        TRTLLM_M31_MOE_FIN_JIT_DIR: /tmp/m31-moe-fin-jit
+        TRTLLM_M31_MSA_CORE_EPI: '1'
+        MEGAMOE_COMBINE_FORMAT: 32e4m3xe8m0
+        TRTLLM_M31_CTX_SHARED_STREAM_ORDERED_FREE: '1'
+        TRTLLM_M31_MEGAMOE_PRIME_WS: '1'
+        FLASHINFER_CUBIN_DIR: /opt/flashinfer_cubins
       args:
-        modeling_v2: auto
-        tensor_parallel_size: 2
-        max_batch_size: 40
-        max_num_tokens: 16384
-        moe_expert_parallel_size: 2
+        disable_mm_encoder: false
+        moe_config:
+          backend: MEGAMOE_CUTEDSL
+        kv_cache_config:
+          event_buffer_max_size: 0
+          host_cache_size: 158913789952
+        num_postprocess_workers: 8
+        torch_compile_config:
+          enable_fullgraph: true
+          enable_inductor: false
+          enable_piecewise_cuda_graph: true
+          capture_num_tokens:
+          - 1
+          - 512
+          - 1024
+          - 2048
+          enable_userbuffers: true
+          max_num_streams: 3
+        scheduler_config:
+          capacity_scheduler_policy: MAX_UTILIZATION
+        modeling_v2: 'off'
+        kv_connector_config:
+          connector: mooncake-store
+        tensor_parallel_size: 4
+        moe_expert_parallel_size: 4
+        pipeline_parallel_size: 1
         enable_attention_dp: true
+        max_batch_size: 80
+        max_num_tokens: 16384
         attention_dp_config:
           kv_cache_routing_conversation_affinity: true
           kv_cache_routing_new_conv_placement: least_tokens
-        sparse_attention_config:
-          indexer_kv_dtype: nvfp4
-          sparse_init_blocks: 0
-          sparse_local_blocks: 1
-        kv_cache_config:
-          host_cache_size: 200000000000
-        perf_metrics_output_dir: /logs/perf_metrics
-        prefill_cuda_graph_backend: breakable
-        prefill_capture_num_tokens:
-        - 1
-        - 2
-        - 4
-        - 8
-        - 16
-        - 32
-        - 64
-        - 128
-        - 256
-        - 512
-        - 768
-        - 1024
-        - 1280
-        - 1536
-        - 1792
-        - 2048
-        - 2304
-        - 2560
-        - 2816
-        - 3072
+      mooncake_store_config:
+        global_segment_size: 0
+        local_buffer_size: 1073741824
+        role: both
+        transfer_batch_size: 64
+        stage_through_host: false
+        staging_buffer_bytes: 1073741824
+        async_load: true
+        async_load_workers: 2
+        group_blocks: false
+        soft_pin_ttl_ms: 3600000
+        stats_interval: 60.0
     decode:
       nodes: 4
+      workers: 1
+      gpus: 16
       env:
-        TRTLLM_DISAGG_SHARED_DRAFT_KV: '0'
-        TRTLLM_M31_ADP_RESIZE_GUARD: '1'
-        TRTLLM_KV_TRANSFER_IDLE_POLL_SKIP: '0'
-        TRTLLM_M3_MSA_V1_DECODE: '1'
+        TRTLLM_KV_SEND_SLICE_DEADLINE_S: '30'
+        TRTLLM_M31_KV_SEND_REAP_FIX: '1'
+        TRITON_CACHE_DIR: /tmp/triton-decode
+        HF_MODULES_CACHE: /tmp/hf_modules-decode
+        FLASHINFER_WORKSPACE_BASE: /tmp/flashinfer-decode
+        CUDA_CACHE_PATH: /tmp/cuda_cache-decode
+        HF_DATASETS_OFFLINE: '1'
+        MIMALLOC_PURGE_DELAY: '0'
+        OMP_NUM_THREADS: '1'
+        TLLM_PROFILE_LOG_RANKS: all
+        TORCHINDUCTOR_CACHE_DIR: /tmp/inductor-decode
+        TRTLLM_KV_TRANSFER_NUM_THREADS: '8'
+        TRTLLM_SERVE_ENABLE_MSGSPEC: '1'
+        TRTLLM_SOLOPT_MMEGA_RUNGS: 16,32,48,64,80,96,112
         MINIMAX_MSA_Q8KV4_V_SCALE_LAYOUT: quad4
-        TORCH_EXTENSIONS_DIR: /tmp/torch_ext-decode
+        TRTLLM_DISAGG_SHARED_DRAFT_KV: '0'
+        TRTLLM_KV_LAYERWISE_ONBOARD: '1'
+        TRTLLM_M3_MSA_V1_DECODE: '1'
+        TRTLLM_SOLOPT_GEMM_PIN: '1'
+        TRTLLM_SOLOPT_NORM_MXFP8: '1'
+        TRTLLM_SOLOPT_MARKOV_FUSED: '1'
+        TRTLLM_SOLOPT_ROUTER_CAT: '1'
+        TRTLLM_SOLOPT_LMHEAD: '1'
+        TRTLLM_M31_AR_NVFP4: '0'
+        TRTLLM_M31_DECODE_FUSION: '0'
+        TRTLLM_M31_FAST_SAMPLER: '0'
         TRTLLM_M31_LOWM_GEMM: '1'
-        TRTLLM_M31_FAST_SAMPLER: '1'
-        TRTLLM_M31_DISABLE_TOPP_DET: '1'
-        TRTLLM_M31_DISABLE_SOFTMAX_MC: '1'
-        TRTLLM_M31_DISABLE_REJ_MC: '1'
-        TRTLLM_M31_DISABLE_REJ_SLOTS: '1'
-        TRTLLM_M31_ENABLE_DEP: '1'
+        TRTLLM_M31_MOE_AR: '0'
+        TRTLLM_M31_PREFILL: '1'
+        TRTLLM_M31_PREFILL2: '1'
+        TRTLLM_MOONCAKE_CHAIN: '1'
+        TRTLLM_MOONCAKE_CHAIN_ASYNC: '1'
+        TRTLLM_MOONCAKE_CHAIN_COPY: kernel
+        TRTLLM_MOONCAKE_CHAIN_RING_GIB: '24'
+        TRTLLM_MOONCAKE_PUT_THREADS: '6'
+        TRTLLM_MOONCAKE_EXCLUSIVE: '1'
+        TRTLLM_MOONCAKE_EXCL_DELETE_DELAY_S: '3.0'
+        TRTLLM_MOONCAKE_EXCL_DELETE_RETRY_S: '1.5'
+        TRTLLM_MOONCAKE_EXCL_DELETE_TRIES: '4'
+        TRTLLM_MOONCAKE_MASTER_EXTRA_ARGS: --eviction_high_watermark_ratio=0.9 --default_kv_lease_ttl=2000
+        TRTLLM_M31_CTX_SRF: '1'
+        TRTLLM_SOLOPT_MXFP8_SMALLM_TUNE: '1'
+        TRTLLM_SOLOPT_PREP_LEAN: '1'
+        TRTLLM_SOLOPT_PREP_HOOKS: '1'
         TRTLLM_M31_FMHA_2CTA: '1'
-        TRTLLM_M31_LOGITS_CAST_VEC: '1'
-        TRTLLM_M31_SPEC_PADDING_ROWFILL: '1'
+        TRTLLM_SOLOPT_MMEGA_DIRECT: '1'
+        TRTLLM_SOLOPT_NORM_NVFP4_MOE: '1'
+        TRTLLM_M31_CTX_SRF_PROBE: '1'
+        TRTLLM_KV_ESTIMATION_NO_HOST_TIER: '1'
+        TLLM_PREFIX_TOKEN_CACHE_MAX_CHARS: '268435456'
+        TLLM_PREFIX_TOKEN_CACHE_ENTRIES: '2048'
         TRTLLM_M31_DECODE_KVFULL_GUARD: '1'
-        TRTLLM_M31_RESV_DEBUG: '1'
-        TRTLLM_M31_SHARED_CORUN: tile128+gate
-        TRTLLM_M31_MOE_PIN_EP16: '1'
-        TRTLLM_M31_CORUN_MIN_ROWS: '72'
-        TRTLLM_M31_CORUN_GATE_MAX_ROWS: '32'
-        TRTLLM_M31_ADP_ROWS_LOG: '20000'
-        TRTLLM_M31_DENSE_TACTIC_PIN: '1'
-        TRTLLM_M31_PADDING_ONEHOT_NOSYNC: '1'
-        TRTLLM_M31_MOE_PIN_TUNER_SPACE: '1'
-        TRTLLM_M31_MOE_TACTIC_PIN: 512:16,22;768:32,4;1024:32,6;1280:64,1;1536:64,1
-        TRTLLM_M31_DENSE_PREFETCH: '1'
-        TRTLLM_M31_A2A_PUSH_REDUCE: '1'
-        TRTLLM_M31_ROUTER_CHAIN: '1'
-        TRTLLM_M31_FMHA_BALANCE: '1'
+        TRTLLM_M31_ADP_PLACE_NEWMATCH: '1'
+        TRTLLM_M31_L1_PREFIX: '1'
+        TRTLLM_M31_L1_PREFIX_CHARS: '32768'
+        TRTLLM_M31_L1_PREFIX_BLOCK: '512'
+        TRTLLM_M31_L1_PREFIX_MIN_CHARS: '1024'
+        TRTLLM_M31_L1_PREFIX_CAP_RATIO: '1.5'
+        TRTLLM_M31_L1_PREFIX_CAP_SLACK: '4'
+        TRTLLM_M31_L1_PREFIX_MAX_ENTRIES: '8192'
+        TRTLLM_M31_L1_PREFIX_TTL_S: '900'
+        TRTLLM_M31_GEN_TOKEN_ARRAY: '1'
+        TRTLLM_SOLOPT_PREP_HOOKS_ALL_ROLES: '1'
+        TRTLLM_M31_DRAFT_GEN_INIT_WINDOW: '1'
+        MEGAMOE_EXCHANGE_V2: '1'
+        MEGAMOE_L2PF_MB: '32'
+        MEGAMOE_TAIL1: '1'
+        TRTLLM_M31_LMHEAD_TP: '4'
+        TRTLLM_MOONCAKE_KEYS_PY: '1'
+        TRTLLM_MOONCAKE_CARRY: '1'
+        TRTLLM_M31_GEN_FUSE_ROUTE: '1'
+        TRTLLM_M31_GEN_FUSE_ADDNORM: '1'
+        MEGAMOE_L2PF_MODE: prefix
+        TRTLLM_M31_TP2_MSA_FUSED: '1'
+        TRTLLM_M31_D16P_NORM: '1'
+        TRTLLM_M31_D16P_PROD: '1'
+        TRTLLM_M31_D16P_PROD_JIT_DIR: /tmp/d16p_prod_jit-decode
+        TRTLLM_M31_D16P_TAIL_ARGMAX: '1'
+        TRTLLM_M31_D16P_TAIL_GLUE: '1'
+        FLASHINFER_CUBIN_DIR: /opt/flashinfer_cubins
+        TRTLLM_M31_DEP_MXDRAFT: '1'
       args:
-        modeling_v2: auto
-        tensor_parallel_size: 16
-        max_batch_size: 40
+        disable_mm_encoder: false
+        moe_config:
+          backend: MEGAMOE_CUTEDSL
+          max_num_tokens: 112
+        kv_cache_config:
+          free_gpu_memory_fraction: 0.97
+          enable_block_reuse: false
+          event_buffer_max_size: 0
+          host_cache_size: 0
         cuda_graph_config:
           batch_sizes:
           - 1
@@ -716,153 +1444,808 @@ override_disagg_5p1d_dp2_dp16_mtp7_c300:
           - 4
           - 5
           - 6
+          - 7
           - 8
+          - 9
+          - 10
+          - 11
           - 12
-          - 16
+          - 13
+          - 14
+        num_postprocess_workers: 8
+        scheduler_config:
+          capacity_scheduler_policy: MAX_UTILIZATION
+        modeling_v2: 'off'
+        tensor_parallel_size: 16
         moe_expert_parallel_size: 16
+        pipeline_parallel_size: 1
         enable_attention_dp: true
-        attention_dp_config:
-          kv_cache_routing_conversation_affinity: false
-          kv_cache_routing_new_conv_placement: least_tokens
-        sparse_attention_config:
-          indexer_kv_dtype: nvfp4
-          sparse_init_blocks: 0
-          sparse_local_blocks: 1
-        kv_cache_config:
-          enable_block_reuse: false
-          host_cache_size: 0
-        perf_metrics_output_dir: /logs/perf_metrics
-  health_check:
-    max_attempts: 840
-  name: disagg-5p1d-dp2-dp16-mtp7-c300
-override_disagg_7p1d_dp2_dp8_mtp7_c480:
+        max_batch_size: 14
+        max_num_tokens: 2048
+  name: disagg-4p1d-dp4-dp16-mtp7-c600
+override_5p1d_dp4_dp16_mtp7_c950:
+  services:
+  - name: otel-collector
+    type: otel-collector
+    enabled: false
+  - name: mooncake-master
+    type: mooncake-master
+    placement:
+      node: head
+    critical: true
+    args:
+    - --eviction_ratio=0.05
+    - --eviction_high_watermark_ratio=0.9
+    - --default_kv_lease_ttl=2000
+    env:
+      GLOG_logtostderr: '1'
+      GLOG_v: '0'
+    options:
+      store_config:
+        model_key: minimax-m3-1-flash_vv2
+        metadata_server: P2PHANDSHAKE
+        protocol: rdma
+        namespace: trtllm
+        device_name: '@fabric.rdma-devices'
+  - name: m31-mooncake-late-donor
+    command:
+    - bash
+    - -c
+    - |
+      set -o pipefail
+      source /infmax-workspace/benchmarks/check_env.sh || exit 1
+      check_env_vars MC_LATE_DONOR_SETTLE_S MC_LATE_DONOR_MAX_GIB MC_LATE_DONOR_MIN_GIB MC_LATE_DONOR_NUMA_FLOOR_GIB MC_LATE_DONOR_HEAD_EXTRA_GIB MC_LATE_DONOR_CG_MARGIN_GIB MC_LATE_DONOR_OVERHEAD_GIB MC_LATE_DONOR_NICS_PER_NUMA MOONCAKE_PROTOCOL MC_LATE_DONOR_MODE
+      ts() { echo "[$(date +%H:%M:%S)] [m31-late-donor $(hostname -s)] $*"; }
+      settle=${MC_LATE_DONOR_SETTLE_S}
+      cap=${MC_LATE_DONOR_MAX_GIB}
+      minlend=${MC_LATE_DONOR_MIN_GIB}
+      nfloor=${MC_LATE_DONOR_NUMA_FLOOR_GIB}
+      head_extra=${MC_LATE_DONOR_HEAD_EXTRA_GIB}
+      cgmargin=${MC_LATE_DONOR_CG_MARGIN_GIB}
+      overhead=${MC_LATE_DONOR_OVERHEAD_GIB}
+      nicmax=${MC_LATE_DONOR_NICS_PER_NUMA}
+      proto=${MOONCAKE_PROTOCOL}
+      srv=trtllm-serve
+      if [[ "${MC_LATE_DONOR_MODE}" != numa || "$proto" != rdma ]]; then
+          ts "only MC_LATE_DONOR_MODE=numa over rdma is wired here; not lending"
+          exit 1
+      fi
+      master="{infra_ip}:{master_port}"
+      mkdir -p /logs/mooncake
+      ts "frontend healthy; settling ${settle}s before sizing"
+      sleep "$settle"
+      hn=$(hostname -s)
+      # Dynamo's frontend runs on the head node; donors run only on decode nodes.
+      ishead=0
+      declare -A nfree=() nnics=() nlend=()
+      for f in /sys/devices/system/node/node*/meminfo; do
+          k=${f%/meminfo}; k=${k##*node}
+          read -r t fr fp sh an <<< "$(awk '/MemTotal:/{t=$4} /MemFree:/{f=$4} /FilePages:/{fp=$4} /Shmem:/{s=$4} /AnonPages:/{a=$4} END{print t, f, fp, s, a}' "$f")"
+          [[ -n "${t:-}" ]] && (( t > 0 )) || continue
+          ts "before: NUMA $k free $(( fr / 1048576 )) GiB, file $(( fp / 1048576 )) (shmem $(( sh / 1048576 ))), anon $(( an / 1048576 )) of $(( t / 1048576 )) GiB"
+          rec=$(( fp - sh )); (( rec < 0 )) && rec=0
+          nfree[$k]=$(( (fr + rec / 2) / 1048576 ))
+      done
+      for d in /sys/class/infiniband/*; do
+          [[ "$(cat "$d/ports/1/link_layer" 2>/dev/null)" == InfiniBand && "$(cat "$d/ports/1/state" 2>/dev/null)" == *ACTIVE* ]] || continue
+          k=$(cat "$d/device/numa_node" 2>/dev/null); dev=${d##*/}
+          [[ -n "$k" ]] || continue
+          c0=${nnics[$k]:-}
+          if [[ -z "$c0" ]]; then nnics[$k]=$dev; elif (( $(tr ',' '\n' <<< "$c0" | wc -l) < nicmax )); then nnics[$k]="$c0,$dev"; fi
+      done
+      cgmax=0; cgcur=0
+      j=$(awk -F: '{print $3}' /proc/self/cgroup | sed -E 's|(job_[0-9]+)/.*|\1|')
+      a=$(cat "/sys/fs/cgroup$j/memory.max" 2>/dev/null); b=$(cat "/sys/fs/cgroup$j/memory.current" 2>/dev/null)
+      [[ "$a" =~ ^[0-9]+$ ]] && cgmax=$(( a / 1073741824 ))
+      [[ "$b" =~ ^[0-9]+$ ]] && cgcur=$(( b / 1073741824 ))
+      numas=()
+      for k in "${!nnics[@]}"; do [[ -n "${nfree[$k]:-}" ]] && numas+=("$k"); done
+      if (( ${#numas[@]} == 0 )); then ts "no NUMA node with ACTIVE IB NICs; not lending"; exit 0; fi
+      sum=0
+      for k in "${numas[@]}"; do
+          fl=$(( nfloor + ishead * head_extra / ${#numas[@]} ))
+          l=$(( nfree[$k] - fl - overhead )); (( l < 0 )) && l=0
+          nlend[$k]=$l; sum=$(( sum + l ))
+          ts "NUMA $k free ${nfree[$k]} GiB (incl. half the reclaimable file cache), floor $fl, plan $l GiB on ${nnics[$k]}"
+      done
+      limit=$sum
+      if (( cgmax > 0 )); then
+          room=$(( cgmax - cgcur - cgmargin - overhead * ${#numas[@]} ))
+          ts "job cgroup max $cgmax GiB, current $cgcur GiB, room for lending $room GiB (margin $cgmargin)"
+          (( room < limit )) && limit=$room
+      fi
+      (( cap > 0 && cap < limit )) && limit=$cap
+      (( limit < 0 )) && limit=0
+      if (( limit < sum && sum > 0 )); then
+          ts "clamping plan $sum -> $limit GiB"
+          for k in "${numas[@]}"; do nlend[$k]=$(( nlend[$k] * limit / sum )); done
+      fi
+      n=0
+      for k in "${numas[@]}"; do
+          l=${nlend[$k]}
+          if (( l < minlend )); then ts "NUMA $k would lend $l GiB < min $minlend; skip"; continue; fi
+          ts "NUMA $k lending $l GiB (MPOL_BIND $k, NICs ${nnics[$k]})"
+          numactl --membind="$k" --cpunodebind="$k" "$srv" mooncake_donor --master_server_address "$master" \
+              --segment_size "${l}GiB" --protocol "$proto" --device_name "${nnics[$k]}" \
+              --run_dir /logs/mooncake --ready_file "/logs/mooncake/late_donor_${hn}_numa$k.ready" \
+              --stats_interval 60 > "/logs/mooncake/late_donor_${hn}_numa$k.log" 2>&1 &
+          n=$(( n + 1 ))
+      done
+      ts "started $n donor(s); master $master"
+      wait
+    env:
+      MC_LATE_DONOR_MAX_GIB: '415'
+      MC_LATE_DONOR_MODE: numa
+      MC_LATE_DONOR_NUMA_FLOOR_GIB: '32'
+      MC_LATE_DONOR_HEAD_EXTRA_GIB: '40'
+      MC_LATE_DONOR_CG_MARGIN_GIB: '24'
+      MC_LATE_DONOR_SETTLE_S: '30'
+      MOONCAKE_PROTOCOL: rdma
+      MC_LATE_DONOR_MIN_GIB: '32'
+      MC_LATE_DONOR_OVERHEAD_GIB: '2'
+      MC_LATE_DONOR_NICS_PER_NUMA: '2'
+    placement:
+      node: decode
+    start: after_frontend
+    critical: false
   roles:
     prefill:
-      nodes: 4
+      nodes: 5
+      workers: 5
+      gpus: 4
       env:
-        TRTLLM_DISAGG_SHARED_DRAFT_KV: '0'
-        TRTLLM_M31_ADP_RESIZE_GUARD: '1'
-        TRTLLM_M31_CTX_SRF: '1'
-        TRTLLM_M31_CTX_SRF_AGE_ITERS: '128'
-        TRTLLM_M31_PREFILL: '1'
-        TRTLLM_M3_MSA_V1_DECODE: '1'
+        TRTLLM_KV_SEND_SLICE_DEADLINE_S: '30'
+        TRTLLM_M31_KV_SEND_REAP_FIX: '1'
+        TRITON_CACHE_DIR: /tmp/triton-prefill
+        HF_MODULES_CACHE: /tmp/hf_modules-prefill
+        FLASHINFER_WORKSPACE_BASE: /tmp/flashinfer-prefill
+        CUDA_CACHE_PATH: /tmp/cuda_cache-prefill
+        HF_DATASETS_OFFLINE: '1'
+        MIMALLOC_PURGE_DELAY: '0'
+        OMP_NUM_THREADS: '1'
+        TLLM_PROFILE_LOG_RANKS: all
+        TORCHINDUCTOR_CACHE_DIR: /tmp/inductor-prefill
+        TRTLLM_KV_TRANSFER_NUM_THREADS: '8'
+        TRTLLM_SERVE_ENABLE_MSGSPEC: '1'
         MINIMAX_MSA_Q8KV4_V_SCALE_LAYOUT: quad4
-        TORCH_EXTENSIONS_DIR: /tmp/torch_ext-prefill
+        TRTLLM_DISAGG_SHARED_DRAFT_KV: '0'
+        TRTLLM_KV_LAYERWISE_ONBOARD: '1'
+        TRTLLM_M3_MSA_V1_DECODE: '1'
+        TRTLLM_SOLOPT_GEMM_PIN: '1'
+        TRTLLM_SOLOPT_NORM_MXFP8: '1'
+        TRTLLM_SOLOPT_MARKOV_FUSED: '1'
+        TRTLLM_SOLOPT_ROUTER_CAT: '1'
+        TRTLLM_SOLOPT_LMHEAD: '1'
+        TRTLLM_M31_AR_NVFP4: '0'
+        TRTLLM_M31_DECODE_FUSION: '0'
+        TRTLLM_M31_FAST_SAMPLER: '0'
+        TRTLLM_M31_LOWM_GEMM: '1'
+        TRTLLM_M31_MOE_AR: '0'
+        TRTLLM_M31_NO_MIX: '1'
+        TRTLLM_M31_NO_MIX_DECODE_INTERVAL: '1'
+        TRTLLM_M31_PREFILL: '1'
         TRTLLM_M31_PREFILL2: '1'
-        TRTLLM_M31_PREFIX_ROUTE: '1'
-        TRTLLM_M31_ENABLE_DEP2CTX: '1'
-        TRTLLM_M31_DISABLE_DEP2CTX_NORMQ: '1'
-        TRTLLM_M31_MSA_PREWARM_SPLIT_ALL: '1'
-        TRTLLM_M31_ENABLE_DEP2CTX_PROXY_LADDER: '1'
-        TRTLLM_M31_DEQ_I16: '1'
+        TRTLLM_MOONCAKE_CHAIN: '1'
+        TRTLLM_MOONCAKE_CHAIN_ASYNC: '1'
+        TRTLLM_MOONCAKE_CHAIN_COPY: kernel
+        TRTLLM_MOONCAKE_CHAIN_RING_GIB: '24'
+        TRTLLM_MOONCAKE_PUT_THREADS: '6'
+        TRTLLM_MOONCAKE_EXCLUSIVE: '1'
+        TRTLLM_MOONCAKE_EXCL_DELETE_DELAY_S: '3.0'
+        TRTLLM_MOONCAKE_EXCL_DELETE_RETRY_S: '1.5'
+        TRTLLM_MOONCAKE_EXCL_DELETE_TRIES: '4'
+        TRTLLM_MOONCAKE_MASTER_EXTRA_ARGS: --eviction_high_watermark_ratio=0.9 --default_kv_lease_ttl=2000
+        TRTLLM_M31_CTX_SRF: '1'
+        TRTLLM_SOLOPT_MXFP8_SMALLM_TUNE: '1'
+        TRTLLM_SOLOPT_PREP_LEAN: '1'
+        TRTLLM_SOLOPT_PREP_HOOKS: '1'
+        TRTLLM_M31_FMHA_2CTA: '1'
+        TRTLLM_SOLOPT_MMEGA_DIRECT: '1'
+        TRTLLM_SOLOPT_NORM_NVFP4_MOE: '1'
         TRTLLM_M31_CTX_SRF_PROBE: '1'
-        TRTLLM_M31_ENABLE_DEP2CTX_FUSED_PROLOGUE: '1'
-        TRTLLM_M31_SM103_TP2_TARGET: '1'
-        TRTLLM_M31_DISABLE_TOPP_DET: '1'
-        TRTLLM_M31_DISABLE_SOFTMAX_MC: '1'
-        TRTLLM_M31_DISABLE_REJ_MC: '1'
-        TRTLLM_M31_DISABLE_REJ_SLOTS: '1'
+        TRTLLM_KV_ESTIMATION_NO_HOST_TIER: '1'
+        TLLM_PREFIX_TOKEN_CACHE_MAX_CHARS: '268435456'
+        TLLM_PREFIX_TOKEN_CACHE_ENTRIES: '2048'
+        TRTLLM_M31_ADP_PLACE_NEWMATCH: '1'
+        TRTLLM_M31_L1_PREFIX: '1'
+        TRTLLM_M31_L1_PREFIX_CHARS: '32768'
+        TRTLLM_M31_L1_PREFIX_BLOCK: '512'
+        TRTLLM_M31_L1_PREFIX_MIN_CHARS: '1024'
+        TRTLLM_M31_L1_PREFIX_CAP_RATIO: '1.5'
+        TRTLLM_M31_L1_PREFIX_CAP_SLACK: '4'
+        TRTLLM_M31_L1_PREFIX_MAX_ENTRIES: '8192'
+        TRTLLM_M31_L1_PREFIX_TTL_S: '900'
         TRTLLM_M31_CTX_SELECT_JIT: '1'
-        TRTLLM_M31_CTX_INSERT_JIT_DIR: /tmp/ctx-insert-jit
+        TRTLLM_M31_CTX_INSERT_JIT_DIR: /tmp/brbport-ctxins
+        TRTLLM_M31_FI_FP4_QUANT: '1'
+        TRTLLM_M31_FI_MXFP8_QUANT: '1'
+        TRTLLM_M31_FI_MXFP8_QUANT_MIN_ROWS: '8192'
+        TRTLLM_M31_PREFILL2_LPT: '1'
+        TRTLLM_M31_ROUTER_CFG: '1'
+        TRTLLM_M31_CTX_SHARED_EXPERT_STREAM: '1'
+        TRTLLM_ITER_STATS_GPU_MEM_ASYNC_MS: '1000'
+        TRTLLM_M31_CACHE_KV_STATS_LAYOUT: '1'
+        TRTLLM_M31_GEN_TOKEN_ARRAY: '1'
+        TRTLLM_MOONCAKE_KEYS_PY: '1'
+        TRTLLM_MOONCAKE_CARRY: '1'
+        TRTLLM_M31_NVFP4_PROXY_FIX: '1'
+        TRTLLM_M31_K2Q_LPT_COUNT_SORT: skip
+        TRTLLM_M31_CTX_LATE_SCHED: '1'
+        TRTLLM_M31_CTX_SRF_AGE_ITERS: '128'
+        TRTLLM_M31_MSA_CORE_REGS: '1'
+        TRTLLM_M31_MSA_CORE_EXIT: '1'
+        TRTLLM_M31_MSA_C1: '1'
+        TRTLLM_M31_NORM_MXFP8_PREFILL: '1'
+        TRTLLM_M31_MSA_PROXY_LADDER: '1'
+        TRTLLM_M31_MOE_TMA_GATHER: '1'
+        TRTLLM_M31_MOE_FIN_VALID: '1'
+        TRTLLM_M31_MOE_FIN_JIT_DIR: /tmp/m31-moe-fin-jit
+        TRTLLM_M31_MSA_CORE_EPI: '1'
+        MEGAMOE_COMBINE_FORMAT: 32e4m3xe8m0
+        TRTLLM_M31_CTX_SHARED_STREAM_ORDERED_FREE: '1'
+        TRTLLM_M31_MEGAMOE_PRIME_WS: '1'
+        FLASHINFER_CUBIN_DIR: /opt/flashinfer_cubins
       args:
-        modeling_v2: auto
-        tensor_parallel_size: 2
-        max_batch_size: 40
-        max_num_tokens: 16384
-        moe_expert_parallel_size: 2
+        disable_mm_encoder: false
+        moe_config:
+          backend: MEGAMOE_CUTEDSL
+        kv_cache_config:
+          event_buffer_max_size: 0
+          host_cache_size: 158913789952
+        num_postprocess_workers: 8
+        torch_compile_config:
+          enable_fullgraph: true
+          enable_inductor: false
+          enable_piecewise_cuda_graph: true
+          capture_num_tokens:
+          - 1
+          - 512
+          - 1024
+          - 2048
+          enable_userbuffers: true
+          max_num_streams: 3
+        scheduler_config:
+          capacity_scheduler_policy: MAX_UTILIZATION
+        modeling_v2: 'off'
+        kv_connector_config:
+          connector: mooncake-store
+        tensor_parallel_size: 4
+        moe_expert_parallel_size: 4
+        pipeline_parallel_size: 1
         enable_attention_dp: true
+        max_batch_size: 80
+        max_num_tokens: 16384
         attention_dp_config:
           kv_cache_routing_conversation_affinity: true
           kv_cache_routing_new_conv_placement: least_tokens
-        sparse_attention_config:
-          indexer_kv_dtype: nvfp4
-          sparse_init_blocks: 0
-          sparse_local_blocks: 1
-        kv_cache_config:
-          host_cache_size: 200000000000
-        perf_metrics_output_dir: /logs/perf_metrics
-        prefill_cuda_graph_backend: breakable
-        prefill_capture_num_tokens:
-        - 1
-        - 2
-        - 4
-        - 8
-        - 16
-        - 32
-        - 64
-        - 128
-        - 256
-        - 512
-        - 768
-        - 1024
-        - 1280
-        - 1536
-        - 1792
-        - 2048
-        - 2304
-        - 2560
-        - 2816
-        - 3072
+      mooncake_store_config:
+        global_segment_size: 0
+        local_buffer_size: 1073741824
+        role: both
+        transfer_batch_size: 64
+        stage_through_host: false
+        staging_buffer_bytes: 1073741824
+        async_load: true
+        async_load_workers: 2
+        group_blocks: false
+        soft_pin_ttl_ms: 3600000
+        stats_interval: 60.0
     decode:
-      nodes: 2
+      nodes: 4
+      workers: 1
+      gpus: 16
       env:
-        TRTLLM_DISAGG_SHARED_DRAFT_KV: '0'
-        TRTLLM_M31_ADP_RESIZE_GUARD: '1'
-        TRTLLM_KV_TRANSFER_IDLE_POLL_SKIP: '0'
-        TRTLLM_M3_MSA_V1_DECODE: '1'
+        TRTLLM_KV_SEND_SLICE_DEADLINE_S: '30'
+        TRTLLM_M31_KV_SEND_REAP_FIX: '1'
+        TRITON_CACHE_DIR: /tmp/triton-decode
+        HF_MODULES_CACHE: /tmp/hf_modules-decode
+        FLASHINFER_WORKSPACE_BASE: /tmp/flashinfer-decode
+        CUDA_CACHE_PATH: /tmp/cuda_cache-decode
+        HF_DATASETS_OFFLINE: '1'
+        MIMALLOC_PURGE_DELAY: '0'
+        OMP_NUM_THREADS: '1'
+        TLLM_PROFILE_LOG_RANKS: all
+        TORCHINDUCTOR_CACHE_DIR: /tmp/inductor-decode
+        TRTLLM_KV_TRANSFER_NUM_THREADS: '8'
+        TRTLLM_SERVE_ENABLE_MSGSPEC: '1'
+        TRTLLM_SOLOPT_MMEGA_RUNGS: 16,32,48,64,80,96
         MINIMAX_MSA_Q8KV4_V_SCALE_LAYOUT: quad4
-        TORCH_EXTENSIONS_DIR: /tmp/torch_ext-decode
+        TRTLLM_DISAGG_SHARED_DRAFT_KV: '0'
+        TRTLLM_KV_LAYERWISE_ONBOARD: '1'
+        TRTLLM_M3_MSA_V1_DECODE: '1'
+        TRTLLM_SOLOPT_GEMM_PIN: '1'
+        TRTLLM_SOLOPT_NORM_MXFP8: '1'
+        TRTLLM_SOLOPT_MARKOV_FUSED: '1'
+        TRTLLM_SOLOPT_ROUTER_CAT: '1'
+        TRTLLM_SOLOPT_LMHEAD: '1'
+        TRTLLM_M31_AR_NVFP4: '0'
+        TRTLLM_M31_DECODE_FUSION: '0'
+        TRTLLM_M31_FAST_SAMPLER: '0'
         TRTLLM_M31_LOWM_GEMM: '1'
-        TRTLLM_M31_FAST_SAMPLER: '1'
-        TRTLLM_M31_DISABLE_TOPP_DET: '1'
-        TRTLLM_M31_DISABLE_SOFTMAX_MC: '1'
-        TRTLLM_M31_DISABLE_REJ_MC: '1'
-        TRTLLM_M31_DISABLE_REJ_SLOTS: '1'
-        TRTLLM_M31_ENABLE_DEP: '1'
+        TRTLLM_M31_MOE_AR: '0'
+        TRTLLM_M31_PREFILL: '1'
+        TRTLLM_M31_PREFILL2: '1'
+        TRTLLM_MOONCAKE_CHAIN: '1'
+        TRTLLM_MOONCAKE_CHAIN_ASYNC: '1'
+        TRTLLM_MOONCAKE_CHAIN_COPY: kernel
+        TRTLLM_MOONCAKE_CHAIN_RING_GIB: '24'
+        TRTLLM_MOONCAKE_PUT_THREADS: '6'
+        TRTLLM_MOONCAKE_EXCLUSIVE: '1'
+        TRTLLM_MOONCAKE_EXCL_DELETE_DELAY_S: '3.0'
+        TRTLLM_MOONCAKE_EXCL_DELETE_RETRY_S: '1.5'
+        TRTLLM_MOONCAKE_EXCL_DELETE_TRIES: '4'
+        TRTLLM_MOONCAKE_MASTER_EXTRA_ARGS: --eviction_high_watermark_ratio=0.9 --default_kv_lease_ttl=2000
+        TRTLLM_M31_CTX_SRF: '1'
+        TRTLLM_SOLOPT_MXFP8_SMALLM_TUNE: '1'
+        TRTLLM_SOLOPT_PREP_LEAN: '1'
+        TRTLLM_SOLOPT_PREP_HOOKS: '1'
         TRTLLM_M31_FMHA_2CTA: '1'
-        TRTLLM_M31_LOGITS_CAST_VEC: '1'
-        TRTLLM_M31_SPEC_PADDING_ROWFILL: '1'
+        TRTLLM_SOLOPT_MMEGA_DIRECT: '1'
+        TRTLLM_SOLOPT_NORM_NVFP4_MOE: '1'
+        TRTLLM_M31_CTX_SRF_PROBE: '1'
+        TRTLLM_KV_ESTIMATION_NO_HOST_TIER: '1'
+        TLLM_PREFIX_TOKEN_CACHE_MAX_CHARS: '268435456'
+        TLLM_PREFIX_TOKEN_CACHE_ENTRIES: '2048'
         TRTLLM_M31_DECODE_KVFULL_GUARD: '1'
-        TRTLLM_M31_RESV_DEBUG: '1'
-        TRTLLM_M31_SHARED_CORUN: tile128+gate
-        TRTLLM_M31_DENSE_TACTIC_PIN: '1'
-        TRTLLM_M31_PADDING_ONEHOT_NOSYNC: '1'
-        TRTLLM_M31_MOE_PIN_TUNER_SPACE: '1'
-        TRTLLM_M31_MOE_TACTIC_PIN: 512:16,22;768:32,4;1024:32,6;1280:64,1;1536:64,1
-        TRTLLM_M31_DENSE_PREFETCH: '0'
-        TRTLLM_M31_A2A_PUSH_REDUCE: '1'
-        TRTLLM_M31_ROUTER_CHAIN: '1'
-        TRTLLM_M31_FMHA_BALANCE: '1'
+        TRTLLM_M31_ADP_PLACE_NEWMATCH: '1'
+        TRTLLM_M31_L1_PREFIX: '1'
+        TRTLLM_M31_L1_PREFIX_CHARS: '32768'
+        TRTLLM_M31_L1_PREFIX_BLOCK: '512'
+        TRTLLM_M31_L1_PREFIX_MIN_CHARS: '1024'
+        TRTLLM_M31_L1_PREFIX_CAP_RATIO: '1.5'
+        TRTLLM_M31_L1_PREFIX_CAP_SLACK: '4'
+        TRTLLM_M31_L1_PREFIX_MAX_ENTRIES: '8192'
+        TRTLLM_M31_L1_PREFIX_TTL_S: '900'
+        TRTLLM_M31_GEN_TOKEN_ARRAY: '1'
+        TRTLLM_SOLOPT_PREP_HOOKS_ALL_ROLES: '1'
+        TRTLLM_M31_DRAFT_GEN_INIT_WINDOW: '1'
+        MEGAMOE_EXCHANGE_V2: '1'
+        MEGAMOE_L2PF_MB: '32'
+        MEGAMOE_TAIL1: '1'
+        TRTLLM_M31_LMHEAD_TP: '4'
+        TRTLLM_MOONCAKE_KEYS_PY: '1'
+        TRTLLM_MOONCAKE_CARRY: '1'
+        TRTLLM_M31_GEN_FUSE_ROUTE: '1'
+        TRTLLM_M31_GEN_FUSE_ADDNORM: '1'
+        MEGAMOE_L2PF_MODE: prefix
+        FLASHINFER_CUBIN_DIR: /opt/flashinfer_cubins
+        TRTLLM_M31_TP2_MSA_FUSED: '1'
+        TRTLLM_M31_D16P_NORM: '1'
+        TRTLLM_M31_D16P_PROD: '1'
+        TRTLLM_M31_D16P_PROD_JIT_DIR: /tmp/d16p_prod_jit-decode
+        TRTLLM_M31_D16P_TAIL_ARGMAX: '1'
+        TRTLLM_M31_D16P_TAIL_GLUE: '1'
+        TRTLLM_M31_DEP_MXDRAFT: '1'
       args:
-        modeling_v2: auto
-        tensor_parallel_size: 8
-        max_batch_size: 48
+        disable_mm_encoder: false
+        moe_config:
+          backend: MEGAMOE_CUTEDSL
+          max_num_tokens: 96
+        kv_cache_config:
+          free_gpu_memory_fraction: 0.97
+          enable_block_reuse: false
+          event_buffer_max_size: 0
+          host_cache_size: 0
         cuda_graph_config:
           batch_sizes:
           - 1
           - 2
+          - 3
           - 4
+          - 5
+          - 6
+          - 7
           - 8
-          - 16
-          - 20
-          - 24
-          - 28
-          - 32
-          - 40
-          - 48
-        moe_expert_parallel_size: 8
+          - 9
+          - 10
+          - 11
+          - 12
+        num_postprocess_workers: 8
+        scheduler_config:
+          capacity_scheduler_policy: MAX_UTILIZATION
+        modeling_v2: 'off'
+        tensor_parallel_size: 16
+        moe_expert_parallel_size: 16
+        pipeline_parallel_size: 1
         enable_attention_dp: true
-        attention_dp_config:
-          kv_cache_routing_conversation_affinity: false
-          kv_cache_routing_new_conv_placement: least_tokens
-        sparse_attention_config:
-          indexer_kv_dtype: nvfp4
-          sparse_init_blocks: 0
-          sparse_local_blocks: 1
+        max_batch_size: 12
+        max_num_tokens: 2048
+  name: disagg-5p1d-dp4-dp16-mtp7-c950
+override_8p1d_dp4_dp16_mtp7_c1500:
+  services:
+  - name: otel-collector
+    type: otel-collector
+    enabled: false
+  - name: mooncake-master
+    type: mooncake-master
+    placement:
+      node: head
+    critical: true
+    args:
+    - --eviction_ratio=0.05
+    - --eviction_high_watermark_ratio=0.9
+    - --default_kv_lease_ttl=2000
+    env:
+      GLOG_logtostderr: '1'
+      GLOG_v: '0'
+    options:
+      store_config:
+        model_key: minimax-m3-1-flash_vv2
+        metadata_server: P2PHANDSHAKE
+        protocol: rdma
+        namespace: trtllm
+        device_name: '@fabric.rdma-devices'
+  - name: m31-mooncake-late-donor
+    command:
+    - bash
+    - -c
+    - |
+      set -o pipefail
+      source /infmax-workspace/benchmarks/check_env.sh || exit 1
+      check_env_vars MC_LATE_DONOR_SETTLE_S MC_LATE_DONOR_MAX_GIB MC_LATE_DONOR_MIN_GIB MC_LATE_DONOR_NUMA_FLOOR_GIB MC_LATE_DONOR_HEAD_EXTRA_GIB MC_LATE_DONOR_CG_MARGIN_GIB MC_LATE_DONOR_OVERHEAD_GIB MC_LATE_DONOR_NICS_PER_NUMA MOONCAKE_PROTOCOL MC_LATE_DONOR_MODE
+      ts() { echo "[$(date +%H:%M:%S)] [m31-late-donor $(hostname -s)] $*"; }
+      settle=${MC_LATE_DONOR_SETTLE_S}
+      cap=${MC_LATE_DONOR_MAX_GIB}
+      minlend=${MC_LATE_DONOR_MIN_GIB}
+      nfloor=${MC_LATE_DONOR_NUMA_FLOOR_GIB}
+      head_extra=${MC_LATE_DONOR_HEAD_EXTRA_GIB}
+      cgmargin=${MC_LATE_DONOR_CG_MARGIN_GIB}
+      overhead=${MC_LATE_DONOR_OVERHEAD_GIB}
+      nicmax=${MC_LATE_DONOR_NICS_PER_NUMA}
+      proto=${MOONCAKE_PROTOCOL}
+      srv=trtllm-serve
+      if [[ "${MC_LATE_DONOR_MODE}" != numa || "$proto" != rdma ]]; then
+          ts "only MC_LATE_DONOR_MODE=numa over rdma is wired here; not lending"
+          exit 1
+      fi
+      master="{infra_ip}:{master_port}"
+      mkdir -p /logs/mooncake
+      ts "frontend healthy; settling ${settle}s before sizing"
+      sleep "$settle"
+      hn=$(hostname -s)
+      # Dynamo's frontend runs on the head node; donors run only on decode nodes.
+      ishead=0
+      declare -A nfree=() nnics=() nlend=()
+      for f in /sys/devices/system/node/node*/meminfo; do
+          k=${f%/meminfo}; k=${k##*node}
+          read -r t fr fp sh an <<< "$(awk '/MemTotal:/{t=$4} /MemFree:/{f=$4} /FilePages:/{fp=$4} /Shmem:/{s=$4} /AnonPages:/{a=$4} END{print t, f, fp, s, a}' "$f")"
+          [[ -n "${t:-}" ]] && (( t > 0 )) || continue
+          ts "before: NUMA $k free $(( fr / 1048576 )) GiB, file $(( fp / 1048576 )) (shmem $(( sh / 1048576 ))), anon $(( an / 1048576 )) of $(( t / 1048576 )) GiB"
+          rec=$(( fp - sh )); (( rec < 0 )) && rec=0
+          nfree[$k]=$(( (fr + rec / 2) / 1048576 ))
+      done
+      for d in /sys/class/infiniband/*; do
+          [[ "$(cat "$d/ports/1/link_layer" 2>/dev/null)" == InfiniBand && "$(cat "$d/ports/1/state" 2>/dev/null)" == *ACTIVE* ]] || continue
+          k=$(cat "$d/device/numa_node" 2>/dev/null); dev=${d##*/}
+          [[ -n "$k" ]] || continue
+          c0=${nnics[$k]:-}
+          if [[ -z "$c0" ]]; then nnics[$k]=$dev; elif (( $(tr ',' '\n' <<< "$c0" | wc -l) < nicmax )); then nnics[$k]="$c0,$dev"; fi
+      done
+      cgmax=0; cgcur=0
+      j=$(awk -F: '{print $3}' /proc/self/cgroup | sed -E 's|(job_[0-9]+)/.*|\1|')
+      a=$(cat "/sys/fs/cgroup$j/memory.max" 2>/dev/null); b=$(cat "/sys/fs/cgroup$j/memory.current" 2>/dev/null)
+      [[ "$a" =~ ^[0-9]+$ ]] && cgmax=$(( a / 1073741824 ))
+      [[ "$b" =~ ^[0-9]+$ ]] && cgcur=$(( b / 1073741824 ))
+      numas=()
+      for k in "${!nnics[@]}"; do [[ -n "${nfree[$k]:-}" ]] && numas+=("$k"); done
+      if (( ${#numas[@]} == 0 )); then ts "no NUMA node with ACTIVE IB NICs; not lending"; exit 0; fi
+      sum=0
+      for k in "${numas[@]}"; do
+          fl=$(( nfloor + ishead * head_extra / ${#numas[@]} ))
+          l=$(( nfree[$k] - fl - overhead )); (( l < 0 )) && l=0
+          nlend[$k]=$l; sum=$(( sum + l ))
+          ts "NUMA $k free ${nfree[$k]} GiB (incl. half the reclaimable file cache), floor $fl, plan $l GiB on ${nnics[$k]}"
+      done
+      limit=$sum
+      if (( cgmax > 0 )); then
+          room=$(( cgmax - cgcur - cgmargin - overhead * ${#numas[@]} ))
+          ts "job cgroup max $cgmax GiB, current $cgcur GiB, room for lending $room GiB (margin $cgmargin)"
+          (( room < limit )) && limit=$room
+      fi
+      (( cap > 0 && cap < limit )) && limit=$cap
+      (( limit < 0 )) && limit=0
+      if (( limit < sum && sum > 0 )); then
+          ts "clamping plan $sum -> $limit GiB"
+          for k in "${numas[@]}"; do nlend[$k]=$(( nlend[$k] * limit / sum )); done
+      fi
+      n=0
+      for k in "${numas[@]}"; do
+          l=${nlend[$k]}
+          if (( l < minlend )); then ts "NUMA $k would lend $l GiB < min $minlend; skip"; continue; fi
+          ts "NUMA $k lending $l GiB (MPOL_BIND $k, NICs ${nnics[$k]})"
+          numactl --membind="$k" --cpunodebind="$k" "$srv" mooncake_donor --master_server_address "$master" \
+              --segment_size "${l}GiB" --protocol "$proto" --device_name "${nnics[$k]}" \
+              --run_dir /logs/mooncake --ready_file "/logs/mooncake/late_donor_${hn}_numa$k.ready" \
+              --stats_interval 60 > "/logs/mooncake/late_donor_${hn}_numa$k.log" 2>&1 &
+          n=$(( n + 1 ))
+      done
+      ts "started $n donor(s); master $master"
+      wait
+    env:
+      MC_LATE_DONOR_MAX_GIB: '724'
+      MC_LATE_DONOR_MODE: numa
+      MC_LATE_DONOR_NUMA_FLOOR_GIB: '32'
+      MC_LATE_DONOR_HEAD_EXTRA_GIB: '40'
+      MC_LATE_DONOR_CG_MARGIN_GIB: '64'
+      MC_LATE_DONOR_SETTLE_S: '30'
+      MOONCAKE_PROTOCOL: rdma
+      MC_LATE_DONOR_MIN_GIB: '32'
+      MC_LATE_DONOR_OVERHEAD_GIB: '2'
+      MC_LATE_DONOR_NICS_PER_NUMA: '2'
+    placement:
+      node: decode
+    start: after_frontend
+    critical: false
+  roles:
+    prefill:
+      nodes: 8
+      workers: 8
+      gpus: 4
+      env:
+        TRTLLM_KV_SEND_SLICE_DEADLINE_S: '30'
+        TRTLLM_M31_KV_SEND_REAP_FIX: '1'
+        TRITON_CACHE_DIR: /tmp/triton-prefill
+        HF_MODULES_CACHE: /tmp/hf_modules-prefill
+        FLASHINFER_WORKSPACE_BASE: /tmp/flashinfer-prefill
+        CUDA_CACHE_PATH: /tmp/cuda_cache-prefill
+        HF_DATASETS_OFFLINE: '1'
+        MIMALLOC_PURGE_DELAY: '0'
+        OMP_NUM_THREADS: '1'
+        TLLM_PROFILE_LOG_RANKS: all
+        TORCHINDUCTOR_CACHE_DIR: /tmp/inductor-prefill
+        TRTLLM_KV_TRANSFER_NUM_THREADS: '8'
+        TRTLLM_SERVE_ENABLE_MSGSPEC: '1'
+        MINIMAX_MSA_Q8KV4_V_SCALE_LAYOUT: quad4
+        TRTLLM_DISAGG_SHARED_DRAFT_KV: '0'
+        TRTLLM_KV_LAYERWISE_ONBOARD: '1'
+        TRTLLM_M3_MSA_V1_DECODE: '1'
+        TRTLLM_SOLOPT_GEMM_PIN: '1'
+        TRTLLM_SOLOPT_NORM_MXFP8: '1'
+        TRTLLM_SOLOPT_MARKOV_FUSED: '1'
+        TRTLLM_SOLOPT_ROUTER_CAT: '1'
+        TRTLLM_SOLOPT_LMHEAD: '1'
+        TRTLLM_M31_AR_NVFP4: '0'
+        TRTLLM_M31_DECODE_FUSION: '0'
+        TRTLLM_M31_FAST_SAMPLER: '0'
+        TRTLLM_M31_LOWM_GEMM: '1'
+        TRTLLM_M31_MOE_AR: '0'
+        TRTLLM_M31_NO_MIX: '1'
+        TRTLLM_M31_NO_MIX_DECODE_INTERVAL: '1'
+        TRTLLM_M31_PREFILL: '1'
+        TRTLLM_M31_PREFILL2: '1'
+        TRTLLM_MOONCAKE_CHAIN: '1'
+        TRTLLM_MOONCAKE_CHAIN_ASYNC: '1'
+        TRTLLM_MOONCAKE_CHAIN_COPY: kernel
+        TRTLLM_MOONCAKE_CHAIN_RING_GIB: '24'
+        TRTLLM_MOONCAKE_PUT_THREADS: '6'
+        TRTLLM_MOONCAKE_EXCLUSIVE: '1'
+        TRTLLM_MOONCAKE_EXCL_DELETE_DELAY_S: '3.0'
+        TRTLLM_MOONCAKE_EXCL_DELETE_RETRY_S: '1.5'
+        TRTLLM_MOONCAKE_EXCL_DELETE_TRIES: '4'
+        TRTLLM_MOONCAKE_MASTER_EXTRA_ARGS: --eviction_high_watermark_ratio=0.9 --default_kv_lease_ttl=2000
+        TRTLLM_M31_CTX_SRF: '1'
+        TRTLLM_SOLOPT_MXFP8_SMALLM_TUNE: '1'
+        TRTLLM_SOLOPT_PREP_LEAN: '1'
+        TRTLLM_SOLOPT_PREP_HOOKS: '1'
+        TRTLLM_M31_FMHA_2CTA: '1'
+        TRTLLM_SOLOPT_MMEGA_DIRECT: '1'
+        TRTLLM_SOLOPT_NORM_NVFP4_MOE: '1'
+        TRTLLM_M31_CTX_SRF_PROBE: '1'
+        TRTLLM_KV_ESTIMATION_NO_HOST_TIER: '1'
+        TLLM_PREFIX_TOKEN_CACHE_MAX_CHARS: '268435456'
+        TLLM_PREFIX_TOKEN_CACHE_ENTRIES: '2048'
+        TRTLLM_M31_ADP_PLACE_NEWMATCH: '1'
+        TRTLLM_M31_L1_PREFIX: '1'
+        TRTLLM_M31_L1_PREFIX_CHARS: '32768'
+        TRTLLM_M31_L1_PREFIX_BLOCK: '512'
+        TRTLLM_M31_L1_PREFIX_MIN_CHARS: '1024'
+        TRTLLM_M31_L1_PREFIX_CAP_RATIO: '1.5'
+        TRTLLM_M31_L1_PREFIX_CAP_SLACK: '4'
+        TRTLLM_M31_L1_PREFIX_MAX_ENTRIES: '8192'
+        TRTLLM_M31_L1_PREFIX_TTL_S: '900'
+        TRTLLM_M31_CTX_SELECT_JIT: '1'
+        TRTLLM_M31_CTX_INSERT_JIT_DIR: /tmp/brbport-ctxins
+        TRTLLM_M31_FI_FP4_QUANT: '1'
+        TRTLLM_M31_FI_MXFP8_QUANT: '1'
+        TRTLLM_M31_FI_MXFP8_QUANT_MIN_ROWS: '8192'
+        TRTLLM_M31_PREFILL2_LPT: '1'
+        TRTLLM_M31_ROUTER_CFG: '1'
+        TRTLLM_M31_CTX_SHARED_EXPERT_STREAM: '1'
+        TRTLLM_ITER_STATS_GPU_MEM_ASYNC_MS: '1000'
+        TRTLLM_M31_CACHE_KV_STATS_LAYOUT: '1'
+        TRTLLM_M31_GEN_TOKEN_ARRAY: '1'
+        TRTLLM_MOONCAKE_KEYS_PY: '1'
+        TRTLLM_MOONCAKE_CARRY: '1'
+        TRTLLM_M31_NVFP4_PROXY_FIX: '1'
+        TRTLLM_M31_K2Q_LPT_COUNT_SORT: skip
+        TRTLLM_M31_CTX_LATE_SCHED: '1'
+        TRTLLM_M31_CTX_SRF_AGE_ITERS: '128'
+        TRTLLM_M31_MSA_CORE_REGS: '1'
+        TRTLLM_M31_MSA_CORE_EXIT: '1'
+        TRTLLM_M31_MSA_C1: '1'
+        TRTLLM_M31_NORM_MXFP8_PREFILL: '1'
+        TRTLLM_M31_MSA_PROXY_LADDER: '1'
+        TRTLLM_M31_MOE_TMA_GATHER: '1'
+        TRTLLM_M31_MOE_FIN_VALID: '1'
+        TRTLLM_M31_MOE_FIN_JIT_DIR: /tmp/m31-moe-fin-jit
+        TRTLLM_M31_MSA_CORE_EPI: '1'
+        MEGAMOE_COMBINE_FORMAT: 32e4m3xe8m0
+        TRTLLM_M31_CTX_SHARED_STREAM_ORDERED_FREE: '1'
+        TRTLLM_M31_MEGAMOE_PRIME_WS: '1'
+        FLASHINFER_CUBIN_DIR: /opt/flashinfer_cubins
+      args:
+        disable_mm_encoder: false
+        moe_config:
+          backend: MEGAMOE_CUTEDSL
         kv_cache_config:
+          event_buffer_max_size: 0
+          host_cache_size: 158913789952
+        num_postprocess_workers: 8
+        torch_compile_config:
+          enable_fullgraph: true
+          enable_inductor: false
+          enable_piecewise_cuda_graph: true
+          capture_num_tokens:
+          - 1
+          - 512
+          - 1024
+          - 2048
+          enable_userbuffers: true
+          max_num_streams: 3
+        scheduler_config:
+          capacity_scheduler_policy: MAX_UTILIZATION
+        modeling_v2: 'off'
+        kv_connector_config:
+          connector: mooncake-store
+        tensor_parallel_size: 4
+        moe_expert_parallel_size: 4
+        pipeline_parallel_size: 1
+        enable_attention_dp: true
+        max_batch_size: 96
+        max_num_tokens: 16384
+        attention_dp_config:
+          kv_cache_routing_conversation_affinity: true
+          kv_cache_routing_new_conv_placement: least_tokens
+      mooncake_store_config:
+        global_segment_size: 0
+        local_buffer_size: 1073741824
+        role: both
+        transfer_batch_size: 64
+        stage_through_host: false
+        staging_buffer_bytes: 1073741824
+        async_load: true
+        async_load_workers: 2
+        group_blocks: false
+        soft_pin_ttl_ms: 3600000
+        stats_interval: 60.0
+    decode:
+      nodes: 4
+      workers: 1
+      gpus: 16
+      env:
+        TRTLLM_KV_SEND_SLICE_DEADLINE_S: '30'
+        TRTLLM_M31_KV_SEND_REAP_FIX: '1'
+        TRITON_CACHE_DIR: /tmp/triton-decode
+        HF_MODULES_CACHE: /tmp/hf_modules-decode
+        FLASHINFER_WORKSPACE_BASE: /tmp/flashinfer-decode
+        CUDA_CACHE_PATH: /tmp/cuda_cache-decode
+        HF_DATASETS_OFFLINE: '1'
+        MIMALLOC_PURGE_DELAY: '0'
+        OMP_NUM_THREADS: '1'
+        TLLM_PROFILE_LOG_RANKS: all
+        TORCHINDUCTOR_CACHE_DIR: /tmp/inductor-decode
+        TRTLLM_KV_TRANSFER_NUM_THREADS: '8'
+        TRTLLM_SERVE_ENABLE_MSGSPEC: '1'
+        TRTLLM_SOLOPT_MMEGA_RUNGS: 16,32,48,64,80,96,112,128,144,160
+        MINIMAX_MSA_Q8KV4_V_SCALE_LAYOUT: quad4
+        TRTLLM_DISAGG_SHARED_DRAFT_KV: '0'
+        TRTLLM_KV_LAYERWISE_ONBOARD: '1'
+        TRTLLM_M3_MSA_V1_DECODE: '1'
+        TRTLLM_SOLOPT_GEMM_PIN: '1'
+        TRTLLM_SOLOPT_NORM_MXFP8: '1'
+        TRTLLM_SOLOPT_MARKOV_FUSED: '1'
+        TRTLLM_SOLOPT_ROUTER_CAT: '1'
+        TRTLLM_SOLOPT_LMHEAD: '1'
+        TRTLLM_M31_AR_NVFP4: '0'
+        TRTLLM_M31_DECODE_FUSION: '0'
+        TRTLLM_M31_FAST_SAMPLER: '0'
+        TRTLLM_M31_LOWM_GEMM: '1'
+        TRTLLM_M31_MOE_AR: '0'
+        TRTLLM_M31_PREFILL: '1'
+        TRTLLM_M31_PREFILL2: '1'
+        TRTLLM_MOONCAKE_CHAIN: '1'
+        TRTLLM_MOONCAKE_CHAIN_ASYNC: '1'
+        TRTLLM_MOONCAKE_CHAIN_COPY: kernel
+        TRTLLM_MOONCAKE_CHAIN_RING_GIB: '24'
+        TRTLLM_MOONCAKE_PUT_THREADS: '6'
+        TRTLLM_MOONCAKE_EXCLUSIVE: '1'
+        TRTLLM_MOONCAKE_EXCL_DELETE_DELAY_S: '3.0'
+        TRTLLM_MOONCAKE_EXCL_DELETE_RETRY_S: '1.5'
+        TRTLLM_MOONCAKE_EXCL_DELETE_TRIES: '4'
+        TRTLLM_MOONCAKE_MASTER_EXTRA_ARGS: --eviction_high_watermark_ratio=0.9 --default_kv_lease_ttl=2000
+        TRTLLM_M31_CTX_SRF: '1'
+        TRTLLM_SOLOPT_MXFP8_SMALLM_TUNE: '1'
+        TRTLLM_SOLOPT_PREP_LEAN: '1'
+        TRTLLM_SOLOPT_PREP_HOOKS: '1'
+        TRTLLM_M31_FMHA_2CTA: '1'
+        TRTLLM_SOLOPT_MMEGA_DIRECT: '1'
+        TRTLLM_SOLOPT_NORM_NVFP4_MOE: '1'
+        TRTLLM_M31_CTX_SRF_PROBE: '1'
+        TRTLLM_KV_ESTIMATION_NO_HOST_TIER: '1'
+        TLLM_PREFIX_TOKEN_CACHE_MAX_CHARS: '268435456'
+        TLLM_PREFIX_TOKEN_CACHE_ENTRIES: '2048'
+        TRTLLM_M31_DECODE_KVFULL_GUARD: '1'
+        TRTLLM_M31_ADP_PLACE_NEWMATCH: '1'
+        TRTLLM_M31_L1_PREFIX: '1'
+        TRTLLM_M31_L1_PREFIX_CHARS: '32768'
+        TRTLLM_M31_L1_PREFIX_BLOCK: '512'
+        TRTLLM_M31_L1_PREFIX_MIN_CHARS: '1024'
+        TRTLLM_M31_L1_PREFIX_CAP_RATIO: '1.5'
+        TRTLLM_M31_L1_PREFIX_CAP_SLACK: '4'
+        TRTLLM_M31_L1_PREFIX_MAX_ENTRIES: '8192'
+        TRTLLM_M31_L1_PREFIX_TTL_S: '900'
+        TRTLLM_M31_LMHEAD_TP_MCAP: '176'
+        TRTLLM_M31_GEN_TOKEN_ARRAY: '1'
+        TRTLLM_SOLOPT_PREP_HOOKS_ALL_ROLES: '1'
+        TRTLLM_M31_DRAFT_GEN_INIT_WINDOW: '1'
+        MEGAMOE_EXCHANGE_V2: '1'
+        MEGAMOE_L2PF_MB: '32'
+        MEGAMOE_TAIL1: '1'
+        TRTLLM_M31_LMHEAD_TP: '4'
+        TRTLLM_MOONCAKE_KEYS_PY: '1'
+        TRTLLM_MOONCAKE_CARRY: '1'
+        TRTLLM_M31_GEN_FUSE_ROUTE: '1'
+        TRTLLM_M31_GEN_FUSE_ADDNORM: '1'
+        TRTLLM_M31_TP2_MSA_FUSED: '1'
+        TRTLLM_M31_D16P_NORM: '1'
+        TRTLLM_M31_D16P_PROD: '1'
+        TRTLLM_M31_D16P_PROD_JIT_DIR: /tmp/d16p_prod_jit-decode
+        TRTLLM_M31_D16P_TAIL_ARGMAX: '1'
+        TRTLLM_M31_D16P_TAIL_GLUE: '1'
+        FLASHINFER_CUBIN_DIR: /opt/flashinfer_cubins
+        TRTLLM_M31_DEP_MXDRAFT: '1'
+      args:
+        disable_mm_encoder: false
+        moe_config:
+          backend: MEGAMOE_CUTEDSL
+          max_num_tokens: 176
+        kv_cache_config:
+          free_gpu_memory_fraction: 0.97
           enable_block_reuse: false
+          event_buffer_max_size: 0
           host_cache_size: 0
-        perf_metrics_output_dir: /logs/perf_metrics
-  health_check:
-    max_attempts: 840
-  name: disagg-7p1d-dp2-dp8-mtp7-c480
+        cuda_graph_config:
+          batch_sizes:
+          - 1
+          - 2
+          - 3
+          - 4
+          - 5
+          - 6
+          - 7
+          - 8
+          - 9
+          - 10
+          - 11
+          - 12
+          - 13
+          - 14
+          - 15
+          - 16
+          - 17
+          - 18
+          - 19
+          - 20
+          - 21
+          - 22
+        num_postprocess_workers: 8
+        scheduler_config:
+          capacity_scheduler_policy: MAX_UTILIZATION
+        modeling_v2: 'off'
+        tensor_parallel_size: 16
+        moe_expert_parallel_size: 16
+        pipeline_parallel_size: 1
+        enable_attention_dp: true
+        max_batch_size: 22
+        max_num_tokens: 2048
+  name: disagg-8p1d-dp4-dp16-mtp7-c1500
