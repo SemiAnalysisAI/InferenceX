@@ -1965,6 +1965,59 @@ def test_processor_normalizes_dynamo_server_metrics(tmp_path: Path):
     assert any(source["role"] == "prefill" for source in agg["server_metrics"]["sources"])
 
 
+def test_dynamo_vllm_cache_hit_rate_excludes_decode_kv_transfer(tmp_path):
+    """Decode workers report prefill->decode NIXL KV as external_kv_transfer; it is not a cache hit."""
+    result_dir = _write_fixture(tmp_path)
+    artifact = result_dir / "aiperf_artifacts"
+    prefill = {"dynamo_component": "prefill", "worker_id": "p0"}
+    decode = {"dynamo_component": "backend", "worker_id": "d0"}
+
+    def by_source(labels, local_hit, external, compute):
+        return [
+            {"labels": {**labels, "source": "local_cache_hit"}, "stats": {"total": local_hit}},
+            {"labels": {**labels, "source": "external_kv_transfer"}, "stats": {"total": external}},
+            {"labels": {**labels, "source": "local_compute"}, "stats": {"total": compute}},
+        ]
+
+    server_metrics = {
+        "metrics": {
+            "vllm:prefix_cache_hits": {
+                "type": "counter",
+                "series": [
+                    {"labels": prefill, "stats": {"total": 970.0}},
+                    {"labels": decode, "stats": {"total": 0.0}},
+                ],
+            },
+            "vllm:prefix_cache_queries": {
+                "type": "counter",
+                "series": [
+                    {"labels": prefill, "stats": {"total": 1000.0}},
+                    {"labels": decode, "stats": {"total": 1000.0}},
+                ],
+            },
+            "vllm:prompt_tokens_by_source": {
+                "type": "counter",
+                "series": by_source(prefill, 960.0, 10.0, 30.0)
+                + by_source(decode, 0.0, 1000.0, 0.0),
+            },
+        }
+    }
+    with open(artifact / "server_metrics_export.json", "w") as f:
+        json.dump(server_metrics, f)
+
+    agg = _run_processor(
+        result_dir,
+        tmp_path / "out",
+        env_overrides={"FRAMEWORK": "dynamo-vllm", "IS_MULTINODE": "true"},
+    )
+
+    cache = agg["server_metrics"]["cache"]
+    assert cache["gpu_cache_hit_rate"] == pytest.approx(0.96)
+    assert cache["external_cache_hit_rate"] == pytest.approx(0.01)
+    assert cache["overall_cache_hit_rate"] == pytest.approx(0.97)
+    assert cache["prefix_cache_queries"] == pytest.approx(1000.0)
+
+
 @pytest.mark.parametrize(("cached", "router_shared", "expected"), [
     (0.0, 0.55, 0.0),
     (25.0, None, 0.25),
