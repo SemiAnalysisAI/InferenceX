@@ -1,8 +1,11 @@
 schema: 2
-name: glm5.3-fp4-gb300-dynamo-sglang-agentx-agg-mk-tp4-c4-mrr4-mtp3
+name: glm5.3-fp4-gb300-dynamo-sglang-agentx-agg-mk-tp4-c1-mrr1-mtp5
 identity:
   model: {}
   container: {}
+  frameworks:
+    dynamo: 1.8.0
+    sglang: 0.0.0.dev1+g379346cf0
 resources:
   gpu_type: gb300
   gpus_per_node: 4
@@ -34,10 +37,15 @@ roles:
       PIP_BREAK_SYSTEM_PACKAGES: '1'
       PYTHONNOUSERSITE: '1'
       PYTHONUNBUFFERED: '1'
-      PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
-      SGLANG_ENABLE_NV_MEGA_RUNTIME_OPTIMIZATION: '1'
-      SGLANG_TIMEOUT_KEEP_ALIVE: '900'
       TORCH_DISTRIBUTED_DEFAULT_TIMEOUT: '1800'
+      SGLANG_TIMEOUT_KEEP_ALIVE: '900'
+      # The megakernel's NextN draft step reads the replicated embedding table; the flag does not set it.
+      SGLANG_ENABLE_EMBED_REPLICATION: '1'
+      # The GB300 low-latency extensions of sgl-project/sgl-nvidia-mega#102.
+      SGLANG_NVIDIA_MEGAKERNEL_GLM_SM103_LL_EXT: '1'
+      # Sampled verify: one top-p target sample per verify row from one kernel, then the fused chain acceptance.
+      SGLANG_OPT_SPEC_CHAIN_TOPP_SAMPLING: '1'
+      SGLANG_LOG_IDLE_BATCH_STATS: '1'
     args:
       served-model-name: nvidia/GLM-5.3-NVFP4
       trust-remote-code: true
@@ -48,35 +56,41 @@ roles:
       max-prefill-tokens: 8192
       context-length: 1048576
       mem-fraction-static: 0.83
-      # The GLM-5.3 megakernel spec refuses any other KV dtype, DSA decode kernel or MoE runner.
+      enable-hierarchical-cache: true
+      hicache-size: 100
+      hicache-write-policy: write_back
+      hicache-io-backend: direct
+      hicache-mem-layout: page_first_direct
+      bf16-gemm-backend: cutedsl
+      enable-nvidia-megakernel: true
+      # The GLM-5.3 megakernel spec refuses any other KV dtype, page size, DSA decode kernel or MoE runner.
       kv-cache-dtype: fp8_e4m3
+      page-size: 64
       attention-backend: dsa
       dsa-decode-backend: trtllm
       moe-runner-backend: flashinfer_trtllm
       disable-shared-experts-fusion: true
-      enable-nvidia-megakernel: true
-      enable-torch-symm-mem: true
-      speculative-algorithm: NEXTN
+      speculative-algorithm: EAGLE
       speculative-eagle-topk: 1
-      speculative-num-steps: 3
-      speculative-num-draft-tokens: 4
+      speculative-num-steps: 5
+      speculative-num-draft-tokens: 6
+      max-running-requests: 1
+      cuda-graph-max-bs-decode: 1
       reasoning-parser: glm45
       tool-call-parser: glm47
       weight-loader-prefetch-checkpoints: true
       model-loader-extra-config: '{"enable_multithread_load":true}'
       watchdog-timeout: 1800
-      enable-cache-report: true
       enable-metrics: true
-      max-running-requests: 4
-      cuda-graph-max-bs-decode: 4
 health_check:
-  max_attempts: 540
+  max_attempts: 1440
   interval_seconds: 10
 benchmark:
   env:
-    AIPERF_HTTP_TCP_USER_TIMEOUT: '900000'
     AIPERF_HTTP_X_DYNAMO_SESSION_ID_FROM_CORRELATION_ID: 'true'
     AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
+    # The client splits this value on whitespace, so it has none.
+    AIPERF_EXTRA_INPUTS: '{"chat_template_kwargs":{"enable_thinking":true},"temperature":1,"top_p":1.0}'
 services:
   - name: etcd
     type: etcd
