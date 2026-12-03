@@ -75,7 +75,7 @@ base:
         NCCL_DMABUF_ENABLE: '0'
         MORI_IO_ENABLE_NOTIFICATION: '0'
         MORI_IO_QP_MAX_SGE: '2'
-        MORI_RDMA_TC: '104'
+        MORI_RDMA_TC: '@fabric.rdma-tc'
         VLLM_K3_SP_PREFILL: '1'
         AITER_MEGA_MOE_PRELOAD: '1'
         AITER_MEGA_LARGE_M: '1'
@@ -128,7 +128,7 @@ base:
         NCCL_DMABUF_ENABLE: '0'
         MORI_IO_ENABLE_NOTIFICATION: '0'
         MORI_IO_QP_MAX_SGE: '2'
-        MORI_RDMA_TC: '104'
+        MORI_RDMA_TC: '@fabric.rdma-tc'
         PATH: /opt/runtime-venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
         HF_HOME: /hf_hub_cache
         HF_HUB_CACHE: /hf_hub_cache/hub
@@ -141,7 +141,6 @@ base:
       AIPERF_BENCHMARK_GRACE_PERIOD: '30'
       AGENTIC_WARMUP_GRACE_PERIOD: '300'
       AIPERF_FAILED_REQUEST_THRESHOLD: '0.1'
-      AIPERF_DYNAMO_SESSION_TIMEOUT_SECONDS: '1800'
       AIPERF_HTTP_X_SESSION_ID_FROM_CORRELATION_ID: 'true'
       AIPERF_HTTP_X_DYNAMO_SESSION_ID_FROM_CORRELATION_ID: 'true'
       AIPERF_USE_DYNAMO_CONV_AWARE_ROUTING: '0'
@@ -444,7 +443,7 @@ override_1p2d_c64:
         MORI_IO_QP_MAX_SEND_WR: '8192'
         MORI_IO_QP_MAX_CQE: '16384'
         MORI_IO_QP_MAX_SGE: '2'
-        MORI_RDMA_TC: '104'
+        MORI_RDMA_TC: '@fabric.rdma-tc'
         MORI_IO_ENABLE_NOTIFICATION: '0'
         MORI_IO_LOG_LEVEL: info
         UMBP_DRAM_HOST_REGISTER: '1'
