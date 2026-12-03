@@ -48,8 +48,8 @@ verification before the eval. Result metadata records MTP with a native draft.
 ## srt-slurm integration
 
 The shared srt-slurm pin is
-[`9736dd51a`](https://github.com/NVIDIA/srt-slurm/commit/9736dd51a3c4facd93a1c2db169b640a4507823f)
-(`9736dd51a3c4facd93a1c2db169b640a4507823f`, v2.79.0), which includes
+[`26d75be98`](https://github.com/NVIDIA/srt-slurm/commit/26d75be98faec44ada73833ea96d5c49e67996b9)
+(`26d75be98faec44ada73833ea96d5c49e67996b9`, after v3.2.0), which includes
 [NVIDIA/srt-slurm#640](https://github.com/NVIDIA/srt-slurm/pull/640).
 Workers launch through
 `python3 -m tokenspeed.cli serve --headless` with SMG's ZMQ transport.
