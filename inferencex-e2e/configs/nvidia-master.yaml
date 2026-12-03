@@ -4649,24 +4649,21 @@ kimik3.1-fp4-b200-dynamo-vllm-agentic-dspark-tp16:
       - spec-decoding: mtp
         kv-offloading: none
         conc-list: [1]
-        num-nodes: 2
         srt-recipe: agg-tp16-variants.yaml:override_tp16_c1
         power: true
-        worker: { num-worker: 1, tp: 16, pp: 1, dcp-size: 16, ep: 1, dp-attn: false }
+        worker: { num-worker: 1, gpus-per-worker: 16, tp: 16, pp: 1, dcp-size: 16, ep: 1, dp-attn: false }
       - spec-decoding: mtp
         kv-offloading: none
         conc-list: [2]
-        num-nodes: 2
         srt-recipe: agg-tp16-variants.yaml:override_tp16_c2
         power: true
-        worker: { num-worker: 1, tp: 16, pp: 1, dcp-size: 16, ep: 1, dp-attn: false }
+        worker: { num-worker: 1, gpus-per-worker: 16, tp: 16, pp: 1, dcp-size: 16, ep: 1, dp-attn: false }
       - spec-decoding: mtp
         kv-offloading: none
         conc-list: [4]
-        num-nodes: 2
         srt-recipe: agg-tp16-variants.yaml:override_tp16_c4
         power: true
-        worker: { num-worker: 1, tp: 16, pp: 1, dcp-size: 16, ep: 1, dp-attn: false }
+        worker: { num-worker: 1, gpus-per-worker: 16, tp: 16, pp: 1, dcp-size: 16, ep: 1, dp-attn: false }
 
 kimik3.1-fp4-b200-dynamo-sglang-agentic-dflash:
   image: lmsysorg/sglang:dev-kimi-k31-pro@sha256:67fc77d1cbe67de27ca54d874c82757a4844743fea899ea7d0df547e30c2c391
