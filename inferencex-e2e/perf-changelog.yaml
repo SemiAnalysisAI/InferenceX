@@ -13757,4 +13757,4 @@
     - agentic-coding
   description:
     - "Rerun Kimi K3.1 Pro AgentX on GB200 with the translation-adjusted probabilistic-block DSpark calibration from #5335."
-  pr-link: PRLINK_PLACEHOLDER
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5358
