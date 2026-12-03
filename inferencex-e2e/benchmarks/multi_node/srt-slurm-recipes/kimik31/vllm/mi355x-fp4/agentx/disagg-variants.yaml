@@ -86,16 +86,12 @@ base:
         VLLM_ROCM_DCP_KVGATHER_CHUNK_BYTES: '536870912'
         VLLM_ROCM_DCP_AITER_ALLGATHER: '1'
         PATH: /opt/runtime-venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-        HOME: /private-state/k31-clean-home
-        HF_HOME: /private-state/huggingface
-        HF_HUB_CACHE: /private-state/huggingface/hub
+        HF_HOME: /hf_hub_cache
+        HF_HUB_CACHE: /hf_hub_cache/hub
         HF_HUB_OFFLINE: '0'
         NCCL_IB_HCA: '@fabric.rdma-devices'
         NCCL_SOCKET_IFNAME: '@fabric.socket-ifname'
         GLOO_SOCKET_IFNAME: '@fabric.socket-ifname'
-        AITER_JIT_DIR: /private-state/kernel-cache/shardq576-r48/aiter
-        TRITON_CACHE_DIR: /private-state/kernel-cache/shardq576-r48/triton
-        TORCHINDUCTOR_CACHE_DIR: /private-state/kernel-cache/shardq576-r48/inductor
     decode:
       gpus: 8
       args:
@@ -134,16 +130,12 @@ base:
         MORI_IO_QP_MAX_SGE: '2'
         MORI_RDMA_TC: '104'
         PATH: /opt/runtime-venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-        HOME: /private-state/k31-clean-home
-        HF_HOME: /private-state/huggingface
-        HF_HUB_CACHE: /private-state/huggingface/hub
+        HF_HOME: /hf_hub_cache
+        HF_HUB_CACHE: /hf_hub_cache/hub
         HF_HUB_OFFLINE: '0'
         NCCL_IB_HCA: '@fabric.rdma-devices'
         NCCL_SOCKET_IFNAME: '@fabric.socket-ifname'
         GLOO_SOCKET_IFNAME: '@fabric.socket-ifname'
-        AITER_JIT_DIR: /private-state/kernel-cache/shardq576-r48/aiter
-        TRITON_CACHE_DIR: /private-state/kernel-cache/shardq576-r48/triton
-        TORCHINDUCTOR_CACHE_DIR: /private-state/kernel-cache/shardq576-r48/inductor
   benchmark:
     env:
       AIPERF_BENCHMARK_GRACE_PERIOD: '30'
