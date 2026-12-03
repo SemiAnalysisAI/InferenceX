@@ -26,7 +26,7 @@ AL 取决于工作负载：草稿模型的预测在某些领域比其他领域�
 
 对于 Qwen3.5 的 srt-slurm 启动，srt 驱动会运行 `infx/srt_slurm/synthetic_acceptance.py` 连接器，在应用调用方覆盖设置后，根据生成角色的 `speculative-num-steps` 和 `THINKING_MODE` 选择已提交的曲线。验证 token 不计为额外的 MTP 步数。对于采用合成接受的 SGLang MTP 吞吐测试，如果生成角色缺少 `speculative-num-draft-tokens`，或者其值不是等于 `speculative-num-steps + 1` 的整数，连接器会拒绝启动。无需手动设置接受长度。仅评测运行会移除合成设置并使用真实验证。
 
-TokenSpeed MTP 和 DSPARK 配置同样根据 `speculative-num-steps` 自动选择黄金 AL，要求
+TokenSpeed MTP、DFLASH 和 DSPARK 配置同样根据 `speculative-num-steps` 自动选择黄金 AL，要求
 `speculative-num-draft-tokens` 等于步数加一，且 `speculative-eagle-topk: 1`。
 DSPARK 配置设置 `enable-speculative-sampling: true` 时为 `probabilistic` 草稿采样，
 未设置时为 `greedy`；设置了 `speculative-rejection-sample-method` 时以其为验证器。
@@ -34,8 +34,9 @@ DSPARK 配置设置 `enable-speculative-sampling: true` 时为 `probabilistic` �
 `sampling-backend: greedy`，并移除 `enable-speculative-sampling` 和
 `speculative-rejection-sample-method`：greedy 采样器不接受采样验证，合成接受长度也与块验证冲突。
 仅评测和固定序列长度运行会移除该接受长度并进行真实验证：MTP 使用
-`sampling-backend: flashinfer`，DSPARK 保留配置自身与平台相关的验证设置。
-TokenSpeed 连接器接受显式 MTP 和 DSPARK 参数，拒绝其他投机算法和 JSON `speculative-config` 简写。
+`sampling-backend: flashinfer`，DFLASH 使用 `sampling-backend: triton` 和
+`enable-speculative-sampling: true`，DSPARK 保留配置自身与平台相关的验证设置。
+TokenSpeed 连接器接受显式 MTP、DFLASH 和 DSPARK 参数，拒绝其他投机算法和 JSON `speculative-config` 简写。
 
 vLLM 通过合成拒绝采样支持这一策略。例如，EAGLE3 运行可以通过 `synthetic_acceptance_length` 注入所选 YAML 值：
 
@@ -160,11 +161,13 @@ gh workflow run speedbench-al.yml \
 | DeepSeek V4 Pro | MTP | [`deepseek-v4-pro__mtp__native__default-default.yaml`](deepseek-v4-pro__mtp__native__default-default.yaml) |
 | DeepSeek V4 Pro 0813 | DSpark（概率采样草稿） | [`deepseek-v4-pro-0813__dspark__native__probabilistic-default.yaml`](deepseek-v4-pro-0813__dspark__native__probabilistic-default.yaml) |
 | DeepSeek V4.1 Flash | DSpark（概率采样草稿 + 块验证） | [`deepseek-v4.1-flash__dspark__native__probabilistic-block.yaml`](deepseek-v4.1-flash__dspark__native__probabilistic-block.yaml) |
+| Amazon Ergo (MXFP8) | DSpark（概率采样草稿 + 块验证） | [`ergo-mxfp8__dspark__ergo-dspark__probabilistic-block.yaml`](ergo-mxfp8__dspark__ergo-dspark__probabilistic-block.yaml) |
 | Qwen3.5 397B-A17B | MTP | [`qwen3.5-397b-a17b-nvfp4__mtp__native__default-default.yaml`](qwen3.5-397b-a17b-nvfp4__mtp__native__default-default.yaml) |
 | Kimi K3 | DSpark | [`kimi-k3__dspark__kimi-k3-dspark__default-default.yaml`](kimi-k3__dspark__kimi-k3-dspark__default-default.yaml) |
 | Kimi K3 | DSpark（概率采样草稿 + 块验证） | [`kimi-k3__dspark__kimi-k3-dspark__probabilistic-block.yaml`](kimi-k3__dspark__kimi-k3-dspark__probabilistic-block.yaml) |
 | Kimi K3 | DSpark（概率采样草稿） | [`kimi-k3__dspark__kimi-k3-dspark__probabilistic-default.yaml`](kimi-k3__dspark__kimi-k3-dspark__probabilistic-default.yaml) |
 | Kimi K3.1 Pro | DSpark（概率采样草稿 + 块验证） | [`kimi-k3.1-pro__dspark__kimi-k3.1-pro-dspark__probabilistic-block.yaml`](kimi-k3.1-pro__dspark__kimi-k3.1-pro-dspark__probabilistic-block.yaml) |
+| Kimi K3.1 Pro | DSpark（概率采样草稿 + 块验证，fp8 草稿 KV） | [`kimi-k3.1-pro__dspark__kimi-k3.1-pro-dspark__probabilistic-block__draft-kv-fp8.yaml`](kimi-k3.1-pro__dspark__kimi-k3.1-pro-dspark__probabilistic-block__draft-kv-fp8.yaml) |
 | Kimi K3.1 Pro | DFLASH（RadixArk 草稿 + 块验证） | [`kimi-k3.1-pro__dflash__kimi-k3.1-dflash2-preview__default-block.yaml`](kimi-k3.1-pro__dflash__kimi-k3.1-dflash2-preview__default-block.yaml) |
 | MiniMax-M3 | EAGLE3 | [`minimax-m3__eagle3__minimax-m3-eagle3__default-default.yaml`](minimax-m3__eagle3__minimax-m3-eagle3__default-default.yaml) |
 | MiniMax-M3 | EAGLE3（GQA） | [`minimax-m3__eagle3__minimax-m3-eagle3-gqa__default-default.yaml`](minimax-m3__eagle3__minimax-m3-eagle3-gqa__default-default.yaml) |
@@ -178,17 +181,17 @@ gh workflow run speedbench-al.yml \
 
 - 不要在 SRT 方案、主配置或启动器中硬编码合成接受长度，也不要手动添加 `SYNTHETIC_ACCEPTANCE_LENGTH`、vLLM `synthetic_acceptance_length`、SGLang `SGLANG_SIMULATE_ACC_LEN` 或 TRT-LLM `TLLM_SPEC_DECODE_FORCE_NUM_ACCEPTED_TOKENS` 设置。上文的引擎示例展示的是连接器注入的内容，而不是方案应设置的内容。
 - 通过 srt 驱动（`infx/launch/drivers/srt/`）提交方案。它会运行 [`infx/srt_slurm` 连接器](../srt_slurm/synthetic_acceptance.py)，以原生 SRT `--set` / `--unset` 覆盖应用设置。直接调用上游 `srtctl` 会跳过这一选择。
-- 在方案中显式保留投机方法、draft 模型、draft token 数和相关采样设置。连接器会在调用方覆盖之后，把生成角色（decode，否则为 aggregated）的设置与 `MODEL_PREFIX` 和 `THINKING_MODE` 组合来选择曲线。Kimi DSpark 需将 `draft_sample_method` 设为 `greedy` 或 `probabilistic`。
+- 在方案中显式保留投机方法、draft 模型、draft token 数和相关采样设置。连接器会在调用方覆盖之后，把生成角色（decode，否则为 aggregated）的设置与 `MODEL_PREFIX` 和 `THINKING_MODE` 组合来选择曲线。Kimi DSpark 需将 `draft_sample_method` 设为 `greedy` 或 `probabilistic`；TRT-LLM DSpark 的 `speculative_config` 设置 `use_rejection_sampling: true` 时为 `probabilistic` 草稿采样，未设置时为 `greedy`。
 - 仅评测和非 AgentX 运行使用真实验证，连接器会移除陈旧的合成设置。非投机角色不会收到模拟设置。`RUN_EVAL` 不会关闭吞吐部分的模拟。
 - 缺少黄金曲线或 draft 长度未测量时，会在提交前失败。新组合应补充实测黄金数据，而不是使用猜测或硬编码的长度。
 
 ## 曲线身份与命名
 
-每个曲线文件命名为 `<model>__<method>__<draft>__<draft_sample>-<verify>.yaml`：曲线的模型键、方法（模型原生头为 `mtp`，以及 `eagle3`、`dspark`、`dflash`）、草稿模型（`native` 或草稿模型名），以及收集脚本设置的草稿采样器和验证器（沿用引擎默认值时为 `default`）。
+每个曲线文件命名为 `<model>__<method>__<draft>__<draft_sample>-<verify>.yaml`：曲线的模型键、方法（模型原生头为 `mtp`，以及 `eagle3`、`dspark`、`dflash`）、草稿模型（`native` 或草稿模型名），以及收集脚本设置的草稿采样器和验证器（沿用引擎默认值时为 `default`）。按 `draft_kv_cache_dtype` 选择的曲线在末尾加 `__draft-kv-<dtype>`。
 
 [`identities.yaml`](identities.yaml) 为每条曲线提供两个块。新曲线合并前必须同时具备二者；测试会据此检查每个文件名。
 
-`select` 决定哪些运行使用该曲线。`curve_name` 返回最具体的匹配曲线（声明 `draft_family`、`draft_sample`、`verify` 最多的那条），没有匹配或最具体的多条并列时报错。
+`select` 决定哪些运行使用该曲线。`curve_name` 返回最具体的匹配曲线（声明 `draft_family`、`draft_sample`、`verify`、`draft_kv_cache_dtype` 最多的那条），没有匹配或最具体的多条并列时报错。
 
 | 键 | 含义 |
 | --- | --- |
@@ -197,6 +200,7 @@ gh workflow run speedbench-al.yml \
 | `draft_family` | 仅在同一模型的曲线因草稿模型而不同时设置：草稿模型名含 `gqa` 时为 `gqa`，否则为 `default` |
 | `draft_sample` | 仅在同一模型的曲线因草稿采样器而不同时设置：运行的 `draft_sample_method` 必须与之相等 |
 | `verify` | 仅在同一模型的曲线因验证器而不同时设置：`standard`、`block` 或 `relaxed`。运行的验证器按审计相同的方式读取；未知验证器（ATOM、TileRT）不会匹配设置了 `verify` 的曲线 |
+| `draft_kv_cache_dtype` | 仅在同一模型的曲线因草稿 KV cache dtype 而不同时设置：运行的 vLLM speculative config 中归一化后的 `kv_cache_dtype` 必须与之相等（`fp8_e4m3` 即 `fp8`）。未设置该项的运行选择不含此键的曲线 |
 
 `collection` 记录曲线的测量方式：`engine`、`draft`、`draft_sample`（`greedy`、`probabilistic`）、`verify`（`standard`、`block`、`relaxed`）、`adaptive`、`topology`（`chain`、`tree-topk<N>`）、`draft_precision`（草稿权重的量化方式）、`draft_kv_cache_dtype` 和 `kv_cache_dtype`（目标模型的）。`provisional: true` 表示该曲线并非针对该模型测量。每项为 `{value, source}`：
 
@@ -226,7 +230,7 @@ python -m infx.golden_al_distribution lookup qwen3.5 mtp 3          # 3.39（默
 python -m infx.golden_al_distribution lookup kimik3 dspark 7 --draft-sample-method probabilistic --json
 ```
 
-`lookup` 接受 InferenceX 模型前缀、引擎的方法名（`mtp`、`eagle`、`nextn`、`eagle3`、`dspark`、`dflash`）以及 `num_speculative_tokens`。`--draft-model` 用于选择 MiniMax GQA 曲线，`--draft-sample-method` 用于在两条 Kimi DSpark 曲线之间选择。缺少曲线或数值时以非零状态退出，与启动时的失败方式一致。
+`lookup` 接受 InferenceX 模型前缀、引擎的方法名（`mtp`、`eagle`、`nextn`、`eagle3`、`dspark`、`dflash`）以及 `num_speculative_tokens`。`--draft-model` 用于选择 MiniMax GQA 曲线，`--draft-sample-method` 用于在两条 Kimi DSpark 曲线之间选择，`--draft-kv-cache-dtype fp8` 选择以 fp8 草稿 KV cache 收集的曲线。缺少曲线或数值时以非零状态退出，与启动时的失败方式一致。
 
 ## 主要参考资料
 

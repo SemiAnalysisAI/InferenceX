@@ -14,6 +14,7 @@ _ROOT_KEYS = {
     1: {"schema_version", "model", "generation", "prompts", "sets", "reference"},
     2: {"schema_version", "model", "generation", "prompts", "sets", "fairness"},
 }
+_AUDIO_GENERATION = {"audio_flow_shift", "audio_sample_rate_hz", "audio_channels"}
 
 
 def canonical_json_bytes(value: Any) -> bytes:
@@ -95,13 +96,98 @@ def _validate_set(set_id: str, prompt_set: Any, prompts: dict[str, Any], version
             raise ValueError(f"{where}.warmup_case must be disjoint from measurements")
 
 
+def _validate_fairness(value: Any, generation: dict[str, Any], model: dict[str, Any]) -> None:
+    # A silent model declares no audio anywhere; a model without reference clips names no
+    # reference implementation.
+    audio = bool(_AUDIO_GENERATION & generation.keys())
+    optional = {"reference_identity"} & value.keys() if isinstance(value, dict) else set()
+    fairness = _fields(value, "fairness", {"schedule", "encoding", "conditioning_cache"} | optional)
+    schedule_pairs = [
+        ("denoising_updates", "num_inference_steps"),
+        ("video_flow_shift", "flow_shift"),
+    ]
+    if audio:
+        schedule_pairs.append(("audio_flow_shift", "audio_flow_shift"))
+    schedule = _fields(
+        fairness["schedule"],
+        "fairness.schedule",
+        {"sigma_points"} | {key for key, _ in schedule_pairs},
+    )
+    _integer(schedule["sigma_points"], "fairness.schedule.sigma_points", minimum=2)
+    _integer(schedule["denoising_updates"], "fairness.schedule.denoising_updates", minimum=1)
+    if schedule["sigma_points"] != schedule["denoising_updates"] + 1 or any(
+        schedule[key] != generation.get(name) for key, name in schedule_pairs
+    ):
+        raise ValueError(
+            "fairness.schedule must match the generation request and terminal sigma point"
+        )
+    audio_properties = ["audio_sample_rate_hz", "audio_channels"] if audio else []
+    texts = ["video_codec", "preset", "pixel_format"] + (["audio_codec"] if audio else [])
+    integers = ["crf", *audio_properties]
+    encoding = _fields(fairness["encoding"], "fairness.encoding", {*texts, *integers})
+    for key in texts:
+        _text(encoding[key], f"fairness.encoding.{key}")
+    for key in integers:
+        _integer(encoding[key], f"fairness.encoding.{key}", minimum=1)
+    if any(encoding[key] != generation.get(key) for key in audio_properties):
+        raise ValueError("fairness.encoding audio properties must match generation")
+    if fairness["conditioning_cache"] != "disabled_across_requests":
+        raise ValueError("fairness.conditioning_cache must declare disabled_across_requests")
+    if not optional:
+        return
+    identity = _fields(
+        fairness["reference_identity"],
+        "fairness.reference_identity",
+        {
+            "implementation",
+            "minimax_code_revision",
+            "diffusers_revision",
+            "model_revision",
+            "rng_policy",
+        },
+    )
+    for key in ("minimax_code_revision", "diffusers_revision", "model_revision"):
+        if not isinstance(identity[key], str) or not _REVISION.fullmatch(identity[key]):
+            raise ValueError(f"fairness.reference_identity.{key} must be a 40-character commit")
+    if identity["model_revision"] != model["revision"]:
+        raise ValueError("fairness.reference_identity.model_revision must match model")
+    for key in ("implementation", "rng_policy"):
+        _text(identity[key], f"fairness.reference_identity.{key}")
+
+
+def _validate_workload_size(size: Any, generation: dict[str, Any]) -> None:
+    where = "workload_size"
+    _fields(size, where, {"latent_frames", "latent_tokens_audio", "guidance_branches", "model"})
+    model = _fields(
+        size["model"],
+        f"{where}.model",
+        {"latent_patch_pixels", "dit_weights_per_token", "attention_width", "layers"},
+    )
+    _integer(size["latent_frames"], f"{where}.latent_frames", minimum=1)
+    _integer(size["latent_tokens_audio"], f"{where}.latent_tokens_audio", minimum=0)
+    _integer(size["guidance_branches"], f"{where}.guidance_branches", minimum=1)
+    # Classifier-free guidance adds the unconditional pass only when its scale exceeds 1.
+    for key in ("guidance_scale", "guidance_scale_2"):
+        if key in generation and size["guidance_branches"] != (2 if generation[key] > 1 else 1):
+            raise ValueError(
+                f"{where}.guidance_branches must be 2 when generation.{key} exceeds 1, else 1"
+            )
+    for key, value in model.items():
+        _integer(value, f"{where}.model.{key}", minimum=1)
+    _integer(generation.get("num_inference_steps"), "generation.num_inference_steps", minimum=1)
+    for key in ("width", "height"):
+        _integer(generation.get(key), f"generation.{key}", minimum=1)
+        if generation[key] % model["latent_patch_pixels"]:
+            raise ValueError(f"generation.{key} must divide by {where}.model.latent_patch_pixels")
+
+
 def load_spec(path: str | Path) -> dict[str, Any]:
     """Parse and validate a spec file; raise ValueError naming the first bad field."""
     spec = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
     version = spec.get("schema_version") if isinstance(spec, dict) else None
     if type(version) is not int or version not in _ROOT_KEYS:
         raise ValueError(f"schema_version must be one of {sorted(_ROOT_KEYS)}")
-    _fields(spec, "spec", _ROOT_KEYS[version])
+    _fields(spec, "spec", _ROOT_KEYS[version] | ({"workload_size"} & spec.keys()))
     model = _fields(spec["model"], "model", {"id", "revision"})
     _text(model["id"], "model.id")
     if not isinstance(model["revision"], str) or not _REVISION.fullmatch(model["revision"]):
@@ -131,82 +217,11 @@ def load_spec(path: str | Path) -> dict[str, Any]:
         _validate_set(set_id, prompt_set, prompts, version)
 
     if version == 2:
-        fairness = _fields(
-            spec["fairness"],
-            "fairness",
-            {"schedule", "encoding", "conditioning_cache", "reference_identity"},
-        )
-        schedule = _fields(
-            fairness["schedule"],
-            "fairness.schedule",
-            {
-                "sigma_points",
-                "denoising_updates",
-                "video_flow_shift",
-                "audio_flow_shift",
-            },
-        )
-        _integer(schedule["sigma_points"], "fairness.schedule.sigma_points", minimum=2)
-        _integer(
-            schedule["denoising_updates"],
-            "fairness.schedule.denoising_updates",
-            minimum=1,
-        )
-        if schedule["sigma_points"] != schedule["denoising_updates"] + 1 or any(
-            schedule[key] != generation[name]
-            for key, name in (
-                ("denoising_updates", "num_inference_steps"),
-                ("video_flow_shift", "flow_shift"),
-                ("audio_flow_shift", "audio_flow_shift"),
-            )
-        ):
-            raise ValueError(
-                "fairness.schedule must match the generation request and terminal sigma point"
-            )
-        encoding = _fields(
-            fairness["encoding"],
-            "fairness.encoding",
-            {
-                "video_codec",
-                "preset",
-                "crf",
-                "pixel_format",
-                "audio_codec",
-                "audio_sample_rate_hz",
-                "audio_channels",
-            },
-        )
-        for key in ("video_codec", "preset", "pixel_format", "audio_codec"):
-            _text(encoding[key], f"fairness.encoding.{key}")
-        for key in ("crf", "audio_sample_rate_hz", "audio_channels"):
-            _integer(encoding[key], f"fairness.encoding.{key}", minimum=1)
-        if any(
-            encoding[key] != generation[key] for key in ("audio_sample_rate_hz", "audio_channels")
-        ):
-            raise ValueError("fairness.encoding audio properties must match generation")
-        if fairness["conditioning_cache"] != "disabled_across_requests":
-            raise ValueError("fairness.conditioning_cache must declare disabled_across_requests")
-        identity = _fields(
-            fairness["reference_identity"],
-            "fairness.reference_identity",
-            {
-                "implementation",
-                "minimax_code_revision",
-                "diffusers_revision",
-                "model_revision",
-                "rng_policy",
-            },
-        )
-        for key in ("minimax_code_revision", "diffusers_revision", "model_revision"):
-            if not isinstance(identity[key], str) or not _REVISION.fullmatch(identity[key]):
-                raise ValueError(f"fairness.reference_identity.{key} must be a 40-character commit")
-        if identity["model_revision"] != model["revision"]:
-            raise ValueError("fairness.reference_identity.model_revision must match model")
-        for key in ("implementation", "rng_policy"):
-            _text(identity[key], f"fairness.reference_identity.{key}")
-
+        _validate_fairness(spec["fairness"], generation, model)
     elif not isinstance(spec["reference"], dict):
         raise ValueError("reference must be a mapping")
+    if "workload_size" in spec:
+        _validate_workload_size(spec["workload_size"], generation)
     return spec
 
 
@@ -265,6 +280,31 @@ def plan_for(
     if (plan["repetitions"], plan["warmup_runs"]) != counts:
         plan["plan_id"] += f"-r{plan['repetitions']}-w{plan['warmup_runs']}"
     return plan
+
+
+def workload_size(spec: dict[str, Any]) -> dict[str, Any]:
+    """One clip's latent tokens, DiT forward passes and estimated DiT FLOPs, with their inputs."""
+    if "workload_size" not in spec:
+        raise ValueError("the spec declares no workload_size")
+    declared, generation = spec["workload_size"], spec["generation"]
+    model = declared["model"]
+    patch = model["latent_patch_pixels"]
+    video = (
+        declared["latent_frames"] * (generation["width"] // patch) * (generation["height"] // patch)
+    )
+    tokens = video + declared["latent_tokens_audio"]
+    passes = generation["num_inference_steps"] * declared["guidance_branches"]
+    per_pass = (
+        2 * tokens * model["dit_weights_per_token"]
+        + 4 * tokens**2 * model["attention_width"] * model["layers"]
+    )
+    return {
+        **declared,
+        "latent_tokens_video": video,
+        "latent_tokens": tokens,
+        "dit_forward_passes": passes,
+        "dit_flops_per_clip": passes * per_pass,
+    }
 
 
 def plan_sha256(plan: dict[str, Any]) -> str:
