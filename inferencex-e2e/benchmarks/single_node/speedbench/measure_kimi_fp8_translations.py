@@ -16,10 +16,13 @@ def measured_prompts():
         path = hf_hub_download(repo, filename, repo_type="dataset", revision=rev)
         return pq.read_table(path).to_pylist()
 
-    speed = read("nvidia/SPEED-Bench", "fa4e669bee2a4393c56aa8ed05a7c667897f9590",
+    speed = read("nvidia/SPEED-Bench", "454f88454792dfa3ccfd7ef15fff248efde44cd1",
                  "qualitative/test-00000-of-00001.parquet")
     coding = [r for r in speed if r["category"] == "coding"]
     assert len(coding) == 80
+    prepared = {r["question_id"]:r["prompt"] for r in map(json.loads,Path(os.environ["FP8_PROMPTS"]).read_text().splitlines())}
+    for r in coding:
+        r["turns"] = [prepared[r["question_id"]]]
     digest = hashlib.sha256(json.dumps([r["turns"][0] for r in coding], ensure_ascii=False).encode()).hexdigest()
     assert digest == "6f1845452f1cfbc1930ea779ba6c3d5b437a9d5853eca199dd9b7619b20a0c18", digest
     hep = {}
