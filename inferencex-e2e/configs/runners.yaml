@@ -539,6 +539,9 @@ clusters:
                               mlx5_11:1]
           rdma-gid-index: 3
         job-tag: b200
+        # PR #5356 sweep 47018548278: all 8 multi-node jobs on the c005+c006 pair failed in
+        # torch.distributed rendezvous (15/16 clients joined, gloo send timeouts); other pairs passed.
+        multi-node-exclude: [im-b200-c005, im-b200-c006]
         default-time-limit: "4:00:00"
         single-node-models: staged
         container-aliases: [dynamo-vllm, dynamo-sglang, dynamo-trtllm, sglang-v0.5.11-cu130]
