@@ -10543,7 +10543,7 @@ qwen3.8next-fp4-b300-tokenspeed-agentic-mtp:
       - { gpus-per-worker: 1, tp: 1, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: kvstore }, conc-list: [108], srt-recipe: agg-variants.yaml:override_tp1_c108 }
 
 minimaxm31flash-fp4-gb300-dynamo-sglang-agentic-dspark-disagg-x1126-h0:
-  image: lmsysorg/sglang-staging:nightly-cu134-20261121-5f5ef46-arm64-r10@sha256:e94cf73cc7ac740181523be200aaccc0b19c6817f96b7adc70d41450e7ae23bc
+  image: lmsysorg/sglang-staging:nightly-cu134-20261121-5f5ef46-arm64-r11@sha256:456679af2d24dfb5588aaa72fdee92885a4a8e91a738d598e778d280601b9bb5
   model: MiniMaxAI/MiniMax-M3.1-Flash
   model-prefix: minimaxm31flash
   runner: cluster:gb300-nv
@@ -10566,7 +10566,7 @@ minimaxm31flash-fp4-gb300-dynamo-sglang-agentic-dspark-disagg-x1126-h0:
         decode: { num-worker: 1, gpus-per-worker: 16, tp: 16, ep: 16, dp-attn: true }
 
 minimaxm31flash-fp4-gb300-dynamo-sglang-agentic-dspark-disagg-x1126-h5:
-  image: lmsysorg/sglang-staging:nightly-cu134-20261121-5f5ef46-arm64-r10@sha256:e94cf73cc7ac740181523be200aaccc0b19c6817f96b7adc70d41450e7ae23bc
+  image: lmsysorg/sglang-staging:nightly-cu134-20261121-5f5ef46-arm64-r11@sha256:456679af2d24dfb5588aaa72fdee92885a4a8e91a738d598e778d280601b9bb5
   model: MiniMaxAI/MiniMax-M3.1-Flash
   model-prefix: minimaxm31flash
   runner: cluster:gb300-nv
@@ -10588,8 +10588,8 @@ minimaxm31flash-fp4-gb300-dynamo-sglang-agentic-dspark-disagg-x1126-h5:
         prefill: { num-worker: 4, gpus-per-worker: 4, tp: 4, ep: 4, dp-attn: true }
         decode: { num-worker: 1, gpus-per-worker: 16, tp: 16, ep: 16, dp-attn: true }
 
-minimaxm31flash-fp4-gb300-dynamo-sglang-agentic-dspark-disagg-x1126-h8:
-  image: lmsysorg/sglang-staging:nightly-cu134-20261121-5f5ef46-arm64-r10@sha256:e94cf73cc7ac740181523be200aaccc0b19c6817f96b7adc70d41450e7ae23bc
+minimaxm31flash-fp4-gb300-dynamo-sglang-agentic-dspark-disagg-x1126-h5d:
+  image: lmsysorg/sglang-staging:nightly-cu134-20261121-5f5ef46-arm64-r11@sha256:456679af2d24dfb5588aaa72fdee92885a4a8e91a738d598e778d280601b9bb5
   model: MiniMaxAI/MiniMax-M3.1-Flash
   model-prefix: minimaxm31flash
   runner: cluster:gb300-nv
@@ -10605,8 +10605,8 @@ minimaxm31flash-fp4-gb300-dynamo-sglang-agentic-dspark-disagg-x1126-h8:
     - search-space:
       - spec-decoding: mtp
         kv-offloading: dram
-        kv-offload-backend: { name: linker-x1126-h8 }
+        kv-offload-backend: { name: linker-x1126-h5d }
         conc-list: [680]
-        srt-recipe: disagg-variants.yaml:override_4p_dep4_dep16_si20_linker_x1126_ph8
+        srt-recipe: disagg-variants.yaml:override_4p_dep4_dep16_si20_linker_x1126_ph5d
         prefill: { num-worker: 4, gpus-per-worker: 4, tp: 4, ep: 4, dp-attn: true }
         decode: { num-worker: 1, gpus-per-worker: 16, tp: 16, ep: 16, dp-attn: true }

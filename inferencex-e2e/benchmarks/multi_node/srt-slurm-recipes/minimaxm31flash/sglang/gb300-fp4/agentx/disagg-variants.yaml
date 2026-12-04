@@ -1253,3 +1253,21 @@ override_4p_dep4_dep16_si20_linker_x1126_s4:
         <<: *gb300-x1126-pc-prefill-args
         unified-cache-external-linker-config: '{"load_mode":"prefetch","enable_group_semantics":false,"lease_on_put":true,"exists_probe_pages":64,"renew_prefix_on_lookup":true}'
     decode: *gb300-x1126-r1-decode
+
+# ph5 with each decode GPU lending 40 GiB as well.
+override_4p_dep4_dep16_si20_linker_x1126_ph5d:
+  name: minimaxm31flash-fp4-gb300-dynamo-sglang-agentx-disagg-4p-dep4-dep16-si20-linker-x1126-ph5d
+  services: *gb300-x1126-hb-services
+  roles:
+    prefill:
+      nodes: 4
+      env:
+        <<: *gb300-linker-prefill-env
+        MOONCAKE_GLOBAL_SEGMENT_SIZE: 200gb
+        MOONCAKE_HBM_SEGMENT_SIZE: 116gb
+        MC_STORE_CLIENT_METRIC_INTERVAL: "60"
+        MC_TE_METRIC: "1"
+        MC_TE_METRIC_INTERVAL_SECONDS: "60"
+        SGLANG_LINKER_PREFETCH_HOLD_RATIO: "0.5"
+      args: *gb300-x1126-pc-prefill-args
+    decode: *gb300-x1126-r1-decode
