@@ -13835,6 +13835,6 @@
   scenario-type:
     - agentic-coding
   description:
-    - "Concurrency 16 and 24: num_speculative_tokens 4 -> 5, with the decode capture sizes regenerated as multiples of 6 up to max-num-seqs x 6 (48 at concurrency 16, 78 at concurrency 24)."
+    - "Concurrency 16, 24 and 32: num_speculative_tokens 4 -> 5, with the decode capture sizes regenerated as multiples of 6 up to max-num-seqs x 6 (48 at concurrency 16, 78 at concurrency 24, 120 at concurrency 32)."
     - "Image, points, max-num-seqs, the draft model, its revision, attention backend and fp8 KV cache, and every other server argument and environment variable are unchanged."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
