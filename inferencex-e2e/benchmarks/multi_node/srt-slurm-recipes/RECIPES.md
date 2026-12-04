@@ -12,7 +12,7 @@ Store every recipe at `<model-prefix>/<engine>/<gpu>-<precision>/<workload>/<rec
 
 ```text
 dsr1/sglang/b200-fp4/8k1k/disagg-stp-mtp-variants.yaml
-glm5.2/sglang/h200-fp8/agentx/disagg-1p1d-pcp8-tp8-dp8-mtp6-hicache.yaml
+glm5.3/tilert/mi355x-fp8/agentx/disagg-1p1d-tp8-mtp.yaml
 glm5.2/trtllm/gb300-fp4/agentx/disagg-variants.yaml
 ```
 
