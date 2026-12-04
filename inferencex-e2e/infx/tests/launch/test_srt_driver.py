@@ -23,6 +23,7 @@ from infx.launch.drivers.srt.checkout import CPU_POWER_EXPORTER_RELEASE
 from infx.launch.drivers.srt.lanes import LaneMount, SrtLane
 from infx.launch.drivers.srt.models import Override
 from infx.launch.policy import LaunchPath, Match
+from infx.srt_slurm.single_node import submission_fields
 from infx.srt_slurm.workload import BOUND_RECIPE
 from infx.tests.launch.fake_slurm import (
     ROOT,
@@ -575,7 +576,7 @@ def test_multinode_lane_stages_workflow_artifacts(harness, monkeypatch, cluster_
         assert config["containers"][env["IMAGE"]].endswith(".sqsh") and imported == ["docker://test:tag"]
     else:
         assert config["containers"][env["IMAGE"]] == env["IMAGE"] and imported == []
-    outputs = Path(json.loads((workspace / "srt-submission.json").read_text())["output_dir"])
+    outputs = Path(submission_fields(workspace / "srt-submission.json")[1])
     assert outputs.exists() is not outputs.is_relative_to(checkout)
 
 
@@ -715,6 +716,34 @@ def test_submission_failure_code_propagates_and_cancels_the_job(harness, shape):
         assert (harness.workspace / "point-identity.json").is_file()
     error = job_event(harness.workspace)["error"]
     assert (error["stage"], error["type"], error["exit_code"]) == ("submit", "SubmitFailed", 7)
+
+
+@pytest.mark.parametrize("shape", ["single", "multi"])
+def test_a_job_accepted_before_a_submission_failure_is_cancelled(harness, shape):
+    active = harness.tmp / "active"
+    failed = {"FAKE_SRTCTL_JSON": "failed", "FAKE_SRTCTL_RC": "3", "FAKE_ACTIVE": str(active)}
+    if shape == "single":
+        env = single_node_env(harness, "mi355x-amds", **failed)
+    else:
+        env = lane_env(harness, "b300-dsxe", MODEL_PREFIX="dsr1", PRECISION="fp4", FRAMEWORK="dynamo-trt",
+                       MODEL="deepseek-r1-fp4", **failed)  # fmt: skip
+    result = launch(env, harness.config, harness.workspace)
+    assert result.returncode == 3, result.stderr[-4000:]
+    assert lines(harness.logs, "scancel") == ["42"]
+    error = job_event(harness.workspace)["error"]
+    assert (error["stage"], error["type"], error["exit_code"]) == ("submit", "SubmitFailed", 3)
+    assert error["message"] == "srtctl apply exited 3; [job_preparation_failed] No space left on device"
+
+
+@pytest.mark.parametrize("shape", ["single", "multi"])
+def test_a_single_submitted_record_is_adopted(harness, shape):
+    if shape == "single":
+        env = single_node_env(harness, "mi355x-amds", FAKE_SRTCTL_JSON="single")
+    else:
+        env = lane_env(harness, "b300-dsxe", MODEL_PREFIX="dsr1", PRECISION="fp4", FRAMEWORK="dynamo-trt",
+                       MODEL="deepseek-r1-fp4", FAKE_SRTCTL_JSON="single")  # fmt: skip
+    assert_ok(launch(env, harness.config, harness.workspace))
+    assert job_event(harness.workspace)["slurm_job_id"] == "42"
 
 
 @pytest.mark.parametrize("shape", ["single", "multi"])
