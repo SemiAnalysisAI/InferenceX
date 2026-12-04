@@ -172,6 +172,36 @@ override_tp4_c20_hicache:
       CONC: '20'
       KV_OFFLOADING: dram
 
+# DSA DCP rejects HiCache; DCP4 stripes the latent KV across the TP4 ranks instead,
+# which quadruples the per-instance KV pool for the high-concurrency points.
+override_tp4_dcp4_c48:
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 4
+        expert-parallel-size: 4
+        decode-context-parallel-size: 4
+        max-running-requests: 96
+        cuda-graph-max-bs-decode: 64
+  benchmark:
+    env:
+      CONC: '48'
+      KV_OFFLOADING: none
+
+override_tp4_dcp4_c64:
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 4
+        expert-parallel-size: 4
+        decode-context-parallel-size: 4
+        max-running-requests: 128
+        cuda-graph-max-bs-decode: 64
+  benchmark:
+    env:
+      CONC: '64'
+      KV_OFFLOADING: none
+
 override_tp8_c1:
   roles:
     agg:
