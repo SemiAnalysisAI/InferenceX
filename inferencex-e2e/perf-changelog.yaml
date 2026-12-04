@@ -13831,6 +13831,17 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5358
 
 - config-keys:
+  - kimik3.1-fp4-mi355x-vllm-agentic-disagg-mtp
+  description:
+  - 'Add K3.1 Pro DI points 1P1D c8, 1P2D c16, 1P3D c48, 1P2D c64 and 2P3D c264
+    using vllm/vllm-openai-rocm:kimi-k31-278c367, MoRIIO WRITE and the shared DSpark
+    golden acceptance curve. The c8/c16 points have no CPU offload; c48/c64/c264
+    use THP-backed distributed UMBP managed by SA services. Reuse the worker memlock
+    helper and job-scoped socket directories through shared mounts. D sequence limits are
+    1/2/5/16/96 respectively; all roles use a 96 MiB hipBLASLt workspace.'
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5313
+
+- config-keys:
     - kimik3.1-fp4-mi355x-tokenspeed-agentic-dspark
   scenario-type: [agentic-coding]
   description:
