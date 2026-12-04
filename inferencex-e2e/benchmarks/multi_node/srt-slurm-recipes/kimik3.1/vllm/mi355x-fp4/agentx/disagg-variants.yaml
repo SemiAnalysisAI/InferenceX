@@ -1,4 +1,3 @@
-# Five K3.1 Pro DI points; performance settings are shared through the base and YAML anchors.
 schema: 2
 base:
   slurm:
@@ -145,7 +144,7 @@ base:
       AIPERF_HTTP_X_DYNAMO_SESSION_ID_FROM_CORRELATION_ID: 'true'
       AIPERF_USE_DYNAMO_CONV_AWARE_ROUTING: '0'
       AIPERF_EXPERIMENTAL_FAST: '0'
-  setup_script: raise-memlock-soft-limit.sh
+  setup_script: vllm-router.sh
   environment:
     KV_P2P_TRANSFER: moriio
   telemetry:

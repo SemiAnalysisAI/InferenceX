@@ -1441,7 +1441,7 @@ kimik3.1-fp4-mi355x-vllm-agentic-disagg-mtp:
   kv-p2p-transfer: moriio
   multinode: true
   disagg: true
-  srt-recipe-dir: kimik31/vllm/mi355x-fp4/agentx
+  srt-recipe-dir: kimik3.1/vllm/mi355x-fp4/agentx
   scenarios:
     agentic-coding:
     - search-space:
