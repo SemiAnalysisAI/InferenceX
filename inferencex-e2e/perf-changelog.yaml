@@ -13781,6 +13781,56 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5375
 
 - config-keys:
+    - minimaxm31flash-fp4-b300-dynamo-vllm-agentic-dspark-cu135-agg
+    - minimaxm31flash-fp4-b300-dynamo-vllm-agentic-dspark-cu135-disagg
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add MiniMax-M3.1-Flash NVFP4 AgentX on B300 with Dynamo + vLLM (Dynamo 1.6.0.dev20261023) and DSpark, 7 draft tokens (vllm/vllm-openai:minimax-m31-flash-x86_64-cu135-3a94b79, digest-pinned, no patches)."
+    - "Aggregated on one node with the latency-specialized decode path: TP8 at concurrency 5 with one request running at a time, TP4 at concurrency 17 and 20 with two and four (max-num-active-seqs)."
+    - "Disaggregated: one DEP2 prefill and one DEP4 decode sharing one node at concurrency 128 and 144 (decode max-num-seqs 48 per rank); one DEP4 prefill and one DEP8 decode on two nodes at concurrency 192 and 256 (4 and 12 per rank); two DEP4 prefill and one DEP8 decode on two nodes at concurrency 384 (16 per rank)."
+    - "Mooncake store host-DRAM KV tier for prefill (pooled over both nodes on the two-node layout); NIXL KV transfer; Dynamo KV router with session affinity."
+    - "NVFP4 KV cache, no reasoning parser. Every point runs its eval on an identical _eval recipe."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5308
+
+- config-keys:
+    - glm5.2-fp8-mi355x-sglang-agentic-mtp
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Update the SGLang image from lmsysorg/sglang-rocm:v0.5.19-rocm720-mi35x-20260917 to lmsysorg/sglang:v0.5.22-rocm720-mi35x. The old image attaches the glm47 EBNF grammar to every chat request, which ends AgentX turns before the trace's output length despite ignore_eos; v0.5.22 applies it only to requests that carry tools."
+    - "Recipe, search space and every other flag are unchanged."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5374
+
+- config-keys:
+    - kimik3.1-fp4-b200-dynamo-vllm-agentic-dspark-tp8pp2-agg
+  scenario-type: [agentic-coding]
+  description:
+    - "Add Kimi-K3.1-Pro B200 vLLM AgentX config on vllm/vllm-openai:kimi-k31-x86_64-cu135-1ef4684."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5279
+
+- config-keys:
+    - kimik3.1-fp4-b300-vllm-agentic-dspark
+    - kimik3.1-fp4-b300-dynamo-vllm-agentic-dspark-mooncake-dcp8-disagg
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Rerun Kimi K3.1 Pro AgentX on B300 with the translation-adjusted probabilistic-block DSpark golden AL from #5335 for the single-node and Mooncake disaggregated vLLM configurations."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5336
+
+- config-keys:
+    - kimik3.1-fp4-gb200-vllm-agentic-dspark-tp8pp2-agg
+    - kimik3.1-fp4-gb200-vllm-agentic-dspark-tp16-disagg
+    - kimik3.1-fp4-gb200-vllm-agentic-dspark-tp16-agg
+    - kimik3.1-fp4-gb200-vllm-agentic-dspark-tp16dcp16-disagg
+    - kimik3.1-fp4-gb200-vllm-agentic-dspark-tp8pp2-disagg
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Rerun Kimi K3.1 Pro AgentX on GB200 with the translation-adjusted probabilistic-block DSpark calibration from #5335."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5358
+
+- config-keys:
     - dsv41flash-fp4-h200-sglang-agentic-dspark
   scenario-type: [agentic-coding]
   description:
