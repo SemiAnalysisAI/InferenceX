@@ -13748,6 +13748,52 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5195
 
 - config-keys:
+    - kimik3.1-fp4-mi355x-vllm-agentic-dspark
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Reapply #5196 (reverted in #5357): the vllm/vllm-openai-rocm:kimi-k31-020490a image (kk31-amd-kernels vLLM on the ROCm 10 nightly) and KIMI_K3_FLYDSL_SWA_GQA draft attention at concurrency 16-48, rerun on the current Kimi DSpark golden AL curves (#5250, #5335)."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5360
+
+- config-keys:
+    - glm5.2-fp8-h200-dynamo-sglang-agentic-mtp-2p2d
+    - glm5.2-fp8-h200-dynamo-sglang-agentic-mtp-1p1d-hicache
+    - glm5.2-fp8-h200-dynamo-sglang-agentic-mtp-agg
+  retired: true
+  description:
+    - "Retire the GLM-5.2 FP8 H200 Dynamo SGLang AgentX configs and delete their recipes. The KV pool of an 8xH200 FP8 TP8 worker capped inputs at about 219k tokens (218,362 to 219,514 across the three recipes), so SGLang rejected every longer turn with a 400 abort: 12-15% of profiling requests in each published run. The pinned Dynamo builds (1.3.0.dev1 and 1.5.0.dev20260913) predate ai-dynamo/dynamo#15065 and returned those rejections as HTTP 200 with a one-token completion, so the 10% error gate did not see them."
+    - "The AgentX trace set has turns up to 950,586 input tokens and about 18% of turns exceed the pool. The longest turn needs roughly 60 GB of KV per GPU at TP8, more than the 49 GB free after the FP8 weights load, so one 8xH200 node cannot serve the full trace set at any mem-fraction-static. The four published runs are purged in SemiAnalysisAI/InferenceX-app#1949."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5379
+
+- config-keys:
+    - glm5.3flash-fp4-gb300-dynamo-sglang-agentic-disagg
+  description:
+    - "Add GLM-5.3-Flash NVFP4 AgentX disaggregated serving on GB300 with Dynamo, SGLang MTP, Mooncake KV transfer, and FP8 KV cache."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5354
+
+- config-keys:
+    - glm5.3-fp4-b300-sglang-agentic-mtp
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Update the SGLang image from v0.5.20-cu130 to v0.5.22-cu130. v0.5.20 attaches the glm47 EBNF grammar to every chat request, which ends AgentX turns before the trace's output length despite ignore_eos; v0.5.22 applies it only to requests that carry tools."
+    - "Recipe, search space and every other flag are unchanged."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5375
+
+- config-keys:
+    - minimaxm31flash-fp4-b300-dynamo-vllm-agentic-dspark-cu135-agg
+    - minimaxm31flash-fp4-b300-dynamo-vllm-agentic-dspark-cu135-disagg
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add MiniMax-M3.1-Flash NVFP4 AgentX on B300 with Dynamo + vLLM (Dynamo 1.6.0.dev20261023) and DSpark, 7 draft tokens (vllm/vllm-openai:minimax-m31-flash-x86_64-cu135-3a94b79, digest-pinned, no patches)."
+    - "Aggregated on one node with the latency-specialized decode path: TP8 at concurrency 5 with one request running at a time, TP4 at concurrency 17 and 20 with two and four (max-num-active-seqs)."
+    - "Disaggregated: one DEP2 prefill and one DEP4 decode sharing one node at concurrency 128 and 144 (decode max-num-seqs 48 per rank); one DEP4 prefill and one DEP8 decode on two nodes at concurrency 192 and 256 (4 and 12 per rank); two DEP4 prefill and one DEP8 decode on two nodes at concurrency 384 (16 per rank)."
+    - "Mooncake store host-DRAM KV tier for prefill (pooled over both nodes on the two-node layout); NIXL KV transfer; Dynamo KV router with session affinity."
+    - "NVFP4 KV cache, no reasoning parser. Every point runs its eval on an identical _eval recipe."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5308
+
+- config-keys:
     - glm5.2-fp8-mi355x-sglang-agentic-mtp
   scenario-type:
     - agentic-coding
