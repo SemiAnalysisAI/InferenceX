@@ -13829,3 +13829,20 @@
   description:
     - "Rerun Kimi K3.1 Pro AgentX on GB200 with the translation-adjusted probabilistic-block DSpark calibration from #5335."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5358
+
+- config-keys:
+    - minimaxm31flash-fp4-gb300-dynamo-trt-agentic-dspark-disagg
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add six MiniMax-M3.1-Flash NVFP4 GB300 Dynamo TensorRT-LLM AgentX disaggregated points with DSpark draft length 7 and NIXL transfer."
+    - "Use nvcr.io/nvidia/tensorrt-llm/release:feat-m31-v2-ci-fixes-clean-1.4.0a0.dev202612012241 with Dynamo 1.7.0.dev20261030."
+    - "Points: TP4/TP16 1P3D at concurrency 8; DEP4/TP4 2P12D at 190; DEP4/DEP16 2P1D at 260, 4P1D at 600, 5P1D at 950 and 8P1D at 1500."
+    - "Apply worker scheduling, graph, kernel, tokenization-cache, NVFP4 KV/indexer and DRAM offload tuning; add Mooncake Store pools and decode-node memory donors capped at 415 GiB per node, except c1500 at 724 GiB."
+    - "Retain the Dynamo frontend, KV prefill routing, least-loaded decode routing, conversation affinity, fastokens tokenization and NIXL transport; select synthetic acceptance from measured golden curves."
+    - "Enable TRTLLM_KV_SEND_SLICE_DEADLINE_S=30 and TRTLLM_M31_KV_SEND_REAP_FIX=1 on both prefill and decode for DEP4/DEP16 2P1D c260, 4P1D c600, 5P1D c950 and 8P1D c1500."
+    - "Run TensorRT-LLM inside the Dynamo worker on prefill and decode (no sidecar)."
+    - "Set session affinity (14400 s TTL) and router-side cache prediction on the Dynamo frontend."
+    - "Place the frontend and benchmark client on the first allocation node, separate from all engine workers."
+    - "GPU and host CPU power collection are required on every point."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5066
