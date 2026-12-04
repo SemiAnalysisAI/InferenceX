@@ -1,0 +1,1619 @@
+diff --git a/sgl_amd_mono/common/mx.py b/sgl_amd_mono/common/mx.py
+index 73a909b236a25dca5817bf7684815d31976894ed..abf8755c8f91eeebecbcbe19a1f6f436ab0487cd 100644
+--- a/sgl_amd_mono/common/mx.py
++++ b/sgl_amd_mono/common/mx.py
+@@ -8,7 +8,7 @@
+ import flydsl.expr as fx
+ from aiter.ops.flydsl.kernels import buffer_ops as bo
+ from flydsl.expr import rocdl
+-from flydsl.expr.typing import T
++from flydsl.expr.typing import T, as_ir_value
+ 
+ from sgl_amd_mono.common.ops import CM_NT
+ 
+@@ -37,6 +37,35 @@ def rcp_pow2(code):
+     return ((254 - code) << 23).bitcast(fx.Float32)
+ 
+ 
++def e8m0_roundup(amax):
++    """AITER's MXFP4 activation scale (``_e8m0_roundup(amax, 6)``): the E8M0 code of
++    the smallest power of two >= amax * f32(1 / 6), at most 254."""
++    wi = (amax * fx.Float32(1.0 / 6.0)).bitcast(fx.Int32)
++    b = fx.Int32(fx.Uint32(wi + fx.Int32(0x7FFFFF)) >> fx.Uint32(23)) & 0xFF
++    return fx.min(b, fx.Int32(254))
++
++
++def e8m0_even(amax):
++    """AITER's Triton MXFP4 scale (``_mxfp4_scale_from_amax``): the E8M0 code of
++    amax's exponent once 2^21 is added to its bits, over 4, in [0, 254]."""
++    bits = (amax.bitcast(fx.Int32) + fx.Int32(0x200000)) & fx.Int32(0x7F800000)
++    return fx.max(fx.min((bits >> 23) - fx.Int32(2), fx.Int32(254)), fx.Int32(0))
++
++
++def fp4x2(a, b, code):
++    """The E2M1 byte of f32 ``a`` (low nibble) and ``b`` over the E8M0 scale ``code``,
++    rounded to nearest even and saturating, as AITER's MXFP4 quants round."""
++    pair = rocdl.cvt_scalef32_pk_fp4_f32(
++        T.i32,
++        as_ir_value(fx.Int32(0)),
++        as_ir_value(fx.Float32(a)),
++        as_ir_value(fx.Float32(b)),
++        as_ir_value((fx.Int32(code) << 23).bitcast(fx.Float32)),
++        0,
++    )
++    return fx.Int32(pair) & 0xFF
++
++
+ def scale_index(row, col, cols):
+     """Return the byte index of E8M0 scale (row, col) in aiter's ``shuffle_scale`` layout."""
+     r32, a, b = row // 32, (row // 16) % 2, row % 16
+diff --git a/sgl_amd_mono/glm53/check.py b/sgl_amd_mono/glm53/check.py
+index e9f14e92b23f83e288334e26d3a2859e8f6d836b..1528fbe8e7b49eb15fdbb21a678e0eb69337717b 100644
+--- a/sgl_amd_mono/glm53/check.py
++++ b/sgl_amd_mono/glm53/check.py
+@@ -381,8 +381,8 @@ def _rel(a: torch.Tensor, b: torch.Tensor) -> float:
+ 
+ 
+ def unshuffle(w: torch.Tensor) -> torch.Tensor:
+-    """A [rows, K] FP8 weight from AITER's (16, 16) layout ([rows / 16, K / 32, 2,
+-    16 rows, 16 bytes]) back to row-major."""
++    """A [rows, K] byte weight (FP8, or MXFP4's packed pairs) from AITER's (16, 16)
++    layout ([rows / 16, K / 32, 2, 16 rows, 16 bytes]) back to row-major."""
+     n, k = w.shape
+     b = w.view(torch.uint8).view(n // 16, k // 32, 2, 16, 16)
+     return b.permute(0, 3, 1, 2, 4).reshape(n, k).view(w.dtype)
+@@ -432,6 +432,29 @@ def slices_f32(w: torch.Tensor, s: torch.Tensor, shuffled: bool) -> torch.Tensor
+     return w.float() * s[:, : w.shape[1], : w.shape[2]]
+ 
+ 
++E2M1 = (0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0)
++
++
++def mx_f32(w: torch.Tensor, s: torch.Tensor) -> torch.Tensor:
++    """f32 of row-major MXFP4 [..., rows, K / 2] bytes (low nibble first) with their
++    E8M0 codes [..., rows, K / 32]."""
++    table = torch.tensor(E2M1, device=w.device)
++    nib = torch.stack([w & 0xF, w >> 4], -1).flatten(-2).long()
++    v = table[nib & 7] * (1 - 2 * (nib >> 3)).float()
++    return v * torch.exp2(s.float() - 127).repeat_interleave(32, -1)
++
++
++def mx_slices_f32(w: torch.Tensor, s: torch.Tensor) -> torch.Tensor:
++    """f32 of MXFP4 expert-shaped slices [n, rows, K / 2] in AITER's layouts: the
++    bytes ``shuffle_weight`` (16, 16), the codes ``e8m0_shuffle``'d over the slices'
++    rows together."""
++    n, rows, _ = w.shape
++    w = torch.stack([unshuffle(t) for t in w])
++    k32 = s.shape[-1]
++    s = s.reshape(n * rows // 32, k32 // 8, 4, 16, 2, 2).permute(0, 5, 3, 1, 4, 2)
++    return mx_f32(w, s.reshape(n, rows, k32))
++
++
+ def dense_parts(runtime, w, S: int) -> dict:
+     """A dense launch's MLP from its own mailboxes against f32 on the same inputs, this
+     rank's part: its FP8 activations (``xqd``), SGLang-equal per-128 quantization of
+@@ -485,9 +508,11 @@ def dense(L, op, ref: dict, out: torch.Tensor, S: int) -> None:
+     f32 gate | up on its own FP8 activations (``dense.mid.rel``), its output (output
+     minus FFN input) against the f32 down projection of its own quantized mid
+     (``dense.x.rel``), and both its output and SGLang's MLP on the same FFN input
+-    against an f32 MLP (``dense.x_vs_fp32.rel``, ``dense.stock_vs_fp32.rel``; their
++    (a bf16 MLP: SGLang's FP8 MLP on the launch's copy) against an f32 MLP
++    (``dense.x_vs_fp32.rel``, ``dense.stock_vs_fp32.rel``; their
+     ratio less one is ``dense.excess.rel``). Every rank its shard, summed over the TP
+-    group."""
++    group. An MXFP4 MLP has no ``dense.mid`` or ``dense.x``: its MXFP4 input and mid
++    are SGLang's quantization bitwise (``check_mxfp4.py``)."""
+     from sglang.srt.distributed.communication_op import (
+         tensor_model_parallel_all_reduce,
+     )
+@@ -498,31 +523,51 @@ def dense(L, op, ref: dict, out: torch.Tensor, S: int) -> None:
+     if not L.module.self_attn.o_proj.reduce_results:
+         o_ref = tensor_model_parallel_all_reduce(o_ref.contiguous())
+     a = ffn_input(runtime, S)
+-    parts = dense_parts(runtime, L.w, S)
+     x = _rms(a, L.module.post_attention_layernorm.weight)
+-    wug = slices_f32(L.w.w_ug, L.w.s_ug, L.w.shuffled)
+-    wdn = slices_f32(L.w.w_dn, L.w.s_dn, L.w.shuffled)
++    if L.w.mxfp4:
++        parts = None
++        wug = mx_slices_f32(L.w.w_ug, L.w.s_ug)
++        wdn = mx_slices_f32(L.w.w_dn, L.w.s_dn)
++    else:
++        parts = dense_parts(runtime, L.w, S)
++        wug = slices_f32(L.w.w_ug, L.w.s_ug, L.w.shuffled)
++        wdn = slices_f32(L.w.w_dn, L.w.s_dn, L.w.shuffled)
+     inter = wug.shape[1] // 2
+     gu = torch.einsum("sk,njk->snj", x, wug)
+     mid32 = torch.nn.functional.silu(gu[..., :inter]) * gu[..., inter:]
+-    both = torch.cat(
+-        [parts["down"], torch.einsum("sni,nhi->sh", mid32, wdn)], 0
+-    ).contiguous()
+-    both = tensor_model_parallel_all_reduce(both)
+-    down, f32 = both[:S], both[S:]
+-    stock = mlp(x.to(torch.bfloat16))
+-    # SGLang fuses the dense MLP's TP reduce into the next residual add and norm
+-    if not mlp.down_proj.reduce_results:
+-        stock = tensor_model_parallel_all_reduce(stock.contiguous())
++    f32 = torch.einsum("sni,nhi->sh", mid32, wdn)
++    own = [] if parts is None else [parts["down"]]
++    # A bf16 MLP (GLM-5.2's MXFP4 checkpoint) runs on the launch's block-FP8 copy,
++    # which the f32 MLP reads too: against it SGLang's bf16 MLP would carry the copy's
++    # rounding, not an FP8 MLP's. Its stock side is SGLang's per-128 FP8 MLP on the copy.
++    copied = mlp.gate_up_proj.weight.dtype == torch.bfloat16
++    rest = []
++    if copied:
++        gq = torch.einsum("sk,njk->snj", _q128(x.to(torch.bfloat16)), wug)
++        mid_q = torch.nn.functional.silu(gq[..., :inter]) * gq[..., inter:]
++        rest = [torch.einsum("sni,nhi->sh", _q128(mid_q), wdn)]
++    both = tensor_model_parallel_all_reduce(
++        torch.cat(own + [f32] + rest, 0).contiguous()
++    )
++    at = len(own) * S
++    f32 = both[at : at + S]
++    if copied:
++        stock = both[at + S :]
++    else:
++        stock = mlp(x.to(torch.bfloat16))
++        # SGLang fuses the dense MLP's TP reduce into the next residual add and norm
++        if not mlp.down_proj.reduce_results:
++            stock = tensor_model_parallel_all_reduce(stock.contiguous())
+     mine = out.float() - a.float()
+     values = {
+         "dense.attn.rel": _rel(launch_o_proj(op, S), o_ref),
+         "dense.mlp_in.rel": _rel(x.to(torch.bfloat16), ref["mlp_in"]),
+-        "dense.mid.rel": _rel(parts["mid"], parts["mid_ref"]),
+-        "dense.x.rel": _rel(mine, down),
+         "dense.x_vs_fp32.rel": _rel(mine, f32),
+         "dense.stock_vs_fp32.rel": _rel(stock, f32),
+     }
++    if parts is not None:
++        values["dense.mid.rel"] = _rel(parts["mid"], parts["mid_ref"])
++        values["dense.x.rel"] = _rel(mine, both[:S])
+     values["dense.excess.rel"] = (
+         values["dense.x_vs_fp32.rel"] / max(values["dense.stock_vs_fp32.rel"], 1e-30)
+         - 1
+@@ -639,6 +684,8 @@ def entry_values(m, e: torch.Tensor, h: torch.Tensor, x: torch.Tensor):
+     """A NextN entry's rows ``x`` against SGLang's eh_proj on its enorm | hnorm of
+     the e and h rows, and against an f32 entry; and SGLang's rows."""
+     stock = m.eh_proj(torch.cat((m.enorm(e), m.hnorm(h)), -1))
++    if isinstance(stock, tuple):  # a ReplicatedLinear's (output, bias)
++        stock = stock[0]
+     f32 = torch.cat((_rms(e, m.enorm.weight), _rms(h, m.hnorm.weight)), -1)
+     f32 = f32 @ m.eh_proj.weight.float().t()
+     values = {
+diff --git a/sgl_amd_mono/glm53/draft.py b/sgl_amd_mono/glm53/draft.py
+index 8f5e5c275bb9116b0f6a0b1f9506d3e51f31ce15..bfa1372356872ecffb3c3324e099073fa2c7f046 100644
+--- a/sgl_amd_mono/glm53/draft.py
++++ b/sgl_amd_mono/glm53/draft.py
+@@ -91,6 +91,8 @@ SGLANG_READS = {
+         "lm_head",
+         "logits_processor",
+     ),
++    "srt/layers/linear.py": ("ReplicatedLinear", "quant_method", "bias"),
++    "srt/layers/quantization/unquant.py": ("UnquantizedLinearMethod",),
+     "srt/models/deepseek_v2.py": (
+         "self_attn",
+         "attn_mqa",
+@@ -182,8 +184,20 @@ def _standard_reasons(model, hf_config) -> list[str]:
+         reasons.append("needs SGLang's gfx950 fused DSA indexer on the NextN layer")
+     if get_parallel().tp_size not in target.TP_SIZES:
+         reasons.append(f"TP{get_parallel().tp_size}")
+-    if not isinstance(model.model.eh_proj, torch.nn.Linear):
+-        reasons.append(f"eh_proj is a {type(model.model.eh_proj).__name__}")
++    # an MXFP4 checkpoint's eh_proj is an unquantized ReplicatedLinear
++    eh = model.model.eh_proj
++    method = type(getattr(eh, "quant_method", None)).__name__
++    if not isinstance(eh, torch.nn.Linear) and not (
++        type(eh).__name__ == "ReplicatedLinear"
++        and method == "UnquantizedLinearMethod"
++        and getattr(eh, "bias", None) is None
++    ):
++        reasons.append(f"eh_proj is a {type(eh).__name__} ({method})")
++    from sgl_amd_mono.glm53.gfx950.weights import experts_reason
++
++    why = experts_reason(model.model.decoder.mlp)
++    if why is not None:
++        reasons.append(f"the NextN experts: {why}")
+     return reasons
+ 
+ 
+@@ -582,6 +596,12 @@ def _build(model, hf_config, ctx):
+             eh=True,
+             tokens=True,
+             vocab_rows=eh.emb.shape[0],
++            # the NextN layer's own experts: the target's launches take theirs the
++            # same way, and Glm53LayerOp refuses weights whose mxfp4 is not the
++            # runtime's. Its rows are MXFP4 (``act_fp4``) as the MXFP4 checkpoint's
++            # target is; GLM-5.2 keeps this layer bf16, so mxfp4 is False there.
++            mxfp4=weights.mxfp4,
++            native_fp4=False,
+         )
+ 
+     head = head_weights(model, tp, rank, m.shared_head.norm)
+diff --git a/sgl_amd_mono/glm53/gfx950/kernel.py b/sgl_amd_mono/glm53/gfx950/kernel.py
+index 1d9dc9a6731376741885fb0aec5ed49c0ffdb80c..0baa0901d7bba589630fa1e013c05f70efa60972 100644
+--- a/sgl_amd_mono/glm53/gfx950/kernel.py
++++ b/sgl_amd_mono/glm53/gfx950/kernel.py
+@@ -59,6 +59,7 @@ from flydsl.expr.typing import Int32, Int64, T, as_ir_value
+ 
+ from sgl_amd_mono.common import guard
+ from sgl_amd_mono.common.epoch import spin_until
++from sgl_amd_mono.common.mx import FP4, e8m0_even, e8m0_roundup, fp4x2, scale_index
+ from sgl_amd_mono.common.ops import (
+     ballot,
+     bpermute_i32,
+@@ -213,6 +214,7 @@ def build_glm5_monokernel(
+     scale: float = SOFTMAX_SCALE,
+     uv_scale_rows: int = 128,
+     native_fp4_mfma: bool = False,
++    act_fp4: bool = False,
+     timeline: bool = False,
+     index_paged: bool = False,
+     index_block_size: int = 64,
+@@ -274,6 +276,13 @@ def build_glm5_monokernel(
+     [S, HIDDEN]); this rank's ``vocab_rows`` LM-head rows ``w_r`` (bf16, row-major) on
+     the normed rows, rounded to bf16 as SGLang's LM head leaves them; and their
+     all-gather over the TP ranks into ``x_out`` (f32 [S, vocab_rows * npes]).
++
++    ``act_fp4=True`` (with ``expert_mxfp4``) runs the MLPs in MXFP4 x MXFP4 as
++    SGLang does: FP4 weights in AITER's (16, 16) layout with ``e8m0_shuffle``
++    E8M0s, FP4 x FP4 scaled MFMAs, and the FFN input and mid quantized to MXFP4 (an
++    E8M0 a 32 values) as AITER's MoE does (amax / 6 rounded up; the f32 SiLU(gate) *
++    up) or, for a dense MLP, its Triton linears (``e8m0_even``; gate | up and the
++    mid in bf16).
+     """
+     keyed = key_tuple(locals(), SOURCES)
+     assert uv_scale_rows in (64, 128)
+@@ -288,6 +297,12 @@ def build_glm5_monokernel(
+     assert not cache_fp8 or use_atom_kv_cache
+     assert not atom_experts or expert_mxfp4
+     assert not native_fp4_mfma or atom_experts
++    assert not act_fp4 or (expert_mxfp4 and not atom_experts and not native_fp4_mfma)
++    assert not act_fp4 or S >= 2, (
++        "MXFP4 activations run the eight-intermediate up/gate tiles"
++    )
++    # the activation and mid scales: one a 32 values (MXFP8 or MXFP4), else one a 128
++    PER32 = native_fp4_mfma or act_fp4
+     attention_k_chunks_per_unit = 1 if attention_bf16 else 2
+     SPLIT_KEYS = sparse_keys_per_task(S, heads)
+     assert topk % SPLIT_KEYS == 0 and 1 <= S <= 12
+@@ -329,9 +344,14 @@ def build_glm5_monokernel(
+         " timeline_buf step block_table req_ids out_indices"
+     ).split()
+     assert 0 <= dense_experts <= MOE_SLOTS
+-    assert not dense_experts or (S > 1 and (atom_experts or not expert_mxfp4))
+-    # the slots past an FP8 dense MLP's slices: weight 0, no weight loads
+-    dense_fp8 = dense_experts > 0 and not expert_mxfp4
++    assert not dense_experts or (
++        S > 1 and (atom_experts or act_fp4 or not expert_mxfp4)
++    )
++    # an FP8 or MXFP4 dense MLP, whose slots past its slices weigh 0 with no weight loads
++    dense_mma = dense_experts > 0 and (act_fp4 or not expert_mxfp4)
++    dense_fp4 = dense_experts > 0 and act_fp4
++    # the MXFP4 activation scales: the Triton linears' (dense) or the fused MoE's
++    mx_code = e8m0_even if dense_fp4 else e8m0_roundup
+     H = heads
+     L = H if output_heads is None else output_heads
+     W = npes
+@@ -355,6 +375,7 @@ def build_glm5_monokernel(
+         tokens=tokens,
+         head_vocab=vocab_rows * W if tail else 0,
+         eh_tiles=EH_TILES,
++        act_fp4=act_fp4,
+     )
+     N_SPLIT = topk // SPLIT_KEYS
+     QB_ROWS = H * (NOPE_DIM + PE_DIM)
+@@ -450,8 +471,8 @@ def build_glm5_monokernel(
+     assert ROUTE_OFF >= S * HIDDEN // 4
+     MISC_OFF = X_WORDS
+     MISC_WORDS = max(
+-        8 + S * (XQ_GROUPS if native_fp4_mfma else XQ_BLOCKS),
+-        S * MOE_SLOTS * (expert_inter // (32 if native_fp4_mfma else 128)),
++        8 + S * (XQ_GROUPS if PER32 else XQ_BLOCKS),
++        S * MOE_SLOTS * (expert_inter // (32 if PER32 else 128)),
+         N_SPLIT + 2 + (4 if attention_ptpc else 0),
+     )
+     KEYS_OFF = MISC_OFF + MISC_WORDS
+@@ -460,7 +481,7 @@ def build_glm5_monokernel(
+     OUT_OFF = RED_OFF + RED_WORDS
+     # UK writes its 128-row result straight from the reduction tile to q_lat;
+     # all remaining stages need at most these compact output tiles.
+-    OUT_WORDS = max(S * ROW_TILE, S * 2 * UG_TILE)
++    OUT_WORDS = max(S * ROW_TILE, S * 2 * UG_TILE, UV_TILE)
+     WORK_WORDS = OUT_OFF + OUT_WORDS
+     # Above 4 rows, with the paged indexer, the scoring layout (written once a CTA's
+     # front tile is done, read at the scoring stage) sits ahead of the arena: the row
+@@ -1187,6 +1208,73 @@ def build_glm5_monokernel(
+                 ]
+             return ("mxfp4", (raw, scales), coef, b_word + (lane // 16) * 4)
+ 
++        def unit_fp4(w_rsrc, s_rsrc, rg, st, K, row, codes, coef=None, ln=None, cm=0):
++            """Issue lane ``ln``'s 16 bytes of 128-k step ``st`` of row group ``rg`` of an
++            FP4 weight in AITER's (16, 16) layout and its E8M0 (``e8m0_shuffle``),
++            against the MXFP4 row at LDS words ``row`` (16 a step) with its E8M0 codes
++            at misc ``codes`` (4 a step)."""
++            ln = lane if ln is None else ln
++            raw = fx.Vector(
++                bo.buffer_load(
++                    w_rsrc,
++                    rg * (2 * K) + st * 256 + ln * 4,
++                    vec_width=4,
++                    dtype=T.i32,
++                    cache_modifier=cm,
++                )
++            )
++            code = fx.Int32(
++                bo.buffer_load(
++                    s_rsrc,
++                    scale_index(rg * 16 + ln % 16, st * 4 + ln // 16, K // 32),
++                    vec_width=1,
++                    dtype=T.i8,
++                )
++            ) & fx.Int32(0xFF)
++            sub = lane // 16
++            words = row + st * 16 + sub * 4
++            return ("fp4", (raw, code, codes + st * 4 + sub), coef, words)
++
++        def mfma_f8f8(wv, bw, c):
++            """``c`` plus an f8f8 unit's FP8 x FP8 MFMA (E8M0 scales = 1)."""
++            a = fx.Vector.from_elements(
++                [wv[h][e] for h in range(2) for e in range(4)], fx.Int32
++            )
++            bv = [
++                fx.ptr_load(xs + (bw + h * 16), result_type=v4f).bitcast(fx.Int32)
++                for h in range(2)
++            ]
++            b = fx.Vector.from_elements(
++                [bv[h][e] for h in range(2) for e in range(4)], fx.Int32
++            )
++            one = fx.Int32(127)
++            return fx.Vector(
++                rocdl.mfma_scale_f32_16x16x128_f8f6f4(
++                    T.vec(4, T.f32), [a, b, c, 0, 0, 0, one, 0, one]
++                )
++            )
++
++        def mfma_fp4(wv, bw, c):
++            """``c`` plus a mxfp4 unit's FP4 x FP4 MFMA, each side scaled by its E8M0."""
++            raw, weight_code, code_word = wv
++            bv = fx.ptr_load(xs + bw, result_type=v4f).bitcast(fx.Int32)
++            return fx.Vector(
++                rocdl.mfma_scale_f32_16x16x128_f8f6f4(
++                    T.vec(4, T.f32),
++                    [
++                        raw,
++                        fx.Vector.from_elements([bv[e] for e in range(4)], fx.Int32),
++                        c,
++                        FP4,
++                        FP4,
++                        0,
++                        weight_code,
++                        0,
++                        lds_ld(misc, code_word).bitcast(fx.Int32),
++                    ],
++                )
++            )
++
+         def unit_mxfp4_bf16(w_rsrc, s_rsrc, rg, kc, K, b_word, coef, ln=None):
+             fmt, weights, factor, _ = unit_mxfp4(
+                 w_rsrc, s_rsrc, rg, kc, K, b_word, coef, ln
+@@ -1307,25 +1395,10 @@ def build_glm5_monokernel(
+                         c = fx.Vector(
+                             rocdl.mfma_f32_16x16x32_bf16(T.vec(4, T.f32), [a, b, c])
+                         )
+-                if const_expr(fmt == "f8f8"):  # one FP8 x FP8 MFMA (E8M0 scales = 1)
+-                    a = fx.Vector.from_elements(
+-                        [wv[h][e] for h in range(2) for e in range(4)], fx.Int32
+-                    )
+-                    bv = [
+-                        fx.ptr_load(xs + (bw + h * 16), result_type=v4f).bitcast(
+-                            fx.Int32
+-                        )
+-                        for h in range(2)
+-                    ]
+-                    b = fx.Vector.from_elements(
+-                        [bv[h][e] for h in range(2) for e in range(4)], fx.Int32
+-                    )
+-                    one = fx.Int32(127)
+-                    c = fx.Vector(
+-                        rocdl.mfma_scale_f32_16x16x128_f8f6f4(
+-                            T.vec(4, T.f32), [a, b, c, 0, 0, 0, one, 0, one]
+-                        )
+-                    )
++                if const_expr(fmt == "f8f8"):
++                    c = mfma_f8f8(wv, bw, c)
++                if const_expr(fmt == "fp4"):
++                    c = mfma_fp4(wv, bw, c)
+                 if const_expr(fmt == "native_mxfp4"):
+                     raw, weight_scale, activation_scale_word = wv
+                     activation_scale = lds_ld(misc, activation_scale_word).bitcast(
+@@ -1374,6 +1447,7 @@ def build_glm5_monokernel(
+                             "mxfp4",
+                             "mxfp4_bf16",
+                             "native_mxfp4",
++                            "fp4",
+                         )
+                         else 0
+                     )
+@@ -1691,6 +1765,17 @@ def build_glm5_monokernel(
+             q1 = fx.min(fx.max(a1 * inverse, -FP8_MAX), FP8_MAX)
+             return q0, q1, exponent
+ 
++        def quant_mx4(v0, v1):
++            """MXFP4 of a 32 (16 lanes) of the two values each lane holds: in lane 4q the
++            word of its values 8q .. 8q + 7, and the 32's E8M0 (``mx_code``)."""
++            amax = fx.max(fmath.absf(v0), fmath.absf(v1))
++            for offset in (1, 2, 4, 8):
++                amax = _xred(amax, offset, fx.max)
++            code = mx_code(amax)
++            b = fp4x2(v0, v1, code)
++            word = b | (_xshfl(b, 1) << 8)
++            return word | (_xshfl(word, 2) << 16), code
++
+         def quant_block(a0, a1):
+             """quant_scaled, values returned as the FP8-rounded f32s."""
+             q0, q1, qs = quant_scaled(a0, a1)
+@@ -1701,6 +1786,37 @@ def build_glm5_monokernel(
+             """Poll the router's packed FP8 activation + block scales of ``samples``
+             (sample list, or one runtime sample) into LDS, slot 0 for one runtime sample.
+             ``between()``: run after the poll's loads are issued (every row only)."""
++            if const_expr(act_fp4):
++                # a row's MXFP4 words (8 values a word, row-major) and its E8M0 codes
++                xw4 = HIDDEN // 8
++                nw4 = (xw4 + THREADS - 1) // THREADS
++                specs = []
++                for sx in samples:
++                    for i in range(nw4):
++                        w = fx.min(fx.Int32(tid + i * THREADS), fx.Int32(xw4 - 1))
++                        specs.append((mb("xq"), sx * xw4 + w, 1))
++                    specs.append(
++                        (mb("xqs"), sx * XQ_GROUPS + fx.min(tid, XQ_GROUPS - 1), 1)
++                    )
++                got = poll(specs, batch=len(specs), between=between)
++                at = 0
++                for j in range_constexpr(len(samples)):
++                    for i in range_constexpr(nw4):
++                        if tid + i * THREADS < xw4:
++                            lds_st(
++                                xs,
++                                j * XQ_STRIDE + tid + i * THREADS,
++                                got[at][0].bitcast(fx.Float32),
++                            )
++                        at += 1
++                    if tid < XQ_GROUPS:
++                        lds_st(
++                            misc,
++                            8 + j * XQ_GROUPS + tid,
++                            got[at][0].bitcast(fx.Float32),
++                        )
++                    at += 1
++                return
+             nxw = HIDDEN // 4 // THREADS
+             nscale = XQ_GROUPS if native_fp4_mfma else XQ_BLOCKS
+             if const_expr(list(samples) == list(range(S)) and S % 2 == 0):
+@@ -5257,9 +5373,10 @@ def build_glm5_monokernel(
+                         UV_R,
+                         acc,
+                         emit_ptpc_scalar(UV_TILE, ld_f32(r_suv, 0)),
++                        1,
+                     )
+                 else:
+-                    reduce_rows(UV_R, acc, emit_out(UV_TILE))
++                    reduce_rows(UV_R, acc, emit_out(UV_TILE), 1)
+                 stamp("uv", tt, 3)
+                 gpu.barrier()
+                 if tid < UV_TILE // 4:
+@@ -5444,7 +5561,23 @@ def build_glm5_monokernel(
+             x_rstd = _rsq(tot * (1.0 / HIDDEN) + EPS)
+             stamp("router", tt, 2)
+             # this task's FP8 activation blocks go out ahead of the gate GEMV
+-            if x_ok:
++            if const_expr(act_fp4):
++                if x_ok:
++                    # the bf16 FFN input, as SGLang's MXFP4 MoE or linear quantizes it
++                    a0, a1 = xa[0]
++                    v0 = bf16_round(a0 * x_rstd * xg[0])
++                    v1 = bf16_round(a1 * x_rstd * xg[1])
++                    word, code = quant_mx4(v0, v1)
++                    if lane % 4 == 0:
++                        put(mb("xq"), (x_s * HIDDEN + xk) // 8, word)
++                    bo.buffer_store(
++                        fx.Vector.from_elements([v0, v1], fx.Float32),
++                        _rsrc(mb("xqd")),
++                        x_s * HIDDEN + xk,
++                    )
++                    if lane % 16 == 0:
++                        put(mb("xqs"), x_s * XQ_GROUPS + x_blk * 4 + lane // 16, code)
++            elif x_ok:
+                 a0, a1 = xa[0]
+                 if const_expr(native_fp4_mfma):
+                     q0, q1, qs = quant_mxfp8(a0 * x_rstd * xg[0], a1 * x_rstd * xg[1])
+@@ -5663,6 +5796,21 @@ def build_glm5_monokernel(
+             for cc in range_constexpr(UG8_UNITS):
+                 unit = wave * UG8_UNITS + cc
+                 kc = unit * 2
++                if const_expr(act_fp4):
++                    units.append(
++                        unit_fp4(
++                            rw,
++                            rs,
++                            w_rg,
++                            unit,
++                            HIDDEN,
++                            sn * XQ_STRIDE,
++                            8 + sn * XQ_GROUPS,
++                            ln=w_ln,
++                            cm=UG_CM,
++                        )
++                    )
++                    continue
+                 if const_expr(expert_mxfp4):
+                     if const_expr(native_fp4_mfma):
+                         units.append(
+@@ -5931,11 +6079,12 @@ def build_glm5_monokernel(
+                         put(mb("sel"), 0, fx.Int32(SHARED))
+                         put(mb("prob"), 0, fx.Float32(1.0))
+                 stamp("ug", u, 4)
+-        elif const_expr(dense_fp8):
++        elif const_expr(dense_mma):
+             # A dense MLP: a slice is every row's, so one MFMA takes all rows as its B
+             # columns. Task u < slices * 32 computes intermediates (u % 32) * 8 of slice
+             # u // 32; the tasks of slice 0 also write the zeros of the slots past the
+-            # slices, which down reads with weight 0.
++            # slices, which down reads with weight 0. MXFP4: gate | up and the mid in
++            # bf16, as SGLang's gate_up_proj and SiluAndMul leave them.
+             D_NT = expert_inter // UG8
+             dn_route(load_bias())
+             gpu.barrier()
+@@ -5956,6 +6105,21 @@ def build_glm5_monokernel(
+                     d_units = []
+                     for cc in range_constexpr(UG8_UNITS):
+                         d_kc = (wave * UG8_UNITS + cc) * 2
++                        if const_expr(dense_fp4):
++                            d_units.append(
++                                unit_fp4(
++                                    rw,
++                                    rs,
++                                    w_rg,
++                                    wave * UG8_UNITS + cc,
++                                    HIDDEN,
++                                    d_sn * XQ_STRIDE,
++                                    8 + d_sn * XQ_GROUPS,
++                                    ln=w_ln,
++                                    cm=UG_CM,
++                                )
++                            )
++                            continue
+                         d_wv = [
+                             ld_fp8_chunk(
+                                 rw,
+@@ -5996,11 +6160,18 @@ def build_glm5_monokernel(
+                         d_g1 = lds_ld(outs, d_n * 16 + d_r + 1)
+                         d_v0 = lds_ld(outs, d_n * 16 + UG8 + d_r)
+                         d_v1 = lds_ld(outs, d_n * 16 + UG8 + d_r + 1)
++                        if const_expr(dense_fp4):
++                            d_g0, d_g1 = bf16_round(d_g0), bf16_round(d_g1)
++                            d_v0, d_v1 = bf16_round(d_v0), bf16_round(d_v1)
++                        d_m0 = d_g0 * _rcp(1.0 + _exp(-d_g0)) * d_v0
++                        d_m1 = d_g1 * _rcp(1.0 + _exp(-d_g1)) * d_v1
++                        if const_expr(dense_fp4):
++                            d_m0, d_m1 = bf16_round(d_m0), bf16_round(d_m1)
+                         put2(
+                             mb("mid"),
+                             (d_n * MOE_SLOTS + d_sl) * expert_inter + d_c * UG8 + d_r,
+-                            d_g0 * _rcp(1.0 + _exp(-d_g0)) * d_v0,
+-                            d_g1 * _rcp(1.0 + _exp(-d_g1)) * d_v1,
++                            d_m0,
++                            d_m1,
+                         )
+                         if d_sl == 0:
+                             for d_z in range_constexpr(dense_experts, MOE_SLOTS):
+@@ -6534,7 +6705,7 @@ def build_glm5_monokernel(
+             dn_lr = gu * 16 + lane % 16 - dn_off
+             dn_ln = ((dn_lr >= 0) & (dn_lr < DN_TILE)).select(lane, lane ^ 8)
+ 
+-            DN_NU = (dense_experts if dense_fp8 else S * MOE_SLOTS) * DN_NKC // 2
++            DN_NU = (dense_experts if dense_mma else S * MOE_SLOTS) * DN_NKC // 2
+             DN_UPW = (DN_NU + DN_WPR - 1) // DN_WPR
+             DN_BLK = S * MOE_SLOTS * expert_inter // 128
+ 
+@@ -6563,6 +6734,20 @@ def build_glm5_monokernel(
+                     ),
+                 )
+                 qn = (n_sel() * MOE_SLOTS + d_sl) * DN_NKC + kc
++                if const_expr(dense_fp4):
++                    # the lane's row's MXFP4 mid of the slice (weight 1)
++                    blk = n_sel() * MOE_SLOTS + d_sl
++                    return unit_fp4(
++                        wb,
++                        sb,
++                        dn_rg + gu,
++                        kc // 2,
++                        expert_inter,
++                        blk * (expert_inter // 8),
++                        blk * (expert_inter // 32),
++                        ln=dn_ln,
++                        cm=DN_CM,
++                    )
+                 return unit_f8f8(
+                     wb,
+                     sb,
+@@ -6578,7 +6763,7 @@ def build_glm5_monokernel(
+                 )
+ 
+             def u_dn(cc):  # cc: 128-k chunk of this wave
+-                if const_expr(dense_fp8):
++                if const_expr(dense_mma):
+                     return u_dn_dense(cc)
+                 qu = (wave % DN_WPR) * DN_UPW + cc
+                 live = qu < DN_NU
+@@ -6610,6 +6795,30 @@ def build_glm5_monokernel(
+                         _uniform_f32(lds_ld(misc, q // 2)), fx.Float32(0.0)
+                     )
+ 
++                if const_expr(act_fp4):
++                    # 128-k step st of the (row, slot)'s MXFP4 mid; the route weight
++                    # weighs this sample's column only
++                    blk = unit // (expert_inter // 128)
++                    st = unit % (expert_inter // 128)
++
++                    def route_coef():
++                        return (lane % 16 == s_q).select(
++                            _uniform_f32(lds_ld(dnw, s_q * MOE_SLOTS + slot_q)),
++                            fx.Float32(0.0),
++                        )
++
++                    return unit_fp4(
++                        wb,
++                        sb,
++                        dn_rg + gu,
++                        st,
++                        expert_inter,
++                        blk * (expert_inter // 8),
++                        blk * (expert_inter // 32),
++                        coef=route_coef,
++                        ln=dn_ln,
++                        cm=DN_CM,
++                    )
+                 if const_expr(expert_mxfp4):
+ 
+                     def bf16_coef():
+@@ -6655,12 +6864,12 @@ def build_glm5_monokernel(
+                     cm=DN_CM,
+                 )
+ 
+-            # Above 4 rows (FP8 experts) down streams each expert the step uses once:
+-            # a unit (group g, k half h) multiplies the expert's tile with every
++            # Above 4 rows (FP8 or MXFP4 x MXFP4 experts) down streams each expert the step uses
++            # once: a unit (group g, k half h) multiplies the expert's tile with every
+             # column row's mid chunk at its slot of it, and the products go to LDS;
+             # each column's sum is then taken over its units in the order and
+             # the wave segments of the one-row-a-wave form, so it is the same bits.
+-            DEDUP = S > 4 and not expert_mxfp4 and not dense_experts
++            DEDUP = S > 4 and (act_fp4 or not expert_mxfp4) and not dense_experts
+             SLOT0_DN = JOB_SLOT_OFF - JOB_OFF
+             ROW_U = MOE_SLOTS * DN_KU  # a row's units
+             assert not DEDUP or ROW_U % min(DN_UPW, ROW_U) == 0
+@@ -6681,6 +6890,30 @@ def build_glm5_monokernel(
+                     w_dn + fx.Int64(e) * fx.Int64(DN_W_BYTES),
+                     num_records_bytes=live.select(fx.Int32(DN_W_BYTES), fx.Int32(0)),
+                 )
++                if const_expr(act_fp4):
++                    # the lane's row's MXFP4 mid at its slot; its route weight weighs
++                    # the column
++                    sb = bo.create_buffer_resource_from_addr(
++                        s_dn + fx.Int64(e) * fx.Int64(DN_S_BYTES),
++                        num_records_bytes=live.select(
++                            fx.Int32(DN_S_BYTES), fx.Int32(0)
++                        ),
++                    )
++                    row = n_sel() * MOE_SLOTS + fx.max(sl, 0)
++                    w_row = lds_ld(dnw, row)
++                    unit = unit_fp4(
++                        wb,
++                        sb,
++                        dn_rg + gu,
++                        h,
++                        expert_inter,
++                        row * (expert_inter // 8),
++                        row * (expert_inter // 32),
++                        coef=lambda w_row=w_row: w_row,
++                        ln=dn_ln,
++                        cm=DN_CM,
++                    )
++                    return unit, live, sl, h
+                 unit = unit_f8f8(
+                     wb,
+                     wb,
+@@ -6700,35 +6933,11 @@ def build_glm5_monokernel(
+             def dd_products(units):
+                 """MFMA each unit; store a used column's products (its 4 rows)."""
+                 for (fmt, wv, coef, bw), live, sl, h in units:
+-                    a = fx.Vector.from_elements(
+-                        [wv[hh][ee] for hh in range(2) for ee in range(4)], fx.Int32
+-                    )
+-                    bv = [
+-                        fx.ptr_load(xs + (bw + hh * 16), result_type=v4f).bitcast(
+-                            fx.Int32
+-                        )
+-                        for hh in range(2)
+-                    ]
+-                    b = fx.Vector.from_elements(
+-                        [bv[hh][ee] for hh in range(2) for ee in range(4)], fx.Int32
+-                    )
+-                    one = fx.Int32(127)
+-                    c = fx.Vector(
+-                        rocdl.mfma_scale_f32_16x16x128_f8f6f4(
+-                            T.vec(4, T.f32),
+-                            [
+-                                a,
+-                                b,
+-                                fx.Vector.filled(4, 0.0, fx.Float32),
+-                                0,
+-                                0,
+-                                0,
+-                                one,
+-                                0,
+-                                one,
+-                            ],
+-                        )
+-                    )
++                    c = fx.Vector.filled(4, 0.0, fx.Float32)
++                    if const_expr(fmt == "fp4"):
++                        c = mfma_fp4(wv, bw, c)
++                    else:
++                        c = mfma_f8f8(wv, bw, c)
+                     k = coef()
+                     if live & (sl >= 0) & (lane % 16 < S):
+                         fx.ptr_store(
+@@ -6745,8 +6954,18 @@ def build_glm5_monokernel(
+ 
+             # FP8 experts: mid block b (a row's slot's 128 intermediates) is quantized
+             # once, by wave k of down task t for b = t + k * N_DN_TILES, and every
+-            # task reads the FP8 blocks (a quarter of mid's bytes)
+-            if const_expr(not expert_mxfp4):
++            # task reads the FP8 blocks (a quarter of mid's bytes); MXFP4 x MXFP4 alike, to MXFP4
++            # (``quant_mx4``, an eighth of mid's bytes)
++            if const_expr(act_fp4):
++                assert DN_BLK <= WAVES * N_DN_TILES
++                qb = t + wave * N_DN_TILES
++                if qb < DN_BLK:
++                    word, code = quant_mx4(*get2(mb("mid"), qb * 128 + lane * 2))
++                    if lane % 4 == 0:
++                        put(mb("midq"), qb * 16 + lane // 4, word)
++                    if lane % 16 == 0:
++                        put(mb("midqs"), qb * 4 + lane // 16, code)
++            elif const_expr(not expert_mxfp4):
+                 assert DN_BLK <= WAVES * N_DN_TILES
+                 qb = t + wave * N_DN_TILES
+                 if qb < DN_BLK:
+@@ -6785,7 +7004,32 @@ def build_glm5_monokernel(
+                 ),
+                 mark=("down", t),
+             )
+-            if const_expr(expert_mxfp4):
++            if const_expr(act_fp4):
++                # every (row, slot) block's MXFP4 words (row-major) and E8M0 codes
++                Q_LD = (DN_BLK * 16 + THREADS - 1) // THREADS
++                C_LD = (DN_BLK * 4 + THREADS - 1) // THREADS
++                got = poll(
++                    [
++                        (mb("midq"), fx.min(tid + i * THREADS, DN_BLK * 16 - 1), 1)
++                        for i in range(Q_LD)
++                    ]
++                    + [
++                        (mb("midqs"), fx.min(tid + i * THREADS, DN_BLK * 4 - 1), 1)
++                        for i in range(C_LD)
++                    ]
++                )
++                stamp("down", t, 2)
++                for i in range_constexpr(Q_LD):
++                    if tid + i * THREADS < DN_BLK * 16:
++                        lds_st(xs, tid + i * THREADS, got[i][0].bitcast(fx.Float32))
++                for i in range_constexpr(C_LD):
++                    if tid + i * THREADS < DN_BLK * 4:
++                        lds_st(
++                            misc,
++                            tid + i * THREADS,
++                            got[Q_LD + i][0].bitcast(fx.Float32),
++                        )
++            elif const_expr(expert_mxfp4):
+                 mids = get2_many(
+                     [
+                         (
+diff --git a/sgl_amd_mono/glm53/gfx950/layout.py b/sgl_amd_mono/glm53/gfx950/layout.py
+index a2e7f06cc161a7ab057f67b8ec5e71a308ae2061..a320965805ab648e4f8fc25b9477b4f3a6de0254 100644
+--- a/sgl_amd_mono/glm53/gfx950/layout.py
++++ b/sgl_amd_mono/glm53/gfx950/layout.py
+@@ -192,9 +192,13 @@ def layout(
+     tokens: bool = False,
+     head_vocab: int = 0,
+     eh_tiles: int = 0,
++    act_fp4: bool = False,
+ ):
+     """Return byte offsets for per-rank scratch and symmetric peer buffers.
+ 
++    ``act_fp4``: the experts' activations and mid as MXFP4 too, an E8M0 scale a
++    32 values.
++
+     ``tokens``: also the layer input's rows, which the token's owner rank pushes
+     (``xin``, two slots by launch parity). ``eh_tiles``: the NextN entry's rows of
+     ``xin`` instead, which every rank pushes its ``eh_tiles`` 16-column tiles of, and
+@@ -235,14 +239,20 @@ def layout(
+         ("xq", samples * HIDDEN // 4 * pair_bytes),
+         (
+             "xqs",
+-            samples * (XQ_GROUPS if native_fp4_mfma else XQ_BLOCKS) * pair_bytes,
++            samples
++            * (XQ_GROUPS if native_fp4_mfma or act_fp4 else XQ_BLOCKS)
++            * pair_bytes,
+         ),
+         ("sel", samples * MOE_SLOTS * pair_bytes),
+         ("prob", samples * MOE_SLOTS * pair_bytes),
+         ("mid", samples * MOE_SLOTS * inter * pair_bytes),
+-        # mid's FP8 blocks (four values a pair) and their scales
++        # mid's FP8 blocks (four values a pair) and their scales; MXFP4: eight
++        # values a pair, an E8M0 code a 32
+         ("midq", samples * MOE_SLOTS * inter // 4 * pair_bytes),
+-        ("midqs", samples * MOE_SLOTS * inter // 128 * pair_bytes),
++        (
++            "midqs",
++            samples * MOE_SLOTS * inter // (32 if act_fp4 else 128) * pair_bytes,
++        ),
+         ("ugp", BLOCKS * samples * 2 * UG_TILE * pair_bytes),
+         ("xqd", samples * HIDDEN * 4),
+     ]
+diff --git a/sgl_amd_mono/glm53/gfx950/runner.py b/sgl_amd_mono/glm53/gfx950/runner.py
+index 4e76e031683e1214e74240002b7f511901b9cd59..665ca565c892c228e4c10578c11cfe9cc6ebfc0e 100644
+--- a/sgl_amd_mono/glm53/gfx950/runner.py
++++ b/sgl_amd_mono/glm53/gfx950/runner.py
+@@ -40,7 +40,10 @@ class Glm53Build(msgspec.Struct, frozen=True):
+     a dense MLP of that many expert-shaped slices instead of the MoE; ``tokens``:
+     the layer starts from the step's tokens and ``vocab_rows`` embedding rows a
+     rank; ``eh``: the layer starts from the NextN entry, eh_proj(enorm(e) |
+-    hnorm(h)); ``head``: the tail, on ``vocab_rows`` LM-head rows a rank."""
++    hnorm(h)); ``head``: the tail, on ``vocab_rows`` LM-head rows a rank;
++    ``mxfp4``: the MoE and dense MLPs are MXFP4, not block FP8; ``native_fp4``:
++    their rows as MXFP8 on the FP4 MFMA in ATOM's layout (GLM-5.2's checkpoint),
++    else the rows are MXFP4 too (``act_fp4``)."""
+ 
+     rows: int
+     tp: int
+@@ -57,6 +60,8 @@ class Glm53Build(msgspec.Struct, frozen=True):
+     head: bool = False
+     vocab_rows: int = 0
+     eh: bool = False
++    mxfp4: bool = False
++    native_fp4: bool = False
+ 
+     @property
+     def heads(self) -> int:
+@@ -80,7 +85,8 @@ class Glm53Weights(msgspec.Struct, frozen=True):
+     weight and bias f32 copies. ``index``: an indexer layer's pointer table.
+     ``dense``: a dense layer's MLP as that many expert-shaped slices (copies) in the
+     expert tensors, its router tensors unread; a tokens layer's ``w_r`` is this
+-    rank's embedding rows."""
++    rank's embedding rows. ``mxfp4``: the experts (or the dense slices) are MXFP4
++    E2M1 bytes in AITER's (16, 16) layout with ``e8m0_shuffle`` E8M0 codes."""
+ 
+     g_in: torch.Tensor
+     g_q: torch.Tensor
+@@ -106,6 +112,7 @@ class Glm53Weights(msgspec.Struct, frozen=True):
+     index: Optional[torch.Tensor] = None
+     keep: tuple = ()
+     dense: int = 0
++    mxfp4: bool = False
+ 
+ 
+ class Glm53Caches(msgspec.Struct, frozen=True):
+@@ -218,6 +225,8 @@ class Glm53Runtime:
+             tokens=key.tokens,
+             head_vocab=key.vocab_rows * key.tp if key.head else 0,
+             eh_tiles=key.eh_tiles,
++            native_fp4_mfma=key.mxfp4 and key.native_fp4,
++            act_fp4=key.mxfp4 and not key.native_fp4,
+         )
+         self.launch = build_glm5_monokernel(
+             key.rows,
+@@ -247,6 +256,10 @@ class Glm53Runtime:
+             vocab_rows=key.vocab_rows,
+             tail=key.head,
+             eh_entry=key.eh,
++            expert_mxfp4=key.mxfp4,
++            atom_experts=key.mxfp4 and key.native_fp4,
++            native_fp4_mfma=key.mxfp4 and key.native_fp4,
++            act_fp4=key.mxfp4 and not key.native_fp4,
+         )
+         self.dispatch = partial(_run_compiled, self.launch)
+         self.peer = PeerBuffer(self.sy["_bytes"], group, rank, key.tp, device)
+@@ -322,11 +335,19 @@ class Glm53LayerOp:
+             raise ValueError(
+                 f"weights of {weights.dense} dense slices on a runtime of {key.dense}"
+             )
++        if weights.mxfp4 != key.mxfp4:
++            raise ValueError(
++                f"weights with mxfp4={weights.mxfp4} on a runtime with mxfp4={key.mxfp4}"
++            )
+         if weights.shuffled != key.fp8_shuffled:
+             raise ValueError(
+                 f"weights with shuffled={weights.shuffled} on a runtime with "
+                 f"fp8_shuffled={key.fp8_shuffled}"
+             )
++        if weights.mxfp4 != key.mxfp4:
++            raise ValueError(
++                f"weights with mxfp4={weights.mxfp4} on a runtime with mxfp4={key.mxfp4}"
++            )
+         if (eh is not None) != key.eh:
+             raise ValueError(
+                 "a NextN entry runtime needs the entry's weights, and only it"
+diff --git a/sgl_amd_mono/glm53/gfx950/weights.py b/sgl_amd_mono/glm53/gfx950/weights.py
+index 0411aa26b07254031e26655d21f9af9817014341..9a14ebb6aeb3380fe8217920efbaac156506ae77 100644
+--- a/sgl_amd_mono/glm53/gfx950/weights.py
++++ b/sgl_amd_mono/glm53/gfx950/weights.py
+@@ -82,9 +82,31 @@ SGLANG_READS = {
+         "quant_method",
+         "UnquantizedEmbeddingMethod",
+     ),
+-    "srt/layers/moe/fused_moe_triton/layer.py": ("quant_method",),
++    "srt/layers/quantization/quark/quark.py": ("scheme",),
++    "srt/layers/quantization/quark/schemes/quark_w4a4_mxfp4_moe.py": (
++        "w13_weight_scale",
++        "w2_weight_scale",
++        "is_shuffled",
++        "runner",
++    ),
++    "srt/layers/quantization/quark/schemes/quark_w4a4_mxfp4.py": (
++        "weight_scale",
++        "use_aiter_asm_fp4_gemm",
++        "dequantized_bf16",
++    ),
++    "srt/layers/moe/fused_moe_triton/layer.py": ("quant_method", "moe_runner_config"),
++    "srt/layers/moe/moe_runner/base.py": ("activation",),
+     "srt/layers/moe/moe_runner/runner.py": ("runner_backend",),
+     "srt/layers/moe/utils.py": ("is_aiter",),
++    "srt/layers/quantization/unquant.py": ("_aiter_runner",),
++    "srt/layers/moe/fused_moe_triton/layer.py|srt/layers/quantization/unquant.py": (
++        "_skip_aiter_moe_shuffle",
++    ),
++    "srt/layers/quantization/quark/schemes/quark_w4a4_mxfp4_moe.py": (
++        "is_shuffled",
++        "w13_weight_scale",
++        "w2_weight_scale",
++    ),
+ }
+ 
+ N_EXPERTS = 256
+@@ -125,18 +147,104 @@ def _shuffled(linear) -> bool:
+     )
+ 
+ 
+-def _linear(name: str, linear, rows: int, cols: int):
+-    """A block-FP8 linear as SGLang keeps it after loading: (weight, scales,
+-    shuffled), shuffled meaning AITER's (16, 16) layout in place."""
+-    w, sc = _fp8(
+-        name, linear.weight, getattr(linear, "weight_scale_inv", None), rows, cols
++def _block_quant(w: torch.Tensor, br: int = 128, bc: int = 128):
++    """A bf16 [..., rows, cols] weight as row-major FP8 E4M3 with f32 br x bc block
++    scales (each block's amax / 448)."""
++    *lead, rows, cols = w.shape
++    pr, pc = _cdiv(rows, br) * br, _cdiv(cols, bc) * bc
++    x = torch.zeros((*lead, pr, pc), dtype=torch.float32, device=w.device)
++    x[..., :rows, :cols] = w.float()
++    blocks = x.view(*lead, pr // br, br, pc // bc, bc)
++    n = len(lead)
++    amax = blocks.abs().amax(dim=(n + 1, n + 3), keepdim=True)
++    scale = amax.clamp_(min=torch.finfo(torch.float32).tiny) / 448
++    q = (blocks / scale).clamp(-448.0, 448.0).to(torch.float8_e4m3fn)
++    q = q.view(*lead, pr, pc)[..., :rows, :cols].contiguous()
++    return q, scale.view(*lead, pr // br, pc // bc).contiguous()
++
++
++def _block_fp8(w: torch.Tensor):
++    """A bf16 [..., rows, cols] weight as block-128 FP8 in AITER's (16, 16) layout."""
++    from aiter.ops.shuffle import shuffle_weight
++
++    q, scale = _block_quant(w)
++    return shuffle_weight(q, (16, 16)), scale
++
++
++def _unshuffle_bf16(w: torch.Tensor) -> torch.Tensor:
++    """bf16 [E, rows, K] from AITER's (16, 16) layout ([rows / 16, K / 32, 4, 16 rows,
++    8 values]) back to row-major."""
++    E, n, k = w.shape
++    b = w.view(E, n // 16, k // 32, 4, 16, 8)
++    return b.permute(0, 1, 4, 2, 3, 5).reshape(E, n, k)
++
++
++def _bf16_experts_shuffled(experts) -> bool:
++    # SGLang shuffles bf16 experts in place exactly when AITER's CK MoE runs them
++    return getattr(experts.quant_method, "_aiter_runner", None) is not None and not (
++        getattr(experts, "_skip_aiter_moe_shuffle", False)
+     )
+-    return w, sc, _shuffled(linear)
++
++
++def _experts_as_fp8(name: str, w: torch.Tensor, shuffled: bool, idx: int, copies: dict):
++    """bf16 experts [E, rows, K] (GLM-5.2's NextN layer) as shuffled block FP8,
++    copied a few experts at a time."""
++    qs, ss = [], []
++    for part in w.split(16):
++        if shuffled:
++            part = _unshuffle_bf16(part)
++        q, s = _block_fp8(part)
++        qs.append(q)
++        ss.append(s)
++    q, s = torch.cat(qs), torch.cat(ss)
++    copies["bf16 experts as block FP8", idx, name, "w"] = q
++    copies["bf16 experts as block FP8", idx, name, "s"] = s
++    return q, s
++
++
++def _check_linear(name: str, linear, rows: int, cols: int) -> None:
++    """Raises unless ``linear`` is a bf16 or block-FP8 [rows, cols] linear."""
++    if linear.weight.dtype == torch.bfloat16:
++        _need(f"{name} weight", linear.weight, (rows, cols), (torch.bfloat16,))
++    else:
++        scale = getattr(linear, "weight_scale_inv", None)
++        _fp8(name, linear.weight, scale, rows, cols)
++
++
++def _linear(name: str, linear, rows: int, cols: int, idx: int, copies: dict):
++    """A block-FP8 linear as SGLang keeps it after loading: (weight, scales,
++    shuffled), shuffled meaning AITER's (16, 16) layout in place. A bf16 linear
++    (GLM-5.2's MXFP4 checkpoint) is copied as shuffled block FP8."""
++    _check_linear(name, linear, rows, cols)
++    if linear.weight.dtype != torch.bfloat16:
++        return linear.weight, linear.weight_scale_inv, _shuffled(linear)
++    w, sc = _block_fp8(linear.weight)
++    copies["bf16 projections as block FP8", idx, name, "w"] = w
++    copies["bf16 projections as block FP8", idx, name, "s"] = sc
++    return w, sc, True
++
++
++def _mxfp4_linear(linear) -> bool:
++    """An MXFP4 linear: uint8 E2M1 bytes with uint8 E8M0 ``weight_scale``."""
++    w = getattr(linear, "weight", None)
++    return w is not None and w.dtype == torch.uint8 and hasattr(linear, "weight_scale")
++
++
++def _mxfp4(name: str, linear, rows: int, cols: int):
++    """An MXFP4 linear as SGLang's Triton path keeps it (row-major, not the ASM
++    GEMM's shuffled layout): (E2M1 bytes [rows, cols / 2], E8M0 [rows, cols / 32])."""
++    if getattr(linear, "use_aiter_asm_fp4_gemm", False) or getattr(
++        linear, "dequantized_bf16", False
++    ):
++        raise ValueError(f"needs {name} on SGLang's row-major Triton MXFP4 path")
++    u8 = (torch.uint8,)
++    w = _need(f"{name} weight", linear.weight, (rows, cols // 2), u8)
++    return w, _need(f"{name} scale", linear.weight_scale, (rows, cols // 32), u8)
+ 
+ 
+ def unshuffled_projections(layer) -> list[str]:
+     """The layer's FP8 projections that SGLang left row-major: the kernel reads
+-    every one in place in AITER's (16, 16) layout."""
++    every one in place in AITER's (16, 16) layout (a bf16 or MXFP4 one it copies)."""
+     attn = layer.self_attn
+     linears = {
+         "fused_qkv_a_proj_with_mqa": attn.fused_qkv_a_proj_with_mqa,
+@@ -146,10 +254,14 @@ def unshuffled_projections(layer) -> list[str]:
+     if attn.indexer is not None:
+         linears["indexer.wq_b"] = attn.indexer.wq_b
+         linears["indexer.wk"] = attn.indexer.wk
+-    if is_dense(layer):
++    if is_dense(layer) and not _mxfp4_linear(layer.mlp.gate_up_proj):
+         linears["mlp.gate_up_proj"] = layer.mlp.gate_up_proj
+         linears["mlp.down_proj"] = layer.mlp.down_proj
+-    return [name for name, linear in linears.items() if not _shuffled(linear)]
++    return [
++        name
++        for name, linear in linears.items()
++        if linear.weight.dtype != torch.bfloat16 and not _shuffled(linear)
++    ]
+ 
+ 
+ def dense_reason(layer, tp: int) -> Optional[str]:
+@@ -157,8 +269,12 @@ def dense_reason(layer, tp: int) -> Optional[str]:
+     mlp, inter = layer.mlp, GLM5_GLOBAL_INTER // tp
+     try:
+         rows = mlp.gate_up_proj.weight.shape[0]
+-        _linear("gate_up_proj", mlp.gate_up_proj, rows, HIDDEN)
+-        _linear("down_proj", mlp.down_proj, HIDDEN, rows // 2)
++        if _mxfp4_linear(mlp.gate_up_proj):
++            _mxfp4("gate_up_proj", mlp.gate_up_proj, rows, HIDDEN)
++            _mxfp4("down_proj", mlp.down_proj, HIDDEN, rows // 2)
++        else:
++            _check_linear("gate_up_proj", mlp.gate_up_proj, rows, HIDDEN)
++            _check_linear("down_proj", mlp.down_proj, HIDDEN, rows // 2)
+     except ValueError as e:
+         return f"dense MLP: {e}"
+     if rows % (2 * inter) or rows // (2 * inter) > MOE_SLOTS:
+@@ -171,20 +287,58 @@ def dense_reason(layer, tp: int) -> Optional[str]:
+     return None
+ 
+ 
++def is_mxfp4_experts(moe) -> bool:
++    """Quark MXFP4 experts: packed FP4 bytes with one E8M0 scale per 32 inputs."""
++    experts = getattr(moe, "experts", None)
++    w13 = getattr(experts, "w13_weight", None)
++    return (
++        w13 is not None
++        and w13.element_size() == 1
++        and w13.dtype not in (torch.float8_e4m3fn, torch.float8_e4m3fnuz)
++        and getattr(experts, "w13_weight_scale", None) is not None
++    )
++
++
++def _bytes(name: str, t: torch.Tensor, shape: tuple) -> torch.Tensor:
++    """An MXFP4 / E8M0 tensor viewed as raw bytes, checked."""
++    if t.element_size() != 1 or tuple(t.shape) != shape or not t.is_contiguous():
++        raise ValueError(
++            f"needs {name} as contiguous 1-byte {shape}, got {t.dtype} {tuple(t.shape)}"
++        )
++    return t.view(torch.uint8)
++
++
+ def experts_reason(moe) -> Optional[str]:
+     """Why the kernel cannot read this MoE's experts in place, or None."""
+     experts = getattr(moe, "experts", None)
+     w13 = getattr(experts, "w13_weight", None)
+     if w13 is None:
+         return "no fused experts (w13_weight)"
+-    if w13.dtype != torch.float8_e4m3fn:
+-        return f"needs block-FP8 experts, got {w13.dtype}"
++    if w13.dtype == torch.uint8:
++        # MXFP4: AITER's (16, 16) bytes, e8m0_shuffle'd codes, gate | up apart
++        if not hasattr(experts, "w13_weight_scale") or not getattr(
++            w13, "is_shuffled", False
++        ):
++            return "needs MXFP4 experts shuffled for AITER (w13_weight.is_shuffled)"
++        if experts.w13_weight_scale.dim() != 3:
++            return "needs the A4W4 MXFP4 expert layout, not GU-interleaved"
++        act = getattr(getattr(experts, "moe_runner_config", None), "activation", None)
++        if act != "silu":
++            return f"needs SiLU MXFP4 experts (gate | up apart), got {act!r}"
++    elif w13.dtype == torch.bfloat16:
++        # copied as block FP8 (GLM-5.2's NextN layer)
++        return None
++    elif w13.dtype != torch.float8_e4m3fn:
++        return f"needs block-FP8, MXFP4 or bf16 experts, got {w13.dtype}"
+     if w13.shape[0] != PHYSICAL_EXPERTS:
+         return (
+             f"needs the shared expert fused as expert {N_EXPERTS} "
+             f"({PHYSICAL_EXPERTS} experts), got {w13.shape[0]}"
+         )
+-    runner = getattr(experts.quant_method, "runner", None)
++    # an MXFP4 MoE keeps the runner on its quantization scheme
++    runner = getattr(experts.quant_method, "runner", None) or getattr(
++        getattr(experts, "scheme", None), "runner", None
++    )
+     if runner is None or not runner.runner_backend.is_aiter():
+         return "needs the experts on SGLang's AITER MoE runner, which shuffles them"
+     return None
+@@ -195,10 +349,15 @@ def _uk_uv(attn, heads: int, idx: int, copies: dict):
+     FP8 ``w_kc`` / ``w_vc``, every block scale ``w_scale``: the values SGLang's
+     own absorbed attention multiplies by."""
+     w_kc, w_vc, w_scale = attn.w_kc, attn.w_vc, attn.w_scale
+-    if w_kc.dtype != torch.float8_e4m3fn or w_scale is None or w_scale.numel() != 1:
++    bf16 = w_kc.dtype == torch.bfloat16 and w_vc.dtype == torch.bfloat16
++    if not bf16 and (
++        w_kc.dtype != torch.float8_e4m3fn
++        or not isinstance(w_scale, torch.Tensor)
++        or w_scale.numel() != 1
++    ):
+         raise ValueError(
+-            f"needs w_kc / w_vc as per-tensor FP8 E4M3 with a scalar w_scale, got "
+-            f"{w_kc.dtype} and {None if w_scale is None else tuple(w_scale.shape)}"
++            f"needs w_kc / w_vc as bf16 or per-tensor FP8 E4M3 with a scalar w_scale, "
++            f"got {w_kc.dtype} and w_scale {w_scale!r}"
+         )
+     if tuple(w_kc.shape) != (heads, NOPE_DIM, KV_LORA) or tuple(w_vc.shape) != (
+         heads,
+@@ -211,6 +370,14 @@ def _uk_uv(attn, heads: int, idx: int, copies: dict):
+         )
+     uk = w_kc.transpose(1, 2).reshape(heads * KV_LORA, NOPE_DIM)
+     uv = w_vc.transpose(1, 2).reshape(heads * V_DIM, KV_LORA)
++    if bf16:
++        # GLM-5.2's NextN layer: SGLang keeps W_UK / W_UV bf16 there
++        uk, s_uk = _block_quant(uk, 128, 64)
++        uv, s_uv = _block_quant(uv, 128, 128)
++        w_uk, w_uv = pack_fp8(uk), pack_fp8(uv)
++        for name, t in (("w_uk", w_uk), ("w_uv", w_uv), ("s_uk", s_uk), ("s_uv", s_uv)):
++            copies["W_UK / W_UV packed", idx, name] = t
++        return w_uk, s_uk, w_uv, s_uv
+     scale = float(w_scale.float().item())
+     dev = uk.device
+     w_uk, w_uv = pack_fp8(uk.contiguous()), pack_fp8(uv.contiguous())
+@@ -230,8 +397,10 @@ def _indexer(attn, idx: int, copies: dict):
+     its scales, k LayerNorm weight and bias in f32, no timeline) and what it
+     points at."""
+     ind = attn.indexer
+-    w_k, s_k, sh_k = _linear("indexer.wk", ind.wk, INDEX_DIM, HIDDEN)
+-    w_q, s_q, sh_q = _linear("indexer.wq_b", ind.wq_b, INDEX_HEADS * INDEX_DIM, Q_LORA)
++    w_k, s_k, sh_k = _linear("indexer.wk", ind.wk, INDEX_DIM, HIDDEN, idx, copies)
++    w_q, s_q, sh_q = _linear(
++        "indexer.wq_b", ind.wq_b, INDEX_HEADS * INDEX_DIM, Q_LORA, idx, copies
++    )
+     w_w = _need(
+         "indexer.weights_proj",
+         ind.weights_proj.weight,
+@@ -264,7 +433,12 @@ def _dense_mlp(mlp, idx: int, inter: int, copies: dict):
+     layout, [rows / 16, K / 32, 512 bytes], whose 16-row groups and 32-K tiles the
+     slices keep whole."""
+     gu, s_gu, sh_gu = _linear(
+-        "gate_up_proj", mlp.gate_up_proj, mlp.gate_up_proj.weight.shape[0], HIDDEN
++        "gate_up_proj",
++        mlp.gate_up_proj,
++        mlp.gate_up_proj.weight.shape[0],
++        HIDDEN,
++        idx,
++        copies,
+     )
+     I = gu.shape[0] // 2
+     if I % inter or I // inter > MOE_SLOTS or gu.shape[0] != 2 * I:
+@@ -273,7 +447,7 @@ def _dense_mlp(mlp, idx: int, inter: int, copies: dict):
+             f"slices of {inter}"
+         )
+     n = I // inter
+-    dn, s_dn, sh_dn = _linear("down_proj", mlp.down_proj, HIDDEN, I)
++    dn, s_dn, sh_dn = _linear("down_proj", mlp.down_proj, HIDDEN, I, idx, copies)
+     if sh_gu != sh_dn:
+         raise ValueError("needs gate_up_proj and down_proj in one FP8 layout")
+     gate, up = _slices(gu[:I], n), _slices(gu[I:], n)
+@@ -295,11 +469,104 @@ def _dense_mlp(mlp, idx: int, inter: int, copies: dict):
+     return w_ug.contiguous(), s_ug, w_dn.contiguous(), s_dn, n, sh_dn
+ 
+ 
++def dense_mxfp4_slices(gu, s_gu, dn, s_dn, inter: int):
++    """A dense SwiGLU MLP's MXFP4 weights as SGLang holds them (uint8
++    row-major E2M1 bytes [rows, K / 2] and E8M0 codes [rows, K / 32]; gate_up's gate
++    rows, then its up rows) as expert-shaped slices of ``inter`` intermediates in
++    AITER's MoE layouts (``shuffle_weight`` (16, 16), ``e8m0_shuffle``), copied:
++    (w_ug [n, 2 inter, HIDDEN / 2], s_ug, w_dn [n, HIDDEN, inter / 2], s_dn, n)."""
++    from aiter.ops.shuffle import shuffle_weight
++    from aiter.utility.fp4_utils import e8m0_shuffle
++
++    di = gu.shape[0] // 2
++    if di % inter or di // inter > MOE_SLOTS:
++        raise ValueError(
++            f"needs the dense MLP's {di} intermediates a rank as at most {MOE_SLOTS} "
++            f"slices of {inter}"
++        )
++    n = di // inter
++    w_ug = torch.cat([gu[:di].view(n, inter, -1), gu[di:].view(n, inter, -1)], 1)
++    s_ug = torch.cat([s_gu[:di].view(n, inter, -1), s_gu[di:].view(n, inter, -1)], 1)
++    w_dn = torch.stack(dn.chunk(n, dim=1))
++    s_dn = torch.stack(s_dn.chunk(n, dim=1))
++
++    def scales(s):
++        return e8m0_shuffle(s.view(-1, s.shape[-1])).view(s.shape)
++
++    return (
++        shuffle_weight(w_ug, (16, 16)),
++        scales(s_ug),
++        shuffle_weight(w_dn, (16, 16)),
++        scales(s_dn),
++        n,
++    )
++
++
++def _dense_mxfp4(mlp, idx: int, inter: int, copies: dict):
++    """A dense MLP's MXFP4 linears as expert slices (``dense_mxfp4_slices``),
++    copied: (w_ug, s_ug, w_dn, s_dn, n)."""
++    rows = mlp.gate_up_proj.weight.shape[0]
++    gu, s_gu = _mxfp4("gate_up_proj", mlp.gate_up_proj, rows, HIDDEN)
++    dn, s_dn = _mxfp4("down_proj", mlp.down_proj, HIDDEN, rows // 2)
++    out = dense_mxfp4_slices(gu, s_gu, dn, s_dn, inter)
++    for name, t in zip(("w_ug", "s_ug", "w_dn", "s_dn"), out):
++        copies["dense MXFP4 MLP as expert slices", idx, name] = t
++    return out
++
++
+ def is_dense(layer) -> bool:
+     """A dense layer: its MLP is SGLang's DeepseekV2MLP, not the MoE."""
+     return hasattr(layer.mlp, "gate_up_proj")
+ 
+ 
++def _fp8_experts(experts):
++    """SGLang's block-FP8 experts in place: w13, w2 and their 128 x 128 scales."""
++    inter = experts.w13_weight.shape[1] // 2
++    w_ug = _need(
++        "w13_weight",
++        experts.w13_weight,
++        (PHYSICAL_EXPERTS, 2 * inter, HIDDEN),
++        (torch.float8_e4m3fn,),
++    )
++    s_ug = _need(
++        "w13_weight_scale_inv",
++        experts.w13_weight_scale_inv,
++        (PHYSICAL_EXPERTS, 2 * inter // 128, HIDDEN // 128),
++        (torch.float32,),
++    )
++    w_dn = _need(
++        "w2_weight",
++        experts.w2_weight,
++        (PHYSICAL_EXPERTS, HIDDEN, inter),
++        (torch.float8_e4m3fn,),
++    )
++    s_dn = _need(
++        "w2_weight_scale_inv",
++        experts.w2_weight_scale_inv,
++        (PHYSICAL_EXPERTS, HIDDEN // 128, inter // 128),
++        (torch.float32,),
++    )
++    return w_ug, s_ug, w_dn, s_dn
++
++
++def _mxfp4_experts(experts):
++    """SGLang's MXFP4 experts in place: E2M1 bytes in AITER's (16, 16) layout
++    and their E8M0 codes, ``e8m0_shuffle``'d, one a 32 values along K."""
++    E, u8 = PHYSICAL_EXPERTS, (torch.uint8,)
++    inter = experts.w13_weight.shape[1] // 2
++    return (
++        _need("w13_weight", experts.w13_weight, (E, 2 * inter, HIDDEN // 2), u8),
++        _need(
++            "w13_weight_scale",
++            experts.w13_weight_scale,
++            (E, 2 * inter, HIDDEN // 32),
++            u8,
++        ),
++        _need("w2_weight", experts.w2_weight, (E, HIDDEN, inter // 2), u8),
++        _need("w2_weight_scale", experts.w2_weight_scale, (E, HIDDEN, inter // 32), u8),
++    )
++
++
+ def layer_weights(layer, idx: int, tp: int, copies: dict):
+     """A covered layer's tensors (``Glm53Weights``); a dense layer's MLP as expert
+     slices, with no router."""
+@@ -318,22 +585,33 @@ def layer_weights(layer, idx: int, tp: int, copies: dict):
+     g_q = _need("q_a_layernorm", attn.q_a_layernorm.weight, (Q_LORA,), bf16)
+     g_kv = _need("kv_a_layernorm", attn.kv_a_layernorm.weight, (KV_LORA,), bf16)
+     w_qkv, s_qkv, sh_qkv = _linear(
+-        "fused_qkv_a_proj_with_mqa", attn.fused_qkv_a_proj_with_mqa, QKV_A, HIDDEN
++        "fused_qkv_a_proj_with_mqa",
++        attn.fused_qkv_a_proj_with_mqa,
++        QKV_A,
++        HIDDEN,
++        idx,
++        copies,
+     )
+     w_qb, s_qb, sh_qb = _linear(
+-        "q_b_proj", attn.q_b_proj, heads * (NOPE_DIM + PE_DIM), Q_LORA
++        "q_b_proj", attn.q_b_proj, heads * (NOPE_DIM + PE_DIM), Q_LORA, idx, copies
+     )
+-    w_o, s_o, sh_o = _linear("o_proj", attn.o_proj, HIDDEN, heads * V_DIM)
++    w_o, s_o, sh_o = _linear("o_proj", attn.o_proj, HIDDEN, heads * V_DIM, idx, copies)
+     w_uk, s_uk, w_uv, s_uv = _uk_uv(attn, heads, idx, copies)
+     index, keep, shuffles = None, (), (sh_qkv, sh_qb, sh_o)
+     if attn.indexer is not None:
+         index, keep, ind_shuffles = _indexer(attn, idx, copies)
+         shuffles += ind_shuffles
+     if is_dense(layer):
+-        w_ug, s_ug, w_dn, s_dn, n, sh_mlp = _dense_mlp(
+-            moe, idx, GLM5_GLOBAL_INTER // tp, copies
+-        )
+-        shuffles += (sh_mlp,)
++        mxfp4 = _mxfp4_linear(moe.gate_up_proj)
++        if mxfp4:
++            w_ug, s_ug, w_dn, s_dn, n = _dense_mxfp4(
++                moe, idx, GLM5_GLOBAL_INTER // tp, copies
++            )
++        else:
++            w_ug, s_ug, w_dn, s_dn, n, sh_mlp = _dense_mlp(
++                moe, idx, GLM5_GLOBAL_INTER // tp, copies
++            )
++            shuffles += (sh_mlp,)
+         if len(set(shuffles)) != 1:
+             raise ValueError(
+                 f"needs every block-FP8 projection in one layout, got shuffled {shuffles}"
+@@ -364,36 +642,33 @@ def layer_weights(layer, idx: int, tp: int, copies: dict):
+             index=index,
+             keep=keep,
+             dense=n,
++            mxfp4=mxfp4,
+         )
+     why = experts_reason(moe)
+     if why is not None:
+         raise ValueError(why)
+     experts = moe.experts
+-    inter = experts.w13_weight.shape[1] // 2
+-    w_ug = _need(
+-        "w13_weight",
+-        experts.w13_weight,
+-        (PHYSICAL_EXPERTS, 2 * inter, HIDDEN),
+-        (torch.float8_e4m3fn,),
+-    )
+-    s_ug = _need(
+-        "w13_weight_scale_inv",
+-        experts.w13_weight_scale_inv,
+-        (PHYSICAL_EXPERTS, 2 * inter // 128, HIDDEN // 128),
+-        (torch.float32,),
+-    )
+-    w_dn = _need(
+-        "w2_weight",
+-        experts.w2_weight,
+-        (PHYSICAL_EXPERTS, HIDDEN, inter),
+-        (torch.float8_e4m3fn,),
+-    )
+-    s_dn = _need(
+-        "w2_weight_scale_inv",
+-        experts.w2_weight_scale_inv,
+-        (PHYSICAL_EXPERTS, HIDDEN // 128, inter // 128),
+-        (torch.float32,),
+-    )
++    mxfp4 = experts.w13_weight.dtype == torch.uint8
++    if experts.w13_weight.dtype == torch.bfloat16:
++        # GLM-5.2's NextN layer: bf16 experts, copied once as shuffled block FP8
++        inter = experts.w13_weight.shape[1] // 2
++        shuffled = _bf16_experts_shuffled(experts)
++        w13 = _need(
++            "w13_weight",
++            experts.w13_weight,
++            (PHYSICAL_EXPERTS, 2 * inter, HIDDEN),
++            (torch.bfloat16,),
++        )
++        w2 = _need(
++            "w2_weight",
++            experts.w2_weight,
++            (PHYSICAL_EXPERTS, HIDDEN, inter),
++            (torch.bfloat16,),
++        )
++        w_ug, s_ug = _experts_as_fp8("w13", w13, shuffled, idx, copies)
++        w_dn, s_dn = _experts_as_fp8("w2", w2, shuffled, idx, copies)
++    else:
++        w_ug, s_ug, w_dn, s_dn = (_mxfp4_experts if mxfp4 else _fp8_experts)(experts)
+     gate = moe.gate
+     router = _need(
+         "gate", gate.weight, (N_EXPERTS, HIDDEN), (torch.bfloat16, torch.float32)
+@@ -440,6 +715,7 @@ def layer_weights(layer, idx: int, tp: int, copies: dict):
+         shuffled=shuffles[0],
+         index=index,
+         keep=keep,
++        mxfp4=mxfp4,
+     )
+ 
+ 
+diff --git a/sgl_amd_mono/glm53/spec.py b/sgl_amd_mono/glm53/spec.py
+index 6bead06a2d97530141526200cdac7935f8d79c8c..ea9e7988b384dff402649affcf84517754601772 100644
+--- a/sgl_amd_mono/glm53/spec.py
++++ b/sgl_amd_mono/glm53/spec.py
+@@ -5,12 +5,13 @@ sgl-project/sglang#43949).
+ Every covered layer is one launch for the whole decoder layer (``gfx950/kernel.py``):
+ the input norm, q_a | kv_a, the q and kv norms, the cache writes, q_b, the indexer
+ (on the layers that run it) and its exact top-2048, the sparse MLA, o_proj and its
+-TP reduce, the post-attention norm, the router, the routed and shared FP8 experts
+-and the MoE TP reduce, adding both outputs to the hidden stream.
++TP reduce, the post-attention norm, the router, the routed and shared experts and
++the MoE TP reduce, adding both outputs to the hidden stream.
+ 
+-The dense layers 0 to 2 run the same launch with their FP8 SwiGLU MLP in place
+-of the MoE, on the experts' W8A8 path (per-128 FP8 activations, as SGLang's dense
+-FP8 linears). Layer 0 starts from the step's tokens: SGLang's embedding is not run.
++The dense layers 0 to 2 run the same launch with their SwiGLU MLP in place of the
++MoE, on the experts' path. The MLPs are the checkpoint's: FP8 (per-128 FP8
++activations, as SGLang's FP8 linears) or MXFP4 (MXFP4 activations, as SGLang's
++MXFP4 ops). Layer 0 starts from the step's tokens: SGLang's embedding is not run.
+ After layer 77 the tail launch runs the final norm, the LM head and the logits'
+ all-gather; SGLang's final norm is not run, and its logits processor returns the
+ tail's logits (``_get_logits``) and stores the final norm's rows.
+@@ -31,6 +32,7 @@ from __future__ import annotations
+ 
+ import importlib.util
+ import os
++from typing import Optional
+ 
+ import msgspec
+ import torch
+@@ -176,9 +178,10 @@ NUMERICS = Numerics(
+         # A dense layer's MLP (check.dense), every rank's shard summed: its mid against
+         # an f32 gate | up on its own FP8 activations, its output against the f32 down
+         # projection of its own per-128 FP8 mid, and its distance to an f32 MLP on its
+-        # FFN input over SGLang's FP8 MLP's on the same input, less one. 3x the largest
++        # FFN input over SGLang's MLP's on the same input, less one. 3x the largest
+         # the serving check measured (TP8, FP8 KV, 1-8 rows, positions to 8.2K: 5.5e-5,
+-        # 9.2e-3, 0.036); a down or gate | up scale x2 on one rank fails them.
++        # 9.2e-3, 0.036); a down or gate | up scale x2 on one rank fails them. An MXFP4
++        # MLP reports the last only (serving max 4.4e-3).
+         # Its input, the post-attention norm of its FFN input, against SGLang's MLP's
+         # input (both bf16): the dense launch's attention, o_proj and residual. 3x
+         # the largest the serving check measured (0.029, layer 0 at 108K keys).
+@@ -198,12 +201,13 @@ NUMERICS = Numerics(
+         "head.logits_vs_fp32.rel": 7.5e-3,
+         # The MTP draft (draft.py, check.draft). Its NextN entry x against SGLang's
+         # eh_proj on its own enorm | hnorm rows, and against an f32 entry: 3x the
+-        # serving check's maxima (TP8, FP8 KV, 1-2 requests, 1K-64K: 4.7e-4, 2.9e-3,
+-        # SGLang's own 2.9e-3); the enorm and hnorm weights swapped give 0.58. A draft
+-        # decode row attends exactly the seed's valid entries, and the seed SGLang
+-        # gets is the draft extend's top-k; a count from the row's position or every
+-        # seed row row 0's gives 1-2 and 4-936.
+-        "draft.eh.rel": 1.4e-3,
++        # serving check's maxima (TP8, FP8 KV, 1-2 requests, 1K-64K: 4.3e-3 on the
++        # MXFP4 checkpoint, where SGLang's own eh_proj is 4.4e-3 off f32, and 5.5e-4
++        # on the FP8 one; 2.9e-3, SGLang's own 2.9e-3); the enorm and hnorm weights
++        # swapped give 0.58. A draft decode row attends exactly the seed's valid
++        # entries, and the seed SGLang gets is the draft extend's top-k; a count from
++        # the row's position or every seed row row 0's gives 1-2 and 4-936.
++        "draft.eh.rel": 1.3e-2,
+         "draft.eh_vs_fp32.rel": 8.8e-3,
+         "draft.topk_extra.max_abs": 0.0,
+         "draft.seed.max_abs": 0.0,
+@@ -236,6 +240,38 @@ def _deadline(key, deadline_s: float, longest_s: int) -> float:
+     return min(max(deadline_s, 0.5 * get_device().watchdog_timeout), longest_s)
+ 
+ 
++def _quant_reason(quant: dict) -> Optional[str]:
++    """Why the checkpoint's quantization is not one the kernels run, or None: the FP8
++    block-128 checkpoint, or the MXFP4 one (static FP4 weights, dynamic FP4
++    activations, an E8M0 a 32 values). Each layer's tensors are checked as loaded."""
++    method = quant.get("quant_method")
++    if method == "fp8" and list(quant.get("weight_block_size") or ()) == [128, 128]:
++        return None
++    if method == "quark":
++        g = quant.get("global_quant_config") or {}
++
++        def mx(spec: dict, dynamic: bool) -> bool:
++            return (
++                spec.get("dtype") == "fp4"
++                and spec.get("qscheme") == "per_group"
++                and spec.get("group_size") == 32
++                and spec.get("scale_format", "e8m0") == "e8m0"
++                and bool(spec.get("is_dynamic")) == dynamic
++            )
++
++        if mx(g.get("weight") or {}, False) and mx(g.get("input_tensors") or {}, True):
++            return None
++        return (
++            "needs the MXFP4 checkpoint (E2M1 a 32 with an E8M0, dynamic "
++            f"MXFP4 activations), got weight {g.get('weight')!r} input "
++            f"{g.get('input_tensors')!r}"
++        )
++    return (
++        "needs the FP8 block-128 or the MXFP4 checkpoint, got "
++        f"{method!r} {quant.get('weight_block_size')!r}"
++    )
++
++
+ def _config_disable_reasons(cfg, hf_config) -> list[str]:
+     reasons = [
+         f"needs GLM-5.3's {key} = {want!r}, got {getattr(hf_config, key, None)!r}"
+@@ -261,14 +297,9 @@ def _config_disable_reasons(cfg, hf_config) -> list[str]:
+         or cfg.speculative_num_draft_tokens != cfg.speculative_num_steps + 1
+     ):
+         reasons.append("MTP verifies one draft chain: topk 1, draft tokens = steps + 1")
+-    quant = getattr(hf_config, "quantization_config", None) or {}
+-    if quant.get("quant_method") != "fp8" or list(
+-        quant.get("weight_block_size") or ()
+-    ) != [128, 128]:
+-        reasons.append(
+-            "needs the FP8 block-128 checkpoint, got "
+-            f"{quant.get('quant_method')!r} {quant.get('weight_block_size')!r}"
+-        )
++    why = _quant_reason(getattr(hf_config, "quantization_config", None) or {})
++    if why is not None:
++        reasons.append(why)
+     if importlib.util.find_spec("flydsl") is None:
+         reasons.append("needs FlyDSL")
+     return reasons
+@@ -598,6 +629,11 @@ def _build(model, hf_config, ctx) -> _Built:
+     if len(shuffled) != 1:
+         raise ValueError("GLM-5.3 monokernel: the layers' FP8 layouts differ")
+     fp8_shuffled = shuffled.pop()
++    # Each kind's runtime takes its own layers' form, so the dense layers and the
++    # MoE ones need not agree: GLM-5.2's MXFP4 checkpoint keeps its dense MLPs in
++    # bf16 (copied as block FP8) next to MXFP4 experts. A dense MLP that is itself
++    # MXFP4 is the MXFP4 checkpoint's, whose rows run MXFP4 too.
++    dense_mxfp4 = any(L.w.mxfp4 for L in layers.values() if L.w.dense)
+     dense = {L.w.dense for L in layers.values() if L.w.dense}
+     if len(dense) > 1 or not layers[0].w.dense or layers[0].w.index is None:
+         raise ValueError(
+@@ -663,6 +699,11 @@ def _build(model, hf_config, ctx) -> _Built:
+                 dense=layers[ids[0]].w.dense,
+                 tokens=kind == "embed",
+                 vocab_rows=vocab_rows if kind == "embed" else 0,
++                mxfp4=layers[ids[0]].w.mxfp4,
++                # MXFP4 experts on MXFP8 rows (ATOM's layout, the FP4 MFMA): at 6
++                # rows and 64K keys 69 us a shared layer, the bf16 rows' dequant
++                # path 106 us. The MXFP4 checkpoint's own MLPs run MXFP4 rows.
++                native_fp4=layers[ids[0]].w.mxfp4 and not dense_mxfp4,
+             )
+             rt = runtime(key)
+             runtimes[w, kind] = rt
