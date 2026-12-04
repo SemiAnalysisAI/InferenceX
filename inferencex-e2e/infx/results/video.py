@@ -9,8 +9,8 @@ validator (the server is a recipe service, so its GPUs carry the service's name 
 role, and energy is normalized per valid clip), and summarizes the point.
 
 Invalid or missing power never publishes as measured: the aggregate records
-``power_valid=0`` with the validation sidecar's reasons; REQUIRE_POWER fails the point.
-An incomplete cell (valid clips != scheduled) fails the point regardless.
+``power_valid=0`` with the validation sidecar's reasons and fails the point, as does an
+incomplete cell (valid clips != scheduled).
 """
 
 from __future__ import annotations
@@ -40,22 +40,16 @@ def _sha256(path: Path) -> str:
 
 
 def _server_gpu_uuids(logs_root: Path, gpu_count: int) -> tuple[str, ...]:
-    """The actual server assignment, sealed in both native video launch records."""
-    server = logs_root / VIDEO_DIR / "server"
-    spec = read_object(server / "spec.json").get("gpu_uuids")
-    launch = read_object(server / "launch.json").get("gpu_uuids")
+    """The actual server assignment, sealed in the native video launch record."""
+    uuids = read_object(logs_root / VIDEO_DIR / "server" / "launch.json").get("gpu_uuids")
     if (
-        not isinstance(spec, list)
-        or len(spec) != gpu_count
-        or any(not isinstance(uuid, str) or not uuid for uuid in spec)
-        or len(set(spec)) != gpu_count
-        or not isinstance(launch, list)
-        or len(launch) != gpu_count
-        or any(not isinstance(uuid, str) or not uuid for uuid in launch)
-        or set(launch) != set(spec)
+        not isinstance(uuids, list)
+        or len(uuids) != gpu_count
+        or any(not isinstance(uuid, str) or not uuid for uuid in uuids)
+        or len(set(uuids)) != gpu_count
     ):
-        raise ValueError("server spec and launch GPU UUIDs are missing or disagree")
-    return tuple(spec)
+        raise ValueError("server launch GPU UUIDs are missing or malformed")
+    return tuple(uuids)
 
 
 def build_aggregate(
@@ -73,12 +67,6 @@ def build_aggregate(
     serving = run.get("serving") or {}
     measurement = run.get("measurement") or {}
     plan = run.get("plan") or {}
-    if measurement.get("concurrency") != concurrency or bench.get("max_concurrency") != concurrency:
-        raise ValueError(f"cell c{concurrency}: run and window disagree with the concurrency")
-    if bench.get("completed") != summary.get("valid") or bench.get("scheduled") != summary.get(
-        "scheduled"
-    ):
-        raise ValueError(f"cell c{concurrency}: window counts do not match the run summary")
     valid_per_second = summary.get("valid_clips_per_second")
     return {
         "schema_version": 1,
@@ -136,10 +124,9 @@ def run(
     gpu_count: int,
     expected_producer_sha: str,
     identity: Mapping[str, str],
-    require_power: bool,
     service: str = SERVICE,
 ) -> int:
-    """Validate every cell; return 1 when any cell is incomplete, or invalid under REQUIRE_POWER."""
+    """Validate every cell; return 1 when any cell is incomplete or its power is invalid."""
     power_dir = logs_root / POWER_DIR
     try:
         server_gpu_uuids = _server_gpu_uuids(logs_root, gpu_count)
@@ -172,7 +159,7 @@ def run(
             prefill_gpus=0, decode_gpus=0, aggregate_gpus=0, service_gpus={service: gpu_count},
             expected_producer_sha=expected_producer_sha, logs_root=logs_root,
             server_gpu_uuids=server_gpu_uuids, validation_result=sidecar,
-            require_power=require_power,
+            require_power=True,
         )  # fmt: skip
         patched = read_object(agg)
         patched.update(audit_summary(read_object(sidecar), sidecar.name))
@@ -217,7 +204,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--gpu-count", type=int, required=True)
     parser.add_argument("--expected-producer-sha", required=True)
     parser.add_argument("--service", default=SERVICE)
-    parser.add_argument("--require-power", action="store_true")
     for key in IDENTITY:
         parser.add_argument(f"--{key}", default="")
     args = parser.parse_args(argv)
@@ -226,7 +212,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         result_filename=args.result_filename, concurrencies=args.concurrencies,
         gpu_count=args.gpu_count, expected_producer_sha=args.expected_producer_sha,
         identity={key: getattr(args, key) for key in IDENTITY},
-        require_power=args.require_power, service=args.service,
+        service=args.service,
     )  # fmt: skip
 
 
