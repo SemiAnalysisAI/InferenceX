@@ -5074,7 +5074,7 @@ glm5.3-fp4-gb300-dynamo-sglang-agentic-agg-megakernel:
         conc-list: [1]
         kv-offloading: dram
         kv-offload-backend: { name: hicache }
-        srt-recipe: agg-mk-tp4.yaml
+        srt-recipe: agg-mk-variants.yaml:override_tp4_c1
         worker:
           num-worker: 1
           gpus-per-worker: 4
@@ -5085,7 +5085,7 @@ glm5.3-fp4-gb300-dynamo-sglang-agentic-agg-megakernel:
         conc-list: [1]
         kv-offloading: dram
         kv-offload-backend: { name: hicache }
-        srt-recipe: agg-mk-tp8.yaml
+        srt-recipe: agg-mk-variants.yaml:override_tp8_c1
         worker:
           num-worker: 1
           gpus-per-worker: 8
