@@ -80,8 +80,8 @@ override_c1:
         enable-linear-replayssm-spec: null
         ple-offload-embedding: null
         enable-amd-monokernel: true
-        max-running-requests: 2
-        cuda-graph-max-bs-decode: 2
+        max-running-requests: 1
+        cuda-graph-max-bs-decode: 1
       env:
         SGLANG_AITER_HONOR_EXPLICIT_MEM_FRACTION: '1'
         SGLANG_USE_AITER: '1'
@@ -97,8 +97,8 @@ override_c2:
         enable-linear-replayssm-spec: null
         ple-offload-embedding: null
         enable-amd-monokernel: true
-        max-running-requests: 4
-        cuda-graph-max-bs-decode: 4
+        max-running-requests: 2
+        cuda-graph-max-bs-decode: 2
       env:
         SGLANG_AITER_HONOR_EXPLICIT_MEM_FRACTION: '1'
         SGLANG_USE_AITER: '1'
