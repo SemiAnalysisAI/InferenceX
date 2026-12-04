@@ -22,6 +22,8 @@ base:
         data-parallel-size: 1
         expert-parallel-size: 1
         attention-backend: aiter
+        # GDN prefill only; decode and MTP verify stay on Triton.
+        linear-attn-prefill-backend: flydsl
         page-size: 64
         kv-cache-dtype: auto
         mem-fraction-static: 0.88

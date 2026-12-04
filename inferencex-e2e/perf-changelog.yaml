@@ -13792,3 +13792,12 @@
     - "Mooncake store host-DRAM KV tier for prefill (pooled over both nodes on the two-node layout); NIXL KV transfer; Dynamo KV router with session affinity."
     - "NVFP4 KV cache, no reasoning parser. Every point runs its eval on an identical _eval recipe."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5308
+
+- config-keys:
+    - qwen3.8next-fp8-mi355x-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the SGLang image from v0.5.23-rocm10-mi35x-20261128 to v1.0.0-rocm10-mi35x-20261203, pinned by digest. The new image packs the FP8 GDN input projections for Qwen3.8-Flash-Next on ROCm (sgl-project/sglang#50024), runs the GDN prefill causal conv1d on AITER FlyDSL on gfx950 by default (sgl-project/sglang#41879) and speeds up the HIP speculative-verify sampling (sgl-project/sglang#46808); aiter and Triton are unchanged."
+    - "Run the GDN prefill on the AITER FlyDSL linear-attention backend (linear-attn-prefill-backend flydsl, sgl-project/sglang#39595) at every point; decode and MTP verify stay on Triton."
+    - "Search space and every other flag are unchanged."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5382
