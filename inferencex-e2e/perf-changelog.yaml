@@ -13798,8 +13798,8 @@
   scenario-type:
     - agentic-coding
   description:
-    - "Move to lmsysorg/sglang-rocm:v0.5.23-rocm10-mi35x-20261118 (digest-pinned; SGLang 3a41a59919, AITER 581579ab, FlyDSL 0.4.2). The setup script glm5.2-mi355x-sgl-amd-mono-patches.sh applies two patches to the image's sgl-amd-mono checkout (a04ceab), changing only sgl_amd_mono/glm53 and common/mx.py: 01 is sgl-amd-mono main's GLM-5.2 Quark MXFP4 support (#126, #123, #110), 02 is sgl-amd-mono#133 with its follow-ups (verify steps of up to 12 rows at TP4 and TP8, MXFP8 activations for the MXFP4 experts, HiCache on the MXFP4 checkpoint, owner-rank TP reduce on long rows). SGLang and AITER are not touched."
+    - "Move to lmsysorg/sglang-rocm:v0.5.23-rocm10-mi35x-20261118 (digest-pinned; SGLang 3a41a59919, AITER 581579ab, FlyDSL 0.4.2). The monokernel points need the image's sgl-amd-mono to serve the GLM-5.2 Quark MXFP4 checkpoint (sgl-amd-mono #126, #123, #110) and to take verify steps of up to 12 rows at TP4 and TP8 (sgl-amd-mono #133 with its follow-ups): MXFP8 activations for the MXFP4 experts, HiCache on the MXFP4 checkpoint, owner-rank TP reduce on long rows. SGLang and AITER are not touched."
     - "TP4 HiCache at concurrency 4, 8, 10 and 12 moves to EP1 on the monokernel (--enable-amd-monokernel) with MTP 3/1/4 and a prefill hold: --prefill-decode-interval 64 with --prefill-decode-interval-min-bs 2 at concurrency 4, 128 with min-bs 2 at 8 and 10, 128 with min-bs 3 at 12. HiCache (180 GB a rank, write_through) and 2x CONC admission are unchanged. Concurrency 14 and 16 stay on TP4/EP4 with MTP 5/1/6 as a separate search-space entry."
     - "TP8/EP1 replaces the Gluon target MoE with the monokernel and MTP 3/1/4 at concurrency 1 and 2, and adds concurrency 4 with --prefill-decode-interval 64 and min-bs 2; admission and the decode graph batch are 2x CONC."
     - "The DCP4 points are unchanged apart from the image."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5381

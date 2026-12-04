@@ -12,10 +12,6 @@ base:
     tachometer:
       enabled: false
   engine: sglang
-  # The image's sgl-amd-mono (a04ceab) serves only the FP8 GLM checkpoints; patches/ adds
-  # the MXFP4 checkpoint (sgl-amd-mono#126, #123, #110) and sgl-amd-mono#133 with its
-  # follow-ups, which take TP4 verify steps of up to 12 rows on MXFP8 activations.
-  setup_script: glm5.2-mi355x-sgl-amd-mono-patches.sh
   roles:
     agg:
       nodes: 1
