@@ -725,19 +725,22 @@ dsv41flash-fp4-mi325x-vllm-agentic-dspark:
       - { gpus-per-worker: 2, tp: 2, kv-offloading: none, spec-decoding: mtp, conc-list: [1, 2, 4, 8, 16, 32], srt-recipe: agentic.yaml }
 
 # GLM-5.2 FP4 agentic-coding benchmark on MI355X via SGLang with MTP speculative
-# decoding. Three arms:
-# (1) TP4/EP4 with HiCache KV offloading to DRAM at concurrency [4, 8, 10, 12, 14, 16];
-#     serves the high-concurrency, throughput-dominant regime.
-# (2) TP4/EP4 with DCP4 at concurrency [16, 24, 40, 48]; striping the latent KV
+# decoding. Four arms:
+# (1) TP4/EP1 on the sgl-amd-mono monokernel with MTP3 and HiCache KV offloading to
+#     DRAM and a prefill hold (PDI) at concurrency [4, 8, 10, 12]; the monokernel holds
+#     every expert on each rank.
+# (2) TP4/EP4 with HiCache at concurrency [14, 16], where most verify steps exceed the
+#     monokernel's 12 rows.
+# (3) TP4/EP4 with DCP4 at concurrency [16, 24, 40, 48]; striping the latent KV
 #     across the four ranks holds the working set on device without HiCache,
 #     which DSA DCP rejects.
-# (3) TP8/EP1 with Gluon target MoE and no KV offloading, concurrency [1, 2];
-#     EP=1 eliminates the MoE all-to-all collective, reducing ITL at low
-#     concurrency; GPU-resident KV keeps latency independent of DRAM bandwidth.
-#     Concurrency 4 runs on arm (1), where TP4/EP4 gives more throughput per GPU.
+# (4) TP8/EP1 on the monokernel with MTP3 and no KV offloading, concurrency [1, 2, 4];
+#     GPU-resident KV keeps latency independent of DRAM bandwidth.
 # SA selects the Pareto-optimal arm per concurrency point.
 glm5.2-fp4-mi355x-sglang-agentic-mtp:
-  image: lmsysorg/sglang-rocm:v0.5.23-rocm720-mi35x-20261113
+  # SGLang 3a41a59919, AITER 581579ab, FlyDSL 0.4.2. The monokernel points need the image's
+  # sgl-amd-mono to serve the MXFP4 checkpoint and to take verify steps of up to 12 rows.
+  image: lmsysorg/sglang-rocm:v0.5.23-rocm10-mi35x-20261118@sha256:723fbc92690378341609b5395055df1187cdac06f299554ac75e57cfde89c9f1
   model: amd/GLM-5.2-MXFP4
   model-prefix: glm5.2
   runner: cluster:mi355x-amds
@@ -748,9 +751,10 @@ glm5.2-fp4-mi355x-sglang-agentic-mtp:
   scenarios:
     agentic-coding:
     - search-space:
-      - { gpus-per-worker: 4, tp: 4, ep: 4, kv-offloading: dram, kv-offload-backend: { name: hicache }, conc-list: [4, 8, 10, 12, 14, 16], spec-decoding: mtp, srt-recipe: agentic.yaml }
+      - { gpus-per-worker: 4, tp: 4, ep: 1, kv-offloading: dram, kv-offload-backend: { name: hicache }, conc-list: [4, 8, 10, 12], spec-decoding: mtp, srt-recipe: agentic.yaml }
+      - { gpus-per-worker: 4, tp: 4, ep: 4, kv-offloading: dram, kv-offload-backend: { name: hicache }, conc-list: [14, 16], spec-decoding: mtp, srt-recipe: agentic.yaml }
       - { gpus-per-worker: 4, tp: 4, ep: 4, dcp-size: 4, kv-offloading: none, conc-list: [16, 24, 40, 48], spec-decoding: mtp, srt-recipe: agentic.yaml }
-      - { gpus-per-worker: 8, tp: 8, ep: 1, kv-offloading: none, conc-list: [1, 2], spec-decoding: mtp, srt-recipe: agentic.yaml }
+      - { gpus-per-worker: 8, tp: 8, ep: 1, kv-offloading: none, conc-list: [1, 2, 4], spec-decoding: mtp, srt-recipe: agentic.yaml }
 
 # GLM-5.2 FP8 agentic-coding benchmark on MI355X via SGLang with MTP speculative
 # decoding: the FP8 precision sibling of glm5.2-fp4-mi355x-sglang-agentic-mtp,
