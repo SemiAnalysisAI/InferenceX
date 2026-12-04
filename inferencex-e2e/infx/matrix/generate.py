@@ -17,6 +17,7 @@ from .validation import (
     DEFAULT_AGENTIC_DURATION_SECONDS,
     Fields,
     config_root,
+    kv_offloading_mode,
     load_config_files,
     load_runner_file,
     srt_recipe_path,
@@ -907,6 +908,7 @@ def _agentic_entries(
         ep = benchmark.get(Fields.EP.value)
         dp_attn = benchmark.get(Fields.DP_ATTN.value)
         kv_offloading = benchmark[Fields.KV_OFFLOADING.value]
+    kv_offloading = kv_offloading_mode(kv_offloading)
     spec_decoding = benchmark.get(Fields.SPEC_DECODING.value, "none")
     kv_offload_backend = benchmark.get(Fields.KV_OFFLOAD_BACKEND.value)
 
