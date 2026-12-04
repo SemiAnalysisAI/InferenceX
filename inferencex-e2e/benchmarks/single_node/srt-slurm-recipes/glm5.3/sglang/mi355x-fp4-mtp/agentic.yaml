@@ -172,14 +172,38 @@ override_tp4_c20_hicache:
       CONC: '20'
       KV_OFFLOADING: dram
 
+# DSA DCP rejects HiCache; DCP4 stripes the latent KV across the TP4 ranks instead,
+# which raises the per-instance KV pool for the high-concurrency point.
+override_tp4_dcp4_c40:
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 4
+        expert-parallel-size: 4
+        decode-context-parallel-size: 4
+        max-running-requests: 80
+        cuda-graph-max-bs-decode: 64
+  benchmark:
+    env:
+      CONC: '40'
+      KV_OFFLOADING: none
+
 override_tp8_c1:
   roles:
     agg:
       args:
         tensor-parallel-size: 8
         expert-parallel-size: 1
-        max-running-requests: 2
-        cuda-graph-max-bs-decode: 2
+        # The gfx950 monokernel serves verify steps of one or two running requests (4 or 8 rows).
+        # Its NextN draft's row-table Triton kernel (tl.arange) needs a power-of-two draft
+        # width, so MTP runs 3/1/4 here (5/1/6 fails to compile), and the monokernel
+        # accepts only the aiter/auto MoE runner.
+        enable-amd-monokernel: true
+        speculative-num-steps: 3
+        speculative-num-draft-tokens: 4
+        moe-runner-backend: auto
+        max-running-requests: 80
+        cuda-graph-max-bs-decode: 80
   benchmark:
     env:
       CONC: '1'
@@ -191,8 +215,16 @@ override_tp8_c2:
       args:
         tensor-parallel-size: 8
         expert-parallel-size: 1
-        max-running-requests: 4
-        cuda-graph-max-bs-decode: 4
+        # The gfx950 monokernel serves verify steps of one or two running requests (4 or 8 rows).
+        # Its NextN draft's row-table Triton kernel (tl.arange) needs a power-of-two draft
+        # width, so MTP runs 3/1/4 here (5/1/6 fails to compile), and the monokernel
+        # accepts only the aiter/auto MoE runner.
+        enable-amd-monokernel: true
+        speculative-num-steps: 3
+        speculative-num-draft-tokens: 4
+        moe-runner-backend: auto
+        max-running-requests: 80
+        cuda-graph-max-bs-decode: 80
   benchmark:
     env:
       CONC: '2'
@@ -204,8 +236,16 @@ override_tp8_c4:
       args:
         tensor-parallel-size: 8
         expert-parallel-size: 1
-        max-running-requests: 8
-        cuda-graph-max-bs-decode: 8
+        # The gfx950 monokernel serves verify steps of one or two running requests (4 or 8 rows).
+        # Its NextN draft's row-table Triton kernel (tl.arange) needs a power-of-two draft
+        # width, so MTP runs 3/1/4 here (5/1/6 fails to compile), and the monokernel
+        # accepts only the aiter/auto MoE runner.
+        enable-amd-monokernel: true
+        speculative-num-steps: 3
+        speculative-num-draft-tokens: 4
+        moe-runner-backend: auto
+        max-running-requests: 80
+        cuda-graph-max-bs-decode: 80
   benchmark:
     env:
       CONC: '4'
