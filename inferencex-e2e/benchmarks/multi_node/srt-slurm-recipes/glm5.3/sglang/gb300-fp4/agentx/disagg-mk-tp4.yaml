@@ -1,0 +1,190 @@
+schema: 2
+name: glm5.3-fp4-gb300-dynamo-sglang-agentx-disagg-mk-1p5d-pp4-tp4-c30
+identity:
+  model: {}
+  container: {}
+  frameworks:
+    dynamo: 1.8.0
+    sglang: 0.0.0.dev1+g379346cf0
+resources:
+  gpu_type: gb300
+  gpus_per_node: 4
+# The image ships the Dynamo runtime the frontend and workers use.
+dynamo:
+  install: false
+# Tachometer's per-node exporters slow decode steps and add host memory;
+# InferenceX does not read its output.
+observability:
+  tachometer:
+    enabled: false
+frontend:
+  type: dynamo
+  nginx_session_affinity: true
+  nginx_session_affinity_header: X-Dynamo-Session-ID
+  enable_multiple_frontends: true
+  env:
+    PIP_BREAK_SYSTEM_PACKAGES: '1'
+  args:
+    router-mode: kv
+    router-replica-sync: true
+    active-decode-blocks-threshold: None
+    active-prefill-tokens-threshold: None
+    active-prefill-tokens-threshold-frac: None
+engine: sglang
+roles:
+  prefill:
+    nodes: 1
+    env:
+      TORCH_DISTRIBUTED_DEFAULT_TIMEOUT: '1800'
+      SGLANG_TIMEOUT_KEEP_ALIVE: '900'
+      SGLANG_DISAGGREGATION_HEARTBEAT_MAX_FAILURE: '100000'
+      SGLANG_DISAGGREGATION_BOOTSTRAP_TIMEOUT: '100000'
+      SGLANG_DISAGGREGATION_WAITING_TIMEOUT: '100000'
+      SGLANG_USE_MESSAGE_QUEUE_BROADCASTER: '0'
+      SGLANG_MOONCAKE_CUSTOM_MEM_POOL: 'True'
+      MC_FORCE_MNNVL: '1'
+      NCCL_MNNVL_ENABLE: '1'
+      NCCL_CUMEM_ENABLE: '1'
+      NVSHMEM_REMOTE_TRANSPORT: none
+      # The default 19,19,20,20 split also gives the last stage the LM head and MTP draft layer.
+      SGLANG_PP_LAYER_PARTITION: 20,20,20,18
+      # Host tier per rank from the node's measured headroom: 185 GB from 760 GiB, 180 GB from
+      # 735 GiB, else hicache-size.
+      SGLANG_HICACHE_SIZE_BY_HEADROOM: 760:185,735:180
+      SGLANG_LOG_HICACHE_LAYER_WAITS: '1'
+      SGLANG_LOG_IDLE_BATCH_STATS: '1'
+      PYTORCH_CUDA_ALLOC_CONF: per_process_memory_fraction:0.96
+      # Without PDL the prefill CuteDSL MoE's swap-AB autotune cannot deadlock on GB300 (PDL launched the
+      # second GEMM onto a still-running persistent first GEMM); outputs are bitwise equal.
+      SGLANG_DISABLE_CUTEDSL_MOE_PDL_ON_PREFILL: '1'
+    args:
+      served-model-name: nvidia/GLM-5.3-NVFP4
+      trust-remote-code: true
+      watchdog-timeout: 1000000
+      quantization: modelopt_fp4
+      disaggregation-transfer-backend: nixl
+      tensor-parallel-size: 1
+      pipeline-parallel-size: 4
+      chunked-prefill-size: 8192
+      max-prefill-tokens: 8192
+      max-running-requests: 32
+      pp-max-micro-batch-size: 4
+      moe-runner-backend: flashinfer_cutedsl
+      fp4-gemm-backend: flashinfer_cutedsl
+      weight-loader-prefetch-checkpoints: true
+      model-loader-extra-config: '{"enable_multithread_load":true}'
+      mem-fraction-static: 0.88
+      context-length: 1048576
+      enable-hierarchical-cache: true
+      hicache-write-policy: write_back
+      hicache-io-backend: direct_kernel
+      hicache-size: 170
+      speculative-algorithm: EAGLE
+      speculative-moe-runner-backend: flashinfer_trtllm
+      speculative-num-steps: 5
+      speculative-eagle-topk: 1
+      speculative-num-draft-tokens: 6
+      # Advertised to the frontend's prefill router: a session's turns stay on one prefill worker.
+      router-mode: kv
+      router-replica-sync: true
+      router-session-affinity-ttl-secs: '3600'
+      active-decode-blocks-threshold: None
+      active-prefill-tokens-threshold: None
+      active-prefill-tokens-threshold-frac: None
+      enable-metrics: true
+      enable-cache-report: true
+      enable-request-time-stats-logging: true
+      disable-decode-cuda-graph: true
+      cuda-graph-backend-prefill: breakable
+  decode:
+    nodes: 5
+    env:
+      TORCH_DISTRIBUTED_DEFAULT_TIMEOUT: '1800'
+      SGLANG_TIMEOUT_KEEP_ALIVE: '900'
+      SGLANG_DISAGGREGATION_HEARTBEAT_MAX_FAILURE: '100000'
+      SGLANG_DISAGGREGATION_BOOTSTRAP_TIMEOUT: '100000'
+      SGLANG_DISAGGREGATION_WAITING_TIMEOUT: '100000'
+      SGLANG_USE_MESSAGE_QUEUE_BROADCASTER: '0'
+      SGLANG_CLIP_MAX_NEW_TOKENS_ESTIMATION: '8'
+      SGLANG_MOONCAKE_CUSTOM_MEM_POOL: 'True'
+      MC_FORCE_MNNVL: '1'
+      NCCL_MNNVL_ENABLE: '1'
+      NCCL_CUMEM_ENABLE: '1'
+      NVSHMEM_REMOTE_TRANSPORT: none
+      # The megakernel's NextN draft step reads the replicated embedding table; the flag does not set it.
+      SGLANG_ENABLE_EMBED_REPLICATION: '1'
+      # The GB300 low-latency extensions of sgl-project/sgl-nvidia-mega#102: the uv_proj, wq_b and
+      # shared-expert GEMM units.
+      SGLANG_NVIDIA_MEGAKERNEL_GLM_SM103_LL_EXT: '1'
+      # Sampled verify: one top-p target sample per verify row from one kernel, then the fused chain acceptance.
+      SGLANG_OPT_SPEC_CHAIN_TOPP_SAMPLING: '1'
+      SGLANG_LOG_IDLE_BATCH_STATS: '1'
+    args:
+      served-model-name: nvidia/GLM-5.3-NVFP4
+      trust-remote-code: true
+      watchdog-timeout: 1000000
+      quantization: modelopt_fp4
+      disaggregation-transfer-backend: nixl
+      speculative-algorithm: EAGLE
+      speculative-num-steps: 5
+      speculative-eagle-topk: 1
+      speculative-num-draft-tokens: 6
+      chunked-prefill-size: 64
+      context-length: 1048576
+      fp4-gemm-backend: flashinfer_cutedsl
+      skip-tokenizer-init: true
+      stream-interval: 30
+      weight-loader-prefetch-checkpoints: true
+      model-loader-extra-config: '{"enable_multithread_load":true}'
+      mem-fraction-static: 0.9
+      disaggregation-decode-extra-slots: 0
+      # Advertised to the frontend's decode router: the active-request term
+      # dominates KV overlap, so decode picks balance request counts.
+      router-mode: kv
+      router-replica-sync: true
+      router-decode-active-request-weight: '8192'
+      enable-metrics: true
+      enable-cache-report: true
+      enable-request-time-stats-logging: true
+      tensor-parallel-size: 4
+      disaggregation-decode-enable-radix-cache: true
+      max-running-requests: 24
+      cuda-graph-max-bs-decode: 24
+      enable-nvidia-megakernel: true
+      # The GLM-5.3 megakernel spec refuses any other KV dtype, page size, DSA decode kernel or MoE runner.
+      kv-cache-dtype: fp8_e4m3
+      page-size: 64
+      attention-backend: dsa
+      dsa-decode-backend: trtllm
+      moe-runner-backend: flashinfer_trtllm
+      disable-shared-experts-fusion: true
+health_check:
+  max_attempts: 1440
+  interval_seconds: 10
+benchmark:
+  env:
+    AIPERF_HTTP_X_DYNAMO_SESSION_ID_FROM_CORRELATION_ID: 'true'
+    AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
+    # The client splits this value on whitespace, so it has none.
+    AIPERF_EXTRA_INPUTS: '{"chat_template_kwargs":{"enable_thinking":true},"temperature":1,"top_p":1.0}'
+services:
+  - name: etcd
+    type: etcd
+    placement:
+      node: infra
+  - name: nats
+    type: nats
+    placement:
+      node: infra
+    options:
+      max_payload_mb: 64
+  # Disables Dynamo's per-request lifecycle span export; InferenceX does not read it.
+  - name: otel-collector
+    type: otel-collector
+    enabled: false
+sbatch_directives:
+  mem: '0'
+  cpus-per-task: '144'
+srun_options:
+  mem: '0'
+  container-remap-root: ''
