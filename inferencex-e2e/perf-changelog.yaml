@@ -13819,6 +13819,18 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5336
 
 - config-keys:
+    - kimik3.1-fp4-gb200-vllm-agentic-dspark-tp8pp2-agg
+    - kimik3.1-fp4-gb200-vllm-agentic-dspark-tp16-disagg
+    - kimik3.1-fp4-gb200-vllm-agentic-dspark-tp16-agg
+    - kimik3.1-fp4-gb200-vllm-agentic-dspark-tp16dcp16-disagg
+    - kimik3.1-fp4-gb200-vllm-agentic-dspark-tp8pp2-disagg
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Rerun Kimi K3.1 Pro AgentX on GB200 with the translation-adjusted probabilistic-block DSpark calibration from #5335."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5358
+
+- config-keys:
     - qwen3.8next-fp4-b300-sglang-agentic-mtp
   scenario-type:
     - agentic-coding
