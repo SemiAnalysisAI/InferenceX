@@ -198,7 +198,7 @@ gh workflow run speedbench-al.yml \
 | --- | --- |
 | `model_prefixes` | 使用该曲线的 InferenceX 模型前缀 |
 | `method` | `mtp`、`eagle3`、`dspark` 或 `dflash`。SGLang 的 `EAGLE` 和 `NEXTN` 表示模型原生 `mtp` 头，MiniMax-M3 的 EAGLE 除外，其为 `eagle3` |
-| `draft` | 仅在同一模型的曲线因草稿仓库而不同时设置：运行的草稿模型必须指向同一仓库（`org/name` id、本地副本或 Hugging Face 缓存路径，按仓库名比较），且必须等于该曲线的 `collection.draft`。不含此键的曲线覆盖该方法的其他草稿 |
+| `draft` | 仅在同一模型的曲线因草稿仓库而不同时设置：运行的草稿模型必须指向同一仓库（`org/name` id、本地副本或 Hugging Face 缓存路径，按仓库名比较），且必须等于该曲线的 `collection.draft`。当某模型同一方法的曲线都设置此键时，草稿与任何曲线都不匹配的运行没有曲线，会报错 |
 | `draft_family` | 仅在同一模型的曲线因草稿模型而不同时设置：草稿模型名含 `gqa` 时为 `gqa`，否则为 `default` |
 | `draft_sample` | 仅在同一模型的曲线因草稿采样器而不同时设置：运行的 `draft_sample_method` 必须与之相等 |
 | `verify` | 仅在同一模型的曲线因验证器而不同时设置：`standard`、`block` 或 `relaxed`。运行的验证器按审计相同的方式读取；未知验证器（ATOM、TileRT）不会匹配设置了 `verify` 的曲线 |

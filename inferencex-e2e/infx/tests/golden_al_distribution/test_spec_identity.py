@@ -94,6 +94,27 @@ def test_draft_selector_wins_for_its_repo_and_the_general_curve_keeps_other_draf
         curve_name("m", {"method": "mtp", "model": "Org/Draft"}, tmp_path)
 
 
+@pytest.mark.parametrize(
+    "model",
+    ["Org/Draft-v2/", "/models/draft-v2/", "/hf/hub/models--Org--Draft-v2/snapshots/0123abcd/"],
+)
+def test_draft_selector_ignores_a_trailing_slash(tmp_path, model) -> None:
+    v2 = _identity("m")
+    v2["select"]["draft"] = v2["collection"]["draft"] = "Org/Draft-v2"
+    (tmp_path / "identities.yaml").write_text(yaml.safe_dump({"general": _identity("m"), "v2": v2}))
+    assert curve_name("m", {"method": "mtp", "model": model}, tmp_path) == "v2"
+
+
+@pytest.mark.parametrize(
+    "draft",
+    [None, "RadixArk/Kimi-K3.1-Dflash2-Preview-v3", "/models/dflash", "native"],
+)
+def test_kimi_k31_dflash_runs_with_an_unmeasured_draft_have_no_curve(draft) -> None:
+    spec = {"method": "dflash"} if draft is None else {"method": "dflash", "model": draft}
+    with pytest.raises(ValueError):
+        curve_name("kimik3.1", spec)
+
+
 def test_draft_selector_must_name_the_collection_draft() -> None:
     data = _identity("m")
     data["select"]["draft"] = "Org/Other"

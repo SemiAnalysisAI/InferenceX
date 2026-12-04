@@ -210,7 +210,7 @@ Every curve file is named `<model>__<method>__<draft>__<draft_sample>-<verify>.y
 | --- | --- |
 | `model_prefixes` | InferenceX model prefixes that use the curve |
 | `method` | `mtp`, `eagle3`, `dspark` or `dflash`. SGLang `EAGLE` and `NEXTN` mean the model's native `mtp` head, except MiniMax-M3's EAGLE, which is `eagle3` |
-| `draft` | Only where one model's curves differ by draft repo: the run's draft model must name the same repo (an `org/name` id, a local copy or a Hugging Face cache path, compared by repo name). It must equal the curve's `collection.draft`. A curve without this key covers the method's other drafts |
+| `draft` | Only where one model's curves differ by draft repo: the run's draft model must name the same repo (an `org/name` id, a local copy or a Hugging Face cache path, compared by repo name). It must equal the curve's `collection.draft`. When a model's curves for one method set this key, a run whose draft matches none of them has no curve and fails |
 | `draft_family` | Only where one model's curves differ by draft: `gqa` when the draft model id contains `gqa`, else `default` |
 | `draft_sample` | Only where one model's curves differ by draft sampler: the run's `draft_sample_method` must equal it |
 | `verify` | Only where one model's curves differ by verifier: `standard`, `block` or `relaxed`. The run's verifier is read as the audit reads it; an unknown verifier (ATOM, TileRT) never matches a curve that sets `verify` |

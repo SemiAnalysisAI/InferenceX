@@ -153,6 +153,7 @@ def _slug(text: str) -> str:
 def draft_slug(draft_model: str) -> str:
     """The draft repo's name as ``_slug`` spells it, for a repo id, a local copy or an HF cache
     snapshot path."""
+    draft_model = draft_model.rstrip("/")
     if cached := HF_CACHE_REPO.search(draft_model):
         draft_model = cached[2]
     return _slug(draft_model)
