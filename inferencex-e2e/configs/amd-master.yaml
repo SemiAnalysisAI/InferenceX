@@ -960,7 +960,7 @@ dsv41flash-fp4-mi355x-vllm-agentic-dspark-dep8:
 
 dsv41flash-fp4-mi355x-vllm-agentic-dspark-disagg:
   # image carries vllm-project/vllm#71195 (Mooncake packed rows on padded ROCm KV storage); the recipe's
-  # setup script applies #71196, #71862 and #71878 under docs/waiver/5383.md.
+  # setup script applies #71196 and #71862 under docs/waiver/5383.md.
   image: vllm/vllm-openai-rocm:deepseek-v41-flash-8a13616
   model: deepseek-ai/DeepSeek-V4.1-Flash
   model-prefix: dsv41flash
