@@ -18,7 +18,12 @@ from infx.bench.proc import echo
 from infx.launch.backends.slurm import srtctl_job_name
 from infx.launch.context import LaunchError
 from infx.srt_slurm import al_gate
-from infx.srt_slurm.single_node import submission_fields
+from infx.srt_slurm.single_node import (
+    accepted_job_fields,
+    manifest_failures,
+    manifest_records,
+    submission_fields,
+)
 
 if TYPE_CHECKING:
     from infx.launch.backends.slurm import SlurmBackend, SlurmJob
@@ -238,7 +243,10 @@ def apply(
         if isinstance(gate, dict) and gate.get("status") == "skipped":
             write_al_gate(run, gate)
     if rc:
-        event.fail("SubmitFailed", f"srtctl apply exited {rc}")
+        failures: list[str] = []
+        with contextlib.suppress(OSError, ValueError):
+            failures = manifest_failures(manifest_records(stdout))
+        event.fail("SubmitFailed", "; ".join([f"srtctl apply exited {rc}", *failures]))
     return subprocess.CompletedProcess(argv, rc, stdout.read_text(errors="replace"), "")
 
 
@@ -266,10 +274,12 @@ class Submitted:
         return self.job
 
     def recover(self, backend: SlurmBackend) -> SlurmJob | None:
-        """The job, read from the manifest when the submission was interrupted after writing it."""
+        """The job for exit cleanup: read from the manifest when the submission was interrupted
+        after writing it, including a job Slurm accepted before the submission failed."""
         if self.job is None and self.manifest.is_file():
-            with contextlib.suppress(LaunchError):
-                self.read_manifest(backend)
+            with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
+                job_id, output = accepted_job_fields(self.manifest)
+                self.job = _job(backend, job_id, Path(output))
         return self.job
 
     def cancel(self, backend: SlurmBackend) -> None:
