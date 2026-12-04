@@ -13842,6 +13842,13 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5313
 
 - config-keys:
+    - kimik3.1-fp4-mi355x-tokenspeed-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the TokenSpeed wheels from the November 24 nightly (lightseekorg/tokenspeed@c75135ef6) to the December 2 nightly (lightseekorg/tokenspeed@9bdb146b8). Recipe settings are unchanged."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5342
+
+- config-keys:
     - minimaxm31flash-fp4-mi355x-atom-agentic-dspark
   scenario-type: [agentic-coding]
   description:
