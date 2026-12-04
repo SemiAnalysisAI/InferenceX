@@ -63,9 +63,6 @@ override_tp4_c4:
 override_tp4_c8:
   roles:
     agg:
-      args: &hi_args
-        # Concurrency 8 and 16 run on a BF16 KV cache.
-        kv_cache_dtype: bf16
       env:
         ATOM_ENABLE_PREFILL_DELAYER: '1'
         ATOM_PREFILL_DECODE_INTERVAL: '192'
@@ -76,7 +73,6 @@ override_tp4_c8:
 override_tp4_c16:
   roles:
     agg:
-      args: *hi_args
       env:
         ATOM_ENABLE_PREFILL_DELAYER: '1'
         ATOM_PREFILL_DECODE_INTERVAL: '96'
