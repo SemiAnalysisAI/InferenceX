@@ -1,0 +1,365 @@
+schema: 2
+
+base:
+  name: minimaxm31flash-b300-disagg-mooncake-cu135
+  identity:
+    frameworks:
+      dynamo: 1.6.0.dev20261023
+  dynamo:
+    install: true
+    source:
+      wheel: 1.6.0.dev20261023
+    request_plane: tcp
+    event_plane: zmq
+    sidecar: true
+    # Above the ephemeral port range, since vLLM-rs binds its gRPC port only after its engine starts.
+    sidecar_port: 65001
+    sidecar_args:
+    - --grpc-startup-deadline-secs
+    - '3600'
+    - --dyn-tool-call-parser
+    - minimax_m3
+  resources:
+    gpu_type: b300
+    gpus_per_node: 8
+  observability:
+    tachometer:
+      enabled: false
+  health_check:
+    max_attempts: 1440
+    interval_seconds: 5
+  environment:
+    PYTHONHASHSEED: '0'
+  services:
+  - &etcd
+    name: etcd
+    type: etcd
+    placement:
+      node: infra
+  - &otel-collector
+    name: otel-collector
+    type: otel-collector
+    enabled: false
+  - &mooncake-master
+    name: mooncake-master
+    type: mooncake-master
+    args:
+    # A store GET that outlives its lease sends the whole request back to recompute.
+    - --default_kv_lease_ttl=600000
+    - --eviction_high_watermark_ratio=0.95
+    - --eviction_ratio=0.10
+    options:
+      # Workers are store clients; the mooncake-store services below own the DRAM.
+      store_config:
+        metadata_server: P2PHANDSHAKE
+        global_segment_size: '0'
+        local_buffer_size: 4GB
+        protocol: efa
+        mode: standalone-store
+        enable_offload: false
+  # One store beside the DEP4 prefill and one per socket beside the DEP8 decode, pooled over both nodes.
+  # Under --membind a store this large fills its socket and its last segment falls back to 4 KiB pages,
+  # which EFA registration rejects (ENOMEM); --interleave=all keeps it on 2 MB pages.
+  - name: mooncake-store-prefill
+    type: mooncake-store
+    placement:
+      node: prefill
+    command: [numactl, --interleave=all, python3, -m, mooncake.mooncake_store_service]
+    args: [--config=/tmp/mooncake-store-prefill.json, --port=8090, --max-wait-time=3600]
+    readiness:
+      port: 8090
+      timeout_seconds: 3600
+    env:
+      STORE_CONFIG: /tmp/mooncake-store-prefill.json
+      STORE_SEGMENT_SIZE: 1376GB
+      GLIBC_TUNABLES: glibc.malloc.hugetlb=1
+      MC_ENABLE_DEST_DEVICE_AFFINITY: '1'
+      MC_SLICE_SIZE: '1048576'
+      MC_WORKERS_PER_CTX: '4'
+      MC_RDMA_SIGNAL_INTERVAL: '16'
+      MC_MS_FILTERS: '@fabric.rdma-devices'
+      # Same-node peers otherwise take libfabric's shm path, which copies on Mooncake's CQ poller thread.
+      FI_EFA_ENABLE_SHM_TRANSFER: '0'
+    preamble: &store-preamble |
+      python3 - <<'PY'
+      import json, os
+      json.dump({
+          "local_hostname": os.environ["MOONCAKE_LOCAL_HOSTNAME"],
+          "metadata_server": "P2PHANDSHAKE",
+          "master_server_address": os.environ["MOONCAKE_MASTER"],
+          "global_segment_size": os.environ["STORE_SEGMENT_SIZE"],
+          "local_buffer_size": "4GB",
+          "protocol": "efa",
+          "device_name": "",
+      }, open(os.environ["STORE_CONFIG"], "w"))
+      PY
+      [ -s "$STORE_CONFIG" ]
+  - &store-decode-numa0
+    name: mooncake-store-decode-numa0
+    type: mooncake-store
+    placement:
+      node: decode
+    command: [numactl, --cpunodebind=0, --interleave=all, python3, -m, mooncake.mooncake_store_service]
+    args: [--config=/tmp/mooncake-store-decode-numa0.json, --port=8090, --max-wait-time=3600]
+    readiness:
+      port: 8090
+      timeout_seconds: 3600
+    env:
+      STORE_CONFIG: /tmp/mooncake-store-decode-numa0.json
+      STORE_SEGMENT_SIZE: 1392GB
+      GLIBC_TUNABLES: glibc.malloc.hugetlb=1
+      MC_ENABLE_DEST_DEVICE_AFFINITY: '1'
+      MC_SLICE_SIZE: '1048576'
+      MC_WORKERS_PER_CTX: '4'
+      MC_RDMA_SIGNAL_INTERVAL: '16'
+      MC_MS_FILTERS: '@fabric.rdma-devices'
+      FI_EFA_ENABLE_SHM_TRANSFER: '0'
+    preamble: *store-preamble
+  - &store-decode-numa1
+    name: mooncake-store-decode-numa1
+    type: mooncake-store
+    placement:
+      node: decode
+    command: [numactl, --cpunodebind=1, --interleave=all, python3, -m, mooncake.mooncake_store_service]
+    args: [--config=/tmp/mooncake-store-decode-numa1.json, --port=8091, --max-wait-time=3600]
+    readiness:
+      port: 8091
+      timeout_seconds: 3600
+    env:
+      STORE_CONFIG: /tmp/mooncake-store-decode-numa1.json
+      STORE_SEGMENT_SIZE: 1392GB
+      GLIBC_TUNABLES: glibc.malloc.hugetlb=1
+      MC_ENABLE_DEST_DEVICE_AFFINITY: '1'
+      MC_SLICE_SIZE: '1048576'
+      MC_WORKERS_PER_CTX: '4'
+      MC_RDMA_SIGNAL_INTERVAL: '16'
+      MC_MS_FILTERS: '@fabric.rdma-devices'
+      FI_EFA_ENABLE_SHM_TRANSFER: '0'
+    preamble: *store-preamble
+  frontend:
+    type: dynamo
+    enable_multiple_frontends: false
+    args:
+      router-mode: kv
+      router-session-affinity-ttl-secs: 14400
+      active-decode-blocks-threshold: None
+      active-prefill-tokens-threshold: None
+      active-prefill-tokens-threshold-frac: None
+    env:
+      DYN_ROUTER_ACTIVE_REQUEST_EXPIRY_SECS: '3600'
+      DYN_TCP_CONNECT_TIMEOUT: '120'
+      DYN_TOKENIZER: fastokens
+      # The default ~5 s request-plane timeout drops workers during AgentX's no-delay warmup burst.
+      DYN_TCP_REQUEST_TIMEOUT: '60'
+      DYN_TCP_MAX_MESSAGE_SIZE: '67108864'
+      DYN_TCP_CHANNEL_BUFFER: '128'
+      DYN_HTTP_BACKEND_TTFT_STREAM_TIMEOUT_SECS: '1800'
+      DYN_HTTP_SSE_INACTIVITY_TIMEOUT_SECS: '3600'
+      DYN_TOKENIZER_CACHE: '1'
+      DYN_TOKENIZER_CACHE_BYTES: '8000000000'
+      DYN_ROUTER_SESSION_AFFINITY_MODE: soft
+      DYN_ROUTER_TEMPERATURE: '0'
+      DYN_ROUTER_QUEUE_THRESHOLD: None
+      DYN_ROUTER_TTL_SECS: '3600'
+      DYN_TCP_POOL_SIZE: '8192'
+      # The frontend can stall past Dynamo's 30 s default lease in the warmup burst and shut down.
+      ETCD_LEASE_TTL: '120'
+  engine:
+    type: vllm
+    connector: null
+    dp_launch_mode: per_node
+  roles:
+    prefill:
+      nodes: 1
+      env:
+        VLLM_FLOAT32_MATMUL_PRECISION: high
+        VLLM_ENGINE_READY_TIMEOUT_S: '7200'
+        PYTHONUNBUFFERED: '1'
+        DYN_TCP_CONNECT_TIMEOUT: '120'
+        NCCL_NET_PLUGIN: none
+        NCCL_P2P_LEVEL: NVL
+        NIXL_TELEMETRY_ENABLE: 'y'
+        NIXL_TELEMETRY_PROMETHEUS_PORT: '0'
+        VLLM_USE_V2_MODEL_RUNNER: '1'
+        VLLM_HTTP_TIMEOUT_KEEP_ALIVE: '600'
+        DYN_BACKEND_ADMISSION_ENGINE_REQUEST_LIMIT: '1024'
+        DYN_BACKEND_ADMISSION_ENGINE_REQUEST_WAITING_LIMIT: '1024'
+        DYN_BACKEND_ADMISSION_REQUEST_QUEUE_LIMIT: '2048'
+        FI_EFA_ENABLE_SHM_TRANSFER: '0'
+        VLLM_NIXL_CHUNKED_KV_REGISTRATION: '1'
+        VLLM_MOONCAKE_LOAD_RECV_THREADS: '8'
+        # Registers device KV with the store in 2 GiB pieces, so each piece stays on the GPU's own NICs.
+        VLLM_MOONCAKE_STORE_CHUNKED_KV_REGISTRATION: '1'
+        # Register GPU KV only on the NICs beside its GPU, so a transfer never crosses the socket.
+        MC_EFA_NIC_SELECTION: local
+        MC_ENABLE_DEST_DEVICE_AFFINITY: '1'
+        MC_SLICE_SIZE: '1048576'
+        MC_WORKERS_PER_CTX: '4'
+        MC_RDMA_SIGNAL_INTERVAL: '16'
+        MC_MS_FILTERS: '@fabric.rdma-devices'
+      args:
+        served-model-name: MiniMaxAI/MiniMax-M3.1-Flash
+        language-model-only: true
+        trust-remote-code: true
+        enable-expert-parallel: true
+        # The checkpoint is QAT-trained for an NVFP4 KV cache.
+        kv-cache-dtype: nvfp4
+        block-size: 128
+        attention-config: '{"indexer_kv_dtype":"nvfp4","use_prefill_query_quantization":true}'
+        disable-hybrid-kv-cache-manager: true
+        max-model-len: 1048576
+        kernel-config: '{"moe_backend":"deep_gemm_mega_moe"}'
+        speculative-config: '{"method":"dspark","num_speculative_tokens":7,"attention_backend":"FLASHINFER_TS","kv_cache_dtype":"fp8","draft_sample_method":"probabilistic","rejection_sample_method":"block"}'
+        tensor-parallel-size: 1
+        data-parallel-size: 4
+        gpu-memory-utilization: 0.9
+        max-num-seqs: 64
+        max-num-batched-tokens: 16384
+        long-prefill-token-threshold: 4096
+        prefill-schedule-interval: 1
+        enable-prefix-caching: true
+        # EFA RMA sets CUDA sync-memops on each MR, which VMM memory rejects, so libfabric returns EINVAL.
+        no-enable-extensible-kv-cache: true
+        kv-transfer-config: '{"kv_connector":"MultiConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"connectors":[{"kv_connector":"NixlConnector","kv_role":"kv_both","kv_load_failure_policy":"fail","kv_buffer_device":"cuda","kv_connector_extra_config":{"backends":["LIBFABRIC"],"enforce_handshake_compat":false,"kv_lease_duration":120}},{"kv_connector":"MooncakeStoreConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"load_async":true,"lookup_async":true,"enable_offload":false,"lookup_timeout_s":5.0}}]}}'
+        kv-events-config: '{"publisher":"zmq","topic":"kv-events","enable_kv_cache_events":true,"endpoint":"tcp://*:0"}'
+        enforce-eager: true
+    decode:
+      nodes: 1
+      env:
+        VLLM_FLOAT32_MATMUL_PRECISION: high
+        VLLM_ENGINE_READY_TIMEOUT_S: '7200'
+        PYTHONUNBUFFERED: '1'
+        DYN_TCP_CONNECT_TIMEOUT: '120'
+        NCCL_NET_PLUGIN: none
+        NCCL_P2P_LEVEL: NVL
+        NIXL_TELEMETRY_ENABLE: 'y'
+        NIXL_TELEMETRY_PROMETHEUS_PORT: '0'
+        VLLM_USE_V2_MODEL_RUNNER: '1'
+        VLLM_HTTP_TIMEOUT_KEEP_ALIVE: '600'
+        DYN_BACKEND_ADMISSION_ENGINE_REQUEST_LIMIT: '1024'
+        DYN_BACKEND_ADMISSION_ENGINE_REQUEST_WAITING_LIMIT: '1024'
+        DYN_BACKEND_ADMISSION_REQUEST_QUEUE_LIMIT: '2048'
+        VLLM_RANDOMIZE_DP_DUMMY_INPUTS: '1'
+        NCCL_CUMEM_ENABLE: '1'
+        NCCL_NVLS_ENABLE: '1'
+        VLLM_ALLREDUCE_USE_SYMM_MEM: '0'
+        FI_EFA_ENABLE_SHM_TRANSFER: '0'
+        VLLM_NIXL_CHUNKED_KV_REGISTRATION: '1'
+        VLLM_DP_SHARDED_LM_HEAD: '1'
+        VLLM_MEGAMOE_FUSED_ROUTING: '1'
+        # The Rust frontend moves a request off the router's DP rank when that rank leads the least-loaded one by more than 1.
+        VLLM_DP_RANK_HINT_SLACK: '1'
+        VLLM_FLASHINFER_MXFP8_COLD_CHAIN_LAUNCHES: '16'
+        VLLM_MINIMAX_M3_QKV_FUSED_EPILOGUE_MIN_TOKENS: '8'
+        VLLM_MINIMAX_M3_QKV_FUSED_EPILOGUE_SMALL_M: '1'
+        DG_NVFP4_MOE_BLOCK_M: '64'
+      args:
+        served-model-name: MiniMaxAI/MiniMax-M3.1-Flash
+        language-model-only: true
+        trust-remote-code: true
+        kv-cache-dtype: nvfp4
+        block-size: 128
+        attention-config: '{"indexer_kv_dtype":"nvfp4","use_prefill_query_quantization":true}'
+        disable-hybrid-kv-cache-manager: true
+        max-model-len: 1048576
+        speculative-config: '{"method":"dspark","num_speculative_tokens":7,"attention_backend":"FLASHINFER_TS","kv_cache_dtype":"fp8","draft_sample_method":"probabilistic","rejection_sample_method":"block"}'
+        gpu-memory-utilization: 0.92
+        # A decode preemption recomputes the whole context locally; 8192-token steps plus the
+        # watermark keep running requests below the KV limit instead.
+        max-num-batched-tokens: 8192
+        watermark: 0.05
+        enable-prefix-caching: true
+        no-enable-extensible-kv-cache: true
+        # Decode takes prompt KV over NIXL only; the Mooncake pool serves prefill.
+        kv-transfer-config: '{"kv_connector":"NixlConnector","kv_role":"kv_both","kv_load_failure_policy":"fail","kv_buffer_device":"cuda","kv_connector_extra_config":{"backends":["LIBFABRIC"],"enforce_handshake_compat":false,"kv_lease_duration":120,"background_receiver":true}}'
+        enable-expert-parallel: true
+        kernel-config: '{"moe_backend":"deep_gemm_mega_moe"}'
+        tensor-parallel-size: 1
+        data-parallel-size: 8
+        compilation-config: '{"cudagraph_mode":"FULL_DECODE_ONLY"}'
+        max-num-inflight-kv-loads: 64
+        max-async-kv-loads-per-step: 4
+  benchmark:
+    env:
+      AIPERF_HTTP_X_DYNAMO_SESSION_ID_FROM_CORRELATION_ID: 'true'
+      AIPERF_USE_DYNAMO_CONV_AWARE_ROUTING: '0'
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'vllm:'
+      AIPERF_SERVER_METRICS_COLLECTION_INTERVAL: '1.0'
+  srun_options:
+    container-remap-root: ''
+
+# The decode batch cap is per DP rank; the CUDA-graph capture size is the cap times 8 tokens (7 draft + 1).
+override_1p1d_dep4_dep8_c192: &override_1p1d_dep4_dep8_c192
+  roles:
+    decode:
+      args:
+        max-num-seqs: 4
+        max-cudagraph-capture-size: 32
+
+# Evals verify for real (no synthetic acceptance) on the same engine.
+override_1p1d_dep4_dep8_c192_eval: *override_1p1d_dep4_dep8_c192
+
+override_1p1d_dep4_dep8_c256: &override_1p1d_dep4_dep8_c256
+  roles:
+    decode:
+      args:
+        max-num-seqs: 12
+        max-cudagraph-capture-size: 96
+
+override_1p1d_dep4_dep8_c256_eval: *override_1p1d_dep4_dep8_c256
+
+override_2p1d_dep4_dep8_c384: &override_2p1d_dep4_dep8_c384
+  services:
+  - *etcd
+  - *otel-collector
+  - *mooncake-master
+  # Two DEP4 prefill workers fill the prefill node, each with a store on its own socket.
+  - name: mooncake-store-prefill-numa0
+    type: mooncake-store
+    placement:
+      node: prefill
+    command: [numactl, --cpunodebind=0, --interleave=all, python3, -m, mooncake.mooncake_store_service]
+    args: [--config=/tmp/mooncake-store-prefill-numa0.json, --port=8090, --max-wait-time=3600]
+    readiness:
+      port: 8090
+      timeout_seconds: 3600
+    env:
+      STORE_CONFIG: /tmp/mooncake-store-prefill-numa0.json
+      STORE_SEGMENT_SIZE: 1376GB
+      GLIBC_TUNABLES: glibc.malloc.hugetlb=1
+      MC_ENABLE_DEST_DEVICE_AFFINITY: '1'
+      MC_SLICE_SIZE: '1048576'
+      MC_WORKERS_PER_CTX: '4'
+      MC_RDMA_SIGNAL_INTERVAL: '16'
+      MC_MS_FILTERS: '@fabric.rdma-devices'
+      FI_EFA_ENABLE_SHM_TRANSFER: '0'
+    preamble: *store-preamble
+  - name: mooncake-store-prefill-numa1
+    type: mooncake-store
+    placement:
+      node: prefill
+    command: [numactl, --cpunodebind=1, --interleave=all, python3, -m, mooncake.mooncake_store_service]
+    args: [--config=/tmp/mooncake-store-prefill-numa1.json, --port=8091, --max-wait-time=3600]
+    readiness:
+      port: 8091
+      timeout_seconds: 3600
+    env:
+      STORE_CONFIG: /tmp/mooncake-store-prefill-numa1.json
+      STORE_SEGMENT_SIZE: 1376GB
+      GLIBC_TUNABLES: glibc.malloc.hugetlb=1
+      MC_ENABLE_DEST_DEVICE_AFFINITY: '1'
+      MC_SLICE_SIZE: '1048576'
+      MC_WORKERS_PER_CTX: '4'
+      MC_RDMA_SIGNAL_INTERVAL: '16'
+      MC_MS_FILTERS: '@fabric.rdma-devices'
+      FI_EFA_ENABLE_SHM_TRANSFER: '0'
+    preamble: *store-preamble
+  - *store-decode-numa0
+  - *store-decode-numa1
+  roles:
+    decode:
+      args:
+        max-num-seqs: 16
+        max-cudagraph-capture-size: 128
+
+override_2p1d_dep4_dep8_c384_eval: *override_2p1d_dep4_dep8_c384
