@@ -13803,6 +13803,34 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5374
 
 - config-keys:
+    - kimik3.1-fp4-b200-dynamo-vllm-agentic-dspark-tp8pp2-agg
+  scenario-type: [agentic-coding]
+  description:
+    - "Add Kimi-K3.1-Pro B200 vLLM AgentX config on vllm/vllm-openai:kimi-k31-x86_64-cu135-1ef4684."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5279
+
+- config-keys:
+    - kimik3.1-fp4-b300-vllm-agentic-dspark
+    - kimik3.1-fp4-b300-dynamo-vllm-agentic-dspark-mooncake-dcp8-disagg
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Rerun Kimi K3.1 Pro AgentX on B300 with the translation-adjusted probabilistic-block DSpark golden AL from #5335 for the single-node and Mooncake disaggregated vLLM configurations."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5336
+
+- config-keys:
+    - kimik3.1-fp4-gb200-vllm-agentic-dspark-tp8pp2-agg
+    - kimik3.1-fp4-gb200-vllm-agentic-dspark-tp16-disagg
+    - kimik3.1-fp4-gb200-vllm-agentic-dspark-tp16-agg
+    - kimik3.1-fp4-gb200-vllm-agentic-dspark-tp16dcp16-disagg
+    - kimik3.1-fp4-gb200-vllm-agentic-dspark-tp8pp2-disagg
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Rerun Kimi K3.1 Pro AgentX on GB200 with the translation-adjusted probabilistic-block DSpark calibration from #5335."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5358
+
+- config-keys:
     - glm5.3flash-fp8-mi355x-sglang-agentic-mtp
   description:
     - "Update the SGLang image from v0.5.22-rocm10-mi35x to v0.5.23-rocm10-mi35x."
