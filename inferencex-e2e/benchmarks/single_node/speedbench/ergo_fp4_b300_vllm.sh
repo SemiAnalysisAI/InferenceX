@@ -43,6 +43,10 @@ DRAFT_MODEL="Amazon-FMR/Ergo-dspark"
 # draft KV cache in BF16. A wrapper collector sets DRAFT_KV_CACHE_DTYPE to quantize it.
 DRAFT_KV_CACHE_DTYPE="${DRAFT_KV_CACHE_DTYPE:-}"
 COLLECTOR="${COLLECTOR:-ergo_fp4_b300_vllm.sh}"
+# Diagnostic knobs for the fp8 draft-KV investigation; the defaults are the golden configuration.
+DRAFT_ATTN_BACKEND="${DRAFT_ATTN_BACKEND:-FLASH_ATTN}"
+DRAFT_KV_POOL_ARG=(--draft-kv-pool)
+[[ "${DRAFT_KV_POOL:-1}" == 0 ]] && DRAFT_KV_POOL_ARG=()
 DRAFT_KV_ARG=""
 if [[ -n "$DRAFT_KV_CACHE_DTYPE" ]]; then
     DRAFT_KV_ARG=", \"kv_cache_dtype\": \"$DRAFT_KV_CACHE_DTYPE\""
@@ -332,8 +336,8 @@ run_level() {
         --max-num-seqs "$MAX_NUM_SEQS"
         --max-model-len "$MAX_MODEL_LEN"
         --attention-config '{"disable_flashinfer_q_quantization":true,"use_trtllm_attention":true,"flashinfer_balanced_decode":true,"flash_attn_balanced_decode":true}'
-        --speculative-config "{\"method\": \"dspark\", \"model\": \"$DRAFT_MODEL_PATH\", \"num_speculative_tokens\": $mtp, \"attention_backend\": \"FLASH_ATTN\", \"draft_sample_method\": \"probabilistic\", \"rejection_sample_method\": \"block\"$DRAFT_KV_ARG}"
-        --draft-kv-pool
+        --speculative-config "{\"method\": \"dspark\", \"model\": \"$DRAFT_MODEL_PATH\", \"num_speculative_tokens\": $mtp, \"attention_backend\": \"$DRAFT_ATTN_BACKEND\", \"draft_sample_method\": \"probabilistic\", \"rejection_sample_method\": \"block\"$DRAFT_KV_ARG}"
+        "${DRAFT_KV_POOL_ARG[@]}"
     )
 
     local server_log="$RESULTS_DIR/server_mtp${mtp}.log"
