@@ -107,7 +107,7 @@ base:
         # At DEP2 each GPU's share of the Engram tables is 94 GiB and does not fit in HBM beside the weights.
         engram-config: '{"placement":"cpu"}'
         enable-hierarchical-cache: true
-        hicache-ratio: 1.2
+        hicache-ratio: 3.0
         hicache-mem-layout: page_first_direct
         hicache-io-backend: direct
         hicache-write-policy: write_back
@@ -130,6 +130,7 @@ base:
         SGLANG_DISAGGREGATION_BOOTSTRAP_TIMEOUT: "3600"
         SGLANG_DISAGGREGATION_WAITING_TIMEOUT: "3600"
         SGLANG_OPT_DEEPGEMM_MEGA_GATE: "1"
+        SGLANG_OPT_ENGRAM_EXTEND_HASH: "1"
         SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK: "16384"
         SGLANG_OPT_DSV41_BF16_INDEX_LOGITS: "1"
         SGLANG_OPT_DSV41_MEGA_MHC_PREFILL: "1"
