@@ -13794,6 +13794,15 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5308
 
 - config-keys:
+    - glm5.2-fp8-mi355x-sglang-agentic-mtp
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Update the SGLang image from lmsysorg/sglang-rocm:v0.5.19-rocm720-mi35x-20260917 to lmsysorg/sglang:v0.5.22-rocm720-mi35x. The old image attaches the glm47 EBNF grammar to every chat request, which ends AgentX turns before the trace's output length despite ignore_eos; v0.5.22 applies it only to requests that carry tools."
+    - "Recipe, search space and every other flag are unchanged."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5374
+
+- config-keys:
     - glm5.2-fp4-mi355x-sglang-agentic-mtp
   scenario-type:
     - agentic-coding
