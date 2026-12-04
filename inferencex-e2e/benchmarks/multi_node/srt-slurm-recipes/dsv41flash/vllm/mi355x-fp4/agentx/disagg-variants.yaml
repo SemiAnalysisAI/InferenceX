@@ -40,7 +40,7 @@ base:
       prepare-timeout-ms: 1800000
       prometheus-port: 29100
       log-level: info
-  # Applies vllm-project/vllm#71196, #71862 and #71878 to the image's vLLM (VLLM_UPSTREAM_PRS per role).
+  # Applies vllm-project/vllm#71196 and #71862 to the image's vLLM (VLLM_UPSTREAM_PRS per role).
   setup_script: vllm-upstream-prs.sh
   observability:
     enabled: false
@@ -143,11 +143,9 @@ base:
         MC_MAX_MR_SIZE: '268435456'
         MORI_SHMEM_HEAP_SIZE: 16G
         VLLM_RPC_TIMEOUT: '600000'
-        # The vLLM default; the dummy-batch sync below is the decode DP hang fix that was validated with it.
+        # The vLLM default, which the decode DEP8 layout was validated with over full 3600 s runs.
         VLLM_RANDOMIZE_DP_DUMMY_INPUTS: '0'
-        # Synchronize after each DP dummy batch (vllm-project/vllm#71878): without it, decode DEP ranks that idle on dummy batches run far ahead of the GPU and can hang.
-        VLLM_UPSTREAM_PRS: 71196 71878
-        VLLM_DP_DUMMY_BATCH_SYNC: '1'
+        VLLM_UPSTREAM_PRS: '71196'
   sbatch_directives:
     cpus-per-task: "128"
     mem: "0"
