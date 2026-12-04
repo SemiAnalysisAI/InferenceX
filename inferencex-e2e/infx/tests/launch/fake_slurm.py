@@ -173,7 +173,16 @@ if os.environ.get("RUN_EVAL") == "true" or os.environ.get("EVAL_ONLY") == "true"
 if os.environ.get("FAKE_ACTIVE"):
     pathlib.Path(os.environ["FAKE_ACTIVE"]).touch()
 if "--json" in argv:
-    print(os.environ.get("FAKE_MANIFEST") or json.dumps({"status": "submitted", "slurm_job_id": "42", "output_dir": str(output)}))
+    # srtctl writes one record per line: accepted, then submitted or a failure (FAKE_SRTCTL_JSON=failed).
+    # FAKE_SRTCTL_JSON=single writes the submitted record alone.
+    job = {"schema_version": 1, "submission_index": 1, "slurm_job_id": "42", "output_dir": str(output)}
+    records = {
+        "single": [{"status": "submitted", "slurm_job_id": "42", "output_dir": str(output)}],
+        "records": [{**job, "status": "accepted"}, {**job, "status": "submitted"}],
+        "failed": [{**job, "status": "accepted"},
+                   {**job, "status": "error", "code": "job_preparation_failed", "error": "No space left on device"}],
+    }[os.environ.get("FAKE_SRTCTL_JSON", "records")]
+    print(os.environ.get("FAKE_MANIFEST") or "\n".join(json.dumps(record) for record in records))
 else:
     print("✅ Job 42 submitted!")
 sys.exit(int(os.environ.get("FAKE_SRTCTL_RC", "0")))
