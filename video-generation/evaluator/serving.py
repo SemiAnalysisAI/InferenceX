@@ -78,7 +78,7 @@ def _per_replica(records: list[dict], load: dict) -> list[dict]:
     """Each replica's own measured requests: how many overlapped and their median latency."""
     rows = []
     for replica in range(load["replicas"]):
-        own = [r for r in records if r["phase"] == "measurement" and r.get("replica") == replica]
+        own = [r for r in records if r.get("replica") == replica]
         valid = [r["submit_to_media_seconds"] for r in valid_measured({"records": own})]
         rows.append(
             {
