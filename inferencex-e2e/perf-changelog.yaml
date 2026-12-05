@@ -13863,3 +13863,10 @@
   description:
     - "Add Dynamo + SGLang AgentX configs for DeepSeek-V4.1 Flash on B300 with lmsysorg/sglang:nightly-dev-cu13-20261203-daba845f: aggregated TP4 at concurrency 1 and 16, and 2-5 x DEP2 prefill with one DEP8 decode at concurrency 256, 768, 1280, 2048 and 3584, with a HiCache host tier on prefill and Mooncake KV transfer."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5366
+
+- config-keys:
+    - glm5.3-fp4-b300-dynamo-sglang-agentic-mtp-disagg
+  scenario-type: [agentic-coding]
+  description:
+    - "Add Dynamo + SGLang multi-node disaggregated AgentX configs for nvidia/GLM-5.3-NVFP4 on B300 with lmsysorg/sglang:nightly-dev-cu13-20261203-daba845f: 1P(TP8)x1D(DEP8) at concurrency 8, 2P(TP1xPP4)x1D(DEP8) at concurrency 16, 32, 64, and 128, and 4P(TP1xPP4)x1D(DEP8) at concurrency 192, pairing trtllm DSA + flashinfer_trtllm/cutedsl NVFP4 MoE with intra-node NVLink one-sided A2A DEP8 decode and a HiCache host tier on prefill (200 GB/rank) over 16-rail EFA Mooncake KV transfer."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5392

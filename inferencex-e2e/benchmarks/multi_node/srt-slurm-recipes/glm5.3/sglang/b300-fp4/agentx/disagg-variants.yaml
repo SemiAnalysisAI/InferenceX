@@ -1,0 +1,314 @@
+schema: 2
+
+base:
+  name: glm5.3-fp4-b300-dynamo-sglang-agentic-mtp-disagg
+  identity:
+    model:
+      revision: e3b8f9f2fad29727dfa95e766c5cac18ea1414bf
+    container: {}
+    frameworks:
+      dynamo: 1.8.0.dev20261202
+      sglang: 0.0.0.dev1+gdaba845f5
+  resources:
+    gpu_type: b300
+    gpus_per_node: 8
+  slurm:
+    time_limit: '6:00:00'
+  dynamo:
+    install: false
+    request_plane: tcp
+    event_plane: zmq
+  observability:
+    tachometer:
+      enabled: false
+  health_check:
+    max_attempts: 1440
+    interval_seconds: 10
+  services:
+    - name: etcd
+      type: etcd
+      placement:
+        node: infra
+  frontend:
+    type: dynamo
+    enable_multiple_frontends: false
+    args:
+      router-mode: kv
+      router-replica-sync: true
+      router-session-affinity-ttl-secs: '14400'
+      router-decode-active-request-weight: '8192'
+      active-decode-blocks-threshold: None
+      active-prefill-tokens-threshold: None
+      active-prefill-tokens-threshold-frac: None
+    env:
+      DYN_ROUTER_TEMPERATURE: '0'
+      DYN_ROUTER_ACTIVE_REQUEST_EXPIRY_SECS: '3600'
+  engine: sglang
+  roles:
+    prefill:
+      kv_events: true
+      args:
+        served-model-name: nvidia/GLM-5.3-NVFP4
+        trust-remote-code: true
+        context-length: 1048576
+        mem-fraction-static: 0.86
+        page-size: 64
+        # GLM-5.3 emits the GLM-4.7 tool-call format.
+        tool-call-parser: glm47
+        reasoning-parser: glm45
+        enable-metrics: true
+        watchdog-timeout: 1800
+        quantization: modelopt_fp4
+        kv-cache-dtype: fp8_e4m3
+        dsa-prefill-backend: trtllm
+        dsa-decode-backend: trtllm
+        moe-runner-backend: flashinfer_trtllm
+        fp4-gemm-backend: flashinfer_cutedsl
+        disable-prefill-cuda-graph: true
+        disable-decode-cuda-graph: true
+        disaggregation-transfer-backend: mooncake
+        chunked-prefill-size: 8192
+        max-prefill-tokens: 8192
+        schedule-policy: shortest-prefill-first
+        speculative-algorithm: EAGLE
+        speculative-moe-runner-backend: flashinfer_trtllm
+        speculative-eagle-topk: 1
+        router-mode: kv
+        router-replica-sync: true
+        router-session-affinity-ttl-secs: '14400'
+        weight-loader-prefetch-checkpoints: true
+        model-loader-extra-config: '{"enable_multithread_load":true}'
+      env:
+        PYTHONNOUSERSITE: '1'
+        PYTHONUNBUFFERED: '1'
+        TORCH_DISTRIBUTED_DEFAULT_TIMEOUT: '1800'
+        SGLANG_TIMEOUT_KEEP_ALIVE: '900'
+        DYN_BACKEND_ADMISSION_ENGINE_REQUEST_LIMIT: '10000'
+        DYN_BACKEND_ADMISSION_ENGINE_REQUEST_WAITING_LIMIT: '10000'
+        DYN_BACKEND_ADMISSION_REQUEST_QUEUE_LIMIT: '10000'
+        SGLANG_DISAGGREGATION_BOOTSTRAP_TIMEOUT: '3600'
+        SGLANG_DISAGGREGATION_WAITING_TIMEOUT: '3600'
+        NCCL_CUMEM_ENABLE: '1'
+        # B300 nodes exchange KV over AWS EFA; filter out non-EFA HCAs.
+        MOONCAKE_PROTOCOL: efa
+        MC_MS_FILTERS: '@fabric.rdma-devices'
+        MC_ENABLE_DEST_DEVICE_AFFINITY: '1'
+        MC_TCP_BIND_ADDRESS: '{node}'
+        FI_EFA_ENABLE_SHM_TRANSFER: '0'
+    decode:
+      nodes: 1
+      args:
+        served-model-name: nvidia/GLM-5.3-NVFP4
+        trust-remote-code: true
+        context-length: 1048576
+        tensor-parallel-size: 8
+        expert-parallel-size: 8
+        attn-dp-size: 8
+        enable-dp-lm-head: true
+        mem-fraction-static: 0.88
+        page-size: 64
+        tool-call-parser: glm47
+        reasoning-parser: glm45
+        enable-metrics: true
+        watchdog-timeout: 1800
+        quantization: modelopt_fp4
+        kv-cache-dtype: fp8_e4m3
+        dsa-prefill-backend: trtllm
+        dsa-decode-backend: trtllm
+        moe-runner-backend: flashinfer_trtllm
+        fp4-gemm-backend: flashinfer_cutedsl
+        moe-a2a-backend: flashinfer_nvlink_one_sided
+        speculative-moe-a2a-backend: none
+        disable-prefill-cuda-graph: true
+        disaggregation-transfer-backend: mooncake
+        chunked-prefill-size: 64
+        stream-interval: 20
+        router-mode: kv
+        router-replica-sync: true
+        router-decode-active-request-weight: '8192'
+        disable-radix-cache: true
+        speculative-algorithm: EAGLE
+        speculative-moe-runner-backend: flashinfer_trtllm
+        speculative-eagle-topk: 1
+        weight-loader-prefetch-checkpoints: true
+        model-loader-extra-config: '{"enable_multithread_load":true}'
+      env:
+        PYTHONNOUSERSITE: '1'
+        PYTHONUNBUFFERED: '1'
+        TORCH_DISTRIBUTED_DEFAULT_TIMEOUT: '1800'
+        SGLANG_TIMEOUT_KEEP_ALIVE: '900'
+        NVSHMEM_REMOTE_TRANSPORT: none
+        NVSHMEM_IB_ENABLE_IBGDA: '0'
+        NCCL_CUMEM_ENABLE: '1'
+        DYN_BACKEND_ADMISSION_ENGINE_REQUEST_LIMIT: '10000'
+        DYN_BACKEND_ADMISSION_ENGINE_REQUEST_WAITING_LIMIT: '10000'
+        DYN_BACKEND_ADMISSION_REQUEST_QUEUE_LIMIT: '10000'
+        SGLANG_DISAGGREGATION_BOOTSTRAP_TIMEOUT: '3600'
+        SGLANG_DISAGGREGATION_WAITING_TIMEOUT: '3600'
+        MOONCAKE_PROTOCOL: efa
+        MC_MS_FILTERS: '@fabric.rdma-devices'
+        MC_ENABLE_DEST_DEVICE_AFFINITY: '1'
+        MC_TCP_BIND_ADDRESS: '{node}'
+        FI_EFA_ENABLE_SHM_TRANSFER: '0'
+  sbatch_directives:
+    mem: '0'
+  srun_options:
+    container-remap-root: ''
+    mem: '0'
+  benchmark:
+    env:
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
+      AIPERF_HTTP_TCP_USER_TIMEOUT: '900000'
+      AIPERF_HTTP_X_DYNAMO_SESSION_ID_FROM_CORRELATION_ID: 'true'
+      AIPERF_USE_DYNAMO_CONV_AWARE_ROUTING: '0'
+      # The client splits this value on whitespace, so it has none.
+      AIPERF_EXTRA_INPUTS: '{"chat_template_kwargs":{"enable_thinking":true},"temperature":1,"top_p":0.95}'
+
+override_1p1d_dep8_c8:
+  roles:
+    prefill:
+      nodes: 1
+      args:
+        tensor-parallel-size: 8
+        expert-parallel-size: 8
+        max-running-requests: 16
+        enable-hierarchical-cache: true
+        hicache-size: 200
+        hicache-write-policy: write_back
+        hicache-io-backend: direct
+        hicache-mem-layout: page_first_direct
+        speculative-num-steps: 2
+        speculative-num-draft-tokens: 3
+      env:
+        SGLANG_UNIFIED_RADIX_TREE_CORE_BACKEND: python
+    decode:
+      args:
+        max-running-requests: 16
+        cuda-graph-max-bs-decode: 2
+        speculative-num-steps: 2
+        speculative-num-draft-tokens: 3
+
+override_2p1d_dep8_c16:
+  roles:
+    prefill:
+      nodes: 1
+      args:
+        tensor-parallel-size: 1
+        expert-parallel-size: 1
+        pipeline-parallel-size: 4
+        max-running-requests: 16
+        speculative-num-steps: 2
+        speculative-num-draft-tokens: 3
+      env:
+        # The default 19,19,20,20 split also gives the last stage the LM head and MTP draft layer.
+        SGLANG_PP_LAYER_PARTITION: 20,20,20,18
+    decode:
+      args:
+        max-running-requests: 24
+        cuda-graph-max-bs-decode: 3
+        speculative-num-steps: 2
+        speculative-num-draft-tokens: 3
+
+override_2p1d_dep8_c32:
+  roles:
+    prefill:
+      nodes: 1
+      args:
+        tensor-parallel-size: 1
+        expert-parallel-size: 1
+        pipeline-parallel-size: 4
+        max-running-requests: 16
+        enable-hierarchical-cache: true
+        hicache-size: 200
+        hicache-write-policy: write_back
+        hicache-io-backend: direct
+        hicache-mem-layout: page_first_direct
+        speculative-num-steps: 3
+        speculative-num-draft-tokens: 4
+      env:
+        SGLANG_UNIFIED_RADIX_TREE_CORE_BACKEND: python
+        SGLANG_PP_LAYER_PARTITION: 20,20,20,18
+    decode:
+      args:
+        max-running-requests: 40
+        cuda-graph-max-bs-decode: 5
+        speculative-num-steps: 3
+        speculative-num-draft-tokens: 4
+
+override_2p1d_dep8_c64:
+  roles:
+    prefill:
+      nodes: 1
+      args:
+        tensor-parallel-size: 1
+        expert-parallel-size: 1
+        pipeline-parallel-size: 4
+        max-running-requests: 32
+        enable-hierarchical-cache: true
+        hicache-size: 200
+        hicache-write-policy: write_back
+        hicache-io-backend: direct
+        hicache-mem-layout: page_first_direct
+        speculative-num-steps: 2
+        speculative-num-draft-tokens: 3
+      env:
+        SGLANG_UNIFIED_RADIX_TREE_CORE_BACKEND: python
+        SGLANG_PP_LAYER_PARTITION: 20,20,20,18
+    decode:
+      args:
+        max-running-requests: 80
+        cuda-graph-max-bs-decode: 10
+        speculative-num-steps: 2
+        speculative-num-draft-tokens: 3
+
+override_2p1d_dep8_c128:
+  roles:
+    prefill:
+      nodes: 1
+      args:
+        tensor-parallel-size: 1
+        expert-parallel-size: 1
+        pipeline-parallel-size: 4
+        max-running-requests: 64
+        enable-hierarchical-cache: true
+        hicache-size: 200
+        hicache-write-policy: write_back
+        hicache-io-backend: direct
+        hicache-mem-layout: page_first_direct
+        speculative-num-steps: 4
+        speculative-num-draft-tokens: 5
+      env:
+        SGLANG_UNIFIED_RADIX_TREE_CORE_BACKEND: python
+        SGLANG_PP_LAYER_PARTITION: 20,20,20,18
+    decode:
+      args:
+        max-running-requests: 160
+        cuda-graph-max-bs-decode: 20
+        speculative-num-steps: 4
+        speculative-num-draft-tokens: 5
+
+override_4p1d_dep8_c192:
+  roles:
+    prefill:
+      nodes: 2
+      args:
+        tensor-parallel-size: 1
+        expert-parallel-size: 1
+        pipeline-parallel-size: 4
+        max-running-requests: 48
+        enable-hierarchical-cache: true
+        hicache-size: 200
+        hicache-write-policy: write_back
+        hicache-io-backend: direct
+        hicache-mem-layout: page_first_direct
+        speculative-num-steps: 2
+        speculative-num-draft-tokens: 3
+      env:
+        SGLANG_UNIFIED_RADIX_TREE_CORE_BACKEND: python
+        SGLANG_PP_LAYER_PARTITION: 20,20,20,18
+    decode:
+      args:
+        max-running-requests: 240
+        cuda-graph-max-bs-decode: 30
+        speculative-num-steps: 2
+        speculative-num-draft-tokens: 3
