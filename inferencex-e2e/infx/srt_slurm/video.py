@@ -14,7 +14,7 @@ from typing import Any
 import yaml
 
 from infx.bench.env import BenchError
-from infx.bench.video import CREDENTIAL_ENV, REPLICA_RECIPE, deployment, parse_args
+from infx.bench.video import CREDENTIAL_ENV, deployment, parse_args
 from infx.config import repository_root
 from infx.srt_slurm.single_node import srun_overrides
 from infx.srt_slurm.workload import (
@@ -52,8 +52,6 @@ VIDEO_ENV = (
     "VIDEO_RUNTIME_REVISION",
 )
 _SERVER = "video-server"
-# One engine per GPU of the row, each serving its own requests.
-_REPLICAS = ["--replicas", "{gpus_per_node}"]
 # Every key a recipe may set. The config row, VIDEO_BLOCK and the binder supply the rest: the
 # image, the node pool, the client and every srun option.
 _RECIPE_KEYS = frozenset(
@@ -147,13 +145,6 @@ def check_video_fragment(raw: Mapping[str, Any], source: Path) -> None:
         or services[0].get("name") != _SERVER
     ):
         raise ValueError(f"{source}: a video recipe declares exactly one service, {_SERVER!r}")
-    args = services[0].get("args")
-    replicated = isinstance(args, list) and "--replicas" in args
-    if replicated != (source.name == REPLICA_RECIPE) or (replicated and args[:2] != _REPLICAS):
-        raise ValueError(
-            f"{source}: {REPLICA_RECIPE}, and no other video recipe, starts its args with "
-            f"{' '.join(_REPLICAS)}"
-        )
     recipe = {key: value for key, value in raw.items() if key != "services"}
     refused = {*_set_keys(recipe, ()), *_set_keys(services[0], ("services",))} - _RECIPE_KEYS
     if refused:
@@ -241,7 +232,6 @@ def _bind_command(
     revision: str,
     port: str,
     gpus: int,
-    concurrencies: list[int],
 ) -> list[str]:
     """Render the engine command, check the values the binder owns and return the engine's own
     arguments."""
@@ -269,17 +259,8 @@ def _bind_command(
     except (SystemExit, ValueError, BenchError) as error:
         raise ValueError("invalid video serve arguments") from error
     command = parsed.command
-    replicas = parsed.replicas
-    if replicas != 1 and concurrencies != [replicas]:
-        raise ValueError(
-            f"{replicas} video server replicas are measured at exactly {replicas} requests in "
-            f"flight, not CONC_LIST {concurrencies}"
-        )
-    expected = {"--port": port, "--num-gpus": str(gpus if replicas == 1 else 1)}
+    expected = {"--port": port, "--num-gpus": str(gpus)}
     if runtime == "sglang":
-        # SGLang's work attestation reads one server log; replicas would interleave several.
-        if replicas != 1:
-            raise ValueError("SGLang video rows have no reviewed replica serving")
         # The harness entry hands everything after it to SGLang's CLI, so the registry sees all.
         if command[1:4] != ["-m", "evaluator.srt_selected", "serve"]:
             raise ValueError("SGLang video command must run python -m evaluator.srt_selected serve")
@@ -547,7 +528,6 @@ def bind_video(
         revision=spec["plan"]["model_revision"],
         port=workload["VIDEO_SERVER_PORT"],
         gpus=gpus,
-        concurrencies=concurrencies,
     )
     if runtime == "sglang":
         if service["args"].count("--disable-conditioning-cache") != 1:
@@ -584,7 +564,7 @@ def bind_video(
     if runtime == "vllm-omni":
         _refuse_cached_vllm_omni(model, additions.vllm_omni_default_on, flags.get("--cache-config"))
     # The server records this layout in spec.json; refuse one it could not before a GPU runs it.
-    deployment(runtime, arguments, 1 if "--replicas" in service["args"] else gpus)
+    deployment(runtime, arguments, gpus)
     values = {
         "MODEL": model,
         "CONC_LIST": " ".join(map(str, concurrencies)),

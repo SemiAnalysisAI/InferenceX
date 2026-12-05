@@ -14,7 +14,6 @@ import json
 import math
 import os
 import platform
-import queue
 import re
 import socket
 import statistics
@@ -313,10 +312,9 @@ def validate_plan(plan: dict[str, Any]) -> dict[str, Any]:
     return frozen
 
 
-def _slots(plan: dict[str, Any], passes: int = 1) -> list[dict[str, Any]]:
-    """The plan's warmups and measured cases, ``passes`` times over: once per server replica."""
+def _slots(plan: dict[str, Any]) -> list[dict[str, Any]]:
     slots = []
-    for index in range(1, plan["warmup_runs"] * passes + 1):
+    for index in range(1, plan["warmup_runs"] + 1):
         slots.append(
             {
                 **(plan.get("warmup_case") or plan["cases"][(index - 1) % len(plan["cases"])]),
@@ -325,7 +323,7 @@ def _slots(plan: dict[str, Any], passes: int = 1) -> list[dict[str, Any]]:
                 "repetition": 0,
             }
         )
-    for repetition in range(1, plan["repetitions"] * passes + 1):
+    for repetition in range(1, plan["repetitions"] + 1):
         for index, case in enumerate(plan["cases"], 1):
             slots.append(
                 {
@@ -740,7 +738,7 @@ def run_plan(
     plan: dict[str, Any],
     output_dir: Path,
     *,
-    endpoint: str | list[str],
+    endpoint: str,
     runtime: str = "sglang",
     runtime_revision: str,
     hardware_label: str,
@@ -759,13 +757,8 @@ def run_plan(
     A client timeout does not cancel server work. To prevent such an unknown
     job from violating the declared concurrency, remaining slots are not submitted.
     Native media decoding observes a cooperative, not preemptive, deadline.
-
-    A list of endpoints names independent replicas of one server. Each keeps exactly one
-    request in flight, is warmed once, and the plan is measured once per replica, so every
-    replica stays loaded for as long as a single server would.
     """
-    replicas = None if isinstance(endpoint, str) else len(endpoint)
-    serving = serving_module.settings(serving_concurrency, replicas)
+    serving = serving_module.settings(serving_concurrency)
     for field, value in (
         ("runtime_revision", runtime_revision),
         ("hardware_label", hardware_label),
@@ -789,7 +782,7 @@ def run_plan(
                 "SGLang Wan2.2 runs need a sealed server launch whose --flow-shift equals the plan"
             )
     _positive(timeout_seconds, "timeout_seconds", maximum=86400)
-    targets = [_endpoint(value) for value in ([endpoint] if replicas is None else endpoint)]
+    safe_endpoint, parts, api_path = _endpoint(endpoint)
     # Resolve dependency availability before generating anything or creating a run directory.
     import av
     import numpy
@@ -805,8 +798,7 @@ def run_plan(
         },
     }
 
-    passes = replicas or 1
-    slots = _slots(plan, passes)
+    slots = _slots(plan)
     payloads = {slot["slot_id"]: _payload(plan, slot, runtime) for slot in slots}
     encoding = requested_encoding(plan)
     directory = Path(output_dir)
@@ -821,7 +813,7 @@ def run_plan(
         "hardware_label": hardware_label,
         "model_id": plan["model_id"],
         "model_revision": plan["model_revision"],
-        "endpoint": targets[0][0],
+        "endpoint": safe_endpoint,
         "identity_verification": "operator_declared",
         "plan_sha256": plan_sha256,
         "client_source_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
@@ -843,8 +835,6 @@ def run_plan(
         },
         "hash_convention": "SHA256 of sorted-key compact UTF-8 JSON; configuration hash excludes configuration_sha256",
     }
-    if replicas is not None:
-        configuration["replica_endpoints"] = [safe for safe, _, _ in targets]
     if numerical_identity is not None:
         configuration["numerical_identity"] = numerical_identity
     configuration["serving"] = serving
@@ -853,7 +843,7 @@ def run_plan(
     ).hexdigest()
     configuration["configuration_sha256"] = _digest(configuration)
     _write_json(directory / "configuration.json", configuration, exclusive=True)
-    scheduled = len(plan["cases"]) * plan["repetitions"] * passes
+    scheduled = len(plan["cases"]) * plan["repetitions"]
     run: dict[str, Any] = {
         "bundle_version": "0.1.0",
         "bundle_type": "mvp_run",
@@ -869,7 +859,7 @@ def run_plan(
         "measurement": {
             "boundary": "submit_to_downloaded_media",
             "concurrency": serving["concurrency"],
-            "warmup_runs": plan["warmup_runs"] * passes,
+            "warmup_runs": plan["warmup_runs"],
             "wall_seconds": 0.0,
         },
         "records": [],
@@ -881,10 +871,6 @@ def run_plan(
     abort_code = "not_started_after_uncertain_remote_completion"
     interrupted = None
     stop = threading.Event()
-    # One token per request in flight. Serial warmups take replicas in turn, as the queue is FIFO.
-    lanes: queue.SimpleQueue[int] = queue.SimpleQueue()
-    for lane in range(replicas) if replicas else [0] * serving["concurrency"]:
-        lanes.put(lane)
 
     def validate_media(record: dict, deadline: float) -> None:
         validation_started = time.monotonic()
@@ -961,10 +947,6 @@ def run_plan(
             )
             record["attempted"] = True
             record["outcome"] = "transport_error"
-            lane = lanes.get()
-            if replicas is not None:
-                record["replica"] = lane
-            _, parts, api_path = targets[lane]
             start = time.monotonic()
             record["timing_window"] = {
                 "start_monotonic_seconds": start,
@@ -1066,7 +1048,6 @@ def run_plan(
                 if defer_validation:
                     record["timing_window"]["transport_end_monotonic_seconds"] = time.monotonic()
                     _event(journal, "transport_finished", slot_id=record["slot_id"])
-                lanes.put(lane)
         return record
 
     order = {slot["slot_id"]: index for index, slot in enumerate(slots)}

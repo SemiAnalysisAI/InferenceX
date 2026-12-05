@@ -8,7 +8,7 @@ import json
 import re
 from pathlib import Path, PurePosixPath
 
-from infx.bench.video import read_object, recipe_replicas, write_json
+from infx.bench.video import read_object, write_json
 
 VIDEO_ARTIFACT = re.compile(r"h3-results-([0-9]+)-([0-9]+)-([0-9a-f]{64})")
 # vLLM-Omni bundles sealed without its policy carry no attestation.
@@ -187,11 +187,9 @@ def validate_video_artifacts(
                 or not cases
             ):
                 raise ValueError(f"{name}: invalid measured workload population")
-            # A replica row measures the plan once per replica.
-            passes = recipe_replicas(row["srt-recipe"], row["gpus"])
             expected_slots = {
                 f"measurement-r{repetition:03d}-c{index:03d}": {**case, "repetition": repetition}
-                for repetition in range(1, repetitions * passes + 1)
+                for repetition in range(1, repetitions + 1)
                 for index, case in enumerate(cases, 1)
             }
             summary = run.get("summary", {})

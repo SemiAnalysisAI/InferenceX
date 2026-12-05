@@ -28,14 +28,10 @@ directly. Both actions first load the selected spec and set from `specs/` and
 check its `plan_sha256` against the bound value.
 
 - `serve` records the sealed server spec and launch, then execs the engine
-  (`sglang` or `vllm-omni`) on the job's GPUs. Under an `agg-dp.yaml` recipe
-  (`--replicas`) it runs one engine per GPU instead, each pinned to its GPU on
-  its own port, and answers `/health` only while every engine does.
+  (`sglang` or `vllm-omni`) on the job's GPUs.
 - `client` runs the same plan against the service endpoint at concurrency 1,
-  writes the cell under `gpu/c1/` and publishes its measured window. Against N
-  replicas it keeps one request in flight on each, warms each once, measures
-  the plan once per replica and writes `gpu/cN/`. A validated row carries no
-  other `CONC_LIST`.
+  the only `CONC_LIST` a validated row carries, writes the cell under
+  `gpu/c1/` and publishes its measured window.
 
 After the job, the launcher runs `python -m evaluator.cli srt-finalize`. It joins
 the cells, their power validation sidecars and the server record into the

@@ -632,45 +632,6 @@ def test_serving_overlaps_requests_without_waiting_for_local_validation(
     assert len(state["posts"]) == 4
 
 
-def test_replicas_each_keep_one_request_in_flight_and_measure_the_plan_once_each(
-    plan, tmp_path, mocked_media, fixture_server
-):
-    pair = threading.Barrier(2)
-
-    def after_warmup():
-        seen = [0]
-
-        def before_submit():
-            seen[0] += 1
-            if seen[0] > 1:
-                # A measured request leaves only when the other replica has one in flight too.
-                pair.wait(timeout=2)
-
-        return before_submit
-
-    first, first_state = fixture_server(before_submit=after_warmup())
-    second, second_state = fixture_server(before_submit=after_warmup())
-    with pytest.raises(ValueError, match="one request in flight per replica"):
-        execute(plan, tmp_path / "queued", [first, second], serving_concurrency=1)
-    assert not (tmp_path / "queued").exists()
-
-    run = execute(plan, tmp_path / "replicas", [first, second], serving_concurrency=2)
-    warmups = [r for r in run["records"] if r["phase"] == "warmup"]
-    measured = [r for r in run["records"] if r["phase"] == "measurement"]
-    assert run["status"] == "complete"
-    assert run["configuration"]["replica_endpoints"] == [first, second]
-    assert run["measurement"]["warmup_runs"] == 2
-    assert [(r["slot_id"], r["replica"]) for r in warmups] == [("warmup-001", 0), ("warmup-002", 1)]
-    assert run["summary"]["scheduled"] == run["summary"]["valid"] == 8
-    assert [r["slot_id"] for r in measured][-1] == "measurement-r004-c002"
-    assert len(first_state["posts"]) == len(second_state["posts"]) == 5
-    assert run["serving"]["replicas"] == run["serving"]["peak_client_in_flight"] == 2
-    assert [
-        (r["replica"], r["valid_clip_count"], r["peak_client_in_flight"])
-        for r in run["serving"]["per_replica"]
-    ] == [(0, 4, 1), (1, 4, 1)]
-
-
 def test_serving_unknown_remote_completion_stops_queued_requests(
     plan, tmp_path, mocked_media, fixture_server
 ):

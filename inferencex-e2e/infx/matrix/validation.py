@@ -17,7 +17,6 @@ from pydantic import (
 )
 
 from infx import yamlio
-from infx.bench.video import recipe_replicas
 from infx.clusters import CLUSTER_LABEL_PREFIX, RunnerInventory
 
 DEFAULT_AGENTIC_DURATION_SECONDS = 3600
@@ -495,26 +494,22 @@ def _video_recipe_reference(value: str) -> str:
 VideoRecipeReference = Annotated[str, AfterValidator(_video_recipe_reference)]
 
 
-class _OneRequestPerVideoServer(BaseModel):
-    """A video row keeps one request in flight on each server it runs."""
-
-    @model_validator(mode="after")
-    def _requests_in_flight(self) -> Self:
-        replicas = recipe_replicas(self.srt_recipe, self.gpus)
-        if self.conc_list != [replicas]:
-            raise ValueError(
-                f"'conc-list' is {self.conc_list}, but a video-generation row must list exactly "
-                f"[{replicas}]"
-            )
-        return self
+def _video_conc_list(value: list[int]) -> list[int]:
+    """VideoGenX v0.1 measures one request at a time."""
+    if value != [1]:
+        raise ValueError(
+            f"'conc-list' is {value}, but a video-generation row must list exactly [1]"
+        )
+    return value
 
 
+VideoConcList = Annotated[list[int], AfterValidator(_video_conc_list)]
 # Only a released set never changes (STANDARD.md rule 1).
 VideoSet = Annotated[str, Field(pattern=r"^release-v[1-9][0-9]*$")]
 
 
-class VideoMatrixEntry(_OneRequestPerVideoServer):
-    """One video-generation job: one server, or one per GPU, each measured one request at a time."""
+class VideoMatrixEntry(BaseModel):
+    """One video-generation job: one server measured at concurrency 1."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -529,7 +524,7 @@ class VideoMatrixEntry(_OneRequestPerVideoServer):
     spec: VideoSpec
     video_set: VideoSet = Field(alias="set")
     gpus: int = Field(gt=0, strict=True)
-    conc_list: list[int] = Field(alias=Fields.CONC_LIST.value)
+    conc_list: VideoConcList = Field(alias=Fields.CONC_LIST.value)
     exp_name: str = Field(alias=Fields.EXP_NAME.value)
     scenario_type: Literal["video-generation"] = Field(alias=Fields.SCENARIO_TYPE.value)
     spec_decoding: Literal["none"] = Field(alias=Fields.SPEC_DECODING.value)
@@ -912,14 +907,14 @@ class AgenticCodingConfig(BaseModel):
         return self
 
 
-class VideoGenerationSearchSpaceEntry(_OneRequestPerVideoServer):
-    """One video serving job: a GPU count and its recipe, measured one request per server."""
+class VideoGenerationSearchSpaceEntry(BaseModel):
+    """One video serving job: a GPU count and its recipe, measured at concurrency 1."""
 
     model_config = ConfigDict(extra="forbid")
 
     gpus: int = Field(gt=0, strict=True)
     srt_recipe: VideoRecipeReference = Field(alias=Fields.SRT_RECIPE.value)
-    conc_list: list[int] = Field(alias=Fields.CONC_LIST.value)
+    conc_list: VideoConcList = Field(alias=Fields.CONC_LIST.value)
 
 
 class VideoNotRun(BaseModel):
