@@ -1004,13 +1004,6 @@ dsv41flash-fp4-mi355x-vllm-agentic-dspark-disagg:
         srt-recipe: disagg-variants.yaml:override_4p1d_c1280
         prefill: { num-worker: 4, gpus-per-worker: 2, tp: 2, ep: 2, dp-attn: true }
         decode: { num-worker: 1, gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true }
-      - spec-decoding: mtp
-        kv-offloading: dram
-        kv-offload-backend: { name: vllm-simple }
-        conc-list: [2048]
-        srt-recipe: disagg-variants.yaml:override_4p1d_c2048
-        prefill: { num-worker: 4, gpus-per-worker: 2, tp: 2, ep: 2, dp-attn: true }
-        decode: { num-worker: 1, gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true }
 
 minimaxm31flash-fp4-mi355x-vllm-agentic-dspark:
   image: vllm/vllm-openai-rocm:m31flash-dda6553@sha256:83e2de6ab5fe7b72d2c1e16ffb27f7e0a2c36737271c9219b4f79058c2988d7d

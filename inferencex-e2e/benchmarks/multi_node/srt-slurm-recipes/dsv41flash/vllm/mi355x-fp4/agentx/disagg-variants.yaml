@@ -166,17 +166,9 @@ override_2p1d_c768: {}
 
 override_4p1d_c1024: &four_prefill
   roles:
-    prefill: &four_prefill_role
+    prefill:
       args:
         # 150 GB of host KV per rank, stored lazily: four workers fill the prefill node.
         kv-transfer-config: '{"kv_connector":"MultiConnector","kv_role":"kv_both","kv_connector_extra_config":{"connectors":[{"kv_connector":"MooncakeConnector","kv_role":"kv_producer","kv_connector_extra_config":{"mooncake_protocol":"rdma","num_workers":10,"canonical_kv":true}},{"kv_connector":"SimpleCPUOffloadConnector","kv_role":"kv_both","kv_connector_extra_config":{"cpu_bytes_to_use":150000000000,"lazy_offload":true,"canonical_kv":true}}]}}'
 
 override_4p1d_c1280: *four_prefill
-
-override_4p1d_c2048:
-  roles:
-    prefill: *four_prefill_role
-    decode:
-      args:
-        max-num-seqs: 128
-        compilation-config: '{"cudagraph_capture_sizes":[6,12,18,24,30,36,42,48,60,72,84,96,120,144,168,192,240,288,336,384,480,576,768],"max_cudagraph_capture_size":768}'
