@@ -584,7 +584,6 @@ def bind_video(
     if runtime == "vllm-omni":
         _refuse_cached_vllm_omni(model, additions.vllm_omni_default_on, flags.get("--cache-config"))
     # The server records this layout in spec.json; refuse one it could not before a GPU runs it.
-    # Each replica is its own one-GPU engine.
     deployment(runtime, arguments, 1 if "--replicas" in service["args"] else gpus)
     values = {
         "MODEL": model,

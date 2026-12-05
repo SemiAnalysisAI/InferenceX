@@ -316,12 +316,7 @@ def _first_line(log: Path, *parts: str) -> str | None:
 
 
 def _failure(slurm_job: dict, server_log: Path, runs: dict[int, dict]) -> dict:
-    """Why a failed job failed, by the first evidence on disk that names a cause.
-
-    No Slurm job, Slurm's state, an out-of-memory line in the server log, srt-slurm's readiness
-    message, then the first request that gave no valid clip. Without any of them the class is
-    unknown.
-    """
+    """Why a failed job failed, by the first evidence on disk that names a cause."""
     if slurm_job["job_id"] is None:
         return {"class": "not-submitted", "evidence": "no Slurm job was recorded"}
     raw = slurm_job["raw"]

@@ -45,8 +45,7 @@ WAN_RECORDS = _records(
     "42abb7ff-66b0-4ba4-a989-18bdcc19208e", "f15ae171-54c3-4156-bd11-8005030cfa61"
 )
 
-# Sanitized excerpts of real vLLM-Omni 0.32.0 server logs, cut the same way. A one-GPU server
-# runs its worker in the API server process and logs it; multi-GPU workers log nothing.
+# Sanitized excerpts of real vLLM-Omni 0.32.0 server logs, cut the same way.
 OMNI_WAN_PLAN = {"generation": {**WAN_PLAN["generation"], "width": 1280, "height": 720}}
 OMNI_WAN_PLAN["generation"].update(guidance_scale=4.0, guidance_scale_2=3.0)
 OMNI_FP8 = (  # Wan2.2 FP8 on 1 B200
