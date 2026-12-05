@@ -494,7 +494,6 @@ def test_bundle_splits_clip_time_by_source_and_records_the_cold_start(tmp_path):
         "launcher_ready_at": "1970-01-12T13:51:40.500000Z",
         "first_request_started_at": "2026-10-17T00:02:00.000000Z",
         "first_request_submit_to_media_seconds": 130.5,
-        "steady_submit_to_media_median_seconds": 104.125,
     }
 
 

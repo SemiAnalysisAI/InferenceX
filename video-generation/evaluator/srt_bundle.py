@@ -398,7 +398,6 @@ def _time_breakdown(
             "first_request_submit_to_media_seconds": warmup["submit_to_media_seconds"]
             if warmup
             else None,
-            "steady_submit_to_media_median_seconds": median(media),
         },
     }
 

@@ -141,8 +141,8 @@ Inspect the run's artifacts:
 - Each cell's `metrics.time_breakdown` in `serving-smoke.json` says where a clip's
   time goes, by source: client-measured segment medians, the engine's own stage
   timers (null with a reason when the engine's log carries none; they do not sum to
-  the client latency), and the cold start, with the warmup clip beside the steady
-  median. It gates nothing.
+  the client latency), and the cold start, with the warmup clip's time to set against
+  the cell's `metrics.client_ready_p50_seconds`. It gates nothing.
 
 Never hand-edit a bundle to make its result eligible. If a deployment fails, see
 [Troubleshoot a run](#troubleshoot-a-run).
