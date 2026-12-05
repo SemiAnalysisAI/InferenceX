@@ -13884,4 +13884,4 @@
     - agentic-coding
   description:
     - "Remove the GB300 Slurm node exclude list so the 17-node DEP32 1P1D c960 point fits in one 18-node partition, and rerun the Kimi K3.1 Pro Dynamo+vLLM AgentX configs on GB300."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5394
