@@ -280,7 +280,8 @@ def agentic_client_env(
     targets = dict(srt.volume_mounts)
     for volume, target, _ in _lane_volumes(srt, lane, request):
         targets[volume] = target or str(volume_path(cluster, volume))
-    env = {"RESULT_DIR": lane.agentic_result_dir}
+    # The power-window writer accepts results only below srt-slurm's log root, mounted at /logs.
+    env = {"RESULT_DIR": "/logs/agentic"}
     for name, (volumes, unmounted) in _CLIENT_CACHES.items():
         env[name] = next((targets[volume] for volume in volumes if volume in targets), unmounted)
     return env
