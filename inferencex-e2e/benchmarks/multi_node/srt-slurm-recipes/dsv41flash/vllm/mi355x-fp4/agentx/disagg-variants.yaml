@@ -129,6 +129,8 @@ base:
         all2all-backend: mori
         moe-backend: aiter_mega_moe
         # Every amd_kernels route on with the static expert placement shipped in the image (49 slots per rank).
+        # expert_perm and serving_transient_gib exist only in this image so far; the upstream route PR
+        # vllm-project/vllm#69415 (which replaces #69097) and main do not have them yet.
         kernel-config: '{"amd_kernels":{"enabled":true,"expert_perm":"expert_plan_S49.npz","serving_transient_gib":4}}'
         engram-config: '{"cpu_offload":false,"embedding_across_dp":true}'
         gpu-memory-utilization: 0.88
