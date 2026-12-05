@@ -41,7 +41,6 @@ class SrtLane:
     time_limit: str | None = None
     long_time_limit: str | None = None
     long_time: Match | None = None
-    agentic_result_dir: str = "/logs/agentic"
 
 
 _DYNAMO = any_of("dynamo-sglang", "dynamo-trt", "dynamo-vllm")
@@ -90,7 +89,6 @@ SRT_LANES: dict[tuple[str, LaunchPath], SrtLane] = {
             "roles.decode.args.ep-dispatch-algorithm",
         ),
         time_limit="01:00:00",
-        agentic_result_dir="/infmax-workspace/LOGS/agentic",
     ),
 }
 
