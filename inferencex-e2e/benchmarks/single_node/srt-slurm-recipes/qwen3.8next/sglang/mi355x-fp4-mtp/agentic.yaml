@@ -71,6 +71,7 @@ base:
 # c1 and c2 run the FlyDSL monokernel (--enable-amd-monokernel) for MTP target verify
 # and draft. Its verify writes the per-draft intermediate SSM states, so ReplaySSM is
 # off, and its prelude reads the PLE table on the GPU, so the table is not offloaded.
+# It reads the experts padded to 768, so SGLANG_AITER_K3_OPT stays unset here.
 # Admission equals the concurrency. Every point uses mem-fraction-static as given
 # instead of the aiter backend's 0.85 scaling.
 override_c1:
@@ -134,6 +135,9 @@ override_c12:
         SGLANG_USE_AITER: '1'
         SGLANG_USE_AITER_UNIFIED_ATTN: '1'
         SGLANG_AITER_HONOR_EXPLICIT_MEM_FRACTION: '1'
+        # Keep the MXFP4 experts at their native width of 640 instead of zero-padding to 768,
+        # so AITER's tuned fused-MoE rows for this checkpoint bind.
+        SGLANG_AITER_K3_OPT: '1'
   benchmark:
     env:
       KV_OFFLOADING: none
