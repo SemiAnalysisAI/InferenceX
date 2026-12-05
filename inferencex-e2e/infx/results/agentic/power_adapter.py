@@ -141,43 +141,50 @@ def build_power_window(
     )
 
 
-def _fail_multinode_adapter(message: str, *, require_power: bool) -> int:
-    """Log ``message`` to stderr and return exit code 1 when ``require_power`` is set, else 0."""
+def _fail_multinode_adapter(message: str, *, fatal: bool) -> int:
+    """Log ``message`` to stderr and return exit code 1 when ``fatal``, else 0."""
     print(f"[agentx_power] {message}", file=sys.stderr)
-    return 1 if require_power else 0
+    return 1 if fatal else 0
 
 
 def _multinode_window_contract(
     *,
     result_dir: Path,
     concurrency: int,
-) -> tuple[Path, Path, Path] | None:
+) -> tuple[Path, Path, Path]:
     """Resolve the custom-benchmark window contract from the producer's window directory.
 
     srt-slurm exports only ``SRT_MEASUREMENT_WINDOW_DIR`` (``<log dir>/<storage_subdir>/windows``)
     to a ``benchmark.type: custom`` command and resolves each window's ``result_path`` against
     the run log directory, the parent of the power directory. Derive that root here rather
     than requiring producer variables the pinned release never sets.
+
+    Raises ``ValueError`` naming the input that breaks the contract.
     """
     if isinstance(concurrency, bool) or not isinstance(concurrency, int) or concurrency <= 0:
-        return None
+        raise ValueError(f"concurrency {concurrency!r} is not a positive integer")
     raw_window_dir = os.environ.get(_WINDOW_DIR_ENV, "")
     if not raw_window_dir:
-        return None
+        raise ValueError(f"{_WINDOW_DIR_ENV} is not set")
     window_dir = Path(raw_window_dir)
-    if (
-        window_dir.name != WINDOWS_DIRNAME
-        or not window_dir.is_absolute()
-        or not result_dir.is_absolute()
-    ):
-        return None
+    if window_dir.name != WINDOWS_DIRNAME or not window_dir.is_absolute():
+        raise ValueError(
+            f"{_WINDOW_DIR_ENV}={raw_window_dir} is not an absolute path ending in {WINDOWS_DIRNAME}"
+        )
+    if not result_dir.is_absolute():
+        raise ValueError(f"result directory {result_dir} is not absolute")
     result_root = window_dir.parent.parent
-    if result_root == result_root.parent or not window_dir.is_dir() or not result_dir.is_dir():
-        return None
+    if result_root == result_root.parent:
+        raise ValueError(f"{_WINDOW_DIR_ENV}={raw_window_dir} has no log root two levels above it")
+    for name, directory in (("window", window_dir), ("result", result_dir)):
+        if not directory.is_dir():
+            raise ValueError(f"{name} directory {directory} does not exist")
     try:
         relative_result_dir = result_dir.resolve().relative_to(result_root.resolve())
     except (OSError, ValueError):
-        return None
+        raise ValueError(
+            f"result directory {result_dir} is outside the log root {result_root}"
+        ) from None
 
     stem = f"agentic_power_concurrency_{concurrency}"
     formal_result = result_dir / f"{stem}.json"
@@ -217,19 +224,24 @@ def write_multinode_power_window(
     state: str,
     require_power: bool = False,
 ) -> int:
-    """Publish one AgentX custom-benchmark formal window on the head clock."""
-    contract = _multinode_window_contract(
-        result_dir=result_dir,
-        concurrency=concurrency,
-    )
-    if contract is None:
-        return _fail_multinode_adapter(
-            "Invalid formal measurement-window contract for multinode AgentX",
-            require_power=require_power,
-        )
-    formal_result, formal_window, result_path = contract
+    """Publish one AgentX custom-benchmark formal window on the head clock.
 
-    if state == "running":
+    A window that cannot open (``running``) fails whatever ``require_power`` is: no later step
+    can then validate the point's power, so the client stops before it spends the replay.
+    """
+    opening = state == "running"
+    try:
+        formal_result, formal_window, result_path = _multinode_window_contract(
+            result_dir=result_dir,
+            concurrency=concurrency,
+        )
+    except ValueError as exc:
+        return _fail_multinode_adapter(
+            f"Invalid formal measurement-window contract for multinode AgentX: {exc}",
+            fatal=require_power or opening,
+        )
+
+    if opening:
         payload = _window_payload(
             result_path=result_path,
             concurrency=concurrency,
@@ -243,21 +255,21 @@ def write_multinode_power_window(
         except OSError as exc:
             return _fail_multinode_adapter(
                 f"Failed to write formal measurement-window contract: {exc}",
-                require_power=require_power,
+                fatal=True,
             )
         return 0
 
     if state != "completed":
         return _fail_multinode_adapter(
             f"Invalid formal measurement-window state: {state}",
-            require_power=require_power,
+            fatal=require_power,
         )
 
     boundary, reasons = build_power_window(result_dir)
     if boundary is None:
         return _fail_multinode_adapter(
             "Failed to complete formal measurement-window contract: " + ", ".join(reasons),
-            require_power=require_power,
+            fatal=require_power,
         )
     formal_result_payload = {"max_concurrency": concurrency, **boundary}
     completed = _window_payload(
@@ -274,7 +286,7 @@ def write_multinode_power_window(
     except OSError as exc:
         return _fail_multinode_adapter(
             f"Failed to write formal measurement-window contract: {exc}",
-            require_power=require_power,
+            fatal=require_power,
         )
     return 0
 
@@ -407,7 +419,7 @@ def run_native_agentic_power(
             )
         status = _fail_multinode_adapter(
             "Multinode AgentX power adaptation failed: " + ", ".join(reasons),
-            require_power=require_power,
+            fatal=require_power,
         )
     else:
         assert topology is not None  # noqa: S101
@@ -485,7 +497,7 @@ def main() -> int:
                 )
         return _fail_multinode_adapter(
             "Multinode AgentX power is unavailable: producer measurement-window contract missing",
-            require_power=args.require_power,
+            fatal=args.require_power,
         )
     if args.write_multinode_window is not None:
         if args.concurrency is None:

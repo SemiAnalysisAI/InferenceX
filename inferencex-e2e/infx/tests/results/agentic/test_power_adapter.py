@@ -396,25 +396,32 @@ def test_multinode_window_writer_publishes_boundary_identical_result_last(
 
 
 @pytest.mark.parametrize(
-    ("window_subdir", "result_subdir", "require_power", "expected_exit"),
+    ("window_subdir", "result_subdir", "state", "require_power", "expected_exit", "cause"),
     [
-        (None, "logs/agentic/conc_8", False, 0),
-        (None, "logs/agentic/conc_8", True, 1),
-        ("logs/power/win", "logs/agentic/conc_8", True, 1),
-        ("logs/power", "logs/agentic/conc_8", True, 1),
-        ("logs/power/windows", "elsewhere/agentic/conc_8", True, 1),
-        ("missing/power/windows", "logs/agentic/conc_8", True, 1),
+        (None, "logs/agentic/conc_8", "running", False, 1, "SRT_MEASUREMENT_WINDOW_DIR is not set"),
+        ("logs/power/win", "logs/agentic/conc_8", "running", False, 1, "ending in windows"),
+        ("logs/power/windows", "elsewhere/agentic/conc_8", "running", False, 1,
+         "elsewhere/agentic/conc_8 is outside the log root"),
+        ("missing/power/windows", "logs/agentic/conc_8", "running", False, 1,
+         "missing/power/windows does not exist"),
+        ("logs/power/windows", "elsewhere/agentic/conc_8", "completed", False, 0,
+         "is outside the log root"),
+        ("logs/power/windows", "elsewhere/agentic/conc_8", "completed", True, 1,
+         "is outside the log root"),
     ],
-)
-def test_multinode_window_writer_fails_closed_on_invalid_window_environment(
+)  # fmt: skip
+def test_a_window_that_cannot_open_fails_the_point_and_names_the_cause(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     window_subdir: str | None,
     result_subdir: str,
+    state: str,
     require_power: bool,
     expected_exit: int,
+    cause: str,
 ):
+    """Opening fails every point; closing stays best-effort unless the point requires power."""
     from infx.results.agentic.power_adapter import write_multinode_power_window
 
     result_dir = tmp_path / result_subdir
@@ -428,12 +435,33 @@ def test_multinode_window_writer_fails_closed_on_invalid_window_environment(
     exit_code = write_multinode_power_window(
         result_dir=result_dir,
         concurrency=8,
-        state="running",
+        state=state,
         require_power=require_power,
     )
 
     assert exit_code == expected_exit
-    assert "formal measurement-window contract" in capsys.readouterr().err
+    error = capsys.readouterr().err
+    assert "formal measurement-window contract" in error
+    assert cause in error
+
+
+def test_a_running_window_that_cannot_be_written_fails_a_point_without_required_power(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+):
+    from infx.results.agentic.power_adapter import write_multinode_power_window
+
+    windows = tmp_path / "logs/power/windows"
+    result_dir = tmp_path / "logs/agentic/conc_8"
+    (windows / "agentic_power_concurrency_8.json").mkdir(parents=True)
+    result_dir.mkdir(parents=True)
+    monkeypatch.setenv("SRT_MEASUREMENT_WINDOW_DIR", str(windows))
+
+    exit_code = write_multinode_power_window(result_dir=result_dir, concurrency=8, state="running")
+
+    assert exit_code == 1
+    assert "Failed to write formal measurement-window contract" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(

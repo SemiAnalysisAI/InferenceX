@@ -24,10 +24,16 @@ from infx.launch.drivers.srt.run import SrtRun
 from infx.launch.lifecycle import Lifecycle
 from infx.launch.policy import LaunchPath
 from infx.launch.request import MultiNodeRequest, SrtRequest
+from infx.results.agentic.power_adapter import write_multinode_power_window
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "utils/srt-slurm/src"))
 from srtctl.core.config import resolve_config_with_defaults  # noqa: E402
+from srtctl.core.power.contract import (  # noqa: E402
+    CONTAINER_LOG_DIR,
+    MEASUREMENT_WINDOW_DIR_ENV,
+    WINDOWS_DIRNAME,
+)
 from srtctl.core.schema import ClusterConfig  # noqa: E402
 
 AMD_EXPORTER = {
@@ -387,6 +393,42 @@ def test_the_agentx_client_measures_power_exactly_when_the_launcher_collects_it(
         client_env.get("REQUIRE_POWER"),
     )
     assert (port, *switches) == expected
+
+
+@pytest.mark.parametrize("block", ["telemetry-dcgm.yaml", "telemetry-native.yaml"])
+def test_the_agentx_clients_result_dir_opens_its_power_window_in_srt_slurms_log_mount(
+    tmp_path, monkeypatch, block
+):
+    """srt-slurm hands the client ``<log mount>/<storage_subdir>/windows``. A result directory
+    outside that log mount fails the point before its replay."""
+    record = cluster(srt={"power-exporter-port": 9401})
+    request = MultiNodeRequest.from_env({
+        "RUNNER_NAME": "c_0", "GITHUB_WORKSPACE": str(tmp_path), "IMAGE": "i",
+        "FRAMEWORK": "dynamo-sglang", "MODEL_PREFIX": "m", "PRECISION": "fp8",
+        "SPEC_DECODING": "none", "RESULT_FILENAME": "r", "IS_AGENTIC": "1", "RUN_EVAL": "false",
+        "EVAL_ONLY": "false", "IS_MULTINODE": "true", "SRT_RECIPE": "r.yaml", "CONC": "4",
+        "CONC_LIST": "4",
+    })  # fmt: skip
+    *_, client_env = binder_inputs(
+        record,
+        slurm_settings(record).srt_slurm,
+        SrtLane(),
+        request,
+        PowerDecision(dcgm=True, agentx=True),
+    )
+    telemetry = yaml.safe_load((ROOT / "configs/srt-recipes" / block).read_text())["telemetry"]
+    in_container = (
+        Path(CONTAINER_LOG_DIR) / telemetry["storage_subdir"] / WINDOWS_DIRNAME,
+        Path(client_env["RESULT_DIR"]) / "conc_4",
+    )
+    windows, result_dir = (tmp_path / path.relative_to("/") for path in in_container)
+    windows.mkdir(parents=True)
+    result_dir.mkdir(parents=True)
+    monkeypatch.setenv(MEASUREMENT_WINDOW_DIR_ENV, str(windows))
+
+    opened = write_multinode_power_window(result_dir=result_dir, concurrency=4, state="running")
+
+    assert opened == 0
 
 
 @pytest.mark.parametrize("declared", [True, False])
