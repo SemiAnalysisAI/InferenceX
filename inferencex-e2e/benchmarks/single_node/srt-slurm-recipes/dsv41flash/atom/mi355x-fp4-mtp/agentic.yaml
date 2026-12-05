@@ -6,7 +6,7 @@ base:
     gpus_per_node: 8
   frontend:
     type: atomesh
-    container_image: rocm/atom-dev:nightly_202612031117@sha256:ef8293cd19b40344b4e755f7b0934bb961c4ee8e844758b7de84a7ce5e8cf7b9
+    container_image: rocm/atom-dev:nightly_202612050750@sha256:926389878ea2f309ad10158597e9ae7d3a394a426f80724247a4e4b1d687d8b0
     enable_multiple_frontends: false
   observability:
     enabled: false
@@ -94,13 +94,10 @@ override_tp8_c1:
   roles:
     agg:
       args:
-        # DSpark's block-drafter warmup needs two sequences.
-        max-num-seqs: 2
-        cudagraph-capture-sizes: '[1,2]'
+        max-num-seqs: 1
+        cudagraph-capture-sizes: '[1]'
       env:
         ATOM_ENABLE_PREFILL_DELAYER: '1'
-        # No step reaches this interval, so a new turn's prefill waits for the running decode.
-        ATOM_PREFILL_DECODE_INTERVAL: '1000000'
   benchmark:
     env:
       CONC: '1'
@@ -251,28 +248,4 @@ override_dep8_c512:
   benchmark:
     env:
       CONC: '512'
-      KV_OFFLOADING: 'dram'
-
-# DEP4 uses the DEP8 configuration on 4 GPUs: 2 API servers and a 2 x 128 GiB Mooncake Store.
-override_dep4_c64:
-  setup_script: raise-memlock-soft-limit.sh
-  health_check:
-    max_attempts: 720
-    interval_seconds: 5
-  services:
-    - *mc_master
-    - <<: *mc_owner
-      command: [python3, /app/ATOM/.github/scripts/atomesh/numa_exec.py, "0", mooncake_client, "--host={node_ip}", --port=26052, --master_server_address=127.0.0.1:26051, --metadata_server=http://127.0.0.1:26080/metadata, --protocol=rdma, "--device_names=rdma0,rdma1,rdma2,rdma3,rdma4,rdma5,rdma6,rdma7", --global_segment_size=137438953472, --local_buffer_size=0, --threads=4]
-    - <<: *mc_owner
-      name: mc-owner-numa1
-      command: [python3, /app/ATOM/.github/scripts/atomesh/numa_exec.py, "1", mooncake_client, "--host={node_ip}", --port=26053, --master_server_address=127.0.0.1:26051, --metadata_server=http://127.0.0.1:26080/metadata, --protocol=rdma, "--device_names=rdma0,rdma1,rdma2,rdma3,rdma4,rdma5,rdma6,rdma7", --global_segment_size=137438953472, --local_buffer_size=0, --threads=4]
-  roles:
-    agg:
-      args:
-        <<: *dep8_args
-        api-server-count: 2
-      env: *dep8_env
-  benchmark:
-    env:
-      CONC: '64'
       KV_OFFLOADING: 'dram'
