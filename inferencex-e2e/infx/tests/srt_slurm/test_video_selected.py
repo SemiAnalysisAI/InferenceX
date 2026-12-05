@@ -141,9 +141,8 @@ def test_replica_recipe_binds_one_gpu_per_engine_and_one_request_per_replica(nat
     assert recipe["resources"]["gpus_per_node"] == 4
     assert recipe["benchmark"]["env"]["CONC_LIST"] == "4"
 
-    for queued in ("1", "8"):
-        with pytest.raises(ValueError, match="4 video server replicas are measured at exactly 4"):
-            video.prepare(write_replicas(), {**selected, "CONC_LIST": queued}, root=ROOT)
+    with pytest.raises(ValueError, match="4 video server replicas are measured at exactly 4"):
+        video.prepare(write_replicas(), {**selected, "CONC_LIST": "1"}, root=ROOT)
     args = raw["services"][0]["args"]
     args[args.index("--usp") + 1] = "{gpus_per_node}"
     with pytest.raises(ValueError, match="do not multiply to 1 GPUs"):

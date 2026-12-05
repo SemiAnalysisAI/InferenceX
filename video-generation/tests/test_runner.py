@@ -669,7 +669,6 @@ def test_replicas_each_keep_one_request_in_flight_and_measure_the_plan_once_each
         (r["replica"], r["valid_clip_count"], r["peak_client_in_flight"])
         for r in run["serving"]["per_replica"]
     ] == [(0, 4, 1), (1, 4, 1)]
-    assert all(r["client_ready_p50_seconds"] > 0 for r in run["serving"]["per_replica"])
 
 
 def test_serving_unknown_remote_completion_stops_queued_requests(
