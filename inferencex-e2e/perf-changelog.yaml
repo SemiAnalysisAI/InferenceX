@@ -13863,3 +13863,11 @@
   description:
     - "Add Dynamo + SGLang AgentX configs for DeepSeek-V4.1 Flash on B300 with lmsysorg/sglang:nightly-dev-cu13-20261203-daba845f: aggregated TP4 at concurrency 1 and 16, and 2-5 x DEP2 prefill with one DEP8 decode at concurrency 256, 768, 1280, 2048 and 3584, with a HiCache host tier on prefill and Mooncake KV transfer."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5366
+
+- config-keys:
+    - kimik3.1-fp4-mi355x-vllm-agentic-disagg-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Add two higher-concurrency Kimi-K3.1 Pro MI355X vLLM MoRI disagg AgentX points with distributed UMBP DRAM offload: 3P3D c480 and 4P5D c660. Both reuse the 2P3D c264 prefill and decode settings; decode max-num-seqs is 80 for c480 and 66 for c660, with max-num-batched-tokens and the largest CUDA graph size set to 5x that (400 and 330)."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5391
+  append-only: true
