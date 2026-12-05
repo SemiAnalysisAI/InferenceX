@@ -13869,5 +13869,5 @@
   scenario-type: [agentic-coding]
   description:
     - "Add two higher-concurrency Kimi-K3.1 Pro MI355X vLLM MoRI disagg AgentX points with distributed UMBP DRAM offload: 3P3D c480 and 4P5D c660. Both reuse the 2P3D c264 prefill and decode settings and raise decode max-num-seqs to 128 (max-num-batched-tokens 640, CUDA graph sizes up to 640)."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5391
   append-only: true
