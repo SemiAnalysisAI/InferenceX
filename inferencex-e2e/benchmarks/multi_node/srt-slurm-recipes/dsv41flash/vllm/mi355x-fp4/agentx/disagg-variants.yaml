@@ -166,11 +166,11 @@ override_2p1d_c512: {}
 
 override_2p1d_c768: {}
 
-override_4p1d_c1024: &four_prefill
+override_3p1d_c1024: &three_prefill
   roles:
     prefill:
       args:
-        # 150 GB of host KV per rank, stored lazily: four workers fill the prefill node.
-        kv-transfer-config: '{"kv_connector":"MultiConnector","kv_role":"kv_both","kv_connector_extra_config":{"connectors":[{"kv_connector":"MooncakeConnector","kv_role":"kv_producer","kv_connector_extra_config":{"mooncake_protocol":"rdma","num_workers":10,"canonical_kv":true}},{"kv_connector":"SimpleCPUOffloadConnector","kv_role":"kv_both","kv_connector_extra_config":{"cpu_bytes_to_use":150000000000,"lazy_offload":true,"canonical_kv":true}}]}}'
+        # 150 GB of host KV per rank, eager with LRU eviction: three workers share the prefill node.
+        kv-transfer-config: '{"kv_connector":"MultiConnector","kv_role":"kv_both","kv_connector_extra_config":{"connectors":[{"kv_connector":"MooncakeConnector","kv_role":"kv_producer","kv_connector_extra_config":{"mooncake_protocol":"rdma","num_workers":10,"canonical_kv":true}},{"kv_connector":"SimpleCPUOffloadConnector","kv_role":"kv_both","kv_connector_extra_config":{"cpu_bytes_to_use":150000000000,"lazy_offload":false,"cpu_lru_eviction":true,"canonical_kv":true}}]}}'
 
-override_4p1d_c1280: *four_prefill
+override_3p1d_c1280: *three_prefill
