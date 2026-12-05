@@ -28,6 +28,7 @@ def encode_media(
     audio_duration_scale: float = 1.0,
     freeze_after_frame: int | None = None,
     x264_options: dict[str, str] | None = None,
+    frames: list[np.ndarray] | None = None,
 ) -> Path:
     """Encode exact RGB+PCM in MKV, or browser-playable H.264+AAC in MP4.
 
@@ -66,6 +67,8 @@ def encode_media(
                 pixels[8:24, x : x + 12] = [220, 90, 20]
                 if video_change:
                     pixels[:, :, 2] = 160
+            if frames is not None:
+                pixels = frames[index]
             frame = av.VideoFrame.from_ndarray(pixels, format="rgb24")
             frame.pts = index + round(timestamp_offset_seconds * fps)
             frame.time_base = Fraction(1, fps)
@@ -335,6 +338,51 @@ def test_optional_av_boundary_and_partial_freeze_gates_are_explicit(tmp_path):
     assert unconstrained["valid"]
     assert unconstrained["video"]["frozen_fraction"] == pytest.approx(5 / 7)
     assert not analyze_media(partial_freeze, {"max_frozen_fraction": 0.2})["valid"]
+    one_frame = encode_media(tmp_path / "one-frame.mkv", frame_count=1)
+    assert not analyze_media(one_frame, {"max_repeated_fraction": 1.0})["valid"]
+
+
+def test_a_calm_transition_is_frozen_and_only_a_repeated_frame_is_repeated(tmp_path):
+    frames = []
+    for index, row in enumerate((0, 4, 8, 12, 16, 16, 16, 16)):
+        frame = np.zeros((48, 64, 3), dtype=np.uint8)
+        frame[:, 32:] = 255
+        frame[row : row + 4, :4] = 20
+        frame[-1, -1, 0] -= index % 2
+        frames.append(frame)
+    path = encode_media(tmp_path / "calm-then-stuck.mkv", frames=frames)
+    measured = analyze_media(path, {"max_repeated_fraction": 0.4})
+    assert measured["video"]["duplicate_fraction"] == 0.0
+    assert measured["video"]["frozen_fraction"] == 1.0
+    assert measured["video"]["repeated_fraction"] == pytest.approx(3 / 7)
+    assert [item["name"] for item in measured["checks"] if item["status"] == "failed"] == [
+        "video.repeated_fraction"
+    ]
+
+
+def test_flat_frames_are_judged_per_colour_channel_against_a_supplied_limit(tmp_path):
+    def halves(left, right):
+        frame = np.full((48, 64, 3), left, dtype=np.uint8)
+        frame[:, 32:] = right
+        return frame
+
+    picture, dim = halves(0, 255), halves(120, (120, 130, 120))
+    low_contrast = encode_media(tmp_path / "low-contrast.mkv", frames=[picture, dim] * 4)
+    measured = analyze_media(low_contrast, {"max_flat_fraction": 0.0})
+    assert measured["valid"]
+    assert measured["video"]["min_frame_stddev"] == pytest.approx(5 / 255)
+    faint, magenta = halves(120, 126), np.full((48, 64, 3), (200, 30, 120), dtype=np.uint8)
+    flat_tail = encode_media(tmp_path / "flat-tail.mkv", frames=[picture] * 6 + [faint, magenta])
+    assert analyze_media(flat_tail)["valid"]
+    limited = analyze_media(flat_tail, {"max_flat_fraction": 0.0})
+    assert not limited["valid"]
+    assert limited["video"]["min_frame_stddev"] == 0.0
+    check = next(item for item in limited["checks"] if item["name"] == "video.flat_fraction")
+    assert (check["status"], check["observed"], check["expected"]) == (
+        "failed",
+        0.25,
+        {"maximum": 0.0},
+    )
 
 
 def test_invalid_expectations_never_produce_nonfinite_or_accepted_results(tmp_path):
