@@ -22,7 +22,8 @@ FROZEN_MAE = 1.0 / 1024.0
 # An encoder's repeat of the previous frame; a calm scene's own shimmer stays above it.
 REPEATED_MAE = 1.0 / 32768.0
 # Spatial standard deviation, as a share of full scale, at or below which a channel is one colour.
-FLAT_STDDEV = 1.0 / 32.0
+# An encoded solid frame measures under 0.3/255; the calmest published frame measures 13/255.
+FLAT_STDDEV = 1.0 / 64.0
 SPECTRAL_WINDOW_SAMPLES = 1024
 # An MP4 records the codec family, not which encoder produced it.
 _DECODED_VIDEO_CODEC = {"libx264": "h264"}

@@ -366,12 +366,12 @@ def test_flat_frames_are_judged_per_colour_channel_against_a_supplied_limit(tmp_
         frame[:, 32:] = right
         return frame
 
-    picture, dim = halves(0, 255), halves(120, (120, 138, 120))
+    picture, dim = halves(0, 255), halves(120, (120, 130, 120))
     low_contrast = encode_media(tmp_path / "low-contrast.mkv", frames=[picture, dim] * 4)
     measured = analyze_media(low_contrast, {"max_flat_fraction": 0.0})
     assert measured["valid"]
-    assert measured["video"]["min_frame_stddev"] == pytest.approx(9 / 255)
-    faint, magenta = halves(120, 134), np.full((48, 64, 3), (200, 30, 120), dtype=np.uint8)
+    assert measured["video"]["min_frame_stddev"] == pytest.approx(5 / 255)
+    faint, magenta = halves(120, 126), np.full((48, 64, 3), (200, 30, 120), dtype=np.uint8)
     flat_tail = encode_media(tmp_path / "flat-tail.mkv", frames=[picture] * 6 + [faint, magenta])
     assert analyze_media(flat_tail)["valid"]
     limited = analyze_media(flat_tail, {"max_flat_fraction": 0.0})
