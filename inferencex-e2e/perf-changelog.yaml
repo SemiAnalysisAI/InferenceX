@@ -13829,3 +13829,48 @@
   description:
     - "Rerun Kimi K3.1 Pro AgentX on GB200 with the translation-adjusted probabilistic-block DSpark calibration from #5335."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5358
+
+- config-keys:
+  - kimik3.1-fp4-mi355x-vllm-agentic-disagg-mtp
+  description:
+  - 'Add K3.1 Pro DI points 1P1D c8, 1P2D c16, 1P3D c48, 1P2D c64 and 2P3D c264
+    using vllm/vllm-openai-rocm:kimi-k31-278c367, MoRIIO WRITE and the shared DSpark
+    golden acceptance curve. The c8/c16 points have no CPU offload; c48/c64/c264
+    use THP-backed distributed UMBP managed by SA services. Reuse the worker memlock
+    helper and job-scoped socket directories through shared mounts. D sequence limits are
+    1/2/5/16/96 respectively; all roles use a 96 MiB hipBLASLt workspace.'
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5313
+
+- config-keys:
+    - kimik3.1-fp4-mi355x-tokenspeed-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the TokenSpeed wheels from the November 24 nightly (lightseekorg/tokenspeed@c75135ef6) to the December 2 nightly (lightseekorg/tokenspeed@9bdb146b8). Recipe settings are unchanged."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5342
+
+- config-keys:
+    - dsv41flash-fp4-mi355x-tilert-agentic-dspark
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Rerun DeepSeek V4.1 Flash TileRT AgentX on MI355X with client results written under the srt-slurm log root, so the point carries measured power."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5385
+
+- config-keys:
+    - dsv41flash-fp4-b300-dynamo-sglang-agentic-dspark-agg
+    - dsv41flash-fp4-b300-dynamo-sglang-agentic-dspark-disagg-hicache
+  scenario-type: [agentic-coding]
+  description:
+    - "Add Dynamo + SGLang AgentX configs for DeepSeek-V4.1 Flash on B300 with lmsysorg/sglang:nightly-dev-cu13-20261203-daba845f: aggregated TP4 at concurrency 1 and 16, and 2-5 x DEP2 prefill with one DEP8 decode at concurrency 256, 768, 1280, 2048 and 3584, with a HiCache host tier on prefill and Mooncake KV transfer."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5366
+
+- config-keys:
+    - kimik3.1-fp4-mi355x-tokenspeed-agentic-dflash
+    - kimik3.1-fp4-mi355x-tokenspeed-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Add Kimi K3.1 Pro MXFP4 MI355X AgentX on TokenSpeed with the RadixArk/Kimi-K3.1-Dflash2-Preview-v2 draft at concurrency 1, 4, 8, 16, 24, 32 and 48: the draft at revision b5459bb8 as it ships (BF16) on the MLA drafter backend, five drafts per step, seven at concurrency 1 and 4 and four at 32, memory fraction 0.92 (0.95 at 1 and 4). Worker, KV cache, context, Host L2 and every point's running-request cap and prefill/decode intervals are the DSpark recipe's."
+    - "Pin the December 5 TokenSpeed 0.1.1.post20261205, ROCm 7.2 kernel 0.1.5.post20261205, kernel-amd 0.1.4.post20261205 and engine 0.1.1.post20261205 wheels by release URL and SHA256, built from lightseekorg/tokenspeed@0a2dd1893177b6852cdf41d6aebd01dfb40bb389, the first nightly with lightseekorg/tokenspeed PR 4203; scheduler 0.1.58 and tokenspeed-smg 1.16.0.post20261204. The runner image and checkpoint revision are the DSpark entry's."
+    - "Select golden DFlash2 v2 acceptance (block verification) and the greedy sampler for TokenSpeed DFLASH throughput; evals verify for real with the triton sampler, speculative sampling and block verification."
+    - "Also rerun kimik3.1-fp4-mi355x-tokenspeed-agentic-dspark with its recipe unchanged, so TokenSpeed's DSpark and DFlash points publish together; an AgentX curve takes its points from a single run, whatever the spec method."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5388
