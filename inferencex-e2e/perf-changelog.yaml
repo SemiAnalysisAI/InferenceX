@@ -13847,3 +13847,11 @@
   description:
     - "Update the TokenSpeed wheels from the November 24 nightly (lightseekorg/tokenspeed@c75135ef6) to the December 2 nightly (lightseekorg/tokenspeed@9bdb146b8). Recipe settings are unchanged."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5342
+
+- config-keys:
+    - dsv41flash-fp4-mi355x-tilert-agentic-dspark
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Rerun DeepSeek V4.1 Flash TileRT AgentX on MI355X with client results written under the srt-slurm log root, so the point carries measured power."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5385
