@@ -13874,3 +13874,10 @@
     - "Select golden DFlash2 v2 acceptance (block verification) and the greedy sampler for TokenSpeed DFLASH throughput; evals verify for real with the triton sampler, speculative sampling and block verification."
     - "Also rerun kimik3.1-fp4-mi355x-tokenspeed-agentic-dspark with its recipe unchanged, so TokenSpeed's DSpark and DFlash points publish together; an AgentX curve takes its points from a single run, whatever the spec method."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5388
+
+- config-keys:
+    - glm5.3flash-fp8-mi300x-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Update SGLang image from v0.5.23-rocm10-mi30x to v1.0.0-rocm10-mi30x, keeping v0.5.23 Mamba prefix-cache settings."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5377
