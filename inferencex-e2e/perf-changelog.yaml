@@ -13849,6 +13849,14 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5342
 
 - config-keys:
+    - dsv41flash-fp4-mi355x-tilert-agentic-dspark
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Rerun DeepSeek V4.1 Flash TileRT AgentX on MI355X with client results written under the srt-slurm log root, so the point carries measured power."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5385
+
+- config-keys:
     - glm5.3flash-fp8-b200-sglang-agentic-mtp
   scenario-type: [agentic-coding]
   description:
