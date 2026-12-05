@@ -13857,6 +13857,14 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5385
 
 - config-keys:
+    - dsv41flash-fp4-b300-dynamo-sglang-agentic-dspark-agg
+    - dsv41flash-fp4-b300-dynamo-sglang-agentic-dspark-disagg-hicache
+  scenario-type: [agentic-coding]
+  description:
+    - "Add Dynamo + SGLang AgentX configs for DeepSeek-V4.1 Flash on B300 with lmsysorg/sglang:nightly-dev-cu13-20261203-daba845f: aggregated TP4 at concurrency 1 and 16, and 2-5 x DEP2 prefill with one DEP8 decode at concurrency 256, 768, 1280, 2048 and 3584, with a HiCache host tier on prefill and Mooncake KV transfer."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5366
+
+- config-keys:
     - qwen3.8next-fp4-b300-sglang-agentic-mtp
   scenario-type:
     - agentic-coding

@@ -6240,6 +6240,142 @@ dsv41flash-fp4-b300-sglang-agentic-dspark-lowconc:
     - search-space:
       - { gpus-per-worker: 4, tp: 4, ep: 1, kv-offloading: none, spec-decoding: mtp, conc-list: [1, 4], srt-recipe: agentic-lowconc.yaml }
 
+dsv41flash-fp4-b300-dynamo-sglang-agentic-dspark-agg:
+  image: lmsysorg/sglang:nightly-dev-cu13-20261203-daba845f@sha256:5594d130ef1907231fad5e5c34697a58ca8742854d6cfe7c40a76732d344223f
+  model: deepseek-ai/DeepSeek-V4.1-Flash
+  model-prefix: dsv41flash
+  runner: cluster:b300-dsxe
+  precision: fp4
+  framework: dynamo-sglang
+  router: { name: dynamo-router, version: "1.8.0.dev20261202" }
+  multinode: true
+  disagg: false
+  srt-recipe-dir: dsv41flash/sglang/b300-fp4/agentx
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - spec-decoding: mtp
+        kv-offloading: none
+        srt-recipe: agg-variants.yaml:override_tp4_c1
+        conc-list: [1]
+        worker:
+          num-worker: 1
+          gpus-per-worker: 4
+          tp: 4
+          ep: 1
+          dp-attn: false
+      - spec-decoding: mtp
+        kv-offloading: none
+        srt-recipe: agg-variants.yaml:override_tp4_c16
+        conc-list: [16]
+        worker:
+          num-worker: 1
+          gpus-per-worker: 4
+          tp: 4
+          ep: 1
+          dp-attn: false
+
+dsv41flash-fp4-b300-dynamo-sglang-agentic-dspark-disagg-hicache:
+  image: lmsysorg/sglang:nightly-dev-cu13-20261203-daba845f@sha256:5594d130ef1907231fad5e5c34697a58ca8742854d6cfe7c40a76732d344223f
+  model: deepseek-ai/DeepSeek-V4.1-Flash
+  model-prefix: dsv41flash
+  runner: cluster:b300-dsxe
+  precision: fp4
+  framework: dynamo-sglang
+  router: { name: dynamo-router, version: "1.8.0.dev20261202" }
+  kv-p2p-transfer: mooncake
+  multinode: true
+  disagg: true
+  srt-recipe-dir: dsv41flash/sglang/b300-fp4/agentx
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - spec-decoding: mtp
+        kv-offloading: dram
+        kv-offload-backend: { name: hicache }
+        srt-recipe: disagg-hicache-variants.yaml:override_2p1d_dep2_dep8_b18_c256
+        conc-list: [256]
+        prefill:
+          num-worker: 2
+          gpus-per-worker: 2
+          tp: 2
+          ep: 2
+          dp-attn: true
+        decode:
+          num-worker: 1
+          gpus-per-worker: 8
+          tp: 8
+          ep: 8
+          dp-attn: true
+      - spec-decoding: mtp
+        kv-offloading: dram
+        kv-offload-backend: { name: hicache }
+        srt-recipe: disagg-hicache-variants.yaml:override_2p1d_dep2_dep8_b40_c768
+        conc-list: [768]
+        prefill:
+          num-worker: 2
+          gpus-per-worker: 2
+          tp: 2
+          ep: 2
+          dp-attn: true
+        decode:
+          num-worker: 1
+          gpus-per-worker: 8
+          tp: 8
+          ep: 8
+          dp-attn: true
+      - spec-decoding: mtp
+        kv-offloading: dram
+        kv-offload-backend: { name: hicache }
+        srt-recipe: disagg-hicache-variants.yaml:override_3p1d_dep2_dep8_b72_c1280
+        conc-list: [1280]
+        prefill:
+          num-worker: 3
+          gpus-per-worker: 2
+          tp: 2
+          ep: 2
+          dp-attn: true
+        decode:
+          num-worker: 1
+          gpus-per-worker: 8
+          tp: 8
+          ep: 8
+          dp-attn: true
+      - spec-decoding: mtp
+        kv-offloading: dram
+        kv-offload-backend: { name: hicache }
+        srt-recipe: disagg-hicache-variants.yaml:override_4p1d_dep2_dep8_b132_c2048
+        conc-list: [2048]
+        prefill:
+          num-worker: 4
+          gpus-per-worker: 2
+          tp: 2
+          ep: 2
+          dp-attn: true
+        decode:
+          num-worker: 1
+          gpus-per-worker: 8
+          tp: 8
+          ep: 8
+          dp-attn: true
+      - spec-decoding: mtp
+        kv-offloading: dram
+        kv-offload-backend: { name: hicache }
+        srt-recipe: disagg-hicache-variants.yaml:override_5p1d_dep2_dep8_b168_c3584
+        conc-list: [3584]
+        prefill:
+          num-worker: 5
+          gpus-per-worker: 2
+          tp: 2
+          ep: 2
+          dp-attn: true
+        decode:
+          num-worker: 1
+          gpus-per-worker: 8
+          tp: 8
+          ep: 8
+          dp-attn: true
+
 # MiniMax-M3.1-Flash AgentX on B300 with SGLang: day-zero image from the SGLang
 # cookbook (https://docs.sglang.io/cookbook/autoregressive/MiniMax/MiniMax-M3.1),
 # manifest digest verified 2026-10-24.
