@@ -1219,6 +1219,77 @@ dsv41flash-fp4-mi355x-tilert-agentic-dspark:
           ep: 1
           dp-attn: false
 
+# ATOM prefill/decode disaggregation behind AToMesh with Mooncake RDMA KV transfer.
+# Every prefill is DEP (DP attention + expert-parallel MegaMoE) and offloads prefix KV to a
+# Mooncake Store in the CPU DRAM of its own node; decode is TP8 Mono at c1-c32 and DEP8 above.
+dsv41flash-fp4-mi355x-atom-disagg-agentic-dspark:
+  image: rocm/atom-dev:nightly_202612050750@sha256:926389878ea2f309ad10158597e9ae7d3a394a426f80724247a4e4b1d687d8b0
+  model: deepseek-ai/DeepSeek-V4.1-Flash
+  model-prefix: dsv41flash
+  runner: cluster:mi355x-amds
+  precision: fp4
+  framework: atom
+  router: { name: atomesh, version: "55f811b4c3d6f53ef0fefedee13c0abdf67a6159" }
+  kv-p2p-transfer: mooncake
+  multinode: true
+  disagg: true
+  srt-recipe-dir: dsv41flash/atom/mi355x-fp4/agentx
+  scenarios:
+    agentic-coding:
+    # Store per prefill node against its DRAM share (3 TB x GPUs used / 8): 256 GiB on a 2-GPU node
+    # (c1-c256), 512 GiB on a 2-GPU node (c512, c768), 680 GiB on a 2-GPU node (c1280) and
+    # 1 TiB on a 4-GPU node (c2048). Multi-prefill points place one prefill per node.
+    - search-space:
+      - spec-decoding: draft_model
+        conc-list: [1]
+        kv-offloading: dram
+        kv-offload-backend: { name: mooncake, version: "206d6340a8b578f44519ccef90bdbfe8483d0231" }
+        srt-recipe: disagg-variants.yaml:override_1p1d_dep2_tp8mono_c1
+        prefill: { num-worker: 1, gpus-per-worker: 2, tp: 2, ep: 2, dp-attn: true }
+        decode: { num-worker: 1, gpus-per-worker: 8, tp: 8, ep: 1, dp-attn: false }
+      - spec-decoding: draft_model
+        conc-list: [2, 4, 8, 16, 32]
+        kv-offloading: dram
+        kv-offload-backend: { name: mooncake, version: "206d6340a8b578f44519ccef90bdbfe8483d0231" }
+        srt-recipe: disagg-variants.yaml:override_1p1d_dep2_tp8mono
+        prefill: { num-worker: 1, gpus-per-worker: 2, tp: 2, ep: 2, dp-attn: true }
+        decode: { num-worker: 1, gpus-per-worker: 8, tp: 8, ep: 1, dp-attn: false }
+      - spec-decoding: draft_model
+        conc-list: [64]
+        kv-offloading: dram
+        kv-offload-backend: { name: mooncake, version: "206d6340a8b578f44519ccef90bdbfe8483d0231" }
+        srt-recipe: disagg-variants.yaml:override_1p1d_dep2_dep8mono_c64
+        prefill: { num-worker: 1, gpus-per-worker: 2, tp: 2, ep: 2, dp-attn: true }
+        decode: { num-worker: 1, gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true }
+      - spec-decoding: draft_model
+        conc-list: [256]
+        kv-offloading: dram
+        kv-offload-backend: { name: mooncake, version: "206d6340a8b578f44519ccef90bdbfe8483d0231" }
+        srt-recipe: disagg-variants.yaml:override_1p1d_dep2_dep8_c256
+        prefill: { num-worker: 1, gpus-per-worker: 2, tp: 2, ep: 2, dp-attn: true }
+        decode: { num-worker: 1, gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true }
+      - spec-decoding: draft_model
+        conc-list: [512, 768]
+        kv-offloading: dram
+        kv-offload-backend: { name: mooncake, version: "206d6340a8b578f44519ccef90bdbfe8483d0231" }
+        srt-recipe: disagg-variants.yaml:override_2p1d_dep2_dep8
+        prefill: { num-worker: 2, gpus-per-worker: 2, tp: 2, ep: 2, dp-attn: true }
+        decode: { num-worker: 1, gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true }
+      - spec-decoding: draft_model
+        conc-list: [1280]
+        kv-offloading: dram
+        kv-offload-backend: { name: mooncake, version: "206d6340a8b578f44519ccef90bdbfe8483d0231" }
+        srt-recipe: disagg-variants.yaml:override_3p1d_dep2_dep8eplb_c1280
+        prefill: { num-worker: 3, gpus-per-worker: 2, tp: 2, ep: 2, dp-attn: true }
+        decode: { num-worker: 1, gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true }
+      - spec-decoding: draft_model
+        conc-list: [2048]
+        kv-offloading: dram
+        kv-offload-backend: { name: mooncake, version: "206d6340a8b578f44519ccef90bdbfe8483d0231" }
+        srt-recipe: disagg-variants.yaml:override_2p1d_dep4_dep8eplb_c2048
+        prefill: { num-worker: 2, gpus-per-worker: 4, tp: 4, ep: 4, dp-attn: true }
+        decode: { num-worker: 1, gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true }
+
 # SGLang cookbook MI355X FP8 Low Latency recipe on four GPUs: HBM-only KV up to
 # c32, the cookbook HiCache L1 + L2 tier above it.
 glm5.3flash-fp8-mi355x-sglang-agentic-mtp:

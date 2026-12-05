@@ -1,0 +1,330 @@
+base:
+  schema: 2
+  name: dsv41flash-fp4-mi355x-atom-agentx-disagg
+  slurm:
+    time_limit: "08:00:00"
+  resources:
+    gpu_type: mi355x
+    gpus_per_node: 8
+  frontend:
+    type: atomesh
+    enable_multiple_frontends: false
+    args:
+      prefill-policy: cache_aware
+      decode-policy: cache_aware
+      cache-threshold: 1.0
+      balance-abs-threshold: 0
+      balance-rel-threshold: 1.0
+      atom-pd-rank-mapping-policy: none
+      disable-circuit-breaker: true
+      request-timeout-secs: 1800
+      prometheus-port: 29100
+      prepare-queue-timeout-ms: 1200000
+      prepare-timeout-ms: 1800000
+      prepare-workers: 4
+      prepare-queue-capacity: 16384
+      health-check-timeout-secs: 30
+      queue-size: 16384
+  engine: atom
+  roles:
+    prefill:
+      nodes: 1
+      env:
+        <<: &environment
+          PYTHONUNBUFFERED: "1"
+          MC_GID_INDEX: "@fabric.rdma-gid-index"
+          MC_DISABLE_HIP: "1"
+          MOONCAKE_DISABLE_HIP_DMABUF: "1"
+          # Rail-isolated RDMA: each P/D transfer uses the same rail on both ends.
+          ATOM_MOONCAKE_MATCHED_RAILS: auto
+          HSA_ENABLE_IPC_MODE_LEGACY: "1"
+          NCCL_IB_DISABLE: "0"
+          NCCL_DEBUG: WARN
+          ATOM_DISABLE_MMAP: "true"
+          ATOM_MONO_ENABLE: "1"
+          ATOM_DSPARK_DISABLE_COMPILE: "1"
+          ATOM_USE_CUSTOM_ALL_GATHER: "0"
+          ATOM_FRONTEND_PREFIX_HASH: "1"
+          ATOM_DP_SESSION_AFFINITY: "0"
+          ATOM_PROMPT_IDS_B64: "1"
+          ATOM_ENABLE_PREFILL_DELAYER: "0"
+          MORI_SHMEM_HEAP_SIZE: "17179869184"
+          MC_NUM_QP_PER_EP: "1"
+        # Early handoff off: the decode is chosen when the prefill finishes.
+        ATOM_PD_EARLY_HANDOFF: "0"
+        ATOM_DP_IDLE_WHEN_BLOCKED: "1"
+        OFFLOAD_LOAD_WORKERS: "1"
+        # Prefix KV offload to the CPU DRAM Mooncake Store on the prefill node.
+        ATOM_KV_OFFLOAD: mooncake_store
+        ATOM_KV_OFFLOAD_EXTRA_CONFIG: '{{"mooncake_store.master":"127.0.0.1:26051","mooncake_store.metadata":"http://127.0.0.1:26080/metadata","mooncake_store.protocol":"rdma"}}'
+        MC_MAX_MR_SIZE: "1073741824"
+        # Every owner registers on rdma0-7; each worker reaches it through the NIC of its own GPU.
+        MC_ENABLE_DEST_DEVICE_AFFINITY: "1"
+      args:
+        <<: &server
+          served-model-name: deepseek-ai/DeepSeek-V4.1-Flash
+          trust-remote-code: true
+          kv_cache_dtype: fp8
+          index-cache-dtype: fp4
+          block-size: 16
+          gpu-memory-utilization: 0.9
+          state-checkpoint-interval-tokens: 8192
+          attn-prefill-chunk-size: 16384
+          level: 3
+          cudagraph-mode: FULL
+          disable-uvicorn-access-log: true
+          # The checkpoint's bundled DSpark head. Throughput runs get the golden AL from
+          # infx/srt_slurm/synthetic_acceptance.py on both roles; evals keep real acceptance.
+          method: dspark
+          num-speculative-tokens: 5
+          dspark-config: '{"confidence_schedule":false}'
+          tool-call-parser: dsml_v41
+        # DEP prefill: DP attention + expert-parallel MegaMoE.
+        enable-dp-attention: true
+        enable-expert-parallel: true
+        moe-backend: mega
+        all2all-backend: high-throughput
+        dp-load-balance: share_cache
+        long-prefill-token-threshold: 8192
+        max-num-batched-tokens: 16384
+        max-num-seqs: 128
+        cudagraph-capture-sizes: '[1,2,4,8,16,24,32,48,64,96,128]'
+    decode:
+      nodes: 1
+      env:
+        <<: *environment
+      args:
+        <<: *server
+        max-num-batched-tokens: 1024
+  # One Mooncake master and two NUMA-bound Store owners on each prefill node; every owner registers
+  # on rdma0-7. The size per owner is set per point (the prefill node's DRAM share, see the master config).
+  services: &store_256g
+    - &mc_master
+      name: mc-master
+      type: generic
+      placement:
+        node: prefill
+      start: before_workers
+      critical: true
+      inherit_discovery_env: false
+      command: [python3, /app/ATOM/.github/scripts/atomesh/numa_exec.py, "1", mooncake_master, --rpc_port=26051, --rpc_thread_num=32, --enable_http_metadata_server=true, --http_metadata_server_host=0.0.0.0, --http_metadata_server_port=26080, --metrics_port=26090, --default_kv_lease_ttl=10000, --eviction_high_watermark_ratio=0.90, --eviction_ratio=0.05, --allocation_strategy=random, --memory_allocator=offset, --client_ttl=10]
+      env: &store_env
+        # A Mooncake process that sees a GPU probes every buffer through HIP.
+        HIP_VISIBLE_DEVICES: "-1"
+        CUDA_VISIBLE_DEVICES: "-1"
+        MC_NUM_QP_PER_EP: "1"
+        MC_GID_INDEX: "@fabric.rdma-gid-index"
+        MC_DISABLE_HIP: "1"
+      readiness:
+        port: 26051
+        timeout_seconds: 300
+    - &mc_owner
+      <<: *mc_master
+      name: mc-owner-numa0
+      command: [python3, /app/ATOM/.github/scripts/atomesh/numa_exec.py, "0", mooncake_client, "--host={node_ip}", --port=26052, --master_server_address=127.0.0.1:26051, --metadata_server=http://127.0.0.1:26080/metadata, --protocol=rdma, "--device_names=rdma0,rdma1,rdma2,rdma3,rdma4,rdma5,rdma6,rdma7", --global_segment_size=137438953472, --local_buffer_size=0, --threads=4]
+      env:
+        <<: *store_env
+        MC_MAX_MR_SIZE: "68719476736"
+        MC_TCP_BIND_ADDRESS: "{node_ip}"
+      preamble: ulimit -l unlimited
+      readiness:
+        log:
+          pattern: Starting real client service
+        timeout_seconds: 1800
+        interval_seconds: 5
+    - <<: *mc_owner
+      name: mc-owner-numa1
+      command: [python3, /app/ATOM/.github/scripts/atomesh/numa_exec.py, "1", mooncake_client, "--host={node_ip}", --port=26053, --master_server_address=127.0.0.1:26051, --metadata_server=http://127.0.0.1:26080/metadata, --protocol=rdma, "--device_names=rdma0,rdma1,rdma2,rdma3,rdma4,rdma5,rdma6,rdma7", --global_segment_size=137438953472, --local_buffer_size=0, --threads=4]
+  sbatch_directives:
+    cpus-per-task: "128"
+    mem: "0"
+  srun_options:
+    mem: "0"
+    container-writable: ""
+    container-remap-root: ""
+  # The ionic driver charges each GPU KV registration against the soft RLIMIT_MEMLOCK.
+  setup_script: raise-memlock-soft-limit.sh
+  health_check:
+    max_attempts: 1080
+    interval_seconds: 5
+  benchmark:
+    env:
+      AIPERF_HTTP_TCP_USER_TIMEOUT: "900000"
+      AIPERF_TIMING_CANCEL_DRAIN_TIMEOUT: "300"
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: "atom:"
+      TOKENIZERS_PARALLELISM: "false"
+      TRANSFORMERS_VERBOSITY: error
+
+# c1: one DEP2 prefill (MegaMoE A8W4) and a TP8 Mono decode serving one sequence; early handoff on.
+override_1p1d_dep2_tp8mono_c1:
+  roles:
+    prefill:
+      env:
+        ATOM_PD_EARLY_HANDOFF: "1"
+    decode:
+      env: &tp8_mono_env
+        ATOM_DISABLE_MORI_EP: "1"
+        ATOM_MONO_POLL_SLEEP_UNITS: "4"
+      args: &tp8_mono_args
+        moe-backend: standard
+        all2all-backend: none
+        gpu-memory-utilization: 0.65
+        max-num-seqs: 1
+        cudagraph-capture-sizes: '[1]'
+
+# c2-c32: the same shape, the TP8 Mono decode at 64 sequences.
+override_1p1d_dep2_tp8mono:
+  roles:
+    decode:
+      env:
+        <<: *tp8_mono_env
+        ATOM_MONO_POLL_SLEEP_UNITS: "16"
+      args:
+        <<: *tp8_mono_args
+        max-num-seqs: 64
+        cudagraph-capture-sizes: '[1,2,4,6,8,10,12,14,16,18,20,22,24,28,32,36,40,44,48,64]'
+
+# c64: one DEP2 prefill and a DEP8 Mono decode (MegaMoE A8W4) at 16 sequences per rank.
+override_1p1d_dep2_dep8mono_c64:
+  services: &store_256g_nonotify
+    - <<: *mc_master
+      env: &store_env_nonotify
+        <<: *store_env
+        MC_RDMA_NOTIFY_ENABLED: "0"
+    - <<: *mc_owner
+      env:
+        <<: *store_env_nonotify
+        MC_MAX_MR_SIZE: "68719476736"
+        MC_TCP_BIND_ADDRESS: "{node_ip}"
+    - <<: *mc_owner
+      name: mc-owner-numa1
+      command: [python3, /app/ATOM/.github/scripts/atomesh/numa_exec.py, "1", mooncake_client, "--host={node_ip}", --port=26053, --master_server_address=127.0.0.1:26051, --metadata_server=http://127.0.0.1:26080/metadata, --protocol=rdma, "--device_names=rdma0,rdma1,rdma2,rdma3,rdma4,rdma5,rdma6,rdma7", --global_segment_size=137438953472, --local_buffer_size=0, --threads=4]
+      env:
+        <<: *store_env_nonotify
+        MC_MAX_MR_SIZE: "68719476736"
+        MC_TCP_BIND_ADDRESS: "{node_ip}"
+  roles:
+    decode:
+      env:
+        ATOM_MONO_POLL_SLEEP_UNITS: "16"
+      args: &dep8_decode_args
+        enable-dp-attention: true
+        enable-expert-parallel: true
+        moe-backend: mega
+        all2all-backend: high-throughput
+        dp-load-balance: least_requests
+        max-num-seqs: 16
+        cudagraph-capture-sizes: '[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16]'
+
+# c256: one DEP2 prefill with 32 redundant experts (EPLB learned once) and a DEP8 decode, MegaMoE A4W4.
+override_1p1d_dep2_dep8_c256:
+  services: *store_256g_nonotify
+  roles:
+    prefill:
+      env: &hc_prefill_env
+        MC_TRANSFER_TIMEOUT: "300"
+        MC_RDMA_NOTIFY_ENABLED: "0"
+        ATOM_MEGA_MOE_QUANT: a4w4
+        ATOM_EPLB_MAX_REBALANCES: "1"
+      args: &prefill_eplb_r32
+        enable-eplb: true
+        eplb-config: '{"load_window_size":128,"rebalance_interval":4096,"num_redundant_experts":32}'
+    decode:
+      env: &hc_decode_env
+        MC_TRANSFER_TIMEOUT: "300"
+        MC_RDMA_NOTIFY_ENABLED: "0"
+        ATOM_MEGA_MOE_QUANT: a4w4
+      args: &dep8_decode_hc_args
+        <<: *dep8_decode_args
+        max-num-seqs: 128
+        cudagraph-capture-sizes: '[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,68,72,76,80,84,85,88,92,96,100,104,108,112,116,120,124,128]'
+
+# c512 and c768: two DEP2 prefills (one per node) and a DEP8 decode with 4 API servers.
+override_2p1d_dep2_dep8:
+  resources: &spread
+    # One prefill instance per node: co-located ATOM DP servers would share the default DP ports.
+    spread_workers: true
+  # 2 x 256 GiB Store per prefill node.
+  services: &store_512g
+    - <<: *mc_master
+      env: *store_env_nonotify
+    - <<: *mc_owner
+      command: [python3, /app/ATOM/.github/scripts/atomesh/numa_exec.py, "0", mooncake_client, "--host={node_ip}", --port=26052, --master_server_address=127.0.0.1:26051, --metadata_server=http://127.0.0.1:26080/metadata, --protocol=rdma, "--device_names=rdma0,rdma1,rdma2,rdma3,rdma4,rdma5,rdma6,rdma7", --global_segment_size=274877906944, --local_buffer_size=0, --threads=4]
+      env: &owner_env_nonotify
+        <<: *store_env_nonotify
+        MC_MAX_MR_SIZE: "68719476736"
+        MC_TCP_BIND_ADDRESS: "{node_ip}"
+    - <<: *mc_owner
+      name: mc-owner-numa1
+      command: [python3, /app/ATOM/.github/scripts/atomesh/numa_exec.py, "1", mooncake_client, "--host={node_ip}", --port=26053, --master_server_address=127.0.0.1:26051, --metadata_server=http://127.0.0.1:26080/metadata, --protocol=rdma, "--device_names=rdma0,rdma1,rdma2,rdma3,rdma4,rdma5,rdma6,rdma7", --global_segment_size=274877906944, --local_buffer_size=0, --threads=4]
+      env: *owner_env_nonotify
+  roles:
+    prefill:
+      nodes: 2
+      env: *hc_prefill_env
+      args: *prefill_eplb_r32
+    decode:
+      env: *hc_decode_env
+      args:
+        <<: *dep8_decode_hc_args
+        api-server-count: 4
+
+# c1280: three DEP2 prefills (one per node), 2 x 340 GiB Store per prefill node, and a DEP8 decode with
+# 4 API servers and EPLB learned once on decode load (8 redundant experts, armed after 3000 forwards).
+override_3p1d_dep2_dep8eplb_c1280:
+  resources: *spread
+  services:
+    - <<: *mc_master
+      env: *store_env_nonotify
+    - <<: *mc_owner
+      command: [python3, /app/ATOM/.github/scripts/atomesh/numa_exec.py, "0", mooncake_client, "--host={node_ip}", --port=26052, --master_server_address=127.0.0.1:26051, --metadata_server=http://127.0.0.1:26080/metadata, --protocol=rdma, "--device_names=rdma0,rdma1,rdma2,rdma3,rdma4,rdma5,rdma6,rdma7", --global_segment_size=365072220160, --local_buffer_size=0, --threads=4]
+      env: *owner_env_nonotify
+    - <<: *mc_owner
+      name: mc-owner-numa1
+      command: [python3, /app/ATOM/.github/scripts/atomesh/numa_exec.py, "1", mooncake_client, "--host={node_ip}", --port=26053, --master_server_address=127.0.0.1:26051, --metadata_server=http://127.0.0.1:26080/metadata, --protocol=rdma, "--device_names=rdma0,rdma1,rdma2,rdma3,rdma4,rdma5,rdma6,rdma7", --global_segment_size=365072220160, --local_buffer_size=0, --threads=4]
+      env: *owner_env_nonotify
+  roles:
+    prefill:
+      nodes: 3
+      env: *hc_prefill_env
+      args: *prefill_eplb_r32
+    decode:
+      env: &decode_eplb_env
+        <<: *hc_decode_env
+        ATOM_EPLB_DECODE_STATS: "1"
+        ATOM_EPLB_DECODE_ARM_TOKENS: "20000000"
+        ATOM_EPLB_DECODE_ARM_FORWARDS: "3000"
+        ATOM_EPLB_MAX_REBALANCES: "1"
+        ATOM_EPLB_DECODER_LAYERS: "1"
+      args: &dep8_decode_eplb_args
+        <<: *dep8_decode_hc_args
+        api-server-count: 4
+        enable-eplb: true
+        eplb-config: '{"load_window_size": 1000, "rebalance_interval": 4000, "num_redundant_experts": 8}'
+
+# c2048: two DEP4 prefills (one per node, 64 redundant experts), 2 x 512 GiB Store per prefill node,
+# and the c1280 decode armed after 8000 forwards.
+override_2p1d_dep4_dep8eplb_c2048:
+  resources: *spread
+  services:
+    - <<: *mc_master
+      env: *store_env_nonotify
+    - <<: *mc_owner
+      command: [python3, /app/ATOM/.github/scripts/atomesh/numa_exec.py, "0", mooncake_client, "--host={node_ip}", --port=26052, --master_server_address=127.0.0.1:26051, --metadata_server=http://127.0.0.1:26080/metadata, --protocol=rdma, "--device_names=rdma0,rdma1,rdma2,rdma3,rdma4,rdma5,rdma6,rdma7", --global_segment_size=549755813888, --local_buffer_size=0, --threads=4]
+      env: *owner_env_nonotify
+    - <<: *mc_owner
+      name: mc-owner-numa1
+      command: [python3, /app/ATOM/.github/scripts/atomesh/numa_exec.py, "1", mooncake_client, "--host={node_ip}", --port=26053, --master_server_address=127.0.0.1:26051, --metadata_server=http://127.0.0.1:26080/metadata, --protocol=rdma, "--device_names=rdma0,rdma1,rdma2,rdma3,rdma4,rdma5,rdma6,rdma7", --global_segment_size=549755813888, --local_buffer_size=0, --threads=4]
+      env: *owner_env_nonotify
+  roles:
+    prefill:
+      nodes: 2
+      env: *hc_prefill_env
+      args:
+        enable-eplb: true
+        eplb-config: '{"load_window_size":128,"rebalance_interval":4096,"num_redundant_experts":64}'
+    decode:
+      env:
+        <<: *decode_eplb_env
+        ATOM_EPLB_DECODE_ARM_FORWARDS: "8000"
+      args: *dep8_decode_eplb_args
