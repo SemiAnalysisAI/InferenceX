@@ -13874,3 +13874,14 @@
     - "Select golden DFlash2 v2 acceptance (block verification) and the greedy sampler for TokenSpeed DFLASH throughput; evals verify for real with the triton sampler, speculative sampling and block verification."
     - "Also rerun kimik3.1-fp4-mi355x-tokenspeed-agentic-dspark with its recipe unchanged, so TokenSpeed's DSpark and DFlash points publish together; an AgentX curve takes its points from a single run, whatever the spec method."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5388
+
+- config-keys:
+    - dsv41flash-fp4-mi325x-vllm-agentic-dspark
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Install vllm-project/vllm#72065 on top of the pinned nightly, from that pull request's head commit 6a47e866, and verify the file by SHA256 290e0741 and 7325 bytes inside the container before the server starts. The image is unchanged; the single replaced file is vllm/models/deepseek_v41/amd/largestep/moe.py."
+    - "What the pull request fixes: on gfx942 the large-step MoE block called its six flyc.jit launchers directly instead of through the compiled path, so every large decode step recompiled those six kernels rather than replaying the cached binaries. Removing the block entirely from the same image measured about 3.5 percent more output throughput at concurrency 32 on MI325X TP4 in our own three-arm run on one node, and this change recovers part of that without removing the block."
+    - "Scope: TP4 only, which is where --monokernel selects this block on gfx942. TP8 and TP2 points change only by the image, as before. Adaptive DSpark verification stays off for the reason already recorded: vllm-project/vllm#63816."
+    - "No point changes: concurrency 1, 2, 4, 8, 16 and 32 on TP8, TP4 and TP2."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5046
