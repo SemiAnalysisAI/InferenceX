@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from infx.results.agentic.power_adapter import write_multinode_power_window
 from infx.srt_slurm import single_node
 from infx.srt_slurm.single_node import (
     accepted_job_fields,
@@ -22,6 +23,11 @@ from infx.srt_slurm.variants import expand_variants
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "utils/srt-slurm/src"))
 from srtctl.core.overrides import apply_overrides_to_recipe, parse_overrides
+from srtctl.core.power.contract import (
+    CONTAINER_LOG_DIR,
+    MEASUREMENT_WINDOW_DIR_ENV,
+    WINDOWS_DIRNAME,
+)
 
 
 @pytest.fixture
@@ -139,6 +145,31 @@ def test_agentx_fragments_are_composed_and_bound_to_the_point(point):
     path.write_text(yaml.safe_dump({"base": {**recipe, "model": {"container": "stale:tag"}}}))
     with pytest.raises(ValueError, match=r"remove base\.model\.container"):
         select_recipe(f"{path}:base", agentic)
+
+
+def test_the_agentx_clients_result_dir_opens_its_power_window_in_srt_slurms_log_mount(
+    point, tmp_path, monkeypatch
+):
+    """srt-slurm hands the client ``<log mount>/<storage_subdir>/windows``. A result directory
+    outside that log mount fails the point before its replay."""
+    path, _, env = point
+    agentic = {**env, "IS_AGENTIC": "1", "DURATION": "20"}
+    _, bound = select_recipe(f"{path}:base", agentic)
+    argv = runtime_arguments(f"{path}:base", agentic)
+    apply_overrides_to_recipe(bound, parse_overrides(argv[1::2], []))
+    telemetry = yaml.safe_load((ROOT / "configs/srt-recipes/telemetry-native.yaml").read_text())
+    in_container = (
+        Path(CONTAINER_LOG_DIR) / telemetry["telemetry"]["storage_subdir"] / WINDOWS_DIRNAME,
+        Path(bound["benchmark"]["env"]["RESULT_DIR"]) / "conc_2",
+    )
+    windows, result_dir = (tmp_path / path.relative_to("/") for path in in_container)
+    windows.mkdir(parents=True)
+    result_dir.mkdir(parents=True)
+    monkeypatch.setenv(MEASUREMENT_WINDOW_DIR_ENV, str(windows))
+
+    opened = write_multinode_power_window(result_dir=result_dir, concurrency=2, state="running")
+
+    assert opened == 0
 
 
 def test_a_variant_with_another_offloading_mode_is_rejected(point):
