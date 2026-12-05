@@ -121,9 +121,7 @@ def project(tmp_path):
 @pytest.fixture
 def power_lane(monkeypatch):
     """The fixture cluster's multi-node lane."""
-    monkeypatch.setitem(
-        lanes.SRT_LANES, ("fixture", LaunchPath.SRT_MULTI), lanes.SrtLane(agentic_result_dir="/results")
-    )
+    monkeypatch.setitem(lanes.SRT_LANES, ("fixture", LaunchPath.SRT_MULTI), lanes.SrtLane())
 
 
 def generate(project: Path, output: Path, key: str = "fixture-*") -> int:
@@ -205,7 +203,7 @@ def test_a_multinode_agentx_power_point_gets_its_clusters_exporter_port_and_clie
         "container_image": "dcgm-exporter", "command": "dcgm-exporter --address :{port}", "port": 9555,
     }}  # fmt: skip
     assert recipe["benchmark"]["env"] == {
-        "RESULT_DIR": "/results", "AIPERF_DATASET_MMAP_CACHE_DIR": "/aiperf", "HF_HUB_CACHE": "/hf",
+        "RESULT_DIR": "/logs/agentic", "AIPERF_DATASET_MMAP_CACHE_DIR": "/aiperf", "HF_HUB_CACHE": "/hf",
         "IS_MULTINODE": "true", "ENABLE_AGENTX_POWER": "1", "REQUIRE_POWER": "0",
         "INFERENCEX_WORKER_MEMORY_MIB": "16000", "INFERENCEX_DECODE_MEMORY_MIB": "8000",
         "PREFILL_NUM_WORKERS": "1", "DECODE_NUM_WORKERS": "1",
