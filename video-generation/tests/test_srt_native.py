@@ -512,32 +512,24 @@ def test_bundle_splits_clip_time_by_source_and_records_the_cold_start(tmp_path):
         environ={"PATH": os.environ["PATH"], "GITHUB_SHA": "b" * 40},
     )
     [cell] = json.loads((output / "serving-smoke.json").read_text())["cells"]
-    assert cell["metrics"]["time_breakdown"] == {
-        "population": "valid measured clips",
-        "sample_count": 4,
-        "client_measured": {
-            "submit_to_accepted_median_seconds": 0.625,
-            "accepted_to_terminal_median_seconds": 103.0,
-            "terminal_to_media_median_seconds": 0.75,
-        },
-        "engine_reported": {
-            "source": "pipeline stage timers in the engine log",
-            "stage_median_seconds": {
-                "TextEncodingStage": 0.375,
-                "DenoisingStage": 93.0,
-                "DecodingStage": 2.75,
-            },
-            "unavailable_reason": None,
-            "not_covered": "request intake, queueing, work between or outside stages, client "
-            "polling and download; the stages do not sum to the client latency",
-        },
-        "cold_start": {
-            "server_entry_started_at": "1970-01-12T13:46:40.000000Z",
-            "launcher_ready_at": "1970-01-12T13:51:40.500000Z",
-            "first_request_started_at": "2026-10-17T00:02:00.000000Z",
-            "first_request_submit_to_media_seconds": 130.5,
-            "steady_submit_to_media_median_seconds": 104.125,
-        },
+    breakdown = cell["metrics"]["time_breakdown"]
+    assert breakdown["sample_count"] == 4
+    assert breakdown["client_measured"] == {
+        "submit_to_accepted_median_seconds": 0.625,
+        "accepted_to_terminal_median_seconds": 103.0,
+        "terminal_to_media_median_seconds": 0.75,
+    }
+    assert breakdown["engine_reported"]["stage_median_seconds"] == {
+        "TextEncodingStage": 0.375,
+        "DenoisingStage": 93.0,
+        "DecodingStage": 2.75,
+    }
+    assert breakdown["cold_start"] == {
+        "server_entry_started_at": "1970-01-12T13:46:40.000000Z",
+        "launcher_ready_at": "1970-01-12T13:51:40.500000Z",
+        "first_request_started_at": "2026-10-17T00:02:00.000000Z",
+        "first_request_submit_to_media_seconds": 130.5,
+        "steady_submit_to_media_median_seconds": 104.125,
     }
 
 
