@@ -13,12 +13,16 @@ source /infmax-workspace/benchmarks/check_env.sh
 check_env_vars VLLM_PR72065_COMMIT VLLM_PR72065_SHA256 VLLM_PR72065_BYTES
 
 MOE_REL=vllm/models/deepseek_v41/amd/largestep/moe.py
-MOE_PATH="$(python3 -c "import vllm, os; print(os.path.join(os.path.dirname(vllm.__file__), '../vllm'))" 2>/dev/null || true)"
-if [ -z "$MOE_PATH" ] || [ ! -d "$MOE_PATH" ]; then
-    MOE_PATH="$(python3 -c 'import vllm, pathlib; print(pathlib.Path(vllm.__file__).parent)')"
+VLLM_DIR="$(python3 -c 'import vllm, pathlib; print(pathlib.Path(vllm.__file__).resolve().parent)')" || {
+    echo "FAIL: python3 cannot import vllm in this image" >&2; exit 1; }
+TARGET="$VLLM_DIR/models/deepseek_v41/amd/largestep/moe.py"
+if [ ! -f "$TARGET" ]; then
+    echo "FAIL: $TARGET is not in this image" >&2
+    echo "      vllm resolves to $VLLM_DIR, python3 is $(python3 -V 2>&1)" >&2
+    echo "      The image must already carry the gfx942 large-step block, i.e. vllm-project/vllm#68033." >&2
+    exit 1
 fi
-TARGET="$MOE_PATH/models/deepseek_v41/amd/largestep/moe.py"
-[ -f "$TARGET" ] || { echo "FAIL: $TARGET is not in this image" >&2; exit 1; }
+echo "target: $TARGET ($(wc -c < "$TARGET") bytes in the image)"
 
 echo "replacing $TARGET from vllm-project/vllm@$VLLM_PR72065_COMMIT"
 curl -fsSL --retry 3 --retry-delay 5 \
