@@ -13874,3 +13874,13 @@
     - "Select golden DFlash2 v2 acceptance (block verification) and the greedy sampler for TokenSpeed DFLASH throughput; evals verify for real with the triton sampler, speculative sampling and block verification."
     - "Also rerun kimik3.1-fp4-mi355x-tokenspeed-agentic-dspark with its recipe unchanged, so TokenSpeed's DSpark and DFlash points publish together; an AgentX curve takes its points from a single run, whatever the spec method."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5388
+
+- config-keys:
+    - qwen3.8next-fp8-mi355x-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the SGLang image from v0.5.23-rocm10-mi35x-20261128 to v1.0.0-rocm10-mi35x-20261203, pinned by digest. The new image packs the FP8 GDN input projections for Qwen3.8-Flash-Next on ROCm (sgl-project/sglang#50024), runs the GDN prefill causal conv1d on AITER FlyDSL on gfx950 by default (sgl-project/sglang#41879) and speeds up the HIP speculative-verify sampling (sgl-project/sglang#46808); aiter and Triton are unchanged."
+    - "Run the GDN prefill on the AITER FlyDSL linear-attention backend (linear-attn-prefill-backend flydsl, sgl-project/sglang#39595) at every point; decode and MTP verify stay on Triton."
+    - "Use FP8 E4M3 KV at concurrency 8, 12, and 16 for more KV capacity. The MTP draft inherits the target KV dtype at all points. Concurrency 1, 2, and 4 keep BF16 KV, and concurrency 24 and 48 keep FP8 KV and HiCache."
+    - "Cap the Mamba state pool at 448 slots at concurrency 48 to allocate more GPU memory to the KV cache. The search space is unchanged."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5382
