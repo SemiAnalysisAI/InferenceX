@@ -13883,5 +13883,5 @@
     - "Add --monokernel to all twelve points. TP4 runs two persistent launches per backbone layer, TP8 runs the TP8 variant from vllm-project/vllm#67540, and neither existed in this recipe before. TP2 stays absent for the reason already recorded: a 192 GB card measured negative KV memory at TP2."
     - "Apply vllm-project/vllm#72065 from its head commit 6a47e866 to cache the six flyc.jit launchers in LargeStepMoE, with the file verified by SHA256 290e0741 and 7325 bytes inside the container before the server starts."
     - "MI300X limits are unchanged: 8192 max batched tokens because the sparse-attention indexer allocates a batched-tokens by 1M fp8 logits buffer, and Engram tables offloaded at TP4 and resident at TP8. The recipe adds FLYDSL_RUNTIME_CACHE_DIR so the mono kernels keep their compile cache."
-    - "No concurrency changes: TP8 and TP4 at concurrency 1, 2, 4, 8, 16 and 32. Adaptive DSpark verification stays off for the reason already recorded, vllm-project/vllm#63816."
+    - "Keep the widened curve this branch already carried: TP8 and TP4 at concurrency 1, 2, 4, 8, 16, 32, 64 and 128, with the four new overrides at 64 and 128 taking monokernel as well. Adaptive DSpark verification stays off for the reason already recorded, vllm-project/vllm#63816."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5046
