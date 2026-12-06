@@ -13880,4 +13880,4 @@
   scenario-type: [agentic-coding]
   description:
     - "Add MiniMax-M3.1 Flash MI355X TP4 AgentX with UMBP DRAM and NVMe KV offloading at concurrency 8, 32, 64 and 96."
-  pr-link: TBD
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5398
