@@ -13908,3 +13908,13 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5400
   append-only: true
   no-evals: true
+
+- config-keys:
+    - qwen3.8next-fp4-b300-sglang-agentic-mtp
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Update Qwen3.8-Flash-Next FP4 B300 SGLang AgentX to lmsysorg/sglang:nightly-dev-cu13-20261119-6b374a55 (digest-pinned)."
+    - "Rename the environment variables that sgl-project/sglang#51074 removed and that this image rejects at startup: SGLANG_Q35MF_EDGE_SPARSE_VERIFY_SAMPLING to SGLANG_OPT_SPEC_COMPACT_VERIFY_SAMPLING on every point, and SGLANG_Q35MF_MKH_N3B, SGLANG_Q35MF_MKH_N3C, SGLANG_Q35MF_BK_VEC_COPY, SGLANG_Q35MF_EDGE_SHM_SYNC and SGLANG_Q35MF_EDGE_PACKED_VERIFY_BCAST to SGLANG_OPT_SPEC_VERIFY_REUSE_STAGED_INPUTS, SGLANG_OPT_SPEC_POST_VERIFY_ONE_LAUNCH_LOAD, SGLANG_OPT_SMALL_FIELD_COPY_VECTORIZED, SGLANG_OPT_SCHEDULER_SHM_SYNC and SGLANG_OPT_SPEC_PACKED_VERIFY_BCAST at TP1 concurrency 1 and 2."
+    - "Retune TP1/EP1 HiCache concurrency 80: mem-fraction-static 0.88 to 0.90, prefill-max-requests 6, FLASHINFER_ROUTING_FORCE_BLOCK_PER_TOKEN=0, hybrid-cache-checkpoints-level 3 in place of mamba-max-states-per-path 2, and qsa-indexer-dtype fp8_e4m3 (as on GB300)."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5163
