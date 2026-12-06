@@ -180,11 +180,12 @@ def _multinode_window_contract(
         if not directory.is_dir():
             raise ValueError(f"{name} directory {directory} does not exist")
     try:
-        relative_result_dir = result_dir.resolve().relative_to(result_root.resolve())
-    except (OSError, ValueError):
-        raise ValueError(
-            f"result directory {result_dir} is outside the log root {result_root}"
-        ) from None
+        resolved_result_dir, resolved_root = result_dir.resolve(), result_root.resolve()
+    except OSError as exc:
+        raise ValueError(f"cannot resolve result directory {result_dir}: {exc}") from exc
+    if not resolved_result_dir.is_relative_to(resolved_root):
+        raise ValueError(f"result directory {result_dir} is outside the log root {result_root}")
+    relative_result_dir = resolved_result_dir.relative_to(resolved_root)
 
     stem = f"agentic_power_concurrency_{concurrency}"
     formal_result = result_dir / f"{stem}.json"

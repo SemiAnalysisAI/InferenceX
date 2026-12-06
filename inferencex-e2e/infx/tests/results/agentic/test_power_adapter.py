@@ -396,53 +396,65 @@ def test_multinode_window_writer_publishes_boundary_identical_result_last(
 
 
 @pytest.mark.parametrize(
-    ("window_subdir", "result_subdir", "state", "require_power", "expected_exit", "cause"),
+    ("window_dir", "result_dir", "concurrency", "cause"),
     [
-        (None, "logs/agentic/conc_8", "running", False, 1, "SRT_MEASUREMENT_WINDOW_DIR is not set"),
-        ("logs/power/win", "logs/agentic/conc_8", "running", False, 1, "ending in windows"),
-        ("logs/power/windows", "elsewhere/agentic/conc_8", "running", False, 1,
-         "elsewhere/agentic/conc_8 is outside the log root"),
-        ("missing/power/windows", "logs/agentic/conc_8", "running", False, 1,
+        ("{tmp}/logs/power/win", "{tmp}/logs/agentic/conc_8", 8, "ending in windows"),
+        ("/power/windows", "{tmp}/logs/agentic/conc_8", 8, "has no log root two levels above it"),
+        ("{tmp}/missing/power/windows", "{tmp}/logs/agentic/conc_8", 8,
          "missing/power/windows does not exist"),
-        ("logs/power/windows", "elsewhere/agentic/conc_8", "completed", False, 0,
-         "is outside the log root"),
-        ("logs/power/windows", "elsewhere/agentic/conc_8", "completed", True, 1,
-         "is outside the log root"),
+        ("{tmp}/logs/power/windows", "{tmp}/elsewhere/agentic/conc_8", 8,
+         "elsewhere/agentic/conc_8 is outside the log root"),
+        ("{tmp}/logs/power/windows", "logs/agentic/conc_8", 8, "is not absolute"),
+        ("{tmp}/logs/power/windows", "{tmp}/logs/agentic/conc_8", 0, "concurrency 0 is not"),
+        ("{tmp}/logs/power/windows", "{tmp}/logs/agentic/conc_8", True, "concurrency True is not"),
     ],
 )  # fmt: skip
 def test_a_window_that_cannot_open_fails_the_point_and_names_the_cause(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
-    window_subdir: str | None,
-    result_subdir: str,
-    state: str,
-    require_power: bool,
-    expected_exit: int,
+    window_dir: str,
+    result_dir: str,
+    concurrency: int,
     cause: str,
 ):
-    """Opening fails every point; closing stays best-effort unless the point requires power."""
     from infx.results.agentic.power_adapter import write_multinode_power_window
 
-    result_dir = tmp_path / result_subdir
-    result_dir.mkdir(parents=True)
-    (tmp_path / "logs" / "power" / "windows").mkdir(parents=True)
-    (tmp_path / "logs" / "power" / "win").mkdir()
-    monkeypatch.delenv("SRT_MEASUREMENT_WINDOW_DIR", raising=False)
-    if window_subdir is not None:
-        monkeypatch.setenv("SRT_MEASUREMENT_WINDOW_DIR", str(tmp_path / window_subdir))
+    for subdir in ("logs/power/windows", "logs/power/win", "logs/agentic/conc_8", "elsewhere/agentic/conc_8"):
+        (tmp_path / subdir).mkdir(parents=True)
+    monkeypatch.setenv("SRT_MEASUREMENT_WINDOW_DIR", window_dir.format(tmp=tmp_path))
 
     exit_code = write_multinode_power_window(
-        result_dir=result_dir,
-        concurrency=8,
-        state=state,
-        require_power=require_power,
+        result_dir=Path(result_dir.format(tmp=tmp_path)), concurrency=concurrency, state="running"
     )
 
-    assert exit_code == expected_exit
+    assert exit_code == 1
     error = capsys.readouterr().err
-    assert "formal measurement-window contract" in error
+    assert "Invalid formal measurement-window contract for multinode AgentX" in error
     assert cause in error
+    assert not list((tmp_path / "logs/power/windows").iterdir())
+
+
+@pytest.mark.parametrize("require_power", [False, True])
+def test_a_window_that_cannot_close_fails_only_a_point_that_requires_power(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    require_power: bool,
+):
+    from infx.results.agentic.power_adapter import write_multinode_power_window
+
+    (tmp_path / "logs/power/windows").mkdir(parents=True)
+    result_dir = tmp_path / "elsewhere/agentic/conc_8"
+    result_dir.mkdir(parents=True)
+    monkeypatch.setenv("SRT_MEASUREMENT_WINDOW_DIR", str(tmp_path / "logs/power/windows"))
+
+    exit_code = write_multinode_power_window(
+        result_dir=result_dir, concurrency=8, state="completed", require_power=require_power
+    )
+
+    assert exit_code == int(require_power)
+    assert "is outside the log root" in capsys.readouterr().err
 
 
 def test_a_running_window_that_cannot_be_written_fails_a_point_without_required_power(
