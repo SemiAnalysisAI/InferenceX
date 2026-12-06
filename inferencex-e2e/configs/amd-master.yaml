@@ -1268,7 +1268,7 @@ musespark-fp4-mi355x-sglang-agentic-dflash:
   scenarios:
     agentic-coding:
     - search-space:
-      - { gpus-per-worker: 8, tp: 8, ep: 8, kv-offloading: none, spec-decoding: draft_model, conc-list: [1, 4, 7, 16, 17, 20, 24, 28, 32], srt-recipe: agentic.yaml }
+      - { gpus-per-worker: 8, tp: 8, ep: 8, kv-offloading: none, spec-decoding: draft_model, conc-list: [1, 4, 7, 17, 28, 32], srt-recipe: agentic.yaml }
       - { gpus-per-worker: 4, tp: 4, ep: 4, kv-offloading: dram, kv-offload-backend: { name: hicache }, spec-decoding: draft_model, conc-list: [24, 28, 36, 48, 58], srt-recipe: agentic.yaml }
 
 musespark-fp4-mi355x-tokenspeed-agentic-dflash:
