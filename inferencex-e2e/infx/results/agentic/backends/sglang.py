@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from typing import Any
 
 from infx.results.agentic.common import (
@@ -21,10 +21,12 @@ from .base import ServerMetricsBackend, counter_int
 
 class SglangBackend(ServerMetricsBackend):
     name = "sglang"
-    _TP_RANK_RE = re.compile(r"\bTP\d+\b")
+    _RANK_TAG_RE = re.compile(r"\b(?:DP|PP|TP)\d+\b")
     _DP_RANK_RE = re.compile(r"\bDP(?P<dp>\d+)\b")
     _MAX_TOKENS_RE = re.compile(r"\bmax_total_num_tokens=(?P<tokens>\d+)\b")
-    _DP_SIZE_RE = re.compile(r"\bdp_size=(?P<dp_size>\d+)\b")
+    _DP_SIZE_RE = re.compile(r"\b(?:attn_)?dp_size(?:=|': )(\d+)\b")
+    _DIST_INIT_ADDR_RE = re.compile(r"dist_init_addr(?:=|': )'([^']+)'")
+    _CAPACITY_LINE_RE = re.compile(r"^.*(?:max_total_num_tokens=|dp_size).*$", re.MULTILINE)
 
     def matches(self, metrics: dict[str, dict[str, Any]], framework: str) -> bool:
         """Return True for sglang: metric names, or for an empty scrape when ``framework`` is sglang."""
@@ -151,16 +153,32 @@ class SglangBackend(ServerMetricsBackend):
     ) -> int | None:
         """Return the summed SGLang KV pool size parsed from ``server_logs``, ignoring ``metrics``."""
         return sum_server_log_capacities(
-            server_logs,
+            self._engine_logs(server_logs),
             self.kv_cache_pool_tokens_from_server_log,
         )
+
+    @classmethod
+    def _engine_logs(cls, server_logs: Iterable[str | None]) -> Iterator[str | None]:
+        """Yield one log per engine: the capacity lines of the node logs sharing a dist_init_addr.
+
+        Every node of a multi-node engine logs the leader's dist_init_addr, and each PP stage
+        logs the engine's pool on its own node.
+        """
+        by_addr: dict[str, list[str]] = {}
+        for log in server_logs:
+            if log and (match := cls._DIST_INIT_ADDR_RE.search(log)):
+                by_addr.setdefault(match.group(1), []).extend(cls._CAPACITY_LINE_RE.findall(log))
+            else:
+                yield log
+        yield from map("\n".join, by_addr.values())
 
     @classmethod
     def kv_cache_pool_tokens_from_server_log(cls, server_log: str | None) -> int | None:
         """Return the KV pool tokens from max_total_num_tokens lines in ``server_log``, or None.
 
-        Sums one pool per DP rank, since TP/EP ranks of a DP rank each log that rank's
-        pool, and scales a single logged DP rank by dp_size.
+        Only TP rank 0 logs the pool, once per PP stage, so lines tagged DP, PP or TP count
+        one pool per DP rank (no DP tag is DP rank 0). DP attention logs DP rank 0 alone, so
+        a single logged DP rank is scaled by the DP rank count.
         """
         if not server_log:
             return None
@@ -179,7 +197,7 @@ class SglangBackend(ServerMetricsBackend):
             tokens = int(size_match.group("tokens"))
             if tokens <= 0:
                 continue
-            if cls._TP_RANK_RE.search(line):
+            if cls._RANK_TAG_RE.search(line):
                 dp_match = cls._DP_RANK_RE.search(line)
                 per_dp[dp_match.group("dp") if dp_match else "0"] = tokens
             else:
@@ -196,9 +214,5 @@ class SglangBackend(ServerMetricsBackend):
 
     @classmethod
     def _dp_size(cls, server_log: str) -> int | None:
-        """Return the positive dp_size logged in ``server_log``, or None."""
-        match = cls._DP_SIZE_RE.search(server_log)
-        if not match:
-            return None
-        dp_size = int(match.group("dp_size"))
-        return dp_size if dp_size > 0 else None
+        """Return the DP rank count, the larger of the logged dp_size and attn_dp_size, or None."""
+        return max(map(int, cls._DP_SIZE_RE.findall(server_log)), default=None)

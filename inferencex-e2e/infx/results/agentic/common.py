@@ -133,8 +133,9 @@ def series_stat(
     return None
 
 
-# Ranks that shard one engine each export a copy of its series (SGLang does so under
-# --enable-metrics-for-all-schedulers); dp_rank, engine and endpoint name separate engines.
+# Ranks that shard one engine each export a copy of its series (SGLang: max_total_num_tokens
+# always, the rest under --enable-metrics-for-all-schedulers). Rank labels are numbered across
+# the engine, and each scraped node of it is its own endpoint and worker_id with its own ranks.
 _SHARD_RANK_LABELS = frozenset({"tp_rank", "pp_rank", "ep_rank", "moe_ep_rank"})
 
 
@@ -145,9 +146,17 @@ def sum_stat(
     preferred_keys: tuple[str, ...] = ("total", "sum", "max", "avg"),
     series_filter: Callable[[dict[str, Any]], bool] | None = None,
 ) -> float | None:
-    """Sum the preferred stat over engines of ``metric_names``, or None when no series has one."""
+    """Sum the preferred stat over engines of ``metric_names``, or None when no series has one.
+
+    An exporter is the series of one endpoint that share all non-rank labels. Exporters whose
+    label sets (labels without rank labels and ``worker_id``) match can be nodes of one engine,
+    so the engines are the exporters of the rank position (the rank labels of one series) that
+    the most exporters export; each adds the mean of its rank copies. This assumes engines
+    sharing a label set have the same rank layout.
+    """
     names = [metric_names] if isinstance(metric_names, str) else metric_names
-    engines: defaultdict[tuple[Any, ...], list[float]] = defaultdict(list)
+    copies: defaultdict[tuple[Any, ...], list[float]] = defaultdict(list)
+    exporters: defaultdict[Any, defaultdict[Any, set[Any]]] = defaultdict(lambda: defaultdict(set))
     for name in names:
         for series in metric_series(metrics, name):
             if series_filter is not None and not series_filter(series):
@@ -156,13 +165,18 @@ def sum_stat(
             if value is None:
                 continue
             labels = series.get("labels")
-            identity = frozenset(
+            pairs = frozenset(
                 (label, str(raw))
                 for label, raw in (labels.items() if isinstance(labels, dict) else ())
-                if label not in _SHARD_RANK_LABELS
             )
-            engines[name, series.get("endpoint_url"), identity].append(value)
-    return sum(statistics.mean(values) for values in engines.values()) if engines else None
+            position = frozenset(pair for pair in pairs if pair[0] in _SHARD_RANK_LABELS)
+            label_set = name, frozenset(pair for pair in pairs - position if pair[0] != "worker_id")
+            exporter = label_set, series.get("endpoint_url"), pairs - position
+            exporters[label_set][position].add(exporter)
+            copies[exporter].append(value)
+    engines = set().union(*(max(positions.values(), key=len) for positions in exporters.values()))
+    total = sum(statistics.mean(copies[exporter]) for exporter in copies if exporter in engines)
+    return total if copies else None
 
 
 def gauge_stat(
