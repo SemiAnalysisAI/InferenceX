@@ -13908,3 +13908,10 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5400
   append-only: true
   no-evals: true
+
+- config-keys:
+    - glm5.3flash-fp8-mi355x-sglang-agentic-mtp
+  description:
+    - "Update the SGLang image from v0.5.22-rocm10-mi35x to v0.5.23-rocm10-mi35x."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5262
+  scenario-type: [agentic-coding]
