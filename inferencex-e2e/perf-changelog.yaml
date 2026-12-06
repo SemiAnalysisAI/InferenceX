@@ -13874,3 +13874,9 @@
     - "Select golden DFlash2 v2 acceptance (block verification) and the greedy sampler for TokenSpeed DFLASH throughput; evals verify for real with the triton sampler, speculative sampling and block verification."
     - "Also rerun kimik3.1-fp4-mi355x-tokenspeed-agentic-dspark with its recipe unchanged, so TokenSpeed's DSpark and DFlash points publish together; an AgentX curve takes its points from a single run, whatever the spec method."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5388
+- config-keys:
+    - glm5.3-fp4-b300-dynamo-sglang-agentic-mtp-disagg
+  scenario-type: [agentic-coding]
+  description:
+    - "Add Dynamo + SGLang multi-node disaggregated AgentX configs for nvidia/GLM-5.3-NVFP4 on B300 with lmsysorg/sglang:nightly-dev-cu13-20261203-daba845f: 1P(TP8)x1D(DEP8) at concurrency 8, 2P(TP1xPP4)x1D(DEP8) at concurrency 16, 32, 64, and 128, and 4P(TP1xPP4)x1D(DEP8) at concurrency 192, pairing trtllm DSA + flashinfer_trtllm/cutedsl NVFP4 MoE with intra-node NVLink one-sided A2A DEP8 decode and a HiCache host tier on prefill (200 GB/rank) over 16-rail EFA Mooncake KV transfer."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5392
