@@ -6,9 +6,7 @@ base:
     model: {}
     container: {}
   dynamo:
-    install: true
-    source:
-      wheel: "1.8.0.dev20261119"
+    install: false
   environment:
     HF_HUB_OFFLINE: "1"
     HF_HUB_CACHE: /hf_hub_cache
@@ -59,7 +57,9 @@ base:
         SGLANG_TIMEOUT_KEEP_ALIVE: "900"
         SGLANG_OPT_UNIFIED_CACHE_FREE_OUT_OF_WINDOW_SLOTS: "1"
         SGLANG_FLASHINFER_NVFP4_PER_TOKEN_ACTIVATION: "0"
-        SGLANG_TRTLLM_MHA_FULL_ATTN_KV_SPLITS: "16"
+        SGLANG_ENABLE_DFLASH_DRAFT_KV_RING: "1"
+        SGLANG_OPT_DFLASH_SPARSE_VERIFY: "1"
+        FLASHINFER_TRTLLM_GEN_MULTI_WAVE_KV_SPLIT: "2"
       args:
         served-model-name: "meta-models/Muse-Spark-Open-816B-A42B-NVFP4"
         trust-remote-code: true
@@ -84,7 +84,7 @@ base:
         enable-metrics: true
         weight-loader-drop-cache-after-load: false
         model-loader-extra-config: '{"enable_multithread_load":true}'
-        stream-interval: 20
+        stream-interval: 60
         layernorm-sp-min-tokens: 1024
   sbatch_directives:
     mem: "0"
@@ -99,24 +99,26 @@ base:
       AIPERF_HTTP_X_DYNAMO_SESSION_ID_FROM_CORRELATION_ID: "true"
       AIPERF_USE_DYNAMO_CONV_AWARE_ROUTING: "0"
       AGENTIC_WARMUP_GRACE_PERIOD: "3600"
+      AIPERF_EXTRA_INPUTS: '{"chat_template_kwargs":{"current_date":""}}'
 
-override_tp4_c76:
+override_tp4_c64:
   roles:
     agg:
       env:
         SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK: "4096"
+        SGLANG_USE_HND_KVCACHE: "1"
       args:
         mem-fraction-static: 0.96
         swa-full-tokens-ratio: 0.2
-        max-running-requests: 72
-        cuda-graph-max-bs-decode: 72
+        max-running-requests: 34
+        cuda-graph-max-bs-decode: 34
         chunked-prefill-size: 16384
         max-prefill-tokens: 16384
         cuda-graph-backend-prefill: breakable
-        schedule-policy: fcfs
-        prefill-decode-interval: 8
+        schedule-policy: lpm
+        prefill-decode-interval: 6
         enable-hierarchical-cache: true
-        hicache-size: 195
+        hicache-size: 180
         hicache-write-policy: write_back
         speculative-draft-attention-backend: trtllm_mha
 
@@ -128,15 +130,15 @@ override_tp4_c56:
       args:
         mem-fraction-static: 0.96
         swa-full-tokens-ratio: 0.2
-        max-running-requests: 32
-        cuda-graph-max-bs-decode: 32
+        max-running-requests: 28
+        cuda-graph-max-bs-decode: 28
         chunked-prefill-size: 16384
         max-prefill-tokens: 16384
         cuda-graph-backend-prefill: breakable
-        schedule-policy: fcfs
-        prefill-decode-interval: 16
+        schedule-policy: lpm
+        prefill-decode-interval: 24
         enable-hierarchical-cache: true
-        hicache-size: 170
+        hicache-size: 180
         hicache-write-policy: write_back
         speculative-draft-attention-backend: trtllm_mha
 
@@ -155,28 +157,8 @@ override_tp8_c32:
         swa-full-tokens-ratio: 0.3
         max-running-requests: 8
         cuda-graph-max-bs-decode: 8
-        schedule-policy: shortest-prefill-first
-        prefill-decode-interval: 128
-        prefill-decode-interval-min-bs: 4
-        speculative-draft-attention-backend: fa4
-
-override_tp8_c26:
-  roles:
-    agg:
-      nodes: 2
-      env:
-        NCCL_CUMEM_ENABLE: "1"
-        NCCL_MNNVL_ENABLE: "1"
-        PYTORCH_CUDA_ALLOC_CONF: "expandable_segments:True"
-      args:
-        tensor-parallel-size: 8
-        expert-parallel-size: 8
-        mem-fraction-static: 0.88
-        swa-full-tokens-ratio: 0.3
-        max-running-requests: 6
-        cuda-graph-max-bs-decode: 6
-        schedule-policy: shortest-prefill-first
-        prefill-decode-interval: 128
+        schedule-policy: lpm
+        prefill-decode-interval: 192
         prefill-decode-interval-min-bs: 4
         speculative-draft-attention-backend: fa4
 
@@ -195,12 +177,13 @@ override_tp8_c21:
         swa-full-tokens-ratio: 0.3
         max-running-requests: 5
         cuda-graph-max-bs-decode: 5
-        schedule-policy: shortest-prefill-first
+        schedule-policy: uniboost
+        uniboost-gamma: 0.1
         prefill-decode-interval: 128
         prefill-decode-interval-min-bs: 2
         speculative-draft-attention-backend: fa4
 
-override_tp8_c16:
+override_tp8_c18:
   roles:
     agg:
       nodes: 2
@@ -215,28 +198,8 @@ override_tp8_c16:
         swa-full-tokens-ratio: 0.3
         max-running-requests: 3
         cuda-graph-max-bs-decode: 3
-        schedule-policy: shortest-prefill-first
+        schedule-policy: lpm
         prefill-decode-interval: 256
-        prefill-decode-interval-min-bs: 3
-        speculative-draft-attention-backend: fa4
-
-override_tp8_c15:
-  roles:
-    agg:
-      nodes: 2
-      env:
-        NCCL_CUMEM_ENABLE: "1"
-        NCCL_MNNVL_ENABLE: "1"
-        PYTORCH_CUDA_ALLOC_CONF: "expandable_segments:True"
-      args:
-        tensor-parallel-size: 8
-        expert-parallel-size: 8
-        mem-fraction-static: 0.88
-        swa-full-tokens-ratio: 0.3
-        max-running-requests: 3
-        cuda-graph-max-bs-decode: 3
-        schedule-policy: shortest-prefill-first
-        prefill-decode-interval: 128
         speculative-draft-attention-backend: fa4
 
 override_tp8_c8:
@@ -254,6 +217,7 @@ override_tp8_c8:
         swa-full-tokens-ratio: 0.3
         max-running-requests: 1
         cuda-graph-max-bs-decode: 1
-        schedule-policy: shortest-prefill-first
+        schedule-policy: uniboost
+        uniboost-gamma: 0.1
         prefill-decode-interval: 128
         speculative-draft-attention-backend: fa4
