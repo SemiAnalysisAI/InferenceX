@@ -1,0 +1,169 @@
+# GLM-5.2-MXFP4 AgentX on MI355X: stock SGLang P/D behind SGLang's own router.
+#
+# The engines and their flags are #5138's Infera recipe unchanged; only the router differs.
+# srt-slurm's `frontend.type: sglang-router` runs the SGLang Model Gateway
+# (`python3 -m sglang_router.launch_router`, sglang-router 0.3.2) from its official image,
+# lmsysorg/sgl-model-gateway, because the SGLang ROCm image ships only the separate
+# `sgl-router` binary and no `sglang_router` module. Workers are plain `sglang.launch_server`
+# processes; the router gets their URLs (prefill with its bootstrap port) on the command line.
+#
+# Routing, mapped from #5138's Infera features as far as the gateway supports them:
+# - KV-/prefix-aware prefill: cache_aware (the gateway's approximate radix tree over request
+#   text; it does not consume KV events). A session's turns share their prefix, so this also
+#   keeps a session on one prefill. The gateway's header-keyed session affinity
+#   (consistent_hashing on x-smg-routing-key) excludes cache_aware, and aiperf sends no such
+#   header, so it is not used.
+# - Decode DP balancing: the gateway has no DP-rank routing in P/D mode, so decode balances
+#   its DP-attention ranks itself with --load-balance-method: total_requests on the 8-GPU
+#   decode (Infera's request-weighted decode demand) and total_tokens on the 4-GPU decode
+#   (Infera's token-only demand there).
+#
+# Prefill: TP1 x PP4 on four GPUs, 20/20/20/18 layers (the last stage also holds the LM
+# head and the NextN layer), overlap scheduler off as PP requires, 8k chunks,
+# shortest-prefill-first, write-back HiCache at 250 GB per stage. Prefill carries the
+# decode's EAGLE flags so the KV transfer includes the draft layer. Decode: TP + DP
+# attention over its GPUs, EAGLE MTP 5/1/6. KV moves over Mooncake on the eight rails.
+schema: 2
+base:
+  name: mi355x-glm52-sglang-router-agentx-disagg
+  slurm:
+    time_limit: "08:00:00"
+  resources:
+    gpu_type: mi355x
+    gpus_per_node: 8
+  # The RDMA driver charges every KV registration against RLIMIT_MEMLOCK's soft limit, and the
+  # remapped container root has no CAP_IPC_LOCK, so the 8 GiB soft limit Slurm propagates
+  # fails Mooncake's concurrent 1 GiB registrations; lift it to the hard limit.
+  setup_script: raise-memlock-soft-limit.sh
+  frontend:
+    type: sglang-router
+    enable_multiple_frontends: false
+    container_image: lmsysorg/sgl-model-gateway:v0.3.2@sha256:83711812e5e7dc706a1b71ba67734be4abb332ab44327544c4af9ab0a20f5d00
+    args:
+      policy: cache_aware
+      request-timeout-secs: 3600
+  engine: sglang
+  roles:
+    prefill:
+      nodes: 1
+      env:
+        <<: &environment
+          PYTHONUNBUFFERED: "1"
+          PYTHONHASHSEED: "0"
+          # srtctl's pre-download sees only HF_HOME, so the node-local cache is mounted at $HF_HOME/hub.
+          HF_HOME: /mnt/hf_home
+          HF_HUB_CACHE: /mnt/hf_home/hub
+          GLOO_SOCKET_IFNAME: "@fabric.socket-ifname"
+          NCCL_SOCKET_IFNAME: "@fabric.socket-ifname"
+          NCCL_IB_DISABLE: "1"
+          NCCL_IGNORE_CPU_AFFINITY: "1"
+          HSA_NO_SCRATCH_RECLAIM: "1"
+          HIP_FORCE_DEV_KERNARG: "1"
+          AITER_USE_FLYDSL_MOE_SORTING: "1"
+          SAFETENSORS_FAST_GPU: "1"
+          SGLANG_DP_USE_GATHERV: "1"
+          SGLANG_OPT_USE_TOPK_V2: "true"
+          SGLANG_OPT_USE_JIT_KERNEL_GROUPED_TOPK: "0"
+          SGLANG_DISAGGREGATION_BOOTSTRAP_TIMEOUT: "1800"
+          SGLANG_DISAGGREGATION_WAITING_TIMEOUT: "1800"
+          SGLANG_TIMEOUT_KEEP_ALIVE: "900"
+          # Same-host HIP IPC cannot reach a peer node; cross-node KV goes over RDMA.
+          MC_DISABLE_HIP: "1"
+          MC_GID_INDEX: "@fabric.rdma-gid-index"
+          # Rail-isolated fabric: each transfer uses the NIC of the same name on both ends.
+          MC_ENABLE_DEST_DEVICE_AFFINITY: "1"
+          # Register VRAM the peer way, not through dma-buf, as ATOM P/D does on this cluster;
+          # 1 GiB regions keep every registration small.
+          MOONCAKE_DISABLE_HIP_DMABUF: "1"
+          MC_MAX_MR_SIZE: "1073741824"
+          RDMAV_FORK_SAFE: "1"
+        SGLANG_HICACHE_HOST_REGISTER_CHUNK_GB: "512"
+        SGLANG_PP_LAYER_PARTITION: "20,20,20,18"
+      args:
+        <<: &server
+          served-model-name: amd/GLM-5.2-MXFP4
+          trust-remote-code: true
+          disaggregation-transfer-backend: mooncake
+          disaggregation-ib-device: rdma0,rdma1,rdma2,rdma3,rdma4,rdma5,rdma6,rdma7
+          ep-size: 1
+          # AITER custom all-reduce garbles decode output under DP attention with CUDA graphs.
+          disable-custom-all-reduce: true
+          kv-cache-dtype: fp8_e4m3
+          dsa-prefill-backend: triton
+          dsa-decode-backend: triton
+          max-running-requests: 256
+          json-model-override-args: '{"index_share_for_mtp_iteration":false}'
+          enable-fused-qk-norm-rope: true
+          enable-aiter-allreduce-fusion: true
+          reasoning-parser: glm45
+          tool-call-parser: glm47
+          enable-metrics: true
+          enable-cache-report: true
+          watchdog-timeout: 3600
+          speculative-algorithm: EAGLE
+          speculative-num-steps: 5
+          speculative-eagle-topk: 1
+          speculative-num-draft-tokens: 6
+        tp-size: 1
+        pp-size: 4
+        disable-overlap-schedule: true
+        chunked-prefill-size: 8192
+        max-prefill-tokens: 8192
+        mem-fraction-static: 0.88
+        schedule-policy: shortest-prefill-first
+        enable-hierarchical-cache: true
+        hicache-size: 250
+        hicache-ratio: 1.5
+        hicache-write-policy: write_back
+        hicache-io-backend: kernel
+        hicache-mem-layout: page_first
+    decode:
+      nodes: 1
+      env: *environment
+      args:
+        <<: *server
+        tp-size: 8
+        dp-size: 8
+        enable-dp-attention: true
+        chunked-prefill-size: 32768
+        mem-fraction-static: 0.92
+        cuda-graph-max-bs-decode: 256
+        tokenizer-worker-num: 4
+  sbatch_directives:
+    cpus-per-task: "128"
+    mem: "0"
+  srun_options:
+    mem: "0"
+    container-writable: ""
+    container-remap-root: ""
+  extra_mount:
+    # The node-local hub cache the single-node GLM-5.2 points already fill.
+    - /var/lib/hf-hub-cache:/mnt/hf_home/hub
+    # Match the host's Ionic provider without replacing the image's verbs core.
+    - /usr/lib/x86_64-linux-gnu/libibverbs/libionic-rdmav34.so:/usr/lib/x86_64-linux-gnu/libibverbs/libionic-rdmav34.so:ro
+  health_check:
+    # Cold start: weight load, the 1 TB pinned HiCache pool per prefill and graph capture.
+    max_attempts: 1080
+    interval_seconds: 5
+  benchmark:
+    env:
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: "sglang:"
+      TOKENIZERS_PARALLELISM: "false"
+      TRANSFORMERS_VERBOSITY: error
+
+# One PP4 prefill and an 8-GPU decode (12 GPUs). Decode balances requests held per rank:
+# under DP attention a step waits for the busiest rank.
+override_1p1d:
+  roles:
+    decode:
+      args:
+        load-balance-method: total_requests
+
+# One PP4 prefill and a 4-GPU decode (8 GPUs). KV-bound, so decode balances tokens per rank.
+override_1p1d_d4:
+  roles:
+    decode:
+      args:
+        tp-size: 4
+        dp-size: 4
+        load-balance-method: total_tokens
