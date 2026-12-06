@@ -59,33 +59,132 @@ base:
       AIPERF_HTTP_TCP_USER_TIMEOUT: '900000'
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
 
-override_tp8_c6:
+override_tp8_c1:
   roles:
     agg:
       args:
-        monokernel-backend: amd
+        enable-amd-monokernel: true
         max-running-requests: 1
         cuda-graph-max-bs-decode: 1
-        stream-interval: 50
+        prefill-decode-interval: 64
+        schedule-policy: shortest-prefill-first
+      env:
+        SGLANG_ROCM_ENABLE_DFLASH_SWA_DRAFT_KV: '0'
   benchmark:
     env:
-      CONC: '6'
+      CONC: '1'
       KV_OFFLOADING: none
 
-override_tp8_c10:
+override_tp8_c4:
   roles:
     agg:
       args:
-        monokernel-backend: amd
+        enable-amd-monokernel: true
+        max-running-requests: 1
+        cuda-graph-max-bs-decode: 1
+        prefill-decode-interval: 64
+        schedule-policy: shortest-prefill-first
+        stream-interval: 40
+      env:
+        SGLANG_ROCM_ENABLE_DFLASH_SWA_DRAFT_KV: '0'
+  benchmark:
+    env:
+      CONC: '4'
+      KV_OFFLOADING: none
+
+override_tp8_c7:
+  roles:
+    agg:
+      args:
+        enable-amd-monokernel: true
+        max-running-requests: 1
+        cuda-graph-max-bs-decode: 1
+        prefill-decode-interval: 64
+        schedule-policy: shortest-prefill-first
+        stream-interval: 50
+      env:
+        SGLANG_ROCM_ENABLE_DFLASH_SWA_DRAFT_KV: '0'
+  benchmark:
+    env:
+      CONC: '7'
+      KV_OFFLOADING: none
+
+override_tp8_c16:
+  roles:
+    agg:
+      args:
+        enable-amd-monokernel: true
         max-running-requests: 2
         cuda-graph-max-bs-decode: 2
+        mem-fraction-static: 0.88
         prefill-decode-interval: 64
+        scheduler-recv-interval: 1
         swa-full-tokens-ratio: 0.3
         schedule-policy: shortest-prefill-first
         stream-interval: 40
+      env:
+        SGLANG_ROCM_ENABLE_DFLASH_SWA_DRAFT_KV: '0'
   benchmark:
     env:
-      CONC: '10'
+      CONC: '16'
+      KV_OFFLOADING: none
+
+override_tp8_c17:
+  roles:
+    agg:
+      args:
+        enable-amd-monokernel: true
+        max-running-requests: 2
+        cuda-graph-max-bs-decode: 2
+        mem-fraction-static: 0.88
+        prefill-decode-interval: 64
+        scheduler-recv-interval: 1
+        swa-full-tokens-ratio: 0.3
+        schedule-policy: shortest-prefill-first
+        stream-interval: 40
+      env:
+        SGLANG_ROCM_ENABLE_DFLASH_SWA_DRAFT_KV: '0'
+  benchmark:
+    env:
+      CONC: '17'
+      KV_OFFLOADING: none
+
+override_tp8_c20:
+  roles:
+    agg:
+      args:
+        max-running-requests: 4
+        cuda-graph-max-bs-decode: 4
+        chunked-prefill-size: 16384
+        max-prefill-tokens: 16384
+        mem-fraction-static: 0.88
+        prefill-decode-interval: 24
+        scheduler-recv-interval: 1
+        swa-full-tokens-ratio: 0.3
+        schedule-policy: shortest-prefill-first
+        stream-interval: 20
+  benchmark:
+    env:
+      CONC: '20'
+      KV_OFFLOADING: none
+
+override_tp8_c24:
+  roles:
+    agg:
+      args:
+        max-running-requests: 6
+        cuda-graph-max-bs-decode: 6
+        chunked-prefill-size: 16384
+        max-prefill-tokens: 16384
+        mem-fraction-static: 0.88
+        prefill-decode-interval: 32
+        scheduler-recv-interval: 1
+        swa-full-tokens-ratio: 0.3
+        schedule-policy: shortest-prefill-first
+        stream-interval: 20
+  benchmark:
+    env:
+      CONC: '24'
       KV_OFFLOADING: none
 
 override_tp8_c28:
@@ -98,13 +197,64 @@ override_tp8_c28:
         max-prefill-tokens: 32512
         mem-fraction-static: 0.88
         prefill-decode-interval: 64
-        schedule-policy: fcfs
+        schedule-policy: shortest-prefill-first
         stream-interval: 20
         min-free-slots-delay: 4
   benchmark:
     env:
       CONC: '28'
       KV_OFFLOADING: none
+
+override_tp8_c32:
+  roles:
+    agg:
+      args:
+        max-running-requests: 8
+        cuda-graph-max-bs-decode: 8
+        chunked-prefill-size: 32512
+        max-prefill-tokens: 32512
+        mem-fraction-static: 0.88
+        prefill-decode-interval: 64
+        schedule-policy: shortest-prefill-first
+        stream-interval: 20
+        min-free-slots-delay: 4
+  benchmark:
+    env:
+      CONC: '32'
+      KV_OFFLOADING: none
+
+override_tp4_c24:
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 4
+        page-size: 128
+        expert-parallel-size: 4
+        enable-hierarchical-cache: true
+        hicache-write-policy: write_through
+        hicache-io-backend: kernel
+        hicache-mem-layout: page_first
+        hicache-size: 310
+        swa-full-tokens-ratio: 0.3
+        schedule-policy: shortest-prefill-first
+        max-running-requests: 48
+        cuda-graph-max-bs-decode: 48
+        chunked-prefill-size: 16384
+        max-prefill-tokens: 16384
+        prefill-decode-interval: 80
+        stream-interval: 20
+        scheduler-recv-interval: 1
+        mem-fraction-static: 0.86
+      env:
+        PYTORCH_HIP_ALLOC_CONF: expandable_segments:True
+        PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
+        SGLANG_AITER_HONOR_EXPLICIT_MEM_FRACTION: '1'
+        SGLANG_OPT_UNIFIED_CACHE_FREE_OUT_OF_WINDOW_SLOTS: '1'
+        HSA_ENABLE_SCRATCH_ASYNC_RECLAIM: '0'
+  benchmark:
+    env:
+      CONC: '24'
+      KV_OFFLOADING: dram
 
 override_tp4_c28:
   roles:
@@ -133,6 +283,7 @@ override_tp4_c28:
         PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
         SGLANG_AITER_HONOR_EXPLICIT_MEM_FRACTION: '1'
         SGLANG_OPT_UNIFIED_CACHE_FREE_OUT_OF_WINDOW_SLOTS: '1'
+        HSA_ENABLE_SCRATCH_ASYNC_RECLAIM: '0'
   benchmark:
     env:
       CONC: '28'
@@ -163,12 +314,14 @@ override_tp4_c36:
         PYTORCH_HIP_ALLOC_CONF: expandable_segments:True
         PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
         SGLANG_AITER_HONOR_EXPLICIT_MEM_FRACTION: '1'
+        SGLANG_OPT_UNIFIED_CACHE_FREE_OUT_OF_WINDOW_SLOTS: '1'
+        HSA_ENABLE_SCRATCH_ASYNC_RECLAIM: '0'
   benchmark:
     env:
       CONC: '36'
       KV_OFFLOADING: dram
 
-override_tp4_c40:
+override_tp4_c48:
   roles:
     agg:
       args:
@@ -193,9 +346,11 @@ override_tp4_c40:
         PYTORCH_HIP_ALLOC_CONF: expandable_segments:True
         PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
         SGLANG_AITER_HONOR_EXPLICIT_MEM_FRACTION: '1'
+        SGLANG_OPT_UNIFIED_CACHE_FREE_OUT_OF_WINDOW_SLOTS: '1'
+        HSA_ENABLE_SCRATCH_ASYNC_RECLAIM: '0'
   benchmark:
     env:
-      CONC: '40'
+      CONC: '48'
       KV_OFFLOADING: dram
 
 override_tp4_c58:

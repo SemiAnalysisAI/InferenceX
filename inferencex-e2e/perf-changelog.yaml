@@ -13874,3 +13874,13 @@
     - "Select golden DFlash2 v2 acceptance (block verification) and the greedy sampler for TokenSpeed DFLASH throughput; evals verify for real with the triton sampler, speculative sampling and block verification."
     - "Also rerun kimik3.1-fp4-mi355x-tokenspeed-agentic-dspark with its recipe unchanged, so TokenSpeed's DSpark and DFlash points publish together; an AgentX curve takes its points from a single run, whatever the spec method."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5388
+
+- config-keys:
+    - musespark-fp4-mi355x-sglang-agentic-dflash
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Bump to rocm/sgl-dev:v1.0.0-rocm10-mi35x-20261205 (pinned by digest)."
+    - "TP8/EP8 with GPU-only KV at concurrency 1, 4, 7, 16, 17, 20, 24, 28 and 32: concurrency 1 to 17 enable the AMD monokernel backend (--enable-amd-monokernel, SGLANG_ROCM_ENABLE_DFLASH_SWA_DRAFT_KV=0) and concurrency 20 to 32 run the non-mono path with shortest-prefill-first scheduling."
+    - "TP4/EP4 with a 310 GB-per-rank HiCache DRAM tier at concurrency 24, 28, 36, 48 and 58, setting SGLANG_OPT_UNIFIED_CACHE_FREE_OUT_OF_WINDOW_SLOTS=1 and HSA_ENABLE_SCRATCH_ASYNC_RECLAIM=0 across all TP4 points."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
