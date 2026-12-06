@@ -6,6 +6,7 @@ import io
 import json
 import tarfile
 import time
+from concurrent.futures import BrokenExecutor, ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -50,7 +51,10 @@ STREAMED = {
         f'"{"x" * 40}node":\n\n   \n"203.0.113.7"\n"{"y" * 60}":  \n "203.0.113.8"\n',
         f'"{"x" * 40}node":\n\n   \n"***REDACTED***"\n"{"y" * 60}":  \n "203.0.113.8"\n',
     ),
-    "json key with a folded letter": ('{"ho\u017ft":\n"8.8.8.8"}\n', '{"ho\u017ft":\n"***REDACTED***"}\n'),
+    "json key with a folded letter": (
+        '{"ho\u017ft":\n"8.8.8.8"}\n',
+        '{"ho\u017ft":\n"***REDACTED***"}\n',
+    ),
     "email without the app's email hint kept": ("first a@b.1c.com\n", "first a@b.1c.com\n"),
     "email hint on a later line": (
         "first a@b.1c.com\nthen ops@example.org\n",
@@ -151,3 +155,110 @@ def test_digest_guard_keeps_referenced_files_and_members_unchanged(tmp_path, cap
         " its digest\n"
         "Redaction scanned 3 files, changed 1, skipped 1 referenced by a sha256 digest\n"
     )
+
+
+# Parallel redaction: chunks of whole lines on workers must give the bytes of one whole-text pass.
+PARALLEL_TEXTS = {
+    "vectors": "\n".join(case["input"] for case in VECTORS["cases"]) + "\n",
+    "streamed": "".join(text for text, _ in STREAMED.values()),
+    "json": "".join(
+        f'{{\n  "url":\n    "203.0.113.{i % 250}",\n  "version": "1.2.{i}.4",\n'
+        f'  "peer": "10.0.0.{i % 250}", "token": "hf_{"a1" * 20}"\n}}\n'
+        for i in range(300)
+    ),
+    "email without hint": "first a@b.1c.com\n" + "x 198.51.100.7\n" * 200,
+    "no trailing newline": "plain 203.0.113.7\n" * 100 + '"MASTER_ADDR": "203.0.113.8"',
+}
+
+
+@pytest.fixture
+def thread_workers(monkeypatch):
+    """Parallel redaction on threads, so patched sizes reach the workers, from the first byte."""
+    monkeypatch.setattr(redact, "_PARALLEL_BYTES", 1)
+    monkeypatch.setattr(redact._WORKERS, "pool", ThreadPoolExecutor(4))
+    monkeypatch.setattr(redact._WORKERS, "jobs", 4)
+    monkeypatch.setattr(redact._WORKERS, "serial_only", False)
+    yield
+    redact._WORKERS.shutdown()
+
+
+@pytest.mark.usefixtures("thread_workers")
+@pytest.mark.parametrize(
+    ("chunk_bytes", "lookback_bytes"), [(1, 1), (37, 8), (256, 64), (4096, 1024)]
+)
+@pytest.mark.parametrize("name", PARALLEL_TEXTS)
+def test_parallel_chunks_match_the_whole_text(
+    monkeypatch, tmp_path, name, chunk_bytes, lookback_bytes
+):
+    text = PARALLEL_TEXTS[name]
+    monkeypatch.setattr(redact, "_CHUNK_BYTES", chunk_bytes)
+    monkeypatch.setattr(redact, "_LOOKBACK_BYTES", lookback_bytes)
+    monkeypatch.setattr(redact, "_BLOCK_BYTES", 7)
+    source = tmp_path / "source.txt"
+    source.write_bytes(text.encode())
+    sink = io.BytesIO()
+    changed = redact._redact_path(source, sink)
+    expected = redact.redact_text(text)
+    assert sink.getvalue().decode() == expected
+    assert changed == (expected != text)
+    assert [path.name for path in tmp_path.iterdir()] == ["source.txt"]
+
+
+@pytest.mark.usefixtures("thread_workers")
+def test_parallel_cli_matches_serial_on_text_gz_and_archive_members(monkeypatch, tmp_path):
+    monkeypatch.setattr(redact, "_CHUNK_BYTES", 64)
+    monkeypatch.setattr(redact, "_LOOKBACK_BYTES", 16)
+    text = PARALLEL_TEXTS["json"].encode()
+    expected = redact.redact_text(PARALLEL_TEXTS["json"]).encode()
+    (tmp_path / "server_metrics_export.json").write_bytes(text)
+    (tmp_path / "eval.jsonl.gz").write_bytes(gzip.compress(text))
+    _tar_gz(tmp_path / "logs.tar.gz", [("logs/worker.out", text, 1_700_000_000)])
+
+    assert redact.main([str(tmp_path)]) == 0
+
+    assert (tmp_path / "server_metrics_export.json").read_bytes() == expected
+    assert gzip.decompress((tmp_path / "eval.jsonl.gz").read_bytes()) == expected
+    with tarfile.open(tmp_path / "logs.tar.gz") as archive:
+        assert archive.extractfile("logs/worker.out").read() == expected
+    assert sorted(path.name for path in tmp_path.iterdir()) == [
+        "eval.jsonl.gz",
+        "logs.tar.gz",
+        "server_metrics_export.json",
+    ]
+
+
+def test_parallel_redaction_on_spawned_processes(monkeypatch, tmp_path):
+    monkeypatch.setenv("INFX_REDACT_JOBS", "2")
+    monkeypatch.setattr(redact, "_PARALLEL_BYTES", 1)
+    monkeypatch.setattr(redact, "_CHUNK_BYTES", 4096)
+    text = PARALLEL_TEXTS["json"]
+    path = tmp_path / "server_metrics_export.json"
+    path.write_text(text)
+
+    assert redact.main([str(path)]) == 0
+
+    assert path.read_text() == redact.redact_text(text)
+    assert redact._WORKERS.pool is None
+
+
+class _BrokenPool:
+    def submit(self, *args, **kwargs):
+        raise BrokenExecutor("worker died")
+
+    def shutdown(self, **kwargs):
+        pass
+
+
+def test_broken_worker_pool_falls_back_to_serial(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(redact, "_PARALLEL_BYTES", 1)
+    monkeypatch.setattr(redact._WORKERS, "pool", _BrokenPool())
+    monkeypatch.setattr(redact._WORKERS, "jobs", 4)
+    monkeypatch.setattr(redact._WORKERS, "serial_only", False)
+    path = tmp_path / "server.log"
+    path.write_text("listen 203.0.113.9:8000\n")
+
+    assert redact.main([str(path)]) == 0
+
+    assert path.read_text() == "listen ***REDACTED***:8000\n"
+    assert "continuing serially" in capsys.readouterr().out
+    assert redact._WORKERS.serial_only
