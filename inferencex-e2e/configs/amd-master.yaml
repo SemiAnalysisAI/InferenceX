@@ -960,7 +960,7 @@ dsv41flash-fp4-mi355x-vllm-agentic-dspark-dep8:
 
 dsv41flash-fp4-mi355x-vllm-agentic-dspark-disagg:
   # image carries vllm-project/vllm#71195 (Mooncake packed rows on padded ROCm KV storage); the recipe's
-  # setup script applies #71196 and #71862 under docs/waiver/5383.md.
+  # setup script applies #71196, #71862 and (concurrency 2048) #72215 under docs/waiver/5383.md.
   image: vllm/vllm-openai-rocm:deepseek-v41-flash-8a13616
   model: deepseek-ai/DeepSeek-V4.1-Flash
   model-prefix: dsv41flash
@@ -974,7 +974,7 @@ dsv41flash-fp4-mi355x-vllm-agentic-dspark-disagg:
   srt-recipe-dir: dsv41flash/vllm/mi355x-fp4/agentx
   scenarios:
     agentic-coding:
-    # Prefill runs N DEP2 workers (one vLLM server per DP rank), decode one DEP8 worker on its own node.
+    # Prefill runs N DEP2 (DEP4 at 2048) workers, one vLLM server per DP rank; decode one DEP8 worker on its own node.
     - search-space:
       - spec-decoding: mtp
         kv-offloading: dram
@@ -1003,6 +1003,13 @@ dsv41flash-fp4-mi355x-vllm-agentic-dspark-disagg:
         conc-list: [1280]
         srt-recipe: disagg-variants.yaml:override_3p1d_c1280
         prefill: { num-worker: 3, gpus-per-worker: 2, tp: 2, ep: 2, dp-attn: true }
+        decode: { num-worker: 1, gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true }
+      - spec-decoding: mtp
+        kv-offloading: dram
+        kv-offload-backend: { name: vllm-simple }
+        conc-list: [2048]
+        srt-recipe: disagg-variants.yaml:override_2p1d_dep4_c2048
+        prefill: { num-worker: 2, gpus-per-worker: 4, tp: 4, ep: 4, dp-attn: true }
         decode: { num-worker: 1, gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true }
 
 minimaxm31flash-fp4-mi355x-vllm-agentic-dspark:
