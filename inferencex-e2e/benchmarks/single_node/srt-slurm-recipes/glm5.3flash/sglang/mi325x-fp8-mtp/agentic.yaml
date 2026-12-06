@@ -53,6 +53,13 @@ base:
         dsa-topk-backend: torch
         linear-attn-backend: triton
         linear-attn-verify-backend: triton
+        # Keep the pre-sglang#50018 Mamba pool split; the newer GLM-5.3-Flash defaults (0.25,
+        # extra_buffer_lazy) cut the pool from 796 to 294 states and raised P90 TTFT at c8+.
+        mamba-full-memory-ratio: 0.9
+        mamba-radix-cache-strategy: extra_buffer
+        # Keep the v0.5.23 Mamba checkpoint cadence (every chunk, no per-path cap); sglang#49886's
+        # default level 2 keeps one state per path and lowered prefix-cache hits on AgentX.
+        hybrid-cache-checkpoints-level: 3
         kv-cache-dtype: bfloat16
         moe-runner-backend: aiter
         cuda-graph-backend-prefill: disabled
