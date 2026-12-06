@@ -2,7 +2,8 @@
 
 Every multi-node benchmark point on a cluster with a GPU exporter measures GPU power, and CPU
 power where the cluster declares a CPU exporter, unless its recipe runs etcd and NATS on a
-dedicated node. A point without ``power`` keeps its result when telemetry fails. A lane rule
+dedicated node. A point without ``power`` keeps its result when telemetry fails, but every
+AgentX point whose client cannot open its power window fails before the replay. A lane rule
 the point matches changes how its AgentX power is measured.
 """
 

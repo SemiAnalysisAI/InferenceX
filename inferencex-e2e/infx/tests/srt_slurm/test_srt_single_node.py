@@ -18,6 +18,7 @@ from infx.srt_slurm.single_node import (
 )
 from infx.srt_slurm.synthetic_acceptance import Planned, plan_commands
 from infx.srt_slurm.variants import expand_variants
+from infx.tests.agentx_power_window import open_window_in_srt_log_mount
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "utils/srt-slurm/src"))
@@ -139,6 +140,29 @@ def test_agentx_fragments_are_composed_and_bound_to_the_point(point):
     path.write_text(yaml.safe_dump({"base": {**recipe, "model": {"container": "stale:tag"}}}))
     with pytest.raises(ValueError, match=r"remove base\.model\.container"):
         select_recipe(f"{path}:base", agentic)
+
+
+def test_the_agentx_clients_result_dir_opens_its_power_window_in_srt_slurms_log_mount(
+    point, tmp_path, monkeypatch
+):
+    """The single-node ``RESULT_DIR`` a bound AgentX recipe carries sits under srt-slurm's log
+    mount, so the client opens its power window there."""
+    recipe_path, _, env = point
+    agentic = {**env, "IS_AGENTIC": "1", "DURATION": "20"}
+    _, bound = select_recipe(f"{recipe_path}:base", agentic)
+    argv = runtime_arguments(f"{recipe_path}:base", agentic)
+    apply_overrides_to_recipe(bound, parse_overrides(argv[1::2], []))
+    telemetry = yaml.safe_load((ROOT / "configs/srt-recipes/telemetry-native.yaml").read_text())
+
+    accepted = open_window_in_srt_log_mount(
+        tmp_path,
+        monkeypatch,
+        storage_subdir=telemetry["telemetry"]["storage_subdir"],
+        result_dir=bound["benchmark"]["env"]["RESULT_DIR"],
+        concurrency=2,
+    )
+
+    assert accepted == ["agentic/conc_2/agentic_power_concurrency_2.json"]
 
 
 def test_a_variant_with_another_offloading_mode_is_rejected(point):
