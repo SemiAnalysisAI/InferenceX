@@ -1583,3 +1583,55 @@ kimik3.1-fp4-mi355x-vllm-agentic-disagg-mtp:
           additional-settings:
           - TOTAL_CPU_DRAM_GB=1799
           - DECODE_CPU_DRAM_GB=1799
+      - spec-decoding: mtp
+        conc-list:
+        - 480
+        kv-offloading: dram
+        kv-offload-backend:
+          name: umbp
+        srt-recipe: disagg-variants.yaml:override_3p3d_c480
+        prefill:
+          num-worker: 3
+          gpus-per-worker: 8
+          tp: 8
+          dcp-size: 8
+          ep: 8
+          dp-attn: false
+          additional-settings:
+          - TOTAL_CPU_DRAM_GB=1799
+        decode:
+          num-worker: 3
+          gpus-per-worker: 8
+          tp: 8
+          dcp-size: 8
+          ep: 1
+          dp-attn: false
+          additional-settings:
+          - TOTAL_CPU_DRAM_GB=1799
+          - DECODE_CPU_DRAM_GB=1799
+      - spec-decoding: mtp
+        conc-list:
+        - 640
+        kv-offloading: dram
+        kv-offload-backend:
+          name: umbp
+        srt-recipe: disagg-variants.yaml:override_3p4d_c640
+        prefill:
+          num-worker: 3
+          gpus-per-worker: 8
+          tp: 8
+          dcp-size: 8
+          ep: 8
+          dp-attn: false
+          additional-settings:
+          - TOTAL_CPU_DRAM_GB=1799
+        decode:
+          num-worker: 4
+          gpus-per-worker: 8
+          tp: 8
+          dcp-size: 8
+          ep: 1
+          dp-attn: false
+          additional-settings:
+          - TOTAL_CPU_DRAM_GB=1799
+          - DECODE_CPU_DRAM_GB=1799
