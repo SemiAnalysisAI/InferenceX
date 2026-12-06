@@ -13876,6 +13876,40 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5388
 
 - config-keys:
+    - kimik3.1-fp4-gb300-dynamo-vllm-agentic-dspark-mooncake-dcp8-disagg
+    - kimik3.1-fp4-gb300-dynamo-vllm-agentic-dspark-mooncake-dep16-disagg
+    - kimik3.1-fp4-gb300-dynamo-vllm-agentic-dspark-mooncake-dep32-disagg
+    - kimik3.1-fp4-gb300-dynamo-vllm-agentic-dspark-mooncake-agg
+    - kimik3.1-fp4-gb300-llmd-vllm-agentic-dspark-mooncake-dcp8-disagg
+    - kimik3.1-fp4-gb300-llmd-vllm-agentic-dspark-mooncake-dep32-disagg
+    - kimik3.1-fp4-gb300-llmd-vllm-agentic-dspark-mooncake-agg
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Rerun Kimi K3.1 Pro AgentX on GB300 with the translation-adjusted probabilistic-block DSpark calibration from #5335."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5359
+
+- config-keys:
+    - kimik3.1-fp4-gb300-dynamo-vllm-agentic-dspark-mooncake-dep32-disagg
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Append Dynamo DEP32 1P1D c960 to #5359's Kimi K3.1 Pro GB300 AgentX curve (translation-adjusted DSpark calibration from #5335) as a 16-node variant: override_1p1d_dep32's engines with the AgentX client on the prefill head node instead of a dedicated 17th node, and remove the GB300 Slurm node exclude list so the 16-node job also fits a batch_1 partition (14 usable nodes under the list). Throughput only."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5397
+  append-only: true
+  no-evals: true
+
+- config-keys:
+    - kimik3.1-fp4-gb300-dynamo-vllm-agentic-dspark-mooncake-dcp8-disagg
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Append Dynamo hybrid 3P1D c448 to #5359's Kimi K3.1 Pro GB300 AgentX curve (translation-adjusted DSpark calibration from #5335), stacked on #5397. override_hyb4_3p1d_rerun is override_hyb4_3p1d unchanged under a new name; #5359's c448 job failed on im-gb300-r01-c017 (corrupt container files), which is now excluded. Throughput only."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5400
+  append-only: true
+  no-evals: true
+
+- config-keys:
     - glm5.3flash-fp8-mi355x-sglang-agentic-mtp
   description:
     - "Update the SGLang image from v0.5.22-rocm10-mi35x to v0.5.23-rocm10-mi35x."
