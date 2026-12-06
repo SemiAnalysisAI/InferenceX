@@ -157,7 +157,10 @@ describes the rules.
 - **Same-repository PR.** The maintainer merges with
   `infx.workflows.merge_with_reuse`.
 - **Fork PR.** The maintainer pins the trusted `e2e-tests.yml` run by its ID, then
-  merges. Automatic selection and `merge_with_reuse` find only `run-sweep.yml` runs.
+  squash-merges by hand with the
+  [pin trailers](../.github/workflows/README.md#reusing-an-approved-pr-full-sweep) as
+  the commit body. `merge_with_reuse` refuses a fork PR and finds only `run-sweep.yml`
+  runs, and a merge without the trailers publishes nothing.
 
 ## 9. Verify publication
 

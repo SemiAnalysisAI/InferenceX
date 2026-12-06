@@ -149,6 +149,10 @@ uv run --project inferencex-e2e --extra workflows python -m infx.workflows.recov
 # then: ... create-pr ... --execute --ai-disclosure "<model and role>" [--post-use]
 ```
 
+After `--execute`, set `RECOVERY_PR` and `BRANCH` from its output. In the same checkout,
+set `RECOVERY_COMMIT=$(git rev-parse "refs/heads/$BRANCH")`, the commit it validated
+and pushed.
+
 The manual procedure it automates:
 
 Create an empty bootstrap branch/commit from current `origin/main`, then open the
@@ -209,12 +213,29 @@ skipped. Merge only with explicit authorization; never bypass failed or pending
 checks. Admin merge is allowed only when passing checks leave repository policy as
 the sole blocker. Do not use `merge_with_reuse` here. It posts its own
 `/use <run_id>` chosen from the recovery PR's commits, which supersedes the pinned
-source and finds no sweep. Merge directly:
+source and finds no sweep. Merge Ingest publishes only the run the squash commit pins,
+so merge directly with the pin trailers as the commit body.
+
+Pin what was validated above. `RECOVERY_COMMIT` is the validated recovery commit, and
+`SOURCE_RUN_ATTEMPT` is the source attempt whose artifacts were inspected. In a new
+shell, set every variable again to those same values. Do not read the PR head or the
+run's attempt from GitHub at merge time, because a commit pushed or a rerun finished
+after the checks would then be merged and pinned unchecked.
 
 ```bash
+: "${RECOVERY_PR:?}" "${RECOVERY_COMMIT:?}" "${SOURCE_RUN_ID:?}" "${SOURCE_RUN_ATTEMPT:?}" &&
+test "$(gh api "repos/SemiAnalysisAI/InferenceX/actions/runs/$SOURCE_RUN_ID" \
+  --jq '"\(.status) \(.run_attempt)"')" = "completed $SOURCE_RUN_ATTEMPT" &&
 gh pr merge "$RECOVERY_PR" -R SemiAnalysisAI/InferenceX --squash --admin \
-  --match-head-commit "$(git rev-parse HEAD)"
+  --match-head-commit "$RECOVERY_COMMIT" --body "Reuse-Run-Id: $SOURCE_RUN_ID
+Reuse-Run-Attempt: $SOURCE_RUN_ATTEMPT
+Reuse-Head-Sha: $RECOVERY_COMMIT"
 ```
+
+The command refuses to merge when a variable is unset, when the source run is not
+completed at `SOURCE_RUN_ATTEMPT`, or when the PR head is no longer `RECOVERY_COMMIT`.
+Run it as one `&&` chain, because an interactive shell runs the next line even after a
+line fails.
 
 ## Verify the exact publication
 
