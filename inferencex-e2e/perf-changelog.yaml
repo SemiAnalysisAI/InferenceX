@@ -13890,6 +13890,16 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5359
 
 - config-keys:
+    - kimik3.1-fp4-gb300-dynamo-vllm-agentic-dspark-mooncake-dep32-disagg
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Append Dynamo DEP32 1P1D c960 to #5359's Kimi K3.1 Pro GB300 AgentX curve (translation-adjusted DSpark calibration from #5335) as a 16-node variant: override_1p1d_dep32's engines with the AgentX client on the prefill head node instead of a dedicated 17th node, and remove the GB300 Slurm node exclude list so the 16-node job also fits a batch_1 partition (14 usable nodes under the list). Throughput only."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5397
+  append-only: true
+  no-evals: true
+
+- config-keys:
     - qwen3.8next-fp4-b300-sglang-agentic-mtp
   scenario-type:
     - agentic-coding
