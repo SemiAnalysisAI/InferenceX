@@ -13874,3 +13874,27 @@
     - "Select golden DFlash2 v2 acceptance (block verification) and the greedy sampler for TokenSpeed DFLASH throughput; evals verify for real with the triton sampler, speculative sampling and block verification."
     - "Also rerun kimik3.1-fp4-mi355x-tokenspeed-agentic-dspark with its recipe unchanged, so TokenSpeed's DSpark and DFlash points publish together; an AgentX curve takes its points from a single run, whatever the spec method."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5388
+
+- config-keys:
+    - kimik3.1-fp4-gb300-dynamo-vllm-agentic-dspark-mooncake-dcp8-disagg
+    - kimik3.1-fp4-gb300-dynamo-vllm-agentic-dspark-mooncake-dep16-disagg
+    - kimik3.1-fp4-gb300-dynamo-vllm-agentic-dspark-mooncake-dep32-disagg
+    - kimik3.1-fp4-gb300-dynamo-vllm-agentic-dspark-mooncake-agg
+    - kimik3.1-fp4-gb300-llmd-vllm-agentic-dspark-mooncake-dcp8-disagg
+    - kimik3.1-fp4-gb300-llmd-vllm-agentic-dspark-mooncake-dep32-disagg
+    - kimik3.1-fp4-gb300-llmd-vllm-agentic-dspark-mooncake-agg
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Rerun Kimi K3.1 Pro AgentX on GB300 with the translation-adjusted probabilistic-block DSpark calibration from #5335."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5359
+
+- config-keys:
+    - kimik3.1-fp4-gb300-dynamo-vllm-agentic-dspark-mooncake-dep32-disagg
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Append Dynamo DEP32 1P1D c960 to #5359's Kimi K3.1 Pro GB300 AgentX curve (translation-adjusted DSpark calibration from #5335) as a 16-node variant: override_1p1d_dep32's engines with the AgentX client on the prefill head node instead of a dedicated 17th node, and remove the GB300 Slurm node exclude list so the 16-node job also fits a batch_1 partition (14 usable nodes under the list). Throughput only."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5397
+  append-only: true
+  no-evals: true
