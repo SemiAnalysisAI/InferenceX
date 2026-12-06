@@ -690,7 +690,7 @@ _WORKERS = _Workers()
 def _jobs() -> int:
     """``INFX_REDACT_JOBS``, else the usable CPUs up to 16."""
     value = os.environ.get("INFX_REDACT_JOBS", "").strip()
-    if value.isdigit():
+    if value.isascii() and value.isdigit():
         return max(1, int(value))
     try:
         return min(16, len(os.sched_getaffinity(0)))
