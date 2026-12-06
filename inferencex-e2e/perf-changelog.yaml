@@ -13874,3 +13874,14 @@
     - "Select golden DFlash2 v2 acceptance (block verification) and the greedy sampler for TokenSpeed DFLASH throughput; evals verify for real with the triton sampler, speculative sampling and block verification."
     - "Also rerun kimik3.1-fp4-mi355x-tokenspeed-agentic-dspark with its recipe unchanged, so TokenSpeed's DSpark and DFlash points publish together; an AgentX curve takes its points from a single run, whatever the spec method."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5388
+
+- config-keys:
+    - dsv41flash-fp4-mi325x-vllm-agentic-dspark
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Turn on --monokernel for the six TP8 points, which the recipe left off. vllm-project/vllm#60731 ported the gfx942 mono decode to TP4, and vllm-project/vllm#67540 extended it to TP8 for both MI300X and MI325X, so the gate in mono_decode.py accepts tensor parallel 4 or 8 and the routed expert copies read the real intermediate width of 288 at TP8."
+    - "Move the image to nightly-rocm101-f8d35134, pinned by digest, which carries vllm-project/vllm#67540 along with vllm-project/vllm#60731, vllm-project/vllm#68033 and vllm-project/vllm#72065."
+    - "This also closes the evaluation gap that the automatic picker produced. In infx/matrix/generate.py the agentic eval rows are grouped by model, runner, framework, precision, spec decoding, DP attention, image and engine environment, with no tensor-parallel key, and the highest concurrency in the group is chosen. With mono only at TP4, the evaluated arm was a TP8 point that never selected the mono path, so no eval log showed the TP4 kernels running. With mono on both, the evaluated arm exercises them."
+    - "No concurrency changes: TP8 and TP4 at concurrency 1, 2, 4, 8, 16 and 32. Adaptive DSpark verification stays off for the reason already recorded, vllm-project/vllm#63816."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5395
