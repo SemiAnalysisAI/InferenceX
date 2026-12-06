@@ -142,26 +142,6 @@ override_tp4_c56:
         hicache-write-policy: write_back
         speculative-draft-attention-backend: trtllm_mha
 
-override_tp8_c64:
-  roles:
-    agg:
-      nodes: 2
-      env:
-        NCCL_CUMEM_ENABLE: "1"
-        NCCL_MNNVL_ENABLE: "1"
-        PYTORCH_CUDA_ALLOC_CONF: "expandable_segments:True"
-      args:
-        tensor-parallel-size: 8
-        expert-parallel-size: 8
-        mem-fraction-static: 0.88
-        swa-full-tokens-ratio: 0.3
-        max-running-requests: 16
-        cuda-graph-max-bs-decode: 16
-        schedule-policy: shortest-prefill-first
-        prefill-decode-interval: 128
-        prefill-decode-interval-min-bs: 4
-        speculative-draft-attention-backend: fa4
-
 override_tp8_c32:
   roles:
     agg:
@@ -177,8 +157,8 @@ override_tp8_c32:
         swa-full-tokens-ratio: 0.3
         max-running-requests: 8
         cuda-graph-max-bs-decode: 8
-        schedule-policy: shortest-prefill-first
-        prefill-decode-interval: 256
+        schedule-policy: lpm
+        prefill-decode-interval: 192
         prefill-decode-interval-min-bs: 4
         speculative-draft-attention-backend: fa4
 
@@ -197,7 +177,8 @@ override_tp8_c21:
         swa-full-tokens-ratio: 0.3
         max-running-requests: 5
         cuda-graph-max-bs-decode: 5
-        schedule-policy: shortest-prefill-first
+        schedule-policy: uniboost
+        uniboost-gamma: 0.1
         prefill-decode-interval: 128
         prefill-decode-interval-min-bs: 2
         speculative-draft-attention-backend: fa4
@@ -236,6 +217,7 @@ override_tp8_c8:
         swa-full-tokens-ratio: 0.3
         max-running-requests: 1
         cuda-graph-max-bs-decode: 1
-        schedule-policy: shortest-prefill-first
+        schedule-policy: uniboost
+        uniboost-gamma: 0.1
         prefill-decode-interval: 128
         speculative-draft-attention-backend: fa4

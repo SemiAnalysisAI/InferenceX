@@ -98,7 +98,7 @@ base:
         preferred-sampling-params: '{"temperature":1.0,"top_p":1.0,"top_k":64}'
         quantization: modelopt_fp4
         reasoning-parser: muse
-        schedule-policy: shortest-prefill-first
+        schedule-policy: uniboost
         served-model-name: "meta-models/Muse-Spark-Open-816B-A42B-NVFP4"
         speculative-algorithm: DFLASH
         speculative-draft-model-path: "RadixArk/Muse-Spark-Open-DFlash2"
@@ -108,6 +108,7 @@ base:
         swa-full-tokens-ratio: 0.16
         tensor-parallel-size: 8
         trust-remote-code: true
+        uniboost-gamma: 0.1
         watchdog-timeout: 3600
         weight-loader-drop-cache-after-load: false
         model-loader-extra-config: '{"enable_multithread_load":true}'
@@ -192,6 +193,7 @@ override_3p4d_tp8_tp8_c680:
         hicache-size: 180
         mem-fraction-static: 0.91
         page-size: 128
+        uniboost-gamma: 0.005
     decode:
       nodes: 8
       env:
@@ -219,7 +221,9 @@ override_1p2d_tp8_tp8_c176:
     prefill:
       nodes: 2
       args:
+        chunked-prefill-size: 65536
         hicache-size: 180
+        max-prefill-tokens: 65536
     decode:
       nodes: 4
       args:
