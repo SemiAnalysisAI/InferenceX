@@ -49,6 +49,8 @@ _BLOCK_BYTES = 1 << 20
 _PARALLEL_BYTES = 32 << 20
 _CHUNK_BYTES = 16 << 20
 _LOOKBACK_BYTES = 256 << 10
+# A sparse-quote text looks further back for the two quotes the context starts from, up to this.
+_QUOTE_LOOKBACK_BYTES = 32 << 20
 _JOBS_VARIABLE = "INFX_REDACT_JOBS"
 _DEFAULT_JOBS = 16
 
@@ -640,23 +642,33 @@ class _Workers:
     def __init__(self) -> None:
         self.pool: concurrent.futures.Executor | None = None
         self.jobs = 0
+        # None until _jobs() is read once, so a bad INFX_REDACT_JOBS warns once.
+        self.wanted: int | None = None
+        # Off for good after the pool fails; off for one file while it is retried serially.
         self.serial_only = False
-        # Whether the file being redacted asked for workers, so a failure there is retried serially.
-        self.asked = False
+        self.paused = False
+        # Whether the file being redacted got the pool, so a failure there is retried serially.
+        self.used = False
 
     def executor(self) -> concurrent.futures.Executor | None:
-        """The pool, or None when only one job may run."""
-        if self.serial_only:
+        """The pool, or None when only one job may run or workers are off."""
+        if self.serial_only or self.paused:
             return None
-        self.asked = True
         if self.pool is None:
-            jobs = _jobs()
-            if jobs < 2:
+            if self.wanted is None:
+                self.wanted = _jobs()
+            if self.wanted < 2:
                 return None
-            self.pool = concurrent.futures.ProcessPoolExecutor(
-                jobs, mp_context=multiprocessing.get_context("spawn")
-            )
-            self.jobs = jobs
+            try:
+                self.pool = concurrent.futures.ProcessPoolExecutor(
+                    self.wanted, mp_context=multiprocessing.get_context("spawn")
+                )
+            except (OSError, NotImplementedError, ValueError) as error:
+                print(f"::warning::redaction workers could not start ({error}); redacting serially")
+                self.serial_only = True
+                return None
+            self.jobs = self.wanted
+        self.used = True
         return self.pool
 
     def shutdown(self, *, serial_only: bool = False) -> None:
@@ -686,20 +698,25 @@ def _jobs() -> int:
 
 
 def _redact_file_or_serially(path: Path, digests: frozenset[str]) -> Outcome:
-    """``redact_file``, retried without workers if the parallel path fails.
+    """``redact_file``, retried on the streaming serial path if the parallel path fails.
 
-    That covers a pool that cannot start or breaks, and a scratch copy that does not fit on disk,
-    which the serial path streams without.
+    A broken or unusable pool turns workers off for the rest of the run. Any other error, such as a
+    scratch copy that does not fit on disk or a corrupt file, is retried serially for this file only.
     """
-    _WORKERS.asked = False
+    _WORKERS.used = False
     try:
         return redact_file(path, digests)
     except (OSError, NotImplementedError, concurrent.futures.BrokenExecutor) as error:
-        if not _WORKERS.asked:
+        if not _WORKERS.used:
             raise
-        print(f"::warning::parallel redaction failed on {path} ({error}); continuing serially")
-        _WORKERS.shutdown(serial_only=True)
+        print(f"::warning::parallel redaction failed on {path} ({error}); retrying it serially")
+        if isinstance(error, (NotImplementedError, concurrent.futures.BrokenExecutor)):
+            _WORKERS.shutdown(serial_only=True)
+    _WORKERS.paused = True
+    try:
         return redact_file(path, digests)
+    finally:
+        _WORKERS.paused = False
 
 
 class _Window:
@@ -743,21 +760,54 @@ def _chunks(handle: IO[bytes], size: int) -> list[tuple[int, int]]:
     return bounds
 
 
-def _guess_context(handle: IO[bytes], start: int, emails: bool) -> str:
-    """The context a whole-text pass likely holds at ``start``, from the whole lines before it.
+def _lookback_start(handle: IO[bytes], start: int) -> int:
+    """The line start to redact from so the context at ``start`` can be rebuilt.
 
-    Exact whenever the redacted lookback holds two quotes, which pretty-printed JSON and most logs
-    do; ``_redact_chunks`` checks it either way.
+    The first whole line within ``_LOOKBACK_BYTES`` before ``start``. When that window holds fewer
+    than two quotes, the line holding the second-to-last quote before ``start`` instead, looking at
+    most ``_QUOTE_LOOKBACK_BYTES`` back.
     """
-    if start == 0:
-        return ""
     begin = max(0, start - _LOOKBACK_BYTES)
     handle.seek(begin)
     window = handle.read(start - begin)
     if begin:
         newline = window.find(b"\n")
         if newline >= 0:
+            begin += newline + 1
             window = window[newline + 1 :]
+    if begin == 0 or window.count(b'"') >= 2:
+        return begin
+    floor = max(0, start - _QUOTE_LOOKBACK_BYTES)
+    quotes, position = 0, start
+    while quotes < 2 and position > floor:
+        low = max(floor, position - _BLOCK_BYTES)
+        handle.seek(low)
+        block = handle.read(position - low)
+        index = len(block)
+        while quotes < 2 and (index := block.rfind(b'"', 0, index)) >= 0:
+            quotes += 1
+        position = low + index if quotes == 2 else low
+    while position > floor:
+        low = max(floor, position - _BLOCK_BYTES)
+        handle.seek(low)
+        newline = handle.read(position - low).rfind(b"\n")
+        if newline >= 0:
+            return low + newline + 1
+        position = low
+    return position
+
+
+def _guess_context(handle: IO[bytes], start: int, emails: bool) -> str:
+    """The context a whole-text pass likely holds at ``start``, from the whole lines before it.
+
+    Exact whenever the redacted lookback holds two quotes, or starts at the top of the text;
+    ``_redact_chunks`` checks it either way.
+    """
+    if start == 0:
+        return ""
+    begin = _lookback_start(handle, start)
+    handle.seek(begin)
+    window = handle.read(start - begin)
     redactor = _Redactor(emails=emails)
     redactor.context = "" if begin == 0 else "\0"
     redactor.redact(window.decode("utf-8", "surrogateescape"))
@@ -815,23 +865,29 @@ def _redact_chunks(
 
     hinted = emailed = changed = False
     previous = ""
-    fill()
-    while pending:
-        index, start, end, future = pending.popleft()
-        part = str(parts / f"{index}.part")
-        assumed, ended, chunk_hinted, chunk_emailed, chunk_changed = future.result()
-        if start and assumed != previous:
-            _, ended, chunk_hinted, chunk_emailed, chunk_changed = _redact_range(
-                str(source), start, end, part, emails, previous
-            )
-        with open(part, "rb") as handle:
-            shutil.copyfileobj(handle, sink, _BLOCK_BYTES)
-        Path(part).unlink()
-        hinted |= chunk_hinted
-        emailed |= chunk_emailed
-        changed |= chunk_changed
-        previous = ended
+    try:
         fill()
+        while pending:
+            index, start, end, future = pending.popleft()
+            part = str(parts / f"{index}.part")
+            assumed, ended, chunk_hinted, chunk_emailed, chunk_changed = future.result()
+            if start and assumed != previous:
+                _, ended, chunk_hinted, chunk_emailed, chunk_changed = _redact_range(
+                    str(source), start, end, part, emails, previous
+                )
+            with open(part, "rb") as handle:
+                shutil.copyfileobj(handle, sink, _BLOCK_BYTES)
+            Path(part).unlink()
+            hinted |= chunk_hinted
+            emailed |= chunk_emailed
+            changed |= chunk_changed
+            previous = ended
+            fill()
+    finally:
+        # On an error, let chunks already running finish before their part directory is removed.
+        for *_, future in pending:
+            future.cancel()
+        concurrent.futures.wait([future for *_, future in pending])
     return hinted, emailed, changed
 
 
@@ -989,11 +1045,13 @@ def redact_file(path: Path, digests: frozenset[str]) -> Outcome:
         with gzip.open(path, "rb") as source:
             if b"\0" in source.read(_SNIFF_BYTES):
                 return "unchanged"
+            # The first member's mtime, read before a later member's header can replace it.
+            mtime = source.mtime
             source.seek(0)
 
             def compress(sink: IO[bytes]) -> gzip.GzipFile:
                 return gzip.GzipFile(
-                    filename=path.name, mode="wb", fileobj=sink, compresslevel=6, mtime=source.mtime
+                    filename=path.name, mode="wb", fileobj=sink, compresslevel=6, mtime=mtime
                 )
 
             if path.stat().st_size * 4 < _PARALLEL_BYTES or _WORKERS.executor() is None:
