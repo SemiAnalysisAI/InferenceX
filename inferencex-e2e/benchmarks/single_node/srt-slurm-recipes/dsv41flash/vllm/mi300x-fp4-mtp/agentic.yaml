@@ -142,7 +142,11 @@ override_tp4_c1:
       args:
         tensor-parallel-size: 4
         engram-config: '{"cpu_offload":true}'
-        monokernel: true
+        # TP4 mono does not fit on a 192 GB card. Measured on run 47614644644: 169.08 GiB of weights
+        # against a 172.8 GiB budget at 0.9 utilisation left -4.97 GiB of KV, so the engine refused to
+        # start. vllm-project/vllm#67540 measured TP8 on 8x MI300X, not TP4, so TP4 keeps the image
+        # bump and the vllm-project/vllm#72065 launcher fix without --monokernel.
+
   benchmark:
     env:
       CONC: '1'
@@ -153,7 +157,11 @@ override_tp4_c2:
       args:
         tensor-parallel-size: 4
         engram-config: '{"cpu_offload":true}'
-        monokernel: true
+        # TP4 mono does not fit on a 192 GB card. Measured on run 47614644644: 169.08 GiB of weights
+        # against a 172.8 GiB budget at 0.9 utilisation left -4.97 GiB of KV, so the engine refused to
+        # start. vllm-project/vllm#67540 measured TP8 on 8x MI300X, not TP4, so TP4 keeps the image
+        # bump and the vllm-project/vllm#72065 launcher fix without --monokernel.
+
   benchmark:
     env:
       CONC: '2'
@@ -164,7 +172,11 @@ override_tp4_c4:
       args:
         tensor-parallel-size: 4
         engram-config: '{"cpu_offload":true}'
-        monokernel: true
+        # TP4 mono does not fit on a 192 GB card. Measured on run 47614644644: 169.08 GiB of weights
+        # against a 172.8 GiB budget at 0.9 utilisation left -4.97 GiB of KV, so the engine refused to
+        # start. vllm-project/vllm#67540 measured TP8 on 8x MI300X, not TP4, so TP4 keeps the image
+        # bump and the vllm-project/vllm#72065 launcher fix without --monokernel.
+
   benchmark:
     env:
       CONC: '4'
@@ -175,7 +187,11 @@ override_tp4_c8:
       args:
         tensor-parallel-size: 4
         engram-config: '{"cpu_offload":true}'
-        monokernel: true
+        # TP4 mono does not fit on a 192 GB card. Measured on run 47614644644: 169.08 GiB of weights
+        # against a 172.8 GiB budget at 0.9 utilisation left -4.97 GiB of KV, so the engine refused to
+        # start. vllm-project/vllm#67540 measured TP8 on 8x MI300X, not TP4, so TP4 keeps the image
+        # bump and the vllm-project/vllm#72065 launcher fix without --monokernel.
+
   benchmark:
     env:
       CONC: '8'
@@ -186,7 +202,11 @@ override_tp4_c16:
       args:
         tensor-parallel-size: 4
         engram-config: '{"cpu_offload":true}'
-        monokernel: true
+        # TP4 mono does not fit on a 192 GB card. Measured on run 47614644644: 169.08 GiB of weights
+        # against a 172.8 GiB budget at 0.9 utilisation left -4.97 GiB of KV, so the engine refused to
+        # start. vllm-project/vllm#67540 measured TP8 on 8x MI300X, not TP4, so TP4 keeps the image
+        # bump and the vllm-project/vllm#72065 launcher fix without --monokernel.
+
   benchmark:
     env:
       CONC: '16'
@@ -197,7 +217,11 @@ override_tp4_c32:
       args:
         tensor-parallel-size: 4
         engram-config: '{"cpu_offload":true}'
-        monokernel: true
+        # TP4 mono does not fit on a 192 GB card. Measured on run 47614644644: 169.08 GiB of weights
+        # against a 172.8 GiB budget at 0.9 utilisation left -4.97 GiB of KV, so the engine refused to
+        # start. vllm-project/vllm#67540 measured TP8 on 8x MI300X, not TP4, so TP4 keeps the image
+        # bump and the vllm-project/vllm#72065 launcher fix without --monokernel.
+
   benchmark:
     env:
       CONC: '32'
@@ -230,7 +254,11 @@ override_tp4_c64:
       args:
         tensor-parallel-size: 4
         engram-config: '{"cpu_offload":true}'
-        monokernel: true
+        # TP4 mono does not fit on a 192 GB card. Measured on run 47614644644: 169.08 GiB of weights
+        # against a 172.8 GiB budget at 0.9 utilisation left -4.97 GiB of KV, so the engine refused to
+        # start. vllm-project/vllm#67540 measured TP8 on 8x MI300X, not TP4, so TP4 keeps the image
+        # bump and the vllm-project/vllm#72065 launcher fix without --monokernel.
+
   benchmark:
     env:
       CONC: '64'
@@ -241,7 +269,11 @@ override_tp4_c128:
       args:
         tensor-parallel-size: 4
         engram-config: '{"cpu_offload":true}'
-        monokernel: true
+        # TP4 mono does not fit on a 192 GB card. Measured on run 47614644644: 169.08 GiB of weights
+        # against a 172.8 GiB budget at 0.9 utilisation left -4.97 GiB of KV, so the engine refused to
+        # start. vllm-project/vllm#67540 measured TP8 on 8x MI300X, not TP4, so TP4 keeps the image
+        # bump and the vllm-project/vllm#72065 launcher fix without --monokernel.
+
   benchmark:
     env:
       CONC: '128'
