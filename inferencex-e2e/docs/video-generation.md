@@ -54,8 +54,8 @@ preambles that `_REVIEWED` in [`video.py`](../infx/srt_slurm/video.py) registers
 for it, each flag and switch at most once, and SGLang rows must set
 `--performance-mode speed`. `_REVIEWED_MODELS` beside it holds what one model
 adds: the flags only its rows may pass, and the vLLM-Omni caches its rows must
-turn off. The binder refuses anything else before submission, so a new setting
-needs a reviewed change there, and a new model with its own settings needs one row.
+turn off. The binder refuses anything else before submission, and a model with no row,
+so a new setting needs a reviewed change there and every new model needs one row.
 `_PRECISION_FLAGS` ties flags to the row's `precision`: a vLLM-Omni `fp8` row must pass
 `--quantization fp8` and a `bf16` row may not. SGLang has reviewed only `bf16`.
 It forwards every point's image as `VIDEO_CONTAINER_IMAGE`. The video matrix row
