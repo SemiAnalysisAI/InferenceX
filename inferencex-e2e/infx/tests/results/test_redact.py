@@ -396,7 +396,8 @@ def test_corrupt_file_does_not_turn_workers_off_for_later_files(monkeypatch, tmp
 @pytest.mark.usefixtures("thread_workers")
 def test_parallel_email_redo_and_digest_guard_in_gz_and_tar(monkeypatch, tmp_path):
     monkeypatch.setattr(redact, "_CHUNK_BYTES", 64)
-    unhinted = PARALLEL_TEXTS["email without hint"].encode()
+    # Longer than the 8 KiB sniff, so the second member's header is not read before compressing.
+    unhinted = ("first a@b.1c.com\n" + "x 198.51.100.7\n" * 1000).encode()
     guarded = b"host\n203.0.113.7\n" * 40
     manifest = json.dumps({"samples_sha256": hashlib.sha256(guarded).hexdigest()}).encode()
     (tmp_path / "log.gz").write_bytes(gzip.compress(unhinted, mtime=111) + gzip.compress(b"", mtime=222))

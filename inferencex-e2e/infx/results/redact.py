@@ -487,6 +487,23 @@ def _compact_context(context: str) -> str:
     return head + (_compact_rest(rest) if len(rest) > _CONTEXT_LIMIT else rest)
 
 
+def _same_context(guessed: str, actual: str) -> bool:
+    """Whether two contexts give every later lookup the same answer.
+
+    They agree up to the last quote, and their text after it compacts alike. The same text can
+    leave a different context string depending on where it was split into blocks, because
+    ``_compact_context`` only shortens the text after the last quote once it passes the limit.
+    """
+    if guessed == actual:
+        return True
+    if not guessed or not actual:
+        return False
+    last = guessed.rfind('"')
+    if last != actual.rfind('"') or guessed[: last + 1] != actual[: last + 1]:
+        return False
+    return _compact_rest(guessed[last + 1 :]) == _compact_rest(actual[last + 1 :])
+
+
 def _next_context(context: str, text: str) -> str:
     """``context + text`` from its second-to-last quote, which is all a later JSON key lookup reads.
 
@@ -871,7 +888,7 @@ def _redact_chunks(
             index, start, end, future = pending.popleft()
             part = str(parts / f"{index}.part")
             assumed, ended, chunk_hinted, chunk_emailed, chunk_changed = future.result()
-            if start and assumed != previous:
+            if start and not _same_context(assumed, previous):
                 _, ended, chunk_hinted, chunk_emailed, chunk_changed = _redact_range(
                     str(source), start, end, part, emails, previous
                 )
