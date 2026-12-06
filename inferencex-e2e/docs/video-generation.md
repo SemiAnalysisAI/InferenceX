@@ -62,6 +62,10 @@ It forwards every point's image as `VIDEO_CONTAINER_IMAGE`. The video matrix row
 refuses an image without a SHA256 digest before any job starts, and the server
 records the digest in its launch receipt.
 The SGLang work attestation fails when the engine log shows cache-dit running.
+The vLLM-Omni work attestation fails when the logged quantization is not the row's
+`precision`, or a request's logged steps, guidance, seed, output shape or denoise
+progress is not the plan's. Its `server.declared_only` names what the log cannot show,
+caches and attention backend on a multi-GPU server among them.
 
 The launch receipt records the server `env` values after binding. Use `env` only for
 nonsecret settings: credential-like names and launcher-owned workload, device,
@@ -115,6 +119,20 @@ The selected `plan_sha256` and `engine.name/revision` come from per-cell run rec
 Every job also retains its bound plan and engine identity before startup; failed
 startup bundles retain that declaration and cannot pass qualification.
 Power producer/exporter provenance is copied before the bundle is hashed.
+
+A failed bundle's `serving-smoke.json` and `ci.json` carry `failure`: a `class` and the
+`evidence` line it was read from. The classes are `not-submitted`, `out-of-memory`,
+`infrastructure`, `engine-start-failed`, `engine-start-timeout`, `request-timeout`,
+`request-failed`, `invalid-media` and `unknown`. `_failure` in
+[`srt_bundle.py`](../../video-generation/evaluator/srt_bundle.py) holds the evidence each
+class needs; a failure with none of it is `unknown`.
+
+A video scenario lists the GPU counts it deliberately leaves out under `not-run`, each with a
+`reason` (`exceeds-gpu-memory`, `exceeds-request-time-limit` or `unsupported-by-engine`) and a
+`note`. A listed count cannot also be in `search-space`. The plan copies them to
+`video_not_run`, which the sweep manifest retains, and Merge Ingest copies the merge commit's
+to `not_run` in the publication selection. They are not matrix rows: they schedule nothing
+and change no recipe fingerprint.
 
 The `video-sweep-manifest` artifact retains the complete selected matrix for the
 current attempt and is replaced on rerun; earlier result bundles remain immutable.

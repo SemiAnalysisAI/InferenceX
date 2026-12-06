@@ -7623,6 +7623,10 @@ h3-bf16-a100-sglang-video:
           - gpus: 8
             srt-recipe: video/agg-tp2-ulysses4.yaml
             conc-list: [1]
+        not-run:
+          - gpus: 1
+            reason: exceeds-gpu-memory
+            note: H3 does not fit one 80 GB GPU
 
 h3-bf16-a100-vllm-omni-video:
   image: vllm/vllm-omni:v0.32.0@sha256:6b44ee504a0dc3a21eacf72e7dc5da318b7bcc8ed0e349dc928e67278414430c
@@ -7647,6 +7651,10 @@ h3-bf16-a100-vllm-omni-video:
           - gpus: 8
             srt-recipe: video/agg-tp2-ulysses4.yaml
             conc-list: [1]
+        not-run:
+          - gpus: 1
+            reason: exceeds-gpu-memory
+            note: H3 does not fit one 80 GB GPU
 
 h3-bf16-h100-sglang-video:
   image: lmsysorg/sglang:v0.5.23@sha256:f7876bef696ccf9cf75a2bf7ccb82970f5fac577f082fb8ca95c9a59d2160eb5
@@ -7671,6 +7679,10 @@ h3-bf16-h100-sglang-video:
           - gpus: 8
             srt-recipe: video/agg-tp2-ulysses4.yaml
             conc-list: [1]
+        not-run:
+          - gpus: 1
+            reason: exceeds-gpu-memory
+            note: H3 does not fit one 80 GB GPU
 
 h3-bf16-h100-vllm-omni-video:
   image: vllm/vllm-omni:v0.32.0@sha256:6b44ee504a0dc3a21eacf72e7dc5da318b7bcc8ed0e349dc928e67278414430c
@@ -7695,6 +7707,10 @@ h3-bf16-h100-vllm-omni-video:
           - gpus: 8
             srt-recipe: video/agg-tp2-ulysses4.yaml
             conc-list: [1]
+        not-run:
+          - gpus: 1
+            reason: exceeds-gpu-memory
+            note: H3 does not fit one 80 GB GPU
 
 h3-bf16-h200-sglang-video:
   image: lmsysorg/sglang:v0.5.23@sha256:f7876bef696ccf9cf75a2bf7ccb82970f5fac577f082fb8ca95c9a59d2160eb5

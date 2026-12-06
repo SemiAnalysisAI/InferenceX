@@ -35,6 +35,9 @@ def _run(concurrency, scheduled=4, valid=4, status="complete"):
                     "artifact_path": f"artifacts/{slot_id}.mp4",
                     "sha256": hashlib.sha256(b"clip").hexdigest(),
                     "timing_window": {"end_monotonic_seconds": 150.0},
+                    "submit_to_accepted_seconds": 0.5,
+                    "submit_to_terminal_seconds": 117.5,
+                    "submit_to_media_seconds": 118.0,
                 }
             )
     return {
@@ -174,6 +177,7 @@ def _server_log(records):
         }
         lines += ["[10-17 00:01:00] Sampling params:", *(f"  {k}: {v}" for k, v in fields.items())]
         lines.append("\r".join(f"denoise: | {step}/{steps} [" for step in range(steps + 1)))
+        lines += record.get("stage_lines", [])
     return "\n".join(lines) + "\n"
 
 
@@ -199,7 +203,8 @@ def _native_job(tmp_path, concurrencies=(1, 2), power_valid=True):
         },
     }
     (video / "server/spec.json").write_text(json.dumps(bound))
-    (video / "server/launch.json").write_text(json.dumps({"slurm_job_id": "77", "argv": ["x"]}))
+    launch = {"slurm_job_id": "77", "argv": ["x"], "started_at_unix": 1_000_000.0}
+    (video / "server/launch.json").write_text(json.dumps(launch))
     power.mkdir()
     with (power / "samples.csv").open("w", newline="") as stream:
         writer = csv.writer(stream)
@@ -332,7 +337,7 @@ def test_bundle_joins_cells_power_and_identity_into_the_app_layout(tmp_path):
     ]
     assert matrix["completion"]["valid"] == 8 and matrix["scheduled"] == 8
     assert (manifest["run_id"], manifest["run_attempt"], ci["run_id"]) == ("123", "2", "123")
-    assert ci["phase"] == "complete"
+    assert ci["phase"] == "complete" and ci["failure"] is None
     assert (
         manifest["git_commit"] == ci["source_sha"] and manifest["workload_plan"] == matrix["plan"]
     )
@@ -424,8 +429,88 @@ def test_power_sample_is_valid_only_when_it_reads_every_server_gpu(tmp_path):
     assert [sample["valid"] for sample in series[4:7]] == [True, False, True]
 
 
-@pytest.mark.parametrize("runtime,verified", [("sglang", False), ("vllm-omni", True)])
-def test_only_runtimes_with_a_policy_are_gated_on_work_attestation(tmp_path, runtime, verified):
+def test_bundle_splits_clip_time_by_source_and_records_the_cold_start(tmp_path):
+    logs, workspace = _native_job(tmp_path, concurrencies=(1,))
+    run_path = logs / "video/gpu/c1/baseline/run.json"
+    run = json.loads(run_path.read_text())
+    clips = [
+        (0.5, 100.5, 101.0, 0.5, 90.0, 2.0),
+        (0.25, 102.25, 103.25, 0.25, 92.0, 2.5),
+        (0.75, 104.75, 105.0, 0.25, 94.0, 3.0),
+        (1.0, 107.0, 109.0, 0.5, 96.0, 3.5),
+    ]
+    for record, (accepted, terminal, media, encode, denoise, decode) in zip(run["records"], clips):
+        record.update(
+            submit_to_accepted_seconds=accepted,
+            submit_to_terminal_seconds=terminal,
+            submit_to_media_seconds=media,
+            stage_lines=[
+                f"[10-17 00:01:01] [TextEncodingStage] finished in {encode:.4f} seconds",
+                f"[10-17 00:01:02] [DenoisingStage] average time per step: {denoise / 50:.4f} seconds",
+                f"[10-17 00:01:02] [DenoisingStage] finished in {denoise:.4f} seconds",
+                f"[10-17 00:01:03] [DecodingStage] finished in {decode:.4f} seconds",
+            ],
+        )
+    warmup = {
+        **run["records"][0],
+        "slot_id": "warmup-001",
+        "job_id": "c1-warmup-001",
+        "phase": "warmup",
+        "submit_to_media_seconds": 130.5,
+        "timing_window": {"start_utc": "2026-10-17T00:02:00.000000Z"},
+        "stage_lines": [],
+    }
+    run["records"].insert(0, warmup)
+    run_path.write_text(json.dumps(run))
+    (logs / "service_video-server.out").write_text(_server_log(run["records"]))
+    (logs / "server_ready.json").write_text('{"schema_version": 1, "ready_at_unix": 1000300.5}')
+    output = tmp_path / "h3-results"
+    srt_bundle.build_bundle(
+        video_dir=logs / "video",
+        power_dir=logs / "power",
+        server_log=logs / "service_video-server.out",
+        precision="bf16",
+        workspace=workspace,
+        result_filename="r",
+        concurrencies=[1],
+        output=output,
+        environ={"PATH": os.environ["PATH"], "GITHUB_SHA": "b" * 40},
+    )
+    [cell] = json.loads((output / "serving-smoke.json").read_text())["cells"]
+    breakdown = cell["metrics"]["time_breakdown"]
+    assert breakdown["sample_count"] == 4
+    assert breakdown["client_measured"] == {
+        "submit_to_accepted_median_seconds": 0.625,
+        "accepted_to_terminal_median_seconds": 103.0,
+        "terminal_to_media_median_seconds": 0.75,
+    }
+    assert breakdown["engine_reported"]["stage_median_seconds"] == {
+        "TextEncodingStage": 0.375,
+        "DenoisingStage": 93.0,
+        "DecodingStage": 2.75,
+    }
+    assert breakdown["cold_start"] == {
+        "server_entry_started_at": "1970-01-12T13:46:40.000000Z",
+        "launcher_ready_at": "1970-01-12T13:51:40.500000Z",
+        "first_request_started_at": "2026-10-17T00:02:00.000000Z",
+        "first_request_submit_to_media_seconds": 130.5,
+    }
+
+
+NO_STAGE_RECORD = "the engine log lacks one matching stage record per valid measured clip"
+
+
+@pytest.mark.parametrize(
+    "runtime,verified,no_stages",
+    [
+        ("sglang", False, NO_STAGE_RECORD),
+        ("vllm-omni", False, NO_STAGE_RECORD),
+        ("unlisted", True, "no stage evidence: this engine has no log policy"),
+    ],
+)
+def test_only_runtimes_with_a_policy_are_gated_on_work_attestation(
+    tmp_path, runtime, verified, no_stages
+):
     logs, workspace = _native_job(tmp_path, concurrencies=(1,))
     (logs / "service_video-server.out").unlink()
     run_path = logs / "video/gpu/c1/baseline/run.json"
@@ -448,8 +533,12 @@ def test_only_runtimes_with_a_policy_are_gated_on_work_attestation(tmp_path, run
     receipt = json.loads((output / cell["receipt"]["path"]).read_text())
     assert cell["verified"] is verified and receipt["measurement_verified"] is verified
     assert result["power_verified"] is True and receipt["power_verified"] is True
-    assert ("attestation" in cell) is (runtime == "sglang")
-    assert (output / "gpu/c1/attestation.json").exists() is (runtime == "sglang")
+    assert ("attestation" in cell) is not verified
+    assert (output / "gpu/c1/attestation.json").exists() is not verified
+    assert cell["metrics"]["time_breakdown"]["engine_reported"] == {
+        "stage_median_seconds": None,
+        "unavailable_reason": no_stages,
+    }
 
 
 def test_bundle_marks_a_missing_or_short_cell_failed(tmp_path):
@@ -477,6 +566,84 @@ def test_bundle_marks_a_missing_or_short_cell_failed(tmp_path):
     assert cells[1]["status"] == "failed" and cells[1]["completion"]["valid"] == 3
     assert cells[4]["status"] == "failed" and "run" not in cells[4]
     assert any("c4: run.json missing" in f for f in result["failures"])
+
+
+READINESS = "(http GET :30283/health); see /out/77/logs/service_video-server.out"
+
+
+@pytest.mark.parametrize(
+    "source,text,failure_class,evidence",
+    [
+        ("slurm", "OUT_OF_MEMORY|0:125", "out-of-memory", "slurm state {}"),
+        ("slurm", "NODE_FAIL|1:0", "infrastructure", "slurm state {}"),
+        ("slurm", "FAILED|1:0", "unknown", None),
+        (
+            "server",
+            "torch.OutOfMemoryError: CUDA out of memory. Tried to allocate 2.00 GiB.",
+            "out-of-memory",
+            "service_video-server.out: {}",
+        ),
+        (
+            "sweep",
+            "RuntimeError: services[video-server] exited with code 1 on node before its "
+            f"readiness probe passed {READINESS}",
+            "engine-start-failed",
+            "sweep_77.log: {}",
+        ),
+        (
+            "sweep",
+            f"RuntimeError: services[video-server] on node was not ready within 1800s {READINESS}",
+            "engine-start-timeout",
+            "sweep_77.log: {}",
+        ),
+        (
+            "timed_out",
+            "attempt timed out; server completion may be unknown",
+            "request-timeout",
+            "c1 measurement-r001-c004: timed_out: {}",
+        ),
+        (
+            "provider_failed",
+            "provider job reported failed; provider text omitted",
+            "request-failed",
+            "c1 measurement-r001-c004: provider_failed: {}",
+        ),
+        ("invalid_media", None, "invalid-media", "c1 measurement-r001-c004: invalid_media"),
+    ],
+)
+def test_failed_bundle_names_its_failure_class_from_evidence_on_disk(
+    tmp_path, source, text, failure_class, evidence
+):
+    logs, workspace = _native_job(tmp_path, concurrencies=(1,))
+    run = _run(1, valid=3)
+    if source == "slurm":
+        job = {"job_id": "77", "state": "failed", "raw": text, "alloc_tres": None}
+        (logs / "power/native-job-status.json").write_text(json.dumps(job))
+    elif source == "server":
+        with (logs / "service_video-server.out").open("a") as stream:
+            stream.write(text + "\n")
+    elif source == "sweep":
+        (logs / "sweep_77.log").write_text(f"ERROR Error during sweep\n{text}\n")
+    else:
+        slot = {"slot_id": "measurement-r001-c004", "phase": "measurement", "attempted": True}
+        run["records"].append({**slot, "status": "failed", "outcome": source, "error": text})
+    (logs / "video/gpu/c1/baseline/run.json").write_text(json.dumps(run))
+    output = tmp_path / "h3-results"
+    result = srt_bundle.build_bundle(
+        video_dir=logs / "video",
+        power_dir=logs / "power",
+        server_log=logs / "service_video-server.out",
+        precision="bf16",
+        workspace=workspace,
+        result_filename="r",
+        concurrencies=[1],
+        output=output,
+        environ={"PATH": os.environ["PATH"], "GITHUB_SHA": "b" * 40},
+    )
+    failure = {"class": failure_class, "evidence": evidence and evidence.format(text)}
+    assert result["status"] == "failed"
+    assert json.loads((output / "ci.json").read_text())["failure"] == failure
+    assert json.loads((output / "serving-smoke.json").read_text())["failure"] == failure
 
 
 def test_bundle_refuses_an_unknown_executed_commit(tmp_path):
@@ -600,6 +767,7 @@ def test_reuse_validates_every_selected_native_deployment_and_preserves_checkout
             }
             for name in expected
         ],
+        "not_run": None,
     }
     with pytest.raises(ValueError, match="trusted run/head"):
         validate_video_artifacts(artifacts, run_id="124", run_attempt="2", head_sha="c" * 40)
@@ -636,6 +804,7 @@ def test_startup_failure_preserves_declared_plan_and_engine_identity(tmp_path, s
     manifest = json.loads((output / "manifest.json").read_text())
     matrix = json.loads((output / "serving-smoke.json").read_text())
     assert result["status"] == "failed" and result["power_verified"] is False
+    assert matrix["failure"] == {"class": "not-submitted", "evidence": "no Slurm job was recorded"}
     assert {key: manifest[key] for key in identity} == identity
     assert manifest["workload_size"] == staged_size.get("workload_size")
     assert matrix["engine"] == identity["engine"] and matrix["plan"] == identity["workload_plan"]
@@ -705,6 +874,14 @@ def test_reuse_requires_an_attestation_unless_the_framework_is_exempt(tmp_path):
 
     identity = {"run_id": "123", "run_attempt": "2", "head_sha": "c" * 40}
     exempt = _sweep(tmp_path / "exempt", framework="vllm-omni")
+    # Sealed before vLLM-Omni had a policy: no attestation.
+    for bundle in exempt.glob("h3-results-*"):
+        matrix_path = bundle / "serving-smoke.json"
+        matrix = json.loads(matrix_path.read_text())
+        for cell in matrix["cells"]:
+            del cell["attestation"]
+        matrix_path.write_text(json.dumps(matrix))
+        _reseal(bundle)
     assert len(validate_video_artifacts(exempt, **identity)["artifacts"]) == 2
     with pytest.raises(ValueError, match="missing engine work attestation"):
         validate_video_artifacts(_sweep(tmp_path / "unknown", framework="unlisted"), **identity)
@@ -757,8 +934,10 @@ def test_reuse_requires_the_merged_video_rows_to_be_the_swept_rows(tmp_path, fau
     first, second = sweep["matrix"]["single_node"]["video"]
     plan = tmp_path / "plan.json"
 
+    not_run = [{"cluster": "h100", "gpus": 1, "reason": "exceeds-gpu-memory"}]
+
     def validate(single_node):
-        plan.write_text(json.dumps({"single_node": single_node}))
+        plan.write_text(json.dumps({"single_node": single_node, "video_not_run": not_run}))
         return validate_video_artifacts(
             artifacts,
             run_id="123",
@@ -768,7 +947,8 @@ def test_reuse_requires_the_merged_video_rows_to_be_the_swept_rows(tmp_path, fau
         )
 
     planned = {"video": [second, first], "8k1k": [{"exp-name": "llm"}]}
-    assert len(validate(planned)["artifacts"]) == 2
+    selection = validate(planned)
+    assert len(selection["artifacts"]) == 2 and selection["not_run"] == not_run
     changed = {**second, "recipe-fingerprint": "3" * 64}
     merged = {
         "recipe": {"video": [first, changed]},

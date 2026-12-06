@@ -45,6 +45,7 @@ class Fields(Enum):
     ISL = "isl"
     OSL = "osl"
     SEARCH_SPACE = "search-space"
+    NOT_RUN = "not-run"
     SPEC = "spec"
     GPUS = "gpus"
 
@@ -916,6 +917,28 @@ class VideoGenerationSearchSpaceEntry(BaseModel):
     conc_list: VideoConcList = Field(alias=Fields.CONC_LIST.value)
 
 
+class VideoNotRun(BaseModel):
+    """One GPU count a video config deliberately does not run, and why."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    gpus: int = Field(gt=0, strict=True)
+    reason: Literal["exceeds-gpu-memory", "exceeds-request-time-limit", "unsupported-by-engine"]
+    note: str = Field(min_length=1)
+
+
+class VideoNotRunEntry(VideoNotRun):
+    """A plan's copy of one declaration, naming its deployment as a video result names its cell."""
+
+    model: str
+    precision: str
+    framework: str
+    # A plan object holding both runner and framework is a job to scheduler_facts.
+    cluster: str
+    spec: VideoSpec
+    video_set: VideoSet = Field(alias="set")
+
+
 class VideoGenerationConfig(BaseModel):
     """One selected set of the video YAML workload and the deployments that serve it."""
 
@@ -924,6 +947,18 @@ class VideoGenerationConfig(BaseModel):
     spec: VideoSpec
     video_set: VideoSet = Field(alias="set")
     search_space: list[VideoGenerationSearchSpaceEntry] = Field(alias=Fields.SEARCH_SPACE.value)
+    not_run: list[VideoNotRun] = Field(default_factory=list, alias=Fields.NOT_RUN.value)
+
+    @model_validator(mode="after")
+    def not_run_is_never_scheduled(self) -> Self:
+        """Raise ValueError when a GPU count is declared not run twice, or is also scheduled."""
+        declared = [entry.gpus for entry in self.not_run]
+        scheduled = sorted({entry.gpus for entry in self.search_space}.intersection(declared))
+        if scheduled:
+            raise ValueError(f"'not-run' lists GPU counts 'search-space' schedules: {scheduled}")
+        if len(set(declared)) != len(declared):
+            raise ValueError(f"'not-run' lists a GPU count twice: {declared}")
+        return self
 
 
 class SingleNodeScenarios(BaseModel):
@@ -1359,6 +1394,7 @@ class ChangelogMatrixEntry(BaseModel):
     agentic_evals: list[SingleNodeAgenticMatrixEntry] = Field(default_factory=list)
     multinode_evals: list[MultiNodeMatrixEntry] = Field(default_factory=list)
     multinode_agentic_evals: list[MultiNodeAgenticMatrixEntry] = Field(default_factory=list)
+    video_not_run: list[VideoNotRunEntry] = Field(default_factory=list)
     changelog_metadata: ChangelogMetadata
 
 

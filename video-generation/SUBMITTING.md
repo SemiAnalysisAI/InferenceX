@@ -136,7 +136,13 @@ Inspect the run's artifacts:
 - Each cell's `gpu/c*/attestation.json` checks, from the engine's own startup
   arguments and log, that every request ran the declared shape, seed, and denoising
   steps without step caching, quantization, LoRA, or sparse attention. A failed
-  attestation leaves the cell unverified.
+  attestation leaves the cell unverified. A vLLM-Omni log shows less: its attestation
+  checks quantization and each request, and lists the rest under `server.declared_only`.
+- Each cell's `metrics.time_breakdown` in `serving-smoke.json` says where a clip's
+  time goes, by source: client-measured segment medians, the engine's own stage
+  timers (null with a reason when the engine's log carries none; they do not sum to
+  the client latency), and the cold start, with the warmup clip's time to set against
+  the cell's `metrics.client_ready_p50_seconds`. It gates nothing.
 
 Never hand-edit a bundle to make its result eligible. If a deployment fails, see
 [Troubleshoot a run](#troubleshoot-a-run).
@@ -190,7 +196,8 @@ clip stays unscored.
 During execution, the native `recipe.lock.yaml` and the scheduler job record identify
 the submitted configuration. Inspect `logs/video/server/launch.json` for the actual
 argv, environment, and assigned GPU UUIDs. `spec.json` retains the selected model
-and workload. Service startup failures are in `logs/service_video-server.out` and
+and workload, the layout that argv deploys (`deployment`; its `gpu_factors` multiply
+to the GPU count) and each GPU's model, memory and driver (`gpu_hardware`). Service startup failures are in `logs/service_video-server.out` and
 `logs/sweep_<job>.log`. Client failures remain in each cell's `baseline/run.json`.
 Native power failures retain `power-validation.json`. When you report a problem,
 keep the run ID, attempt, source head, executed checkout, recipe fingerprint, and

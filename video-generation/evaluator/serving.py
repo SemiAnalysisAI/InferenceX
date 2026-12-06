@@ -31,22 +31,47 @@ def _peak_in_flight(run: dict) -> int:
     return peak
 
 
+# A tail percentile is published only when the sample can bound it: the largest of n
+# independent values lies above the q-quantile with probability 1 - q**n, so below the
+# floor not even the sample maximum is a 95% upper bound for it (29 values for P90, 59 for P95).
+TAIL_CONFIDENCE = 0.95
+TAILS = {"p90": 0.9, "p95": 0.95}
+
+
 def _quantiles(ordered: list) -> dict:
+    count = len(ordered)
+    floors = {
+        name: math.ceil(math.log(1 - TAIL_CONFIDENCE) / math.log(q)) for name, q in TAILS.items()
+    }
     return {
         "p50": statistics.median(ordered) if ordered else None,
-        "p90": ordered[math.ceil(len(ordered) * 0.9) - 1] if len(ordered) >= 10 else None,
-        "p95": ordered[math.ceil(len(ordered) * 0.95) - 1] if len(ordered) >= 20 else None,
+        **{
+            name: ordered[math.ceil(count * q) - 1] if count >= floors[name] else None
+            for name, q in TAILS.items()
+        },
+        "withheld": {
+            name: {"reason": "sample_count_below_floor", "sample_floor": floor}
+            for name, floor in floors.items()
+            if count < floor
+        },
     }
+
+
+def valid_measured(run: dict) -> list[dict]:
+    """The measured requests whose media passed the technical contract."""
+    return [
+        r
+        for r in run["records"]
+        if r["phase"] == "measurement"
+        and r["status"] == "succeeded"
+        and (r.get("media") or {}).get("valid") is True
+    ]
 
 
 def summarize(run: dict) -> dict:
     load = run["configuration"]["serving"]
     records = [r for r in run["records"] if r["phase"] == "measurement"]
-    valid = [
-        r
-        for r in records
-        if r["status"] == "succeeded" and (r.get("media") or {}).get("valid") is True
-    ]
+    valid = valid_measured(run)
     values = [r.get("submit_to_media_seconds") for r in valid]
     complete = bool(values) and all(_finite(value) and value >= 0 for value in values)
     values = sorted(values) if complete else []
@@ -61,7 +86,7 @@ def summarize(run: dict) -> dict:
             "valid_clip_count": len(valid),
             "population": "technically valid measured requests; failures remain in completion counts",
             **_quantiles(values),
-            "quantile_method": "nearest_rank for P90/P95; sample floors 10/20 are not statistical qualification",
+            "quantile_method": "nearest_rank; P90/P95 need 1 - q**n >= 0.95, else null and named in withheld",
         },
         "submitted": sum(r["attempted"] for r in records),
         "outcomes": {
@@ -82,6 +107,9 @@ def summarize(run: dict) -> dict:
         if wall > 0
         else None,
         "peak_client_in_flight": _peak_in_flight(run),
+        # Decoded clip length: null unless every valid clip decoded to the same length.
+        "delivered_clip_seconds": durations[0] if seconds and len(set(durations)) == 1 else None,
+        "valid_video_seconds": seconds,
         "valid_video_seconds_per_second": seconds / wall
         if seconds is not None and wall > 0
         else None,
