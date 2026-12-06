@@ -157,7 +157,6 @@ def test_digest_guard_keeps_referenced_files_and_members_unchanged(tmp_path, cap
     )
 
 
-# Parallel redaction: chunks of whole lines on workers must give the bytes of one whole-text pass.
 PARALLEL_TEXTS = {
     "vectors": "\n".join(case["input"] for case in VECTORS["cases"]) + "\n",
     "streamed": "".join(text for text, _ in STREAMED.values()),
@@ -190,6 +189,7 @@ def thread_workers(monkeypatch):
 def test_parallel_chunks_match_the_whole_text(
     monkeypatch, tmp_path, name, chunk_bytes, lookback_bytes
 ):
+    """Chunks of whole lines on workers give the bytes of one whole-text pass."""
     text = PARALLEL_TEXTS[name]
     monkeypatch.setattr(redact, "_CHUNK_BYTES", chunk_bytes)
     monkeypatch.setattr(redact, "_LOOKBACK_BYTES", lookback_bytes)
@@ -262,3 +262,51 @@ def test_broken_worker_pool_falls_back_to_serial(monkeypatch, tmp_path, capsys):
     assert path.read_text() == "listen ***REDACTED***:8000\n"
     assert "continuing serially" in capsys.readouterr().out
     assert redact._WORKERS.serial_only
+
+
+def test_pool_that_cannot_start_falls_back_to_serial(monkeypatch, tmp_path, capsys):
+    def refuse(*args, **kwargs):
+        raise NotImplementedError("no sem_open")
+
+    monkeypatch.setattr(redact, "_PARALLEL_BYTES", 1)
+    monkeypatch.setenv("INFX_REDACT_JOBS", "4")
+    monkeypatch.setattr(redact.concurrent.futures, "ProcessPoolExecutor", refuse)
+    monkeypatch.setattr(redact._WORKERS, "serial_only", False)
+    path = tmp_path / "server.log"
+    path.write_text("listen 203.0.113.9:8000\n")
+
+    assert redact.main([str(path)]) == 0
+
+    assert path.read_text() == "listen ***REDACTED***:8000\n"
+    assert "continuing serially" in capsys.readouterr().out
+
+
+def test_full_disk_on_the_scratch_copy_falls_back_to_streaming(monkeypatch, tmp_path, capsys):
+    def full(*args, **kwargs):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(redact, "_PARALLEL_BYTES", 1)
+    monkeypatch.setattr(redact._WORKERS, "pool", ThreadPoolExecutor(2))
+    monkeypatch.setattr(redact._WORKERS, "jobs", 2)
+    monkeypatch.setattr(redact._WORKERS, "serial_only", False)
+    monkeypatch.setattr(redact, "_scratch_copy", full)
+    path = tmp_path / "eval.jsonl.gz"
+    path.write_bytes(gzip.compress(b'{"MASTER_ADDR": "198.51.100.4"}\n'))
+
+    assert redact.main([str(path)]) == 0
+
+    assert gzip.decompress(path.read_bytes()) == b'{"MASTER_ADDR": "***REDACTED***"}\n'
+    assert "continuing serially" in capsys.readouterr().out
+
+
+@pytest.mark.usefixtures("thread_workers")
+def test_long_member_names_still_redact_in_parallel(monkeypatch, tmp_path):
+    monkeypatch.setattr(redact, "_CHUNK_BYTES", 64)
+    name = "logs/" + "w" * 250
+    text = PARALLEL_TEXTS["json"].encode()
+    _tar_gz(tmp_path / "logs.tar.gz", [(name, text, 0)])
+
+    assert redact.main([str(tmp_path)]) == 0
+
+    with tarfile.open(tmp_path / "logs.tar.gz") as archive:
+        assert archive.extractfile(name).read() == redact.redact_text(text.decode()).encode()

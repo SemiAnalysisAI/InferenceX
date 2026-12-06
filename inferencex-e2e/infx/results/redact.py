@@ -641,11 +641,16 @@ class _Workers:
         self.pool: concurrent.futures.Executor | None = None
         self.jobs = 0
         self.serial_only = False
+        # Whether the file being redacted asked for workers, so a failure there is retried serially.
+        self.asked = False
 
     def executor(self) -> concurrent.futures.Executor | None:
         """The pool, or None when only one job may run."""
+        if self.serial_only:
+            return None
+        self.asked = True
         if self.pool is None:
-            jobs = 1 if self.serial_only else _jobs()
+            jobs = _jobs()
             if jobs < 2:
                 return None
             self.pool = concurrent.futures.ProcessPoolExecutor(
@@ -681,11 +686,18 @@ def _jobs() -> int:
 
 
 def _redact_file_or_serially(path: Path, digests: frozenset[str]) -> Outcome:
-    """``redact_file``, retried without workers if the worker pool breaks."""
+    """``redact_file``, retried without workers if the parallel path fails.
+
+    That covers a pool that cannot start or breaks, and a scratch copy that does not fit on disk,
+    which the serial path streams without.
+    """
+    _WORKERS.asked = False
     try:
         return redact_file(path, digests)
-    except concurrent.futures.BrokenExecutor as error:
-        print(f"::warning::redaction workers failed on {path} ({error}); continuing serially")
+    except (OSError, NotImplementedError, concurrent.futures.BrokenExecutor) as error:
+        if not _WORKERS.asked:
+            raise
+        print(f"::warning::parallel redaction failed on {path} ({error}); continuing serially")
         _WORKERS.shutdown(serial_only=True)
         return redact_file(path, digests)
 
@@ -839,9 +851,7 @@ def _redact_path(
     with source.open("rb") as handle:
         bounds = _chunks(handle, size)
     sink_start = sink.tell()
-    with tempfile.TemporaryDirectory(
-        dir=source.parent, prefix=f".{source.name}.", suffix=".parts"
-    ) as name:
+    with tempfile.TemporaryDirectory(dir=source.parent, prefix=".redact-", suffix=".parts") as name:
         parts = Path(name)
         with wrap(sink) as target:
             hinted, emailed, changed = _redact_chunks(pool, source, bounds, target, parts, True)
@@ -854,9 +864,12 @@ def _redact_path(
 
 
 @contextlib.contextmanager
-def _scratch_copy(data: IO[bytes], directory: Path, name: str) -> Iterator[Path]:
-    """``data`` copied to a temporary file in ``directory``, removed afterwards."""
-    descriptor, temp = tempfile.mkstemp(dir=directory, prefix=f".{name}.", suffix=".plain")
+def _scratch_copy(data: IO[bytes], directory: Path) -> Iterator[Path]:
+    """``data`` copied to a temporary file in ``directory``, removed afterwards.
+
+    The name is fixed and short, since tar member names can come close to NAME_MAX.
+    """
+    descriptor, temp = tempfile.mkstemp(dir=directory, prefix=".redact-", suffix=".plain")
     path = Path(temp)
     try:
         with os.fdopen(descriptor, "wb") as handle:
@@ -916,7 +929,7 @@ def _redact_member(
         return False
     data.seek(0)
     if scratch is not None and size >= _PARALLEL_BYTES and _WORKERS.executor() is not None:
-        with _scratch_copy(data, scratch, Path(label).name) as plain:
+        with _scratch_copy(data, scratch) as plain:
             if not _redact_path(plain, buffer):
                 return False
             if not digests or _file_sha256(plain) not in digests:
@@ -985,7 +998,7 @@ def redact_file(path: Path, digests: frozenset[str]) -> Outcome:
 
             if path.stat().st_size * 4 < _PARALLEL_BYTES or _WORKERS.executor() is None:
                 return _replace(path, lambda sink: _redact_stream(source, sink, compress), digests)
-            with _scratch_copy(source, path.parent, path.name) as plain:
+            with _scratch_copy(source, path.parent) as plain:
                 return _replace(path, lambda sink: _redact_path(plain, sink, compress), digests)
     with path.open("rb") as source:
         if b"\0" in source.read(_SNIFF_BYTES):
