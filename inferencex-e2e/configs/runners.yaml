@@ -680,6 +680,8 @@ clusters:
       partitions: [batch_1, batch_3]
       account: benchmark
       exclusive: false
+      # 2026-12: r01-c017 read null bytes from container files during the c448 run of SemiAnalysisAI/InferenceX run 47018623431.
+      exclude: [im-gb300-r01-c017]
       volumes:
         hf-hub-cache: {path: /data/home/sa-shared/gharunners/hf-hub-cache}
         aiperf-cache: {path: /data/home/sa-shared/gharunners/ai-perf-cache}
