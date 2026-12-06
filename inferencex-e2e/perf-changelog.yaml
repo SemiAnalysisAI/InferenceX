@@ -13874,3 +13874,13 @@
     - "Select golden DFlash2 v2 acceptance (block verification) and the greedy sampler for TokenSpeed DFLASH throughput; evals verify for real with the triton sampler, speculative sampling and block verification."
     - "Also rerun kimik3.1-fp4-mi355x-tokenspeed-agentic-dspark with its recipe unchanged, so TokenSpeed's DSpark and DFlash points publish together; an AgentX curve takes its points from a single run, whatever the spec method."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5388
+- config-keys:
+    - dsv41flash-fp4-mi300x-vllm-agentic-dspark
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Move the image from nightly-rocm100-f5d93296 to nightly-rocm101-f8d35134, pinned by digest. That nightly carries vllm-project/vllm#60731 and vllm-project/vllm#67540 for the gfx942 mono decode, vllm-project/vllm#68033 which adds the large-step MoE block, and vllm-project/vllm#72065."
+    - "Add --monokernel to the six TP8 points, which is the variant vllm-project/vllm#67540 measured on 8x MI300X. TP4 stays without it: on a 192 GB card the resident weights plus the mono kernels' repacked tile-major weight copies plus the indexer buffer leave no KV cache at 0.9 utilisation, and the measured result was -4.97 GiB. MI325X fits the same point because those cards carry 256 GB."
+    - "Apply vllm-project/vllm#72065 from its head commit 6a47e866 to cache the six flyc.jit launchers in LargeStepMoE, with the file verified by SHA256 290e0741 and 7325 bytes inside the container before the server starts. Both TP4 and TP8 get this, so the launcher fix is measured on MI300X at both tensor parallel sizes."
+    - "The curve stays at the twelve points main carries, TP8 and TP4 at concurrency 1, 2, 4, 8, 16 and 32. TP2 stays absent for the reason already recorded: a 192 GB card measured negative KV memory at TP2. Adaptive DSpark verification stays off for the reason already recorded, vllm-project/vllm#63816."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5046
