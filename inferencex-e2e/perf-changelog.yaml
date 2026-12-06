@@ -13865,6 +13865,51 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5366
 
 - config-keys:
+    - kimik3.1-fp4-mi355x-tokenspeed-agentic-dflash
+    - kimik3.1-fp4-mi355x-tokenspeed-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Add Kimi K3.1 Pro MXFP4 MI355X AgentX on TokenSpeed with the RadixArk/Kimi-K3.1-Dflash2-Preview-v2 draft at concurrency 1, 4, 8, 16, 24, 32 and 48: the draft at revision b5459bb8 as it ships (BF16) on the MLA drafter backend, five drafts per step, seven at concurrency 1 and 4 and four at 32, memory fraction 0.92 (0.95 at 1 and 4). Worker, KV cache, context, Host L2 and every point's running-request cap and prefill/decode intervals are the DSpark recipe's."
+    - "Pin the December 5 TokenSpeed 0.1.1.post20261205, ROCm 7.2 kernel 0.1.5.post20261205, kernel-amd 0.1.4.post20261205 and engine 0.1.1.post20261205 wheels by release URL and SHA256, built from lightseekorg/tokenspeed@0a2dd1893177b6852cdf41d6aebd01dfb40bb389, the first nightly with lightseekorg/tokenspeed PR 4203; scheduler 0.1.58 and tokenspeed-smg 1.16.0.post20261204. The runner image and checkpoint revision are the DSpark entry's."
+    - "Select golden DFlash2 v2 acceptance (block verification) and the greedy sampler for TokenSpeed DFLASH throughput; evals verify for real with the triton sampler, speculative sampling and block verification."
+    - "Also rerun kimik3.1-fp4-mi355x-tokenspeed-agentic-dspark with its recipe unchanged, so TokenSpeed's DSpark and DFlash points publish together; an AgentX curve takes its points from a single run, whatever the spec method."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5388
+
+- config-keys:
+    - kimik3.1-fp4-gb300-dynamo-vllm-agentic-dspark-mooncake-dcp8-disagg
+    - kimik3.1-fp4-gb300-dynamo-vllm-agentic-dspark-mooncake-dep16-disagg
+    - kimik3.1-fp4-gb300-dynamo-vllm-agentic-dspark-mooncake-dep32-disagg
+    - kimik3.1-fp4-gb300-dynamo-vllm-agentic-dspark-mooncake-agg
+    - kimik3.1-fp4-gb300-llmd-vllm-agentic-dspark-mooncake-dcp8-disagg
+    - kimik3.1-fp4-gb300-llmd-vllm-agentic-dspark-mooncake-dep32-disagg
+    - kimik3.1-fp4-gb300-llmd-vllm-agentic-dspark-mooncake-agg
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Rerun Kimi K3.1 Pro AgentX on GB300 with the translation-adjusted probabilistic-block DSpark calibration from #5335."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5359
+
+- config-keys:
+    - kimik3.1-fp4-gb300-dynamo-vllm-agentic-dspark-mooncake-dep32-disagg
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Append Dynamo DEP32 1P1D c960 to #5359's Kimi K3.1 Pro GB300 AgentX curve (translation-adjusted DSpark calibration from #5335) as a 16-node variant: override_1p1d_dep32's engines with the AgentX client on the prefill head node instead of a dedicated 17th node, and remove the GB300 Slurm node exclude list so the 16-node job also fits a batch_1 partition (14 usable nodes under the list). Throughput only."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5397
+  append-only: true
+  no-evals: true
+
+- config-keys:
+    - kimik3.1-fp4-gb300-dynamo-vllm-agentic-dspark-mooncake-dcp8-disagg
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Append Dynamo hybrid 3P1D c448 to #5359's Kimi K3.1 Pro GB300 AgentX curve (translation-adjusted DSpark calibration from #5335), stacked on #5397. override_hyb4_3p1d_rerun is override_hyb4_3p1d unchanged under a new name; #5359's c448 job failed on im-gb300-r01-c017 (corrupt container files), which is now excluded. Throughput only."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5400
+  append-only: true
+  no-evals: true
+
+- config-keys:
     - kimik3.1-fp4-mi355x-vllm-agentic-disagg-mtp
   scenario-type: [agentic-coding]
   description:
