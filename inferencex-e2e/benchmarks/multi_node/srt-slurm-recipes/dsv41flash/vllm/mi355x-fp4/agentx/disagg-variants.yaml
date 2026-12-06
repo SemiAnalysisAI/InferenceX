@@ -40,7 +40,7 @@ base:
       prepare-timeout-ms: 1800000
       prometheus-port: 29100
       log-level: info
-  # Applies vllm-project/vllm#71196 and #71862 to the image's vLLM (VLLM_UPSTREAM_PRS per role).
+  # Applies vllm-project/vllm#71196, #71862 and, at concurrency 2048, #72215 to the image's vLLM (VLLM_UPSTREAM_PRS per role).
   setup_script: vllm-upstream-prs.sh
   observability:
     enabled: false
@@ -174,3 +174,20 @@ override_3p1d_c1024: &three_prefill
         kv-transfer-config: '{"kv_connector":"MultiConnector","kv_role":"kv_both","kv_connector_extra_config":{"connectors":[{"kv_connector":"MooncakeConnector","kv_role":"kv_producer","kv_connector_extra_config":{"mooncake_protocol":"rdma","num_workers":10,"canonical_kv":true}},{"kv_connector":"SimpleCPUOffloadConnector","kv_role":"kv_both","kv_connector_extra_config":{"cpu_bytes_to_use":150000000000,"lazy_offload":false,"cpu_lru_eviction":true,"canonical_kv":true}}]}}'
 
 override_3p1d_c1280: *three_prefill
+
+override_2p1d_dep4_c2048:
+  roles:
+    prefill:
+      args:
+        data-parallel-size: 4
+        kv-transfer-config: '{"kv_connector":"MultiConnector","kv_role":"kv_both","kv_connector_extra_config":{"connectors":[{"kv_connector":"MooncakeConnector","kv_role":"kv_producer","kv_connector_extra_config":{"mooncake_protocol":"rdma","num_workers":10,"canonical_kv":true}},{"kv_connector":"SimpleCPUOffloadConnector","kv_role":"kv_both","kv_connector_extra_config":{"cpu_bytes_to_use":150000000000,"lazy_offload":false,"cpu_lru_eviction":true,"canonical_kv":true}}]}}'
+      env:
+        # vllm-project/vllm#72215: libzmq's default of 1023 sockets per context caps Mooncake at 341 in-flight KV pulls per worker.
+        VLLM_UPSTREAM_PRS: 71196 71862 72215
+    decode:
+      args:
+        max-num-seqs: 128
+        # Capture sizes up to 128 requests x (1 + 5 draft tokens).
+        compilation-config: '{"cudagraph_capture_sizes":[6,12,18,24,30,36,42,48,60,72,84,96,120,144,168,192,240,288,336,384,480,576,768],"max_cudagraph_capture_size":768}'
+      env:
+        VLLM_UPSTREAM_PRS: 71196 72215
