@@ -14946,3 +14946,10 @@
   description:
     - "Update the SGLang image from v0.5.22-cu130 to v1.0.0-cu130 and declare the HiCache DRAM pool size."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5724
+
+- config-keys:
+    - h3-bf16-b200-vllm-omni-video
+  scenario-type: [video-generation]
+  description:
+    - "Update the B200 H3 BF16 video sweep from vLLM-Omni v0.32.0 to nightly 6793dedc for the H3 denoising, tiled VAE decode and worker MP4 encoding updates."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5404
