@@ -13910,9 +13910,15 @@
   no-evals: true
 
 - config-keys:
-    - dsv41flash-fp4-gb200-tokenspeed-agentic-dspark-disagg
+  - dsv41flash-fp4-gb200-tokenspeed-agentic-dspark-agg
+  - dsv41flash-fp4-gb200-tokenspeed-agentic-dspark-disagg
   scenario-type: [agentic-coding]
   description:
-    - "Add four disaggregated TokenSpeed DeepSeek-V4.1-Flash FP4 AgentX points on GB200 with CUDA nightly RC 0.1.1rc1.post20261204 from lightseekorg/tokenspeed@991bf1a (Publish nightly run 47284935687)."
-    - "Use 3/4/5 DEP4 prefill workers with one DEP16 decode worker at concurrency 3456/4992/6720, and 3 DEP4 prefill workers with one DEP32 decode worker at concurrency 3456."
+  - 'Cover both ends of the GB200 TokenSpeed DeepSeek-V4.1-Flash FP4 AgentX curve with
+    three low-latency TP4 aggregate points and four high-throughput P/D points on CUDA
+    nightly RC 0.1.1rc1.post20261204 from lightseekorg/tokenspeed@991bf1a (Publish
+    nightly run 47284935687). The TP4 points run at C4/C8/C12 with SMG active-request
+    caps of 1/2/3. The P/D points pair 3/4/5 DEP4 prefill workers with one DEP16
+    decode worker at C3456/C4992/C6720, plus a C3456 point that keeps three prefill
+    workers and uses one DEP32 decode worker.'
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5390

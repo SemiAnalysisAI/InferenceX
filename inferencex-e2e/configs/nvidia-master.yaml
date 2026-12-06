@@ -6855,6 +6855,36 @@ dsv41flash-fp4-gb200-dynamo-vllm-agentic-dspark-disagg:
           ep: 16
           dp-attn: true
 
+dsv41flash-fp4-gb200-tokenspeed-agentic-dspark-agg:
+  image: ghcr.io/lightseekorg/tokenspeed-runner:cu130-torch-2.14.0-flashinfer-0.7.6@sha256:2a75c35bf81395f4fffbc8474e07e0961c8adec0c6f36d939699c0b56c548909
+  model: deepseek-ai/DeepSeek-V4.1-Flash
+  model-prefix: dsv41flash
+  runner: cluster:gb200-nv
+  precision: fp4
+  framework: tokenspeed
+  router: { name: smg, version: 1.16.0.post20261204 }
+  multinode: true
+  disagg: false
+  srt-recipe-dir: dsv41flash/tokenspeed/gb200-fp4/agentx
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - spec-decoding: mtp
+        kv-offloading: none
+        srt-recipe: agg-variants.yaml:override_tp4_c4
+        conc-list: [4]
+        worker: { num-worker: 1, gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false }
+      - spec-decoding: mtp
+        kv-offloading: none
+        srt-recipe: agg-variants.yaml:override_tp4_c8
+        conc-list: [8]
+        worker: { num-worker: 1, gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false }
+      - spec-decoding: mtp
+        kv-offloading: none
+        srt-recipe: agg-variants.yaml:override_tp4_c12
+        conc-list: [12]
+        worker: { num-worker: 1, gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false }
+
 dsv41flash-fp4-gb200-tokenspeed-agentic-dspark-disagg:
   image: ghcr.io/lightseekorg/tokenspeed-runner:cu130-torch-2.14.0-flashinfer-0.7.6@sha256:2a75c35bf81395f4fffbc8474e07e0961c8adec0c6f36d939699c0b56c548909
   model: deepseek-ai/DeepSeek-V4.1-Flash
