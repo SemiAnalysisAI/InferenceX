@@ -1,0 +1,790 @@
+schema: 2
+
+base:
+  dynamo:
+    install: true
+    source:
+      wheel: 1.7.0.dev20261030
+    request_plane: tcp
+    sidecar: true
+    sidecar_args:
+    - --grpc-connections
+    - '8'
+    - --grpc-startup-deadline-secs
+    - '3600'
+  health_check:
+    max_attempts: 720
+    interval_seconds: 10
+  resources:
+    gpu_type: gb300
+    gpus_per_node: 4
+  engine:
+    type: trtllm
+    publish_metrics: true
+    served_model_name: GLM-5.3-NVFP4
+    numa_cpu_bind: true
+  roles:
+    prefill:
+      gpus: 4
+      env:
+        HF_HUB_OFFLINE: '1'
+        TRANSFORMERS_OFFLINE: '1'
+        TQDM_DISABLE: '1'
+        HF_HUB_DISABLE_PROGRESS_BARS: '1'
+        TLLM_LOG_LEVEL: INFO
+        TRTLLM_SERVER_DISABLE_GC: '1'
+        TRTLLM_WORKER_DISABLE_GC: '1'
+        TRTLLM_ENABLE_PDL: '1'
+        NCCL_GRAPH_MIXING_SUPPORT: '0'
+        MIMALLOC_PURGE_DELAY: '0'
+        PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
+        TRTLLM_FUSED_DSA_METADATA: '1'
+        TRTLLM_DSA_INDEXER_BF16: '1'
+        TRTLLM_SERVE_ENABLE_MSGSPEC: '1'
+        TLLM_ADP_ROUTER_MATCH_RATE_THRESHOLD: '0.10'
+        TRTLLM_KV_CACHE_TRANSFER_TIMEOUT_SEC: '600'
+        UCX_CUDA_IPC_ENABLE_MNNVL: y
+        UCX_RNDV_SCHEME: put_zcopy
+        TRTLLM_KVCACHE_SEND_BUFFER_COUNT: '1'
+        TRTLLM_KVCACHE_RECV_BUFFER_COUNT: '1'
+        DYN_TRTLLM_ENABLE_ATTENTION_DP: '1'
+        DYN_ENGINE_CONV_AFFINITY: '1'
+        DYN_TOKENIZER: fastokens
+        DYN_PUBLISH_KV_EVENTS: '0'
+        UCX_TLS: cuda_ipc,cuda_copy,sm,self,tcp
+        UCX_NET_DEVICES: enP22s22f0np0
+        NCCL_SOCKET_IFNAME: enP22s22f0np0
+        NCCL_IB_HCA: mlx5_0,mlx5_1,mlx5_2,mlx5_3
+        MPI_UCX_NET_DEVICES: enP22s22f0np0
+        MPI_UCX_TLS: tcp,sm,self
+        PMIX_MCA_gds: hash
+        OMPI_MCA_pml: ob1
+        OMPI_MCA_btl: self,tcp
+        OMPI_MCA_btl_tcp_if_include: enP22s22f0np0
+        TLLM_PROFILE_LOG_RANKS: '0'
+        DYN_TCP_RPC_HOST: enP22s22f0np0
+        DYN_TCP_RESPONSE_STREAM_HOST: enP22s22f0np0
+        DYN_EVENT_PLANE_HOST: enP22s22f0np0
+      args:
+        attention_dp_config:
+          enable_kv_cache_aware_routing: false
+          kv_cache_routing_conversation_affinity: true
+          kv_cache_routing_max_sessions: 65536
+        cache_transceiver_config:
+          agent_bounce_buffer_enable: true
+          agent_bounce_params:
+            max_average_descriptor_size: 4MB
+            min_descriptor_count: '1'
+          backend: NIXL
+          kv_cache_bounce_size_mb: 1024
+          kv_transfer_timeout_ms: 600000
+          max_tokens_in_buffer: 1048576
+          transceiver_runtime: PYTHON
+        cuda_graph_config: null
+        enable_attention_dp: true
+        enable_chunked_prefill: true
+        enable_iter_perf_stats: true
+        iter_perf_stats_interval: 40
+        kv_cache_config:
+          dtype: fp8
+          enable_block_reuse: true
+          event_buffer_max_size: 0
+          tokens_per_block: 64
+        max_batch_size: 256
+        max_num_tokens: 8192
+        max_seq_len: 1048576
+        moe_expert_parallel_size: 4
+        num_postprocess_workers: 8
+        pipeline_parallel_size: 1
+        print_iter_log: true
+        return_perf_metrics: true
+        scheduler_config:
+          capacity_scheduler_policy: MAX_UTILIZATION
+        sparse_attention_config:
+          algorithm: dsa
+          enable_heuristic_topk: true
+        speculative_config:
+          decoding_type: MTP
+          max_draft_len: 5
+        tensor_parallel_size: 4
+        trust_remote_code: true
+        stream_interval: 20
+    decode:
+      env:
+        HF_HUB_OFFLINE: '1'
+        TRANSFORMERS_OFFLINE: '1'
+        TQDM_DISABLE: '1'
+        HF_HUB_DISABLE_PROGRESS_BARS: '1'
+        TLLM_LOG_LEVEL: INFO
+        TRTLLM_SERVER_DISABLE_GC: '1'
+        TRTLLM_WORKER_DISABLE_GC: '1'
+        TRTLLM_ENABLE_PDL: '1'
+        NCCL_GRAPH_MIXING_SUPPORT: '0'
+        MIMALLOC_PURGE_DELAY: '0'
+        PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
+        TRTLLM_FUSED_DSA_METADATA: '1'
+        TRTLLM_DSA_INDEXER_BF16: '1'
+        TRTLLM_SERVE_ENABLE_MSGSPEC: '1'
+        TLLM_ADP_ROUTER_MATCH_RATE_THRESHOLD: '0.10'
+        TRTLLM_KV_CACHE_TRANSFER_TIMEOUT_SEC: '600'
+        UCX_CUDA_IPC_ENABLE_MNNVL: y
+        UCX_RNDV_SCHEME: put_zcopy
+        TRTLLM_KVCACHE_SEND_BUFFER_COUNT: '1'
+        TRTLLM_KVCACHE_RECV_BUFFER_COUNT: '1'
+        DYN_TRTLLM_ENABLE_ATTENTION_DP: '1'
+        DYN_TOKENIZER: fastokens
+        DYN_PUBLISH_KV_EVENTS: '0'
+        UCX_TLS: cuda_ipc,cuda_copy,sm,self,tcp
+        UCX_NET_DEVICES: enP22s22f0np0
+        NCCL_SOCKET_IFNAME: enP22s22f0np0
+        NCCL_IB_HCA: mlx5_0,mlx5_1,mlx5_2,mlx5_3
+        MPI_UCX_NET_DEVICES: enP22s22f0np0
+        MPI_UCX_TLS: tcp,sm,self
+        PMIX_MCA_gds: hash
+        OMPI_MCA_pml: ob1
+        OMPI_MCA_btl: self,tcp
+        OMPI_MCA_btl_tcp_if_include: enP22s22f0np0
+        DYN_TCP_RPC_HOST: enP22s22f0np0
+        DYN_TCP_RESPONSE_STREAM_HOST: enP22s22f0np0
+        DYN_EVENT_PLANE_HOST: enP22s22f0np0
+      args:
+        cache_transceiver_config:
+          backend: NIXL
+          transceiver_runtime: PYTHON
+          agent_bounce_buffer_enable: true
+          agent_bounce_params:
+            max_average_descriptor_size: 4MB
+            min_descriptor_count: '1'
+          max_tokens_in_buffer: 1048576
+          kv_transfer_timeout_ms: 600000
+          kv_cache_bounce_size_mb: 1024
+        cuda_graph_config:
+          enable_padding: true
+        trust_remote_code: true
+        kv_cache_config:
+          iteration_stats_interval: 20
+          enable_block_reuse: false
+          event_buffer_max_size: 0
+          host_cache_size: 0
+          tokens_per_block: 64
+          dtype: fp8
+        max_num_tokens: 128
+        max_seq_len: 1048576
+        moe_config:
+          use_low_precision_moe_combine: true
+        num_postprocess_workers: 4
+        pipeline_parallel_size: 1
+        print_iter_log: true
+        enable_iter_perf_stats: true
+        iter_perf_stats_interval: 40
+        return_perf_metrics: true
+        sparse_attention_config:
+          algorithm: dsa
+          enable_heuristic_topk: true
+          use_cute_dsl_paged_mqa_logits: true
+          use_cute_dsl_topk: true
+        speculative_config:
+          decoding_type: MTP
+          max_draft_len: 5
+        stream_interval: 20
+  frontend:
+    type: dynamo
+    enable_multiple_frontends: false
+    env:
+      ETCD_LEASE_TTL: '120'
+      DYN_ROUTER_QUEUE_THRESHOLD: None
+      DYN_ROUTER_TEMPERATURE: '0'
+      DYN_TOKENIZER_CACHE: '1'
+      DYN_TOKENIZER_CACHE_BYTES: '1073741824'
+      DYN_TOKENIZER: fastokens
+      DYN_TCP_REQUEST_TIMEOUT: '30'
+      DYN_LOG: warn
+      DYN_ROUTER_DECODE_ACTIVE_REQUEST_WEIGHT: '100000'
+      DYN_TCP_RPC_HOST: enP22s22f0np0
+      DYN_TCP_RESPONSE_STREAM_HOST: enP22s22f0np0
+      DYN_EVENT_PLANE_HOST: enP22s22f0np0
+    args:
+      router-mode: kv
+      no-kv-events: true
+      active-decode-blocks-threshold: None
+      active-prefill-tokens-threshold: None
+      active-prefill-tokens-threshold-frac: None
+  benchmark:
+    env:
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: trtllm_kv_cache_utilization
+      AIPERF_DYNAMO_SESSION_TIMEOUT_SECONDS: '14400'
+      SERVED_MODEL_NAME: GLM-5.3-NVFP4
+      AIPERF_HTTP_X_DYNAMO_SESSION_ID_FROM_CORRELATION_ID: 'true'
+      AIPERF_USE_DYNAMO_CONV_AWARE_ROUTING: '0'
+      AIPERF_MAX_CONTEXT_LENGTH: '1048576'
+
+override_3p1d_dep16_c512_b8_mtp6_pool:
+  name: dynamo-disagg-gb300-3p1d-dep16-c512-b8-mtp6-pool-fp8kv
+  roles:
+    prefill:
+      env:
+        UCX_TLS: rc,ud,cuda_ipc,cuda_copy,sm,self,tcp
+        UCX_CUDA_IPC_CACHE_MAX_REGIONS: '65536'
+        TRTLLM_THROWAWAY_TOPK: '1'
+        UCX_CUDA_COPY_DMABUF: 'no'
+      args:
+        kv_cache_config:
+          iteration_stats_interval: 20
+          free_gpu_memory_fraction: 0.75
+          host_cache_size: 0
+          use_kv_cache_manager_v2: true
+        moe_config:
+          backend: MEGAMOE_CUTEDSL
+        scheduler_config:
+          context_chunking_policy: EQUAL_PROGRESS
+          context_scheduling_policy: shortest_uncached_first
+          context_starvation_iterations: 64
+        speculative_config:
+          max_draft_len: 6
+        stream_interval: 60
+        disable_overlap_scheduler: false
+        prefill_cuda_graph_backend: breakable
+        prefill_capture_num_tokens:
+        - 256
+        - 512
+        - 1024
+        - 2048
+        - 3072
+        - 4096
+        - 6144
+        - 8192
+        kv_pool_config:
+          role: context
+          master_address_file: /logs/kv_pool.master.addr
+          host_memory: 206158430208
+          gpu_room: ctx
+          check: false
+          transport_parameters:
+            device_list: mlx5_0,mlx5_1,mlx5_2,mlx5_3
+            engine_config: '[T]LS=^cuda_ipc'
+      nodes: 3
+      workers: 3
+    decode:
+      env:
+        UCX_TLS: rc,ud,cuda_ipc,cuda_copy,sm,self,tcp
+        TLLM_PROFILE_LOG_RANKS: 0,4,8,12
+        UCX_CUDA_IPC_CACHE_MAX_REGIONS: '65536'
+        PYTORCH_KERNEL_CACHE_PATH: /tmp/pt_kernels
+        UCX_CUDA_COPY_DMABUF: 'no'
+      args:
+        cache_transceiver_config:
+          agent_bounce_buffer_enable: null
+          agent_bounce_params: null
+          kv_cache_bounce_size_mb: 0
+        cuda_graph_config:
+          batch_sizes:
+          - 1
+          - 2
+          - 3
+          - 4
+          - 5
+          - 6
+          - 7
+          - 8
+        kv_cache_config:
+          free_gpu_memory_fraction: 0.9
+          use_kv_cache_manager_v2: true
+        moe_config:
+          backend: MEGAMOE_CUTEDSL
+        speculative_config:
+          max_draft_len: 6
+        stream_interval: 60
+        enable_attention_dp: true
+        enable_lm_head_tp_in_adp: true
+        max_batch_size: 8
+        moe_expert_parallel_size: 16
+        tensor_parallel_size: 16
+        scheduler_config:
+          capacity_scheduler_policy: GUARANTEED_NO_EVICT
+        kv_pool_config:
+          role: generation
+          master_address_file: /logs/kv_pool.master.addr
+          host_memory: 188978561024
+          gpu_room: ctx
+          check: false
+          transport_parameters:
+            device_list: mlx5_0,mlx5_1,mlx5_2,mlx5_3
+            engine_config: '[T]LS=^cuda_ipc'
+        attention_dp_config:
+          enable_kv_balanced_admission: true
+      nodes: 4
+      workers: 1
+      gpus: 16
+  frontend:
+    env:
+      DYN_ROUTER_SESSION_AFFINITY_TTL_SECS: '14400'
+      DYN_ROUTER_SESSION_AFFINITY_MODE: soft
+    placement:
+      node: first_decode
+    router_policy_config:
+      worker_selection:
+        decode: decode-least-loaded
+        instances:
+        - name: decode-least-loaded
+          type: dynamo-two-tier-cost-fn
+          parameters:
+            balance_abs_threshold: 1
+            balance_rel_threshold: 1.1
+  benchmark:
+    placement:
+      node: last_decode
+  observability:
+    tachometer:
+      enabled: false
+
+override_4p1d_dep32_c720_b5_mtp6_pool_bounce:
+  name: dynamo-disagg-gb300-4p1d-dep32-c720-b5-mtp6-pool-fp8kv-bounce
+  roles:
+    prefill:
+      env:
+        UCX_TLS: rc,ud,cuda_ipc,cuda_copy,sm,self,tcp
+        UCX_CUDA_IPC_CACHE_MAX_REGIONS: '32768'
+        TRTLLM_THROWAWAY_TOPK: '1'
+        UCX_CUDA_COPY_DMABUF: 'no'
+      args:
+        kv_cache_config:
+          iteration_stats_interval: 20
+          free_gpu_memory_fraction: 0.75
+          host_cache_size: 0
+          use_kv_cache_manager_v2: true
+        moe_config:
+          backend: MEGAMOE_CUTEDSL
+        scheduler_config:
+          context_chunking_policy: EQUAL_PROGRESS
+          context_scheduling_policy: shortest_uncached_first
+          context_starvation_iterations: 64
+        speculative_config:
+          max_draft_len: 6
+        stream_interval: 60
+        disable_overlap_scheduler: false
+        prefill_cuda_graph_backend: breakable
+        prefill_capture_num_tokens:
+        - 256
+        - 512
+        - 1024
+        - 2048
+        - 3072
+        - 4096
+        - 6144
+        - 8192
+        kv_pool_config:
+          role: context
+          master_address_file: /logs/kv_pool.master.addr
+          host_memory: 206158430208
+          gpu_room: ctx
+          check: false
+          transport_parameters:
+            device_list: mlx5_0,mlx5_1,mlx5_2,mlx5_3
+            engine_config: '[T]LS=^cuda_ipc'
+      nodes: 4
+      workers: 4
+    decode:
+      env:
+        UCX_TLS: rc,ud,cuda_ipc,cuda_copy,sm,self,tcp
+        TLLM_PROFILE_LOG_RANKS: 0,8,16,24
+        UCX_CUDA_IPC_CACHE_MAX_REGIONS: '32768'
+        PYTORCH_KERNEL_CACHE_PATH: /tmp/pt_kernels
+        UCX_CUDA_COPY_DMABUF: 'no'
+      args:
+        # Without the bounce each new decode KV region is a fabric import, slow enough on gb300-nv to push c720's
+        # TTFT p90 over 10 s.
+        cache_transceiver_config:
+          agent_bounce_buffer_enable: true
+          agent_bounce_params:
+            max_average_descriptor_size: 4MB
+            min_descriptor_count: '1'
+          kv_cache_bounce_size_mb: 1024
+        cuda_graph_config:
+          batch_sizes:
+          - 1
+          - 2
+          - 3
+          - 4
+          - 5
+        kv_cache_config:
+          free_gpu_memory_fraction: 0.9
+          use_kv_cache_manager_v2: true
+        moe_config:
+          backend: MEGAMOE_CUTEDSL
+        speculative_config:
+          max_draft_len: 6
+        stream_interval: 60
+        enable_attention_dp: true
+        enable_lm_head_tp_in_adp: true
+        max_batch_size: 5
+        moe_expert_parallel_size: 32
+        tensor_parallel_size: 32
+        scheduler_config:
+          capacity_scheduler_policy: GUARANTEED_NO_EVICT
+        kv_pool_config:
+          role: generation
+          master_address_file: /logs/kv_pool.master.addr
+          host_memory: 188978561024
+          gpu_room: ctx
+          check: false
+          transport_parameters:
+            device_list: mlx5_0,mlx5_1,mlx5_2,mlx5_3
+            engine_config: '[T]LS=^cuda_ipc'
+        attention_dp_config:
+          enable_kv_balanced_admission: true
+      nodes: 8
+      workers: 1
+      gpus: 32
+  frontend:
+    env:
+      DYN_ROUTER_SESSION_AFFINITY_TTL_SECS: '14400'
+      DYN_ROUTER_SESSION_AFFINITY_MODE: soft
+    placement:
+      node: first_decode
+    router_policy_config:
+      worker_selection:
+        decode: decode-least-loaded
+        instances:
+        - name: decode-least-loaded
+          type: dynamo-two-tier-cost-fn
+          parameters:
+            balance_abs_threshold: 1
+            balance_rel_threshold: 1.1
+  benchmark:
+    placement:
+      node: last_decode
+  observability:
+    tachometer:
+      enabled: false
+
+override_4p1d_dep32_c720_b5_mtp6_pool:
+  name: dynamo-disagg-gb300-4p1d-dep32-c720-b5-mtp6-pool-fp8kv
+  roles:
+    prefill:
+      env:
+        UCX_TLS: rc,ud,cuda_ipc,cuda_copy,sm,self,tcp
+        UCX_CUDA_IPC_CACHE_MAX_REGIONS: '32768'
+        TRTLLM_THROWAWAY_TOPK: '1'
+        UCX_CUDA_COPY_DMABUF: 'no'
+      args:
+        kv_cache_config:
+          iteration_stats_interval: 20
+          free_gpu_memory_fraction: 0.75
+          host_cache_size: 0
+          use_kv_cache_manager_v2: true
+        moe_config:
+          backend: MEGAMOE_CUTEDSL
+        scheduler_config:
+          context_chunking_policy: EQUAL_PROGRESS
+          context_scheduling_policy: shortest_uncached_first
+          context_starvation_iterations: 64
+        speculative_config:
+          max_draft_len: 6
+        stream_interval: 60
+        disable_overlap_scheduler: false
+        prefill_cuda_graph_backend: breakable
+        prefill_capture_num_tokens:
+        - 256
+        - 512
+        - 1024
+        - 2048
+        - 3072
+        - 4096
+        - 6144
+        - 8192
+        kv_pool_config:
+          role: context
+          master_address_file: /logs/kv_pool.master.addr
+          host_memory: 206158430208
+          gpu_room: ctx
+          check: false
+          transport_parameters:
+            device_list: mlx5_0,mlx5_1,mlx5_2,mlx5_3
+            engine_config: '[T]LS=^cuda_ipc'
+      nodes: 4
+      workers: 4
+    decode:
+      env:
+        UCX_TLS: rc,ud,cuda_ipc,cuda_copy,sm,self,tcp
+        TLLM_PROFILE_LOG_RANKS: 0,8,16,24
+        UCX_CUDA_IPC_CACHE_MAX_REGIONS: '32768'
+        PYTORCH_KERNEL_CACHE_PATH: /tmp/pt_kernels
+        UCX_CUDA_COPY_DMABUF: 'no'
+      args:
+        cache_transceiver_config:
+          agent_bounce_buffer_enable: null
+          agent_bounce_params: null
+          kv_cache_bounce_size_mb: 0
+        cuda_graph_config:
+          batch_sizes:
+          - 1
+          - 2
+          - 3
+          - 4
+          - 5
+        kv_cache_config:
+          free_gpu_memory_fraction: 0.9
+          use_kv_cache_manager_v2: true
+        moe_config:
+          backend: MEGAMOE_CUTEDSL
+        speculative_config:
+          max_draft_len: 6
+        stream_interval: 60
+        enable_attention_dp: true
+        enable_lm_head_tp_in_adp: true
+        max_batch_size: 5
+        moe_expert_parallel_size: 32
+        tensor_parallel_size: 32
+        scheduler_config:
+          capacity_scheduler_policy: GUARANTEED_NO_EVICT
+        kv_pool_config:
+          role: generation
+          master_address_file: /logs/kv_pool.master.addr
+          host_memory: 188978561024
+          gpu_room: ctx
+          check: false
+          transport_parameters:
+            device_list: mlx5_0,mlx5_1,mlx5_2,mlx5_3
+            engine_config: '[T]LS=^cuda_ipc'
+        attention_dp_config:
+          enable_kv_balanced_admission: true
+      nodes: 8
+      workers: 1
+      gpus: 32
+  frontend:
+    env:
+      DYN_ROUTER_SESSION_AFFINITY_TTL_SECS: '14400'
+      DYN_ROUTER_SESSION_AFFINITY_MODE: soft
+    placement:
+      node: first_decode
+    router_policy_config:
+      worker_selection:
+        decode: decode-least-loaded
+        instances:
+        - name: decode-least-loaded
+          type: dynamo-two-tier-cost-fn
+          parameters:
+            balance_abs_threshold: 1
+            balance_rel_threshold: 1.1
+  benchmark:
+    placement:
+      node: last_decode
+  observability:
+    tachometer:
+      enabled: false
+
+override_4p1d_dep32_c640_b4_mtp6_pool:
+  name: dynamo-disagg-gb300-4p1d-dep32-c640-b4-mtp6-pool-fp8kv
+  roles:
+    prefill:
+      env:
+        UCX_TLS: rc,ud,cuda_ipc,cuda_copy,sm,self,tcp
+        UCX_CUDA_IPC_CACHE_MAX_REGIONS: '32768'
+        TRTLLM_THROWAWAY_TOPK: '1'
+        UCX_CUDA_COPY_DMABUF: 'no'
+      args:
+        kv_cache_config:
+          iteration_stats_interval: 20
+          free_gpu_memory_fraction: 0.75
+          host_cache_size: 0
+          use_kv_cache_manager_v2: true
+        moe_config:
+          backend: MEGAMOE_CUTEDSL
+        scheduler_config:
+          context_chunking_policy: EQUAL_PROGRESS
+          context_scheduling_policy: shortest_uncached_first
+          context_starvation_iterations: 64
+        speculative_config:
+          max_draft_len: 6
+        stream_interval: 60
+        disable_overlap_scheduler: false
+        prefill_cuda_graph_backend: breakable
+        prefill_capture_num_tokens:
+        - 256
+        - 512
+        - 1024
+        - 2048
+        - 3072
+        - 4096
+        - 6144
+        - 8192
+        kv_pool_config:
+          role: context
+          master_address_file: /logs/kv_pool.master.addr
+          host_memory: 206158430208
+          gpu_room: ctx
+          check: false
+          transport_parameters:
+            device_list: mlx5_0,mlx5_1,mlx5_2,mlx5_3
+            engine_config: '[T]LS=^cuda_ipc'
+      nodes: 4
+      workers: 4
+    decode:
+      env:
+        UCX_TLS: rc,ud,cuda_ipc,cuda_copy,sm,self,tcp
+        TLLM_PROFILE_LOG_RANKS: 0,8,16,24
+        UCX_CUDA_IPC_CACHE_MAX_REGIONS: '32768'
+        PYTORCH_KERNEL_CACHE_PATH: /tmp/pt_kernels
+        UCX_CUDA_COPY_DMABUF: 'no'
+      args:
+        cache_transceiver_config:
+          agent_bounce_buffer_enable: null
+          agent_bounce_params: null
+          kv_cache_bounce_size_mb: 0
+        cuda_graph_config:
+          batch_sizes:
+          - 1
+          - 2
+          - 3
+          - 4
+        kv_cache_config:
+          free_gpu_memory_fraction: 0.9
+          use_kv_cache_manager_v2: true
+        moe_config:
+          backend: MEGAMOE_CUTEDSL
+        speculative_config:
+          max_draft_len: 6
+        stream_interval: 60
+        enable_attention_dp: true
+        enable_lm_head_tp_in_adp: true
+        max_batch_size: 4
+        moe_expert_parallel_size: 32
+        tensor_parallel_size: 32
+        scheduler_config:
+          capacity_scheduler_policy: GUARANTEED_NO_EVICT
+        kv_pool_config:
+          role: generation
+          master_address_file: /logs/kv_pool.master.addr
+          host_memory: 188978561024
+          gpu_room: ctx
+          check: false
+          transport_parameters:
+            device_list: mlx5_0,mlx5_1,mlx5_2,mlx5_3
+            engine_config: '[T]LS=^cuda_ipc'
+        attention_dp_config:
+          enable_kv_balanced_admission: true
+      nodes: 8
+      workers: 1
+      gpus: 32
+  frontend:
+    env:
+      DYN_ROUTER_SESSION_AFFINITY_TTL_SECS: '14400'
+      DYN_ROUTER_SESSION_AFFINITY_MODE: soft
+    placement:
+      node: first_decode
+    router_policy_config:
+      worker_selection:
+        decode: decode-least-loaded
+        instances:
+        - name: decode-least-loaded
+          type: dynamo-two-tier-cost-fn
+          parameters:
+            balance_abs_threshold: 1
+            balance_rel_threshold: 1.1
+  benchmark:
+    placement:
+      node: last_decode
+  observability:
+    tachometer:
+      enabled: false
+
+override_1p4d_tp8_c46_b2_mtp5:
+  name: dynamo-disagg-gb300-1p4d-tp8-c46-b2-mtp5-fp8kv
+  roles:
+    prefill:
+      args:
+        kv_cache_config:
+          iteration_stats_interval: 20
+          free_gpu_memory_fraction: 0.85
+          host_cache_size: 206158430208
+        moe_config:
+          backend: CUTEDSL
+        scheduler_config:
+          context_chunking_policy: EQUAL_PROGRESS
+        disable_overlap_scheduler: true
+      nodes: 1
+      workers: 1
+    decode:
+      env:
+        TLLM_PROFILE_LOG_RANKS: '0'
+      args:
+        cuda_graph_config:
+          batch_sizes:
+          - 1
+          - 2
+        kv_cache_config:
+          free_gpu_memory_fraction: 0.8
+        moe_config:
+          backend: TRTLLM
+        enable_attention_dp: false
+        max_batch_size: 2
+        moe_expert_parallel_size: 1
+        tensor_parallel_size: 8
+        modeling_v2: auto
+      nodes: 8
+      workers: 4
+      gpus: 8
+  frontend:
+    env:
+      DYN_ROUTER_SESSION_AFFINITY_TTL_SECS: '14400'
+      DYN_ROUTER_SESSION_AFFINITY_MODE: soft
+    placement:
+      node: head
+    router_policy_config:
+      worker_selection:
+        decode: decode-least-loaded
+        instances:
+        - name: decode-least-loaded
+          type: dynamo-two-tier-cost-fn
+          parameters:
+            balance_abs_threshold: 1
+            balance_rel_threshold: 1.1
+  benchmark:
+    placement:
+      node: head
+  observability:
+    tachometer:
+      enabled: false
+
+override_1p4d_tp8_c30_b1_mtp5_si60:
+  name: dynamo-disagg-gb300-1p4d-tp8-c30-b1-mtp5-si60-fp8kv
+  roles:
+    prefill:
+      args:
+        disable_overlap_scheduler: false
+        kv_cache_config:
+          free_gpu_memory_fraction: 0.85
+          host_cache_size: 137438953472
+        moe_config:
+          backend: CUTEDSL
+        stream_interval: 60
+      nodes: 1
+      workers: 1
+    decode:
+      env:
+        TLLM_PROFILE_LOG_RANKS: '0'
+      args:
+        cuda_graph_config:
+          batch_sizes:
+          - 1
+        kv_cache_config:
+          free_gpu_memory_fraction: 0.8
+        moe_config:
+          backend: TRTLLM
+        stream_interval: 60
+        enable_attention_dp: false
+        max_batch_size: 1
+        moe_expert_parallel_size: 1
+        tensor_parallel_size: 8
+        modeling_v2: auto
+      nodes: 8
+      workers: 4
+      gpus: 8
+  frontend:
+    env:
+      DYN_TOKENIZER_CACHE_BYTES: '8000000000'
+    placement:
+      node: head
+  benchmark:
+    placement:
+      node: head
