@@ -5321,6 +5321,133 @@ glm5.2-fp4-gb300-dynamo-trt-agentic-disagg-mtp:
           ep: 8
           dp-attn: true
 
+# GLM-5.3 (nvidia/GLM-5.3-NVFP4) GB300 Dynamo TensorRT-LLM AgentX: six points measured on gb300-nv with TTFT p90
+# under 10 s (3600 s, 0 errors each), on the public TensorRT-LLM release glm5.3-1.4.0rc5.dev202612011737
+# (095d87ef8f5402c8e436749da04f4b0d28d086bd). Expected (x = 1000 / ITL p90, tok/s/GPU, TTFT p90, E2E p90):
+#   c480 3 DEP4 + DEP16 b8, MTP 6             161.0 / 90,910 / 7.42 s / 22.27 s
+#   c720 4 DEP4 + DEP32 b5, MTP 6, bounce on   185.5 / 80,352 / 8.83 s / 21.96 s
+#   c640 4 DEP4 + DEP32 b5, MTP 6             200.0 / 75,409 / 8.11 s / 19.77 s
+#   c512 4 DEP4 + DEP32 b4, MTP 6             210.5 / 61,054 / 7.92 s / 17.93 s
+#   c46  1 DEP4 + 4 TP8 b2, MTP 5, SI 20      408.1 /  9,526 / 3.87 s /  8.92 s
+#   c30  1 DEP4 + 4 TP8 b1, MTP 5             574.0 /  6,012 / 6.55 s / 10.48 s
+glm5.3-fp4-gb300-dynamo-trt-agentic-disagg-mtp-fp8kv:
+  image: nvcr.io/nvidia/tensorrt-llm/release:glm5.3-1.4.0rc5.dev202612011737@sha256:fb77e228e154560a4d4c6b524585a00c9cb34c055f9bd357e483675ec4706ca4
+  model: nvidia/GLM-5.3-NVFP4
+  model-prefix: glm5.3
+  runner: cluster:gb300-nv
+  precision: fp4
+  framework: dynamo-trt
+  router: { name: dynamo-router, version: "1.7.0.dev20261030" }
+  kv-p2p-transfer: nixl
+  multinode: true
+  disagg: true
+  srt-recipe-dir: glm5.3/trtllm/gb300-fp4/agentx
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - spec-decoding: mtp
+        conc-list: [480]
+        kv-offloading: dram
+        kv-offload-backend: { name: native, version: "1.4.0rc5+g095d87ef" }
+        srt-recipe: dynamo-trt-disagg-variants.yaml:override_3p1d_dep16_c512_b8_mtp6_pool
+        prefill:
+          num-worker: 3
+          gpus-per-worker: 4
+          tp: 4
+          ep: 4
+          dp-attn: true
+        decode:
+          num-worker: 1
+          gpus-per-worker: 16
+          tp: 16
+          ep: 16
+          dp-attn: true
+      - spec-decoding: mtp
+        conc-list: [720]
+        kv-offloading: dram
+        kv-offload-backend: { name: native, version: "1.4.0rc5+g095d87ef" }
+        srt-recipe: dynamo-trt-disagg-variants.yaml:override_4p1d_dep32_c720_b5_mtp6_pool_bounce
+        prefill:
+          num-worker: 4
+          gpus-per-worker: 4
+          tp: 4
+          ep: 4
+          dp-attn: true
+        decode:
+          num-worker: 1
+          gpus-per-worker: 32
+          tp: 32
+          ep: 32
+          dp-attn: true
+      - spec-decoding: mtp
+        conc-list: [640]
+        kv-offloading: dram
+        kv-offload-backend: { name: native, version: "1.4.0rc5+g095d87ef" }
+        srt-recipe: dynamo-trt-disagg-variants.yaml:override_4p1d_dep32_c720_b5_mtp6_pool
+        prefill:
+          num-worker: 4
+          gpus-per-worker: 4
+          tp: 4
+          ep: 4
+          dp-attn: true
+        decode:
+          num-worker: 1
+          gpus-per-worker: 32
+          tp: 32
+          ep: 32
+          dp-attn: true
+      - spec-decoding: mtp
+        conc-list: [512]
+        kv-offloading: dram
+        kv-offload-backend: { name: native, version: "1.4.0rc5+g095d87ef" }
+        srt-recipe: dynamo-trt-disagg-variants.yaml:override_4p1d_dep32_c640_b4_mtp6_pool
+        prefill:
+          num-worker: 4
+          gpus-per-worker: 4
+          tp: 4
+          ep: 4
+          dp-attn: true
+        decode:
+          num-worker: 1
+          gpus-per-worker: 32
+          tp: 32
+          ep: 32
+          dp-attn: true
+      - spec-decoding: mtp
+        conc-list: [46]
+        kv-offloading: dram
+        kv-offload-backend: { name: native, version: "1.4.0rc5+g095d87ef" }
+        srt-recipe: dynamo-trt-disagg-variants.yaml:override_1p4d_tp8_c46_b2_mtp5
+        prefill:
+          num-worker: 1
+          gpus-per-worker: 4
+          tp: 4
+          ep: 4
+          dp-attn: true
+        decode:
+          num-worker: 4
+          gpus-per-worker: 8
+          tp: 8
+          ep: 1
+          dp-attn: false
+      - spec-decoding: mtp
+        conc-list: [30]
+        kv-offloading: dram
+        kv-offload-backend: { name: native, version: "1.4.0rc5+g095d87ef" }
+        srt-recipe: dynamo-trt-disagg-variants.yaml:override_1p4d_tp8_c30_b1_mtp5_si60
+        prefill:
+          num-worker: 1
+          gpus-per-worker: 4
+          tp: 4
+          ep: 4
+          dp-attn: true
+        decode:
+          num-worker: 4
+          gpus-per-worker: 8
+          tp: 8
+          ep: 1
+          dp-attn: false
+
 glm5.3flash-fp8-gb300-sglang-agentic-mtp:
   image: lmsysorg/sglang:v0.5.22-cu130@sha256:e3a4f06001a29542fc4a8638536d9ffc5eb9c9942b08603c09b19a56eae4a1ae
   model: zai-org/GLM-5.3-Flash
