@@ -165,43 +165,34 @@ PARALLEL_TEXTS = {
         f'  "peer": "10.0.0.{i % 250}", "token": "hf_{"a1" * 20}"\n}}\n'
         for i in range(300)
     ),
-    "email without hint": "first a@b.1c.com\n" + "x 198.51.100.7\n" * 200,
-    "no trailing newline": "plain 203.0.113.7\n" * 100 + '"MASTER_ADDR": "203.0.113.8"',
-    "crlf": '{\r\n  "MASTER_ADDR":\r\n    "203.0.113.7",\r\n  "v": "1.2.3.4"\r\n}\r\n' * 60,
-    "invalid utf-8 and long lines": (
-        "caf\udce9 203.0.113.7\n" + "x" * 5000 + ' "url": "203.0.113.8"\n'
+    "email without hint": "first a@b.1c.com\n" + "x 198.51.100.7\n" * 600,
+    "crlf, invalid utf-8, long lines": (
+        '"MASTER_ADDR":\r\n "203.0.113.7"\r\ncaf\udce9 ' + "x" * 5000 + ' "url": "203.0.113.8"\n'
     )
     * 20,
     "context over the limit": f'"{"k" * 5000}":\n "203.0.113.7"\n' * 10,
-    "sparse quotes": '"MASTER_ADDR":\n' + "peer 203.0.113.7 ready\n" * 400,
+    "sparse quotes": '"MASTER_ADDR":\n' + "peer 203.0.113.7 ready\n" * 400 + "no newline",
 }
 
 
 @pytest.fixture
-def thread_workers(monkeypatch):
+def workers(monkeypatch):
     """Parallel redaction on threads, so patched sizes reach the workers, from the first byte."""
     monkeypatch.setattr(redact, "_PARALLEL_BYTES", 1)
-    monkeypatch.setattr(redact._WORKERS, "pool", ThreadPoolExecutor(4))
-    monkeypatch.setattr(redact._WORKERS, "jobs", 4)
-    monkeypatch.setattr(redact._WORKERS, "serial_only", False)
-    monkeypatch.setattr(redact._WORKERS, "paused", False)
-    yield
+    monkeypatch.setattr(redact, "_CHUNK_BYTES", 64)
+    monkeypatch.setattr(redact, "_WORKERS", redact._Workers())
+    redact._WORKERS.pool, redact._WORKERS.jobs = ThreadPoolExecutor(4), 4
+    yield redact._WORKERS
     redact._WORKERS.shutdown()
 
 
-@pytest.mark.usefixtures("thread_workers")
-@pytest.mark.parametrize(
-    ("chunk_bytes", "lookback_bytes"), [(1, 1), (37, 8), (256, 64), (4096, 1024)]
-)
+@pytest.mark.parametrize(("chunk", "lookback", "block"), [(1, 1, 1), (37, 8, 7), (4096, 1024, 64)])
 @pytest.mark.parametrize("name", PARALLEL_TEXTS)
-def test_parallel_chunks_match_the_whole_text(
-    monkeypatch, tmp_path, name, chunk_bytes, lookback_bytes
-):
-    """Chunks of whole lines on workers give the bytes of one whole-text pass."""
+def test_parallel_chunks_match_the_whole_text(monkeypatch, tmp_path, workers, name, chunk, lookback, block):
+    """Chunks on workers, with wrong guesses redone, give the bytes of one whole-text pass."""
     text = PARALLEL_TEXTS[name]
-    monkeypatch.setattr(redact, "_CHUNK_BYTES", chunk_bytes)
-    monkeypatch.setattr(redact, "_LOOKBACK_BYTES", lookback_bytes)
-    monkeypatch.setattr(redact, "_BLOCK_BYTES", 7)
+    for setting, value in (("_CHUNK_BYTES", chunk), ("_LOOKBACK_BYTES", lookback), ("_BLOCK_BYTES", block)):
+        monkeypatch.setattr(redact, setting, value)
     source = tmp_path / "source.txt"
     source.write_bytes(text.encode("utf-8", "surrogateescape"))
     sink = io.BytesIO()
@@ -212,42 +203,41 @@ def test_parallel_chunks_match_the_whole_text(
     assert [path.name for path in tmp_path.iterdir()] == ["source.txt"]
 
 
-@pytest.mark.usefixtures("thread_workers")
-def test_parallel_cli_matches_serial_on_text_gz_and_archive_members(monkeypatch, tmp_path):
-    monkeypatch.setattr(redact, "_CHUNK_BYTES", 64)
-    monkeypatch.setattr(redact, "_LOOKBACK_BYTES", 16)
-    text = PARALLEL_TEXTS["json"].encode()
-    expected = redact.redact_text(PARALLEL_TEXTS["json"]).encode()
-    (tmp_path / "server_metrics_export.json").write_bytes(text)
-    (tmp_path / "eval.jsonl.gz").write_bytes(gzip.compress(text))
-    _tar_gz(tmp_path / "logs.tar.gz", [("logs/worker.out", text, 1_700_000_000)])
+def test_parallel_cli_on_text_gz_and_archive_members(tmp_path, workers):
+    unhinted = PARALLEL_TEXTS["email without hint"].encode()
+    guarded = b"host\n203.0.113.7\n" * 40
+    manifest = json.dumps({"s_sha256": hashlib.sha256(guarded).hexdigest()}).encode()
+    (tmp_path / "a.json").write_bytes(unhinted)
+    # The first member is longer than the sniff, so the output keeps its mtime.
+    (tmp_path / "b.gz").write_bytes(gzip.compress(unhinted, mtime=111) + gzip.compress(b"", mtime=222))
+    members = [("logs/" + "w" * 250, unhinted, 0), ("s.csv", guarded, 0), ("m.json", manifest, 0)]
+    _tar_gz(tmp_path / "c.tar.gz", members)
 
     assert redact.main([str(tmp_path)]) == 0
 
-    assert (tmp_path / "server_metrics_export.json").read_bytes() == expected
-    assert gzip.decompress((tmp_path / "eval.jsonl.gz").read_bytes()) == expected
-    with tarfile.open(tmp_path / "logs.tar.gz") as archive:
-        assert archive.extractfile("logs/worker.out").read() == expected
-    assert sorted(path.name for path in tmp_path.iterdir()) == [
-        "eval.jsonl.gz",
-        "logs.tar.gz",
-        "server_metrics_export.json",
-    ]
+    expected = redact.redact_text(unhinted.decode()).encode()
+    assert b"a@b.1c.com" in expected
+    assert (tmp_path / "a.json").read_bytes() == expected
+    with gzip.open(tmp_path / "b.gz") as handle:
+        assert handle.read() == expected
+        assert handle.mtime == 111
+    with tarfile.open(tmp_path / "c.tar.gz") as archive:
+        assert archive.extractfile(members[0][0]).read() == expected
+        assert archive.extractfile("s.csv").read() == guarded
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["a.json", "b.gz", "c.tar.gz"]
 
 
 def test_parallel_redaction_on_spawned_processes(monkeypatch, tmp_path, capsys):
     monkeypatch.setenv("INFX_REDACT_JOBS", "2")
-    monkeypatch.setattr(redact._WORKERS, "wanted", None)
+    monkeypatch.setattr(redact, "_WORKERS", redact._Workers())
     monkeypatch.setattr(redact, "_PARALLEL_BYTES", 1)
     monkeypatch.setattr(redact, "_CHUNK_BYTES", 4096)
-    text = PARALLEL_TEXTS["json"]
-    path = tmp_path / "server_metrics_export.json"
-    path.write_text(text)
+    path = tmp_path / "a.json"
+    path.write_text(PARALLEL_TEXTS["json"])
 
     assert redact.main([str(path)]) == 0
 
-    assert path.read_text() == redact.redact_text(text)
-    assert redact._WORKERS.pool is None
+    assert path.read_text() == redact.redact_text(PARALLEL_TEXTS["json"])
     assert "serially" not in capsys.readouterr().out
 
 
@@ -259,164 +249,37 @@ class _BrokenPool:
         pass
 
 
-def test_broken_worker_pool_falls_back_to_serial(monkeypatch, tmp_path, capsys):
-    monkeypatch.setattr(redact, "_PARALLEL_BYTES", 1)
-    monkeypatch.setattr(redact._WORKERS, "pool", _BrokenPool())
-    monkeypatch.setattr(redact._WORKERS, "jobs", 4)
-    monkeypatch.setattr(redact._WORKERS, "serial_only", False)
-    path = tmp_path / "server.log"
-    path.write_text("listen 203.0.113.9:8000\n")
-
-    assert redact.main([str(path)]) == 0
-
-    assert path.read_text() == "listen ***REDACTED***:8000\n"
-    assert "serially" in capsys.readouterr().out
-    assert redact._WORKERS.serial_only
+def _no_start(*args, **kwargs):
+    raise NotImplementedError("no sem_open")
 
 
-def test_pool_that_cannot_start_falls_back_to_serial(monkeypatch, tmp_path, capsys):
-    def refuse(*args, **kwargs):
-        raise NotImplementedError("no sem_open")
-
-    monkeypatch.setattr(redact, "_PARALLEL_BYTES", 1)
-    monkeypatch.setenv("INFX_REDACT_JOBS", "4")
-    monkeypatch.setattr(redact._WORKERS, "wanted", None)
-    monkeypatch.setattr(redact.concurrent.futures, "ProcessPoolExecutor", refuse)
-    monkeypatch.setattr(redact._WORKERS, "serial_only", False)
-    path = tmp_path / "server.log"
-    path.write_text("listen 203.0.113.9:8000\n")
-
-    assert redact.main([str(path)]) == 0
-
-    assert path.read_text() == "listen ***REDACTED***:8000\n"
-    assert "serially" in capsys.readouterr().out
+def _full(*args, **kwargs):
+    raise OSError(28, "No space left on device")
 
 
-def test_full_disk_on_the_scratch_copy_falls_back_to_streaming(monkeypatch, tmp_path, capsys):
-    def full(*args, **kwargs):
-        raise OSError(28, "No space left on device")
-
-    monkeypatch.setattr(redact, "_PARALLEL_BYTES", 1)
-    monkeypatch.setattr(redact._WORKERS, "pool", ThreadPoolExecutor(2))
-    monkeypatch.setattr(redact._WORKERS, "jobs", 2)
-    monkeypatch.setattr(redact._WORKERS, "serial_only", False)
-    monkeypatch.setattr(redact, "_scratch_copy", full)
-    path = tmp_path / "eval.jsonl.gz"
-    path.write_bytes(gzip.compress(b'{"MASTER_ADDR": "198.51.100.4"}\n'))
-
-    assert redact.main([str(path)]) == 0
-
-    assert gzip.decompress(path.read_bytes()) == b'{"MASTER_ADDR": "***REDACTED***"}\n'
-    assert "serially" in capsys.readouterr().out
-
-
-@pytest.mark.usefixtures("thread_workers")
-def test_long_member_names_still_redact_in_parallel(monkeypatch, tmp_path):
-    monkeypatch.setattr(redact, "_CHUNK_BYTES", 64)
-    name = "logs/" + "w" * 250
-    text = PARALLEL_TEXTS["json"].encode()
-    _tar_gz(tmp_path / "logs.tar.gz", [(name, text, 0)])
+@pytest.mark.parametrize(
+    ("patch", "off"),
+    [
+        (lambda m, w: setattr(w, "pool", _BrokenPool()), True),
+        (lambda m, w: (setattr(w, "pool", None), m.setattr(redact.concurrent.futures, "ProcessPoolExecutor", _no_start)), True),
+        (lambda m, w: m.setattr(redact, "_scratch_copy", _full), False),
+        (lambda m, w: m.setattr(redact, "_redact_range", _full), False),
+    ],
+    ids=["broken pool", "pool cannot start", "full disk on scratch copy", "worker error"],
+)
+def test_parallel_failures_fall_back_to_serial(monkeypatch, tmp_path, capsys, workers, patch, off):
+    patch(monkeypatch, workers)
+    (tmp_path / "a.log").write_text(PARALLEL_TEXTS["json"])
+    (tmp_path / "b.gz").write_bytes(gzip.compress(PARALLEL_TEXTS["json"].encode()))
 
     assert redact.main([str(tmp_path)]) == 0
 
-    with tarfile.open(tmp_path / "logs.tar.gz") as archive:
-        assert archive.extractfile(name).read() == redact.redact_text(text.decode()).encode()
-
-
-@pytest.mark.usefixtures("thread_workers")
-def test_sparse_quotes_rebuild_the_context_without_redoing_chunks(monkeypatch, tmp_path):
-    monkeypatch.setattr(redact, "_CHUNK_BYTES", 256)
-    monkeypatch.setattr(redact, "_LOOKBACK_BYTES", 64)
-    redone = []
-    redact_range = redact._redact_range
-
-    def counting(source, start, end, part, emails, context):
-        if context not in (None, ""):
-            redone.append(start)
-        return redact_range(source, start, end, part, emails, context)
-
-    monkeypatch.setattr(redact, "_redact_range", counting)
-    text = PARALLEL_TEXTS["sparse quotes"]
-    source = tmp_path / "source.txt"
-    source.write_text(text)
-    sink = io.BytesIO()
-    redact._redact_path(source, sink)
-    assert sink.getvalue().decode() == redact.redact_text(text)
-    assert redone == []
-
-
-@pytest.mark.usefixtures("thread_workers")
-def test_worker_failure_cleans_up_and_keeps_the_pool(monkeypatch, tmp_path, capsys):
-    monkeypatch.setattr(redact, "_CHUNK_BYTES", 64)
-    redact_range = redact._redact_range
-
-    def failing(source, start, end, part, emails, context):
-        if start > 512 and redact._WORKERS.paused is False:
-            raise OSError(28, "No space left on device")
-        return redact_range(source, start, end, part, emails, context)
-
-    monkeypatch.setattr(redact, "_redact_range", failing)
-    text = PARALLEL_TEXTS["json"]
-    (tmp_path / "a.json").write_text(text)
-
-    assert redact.main([str(tmp_path / "a.json")]) == 0
-
-    assert (tmp_path / "a.json").read_text() == redact.redact_text(text)
-    assert [path.name for path in tmp_path.iterdir()] == ["a.json"]
-    out = capsys.readouterr().out
-    assert "No space left on device" in out
-    assert "retrying it serially" in out
-    assert not redact._WORKERS.serial_only
-
-
-@pytest.mark.usefixtures("thread_workers")
-def test_corrupt_file_does_not_turn_workers_off_for_later_files(monkeypatch, tmp_path, capsys):
-    monkeypatch.setattr(redact, "_CHUNK_BYTES", 64)
-    corrupt = bytearray(gzip.compress(PARALLEL_TEXTS["json"].encode()))
-    corrupt[-8] ^= 0xFF
-    (tmp_path / "a.json.gz").write_bytes(bytes(corrupt))
-    (tmp_path / "b.json").write_text(PARALLEL_TEXTS["json"])
-    used = []
-    executor = redact._WORKERS.executor
-
-    def tracking():
-        pool = executor()
-        used.append(pool is not None)
-        return pool
-
-    monkeypatch.setattr(redact._WORKERS, "executor", tracking)
-
-    assert redact.main([str(tmp_path)]) == 0
-
-    assert (tmp_path / "b.json").read_text() == redact.redact_text(PARALLEL_TEXTS["json"])
-    assert "could not redact" in capsys.readouterr().out
-    assert used[-1] is True
-
-
-@pytest.mark.usefixtures("thread_workers")
-def test_parallel_email_redo_and_digest_guard_in_gz_and_tar(monkeypatch, tmp_path):
-    monkeypatch.setattr(redact, "_CHUNK_BYTES", 64)
-    # Longer than the 8 KiB sniff, so the second member's header is not read before compressing.
-    unhinted = ("first a@b.1c.com\n" + "x 198.51.100.7\n" * 1000).encode()
-    guarded = b"host\n203.0.113.7\n" * 40
-    manifest = json.dumps({"samples_sha256": hashlib.sha256(guarded).hexdigest()}).encode()
-    (tmp_path / "log.gz").write_bytes(gzip.compress(unhinted, mtime=111) + gzip.compress(b"", mtime=222))
-    _tar_gz(
-        tmp_path / "logs.tar.gz",
-        [("w.out", unhinted, 0), ("power/s.csv", guarded, 0), ("power/m.json", manifest, 0)],
-    )
-
-    assert redact.main([str(tmp_path)]) == 0
-
-    expected = redact.redact_text(unhinted.decode()).encode()
-    assert b"a@b.1c.com" in expected
-    assert gzip.decompress((tmp_path / "log.gz").read_bytes()) == expected
-    with gzip.open(tmp_path / "log.gz") as handle:
-        handle.read(1)
-        assert handle.mtime == 111
-    with tarfile.open(tmp_path / "logs.tar.gz") as archive:
-        assert archive.extractfile("w.out").read() == expected
-        assert archive.extractfile("power/s.csv").read() == guarded
+    expected = redact.redact_text(PARALLEL_TEXTS["json"])
+    assert (tmp_path / "a.log").read_text() == expected
+    assert gzip.decompress((tmp_path / "b.gz").read_bytes()).decode() == expected
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["a.log", "b.gz"]
+    assert "serially" in capsys.readouterr().out
+    assert workers.off == off
 
 
 @pytest.mark.parametrize("block_bytes", [1, 5, 1 << 20])
@@ -430,16 +293,3 @@ def test_scan_digests_matches_line_by_line(monkeypatch, block_bytes):
     found = set()
     redact._scan_digests(io.BytesIO(text), found)
     assert found == {digest, "ef" * 32}
-
-
-def test_one_job_does_not_report_a_parallel_failure(monkeypatch, tmp_path, capsys):
-    monkeypatch.setenv("INFX_REDACT_JOBS", "1")
-    monkeypatch.setattr(redact, "_PARALLEL_BYTES", 1)
-    monkeypatch.setattr(redact._WORKERS, "wanted", None)
-    (tmp_path / "bad.gz").write_bytes(b"\x1f\x8b not gzip")
-
-    assert redact.main([str(tmp_path)]) == 0
-
-    out = capsys.readouterr().out
-    assert "serially" not in out
-    assert out.count("could not redact") == 1

@@ -24,6 +24,7 @@ import concurrent.futures
 import contextlib
 import gzip
 import hashlib
+import io
 import ipaddress
 import multiprocessing
 import os
@@ -45,14 +46,10 @@ _SNIFF_BYTES = 8192
 _SPOOL_BYTES = 64 * 1024 * 1024
 _BLOCK_BYTES = 1 << 20
 # Texts of at least _PARALLEL_BYTES are split into chunks of about _CHUNK_BYTES. A worker guesses
-# its chunk's starting context by redacting up to _LOOKBACK_BYTES of whole lines before it.
+# its chunk's starting context by redacting the whole lines in the _LOOKBACK_BYTES before it.
 _PARALLEL_BYTES = 32 << 20
 _CHUNK_BYTES = 16 << 20
-_LOOKBACK_BYTES = 256 << 10
-# A sparse-quote text looks further back for the two quotes the context starts from, up to this.
-_QUOTE_LOOKBACK_BYTES = 32 << 20
-_JOBS_VARIABLE = "INFX_REDACT_JOBS"
-_DEFAULT_JOBS = 16
+_LOOKBACK_BYTES = 1 << 20
 
 # JavaScript's \s, which also covers Unicode spaces that Python's ASCII \s leaves out.
 _SPACE = r"\t\n\v\f\r \xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
@@ -656,69 +653,56 @@ def _redact_stream(
 class _Workers:
     """The worker pool shared by every file, started on first use."""
 
-    def __init__(self) -> None:
-        self.pool: concurrent.futures.Executor | None = None
-        self.jobs = 0
-        # None until _jobs() is read once, so a bad INFX_REDACT_JOBS warns once.
-        self.wanted: int | None = None
-        # Off for good after the pool fails; off for one file while it is retried serially.
-        self.serial_only = False
-        self.paused = False
-        # Whether the file being redacted got the pool, so a failure there is retried serially.
-        self.used = False
+    pool: concurrent.futures.Executor | None = None
+    jobs = 0
+    off = False  # for the rest of the run, after the pool failed
+    paused = False  # while a file is retried serially
+    used = False  # whether the current file got the pool
 
     def executor(self) -> concurrent.futures.Executor | None:
-        """The pool, or None when only one job may run or workers are off."""
-        if self.serial_only or self.paused:
+        if self.off or self.paused:
             return None
         if self.pool is None:
-            if self.wanted is None:
-                self.wanted = _jobs()
-            if self.wanted < 2:
+            self.jobs = self.jobs or _jobs()
+            if self.jobs < 2:
                 return None
             try:
                 self.pool = concurrent.futures.ProcessPoolExecutor(
-                    self.wanted, mp_context=multiprocessing.get_context("spawn")
+                    self.jobs, mp_context=multiprocessing.get_context("spawn")
                 )
             except (OSError, NotImplementedError, ValueError) as error:
                 print(f"::warning::redaction workers could not start ({error}); redacting serially")
-                self.serial_only = True
+                self.off = True
                 return None
-            self.jobs = self.wanted
         self.used = True
         return self.pool
 
-    def shutdown(self, *, serial_only: bool = False) -> None:
-        """Stop the pool; with ``serial_only``, redact without workers from then on."""
+    def shutdown(self, *, off: bool = False) -> None:
         if self.pool is not None:
             self.pool.shutdown(cancel_futures=True)
-            self.pool, self.jobs = None, 0
-        self.serial_only = self.serial_only or serial_only
+            self.pool = None
+        self.off |= off
 
 
 _WORKERS = _Workers()
 
 
 def _jobs() -> int:
-    """Worker processes to use: ``INFX_REDACT_JOBS``, else the usable CPUs up to ``_DEFAULT_JOBS``."""
-    value = os.environ.get(_JOBS_VARIABLE, "").strip()
-    if value:
-        try:
-            return max(1, int(value))
-        except ValueError:
-            print(f"::warning::ignoring {_JOBS_VARIABLE}={value!r}, which is not a whole number")
+    """``INFX_REDACT_JOBS``, else the usable CPUs up to 16."""
+    value = os.environ.get("INFX_REDACT_JOBS", "").strip()
+    if value.isdigit():
+        return max(1, int(value))
     try:
-        cpus = len(os.sched_getaffinity(0))
+        return min(16, len(os.sched_getaffinity(0)))
     except AttributeError:
-        cpus = os.cpu_count() or 1
-    return max(1, min(_DEFAULT_JOBS, cpus))
+        return min(16, os.cpu_count() or 1)
 
 
 def _redact_file_or_serially(path: Path, digests: frozenset[str]) -> Outcome:
-    """``redact_file``, retried on the streaming serial path if the parallel path fails.
+    """``redact_file``, retried on the serial streaming path if the parallel path fails.
 
-    A broken or unusable pool turns workers off for the rest of the run. Any other error, such as a
-    scratch copy that does not fit on disk or a corrupt file, is retried serially for this file only.
+    A broken or unusable pool stays off for the rest of the run; any other error, such as a full
+    disk or a corrupt file, is retried serially for this file only.
     """
     _WORKERS.used = False
     try:
@@ -727,8 +711,7 @@ def _redact_file_or_serially(path: Path, digests: frozenset[str]) -> Outcome:
         if not _WORKERS.used:
             raise
         print(f"::warning::parallel redaction failed on {path} ({error}); retrying it serially")
-        if isinstance(error, (NotImplementedError, concurrent.futures.BrokenExecutor)):
-            _WORKERS.shutdown(serial_only=True)
+        _WORKERS.shutdown(off=not isinstance(error, OSError))
     _WORKERS.paused = True
     try:
         return redact_file(path, digests)
@@ -736,99 +719,17 @@ def _redact_file_or_serially(path: Path, digests: frozenset[str]) -> Outcome:
         _WORKERS.paused = False
 
 
-class _Window:
-    """At most ``size`` bytes of ``handle`` from its current position."""
-
-    def __init__(self, handle: IO[bytes], size: int) -> None:
-        self.handle, self.left = handle, size
-
-    def read(self, size: int = -1) -> bytes:
-        size = self.left if size < 0 else min(size, self.left)
-        data = self.handle.read(size) if size else b""
-        self.left -= len(data)
-        return data
-
-
-def _line_end(handle: IO[bytes], offset: int, size: int) -> int:
-    """The offset just past the first ``\n`` at or after ``offset``, or ``size``."""
-    handle.seek(offset)
-    position = offset
-    while position < size:
-        block = handle.read(_BLOCK_BYTES)
-        if not block:
-            break
-        newline = block.find(b"\n")
-        if newline >= 0:
-            return position + newline + 1
-        position += len(block)
-    return size
-
-
 def _chunks(handle: IO[bytes], size: int) -> list[tuple[int, int]]:
     """``[start, end)`` ranges of about ``_CHUNK_BYTES`` covering ``size`` bytes, cut after a ``\n``."""
-    bounds: list[tuple[int, int]] = []
-    start = 0
+    bounds, start = [], 0
     while start < size:
-        end = (
-            size if start + _CHUNK_BYTES >= size else _line_end(handle, start + _CHUNK_BYTES, size)
-        )
+        handle.seek(min(size, start + _CHUNK_BYTES))
+        while (line := handle.readline(_BLOCK_BYTES)) and not line.endswith(b"\n"):
+            pass
+        end = min(size, handle.tell())
         bounds.append((start, end))
         start = end
     return bounds
-
-
-def _lookback_start(handle: IO[bytes], start: int) -> int:
-    """The line start to redact from so the context at ``start`` can be rebuilt.
-
-    The first whole line within ``_LOOKBACK_BYTES`` before ``start``. When that window holds fewer
-    than two quotes, the line holding the second-to-last quote before ``start`` instead, looking at
-    most ``_QUOTE_LOOKBACK_BYTES`` back.
-    """
-    begin = max(0, start - _LOOKBACK_BYTES)
-    handle.seek(begin)
-    window = handle.read(start - begin)
-    if begin:
-        newline = window.find(b"\n")
-        if newline >= 0:
-            begin += newline + 1
-            window = window[newline + 1 :]
-    if begin == 0 or window.count(b'"') >= 2:
-        return begin
-    floor = max(0, start - _QUOTE_LOOKBACK_BYTES)
-    quotes, position = 0, start
-    while quotes < 2 and position > floor:
-        low = max(floor, position - _BLOCK_BYTES)
-        handle.seek(low)
-        block = handle.read(position - low)
-        index = len(block)
-        while quotes < 2 and (index := block.rfind(b'"', 0, index)) >= 0:
-            quotes += 1
-        position = low + index if quotes == 2 else low
-    while position > floor:
-        low = max(floor, position - _BLOCK_BYTES)
-        handle.seek(low)
-        newline = handle.read(position - low).rfind(b"\n")
-        if newline >= 0:
-            return low + newline + 1
-        position = low
-    return position
-
-
-def _guess_context(handle: IO[bytes], start: int, emails: bool) -> str:
-    """The context a whole-text pass likely holds at ``start``, from the whole lines before it.
-
-    Exact whenever the redacted lookback holds two quotes, or starts at the top of the text;
-    ``_redact_chunks`` checks it either way.
-    """
-    if start == 0:
-        return ""
-    begin = _lookback_start(handle, start)
-    handle.seek(begin)
-    window = handle.read(start - begin)
-    redactor = _Redactor(emails=emails)
-    redactor.context = "" if begin == 0 else "\0"
-    redactor.redact(window.decode("utf-8", "surrogateescape"))
-    return redactor.context
 
 
 def _redact_range(
@@ -836,16 +737,25 @@ def _redact_range(
 ) -> tuple[str, str, bool, bool, bool]:
     """Redact bytes ``[start, end)`` of ``source`` into the file ``part``.
 
-    Starts from ``context``, or from a guess when it is None, and returns the starting and ending
-    contexts and the redactor's hinted, emailed and changed flags.
+    Starts from ``context``, or when it is None from the context left by the whole lines in the
+    ``_LOOKBACK_BYTES`` before ``start``. Returns the starting and ending contexts and the hinted,
+    emailed and changed flags.
     """
     with open(source, "rb") as handle, open(part, "wb") as sink:
         if context is None:
-            context = _guess_context(handle, start, emails)
+            begin = max(0, start - _LOOKBACK_BYTES)
+            handle.seek(begin)
+            window = handle.read(start - begin)
+            if begin:
+                window = window[window.find(b"\n") + 1 :]
+            guess = _Redactor(emails=emails)
+            guess.context = "\0" if begin else ""
+            guess.redact(window.decode("utf-8", "surrogateescape"))
+            context = guess.context
         redactor = _Redactor(emails=emails)
         redactor.context = context
         handle.seek(start)
-        redactor.copy(_Window(handle, end - start), sink)
+        redactor.copy(io.BytesIO(handle.read(end - start)), sink)
     return context, redactor.context, redactor.hinted, redactor.emailed, redactor.changed
 
 
@@ -857,55 +767,39 @@ def _redact_chunks(
     parts: Path,
     emails: bool,
 ) -> tuple[bool, bool, bool]:
-    """Write ``source`` redacted to ``sink`` chunk by chunk, as one ``_Redactor.copy`` would.
+    """Write ``source`` redacted to ``sink`` as one ``_Redactor.copy`` would; return its flags.
 
-    Chunks run ahead on ``pool`` with guessed starting contexts, at most two per worker at a time
-    so their part files stay small. They are joined in order, and a chunk whose guess is not the
-    context the chunk before it ended with is redone here from that context. Returns the hinted,
-    emailed and changed flags of the whole text.
+    Up to two chunks per worker run ahead with guessed contexts. They are joined in order, and one
+    whose guess does not match the previous chunk's ending context is redone here from it.
     """
-    window = max(2, 2 * (_WORKERS.jobs or 2))
-    pending: collections.deque[tuple[int, int, int, concurrent.futures.Future]] = (
-        collections.deque()
-    )
-    next_index = 0
-
-    def fill() -> None:
-        nonlocal next_index
-        while next_index < len(bounds) and len(pending) < window:
-            start, end = bounds[next_index]
-            part = str(parts / f"{next_index}.part")
-            context = "" if start == 0 else None
-            future = pool.submit(_redact_range, str(source), start, end, part, emails, context)
-            pending.append((next_index, start, end, future))
-            next_index += 1
-
-    hinted = emailed = changed = False
+    pending: collections.deque = collections.deque()
+    window = 2 * max(1, _WORKERS.jobs)
+    flags = [False, False, False]
     previous = ""
     try:
-        fill()
-        while pending:
-            index, start, end, future = pending.popleft()
-            part = str(parts / f"{index}.part")
-            assumed, ended, chunk_hinted, chunk_emailed, chunk_changed = future.result()
-            if start and not _same_context(assumed, previous):
-                _, ended, chunk_hinted, chunk_emailed, chunk_changed = _redact_range(
-                    str(source), start, end, part, emails, previous
-                )
-            with open(part, "rb") as handle:
-                shutil.copyfileobj(handle, sink, _BLOCK_BYTES)
-            Path(part).unlink()
-            hinted |= chunk_hinted
-            emailed |= chunk_emailed
-            changed |= chunk_changed
-            previous = ended
-            fill()
+        for index, (start, end) in enumerate(bounds):
+            part = str(parts / str(index))
+            context = None if start else ""
+            future = pool.submit(_redact_range, str(source), start, end, part, emails, context)
+            pending.append((part, start, end, future))
+            while len(pending) >= window or (pending and index == len(bounds) - 1):
+                part, start, end, future = pending.popleft()
+                assumed, ended, *chunk = future.result()
+                if start and not _same_context(assumed, previous):
+                    _, ended, *chunk = _redact_range(
+                        str(source), start, end, part, emails, previous
+                    )
+                with open(part, "rb") as handle:
+                    shutil.copyfileobj(handle, sink, _BLOCK_BYTES)
+                Path(part).unlink()
+                flags = [a or b for a, b in zip(flags, chunk, strict=True)]
+                previous = ended
     finally:
-        # On an error, let chunks already running finish before their part directory is removed.
+        # Let running chunks finish before the part directory is removed.
         for *_, future in pending:
             future.cancel()
         concurrent.futures.wait([future for *_, future in pending])
-    return hinted, emailed, changed
+    return flags[0], flags[1], flags[2]
 
 
 def _redact_path(
@@ -924,32 +818,26 @@ def _redact_path(
     with source.open("rb") as handle:
         bounds = _chunks(handle, size)
     sink_start = sink.tell()
-    with tempfile.TemporaryDirectory(dir=source.parent, prefix=".redact-", suffix=".parts") as name:
-        parts = Path(name)
-        with wrap(sink) as target:
-            hinted, emailed, changed = _redact_chunks(pool, source, bounds, target, parts, True)
-        if emailed and not hinted:
+    with tempfile.TemporaryDirectory(dir=source.parent, prefix=".redact-") as parts:
+        for emails in (True, False):
             sink.seek(sink_start)
             sink.truncate()
             with wrap(sink) as target:
-                _, _, changed = _redact_chunks(pool, source, bounds, target, parts, False)
+                hinted, emailed, changed = _redact_chunks(
+                    pool, source, bounds, target, Path(parts), emails
+                )
+            if hinted or not emailed:
+                break
     return changed
 
 
 @contextlib.contextmanager
 def _scratch_copy(data: IO[bytes], directory: Path) -> Iterator[Path]:
-    """``data`` copied to a temporary file in ``directory``, removed afterwards.
-
-    The name is fixed and short, since tar member names can come close to NAME_MAX.
-    """
-    descriptor, temp = tempfile.mkstemp(dir=directory, prefix=".redact-", suffix=".plain")
-    path = Path(temp)
-    try:
-        with os.fdopen(descriptor, "wb") as handle:
-            shutil.copyfileobj(data, handle, _BLOCK_BYTES)
-        yield path
-    finally:
-        path.unlink(missing_ok=True)
+    """``data`` in a temporary file in ``directory``, with a short name whatever ``data`` is."""
+    with tempfile.NamedTemporaryFile(dir=directory, prefix=".redact-") as handle:
+        shutil.copyfileobj(data, handle, _BLOCK_BYTES)
+        handle.flush()
+        yield Path(handle.name)
 
 
 def _sha256(handle: IO[bytes]) -> str:
