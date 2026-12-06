@@ -13874,3 +13874,15 @@
     - "Select golden DFlash2 v2 acceptance (block verification) and the greedy sampler for TokenSpeed DFLASH throughput; evals verify for real with the triton sampler, speculative sampling and block verification."
     - "Also rerun kimik3.1-fp4-mi355x-tokenspeed-agentic-dspark with its recipe unchanged, so TokenSpeed's DSpark and DFlash points publish together; an AgentX curve takes its points from a single run, whatever the spec method."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5388
+
+- config-keys:
+    - dsv41flash-fp4-mi325x-vllm-agentic-dspark
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Move the image from nightly-rocm100-f5d93296 to nightly-rocm101-f8d35134, pinned by digest. That nightly carries vllm-project/vllm#67540 and vllm-project/vllm#68033, which add the gfx942 large-step MoE block this recipe then patches."
+    - "Apply vllm-project/vllm#72065 from its head commit 6a47e866 to cache the six flyc.jit launchers in LargeStepMoE. Before the change each large decode step relaunched those six launchers and recompiled them instead of replaying the cached binaries. The setup script verifies the file by SHA256 290e0741 and 7325 bytes inside the container before the server starts, so a moved branch fails the job rather than changing what was measured."
+    - "Measured effect at concurrency 32 on MI325X TP4, one node, three arms with the same code run twice. The two patched arms gave 298.46 and 297.02 output tok/s/GPU, 0.48 percent apart, and the block removed from the same image gave 287.67, so the patch is 3.5 percent above removing the block. Against the unpatched image, which measured 238.43 at the same concurrency in a separate run where both arms ran at once on one node, the patched arms are 24.9 percent higher. That second comparison is across two measurement regimes, solo against simultaneous, so it is the size of the block on that image rather than a like-for-like gain. Total throughput is not quoted because the arms differed in mean input length."
+    - "TP4 only, which is where --monokernel selects this block on gfx942. TP8 and TP2 change only by the image."
+    - "No point changes: concurrency 1, 2, 4, 8, 16 and 32 on TP8, TP4 and TP2. Adaptive DSpark verification stays off for the reason already recorded, vllm-project/vllm#63816."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5395

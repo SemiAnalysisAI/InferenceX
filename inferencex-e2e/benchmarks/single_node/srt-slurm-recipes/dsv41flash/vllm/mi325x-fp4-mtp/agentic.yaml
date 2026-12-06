@@ -14,6 +14,14 @@ base:
   engine:
     type: vllm
     connector: null
+  # vllm-project/vllm#72065 stops the gfx942 large-step MoE block from relaunching its six flyc.jit
+  # launchers on every call. Pinned to the pull request's head commit and verified by SHA256 and size
+  # inside the container, so the measured code cannot drift with the branch.
+  setup_script: dsv41flash-vllm-pr72065.sh
+  environment:
+    VLLM_PR72065_COMMIT: "6a47e8668653e1c467ae54264f33c0c7383b86d0"
+    VLLM_PR72065_SHA256: "290e0741921611e094e719cfe7cce8139050951f18cbad1c00f6b61747df88f4"
+    VLLM_PR72065_BYTES: "7325"
   # The engine may take the full VLLM_ENGINE_READY_TIMEOUT_S to become ready.
   health_check:
     interval_seconds: 10
