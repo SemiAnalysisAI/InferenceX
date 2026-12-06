@@ -1,28 +1,3 @@
-# GLM-5.3 NVFP4 on GB300 behind the Dynamo frontend, TensorRT-LLM disaggregated: six AgentX points measured on
-# gb300-nv (3600 s, 0 errors, TTFT p90 < 10 s), on the public release
-# nvcr.io/nvidia/tensorrt-llm/release:glm5.3-1.4.0rc5.dev202612011737 (TensorRT-LLM
-# 095d87ef8f5402c8e436749da04f4b0d28d086bd), which carries every point's decode code: the GLM-5.3 SM103 MegaMoE targets
-# (DEP32 c11m6 and DEP16) and the sm103 TP8 target with the c30h cuts, routed by default, no overlay and no
-# environment switch. Override -> concurrency in the config:
-#   override_3p1d_dep16_c512_b8_mtp6_pool         c480
-#   override_4p1d_dep32_c720_b5_mtp6_pool_bounce  c720  (decode KV-transfer bounce on)
-#   override_4p1d_dep32_c720_b5_mtp6_pool         c640
-#   override_4p1d_dep32_c640_b4_mtp6_pool         c512
-#   override_1p4d_tp8_c46_b2_mtp5                 c46
-#   override_1p4d_tp8_c30_b1_mtp5_si60            c30
-# Every point: FP8 KV cache on both roles, a 1,048,576-token context, iteration stats every 40 iterations with the
-# iteration log on, no KV-cache compression, no static EPLB. MTP and the forced drafts as measured: MTP 6 on the
-# DEP16 point and the c720 / c640 / c512 DEP32 points (InferenceX's golden curve forces 2.70 accepted drafts), MTP 5
-# on c46 and c30 (2.48). Stream interval 60, except c46 (20).
-# DEP16 / DEP32 points: DEP4 prefill, decode KV-transfer bounce off except on c720, TRTLLM_THROWAWAY_TOPK=1 on the
-# MTP 6 points' prefill, one FP8 KV pool over all servers (kv_pool_config: 192 GiB of host memory per prefill rank,
-# 176 GiB per DEP32 decode rank; rendezvous in the job's log directory). TP8 points: DEP4 prefill with a per-rank host
-# tier + TP8 decode, the 1024 MB transfer-agent bounce on both roles.
-# gb300-nv settings on every role: the KV hand-off over MNNVL (cuda_ipc; UCX_NET_DEVICES enP22s22f0np0),
-# enP22s22f0np0 for NCCL / MPI TCP and the Dynamo request, response and event planes, NCCL_IB_HCA mlx5_0-3,
-# numa_cpu_bind. On the DEP16 / DEP32 points the pool's own transfer agent uses the four IB rails for host memory and for other GPUs'
-# blocks (rc,ud in UCX_TLS; transport_parameters device_list mlx5_0-3 and engine_config '[T]LS=^cuda_ipc';
-# UCX_CUDA_COPY_DMABUF no, GPU memory through nvidia_peermem).
 schema: 2
 
 base:
@@ -243,8 +218,6 @@ base:
       AIPERF_USE_DYNAMO_CONV_AWARE_ROUTING: '0'
       AIPERF_MAX_CONTEXT_LENGTH: '1048576'
 
-# 3 DEP4 prefill + 1 DEP16 decode, batch 8, MTP 6, stream interval 60, unified
-# FP8 KV pool. Runs at c480 (TTFT p90 7.42 s on gb300-nv; 10.09 s at c512).
 override_3p1d_dep16_c512_b8_mtp6_pool:
   name: dynamo-disagg-gb300-3p1d-dep16-c512-b8-mtp6-pool-fp8kv
   roles:
@@ -364,8 +337,6 @@ override_3p1d_dep16_c512_b8_mtp6_pool:
     tachometer:
       enabled: false
 
-# 4 DEP4 prefill + 1 DEP32 decode, batch 5, c720, MTP 6, stream interval 60, unified FP8 KV pool,
-# decode KV-transfer bounce on.
 override_4p1d_dep32_c720_b5_mtp6_pool_bounce:
   name: dynamo-disagg-gb300-4p1d-dep32-c720-b5-mtp6-pool-fp8kv-bounce
   roles:
@@ -420,9 +391,8 @@ override_4p1d_dep32_c720_b5_mtp6_pool_bounce:
         PYTORCH_KERNEL_CACHE_PATH: /tmp/pt_kernels
         UCX_CUDA_COPY_DMABUF: 'no'
       args:
-        # Decode KV-transfer bounce on (the base's 1024 MB C++ transfer agent, as on prefill). Without it each new
-        # decode KV region is a fabric import, slow on gb300-nv: c720 without it took 3.1 s per hand-off in
-        # minutes 5-10 and ran TTFT p90 10.74 s; with it, 8.83 s.
+        # Without the bounce each new decode KV region is a fabric import, slow enough on gb300-nv to push c720's
+        # TTFT p90 over 10 s.
         cache_transceiver_config:
           agent_bounce_buffer_enable: true
           agent_bounce_params:
@@ -487,8 +457,6 @@ override_4p1d_dep32_c720_b5_mtp6_pool_bounce:
     tachometer:
       enabled: false
 
-# The c720 layout with the decode bounce off (4 DEP4 prefill + 1 DEP32 decode, batch 5, MTP 6, stream interval 60,
-# unified FP8 KV pool), run at c640.
 override_4p1d_dep32_c720_b5_mtp6_pool:
   name: dynamo-disagg-gb300-4p1d-dep32-c720-b5-mtp6-pool-fp8kv
   roles:
@@ -605,8 +573,6 @@ override_4p1d_dep32_c720_b5_mtp6_pool:
     tachometer:
       enabled: false
 
-# 4 DEP4 prefill + 1 DEP32 decode, batch 4, MTP 6, stream interval 60, unified FP8 KV pool;
-# runs at c512 (c640 ran TTFT p90 13.45 s on gb300-nv).
 override_4p1d_dep32_c640_b4_mtp6_pool:
   name: dynamo-disagg-gb300-4p1d-dep32-c640-b4-mtp6-pool-fp8kv
   roles:
@@ -722,7 +688,6 @@ override_4p1d_dep32_c640_b4_mtp6_pool:
     tachometer:
       enabled: false
 
-# 1 DEP4 prefill (192 GiB host tier per rank) + 4 TP8 decode, batch 2, c46, MTP 5, stream interval 20.
 override_1p4d_tp8_c46_b2_mtp5:
   name: dynamo-disagg-gb300-1p4d-tp8-c46-b2-mtp5-fp8kv
   roles:
@@ -781,7 +746,6 @@ override_1p4d_tp8_c46_b2_mtp5:
     tachometer:
       enabled: false
 
-# 1 DEP4 prefill (128 GiB host tier per rank) + 4 TP8 decode, batch 1, c30, MTP 5, stream interval 60.
 override_1p4d_tp8_c30_b1_mtp5_si60:
   name: dynamo-disagg-gb300-1p4d-tp8-c30-b1-mtp5-si60-fp8kv
   roles:
