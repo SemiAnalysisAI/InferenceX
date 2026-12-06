@@ -13908,3 +13908,10 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5400
   append-only: true
   no-evals: true
+
+- config-keys:
+    - dsv41flash-fp4-mi300x-vllm-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the vLLM image from nightly-rocm100-f5d93296 to nightly-rocm100-f8b29fab."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5172
