@@ -13908,3 +13908,14 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5400
   append-only: true
   no-evals: true
+
+- config-keys:
+    - musespark-fp4-gb300-dynamo-sglang-agentic-dflash-agg
+    - musespark-fp4-gb300-dynamo-sglang-agentic-dflash-disagg
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Move the GB300 Muse Spark Open Dynamo + SGLang points to lmsysorg/sglang:nightly-dev-cu13-20261203-daba845f (digest sha256:5594d130ef1907231fad5e5c34697a58ca8742854d6cfe7c40a76732d344223f) with the Dynamo it ships, stream interval 60, the DFlash draft KV ring, sparse DFlash verification and FlashInfer multi-wave KV split 2."
+    - "Aggregated: TP4 at c56 and c64 and two-node TP8 at c8, c18, c21, c32 and c64, replacing TP4 c76 and TP8 c15, c16 and c26."
+    - "Disaggregated: 3P4D at c680 and 1P2D at c176 with the frontend and benchmark client on the first decode node, replacing 3P4D c672 and 1P3D c192."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
