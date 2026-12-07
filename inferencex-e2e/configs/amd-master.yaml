@@ -749,7 +749,7 @@ glm5.2-fp4-mi355x-sglang-agentic-mtp:
     agentic-coding:
     - search-space:
       - { gpus-per-worker: 4, tp: 4, ep: 4, kv-offloading: dram, kv-offload-backend: { name: hicache }, conc-list: [4, 8, 10, 12, 14], spec-decoding: mtp, srt-recipe: agentic.yaml }
-      - { gpus-per-worker: 4, tp: 4, ep: 4, dcp-size: 4, kv-offloading: dram, kv-offload-backend: { name: hicache }, conc-list: [16, 24, 32, 40, 48], spec-decoding: mtp, srt-recipe: agentic.yaml }
+      - { gpus-per-worker: 4, tp: 4, ep: 4, dcp-size: 4, kv-offloading: dram, kv-offload-backend: { name: hicache }, conc-list: [16, 24, 40, 48], spec-decoding: mtp, srt-recipe: agentic.yaml }
       - { gpus-per-worker: 8, tp: 8, ep: 1, kv-offloading: none, conc-list: [1, 2], spec-decoding: mtp, srt-recipe: agentic.yaml }
 
 # GLM-5.2 FP8 agentic-coding benchmark on MI355X via SGLang with MTP speculative
@@ -1130,7 +1130,7 @@ glm5.3-fp4-mi355x-sglang-agentic-mtp:
     agentic-coding:
     - search-space:
       - { gpus-per-worker: 4, tp: 4, ep: 4, kv-offloading: dram, kv-offload-backend: { name: hicache }, conc-list: [4, 8, 10, 12, 14], spec-decoding: mtp, srt-recipe: agentic.yaml }
-      - { gpus-per-worker: 4, tp: 4, ep: 4, dcp-size: 4, kv-offloading: dram, kv-offload-backend: { name: hicache }, conc-list: [16, 24, 32, 40, 48], spec-decoding: mtp, srt-recipe: agentic.yaml }
+      - { gpus-per-worker: 4, tp: 4, ep: 4, dcp-size: 4, kv-offloading: dram, kv-offload-backend: { name: hicache }, conc-list: [16, 24, 40, 48], spec-decoding: mtp, srt-recipe: agentic.yaml }
       - { gpus-per-worker: 8, tp: 8, ep: 1, kv-offloading: none, conc-list: [1, 2, 4], spec-decoding: mtp, srt-recipe: agentic.yaml }
 
 # The golden acceptance curve is the GLM-5.3 NVFP4 SGLang curve in

@@ -191,23 +191,6 @@ override_tp4_dcp4_c24:
       CONC: '24'
       KV_OFFLOADING: dram
 
-override_tp4_dcp4_c32:
-  roles:
-    agg:
-      args:
-        tensor-parallel-size: 4
-        expert-parallel-size: 4
-        decode-context-parallel-size: 4
-        max-running-requests: 64
-        cuda-graph-max-bs-decode: 64
-        enable-hierarchical-cache: true
-        hicache-size: 256
-        hicache-write-policy: write_through
-  benchmark:
-    env:
-      CONC: '32'
-      KV_OFFLOADING: dram
-
 override_tp4_dcp4_c40:
   roles:
     agg:
