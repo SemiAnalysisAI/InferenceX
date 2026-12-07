@@ -34,8 +34,11 @@ def codes(x: torch.Tensor, dtype: str) -> torch.Tensor:
         return x.to(_FP8[dtype])
     if dtype == "e2m1":
         grid = torch.tensor(_E2M1, device=x.device)
-        nearest = grid[torch.bucketize(x.abs(), (grid[1:] + grid[:-1]) / 2)]
-        return (nearest * x.sign()).to(torch.float8_e4m3fn)
+        middle = (grid[1:] + grid[:-1]) / 2
+        index = torch.bucketize(x.abs(), middle)
+        # a tie goes to the code with an even mantissa, as the kernels round
+        index = index + ((x.abs() == middle[index.clamp(max=len(middle) - 1)]) & (index % 2 == 1))
+        return (grid[index] * x.sign()).to(torch.float8_e4m3fn)
     return x.round().to(torch.int8)
 
 

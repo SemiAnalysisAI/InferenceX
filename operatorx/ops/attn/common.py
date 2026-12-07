@@ -32,12 +32,19 @@ def layout(batch: dict, device: str) -> dict:
     """Where every token sits: "request" [T] and "positions" [T] of the new tokens (request by
     request, each continuing after its cached tokens), "cache_request" [C] and
     "cache_positions" [C] of the cached ones."""
-    reqs = requests(batch)
-    new = [(r, ctx + i) for r, (q, ctx) in enumerate(reqs) for i in range(q)]
-    old = [(r, i) for r, (_, ctx) in enumerate(reqs) for i in range(ctx)]
-    cols = lambda rows, k: torch.tensor([row[k] for row in rows], dtype=torch.long, device=device)  # noqa: E731
-    return {"request": cols(new, 0), "positions": cols(new, 1),
-            "cache_request": cols(old, 0), "cache_positions": cols(old, 1)}
+    reqs = torch.tensor(requests(batch), dtype=torch.long, device=device).view(-1, 2)
+    new, cached = reqs[:, 0], reqs[:, 1]
+    ids = torch.arange(len(reqs), device=device)
+
+    def spread(counts, start):
+        owner = torch.repeat_interleave(ids, counts)
+        first = torch.cumsum(counts, 0) - counts
+        return owner, torch.arange(int(counts.sum()), device=device) - first[owner] + start[owner]
+
+    request, positions = spread(new, cached)
+    cache_request, cache_positions = spread(cached, torch.zeros_like(cached))
+    return {"request": request, "positions": positions,
+            "cache_request": cache_request, "cache_positions": cache_positions}
 
 
 def proj_operands(args: dict, name: str) -> tuple[dict, dict]:

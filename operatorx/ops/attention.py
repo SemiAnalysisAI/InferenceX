@@ -221,9 +221,10 @@ class Dsv4AttnArgs:
     compressed cache write, compressor state update) -> indexer (own: indexer.wq_b and
     weights_proj, index keys (ratio 4: its own compressor; ratio 1 / 2: indexer.wk over
     the source latent), logits, top-k; shared: own queries over a pre-filled index-K
-    cache; reuse: a pre-filled top-k) -> per-head q RMSNorm, RoPE, quant and window
-    cache write -> sparse MQA over window + compressed tokens with attn_sink -> inverse
-    RoPE -> wo_a (o_groups grouped) -> wo_b.
+    cache, within the candidate blocks the ratio-1 own layer wrote; reuse: a pre-filled
+    top-k) -> per-head q RMSNorm (V4-Pro only), RoPE, quant and window cache write ->
+    sparse MQA over window + compressed tokens with attn_sink -> inverse RoPE -> wo_a
+    (o_groups grouped) -> wo_b.
 
     compress_ratio: 4 / 128 V4-Pro (4 with an indexer, 128 attends every compressed token);
     0 (window only), 1 / 2 V4.1; compressor overlap/pos-emb/gate follow the ratio.
@@ -383,10 +384,11 @@ class GdnArgs:
     """Gated DeltaNet linear attention (Qwen3.5 / Qwen3.8 linear_attn layers).
 
     Timed: in_proj_qkv, in_proj_z, in_proj_a, in_proj_b -> causal depthwise conv1d
-    (conv_kernel) with conv-state update -> decay g and beta gates -> q / k L2 norm ->
-    delta rule (chunked for prefill, recurrent for decode) reading and writing the
-    recurrent state -> RMSNorm gated by z (norm_act) -> out_proj. ctx > 0 means the
-    request starts from a pre-filled state.
+    (conv_kernel) and SiLU on q / k / v with conv-state update -> decay g and beta gates
+    -> q / k L2 norm -> delta rule (chunked for prefill, recurrent for decode) reading and
+    writing the recurrent state, each token's output read after its own write -> RMSNorm
+    gated by z (norm_act) -> out_proj. ctx > 0 means the request starts from a pre-filled
+    state.
     """
     hidden: int
     qk_heads: int
@@ -417,9 +419,10 @@ class KdaArgs:
     """Kimi Delta Attention (Kimi-K3 linear layers).
 
     Timed: q_proj, k_proj, v_proj, g_proj, f_a_proj, b_proj -> f_b_proj (the
-    head_dim-rank per-channel decay gate) -> causal depthwise conv1d on q / k / v with
-    conv-state update -> decay and beta gates -> gated delta rule with q / k L2 norm,
-    reading and writing the recurrent state -> RMSNorm gated by g -> o_proj.
+    head_dim-rank per-channel decay gate) -> causal depthwise conv1d and SiLU on q / k / v
+    with conv-state update -> decay and beta (sigmoid of b_proj, per head) gates -> gated
+    delta rule with q / k L2 norm, reading and writing the recurrent state, each token's
+    output read after its own write -> RMSNorm gated by g -> o_proj.
     """
     hidden: int
     heads: int
@@ -449,12 +452,13 @@ def _reference(module: str) -> dict:
 
 
 for _spec in (
-    OpSpec(type="mla", arg_schema=MlaArgs, description="DeepSeek MLA module"),
-    OpSpec(type="mla_dsa", arg_schema=MlaDsaArgs, description="MLA with DeepSeek sparse attention"),
-    OpSpec(type="dsv4_attn", arg_schema=Dsv4AttnArgs, description="DeepSeek-V4 window + compressed attention"),
+    OpSpec(type="mla", arg_schema=MlaArgs, description="DeepSeek MLA module", **_reference("mla")),
+    OpSpec(type="mla_dsa", arg_schema=MlaDsaArgs, description="MLA with DeepSeek sparse attention", **_reference("mla_dsa")),
+    OpSpec(type="dsv4_attn", arg_schema=Dsv4AttnArgs, description="DeepSeek-V4 window + compressed attention",
+           **_reference("dsv4_attn")),
     OpSpec(type="gqa", arg_schema=GqaArgs, description="dense grouped-query attention module", **_reference("gqa")),
     OpSpec(type="qsa", arg_schema=QsaArgs, description="Qwen3.8 gated sparse attention", **_reference("qsa")),
-    OpSpec(type="gdn", arg_schema=GdnArgs, description="Gated DeltaNet linear attention"),
-    OpSpec(type="kda", arg_schema=KdaArgs, description="Kimi Delta Attention"),
+    OpSpec(type="gdn", arg_schema=GdnArgs, description="Gated DeltaNet linear attention", **_reference("gdn")),
+    OpSpec(type="kda", arg_schema=KdaArgs, description="Kimi Delta Attention", **_reference("kda")),
 ):
     register(replace(_spec, parallel_axes=parallel.ATTENTION_AXES))
