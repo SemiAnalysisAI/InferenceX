@@ -131,17 +131,14 @@ while :; do sleep 0.05; done
             self.assertEqual((root / "cancelled").read_text(), "4242\n")
 
 
-class LauncherAllocation(unittest.TestCase):
-    """Every pool launcher asks Slurm for whole nodes and keeps the operator's quarantined nodes out
-    of the request. Each runs from a copy of the launcher tree; salloc records its request and
-    refuses it, which ends the launch."""
+class PoolLaunchers(unittest.TestCase):
+    """Pool launchers run from a copy of the launcher tree with Slurm stubbed on PATH. salloc
+    records each request in $ROOT/salloc.<attempt>."""
 
     SKUS = ("mi300x", "mi325x", "mi355x", "h100-dgxc", "h200-dgxc", "b200-nscale", "b300",
             "gb200", "gb300")
-    STUBS = {
-        "salloc": 'printf "%s\\n" "$@" > "$ROOT/salloc.args"\nexit 1\n',
-        "sleep": "exit 0\n",
-    }
+    SALLOC = ('n=$(( $(ls "$ROOT" | grep -c "^salloc\\\\.") + 1 ))\n'
+              'printf "%s\\n" "$@" > "$ROOT/salloc.$n"\n')
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -150,44 +147,86 @@ class LauncherAllocation(unittest.TestCase):
         for name in ("launchers", "runtime", "configs"):
             shutil.copytree(source / name, cls.tree / "collectivex" / name)
 
-    def _request(self, sku: str, excluded: list[str]) -> list[str]:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root / "bin").mkdir()
-            for name, body in self.STUBS.items():
-                (root / "bin" / name).write_text("#!/bin/bash\n" + body)
-                (root / "bin" / name).chmod(0o755)
-            runner = {"partition": "p", "account": "a", "storage_roots": [str(root / "storage")],
-                      "enroot_cache_path": str(root / "enroot")}
-            if excluded:
-                runner["exclude_nodes"] = ",".join(excluded)
-            (root / "operator.json").write_text(json.dumps({"runners": {sku: runner}}))
-            (root / "operator.json").chmod(0o600)
-            (root / "shard.json").write_text("{}")
-            launcher = json.loads((RUNTIME.parent / "configs/platform_config.json").read_text())[
-                "platforms"][sku]["launcher"]
-            result = subprocess.run(
-                ["bash", str(self.tree / f"collectivex/launchers/launch_{launcher}.sh")],
-                env={"PATH": f"{root / 'bin'}:{os.environ['PATH']}", "HOME": str(root),
-                     "ROOT": str(root), "COLLX_SHARD_SKU": sku,
-                     "COLLX_SHARD_FILE": str(root / "shard.json"),
-                     "COLLECTIVEX_OPERATOR_CONFIG": str(root / "operator.json"),
-                     "COLLX_BENCH": "mori" if sku.startswith("mi") else "swap-blocks",
-                     "COLLX_IMAGE_DIGEST": "sha256:" + "0" * 64, "COLLX_LOG_DIR": str(root / "logs")},
-                capture_output=True, text=True, check=False, timeout=60,
-            )
-            self.assertTrue((root / "salloc.args").exists(), f"{sku}: {result.stderr}")
-            return (root / "salloc.args").read_text().splitlines()
+    def _launch(self, sku: str, excluded: list[str], stubs: dict[str, str], **env: str):
+        """Run `sku`'s launcher; return its result and the directory its stubs recorded into."""
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (root / "bin").mkdir()
+        for name, body in {"sleep": "exit 0\n", **stubs}.items():
+            (root / "bin" / name).write_text("#!/bin/bash\n" + body)
+            (root / "bin" / name).chmod(0o755)
+        runner = {"partition": "p", "account": "a", "storage_roots": [str(root / "storage")],
+                  "enroot_cache_path": str(root / "enroot")}
+        if excluded:
+            runner["exclude_nodes"] = ",".join(excluded)
+        (root / "operator.json").write_text(json.dumps({"runners": {sku: runner}}))
+        (root / "operator.json").chmod(0o600)
+        (root / "shard.json").write_text("{}")
+        launcher = json.loads((RUNTIME.parent / "configs/platform_config.json").read_text())[
+            "platforms"][sku]["launcher"]
+        result = subprocess.run(
+            ["bash", str(self.tree / f"collectivex/launchers/launch_{launcher}.sh")],
+            env={"PATH": f"{root / 'bin'}:{os.environ['PATH']}", "HOME": str(root),
+                 "ROOT": str(root), "COLLX_SHARD_SKU": sku,
+                 "COLLX_SHARD_FILE": str(root / "shard.json"),
+                 "COLLECTIVEX_OPERATOR_CONFIG": str(root / "operator.json"),
+                 "COLLX_BENCH": "mori" if sku.startswith("mi") else "swap-blocks",
+                 "COLLX_IMAGE_DIGEST": "sha256:" + "0" * 64, "COLLX_LOG_DIR": str(root / "logs"),
+                 **env},
+            capture_output=True, text=True, check=False, timeout=120,
+        )
+        return result, root
 
     @settings(derandomize=True, deadline=None, max_examples=1, phases=[Phase.generate])
     @given(excluded=st.fixed_dictionaries(
         {sku: st.lists(NODE, min_size=1, max_size=3, unique=True) for sku in SKUS}))
     def test_every_pool_requests_exclusive_nodes_outside_its_denylist(self, excluded) -> None:
         for sku, nodes in excluded.items():
-            request = self._request(sku, nodes)
+            result, root = self._launch(sku, nodes, {"salloc": self.SALLOC + "exit 1\n"})
+            self.assertTrue((root / "salloc.1").exists(), f"{sku}: {result.stderr}")
+            request = (root / "salloc.1").read_text().splitlines()
             self.assertIn("--exclusive", request, sku)
             self.assertEqual([arg for arg in request if arg.startswith("--exclude=")],
                              [f"--exclude={','.join(nodes)}"], sku)
+
+    # Allocation <n> is job 400<n> on node gpu<n>. The GPU-health probe fails on the first
+    # $THROTTLED allocations; the image import that follows a healthy one fails as an
+    # architecture mismatch, which ends the launch.
+    THROTTLED = {
+        "salloc": SALLOC + 'echo "salloc: Granted job allocation 400$n"\n',
+        "squeue": 'args="$*"; job="${args##*-j }"; job="${job%% *}"\n'
+                  'case "$*" in\n'
+                  '  *%N*) echo "gpu${job#400}" ;;\n'
+                  '  *) [ -e "$ROOT/cancelled.$job" ] || echo "$job" ;;\n'
+                  'esac\n',
+        "scontrol": 'echo "$3"\n',
+        "scancel": ': > "$ROOT/cancelled.$1"\n',
+        "sinfo": "exit 0\n",
+        "srun": 'job="${1#--jobid=}"\n'
+                'case "$*" in\n'
+                '  *gpu-health*) [ "${job#400}" -gt "$THROTTLED" ] ;;\n'
+                '  *"enroot remove"*) ;;\n'
+                '  *) : > "$ROOT/imported"; exit 13 ;;\n'
+                'esac\n',
+    }
+
+    @settings(derandomize=True, deadline=None, max_examples=3, phases=[Phase.generate])
+    @given(throttled=st.integers(1, 3), excluded=st.lists(NODE, max_size=2, unique=True))
+    def test_a_throttled_gpu_sends_the_shard_to_other_nodes_for_up_to_three_allocations(
+            self, throttled, excluded) -> None:
+        result, root = self._launch("h200-dgxc", excluded, self.THROTTLED, THROTTLED=str(throttled))
+        attempts = min(throttled + 1, 3)
+
+        requests = sorted(root.glob("salloc.*"))
+        self.assertEqual(len(requests), attempts, result.stderr)
+        for attempt, request in enumerate(requests, 1):
+            rejected = [f"gpu{earlier}" for earlier in range(1, attempt)]
+            denied = [arg for arg in request.read_text().splitlines() if arg.startswith("--exclude=")]
+            self.assertEqual(denied, [f"--exclude={','.join(excluded + rejected)}"]
+                             if excluded or rejected else [])
+        self.assertEqual(sorted(path.name for path in root.glob("cancelled.*")),
+                         [f"cancelled.400{attempt}" for attempt in range(1, attempts + 1)])
+        self.assertEqual((root / "imported").exists(), throttled < 3)
+        self.assertNotEqual(result.returncode, 0)
 
 
 if __name__ == "__main__":
