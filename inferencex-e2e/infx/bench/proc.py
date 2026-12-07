@@ -9,6 +9,7 @@ import shlex
 import signal
 import subprocess
 import sys
+import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from types import FrameType
@@ -19,6 +20,8 @@ if TYPE_CHECKING:
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 _SECRET_NAME = re.compile(r"TOKEN(?!S|IZER)|SECRET|API_?KEY|PASSWORD", re.IGNORECASE)
+# Trees of hundreds of forking processes halted within 2.2 s in lab/tree_churn.py.
+HALT_WAIT_S = 5.0
 
 
 def status(returncode: int) -> int:
@@ -51,18 +54,107 @@ def call(
     cwd: Path | None = None,
     timeout: float | None = None,
 ) -> int:
-    """Run ``argv`` echoed like ``set -x``; 127 if it cannot start, 124 past ``timeout``."""
+    """Run ``argv`` echoed like ``set -x``; 127 if it cannot start, 124 past ``timeout``.
+
+    Past ``timeout`` it kills ``argv`` and every process ``argv`` started.
+    """
     echo(argv, env)
     try:
-        return status(
-            subprocess.run(argv, env=env, cwd=cwd, timeout=timeout, check=False).returncode
-        )
-    except subprocess.TimeoutExpired:
-        print(f"ERROR: {argv[0]} exceeded its {timeout:g}s deadline", file=sys.stderr)
-        return 124
+        child = subprocess.Popen(argv, env=env, cwd=cwd)
     except OSError as error:
         print(f"ERROR: cannot run {argv[0]}: {error}", file=sys.stderr)
         return 127
+    with child:
+        try:
+            return status(child.wait(timeout))
+        except subprocess.TimeoutExpired:
+            for pid in reversed(_stop_tree(child.pid)):
+                _send(pid, signal.SIGKILL)
+        except BaseException:
+            child.kill()
+            raise
+    print(f"ERROR: {argv[0]} exceeded its {timeout:g}s deadline", file=sys.stderr)
+    return 124
+
+
+def _send(pid: int, signum: int) -> bool:
+    """Send ``signum`` to ``pid``; False if the process is gone or not ours to signal."""
+    try:
+        os.kill(pid, signum)
+    except (ProcessLookupError, PermissionError):
+        return False
+    return True
+
+
+if sys.platform == "linux":
+
+    def _stat(path: Path) -> list[bytes]:
+        """The fields of a ``/proc`` stat file after the command name: state, parent, ..."""
+        return path.read_bytes().rpartition(b")")[2].split()
+
+    def _parents() -> dict[int, int]:
+        """Every visible process ID mapped to its parent's."""
+        parents = {}
+        for entry in Path("/proc").iterdir():
+            if entry.name.isdigit():
+                try:
+                    parents[int(entry.name)] = int(_stat(entry / "stat")[1])
+                except (FileNotFoundError, ProcessLookupError):
+                    continue
+        return parents
+
+    def _halted(pid: int) -> bool:
+        """Whether every thread of ``pid`` is stopped, traced, a zombie or gone."""
+        try:
+            threads = list(Path(f"/proc/{pid}/task").iterdir())
+        except FileNotFoundError:
+            return True
+        for thread in threads:
+            try:
+                state = _stat(thread / "stat")[0]
+            except (FileNotFoundError, ProcessLookupError):
+                continue
+            if state not in {b"T", b"t", b"Z", b"X", b"x"}:
+                return False
+        return True
+
+else:
+
+    def _ps(*args: str) -> list[list[str]]:
+        """Rows of ``/bin/ps <args>`` output, split on whitespace; the command's PATH may lack ps."""
+        result = subprocess.run(["/bin/ps", *args], capture_output=True, text=True, check=False)
+        return [line.split() for line in result.stdout.splitlines()]
+
+    def _parents() -> dict[int, int]:
+        """Every visible process ID mapped to its parent's."""
+        return {int(pid): int(parent) for pid, parent in _ps("-A", "-o", "pid=,ppid=")}
+
+    def _halted(pid: int) -> bool:
+        """Whether ``pid`` is stopped, a zombie or gone."""
+        return all(row[0][0] in "TZ" for row in _ps("-o", "stat=", "-p", str(pid)))
+
+
+def _stop_tree(root: int) -> list[int]:
+    """Stop ``root`` and every descendant; return them, each after its parent.
+
+    A process is listed once every thread has halted, so it is not inside a fork and its
+    children are final. A process this user may not signal is left out with its subtree.
+    Each frontier waits at most ``HALT_WAIT_S`` for its processes to halt, so one stuck in
+    uninterruptible sleep cannot hold up the caller; such a process is still listed, and a child
+    it forks after the walk read its children escapes the kill.
+    """
+    tree: list[int] = []
+    frontier = [root]
+    while frontier:
+        frontier = [pid for pid in frontier if _send(pid, signal.SIGSTOP)]
+        deadline = time.monotonic() + HALT_WAIT_S
+        for pid in frontier:
+            while not _halted(pid) and time.monotonic() < deadline:
+                time.sleep(0.001)
+        tree += frontier
+        parents = set(frontier)
+        frontier = [pid for pid, parent in _parents().items() if parent in parents]
+    return tree
 
 
 def tee(argv: Sequence[str], log: Path, env: Mapping[str, str] | None = None) -> int:

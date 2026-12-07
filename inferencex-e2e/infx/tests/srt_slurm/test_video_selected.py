@@ -31,7 +31,31 @@ ENV = {
     "FRAMEWORK": "vllm-omni",
     "HF_HUB_CACHE": "/mnt/hf_hub_cache",
     "RESULT_FILENAME": "h3-native-release",
+    "REQUIRE_POWER": "0",
 }
+
+
+@pytest.mark.parametrize(("require_power", "required"), [("1", True), ("0", False)])
+def test_the_workflows_power_switch_decides_whether_telemetry_is_required(
+    native_fragment, require_power, required
+):
+    raw, write = native_fragment
+    raw["services"][0]["args"].append("--disable-conditioning-cache")
+    selected = {**ENV, "FRAMEWORK": "sglang", "REQUIRE_POWER": require_power}
+
+    recipe = video.prepare(write(raw), selected, root=ROOT)
+
+    assert recipe["telemetry"]["required"] is required
+    assert recipe["benchmark"]["env"]["REQUIRE_POWER"] == require_power
+
+
+def test_a_point_without_the_power_switch_is_refused(native_fragment):
+    raw, write = native_fragment
+    raw["services"][0]["args"].append("--disable-conditioning-cache")
+    selected = {name: value for name, value in ENV.items() if name != "REQUIRE_POWER"}
+
+    with pytest.raises(ValueError, match="Missing workload input: REQUIRE_POWER"):
+        video.prepare(write(raw), {**selected, "FRAMEWORK": "sglang"}, root=ROOT)
 
 
 @pytest.mark.parametrize("spec", ["h3-v2.yaml", "h3.yaml"])

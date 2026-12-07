@@ -599,7 +599,7 @@ def bind_video(
     }
     if (bound.get("telemetry") or {}).get("enabled") is True:
         benchmark["concurrencies"] = list(concurrencies)
-        required = environment.get("REQUIRE_POWER", "0") in POWER_FLAGS
+        required = _required(environment, "REQUIRE_POWER") in POWER_FLAGS
         bound["telemetry"]["required"] = required
         workload["REQUIRE_POWER"] = "1" if required else "0"
     return bound
