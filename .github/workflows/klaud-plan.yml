@@ -44,7 +44,7 @@ on: # zizmor: ignore[concurrency-limits]
     - cron: '17 */4 * * *'
     - cron: '47 * * * *'
 
-permissions:
+permissions: &read-permissions
   contents: read
   actions: read # Read workflow runs and artifacts.
   pull-requests: read # Read PR metadata.
@@ -247,10 +247,7 @@ jobs:
     name: Select candidate recipes
     needs: [recover, review]
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      actions: read # Read workflow runs and artifacts.
-      pull-requests: read # Read PR metadata.
+    permissions: *read-permissions
     outputs:
       tooling-ref: ${{ needs.recover.outputs.tooling-ref }}
       selected: ${{ steps.select.outputs.selected }}
