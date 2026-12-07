@@ -337,11 +337,13 @@ class QsaArgs:
     """Qwen3.8-Flash-Next gated sparse attention.
 
     Timed: q_proj (with the gate), k_proj, v_proj -> q / k RMSNorm, RoPE -> KV cache
-    write -> indexer (indexer.index_qk_proj to index_heads queries and one key,
-    RMSNorm, RoPE; keys pooled compress tokens at a time into the compressed index-K
-    cache; score = sum over index heads of ReLU(q . k); top budget/compress groups,
-    expanded to budget tokens) -> attention over the selected tokens with the sigmoid
-    output gate fused -> o_proj. The KV cache is bf16.
+    write -> indexer (indexer.index_qk_proj to index_heads queries and one key; queries
+    RMSNorm and RoPE; raw keys pooled (mean) compress tokens at a time, then RMSNorm and
+    RoPE at the group's first position, into the compressed index-K cache, the open
+    group's raw keys kept as state; score = sum over index heads of ReLU(q . k) over the
+    complete groups ending at or before the token; the top budget/compress groups) ->
+    attention over the tokens of the selected groups and of the open group up to the
+    token, with the sigmoid output gate fused -> o_proj. The KV cache is bf16.
     """
     hidden: int
     q_heads: int
@@ -451,7 +453,7 @@ for _spec in (
     OpSpec(type="mla_dsa", arg_schema=MlaDsaArgs, description="MLA with DeepSeek sparse attention"),
     OpSpec(type="dsv4_attn", arg_schema=Dsv4AttnArgs, description="DeepSeek-V4 window + compressed attention"),
     OpSpec(type="gqa", arg_schema=GqaArgs, description="dense grouped-query attention module", **_reference("gqa")),
-    OpSpec(type="qsa", arg_schema=QsaArgs, description="Qwen3.8 gated sparse attention"),
+    OpSpec(type="qsa", arg_schema=QsaArgs, description="Qwen3.8 gated sparse attention", **_reference("qsa")),
     OpSpec(type="gdn", arg_schema=GdnArgs, description="Gated DeltaNet linear attention"),
     OpSpec(type="kda", arg_schema=KdaArgs, description="Kimi Delta Attention"),
 ):
