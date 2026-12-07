@@ -13959,6 +13959,27 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5165
 
 - config-keys:
+    - minimaxm31flash-fp4-mi355x-atom-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Update ATOM image from rocm/atom-dev:nightly_202611200431 to nightly_202611251520."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5254
+
+- config-keys:
+    - glm5.3flash-fp8-mi355x-sglang-agentic-mtp
+  description:
+    - "Update the SGLang image from v0.5.22-rocm10-mi35x to v0.5.23-rocm10-mi35x."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5262
+  scenario-type: [agentic-coding]
+
+- config-keys:
+    - glm5.2-fp4-b200-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the SGLang image from nightly-dev-cu13-20261027-5884e4fe to nightly-dev-cu13-20261128-96367507."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5285
+
+- config-keys:
     - dsv41flash-fp4-mi325x-vllm-agentic-dspark
   scenario-type:
     - agentic-coding
