@@ -405,7 +405,14 @@ jobs:
     carry-forward:
         name: carry-forward ${{ strategy.job-index }} from ${{ matrix.artifact.run-id }}
         needs: setup
-        if: needs.setup.outputs.carried-artifacts != '' && needs.setup.outputs.carried-artifacts != '[]'
+        # setup's own needs are often skipped, which an implicit success() would inherit.
+        if: >-
+            ${{
+              !cancelled() &&
+              needs.setup.result == 'success' &&
+              needs.setup.outputs.carried-artifacts != '' &&
+              needs.setup.outputs.carried-artifacts != '[]'
+            }}
         runs-on: ubuntu-latest
         permissions:
             actions: read # Download artifacts of this PR's earlier sweep runs.
