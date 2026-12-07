@@ -275,7 +275,8 @@ schema; unknown keys fail.
   locks `<dir>/.locks/<key>.lock`. Jobs srtctl submits allocate themselves, so nothing is imported inside them:
   they reuse a valid squash or let Pyxis import the registry image, unless
   `single-node-import: true` or `multi-node-import` (the default) imports first. The GPU
-  exporter is always imported first, so a rate-limited in-job pull cannot drop a job's power.
+  exporter is always imported first, so a rate-limited in-job pull cannot drop a job's power;
+  if that import fails, the job pulls the exporter itself.
   `framework-dirs.<framework>` (and its `model-prefixes.<prefix>`) and
   `helper-dirs.nginx`/`helper-dirs.dcgm-exporter` give multi-node images another `dir`,
   `key-style` or `import`; unset fields are the cache's, and a model prefix's location

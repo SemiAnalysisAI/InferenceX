@@ -268,6 +268,18 @@ def test_srtctl_jobs_import_the_gpu_exporter_first_even_where_the_cluster_opts_o
     assert len(calls(logs["enroot"])) == 1
 
 
+def test_a_gpu_exporter_that_cannot_be_imported_is_pulled_by_the_job(tools, tmp_path):
+    install, logs = tools
+    install("enroot", f'{recorder(logs["enroot"])}\nexit 1')
+    exporter = "rocm/device-metrics-exporter@sha256:" + "b" * 64
+    backend = srtctl_backend(tmp_path)
+
+    staged = backend.stage_image(exporter, helper="dcgm-exporter", single_node=True)
+    assert staged.reference == "registry-1.docker.io#rocm/device-metrics-exporter:sha256:" + "b" * 64
+    with pytest.raises(ImageError):
+        backend.stage_image(IMAGE)
+
+
 def test_unchecked_images_are_handed_to_jobs_without_validation_or_import(tools, tmp_path):
     _, logs = tools
     backend = srtctl_backend(tmp_path, **{
