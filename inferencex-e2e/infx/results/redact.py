@@ -1299,10 +1299,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     files = _files(args.paths)
-    digests = _referenced_digests(files)
     outcomes: Counter[str] = Counter()
     try:
         changed = _changed_files(files)
+        # Digests only guard files that change. A file the digest scan cannot read fails its
+        # change scan too, so its warning is still printed.
+        digests = _referenced_digests(files) if changed else frozenset()
         for path in files:
             if path not in changed:
                 continue

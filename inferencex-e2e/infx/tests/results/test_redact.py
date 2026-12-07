@@ -193,6 +193,22 @@ def test_archive_is_redacted_from_its_stream_without_scratch_space(monkeypatch, 
     assert "from its gzip stream" in capsys.readouterr().out
 
 
+def test_cli_warns_about_an_unreadable_archive_before_redacting(tmp_path, capsys):
+    (tmp_path / "bad.tar.gz").write_bytes(b"not gzip at all")
+    (tmp_path / "ok.log").write_text("fine\n")
+
+    assert redact.main([str(tmp_path)]) == 0
+
+    bad = tmp_path.resolve() / "bad.tar.gz"
+    out = capsys.readouterr().out
+    assert [line.split(f" {bad}")[0] for line in out.splitlines() if line.startswith("::")] == [
+        "::warning::could not read digests from",
+        "::warning::redacting",
+        "::warning::could not redact",
+    ]
+    assert out.endswith("Redaction scanned 2 files, changed 0, skipped 0 referenced by a sha256 digest\n")
+
+
 def test_digest_guard_keeps_referenced_files_and_members_unchanged(tmp_path, capsys):
     samples, archived = b"host,watts\n203.0.113.7,700\n", b"host,watts\n203.0.113.8,700\n"
     (tmp_path / "power").mkdir()
