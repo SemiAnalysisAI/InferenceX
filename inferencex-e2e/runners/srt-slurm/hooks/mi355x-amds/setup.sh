@@ -55,6 +55,11 @@ echo "MI355X host memory after preparation (KV_OFFLOADING=${KV_OFFLOADING:-unset
 grep -E '^(MemFree|MemAvailable|HugePages_Total|HugePages_Free|HugePages_Rsvd|HugePages_Surp|Hugetlb):' "$meminfo"
 grep -h ' MemFree:' /sys/devices/system/node/node*/meminfo
 
+echo "MI355X local storage probe:"
+df -hT || true
+lsblk -o NAME,SIZE,TYPE,FSTYPE,MOUNTPOINT || true
+ls -la / /mnt /var/lib 2>/dev/null || true
+
 if (( after_total - after_free < used )); then
     echo "Host preparation released hugepages that were in use" >&2
     exit 1

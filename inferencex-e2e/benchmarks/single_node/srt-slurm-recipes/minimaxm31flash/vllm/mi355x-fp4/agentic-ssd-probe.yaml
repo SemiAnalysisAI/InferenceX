@@ -1,0 +1,65 @@
+base:
+  schema: 2
+  name: minimaxm31flash-fp4-mi355x-vllm-agentic-ssd-probe
+  resources:
+    gpu_type: mi355x
+    gpus_per_node: 8
+  frontend:
+    type: vllm
+    enable_multiple_frontends: false
+  observability:
+    enabled: false
+    tachometer:
+      enabled: false
+  engine:
+    type: vllm
+    connector: null
+  health_check:
+    interval_seconds: 10
+    max_attempts: 60
+  roles:
+    agg:
+      nodes: 1
+      args:
+        served-model-name: amd/MiniMax-M3.1-Flash-Quark-MXFP4
+        tensor-parallel-size: 4
+        gpu-memory-utilization: 0.9
+        language-model-only: true
+        trust-remote-code: true
+        block-size: 128
+        kv-cache-dtype: nvfp4
+        attention-config: '{"indexer_kv_dtype":"nvfp4","indexer_decode_cp":true}'
+        moe-backend: aiter
+        disable-hybrid-kv-cache-manager: true
+        enable-prefix-caching: true
+        max-model-len: 1048576
+        max-num-batched-tokens: 32768
+      env:
+        PYTHONUNBUFFERED: '1'
+  benchmark:
+    env:
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'vllm:'
+      KV_OFFLOADING: none
+
+override_ssd_probe:
+  services:
+  - name: ssd-probe
+    type: generic
+    start: before_workers
+    critical: true
+    command:
+    - bash
+    - -c
+    - echo "host_setup storage probe complete; exiting before model load" && df -hT && exit 1
+    readiness:
+      log:
+        pattern: NEVER_MATCH
+      timeout_seconds: 60
+  roles:
+    agg:
+      args:
+        speculative-config: '{"method":"dspark","num_speculative_tokens":3,"attention_backend":"TRITON_ATTN","kv_cache_dtype":"fp8","draft_sample_method":"probabilistic","rejection_sample_method":"block"}'
+        max-num-seqs: 192
+  benchmark:
+    env:
+      CONC: '96'

@@ -13950,3 +13950,11 @@
     decode worker at C3456/C4992/C6720, plus a C3456 point that keeps three prefill
     workers and uses one DEP32 decode worker.'
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5390
+
+- config-keys:
+    - minimaxm31flash-fp4-mi355x-vllm-agentic-dspark-ssd-probe
+  scenario-type: [agentic-coding]
+  no-evals: true
+  description:
+    - "DNM probe to inspect local NVMe/SSD mount paths on cluster:mi355x-amds via host_setup before exiting prior to model load."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
