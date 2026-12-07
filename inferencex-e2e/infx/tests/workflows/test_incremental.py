@@ -537,6 +537,15 @@ def test_every_sourced_point_is_carried_when_nothing_blocks_it(data, placed):
     assert {point.key for point in carried} == set(sources)
 
 
+def test_a_point_is_carried_only_from_a_job_named_for_it():
+    named_b, named_a = bench("b", 1, "f1"), bench("a", 1, "f1")
+    keyed, points = keyed_plan([("single_node.1k1k", named_b), ("single_node.1k1k", named_a)])
+    assert points[0].key == points[1].key
+    measured_a = incremental.Source(10, result_filename(named_a, 1, "r1"),
+                                    tuple(uploads(named_a, 1, "r1")))  # fmt: skip
+    assert incremental.select(points, {points[1].key: measured_a}) == {points[1]: measured_a}
+
+
 # Discovery through the GitHub API ---------------------------------------------------------------
 
 OUTCOMES = st.sampled_from(["none", "success", "failure", "cancelled", "expired", "no-primary",
@@ -679,6 +688,14 @@ def test_a_failed_job_falls_back_to_an_older_successful_measurement(measured_wor
 def test_a_run_of_a_closed_pr_on_a_reused_branch_name_is_never_a_source(measured_world):
     keyed, points, gh, rows = measured_world
     gh.add_run(30, listed=False, on_pr=False)
+    gh.measure(30, rows[0])
+    assert carry(gh, keyed, points) == {}
+
+
+def test_a_run_another_pr_owns_is_not_a_source_even_on_a_shared_commit(measured_world):
+    keyed, points, gh, rows = measured_world
+    gh.add_run(30, pr=PR + 1)
+    gh.commits[PR].append({"sha": gh.runs[-1]["head_sha"]})
     gh.measure(30, rows[0])
     assert carry(gh, keyed, points) == {}
 
