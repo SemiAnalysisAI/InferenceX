@@ -25,7 +25,7 @@ def open_window_in_srt_log_mount(
     result_dir: str,
     concurrency: int,
 ) -> list[str]:
-    """Open the window for ``<result_dir>/conc_<concurrency>`` and return the result paths
+    """Open the window for the client's final ``result_dir`` and return the result paths
     srt-slurm's window scan accepts.
 
     The window directory follows srt-slurm's ``BenchmarkStageMixin._get_measurement_window_env``,
@@ -34,12 +34,15 @@ def open_window_in_srt_log_mount(
     """
     log_mount = tmp_path / Path(CONTAINER_LOG_DIR).relative_to("/")
     windows = log_mount / storage_subdir / WINDOWS_DIRNAME
-    results = tmp_path / Path(result_dir).relative_to("/") / f"conc_{concurrency}"
+    results = tmp_path / Path(result_dir).relative_to("/")
     windows.mkdir(parents=True)
     results.mkdir(parents=True)
     monkeypatch.setenv(MEASUREMENT_WINDOW_DIR_ENV, str(windows))
 
-    write_multinode_power_window(result_dir=results, concurrency=concurrency, state="running")
+    opened = write_multinode_power_window(
+        result_dir=results, concurrency=concurrency, state="running"
+    )
+    assert opened == 0, "the window did not open; see the captured stderr for the cause"
 
     errors: list = []
     parsed, _ = _scan(windows, log_mount, errors)

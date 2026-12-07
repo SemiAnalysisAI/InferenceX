@@ -159,7 +159,8 @@ def _multinode_window_contract(
     the run log directory, the parent of the power directory. Derive that root here rather
     than requiring producer variables the pinned release never sets.
 
-    Raises ``ValueError`` naming the input that breaks the contract.
+    Raises ``ValueError`` naming the input that breaks the contract, and lets ``OSError``
+    from resolving the paths propagate.
     """
     if isinstance(concurrency, bool) or not isinstance(concurrency, int) or concurrency <= 0:
         raise ValueError(f"concurrency {concurrency!r} is not a positive integer")
@@ -179,10 +180,7 @@ def _multinode_window_contract(
     for name, directory in (("window", window_dir), ("result", result_dir)):
         if not directory.is_dir():
             raise ValueError(f"{name} directory {directory} does not exist")
-    try:
-        resolved_result_dir, resolved_root = result_dir.resolve(), result_root.resolve()
-    except OSError as exc:
-        raise ValueError(f"cannot resolve result directory {result_dir}: {exc}") from exc
+    resolved_result_dir, resolved_root = result_dir.resolve(), result_root.resolve()
     if not resolved_result_dir.is_relative_to(resolved_root):
         raise ValueError(f"result directory {result_dir} is outside the log root {result_root}")
     relative_result_dir = resolved_result_dir.relative_to(resolved_root)
@@ -227,8 +225,9 @@ def write_multinode_power_window(
 ) -> int:
     """Publish one AgentX custom-benchmark formal window on the head clock.
 
-    A window that cannot open (``running``) fails whatever ``require_power`` is: no later step
-    can then validate the point's power, so the client stops before it spends the replay.
+    An invalid window contract fails the opening (``running``) call whatever ``require_power``
+    is: the point is mis-wired, so the client stops before it spends the replay. An I/O error
+    fails the point only when it requires power.
     """
     opening = state == "running"
     try:
@@ -240,6 +239,11 @@ def write_multinode_power_window(
         return _fail_multinode_adapter(
             f"Invalid formal measurement-window contract for multinode AgentX: {exc}",
             fatal=require_power or opening,
+        )
+    except OSError as exc:
+        return _fail_multinode_adapter(
+            f"Failed to resolve formal measurement-window contract: {exc}",
+            fatal=require_power,
         )
 
     if opening:
@@ -256,7 +260,7 @@ def write_multinode_power_window(
         except OSError as exc:
             return _fail_multinode_adapter(
                 f"Failed to write formal measurement-window contract: {exc}",
-                fatal=True,
+                fatal=require_power,
             )
         return 0
 

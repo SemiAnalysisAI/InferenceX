@@ -417,7 +417,7 @@ def test_the_agentx_clients_result_dir_opens_its_power_window_in_srt_slurms_log_
         tmp_path,
         monkeypatch,
         storage_subdir=telemetry["storage_subdir"],
-        result_dir=client_env["RESULT_DIR"],
+        result_dir=f"{client_env['RESULT_DIR']}/conc_4",
         concurrency=4,
     )
 

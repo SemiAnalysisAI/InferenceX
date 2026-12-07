@@ -457,10 +457,12 @@ def test_a_window_that_cannot_close_fails_only_a_point_that_requires_power(
     assert "is outside the log root" in capsys.readouterr().err
 
 
-def test_a_running_window_that_cannot_be_written_fails_a_point_without_required_power(
+@pytest.mark.parametrize("require_power", [False, True])
+def test_a_running_window_that_cannot_be_written_fails_only_a_point_that_requires_power(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
+    require_power: bool,
 ):
     from infx.results.agentic.power_adapter import write_multinode_power_window
 
@@ -470,9 +472,11 @@ def test_a_running_window_that_cannot_be_written_fails_a_point_without_required_
     result_dir.mkdir(parents=True)
     monkeypatch.setenv("SRT_MEASUREMENT_WINDOW_DIR", str(windows))
 
-    exit_code = write_multinode_power_window(result_dir=result_dir, concurrency=8, state="running")
+    exit_code = write_multinode_power_window(
+        result_dir=result_dir, concurrency=8, state="running", require_power=require_power
+    )
 
-    assert exit_code == 1
+    assert exit_code == int(require_power)
     assert "Failed to write formal measurement-window contract" in capsys.readouterr().err
 
 

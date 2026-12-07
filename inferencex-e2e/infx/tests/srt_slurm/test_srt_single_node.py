@@ -162,7 +162,7 @@ def test_the_agentx_clients_result_dir_opens_its_power_window_in_srt_slurms_log_
         concurrency=2,
     )
 
-    assert accepted == ["agentic/conc_2/agentic_power_concurrency_2.json"]
+    assert accepted == ["agentic/agentic_power_concurrency_2.json"]
 
 
 def test_a_variant_with_another_offloading_mode_is_rejected(point):
