@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -59,23 +60,30 @@ class RdmaQosProfile(unittest.TestCase):
 
 
 class InterruptedCleanup(unittest.TestCase):
-    """A launcher interrupted once releases its allocation even when a second signal arrives while
-    it is cancelling the job."""
+    """An interrupted launcher stops the command it is running, then cancels its allocation. Signals
+    that land during either step, including the SIGPIPE of a write into an output pipe whose
+    reader is gone, must not end the cleanup before the job is cancelled."""
 
     LAUNCHER = """
 set -eo pipefail
 collx_install_launcher_fail_safe
 JOB_ID=4242 NODES=1
+holder &
 : > "$ROOT/running"
 while :; do sleep 0.05; done
 """
     STUBS = {
+        "holder": 'trap \': > "$ROOT/stopping"\n'
+                  '      for _ in $(seq 1500); do [ -e "$ROOT/stopped" ] && break; sleep 0.02; done; exit 143\' TERM\n'
+                  ': > "$ROOT/holding"\n'
+                  "for _ in $(seq 600); do sleep 0.05; done\n",
         "scancel": ': > "$ROOT/cancelling"\n'
-                   'until [ -e "$ROOT/go" ]; do sleep 0.02; done\n'
+                   'for _ in $(seq 1500); do [ -e "$ROOT/cancel" ] && break; sleep 0.02; done\n'
                    'echo "$*" >> "$ROOT/cancelled"\n',
         "squeue": '[ -e "$ROOT/cancelled" ] || echo 4242\n',
         "srun": "exit 0\n",
     }
+    INTERRUPTS = (signal.SIGHUP, signal.SIGINT, signal.SIGTERM)
 
     @staticmethod
     def _await(path: Path, process: subprocess.Popen) -> None:
@@ -86,10 +94,12 @@ while :; do sleep 0.05; done
                 raise AssertionError(f"{path.name} never appeared: {process.communicate()}")
             time.sleep(0.01)
 
-    @settings(derandomize=True, deadline=None, max_examples=6)
-    @given(first=st.sampled_from((signal.SIGHUP, signal.SIGINT, signal.SIGTERM)),
-           second=st.sampled_from((signal.SIGHUP, signal.SIGINT, signal.SIGTERM)))
-    def test_a_second_signal_during_cleanup_still_releases_the_allocation(self, first, second):
+    @settings(derandomize=True, deadline=None, max_examples=8)
+    @given(first=st.sampled_from(INTERRUPTS),
+           while_stopping=st.lists(st.sampled_from(INTERRUPTS + (signal.SIGPIPE,)), max_size=2),
+           while_cancelling=st.lists(st.sampled_from(INTERRUPTS + (signal.SIGPIPE,)), max_size=2))
+    def test_signals_during_cleanup_do_not_stop_it_releasing_the_allocation(
+            self, first, while_stopping, while_cancelling):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "bin").mkdir()
@@ -104,14 +114,18 @@ while :; do sleep 0.05; done
             )
             try:
                 self._await(root / "running", process)
+                self._await(root / "holding", process)
                 process.send_signal(first)
-                self._await(root / "cancelling", process)
-                process.send_signal(second)
-                time.sleep(0.05)
-                (root / "go").touch()
+                for marker, release, signals in (("stopping", "stopped", while_stopping),
+                                                 ("cancelling", "cancel", while_cancelling)):
+                    self._await(root / marker, process)
+                    for number in signals:
+                        process.send_signal(number)
+                        time.sleep(0.02)
+                    (root / release).touch()
                 code = process.wait(timeout=30)
             finally:
-                if process.poll() is None:
+                with contextlib.suppress(ProcessLookupError):
                     os.killpg(process.pid, signal.SIGKILL)
             self.assertEqual(code, 128 + first)
             self.assertEqual((root / "cancelled").read_text(), "4242\n")
