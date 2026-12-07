@@ -256,6 +256,18 @@ def test_srtctl_multi_node_jobs_import_first_unless_the_cluster_opts_out(tools, 
     assert reusing.stage_image(IMAGE).reference == str(squash)
 
 
+def test_srtctl_jobs_import_the_gpu_exporter_first_even_where_the_cluster_opts_out(tools, tmp_path):
+    _, logs = tools
+    exporter = "rocm/device-metrics-exporter@sha256:" + "b" * 64
+    backend = srtctl_backend(tmp_path, **{"multi-node-import": False})
+
+    single = backend.stage_image(exporter, helper="dcgm-exporter", single_node=True)
+    assert Path(single.reference).parent == tmp_path / "squash"
+    assert Path(single.reference).read_text() == VALID
+    assert backend.stage_image(exporter, helper="dcgm-exporter").reference == single.reference
+    assert len(calls(logs["enroot"])) == 1
+
+
 def test_unchecked_images_are_handed_to_jobs_without_validation_or_import(tools, tmp_path):
     _, logs = tools
     backend = srtctl_backend(tmp_path, **{
