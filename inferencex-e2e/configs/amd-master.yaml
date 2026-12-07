@@ -1111,7 +1111,7 @@ dsv41flash-fp4-mi355x-atom-agentic-dspark:
     - search-space:
       - { gpus-per-worker: 8, tp: 8, ep: 1, dp-attn: false, kv-offloading: none, spec-decoding: draft_model, conc-list: [1, 2, 4], srt-recipe: 'agentic.yaml:override_tp8_*' }
       - { gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false, kv-offloading: none, spec-decoding: draft_model, conc-list: [4, 8, 16, 32], srt-recipe: 'agentic.yaml:override_tp4_*' }
-      - { gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true, kv-offloading: dram, kv-offload-backend: { name: mooncake, version: "206d6340a8b578f44519ccef90bdbfe8483d0231" }, spec-decoding: draft_model, conc-list: [128, 256, 384, 512], srt-recipe: 'agentic.yaml:override_dep8_*' }
+      - { gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true, kv-offloading: dram, kv-offload-backend: { name: mooncake, version: "206d6340a8b578f44519ccef90bdbfe8483d0231" }, spec-decoding: draft_model, conc-list: [128, 256, 384, 512, 548], srt-recipe: 'agentic.yaml:override_dep8_*' }
 
 glm5.3-fp4-mi355x-sglang-agentic-mtp:
   # Dated nightly: this Quark checkpoint needs sgl-project/sglang#40776, which v0.5.22 predates.

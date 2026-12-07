@@ -249,3 +249,16 @@ override_dep8_c512:
     env:
       CONC: '512'
       KV_OFFLOADING: 'dram'
+
+override_dep8_c548:
+  setup_script: raise-memlock-soft-limit.sh
+  health_check:
+    max_attempts: 720
+    interval_seconds: 5
+  services: *mc_store
+  roles:
+    agg: *dep8_agg
+  benchmark:
+    env:
+      CONC: '548'
+      KV_OFFLOADING: 'dram'
