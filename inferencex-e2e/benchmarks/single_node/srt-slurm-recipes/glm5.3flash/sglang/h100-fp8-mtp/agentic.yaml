@@ -38,6 +38,11 @@ base:
         # v0.5.22's default prefill CUDA graph faults on H100 long-context replay (illegal address).
         cuda-graph-backend-prefill: disabled
         watchdog-timeout: 1800
+        # v1.0.0's Glm5Next override otherwise shrinks the Mamba state pool to 0.25/extra_buffer_lazy.
+        mamba-full-memory-ratio: 0.9
+        mamba-radix-cache-strategy: extra_buffer
+        # Level 2, the v1.0.0 default, keeps one Mamba state per path and lowers prefix-cache hits.
+        hybrid-cache-checkpoints-level: 3
         enable-cache-report: true
         enable-metrics: true
       env:
