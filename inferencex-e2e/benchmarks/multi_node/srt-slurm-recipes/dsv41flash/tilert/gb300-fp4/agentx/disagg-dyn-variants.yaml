@@ -1,9 +1,10 @@
 schema: 2
 
-# Draft: the Dynamo 1.7.0 frontend in front of the TileRT P/D stack of disagg-dep-variants.yaml.
-# The prefill stays the official vLLM image, running as in-process Dynamo workers
-# (python3 -m dynamo.vllm); the TileRT decode registers its front processes with the
-# frontend instead of being routed by the TileRT router.
+# The Dynamo 1.7.0 frontend in front of the TileRT P/D stack of disagg-dep-variants.yaml: a
+# separate dynamo-tilert curve whose points are 4, 8, 16 and 32 sequences per decode GPU
+# (concurrency 1200, 2000, 3200 and 6000). The prefill stays the official vLLM image, running
+# as in-process Dynamo workers (python3 -m dynamo.vllm); the TileRT decode registers its front
+# processes with the frontend instead of being routed by the TileRT router.
 base:
   name: dsv41flash-fp4-gb300-tilert-agentx-dyn
   identity:
@@ -50,8 +51,10 @@ base:
       # The official vLLM image, unmodified; TileRT enters the prefill only as a KV connector.
       # The Dynamo frontend also runs in this image (the job's main image).
       container: vllm/vllm-openai:cu134-nightly-aarch64-01fba62-1111d@sha256:9aa51d63c0f9e408a6a38df5aaeac2794da5de766d7398035a380bdf3d41389a
-      # DEP2 workers (DP2 + expert parallel), two per tray; the worker count, GPUs and node
-      # count are set per point below.
+      # DEP2 workers (the run cards label them vLLM DP2/EP2, the bs32 card vLLM TP2), two per
+      # tray; the worker count, GPUs and node count are set per point below.
+      # TODO(verify P parallelism): the groups are two GPUs each either way; whether the bs32
+      # point runs tensor-parallel or data-parallel ranks is not yet confirmed.
       env:
         TILERT_ROLE: prefill
         HF_HUB_CACHE: "/hf_hub_cache"
@@ -139,11 +142,15 @@ base:
         CUDA_MODULE_LOADING: EAGER
         CUDA_CACHE_MAXSIZE: "4294967296"
         # Sequences per decode GPU and the decode graph sizes (sequences per GPU each extra
-        # graph is captured for); both set per point below.
+        # graph is captured for); both set per point below (the defaults are the EB4 tier).
         TILERT_EP_BATCH: "4"
-        TILERT_WEP_GRAPH_LANES: "1,2"
+        TILERT_WEP_GRAPH_LANES: "1,2,4"
         # Requests the decode admits at once: must not exceed EP_BATCH and must be a graph lane.
         TILERT_WEP_SLOT_CAP: "4"
+        # The 0.2.2 release defaults the first token to first_decode (the prefill's first token
+        # is held and sent with the decode's first output); set explicitly so the tier env keeps
+        # recording the behavior every point of this curve was measured with.
+        TILERT_DYN_FIRST_TOKEN: first_decode
         # TODO(0.2.2): the decode's registered-capacity key follows the public tilert 0.2.2
         # release; it must match the frontend's --decode-capacity (32 GPUs x sequences per GPU).
         TILERT_DECODE_CAPACITY: "128"
@@ -223,12 +230,67 @@ base:
       TRANSFORMERS_VERBOSITY: error
       TOKENIZERS_PARALLELISM: "false"
 
+override_4p1d_dep2_dep32_eb4_c1200:
+  name: dsv41flash-fp4-gb300-tilert-agentx-4p1d-dep2-dep32-eb4-dyn-c1200
+  roles:
+    prefill:
+      # Four DEP2 prefill workers (vLLM DP2/EP2 per the run card; two trays, 8 prefill GPUs);
+      # the peer group spans every prefill GPU and the store must be per job.
+      nodes: 2
+      args:
+        engram-config: '{"cpu_offload":false,"embedding_across_dp":true,"use_thp":false,"peer_group_size":8,"peer_group_store":"/logs/engram-peers/store"}'
+    decode:
+      env:
+        TILERT_EP_BATCH: "4"
+        TILERT_WEP_GRAPH_LANES: "1,2,4"
+        TILERT_WEP_SLOT_CAP: "4"
+        TILERT_DECODE_CAPACITY: "128"
+  frontend:
+    args:
+      decode-capacity: 128
+
+override_6p1d_dep2_dep32_eb8_c2000:
+  name: dsv41flash-fp4-gb300-tilert-agentx-6p1d-dep2-dep32-eb8-dyn-c2000
+  roles:
+    prefill:
+      # Six DEP2 prefill workers (vLLM DP2/EP2 per the run card; three trays, 12 prefill GPUs).
+      nodes: 3
+      args:
+        engram-config: '{"cpu_offload":false,"embedding_across_dp":true,"use_thp":false,"peer_group_size":12,"peer_group_store":"/logs/engram-peers/store"}'
+    decode:
+      env:
+        TILERT_EP_BATCH: "8"
+        TILERT_WEP_GRAPH_LANES: "1,2,4,8"
+        TILERT_WEP_SLOT_CAP: "8"
+        TILERT_DECODE_CAPACITY: "256"
+  frontend:
+    args:
+      decode-capacity: 256
+
+override_6p1d_dep2_dep32_eb16_c3200:
+  name: dsv41flash-fp4-gb300-tilert-agentx-6p1d-dep2-dep32-eb16-dyn-c3200
+  roles:
+    prefill:
+      # Six DEP2 prefill workers (vLLM DP2/EP2 per the run card; three trays, 12 prefill GPUs).
+      nodes: 3
+      args:
+        engram-config: '{"cpu_offload":false,"embedding_across_dp":true,"use_thp":false,"peer_group_size":12,"peer_group_store":"/logs/engram-peers/store"}'
+    decode:
+      env:
+        TILERT_EP_BATCH: "16"
+        TILERT_WEP_GRAPH_LANES: "1,2,4,8,12,16"
+        TILERT_WEP_SLOT_CAP: "16"
+        TILERT_DECODE_CAPACITY: "512"
+  frontend:
+    args:
+      decode-capacity: 512
+
 override_10p1d_dep2_dep32_eb32_c6000:
   name: dsv41flash-fp4-gb300-tilert-agentx-10p1d-dep2-dep32-eb32-dyn-c6000
   roles:
     prefill:
-      # Ten DEP2 workers (two per tray, 20 prefill GPUs); the peer group spans every
-      # prefill GPU and the store must be per job.
+      # Ten DEP2 prefill workers (the run card labels the groups vLLM TP2; five trays,
+      # 20 prefill GPUs); the peer group spans every prefill GPU and the store must be per job.
       nodes: 5
       args:
         engram-config: '{"cpu_offload":false,"embedding_across_dp":true,"use_thp":false,"peer_group_size":20,"peer_group_store":"/logs/engram-peers/store"}'
@@ -241,3 +303,11 @@ override_10p1d_dep2_dep32_eb32_c6000:
   frontend:
     args:
       decode-capacity: 1024
+
+# TODO(bs64): a fifth point at 64 sequences per decode GPU (EB64, five drafts at the golden
+# AL 3.51, num-mtp: 5) joins this curve once its run is picked and its tier env is copied
+# over (EP_BATCH / TILERT_WEP_GRAPH_LANES / TILERT_WEP_SLOT_CAP / TILERT_DECODE_CAPACITY and
+# the frontend's decode-capacity = 32 x 64).
+#
+# TODO(bs128): the 128-sequences-per-decode-GPU point, if it enters, runs three drafts at the
+# golden AL 2.90 (num-mtp: 3) instead of five; its entry is decided by its scoring run.

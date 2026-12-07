@@ -104,6 +104,7 @@ def test_a_recipe_that_does_not_draft_has_no_gate(golden_dir):
     ("framework", "prefix", "reason"),
     [
         ("tilert", "dsv4", "TileRT"),
+        ("dynamo-tilert", "dsv4", "still serves no metrics"),
         ("vllm", "glm5.3", "records no collection to replay"),
         ("vllm", "minimaxm3", "no golden AL"),
     ],

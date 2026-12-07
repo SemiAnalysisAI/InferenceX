@@ -216,6 +216,11 @@ def _create_dir(path: Path, *, world_writable: bool = False) -> None:
             path.chmod(0o777)
 
 
+# Frameworks whose prefill runs in its own image, away from the job image the decode and the
+# frontend use: the launcher requires PREFILL_IMAGE for them and stages that image on the nodes.
+PREFILL_IMAGE_FRAMEWORKS = ("tilert", "dynamo-tilert")
+
+
 def create_volume_mounts(run: SrtRun) -> None:
     """Create the host side of the cluster's ``srt-slurm.volume-mounts`` before submission."""
     for name in run.srt.volume_mounts:
@@ -357,7 +362,7 @@ def write_lane_config(
         else None
     )
     containers: dict[str, str] = {}
-    if request.framework == "tilert":
+    if request.framework in PREFILL_IMAGE_FRAMEWORKS:
         prefill_image = request.env["PREFILL_IMAGE"]
         containers[prefill_image] = backend.stage_image(prefill_image).reference
     if frontend_image and frontend_image != request.image:
