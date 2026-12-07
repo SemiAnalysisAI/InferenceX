@@ -13923,6 +13923,35 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5206
 
 - config-keys:
+    - dsv41flash-fp4-mi355x-atom-agentic-dspark
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Update the image from rocm/atom-dev:nightly_202611101510 (ATOM e5b74bc86) to nightly_202612050750@sha256:926389878ea2f309ad10158597e9ae7d3a394a426f80724247a4e4b1d687d8b0 (ATOM 55f811b4c, AITER e161aeea8, Mooncake 206d6340, ROCm 7.2.4) in the master config, and the AToMesh frontend container_image from sha256:160a4ec49379e7f1980a4e783254366b1d5c643b012abca57a21c0bcbbfe83a7 to the same tag and digest."
+    - "Replace plain TP2 at concurrency [1, 2, 16, 32], DTP2 (DP attention) at 64, DEP2 (DP attention plus expert parallelism) at [128, 256] and plain TP4 at [1, 2, 4, 8, 32] with plain TP8 at [1, 2, 4], plain TP4 at [4, 8, 16, 32] and DEP8 at [128, 256, 384, 512]. Every TP2, DTP2 and DEP2 point and TP4 c1 and c2 are dropped; TP8 c1, c2 and c4, TP4 c16 and DEP8 c128 to c512 are new."
+    - "TP8 c1 runs max-num-seqs 1 with decode graph [1] and ATOM's default prefill decode interval (0), and TP8 c2 and c4 run ATOM_PREFILL_DECODE_INTERVAL=192, the setting TP2 and TP4 used at those concurrencies. TP4 c4 and c8 (192) and c32 (16) are unchanged, and the new TP4 c16 runs interval 96. Every point keeps the MXFP8 KV cache."
+    - "DEP8 runs MegaMoE (moe-backend mega) with AITER_MEGA_SHARED_IN=1, adaptive prefill admission, 4 API servers, share_cache DP routing with lockstep placement (--dp-share-cache-lockstep), online EPLB without redundant experts (load window 200, rebalance interval 800, 4 layers per chunk), decode graphs 1 to 48 plus 56, 64, 72, 80, 96 and 128, ATOM_PREFILL_DECODE_INTERVAL=0, ATOM_DP_SESSION_AFFINITY=0, ATOM_DP_LB_REQ_EQUIV=512, ATOM_FRONTEND_PREFIX_HASH=1, ATOM_DP_LM_HEAD_MODE=off, ATOM_GRAPH_SIDE_STREAMS=0, GPU_MAX_HW_QUEUES=5 and MORI_SHMEM_HEAP_SIZE=16G."
+    - "DEP8 offloads KV to CPU DRAM (kv-offloading dram) through ATOM_KV_OFFLOAD=mooncake_store: a Mooncake master and two NUMA-bound 256 GiB Mooncake Store owners on rdma0-7 of the inference node, 1024 MiB load and 256 MiB save pools, OFFLOAD_MIN_LOAD_TOKENS and OFFLOAD_MIN_SAVE_TOKENS 512, OFFLOAD_MAX_PENDING_SAVES 8, one QP per endpoint, destination-device affinity, the memlock soft limit raised to the hard limit before the worker starts and a 3600 s health-check window."
+    - "The DEP8 points no longer use least_tokens routing, session affinity or the X-Dynamo-Session-Id header from AIPerf."
+    - "Framework changes in the new ATOM (e5b74bc86..55f811b4c) that matter here: share_cache lockstep DP placement (ROCm/ATOM#3837, opt-in since #4074), adaptive prefill admission (#3647), the target shared expert handed to the MegaMoE routed call through AITER shared_in (#3894) with its MXFP8 input taken from the FFN seam (#3940), one-launch MegaMoE decode routing including the 48-expert layout (#3938) and route selection (#3187), EPLB on the pre-decoder layers and empty-window skip (#3186, #3952), the DSpark draft tail and DP-sharded draft argmax (#4104, #3939), ATOM_DP_LM_HEAD_MODE and the idle-rank LM head (#3353, #4025), event-driven Store loads with a failed-save retry cap (#3772, #3781), the V4.1 mono decode build plan with DSpark draft column sharding at TP4 and TP8 (#4032), the mono TP8 run kernel (#4001) and step-begin fence (#4221), the DSpark draft window taken from the decoder step's rows (#4205), DP-unified decode profiled before KV sizing (#4087) and worker outputs sent from the main thread (#4226); AITER e161aeea8 keeps ROCm/aiter#9076, which returns BF16 from the DSpark draft MegaMoE."
+    - "Draft data type unchanged: the DSpark draft (mtp.0-2 in the target checkpoint) runs as shipped at both images, with FP8 E4M3 32x32 UE8M0 block-scaled attention, shared-expert and main_proj weights run as MXFP8, MXFP4 routed experts with MXFP8 activations (a8w4; ATOM_MEGA_MOE_QUANT is left at auto), and BF16 gate, norms and the shared LM head. The draft attends over the target's MXFP8 KV pool: the native path reads BF16 windows, and the default V4.1 mono decode path, which serves draft passes of up to 8 requests at TP4 and TP8 and 2 per rank at DEP8, reads them with the MXFP8 query ATOM applies to FP8 KV at both images."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5271
+
+- config-keys:
+  - dsv41flash-fp4-gb200-tokenspeed-agentic-dspark-agg
+  - dsv41flash-fp4-gb200-tokenspeed-agentic-dspark-disagg
+  scenario-type: [agentic-coding]
+  description:
+  - 'Cover both ends of the GB200 TokenSpeed DeepSeek-V4.1-Flash FP4 AgentX curve with
+    three low-latency TP4 aggregate points and four high-throughput P/D points on CUDA
+    nightly RC 0.1.1rc1.post20261204 from lightseekorg/tokenspeed@991bf1a (Publish
+    nightly run 47284935687). The TP4 points run at C4/C8/C12 with SMG active-request
+    caps of 1/2/3. The P/D points pair 3/4/5 DEP4 prefill workers with one DEP16
+    decode worker at C3456/C4992/C6720, plus a C3456 point that keeps three prefill
+    workers and uses one DEP32 decode worker.'
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5390
+
+- config-keys:
     - dsv41flash-fp4-mi325x-vllm-agentic-dspark
   scenario-type:
     - agentic-coding
