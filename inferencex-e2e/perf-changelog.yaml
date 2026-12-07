@@ -14013,6 +14013,13 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5317
 
 - config-keys:
+    - qwen3.8next-fp4-b200-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Update SGLang image from v0.5.23-cu130 to nightly-dev-cu13-20261121-a8ac8659 and keep hybrid cache checkpoint level 3."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5178
+
+- config-keys:
     - glm5.3flash-fp8-gb200-sglang-agentic-mtp
   scenario-type:
     - agentic-coding
