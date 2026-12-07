@@ -94,7 +94,9 @@ def _connectors(args: Mapping[str, Any]) -> list[str]:
         return []
     if config.get("kv_connector") == "MultiConnector":
         extra = config.get("kv_connector_extra_config")
-        members = (extra.get("connectors") if isinstance(extra, Mapping) else None) or []
+        members = extra.get("connectors") if isinstance(extra, Mapping) else None
+        if not isinstance(members, list):
+            return []
         return [
             str(member.get("kv_connector")) for member in members if isinstance(member, Mapping)
         ]

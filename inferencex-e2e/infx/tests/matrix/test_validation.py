@@ -1123,6 +1123,21 @@ class TestValidateMasterConfig:
         with pytest.raises(ValueError, match=error):
             validate_master_config(configs, recipe_root)
 
+    @pytest.mark.parametrize("bundle", [
+        "base: []\noverride_a: {name: a}\n",
+        "base: {name: fixture}\noverride_a:\n",
+        "base: {name: fixture}\nzip_override_z: 3\n",
+    ])
+    def test_a_bundle_whose_base_or_override_block_is_not_a_mapping_is_refused(
+        self, recipe_root, valid_multinode_master_config, bundle,
+    ):
+        row = valid_multinode_master_config["scenarios"]["fixed-seq-len"][0]["search-space"][0]
+        row["srt-recipe"] = "malformed.yaml"
+        recipe = recipe_root / "benchmarks/multi_node/srt-slurm-recipes/fixture/malformed.yaml"
+        recipe.write_text(bundle)
+        with pytest.raises(ValueError, match="fixture/malformed.yaml: base and every override"):
+            validate_master_config({"fixture": valid_multinode_master_config}, recipe_root)
+
     @settings(max_examples=60, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
     @given(
         path=st.lists(RECIPE_KEY, max_size=3), key=RECIPE_KEY, sibling=RECIPE_KEY,

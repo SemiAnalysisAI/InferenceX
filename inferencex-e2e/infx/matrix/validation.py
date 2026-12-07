@@ -1186,6 +1186,14 @@ def _check_srt_recipe(root: Path, reference: str, recipes: dict[str, Any]) -> No
         except yaml.YAMLError as error:
             raise ValueError(f"{path} is not valid YAML") from error
     recipe = recipes[path]
+    if isinstance(recipe, dict) and "base" in recipe:
+        blocks = [recipe["base"]] + [
+            block
+            for key, block in recipe.items()
+            if isinstance(key, str) and key.startswith(("override_", "zip_override_"))
+        ]
+        if not all(isinstance(block, dict) for block in blocks):
+            raise ValueError(f"{path}: base and every override block must be a mapping")
     if not selector:
         return
     if not isinstance(recipe, dict) or "base" not in recipe:
