@@ -150,7 +150,15 @@ _UPPER_KEYS = (
     "PASSWD",
 )
 _LOWER_KEYS = ("token", "api_key", "apikey", "secret", "secret_key", "password", "passwd")
-_KEY_WORD = re.compile(r"TOKEN|API_?KEY|SECRET|ACCESS_KEY|PASSW|token|api_?key|secret|passw")
+# Where `_assignment_at` can match: a key word, then a character `_ASSIGNED` can start with. Each
+# pattern starts with a literal, which the regex engine finds far faster than an alternation.
+_KEY_WORDS = tuple(
+    re.compile(rf"{word}(?=[\\\"' \t=:])")
+    for word in (
+        "TOKEN", "API_?KEY", "SECRET(?:_KEY)?", "ACCESS_KEY", "PASSW(?:ORD|D)",
+        "token", "api_?key", "secret(?:_key)?", "passw(?:ord|d)",
+    )
+)  # fmt: skip
 # The app's key lookbehinds, run forward over a window that ends at the key word. 160 characters
 # hold the longest key (24 for an escape, 99 for three lower-case segments, 10 for the word).
 _KEY_WINDOW = 160
@@ -220,6 +228,10 @@ _IPV4 = re.compile(
     rf"(?:{_OCTET}\.){{3}}{_OCTET}(?![A-Za-z0-9_]|\.[0-9])",
     re.ASCII,
 )
+# Every IPv6 match holds `:`, up to four hex digits and `:`, and every IPv4 match holds `.` and
+# two dotted octets. Both start with a literal, so they find the lines worth matching quickly.
+_IPV6_HINT = re.compile(r":[0-9A-Fa-f]{0,4}:")
+_IPV4_HINT = re.compile(r"\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]")
 _VERSION_OPERATORS = frozenset(("==", "!=", ">=", "<=", "~="))
 _ALNUM = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789")
 _PIP_SATISFIED = "Requirement already satisfied:"
@@ -282,16 +294,16 @@ def _assignment_at(text: str, start: int) -> re.Match[str] | None:
 
 def _secret_assignments(text: str) -> str:
     pieces: list[str] = []
-    last = position = 0
-    while (word := _KEY_WORD.search(text, position)) is not None:
-        start = word.start()
+    last = 0
+    for start in sorted(word.start() for pattern in _KEY_WORDS for word in pattern.finditer(text)):
+        if start < last:
+            continue
         assignment = _assignment_at(text, start)
         if assignment is None:
-            position = start + 1
             continue
         end = assignment.end()
         pieces += (text[last:start], _secret_value(text[start:end], assignment["value"]))
-        last = position = end
+        last = end
     return "".join([*pieces, text[last:]]) if pieces else text
 
 
@@ -385,6 +397,28 @@ def _ipv6(match: re.Match[str]) -> str:
     except ValueError:
         return address
     return REDACTED if int(address.split(":", 1)[0] or "0", 16) >> 13 == 1 else address
+
+
+def _sub_lines(
+    pattern: re.Pattern[str],
+    hint: re.Pattern[str],
+    replace: Callable[[re.Match[str]], str],
+    text: str,
+) -> str:
+    """``pattern.sub(replace, text)`` run only on the lines that hold ``hint``.
+
+    No match spans a line break, and the search of a line ends after its ``\\n``, so the
+    lookarounds see the characters they see in the whole text.
+    """
+    pieces: list[str] = []
+    last = at = 0
+    while (hint_match := hint.search(text, at)) is not None:
+        start = text.rfind("\n", 0, hint_match.start()) + 1
+        at = text.find("\n", hint_match.end()) + 1 or len(text)
+        for match in pattern.finditer(text, start, at):
+            pieces += (text[last : match.start()], replace(match))
+            last = match.end()
+    return "".join([*pieces, text[last:]]) if pieces else text
 
 
 def _space_before(text: str, index: int) -> int:
@@ -538,10 +572,15 @@ class _Redactor:
 
     def redact(self, text: str) -> str:
         original = text
+        # Rules only replace spans with REDACTED, which holds none of the words below, so a word
+        # missing from the original text is missing when its rule runs.
+        lowered = text.lower()
         for pattern in _TOKENS:
             text = pattern.sub(REDACTED, text)
-        text = _AUTHORIZATION.sub(lambda match: match["prefix"] + REDACTED, text)
-        text = _BEARER.sub(_bearer, text)
+        if "authorization" in lowered:
+            text = _AUTHORIZATION.sub(lambda match: match["prefix"] + REDACTED, text)
+        if "bearer" in lowered:
+            text = _BEARER.sub(_bearer, text)
         text = _secret_assignments(text)
         text = _SECRET_FLAG.sub(lambda match: _secret_value(match[0], match["value"]), text)
         text = _url_passwords(text)
@@ -551,9 +590,10 @@ class _Redactor:
             emailed = _emails(text)
             self.emailed |= emailed != text
             text = emailed
-        text = _oracle_vcn(text)
-        text = _IPV6.sub(_ipv6, text)
-        text = _IPV4.sub(self._ipv4, text)
+        if "oraclevcn.com" in lowered:
+            text = _oracle_vcn(text)
+        text = _sub_lines(_IPV6, _IPV6_HINT, _ipv6, text)
+        text = _sub_lines(_IPV4, _IPV4_HINT, self._ipv4, text)
         self.context = _next_context(self.context, text)
         self.changed |= text != original
         return text
