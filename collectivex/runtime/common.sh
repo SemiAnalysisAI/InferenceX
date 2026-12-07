@@ -1276,7 +1276,8 @@ collx_stop_launch_children() {
   for pid in $(jobs -pr); do
     kill -TERM "$pid" 2>/dev/null || true
   done
-  wait 2>/dev/null
+  # A write into a dead output pipe runs the PIPE trap, which ends `wait` early with status 141.
+  until wait 2>/dev/null; do :; done
 }
 
 # An interrupt can land while the request is still queued, or after the grant but before JOB_ID
