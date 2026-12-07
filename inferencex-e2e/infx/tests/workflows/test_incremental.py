@@ -531,7 +531,7 @@ def test_every_sourced_point_is_carried_when_nothing_blocks_it(data, placed):
 # Discovery through the GitHub API ---------------------------------------------------------------
 
 OUTCOMES = st.sampled_from(["none", "success", "failure", "cancelled", "expired", "no-primary",
-                            "expired-log", "expired-marker"])  # fmt: skip
+                            "expired-log", "expired-marker", "bad-marker"])  # fmt: skip
 
 
 @st.composite
@@ -562,6 +562,7 @@ def histories(draw):
                                   {names[1]} if outcome == "expired-log" else set()),
                 missing=frozenset({names[0]} if outcome == "no-primary" else set()),
                 marker_expired=outcome == "expired-marker",
+                marker=b"not a zip" if outcome == "bad-marker" else None,
             )  # fmt: skip
             if outcome == "success" and run_id in earlier:
                 valid.setdefault(point.key, {})[run_id] = present
@@ -624,13 +625,23 @@ def test_an_api_error_warns_and_carries_nothing(measured_world, capsys):
     )
 
 
-@pytest.mark.parametrize("marker", [b"not a zip", marker_zip("{"), marker_zip({"key": "x"})])
-def test_an_unreadable_marker_warns_and_carries_nothing(measured_world, capsys, marker):
+@pytest.mark.parametrize("damage", ["not a zip", "not JSON", "another key", "old format"])
+def test_a_malformed_marker_leaves_only_its_key_without_a_source(measured_world, capsys, damage):
     keyed, points, gh, rows = measured_world
-    gh.measure(10, rows[1])
-    gh.measure(20, rows[0], marker=marker)
-    assert carry(gh, keyed, points) == {}
-    assert capsys.readouterr().err.startswith("::warning::Incremental sweep carries nothing: ")
+    gh.measure(10, rows[0], runner="r2")
+    newer = gh.measure(20, rows[1])
+    marker = {
+        "not a zip": b"not a zip",
+        "not JSON": marker_zip("{"),
+        "another key": marker_zip({"key": "x"}),
+        "old format": marker_zip({"key": rows[0]["reuse-key"], "job_id": 1,
+                                  "result_filename": result_filename(rows[0], 2, "r1")}),
+    }[damage]  # fmt: skip
+    gh.measure(20, rows[0], attempt=2, marker=marker)
+    carried = carry(gh, keyed, points)
+    assert [(point.index, source.run_id) for point, source in carried.items()] == [(0, 10), (1, 20)]
+    assert carried[points[1]].names[0] == newer[0]
+    assert capsys.readouterr().err == ""
 
 
 def test_an_expired_artifact_leaves_its_point_to_run(measured_world):

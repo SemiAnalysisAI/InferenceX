@@ -401,7 +401,10 @@ def discover(
             if key in found:
                 continue
             archive = github.download(repo, f"/actions/artifacts/{artifact_id}/zip", token)
-            marker = read_marker(archive, key)
+            try:
+                marker = read_marker(archive, key)
+            except (ValueError, KeyError, zipfile.BadZipFile):
+                continue
             if jobs is None:
                 listing = github.paginate(
                     repo, f"/actions/runs/{candidate}/jobs", token, "jobs", {"filter": "all"}
