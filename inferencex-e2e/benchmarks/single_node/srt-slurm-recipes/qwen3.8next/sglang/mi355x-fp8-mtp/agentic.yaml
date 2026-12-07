@@ -63,6 +63,7 @@ override_tp1_c1:
         expert-parallel-size: 1
         max-running-requests: 2
         cuda-graph-max-bs-decode: 2
+        hybrid-cache-checkpoints-level: 3
   benchmark:
     env:
       CONC: '1'
@@ -76,6 +77,7 @@ override_tp1_c2:
         expert-parallel-size: 1
         max-running-requests: 4
         cuda-graph-max-bs-decode: 4
+        hybrid-cache-checkpoints-level: 3
   benchmark:
     env:
       CONC: '2'
@@ -89,6 +91,7 @@ override_tp1_c4:
         expert-parallel-size: 1
         max-running-requests: 8
         cuda-graph-max-bs-decode: 8
+        hybrid-cache-checkpoints-level: 3
   benchmark:
     env:
       CONC: '4'
