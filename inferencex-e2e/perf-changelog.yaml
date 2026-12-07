@@ -13950,3 +13950,10 @@
     decode worker at C3456/C4992/C6720, plus a C3456 point that keeps three prefill
     workers and uses one DEP32 decode worker.'
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5390
+
+- config-keys:
+  - glm5.2-fp8-mi325x-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+  - "Update SGLang from v0.5.23-rocm720-mi30x to v1.0.0-rocm720-mi30x and set ROCM_QUICK_REDUCE_QUANTIZATION=INT8."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5412
