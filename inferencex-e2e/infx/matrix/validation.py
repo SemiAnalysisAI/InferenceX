@@ -18,6 +18,8 @@ from pydantic import (
 
 from infx import yamlio
 from infx.clusters import CLUSTER_LABEL_PREFIX, RunnerInventory
+from infx.srt_slurm.labels import label_mismatches
+from infx.srt_slurm.variants import expand_variants
 
 DEFAULT_AGENTIC_DURATION_SECONDS = 3600
 SINGLE_NODE_RECIPES = "benchmarks/single_node/srt-slurm-recipes"
@@ -1208,12 +1210,12 @@ def config_root(config_files: list[str]) -> Path:
     return roots.pop()
 
 
-def srt_recipe_references(master_configs: dict) -> dict[str, list[str]]:
-    """Return the srt recipe paths each master config key references.
+def _master_entries(master_configs: dict) -> dict[str, BaseModel]:
+    """Return each master config entry parsed by its schema.
 
     Raise ValueError when a master config entry fails validation.
     """
-    references = {}
+    configs = {}
     for key, entry in master_configs.items():
         model = (
             MultiNodeMasterConfigEntry
@@ -1221,27 +1223,76 @@ def srt_recipe_references(master_configs: dict) -> dict[str, list[str]]:
             else SingleNodeMasterConfigEntry
         )
         try:
-            config = model(**entry)
+            configs[key] = model(**entry)
         except ValidationError as e:
             raise ValueError(f"Master config entry '{key}' failed validation:\n{e}") from e
-        references[key] = [
-            srt_recipe_path(config.multinode, config.srt_recipe_dir, reference)
-            for row in _master_search_space_entries(config)
-            for reference in (row.srt_recipe, getattr(row, "eval_srt_recipe", None))
-            if reference is not None
-        ]
-    return references
+    return configs
+
+
+def _references(config: BaseModel) -> list[str]:
+    """Return the repository paths of the srt recipes a parsed master config entry references."""
+    return [
+        srt_recipe_path(config.multinode, config.srt_recipe_dir, reference)
+        for row in _master_search_space_entries(config)
+        for reference in (row.srt_recipe, getattr(row, "eval_srt_recipe", None))
+        if reference is not None
+    ]
+
+
+def srt_recipe_references(master_configs: dict) -> dict[str, list[str]]:
+    """Return the srt recipe paths each master config key references.
+
+    Raise ValueError when a master config entry fails validation.
+    """
+    return {key: _references(config) for key, config in _master_entries(master_configs).items()}
+
+
+def _worker_labels(worker: BaseModel) -> dict[str, Any]:
+    return {"tp": worker.tp, "ep": worker.ep, "dp-attn": worker.dp_attn}
+
+
+def _check_recipe_labels(config: BaseModel, recipes: dict[str, Any]) -> None:
+    """Raise ValueError where a multinode entry's labels contradict the variants it selects.
+
+    ``recipes`` holds each parsed recipe by path, as ``_check_srt_recipe`` left it.
+    """
+    if not config.multinode:
+        return
+    for entry in _master_search_space_entries(config):
+        reference = srt_recipe_path(True, config.srt_recipe_dir, entry.srt_recipe)
+        path, _, selector = reference.partition(":")
+        if not isinstance(recipes[path], dict):
+            continue
+        if entry.worker is not None:
+            workers = {"agg": _worker_labels(entry.worker)}
+        else:
+            workers = {role: _worker_labels(getattr(entry, role)) for role in ("prefill", "decode")}
+        offloading = None
+        if isinstance(entry, AgenticCodingSearchSpaceEntry):
+            offloading = entry.kv_offloading or "none"
+        for name, variant in expand_variants(recipes[path], selector or None):
+            for mismatch in label_mismatches(
+                variant,
+                workers,
+                kv_p2p_transfer=entry.kv_p2p_transfer or config.kv_p2p_transfer,
+                kv_offloading=offloading,
+            ):
+                where = (
+                    reference if name is None or reference.endswith(name) else f"{reference} {name}"
+                )
+                raise ValueError(f"{where}: {mismatch}")
 
 
 def validate_master_config(master_configs: dict, root: Path) -> dict:
     """Return the master configs, raising ValueError if an entry or its recipes are invalid."""
     recipes: dict[str, Any] = {}
-    for key, references in srt_recipe_references(master_configs).items():
-        for reference in references:
-            try:
+    for key, config in _master_entries(master_configs).items():
+        try:
+            for reference in _references(config):
                 _check_srt_recipe(root, reference, recipes)
-            except ValueError as e:
-                raise ValueError(f"Master config entry '{key}' failed validation:\n{e}") from e
+            _check_recipe_labels(config, recipes)
+        except ValueError as e:
+            raise ValueError(f"Master config entry '{key}' failed validation:\n{e}") from e
     return master_configs
 
 
