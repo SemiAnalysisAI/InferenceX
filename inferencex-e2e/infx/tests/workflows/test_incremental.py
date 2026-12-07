@@ -165,6 +165,19 @@ class FakeGitHub:
         self.archives[artifact_id] = marker if isinstance(marker, bytes) else marker_zip(marker)
         return [name for name in names if name not in missing]
 
+    def record(self, run_id: int, row: dict, result: str, server_logs: str, eval_artifact: str,
+               uploaded: list[str]) -> None:
+        """Record a successful job of ``row`` whose marker names exactly the given artifacts."""
+        job_id = next(self.ids)
+        self.jobs[run_id].append({"id": job_id, "conclusion": "success"})
+        for name in uploaded:
+            self.add_artifact(run_id, name)
+        artifact_id = self.add_artifact(run_id, f"reuse_{row['reuse-key']}_a1")
+        self.archives[artifact_id] = marker_zip({
+            "key": row["reuse-key"], "result_filename": result, "job_id": job_id,
+            "server_logs": server_logs, "eval_artifact": eval_artifact,
+        })  # fmt: skip
+
     def respond(self, path: str, query: dict[str, list[str]]):
         parts = path.split("/")
         if path == f"actions/workflows/{incremental.WORKFLOW}/runs":
@@ -679,6 +692,76 @@ def test_a_malformed_marker_leaves_only_its_key_without_a_source(measured_world,
     assert [(point.index, source.run_id) for point, source in carried.items()] == [(0, 10), (1, 20)]
     assert carried[points[1]].names[0] == newer[0]
     assert capsys.readouterr().err == ""
+
+
+@pytest.mark.parametrize(("logs", "evaluation"), [
+    ("changelog-metadata", ""),
+    ("results_bmk", ""),
+    ("scheduling-facts.json", ""),
+    ("server_logs_{result}x", ""),
+    ("server_logs_{other}", ""),
+    ("server_logs_{result}", "changelog-metadata"),
+    ("server_logs_{result}", "eval_results_all"),
+    ("server_logs_{result}", "eval_{other}_lm-eval__1"),
+])  # fmt: skip
+def test_a_marker_naming_artifacts_its_job_cannot_upload_is_skipped(measured_world, logs, evaluation):
+    keyed, points, gh, rows = measured_world
+    result, other = result_filename(rows[0], 1, "r1"), result_filename(rows[1], 1, "r1")
+    logs, evaluation = logs.format(result=result, other=other), evaluation.format(other=other)
+    uploaded = [f"bmk_{result}", f"power_audit_{result}", logs, *([evaluation] if evaluation else [])]
+    gh.record(20, rows[0], result, logs, evaluation, uploaded)
+    gh.measure(20, rows[1])
+    assert [point.index for point in carry(gh, keyed, points)] == [1]
+
+
+MULTI_ROLES = {"num-worker": 1, "tp": 8, "pp": 1, "dcp-size": 1, "pcp-size": 1, "ep": 8,
+               "dp-attn": False, "gpus-per-worker": 4}  # fmt: skip
+
+
+@pytest.mark.parametrize(("bucket", "extra", "result", "logs", "evaluation", "primary"), [
+    pytest.param(
+        "single_node.1k1k", {"recipe-fingerprint": "f" * 64},
+        "dsr1_1k1k_fp8_sglang_tp8-pp1-dcp1-pcp1-ep1-dpafalse_disagg-false_spec-none_conc4_a1_gpu-01",
+        "server_logs_{result}", "", "bmk_{result}", id="single-node",
+    ),
+    pytest.param(
+        "evals", {"run-eval": True, "eval-only": True},
+        "dsr1_1k1k_fp8_sglang_tp8-pp1-dcp1-pcp1-ep1-dpafalse_disagg-false_spec-none_conc4_a1_gpu-01",
+        "eval_server_logs_{result}_lm-eval_", "eval_{result}_lm-eval__1", "eval_{result}_lm-eval__1",
+        id="single-node-eval",
+    ),
+    pytest.param(
+        "multi_node.1k1k", {"recipe-fingerprint": "f" * 64, "prefill": MULTI_ROLES,
+                            "decode": MULTI_ROLES, "conc": [4]},
+        "dsr1_1k1k_fp8_sglang_prefill-tp8-pp1-dcp1-pcp1-ep8-dpfalse-nw1_decode-tp8-pp1-dcp1-pcp1"
+        "-ep8-dpfalse-nw1_disagg-true_spec-none_conc4_a1_gb-01",
+        "multinode_server_logs_{result}", "", "bmk_{result}", id="multi-node",
+    ),
+    pytest.param(
+        "multinode_evals", {"run-eval": True, "eval-only": True, "prefill": MULTI_ROLES,
+                            "decode": MULTI_ROLES, "conc": [4]},
+        "dsr1_1k1k_fp8_sglang_prefill-tp8-pp1-dcp1-pcp1-ep8-dpfalse-nw1_decode-tp8-pp1-dcp1-pcp1"
+        "-ep8-dpfalse-nw1_disagg-true_spec-none_conc4_a1_gb-01",
+        "multinode_server_logs_{result}_lm-eval_",
+        "eval_dsr1_1k1k_fp8_sglang_p1x8p1c1k1e8dfalse_d1x8p1c1k1e8dfalse_gtrue_r_c0123456789ab_kv-"
+        "_specnone_lm-eval__gb-01_1",
+        "eval_dsr1_1k1k_fp8_sglang_p1x8p1c1k1e8dfalse_d1x8p1c1k1e8dfalse_gtrue_r_c0123456789ab_kv-"
+        "_specnone_lm-eval__gb-01_1",
+        id="multi-node-eval",
+    ),
+])  # fmt: skip
+def test_markers_in_the_template_forms_are_accepted(bucket, extra, result, logs, evaluation,
+                                                    primary):  # fmt: skip
+    row = {"image": "img", "model": "org/model", "precision": "fp8", "framework": "sglang",
+           "runner": "cluster:x", "tp": 8, "conc": 4, "exp-name": "dsr1_1k1k", **extra}  # fmt: skip
+    keyed, points = keyed_plan([(bucket, row)])
+    [keyed_row] = rows_of(keyed)[bucket]
+    logs, evaluation, primary = (name.format(result=result) for name in (logs, evaluation, primary))
+    gh = FakeGitHub()
+    gh.add_run(10)
+    gh.record(10, keyed_row, result, logs, evaluation, list(dict.fromkeys([primary, logs])))
+    [(_, source)] = carry(gh, keyed, points).items()
+    assert source.names == (primary, logs)
 
 
 def test_an_expired_artifact_leaves_its_point_to_run(measured_world):

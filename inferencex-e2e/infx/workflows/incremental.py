@@ -41,6 +41,7 @@ NON_POINT_FIELDS = frozenset({"queue-token", "reuse-key"})
 # Uploads both benchmark templates name <prefix><RESULT_FILENAME>; job_event_ is left out so
 # job analytics count each measurement once.
 RESULT_PREFIXES = ("bmk_", "bmk_agentic_", "agentic_", "power_audit_")
+SERVER_LOG_PREFIXES = ("server_logs_", "eval_server_logs_", "multinode_server_logs_")
 MARKER = re.compile(r"reuse_([0-9a-f]{64})_a([1-9][0-9]*)")
 MARKER_FILE = "reuse.json"
 MASTER_CONFIG = re.compile(r"inferencex-e2e/configs/[^/]+-master\.yaml")
@@ -340,8 +341,26 @@ def source(
     return Source(run_id, marker["result_filename"], (primary, *sorted(present - {primary})))
 
 
-def read_marker(archive: bytes, key: str) -> dict[str, Any]:
-    """Return the marker in ``archive``; raise ValueError unless it is well formed for ``key``."""
+def template_names(marker: Mapping[str, Any], row: Mapping[str, Any]) -> bool:
+    """Return whether the marker's log and eval artifact names have the forms the templates use.
+
+    Server logs are ``<prefix><result_filename>``, plus ``_<framework>_<suite>`` on eval jobs;
+    eval artifacts start with ``eval_`` and the row's experiment, precision and framework.
+    """
+    result, logs, evaluation = (
+        marker["result_filename"],
+        marker["server_logs"],
+        marker["eval_artifact"],
+    )
+    return any(
+        logs == prefix + result or logs.startswith(f"{prefix}{result}_")
+        for prefix in SERVER_LOG_PREFIXES
+    ) and (not evaluation or evaluation.startswith("eval_" + name_prefix(row)))
+
+
+def read_marker(archive: bytes, key: str, row: Mapping[str, Any]) -> dict[str, Any]:
+    """Return the marker in ``archive``; raise ValueError unless it is well formed for ``key``
+    and names only artifacts the row's job can upload."""
     with zipfile.ZipFile(io.BytesIO(archive)) as bundle:
         marker = json.loads(bundle.read(MARKER_FILE))
     if (
@@ -352,6 +371,7 @@ def read_marker(archive: bytes, key: str) -> dict[str, Any]:
         or not marker["result_filename"]
         or not isinstance(marker.get("server_logs"), str)
         or not isinstance(marker.get("eval_artifact"), str)
+        or not template_names(marker, row)
     ):
         raise ValueError(f"malformed {MARKER_FILE} for key {key}")
     return marker
@@ -425,7 +445,7 @@ def discover(
                 continue
             archive = github.download(repo, f"/actions/artifacts/{artifact_id}/zip", token)
             try:
-                marker = read_marker(archive, key)
+                marker = read_marker(archive, key, wanted[key][1])
             except (ValueError, KeyError, zipfile.BadZipFile):
                 continue
             if jobs is None:
