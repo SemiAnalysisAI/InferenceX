@@ -13921,3 +13921,14 @@
     - "c1 and c2 run the FlyDSL monokernel for MTP target verify and draft that the image ships (--enable-amd-monokernel, 3 steps / 4 draft tokens). Its verify writes the per-draft SSM states and its prelude reads the PLE table on the GPU, so these points drop ReplaySSM and the PLE offload, admit CONC requests (max-running-requests = cuda-graph-max-bs-decode) and use mem-fraction-static 0.9 as given."
     - "c12 and c24 join c1 and c2 in the GPU-KV search-space entry (kv-offloading: none, no HiCache); c48 and c80 are a second entry with HiCache DRAM KV offload (kv-offloading: dram, backend hicache) that takes the 299 GB DRAM share of dram-utilization 0.80 (hicache-size 298). c12, c24, c48 and c80 store the target and draft KV caches in FP8 E4M3, use mem-fraction-static 0.88 as given, keep ReplaySSM and the PLE offload, and set the Mamba checkpoint interval to 262144 tokens (extra_buffer_lazy, max-mamba-cache-size 960, 720 and 640). Admission is 24 requests at c12 and 48 at c24 (2x CONC) and 128 at c48 and c80, with decode CUDA graphs up to the same size; at c48 and c80 HiCache uses the kernel IO backend, page_first layout and write_back policy. c80 also sets strip-thinking-cache and mamba-max-states-per-path 2. Prefill CUDA graphs use the breakable backend (--cuda-graph-backend-prefill breakable)."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5206
+- config-keys:
+  - qwen3.8next-fp4-rtx6000pro-sglang-agentic-mtp
+  scenario-type:
+  - agentic-coding
+  description:
+  - 'Add first-ever SM120 workstation (cluster:rtx6000pro-exo, 4x RTX PRO 6000 Blackwell Max-Q 96 GiB) AgentX recipes for
+    RadixArk/Qwen3.8-Flash-Next-NVFP4 across concurrencies [2, 6, 8, 12, 32, 40, 64] using TP4xEP4 + DEP4 (HiCache [12] GB/rank,
+    <= 76.0 GiB exact total host RAM within 106.9 GiB box budget): pair flashinfer_cutlass NVFP4/BF16 MoE + FP4 GEMM, TP4-sharded
+    GPU-resident FP8 PLE N-gram table (--no-ple-offload-embedding), SM120 QSA + GDN ReplaySSM NEXTN MTP, and sglang-router
+    consistent-hashing session affinity on DEP4, reaching 17,858 tok/s/GPU and 94.8 tok/s/user P90 E2E interactivity.'
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5410
