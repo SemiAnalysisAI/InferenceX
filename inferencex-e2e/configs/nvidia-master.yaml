@@ -5014,7 +5014,7 @@ kimik3.1-fp4-gb200-dynamo-sglang-agentic-dflash-disagg:
         prefill: { num-worker: 1, gpus-per-worker: 16, tp: 8, pp: 2, dcp-size: 8, ep: 2, dp-attn: false }
         decode: { num-worker: 1, gpus-per-worker: 16, tp: 16, dcp-size: 8, ep: 16, dp-attn: false }
 glm5.3-fp4-gb300-dynamo-sglang-agentic-agg-megakernel:
-  image: lmsysorg/sglang:nightly-dev-20261121-a8ac8659@sha256:56e4024e21c35266192fd4c3313f39960156fcee1bee6aa8aab293e65131d838
+  image: lmsysorg/sglang:dev-glm53-agentx@sha256:3fbaa443723e9d88a1e1fde8a3b6c86f01ac4aedb06c72852726e5b51e5b8593
   model: nvidia/GLM-5.3-NVFP4
   model-prefix: glm5.3
   runner: cluster:gb300-nv
@@ -5027,9 +5027,10 @@ glm5.3-fp4-gb300-dynamo-sglang-agentic-agg-megakernel:
     agentic-coding:
     - search-space:
       - spec-decoding: mtp
-        conc-list: [4]
-        kv-offloading: none
-        srt-recipe: agg-mk-tp4.yaml
+        conc-list: [1]
+        kv-offloading: dram
+        kv-offload-backend: { name: hicache }
+        srt-recipe: agg-mk-variants.yaml:override_tp4_c1
         worker:
           num-worker: 1
           gpus-per-worker: 4
@@ -5037,19 +5038,10 @@ glm5.3-fp4-gb300-dynamo-sglang-agentic-agg-megakernel:
           ep: 1
           dp-attn: false
       - spec-decoding: mtp
-        conc-list: [4]
-        kv-offloading: none
-        srt-recipe: agg-mk-variants.yaml:override_tp8_c4_mrr4
-        worker:
-          num-worker: 1
-          gpus-per-worker: 8
-          tp: 8
-          ep: 1
-          dp-attn: false
-      - spec-decoding: mtp
         conc-list: [1]
-        kv-offloading: none
-        srt-recipe: agg-mk-variants.yaml:override_tp8_c1_mrr1
+        kv-offloading: dram
+        kv-offload-backend: { name: hicache }
+        srt-recipe: agg-mk-variants.yaml:override_tp8_c1
         worker:
           num-worker: 1
           gpus-per-worker: 8
@@ -5057,13 +5049,13 @@ glm5.3-fp4-gb300-dynamo-sglang-agentic-agg-megakernel:
           ep: 1
           dp-attn: false
 glm5.3-fp4-gb300-dynamo-sglang-agentic-disagg-megakernel:
-  image: lmsysorg/sglang:nightly-dev-20261121-a8ac8659@sha256:56e4024e21c35266192fd4c3313f39960156fcee1bee6aa8aab293e65131d838
+  image: lmsysorg/sglang:dev-glm53-agentx@sha256:3fbaa443723e9d88a1e1fde8a3b6c86f01ac4aedb06c72852726e5b51e5b8593
   model: nvidia/GLM-5.3-NVFP4
   model-prefix: glm5.3
   runner: cluster:gb300-nv
   precision: fp4
   framework: dynamo-sglang
-  router: { name: dynamo-router, version: "1.8.0.dev20261119" }
+  router: { name: dynamo-router, version: "65f27249241b84c61072486129683efbf40ed9e7" }
   kv-p2p-transfer: nixl
   multinode: true
   disagg: true
@@ -5075,7 +5067,7 @@ glm5.3-fp4-gb300-dynamo-sglang-agentic-disagg-megakernel:
         conc-list: [30]
         kv-offloading: dram
         kv-offload-backend: { name: hicache }
-        srt-recipe: disagg-mk-variants.yaml:override_1p5d_pp4_tp4_c30
+        srt-recipe: disagg-mk-tp4.yaml
         prefill:
           num-worker: 1
           gpus-per-worker: 4
@@ -5090,34 +5082,15 @@ glm5.3-fp4-gb300-dynamo-sglang-agentic-disagg-megakernel:
           pp: 1
           ep: 1
           dp-attn: false
-      - spec-decoding: mtp
-        conc-list: [40]
-        kv-offloading: dram
-        kv-offload-backend: { name: hicache }
-        srt-recipe: disagg-mk-variants.yaml:override_1p3d_pp4_tp4_c40
-        prefill:
-          num-worker: 1
-          gpus-per-worker: 4
-          tp: 1
-          pp: 4
-          ep: 1
-          dp-attn: false
-        decode:
-          num-worker: 3
-          gpus-per-worker: 4
-          tp: 4
-          pp: 1
-          ep: 1
-          dp-attn: false
 glm5.3-fp4-gb300-dynamo-sglang-agentic-disagg:
-  image: lmsysorg/sglang:nightly-dev-20261121-a8ac8659@sha256:56e4024e21c35266192fd4c3313f39960156fcee1bee6aa8aab293e65131d838
+  image: lmsysorg/sglang:dev-glm53-agentx@sha256:3fbaa443723e9d88a1e1fde8a3b6c86f01ac4aedb06c72852726e5b51e5b8593
   model: nvidia/GLM-5.3-NVFP4
   model-prefix: glm5.3
   runner: cluster:gb300-nv
   precision: fp4
   framework: dynamo-sglang
-  router: { name: dynamo-router, version: "1.8.0.dev20261119" }
-  kv-p2p-transfer: nixl
+  router: { name: dynamo-router, version: "65f27249241b84c61072486129683efbf40ed9e7" }
+  kv-p2p-transfer: mooncake
   multinode: true
   disagg: true
   srt-recipe-dir: glm5.3/sglang/gb300-fp4/agentx
@@ -5125,29 +5098,10 @@ glm5.3-fp4-gb300-dynamo-sglang-agentic-disagg:
     agentic-coding:
     - search-space:
       - spec-decoding: mtp
-        conc-list: [56]
+        conc-list: [350]
         kv-offloading: dram
         kv-offload-backend: { name: hicache }
-        srt-recipe: disagg-variants.yaml:override_1p1d_pp4_dep8_c56
-        prefill:
-          num-worker: 1
-          gpus-per-worker: 4
-          tp: 1
-          pp: 4
-          ep: 1
-          dp-attn: false
-        decode:
-          num-worker: 1
-          gpus-per-worker: 8
-          tp: 8
-          pp: 1
-          ep: 8
-          dp-attn: true
-      - spec-decoding: mtp
-        conc-list: [216]
-        kv-offloading: dram
-        kv-offload-backend: { name: hicache }
-        srt-recipe: disagg-variants.yaml:override_3p1d_pp4_dep8_c216
+        srt-recipe: disagg-variants.yaml:override_3p1d_pp4_dep8_c350
         prefill:
           num-worker: 3
           gpus-per-worker: 4
@@ -5163,29 +5117,10 @@ glm5.3-fp4-gb300-dynamo-sglang-agentic-disagg:
           ep: 8
           dp-attn: true
       - spec-decoding: mtp
-        conc-list: [264]
+        conc-list: [380]
         kv-offloading: dram
         kv-offload-backend: { name: hicache }
-        srt-recipe: disagg-variants.yaml:override_3p1d_pp4_dep8_c264
-        prefill:
-          num-worker: 3
-          gpus-per-worker: 4
-          tp: 1
-          pp: 4
-          ep: 1
-          dp-attn: false
-        decode:
-          num-worker: 1
-          gpus-per-worker: 8
-          tp: 8
-          pp: 1
-          ep: 8
-          dp-attn: true
-      - spec-decoding: mtp
-        conc-list: [256]
-        kv-offloading: dram
-        kv-offload-backend: { name: hicache }
-        srt-recipe: disagg-variants.yaml:override_4p1d_pp4_dep16_c256
+        srt-recipe: disagg-variants.yaml:override_4p1d_pp4_dep16_c380
         prefill:
           num-worker: 4
           gpus-per-worker: 4
@@ -5199,6 +5134,44 @@ glm5.3-fp4-gb300-dynamo-sglang-agentic-disagg:
           tp: 16
           pp: 1
           ep: 16
+          dp-attn: true
+      - spec-decoding: mtp
+        conc-list: [460]
+        kv-offloading: dram
+        kv-offload-backend: { name: hicache }
+        srt-recipe: disagg-mid-variants.yaml:override_5p1d_pp4_dp8tp4_ep32_c460
+        prefill:
+          num-worker: 5
+          gpus-per-worker: 4
+          tp: 1
+          pp: 4
+          ep: 1
+          dp-attn: false
+        decode:
+          num-worker: 1
+          gpus-per-worker: 32
+          tp: 32
+          pp: 1
+          ep: 32
+          dp-attn: true
+      - spec-decoding: mtp
+        conc-list: [190]
+        kv-offloading: dram
+        kv-offload-backend: { name: hicache }
+        srt-recipe: disagg-mid-variants.yaml:override_2p1d_pp4_dp8tp4_ep32_c190
+        prefill:
+          num-worker: 2
+          gpus-per-worker: 4
+          tp: 1
+          pp: 4
+          ep: 1
+          dp-attn: false
+        decode:
+          num-worker: 1
+          gpus-per-worker: 32
+          tp: 32
+          pp: 1
+          ep: 32
           dp-attn: true
 
 # GLM-5.2 NVFP4 TensorRT-LLM AgentX on GB300 with Dynamo disaggregated serving.
