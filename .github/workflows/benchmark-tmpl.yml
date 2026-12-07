@@ -432,7 +432,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: ${{ inputs.eval-only && 'eval_server_logs_' || 'server_logs_' }}${{ env.RESULT_FILENAME }}${{ inputs.eval-only && format('_{0}_{1}', env.EVAL_FRAMEWORK, env.EVAL_SUITE) || '' }}
+          name: &server-logs-artifact ${{ inputs.eval-only && 'eval_server_logs_' || 'server_logs_' }}${{ env.RESULT_FILENAME }}${{ inputs.eval-only && format('_{0}_{1}', env.EVAL_FRAMEWORK, env.EVAL_SUITE) || '' }}
           path: |
             ${{ env.INFERENCEX_E2E_ROOT }}/server.log
             ${{ env.INFERENCEX_E2E_ROOT }}/results/*.log
@@ -479,7 +479,7 @@ jobs:
         if: ${{ always() && (env.RUN_EVAL == 'true' || inputs.eval-only) }}
         uses: $/.github/actions/upload-artifact-retry
         with:
-          name: eval_${{ env.RESULT_FILENAME }}_${{ env.EVAL_FRAMEWORK }}_${{ env.EVAL_SUITE }}_${{ github.run_attempt }}
+          name: &eval-artifact eval_${{ env.RESULT_FILENAME }}_${{ env.EVAL_FRAMEWORK }}_${{ env.EVAL_SUITE }}_${{ github.run_attempt }}
           path: |
             ${{ env.INFERENCEX_E2E_ROOT }}/meta_env.json
             ${{ env.INFERENCEX_E2E_ROOT }}/results*.json
@@ -499,6 +499,48 @@ jobs:
           source "$PYTHONPATH/benchmarks/check_env.sh"
           check_env_vars INFERENCEX_RESULTS_PYTHON
           "$INFERENCEX_RESULTS_PYTHON" -P -m infx.evals.validate_scores
+
+      # An incremental sweep reads this marker to copy the point's artifacts into later runs.
+      - name: Write reuse marker
+        id: reuse-marker
+        if: ${{ success() && fromJSON(inputs.config)['reuse-key'] }}
+        continue-on-error: true
+        env:
+          PYTHONPATH: ${{ github.workspace }}/.result-tooling/inferencex-e2e
+          REUSE_KEY: ${{ fromJSON(inputs.config)['reuse-key'] }}
+          JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
+          SERVER_LOGS_ARTIFACT: *server-logs-artifact
+          EVAL_ARTIFACT: *eval-artifact
+        run: |
+          source "$PYTHONPATH/benchmarks/check_env.sh"
+          check_env_vars INFERENCEX_RESULTS_PYTHON RUNNER_TEMP REUSE_KEY RESULT_FILENAME JOB_CHECK_RUN_ID SERVER_LOGS_ARTIFACT EVAL_ARTIFACT RUN_EVAL EVAL_ONLY
+          marker_dir="$RUNNER_TEMP/reuse-marker"
+          rm -rf "$marker_dir"
+          mkdir "$marker_dir"
+          if [[ "$RUN_EVAL" == true || "$EVAL_ONLY" == true ]]; then
+            export MARKER_EVAL_ARTIFACT="$EVAL_ARTIFACT"
+          else
+            export MARKER_EVAL_ARTIFACT=""
+          fi
+          "$INFERENCEX_RESULTS_PYTHON" -P -c '
+          import json, os, sys
+          json.dump({
+              "key": os.environ["REUSE_KEY"],
+              "result_filename": os.environ["RESULT_FILENAME"],
+              "job_id": int(os.environ["JOB_CHECK_RUN_ID"]),
+              "server_logs": os.environ["SERVER_LOGS_ARTIFACT"],
+              "eval_artifact": os.environ["MARKER_EVAL_ARTIFACT"],
+          }, sys.stdout)
+          ' > "$marker_dir/reuse.json"
+
+      - name: Upload reuse marker
+        if: ${{ steps.reuse-marker.outcome == 'success' }}
+        continue-on-error: true # Without a marker a later incremental sweep measures the point again.
+        uses: $/.github/actions/upload-artifact-retry
+        with:
+          name: reuse_${{ fromJSON(inputs.config)['reuse-key'] }}_a${{ github.run_attempt }}
+          path: ${{ runner.temp }}/reuse-marker/reuse.json
+          if-no-files-found: error
 
       - name: Cleanup eval outputs (post-upload)
         if: ${{ always() && (env.RUN_EVAL == 'true' || inputs.eval-only) }}
