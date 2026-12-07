@@ -1018,7 +1018,12 @@ jobs:
                 needs.sweep-multi-node-1k1k.result != 'skipped' ||
                 needs.sweep-multi-node-8k1k.result != 'skipped' ||
                 needs.sweep-multi-node-agentic.result != 'skipped' ||
-                (needs.carry-forward.result != 'skipped' && contains(needs.setup.outputs.carried-artifacts, '"name":"bmk_'))
+                (
+                  needs.carry-forward.result != 'skipped' &&
+                  needs.canary-sweep.result != 'failure' &&
+                  needs.canary-multi-node-sweep.result != 'failure' &&
+                  contains(needs.setup.outputs.carried-artifacts, '"name":"bmk_')
+                )
               )
             }}
         uses: $/.github/workflows/collect-results.yml
@@ -1039,6 +1044,8 @@ jobs:
                 sweep-multi-node-evals-last,
                 sweep-multi-node-agentic-evals-last,
                 setup,
+                canary-sweep,
+                canary-multi-node-sweep,
                 carry-forward,
             ]
         if: >-
@@ -1054,7 +1061,12 @@ jobs:
                 needs.sweep-agentic-evals-last.result != 'skipped' ||
                 needs.sweep-multi-node-evals-last.result != 'skipped' ||
                 needs.sweep-multi-node-agentic-evals-last.result != 'skipped' ||
-                (needs.carry-forward.result != 'skipped' && contains(needs.setup.outputs.carried-artifacts, '"name":"eval_'))
+                (
+                  needs.carry-forward.result != 'skipped' &&
+                  needs.canary-sweep.result != 'failure' &&
+                  needs.canary-multi-node-sweep.result != 'failure' &&
+                  contains(needs.setup.outputs.carried-artifacts, '"name":"eval_')
+                )
               )
             }}
         uses: $/.github/workflows/collect-evals.yml
