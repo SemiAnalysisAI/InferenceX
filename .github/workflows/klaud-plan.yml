@@ -87,7 +87,8 @@ jobs:
             await core.summary.addHeading('Revisions', 2).addTable([
               ['infx tooling / candidate base', process.env.TOOLING_SHA],
             ]).write();
-      - name: Set up Python project
+      - &setup-python-312
+        name: Set up Python project
         uses: $/.github/actions/setup-python-project
         with:
           python-version: '3.12'
@@ -125,7 +126,8 @@ jobs:
       outcome: ${{ steps.review.outcome }}
       execution: ${{ steps.execution.outputs.execution }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &tooling-checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.recover.outputs.tooling-ref }}
           persist-credentials: false
@@ -254,15 +256,8 @@ jobs:
       selected: ${{ steps.select.outputs.selected }}
       candidates: ${{ steps.select.outputs.candidates }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.recover.outputs.tooling-ref }}
-          persist-credentials: false
-          fetch-depth: 0
-      - name: Set up Python project
-        uses: $/.github/actions/setup-python-project
-        with:
-          python-version: '3.12'
+      - *tooling-checkout
+      - *setup-python-312
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: klaud-review-input
@@ -314,7 +309,7 @@ jobs:
       fail-fast: false
       matrix:
         candidate: ${{ fromJSON(needs.select.outputs.candidates) }}
-    permissions:
+    permissions: &candidate-permissions
       contents: read
       actions: read # Read workflow runs and artifacts.
       pull-requests: write # Read PR metadata and set display-only Klaud status labels.
@@ -323,7 +318,7 @@ jobs:
     with:
       candidate: ${{ matrix.candidate }}
       tooling-ref: ${{ needs.select.outputs.tooling-ref }}
-    secrets:
+    secrets: &candidate-secrets
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       AGENT_PAT: ${{ secrets.AGENT_PAT }}
       DASH_API_KEY: ${{ secrets.DASH_API_KEY }}
@@ -335,18 +330,11 @@ jobs:
       && github.run_attempt == 1
       && inputs.resume-parent != ''
       && github.actor == 'Klaud-Cold'
-    permissions:
-      contents: read
-      actions: read # Read workflow runs and artifacts.
-      pull-requests: write # Read PR metadata and set display-only Klaud status labels.
-      issues: write # Set display-only Klaud status labels on its PR.
+    permissions: *candidate-permissions
     uses: $/.github/workflows/klaud-candidate.yml
     with:
       candidate: ${{ inputs.resume-candidate }}
       tooling-ref: ${{ github.sha }}
       parent-run: ${{ inputs.resume-parent }}
       session: ${{ inputs.resume-session }}
-    secrets:
-      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-      AGENT_PAT: ${{ secrets.AGENT_PAT }}
-      DASH_API_KEY: ${{ secrets.DASH_API_KEY }}
+    secrets: *candidate-secrets
