@@ -13950,3 +13950,15 @@
     decode worker at C3456/C4992/C6720, plus a C3456 point that keeps three prefill
     workers and uses one DEP32 decode worker.'
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5390
+
+- config-keys:
+    - dsv41flash-fp4-gb300-tilert-dynamo-agentic-dspark-dep
+    - dsv41flash-fp4-gb300-tilert-agentic-dspark-dep
+    - dsv41flash-fp4-gb300-tilert-agentic-dspark-tp
+  scenario-type: [agentic-coding]
+  description:
+    - "Add a Dynamo 1.7.0 frontend point to the GB300 NVL72 TileRT DeepSeek-V4.1-Flash FP4 AgentX curve: the vLLM prefill workers register in-process with the Dynamo kv router (python3 -m dynamo.vllm, etcd discovery, soft session affinity four hours, no KV events, migration limit 0, decode capacity 1024), and the TileRT DEP32 decode registers its sixteen front processes with the frontend instead of being routed by the TileRT router. The point runs 32 sequences per decode GPU at concurrency 6000 with ten DEP2 prefill workers (five trays, 20 prefill GPUs) and one TileRT DEP32 decode (eight trays, 32 GPUs); the prefill keeps a lazy CPU DRAM KV tier of 170 GiB per DP rank with vLLM's SimpleCPUOffloadConnector."
+    - "The prefill and the frontend run the official vllm/vllm-openai:cu134-nightly-aarch64-01fba62-1111d image by digest, unmodified, with TileRT entering the prefill only as the KV connector; the decode is on the CUDA 13.2 runtime image by digest. Decode, prefill KV connector and the decode-front registration run tilert 0.2.2 from PyPI, sha256-checked; srt-slurm pip-installs ai-dynamo 1.7.0 into every container. The recipe needs the srt-slurm role-engines Dynamo patch under runners/srt-slurm/patches/ until the submodule pin includes it upstream."
+    - "DSpark with five drafts; acceptance is simulated at the golden AL 3.51 (TILERT_SIMULATE_ACC_LEN). 30-minute warm-up grace."
+    - "Also rerun the existing concurrency-1 TP8 and TP24 points of dsv41flash-fp4-gb300-tilert-agentic-dspark-tp (tilert 0.1.8) and the concurrency 1200, 2000 and 3200 DEP points of dsv41flash-fp4-gb300-tilert-agentic-dspark-dep (tilert 0.2.1) with their recipes unchanged, so all six GB300 TileRT points publish together as one curve; an AgentX curve takes its points from a single run."
+  pr-link: XXX

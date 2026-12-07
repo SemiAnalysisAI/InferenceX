@@ -1,0 +1,521 @@
+From 90206ef3323be0cdba21bf256e64b0248ab3370d Mon Sep 17 00:00:00 2001
+From: CrimsonDump <56749892+CrimsonDump@users.noreply.github.com>
+Date: Mon, 7 Dec 2026 13:15:04 +0800
+Subject: [PATCH] feat(tilert): register TileRT decode fronts with the Dynamo
+ frontend
+
+Allow the one role-specific-engine shape the Dynamo frontend supports:
+a vLLM prefill engine whose workers register in-process (python3 -m
+dynamo.vllm) and a TileRT decode engine that registers its own front
+processes. Any other pairing, and the job-wide sidecar mode, still fail
+validation as before.
+
+- roles.decode.engine.dynamo configures the registration: front_procs
+  front processes register (TILERT_WEP_FRONT_PROCS) and
+  registration_env carries the release's own variables (model name and
+  tokenizer path the fronts advertise, discovery settings), layered
+  under roles.decode.env so a recipe overrides every key.
+- The Dynamo frontend's health expectations count per role: the vLLM
+  prefill keeps the DP-aware rules, and a TileRT decode counts one
+  generate instance per front process.
+- engine.dynamo under any other frontend is rejected at load.
+---
+ docs/schema-reference.md          | 10 +++++
+ docs/schema/recipe.schema.json    | 34 ++++++++++++++++
+ src/srtctl/backends/tilert.py     | 60 ++++++++++++++++++++++++++-
+ src/srtctl/core/schema.py         | 36 ++++++++++++++++-
+ src/srtctl/frontends/dynamo.py    | 45 +++++++++++++++++----
+ tests/test_health_expectations.py | 60 ++++++++++++++++++++++++++-
+ tests/test_tilert.py              | 67 ++++++++++++++++++++++++++++++-
+ 7 files changed, 301 insertions(+), 11 deletions(-)
+
+diff --git a/docs/schema-reference.md b/docs/schema-reference.md
+index fe24df87..cae2760f 100644
+--- a/docs/schema-reference.md
++++ b/docs/schema-reference.md
+@@ -787,6 +787,7 @@ Launch TileRT's decode server with recipe-owned model and transport settings.
+ | `type` | one of `'tilert'` | `'tilert'` | Engine type discriminator. |
+ | `served_model_name` | str \| None | `None` | Model name the server reports to clients; unset uses the default served name. |
+ | `multi_node_launch` | one of `'node-env'`, `'torchrun'` \| None | `None` | How a decode worker that spans several nodes starts on each node; unset keeps decode workers single-node. `node-env` (recommended) runs one `python -m tilert.pd_vllm.decode_server ...` per node under TILERT_PD_NNODES, TILERT_PD_NODE_RANK and TILERT_PD_RDZV, and the server starts its local ranks; `torchrun` starts them with `torchrun --nnodes --nproc-per-node --node-rank --master-addr --master-port -m tilert.pd_vllm.decode_server ...`. Only the worker's first node is advertised to the router; see docs/tilert.md#multi-node-decode. |
++| `dynamo` | [TileRTDynamoConfig](#tilertdynamoconfig) \| None | `None` | Dynamo frontend registration (`frontend.type: dynamo`): the decode worker's front processes register with the frontend's discovery plane. None keeps the worker unregistered (the static TileRT router topology); the schema rejects this block under any other frontend. |
+ 
+ ### TokenSpeedBackend
+ 
+@@ -856,6 +857,15 @@ Dynamo Mocker backend configuration and launch implementation.
+ | `enable_chunked_prefill` | bool | `True` | Simulate chunked prefill; false passes --no-enable-chunked-prefill |
+ | `preemption_mode` | str \| None | `None` | Scheduler preemption policy; unset uses the mocker default |
+ 
++### TileRTDynamoConfig
++
++Dynamo registration of a TileRT decode worker (`roles.decode.engine.dynamo`).
++
++| Key | Type | Default | Description |
++|---|---|---|---|
++| `front_procs` | int | required | How many front processes register with the Dynamo frontend (TILERT_WEP_FRONT_PROCS). |
++| `registration_env` | dict[str, str] | `{}` | Environment the registering fronts need beyond srtctl's discovery variables, layered under `roles.decode.env` so a recipe can still override every key. |
++
+ ### VLLMFailoverConfig
+ 
+ Shadow engine recovery for vLLM workers (Dynamo GPU Memory Service).
+diff --git a/docs/schema/recipe.schema.json b/docs/schema/recipe.schema.json
+index 2fe9a917..8b5a9da1 100644
+--- a/docs/schema/recipe.schema.json
++++ b/docs/schema/recipe.schema.json
+@@ -4085,10 +4085,44 @@
+           ],
+           "description": "How a decode worker that spans several nodes starts on each node; unset keeps decode workers single-node. `node-env` (recommended) runs one `python -m tilert.pd_vllm.decode_server ...` per node under TILERT_PD_NNODES, TILERT_PD_NODE_RANK and TILERT_PD_RDZV, and the server starts its local ranks; `torchrun` starts them with `torchrun --nnodes --nproc-per-node --node-rank --master-addr --master-port -m tilert.pd_vllm.decode_server ...`. Only the worker's first node is advertised to the router; see docs/tilert.md#multi-node-decode.",
+           "default": null
++        },
++        "dynamo": {
++          "anyOf": [
++            {
++              "$ref": "#/$defs/TileRTDynamoConfig"
++            },
++            {
++              "type": "null"
++            }
++          ],
++          "description": "Dynamo frontend registration (`frontend.type: dynamo`): the decode worker's front processes register with the frontend's discovery plane. None keeps the worker unregistered (the static TileRT router topology); the schema rejects this block under any other frontend.",
++          "default": null
+         }
+       },
+       "description": "Launch TileRT's decode server with recipe-owned model and transport settings."
+     },
++    "TileRTDynamoConfig": {
++      "type": "object",
++      "additionalProperties": false,
++      "properties": {
++        "front_procs": {
++          "type": "integer",
++          "description": "How many front processes register with the Dynamo frontend (TILERT_WEP_FRONT_PROCS)."
++        },
++        "registration_env": {
++          "type": "object",
++          "additionalProperties": {
++            "type": "string"
++          },
++          "description": "Environment the registering fronts need beyond srtctl's discovery variables, layered under `roles.decode.env` so a recipe can still override every key.",
++          "default": {}
++        }
++      },
++      "description": "Dynamo registration of a TileRT decode worker (`roles.decode.engine.dynamo`).",
++      "required": [
++        "front_procs"
++      ]
++    },
+     "TokenSpeedBackend": {
+       "type": "object",
+       "additionalProperties": false,
+diff --git a/src/srtctl/backends/tilert.py b/src/srtctl/backends/tilert.py
+index 7f81ace7..3a2a4de6 100644
+--- a/src/srtctl/backends/tilert.py
++++ b/src/srtctl/backends/tilert.py
+@@ -13,7 +13,7 @@ from dataclasses import field, replace
+ from pathlib import Path
+ from typing import TYPE_CHECKING, ClassVar, Literal
+ 
+-from marshmallow import Schema
++from marshmallow import Schema, ValidationError
+ from marshmallow_dataclass import dataclass
+ 
+ from srtctl.backends.base import Backend, BoundRolesField, RoleSettings, WorkerMode
+@@ -90,6 +90,35 @@ MULTI_NODE_LAUNCHERS: dict[str, Callable[[DecodeRendezvous], list[str]]] = {
+ }
+ 
+ 
++@dataclass(frozen=True)
++class TileRTDynamoConfig:
++    """Dynamo registration of a TileRT decode worker (`roles.decode.engine.dynamo`).
++
++    Under a Dynamo frontend the decode worker registers through its front processes:
++    `front_procs` of them register with the frontend's discovery plane (etcd by default;
++    the worker stage already hands every worker `ETCD_ENDPOINTS` and the `DYN_*` plane
++    variables), and the health gate counts exactly that many generate instances.
++    `registration_env` carries the variables the fronts themselves need beyond those (the
++    served model name and tokenizer path they advertise, a discovery directory, ...); the
++    recipe owns them because they follow the TileRT release.
++    """
++
++    # How many front processes register with the Dynamo frontend (TILERT_WEP_FRONT_PROCS).
++    front_procs: int
++    # Environment the registering fronts need beyond srtctl's discovery variables, layered
++    # under `roles.decode.env` so a recipe can still override every key.
++    registration_env: dict[str, str] = field(default_factory=dict)
++
++    Schema: ClassVar[builtins.type[Schema]] = Schema
++
++    def __post_init__(self) -> None:
++        if self.front_procs < 1:
++            raise ValidationError("engine.dynamo.front_procs must be at least 1")
++        for key in self.registration_env:
++            if not key.strip():
++                raise ValidationError("engine.dynamo.registration_env keys must be non-empty")
++
++
+ @dataclass(frozen=True)
+ class TileRTBackend(Backend):
+     """Launch TileRT's decode server with recipe-owned model and transport settings."""
+@@ -105,6 +134,11 @@ class TileRTBackend(Backend):
+     # tilert.pd_vllm.decode_server ...`. Only the worker's first node is advertised to the router; see
+     # docs/tilert.md#multi-node-decode.
+     multi_node_launch: Literal["node-env", "torchrun"] | None = None
++    # Dynamo frontend registration (`frontend.type: dynamo`): the decode worker's front
++    # processes register with the frontend's discovery plane. None keeps the worker
++    # unregistered (the static TileRT router topology); the schema rejects this block
++    # under any other frontend.
++    dynamo: TileRTDynamoConfig | None = None
+     # The roles this engine runs (`roles.<role>` of the recipe), bound by SrtConfig and
+     # never written on `engine:`. The decode role's env and args are read from here.
+     roles: Mapping[str, RoleSettings] = field(default_factory=dict, metadata={"marshmallow_field": BoundRolesField()})
+@@ -114,6 +148,30 @@ class TileRTBackend(Backend):
+     def get_served_model_name(self, default: str) -> str:
+         return self.served_model_name or default
+ 
++    def get_environment_for_mode(self, mode: WorkerMode) -> dict[str, str]:
++        """`roles.<role>.env` plus the Dynamo registration variables of a registering decode role.
++
++        srtctl owns the registration switch (`TILERT_WEP_DYNAMO`) and the front count
++        (`TILERT_WEP_FRONT_PROCS`); the release's registration variables come from
++        `engine.dynamo.registration_env`. Role env wins over both, so a recipe stays in
++        control of every key.
++        """
++        env = super().get_environment_for_mode(mode)
++        if mode == "decode" and self.dynamo is not None:
++            env.setdefault("TILERT_WEP_DYNAMO", "1")
++            env.setdefault("TILERT_WEP_FRONT_PROCS", str(self.dynamo.front_procs))
++            for key, value in self.dynamo.registration_env.items():
++                env.setdefault(key, value)
++        return env
++
++    def dynamo_decode_registrations(self, logical_workers: int) -> int:
++        """Generate instances a decode worker registers with a Dynamo frontend.
++
++        One per front process (`engine.dynamo.front_procs`); without the registration
++        block the worker never registers and the count stays logical.
++        """
++        return self.dynamo.front_procs if self.dynamo is not None else logical_workers
++
+     def allocate_endpoints(
+         self,
+         num_prefill: int,
+diff --git a/src/srtctl/core/schema.py b/src/srtctl/core/schema.py
+index 3029de31..75759b45 100755
+--- a/src/srtctl/core/schema.py
++++ b/src/srtctl/core/schema.py
+@@ -3324,6 +3324,7 @@ class SrtConfig:
+         self._validate_roles()
+         _ = self.backend  # bind the roles onto the engine now, so a bad role setting fails at load
+         self._validate_role_backends()
++        self._validate_tilert_dynamo_registration()
+         self._validate_frontend_router_policy()
+         self._validate_profiling()
+         self._validate_observability()
+@@ -3528,7 +3529,7 @@ class SrtConfig:
+         if not self.has_role_backends:
+             return
+         if self.frontend.type == "dynamo" or self.dynamo.sidecar:
+-            raise ValidationError("role-specific engines do not yet support the Dynamo frontend or sidecars")
++            self._validate_role_engines_dynamo()
+         if self.resources.het_jobs is True:
+             raise ValidationError("role-specific engines do not yet support resources.het_jobs")
+         if self.profiling.enabled or self.observability_nsys_enabled:
+@@ -3551,6 +3552,39 @@ class SrtConfig:
+                         "multi-node TRT-LLM packing is not yet supported"
+                     )
+ 
++    def _validate_role_engines_dynamo(self) -> None:
++        """The one role-engine shape the Dynamo frontend supports.
++
++        vLLM prefill workers register in-process (``python3 -m dynamo.vllm``), and a TileRT
++        decode worker registers its own front processes (``engine.dynamo``); any other
++        pairing, and the job-wide sidecar mode, still fail here.
++        """
++        if self.dynamo.sidecar:
++            raise ValidationError("role-specific engines do not yet support Dynamo sidecars (TileRT rejects them)")
++        prefill = self.backend_for_role("prefill")
++        decode = self.backend_for_role("decode")
++        if not (isinstance(prefill, VLLMBackend) and isinstance(decode, TileRTBackend)):
++            raise ValidationError(
++                "the Dynamo frontend with role-specific engines supports a vLLM prefill engine and a "
++                f"TileRT decode engine; got prefill={prefill.type}, decode={decode.type}"
++            )
++        if self.topology.num_agg:
++            raise ValidationError("the Dynamo frontend with role-specific engines does not support aggregate workers")
++        if decode.dynamo is None:
++            raise ValidationError(
++                "roles.decode.engine.dynamo must configure the decode fronts' registration (front_procs) "
++                "under the Dynamo frontend"
++            )
++
++    def _validate_tilert_dynamo_registration(self) -> None:
++        """``engine.dynamo`` registers a TileRT decode worker with a Dynamo frontend; nothing else consumes it."""
++        for role, backend in self.active_role_backends():
++            if isinstance(backend, TileRTBackend) and backend.dynamo is not None and self.frontend.type != "dynamo":
++                raise ValidationError(
++                    f"roles.{role}.engine.dynamo registers the decode fronts with the Dynamo frontend; "
++                    "it needs frontend.type: dynamo"
++                )
++
+     def _validate_services_only(self) -> None:
+         """Rules for ``frontend.type: none`` and for services that own nodes (pools).
+ 
+diff --git a/src/srtctl/frontends/dynamo.py b/src/srtctl/frontends/dynamo.py
+index cdd944a6..7ae93b8a 100644
+--- a/src/srtctl/frontends/dynamo.py
++++ b/src/srtctl/frontends/dynamo.py
+@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Literal, cast
+ import requests
+ import yaml
+ 
++from srtctl.backends.tilert import TileRTBackend
+ from srtctl.backends.vllm import VLLMBackend
+ from srtctl.core.health import WorkerHealthResult, check_dynamo_health
+ from srtctl.core.observability_nsys import wrap_observability_nsys
+@@ -66,9 +67,13 @@ def _vllm_mode_config(backend: VLLMBackend, mode: str) -> dict[str, Any]:
+     return backend.get_config_for_mode(cast("WorkerMode", "agg" if mode == "aggregated" else mode))
+ 
+ 
+-def vllm_data_parallel_size(config: Any, mode: str) -> int:
+-    """Return vLLM data parallel size for a mode, defaulting to one."""
+-    backend = config.backend
++def vllm_data_parallel_size(config: Any, mode: str, backend: VLLMBackend | None = None) -> int:
++    """Return vLLM data parallel size for a mode, defaulting to one.
++
++    ``backend`` overrides ``config.backend``, so a role-specific prefill engine counts
++    with its own role's arguments.
++    """
++    backend = backend if backend is not None else config.backend
+     if not isinstance(backend, VLLMBackend):
+         return 1
+     mode_config = _vllm_mode_config(backend, mode)
+@@ -80,17 +85,18 @@ def vllm_health_entries(
+     mode: str,
+     logical_workers: int,
+     backend_processes: list["Process"] | None,
++    backend: VLLMBackend | None = None,
+ ) -> int:
+     """Return expected Dynamo generate registrations for a vLLM worker mode.
+ 
+     Per-GPU DP launch registers one entry per DP rank; per-node launch registers
+     one entry per node-local process, or one per logical worker when a replica
+-    spans nodes.
++    spans nodes. ``backend`` overrides ``config.backend`` for role-specific engines.
+     """
+-    backend = config.backend
++    backend = backend if backend is not None else config.backend
+     if not isinstance(backend, VLLMBackend):
+         return logical_workers
+-    dp_size = vllm_data_parallel_size(config, mode)
++    dp_size = vllm_data_parallel_size(config, mode, backend)
+     if dp_size > 1 and backend.dp_launch_mode == "per_node":
+         if backend_processes is None:
+             raise ValueError("backend_processes are required for per-node DP health expectations")
+@@ -240,9 +246,34 @@ class DynamoFrontend(DynamicFrontend):
+         A vLLM worker registers one per DP rank (per_gpu launch) or one per
+         node-local process (per_node launch). With native-gRPC sidecars, another
+         engine registers one per sidecar (``dynamo_sidecar_health_entries``);
+-        otherwise it registers one per logical worker.
++        otherwise it registers one per logical worker. Role-specific engines count
++        per role: a vLLM prefill engine keeps the vLLM rules, and a TileRT decode
++        engine registers one per front process (``engine.dynamo.front_procs``).
+         """
+         logical_prefill, logical_decode, worker_desc = logical_health_expectations(config)
++        if (
++            getattr(config, "has_role_backends", False)
++            and config.topology.num_agg == 0
++            and not isinstance(config.backend, VLLMBackend)
++        ):
++            # Role-specific engines behind the Dynamo frontend: the serving role is not
++            # vLLM, but the prefill role may still run vLLM workers that register
++            # in-process, and the decode engine names its own registrations.
++            n_prefill = logical_prefill
++            prefill_backend = config.backend_for_role("prefill")
++            if isinstance(prefill_backend, VLLMBackend):
++                n_prefill = vllm_health_entries(config, "prefill", logical_prefill, processes, backend=prefill_backend)
++            decode_backend = config.backend_for_role("decode")
++            n_decode = (
++                decode_backend.dynamo_decode_registrations(logical_decode)
++                if isinstance(decode_backend, TileRTBackend)
++                else logical_decode
++            )
++            return (
++                n_prefill,
++                n_decode,
++                f"{n_prefill}P + {n_decode}D Dynamo generate instances; logical workers: {worker_desc}",
++            )
+         if not isinstance(config.backend, VLLMBackend):
+             if processes is None or not config.dynamo.sidecar:
+                 return logical_prefill, logical_decode, worker_desc
+diff --git a/tests/test_health_expectations.py b/tests/test_health_expectations.py
+index effee9a8..85a010e5 100644
+--- a/tests/test_health_expectations.py
++++ b/tests/test_health_expectations.py
+@@ -6,10 +6,11 @@
+ from types import SimpleNamespace
+ 
+ from srtctl.backends import SGLangBackend, VLLMBackend
++from srtctl.backends.tilert import TileRTBackend, TileRTDynamoConfig
+ from srtctl.cli.mixins.benchmark_stage import _get_health_expectations
+-from srtctl.frontends.dynamo import vllm_data_parallel_size
+ from srtctl.core.schema import RoleConfig
+ from srtctl.core.topology import Endpoint
++from srtctl.frontends.dynamo import vllm_data_parallel_size
+ 
+ 
+ def _config(
+@@ -237,3 +238,60 @@ def test_vllm_data_parallel_size_reads_both_key_styles_and_defaults():
+ 
+     non_vllm = _config("dynamo", "sglang")
+     assert vllm_data_parallel_size(non_vllm, "prefill") == 1
++
++
++def _role_engines_config(prefill: VLLMBackend, decode: TileRTBackend, *, num_prefill=10, num_decode=1):
++    """A role-specific-engines stand-in: vLLM prefill workers plus a TileRT decode worker."""
++    return SimpleNamespace(
++        frontend=SimpleNamespace(type="dynamo"),
++        backend=decode,
++        backend_for_role=lambda mode: {"prefill": prefill, "decode": decode}[mode],
++        has_role_backends=True,
++        dynamo=SimpleNamespace(sidecar=False),
++        topology=SimpleNamespace(num_prefill=num_prefill, num_decode=num_decode, num_agg=0),
++    )
++
++
++def test_dynamo_role_engines_count_prefill_dp_processes_and_decode_front_procs():
++    """vLLM prefill registers per node-local process; a TileRT decode registers per front process."""
++    prefill = VLLMBackend(
++        roles={"prefill": RoleConfig(args={"tensor-parallel-size": 1, "data-parallel-size": 2})},
++        dp_launch_mode="per_node",
++    )
++    decode = TileRTBackend(
++        roles={"decode": RoleConfig()},
++        dynamo=TileRTDynamoConfig(front_procs=16, registration_env={}),
++    )
++    config = _role_engines_config(prefill, decode)
++
++    n_prefill, n_decode, count_desc, num_workers = _get_health_expectations(config, _processes(prefill=10, decode=8))
++
++    assert (n_prefill, n_decode, num_workers) == (10, 16, 26)
++    assert count_desc == "10P + 16D Dynamo generate instances; logical workers: 10P + 1D"
++
++
++def test_dynamo_role_engines_without_registration_count_logical_decode_workers():
++    """A TileRT decode worker without engine.dynamo registers nothing the frontend would count."""
++    prefill = VLLMBackend(
++        roles={"prefill": RoleConfig(args={"tensor-parallel-size": 1, "data-parallel-size": 2})},
++        dp_launch_mode="per_node",
++    )
++    decode = TileRTBackend(roles={"decode": RoleConfig()})
++    config = _role_engines_config(prefill, decode)
++
++    n_prefill, n_decode, _count_desc, num_workers = _get_health_expectations(config, _processes(prefill=10, decode=8))
++
++    assert (n_prefill, n_decode, num_workers) == (10, 1, 11)
++
++
++def test_dynamo_role_engines_default_the_prefill_count_when_prefill_is_not_vllm():
++    """A non-vLLM prefill engine keeps the logical count; only the vLLM rules expand it."""
++    decode = TileRTBackend(
++        roles={"decode": RoleConfig()},
++        dynamo=TileRTDynamoConfig(front_procs=16, registration_env={}),
++    )
++    config = _role_engines_config(SGLangBackend(roles={"prefill": RoleConfig(args={"tp-size": 2})}), decode)
++
++    n_prefill, n_decode, _count_desc, _num_workers = _get_health_expectations(config, _processes(prefill=10, decode=8))
++
++    assert (n_prefill, n_decode) == (10, 16)
+diff --git a/tests/test_tilert.py b/tests/test_tilert.py
+index e4991c06..789aacf0 100644
+--- a/tests/test_tilert.py
++++ b/tests/test_tilert.py
+@@ -13,6 +13,7 @@ import pytest
+ import yaml
+ from marshmallow import ValidationError
+ 
++from srtctl.backends.tilert import TileRTBackend
+ from srtctl.benchmarks.sa_bench import SABenchRunner
+ from srtctl.cli.do_sweep import SweepOrchestrator
+ from srtctl.core.config import resolve_config_with_defaults
+@@ -260,7 +261,7 @@ def test_conflicting_decode_model_alias_is_rejected():
+         ("sglang", "tilert", "tilert-router", "requires vLLM prefill"),
+         ("vllm", "vllm", "tilert-router", "requires a TileRT decode engine"),
+         ("vllm", "tilert", "vllm-router", "requires backend.type: vllm"),
+-        ("vllm", "tilert", "dynamo", "do not yet support the Dynamo frontend"),
++        ("vllm", "tilert", "dynamo", "engine.dynamo must configure"),
+     ],
+ )
+ def test_unsupported_engine_frontend_pairing_fails_at_load(prefill, decode, frontend, message):
+@@ -272,6 +273,70 @@ def test_unsupported_engine_frontend_pairing_fails_at_load(prefill, decode, fron
+         _load(data)
+ 
+ 
++def _dynamo_recipe() -> dict:
++    """The one role-engine shape the Dynamo frontend supports: vLLM prefill, TileRT decode."""
++    data = _recipe()
++    data["roles"]["prefill"]["engine"] = {"type": "vllm", "dp_launch_mode": "per_node"}
++    data["roles"]["decode"]["engine"] = {
++        "type": "tilert",
++        "multi_node_launch": "node-env",
++        "dynamo": {
++            "front_procs": 16,
++            "registration_env": {"TILERT_WEP_DYN_MODEL_NAME": "org/model", "TILERT_WEP_DYN_MODEL_PATH": "/model"},
++        },
++    }
++    data["dynamo"] = {"install": True, "source": {"wheel": "1.7.0"}}
++    data["frontend"] = {"type": "dynamo", "enable_multiple_frontends": False}
++    return data
++
++
++def test_dynamo_frontend_loads_the_vllm_prefill_tilert_decode_pairing(tmp_path: Path) -> None:
++    config = _load(_dynamo_recipe())
++    assert config.frontend.type == "dynamo"
++    assert config.backend_for_role("prefill").type == "vllm"
++    assert config.backend_for_role("decode").type == "tilert"
++    assert config.backend_for_role("decode").dynamo_decode_registrations(1) == 16
++
++
++def test_dynamo_registration_env_is_injected_and_the_role_env_wins() -> None:
++    data = _dynamo_recipe()
++    data["roles"]["decode"]["env"] = {"TILERT_WEP_FRONT_PROCS": "8"}
++    config = _load(data)
++    env = config.backend_for_role("decode").get_environment_for_mode("decode")
++    assert env["TILERT_WEP_DYNAMO"] == "1"
++    assert env["TILERT_WEP_FRONT_PROCS"] == "8"  # roles.decode.env overrides the engine's count
++    assert env["TILERT_WEP_DYN_MODEL_NAME"] == "org/model"
++    assert env["TILERT_WEP_DYN_MODEL_PATH"] == "/model"
++    assert config.backend_for_role("decode").get_environment_for_mode("prefill") == {}
++
++
++def test_dynamo_registration_env_stays_off_without_the_block() -> None:
++    backend = TileRTBackend()
++    assert backend.get_environment_for_mode("decode") == {}
++    assert backend.dynamo_decode_registrations(4) == 4
++
++
++def test_dynamo_registration_block_needs_a_dynamo_frontend() -> None:
++    data = _dynamo_recipe()
++    data["frontend"] = {"type": "tilert-router", "enable_multiple_frontends": False}
++    with pytest.raises(ValidationError, match="needs frontend.type: dynamo"):
++        _load(data)
++
++
++def test_dynamo_frontend_rejects_a_non_vllm_prefill_engine() -> None:
++    data = _dynamo_recipe()
++    data["roles"]["prefill"]["engine"] = "sglang"
++    with pytest.raises(ValidationError, match="vLLM prefill engine and a TileRT decode engine"):
++        _load(data)
++
++
++def test_dynamo_frontend_rejects_the_job_wide_sidecar_mode() -> None:
++    data = _dynamo_recipe()
++    data["dynamo"]["sidecar"] = True
++    with pytest.raises(ValidationError, match="Dynamo sidecars"):
++        _load(data)
++
++
+ def test_decode_cannot_override_allocated_listener(tmp_path: Path) -> None:
+     data = _recipe()
+     data["roles"]["decode"]["args"]["ctrl-port"] = 8000
+-- 
+2.34.1
+
