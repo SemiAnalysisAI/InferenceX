@@ -2,8 +2,9 @@
 
 Reads the annotated plan from ``infx.workflows.scheduler_facts`` on stdin and prints it with a
 ``reuse-key`` on every eligible row, minus the rows an earlier ``run-sweep.yml`` run of the PR
-already measured. The artifacts of those rows are listed in ``--carried-file`` for the
-``carry-forward`` job to copy into this run.
+already measured. The key covers what the PR changes relative to the PR's target branch, so a
+stacked PR also covers its parent's changes. The artifacts of carried rows are listed in
+``--carried-file`` for the ``carry-forward`` job to copy into this run.
 """
 
 from __future__ import annotations
@@ -25,10 +26,12 @@ from typing import Any
 from infx import github
 from infx.config import repository_root
 from infx.matrix.fingerprint import recipe_fingerprint
-from infx.workflows.sweep_runs import run_pr_number
+from infx.workflows.sweep_runs import pr_commit_shas, run_pr_number
 
 WORKFLOW = "run-sweep.yml"
 RUN_WINDOW = 20
+# Label events add runs without jobs, so only runs holding a marker count toward the window.
+RUN_SCAN = 100
 ARTIFACT_CAP = 250
 FAMILIES = ("single_node", "multi_node")
 EVAL_BUCKETS = ("evals", "agentic_evals", "multinode_evals", "multinode_agentic_evals")
@@ -107,13 +110,14 @@ def _git(root: Path, *args: str) -> str:
     ).stdout
 
 
-def pr_code_digest(root: Path, base_ref: str, head_ref: str) -> str:
-    """Return the digest of what the PR itself changes between its merge base and ``head_ref``.
+def pr_code_digest(root: Path, target_ref: str, head_ref: str) -> str:
+    """Return the digest of what the PR changes between its merge base with ``target_ref``, the
+    PR's target branch, and ``head_ref``.
 
     Each changed path maps to its blob or gitlink id at the head, or None when the head deletes
-    it, so commits that only bring in the base branch leave the digest unchanged.
+    it, so commits that only bring in the target branch leave the digest unchanged.
     """
-    merge_base = _git(root, "merge-base", base_ref, head_ref).strip()
+    merge_base = _git(root, "merge-base", target_ref, head_ref).strip()
     diff = _git(root, "diff", "--name-only", "--no-renames", "-z", merge_base, head_ref)
     paths = sorted({path for path in diff.split("\0") if path and run_affecting(path)})
     entries: dict[str, str | None] = dict.fromkeys(paths)
@@ -174,8 +178,10 @@ def buckets(plan: Any) -> Iterator[tuple[str, list[dict[str, Any]]]]:
         named.extend((f"{family}.{group}", rows) for group, rows in groups.items())
     named.extend((bucket, plan.get(bucket, [])) for bucket in EVAL_BUCKETS)
     for bucket, rows in named:
+        # Video rows list conc-list instead; they are never keyed.
+        needs_conc = bucket not in INELIGIBLE_BUCKETS
         if not isinstance(rows, list) or not all(
-            isinstance(row, dict) and "conc" in row for row in rows
+            isinstance(row, dict) and ("conc" in row or not needs_conc) for row in rows
         ):
             raise ValueError(f"{bucket}: expected a list of rows with conc")
         yield bucket, rows
@@ -204,11 +210,12 @@ def point_fingerprint(bucket: str, row: Mapping[str, Any], root: Path) -> str | 
 
 
 def add_keys(
-    plan: dict[str, Any], root: Path, code: str, agentx_fast: bool
+    plan: dict[str, Any], root: Path, code: str | None, agentx_fast: bool
 ) -> tuple[dict[str, Any], list[Point]]:
     """Return a copy of ``plan`` with a reuse key on every eligible row, and every row as a Point.
 
-    An eval row whose recipe cannot be rendered stays without a key and always runs.
+    An eval row whose recipe cannot be rendered stays without a key and always runs. Without a
+    ``code`` digest no row gets a key, but the plan is still validated.
     """
     keyed = dict(plan)
     for family in FAMILIES:
@@ -227,7 +234,8 @@ def add_keys(
                         raise
                     print(f"::warning::{bucket} row always runs: {error}", file=sys.stderr)
                 else:
-                    key = reuse_key(fingerprint, row["conc"], bucket, code, agentx_fast)
+                    if code is not None:
+                        key = reuse_key(fingerprint, row["conc"], bucket, code, agentx_fast)
             copies.append(row if key is None else {**row, "reuse-key": key})
             points.append(Point(bucket, index, key, artifact_stem(row), name_prefix(row)))
         family, _, group = bucket.partition(".")
@@ -345,7 +353,7 @@ def read_marker(archive: bytes, key: str) -> dict[str, Any]:
 
 
 def earlier_runs(repo: str, head_branch: str, run_id: int, token: str) -> list[dict[str, Any]]:
-    """Return up to RUN_WINDOW same-repository runs of the branch older than ``run_id``, newest first."""
+    """Return up to RUN_SCAN same-repository runs of the branch older than ``run_id``, newest first."""
     listing = github.api(
         repo,
         f"/actions/workflows/{WORKFLOW}/runs",
@@ -361,7 +369,7 @@ def earlier_runs(repo: str, head_branch: str, run_id: int, token: str) -> list[d
         if int(run["id"]) < run_id and (run.get("head_repository") or {}).get("full_name") == repo
     ]
     earlier.sort(key=lambda run: int(run["id"]), reverse=True)
-    return earlier[:RUN_WINDOW]
+    return earlier[:RUN_SCAN]
 
 
 def discover(
@@ -372,10 +380,17 @@ def discover(
     wanted: Mapping[str, tuple[str, Mapping[str, Any]]],
     token: str,
 ) -> dict[str, Source]:
-    """Return, for each wanted key, the newest earlier run of the PR that measured it."""
+    """Return, for each wanted key, the newest of the RUN_WINDOW latest earlier runs holding a
+    marker that measured it for this PR.
+
+    A run counts as the PR's only when its head is still one of the PR's commits, since a branch
+    name can outlive its PR; a force push therefore drops the runs of the replaced commits.
+    """
     found: dict[str, Source] = {}
+    counted = 0
+    commits: set[str] | None = None
     for run in earlier_runs(repo, head_branch, run_id, token):
-        if len(found) == len(wanted):
+        if len(found) == len(wanted) or counted == RUN_WINDOW:
             break
         candidate = int(run["id"])
         artifacts = github.paginate(
@@ -385,6 +400,9 @@ def discover(
         for artifact in artifacts:
             name = str(artifact["name"])
             expired[name] = expired.get(name, False) or bool(artifact.get("expired", False))
+        if not any(MARKER.fullmatch(name) for name in expired):
+            continue
+        counted += 1
         markers = []
         for artifact in artifacts:
             match = MARKER.fullmatch(str(artifact["name"]))
@@ -392,12 +410,19 @@ def discover(
                 markers.append((int(match[2]), match[1], int(artifact["id"])))
         if not markers or run_pr_number(repo, run, token) != pr_number:
             continue
+        if commits is None:
+            commits = pr_commit_shas(repo, pr_number, token)
+        if str(run.get("head_sha")) not in commits:
+            continue
         jobs: dict[int, Any] | None = None
         for _, key, artifact_id in sorted(markers, reverse=True):
             if key in found:
                 continue
             archive = github.download(repo, f"/actions/artifacts/{artifact_id}/zip", token)
-            marker = read_marker(archive, key)
+            try:
+                marker = read_marker(archive, key)
+            except (ValueError, KeyError, zipfile.BadZipFile):
+                continue
             if jobs is None:
                 listing = github.paginate(
                     repo, f"/actions/runs/{candidate}/jobs", token, "jobs", {"filter": "all"}
@@ -465,7 +490,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--pr-number", type=int, required=True)
     parser.add_argument("--head-branch", required=True)
     parser.add_argument("--run-id", type=int, required=True, help="This run, never a source")
-    parser.add_argument("--base-ref", required=True, help="Base the plan was built against")
+    parser.add_argument("--target-ref", required=True, help="The PR's target branch")
     parser.add_argument("--head-ref", required=True, help="PR head commit")
     parser.add_argument("--agentx-fast", choices=("true", "false"), required=True)
     parser.add_argument("--carried-file", type=Path, required=True)
@@ -476,13 +501,21 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("GH_TOKEN or GITHUB_TOKEN is required")
 
     root = repository_root()
-    code = pr_code_digest(root, args.base_ref, args.head_ref)
+    try:
+        code = pr_code_digest(root, args.target_ref, args.head_ref)
+    except (OSError, subprocess.SubprocessError) as error:
+        print(f"::warning::Incremental sweep carries nothing: {error}", file=sys.stderr)
+        code = None
     try:
         plan = json.loads(sys.stdin.read())
         keyed, points = add_keys(plan, root, code, args.agentx_fast == "true")
     except ValueError as error:
         parser.error(str(error))
-    carried = carry(args.repo, args.pr_number, args.head_branch, args.run_id, keyed, points, token)
+    carried = (
+        {}
+        if code is None
+        else carry(args.repo, args.pr_number, args.head_branch, args.run_id, keyed, points, token)
+    )
     remaining, artifacts = partition(keyed, carried)
     args.carried_file.write_text(json.dumps(artifacts, separators=(",", ":")) + "\n")
     with args.summary_file.open("a") as handle:

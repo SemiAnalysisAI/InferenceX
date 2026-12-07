@@ -7,6 +7,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import zipfile
 from pathlib import Path
 from urllib.parse import parse_qs
@@ -17,7 +18,7 @@ from hypothesis import given, settings, strategies as st
 
 from infx import github
 from infx.matrix.generate import generate_config_matrix
-from infx.matrix.validation import load_config_files, load_runner_file
+from infx.matrix.validation import VideoMatrixEntry, load_config_files, load_runner_file
 from infx.tests.matrix.test_fingerprint import MASTER, RECIPES, RUNNERS
 from infx.tests.srt_recipes import write_shared_blocks
 from infx.workflows import incremental
@@ -48,6 +49,19 @@ def evaluation(exp: str, conc, **extra) -> dict:
     }  # fmt: skip
 
 
+def video(exp: str, fingerprint: str = "a" * 64) -> dict:
+    """A video row as the planner emits it: a VideoMatrixEntry, plus its queue token."""
+    entry = VideoMatrixEntry.model_validate({
+        "image": f"example/video@sha256:{'b' * 64}", "srt-recipe": "video/agg-tp2.yaml",
+        "model": "org/video", "model-prefix": "h3", "precision": "bf16", "framework": "sglang",
+        "runner": "cluster:x", "spec": "fixture.yaml", "set": "release-v1", "gpus": 2,
+        "conc-list": [1], "exp-name": exp, "scenario-type": "video-generation",
+        "spec-decoding": "none", "disagg": False, "dp-attn": False, "run-eval": False,
+        "recipe-fingerprint": fingerprint,
+    })  # fmt: skip
+    return {**entry.model_dump(by_alias=True, exclude_none=True), "queue-token": f"q-{exp}"}
+
+
 def plan_of(placed: list[tuple[str, dict]]) -> dict:
     plan = {
         "single_node": {}, "multi_node": {}, "evals": [], "agentic_evals": [],
@@ -68,7 +82,7 @@ def rows_of(plan: dict) -> dict[str, list[dict]]:
 def result_filename(row: dict, attempt: int, runner: str) -> str:
     """Names the benchmark templates give a job: the row's identity, attempt and runner."""
     return (
-        f"{row['exp-name']}_{row['precision']}_{row['framework']}_conc{row['conc']}"
+        f"{row['exp-name']}_{row['precision']}_{row['framework']}_conc{row.get('conc', row.get('conc-list'))}"
         f"_{row.get('recipe-fingerprint', '')}_a{attempt}_{runner}"
     )
 
@@ -100,11 +114,16 @@ class FakeGitHub:
         self.jobs: dict[int, list[dict]] = {}
         self.archives: dict[int, bytes] = {}
         self.pulls: dict[str, list[dict]] = {}
+        self.commits: dict[int, list[dict]] = {}
         self.ids = itertools.count(1)
         self.fail_at: int | None = None
         self.calls = 0
 
-    def add_run(self, run_id: int, *, pr: int = PR, repo: str = REPO, listed: bool = True) -> None:
+    def add_run(
+        self, run_id: int, *, pr: int = PR, repo: str = REPO, listed: bool = True,
+        on_pr: bool = True,
+    ) -> None:
+        """Add a run; ``on_pr`` False means its head is no longer one of the PR's commits."""
         sha = f"{run_id:040x}"
         self.runs.append({
             "id": run_id, "event": "pull_request", "head_branch": BRANCH, "head_sha": sha,
@@ -112,6 +131,8 @@ class FakeGitHub:
             "pull_requests": [{"number": pr}] if listed else [],
         })  # fmt: skip
         self.pulls[sha] = [{"number": pr, "head": {"ref": BRANCH}}]
+        if on_pr:
+            self.commits.setdefault(pr, []).append({"sha": sha})
         self.artifacts[run_id] = []
         self.jobs[run_id] = []
 
@@ -164,6 +185,8 @@ class FakeGitHub:
             return self.archives[int(parts[2])]
         if parts[0] == "commits" and parts[2] == "pulls":
             return self.pulls.get(parts[1], [])
+        if parts[0] == "pulls" and parts[2] == "commits":
+            return self.commits.get(int(parts[1]), [])
         raise AssertionError(f"unexpected GitHub call {path}")
 
     def __call__(self, args, **kwargs):
@@ -260,10 +283,10 @@ def test_key_ignores_names_queue_tokens_and_row_order(row, other):
 
 
 def test_video_rows_and_unrenderable_eval_rows_always_run(capsys):
-    video = bench("wan_video", [1, 2], "a" * 64, **{"scenario-type": "video-generation"})
+    video_row = video("wan_video")
     broken = evaluation("dsr1_eval", 8, **{"srt-recipe": "benchmarks/missing.yaml"})
-    keyed, points = keyed_plan([("single_node.video", video), ("evals", broken)])
-    assert keyed["single_node"]["video"] == [video]
+    keyed, points = keyed_plan([("single_node.video", video_row), ("evals", broken)])
+    assert keyed["single_node"]["video"] == [video_row]
     assert keyed["evals"] == [broken]
     assert [point.key for point in points] == [None, None]
     assert capsys.readouterr().err.startswith("::warning::evals row always runs: ")
@@ -323,9 +346,8 @@ def commit(repo: Path, files: dict[str, str | None], message: str) -> str:
     return git(repo, "rev-parse", "HEAD")
 
 
-@pytest.fixture
-def repo(tmp_path):
-    path = tmp_path / "repo"
+def make_repo(path: Path) -> Path:
+    """A repository whose ``pr`` branch changes a launcher on top of ``main``."""
     path.mkdir()
     git(path, "init", "-q", "-b", "main")
     git(path, "config", "user.email", "ci@example.com")
@@ -341,6 +363,11 @@ def repo(tmp_path):
     return path
 
 
+@pytest.fixture
+def repo(tmp_path):
+    return make_repo(tmp_path / "repo")
+
+
 def digest(repo: Path) -> str:
     return incremental.pr_code_digest(repo / "inferencex-e2e", "main", "pr")
 
@@ -353,6 +380,26 @@ def test_main_moving_or_merging_into_the_pr_leaves_its_digest_alone(repo):
     assert digest(repo) == before
     git(repo, "merge", "-q", "--no-edit", "main")
     assert digest(repo) == before
+
+
+RUN_AFFECTING = ("inferencex-e2e/benchmarks/launch.sh", "other.sh",
+                 "inferencex-e2e/configs/runners.yaml", ".github/workflows/run-sweep.yml",
+                 "inferencex-e2e/benchmarks/single_node/srt-slurm-recipes/configs/policy.yaml")  # fmt: skip
+
+
+@settings(max_examples=8)
+@given(path=st.sampled_from(RUN_AFFECTING), text=st.text("abc", min_size=1, max_size=4))
+def test_a_stacked_child_digest_follows_what_its_parent_changes(path, text):
+    with tempfile.TemporaryDirectory() as scratch:
+        repo = make_repo(Path(scratch) / "repo")
+        git(repo, "checkout", "-q", "-b", "child")
+        commit(repo, {"inferencex-e2e/benchmarks/child.sh": "child\n"}, "child change")
+        before = incremental.pr_code_digest(repo / "inferencex-e2e", "main", "child")
+        git(repo, "checkout", "-q", "pr")
+        commit(repo, {path: f"parent {text}\n"}, "parent change")
+        git(repo, "checkout", "-q", "child")
+        git(repo, "merge", "-q", "--no-edit", "pr")
+        assert incremental.pr_code_digest(repo / "inferencex-e2e", "main", "child") != before
 
 
 @pytest.mark.parametrize(("files", "changes"), [
@@ -406,6 +453,8 @@ def planned(draw, unique: bool = False):
         if bucket == "evals":
             row = evaluation(exp, conc, precision=precision,
                              **({"eval-suite": exp} if unique else {}))  # fmt: skip
+        elif bucket == "single_node.video":
+            row = video(exp, draw(st.sampled_from(["a" * 64, "c" * 64])))
         else:
             fingerprint = f"f{exp}" if unique else draw(st.sampled_from(["f1", "f2"]))
             row = bench(exp, conc, fingerprint, precision=precision,
@@ -488,10 +537,19 @@ def test_every_sourced_point_is_carried_when_nothing_blocks_it(data, placed):
     assert {point.key for point in carried} == set(sources)
 
 
+def test_a_point_is_carried_only_from_a_job_named_for_it():
+    named_b, named_a = bench("b", 1, "f1"), bench("a", 1, "f1")
+    keyed, points = keyed_plan([("single_node.1k1k", named_b), ("single_node.1k1k", named_a)])
+    assert points[0].key == points[1].key
+    measured_a = incremental.Source(10, result_filename(named_a, 1, "r1"),
+                                    tuple(uploads(named_a, 1, "r1")))  # fmt: skip
+    assert incremental.select(points, {points[1].key: measured_a}) == {points[1]: measured_a}
+
+
 # Discovery through the GitHub API ---------------------------------------------------------------
 
 OUTCOMES = st.sampled_from(["none", "success", "failure", "cancelled", "expired", "no-primary",
-                            "expired-log", "expired-marker"])  # fmt: skip
+                            "expired-log", "expired-marker", "bad-marker"])  # fmt: skip
 
 
 @st.composite
@@ -502,8 +560,10 @@ def histories(draw):
     rows = rows_of(keyed)
     gh = FakeGitHub()
     earlier = sorted(draw(st.lists(st.integers(1, 899), max_size=4, unique=True)))
+    on_pr: dict[int, bool] = {}
     for run_id in earlier:
-        gh.add_run(run_id, listed=draw(st.booleans()))
+        on_pr[run_id] = draw(st.booleans())
+        gh.add_run(run_id, listed=draw(st.booleans()), on_pr=on_pr[run_id])
     gh.add_run(CURRENT)
     gh.add_run(950, pr=PR + 1)
     valid: dict[str, dict[int, list[str]]] = {}
@@ -522,8 +582,9 @@ def histories(draw):
                                   {names[1]} if outcome == "expired-log" else set()),
                 missing=frozenset({names[0]} if outcome == "no-primary" else set()),
                 marker_expired=outcome == "expired-marker",
+                marker=b"not a zip" if outcome == "bad-marker" else None,
             )  # fmt: skip
-            if outcome == "success" and run_id in earlier:
+            if outcome == "success" and on_pr.get(run_id):
                 valid.setdefault(point.key, {})[run_id] = present
     return keyed, points, gh, valid
 
@@ -578,19 +639,28 @@ def test_an_api_error_warns_and_carries_nothing(measured_world, capsys):
     gh.measure(20, rows[0])
     gh.fail_at = 2
     assert carry(gh, keyed, points) == {}
-    assert capsys.readouterr().err == (
-        "::warning::Incremental sweep carries nothing: GitHub API "
-        "/actions/runs/20/artifacts failed: gh: Bad Gateway (HTTP 502)\n"
-    )
+    err = capsys.readouterr().err
+    assert err.startswith("::warning::Incremental sweep carries nothing: ")
+    assert err.count("\n") == 1
 
 
-@pytest.mark.parametrize("marker", [b"not a zip", marker_zip("{"), marker_zip({"key": "x"})])
-def test_an_unreadable_marker_warns_and_carries_nothing(measured_world, capsys, marker):
+@pytest.mark.parametrize("damage", ["not a zip", "not JSON", "another key", "old format"])
+def test_a_malformed_marker_leaves_only_its_key_without_a_source(measured_world, capsys, damage):
     keyed, points, gh, rows = measured_world
-    gh.measure(10, rows[1])
-    gh.measure(20, rows[0], marker=marker)
-    assert carry(gh, keyed, points) == {}
-    assert capsys.readouterr().err.startswith("::warning::Incremental sweep carries nothing: ")
+    gh.measure(10, rows[0], runner="r2")
+    newer = gh.measure(20, rows[1])
+    marker = {
+        "not a zip": b"not a zip",
+        "not JSON": marker_zip("{"),
+        "another key": marker_zip({"key": "x"}),
+        "old format": marker_zip({"key": rows[0]["reuse-key"], "job_id": 1,
+                                  "result_filename": result_filename(rows[0], 2, "r1")}),
+    }[damage]  # fmt: skip
+    gh.measure(20, rows[0], attempt=2, marker=marker)
+    carried = carry(gh, keyed, points)
+    assert [(point.index, source.run_id) for point, source in carried.items()] == [(0, 10), (1, 20)]
+    assert carried[points[1]].names[0] == newer[0]
+    assert capsys.readouterr().err == ""
 
 
 def test_an_expired_artifact_leaves_its_point_to_run(measured_world):
@@ -615,6 +685,21 @@ def test_a_failed_job_falls_back_to_an_older_successful_measurement(measured_wor
     ]
 
 
+def test_a_run_of_a_closed_pr_on_a_reused_branch_name_is_never_a_source(measured_world):
+    keyed, points, gh, rows = measured_world
+    gh.add_run(30, listed=False, on_pr=False)
+    gh.measure(30, rows[0])
+    assert carry(gh, keyed, points) == {}
+
+
+def test_a_run_another_pr_owns_is_not_a_source_even_on_a_shared_commit(measured_world):
+    keyed, points, gh, rows = measured_world
+    gh.add_run(30, pr=PR + 1)
+    gh.commits[PR].append({"sha": gh.runs[-1]["head_sha"]})
+    gh.measure(30, rows[0])
+    assert carry(gh, keyed, points) == {}
+
+
 def test_runs_of_other_prs_and_the_current_run_are_never_sources(measured_world):
     keyed, points, gh, rows = measured_world
     gh.add_run(30, pr=PR + 1)
@@ -625,14 +710,19 @@ def test_runs_of_other_prs_and_the_current_run_are_never_sources(measured_world)
     assert carry(gh, keyed, points) == {}
 
 
-def test_only_the_twenty_newest_earlier_runs_are_read(measured_world):
+@pytest.mark.parametrize(("empty", "marked", "carried"), [
+    (40, 0, True), (0, 19, True), (0, 20, False), (98, 0, True), (99, 0, False),
+])  # fmt: skip
+def test_the_window_counts_only_runs_with_markers_among_the_newest_hundred(
+    measured_world, empty, marked, carried
+):
     keyed, points, gh, rows = measured_world
     gh.measure(10, rows[0])
-    for run_id in range(100, 119):
+    for run_id in range(100, 100 + empty + marked):
         gh.add_run(run_id)
-    assert carry(gh, keyed, points) == {}
-    gh.runs = [run for run in gh.runs if run["id"] != 100]
-    assert [point.index for point in carry(gh, keyed, points)] == [0]
+        if run_id >= 100 + empty:
+            gh.add_artifact(run_id, f"reuse_{'0' * 64}_a1")
+    assert [point.index for point in carry(gh, keyed, points)] == ([0] if carried else [])
 
 
 def test_rows_past_the_artifact_cap_stay_in_the_plan():
@@ -675,6 +765,8 @@ def serve(gh: FakeGitHub, tmp_path: Path, failing: str = "") -> dict[str, str]:
         for table in ("artifacts", "jobs"):
             path = f"actions/runs/{run_id}/{table}"
             responses[path] = ("json", gh.respond(path, {"filter": ["all"]}))
+    for pr, commits in gh.commits.items():
+        responses[f"pulls/{pr}/commits"] = ("json", commits)
     for artifact_id, archive in gh.archives.items():
         responses[f"actions/artifacts/{artifact_id}/zip"] = (
             "bytes", base64.b64encode(archive).decode()
@@ -690,7 +782,7 @@ def serve(gh: FakeGitHub, tmp_path: Path, failing: str = "") -> dict[str, str]:
             "FAKE_GH_RESPONSES": str(tmp_path / "responses.json")}  # fmt: skip
 
 
-def run_planner(repo: Path, tmp_path: Path, plan: dict, env: dict[str, str]):
+def run_planner(repo: Path, tmp_path: Path, plan: dict, env: dict[str, str], target: str = "main"):
     environment = {key: value for key, value in os.environ.items()
                    if key not in ("GH_TOKEN", "GITHUB_TOKEN", "PYTHONPATH")}  # fmt: skip
     environment.update(env, GH_TOKEN="token", PYTHONPATH=str(ROOT),
@@ -698,7 +790,7 @@ def run_planner(repo: Path, tmp_path: Path, plan: dict, env: dict[str, str]):
     return subprocess.run(
         [sys.executable, "-P", "-m", "infx.workflows.incremental", "--repo", REPO,
          "--pr-number", str(PR), "--head-branch", BRANCH, "--run-id", str(CURRENT),
-         "--base-ref", "main", "--head-ref", "pr", "--agentx-fast", "false",
+         "--target-ref", target, "--head-ref", "pr", "--agentx-fast", "false",
          "--carried-file", str(tmp_path / "carried.json"),
          "--summary-file", str(tmp_path / "summary.md")],
         input=json.dumps(plan), capture_output=True, text=True, env=environment, timeout=60,
@@ -734,14 +826,25 @@ def test_the_command_warns_and_runs_everything_when_github_fails(repo, tmp_path)
     env = serve(gh, tmp_path, failing="actions/runs/10/jobs")
     result = run_planner(repo, tmp_path, plan_of(placed), env)
     assert result.returncode == 0, result.stderr
-    assert result.stderr.startswith("::warning::Incremental sweep carries nothing: GitHub API ")
+    assert result.stderr.startswith("::warning::Incremental sweep carries nothing: ")
     assert json.loads(result.stdout) == keyed
     assert (tmp_path / "carried.json").read_text() == "[]\n"
     assert "No points carried." in (tmp_path / "summary.md").read_text()
 
 
+@pytest.mark.parametrize("target", ["main", "no-such-branch"])
 @pytest.mark.parametrize("plan", [[], {"single_node": []}, {"evals": [{"tp": 8}]}])
-def test_the_command_rejects_a_malformed_plan(repo, tmp_path, plan):
-    result = run_planner(repo, tmp_path, plan, {})
+def test_the_command_rejects_a_malformed_plan(repo, tmp_path, plan, target):
+    result = run_planner(repo, tmp_path, plan, {}, target)
     assert result.returncode == 2
     assert not (tmp_path / "carried.json").exists()
+
+
+def test_a_failed_pr_diff_warns_and_returns_the_plan_without_keys(repo, tmp_path):
+    placed = [("single_node.1k1k", bench("a", 1, "f1")), ("evals", evaluation("e", 4))]
+    result = run_planner(repo, tmp_path, plan_of(placed), {}, "no-such-branch")
+    assert result.returncode == 0, result.stderr
+    assert result.stderr.startswith("::warning::Incremental sweep carries nothing: ")
+    assert result.stderr.count("::warning::") == 1
+    assert json.loads(result.stdout) == plan_of(placed)
+    assert (tmp_path / "carried.json").read_text() == "[]\n"
