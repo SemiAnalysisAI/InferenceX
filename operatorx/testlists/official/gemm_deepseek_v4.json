@@ -98,10 +98,6 @@
       "out": "bf16"
     },
     "sources": [
-      "deepseek-ai/DeepSeek-V4-Pro-0813/hc_attn",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/hc_ffn",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/mtp.hc_attn",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/mtp.hc_ffn",
       "deepseek-ai/DeepSeek-V4-Pro/hc_attn",
       "deepseek-ai/DeepSeek-V4-Pro/hc_ffn",
       "deepseek-ai/DeepSeek-V4-Pro/mtp.hc_attn",
@@ -1129,9 +1125,6 @@
       "out": "bf16"
     },
     "sources": [
-      "deepseek-ai/DeepSeek-V4-Pro-0813/attn.compressor.wgate",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/attn.compressor.wkv",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/attn.compressor.wkv+attn.compressor.wgate",
       "deepseek-ai/DeepSeek-V4-Pro/attn.compressor.wgate",
       "deepseek-ai/DeepSeek-V4-Pro/attn.compressor.wkv",
       "deepseek-ai/DeepSeek-V4-Pro/attn.compressor.wkv+attn.compressor.wgate",
@@ -1238,7 +1231,6 @@
       "out": "fp32"
     },
     "sources": [
-      "deepseek-ai/DeepSeek-V4-Pro-0813/attn.compressor.wkv+attn.compressor.wgate",
       "deepseek-ai/DeepSeek-V4-Pro/attn.compressor.wkv+attn.compressor.wgate"
     ]
   },
@@ -1341,7 +1333,6 @@
       "out": "bf16"
     },
     "sources": [
-      "deepseek-ai/DeepSeek-V4-Pro-0813/head",
       "deepseek-ai/DeepSeek-V4-Pro/head",
       "sgl-project/DeepSeek-V4-Pro-FP8/head"
     ]
@@ -1445,7 +1436,6 @@
       "out": "bf16"
     },
     "sources": [
-      "deepseek-ai/DeepSeek-V4-Pro-0813/head",
       "deepseek-ai/DeepSeek-V4-Pro/head",
       "sgl-project/DeepSeek-V4-Pro-FP8/head"
     ]
@@ -1549,7 +1539,6 @@
       "out": "bf16"
     },
     "sources": [
-      "deepseek-ai/DeepSeek-V4-Pro-0813/attn.compressor.wkv+attn.compressor.wgate",
       "deepseek-ai/DeepSeek-V4-Pro/attn.compressor.wkv+attn.compressor.wgate"
     ]
   },
@@ -1652,7 +1641,6 @@
       "out": "fp32"
     },
     "sources": [
-      "deepseek-ai/DeepSeek-V4-Pro-0813/attn.compressor.wkv+attn.compressor.wgate",
       "deepseek-ai/DeepSeek-V4-Pro/attn.compressor.wkv+attn.compressor.wgate"
     ]
   },
@@ -1755,8 +1743,6 @@
       "out": "bf16"
     },
     "sources": [
-      "deepseek-ai/DeepSeek-V4-Pro-0813/attn.indexer.compressor.wgate",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/attn.indexer.compressor.wkv",
       "deepseek-ai/DeepSeek-V4-Pro/attn.indexer.compressor.wgate",
       "deepseek-ai/DeepSeek-V4-Pro/attn.indexer.compressor.wkv",
       "sgl-project/DeepSeek-V4-Pro-FP8/attn.indexer.compressor.wgate",
@@ -1862,7 +1848,6 @@
       "out": "bf16"
     },
     "sources": [
-      "deepseek-ai/DeepSeek-V4-Pro-0813/attn.compressor.wkv+attn.compressor.wgate+attn.indexer.compressor.wkv+attn.indexer.compressor.wgate",
       "deepseek-ai/DeepSeek-V4-Pro/attn.compressor.wkv+attn.compressor.wgate+attn.indexer.compressor.wkv+attn.indexer.compressor.wgate"
     ]
   },
@@ -1965,7 +1950,6 @@
       "out": "fp32"
     },
     "sources": [
-      "deepseek-ai/DeepSeek-V4-Pro-0813/attn.compressor.wkv+attn.compressor.wgate+attn.indexer.compressor.wkv+attn.indexer.compressor.wgate",
       "deepseek-ai/DeepSeek-V4-Pro/attn.compressor.wkv+attn.compressor.wgate+attn.indexer.compressor.wkv+attn.indexer.compressor.wgate"
     ]
   },
@@ -2068,7 +2052,6 @@
       "out": "bf16"
     },
     "sources": [
-      "deepseek-ai/DeepSeek-V4-Pro-0813/head",
       "deepseek-ai/DeepSeek-V4-Pro/head",
       "sgl-project/DeepSeek-V4-Pro-FP8/head"
     ]
@@ -2172,8 +2155,6 @@
       "out": "bf16"
     },
     "sources": [
-      "deepseek-ai/DeepSeek-V4-Pro-0813/ffn.gate",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/mtp.ffn.gate",
       "deepseek-ai/DeepSeek-V4-Pro/ffn.gate",
       "deepseek-ai/DeepSeek-V4-Pro/mtp.ffn.gate",
       "sgl-project/DeepSeek-V4-Pro-FP8/ffn.gate",
@@ -2279,7 +2260,6 @@
       "out": "fp32"
     },
     "sources": [
-      "deepseek-ai/DeepSeek-V4-Pro-0813/ffn.gate",
       "deepseek-ai/DeepSeek-V4-Pro/ffn.gate"
     ]
   },
@@ -2382,8 +2362,6 @@
       "out": "bf16"
     },
     "sources": [
-      "deepseek-ai/DeepSeek-V4-Pro-0813/attn.indexer.compressor.wkv+attn.indexer.compressor.wgate",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/attn.indexer.compressor.wkv+wgate",
       "deepseek-ai/DeepSeek-V4-Pro/attn.indexer.compressor.wkv+attn.indexer.compressor.wgate",
       "deepseek-ai/DeepSeek-V4-Pro/attn.indexer.compressor.wkv+wgate",
       "sgl-project/DeepSeek-V4-Pro-FP8/attn.indexer.compressor.wkv+wgate"
@@ -2488,7 +2466,6 @@
       "out": "fp32"
     },
     "sources": [
-      "deepseek-ai/DeepSeek-V4-Pro-0813/attn.indexer.compressor.wkv+attn.indexer.compressor.wgate",
       "deepseek-ai/DeepSeek-V4-Pro/attn.indexer.compressor.wkv+attn.indexer.compressor.wgate"
     ]
   },
@@ -2591,7 +2568,6 @@
       "out": "bf16"
     },
     "sources": [
-      "deepseek-ai/DeepSeek-V4-Pro-0813/attn.indexer.weights_proj",
       "deepseek-ai/DeepSeek-V4-Pro/attn.indexer.weights_proj",
       "sgl-project/DeepSeek-V4-Pro-FP8/attn.indexer.weights_proj"
     ]
@@ -2695,7 +2671,6 @@
       "out": "bf16"
     },
     "sources": [
-      "deepseek-ai/DeepSeek-V4-Pro-0813/head",
       "deepseek-ai/DeepSeek-V4-Pro/head",
       "sgl-project/DeepSeek-V4-Pro-FP8/head"
     ]
@@ -2816,8 +2791,6 @@
     },
     "sources": [
       "deepseek-ai/DeepSeek-R1-0528/o_proj",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/attn.wo_b",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/mtp.attn.wo_b",
       "deepseek-ai/DeepSeek-V4-Pro/attn.wo_b",
       "deepseek-ai/DeepSeek-V4-Pro/mtp.attn.wo_b",
       "sgl-project/DeepSeek-V4-Pro-FP8/attn.wo_b",
@@ -2940,8 +2913,6 @@
     },
     "sources": [
       "deepseek-ai/DeepSeek-R1-0528/o_proj",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/attn.wo_b",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/mtp.attn.wo_b",
       "deepseek-ai/DeepSeek-V4-Pro/attn.wo_b",
       "deepseek-ai/DeepSeek-V4-Pro/mtp.attn.wo_b",
       "sgl-project/DeepSeek-V4-Pro-FP8/attn.wo_b",
@@ -3064,8 +3035,6 @@
     },
     "sources": [
       "deepseek-ai/DeepSeek-R1-0528/o_proj",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/attn.wo_b",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/mtp.attn.wo_b",
       "deepseek-ai/DeepSeek-V4-Pro/attn.wo_b",
       "deepseek-ai/DeepSeek-V4-Pro/mtp.attn.wo_b",
       "sgl-project/DeepSeek-V4-Pro-FP8/attn.wo_b",
@@ -3187,8 +3156,6 @@
       "out": "bf16"
     },
     "sources": [
-      "deepseek-ai/DeepSeek-V4-Pro-0813/ffn.shared_experts.w2",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/mtp.ffn.shared_experts.w2",
       "deepseek-ai/DeepSeek-V4-Pro/ffn.shared_experts.w2",
       "deepseek-ai/DeepSeek-V4-Pro/mtp.ffn.shared_experts.w2",
       "sgl-project/DeepSeek-V4-Pro-FP8/ffn.shared_experts.w2",
@@ -3312,7 +3279,6 @@
     "sources": [
       "Qwen/Qwen3.5-397B-A17B-FP8/q_proj",
       "Qwen/Qwen3.5-397B-A17B-FP8/shared_expert.gate_up_proj",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/attn.wo_a",
       "deepseek-ai/DeepSeek-V4-Pro/attn.wo_a",
       "sgl-project/DeepSeek-V4-Pro-FP8/attn.wo_a"
     ]
@@ -3555,8 +3521,6 @@
     },
     "sources": [
       "deepseek-ai/DeepSeek-R1-0528/o_proj",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/attn.wo_b",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/mtp.attn.wo_b",
       "deepseek-ai/DeepSeek-V4-Pro/attn.wo_b",
       "deepseek-ai/DeepSeek-V4-Pro/mtp.attn.wo_b",
       "sgl-project/DeepSeek-V4-Pro-FP8/attn.wo_b",
@@ -3680,13 +3644,6 @@
     "sources": [
       "deepseek-ai/DeepSeek-R1-0528/gate_up_proj",
       "deepseek-ai/DeepSeek-R1-0528/q_a_proj",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/attn.wq_a",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/ffn.shared_experts.w1",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/ffn.shared_experts.w1+w3",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/ffn.shared_experts.w3",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/mtp.attn.wq_a",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/mtp.ffn.shared_experts.w1",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/mtp.ffn.shared_experts.w3",
       "deepseek-ai/DeepSeek-V4-Pro/attn.wq_a",
       "deepseek-ai/DeepSeek-V4-Pro/ffn.shared_experts.w1",
       "deepseek-ai/DeepSeek-V4-Pro/ffn.shared_experts.w1+w3",
@@ -3818,11 +3775,6 @@
       "out": "bf16"
     },
     "sources": [
-      "deepseek-ai/DeepSeek-V4-Pro-0813/ffn.shared_experts.w1",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/ffn.shared_experts.w1+w3",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/ffn.shared_experts.w3",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/mtp.ffn.shared_experts.w1",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/mtp.ffn.shared_experts.w3",
       "deepseek-ai/DeepSeek-V4-Pro/ffn.shared_experts.w1",
       "deepseek-ai/DeepSeek-V4-Pro/ffn.shared_experts.w1+w3",
       "deepseek-ai/DeepSeek-V4-Pro/ffn.shared_experts.w3",
@@ -3950,11 +3902,6 @@
       "out": "bf16"
     },
     "sources": [
-      "deepseek-ai/DeepSeek-V4-Pro-0813/ffn.shared_experts.w1",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/ffn.shared_experts.w1+w3",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/ffn.shared_experts.w3",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/mtp.ffn.shared_experts.w1",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/mtp.ffn.shared_experts.w3",
       "deepseek-ai/DeepSeek-V4-Pro/ffn.shared_experts.w1",
       "deepseek-ai/DeepSeek-V4-Pro/ffn.shared_experts.w1+w3",
       "deepseek-ai/DeepSeek-V4-Pro/ffn.shared_experts.w3",
@@ -4083,8 +4030,6 @@
     },
     "sources": [
       "deepseek-ai/DeepSeek-R1-0528/down_proj",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/ffn.shared_experts.w2",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/mtp.ffn.shared_experts.w2",
       "deepseek-ai/DeepSeek-V4-Pro/ffn.shared_experts.w2",
       "deepseek-ai/DeepSeek-V4-Pro/mtp.ffn.shared_experts.w2",
       "sgl-project/DeepSeek-V4-Pro-FP8/ffn.shared_experts.w2",
@@ -4206,8 +4151,6 @@
       "out": "bf16"
     },
     "sources": [
-      "deepseek-ai/DeepSeek-V4-Pro-0813/attn.wo_b",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/mtp.attn.wo_b",
       "deepseek-ai/DeepSeek-V4-Pro/attn.wo_b",
       "deepseek-ai/DeepSeek-V4-Pro/mtp.attn.wo_b",
       "sgl-project/DeepSeek-V4-Pro-FP8/attn.wo_b",
@@ -4329,8 +4272,6 @@
       "out": "bf16"
     },
     "sources": [
-      "deepseek-ai/DeepSeek-V4-Pro-0813/attn.wq_b",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/mtp.attn.wq_b",
       "deepseek-ai/DeepSeek-V4-Pro/attn.wq_b",
       "deepseek-ai/DeepSeek-V4-Pro/mtp.attn.wq_b",
       "sgl-project/DeepSeek-V4-Pro-FP8/attn.wq_b",
@@ -4452,8 +4393,6 @@
       "out": "bf16"
     },
     "sources": [
-      "deepseek-ai/DeepSeek-V4-Pro-0813/attn.wq_b",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/mtp.attn.wq_b",
       "deepseek-ai/DeepSeek-V4-Pro/attn.wq_b",
       "deepseek-ai/DeepSeek-V4-Pro/mtp.attn.wq_b",
       "sgl-project/DeepSeek-V4-Pro-FP8/attn.wq_b",
@@ -4575,8 +4514,6 @@
       "out": "bf16"
     },
     "sources": [
-      "deepseek-ai/DeepSeek-V4-Pro-0813/attn.wq_b",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/mtp.attn.wq_b",
       "deepseek-ai/DeepSeek-V4-Pro/attn.wq_b",
       "deepseek-ai/DeepSeek-V4-Pro/mtp.attn.wq_b",
       "sgl-project/DeepSeek-V4-Pro-FP8/attn.wq_b",
@@ -4698,9 +4635,6 @@
       "out": "bf16"
     },
     "sources": [
-      "deepseek-ai/DeepSeek-V4-Pro-0813/attn.indexer.wq_b",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/attn.wq_b",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/mtp.attn.wq_b",
       "deepseek-ai/DeepSeek-V4-Pro/attn.indexer.wq_b",
       "deepseek-ai/DeepSeek-V4-Pro/attn.wq_b",
       "deepseek-ai/DeepSeek-V4-Pro/mtp.attn.wq_b",
@@ -4824,8 +4758,6 @@
       "out": "bf16"
     },
     "sources": [
-      "deepseek-ai/DeepSeek-V4-Pro-0813/attn.wo_b",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/mtp.attn.wo_b",
       "deepseek-ai/DeepSeek-V4-Pro/attn.wo_b",
       "deepseek-ai/DeepSeek-V4-Pro/mtp.attn.wo_b",
       "sgl-project/DeepSeek-V4-Pro-FP8/attn.wo_b",
@@ -4947,8 +4879,6 @@
       "out": "bf16"
     },
     "sources": [
-      "deepseek-ai/DeepSeek-V4-Pro-0813/ffn.shared_experts.w2",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/mtp.ffn.shared_experts.w2",
       "deepseek-ai/DeepSeek-V4-Pro/ffn.shared_experts.w2",
       "deepseek-ai/DeepSeek-V4-Pro/mtp.ffn.shared_experts.w2",
       "sgl-project/DeepSeek-V4-Pro-FP8/ffn.shared_experts.w2",
@@ -5070,8 +5000,6 @@
       "out": "bf16"
     },
     "sources": [
-      "deepseek-ai/DeepSeek-V4-Pro-0813/attn.wo_b",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/mtp.attn.wo_b",
       "deepseek-ai/DeepSeek-V4-Pro/attn.wo_b",
       "deepseek-ai/DeepSeek-V4-Pro/mtp.attn.wo_b",
       "sgl-project/DeepSeek-V4-Pro-FP8/attn.wo_b",
@@ -5193,8 +5121,6 @@
       "out": "bf16"
     },
     "sources": [
-      "deepseek-ai/DeepSeek-V4-Pro-0813/ffn.shared_experts.w2",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/mtp.ffn.shared_experts.w2",
       "deepseek-ai/DeepSeek-V4-Pro/ffn.shared_experts.w2",
       "deepseek-ai/DeepSeek-V4-Pro/mtp.ffn.shared_experts.w2",
       "sgl-project/DeepSeek-V4-Pro-FP8/ffn.shared_experts.w2",
@@ -5316,8 +5242,6 @@
       "out": "bf16"
     },
     "sources": [
-      "deepseek-ai/DeepSeek-V4-Pro-0813/ffn.shared_experts.w2",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/mtp.ffn.shared_experts.w2",
       "deepseek-ai/DeepSeek-V4-Pro/ffn.shared_experts.w2",
       "deepseek-ai/DeepSeek-V4-Pro/mtp.ffn.shared_experts.w2",
       "sgl-project/DeepSeek-V4-Pro-FP8/ffn.shared_experts.w2",
@@ -5439,8 +5363,6 @@
       "out": "bf16"
     },
     "sources": [
-      "deepseek-ai/DeepSeek-V4-Pro-0813/attn.wo_b",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/mtp.attn.wo_b",
       "deepseek-ai/DeepSeek-V4-Pro/attn.wo_b",
       "deepseek-ai/DeepSeek-V4-Pro/mtp.attn.wo_b",
       "sgl-project/DeepSeek-V4-Pro-FP8/attn.wo_b",
@@ -5562,13 +5484,6 @@
       "out": "bf16"
     },
     "sources": [
-      "deepseek-ai/DeepSeek-V4-Pro-0813/attn.wq_a",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/ffn.shared_experts.w1",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/ffn.shared_experts.w1+w3",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/ffn.shared_experts.w3",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/mtp.attn.wq_a",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/mtp.ffn.shared_experts.w1",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/mtp.ffn.shared_experts.w3",
       "deepseek-ai/DeepSeek-V4-Pro/attn.wq_a",
       "deepseek-ai/DeepSeek-V4-Pro/ffn.shared_experts.w1",
       "deepseek-ai/DeepSeek-V4-Pro/ffn.shared_experts.w1+w3",
@@ -5700,7 +5615,6 @@
       "out": "bf16"
     },
     "sources": [
-      "deepseek-ai/DeepSeek-V4-Pro-0813/attn.wq_a+attn.wkv",
       "deepseek-ai/DeepSeek-V4-Pro/attn.wq_a+attn.wkv"
     ]
   },
@@ -5819,11 +5733,6 @@
       "out": "bf16"
     },
     "sources": [
-      "deepseek-ai/DeepSeek-V4-Pro-0813/ffn.shared_experts.w1",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/ffn.shared_experts.w1+w3",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/ffn.shared_experts.w3",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/mtp.ffn.shared_experts.w1",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/mtp.ffn.shared_experts.w3",
       "deepseek-ai/DeepSeek-V4-Pro/ffn.shared_experts.w1",
       "deepseek-ai/DeepSeek-V4-Pro/ffn.shared_experts.w1+w3",
       "deepseek-ai/DeepSeek-V4-Pro/ffn.shared_experts.w3",
@@ -5951,8 +5860,6 @@
       "out": "bf16"
     },
     "sources": [
-      "deepseek-ai/DeepSeek-V4-Pro-0813/attn.wkv",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/mtp.attn.wkv",
       "deepseek-ai/DeepSeek-V4-Pro/attn.wkv",
       "deepseek-ai/DeepSeek-V4-Pro/mtp.attn.wkv",
       "sgl-project/DeepSeek-V4-Pro-FP8/attn.wkv",
@@ -6074,8 +5981,6 @@
       "out": "bf16"
     },
     "sources": [
-      "deepseek-ai/DeepSeek-V4-Pro-0813/ffn.shared_experts.w1+ffn.shared_experts.w3",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/ffn.shared_experts.w1+w3",
       "deepseek-ai/DeepSeek-V4-Pro/ffn.shared_experts.w1+ffn.shared_experts.w3",
       "deepseek-ai/DeepSeek-V4-Pro/ffn.shared_experts.w1+w3",
       "sgl-project/DeepSeek-V4-Pro-FP8/ffn.shared_experts.w1+w3"
@@ -6196,8 +6101,6 @@
       "out": "bf16"
     },
     "sources": [
-      "deepseek-ai/DeepSeek-V4-Pro-0813/mtp.e_proj",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/mtp.h_proj",
       "deepseek-ai/DeepSeek-V4-Pro/mtp.e_proj",
       "deepseek-ai/DeepSeek-V4-Pro/mtp.h_proj",
       "sgl-project/DeepSeek-V4-Pro-FP8/mtp.e_proj",
@@ -6319,11 +6222,6 @@
       "out": "bf16"
     },
     "sources": [
-      "deepseek-ai/DeepSeek-V4-Pro-0813/ffn.shared_experts.w1",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/ffn.shared_experts.w1+w3",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/ffn.shared_experts.w3",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/mtp.ffn.shared_experts.w1",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/mtp.ffn.shared_experts.w3",
       "deepseek-ai/DeepSeek-V4-Pro/ffn.shared_experts.w1",
       "deepseek-ai/DeepSeek-V4-Pro/ffn.shared_experts.w1+w3",
       "deepseek-ai/DeepSeek-V4-Pro/ffn.shared_experts.w3",
@@ -6451,8 +6349,6 @@
       "out": "bf16"
     },
     "sources": [
-      "deepseek-ai/DeepSeek-V4-Pro-0813/ffn.shared_experts.w2",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/mtp.ffn.shared_experts.w2",
       "deepseek-ai/DeepSeek-V4-Pro/ffn.shared_experts.w2",
       "deepseek-ai/DeepSeek-V4-Pro/mtp.ffn.shared_experts.w2",
       "sgl-project/DeepSeek-V4-Pro-FP8/ffn.shared_experts.w2",
@@ -6574,8 +6470,6 @@
       "out": "bf16"
     },
     "sources": [
-      "deepseek-ai/DeepSeek-V4-Pro-0813/attn.wo_b",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/mtp.attn.wo_b",
       "deepseek-ai/DeepSeek-V4-Pro/attn.wo_b",
       "deepseek-ai/DeepSeek-V4-Pro/mtp.attn.wo_b",
       "sgl-project/DeepSeek-V4-Pro-FP8/attn.wo_b",
@@ -7445,7 +7339,7 @@
       }
     },
     "sources": [
-      "deepseek-ai/DeepSeek-V4-Pro-0813/attn.wo_b"
+      "deepseek-ai/DeepSeek-V4-Pro/attn.wo_b"
     ]
   },
   {
@@ -7525,7 +7419,7 @@
       }
     },
     "sources": [
-      "deepseek-ai/DeepSeek-V4-Pro-0813/ffn.shared_experts.w2"
+      "deepseek-ai/DeepSeek-V4-Pro/ffn.shared_experts.w2"
     ]
   },
   {

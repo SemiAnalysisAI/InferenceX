@@ -4053,8 +4053,6 @@
     },
     "sources": [
       "deepseek-ai/DeepSeek-R1-0528/o_proj",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/attn.wo_b",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/mtp.attn.wo_b",
       "deepseek-ai/DeepSeek-V4-Pro/attn.wo_b",
       "deepseek-ai/DeepSeek-V4-Pro/mtp.attn.wo_b",
       "sgl-project/DeepSeek-V4-Pro-FP8/attn.wo_b",
@@ -4622,8 +4620,6 @@
     },
     "sources": [
       "deepseek-ai/DeepSeek-R1-0528/o_proj",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/attn.wo_b",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/mtp.attn.wo_b",
       "deepseek-ai/DeepSeek-V4-Pro/attn.wo_b",
       "deepseek-ai/DeepSeek-V4-Pro/mtp.attn.wo_b",
       "sgl-project/DeepSeek-V4-Pro-FP8/attn.wo_b",
@@ -4721,8 +4717,6 @@
     },
     "sources": [
       "deepseek-ai/DeepSeek-R1-0528/o_proj",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/attn.wo_b",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/mtp.attn.wo_b",
       "deepseek-ai/DeepSeek-V4-Pro/attn.wo_b",
       "deepseek-ai/DeepSeek-V4-Pro/mtp.attn.wo_b",
       "sgl-project/DeepSeek-V4-Pro-FP8/attn.wo_b",
@@ -4913,8 +4907,6 @@
     },
     "sources": [
       "deepseek-ai/DeepSeek-R1-0528/o_proj",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/attn.wo_b",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/mtp.attn.wo_b",
       "deepseek-ai/DeepSeek-V4-Pro/attn.wo_b",
       "deepseek-ai/DeepSeek-V4-Pro/mtp.attn.wo_b",
       "sgl-project/DeepSeek-V4-Pro-FP8/attn.wo_b",
@@ -5666,13 +5658,6 @@
     "sources": [
       "deepseek-ai/DeepSeek-R1-0528/gate_up_proj",
       "deepseek-ai/DeepSeek-R1-0528/q_a_proj",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/attn.wq_a",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/ffn.shared_experts.w1",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/ffn.shared_experts.w1+w3",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/ffn.shared_experts.w3",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/mtp.attn.wq_a",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/mtp.ffn.shared_experts.w1",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/mtp.ffn.shared_experts.w3",
       "deepseek-ai/DeepSeek-V4-Pro/attn.wq_a",
       "deepseek-ai/DeepSeek-V4-Pro/ffn.shared_experts.w1",
       "deepseek-ai/DeepSeek-V4-Pro/ffn.shared_experts.w1+w3",
@@ -6152,8 +6137,6 @@
     },
     "sources": [
       "deepseek-ai/DeepSeek-R1-0528/down_proj",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/ffn.shared_experts.w2",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/mtp.ffn.shared_experts.w2",
       "deepseek-ai/DeepSeek-V4-Pro/ffn.shared_experts.w2",
       "deepseek-ai/DeepSeek-V4-Pro/mtp.ffn.shared_experts.w2",
       "sgl-project/DeepSeek-V4-Pro-FP8/ffn.shared_experts.w2",

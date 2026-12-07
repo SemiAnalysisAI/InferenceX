@@ -126,7 +126,6 @@
       "out": "bf16"
     },
     "sources": [
-      "deepseek-ai/DeepSeek-V4-Pro-0813/attn.compressor.wkv+wgate",
       "deepseek-ai/DeepSeek-V4-Pro/attn.compressor.wkv+wgate",
       "sgl-project/DeepSeek-V4-Pro-FP8/attn.compressor.wkv+wgate"
     ]

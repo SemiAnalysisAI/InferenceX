@@ -453,8 +453,7 @@
       ]
     },
     "sources": [
-      "deepseek-ai/DeepSeek-V4-Pro/attn",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/attn"
+      "deepseek-ai/DeepSeek-V4-Pro/attn"
     ]
   },
   {
@@ -911,8 +910,7 @@
       ]
     },
     "sources": [
-      "deepseek-ai/DeepSeek-V4-Pro/attn",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/attn"
+      "deepseek-ai/DeepSeek-V4-Pro/attn"
     ]
   },
   {
@@ -1340,8 +1338,7 @@
       ]
     },
     "sources": [
-      "deepseek-ai/DeepSeek-V4-Pro/attn",
-      "deepseek-ai/DeepSeek-V4-Pro-0813/attn"
+      "deepseek-ai/DeepSeek-V4-Pro/attn"
     ]
   },
   {
@@ -4450,7 +4447,6 @@
       }
     },
     "sources": [
-      "deepseek-ai/DeepSeek-V4-Pro-0813/attn",
       "deepseek-ai/DeepSeek-V4-Pro/attn"
     ]
   },
@@ -4911,7 +4907,6 @@
       }
     },
     "sources": [
-      "deepseek-ai/DeepSeek-V4-Pro-0813/attn",
       "deepseek-ai/DeepSeek-V4-Pro/attn"
     ]
   },
@@ -5372,7 +5367,6 @@
       }
     },
     "sources": [
-      "deepseek-ai/DeepSeek-V4-Pro-0813/attn",
       "deepseek-ai/DeepSeek-V4-Pro/attn"
     ]
   },
@@ -5833,7 +5827,6 @@
       }
     },
     "sources": [
-      "deepseek-ai/DeepSeek-V4-Pro-0813/attn",
       "deepseek-ai/DeepSeek-V4-Pro/attn"
     ]
   },
@@ -6294,7 +6287,6 @@
       }
     },
     "sources": [
-      "deepseek-ai/DeepSeek-V4-Pro-0813/attn",
       "deepseek-ai/DeepSeek-V4-Pro/attn"
     ]
   },
@@ -6755,7 +6747,6 @@
       }
     },
     "sources": [
-      "deepseek-ai/DeepSeek-V4-Pro-0813/attn",
       "deepseek-ai/DeepSeek-V4-Pro/attn"
     ]
   },
@@ -7216,7 +7207,6 @@
       }
     },
     "sources": [
-      "deepseek-ai/DeepSeek-V4-Pro-0813/attn",
       "deepseek-ai/DeepSeek-V4-Pro/attn"
     ]
   },
@@ -7677,7 +7667,6 @@
       }
     },
     "sources": [
-      "deepseek-ai/DeepSeek-V4-Pro-0813/attn",
       "deepseek-ai/DeepSeek-V4-Pro/attn"
     ]
   },
@@ -8109,7 +8098,6 @@
       }
     },
     "sources": [
-      "deepseek-ai/DeepSeek-V4-Pro-0813/attn",
       "deepseek-ai/DeepSeek-V4-Pro/attn"
     ]
   },
@@ -8541,7 +8529,6 @@
       }
     },
     "sources": [
-      "deepseek-ai/DeepSeek-V4-Pro-0813/attn",
       "deepseek-ai/DeepSeek-V4-Pro/attn"
     ]
   },
@@ -8973,7 +8960,6 @@
       }
     },
     "sources": [
-      "deepseek-ai/DeepSeek-V4-Pro-0813/attn",
       "deepseek-ai/DeepSeek-V4-Pro/attn"
     ]
   },
@@ -9405,7 +9391,6 @@
       }
     },
     "sources": [
-      "deepseek-ai/DeepSeek-V4-Pro-0813/attn",
       "deepseek-ai/DeepSeek-V4-Pro/attn"
     ]
   },
