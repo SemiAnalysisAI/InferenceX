@@ -13980,7 +13980,7 @@
     - agentic-coding
   description:
     - "Use lmsysorg/sglang-rocm:v1.0.0-rocm724-mi35x-20261202 for the GLM-5.2 MXFP4, GLM-5.2 FP8 and GLM-5.3 MXFP4 MI355X SGLang AgentX configs; it carries sgl-project/sglang#45205, which lets a DCP decode group run on the hierarchical cache, and it drops GLM-5.3 MXFP4's digest pin."
-    - "GLM-5.2 MXFP4 DCP4 arm: 256 GB/rank write-through host tier at concurrency 16, 24, 40 and 48. The dense TP4/EP4 HiCache arm gives up concurrency 16 and stops at 14."
+    - "GLM-5.2 MXFP4 DCP4 arm: 256 GB/rank write-through host tier at concurrency 16, 24, 32, 40 and 48 (32 is new). The dense TP4/EP4 HiCache arm gives up concurrency 16 and stops at 14."
     - "New TP8/EP1 DCP8 arm on GLM-5.2 FP8: 192 GB/rank write-through host tier on the triton DSA backends, the only ROCm DCP path, at concurrency 16, 20 and 24. Its dense HiCache arm gives up concurrency 16 and stops at 12."
-    - "New TP4/EP4 DCP4 arm on GLM-5.3 MXFP4, matching GLM-5.2 MXFP4: 256 GB/rank write-through host tier at concurrency 16, 24, 40 and 48. The dense TP4/EP4 HiCache arm gives up concurrency 16 and 20 and stops at 14."
+    - "New TP4/EP4 DCP4 arm on GLM-5.3 MXFP4, matching GLM-5.2 MXFP4: 256 GB/rank write-through host tier at concurrency 16, 24, 32, 40 and 48. The dense TP4/EP4 HiCache arm gives up concurrency 16 and 20 and stops at 14."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5128
