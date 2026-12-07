@@ -13952,6 +13952,67 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5390
 
 - config-keys:
+    - glm5.3flash-fp8-b200-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the SGLang image from v0.5.22-cu130 to v0.5.23-cu130."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5165
+
+- config-keys:
+    - minimaxm31flash-fp4-mi355x-atom-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Update ATOM image from rocm/atom-dev:nightly_202611200431 to nightly_202611251520."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5254
+
+- config-keys:
+    - glm5.3flash-fp8-mi355x-sglang-agentic-mtp
+  description:
+    - "Update the SGLang image from v0.5.22-rocm10-mi35x to v0.5.23-rocm10-mi35x."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5262
+  scenario-type: [agentic-coding]
+
+- config-keys:
+    - glm5.2-fp4-b200-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the SGLang image from nightly-dev-cu13-20261027-5884e4fe to nightly-dev-cu13-20261128-96367507."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5285
+
+- config-keys:
+    - musespark-fp4-gb300-dynamo-trt-agentic-dflash2-disagg
+    - musespark-fp4-gb300-dynamo-trt-agentic-dflash2-agg
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add GB300 AgentX recipes for Muse-Spark-Open NVFP4 with Dynamo and TensorRT-LLM, using the released DFlash2 draft with seven draft tokens, rejection sampling, and FP8 KV cache."
+    - "Use TP4/EP4 prefill with TP4/EP4 or TP8/EP8 decode for disaggregated serving, with Mooncake Store or native host DRAM for prefix caching. The aggregated recipes use TP8/EP8 with no KV offload, and TP4/EP4 at concurrency 64 with 192.2 GB of native host DRAM per rank."
+    - "Use the checkpoint chat template, Dynamo KV routing, golden acceptance for replay, and iteration and KV-cache metrics on every serving role."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5264
+
+- config-keys:
+    - dsv41flash-fp4-h200-sglang-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the H200 SGLang image to nightly-dev-cu13-20261202-0361759a and set Engram host placement via --engram-config."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5347
+
+- config-keys:
+    - dsv41flash-fp4-mi300x-vllm-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the vLLM image from nightly-rocm100-f5d93296 to nightly-rocm100-f8b29fab."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5172
+
+- config-keys:
+    - dsv41flash-fp4-mi325x-vllm-agentic-dspark
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Update the vLLM ROCm image from nightly-rocm100-f5d93296 to nightly-rocm100-de7cf7f8."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5317
+
+- config-keys:
     - qwen3.8next-fp4-b200-sglang-agentic-mtp
   scenario-type: [agentic-coding]
   description:
