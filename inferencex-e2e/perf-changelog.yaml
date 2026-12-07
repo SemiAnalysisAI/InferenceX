@@ -13964,3 +13964,10 @@
   description:
     - "Update ATOM image from rocm/atom-dev:nightly_202611200431 to nightly_202611251520."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5254
+
+- config-keys:
+    - glm5.3flash-fp8-mi355x-sglang-agentic-mtp
+  description:
+    - "Update the SGLang image from v0.5.22-rocm10-mi35x to v0.5.23-rocm10-mi35x."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5262
+  scenario-type: [agentic-coding]
