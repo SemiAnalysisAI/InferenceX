@@ -17,7 +17,7 @@ from hypothesis import given, settings, strategies as st
 
 from infx import github
 from infx.matrix.generate import generate_config_matrix
-from infx.matrix.validation import load_config_files, load_runner_file
+from infx.matrix.validation import VideoMatrixEntry, load_config_files, load_runner_file
 from infx.tests.matrix.test_fingerprint import MASTER, RECIPES, RUNNERS
 from infx.tests.srt_recipes import write_shared_blocks
 from infx.workflows import incremental
@@ -48,6 +48,19 @@ def evaluation(exp: str, conc, **extra) -> dict:
     }  # fmt: skip
 
 
+def video(exp: str, fingerprint: str = "a" * 64) -> dict:
+    """A video row as the planner emits it: a VideoMatrixEntry, plus its queue token."""
+    entry = VideoMatrixEntry.model_validate({
+        "image": f"example/video@sha256:{'b' * 64}", "srt-recipe": "video/agg-tp2.yaml",
+        "model": "org/video", "model-prefix": "h3", "precision": "bf16", "framework": "sglang",
+        "runner": "cluster:x", "spec": "fixture.yaml", "set": "release-v1", "gpus": 2,
+        "conc-list": [1], "exp-name": exp, "scenario-type": "video-generation",
+        "spec-decoding": "none", "disagg": False, "dp-attn": False, "run-eval": False,
+        "recipe-fingerprint": fingerprint,
+    })  # fmt: skip
+    return {**entry.model_dump(by_alias=True, exclude_none=True), "queue-token": f"q-{exp}"}
+
+
 def plan_of(placed: list[tuple[str, dict]]) -> dict:
     plan = {
         "single_node": {}, "multi_node": {}, "evals": [], "agentic_evals": [],
@@ -68,7 +81,7 @@ def rows_of(plan: dict) -> dict[str, list[dict]]:
 def result_filename(row: dict, attempt: int, runner: str) -> str:
     """Names the benchmark templates give a job: the row's identity, attempt and runner."""
     return (
-        f"{row['exp-name']}_{row['precision']}_{row['framework']}_conc{row['conc']}"
+        f"{row['exp-name']}_{row['precision']}_{row['framework']}_conc{row.get('conc', row.get('conc-list'))}"
         f"_{row.get('recipe-fingerprint', '')}_a{attempt}_{runner}"
     )
 
@@ -260,10 +273,10 @@ def test_key_ignores_names_queue_tokens_and_row_order(row, other):
 
 
 def test_video_rows_and_unrenderable_eval_rows_always_run(capsys):
-    video = bench("wan_video", [1, 2], "a" * 64, **{"scenario-type": "video-generation"})
+    video_row = video("wan_video")
     broken = evaluation("dsr1_eval", 8, **{"srt-recipe": "benchmarks/missing.yaml"})
-    keyed, points = keyed_plan([("single_node.video", video), ("evals", broken)])
-    assert keyed["single_node"]["video"] == [video]
+    keyed, points = keyed_plan([("single_node.video", video_row), ("evals", broken)])
+    assert keyed["single_node"]["video"] == [video_row]
     assert keyed["evals"] == [broken]
     assert [point.key for point in points] == [None, None]
     assert capsys.readouterr().err.startswith("::warning::evals row always runs: ")
@@ -406,6 +419,8 @@ def planned(draw, unique: bool = False):
         if bucket == "evals":
             row = evaluation(exp, conc, precision=precision,
                              **({"eval-suite": exp} if unique else {}))  # fmt: skip
+        elif bucket == "single_node.video":
+            row = video(exp, draw(st.sampled_from(["a" * 64, "c" * 64])))
         else:
             fingerprint = f"f{exp}" if unique else draw(st.sampled_from(["f1", "f2"]))
             row = bench(exp, conc, fingerprint, precision=precision,

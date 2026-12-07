@@ -174,8 +174,10 @@ def buckets(plan: Any) -> Iterator[tuple[str, list[dict[str, Any]]]]:
         named.extend((f"{family}.{group}", rows) for group, rows in groups.items())
     named.extend((bucket, plan.get(bucket, [])) for bucket in EVAL_BUCKETS)
     for bucket, rows in named:
+        # Video rows list conc-list instead; they are never keyed.
+        needs_conc = bucket not in INELIGIBLE_BUCKETS
         if not isinstance(rows, list) or not all(
-            isinstance(row, dict) and "conc" in row for row in rows
+            isinstance(row, dict) and ("conc" in row or not needs_conc) for row in rows
         ):
             raise ValueError(f"{bucket}: expected a list of rows with conc")
         yield bucket, rows
