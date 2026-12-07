@@ -9,6 +9,7 @@ on a developer machine.
 from __future__ import annotations
 
 import atexit
+import copy
 import json
 import os
 import shlex
@@ -257,9 +258,15 @@ def _sandboxed(value: str, sandbox: Path) -> str:
     return str(sandbox / value.lstrip("/"))
 
 
+@cache
+def _runner_records() -> dict[str, Any]:
+    """configs/runners.yaml, parsed once per process. Callers copy it before changing it."""
+    return yaml.safe_load((ROOT / "configs/runners.yaml").read_text())
+
+
 def sandbox_runner_config(sandbox: Path) -> Path:
     """Write configs/runners.yaml with every cluster host path moved under ``sandbox``."""
-    data: dict[str, Any] = yaml.safe_load((ROOT / "configs/runners.yaml").read_text())
+    data = copy.deepcopy(_runner_records())
     for cluster in data["clusters"].values():
         slurm = cluster["slurm"]
         squash = slurm.get("squash") or {}
@@ -292,7 +299,7 @@ def sandbox_runner_config(sandbox: Path) -> Path:
 
 def runner_for(cluster_id: str) -> str:
     """The first physical runner of ``cluster:<cluster_id>``."""
-    labels = yaml.safe_load((ROOT / "configs/runners.yaml").read_text())["labels"]
+    labels = _runner_records()["labels"]
     return labels[f"cluster:{cluster_id}"][0]
 
 
