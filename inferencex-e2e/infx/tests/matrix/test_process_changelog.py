@@ -14,11 +14,12 @@ from types import SimpleNamespace
 
 import pytest
 import yaml
-from hypothesis import assume, given, settings, strategies as st
+from hypothesis import HealthCheck, assume, given, settings, strategies as st
 
 from infx.matrix import plan as process_changelog
 from infx.matrix import revision
-from infx.matrix.generate import generate_test_config_sweep
+from infx.matrix.generate import _eval_concs as eval_concs
+from infx.matrix.generate import app_eval_identity, generate_test_config_sweep
 from infx.matrix.validation import validate_master_config
 from infx.tests.srt_recipes import single_node_fragment, write_shared_blocks
 from infx.tests.trees import clone_contents, copy_package
@@ -667,6 +668,70 @@ def test_eval_selection_does_not_depend_on_changelog_entry_order(changelog_run):
     assert [r["conc"] for r in backward["multinode_evals"]] == [[16, 32, 64]]
     for bucket in ("multinode_evals", "multinode_agentic_evals"):
         assert forward[bucket] == backward[bucket]
+
+
+def add_wide_prefill_topology(planning_repo):
+    """Give the multi-node config a second fixed-sequence topology with prefill EP 8."""
+    master, _ = planning_inputs()
+    wide = {role: {"num-worker": 1, "gpus-per-worker": 8, "tp": 8, "ep": 8, "dp-attn": False}
+            for role in ("prefill", "decode")}
+    master["multi"]["scenarios"]["fixed-seq-len"][0]["search-space"].append(
+        {**wide, "conc-list": [16, 32, 64], "srt-recipe": "recipe.yaml"})
+    master_file = planning_repo[0] / "configs/nvidia-master.yaml"
+    master_file.write_text(yaml.safe_dump(master, sort_keys=False))
+
+
+@pytest.mark.parametrize("reverse", [False, True], ids=["restricted-first", "plain-first"])
+def test_an_ep_restricted_all_evals_entry_keeps_another_entrys_lower_ep_evals(
+    planning_repo, changelog_run, reverse
+):
+    add_wide_prefill_topology(planning_repo)
+    entries = [
+        {"config-keys": ["multi"], "all-evals": True, "eval-min-prefill-ep": 2},
+        {"config-keys": ["multi"]},
+    ]
+
+    output = changelog_run(entries[::-1] if reverse else entries)
+
+    assert sorted(r["prefill"]["ep"] for r in output["multinode_evals"]) == [1, 8]
+
+
+ENTRY_OPTIONS = st.fixed_dictionaries(
+    {"config-keys": st.sampled_from([["single"], ["multi"], ["single", "multi"]])},
+    optional={
+        "all-evals": st.just(True),
+        "evals-only": st.just(True),
+        "eval-min-prefill-ep": st.sampled_from([2, 8]),
+        "scenario-type": st.sampled_from([["fixed-seq-len"], ["agentic-coding"]]),
+    },
+)
+
+
+def planned_evals(entries, all_evals):
+    """Every (bucket, app eval identity) the plan for ``entries`` runs."""
+    entries = [{"description": ["Controlled change"], "pr-link": UPSTREAM_PR, **entry}
+               for entry in entries]
+    plan = process_changelog.build_plan(
+        entries, base_ref="base", head_ref="head", all_evals=all_evals)
+    output = plan.model_dump(by_alias=True, exclude_none=True)
+    return {
+        (bucket, app_eval_identity(row, conc))
+        for bucket in ("evals", "agentic_evals", "multinode_evals", "multinode_agentic_evals")
+        for row in output[bucket]
+        for conc in eval_concs(row)
+    }
+
+
+@settings(max_examples=25, suppress_health_check=[HealthCheck.function_scoped_fixture])
+@given(entries=st.lists(ENTRY_OPTIONS, min_size=2, max_size=3), all_evals=st.booleans())
+def test_planned_evals_are_the_union_of_each_entrys_own_evals_in_any_order(
+    planning_repo, entries, all_evals
+):
+    add_wide_prefill_topology(planning_repo)
+    alone = set().union(*(planned_evals([entry], all_evals) for entry in entries))
+
+    for order in itertools.permutations(entries):
+        assert planned_evals(list(order), all_evals) == alone
 
 
 @pytest.mark.parametrize("skip", [False, True])

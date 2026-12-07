@@ -372,7 +372,9 @@ def build_plan(
         all_benchmark_results = []
         all_eval_results = []
         benchmark_scenarios_seen = defaultdict(set)
-        eval_scenarios_seen = defaultdict(set)
+        # Eval rows depend on the selection mode and EP floor, so only an equal selection is a repeat.
+        eval_scenarios_seen: defaultdict[tuple[EvalMode, int | None], defaultdict[str, set[str]]]
+        eval_scenarios_seen = defaultdict(lambda: defaultdict(set))
 
         config_files = MASTER_CONFIGS if config_files is None else config_files
         master_config = load_config_files(config_files)
@@ -499,13 +501,12 @@ def build_plan(
             if entry.append_only or entry.no_evals:
                 continue
 
-            eval_groups = group_unseen_scenarios(all_configs, entry_scenarios, eval_scenarios_seen)
-            for scenarios, eval_configs in eval_groups.items():
-                entry_eval_results = generate_current(
-                    eval_configs,
-                    "all" if expand_all_evals else "subset",
-                    scenarios,
-                )
+            mode: EvalMode = "all" if expand_all_evals else "subset"
+            seen = eval_scenarios_seen[mode, entry.eval_min_prefill_ep]
+            for scenarios, eval_configs in group_unseen_scenarios(
+                all_configs, entry_scenarios, seen
+            ).items():
+                entry_eval_results = generate_current(eval_configs, mode, scenarios)
                 entry_eval_results = filter_eval_rows_by_prefill_ep(
                     entry_eval_results, entry.eval_min_prefill_ep
                 )
