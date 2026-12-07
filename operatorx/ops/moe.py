@@ -176,6 +176,7 @@ MOE = OpSpec(
     arg_schema=MoeArgs,
     description="y = shared(x) + sum_{e in topk(route(x))} w_e * expert_e(x)",
     parallel_axes=parallel.MOE_AXES,
+    sweep="tokens",
 )
 
 register(MOE)

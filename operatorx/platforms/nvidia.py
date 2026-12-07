@@ -6,6 +6,7 @@ import torch
 from operatorx.core import Built, Op
 from operatorx.platforms import cuda
 
+DEVICE = "cuda"
 _L2_BUF: dict[int, torch.Tensor] = {}
 
 

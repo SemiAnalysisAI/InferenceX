@@ -2,11 +2,11 @@
 
 An implementation is a package under operatorx_implementations/ (outside operatorx):
 
-    build(op: Op, inputs: Inputs | None) -> Built   # or raise UnsupportedOpError
+    build(op: Op, inputs: dict | None) -> Built     # or raise UnsupportedOpError
     versions() -> {package: version}                 # optional, recorded in the run header
 
-inputs is the op's reference data (its spec's inputs(): activations and weights as host
-tensors; None for an op with no reference yet). The op must run on that data: the harness
+inputs is the op's reference data (its spec's inputs(): activations and weights, on the
+platform's device; None for an op with no reference yet). The op must run on that data: the harness
 compares Built.call()'s output with the reference. How the op is built is the implementation's
 own business. The harness calls build, then the platform (operatorx/platforms/<platform>.py)
 times Built.call on this process's device.

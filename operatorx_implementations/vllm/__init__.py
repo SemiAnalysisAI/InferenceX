@@ -6,7 +6,7 @@ import torch
 if torch.version.hip:  # AITER on, as vLLM's ROCm launches set it
     os.environ.setdefault("VLLM_ROCM_USE_AITER", "1")
 
-from operatorx.core import Built, Inputs, Op, UnsupportedOpError  # noqa: E402
+from operatorx.core import Built, Op, UnsupportedOpError  # noqa: E402
 from operatorx_implementations.vllm import attention, linear, moe  # noqa: E402
 from operatorx_implementations.vllm.linear import versions  # noqa: E402
 
@@ -18,7 +18,7 @@ _OPS = {"gemm": (linear._prepare_gemm, linear._launcher), "moe": (moe._prepare_m
 __all__ = ["build", "resident", "versions"]
 
 
-def build(op: Op, inputs: Inputs | None) -> Built:
+def build(op: Op, inputs: dict | None) -> Built:
     if op.type not in _OPS:
         raise UnsupportedOpError(f"vllm has no implementation for {op.type}")
     prepare, launcher = _OPS[op.type]

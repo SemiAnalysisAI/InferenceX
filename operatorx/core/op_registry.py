@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from typing import Sequence
 
 from operatorx.core import parallel
@@ -22,6 +23,13 @@ def get(type: str) -> OpSpec:
 
 def all_ops() -> Sequence[OpSpec]:
     return tuple(_REGISTRY.values())
+
+
+def layer_key(op_type: str, args) -> str:
+    """A case's layer: its op and args without the arg its ladder sweeps."""
+    rest = dict(args)
+    rest.pop(get(op_type).sweep, None)
+    return json.dumps([op_type, rest], sort_keys=True)
 
 
 def validate(op: Op) -> Op:

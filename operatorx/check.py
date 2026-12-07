@@ -19,7 +19,7 @@ def check(op, inputs: dict, output) -> dict:
     spec = op_registry.get(op.type)
     args = dict(op.args)
     index = rows(output.shape[0])
-    want = spec.reference(args, inputs, index).double()
+    want = spec.reference(args, inputs, index).double().cpu()
     got = output[index].detach().double().cpu()
     if got.shape != want.shape:
         return {"rel_err": None, "tol": spec.tolerance(args), "ok": False,

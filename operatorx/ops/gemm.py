@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from typing import Any
 
@@ -102,54 +101,55 @@ _ACTIVATIONS = {"relu": "relu", "silu": "silu", "gelu": "gelu"}
 # relative output error an operand quantized inside the op may add (the reference multiplies the
 # unquantized input); stored operands are exact in the reference
 _QUANTIZED_IN_OP = {"e4m3": 0.1, "e5m2": 0.2, "int8": 0.1, "e2m1": 0.35, "int4": 0.35}
-_LAYER: dict = {}  # the last layer's weight: a ladder's cases share it
 
 
 def _stored(prefix: str, operand: dict) -> dict:
     return {prefix + ("_" + k if k else ""): v for k, v in operand.items()}
 
 
-def _operand(inputs: dict, prefix: str) -> dict:
-    return {k[len(prefix):].lstrip("_"): v for k, v in inputs.items() if k == prefix or k.startswith(prefix + "_")}
+def _operand(data: dict, prefix: str) -> dict:
+    return {k[len(prefix):].lstrip("_"): v for k, v in data.items() if k == prefix or k.startswith(prefix + "_")}
 
 
-def inputs(args: dict) -> dict:
-    """{"a": [M, K], "b": [N, K], "bias"?: [N]} on the host, seeded; a quantized stored operand
-    adds "<name>_scale" (and "_scale2"), see ops/quant.py. "a" arrives in its "input" dtype;
-    quantizing it is the op's job unless it arrives quantized (input == dtype). The weight is
-    N(0, 1/K), so outputs are O(1); a ladder's cases get the same weight."""
+def weights(args: dict, device: str = "cpu") -> dict:
+    """{"b": [N, K], "bias"?: [N]}, seeded: the weight as its descriptor stores it (a quantized
+    one adds "b_scale" and "b_scale2", see ops/quant.py). N(0, 1/K), so outputs are O(1)."""
     import torch
 
     from operatorx.ops import quant
-    m, n, k, qa, qb = args["m"], args["n"], args["k"], args["a"], args["b"]
-    key = json.dumps({key: v for key, v in args.items() if key not in ("m", "parallel")}, sort_keys=True)
-    if _LAYER.get("key") != key:
-        _LAYER.clear()
-        g = torch.Generator().manual_seed(0)
-        layer = _stored("b", quant.weight((n, k), qb, g, k ** -0.5))
-        if args.get("bias"):
-            layer["bias"] = quant.codes(torch.randn(n, generator=g), args.get("out", "bf16"))
-        _LAYER.update(key=key, tensors=layer)
-    x = torch.randn(m, k, generator=torch.Generator().manual_seed(m))
+    n, k = args["n"], args["k"]
+    g = torch.Generator(device=device).manual_seed(0)
+    out = _stored("b", quant.weight((n, k), args["b"], g, k ** -0.5))
+    if args.get("bias"):
+        out["bias"] = quant.codes(torch.randn(n, generator=g, device=device), args.get("out", "bf16"))
+    return out
+
+
+def inputs(args: dict, device: str = "cpu") -> dict:
+    """{"a": [M, K]}, seeded N(0, 1), in the dtype it arrives in ("input"); quantizing it is the
+    op's job unless it arrives quantized (input == dtype: then "a_scale" comes with its codes)."""
+    import torch
+
+    from operatorx.ops import quant
+    m, k, qa = args["m"], args["k"], args["a"]
+    x = torch.randn(m, k, generator=torch.Generator(device=device).manual_seed(m), device=device)
     if "scale" in qa and qa.get("input", "bf16") == qa["dtype"]:
-        a = _stored("a", quant.quantize(x, qa))
-    else:
-        a = {"a": quant.codes(x, qa.get("input", "bf16"))}
-    return {**a, **_LAYER["tensors"]}
+        return _stored("a", quant.quantize(x, qa))
+    return {"a": quant.codes(x, qa.get("input", "bf16"))}
 
 
-def reference(args: dict, inputs: dict, rows=None):
-    """The op's output (its given rows), fp32, on the inputs' device."""
+def reference(args: dict, data: dict, rows=None):
+    """The op's output (its given rows), fp32, on the data's device."""
     import torch
 
     from operatorx.ops import quant
-    x = quant.value(_operand(inputs, "a"), args["a"], rows)
-    b = _operand(inputs, "b")
+    x = quant.value(_operand(data, "a"), args["a"], rows)
+    b = _operand(data, "b")
     n, k = b[""].shape
     step = max(1, (1 << 27) // k)  # the weight's fp32 value, a piece of rows at a time
     y = torch.cat([x @ quant.value(b, args["b"], slice(i, min(i + step, n))).T for i in range(0, n, step)], dim=1)
-    if "bias" in inputs:
-        y = y + inputs["bias"].float()
+    if "bias" in data:
+        y = y + data["bias"].float()
     act = args.get("activation")
     if act is not None:
         if act not in _ACTIVATIONS:
@@ -169,6 +169,8 @@ GEMM = OpSpec(
     arg_schema=GemmArgs,
     description="C = activation(A[M,K] @ B[N,K]^T + bias)",
     parallel_axes=parallel.GEMM_AXES,
+    sweep="m",
+    weights=weights,
     inputs=inputs,
     reference=reference,
     tolerance=tolerance,

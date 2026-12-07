@@ -11,6 +11,7 @@ from operatorx.platforms import cuda
 # ROCm reports only the per-XCD L2 slice: size the flush buffer for the whole hierarchy
 _FLUSH_MB = int(os.environ.get("OPERATORX_FLUSH_MB", "512"))
 
+DEVICE = "cuda"
 _L2_BUF: dict[int, torch.Tensor] = {}
 
 

@@ -59,7 +59,7 @@ def quantize(w: torch.Tensor, d: dict, scale2: float | None = None) -> dict[str,
             raise NotImplementedError("a second-level scale that is not per-tensor")
         if scale2 is None:  # the first-level scales then span their own type's range
             scale2 = float(w.abs().amax()) / (fmax * FMAX.get(s["dtype"], 1.0))
-        out["scale2"] = _scale(torch.full((1, 1), scale2), d["scale2"]["dtype"])
+        out["scale2"] = _scale(torch.full((1, 1), scale2, device=w.device), d["scale2"]["dtype"])
         unit = float(out["scale2"])
     amax = torch.nn.functional.max_pool2d(w.abs()[None, None].float(), _span(w.shape, s["group"]),
                                           ceil_mode=True)[0, 0].clamp_min(1e-30)
@@ -90,11 +90,12 @@ def weight(shape: tuple[int, int], d: dict, generator: torch.Generator, sigma: f
     rows, cols = shape
     r = d["scale"]["group"][0] if "scale" in d else 1
     if r == -1:  # scales span every row: one piece
-        return quantize(torch.randn(shape, generator=generator) * sigma, d)
+        return quantize(torch.randn(shape, generator=generator, device=generator.device) * sigma, d)
     step = max(r, (piece_elements // cols) // r * r)
     # one second-level scale for all pieces: 6 sigma covers the largest element
     scale2 = 6 * sigma / (FMAX[d["dtype"]] * FMAX.get(d["scale"]["dtype"], 1.0)) if "scale2" in d else None
-    pieces = [quantize(torch.randn(min(step, rows - i), cols, generator=generator) * sigma, d, scale2)
+    pieces = [quantize(torch.randn(min(step, rows - i), cols, generator=generator, device=generator.device) * sigma,
+                       d, scale2)
               for i in range(0, rows, step)]
     out = {k: torch.cat([p[k] for p in pieces]) for k in pieces[0] if k != "scale2"}
     if "scale2" in pieces[0]:

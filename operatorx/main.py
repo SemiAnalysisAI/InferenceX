@@ -18,9 +18,8 @@ from pathlib import Path
 
 import operatorx.ops  # noqa: F401  populates op registry
 from operatorx.core import op_registry, parallel
-from operatorx.core.ladder import layer_key
+from operatorx.core.op_registry import layer_key
 from operatorx import Op, Result, UnsupportedOpError, check, write_run_result
-from operatorx.core import Inputs
 from operatorx.core.errors import FreshProcessError
 from operatorx.clusters import CLUSTER_PLATFORMS
 from operatorx.runtime import runtime_snapshot, utc_now_iso
@@ -105,16 +104,7 @@ def _collect_backend_versions(impls: dict) -> dict[str, str]:
     return out
 
 
-def _inputs(op: Op) -> Inputs | None:
-    """The op's reference data; None where its spec has none (for these args)."""
-    spec = op_registry.get(op.type)
-    if spec.inputs is None:
-        return None
-    args = json.loads(json.dumps(dict(op.args)))
-    return Inputs(lambda: spec.inputs(args))
-
-
-def _checked(op: Op, inputs: Inputs | None, built) -> dict | None:
+def _checked(op: Op, inputs: dict | None, built) -> dict | None:
     """The output's check against the reference, agreed by every rank; None when not checked."""
     if inputs is None or built.own_data:
         return None
@@ -375,6 +365,8 @@ def main() -> int:
         watchdog = _Watchdog(progress)
     first_case = True  # a process's first case run also compiles kernels and builds
     last_layer = None
+    device = getattr(platform_mod, "DEVICE", "cpu")
+    weights_of, weights = None, None  # the reference weights held: one layer's, for its ladder
     for index, (op, tl) in enumerate(entries):
         if index < start:
             continue
@@ -404,7 +396,16 @@ def main() -> int:
                 raise UnsupportedOpError(f"implementation {op.backend} is not importable here: {impl}")
             # a case the op's schema rejects is a bad testlist entry: an error, never measured
             op_registry.validate(op)
-            inputs = _inputs(op)
+            spec, op_args = op_registry.get(op.type), json.loads(json.dumps(dict(op.args)))
+            inputs = None
+            if spec.reference is not None:
+                try:
+                    if weights_of != layer:
+                        weights = None  # the last layer's are freed before these are made
+                        weights_of, weights = layer, spec.weights(op_args, device)
+                    inputs = {**weights, **spec.inputs(op_args, device)}
+                except NotImplementedError:  # no reference data for these args
+                    inputs = None
             built = impl.build(op, inputs)
             metrics = platform_mod.measure(op, built)
             verdict = _checked(op, inputs, built)

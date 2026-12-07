@@ -147,7 +147,8 @@ def write_json(path: Path, value: object) -> None:
 
 def layer_groups(cases: list[dict]) -> list[list[dict]]:
     """Cases grouped by layer, in first-appearance order, each ladder kept in its order."""
-    from operatorx.core.ladder import layer_key
+    import operatorx.ops  # noqa: F401  registers the op specs
+    from operatorx.core.op_registry import layer_key
     groups: dict[str, list[dict]] = {}
     for c in cases:
         groups.setdefault(layer_key(c["shape"]["type"], c["shape"]["args"]), []).append(c)

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import torch
 
-from operatorx.core import Built, Inputs, Op, UnsupportedOpError, lookup_versions
+from operatorx.core import Built, Op, UnsupportedOpError, lookup_versions
 
 
 def versions() -> dict[str, str]:
@@ -26,7 +26,7 @@ def resolve_dtype(name: str) -> torch.dtype:
     raise UnsupportedOpError(f"ROCm torch GEMM does not support dtype={name!r}")
 
 
-def prepare(op: Op, inputs: Inputs) -> dict:
+def prepare(op: Op, inputs: dict) -> dict:
     a = op.args
     if a.get("activation") is not None:
         raise UnsupportedOpError("ROCm torch GEMM has no native activation fusion")
@@ -85,7 +85,7 @@ def kernel(ctx: dict) -> None:
         ctx["C"] = torch.matmul(ctx["A"], ctx["B"])
 
 
-def build(op: Op, inputs: Inputs | None) -> Built:
+def build(op: Op, inputs: dict | None) -> Built:
     if op.type != "gemm":
         raise UnsupportedOpError(f"torch has no implementation for {op.type}")
     if not torch.version.hip:
