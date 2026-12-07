@@ -100,11 +100,15 @@ def code_digest(entries: Mapping[str, str | None]) -> str:
 
 
 def _git(root: Path, *args: str) -> str:
-    """Return the stdout of git ``args`` run in ``root``; raise CalledProcessError on failure."""
+    """Return the stdout of git ``args`` run in ``root``; raise CalledProcessError on failure.
+
+    Paths that are not UTF-8 decode to surrogates, which turn back into the same bytes as args.
+    """
     return subprocess.run(
         ["git", "--literal-pathspecs", "-C", str(root), *args],
         capture_output=True,
-        text=True,
+        encoding="utf-8",
+        errors="surrogateescape",
         check=True,
         timeout=120,
     ).stdout

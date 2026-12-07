@@ -437,6 +437,17 @@ def test_a_mode_only_change_to_a_run_affecting_file_changes_the_digest(repo):
     assert digest(repo) != before
 
 
+def test_a_path_that_is_not_utf8_still_gets_a_digest(repo):
+    before = digest(repo)
+    blob = subprocess.run(["git", "-C", str(repo), "hash-object", "-w", "--stdin"], input=b"run\n",
+                          capture_output=True, check=True).stdout.strip()  # fmt: skip
+    path = b"inferencex-e2e/benchmarks/latin-\xe9.sh"
+    subprocess.run([b"git", b"-C", bytes(repo), b"update-index", b"--add", b"--cacheinfo",
+                    b"100644," + blob + b"," + path], check=True)  # fmt: skip
+    git(repo, "commit", "-q", "-m", "add a Latin-1 named script")
+    assert digest(repo) != before
+
+
 # Selection on plain data ------------------------------------------------------------------------
 
 BUCKETS = ("single_node.1k1k", "single_node.agentic", "multi_node.8k1k", "evals",
