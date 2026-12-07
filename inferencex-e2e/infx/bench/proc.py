@@ -68,8 +68,7 @@ def call(
         try:
             return status(child.wait(timeout))
         except subprocess.TimeoutExpired:
-            for pid in reversed(_stop_tree(child.pid)):
-                _send(pid, signal.SIGKILL)
+            _kill_tree(child)
         except BaseException:
             child.kill()
             raise
@@ -99,7 +98,7 @@ if sys.platform == "linux":
             if entry.name.isdigit():
                 try:
                     parents[int(entry.name)] = int(_stat(entry / "stat")[1])
-                except (FileNotFoundError, ProcessLookupError):
+                except OSError:
                     continue
         return parents
 
@@ -107,12 +106,12 @@ if sys.platform == "linux":
         """Whether every thread of ``pid`` is stopped, traced, a zombie or gone."""
         try:
             threads = list(Path(f"/proc/{pid}/task").iterdir())
-        except FileNotFoundError:
+        except OSError:
             return True
         for thread in threads:
             try:
                 state = _stat(thread / "stat")[0]
-            except (FileNotFoundError, ProcessLookupError):
+            except OSError:
                 continue
             if state not in {b"T", b"t", b"Z", b"X", b"x"}:
                 return False
@@ -134,27 +133,41 @@ else:
         return all(row[0][0] in "TZ" for row in _ps("-o", "stat=", "-p", str(pid)))
 
 
-def _stop_tree(root: int) -> list[int]:
-    """Stop ``root`` and every descendant; return them, each after its parent.
+def _stop_tree(root: int, tree: list[int]) -> None:
+    """Stop ``root`` and every descendant, adding each to ``tree`` after its parent.
 
-    A process is listed once every thread has halted, so it is not inside a fork and its
-    children are final. A process this user may not signal is left out with its subtree.
-    Each frontier waits at most ``HALT_WAIT_S`` for its processes to halt, so one stuck in
-    uninterruptible sleep cannot hold up the caller; such a process is still listed, and a child
-    it forks after the walk read its children escapes the kill.
+    The walk reads a process's children once every thread has halted, so it is not inside a
+    fork and its children are final. A process this user may not signal is left out with its
+    subtree. Each frontier waits at most ``HALT_WAIT_S`` for its processes to halt, so one
+    stuck in uninterruptible sleep cannot hold up the caller; such a process is still listed,
+    and a child it forks after the walk read its children escapes the kill.
     """
-    tree: list[int] = []
     frontier = [root]
     while frontier:
-        frontier = [pid for pid in frontier if _send(pid, signal.SIGSTOP)]
+        listed = len(tree)
+        tree.extend(pid for pid in frontier if _send(pid, signal.SIGSTOP))
+        stopped = tree[listed:]
         deadline = time.monotonic() + HALT_WAIT_S
-        for pid in frontier:
+        for pid in stopped:
             while not _halted(pid) and time.monotonic() < deadline:
                 time.sleep(0.001)
-        tree += frontier
-        parents = set(frontier)
+        parents = set(stopped)
         frontier = [pid for pid, parent in _parents().items() if parent in parents]
-    return tree
+
+
+def _kill_tree(child: subprocess.Popen[bytes]) -> None:
+    """Kill ``child`` and every descendant, deepest first.
+
+    A walk that fails or is interrupted still kills what it stopped: a stopped process never
+    exits on its own, and the caller waits for ``child``.
+    """
+    tree: list[int] = []
+    try:
+        _stop_tree(child.pid, tree)
+    finally:
+        for pid in reversed(tree):
+            _send(pid, signal.SIGKILL)
+        child.kill()
 
 
 def tee(argv: Sequence[str], log: Path, env: Mapping[str, str] | None = None) -> int:
