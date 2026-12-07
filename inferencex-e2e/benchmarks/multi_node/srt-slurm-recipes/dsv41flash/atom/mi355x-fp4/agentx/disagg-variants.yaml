@@ -142,6 +142,11 @@ base:
     mem: "0"
     container-writable: ""
     container-remap-root: ""
+  extra_mount:
+    # The image's ionic verbs provider does not speak every host ionic driver's kernel ABI; mount the
+    # host's provider and its driver entry so libibverbs finds the RDMA devices (Store, prefill, decode).
+    - /usr/lib/x86_64-linux-gnu/libibverbs/libionic-rdmav34.so:/usr/lib/x86_64-linux-gnu/libibverbs/libionic-rdmav34.so:ro
+    - /etc/libibverbs.d/ionic.driver:/etc/libibverbs.d/ionic.driver:ro
   # The ionic driver charges each GPU KV registration against the soft RLIMIT_MEMLOCK.
   setup_script: raise-memlock-soft-limit.sh
   health_check:
