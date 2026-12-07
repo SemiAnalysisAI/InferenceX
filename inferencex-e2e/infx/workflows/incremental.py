@@ -30,6 +30,8 @@ from infx.workflows.sweep_runs import run_pr_number
 
 WORKFLOW = "run-sweep.yml"
 RUN_WINDOW = 20
+# Label events add runs without jobs, so only runs holding a marker count toward the window.
+RUN_SCAN = 100
 ARTIFACT_CAP = 250
 FAMILIES = ("single_node", "multi_node")
 EVAL_BUCKETS = ("evals", "agentic_evals", "multinode_evals", "multinode_agentic_evals")
@@ -351,7 +353,7 @@ def read_marker(archive: bytes, key: str) -> dict[str, Any]:
 
 
 def earlier_runs(repo: str, head_branch: str, run_id: int, token: str) -> list[dict[str, Any]]:
-    """Return up to RUN_WINDOW same-repository runs of the branch older than ``run_id``, newest first."""
+    """Return up to RUN_SCAN same-repository runs of the branch older than ``run_id``, newest first."""
     listing = github.api(
         repo,
         f"/actions/workflows/{WORKFLOW}/runs",
@@ -367,7 +369,7 @@ def earlier_runs(repo: str, head_branch: str, run_id: int, token: str) -> list[d
         if int(run["id"]) < run_id and (run.get("head_repository") or {}).get("full_name") == repo
     ]
     earlier.sort(key=lambda run: int(run["id"]), reverse=True)
-    return earlier[:RUN_WINDOW]
+    return earlier[:RUN_SCAN]
 
 
 def discover(
@@ -378,10 +380,12 @@ def discover(
     wanted: Mapping[str, tuple[str, Mapping[str, Any]]],
     token: str,
 ) -> dict[str, Source]:
-    """Return, for each wanted key, the newest earlier run of the PR that measured it."""
+    """Return, for each wanted key, the newest of the RUN_WINDOW latest earlier runs holding a
+    marker that measured it for this PR."""
     found: dict[str, Source] = {}
+    counted = 0
     for run in earlier_runs(repo, head_branch, run_id, token):
-        if len(found) == len(wanted):
+        if len(found) == len(wanted) or counted == RUN_WINDOW:
             break
         candidate = int(run["id"])
         artifacts = github.paginate(
@@ -391,6 +395,9 @@ def discover(
         for artifact in artifacts:
             name = str(artifact["name"])
             expired[name] = expired.get(name, False) or bool(artifact.get("expired", False))
+        if not any(MARKER.fullmatch(name) for name in expired):
+            continue
+        counted += 1
         markers = []
         for artifact in artifacts:
             match = MARKER.fullmatch(str(artifact["name"]))

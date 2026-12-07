@@ -676,14 +676,19 @@ def test_runs_of_other_prs_and_the_current_run_are_never_sources(measured_world)
     assert carry(gh, keyed, points) == {}
 
 
-def test_only_the_twenty_newest_earlier_runs_are_read(measured_world):
+@pytest.mark.parametrize(("empty", "marked", "carried"), [
+    (40, 0, True), (0, 19, True), (0, 20, False), (98, 0, True), (99, 0, False),
+])  # fmt: skip
+def test_the_window_counts_only_runs_with_markers_among_the_newest_hundred(
+    measured_world, empty, marked, carried
+):
     keyed, points, gh, rows = measured_world
     gh.measure(10, rows[0])
-    for run_id in range(100, 119):
+    for run_id in range(100, 100 + empty + marked):
         gh.add_run(run_id)
-    assert carry(gh, keyed, points) == {}
-    gh.runs = [run for run in gh.runs if run["id"] != 100]
-    assert [point.index for point in carry(gh, keyed, points)] == [0]
+        if run_id >= 100 + empty:
+            gh.add_artifact(run_id, f"reuse_{'0' * 64}_a1")
+    assert [point.index for point in carry(gh, keyed, points)] == ([0] if carried else [])
 
 
 def test_rows_past_the_artifact_cap_stay_in_the_plan():

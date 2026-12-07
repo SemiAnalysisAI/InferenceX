@@ -250,7 +250,9 @@ target branch leave the keys alone, the same rule `/use` applies.
 
 A benchmark job whose row has a key uploads a `reuse_<key>_a<attempt>` marker
 after its last result upload, only when every step up to it succeeded. The
-next sweep reads markers from the 20 most recent earlier runs of the PR. It
+next sweep reads markers from the 20 most recent earlier runs of the PR that
+hold any marker, among its 100 most recent runs, so label events do not use up
+the window. It
 carries a point only when the marker's job concluded `success`, its primary
 result artifact exists and none of its artifacts has expired. Markers are never
 copied, so a point is always carried from the run that measured it. A point
