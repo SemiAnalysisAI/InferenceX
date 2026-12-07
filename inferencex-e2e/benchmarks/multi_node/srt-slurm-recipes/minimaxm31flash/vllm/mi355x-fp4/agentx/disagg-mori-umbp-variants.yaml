@@ -10,7 +10,7 @@ base:
   container_mounts:
     /dev/infiniband: /dev/infiniband
     /dev/shm: /umbp-host
-    /mnt/nvme/umbp-ssd: /umbp-ssd
+    /tmp: /umbp-ssd
   extra_mount:
     - /usr/lib/x86_64-linux-gnu/libibverbs/libionic-rdmav34.so:/usr/lib/x86_64-linux-gnu/libibverbs/libionic-rdmav34.so:ro
     - /etc/libibverbs.d/ionic.driver:/etc/libibverbs.d/ionic.driver:ro
@@ -60,20 +60,26 @@ base:
         - bash
         - -c
         - >-
-          set -euo pipefail &&
-          df -h /umbp-ssd &&
-          AVAIL_BYTES=$(df -B1 --output=avail /umbp-ssd | tail -1 | tr -d ' ') &&
-          SSD_CAP=$(python3 -c 'import sys; a=int(sys.argv[1]); t=int(sys.argv[2]); print(min(t, int(a * 0.85)))' "$AVAIL_BYTES" "$SSD_TARGET_BYTES") &&
-          echo "UMBP SSD: avail=${AVAIL_BYTES}B target=${SSD_TARGET_BYTES}B cap=${SSD_CAP}B" &&
-          rm -rf /umbp-ssd/run-* &&
-          RUN_DIR="/umbp-ssd/run-${SLURM_JOB_ID:-local}" &&
-          mkdir -p "$RUN_DIR"/s{0..7} &&
+          set -euo pipefail;
+          df -hT /umbp-ssd;
+          FS_TYPE=$(df -T /umbp-ssd | tail -1 | awk '{print $2}');
+          test "$FS_TYPE" != "tmpfs" || { echo "ERROR: /umbp-ssd is tmpfs, expected host NVMe XFS" >&2; exit 1; };
+          AVAIL_BYTES=$(df -B1 --output=avail /umbp-ssd | tail -1 | tr -d ' ');
+          SSD_CAP=$(python3 -c 'import sys; a=int(sys.argv[1]); t=int(sys.argv[2]); print(min(t, int(a * 0.70)))' "$AVAIL_BYTES" "$SSD_TARGET_BYTES");
+          echo "UMBP SSD: fs=${FS_TYPE} avail=${AVAIL_BYTES}B target=${SSD_TARGET_BYTES}B cap=${SSD_CAP}B";
+          RUN_DIR="/umbp-ssd/umbp-m31-${SLURM_JOB_ID:-local}";
+          rm -rf "$RUN_DIR" && mkdir -p "$RUN_DIR"/s{0..7};
           printf '{"backends":{"dram":{"type":"dram","capacity":"%sB"},"ssd":{"type":"ssd","capacity":"%sB","path":"%s","staging_slots":%d}},"tiers":[{"name":"hot","backends":{"dram":1},"offload_to":["ssd"],"offload_trigger":"on_evict","high_watermark":0.95,"low_watermark":0.90},{"name":"cold","backends":{"ssd":1},"high_watermark":0.95,"low_watermark":0.90}]}'
-          "$UMBP_DRAM_CAPACITY" "$SSD_CAP" "$(echo "$RUN_DIR"/s{0..7} | tr ' ' ',')" "$STAGING_SLOTS" > /umbp-host/umbp/policy.json &&
-          cat /umbp-host/umbp/policy.json && echo &&
-          P=$(python3 -c 'import mori, os; print(os.path.dirname(mori.__file__))') &&
+          "$UMBP_DRAM_CAPACITY" "$SSD_CAP" "$(echo "$RUN_DIR"/s{0..7} | tr ' ' ',')" "$STAGING_SLOTS" > /umbp-host/umbp/policy.json;
+          cat /umbp-host/umbp/policy.json && echo;
+          P=$(python3 -c 'import mori, os; print(os.path.dirname(mori.__file__))');
+          PID="";
+          cleanup() { [ -n "$PID" ] && kill "$PID" 2>/dev/null && wait "$PID" 2>/dev/null || true; rm -rf "$RUN_DIR"; };
+          trap cleanup TERM INT EXIT;
           LD_LIBRARY_PATH="$P:${LD_LIBRARY_PATH:-}" UMBP_BACKEND_POLICY=/umbp-host/umbp/policy.json
-          exec "$P/umbp_standalone_server" unix:///umbp-host/umbp/standalone.grpc.sock
+          "$P/umbp_standalone_server" unix:///umbp-host/umbp/standalone.grpc.sock &
+          PID=$!;
+          wait "$PID"
       env:
         UMBP_STANDALONE_ADDRESS: unix:///umbp-host/umbp/standalone.grpc.sock
         UMBP_DRAM_CAPACITY: '375809638400'
