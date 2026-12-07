@@ -430,6 +430,13 @@ def test_reverting_a_pr_change_restores_the_digest(repo):
     assert digest(repo) == clean
 
 
+def test_a_mode_only_change_to_a_run_affecting_file_changes_the_digest(repo):
+    before = digest(repo)
+    git(repo, "update-index", "--chmod=+x", "inferencex-e2e/benchmarks/launch.sh")
+    git(repo, "commit", "-q", "-m", "make the launcher executable")
+    assert digest(repo) != before
+
+
 # Selection on plain data ------------------------------------------------------------------------
 
 BUCKETS = ("single_node.1k1k", "single_node.agentic", "multi_node.8k1k", "evals",

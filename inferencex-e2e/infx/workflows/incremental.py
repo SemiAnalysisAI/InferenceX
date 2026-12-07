@@ -95,8 +95,8 @@ def run_affecting(path: str) -> bool:
 
 
 def code_digest(entries: Mapping[str, str | None]) -> str:
-    """Return the digest of the run-affecting paths among ``entries`` (path to object id or None)."""
-    return _digest(sorted([path, oid] for path, oid in entries.items() if run_affecting(path)))
+    """Return the digest of the run-affecting paths among ``entries`` (path to tree entry or None)."""
+    return _digest(sorted([path, entry] for path, entry in entries.items() if run_affecting(path)))
 
 
 def _git(root: Path, *args: str) -> str:
@@ -114,8 +114,9 @@ def pr_code_digest(root: Path, target_ref: str, head_ref: str) -> str:
     """Return the digest of what the PR changes between its merge base with ``target_ref``, the
     PR's target branch, and ``head_ref``.
 
-    Each changed path maps to its blob or gitlink id at the head, or None when the head deletes
-    it, so commits that only bring in the target branch leave the digest unchanged.
+    Each changed path maps to its tree entry at the head (mode, type and object id), or None when
+    the head deletes it, so commits that only bring in the target branch leave the digest
+    unchanged.
     """
     merge_base = _git(root, "merge-base", target_ref, head_ref).strip()
     diff = _git(root, "diff", "--name-only", "--no-renames", "-z", merge_base, head_ref)
@@ -125,7 +126,7 @@ def pr_code_digest(root: Path, target_ref: str, head_ref: str) -> str:
         listing = _git(root, "ls-tree", "--full-tree", "-z", head_ref, "--", *paths)
         for record in filter(None, listing.split("\0")):
             meta, path = record.split("\t", 1)
-            entries[path] = meta.split()[2]
+            entries[path] = meta
     return code_digest(entries)
 
 
