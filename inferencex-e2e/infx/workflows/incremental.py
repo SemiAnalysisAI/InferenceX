@@ -2,8 +2,9 @@
 
 Reads the annotated plan from ``infx.workflows.scheduler_facts`` on stdin and prints it with a
 ``reuse-key`` on every eligible row, minus the rows an earlier ``run-sweep.yml`` run of the PR
-already measured. The artifacts of those rows are listed in ``--carried-file`` for the
-``carry-forward`` job to copy into this run.
+already measured. The key covers what the PR changes relative to the PR's target branch, so a
+stacked PR also covers its parent's changes. The artifacts of carried rows are listed in
+``--carried-file`` for the ``carry-forward`` job to copy into this run.
 """
 
 from __future__ import annotations
@@ -107,13 +108,14 @@ def _git(root: Path, *args: str) -> str:
     ).stdout
 
 
-def pr_code_digest(root: Path, base_ref: str, head_ref: str) -> str:
-    """Return the digest of what the PR itself changes between its merge base and ``head_ref``.
+def pr_code_digest(root: Path, target_ref: str, head_ref: str) -> str:
+    """Return the digest of what the PR changes between its merge base with ``target_ref``, the
+    PR's target branch, and ``head_ref``.
 
     Each changed path maps to its blob or gitlink id at the head, or None when the head deletes
-    it, so commits that only bring in the base branch leave the digest unchanged.
+    it, so commits that only bring in the target branch leave the digest unchanged.
     """
-    merge_base = _git(root, "merge-base", base_ref, head_ref).strip()
+    merge_base = _git(root, "merge-base", target_ref, head_ref).strip()
     diff = _git(root, "diff", "--name-only", "--no-renames", "-z", merge_base, head_ref)
     paths = sorted({path for path in diff.split("\0") if path and run_affecting(path)})
     entries: dict[str, str | None] = dict.fromkeys(paths)
@@ -467,7 +469,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--pr-number", type=int, required=True)
     parser.add_argument("--head-branch", required=True)
     parser.add_argument("--run-id", type=int, required=True, help="This run, never a source")
-    parser.add_argument("--base-ref", required=True, help="Base the plan was built against")
+    parser.add_argument("--target-ref", required=True, help="The PR's target branch")
     parser.add_argument("--head-ref", required=True, help="PR head commit")
     parser.add_argument("--agentx-fast", choices=("true", "false"), required=True)
     parser.add_argument("--carried-file", type=Path, required=True)
@@ -478,7 +480,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("GH_TOKEN or GITHUB_TOKEN is required")
 
     root = repository_root()
-    code = pr_code_digest(root, args.base_ref, args.head_ref)
+    code = pr_code_digest(root, args.target_ref, args.head_ref)
     try:
         plan = json.loads(sys.stdin.read())
         keyed, points = add_keys(plan, root, code, args.agentx_fast == "true")

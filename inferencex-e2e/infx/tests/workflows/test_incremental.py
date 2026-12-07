@@ -7,6 +7,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import zipfile
 from pathlib import Path
 from urllib.parse import parse_qs
@@ -336,9 +337,8 @@ def commit(repo: Path, files: dict[str, str | None], message: str) -> str:
     return git(repo, "rev-parse", "HEAD")
 
 
-@pytest.fixture
-def repo(tmp_path):
-    path = tmp_path / "repo"
+def make_repo(path: Path) -> Path:
+    """A repository whose ``pr`` branch changes a launcher on top of ``main``."""
     path.mkdir()
     git(path, "init", "-q", "-b", "main")
     git(path, "config", "user.email", "ci@example.com")
@@ -354,6 +354,11 @@ def repo(tmp_path):
     return path
 
 
+@pytest.fixture
+def repo(tmp_path):
+    return make_repo(tmp_path / "repo")
+
+
 def digest(repo: Path) -> str:
     return incremental.pr_code_digest(repo / "inferencex-e2e", "main", "pr")
 
@@ -366,6 +371,26 @@ def test_main_moving_or_merging_into_the_pr_leaves_its_digest_alone(repo):
     assert digest(repo) == before
     git(repo, "merge", "-q", "--no-edit", "main")
     assert digest(repo) == before
+
+
+RUN_AFFECTING = ("inferencex-e2e/benchmarks/launch.sh", "other.sh",
+                 "inferencex-e2e/configs/runners.yaml", ".github/workflows/run-sweep.yml",
+                 "inferencex-e2e/benchmarks/single_node/srt-slurm-recipes/configs/policy.yaml")  # fmt: skip
+
+
+@settings(max_examples=8)
+@given(path=st.sampled_from(RUN_AFFECTING), text=st.text("abc", min_size=1, max_size=4))
+def test_a_stacked_child_digest_follows_what_its_parent_changes(path, text):
+    with tempfile.TemporaryDirectory() as scratch:
+        repo = make_repo(Path(scratch) / "repo")
+        git(repo, "checkout", "-q", "-b", "child")
+        commit(repo, {"inferencex-e2e/benchmarks/child.sh": "child\n"}, "child change")
+        before = incremental.pr_code_digest(repo / "inferencex-e2e", "main", "child")
+        git(repo, "checkout", "-q", "pr")
+        commit(repo, {path: f"parent {text}\n"}, "parent change")
+        git(repo, "checkout", "-q", "child")
+        git(repo, "merge", "-q", "--no-edit", "pr")
+        assert incremental.pr_code_digest(repo / "inferencex-e2e", "main", "child") != before
 
 
 @pytest.mark.parametrize(("files", "changes"), [
@@ -713,7 +738,7 @@ def run_planner(repo: Path, tmp_path: Path, plan: dict, env: dict[str, str]):
     return subprocess.run(
         [sys.executable, "-P", "-m", "infx.workflows.incremental", "--repo", REPO,
          "--pr-number", str(PR), "--head-branch", BRANCH, "--run-id", str(CURRENT),
-         "--base-ref", "main", "--head-ref", "pr", "--agentx-fast", "false",
+         "--target-ref", "main", "--head-ref", "pr", "--agentx-fast", "false",
          "--carried-file", str(tmp_path / "carried.json"),
          "--summary-file", str(tmp_path / "summary.md")],
         input=json.dumps(plan), capture_output=True, text=True, env=environment, timeout=60,

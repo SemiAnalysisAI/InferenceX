@@ -236,15 +236,17 @@ lists every carried point and links the run that measured it.
 `infx.workflows.incremental` gives each planned point a reuse key. The key
 covers the point's recipe fingerprint (the row and its rendered srt recipe,
 including the eval-only recipe of an eval row), its concurrency, its plan
-bucket, the `agentx-fast` label, and the files the PR itself changes. That last
-part is every path in `git diff <merge base> <PR head>` with its content at the
+bucket, the `agentx-fast` label, and the files the PR changes relative to the
+PR's target branch. That last part is every path in
+`git diff <merge base with the target branch> <PR head>` with its content at the
 head, except paths the fingerprint already covers or that cannot affect a run.
 Those are `perf-changelog.yaml`, `configs/*-master.yaml`, recipe YAML under
 `benchmarks/*/srt-slurm-recipes/` (but not its `configs/` directory, which is
 mounted at run time), `infx/tests/`, and Markdown files. A change to a script,
-launcher, workflow, `runners.yaml` or the srt-slurm pin changes every key.
-Changes that arrive only by merging `main` leave the keys alone, the same rule
-`/use` applies.
+launcher, workflow, `runners.yaml` or the srt-slurm pin changes every key. A
+stacked PR plans against its parent, but its key still covers the parent's
+changes, because its jobs run them. Changes that arrive only by merging the
+target branch leave the keys alone, the same rule `/use` applies.
 
 A benchmark job whose row has a key uploads a `reuse_<key>_a<attempt>` marker
 after its last result upload, only when every step up to it succeeded. The

@@ -340,6 +340,7 @@ jobs:
                   # Klaud validates its sweep manifest strictly against the full matrix.
                   KLAUD_RUN: &klaud-run ${{ github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'Klaud-Cold' && (startsWith(github.head_ref, 'klaud/auto-') || startsWith(github.head_ref, 'klaude/auto-')) }}
                   PR_NUMBER: ${{ github.event.pull_request.number }}
+                  PR_TARGET_REF: ${{ format('origin/{0}', github.base_ref) }}
                   HEAD_BRANCH: ${{ github.head_ref }}
                   GH_TOKEN: ${{ github.token }}
               run: |
@@ -378,7 +379,7 @@ jobs:
                         --pr-number "${PR_NUMBER}" \
                         --head-branch "${HEAD_BRANCH}" \
                         --run-id "${GITHUB_RUN_ID}" \
-                        --base-ref "${PLAN_BASE_REF}" \
+                        --target-ref "${PR_TARGET_REF}" \
                         --head-ref "${PR_HEAD_SHA}" \
                         --agentx-fast "${AGENTX_FAST}" \
                         --carried-file "${RUNNER_TEMP}/carried-artifacts.json" \
