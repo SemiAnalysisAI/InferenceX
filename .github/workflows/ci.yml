@@ -29,19 +29,14 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  check:
-    name: ${{ matrix.check }}
+  lint:
+    name: Lint
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        check: [Lint, Tests]
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # A pull request checks out its merge commit; HEAD^1 is the base the changelog check compares.
           fetch-depth: 2
           persist-credentials: false
 
@@ -49,33 +44,88 @@ jobs:
         uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
         with:
           working-directory: inferencex-e2e
-          cache-suffix: ${{ matrix.check }}
+          cache-suffix: Lint
           cache-dependency-glob: |
             .python-version
             pyproject.toml
             uv.lock
 
       - name: Lint and format
-        if: matrix.check == 'Lint'
         run: |
           uvx --exclude-newer PT12H ruff@latest check --output-format=github inferencex-e2e/infx power_model
           uvx --exclude-newer PT12H ruff@latest format --check --diff inferencex-e2e/infx power_model
 
+  test:
+    name: Tests (${{ matrix.tier }} ${{ matrix.shard }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # "data" runs the repo_data tests, which read the paths in infx/tests/data-roots.txt.
+        # "code" runs every other test with those paths deleted.
+        include:
+          - {tier: data, shard: 1/2}
+          - {tier: data, shard: 2/2}
+          - {tier: code, shard: 1/3}
+          - {tier: code, shard: 2/3}
+          - {tier: code, shard: 3/3}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # A pull request checks out its merge commit; HEAD^1 is its base, so HEAD^1..HEAD is its change.
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Classify the change
+        id: change
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          # A pull request that changes only data roots, and no Python, runs only the data tests.
+          mapfile -t roots < inferencex-e2e/infx/tests/data-roots.txt
+          code=true
+          if [ "$EVENT" = pull_request ] \
+            && git diff --quiet --no-renames HEAD^1 HEAD -- . "${roots[@]/#/:(exclude)}" \
+            && git diff --quiet --no-renames HEAD^1 HEAD -- '*.py'; then
+            code=false
+          fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+
+      - name: Delete data roots
+        if: matrix.tier == 'code' && steps.change.outputs.code == 'true'
+        run: |
+          # Every test without the repo_data marker must pass without them, subprocesses included.
+          mapfile -t roots < inferencex-e2e/infx/tests/data-roots.txt
+          rm -r -- "${roots[@]}"
+
+      - name: Set up uv
+        if: matrix.tier == 'data' || steps.change.outputs.code == 'true'
+        uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+        with:
+          working-directory: inferencex-e2e
+          cache-suffix: Tests
+          cache-dependency-glob: |
+            .python-version
+            pyproject.toml
+            uv.lock
+
       - name: Prepare test environment
-        if: matrix.check == 'Tests'
+        if: matrix.tier == 'data' || steps.change.outputs.code == 'true'
         run: |
           git submodule update --init inferencex-e2e/utils/srt-slurm
           uv sync --project inferencex-e2e --locked --all-extras --group test --no-editable
           echo "$GITHUB_WORKSPACE/inferencex-e2e/.venv/bin" >> "$GITHUB_PATH"
 
       - name: Check CollectiveX coverage manifest
-        if: matrix.check == 'Tests'
+        if: matrix.tier == 'data' && matrix.shard == '1/2' && steps.change.outputs.code == 'true'
         run: |
           python collectivex/sweep_matrix.py --suites ep,swap-blocks --cases-json collectivex/results/cases.json > /dev/null
           git diff --exit-code -- collectivex/results/cases.json
 
       - name: Check CollectiveX changelog
-        if: matrix.check == 'Tests'
+        if: matrix.tier == 'data' && matrix.shard == '1/2' && steps.change.outputs.code == 'true'
         env:
           BASE_REF: ${{ github.base_ref }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
@@ -86,9 +136,36 @@ jobs:
             python collectivex/changelog.py validate
           fi
 
-      - name: Run tests
-        if: matrix.check == 'Tests'
+      - name: Run data tests
+        if: matrix.tier == 'data'
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          # Only the test files that name the marker hold data tests (conftest.py enforces it).
+          mapfile -t files < <(grep -rlw --include='test_*.py' repo_data inferencex-e2e/infx/tests | LC_ALL=C sort)
+          python -m pytest -c inferencex-e2e/pyproject.toml "${files[@]}" -m repo_data --shard "$SHARD" -n 4 --dist worksteal
+
+      - name: Run power model tests
+        if: matrix.tier == 'data' && matrix.shard == '1/2' && steps.change.outputs.code == 'true'
         run: |
           python -c "import torch; assert torch.version.cuda is None and torch.version.hip is None"
-          python -m pytest -c inferencex-e2e/pyproject.toml inferencex-e2e/infx/tests/ collectivex/tests/ operatorx/tests/ ubenchX/ -n 4 --dist worksteal
           python -m pytest -c power_model/pyproject.toml power_model/tests -n 4
+
+      - name: Run tests without data roots
+        if: matrix.tier == 'code' && steps.change.outputs.code == 'true'
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          python -m pytest -c inferencex-e2e/pyproject.toml inferencex-e2e/infx/tests/ collectivex/tests/ operatorx/tests/ ubenchX/ -m "not repo_data" --shard "$SHARD" -n 4 --dist worksteal
+
+  tests:
+    name: Tests
+    needs: test
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every test job to pass
+        env:
+          RESULT: ${{ needs.test.result }}
+        run: test "$RESULT" = success
