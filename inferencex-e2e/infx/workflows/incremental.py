@@ -208,11 +208,12 @@ def point_fingerprint(bucket: str, row: Mapping[str, Any], root: Path) -> str | 
 
 
 def add_keys(
-    plan: dict[str, Any], root: Path, code: str, agentx_fast: bool
+    plan: dict[str, Any], root: Path, code: str | None, agentx_fast: bool
 ) -> tuple[dict[str, Any], list[Point]]:
     """Return a copy of ``plan`` with a reuse key on every eligible row, and every row as a Point.
 
-    An eval row whose recipe cannot be rendered stays without a key and always runs.
+    An eval row whose recipe cannot be rendered stays without a key and always runs. Without a
+    ``code`` digest no row gets a key, but the plan is still validated.
     """
     keyed = dict(plan)
     for family in FAMILIES:
@@ -231,7 +232,8 @@ def add_keys(
                         raise
                     print(f"::warning::{bucket} row always runs: {error}", file=sys.stderr)
                 else:
-                    key = reuse_key(fingerprint, row["conc"], bucket, code, agentx_fast)
+                    if code is not None:
+                        key = reuse_key(fingerprint, row["conc"], bucket, code, agentx_fast)
             copies.append(row if key is None else {**row, "reuse-key": key})
             points.append(Point(bucket, index, key, artifact_stem(row), name_prefix(row)))
         family, _, group = bucket.partition(".")
@@ -483,13 +485,21 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("GH_TOKEN or GITHUB_TOKEN is required")
 
     root = repository_root()
-    code = pr_code_digest(root, args.target_ref, args.head_ref)
+    try:
+        code = pr_code_digest(root, args.target_ref, args.head_ref)
+    except (OSError, subprocess.SubprocessError) as error:
+        print(f"::warning::Incremental sweep carries nothing: {error}", file=sys.stderr)
+        code = None
     try:
         plan = json.loads(sys.stdin.read())
         keyed, points = add_keys(plan, root, code, args.agentx_fast == "true")
     except ValueError as error:
         parser.error(str(error))
-    carried = carry(args.repo, args.pr_number, args.head_branch, args.run_id, keyed, points, token)
+    carried = (
+        {}
+        if code is None
+        else carry(args.repo, args.pr_number, args.head_branch, args.run_id, keyed, points, token)
+    )
     remaining, artifacts = partition(keyed, carried)
     args.carried_file.write_text(json.dumps(artifacts, separators=(",", ":")) + "\n")
     with args.summary_file.open("a") as handle:

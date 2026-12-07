@@ -741,7 +741,7 @@ def serve(gh: FakeGitHub, tmp_path: Path, failing: str = "") -> dict[str, str]:
             "FAKE_GH_RESPONSES": str(tmp_path / "responses.json")}  # fmt: skip
 
 
-def run_planner(repo: Path, tmp_path: Path, plan: dict, env: dict[str, str]):
+def run_planner(repo: Path, tmp_path: Path, plan: dict, env: dict[str, str], target: str = "main"):
     environment = {key: value for key, value in os.environ.items()
                    if key not in ("GH_TOKEN", "GITHUB_TOKEN", "PYTHONPATH")}  # fmt: skip
     environment.update(env, GH_TOKEN="token", PYTHONPATH=str(ROOT),
@@ -749,7 +749,7 @@ def run_planner(repo: Path, tmp_path: Path, plan: dict, env: dict[str, str]):
     return subprocess.run(
         [sys.executable, "-P", "-m", "infx.workflows.incremental", "--repo", REPO,
          "--pr-number", str(PR), "--head-branch", BRANCH, "--run-id", str(CURRENT),
-         "--target-ref", "main", "--head-ref", "pr", "--agentx-fast", "false",
+         "--target-ref", target, "--head-ref", "pr", "--agentx-fast", "false",
          "--carried-file", str(tmp_path / "carried.json"),
          "--summary-file", str(tmp_path / "summary.md")],
         input=json.dumps(plan), capture_output=True, text=True, env=environment, timeout=60,
@@ -791,8 +791,19 @@ def test_the_command_warns_and_runs_everything_when_github_fails(repo, tmp_path)
     assert "No points carried." in (tmp_path / "summary.md").read_text()
 
 
+@pytest.mark.parametrize("target", ["main", "no-such-branch"])
 @pytest.mark.parametrize("plan", [[], {"single_node": []}, {"evals": [{"tp": 8}]}])
-def test_the_command_rejects_a_malformed_plan(repo, tmp_path, plan):
-    result = run_planner(repo, tmp_path, plan, {})
+def test_the_command_rejects_a_malformed_plan(repo, tmp_path, plan, target):
+    result = run_planner(repo, tmp_path, plan, {}, target)
     assert result.returncode == 2
     assert not (tmp_path / "carried.json").exists()
+
+
+def test_a_failed_pr_diff_warns_and_returns_the_plan_without_keys(repo, tmp_path):
+    placed = [("single_node.1k1k", bench("a", 1, "f1")), ("evals", evaluation("e", 4))]
+    result = run_planner(repo, tmp_path, plan_of(placed), {}, "no-such-branch")
+    assert result.returncode == 0, result.stderr
+    assert result.stderr.startswith("::warning::Incremental sweep carries nothing: ")
+    assert result.stderr.count("::warning::") == 1
+    assert json.loads(result.stdout) == plan_of(placed)
+    assert (tmp_path / "carried.json").read_text() == "[]\n"
