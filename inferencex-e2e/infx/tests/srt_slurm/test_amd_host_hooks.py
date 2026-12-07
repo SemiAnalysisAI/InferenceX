@@ -5,8 +5,11 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+import pytest
 from hypothesis import Phase, given, settings
 from hypothesis import strategies as st
+
+pytestmark = pytest.mark.repo_data
 
 ROOT = Path(__file__).resolve().parents[3]
 HOOKS = ROOT / "runners/srt-slurm/hooks"
@@ -153,13 +156,19 @@ def test_mi355x_setup_drops_the_page_cache_exactly_when_a_dram_kv_tier_is_in_use
     assert dropped == ("dram" in (kv or "").split("-"))
 
 
+current_firmware = st.integers(177, 260).map(str)
 firmware_reading = st.one_of(
     st.integers(100, 260).map(str), st.sampled_from(["N/A", "", "unknown", "0x1c", "177.1"]),
 )
 
 
 @settings(max_examples=30)
-@given(readings=st.lists(firmware_reading, min_size=1, max_size=8))
+@given(
+    readings=st.one_of(
+        st.lists(current_firmware, min_size=1, max_size=8),
+        st.lists(firmware_reading, min_size=1, max_size=8),
+    )
+)
 def test_mi300x_setup_admits_a_node_only_when_every_gpu_reports_mec_firmware_177_or_newer(readings):
     with tempfile.TemporaryDirectory() as tmp:
         result, _ = run_hook(
