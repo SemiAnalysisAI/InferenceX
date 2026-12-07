@@ -1,0 +1,207 @@
+schema: 2
+
+base:
+  name: dsv41flash-fp4-gb200-dynamo-sglang-agentx-agg
+  identity:
+    model: {}
+    frameworks:
+      dynamo: "1.9.0.dev20261206"
+      sglang: "0.0.0.dev1+g11249fb58"
+  dynamo:
+    install: false
+    request_plane: tcp
+    sidecar: true
+    sidecar_args:
+      - --grpc-startup-deadline-secs
+      - "3600"
+      - --dyn-tool-call-parser
+      - deepseek_v41
+      - --dyn-reasoning-parser
+      - deepseek_v41
+  environment:
+    HF_HUB_CACHE: /hf_hub_cache
+  observability:
+    tachometer:
+      enabled: false
+  slurm:
+    time_limit: "4:00:00"
+  health_check:
+    max_attempts: 1440
+    interval_seconds: 10
+  resources:
+    gpu_type: gb200
+    gpus_per_node: 4
+  services:
+    - name: etcd
+      type: etcd
+      placement:
+        node: infra
+    - name: nats
+      type: nats
+      placement:
+        node: infra
+    - name: otel-collector
+      type: otel-collector
+      enabled: false
+  frontend:
+    type: dynamo
+    enable_multiple_frontends: false
+    env:
+      DYN_ROUTER_TEMPERATURE: "0"
+      DYN_ROUTER_QUEUE_THRESHOLD: None
+      DYN_ROUTER_ACTIVE_REQUEST_EXPIRY_SECS: "3600"
+      DYN_TOKENIZER: "fastokens"
+      DYN_TOKENIZER_CACHE: "1"
+      DYN_TOKENIZER_CACHE_BYTES: "8000000000"
+      DYN_TCP_CHANNEL_BUFFER: "128"
+      DYN_TCP_REQUEST_TIMEOUT: "60"
+    args:
+      router-mode: kv
+      router-session-affinity-ttl-secs: "14400"
+      active-decode-blocks-threshold: "None"
+      active-prefill-tokens-threshold: "None"
+      active-prefill-tokens-threshold-frac: "None"
+  engine: sglang
+  roles:
+    agg:
+      nodes: 1
+      env:
+        PYTHONNOUSERSITE: "1"
+        PYTHONUNBUFFERED: "1"
+        DYN_BACKEND_ADMISSION_ENGINE_REQUEST_LIMIT: "10000"
+        DYN_BACKEND_ADMISSION_ENGINE_REQUEST_WAITING_LIMIT: "10000"
+        DYN_BACKEND_ADMISSION_REQUEST_QUEUE_LIMIT: "10000"
+      args:
+        served-model-name: deepseek-ai/DeepSeek-V4.1-Flash
+        disable-multimodal: true
+        trust-remote-code: true
+        # Host Engram tables free HBM for the 1M-context working set.
+        engram-config: '{"placement":"cpu"}'
+        tensor-parallel-size: 4
+        expert-parallel-size: 1
+        chunked-prefill-size: 8192
+        # Keep active decode requests progressing while long prefixes are queued.
+        prefill-decode-interval: 16
+        cuda-graph-max-bs-decode: 64
+        speculative-algorithm: DSPARK
+        speculative-dspark-block-size: 5
+        reasoning-parser: auto
+        tool-call-parser: auto
+        watchdog-timeout: 3600
+        grpc-response-timeout-secs: 3600
+        enable-metrics: true
+  sbatch_directives:
+    mem: "0"
+    exclusive: ""
+  srun_options:
+    container-remap-root: ""
+    mem: "0"
+  benchmark:
+    env:
+      AIPERF_HTTP_X_DYNAMO_SESSION_ID_FROM_CORRELATION_ID: "true"
+      AIPERF_USE_DYNAMO_CONV_AWARE_ROUTING: "0"
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: "sglang:"
+      AIPERF_EXTRA_INPUTS: '{"chat_template_kwargs":{"reasoning_effort":"high","thinking":true},"temperature":1}'
+
+override_tp4_c1:
+  name: dsv41flash-fp4-gb200-dynamo-sglang-agentx-agg-tp4ep1-c1
+  roles:
+    agg:
+      args:
+        cuda-graph-max-bs-decode: 1
+        max-running-requests: 1
+        mem-fraction-static: 0.88
+        swa-prefix-tails: 128
+      env:
+        SGLANG_OPT_DSV41_MEGA_MHC_PREFILL: "1"
+
+override_tp4_c4:
+  name: dsv41flash-fp4-gb200-dynamo-sglang-agentx-agg-tp4ep1-c4
+  roles:
+    agg:
+      args:
+        max-running-requests: 8
+        mem-fraction-static: 0.76
+        prefill-decode-interval: 64
+        schedule-policy: shortest-prefill-first
+        swa-prefix-tails: 128
+      env:
+        SGLANG_OPT_DSV41_MEGA_MHC_PREFILL: "1"
+
+override_tp4_c8:
+  name: dsv41flash-fp4-gb200-dynamo-sglang-agentx-agg-tp4ep1-c8
+  roles:
+    agg:
+      args:
+        cuda-graph-backend-prefill: breakable
+        enable-decoder-swa-bounded-replay: true
+        max-running-requests: 16
+        mem-fraction-static: 0.76
+        prefill-decode-interval: 96
+        schedule-policy: shortest-prefill-first
+        swa-prefix-tails: 256
+      env:
+        SGLANG_OPT_DSV41_MEGA_MHC_PREFILL: "1"
+
+override_tp4_c12:
+  name: dsv41flash-fp4-gb200-dynamo-sglang-agentx-agg-tp4ep1-c12
+  roles:
+    agg:
+      args:
+        cuda-graph-backend-prefill: breakable
+        enable-decoder-swa-bounded-replay: true
+        # Twice the concurrency, as at c8, so a finished turn's slot is free when the next arrives.
+        max-running-requests: 24
+        mem-fraction-static: 0.76
+        prefill-decode-interval: 96
+        schedule-policy: shortest-prefill-first
+        # The SWA pool is sized from the tail count; about 32 per conversation, as at c8 and c32.
+        swa-prefix-tails: 384
+      env:
+        SGLANG_OPT_DSV41_MEGA_MHC_PREFILL: "1"
+
+override_tp4_c32:
+  name: dsv41flash-fp4-gb200-dynamo-sglang-agentx-agg-tp4ep1-c32
+  roles:
+    agg:
+      args:
+        dsv4-attn-backend: trtllm
+        max-running-requests: 64
+        mem-fraction-static: 0.76
+        prefill-decode-interval: 80
+        schedule-policy: shortest-prefill-first
+        swa-prefix-tails: 1024
+      env:
+        SGLANG_OPT_DSV41_MEGA_MHC_PREFILL: "1"
+
+override_tp4_megakernel_cap2:
+  name: dsv41flash-fp4-gb200-dynamo-sglang-agentx-agg-tp4ep1-megakernel-cap2
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 4
+        expert-parallel-size: 1
+        mem-fraction-static: 0.91
+        chunked-prefill-size: 16384
+        kv-cache-dtype: fp8_e4m3
+        dsv4-attn-backend: flashmla
+        moe-a2a-backend: none
+        enable-nvidia-megakernel: true
+        startup-weight-load-mode: serial
+        enable-decoder-swa-bounded-replay: true
+        context-length: 1048576
+        # The megakernel serves decode batches of 1-8; a cap below the concurrency keeps each step short.
+        max-running-requests: 2
+        cuda-graph-max-bs-decode: 2
+        prefill-decode-interval: 96
+        schedule-policy: lpm
+        swa-prefix-tails: 4096
+        stream-interval: 32
+        enable-metrics-for-all-schedulers: true
+      env:
+        SGLANG_SPEC_TP_SYNC: rng,-dspark-accept-sample
+        SGLANG_ENABLE_NV_MEGA_RUNTIME_OPTIMIZATION: "1"
+        SGLANG_SIMULATE_ACC_GREEDY: "0"
+        SGLANG_OPT_DSV41_DSPARK_SIM_DRAW_AHEAD: "1"
+        NCCL_CUMEM_ENABLE: "0"
+        NCCL_MNNVL_ENABLE: "0"
