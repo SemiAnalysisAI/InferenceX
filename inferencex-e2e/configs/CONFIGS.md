@@ -127,6 +127,7 @@ The below list describes what each field is:
       - (Optional) `pcp-size`: Prefill context-parallel size. Default is 1. These are engine parallelism settings; resource allocation comes from `gpus-per-worker`. DCP does not add GPUs.
       - For single-node entries, set `pp`, `dcp-size`, and `pcp-size` directly in the search-space entry.
       - For multinode entries, set them independently inside each `prefill` and `decode` worker block. A worker pool allocates `num-worker * gpus-per-worker` GPUs.
+      - Multinode `tp`, `ep`, `dp-attn`, `kv-p2p-transfer` and an AgentX `kv-offloading: none` must agree with the selected recipe variant wherever it states them. See [multi-node label validation](../benchmarks/multi_node/srt-slurm-recipes/RECIPES.md#multi-node-label-validation).
   - `agentic-coding`: Agentic trace replay benchmarks using real conversation traces. Each entry has:
     - `search-space`: Same structure as `fixed-seq-len` search-space entries, plus `kv-offloading` (required for single-node entries) and `kv-offload-backend` (required when offloading, forbidden otherwise).
       - `kv-offloading` lists the offload tiers the point uses, from `dram` and `nvme`, in any order and without repeats. `[]` means no offloading. The scalars `none` and `dram` are shorthand for `[]` and `[dram]`.
