@@ -147,6 +147,17 @@ def test_archive_is_decompressed_once(monkeypatch, tmp_path):
     assert [p.name for p in tmp_path.iterdir()] == ["logs.tar.gz"]
 
 
+def test_archive_is_redacted_from_its_stream_without_scratch_space(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(redact, "_scratch_copy", _full)
+    _tar_gz(tmp_path / "logs.tar.gz", [("logs/w.out", b"peer 192.0.2.7 up\n", 0)])
+
+    redact.main([str(tmp_path / "logs.tar.gz")])
+
+    with tarfile.open(tmp_path / "logs.tar.gz") as archive:
+        assert archive.extractfile("logs/w.out").read() == b"peer ***REDACTED*** up\n"
+    assert "from its gzip stream" in capsys.readouterr().out
+
+
 def test_digest_guard_keeps_referenced_files_and_members_unchanged(tmp_path, capsys):
     samples, archived = b"host,watts\n203.0.113.7,700\n", b"host,watts\n203.0.113.8,700\n"
     (tmp_path / "power").mkdir()

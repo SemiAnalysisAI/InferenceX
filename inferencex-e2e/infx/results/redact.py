@@ -924,14 +924,20 @@ def _redact_member(
 def _redact_tar(path: Path, sink: IO[bytes], digests: frozenset[str]) -> bool:
     # Sniffing a member seeks back, and a gzip stream can only seek back by decompressing again
     # from the start, so the archive is decompressed once to a plain tar first.
-    with gzip.open(path, "rb") as packed, _scratch_copy(packed, path.parent) as plain:
-        return _redact_plain_tar(plain, path, sink, digests)
+    with contextlib.ExitStack() as stack:
+        try:
+            with gzip.open(path, "rb") as packed:
+                source = stack.enter_context(_scratch_copy(packed, path.parent))
+        except OSError as error:
+            print(f"::warning::redacting {path} from its gzip stream: {error}")
+            source = path
+        return _redact_tar_members(source, path, sink, digests)
 
 
-def _redact_plain_tar(plain: Path, path: Path, sink: IO[bytes], digests: frozenset[str]) -> bool:
+def _redact_tar_members(tar: Path, path: Path, sink: IO[bytes], digests: frozenset[str]) -> bool:
     changed = False
     with (
-        tarfile.open(plain, "r:") as source,
+        tarfile.open(tar, "r:*") as source,
         tarfile.open(fileobj=sink, mode="w:gz", compresslevel=6) as archive,
     ):
         for member in source:
