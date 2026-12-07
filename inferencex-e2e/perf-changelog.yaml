@@ -13965,4 +13965,4 @@
     - "The DEP8 router keeps LISTEN_BACKLOG_MIN=4096 and its listen() backlog shim. The nightly image has no /opt/dsv41f, so vllm-router.sh compiles the shim at the router's LD_PRELOAD path, /usr/local/lib/listen_backlog_shim.so, when LISTEN_BACKLOG_MIN is set; recipes without it are unaffected."
     - "The non-DEP8 points keep kernel-config amd_kernels.enabled=false and all their other recipe settings. The UMBP rows record kv-offload-backend umbp 1.2.4, the MoRI version in the new image."
     - "Draft data type unchanged: the DSpark draft (mtp.0-2 in the target checkpoint) runs as shipped, with FP8 E4M3 32x32 UE8M0 block-scaled attention, shared-expert and main_proj weights run as MXFP8, MXFP4 routed experts (a8w4), BF16 gate, norms and the shared LM head, and the KV cache dtype it inherits from the target (fp8_ds_mla by default, per-tensor fp8_e4m3 at DP2 c128-c384 and DEP8)."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5416
