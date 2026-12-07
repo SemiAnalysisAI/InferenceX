@@ -14011,3 +14011,10 @@
   description:
     - "Update the vLLM ROCm image from nightly-rocm100-f5d93296 to nightly-rocm100-de7cf7f8."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5317
+
+- config-keys:
+    - h3-bf16-a100-vllm-omni-video
+  scenario-type: [video-generation]
+  description:
+    - "Update the A100 H3 BF16 video sweep from vLLM-Omni v0.32.0 to nightly 6793dedc."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
