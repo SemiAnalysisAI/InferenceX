@@ -45,6 +45,11 @@ def _cache_dtype(args: dict) -> str:
     return {"auto": "bf16", "bf16": "bf16", "fp8": "e4m3"}[args.get("kv_cache_dtype", "auto")]
 
 
+def data(args: dict, device: str = "cpu") -> dict:
+    """The case's tensors: weights() and inputs() together."""
+    return {**weights(args, device), **inputs(args, device)}
+
+
 def reference(args: dict, data: dict, rows=None) -> torch.Tensor:
     """The module's output for the given new tokens, fp32. Each attends, causally, to its
     request's cached tokens and new tokens; a new token's key and value are read back from the

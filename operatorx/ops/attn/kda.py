@@ -68,6 +68,11 @@ def _new_tokens(new: torch.Tensor, ctx: torch.Tensor) -> dict:
     return {"request": request, "positions": torch.arange(len(request), device=new.device) + (ctx - first)[request]}
 
 
+def data(args: dict, device: str = "cpu") -> dict:
+    """The case's tensors: weights() and inputs() together."""
+    return {**weights(args, device), **inputs(args, device)}
+
+
 def reference(args: dict, data: dict, rows=None) -> torch.Tensor:
     """The module's output for the given new tokens, fp32. Each request runs token by token from its
     stored state: q | k | v = SiLU(conv over the last W projections), S = S * exp(gate) per key dim with

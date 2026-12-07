@@ -11,7 +11,7 @@ OperatorX is the op schemas (`ops/`), the testlists and the harness that times a
 | `mla`, `mla_dsa`, `dsv4_attn`, `gqa`, `qsa`, `gdn`, `kda` | `ops/attention.py` | whole attention modules, one op type each |
 
 - Split over devices: each case's `parallel` arg (`{"tp", "dp", "ep", "dcp"}`), defined in `core/parallel.py`.
-- Testlists: `testlists/official/<op>_<model>.json` (ingested), `testlists/dev/` (harness checks) and `testlists/deprecated/` (models that get no new data); only runs of `official/` lists are ingested, and names are unique across all three. Every entry lists its `sources` (`<org>/<model>/<role>`); a shape from no model uses `operatorx/Synthetic-Shapes/m<M>_n<N>_k<K>` and lives in `gemm_synthetic` (except the `gemm_perf` squares). Dispatch `attn_*` testlists apart from gemm / moe ones.
+- Testlists: a list of entries `{"type", "args", "sources"}`. One arg of an entry may be a list of values where its schema takes a single one (`m`, `tokens`, `batch`): the entry is then one layer measured at each value, built once. `testlists/official/<op>_<model>.json` (ingested), `testlists/dev/` (harness checks) and `testlists/deprecated/` (models that get no new data); only runs of `official/` lists are ingested, and names are unique across all three. Every entry lists its `sources` (`<org>/<model>/<role>`); a shape from no model uses `operatorx/Synthetic-Shapes/m<M>_n<N>_k<K>` and lives in `gemm_synthetic` (except the `gemm_perf` squares). Dispatch `attn_*` testlists apart from gemm / moe ones.
 
 ## Running
 
@@ -30,12 +30,12 @@ Results: one JSON per run under `results/<platform>/<cluster>/`; in CI, the `ope
 
 `python -m operatorx` is a driver that holds no device. It starts one worker process per device of the case's split (`worker.py`) and sends them each case. A worker:
 
-1. offers the op's reference data, made on its device when asked for (`OpSpec.weights`, `OpSpec.inputs`),
+1. offers the op's reference data, made on its device when asked for (`OpSpec.data`),
 2. asks the implementation to build the op on that data (`build(op, data) -> Built`),
 3. times `Built.call` the platform's way (`platforms/<platform>.py: measure`),
 4. compares sampled rows of the output with the op's reference (`OpSpec.reference`); a mismatch is an `error` row that keeps its `metrics.check`.
 
-The driver replaces workers after a case that fails, crashes or hangs, runs that case once more in fresh ones if they had run earlier cases, and stops running a layer whose cases failed twice in fresh workers.
+The driver replaces workers after a case that fails, crashes or hangs, runs that case once more in fresh ones if they had run earlier cases, and stops running a testlist entry whose cases failed twice in fresh workers.
 
 `backends=reference` runs the reference itself as the implementation. An op type without a reference yet (the attention modules) and an implementation that does not use the reference data give rows without a check.
 
@@ -48,7 +48,7 @@ The driver replaces workers after a case that fails, crashes or hangs, runs that
   - On several devices each worker is one rank: `RANK`, `WORLD_SIZE`, `MASTER_ADDR` and `MASTER_PORT` are set for it, and joining the ranks is the implementation's job.
   - `versions() -> {package: version}` (optional) for the run header, and `images.toml`: its image per platform.
 - Platform: `platforms/<platform>.py` with `measure(op, built) -> metrics` (how the op is timed there), `collect()` (driver facts for the run header), `DEVICE` and `memory_used()`.
-- Op: `ops/<name>.py` calling `register(OpSpec(type=..., arg_schema=..., parallel_axes=..., sweep=...))`, with `weights`, `inputs`, `reference` and `tolerance` in plain PyTorch.
+- Op: `ops/<name>.py` calling `register(OpSpec(type=..., arg_schema=..., parallel_axes=...))`, with `data`, `reference` and `tolerance` in plain PyTorch.
 - Shapes: `testlists/{official,dev,deprecated}/<name>.json`.
 
 ## Ascend reproduction harness

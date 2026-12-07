@@ -125,16 +125,6 @@ def write_json(path: Path, value: object) -> None:
     temporary.replace(path)
 
 
-def layer_groups(cases: list[dict]) -> list[list[dict]]:
-    """Cases grouped by layer, in first-appearance order, each ladder kept in its order."""
-    import operatorx.ops  # noqa: F401  registers the op specs
-    from operatorx.core.op_registry import layer_key
-    groups: dict[str, list[dict]] = {}
-    for c in cases:
-        groups.setdefault(layer_key(c["shape"]["type"], c["shape"]["args"]), []).append(c)
-    return list(groups.values())
-
-
 def plan(
     runner: str,
     backends: list[str],
@@ -170,29 +160,31 @@ def plan(
     from operatorx.core import op_registry
     groups = defaultdict(list)
     excluded = 0
-    for name, shapes in sorted(testlists.items()):
-        for shape in shapes:
+    for name, entries in sorted(testlists.items()):
+        for index, entry in enumerate(entries):
             try:
-                op_registry.get(shape["type"])
+                expanded = op_registry.expand(entry["type"], entry["args"])
             except KeyError as e:
                 raise ValueError(f"{name}: {e.args[0]}") from e
-            split = parallel.normalize(shape["args"].get("parallel"))
+            split = parallel.normalize(entry["args"].get("parallel"))
             if parallel.world_size(split) not in world_sizes:
-                excluded += 1
+                excluded += len(expanded)
                 continue
             # attention ops never share a process with gemm/moe (an implementation may hold an
             # engine per attention module)
-            state = "layer" if shape["type"] in ("gemm", "moe") else "engine"
-            groups[(json.dumps(split, sort_keys=True), state)].append({"testlist": name, "shape": shape})
+            state = "layer" if entry["type"] in ("gemm", "moe") else "engine"
+            # the entry's cases stay together: its layer is built once and every size timed on it
+            groups[(json.dumps(split, sort_keys=True), state)].append(
+                [{"testlist": name, "entry": index, "shape": {**entry, "args": args}} for args in expanded])
     image_groups = defaultdict(list)
     for backend in sorted(set(backends)):
         image_groups[images[backend]["image"]].append(backend)
-    # units: one layer's ladder under one split and image
+    # units: one entry's cases under one split and image
     units = []
-    for (split, state), cases in sorted(groups.items()):
+    for (split, state), layers in sorted(groups.items()):
         split = json.loads(split)
         for image, selected in sorted(image_groups.items()):
-            for layer in layer_groups(cases):
+            for layer in layers:
                 for offset in range(0, len(layer), chunk_size):
                     units.append((image, selected, split, state, layer[offset : offset + chunk_size]))
     # counters runs keep one split and one process per shard (profiler output is per rank)
@@ -480,6 +472,19 @@ def recover(
     print(f"Recovered {recovered} execution(s) from run {run_id}", flush=True)
 
 
+def staged_entries(cases: list[dict]) -> list[dict]:
+    """A lane's cases of one testlist as testlist entries again: consecutive cases of one entry
+    become one entry listing their sizes."""
+    from operatorx.core import op_registry
+    runs: list[list[dict]] = []
+    for case in cases:
+        if runs and case.get("entry") is not None and runs[-1][0].get("entry") == case["entry"]:
+            runs[-1].append(case)
+        else:
+            runs.append([case])
+    return [{**run[0]["shape"], "args": op_registry.collapse([c["shape"]["args"] for c in run])} for run in runs]
+
+
 def parallel_world_size(split: dict | None) -> int:
     split = split or {}
     return int(split.get("tp", 1)) * int(split.get("dp", 1))
@@ -559,7 +564,7 @@ def execute(args) -> None:
                 for name in sorted({c["testlist"] for c in cases}):
                     write_json(
                         stage / "testlists" / f"p{i}-l{j}" / f"{name}.json",
-                        [c["shape"] for c in cases if c["testlist"] == name],
+                        staged_entries([c for c in cases if c["testlist"] == name]),
                     )
         (stage / "results").mkdir()
         allocation = [

@@ -85,7 +85,7 @@ def test_plan_rejects_unexecutable_selection(runner, backends, worlds, shapes, c
 def test_plan_bounds_world_size_to_physical_arm_node():
     shapes = {
         "tiny": [
-            {"type": "gemm", "args": {"m": 2}},
+            {"type": "gemm", "args": {"m": [2, 4]}},  # one entry, two sizes
             {"type": "gemm", "args": {"parallel": {"tp": 8}}},
         ]
     }
@@ -94,9 +94,14 @@ def test_plan_bounds_world_size_to_physical_arm_node():
         "cluster:gb200-nv", ["torch"], shapes, {"torch": {"image": "image:1"}}, [1], 50, hardware
     )
     assert result["excluded_shapes"] == 1
-    assert result["include"][0]["cases"] == [
-        {"testlist": "tiny", "shape": shapes["tiny"][0]}
+    cases = result["include"][0]["cases"]
+    assert cases == [
+        {"testlist": "tiny", "entry": 0, "shape": {"type": "gemm", "args": {"m": 2}}},
+        {"testlist": "tiny", "entry": 0, "shape": {"type": "gemm", "args": {"m": 4}}},
     ]
+    # a lane's cases are staged as the entry again, so its layer is built once
+    assert ci.staged_entries(cases) == [{"type": "gemm", "args": {"m": [2, 4]}}]
+    assert ci.staged_entries(cases[1:]) == [{"type": "gemm", "args": {"m": 4}}]
     assert result["include"][0]["image_platform"] == "linux/arm64"
     with pytest.raises(ValueError, match="4-GPU"):
         ci.plan(

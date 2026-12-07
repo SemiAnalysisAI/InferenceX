@@ -103,33 +103,27 @@ _ACTIVATIONS = {"relu": "relu", "silu": "silu", "gelu": "gelu"}
 _QUANTIZED_IN_OP = {"e4m3": 0.1, "e5m2": 0.2, "int8": 0.1, "e2m1": 0.35, "int4": 0.35}
 
 
-def weights(args: dict, device: str = "cpu") -> dict:
-    """{"b": [N, K], "bias"?: [N]}, seeded: the weight as its descriptor stores it (a quantized
-    one adds "b_scale" and "b_scale2", see ops/quant.py). N(0, 1/K), so outputs are O(1)."""
+def data(args: dict, device: str = "cpu") -> dict:
+    """{"a": [M, K], "b": [N, K], "bias"?: [N]}, seeded. "b" is N(0, 1/K) (so outputs are O(1)),
+    stored as its descriptor says; a quantized operand adds "<name>_scale" and "_scale2"
+    (ops/quant.py). "a" is N(0, 1) in the dtype it arrives in ("input"): quantizing it is the op's
+    job unless it arrives quantized (input == dtype)."""
     import torch
 
     from operatorx.ops import quant
-    n, k = args["n"], args["k"]
+    m, n, k, qa = args["m"], args["n"], args["k"], args["a"]
+    if args.get("activation") not in (None, *_ACTIVATIONS):
+        raise NotImplementedError(f"no reference for activation {args['activation']!r}")
     g = torch.Generator(device=device).manual_seed(0)
     out = quant.named("b", quant.weight((n, k), args["b"], g, k ** -0.5))
     if args.get("bias"):
         out["bias"] = quant.codes(torch.randn(n, generator=g, device=device), args.get("out", "bf16"))
-    return out
-
-
-def inputs(args: dict, device: str = "cpu") -> dict:
-    """{"a": [M, K]}, seeded N(0, 1), in the dtype it arrives in ("input"); quantizing it is the
-    op's job unless it arrives quantized (input == dtype: then "a_scale" comes with its codes)."""
-    import torch
-
-    from operatorx.ops import quant
-    m, k, qa = args["m"], args["k"], args["a"]
-    if args.get("activation") not in (None, *_ACTIVATIONS):
-        raise NotImplementedError(f"no reference for activation {args['activation']!r}")
     x = torch.randn(m, k, generator=torch.Generator(device=device).manual_seed(m), device=device)
     if "scale" in qa and qa.get("input", "bf16") == qa["dtype"]:
-        return quant.named("a", quant.quantize(x, qa))
-    return {"a": quant.codes(x, qa.get("input", "bf16"))}
+        out.update(quant.named("a", quant.quantize(x, qa)))
+    else:
+        out["a"] = quant.codes(x, qa.get("input", "bf16"))
+    return out
 
 
 def reference(args: dict, data: dict, rows=None):
@@ -161,9 +155,7 @@ GEMM = OpSpec(
     arg_schema=GemmArgs,
     description="C = activation(A[M,K] @ B[N,K]^T + bias)",
     parallel_axes=parallel.GEMM_AXES,
-    sweep="m",
-    weights=weights,
-    inputs=inputs,
+    data=data,
     reference=reference,
     tolerance=tolerance,
 )

@@ -40,15 +40,11 @@ class OpSpec:
     description: str = ""
     # axes (core/parallel.py) the "parallel" arg may use; empty: one device only
     parallel_axes: tuple[str, ...] = ()
-    # the arg a layer's cases sweep (its ladder); the other args are the layer
-    sweep: str = "batch"
-    # the op's data and its expected output, in plain PyTorch, pure functions of the args
-    # (all None: no reference yet; NotImplementedError: none for these args):
-    #   weights(args, device) -> {name: tensor}    the layer's; the same for every case of a ladder
-    #   inputs(args, device) -> {name: tensor}     the case's
-    #   reference(args, data, rows=None) -> the output (its given rows), fp32; data = weights + inputs
+    # the op's reference, in plain PyTorch, pure functions of a case's args (NotImplementedError:
+    # none for these args):
+    #   data(args, device) -> {name: tensor}    the case's weights, activations and cache contents
+    #   reference(args, data, rows=None) -> the output (its given rows), fp32
     #   tolerance(args) -> largest relative error of a correct output
-    weights: Callable[..., dict] | None = None
-    inputs: Callable[..., dict] | None = None
+    data: Callable[..., dict] | None = None
     reference: Callable[..., Any] | None = None
     tolerance: Callable[[dict], float] | None = None

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from typing import Sequence
 
 from operatorx.core import parallel
@@ -25,11 +24,31 @@ def all_ops() -> Sequence[OpSpec]:
     return tuple(_REGISTRY.values())
 
 
-def layer_key(op_type: str, args) -> str:
-    """A case's layer: its op and args without the arg its ladder sweeps."""
-    rest = dict(args)
-    rest.pop(get(op_type).sweep, None)
-    return json.dumps([op_type, rest], sort_keys=True)
+def swept(op_type: str, args) -> str | None:
+    """The arg a testlist entry gives as a list of values, one case each (a list where the
+    schema expects a single value); None for a single case."""
+    fields = get(op_type).arg_schema.__dataclass_fields__
+    names = [k for k, v in args.items() if isinstance(v, list) and k in fields and "list" not in str(fields[k].type)]
+    if len(names) > 1:
+        raise ValueError(f"a testlist entry sweeps one arg; this {op_type} entry lists {names}")
+    return names[0] if names else None
+
+
+def expand(op_type: str, args) -> list[dict]:
+    """The args of every case of a testlist entry."""
+    name = swept(op_type, args)
+    return [dict(args)] if name is None else [{**args, name: value} for value in args[name]]
+
+
+def collapse(cases: list[dict]) -> dict:
+    """The entry args whose cases these are: expand's inverse."""
+    first = cases[0]
+    differing = [k for k in first if any(c[k] != first[k] for c in cases)]
+    if len(cases) == 1 or not differing:
+        return dict(first)
+    if len(differing) > 1:
+        raise ValueError(f"cases of one entry differ in more than one arg: {differing}")
+    return {**first, differing[0]: [c[differing[0]] for c in cases]}
 
 
 def validate(op: Op) -> Op:

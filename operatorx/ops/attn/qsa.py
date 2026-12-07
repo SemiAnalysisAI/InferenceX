@@ -100,6 +100,11 @@ def _select(args: dict, index_q: torch.Tensor, index_k: torch.Tensor, position: 
     return torch.cat([members.flatten(), torch.arange(visible * ratio, position + 1, device=best.device)])
 
 
+def data(args: dict, device: str = "cpu") -> dict:
+    """The case's tensors: weights() and inputs() together."""
+    return {**weights(args, device), **inputs(args, device)}
+
+
 def reference(args: dict, data: dict, rows=None) -> torch.Tensor:
     """The module's output for the given new tokens, fp32. Each attends to the tokens its
     indexer selects among its request's cached and new tokens up to itself (all of them while

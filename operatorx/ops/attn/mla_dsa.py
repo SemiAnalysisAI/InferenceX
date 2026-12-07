@@ -165,6 +165,11 @@ def _select(q: torch.Tensor, weight: torch.Tensor, k: torch.Tensor, k_scale: tor
     return score.topk(min(topk, len(score))).indices
 
 
+def data(args: dict, device: str = "cpu") -> dict:
+    """The case's tensors: weights() and inputs() together."""
+    return {**weights(args, device), **inputs(args, device)}
+
+
 def reference(args: dict, data: dict, rows=None) -> torch.Tensor:
     """The module's output for the given new tokens, fp32: mla's reference, with each token attending
     only to the tokens selected for it among its request's cached and new tokens up to itself. Its own

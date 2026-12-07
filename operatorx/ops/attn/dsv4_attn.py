@@ -285,6 +285,11 @@ def _pool(args: dict, plan: dict, data: dict, prefix: str, state: str, dim: int,
     return _norm((kv * torch.softmax(score, dim=1)).sum(1), data[prefix + "norm"], plan["eps"])
 
 
+def data(args: dict, device: str = "cpu") -> dict:
+    """The case's tensors: weights() and inputs() together."""
+    return {**weights(args, device), **inputs(args, device)}
+
+
 def reference(args: dict, data: dict, rows=None) -> torch.Tensor:
     """The module's output for the given new tokens, fp32. A token at position p attends, with one latent as
     key and value, its request's raw tokens at positions (p - window, p] and compressed tokens below

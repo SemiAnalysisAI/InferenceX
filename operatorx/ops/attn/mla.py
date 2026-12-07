@@ -168,6 +168,11 @@ def _output(args: dict, data: dict, latent: torch.Tensor, x: torch.Tensor) -> to
     return common.project(args, data, "o_proj", out)
 
 
+def data(args: dict, device: str = "cpu") -> dict:
+    """The case's tensors: weights() and inputs() together."""
+    return {**weights(args, device), **inputs(args, device)}
+
+
 def reference(args: dict, data: dict, rows=None) -> torch.Tensor:
     """The module's output for the given new tokens, fp32. Each attends, causally, to its request's
     cached tokens and new tokens; a new token's kv_c and k_pe are read back from the latent cache, so

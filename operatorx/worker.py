@@ -34,10 +34,9 @@ def _is_oom(e: BaseException) -> bool:
     return any(s in str(e).lower() for s in ("out of memory", "hiperroroutofmemory"))
 
 
-def run_case(op: Op, impl, platform, held: tuple) -> tuple[dict, tuple]:
-    """One case -> (its row, held). held = (layer, that layer's reference weights), kept while
-    the layer's ladder runs. The reference data is made when the implementation asks for it
-    (data()); a row whose implementation never asked is not checked."""
+def run_case(op: Op, impl, platform) -> dict:
+    """One case's row. The reference data is made when the implementation asks for it (data());
+    a row whose implementation never asked is not checked."""
     device = getattr(platform, "DEVICE", "cpu")
     made: dict = {}
     try:
@@ -45,16 +44,11 @@ def run_case(op: Op, impl, platform, held: tuple) -> tuple[dict, tuple]:
             raise UnsupportedOpError(f"implementation {op.backend} is not importable here: {impl}")
         op_registry.validate(op)  # a case the schema rejects is a bad testlist entry: an error
         spec, args = op_registry.get(op.type), json.loads(json.dumps(dict(op.args)))
-        layer = op_registry.layer_key(op.type, op.args)
 
         def data() -> dict:
-            nonlocal held
             if not made:
                 try:
-                    if held[0] != layer:
-                        held = (None, None)  # the last layer's are freed before these are made
-                        held = (layer, spec.weights(args, device))
-                    made.update(held[1], **spec.inputs(args, device))
+                    made.update(spec.data(args, device))
                 except NotImplementedError as e:
                     raise UnsupportedOpError(f"no reference data for these args: {e}") from e
             return made
@@ -77,7 +71,7 @@ def run_case(op: Op, impl, platform, held: tuple) -> tuple[dict, tuple]:
         oom = _is_oom(e)  # the case does not fit this device
         row = {"status": "unsupported" if oom else "error", "metrics": {}, "oom": oom,
                "message": ("out of memory: " if oom else "") + f"{type(e).__name__}: {e} | tb: " + " || ".join(tail)}
-    return row, held
+    return row
 
 
 def serve(conn: Connection, platform_name: str, backends: list[str]) -> None:
@@ -96,13 +90,12 @@ def serve(conn: Connection, platform_name: str, backends: list[str]) -> None:
     software.update(lookup_versions("torch"))
     conn.send({"rank": int(os.environ.get("RANK", "0")), "software": software})
     used = getattr(platform, "memory_used", lambda: 0)
-    held = (None, None)
     while True:
         message = conn.recv()
         if message[0] == "exit":
             return
         before = used()
-        row, held = run_case(Op(**message[1]), impls[message[1]["backend"]], platform, held)
+        row = run_case(Op(**message[1]), impls[message[1]["backend"]], platform)
         if row["status"] != "ok":  # device memory a failed case left behind
             row["leaked"] = max(0, used() - before)
         conn.send(row)

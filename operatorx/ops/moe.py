@@ -201,8 +201,10 @@ def forced_ids(distribution, tokens: int, experts: int, top_k: int, seed: int):
     return ranked[torch.multinomial(p.expand(tokens, -1), top_k, replacement=False, generator=g)]
 
 
-def weights(args: dict, device: str = "cpu") -> dict:
-    """The layer's weights, seeded by routing.seed, each N(0, 1/fan-in):
+def data(args: dict, device: str = "cpu") -> dict:
+    """The case's tensors, seeded by routing.seed. Activations: "x" [T, H] bf16 N(0, 1);
+    "input_ids" [T] for hash selection; "expert_ids" [T, top_k] when routing forces the expert
+    choice. Weights, each N(0, 1/fan-in):
     "router" [E, H] (+ "router_bias" [E]); "w1" [E * 2I, W] and "w2" [E * W, I], every expert's
     rows stacked and stored as their descriptors say (ops/quant.py; W = latent or hidden), with
     "b1" [E, 2I] / "b2" [E, W] when experts.bias; "latent_down" [L, H], "latent_up" [H, L] and
@@ -243,18 +245,10 @@ def weights(args: dict, device: str = "cpu") -> dict:
     if rt["select"]["kind"] == "hash":
         vocab = rt["select"]["vocab"]
         out["tid2eid"] = torch.rand(vocab, count, generator=g, device=device).topk(ex["top_k"]).indices
-    return out
-
-
-def inputs(args: dict, device: str = "cpu") -> dict:
-    """{"x": [T, H]} bf16 N(0, 1), seeded; "input_ids" [T] for hash selection; "expert_ids"
-    [T, top_k] when routing forces the expert choice."""
-    import torch
-    _one_group(args)
-    tokens, ex, rt = args["tokens"], args["experts"], args["router"]
+    tokens = args["tokens"]
     routing = args.get("routing") or {"distribution": "natural", "seed": 0}
     g = torch.Generator(device=device).manual_seed(routing["seed"] * 1000003 + tokens)
-    out = {"x": torch.randn(tokens, args["hidden"], generator=g, device=device).to(torch.bfloat16)}
+    out["x"] = torch.randn(tokens, hidden, generator=g, device=device).to(torch.bfloat16)
     if rt["select"]["kind"] == "hash":
         out["input_ids"] = torch.randint(0, rt["select"]["vocab"], (tokens,), generator=g, device=device)
     if routing["distribution"] != "natural":
@@ -358,9 +352,7 @@ MOE = OpSpec(
     arg_schema=MoeArgs,
     description="y = shared(x) + sum_{e in topk(route(x))} w_e * expert_e(x)",
     parallel_axes=parallel.MOE_AXES,
-    sweep="tokens",
-    weights=weights,
-    inputs=inputs,
+    data=data,
     reference=reference,
     tolerance=tolerance,
 )

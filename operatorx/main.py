@@ -26,8 +26,7 @@ from pathlib import Path
 
 import operatorx.ops  # noqa: F401  populates op registry
 from operatorx import Op, Result, write_run_result
-from operatorx.core import parallel
-from operatorx.core.op_registry import layer_key
+from operatorx.core import op_registry, parallel
 from operatorx.runtime import runtime_snapshot, utc_now_iso
 
 # a testlist source: "<org>/<model>/<role>"
@@ -46,7 +45,7 @@ _FIRST_CASE_TIMEOUT_S = float(os.environ.get("OPERATORX_FIRST_CASE_TIMEOUT_S", "
 _START_TIMEOUT_S = float(os.environ.get("OPERATORX_START_TIMEOUT_S", "600"))
 # device memory a failed case may leave behind before its workers are replaced
 _LEAK_BYTES = float(os.environ.get("OPERATORX_RECOVER_USED_GIB", "8")) * 2**30
-# a layer whose cases fail this many times in fresh workers: the rest is recorded, not run
+# a testlist entry whose cases fail this many times in fresh workers: the rest is recorded, not run
 _LAYER_FAILURES = 2
 
 
@@ -65,7 +64,8 @@ def _csv(s: str | None) -> list[str]:
 
 
 def _load_testlists(names: list[str] | None, directory: Path = TESTLIST_DIR) -> dict[str, list[dict]]:
-    """{testlist_name: [shape_dict, ...]}; all available by default."""
+    """{testlist name: [entry, ...]}; all available by default. An entry is {"type", "args",
+    "sources"}; one arg may be a list of values, one case each (op_registry.expand)."""
     available = {}
     for p in sorted(directory.rglob("*.json")):  # official/ and smoke/, or one flat staged dir
         if p.stem in available:
@@ -230,10 +230,11 @@ def main() -> int:
     world = parallel.world_size(split)
     testlists = _load_testlists(
         _csv(args.testlists) or _csv(os.environ.get("OPERATORX_TESTLISTS")) or None, args.testlist_dir)
-    # one split per run; other splits run in their own
-    cases = [(Op(type=shape["type"], args=shape["args"], backend=backend, sources=shape["sources"]), name)
-             for name, shapes in testlists.items() for shape in shapes
-             if parallel.normalize(shape["args"].get("parallel")) == split for backend in backends]
+    # one split per run; other splits run in their own. A case's layer is its testlist entry.
+    cases = [(Op(type=entry["type"], args=args, backend=backend, sources=entry["sources"]), name, f"{backend}|{name}|{i}")
+             for name, entries in testlists.items() for i, entry in enumerate(entries)
+             if parallel.normalize(entry["args"].get("parallel")) == split
+             for backend in backends for args in op_registry.expand(entry["type"], entry["args"])]
     print(f"[operatorx] platform={platform} cluster={cluster!r} parallel={split} backends={backends} "
           f"testlists={list(testlists)} -> {len(cases)} cases", flush=True)
 
@@ -258,8 +259,7 @@ def main() -> int:
     failures: dict[str, int] = {}  # per layer and implementation: cases that failed in fresh workers
     failed: dict[str, dict] = {}  # the row a layer reached that limit with
     last_layer = None
-    for op, testlist in cases:
-        layer = op.backend + layer_key(op.type, op.args)
+    for op, testlist, layer in cases:
         began = time.perf_counter()
         if layer in failed:
             row = {"status": failed[layer]["status"], "metrics": {},

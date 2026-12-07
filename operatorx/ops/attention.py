@@ -448,7 +448,7 @@ def _reference(module: str) -> dict:
             from importlib import import_module
             return getattr(import_module(f"operatorx.ops.attn.{module}"), name)(*args, **kwargs)
         return call
-    return {name: later(name) for name in ("weights", "inputs", "reference", "tolerance")}
+    return {name: later(name) for name in ("data", "reference", "tolerance")}
 
 
 for _spec in (
