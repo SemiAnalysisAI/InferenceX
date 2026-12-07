@@ -159,6 +159,12 @@ _KEY_WORDS = tuple(
         "token", "api_?key", "secret(?:_key)?", "passw(?:ord|d)",
     )
 )  # fmt: skip
+# The key words of both cases in a lowered ASCII text, where a match starts where it does in the
+# text. Fewer patterns than above, so fewer passes over the text.
+_LOWERED_KEY_WORDS = tuple(
+    re.compile(rf"{word}(?=[\\\"' \t=:])")
+    for word in ("token", "api_?key", "secret(?:_key)?", "access_key", "passw(?:ord|d)")
+)
 # The app's key lookbehinds, run forward over a window that ends at the key word. 160 characters
 # hold the longest key (24 for an escape, 99 for three lower-case segments, 10 for the word).
 _KEY_WINDOW = 160
@@ -292,10 +298,15 @@ def _assignment_at(text: str, start: int) -> re.Match[str] | None:
     return None
 
 
-def _secret_assignments(text: str) -> str:
+def _secret_assignments(text: str, lowered: str) -> str:
+    """The app's ``SECRET_ASSIGNMENT`` rule on ``text``, whose lowered form is ``lowered``."""
+    if text.isascii():
+        words = (word for pattern in _LOWERED_KEY_WORDS for word in pattern.finditer(lowered))
+    else:
+        words = (word for pattern in _KEY_WORDS for word in pattern.finditer(text))
     pieces: list[str] = []
     last = 0
-    for start in sorted(word.start() for pattern in _KEY_WORDS for word in pattern.finditer(text)):
+    for start in sorted(word.start() for word in words):
         if start < last:
             continue
         assignment = _assignment_at(text, start)
@@ -581,7 +592,7 @@ class _Redactor:
             text = _AUTHORIZATION.sub(lambda match: match["prefix"] + REDACTED, text)
         if "bearer" in lowered:
             text = _BEARER.sub(_bearer, text)
-        text = _secret_assignments(text)
+        text = _secret_assignments(text, lowered if text is original else text.lower())
         text = _SECRET_FLAG.sub(lambda match: _secret_value(match[0], match["value"]), text)
         text = _url_passwords(text)
         hinted = _EMAIL_HINT.search(text) is not None

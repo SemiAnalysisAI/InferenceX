@@ -26,6 +26,13 @@ def test_redact_text_leaves_its_own_output_unchanged(case):
     assert redact.redact_text(case["output"]) == case["output"]
 
 
+def test_redact_text_finds_keys_after_characters_that_lowercase_longer():
+    # "İ" lowercases to two characters, so a lowered text no longer lines up with the original.
+    text = "\u0130\u0130 MY_TOKEN=abcd1234efgh and token: Zx12345678\n"
+    expected = "\u0130\u0130 MY_TOKEN=***REDACTED*** and token: ***REDACTED***\n"
+    assert redact.redact_text(text) == expected
+
+
 def test_redact_text_stays_linear_on_long_runs_and_huge_lines():
     # An unbounded URL scheme and per-match line scans grew with the square of these.
     dotted = "a." * 20_000
