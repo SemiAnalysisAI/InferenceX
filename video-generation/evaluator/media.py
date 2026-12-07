@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 
-IMPLEMENTATION_VERSION = "1.1.0"
+IMPLEMENTATION_VERSION = "1.2.0"
 SILENCE_AMPLITUDE = 1e-4  # -80 dBFS sample threshold, also used for RMS presence.
 CLIPPING_AMPLITUDE = 1.0 - 1.0 / 32768.0
 FROZEN_MAE = 1.0 / 1024.0
@@ -128,12 +128,12 @@ def _validate_expected(expected: dict) -> None:
         if (
             not isinstance(encoding, dict)
             or encoding.get("video_codec") not in _DECODED_VIDEO_CODEC
-            or not all(
-                isinstance(encoding.get(key), str) for key in ("pixel_format", "audio_codec")
-            )
+            or not isinstance(encoding.get("pixel_format"), str)
+            or not isinstance(encoding.get("audio_codec", ""), str)
         ):
             raise ValueError(
-                "expected.encoding must name a known video encoder, a pixel format, and an audio codec"
+                "expected.encoding must name a known video encoder and a pixel format,"
+                " and any audio codec as a string"
             )
         if ("preset" in encoding or "crf" in encoding) and (
             encoding.get("preset") not in X264_PRESET_OPTIONS
@@ -569,15 +569,16 @@ def analyze_media(path: Path, expected: dict | None = None) -> dict:
                 "Decoded pixel format.",
             )
         )
-        checks.append(
-            _check(
-                "audio.codec",
-                audio.get("codec") == encoding["audio_codec"],
-                audio.get("codec"),
-                encoding["audio_codec"],
-                "Decoded audio codec.",
+        if "audio_codec" in encoding:
+            checks.append(
+                _check(
+                    "audio.codec",
+                    audio.get("codec") == encoding["audio_codec"],
+                    audio.get("codec"),
+                    encoding["audio_codec"],
+                    "Decoded audio codec.",
+                )
             )
-        )
         if "preset" in encoding:
             wanted = {
                 **X264_PRESET_OPTIONS[encoding["preset"]],

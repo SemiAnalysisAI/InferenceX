@@ -3,6 +3,11 @@
 ``python -m infx.results.redact PATH [PATH ...]`` rewrites text files, ``.gz`` files, and
 ``.tar.gz`` archives in place.
 
+Large texts are redacted in chunks of whole lines on a pool of ``INFX_REDACT_JOBS`` processes
+(default: up to 16 CPUs), with exactly the output of one pass over the whole text: each chunk starts
+from the JSON key context it assumes, and one whose assumption differs from the context the chunk
+before it ends with is redone from that context.
+
 The rules port ``packages/db/src/etl/log-redaction.ts`` from InferenceX-app, and both repositories
 test against the same vectors (``tests/results/redaction_vectors.json`` is a byte-for-byte copy of
 the app's ``log-redaction.vectors.json``). Only the standard library is used, because the result
@@ -14,10 +19,14 @@ what JavaScript's ``u`` and ``iu`` flags match, ASCII ``\\w``, ``\\d`` and ``\\b
 from __future__ import annotations
 
 import argparse
+import collections
+import concurrent.futures
 import contextlib
 import gzip
 import hashlib
+import io
 import ipaddress
+import multiprocessing
 import os
 import re
 import shutil
@@ -36,6 +45,11 @@ REDACTED = "***REDACTED***"
 _SNIFF_BYTES = 8192
 _SPOOL_BYTES = 64 * 1024 * 1024
 _BLOCK_BYTES = 1 << 20
+# Texts of at least _PARALLEL_BYTES are split into chunks of about _CHUNK_BYTES. A worker guesses
+# its chunk's starting context by redacting the whole lines in the _LOOKBACK_BYTES before it.
+_PARALLEL_BYTES = 32 << 20
+_CHUNK_BYTES = 16 << 20
+_LOOKBACK_BYTES = 1 << 20
 
 # JavaScript's \s, which also covers Unicode spaces that Python's ASCII \s leaves out.
 _SPACE = r"\t\n\v\f\r \xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
@@ -470,6 +484,23 @@ def _compact_context(context: str) -> str:
     return head + (_compact_rest(rest) if len(rest) > _CONTEXT_LIMIT else rest)
 
 
+def _same_context(guessed: str, actual: str) -> bool:
+    """Whether two contexts give every later lookup the same answer.
+
+    They agree up to the last quote, and their text after it compacts alike. The same text can
+    leave a different context string depending on where it was split into blocks, because
+    ``_compact_context`` only shortens the text after the last quote once it passes the limit.
+    """
+    if guessed == actual:
+        return True
+    if not guessed or not actual:
+        return False
+    last = guessed.rfind('"')
+    if last != actual.rfind('"') or guessed[: last + 1] != actual[: last + 1]:
+        return False
+    return _compact_rest(guessed[last + 1 :]) == _compact_rest(actual[last + 1 :])
+
+
 def _next_context(context: str, text: str) -> str:
     """``context + text`` from its second-to-last quote, which is all a later JSON key lookup reads.
 
@@ -619,6 +650,196 @@ def _redact_stream(
     return redactor.changed
 
 
+class _Workers:
+    """The worker pool shared by every file, started on first use."""
+
+    pool: concurrent.futures.Executor | None = None
+    jobs = 0
+    off = False  # for the rest of the run, after the pool failed
+    paused = False  # while a file is retried serially
+    used = False  # whether the current file got the pool
+
+    def executor(self) -> concurrent.futures.Executor | None:
+        if self.off or self.paused:
+            return None
+        if self.pool is None:
+            self.jobs = self.jobs or _jobs()
+            if self.jobs < 2:
+                return None
+            try:
+                self.pool = concurrent.futures.ProcessPoolExecutor(
+                    self.jobs, mp_context=multiprocessing.get_context("spawn")
+                )
+            except (OSError, NotImplementedError, ValueError) as error:
+                print(f"::warning::redaction workers could not start ({error}); redacting serially")
+                self.off = True
+                return None
+        self.used = True
+        return self.pool
+
+    def shutdown(self, *, off: bool = False) -> None:
+        if self.pool is not None:
+            self.pool.shutdown(cancel_futures=True)
+            self.pool = None
+        self.off |= off
+
+
+_WORKERS = _Workers()
+
+
+def _jobs() -> int:
+    """``INFX_REDACT_JOBS``, else the usable CPUs up to 16."""
+    value = os.environ.get("INFX_REDACT_JOBS", "").strip()
+    if value.isascii() and value.isdigit():
+        return max(1, int(value))
+    try:
+        return min(16, len(os.sched_getaffinity(0)))
+    except AttributeError:
+        return min(16, os.cpu_count() or 1)
+
+
+def _redact_file_or_serially(path: Path, digests: frozenset[str]) -> Outcome:
+    """``redact_file``, retried on the serial streaming path if the parallel path fails.
+
+    A broken or unusable pool stays off for the rest of the run; any other error, such as a full
+    disk or a corrupt file, is retried serially for this file only.
+    """
+    _WORKERS.used = False
+    try:
+        return redact_file(path, digests)
+    except (OSError, NotImplementedError, concurrent.futures.BrokenExecutor) as error:
+        if not _WORKERS.used:
+            raise
+        print(f"::warning::parallel redaction failed on {path} ({error}); retrying it serially")
+        _WORKERS.shutdown(off=not isinstance(error, OSError))
+    _WORKERS.paused = True
+    try:
+        return redact_file(path, digests)
+    finally:
+        _WORKERS.paused = False
+
+
+def _chunks(handle: IO[bytes], size: int) -> list[tuple[int, int]]:
+    """``[start, end)`` ranges of about ``_CHUNK_BYTES`` covering ``size`` bytes, cut after a ``\n``."""
+    bounds, start = [], 0
+    while start < size:
+        handle.seek(min(size, start + _CHUNK_BYTES))
+        while (line := handle.readline(_BLOCK_BYTES)) and not line.endswith(b"\n"):
+            pass
+        end = min(size, handle.tell())
+        bounds.append((start, end))
+        start = end
+    return bounds
+
+
+def _redact_range(
+    source: str, start: int, end: int, part: str, emails: bool, context: str | None
+) -> tuple[str, str, bool, bool, bool]:
+    """Redact bytes ``[start, end)`` of ``source`` into the file ``part``.
+
+    Starts from ``context``, or when it is None from the context left by the whole lines in the
+    ``_LOOKBACK_BYTES`` before ``start``. Returns the starting and ending contexts and the hinted,
+    emailed and changed flags.
+    """
+    with open(source, "rb") as handle, open(part, "wb") as sink:
+        if context is None:
+            begin = max(0, start - _LOOKBACK_BYTES)
+            handle.seek(begin)
+            window = handle.read(start - begin)
+            if begin:
+                window = window[window.find(b"\n") + 1 :]
+            guess = _Redactor(emails=emails)
+            guess.context = "\0" if begin else ""
+            guess.redact(window.decode("utf-8", "surrogateescape"))
+            context = guess.context
+        redactor = _Redactor(emails=emails)
+        redactor.context = context
+        handle.seek(start)
+        redactor.copy(io.BytesIO(handle.read(end - start)), sink)
+    return context, redactor.context, redactor.hinted, redactor.emailed, redactor.changed
+
+
+def _redact_chunks(
+    pool: concurrent.futures.Executor,
+    source: Path,
+    bounds: list[tuple[int, int]],
+    sink: IO[bytes],
+    parts: Path,
+    emails: bool,
+) -> tuple[bool, bool, bool]:
+    """Write ``source`` redacted to ``sink`` as one ``_Redactor.copy`` would; return its flags.
+
+    Up to two chunks per worker run ahead with guessed contexts. They are joined in order, and one
+    whose guess does not match the previous chunk's ending context is redone here from it.
+    """
+    pending: collections.deque = collections.deque()
+    window = 2 * max(1, _WORKERS.jobs)
+    flags = [False, False, False]
+    previous = ""
+    try:
+        for index, (start, end) in enumerate(bounds):
+            part = str(parts / str(index))
+            context = None if start else ""
+            future = pool.submit(_redact_range, str(source), start, end, part, emails, context)
+            pending.append((part, start, end, future))
+            while len(pending) >= window or (pending and index == len(bounds) - 1):
+                part, start, end, future = pending.popleft()
+                assumed, ended, *chunk = future.result()
+                if start and not _same_context(assumed, previous):
+                    _, ended, *chunk = _redact_range(
+                        str(source), start, end, part, emails, previous
+                    )
+                with open(part, "rb") as handle:
+                    shutil.copyfileobj(handle, sink, _BLOCK_BYTES)
+                Path(part).unlink()
+                flags = [a or b for a, b in zip(flags, chunk, strict=True)]
+                previous = ended
+    finally:
+        # Let running chunks finish before the part directory is removed.
+        for *_, future in pending:
+            future.cancel()
+        concurrent.futures.wait([future for *_, future in pending])
+    return flags[0], flags[1], flags[2]
+
+
+def _redact_path(
+    source: Path,
+    sink: IO[bytes],
+    wrap: Callable[
+        [IO[bytes]], contextlib.AbstractContextManager[IO[bytes]]
+    ] = contextlib.nullcontext,
+) -> bool:
+    """``_redact_stream`` of the file ``source``, in parallel chunks when it is large."""
+    size = source.stat().st_size
+    pool = _WORKERS.executor() if size >= _PARALLEL_BYTES else None
+    if pool is None:
+        with source.open("rb") as handle:
+            return _redact_stream(handle, sink, wrap)
+    with source.open("rb") as handle:
+        bounds = _chunks(handle, size)
+    sink_start = sink.tell()
+    with tempfile.TemporaryDirectory(dir=source.parent, prefix=".redact-") as parts:
+        for emails in (True, False):
+            sink.seek(sink_start)
+            sink.truncate()
+            with wrap(sink) as target:
+                hinted, emailed, changed = _redact_chunks(
+                    pool, source, bounds, target, Path(parts), emails
+                )
+            if hinted or not emailed:
+                break
+    return changed
+
+
+@contextlib.contextmanager
+def _scratch_copy(data: IO[bytes], directory: Path) -> Iterator[Path]:
+    """``data`` in a temporary file in ``directory``, with a short name whatever ``data`` is."""
+    with tempfile.NamedTemporaryFile(dir=directory, prefix=".redact-") as handle:
+        shutil.copyfileobj(data, handle, _BLOCK_BYTES)
+        handle.flush()
+        yield Path(handle.name)
+
+
 def _sha256(handle: IO[bytes]) -> str:
     digest = hashlib.sha256()
     for block in iter(lambda: handle.read(1 << 20), b""):
@@ -649,14 +870,39 @@ def _file_sha256(path: Path) -> str:
         return _sha256(handle)
 
 
-def _redact_member(data: IO[bytes], buffer: IO[bytes], digests: frozenset[str], label: str) -> bool:
-    """Write member ``data`` to ``buffer``, redacted unless binary or referenced by a digest."""
+def _redact_member(
+    data: IO[bytes],
+    buffer: IO[bytes],
+    digests: frozenset[str],
+    label: str,
+    size: int = 0,
+    scratch: Path | None = None,
+) -> bool:
+    """Write member ``data`` to ``buffer``, redacted unless binary or referenced by a digest.
+
+    A member of ``size`` at least ``_PARALLEL_BYTES`` is copied to ``scratch`` and redacted there
+    in parallel chunks.
+    """
     head = data.read(_SNIFF_BYTES)
     if b"\0" in head:
         buffer.write(head)
         shutil.copyfileobj(data, buffer)
         return False
     data.seek(0)
+    if scratch is not None and size >= _PARALLEL_BYTES and _WORKERS.executor() is not None:
+        with _scratch_copy(data, scratch) as plain:
+            if not _redact_path(plain, buffer):
+                return False
+            if not digests or _file_sha256(plain) not in digests:
+                return True
+            print(
+                f"::warning::left {label} unredacted because a JSON sha256 field records its digest"
+            )
+            buffer.seek(0)
+            buffer.truncate()
+            with plain.open("rb") as original:
+                shutil.copyfileobj(original, buffer, _BLOCK_BYTES)
+            return False
     if not digests:
         return _redact_stream(data, buffer)
     with tempfile.SpooledTemporaryFile(max_size=_SPOOL_BYTES) as original:
@@ -687,7 +933,9 @@ def _redact_tar(path: Path, sink: IO[bytes], digests: frozenset[str]) -> bool:
                 archive.addfile(member)
                 continue
             with tempfile.SpooledTemporaryFile(max_size=_SPOOL_BYTES) as buffer:
-                changed |= _redact_member(data, buffer, digests, f"{path}:{member.name}")
+                changed |= _redact_member(
+                    data, buffer, digests, f"{path}:{member.name}", member.size, path.parent
+                )
                 member.size = buffer.tell()
                 buffer.seek(0)
                 archive.addfile(member, buffer)
@@ -702,19 +950,23 @@ def redact_file(path: Path, digests: frozenset[str]) -> Outcome:
         with gzip.open(path, "rb") as source:
             if b"\0" in source.read(_SNIFF_BYTES):
                 return "unchanged"
+            # The first member's mtime, read before a later member's header can replace it.
+            mtime = source.mtime
             source.seek(0)
 
             def compress(sink: IO[bytes]) -> gzip.GzipFile:
                 return gzip.GzipFile(
-                    filename=path.name, mode="wb", fileobj=sink, compresslevel=6, mtime=source.mtime
+                    filename=path.name, mode="wb", fileobj=sink, compresslevel=6, mtime=mtime
                 )
 
-            return _replace(path, lambda sink: _redact_stream(source, sink, compress), digests)
+            if path.stat().st_size * 4 < _PARALLEL_BYTES or _WORKERS.executor() is None:
+                return _replace(path, lambda sink: _redact_stream(source, sink, compress), digests)
+            with _scratch_copy(source, path.parent) as plain:
+                return _replace(path, lambda sink: _redact_path(plain, sink, compress), digests)
     with path.open("rb") as source:
         if b"\0" in source.read(_SNIFF_BYTES):
             return "unchanged"
-        source.seek(0)
-        return _replace(path, lambda sink: _redact_stream(source, sink), digests)
+    return _replace(path, lambda sink: _redact_path(path, sink), digests)
 
 
 def _files(paths: Iterable[Path]) -> list[Path]:
@@ -737,9 +989,19 @@ def _files(paths: Iterable[Path]) -> list[Path]:
     return list(found)
 
 
-def _scan_digests(lines: Iterable[bytes], digests: set[str]) -> None:
-    for line in lines:
-        digests.update(match.group(1).decode().lower() for match in _DIGEST_FIELD.finditer(line))
+def _scan_digests(stream: IO[bytes], digests: set[str]) -> None:
+    """Add the ``*sha256`` values of ``stream``, matched line by line.
+
+    Only blocks that hold ``sha256`` in any case are split into lines, so a large JSON file without
+    digests is read at memory speed.
+    """
+    for block in _blocks(stream):
+        if b"sha256" not in block.lower():
+            continue
+        for line in block.split(b"\n"):
+            digests.update(
+                match.group(1).decode().lower() for match in _DIGEST_FIELD.finditer(line)
+            )
 
 
 def _collect_digests(path: Path, digests: set[str]) -> None:
@@ -774,17 +1036,21 @@ def main(argv: list[str] | None = None) -> int:
     files = _files(args.paths)
     digests = _referenced_digests(files)
     outcomes: Counter[str] = Counter()
-    for path in files:
-        try:
-            outcome = redact_file(path, digests)
-        except (OSError, EOFError, ValueError, tarfile.TarError, zlib.error) as error:
-            print(f"::warning::could not redact {path}: {error}")
-            continue
-        outcomes[outcome] += 1
-        if outcome == "guarded":
-            print(
-                f"::warning::left {path} unredacted because a JSON sha256 field records its digest"
-            )
+    try:
+        for path in files:
+            try:
+                outcome = _redact_file_or_serially(path, digests)
+            except (OSError, EOFError, ValueError, tarfile.TarError, zlib.error) as error:
+                print(f"::warning::could not redact {path}: {error}")
+                continue
+            outcomes[outcome] += 1
+            if outcome == "guarded":
+                print(
+                    f"::warning::left {path} unredacted because a JSON sha256 field records its"
+                    " digest"
+                )
+    finally:
+        _WORKERS.shutdown()
     print(
         f"Redaction scanned {len(files)} files, changed {outcomes['changed']}, "
         f"skipped {outcomes['guarded']} referenced by a sha256 digest"
@@ -793,4 +1059,8 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    # Run the importable module's main, so the functions spawned workers unpickle resolve to
+    # infx.results.redact rather than to this __main__ copy.
+    import importlib
+
+    sys.exit(importlib.import_module("infx.results.redact").main())

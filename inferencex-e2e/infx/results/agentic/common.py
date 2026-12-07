@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import statistics
+from collections import defaultdict
 from collections.abc import Callable, Iterable
 from typing import Any
 
@@ -132,6 +133,11 @@ def series_stat(
     return None
 
 
+# Ranks that shard one engine each export a copy of its series (SGLang does so under
+# --enable-metrics-for-all-schedulers); dp_rank, engine and endpoint name separate engines.
+_SHARD_RANK_LABELS = frozenset({"tp_rank", "pp_rank", "ep_rank", "moe_ep_rank"})
+
+
 def sum_stat(
     metrics: dict[str, dict[str, Any]],
     metric_names: str | list[str],
@@ -139,18 +145,24 @@ def sum_stat(
     preferred_keys: tuple[str, ...] = ("total", "sum", "max", "avg"),
     series_filter: Callable[[dict[str, Any]], bool] | None = None,
 ) -> float | None:
-    """Sum the preferred stat over matching series of ``metric_names``, or None when none has one."""
-    total = 0.0
-    found = False
-    for series in metric_series(metrics, metric_names):
-        if series_filter is not None and not series_filter(series):
-            continue
-        value = series_stat(series, preferred_keys)
-        if value is None:
-            continue
-        total += value
-        found = True
-    return total if found else None
+    """Sum the preferred stat over engines of ``metric_names``, or None when no series has one."""
+    names = [metric_names] if isinstance(metric_names, str) else metric_names
+    engines: defaultdict[tuple[Any, ...], list[float]] = defaultdict(list)
+    for name in names:
+        for series in metric_series(metrics, name):
+            if series_filter is not None and not series_filter(series):
+                continue
+            value = series_stat(series, preferred_keys)
+            if value is None:
+                continue
+            labels = series.get("labels")
+            identity = frozenset(
+                (label, str(raw))
+                for label, raw in (labels.items() if isinstance(labels, dict) else ())
+                if label not in _SHARD_RANK_LABELS
+            )
+            engines[name, series.get("endpoint_url"), identity].append(value)
+    return sum(statistics.mean(values) for values in engines.values()) if engines else None
 
 
 def gauge_stat(
@@ -200,11 +212,14 @@ def sum_by_label(
     label_keys: str | list[str],
     *,
     preferred_keys: tuple[str, ...] = ("total", "sum", "max", "avg"),
+    series_filter: Callable[[dict[str, Any]], bool] | None = None,
 ) -> dict[str, float]:
     """Sum the preferred stat of ``metric_names`` grouped by the first present label among ``label_keys``."""
     keys = [label_keys] if isinstance(label_keys, str) else label_keys
     out: dict[str, float] = {}
     for series in metric_series(metrics, metric_names):
+        if series_filter is not None and not series_filter(series):
+            continue
         labels = series.get("labels")
         if not isinstance(labels, dict):
             continue

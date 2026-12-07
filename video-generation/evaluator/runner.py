@@ -1,9 +1,4 @@
-"""Auditable serial and closed-loop serving client for an operator-managed video endpoint.
-
-This module does not launch a server, download weights, verify server identity,
-or contact MiniMax's paid API. ``preview_plan`` is network-free; ``run_plan``
-submits real requests to the explicitly supplied endpoint. Local HTTP fixtures
-can exercise that transport, but are not evidence of model inference.
+"""Closed-loop client for the CI-launched SGLang / vLLM-Omni video endpoint.
 
 Protocol implementations were inspected at SGLang 253020450290328e9deb307eece1e402fa17f35e
 and vLLM-Omni eb11446b7f2e30ca582f8aff3afe12e9a2e66f6c. They are deliberately
@@ -21,7 +16,6 @@ import os
 import platform
 import re
 import socket
-import ssl
 import statistics
 import threading
 import time
@@ -34,13 +28,12 @@ from typing import Any
 
 from specs.video_spec import canonical_json_bytes, schema_version
 
+from . import serving as serving_module
 from .media import X264_PRESET_OPTIONS
-from .serving import settings as serving_settings, summarize as serving_summary
 
 
 H3_MODEL_ID = "MiniMaxAI/MiniMax-H3"
 WAN22_MODEL_ID = "Wan-AI/Wan2.2-T2V-A14B-Diffusers"
-RUNTIMES = {"sglang", "vllm-omni"}
 MAX_JSON_BYTES = 1024 * 1024
 MAX_MEDIA_BYTES = 512 * 1024 * 1024
 MAX_SLOTS = 10000
@@ -54,7 +47,6 @@ _FAILED_STATUSES = {"failed", "cancelled", "canceled"}
 _TERMINAL_STATUSES = _FAILED_STATUSES | {"completed", "succeeded", "success"}
 _CHUNK_BYTES = 64 * 1024
 _ERROR_EXCERPT_CHARS = 300
-_PAID_MINIMAX_DOMAINS = ("minimax.io", "minimaxi.com")
 _EVENT_LOCK = threading.Lock()
 _CASE_FIELDS = {"case_id", "prompt", "seed", "requires_motion", "requires_sound"}
 _GENERATION_CONTROLS = {
@@ -94,17 +86,18 @@ _WAN22_CONTROLS = {
     "flow_shift",
     "negative_prompt",
 }
-_WAN22_CELL = {"width": 832, "height": 480, "frame_count": 81, "fps": 16}
+_WAN22_CELLS = (
+    {"width": 832, "height": 480, "frame_count": 81, "fps": 16},
+    {"width": 1280, "height": 720, "frame_count": 81, "fps": 16},
+)
 # SGLang 297e54fd accepts both as request fields, but its Wan pipeline reads the shift from
 # --flow-shift and the boundary from the checkpoint's model_index.json, so the launch binds them.
 SGLANG_WAN22_SERVER_CONTROLS = ("boundary_ratio", "flow_shift")
 # SGLang has no crf field; it encodes with crf = int((1 - output_compression / 100) * 51).
 SGLANG_OUTPUT_COMPRESSION = {18: 63}
 # vLLM-Omni v0.32.0 delivers Wan2.2 at libx264 ultrafast CRF 18; SGLang defaults to fast CRF 25.
-_SGLANG_WAN22_ENCODING = {
-    "x264_preset": "ultrafast",
-    "output_compression": SGLANG_OUTPUT_COMPRESSION[18],
-}
+# A schema 1 Wan2.2 plan declares no encoding, so SGLang requests vLLM-Omni's.
+_WAN22_SCHEMA_1_ENCODING = {"preset": "ultrafast", "crf": 18}
 
 
 def _digest(value: Any) -> str:
@@ -183,6 +176,20 @@ def requested_encoding(plan: dict[str, Any]) -> dict[str, Any] | None:
     return plan["fairness"]["encoding"] if schema_version(plan) == 2 else None
 
 
+def _sglang_encoding(encoding: dict[str, Any]) -> dict[str, Any]:
+    if encoding["crf"] not in SGLANG_OUTPUT_COMPRESSION:
+        raise ValueError(f"SGLang cannot request CRF {encoding['crf']}")
+    return {
+        "x264_preset": encoding["preset"],
+        "output_compression": SGLANG_OUTPUT_COMPRESSION[encoding["crf"]],
+    }
+
+
+def _vllm_omni_codec_options(encoding: dict[str, Any]) -> dict[str, str]:
+    # vLLM-Omni v0.32.0's video response encoder applies these over crf 18 for every model.
+    return {"preset": encoding["preset"], "crf": str(encoding["crf"])}
+
+
 def _case(case: Any, name: str) -> None:
     if not isinstance(case, dict) or set(case) != _CASE_FIELDS:
         raise ValueError(f"{name} must declare exactly {sorted(_CASE_FIELDS)}")
@@ -224,8 +231,11 @@ def _h3_generation(generation: dict[str, Any]) -> None:
 def _wan22_generation(generation: dict[str, Any]) -> None:
     if set(generation) != _WAN22_CONTROLS:
         raise ValueError(f"Wan2.2 generation must declare exactly {sorted(_WAN22_CONTROLS)}")
-    if any(generation[key] != value for key, value in _WAN22_CELL.items()):
-        raise ValueError("this runner supports the Wan2.2 832x480 16 fps 81-frame cell")
+    cell = {key: generation[key] for key in ("width", "height", "frame_count", "fps")}
+    if cell not in _WAN22_CELLS:
+        raise ValueError(
+            "this runner supports the Wan2.2 832x480 and 1280x720 16 fps 81-frame cells"
+        )
     _positive(
         generation["num_inference_steps"],
         "generation.num_inference_steps",
@@ -261,8 +271,6 @@ def validate_plan(plan: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("model_revision must be an immutable 40-character commit")
     if schema_version(frozen) not in (1, 2):
         raise ValueError("schema_version must be 1 or 2")
-    if frozen["model_id"] == WAN22_MODEL_ID and schema_version(frozen) != 1:
-        raise ValueError("Wan2.2 plans use schema 1; schema 2 fairness is H3-specific")
     if schema_version(frozen) == 2:
         fairness = frozen.get("fairness")
         encoding = fairness.get("encoding") if isinstance(fairness, dict) else None
@@ -343,10 +351,13 @@ def _wan22_payload(plan: dict[str, Any], slot: dict[str, Any], runtime: str) -> 
         "negative_prompt": generation["negative_prompt"],
         "num_outputs_per_prompt": 1,
     }
+    encoding = requested_encoding(plan)
     if runtime == "sglang":
         for control in SGLANG_WAN22_SERVER_CONTROLS:
             del request[control]
-        request |= _SGLANG_WAN22_ENCODING
+        request |= _sglang_encoding(encoding or _WAN22_SCHEMA_1_ENCODING)
+    elif encoding:
+        request["extra_params"] = {"video_codec_options": _vllm_omni_codec_options(encoding)}
     return request
 
 
@@ -378,10 +389,7 @@ def _payload(plan: dict[str, Any], slot: dict[str, Any], runtime: str) -> dict[s
             "audio_flow_shift": generation["audio_flow_shift"],
         }
         if encoding:
-            if encoding["crf"] not in SGLANG_OUTPUT_COMPRESSION:
-                raise ValueError(f"SGLang cannot request CRF {encoding['crf']}")
-            request["x264_preset"] = encoding["preset"]
-            request["output_compression"] = SGLANG_OUTPUT_COMPRESSION[encoding["crf"]]
+            request |= _sglang_encoding(encoding)
         return request
     extra = {
         "task": "t2va",
@@ -389,7 +397,7 @@ def _payload(plan: dict[str, Any], slot: dict[str, Any], runtime: str) -> dict[s
         "audio_flow_shift": generation["audio_flow_shift"],
     }
     if encoding:
-        extra["video_codec_options"] = {"preset": encoding["preset"], "crf": str(encoding["crf"])}
+        extra["video_codec_options"] = _vllm_omni_codec_options(encoding)
     return {
         **common,
         "width": generation["width"],
@@ -418,25 +426,8 @@ def _provider_metrics(reply: dict[str, Any]) -> dict[str, float] | None:
     return metrics or None
 
 
-def preview_plan(plan: dict[str, Any], *, runtime: str = "sglang") -> dict[str, Any]:
-    """Return exact semantic payloads and counts, with no disk/network effects."""
-    if runtime not in RUNTIMES:
-        raise ValueError("runtime must be sglang or vllm-omni")
-    frozen = validate_plan(plan)
-    return {
-        "evidence_kind": "request_preview_no_generation",
-        "plan_id": frozen["plan_id"],
-        "plan_sha256": _digest(frozen),
-        "runtime": runtime,
-        "measurement_count": len(frozen["cases"]) * frozen["repetitions"],
-        "warmup_count": frozen["warmup_runs"],
-        "total_requests": len(frozen["cases"]) * frozen["repetitions"] + frozen["warmup_runs"],
-        "slots": [{**slot, "request": _payload(frozen, slot, runtime)} for slot in _slots(frozen)],
-    }
-
-
 class _RequestError(RuntimeError):
-    """A locally composed message; HTTP error bodies appear only as redacted excerpts."""
+    """A locally composed message; HTTP error bodies appear only as bounded excerpts."""
 
 
 def _endpoint(value: str) -> tuple[str, urllib.parse.SplitResult, str]:
@@ -444,9 +435,9 @@ def _endpoint(value: str) -> tuple[str, urllib.parse.SplitResult, str]:
         parts = urllib.parse.urlsplit(value)
         port = parts.port
     except (TypeError, ValueError) as exc:
-        raise ValueError("endpoint must be a valid absolute HTTP(S) base URL") from exc
+        raise ValueError("endpoint must be a valid absolute HTTP base URL") from exc
     if (
-        parts.scheme not in {"http", "https"}
+        parts.scheme != "http"
         or not parts.hostname
         or parts.username is not None
         or parts.password is not None
@@ -455,12 +446,7 @@ def _endpoint(value: str) -> tuple[str, urllib.parse.SplitResult, str]:
         or any(char.isspace() for char in value)
     ):
         raise ValueError(
-            "endpoint requires HTTP(S) and may not include credentials, query, or fragment"
-        )
-    host = parts.hostname.lower().rstrip(".")
-    if any(host == domain or host.endswith("." + domain) for domain in _PAID_MINIMAX_DOMAINS):
-        raise ValueError(
-            "the MVP runner supports operator-managed endpoints, not the paid hosted MiniMax API"
+            "endpoint requires HTTP and may not include credentials, query, or fragment"
         )
     if port is not None and not 1 <= port <= 65535:
         raise ValueError("endpoint port is invalid")
@@ -507,7 +493,6 @@ def _open_response(
     path: str,
     *,
     deadline: float,
-    credential: str | None,
     body: bytes | None = None,
     content_type: str | None = None,
 ) -> tuple[http.client.HTTPConnection, http.client.HTTPResponse, threading.Timer]:
@@ -525,7 +510,7 @@ def _open_response(
             result.append(
                 socket.getaddrinfo(
                     parts.hostname,
-                    parts.port or (443 if parts.scheme == "https" else 80),
+                    parts.port or 80,
                     type=socket.SOCK_STREAM,
                 )
             )
@@ -539,8 +524,7 @@ def _open_response(
         raise TimeoutError("endpoint DNS resolution timed out")
     if not result[0]:
         raise _RequestError("endpoint DNS resolution failed")
-    cls = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
-    connection = cls(
+    connection = http.client.HTTPConnection(
         parts.hostname, parts.port, timeout=min(SOCKET_TIMEOUT_SECONDS, _remaining(deadline))
     )
     connected_socket = None
@@ -572,25 +556,15 @@ def _open_response(
     timer.daemon = True
     timer.start()
     try:
-        if parts.scheme == "https":
-            # Use system trust roots and hostname verification, never disable TLS.
-            context = ssl.create_default_context()
-            context.minimum_version = ssl.TLSVersion.TLSv1_2
-            connection.sock = context.wrap_socket(connected_socket, server_hostname=parts.hostname)
-            connected_socket = connection.sock
         connection.sock.settimeout(min(SOCKET_TIMEOUT_SECONDS, _remaining(deadline)))
         headers = {"Accept": "application/json, video/mp4", "User-Agent": "vgbench-mvp/0.1.0"}
         if content_type:
             headers["Content-Type"] = content_type
-        if credential:
-            headers["Authorization"] = "Bearer " + credential
         connection.request(method, path, body=body, headers=headers)
         response = connection.getresponse()
         if not 200 <= response.status < 300:
-            body = response.read(_ERROR_EXCERPT_CHARS + len(credential or ""))
+            body = response.read(_ERROR_EXCERPT_CHARS)
             text = body.decode("utf-8", "replace")
-            if credential:
-                text = text.replace(credential, "[redacted]")
             text = " ".join("".join(c if c.isprintable() else " " for c in text).split())
             raise _RequestError(
                 f"{method} received HTTP {response.status}: {text[:_ERROR_EXCERPT_CHARS]}"
@@ -608,7 +582,6 @@ def _transfer(
     path: str,
     *,
     deadline: float,
-    credential: str | None,
     body: bytes | None = None,
     content_type: str | None = None,
     destination: Path | None = None,
@@ -618,7 +591,6 @@ def _transfer(
         method,
         path,
         deadline=deadline,
-        credential=credential,
         body=body,
         content_type=content_type,
     )
@@ -768,12 +740,10 @@ def run_plan(
     runtime_revision: str,
     hardware_label: str,
     timeout_seconds: float = 3600,
-    api_key_env: str | None = None,
-    serving_concurrency: int | None = None,
-    delivery_deadline_seconds: float | None = None,
+    serving_concurrency: int,
     numerical_identity: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Execute a serial or explicit closed-loop run, retaining every outcome.
+    """Execute a closed-loop run, retaining every outcome.
 
     ``completed`` counts completed downloads/analyses; ``valid`` additionally
     requires media-contract success. ``failed = scheduled - valid`` includes
@@ -785,10 +755,7 @@ def run_plan(
     job from violating the declared concurrency, remaining slots are not submitted.
     Native media decoding observes a cooperative, not preemptive, deadline.
     """
-    frozen = validate_plan(plan)
-    serving = serving_settings(serving_concurrency, delivery_deadline_seconds)
-    if runtime not in RUNTIMES:
-        raise ValueError("runtime must be sglang or vllm-omni")
+    serving = serving_module.settings(serving_concurrency)
     for field, value in (
         ("runtime_revision", runtime_revision),
         ("hardware_label", hardware_label),
@@ -803,29 +770,17 @@ def run_plan(
             raise ValueError(
                 "numerical_identity must contain a complete matching server configuration"
             )
-        canonical_json_bytes(numerical_identity)
-    if runtime == "sglang" and frozen["model_id"] == WAN22_MODEL_ID:
+    if runtime == "sglang" and plan["model_id"] == WAN22_MODEL_ID:
         # These requests omit the shift, so only the recorded launch shows which one was served.
         if numerical_identity is None or (
-            sglang_flow_shift(numerical_identity["server_argv"])
-            != frozen["generation"]["flow_shift"]
+            sglang_flow_shift(numerical_identity["server_argv"]) != plan["generation"]["flow_shift"]
         ):
             raise ValueError(
                 "SGLang Wan2.2 runs need a sealed server launch whose --flow-shift equals the plan"
             )
     _positive(timeout_seconds, "timeout_seconds", maximum=86400)
     safe_endpoint, parts, api_path = _endpoint(endpoint)
-    credential = None
-    if api_key_env:
-        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", api_key_env):
-            raise ValueError("api_key_env must be an environment-variable name")
-        credential = os.environ.get(api_key_env)
-        if not credential or any(char in credential for char in "\r\n"):
-            raise ValueError("configured API-key environment variable is missing or invalid")
-        if parts.scheme != "https" and parts.hostname not in {"127.0.0.1", "::1", "localhost"}:
-            raise ValueError("authenticated non-loopback endpoints require HTTPS")
-    # Resolve dependency availability before generating anything or creating a
-    # run directory. The analyzer is imported lazily so preview is lightweight.
+    # Resolve dependency availability before generating anything or creating a run directory.
     import av
     import numpy
     from .media import IMPLEMENTATION_VERSION, __file__ as media_source_file, analyze_media
@@ -840,21 +795,21 @@ def run_plan(
         },
     }
 
-    slots = _slots(frozen)
-    payloads = {slot["slot_id"]: _payload(frozen, slot, runtime) for slot in slots}
-    encoding = requested_encoding(frozen)
+    slots = _slots(plan)
+    payloads = {slot["slot_id"]: _payload(plan, slot, runtime) for slot in slots}
+    encoding = requested_encoding(plan)
     directory = Path(output_dir)
     directory.mkdir(parents=True, exist_ok=False)
     (directory / "artifacts").mkdir()
     (directory / "requests").mkdir()
-    plan_sha256 = _digest(frozen)
-    _write_json(directory / "plan.json", frozen, exclusive=True)
+    plan_sha256 = _digest(plan)
+    _write_json(directory / "plan.json", plan, exclusive=True)
     configuration: dict[str, Any] = {
         "runtime": runtime,
         "runtime_revision": runtime_revision,
         "hardware_label": hardware_label,
-        "model_id": frozen["model_id"],
-        "model_revision": frozen["model_revision"],
+        "model_id": plan["model_id"],
+        "model_revision": plan["model_revision"],
         "endpoint": safe_endpoint,
         "identity_verification": "operator_declared",
         "plan_sha256": plan_sha256,
@@ -879,44 +834,36 @@ def run_plan(
     }
     if numerical_identity is not None:
         configuration["numerical_identity"] = numerical_identity
-    if serving:
-        from . import serving as serving_module
-
-        configuration["serving"] = serving
-        configuration["serving_source_sha256"] = hashlib.sha256(
-            Path(serving_module.__file__).read_bytes()
-        ).hexdigest()
+    configuration["serving"] = serving
+    configuration["serving_source_sha256"] = hashlib.sha256(
+        Path(serving_module.__file__).read_bytes()
+    ).hexdigest()
     configuration["configuration_sha256"] = _digest(configuration)
     _write_json(directory / "configuration.json", configuration, exclusive=True)
-    scheduled = len(frozen["cases"]) * frozen["repetitions"]
+    scheduled = len(plan["cases"]) * plan["repetitions"]
     run: dict[str, Any] = {
         "bundle_version": "0.1.0",
         "bundle_type": "mvp_run",
         "run_id": "video-" + uuid.uuid4().hex,
-        "plan_id": frozen["plan_id"],
+        "plan_id": plan["plan_id"],
         "plan_sha256": plan_sha256,
-        "plan": frozen,
+        "plan": plan,
         "configuration": configuration,
         "evidence_kind": "operator_endpoint",
         "started_at": _timestamp(),
         "finished_at": None,
         "status": "partial",
         "measurement": {
-            "boundary": "submit_to_validated_media",
-            "concurrency": 1,
-            "warmup_runs": frozen["warmup_runs"],
+            "boundary": "submit_to_downloaded_media",
+            "concurrency": serving["concurrency"],
+            "warmup_runs": plan["warmup_runs"],
             "wall_seconds": 0.0,
         },
         "records": [],
         "summary": _summary([], scheduled, 0.0),
     }
-    if serving:
-        run["measurement"].update(
-            boundary="submit_to_downloaded_media", concurrency=serving["concurrency"]
-        )
     journal = directory / "events.jsonl"
     _write_json(directory / "run.json", run)
-    measured_start = None
     abort_reason = None
     abort_code = "not_started_after_uncertain_remote_completion"
     interrupted = None
@@ -944,11 +891,11 @@ def run_plan(
     def attempt(slot: dict, *, defer_validation: bool = False) -> dict:
         nonlocal abort_reason, interrupted
         expected = {
-            **frozen["generation"],
+            **plan["generation"],
             "requires_motion": slot["requires_motion"],
             "requires_sound": slot["requires_sound"],
             "requires_picture": True,
-            "audio_required": frozen["model_id"] != WAN22_MODEL_ID,
+            "audio_required": plan["model_id"] != WAN22_MODEL_ID,
         }
         expected["duration_seconds"] = expected["frame_count"] / expected["fps"]
         if encoding:
@@ -1011,7 +958,6 @@ def run_plan(
                     "POST",
                     api_path,
                     deadline=deadline,
-                    credential=credential,
                     body=body,
                     content_type=content_type,
                 )
@@ -1058,7 +1004,6 @@ def run_plan(
                         "GET",
                         api_path + "/" + identifier,
                         deadline=deadline,
-                        credential=credential,
                     )
                 artifact = directory / "artifacts" / (slot["slot_id"] + ".mp4")
                 record["sha256"] = _transfer(
@@ -1066,7 +1011,6 @@ def run_plan(
                     "GET",
                     api_path + "/" + identifier + "/content",
                     deadline=deadline,
-                    credential=credential,
                     destination=artifact,
                 )
                 record["artifact_path"] = artifact.relative_to(directory).as_posix()
@@ -1109,76 +1053,63 @@ def run_plan(
             _event(journal, "attempt_finished", record=record)
         run["records"].append(record)
         run["records"].sort(key=lambda item: order[item["slot_id"]])
-        if not serving:
-            run["measurement"]["wall_seconds"] = (
-                max(0.0, time.monotonic() - measured_start) if measured_start is not None else 0.0
-            )
         run["summary"] = _summary(run["records"], scheduled, run["measurement"]["wall_seconds"])
         _write_json(directory / "run.json", run)
 
-    serial_slots = slots if not serving else [slot for slot in slots if slot["phase"] == "warmup"]
-    for slot in serial_slots:
-        if slot["phase"] == "measurement" and measured_start is None:
-            measured_start = time.monotonic()
+    warmups = [slot for slot in slots if slot["phase"] == "warmup"]
+    for slot in warmups:
         record = attempt(slot)
-        if slot["phase"] == "warmup" and not (
-            record["status"] == "succeeded" and record["media"]["valid"] is True
-        ):
+        if not (record["status"] == "succeeded" and record["media"]["valid"] is True):
             abort_reason = abort_reason or "warmup failed technical media contract"
             abort_code = "not_started_after_failed_warmup"
         retain(record)
-    if serving:
-        measured_start = time.monotonic()
-        run["measurement"]["start_monotonic_seconds"] = measured_start
-        # Keep CPU validation off transport workers so it cannot throttle offered concurrency.
-        with ThreadPoolExecutor(max_workers=serving["concurrency"]) as pool:
-            futures = [
-                pool.submit(attempt, slot, defer_validation=True)
-                for slot in slots
-                if slot["phase"] == "measurement"
-            ]
-            pending = set(futures)
-            while pending:
-                try:
-                    done, _ = wait(pending, timeout=0.1, return_when=FIRST_COMPLETED)
-                    for future in done:
-                        pending.remove(future)
-                        record = future.result()
-                        if record["outcome"] == "downloaded":
-                            try:
-                                _event(journal, "validation_started", slot_id=record["slot_id"])
-                                validate_media(record, time.monotonic() + timeout_seconds)
-                            except (Exception, KeyboardInterrupt) as exc:
-                                record["error"] = _safe_error(exc)
-                                record["outcome"] = (
-                                    "timed_out"
-                                    if isinstance(exc, (TimeoutError, socket.timeout))
-                                    else "validation_error"
-                                )
-                                if isinstance(exc, KeyboardInterrupt):
-                                    record["outcome"] = "interrupted"
-                                    interrupted, abort_reason = exc, record["error"]
-                                    stop.set()
-                        retain(record)
-                except KeyboardInterrupt as exc:
-                    interrupted, abort_reason = exc, "interrupted by operator"
-                    stop.set()
-        end = max(
-            (
-                r.get("timing_window", {}).get("transport_end_monotonic_seconds", measured_start)
-                for r in run["records"]
-                if r["phase"] == "measurement"
-            ),
-            default=measured_start,
-        )
-        if end == measured_start:
-            end = time.monotonic()
-        run["measurement"].update(end_monotonic_seconds=end, wall_seconds=end - measured_start)
-        run["serving"] = serving_summary(run)
-    else:
-        run["measurement"]["wall_seconds"] = (
-            max(0.0, time.monotonic() - measured_start) if measured_start is not None else 0.0
-        )
+    measured_start = time.monotonic()
+    run["measurement"]["start_monotonic_seconds"] = measured_start
+    # Keep CPU validation off transport workers so it cannot throttle offered concurrency.
+    with ThreadPoolExecutor(max_workers=serving["concurrency"]) as pool:
+        futures = [
+            pool.submit(attempt, slot, defer_validation=True)
+            for slot in slots
+            if slot["phase"] == "measurement"
+        ]
+        pending = set(futures)
+        while pending:
+            try:
+                done, _ = wait(pending, timeout=0.1, return_when=FIRST_COMPLETED)
+                for future in done:
+                    pending.remove(future)
+                    record = future.result()
+                    if record["outcome"] == "downloaded":
+                        try:
+                            _event(journal, "validation_started", slot_id=record["slot_id"])
+                            validate_media(record, time.monotonic() + timeout_seconds)
+                        except (Exception, KeyboardInterrupt) as exc:
+                            record["error"] = _safe_error(exc)
+                            record["outcome"] = (
+                                "timed_out"
+                                if isinstance(exc, (TimeoutError, socket.timeout))
+                                else "validation_error"
+                            )
+                            if isinstance(exc, KeyboardInterrupt):
+                                record["outcome"] = "interrupted"
+                                interrupted, abort_reason = exc, record["error"]
+                                stop.set()
+                    retain(record)
+            except KeyboardInterrupt as exc:
+                interrupted, abort_reason = exc, "interrupted by operator"
+                stop.set()
+    end = max(
+        (
+            r.get("timing_window", {}).get("transport_end_monotonic_seconds", measured_start)
+            for r in run["records"]
+            if r["phase"] == "measurement"
+        ),
+        default=measured_start,
+    )
+    if end == measured_start:
+        end = time.monotonic()
+    run["measurement"].update(end_monotonic_seconds=end, wall_seconds=end - measured_start)
+    run["serving"] = serving_module.summarize(run)
     wall = run["measurement"]["wall_seconds"]
     warmup_records = [record for record in run["records"] if record["phase"] == "warmup"]
     run["measurement"]["warmup_qualified"] = bool(warmup_records) and all(

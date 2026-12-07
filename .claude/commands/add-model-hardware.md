@@ -50,7 +50,7 @@ sed -n '/def select_recipe/,/^def runtime_arguments/p' inferencex-e2e/infx/srt_s
 - **Read multiple sibling recipes** end-to-end for the exact engine args, env vars and serve shape (`VLLM_*`,
   `SGLANG_*`, device mapping, download/cache handling, `--enforce-eager` vs graph capture,
   KV-cache dtype, attention/MoE backend, parsers, `setup_script`). These are the truth for each runner.
-- **Compare several master-config search spaces** (e.g. `dsr1`, `qwen3.5`, the same model on a
+- **Compare several master-config search spaces** (e.g. `dsr1`, `glm5.2`, the same model on a
   sibling SKU) to choose `{tp, ep, dp-attn} × concurrency` combos that fit *this* hardware's
   memory. Small-memory SKUs like h100/mi300x go TP8-only, while bigger SKUs add tp4/tp2/DEP.
 - **Internalize the fixed-seq-len nuances from the existing configs**: `8k1k` runs do **not**

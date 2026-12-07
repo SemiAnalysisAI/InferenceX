@@ -11,7 +11,13 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 from infx.srt_slurm import single_node
-from infx.srt_slurm.single_node import main, runtime_arguments, select_recipe, submission_fields
+from infx.srt_slurm.single_node import (
+    accepted_job_fields,
+    main,
+    runtime_arguments,
+    select_recipe,
+    submission_fields,
+)
 from infx.srt_slurm.synthetic_acceptance import Planned, plan_commands
 from infx.srt_slurm.variants import expand_variants
 
@@ -446,13 +452,63 @@ JSON = st.recursive(
 
 
 @settings(max_examples=30, suppress_health_check=[HealthCheck.function_scoped_fixture])
-@given(record=JSON.filter(lambda value: not isinstance(value, dict)))
-def test_a_manifest_that_is_not_a_json_object_is_rejected_as_invalid(tmp_path, record):
-    path = tmp_path / "submission.json"
-    path.write_text(json.dumps(record))
+@given(
+    records=st.lists(JSON, min_size=1, max_size=3).filter(
+        lambda records: not all(isinstance(record, dict) for record in records)
+    )
+)
+def test_a_manifest_with_any_record_that_is_not_a_json_object_is_rejected(tmp_path, records):
+    path = write_records(tmp_path, records)
 
-    with pytest.raises(ValueError, match="not a JSON object"):
+    with pytest.raises(ValueError, match="not JSON object records"):
         submission_fields(path)
+
+
+ACCEPTED = {"schema_version": 1, "status": "accepted", "submission_index": 1, "slurm_job_id": "42",
+            "output_dir": "/shared/42", "job_name": "job"}
+SUBMITTED = {**ACCEPTED, "status": "submitted"}
+FAILED = {"schema_version": 1, "status": "error", "code": "metadata_write_failed",
+          "error": "Could not write job metadata", "submission_index": 1}
+
+
+def write_records(tmp_path: Path, records: list[dict]) -> Path:
+    path = tmp_path / "submission.json"
+    path.write_text("".join(json.dumps(record) + "\n" for record in records))
+    return path
+
+
+@pytest.mark.parametrize("records,expected", [
+    ([ACCEPTED, SUBMITTED], ("42", "/shared/42")),
+    ([ACCEPTED], "did not submit"),
+    ([ACCEPTED, SUBMITTED, {**SUBMITTED, "slurm_job_id": "43"}], "did not submit"),
+    ([ACCEPTED, FAILED], r"\[metadata_write_failed\] Could not write job metadata"),
+    ([ACCEPTED, SUBMITTED, FAILED], r"\[metadata_write_failed\]"),
+    ([], "not JSON object records"),
+])  # fmt: skip
+def test_submission_manifest_records(tmp_path, records, expected):
+    path = write_records(tmp_path, records)
+    if isinstance(expected, tuple):
+        assert submission_fields(path) == expected
+    else:
+        with pytest.raises(ValueError, match=expected):
+            submission_fields(path)
+
+
+@pytest.mark.parametrize("records,expected", [
+    ([SUBMITTED], ("42", "/shared/42")),
+    ([ACCEPTED, SUBMITTED], ("42", "/shared/42")),
+    ([ACCEPTED, FAILED], ("42", "/shared/42")),
+    ([ACCEPTED, {**FAILED, "slurm_job_id": "42", "output_dir": "/shared/42"}], ("42", "/shared/42")),
+    ([FAILED], None),
+    ([ACCEPTED, {**ACCEPTED, "slurm_job_id": "43", "output_dir": "/shared/43"}], None),
+])  # fmt: skip
+def test_cleanup_finds_the_job_slurm_accepted(tmp_path, records, expected):
+    path = write_records(tmp_path, records)
+    if expected is None:
+        with pytest.raises(ValueError):
+            accepted_job_fields(path)
+    else:
+        assert accepted_job_fields(path) == expected
 
 
 def test_runtime_container_options_remain_native_mapping(point):

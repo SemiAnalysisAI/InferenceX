@@ -17,3 +17,12 @@ glm-5.3-nvfp4:
     6: 3.70
     7: 3.74
     8: 3.87
+
+# SPEED-Bench client settings of this collection; the acceptance-length gate replays them
+# (README.md#collection-settings).
+collection:
+  renderer: chat_template
+  modes:
+    thinking_on:
+      chat_template_kwargs: null
+      sampling: {temperature: 1.0, top_p: 0.95}

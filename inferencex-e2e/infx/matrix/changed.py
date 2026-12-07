@@ -22,15 +22,31 @@ Matrix = dict[str, tuple[dict[tuple[str, int], dict[str, Any]], list[str]]]
 VIDEO_FLAGS = ["--no-evals", "--scenario-type", "video-generation"]
 
 
-def _points(rows: list[dict], root: Path) -> tuple[dict, list[str]]:
+def _base_fingerprint(row: dict, base: Revision) -> str:
+    """The fingerprint ``base``'s generator printed on ``row``, else its fingerprinter's.
+
+    Raise ValueError with the fingerprinter's message when it cannot render the row's recipe.
+    """
+    if "recipe-fingerprint" in row:
+        return row["recipe-fingerprint"]
+    try:
+        return base.fingerprints([row])[0]
+    except subprocess.CalledProcessError as error:
+        raise ValueError(error.stderr.rpartition("\nValueError: ")[2].strip()) from error
+
+
+def _points(rows: list[dict], root: Path, base: Revision | None = None) -> tuple[dict, list[str]]:
     """Expand generated rows into one point per concurrency, keyed by (fingerprint, conc).
 
-    Return the points and the messages of rows whose recipe could not be fingerprinted.
+    Rows that ``base`` generated take its own fingerprint. Return the points and the messages
+    of rows whose recipe could not be fingerprinted.
     """
     points, errors = {}, []
     for row in rows:
         try:
-            fingerprint = recipe_fingerprint(row, root)
+            fingerprint = (
+                recipe_fingerprint(row, root) if base is None else _base_fingerprint(row, base)
+            )
             identity = fingerprint
         except ValueError as error:
             fingerprint = None
@@ -58,16 +74,16 @@ def head_matrix(master: dict, runners: dict, root: Path) -> Matrix:
 
 
 def _base_video_points(
-    rows: list[dict] | subprocess.CalledProcessError, root: Path
+    rows: list[dict] | subprocess.CalledProcessError, revision: Revision
 ) -> tuple[dict, list[str]]:
-    """The video points of a config key at a revision rooted at ``root``, or its generator's
-    failure as an error.
+    """The video points of a config key at ``revision``, or its generator's failure as an
+    error.
 
     That generator exits when a video recipe cannot be bound, where head records the error per key.
     """
     if isinstance(rows, subprocess.CalledProcessError):
         return {}, [rows.stderr.strip().rsplit("\n", 1)[-1]]
-    return _points(rows, root)
+    return _points(rows, revision.root, revision)
 
 
 def same_inputs(ref: str, revision: Revision, config_files: list[str], runner_config: str) -> bool:
@@ -155,9 +171,9 @@ def base_matrix(
             video = dict(zip(video_keys, rows[len(keys) :], strict=True))
             generated: Matrix = {}
             for key, key_rows in zip(keys, rows[: len(keys)], strict=True):
-                points, errors = _points(key_rows, revision.root)
+                points, errors = _points(key_rows, revision.root, revision)
                 if key in video:
-                    video_points, video_errors = _base_video_points(video[key], revision.root)
+                    video_points, video_errors = _base_video_points(video[key], revision)
                     points.update(video_points)
                     errors.extend(video_errors)
                 generated[key] = (points, errors)

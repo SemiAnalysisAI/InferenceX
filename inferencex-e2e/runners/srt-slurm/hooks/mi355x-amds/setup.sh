@@ -44,7 +44,7 @@ fi
 # partial-node worker GPUs 0..TP-1, all on node 0, so a DRAM KV tier and the weight
 # staging buffers must fit in node 0's free pages. Pinning while reclaiming page
 # cache stalls ranks minutes apart and past the engine's startup barrier.
-if [[ "${KV_OFFLOADING:-}" == dram ]]; then
+if [[ "${KV_OFFLOADING:-}" == dram* ]]; then
     sync
     echo 1 | sudo -n tee /proc/sys/vm/drop_caches >/dev/null
 fi

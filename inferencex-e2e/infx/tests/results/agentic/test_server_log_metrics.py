@@ -45,25 +45,40 @@ def test_kv_cache_pool_tokens_from_sglang_per_rank_lines() -> None:
     assert SglangBackend.kv_cache_pool_tokens_from_server_log(log) == 2200
 
 
+def test_kv_cache_pool_tokens_from_sglang_counts_each_dp_rank_once() -> None:
+    # Every TP/EP rank of a DP rank logs that DP rank's pool.
+    log = "\n".join(
+        [f"[2026-12-01 10:00:00 DP0 TP{tp} EP{tp}] max_total_num_tokens=1000" for tp in range(4)]
+        + [f"[2026-12-01 10:00:00 DP1 TP{tp} EP{tp}] max_total_num_tokens=1200" for tp in range(4, 8)]
+    )
+    tp_only = "\n".join(f"[2026-12-01 10:00:00 TP{tp}] max_total_num_tokens=1000" for tp in range(8))
+    # SGLang prefixes PP (and MOE_DP) between DP and TP.
+    dp_pp = "\n".join(
+        f"[2026-12-01 10:00:00 DP{dp} PP{pp} TP{dp}] max_total_num_tokens=1000"
+        for dp in range(2)
+        for pp in range(2)
+    )
+
+    assert SglangBackend.kv_cache_pool_tokens_from_server_log(log) == 2200
+    assert SglangBackend.kv_cache_pool_tokens_from_server_log(tp_only) == 1000
+    assert SglangBackend.kv_cache_pool_tokens_from_server_log(dp_pp) == 2000
+
+
 @given(
-    st.dictionaries(
-        st.tuples(st.integers(0, 3), st.integers(0, 3), st.integers(0, 3)),
-        st.integers(1, 10**6),
-        min_size=2,
-        max_size=5,
-    ),
+    st.dictionaries(st.integers(0, 3), st.integers(1, 10**6), min_size=2, max_size=4),
     st.data(),
 )
-def test_sglang_kv_pool_sums_each_rank_once_however_its_tag_is_spaced(ranks, data) -> None:
+def test_sglang_kv_pool_sums_each_dp_rank_once_however_its_tag_is_spaced(pools, data) -> None:
     gaps = st.text(" \t", min_size=1, max_size=3)
     lines = [
-        f"[2026-06-23 01:10:14 DP{dp}{data.draw(gaps)}TP{tp}{data.draw(gaps)}EP{ep}] "
+        f"[2026-06-23 01:10:14 DP{dp}{data.draw(gaps)}TP{tp}{data.draw(gaps)}EP{tp}] "
         f"max_total_num_tokens={tokens}"
-        for (dp, tp, ep), tokens in ranks.items()
-        for _ in range(data.draw(st.integers(1, 3)))
+        for dp, tokens in pools.items()
+        for tp in range(data.draw(st.integers(1, 4)))
+        for _ in range(data.draw(st.integers(1, 2)))
     ]
     log = "\n".join(data.draw(st.permutations(lines)))
-    assert SglangBackend.kv_cache_pool_tokens_from_server_log(log) == sum(ranks.values())
+    assert SglangBackend.kv_cache_pool_tokens_from_server_log(log) == sum(pools.values())
 
 
 def test_dynamo_vllm_uses_vllm_server_log_capacity_parser(tmp_path: Path) -> None:

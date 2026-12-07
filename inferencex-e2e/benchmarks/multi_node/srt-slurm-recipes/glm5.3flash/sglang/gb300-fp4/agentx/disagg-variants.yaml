@@ -1,0 +1,426 @@
+schema: 2
+
+base:
+  name: glm5.3flash-fp4-gb300-dynamo-sglang-agentx-disagg
+  identity:
+    model:
+      revision: 1d00738646cbb0c6d0a9eb403dac5f366f1473a7
+    container: {}
+    frameworks:
+      dynamo: 1.8.0.dev20261130
+      sglang: 0.0.0.dev1+g58ec59a38
+  resources:
+    gpu_type: gb300
+    gpus_per_node: 4
+  slurm:
+    time_limit: '4:00:00'
+  # The container image ships ai-dynamo 1.8.0.dev20261130 and SGLang's TokenizerManager.context_len shim.
+  dynamo:
+    install: false
+  observability:
+    enabled: false
+    tachometer:
+      enabled: false
+  frontend:
+    type: dynamo
+    nginx_session_affinity: false
+    nginx_session_affinity_header: X-Dynamo-Session-ID
+    enable_multiple_frontends: false
+    env:
+      DYN_ROUTER_ACTIVE_REQUEST_EXPIRY_SECS: '3600'
+      DYN_ROUTER_TEMPERATURE: '0'
+      DYN_BACKEND_ADMISSION_ENGINE_REQUEST_LIMIT: '10000'
+      DYN_BACKEND_ADMISSION_ENGINE_REQUEST_WAITING_LIMIT: '10000'
+      DYN_BACKEND_ADMISSION_REQUEST_QUEUE_LIMIT: '10000'
+    args:
+      router-mode: kv
+      router-replica-sync: true
+      router-session-affinity-ttl-secs: '14400'
+      # Active-request term dominates KV overlap on decode so multi-decode workers balance load.
+      router-decode-active-request-weight: '10000000'
+      active-decode-blocks-threshold: None
+      active-prefill-tokens-threshold: None
+      active-prefill-tokens-threshold-frac: None
+  engine: sglang
+  roles:
+    prefill:
+      nodes: 1
+      kv_events: true
+      env:
+        TORCH_DISTRIBUTED_DEFAULT_TIMEOUT: '1800'
+        SGLANG_TIMEOUT_KEEP_ALIVE: '900'
+        SGLANG_DISAGGREGATION_HEARTBEAT_MAX_FAILURE: '100000'
+        SGLANG_DISAGGREGATION_BOOTSTRAP_TIMEOUT: '100000'
+        SGLANG_DISAGGREGATION_WAITING_TIMEOUT: '100000'
+        SGLANG_USE_MESSAGE_QUEUE_BROADCASTER: '0'
+        SGLANG_MOONCAKE_CUSTOM_MEM_POOL: NVLINK
+        SGLANG_MOONCAKE_NVLINK_LAYER_BATCHES: '3'
+        SGLANG_NVFP4_CKPT_FP8_NEXTN_MOE: '0'
+        SGLANG_GLM_NEXTN_MOE_PTPC: '0'
+        SGLANG_MB16_A2A_FP8_COMBINE: '0'
+        SGLANG_KDA_REPLAYSSM_REQUEST_RING: '1'
+        MC_FORCE_MNNVL: '1'
+        MC_USE_TENT: '0'
+        MC_USE_TEV1: '0'
+        MC_ENABLE_PARALLEL_REG_MR: '0'
+        # Some GB300 nodes list a BMC interface with the same address on every node first.
+        MC_TCP_BIND_ADDRESS: '{node}'
+        WITH_NVIDIA_PEERMEM: '0'
+        DYN_BACKEND_ADMISSION_ENGINE_REQUEST_LIMIT: '10000'
+        DYN_BACKEND_ADMISSION_ENGINE_REQUEST_WAITING_LIMIT: '10000'
+        DYN_BACKEND_ADMISSION_REQUEST_QUEUE_LIMIT: '10000'
+        NCCL_MNNVL_ENABLE: '1'
+        NCCL_CUMEM_ENABLE: '1'
+        NVSHMEM_REMOTE_TRANSPORT: none
+        NVSHMEM_IB_ENABLE_IBGDA: '0'
+        CUTE_DSL_ARCH: sm_103a
+        HF_HUB_OFFLINE: '1'
+        PYTHONUNBUFFERED: '1'
+        PYTHONNOUSERSITE: '1'
+        OMP_NUM_THREADS: '1'
+        OPENBLAS_NUM_THREADS: '1'
+        MKL_NUM_THREADS: '1'
+      args:
+        served-model-name: nvidia/GLM-5.3-Flash-NVFP4
+        trust-remote-code: true
+        watchdog-timeout: 1800
+        quantization: modelopt_fp4
+        kv-cache-dtype: fp8_e4m3
+        disaggregation-transfer-backend: mooncake
+        context-length: 1048576
+        tensor-parallel-size: 4
+        expert-parallel-size: 1
+        dsa-prefill-backend: trtllm
+        dsa-decode-backend: trtllm
+        moe-runner-backend: flashinfer_trtllm
+        disable-decode-cuda-graph: true
+        disable-prefill-cuda-graph: true
+        mamba-full-memory-ratio: 0.25
+        mamba-radix-cache-strategy: extra_buffer_lazy
+        chunked-prefill-size: 16384
+        max-prefill-tokens: 16384
+        max-running-requests: 64
+        mem-fraction-static: 0.88
+        enable-hierarchical-cache: true
+        hicache-size: 120
+        hicache-write-policy: write_back
+        hicache-io-backend: direct
+        hicache-mem-layout: page_first_direct
+        router-mode: kv
+        router-replica-sync: true
+        router-session-affinity-ttl-secs: '14400'
+        weight-loader-prefetch-checkpoints: true
+        model-loader-extra-config: '{"enable_multithread_load":true}'
+        enable-metrics: true
+        enable-cache-report: true
+        enable-request-time-stats-logging: true
+    decode:
+      nodes: 4
+      env:
+        TORCH_DISTRIBUTED_DEFAULT_TIMEOUT: '1800'
+        SGLANG_TIMEOUT_KEEP_ALIVE: '900'
+        SGLANG_DISAGGREGATION_HEARTBEAT_MAX_FAILURE: '100000'
+        SGLANG_DISAGGREGATION_BOOTSTRAP_TIMEOUT: '100000'
+        SGLANG_DISAGGREGATION_WAITING_TIMEOUT: '100000'
+        SGLANG_USE_MESSAGE_QUEUE_BROADCASTER: '0'
+        SGLANG_MOONCAKE_CUSTOM_MEM_POOL: NVLINK
+        SGLANG_MOONCAKE_NVLINK_LAYER_BATCHES: '3'
+        SGLANG_NVFP4_CKPT_FP8_NEXTN_MOE: '0'
+        SGLANG_GLM_NEXTN_MOE_PTPC: '0'
+        SGLANG_MB16_A2A_FP8_COMBINE: '0'
+        SGLANG_EAGLE_DRAFT_NOSEED_CUDA_GRAPH: '1'
+        SGLANG_DISAGG_DECODE_NONBLOCKING_ADMIT: '1'
+        SGLANG_KDA_REPLAYSSM_REQUEST_RING: '1'
+        MC_FORCE_MNNVL: '1'
+        MC_USE_TENT: '0'
+        MC_USE_TEV1: '0'
+        MC_ENABLE_PARALLEL_REG_MR: '0'
+        MC_TCP_BIND_ADDRESS: '{node}'
+        WITH_NVIDIA_PEERMEM: '0'
+        DYN_BACKEND_ADMISSION_ENGINE_REQUEST_LIMIT: '10000'
+        DYN_BACKEND_ADMISSION_ENGINE_REQUEST_WAITING_LIMIT: '10000'
+        DYN_BACKEND_ADMISSION_REQUEST_QUEUE_LIMIT: '10000'
+        NCCL_MNNVL_ENABLE: '1'
+        NCCL_CUMEM_ENABLE: '1'
+        NVSHMEM_REMOTE_TRANSPORT: none
+        NVSHMEM_IB_ENABLE_IBGDA: '0'
+        CUTE_DSL_ARCH: sm_103a
+        SGLANG_FLASHINFER_NUM_MAX_DISPATCH_TOKENS_PER_RANK: '512'
+        SGLANG_CLIP_MAX_NEW_TOKENS_ESTIMATION: '8'
+        HF_HUB_OFFLINE: '1'
+        PYTHONUNBUFFERED: '1'
+        PYTHONNOUSERSITE: '1'
+        OMP_NUM_THREADS: '1'
+        OPENBLAS_NUM_THREADS: '1'
+        MKL_NUM_THREADS: '1'
+      args:
+        served-model-name: nvidia/GLM-5.3-Flash-NVFP4
+        trust-remote-code: true
+        watchdog-timeout: 1800
+        quantization: modelopt_fp4
+        kv-cache-dtype: fp8_e4m3
+        disaggregation-transfer-backend: mooncake
+        context-length: 1048576
+        tensor-parallel-size: 4
+        expert-parallel-size: 1
+        dsa-prefill-backend: trtllm
+        dsa-decode-backend: trtllm
+        moe-runner-backend: flashinfer_trtllm
+        speculative-algorithm: EAGLE
+        speculative-num-steps: 5
+        speculative-eagle-topk: 1
+        speculative-num-draft-tokens: 6
+        enable-linear-replayssm-spec: true
+        mamba-full-memory-ratio: 0.25
+        disaggregation-decode-extra-slots: 8
+        mem-fraction-static: 0.85
+        max-running-requests: 48
+        cuda-graph-max-bs-decode: 24
+        chunked-prefill-size: 8192
+        stream-interval: 60
+        skip-tokenizer-init: true
+        # Advertised to the frontend's decode router: the active-request term
+        # dominates KV overlap, so multi-decode workers balance request counts.
+        router-mode: kv
+        router-replica-sync: true
+        router-decode-active-request-weight: '10000000'
+        weight-loader-prefetch-checkpoints: true
+        model-loader-extra-config: '{"enable_multithread_load":true}'
+        enable-metrics: true
+        enable-cache-report: true
+        enable-request-time-stats-logging: true
+  health_check:
+    max_attempts: 720
+    interval_seconds: 10
+  benchmark:
+    env:
+      AIPERF_HTTP_TCP_USER_TIMEOUT: '900000'
+      AIPERF_HTTP_X_DYNAMO_SESSION_ID_FROM_CORRELATION_ID: 'true'
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
+      # The client splits this value on whitespace, so it has none.
+      AIPERF_EXTRA_INPUTS: '{"chat_template_kwargs":{"reasoning_effort":"max"},"temperature":1,"top_p":0.95}'
+  services:
+    - name: etcd
+      type: etcd
+      placement:
+        node: infra
+    - name: nats
+      type: nats
+      placement:
+        node: infra
+      options:
+        max_payload_mb: 64
+    # Disables Dynamo's per-request lifecycle span export; InferenceX does not read it.
+    - name: otel-collector
+      type: otel-collector
+      enabled: false
+  sbatch_directives:
+    mem: '0'
+    cpus-per-task: '144'
+  srun_options:
+    mem: '0'
+    container-remap-root: ''
+
+override_1p2d_tp4_tp8_c12:
+  name: glm5.3flash-fp4-gb300-dynamo-sglang-agentx-disagg-1p2d-tp4-tp8-c12
+  roles:
+    decode:
+      args:
+        tensor-parallel-size: 8
+        max-running-requests: 16
+        cuda-graph-max-bs-decode: 16
+
+override_1p2d_tp4_tp8_c24:
+  name: glm5.3flash-fp4-gb300-dynamo-sglang-agentx-disagg-1p2d-tp4-tp8-c24
+  roles:
+    decode:
+      args:
+        tensor-parallel-size: 8
+        max-running-requests: 24
+        cuda-graph-max-bs-decode: 16
+
+override_1p4d_tp4_c32:
+  name: glm5.3flash-fp4-gb300-dynamo-sglang-agentx-disagg-1p4d-tp4-c32
+  roles:
+    decode:
+      args:
+        max-running-requests: 32
+        cuda-graph-max-bs-decode: 24
+
+override_1p4d_tp4_c48:
+  name: glm5.3flash-fp4-gb300-dynamo-sglang-agentx-disagg-1p4d-tp4-c48
+  roles:
+    decode:
+      args:
+        max-running-requests: 48
+        cuda-graph-max-bs-decode: 24
+
+override_1p4d_tp4_c64:
+  name: glm5.3flash-fp4-gb300-dynamo-sglang-agentx-disagg-1p4d-tp4-c64
+  roles:
+    decode:
+      args:
+        max-running-requests: 64
+        cuda-graph-max-bs-decode: 32
+
+override_1p4d_tp2_c48:
+  name: glm5.3flash-fp4-gb300-dynamo-sglang-agentx-disagg-1p4d-tp2-c48
+  roles:
+    decode:
+      nodes: 2
+      args:
+        tensor-parallel-size: 2
+        max-running-requests: 48
+        cuda-graph-max-bs-decode: 24
+
+override_1p4d_tp2_c64:
+  name: glm5.3flash-fp4-gb300-dynamo-sglang-agentx-disagg-1p4d-tp2-c64
+  roles:
+    decode:
+      nodes: 2
+      args:
+        tensor-parallel-size: 2
+        max-running-requests: 64
+        cuda-graph-max-bs-decode: 32
+
+override_1p1d_tp4_dep8_c128:
+  name: glm5.3flash-fp4-gb300-dynamo-sglang-agentx-disagg-1p1d-tp4-dep8-c128
+  roles:
+    decode:
+      nodes: 2
+      env:
+        SGLANG_MB16_A2A_LAMPORT_NVFP4: '1'
+        SGLANG_FLASHINFER_WORKSPACE_SIZE: '402653184'
+      args:
+        tensor-parallel-size: 8
+        attn-dp-size: 8
+        expert-parallel-size: 8
+        enable-dp-lm-head: true
+        moe-runner-backend: flashinfer_cutedsl
+        moe-a2a-backend: flashinfer_nvlink_one_sided
+        speculative-moe-runner-backend: flashinfer_trtllm
+        flashinfer-autotune-skip-ops: CuteDslMoEWrapper::run::w4a4::Swiglu
+        speculative-num-steps: 4
+        speculative-num-draft-tokens: 5
+        disaggregation-decode-extra-slots: 32
+        mem-fraction-static: 0.86
+        max-running-requests: 320
+        cuda-graph-max-bs-decode: 36
+
+override_2p1d_tp2_dep8_c256:
+  name: glm5.3flash-fp4-gb300-dynamo-sglang-agentx-disagg-2p1d-tp2-dep8-c256
+  roles:
+    prefill:
+      nodes: 1
+      args:
+        tensor-parallel-size: 2
+        hicache-size: 180
+    decode:
+      nodes: 2
+      env:
+        SGLANG_MB16_A2A_LAMPORT_NVFP4: '1'
+        SGLANG_FLASHINFER_WORKSPACE_SIZE: '402653184'
+      args:
+        tensor-parallel-size: 8
+        attn-dp-size: 8
+        expert-parallel-size: 8
+        enable-dp-lm-head: true
+        moe-runner-backend: flashinfer_cutedsl
+        moe-a2a-backend: flashinfer_nvlink_one_sided
+        speculative-moe-runner-backend: flashinfer_trtllm
+        flashinfer-autotune-skip-ops: CuteDslMoEWrapper::run::w4a4::Swiglu
+        speculative-num-steps: 3
+        speculative-num-draft-tokens: 4
+        disaggregation-decode-extra-slots: 32
+        mem-fraction-static: 0.86
+        max-running-requests: 320
+        cuda-graph-max-bs-decode: 48
+
+override_4p1d_tp2_dep8_c384:
+  name: glm5.3flash-fp4-gb300-dynamo-sglang-agentx-disagg-4p1d-tp2-dep8-c384
+  roles:
+    prefill:
+      nodes: 2
+      args:
+        tensor-parallel-size: 2
+        hicache-size: 180
+    decode:
+      nodes: 2
+      env:
+        SGLANG_MB16_A2A_LAMPORT_NVFP4: '1'
+        SGLANG_FLASHINFER_WORKSPACE_SIZE: '402653184'
+      args:
+        tensor-parallel-size: 8
+        attn-dp-size: 8
+        expert-parallel-size: 8
+        enable-dp-lm-head: true
+        moe-runner-backend: flashinfer_cutedsl
+        moe-a2a-backend: flashinfer_nvlink_one_sided
+        speculative-moe-runner-backend: flashinfer_trtllm
+        flashinfer-autotune-skip-ops: CuteDslMoEWrapper::run::w4a4::Swiglu
+        speculative-num-steps: 3
+        speculative-num-draft-tokens: 4
+        disaggregation-decode-extra-slots: 32
+        mem-fraction-static: 0.86
+        max-running-requests: 512
+        cuda-graph-max-bs-decode: 64
+
+override_4p1d_tp2_dep8_c512:
+  name: glm5.3flash-fp4-gb300-dynamo-sglang-agentx-disagg-4p1d-tp2-dep8-c512
+  roles:
+    prefill:
+      nodes: 2
+      args:
+        tensor-parallel-size: 2
+        hicache-size: 180
+    decode:
+      nodes: 2
+      env:
+        SGLANG_MB16_A2A_LAMPORT_NVFP4: '1'
+        SGLANG_FLASHINFER_WORKSPACE_SIZE: '402653184'
+        SGLANG_FLASHINFER_NUM_MAX_DISPATCH_TOKENS_PER_RANK: '2048'
+      args:
+        tensor-parallel-size: 8
+        attn-dp-size: 8
+        expert-parallel-size: 8
+        enable-dp-lm-head: true
+        moe-runner-backend: flashinfer_cutedsl
+        moe-a2a-backend: flashinfer_nvlink_one_sided
+        speculative-moe-runner-backend: flashinfer_trtllm
+        flashinfer-autotune-skip-ops: CuteDslMoEWrapper::run::w4a4::Swiglu
+        speculative-num-steps: 3
+        speculative-num-draft-tokens: 4
+        disaggregation-decode-extra-slots: 32
+        mem-fraction-static: 0.86
+        max-running-requests: 640
+        cuda-graph-max-bs-decode: 80
+
+override_6p1d_tp2_dep8_c768:
+  name: glm5.3flash-fp4-gb300-dynamo-sglang-agentx-disagg-6p1d-tp2-dep8-c768
+  roles:
+    prefill:
+      nodes: 3
+      args:
+        tensor-parallel-size: 2
+        hicache-size: 180
+    decode:
+      nodes: 2
+      env:
+        SGLANG_MB16_A2A_LAMPORT_NVFP4: '1'
+        SGLANG_FLASHINFER_WORKSPACE_SIZE: '402653184'
+        SGLANG_FLASHINFER_NUM_MAX_DISPATCH_TOKENS_PER_RANK: '2048'
+      args:
+        tensor-parallel-size: 8
+        attn-dp-size: 8
+        expert-parallel-size: 8
+        enable-dp-lm-head: true
+        moe-runner-backend: flashinfer_cutedsl
+        moe-a2a-backend: flashinfer_nvlink_one_sided
+        speculative-moe-runner-backend: flashinfer_trtllm
+        flashinfer-autotune-skip-ops: CuteDslMoEWrapper::run::w4a4::Swiglu
+        speculative-num-steps: 2
+        speculative-num-draft-tokens: 3
+        disaggregation-decode-extra-slots: 32
+        mem-fraction-static: 0.86
+        max-running-requests: 960
+        cuda-graph-max-bs-decode: 120
