@@ -526,7 +526,7 @@ jobs:
         uses: $/.github/workflows/benchmark-tmpl.yml
         name: video /
         strategy:
-            fail-fast: ${{ inputs.fail-fast }}
+            fail-fast: ${{ inputs.fail-fast || inputs.klaud-run }}
             matrix:
                 config: ${{ fromJson(needs.get-jobs.outputs.video-config) }}
         secrets: *hf-token-secret
