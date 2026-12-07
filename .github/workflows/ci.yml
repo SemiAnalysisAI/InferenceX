@@ -98,7 +98,7 @@ jobs:
         run: |
           # Every test without the repo_data marker must pass without them, subprocesses included.
           mapfile -t roots < inferencex-e2e/infx/tests/data-roots.txt
-          rm -r -- "${roots[@]}"
+          rm -rf -- "${roots[@]}"
 
       - name: Set up uv
         if: matrix.tier == 'data' || steps.change.outputs.code == 'true'
@@ -161,7 +161,8 @@ jobs:
   tests:
     name: Tests
     needs: test
-    if: ${{ !cancelled() }}
+    # A skipped check counts as passed, so this job also runs when the run is cancelled.
+    if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
