@@ -337,6 +337,8 @@ jobs:
                   EVALS_ONLY: ${{ contains(github.event.pull_request.labels.*.name, 'evals-only') }}
                   INCREMENTAL_SWEEP: ${{ contains(github.event.pull_request.labels.*.name, 'incremental-sweep') }}
                   AGENTX_FAST: ${{ contains(github.event.pull_request.labels.*.name, 'agentx-fast') }}
+                  # Klaud validates its sweep manifest strictly against the full matrix.
+                  KLAUD_RUN: &klaud-run ${{ github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'Klaud-Cold' && (startsWith(github.head_ref, 'klaud/auto-') || startsWith(github.head_ref, 'klaude/auto-')) }}
                   PR_NUMBER: ${{ github.event.pull_request.number }}
                   HEAD_BRANCH: ${{ github.head_ref }}
                   GH_TOKEN: ${{ github.token }}
@@ -369,7 +371,7 @@ jobs:
 
                   has_benchmark_results=$(jq '[.single_node | to_entries[] | select(.key != "video") | .value[]] + [.multi_node | .[][]] | length > 0' <<<"$CONFIG_JSON")
                   carried_artifacts='[]'
-                  if [ "$INCREMENTAL_SWEEP" = "true" ]; then
+                  if [ "$INCREMENTAL_SWEEP" = "true" ] && [ "$KLAUD_RUN" != "true" ]; then
                       CONFIG_JSON=$(printf '%s' "$CONFIG_JSON" | uv run --no-project --exclude-newer PT12H --python 3.12 --with pydantic --with pyyaml \
                         python -m infx.workflows.incremental \
                         --repo "${GITHUB_REPOSITORY}" \
@@ -498,7 +500,7 @@ jobs:
         with:
             config: ${{ toJSON(matrix.config) }}
             pr-number: &pr-number ${{ github.event.pull_request.number }}
-            klaud-run: &klaud-run ${{ github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'Klaud-Cold' && (startsWith(github.head_ref, 'klaud/auto-') || startsWith(github.head_ref, 'klaude/auto-')) }}
+            klaud-run: *klaud-run
             runner: ${{ matrix.config.runner }}
             queue-token: ${{ matrix.config['queue-token'] }}
             dp-attn: ${{ matrix.config.dp-attn }}
