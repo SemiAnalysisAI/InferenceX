@@ -1,0 +1,36 @@
+"""One op timed with device events on a torch.cuda device (NVIDIA, and ROCm through HIP)."""
+from __future__ import annotations
+
+import os
+import time
+
+from operatorx.core import Built, Op
+from operatorx.platforms import profiling, ranks, telemetry, timing
+
+# off by default: telemetry flags a throttled op and the timing retries it
+_COOLDOWN_RATIO = float(os.environ.get("OPERATORX_COOLDOWN_RATIO", "0"))
+_COOLDOWN_MAX_S = float(os.environ.get("OPERATORX_COOLDOWN_MAX_S", "1.0"))
+
+
+def measure(op: Op, built: Built, flush) -> dict:
+    """The row's metrics for a built op; flush() empties the device's caches before each call."""
+    fn = built.call
+    median_us, telem = telemetry.measure(op, lambda sleep_s: timing.time_op(fn, flush, sleep_s))
+
+    if _COOLDOWN_RATIO > 0.0:
+        busy_s = median_us * 1e-6 * (timing.ITERS + timing.WARMUP)
+        time.sleep(min(busy_s * _COOLDOWN_RATIO, _COOLDOWN_MAX_S))
+
+    info = dict(built.info)
+    metrics = {"latency_us": median_us, "cuda_graph": bool(info.pop("cuda_graph", False)), "telemetry": telem}
+    if info:
+        metrics["backend_meta"] = info
+    prof = profiling.profile_op(fn)
+    if prof is not None:
+        metrics["profile"] = prof
+    per_rank = ranks.summary(metrics)  # every rank's timeline and telemetry, on rank 0
+    if per_rank is not None:
+        metrics["ranks"] = per_rank
+        if per_rank["capped_ranks"] and metrics.get("telemetry"):
+            metrics["telemetry"]["capped"] = True  # any rank capped caps the op
+    return metrics

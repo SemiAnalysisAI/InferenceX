@@ -18,7 +18,7 @@ import time
 
 import torch
 
-from operatorx.runners.common import ranks
+from operatorx.platforms import ranks
 
 _INTERVAL_MS = float(os.environ.get("OPERATORX_TELEMETRY_MS", "5"))
 _DIR = os.environ.get("OPERATORX_TELEMETRY_DIR")

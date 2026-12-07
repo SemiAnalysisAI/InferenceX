@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import torch
 
-from operatorx.core import BackendImpl, Op, UnsupportedOpError, lookup_versions
+from operatorx.core import Built, Op, UnsupportedOpError, lookup_versions
 
 
 def versions() -> dict[str, str]:
@@ -86,6 +86,16 @@ def kernel(ctx: dict) -> None:
         ctx["C"] = torch.matmul(ctx["A"], ctx["B"])
 
 
-IMPLS = [
-    BackendImpl(op_type="gemm", prepare=prepare, kernel=kernel),
-]
+def build(op: Op) -> Built:
+    if op.type != "gemm":
+        raise UnsupportedOpError(f"torch has no implementation for {op.type}")
+    if not torch.version.hip:
+        raise UnsupportedOpError("the torch GEMM implementation is qualified on ROCm only")
+    if (op.args.get("parallel") or {}).get("tp", 1) > 1:
+        raise UnsupportedOpError("the torch GEMM implementation runs on one device")
+    ctx = prepare(op)
+
+    def call():
+        kernel(ctx)
+        return ctx["C"]
+    return Built(call=call)

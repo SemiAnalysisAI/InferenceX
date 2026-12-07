@@ -14,7 +14,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from operatorx import ci
 from operatorx import main as benchmark
-from operatorx.core import Result, UnsupportedOpError
+from operatorx.core import Built, UnsupportedOpError
 
 
 def platforms(runner="cluster:h100-dsxe", gpus=8, architecture="linux/amd64"):
@@ -24,29 +24,15 @@ def platforms(runner="cluster:h100-dsxe", gpus=8, architecture="linux/amd64"):
 DIGEST = "sha256:" + "a" * 64
 
 
-def registry(digests, pruned=()):
-    return types.SimpleNamespace(
-        resolve_image_digest=lambda image: digests.get(image, ""),
-        image_tag_missing=lambda image: image in pruned,
-    )
+def registry(digests):
+    return types.SimpleNamespace(resolve_image_digest=lambda image: digests.get(image, ""))
 
 
-def test_a_pruned_recipe_tag_runs_on_the_backends_own_image():
-    cells = [{"image": "recipe:gone", "backends": ["vllm"], "recipe": "r"}]
-    ci.resolve_digests(
-        cells, {"vllm": {"image": "own:1"}}, registry({"own:1": DIGEST}, {"recipe:gone"})
-    )
-    assert cells == [{
-        "image": "own:1", "backends": ["vllm"], "recipe": "r",
-        "recipe_image_unavailable": "recipe:gone", "digest": DIGEST,
-    }]
-
-
-def test_a_registry_that_does_not_answer_fails_planning_without_swapping_the_image():
-    cells = [{"image": "recipe:1", "backends": ["vllm"], "recipe": "r"}]
-    with pytest.raises(RuntimeError, match="cannot resolve image digest: recipe:1"):
-        ci.resolve_digests(cells, {"vllm": {"image": "own:1"}}, registry({"own:1": DIGEST}))
-    assert cells == [{"image": "recipe:1", "backends": ["vllm"], "recipe": "r"}]
+def test_a_registry_that_does_not_answer_fails_planning():
+    cells = [{"image": "own:1", "backends": ["vllm"]}, {"image": "gone:1", "backends": ["vllm"]}]
+    with pytest.raises(RuntimeError, match="cannot resolve image digest: gone:1"):
+        ci.resolve_digests(cells, registry({"own:1": DIGEST}))
+    assert cells[0]["digest"] == DIGEST and "digest" not in cells[1]
 
 
 def test_plan_chunks_by_world_size():
@@ -100,7 +86,7 @@ def test_plan_bounds_world_size_to_physical_arm_node():
     shapes = {
         "tiny": [
             {"type": "gemm", "args": {"m": 2}},
-            {"type": "allreduce", "args": {"parallel": {"tp": 8}}},
+            {"type": "gemm", "args": {"parallel": {"tp": 8}}},
         ]
     }
     hardware = platforms("cluster:gb200-nv", 4, "linux/arm64")
@@ -225,17 +211,17 @@ def test_platform_overlay_preserves_base_and_replaces_explicit_profile(tmp_path)
 
 
 @pytest.mark.parametrize(
-    "backend,worlds,kind",
-    [("flashinfer", [1], "gemm"), ("torch", [2], "gemm"), ("torch", [1], "allreduce")],
+    "backend,kind,message",
+    [("flashinfer", "gemm", "with an image"), ("torch", "allreduce", "unknown op type")],
 )
-def test_amd_plan_rejects_unimplemented_execution(backend, worlds, kind):
-    with pytest.raises(ValueError, match="AMD CI supports|single-device"):
+def test_plan_rejects_an_implementation_without_an_image_and_an_unknown_op(backend, kind, message):
+    with pytest.raises(ValueError, match=message):
         ci.plan(
             "cluster:mi300x-amd",
             [backend],
             {"tiny": [{"type": kind, "args": {}}]},
-            {backend: {"image": "rocm:1"}},
-            worlds,
+            {"torch": {"image": "rocm:1"}},
+            [1],
             50,
             platforms("cluster:mi300x-amd"),
         )
@@ -243,28 +229,26 @@ def test_amd_plan_rejects_unimplemented_execution(backend, worlds, kind):
 
 @pytest.mark.parametrize(
     "outcome,expected_rc",
-    [("ok", 0), ("error", 1), ("unsupported", 1), ("unclaimed", 1)],
+    [("ok", 0), ("error", 1), ("unsupported", 1)],
 )
 def test_strict_benchmark_writes_actual_status(
     tmp_path, monkeypatch, outcome, expected_rc
 ):
-    # only the GPU kernel is faked; everything else is the real main()
-    backend = types.ModuleType("operatorx.runners.testgpu.backends.kernel")
-    backend.IMPLS = (
-        [] if outcome == "unclaimed" else [types.SimpleNamespace(op_type="gemm")]
-    )
-    runner = types.ModuleType("operatorx.runners.testgpu.runner")
+    # only the implementation and the platform's timing are faked; the rest is the real main()
+    implementation = types.ModuleType("operatorx_implementations.kernel")
+    platform = types.ModuleType("operatorx.platforms.testgpu")
 
-    def kernel(op):
+    def build(op):
         if outcome == "error":
             raise RuntimeError("device failed")
         if outcome == "unsupported":
             raise UnsupportedOpError("dtype unsupported")
-        return Result(op=op, metrics={"latency_us": 12.5})
+        return Built(call=lambda: None)
 
-    runner.run = kernel
-    monkeypatch.setitem(sys.modules, backend.__name__, backend)
-    monkeypatch.setitem(sys.modules, runner.__name__, runner)
+    implementation.build = build
+    platform.measure = lambda op, built: {"latency_us": 12.5}
+    monkeypatch.setitem(sys.modules, implementation.__name__, implementation)
+    monkeypatch.setitem(sys.modules, platform.__name__, platform)
     monkeypatch.setenv("WORLD_SIZE", "1")
     monkeypatch.setenv("RANK", "0")
     (tmp_path / "tiny.json").write_text(
@@ -290,9 +274,7 @@ def test_strict_benchmark_writes_actual_status(
     )
     assert benchmark.main() == expected_rc
     body = json.loads(next((tmp_path / "output").rglob("*.json")).read_text())
-    assert body["rows"][0]["status"] == (
-        "unsupported" if outcome == "unclaimed" else outcome
-    )
+    assert body["rows"][0]["status"] == outcome
     assert body["rows"][0]["metrics"] == (
         {"latency_us": 12.5} if outcome == "ok" else {}
     )

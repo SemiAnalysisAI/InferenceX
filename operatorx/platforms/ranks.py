@@ -1,14 +1,8 @@
-"""Agreement and reduction across ranks; no-ops on one rank.
-
-Every rank must take the same branch wherever a collective launches, or the others hang.
-"""
+"""Agreement and reduction across the ranks of a case (the process group the implementation
+initialised through torch.distributed); no-ops on one rank."""
 from __future__ import annotations
 
-from contextlib import contextmanager
-
 import torch
-
-from operatorx.core import UnsupportedOpError
 
 
 def _group():
@@ -50,28 +44,6 @@ def align(cycles: int) -> None:
     torch.cuda._sleep(cycles)
 
 
-@contextmanager
-def together(what: str):
-    """Every rank reports once whether it got through; all stop if any did not."""
-    try:
-        yield
-    except BaseException as e:
-        _stage(e, what)
-        agree(False)
-        raise
-    if not agree(True):
-        raise _stage(UnsupportedOpError(f"another rank could not {what}"), what)
-
-
-def _stage(e: BaseException, what: str) -> BaseException:
-    """Tag a failure with the step it failed in (e.g. "build this engine"), on every rank."""
-    try:
-        e.operatorx_stage = what
-    except Exception:  # noqa: BLE001 - an exception type without a __dict__
-        pass
-    return e
-
-
 LAST: dict = {}  # the last timing's reduction, for summary()
 
 
@@ -81,7 +53,7 @@ def iterations(times: list[float]) -> dict:
     if d is None:
         out = {"max": list(times), "min": list(times), "spread": [0.0] * len(times)}
     else:
-        from operatorx.runners.common import collectivex
+        from operatorx.platforms import collectivex
         h = collectivex.harness()
         dev = torch.device("cuda", torch.cuda.current_device())
         reduce = h._Collectives(torch, d, dev)

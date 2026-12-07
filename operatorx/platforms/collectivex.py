@@ -6,7 +6,7 @@ import importlib.util
 import sys
 from pathlib import Path
 
-_ROOT = Path(__file__).resolve().parents[3] / "collectivex"
+_ROOT = Path(__file__).resolve().parents[2] / "collectivex"
 
 
 def _load(name: str, rel: str):

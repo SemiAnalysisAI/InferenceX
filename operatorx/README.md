@@ -1,6 +1,8 @@
 # operatorx
 
-Inference operator benchmarks: times one op at a time on NVIDIA and AMD through the serving framework's own layers (vLLM).
+Inference operator benchmarks: one op at a time, on NVIDIA and AMD.
+
+OperatorX is the op schemas (`ops/`), the testlists and the harness that times an op on each hardware platform (`platforms/`). What it times is an implementation, kept outside it in [`operatorx_implementations/`](../operatorx_implementations/) (`vllm`: the ops through vLLM's own layers).
 
 | Op type | Schema | What it is |
 | --- | --- | --- |
@@ -9,7 +11,7 @@ Inference operator benchmarks: times one op at a time on NVIDIA and AMD through 
 | `mla`, `mla_dsa`, `dsv4_attn`, `gqa`, `qsa`, `gdn`, `kda` | `ops/attention.py` | whole attention modules, one op type each |
 
 - Split over devices: each case's `parallel` arg (`{"tp", "dp", "ep", "dcp"}`), defined in `core/parallel.py`.
-- Testlists: `testlists/official/<op>_<model>.json` (ingested), `testlists/dev/` (harness checks) and `testlists/deprecated/` (models that get no new data); only runs of `official/` lists are ingested, and names are unique across all three. Every entry lists its `sources` (`<org>/<model>/<role>`); a shape from no model uses `operatorx/Synthetic-Shapes/m<M>_n<N>_k<K>` and lives in `gemm_synthetic` (except the `gemm_perf` squares). Dispatch `attn_*` testlists apart from gemm / moe ones (each builds its own vLLM engine).
+- Testlists: `testlists/official/<op>_<model>.json` (ingested), `testlists/dev/` (harness checks) and `testlists/deprecated/` (models that get no new data); only runs of `official/` lists are ingested, and names are unique across all three. Every entry lists its `sources` (`<org>/<model>/<role>`); a shape from no model uses `operatorx/Synthetic-Shapes/m<M>_n<N>_k<K>` and lives in `gemm_synthetic` (except the `gemm_perf` squares). Dispatch `attn_*` testlists apart from gemm / moe ones.
 
 ## Running
 
@@ -24,9 +26,10 @@ PYTHONPATH=.:inferencex-e2e python3 -m operatorx.ci plan --platform-config opera
 
 Results: one JSON per run under `results/<platform>/<cluster>/`; in CI, the `operatorx-shard-*` artifacts, then ingested into the OperatorX database.
 
-## Adding a backend / op
+## Adding an implementation / platform / op
 
-- Backend: `runners/<platform>/backends/<name>.py` exporting `IMPLS = [BackendImpl(...)]`; its image in `containers.toml`.
+- Implementation: a package `operatorx_implementations/<name>/` with `build(op) -> operatorx.core.Built` (`Built.call()` runs the op once and returns its output) and `images.toml` (its image per platform). It imports nothing from operatorx but `operatorx.core`; selected with `backends=<name>`.
+- Platform: `platforms/<platform>.py` with `measure(op, built) -> metrics` (how the op is timed there) and `collect()` (driver facts for the run header).
 - Op: `ops/<name>.py` calling `register(OpSpec(type=..., arg_schema=..., parallel_axes=...))`.
 - Shapes: `testlists/{official,dev,deprecated}/<name>.json`.
 

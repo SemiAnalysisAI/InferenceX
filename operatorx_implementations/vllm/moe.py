@@ -12,14 +12,14 @@ import os
 
 import torch
 
-from operatorx.core import BackendImpl, Op, UnsupportedOpError
-from operatorx.runners.common import ranks
-from operatorx.runners.common.vllm import engine, modules
-from operatorx.runners.common.vllm import linear as vllm_linear
-from operatorx.runners.common.vllm.linear import (_ENV_KEYS, _fill, _is_fault, _launcher, device, sync,
+from operatorx.core import Op, UnsupportedOpError
+from operatorx_implementations.vllm import ranks
+from operatorx_implementations.vllm import engine, modules
+from operatorx_implementations.vllm import linear as vllm_linear
+from operatorx_implementations.vllm.linear import (_ENV_KEYS, _fill, _is_fault, _launcher, device, sync,
                                                   versions)
 
-__all__ = ["IMPLS", "versions"]
+__all__ = ["_launcher", "versions"]
 
 _DTYPES = {"bf16": torch.bfloat16, "fp32": torch.float32}
 _MAX_TOKENS = 65536  # the largest token count in the testlists
@@ -503,4 +503,3 @@ def _kernel_moe(ctx: dict) -> None:
     ctx["out"] = ctx["layer"](ctx["x"])
 
 
-IMPLS = [BackendImpl(op_type="moe", prepare=_prepare_moe, kernel=_kernel_moe, launcher=_launcher)]

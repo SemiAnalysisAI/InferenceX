@@ -129,29 +129,6 @@ def load_platforms(path: Path) -> dict:
 _NETWORK_ENV = ("NCCL_NET", "NCCL_SOCKET_IFNAME", "NCCL_IB_", "NVSHMEM_", "MORI_RDMA_", "UCCL_")
 
 
-def stage_model_config(checkpoint: str, root: Path) -> None:
-    """The checkpoint's config.json, without weights."""
-    import urllib.request
-
-    dest = root / checkpoint / "config.json"
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        with urllib.request.urlopen(f"https://huggingface.co/{checkpoint}/raw/main/config.json",
-                                    timeout=60) as r:
-            dest.write_bytes(r.read())
-    except OSError as e:
-        print(f"[operatorx] no config.json for {checkpoint}: {e}", flush=True)
-
-
-def _split_axes(op_type: str) -> tuple[str, ...]:
-    import operatorx.ops  # noqa: F401  registers the op specs
-    from operatorx.core import op_registry, parallel
-    try:
-        return op_registry.get(op_type).parallel_axes or ("tp",)
-    except KeyError:
-        return parallel.AXES
-
-
 def family(name: str) -> str:
     """Hardware family of a runner label: 'cluster:mi355x-amds' -> 'mi355x'."""
     return name.removeprefix("cluster:").split("-")[0]
@@ -186,14 +163,9 @@ def plan(
     chunk_size: int,
     platforms: dict[str, dict],
     mode: str = "timing",
-    find_recipe=None,
-    default_image=None,
 ) -> dict:
-    """Shards for a selection, one per (parallel split, InferenceX recipe). A case whose
-    source checkpoint InferenceX serves on this hardware runs under that recipe
-    (find_recipe = operatorx.recipes.find): its image, launch env and server arguments."""
+    """Shards for a selection: per implementation image, each holding parts per parallel split."""
     from operatorx.core import parallel
-    from operatorx.recipes import FRAMEWORKS, checkpoints
     if runner not in RUNNERS:
         raise ValueError(f"unsupported runner: {runner}")
     if mode not in MODES:
@@ -206,72 +178,48 @@ def plan(
     if image_platform not in ("linux/amd64", "linux/arm64"):
         raise ValueError("unsupported image platform")
     if not backends or set(backends) - images.keys():
-        raise ValueError("select at least one registered backend for this GPU platform")
-    if is_amd(runner) and (
-        set(backends) - {"torch", "vllm"}
-        or any(
-            shape["type"] not in {"gemm", "moe", "mla", "mla_dsa", "dsv4_attn", "gqa", "qsa", "gdn", "kda"}
-            for shapes in testlists.values()
-            for shape in shapes
-        )
-    ):
-        raise ValueError("AMD CI supports the torch/vllm GEMM, MoE and attention ops")
+        raise ValueError("select at least one implementation with an image for this platform")
     if not world_sizes or set(world_sizes) - {1, 2, 4, 8}:
         raise ValueError("world sizes must be selected from 1,2,4,8 (single node)")
     if any(ws > gpus for ws in world_sizes):
         raise ValueError(f"world size exceeds the runner's {gpus}-GPU physical node")
-    if "torch" in backends and world_sizes != [1]:
-        raise ValueError("the torch backend runs single-device GEMM only")
     if not 1 <= chunk_size <= MAX_CHUNK:
         raise ValueError(f"chunk size must be between 1 and {MAX_CHUNK}")
+    import operatorx.ops  # noqa: F401  registers the op specs
+    from operatorx.core import op_registry
     groups = defaultdict(list)
-    recipes_seen: dict[str, dict] = {}
     excluded = 0
     for name, shapes in sorted(testlists.items()):
         for shape in shapes:
+            try:
+                op_registry.get(shape["type"])
+            except KeyError as e:
+                raise ValueError(f"{name}: {e.args[0]}") from e
             split = parallel.normalize(shape["args"].get("parallel"))
             if parallel.world_size(split) not in world_sizes:
                 excluded += 1
                 continue
-            recipe = next((r for b in backends if b in FRAMEWORKS and find_recipe
-                           for r in [find_recipe(b, family(runner), checkpoints(shape.get("sources")),
-                                                 split, _split_axes(shape["type"]))] if r), None)
-            if recipe:
-                recipes_seen[recipe["recipe"]] = recipe
-            # attention builds its own engine; never in a process with gemm/moe
+            # attention ops never share a process with gemm/moe (an implementation may hold an
+            # engine per attention module)
             state = "layer" if shape["type"] in ("gemm", "moe") else "engine"
-            groups[(json.dumps(split, sort_keys=True), recipe["recipe"] if recipe else "", state)].append(
-                {"testlist": name, "shape": shape})
+            groups[(json.dumps(split, sort_keys=True), state)].append({"testlist": name, "shape": shape})
     image_groups = defaultdict(list)
     for backend in sorted(set(backends)):
-        # the image InferenceX serves the backend with on this hardware, else operatorx's own
-        image = default_image and default_image(backend, family(runner))
-        image_groups[image or images[backend]["image"]].append(backend)
-    # units: one layer's ladder under one split, image and recipe
+        image_groups[images[backend]["image"]].append(backend)
+    # units: one layer's ladder under one split and image
     units = []
-    for (split, recipe, state), cases in sorted(groups.items()):
+    for (split, state), cases in sorted(groups.items()):
         split = json.loads(split)
-        rest = image_groups
-        runs = []
-        if recipe:
-            r = recipes_seen[recipe]
-            framework = next(b for b in backends if b in FRAMEWORKS)
-            runs.append((r["image"], [framework],
-                         {"recipe": recipe, "recipe_match": r["match"], "checkpoint": r["checkpoint"],
-                          "env": r["env"], "engine_args": r["engine_args"]}))
-            # the other backends run the same cases on their own images
-            rest = {i: [b for b in bs if b != framework] for i, bs in image_groups.items()}
-        runs += [(image, selected, {}) for image, selected in sorted(rest.items()) if selected]
-        for image, selected, extra in runs:
+        for image, selected in sorted(image_groups.items()):
             for layer in layer_groups(cases):
                 for offset in range(0, len(layer), chunk_size):
-                    units.append((image, selected, extra, split, state, layer[offset : offset + chunk_size]))
+                    units.append((image, selected, split, state, layer[offset : offset + chunk_size]))
     # counters runs keep one split and one process per shard (profiler output is per rank)
     lanes_for = (lambda ws: max(1, gpus // ws)) if mode == "timing" else (lambda ws: 1)
-    packs = defaultdict(list)  # (image, backends, recipe) -> shards in progress
+    packs = defaultdict(list)  # (image, backends) -> shards in progress
     shards = []
-    for image, selected, extra, split, state, cases in units:
-        key = json.dumps([image, selected, extra], sort_keys=True)
+    for image, selected, split, state, cases in units:
+        key = json.dumps([image, selected], sort_keys=True)
         part_key = json.dumps([split, state], sort_keys=True)
         op = cases[0]["shape"]["type"]
         cost = (EST_LAYER_S.get(op, EST_ATTENTION_LAYER_S)
@@ -290,9 +238,9 @@ def plan(
                     or open_["cost"] - before + after > EST_SHARD_S and open_["cases"]):
                 open_ = None
         if open_ is None:
-            # offset: cases planned before this shard under the same image and recipe
+            # offset: cases planned before this shard under the same image
             offset = sum(len(p["cases"]) for p in packs[key])
-            open_ = {"image": image, "backends": selected, "extra": extra, "parts": {}, "cases": [], "cost": 0.0,
+            open_ = {"image": image, "backends": selected, "parts": {}, "cases": [], "cost": 0.0,
                      "offset": offset}
             packs[key].append(open_)
             shards.append(open_)
@@ -324,7 +272,6 @@ def plan(
             "backends": shard["backends"],
             "offset": shard["offset"],
             "cases": shard["cases"],
-            **shard["extra"],
         }
         if len(splits) == 1:
             cell["parallel"] = json.loads(next(iter(splits)))
@@ -413,32 +360,16 @@ def _pinned_digest(image: str) -> str:
     return image.rpartition("@")[2] if "@sha256:" in image else ""
 
 
-def resolve_digests(cells: list[dict], images: dict, probe) -> None:
-    """Set each cell's digest, falling back to the backend's own image (with any recipe env)
-    for an InferenceX image whose tag the registry has pruned; the cell records the swap.
-
-    Raises RuntimeError for an image the registry did not answer for.
-    """
+def resolve_digests(cells: list[dict], probe) -> None:
+    """Set each cell's image digest; RuntimeError for an image the registry did not answer for."""
     digests: dict[str, str] = {}
-    pruned: dict[str, bool] = {}
-
-    def digest(image: str) -> str:
-        if image not in digests:
-            digests[image] = _pinned_digest(image) or probe.resolve_image_digest(image)
-        return digests[image]
-
     for cell in cells:
         image = cell["image"]
-        fallback = images[cell["backends"][0]]["image"]
-        if not digest(image) and image != fallback:
-            if image not in pruned:
-                pruned[image] = probe.image_tag_missing(image)
-            if pruned[image]:
-                cell["recipe_image_unavailable" if cell.get("recipe") else "image_unavailable"] = image
-                cell["image"] = fallback
-        if not digest(cell["image"]):
-            raise RuntimeError(f"cannot resolve image digest: {cell['image']}")
-        cell["digest"] = digest(cell["image"])
+        if image not in digests:
+            digests[image] = _pinned_digest(image) or probe.resolve_image_digest(image)
+        if not digests[image]:
+            raise RuntimeError(f"cannot resolve image digest: {image}")
+        cell["digest"] = digests[image]
 
 
 def image_key(image: str, digest: str, image_platform: str) -> str:
@@ -643,14 +574,17 @@ def execute(args) -> None:
             stage / "source/operatorx",
             ignore=shutil.ignore_patterns("__pycache__", "results", ".venv", "tests"),
         )
+        shutil.copytree(
+            ROOT.parent / "operatorx_implementations",
+            stage / "source/operatorx_implementations",
+            ignore=shutil.ignore_patterns("__pycache__"),
+        )
         for part in ("runtime", "bench"):  # probes; the EP harness's cross-rank timing
             shutil.copytree(
                 ROOT.parent / "collectivex" / part,
                 stage / "source/collectivex" / part,
                 ignore=shutil.ignore_patterns("__pycache__"),
             )
-        if cell.get("checkpoint"):
-            stage_model_config(cell["checkpoint"], stage / "models")
         (stage / "cache").mkdir()  # per-process compile caches, kept across parts
         for i, part in enumerate(parts):
             for j, lane in enumerate(part["lanes"]):
@@ -732,8 +666,6 @@ def execute(args) -> None:
             OPERATORX_SHARD_ID=cell["id"],
             OPERATORX_BACKENDS=",".join(cell["backends"]),
             OPERATORX_MODE=cell.get("mode", "timing"),
-            OPERATORX_RECIPE=cell.get("recipe", ""),
-            OPERATORX_ENGINE_ARGS=json.dumps(cell.get("engine_args") or {}),
             OPERATORX_TESTLISTS=",".join(
                 sorted({c["testlist"] for c in cell["cases"]})
             ),
@@ -742,14 +674,11 @@ def execute(args) -> None:
             MASTER_ADDR="127.0.0.1",
             MASTER_PORT=str(29500 + int(hashlib.sha256(f"{job}:{cell['id']}".encode()).hexdigest(), 16) % 2000),
         )
-        if (stage / "models" / cell.get("checkpoint", "-") / "config.json").is_file():
-            env["OPERATORX_MODEL_CONFIG"] = f"/opx/models/{cell['checkpoint']}"
         # --export=ALL forwards the runner's network profile; single node needs none
         for key in [k for k in env if k.startswith(_NETWORK_ENV)]:
             del env[key]
         if not is_amd(cell["runner"]):
             env["NCCL_CUMEM_ENABLE"] = "1"
-        env.update(cell.get("env", {}))  # the InferenceX recipe's launch env
         mounts = f"{stage}:/opx"
         # NVIDIA images carry no Nsight Compute; counters runs mount the node's newest.
         if cell.get("mode") == "counters" and not is_amd(cell["runner"]):
@@ -1114,8 +1043,6 @@ def main() -> None:
     if args.command == "plan":
         import tomllib
 
-        from operatorx import recipes
-
         names = args.testlists.split(",")
         if any(not re.fullmatch(r"[A-Za-z0-9_-]+", n) for n in names):
             raise ValueError("invalid testlist name")
@@ -1124,14 +1051,15 @@ def main() -> None:
             raise ValueError(f"unknown testlist(s): {missing}")
         lists = {n: json.loads(paths[n].read_text()) for n in names}
         vendor = "amd" if is_amd(args.runner) else "nvidia"
-        images = tomllib.loads((ROOT / "containers.toml").read_text())[vendor]
-        # fail before any node is allocated for a backend with no module
-        missing = [
-            b for b in args.backends.split(",")
-            if not (ROOT / "runners" / vendor / "backends" / f"{b}.py").is_file()
-        ]
-        if missing:
-            raise ValueError(f"no {vendor} backend module for: {', '.join(missing)}")
+        # each implementation names its image per platform (operatorx_implementations/<name>/images.toml);
+        # fail before any node is allocated for one with no image here
+        images = {}
+        for b in args.backends.split(","):
+            path = ROOT.parent / "operatorx_implementations" / b / "images.toml"
+            image = tomllib.loads(path.read_text()).get(vendor) if path.is_file() else None
+            if not image:
+                raise ValueError(f"implementation {b!r} has no {vendor} image")
+            images[b] = {"image": image}
         result = plan(
             args.runner,
             args.backends.split(","),
@@ -1141,10 +1069,8 @@ def main() -> None:
             args.chunk_size,
             load_platforms(args.platform_config),
             args.mode,
-            find_recipe=recipes.find,
-            default_image=recipes.default_image,
         )
-        resolve_digests(result["include"], images, probe_module())
+        resolve_digests(result["include"], probe_module())
         from infx.launch.backends.slurm.squash import enroot_uri
 
         for cell in result["include"]:

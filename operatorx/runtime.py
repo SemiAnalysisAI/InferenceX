@@ -1,4 +1,4 @@
-"""RunInfo snapshot of the runtime: host info here, driver probes in runners/<platform>/runtime.py
+"""RunInfo snapshot of the runtime: host info here, driver probes in platforms/<platform>.py
 (collect(), fail-soft). cluster/container_image/instance_type come from $OPERATORX_CLUSTER,
 $OPERATORX_CONTAINER_IMAGE, $OPERATORX_INSTANCE_TYPE.
 """
@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import importlib
 import os
-import pkgutil
 import socket
 import subprocess
 import sys
@@ -15,7 +14,6 @@ from datetime import datetime, timezone
 from importlib import metadata as importlib_metadata
 from pathlib import Path
 
-import operatorx.runners as _runners_pkg
 from operatorx.core.run import RunInfo
 
 _ENV_EXACT = {
@@ -63,19 +61,11 @@ def _generic_software() -> dict[str, str]:
 
 
 def _platform_software() -> dict[str, str]:
-    # each operatorx.runners subpackage is a platform with runtime.collect()
+    """collect() of every platform harness that imports here (each is fail-soft)."""
     out: dict[str, str] = {}
-    for info in pkgutil.iter_modules(_runners_pkg.__path__):
-        if not info.ispkg:
-            continue
+    for name in ("nvidia", "amd"):
         try:
-            mod = importlib.import_module(
-                f"operatorx.runners.{info.name}.runtime"
-            )
-        except Exception:
-            continue
-        try:
-            out.update(mod.collect())
+            out.update(importlib.import_module(f"operatorx.platforms.{name}").collect())
         except Exception:
             pass
     return out

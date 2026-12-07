@@ -12,9 +12,9 @@ import sys
 
 import torch
 
-from operatorx.core import BackendImpl, Op, UnsupportedOpError, lookup_versions
-from operatorx.runners.common import ranks
-from operatorx.runners.common.vllm import engine
+from operatorx.core import Op, UnsupportedOpError, lookup_versions
+from operatorx_implementations.vllm import ranks
+from operatorx_implementations.vllm import engine
 
 PER_TENSOR, PER_TOKEN, PER_CHANNEL = [-1, -1], [1, -1], [-1, 1]
 
@@ -191,13 +191,13 @@ BUILT: dict = {}
 def release_built() -> None:
     """Drop the cached layer before building another (one layer resident at a time)."""
     BUILT.clear()
-    from operatorx.runners.common.vllm import moe
+    from operatorx_implementations.vllm import moe
     moe.forget()
 
 
 def resident() -> bool:
     """Whether a built GEMM or MoE layer is cached."""
-    from operatorx.runners.common.vllm import moe
+    from operatorx_implementations.vllm import moe
     return "layer" in BUILT or moe.resident()
 
 
@@ -360,4 +360,3 @@ def _launcher(ctx: dict):
     return g.replay, True
 
 
-IMPLS = [BackendImpl(op_type="gemm", prepare=_prepare_gemm, kernel=_kernel_gemm, launcher=_launcher)]

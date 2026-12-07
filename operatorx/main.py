@@ -1,6 +1,7 @@
-"""``python -m operatorx``: run every testlist x backend on this platform.
+"""``python -m operatorx``: run every testlist x implementation on this platform.
 
-Op types a backend's IMPLS doesn't claim are skipped (no row, unless --strict);
+Each case: the implementation builds the op (operatorx_implementations/<name>: build(op)), the
+platform times it (operatorx/platforms/<platform>.py: measure(op, built)).
 UnsupportedOpError -> status="unsupported", other exceptions -> "error".
 Env: OPERATORX_CLUSTER, OPERATORX_BACKENDS, OPERATORX_PARALLEL (JSON), WORLD_SIZE/RANK.
 """
@@ -34,15 +35,12 @@ TESTLIST_DIR = _REPO_ROOT / "testlists"
 RESULTS_DIR = _REPO_ROOT / "results"
 
 
-def _discover_backends(platform: str) -> list[str]:
+def _discover_backends() -> list[str]:
     try:
-        pkg = importlib.import_module(f"operatorx.runners.{platform}.backends")
+        pkg = importlib.import_module("operatorx_implementations")
     except ImportError:
         return []
-    return sorted(
-        info.name for info in pkgutil.iter_modules(pkg.__path__)
-        if not info.name.startswith("_")
-    )
+    return sorted(info.name for info in pkgutil.iter_modules(pkg.__path__) if not info.name.startswith("_"))
 
 
 def _csv(s: str | None) -> list[str]:
@@ -77,29 +75,24 @@ def _load_testlists(names: list[str] | None, directory: Path = TESTLIST_DIR) -> 
     return lists
 
 
-def _backend_supported_ops(platform: str, backends: list[str], strict: bool = False) -> dict[str, set[str]]:
-    out: dict[str, set[str]] = {}
+def _load_backends(backends: list[str], strict: bool = False) -> dict:
+    """{name: its module, or the reason it cannot be imported here}."""
+    out: dict = {}
     for b in backends:
         try:
-            mod = importlib.import_module(f"operatorx.runners.{platform}.backends.{b}")
+            out[b] = importlib.import_module(f"operatorx_implementations.{b}")
         except Exception as e:
             if strict:
-                raise RuntimeError(f"requested backend {platform}/{b} cannot be loaded") from e
-            print(f"[run_smoke] backend {platform}/{b} not importable: {e}", file=sys.stderr)
-            out[b] = set()
-            continue
-        out[b] = {impl.op_type for impl in getattr(mod, "IMPLS", [])}
+                raise RuntimeError(f"requested implementation {b} cannot be loaded") from e
+            print(f"[run_smoke] implementation {b} not importable: {e}", file=sys.stderr)
+            out[b] = f"{type(e).__name__}: {e}"[:300]
     return out
 
 
-def _collect_backend_versions(platform: str, backends: list[str]) -> dict[str, str]:
-    """Each backend's versions(); failing probes are skipped."""
+def _collect_backend_versions(impls: dict) -> dict[str, str]:
+    """Each implementation's versions(); failing probes are skipped."""
     out: dict[str, str] = {}
-    for b in backends:
-        try:
-            mod = importlib.import_module(f"operatorx.runners.{platform}.backends.{b}")
-        except Exception:
-            continue
+    for mod in impls.values():
         fn = getattr(mod, "versions", None)
         if fn is None:
             continue
@@ -210,7 +203,7 @@ def _exit_restart() -> None:
 
 
 def _agree_any(flag: bool) -> bool:
-    from operatorx.runners.common import ranks
+    from operatorx.platforms import ranks
     try:
         return ranks.any_(flag)
     except Exception:  # noqa: BLE001 - a broken group: decide alone (the process restarts anyway)
@@ -233,7 +226,7 @@ def _restart_reason(status: str, residents: list, oom: bool = False) -> str | No
     """Why this process should not run another case, agreed by every rank; None to go on."""
     import gc
 
-    from operatorx.runners.common import ranks
+    from operatorx.platforms import ranks
     reason = "the case raised an error" if status == "error" else "out of memory" if oom else None
     try:
         import torch
@@ -273,12 +266,12 @@ def main() -> int:
     platform = _resolve_platform(args.platform, run.cluster)
 
     requested = _csv(args.backends) or _csv(os.environ.get("OPERATORX_BACKENDS"))
-    backends = requested if requested else _discover_backends(platform)
+    backends = requested if requested else _discover_backends()
     if not backends:
-        raise SystemExit(f"no backends configured for platform={platform!r}")
+        raise SystemExit("no implementations under operatorx_implementations/")
 
-    backend_ops = _backend_supported_ops(platform, backends, strict=args.strict)
-    run.software.update(_collect_backend_versions(platform, backends))
+    impls = _load_backends(backends, strict=args.strict)
+    run.software.update(_collect_backend_versions(impls))
     split = _resolve_split()
     ws = parallel.world_size(split)
     rank = int(os.environ.get("RANK", "0"))
@@ -288,7 +281,7 @@ def main() -> int:
         args.testlist_dir,
     )
 
-    runner_mod = importlib.import_module(f"operatorx.runners.{platform}.runner")
+    platform_mod = importlib.import_module(f"operatorx.platforms.{platform}")
 
     entries: list[tuple[Op, str]] = []
     for tl_name, shapes in testlists.items():
@@ -297,8 +290,6 @@ def main() -> int:
             if parallel.normalize(shape["args"].get("parallel")) != split:
                 continue
             for backend in backends:
-                if not args.strict and shape["type"] not in backend_ops.get(backend, set()):
-                    continue  # strict CI keeps unsupported backend/op pairs
                 entries.append((
                     Op(type=shape["type"], args=shape["args"], backend=backend,
                        sources=shape["sources"]),
@@ -330,8 +321,7 @@ def main() -> int:
         retried = state.get("retry")
         failed_layers = state.get("failed_layers", {})
         repeats = state.get("repeats", {})
-        residents = [r for b in backends for r in [getattr(importlib.import_module(
-            f"operatorx.runners.{platform}.backends.{b}"), "resident", None)] if r]
+        residents = [r for mod in impls.values() for r in [getattr(mod, "resident", None)] if r]
         crashed = state.get("running")
         restarted = os.environ.get("OPERATORX_CRASH_RC") == str(RESTART)  # not a crash
         if not restarted and crashed is not None and int(crashed) == start and start < len(entries) \
@@ -386,16 +376,17 @@ def main() -> int:
                 _write_progress(progress, {"next": index + 1, "failed_layers": failed_layers, "repeats": repeats})
             continue
         try:
-            if op.type not in backend_ops.get(op.backend, set()):
-                raise UnsupportedOpError(f"{platform}/{op.backend} has no implementation for {op.type}")
+            impl = impls[op.backend]
+            if isinstance(impl, str):
+                raise UnsupportedOpError(f"implementation {op.backend} is not importable here: {impl}")
             # a case the op's schema rejects is a bad testlist entry: an error, never measured
             op_registry.validate(op)
-            r = runner_mod.run(op)
-            results.append(Result(op=op, metrics=r.metrics, status="ok",
+            metrics = platform_mod.measure(op, impl.build(op))
+            results.append(Result(op=op, metrics=metrics, status="ok",
                                   testlist=tl))
             counts["ok"] += 1
             status = "ok"
-            latency_str = f"{r.metrics['latency_us']:>10.2f} us"
+            latency_str = f"{metrics['latency_us']:>10.2f} us"
         except FreshProcessError as e:  # before any result: a CI part restarts and runs it first
             if rank == 0:
                 run.finished_at = utc_now_iso()

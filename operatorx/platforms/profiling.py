@@ -15,7 +15,7 @@ import tempfile
 
 import torch
 
-from operatorx.runners.common import trace
+from operatorx.platforms import trace
 
 PROFILE = os.environ.get("OPERATORX_PROFILE", "1") == "1"
 _ITERS = int(os.environ.get("OPERATORX_PROFILE_ITERS", "3"))

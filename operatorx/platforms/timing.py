@@ -11,7 +11,7 @@ import time
 
 import torch
 
-from operatorx.runners.common import ranks
+from operatorx.platforms import ranks
 
 WARMUP = 5
 ITERS = 10

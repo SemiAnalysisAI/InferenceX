@@ -18,15 +18,15 @@ from pathlib import Path
 
 import torch
 
-from operatorx.core import BackendImpl, FreshProcessError, Op, UnsupportedOpError, parallel
-from operatorx.runners.common import ranks
-from operatorx.runners.common.vllm import engine as vllm_engine
-from operatorx.runners.common.vllm import linear as vllm_linear
+from operatorx.core import FreshProcessError, Op, UnsupportedOpError
+from operatorx_implementations.vllm import ranks
+from operatorx_implementations.vllm import engine as vllm_engine
+from operatorx_implementations.vllm import linear as vllm_linear
 
 _MODELS = json.loads((Path(__file__).with_name("attention_models.json")).read_text())
 _MLP = 256  # width of the (untimed) MLP in the cut-down model
 _VOCAB = 1024
-_MAX_BATCHED_TOKENS = 32768  # the largest max-num-batched-tokens of InferenceX's recipes
+_MAX_BATCHED_TOKENS = 32768
 _MAX_SEQS = 1024
 _KV_FRACTION = float(os.environ.get("OPERATORX_ATTN_KV_FRACTION", "0.5"))  # of device memory
 # startup headroom check only; the KV cache is sized by _KV_FRACTION
@@ -40,7 +40,6 @@ class _Build:
     config: dict
     module: str  # module path suffix, e.g. "layers.0.self_attn"
     engine: dict = field(default_factory=dict)
-    without: tuple = ()  # recipe arguments for model parts the cut-down model leaves out
 
 
 def _family(name: str) -> dict:
@@ -222,8 +221,7 @@ def _build_dsv41(a: dict) -> _Build:
         t["rope_scaling"] = dict(_yarn(a["rope_scaling"]), rope_type="yarn")
     if a.get("indexer"):
         t.update(index_topk=a["topk"], index_n_heads=a["index_heads"], index_head_dim=a["index_dim"])
-    return _Build("deepseek_v41", c, f"layers.{layer}.attn", {"language_model_only": True},
-                  without=("engram-config",))
+    return _Build("deepseek_v41", c, f"layers.{layer}.attn", {"language_model_only": True})
 
 
 def _build_dsv4(op: Op) -> _Build:
@@ -278,9 +276,8 @@ class _Engine:
         self.dir = tempfile.mkdtemp(prefix="opx-attn-")
         Path(self.dir, "config.json").write_text(json.dumps(b.config))
         vllm_engine.launch()
-        kwargs, self.recipe = vllm_engine.engine_args(
-            split, without=b.without, eager=True, defaults={"max_num_batched_tokens": _MAX_BATCHED_TOKENS},
-            axes=parallel.ATTENTION_AXES,
+        kwargs = vllm_engine.engine_args(
+            split, defaults={"max_num_batched_tokens": _MAX_BATCHED_TOKENS},
             model=self.dir, load_format="dummy", skip_tokenizer_init=True, enforce_eager=True,
             enable_prefix_caching=False, max_num_seqs=_MAX_SEQS, kv_cache_memory_bytes=_kv_bytes(),
             gpu_memory_utilization=_GPU_UTIL, **b.engine)
@@ -294,7 +291,7 @@ class _Engine:
             else:
                 kernel.enable_jit_warmup = False
         # the engine runs eagerly: the full graphs serving would capture, from vLLM
-        self.capture = vllm_engine.full_graph_sizes(kwargs, self.recipe["compilation_config"])
+        self.capture = vllm_engine.full_graph_sizes(kwargs)
         self.reqs: list = []
         self.n = 0
         try:
@@ -619,4 +616,3 @@ def _launcher(ctx: dict):
     return g.replay, True
 
 
-IMPLS = [BackendImpl(op_type=t, prepare=_prepare, kernel=_kernel, launcher=_launcher) for t in _BUILDERS]
