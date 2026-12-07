@@ -1,8 +1,8 @@
 """Operands in stored form: element codes plus the scales an operand descriptor names (gemm.py).
 
 A quantized operand is {"": codes, "scale": [rows/r, cols/c], "scale2": [1, 1]}; its value is
-codes * scale * scale2 with each scale spread over its group. e2m1 codes are held as bf16
-values on the e2m1 grid, int4/int8 codes as int8.
+codes * scale * scale2 with each scale spread over its group. e2m1 codes are held as e4m3
+values on the e2m1 grid (one byte each, exact), int4/int8 codes as int8.
 """
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ def codes(x: torch.Tensor, dtype: str) -> torch.Tensor:
     if dtype == "e2m1":
         grid = torch.tensor(_E2M1, device=x.device)
         nearest = grid[torch.bucketize(x.abs(), (grid[1:] + grid[:-1]) / 2)]
-        return (nearest * x.sign()).to(torch.bfloat16)
+        return (nearest * x.sign()).to(torch.float8_e4m3fn)
     return x.round().to(torch.int8)
 
 

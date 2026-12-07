@@ -37,7 +37,7 @@ Results: one JSON per run under `results/<platform>/<cluster>/`; in CI, the `ope
 
 The driver replaces workers after a case that fails, crashes or hangs, runs that case once more in fresh ones if they had run earlier cases, and stops running a layer whose cases failed twice in fresh workers.
 
-`backends=reference` runs the reference itself as the implementation. An op type without a reference yet (the attention modules, `moe`) and an implementation that reports `Built.own_data` give rows without a check.
+`backends=reference` runs the reference itself as the implementation. An op type without a reference yet (the attention modules) and an implementation that reports `Built.own_data` give rows without a check.
 
 ## Adding an implementation / platform / op
 

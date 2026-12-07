@@ -171,12 +171,206 @@ class MoeArgs:
             raise ValueError(f"out {self.out!r} not in {sorted(ELEMENT_DTYPES)}")
 
 
+# relative output error an operand quantized inside the op may add (as ops/gemm.py)
+_QUANTIZED_IN_OP = {"e4m3": 0.1, "e5m2": 0.2, "int8": 0.1, "e2m1": 0.35, "int4": 0.35}
+
+
+def _stored(prefix: str, operand: dict) -> dict:
+    return {prefix + ("_" + k if k else ""): v for k, v in operand.items()}
+
+
+def _operand(data: dict, prefix: str) -> dict:
+    return {k[len(prefix):].lstrip("_"): v for k, v in data.items() if k == prefix or k.startswith(prefix + "_")}
+
+
+def _one_group(args: dict) -> None:
+    if (args.get("parallel") or {}).get("dp", 1) > 1:
+        raise NotImplementedError("reference data for several data-parallel groups")
+    if args["experts"].get("zero"):
+        raise NotImplementedError("reference for identity experts")
+    if not args["activation"].get("gated", True):
+        raise NotImplementedError("reference for ungated expert activations")
+
+
+def forced_ids(distribution, tokens: int, experts: int, top_k: int, seed: int):
+    """[tokens, top_k] expert ids with the requested expert-load distribution."""
+    import torch
+    g = torch.Generator().manual_seed(seed)
+    if distribution == "balanced":  # round-robin: every expert gets tokens * top_k / experts
+        ids = (torch.arange(tokens * top_k) % experts).view(tokens, top_k)
+        return ids[:, torch.randperm(top_k, generator=g)]
+    if distribution == "single_hot":  # expert 0 in every token, the rest random
+        rest = torch.stack([torch.randperm(experts - 1, generator=g)[: top_k - 1] + 1 for _ in range(tokens)])
+        return torch.cat([torch.zeros(tokens, 1, dtype=torch.long), rest], dim=1)
+    p = 1.0 / torch.arange(1, experts + 1, dtype=torch.float64) ** distribution["s"]  # zipf over expert rank
+    ranked = torch.randperm(experts, generator=g)
+    return ranked[torch.multinomial(p.expand(tokens, -1), top_k, replacement=False, generator=g)]
+
+
+def weights(args: dict, device: str = "cpu") -> dict:
+    """The layer's weights, seeded by routing.seed, each N(0, 1/fan-in):
+    "router" [E, H] (+ "router_bias" [E]); "w1" [E * 2I, W] and "w2" [E * W, I], every expert's
+    rows stacked and stored as their descriptors say (ops/quant.py; W = latent or hidden), with
+    "b1" [E, 2I] / "b2" [E, W] when experts.bias; "latent_down" [L, H], "latent_up" [H, L] and
+    "latent_norm" [L]; "shared_w1" [2S, H], "shared_w2" [H, S] (S = shared inter x count) and
+    "shared_gate" [1, H]; "tid2eid" [vocab, top_k] for hash selection."""
+    import torch
+
+    from operatorx.ops import quant
+    _one_group(args)
+    ex, rt, sh, hidden = args["experts"], args["router"], args.get("shared"), args["hidden"]
+    seed = (args.get("routing") or {}).get("seed", 0)
+    g = torch.Generator(device=device).manual_seed(seed)
+    count, inter, width = ex["num"], ex["inter"], ex.get("latent") or hidden
+
+    def normal(*shape, fan_in):
+        return torch.randn(*shape, generator=g, device=device) * fan_in ** -0.5
+
+    out = {"router": quant.codes(normal(count, hidden, fan_in=hidden), rt["gate"]["dtype"])}
+    if rt.get("bias"):
+        out["router_bias"] = normal(count, fan_in=100.0)
+    for name, shape, d in (("w1", (count * 2 * inter, width), ex["w1"]), ("w2", (count * width, inter), ex["w2"])):
+        if "scale" in d and (d["scale"]["group"][0] == -1 or shape[0] // count % d["scale"]["group"][0]):
+            raise NotImplementedError("a scale group spanning experts")
+        out.update(_stored(name, quant.weight(shape, d, g, shape[1] ** -0.5)))
+    if ex.get("bias"):
+        out.update(b1=normal(count, 2 * inter, fan_in=100.0), b2=normal(count, width, fan_in=100.0))
+    if ex.get("latent"):
+        out["latent_down"] = normal(width, hidden, fan_in=hidden).to(torch.bfloat16)
+        out["latent_up"] = normal(hidden, width, fan_in=width).to(torch.bfloat16)
+        if ex.get("latent_norm"):
+            out["latent_norm"] = torch.ones(width, device=device, dtype=torch.bfloat16)
+    if sh is not None:
+        total = sh["inter"] * sh["count"]
+        out.update(_stored("shared_w1", quant.weight((2 * total, hidden), sh["w1"], g, hidden ** -0.5)))
+        out.update(_stored("shared_w2", quant.weight((hidden, total), sh["w2"], g, total ** -0.5)))
+        if sh.get("gate") == "sigmoid":
+            out["shared_gate"] = normal(1, hidden, fan_in=hidden).to(torch.bfloat16)
+    if rt["select"]["kind"] == "hash":
+        vocab = rt["select"]["vocab"]
+        out["tid2eid"] = torch.rand(vocab, count, generator=g, device=device).topk(ex["top_k"]).indices
+    return out
+
+
+def inputs(args: dict, device: str = "cpu") -> dict:
+    """{"x": [T, H]} bf16 N(0, 1), seeded; "input_ids" [T] for hash selection; "expert_ids"
+    [T, top_k] when routing forces the expert choice."""
+    import torch
+    _one_group(args)
+    tokens, ex, rt = args["tokens"], args["experts"], args["router"]
+    routing = args.get("routing") or {"distribution": "natural", "seed": 0}
+    g = torch.Generator(device=device).manual_seed(routing["seed"] * 1000003 + tokens)
+    out = {"x": torch.randn(tokens, args["hidden"], generator=g, device=device).to(torch.bfloat16)}
+    if rt["select"]["kind"] == "hash":
+        out["input_ids"] = torch.randint(0, rt["select"]["vocab"], (tokens,), generator=g, device=device)
+    if routing["distribution"] != "natural":
+        out["expert_ids"] = forced_ids(routing["distribution"], tokens, ex["num"], ex["top_k"],
+                                       routing["seed"]).to(device)
+    return out
+
+
+def _activate(h, act: dict):
+    """A gated expert activation on [.., 2I] -> [.., I]: w1's output holds a gate and an up half."""
+    import torch
+    inter = h.shape[-1] // 2
+    gate, up = (h[..., 0::2], h[..., 1::2]) if act.get("interleaved") else (h[..., :inter], h[..., inter:])
+    kind, limit = act["kind"], act.get("limit")
+    if kind == "situ":
+        alpha, beta = act.get("alpha", 1.0), act.get("beta", 1.0)
+        return alpha * torch.tanh(gate / alpha) * torch.sigmoid(gate) * beta * torch.tanh(up / beta)
+    if limit is not None:
+        gate, up = gate.clamp(max=limit), up.clamp(-limit, limit)
+    if kind == "swigluoai":
+        return gate * torch.sigmoid(act.get("alpha", 1.702) * gate) * (up + (act.get("beta") or 0.0))
+    if kind == "silu":
+        return torch.nn.functional.silu(gate) * up
+    if kind in ("gelu", "gelu_tanh"):
+        return torch.nn.functional.gelu(gate, approximate="tanh" if kind == "gelu_tanh" else "none") * up
+    raise NotImplementedError(f"no reference for activation {kind!r}")
+
+
+def _route(args: dict, data: dict, x, rows):
+    """(expert ids, weights) [R, top_k] of the given tokens: the router's own choice, or the one
+    hash selection or forced routing fixes, weighted by the router's scores either way."""
+    import torch
+    ex, rt = args["experts"], args["router"]
+    logits = x @ data["router"].float().T
+    scores = {"softmax": lambda v: torch.softmax(v, dim=-1), "sigmoid": torch.sigmoid,
+              "sqrtsoftplus": lambda v: torch.sqrt(torch.nn.functional.softplus(v))}[rt["scoring"]](logits)
+    if "expert_ids" in data:
+        ids = data["expert_ids"][rows]
+    elif rt["select"]["kind"] == "hash":
+        ids = data["tid2eid"][data["input_ids"][rows]]
+    else:
+        choice = scores + data["router_bias"] if "router_bias" in data else scores
+        if rt["select"]["kind"] == "grouped_topk":  # keep the groups with the largest top-2 sums
+            groups, keep = rt["select"]["groups"], rt["select"]["topk_groups"]
+            grouped = choice.view(choice.shape[0], groups, -1)
+            top = grouped.topk(min(2, grouped.shape[-1]), dim=-1).values.sum(-1).topk(keep, dim=-1).indices
+            mask = torch.zeros_like(grouped, dtype=torch.bool).scatter_(
+                1, top[..., None].expand(-1, -1, grouped.shape[-1]), True).view_as(choice)
+            choice = choice.masked_fill(~mask, float("-inf"))
+        ids = choice.topk(ex["top_k"], dim=-1).indices
+    weight = scores.gather(1, ids)
+    if rt.get("renormalize"):
+        weight = weight / weight.sum(-1, keepdim=True).clamp_min(1e-20)
+    return ids, weight * (rt.get("scale") or 1.0)
+
+
+def reference(args: dict, data: dict, rows=None):
+    """The op's output (its given tokens), fp32, on the data's device."""
+    import torch
+
+    from operatorx.ops import quant
+    ex, rt, sh, act = args["experts"], args["router"], args.get("shared"), args["activation"]
+    inter, width = ex["inter"], ex.get("latent") or args["hidden"]
+    index = torch.arange(data["x"].shape[0], device=data["x"].device)
+    index = index if rows is None else index[rows]
+    x = data["x"][index].float()
+    ids, weight = _route(args, data, x, index)
+    h = x @ data["latent_down"].float().T if "latent_down" in data else x
+    w1, w2 = _operand(data, "w1"), _operand(data, "w2")
+    routed = torch.zeros(len(index), width, device=x.device)
+    for e in ids.unique().tolist():  # one expert's weights at a time
+        token, slot = (ids == e).nonzero(as_tuple=True)
+        share = weight[token, slot][:, None]
+        own = h[token] * share if rt.get("weight_on_input") else h[token]
+        mid = own @ quant.value(w1, ex["w1"], slice(e * 2 * inter, (e + 1) * 2 * inter)).T
+        if "b1" in data:
+            mid = mid + data["b1"][e].float()
+        y = _activate(mid, act) @ quant.value(w2, ex["w2"], slice(e * width, (e + 1) * width)).T
+        if "b2" in data:
+            y = y + data["b2"][e].float()
+        routed.index_add_(0, token, y if rt.get("weight_on_input") else y * share)
+    if "latent_up" in data:
+        if "latent_norm" in data:
+            routed = routed * torch.rsqrt(routed.pow(2).mean(-1, keepdim=True) + 1e-6) * data["latent_norm"].float()
+        routed = routed @ data["latent_up"].float().T
+    if sh is None:
+        return routed
+    shared = _activate(x @ quant.value(_operand(data, "shared_w1"), sh["w1"]).T, act) \
+        @ quant.value(_operand(data, "shared_w2"), sh["w2"]).T
+    if "shared_gate" in data:
+        shared = shared * torch.sigmoid(x @ data["shared_gate"].float().T)
+    return routed + shared
+
+
+def tolerance(args: dict) -> float:
+    ex, sh = args["experts"], args.get("shared") or {}
+    in_op = [d["dtype"] for d in (ex["a1"], ex["a2"], sh.get("a1", {"dtype": "bf16"})) if "scale" in d]
+    return min(0.6, max(0.02, sum(_QUANTIZED_IN_OP.get(t, 0.0) ** 2 for t in in_op) ** 0.5))
+
+
 MOE = OpSpec(
     type="moe",
     arg_schema=MoeArgs,
     description="y = shared(x) + sum_{e in topk(route(x))} w_e * expert_e(x)",
     parallel_axes=parallel.MOE_AXES,
     sweep="tokens",
+    weights=weights,
+    inputs=inputs,
+    reference=reference,
+    tolerance=tolerance,
 )
 
 register(MOE)
