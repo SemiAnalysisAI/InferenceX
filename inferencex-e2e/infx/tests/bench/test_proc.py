@@ -150,6 +150,8 @@ def test_an_interrupted_call_kills_its_command(tmp_path):
     try:
         assert select.select([reader], [], [], 10)[0], "the command did not start"
         started = os.read(reader, 4096)
+        # The command can report before the caller's Popen() has returned to call().
+        time.sleep(0.5)
         caller.send_signal(signal.SIGINT)
         rest, closed = _read_until_closed(reader, writer)
     finally:
