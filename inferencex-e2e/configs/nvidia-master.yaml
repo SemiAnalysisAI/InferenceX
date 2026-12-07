@@ -5014,7 +5014,7 @@ kimik3.1-fp4-gb200-dynamo-sglang-agentic-dflash-disagg:
         prefill: { num-worker: 1, gpus-per-worker: 16, tp: 8, pp: 2, dcp-size: 8, ep: 2, dp-attn: false }
         decode: { num-worker: 1, gpus-per-worker: 16, tp: 16, dcp-size: 8, ep: 16, dp-attn: false }
 glm5.3-fp4-gb300-dynamo-sglang-agentic-agg-megakernel:
-  image: lmsysorg/sglang:dev-glm53-agentx@sha256:d51b243b79478fb32456b87a4a9d468f28806e0a930637515abe88764f7e722f
+  image: lmsysorg/sglang:dev-glm53-agentx@sha256:3fbaa443723e9d88a1e1fde8a3b6c86f01ac4aedb06c72852726e5b51e5b8593
   model: nvidia/GLM-5.3-NVFP4
   model-prefix: glm5.3
   runner: cluster:gb300-nv
@@ -5049,7 +5049,7 @@ glm5.3-fp4-gb300-dynamo-sglang-agentic-agg-megakernel:
           ep: 1
           dp-attn: false
 glm5.3-fp4-gb300-dynamo-sglang-agentic-disagg-megakernel:
-  image: lmsysorg/sglang:dev-glm53-agentx@sha256:d51b243b79478fb32456b87a4a9d468f28806e0a930637515abe88764f7e722f
+  image: lmsysorg/sglang:dev-glm53-agentx@sha256:3fbaa443723e9d88a1e1fde8a3b6c86f01ac4aedb06c72852726e5b51e5b8593
   model: nvidia/GLM-5.3-NVFP4
   model-prefix: glm5.3
   runner: cluster:gb300-nv
@@ -5083,7 +5083,7 @@ glm5.3-fp4-gb300-dynamo-sglang-agentic-disagg-megakernel:
           ep: 1
           dp-attn: false
 glm5.3-fp4-gb300-dynamo-sglang-agentic-disagg:
-  image: lmsysorg/sglang:dev-glm53-agentx@sha256:d51b243b79478fb32456b87a4a9d468f28806e0a930637515abe88764f7e722f
+  image: lmsysorg/sglang:dev-glm53-agentx@sha256:3fbaa443723e9d88a1e1fde8a3b6c86f01ac4aedb06c72852726e5b51e5b8593
   model: nvidia/GLM-5.3-NVFP4
   model-prefix: glm5.3
   runner: cluster:gb300-nv

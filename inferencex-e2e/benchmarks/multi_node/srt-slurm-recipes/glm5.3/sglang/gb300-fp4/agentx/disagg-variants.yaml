@@ -7,7 +7,7 @@ base:
     container: {}
     frameworks:
       dynamo: 1.8.0
-      sglang: 0.0.0.dev1+g379346cf0
+      sglang: 0.0.0.dev1+g67338f741
   resources:
     gpu_type: gb300
     gpus_per_node: 4
