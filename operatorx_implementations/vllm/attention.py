@@ -449,11 +449,8 @@ def _engine(b: _Build, split: dict | None) -> _Engine:
         return _ENGINE
     if _ENGINE is not None:
         # a second engine in one process can hang in its process-group setup (seen on dcp and on
-        # ROCm images): under a CI part, build every engine in a fresh process instead
-        if os.environ.get("OPERATORX_PROGRESS"):
-            raise FreshProcessError(f"a {b.family} engine after {_ENGINE.key[:60]}...")
-        _ENGINE.close()
-        _ENGINE = None
+        # ROCm images): every engine is built in a fresh process
+        raise FreshProcessError(f"a {b.family} engine after {_ENGINE.key[:60]}...")
     # a failed startup leaves its tensors in reference cycles (its exception's frames): collect
     # them first, or vLLM's free-memory check rejects every later engine in this process
     gc.collect()

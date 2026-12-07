@@ -12,6 +12,7 @@ from operatorx.platforms import cuda
 _FLUSH_MB = int(os.environ.get("OPERATORX_FLUSH_MB", "512"))
 
 DEVICE = "cuda"
+memory_used = cuda.memory_used
 _L2_BUF: dict[int, torch.Tensor] = {}
 
 

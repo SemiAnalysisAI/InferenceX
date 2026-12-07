@@ -12,6 +12,17 @@ _COOLDOWN_RATIO = float(os.environ.get("OPERATORX_COOLDOWN_RATIO", "0"))
 _COOLDOWN_MAX_S = float(os.environ.get("OPERATORX_COOLDOWN_MAX_S", "1.0"))
 
 
+def memory_used() -> int:
+    """Device memory in use once freed blocks are returned (a case's buffers must not crowd the next)."""
+    import gc
+
+    import torch
+    gc.collect()
+    torch.cuda.empty_cache()
+    free, total = torch.cuda.mem_get_info()
+    return total - free
+
+
 def measure(op: Op, built: Built, flush) -> dict:
     """The row's metrics for a built op; flush() empties the device's caches before each call."""
     fn = built.call

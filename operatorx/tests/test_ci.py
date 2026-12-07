@@ -14,7 +14,6 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from operatorx import ci
 from operatorx import main as benchmark
-from operatorx.core import Built, UnsupportedOpError
 
 
 def platforms(runner="cluster:h100-dsxe", gpus=8, architecture="linux/amd64"):
@@ -234,24 +233,25 @@ def test_plan_rejects_an_implementation_without_an_image_and_an_unknown_op(backe
 def test_strict_benchmark_writes_actual_status(
     tmp_path, monkeypatch, outcome, expected_rc
 ):
-    # only the implementation and the platform's timing are faked; the rest is the real main()
-    implementation = types.ModuleType("operatorx_implementations.kernel")
-    platform = types.ModuleType("operatorx.platforms.testgpu")
-
-    def build(op, inputs):
-        if outcome == "error":
-            raise RuntimeError("device failed")
-        if outcome == "unsupported":
-            raise UnsupportedOpError("dtype unsupported")
-        product = inputs["a"].float() @ inputs["b"].float().T
-        return Built(call=lambda: product * 0 if outcome == "wrong" else product)
-
-    implementation.build = build
-    platform.measure = lambda op, built: {"latency_us": 12.5}
-    monkeypatch.setitem(sys.modules, implementation.__name__, implementation)
-    monkeypatch.setitem(sys.modules, platform.__name__, platform)
-    monkeypatch.setenv("WORLD_SIZE", "1")
-    monkeypatch.setenv("RANK", "0")
+    # only the implementation and the platform's timing are stand-ins; the driver, the worker
+    # process and the output check are real
+    fake = tmp_path / "opx_fake"
+    fake.mkdir()
+    (fake / "__init__.py").write_text("")
+    (fake / "impl.py").write_text(f"""
+from operatorx.core import Built, UnsupportedOpError
+OUTCOME = {outcome!r}
+def build(op, inputs):
+    if OUTCOME == "error":
+        raise RuntimeError("device failed")
+    if OUTCOME == "unsupported":
+        raise UnsupportedOpError("dtype unsupported")
+    product = inputs["a"].float() @ inputs["b"].float().T
+    return Built(call=lambda: product * 0 if OUTCOME == "wrong" else product)
+""")
+    (fake / "platform.py").write_text("def measure(op, built):\n    return {'latency_us': 12.5}\n")
+    monkeypatch.setenv("PYTHONPATH", f"{tmp_path}{os.pathsep}{Path(__file__).resolve().parents[2]}")
+    monkeypatch.delenv("OPERATORX_PARALLEL", raising=False)
     (tmp_path / "tiny.json").write_text(
         json.dumps([{"type": "gemm", "sources": ["org/model/q_proj"],
                      "args": {"m": 2, "n": 64, "k": 64, "a": {"dtype": "bf16"},
@@ -263,9 +263,9 @@ def test_strict_benchmark_writes_actual_status(
         [
             "operatorx",
             "--platform",
-            "testgpu",
+            "opx_fake.platform",
             "--backends",
-            "kernel",
+            "opx_fake.impl",
             "--testlist-dir",
             str(tmp_path),
             "--results-dir",
@@ -330,6 +330,9 @@ if name == 'salloc':
         time.sleep(60)
     else: print('salloc: Granted job allocation 12345')
 if name == 'squeue':
+    if '%C' in sys.argv:
+        print('64')
+        sys.exit(0)
     if '-j' in sys.argv:
         print('slurm_load_jobs error: Invalid job id specified', file=sys.stderr)
         sys.exit(1)
@@ -339,7 +342,7 @@ if name == 'srun' and 'import' in sys.argv:
     staged = runpy.run_path(launcher, run_name='staged_importer')
     assert staged['probe_module']().registry_reference('image:1') == (
         'registry-1.docker.io', 'library/image', '1')
-if name == 'srun' and sys.argv[-1] == 'rank':
+if name == 'srun' and sys.argv[-1] == 'part':
     mount_arg = next(x for x in sys.argv if x.startswith('--container-mounts='))
     mount = mount_arg.split('=',1)[1].split(':')[0]
     sys.path.insert(0, os.environ['PYTHONPATH'].replace('/opx', mount))
@@ -481,8 +484,8 @@ if name == 'srun' and sys.argv[-1] == 'rank':
         assert imported["cache"] == str(tmp_path / "shared/enroot")
         assert imported["argv"][-2:] == ["--image-platform", architecture]
         assert Path(imported["argv"][0]).name == "srun"
-        launched = next(c["argv"] for c in calls if c["argv"][-1] == "rank")
-        assert "--ntasks=1" in launched
+        launched = next(c["argv"] for c in calls if c["argv"][-1] == "part")
+        assert "--ntasks=1" in launched and "--cpus-per-task=64" in launched  # every CPU of the job
         if runner in ("cluster:gb200-nv", "cluster:gb300-nv", "cluster:b300-dsxe", "cluster:h100-dsxe",
                       "cluster:mi300x-amd", "cluster:mi355x-amds"):
             assert "--container-remap-root" in launched

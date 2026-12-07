@@ -1,14 +1,12 @@
-"""RunInfo snapshot of the runtime: host info here, driver probes in platforms/<platform>.py
-(collect(), fail-soft). cluster/container_image/instance_type come from $OPERATORX_CLUSTER,
+"""RunInfo snapshot of the runtime: host info here; driver and framework versions come from
+a worker (platforms/<platform>.py collect(), each implementation's versions()). cluster/container_image/instance_type come from $OPERATORX_CLUSTER,
 $OPERATORX_CONTAINER_IMAGE, $OPERATORX_INSTANCE_TYPE.
 """
 from __future__ import annotations
 
-import importlib
 import os
 import socket
 import subprocess
-import sys
 import uuid
 from datetime import datetime, timezone
 from importlib import metadata as importlib_metadata
@@ -55,22 +53,6 @@ def _operatorx_version() -> str:
         return "0.0.0"
 
 
-def _generic_software() -> dict[str, str]:
-    # backend library versions are added by main.py
-    return {"python": sys.version.split()[0]}
-
-
-def _platform_software() -> dict[str, str]:
-    """collect() of every platform harness that imports here (each is fail-soft)."""
-    out: dict[str, str] = {}
-    for name in ("nvidia", "amd"):
-        try:
-            out.update(importlib.import_module(f"operatorx.platforms.{name}").collect())
-        except Exception:
-            pass
-    return out
-
-
 def _collect_env() -> dict[str, str]:
     out: dict[str, str] = {}
     for k, v in os.environ.items():
@@ -79,13 +61,11 @@ def _collect_env() -> dict[str, str]:
     return out
 
 
-def runtime_snapshot() -> RunInfo:
+def runtime_snapshot(software: dict[str, str]) -> RunInfo:
+    """software: the versions a worker process reports (driver, framework, python)."""
     cluster = os.environ.get("OPERATORX_CLUSTER") or None
     container_image = os.environ.get("OPERATORX_CONTAINER_IMAGE") or None
     instance_type = os.environ.get("OPERATORX_INSTANCE_TYPE") or None
-
-    software = _generic_software()
-    software.update(_platform_software())
 
     started_at = utc_now_iso()
     return RunInfo(

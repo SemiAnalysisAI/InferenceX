@@ -1,0 +1,129 @@
+"""One device's process: builds, times and checks the cases its driver (main.py) sends.
+
+Over the connection: the worker first sends {"rank", "software"}; then every ("case", op) gets
+one reply, a row {"status", "metrics", "message"} (status "fresh": the case needs a process
+that has built nothing yet); ("exit",) ends it.
+"""
+from __future__ import annotations
+
+import argparse
+import faulthandler
+import importlib
+import json
+import os
+import signal
+import sys
+import traceback
+from multiprocessing.connection import Connection
+
+import operatorx.ops  # noqa: F401  populates op registry
+from operatorx import check
+from operatorx.core import FreshProcessError, Op, UnsupportedOpError, lookup_versions, op_registry
+
+
+def load(name: str):
+    """An implementation by name (operatorx_implementations/<name>, or "reference"), or by the
+    dotted path of a module kept elsewhere."""
+    if "." in name:
+        return importlib.import_module(name)
+    return importlib.import_module("operatorx.reference" if name == "reference" else f"operatorx_implementations.{name}")
+
+
+def _is_oom(e: BaseException) -> bool:
+    """A device allocation failure (torch's, or one a kernel library reports in its message)."""
+    try:
+        import torch
+        if isinstance(e, torch.OutOfMemoryError):
+            return True
+    except Exception:  # noqa: BLE001 - torch is not importable here
+        pass
+    return any(s in str(e).lower() for s in ("out of memory", "hiperroroutofmemory"))
+
+
+def run_case(op: Op, impl, platform, held: tuple) -> tuple[dict, tuple]:
+    """One case -> (its row, held). held = (layer, that layer's reference weights), kept while
+    the layer's ladder runs."""
+    device = getattr(platform, "DEVICE", "cpu")
+    try:
+        if isinstance(impl, str):
+            raise UnsupportedOpError(f"implementation {op.backend} is not importable here: {impl}")
+        op_registry.validate(op)  # a case the schema rejects is a bad testlist entry: an error
+        spec, args = op_registry.get(op.type), json.loads(json.dumps(dict(op.args)))
+        data = None
+        if spec.reference is not None:
+            layer = op_registry.layer_key(op.type, op.args)
+            try:
+                if held[0] != layer:
+                    held = (None, None)  # the last layer's are freed before these are made
+                    held = (layer, spec.weights(args, device))
+                data = {**held[1], **spec.inputs(args, device)}
+            except NotImplementedError:  # no reference data for these args
+                data = None
+        built = impl.build(op, data)
+        row = {"status": "ok", "metrics": platform.measure(op, built), "message": None}
+        if data is not None and not built.own_data:
+            try:
+                verdict = check.check(op, data, built.call())
+            except NotImplementedError:  # no reference for these args
+                verdict = None
+            if verdict is not None:
+                row["metrics"]["check"] = verdict
+                if not verdict["ok"]:
+                    row.update(status="error", mismatch=True, message=verdict.get("message") or (
+                        f"output differs from the reference: relative error {verdict['rel_err']:.3g}, "
+                        f"tolerance {verdict['tol']:.3g}"))
+    except FreshProcessError as e:
+        row = {"status": "fresh", "metrics": {}, "message": str(e)}
+    except UnsupportedOpError as e:
+        row = {"status": "unsupported", "metrics": {}, "message": str(e)}
+    except Exception as e:  # noqa: BLE001 - the case's failure is its row
+        tail = "".join(traceback.format_exception(type(e), e, e.__traceback__)).splitlines()[-6:]
+        oom = _is_oom(e)  # the case does not fit this device
+        row = {"status": "unsupported" if oom else "error", "metrics": {}, "oom": oom,
+               "message": ("out of memory: " if oom else "") + f"{type(e).__name__}: {e} | tb: " + " || ".join(tail)}
+    return row, held
+
+
+def serve(conn: Connection, platform_name: str, backends: list[str]) -> None:
+    platform = importlib.import_module(platform_name if "." in platform_name else f"operatorx.platforms.{platform_name}")
+    impls, software = {}, {"python": sys.version.split()[0]}
+    for name in backends:
+        try:
+            impls[name] = load(name)
+        except Exception as e:  # noqa: BLE001 - its cases become unsupported rows
+            impls[name] = f"{type(e).__name__}: {e}"[:300]
+    for probe in [getattr(platform, "collect", None), *(getattr(m, "versions", None) for m in impls.values())]:
+        try:
+            software.update(probe() if probe else {})
+        except Exception:  # noqa: BLE001 - a failing probe is skipped
+            pass
+    software.update(lookup_versions("torch"))
+    conn.send({"rank": int(os.environ.get("RANK", "0")), "software": software})
+    used = getattr(platform, "memory_used", lambda: 0)
+    held = (None, None)
+    while True:
+        message = conn.recv()
+        if message[0] == "exit":
+            return
+        before = used()
+        row, held = run_case(Op(**message[1]), impls[message[1]["backend"]], platform, held)
+        if row["status"] != "ok":  # device memory a failed case left behind
+            row["leaked"] = max(0, used() - before)
+        conn.send(row)
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--fd", type=int, required=True)
+    ap.add_argument("--platform", required=True)
+    ap.add_argument("--backends", required=True)
+    args = ap.parse_args()
+    faulthandler.register(signal.SIGUSR1, all_threads=True)  # the driver dumps a worker it must stop
+    serve(Connection(args.fd), args.platform, args.backends.split(","))
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(0)  # skip exit-time teardown of device state
+
+
+if __name__ == "__main__":
+    main()

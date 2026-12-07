@@ -711,12 +711,13 @@ def execute(args) -> None:
         # the AWS dsxe pools (b300, h100) share one Slurm and pyxis setup
         if hw in ("b300", "h100"):
             container.append("--mpi=none")
+        cpus = subprocess.run(["squeue", "-h", "-j", job, "-o", "%C"], capture_output=True, text=True,
+                              timeout=60, check=True).stdout.strip()
         # parts run one after another in the allocation, each part's lanes side by side
         deadline = time.monotonic() + max(300, args.time_minutes * 60 - 300)
         failed = None
         for i, part in enumerate(parts):
             ws = parallel_world_size(part["parallel"])
-            tasks = ws * len(part["lanes"])
             left = int(deadline - time.monotonic())
             if left < 60:
                 failed = failed or RuntimeError(f"no time left for parts {i}..{len(parts) - 1}")
@@ -729,11 +730,12 @@ def execute(args) -> None:
                 OPERATORX_LANES=str(len(part["lanes"])),
                 MASTER_PORT=str(int(env["MASTER_PORT"]) + 40 * i),
             )
-            # by path: an image's own PYTHONPATH (ROCm images set one) replaces the host's;
-            # timeout bounds a collective that hangs without failing
+            # one task holding every CPU of the allocation: it starts a driver per lane, each
+            # with a worker process per GPU. By path: an image's own PYTHONPATH (ROCm images set
+            # one) replaces the host's; timeout bounds a part that hangs without failing
             run = ["timeout", "-k", "30", str(left), "srun", f"--jobid={job}", "--nodes=1",
-                   f"--ntasks={tasks}", f"--ntasks-per-node={tasks}", *container,
-                   "python3", "/opx/source/operatorx/ci.py", "rank"]
+                   "--ntasks=1", "--ntasks-per-node=1", f"--cpus-per-task={cpus}", *container,
+                   "python3", "/opx/source/operatorx/ci.py", "part"]
             try:
                 command(run, root / "benchmark.log", env=part_env)
             except subprocess.CalledProcessError as e:  # later parts still run; finished rows are kept
@@ -751,198 +753,76 @@ def execute(args) -> None:
         )
 
 
-def _visible_devices(lane: int, ws: int) -> None:
-    """Restrict this process to its lane's GPUs (the node's GPUs in order, ws per lane)."""
-    gpus = int(os.environ.get("OPERATORX_GPUS_PER_NODE", "8"))
+def _lane_devices(lane: int, ws: int, env: dict) -> None:
+    """Restrict a lane's processes to its GPUs (the node's GPUs in order, ws per lane)."""
+    gpus = int(env.get("OPERATORX_GPUS_PER_NODE", "8"))
     pick = slice(lane * ws, (lane + 1) * ws)
     if Path("/dev/kfd").exists():  # ROCm: the lowest layer, then HIP/CUDA renumber from 0
-        base = os.environ.get("ROCR_VISIBLE_DEVICES", "").split(",") if os.environ.get(
-            "ROCR_VISIBLE_DEVICES") else [str(i) for i in range(gpus)]
-        os.environ["ROCR_VISIBLE_DEVICES"] = ",".join(base[pick])
+        base = env["ROCR_VISIBLE_DEVICES"].split(",") if env.get("ROCR_VISIBLE_DEVICES") else [
+            str(i) for i in range(gpus)]
+        env["ROCR_VISIBLE_DEVICES"] = ",".join(base[pick])
         for name in ("HIP_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES"):
-            if os.environ.get(name):
-                os.environ[name] = ",".join(str(i) for i in range(ws))
+            if env.get(name):
+                env[name] = ",".join(str(i) for i in range(ws))
         return
-    base = os.environ.get("CUDA_VISIBLE_DEVICES", "").split(",") if os.environ.get(
-        "CUDA_VISIBLE_DEVICES") else [str(i) for i in range(gpus)]
-    os.environ["CUDA_VISIBLE_DEVICES"] = ",".join(base[pick])
+    base = env["CUDA_VISIBLE_DEVICES"].split(",") if env.get("CUDA_VISIBLE_DEVICES") else [
+        str(i) for i in range(gpus)]
+    env["CUDA_VISIBLE_DEVICES"] = ",".join(base[pick])
 
 
-MAX_RESTARTS = 100
-RESTART = 75  # main.py: this process must not run another case
-# main.py's case watchdog exits 76 (TIMED_OUT): a crash, recorded against the case in flight
-
-
-def _supervise(bench: list[str], part: str, task: int, ws: int) -> int:
-    """Run the benchmark process and start a fresh one when it asks (RESTART) or dies mid-case.
-
-    A process group (the ws ranks of a lane) restarts as one: the rank that exits first marks
-    the attempt (/opx/progress/<lane>.gen<attempt>), and every other rank's supervisor sees the
-    mark, dumps its process's stacks (SIGUSR1, faulthandler) and kills it, so no rank is left
-    waiting in a collective or a rendezvous. The group's progress file is written by its rank 0;
-    all ranks resume from it. A crash (not RESTART) records the case in flight as an error.
-    """
-    lane = task // ws
-    root = Path("/opx/progress")
-    root.mkdir(parents=True, exist_ok=True)
-    progress = root / f"p{part}-l{lane}.json"
-    port = int(os.environ["MASTER_PORT"])
-    env = dict(os.environ, OPERATORX_PROGRESS=str(progress))
-    child = None
-
-    def stop(signum, frame):
-        if child is not None and child.poll() is None:
-            child.send_signal(signum)
-        raise SystemExit(128 + signum)
-
-    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
-        signal.signal(sig, stop)
-
-    def state() -> dict:
-        try:
-            return json.loads(progress.read_text())
-        except (OSError, ValueError):
-            return {}
-
-    def mark(attempt: int) -> Path:
-        return root / f"p{part}-l{lane}.gen{attempt}"
-
-    for attempt in range(MAX_RESTARTS + 1):
-        # a fresh port per attempt (the last group's may linger), kept within 20000-59999
-        env["MASTER_PORT"] = str(20000 + (port - 20000 + 997 * attempt) % 40000)
-        before = state().get("next", 0)
-        child = subprocess.Popen(bench, env=env)
-        sibling = None
-        while (rc := child.poll()) is None:
-            if ws > 1 and mark(attempt).exists():  # another rank of the group ended this attempt
-                sibling = mark(attempt).read_text().strip() or "restart"
-                try:  # a rank that is only finishing its writes exits on its own
-                    rc = child.wait(timeout=30)
-                except subprocess.TimeoutExpired:
-                    child.send_signal(signal.SIGUSR1)  # its stacks, for the log
-                    try:
-                        rc = child.wait(timeout=5)
-                    except subprocess.TimeoutExpired:
-                        child.kill()
-                        rc = child.wait()
-                break
-            time.sleep(0.5)
-        if rc == 0 and sibling is None:
-            return 0
-        if sibling is None and ws > 1:
-            try:  # the first to end the attempt tells the others why
-                with open(mark(attempt), "x") as f:
-                    f.write("restart" if rc == RESTART else f"crash {rc}")
-            except FileExistsError:
-                sibling = mark(attempt).read_text().strip() or "restart"
-        reason = sibling or ("restart" if rc == RESTART else f"crash {rc}")
-        crashed = reason.startswith("crash")  # including the case watchdog (TIMED_OUT)
-        ready = root / f"p{part}-l{lane}.ready{attempt}"
-        if task % ws == 0:
-            if not crashed and "running" in state():
-                # a restart the group agreed on that this rank did not reach: its case was not run
-                now = state()
-                now.pop("running", None)
-                progress.write_text(json.dumps(now))
-            ready.touch()  # its process is gone: the progress file is final for this attempt
-        else:
-            deadline = time.monotonic() + 120
-            while not ready.exists() and time.monotonic() < deadline:
-                time.sleep(0.2)
-        now = state()
-        if crashed and "running" not in now and now.get("next", 0) == before:
-            return rc or 1  # died before its first case (startup): a fresh process would too
-        if attempt == MAX_RESTARTS:
-            print(f"[operatorx] giving up after {MAX_RESTARTS} restarts", file=sys.stderr, flush=True)
-            return rc or 1
-        env["OPERATORX_CRASH_RC"] = reason.split()[-1] if crashed else str(RESTART)
-        print(f"[operatorx] task {task}: {reason}{' (another rank)' if sibling else ''}"
-              f" (restart {attempt + 1})", file=sys.stderr, flush=True)
-    return 1
-
-
-def rank() -> None:
-    for key in ("SLURM_PROCID", "SLURM_LOCALID", "WORLD_SIZE"):
-        if not os.environ.get(key):
-            raise ValueError(f"required rank input missing: {key}")
-    # a part runs `lanes` independent process groups of WORLD_SIZE ranks side by side,
-    # each on its own GPUs, with its own cases (testlists/p<part>-l<lane>)
+def part() -> None:
+    """One part of a shard, inside its container: a driver (python -m operatorx) per lane, side
+    by side, each with its own GPUs, cases (testlists/p<part>-l<lane>) and worker processes."""
     ws = int(os.environ["WORLD_SIZE"])
-    task = int(os.environ["SLURM_LOCALID"])
-    lane, local = divmod(task, ws)
-    lanes = int(os.environ.get("OPERATORX_LANES", "1"))
-    part = os.environ.get("OPERATORX_PART", "0")
-    os.environ["RANK"] = str(local)
-    os.environ["LOCAL_RANK"] = str(local)
-    os.environ["OPERATORX_LANE"] = str(lane)
-    os.environ["MASTER_PORT"] = str(int(os.environ["MASTER_PORT"]) + lane)
-    if lanes > 1:
-        _visible_devices(lane, ws)
+    lanes = int(os.environ["OPERATORX_LANES"])
+    index = os.environ["OPERATORX_PART"]
+    counters = os.environ.get("OPERATORX_MODE", "timing") == "counters"
     source = "/opx/source"
     paths = [x for x in os.environ.get("PYTHONPATH", "").split(":") if x and x != source]
-    os.environ["PYTHONPATH"] = ":".join([source, *paths])
-    # per task, kept on the stage across parts so later parts reuse the compiled kernels
-    cache = Path("/opx/cache") / f"task{task}"
-    if not Path("/opx/cache").is_dir():  # a stage planned before parts
-        cache = Path("/tmp") / f"operatorx-{os.environ['SLURM_JOB_ID']}-{task}"
-    cache.mkdir(mode=0o700, parents=True, exist_ok=True)
-    os.environ.update(
-        HOME=str(cache),
-        TRITON_CACHE_DIR=str(cache / "triton"),
-        MPLCONFIGDIR=str(cache / "matplotlib"),
-    )
-    testlists = Path("/opx/testlists") / f"p{part}-l{lane}"
-    if testlists.is_dir():  # this process's lists only (the shard env names them all)
-        os.environ["OPERATORX_TESTLISTS"] = ",".join(sorted(p.stem for p in testlists.glob("*.json")))
-    else:
-        testlists = Path("/opx/testlists")
-    bench = [
-        sys.executable,
-        "-m",
-        "operatorx",
-        "--strict",
-        "--testlist-dir",
-        str(testlists),
-        "--results-dir",
-        "/opx/results",
-    ]
-    if os.environ.get("OPERATORX_MODE", "timing") != "counters":
-        if Path("/opx/cache").is_dir():  # a stage planned with parts: recover from failures
-            sys.exit(_supervise(bench, part, task, ws))
-        os.execv(sys.executable, bench)
-    # one marked, profiled replay per op so counters join to ops; no timing warmups
-    os.environ.update(
-        OPERATORX_PROFILE="1",
-        OPERATORX_PROFILE_MARKERS="1",
-        OPERATORX_PROFILE_ITERS="1",
-        OPERATORX_WARMUP_MIN_S="0",
-        OPERATORX_FIRST_WARMUP_S="0",
-        OPERATORX_COOLDOWN_RATIO="0",
-        OPERATORX_THROTTLE_RETRIES="0",
-    )
-    out = Path("/opx/results/counters")
-    out.mkdir(parents=True, exist_ok=True)
-    rank_id = os.environ["RANK"]
-    rocprof = shutil.which("rocprofv3")
-    if rocprof:
-        for i, (tag, counters) in enumerate(ROCPROF_PASSES.items()):
-            argv = [rocprof, "--pmc", *counters, "--kernel-trace", "--marker-trace",
-                    "--output-format", "csv", "-d", str(out / tag), "-o", f"rank{rank_id}",
-                    "--", *bench]
-            if i:  # results rows come from the first pass only
-                argv[-1] = str(cache / f"results-{tag}")
-            subprocess.run(argv, check=True)
-        return
-    ncu = os.environ.get("OPERATORX_NCU") or shutil.which("ncu")
-    if not ncu:
-        raise RuntimeError(
-            "counters mode needs ncu: none in the image, and the node has none under "
-            "/opt/nvidia/nsight-compute, /usr/local/cuda*/nsight-compute* or on PATH")
-    os.execv(ncu, [
-        ncu, "--clock-control", "none", "--target-processes", "all",
-        "--nvtx", "--nvtx-include", "regex:opx[0-9]+/", "--metrics", NCU_METRICS,
-        "--csv", "--log-file", str(out / f"ncu-rank{rank_id}.csv"), *bench,
-    ])
+    drivers = []
+    for lane in range(lanes):
+        env = dict(os.environ, PYTHONPATH=":".join([source, *paths]),
+                   MASTER_PORT=str(int(os.environ["MASTER_PORT"]) + lane),
+                   # per lane and rank, kept on the stage across parts so later parts reuse compiled kernels
+                   OPERATORX_CACHE=f"/opx/cache/lane{lane}")
+        if lanes > 1:
+            env["OPERATORX_LANE"] = str(lane)
+            _lane_devices(lane, ws, env)
+        testlists = Path("/opx/testlists") / f"p{index}-l{lane}"
+        env["OPERATORX_TESTLISTS"] = ",".join(sorted(p.stem for p in testlists.glob("*.json")))
+        bench = [sys.executable, "-m", "operatorx", "--strict", "--testlist-dir", str(testlists),
+                 "--results-dir", "/opx/results"]
+        if not counters:
+            drivers.append([subprocess.Popen(bench, env=env)])
+            continue
+        # one marked, profiled replay per op so counters join to ops; no timing warmups
+        env.update(OPERATORX_PROFILE="1", OPERATORX_PROFILE_MARKERS="1", OPERATORX_PROFILE_ITERS="1",
+                   OPERATORX_WARMUP_MIN_S="0", OPERATORX_FIRST_WARMUP_S="0", OPERATORX_COOLDOWN_RATIO="0",
+                   OPERATORX_THROTTLE_RETRIES="0")
+        out = Path("/opx/results/counters")
+        out.mkdir(parents=True, exist_ok=True)
+        rocprof = shutil.which("rocprofv3")
+        ncu = os.environ.get("OPERATORX_NCU") or shutil.which("ncu")
+        if rocprof:  # a few counters per hardware pass: the workers run once per pass
+            for i, (tag, names) in enumerate(ROCPROF_PASSES.items()):
+                prefix = [rocprof, "--pmc", *names, "--kernel-trace", "--marker-trace", "--output-format", "csv",
+                          "-d", str(out / tag), "-o", "rank{rank}", "--"]
+                run = [*bench, "--worker-prefix", json.dumps(prefix)]
+                if i:  # results rows come from the first pass only
+                    run[run.index("/opx/results")] = f"/opx/cache/lane{lane}/results-{tag}"
+                subprocess.run(run, env=env, check=True)
+        elif ncu:
+            prefix = [ncu, "--clock-control", "none", "--target-processes", "all", "--nvtx", "--nvtx-include",
+                      "regex:opx[0-9]+/", "--metrics", NCU_METRICS, "--csv", "--log-file",
+                      str(out / "ncu-rank{rank}.csv")]
+            drivers.append([subprocess.Popen([*bench, "--worker-prefix", json.dumps(prefix)], env=env)])
+        else:
+            raise RuntimeError(
+                "counters mode needs ncu: none in the image, and the node has none under "
+                "/opt/nvidia/nsight-compute, /usr/local/cuda*/nsight-compute* or on PATH")
+    # a driver exits 1 for error rows or none ok: the shard summary reports those; anything else is a failure here
+    codes = [d[0].wait() for d in drivers]
+    sys.exit(max((c for c in codes if c not in (0, 1)), default=0))
 
 
 def summarize(manifest: dict, artifacts: Path) -> dict:
@@ -1026,7 +906,7 @@ def main() -> None:
     p.add_argument(
         "--image-platform", required=True, choices=("linux/amd64", "linux/arm64")
     )
-    sub.add_parser("rank")
+    sub.add_parser("part")
     p = sub.add_parser("finalize")
     p.add_argument("--cleanup-seconds", required=True, type=int)
     p.add_argument("--output", required=True, type=Path)
@@ -1118,7 +998,7 @@ def main() -> None:
     elif args.command == "import":
         import_image(args)
     else:
-        rank()
+        part()
 
 
 if __name__ == "__main__":

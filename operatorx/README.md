@@ -26,11 +26,24 @@ PYTHONPATH=.:inferencex-e2e python3 -m operatorx.ci plan --platform-config opera
 
 Results: one JSON per run under `results/<platform>/<cluster>/`; in CI, the `operatorx-shard-*` artifacts, then ingested into the OperatorX database.
 
+## How a case runs
+
+`python -m operatorx` is a driver that holds no device. It starts one worker process per device of the case's split (`worker.py`) and sends them each case. A worker:
+
+1. makes the op's reference data on its device (`OpSpec.weights`, `OpSpec.inputs`),
+2. asks the implementation to build the op on that data (`build(op, inputs) -> Built`),
+3. times `Built.call` the platform's way (`platforms/<platform>.py: measure`),
+4. compares sampled rows of the output with the op's reference (`OpSpec.reference`); a mismatch is an `error` row that keeps its `metrics.check`.
+
+The driver replaces workers after a case that fails, crashes or hangs, runs that case once more in fresh ones if they had run earlier cases, and stops running a layer whose cases failed twice in fresh workers.
+
+`backends=reference` runs the reference itself as the implementation. An op type without a reference yet (the attention modules, `moe`) and an implementation that reports `Built.own_data` give rows without a check.
+
 ## Adding an implementation / platform / op
 
-- Implementation: a package `operatorx_implementations/<name>/` with `build(op) -> operatorx.core.Built` (`Built.call()` runs the op once and returns its output) and `images.toml` (its image per platform). It imports nothing from operatorx but `operatorx.core`; selected with `backends=<name>`.
-- Platform: `platforms/<platform>.py` with `measure(op, built) -> metrics` (how the op is timed there) and `collect()` (driver facts for the run header).
-- Op: `ops/<name>.py` calling `register(OpSpec(type=..., arg_schema=..., parallel_axes=...))`.
+- Implementation: a package `operatorx_implementations/<name>/` with `build(op, inputs) -> operatorx.core.Built` (`Built.call()` runs the op once and returns its output) and `images.toml` (its image per platform). It imports nothing from operatorx but `operatorx.core`; selected with `backends=<name>` (or the dotted path of a module kept elsewhere).
+- Platform: `platforms/<platform>.py` with `measure(op, built) -> metrics` (how the op is timed there), `collect()` (driver facts for the run header), `DEVICE` and `memory_used()`.
+- Op: `ops/<name>.py` calling `register(OpSpec(type=..., arg_schema=..., parallel_axes=..., sweep=...))`, with `weights`, `inputs`, `reference` and `tolerance` in plain PyTorch.
 - Shapes: `testlists/{official,dev,deprecated}/<name>.json`.
 
 ## Ascend reproduction harness
