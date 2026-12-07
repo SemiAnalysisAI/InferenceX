@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from hypothesis import HealthCheck, given, settings, strategies as st
+from hypothesis import HealthCheck, assume, given, settings, strategies as st
 from pydantic import ValidationError
 from infx.workflows import benchmark_schema
 from infx.matrix.validation import (
@@ -35,6 +35,8 @@ from infx.matrix.validation import (
     load_runner_file,
 )
 
+# A YAML 1.1 key that never resolves to a bool or null.
+RECIPE_KEY = st.from_regex(r"[a-z]{2,6}_[a-z0-9]{1,3}", fullmatch=True)
 
 
 @pytest.fixture
@@ -203,7 +205,6 @@ def recipe_root(tmp_path):
             "base": {}, "override_a": {}, "zip_override_z": {"benchmark": {"c": [1, 2], "d": [3]}},
         }))
         (recipes / "broken.yaml").write_text("base: [\n")
-        (recipes / "repeated.yaml").write_text("resources:\n  gpu: 8\n  gpu: 4\n")
     return tmp_path
 
 
@@ -1109,7 +1110,6 @@ class TestValidateMasterConfig:
         ("srt-recipe", "bundle.yaml:zip_override_z[2]", r"has no variant zip_override_z\[2\]"),
         ("srt-recipe", "recipe.yaml:base", "only an override bundle"),
         ("srt-recipe", "broken.yaml", "fixture/broken.yaml is not valid YAML"),
-        ("srt-recipe", "repeated.yaml", "fixture/repeated.yaml is not valid YAML"),
     ])
     def test_load_time_validation_resolves_the_selected_variant(
         self, recipe_root, valid_multinode_master_config, field, reference, error,
@@ -1121,6 +1121,32 @@ class TestValidateMasterConfig:
             assert validate_master_config(configs, recipe_root) is configs
             return
         with pytest.raises(ValueError, match=error):
+            validate_master_config(configs, recipe_root)
+
+    @settings(max_examples=60, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
+    @given(
+        path=st.lists(RECIPE_KEY, max_size=3), key=RECIPE_KEY, sibling=RECIPE_KEY,
+        values=st.lists(st.integers(0, 99), min_size=2, max_size=2, unique=True), between=st.booleans(),
+    )
+    def test_a_recipe_that_sets_a_key_twice_at_any_depth_is_refused(
+        self, recipe_root, valid_multinode_master_config, path, key, sibling, values, between,
+    ):
+        assume(sibling not in (key, f"{key}x"))
+
+        def document(second):
+            lines = [f"{'  ' * depth}{part}:" for depth, part in enumerate(path)]
+            indent = "  " * len(path)
+            middle = [f"{indent}{sibling}: 0"] if between else []
+            return "\n".join([*lines, f"{indent}{key}: {values[0]}", *middle, f"{indent}{second}: {values[1]}", ""])
+
+        row = valid_multinode_master_config["scenarios"]["fixed-seq-len"][0]["search-space"][0]
+        row["srt-recipe"] = "generated.yaml"
+        configs = {"fixture": valid_multinode_master_config}
+        recipe = recipe_root / "benchmarks/multi_node/srt-slurm-recipes/fixture/generated.yaml"
+        recipe.write_text(document(f"{key}x"))
+        assert validate_master_config(configs, recipe_root) is configs
+        recipe.write_text(document(key))
+        with pytest.raises(ValueError, match="fixture/generated.yaml is not valid YAML"):
             validate_master_config(configs, recipe_root)
 
 

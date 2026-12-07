@@ -2,6 +2,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from hypothesis import given, settings, strategies as st
 
 from infx.launch.memory import gpu_share_mib
 from infx.launch.resources import WorkerResources
@@ -174,9 +175,17 @@ def test_fractional_mib_share_cannot_become_unlimited_slurm_memory():
         bind_memory(recipe({"agg": {}}), 1, 8, {"agg": WorkerResources(1, 1)})
 
 
-def test_a_recipe_reserving_too_few_nodes_is_rejected_instead_of_crashing_srtctl():
-    with pytest.raises(ValueError, match="reserves 1 node"):
-        bind_memory(recipe({"agg": {}}), 8000, 8, {"agg": WorkerResources(1, 16)})
+@settings(max_examples=40, deadline=None)
+@given(nodes=st.integers(1, 3), workers=st.integers(1, 6), gpus=st.sampled_from([1, 2, 4, 8, 16, 24]))
+def test_a_recipe_binds_only_when_its_nodes_hold_every_requested_worker(nodes, workers, gpus):
+    item = recipe({"agg": {"nodes": nodes}})
+    request = {"agg": WorkerResources(workers, gpus)}
+    if workers * gpus > nodes * 8:
+        with pytest.raises(ValueError, match=f"reserves {nodes} node"):
+            bind_memory(item, 8000, 8, request)
+        return
+    roles = bind_memory(item, 8000, 8, request)["roles"]
+    assert (roles["agg"]["nodes"], roles["agg"]["workers"], roles["agg"]["gpus"]) == (nodes, workers, gpus)
 
 
 def test_a_share_is_at_most_the_whole_node_and_more_gpus_than_it_has_are_refused():
