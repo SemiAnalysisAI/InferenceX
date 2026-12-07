@@ -13950,3 +13950,17 @@
     decode worker at C3456/C4992/C6720, plus a C3456 point that keeps three prefill
     workers and uses one DEP32 decode worker.'
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5390
+
+- config-keys:
+    - minimaxm31flash-fp4-mi355x-atom-disagg-agentic-dspark
+    - minimaxm31flash-fp4-mi355x-atom-disagg-agentic-dspark-agg
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add MiniMax-M3.1-Flash (amd/MiniMax-M3.1-Flash-Quark-MXFP4) on ATOM from the TP4 and 1P2D recipes of ROCm/ATOM#4273, on rocm/atom-dev:nightly_202612070634 (ATOM fce1aa5f3, Mooncake 206d634) pinned by digest: TP4 at concurrency 1, 4, 8, 16 and 32 (minimaxm31flash-fp4-mi355x-atom-disagg-agentic-dspark-agg) and 1P2D at 240 (minimaxm31flash-fp4-mi355x-atom-disagg-agentic-dspark)."
+    - "Every server runs seven-token DSpark (golden acceptance 4.04), NVFP4 KV and index caches, 128-token blocks, max-model-len 1048576 and gpu-memory-utilization 0.9. The TP4 server and both decodes run TP MegaMoE (--moe-backend mega) with AITER_FLY_AR_PULL_MXFP8=1, admit 256 requests and capture 32 graph sizes up to 256; TP4 batches 8192 tokens and the decodes 16384."
+    - "1P2D runs a PP4 x TP1 eager prefill (layers 16/16/16/12, 24 requests, 8192 batched tokens) on GPUs 0-3 of one node and both TP4 decodes on the other, behind the AToMesh router at fce1aa5f3 with cache_aware prefill and decode policies. Each prefill stage sends KV over Mooncake RDMA from its own process (ATOM_PD_SEND_PROCESS=1, early handoff off), staged per decode rank (ATOM_PD_MINIMAX_LANDING=1). The decodes run indexer context parallelism (ATOM_M3_INDEXER_CP=1), and both roles keep the draft's sliding-window KV in a per-request ring (draft_window_state)."
+    - "The prefill offloads KV to a Mooncake Store (kv-offloading dram) of four pools, one per prefill NIC, 3392 GiB in all, and loads every Store hit (OFFLOAD_MIN_LOAD_TOKENS=0). Owners hold 1392 GiB (1495 GB) on the prefill node and 2000 GiB (2147 GB) on the decode node, within the 1.5 TB and 3 TB per-server allowances; each master starts evicting at 89% occupancy, 2% at a time."
+    - "Deviations from the recipe: its decode admission and reservation (pd_admission with max_pending_kv_fraction 0.15 and num_reserved_decode_tokens 512) are not set, because ATOM reads them only from kv_transfer_config, which srtctl builds, so setting them needs an NVIDIA/srt-slurm change. On this cluster's rail-isolated fabric the decodes register their KV on rdma0-3 with destination-device affinity instead of the recipe's rdma4-7. The chat-template default thinking_mode=enabled is omitted because the checkpoint's chat template never reads thinking_mode."
+    - "Draft data types: the DSpark draft weights run as shipped, MXFP8 (1x32 UE8M0 scales) attention and MLP linears with BF16 fc, Markov and confidence heads, sharing the target's embedding and LM head; the draft path is the MiniMaxAI snapshot whose dspark/ files are byte-identical to the served checkpoint's. Its KV cache, in a pool of its own, is FP8 (--spec-decode-kv-cache-dtype fp8) at every point."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
