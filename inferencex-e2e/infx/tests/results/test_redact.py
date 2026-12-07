@@ -124,6 +124,29 @@ def test_cli_sanitizes_logs_gz_and_archive_members(tmp_path, capsys):
     )
 
 
+def test_archive_is_decompressed_once(monkeypatch, tmp_path):
+    rewinds = []
+    seek = gzip.GzipFile.seek
+
+    def tracked(self, offset, whence=0):
+        if whence == 0 and offset < self.tell():
+            rewinds.append(offset)
+        return seek(self, offset, whence)
+
+    monkeypatch.setattr(gzip.GzipFile, "seek", tracked)
+    members = [(f"logs/w{i}.out", f"peer 192.0.2.{i} up\n".encode() * 500, i) for i in range(5)]
+    _tar_gz(tmp_path / "logs.tar.gz", members)
+
+    redact.main([str(tmp_path / "logs.tar.gz")])
+
+    assert rewinds == []
+    with tarfile.open(tmp_path / "logs.tar.gz") as archive:
+        assert [archive.extractfile(m).read() for m in archive.getmembers()] == [
+            b"peer ***REDACTED*** up\n" * 500
+        ] * 5
+    assert [p.name for p in tmp_path.iterdir()] == ["logs.tar.gz"]
+
+
 def test_digest_guard_keeps_referenced_files_and_members_unchanged(tmp_path, capsys):
     samples, archived = b"host,watts\n203.0.113.7,700\n", b"host,watts\n203.0.113.8,700\n"
     (tmp_path / "power").mkdir()

@@ -922,9 +922,16 @@ def _redact_member(
 
 
 def _redact_tar(path: Path, sink: IO[bytes], digests: frozenset[str]) -> bool:
+    # Sniffing a member seeks back, and a gzip stream can only seek back by decompressing again
+    # from the start, so the archive is decompressed once to a plain tar first.
+    with gzip.open(path, "rb") as packed, _scratch_copy(packed, path.parent) as plain:
+        return _redact_plain_tar(plain, path, sink, digests)
+
+
+def _redact_plain_tar(plain: Path, path: Path, sink: IO[bytes], digests: frozenset[str]) -> bool:
     changed = False
     with (
-        tarfile.open(path, "r:gz") as source,
+        tarfile.open(plain, "r:") as source,
         tarfile.open(fileobj=sink, mode="w:gz", compresslevel=6) as archive,
     ):
         for member in source:
