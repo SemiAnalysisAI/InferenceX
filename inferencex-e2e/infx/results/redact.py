@@ -645,6 +645,14 @@ class _Redactor:
                 block if redacted == decoded else redacted.encode("utf-8", "surrogateescape")
             )
 
+    def changes(self, source: IO[bytes]) -> bool:
+        """Whether redacting ``source`` changes it, read only up to the first block that does."""
+        for block in _blocks(source):
+            decoded = block.decode("utf-8", "surrogateescape")
+            if self.redact(decoded) != decoded:
+                return True
+        return False
+
 
 def redact_text(text: str) -> str:
     """``text`` sanitized. The output is a fixed point, so sanitizing it again changes nothing."""
@@ -772,6 +780,19 @@ def _chunks(handle: IO[bytes], size: int) -> list[tuple[int, int]]:
     return bounds
 
 
+def _guessed_context(window: bytes, partial: bool, emails: bool) -> str:
+    """The context left by the whole lines of ``window``, the text right before a chunk.
+
+    ``partial`` says whether text precedes ``window``, whose first line is then cut.
+    """
+    if partial:
+        window = window[window.find(b"\n") + 1 :]
+    guess = _Redactor(emails=emails)
+    guess.context = "\0" if partial else ""
+    guess.redact(window.decode("utf-8", "surrogateescape"))
+    return guess.context
+
+
 def _redact_range(
     source: str, start: int, end: int, part: str, emails: bool, context: str | None
 ) -> tuple[str, str, bool, bool, bool]:
@@ -785,18 +806,160 @@ def _redact_range(
         if context is None:
             begin = max(0, start - _LOOKBACK_BYTES)
             handle.seek(begin)
-            window = handle.read(start - begin)
-            if begin:
-                window = window[window.find(b"\n") + 1 :]
-            guess = _Redactor(emails=emails)
-            guess.context = "\0" if begin else ""
-            guess.redact(window.decode("utf-8", "surrogateescape"))
-            context = guess.context
+            context = _guessed_context(handle.read(start - begin), begin > 0, emails)
         redactor = _Redactor(emails=emails)
         redactor.context = context
         handle.seek(start)
         redactor.copy(io.BytesIO(handle.read(end - start)), sink)
     return context, redactor.context, redactor.hinted, redactor.emailed, redactor.changed
+
+
+def _scan_chunk(
+    window: bytes, partial: bool, data: bytes, context: str | None
+) -> tuple[str, str, bool]:
+    """Whether redacting the chunk ``data`` changes it, with its starting and ending contexts.
+
+    Starts from ``context``, or when it is None from the one ``_guessed_context`` gives for
+    ``window`` and ``partial``.
+    """
+    if context is None:
+        context = _guessed_context(window, partial, emails=True)
+    redactor = _Redactor(emails=True)
+    redactor.context = context
+    changed = redactor.changes(io.BytesIO(data))
+    return context, redactor.context, changed
+
+
+def _scan_range(source: str, start: int, end: int, context: str | None) -> tuple[str, str, bool]:
+    """``_scan_chunk`` of bytes ``[start, end)`` of the file ``source``."""
+    begin = start if context is not None else max(0, start - _LOOKBACK_BYTES)
+    with open(source, "rb") as handle:
+        handle.seek(begin)
+        window = handle.read(start - begin)
+        data = handle.read(end - start)
+    return _scan_chunk(window, begin > 0, data, context)
+
+
+def _stream_chunks(stream: IO[bytes]) -> Iterator[tuple[bytes, bool, bytes]]:
+    """``_scan_chunk`` arguments for ``stream`` in chunks of about ``_CHUNK_BYTES`` cut after a
+    ``\\n``, each with up to ``_LOOKBACK_BYTES`` before it as its window."""
+    window, offset, pending = b"", 0, b""
+    while True:
+        data = stream.read(_CHUNK_BYTES)
+        text = pending + data
+        cut = text.rfind(b"\n") + 1 if data else len(text)
+        if cut:
+            chunk, pending = text[:cut], text[cut:]
+            yield window, offset > len(window), chunk
+            offset += cut
+            window = (
+                chunk[-_LOOKBACK_BYTES:]
+                if len(chunk) >= _LOOKBACK_BYTES
+                else (window + chunk)[-_LOOKBACK_BYTES:]
+            )
+        else:
+            pending = text
+        if not data:
+            return
+
+
+def _scan_chunks(
+    pool: concurrent.futures.Executor,
+    tasks: Iterable[tuple[Callable[..., tuple[str, str, bool]], tuple[object, ...]]],
+) -> bool:
+    """Whether redacting any of the consecutive chunks of ``tasks`` changes it.
+
+    Each task is a worker function and its arguments, to which the chunk's context is added: an
+    empty one for the first and None, a guess, for the others. Chunks are joined in order as in
+    ``_redact_chunks``, and the first chunk that changes ends the scan.
+    """
+    pending: collections.deque = collections.deque()
+    window = 2 * max(1, _WORKERS.jobs)
+    previous = ""
+
+    def joined_changes() -> bool:
+        nonlocal previous
+        function, args, first, future = pending.popleft()
+        assumed, ended, changed = future.result()
+        if not first and not _same_context(assumed, previous):
+            _, ended, changed = function(*args, previous)
+        previous = ended
+        return changed
+
+    try:
+        for index, (function, args) in enumerate(tasks):
+            future = pool.submit(function, *args, None if index else "")
+            pending.append((function, args, not index, future))
+            if len(pending) >= window and joined_changes():
+                return True
+        while pending:
+            if joined_changes():
+                return True
+        return False
+    finally:
+        for *_, future in pending:
+            future.cancel()
+        concurrent.futures.wait([future for *_, future in pending])
+
+
+def _changes(stream: IO[bytes], large: bool) -> bool:
+    """Whether redacting ``stream`` from its position changes it, in parallel chunks if ``large``.
+
+    This is the first, email-everywhere pass of ``_redact_stream``. Only a change it makes can
+    lead to the pass without emails, so when it changes nothing, neither does the redaction.
+    """
+    pool = _WORKERS.executor() if large else None
+    if pool is None:
+        return _Redactor(emails=True).changes(stream)
+    return _scan_chunks(pool, ((_scan_chunk, chunk) for chunk in _stream_chunks(stream)))
+
+
+def _file_changes(path: Path) -> bool:
+    """``_changes`` of the file ``path``, whose workers read their chunks themselves."""
+    size = path.stat().st_size
+    pool = _WORKERS.executor() if size >= _PARALLEL_BYTES else None
+    with path.open("rb") as handle:
+        if pool is None:
+            return _Redactor(emails=True).changes(handle)
+        bounds = _chunks(handle, size)
+    return _scan_chunks(pool, ((_scan_range, (str(path), *bound)) for bound in bounds))
+
+
+class _Prefixed:
+    """``stream`` read after ``head``, the bytes already taken from it."""
+
+    def __init__(self, head: bytes, stream: IO[bytes]) -> None:
+        self.head, self.stream = head, stream
+
+    def read(self, size: int) -> bytes:
+        if not self.head:
+            return self.stream.read(size)
+        head, self.head = self.head[:size], self.head[size:]
+        return head + self.stream.read(size - len(head))
+
+
+def _archive_changes(path: Path) -> bool:
+    """Whether redacting the archive ``path`` may change a member, read as one gzip stream.
+
+    An error reading the archive counts as a change, so the rewrite reports it as before.
+    """
+    try:
+        # Through gzip, which reads every gzip member as the rewrite does, unlike tarfile's "r|gz".
+        with (
+            gzip.open(path, "rb") as packed,
+            tarfile.open(fileobj=packed, mode="r|", bufsize=_BLOCK_BYTES) as archive,
+        ):
+            for member in archive:
+                data = archive.extractfile(member) if member.isfile() else None
+                if data is None:
+                    continue
+                head = data.read(_SNIFF_BYTES)
+                large = member.size >= _PARALLEL_BYTES
+                if b"\0" not in head and _changes(_Prefixed(head, data), large):
+                    return True
+    except (OSError, EOFError, tarfile.TarError, zlib.error):
+        return True
+    return False
 
 
 def _redact_chunks(
@@ -996,15 +1159,25 @@ def _redact_tar_members(tar: Path, path: Path, sink: IO[bytes], digests: frozens
 
 
 def redact_file(path: Path, digests: frozenset[str]) -> Outcome:
-    """Redact ``path`` in place unless it is binary or its sha256 is in ``digests``."""
+    """Redact ``path`` in place unless it is binary or its sha256 is in ``digests``.
+
+    A file is scanned before anything is written, so one that redaction leaves unchanged is never
+    copied, decompressed to scratch space or compressed again.
+    """
     if path.name.endswith((".tar.gz", ".tgz")):
+        if not _archive_changes(path):
+            return "unchanged"
         return _replace(path, lambda sink: _redact_tar(path, sink, digests), digests)
     if path.name.endswith(".gz"):
         with gzip.open(path, "rb") as source:
-            if b"\0" in source.read(_SNIFF_BYTES):
+            head = source.read(_SNIFF_BYTES)
+            if b"\0" in head:
                 return "unchanged"
             # The first member's mtime, read before a later member's header can replace it.
             mtime = source.mtime
+            large = path.stat().st_size * 4 >= _PARALLEL_BYTES
+            if not _changes(_Prefixed(head, source), large):
+                return "unchanged"
             source.seek(0)
 
             def compress(sink: IO[bytes]) -> gzip.GzipFile:
@@ -1012,13 +1185,15 @@ def redact_file(path: Path, digests: frozenset[str]) -> Outcome:
                     filename=path.name, mode="wb", fileobj=sink, compresslevel=6, mtime=mtime
                 )
 
-            if path.stat().st_size * 4 < _PARALLEL_BYTES or _WORKERS.executor() is None:
+            if not large or _WORKERS.executor() is None:
                 return _replace(path, lambda sink: _redact_stream(source, sink, compress), digests)
             with _scratch_copy(source, path.parent) as plain:
                 return _replace(path, lambda sink: _redact_path(plain, sink, compress), digests)
     with path.open("rb") as source:
         if b"\0" in source.read(_SNIFF_BYTES):
             return "unchanged"
+    if not _file_changes(path):
+        return "unchanged"
     return _replace(path, lambda sink: _redact_path(path, sink), digests)
 
 

@@ -124,6 +124,41 @@ def test_cli_sanitizes_logs_gz_and_archive_members(tmp_path, capsys):
     )
 
 
+def test_cli_finds_secrets_past_the_sniffed_head_and_in_later_members(tmp_path, capsys):
+    # The address crosses the end of the head read to tell text from binary.
+    late = b"x" * (redact._SNIFF_BYTES - 6) + b" 203.0.113.9 up\n"
+    expected = late.replace(b"203.0.113.9", b"***REDACTED***")
+    clean = [("core.bin", b"\x00 198.51.100.4", 0), ("ok.log", b"listen 10.0.0.1\n", 0)]
+    (tmp_path / "late.gz").write_bytes(gzip.compress(late, mtime=0))
+    _tar_gz(tmp_path / "late.tar.gz", [*clean, ("late.log", late, 0)])
+    _tar_gz(tmp_path / "clean.tar.gz", clean)
+    untouched = (tmp_path / "clean.tar.gz").read_bytes()
+
+    assert redact.main([str(tmp_path)]) == 0
+
+    assert gzip.decompress((tmp_path / "late.gz").read_bytes()) == expected
+    with tarfile.open(tmp_path / "late.tar.gz") as archive:
+        assert archive.extractfile("late.log").read() == expected
+        assert archive.extractfile("core.bin").read() == clean[0][1]
+    assert (tmp_path / "clean.tar.gz").read_bytes() == untouched
+    assert capsys.readouterr().out == (
+        "Redaction scanned 3 files, changed 2, skipped 0 referenced by a sha256 digest\n"
+    )
+
+
+def test_cli_redacts_members_after_a_gzip_member_boundary(tmp_path):
+    # An archive whose gzip stream is two concatenated gzip members, split between tar members.
+    _tar_gz(tmp_path / "plain.tar.gz", [("ok.log", b"listen 10.0.0.1\n", 0), ("late.log", b"peer 203.0.113.9\n", 0)])
+    tar = gzip.decompress((tmp_path / "plain.tar.gz").read_bytes())
+    (tmp_path / "plain.tar.gz").unlink()
+    (tmp_path / "logs.tar.gz").write_bytes(gzip.compress(tar[:1024]) + gzip.compress(tar[1024:]))
+
+    assert redact.main([str(tmp_path)]) == 0
+
+    with tarfile.open(tmp_path / "logs.tar.gz") as archive:
+        assert archive.extractfile("late.log").read() == b"peer ***REDACTED***\n"
+
+
 def test_archive_is_decompressed_once(monkeypatch, tmp_path):
     rewinds = []
     seek = gzip.GzipFile.seek
@@ -235,6 +270,22 @@ def test_parallel_chunks_match_the_whole_text(monkeypatch, tmp_path, workers, na
     assert sink.getvalue().decode("utf-8", "surrogateescape") == expected
     assert changed == (expected != text)
     assert [path.name for path in tmp_path.iterdir()] == ["source.txt"]
+
+
+@pytest.mark.parametrize(("chunk", "lookback", "block"), [(1, 1, 1), (37, 8, 7), (4096, 1024, 64)])
+@pytest.mark.parametrize("name", PARALLEL_TEXTS)
+def test_scans_before_rewriting_match_the_whole_text(monkeypatch, tmp_path, workers, name, chunk, lookback, block):
+    """The scans that decide whether to rewrite agree with the email-everywhere pass of the whole text."""
+    for setting, value in (("_CHUNK_BYTES", chunk), ("_LOOKBACK_BYTES", lookback), ("_BLOCK_BYTES", block)):
+        monkeypatch.setattr(redact, setting, value)
+    source = tmp_path / "source.txt"
+    for text in (PARALLEL_TEXTS[name], redact.redact_text(PARALLEL_TEXTS[name])):
+        data = text.encode("utf-8", "surrogateescape")
+        source.write_bytes(data)
+        expected = redact._Redactor(emails=True).redact(text) != text
+        assert redact._file_changes(source) == expected
+        assert redact._changes(io.BytesIO(data), large=True) == expected
+        assert redact._changes(io.BytesIO(data), large=False) == expected
 
 
 def test_parallel_cli_on_text_gz_and_archive_members(tmp_path, workers):
