@@ -85,14 +85,14 @@ def kernel(ctx: dict) -> None:
         ctx["C"] = torch.matmul(ctx["A"], ctx["B"])
 
 
-def build(op: Op, inputs: dict | None) -> Built:
+def build(op: Op, data) -> Built:
     if op.type != "gemm":
         raise UnsupportedOpError(f"torch has no implementation for {op.type}")
     if not torch.version.hip:
         raise UnsupportedOpError("the torch GEMM implementation is qualified on ROCm only")
     if (op.args.get("parallel") or {}).get("tp", 1) > 1:
         raise UnsupportedOpError("the torch GEMM implementation runs on one device")
-    ctx = prepare(op, inputs)
+    ctx = prepare(op, data())
 
     def call():
         kernel(ctx)

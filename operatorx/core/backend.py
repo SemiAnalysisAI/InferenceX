@@ -1,17 +1,3 @@
-"""What an implementation hands the harness.
-
-An implementation is a package under operatorx_implementations/ (outside operatorx):
-
-    build(op: Op, inputs: dict | None) -> Built     # or raise UnsupportedOpError
-    versions() -> {package: version}                 # optional, recorded in the run header
-
-inputs is the op's reference data (its spec's inputs(): activations and weights, on the
-platform's device; None for an op with no reference yet). The op must run on that data: the harness
-compares Built.call()'s output with the reference. How the op is built is the implementation's
-own business. The harness calls build, then the platform (operatorx/platforms/<platform>.py)
-times Built.call on this process's device.
-An implementation imports nothing from operatorx but operatorx.core.
-"""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -21,12 +7,11 @@ from typing import Any, Callable
 
 @dataclass
 class Built:
-    """call(): run the op once and return its output. info: facts kept with the row
-    ("cuda_graph": call replays a captured graph; anything else lands in backend_meta).
-    own_data: the op ran on data of the implementation's own, so its output is not checked."""
+    """What an implementation's build(op, data) returns. call(): run the op once and return its
+    output. info: facts kept with the row ("cuda_graph": call replays a captured graph; anything
+    else lands in backend_meta)."""
     call: Callable[[], Any]
     info: dict = field(default_factory=dict)
-    own_data: bool = False
 
 
 def lookup_versions(*pkg_names: str) -> dict[str, str]:

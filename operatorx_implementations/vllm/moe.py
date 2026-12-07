@@ -8,13 +8,12 @@ sequence-parallel chunking follow DeepseekV2MLP / DeepseekV2MoE.
 from __future__ import annotations
 
 import json
-import os
 
 import torch
 
 from operatorx.core import Op, UnsupportedOpError
 from operatorx_implementations.vllm import ranks
-from operatorx_implementations.vllm import engine, modules
+from operatorx_implementations.vllm import engine
 from operatorx_implementations.vllm import linear as vllm_linear
 from operatorx_implementations.vllm.linear import (_ENV_KEYS, _fill, _is_fault, _launcher, device, sync,
                                                   versions)
@@ -313,36 +312,6 @@ class _MoeBlock(torch.nn.Module):
         return self.experts(hidden_states=lat, router_logits=logits, shared_experts_input=x)
 
 
-class _ModelBlock(torch.nn.Module):
-    """A checkpoint's own MoE module (modules.py), called as its decoder layer calls it."""
-
-    def __init__(self, module: torch.nn.Module):
-        super().__init__()
-        import inspect
-
-        from vllm.config import get_current_vllm_config
-        self.module = module
-        self.sequence_parallel = False  # handled inside the module
-        self.fused_shared = None
-        self._dp_tokens: dict[int, torch.Tensor | None] = {}
-        self.takes_ids = "input_ids" in inspect.signature(module.forward).parameters
-        self.vocab = get_current_vllm_config().model_config.hf_text_config.vocab_size
-        self.register_buffer("input_ids", torch.randint(0, self.vocab, (_MAX_TOKENS,), device=device()))
-
-    def dp_tokens(self, T: int):
-        return _dp_tokens(self._dp_tokens, T)
-
-    def forward(self, x):
-        from vllm.config import get_current_vllm_config
-        from vllm.forward_context import set_forward_context
-        T = x.shape[0]
-        with set_forward_context(None, get_current_vllm_config(), num_tokens=T,
-                                 num_tokens_across_dp=self.dp_tokens(T)):
-            if self.takes_ids:
-                return self.module(x, input_ids=self.input_ids[:T])
-            return self.module(x)
-
-
 def _describe(block) -> dict:
     """Quant method and kernel objects vLLM attached to every quantized submodule."""
     out = {}
@@ -404,10 +373,6 @@ def _generic_block(a: dict, prefix: str) -> _MoeBlock:
     return block
 
 
-def resident() -> bool:
-    return "block" in _BUILT
-
-
 def forget() -> None:
     """Drop the cached MoE layer (another op's layer is being built)."""
     if _BUILT:
@@ -427,8 +392,7 @@ def _build_moe(a: dict) -> dict:
         prev = torch.get_default_dtype()
         torch.set_default_dtype(torch.bfloat16)
         try:
-            own = modules.build(a) if os.environ.get("OPERATORX_MODEL_MODULES") == "1" else None
-            block = _ModelBlock(own) if own is not None else _generic_block(a, prefix)
+            block = _generic_block(a, prefix)
         except ImportError as e:  # an image whose vLLM predates the MoE API this block uses
             raise UnsupportedOpError(f"this image's vLLM has no {e.name or e}"[:400]) from e
         except (NotImplementedError, AssertionError, ValueError, RuntimeError, TypeError, KeyError,
@@ -444,7 +408,7 @@ def _build_moe(a: dict) -> dict:
     return {"block": block, "kernels": kernels}
 
 
-def _prepare_moe(op: Op, inputs=None) -> dict:
+def _prepare_moe(op: Op, data=None) -> dict:
     a = op.args
     if a.get("out", "bf16") != "bf16":
         raise UnsupportedOpError("vLLM MoE layers return bf16")
@@ -474,12 +438,9 @@ def _prepare_moe(op: Op, inputs=None) -> dict:
     # the tokens of one data-parallel group, identical on its tensor-parallel ranks
     g = torch.Generator(device=device()).manual_seed(routing["seed"] * 1000 + _dp_rank())
     x = torch.randn(a["tokens"], a["hidden"], device=device(), dtype=torch.bfloat16, generator=g)
-    if isinstance(block, _ModelBlock) and _dp_rank():  # and their own token ids
-        block.input_ids.random_(0, block.vocab, generator=_dp_generator(routing["seed"], device()))
     ctx = {"layer": block, "x": x, "generator": g,
            "meta": {"vllm_modules": kernels, "fused_shared_experts": block.fused_shared,
                     "sequence_parallel_moe": block.sequence_parallel,
-                    "model_module": type(block.module).__name__ if isinstance(block, _ModelBlock) else None,
                     "vllm_env": {k: getattr(envs, k) for k in (*_ENV_KEYS, *_MOE_ENV_KEYS) if hasattr(envs, k)},
                     "vllm_engine": engine.meta()}}
     with ranks.together("run this layer"):

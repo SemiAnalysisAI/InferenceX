@@ -478,10 +478,6 @@ def _engine(b: _Build, split: dict | None) -> _Engine:
     return _ENGINE
 
 
-def resident() -> bool:
-    return _ENGINE is not None
-
-
 def _backends(runner) -> dict[str, str]:
     return {", ".join(g.layer_names): getattr(g.backend, "__name__", type(g.backend).__name__)
             for gs in runner.attn_groups for g in gs}
@@ -499,7 +495,7 @@ def _shapes(args: tuple, kwargs: dict) -> dict:
     return out
 
 
-def _prepare(op: Op, inputs=None) -> dict:
+def _prepare(op: Op, data=None) -> dict:
     a = op.args
     if a.get("selection", "natural") != "natural":
         raise UnsupportedOpError("forced token selection is not wired yet")

@@ -10,19 +10,18 @@ from operatorx.core import Built, Op, UnsupportedOpError  # noqa: E402
 from operatorx_implementations.vllm import attention, linear, moe  # noqa: E402
 from operatorx_implementations.vllm.linear import versions  # noqa: E402
 
-# per op type: prepare(op, inputs) -> ctx, and launcher(ctx) -> (callable, whether it replays a
-# CUDA graph). ctx["own_data"]: the op runs on its own random data, not the harness's inputs.
+# per op type: prepare(op, data) -> ctx, and launcher(ctx) -> (callable, whether it replays a CUDA graph)
 _OPS = {"gemm": (linear._prepare_gemm, linear._launcher), "moe": (moe._prepare_moe, moe._launcher),
         **{t: (attention._prepare, attention._launcher) for t in attention._BUILDERS}}
 
-__all__ = ["build", "resident", "versions"]
+__all__ = ["build", "versions"]
 
 
-def build(op: Op, inputs: dict | None) -> Built:
+def build(op: Op, data) -> Built:
     if op.type not in _OPS:
         raise UnsupportedOpError(f"vllm has no implementation for {op.type}")
     prepare, launcher = _OPS[op.type]
-    ctx = prepare(op, inputs)
+    ctx = prepare(op, data)
     run, graph = launcher(ctx)
     rows = op.args["m"] if op.type == "gemm" else None  # a replayed graph is padded past the op's rows
 
@@ -30,9 +29,4 @@ def build(op: Op, inputs: dict | None) -> Built:
         run()
         out = ctx.get("graph_out") if graph else ctx.get("out")
         return out if rows is None or out is None else out[:rows]
-    return Built(call=call, info={"cuda_graph": graph, **ctx.get("meta", {})}, own_data=ctx.get("own_data", True))
-
-
-def resident() -> bool:
-    """Whether a built layer or engine is cached (the harness checks for leaks only without one)."""
-    return linear.resident() or attention.resident()
+    return Built(call=call, info={"cuda_graph": graph, **ctx.get("meta", {})})

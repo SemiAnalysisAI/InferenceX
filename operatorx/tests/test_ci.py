@@ -241,12 +241,12 @@ def test_strict_benchmark_writes_actual_status(
     (fake / "impl.py").write_text(f"""
 from operatorx.core import Built, UnsupportedOpError
 OUTCOME = {outcome!r}
-def build(op, inputs):
+def build(op, data):
     if OUTCOME == "error":
         raise RuntimeError("device failed")
     if OUTCOME == "unsupported":
         raise UnsupportedOpError("dtype unsupported")
-    product = inputs["a"].float() @ inputs["b"].float().T
+    product = data()["a"].float() @ data()["b"].float().T
     return Built(call=lambda: product * 0 if OUTCOME == "wrong" else product)
 """)
     (fake / "platform.py").write_text("def measure(op, built):\n    return {'latency_us': 12.5}\n")

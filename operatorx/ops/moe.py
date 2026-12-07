@@ -190,6 +190,8 @@ def _one_group(args: dict) -> None:
         raise NotImplementedError("reference for identity experts")
     if not args["activation"].get("gated", True):
         raise NotImplementedError("reference for ungated expert activations")
+    if args["activation"]["kind"] not in ("silu", "swigluoai", "situ", "gelu", "gelu_tanh"):
+        raise NotImplementedError(f"reference for activation {args['activation']['kind']!r}")
 
 
 def forced_ids(distribution, tokens: int, experts: int, top_k: int, seed: int):
@@ -284,9 +286,7 @@ def _activate(h, act: dict):
         return gate * torch.sigmoid(act.get("alpha", 1.702) * gate) * (up + (act.get("beta") or 0.0))
     if kind == "silu":
         return torch.nn.functional.silu(gate) * up
-    if kind in ("gelu", "gelu_tanh"):
-        return torch.nn.functional.gelu(gate, approximate="tanh" if kind == "gelu_tanh" else "none") * up
-    raise NotImplementedError(f"no reference for activation {kind!r}")
+    return torch.nn.functional.gelu(gate, approximate="tanh" if kind == "gelu_tanh" else "none") * up
 
 
 def _route(args: dict, data: dict, x, rows):

@@ -1,9 +1,3 @@
-"""One device's process: builds, times and checks the cases its driver (main.py) sends.
-
-Over the connection: the worker first sends {"rank", "software"}; then every ("case", op) gets
-one reply, a row {"status", "metrics", "message"} (status "fresh": the case needs a process
-that has built nothing yet); ("exit",) ends it.
-"""
 from __future__ import annotations
 
 import argparse
@@ -42,36 +36,38 @@ def _is_oom(e: BaseException) -> bool:
 
 def run_case(op: Op, impl, platform, held: tuple) -> tuple[dict, tuple]:
     """One case -> (its row, held). held = (layer, that layer's reference weights), kept while
-    the layer's ladder runs."""
+    the layer's ladder runs. The reference data is made when the implementation asks for it
+    (data()); a row whose implementation never asked is not checked."""
     device = getattr(platform, "DEVICE", "cpu")
+    made: dict = {}
     try:
         if isinstance(impl, str):
             raise UnsupportedOpError(f"implementation {op.backend} is not importable here: {impl}")
         op_registry.validate(op)  # a case the schema rejects is a bad testlist entry: an error
         spec, args = op_registry.get(op.type), json.loads(json.dumps(dict(op.args)))
-        data = None
-        if spec.reference is not None:
-            layer = op_registry.layer_key(op.type, op.args)
-            try:
-                if held[0] != layer:
-                    held = (None, None)  # the last layer's are freed before these are made
-                    held = (layer, spec.weights(args, device))
-                data = {**held[1], **spec.inputs(args, device)}
-            except NotImplementedError:  # no reference data for these args
-                data = None
-        built = impl.build(op, data)
+        layer = op_registry.layer_key(op.type, op.args)
+
+        def data() -> dict:
+            nonlocal held
+            if not made:
+                try:
+                    if held[0] != layer:
+                        held = (None, None)  # the last layer's are freed before these are made
+                        held = (layer, spec.weights(args, device))
+                    made.update(held[1], **spec.inputs(args, device))
+                except NotImplementedError as e:
+                    raise UnsupportedOpError(f"no reference data for these args: {e}") from e
+            return made
+
+        built = impl.build(op, data if spec.reference is not None else None)
         row = {"status": "ok", "metrics": platform.measure(op, built), "message": None}
-        if data is not None and not built.own_data:
-            try:
-                verdict = check.check(op, data, built.call())
-            except NotImplementedError:  # no reference for these args
-                verdict = None
-            if verdict is not None:
-                row["metrics"]["check"] = verdict
-                if not verdict["ok"]:
-                    row.update(status="error", mismatch=True, message=verdict.get("message") or (
-                        f"output differs from the reference: relative error {verdict['rel_err']:.3g}, "
-                        f"tolerance {verdict['tol']:.3g}"))
+        if made:
+            verdict = check.check(op, made, built.call())
+            row["metrics"]["check"] = verdict
+            if not verdict["ok"]:
+                row.update(status="error", mismatch=True, message=verdict.get("message") or (
+                    f"output differs from the reference: relative error {verdict['rel_err']:.3g}, "
+                    f"tolerance {verdict['tol']:.3g}"))
     except FreshProcessError as e:
         row = {"status": "fresh", "metrics": {}, "message": str(e)}
     except UnsupportedOpError as e:

@@ -49,6 +49,7 @@ on:
   pull_request:
     paths:
       - operatorx/**
+      - operatorx_implementations/**
       - .github/workflows/operatorx-sweep.yml
 
 permissions:

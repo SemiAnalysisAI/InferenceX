@@ -132,6 +132,8 @@ def inputs(args: dict, device: str = "cpu") -> dict:
 
     from operatorx.ops import quant
     m, k, qa = args["m"], args["k"], args["a"]
+    if args.get("activation") not in (None, *_ACTIVATIONS):
+        raise NotImplementedError(f"no reference for activation {args['activation']!r}")
     x = torch.randn(m, k, generator=torch.Generator(device=device).manual_seed(m), device=device)
     if "scale" in qa and qa.get("input", "bf16") == qa["dtype"]:
         return _stored("a", quant.quantize(x, qa))
@@ -152,8 +154,6 @@ def reference(args: dict, data: dict, rows=None):
         y = y + data["bias"].float()
     act = args.get("activation")
     if act is not None:
-        if act not in _ACTIVATIONS:
-            raise NotImplementedError(f"no reference for activation {act!r}")
         y = getattr(torch.nn.functional, _ACTIVATIONS[act])(y)
     return y
 
