@@ -428,6 +428,8 @@ jobs:
               with:
                   name: ${{ matrix.artifact.name }}
                   path: carried
+                  # A re-run of all jobs copies the same artifact again.
+                  overwrite: true
                   if-no-files-found: error
 
     canary-select:
