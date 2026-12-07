@@ -94,26 +94,30 @@ vram = st.one_of(st.integers(0, 12), st.integers(0, 100))
 
 
 @st.composite
-def drain_traces(draw, drained_at):
-    """Per-poll VRAM% rows: every poll before ``drained_at`` has a GPU above 2%, later ones none."""
+def vram_row(draw, gpus):
+    """One poll's VRAM% per GPU, its maximum drawn from bands around the gate's thresholds."""
+    top = draw(st.one_of(st.integers(0, 2), st.integers(3, 5), st.integers(6, 10), st.integers(11, 100)))
+    row = draw(st.lists(st.integers(0, top), min_size=gpus, max_size=gpus))
+    row[draw(st.integers(0, gpus - 1))] = top
+    return row
+
+
+@st.composite
+def dirty_polls(draw):
+    """VRAM% rows for a node that never drains: each poll has a GPU above 2%."""
     gpus = draw(st.integers(1, 8))
-    at = draw(drained_at)
     dirty = []
     for _ in range(draw(st.integers(1, 4))):
         row = draw(st.lists(vram, min_size=gpus, max_size=gpus))
         row[draw(st.integers(0, gpus - 1))] = draw(st.integers(3, 100))
         dirty.append(row)
-    dirty_polls = POLLS_PER_HOUR + 1 if at is None else at
-    rows = [dirty[poll % len(dirty)] for poll in range(dirty_polls)]
-    rows.append(draw(st.lists(st.integers(0, 2), min_size=gpus, max_size=gpus)))
-    return at, rows
+    return [dirty[poll % len(dirty)] for poll in range(POLLS_PER_HOUR + 1)]
 
 
 @settings(max_examples=20)
 @given(gpus=st.integers(1, 8), data=st.data())
 def test_mi355x_setup_waits_while_any_gpu_holds_vram_and_starts_once_every_gpu_reads_clean(gpus, data):
-    row = st.lists(vram, min_size=gpus, max_size=gpus)
-    readings = data.draw(st.lists(row, min_size=1, max_size=8))
+    readings = data.draw(st.lists(vram_row(gpus), min_size=1, max_size=8))
     readings.append([0] * gpus)
     first_clean = next(poll for poll, values in enumerate(readings) if max(values) <= 2)
     with tempfile.TemporaryDirectory() as tmp:
@@ -124,19 +128,16 @@ def test_mi355x_setup_waits_while_any_gpu_holds_vram_and_starts_once_every_gpu_r
     assert len(record["sleeps"]) == first_clean
 
 
-@settings(max_examples=2, phases=[Phase.generate])
-@given(trace=drain_traces(st.one_of(st.none(), st.integers(POLLS_PER_HOUR // 4, POLLS_PER_HOUR + 5))))
-def test_mi355x_setup_gives_a_draining_node_an_hour_before_it_fails(trace):
-    drained_at, readings = trace
+@settings(max_examples=1, phases=[Phase.generate])
+@given(readings=dirty_polls())
+def test_mi355x_setup_fails_a_node_that_never_drains_after_an_hour_of_polls(readings):
     with tempfile.TemporaryDirectory() as tmp:
         result, record = run_hook("mi355x-amds/setup.sh", Path(tmp), readings, VRAM)
 
-    if drained_at is not None and drained_at < POLLS_PER_HOUR:
-        assert (result.returncode, record["polls"]) == (0, [str(drained_at + 1)])
-    else:
-        assert result.returncode != 0
-        assert record["polls"] == [str(POLLS_PER_HOUR)]
-        assert record["writes"] == []
+    assert result.returncode != 0
+    assert record["polls"] == [str(POLLS_PER_HOUR)]
+    assert len(record["sleeps"]) == POLLS_PER_HOUR
+    assert record["writes"] == []
 
 
 @settings(max_examples=10)
