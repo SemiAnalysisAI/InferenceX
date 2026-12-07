@@ -166,7 +166,6 @@ override_tp4_dcp4_c16:
         decode-context-parallel-size: 4
         max-running-requests: 32
         cuda-graph-max-bs-decode: 32
-        cuda-graph-backend-prefill: breakable
         enable-hierarchical-cache: true
         hicache-size: 256
         hicache-write-policy: write_through
@@ -184,7 +183,6 @@ override_tp4_dcp4_c24:
         decode-context-parallel-size: 4
         max-running-requests: 48
         cuda-graph-max-bs-decode: 48
-        cuda-graph-backend-prefill: breakable
         enable-hierarchical-cache: true
         hicache-size: 256
         hicache-write-policy: write_through
@@ -202,7 +200,6 @@ override_tp4_dcp4_c32:
         decode-context-parallel-size: 4
         max-running-requests: 64
         cuda-graph-max-bs-decode: 64
-        cuda-graph-backend-prefill: breakable
         enable-hierarchical-cache: true
         hicache-size: 256
         hicache-write-policy: write_through
@@ -220,7 +217,6 @@ override_tp4_dcp4_c40:
         decode-context-parallel-size: 4
         max-running-requests: 80
         cuda-graph-max-bs-decode: 64
-        cuda-graph-backend-prefill: breakable
         enable-hierarchical-cache: true
         hicache-size: 256
         hicache-write-policy: write_through
@@ -238,7 +234,6 @@ override_tp4_dcp4_c48:
         decode-context-parallel-size: 4
         max-running-requests: 96
         cuda-graph-max-bs-decode: 64
-        cuda-graph-backend-prefill: breakable
         enable-hierarchical-cache: true
         hicache-size: 256
         hicache-write-policy: write_through
