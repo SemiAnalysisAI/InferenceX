@@ -13950,3 +13950,19 @@
     decode worker at C3456/C4992/C6720, plus a C3456 point that keeps three prefill
     workers and uses one DEP32 decode worker.'
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5390
+
+- config-keys:
+    - dsv41flash-fp4-mi355x-vllm-agentic-dspark
+    - dsv41flash-fp4-mi355x-vllm-agentic-dspark-tp8-c1
+    - dsv41flash-fp4-mi355x-vllm-agentic-dspark-umbp
+    - dsv41flash-fp4-mi355x-vllm-agentic-dspark-dep8
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the image of every MI355X vLLM DeepSeek-V4.1-Flash AgentX entry (TP4 c1-2, TP2 c1-64, TP8 c1, DP2 c128, DP2 UMBP c256/c384, DEP8 c256/c512/c1024) from vllm/vllm-openai-rocm:deepseek-v41-flash-8a13616 to the upstream ROCm nightly vllm/vllm-openai-rocm:nightly-899943466f2da961fc8b31da38a951547966b749@sha256:ae33d5e7466ab2ca373570f3b81bf6555272dddf74b650e965611e435ea897a3 (vLLM main 899943466f, ROCm 10.1, torch 2.14, AITER 0.1.30.post2, MoRI 1.2.4, amd-kernels 20261203.0+f439e0c). Search spaces and concurrencies are unchanged."
+    - "Framework changes that matter here: the cross-DP prefill hold (vllm-project/vllm#66927), the per-tensor fp8_e4m3 KV cache in the mono kernels (#67560) and the amd_kernels integration with the DeepSeek-V4.1-Flash routes, including the fused EP8 MoE (#69415), are on vLLM main; the cross-DP prefill delayer (#65655) and the static expert placement (#69097) of the previous image are not."
+    - "The DEP8 points replace the cross-DP prefill delayer (--prefill-schedule-policy delayer, --prefill-max-wait-ms 5000, --prefill-schedule-interval 96) with the cross-DP prefill hold at the default prefill-schedule-interval of 1, as in #5323: --enable-prefill-hold with --prefill-hold-ttft-weight 0.15 and --prefill-hold-max-wait 1.5 at concurrency 256, 0.16 and 1.0 at 512, and 1.0 and 1.0 at 1024."
+    - "The DEP8 points keep every amd_kernels route on (--kernel-config amd_kernels.enabled=true) without a static expert placement: upstream amd_kernels has no expert_perm option, so expert_plan_S49.npz is dropped and the experts take vLLM's default linear EP placement (48 per rank, no replicas). All other DEP8 settings are unchanged: AITER MegaMoE over MoRI, per-tensor FP8 KV cache, Engram tables in HBM with embedding_across_dp, max-num-seqs 128 (160 at concurrency 1024), max-num-batched-tokens 32768, long-prefill-token-threshold 8192, max-cudagraph-capture-size 1024, monokernel off, consistent-hash vllm-router 0.1.14."
+    - "The DEP8 router keeps LISTEN_BACKLOG_MIN=4096 and its listen() backlog shim. The nightly image has no /opt/dsv41f, so vllm-router.sh compiles the shim at the router's LD_PRELOAD path, /usr/local/lib/listen_backlog_shim.so, when LISTEN_BACKLOG_MIN is set; recipes without it are unaffected."
+    - "The non-DEP8 points keep kernel-config amd_kernels.enabled=false and all their other recipe settings. The UMBP rows record kv-offload-backend umbp 1.2.4, the MoRI version in the new image."
+    - "Draft data type unchanged: the DSpark draft (mtp.0-2 in the target checkpoint) runs as shipped, with FP8 E4M3 32x32 UE8M0 block-scaled attention, shared-expert and main_proj weights run as MXFP8, MXFP4 routed experts (a8w4), BF16 gate, norms and the shared LM head, and the KV cache dtype it inherits from the target (fp8_ds_mla by default, per-tensor fp8_e4m3 at DP2 c128-c384 and DEP8)."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX

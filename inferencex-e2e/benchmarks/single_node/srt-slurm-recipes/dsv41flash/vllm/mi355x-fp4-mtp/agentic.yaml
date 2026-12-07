@@ -374,8 +374,9 @@ override_dep8_c256:
       request-timeout-secs: 14400
       disable-retries: true
     env:
-      # vllm-router 0.1.14 listens with a backlog of 128, which resets connections in the AgentX warm-up burst.
-      LD_PRELOAD: /opt/dsv41f/lib/listen_backlog_shim.so
+      # vllm-router 0.1.14 listens with a backlog of 128, which resets connections in the AgentX warm-up burst;
+      # vllm-router.sh builds the shim that raises it at this path.
+      LD_PRELOAD: /usr/local/lib/listen_backlog_shim.so
       LISTEN_BACKLOG_MIN: '4096'
   setup_script: vllm-router.sh
   roles:
@@ -389,15 +390,16 @@ override_dep8_c256:
         engram-config: '{"cpu_offload":false,"embedding_across_dp":true}'
         max-num-seqs: 128
         max-num-batched-tokens: 32768
-        prefill-schedule-interval: 96
-        prefill-schedule-policy: delayer
-        prefill-max-wait-ms: 5000
+        # Cross-DP prefill hold (vllm-project/vllm#66927); it requires the default prefill-schedule-interval of 1.
+        enable-prefill-hold: true
+        prefill-hold-ttft-weight: 0.15
+        prefill-hold-max-wait: 1.5
         long-prefill-token-threshold: 8192
         max-cudagraph-capture-size: 1024
         # Per-tensor-scale FP8 KV cache for sparse MLA (vllm-project/vllm#66036).
         kv-cache-dtype: fp8_e4m3
-        # Every amd_kernels route on; expert_perm is the static expert placement (49 slots per rank) shipped in the image.
-        kernel-config: '{"amd_kernels":{"enabled":true,"expert_perm":"expert_plan_S49.npz"}}'
+        # Every amd_kernels route on.
+        kernel-config: '{"amd_kernels":{"enabled":true}}'
         # Mono decode is off for the data-parallel layout.
         monokernel: null
       env:
@@ -418,8 +420,9 @@ override_dep8_c512:
       request-timeout-secs: 14400
       disable-retries: true
     env:
-      # vllm-router 0.1.14 listens with a backlog of 128, which resets connections in the AgentX warm-up burst.
-      LD_PRELOAD: /opt/dsv41f/lib/listen_backlog_shim.so
+      # vllm-router 0.1.14 listens with a backlog of 128, which resets connections in the AgentX warm-up burst;
+      # vllm-router.sh builds the shim that raises it at this path.
+      LD_PRELOAD: /usr/local/lib/listen_backlog_shim.so
       LISTEN_BACKLOG_MIN: '4096'
   setup_script: vllm-router.sh
   roles:
@@ -433,15 +436,16 @@ override_dep8_c512:
         engram-config: '{"cpu_offload":false,"embedding_across_dp":true}'
         max-num-seqs: 128
         max-num-batched-tokens: 32768
-        prefill-schedule-interval: 96
-        prefill-schedule-policy: delayer
-        prefill-max-wait-ms: 5000
+        # Cross-DP prefill hold (vllm-project/vllm#66927); it requires the default prefill-schedule-interval of 1.
+        enable-prefill-hold: true
+        prefill-hold-ttft-weight: 0.16
+        prefill-hold-max-wait: 1.0
         long-prefill-token-threshold: 8192
         max-cudagraph-capture-size: 1024
         # Per-tensor-scale FP8 KV cache for sparse MLA (vllm-project/vllm#66036).
         kv-cache-dtype: fp8_e4m3
-        # Every amd_kernels route on; expert_perm is the static expert placement (49 slots per rank) shipped in the image.
-        kernel-config: '{"amd_kernels":{"enabled":true,"expert_perm":"expert_plan_S49.npz"}}'
+        # Every amd_kernels route on.
+        kernel-config: '{"amd_kernels":{"enabled":true}}'
         # Mono decode is off for the data-parallel layout.
         monokernel: null
       env:
@@ -462,8 +466,9 @@ override_dep8_c1024:
       request-timeout-secs: 14400
       disable-retries: true
     env:
-      # vllm-router 0.1.14 listens with a backlog of 128, which resets connections in the AgentX warm-up burst.
-      LD_PRELOAD: /opt/dsv41f/lib/listen_backlog_shim.so
+      # vllm-router 0.1.14 listens with a backlog of 128, which resets connections in the AgentX warm-up burst;
+      # vllm-router.sh builds the shim that raises it at this path.
+      LD_PRELOAD: /usr/local/lib/listen_backlog_shim.so
       LISTEN_BACKLOG_MIN: '4096'
   setup_script: vllm-router.sh
   roles:
@@ -477,15 +482,16 @@ override_dep8_c1024:
         engram-config: '{"cpu_offload":false,"embedding_across_dp":true}'
         max-num-seqs: 160
         max-num-batched-tokens: 32768
-        prefill-schedule-interval: 96
-        prefill-schedule-policy: delayer
-        prefill-max-wait-ms: 5000
+        # Cross-DP prefill hold (vllm-project/vllm#66927); it requires the default prefill-schedule-interval of 1.
+        enable-prefill-hold: true
+        prefill-hold-ttft-weight: 1.0
+        prefill-hold-max-wait: 1.0
         long-prefill-token-threshold: 8192
         max-cudagraph-capture-size: 1024
         # Per-tensor-scale FP8 KV cache for sparse MLA (vllm-project/vllm#66036).
         kv-cache-dtype: fp8_e4m3
-        # Every amd_kernels route on; expert_perm is the static expert placement (49 slots per rank) shipped in the image.
-        kernel-config: '{"amd_kernels":{"enabled":true,"expert_perm":"expert_plan_S49.npz"}}'
+        # Every amd_kernels route on.
+        kernel-config: '{"amd_kernels":{"enabled":true}}'
         # Mono decode is off for the data-parallel layout.
         monokernel: null
       env:

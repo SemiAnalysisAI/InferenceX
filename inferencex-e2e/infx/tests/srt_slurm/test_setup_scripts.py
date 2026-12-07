@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -107,6 +108,36 @@ assert resource.getrlimit(resource.RLIMIT_MEMLOCK) == (hard, hard)
     if result.returncode == 77:
         pytest.skip("host disallows locked memory")
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+LISTENER = """
+import socket, subprocess, sys
+with socket.socket() as server:
+    server.bind(("127.0.0.1", 0))
+    server.listen(int(sys.argv[1]))
+    port = server.getsockname()[1]
+    ss = subprocess.run(["ss", "-ltnH", f"sport = :{port}"], capture_output=True, text=True, check=True)
+    print(ss.stdout.split()[2])
+"""
+
+
+@pytest.mark.skipif(not (shutil.which("gcc") and shutil.which("ss")), reason="needs gcc and ss")
+@pytest.mark.parametrize(("requested", "expected"), [(16, 200), (512, 512)])
+def test_vllm_router_setup_builds_a_shim_that_raises_the_listen_backlog(tmp_path, requested, expected):
+    shim = tmp_path / "listen_backlog_shim.so"
+    env = {"LISTEN_BACKLOG_MIN": "200", "LD_PRELOAD": str(shim)}
+    result, installs = run(tmp_path, "vllm-router.sh", {"ROUTER_VERSION": "9.8.7", **env})
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert {"vllm-router==9.8.7"} <= set(installs[0])
+
+    listener = subprocess.run(
+        [sys.executable, "-c", LISTENER, str(requested)],
+        env={**os.environ, **env},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert int(listener.stdout) == expected
 
 
 def test_tokenspeed_installer_uses_direct_private_wheels_and_one_public_index(tmp_path):
