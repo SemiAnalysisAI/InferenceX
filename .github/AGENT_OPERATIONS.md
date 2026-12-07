@@ -84,7 +84,26 @@ The CPU verdict is independent of `power_valid`: a failed leg records `cpu_power
 
 Every power result, valid or invalid, carries `power_metric_schema_version`. Version 2 defines each unprefixed `joules_per_*` field as whole-deployment GPU-board energy over the named denominator; role-scoped energy uses the explicit `prefill_*` / `decode_*` keys. Rows without the field predate the whole-deployment switch and their unprefixed joules are not comparable across topologies.
 
-A multinode master row with `power: true` enables official energy collection through the shared telemetry fragment. Every multinode benchmark point on a cluster with a GPU exporter measures GPU power, and CPU power where the cluster declares a CPU exporter, whether or not its row sets `power`; invalid telemetry then records `power_valid: 0` and keeps the result, while `power: true` keeps invalid AgentX power fatal. An AgentX client whose power window is mis-wired, for example a result directory outside srt-slurm's log directory, fails the point before the replay on every row and logs the cause; an I/O error while opening the window fails only a `power: true` point. Native single-node throughput and AgentX jobs enable telemetry through their bound recipe. Native single-node jobs inherit the exporter image, labels and metrics from the cluster's `default_gpu_exporter` in `inferencex-e2e/configs/runners.yaml`: DCGM on NVIDIA, the `kind: custom` AMD device-metrics-exporter on AMD. Multi-node points take the shared DCGM telemetry block on a cluster with `power-exporter-port` and the cluster's `default_gpu_exporter` elsewhere. Eval-only jobs omit collection. The Git submodule pointer at `inferencex-e2e/utils/srt-slurm` is the source of truth for every srt-slurm job, including TileRT. CI derives `POWER_PRODUCER_SHA` from the launcher stamp. The aggregate-power and AgentX power tests validate telemetry and provenance. These local tests do not prove hardware power collection. Eligible `dynamo-sglang` dcgm-power lanes are validated.
+Which jobs collect power:
+
+- Multi-node: every point on a cluster with a GPU exporter measures GPU power, plus CPU power if the cluster declares a CPU exporter, whether or not its row sets `power: true`. A row with `power: true` enables official energy collection through the shared telemetry fragment.
+  - Exporter: the shared DCGM telemetry block if the cluster sets `power-exporter-port`, otherwise the cluster's `default_gpu_exporter`.
+- Native single-node (throughput and AgentX): the bound recipe turns telemetry on. Exporter image, labels and metrics come from the cluster's `default_gpu_exporter` in `inferencex-e2e/configs/runners.yaml`: DCGM on NVIDIA, the `kind: custom` AMD device-metrics-exporter on AMD.
+- Eval-only: no collection.
+
+When power fails:
+
+- Default: record `power_valid: 0` and keep the result.
+- `power: true`: invalid AgentX power fails the point.
+- AgentX window mis-wired (for example, a result directory outside srt-slurm's log directory): the point fails before the replay on every row, and the cause is logged.
+- AgentX window I/O error on open: fails only `power: true` points.
+
+Provenance and tests:
+
+- The `inferencex-e2e/utils/srt-slurm` submodule pointer is the source of truth for every srt-slurm job, including TileRT.
+- CI derives `POWER_PRODUCER_SHA` from the launcher stamp.
+- The aggregate-power and AgentX power tests check telemetry and provenance. They do not prove that real hardware collects power.
+- Eligible `dynamo-sglang` dcgm-power lanes are validated.
 
 Power audit artifacts are named `power_audit_<result>` and contain the `power_validation*.json` sidecars plus, for native telemetry jobs, `LOGS/power/` (`samples.csv` v3 with `temperature_c`, `manifest.json`, `windows/`). They are uploaded even when validation fails.
 
