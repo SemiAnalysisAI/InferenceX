@@ -149,6 +149,19 @@ def _events(tmp_path: Path) -> list[str]:
             {"IS_AGENTIC": None, "SCENARIO_TYPE": "agentic-coding", "KV_OFFLOADING": None},
             "  - KV_OFFLOADING",
         ),
+        ({"KV_OFFLOAD_DRAM_GB": "64"}, "KV_OFFLOAD_DRAM_GB must be empty when KV_OFFLOADING=none"),
+        (
+            {"KV_OFFLOADING": "nvme", "KV_OFFLOAD_BACKEND": "umbp"},
+            "KV_OFFLOAD_NVME_GB is required when KV_OFFLOADING=nvme",
+        ),
+        (
+            {"KV_OFFLOADING": "dram-nvme", "KV_OFFLOAD_BACKEND": "umbp", "KV_OFFLOAD_NVME_GB": "2000"},
+            "KV_OFFLOAD_DRAM_GB is required when KV_OFFLOADING=dram-nvme",
+        ),
+        (
+            {"KV_OFFLOADING": "dram", "KV_OFFLOAD_BACKEND": "umbp", "KV_OFFLOAD_DRAM_GB": "64.5"},
+            "KV_OFFLOAD_DRAM_GB must be a positive integer, got '64.5'",
+        ),
         ({"CONC_LIST": "4 8"}, "CONC_LIST='4 8' must equal CONC='8'"),
         ({"CONC_LIST": ""}, "CONC_LIST='' must equal CONC='8'"),
         ({"CONC": "4 8", "CONC_LIST": "4 8"}, "CONC must be a positive integer"),
@@ -170,8 +183,19 @@ def test_standalone_srt_slurm_point_needs_no_kv_offload_declaration(tmp_path):
     assert plan.result_filename == "agentx"
 
 
-def test_tiered_kv_offload_point_is_measurable(tmp_path):
-    plan = Plan.from_env(_point(tmp_path, KV_OFFLOADING="dram-nvme", KV_OFFLOAD_BACKEND="umbp"))
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"KV_OFFLOADING": "dram", "KV_OFFLOAD_BACKEND": "vllm-simple"},
+        {"KV_OFFLOADING": "nvme", "KV_OFFLOAD_BACKEND": "umbp", "KV_OFFLOAD_NVME_GB": "2000"},
+        {
+            "KV_OFFLOADING": "dram-nvme", "KV_OFFLOAD_BACKEND": "umbp",
+            "KV_OFFLOAD_DRAM_GB": "64", "KV_OFFLOAD_NVME_GB": "2000",
+        },
+    ],
+)
+def test_kv_offload_point_with_required_pool_sizes_is_measurable(tmp_path, overrides):
+    plan = Plan.from_env(_point(tmp_path, **overrides))
     assert plan.result_filename == "agentx"
 
 
