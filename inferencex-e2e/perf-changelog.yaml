@@ -13996,3 +13996,10 @@
   description:
     - "Update the H200 SGLang image to nightly-dev-cu13-20261202-0361759a and set Engram host placement via --engram-config."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5347
+
+- config-keys:
+    - dsv41flash-fp4-mi300x-vllm-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the vLLM image from nightly-rocm100-f5d93296 to nightly-rocm100-f8b29fab."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5172
