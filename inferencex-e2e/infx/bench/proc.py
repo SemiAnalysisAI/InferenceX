@@ -20,6 +20,8 @@ if TYPE_CHECKING:
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 _SECRET_NAME = re.compile(r"TOKEN(?!S|IZER)|SECRET|API_?KEY|PASSWORD", re.IGNORECASE)
+# Trees of hundreds of forking processes halted within 2.2 s in lab/tree_churn.py.
+HALT_WAIT_S = 5.0
 
 
 def status(returncode: int) -> int:
@@ -135,15 +137,19 @@ else:
 def _stop_tree(root: int) -> list[int]:
     """Stop ``root`` and every descendant; return them, each after its parent.
 
-    A process is listed only once every thread has halted, so it is not inside a fork and its
+    A process is listed once every thread has halted, so it is not inside a fork and its
     children are final. A process this user may not signal is left out with its subtree.
+    Each frontier waits at most ``HALT_WAIT_S`` for its processes to halt, so one stuck in
+    uninterruptible sleep cannot hold up the caller; such a process is still listed, and a child
+    it forks after the walk read its children escapes the kill.
     """
     tree: list[int] = []
     frontier = [root]
     while frontier:
         frontier = [pid for pid in frontier if _send(pid, signal.SIGSTOP)]
+        deadline = time.monotonic() + HALT_WAIT_S
         for pid in frontier:
-            while not _halted(pid):
+            while not _halted(pid) and time.monotonic() < deadline:
                 time.sleep(0.001)
         tree += frontier
         parents = set(frontier)

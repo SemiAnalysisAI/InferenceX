@@ -96,12 +96,15 @@ def test_call_past_its_deadline_kills_the_processes_the_command_started(tmp_path
     fifo, reader, writer = _held_pipe(tmp_path)
     inner = GRANDCHILD.format(fifo=fifo)
 
+    started = time.monotonic()
     rc = proc.call(["bash", "-c", f"bash -c '{inner}' & wait"], timeout=1)
+    elapsed = time.monotonic() - started
 
     written, closed = _read_until_closed(reader, writer)
     os.close(reader)
     _kill_all(written.split())
     assert rc == 124
+    assert elapsed < 1 + proc.HALT_WAIT_S, "the tree kill waited past its halt bound"
     assert capsys.readouterr().err.endswith("ERROR: bash exceeded its 1s deadline\n")
     assert written.strip().isdigit()
     assert closed, "the grandchild outlived the deadline"
