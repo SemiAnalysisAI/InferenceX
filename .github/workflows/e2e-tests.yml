@@ -6,7 +6,7 @@ permissions:
 
 on: # zizmor: ignore[concurrency-limits]
     workflow_dispatch:
-        inputs:
+        inputs: &e2e-inputs
             generate-cli-command:
                 description: "Command passed to generate matrix script"
                 required: false
@@ -101,95 +101,7 @@ on: # zizmor: ignore[concurrency-limits]
             required: true
           ANTHROPIC_API_KEY:
             required: false
-        inputs:
-            generate-cli-command:
-                description: "Command passed to generate matrix script"
-                required: false
-                type: string
-                default: ""
-            klaud-run:
-                description: "Run Klaud Cold benchmarks at background priority"
-                required: false
-                type: boolean
-                default: false
-            test-name:
-                description: "Name for this test run"
-                required: false
-                type: string
-            ref:
-                description: "Ref (branch/sha) to checkout for generating configs"
-                required: false
-                type: string
-            duration-override:
-                description: "Override matrix.config.duration (seconds). Empty = use matrix value."
-                required: false
-                type: string
-                default: ""
-            require-power:
-                description: "Fail multi-node benchmark jobs when GPU power is invalid"
-                required: false
-                type: boolean
-                default: false
-            power-producer-sha:
-                description: "Expected srt-slurm producer git commit for power validation"
-                required: false
-                type: string
-                default: ""
-            agentx-fast:
-                description: "AgentX fast feedback: one warmup request per lane and a 20-minute profile."
-                required: false
-                type: boolean
-                default: false
-            eval-limit:
-                description: "Eval instance count: empty = whole split (default); N = first-N smoke slice"
-                required: false
-                type: string
-                default: ""
-            eval-framework:
-                description: "Eval runner override (auto uses model-aware selection; lm-eval, kimi-vendor, minimax-vendor, or bfcl)"
-                required: false
-                type: string
-                default: "auto"
-            eval-suite:
-                description: "Eval suite (kimi_tool_call_schema, kimi_tool_call_schema_full, minimax_m3_smoke, minimax_m3_full, bfcl_smoke, bfcl_vllm_minimax_m3, or bfcl_vllm_kimi); empty for lm-eval"
-                required: false
-                type: string
-                default: ""
-            changelog-base-ref:
-                description: "Trusted-dispatch mode: base SHA for infx.matrix.plan"
-                required: false
-                type: string
-                default: ""
-            changelog-head-ref:
-                description: "Trusted-dispatch mode: exact approved PR head SHA"
-                required: false
-                type: string
-                default: ""
-            source-pr-number:
-                description: "Trusted-dispatch mode: external PR number recorded in the source-identity artifact"
-                required: false
-                type: string
-                default: ""
-            trim-conc:
-                description: "Trim each configuration to its minimum concurrency"
-                required: false
-                type: boolean
-                default: false
-            all-evals:
-                description: "Expand eval selection to every eligible 8k1k fixed-sequence and agentic config; eval-only with generate-cli-command, changelog mode keeps throughput unless evals-only"
-                required: false
-                type: boolean
-                default: false
-            evals-only:
-                description: "Suppress throughput and run only evaluations"
-                required: false
-                type: boolean
-                default: false
-            fail-fast:
-                description: "Cancel the rest of each matrix after its first failure (always on for klaud-run)"
-                required: false
-                type: boolean
-                default: false
+        inputs: *e2e-inputs
 
 env:
   PYTHONPATH: ${{ github.workspace }}/inferencex-e2e
@@ -446,7 +358,7 @@ jobs:
             fail-fast: ${{ inputs.fail-fast || inputs.klaud-run }}
             matrix:
                 config: ${{ fromJson(needs.get-jobs.outputs.multi-node-config) }}
-        secrets:
+        secrets: &hf-token-secret
             INFERENCEX_OFFICIAL_RO_HF_TOKEN: ${{ secrets.INFERENCEX_OFFICIAL_RO_HF_TOKEN }}
         with:
             config: ${{ toJSON(matrix.config) }}
@@ -470,8 +382,7 @@ jobs:
             fail-fast: ${{ inputs.fail-fast || inputs.klaud-run }}
             matrix:
                 config: ${{ fromJson(needs.get-jobs.outputs.multi-node-eval-config) }}
-        secrets:
-            INFERENCEX_OFFICIAL_RO_HF_TOKEN: ${{ secrets.INFERENCEX_OFFICIAL_RO_HF_TOKEN }}
+        secrets: *hf-token-secret
         with:
             config: ${{ toJSON(matrix.config) }}
             klaud-run: ${{ inputs.klaud-run }}
@@ -497,8 +408,7 @@ jobs:
             fail-fast: ${{ inputs.fail-fast || inputs.klaud-run }}
             matrix:
                 config: ${{ fromJson(needs.get-jobs.outputs.agentic-config) }}
-        secrets:
-            INFERENCEX_OFFICIAL_RO_HF_TOKEN: ${{ secrets.INFERENCEX_OFFICIAL_RO_HF_TOKEN }}
+        secrets: *hf-token-secret
         with:
             require-power: ${{ inputs.require-power }}
             config: ${{ toJSON(matrix.config) }}
@@ -522,8 +432,7 @@ jobs:
               (needs.get-jobs.outputs.multi-node-agentic-eval-config != '' && needs.get-jobs.outputs.multi-node-agentic-eval-config != '[]')
             }}
         uses: $/.github/workflows/al-gate-prompts.yml
-        secrets:
-            INFERENCEX_OFFICIAL_RO_HF_TOKEN: ${{ secrets.INFERENCEX_OFFICIAL_RO_HF_TOKEN }}
+        secrets: *hf-token-secret
         with:
             upload: true
 
@@ -537,8 +446,7 @@ jobs:
             fail-fast: ${{ inputs.fail-fast || inputs.klaud-run }}
             matrix:
                 config: ${{ fromJson(needs.get-jobs.outputs.agentic-eval-config) }}
-        secrets:
-            INFERENCEX_OFFICIAL_RO_HF_TOKEN: ${{ secrets.INFERENCEX_OFFICIAL_RO_HF_TOKEN }}
+        secrets: *hf-token-secret
         with:
             config: ${{ toJSON(matrix.config) }}
             klaud-run: ${{ inputs.klaud-run }}
@@ -565,8 +473,7 @@ jobs:
             fail-fast: ${{ inputs.fail-fast || inputs.klaud-run }}
             matrix:
                 config: ${{ fromJson(needs.get-jobs.outputs.multi-node-agentic-config) }}
-        secrets:
-            INFERENCEX_OFFICIAL_RO_HF_TOKEN: ${{ secrets.INFERENCEX_OFFICIAL_RO_HF_TOKEN }}
+        secrets: *hf-token-secret
         with:
             config: ${{ toJSON(matrix.config) }}
             klaud-run: ${{ inputs.klaud-run }}
@@ -593,8 +500,7 @@ jobs:
             fail-fast: ${{ inputs.fail-fast || inputs.klaud-run }}
             matrix:
                 config: ${{ fromJson(needs.get-jobs.outputs.multi-node-agentic-eval-config) }}
-        secrets:
-            INFERENCEX_OFFICIAL_RO_HF_TOKEN: ${{ secrets.INFERENCEX_OFFICIAL_RO_HF_TOKEN }}
+        secrets: *hf-token-secret
         with:
             config: ${{ toJSON(matrix.config) }}
             klaud-run: ${{ inputs.klaud-run }}
@@ -623,8 +529,7 @@ jobs:
             fail-fast: ${{ inputs.fail-fast }}
             matrix:
                 config: ${{ fromJson(needs.get-jobs.outputs.video-config) }}
-        secrets:
-            INFERENCEX_OFFICIAL_RO_HF_TOKEN: ${{ secrets.INFERENCEX_OFFICIAL_RO_HF_TOKEN }}
+        secrets: *hf-token-secret
         with:
             require-power: ${{ inputs.require-power }}
             config: ${{ toJSON(matrix.config) }}
@@ -671,8 +576,7 @@ jobs:
             fail-fast: ${{ inputs.fail-fast || inputs.klaud-run }}
             matrix:
                 config: ${{ fromJson(needs.get-jobs.outputs.single-node-config) }}
-        secrets:
-            INFERENCEX_OFFICIAL_RO_HF_TOKEN: ${{ secrets.INFERENCEX_OFFICIAL_RO_HF_TOKEN }}
+        secrets: *hf-token-secret
         with:
             require-power: ${{ inputs.require-power }}
             config: ${{ toJSON(matrix.config) }}
@@ -693,8 +597,7 @@ jobs:
             fail-fast: ${{ inputs.fail-fast || inputs.klaud-run }}
             matrix:
                 config: ${{ fromJson(needs.get-jobs.outputs.eval-config) }}
-        secrets:
-            INFERENCEX_OFFICIAL_RO_HF_TOKEN: ${{ secrets.INFERENCEX_OFFICIAL_RO_HF_TOKEN }}
+        secrets: *hf-token-secret
         with:
             config: ${{ toJSON(matrix.config) }}
             klaud-run: ${{ inputs.klaud-run }}
