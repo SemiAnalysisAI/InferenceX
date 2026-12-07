@@ -39,7 +39,7 @@ entry-name:
     - search-space:
       - gpus-per-worker: int
         tp: int
-        kv-offloading: dram
+        kv-offloading: [dram, nvme] # tier list, or the scalar none or dram
         kv-offload-backend: { name: string, version: string } # version optional
         conc-start: int
         conc-end: int
@@ -128,7 +128,9 @@ The below list describes what each field is:
       - For single-node entries, set `pp`, `dcp-size`, and `pcp-size` directly in the search-space entry.
       - For multinode entries, set them independently inside each `prefill` and `decode` worker block. A worker pool allocates `num-worker * gpus-per-worker` GPUs.
   - `agentic-coding`: Agentic trace replay benchmarks using real conversation traces. Each entry has:
-    - `search-space`: Same structure as `fixed-seq-len` search-space entries, plus `kv-offloading` (`none` or `dram`, required for single-node entries) and the optional `kv-offload-backend`.
+    - `search-space`: Same structure as `fixed-seq-len` search-space entries, plus `kv-offloading` (required for single-node entries) and `kv-offload-backend` (required when offloading, forbidden otherwise).
+      - `kv-offloading` lists the offload tiers the point uses, from `dram` and `nvme`, in any order and without repeats. `[]` means no offloading. The scalars `none` and `dram` are shorthand for `[]` and `[dram]`.
+      - Matrix points, the `KV_OFFLOADING` environment variable, and the result field `kv_offloading` carry one string: the tiers in the order `dram`, `nvme`, joined with `-`. Its values are `none`, `dram`, `nvme`, and `dram-nvme`.
 
 `router` and `kv-p2p-transfer` may be omitted independently. Router metadata
 requires non-empty `name` and `version` strings. Its `version` must be the
@@ -315,7 +317,7 @@ schema; unknown keys fail.
   measurement fails the job under `REQUIRE_POWER=1` and otherwise records an invalid
   verdict without energy metrics. NVIDIA clusters run `dcgm-exporter`; AMD clusters use
   srt-slurm's
-  [`kind: custom` schema](https://github.com/NVIDIA/srt-slurm/blob/9736dd51a3c4facd93a1c2db169b640a4507823f/docs/power-telemetry.md#gpu-exporter-labels-and-metrics),
+  [`kind: custom` schema](https://github.com/NVIDIA/srt-slurm/blob/26d75be98faec44ada73833ea96d5c49e67996b9/docs/power-telemetry.md#gpu-exporter-labels-and-metrics),
   which requires `gpu_labels` and `gpu_metrics` and rejects unknown keys such as the
   former `power_profile`. The AMD exporter reads
   [`runners/srt-slurm/exporters/amd-power.json`](../runners/srt-slurm/exporters/amd-power.json);
