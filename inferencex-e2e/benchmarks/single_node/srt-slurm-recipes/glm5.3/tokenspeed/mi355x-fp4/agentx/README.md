@@ -41,8 +41,8 @@ in the model support matrix at the integer all-reduce policy baseline, so it is
 grandfathered under [`MODELS.md`](../../../../../../../docs/MODELS.md#all-reduce-policy).
 On GSM8K (chat 5-shot, all 1319 problems, real MTP verification, TP4 with three
 drafts and prefill graphs up to 2048 tokens), INT8 scored 97.42% on TokenSpeed
-`8c66402f0`, the parent of the pinned commit, and exact all-reduce 97.80% on the
-pinned wheels, within run-to-run noise.
+`8c66402f0` and exact all-reduce 97.80% on wheels built from `6d5025baa`, both
+earlier commits of the pinned `main` line, within run-to-run noise.
 
 On eight GPUs TokenSpeed's defaults hold: prefill graphs up to the 8192-token
 chunk and exact all-reduces (`comm-fusion-max-num-tokens` 2048,
@@ -53,7 +53,7 @@ reduce through RCCL.
 The recipe installs the TokenSpeed `0.1.1.post20261207`, ROCm 7.2 kernel
 `0.1.5.post20261207`, kernel-amd `0.1.4.post20261207` and engine
 `0.1.1.post20261207` wheels by release URL and SHA256, all built from
-`lightseekorg/tokenspeed@6d5025baa21fc1660b474660e6349c6ad6539536`, with
+`lightseekorg/tokenspeed@80bdd65b929dafd9358847d9149b316284a728e1`, with
 `tokenspeed-scheduler` `0.1.58` and `tokenspeed-smg` `1.16.0.post20261204`,
 the gateway that revision pins. The runner image, pinned by digest in the
 master config, provides ROCm torch; `tokenspeed-nightly-rocm.sh` installs the

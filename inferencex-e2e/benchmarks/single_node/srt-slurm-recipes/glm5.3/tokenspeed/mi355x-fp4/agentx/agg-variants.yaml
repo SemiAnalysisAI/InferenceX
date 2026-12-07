@@ -41,10 +41,10 @@ base:
   engine: tokenspeed
   setup_script: tokenspeed-nightly-rocm.sh
   environment:
-    TOKENSPEED_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-nightly-v0.1.1.post20261207/tokenspeed-0.1.1.post20261207-py3-none-any.whl#sha256=07f6970010e2a73acff2a40a06c0a90415fec15bc6c4553720abcd9f0c69ceb7
-    TOKENSPEED_KERNEL_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-kernel-nightly-v0.1.5.post20261207-rocm72/tokenspeed_kernel-0.1.5.post20261207-cp312-cp312-manylinux_2_28_x86_64.whl#sha256=b4317560721c2c39e2e70380482c95966ed7a4abf511ed7037272de57db9f13f
-    TOKENSPEED_KERNEL_AMD_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-kernel-amd-nightly-v0.1.4.post20261207/tokenspeed_kernel_amd-0.1.4.post20261207-py3-none-any.whl#sha256=d582fd77c34227c0f4562518d987a3717ee9158a12d3d51f8ec937d4c2dc8f17
-    TOKENSPEED_ENGINE_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-engine-v0.1.1.post20261207/tokenspeed_engine-0.1.1.post20261207-cp312-abi3-manylinux_2_28_x86_64.whl#sha256=84748c3a512b228346b0ac56385d41fd4d4406693a06d59256b2eec60ab000a5
+    TOKENSPEED_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-nightly-v0.1.1.post20261207/tokenspeed-0.1.1.post20261207-py3-none-any.whl#sha256=c24bd8c29c586d22c0c38fa7fc4a774bd02114d3297f5f08f8ecff04ba6d07c4
+    TOKENSPEED_KERNEL_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-kernel-nightly-v0.1.5.post20261207-rocm72/tokenspeed_kernel-0.1.5.post20261207-cp312-cp312-manylinux_2_28_x86_64.whl#sha256=edf7bd711bbc871865665fae64329b2d513fc0d291c552b6731d1bd6688b8700
+    TOKENSPEED_KERNEL_AMD_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-kernel-amd-nightly-v0.1.4.post20261207/tokenspeed_kernel_amd-0.1.4.post20261207-py3-none-any.whl#sha256=ed25030a4e7c59937bb8efeff4a54a88147a33d950981476b729fd544de0d4c3
+    TOKENSPEED_ENGINE_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-engine-v0.1.1.post20261207/tokenspeed_engine-0.1.1.post20261207-cp312-abi3-manylinux_2_28_x86_64.whl#sha256=91f8062b0adf61674cae214afc4f7a5becf8b74cedf5c8c91b3e7f57a7edf085
     TOKENSPEED_SCHEDULER_VERSION: 0.1.58
   roles:
     agg:
