@@ -14011,3 +14011,11 @@
   description:
     - "Update the vLLM ROCm image from nightly-rocm100-f5d93296 to nightly-rocm100-de7cf7f8."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5317
+
+- config-keys:
+    - qwen3.8next-fp4-mi355x-tokenspeed-agentic-mtp
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Require valid GPU power on every point and rerun them with the GPU exporter image cached on the cluster."
+  pr-link: XXX
