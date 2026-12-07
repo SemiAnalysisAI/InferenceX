@@ -229,7 +229,7 @@ def test_plan_rejects_an_implementation_without_an_image_and_an_unknown_op(backe
 
 @pytest.mark.parametrize(
     "outcome,expected_rc",
-    [("ok", 0), ("error", 1), ("unsupported", 1)],
+    [("ok", 0), ("error", 1), ("unsupported", 1), ("wrong", 1)],
 )
 def test_strict_benchmark_writes_actual_status(
     tmp_path, monkeypatch, outcome, expected_rc
@@ -238,12 +238,13 @@ def test_strict_benchmark_writes_actual_status(
     implementation = types.ModuleType("operatorx_implementations.kernel")
     platform = types.ModuleType("operatorx.platforms.testgpu")
 
-    def build(op):
+    def build(op, inputs):
         if outcome == "error":
             raise RuntimeError("device failed")
         if outcome == "unsupported":
             raise UnsupportedOpError("dtype unsupported")
-        return Built(call=lambda: None)
+        product = inputs["a"].float() @ inputs["b"].float().T
+        return Built(call=lambda: product * 0 if outcome == "wrong" else product)
 
     implementation.build = build
     platform.measure = lambda op, built: {"latency_us": 12.5}
@@ -274,10 +275,14 @@ def test_strict_benchmark_writes_actual_status(
     )
     assert benchmark.main() == expected_rc
     body = json.loads(next((tmp_path / "output").rglob("*.json")).read_text())
-    assert body["rows"][0]["status"] == outcome
-    assert body["rows"][0]["metrics"] == (
-        {"latency_us": 12.5} if outcome == "ok" else {}
-    )
+    row = body["rows"][0]
+    assert row["status"] == ("error" if outcome == "wrong" else outcome)
+    if outcome in ("ok", "wrong"):  # the output is compared with the op's reference
+        assert row["metrics"]["latency_us"] == 12.5
+        assert row["metrics"]["check"]["ok"] == (outcome == "ok")
+        assert row["metrics"]["check"]["rel_err"] == pytest.approx(1.0 if outcome == "wrong" else 0.0, abs=1e-3)
+    else:
+        assert row["metrics"] == {}
 
 
 def test_testlist_loading_and_unknown_selection(tmp_path):

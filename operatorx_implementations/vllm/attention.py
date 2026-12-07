@@ -477,7 +477,7 @@ def _shapes(args: tuple, kwargs: dict) -> dict:
     return out
 
 
-def _prepare(op: Op) -> dict:
+def _prepare(op: Op, inputs=None) -> dict:
     a = op.args
     if a.get("selection", "natural") != "natural":
         raise UnsupportedOpError("forced token selection is not wired yet")

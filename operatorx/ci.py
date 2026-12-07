@@ -1055,7 +1055,8 @@ def main() -> None:
         # fail before any node is allocated for one with no image here
         images = {}
         for b in args.backends.split(","):
-            path = ROOT.parent / "operatorx_implementations" / b / "images.toml"
+            home = ROOT / "reference" if b == "reference" else ROOT.parent / "operatorx_implementations" / b
+            path = home / "images.toml"
             image = tomllib.loads(path.read_text()).get(vendor) if path.is_file() else None
             if not image:
                 raise ValueError(f"implementation {b!r} has no {vendor} image")

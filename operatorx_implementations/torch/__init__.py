@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import torch
 
-from operatorx.core import Built, Op, UnsupportedOpError, lookup_versions
+from operatorx.core import Built, Inputs, Op, UnsupportedOpError, lookup_versions
 
 
 def versions() -> dict[str, str]:
@@ -26,7 +26,7 @@ def resolve_dtype(name: str) -> torch.dtype:
     raise UnsupportedOpError(f"ROCm torch GEMM does not support dtype={name!r}")
 
 
-def prepare(op: Op) -> dict:
+def prepare(op: Op, inputs: Inputs) -> dict:
     a = op.args
     if a.get("activation") is not None:
         raise UnsupportedOpError("ROCm torch GEMM has no native activation fusion")
@@ -46,19 +46,18 @@ def prepare(op: Op) -> dict:
     if out_name not in {"bf16", "fp16", "fp32"}:
         raise UnsupportedOpError(f"unsupported GEMM output dtype={out_name!r}")
     out_dtype = resolve_dtype(out_name)
-    m, n, k = a["m"], a["n"], a["k"]
-    if fp8:
-        left = torch.randn(m, k, device="cuda", dtype=torch.bfloat16).to(dtype)
-        right = torch.randn(n, k, device="cuda", dtype=torch.bfloat16).to(dtype).t()
-        scale_a = torch.tensor(1.0, device="cuda")
-        scale_b = torch.tensor(1.0, device="cuda")
+    if fp8:  # the harness's codes; gfx942 stores them in its own fp8 type
+        left = inputs["a"].float().to("cuda").to(dtype)
+        right = inputs["b"].float().to("cuda").to(dtype).t()
+        scale_a = inputs["a_scale"].reshape(()).to("cuda")
+        scale_b = inputs["b_scale"].reshape(()).to("cuda")
     else:
         if dtype != out_dtype:
             raise UnsupportedOpError("unscaled GEMM output must match the input dtype")
-        left = torch.randn(m, k, device="cuda", dtype=dtype)
-        right = torch.randn(k, n, device="cuda", dtype=dtype)
+        left = inputs["a"].to("cuda", dtype)
+        right = inputs["b"].to("cuda", dtype).t().contiguous()
         scale_a = scale_b = None
-    bias = torch.randn(n, device="cuda", dtype=out_dtype) if a.get("bias") else None
+    bias = inputs["bias"].to("cuda", out_dtype) if a.get("bias") else None
     return {
         "A": left,
         "B": right,
@@ -86,14 +85,14 @@ def kernel(ctx: dict) -> None:
         ctx["C"] = torch.matmul(ctx["A"], ctx["B"])
 
 
-def build(op: Op) -> Built:
+def build(op: Op, inputs: Inputs | None) -> Built:
     if op.type != "gemm":
         raise UnsupportedOpError(f"torch has no implementation for {op.type}")
     if not torch.version.hip:
         raise UnsupportedOpError("the torch GEMM implementation is qualified on ROCm only")
     if (op.args.get("parallel") or {}).get("tp", 1) > 1:
         raise UnsupportedOpError("the torch GEMM implementation runs on one device")
-    ctx = prepare(op)
+    ctx = prepare(op, inputs)
 
     def call():
         kernel(ctx)

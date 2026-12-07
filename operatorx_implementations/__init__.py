@@ -2,8 +2,8 @@
 
 Each is a package here with
 
-    build(op) -> operatorx.core.Built     # or raise operatorx.core.UnsupportedOpError
-    images.toml                           # the image it runs in, per platform
+    build(op, inputs) -> operatorx.core.Built   # or raise operatorx.core.UnsupportedOpError
+    images.toml                                 # the image it runs in, per platform
 
 and may import nothing from operatorx but operatorx.core. What it does inside is its own.
 """

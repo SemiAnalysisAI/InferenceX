@@ -444,7 +444,7 @@ def _build_moe(a: dict) -> dict:
     return {"block": block, "kernels": kernels}
 
 
-def _prepare_moe(op: Op) -> dict:
+def _prepare_moe(op: Op, inputs=None) -> dict:
     a = op.args
     if a.get("out", "bf16") != "bf16":
         raise UnsupportedOpError("vLLM MoE layers return bf16")

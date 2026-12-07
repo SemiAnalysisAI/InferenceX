@@ -19,7 +19,8 @@ from pathlib import Path
 import operatorx.ops  # noqa: F401  populates op registry
 from operatorx.core import op_registry, parallel
 from operatorx.core.ladder import layer_key
-from operatorx import Op, Result, UnsupportedOpError, write_run_result
+from operatorx import Op, Result, UnsupportedOpError, check, write_run_result
+from operatorx.core import Inputs
 from operatorx.core.errors import FreshProcessError
 from operatorx.clusters import CLUSTER_PLATFORMS
 from operatorx.runtime import runtime_snapshot, utc_now_iso
@@ -80,7 +81,8 @@ def _load_backends(backends: list[str], strict: bool = False) -> dict:
     out: dict = {}
     for b in backends:
         try:
-            out[b] = importlib.import_module(f"operatorx_implementations.{b}")
+            out[b] = importlib.import_module(
+                "operatorx.reference" if b == "reference" else f"operatorx_implementations.{b}")
         except Exception as e:
             if strict:
                 raise RuntimeError(f"requested implementation {b} cannot be loaded") from e
@@ -101,6 +103,27 @@ def _collect_backend_versions(impls: dict) -> dict[str, str]:
         except Exception:
             pass
     return out
+
+
+def _inputs(op: Op) -> Inputs | None:
+    """The op's reference data; None where its spec has none (for these args)."""
+    spec = op_registry.get(op.type)
+    if spec.inputs is None:
+        return None
+    args = json.loads(json.dumps(dict(op.args)))
+    return Inputs(lambda: spec.inputs(args))
+
+
+def _checked(op: Op, inputs: Inputs | None, built) -> dict | None:
+    """The output's check against the reference, agreed by every rank; None when not checked."""
+    if inputs is None or built.own_data:
+        return None
+    try:
+        verdict = check.check(op, inputs, built.call())
+    except NotImplementedError:  # no reference for these args
+        return None
+    verdict["ok"] = not _agree_any(not verdict["ok"])
+    return verdict
 
 
 def _resolve_platform(args_platform: str | None, run_cluster: str | None) -> str:
@@ -364,7 +387,7 @@ def main() -> int:
             first_case, last_layer = False, layer
         _t0 = _time.perf_counter()
         stage = ""
-        oom = False
+        oom = mismatch = False
         if layer in failed_layers:  # its build failed in a fresh process too: not run again
             status, message = failed_layers[layer]
             results.append(Result(op=op, metrics={}, status=status, testlist=tl,
@@ -381,12 +404,20 @@ def main() -> int:
                 raise UnsupportedOpError(f"implementation {op.backend} is not importable here: {impl}")
             # a case the op's schema rejects is a bad testlist entry: an error, never measured
             op_registry.validate(op)
-            metrics = platform_mod.measure(op, impl.build(op))
-            results.append(Result(op=op, metrics=metrics, status="ok",
-                                  testlist=tl))
-            counts["ok"] += 1
-            status = "ok"
-            latency_str = f"{metrics['latency_us']:>10.2f} us"
+            inputs = _inputs(op)
+            built = impl.build(op, inputs)
+            metrics = platform_mod.measure(op, built)
+            verdict = _checked(op, inputs, built)
+            if verdict is not None:
+                metrics["check"] = verdict
+            mismatch = verdict is not None and not verdict["ok"]
+            status = "error" if mismatch else "ok"
+            results.append(Result(
+                op=op, metrics=metrics, status=status, testlist=tl,
+                message=(verdict.get("message") or f"output differs from the reference: relative error "
+                         f"{verdict['rel_err']:.3g}, tolerance {verdict['tol']:.3g}") if mismatch else None))
+            counts[status] += 1
+            latency_str = f"{metrics['latency_us']:>10.2f} us" + (" (output mismatch)" if mismatch else "")
         except FreshProcessError as e:  # before any result: a CI part restarts and runs it first
             if rank == 0:
                 run.finished_at = utc_now_iso()
@@ -440,7 +471,8 @@ def main() -> int:
             pass
         if progress is not None:
             _write_progress(progress, {"next": index + 1, "failed_layers": failed_layers, "repeats": repeats})
-            reason = _restart_reason(status, residents, oom) if status != "ok" else None
+            # a wrong output is the op's result, not a process to recover
+            reason = _restart_reason(status, residents, oom) if status != "ok" and not mismatch else None
             if reason is not None and retried != index:  # run this case once more, in a fresh process
                 results.pop()
                 counts[status] -= 1

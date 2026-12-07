@@ -201,8 +201,25 @@ def resident() -> bool:
     return "layer" in BUILT or moe.resident()
 
 
-def _build_gemm(a: dict) -> dict:
-    """Build the layer once per ladder: weights, quantization and kernel choice do not depend on M."""
+def _columns(layer) -> slice:
+    """This rank's share of K (the layer splits the weight's input dim over tp, in rank order)."""
+    from vllm.distributed import get_tensor_model_parallel_rank
+    per = layer.input_size_per_partition
+    return slice(get_tensor_model_parallel_rank() * per, (get_tensor_model_parallel_rank() + 1) * per)
+
+
+def _load_dense(layer, inputs) -> None:
+    """The harness's unquantized weight (and bias) as the layer's parameters."""
+    with torch.no_grad():
+        layer.weight.copy_(inputs["b"][:, _columns(layer)])
+        if layer.bias is not None:
+            layer.bias.copy_(inputs["bias"])
+
+
+def _build_gemm(a: dict, inputs=None) -> dict:
+    """Build the layer once per ladder: weights, quantization and kernel choice do not depend on M.
+    An unquantized layer takes the harness's weight; a quantized one is filled with its own
+    random checkpoint-format data ("own_data": its output is not checked)."""
     from vllm.model_executor.layers.linear import RowParallelLinear
     k, n = a["k"], a["n"]
     with ranks.together("build this layer"):
@@ -214,6 +231,9 @@ def _build_gemm(a: dict) -> dict:
             layer = RowParallelLinear(k, n, bias=bool(a.get("bias")), quant_config=qc, params_dtype=torch.bfloat16,
                                       reduce_results=True, prefix="model.layers.0.mlp.down_proj").to(device())
             _fill(layer)
+            own_data = inputs is None or qc is not None
+            if not own_data:
+                _load_dense(layer, inputs)
             loaded = _param_dtypes(layer)
             qm = layer.quant_method
             _reject_fallback(qc, qm)
@@ -228,10 +248,10 @@ def _build_gemm(a: dict) -> dict:
         kernels = _kernel_names(layer)
         if any(v.startswith("Emulation") for v in kernels.values()):
             raise UnsupportedOpError(f"vLLM has only an emulation kernel for {a} here: {kernels}")
-    return {"layer": layer, "qm": qm, "kernels": kernels, "loaded": loaded}
+    return {"layer": layer, "qm": qm, "kernels": kernels, "loaded": loaded, "own_data": own_data}
 
 
-def _prepare_gemm(op: Op) -> dict:
+def _prepare_gemm(op: Op, inputs=None) -> dict:
     a = op.args
     if a.get("activation") is not None:
         raise UnsupportedOpError(f"vllm linear has no fused activation; got {a['activation']!r}")
@@ -241,7 +261,7 @@ def _prepare_gemm(op: Op) -> dict:
     if a["a"].get("input", "bf16") != "bf16":
         raise UnsupportedOpError("vLLM linear layers take a bf16 activation")
     if a.get("out", "bf16") == "fp32" or a["b"]["dtype"] == "fp32":
-        return _prepare_fp32_out(op)
+        return _prepare_fp32_out(op, inputs)
     if a.get("out", "bf16") != "bf16":
         raise UnsupportedOpError(f"vLLM linear layers return bf16 or fp32; got {a['out']!r}")
     tp = (a.get("parallel") or {}).get("tp", 1)
@@ -253,15 +273,18 @@ def _prepare_gemm(op: Op) -> dict:
     if BUILT.get("key") != key:
         release_built()
         try:
-            BUILT.update(key=key, **_build_gemm(a))
+            BUILT.update(key=key, **_build_gemm(a, inputs))
         except UnsupportedOpError as e:  # the rest of the ladder is unsupported for the same reason
             BUILT.update(key=key, unsupported=str(e))
             raise
     if "unsupported" in BUILT:
         raise UnsupportedOpError(BUILT["unsupported"])
     layer, qm, kernels, loaded = BUILT["layer"], BUILT["qm"], BUILT["kernels"], BUILT["loaded"]
-    x = torch.randn(m, layer.input_size_per_partition, device=device(), dtype=torch.bfloat16)
-    ctx = {"layer": layer, "x": x,
+    if BUILT["own_data"]:
+        x = torch.randn(m, layer.input_size_per_partition, device=device(), dtype=torch.bfloat16)
+    else:
+        x = inputs["a"][:, _columns(layer)].to(device())
+    ctx = {"layer": layer, "x": x, "own_data": BUILT["own_data"],
            "meta": {"vllm_quant_method": type(qm).__name__, "vllm_kernels": kernels,
                     "param_dtypes_loaded": loaded, "param_dtypes": _param_dtypes(layer),
                     "vllm_env": {k: getattr(envs, k) for k in _ENV_KEYS if hasattr(envs, k)},
@@ -293,7 +316,7 @@ class _TorchMM(torch.nn.Module):
         return torch.nn.functional.linear(x.to(self.weight.dtype), self.weight, self.bias).float()
 
 
-def _prepare_fp32_out(op: Op) -> dict:
+def _prepare_fp32_out(op: Op, inputs=None) -> dict:
     a = op.args
     qa, qb = a["a"], a["b"]
     if "scale" in qa or "scale" in qb or qa["dtype"] != "bf16" or qb["dtype"] not in ("bf16", "fp32") \
@@ -304,7 +327,14 @@ def _prepare_fp32_out(op: Op) -> dict:
     engine.context(a.get("parallel"))
     layer = _TorchMM(a["k"], a["n"], getattr(torch, {"bf16": "bfloat16", "fp32": "float32"}[qb["dtype"]]),
                      bool(a.get("bias")))
-    ctx = {"layer": layer, "x": torch.randn(a["m"], a["k"], device=device(), dtype=torch.bfloat16),
+    x = torch.randn(a["m"], a["k"], device=device(), dtype=torch.bfloat16)
+    if inputs is not None:
+        with torch.no_grad():
+            layer.weight.copy_(inputs["b"])
+            if layer.bias is not None:
+                layer.bias.copy_(inputs["bias"])
+        x = inputs["a"].to(device())
+    ctx = {"layer": layer, "x": x, "own_data": inputs is None,
            "meta": {"vllm_quant_method": "torch.mm", "vllm_kernels": {},
                     "param_dtypes_loaded": _param_dtypes(layer), "param_dtypes": _param_dtypes(layer)}}
     _kernel_gemm(ctx)

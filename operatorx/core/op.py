@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 
 
 @dataclass(frozen=True, eq=False)
@@ -40,3 +40,10 @@ class OpSpec:
     description: str = ""
     # axes (core/parallel.py) the "parallel" arg may use; empty: one device only
     parallel_axes: tuple[str, ...] = ()
+    # the op's data and its expected output, in plain PyTorch (None: no reference yet):
+    #   inputs(args) -> {name: host tensor}
+    #   reference(args, inputs, rows=None) -> the output (its given rows), fp32
+    #   tolerance(args) -> largest relative error of a correct output
+    inputs: Callable[[dict], dict] | None = None
+    reference: Callable[..., Any] | None = None
+    tolerance: Callable[[dict], float] | None = None
