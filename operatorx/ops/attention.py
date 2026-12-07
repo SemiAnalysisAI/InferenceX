@@ -21,6 +21,7 @@ from typing import Any
 from operatorx.core import parallel
 from operatorx.core.op import OpSpec
 from operatorx.core.op_registry import register
+from operatorx.ops.attn import gqa
 from operatorx.ops.gemm import check_operand
 
 SELECTIONS = {"natural", "uniform", "recent", "clustered"}
@@ -439,7 +440,8 @@ for _spec in (
     OpSpec(type="mla", arg_schema=MlaArgs, description="DeepSeek MLA module"),
     OpSpec(type="mla_dsa", arg_schema=MlaDsaArgs, description="MLA with DeepSeek sparse attention"),
     OpSpec(type="dsv4_attn", arg_schema=Dsv4AttnArgs, description="DeepSeek-V4 window + compressed attention"),
-    OpSpec(type="gqa", arg_schema=GqaArgs, description="dense grouped-query attention module"),
+    OpSpec(type="gqa", arg_schema=GqaArgs, description="dense grouped-query attention module",
+           weights=gqa.weights, inputs=gqa.inputs, reference=gqa.reference, tolerance=gqa.tolerance),
     OpSpec(type="qsa", arg_schema=QsaArgs, description="Qwen3.8 gated sparse attention"),
     OpSpec(type="gdn", arg_schema=GdnArgs, description="Gated DeltaNet linear attention"),
     OpSpec(type="kda", arg_schema=KdaArgs, description="Kimi Delta Attention"),

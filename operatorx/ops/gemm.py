@@ -103,14 +103,6 @@ _ACTIVATIONS = {"relu": "relu", "silu": "silu", "gelu": "gelu"}
 _QUANTIZED_IN_OP = {"e4m3": 0.1, "e5m2": 0.2, "int8": 0.1, "e2m1": 0.35, "int4": 0.35}
 
 
-def _stored(prefix: str, operand: dict) -> dict:
-    return {prefix + ("_" + k if k else ""): v for k, v in operand.items()}
-
-
-def _operand(data: dict, prefix: str) -> dict:
-    return {k[len(prefix):].lstrip("_"): v for k, v in data.items() if k == prefix or k.startswith(prefix + "_")}
-
-
 def weights(args: dict, device: str = "cpu") -> dict:
     """{"b": [N, K], "bias"?: [N]}, seeded: the weight as its descriptor stores it (a quantized
     one adds "b_scale" and "b_scale2", see ops/quant.py). N(0, 1/K), so outputs are O(1)."""
@@ -119,7 +111,7 @@ def weights(args: dict, device: str = "cpu") -> dict:
     from operatorx.ops import quant
     n, k = args["n"], args["k"]
     g = torch.Generator(device=device).manual_seed(0)
-    out = _stored("b", quant.weight((n, k), args["b"], g, k ** -0.5))
+    out = quant.named("b", quant.weight((n, k), args["b"], g, k ** -0.5))
     if args.get("bias"):
         out["bias"] = quant.codes(torch.randn(n, generator=g, device=device), args.get("out", "bf16"))
     return out
@@ -136,7 +128,7 @@ def inputs(args: dict, device: str = "cpu") -> dict:
         raise NotImplementedError(f"no reference for activation {args['activation']!r}")
     x = torch.randn(m, k, generator=torch.Generator(device=device).manual_seed(m), device=device)
     if "scale" in qa and qa.get("input", "bf16") == qa["dtype"]:
-        return _stored("a", quant.quantize(x, qa))
+        return quant.named("a", quant.quantize(x, qa))
     return {"a": quant.codes(x, qa.get("input", "bf16"))}
 
 
@@ -145,8 +137,8 @@ def reference(args: dict, data: dict, rows=None):
     import torch
 
     from operatorx.ops import quant
-    x = quant.value(_operand(data, "a"), args["a"], rows)
-    b = _operand(data, "b")
+    x = quant.value(quant.operand(data, "a"), args["a"], rows)
+    b = quant.operand(data, "b")
     n, k = b[""].shape
     step = max(1, (1 << 27) // k)  # the weight's fp32 value, a piece of rows at a time
     y = torch.cat([x @ quant.value(b, args["b"], slice(i, min(i + step, n))).T for i in range(0, n, step)], dim=1)

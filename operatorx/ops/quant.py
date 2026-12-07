@@ -14,6 +14,17 @@ _E2M1 = (0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0)
 FMAX = {"e4m3": 448.0, "e5m2": 57344.0, "e2m1": 6.0, "int8": 127.0, "int4": 7.0}
 
 
+def named(prefix: str, operand: dict) -> dict:
+    """A stored operand under one name: {"<name>", "<name>_scale", "<name>_scale2"}."""
+    return {prefix + ("_" + k if k else ""): v for k, v in operand.items()}
+
+
+def operand(data: dict, prefix: str) -> dict:
+    """The stored operand named prefix, out of an op's data."""
+    return {k[len(prefix):].lstrip("_"): v for k, v in data.items()
+            if k == prefix or k in (prefix + "_scale", prefix + "_scale2")}
+
+
 def codes(x: torch.Tensor, dtype: str) -> torch.Tensor:
     """x, in units of its scale, rounded to the element type."""
     if dtype in FLOAT:

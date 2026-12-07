@@ -175,14 +175,6 @@ class MoeArgs:
 _QUANTIZED_IN_OP = {"e4m3": 0.1, "e5m2": 0.2, "int8": 0.1, "e2m1": 0.35, "int4": 0.35}
 
 
-def _stored(prefix: str, operand: dict) -> dict:
-    return {prefix + ("_" + k if k else ""): v for k, v in operand.items()}
-
-
-def _operand(data: dict, prefix: str) -> dict:
-    return {k[len(prefix):].lstrip("_"): v for k, v in data.items() if k == prefix or k.startswith(prefix + "_")}
-
-
 def _one_group(args: dict) -> None:
     if (args.get("parallel") or {}).get("dp", 1) > 1:
         raise NotImplementedError("reference data for several data-parallel groups")
@@ -234,7 +226,7 @@ def weights(args: dict, device: str = "cpu") -> dict:
     for name, shape, d in (("w1", (count * 2 * inter, width), ex["w1"]), ("w2", (count * width, inter), ex["w2"])):
         if "scale" in d and (d["scale"]["group"][0] == -1 or shape[0] // count % d["scale"]["group"][0]):
             raise NotImplementedError("a scale group spanning experts")
-        out.update(_stored(name, quant.weight(shape, d, g, shape[1] ** -0.5)))
+        out.update(quant.named(name, quant.weight(shape, d, g, shape[1] ** -0.5)))
     if ex.get("bias"):
         out.update(b1=normal(count, 2 * inter, fan_in=100.0), b2=normal(count, width, fan_in=100.0))
     if ex.get("latent"):
@@ -244,8 +236,8 @@ def weights(args: dict, device: str = "cpu") -> dict:
             out["latent_norm"] = torch.ones(width, device=device, dtype=torch.bfloat16)
     if sh is not None:
         total = sh["inter"] * sh["count"]
-        out.update(_stored("shared_w1", quant.weight((2 * total, hidden), sh["w1"], g, hidden ** -0.5)))
-        out.update(_stored("shared_w2", quant.weight((hidden, total), sh["w2"], g, total ** -0.5)))
+        out.update(quant.named("shared_w1", quant.weight((2 * total, hidden), sh["w1"], g, hidden ** -0.5)))
+        out.update(quant.named("shared_w2", quant.weight((hidden, total), sh["w2"], g, total ** -0.5)))
         if sh.get("gate") == "sigmoid":
             out["shared_gate"] = normal(1, hidden, fan_in=hidden).to(torch.bfloat16)
     if rt["select"]["kind"] == "hash":
@@ -329,7 +321,7 @@ def reference(args: dict, data: dict, rows=None):
     x = data["x"][index].float()
     ids, weight = _route(args, data, x, index)
     h = x @ data["latent_down"].float().T if "latent_down" in data else x
-    w1, w2 = _operand(data, "w1"), _operand(data, "w2")
+    w1, w2 = quant.operand(data, "w1"), quant.operand(data, "w2")
     routed = torch.zeros(len(index), width, device=x.device)
     for e in ids.unique().tolist():  # one expert's weights at a time
         token, slot = (ids == e).nonzero(as_tuple=True)
@@ -348,8 +340,8 @@ def reference(args: dict, data: dict, rows=None):
         routed = routed @ data["latent_up"].float().T
     if sh is None:
         return routed
-    shared = _activate(x @ quant.value(_operand(data, "shared_w1"), sh["w1"]).T, act) \
-        @ quant.value(_operand(data, "shared_w2"), sh["w2"]).T
+    shared = _activate(x @ quant.value(quant.operand(data, "shared_w1"), sh["w1"]).T, act) \
+        @ quant.value(quant.operand(data, "shared_w2"), sh["w2"]).T
     if "shared_gate" in data:
         shared = shared * torch.sigmoid(x @ data["shared_gate"].float().T)
     return routed + shared
