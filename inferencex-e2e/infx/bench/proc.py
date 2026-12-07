@@ -151,16 +151,6 @@ def _stop_tree(root: int) -> list[int]:
     return tree
 
 
-def _relay(child: subprocess.Popen[bytes], signum: int) -> None:
-    """Kill every descendant of ``child`` and deliver ``signum`` to ``child`` itself."""
-    if child.returncode is not None:
-        return
-    for pid in reversed(_stop_tree(child.pid)[1:]):
-        _send(pid, signal.SIGKILL)
-    _send(child.pid, signum)
-    _send(child.pid, signal.SIGCONT)
-
-
 def tee(argv: Sequence[str], log: Path, env: Mapping[str, str] | None = None) -> int:
     """``argv 2>&1 | tee log``; return argv's status, 127 if it cannot start."""
     echo(argv, env)
@@ -222,10 +212,7 @@ class DeferSignals(_Signals):
 
 
 class RelaySignals(_Signals):
-    """Run commands one at a time, relaying signals; after one, nothing new starts.
-
-    A relayed signal reaches the running command and kills every process it started.
-    """
+    """Run commands one at a time, relaying signals; after one, nothing new starts."""
 
     def __init__(self) -> None:
         """Start with no running child."""
@@ -233,10 +220,10 @@ class RelaySignals(_Signals):
         self._child: subprocess.Popen[bytes] | None = None
 
     def _handle(self, signum: int, frame: FrameType | None) -> None:
-        """Record ``signum`` and relay it to the running child, if any."""
+        """Record ``signum`` and forward it to the running child, if any."""
         super()._handle(signum, frame)
         if self._child is not None:
-            _relay(self._child, signum)
+            self._child.send_signal(signum)
 
     def run(self, command: Sequence[str]) -> int:
         """Run ``command`` to completion; return its status."""
@@ -249,7 +236,7 @@ class RelaySignals(_Signals):
             print(f"ERROR: cannot run {command[0]}: {error}", file=sys.stderr, flush=True)
             return 127
         if self.received:
-            _relay(child, self.received)
+            child.send_signal(self.received)
         try:
             rc = status(child.wait())
         finally:

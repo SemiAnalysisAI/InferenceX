@@ -8,7 +8,6 @@ import select
 import signal
 import subprocess
 import sys
-import threading
 import time
 
 from infx.bench import proc
@@ -106,33 +105,6 @@ def test_call_past_its_deadline_kills_the_processes_the_command_started(tmp_path
     assert capsys.readouterr().err.endswith("ERROR: bash exceeded its 1s deadline\n")
     assert written.strip().isdigit()
     assert closed, "the grandchild outlived the deadline"
-
-
-def test_a_relayed_signal_reaches_the_command_and_kills_what_it_started(tmp_path):
-    fifo, reader, writer = _held_pipe(tmp_path)
-    mark = tmp_path / "trapped"
-    inner = GRANDCHILD.format(fifo=fifo)
-    command = ["bash", "-c", f"trap 'echo TERM > {mark}; exit 0' TERM; bash -c '{inner}' & wait"]
-    first = []
-
-    def signal_once_ready():
-        if select.select([reader], [], [], 10)[0]:
-            first.append(os.read(reader, 4096))
-        os.kill(os.getpid(), signal.SIGTERM)
-
-    sender = threading.Thread(target=signal_once_ready)
-    with proc.RelaySignals() as relay:
-        sender.start()
-        rc = relay.run(command)
-    sender.join()
-    rest, closed = _read_until_closed(reader, writer)
-    os.close(reader)
-    written = b"".join(first) + rest
-    _kill_all(written.split())
-    assert written.strip().isdigit()
-    assert rc == 128 + signal.SIGTERM
-    assert mark.read_text() == "TERM\n"
-    assert closed, "the grandchild outlived the relayed signal"
 
 
 def test_a_call_child_still_gets_signals_sent_to_the_callers_process_group():
