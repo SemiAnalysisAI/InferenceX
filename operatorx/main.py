@@ -26,7 +26,6 @@ from pathlib import Path
 
 import operatorx.ops  # noqa: F401  populates op registry
 from operatorx import Op, Result, write_run_result
-from operatorx.clusters import CLUSTER_PLATFORMS
 from operatorx.core import parallel
 from operatorx.core.op_registry import layer_key
 from operatorx.runtime import runtime_snapshot, utc_now_iso
@@ -95,7 +94,8 @@ def _resolve_platform(args_platform: str | None, run_cluster: str | None) -> str
     if args_platform:
         return args_platform
     if run_cluster:
-        platform = CLUSTER_PLATFORMS.get(run_cluster)
+        records = json.loads((_REPO_ROOT / "platforms.json").read_text())["platforms"].values()
+        platform = next((r["platform"] for r in records if r["cluster"] == run_cluster), None)
         if platform:
             return platform
     raise SystemExit(

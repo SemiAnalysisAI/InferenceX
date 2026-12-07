@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import importlib.util
 import json
 import os
 import platform
@@ -20,19 +19,12 @@ from collections import defaultdict
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-# runner label (as InferenceX's workflows request) -> (Slurm cluster id, CollectiveX
-# platform profile in configs/platform_config.json)
-RUNNERS = {
-    "cluster:h100-dsxe": ("h100_dgxc_8x", "h100-dgxc"),
-    "cluster:h200-dgxc": ("h200_dgxc_8x", "h200-dgxc"),
-    "cluster:b200-nscale": ("b200_nscale_8x", "b200-nscale"),
-    "cluster:b300-dsxe": ("b300_dsxe_8x", "b300"),
-    "cluster:gb200-nv": ("gb200_nvl72_4x", "gb200"),
-    "cluster:gb300-nv": ("gb300_nvl72_4x", "gb300"),
-    "cluster:mi300x-amd": ("mi300x_amds_8x", "mi300x"),
-    "cluster:mi325x-amd": ("mi325x_amds_8x", "mi325x"),
-    "cluster:mi355x-amds": ("mi355x_8x", "mi355x"),
-}
+if str(ROOT.parent) not in sys.path:  # also when run by path on a compute node
+    sys.path.insert(0, str(ROOT.parent))
+from operatorx import registry  # noqa: E402
+
+# runner labels (as the workflows request them), each a record in platforms.json
+RUNNERS = tuple(json.loads((ROOT / "platforms.json").read_text())["platforms"])
 MODES = ("timing", "counters")
 MAX_CHUNK = 4000
 # Planning estimate of one shard's benchmark time, for sizing shards to the Slurm time (from
@@ -109,23 +101,11 @@ ROCPROF_PASSES = {
 
 
 def load_platforms(path: Path) -> dict:
-    """Per runner label: its CollectiveX profile overlaid with this file's entry."""
-    document = json.loads(path.read_text())
-    base = {}
-    if "base" in document:
-        base = json.loads((path.parent / document["base"]).read_text())["platforms"]
-    platforms = {}
-    for runner, (_, profile) in RUNNERS.items():
-        own = document["platforms"].get(runner, {})
-        merged = {**base.get(profile, {}), **own}
-        if "operator" in own:  # add to CollectiveX's operator settings, not replace them
-            merged["operator"] = {**base.get(profile, {}).get("operator", {}), **own["operator"]}
-        if merged:
-            platforms[runner] = merged
-    return platforms
+    """Per runner label: its cluster id, platform, GPUs per node, image platform and Slurm settings."""
+    return json.loads(path.read_text())["platforms"]
 
 
-# CollectiveX's network profile scrub (runtime/common.sh collx_apply_network_profile).
+# a multi-node network profile the runner may export; single node needs none
 _NETWORK_ENV = ("NCCL_NET", "NCCL_SOCKET_IFNAME", "NCCL_IB_", "NVSHMEM_", "MORI_RDMA_", "UCCL_")
 
 
@@ -167,7 +147,7 @@ def plan(
 ) -> dict:
     """Shards for a selection: per implementation image, each holding parts per parallel split."""
     from operatorx.core import parallel
-    if runner not in RUNNERS:
+    if runner not in platforms:
         raise ValueError(f"unsupported runner: {runner}")
     if mode not in MODES:
         raise ValueError(f"mode must be one of {', '.join(MODES)}")
@@ -263,7 +243,7 @@ def plan(
         sizes = [parallel.world_size(json.loads(k)[0]) for k in shard["parts"]]
         cell = {
             "runner": runner,
-            "cluster": RUNNERS[runner][0],
+            "cluster": hardware["cluster"],
             "nodes": 1,
             "gpus_per_node": gpus,
             "image_platform": image_platform,
@@ -288,14 +268,6 @@ def plan(
             "selection exceeds 256 shards; narrow the testlists/backends/world sizes"
         )
     return {"version": 1, "excluded_shapes": excluded, "include": cells}
-
-
-def probe_module():
-    path = ROOT.parent / "collectivex/runtime/probe.py"
-    spec = importlib.util.spec_from_file_location("collectivex_probe", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 def command(argv: list[str], log: Path, *, env=None) -> None:
@@ -361,13 +333,13 @@ def _pinned_digest(image: str) -> str:
     return image.rpartition("@")[2] if "@sha256:" in image else ""
 
 
-def resolve_digests(cells: list[dict], probe) -> None:
+def resolve_digests(cells: list[dict], resolve=registry.resolve_image_digest) -> None:
     """Set each cell's image digest; RuntimeError for an image the registry did not answer for."""
     digests: dict[str, str] = {}
     for cell in cells:
         image = cell["image"]
         if image not in digests:
-            digests[image] = _pinned_digest(image) or probe.resolve_image_digest(image)
+            digests[image] = _pinned_digest(image) or resolve(image)
         if not digests[image]:
             raise RuntimeError(f"cannot resolve image digest: {image}")
         cell["digest"] = digests[image]
@@ -392,7 +364,7 @@ def shared_base(profile: dict, runner: str) -> Path:
             raise ValueError("AMD staging requires the shared runner _work/_temp path")
         roots = [runner_temp.parent.parent]
     elif family(runner) in ("b300", "h100"):
-        # compute-visible account home, as CollectiveX; the shared squash parent isn't
+        # compute-visible account home; the shared squash parent isn't
         # writable by the GHA service account (the dsxe pools share one setup)
         roots = [Path(pwd.getpwuid(os.getuid()).pw_dir)]
     elif profile.get("squash_dir"):
@@ -434,7 +406,7 @@ def import_image(args) -> None:
             # the planner's InferenceX import URI (by digest for a pinned image), else by tag
             uri = getattr(args, "uri", "")
             if not uri:
-                host, repository, tag = probe_module().registry_reference(image)
+                host, repository, tag = registry.registry_reference(image)
                 uri = f"docker://{host}#{repository}:{tag}"
             # B300 homes are node-local: private temp paths unless a shared cache is configured
             with tempfile.TemporaryDirectory(prefix="operatorx-enroot-") as scratch:
@@ -456,7 +428,7 @@ def import_image(args) -> None:
                 )
             subprocess.run(["unsquashfs", "-s", str(temporary)], check=True)
             # imported by tag: refuse a tag that moved since planning
-            if not _pinned_digest(image) and probe_module().resolve_image_digest(image) != digest:
+            if not _pinned_digest(image) and registry.resolve_image_digest(image) != digest:
                 raise RuntimeError(
                     "image tag moved or digest verification failed; dispatch again"
                 )
@@ -580,12 +552,6 @@ def execute(args) -> None:
             stage / "source/operatorx_implementations",
             ignore=shutil.ignore_patterns("__pycache__"),
         )
-        for part in ("runtime", "bench"):  # probes; the EP harness's cross-rank timing
-            shutil.copytree(
-                ROOT.parent / "collectivex" / part,
-                stage / "source/collectivex" / part,
-                ignore=shutil.ignore_patterns("__pycache__"),
-            )
         (stage / "cache").mkdir()  # per-process compile caches, kept across parts
         for i, part in enumerate(parts):
             for j, lane in enumerate(part["lanes"]):
@@ -931,7 +897,8 @@ def main() -> None:
         if missing := [n for n in names if n not in paths]:
             raise ValueError(f"unknown testlist(s): {missing}")
         lists = {n: json.loads(paths[n].read_text()) for n in names}
-        vendor = "amd" if is_amd(args.runner) else "nvidia"
+        platforms = load_platforms(args.platform_config)
+        vendor = platforms[args.runner]["platform"]
         # each implementation names its image per platform (operatorx_implementations/<name>/images.toml);
         # fail before any node is allocated for one with no image here
         images = {}
@@ -949,15 +916,12 @@ def main() -> None:
             images,
             [int(w) for w in args.world_sizes.split(",")],
             args.chunk_size,
-            load_platforms(args.platform_config),
+            platforms,
             args.mode,
         )
-        resolve_digests(result["include"], probe_module())
-        from infx.launch.backends.slurm.squash import enroot_uri
-
+        resolve_digests(result["include"])
         for cell in result["include"]:
-            # InferenceX's import URI: a digest-pinned image imports by digest
-            cell["import_uri"] = enroot_uri(cell["image"])
+            cell["import_uri"] = registry.enroot_uri(cell["image"])  # a digest-pinned image imports by digest
         result.update(
             source_sha=args.source_sha, run_id=args.run_id, attempt=args.attempt
         )

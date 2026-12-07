@@ -33,7 +33,7 @@ _TOKEN: dict[int, torch.Tensor] = {}
 
 
 def align(cycles: int) -> None:
-    """Device-side rank barrier then a spin, without a host sync (CollectiveX _graph_align)."""
+    """Device-side rank barrier then a spin, without a host sync."""
     d = _group()
     if d is None:
         return
@@ -48,17 +48,16 @@ LAST: dict = {}  # the last timing's reduction, for summary()
 
 
 def iterations(times: list[float]) -> dict:
-    """Per-iteration latencies reduced across ranks (CollectiveX ep_harness._Collectives.vec)."""
+    """Per-iteration latencies reduced across ranks: the slowest, the fastest and their spread."""
     d = _group()
     if d is None:
         out = {"max": list(times), "min": list(times), "spread": [0.0] * len(times)}
     else:
-        from operatorx.platforms import collectivex
-        h = collectivex.harness()
-        dev = torch.device("cuda", torch.cuda.current_device())
-        reduce = h._Collectives(torch, d, dev)
-        hi = reduce.vec(times, d.ReduceOp.MAX)
-        lo = reduce.vec(times, d.ReduceOp.MIN)
+        def across(op):
+            t = torch.tensor(times, device=torch.device("cuda", torch.cuda.current_device()), dtype=torch.float64)
+            d.all_reduce(t, op=op)
+            return [float(x) for x in t.tolist()]
+        hi, lo = across(d.ReduceOp.MAX), across(d.ReduceOp.MIN)
         out = {"max": hi, "min": lo, "spread": [a - b for a, b in zip(hi, lo)]}
     LAST.clear()
     LAST.update(out, own=list(times))

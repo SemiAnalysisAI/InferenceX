@@ -2,7 +2,7 @@
 
 Per iteration: flush, rank align, start, op, end. A spin ahead of the loop lets the host
 enqueue every iteration first; multi-device iterations start behind a device-side barrier
-+ spin (CollectiveX _graph_align) so the cross-rank max is the op, not launch skew.
++ spin so the cross-rank max is the op, not launch skew.
 """
 from __future__ import annotations
 

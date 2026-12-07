@@ -1,24 +1,121 @@
 {
-  "base": "../collectivex/configs/platform_config.json",
   "platforms": {
+    "cluster:h100-dsxe": {
+      "cluster": "h100_dgxc_8x",
+      "platform": "nvidia",
+      "chip": "h100",
+      "arch": "sm90",
+      "gpus_per_node": 8,
+      "image_platform": "linux/amd64",
+      "operator": {
+        "partition": "batch_1",
+        "account": "benchmark",
+        "squash_dir": "/data/home/sa-gha-runner/collectivex/containers"
+      }
+    },
+    "cluster:h200-dgxc": {
+      "cluster": "h200_dgxc_8x",
+      "platform": "nvidia",
+      "chip": "h200",
+      "arch": "sm90",
+      "gpus_per_node": 8,
+      "image_platform": "linux/amd64",
+      "operator": {
+        "partition": "main",
+        "squash_dir": "/home/sa-shared/containers"
+      }
+    },
+    "cluster:b200-nscale": {
+      "cluster": "b200_nscale_8x",
+      "platform": "nvidia",
+      "chip": "b200",
+      "arch": "sm100",
+      "gpus_per_node": 8,
+      "image_platform": "linux/amd64",
+      "operator": {
+        "partition": "batch_1",
+        "account": "benchmark",
+        "squash_dir": "/data/home/sa-shared/sqsh"
+      }
+    },
+    "cluster:b300-dsxe": {
+      "cluster": "b300_dsxe_8x",
+      "platform": "nvidia",
+      "chip": "b300",
+      "arch": "sm103",
+      "gpus_per_node": 8,
+      "image_platform": "linux/amd64",
+      "operator": {
+        "partition": "batch_1",
+        "account": "benchmark",
+        "squash_dir": "/data/home/sa-gha-runner/collectivex/containers"
+      }
+    },
+    "cluster:gb200-nv": {
+      "cluster": "gb200_nvl72_4x",
+      "platform": "nvidia",
+      "chip": "gb200",
+      "arch": "sm100",
+      "gpus_per_node": 4,
+      "image_platform": "linux/arm64",
+      "operator": {
+        "partition": "batch",
+        "account": "benchmark",
+        "storage_roots": [
+          "/mnt/lustre01/users-public/sa-shared"
+        ]
+      }
+    },
+    "cluster:gb300-nv": {
+      "cluster": "gb300_nvl72_4x",
+      "platform": "nvidia",
+      "chip": "gb300",
+      "arch": "sm103",
+      "gpus_per_node": 4,
+      "image_platform": "linux/arm64",
+      "operator": {
+        "partition": "batch_1",
+        "account": "benchmark",
+        "squash_dir": "/data/home/sa-shared/collectivex/containers",
+        "enroot_cache_path": "/data/home/sa-shared/collectivex/enroot-cache"
+      }
+    },
     "cluster:mi300x-amd": {
+      "cluster": "mi300x_amds_8x",
+      "platform": "amd",
+      "chip": "mi300x",
       "arch": "gfx942",
       "gpus_per_node": 8,
       "image_platform": "linux/amd64",
       "operator": {
+        "partition": "MI300X-UBUNTU",
+        "squash_dir": "/raid/inferencex/squash",
         "cpus_per_node": 128
       }
     },
     "cluster:mi325x-amd": {
+      "cluster": "mi325x_amds_8x",
+      "platform": "amd",
+      "chip": "mi325x",
       "arch": "gfx942",
       "gpus_per_node": 8,
       "image_platform": "linux/amd64",
       "operator": {
+        "partition": "MI325X-UBUNTU",
+        "squash_dir": "/raid/squash",
         "cpus_per_node": 256
       }
     },
     "cluster:mi355x-amds": {
+      "cluster": "mi355x_8x",
+      "platform": "amd",
+      "chip": "mi355x",
+      "arch": "gfx950",
+      "gpus_per_node": 8,
+      "image_platform": "linux/amd64",
       "operator": {
+        "partition": "compute",
+        "squash_dir": "/var/lib/squash",
         "cpus_per_node": 128
       }
     }

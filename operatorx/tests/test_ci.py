@@ -17,14 +17,15 @@ from operatorx import main as benchmark
 
 
 def platforms(runner="cluster:h100-dsxe", gpus=8, architecture="linux/amd64"):
-    return {runner: {"gpus_per_node": gpus, "image_platform": architecture}}
+    return {runner: {"cluster": "test_cluster", "platform": "nvidia", "gpus_per_node": gpus,
+                     "image_platform": architecture}}
 
 
 DIGEST = "sha256:" + "a" * 64
 
 
 def registry(digests):
-    return types.SimpleNamespace(resolve_image_digest=lambda image: digests.get(image, ""))
+    return lambda image: digests.get(image, "")
 
 
 def test_a_registry_that_does_not_answer_fails_planning():
@@ -129,9 +130,7 @@ def test_image_import_separates_architectures_and_refuses_wrong_host(
     monkeypatch.setattr(ci.subprocess, "run", external)
     digest = "sha256:" + "a" * 64
     # only registry traffic is faked; the real reference parser runs
-    probe = ci.probe_module()
-    monkeypatch.setattr(probe, "resolve_image_digest", lambda image: digest)
-    monkeypatch.setattr(ci, "probe_module", lambda: probe)
+    monkeypatch.setattr(ci.registry, "resolve_image_digest", lambda image: digest)
     args = types.SimpleNamespace(
         image="nvcr.io/nvidia/pytorch:test",
         digest=digest,
@@ -184,29 +183,6 @@ def test_amd_staging_uses_shared_runner_root(tmp_path, monkeypatch):
     monkeypatch.setenv("RUNNER_TEMP", str(tmp_path / "unrelated"))
     with pytest.raises(ValueError, match="shared runner"):
         ci.shared_base({}, "cluster:mi355x-amds")
-
-
-def test_platform_overlay_preserves_base_and_replaces_explicit_profile(tmp_path):
-    base = tmp_path / "base.json"
-    ci.write_json(
-        base,
-        {
-            "platforms": {
-                "mi300x": {"gpus_per_node": 4, "operator": {"partition": "old"}}
-            }
-        },
-    )
-    child = tmp_path / "child.json"
-    ci.write_json(
-        child,
-        {
-            "base": "base.json",
-            "platforms": {"cluster:mi300x-amd": {"operator": {"partition": "new"}}},
-        },
-    )
-    assert ci.load_platforms(child) == {
-        "cluster:mi300x-amd": {"gpus_per_node": 4, "operator": {"partition": "new"}}
-    }
 
 
 @pytest.mark.parametrize(
@@ -340,14 +316,14 @@ if name == 'squeue':
 if name == 'srun' and 'import' in sys.argv:
     launcher = sys.argv[sys.argv.index('python3') + 1]
     staged = runpy.run_path(launcher, run_name='staged_importer')
-    assert staged['probe_module']().registry_reference('image:1') == (
+    assert staged['registry'].registry_reference('image:1') == (
         'registry-1.docker.io', 'library/image', '1')
 if name == 'srun' and sys.argv[-1] == 'part':
     mount_arg = next(x for x in sys.argv if x.startswith('--container-mounts='))
     mount = mount_arg.split('=',1)[1].split(':')[0]
     sys.path.insert(0, os.environ['PYTHONPATH'].replace('/opx', mount))
     staged = runpy.run_module('operatorx.ci', run_name='staged_rank')
-    registry = staged['probe_module']().registry_reference('image:1')
+    registry = staged['registry'].registry_reference('image:1')
     out = pathlib.Path(mount) / 'results' / 'partial.json'
     out.write_text(json.dumps({'rows': [{'status': 'ok'}], 'registry': registry}))
     pathlib.Path(os.environ['READY']).touch()
