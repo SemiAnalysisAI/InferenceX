@@ -49,6 +49,8 @@ base:
         # compiled for gfx942. Use the portable Torch path, no fused top-k.
         SGLANG_DSA_FUSE_TOPK: 'false'
         SGLANG_OPT_USE_TOPK_V2: 'false'
+        # The image exports no quick all-reduce level, and unset is unquantized.
+        ROCM_QUICK_REDUCE_QUANTIZATION: INT8
   benchmark:
     env:
       AIPERF_HTTP_TCP_USER_TIMEOUT: '900000'
