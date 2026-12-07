@@ -13950,3 +13950,11 @@
     decode worker at C3456/C4992/C6720, plus a C3456 point that keeps three prefill
     workers and uses one DEP32 decode worker.'
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5390
+
+- config-keys:
+    - minimaxm31flash-fp4-mi355x-vllm-agentic-dspark-umbp-ssd
+    - minimaxm31flash-fp4-mi355x-vllm-agentic-dspark-umbp-disagg
+  scenario-type: [agentic-coding]
+  description:
+    - "DNM validation of MI355X UMBP DRAM + NVMe SSD offloading on vllm/vllm-openai-rocm:minimax-m31-flash-mori-2c8c581d: aggregated TP4 at concurrency 96 (DSpark 3, 1349 GB DRAM + up to 6 TB 8-shard SSD) and single-node colocated 1P(TP1)+1D(TP4) over MoRI-IO READ at concurrency 48 and 64 (DSpark 7, 350 GiB DRAM + up to 4 TB 8-shard SSD on prefill)."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX

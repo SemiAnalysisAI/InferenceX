@@ -1,0 +1,142 @@
+base:
+  schema: 2
+  name: minimaxm31flash-fp4-mi355x-vllm-agentic-umbp-ssd
+  resources:
+    gpu_type: mi355x
+    gpus_per_node: 8
+  frontend:
+    type: vllm
+    enable_multiple_frontends: false
+  observability:
+    enabled: false
+    tachometer:
+      enabled: false
+  engine:
+    type: vllm
+    connector: null
+  health_check:
+    interval_seconds: 10
+    max_attempts: 720
+  roles:
+    agg:
+      nodes: 1
+      args:
+        served-model-name: amd/MiniMax-M3.1-Flash-Quark-MXFP4
+        tensor-parallel-size: 4
+        gpu-memory-utilization: 0.9
+        language-model-only: true
+        trust-remote-code: true
+        reasoning-parser: minimax_m3
+        tool-call-parser: minimax_m3
+        enable-auto-tool-choice: true
+        block-size: 128
+        kv-cache-dtype: nvfp4
+        attention-config: '{"indexer_kv_dtype":"nvfp4","indexer_decode_cp":true}'
+        moe-backend: aiter
+        disable-hybrid-kv-cache-manager: true
+        enable-prefix-caching: true
+        max-model-len: 1048576
+        max-num-batched-tokens: 32768
+        enable-dbo: true
+        dbo-prefill-token-threshold: 16384
+        dbo-decode-token-threshold: 32768
+        compilation-config: '{"max_cudagraph_capture_size":2048}'
+        renderer-num-workers: 8
+        enable-batch-sharded-sampling: true
+        enable-prompt-tokens-details: true
+        disable-uvicorn-access-log: true
+        kv-transfer-config: '{"kv_connector":"UMBPStoreConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"mode":"standalone","endpoint":"unix:///umbp-host/umbp/standalone.grpc.sock","lazy_offload":false,"lookup_async":true,"load_async":true,"touch_gpu_hits":true,"prefetch_on_enqueue":false}}'
+      env:
+        VLLM_ROCM_USE_AITER: '1'
+        VLLM_ROCM_USE_AITER_MOE: '1'
+        VLLM_ROCM_USE_AITER_FUSION_SHARED_EXPERTS: '0'
+        VLLM_USE_V2_MODEL_RUNNER: '1'
+        VLLM_USE_BREAKABLE_CUDAGRAPH: '1'
+        DEBUG_HIP_DYNAMIC_QUEUES: '0'
+        DEBUG_HIP_IGNORE_STREAM_PRIORITY: '0'
+        PYTHONHASHSEED: '0'
+        PYTHONNOUSERSITE: '1'
+        PYTHONUNBUFFERED: '1'
+        THP_MEM_ALLOC_ENABLE: '1'
+        VLLM_ENGINE_READY_TIMEOUT_S: '7200'
+        VLLM_HTTP_TIMEOUT_KEEP_ALIVE: '900'
+        VLLM_KV_CACHE_LAYER_CHUNK: '15'
+        UMBP_COALESCE_RANGES: '1'
+        UMBP_LOAD_PIPE_CHUNK: '128'
+        UMBP_LOAD_PIPE_WORKERS: '2'
+  benchmark:
+    env:
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'vllm:'
+      KV_OFFLOADING: dram-nvme
+
+override_tp4_umbp_c96:
+  container_mounts:
+    /dev/shm: /umbp-host
+    /mnt/nvme/umbp-ssd: /umbp-ssd
+  setup_script: raise-memlock-soft-limit.sh
+  services:
+  - name: umbp-server
+    type: generic
+    start: before_workers
+    critical: true
+    preamble: |
+      mkdir -p /umbp-host/umbp
+      if [ -f /configs/raise-memlock-soft-limit.sh ]; then
+        bash /configs/raise-memlock-soft-limit.sh
+      fi
+    command:
+    - bash
+    - -c
+    - >-
+      set -euo pipefail &&
+      df -h /umbp-ssd &&
+      AVAIL_BYTES=$(df -B1 --output=avail /umbp-ssd | tail -1 | tr -d ' ') &&
+      SSD_CAP=$(python3 -c 'import sys; a=int(sys.argv[1]); t=int(sys.argv[2]); print(min(t, int(a * 0.85)))' "$AVAIL_BYTES" "$SSD_TARGET_BYTES") &&
+      echo "UMBP SSD: avail=${AVAIL_BYTES}B target=${SSD_TARGET_BYTES}B cap=${SSD_CAP}B" &&
+      rm -rf /umbp-ssd/run-* &&
+      RUN_DIR="/umbp-ssd/run-${SLURM_JOB_ID:-local}" &&
+      mkdir -p "$RUN_DIR"/s{0..7} &&
+      printf '{"backends":{"dram":{"type":"dram","capacity":"%sB"},"ssd":{"type":"ssd","capacity":"%sB","path":"%s","staging_slots":%d}},"tiers":[{"name":"hot","backends":{"dram":1},"offload_to":["ssd"],"offload_trigger":"on_evict","high_watermark":0.95,"low_watermark":0.90},{"name":"cold","backends":{"ssd":1},"high_watermark":0.95,"low_watermark":0.90}]}'
+      "$UMBP_DRAM_CAPACITY" "$SSD_CAP" "$(echo "$RUN_DIR"/s{0..7} | tr ' ' ',')" "$STAGING_SLOTS" > /umbp-host/umbp/policy.json &&
+      cat /umbp-host/umbp/policy.json && echo &&
+      P=$(python3 -c 'import mori, os; print(os.path.dirname(mori.__file__))') &&
+      LD_LIBRARY_PATH="$P:${LD_LIBRARY_PATH:-}" UMBP_BACKEND_POLICY=/umbp-host/umbp/policy.json
+      exec "$P/umbp_standalone_server" unix:///umbp-host/umbp/standalone.grpc.sock
+    env:
+      UMBP_STANDALONE_ADDRESS: unix:///umbp-host/umbp/standalone.grpc.sock
+      UMBP_DRAM_CAPACITY: '1349000000000'
+      SSD_TARGET_BYTES: '6000000000000'
+      STAGING_SLOTS: '8192'
+      UMBP_DRAM_USE_HUGEPAGES: '0'
+      UMBP_HOST_USE_THP: '1'
+      THP_MEM_ALLOC_ENABLE: '1'
+      UMBP_DRAM_PREFAULT: '1'
+      UMBP_DRAM_HOST_REGISTER: '1'
+      UMBP_DRAM_NUMA_NODE: '0,1'
+      UMBP_SSD_ENABLED: '0'
+      UMBP_EAGER_OFFLOAD_COPY: '1'
+      UMBP_TRANSITION_WORKERS: '4'
+      UMBP_EMBEDDED_DRAM_PAGE_SIZE: '524288'
+      UMBP_DISTRIBUTED_DRAM_PAGE_SIZE: '524288'
+      UMBP_SSD_SEGMENT_SIZE: '67108864'
+      UMBP_SSD_DURABILITY: relaxed
+      UMBP_SSD_DIRECT_IO: '1'
+      UMBP_SSD_VERIFY_CRC: '0'
+      UMBP_SSD_TIER_IO_THREADS: '8'
+      UMBP_SSD_SHARD_IO_THREADS: '16'
+      UMBP_SSD_EVICTED_TRACK_KEYS: '2000000'
+      UMBP_DISTRIBUTED_CACHE_REMOTE_FETCHES: '0'
+      UMBP_DISTRIBUTED_RANGED_LOCALITY_PREFETCH: '0'
+      MORI_UMBP_LOG_LEVEL: INFO
+    readiness:
+      log:
+        pattern: '\[StandaloneServer\] listening'
+      timeout_seconds: 1800
+  roles:
+    agg:
+      args:
+        speculative-config: '{"method":"dspark","num_speculative_tokens":3,"attention_backend":"TRITON_ATTN","kv_cache_dtype":"fp8","draft_sample_method":"probabilistic","rejection_sample_method":"block"}'
+        max-num-seqs: 192
+  benchmark:
+    env:
+      CONC: '96'
