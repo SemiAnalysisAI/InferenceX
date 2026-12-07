@@ -863,68 +863,6 @@ def _stream_chunks(stream: IO[bytes]) -> Iterator[tuple[bytes, bool, bytes]]:
             return
 
 
-def _scan_chunks(
-    pool: concurrent.futures.Executor,
-    tasks: Iterable[tuple[Callable[..., tuple[str, str, bool]], tuple[object, ...]]],
-) -> bool:
-    """Whether redacting any of the consecutive chunks of ``tasks`` changes it.
-
-    Each task is a worker function and its arguments, to which the chunk's context is added: an
-    empty one for the first and None, a guess, for the others. Chunks are joined in order as in
-    ``_redact_chunks``, and the first chunk that changes ends the scan.
-    """
-    pending: collections.deque = collections.deque()
-    window = 2 * max(1, _WORKERS.jobs)
-    previous = ""
-
-    def joined_changes() -> bool:
-        nonlocal previous
-        function, args, first, future = pending.popleft()
-        assumed, ended, changed = future.result()
-        if not first and not _same_context(assumed, previous):
-            _, ended, changed = function(*args, previous)
-        previous = ended
-        return changed
-
-    try:
-        for index, (function, args) in enumerate(tasks):
-            future = pool.submit(function, *args, None if index else "")
-            pending.append((function, args, not index, future))
-            if len(pending) >= window and joined_changes():
-                return True
-        while pending:
-            if joined_changes():
-                return True
-        return False
-    finally:
-        for *_, future in pending:
-            future.cancel()
-        concurrent.futures.wait([future for *_, future in pending])
-
-
-def _changes(stream: IO[bytes], large: bool) -> bool:
-    """Whether redacting ``stream`` from its position changes it, in parallel chunks if ``large``.
-
-    This is the first, email-everywhere pass of ``_redact_stream``. Only a change it makes can
-    lead to the pass without emails, so when it changes nothing, neither does the redaction.
-    """
-    pool = _WORKERS.executor() if large else None
-    if pool is None:
-        return _Redactor(emails=True).changes(stream)
-    return _scan_chunks(pool, ((_scan_chunk, chunk) for chunk in _stream_chunks(stream)))
-
-
-def _file_changes(path: Path) -> bool:
-    """``_changes`` of the file ``path``, whose workers read their chunks themselves."""
-    size = path.stat().st_size
-    pool = _WORKERS.executor() if size >= _PARALLEL_BYTES else None
-    with path.open("rb") as handle:
-        if pool is None:
-            return _Redactor(emails=True).changes(handle)
-        bounds = _chunks(handle, size)
-    return _scan_chunks(pool, ((_scan_range, (str(path), *bound)) for bound in bounds))
-
-
 class _Prefixed:
     """``stream`` read after ``head``, the bytes already taken from it."""
 
@@ -938,12 +876,28 @@ class _Prefixed:
         return head + self.stream.read(size - len(head))
 
 
-def _archive_changes(path: Path) -> bool:
-    """Whether redacting the archive ``path`` may change a member, read as one gzip stream.
+# A scan task: a worker function, its arguments and the context its text starts from, empty at
+# the start of a text and None for a chunk whose context the worker guesses.
+_Task = tuple[Callable[..., tuple[str, str, bool]], tuple[object, ...], str | None]
+_READ_ERRORS = (OSError, EOFError, tarfile.TarError, zlib.error)
 
-    An error reading the archive counts as a change, so the rewrite reports it as before.
+
+def _text_tasks(stream: IO[bytes]) -> Iterator[_Task]:
+    """The tasks of the text ``stream``, none if its first ``_SNIFF_BYTES`` show it is binary."""
+    head = stream.read(_SNIFF_BYTES)
+    if b"\0" in head:
+        return
+    for window, partial, chunk in _stream_chunks(_Prefixed(head, stream)):
+        yield _scan_chunk, (window, partial, chunk), None if window else ""
+
+
+def _file_tasks(path: Path) -> Iterator[_Task]:
+    """The tasks of every text of ``path``, in order.
+
+    An archive is read as one gzip stream and its members sent to the workers; the workers read
+    the chunks of a plain file themselves.
     """
-    try:
+    if path.name.endswith((".tar.gz", ".tgz")):
         # Through gzip, which reads every gzip member as the rewrite does, unlike tarfile's "r|gz".
         with (
             gzip.open(path, "rb") as packed,
@@ -951,15 +905,110 @@ def _archive_changes(path: Path) -> bool:
         ):
             for member in archive:
                 data = archive.extractfile(member) if member.isfile() else None
-                if data is None:
-                    continue
-                head = data.read(_SNIFF_BYTES)
-                large = member.size >= _PARALLEL_BYTES
-                if b"\0" not in head and _changes(_Prefixed(head, data), large):
-                    return True
-    except (OSError, EOFError, tarfile.TarError, zlib.error):
-        return True
-    return False
+                if data is not None:
+                    yield from _text_tasks(data)
+        return
+    if path.name.endswith(".gz"):
+        with gzip.open(path, "rb") as source:
+            yield from _text_tasks(source)
+        return
+    with path.open("rb") as handle:
+        if b"\0" in handle.read(_SNIFF_BYTES):
+            return
+        bounds = _chunks(handle, path.stat().st_size)
+    for start, end in bounds:
+        yield _scan_range, (str(path), start, end), None if start else ""
+
+
+def _inline(
+    function: Callable[..., tuple[str, str, bool]], *args: object
+) -> concurrent.futures.Future:
+    future: concurrent.futures.Future = concurrent.futures.Future()
+    try:
+        future.set_result(function(*args))
+    except _READ_ERRORS as error:
+        future.set_exception(error)
+    return future
+
+
+def _scan_files(files: list[Path], pool: concurrent.futures.Executor | None) -> set[Path]:
+    """The files whose scan finds a text that redaction changes, or that cannot be read.
+
+    The tasks of all files run on ``pool``, or here one by one. They are joined in order as in
+    ``_redact_chunks``: a chunk whose guessed context differs from the one the chunk before it
+    ends with is scanned again here. The first change in a file ends its scan.
+    """
+    changed: set[Path] = set()
+    pending: collections.deque = collections.deque()
+    window = 2 * max(1, _WORKERS.jobs) if pool else 1
+    previous = ""
+
+    def join() -> None:
+        nonlocal previous
+        path, function, args, context, future = pending.popleft()
+        if path in changed:
+            future.cancel()
+            return
+        try:
+            assumed, ended, change = future.result()
+            if context is None and not _same_context(assumed, previous):
+                _, ended, change = function(*args, previous)
+        except _READ_ERRORS:
+            change = True
+        else:
+            previous = ended
+        if change:
+            changed.add(path)
+
+    try:
+        for path in files:
+            with contextlib.closing(_file_tasks(path)) as tasks:
+                while path not in changed:
+                    try:
+                        function, args, context = next(tasks)
+                    except StopIteration:
+                        break
+                    except _READ_ERRORS:
+                        changed.add(path)
+                        break
+                    if pool is None:
+                        future = _inline(function, *args, previous if context is None else context)
+                    else:
+                        future = pool.submit(function, *args, context)
+                    pending.append((path, function, args, context, future))
+                    while len(pending) >= window:
+                        join()
+        while pending:
+            join()
+    finally:
+        for *_, future in pending:
+            future.cancel()
+        concurrent.futures.wait([future for *_, future in pending])
+    return changed
+
+
+def _changed_files(files: list[Path]) -> set[Path]:
+    """The files that redaction may change, scanned before anything is written.
+
+    A scan runs the email-everywhere pass of ``_redact_stream``, and only a change it makes can
+    lead to the pass without emails, so a file whose scan changes nothing is left as it is. The
+    workers start only when the files hold at least ``_PARALLEL_BYTES``, counting a gzip file as
+    four times its size.
+    """
+    size = sum(path.stat().st_size * (4 if path.name.endswith(".gz") else 1) for path in files)
+    pool = _WORKERS.executor() if size >= _PARALLEL_BYTES else None
+    if pool is None:
+        return _scan_files(files, None)
+    try:
+        return _scan_files(files, pool)
+    except (OSError, NotImplementedError, concurrent.futures.BrokenExecutor) as error:
+        print(f"::warning::parallel scan failed ({error}); scanning serially")
+        _WORKERS.shutdown(off=not isinstance(error, OSError))
+    _WORKERS.paused = True
+    try:
+        return _scan_files(files, None)
+    finally:
+        _WORKERS.paused = False
 
 
 def _redact_chunks(
@@ -1159,25 +1208,15 @@ def _redact_tar_members(tar: Path, path: Path, sink: IO[bytes], digests: frozens
 
 
 def redact_file(path: Path, digests: frozenset[str]) -> Outcome:
-    """Redact ``path`` in place unless it is binary or its sha256 is in ``digests``.
-
-    A file is scanned before anything is written, so one that redaction leaves unchanged is never
-    copied, decompressed to scratch space or compressed again.
-    """
+    """Redact ``path`` in place unless it is binary or its sha256 is in ``digests``."""
     if path.name.endswith((".tar.gz", ".tgz")):
-        if not _archive_changes(path):
-            return "unchanged"
         return _replace(path, lambda sink: _redact_tar(path, sink, digests), digests)
     if path.name.endswith(".gz"):
         with gzip.open(path, "rb") as source:
-            head = source.read(_SNIFF_BYTES)
-            if b"\0" in head:
+            if b"\0" in source.read(_SNIFF_BYTES):
                 return "unchanged"
             # The first member's mtime, read before a later member's header can replace it.
             mtime = source.mtime
-            large = path.stat().st_size * 4 >= _PARALLEL_BYTES
-            if not _changes(_Prefixed(head, source), large):
-                return "unchanged"
             source.seek(0)
 
             def compress(sink: IO[bytes]) -> gzip.GzipFile:
@@ -1185,15 +1224,13 @@ def redact_file(path: Path, digests: frozenset[str]) -> Outcome:
                     filename=path.name, mode="wb", fileobj=sink, compresslevel=6, mtime=mtime
                 )
 
-            if not large or _WORKERS.executor() is None:
+            if path.stat().st_size * 4 < _PARALLEL_BYTES or _WORKERS.executor() is None:
                 return _replace(path, lambda sink: _redact_stream(source, sink, compress), digests)
             with _scratch_copy(source, path.parent) as plain:
                 return _replace(path, lambda sink: _redact_path(plain, sink, compress), digests)
     with path.open("rb") as source:
         if b"\0" in source.read(_SNIFF_BYTES):
             return "unchanged"
-    if not _file_changes(path):
-        return "unchanged"
     return _replace(path, lambda sink: _redact_path(path, sink), digests)
 
 
@@ -1265,7 +1302,10 @@ def main(argv: list[str] | None = None) -> int:
     digests = _referenced_digests(files)
     outcomes: Counter[str] = Counter()
     try:
+        changed = _changed_files(files)
         for path in files:
+            if path not in changed:
+                continue
             try:
                 outcome = _redact_file_or_serially(path, digests)
             except (OSError, EOFError, ValueError, tarfile.TarError, zlib.error) as error:

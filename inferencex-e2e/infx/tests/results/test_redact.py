@@ -272,20 +272,25 @@ def test_parallel_chunks_match_the_whole_text(monkeypatch, tmp_path, workers, na
     assert [path.name for path in tmp_path.iterdir()] == ["source.txt"]
 
 
+@pytest.mark.parametrize("parallel", [True, False])
 @pytest.mark.parametrize(("chunk", "lookback", "block"), [(1, 1, 1), (37, 8, 7), (4096, 1024, 64)])
 @pytest.mark.parametrize("name", PARALLEL_TEXTS)
-def test_scans_before_rewriting_match_the_whole_text(monkeypatch, tmp_path, workers, name, chunk, lookback, block):
-    """The scans that decide whether to rewrite agree with the email-everywhere pass of the whole text."""
+def test_scan_before_rewriting_matches_the_whole_text(monkeypatch, tmp_path, workers, name, chunk, lookback, block, parallel):
+    """The scan that picks the files to rewrite agrees with the email-everywhere pass of each whole text."""
     for setting, value in (("_CHUNK_BYTES", chunk), ("_LOOKBACK_BYTES", lookback), ("_BLOCK_BYTES", block)):
         monkeypatch.setattr(redact, setting, value)
-    source = tmp_path / "source.txt"
-    for text in (PARALLEL_TEXTS[name], redact.redact_text(PARALLEL_TEXTS[name])):
+    if not parallel:
+        monkeypatch.setattr(redact, "_PARALLEL_BYTES", 1 << 62)
+    expected = set()
+    for index, text in enumerate((PARALLEL_TEXTS[name], redact.redact_text(PARALLEL_TEXTS[name]))):
         data = text.encode("utf-8", "surrogateescape")
-        source.write_bytes(data)
-        expected = redact._Redactor(emails=True).redact(text) != text
-        assert redact._file_changes(source) == expected
-        assert redact._changes(io.BytesIO(data), large=True) == expected
-        assert redact._changes(io.BytesIO(data), large=False) == expected
+        files = [tmp_path / f"{index}.txt", tmp_path / f"{index}.gz", tmp_path / f"{index}.tar.gz"]
+        files[0].write_bytes(data)
+        files[1].write_bytes(gzip.compress(data))
+        _tar_gz(files[2], [("text.log", data, 0)])
+        if redact._Redactor(emails=True).redact(text) != text:
+            expected.update(files)
+    assert redact._changed_files(sorted(tmp_path.iterdir())) == expected
 
 
 def test_parallel_cli_on_text_gz_and_archive_members(tmp_path, workers):
