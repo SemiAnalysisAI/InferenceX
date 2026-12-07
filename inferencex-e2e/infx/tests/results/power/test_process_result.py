@@ -673,6 +673,7 @@ class TestEdgeCases:
 
 
 
+@pytest.mark.repo_data
 @pytest.mark.parametrize("workflow_name,step_name", [
     ("benchmark-tmpl.yml", "Process result"),
     ("profile.yml", "Process result (json -> agg)"),
@@ -930,6 +931,7 @@ def test_native_aggregate_role_through_result_processor(
     assert 'avg_power_w' not in invalid
 
 
+@pytest.mark.repo_data
 @pytest.mark.parametrize('conc_token,rate_suffix', [
     ('c', ''), ('conc', ''),
     ('concurrency_', '_req_rate_1'), ('concurrency_', '_req_rate_inf'),

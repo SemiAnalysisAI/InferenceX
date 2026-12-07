@@ -179,6 +179,7 @@ def model_args(run: dict) -> list[str]:
     return run["argv"][run["argv"].index("--model_args") + 1].split(",")
 
 
+@pytest.mark.repo_data
 def test_single_node_shim_stages_the_eval_in_the_checkout_and_records_its_status(
     checkout, single_node_env, openai, tmp_path
 ):
@@ -212,6 +213,7 @@ def test_single_node_shim_stages_the_eval_in_the_checkout_and_records_its_status
     }  # fmt: skip
 
 
+@pytest.mark.repo_data
 def test_multi_node_shim_stages_a_batched_eval_in_the_logs_mount(
     checkout, base_env, openai, tmp_path
 ):
@@ -234,6 +236,7 @@ def test_multi_node_shim_stages_a_batched_eval_in_the_logs_mount(
     }  # fmt: skip
 
 
+@pytest.mark.repo_data
 @pytest.mark.parametrize(("node", "inputs", "missing"), [
     ("single", {"MAX_MODEL_LEN": ""}, ["MAX_MODEL_LEN"]),
     ("multi", {"IS_MULTINODE": "true", "PREFILL_TP": "4", "PREFILL_EP": "1"}, ["EVAL_CONC", "PREFILL_DP_ATTN", "DECODE_DP_ATTN"]),

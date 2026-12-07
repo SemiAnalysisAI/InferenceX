@@ -34,6 +34,7 @@ ENV = {
 }
 
 
+@pytest.mark.repo_data
 @pytest.mark.parametrize("spec", ["h3-v2.yaml", "h3.yaml"])
 def test_fairness_requires_disabled_cross_request_caches(native_fragment, spec):
     raw, write = native_fragment
@@ -93,6 +94,7 @@ def native_fragment(tmp_path):
     return raw, write
 
 
+@pytest.mark.repo_data
 def test_selected_engine_revision_must_match_bound_point(native_fragment):
     raw, write = native_fragment
     args = raw["services"][0]["args"]
@@ -112,6 +114,7 @@ def _as_vllm(raw):
     server["env"] = {"VIDEO_RUNTIME_REVISION": "b" * 40}
 
 
+@pytest.mark.repo_data
 @pytest.mark.parametrize(("fault", "refusal"), [
     ({"args": ["--cache-backend", "tea_cache"]}, "argument '--cache-backend'"),
     ({"args": ["--quantization", "fp8"]}, "argument '--quantization'"),
@@ -138,6 +141,7 @@ def test_vllm_omni_recipe_binds_only_reviewed_settings(native_fragment, fault, r
         video.prepare(write(raw), ENV, root=ROOT)
 
 
+@pytest.mark.repo_data
 @pytest.mark.parametrize(("args", "env", "refusal"), [
     (["--quantization", "fp8"], {}, "argument '--quantization'"),
     (["--attention-backend", "sage_attn"], {}, "flag --attention-backend='sage_attn'"),
@@ -157,6 +161,7 @@ def test_sglang_recipe_binds_only_reviewed_settings(native_fragment, args, env, 
         video.prepare(write(raw), {**ENV, "FRAMEWORK": "sglang"}, root=ROOT)
 
 
+@pytest.mark.repo_data
 def test_an_fp8_row_must_quantize_on_an_engine_that_reviewed_fp8(native_fragment):
     raw, write = native_fragment
     fp8 = {**ENV, "PRECISION": "fp8"}
@@ -179,6 +184,7 @@ def test_an_fp8_row_must_quantize_on_an_engine_that_reviewed_fp8(native_fragment
         video.prepare(write(raw), {**fp8, "FRAMEWORK": "sglang"}, root=ROOT)
 
 
+@pytest.mark.repo_data
 def test_sglang_recipe_must_reach_the_engine_through_the_harness_and_fix_its_mode(native_fragment):
     raw, write = native_fragment
     args = raw["services"][0]["args"]
@@ -193,6 +199,7 @@ def test_sglang_recipe_must_reach_the_engine_through_the_harness_and_fix_its_mod
         video.prepare(write(raw), {**ENV, "FRAMEWORK": "sglang"}, root=ROOT)
 
 
+@pytest.mark.repo_data
 def test_a_model_row_reviews_its_flags_for_that_model_only(native_fragment, tmp_path):
     raw, write = native_fragment
     raw["services"][0]["args"] += ["--disable-conditioning-cache", "--model-variant", "fl2va"]
@@ -207,6 +214,7 @@ def test_a_model_row_reviews_its_flags_for_that_model_only(native_fragment, tmp_
         video.prepare(write(raw), other, root=project)
 
 
+@pytest.mark.repo_data
 def test_vllm_omni_recipe_must_turn_off_a_cache_its_engine_defaults_on(native_fragment):
     raw, write = native_fragment
     _as_vllm(raw)
@@ -221,6 +229,7 @@ def test_vllm_omni_recipe_must_turn_off_a_cache_its_engine_defaults_on(native_fr
         video.prepare(write(raw), ENV, root=ROOT)
 
 
+@pytest.mark.repo_data
 def test_bound_selected_service_executes_its_engine_and_retains_launch_receipts(native_fragment, tmp_path):
     raw, write = native_fragment
     engine = tmp_path / "engine.py"

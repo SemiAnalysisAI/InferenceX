@@ -394,6 +394,7 @@ esac
 """
 
 
+@pytest.mark.repo_data
 def test_srt_shim_builds_the_runtime_waits_for_the_server_and_writes_the_point(
     tmp_path, http_server
 ):

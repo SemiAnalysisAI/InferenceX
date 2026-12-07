@@ -43,6 +43,8 @@ from srtctl.core.config import resolve_config_with_defaults  # noqa: E402
 from srtctl.core.overrides import apply_overrides_to_recipe, parse_overrides  # noqa: E402
 from srtctl.core.schema import ClusterConfig  # noqa: E402
 
+pytestmark = pytest.mark.repo_data
+
 POINT_RECIPE = {
     "schema": 2,
     "name": "fixture",

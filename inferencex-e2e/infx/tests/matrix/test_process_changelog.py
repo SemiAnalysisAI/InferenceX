@@ -749,6 +749,7 @@ def test_retirement_records_deleted_configs_without_running_them(
         assert result.multinode_evals == result.multinode_agentic_evals == []
 
 
+@pytest.mark.repo_data
 @pytest.mark.parametrize(("mode", "expected"), [
     ("retirement", "true"), ("mixed", "false"), ("empty", None), ("still-active", None),
 ])
