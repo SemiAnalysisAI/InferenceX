@@ -43,7 +43,7 @@ services:
       - --cache-config
       - '{"minimax_h3_adaln_cache": false}'
     env:
-      VIDEO_RUNTIME_REVISION: 5917730a4b02aedb44d374173cdc1b10484ccd52
+      VIDEO_RUNTIME_REVISION: 6793dedca04686cc093ba21f1c5f362df0ba08c9
       VLLM_WORKER_MULTIPROC_METHOD: spawn
       OMNI_DIFFUSION_PROMPT_EMBED_CACHE: "0"
       VLLM_OMNI_VIDEO_SYNC_TIMEOUT: "14400"
