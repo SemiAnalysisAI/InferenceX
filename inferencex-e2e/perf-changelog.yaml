@@ -14025,3 +14025,10 @@
   description:
     - "Update the H200 H3 BF16 video sweep from vLLM-Omni v0.32.0 to nightly 6793dedc for the H3 denoising, tiled VAE decode and worker MP4 encoding updates."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5405
+
+- config-keys:
+    - h3-bf16-h100-vllm-omni-video
+  scenario-type: [video-generation]
+  description:
+    - "Update the H100 H3 BF16 video sweep from vLLM-Omni v0.32.0 to nightly 6793dedc for the H3 denoising, tiled VAE decode and worker MP4 encoding updates."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5406
