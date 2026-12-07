@@ -14032,3 +14032,11 @@
   description:
     - "Update the H100 H3 BF16 video sweep from vLLM-Omni v0.32.0 to nightly 6793dedc for the H3 denoising, tiled VAE decode and worker MP4 encoding updates."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5406
+
+- config-keys:
+    - dsv41flash-fp4-b200-dynamo-sglang-agentic-dspark-agg
+    - dsv41flash-fp4-b200-dynamo-sglang-agentic-dspark-disagg-hicache
+  scenario-type: [agentic-coding]
+  description:
+    - "Add Dynamo + SGLang AgentX configs for DeepSeek-V4.1 Flash on B200 with lmsysorg/sglang:nightly-dev-cu13-20261207-11249fb5: aggregated TP4 at concurrency 1, 4, 12, 18 and 26, and 1-3 x DEP4 prefill with one DEP8 decode at concurrency 256, 512, 1024 and 1792, with a HiCache host tier on prefill and Mooncake KV transfer over InfiniBand. Prefill runs DEP4 rather than DEP2 because DEP2's weights leave a 180 GB GPU almost no KV pool."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/TBD
