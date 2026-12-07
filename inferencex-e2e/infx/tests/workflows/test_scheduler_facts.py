@@ -222,6 +222,7 @@ def test_run_facts_report_patchwork_and_checklist(criteria, patchwork, checklist
     }
 
 
+@pytest.mark.repo_data
 def test_catalog_covers_the_master_configs():
     criteria = supported_criteria(repository_root())
 
