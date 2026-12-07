@@ -26,7 +26,7 @@ from typing import Any
 from infx import github
 from infx.config import repository_root
 from infx.matrix.fingerprint import recipe_fingerprint
-from infx.workflows.sweep_runs import run_pr_number
+from infx.workflows.sweep_runs import pr_commit_shas, run_pr_number
 
 WORKFLOW = "run-sweep.yml"
 RUN_WINDOW = 20
@@ -381,9 +381,14 @@ def discover(
     token: str,
 ) -> dict[str, Source]:
     """Return, for each wanted key, the newest of the RUN_WINDOW latest earlier runs holding a
-    marker that measured it for this PR."""
+    marker that measured it for this PR.
+
+    A run counts as the PR's only when its head is still one of the PR's commits, since a branch
+    name can outlive its PR; a force push therefore drops the runs of the replaced commits.
+    """
     found: dict[str, Source] = {}
     counted = 0
+    commits: set[str] | None = None
     for run in earlier_runs(repo, head_branch, run_id, token):
         if len(found) == len(wanted) or counted == RUN_WINDOW:
             break
@@ -404,6 +409,10 @@ def discover(
             if match and match[1] in wanted and match[1] not in found and not expired[match[0]]:
                 markers.append((int(match[2]), match[1], int(artifact["id"])))
         if not markers or run_pr_number(repo, run, token) != pr_number:
+            continue
+        if commits is None:
+            commits = pr_commit_shas(repo, pr_number, token)
+        if str(run.get("head_sha")) not in commits:
             continue
         jobs: dict[int, Any] | None = None
         for _, key, artifact_id in sorted(markers, reverse=True):

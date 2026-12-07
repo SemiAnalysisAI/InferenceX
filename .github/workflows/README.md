@@ -252,14 +252,17 @@ A benchmark job whose row has a key uploads a `reuse_<key>_a<attempt>` marker
 after its last result upload, only when every step up to it succeeded. The
 next sweep reads markers from the 20 most recent earlier runs of the PR that
 hold any marker, among its 100 most recent runs, so label events do not use up
-the window. It
-carries a point only when the marker's job concluded `success`, its primary
-result artifact exists and none of its artifacts has expired. Markers are never
-copied, so a point is always carried from the run that measured it. A point
-whose experiment name changed runs again, so no artifact is carried under a
-stale name. At most 250 artifacts are carried per run. Video points always
-run, and Klaud's sweeps ignore the label. If any lookup fails, the sweep
-prints a warning and runs every point.
+the window. A run counts only while its head commit is still one of the PR's
+commits, because a branch name can outlive its PR. A force push therefore drops
+reuse from the runs of the replaced commits. A point is carried only when the
+marker's job concluded `success`, its primary result artifact exists and none
+of its artifacts has expired. Markers are never copied, so a point is always
+carried from the run that measured it. A point whose experiment name changed
+runs again, so no artifact is carried under a stale name. At most 250
+artifacts are carried per run. Video points always run, and Klaud's sweeps
+ignore the label. If any lookup or the PR diff fails, the sweep prints a
+warning and runs every point. A malformed marker is skipped like a missing
+one.
 
 To force a full sweep, remove the `incremental-sweep` label and push or
 reapply the primary label.

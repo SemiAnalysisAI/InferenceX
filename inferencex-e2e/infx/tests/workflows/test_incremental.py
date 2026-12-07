@@ -114,11 +114,16 @@ class FakeGitHub:
         self.jobs: dict[int, list[dict]] = {}
         self.archives: dict[int, bytes] = {}
         self.pulls: dict[str, list[dict]] = {}
+        self.commits: dict[int, list[dict]] = {}
         self.ids = itertools.count(1)
         self.fail_at: int | None = None
         self.calls = 0
 
-    def add_run(self, run_id: int, *, pr: int = PR, repo: str = REPO, listed: bool = True) -> None:
+    def add_run(
+        self, run_id: int, *, pr: int = PR, repo: str = REPO, listed: bool = True,
+        on_pr: bool = True,
+    ) -> None:
+        """Add a run; ``on_pr`` False means its head is no longer one of the PR's commits."""
         sha = f"{run_id:040x}"
         self.runs.append({
             "id": run_id, "event": "pull_request", "head_branch": BRANCH, "head_sha": sha,
@@ -126,6 +131,8 @@ class FakeGitHub:
             "pull_requests": [{"number": pr}] if listed else [],
         })  # fmt: skip
         self.pulls[sha] = [{"number": pr, "head": {"ref": BRANCH}}]
+        if on_pr:
+            self.commits.setdefault(pr, []).append({"sha": sha})
         self.artifacts[run_id] = []
         self.jobs[run_id] = []
 
@@ -178,6 +185,8 @@ class FakeGitHub:
             return self.archives[int(parts[2])]
         if parts[0] == "commits" and parts[2] == "pulls":
             return self.pulls.get(parts[1], [])
+        if parts[0] == "pulls" and parts[2] == "commits":
+            return self.commits.get(int(parts[1]), [])
         raise AssertionError(f"unexpected GitHub call {path}")
 
     def __call__(self, args, **kwargs):
@@ -542,8 +551,10 @@ def histories(draw):
     rows = rows_of(keyed)
     gh = FakeGitHub()
     earlier = sorted(draw(st.lists(st.integers(1, 899), max_size=4, unique=True)))
+    on_pr: dict[int, bool] = {}
     for run_id in earlier:
-        gh.add_run(run_id, listed=draw(st.booleans()))
+        on_pr[run_id] = draw(st.booleans())
+        gh.add_run(run_id, listed=draw(st.booleans()), on_pr=on_pr[run_id])
     gh.add_run(CURRENT)
     gh.add_run(950, pr=PR + 1)
     valid: dict[str, dict[int, list[str]]] = {}
@@ -564,7 +575,7 @@ def histories(draw):
                 marker_expired=outcome == "expired-marker",
                 marker=b"not a zip" if outcome == "bad-marker" else None,
             )  # fmt: skip
-            if outcome == "success" and run_id in earlier:
+            if outcome == "success" and on_pr.get(run_id):
                 valid.setdefault(point.key, {})[run_id] = present
     return keyed, points, gh, valid
 
@@ -666,6 +677,13 @@ def test_a_failed_job_falls_back_to_an_older_successful_measurement(measured_wor
     ]
 
 
+def test_a_run_of_a_closed_pr_on_a_reused_branch_name_is_never_a_source(measured_world):
+    keyed, points, gh, rows = measured_world
+    gh.add_run(30, listed=False, on_pr=False)
+    gh.measure(30, rows[0])
+    assert carry(gh, keyed, points) == {}
+
+
 def test_runs_of_other_prs_and_the_current_run_are_never_sources(measured_world):
     keyed, points, gh, rows = measured_world
     gh.add_run(30, pr=PR + 1)
@@ -731,6 +749,8 @@ def serve(gh: FakeGitHub, tmp_path: Path, failing: str = "") -> dict[str, str]:
         for table in ("artifacts", "jobs"):
             path = f"actions/runs/{run_id}/{table}"
             responses[path] = ("json", gh.respond(path, {"filter": ["all"]}))
+    for pr, commits in gh.commits.items():
+        responses[f"pulls/{pr}/commits"] = ("json", commits)
     for artifact_id, archive in gh.archives.items():
         responses[f"actions/artifacts/{artifact_id}/zip"] = (
             "bytes", base64.b64encode(archive).decode()
