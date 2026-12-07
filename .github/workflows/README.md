@@ -254,7 +254,8 @@ result artifact exists and none of its artifacts has expired. Markers are never
 copied, so a point is always carried from the run that measured it. A point
 whose experiment name changed runs again, so no artifact is carried under a
 stale name. At most 250 artifacts are carried per run. Video points always
-run. If any lookup fails, the sweep prints a warning and runs every point.
+run, and Klaud's sweeps ignore the label. If any lookup fails, the sweep
+prints a warning and runs every point.
 
 To force a full sweep, remove the `incremental-sweep` label and push or
 reapply the primary label.
