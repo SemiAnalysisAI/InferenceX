@@ -130,6 +130,58 @@ def write(
     return github.api(repository, path, token, method=method, data=payload)
 
 
+_REPOSITORY_ID = (
+    "query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { id } }"
+)
+_DELETE_REF = (
+    "mutation($repository: ID!, $ref: GitRefname!, $before: GitObjectID!, $after: GitObjectID!)"
+    " { updateRefs(input: {repositoryId: $repository, refUpdates:"
+    " [{name: $ref, beforeOid: $before, afterOid: $after}]}) { clientMutationId } }"
+)
+# GraphQL node IDs never change, so each repository's is looked up once per process.
+repository_ids: dict[str, str] = {}
+
+
+def graphql(query: str, variables: dict[str, str]) -> dict:
+    """Return the ``data`` of a GraphQL request sent through gh.
+
+    gh exits non-zero when the reply carries errors, which raises ``CalledProcessError``.
+    """
+    return json.loads(
+        subprocess.run(
+            ["gh", "api", "graphql", "--input", "-"],
+            input=json.dumps({"query": query, "variables": variables}),
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=True,
+        ).stdout
+    )["data"]
+
+
+def delete_ref(repository: str, branch: str, sha: str) -> None:
+    """Delete ``branch`` only while it still points at ``sha``, counting a write.
+
+    GitHub refuses the deletion when the branch moved or is gone; that raises
+    ``CalledProcessError`` like any other failure.
+    """
+    global writes  # noqa: PLW0603
+    if repository not in repository_ids:
+        owner, name = repository.split("/")
+        data = _retrying(lambda: graphql(_REPOSITORY_ID, {"owner": owner, "name": name}))
+        repository_ids[repository] = data["repository"]["id"]
+    writes += 1
+    graphql(
+        _DELETE_REF,
+        {
+            "repository": repository_ids[repository],
+            "ref": "refs/heads/" + branch,
+            "before": sha,
+            "after": "0" * 40,
+        },
+    )
+
+
 def artifacts(repository: str, run_id: int) -> list[dict]:
     """Return the artifact records of workflow run ``run_id``."""
     return items(repository, f"actions/runs/{run_id}/artifacts?per_page=100", "artifacts")

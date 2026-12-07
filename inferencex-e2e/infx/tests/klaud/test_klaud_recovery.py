@@ -112,43 +112,101 @@ def test_a_malformed_family_claim_still_stops_recovery_for_inspection(monkeypatc
     assert world.writes == []
 
 
-@pytest.mark.parametrize(("deleted", "released"), [
-    pytest.param(None, True, id="deleted"),
-    pytest.param(404, True, id="already-gone"),
-    pytest.param(422, True, id="already-deleted"),
-    pytest.param(500, False, id="server-error"),
+class ClaimRefs:
+    """GitHub for one family claim: ref listings, commit reads, the REST ref DELETE (which
+    deletes whatever the ref names) and GraphQL updateRefs, which deletes the ref only while it
+    points at ``beforeOid``. ``interfere`` runs once, just before the first delete lands."""
+
+    def __init__(self, monkeypatch, name, sha, commits, interfere):
+        self.name, self.refs, self.commits = name, {name: sha}, commits
+        self.interfere, self.reads, self.deletes = interfere, [], []
+        monkeypatch.setattr(claims, "commits", {})
+        monkeypatch.setattr(github, "repository_ids", {})
+        monkeypatch.setattr(github, "items", self.items)
+        monkeypatch.setattr(github, "read", self.read)
+        monkeypatch.setattr(github.subprocess, "run", self.gh)
+
+    def items(self, _repository, path, _key=None):
+        prefix = path.removeprefix("git/matching-refs/heads/")
+        return [{"ref": "refs/heads/" + name, "object": {"sha": sha}}
+                for name, sha in self.refs.items() if name.startswith(prefix)]
+
+    def read(self, _repository, path):
+        self.reads.append(path)
+        return {"message": self.commits[path.removeprefix("git/commits/")]}
+
+    def gh(self, args, **kwargs):
+        """Answer like gh under subprocess.run: a failure exits 1 with ``gh: <message>``."""
+        def reply(stdout, stderr="", returncode=0):
+            if not kwargs.get("capture_output"):
+                stdout = stderr = None
+            if returncode and kwargs.get("check"):
+                raise subprocess.CalledProcessError(returncode, args, stdout, stderr)
+            return subprocess.CompletedProcess(args, returncode, stdout, stderr)
+
+        if args[:3] == ["gh", "api", "graphql"]:
+            body = json.loads(kwargs["input"])
+            variables = body["variables"]
+            if "updateRefs" not in body["query"]:
+                assert variables == {"owner": "example", "name": "project"}
+                return reply('{"data": {"repository": {"id": "R_1"}}}')
+            assert (variables["repository"], variables["after"]) == ("R_1", "0" * 40)
+            name, expected = variables["ref"].removeprefix("refs/heads/"), variables["before"]
+        else:
+            assert args[args.index("--method") + 1] == "DELETE"
+            name, expected = args[4].removeprefix("repos/example/project/git/refs/heads/"), None
+        self.deletes.append((name, expected))
+        fault, self.interfere = self.interfere(self), lambda _refs: None
+        if fault == "unapplied":
+            return reply("", "gh: HTTP 502\n", 1)
+        if name not in self.refs or expected not in (None, self.refs[name]):
+            return reply('{"errors": [{}]}', "gh: Reference cannot be updated\n", 1)
+        del self.refs[name]
+        if fault == "reply-lost":
+            return reply("", "gh: HTTP 502\n", 1)
+        return reply('{"data": {"updateRefs": {}}}')
+
+
+NEWER_SHA = "e" * 40
+
+
+def released_first(refs):
+    del refs.refs[refs.name]
+
+
+def released_and_claimed_by_run_14(refs):
+    refs.refs[refs.name] = NEWER_SHA
+
+
+@pytest.mark.parametrize(("interfere", "raises", "left"), [
+    pytest.param(lambda _refs: None, False, None, id="released"),
+    pytest.param(released_first, False, None, id="another-pass-released-it-first"),
+    pytest.param(released_and_claimed_by_run_14, False, NEWER_SHA, id="a-newer-claim-survives"),
+    pytest.param(lambda _refs: "unapplied", True, CLAIM_SHA, id="failed-delete-keeps-the-claim"),
+    pytest.param(lambda _refs: "reply-lost", False, None, id="applied-but-reply-lost"),
 ])  # fmt: skip
-def test_releasing_a_claim_reuses_its_commit_and_accepts_one_another_pass_deleted(
-    monkeypatch, deleted, released
-):
+def test_a_release_deletes_only_the_claim_it_read(monkeypatch, interfere, raises, left):
     candidate = OwnedCandidate(id=f"{identity(FAMILY)[:16]}-{'2' * 16}", family=FAMILY, base="a" * 40)
     owner = Ownership(run_id=42, candidates=[candidate])
-    claim = {"ref": "refs/heads/" + claims.family_name(candidate), "object": {"sha": CLAIM_SHA}}
-    reads, writes = [], []
-    monkeypatch.setattr(claims, "commits", {})
-    monkeypatch.setattr(github, "items", lambda _r, path, _key=None: (
-        [claim] if path.startswith("git/matching-refs/heads/klaud/claim-") else pytest.fail(path)))
-
-    def read(_repository, path):
-        reads.append(path)
-        return {"message": json.dumps(owner.model_dump(by_alias=True))}
-
-    def write(_repository, path, method, _payload=None):
-        writes.append((method, path))
-        if deleted:
-            raise http_error(deleted)
-
-    monkeypatch.setattr(github, "read", read)
-    monkeypatch.setattr(github, "write", write)
+    newer = Ownership(run_id=14, candidates=[candidate])
+    name = claims.family_name(candidate)
+    refs = ClaimRefs(monkeypatch, name, CLAIM_SHA, {
+        CLAIM_SHA: json.dumps(owner.model_dump(by_alias=True)),
+        NEWER_SHA: json.dumps(newer.model_dump(by_alias=True)),
+    }, interfere)
 
     assert claims.family_owners("example/project") == [owner]
-    if released:
-        claims.release_family("example/project", candidate, 42)
-    else:
+    writes = github.writes
+    if raises:
         with pytest.raises(subprocess.CalledProcessError):
             claims.release_family("example/project", candidate, 42)
-    assert reads == ["git/commits/" + CLAIM_SHA]
-    assert writes == [("DELETE", "git/refs/heads/" + claims.family_name(candidate))]
+    else:
+        claims.release_family("example/project", candidate, 42)
+
+    assert refs.refs.get(name) == left
+    assert refs.reads == ["git/commits/" + CLAIM_SHA]
+    assert refs.deletes == [(name, CLAIM_SHA)]
+    assert github.writes == writes + 1
 
 
 @pytest.mark.parametrize("comment", [422, 502])
