@@ -90,7 +90,9 @@ roles:
               rdma2: {master: "127.0.0.1:26251", metadata: "http://127.0.0.1:26280/metadata"}
               rdma3: {master: "127.0.0.1:26351", metadata: "http://127.0.0.1:26380/metadata"}
   decode:
-    nodes: 1
+    nodes: 2
+    # Each decode takes GPUs 4-7 of a node of its own, local to rdma4-7.
+    gpu_indices: [4, 5, 6, 7]
     env:
       <<: *environment
       # aiter's TP MegaMoE needs legacy IPC in a host-network container.
@@ -106,8 +108,8 @@ roles:
       max-num-seqs: 256
       max-num-batched-tokens: 16384
       cudagraph-capture-sizes: '[1,2,3,4,5,6,7,8,10,12,14,16,20,24,28,32,40,48,56,64,80,96,112,128,144,160,176,192,208,224,240,256]'
-# Owner sizes keep each node's offloaded KV within 3 TB times its share of GPUs in use:
-# 1392 GiB (1495 GB) on the prefill node and 2000 GiB (2147 GB) on the decode node.
+# Each node runs 4 of its 8 GPUs, so its owners stay within 1.5 TB of offloaded KV:
+# 1392 GiB (1495 GB) on the prefill node and 1000 GiB (1074 GB) on each decode node.
 services:
   - &master
     name: mc-master-rdma0
@@ -185,6 +187,7 @@ services:
   - <<: *owner
     name: mc-owner-p-numa1-rdma3
     command: [python3, /app/ATOM/.github/scripts/atomesh/numa_exec.py, "1", mooncake_client, "--host={node_ip}", --port=26059, --master_server_address=127.0.0.1:26351, --metadata_server=http://127.0.0.1:26380/metadata, --protocol=rdma, --device_names=rdma3, --global_segment_size=236223201280, --local_buffer_size=0, --threads=4]
+  # Decode nodes keep their owners on NUMA 0, away from the decode on GPUs 4-7.
   - <<: *owner
     name: mc-owner-d-numa0-rdma0
     placement:
@@ -205,26 +208,6 @@ services:
     placement:
       node: decode
     command: [python3, /app/ATOM/.github/scripts/atomesh/numa_exec.py, "0", mooncake_client, "--host={node_ip}", --port=26055, "--master_server_address={head_ip}:26351", "--metadata_server=http://{head_ip}:26380/metadata", --protocol=rdma, --device_names=rdma3, --global_segment_size=268435456000, --local_buffer_size=0, --threads=4]
-  - <<: *owner
-    name: mc-owner-d-numa1-rdma0
-    placement:
-      node: decode
-    command: [python3, /app/ATOM/.github/scripts/atomesh/numa_exec.py, "1", mooncake_client, "--host={node_ip}", --port=26056, "--master_server_address={head_ip}:26051", "--metadata_server=http://{head_ip}:26080/metadata", --protocol=rdma, --device_names=rdma0, --global_segment_size=268435456000, --local_buffer_size=0, --threads=4]
-  - <<: *owner
-    name: mc-owner-d-numa1-rdma1
-    placement:
-      node: decode
-    command: [python3, /app/ATOM/.github/scripts/atomesh/numa_exec.py, "1", mooncake_client, "--host={node_ip}", --port=26057, "--master_server_address={head_ip}:26151", "--metadata_server=http://{head_ip}:26180/metadata", --protocol=rdma, --device_names=rdma1, --global_segment_size=268435456000, --local_buffer_size=0, --threads=4]
-  - <<: *owner
-    name: mc-owner-d-numa1-rdma2
-    placement:
-      node: decode
-    command: [python3, /app/ATOM/.github/scripts/atomesh/numa_exec.py, "1", mooncake_client, "--host={node_ip}", --port=26058, "--master_server_address={head_ip}:26251", "--metadata_server=http://{head_ip}:26280/metadata", --protocol=rdma, --device_names=rdma2, --global_segment_size=268435456000, --local_buffer_size=0, --threads=4]
-  - <<: *owner
-    name: mc-owner-d-numa1-rdma3
-    placement:
-      node: decode
-    command: [python3, /app/ATOM/.github/scripts/atomesh/numa_exec.py, "1", mooncake_client, "--host={node_ip}", --port=26059, "--master_server_address={head_ip}:26351", "--metadata_server=http://{head_ip}:26380/metadata", --protocol=rdma, --device_names=rdma3, --global_segment_size=268435456000, --local_buffer_size=0, --threads=4]
 sbatch_directives:
   cpus-per-task: "128"
   mem: "0"

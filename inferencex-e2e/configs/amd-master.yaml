@@ -1111,7 +1111,7 @@ minimaxm31flash-fp4-mi355x-atom-disagg-agentic-dspark:
   srt-recipe-dir: minimaxm31flash/atom/mi355x-fp4/agentx
   scenarios:
     agentic-coding:
-    # The prefill node (4 of 8 GPUs) may hold 1.5 TB of offloaded KV and the decode node (8 of 8) 3 TB; the Store's owners hold 1495 GB and 2147 GB.
+    # Each node runs 4 of its 8 GPUs and may hold 1.5 TB of offloaded KV; the Store's owners hold 1495 GB on the prefill node and 1074 GB on each decode node.
     - search-space:
       - spec-decoding: "mtp"
         conc-list: [ 240 ]
