@@ -284,6 +284,7 @@ def eval_gaps(
 # --- Check 18(g,h): removed points, dominance, and deltas -----------------------------
 
 REGRESSION_LIMIT = 0.10
+TRADEOFF_LIMIT = 0.05
 DASHBOARD_METRICS = {"tput_per_gpu": "max", **published_metrics.X_AXES}
 
 
@@ -293,10 +294,11 @@ def _dominates(a: dict, b: dict) -> bool:
 
 
 def _cover(point: dict, others: list[dict]) -> str | None:
-    """What covers a removed point: a dominating point, or the frontier segment over it.
+    """What covers a removed point: a dominating point, the frontier segment over it, or
+    a P90 interactivity trade.
 
     The segment is the straight line between the two adjacent non-dominated points that
-    bracket the point's interactivity. Nothing covers a point outside their range.
+    bracket the point's interactivity; no segment covers a point outside their range.
     """
     cover = next((other for other in others if _dominates(other, point)), None)
     if cover:
@@ -309,8 +311,41 @@ def _cover(point: dict, others: list[dict]) -> str | None:
     for low, high in itertools.pairwise(frontier):
         if low[x] < point[x] < high[x]:
             line = low[y] + (high[y] - low[y]) * (point[x] - low[x]) / (high[x] - low[x])
-            return f"between {low['label']} and {high['label']}" if line >= point[y] else None
-    return None
+            if line >= point[y]:
+                return f"between {low['label']} and {high['label']}"
+            break
+    return _tradeoff(point, others)
+
+
+def _tradeoff(point: dict, others: list[dict]) -> str | None:
+    """The fastest point that trades at most TRADEOFF_LIMIT less throughput for at least
+    TRADEOFF_LIMIT more P90 interactivity, and is no worse on E2E normalized interactivity
+    (the AgentX North Star axis) where the removed point has it, or None."""
+    p90, tput, north = "p90_intvty", "tput_per_gpu", "e2e_norm_intvty"
+    if not _positive(point.get(p90)):
+        return None
+    trades = [
+        other
+        for other in others
+        if _positive(other.get(p90))
+        and other[p90] >= (1 + TRADEOFF_LIMIT) * point[p90]
+        and other[tput] >= (1 - TRADEOFF_LIMIT) * point[tput]
+        and (
+            not _positive(point.get(north))
+            or (_positive(other.get(north)) and other[north] >= point[north])
+        )
+    ]
+    if not trades:
+        return None
+    best = max(trades, key=lambda other: other[tput])
+    return (
+        f"{best['label']} (P90 interactivity {_pct(point[p90], best[p90]):+.2f}%,"
+        f" tok/s/GPU {_pct(point[tput], best[tput]):+.2f}%)"
+    )
+
+
+def _positive(value: Any) -> bool:
+    return isinstance(value, int | float) and math.isfinite(value) and value > 0
 
 
 def dominance(before: list[dict], after: list[dict]) -> dict[str, Any]:
@@ -325,6 +360,9 @@ def dominance(before: list[dict], after: list[dict]) -> dict[str, Any]:
             raise ValueError(
                 f"Each point needs a label and positive tput_per_gpu and mean_intvty: {point}"
             )
+        for metric in ("p90_intvty", "e2e_norm_intvty"):
+            if point.get(metric) is not None and not _positive(point[metric]):
+                raise ValueError(f"{metric}, when given, must be positive: {point}")
     after_by_label = {point["label"]: point for point in after}
     removed = []
     for point in before:
@@ -419,6 +457,7 @@ def _measurement(row: dict) -> dict | None:
         return None
     return (
         values
+        | {"p90_intvty": published_metrics.interactivity(row, "p90")}
         | published_metrics.x_axes(row)
         | {"date": row.get("date"), "run_url": row.get("run_url")}
     )
@@ -483,7 +522,8 @@ def points_diff(base: dict, head: dict, ingested: list[Any], new_run: list[Any])
 
     Points match measurements by recipe fingerprint and concurrency. Base points use the
     ingested curve; head points prefer the PR's validated sweep, then the ingested curve.
-    A removed point passes only when the measured head frontier covers it. Re-tuned points
+    A removed point passes only when the measured head curve covers it by dominance, a
+    frontier segment, or a P90 interactivity trade. Re-tuned points
     report the change on each dashboard metric, and ``regressions`` lists every metric worse
     by more than REGRESSION_LIMIT in its better direction.
     """
@@ -862,7 +902,13 @@ def main(argv: list[str] | None = None) -> None:
     points.add_argument("--limit", type=int, default=25)
 
     dom = commands.add_parser("dominance", help="Check 18(g,h): removed-point dominance and deltas")
-    dom.add_argument("--input", type=Path, required=True, help='{"before": [...], "after": [...]}')
+    dom.add_argument(
+        "--input",
+        type=Path,
+        required=True,
+        help='{"before": [...], "after": [...]}; points take label, tput_per_gpu, mean_intvty'
+        " and optional p90_intvty and e2e_norm_intvty",
+    )
 
     al = commands.add_parser("golden-al", help="Check 11(b): expected simulated acceptance length")
     al.add_argument("--model", required=True, help="model prefix, e.g. qwen3.5")

@@ -195,9 +195,48 @@ def test_dominance_covers_points_under_the_head_frontier_segment(removed, covere
     assert report["removed"] == [{"label": removed["label"], "dominated_by": covered_by}]
 
 
+def p90(label, tput, intvty, p90_intvty, e2e_norm=None):
+    north = {"e2e_norm_intvty": e2e_norm} if e2e_norm else {}
+    return point(label, tput, intvty) | {"p90_intvty": p90_intvty} | north
+
+
+@pytest.mark.parametrize(
+    ("removed", "covered_by"),
+    [
+        (
+            p90("dep2 c256", 389350, 40.8, 37.8, 8.7),
+            "dep8 c512 (P90 interactivity +355.29%, tok/s/GPU -1.02%)",
+        ),
+        (p90("too fast", 410000, 40.8, 37.8), None),
+        (point("no p90", 389350, 40.8), None),
+        (p90("p90 not better", 389350, 40.8, 180.0), None),
+        (p90("p90 within noise", 389350, 40.8, 170.0), None),
+        (p90("north star worse", 389350, 40.8, 37.8, 41.0), None),
+        # Above the segment between c384 and c512: c384 trades for c512's P90 loss.
+        (
+            p90("above", 318000, 226.0, 190.0),
+            "dep8 c384 (P90 interactivity +6.11%, tok/s/GPU -4.64%)",
+        ),
+    ],
+)
+def test_dominance_accepts_a_bounded_p90_interactivity_trade(removed, covered_by):
+    after = [p90("dep8 c384", 303239, 227.8, 201.6, 58.7), p90("dep8 c512", 385392, 198.8, 172.1, 40.2)]
+    report = signoff_facts.dominance([removed], after)
+    assert report["removed"] == [{"label": removed["label"], "dominated_by": covered_by}]
+
+
+def test_dominance_treats_null_p90_as_absent():
+    report = signoff_facts.dominance(
+        [p90("a", 100, 10, None)], [p90("b", 200, 50, None) | {"e2e_norm_intvty": None}]
+    )
+    assert report["removed"] == [{"label": "a", "dominated_by": "b"}]
+
+
 def test_dominance_rejects_missing_metrics():
     with pytest.raises(ValueError, match="positive"):
         signoff_facts.dominance([point("a", 0, 50)], [])
+    with pytest.raises(ValueError, match="p90_intvty"):
+        signoff_facts.dominance([point("a", 10, 50) | {"p90_intvty": 0}], [])
 
 
 def matrix(points):
@@ -295,6 +334,19 @@ def test_points_diff_flags_undominated_removals_and_reports_retuned_deltas():
             "new": 17,
             "pct": -15.0,
         },
+    ]
+
+
+def test_points_diff_covers_a_removed_point_by_p90_interactivity_tradeoff():
+    base = matrix([gen("x", 2, 256, "dep2"), gen("x", 8, 512, "dep8")])
+    head = matrix([gen("x", 8, 512, "dep8")])
+    # P90 interactivity is 1 / P90 ITL for AgentX: 25 before, 100 after.
+    ingested = [measured("dep2", 256, 1000, 40, p90_itl=0.04, p90_e2el=60)]
+    new_run = [measured("dep8", 512, 980, 200, "2026-10-22", p90_itl=0.01, p90_e2el=50)]
+    [change] = signoff_facts.points_diff(base, head, ingested, new_run)
+    assert change["undominated_removed"] == []
+    assert [item["dominated_by"] for item in change["removed"]] == [
+        "x tp8 ep1 dpaFalse conc 512 (P90 interactivity +300.00%, tok/s/GPU -2.00%)"
     ]
 
 

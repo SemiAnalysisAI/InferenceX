@@ -1032,11 +1032,18 @@ A removed sweep point is allowed only when it was not on the combined Pareto fro
 or the measured head curve covers it: a head point dominates it in both `tput_per_gpu`
 and `mean_intvty`, or it lies on or under the straight line between the two adjacent
 non-dominated head points whose `mean_intvty` brackets its own (no extrapolation past
-the head's range). `dominated_by` names the point or segment. Per config key,
+the head's range). Failing both, a head point also covers it by trading at most 5%
+(`TRADEOFF_LIMIT`) of `tput_per_gpu` for at least 5% more P90 interactivity
+(`p90_intvty`: for AgentX 1 / P90 full-response ITL, for a fixed sequence the published
+P90 interactivity), provided it is no worse on P90 E2E normalized interactivity (the
+AgentX North Star axis, `e2e_norm_intvty`) where the removed point has one. A point
+without `p90_intvty` is never covered by a trade. `dominated_by` names the point,
+segment, or trade (with both deltas). Per config key,
 `check_18g_points` lists `undominated_removed` (FAIL, unless head-point measurements
 the facts missed cover them) and `unmeasured_removed`. For unmeasured
 points, take measurements from the most recent sweep run that measured them
-(`gh run download`) and run `signoff_facts dominance`. Points with the same shape and concurrency but a new
+(`gh run download`) and run `signoff_facts dominance`, passing `p90_intvty` and
+`e2e_norm_intvty` for the trade rule. Points with the same shape and concurrency but a new
 recipe fingerprint are re-tuned, not removed; they appear under `retuned_deltas`.
 
 ### (h) Dashboard metric regressions (WARN)
