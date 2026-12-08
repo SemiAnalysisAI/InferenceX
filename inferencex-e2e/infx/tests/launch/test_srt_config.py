@@ -393,6 +393,7 @@ def test_the_agentx_client_measures_power_exactly_when_the_launcher_collects_it(
     assert (port, *switches) == expected
 
 
+@pytest.mark.repo_data
 @pytest.mark.parametrize("block", ["telemetry-dcgm.yaml", "telemetry-native.yaml"])
 def test_the_agentx_clients_result_dir_opens_its_power_window_in_srt_slurms_log_mount(
     tmp_path, monkeypatch, block

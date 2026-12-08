@@ -144,6 +144,7 @@ def test_agentx_fragments_are_composed_and_bound_to_the_point(point):
         select_recipe(f"{path}:base", agentic)
 
 
+@pytest.mark.repo_data
 def test_the_agentx_clients_result_dir_opens_its_power_window_in_srt_slurms_log_mount(
     point, tmp_path, monkeypatch
 ):
