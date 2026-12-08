@@ -17,6 +17,7 @@ from .discovery import family_prefixes
 from .github import STATE_ERRORS
 from .models import (
     ASSET_REASONS,
+    BOT,
     DATASET_PROVENANCE_UNAVAILABLE,
     INFRA_REASONS,
     LIMIT_REASONS,
@@ -39,8 +40,6 @@ UNDATED_IMAGE_HOLD_DAYS = 7
 DATED_TAG = re.compile(r"(?<!\d)20\d\d(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])(?!\d)")
 INFRA_BACKOFF_HOURS = 48
 INFRA_BACKOFF_OUTCOMES = 2
-
-
 BASELINE_HOLD_REASONS = frozenset({"baseline-point-mismatch", DATASET_PROVENANCE_UNAVAILABLE})
 HISTORY_READERS = 8
 
@@ -102,7 +101,6 @@ def recent_candidate_outcomes(repository: str, cooldown_hours: int) -> History:
     without the holds would retry held candidates.
     """
     from .lifecycle import WAKE_TITLE, WAVE_HOURS, resume_parent
-    from .models import BOT
     from .parking import MAX_SESSIONS
 
     def artifacts(run_id: int) -> list[dict]:
@@ -140,26 +138,7 @@ def recent_candidate_outcomes(repository: str, cooldown_hours: int) -> History:
             listings = dict(zip(ordered, pool.map(artifacts, ordered), strict=True))
         except STATE_ERRORS as error:
             raise ReadError("candidate-history-unavailable") from error
-        sessions: dict[str, dict[int, tuple[dict, int]]] = {}
-        for run_id in ordered:
-            for artifact in listings[run_id]:
-                try:
-                    match = re.fullmatch(
-                        r"klaud-candidate-([0-9a-f]{16}-[0-9a-f]{16})", artifact["name"]
-                    )
-                    if (
-                        not match
-                        or artifact.get("expired", True)
-                        or utc(artifact["created_at"]) < window
-                    ):
-                        continue
-                    sessions.setdefault(match[1], {})[artifact["id"]] = (artifact, run_id)
-                except (AttributeError, KeyError, TypeError, ValueError):
-                    continue
-        ranked = {
-            candidate: [found[artifact_id] for artifact_id in sorted(found, reverse=True)]
-            for candidate, found in sessions.items()
-        }
+        ranked = ranked_sessions(ordered, listings, window)
         latest = {candidate: found[0] for candidate, found in ranked.items()}
         deferring = [
             (created, run_id)
@@ -193,34 +172,10 @@ def recent_candidate_outcomes(repository: str, cooldown_hours: int) -> History:
             if label in REPEAT_HOLD_OUTCOMES and len(ranked[candidate]) > 1
         ]
         previous = dict(zip(repeats, pool.map(previous_outcome, repeats), strict=True))
-        result: dict[str, str | None] = {}
-        held_images: dict[str, datetime] = {}
-        held_families: set[str] = set()
-        planned_labels: dict[int, dict[str, str]] = {}
-        for (candidate, (artifact, run_id)), (label, phase) in zip(
-            latest.items(), outcomes.values(), strict=True
-        ):
-            created = utc(artifact["created_at"])
-            if label == "already-updated":
-                image = candidate.split("-", 1)[1]
-                held_images[image] = max(held_images.get(image, created), created)
-            if label in INFRA_REASONS and now - created < timedelta(hours=INFRA_BACKOFF_HOURS):
-                planned_labels.setdefault(plans[run_id], {})[candidate] = label
-            if now - created >= hold(label, phase, previous.get(candidate), cooldown_hours):
-                continue
-            result[candidate] = label
-            if label in LIMIT_REASONS:
-                held_families.add(candidate.split("-", 1)[0])
-            if label in PAUSED_WEIGHTS or label in LIMIT_REASONS:
-                planned_labels.setdefault(plans[run_id], {})[candidate] = label
-        for created, run_id in deferring:
-            reasons = records[run_id][0].get("baseline-deferral-reasons", {})
-            result.update(
-                (candidate, reason)
-                for candidate, reason in reasons.items()
-                if reason in BASELINE_HOLD_REASONS
-                and (candidate not in latest or utc(latest[candidate][0]["created_at"]) <= created)
-            )
+        recent, held_images, held_families, planned_labels = session_holds(
+            latest, outcomes, previous, plans, now, cooldown_hours
+        )
+        recent.update(baseline_holds(deferring, records, latest))
         unlisted = [plan_run for plan_run in planned_labels if plan_run not in listings]
         try:
             listings.update(zip(unlisted, pool.map(artifacts, unlisted), strict=True))
@@ -246,12 +201,100 @@ def recent_candidate_outcomes(repository: str, cooldown_hours: int) -> History:
             elif label in LIMIT_REASONS:
                 held_families.update(family_prefixes(planned["family"]))
     return History(
-        recent=result,
+        recent=recent,
         paused_weights=paused_weights,
         held_images=held_images,
         infra_clusters={cluster for cluster, n in infra.items() if n >= INFRA_BACKOFF_OUTCOMES},
         held_families=held_families,
     )
+
+
+def ranked_sessions(
+    ordered: list[int], listings: dict[int, list[dict]], window: datetime
+) -> dict[str, list[tuple[dict, int]]]:
+    """Each candidate's unexpired session artifacts since ``window``, newest first.
+
+    ``ordered`` lists the planner runs whose artifact ``listings`` count; each artifact comes
+    with the run that uploaded it. Malformed artifacts are skipped.
+    """
+    sessions: dict[str, dict[int, tuple[dict, int]]] = {}
+    for run_id in ordered:
+        for artifact in listings[run_id]:
+            try:
+                match = re.fullmatch(
+                    r"klaud-candidate-([0-9a-f]{16}-[0-9a-f]{16})", artifact["name"]
+                )
+                if (
+                    not match
+                    or artifact.get("expired", True)
+                    or utc(artifact["created_at"]) < window
+                ):
+                    continue
+                sessions.setdefault(match[1], {})[artifact["id"]] = (artifact, run_id)
+            except (AttributeError, KeyError, TypeError, ValueError):
+                continue
+    return {
+        candidate: [found[artifact_id] for artifact_id in sorted(found, reverse=True)]
+        for candidate, found in sessions.items()
+    }
+
+
+def session_holds(
+    latest: dict[str, tuple[dict, int]],
+    outcomes: dict[str, tuple[str | None, str | None]],
+    previous: dict[str, str | None],
+    plans: dict[int, int],
+    now: datetime,
+    cooldown_hours: int,
+) -> tuple[dict[str, str | None], dict[str, datetime], set[str], dict[int, dict[str, str]]]:
+    """What each candidate's newest session outcome holds at ``now``.
+
+    Returns the held candidates with their labels, the already-updated images with their
+    newest time, the family prefixes a cluster time limit holds, and by planner run the labels
+    whose planned candidates pause weights, back off clusters or hold their curve.
+    """
+    recent: dict[str, str | None] = {}
+    held_images: dict[str, datetime] = {}
+    held_families: set[str] = set()
+    planned_labels: dict[int, dict[str, str]] = {}
+    for (candidate, (artifact, run_id)), (label, phase) in zip(
+        latest.items(), outcomes.values(), strict=True
+    ):
+        created = utc(artifact["created_at"])
+        if label == "already-updated":
+            image = candidate.split("-", 1)[1]
+            held_images[image] = max(held_images.get(image, created), created)
+        if label in INFRA_REASONS and now - created < timedelta(hours=INFRA_BACKOFF_HOURS):
+            planned_labels.setdefault(plans[run_id], {})[candidate] = label
+        if now - created >= hold(label, phase, previous.get(candidate), cooldown_hours):
+            continue
+        recent[candidate] = label
+        if label in LIMIT_REASONS:
+            held_families.add(candidate.split("-", 1)[0])
+        if label in PAUSED_WEIGHTS or label in LIMIT_REASONS:
+            planned_labels.setdefault(plans[run_id], {})[candidate] = label
+    return recent, held_images, held_families, planned_labels
+
+
+def baseline_holds(
+    deferring: list[tuple[datetime, int]],
+    records: dict[int, tuple[dict, list[dict]]],
+    latest: dict[str, tuple[dict, int]],
+) -> dict[str, str]:
+    """The candidates a recent wave deferred for a BASELINE_HOLD_REASONS reason, by reason.
+
+    A candidate with a session that started after that wave is no longer held.
+    """
+    held = {}
+    for created, run_id in deferring:
+        reasons = records[run_id][0].get("baseline-deferral-reasons", {})
+        held.update(
+            (candidate, reason)
+            for candidate, reason in reasons.items()
+            if reason in BASELINE_HOLD_REASONS
+            and (candidate not in latest or utc(latest[candidate][0]["created_at"]) <= created)
+        )
+    return held
 
 
 def plan_record(repository: str, artifacts: list[dict]) -> tuple[dict, list[dict]]:
@@ -346,8 +389,6 @@ def maintainer_closed_families(repository: str, now: datetime) -> tuple[set[str]
     the pool and names its candidate among the requeued ones. Closed PRs are read newest-updated
     first until the window ends.
     """
-    from .models import BOT
-
     cutoff = now - timedelta(days=MAINTAINER_CLOSE_HOLD_DAYS)
     held = set()
     requeued = set()
