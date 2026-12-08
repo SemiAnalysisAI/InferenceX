@@ -1118,7 +1118,8 @@ dsv41flash-fp4-mi355x-atom-agentic-dspark:
       - { gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true, kv-offloading: dram, kv-offload-backend: { name: mooncake, version: "206d6340a8b578f44519ccef90bdbfe8483d0231" }, spec-decoding: draft_model, conc-list: [128, 256, 384, 512], srt-recipe: 'agentic.yaml:override_dep8_*' }
 
 glm5.3-fp4-mi355x-sglang-agentic-mtp:
-  image: lmsysorg/sglang-rocm:v1.0.0-rocm724-mi35x-20261202
+  # Dated nightly: this Quark checkpoint needs sgl-project/sglang#40776, which v0.5.22 predates.
+  image: lmsysorg/sglang-rocm:v0.5.22-rocm10-mi35x-20261025@sha256:bb3370918fb7fc4adce40d4192e61ad7dbccbc8159e2f6063318120d0bc0e949
   model: amd/GLM-5.3-Quark-MXFP4-AttnFP8
   model-prefix: glm5.3
   runner: cluster:mi355x-amds
@@ -1129,8 +1130,7 @@ glm5.3-fp4-mi355x-sglang-agentic-mtp:
   scenarios:
     agentic-coding:
     - search-space:
-      - { gpus-per-worker: 4, tp: 4, ep: 4, kv-offloading: dram, kv-offload-backend: { name: hicache }, conc-list: [4, 8, 10, 12, 14], spec-decoding: mtp, srt-recipe: agentic.yaml }
-      - { gpus-per-worker: 4, tp: 4, ep: 4, dcp-size: 4, kv-offloading: dram, kv-offload-backend: { name: hicache }, conc-list: [16, 24, 32, 40, 48], spec-decoding: mtp, srt-recipe: agentic.yaml }
+      - { gpus-per-worker: 4, tp: 4, ep: 4, kv-offloading: dram, kv-offload-backend: { name: hicache }, conc-list: [4, 8, 10, 12, 14, 16, 20], spec-decoding: mtp, srt-recipe: agentic.yaml }
       - { gpus-per-worker: 8, tp: 8, ep: 1, kv-offloading: none, conc-list: [1, 2, 4], spec-decoding: mtp, srt-recipe: agentic.yaml }
 
 # The golden acceptance curve is the GLM-5.3 NVFP4 SGLang curve in
