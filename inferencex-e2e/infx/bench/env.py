@@ -51,7 +51,6 @@ def parse_positive_int(name: str, value: str) -> int:
     return int(value)
 
 
-KV_OFFLOAD_POOL_SIZE = {"dram": "KV_OFFLOAD_DRAM_SIZE", "nvme": "KV_OFFLOAD_NVME_SIZE"}
 SIZE_UNITS = {"GB": 10**9, "GiB": 2**30, "TB": 10**12, "TiB": 2**40}
 
 

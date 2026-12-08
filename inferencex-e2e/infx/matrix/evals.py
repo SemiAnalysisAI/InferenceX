@@ -3,7 +3,15 @@ from collections.abc import Callable, Collection
 from pathlib import Path
 from typing import Literal
 
-from infx.point import EVAL_FIELDS, freeze, is_agentic, is_multinode, is_video, row_concs
+from infx.point import (
+    EVAL_FIELDS,
+    freeze,
+    is_agentic,
+    is_multinode,
+    is_video,
+    offloads_kv,
+    row_concs,
+)
 
 from .fingerprint import engine_environment
 from .rows import row_keys, seq_len_stoi
@@ -139,7 +147,7 @@ def drop_app_colliding_evals(rows: list[dict]) -> list[dict]:
     claimed: set[tuple] = set()
     candidates = sorted(
         (row for row in rows if row.get("run-eval")),
-        key=lambda row: row.get("kv-offloading", "none") != "none",
+        key=offloads_kv,
     )
     for row in candidates:
         concs = _eval_concs(row)

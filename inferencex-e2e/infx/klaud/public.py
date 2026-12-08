@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from infx.point import hardware_family, is_agentic, row_concs
+from infx.point import hardware_family, is_agentic, offloads_kv, row_concs
 
 from .models import (
     identity,
@@ -33,7 +33,7 @@ def public_point(entry: dict) -> dict:
         "benchmark_type": "agentic_traces" if agentic else "single_turn",
         "isl": None if agentic else entry["isl"],
         "osl": None if agentic else entry["osl"],
-        "offload_mode": "on" if entry.get("kv-offloading", "none") != "none" else "off",
+        "offload_mode": "on" if offloads_kv(entry) else "off",
         "conc": int(entry["conc"]),
         "image": normalized_image(entry["image"]),
     }

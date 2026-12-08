@@ -19,7 +19,13 @@ from infx.bench.agentic.replay import (
     replay_argv,
 )
 from infx.bench.agentic.venv import Runtime, reexec
-from infx.point import AGENTIC_CODING, POWER_FLAGS
+from infx.point import (
+    AGENTIC_CODING,
+    KV_OFFLOAD_POOL_SIZE,
+    POWER_FLAGS,
+    kv_pool_allowed,
+    kv_tiers,
+)
 
 REQUIRED = (
     "RESULT_DIR",
@@ -106,11 +112,11 @@ def _validate_kv_offload(env: Mapping[str, str], *, require_pools: bool) -> None
         raise inputs.InputError(
             f"unsupported KV_OFFLOADING value {mode!r} (expected one of: none, dram, nvme, dram-nvme)"
         )
-    tiers = set(mode.split("-")) if mode != "none" else set()
-    for tier, name in inputs.KV_OFFLOAD_POOL_SIZE.items():
+    tiers = kv_tiers(mode)
+    for tier, name in KV_OFFLOAD_POOL_SIZE.items():
         value = env.get(name)
         if value:
-            if tier not in tiers and not (tier == "dram" and "nvme" in tiers):
+            if not kv_pool_allowed(tier, tiers):
                 raise inputs.InputError(
                     f"{name} must be empty when KV_OFFLOADING={mode}: the point does not "
                     f"offload to {tier}"
