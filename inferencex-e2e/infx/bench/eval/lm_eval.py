@@ -34,7 +34,7 @@ GPQA_TIMEOUT_S = "7200"
 GPQA_MERGED_KEYS = ("results", "configs", "n-samples", "versions", "higher_is_better")
 # EXPERIMENT (not for merge): one lm-eval call with --tasks gsm8k,gpqa_diamond at
 # COMBINED_CONC_MULT x the eval concurrency. 0 keeps the PR's two concurrent calls.
-COMBINED_CONC_MULT = 1
+COMBINED_CONC_MULT = 2
 
 
 def _run_combined(ctx: EvalContext, gsm8k_max_tokens: int) -> EvalOutcome:
