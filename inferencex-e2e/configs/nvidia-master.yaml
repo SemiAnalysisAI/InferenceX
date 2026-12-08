@@ -5899,7 +5899,7 @@ kimik3.1-fp4-b300-vllm-agentic-dspark:
       - { gpus-per-worker: 8, tp: 8, ep: 8, dcp-size: 8, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: vllm-simple }, conc-list: [48, 64], srt-recipe: agentic-ep.yaml }
 
 kimik3.1-fp4-b300-dynamo-vllm-agentic-dspark-mooncake-dcp8-disagg:
-  image: vllm/vllm-openai:kimi-k31-mc-dbbc9e3@sha256:0507dd0ba274bdb5bb8223f3248c0772db2a9517cfd1c06f132ec2989713635e
+  image: vllm/vllm-openai:kimi-k31-mc-f4c9618@sha256:01257a77db1a749f97a542431d40c89cbec750c2f1585282e5975b4872ea7b19
   model: moonshotai/Kimi-K3.1-Pro
   model-prefix: kimik3.1
   runner: cluster:b300-dsxe
@@ -5938,7 +5938,7 @@ kimik3.1-fp4-b300-dynamo-vllm-agentic-dspark-mooncake-dcp8-disagg:
       - spec-decoding: mtp
         kv-offloading: dram
         kv-offload-backend: { name: mooncake, version: 0.3.14 }
-        conc-list: [64]
+        conc-list: [48, 64]
         srt-recipe: disagg-variants.yaml:override_1p2d
         eval-srt-recipe: disagg-variants.yaml:override_1p2d_eval
         power: true
@@ -5964,6 +5964,56 @@ kimik3.1-fp4-b300-dynamo-vllm-agentic-dspark-mooncake-dcp8-disagg:
         power: true
         prefill: { num-worker: 4, gpus-per-worker: 8, tp: 8, dcp-size: 8, ep: 8, dp-attn: false }
         decode: { num-worker: 5, gpus-per-worker: 8, tp: 8, dcp-size: 8, ep: 1, dp-attn: false }
+      - spec-decoding: mtp
+        kv-offloading: dram
+        kv-offload-backend: { name: mooncake, version: 0.3.14 }
+        conc-list: [190]
+        srt-recipe: disagg-variants.yaml:override_2p5d_kv98
+        eval-srt-recipe: disagg-variants.yaml:override_2p5d_kv98_eval
+        power: true
+        prefill: { num-worker: 2, gpus-per-worker: 8, tp: 8, dcp-size: 8, ep: 8, dp-attn: false }
+        decode: { num-worker: 5, gpus-per-worker: 8, tp: 8, dcp-size: 8, ep: 1, dp-attn: false }
+      - spec-decoding: mtp
+        kv-offloading: dram
+        kv-offload-backend: { name: mooncake, version: 0.3.14 }
+        conc-list: [64]
+        srt-recipe: disagg-variants.yaml:override_1p5d_k5_seqs3
+        eval-srt-recipe: disagg-variants.yaml:override_1p5d_k5_seqs3_eval
+        power: true
+        prefill: { num-worker: 1, gpus-per-worker: 8, tp: 8, dcp-size: 8, ep: 8, dp-attn: false }
+        decode: { num-worker: 5, gpus-per-worker: 8, tp: 8, dcp-size: 8, ep: 1, dp-attn: false }
+      - spec-decoding: mtp
+        kv-offloading: dram
+        kv-offload-backend: { name: mooncake, version: 0.3.14 }
+        conc-list: [56]
+        srt-recipe: disagg-variants.yaml:override_1p5d_k5_seqs2
+        eval-srt-recipe: disagg-variants.yaml:override_1p5d_k5_seqs2_eval
+        power: true
+        prefill: { num-worker: 1, gpus-per-worker: 8, tp: 8, dcp-size: 8, ep: 8, dp-attn: false }
+        decode: { num-worker: 5, gpus-per-worker: 8, tp: 8, dcp-size: 8, ep: 1, dp-attn: false }
+
+kimik3.1-fp4-b300-dynamo-vllm-agentic-dspark-mooncake-agg:
+  image: vllm/vllm-openai:kimi-k31-mc-f4c9618@sha256:01257a77db1a749f97a542431d40c89cbec750c2f1585282e5975b4872ea7b19
+  model: moonshotai/Kimi-K3.1-Pro
+  model-prefix: kimik3.1
+  runner: cluster:b300-dsxe
+  precision: fp4
+  framework: dynamo-vllm
+  router: { name: dynamo-router, version: 229be5cff1156859b0e3e43b598ee800b2f81ccc }
+  multinode: true
+  disagg: false
+  srt-recipe-dir: kimik3.1/vllm/b300-fp4/agentx
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - spec-decoding: mtp
+        kv-offloading: dram
+        kv-offload-backend: { name: mooncake, version: 0.3.14 }
+        conc-list: [25]
+        srt-recipe: agg-variants.yaml:override_agg4
+        eval-srt-recipe: agg-variants.yaml:override_agg4_eval
+        power: true
+        worker: { num-worker: 4, gpus-per-worker: 8, tp: 8, dcp-size: 8, ep: 1, dp-attn: false }
 
 dsv41flash-fp4-b200-vllm-agentic-dspark:
   image: vllm/vllm-openai:cu134-nightly-40941f2c4ba96fba0a7e282a5355e89cd74d9ac5@sha256:13e92fcd97268013d13d07fb97d80803227cf0beae0161f8dce95a8200eaafb0
