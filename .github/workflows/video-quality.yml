@@ -66,7 +66,7 @@ jobs:
           [[ "$artifacts" != "[]" ]] || echo "Run $RUN_ID has no h3-results artifacts; nothing to score."
 
   score:
-    name: Score ${{ matrix.model }} clips against references
+    name: Score ${{ matrix.workload }} clips against references
     needs: find
     if: needs.find.outputs.artifacts != '[]'
     runs-on: ubuntu-latest
@@ -77,11 +77,25 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Each descriptor scores only bundles of its model (and of its GPUs when it lists
-        # `hardware`); the artifact name is what the app reads.
+        # Each descriptor scores only bundles of its spec and set (and of its GPUs when it lists
+        # `hardware`). The artifact name is what the app reads: the descriptor's name with
+        # `-quality`, except `h3-quality`, which the app already stores under that name.
         include:
-          - { model: MiniMax-H3, descriptor: h3-v2.json, artifact: h3-quality }
-          - { model: Wan2.2 Hopper, descriptor: wan22-hopper.json, artifact: wan22-hopper-quality }
+          - workload: h3-v2 release-v1
+            descriptor: h3-v2.json
+            artifact: h3-quality
+          - workload: h3-v2 release-v2
+            descriptor: h3-v2-release-v2.json
+            artifact: h3-v2-release-v2-quality
+          - workload: wan22 release-v1 Hopper
+            descriptor: wan22-hopper.json
+            artifact: wan22-hopper-quality
+          - workload: wan22-v2 release-v1 Hopper
+            descriptor: wan22-v2-hopper.json
+            artifact: wan22-v2-hopper-quality
+          - workload: wan22-v2 release-v1 Blackwell
+            descriptor: wan22-v2-blackwell.json
+            artifact: wan22-v2-blackwell-quality
     env:
       DESCRIPTOR: ${{ matrix.descriptor }}
     steps:
