@@ -5598,8 +5598,7 @@ dsv41flash-fp4-h100-vllm-agentic-dspark:
       - { gpus-per-worker: 8, tp: 8, kv-offloading: none, spec-decoding: mtp, conc-list: [1, 2, 4, 8, 16, 20, 24, 28], srt-recipe: agentic.yaml }
 
 dsv41flash-fp4-a100-vllm-agentic-dspark:
-  # vLLM main has no SM80 path for this model until vllm-project/vllm#66497 merges.
-  image: ghcr.io/semianalysisai/vllm-openai:pr66497-0fe642ac
+  image: vllm/vllm-openai:nightly-f07ca06331e194be6b7ef56504f38a0f258535ee@sha256:7678c1f0bd1f042e0b9e8069dfa91005dc75c649e4352f540698aa0e4fc05f1d
   model: deepseek-ai/DeepSeek-V4.1-Flash
   model-prefix: dsv41flash
   runner: cluster:a100-cw
