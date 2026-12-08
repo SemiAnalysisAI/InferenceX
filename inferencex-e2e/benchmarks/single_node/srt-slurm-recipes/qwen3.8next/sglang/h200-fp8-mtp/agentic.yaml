@@ -26,6 +26,7 @@ base:
         linear-attn-prefill-backend: flashinfer
         linear-attn-decode-backend: flashinfer
         mamba-ssm-dtype: float32
+        hybrid-cache-checkpoints-level: 3  # SGLang 1.0 defaults to 2 (one cached state per path); 3 keeps the v0.5.23 every-chunk checkpoints
         speculative-algorithm: NEXTN
         speculative-num-steps: 3
         speculative-eagle-topk: 1
