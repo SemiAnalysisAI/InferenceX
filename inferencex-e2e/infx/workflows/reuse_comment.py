@@ -6,18 +6,21 @@ the bot also posts one warning comment per request and run; reuse still proceeds
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import sys
-from pathlib import Path
 from typing import Any
 
 from infx import github
 
-from . import reuse
+from . import actions, reuse, sweep_runs
 
 BOT_STATUS = ("+1", "-1")
+
+
+def edited(left: dict[str, Any], right: dict[str, Any]) -> bool:
+    """Return True if two payloads of one comment differ in body or edit time."""
+    return any(left.get(key) != right.get(key) for key in ("body", "updated_at"))
 
 
 def warn_outside_pr(
@@ -30,13 +33,9 @@ def warn_outside_pr(
 ) -> None:
     """Post a warning comment once for a reuse source outside the PR."""
     marker = f"<!-- reuse-outside-pr request={comment['id']} run={run['id']} -->"
-    comments = github.paginate(repo, f"/issues/{pr_number}/comments", token, "")
-    if any(
-        c.get("user", {}).get("login") == "github-actions[bot]" and marker in str(c.get("body"))
-        for c in comments
-    ):
+    if actions.bot_comment(github.paginate(repo, f"/issues/{pr_number}/comments", token), marker):
         return
-    source_pr = reuse.run_pr_number(repo, run, token)
+    source_pr = sweep_runs.run_pr_number(repo, run, token)
     origin_en = f"from PR #{source_pr}, " if source_pr else ""
     origin_zh = f"来自 PR #{source_pr}，" if source_pr else ""
     body = (
@@ -68,12 +67,17 @@ def acknowledge(repo: str, event: dict[str, Any], token: str) -> int:
     pr_number = int(event["issue"]["number"])
     comment_id = int(event["comment"]["id"])
     comment_path = f"/issues/comments/{comment_id}"
+
+    def react(content: str | None) -> None:
+        """Set the bot's status reaction on the request comment, or clear it with None."""
+        github.set_comment_reaction(
+            repo, comment_id, token, content, collection="issues", replace=BOT_STATUS
+        )
+
     comment = github.api(repo, comment_path, token)
-    if any(comment.get(key) != event["comment"].get(key) for key in ("body", "updated_at")):
+    if edited(comment, event["comment"]):
         return 0
-    github.set_comment_reaction(
-        repo, comment_id, token, None, collection="issues", replace=BOT_STATUS
-    )
+    react(None)
     body = str(comment.get("body") or "")
     if not command_pattern.search(body):
         return 0
@@ -92,24 +96,20 @@ def acknowledge(repo: str, event: dict[str, Any], token: str) -> int:
         if pr.get("state") != "open":
             raise RuntimeError(f"PR #{pr_number} is not open.")
         run = reuse.resolve_reusable_run(repo, "run-sweep.yml", pr_number, pr, token, pinned_run_id)
-        head_sha = reuse.source_head_sha(repo, run, token)
-        outside_pr = head_sha not in reuse.pr_commit_shas(repo, pr_number, token)
+        head_sha = sweep_runs.source_head_sha(repo, run, token)
+        outside_pr = head_sha not in sweep_runs.pr_commit_shas(repo, pr_number, token)
 
         latest = github.api(repo, comment_path, token)
         selected, _ = reuse.find_reuse_request(repo, pr_number, token, "/reuse-sweep-run")
         if (
-            any(latest.get(key) != comment.get(key) for key in ("body", "updated_at"))
+            edited(latest, comment)
             or selected is None
             or selected.get("id") != comment_id
-            or any(selected.get(key) != comment.get(key) for key in ("body", "updated_at"))
+            or edited(selected, comment)
         ):
-            github.set_comment_reaction(
-                repo, comment_id, token, None, collection="issues", replace=BOT_STATUS
-            )
+            react(None)
             return 0
-        github.set_comment_reaction(
-            repo, comment_id, token, "+1", collection="issues", replace=BOT_STATUS
-        )
+        react("+1")
         message = f"Reuse accepted / 复用请求已接受: PR #{pr_number}, run {run['id']} ({run['conclusion']})."
         if outside_pr:
             try:
@@ -123,17 +123,13 @@ def acknowledge(repo: str, event: dict[str, Any], token: str) -> int:
         code = 0
     except Exception as exc:  # noqa: BLE001
         latest = github.api(repo, comment_path, token)
-        if any(latest.get(key) != comment.get(key) for key in ("body", "updated_at")):
+        if edited(latest, comment):
             return 0
-        github.set_comment_reaction(
-            repo, comment_id, token, "-1", collection="issues", replace=BOT_STATUS
-        )
+        react("-1")
         message = f"Reuse rejected / 复用请求未接受: {exc}"
         code = 1
     print(message)
-    if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
-        with open(summary, "a", encoding="utf-8") as handle:
-            handle.write(message + "\n")
+    actions.append_summary(message + "\n")
     return code
 
 
@@ -142,11 +138,8 @@ def main() -> int:
 
     Raises RuntimeError if no GitHub token is set.
     """
-    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
-    if not token:
-        raise RuntimeError("GH_TOKEN or GITHUB_TOKEN is required")
-    event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
-    return acknowledge(os.environ["GITHUB_REPOSITORY"], event, token)
+    token = actions.token()
+    return acknowledge(os.environ["GITHUB_REPOSITORY"], actions.event(), token)
 
 
 if __name__ == "__main__":

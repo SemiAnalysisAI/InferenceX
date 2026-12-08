@@ -2,17 +2,14 @@
 
 from __future__ import annotations
 
-import json
 import os
 import re
-import sys
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any, NoReturn
 
 from infx import github
 
-from . import reuse, sweep_runs
+from . import actions, reuse, sweep_runs
 
 COMMAND_SPACE = "\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
 
@@ -153,9 +150,7 @@ def request(repo: str, event: dict[str, Any], token: str) -> dict[str, str] | No
 
     def reject(reason: str, comment: str) -> NoReturn:
         """Post comment on the PR and raise RuntimeError with reason."""
-        github.api(
-            repo, f"/issues/{pr_number}/comments", token, method="POST", data={"body": comment}
-        )
+        actions.write_comment(repo, pr_number, comment, token)
         raise RuntimeError(reason)
 
     body = event["comment"]["body"]
@@ -227,18 +222,13 @@ def request(repo: str, event: dict[str, Any], token: str) -> dict[str, str] | No
 
 def main() -> None:
     """Handle the comment event from the environment and append staging outputs to GITHUB_OUTPUT."""
-    event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+    event = actions.event()
     outputs = request(os.environ["GITHUB_REPOSITORY"], event, os.environ["GH_TOKEN"])
     if outputs is None:
         print("Comment is not a staging request; skipping.")
         return
-    with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as handle:
-        handle.writelines(f"{key}={value}\n" for key, value in outputs.items())
+    actions.write_outputs(os.environ["GITHUB_OUTPUT"], outputs)
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except RuntimeError as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        sys.exit(1)
+    actions.run_step(main)

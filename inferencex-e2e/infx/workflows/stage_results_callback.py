@@ -2,15 +2,12 @@
 
 from __future__ import annotations
 
-import json
 import os
 import re
-import sys
-from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, quote, urlsplit
 
-from infx import github
+from . import actions
 
 APP_REPOSITORY = os.environ.get("APP_REPO") or "SemiAnalysisAI/InferenceX-app"
 INFERENCE_PATH = "/infx/inference"
@@ -111,8 +108,7 @@ def report(
         body = (
             f"@{requester} staging run {run_id} failed. [Inspect the staging workflow]({app_url})."
         )
-    path = f"/issues/comments/{comment_id}" if comment_id else f"/issues/{pr_number}/comments"
-    github.api(repo, path, token, method="PATCH" if comment_id else "POST", data={"body": body})
+    actions.write_comment(repo, pr_number, body, token, comment_id)
 
 
 def main() -> None:
@@ -120,7 +116,7 @@ def main() -> None:
     staging_site = os.environ.get("STAGING_APP_URL")
     if not staging_site:
         raise RuntimeError("STAGING_APP_URL must be set to the app's staging site origin")
-    event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+    event = actions.event()
     report(
         os.environ["GITHUB_REPOSITORY"],
         event,
@@ -131,8 +127,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except RuntimeError as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        sys.exit(1)
+    actions.run_step(main)

@@ -1,17 +1,16 @@
 from __future__ import annotations
 
 import base64
-import json
 import os
 import re
-from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
 from codeowners import CodeOwners
 
 from infx import github
-from infx.workflows.reuse import write_outputs
+
+from . import actions
 
 
 def required_owners(repo: str, pr: dict[str, Any], token: str) -> list[str]:
@@ -56,6 +55,11 @@ def required_owners(repo: str, pr: dict[str, Any], token: str) -> list[str]:
     return required
 
 
+def _scope(pr: dict[str, Any]) -> tuple[str, str, str, int]:
+    """Return the PR fields that decide its sign-off scope."""
+    return pr["head"]["sha"], pr["base"]["sha"], pr["base"]["ref"], pr["changed_files"]
+
+
 def check_scope(repo: str, number: int, token: str) -> dict[str, str]:
     """Return workflow outputs saying whether PR number needs a sign-off.
 
@@ -64,17 +68,7 @@ def check_scope(repo: str, number: int, token: str) -> dict[str, str]:
     pr = github.api(repo, f"/pulls/{number}", token)
     required = required_owners(repo, pr, token)
     current = github.api(repo, f"/pulls/{number}", token)
-    if (
-        current["head"]["sha"],
-        current["base"]["sha"],
-        current["base"]["ref"],
-        current["changed_files"],
-    ) != (
-        pr["head"]["sha"],
-        pr["base"]["sha"],
-        pr["base"]["ref"],
-        pr["changed_files"],
-    ):
+    if _scope(current) != _scope(pr):
         raise RuntimeError("PR changed while determining sign-off scope; retry on the current head")
     return {
         "required": str(bool(required)).lower(),
@@ -88,7 +82,7 @@ def main() -> None:
 
     Raises ValueError if a dispatch pr-number does not match comment_url.
     """
-    event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
+    event = actions.event()
     number = (event.get("pull_request") or event.get("issue") or {}).get("number")
     if number is None:
         inputs = event.get("inputs", {})
@@ -98,7 +92,7 @@ def main() -> None:
             raise ValueError("pr-number must match the pull request in comment_url")
         number = int(number)
     outputs = check_scope(os.environ["GITHUB_REPOSITORY"], number, os.environ["GH_TOKEN"])
-    write_outputs(os.environ["GITHUB_OUTPUT"], outputs)
+    actions.write_outputs(os.environ["GITHUB_OUTPUT"], outputs)
 
 
 if __name__ == "__main__":

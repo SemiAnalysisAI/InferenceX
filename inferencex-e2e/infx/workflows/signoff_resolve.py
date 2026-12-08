@@ -2,17 +2,38 @@
 
 from __future__ import annotations
 
-import json
 import os
 import re
-from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
 from infx import github
-from infx.workflows.reuse import write_outputs
+
+from . import actions
 
 SIGNOFF_PHRASE = "As a PR reviewer and CODEOWNER"
+# Event: (sign-off key fragment, payload field of the PR, of the comment, actions that sign off)
+SIGNOFF_EVENTS = {
+    "issue_comment": ("issuecomment-", "issue", "comment", {"created", "edited"}),
+    "pull_request_review": (
+        "pullrequestreview-",
+        "pull_request",
+        "review",
+        {"submitted", "edited"},
+    ),
+    "pull_request_review_comment": (
+        "discussion_r",
+        "pull_request",
+        "comment",
+        {"created", "edited"},
+    ),
+}
+# Key fragment: (comment kind, API path, field and collection naming the comment's PR, if any)
+SIGNOFF_KINDS = {
+    "issuecomment-": ("conversation comment", "/issues/comments/{id}", "issue_url", "issues"),
+    "pullrequestreview-": ("review summary", "/pulls/{number}/reviews/{id}", "", ""),
+    "discussion_r": ("inline review comment", "/pulls/comments/{id}", "pull_request_url", "pulls"),
+}
 
 
 def is_signoff(body: str | None) -> bool:
@@ -35,7 +56,8 @@ def _reference(
     Returns (PR number, author, comment kind, sign-off key, gh command to fetch the body). Raises
     ValueError on a mismatched or invalid reference.
     """
-    if event_name == "workflow_dispatch":
+    dispatched = event_name == "workflow_dispatch"
+    if dispatched:
         inputs = event["inputs"]
         match = re.fullmatch(
             rf"https://github\.com/{re.escape(repo)}/pull/([1-9][0-9]*)"
@@ -46,46 +68,22 @@ def _reference(
         if match is None or _positive_id(inputs["pr-number"]) != int(match[1]):
             raise ValueError("comment_url must identify a sign-off on pr-number in this repository")
         number, fragment, ref_id = int(match[1]), match[2].lower(), int(match[3])
-        signoff_key = f"{fragment}{ref_id}"
-        if fragment == "issuecomment-":
-            kind, path = "conversation comment", f"/issues/comments/{ref_id}"
-        elif fragment == "pullrequestreview-":
-            kind, path = "review summary", f"/pulls/{number}/reviews/{ref_id}"
-        else:
-            kind, path = "inline review comment", f"/pulls/comments/{ref_id}"
-        comment = github.api(repo, path, token)
-        if kind != "review summary":
-            field, resource = (
-                ("issue_url", "issues")
-                if fragment == "issuecomment-"
-                else ("pull_request_url", "pulls")
-            )
-            if comment.get(field, "").lower() != (
-                f"https://api.github.com/repos/{repo}/{resource}/{number}".lower()
-            ):
-                raise ValueError("Sign-off comment does not belong to the requested pull request")
-        author = comment["user"]["login"]
     else:
-        number = _positive_id(
-            event["issue"]["number"]
-            if event_name == "issue_comment"
-            else event["pull_request"]["number"]
-        )
-        comment = event["review"] if event_name == "pull_request_review" else event["comment"]
+        fragment, pr_field, comment_field, _ = SIGNOFF_EVENTS[event_name]
+        number = _positive_id(event[pr_field]["number"])
+        comment = event[comment_field]
         ref_id = _positive_id(comment["id"])
-        author = comment["user"]["login"]
-        if event_name == "issue_comment":
-            kind, path = "conversation comment", f"/issues/comments/{ref_id}"
-            signoff_key = f"issuecomment-{ref_id}"
-        elif event_name == "pull_request_review":
-            kind, path = "review summary", f"/pulls/{number}/reviews/{ref_id}"
-            signoff_key = f"pullrequestreview-{ref_id}"
-        else:
-            kind, path = "inline review comment", f"/pulls/comments/{ref_id}"
-            signoff_key = f"discussion_r{ref_id}"
+    kind, path, owner_field, collection = SIGNOFF_KINDS[fragment]
+    path = path.format(number=number, id=ref_id)
+    if dispatched:
+        comment = github.api(repo, path, token)
+        owner = f"https://api.github.com/repos/{repo}/{collection}/{number}"
+        if owner_field and comment.get(owner_field, "").lower() != owner.lower():
+            raise ValueError("Sign-off comment does not belong to the requested pull request")
+    author = comment["user"]["login"]
     if not isinstance(author, str) or not re.fullmatch(r"[A-Za-z0-9-]+(?:\[bot\])?", author):
         raise ValueError("Invalid sign-off author")
-    return number, author, kind, signoff_key, f"gh api repos/{repo}{path} --jq .body"
+    return number, author, kind, f"{fragment}{ref_id}", f"gh api repos/{repo}{path} --jq .body"
 
 
 def resolve(
@@ -101,21 +99,12 @@ def resolve(
     Returns {"proceed": "false"} for ignored events. Raises ValueError for bad input and
     RuntimeError if the PR head moved.
     """
-    if event_name not in {
-        "issue_comment",
-        "pull_request_review",
-        "pull_request_review_comment",
-        "workflow_dispatch",
-    }:
-        return {"proceed": "false"}
     if event_name != "workflow_dispatch":
-        expected_actions = (
-            {"submitted", "edited"}
-            if event_name == "pull_request_review"
-            else {"created", "edited"}
-        )
-        comment = event.get("review" if event_name == "pull_request_review" else "comment") or {}
-        if event.get("action") not in expected_actions or not is_signoff(comment.get("body")):
+        if event_name not in SIGNOFF_EVENTS:
+            return {"proceed": "false"}
+        _, _, comment_field, signoff_actions = SIGNOFF_EVENTS[event_name]
+        comment = event.get(comment_field) or {}
+        if event.get("action") not in signoff_actions or not is_signoff(comment.get("body")):
             return {"proceed": "false"}
     if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo):
         raise ValueError("Invalid GitHub repository")
@@ -148,7 +137,7 @@ def resolve(
 
 def main() -> None:
     """Resolve the sign-off from the GitHub Actions environment and write the step outputs."""
-    event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+    event = actions.event()
     outputs = resolve(
         os.environ["GITHUB_REPOSITORY"],
         os.environ["GITHUB_EVENT_NAME"],
@@ -157,7 +146,7 @@ def main() -> None:
         os.environ["SCOPED_HEAD_SHA"],
         os.environ["GH_TOKEN"],
     )
-    write_outputs(os.environ["GITHUB_OUTPUT"], outputs)
+    actions.write_outputs(os.environ["GITHUB_OUTPUT"], outputs)
 
 
 if __name__ == "__main__":

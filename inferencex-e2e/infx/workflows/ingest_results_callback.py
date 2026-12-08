@@ -8,18 +8,16 @@ updated in place.
 
 from __future__ import annotations
 
-import json
 import os
 import re
-import sys
-from pathlib import Path
 from typing import Any
 
 from infx import github
 
+from . import actions
+
 APP_REPOSITORY = os.environ.get("APP_REPO") or "SemiAnalysisAI/InferenceX-app"
 MERGE_WORKFLOW = ".github/workflows/merge-ingest.yml"
-BOT_LOGIN = "github-actions[bot]"
 CATEGORIES = ("benchmark", "eval", "trace", "power")
 OUTCOMES = ("new", "duplicate", "skipped", "unmapped", "failed")
 DETAIL_KEYS = (
@@ -182,26 +180,14 @@ def report(repo: str, event: dict[str, Any], token: str, server_url: str) -> Non
             "</details>",
         ]
     )
-    comments = github.paginate(repo, f"/issues/{pr_number}/comments", token, "")
-    existing = next(
-        (
-            c
-            for c in comments
-            if c.get("user", {}).get("login") == BOT_LOGIN and marker in str(c.get("body"))
-        ),
-        None,
-    )
-    if existing:
-        github.api(
-            repo, f"/issues/comments/{existing['id']}", token, method="PATCH", data={"body": body}
-        )
-    else:
-        github.api(repo, f"/issues/{pr_number}/comments", token, method="POST", data={"body": body})
+    comments = github.paginate(repo, f"/issues/{pr_number}/comments", token)
+    existing = actions.bot_comment(comments, marker)
+    actions.write_comment(repo, pr_number, body, token, existing and existing["id"])
 
 
 def main() -> None:
     """Report the ingest callback from the GitHub Actions environment."""
-    event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+    event = actions.event()
     report(
         os.environ["GITHUB_REPOSITORY"],
         event,
@@ -211,8 +197,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except RuntimeError as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        sys.exit(1)
+    actions.run_step(main)
