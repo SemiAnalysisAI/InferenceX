@@ -30,7 +30,7 @@ from infx import yamlio
 from infx.config import MASTER_CONFIGS, repository_root
 from infx.klaud.api import ReadError, fetch
 from infx.matrix.revision import Revision, snapshot
-from infx.point import CLUSTER_LABEL_PREFIX, is_multinode
+from infx.point import CLUSTER_LABEL_PREFIX, is_multinode, row_concs
 from infx.results.published_metrics import (
     BETTER,
     DEFAULT_FRONTIER,
@@ -179,11 +179,7 @@ def points(
         key for key, _ in configs
     ]
     rows = revision.generate(keys, []) if keys else []
-    return [
-        {**row, "conc": conc}
-        for row in rows
-        for conc in (row["conc"] if isinstance(row["conc"], list) else [row["conc"]])
-    ]
+    return [{**row, "conc": conc} for row in rows for conc in row_concs(row)]
 
 
 def bind(rows: list[dict], matrix: list[dict]) -> tuple[list[tuple[dict, list[str]]], dict]:

@@ -8,6 +8,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
+from infx.point import freeze
 from infx.results.evals import as_bool
 
 
@@ -33,17 +34,6 @@ def json_rows(paths: Iterable[Path]) -> Iterable[tuple[Path, dict[str, Any]]]:
         for row in rows:
             if isinstance(row, dict):
                 yield path, row
-
-
-def freeze_identity_value(value: Any) -> Any:
-    """Convert nested JSON values into deterministic, hashable identities that keep objects and
-    lists apart, so ``{"a": 1}`` and ``[["a", 1]]`` never share one."""
-    if isinstance(value, dict):
-        items = ((key, freeze_identity_value(item)) for key, item in value.items())
-        return "object", tuple(sorted(items))
-    if isinstance(value, (list, tuple)):
-        return "array", tuple(freeze_identity_value(item) for item in value)
-    return value
 
 
 def topology_key(row: dict[str, Any], multinode: bool) -> tuple[Any, ...]:
@@ -88,9 +78,7 @@ def agentic_key(row: dict[str, Any]) -> tuple[Any, ...]:
         kv_offloading = row.get("kv_offloading") or "none"
         offload_key: Any = (
             kv_offloading,
-            freeze_identity_value(row.get("kv_offload_backend") or "")
-            if kv_offloading != "none"
-            else "",
+            freeze(row.get("kv_offload_backend") or "") if kv_offloading != "none" else "",
         )
     else:
         offload_key = row.get("offloading", "none")

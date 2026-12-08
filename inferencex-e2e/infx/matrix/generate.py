@@ -6,14 +6,12 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, fields
 from pathlib import Path
 
-from infx.point import SCENARIOS, is_video
+from infx.point import SCENARIOS, freeze, is_video, row_concs
 
 # Other packages import these from the generator.
 from .evals import (
     EvalMode,
-    freeze_config_value,
     mark_eval_entries as mark_eval_entries,
-    row_concs,
     select_matrix_evals,
 )
 from .rows import (
@@ -213,7 +211,7 @@ def _capped_benchmarks(benchmarks: list[dict], options: FullSweepOptions) -> Ite
             if ep is not None:
                 ep = min(ep, options.max_ep)
         capped = {**benchmark, "ep": ep}
-        identity = freeze_config_value(capped)
+        identity = freeze(capped)
         if identity not in emitted:
             emitted.add(identity)
             yield capped

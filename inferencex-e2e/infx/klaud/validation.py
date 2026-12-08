@@ -10,7 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
-from infx.point import is_agentic
+from infx.point import is_agentic, row_concs
 from infx.results import artifacts, eval_artifacts
 
 from . import github
@@ -31,17 +31,12 @@ def benchmark_entries(matrix: dict) -> list[dict]:
     ]
 
 
-def concurrencies(entry: dict) -> list:
-    """The concurrencies of matrix ``entry``, which holds one or a list."""
-    return entry["conc"] if isinstance(entry["conc"], list) else [entry["conc"]]
-
-
 def benchmark_points(entries: list[dict]) -> set[tuple]:
     """Return the (recipe fingerprint, concurrency, image) point of each entry concurrency."""
     return {
         (entry["recipe-fingerprint"], int(conc), entry["image"])
         for entry in entries
-        for conc in concurrencies(entry)
+        for conc in row_concs(entry)
     }
 
 
@@ -262,7 +257,7 @@ def check_matrix(matrix: dict, canonical: dict, head: str, family: str) -> None:
         normalized = schema.validate_python(measured).model_dump(by_alias=True, exclude_none=True)
         if any(generated.get(point) != normalized for point in benchmark_points([entry])):
             raise VerificationError("Matrix settings do not match the canonical recipe")
-    count = sum(len(concurrencies(entry)) for entry in benchmark_entries(matrix))
+    count = sum(len(row_concs(entry)) for entry in benchmark_entries(matrix))
     if count != len(benchmark_points(benchmark_entries(matrix))):
         raise VerificationError("Duplicate point in final matrix")
     if not expected or benchmark_points(benchmark_entries(matrix)) != expected:
@@ -356,7 +351,7 @@ def point_labels(matrix: dict) -> dict[tuple, str]:
     return {
         (entry["recipe-fingerprint"], int(conc), entry["image"]): f"{entry['exp-name']} c{conc}"
         for entry in benchmark_entries(matrix)
-        for conc in concurrencies(entry)
+        for conc in row_concs(entry)
     }
 
 

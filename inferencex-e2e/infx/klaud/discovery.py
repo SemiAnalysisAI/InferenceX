@@ -8,18 +8,13 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, NamedTuple
 
-from infx.point import hardware_family, is_agentic
+from infx.point import EVAL_FIELDS, freeze, hardware_family, is_agentic, row_concs
 
 from .api import ReadError
 from .models import identity, key_families, normalized_image
 
 if TYPE_CHECKING:
     from infx.clusters import RunnerInventory
-
-
-EVAL_FIELDS = frozenset(
-    {"run-eval", "eval-only", "eval-conc", "eval-all-concs", "eval-framework", "eval-suite"}
-)
 
 
 class Family(NamedTuple):
@@ -73,13 +68,9 @@ def target_clusters(entries: list[dict], inventory: RunnerInventory) -> frozense
 
 def point_identities(rows: list[dict]) -> set[tuple]:
     """Return the (settings, concurrency) identity of each benchmark point in matrix ``rows``."""
-    from infx.matrix.generate import freeze_config_value
-
-    from .validation import concurrencies
-
     return {
         (
-            freeze_config_value(
+            freeze(
                 {
                     key: value
                     for key, value in row.items()
@@ -90,7 +81,7 @@ def point_identities(rows: list[dict]) -> set[tuple]:
         )
         for row in rows
         if not row.get("eval-only")
-        for conc in concurrencies(row)
+        for conc in row_concs(row)
     }
 
 

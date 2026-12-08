@@ -1,9 +1,9 @@
 from collections import defaultdict
 from collections.abc import Callable, Collection
 from pathlib import Path
-from typing import Any, Literal
+from typing import Literal
 
-from infx.point import is_agentic, is_multinode, is_video
+from infx.point import EVAL_FIELDS, freeze, is_agentic, is_multinode, is_video, row_concs
 
 from .rows import row_keys, seq_len_stoi
 
@@ -14,7 +14,6 @@ AUTOMATIC_AGENTIC_VENDOR_EVALS = {
     "kimik3": ("kimi-vendor", "kimi_tool_call_schema_full"),
     "minimaxm3": ("minimax-vendor", "minimax_m3_full"),
 }
-EVAL_FIELDS = row_keys("run-eval eval-only eval-conc eval-all-concs eval-framework eval-suite")
 # Rows that differ only in these keys serve one deployment shape.
 SHAPE_IGNORED = frozenset({"conc", "exp-name", *EVAL_FIELDS})
 # The recipe fingerprint is ignored too, since single-node bundles bind one variant per conc.
@@ -22,29 +21,9 @@ TRIM_IGNORED = SHAPE_IGNORED | {"recipe-fingerprint"}
 SINGLE_NODE_EVAL_GROUP = row_keys("model runner framework precision isl osl spec-decoding dp-attn")
 
 
-def freeze_config_value(value: Any) -> Any:
-    """Return ``value`` with dicts and lists turned into sorted tuples so it can be hashed."""
-    if isinstance(value, dict):
-        items = ((key, freeze_config_value(item)) for key, item in value.items())
-        return "object", tuple(sorted(items))
-    if isinstance(value, list):
-        return "array", tuple(freeze_config_value(item) for item in value)
-    return value
-
-
 def row_identity(entry: dict, ignored: Collection[str]) -> tuple:
     """Return a hashable identity of a row from all its keys except ``ignored``."""
-    return tuple(
-        sorted(
-            (key, freeze_config_value(value)) for key, value in entry.items() if key not in ignored
-        )
-    )
-
-
-def row_concs(entry: dict) -> list[int]:
-    """Return a row's concurrencies, whether its conc is an int or a list."""
-    conc = entry["conc"]
-    return conc if isinstance(conc, list) else [conc]
+    return tuple(sorted((key, freeze(value)) for key, value in entry.items() if key not in ignored))
 
 
 def trim_conc(entries: list[dict]) -> list[dict]:

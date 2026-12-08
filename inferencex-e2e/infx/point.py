@@ -20,6 +20,10 @@ SCENARIOS = (FIXED_SEQ_LEN, AGENTIC_CODING, VIDEO_GENERATION)
 POWER_FLAGS = frozenset({"1", "true", "TRUE", "yes", "YES"})
 # A runner label naming a whole cluster is this prefix and the cluster id.
 CLUSTER_LABEL_PREFIX = "cluster:"
+# Row fields that choose a point's evals and leave its benchmark alone.
+EVAL_FIELDS = frozenset(
+    {"run-eval", "eval-only", "eval-conc", "eval-all-concs", "eval-framework", "eval-suite"}
+)
 _POSITIVE_INT = re.compile(r"[1-9][0-9]*")
 _SRT_RESULT_FIELDS = (
     re.compile(r"results_concurrency_([0-9]*)_gpus_"),
@@ -43,6 +47,22 @@ def is_video(row: Mapping[str, Any]) -> bool:
 def is_multinode(row: Mapping[str, Any]) -> bool:
     """Whether matrix ``row`` runs on several nodes. Only multi-node rows have a prefill role."""
     return "prefill" in row
+
+
+def row_concs(row: Mapping[str, Any]) -> list[int]:
+    """Return a row's concurrencies, whether its conc is an int or a list."""
+    conc = row["conc"]
+    return conc if isinstance(conc, list) else [conc]
+
+
+def freeze(value: Any) -> Any:
+    """Return ``value`` with dicts and lists turned into sorted tuples so it can be hashed."""
+    if isinstance(value, dict):
+        items = ((key, freeze(item)) for key, item in value.items())
+        return "object", tuple(sorted(items))
+    if isinstance(value, list):
+        return "array", tuple(freeze(item) for item in value)
+    return value
 
 
 def is_positive_int(text: str) -> bool:

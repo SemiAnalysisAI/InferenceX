@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from infx.point import hardware_family, is_agentic
+from infx.point import hardware_family, is_agentic, row_concs
 
 from .models import (
     identity,
@@ -73,12 +73,12 @@ def _matches_public_point(row: dict, point: dict) -> bool:
 
 def matrix_points(matrix: dict) -> list[dict]:
     """Return one copy of each benchmark entry in ``matrix`` per concurrency, as ``conc``."""
-    from .validation import benchmark_entries, concurrencies
+    from .validation import benchmark_entries
 
     return [
         {**entry, "conc": int(conc)}
         for entry in benchmark_entries(matrix)
-        for conc in concurrencies(entry)
+        for conc in row_concs(entry)
     ]
 
 
