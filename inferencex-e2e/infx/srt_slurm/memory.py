@@ -29,11 +29,31 @@ def bind_worker_resources(
     return recipe
 
 
-def _worker_steps(recipe: dict[str, Any], gpus_per_node: int) -> list[tuple[str, str, set[int]]]:
-    """Each Slurm step srtctl launches for ``recipe``'s workers: its role, node and GPUs."""
+def bind_memory(
+    recipe: dict[str, Any],
+    available_mib: int,
+    gpus_per_node: int,
+    workers: Mapping[str, WorkerResources],
+) -> dict[str, Any]:
+    """Apply InferenceX's worker budgets to the Slurm steps the SRT adapter launches."""
     from marshmallow import ValidationError
     from srtctl.core.config import expand_engine_config_defaults, resolve_config_with_defaults
     from srtctl.core.schema import SrtConfig
+
+    bind_worker_resources(recipe, workers)
+    capacity = recipe.setdefault("resources", {}).setdefault("gpus_per_node", gpus_per_node)
+    if (
+        isinstance(capacity, bool)
+        or not isinstance(capacity, int)
+        or not 0 < capacity <= gpus_per_node
+    ):
+        raise ValueError("Recipe resources.gpus_per_node must fit the allocated cluster")
+    global_options = recipe.get("srun_options", {})
+    if conflict := sorted({"mem-per-cpu", "mem-per-gpu"} & global_options.keys()):
+        raise ValueError(
+            f"Global srun_options {conflict} conflict with automatic worker mem; "
+            "scope helper memory options to their own steps"
+        )
 
     resolved = resolve_config_with_defaults(recipe, {"gpus_per_node": gpus_per_node})
     # Exporter defaults are supplied later by the cluster; they cannot change GPU placement.
@@ -63,31 +83,6 @@ def _worker_steps(recipe: dict[str, Any], gpus_per_node: int) -> list[tuple[str,
         for process in processes
         if not config.backend_for_role(process.endpoint_mode).get_srun_config().launch_per_endpoint
     )
-    return steps
-
-
-def bind_memory(
-    recipe: dict[str, Any],
-    available_mib: int,
-    gpus_per_node: int,
-    workers: Mapping[str, WorkerResources],
-) -> dict[str, Any]:
-    """Apply InferenceX's worker budgets to the Slurm steps the SRT adapter launches."""
-    bind_worker_resources(recipe, workers)
-    capacity = recipe.setdefault("resources", {}).setdefault("gpus_per_node", gpus_per_node)
-    if (
-        isinstance(capacity, bool)
-        or not isinstance(capacity, int)
-        or not 0 < capacity <= gpus_per_node
-    ):
-        raise ValueError("Recipe resources.gpus_per_node must fit the allocated cluster")
-    global_options = recipe.get("srun_options", {})
-    if conflict := sorted({"mem-per-cpu", "mem-per-gpu"} & global_options.keys()):
-        raise ValueError(
-            f"Global srun_options {conflict} conflict with automatic worker mem; "
-            "scope helper memory options to their own steps"
-        )
-    steps = _worker_steps(recipe, gpus_per_node)
     limits: dict[str, set[int]] = defaultdict(set)
     capacities: dict[str, int] = defaultdict(int)
     occupied: dict[str, set[int]] = defaultdict(set)

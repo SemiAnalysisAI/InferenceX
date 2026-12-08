@@ -128,7 +128,9 @@ def point_environment(point: Mapping[str, Any]) -> dict[str, str]:
     if agentic:
         environment["KV_OFFLOADING"] = str(point["kv-offloading"])
     if not multinode:
-        return {**environment, **_text_fields(point, SINGLE_NODE_FIELDS)}
+        fields = {name: str(point[field]) for name, field in SINGLE_NODE_FIELDS.items()}
+        fields["DP_ATTENTION"] = fields["DP_ATTENTION"].lower()
+        return {**environment, **fields}
     environment["DISAGG"] = str(point["disagg"]).lower()
     for role in ("prefill", "decode"):
         fields = _text_fields(point[role], WORKER_FIELDS)
