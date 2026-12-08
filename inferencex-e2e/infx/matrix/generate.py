@@ -2,7 +2,8 @@ import argparse
 import fnmatch
 import json
 import sys
-from collections.abc import Iterable
+from collections import defaultdict
+from collections.abc import Collection, Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -15,30 +16,74 @@ from infx.srt_slurm.workload import discovery_on_dedicated_node, resolve_fabric
 
 from .validation import (
     DEFAULT_AGENTIC_DURATION_SECONDS,
-    Fields,
     config_root,
     kv_offloading_mode,
     load_config_files,
     load_runner_file,
     srt_recipe_path,
-    validate_agentic_matrix_entry,
-    validate_matrix_entry,
-    validate_video_matrix_entry,
+    validate_row,
 )
 
 seq_len_stoi = {"1k1k": (1024, 1024), "8k1k": (8192, 1024)}
+seq_len_itos = {v: k for k, v in seq_len_stoi.items()}
 
 # Every scenario type a changelog entry can select; unscoped generation leaves video out.
 SCENARIO_TYPES = ("fixed-seq-len", "agentic-coding", "video-generation")
 
 MIN_EVAL_CONC = 16
+EVAL_SEQUENCE = seq_len_stoi["8k1k"]
 DEFAULT_EVAL_FRAMEWORK = "lm-eval"
 AUTOMATIC_AGENTIC_VENDOR_EVALS = {
     "kimik3": ("kimi-vendor", "kimi_tool_call_schema_full"),
     "minimaxm3": ("minimax-vendor", "minimax_m3_full"),
 }
 
-seq_len_itos = {v: k for k, v in seq_len_stoi.items()}
+
+def _keys(*groups: str) -> tuple[str, ...]:
+    """Return the row keys that ``groups`` list, separated by spaces, in order."""
+    return tuple(" ".join(groups).split())
+
+
+EVAL_FIELDS = _keys("run-eval eval-only eval-conc eval-all-concs eval-framework eval-suite")
+# Rows that differ only in these keys serve one deployment shape.
+SHAPE_IGNORED = frozenset({"conc", "exp-name", *EVAL_FIELDS})
+# The recipe fingerprint is ignored too, since single-node bundles bind one variant per conc.
+TRIM_IGNORED = SHAPE_IGNORED | {"recipe-fingerprint"}
+SINGLE_NODE_EVAL_GROUP = _keys("model runner framework precision isl osl spec-decoding dp-attn")
+
+# The key order of a generated row, by scenario type and whether it is multinode. A row holds
+# the keys it has values for; a multinode row ends with its node-count.
+DEPLOYMENT = "image model model-prefix precision framework runner"
+WORKER = "gpus-per-worker tp pp dcp-size pcp-size"
+OPTIONS = "srt-recipe eval-srt-recipe power cpu-power"
+COMPONENTS = "router kv-p2p-transfer"
+ROW_KEYS = {
+    ("fixed-seq-len", False): _keys(
+        DEPLOYMENT,
+        f"isl osl require-power {WORKER} conc max-model-len ep dp-attn spec-decoding",
+        f"{OPTIONS} exp-name disagg run-eval {COMPONENTS}",
+    ),
+    ("fixed-seq-len", True): _keys(
+        DEPLOYMENT,
+        "isl osl require-power spec-decoding prefill decode conc max-model-len",
+        f"{OPTIONS} exp-name disagg run-eval {COMPONENTS}",
+    ),
+    ("agentic-coding", False): _keys(
+        DEPLOYMENT,
+        f"{WORKER} ep dp-attn spec-decoding conc {OPTIONS} require-power kv-offloading",
+        f"duration exp-name scenario-type kv-offload-backend {COMPONENTS}",
+    ),
+    ("agentic-coding", True): _keys(
+        DEPLOYMENT,
+        f"spec-decoding prefill decode conc {OPTIONS} require-power kv-offloading",
+        f"duration exp-name disagg scenario-type kv-offload-backend {COMPONENTS}",
+    ),
+    ("video-generation", False): _keys(
+        DEPLOYMENT,
+        "spec set gpus conc-list srt-recipe eval-srt-recipe exp-name scenario-type",
+        "spec-decoding disagg dp-attn run-eval",
+    ),
+}
 
 
 def seq_len_to_str(isl: int, osl: int) -> str:
@@ -56,36 +101,33 @@ def freeze_config_value(value: Any) -> Any:
     return value
 
 
+def row_identity(entry: dict, ignored: Collection[str]) -> tuple:
+    """Return a hashable identity of a row from all its keys except ``ignored``."""
+    return tuple(
+        sorted(
+            (key, freeze_config_value(value)) for key, value in entry.items() if key not in ignored
+        )
+    )
+
+
+def _concs(entry: dict) -> list[int]:
+    """Return a row's concurrencies, whether its conc is an int or a list."""
+    conc = entry["conc"]
+    return conc if isinstance(conc, list) else [conc]
+
+
 def trim_conc(entries: list[dict]) -> list[dict]:
     """Keep only the lowest-concurrency row of each otherwise identical group of rows.
 
     Multinode rows shrink to their lowest conc, and the kept row inherits the group's eval flags.
     The recipe fingerprint is ignored since single-node bundles bind one variant per conc.
     """
-    ignored_fields = {
-        "conc",
-        "exp-name",
-        Fields.RECIPE_FINGERPRINT.value,
-        "run-eval",
-        "eval-only",
-        "eval-conc",
-        "eval-all-concs",
-        Fields.EVAL_FRAMEWORK.value,
-        Fields.EVAL_SUITE.value,
-    }
     groups: dict[tuple, list[int]] = {}
     out: list[dict] = []
-
-    def minimum_concurrency(entry: dict) -> int:
-        """Return the lowest concurrency of a row whose conc is an int or a list."""
-        conc = entry["conc"]
-        return min(conc) if isinstance(conc, list) else conc
-
-    for source_entry in entries:
-        entry = source_entry
-        if entry.get(Fields.SCENARIO_TYPE.value) == "video-generation":
+    for entry in entries:
+        if entry.get("scenario-type") == "video-generation":
             # One job serves every listed concurrency; a smoke keeps the lowest.
-            out.append({**entry, Fields.CONC_LIST.value: [min(entry[Fields.CONC_LIST.value])]})
+            out.append({**entry, "conc-list": [min(entry["conc-list"])]})
             continue
         conc = entry.get("conc")
         if entry.get("prefill") is not None and isinstance(conc, list) and conc:
@@ -94,38 +136,25 @@ def trim_conc(entries: list[dict]) -> list[dict]:
                 entry = {**entry, "conc": [minimum_conc]}
                 if "eval-conc" in entry:
                     entry["eval-conc"] = minimum_conc
-
-        key = tuple(
-            sorted(
-                (key, freeze_config_value(value))
-                for key, value in entry.items()
-                if key not in ignored_fields
-            )
-        )
+        key = row_identity(entry, TRIM_IGNORED)
         if entry.get("eval-only"):
-            key += (
-                (
-                    "eval-only",
-                    entry.get(Fields.EVAL_FRAMEWORK.value),
-                    entry.get(Fields.EVAL_SUITE.value),
-                ),
-            )
+            key += (("eval-only", entry.get("eval-framework"), entry.get("eval-suite")),)
         groups.setdefault(key, []).append(len(out))
         out.append(entry)
 
     drop: set[int] = set()
     for indices in groups.values():
-        keep = min(indices, key=lambda index: minimum_concurrency(out[index]))
+        keep = min(indices, key=lambda index: min(_concs(out[index])))
         kept_entry = out[keep]
         eval_rows = [out[index] for index in indices if out[index].get("run-eval") is True]
         if eval_rows:
             kept_entry = {**kept_entry, "run-eval": True}
-            if not kept_entry.get(Fields.EVAL_FRAMEWORK.value):
-                for field in (Fields.EVAL_FRAMEWORK.value, Fields.EVAL_SUITE.value):
+            if not kept_entry.get("eval-framework"):
+                for field in ("eval-framework", "eval-suite"):
                     if field in eval_rows[0]:
                         kept_entry[field] = eval_rows[0][field]
             if kept_entry.get("prefill") is not None:
-                kept_entry["eval-conc"] = minimum_concurrency(kept_entry)
+                kept_entry["eval-conc"] = min(_concs(kept_entry))
             if any(out[index].get("eval-all-concs") is True for index in indices):
                 kept_entry["eval-all-concs"] = True
             out[keep] = kept_entry
@@ -136,14 +165,14 @@ def trim_conc(entries: list[dict]) -> list[dict]:
 def smoke_entries(entries: list[dict]) -> list[dict]:
     """Return trimmed benchmark rows with evals off, followed by trimmed eval-only rows."""
     benchmarks = trim_conc(
-        [{**row, "run-eval": False} for row in entries if not row.get(Fields.EVAL_ONLY.value)]
+        [{**row, "run-eval": False} for row in entries if not row.get("eval-only")]
     )
     evals = []
     for row in entries:
         if not row.get("run-eval"):
             continue
         row = {**row, "eval-only": True}
-        row.pop(Fields.REQUIRE_POWER.value, None)
+        row.pop("require-power", None)
         if row.get("prefill") is not None:
             row["conc"] = [row["eval-conc"]]
             row.pop("eval-all-concs", None)
@@ -151,25 +180,15 @@ def smoke_entries(entries: list[dict]) -> list[dict]:
     return benchmarks + trim_conc(evals)
 
 
-def runner_labels(runner_data: dict) -> dict:
-    """Return the runner config's map of runner labels to node names."""
-    return runner_data["labels"]
-
-
 def runner_hardware(runner_data: dict) -> dict:
     """Return GPU and CPU DRAM facts keyed by cluster label, for clusters that declare them."""
-    node_fields = (Fields.GPUS_PER_NODE.value, Fields.AVAILABLE_CPU_DRAM_MIB.value)
+    node_fields = ("gpus-per-node", "available-cpu-dram-mib")
     return {
         f"{CLUSTER_LABEL_PREFIX}{cluster_id}": {
             field: cluster[field] for field in node_fields if field in cluster
         }
         for cluster_id, cluster in runner_data.get("clusters", {}).items()
     }
-
-
-def runner_nodes_for_label(runner: str, runner_data: dict) -> list[str]:
-    """Return the node names of runner label ``runner``, or an empty list."""
-    return runner_labels(runner_data).get(runner, [])
 
 
 def _hardware_family(label: str) -> str:
@@ -183,21 +202,19 @@ def scheduling_gpus_per_node(label: str, runner_data: dict) -> int:
     Raise ValueError when no cluster or more than one GPU count matches.
     """
     hardware = runner_hardware(runner_data)
-    exact = hardware.get(label)
-    if exact is not None:
-        return exact[Fields.GPUS_PER_NODE.value]
-
+    if label in hardware:
+        return hardware[label]["gpus-per-node"]
     family = _hardware_family(label)
     matches = {
-        facts[Fields.GPUS_PER_NODE.value]
+        facts["gpus-per-node"]
         for hardware_label, facts in hardware.items()
         if _hardware_family(hardware_label) == family
     }
     if len(matches) == 1:
         return matches.pop()
     if not matches:
-        raise ValueError(f"Cannot resolve {Fields.GPUS_PER_NODE.value} for '{label}'")
-    raise ValueError(f"Ambiguous {Fields.GPUS_PER_NODE.value} for '{label}': {sorted(matches)}")
+        raise ValueError(f"Cannot resolve gpus-per-node for '{label}'")
+    raise ValueError(f"Ambiguous gpus-per-node for '{label}': {sorted(matches)}")
 
 
 def recipe_auxiliary_node_count(recipe: dict) -> int:
@@ -249,7 +266,7 @@ def recipe_node_count(root: Path, srt_recipe: str) -> int:
 
 def _label_fabrics(label: str, runner_data: dict) -> dict[str, Fabric]:
     """Return the srt-slurm fabric of each cluster that runs ``label``, keyed by cluster ID."""
-    labels = runner_labels(runner_data)
+    labels = runner_data["labels"]
     runners = set(labels.get(label, [label]))
     fabrics = {}
     for cluster_label, members in labels.items():
@@ -280,9 +297,9 @@ def check_fabric_references(root: Path, srt_recipe: str, label: str, runner_data
 
 def add_multinode_node_count(entry: dict, root: Path | None) -> dict:
     """Forward the recipe's node reservation to the scheduler."""
-    if root is None or not entry.get(Fields.SRT_RECIPE.value):
+    if root is None or not entry.get("srt-recipe"):
         raise ValueError("Multinode scheduling requires an SRT recipe and its project root")
-    entry[Fields.NODE_COUNT.value] = recipe_node_count(root, entry[Fields.SRT_RECIPE.value])
+    entry["node-count"] = recipe_node_count(root, entry["srt-recipe"])
     return entry
 
 
@@ -290,9 +307,9 @@ def with_worker_parallelism_defaults(worker: dict) -> dict:
     """Return a copy of the worker with PP, DCP, and PCP defaulting to 1."""
     return {
         **worker,
-        Fields.PP.value: worker.get(Fields.PP.value, 1),
-        Fields.DCP_SIZE.value: worker.get(Fields.DCP_SIZE.value, 1),
-        Fields.PCP_SIZE.value: worker.get(Fields.PCP_SIZE.value, 1),
+        "pp": worker.get("pp", 1),
+        "dcp-size": worker.get("dcp-size", 1),
+        "pcp-size": worker.get("pcp-size", 1),
     }
 
 
@@ -300,22 +317,17 @@ def multinode_worker_pair(benchmark: dict, disagg: bool) -> tuple[dict, dict]:
     """Return the prefill and decode workers, splitting an aggregated worker into a pair."""
     if disagg:
         return (
-            with_worker_parallelism_defaults(benchmark[Fields.PREFILL.value]),
-            with_worker_parallelism_defaults(benchmark[Fields.DECODE.value]),
+            with_worker_parallelism_defaults(benchmark["prefill"]),
+            with_worker_parallelism_defaults(benchmark["decode"]),
         )
-
-    worker = with_worker_parallelism_defaults(benchmark[Fields.WORKER.value])
-    prefill = {Fields.NUM_WORKER.value: 1, **worker}
+    worker = with_worker_parallelism_defaults(benchmark["worker"])
+    prefill = {"num-worker": 1, **worker}
     decode = {
-        Fields.NUM_WORKER.value: 0,
+        "num-worker": 0,
         **{
             key: value
             for key, value in worker.items()
-            if key
-            not in (
-                Fields.NUM_WORKER.value,
-                Fields.ADDITIONAL_SETTINGS.value,
-            )
+            if key not in ("num-worker", "additional-settings")
         },
     }
     return prefill, decode
@@ -323,19 +335,15 @@ def multinode_worker_pair(benchmark: dict, disagg: bool) -> tuple[dict, dict]:
 
 def validate_single_node_worker(benchmark: dict, runner: str, runner_data: dict) -> None:
     """Reject an allocation that cannot fit on the selected runner's physical node."""
-    gpus = benchmark[Fields.GPUS_PER_WORKER.value]
+    gpus = benchmark["gpus-per-worker"]
     gpus_per_node = scheduling_gpus_per_node(runner, runner_data)
     if gpus > gpus_per_node:
         raise ValueError(
-            f"{Fields.GPUS_PER_WORKER.value}={gpus} exceeds "
-            f"{Fields.GPUS_PER_NODE.value}={gpus_per_node} for runner '{runner}'"
+            f"gpus-per-worker={gpus} exceeds gpus-per-node={gpus_per_node} for runner '{runner}'"
         )
 
 
-def agentic_kv_offload_suffix(
-    kv_offloading: str,
-    kv_offload_backend: dict | None,
-) -> str:
+def agentic_kv_offload_suffix(kv_offloading: str, kv_offload_backend: dict | None) -> str:
     """Return the experiment-name suffix for a KV offload mode and its backend."""
     if kv_offloading == "none":
         return "kvnone"
@@ -343,127 +351,87 @@ def agentic_kv_offload_suffix(
 
 
 def multinode_agentic_exp_name(
-    model_code: str,
-    prefill: dict,
-    decode: dict,
-    conc_batch: list[int],
-    offload_suffix: str,
+    model_code: str, prefill: dict, decode: dict, conc_batch: list[int], offload_suffix: str
 ) -> str:
     """Return a multinode agentic experiment name from the model, worker shapes, and concs."""
 
     def _worker_tag(worker: dict, role_prefix: str) -> str:
         """Return a short tag of a worker's count, TP, EP, DP attention, and DWDP size."""
-        ep = worker.get(Fields.EP.value, 1)
-        dpa = worker.get(Fields.DP_ATTN.value, False)
-        tag = f"{role_prefix}{worker[Fields.NUM_WORKER.value]}x{worker[Fields.TP.value]}"
+        ep = worker.get("ep", 1)
+        tag = f"{role_prefix}{worker['num-worker']}x{worker['tp']}"
         if ep != 1:
             tag += f"ep{ep}"
-        if dpa:
+        if worker.get("dp-attn", False):
             tag += "dpa"
-        dwdp = worker.get(Fields.DWDP_SIZE.value, 1)
+        dwdp = worker.get("dwdp-size", 1)
         if dwdp > 1:
             tag += f"dwdp{dwdp}"
         return tag
 
     return (
         f"{model_code}_{_worker_tag(prefill, 'p')}_{_worker_tag(decode, 'd')}"
-        f"_conc{'x'.join(str(c) for c in conc_batch)}"
-        f"{offload_suffix}"
+        f"_conc{'x'.join(str(c) for c in conc_batch)}{offload_suffix}"
     )
 
 
 def component_metadata(benchmark: dict, config: dict) -> dict:
     """Return the router and KV transfer settings of a benchmark, falling back to its config."""
     metadata = {}
-    for field in (Fields.ROUTER, Fields.KV_P2P_TRANSFER):
-        value = benchmark.get(field.value, config.get(field.value))
+    for field in ("router", "kv-p2p-transfer"):
+        value = benchmark.get(field, config.get(field))
         if value is not None:
-            metadata[field.value] = value
+            metadata[field] = value
     return metadata
 
 
 def srt_recipe_fields(config: dict, benchmark: dict) -> dict:
     """Return the benchmark's srt recipe fields resolved to paths under the config's recipe dir."""
     return {
-        field.value: srt_recipe_path(
-            config.get(Fields.MULTINODE.value, False),
-            config[Fields.SRT_RECIPE_DIR.value],
-            benchmark[field.value],
+        field: srt_recipe_path(
+            config.get("multinode", False), config["srt-recipe-dir"], benchmark[field]
         )
-        for field in (Fields.SRT_RECIPE, Fields.EVAL_SRT_RECIPE)
-        if benchmark.get(field.value) is not None
+        for field in ("srt-recipe", "eval-srt-recipe")
+        if benchmark.get(field) is not None
     }
-
-
-def _multinode_parallelism_key(entry: dict) -> tuple:
-    """Return a hashable identity of a multinode row, ignoring conc, eval, and naming fields."""
-    ignored_fields = {
-        Fields.CONC.value,
-        Fields.RUN_EVAL.value,
-        Fields.EVAL_ONLY.value,
-        Fields.EVAL_CONC.value,
-        Fields.EVAL_ALL_CONCS.value,
-        Fields.EXP_NAME.value,
-        Fields.EVAL_FRAMEWORK.value,
-        Fields.EVAL_SUITE.value,
-    }
-    return tuple(
-        sorted(
-            (key, freeze_config_value(value))
-            for key, value in entry.items()
-            if key not in ignored_fields
-        )
-    )
 
 
 def automatic_agentic_vendor_eval(entry: dict) -> tuple[str, str] | None:
     """Return the vendor eval framework and suite run automatically for an agentic row, or None."""
-    if entry.get(Fields.SCENARIO_TYPE.value) != "agentic-coding":
+    if entry.get("scenario-type") != "agentic-coding":
         return None
-    return AUTOMATIC_AGENTIC_VENDOR_EVALS.get(entry.get(Fields.MODEL_PREFIX.value))
+    return AUTOMATIC_AGENTIC_VENDOR_EVALS.get(entry.get("model-prefix"))
 
 
 def app_eval_identity(entry: dict, conc: int) -> tuple:
     """Return the identity of the app eval a row runs at ``conc``, to detect duplicate evals."""
-    if Fields.PREFILL.value in entry:
+    if "prefill" in entry:
         topology = tuple(
-            tuple(
-                entry[role].get(field.value)
-                for field in (Fields.TP, Fields.EP, Fields.DP_ATTN, Fields.NUM_WORKER)
-            )
-            for role in (Fields.PREFILL.value, Fields.DECODE.value)
+            tuple(entry[role].get(field) for field in ("tp", "ep", "dp-attn", "num-worker"))
+            for role in ("prefill", "decode")
         )
     else:
-        topology = tuple(entry.get(field.value) for field in (Fields.TP, Fields.EP, Fields.DP_ATTN))
+        topology = tuple(entry.get(field) for field in ("tp", "ep", "dp-attn"))
     return (
         *(
-            entry.get(field.value)
-            for field in (
-                Fields.MODEL,
-                Fields.MODEL_PREFIX,
-                Fields.RUNNER,
-                Fields.FRAMEWORK,
-                Fields.PRECISION,
-            )
+            entry.get(field)
+            for field in ("model", "model-prefix", "runner", "framework", "precision")
         ),
-        entry.get(Fields.SPEC_DECODING.value, "none"),
-        entry.get(Fields.DISAGG.value, False),
+        entry.get("spec-decoding", "none"),
+        entry.get("disagg", False),
         topology,
-        entry.get(Fields.EVAL_FRAMEWORK.value),
-        entry.get(Fields.EVAL_SUITE.value),
-        entry.get(Fields.ISL.value),
-        entry.get(Fields.OSL.value),
+        entry.get("eval-framework"),
+        entry.get("eval-suite"),
+        entry.get("isl"),
+        entry.get("osl"),
         conc,
     )
 
 
 def _eval_concs(entry: dict) -> list[int]:
     """Return the concurrencies a row would evaluate at."""
-    conc = entry[Fields.CONC.value]
-    conc_values = conc if isinstance(conc, list) else [conc]
-    if Fields.PREFILL.value in entry and not entry.get(Fields.EVAL_ALL_CONCS.value):
-        return [entry[Fields.EVAL_CONC.value]]
-    return sorted(set(conc_values))
+    if "prefill" in entry and not entry.get("eval-all-concs"):
+        return [entry["eval-conc"]]
+    return sorted(set(_concs(entry)))
 
 
 def drop_app_colliding_evals(rows: list[dict]) -> list[dict]:
@@ -473,8 +441,8 @@ def drop_app_colliding_evals(rows: list[dict]) -> list[dict]:
     """
     claimed: set[tuple] = set()
     candidates = sorted(
-        (row for row in rows if row.get(Fields.RUN_EVAL.value)),
-        key=lambda row: row.get(Fields.KV_OFFLOADING.value, "none") != "none",
+        (row for row in rows if row.get("run-eval")),
+        key=lambda row: row.get("kv-offloading", "none") != "none",
     )
     for row in candidates:
         concs = _eval_concs(row)
@@ -483,17 +451,22 @@ def drop_app_colliding_evals(rows: list[dict]) -> list[dict]:
         if free == concs:
             continue
         if free:
-            row[Fields.CONC.value] = free
+            row["conc"] = free
             continue
-        row[Fields.RUN_EVAL.value] = False
-        for field in (
-            Fields.EVAL_FRAMEWORK,
-            Fields.EVAL_SUITE,
-            Fields.EVAL_CONC,
-            Fields.EVAL_ALL_CONCS,
-        ):
-            row.pop(field.value, None)
+        row["run-eval"] = False
+        for field in ("eval-framework", "eval-suite", "eval-conc", "eval-all-concs"):
+            row.pop(field, None)
     return rows
+
+
+def _eligible_eval_concs(entry: dict) -> list[int]:
+    """Return a row's concurrencies of at least MIN_EVAL_CONC, sorted."""
+    return sorted(c for c in _concs(entry) if c >= MIN_EVAL_CONC)
+
+
+def _top(items: list[tuple[int, int]]) -> tuple[int, int]:
+    """Return the first ``(row index, conc)`` pair with the highest conc."""
+    return max(items, key=lambda item: item[1])
 
 
 def mark_eval_entries(matrix_values: list[dict], root: Path | None = None) -> list[dict]:
@@ -503,23 +476,14 @@ def mark_eval_entries(matrix_values: list[dict], root: Path | None = None) -> li
     shape, one gsm8k point per agentic deployment and engine environment, and every automatic
     vendor eval. Agentic rows with an srt recipe need ``root`` to bind it.
     """
-    from collections import defaultdict
-
     from infx.matrix.fingerprint import engine_environment
 
-    target_isl, target_osl = seq_len_stoi["8k1k"]
     eval_indices = set()
     mn_eval_conc = {}
 
-    def _eligible_eval_concs(entry: dict) -> list[int]:
-        """Return a row's concurrencies of at least MIN_EVAL_CONC, sorted."""
-        conc = entry[Fields.CONC.value]
-        conc_values = conc if isinstance(conc, list) else [conc]
-        return sorted(c for c in conc_values if c >= MIN_EVAL_CONC)
-
     def _engine_env(entry: dict) -> str:
         """Return the row's engine env, or "" when it has no srt recipe or cannot be bound."""
-        srt_recipe = entry.get(Fields.SRT_RECIPE.value)
+        srt_recipe = entry.get("srt-recipe")
         if not srt_recipe:
             return ""
         if root is None:
@@ -536,54 +500,30 @@ def mark_eval_entries(matrix_values: list[dict], root: Path | None = None) -> li
             continue
         automatic_eval_specs[i] = eval_spec
         eval_indices.add(i)
-        if Fields.PREFILL.value in entry:
-            conc = entry[Fields.CONC.value]
-            conc_values = conc if isinstance(conc, list) else [conc]
-            mn_eval_conc[i] = max(conc_values)
+        if "prefill" in entry:
+            mn_eval_conc[i] = max(_concs(entry))
 
     sn_groups = defaultdict(list)
-    for i, entry in enumerate(matrix_values):
-        if Fields.TP.value not in entry:
-            continue
-        if entry.get(Fields.ISL.value) != target_isl or entry.get(Fields.OSL.value) != target_osl:
-            continue
-        if not _eligible_eval_concs(entry):
-            continue
-        key = (
-            entry[Fields.MODEL.value],
-            entry[Fields.RUNNER.value],
-            entry[Fields.FRAMEWORK.value],
-            entry[Fields.PRECISION.value],
-            entry[Fields.ISL.value],
-            entry[Fields.OSL.value],
-            entry[Fields.SPEC_DECODING.value],
-            entry[Fields.DP_ATTN.value],
-        )
-        sn_groups[key].append((i, entry))
-
-    for entries in sn_groups.values():
-        conc_values = sorted({e[Fields.CONC.value] for _, e in entries})
-        median_conc = conc_values[len(conc_values) // 2]
-        target_concs = {conc_values[-1], median_conc}
-        for i, e in entries:
-            if e[Fields.CONC.value] in target_concs:
-                eval_indices.add(i)
-
     mn_groups = defaultdict(list)
     for i, entry in enumerate(matrix_values):
-        if Fields.TP.value in entry:
+        if "tp" not in entry and "prefill" not in entry:
             continue
-        if Fields.PREFILL.value not in entry:
-            continue
-        if entry.get(Fields.ISL.value) != target_isl or entry.get(Fields.OSL.value) != target_osl:
+        if (entry.get("isl"), entry.get("osl")) != EVAL_SEQUENCE:
             continue
         eval_concs = _eligible_eval_concs(entry)
         if not eval_concs:
             continue
-        mn_groups[_multinode_parallelism_key(entry)].append((i, eval_concs[-1]))
-
+        if "tp" in entry:
+            key = tuple(entry[field] for field in SINGLE_NODE_EVAL_GROUP)
+            sn_groups[key].append(i)
+        else:
+            mn_groups[row_identity(entry, SHAPE_IGNORED)].append((i, eval_concs[-1]))
+    for indices in sn_groups.values():
+        conc_values = sorted({matrix_values[i]["conc"] for i in indices})
+        target_concs = {conc_values[-1], conc_values[len(conc_values) // 2]}
+        eval_indices.update(i for i in indices if matrix_values[i]["conc"] in target_concs)
     for entries in mn_groups.values():
-        best_idx, best_eval_conc = max(entries, key=lambda item: item[1])
+        best_idx, best_eval_conc = _top(entries)
         eval_indices.add(best_idx)
         mn_eval_conc[best_idx] = best_eval_conc
 
@@ -592,43 +532,26 @@ def mark_eval_entries(matrix_values: list[dict], root: Path | None = None) -> li
     ag_mn_fallback: dict[tuple, tuple[int, int]] = {}
     ag_mn_paths: dict[int, tuple] = {}
     for i, entry in enumerate(matrix_values):
-        if entry.get(Fields.SCENARIO_TYPE.value) != "agentic-coding":
+        if entry.get("scenario-type") != "agentic-coding":
             continue
-        if Fields.PREFILL.value in entry:
-            conc = entry[Fields.CONC.value]
-            top_conc = max(conc) if isinstance(conc, list) else conc
-            path = (
-                entry[Fields.MODEL.value],
-                entry[Fields.RUNNER.value],
-                entry[Fields.FRAMEWORK.value],
-                entry[Fields.PRECISION.value],
-                _engine_env(entry),
-            )
+        top_conc = max(_concs(entry))
+        deployment = tuple(entry[field] for field in ("model", "runner", "framework", "precision"))
+        if "prefill" in entry:
+            path = (*deployment, _engine_env(entry))
             ag_mn_paths[i] = path
             if top_conc > ag_mn_fallback.get(path, (-1, -1))[1]:
                 ag_mn_fallback[path] = (i, top_conc)
             eval_concs = _eligible_eval_concs(entry)
             if eval_concs:
-                ag_mn_groups[_multinode_parallelism_key(entry)].append((i, eval_concs[-1]))
+                ag_mn_groups[row_identity(entry, SHAPE_IGNORED)].append((i, eval_concs[-1]))
             continue
-        conc = entry[Fields.CONC.value]
-        conc_val = max(conc) if isinstance(conc, list) else conc
-        key = (
-            entry[Fields.MODEL.value],
-            entry[Fields.RUNNER.value],
-            entry[Fields.FRAMEWORK.value],
-            entry[Fields.PRECISION.value],
-            entry[Fields.SPEC_DECODING.value],
-            entry[Fields.DP_ATTN.value],
-            entry[Fields.IMAGE.value],
-            _engine_env(entry),
-        )
-        ag_sn_groups[key].append((i, conc_val))
+        engine = (entry["spec-decoding"], entry["dp-attn"], entry["image"], _engine_env(entry))
+        ag_sn_groups[(*deployment, *engine)].append((i, top_conc))
     gsm8k_picks: dict[int, int | None] = {}
     for entries in ag_sn_groups.values():
-        gsm8k_picks[max(entries, key=lambda item: item[1])[0]] = None
+        gsm8k_picks[_top(entries)[0]] = None
     for entries in ag_mn_groups.values():
-        best_idx, best_eval_conc = max(entries, key=lambda item: item[1])
+        best_idx, best_eval_conc = _top(entries)
         gsm8k_picks[best_idx] = best_eval_conc
     covered = {ag_mn_paths[i] for i, eval_conc in gsm8k_picks.items() if eval_conc is not None}
     for path, (i, top_conc) in ag_mn_fallback.items():
@@ -644,22 +567,19 @@ def mark_eval_entries(matrix_values: list[dict], root: Path | None = None) -> li
             mn_eval_conc[i] = eval_conc
 
     for i, entry in enumerate(matrix_values):
-        run_eval = i in eval_indices
-        entry[Fields.RUN_EVAL.value] = run_eval
-        if run_eval:
+        entry["run-eval"] = i in eval_indices
+        if i in eval_indices:
             eval_framework, eval_suite = automatic_eval_specs.get(i, (DEFAULT_EVAL_FRAMEWORK, ""))
-            entry[Fields.EVAL_FRAMEWORK.value] = eval_framework
-            entry[Fields.EVAL_SUITE.value] = eval_suite
+            entry["eval-framework"] = eval_framework
+            entry["eval-suite"] = eval_suite
         if i in mn_eval_conc:
-            entry[Fields.EVAL_CONC.value] = mn_eval_conc[i]
-
+            entry["eval-conc"] = mn_eval_conc[i]
     for i, eval_conc in extra_gsm8k.items():
         matrix_values.append(_gsm8k_eval_only_row(matrix_values[i], eval_conc))
-
     return [
         row
         for row in drop_app_colliding_evals(matrix_values)
-        if row.get(Fields.RUN_EVAL.value) or not row.get(Fields.EVAL_ONLY.value)
+        if row.get("run-eval") or not row.get("eval-only")
     ]
 
 
@@ -667,14 +587,14 @@ def _gsm8k_eval_only_row(entry: dict, eval_conc: int | None = None) -> dict:
     """Return a gsm8k eval-only copy of ``entry``, at ``eval_conc`` when given."""
     row = {
         **entry,
-        Fields.RUN_EVAL.value: True,
-        Fields.EVAL_ONLY.value: True,
-        Fields.EVAL_FRAMEWORK.value: DEFAULT_EVAL_FRAMEWORK,
-        Fields.EVAL_SUITE.value: "",
+        "run-eval": True,
+        "eval-only": True,
+        "eval-framework": DEFAULT_EVAL_FRAMEWORK,
+        "eval-suite": "",
     }
-    row.pop(Fields.REQUIRE_POWER.value, None)
+    row.pop("require-power", None)
     if eval_conc is not None:
-        row[Fields.EVAL_CONC.value] = eval_conc
+        row["eval-conc"] = eval_conc
     return row
 
 
@@ -686,366 +606,83 @@ def mark_all_eval_entries(matrix_values: list[dict]) -> list[dict]:
     expanded_entries: list[dict] = []
     multinode_indices: dict[tuple, int] = {}
     multinode_agentic_indices: dict[tuple, int] = {}
-
-    target_isl, target_osl = seq_len_stoi["8k1k"]
-
     for entry in matrix_values:
-        if entry.get(Fields.EVAL_ONLY.value):
+        if entry.get("eval-only"):
             continue
         automatic_eval = automatic_agentic_vendor_eval(entry)
         if automatic_eval is not None:
             eval_framework, eval_suite = automatic_eval
             eval_entry = {
                 **entry,
-                Fields.RUN_EVAL.value: True,
-                Fields.EVAL_ONLY.value: True,
-                Fields.EVAL_FRAMEWORK.value: eval_framework,
-                Fields.EVAL_SUITE.value: eval_suite,
+                "run-eval": True,
+                "eval-only": True,
+                "eval-framework": eval_framework,
+                "eval-suite": eval_suite,
             }
-            if Fields.PREFILL.value in entry:
-                conc = entry[Fields.CONC.value]
-                conc_values = conc if isinstance(conc, list) else [conc]
-                eval_entry[Fields.CONC.value] = sorted(set(conc_values))
-                eval_entry[Fields.EVAL_CONC.value] = max(conc_values)
+            if "prefill" in entry:
+                eval_entry["conc"] = sorted(set(_concs(entry)))
+                eval_entry["eval-conc"] = max(_concs(entry))
             expanded_entries.append(eval_entry)
             entry = {
                 key: value
                 for key, value in entry.items()
-                if key
-                not in (
-                    Fields.EVAL_FRAMEWORK.value,
-                    Fields.EVAL_SUITE.value,
-                    Fields.EVAL_CONC.value,
-                )
+                if key not in ("eval-framework", "eval-suite", "eval-conc")
             }
 
-        if entry.get(Fields.SCENARIO_TYPE.value) == "agentic-coding":
-            if Fields.PREFILL.value not in entry:
-                entry[Fields.RUN_EVAL.value] = True
+        if entry.get("scenario-type") == "agentic-coding":
+            if "prefill" not in entry:
+                entry["run-eval"] = True
                 expanded_entries.append(entry)
                 continue
-
-            conc = entry[Fields.CONC.value]
-            conc_values = conc if isinstance(conc, list) else [conc]
-            parallelism_key = _multinode_parallelism_key(entry)
+            parallelism_key = row_identity(entry, SHAPE_IGNORED)
             if parallelism_key in multinode_agentic_indices:
                 existing = expanded_entries[multinode_agentic_indices[parallelism_key]]
-                merged_conc = sorted(set(existing[Fields.CONC.value] + conc_values))
-                existing[Fields.CONC.value] = merged_conc
-                existing[Fields.EVAL_CONC.value] = max(merged_conc)
+                existing["conc"] = sorted(set(existing["conc"] + _concs(entry)))
+                existing["eval-conc"] = max(existing["conc"])
                 continue
-
-            eval_entry = {
-                **entry,
-                Fields.CONC.value: sorted(set(conc_values)),
-                Fields.RUN_EVAL.value: True,
-                Fields.EVAL_CONC.value: max(conc_values),
-            }
             multinode_agentic_indices[parallelism_key] = len(expanded_entries)
-            expanded_entries.append(eval_entry)
+            expanded_entries.append(
+                {
+                    **entry,
+                    "conc": sorted(set(_concs(entry))),
+                    "run-eval": True,
+                    "eval-conc": max(_concs(entry)),
+                }
+            )
             continue
 
-        if entry.get(Fields.ISL.value) != target_isl or entry.get(Fields.OSL.value) != target_osl:
+        if (entry.get("isl"), entry.get("osl")) != EVAL_SEQUENCE:
             expanded_entries.append(entry)
             continue
 
-        if Fields.PREFILL.value in entry:
-            conc = entry[Fields.CONC.value]
-            conc_values = conc if isinstance(conc, list) else [conc]
-            parallelism_key = _multinode_parallelism_key(entry)
+        if "prefill" in entry:
+            parallelism_key = row_identity(entry, SHAPE_IGNORED)
             if parallelism_key in multinode_indices:
                 existing = expanded_entries[multinode_indices[parallelism_key]]
-                existing[Fields.CONC.value] = sorted(set(existing[Fields.CONC.value] + conc_values))
+                existing["conc"] = sorted(set(existing["conc"] + _concs(entry)))
                 continue
-
             batched_entry = {
                 **entry,
-                Fields.CONC.value: sorted(set(conc_values)),
-                Fields.RUN_EVAL.value: True,
-                Fields.EVAL_ALL_CONCS.value: True,
+                "conc": sorted(set(_concs(entry))),
+                "run-eval": True,
+                "eval-all-concs": True,
             }
-            batched_entry.pop(Fields.EVAL_CONC.value, None)
+            batched_entry.pop("eval-conc", None)
             multinode_indices[parallelism_key] = len(expanded_entries)
             expanded_entries.append(batched_entry)
             continue
 
-        entry[Fields.RUN_EVAL.value] = True
+        entry["run-eval"] = True
         expanded_entries.append(entry)
 
     for entry in expanded_entries:
-        if not entry.get(Fields.RUN_EVAL.value):
+        if not entry.get("run-eval"):
             continue
-        if not entry.get(Fields.EVAL_FRAMEWORK.value):
-            entry[Fields.EVAL_FRAMEWORK.value] = DEFAULT_EVAL_FRAMEWORK
-        if entry.get(Fields.EVAL_SUITE.value) is None:
-            entry[Fields.EVAL_SUITE.value] = ""
-
+        if not entry.get("eval-framework"):
+            entry["eval-framework"] = DEFAULT_EVAL_FRAMEWORK
+        if entry.get("eval-suite") is None:
+            entry["eval-suite"] = ""
     return drop_app_colliding_evals(expanded_entries)
-
-
-def _concurrency_range(start: int, end: int, step: int) -> list[int]:
-    """Return ``start``, ``start * step``, and so on, capped so the last value is ``end``."""
-    values = []
-    while start <= end:
-        values.append(start)
-        if start == end:
-            break
-        start = min(start * step, end)
-    return values
-
-
-def _fixed_sequence_entries(
-    config: dict,
-    benchmark: dict,
-    sequence: dict,
-    conc_values: list[int],
-    runners: list[str],
-    runner_data: dict,
-    root: Path | None,
-) -> list[dict]:
-    """Return validated fixed-sequence rows for one benchmark, per runner and concurrency.
-
-    Multinode rows carry all concs in one row. Raise ValueError for an invalid power request.
-    """
-    is_multinode = config.get(Fields.MULTINODE.value, False)
-    disagg = config.get(Fields.DISAGG.value, False)
-    isl, osl = sequence[Fields.ISL.value], sequence[Fields.OSL.value]
-    require_power = sequence.get(Fields.REQUIRE_POWER.value, False)
-    if require_power and (isl, osl) != (8192, 1024):
-        raise ValueError("require-power rollout supports only fixed-sequence 8192/1024")
-    model_code = config[Fields.MODEL_PREFIX.value]
-    spec_decoding = benchmark.get(Fields.SPEC_DECODING.value, "none")
-    if is_multinode:
-        prefill, decode = multinode_worker_pair(benchmark, disagg)
-    else:
-        validate_single_node_worker(benchmark, config[Fields.RUNNER.value], runner_data)
-        ep = benchmark.get(Fields.EP.value)
-        dp_attn = benchmark.get(Fields.DP_ATTN.value)
-
-    entries = []
-    for conc in [conc_values] if is_multinode else conc_values:
-        for runner in runners:
-            entry = {
-                Fields.IMAGE.value: config[Fields.IMAGE.value],
-                Fields.MODEL.value: config[Fields.MODEL.value],
-                Fields.MODEL_PREFIX.value: model_code,
-                Fields.PRECISION.value: config[Fields.PRECISION.value],
-                Fields.FRAMEWORK.value: config[Fields.FRAMEWORK.value],
-                Fields.RUNNER.value: runner,
-                Fields.ISL.value: isl,
-                Fields.OSL.value: osl,
-            }
-            if require_power:
-                entry[Fields.REQUIRE_POWER.value] = True
-            if is_multinode:
-                entry.update(
-                    {
-                        Fields.SPEC_DECODING.value: spec_decoding,
-                        Fields.PREFILL.value: prefill,
-                        Fields.DECODE.value: decode,
-                        Fields.CONC.value: conc,
-                        Fields.MAX_MODEL_LEN.value: isl + osl + 256,
-                    }
-                )
-            else:
-                entry.update(
-                    {
-                        Fields.GPUS_PER_WORKER.value: benchmark[Fields.GPUS_PER_WORKER.value],
-                        Fields.TP.value: benchmark[Fields.TP.value],
-                        Fields.PP.value: benchmark.get(Fields.PP.value, 1),
-                        Fields.DCP_SIZE.value: benchmark.get(Fields.DCP_SIZE.value, 1),
-                        Fields.PCP_SIZE.value: benchmark.get(Fields.PCP_SIZE.value, 1),
-                        Fields.CONC.value: conc,
-                        Fields.MAX_MODEL_LEN.value: isl + osl + 256,
-                        Fields.EP.value: ep if ep is not None else 1,
-                        Fields.DP_ATTN.value: dp_attn if dp_attn is not None else False,
-                        Fields.SPEC_DECODING.value: spec_decoding,
-                    }
-                )
-            entry.update(srt_recipe_fields(config, benchmark))
-            if benchmark.get(Fields.POWER.value):
-                entry[Fields.POWER.value] = True
-            if benchmark.get(Fields.CPU_POWER.value):
-                entry[Fields.CPU_POWER.value] = True
-            entry.update(
-                {
-                    Fields.EXP_NAME.value: f"{model_code}_{seq_len_to_str(isl, osl)}",
-                    Fields.DISAGG.value: disagg,
-                    Fields.RUN_EVAL.value: False,
-                }
-            )
-            entry.update(component_metadata(benchmark, config))
-            if is_multinode:
-                add_multinode_node_count(entry, root)
-            entries.append(validate_matrix_entry(entry, is_multinode))
-    return entries
-
-
-def _agentic_entries(
-    config: dict,
-    benchmark: dict,
-    runners: list[str],
-    runner_data: dict,
-    *,
-    step_size: int = 2,
-    min_conc: int | None = None,
-    max_conc: int | None = None,
-    conc_filter: list[int] | None = None,
-    root: Path | None = None,
-) -> list[dict]:
-    """Return validated agentic rows for one benchmark at each runner and allowed concurrency."""
-    is_multinode = config.get(Fields.MULTINODE.value, False)
-    disagg = config.get(Fields.DISAGG.value, False)
-    model_code = config[Fields.MODEL_PREFIX.value]
-    if is_multinode:
-        prefill, decode = multinode_worker_pair(benchmark, disagg)
-        kv_offloading = benchmark.get(Fields.KV_OFFLOADING.value, "none")
-    else:
-        validate_single_node_worker(benchmark, config[Fields.RUNNER.value], runner_data)
-        tp = benchmark[Fields.TP.value]
-        pp = benchmark.get(Fields.PP.value, 1)
-        dcp_size = benchmark.get(Fields.DCP_SIZE.value, 1)
-        pcp_size = benchmark.get(Fields.PCP_SIZE.value, 1)
-        ep = benchmark.get(Fields.EP.value)
-        dp_attn = benchmark.get(Fields.DP_ATTN.value)
-        kv_offloading = benchmark[Fields.KV_OFFLOADING.value]
-    kv_offloading = kv_offloading_mode(kv_offloading)
-    spec_decoding = benchmark.get(Fields.SPEC_DECODING.value, "none")
-    kv_offload_backend = benchmark.get(Fields.KV_OFFLOAD_BACKEND.value)
-
-    conc_values = benchmark.get(Fields.CONC_LIST.value)
-    if not conc_values:
-        conc_values = _concurrency_range(
-            benchmark[Fields.CONC_START.value],
-            benchmark[Fields.CONC_END.value],
-            step_size,
-        )
-    if min_conc is not None:
-        conc_values = [c for c in conc_values if c >= min_conc]
-    if max_conc is not None:
-        conc_values = [c for c in conc_values if c <= max_conc]
-    if conc_filter:
-        conc_values = [c for c in conc_values if c in conc_filter]
-    if not conc_values:
-        return []
-
-    if is_multinode:
-        offload_suffix = (
-            f"_{agentic_kv_offload_suffix(kv_offloading, kv_offload_backend)}"
-            if kv_offloading != "none"
-            else ""
-        )
-        points = ((runner, [conc]) for runner in runners for conc in conc_values)
-    else:
-        points = ((runner, conc) for conc in conc_values for runner in runners)
-
-    entries = []
-    for runner, conc in points:
-        entry = {
-            Fields.IMAGE.value: config[Fields.IMAGE.value],
-            Fields.MODEL.value: config[Fields.MODEL.value],
-            Fields.MODEL_PREFIX.value: model_code,
-            Fields.PRECISION.value: config[Fields.PRECISION.value],
-            Fields.FRAMEWORK.value: config[Fields.FRAMEWORK.value],
-            Fields.RUNNER.value: runner,
-        }
-        if is_multinode:
-            entry.update(
-                {
-                    Fields.SPEC_DECODING.value: spec_decoding,
-                    Fields.PREFILL.value: prefill,
-                    Fields.DECODE.value: decode,
-                    Fields.CONC.value: conc,
-                }
-            )
-
-            exp_name = multinode_agentic_exp_name(model_code, prefill, decode, conc, offload_suffix)
-        else:
-            entry.update(
-                {
-                    Fields.GPUS_PER_WORKER.value: benchmark[Fields.GPUS_PER_WORKER.value],
-                    Fields.TP.value: tp,
-                    Fields.PP.value: pp,
-                    Fields.DCP_SIZE.value: dcp_size,
-                    Fields.PCP_SIZE.value: pcp_size,
-                    Fields.EP.value: ep if ep is not None else 1,
-                    Fields.DP_ATTN.value: dp_attn if dp_attn is not None else False,
-                    Fields.SPEC_DECODING.value: spec_decoding,
-                    Fields.CONC.value: conc,
-                }
-            )
-            exp_name = (
-                f"{model_code}_tp{tp}_conc{conc}_"
-                f"{agentic_kv_offload_suffix(kv_offloading, kv_offload_backend)}"
-                + (f"_spec-{spec_decoding}" if spec_decoding != "none" else "")
-            )
-        entry.update(srt_recipe_fields(config, benchmark))
-        if benchmark.get(Fields.POWER.value):
-            entry[Fields.POWER.value] = True
-        if benchmark.get(Fields.CPU_POWER.value):
-            entry[Fields.CPU_POWER.value] = True
-        if benchmark.get(Fields.REQUIRE_POWER.value):
-            entry[Fields.REQUIRE_POWER.value] = True
-        entry.update(
-            {
-                Fields.KV_OFFLOADING.value: kv_offloading,
-                Fields.DURATION.value: DEFAULT_AGENTIC_DURATION_SECONDS,
-                Fields.EXP_NAME.value: exp_name,
-            }
-        )
-        if is_multinode:
-            entry[Fields.DISAGG.value] = disagg
-        entry[Fields.SCENARIO_TYPE.value] = "agentic-coding"
-        if kv_offload_backend is not None:
-            entry[Fields.KV_OFFLOAD_BACKEND.value] = kv_offload_backend
-        entry.update(component_metadata(benchmark, config))
-        if is_multinode:
-            add_multinode_node_count(entry, root)
-        entries.append(validate_agentic_matrix_entry(entry))
-    return entries
-
-
-def _video_entries(
-    config: dict,
-    scenario: dict,
-    benchmark: dict,
-    runners: list[str],
-    conc_filter: list[int] | None = None,
-) -> list[dict]:
-    """One job per deployment: every listed concurrency runs against the same video server."""
-    concurrencies = [
-        conc
-        for conc in benchmark[Fields.CONC_LIST.value]
-        if conc_filter is None or conc in conc_filter
-    ]
-    if not concurrencies:
-        return []
-    model_code = config[Fields.MODEL_PREFIX.value]
-    spec = scenario[Fields.SPEC.value]
-    gpus = benchmark[Fields.GPUS.value]
-    entries = []
-    for runner in runners:
-        entry = {
-            Fields.IMAGE.value: config[Fields.IMAGE.value],
-            Fields.MODEL.value: config[Fields.MODEL.value],
-            Fields.MODEL_PREFIX.value: model_code,
-            Fields.PRECISION.value: config[Fields.PRECISION.value],
-            Fields.FRAMEWORK.value: config[Fields.FRAMEWORK.value],
-            Fields.RUNNER.value: runner,
-            Fields.SPEC.value: spec,
-            "set": scenario["set"],
-            Fields.GPUS.value: gpus,
-            Fields.CONC_LIST.value: list(concurrencies),
-            **srt_recipe_fields(config, benchmark),
-            Fields.EXP_NAME.value: f"{model_code}_video_{Path(spec).stem}_{scenario['set']}_g{gpus}",
-            Fields.SCENARIO_TYPE.value: "video-generation",
-            Fields.SPEC_DECODING.value: "none",
-            Fields.DISAGG.value: False,
-            Fields.DP_ATTN.value: False,
-            Fields.RUN_EVAL.value: False,
-        }
-        entries.append(validate_video_matrix_entry(entry))
-    return entries
 
 
 @dataclass(frozen=True)
@@ -1066,6 +703,209 @@ class FullSweepOptions:
     max_ep: int | None = None
 
 
+def _concurrency_range(start: int, end: int, step: int) -> list[int]:
+    """Return ``start``, ``start * step``, and so on, capped so the last value is ``end``."""
+    values = []
+    while start <= end:
+        values.append(start)
+        if start == end:
+            break
+        start = min(start * step, end)
+    return values
+
+
+def _row(scenario: str, multinode: bool, values: dict, root: Path | None) -> dict:
+    """Return the validated row of ``values`` with the scenario's keys in order.
+
+    A multinode row ends with the node count its recipe reserves.
+    """
+    row = {key: values[key] for key in ROW_KEYS[scenario, multinode] if key in values}
+    if multinode:
+        add_multinode_node_count(row, root)
+    return validate_row(row, scenario, multinode)
+
+
+def _workers(config: dict, benchmark: dict, runner_data: dict) -> dict:
+    """Return the worker fields of a benchmark's rows.
+
+    That is the prefill and decode pair of a multinode config, else the single-node worker,
+    which must fit the config runner's node.
+    """
+    if config.get("multinode", False):
+        prefill, decode = multinode_worker_pair(benchmark, config.get("disagg", False))
+        return {"prefill": prefill, "decode": decode}
+    validate_single_node_worker(benchmark, config["runner"], runner_data)
+    ep, dp_attn = benchmark.get("ep"), benchmark.get("dp-attn")
+    return {
+        "gpus-per-worker": benchmark["gpus-per-worker"],
+        "tp": benchmark["tp"],
+        "pp": benchmark.get("pp", 1),
+        "dcp-size": benchmark.get("dcp-size", 1),
+        "pcp-size": benchmark.get("pcp-size", 1),
+        "ep": ep if ep is not None else 1,
+        "dp-attn": dp_attn if dp_attn is not None else False,
+    }
+
+
+def _benchmark_values(config: dict, benchmark: dict) -> dict:
+    """Return the values every row of a benchmark shares, whatever its scenario."""
+    values = {
+        field: config[field]
+        for field in ("image", "model", "model-prefix", "precision", "framework")
+    }
+    values["spec-decoding"] = benchmark.get("spec-decoding", "none")
+    values["disagg"] = config.get("disagg", False)
+    values.update(srt_recipe_fields(config, benchmark))
+    values.update((flag, True) for flag in ("power", "cpu-power") if benchmark.get(flag))
+    values.update(component_metadata(benchmark, config))
+    return values
+
+
+def _fixed_sequence_entries(
+    config: dict,
+    benchmark: dict,
+    sequence: dict,
+    conc_values: list[int],
+    runners: list[str],
+    runner_data: dict,
+    root: Path | None,
+) -> list[dict]:
+    """Return validated fixed-sequence rows for one benchmark, per runner and concurrency.
+
+    Multinode rows carry all concs in one row. Raise ValueError for an invalid power request.
+    """
+    multinode = config.get("multinode", False)
+    isl, osl = sequence["isl"], sequence["osl"]
+    require_power = sequence.get("require-power", False)
+    if require_power and (isl, osl) != (8192, 1024):
+        raise ValueError("require-power rollout supports only fixed-sequence 8192/1024")
+    values = {
+        **_workers(config, benchmark, runner_data),
+        **_benchmark_values(config, benchmark),
+        "isl": isl,
+        "osl": osl,
+        "max-model-len": isl + osl + 256,
+        "exp-name": f"{config['model-prefix']}_{seq_len_to_str(isl, osl)}",
+        "run-eval": False,
+    }
+    if require_power:
+        values["require-power"] = True
+    if multinode:
+        points = [(runner, conc_values) for runner in runners]
+    else:
+        points = [(runner, conc) for conc in conc_values for runner in runners]
+    return [
+        _row("fixed-seq-len", multinode, {**values, "runner": runner, "conc": conc}, root)
+        for runner, conc in points
+    ]
+
+
+def _agentic_concurrencies(
+    benchmark: dict, conc_filter: list[int] | None, full_sweep: FullSweepOptions | None
+) -> list[int]:
+    """Return an agentic benchmark's concurrencies after the sweep and ``--conc`` filters."""
+    options = full_sweep or FullSweepOptions()
+    conc_values = benchmark.get("conc-list") or _concurrency_range(
+        benchmark["conc-start"], benchmark["conc-end"], options.step_size
+    )
+    if options.min_conc is not None:
+        conc_values = [c for c in conc_values if c >= options.min_conc]
+    if options.max_conc is not None:
+        conc_values = [c for c in conc_values if c <= options.max_conc]
+    if conc_filter:
+        conc_values = [c for c in conc_values if c in conc_filter]
+    return conc_values
+
+
+def _agentic_entries(
+    config: dict,
+    benchmark: dict,
+    runners: list[str],
+    runner_data: dict,
+    conc_filter: list[int] | None,
+    full_sweep: FullSweepOptions | None,
+    root: Path | None,
+) -> list[dict]:
+    """Return validated agentic rows for one benchmark at each runner and allowed concurrency."""
+    multinode = config.get("multinode", False)
+    workers = _workers(config, benchmark, runner_data)
+    kv_offloading = kv_offloading_mode(
+        benchmark.get("kv-offloading", "none") if multinode else benchmark["kv-offloading"]
+    )
+    conc_values = _agentic_concurrencies(benchmark, conc_filter, full_sweep)
+    if not conc_values:
+        return []
+    kv_offload_backend = benchmark.get("kv-offload-backend")
+    values = {
+        **workers,
+        **_benchmark_values(config, benchmark),
+        "kv-offloading": kv_offloading,
+        "duration": DEFAULT_AGENTIC_DURATION_SECONDS,
+        "scenario-type": "agentic-coding",
+    }
+    if benchmark.get("require-power"):
+        values["require-power"] = True
+    if kv_offload_backend is not None:
+        values["kv-offload-backend"] = kv_offload_backend
+    model_code, spec_decoding = config["model-prefix"], values["spec-decoding"]
+    offload_suffix = agentic_kv_offload_suffix(kv_offloading, kv_offload_backend)
+    rows = []
+    if multinode:
+        offload_suffix = f"_{offload_suffix}" if kv_offloading != "none" else ""
+        for runner in runners:
+            for conc in conc_values:
+                exp_name = multinode_agentic_exp_name(
+                    model_code, workers["prefill"], workers["decode"], [conc], offload_suffix
+                )
+                point = {"runner": runner, "conc": [conc], "exp-name": exp_name}
+                rows.append(_row("agentic-coding", True, {**values, **point}, root))
+        return rows
+    spec_suffix = f"_spec-{spec_decoding}" if spec_decoding != "none" else ""
+    for conc in conc_values:
+        for runner in runners:
+            exp_name = f"{model_code}_tp{workers['tp']}_conc{conc}_{offload_suffix}{spec_suffix}"
+            point = {"runner": runner, "conc": conc, "exp-name": exp_name}
+            rows.append(_row("agentic-coding", False, {**values, **point}, root))
+    return rows
+
+
+def _video_entries(
+    config: dict,
+    scenario: dict,
+    benchmark: dict,
+    runners: list[str],
+    conc_filter: list[int] | None = None,
+) -> list[dict]:
+    """One job per deployment: every listed concurrency runs against the same video server."""
+    concurrencies = [
+        conc for conc in benchmark["conc-list"] if conc_filter is None or conc in conc_filter
+    ]
+    if not concurrencies:
+        return []
+    spec, video_set, gpus = scenario["spec"], scenario["set"], benchmark["gpus"]
+    values = {
+        **_benchmark_values(config, benchmark),
+        "spec": spec,
+        "set": video_set,
+        "gpus": gpus,
+        "exp-name": f"{config['model-prefix']}_video_{Path(spec).stem}_{video_set}_g{gpus}",
+        "scenario-type": "video-generation",
+        "spec-decoding": "none",
+        "disagg": False,
+        "dp-attn": False,
+        "run-eval": False,
+    }
+    return [
+        _row(
+            "video-generation",
+            False,
+            {**values, "runner": runner, "conc-list": list(concurrencies)},
+            None,
+        )
+        for runner in runners
+    ]
+
+
 def generate_full_sweep(
     args: argparse.Namespace,
     all_config_data: dict,
@@ -1073,27 +913,23 @@ def generate_full_sweep(
     root: Path | None = None,
 ) -> list[dict]:
     """Return the full-sweep rows selected by the parsed command-line ``args``."""
-    return expand_full_sweep(
-        all_config_data,
-        runner_data,
-        options=FullSweepOptions(
-            model_prefix=args.model_prefix,
-            precision=args.precision,
-            framework=args.framework,
-            runner_type=args.runner_type,
-            seq_lens=args.seq_lens,
-            scenario_types=getattr(args, "scenario_type", None),
-            runner_node_filter=args.runner_node_filter,
-            single_node=args.single_node,
-            multi_node=args.multi_node,
-            step_size=args.step_size,
-            min_conc=args.min_conc,
-            max_conc=args.max_conc,
-            max_tp=args.max_tp,
-            max_ep=args.max_ep,
-        ),
-        root=root,
+    options = FullSweepOptions(
+        model_prefix=args.model_prefix,
+        precision=args.precision,
+        framework=args.framework,
+        runner_type=args.runner_type,
+        seq_lens=args.seq_lens,
+        scenario_types=getattr(args, "scenario_type", None),
+        runner_node_filter=args.runner_node_filter,
+        single_node=args.single_node,
+        multi_node=args.multi_node,
+        step_size=args.step_size,
+        min_conc=args.min_conc,
+        max_conc=args.max_conc,
+        max_tp=args.max_tp,
+        max_ep=args.max_ep,
     )
+    return expand_full_sweep(all_config_data, runner_data, options=options, root=root)
 
 
 def expand_full_sweep(
@@ -1116,15 +952,15 @@ def expand_full_sweep(
     ):
         raise ValueError("min_conc must be less than or equal to max_conc")
     if options.runner_type:
-        valid_runner_types = set(runner_labels(runner_data))
+        valid_runner_types = set(runner_data["labels"])
         invalid_runners = set(options.runner_type) - valid_runner_types
         if invalid_runners:
             raise ValueError(
                 f"Invalid runner type(s): {invalid_runners}. "
                 f"Valid runner types are: {', '.join(sorted(valid_runner_types))}"
             )
-    precisions = {config[Fields.PRECISION.value] for config in master_config.values()}
-    frameworks = {config[Fields.FRAMEWORK.value] for config in master_config.values()}
+    precisions = {config["precision"] for config in master_config.values()}
+    frameworks = {config["framework"] for config in master_config.values()}
     for label, requested, exists in (
         (
             "model prefix",
@@ -1142,9 +978,9 @@ def expand_full_sweep(
         config
         for key, config in master_config.items()
         if (not options.model_prefix or any(key.startswith(f"{p}-") for p in options.model_prefix))
-        and (not options.precision or config[Fields.PRECISION.value] in options.precision)
-        and (not options.framework or config[Fields.FRAMEWORK.value] in options.framework)
-        and (not options.runner_type or config[Fields.RUNNER.value] in options.runner_type)
+        and (not options.precision or config["precision"] in options.precision)
+        and (not options.framework or config["framework"] in options.framework)
+        and (not options.runner_type or config["runner"] in options.runner_type)
     )
     return _expand_configs(
         configs,
@@ -1170,21 +1006,16 @@ def _fixed_sequence_concurrencies(
     """
     if full_sweep is None:
         values = (
-            benchmark[Fields.CONC_LIST.value]
-            if Fields.CONC_LIST.value in benchmark
-            else _concurrency_range(
-                benchmark[Fields.CONC_START.value], benchmark[Fields.CONC_END.value], 2
-            )
+            benchmark["conc-list"]
+            if "conc-list" in benchmark
+            else _concurrency_range(benchmark["conc-start"], benchmark["conc-end"], 2)
         )
         return ([c for c in values if c in concurrencies] or None) if concurrencies else values
 
     minimum, maximum = full_sweep.min_conc, full_sweep.max_conc
-    values = benchmark.get(Fields.CONC_LIST.value)
+    values = benchmark.get("conc-list")
     if not values:
-        start, end = (
-            benchmark[Fields.CONC_START.value],
-            benchmark[Fields.CONC_END.value],
-        )
+        start, end = benchmark["conc-start"], benchmark["conc-end"]
         if not multinode:
             if minimum is not None:
                 if minimum <= 0 or end < minimum:
@@ -1210,6 +1041,25 @@ def _fixed_sequence_concurrencies(
     return values
 
 
+def _capped_benchmarks(benchmarks: list[dict], options: FullSweepOptions) -> Iterator[dict]:
+    """Yield single-node benchmarks within the sweep's TP limit, EP capped, each shape once."""
+    emitted = set()
+    for benchmark in benchmarks:
+        tp, ep = benchmark["tp"], benchmark.get("ep")
+        if options.max_tp is not None and (options.max_tp <= 0 or tp > options.max_tp):
+            continue
+        if options.max_ep is not None:
+            if options.max_ep <= 0:
+                continue
+            if ep is not None:
+                ep = min(ep, options.max_ep)
+        capped = {**benchmark, "ep": ep}
+        identity = freeze_config_value(capped)
+        if identity not in emitted:
+            emitted.add(identity)
+            yield capped
+
+
 def _runner_values_for_filter(
     runner: str,
     runner_data: dict,
@@ -1220,7 +1070,7 @@ def _runner_values_for_filter(
     """Return the runner label, or its nodes and itself, that match ``runner_node_filter``."""
     if not runner_node_filter:
         return [runner]
-    candidates = runner_nodes_for_label(runner, runner_data)
+    candidates = runner_data["labels"].get(runner, [])
     if not include_label:
         return [node for node in candidates if runner_node_filter in node]
     if runner_node_filter in runner:
@@ -1267,16 +1117,13 @@ def _expand_selected_configs(
         (all_config_data[key] for key in resolved_keys),
         runner_data or {},
         runner_node_filter=runner_node_filter,
-        seq_lens=seq_lens,
+        seq_filter={seq_len_stoi[sl] for sl in seq_lens} if seq_lens else None,
         scenario_types=scenario_types,
         concurrencies=concurrencies,
         root=root,
     )
     if concurrencies:
-        generated = set()
-        for row in rows:
-            conc = row[Fields.CONC.value]
-            generated.update(conc if isinstance(conc, list) else [conc])
+        generated = {conc for row in rows for conc in _concs(row)}
         if missing := [conc for conc in concurrencies if conc not in generated]:
             raise ValueError(
                 "--conc value(s) not generated by the selected configs: "
@@ -1290,124 +1137,65 @@ def _expand_configs(
     runner_data: dict,
     *,
     runner_node_filter: str | None = None,
-    seq_lens: list[str] | None = None,
     seq_filter: set[tuple[int, int]] | None = None,
     scenario_types: tuple[str, ...] | list[str] | None = None,
     concurrencies: list[int] | None = None,
     full_sweep: FullSweepOptions | None = None,
     root: Path | None = None,
 ) -> list[dict]:
-    """Return the fixed-sequence and agentic rows of each config that pass the filters.
+    """Return the rows of each config's selected scenarios that pass the filters.
 
-    With ``root``, raise ValueError when a selected recipe references an unknown fabric field.
+    Video runs only when ``scenario_types`` names it. With ``root``, raise ValueError when a
+    selected recipe references an unknown fabric field.
     """
     rows = []
     for config in configs:
-        multinode = config.get(Fields.MULTINODE.value, False)
-        if full_sweep is not None:
-            scenarios = config[Fields.SCENARIOS.value]
-            fixed = (
-                scenarios.get(Fields.FIXED_SEQ_LEN.value, [])
-                if not scenario_types or "fixed-seq-len" in scenario_types
-                else []
-            )
+        multinode = config.get("multinode", False)
         runners = _runner_values_for_filter(
-            config[Fields.RUNNER.value],
-            runner_data,
-            runner_node_filter,
-            include_label=full_sweep is None,
+            config["runner"], runner_data, runner_node_filter, include_label=full_sweep is None
         )
+        # A full sweep reads the scenarios even of a config its runner filter leaves out.
+        scenarios = config["scenarios"] if runners or full_sweep is not None else {}
         if not runners:
             continue
-        if seq_lens:
-            seq_filter = {seq_len_stoi[sl] for sl in seq_lens}
-        if full_sweep is None:
-            fixed = (
-                config[Fields.SCENARIOS.value].get(Fields.FIXED_SEQ_LEN.value, [])
-                if not scenario_types or "fixed-seq-len" in scenario_types
-                else []
-            )
-        node_allowed = full_sweep is None or (
+        if full_sweep is not None and not (
             full_sweep.multi_node if multinode else full_sweep.single_node
-        )
-
-        for sequence in fixed:
-            isl, osl = sequence[Fields.ISL.value], sequence[Fields.OSL.value]
-            if seq_filter and (isl, osl) not in seq_filter:
-                continue
-            emitted = set()
-            for benchmark in sequence[Fields.SEARCH_SPACE.value]:
-                if not node_allowed:
-                    continue
-                if full_sweep is not None and not multinode:
-                    tp, ep = benchmark[Fields.TP.value], benchmark.get(Fields.EP.value)
-                    if full_sweep.max_tp is not None and (
-                        full_sweep.max_tp <= 0 or tp > full_sweep.max_tp
-                    ):
-                        continue
-                    if full_sweep.max_ep is not None:
-                        if full_sweep.max_ep <= 0:
-                            continue
-                        if ep is not None:
-                            ep = min(ep, full_sweep.max_ep)
-                    benchmark = {**benchmark, Fields.EP.value: ep}
-                    identity = freeze_config_value(benchmark)
-                    if identity in emitted:
-                        continue
-                    emitted.add(identity)
-                values = _fixed_sequence_concurrencies(
-                    benchmark,
-                    multinode=multinode,
-                    full_sweep=full_sweep,
-                    concurrencies=concurrencies,
-                )
-                if values is None:
-                    continue
-                rows.extend(
-                    _fixed_sequence_entries(
-                        config, benchmark, sequence, values, runners, runner_data, root
-                    )
-                )
-
-        agentic = (
-            config[Fields.SCENARIOS.value].get(Fields.AGENTIC_CODING.value, [])
-            if not scenario_types or "agentic-coding" in scenario_types
-            else []
-        )
-        if not node_allowed:
+        ):
             continue
-        for scenario in agentic:
-            for benchmark in scenario[Fields.SEARCH_SPACE.value]:
-                rows.extend(
-                    _agentic_entries(
-                        config,
+        if not scenario_types or "fixed-seq-len" in scenario_types:
+            for sequence in scenarios.get("fixed-seq-len", []):
+                if seq_filter and (sequence["isl"], sequence["osl"]) not in seq_filter:
+                    continue
+                benchmarks = sequence["search-space"]
+                if full_sweep is not None and not multinode:
+                    benchmarks = _capped_benchmarks(benchmarks, full_sweep)
+                for benchmark in benchmarks:
+                    values = _fixed_sequence_concurrencies(
                         benchmark,
-                        runners,
-                        runner_data,
-                        step_size=full_sweep.step_size if full_sweep is not None else 2,
-                        min_conc=full_sweep.min_conc if full_sweep is not None else None,
-                        max_conc=full_sweep.max_conc if full_sweep is not None else None,
-                        conc_filter=concurrencies,
-                        root=root,
+                        multinode=multinode,
+                        full_sweep=full_sweep,
+                        concurrencies=concurrencies,
                     )
-                )
-        # Video is opt-in: a selection that names no scenario type keeps the LLM scenarios.
-        video = (
-            config[Fields.SCENARIOS.value].get(Fields.VIDEO_GENERATION.value, [])
-            if scenario_types and "video-generation" in scenario_types
-            else []
-        )
-        for scenario in video:
-            for benchmark in scenario[Fields.SEARCH_SPACE.value]:
-                rows.extend(
-                    _video_entries(config, scenario, benchmark, runners, conc_filter=concurrencies)
-                )
+                    if values is not None:
+                        rows += _fixed_sequence_entries(
+                            config, benchmark, sequence, values, runners, runner_data, root
+                        )
+        if not scenario_types or "agentic-coding" in scenario_types:
+            for scenario in scenarios.get("agentic-coding", []):
+                for benchmark in scenario["search-space"]:
+                    rows += _agentic_entries(
+                        config, benchmark, runners, runner_data, concurrencies, full_sweep, root
+                    )
+        if scenario_types and "video-generation" in scenario_types:
+            for scenario in scenarios.get("video-generation", []):
+                for benchmark in scenario["search-space"]:
+                    rows += _video_entries(config, scenario, benchmark, runners, concurrencies)
     if root is not None:
         selected = {
-            (row[field.value], row[Fields.RUNNER.value])
+            (row[field], row["runner"])
             for row in rows
-            for field in (Fields.SRT_RECIPE, Fields.EVAL_SRT_RECIPE)
-            if row.get(field.value)
+            for field in ("srt-recipe", "eval-srt-recipe")
+            if row.get(field)
         }
         for srt_recipe, label in sorted(selected):
             check_fabric_references(root, srt_recipe, label, runner_data)
@@ -1446,20 +1234,18 @@ def filter_exp_names(entries: list[dict], exp_names: list[str]) -> list[dict]:
     requested = set(exp_names)
     if len(requested) != len(exp_names):
         raise ValueError("--exp-names contains duplicate values")
-
     matches: dict[str, int] = dict.fromkeys(exp_names, 0)
     for entry in entries:
-        exp_name = entry.get(Fields.EXP_NAME.value)
+        exp_name = entry.get("exp-name")
         if exp_name in matches:
             matches[exp_name] += 1
-
     missing = sorted(name for name, count in matches.items() if count == 0)
     ambiguous = sorted(name for name, count in matches.items() if count > 1)
     if missing:
         raise ValueError("Experiment name(s) not found: " + ", ".join(missing))
     if ambiguous:
         raise ValueError("Experiment name(s) matched multiple rows: " + ", ".join(ambiguous))
-    return [entry for entry in entries if entry.get(Fields.EXP_NAME.value) in requested]
+    return [entry for entry in entries if entry.get("exp-name") in requested]
 
 
 def apply_node_type_defaults(args: argparse.Namespace) -> argparse.Namespace:
@@ -1503,13 +1289,13 @@ def select_matrix_evals(
         rows = [
             row
             for row in drop_app_colliding_evals(trim_conc(rows))
-            if row.get(Fields.RUN_EVAL.value) or not row.get(Fields.EVAL_ONLY.value)
+            if row.get("run-eval") or not row.get("eval-only")
         ]
     if mode in ("subset", "all"):
-        rows = [row for row in rows if row.get(Fields.RUN_EVAL.value, False)]
+        rows = [row for row in rows if row.get("run-eval", False)]
         for row in rows:
-            row[Fields.EVAL_ONLY.value] = True
-            row.pop(Fields.REQUIRE_POWER.value, None)
+            row["eval-only"] = True
+            row.pop("require-power", None)
     return rows
 
 
@@ -1524,11 +1310,7 @@ def generate_config_matrix(
 ) -> list[dict]:
     """Return the JSON-ready rows of the config keys with ``eval_mode`` eval selection applied."""
     rows = _expand_selected_configs(
-        config_keys,
-        master_config,
-        runner_data,
-        scenario_types=scenario_types,
-        root=root,
+        config_keys, master_config, runner_data, scenario_types=scenario_types, root=root
     )
     rows = select_matrix_evals(rows, mode=eval_mode, root=root)
     return json.loads(json.dumps(rows))
@@ -1553,25 +1335,25 @@ def with_fingerprints(rows: list[dict], root: Path) -> list[dict]:
             print(f"WARNING: no recipe fingerprint: {error}", file=sys.stderr)
             fingerprinted.append(row)
         else:
-            fingerprinted.append({**row, Fields.RECIPE_FINGERPRINT.value: fingerprint})
+            fingerprinted.append({**row, "recipe-fingerprint": fingerprint})
     return fingerprinted
 
 
-def main() -> list[dict]:
-    """Parse the command line, print the generated matrix rows as JSON, and return them."""
-    parent_parser = argparse.ArgumentParser(add_help=False)
-    parent_parser.add_argument(
+def _parser() -> argparse.ArgumentParser:
+    """Return the command-line parser of the ``full-sweep`` and ``test-config`` commands."""
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument(
         "--config-files",
         nargs="+",
         required=True,
         help="One or more configuration files (YAML format)",
     )
-    parent_parser.add_argument(
+    common.add_argument(
         "--runner-config",
         default="configs/runners.yaml",
         help="Configuration file holding runner information (YAML format, defaults to configs/runners.yaml)",
     )
-    eval_group = parent_parser.add_mutually_exclusive_group()
+    eval_group = common.add_mutually_exclusive_group()
     eval_group.add_argument(
         "--no-evals",
         action="store_true",
@@ -1582,7 +1364,7 @@ def main() -> list[dict]:
         action="store_true",
         help="When specified, run ONLY the eval subset (excludes non-eval configs).",
     )
-    parent_parser.add_argument(
+    common.add_argument(
         "--all-evals",
         action="store_true",
         help=(
@@ -1590,12 +1372,12 @@ def main() -> list[dict]:
             "and emit only those eval-only jobs, with or without --evals-only."
         ),
     )
-    parent_parser.add_argument(
+    common.add_argument(
         "--smoke",
         action="store_true",
         help="Minimum-concurrency throughput plus canonical representative evals.",
     )
-    parent_parser.add_argument(
+    common.add_argument(
         "--trim-conc",
         action="store_true",
         help=(
@@ -1603,12 +1385,12 @@ def main() -> list[dict]:
             "after applying eval selection."
         ),
     )
-    parent_parser.add_argument(
+    common.add_argument(
         "--runner-node-filter",
         required=False,
         help='Filter runner nodes by substring match (e.g., "amd" to only include nodes containing that string). Expands each config to individual matching nodes.',
     )
-    parent_parser.add_argument(
+    common.add_argument(
         "--scenario-type",
         nargs="+",
         choices=list(SCENARIO_TYPES),
@@ -1619,116 +1401,83 @@ def main() -> list[dict]:
     parser = argparse.ArgumentParser(
         description="Generate benchmark configurations from YAML config files"
     )
-
     subparsers = parser.add_subparsers(dest="command", required=True, help="Available commands")
 
-    full_sweep_parser = subparsers.add_parser(
+    full_sweep = subparsers.add_parser(
         "full-sweep",
-        parents=[parent_parser],
+        parents=[common],
         add_help=False,
         help="Generate full sweep configurations with optional filtering by model, precision, framework, runner type, and sequence lengths",
     )
-    full_sweep_parser.add_argument(
-        "--model-prefix",
-        nargs="+",
-        required=False,
-        help="Model prefix(es) to filter configurations (optional, can specify multiple)",
-    )
-    full_sweep_parser.add_argument(
-        "--precision",
-        nargs="+",
-        required=False,
-        help="Precision(s) to filter by (e.g., fp4, fp8) (optional, can specify multiple)",
-    )
-    full_sweep_parser.add_argument(
-        "--framework",
-        nargs="+",
-        required=False,
-        help="Framework(s) to filter by (e.g., vllm, trt, sglang) (optional, can specify multiple)",
-    )
-    full_sweep_parser.add_argument(
-        "--runner-type",
-        nargs="+",
-        required=False,
-        help="Runner type(s) to filter by (e.g., h200, h100) (optional, can specify multiple)",
-    )
-    full_sweep_parser.add_argument(
+    for flag, help_text in (
+        ("--model-prefix", "Model prefix(es) to filter configurations"),
+        ("--precision", "Precision(s) to filter by (e.g., fp4, fp8)"),
+        ("--framework", "Framework(s) to filter by (e.g., vllm, trt, sglang)"),
+        ("--runner-type", "Runner type(s) to filter by (e.g., h200, h100)"),
+    ):
+        full_sweep.add_argument(
+            flag,
+            nargs="+",
+            required=False,
+            help=f"{help_text} (optional, can specify multiple)",
+        )
+    full_sweep.add_argument(
         "--seq-lens",
         nargs="+",
         choices=list(seq_len_stoi.keys()),
         required=False,
         help=f"Sequence length configurations to include: {', '.join(seq_len_stoi.keys())}. If not specified, all sequence lengths are included.",
     )
-    full_sweep_parser.add_argument(
-        "--step-size",
-        type=int,
-        default=2,
-        help="Step size for concurrency values (default: 2)",
+    full_sweep.add_argument(
+        "--step-size", type=int, default=2, help="Step size for concurrency values (default: 2)"
     )
-    full_sweep_parser.add_argument(
-        "--min-conc",
-        type=int,
-        required=False,
-        help=(
-            "Drop concurrencies below this value. A single-node fixed-sequence "
-            "conc-start/conc-end range that begins lower starts at this value instead."
+    for flag, help_text in (
+        (
+            "--min-conc",
+            (
+                "Drop concurrencies below this value. A single-node fixed-sequence "
+                "conc-start/conc-end range that begins lower starts at this value instead."
+            ),
         ),
-    )
-    full_sweep_parser.add_argument(
-        "--max-conc",
-        type=int,
-        required=False,
-        help=(
-            "Drop concurrencies above this value. A single-node fixed-sequence range that "
-            "ends higher ends at it, and a fixed-sequence config with nothing left runs at it."
+        (
+            "--max-conc",
+            (
+                "Drop concurrencies above this value. A single-node fixed-sequence range that "
+                "ends higher ends at it, and a fixed-sequence config with nothing left runs at it."
+            ),
         ),
-    )
-    full_sweep_parser.add_argument(
-        "--max-tp",
-        type=int,
-        required=False,
-        help="Drop single-node fixed-sequence configs whose TP exceeds this value",
-    )
-    full_sweep_parser.add_argument(
-        "--max-ep",
-        type=int,
-        required=False,
-        help="Cap the EP of single-node fixed-sequence configs at this value",
-    )
-    full_sweep_parser.add_argument(
-        "--single-node",
-        action="store_true",
-        help="Only generate single-node configurations. If neither --single-node nor --multi-node is specified, both types are generated.",
-    )
-    full_sweep_parser.add_argument(
-        "--multi-node",
-        action="store_true",
-        help="Only generate multi-node configurations. If neither --single-node nor --multi-node is specified, both types are generated.",
-    )
-    full_sweep_parser.add_argument(
-        "-h", "--help", action="help", help="Show this help message and exit"
-    )
+        ("--max-tp", "Drop single-node fixed-sequence configs whose TP exceeds this value"),
+        ("--max-ep", "Cap the EP of single-node fixed-sequence configs at this value"),
+    ):
+        full_sweep.add_argument(flag, type=int, required=False, help=help_text)
+    for node_type, flag in (("single-node", "--single-node"), ("multi-node", "--multi-node")):
+        full_sweep.add_argument(
+            flag,
+            action="store_true",
+            help=f"Only generate {node_type} configurations. If neither --single-node nor --multi-node is specified, both types are generated.",
+        )
+    full_sweep.add_argument("-h", "--help", action="help", help="Show this help message and exit")
 
-    test_config_keys_parser = subparsers.add_parser(
+    test_config = subparsers.add_parser(
         "test-config",
-        parents=[parent_parser],
+        parents=[common],
         add_help=False,
         help="Generate full sweep for specific config keys. Validates that all specified keys exist before generating.",
     )
-    test_config_keys_parser.add_argument(
+    test_config.add_argument(
         "--config-keys",
         nargs="+",
         required=True,
         help="One or more config keys to generate sweep for (e.g., dsr1-fp4-b200-sglang dsr1-fp8-h200-trt)",
     )
-    test_config_keys_parser.add_argument(
+    test_config.add_argument(
         "--conc",
         nargs="+",
         type=int,
         required=False,
         help="Only include these concurrency values. Values must exist in the config conc-range/list.",
     )
-    test_config_keys_parser.add_argument(
+    test_config.add_argument(
         "--exp-names",
         nargs="+",
         required=False,
@@ -1737,17 +1486,20 @@ def main() -> list[dict]:
             "match exactly one row after config and concurrency filtering."
         ),
     )
-    test_config_keys_parser.add_argument(
+    test_config.add_argument(
         "--seq-lens",
         nargs="+",
         choices=list(seq_len_stoi.keys()),
         required=False,
         help="Only include these sequence length configurations (e.g., 1k1k 8k1k)",
     )
-    test_config_keys_parser.add_argument(
-        "-h", "--help", action="help", help="Show this help message and exit"
-    )
+    test_config.add_argument("-h", "--help", action="help", help="Show this help message and exit")
+    return parser
 
+
+def main() -> list[dict]:
+    """Parse the command line, print the generated matrix rows as JSON, and return them."""
+    parser = _parser()
     args = parser.parse_args()
     apply_node_type_defaults(args)
     if args.command == "full-sweep" and args.step_size <= 1:
@@ -1768,10 +1520,8 @@ def main() -> list[dict]:
 
     if args.command == "full-sweep":
         matrix_values = generate_full_sweep(args, all_config_data, runner_data, root)
-    elif args.command == "test-config":
-        matrix_values = generate_test_config_sweep(args, all_config_data, runner_data, root)
     else:
-        parser.error(f"Unknown command: {args.command}")
+        matrix_values = generate_test_config_sweep(args, all_config_data, runner_data, root)
     matrix_values = with_fingerprints(matrix_values, root)
 
     if args.command == "test-config" and args.exp_names:
@@ -1783,23 +1533,17 @@ def main() -> list[dict]:
     if args.smoke and (args.trim_conc or args.no_evals or args.evals_only or args.all_evals):
         parser.error("--smoke cannot be combined with trimming or eval overrides")
 
-    matrix_values = select_matrix_evals(
-        matrix_values,
-        mode=(
-            "smoke"
-            if args.smoke
-            else "none"
-            if args.no_evals
-            else "all"
-            if args.all_evals
-            else "subset"
-            if args.evals_only
-            else "default"
-        ),
-        trim=args.trim_conc,
-        root=root,
-    )
-
+    if args.smoke:
+        mode = "smoke"
+    elif args.no_evals:
+        mode = "none"
+    elif args.all_evals:
+        mode = "all"
+    elif args.evals_only:
+        mode = "subset"
+    else:
+        mode = "default"
+    matrix_values = select_matrix_evals(matrix_values, mode=mode, trim=args.trim_conc, root=root)
     print(json.dumps(matrix_values))
     return matrix_values
 

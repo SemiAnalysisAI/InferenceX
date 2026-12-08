@@ -27,8 +27,7 @@ from infx.matrix.validation import (
     MultiNodeMasterConfigEntry,
     ChangelogEntry,
     ChangelogMatrixEntry,
-    validate_matrix_entry,
-    validate_agentic_matrix_entry,
+    validate_row,
     validate_master_config,
     validate_runner_config,
     load_config_files,
@@ -565,13 +564,13 @@ class TestValidateMatrixEntry:
     def test_invalid_single_node_raises_valueerror(self, valid_single_node_matrix_entry):
         del valid_single_node_matrix_entry["tp"]
         with pytest.raises(ValueError) as exc_info:
-            validate_matrix_entry(valid_single_node_matrix_entry, is_multinode=False)
+            validate_row(valid_single_node_matrix_entry, "fixed-seq-len", multinode=False)
         assert "failed validation" in str(exc_info.value)
 
     def test_invalid_multinode_raises_valueerror(self, valid_multinode_matrix_entry):
         del valid_multinode_matrix_entry["prefill"]
         with pytest.raises(ValueError) as exc_info:
-            validate_matrix_entry(valid_multinode_matrix_entry, is_multinode=True)
+            validate_row(valid_multinode_matrix_entry, "fixed-seq-len", multinode=True)
         assert "failed validation" in str(exc_info.value)
 
 
@@ -1385,18 +1384,18 @@ class TestMultiNodeAgenticMatrixEntry:
         with pytest.raises(ValidationError, match="node-count"):
             MultiNodeAgenticMatrixEntry(**row)
 
-    def test_validate_agentic_matrix_entry_dispatches_on_prefill_key(self):
-        """The dispatcher in validate_agentic_matrix_entry() picks
-        MultiNodeAgenticMatrixEntry vs SingleNodeAgenticMatrixEntry based on
-        whether the entry has a `prefill` key."""
-        validate_agentic_matrix_entry(dict(MULTINODE_AGENTIC_EVAL_ROW))
+    def test_validate_row_picks_the_agentic_schema_by_node_type(self):
+        """validate_row() checks a multinode agentic row against
+        MultiNodeAgenticMatrixEntry and a single-node one against
+        SingleNodeAgenticMatrixEntry."""
+        validate_row(dict(MULTINODE_AGENTIC_EVAL_ROW), "agentic-coding", multinode=True)
 
         without_prefill = {
             k: v for k, v in MULTINODE_AGENTIC_EVAL_ROW.items()
             if k not in ("prefill", "decode")
         }
         with pytest.raises(ValueError):
-            validate_agentic_matrix_entry(without_prefill)
+            validate_row(without_prefill, "agentic-coding", multinode=False)
 
     def test_smoke_rows_satisfy_the_dispatch_schema(self):
         from infx.matrix.generate import smoke_entries
@@ -1408,7 +1407,7 @@ class TestMultiNodeAgenticMatrixEntry:
         assert [(entry["conc"], entry.get("eval-only", False)) for entry in rows] == [
             ([8], False), ([32], True)]
         for entry in rows:
-            validate_agentic_matrix_entry(entry)
+            validate_row(entry, "agentic-coding", multinode=True)
 
 
 class TestLoadConfigFiles:
