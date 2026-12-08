@@ -14112,3 +14112,12 @@
     - "Linear DFlash2 chain of 7 drafts (8 draft tokens, SGLANG_MUSE_MEGA_TREE=0) on the committed golden curve, BF16 KV cache, 128-token pages, trtllm_mha attention and a 1M context length. Requests are greedy: under simulated acceptance the megakernel runs only greedy batch-1 decode steps. The draft is read from its pinned local snapshot, which the megakernel's draft build requires."
     - "The agg and disagg keys are listed so the whole Muse Spark GB300 Dynamo + SGLang curve comes from this sweep: the new key shares its model, hardware, framework and precision, and the newest run replaces that curve. Their image, recipes and points are unchanged from #5143: agg TP4 c56 and c76 and two-node TP8 c8, c15, c16, c21, c26 and c32; multi-node disagg with separate prefill and decode workers (6 to 14 GB300 nodes per point), 1P2D c176, 1P3D c192 and 3P4D c672."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5063
+
+- config-keys:
+    - glm5.3-fp4-mi355x-tokenspeed-agentic-mtp
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add GLM-5.3 Quark MXFP4 (FP8 attention) TokenSpeed AgentX on MI355X with the checkpoint's native MTP head, served as it ships, on the 20261207 nightly wheels built from lightseekorg/tokenspeed@80bdd65b929dafd9358847d9149b316284a728e1 and the digest-pinned ROCm 7.2.4 runner image. One aggregated worker with attention and MoE TP and EP1, FP8 KV, prefix caching, no Host L2, a 1,048,576-token context, 8192-token prefill chunks and a running cap of twice the concurrency: TP4 at concurrency 4, 8, 10, 12 and 16 (three drafts, prefill graphs up to 2048 tokens, INT8 prefill all-reduce), TP8 at 1, 2 and 4 (five drafts, exact all-reduce)."
+    - "The TP4 points set --allreduce-quantization int8 --comm-fusion-max-num-tokens 256: fused all-reduce + RMSNorm launches of more than 256 rows (prefill chunks) send INT8 codes with an FP32 scale per 32 elements, while decode-sized forwards keep the exact fused all-reduce. GLM-5.3 is grandfathered under the integer all-reduce policy in MODELS.md. The TP8 points keep TokenSpeed's exact defaults: forwards of up to 2048 rows take the fused all-reduce + RMSNorm, and longer prefill chunks reduce through RCCL. Synthetic acceptance comes from the GLM-5.3 golden MTP curve with the greedy sampler; evals verify for real with the triton sampler."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5420
