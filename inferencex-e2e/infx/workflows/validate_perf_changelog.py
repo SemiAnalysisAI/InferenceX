@@ -19,10 +19,9 @@ from infx.config import git_path_at_ref
 from infx.matrix.validation import ChangelogEntry
 
 CANONICAL_PR_LINK = re.compile(r"https://github\.com/SemiAnalysisAI/InferenceX/pull/\d+")
-PR_LINK_PLACEHOLDERS = {
-    "XXX",
-    "https://github.com/SemiAnalysisAI/InferenceX/pull/XXX",
-}
+PR_LINK_PLACEHOLDERS = {"XXX", "https://github.com/SemiAnalysisAI/InferenceX/pull/XXX"}
+ENTRY_START = re.compile(rb"(?m)^- config-keys:[^\r\n]*\n")
+FORBIDDEN_BYTES = ((b"\r", "CR characters"), (b"\t", "tabs"), (b"\0", "NUL bytes"))
 
 
 class ChangelogValidationError(ValueError):
@@ -35,11 +34,7 @@ def read_git_file(ref: str, path: str) -> bytes:
         path = git_path_at_ref(ref, path)
     except ValueError as exc:
         raise ChangelogValidationError(str(exc)) from exc
-    result = subprocess.run(
-        ["git", "show", f"{ref}:{path}"],
-        check=False,
-        capture_output=True,
-    )
+    result = subprocess.run(["git", "show", f"{ref}:{path}"], check=False, capture_output=True)
     if result.returncode != 0:
         detail = result.stderr.decode("utf-8", errors="replace").strip()
         raise ChangelogValidationError(f"could not read {path} at {ref}: {detail}")
@@ -54,13 +49,9 @@ def parse_changelog(raw: bytes, label: str) -> list[dict[str, Any]]:
     """
     if not raw.endswith(b"\n"):
         raise ChangelogValidationError(f"{label} does not end with a newline")
-    if b"\r" in raw:
-        raise ChangelogValidationError(f"{label} contains CR characters")
-    if b"\t" in raw:
-        raise ChangelogValidationError(f"{label} contains tabs")
-    if b"\0" in raw:
-        raise ChangelogValidationError(f"{label} contains NUL bytes")
-
+    for byte, name in FORBIDDEN_BYTES:
+        if byte in raw:
+            raise ChangelogValidationError(f"{label} contains {name}")
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError as exc:
@@ -170,12 +161,7 @@ def compare_entries(
     return additions, corrections
 
 
-def validate_raw_change(
-    base_raw: bytes,
-    head_raw: bytes,
-    additions: int,
-    corrections: int,
-) -> None:
+def validate_raw_change(base_raw: bytes, head_raw: bytes, additions: int, corrections: int) -> None:
     """Require historical bytes to remain exact outside explicit link fixes."""
     if additions:
         if not head_raw.startswith(base_raw):
@@ -191,14 +177,7 @@ def validate_raw_change(
                 "new changelog entries must be separated from history by one "
                 "empty line and appended at the end"
             )
-        entry_starts = [
-            match.start()
-            for match in re.finditer(
-                rb"(?m)^- config-keys:[^\r\n]*\n",
-                head_raw,
-            )
-        ]
-        appended_starts = entry_starts[-additions:]
+        appended_starts = [match.start() for match in ENTRY_START.finditer(head_raw)][-additions:]
         for start in appended_starts[1:]:
             prefix = head_raw[:start]
             if not prefix.endswith(b"\n\n") or prefix.endswith(b"\n\n\n"):
@@ -219,8 +198,7 @@ def validate_raw_change(
 
         changed = 0
         for line_number, (base_line, head_line) in enumerate(
-            zip(base_lines, head_lines, strict=False),
-            start=1,
+            zip(base_lines, head_lines, strict=True), start=1
         ):
             if base_line == head_line:
                 continue
@@ -249,26 +227,11 @@ def validate_raw_change(
 
 
 def validate_generated_config(
-    base_ref: str,
-    head_ref: str,
-    path: str,
-    *,
-    all_evals: bool = False,
-    evals_only: bool = False,
+    base_ref: str, head_ref: str, path: str, *, all_evals: bool = False, evals_only: bool = False
 ) -> None:
     """Run the same changelog processor used by sweep setup."""
-    command = [
-        sys.executable,
-        "-P",
-        "-m",
-        "infx.matrix.plan",
-        "--changelog-file",
-        path,
-        "--base-ref",
-        base_ref,
-        "--head-ref",
-        head_ref,
-    ]
+    command = [sys.executable, "-P", "-m", "infx.matrix.plan", "--changelog-file", path]
+    command += ["--base-ref", base_ref, "--head-ref", head_ref]
     if all_evals:
         command.append("--all-evals")
     if evals_only:
@@ -290,25 +253,13 @@ def validate_generated_config(
 
 
 def validate_matrix_compatible_change(
-    base_ref: str,
-    head_ref: str,
-    path: str,
-    *,
-    all_evals: bool = False,
-    evals_only: bool = False,
+    base_ref: str, head_ref: str, path: str, *, all_evals: bool = False, evals_only: bool = False
 ) -> None:
     """Validate the final newline and the diff accepted by sweep setup."""
     head_raw = read_git_file(head_ref, path)
     if not head_raw.endswith(b"\n"):
         raise ChangelogValidationError(f"{path} at {head_ref} does not end with a newline")
-
-    validate_generated_config(
-        base_ref,
-        head_ref,
-        path,
-        all_evals=all_evals,
-        evals_only=evals_only,
-    )
+    validate_generated_config(base_ref, head_ref, path, all_evals=all_evals, evals_only=evals_only)
 
 
 def main() -> int:
