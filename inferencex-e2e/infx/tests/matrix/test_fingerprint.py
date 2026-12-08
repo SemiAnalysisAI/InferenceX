@@ -172,6 +172,13 @@ AGENTX_POINTS = {("agentx", "agentx.yaml:override_bench", 2)}
         set(), id="agentx-eval-variant",
     ),
     pytest.param(
+        f"{MULTI}/agentx.yaml",
+        lambda recipe: recipe["override_bench"].update(benchmark={"env": {
+            "KV_OFFLOAD_DRAM_SIZE": "64GB", "KV_OFFLOAD_NVME_SIZE": "2TB",
+        }}),
+        set(), id="kv-offload-pool-sizes",
+    ),
+    pytest.param(
         "configs/runners.yaml",
         lambda runners: runners["clusters"]["fixture"]["slurm"]["srt-slurm"].update({
             "mounts": {"/scratch/models": "/models"}, "power-exporter-port": 9500,
