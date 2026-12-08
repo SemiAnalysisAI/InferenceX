@@ -209,7 +209,7 @@ def test_a_base_with_the_same_code_and_recipes_still_reports_every_difference(tm
     assert "HEAD could not generate its matrix" in untracked.stderr
 
 
-BINDER = "infx/srt_slurm/generate.py"
+BINDER = "infx/srt_slurm/bind.py"
 WARMED = {"warmup-num-frames": "7"}
 RENDERS = """
 _bind = bound_variant

@@ -28,8 +28,8 @@ from infx.golden_al_distribution.identity import (
     normalize_kv_dtype,
     normalize_method,
 )
-from infx.point import is_agentic
-from infx.srt_slurm.synthetic_acceptance import ENGINES, is_integer, spec_parameters, verifier
+from infx.point import ENGINES, is_agentic
+from infx.srt_slurm.synthetic_acceptance import is_integer, spec_parameters, verifier
 
 # Arguments of a generation role that describe speculative decoding, per engine spelling.
 SPEC_ARGUMENTS = (
@@ -193,7 +193,7 @@ def spec_arguments(role: Mapping[str, Any]) -> dict[str, Any]:
 
 def snapshot(matrix: list[Mapping[str, Any]], root: Path) -> list[dict[str, Any]]:
     """Audit every distinct speculative generation role of a matrix's agentic rows."""
-    from infx.srt_slurm.generate import bound_variant, point_environment
+    from infx.srt_slurm.bind import bound_variant, point_environment
     from infx.srt_slurm.variants import expand_variants
 
     cases: dict[str, dict[str, Any]] = {}

@@ -9,7 +9,7 @@ import yaml
 from infx.matrix.fingerprint import check_kv_offload_pools, recipe_fingerprint
 from infx.matrix.generate import generate_config_matrix
 from infx.matrix.validation import load_config_files, load_runner_file
-from infx.srt_slurm.generate import bound_variant, point_environment
+from infx.srt_slurm.bind import bound_variant, point_environment
 from infx.srt_slurm.variants import expand_variants
 from infx.tests.srt_recipes import single_node_fragment, write_shared_blocks
 

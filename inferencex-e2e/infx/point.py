@@ -7,6 +7,7 @@ Pure functions and constants over plain data, with no I/O and no environment rea
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from collections.abc import Iterable, Mapping
 from typing import Any
@@ -24,6 +25,22 @@ CLUSTER_LABEL_PREFIX = "cluster:"
 EVAL_FIELDS = frozenset(
     {"run-eval", "eval-only", "eval-conc", "eval-all-concs", "eval-framework", "eval-suite"}
 )
+# The engine of each framework, as acceptance gates and counters name it.
+ENGINES = {
+    "sglang": "sglang",
+    "sglang-disagg": "sglang",
+    "vllm-disagg": "vllm",
+    "vllm": "vllm",
+    "dynamo-vllm": "vllm",
+    "llmd-vllm": "vllm",
+    "dynamo-sglang": "sglang",
+    "trt": "trtllm",
+    "dynamo-trt": "trtllm",
+    "atom": "atom",
+    "atom-disagg": "atom",
+    "tilert": "tilert",
+    "tokenspeed": "tokenspeed",
+}
 _POSITIVE_INT = re.compile(r"[1-9][0-9]*")
 _SRT_RESULT_FIELDS = (
     re.compile(r"results_concurrency_([0-9]*)_gpus_"),
@@ -125,3 +142,33 @@ def conc_suffix(name: str) -> str | None:
 def hardware_family(label: str) -> str:
     """Return the hardware family of a label, such as b200 for cluster:b200-dgxc."""
     return label.removeprefix(CLUSTER_LABEL_PREFIX).split("-", 1)[0]
+
+
+def parse_component_metadata(
+    raw_value: str | None,
+    label: str,
+    *,
+    version_optional: bool = False,
+    error_type: type[Exception | SystemExit] = ValueError,
+) -> dict[str, str] | None:
+    """Parse optional metadata, preserving the caller's validation policy."""
+    if raw_value in (None, "", "null"):
+        return None
+    try:
+        metadata = json.loads(raw_value)
+    except json.JSONDecodeError as exc:
+        raise error_type(f"{label} must contain valid JSON") from exc
+
+    keys = {"name", "version"}
+    if version_optional:
+        if not isinstance(metadata, dict) or not set(metadata) <= keys:
+            raise error_type(f"{label} may contain only 'name' and 'version'")
+        if set(metadata) not in ({"name"}, keys):
+            raise error_type(f"{label} must contain 'name' and optional 'version'")
+    elif not isinstance(metadata, dict) or set(metadata) != keys:
+        raise error_type(f"{label} must contain exactly 'name' and 'version'")
+
+    if not all(isinstance(value, str) and value for value in metadata.values()):
+        fields = "values" if version_optional else "name and version"
+        raise error_type(f"{label} {fields} must be non-empty strings")
+    return metadata

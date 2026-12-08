@@ -19,23 +19,9 @@ from infx import yamlio
 from infx.bench.proc import status
 from infx.golden_al_distribution import GOLDEN_DIR, golden_length
 from infx.golden_al_distribution.identity import Fact
+from infx.point import ENGINES
 from infx.srt_slurm.variants import ZIP_VARIANT, without_nulls
 
-ENGINES = {
-    "sglang": "sglang",
-    "sglang-disagg": "sglang",
-    "vllm-disagg": "vllm",
-    "vllm": "vllm",
-    "dynamo-vllm": "vllm",
-    "llmd-vllm": "vllm",
-    "dynamo-sglang": "sglang",
-    "trt": "trtllm",
-    "dynamo-trt": "trtllm",
-    "atom": "atom",
-    "atom-disagg": "atom",
-    "tilert": "tilert",
-    "tokenspeed": "tokenspeed",
-}
 SGLANG_VARIABLES = (
     "SGLANG_SIMULATE_ACC_LEN",
     "SGLANG_SIMULATE_ACC_METHOD",

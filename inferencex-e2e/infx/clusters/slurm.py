@@ -6,6 +6,7 @@ start from registry references and Pyxis imports them.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Annotated, Any, Literal, Self
@@ -13,7 +14,6 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal, Self
 from pydantic import AfterValidator, Field, PlainSerializer, field_validator, model_validator
 
 from infx.clusters.base import Record, SchedulerSettings, Visibility, Volume
-from infx.srt_slurm.workload import CpuPowerSource, resolve_fabric
 
 if TYPE_CHECKING:
     from infx.clusters import Cluster
@@ -171,6 +171,40 @@ class Fabric(Record):
     def rendered(self) -> dict[str, str | None]:
         """Every field as a recipe reads it, by name; None where the cluster sets none."""
         return self.model_dump(by_alias=True)
+
+
+FABRIC_REFERENCE = "@fabric."
+
+
+def resolve_fabric(node: Any, fabric: Mapping[str, str | None], where: str = "") -> Any:
+    """``node`` with each ``'@fabric.<name>'`` value replaced by the cluster's rendering.
+
+    ``fabric`` maps every field name to its rendering, None where the cluster sets none.
+    """
+    if isinstance(node, Mapping):
+        return {
+            key: resolve_fabric(value, fabric, f"{where}.{key}" if where else str(key))
+            for key, value in node.items()
+        }
+    if isinstance(node, list):
+        return [
+            resolve_fabric(item, fabric, f"{where}[{index}]") for index, item in enumerate(node)
+        ]
+    if not isinstance(node, str) or FABRIC_REFERENCE not in node:
+        return node
+    name = node.removeprefix(FABRIC_REFERENCE)
+    if name == node or name not in fabric:
+        raise ValueError(
+            f"{where}: {node!r} is not a whole '@fabric.<name>' value naming one of: "
+            + ", ".join(fabric)
+        )
+    if (value := fabric[name]) is None:
+        raise ValueError(f"{where}: this cluster sets no srt-slurm.fabric.{name}")
+    return value
+
+
+# The CPU power exporter sources a cluster declares (srt-slurm.cpu-power-exporter).
+CpuPowerSource = Literal["acpi", "rapl"]
 
 
 class CpuPowerExporter(Record):

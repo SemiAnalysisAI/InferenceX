@@ -24,6 +24,8 @@ from infx.bench import env as inputs, proc, speedbench
 from infx.bench.agentic import replay
 from infx.bench.agentic.venv import Runtime, reexec
 from infx.bench.env import BenchError, InputError
+from infx.bench.spec_decode import READERS, increase
+from infx.point import ENGINES
 
 REQUIRED = (
     "AL_GATE", "AL_GATE_CURVE", "AL_GATE_DRAFT_TOKENS", "AL_GATE_DATASET", "AL_GATE_OUTPUT_DIR",
@@ -97,10 +99,8 @@ def _measure(
         document["error"] = f"creating the AIPerf runtime exited with code {rc}"
         return rc
 
-    # Client venv only: PyYAML for the curves, Python 3.11 for infx.results and infx.srt_slurm.
+    # Client venv only: PyYAML for the curves.
     from infx.golden_al_distribution import GOLDEN_DIR, load_curve
-    from infx.results.agentic.spec_decode import READERS, increase
-    from infx.srt_slurm.synthetic_acceptance import ENGINES
 
     thinking = values["THINKING_MODE"]
     curve = load_curve(values["AL_GATE_CURVE"], golden_dir or GOLDEN_DIR)

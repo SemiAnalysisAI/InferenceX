@@ -17,6 +17,7 @@ import yaml
 from infx import yamlio
 from infx.bench.env import BenchError
 from infx.bench.video import CREDENTIAL_ENV, parse_args
+from infx.clusters.slurm import resolve_fabric
 from infx.config import repository_root
 from infx.point import POWER_FLAGS, format_concs
 from infx.srt_slurm.single_node import srun_overrides
@@ -31,7 +32,6 @@ from infx.srt_slurm.workload import (
     add_fabric_argument,
     merge_blocks,
     parse_concurrencies,
-    resolve_fabric,
 )
 
 VIDEO_PACKAGE = "video-generation"

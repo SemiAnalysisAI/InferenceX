@@ -26,11 +26,12 @@ from infx.srt_slurm.single_node import (
 )
 
 if TYPE_CHECKING:
+    from infx.clusters.slurm import CpuPowerSource
     from infx.launch.backends.slurm import SlurmBackend, SlurmJob
     from infx.launch.drivers.srt.checkout import Checkout
     from infx.launch.drivers.srt.lanes import SrtLane
     from infx.launch.drivers.srt.run import SrtRun
-    from infx.srt_slurm.workload import CpuPowerSource, GpuPower
+    from infx.srt_slurm.workload import GpuPower
 
 SINGLE_NODE_SUBMISSION = "srt-single-node-submission.json"
 VIDEO_SUBMISSION = "srt-video-submission.json"

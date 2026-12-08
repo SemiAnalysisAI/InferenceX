@@ -43,7 +43,7 @@ from infx.results.published_metrics import (
     plotted,
     published,
 )
-from infx.srt_slurm.generate import bound_variant, point_environment
+from infx.srt_slurm.bind import bound_variant, point_environment
 from infx.srt_slurm.variants import expand_variants
 
 INFERENCEX = "SemiAnalysisAI/InferenceX"

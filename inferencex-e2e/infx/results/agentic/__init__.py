@@ -6,7 +6,8 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 
 from infx.bench.env import KV_OFFLOAD_POOL_SIZE, InputError, parse_size_gb
-from infx.results.metadata import parse_component_metadata, speculation_fields
+from infx.point import parse_component_metadata
+from infx.results.metadata import speculation_fields
 from infx.results.topology import Parallelism, validate_parallelism
 
 from .request_metrics import compute_request_metrics

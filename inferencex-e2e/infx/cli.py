@@ -8,7 +8,7 @@ from pathlib import Path
 import yaml
 
 from infx.config import MASTER_CONFIGS, RUNNER_CONFIG, repository_root
-from infx.srt_slurm.generate import generate_recipes
+from infx.recipes import generate_recipes
 
 
 def main(argv: list[str] | None = None) -> int:

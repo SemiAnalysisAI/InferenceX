@@ -13,18 +13,19 @@ from typing import Any
 
 import yaml
 
+from infx.clusters.slurm import CpuPowerSource, resolve_fabric
 from infx.config import repository_root
 from infx.fastcopy import deepcopy
-from infx.launch.resources import worker_resources
+from infx.point import ENGINES
 from infx.srt_slurm.memory import bind_memory, bind_worker_resources
-from infx.srt_slurm.synthetic_acceptance import ENGINES, selected_recipes, spec_parameters
+from infx.srt_slurm.resources import worker_resources
+from infx.srt_slurm.synthetic_acceptance import selected_recipes, spec_parameters
 from infx.srt_slurm.variants import expand_variants
 from infx.srt_slurm.workload import (
     BOUND_RECIPE,
     NATIVE,
     NATIVE_TELEMETRY_BLOCK,
     SHARED_BLOCKS,
-    CpuPowerSource,
     add_cpu_power_source_argument,
     add_fabric_argument,
     bind_speculation,
@@ -32,7 +33,6 @@ from infx.srt_slurm.workload import (
     check_setup_script,
     compose_recipe,
     point_concurrency,
-    resolve_fabric,
 )
 
 # The single-node frameworks, each with the arguments that set its server's context length.

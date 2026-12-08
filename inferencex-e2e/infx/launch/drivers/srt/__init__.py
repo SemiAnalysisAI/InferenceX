@@ -38,7 +38,6 @@ from infx.launch.drivers.srt.recipe import (
     staged_recipe,
 )
 from infx.launch.drivers.srt.run import SrtRun, require, slurm_backend
-from infx.launch.memory import gpu_share_mib
 from infx.launch.request import (
     BATCH_REENTRY_ENV,
     MultiNodeRequest,
@@ -46,6 +45,7 @@ from infx.launch.request import (
     SingleNodeRequest,
     VideoRequest,
 )
+from infx.srt_slurm.memory import gpu_share_mib
 from infx.srt_slurm.video import PACKAGE_MOUNT, video_package
 from infx.srt_slurm.workload import (
     BOUND_RECIPE,

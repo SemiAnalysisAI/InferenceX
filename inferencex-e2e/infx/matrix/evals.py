@@ -5,6 +5,7 @@ from typing import Literal
 
 from infx.point import EVAL_FIELDS, freeze, is_agentic, is_multinode, is_video, row_concs
 
+from .fingerprint import engine_environment
 from .rows import row_keys, seq_len_stoi
 
 MIN_EVAL_CONC = 16
@@ -246,7 +247,6 @@ def mark_eval_entries(matrix_values: list[dict], root: Path | None = None) -> li
     shape, one gsm8k point per agentic deployment and engine environment, and every automatic
     vendor eval. Agentic rows with an srt recipe need ``root`` to bind it.
     """
-    from infx.matrix.fingerprint import engine_environment
 
     def _engine_env(entry: dict) -> str:
         """Return the row's engine env, or "" when it has no srt recipe or cannot be bound."""

@@ -4,9 +4,8 @@ from pathlib import Path
 import pytest
 from hypothesis import given, settings, strategies as st
 
-from infx.launch.memory import gpu_share_mib
-from infx.launch.resources import WorkerResources
-from infx.srt_slurm.memory import bind_memory
+from infx.srt_slurm.memory import bind_memory, gpu_share_mib
+from infx.srt_slurm.resources import WorkerResources
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "utils/srt-slurm/src"))

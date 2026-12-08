@@ -2,7 +2,7 @@ import re
 
 import pytest
 
-from infx.launch.resources import WorkerResources, worker_resources
+from infx.srt_slurm.resources import WorkerResources, worker_resources
 
 
 @pytest.mark.parametrize('count,gpus', [(0, 4), (-1, 4), (True, 4), (1, 0), (1, True), (1, 1.5)])

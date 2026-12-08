@@ -20,7 +20,7 @@ from infx.results.power import multinode as apm
 from infx.results.power.package import read_samples
 from infx.results.power.window_audit import window_contract_holds
 from infx.results.power.cpu_side import SOCKET_METERS
-from infx.srt_slurm.workload import CpuPowerSource
+from infx.clusters.slurm import CpuPowerSource
 
 PRODUCER_SHA = "a" * 40
 WINDOW_START = 1000.0

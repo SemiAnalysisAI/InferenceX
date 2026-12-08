@@ -8,12 +8,12 @@ from pathlib import Path
 
 from infx.point import SCENARIOS, freeze, is_video, row_concs
 
-# Other packages import these from the generator.
 from .evals import (
     EvalMode,
     mark_eval_entries as mark_eval_entries,
     select_matrix_evals,
 )
+from .fingerprint import recipe_fingerprint
 from .rows import (
     agentic_rows,
     check_fabric_references,
@@ -457,11 +457,8 @@ def with_fingerprints(rows: list[dict], root: Path) -> list[dict]:
     """``rows`` with the ``recipe-fingerprint`` changelog plans give the same throughput rows.
 
     Eval selection copies it to the rows it derives. A row whose recipe cannot be bound gets
-    none and a warning, and its job fails when it binds the recipe. The fingerprint module is
-    imported here because it imports this module through srt_slurm.
+    none and a warning, and its job fails when it binds the recipe.
     """
-    from infx.matrix.fingerprint import recipe_fingerprint
-
     fingerprinted = []
     for row in rows:
         try:

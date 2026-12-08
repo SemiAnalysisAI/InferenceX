@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from infx.results.agentic.spec_decode import READERS, increase, parse
+from infx.bench.spec_decode import READERS, increase, parse
 
 WORKER = "http://10.0.0.1:8000/metrics"
 OTHER = "http://10.0.0.2:8000/metrics"

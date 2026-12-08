@@ -4,10 +4,26 @@ from collections import defaultdict
 from collections.abc import Mapping
 from typing import Any
 
-from infx.launch.memory import gpu_share_mib
-from infx.launch.resources import WorkerResources
+from infx.srt_slurm.resources import WorkerResources
 
 _MEMORY_OPTIONS = ("mem", "mem-per-cpu", "mem-per-gpu")
+
+
+def gpu_share_mib(available_mib: int, gpus: int, gpus_per_node: int) -> int:
+    """Return the node's available DRAM share for its requested accelerators, in MiB."""
+    for name, value in (
+        ("available-cpu-dram-mib", available_mib),
+        ("gpus-per-node", gpus_per_node),
+        ("requested GPUs", gpus),
+    ):
+        if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+            raise ValueError(f"{name} must be a positive integer for worker memory limits")
+    if gpus > gpus_per_node:
+        raise ValueError("Requested GPUs exceed the physical node's accelerator count")
+    share = available_mib * gpus // gpus_per_node
+    if share <= 0:
+        raise ValueError("Worker GPU share is less than one MiB")
+    return share
 
 
 def bind_worker_resources(
