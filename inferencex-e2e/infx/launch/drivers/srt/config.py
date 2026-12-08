@@ -62,7 +62,7 @@ class SrtJob:
     mounts: Sequence[tuple[str, str]] = ()
     single_node: bool = False
     account: str | None = None
-    mem_mib: int | None = 0
+    mem_mib: int = 0
     cpu_power_source: CpuPowerSource | None = None
 
 
@@ -156,12 +156,10 @@ def render(cluster: Cluster, job: SrtJob) -> dict[str, Any]:
     if exclude:
         directives["exclude"] = ",".join(exclude)
     directives.update(settings.cpu_directives())
-    if job.mem_mib is not None:
-        directives["mem"] = f"{job.mem_mib}M" if job.mem_mib else "0"
+    directives["mem"] = f"{job.mem_mib}M" if job.mem_mib else "0"
     if srt.gpus_per_node_directive is False and (gres := settings.gres_for(cluster.gpus_per_node)):
         directives["gres"] = gres
-    if directives:
-        config["default_sbatch_directives"] = directives
+    config["default_sbatch_directives"] = directives
     if srt.host_setup is not None:
         setup = srt.host_setup
         words = [f"{name}={shlex.quote(value)}" for name, value in setup.env.items()]
