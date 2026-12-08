@@ -14,6 +14,7 @@ from hypothesis import given, settings, strategies as st
 
 from infx.klaud import __main__ as klaud
 from infx.klaud import api, claims, github, lifecycle, reporting, validation
+from infx.klaud import discovery, holds, hooks, planner, wave
 from infx.klaud.models import (
     CandidateOutcome,
     Feed,
@@ -39,12 +40,13 @@ def ago(hours):
 
 
 def frozen_clock(monkeypatch):
-    class Clock(klaud.datetime):
+    class Clock(holds.datetime):
         @classmethod
         def now(cls, tz=None):
             return utc(NOW)
 
-    monkeypatch.setattr(klaud, "datetime", Clock)
+    monkeypatch.setattr(holds, "datetime", Clock)
+    monkeypatch.setattr(planner, "datetime", Clock)
 
 
 def workflow_run(run_id, event, title="Klaud Cold auto-sweep", actor="maintainer", hours=1):
@@ -94,8 +96,8 @@ def serve_history(monkeypatch, runs, artifacts, records):
                 json.dumps({"candidate-outcome": record}))
 
     frozen_clock(monkeypatch)
-    monkeypatch.setattr(klaud, "github_items", items)
-    monkeypatch.setattr(klaud, "download_json", download)
+    monkeypatch.setattr(github, "items", items)
+    monkeypatch.setattr(github, "download_json", download)
     return listed
 
 
@@ -120,7 +122,7 @@ def test_history_lists_only_auto_sweeps_and_klaud_resume_runs(monkeypatch):
                40: outcome("already-updated", "resolve"), 50: outcome("failed")}  # fmt: skip
     listed = serve_history(monkeypatch, runs, artifacts, records)
 
-    history = klaud.recent_candidate_outcomes("example/project", 24)
+    history = holds.recent_candidate_outcomes("example/project", 24)
 
     assert sorted(listed) == [1, 4]
     assert history.recent == {swept: "failed", resumed: "already-updated"}
@@ -163,7 +165,7 @@ def test_outcomes_hold_their_candidate_and_weights_until_their_hold_ends(
         {10: record, 11: [{"id": candidate, "source": source, "clusters": ["b200-nscale"]}]},
     )
 
-    history = klaud.recent_candidate_outcomes("example/project", 24)
+    history = holds.recent_candidate_outcomes("example/project", 24)
 
     assert (candidate in history.recent) is held
     assert history.paused_weights == ({("dsr1", "fp8", "b200")} if paused else set())
@@ -197,7 +199,7 @@ def test_a_repeated_failure_holds_its_candidate_longer(monkeypatch, earlier, hou
     attempt(3, hours, outcome("failed"))
     serve_history(monkeypatch, runs, artifacts, records)
 
-    history = klaud.recent_candidate_outcomes("example/project", 24)
+    history = holds.recent_candidate_outcomes("example/project", 24)
 
     assert (candidate in history.recent) is held
 
@@ -219,7 +221,7 @@ def test_a_wave_s_baseline_point_mismatch_holds_its_candidate(monkeypatch, reaso
         {11: {"candidates": [], "selection": {"baseline-deferral-reasons": {candidate: reason}}}},
     )
 
-    history = klaud.recent_candidate_outcomes("example/project", 24)
+    history = holds.recent_candidate_outcomes("example/project", 24)
 
     assert (candidate in history.recent) is held
 
@@ -241,7 +243,7 @@ def test_a_baseline_deferral_holds_unless_a_session_started_after_it(
         {11: {"candidates": [], "selection": {"baseline-deferral-reasons": reasons}}, 20: record},
     )
 
-    history = klaud.recent_candidate_outcomes("example/project", 24)
+    history = holds.recent_candidate_outcomes("example/project", 24)
 
     assert history.recent == {candidate: label}
 
@@ -256,7 +258,7 @@ def test_a_cluster_time_limit_holds_the_family_on_every_image(monkeypatch, hours
         {10: outcome("failed", "final-sweep", reason="cluster-time-limit")},
     )
 
-    history = klaud.recent_candidate_outcomes("example/project", 24)
+    history = holds.recent_candidate_outcomes("example/project", 24)
 
     assert history.held_families == ({tried.split("-", 1)[0]} if held else set())
 
@@ -272,7 +274,7 @@ def test_a_cluster_time_limit_holds_every_key_of_its_curve(monkeypatch):
          11: [{"id": tried, "family": curve, "source": {}, "clusters": ["gb300"]}]},
     )  # fmt: skip
 
-    history = klaud.recent_candidate_outcomes("example/project", 24)
+    history = holds.recent_candidate_outcomes("example/project", 24)
 
     assert history.held_families == {
         identity(family)[:16] for family in
@@ -287,17 +289,17 @@ def test_unreadable_history_fails_the_plan_instead_of_dropping_every_hold(monkey
         {1: [session(10, candidate_id("held"), 1)]},
         {10: outcome("failed")},
     )
-    served = klaud.github_items
+    served = github.items
 
     def items(repository, path, key):
         if path.startswith(failing):
             raise github.ListingUnavailable("Incomplete GitHub listing")
         return served(repository, path, key)
 
-    monkeypatch.setattr(klaud, "github_items", items)
+    monkeypatch.setattr(github, "items", items)
 
     with pytest.raises(api.ReadError, match="candidate-history-unavailable"):
-        klaud.recent_candidate_outcomes("example/project", 24)
+        holds.recent_candidate_outcomes("example/project", 24)
 
 
 def test_history_lists_runs_in_parallel_and_downloads_each_plan_once(monkeypatch):
@@ -311,7 +313,7 @@ def test_history_lists_runs_in_parallel_and_downloads_each_plan_once(monkeypatch
          11: {"candidates": [{"id": weightless, "source": source}],
               "selection": {"baseline-deferral-reasons": {deferred: "baseline-point-mismatch"}}}},
     )  # fmt: skip
-    served_items, served_download = klaud.github_items, klaud.download_json
+    served_items, served_download = github.items, github.download_json
     # Serial listings never meet here, and the wait times out.
     listings = threading.Barrier(2, timeout=5)
     downloads = Counter()
@@ -325,10 +327,10 @@ def test_history_lists_runs_in_parallel_and_downloads_each_plan_once(monkeypatch
         downloads[artifact["id"]] += 1
         served_download(repository, artifact, destination)
 
-    monkeypatch.setattr(klaud, "github_items", items)
-    monkeypatch.setattr(klaud, "download_json", download)
+    monkeypatch.setattr(github, "items", items)
+    monkeypatch.setattr(github, "download_json", download)
 
-    history = klaud.recent_candidate_outcomes("example/project", 24)
+    history = holds.recent_candidate_outcomes("example/project", 24)
 
     assert history.recent == {weightless: "weights-missing", deferred: "baseline-point-mismatch"}
     assert history.paused_weights == {("dsr1", "fp4", "b200")}
@@ -345,7 +347,7 @@ def test_an_already_updated_image_is_held_from_its_newest_outcome(monkeypatch):
         {10: outcome("already-updated", "resolve"), 11: outcome("already-updated", "resolve")},
     )
 
-    history = klaud.recent_candidate_outcomes("example/project", 24)
+    history = holds.recent_candidate_outcomes("example/project", 24)
 
     assert history.recent == {}
     assert history.held_images == {image: utc(ago(100))}
@@ -366,8 +368,8 @@ def test_an_already_updated_image_is_held_from_its_newest_outcome(monkeypatch):
 def test_dated_nightly_images_are_held_shorter_than_other_tags(image, hours, held):
     candidate = {"id": candidate_id("family", "1" * 16), "source": {"image": image}}
 
-    assert klaud.image_held(candidate, {"1" * 16: utc(ago(hours))}, utc(NOW)) is held
-    assert klaud.image_held(candidate, {"2" * 16: utc(ago(hours))}, utc(NOW)) is False
+    assert holds.image_held(candidate, {"1" * 16: utc(ago(hours))}, utc(NOW)) is held
+    assert holds.image_held(candidate, {"2" * 16: utc(ago(hours))}, utc(NOW)) is False
 
 
 def test_a_mixed_image_curve_is_held_only_while_every_published_image_is():
@@ -378,8 +380,8 @@ def test_a_mixed_image_curve_is_held_only_while_every_published_image_is():
                              "mtp": {"image": "example/vllm:v2"}}}  # fmt: skip
     since = utc(ago(1))
 
-    assert klaud.image_held(candidate, {held: since}, utc(NOW)) is False
-    assert klaud.image_held(candidate, {held: since, fresh: since}, utc(NOW)) is True
+    assert holds.image_held(candidate, {held: since}, utc(NOW)) is False
+    assert holds.image_held(candidate, {held: since, fresh: since}, utc(NOW)) is True
 
 
 def test_a_mixed_curve_with_an_unbaselined_key_stays_held_after_already_updated(monkeypatch):
@@ -394,9 +396,9 @@ def test_a_mixed_curve_with_an_unbaselined_key_stays_held_after_already_updated(
         {10: outcome("already-updated", "resolve")},
     )
 
-    history = klaud.recent_candidate_outcomes("example/project", 24)
+    history = holds.recent_candidate_outcomes("example/project", 24)
 
-    assert klaud.image_held(candidate, history.held_images, utc(NOW)) is True
+    assert holds.image_held(candidate, history.held_images, utc(NOW)) is True
 
 
 @pytest.mark.parametrize(("hours", "backoff"), [
@@ -423,7 +425,7 @@ def test_two_recent_infrastructure_failures_back_off_their_cluster(monkeypatch, 
          14: planned},
     )  # fmt: skip
 
-    history = klaud.recent_candidate_outcomes("example/project", 24)
+    history = holds.recent_candidate_outcomes("example/project", 24)
 
     assert history.infra_clusters == backoff
     assert history.recent[registry] == "infra-registry-rate-limit"
@@ -489,7 +491,7 @@ def test_capacity_skips_clusters_whose_klaud_queue_waited_over_six_hours():
 
 def test_claimed_families_commit_their_full_sweep_capped_at_cluster_size():
     def family(clusters, sweep):
-        return klaud.Family(frozenset(clusters), 1, sweep, False)
+        return discovery.Family(frozenset(clusters), 1, sweep, False)
 
     families = {
         ("observation", 1): {"configs/nvidia-master.yaml:wide": family(["gb300", "b300"], 30),
@@ -499,7 +501,7 @@ def test_claimed_families_commit_their_full_sweep_capped_at_cluster_size():
     claimed = {"configs/nvidia-master.yaml:wide", "configs/nvidia-master.yaml:small",
                "configs/nvidia-master.yaml:retired"}  # fmt: skip
 
-    assert klaud.committed_demand(claimed, families, {"gb300": 35, "b300": 8}) == {
+    assert planner.committed_demand(claimed, families, {"gb300": 35, "b300": 8}) == {
         "gb300": 33, "b300": 8}
 
 
@@ -514,7 +516,7 @@ def select_wave(tmp_path, monkeypatch, contexts, capacity, committed=None, backo
     """Select a wave whose review proceeds with every context; return selection and summary."""
     (tmp_path / "candidates.json").write_text(json.dumps(contexts))
     (tmp_path / "producers.json").write_text("{}\n")
-    (tmp_path / klaud.CLUSTER_STATE).write_text(
+    (tmp_path / planner.CLUSTER_STATE).write_text(
         json.dumps({"committed-demand": committed or {}, "infra-backoff": list(backoff),
                     "finished-backlog": backlog or {}}))  # fmt: skip
     review = {"decisions": [
@@ -536,14 +538,14 @@ def select_wave(tmp_path, monkeypatch, contexts, capacity, committed=None, backo
                         ("GITHUB_STEP_SUMMARY", str(summary))):  # fmt: skip
         monkeypatch.setenv(name, value)
     monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
-    monkeypatch.setattr(klaud, "fetch_capacity", capacity)
+    monkeypatch.setattr(wave, "fetch_capacity", capacity)
     monkeypatch.setattr(reporting, "resolve_baseline", resolve)
     monkeypatch.setattr(validation, "canonical_matrix", lambda *_: {"single_node": {"all": []}})
     monkeypatch.setattr(claims, "claim_family", lambda *_args: True)
     if running:
-        monkeypatch.setattr(klaud, "running_sessions", running)
+        monkeypatch.setattr(wave, "running_sessions", running)
 
-    klaud.select(tmp_path, 5, active_sessions=active)
+    wave.select(tmp_path, 5, active_sessions=active)
 
     return json.loads((tmp_path / "selection.json").read_text()), summary.read_text()
 
@@ -658,9 +660,9 @@ def test_live_families_say_whether_smoke_covers_the_full_sweep(
     (configs / "runners.yaml").write_text(yaml.safe_dump(runners))
     write_fixture_recipe(tmp_path)
 
-    [records] = klaud.live_families(tmp_path).values()
+    [records] = discovery.live_families(tmp_path).values()
 
-    assert records["configs/nvidia-master.yaml:fixture"] == klaud.Family(
+    assert records["configs/nvidia-master.yaml:fixture"] == discovery.Family(
         frozenset({"fixture"}), 1, sweep, covers)
 
 
@@ -679,14 +681,14 @@ def test_plan_holds_no_op_images_and_claimed_demand_and_orders_idle_clusters_fir
                "big": feed_source("m5", "example/vllm:v3")}  # fmt: skip
     clusters = {"held-a": "b", "held-b": "b", "dated": "a", "idle": "b", "big": "big"}
     families = {
-        klaud.observation_key(source): {
-            f"configs/nvidia-master.yaml:{name}": klaud.Family(
+        discovery.observation_key(source): {
+            f"configs/nvidia-master.yaml:{name}": discovery.Family(
                 frozenset({clusters[name]}), 1, 2, name == "idle")
         }
         for name, source in sources.items()
     }  # fmt: skip
     families[("unpublished",)] = {
-        "configs/nvidia-master.yaml:claimed": klaud.Family(frozenset({"big"}), 1, 30, False)}
+        "configs/nvidia-master.yaml:claimed": discovery.Family(frozenset({"big"}), 1, 30, False)}
     items = [{"source-status": "baseline", "source-id": name, "source": source,
               "benchmark-age-days": 1} for name, source in sources.items()]  # fmt: skip
     claimed = OwnedCandidate(id=candidate_id("claimed"), family="configs/nvidia-master.yaml:claimed",
@@ -703,28 +705,28 @@ def test_plan_holds_no_op_images_and_claimed_demand_and_orders_idle_clusters_fir
     monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
     monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
     monkeypatch.setattr(klaud.subprocess, "check_output", lambda *_args, **_kwargs: "a" * 40)
-    monkeypatch.setattr(klaud, "fetch_catalog", lambda _policy: (items, []))
-    monkeypatch.setattr(klaud, "display_models", lambda: {
+    monkeypatch.setattr(planner, "fetch_catalog", lambda _policy: (items, []))
+    monkeypatch.setattr(planner, "display_models", lambda: {
         source["model"]: source["model"].upper() for source in sources.values()})  # fmt: skip
-    monkeypatch.setattr(klaud, "github_read", read)
-    monkeypatch.setattr(klaud, "live_families", lambda _root: families)
+    monkeypatch.setattr(github, "read", read)
+    monkeypatch.setattr(planner, "live_families", lambda _root: families)
     monkeypatch.setattr(claims, "family_owners", lambda _repository: [
         Ownership(run_id=7, candidates=[claimed])])
-    monkeypatch.setattr(klaud, "fetch_capacity", lambda _policy: api.Capacity(
+    monkeypatch.setattr(planner, "fetch_capacity", lambda _policy: api.Capacity(
         idle={"a": 2, "b": 6, "big": 20}, queued={}, size={"a": 8, "b": 8, "big": 20}))
-    monkeypatch.setattr(klaud, "recent_candidate_outcomes", lambda _repository, _hours: (
-        klaud.History(recent={}, paused_weights=set(), infra_clusters={"a"}, held_families=set(),
+    monkeypatch.setattr(planner, "recent_candidate_outcomes", lambda _repository, _hours: (
+        holds.History(recent={}, paused_weights=set(), infra_clusters={"a"}, held_families=set(),
                       held_images={identity(undated)[:16]: utc(ago(80)),
                                    identity(dated)[:16]: utc(ago(80))})))
     directory = tmp_path / "klaud"
 
-    klaud.plan(tmp_path, directory, 64, 24, 5)
+    planner.plan(tmp_path, directory, 64, 24, 5)
 
     contexts = json.loads((directory / "candidates.json").read_text())
     assert [(context["family"].rsplit(":", 1)[1], context["sweep-node-demand"],
              context["smoke-covers-full"]) for context in contexts] == [
         ("idle", 2, True), ("dated", 2, False)]  # fmt: skip
-    assert json.loads((directory / klaud.CLUSTER_STATE).read_text()) == {
+    assert json.loads((directory / planner.CLUSTER_STATE).read_text()) == {
         "committed-demand": {"big": 20}, "infra-backoff": ["a"], "headroom": {"a": 2, "b": 6},
         "size": {"a": 8, "b": 8, "big": 20},
         "finished-backlog": {"nvidia-master.yaml": 1}}  # fmt: skip
@@ -748,7 +750,7 @@ def plan_curves(tmp_path, monkeypatch, curves, *, history=None, closed=None, pul
     model "m1" as "Model One".
     """
     source = feed_source("m1", "example/sglang:v1")
-    target = klaud.Family(frozenset({"a"}), 1, 1, False)
+    target = discovery.Family(frozenset({"a"}), 1, 1, False)
     masters = {number: master for number, master, _ in pulls}
 
     def read(_repository, path, paginate=False):
@@ -764,33 +766,33 @@ def plan_curves(tmp_path, monkeypatch, curves, *, history=None, closed=None, pul
     monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
     monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
     monkeypatch.setattr(klaud.subprocess, "check_output", lambda *_args, **_kwargs: "a" * 40)
-    monkeypatch.setattr(klaud, "fetch_catalog", lambda _policy: ([
+    monkeypatch.setattr(planner, "fetch_catalog", lambda _policy: ([
         {"source-status": "baseline", "source-id": "1", "source": source,
          "benchmark-age-days": 0}], []))  # fmt: skip
     monkeypatch.setattr(api, "fetch", lambda _resource: SimpleNamespace(payload={"models": (
         [{"name": "Model One", "dbKeys": ["m0", "m1"]}] if models is None else models)}))  # fmt: skip
-    monkeypatch.setattr(klaud, "github_read", read)
-    monkeypatch.setattr(klaud, "live_families", lambda _root: {
-        klaud.observation_key(source): dict.fromkeys(curves, target)})  # fmt: skip
+    monkeypatch.setattr(github, "read", read)
+    monkeypatch.setattr(planner, "live_families", lambda _root: {
+        discovery.observation_key(source): dict.fromkeys(curves, target)})  # fmt: skip
     monkeypatch.setattr(claims, "family_owners", lambda _repository: list(owners))
-    monkeypatch.setattr(klaud, "fetch_capacity", lambda _policy: api.Capacity(
+    monkeypatch.setattr(planner, "fetch_capacity", lambda _policy: api.Capacity(
         idle={"a": 8}, queued={}, size={"a": 8}))  # fmt: skip
-    monkeypatch.setattr(klaud, "maintainer_closed_families", lambda _repository, _now: (
+    monkeypatch.setattr(planner, "maintainer_closed_families", lambda _repository, _now: (
         closed or (set(), set())))  # fmt: skip
-    monkeypatch.setattr(klaud, "recent_candidate_outcomes", lambda _repository, _hours: (
-        history or klaud.History(recent={}, paused_weights=set(), held_images={},
+    monkeypatch.setattr(planner, "recent_candidate_outcomes", lambda _repository, _hours: (
+        history or holds.History(recent={}, paused_weights=set(), held_images={},
                                  infra_clusters=set(), held_families=set())))  # fmt: skip
 
-    klaud.plan(tmp_path, tmp_path / "klaud", batch, 24, slots)
+    planner.plan(tmp_path, tmp_path / "klaud", batch, 24, slots)
 
     contexts = json.loads((tmp_path / "klaud/candidates.json").read_text())
-    state = json.loads((tmp_path / "klaud" / klaud.CLUSTER_STATE).read_text())
+    state = json.loads((tmp_path / "klaud" / planner.CLUSTER_STATE).read_text())
     return [context["family"] for context in contexts], state
 
 
 def test_plan_holds_a_curve_sharing_a_key_with_a_timed_out_curve(tmp_path, monkeypatch):
     timed_out = identity("configs/nvidia-master.yaml:agg")[:16]
-    history = klaud.History(recent={}, paused_weights=set(), held_images={}, infra_clusters=set(),
+    history = holds.History(recent={}, paused_weights=set(), held_images={}, infra_clusters=set(),
                             held_families={timed_out})  # fmt: skip
     curves = ["configs/nvidia-master.yaml:agg,mtp", "configs/nvidia-master.yaml:other"]
 
@@ -816,7 +818,7 @@ def test_plan_retries_a_requeued_candidate_despite_its_maintainer_close(tmp_path
     requeued, closed = "configs/nvidia-master.yaml:requeued", "configs/nvidia-master.yaml:closed"
     ids = {curve: candidate_id(curve, identity("example/sglang:v1")[:16])
            for curve in (requeued, closed)}  # fmt: skip
-    history = klaud.History(recent=dict.fromkeys(ids.values(), "closed-by-maintainer"),
+    history = holds.History(recent=dict.fromkeys(ids.values(), "closed-by-maintainer"),
                             paused_weights=set(), held_images={}, infra_clusters=set(),
                             held_families=set())  # fmt: skip
 
@@ -870,7 +872,7 @@ def regeneration_wave(tmp_path, monkeypatch, proceeding, blocked=0, cluster=None
     contexts[:0] = [wave_context(f"full-{n}", ["full"]) for n in range(blocked)]
     (tmp_path / "candidates.json").write_text(json.dumps(contexts))
     clusters = {c for context in contexts for c in context["clusters"]} - {"full"}
-    (tmp_path / klaud.CLUSTER_STATE).write_text(json.dumps({
+    (tmp_path / planner.CLUSTER_STATE).write_text(json.dumps({
         "committed-demand": {}, "infra-backoff": [], "headroom": dict.fromkeys(clusters, 100),
         "size": {**dict.fromkeys(clusters, 100), "full": 8},
         "finished-backlog": backlog or {}}))  # fmt: skip
@@ -903,7 +905,7 @@ def test_regeneration_covers_only_the_candidates_select_can_reach(
 
     assert klaud.main() == 0
     assert published == regenerated
-    assert (tmp_path / klaud.PRODUCERS).read_text() == (
+    assert (tmp_path / planner.PRODUCERS).read_text() == (
         json.dumps({family: {} for family in [f"configs/nvidia-master.yaml:{name}"
                                               for name in regenerated]}) + "\n")  # fmt: skip
 
@@ -911,7 +913,7 @@ def test_regeneration_covers_only_the_candidates_select_can_reach(
 def test_regeneration_limit_stops_at_the_slots_plus_margin(tmp_path, monkeypatch):
     published = regeneration_wave(tmp_path, monkeypatch, 12)
 
-    klaud.regenerate_producers(tmp_path, 2, active_sessions=0)
+    wave.regenerate_producers(tmp_path, 2, active_sessions=0)
 
     assert published == [f"family-{n}" for n in range(7)]
 
@@ -919,7 +921,7 @@ def test_regeneration_limit_stops_at_the_slots_plus_margin(tmp_path, monkeypatch
 def test_regeneration_skips_candidates_the_waves_capacity_cannot_take(tmp_path, monkeypatch):
     published = regeneration_wave(tmp_path, monkeypatch, 8, blocked=6)
 
-    klaud.regenerate_producers(tmp_path, 1, active_sessions=0)
+    wave.regenerate_producers(tmp_path, 1, active_sessions=0)
 
     assert published == [f"family-{n}" for n in range(6)]
 
@@ -927,7 +929,7 @@ def test_regeneration_skips_candidates_the_waves_capacity_cannot_take(tmp_path, 
 def test_regeneration_prepares_a_few_alternates_per_cluster(tmp_path, monkeypatch):
     published = regeneration_wave(tmp_path, monkeypatch, 6, cluster="a")
 
-    klaud.regenerate_producers(tmp_path, 5, active_sessions=0)
+    wave.regenerate_producers(tmp_path, 5, active_sessions=0)
 
     assert published == ["family-0", "family-1", "family-2"]
 
@@ -942,7 +944,7 @@ def test_regeneration_skips_candidates_of_a_backlogged_master_config(
     published = regeneration_wave(tmp_path, monkeypatch, 3,
                                   backlog={"nvidia-master.yaml": finished})  # fmt: skip
 
-    klaud.regenerate_producers(tmp_path, 5, active_sessions=0)
+    wave.regenerate_producers(tmp_path, 5, active_sessions=0)
 
     assert published == regenerated
 
@@ -968,7 +970,7 @@ def test_a_parked_sessions_summary_names_its_scheduled_rerun(
     monkeypatch.setenv("KLAUD_EVIDENCE", str(tmp_path))
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary.md"))
 
-    assert klaud.save_diagnostics(
+    assert hooks.save_diagnostics(
         tmp_path / "execution.json", tmp_path / "structured.json", "success",
         tmp_path / "diagnostics.json",
     )  # fmt: skip
@@ -986,9 +988,9 @@ OUTCOME_LABELS = st.sampled_from([
 @given(label=OUTCOME_LABELS, previous=OUTCOME_LABELS, cooldown=st.integers(1, 168),
        phase=st.sampled_from([None, "resolve", "targeted", "final-sweep", "cleanup"]))  # fmt: skip
 def test_a_failure_right_after_another_holds_at_least_three_days(label, previous, phase, cooldown):
-    alone = klaud.hold(label, phase, None, cooldown)
+    alone = holds.hold(label, phase, None, cooldown)
 
-    held = klaud.hold(label, phase, previous, cooldown)
+    held = holds.hold(label, phase, previous, cooldown)
 
     if label in REPEATED and previous in REPEATED:
         assert held == max(alone, timedelta(hours=72))
@@ -1004,7 +1006,7 @@ MASTER_CONFIGS = ("nvidia-master.yaml", "amd-master.yaml")
 def test_a_wave_fills_each_master_configs_review_backlog_to_its_cap_and_no_further(
     backlog, offered
 ):
-    wave = klaud.WaveCapacity({"a": 1000}, {"a": 1000}, set(), backlog)
+    wave = planner.WaveCapacity({"a": 1000}, {"a": 1000}, set(), backlog)
     taken = Counter()
 
     for number, config in enumerate(offered):
@@ -1061,7 +1063,7 @@ def test_regeneration_prepares_alternates_only_for_candidates_the_wave_can_take(
     with pytest.MonkeyPatch.context() as mp, tempfile.TemporaryDirectory() as scratch:
         directory = Path(scratch)
         (directory / "candidates.json").write_text(json.dumps(contexts))
-        (directory / klaud.CLUSTER_STATE).write_text(json.dumps({
+        (directory / planner.CLUSTER_STATE).write_text(json.dumps({
             "committed-demand": {}, "infra-backoff": [], "headroom": headroom,
             "size": dict.fromkeys(WAVE_CLUSTERS, 10), "finished-backlog": {}}))  # fmt: skip
         mp.setenv("GITHUB_REPOSITORY", "example/project")
@@ -1069,7 +1071,7 @@ def test_regeneration_prepares_alternates_only_for_candidates_the_wave_can_take(
         mp.setattr(reporting, "publication", lambda _repository, candidate, _model: (
             published.append(candidate["id"]) or SimpleNamespace(heads=[])))  # fmt: skip
 
-        klaud.regenerate_producers(directory, max_candidates, active_sessions=active)
+        wave.regenerate_producers(directory, max_candidates, active_sessions=active)
 
     slots = max(0, max_candidates - active)
     prepared = [context for context in contexts if context["id"] in published]
@@ -1102,7 +1104,7 @@ def test_cooldown_offers_untried_candidates_then_only_those_that_never_got_a_ses
         if label != "fresh"
     }
 
-    ordered = klaud.order_by_cooldown(candidates, recent)
+    ordered = holds.order_by_cooldown(candidates, recent)
 
     assert ordered == [
         *(candidate for candidate, label in zip(candidates, outcomes, strict=True)
@@ -1130,7 +1132,7 @@ def test_a_baseline_deferral_holds_its_candidate_for_three_days_only_for_stale_b
                   "selection": {"baseline-deferral-reasons": {candidate: reason}}}},
         )  # fmt: skip
 
-        history = klaud.recent_candidate_outcomes("example/project", 24)
+        history = holds.recent_candidate_outcomes("example/project", 24)
 
     stale = reason in (
         "baseline-point-mismatch",
@@ -1152,7 +1154,7 @@ def test_a_cluster_time_limit_holds_its_family_for_a_week_whatever_the_image(ima
             {10: outcome("failed", "final-sweep", reason=reason)},
         )
 
-        history = klaud.recent_candidate_outcomes("example/project", 24)
+        history = holds.recent_candidate_outcomes("example/project", 24)
 
     held = reason == "cluster-time-limit" and hours < 168
     assert history.held_families == ({identity("slow-family")[:16]} if held else set())
@@ -1193,7 +1195,7 @@ def test_select_claims_a_candidate_only_within_budget_and_when_its_family_keeps_
         directory = Path(scratch)
         (directory / "candidates.json").write_text(json.dumps([context]))
         (directory / "producers.json").write_text("{}\n")
-        (directory / klaud.CLUSTER_STATE).write_text(json.dumps(
+        (directory / planner.CLUSTER_STATE).write_text(json.dumps(
             {"committed-demand": {}, "infra-backoff": [], "finished-backlog": {}}))
         for name, value in (("GITHUB_REPOSITORY", "example/project"), ("GITHUB_RUN_ID", "42"),
                             ("KLAUD_PR_REVIEW", json.dumps(review))):  # fmt: skip
@@ -1201,14 +1203,14 @@ def test_select_claims_a_candidate_only_within_budget_and_when_its_family_keeps_
         mp.delenv("GITHUB_OUTPUT", raising=False)
         mp.delenv("GITHUB_STEP_SUMMARY", raising=False)
         mp.setattr(github, "api_budget", lambda: budget)
-        mp.setattr(klaud, "fetch_capacity", lambda _policy: api.Capacity(
+        mp.setattr(wave, "fetch_capacity", lambda _policy: api.Capacity(
             idle={"a": 8}, queued={}, size={"a": 8}))  # fmt: skip
         mp.setattr(reporting, "resolve_baseline", resolve)
         mp.setattr(validation, "canonical_matrix", lambda *_: {
             "single_node": {"all": [{**SELECTED_ENTRY, "conc": sorted(generated)}]}})
         mp.setattr(claims, "claim_family", lambda *args: claimed.append(args[1].id) or True)
 
-        klaud.select(directory, 5)
+        wave.select(directory, 5)
 
         selection = json.loads((directory / "selection.json").read_text())
 
@@ -1236,7 +1238,7 @@ def test_any_unreadable_history_listing_fails_the_plan_instead_of_dropping_holds
              for run in range(1, runs + 1)},
             {run * 10: outcome("failed") for run in range(1, runs + 1)},
         )  # fmt: skip
-        served = klaud.github_items
+        served = github.items
         prefix = RUNS if failing == "runs" else f"actions/runs/{failing}/"
 
         def items(repository, path, key):
@@ -1244,10 +1246,10 @@ def test_any_unreadable_history_listing_fails_the_plan_instead_of_dropping_holds
                 raise github.ListingUnavailable("Incomplete GitHub listing")
             return served(repository, path, key)
 
-        mp.setattr(klaud, "github_items", items)
+        mp.setattr(github, "items", items)
 
         with pytest.raises(api.ReadError, match="candidate-history-unavailable"):
-            klaud.recent_candidate_outcomes("example/project", 24)
+            holds.recent_candidate_outcomes("example/project", 24)
 
 
 @settings(max_examples=30)

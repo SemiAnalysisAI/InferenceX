@@ -18,6 +18,7 @@ from hypothesis import given, settings, strategies as st
 
 from infx.bench.agentic.traces import LOADERS
 from infx.klaud import __main__ as klaud
+from infx.klaud import discovery, holds, hooks, planner, wave
 from infx.klaud import api, claims, github, lifecycle, reporting, validation
 from infx.klaud.models import (
     LEGACY_OUTCOMES,
@@ -187,7 +188,7 @@ def test_diagnostics_prefers_verified_outcome_when_action_output_is_invalid(
     monkeypatch.setenv("GITHUB_REPOSITORY", "example/project")
     monkeypatch.setattr(lifecycle, "current_session", Session)
 
-    assert klaud.save_diagnostics(execution, structured, "success", output)
+    assert hooks.save_diagnostics(execution, structured, "success", output)
     diagnostics = json.loads(output.read_text())
     assert diagnostics["outcome-source"] == "verified-outcome"
     assert diagnostics["outcome-report"] == "available"
@@ -341,10 +342,10 @@ def test_cooldown_skips_recent_blocks_across_bases_and_retries_capacity_deferral
             diagnostics["action-outcome"] = "skipped"
         (destination / "candidate-diagnostics.json").write_text(json.dumps(diagnostics))
 
-    monkeypatch.setattr(klaud, "github_items", items)
-    monkeypatch.setattr(klaud, "download_json", download)
+    monkeypatch.setattr(github, "items", items)
+    monkeypatch.setattr(github, "download_json", download)
 
-    recent, missing_weights, *_ = klaud.recent_candidate_outcomes("example/project", 24)
+    recent, missing_weights, *_ = holds.recent_candidate_outcomes("example/project", 24)
     assert missing_weights == {("dsr1", "fp4", "b200")}
     assert recent == {
         blocked: "missing-assets",
@@ -356,7 +357,7 @@ def test_cooldown_skips_recent_blocks_across_bases_and_retries_capacity_deferral
     }
     candidates = [{"id": candidate} for candidate in (deferred, blocked, untried, unreadable,
                                                       superseded, not_started)]
-    assert [candidate["id"] for candidate in klaud.order_by_cooldown(candidates, recent)] == [
+    assert [candidate["id"] for candidate in holds.order_by_cooldown(candidates, recent)] == [
         untried, deferred, superseded, not_started]
 
 
@@ -394,16 +395,16 @@ def test_cooldown_ages_each_candidates_newest_artifact_including_resumed_session
         (destination / "candidate-diagnostics.json").write_text(
             json.dumps({"candidate-outcome": record}))
 
-    class Clock(klaud.datetime):
+    class Clock(holds.datetime):
         @classmethod
         def now(cls, tz=None):
             return lifecycle.utc("2026-10-15T12:00:00Z")
 
-    monkeypatch.setattr(klaud, "datetime", Clock)
-    monkeypatch.setattr(klaud, "github_items", items)
-    monkeypatch.setattr(klaud, "download_json", download)
+    monkeypatch.setattr(holds, "datetime", Clock)
+    monkeypatch.setattr(github, "items", items)
+    monkeypatch.setattr(github, "download_json", download)
 
-    assert klaud.recent_candidate_outcomes("example/project", 24)[:2] == (
+    assert holds.recent_candidate_outcomes("example/project", 24)[:2] == (
         {late: "missing-assets", resumed: "no-capacity", blocked: "missing-assets"},
         set())
     # The infrastructure cooldown plus the waves in which an older planner run may still resume.
@@ -440,10 +441,10 @@ def test_a_resumed_sessions_missing_weights_pause_its_model_from_the_planners_pl
         (destination / "candidate-diagnostics.json").write_text(
             json.dumps({"candidate-outcome": record}))
 
-    monkeypatch.setattr(klaud, "github_items", items)
-    monkeypatch.setattr(klaud, "download_json", download)
+    monkeypatch.setattr(github, "items", items)
+    monkeypatch.setattr(github, "download_json", download)
 
-    assert klaud.recent_candidate_outcomes("example/project", 24)[:2] == (
+    assert holds.recent_candidate_outcomes("example/project", 24)[:2] == (
         {candidate: "weights-missing"}, {("dsr1", "fp4", "b200")})
 
 
@@ -458,7 +459,7 @@ def test_overlap_index_keeps_only_klaud_candidate_prs():
         pull(4, "klaude/auto-fedcba9876543210-fedcba9876543210"),
     ]
 
-    assert [pr["number"] for pr in klaud.klaud_pulls(pulls)] == [3, 4]
+    assert [pr["number"] for pr in planner.klaud_pulls(pulls)] == [3, 4]
 
 
 def test_capacity_is_idle_headroom_on_clusters_without_waiting_human_jobs():
@@ -1400,7 +1401,7 @@ def test_a_parked_session_may_stop_only_while_a_run_it_waits_on_is_live(
     monkeypatch.setenv("KLAUD_EVIDENCE", str(tmp_path))
     monkeypatch.setenv("KLAUD_SESSION", "1")
 
-    assert ("decision" in klaud.check_stop()) is blocked
+    assert ("decision" in hooks.check_stop()) is blocked
 
 
 @pytest.mark.parametrize(("marker", "end", "action", "verified"), [
@@ -1422,7 +1423,7 @@ def test_diagnostics_verify_only_a_session_that_ended_parked(
     monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
     output = tmp_path / "diagnostics.json"
 
-    assert klaud.save_diagnostics(
+    assert hooks.save_diagnostics(
         tmp_path / "execution.json", tmp_path / "structured.json", action, output
     ) is verified
     diagnostics = json.loads(output.read_text())
@@ -1583,9 +1584,9 @@ def test_a_session_whose_pr_a_maintainer_closed_may_stop_without_its_own_outcome
     monkeypatch.setattr(lifecycle, "current_session", lambda: world.session)
     monkeypatch.setenv("KLAUD_EVIDENCE", str(tmp_path))
 
-    assert klaud.check_stop() == {}
+    assert hooks.check_stop() == {}
     world.pull["state"] = "open"
-    assert klaud.check_stop()["decision"] == "block"
+    assert hooks.check_stop()["decision"] == "block"
 
 
 def outcome_comment(session, outcome, marker="klaud-outcome:", reason=None):
@@ -2005,13 +2006,13 @@ def test_select_continues_after_one_baseline_state_failure(tmp_path, monkeypatch
     monkeypatch.setenv("GITHUB_REPOSITORY", "example/project")
     monkeypatch.setenv("GITHUB_RUN_ID", "42")
     monkeypatch.setenv("KLAUD_PR_REVIEW", json.dumps(review))
-    monkeypatch.setattr(klaud, "fetch_capacity", lambda _policy: api.Capacity(
+    monkeypatch.setattr(wave, "fetch_capacity", lambda _policy: api.Capacity(
         idle={"cluster-a": 1}, queued={}, size={"cluster-a": 1}))
     monkeypatch.setattr(reporting, "resolve_baseline", resolve)
     monkeypatch.setattr(validation, "canonical_matrix", lambda *_: {"single_node": {"all": []}})
     monkeypatch.setattr(claims, "claim_family", lambda *_args: True)
 
-    klaud.select(tmp_path, 5)
+    wave.select(tmp_path, 5)
 
     selection = json.loads((tmp_path / "selection.json").read_text())
     assert selection["candidates"] == [second_id]
@@ -2067,13 +2068,13 @@ def test_select_needs_headroom_on_every_target_cluster_and_shares_it_within_a_wa
     monkeypatch.setenv("GITHUB_REPOSITORY", "example/project")
     monkeypatch.setenv("GITHUB_RUN_ID", "42")
     monkeypatch.setenv("KLAUD_PR_REVIEW", json.dumps(review))
-    monkeypatch.setattr(klaud, "fetch_capacity", lambda _policy: api.Capacity(
+    monkeypatch.setattr(wave, "fetch_capacity", lambda _policy: api.Capacity(
         idle=dict(headroom), queued={}, size=dict(headroom)))
     monkeypatch.setattr(reporting, "resolve_baseline", resolve)
     monkeypatch.setattr(validation, "canonical_matrix", lambda *_: {"single_node": {"all": []}})
     monkeypatch.setattr(claims, "claim_family", lambda *_args: True)
 
-    klaud.select(tmp_path, 5)
+    wave.select(tmp_path, 5)
 
     selection = json.loads((tmp_path / "selection.json").read_text())
     assert selection["candidates"] == [ids[name] for name in selected]
@@ -2127,7 +2128,7 @@ def test_select_leaves_the_slots_of_running_and_resumed_sessions_to_them(
                         ("GITHUB_STEP_SUMMARY", str(summary))):
         monkeypatch.setenv(name, value)
     monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
-    monkeypatch.setattr(klaud, "fetch_capacity", lambda _policy: api.Capacity(
+    monkeypatch.setattr(wave, "fetch_capacity", lambda _policy: api.Capacity(
         idle={"cluster-a": 3}, queued={}, size={"cluster-a": 3}))
     monkeypatch.setattr(github, "api_budget", lambda: budget)
     monkeypatch.setattr(reporting, "resolve_baseline", resolve)
@@ -2135,7 +2136,7 @@ def test_select_leaves_the_slots_of_running_and_resumed_sessions_to_them(
     monkeypatch.setattr(claims, "claim_family", lambda _r, owned, _run: (
         claimed.append(owned.id) or True))
 
-    klaud.select(tmp_path, 3, active_sessions=active)
+    wave.select(tmp_path, 3, active_sessions=active)
 
     assert json.loads((tmp_path / "selection.json").read_text())["candidates"] == ids[:selected]
     assert claimed == ids[:selected]
@@ -2600,12 +2601,12 @@ def test_select_freezes_a_mixed_image_curve_or_defers_a_key_without_published_po
         "candidate-id": CANDIDATE_ID, "decision": "proceed", "family": MIXED_FAMILY,
         "pull-requests": [], "reason": "No overlap",
     }]}))  # fmt: skip
-    monkeypatch.setattr(klaud, "fetch_capacity", lambda _policy: api.Capacity(
+    monkeypatch.setattr(wave, "fetch_capacity", lambda _policy: api.Capacity(
         idle={"cluster-a": 1}, queued={}, size={"cluster-a": 1}))  # fmt: skip
     monkeypatch.setattr(validation, "canonical_matrix", lambda *_: matrix)
     monkeypatch.setattr(claims, "claim_family", lambda *_args: True)
 
-    klaud.select(tmp_path, 5)
+    wave.select(tmp_path, 5)
 
     selection = json.loads((tmp_path / "selection.json").read_text())
     if agg == "unverified":
@@ -2937,7 +2938,7 @@ def test_select_builds_baselines_from_regenerated_producers_without_starting_a_p
     directory = tmp_path / "klaud"
     review_candidate(directory, monkeypatch, publish(monkeypatch, head))
     if regenerated:
-        klaud.regenerate_producers(directory, 5)
+        wave.regenerate_producers(directory, 5)
     else:
         (directory / "producers.json").write_text("{}\n")
 
@@ -2945,11 +2946,11 @@ def test_select_builds_baselines_from_regenerated_producers_without_starting_a_p
         raise AssertionError(f"select started {args!r}")
 
     monkeypatch.setattr(subprocess, "Popen", no_process)
-    monkeypatch.setattr(klaud, "fetch_capacity", lambda _policy: api.Capacity(
+    monkeypatch.setattr(wave, "fetch_capacity", lambda _policy: api.Capacity(
         idle={"cluster-a": 1}, queued={}, size={"cluster-a": 1}))
     monkeypatch.setattr(claims, "claim_family", lambda *_args: True)
 
-    klaud.select(directory, 5)
+    wave.select(directory, 5)
 
     selection = json.loads((directory / "selection.json").read_text())
     assert (selection["candidates"], selection["baseline-deferred-candidates"]) == (selected, deferred)
@@ -2974,16 +2975,16 @@ def test_select_defers_a_baseline_the_current_family_no_longer_generates(tmp_pat
     monkeypatch.setattr(validation, "canonical_matrix", lambda *_: shrunk)
     directory = tmp_path / "klaud"
     review_candidate(directory, monkeypatch, publish(monkeypatch, head))
-    klaud.regenerate_producers(directory, 5)
+    wave.regenerate_producers(directory, 5)
 
     def no_claim(*_args):
         raise AssertionError("a deferred candidate must not be claimed")
 
-    monkeypatch.setattr(klaud, "fetch_capacity", lambda _policy: api.Capacity(
+    monkeypatch.setattr(wave, "fetch_capacity", lambda _policy: api.Capacity(
         idle={"cluster-a": 1}, queued={}, size={"cluster-a": 1}))
     monkeypatch.setattr(claims, "claim_family", no_claim)
 
-    klaud.select(directory, 5)
+    wave.select(directory, 5)
 
     selection = json.loads((directory / "selection.json").read_text())
     assert selection["candidates"] == []
@@ -3020,15 +3021,14 @@ def test_select_defers_a_baseline_whose_agentx_corpus_is_unpublished(
             return feed.model_copy(update={"payload": rows})
 
         monkeypatch.setattr(api, "fetch", without_ids)
-    klaud.regenerate_producers(directory, 5)
+    wave.regenerate_producers(directory, 5)
     monkeypatch.setattr(
-        klaud,
-        "fetch_capacity",
+        wave, "fetch_capacity",
         lambda _policy: api.Capacity(idle={"cluster-a": 1}, queued={}, size={"cluster-a": 1}),
     )
     monkeypatch.setattr(claims, "claim_family", lambda *_args: True)
 
-    klaud.select(directory, 5)
+    wave.select(directory, 5)
 
     selection = json.loads((directory / "selection.json").read_text())
     assert selection["candidates"] == []
@@ -3183,11 +3183,11 @@ def test_select_exempts_only_points_models_md_retired_after_the_baseline(
     directory = tmp_path / "klaud"
     review_candidate(directory, monkeypatch, source)
     (directory / "producers.json").write_text(json.dumps({FAMILY: producers}))
-    monkeypatch.setattr(klaud, "fetch_capacity", lambda _policy: api.Capacity(
+    monkeypatch.setattr(wave, "fetch_capacity", lambda _policy: api.Capacity(
         idle={"cluster-a": 1}, queued={}, size={"cluster-a": 1}))
     monkeypatch.setattr(claims, "claim_family", lambda *_args: True)
 
-    klaud.select(directory, 5)
+    wave.select(directory, 5)
 
     selection = json.loads((directory / "selection.json").read_text())
     if not retired:
@@ -3597,7 +3597,7 @@ def test_every_candidate_pr_body_says_how_to_stop_the_candidate(monkeypatch):
 
 
 def test_the_planner_holds_a_family_for_a_week_after_a_maintainer_closes_its_pr(monkeypatch):
-    now = klaud.datetime(2026, 10, 25, tzinfo=klaud.UTC)
+    now = holds.datetime(2026, 10, 25, tzinfo=holds.UTC)
 
     def pull(number, family, closed, *, merged=False, author="Klaud-Cold", branch=None, labels=()):
         return {"number": number, "user": {"login": author}, "closed_at": closed,
@@ -3630,15 +3630,15 @@ def test_the_planner_holds_a_family_for_a_week_after_a_maintainer_closes_its_pr(
             return {"closed_by": {"login": closers[int(path.split("/")[1])]}}
         raise AssertionError(path)
 
-    monkeypatch.setattr(klaud, "github_read", read)
+    monkeypatch.setattr(github, "read", read)
 
-    assert klaud.maintainer_closed_families("example/project", now) == (
+    assert holds.maintainer_closed_families("example/project", now) == (
         {"a" * 16, "f" * 16, "1" * 16},
         {"9" * 16 + "-" + "0" * 16},
     )
     assert pages == [1, 2]
     candidate = "1" * 16 + "-" + "2" * 16
-    assert klaud.order_by_cooldown([{"id": candidate}], {candidate: "closed-by-maintainer"}) == []
+    assert holds.order_by_cooldown([{"id": candidate}], {candidate: "closed-by-maintainer"}) == []
 
 
 def test_producer_outside_the_local_clone_is_fetched_from_its_repository(tmp_path, monkeypatch):
@@ -3749,7 +3749,7 @@ def test_live_families_preserve_public_identity_after_move(tmp_path, family_conf
     write_fixture_recipe(project)
     write_fixture_recipe(project, VIDEO_RECIPE)
 
-    families = klaud.live_families(tmp_path if from_repository_root else project)
+    families = discovery.live_families(tmp_path if from_repository_root else project)
 
     assert families == {
         ("dsr1", "fixture", "sglang", "fp8", "none", False, "agentic_traces",
@@ -3768,7 +3768,7 @@ def test_live_families_name_atom_disagg_as_its_published_mooncake_atom(tmp_path,
     (configs / "runners.yaml").write_text(yaml.safe_dump(runners))
     write_fixture_recipe(tmp_path)
 
-    families = klaud.live_families(tmp_path)
+    families = discovery.live_families(tmp_path)
 
     assert [key[2] for key in families] == ["mooncake-atom"]
 
@@ -3801,7 +3801,7 @@ def test_historical_families_ignore_leftover_nested_results(tmp_path, family_con
     (nested / "results/output.json").write_text("{}\n")
     git("checkout", "--quiet", historical)
 
-    families = klaud.live_families(tmp_path)
+    families = discovery.live_families(tmp_path)
 
     assert families == {
         ("dsr1", "fixture", "sglang", "fp8", "none", False, "agentic_traces",
@@ -3848,7 +3848,7 @@ def test_choose_needs_node_demand_on_every_target_cluster_and_skips_unresolved_r
             f"schema: 2\nroles: {{agg: {{nodes: {nodes}}}}}\n"
         )
 
-    families = klaud.live_families(tmp_path)
+    families = discovery.live_families(tmp_path)
 
     # exact, wide and unmapped form one curve, which the unmapped runner leaves unresolved.
     assert capsys.readouterr().out == (
@@ -3864,7 +3864,7 @@ def test_choose_needs_node_demand_on_every_target_cluster_and_skips_unresolved_r
     families = {
         ("dsr1", "h100", "sglang", "fp8", "none", False, "agentic_traces",
          None, None, "example/image:stable"): {
-            "configs/nvidia-master.yaml:exact,wide": klaud.Family(
+            "configs/nvidia-master.yaml:exact,wide": discovery.Family(
                 frozenset({"h100-cw", "h100-dsxe"}), 4, 14, False),
         },
     }  # fmt: skip
@@ -3880,7 +3880,7 @@ def test_choose_needs_node_demand_on_every_target_cluster_and_skips_unresolved_r
         return sorted(
             (candidate["family"].removeprefix("configs/nvidia-master.yaml:"),
              candidate["clusters"], candidate["node-demand"])
-            for candidate in klaud.choose(items, headroom, set(), families)
+            for candidate in planner.choose(items, headroom, set(), families)
         )
 
     assert chosen({"h100-dsxe": 4}) == []
@@ -3944,7 +3944,7 @@ def test_live_families_make_one_curve_family_of_its_agg_disagg_and_mtp_keys(
 ):
     write_curve(tmp_path, family_configs[1]["clusters"]["fixture"])
 
-    families = klaud.live_families(tmp_path)
+    families = discovery.live_families(tmp_path)
 
     assert capsys.readouterr().out == ""
     curve = {CURVE: (frozenset({"h100-cw", "h100-dsxe"}), 3, 11, False, ())}
@@ -3958,7 +3958,7 @@ def test_live_families_make_one_curve_family_of_its_agg_disagg_and_mtp_keys(
 def test_live_families_skip_a_curve_spanning_master_files(tmp_path, family_configs, capsys):
     write_curve(tmp_path, family_configs[1]["clusters"]["fixture"], mtp_file="amd-master.yaml")
 
-    assert klaud.live_families(tmp_path) == {}
+    assert discovery.live_families(tmp_path) == {}
     assert capsys.readouterr().out == (
         "::notice::Klaud skips configs/amd-master.yaml:mtp, configs/nvidia-master.yaml:agg, "
         "configs/nvidia-master.yaml:disagg: its AgentX curve spans several master configs.\n"
@@ -3979,10 +3979,10 @@ def test_a_mixed_image_curve_yields_one_candidate_from_its_newest_observation(
 ):
     write_curve(tmp_path, family_configs[1]["clusters"]["fixture"], mtp_image="example/image:next")
 
-    families = klaud.live_families(tmp_path)
+    families = discovery.live_families(tmp_path)
 
     assert capsys.readouterr().out == ""
-    record = klaud.Family(frozenset({"h100-cw", "h100-dsxe"}), 3, 11, False, (
+    record = discovery.Family(frozenset({"h100-cw", "h100-dsxe"}), 3, 11, False, (
         ("agg", "example/image:stable"), ("disagg", "example/image:stable"),
         ("mtp", "example/image:next"),
     ))  # fmt: skip
@@ -3999,7 +3999,7 @@ def test_a_mixed_image_curve_yields_one_candidate_from_its_newest_observation(
     items = [{"source-status": "baseline", "source-id": str(index), "source": source,
               "benchmark-age-days": 1} for index, source in enumerate(published)]  # fmt: skip
 
-    candidates = klaud.choose(items, {"h100-cw": 3, "h100-dsxe": 3}, set(), families)
+    candidates = planner.choose(items, {"h100-cw": 3, "h100-dsxe": 3}, set(), families)
 
     mixed = (
         {"sources": {"agg": disagg, "disagg": disagg, "mtp": mtp}, "unbaselined-keys": {}}
@@ -4032,8 +4032,8 @@ def test_a_single_key_branch_or_claim_occupies_its_curve(occupant, chosen):
         "spec_method": "mtp", "disagg": False, "benchmark_type": "agentic_traces", "isl": None,
         "osl": None, "image": "example/image:stable", "date": "2026-09-19",
     }  # fmt: skip
-    families = {klaud.observation_key(source): {
-        curve: klaud.Family(frozenset({"h100-cw"}), 1, 1, False)}}  # fmt: skip
+    families = {discovery.observation_key(source): {
+        curve: discovery.Family(frozenset({"h100-cw"}), 1, 1, False)}}  # fmt: skip
     names = {
         "agg": identity("configs/nvidia-master.yaml:agg")[:16],
         "mtp": identity("configs/nvidia-master.yaml:mtp")[:16],
@@ -4045,7 +4045,7 @@ def test_a_single_key_branch_or_claim_occupies_its_curve(occupant, chosen):
     items = [{"source-status": "baseline", "source-id": "1", "source": source,
               "benchmark-age-days": 0}]  # fmt: skip
 
-    candidates = klaud.choose(items, {"h100-cw": 1}, occupied, families)
+    candidates = planner.choose(items, {"h100-cw": 1}, occupied, families)
 
     assert [candidate["family"] for candidate in candidates] == ([curve] if chosen else [])
 
@@ -4058,8 +4058,8 @@ def test_plan_blocks_a_curve_sharing_a_key_with_a_blocked_or_held_family(
         "spec_method": "none", "disagg": False, "benchmark_type": "agentic_traces", "isl": None,
         "osl": None, "image": "example/image:stable", "date": "2026-09-19",
     }  # fmt: skip
-    target = klaud.Family(frozenset({"h100-cw"}), 1, 1, False)
-    families = {klaud.observation_key(source): {
+    target = discovery.Family(frozenset({"h100-cw"}), 1, 1, False)
+    families = {discovery.observation_key(source): {
         f"configs/nvidia-master.yaml:{keys}": target
         for keys in ("agg,mtp", "claimed", "free", "other,zeta")
     }}  # fmt: skip
@@ -4067,23 +4067,22 @@ def test_plan_blocks_a_curve_sharing_a_key_with_a_blocked_or_held_family(
     monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
     (tmp_path / "klaud-recovery.json").write_text(json.dumps(["configs/nvidia-master.yaml:zeta"]))
     monkeypatch.setattr(klaud.subprocess, "check_output", lambda *_a, **_k: "a" * 40 + "\n")
-    monkeypatch.setattr(klaud, "fetch_catalog", lambda _policy: ([{
+    monkeypatch.setattr(planner, "fetch_catalog", lambda _policy: ([{
         "source-status": "baseline", "source-id": "1", "source": source,
         "benchmark-age-days": 0}], []))  # fmt: skip
-    monkeypatch.setattr(klaud, "display_models", lambda: {"dsr1": "DeepSeek-R1-0528"})
-    monkeypatch.setattr(klaud, "github_read", lambda *_a, **_k: [[]])
-    monkeypatch.setattr(klaud, "fetch_capacity", lambda _policy: api.Capacity(
+    monkeypatch.setattr(planner, "display_models", lambda: {"dsr1": "DeepSeek-R1-0528"})
+    monkeypatch.setattr(github, "read", lambda *_a, **_k: [[]])
+    monkeypatch.setattr(planner, "fetch_capacity", lambda _policy: api.Capacity(
         idle={"h100-cw": 1}, queued={}, size={"h100-cw": 1}))
-    monkeypatch.setattr(klaud, "live_families", lambda _root: families)
+    monkeypatch.setattr(planner, "live_families", lambda _root: families)
     monkeypatch.setattr(claims, "family_owners", lambda _r: [Ownership(run_id=7, candidates=[
         OwnedCandidate(id=CANDIDATE_ID, family="configs/nvidia-master.yaml:claimed,more",
                        base="a" * 40)])])  # fmt: skip
-    monkeypatch.setattr(klaud, "maintainer_closed_families", lambda _r, _now: (
+    monkeypatch.setattr(planner, "maintainer_closed_families", lambda _r, _now: (
         {identity("configs/nvidia-master.yaml:agg")[:16]}, set()))  # fmt: skip
     monkeypatch.setattr(
-        klaud,
-        "recent_candidate_outcomes",
-        lambda _r, _hours: klaud.History(
+        planner, "recent_candidate_outcomes",
+        lambda _r, _hours: holds.History(
             recent={},
             paused_weights=set(),
             held_images={},
@@ -4092,7 +4091,7 @@ def test_plan_blocks_a_curve_sharing_a_key_with_a_blocked_or_held_family(
         ),
     )
 
-    klaud.plan(tmp_path, tmp_path / "klaud", 5, 24, 5)
+    planner.plan(tmp_path, tmp_path / "klaud", 5, 24, 5)
 
     candidates = json.loads((tmp_path / "klaud/candidates.json").read_text())
     assert [candidate["family"] for candidate in candidates] == ["configs/nvidia-master.yaml:free"]
@@ -4345,7 +4344,7 @@ CLOSED_PULLS = st.lists(st.fixed_dictionaries({
 
 @given(CLOSED_PULLS)
 def test_a_requeued_close_never_holds_its_family(drawn):
-    now = klaud.datetime(2026, 10, 25, tzinfo=klaud.UTC)
+    now = holds.datetime(2026, 10, 25, tzinfo=holds.UTC)
     pulls = [
         {"number": number, "user": {"login": pull["author"]},
          "closed_at": stamp(now - timedelta(days=pull["days"])),
@@ -4363,8 +4362,8 @@ def test_a_requeued_close_never_holds_its_family(drawn):
             return {"closed_by": {"login": drawn[int(path.split("/")[1]) - 1]["closer"]}}
 
         with pytest.MonkeyPatch.context() as mp:
-            mp.setattr(klaud, "github_read", read)
-            return klaud.maintainer_closed_families("example/project", now)
+            mp.setattr(github, "read", read)
+            return holds.maintainer_closed_families("example/project", now)
 
     held, requeued = closed_families(pulls)
 
@@ -4910,13 +4909,13 @@ def test_choose_offers_a_family_only_when_every_target_cluster_has_room_for_it(
     }  # fmt: skip
     items = [{"source-status": "baseline", "source-id": "1", "source": source,
               "benchmark-age-days": 0}]  # fmt: skip
-    index = {klaud.observation_key(source): {
-        f"configs/nvidia-master.yaml:{name}": klaud.Family(frozenset(clusters), demand, demand,
+    index = {discovery.observation_key(source): {
+        f"configs/nvidia-master.yaml:{name}": discovery.Family(frozenset(clusters), demand, demand,
                                                            False)
         for name, (clusters, demand) in families.items()
     }}  # fmt: skip
 
-    chosen = klaud.choose(items, headroom, set(), index)
+    chosen = planner.choose(items, headroom, set(), index)
 
     assert sorted(candidate["family"] for candidate in chosen) == sorted(
         f"configs/nvidia-master.yaml:{name}" for name, (clusters, demand) in families.items()
@@ -4946,7 +4945,7 @@ def test_diagnostics_verify_a_park_only_when_the_agent_step_succeeded_right_afte
         mp.setattr(sys, "stdout", io.StringIO())
         output = evidence / "diagnostics.json"
 
-        verified = klaud.save_diagnostics(
+        verified = hooks.save_diagnostics(
             evidence / "execution.json", evidence / "structured.json", action, output
         )
 
