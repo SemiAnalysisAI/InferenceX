@@ -7,6 +7,7 @@ import json
 import os
 import re
 import subprocess
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -21,8 +22,8 @@ from .planner import REVIEW_MARGIN, REVIEW_PER_SLOT, plan
 from .wave import regenerate_producers, select
 
 
-def main() -> int:
-    """Run the Klaud subcommand named on the command line and return its exit status."""
+def build_parser() -> argparse.ArgumentParser:
+    """Return the command line parser of every Klaud subcommand."""
     parser = argparse.ArgumentParser(prog="python -m infx.klaud", description=__doc__)
     parser.add_argument(
         "--root",
@@ -163,190 +164,266 @@ def main() -> int:
         choices=["success", "failure", "cancelled", "skipped", "unknown"],
         default="unknown",
     )
+    return parser
+
+
+def check_slots(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
+    """Exit with a usage error unless the candidate slot arguments are in range."""
+    if not 1 <= args.max_candidates_per_run <= 256:
+        parser.error("--max-candidates-per-run must be between 1 and 256")
+    if args.active_sessions < 0:
+        parser.error("--active-sessions must not be negative")
+
+
+def run_plan(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
+    """Plan the wave's candidates for overlap review."""
+    check_slots(args, parser)
+    if not 1 <= args.review_batch_size <= 256:
+        parser.error("--review-batch-size must be between 1 and 256")
+    if not 1 <= args.cooldown_hours <= 168:
+        parser.error("--cooldown-hours must be between 1 and 168")
+    plan(
+        args.root,
+        args.directory,
+        args.review_batch_size,
+        args.cooldown_hours,
+        max(0, args.max_candidates_per_run - args.active_sessions),
+    )
+    return 0
+
+
+def run_regenerate_producers(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
+    """Regenerate the reviewed candidates' producer families."""
+    check_slots(args, parser)
+    regenerate_producers(args.directory, args.max_candidates_per_run, args.active_sessions)
+    return 0
+
+
+def run_select(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
+    """Select and claim the wave's candidates."""
+    check_slots(args, parser)
+    select(args.directory, args.max_candidates_per_run, args.execution_file, args.active_sessions)
+    return 0
+
+
+def run_check_stop(_args: argparse.Namespace, _parser: argparse.ArgumentParser) -> int:
+    """Print the Stop hook decision."""
+    print(json.dumps(check_stop()))
+    return 0
+
+
+def run_park(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
+    """Park this session on its live owned runs and record that it parked."""
+    from .lifecycle import current_session
+    from .parking import PARK_AFTER_SECONDS, park
+
+    if (args.rerun_run is None) != (args.rerun_after_minutes is None):
+        parser.error("--rerun-run and --rerun-after-minutes go together")
+    if args.rerun_after_minutes is not None and not 15 <= args.rerun_after_minutes <= 240:
+        parser.error("--rerun-after-minutes must be between 15 and 240")
+    now = datetime.now(UTC)
+    started = int(os.environ["KLAUD_SESSION_STARTED"])
+    park(
+        current_session(),
+        int(os.environ["KLAUD_SESSION"]),
+        overdue=now.timestamp() - started >= PARK_AFTER_SECONDS,
+        rerun=None
+        if args.rerun_run is None
+        else (args.rerun_run, now + timedelta(minutes=args.rerun_after_minutes)),
+    )
+    write_session_end(SessionEnd(status="parked"))
+    return 0
+
+
+def run_recover(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
+    """Reconcile every owned candidate, or only ``--candidate``."""
+    from .lifecycle import CANDIDATE_ID
+    from .recovery import recover
+
+    if not 0 <= args.max_sessions <= 256:
+        parser.error("--max-sessions must be between 0 and 256")
+    if args.candidate is not None and not re.fullmatch(CANDIDATE_ID, args.candidate):
+        parser.error("--candidate must be a candidate ID")
+    recover(args.max_sessions, args.candidate)
+    return 0
+
+
+def run_recover_current(_args: argparse.Namespace, _parser: argparse.ArgumentParser) -> int:
+    """Reconcile this job's session after its agent was interrupted."""
+    from . import claims
+    from .lifecycle import PendingCleanup, current_session
+    from .recovery import reconcile
+    from .status_labels import show_status
+
+    session = current_session()
+    try:
+        reconcile(session, datetime.now(UTC))
+    except PendingCleanup:
+        pass
+    else:
+        claims.release_family(session.repository, session.candidate, session.parent["id"])
+    finally:
+        show_status(session)
+        github.api_budget()
+    return 0
+
+
+def run_resume_check(_args: argparse.Namespace, _parser: argparse.ArgumentParser) -> int:
+    """Print and record the session gate's outputs."""
+    github.api_budget()
+    outputs = "".join(f"{key}={str(value).lower()}\n" for key, value in resume_check().items())
+    print(outputs, end="")
+    if filename := os.environ.get("GITHUB_OUTPUT"):
+        with open(filename, "a") as output:
+            output.write(outputs)
+    return 0
+
+
+def run_check_final(args: argparse.Namespace, _parser: argparse.ArgumentParser) -> int:
+    """Check a generated final matrix against the exact-head family and the frozen baseline."""
+    from .baselines import check_baseline_coverage
+    from .lifecycle import current_session
+    from .reporting import baseline_for
+    from .validation import canonical_matrix, check_matrix
+
+    session = current_session()
+    pulls = session.pulls()
+    if not pulls:
+        raise VerificationError("Candidate PR not found")
+    pull = pulls[0]
+    head = pull["head"]["sha"]
+    matrix = json.loads(args.matrix_file.read_text())
+    canonical = canonical_matrix(session.repository, head, session.candidate.family)
+    check_matrix(matrix, canonical, head, session.candidate.family)
+    check_baseline_coverage(
+        session.repository, session.candidate, canonical, baseline_for(session, pull)
+    )
+    return 0
+
+
+def run_prepare_baseline(args: argparse.Namespace, _parser: argparse.ArgumentParser) -> int:
+    """Write the baseline the PR froze, or the planner's verified preflight, to ``--output``."""
+    from .baselines import prepare_baseline
+    from .lifecycle import current_session
+    from .reporting import baseline_for
+    from .schemas import Baseline, Prose
+
+    if args.output.exists():
+        Baseline.model_validate_json(args.output.read_text())
+        return 0
+    session = current_session()
+    pulls = session.pulls()
+    record = baseline_for(session, pulls[0]) if pulls else None
+    if record is None:
+        context = json.loads((Path(os.environ["KLAUD_EVIDENCE"]) / "candidate.json").read_text())
+        goal = Prose.model_validate_json(args.goal_file.read_text())
+        record = prepare_baseline(session, context, args.model, goal)
+    with args.output.open("x") as output:
+        output.write(record.model_dump_json(by_alias=True) + "\n")
+    return 0
+
+
+def run_report(args: argparse.Namespace, _parser: argparse.ArgumentParser) -> int:
+    """Publish a baseline or attempt record to the candidate PR."""
+    from .lifecycle import current_session
+    from .reporting import check_reported_datasets, publish
+    from .schemas import Attempt, Baseline
+
+    record = (Baseline if args.kind == "baseline" else Attempt).model_validate_json(
+        args.file.read_text()
+    )
+    if isinstance(record, Attempt):
+        check_reported_datasets(record)
+    publish(current_session(), record)
+    return 0
+
+
+def run_report_schema(args: argparse.Namespace, _parser: argparse.ArgumentParser) -> int:
+    """Print the baseline or attempt JSON schema."""
+    from .schemas import Attempt, Baseline
+
+    model = Baseline if args.kind == "baseline" else Attempt
+    print(json.dumps(model.model_json_schema(by_alias=True)))
+    return 0
+
+
+def run_finish(args: argparse.Namespace, _parser: argparse.ArgumentParser) -> int:
+    """Apply the agent's outcome to its session and record that the session finished."""
+    from .lifecycle import current_session
+
+    outcome = CandidateOutcome.model_validate_json(args.outcome_file.read_text())
+    if outcome.outcome == "failed" and outcome.phase == "baseline" and not outcome.reason_code:
+        raise VerificationError("Baseline failure requires a fixed reason-code")
+    outcome = current_session().finish(outcome)
+    (Path(os.environ["KLAUD_EVIDENCE"]) / "outcome.json").write_text(
+        outcome.model_dump_json(by_alias=True, exclude_unset=True) + "\n"
+    )
+    write_session_end(SessionEnd(status="finished", outcome=outcome))
+    return 0
+
+
+def write_session_end(end: SessionEnd) -> None:
+    """Write how the session ended to ``$KLAUD_EVIDENCE/session-end.json``."""
+    (Path(os.environ["KLAUD_EVIDENCE"]) / "session-end.json").write_text(
+        end.model_dump_json(by_alias=True, exclude_unset=True) + "\n"
+    )
+
+
+def run_session_end_schema(_args: argparse.Namespace, _parser: argparse.ArgumentParser) -> int:
+    """Print the schema of how a session ended."""
+    print(json.dumps(SessionEnd.model_json_schema(by_alias=True)))
+    return 0
+
+
+def run_diagnostics(args: argparse.Namespace, _parser: argparse.ArgumentParser) -> int:
+    """Save the session's diagnostics; exit 1 if its outcome is unverified."""
+    verified = save_diagnostics(
+        args.execution_file, args.structured_outcome_file, args.outcome, args.output
+    )
+    return 0 if verified else 1
+
+
+HANDLERS: dict[str, Callable[[argparse.Namespace, argparse.ArgumentParser], int]] = {
+    "plan": run_plan,
+    "regenerate-producers": run_regenerate_producers,
+    "select": run_select,
+    "check-stop": run_check_stop,
+    "park": run_park,
+    "recover": run_recover,
+    "recover-current": run_recover_current,
+    "resume-check": run_resume_check,
+    "check-final": run_check_final,
+    "prepare-baseline": run_prepare_baseline,
+    "report": run_report,
+    "report-schema": run_report_schema,
+    "finish": run_finish,
+    "session-end-schema": run_session_end_schema,
+    "diagnostics": run_diagnostics,
+}
+
+
+def failure_reason(error: Exception, command: str) -> str:
+    """Return the public reason a command failed with ``error``."""
+    if isinstance(error, VerificationError):
+        return str(error)
+    if isinstance(error, ValidationError) and command == "report":
+        return "Invalid record: " + "; ".join(
+            ".".join(str(part) for part in item["loc"]) + ": " + item["msg"]
+            if item["loc"]
+            else item["msg"]
+            for item in error.errors(include_url=False)
+        )
+    if isinstance(error, subprocess.CalledProcessError) and "rate limit" in str(error.stderr or ""):
+        return "GitHub API rate limit exhausted; retry after it resets"
+    return "State unavailable or invalid; inspect GitHub before retrying"
+
+
+def main() -> int:
+    """Run the Klaud subcommand named on the command line and return its exit status."""
+    parser = build_parser()
     args = parser.parse_args()
     try:
-        if args.command in ("report", "report-schema", "prepare-baseline"):
-            from .baselines import prepare_baseline
-            from .lifecycle import current_session
-            from .reporting import baseline_for, check_reported_datasets, publish
-            from .schemas import Attempt, Baseline, Prose
-
-            if args.command == "prepare-baseline":
-                if args.output.exists():
-                    Baseline.model_validate_json(args.output.read_text())
-                    return 0
-                session = current_session()
-                pulls = session.pulls()
-                record = baseline_for(session, pulls[0]) if pulls else None
-                if record is None:
-                    context = json.loads(
-                        (Path(os.environ["KLAUD_EVIDENCE"]) / "candidate.json").read_text()
-                    )
-                    goal = Prose.model_validate_json(args.goal_file.read_text())
-                    record = prepare_baseline(session, context, args.model, goal)
-                with args.output.open("x") as output:
-                    output.write(record.model_dump_json(by_alias=True) + "\n")
-                return 0
-            model = Baseline if args.kind == "baseline" else Attempt
-            if args.command == "report-schema":
-                print(json.dumps(model.model_json_schema(by_alias=True)))
-            else:
-                record = model.model_validate_json(args.file.read_text())
-                if isinstance(record, Attempt):
-                    check_reported_datasets(record)
-                publish(current_session(), record)
-            return 0
-        if args.command == "check-final":
-            from .baselines import check_baseline_coverage
-            from .lifecycle import current_session
-            from .reporting import baseline_for
-            from .validation import canonical_matrix, check_matrix
-
-            session = current_session()
-            pulls = session.pulls()
-            if not pulls:
-                raise VerificationError("Candidate PR not found")
-            pull = pulls[0]
-            head = pull["head"]["sha"]
-            matrix = json.loads(args.matrix_file.read_text())
-            canonical = canonical_matrix(session.repository, head, session.candidate.family)
-            check_matrix(
-                matrix,
-                canonical,
-                head,
-                session.candidate.family,
-            )
-            check_baseline_coverage(
-                session.repository, session.candidate, canonical, baseline_for(session, pull)
-            )
-            return 0
-        if args.command == "recover-current":
-            from . import claims
-            from .lifecycle import PendingCleanup, current_session
-            from .recovery import reconcile
-            from .status_labels import show_status
-
-            session = current_session()
-            try:
-                reconcile(session, datetime.now(UTC))
-            except PendingCleanup:
-                pass
-            else:
-                claims.release_family(
-                    session.repository,
-                    session.candidate,
-                    session.parent["id"],
-                )
-            finally:
-                show_status(session)
-                github.api_budget()
-            return 0
-        if args.command == "resume-check":
-            github.api_budget()
-            outputs = "".join(
-                f"{key}={str(value).lower()}\n" for key, value in resume_check().items()
-            )
-            print(outputs, end="")
-            if filename := os.environ.get("GITHUB_OUTPUT"):
-                with open(filename, "a") as output:
-                    output.write(outputs)
-            return 0
-        if args.command == "recover":
-            from .lifecycle import CANDIDATE_ID
-            from .recovery import recover
-
-            if not 0 <= args.max_sessions <= 256:
-                parser.error("--max-sessions must be between 0 and 256")
-            if args.candidate is not None and not re.fullmatch(CANDIDATE_ID, args.candidate):
-                parser.error("--candidate must be a candidate ID")
-            recover(args.max_sessions, args.candidate)
-            return 0
-        if args.command == "finish":
-            from .lifecycle import current_session
-
-            outcome = CandidateOutcome.model_validate_json(args.outcome_file.read_text())
-            if (
-                outcome.outcome == "failed"
-                and outcome.phase == "baseline"
-                and not outcome.reason_code
-            ):
-                raise VerificationError("Baseline failure requires a fixed reason-code")
-            outcome = current_session().finish(outcome)
-            evidence = Path(os.environ["KLAUD_EVIDENCE"])
-            (evidence / "outcome.json").write_text(
-                outcome.model_dump_json(by_alias=True, exclude_unset=True) + "\n"
-            )
-            (evidence / "session-end.json").write_text(
-                SessionEnd(status="finished", outcome=outcome).model_dump_json(
-                    by_alias=True, exclude_unset=True
-                )
-                + "\n"
-            )
-            return 0
-        if args.command == "park":
-            from .lifecycle import current_session
-            from .parking import PARK_AFTER_SECONDS, park
-
-            if (args.rerun_run is None) != (args.rerun_after_minutes is None):
-                parser.error("--rerun-run and --rerun-after-minutes go together")
-            if args.rerun_after_minutes is not None and not 15 <= args.rerun_after_minutes <= 240:
-                parser.error("--rerun-after-minutes must be between 15 and 240")
-            now = datetime.now(UTC)
-            started = int(os.environ["KLAUD_SESSION_STARTED"])
-            park(
-                current_session(),
-                int(os.environ["KLAUD_SESSION"]),
-                overdue=now.timestamp() - started >= PARK_AFTER_SECONDS,
-                rerun=None
-                if args.rerun_run is None
-                else (args.rerun_run, now + timedelta(minutes=args.rerun_after_minutes)),
-            )
-            (Path(os.environ["KLAUD_EVIDENCE"]) / "session-end.json").write_text(
-                SessionEnd(status="parked").model_dump_json(by_alias=True, exclude_unset=True)
-                + "\n"
-            )
-            return 0
-        if args.command == "session-end-schema":
-            print(json.dumps(SessionEnd.model_json_schema(by_alias=True)))
-            return 0
-        if args.command == "check-stop":
-            print(json.dumps(check_stop()))
-            return 0
-        if args.command == "diagnostics":
-            return (
-                0
-                if save_diagnostics(
-                    args.execution_file,
-                    args.structured_outcome_file,
-                    args.outcome,
-                    args.output,
-                )
-                else 1
-            )
-        if not 1 <= args.max_candidates_per_run <= 256:
-            parser.error("--max-candidates-per-run must be between 1 and 256")
-        if args.active_sessions < 0:
-            parser.error("--active-sessions must not be negative")
-        if args.command == "plan":
-            if not 1 <= args.review_batch_size <= 256:
-                parser.error("--review-batch-size must be between 1 and 256")
-            if not 1 <= args.cooldown_hours <= 168:
-                parser.error("--cooldown-hours must be between 1 and 168")
-            plan(
-                args.root,
-                args.directory,
-                args.review_batch_size,
-                args.cooldown_hours,
-                max(0, args.max_candidates_per_run - args.active_sessions),
-            )
-            return 0
-        if args.command == "regenerate-producers":
-            regenerate_producers(args.directory, args.max_candidates_per_run, args.active_sessions)
-            return 0
-        select(
-            args.directory, args.max_candidates_per_run, args.execution_file, args.active_sessions
-        )
-        return 0
+        return HANDLERS[args.command](args, parser)
     except ReadError as error:
         if args.command == "plan":
             message = f"Klaud Cold preparation failed: {error}"
@@ -356,22 +433,7 @@ def main() -> int:
                     output.write(message + "\n")
         return 1
     except STATE_ERRORS as error:
-        if isinstance(error, VerificationError):
-            reason = str(error)
-        elif isinstance(error, ValidationError) and args.command == "report":
-            reason = "Invalid record: " + "; ".join(
-                ".".join(str(part) for part in item["loc"]) + ": " + item["msg"]
-                if item["loc"]
-                else item["msg"]
-                for item in error.errors(include_url=False)
-            )
-        elif isinstance(error, subprocess.CalledProcessError) and "rate limit" in str(
-            error.stderr or ""
-        ):
-            reason = "GitHub API rate limit exhausted; retry after it resets"
-        else:
-            reason = "State unavailable or invalid; inspect GitHub before retrying"
-        print(f"::error::Klaud: {reason}.")
+        print(f"::error::Klaud: {failure_reason(error, args.command)}.")
         return 1
 
 
