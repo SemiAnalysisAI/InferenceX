@@ -154,7 +154,7 @@ def family_record(
 
     None when a target cluster of its runners is unknown.
     """
-    from infx.matrix.generate import mark_eval_entries, select_matrix_evals
+    from infx.matrix.evals import mark_eval_entries, select_matrix_evals
 
     from .validation import expected_evals
 

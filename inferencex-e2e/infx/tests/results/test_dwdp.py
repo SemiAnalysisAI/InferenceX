@@ -5,10 +5,8 @@ from pydantic import ValidationError
 
 from infx.bench.eval.meta import build
 from infx.launch.drivers.srt.submit import eval_args
-from infx.matrix.generate import (
-    filter_exp_names,
-    multinode_agentic_exp_name,
-)
+from infx.matrix.generate import filter_exp_names
+from infx.matrix.rows import multinode_agentic_exp_name
 from infx.matrix.validation import WorkerConfig
 from infx.results.agentic import _gpu_shape
 from infx.results.artifacts import agentic_key

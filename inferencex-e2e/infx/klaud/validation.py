@@ -63,8 +63,9 @@ def canonical_matrix(repository: str, head: str, family: str) -> dict:
     inspection of an older run; it cannot silently waive points or required evals.
     """
     from infx import yamlio
+    from infx.matrix.evals import mark_eval_entries
     from infx.matrix.fingerprint import recipe_fingerprint
-    from infx.matrix.generate import generate_test_config_sweep, mark_eval_entries
+    from infx.matrix.generate import generate_test_config_sweep
     from infx.matrix.validation import (
         srt_recipe_references,
         validate_master_config,

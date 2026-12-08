@@ -8,17 +8,12 @@ from pathlib import Path
 
 from infx.point import SCENARIOS, freeze, is_video, row_concs
 
-from .evals import (
-    EvalMode,
-    mark_eval_entries as mark_eval_entries,
-    select_matrix_evals,
-)
+from .evals import EvalMode, select_matrix_evals
 from .fingerprint import recipe_fingerprint
 from .rows import (
     agentic_rows,
     check_fabric_references,
     fixed_sequence_rows,
-    multinode_agentic_exp_name as multinode_agentic_exp_name,
     seq_len_stoi,
     video_rows,
 )

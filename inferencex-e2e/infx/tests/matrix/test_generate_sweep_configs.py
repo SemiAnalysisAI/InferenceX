@@ -14,14 +14,19 @@ import yaml
 from hypothesis import HealthCheck, example, given, settings, strategies as st
 
 from infx.matrix import generate as generate_sweep_configs
-from infx.matrix.evals import MIN_EVAL_CONC, mark_all_eval_entries, trim_conc
+from infx.matrix.evals import (
+    MIN_EVAL_CONC,
+    mark_all_eval_entries,
+    mark_eval_entries,
+    select_matrix_evals,
+    trim_conc,
+)
 from infx.matrix.generate import (
     apply_node_type_defaults,
     expand_config_keys,
     filter_exp_names,
     generate_full_sweep,
     generate_test_config_sweep,
-    mark_eval_entries,
 )
 from infx.matrix.rows import (
     add_multinode_node_count,
@@ -2326,7 +2331,7 @@ class TestCommandLine:
             shape |= {"gpus-per-worker": 4, 'tp': 4}
             rows = [{**shape, 'conc': 4}, {**shape, 'conc': 8}]
 
-        result = generate_sweep_configs.select_matrix_evals(rows, mode='all', trim=True)
+        result = select_matrix_evals(rows, mode='all', trim=True)
 
         expected_conc = [4] if multinode else 4
         assert sorted((row['eval-framework'], row['conc']) for row in result) == [
@@ -2346,7 +2351,7 @@ class TestCommandLine:
             {**shape, 'srt-recipe': 'wide.yaml', 'conc': [2, 128]},
         ]
 
-        result = generate_sweep_configs.select_matrix_evals(rows, mode='default', trim=True)
+        result = select_matrix_evals(rows, mode='default', trim=True)
 
         assert [
             (row['srt-recipe'], row['conc'], row['run-eval'], row.get('eval-conc'))
@@ -2367,7 +2372,7 @@ class TestCommandLine:
             {**shape, 'srt-recipe': 'sparse.yaml', 'conc': [16]},
         ]
 
-        result = generate_sweep_configs.select_matrix_evals(
+        result = select_matrix_evals(
             rows, mode='default', trim=True, root=tmp_path,
         )
 
@@ -2643,7 +2648,6 @@ class TestAgenticGeneration:
     def test_required_power_reaches_benchmarks_but_not_evals(
         self, agentic_config, sample_runner_config, generate_agentic_sweep, tmp_path,
     ):
-        from infx.matrix.generate import select_matrix_evals
         from infx.matrix.validation import AgenticCodingSearchSpaceEntry
 
         config, benchmark = agentic_config
@@ -3231,7 +3235,7 @@ class TestExpandConfigKeys:
 def test_require_power_is_scoped_to_one_multinode_fixed_sequence(
     sample_multinode_config, sample_runner_config, tmp_path
 ):
-    from infx.matrix.generate import expand_full_sweep, select_matrix_evals
+    from infx.matrix.generate import expand_full_sweep
     from infx.matrix.validation import MultiNodeSeqLenConfig
 
     config = fixture_recipes(sample_multinode_config, tmp_path)
