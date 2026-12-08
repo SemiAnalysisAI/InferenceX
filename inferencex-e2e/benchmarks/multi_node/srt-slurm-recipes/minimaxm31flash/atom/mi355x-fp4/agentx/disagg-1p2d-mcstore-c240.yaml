@@ -184,7 +184,7 @@ services:
   - <<: *owner
     name: mc-owner-p-numa1-rdma3
     command: [python3, /app/ATOM/.github/scripts/atomesh/numa_exec.py, "1", mooncake_client, "--host={node_ip}", --port=26059, --master_server_address=127.0.0.1:26351, --metadata_server=http://127.0.0.1:26380/metadata, --protocol=rdma, --device_names=rdma3, --global_segment_size=236223201280, --local_buffer_size=0, --threads=4]
-  # The decode node's owners, four on each NUMA node.
+  # Split across both NUMA nodes, 1000 GiB each, since each NUMA node also runs a decode.
   - <<: *owner
     name: mc-owner-d-numa0-rdma0
     placement:
@@ -245,6 +245,7 @@ health_check:
   interval_seconds: 5
 benchmark:
   env:
+    KV_OFFLOAD_DRAM_SIZE: "3392GiB"
     # Long AgentX stalls exceed AIPerf's 30 s TCP_USER_TIMEOUT default.
     AIPERF_HTTP_TCP_USER_TIMEOUT: "900000"
     AIPERF_REQUIRED_SERVER_METRIC_PREFIX: "atom:"
