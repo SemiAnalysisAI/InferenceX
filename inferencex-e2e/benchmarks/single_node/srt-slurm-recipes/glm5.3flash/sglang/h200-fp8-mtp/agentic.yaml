@@ -34,6 +34,12 @@ base:
         reasoning-parser: auto
         tool-call-parser: auto
         enable-metrics: true
+        # Keep v0.5.22's Mamba state pool; v1.0.0's Glm5Next override shrinks it to 0.25/extra_buffer_lazy.
+        mamba-full-memory-ratio: 0.9
+        mamba-radix-cache-strategy: extra_buffer
+        # Keep v0.5.22's per-chunk, uncapped Mamba prefix-cache checkpoints; v1.0.0's default
+        # level 2 keeps one state per path.
+        hybrid-cache-checkpoints-level: 3
       env:
         PYTHONNOUSERSITE: '1'
         SGLANG_NVFP4_CKPT_FP8_NEXTN_MOE: '0'
@@ -49,3 +55,4 @@ override_hicache:
   benchmark:
     env:
       KV_OFFLOADING: dram
+      KV_OFFLOAD_DRAM_SIZE: '1013GB'
