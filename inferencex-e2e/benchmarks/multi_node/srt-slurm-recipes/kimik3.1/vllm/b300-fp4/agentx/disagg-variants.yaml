@@ -6,7 +6,7 @@ base:
     model: {}
     container: {}
     frameworks:
-      vllm: "0.1.dev25356+gdbbc9e310"
+      vllm: "0.1.dev25380+gf4c96184b"
       dynamo: "229be5cff1156859b0e3e43b598ee800b2f81ccc"
 
   # Dynamo v1.7.0-kimi-k3.1-pro-dev.1, which registers the kimi_k31 model type.
@@ -43,6 +43,7 @@ base:
     options:
       max_payload_mb: 32
   # Every TP rank adds a 190 GB segment of host DRAM to the shared KV store.
+  # Mooncake reads GB as GiB; KV_OFFLOAD_DRAM_SIZE sums 8 segments per worker node.
   - name: mooncake-master
     type: mooncake-master
     args:
@@ -210,6 +211,9 @@ base:
 # Concurrency 1: DSpark drafts 7 tokens; decode graphs cover 8 to 64 rows. With 7 draft tokens the draft's
 # sliding-window KV group has 1536-token blocks, so prefix matches use 1536-token units.
 override_1p1d:
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: "3040GiB"
   roles:
     prefill: &override_1p1d_prefill
       nodes: 1
@@ -244,6 +248,9 @@ override_1p1d_eval:
         dyn-enable-structural-tag: true
 
 override_1p2d:
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: "4560GiB"
   roles:
     prefill: &override_1p2d_prefill
       nodes: 1
@@ -272,6 +279,9 @@ override_1p2d_eval:
         dyn-enable-structural-tag: true
 
 override_1p3d:
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: "6080GiB"
   roles:
     prefill: &override_1p3d_prefill
       nodes: 1
@@ -304,6 +314,9 @@ override_1p3d_eval:
 # drops older tails it consumed, and store lookups start before admission (up to 16 in flight), which cuts
 # store evictions and the prefill work they cause.
 override_2p3d_kv98:
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: "7600GiB"
   roles:
     prefill: &override_2p3d_kv98_prefill
       nodes: 2
@@ -346,6 +359,9 @@ override_2p3d_kv98_eval:
 # selects the indexer top-k with deep_select, and the Mooncake master evicts 2% of the store per round
 # instead of 10%.
 override_4p5d_kv98:
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: "13680GiB"
   roles:
     prefill: &override_4p5d_kv98_prefill
       nodes: 4
@@ -405,3 +421,153 @@ override_4p5d_kv98_eval:
         dyn-reasoning-parser: kimi_k3
         dyn-enable-structural-tag: true
   services: *services_evict_2pct
+
+override_2p5d_kv98:
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: "10640GiB"
+  roles:
+    prefill: &override_2p5d_kv98_prefill
+      <<: *override_2p3d_kv98_prefill
+      args: &override_2p5d_kv98_prefill_args
+        <<: *override_2p3d_kv98_prefill_args
+    decode: &override_2p5d_kv98_decode
+      <<: *override_2p3d_kv98_decode
+      nodes: 5
+      args: &override_2p5d_kv98_decode_args
+        <<: *override_2p3d_kv98_decode_args
+
+override_2p5d_kv98_eval:
+  roles:
+    prefill:
+      <<: *override_2p5d_kv98_prefill
+      args:
+        <<: *override_2p5d_kv98_prefill_args
+        reasoning-parser: kimi_k3
+        dyn-tool-call-parser: kimi_k3
+        dyn-reasoning-parser: kimi_k3
+        dyn-enable-structural-tag: true
+    decode:
+      <<: *override_2p5d_kv98_decode
+      args:
+        <<: *override_2p5d_kv98_decode_args
+        reasoning-parser: kimi_k3
+        dyn-tool-call-parser: kimi_k3
+        dyn-reasoning-parser: kimi_k3
+        dyn-enable-structural-tag: true
+
+override_1p5d_k5_seqs3:
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: "9120GiB"
+  roles:
+    prefill: &override_1p5d_k5_seqs3_prefill
+      nodes: 1
+      args: &override_1p5d_k5_seqs3_prefill_args
+        speculative-config: &spec_k5 '{"model":"Inferact/Kimi-K3.1-Pro-DSpark","revision":"e4e6e6261e9f8b6d5f249f9627eb6b109d762d5f","method":"dspark","num_speculative_tokens":5,"draft_sample_method":"probabilistic","rejection_sample_method":"block"}'
+    decode: &override_1p5d_k5_seqs3_decode
+      nodes: 5
+      env: &low_batch_decode_env
+        DYN_BACKEND_ADMISSION_ENGINE_REQUEST_LIMIT: "1024"
+        DYN_BACKEND_ADMISSION_ENGINE_REQUEST_WAITING_LIMIT: "1024"
+        # Opt-in TP8 x DCP8 decode paths of this image (default off): specialized decode steps, KDA and
+        # attention kernels, one-pass decode prep, fused drafter layers.
+        K31_DCPV8: "1"
+        K31_E32: "1"
+        K31_EXP8: "1"
+        K31_EXP8W: "1"
+        K31_KDA8: "1"
+        K31_KDA8_LEAN: "12:1-8"
+        K31_KDA8_TABLE: "12:1-8;6:1"
+        K31_NP1: "1"
+        K31_NP1_MAX_REQS: "8"
+        K31_S20J: "1"
+        K31_S20OPU: "1"
+        K31_S20QAF: "1"
+        K31_S21E32W: "16"
+        K31_S21N8: "1"
+        K31_S21T8M: "1"
+        K31_S21T8T: "1"
+        K31_S21W40: "1"
+        K31_S22DG: "1"
+        K31_S22IP: "1"
+        K31_S22LC: "1"
+        K31_S22SP: "1"
+        K31_S22T56: "1"
+        K31_S23DR: "1"
+        K31_S23G4: "1"
+        K31_S23KS: "1"
+        K31_S24FM: "1"
+        K31_S31AR: "1"
+        K31_S31DG: "1"
+        K31_S31FC: "1"
+        K31_S31MK: "1"
+        K31_T8M: "1"
+        K31_T8T: "1"
+        K31_T8T_POLL0: "1"
+        K31_T8T_SD15: "1"
+        K31_T8T_VOTE: "1"
+        K31_TCS: "1"
+        K31_TCS45: "1"
+        K31_W112: "1"
+        K31_S30K: "6"
+      args: &override_1p5d_k5_seqs3_decode_args
+        max-num-seqs: 3
+        max-cudagraph-capture-size: 18
+        compilation-config: '{"cudagraph_capture_sizes":[6,12,18]}'
+        speculative-config: *spec_k5
+
+override_1p5d_k5_seqs3_eval:
+  roles:
+    prefill:
+      <<: *override_1p5d_k5_seqs3_prefill
+      args:
+        <<: *override_1p5d_k5_seqs3_prefill_args
+        reasoning-parser: kimi_k3
+        dyn-tool-call-parser: kimi_k3
+        dyn-reasoning-parser: kimi_k3
+        dyn-enable-structural-tag: true
+    decode:
+      <<: *override_1p5d_k5_seqs3_decode
+      args:
+        <<: *override_1p5d_k5_seqs3_decode_args
+        reasoning-parser: kimi_k3
+        dyn-tool-call-parser: kimi_k3
+        dyn-reasoning-parser: kimi_k3
+        dyn-enable-structural-tag: true
+
+override_1p5d_k5_seqs2:
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: "9120GiB"
+  roles:
+    prefill: &override_1p5d_k5_seqs2_prefill
+      <<: *override_1p5d_k5_seqs3_prefill
+      args: &override_1p5d_k5_seqs2_prefill_args
+        <<: *override_1p5d_k5_seqs3_prefill_args
+    decode: &override_1p5d_k5_seqs2_decode
+      <<: *override_1p5d_k5_seqs3_decode
+      args: &override_1p5d_k5_seqs2_decode_args
+        max-num-seqs: 2
+        max-cudagraph-capture-size: 12
+        compilation-config: '{"cudagraph_capture_sizes":[6,12]}'
+        speculative-config: *spec_k5
+
+override_1p5d_k5_seqs2_eval:
+  roles:
+    prefill:
+      <<: *override_1p5d_k5_seqs2_prefill
+      args:
+        <<: *override_1p5d_k5_seqs2_prefill_args
+        reasoning-parser: kimi_k3
+        dyn-tool-call-parser: kimi_k3
+        dyn-reasoning-parser: kimi_k3
+        dyn-enable-structural-tag: true
+    decode:
+      <<: *override_1p5d_k5_seqs2_decode
+      args:
+        <<: *override_1p5d_k5_seqs2_decode_args
+        reasoning-parser: kimi_k3
+        dyn-tool-call-parser: kimi_k3
+        dyn-reasoning-parser: kimi_k3
+        dyn-enable-structural-tag: true

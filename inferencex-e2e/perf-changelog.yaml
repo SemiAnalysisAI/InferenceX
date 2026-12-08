@@ -14128,3 +14128,12 @@
   description:
     - "Update the vLLM image from nightly-1b7ddf0e to nightly-f07ca063."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5449
+
+- config-keys:
+    - kimik3.1-fp4-b300-dynamo-vllm-agentic-dspark-mooncake-dcp8-disagg
+    - kimik3.1-fp4-b300-dynamo-vllm-agentic-dspark-mooncake-agg
+  scenario-type: [agentic-coding]
+  description:
+    - "Move kimik3.1-fp4-b300-dynamo-vllm-agentic-dspark-mooncake-dcp8-disagg to vllm/vllm-openai:kimi-k31-mc-f4c9618 and add concurrency 48, 56, 64 and 190 points."
+    - "Add kimik3.1-fp4-b300-dynamo-vllm-agentic-dspark-mooncake-agg with a concurrency 25 point."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
