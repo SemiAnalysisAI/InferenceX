@@ -14068,3 +14068,10 @@
   description:
     - "Update the SGLang image from v0.5.23-rocm10-mi30x to sglang-rocm v0.5.23-rocm10-mi30x-20261128."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5286
+
+- config-keys:
+    - glm5.3flash-fp8-mi300x-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the SGLang image from v1.0.0-rocm10-mi30x to sglang-rocm v1.0.0-rocm10-mi30x-20261207."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5446
