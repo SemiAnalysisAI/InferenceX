@@ -113,8 +113,9 @@ base:
         # At DEP4 each GPU's share of the Engram tables is 47 GiB, which the KV pool needs more.
         engram-config: '{"placement":"cpu"}'
         enable-hierarchical-cache: true
-        # A node holds two DEP4 prefill workers (eight ranks) and their host Engram tables
-        # in 1.95 TiB of host memory, so the host tier is twice the device pool, not three times.
+        # The job's memory limit on a node is about 793 GiB and each rank already keeps 47 GiB of
+        # Engram tables in host memory. One DEP4 worker on a node affords a host tier twice the
+        # device pool (about 50 GiB a rank); two workers on a node lower it, see the overrides.
         hicache-ratio: 2.0
         hicache-mem-layout: page_first_direct
         hicache-io-backend: direct
@@ -213,8 +214,8 @@ override_1p1d_dep4_dep8_b18_c256:
         disaggregation-decode-extra-slots: 36
   benchmark:
     env:
-      # hicache-ratio 2.0 of a device pool of about 55 GiB on each of the 4 prefill ranks.
-      KV_OFFLOAD_DRAM_SIZE: '440GiB'
+      # A host tier of about 49.6 GiB on each of the 4 prefill ranks.
+      KV_OFFLOAD_DRAM_SIZE: '198GiB'
 
 override_1p1d_dep4_dep8_b32_c512:
   name: dsv41flash-fp4-b200-dynamo-sglang-agentx-disagg-hicache-1p1d-dep4-dep8-b32-c512
@@ -226,12 +227,17 @@ override_1p1d_dep4_dep8_b32_c512:
         disaggregation-decode-extra-slots: 64
   benchmark:
     env:
-      # hicache-ratio 2.0 of a device pool of about 55 GiB on each of the 4 prefill ranks.
-      KV_OFFLOAD_DRAM_SIZE: '440GiB'
+      # A host tier of about 49.6 GiB on each of the 4 prefill ranks.
+      KV_OFFLOAD_DRAM_SIZE: '198GiB'
 
 override_2p1d_dep4_dep8_b64_c1024:
   name: dsv41flash-fp4-b200-dynamo-sglang-agentx-disagg-hicache-2p1d-dep4-dep8-b64-c1024
   roles:
+    prefill:
+      args:
+        # Two workers share a node here: eight ranks of 47 GiB Engram plus a 2.0 host tier
+        # exceed the node's memory limit, so the host tier is 1.25 times the device pool.
+        hicache-ratio: 1.25
     decode:
       args:
         max-running-requests: 512
@@ -239,14 +245,17 @@ override_2p1d_dep4_dep8_b64_c1024:
         disaggregation-decode-extra-slots: 128
   benchmark:
     env:
-      # hicache-ratio 2.0 of a device pool of about 55 GiB on each of the 8 prefill ranks.
-      KV_OFFLOAD_DRAM_SIZE: '880GiB'
+      # A host tier of about 31 GiB on each of the 8 prefill ranks.
+      KV_OFFLOAD_DRAM_SIZE: '248GiB'
 
 override_3p1d_dep4_dep8_b112_c1792:
   name: dsv41flash-fp4-b200-dynamo-sglang-agentx-disagg-hicache-3p1d-dep4-dep8-b112-c1792
   roles:
     prefill:
       nodes: 2
+      args:
+        # Two of the three workers share a node; see the 2p1d override.
+        hicache-ratio: 1.25
     decode:
       args:
         max-running-requests: 896
@@ -254,5 +263,5 @@ override_3p1d_dep4_dep8_b112_c1792:
         disaggregation-decode-extra-slots: 224
   benchmark:
     env:
-      # hicache-ratio 2.0 of a device pool of about 55 GiB on each of the 12 prefill ranks.
-      KV_OFFLOAD_DRAM_SIZE: '1320GiB'
+      # A host tier of about 31 GiB on each of the 12 prefill ranks.
+      KV_OFFLOAD_DRAM_SIZE: '372GiB'
