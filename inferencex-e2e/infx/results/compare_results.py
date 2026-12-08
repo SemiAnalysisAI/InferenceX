@@ -3,6 +3,7 @@ import os
 import re
 import sys
 from pathlib import Path
+from typing import Any
 
 import psycopg2
 from tabulate import tabulate
@@ -39,22 +40,16 @@ def extract_hardware(runner: str) -> str:
 
 def build_config_params(result: dict) -> dict:
     """Build the DB config lookup parameters from a result JSON."""
-    is_multinode = result.get("is_multinode", False)
-    hw = extract_hardware(result["hw"])
-    model = result["infmax_model_prefix"].lower()
-    framework = public_framework(result["framework"])
-    precision = result["precision"].lower()
-    spec_method = result.get("spec_decoding", "none").lower()
-    disagg = parse_bool(result.get("disagg", False))
-
-    if is_multinode:
-        return {
-            "hardware": hw,
-            "model": model,
-            "framework": framework,
-            "precision": precision,
-            "spec_method": spec_method,
-            "disagg": disagg,
+    config = {
+        "hardware": extract_hardware(result["hw"]),
+        "model": result["infmax_model_prefix"].lower(),
+        "framework": public_framework(result["framework"]),
+        "precision": result["precision"].lower(),
+        "spec_method": result.get("spec_decoding", "none").lower(),
+        "disagg": parse_bool(result.get("disagg", False)),
+    }
+    if result.get("is_multinode", False):
+        return config | {
             "is_multinode": True,
             "prefill_tp": int(result["prefill_tp"]),
             "prefill_ep": int(result["prefill_ep"]),
@@ -66,13 +61,7 @@ def build_config_params(result: dict) -> dict:
     tp = int(result["tp"])
     ep = int(result["ep"])
     dp_attention = parse_bool(result["dp_attention"])
-    return {
-        "hardware": hw,
-        "model": model,
-        "framework": framework,
-        "precision": precision,
-        "spec_method": spec_method,
-        "disagg": disagg,
+    return config | {
         "is_multinode": False,
         "prefill_tp": tp,
         "prefill_ep": ep,
@@ -129,22 +118,26 @@ METRIC_DEFS = [
 
 MS_DISPLAY_KEYS = {"median_ttft", "p90_ttft", "p99_ttft", "p99.9_ttft"}
 
+_IDENTITY_HEADERS = ["Model", "Served Model", "Hardware", "Framework", "Precision", "ISL", "OSL"]
+# The title and parallelism headers of the single-node, then the multinode table.
+TABLES = (
+    ("## Single-Node Comparison vs. Most Recent\n", ["TP", "EP", "DP Attention"]),
+    ("## Multi-Node Comparison vs. Most Recent\n", ["Prefill TP", "Prefill EP", "Decode TP", "Decode EP"]),
+)  # fmt: skip
 
-def get_metric_value(data: dict, key: str) -> float | None:
-    """Get a metric value from a result dict, converting to float if present."""
+
+def display_value(data: dict, key: str) -> float | None:
+    """``data``'s metric ``key`` as a float in the table's unit (TTFT in ms), or None."""
     val = data.get(key)
     if val is None:
         return None
-    return float(val)
+    return float(val) * 1000 if key in MS_DISPLAY_KEYS else float(val)
 
 
-def format_value(val: float | None, key: str, fmt: str) -> str:
-    """Format a metric value for display, converting seconds to ms for TTFT keys."""
-    if val is None:
-        return "N/A"
-    if key in MS_DISPLAY_KEYS:
-        val = val * 1000
-    return f"{val:{fmt}}"
+def format_value(data: dict, key: str, fmt: str) -> str:
+    """Format ``data``'s metric ``key`` for display, N/A when it has none."""
+    val = display_value(data, key)
+    return "N/A" if val is None else f"{val:{fmt}}"
 
 
 def compute_metric_delta(
@@ -155,19 +148,61 @@ def compute_metric_delta(
     fmt: str,
 ) -> str:
     """Compute colored delta string for a metric."""
-    current = get_metric_value(current_data, key)
-    baseline = get_metric_value(baseline_data, key) if baseline_data else None
+    current = display_value(current_data, key)
+    baseline = display_value(baseline_data, key) if baseline_data else None
     if current is None or baseline is None or baseline == 0:
         return "N/A"
-    if key in MS_DISPLAY_KEYS:
-        current_display = current * 1000
-        baseline_display = baseline * 1000
-    else:
-        current_display = current
-        baseline_display = baseline
-    delta = current_display - baseline_display
-    pct = (delta / baseline_display) * 100
+    delta = current - baseline
+    pct = (delta / baseline) * 100
     return colorize_delta(delta, pct, higher_is_better, fmt)
+
+
+def parallelism_cells(result: dict, multinode: bool) -> list:
+    """The parallelism columns of ``result``'s table row."""
+    if not multinode:
+        return [str(result["tp"]), str(result["ep"]), result.get("dp_attention", False)]
+    sizes = [str(result[key]) for key in ("prefill_tp", "prefill_ep", "decode_tp", "decode_ep")]
+    # The table has always shown these blank unless every size is written in plain digits.
+    return sizes if all(re.fullmatch(r"\d+", size) for size in sizes) else [""] * 4
+
+
+def metric_cells(result: dict, baseline: dict | None) -> list[str]:
+    """Each metric of ``result`` and its colored delta from ``baseline``, in METRIC_DEFS order."""
+    cells = []
+    for key, _, higher_is_better, fmt in METRIC_DEFS:
+        cells.append(format_value(result, key, fmt))
+        cells.append(compute_metric_delta(result, baseline, key, higher_is_better, fmt))
+    return cells
+
+
+def load_results(results_dir: Path) -> list[dict]:
+    """Every fixed-sequence result under ``results_dir``, aggregates flattened, AgentX left out."""
+    results = []
+    for path in results_dir.rglob("*.json"):
+        with open(path) as f:
+            data = json.load(f)
+        if isinstance(data, list):
+            results.extend(data)
+        else:
+            results.append(data)
+    return [r for r in results if r.get("scenario_type") != "agentic-coding"]
+
+
+def fetch_baseline(conn: Any, query_params: dict) -> dict | None:
+    """Main's latest metrics for the config and point in ``query_params``, logged to stderr."""
+    print(
+        f"\nQuery params: {json.dumps({k: str(v) for k, v in query_params.items()}, indent=2)}",
+        file=sys.stderr,
+    )
+    with conn.cursor() as cur:
+        cur.execute(BASELINE_QUERY, query_params)
+        row = cur.fetchone()
+    if not row:
+        print("  -> No baseline found", file=sys.stderr)
+        return None
+    metrics = row[0] if isinstance(row[0], dict) else json.loads(row[0])
+    print(f"  -> Matched DB model={row[1]}, tput={metrics.get('tput_per_gpu')}", file=sys.stderr)
+    return metrics
 
 
 def main() -> None:
@@ -178,19 +213,8 @@ def main() -> None:
 
     results_dir = Path(sys.argv[1])
     database_url = os.environ["DATABASE_URL"]
-
-    results = []
-    for path in results_dir.rglob("*.json"):
-        with open(path) as f:
-            data = json.load(f)
-        if isinstance(data, list):
-            results.extend(data)
-        else:
-            results.append(data)
-    results = [r for r in results if r.get("scenario_type") != "agentic-coding"]
-
+    results = load_results(results_dir)
     print(f"Loaded {len(results)} benchmark results", file=sys.stderr)
-
     if not results:
         print("No benchmark results found to compare.")
         return
@@ -198,193 +222,43 @@ def main() -> None:
     conn = psycopg2.connect(database_url)
     rows = []
     matched = 0
-    unmatched = 0
-
     for r in results:
-        config_params = build_config_params(r)
-        query_params = {
-            **config_params,
-            "isl": int(r["isl"]),
-            "osl": int(r["osl"]),
-            "conc": int(r["conc"]),
-        }
+        config = build_config_params(r)
+        isl, osl, conc = int(r["isl"]), int(r["osl"]), int(r["conc"])
+        baseline_metrics = fetch_baseline(conn, {**config, "isl": isl, "osl": osl, "conc": conc})
+        matched += baseline_metrics is not None
 
-        print(
-            f"\nQuery params: {json.dumps({k: str(v) for k, v in query_params.items()}, indent=2)}",
-            file=sys.stderr,
-        )
-
-        with conn.cursor() as cur:
-            cur.execute(BASELINE_QUERY, query_params)
-            row = cur.fetchone()
-
-        baseline_metrics = None
-        if row:
-            matched += 1
-            baseline_metrics = row[0] if isinstance(row[0], dict) else json.loads(row[0])
-            print(
-                f"  -> Matched DB model={row[1]}, tput={baseline_metrics.get('tput_per_gpu')}",
-                file=sys.stderr,
-            )
-        else:
-            unmatched += 1
-            print("  -> No baseline found", file=sys.stderr)
-
-        is_multinode = r.get("is_multinode", False)
-        if is_multinode:
-            parallelism = (
-                f"P(tp{r['prefill_tp']}/ep{r['prefill_ep']}) "
-                f"D(tp{r['decode_tp']}/ep{r['decode_ep']})"
-            )
-        else:
-            parallelism = f"tp{r['tp']}/ep{r['ep']}"
-
-        row_data = {
-            "model": r["infmax_model_prefix"],
-            "served_model": r["model"],
-            "hw": extract_hardware(r["hw"]).upper(),
-            "framework": r["framework"].upper(),
-            "precision": r["precision"].upper(),
-            "parallelism": parallelism,
-            "isl": int(r["isl"]),
-            "osl": int(r["osl"]),
-            "conc": int(r["conc"]),
-            "result": r,
-            "baseline_metrics": baseline_metrics,
-        }
-        if not is_multinode:
-            row_data["dp_attention"] = r.get("dp_attention", False)
-        rows.append(row_data)
+        multinode = bool(r.get("is_multinode", False))
+        hardware = extract_hardware(r["hw"]).upper()
+        framework = r["framework"].upper()
+        cells = [r["infmax_model_prefix"], r["model"], hardware, framework, r["precision"].upper()]
+        cells += [isl, osl, *parallelism_cells(r, multinode), conc]
+        sort_key = (r["infmax_model_prefix"], hardware, framework, isl, osl, conc)
+        rows.append((sort_key, multinode, cells, r, baseline_metrics))
 
     conn.close()
-
     print(
-        f"\nSummary: {matched} matched, {unmatched} unmatched out of {len(results)} results",
+        f"\nSummary: {matched} matched, {len(results) - matched} unmatched out of {len(results)} results",
         file=sys.stderr,
     )
 
-    rows.sort(
-        key=lambda x: (
-            x["model"],
-            x["hw"],
-            x["framework"],
-            x["isl"],
-            x["osl"],
-            x["conc"],
-        )
-    )
-
-    single_node = [r for r in rows if "P(" not in r["parallelism"]]
-    multi_node = [r for r in rows if "P(" in r["parallelism"]]
-
+    rows.sort(key=lambda row: row[0])
     metric_headers = []
     for _, label, _, _ in METRIC_DEFS:
         metric_headers.extend([label, f"{label} Delta"])
-
-    if single_node:
-        headers = [
-            "Model",
-            "Served Model",
-            "Hardware",
-            "Framework",
-            "Precision",
-            "ISL",
-            "OSL",
-            "TP",
-            "EP",
-            "DP Attention",
-            "Conc",
-            *metric_headers,
+    for multinode, (title, parallelism_headers) in enumerate(TABLES):
+        table = [
+            cells + metric_cells(result, baseline)
+            for _, row_multinode, cells, result, baseline in rows
+            if row_multinode == multinode
         ]
-
-        table_rows = []
-        for row in single_node:
-            parts = row["parallelism"]
-            tp_val = parts.split("/")[0].replace("tp", "")
-            ep_val = parts.split("/")[1].replace("ep", "")
-            config_cols = [
-                row["model"],
-                row["served_model"],
-                row["hw"],
-                row["framework"],
-                row["precision"],
-                row["isl"],
-                row["osl"],
-                tp_val,
-                ep_val,
-                row.get("dp_attention", False),
-                row["conc"],
-            ]
-            metric_cols = []
-            for key, _, higher_is_better, fmt in METRIC_DEFS:
-                val = get_metric_value(row["result"], key)
-                metric_cols.append(format_value(val, key, fmt))
-                metric_cols.append(
-                    compute_metric_delta(
-                        row["result"],
-                        row["baseline_metrics"],
-                        key,
-                        higher_is_better,
-                        fmt,
-                    )
-                )
-            table_rows.append(config_cols + metric_cols)
-
-        print("## Single-Node Comparison vs. Most Recent\n")
-        print(tabulate(table_rows, headers=headers, tablefmt="github"))
-        print()
-
-    if multi_node:
-        headers = [
-            "Model",
-            "Served Model",
-            "Hardware",
-            "Framework",
-            "Precision",
-            "ISL",
-            "OSL",
-            "Prefill TP",
-            "Prefill EP",
-            "Decode TP",
-            "Decode EP",
-            "Conc",
-            *metric_headers,
-        ]
-
-        table_rows = []
-        for row in multi_node:
-            m = re.match(r"P\(tp(\d+)/ep(\d+)\) D\(tp(\d+)/ep(\d+)\)", row["parallelism"])
-            config_cols = [
-                row["model"],
-                row["served_model"],
-                row["hw"],
-                row["framework"],
-                row["precision"],
-                row["isl"],
-                row["osl"],
-                m.group(1) if m else "",
-                m.group(2) if m else "",
-                m.group(3) if m else "",
-                m.group(4) if m else "",
-                row["conc"],
-            ]
-            metric_cols = []
-            for key, _, higher_is_better, fmt in METRIC_DEFS:
-                val = get_metric_value(row["result"], key)
-                metric_cols.append(format_value(val, key, fmt))
-                metric_cols.append(
-                    compute_metric_delta(
-                        row["result"],
-                        row["baseline_metrics"],
-                        key,
-                        higher_is_better,
-                        fmt,
-                    )
-                )
-            table_rows.append(config_cols + metric_cols)
-
-        print("## Multi-Node Comparison vs. Most Recent\n")
-        print(tabulate(table_rows, headers=headers, tablefmt="github"))
+        if not table:
+            continue
+        headers = [*_IDENTITY_HEADERS, *parallelism_headers, "Conc", *metric_headers]
+        print(title)
+        print(tabulate(table, headers=headers, tablefmt="github"))
+        if not multinode:
+            print()
 
 
 if __name__ == "__main__":

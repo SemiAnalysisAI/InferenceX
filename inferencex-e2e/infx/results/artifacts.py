@@ -8,12 +8,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
-
-def as_bool(value: Any) -> bool:
-    """Parse booleans stored as bools or strings."""
-    if isinstance(value, bool):
-        return value
-    return str(value).lower() == "true"
+from infx.results.evals import as_bool
 
 
 def as_int(value: Any, default: int = 0) -> int:
@@ -51,6 +46,42 @@ def freeze_identity_value(value: Any) -> Any:
     return value
 
 
+def topology_key(row: dict[str, Any], multinode: bool) -> tuple[Any, ...]:
+    """The parallelism and concurrency that end every agentic and eval identity."""
+    if not multinode:
+        return (
+            as_int(row.get("tp")),
+            as_int(row.get("pp", 1), 1),
+            as_int(row.get("dcp_size", 1), 1),
+            as_int(row.get("pcp_size", 1), 1),
+            as_int(row.get("ep", 1)),
+            as_bool(row.get("dp_attention", False)),
+            as_int(row.get("conc")),
+        )
+    return (
+        as_int(row.get("prefill_tp")),
+        as_int(row.get("prefill_pp", 1), 1),
+        as_int(row.get("prefill_dcp_size", 1), 1),
+        as_int(row.get("prefill_pcp_size", 1), 1),
+        *(
+            ("dwdp", as_int(row["prefill_dwdp_size"], 1))
+            if as_int(row.get("prefill_dwdp_size", 1), 1) > 1
+            else ()
+        ),
+        as_int(row.get("prefill_ep", 1)),
+        as_bool(row.get("prefill_dp_attention", False)),
+        as_int(row.get("prefill_num_workers", 0)),
+        as_int(row.get("decode_tp")),
+        as_int(row.get("decode_pp", 1), 1),
+        as_int(row.get("decode_dcp_size", 1), 1),
+        as_int(row.get("decode_pcp_size", 1), 1),
+        as_int(row.get("decode_ep", 1)),
+        as_bool(row.get("decode_dp_attention", False)),
+        as_int(row.get("decode_num_workers", 0)),
+        as_int(row.get("conc")),
+    )
+
+
 def agentic_key(row: dict[str, Any]) -> tuple[Any, ...]:
     """Build an agentic identity from one point result."""
     if "kv_offloading" in row:
@@ -64,56 +95,20 @@ def agentic_key(row: dict[str, Any]) -> tuple[Any, ...]:
     else:
         offload_key = row.get("offloading", "none")
 
-    if as_bool(row.get("is_multinode", False)):
-        key = (
-            "multi",
-            row.get("hw"),
-            row.get("infmax_model_prefix"),
-            row.get("framework"),
-            row.get("precision"),
-            row.get("spec_decoding", "none"),
-            as_bool(row.get("disagg", False)),
-            as_int(row.get("prefill_tp")),
-            as_int(row.get("prefill_pp", 1), 1),
-            as_int(row.get("prefill_dcp_size", 1), 1),
-            as_int(row.get("prefill_pcp_size", 1), 1),
-            *(
-                ("dwdp", as_int(row["prefill_dwdp_size"], 1))
-                if as_int(row.get("prefill_dwdp_size", 1), 1) > 1
-                else ()
-            ),
-            as_int(row.get("prefill_ep", 1)),
-            as_bool(row.get("prefill_dp_attention", False)),
-            as_int(row.get("prefill_num_workers", 0)),
-            as_int(row.get("decode_tp")),
-            as_int(row.get("decode_pp", 1), 1),
-            as_int(row.get("decode_dcp_size", 1), 1),
-            as_int(row.get("decode_pcp_size", 1), 1),
-            as_int(row.get("decode_ep", 1)),
-            as_bool(row.get("decode_dp_attention", False)),
-            as_int(row.get("decode_num_workers", 0)),
-            as_int(row.get("conc")),
-        )
-        if "kv_offloading" in row or "offloading" in row:
-            return (*key, offload_key)
-        return key
-    return (
-        "single",
+    multinode = as_bool(row.get("is_multinode", False))
+    key = (
+        "multi" if multinode else "single",
         row.get("hw"),
         row.get("infmax_model_prefix"),
         row.get("framework"),
         row.get("precision"),
         row.get("spec_decoding", "none"),
         as_bool(row.get("disagg", False)),
-        as_int(row.get("tp")),
-        as_int(row.get("pp", 1), 1),
-        as_int(row.get("dcp_size", 1), 1),
-        as_int(row.get("pcp_size", 1), 1),
-        as_int(row.get("ep", 1)),
-        as_bool(row.get("dp_attention", False)),
-        as_int(row.get("conc")),
-        offload_key,
+        *topology_key(row, multinode),
     )
+    if not multinode or "kv_offloading" in row or "offloading" in row:
+        return (*key, offload_key)
+    return key
 
 
 def agentic_point_files(artifacts_dir: Path) -> list[Path]:
@@ -153,18 +148,15 @@ def validate_identity_set(
 ) -> list[str]:
     """Return detailed errors for an exact identity-set comparison."""
     errors: list[str] = []
-    missing = expected - actual
-    extra = actual - expected
-    if missing:
-        errors.append(f"{label} artifacts are missing {len(missing)} expected row(s)")
-        errors.extend(f"  missing: {key}" for key in sorted(missing, key=repr)[:20])
-        if len(missing) > 20:
-            errors.append(f"  ... and {len(missing) - 20} more")
-    if extra:
-        errors.append(f"{label} artifacts contain {len(extra)} unexpected row(s)")
-        errors.extend(f"  unexpected: {key}" for key in sorted(extra, key=repr)[:20])
-        if len(extra) > 20:
-            errors.append(f"  ... and {len(extra) - 20} more")
+    for keys, summary, kind in (
+        (expected - actual, "are missing {} expected row(s)", "missing"),
+        (actual - expected, "contain {} unexpected row(s)", "unexpected"),
+    ):
+        if keys:
+            errors.append(f"{label} artifacts {summary.format(len(keys))}")
+            errors.extend(f"  {kind}: {key}" for key in sorted(keys, key=repr)[:20])
+            if len(keys) > 20:
+                errors.append(f"  ... and {len(keys) - 20} more")
     return errors
 
 

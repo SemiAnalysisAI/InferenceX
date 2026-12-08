@@ -1,6 +1,7 @@
 import contextlib
 import json
 import sys
+from operator import itemgetter
 from pathlib import Path
 from typing import Any
 
@@ -14,30 +15,29 @@ from infx.results.evals import (
     select_latest_results,
 )
 
-MODEL = "Model"
-HARDWARE = "Hardware"
-FRAMEWORK = "Framework"
-PRECISION = "Precision"
-ISL = "ISL"
-OSL = "OSL"
-TP = "TP"
-EP = "EP"
-DP_ATTENTION = "DP Attention"
-CONC = "Conc"
-PREFILL_TP = "Prefill TP"
-PREFILL_EP = "Prefill EP"
-PREFILL_DP_ATTN = "Prefill DP Attn"
-PREFILL_WORKERS = "Prefill Workers"
-DECODE_TP = "Decode TP"
-DECODE_EP = "Decode EP"
-DECODE_DP_ATTN = "Decode DP Attn"
-DECODE_WORKERS = "Decode Workers"
-TASK = "Task"
-SCORE = "Score"
-EM_STRICT = "EM Strict"
-EM_FLEXIBLE = "EM Flexible"
-N_EFF = "N (eff)"
-SPEC_DECODING = "Spec Decode"
+HEADERS = {
+    "model_prefix": "Model Prefix", "hw": "Hardware", "framework": "Framework",
+    "precision": "Precision", "spec_decoding": "Spec Decode", "isl": "ISL", "osl": "OSL",
+    "tp": "TP", "ep": "EP", "dp_attention": "DP Attention", "conc": "Conc",
+    "prefill_tp": "Prefill TP", "prefill_ep": "Prefill EP",
+    "prefill_dp_attention": "Prefill DP Attn", "prefill_num_workers": "Prefill Workers",
+    "decode_tp": "Decode TP", "decode_ep": "Decode EP",
+    "decode_dp_attention": "Decode DP Attn", "decode_num_workers": "Decode Workers",
+    "task": "Task", "score": "Score", "em_strict": "EM Strict", "em_flexible": "EM Flexible",
+    "n_eff": "N (eff)", "model": "Model",
+}  # fmt: skip
+_IDENTITY = ("model_prefix", "hw", "framework", "precision", "spec_decoding", "isl", "osl")
+_SCORES = ("task", "score", "em_strict", "em_flexible", "n_eff", "model")
+# Each table's title, columns and sort fields. Sorting by hardware drops the leading model prefix.
+TABLES = (
+    ("Single-Node", (*_IDENTITY, "tp", "ep", "conc", "dp_attention", *_SCORES),
+     (*_IDENTITY, "tp", "ep", "conc")),
+    ("Multi-Node",
+     (*_IDENTITY, "prefill_tp", "prefill_ep", "prefill_dp_attention", "prefill_num_workers",
+      "decode_tp", "decode_ep", "decode_dp_attention", "decode_num_workers", "conc", *_SCORES),
+     (*_IDENTITY, "prefill_tp", "prefill_ep", "prefill_num_workers", "decode_tp", "decode_ep",
+      "decode_num_workers", "conc")),
+)  # fmt: skip
 
 
 def load_json(path: Path) -> dict[str, Any] | None:
@@ -125,6 +125,17 @@ def collect_eval_rows(root: Path) -> list[dict[str, Any]]:
     return rows
 
 
+def cell(row: dict[str, Any], column: str) -> Any:
+    """Format ``row``'s ``column`` for the summary table."""
+    if column in ("framework", "precision"):
+        return row[column].upper()
+    if column in ("score", "em_strict", "em_flexible"):
+        return f"{pct(row[column])}{se(row[f'{column}_se'])}"
+    if column == "n_eff":
+        return row["n_eff"] if row["n_eff"] is not None else ""
+    return row[column]
+
+
 def main() -> None:
     """Print single-node and multinode eval tables for the results dir in argv and write agg_eval_<exp_name>.json."""
     if len(sys.argv) < 3:
@@ -133,190 +144,25 @@ def main() -> None:
 
     root = Path(sys.argv[1])
     exp_name = sys.argv[2]
-
     rows = collect_eval_rows(root)
-
-    single_node_rows = [r for r in rows if not r["is_multinode"]]
-    multinode_rows = [r for r in rows if r["is_multinode"]]
-
     sort_by = sys.argv[3] if len(sys.argv) > 3 else "model_prefix"
-    single_node_sort_key = (
-        (
-            lambda r: (
-                r["hw"],
-                r["framework"],
-                r["precision"],
-                r.get("spec_decoding", ""),
-                r["isl"],
-                r["osl"],
-                r["tp"],
-                r["ep"],
-                r["conc"],
-            )
-        )
-        if sort_by == "hw"
-        else (
-            lambda r: (
-                r["model_prefix"],
-                r["hw"],
-                r["framework"],
-                r["precision"],
-                r.get("spec_decoding", ""),
-                r["isl"],
-                r["osl"],
-                r["tp"],
-                r["ep"],
-                r["conc"],
-            )
-        )
-    )
-    multinode_sort_key = (
-        (
-            lambda r: (
-                r["hw"],
-                r["framework"],
-                r["precision"],
-                r.get("spec_decoding", ""),
-                r["isl"],
-                r["osl"],
-                r["prefill_tp"],
-                r["prefill_ep"],
-                r["prefill_num_workers"],
-                r["decode_tp"],
-                r["decode_ep"],
-                r["decode_num_workers"],
-                r["conc"],
-            )
-        )
-        if sort_by == "hw"
-        else (
-            lambda r: (
-                r["model_prefix"],
-                r["hw"],
-                r["framework"],
-                r["precision"],
-                r.get("spec_decoding", ""),
-                r["isl"],
-                r["osl"],
-                r["prefill_tp"],
-                r["prefill_ep"],
-                r["prefill_num_workers"],
-                r["decode_tp"],
-                r["decode_ep"],
-                r["decode_num_workers"],
-                r["conc"],
-            )
-        )
-    )
-    single_node_rows.sort(key=single_node_sort_key)
-    multinode_rows.sort(key=multinode_sort_key)
-
+    groups = []
+    for multinode, (_, _, sort_fields) in enumerate(TABLES):
+        group = [row for row in rows if bool(row["is_multinode"]) == multinode]
+        group.sort(key=itemgetter(*(sort_fields[1:] if sort_by == "hw" else sort_fields)))
+        groups.append(group)
     if not rows:
         print("> No eval results found to summarize.")
-    else:
-        model_prefix_header = "Model Prefix"
-
-        if single_node_rows:
-            headers = [
-                model_prefix_header,
-                HARDWARE,
-                FRAMEWORK,
-                PRECISION,
-                SPEC_DECODING,
-                ISL,
-                OSL,
-                TP,
-                EP,
-                CONC,
-                DP_ATTENTION,
-                TASK,
-                SCORE,
-                EM_STRICT,
-                EM_FLEXIBLE,
-                N_EFF,
-                MODEL,
-            ]
-            table_rows = [
-                [
-                    r["model_prefix"],
-                    r["hw"],
-                    r["framework"].upper(),
-                    r["precision"].upper(),
-                    r["spec_decoding"],
-                    r["isl"],
-                    r["osl"],
-                    r["tp"],
-                    r["ep"],
-                    r["conc"],
-                    r["dp_attention"],
-                    r["task"],
-                    f"{pct(r['score'])}{se(r['score_se'])}",
-                    f"{pct(r['em_strict'])}{se(r['em_strict_se'])}",
-                    f"{pct(r['em_flexible'])}{se(r['em_flexible_se'])}",
-                    r["n_eff"] if r["n_eff"] is not None else "",
-                    r["model"],
-                ]
-                for r in single_node_rows
-            ]
-            print("### Single-Node Eval Results\n")
-            print(tabulate(table_rows, headers=headers, tablefmt="github"))
-
-        if multinode_rows:
-            headers = [
-                model_prefix_header,
-                HARDWARE,
-                FRAMEWORK,
-                PRECISION,
-                SPEC_DECODING,
-                ISL,
-                OSL,
-                PREFILL_TP,
-                PREFILL_EP,
-                PREFILL_DP_ATTN,
-                PREFILL_WORKERS,
-                DECODE_TP,
-                DECODE_EP,
-                DECODE_DP_ATTN,
-                DECODE_WORKERS,
-                CONC,
-                TASK,
-                SCORE,
-                EM_STRICT,
-                EM_FLEXIBLE,
-                N_EFF,
-                MODEL,
-            ]
-            table_rows = [
-                [
-                    r["model_prefix"],
-                    r["hw"],
-                    r["framework"].upper(),
-                    r["precision"].upper(),
-                    r["spec_decoding"],
-                    r["isl"],
-                    r["osl"],
-                    r["prefill_tp"],
-                    r["prefill_ep"],
-                    r["prefill_dp_attention"],
-                    r["prefill_num_workers"],
-                    r["decode_tp"],
-                    r["decode_ep"],
-                    r["decode_dp_attention"],
-                    r["decode_num_workers"],
-                    r["conc"],
-                    r["task"],
-                    f"{pct(r['score'])}{se(r['score_se'])}",
-                    f"{pct(r['em_strict'])}{se(r['em_strict_se'])}",
-                    f"{pct(r['em_flexible'])}{se(r['em_flexible_se'])}",
-                    r["n_eff"] if r["n_eff"] is not None else "",
-                    r["model"],
-                ]
-                for r in multinode_rows
-            ]
-            if single_node_rows:
-                print("\n")
-            print("### Multi-Node Eval Results\n")
-            print(tabulate(table_rows, headers=headers, tablefmt="github"))
+    printed = False
+    for (title, columns, _), group in zip(TABLES, groups, strict=True):
+        if not group:
+            continue
+        if printed:
+            print("\n")
+        print(f"### {title} Eval Results\n")
+        table = [[cell(row, column) for column in columns] for row in group]
+        print(tabulate(table, headers=[HEADERS[column] for column in columns], tablefmt="github"))
+        printed = True
 
     out_path = Path(f"agg_eval_{exp_name}.json")
     with open(out_path, "w") as f:
