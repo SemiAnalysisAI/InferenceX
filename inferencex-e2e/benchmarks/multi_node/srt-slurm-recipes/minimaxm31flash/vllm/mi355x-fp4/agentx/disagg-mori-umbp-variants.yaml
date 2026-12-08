@@ -131,7 +131,7 @@ base:
           enable-prompt-tokens-details: true
           disable-uvicorn-access-log: true
         tensor-parallel-size: 1
-        gpu-memory-utilization: 0.97
+        gpu-memory-utilization: 0.96
         attention-config: '{"indexer_kv_dtype":"nvfp4"}'
         max-num-batched-tokens: 16384
         long-prefill-token-threshold: 4096
@@ -181,7 +181,6 @@ base:
         UMBP_COALESCE_RANGES: '1'
         UMBP_LOAD_PIPE_CHUNK: '128'
         UMBP_LOAD_PIPE_WORKERS: '4'
-        PYTORCH_CUDA_ALLOC_CONF: 'expandable_segments:True'
     decode:
       nodes: colocate
       args:
