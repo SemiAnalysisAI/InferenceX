@@ -254,7 +254,7 @@ def _lm_eval(
     ]
     argv = [
         sys.executable, "-m", "lm_eval", "--model", "local-chat-completions",
-        "--apply_chat_template", "--tasks", task_file,
+        "--apply_chat_template", "--tasks", *task_file.split(","),
         "--output_path", str(output), "--log_samples",
         "--model_args", ",".join(model_args),
         *generation,
