@@ -14128,3 +14128,14 @@
   description:
     - "Update the vLLM image from nightly-1b7ddf0e to nightly-f07ca063."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5449
+
+- config-keys:
+    - dsv41flash-fp4-mi325x-vllm-agentic-dspark
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Pin the image to nightly-rocm101-f07ca06331e194be6b7ef56504f38a0f258535ee by digest. It carries vllm-project/vllm#60731 and #67540 for the gfx942 mono decode, #68033 for the large-step MoE block and #72065 for the launcher cache."
+    - "Add --monokernel to the six TP8 points. The gfx942 kernels build for tensor parallel 4 and 8, and TP8 runs the eight-way variant, which carries the low-concurrency end of the curve."
+    - "Add TP4 concurrency 48 and 64 to the eight TP4 points that already run --monokernel. The curve previously stopped at 32, which is where the high-throughput end against H200 lives."
+    - "TP2 keeps its six points and does not run the mono path. The automatic GSM8K picker groups rows by image and engine environment without a tensor-parallel key and keeps the highest concurrency in each group, so the eval for this entry lands on TP4 c64. The TP8 mono path is validated by a separate evals-only point rather than by this picker."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5395
