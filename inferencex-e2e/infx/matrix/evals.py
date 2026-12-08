@@ -1,5 +1,5 @@
 from collections import defaultdict
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from pathlib import Path
 from typing import Any, Literal
 
@@ -183,6 +183,80 @@ def _top(items: list[tuple[int, int]]) -> tuple[int, int]:
     return max(items, key=lambda item: item[1])
 
 
+def _fixed_sequence_picks(rows: list[dict]) -> dict[int, int | None]:
+    """Return the 8k1k rows that run the default eval, each with its multinode eval conc.
+
+    Each single-node group runs at its top and median concs, and each multinode shape at its
+    top eligible conc. A single-node pick has no eval conc.
+    """
+    single_node_groups = defaultdict(list)
+    multinode_groups = defaultdict(list)
+    for i, entry in enumerate(rows):
+        if "tp" not in entry and "prefill" not in entry:
+            continue
+        if (entry.get("isl"), entry.get("osl")) != EVAL_SEQUENCE:
+            continue
+        eval_concs = _eligible_eval_concs(entry)
+        if not eval_concs:
+            continue
+        if "tp" in entry:
+            key = tuple(entry[field] for field in SINGLE_NODE_EVAL_GROUP)
+            single_node_groups[key].append(i)
+        else:
+            multinode_groups[row_identity(entry, SHAPE_IGNORED)].append((i, eval_concs[-1]))
+    picks: dict[int, int | None] = {}
+    for indices in single_node_groups.values():
+        conc_values = sorted({rows[i]["conc"] for i in indices})
+        target_concs = {conc_values[-1], conc_values[len(conc_values) // 2]}
+        picks.update((i, None) for i in indices if rows[i]["conc"] in target_concs)
+    for entries in multinode_groups.values():
+        best_idx, best_eval_conc = _top(entries)
+        picks[best_idx] = best_eval_conc
+    return picks
+
+
+def _agentic_gsm8k_picks(
+    rows: list[dict], engine_env: Callable[[dict], str]
+) -> dict[int, int | None]:
+    """Return the agentic rows that run gsm8k, each with its multinode eval conc.
+
+    That is the top conc of each single-node deployment and engine environment, the top eligible
+    conc of each multinode shape, and the top conc of each multinode deployment and engine
+    environment no shape covers.
+    """
+    single_node_groups = defaultdict(list)
+    multinode_groups = defaultdict(list)
+    fallback: dict[tuple, tuple[int, int]] = {}
+    paths: dict[int, tuple] = {}
+    for i, entry in enumerate(rows):
+        if entry.get("scenario-type") != "agentic-coding":
+            continue
+        top_conc = max(row_concs(entry))
+        deployment = tuple(entry[field] for field in ("model", "runner", "framework", "precision"))
+        if "prefill" in entry:
+            path = (*deployment, engine_env(entry))
+            paths[i] = path
+            if top_conc > fallback.get(path, (-1, -1))[1]:
+                fallback[path] = (i, top_conc)
+            eval_concs = _eligible_eval_concs(entry)
+            if eval_concs:
+                multinode_groups[row_identity(entry, SHAPE_IGNORED)].append((i, eval_concs[-1]))
+            continue
+        engine = (entry["spec-decoding"], entry["dp-attn"], entry["image"], engine_env(entry))
+        single_node_groups[(*deployment, *engine)].append((i, top_conc))
+    picks: dict[int, int | None] = {}
+    for entries in single_node_groups.values():
+        picks[_top(entries)[0]] = None
+    for entries in multinode_groups.values():
+        best_idx, best_eval_conc = _top(entries)
+        picks[best_idx] = best_eval_conc
+    covered = {paths[i] for i, eval_conc in picks.items() if eval_conc is not None}
+    for path, (i, top_conc) in fallback.items():
+        if path not in covered:
+            picks[i] = top_conc
+    return picks
+
+
 def mark_eval_entries(matrix_values: list[dict], root: Path | None = None) -> list[dict]:
     """Choose which rows run evals and return the rows, plus extra gsm8k eval-only rows.
 
@@ -191,9 +265,6 @@ def mark_eval_entries(matrix_values: list[dict], root: Path | None = None) -> li
     vendor eval. Agentic rows with an srt recipe need ``root`` to bind it.
     """
     from infx.matrix.fingerprint import engine_environment
-
-    eval_indices = set()
-    mn_eval_conc = {}
 
     def _engine_env(entry: dict) -> str:
         """Return the row's engine env, or "" when it has no srt recipe or cannot be bound."""
@@ -207,6 +278,8 @@ def mark_eval_entries(matrix_values: list[dict], root: Path | None = None) -> li
         except ValueError:
             return ""
 
+    eval_indices = set()
+    mn_eval_conc = {}
     automatic_eval_specs: dict[int, tuple[str, str]] = {}
     for i, entry in enumerate(matrix_values):
         eval_spec = automatic_agentic_vendor_eval(entry)
@@ -216,66 +289,14 @@ def mark_eval_entries(matrix_values: list[dict], root: Path | None = None) -> li
         eval_indices.add(i)
         if "prefill" in entry:
             mn_eval_conc[i] = max(row_concs(entry))
-
-    sn_groups = defaultdict(list)
-    mn_groups = defaultdict(list)
-    for i, entry in enumerate(matrix_values):
-        if "tp" not in entry and "prefill" not in entry:
-            continue
-        if (entry.get("isl"), entry.get("osl")) != EVAL_SEQUENCE:
-            continue
-        eval_concs = _eligible_eval_concs(entry)
-        if not eval_concs:
-            continue
-        if "tp" in entry:
-            key = tuple(entry[field] for field in SINGLE_NODE_EVAL_GROUP)
-            sn_groups[key].append(i)
-        else:
-            mn_groups[row_identity(entry, SHAPE_IGNORED)].append((i, eval_concs[-1]))
-    for indices in sn_groups.values():
-        conc_values = sorted({matrix_values[i]["conc"] for i in indices})
-        target_concs = {conc_values[-1], conc_values[len(conc_values) // 2]}
-        eval_indices.update(i for i in indices if matrix_values[i]["conc"] in target_concs)
-    for entries in mn_groups.values():
-        best_idx, best_eval_conc = _top(entries)
-        eval_indices.add(best_idx)
-        mn_eval_conc[best_idx] = best_eval_conc
-
-    ag_sn_groups = defaultdict(list)
-    ag_mn_groups = defaultdict(list)
-    ag_mn_fallback: dict[tuple, tuple[int, int]] = {}
-    ag_mn_paths: dict[int, tuple] = {}
-    for i, entry in enumerate(matrix_values):
-        if entry.get("scenario-type") != "agentic-coding":
-            continue
-        top_conc = max(row_concs(entry))
-        deployment = tuple(entry[field] for field in ("model", "runner", "framework", "precision"))
-        if "prefill" in entry:
-            path = (*deployment, _engine_env(entry))
-            ag_mn_paths[i] = path
-            if top_conc > ag_mn_fallback.get(path, (-1, -1))[1]:
-                ag_mn_fallback[path] = (i, top_conc)
-            eval_concs = _eligible_eval_concs(entry)
-            if eval_concs:
-                ag_mn_groups[row_identity(entry, SHAPE_IGNORED)].append((i, eval_concs[-1]))
-            continue
-        engine = (entry["spec-decoding"], entry["dp-attn"], entry["image"], _engine_env(entry))
-        ag_sn_groups[(*deployment, *engine)].append((i, top_conc))
-    gsm8k_picks: dict[int, int | None] = {}
-    for entries in ag_sn_groups.values():
-        gsm8k_picks[_top(entries)[0]] = None
-    for entries in ag_mn_groups.values():
-        best_idx, best_eval_conc = _top(entries)
-        gsm8k_picks[best_idx] = best_eval_conc
-    covered = {ag_mn_paths[i] for i, eval_conc in gsm8k_picks.items() if eval_conc is not None}
-    for path, (i, top_conc) in ag_mn_fallback.items():
-        if path not in covered:
-            gsm8k_picks[i] = top_conc
+    picks = _fixed_sequence_picks(matrix_values)
     extra_gsm8k: dict[int, int | None] = {}
-    for i, eval_conc in gsm8k_picks.items():
+    for i, eval_conc in _agentic_gsm8k_picks(matrix_values, _engine_env).items():
         if i in automatic_eval_specs:
             extra_gsm8k[i] = eval_conc
-            continue
+        else:
+            picks[i] = eval_conc
+    for i, eval_conc in picks.items():
         eval_indices.add(i)
         if eval_conc is not None:
             mn_eval_conc[i] = eval_conc
