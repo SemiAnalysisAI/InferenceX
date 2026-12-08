@@ -143,9 +143,10 @@ def app_eval_identity(entry: dict, conc: int) -> tuple:
 
 def _eval_concs(entry: dict) -> list[int]:
     """Return the concurrencies a row would evaluate at."""
+    concs = row_concs(entry)
     if "prefill" in entry and not entry.get("eval-all-concs"):
         return [entry["eval-conc"]]
-    return sorted(set(row_concs(entry)))
+    return sorted(set(concs))
 
 
 def drop_app_colliding_evals(rows: list[dict]) -> list[dict]:

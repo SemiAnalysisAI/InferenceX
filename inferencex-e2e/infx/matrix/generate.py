@@ -291,6 +291,13 @@ def _expand_selected_configs(
     return rows
 
 
+def _scenarios(config: dict, name: str, scenario_types: Iterable[str] | None) -> list[dict]:
+    """Return the config's scenarios of type ``name``, or none when the selection leaves it out."""
+    if scenario_types and name not in scenario_types:
+        return []
+    return config["scenarios"].get(name, [])
+
+
 def _expand_configs(
     configs: Iterable[dict],
     runner_data: dict,
@@ -309,43 +316,50 @@ def _expand_configs(
     """
     rows = []
     for config in configs:
-        multinode = config.get("multinode", False)
+        multinode = bool(config.get("multinode", False))
+        if full_sweep is not None:
+            # A full sweep reads the scenarios even of a config its runner filter leaves out.
+            fixed = _scenarios(config, "fixed-seq-len", scenario_types)
         runners = _runner_values_for_filter(
             config["runner"], runner_data, runner_node_filter, include_label=full_sweep is None
         )
-        # A full sweep reads the scenarios even of a config its runner filter leaves out.
-        scenarios = config["scenarios"] if runners or full_sweep is not None else {}
         if not runners:
             continue
-        if full_sweep is not None and not (
+        if full_sweep is None:
+            fixed = _scenarios(config, "fixed-seq-len", scenario_types)
+        node_allowed = full_sweep is None or (
             full_sweep.multi_node if multinode else full_sweep.single_node
-        ):
-            continue
-        if not scenario_types or "fixed-seq-len" in scenario_types:
-            for sequence in scenarios.get("fixed-seq-len", []):
-                if seq_filter and (sequence["isl"], sequence["osl"]) not in seq_filter:
+        )
+        for sequence in fixed:
+            if seq_filter and (sequence["isl"], sequence["osl"]) not in seq_filter:
+                continue
+            benchmarks = sequence["search-space"]
+            if node_allowed and full_sweep is not None and not multinode:
+                benchmarks = _capped_benchmarks(benchmarks, full_sweep)
+            for benchmark in benchmarks:
+                # A config of the other node type still walks its fixed-seq-len search space.
+                if not node_allowed:
                     continue
-                benchmarks = sequence["search-space"]
-                if full_sweep is not None and not multinode:
-                    benchmarks = _capped_benchmarks(benchmarks, full_sweep)
-                for benchmark in benchmarks:
-                    values = _fixed_sequence_concurrencies(
-                        benchmark,
-                        multinode=multinode,
-                        full_sweep=full_sweep,
-                        concurrencies=concurrencies,
+                values = _fixed_sequence_concurrencies(
+                    benchmark,
+                    multinode=multinode,
+                    full_sweep=full_sweep,
+                    concurrencies=concurrencies,
+                )
+                if values is not None:
+                    rows += fixed_sequence_rows(
+                        config, sequence, benchmark, values, runners, runner_data, root
                     )
-                    if values is not None:
-                        rows += fixed_sequence_rows(
-                            config, sequence, benchmark, values, runners, runner_data, root
-                        )
-        if not scenario_types or "agentic-coding" in scenario_types:
-            for scenario in scenarios.get("agentic-coding", []):
-                for benchmark in scenario["search-space"]:
-                    values = _agentic_concurrencies(benchmark, concurrencies, full_sweep)
-                    rows += agentic_rows(config, benchmark, values, runners, runner_data, root)
+        agentic = _scenarios(config, "agentic-coding", scenario_types)
+        if not node_allowed:
+            continue
+        for scenario in agentic:
+            for benchmark in scenario["search-space"]:
+                values = _agentic_concurrencies(benchmark, concurrencies, full_sweep)
+                rows += agentic_rows(config, benchmark, values, runners, runner_data, root)
+        # Video is opt-in: a selection that names no scenario type keeps the LLM scenarios.
         if scenario_types and "video-generation" in scenario_types:
-            for scenario in scenarios.get("video-generation", []):
+            for scenario in config["scenarios"].get("video-generation", []):
                 for benchmark in scenario["search-space"]:
                     values = [
                         conc

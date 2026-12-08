@@ -332,7 +332,7 @@ def fixed_sequence_rows(
 
     Multinode rows carry all concs in one row. Raise ValueError for an invalid power request.
     """
-    multinode = config.get("multinode", False)
+    multinode = bool(config.get("multinode", False))
     isl, osl = sequence["isl"], sequence["osl"]
     require_power = sequence.get("require-power", False)
     if require_power and (isl, osl) != (8192, 1024):
@@ -370,7 +370,7 @@ def agentic_rows(
 
     The workers and KV offload tiers are checked even when no concurrency is left.
     """
-    multinode = config.get("multinode", False)
+    multinode = bool(config.get("multinode", False))
     workers = _workers(config, benchmark, runner_data)
     kv_offloading = kv_offloading_mode(
         benchmark.get("kv-offloading", "none") if multinode else benchmark["kv-offloading"]

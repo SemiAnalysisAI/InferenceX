@@ -3544,3 +3544,41 @@ def test_full_sweep_rows_are_unique_whatever_the_ep_limit(
     args.max_ep = max_ep
     rows = generate_matrix(generate_full_sweep, args, config, sample_runner_config)
     assert len({json.dumps(row, sort_keys=True) for row in rows}) == len(rows)
+
+
+def test_a_null_multinode_flag_generates_single_node_rows(
+    sample_single_node_config, sample_runner_config, full_sweep_args_both
+):
+    """An unvalidated config reads multinode by truthiness, so null means single node."""
+    key, config = next(iter(sample_single_node_config.items()))
+    config["multinode"] = None
+    vars(full_sweep_args_both).update(config_keys=[key])
+    rows = generate_matrix(
+        generate_test_config_sweep, full_sweep_args_both, sample_single_node_config,
+        sample_runner_config,
+    )
+    assert {(row["tp"], row["isl"], "prefill" in row) for row in rows} == {
+        (8, 1024, False), (8, 8192, False)}
+
+
+def test_a_null_fixed_sequence_scenario_fails_for_either_node_type(
+    sample_single_node_config, sample_runner_config, full_sweep_args_multi_node
+):
+    """The fixed-seq-len list is walked before the node-type filter skips the config."""
+    config = next(iter(sample_single_node_config.values()))
+    config["scenarios"]["fixed-seq-len"] = None
+    with pytest.raises(TypeError, match="'NoneType' object is not iterable"):
+        generate_matrix(
+            generate_full_sweep, full_sweep_args_multi_node, sample_single_node_config,
+            sample_runner_config,
+        )
+
+
+def test_an_eval_row_without_a_conc_is_refused():
+    """A row's eval concurrencies are read from its conc, even when eval-conc names one."""
+    from infx.matrix.evals import drop_app_colliding_evals
+
+    worker = {"tp": 8, "ep": 1, "dp-attn": False, "num-worker": 1}
+    row = {"prefill": worker, "decode": worker, "run-eval": True, "eval-conc": 4}
+    with pytest.raises(KeyError, match="conc"):
+        drop_app_colliding_evals([row])
