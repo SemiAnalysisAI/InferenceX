@@ -342,6 +342,15 @@ def _manifest_lines(
     return []
 
 
+def _prefix_line(prefix: str | None, config: dict) -> str:
+    """Describe which thresholds apply to the detected model prefix."""
+    if prefix and prefix in config.get("models", {}):
+        return f"Model prefix: {prefix} (per-model thresholds apply)"
+    if prefix:
+        return f"Model prefix: {prefix} (no per-model override; using global default)"
+    return "Model prefix: <unknown> (using global default thresholds)"
+
+
 def _parser() -> argparse.ArgumentParser:
     """The validate_scores command line."""
     parser = argparse.ArgumentParser(description="Validate eval scores")
@@ -416,12 +425,7 @@ def main() -> int:
             return 1
 
     prefix = detect_model_prefix(args.meta_env, args.model_prefix)
-    if prefix and prefix in config.get("models", {}):
-        print(f"Model prefix: {prefix} (per-model thresholds apply)")
-    elif prefix:
-        print(f"Model prefix: {prefix} (no per-model override; using global default)")
-    else:
-        print("Model prefix: <unknown> (using global default thresholds)")
+    print(_prefix_line(prefix, config))
 
     result_files = sorted(glob.glob(args.results_glob))
     lines = _manifest_lines(args.meta_env, result_files, expected_concs)
