@@ -21,8 +21,9 @@ base:
       - --dyn-reasoning-parser
       - deepseek_v41
   # b200-nscale stages no checkpoint for this model; workers read the Hub snapshot from
-  # the shared cache the job mounts.
+  # the shared cache the job mounts, offline, so a launch makes no Hub API calls.
   environment:
+    HF_HUB_OFFLINE: "1"
     HF_HUB_CACHE: /hf_hub_cache
   observability:
     tachometer:
@@ -99,6 +100,7 @@ base:
     mem: "0"
   benchmark:
     env:
+      HF_HUB_OFFLINE: "0"
       AIPERF_HTTP_X_DYNAMO_SESSION_ID_FROM_CORRELATION_ID: "true"
       AIPERF_USE_DYNAMO_CONV_AWARE_ROUTING: "0"
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: "sglang:"
