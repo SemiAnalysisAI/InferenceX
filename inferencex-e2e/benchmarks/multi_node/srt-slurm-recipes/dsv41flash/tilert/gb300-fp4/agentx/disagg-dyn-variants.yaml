@@ -148,7 +148,7 @@ base:
         BOOTSTRAP_TORCH: "torch==2.13.0+cu132"
         # GB300: 152 SMs; the setup script refuses another part.
         DECODE_EXPECTED_SMS: "152"
-        SERVE_DEPS: "fastapi==0.162.0 uvicorn==0.54.0 starlette==1.10.0 pydantic==2.14.2 pydantic_core==2.50.2 anyio==4.16.0 h11==0.16.0 httpx==0.28.1 httpcore==0.9.9 requests==2.34.2 pillow==13.0.0 transformers==5.20.2 tokenizers==0.23.3"
+        SERVE_DEPS: "fastapi==0.162.0 uvicorn==0.54.0 starlette==1.10.0 pydantic==2.14.2 pydantic_core==2.50.2 anyio==4.16.0 h11==0.16.0 httpx==0.28.1 httpcore==1.0.9 requests==2.34.2 pillow==13.0.0 transformers==5.20.2 tokenizers==0.23.3"
         CUDA_MODULE_LOADING: EAGER
         CUDA_CACHE_MAXSIZE: "4294967296"
         # TILERT_EP_BATCH (sequences per decode GPU, set per point below) selects the point the
