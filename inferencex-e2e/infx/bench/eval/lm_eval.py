@@ -59,8 +59,8 @@ def _run_combined(ctx: EvalContext, gsm8k_max_tokens: int) -> EvalOutcome:
     print(f"Combined eval: --tasks gsm8k,{GPQA_TASK} at num_concurrent={conc}; GPQA {gpqa_kwargs}")
     root = proc.REPO_ROOT
     with tempfile.TemporaryDirectory(prefix="gpqa-combined-") as scratch:
-        gsm_dir, gpqa_dir = Path(scratch, "gsm8k"), Path(scratch, "gpqa")
-        gsm_dir.mkdir()
+        # One include dir, both tasks by name: lm-eval rejects a file path mixed with names.
+        gsm_dir = gpqa_dir = Path(scratch, "tasks")
         gpqa_dir.mkdir()
         gsm_text = (root / DEFAULT_TASKS).read_text()
         anchor = "  temperature: 0.0\n"
@@ -80,7 +80,7 @@ def _run_combined(ctx: EvalContext, gsm8k_max_tokens: int) -> EvalOutcome:
         combined = replace(ctx, concurrency=conc)
         rc = _lm_eval(
             combined,
-            f"{gsm_dir / 'gsm8k.yaml'},{GPQA_TASK}",
+            f"gsm8k,{GPQA_TASK}",
             ctx.results_dir,
             ["--include_path", str(gpqa_dir)],
             timeout,
