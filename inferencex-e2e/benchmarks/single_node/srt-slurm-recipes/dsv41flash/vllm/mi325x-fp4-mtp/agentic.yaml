@@ -70,6 +70,7 @@ override_tp8_c1:
       args:
         tensor-parallel-size: 8
         engram-config: '{"cpu_offload":false}'
+        monokernel: true
   benchmark:
     env:
       CONC: '1'
@@ -80,6 +81,7 @@ override_tp8_c2:
       args:
         tensor-parallel-size: 8
         engram-config: '{"cpu_offload":false}'
+        monokernel: true
   benchmark:
     env:
       CONC: '2'
@@ -90,6 +92,7 @@ override_tp8_c4:
       args:
         tensor-parallel-size: 8
         engram-config: '{"cpu_offload":false}'
+        monokernel: true
   benchmark:
     env:
       CONC: '4'
@@ -100,6 +103,7 @@ override_tp8_c8:
       args:
         tensor-parallel-size: 8
         engram-config: '{"cpu_offload":false}'
+        monokernel: true
   benchmark:
     env:
       CONC: '8'
@@ -110,6 +114,7 @@ override_tp8_c16:
       args:
         tensor-parallel-size: 8
         engram-config: '{"cpu_offload":false}'
+        monokernel: true
   benchmark:
     env:
       CONC: '16'
@@ -120,6 +125,7 @@ override_tp8_c32:
       args:
         tensor-parallel-size: 8
         engram-config: '{"cpu_offload":false}'
+        monokernel: true
   benchmark:
     env:
       CONC: '32'
@@ -268,3 +274,25 @@ override_tp2_c32:
   benchmark:
     env:
       CONC: '32'
+
+override_tp4_c48:
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 4
+        engram-config: '{"cpu_offload":true}'
+        monokernel: true
+  benchmark:
+    env:
+      CONC: '48'
+
+override_tp4_c64:
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 4
+        engram-config: '{"cpu_offload":true}'
+        monokernel: true
+  benchmark:
+    env:
+      CONC: '64'
