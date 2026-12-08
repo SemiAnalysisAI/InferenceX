@@ -9375,7 +9375,7 @@ qwen3.8next-fp4-b300-tokenspeed-agentic-mtp:
       - { gpus-per-worker: 1, tp: 1, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: kvstore }, conc-list: [108], srt-recipe: agg-variants.yaml:override_tp1_c108 }
 
 dsv41flash-fp4-gb200-llmd-vllm-agentic-dspark-disagg:
-  image: vllm/vllm-openai:nightly-cf5cea2da37d3dfed27d2e0aa3041c3e553c2d57@sha256:0d69205f3227e47b750b05789f117abbd929b67eccc46060e0d22ce4021c0318
+  image: vllm/vllm-openai:cu135-nightly-f07ca06331e194be6b7ef56504f38a0f258535ee@sha256:3b2e7471d4c251342621a6bb03a58854cf66f5a596d04490a759485262d3b816
   model: deepseek-ai/DeepSeek-V4.1-Flash
   model-prefix: dsv41flash
   runner: cluster:gb200-nv
