@@ -42,21 +42,56 @@ RANDOM_RANGE_RATIO = "0.8"
 THINKING_MODE = "thinking_on"
 # benchmark-tmpl.yml mounts the cluster's HF hub cache here inside every job.
 HF_HUB_CACHE = "/mnt/hf_hub_cache/"
+# The workflow variables the launcher reads, each by the matrix field it holds as text.
+POINT_FIELDS = {
+    "IMAGE": "image",
+    "MODEL": "model",
+    "MODEL_PREFIX": "model-prefix",
+    "PRECISION": "precision",
+    "FRAMEWORK": "framework",
+}
+SINGLE_NODE_FIELDS = {
+    "CONC": "conc",
+    "TP": "tp",
+    "EP_SIZE": "ep",
+    "PP_SIZE": "pp",
+    "DCP_SIZE": "dcp-size",
+    "PCP_SIZE": "pcp-size",
+    "DP_ATTENTION": "dp-attn",
+    "GPU_COUNT": "gpus-per-worker",
+}
+WORKER_FIELDS = {
+    "NUM_WORKERS": "num-worker",
+    "GPUS_PER_WORKER": "gpus-per-worker",
+    "TP": "tp",
+    "EP": "ep",
+    "PP_SIZE": "pp",
+    "DCP_SIZE": "dcp-size",
+    "PCP_SIZE": "pcp-size",
+    "DP_ATTN": "dp-attn",
+}
 
 
 def is_video(point: Mapping[str, Any]) -> bool:
     return point.get("scenario-type") == "video-generation"
 
 
+def _switch(value: Any) -> str:
+    """A matrix switch as the launcher reads it."""
+    return "1" if value else "0"
+
+
+def _text_fields(block: Mapping[str, Any], fields: Mapping[str, str]) -> dict[str, str]:
+    """``block``'s ``fields`` by workflow variable, as text with booleans in lower case."""
+    return {name: str(block[field]).lower() for name, field in fields.items()}
+
+
 def point_environment(point: Mapping[str, Any]) -> dict[str, str]:
     """The workflow environment the launcher reads for ``point``."""
+    environment = {name: point[field] for name, field in POINT_FIELDS.items()}
     if is_video(point):
         return {
-            "IMAGE": point["image"],
-            "MODEL": point["model"],
-            "MODEL_PREFIX": point["model-prefix"],
-            "PRECISION": point["precision"],
-            "FRAMEWORK": point["framework"],
+            **environment,
             "SPEC_DECODING": "none",
             "SCENARIO_TYPE": "video-generation",
             "IS_AGENTIC": "0",
@@ -74,68 +109,39 @@ def point_environment(point: Mapping[str, Any]) -> dict[str, str]:
             "RESULT_FILENAME": point["exp-name"],
         }
     agentic = point.get("scenario-type") == "agentic-coding"
-    environment = {
-        "IMAGE": point["image"],
-        "MODEL": point["model"],
-        "MODEL_PREFIX": point["model-prefix"],
-        "PRECISION": point["precision"],
-        "FRAMEWORK": point["framework"],
-        "SPEC_DECODING": point["spec-decoding"],
-        "IS_AGENTIC": "1" if agentic else "0",
-        "IS_MULTINODE": "true" if "prefill" in point else "false",
-        "ISL": "0" if agentic else str(point["isl"]),
-        "OSL": "0" if agentic else str(point["osl"]),
-        "RANDOM_RANGE_RATIO": RANDOM_RANGE_RATIO,
-        "THINKING_MODE": THINKING_MODE,
-        "RUN_EVAL": "false",
-        "EVAL_ONLY": "false",
-        "REQUIRE_POWER": "1" if point.get("require-power") else "0",
-        "ROUTER_METADATA": json.dumps(point["router"]) if point.get("router") else "",
-        "KV_OFFLOAD_BACKEND_METADATA": (
-            json.dumps(point["kv-offload-backend"])
-            if agentic and point.get("kv-offload-backend")
-            else ""
-        ),
-    }
+    multinode = "prefill" in point
+    offload = point.get("kv-offload-backend") if agentic else None
+    environment.update(
+        SPEC_DECODING=point["spec-decoding"],
+        IS_AGENTIC=_switch(agentic),
+        IS_MULTINODE=str(multinode).lower(),
+        ISL="0" if agentic else str(point["isl"]),
+        OSL="0" if agentic else str(point["osl"]),
+        RANDOM_RANGE_RATIO=RANDOM_RANGE_RATIO,
+        THINKING_MODE=THINKING_MODE,
+        RUN_EVAL="false",
+        EVAL_ONLY="false",
+        REQUIRE_POWER=_switch(point.get("require-power")),
+        ROUTER_METADATA=json.dumps(point["router"]) if point.get("router") else "",
+        KV_OFFLOAD_BACKEND_METADATA=json.dumps(offload) if offload else "",
+    )
     if agentic:
         environment["KV_OFFLOADING"] = str(point["kv-offloading"])
-    if "prefill" in point:
-        environment.update(
-            IS_MULTINODE="true",
-            DISAGG=str(point["disagg"]).lower(),
-            **{
-                f"{role.upper()}_{field}": str(point[role][key]).lower()
-                for role in ("prefill", "decode")
-                for field, key in (
-                    ("NUM_WORKERS", "num-worker"),
-                    ("GPUS_PER_WORKER", "gpus-per-worker"),
-                    ("TP", "tp"),
-                    ("EP", "ep"),
-                    ("PP_SIZE", "pp"),
-                    ("DCP_SIZE", "dcp-size"),
-                    ("PCP_SIZE", "pcp-size"),
-                    ("DP_ATTN", "dp-attn"),
-                )
-            },
-            SRT_RECIPE=point["srt-recipe"],
-            POWER="1" if point.get("power") else "0",
-            CPU_POWER="1" if point.get("cpu-power") else "0",
-            CONC_LIST=" ".join(map(str, point["conc"])),
-        )
-        if agentic:
-            environment["CONC"] = str(point["conc"][0])
-        return environment
-    return {
-        **environment,
-        "CONC": str(point["conc"]),
-        "TP": str(point["tp"]),
-        "EP_SIZE": str(point["ep"]),
-        "PP_SIZE": str(point["pp"]),
-        "DCP_SIZE": str(point["dcp-size"]),
-        "PCP_SIZE": str(point["pcp-size"]),
-        "DP_ATTENTION": str(point["dp-attn"]).lower(),
-        "GPU_COUNT": str(point["gpus-per-worker"]),
-    }
+    if not multinode:
+        return {**environment, **_text_fields(point, SINGLE_NODE_FIELDS)}
+    environment["DISAGG"] = str(point["disagg"]).lower()
+    for role in ("prefill", "decode"):
+        fields = _text_fields(point[role], WORKER_FIELDS)
+        environment.update((f"{role.upper()}_{name}", value) for name, value in fields.items())
+    environment.update(
+        SRT_RECIPE=point["srt-recipe"],
+        POWER=_switch(point.get("power")),
+        CPU_POWER=_switch(point.get("cpu-power")),
+        CONC_LIST=" ".join(map(str, point["conc"])),
+    )
+    if agentic:
+        environment["CONC"] = str(point["conc"][0])
+    return environment
 
 
 def _placement(inventory: RunnerInventory, label: str) -> tuple[str, Cluster] | None:
@@ -283,6 +289,45 @@ def _apply_acceptance_and_validate(
         raise ValueError(f"{source}: srtctl rejects the bound recipe: {error}") from error
 
 
+def _bind_point(
+    point: Mapping[str, Any], inventory: RunnerInventory, root: Path
+) -> tuple[str | None, dict[str, Any], Cluster | None]:
+    """The variant ``point`` binds, bound as its launch on its runner's cluster binds it, and
+    that cluster; None when the runner label spans clusters."""
+    environment = point_environment(point)
+    placement = _placement(inventory, point["runner"])
+    gpu_power, cpu_source, client_env = _binder_inputs(point, environment, placement, root)
+    fabric = _cluster_fabric(placement[1]) if placement else None
+    variant, recipe = bound_variant(
+        point, environment, root,
+        gpu_power=gpu_power, cpu_power_source=cpu_source, client_env=client_env,
+    )  # fmt: skip
+    if fabric is not None:
+        recipe = resolve_fabric(recipe, fabric)
+    # A video server is a recipe service, not an inference worker role.
+    if fabric is not None and not is_video(point):
+        cluster = placement[1]
+        if cluster.available_cpu_dram_mib is None:
+            raise ValueError(f"cluster {cluster.id!r} must declare available-cpu-dram-mib")
+        bind_memory(
+            recipe,
+            cluster.available_cpu_dram_mib,
+            cluster.gpus_per_node,
+            worker_resources(environment),
+        )
+    check_setup_script(recipe, root / point["srt-recipe"].partition(":")[0], root)
+    clusters = {
+        inventory.cluster_for(runner).id: inventory.cluster_for(runner)
+        for runner in inventory.labels[point["runner"]]
+    }
+    for cluster in clusters.values():
+        srt = slurm_settings(cluster).srt_slurm
+        _apply_acceptance_and_validate(
+            recipe, environment, point["srt-recipe"], srt.extra if srt else None
+        )
+    return variant, recipe, placement[1] if placement else None
+
+
 def generate_recipes(
     *, config_keys: list[str], config_files: list[Path], runner_file: Path, output: Path
 ) -> dict[str, Any]:
@@ -315,44 +360,14 @@ def generate_recipes(
         if not points:
             raise ValueError(f"{key} has no srt-slurm points")
         for point in points:
-            environment = point_environment(point)
-            placement = _placement(inventory, point["runner"])
-            gpu_power, cpu_source, client_env = _binder_inputs(point, environment, placement, root)
-            fabric = _cluster_fabric(placement[1]) if placement else None
-            variant, recipe = bound_variant(
-                point, environment, root,
-                gpu_power=gpu_power, cpu_power_source=cpu_source, client_env=client_env,
-            )  # fmt: skip
-            if fabric is not None:
-                recipe = resolve_fabric(recipe, fabric)
-            # A video server is a recipe service, not an inference worker role.
-            if fabric is not None and not is_video(point):
-                cluster = placement[1]
-                if cluster.available_cpu_dram_mib is None:
-                    raise ValueError(f"cluster {cluster.id!r} must declare available-cpu-dram-mib")
-                bind_memory(
-                    recipe,
-                    cluster.available_cpu_dram_mib,
-                    cluster.gpus_per_node,
-                    worker_resources(environment),
-                )
-            check_setup_script(recipe, root / point["srt-recipe"].partition(":")[0], root)
-            clusters = {
-                inventory.cluster_for(runner).id: inventory.cluster_for(runner)
-                for runner in inventory.labels[point["runner"]]
-            }
-            for cluster in clusters.values():
-                srt = slurm_settings(cluster).srt_slurm
-                _apply_acceptance_and_validate(
-                    recipe, environment, point["srt-recipe"], srt.extra if srt else None
-                )
+            variant, recipe, cluster = _bind_point(point, inventory, root)
             identity = json.dumps({"point": point, "variant": variant}, sort_keys=True)
             digest = hashlib.sha256(identity.encode()).hexdigest()[:12]
             name = f"{re.sub(r'[^A-Za-z0-9_.-]', '_', key)}-{digest}.yaml"
             recipes[name] = recipe
             records.append({
                 "file": name, "config-key": key, "variant": variant,
-                "cluster": placement[1].id if placement else None, "matrix": point,
+                "cluster": cluster.id if cluster else None, "matrix": point,
             })  # fmt: skip
     output.mkdir(parents=True, exist_ok=True)
     for name, recipe in recipes.items():

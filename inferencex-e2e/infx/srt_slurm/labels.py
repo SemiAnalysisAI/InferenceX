@@ -26,6 +26,19 @@ VLLM_OFFLOAD_CONNECTORS = frozenset({
     "MooncakeStoreConnector",
     "UMBPStoreConnector",
 })  # fmt: skip
+# The arguments that set each master parallelism field, per engine, first match wins.
+PARALLELISM_ARGS = {
+    "sglang": {
+        "tp": ("tensor-parallel-size", "tp-size"),
+        "ep": ("expert-parallel-size", "ep-size"),
+        "dp-attn": ("enable-dp-attention",),
+    },
+    "trtllm": {
+        "tp": ("tensor_parallel_size",),
+        "ep": ("moe_expert_parallel_size",),
+        "dp-attn": ("enable_attention_dp",),
+    },
+}
 
 
 def _engine(recipe: Mapping[str, Any]) -> str | None:
@@ -54,21 +67,8 @@ def _parallelism(engine: str | None, args: Mapping[str, Any]) -> dict[str, tuple
     Each value is the recipe argument and the master value it means. vLLM's EP flag is a
     switch, not a size, so it is left out.
     """
-    names: tuple[tuple[str, tuple[str, ...]], ...] = ()
-    if engine == "sglang":
-        names = (
-            ("tp", ("tensor-parallel-size", "tp-size")),
-            ("ep", ("expert-parallel-size", "ep-size")),
-            ("dp-attn", ("enable-dp-attention",)),
-        )
-    elif engine == "trtllm":
-        names = (
-            ("tp", ("tensor_parallel_size",)),
-            ("ep", ("moe_expert_parallel_size",)),
-            ("dp-attn", ("enable_attention_dp",)),
-        )
     found = {}
-    for field, candidates in names:
+    for field, candidates in PARALLELISM_ARGS.get(engine, {}).items():
         name = next((name for name in candidates if name in args), None)
         if name is not None and args[name] is not None:
             found[field] = (name, args[name])

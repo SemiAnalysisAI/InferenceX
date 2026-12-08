@@ -28,7 +28,7 @@ from infx.golden_al_distribution.identity import (
     normalize_kv_dtype,
     normalize_method,
 )
-from infx.srt_slurm.synthetic_acceptance import ENGINES, spec_parameters, verifier
+from infx.srt_slurm.synthetic_acceptance import ENGINES, is_integer, spec_parameters, verifier
 
 # Arguments of a generation role that describe speculative decoding, per engine spelling.
 SPEC_ARGUMENTS = (
@@ -66,14 +66,17 @@ def _vllm(spec: Mapping[str, Any]) -> dict[str, Fact]:
     }
 
 
-def _sglang(args: Mapping[str, Any], method: str) -> dict[str, Fact]:
+def _topology(args: Mapping[str, Any], unset: Fact) -> Fact:
+    """The draft tree speculative-eagle-topk sets, or ``unset`` without an integer topk."""
     topk = args.get("speculative-eagle-topk")
-    if method in ("dspark", "dflash"):
-        topology = CHAIN  # block drafters propose one sequence
-    elif isinstance(topk, int) and not isinstance(topk, bool):
-        topology = Fact("chain" if topk == 1 else f"tree-topk{topk}", "explicit")
-    else:
-        topology = DEFAULT  # SGLang chooses topk itself when it is unset
+    if not is_integer(topk):
+        return unset
+    return Fact("chain" if topk == 1 else f"tree-topk{topk}", "explicit")
+
+
+def _sglang(args: Mapping[str, Any], method: str) -> dict[str, Fact]:
+    # Block drafters propose one sequence; SGLang chooses topk itself when it is unset.
+    topology = CHAIN if method in ("dspark", "dflash") else _topology(args, DEFAULT)
     return {
         "draft_sample": DEFAULT,
         "adaptive": NOT_ADAPTIVE,
@@ -100,13 +103,7 @@ def _atom(method: str) -> dict[str, Fact]:
 
 
 def _tokenspeed(args: Mapping[str, Any]) -> dict[str, Fact]:
-    topk = args.get("speculative-eagle-topk")
-    topology = (
-        Fact("chain" if topk == 1 else f"tree-topk{topk}", "explicit")
-        if isinstance(topk, int) and not isinstance(topk, bool)
-        else UNKNOWN
-    )
-    return {"draft_sample": UNKNOWN, "adaptive": UNKNOWN, "topology": topology}
+    return {"draft_sample": UNKNOWN, "adaptive": UNKNOWN, "topology": _topology(args, UNKNOWN)}
 
 
 def _dtype(value: Any) -> Fact:
