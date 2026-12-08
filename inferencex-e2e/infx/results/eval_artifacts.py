@@ -6,7 +6,6 @@ import json
 import re
 import shutil
 from dataclasses import dataclass
-from functools import cached_property
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +14,7 @@ from infx.results.artifacts import (
     as_int,
     duplicate_identity_errors,
     load_json,
+    topology_key,
     validate_identity_set,
 )
 from infx.results.evals import (
@@ -47,40 +47,9 @@ def invalid_eval_suite(row: dict[str, Any]) -> bool:
 
 def eval_key(row: dict[str, Any]) -> tuple[Any, ...]:
     """Build an eval identity from one aggregate row."""
-    if as_bool(row.get("is_multinode", False)):
-        return (
-            "multi",
-            normalized_runner(row.get("hw")),
-            row.get("model_prefix", row.get("infmax_model_prefix")),
-            _lowered(row.get("framework")),
-            _lowered(row.get("precision")),
-            row.get("eval_suite", LEGACY_EVAL_SUITE),
-            row.get("spec_decoding", "none"),
-            as_int(row.get("isl", 8192), 8192),
-            as_int(row.get("osl", 1024), 1024),
-            as_int(row.get("prefill_tp")),
-            as_int(row.get("prefill_pp", 1), 1),
-            as_int(row.get("prefill_dcp_size", 1), 1),
-            as_int(row.get("prefill_pcp_size", 1), 1),
-            *(
-                ("dwdp", as_int(row["prefill_dwdp_size"], 1))
-                if as_int(row.get("prefill_dwdp_size", 1), 1) > 1
-                else ()
-            ),
-            as_int(row.get("prefill_ep", 1)),
-            as_bool(row.get("prefill_dp_attention", False)),
-            as_int(row.get("prefill_num_workers", 0)),
-            as_int(row.get("decode_tp")),
-            as_int(row.get("decode_pp", 1), 1),
-            as_int(row.get("decode_dcp_size", 1), 1),
-            as_int(row.get("decode_pcp_size", 1), 1),
-            as_int(row.get("decode_ep", 1)),
-            as_bool(row.get("decode_dp_attention", False)),
-            as_int(row.get("decode_num_workers", 0)),
-            as_int(row.get("conc")),
-        )
+    multinode = as_bool(row.get("is_multinode", False))
     return (
-        "single",
+        "multi" if multinode else "single",
         normalized_runner(row.get("hw")),
         row.get("model_prefix", row.get("infmax_model_prefix")),
         _lowered(row.get("framework")),
@@ -89,13 +58,7 @@ def eval_key(row: dict[str, Any]) -> tuple[Any, ...]:
         row.get("spec_decoding", "none"),
         as_int(row.get("isl", 8192), 8192),
         as_int(row.get("osl", 1024), 1024),
-        as_int(row.get("tp")),
-        as_int(row.get("pp", 1), 1),
-        as_int(row.get("dcp_size", 1), 1),
-        as_int(row.get("pcp_size", 1), 1),
-        as_int(row.get("ep", 1)),
-        as_bool(row.get("dp_attention", False)),
-        as_int(row.get("conc")),
+        *topology_key(row, multinode),
     )
 
 
@@ -158,23 +121,17 @@ def _raw_meta_contributions(
     if errors:
         return [], True, errors
 
-    expected_set = set(expected)
-    completed_set = set(completed)
-    failed_set = set(failed)
-    if not expected_set:
-        errors.append(f"{prefix} has empty eval_concs")
-    if not completed_set:
-        errors.append(f"{prefix} has no completed eval concurrencies")
-    if not completed_set <= expected_set:
-        errors.append(f"{prefix} completed unexpected eval concurrencies")
-    if not failed_set <= expected_set:
-        errors.append(f"{prefix} failed unexpected eval concurrencies")
-    if completed_set & failed_set:
-        errors.append(f"{prefix} has overlapping completed and failed concurrencies")
-    if completed_set | failed_set != expected_set:
-        errors.append(f"{prefix} has unaccounted eval concurrencies")
-    if failed_set:
-        errors.append(f"{prefix} reports failed eval concurrencies")
+    expected_set, completed_set, failed_set = set(expected), set(completed), set(failed)
+    checks = (
+        (not expected_set, "has empty eval_concs"),
+        (not completed_set, "has no completed eval concurrencies"),
+        (not completed_set <= expected_set, "completed unexpected eval concurrencies"),
+        (not failed_set <= expected_set, "failed unexpected eval concurrencies"),
+        (completed_set & failed_set, "has overlapping completed and failed concurrencies"),
+        (completed_set | failed_set != expected_set, "has unaccounted eval concurrencies"),
+        (failed_set, "reports failed eval concurrencies"),
+    )
+    errors = [f"{prefix} {message}" for failing, message in checks if failing]
     if errors:
         return [], True, errors
 
@@ -186,43 +143,36 @@ def _raw_meta_contributions(
 
 
 @dataclass
-class _RawEvalArtifact:
+class RawEvalArtifact:
+    """A raw eval directory: its metadata, logical contributions and metadata errors."""
+
     path: Path
     meta: dict[str, Any]
     contributions: list[tuple[tuple[Any, ...], int | None]]
     batched: bool
     errors: list[str]
 
-    @cached_property
-    def results(self) -> dict[Path, dict[str, Any]]:
-        """Parsed results*.json files of this raw dir, keyed by path."""
-        return read_eval_results(self.path.glob("results*.json"))
 
-    @classmethod
-    def read(cls, path: Path) -> _RawEvalArtifact:
-        """Load the raw eval dir at ``path``, recording meta_env.json problems in ``errors``."""
-        artifact = cls(path, {}, [], False, [])
-        prefix = f"raw eval artifact {path.name!r}"
-        meta_path = path / "meta_env.json"
-        if not meta_path.is_file():
-            artifact.errors.append(f"{prefix} is missing meta_env.json")
-            return artifact
-        try:
-            meta = load_json(meta_path)
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-            artifact.errors.append(f"{prefix} has invalid meta_env.json: {exc}")
-            return artifact
-        if not isinstance(meta, dict):
-            artifact.errors.append(f"{prefix} has non-object meta_env.json")
-            return artifact
-        artifact.meta = meta
-        if invalid_eval_suite(meta):
-            artifact.errors.append(f"{prefix} has invalid eval_suite")
-            return artifact
-        artifact.contributions, artifact.batched, artifact.errors = _raw_meta_contributions(
-            path.name, meta
-        )
-        return artifact
+def read_raw_artifact(path: Path) -> RawEvalArtifact:
+    """Load the raw eval dir at ``path``, recording meta_env.json problems in ``errors``."""
+    prefix = f"raw eval artifact {path.name!r}"
+    meta_path = path / "meta_env.json"
+    if not meta_path.is_file():
+        return RawEvalArtifact(path, {}, [], False, [f"{prefix} is missing meta_env.json"])
+    try:
+        meta = load_json(meta_path)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        return RawEvalArtifact(path, {}, [], False, [f"{prefix} has invalid meta_env.json: {exc}"])
+    if not isinstance(meta, dict):
+        return RawEvalArtifact(path, {}, [], False, [f"{prefix} has non-object meta_env.json"])
+    if invalid_eval_suite(meta):
+        return RawEvalArtifact(path, meta, [], False, [f"{prefix} has invalid eval_suite"])
+    return RawEvalArtifact(path, meta, *_raw_meta_contributions(path.name, meta))
+
+
+def _raw_results(artifact: RawEvalArtifact) -> dict[Path, dict[str, Any]]:
+    """Parsed results*.json files of the raw dir, keyed by path."""
+    return read_eval_results(artifact.path.glob("results*.json"))
 
 
 def raw_eval_key_rows(
@@ -232,48 +182,67 @@ def raw_eval_key_rows(
     rows: list[tuple[Any, ...]] = []
     errors: list[str] = []
     for artifact_dir in raw_eval_artifact_dirs(artifacts_dir):
-        artifact = _RawEvalArtifact.read(artifact_dir)
+        artifact = read_raw_artifact(artifact_dir)
         errors.extend(artifact.errors)
         if artifact.errors:
             continue
+        prefix = f"raw eval artifact {artifact_dir.name!r}"
         meta = artifact.meta
+        results = _raw_results(artifact)
         if artifact.batched:
             expected = set(meta["eval_concs"])
-            for path in artifact.results:
+            for path in results:
                 conc = result_concurrency(path.name)
                 if conc is None:
                     errors.append(
-                        f"raw eval artifact {artifact_dir.name!r} has batched "
-                        f"result {path.name!r} without a concurrency suffix"
+                        f"{prefix} has batched result {path.name!r} without a concurrency suffix"
                     )
                 elif conc not in expected:
                     errors.append(
-                        f"raw eval artifact {artifact_dir.name!r} has result "
-                        f"{path.name!r} for unexpected concurrency {conc}"
+                        f"{prefix} has result {path.name!r} for unexpected concurrency {conc}"
                     )
 
         for _, conc in artifact.contributions:
-            latest = select_latest_result(artifact.results, concurrency=conc)
+            latest = select_latest_result(results, concurrency=conc)
             conc_label = f" for concurrency {conc}" if conc is not None else ""
             if latest is None:
-                errors.append(
-                    f"raw eval artifact {artifact_dir.name!r} has no "
-                    f"recognized eval result{conc_label}"
-                )
+                errors.append(f"{prefix} has no recognized eval result{conc_label}")
                 continue
-            error = result_error(artifact.results[latest])
+            error = result_error(results[latest])
             if error is not None:
-                errors.append(
-                    f"raw eval artifact {artifact_dir.name!r} latest result "
-                    f"{latest.name!r}{conc_label} {error}"
-                )
+                errors.append(f"{prefix} latest result {latest.name!r}{conc_label} {error}")
                 continue
-            result_tasks = artifact.results[latest]["results"]
             contribution_meta = {**meta, "conc": conc} if conc is not None else meta
             rows.extend(
-                eval_result_key({**contribution_meta, "task": task}) for task in result_tasks
+                eval_result_key({**contribution_meta, "task": task})
+                for task in results[latest]["results"]
             )
     return rows, errors
+
+
+def _aggregate_rows(paths: list[Path]) -> tuple[list[tuple[Any, ...]], int, list[str]]:
+    """The result identities of aggregate ``paths``, their row count and their errors."""
+    rows: list[tuple[Any, ...]] = []
+    row_count = 0
+    errors: list[str] = []
+    for path in paths:
+        try:
+            data = load_json(path)
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            errors.append(f"eval aggregate {path.name!r} is invalid JSON: {exc}")
+            continue
+        if not isinstance(data, list):
+            errors.append(f"eval aggregate {path.name!r} is not a list")
+            continue
+        row_count += len(data)
+        for index, row in enumerate(data):
+            if not isinstance(row, dict):
+                errors.append(f"eval aggregate {path.name!r} row {index} is not an object")
+            elif invalid_eval_suite(row):
+                errors.append(f"eval aggregate {path.name!r} row {index} has invalid eval_suite")
+            else:
+                rows.append(eval_result_key(row))
+    return rows, row_count, errors
 
 
 def inspect_eval_artifacts(
@@ -285,64 +254,36 @@ def inspect_eval_artifacts(
 
     aggregate_dir = artifacts_dir / "eval_results_all"
     aggregate_files = list(aggregate_dir.glob("*.json"))
-    if raw_rows or aggregate_dir.exists():
-        if not aggregate_files:
-            errors.append("missing eval_results_all aggregate artifact")
-        else:
-            row_count = 0
-            aggregate_rows: list[tuple[Any, ...]] = []
-            for path in aggregate_files:
-                try:
-                    data = load_json(path)
-                except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-                    errors.append(f"eval aggregate {path.name!r} is invalid JSON: {exc}")
-                    continue
-                if not isinstance(data, list):
-                    errors.append(f"eval aggregate {path.name!r} is not a list")
-                    continue
-                row_count += len(data)
-                for index, row in enumerate(data):
-                    if not isinstance(row, dict):
-                        errors.append(f"eval aggregate {path.name!r} row {index} is not an object")
-                        continue
-                    if invalid_eval_suite(row):
-                        errors.append(
-                            f"eval aggregate {path.name!r} row {index} has invalid eval_suite"
-                        )
-                        continue
-                    aggregate_rows.append(eval_result_key(row))
-            if row_count == 0:
-                errors.append("eval_results_all contains no rows")
-            errors.extend(
-                duplicate_identity_errors(
-                    "eval aggregate",
-                    aggregate_rows,
-                )
-            )
-            errors.extend(
-                validate_identity_set(
-                    "eval aggregate",
-                    set(raw_rows),
-                    set(aggregate_rows),
-                )
-            )
-
+    if not raw_rows and not aggregate_dir.exists():
+        return raw_rows, errors
+    if not aggregate_files:
+        errors.append("missing eval_results_all aggregate artifact")
+        return raw_rows, errors
+    aggregate_rows, row_count, aggregate_errors = _aggregate_rows(aggregate_files)
+    errors.extend(aggregate_errors)
+    if row_count == 0:
+        errors.append("eval_results_all contains no rows")
+    errors.extend(duplicate_identity_errors("eval aggregate", aggregate_rows))
+    errors.extend(validate_identity_set("eval aggregate", set(raw_rows), set(aggregate_rows)))
     return raw_rows, errors
 
 
-def _source_names_raw_dir(source: Any, artifact_name: str) -> bool:
-    """Return whether an aggregate source path names this exact raw directory."""
-    return artifact_name in re.split(r"[\\/]+", str(source or ""))
+def _source_parts(source: Any) -> list[str]:
+    """The path components an aggregate row's source names."""
+    return re.split(r"[\\/]+", str(source or ""))
+
+
+def _is_source_of(source: Any, result: Path) -> bool:
+    """Whether an aggregate row's source is exactly ``result`` in its raw directory."""
+    parts = _source_parts(source)
+    return result.parent.name in parts and parts[-1] == result.name
 
 
 def _dedupe_eval_aggregate(
     loaded: dict[Path, list[Any]], winners: dict[tuple[Any, ...], Path]
 ) -> list[str]:
     """Keep one aggregate row per winning identity across all aggregate files."""
-    groups: dict[
-        tuple[Any, ...],
-        list[tuple[Path, int, dict[str, Any]]],
-    ] = {}
+    groups: dict[tuple[Any, ...], list[tuple[Path, int, dict[str, Any]]]] = {}
     for agg_path, data in loaded.items():
         for index, row in enumerate(data):
             if isinstance(row, dict) and not invalid_eval_suite(row):
@@ -350,33 +291,19 @@ def _dedupe_eval_aggregate(
 
     keep = {path: set(range(len(data))) for path, data in loaded.items()}
     for key, entries in groups.items():
-        artifact_key = key[:-1]
-        winner = winners.get(artifact_key)
+        winner = winners.get(key[:-1])
         if winner is None or len(entries) == 1:
             continue
-        matching = [
-            entry
-            for entry in entries
-            if _source_names_raw_dir(entry[2].get("source"), winner.parent.name)
-        ]
         exact_matching = [
-            entry
-            for entry in matching
-            if re.split(
-                r"[\\/]+",
-                str(entry[2].get("source") or ""),
-            )[-1]
-            == winner.name
+            (path, index)
+            for path, index, row in entries
+            if _is_source_of(row.get("source"), winner)
         ]
         if not exact_matching:
             continue
-        chosen = max(
-            exact_matching,
-            key=lambda entry: (entry[0].name, entry[1]),
-        )
-        chosen_location = chosen[0], chosen[1]
+        chosen = max(exact_matching, key=lambda location: (location[0].name, location[1]))
         for path, index, _ in entries:
-            if (path, index) != chosen_location:
+            if (path, index) != chosen:
                 keep[path].discard(index)
 
     messages: list[str] = []
@@ -390,7 +317,7 @@ def _dedupe_eval_aggregate(
 
 
 def _prune_raw_eval_dir(
-    artifact: _RawEvalArtifact, winners: dict[tuple[Any, ...], Path]
+    artifact: RawEvalArtifact, winners: dict[tuple[Any, ...], Path]
 ) -> str | None:
     """Drop a raw dir's identities that a newer dir supersedes."""
     if not artifact.contributions:
@@ -443,15 +370,12 @@ def dedupe_reran_evals(artifacts_dir: Path) -> list[str]:
             if isinstance(row, dict) and not invalid_eval_suite(row):
                 aggregate_sources.setdefault(eval_key(row), []).append(row.get("source"))
 
-    best: dict[
-        tuple[Any, ...],
-        tuple[tuple[int, str], str, Path, dict[str, Any]],
-    ] = {}
+    best: dict[tuple[Any, ...], tuple[tuple[int, str], str, Path, dict[str, Any]]] = {}
     artifacts = []
     for path in raw_eval_artifact_dirs(artifacts_dir):
-        artifact = _RawEvalArtifact.read(path)
+        artifact = read_raw_artifact(path)
         artifacts.append(artifact)
-        results = artifact.results
+        results = _raw_results(artifact)
         for key, key_conc in artifact.contributions:
             latest = select_latest_result(results, concurrency=key_conc)
             if latest is None:
@@ -465,10 +389,7 @@ def dedupe_reran_evals(artifacts_dir: Path) -> list[str]:
     for key, (_, artifact_name, path, data) in best.items():
         if result_error(data) is not None:
             continue
-        if any(
-            _source_names_raw_dir(source, artifact_name)
-            for source in aggregate_sources.get(key, [])
-        ):
+        if any(artifact_name in _source_parts(source) for source in aggregate_sources.get(key, [])):
             winners[key] = path
 
     messages = _dedupe_eval_aggregate(aggregates, winners)
