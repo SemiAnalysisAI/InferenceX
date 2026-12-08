@@ -10,6 +10,7 @@ import math
 import os
 import re
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -246,38 +247,41 @@ def score_lines(
     prefix: str | None,
     min_score: float,
     metric_prefix: str | None,
-) -> tuple[list[str], int]:
+) -> Iterator[tuple[str, bool]]:
     """Check one result document against its thresholds.
 
-    Returns its PASS and FAIL lines and the number of metrics checked.
+    Yields each PASS or FAIL line as soon as it is known, with whether it reports a checked metric.
     """
     match = CONC_SUFFIX_RE.search(Path(path).name)
     conc_label = f"[conc={match.group(1)}] " if match else ""
     if isinstance(data, dict) and "integration_error" in data:
         message = integration_error_message(data["integration_error"])
-        return [f"FAIL: {conc_label}integration failure: {message}"], 0
+        yield f"FAIL: {conc_label}integration failure: {message}", False
+        return
     results = data.get("results", {}) if isinstance(data, dict) else None
     if not isinstance(results, dict):
-        return [
-            f"FAIL: unreadable result file {path}: expected a JSON object with a 'results' mapping"
-        ], 0
-    lines: list[str] = []
+        yield (
+            f"FAIL: unreadable result file {path}: expected a JSON object with a 'results' mapping",
+            False,
+        )
+        return
     checked = 0
     for task, metrics in results.items():
         invalid_effective, effective = invalid_effective_count(data, task)
         if invalid_effective:
-            lines.append(f"FAIL: {conc_label}{task} invalid effective sample count: {effective!r}")
+            yield f"FAIL: {conc_label}{task} invalid effective sample count: {effective!r}", False
             continue
         if not isinstance(metrics, dict):
-            lines.append(
-                f"FAIL: {conc_label}{task} malformed result: 'results' entry is not a mapping"
+            yield (
+                f"FAIL: {conc_label}{task} malformed result: 'results' entry is not a mapping",
+                False,
             )
             continue
         min_task_score, source = resolve_threshold(config, prefix, task, min_score)
         try:
             prefixes = metric_prefixes(data, task, metric_prefix)
         except ValueError as exc:
-            lines.append(f"FAIL: {conc_label}{task} malformed result: {exc}")
+            yield f"FAIL: {conc_label}{task} malformed result: {exc}", False
             continue
         for name, val in metrics.items():
             if not name.startswith(prefixes) or "stderr" in name:
@@ -287,15 +291,14 @@ def score_lines(
             checked += 1
             label = f"{conc_label}{task} {name}"
             if isinstance(val, bool) or not math.isfinite(val):
-                lines.append(f"FAIL: {label} = {val} is not a finite number")
+                yield f"FAIL: {label} = {val} is not a finite number", True
             elif val < min_task_score:
-                lines.append(f"FAIL: {label} = {val:.4f} (< {min_task_score} from {source})")
+                yield f"FAIL: {label} = {val:.4f} (< {min_task_score} from {source})", True
             else:
-                lines.append(f"PASS: {label} = {val:.4f} (>= {min_task_score} from {source})")
+                yield f"PASS: {label} = {val:.4f} (>= {min_task_score} from {source})", True
     if checked == 0:
         selector = metric_prefix or "declared task metrics"
-        lines.append(f"FAIL: {conc_label}no metrics matched {selector!r} in {path}")
-    return lines, checked
+        yield f"FAIL: {conc_label}no metrics matched {selector!r} in {path}", False
 
 
 def parse_expected_concs(text: str) -> list[int] | None:
@@ -314,16 +317,18 @@ def _say(line: str) -> None:
     print(line, file=sys.stderr if line.startswith(("FAIL", "WARN")) else sys.stdout)
 
 
-def _check_file(path: str, **thresholds: Any) -> tuple[list[str], int]:
-    """Load one result file and check it with score_lines; an unreadable file is one FAIL line."""
+def _check_file(path: str, **thresholds: Any) -> Iterator[tuple[str, bool]]:
+    """Load one result file and yield score_lines; an unreadable file is one FAIL line."""
     try:
         with open(path) as fh:
             data = json.load(fh)
     except json.JSONDecodeError as exc:
-        return [f"FAIL: unreadable result file {path}: invalid JSON: {exc}"], 0
+        yield f"FAIL: unreadable result file {path}: invalid JSON: {exc}", False
+        return
     except (OSError, UnicodeDecodeError) as exc:
-        return [f"FAIL: unreadable result file {path}: {exc}"], 0
-    return score_lines(path, data, **thresholds)
+        yield f"FAIL: unreadable result file {path}: {exc}", False
+        return
+    yield from score_lines(path, data, **thresholds)
 
 
 def _manifest_lines(
@@ -433,17 +438,17 @@ def main() -> int:
         _say(line)
     checked = 0
     for path in result_files:
-        file_lines, file_checked = _check_file(
+        file_lines = _check_file(
             path,
             config=config,
             prefix=prefix,
             min_score=args.min_score,
             metric_prefix=args.metric_prefix,
         )
-        for line in file_lines:
+        for line, is_metric in file_lines:
             _say(line)
-        lines += file_lines
-        checked += file_checked
+            lines.append(line)
+            checked += is_metric
 
     if checked == 0:
         selector = args.metric_prefix or "declared task metrics"

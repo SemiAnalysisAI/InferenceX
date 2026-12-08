@@ -74,8 +74,8 @@ class SuiteSpec:
     default_num_threads: int
     threshold: float
     category_limits: tuple[tuple[str, int], ...] = ()
-    case_ids: Mapping[str, tuple[str, ...]] | None = None
-    """Fixed case IDs per category; None selects them from the pinned BFCL dataset."""
+    case_ids: tuple[tuple[str, tuple[str, ...]], ...] | None = None
+    """Fixed (category, case IDs) pairs; None selects them from the pinned BFCL dataset."""
     task_prefix: str | None = None
     """Prefix of the projected per-category task names; None uses the suite name."""
     bounded_transport: bool = True
@@ -109,7 +109,7 @@ SMOKE_SUITE = SuiteSpec(
     temperature=0.0,
     default_num_threads=4,
     threshold=0.0,
-    case_ids=SMOKE_CASE_IDS,
+    case_ids=tuple(SMOKE_CASE_IDS.items()),
     task_prefix="bfcl",
     bounded_transport=False,
 )
@@ -853,9 +853,6 @@ def run_evaluation(
     paths = _prepare_output_paths(output_dir)
     selected_case_ids = _placeholder_case_ids(suite)
     resolved_num_threads = suite.default_num_threads if num_threads is None else num_threads
-    report_model, report_url = model, base_url
-    scores: list[CategoryScore] | None = None
-    error: BaseException | None = None
     try:
         normalized_url, normalized_model, normalized_key = _checked_inputs(
             suite, base_url, model, api_key, resolved_num_threads, upstream_runner
@@ -876,20 +873,28 @@ def run_evaluation(
         scores = _collect_scores(bfcl_project_root, selected_case_ids)
         if sum(score.total_count for score in scores) != suite.expected_sample_count:
             raise ValueError(f"{suite.name} evaluated an unexpected total number of cases")
-        report_model, report_url = normalized_model, normalized_url
     except Exception as exc:  # noqa: BLE001
-        scores, error = None, exc
+        _write_reports(
+            paths,
+            suite=suite,
+            case_ids_by_category=selected_case_ids,
+            model=model,
+            base_url=base_url,
+            num_threads=resolved_num_threads,
+            scores=None,
+            integration_error=exc,
+        )
+        return False
     _write_reports(
         paths,
         suite=suite,
         case_ids_by_category=selected_case_ids,
-        model=report_model,
-        base_url=report_url,
+        model=normalized_model,
+        base_url=normalized_url,
         num_threads=resolved_num_threads,
         scores=scores,
-        integration_error=error,
     )
-    return error is None
+    return True
 
 
 def install_runtime(download_dir: Path, uv: str) -> None:
