@@ -28,6 +28,7 @@ roles:
       # The pull all-reduce + norm writes QKV's MXFP8 input, and the draft folds its all-reduce into the next MXFP8 norm.
       AITER_FLY_AR_PULL_MXFP8: "1"
       ATOM_TOKENIZE_CACHE_MB: "2048"
+      ATOM_M3_SP_PREFILL: "1"
       # aiter's TP MegaMoE needs legacy IPC in a host-network container.
       HSA_ENABLE_IPC_MODE_LEGACY: "1"
     args:
