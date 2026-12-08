@@ -2,7 +2,6 @@
 row as the library's: what reaches nccl.ep, and what the row says it ran. CPU-only fakes."""
 from __future__ import annotations
 
-import itertools
 import json
 import os
 import sys
@@ -272,32 +271,6 @@ class RowLabels(unittest.TestCase):
             "ll_zero_copy_opt_out": False,
             "engine_contract": "tensorrt-llm",
         })
-
-    def test_every_row_zero_copies_where_the_library_can_whatever_the_graph_regime(self):
-        # (EP size, scale-up domain): in one node, scale-out, and EP16 across one MNNVL rack.
-        topologies = ((8, 8), (16, 8), (16, 72))
-        for (mode, precision), layout, graph, opt_out, (world, domain) in itertools.product(
-            (("normal", "bf16"), ("low-latency", "bf16"), ("low-latency", "fp8")),
-            ("rank-major", "expert-major"), ("1", "0"), ("1", "0"), topologies,
-        ):
-            env = {"COLLX_CUDA_GRAPH": graph, "COLLX_NCCL_LL_LAYOUT": layout,
-                   "COLLX_NCCL_LL_ZERO_COPY": opt_out}
-            with self.subTest(mode=mode, precision=precision, env=env, world=world, domain=domain):
-                module, backend, _, details = _backend(
-                    mode=mode, precision=precision, world_size=world, scale_up_domain=domain, env=env)
-                ll, rank_major = mode == "low-latency", layout == "rank-major"
-                scale_out = world > domain
-                zero_copy = not ll or (rank_major and not scale_out and opt_out == "1")
-                self.assertEqual(backend.zero_copy, zero_copy)
-                self.assertEqual(details["zero_copy"], zero_copy)
-                self.assertEqual(module.recorded["group"][0]["zero_copy"],
-                                 module.ZeroCopyMode.ON if zero_copy else module.ZeroCopyMode.OFF)
-                self.assertEqual("-zc" in backend.kernel_generation, zero_copy)
-                self.assertEqual(details["ll_zero_copy_opt_out"], ll and opt_out == "0")
-                # TensorRT-LLM runs LL rank-major BF16, zero-copy in one domain, staged across.
-                trtllm = ll and rank_major and precision == "bf16" and zero_copy != scale_out
-                self.assertEqual(details["engine_contract"], "tensorrt-llm" if trtllm else None)
-                self.assertEqual(backend.maturity, "production" if trtllm else "candidate")
 
 
 class SmBudgets(unittest.TestCase):

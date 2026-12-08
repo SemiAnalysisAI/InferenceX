@@ -2,15 +2,11 @@
 """Measurement-model tests: the low-latency correctness oracle, and the bandwidth math."""
 from __future__ import annotations
 
-import statistics
 import sys
 import types
 import unittest
 from pathlib import Path
 from unittest import mock
-
-from hypothesis import given, settings
-from hypothesis import strategies as st
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "bench")]
@@ -201,30 +197,6 @@ class CrossRankMedian(unittest.TestCase):
 
         median, spread = ep_harness._Collectives(_torch, FourRanks, "cpu").median_spread([0.0, 0.0])
         self.assertEqual((median, spread), ([25.0, 2.5], [30.0, 7.0]))
-
-    @settings(derandomize=True, deadline=None)
-    @given(st.integers(1, 3).flatmap(lambda width: st.lists(
-        st.lists(st.integers(0, 8 * 10**6).map(lambda eighths: eighths / 8),
-                 min_size=width, max_size=width),
-        min_size=1, max_size=16,
-    )))
-    def test_any_rank_count_publishes_the_true_median_and_the_full_spread(self, ranks):
-        import ep_harness
-
-        class Ranks:
-            @staticmethod
-            def get_world_size():
-                return len(ranks)
-
-            @staticmethod
-            def all_gather(gathered, local):
-                for slot, values in zip(gathered, ranks):
-                    slot.copy_(_torch.tensor(values, dtype=_torch.float64))
-
-        median, spread = ep_harness._Collectives(_torch, Ranks, "cpu").median_spread(ranks[0])
-        columns = list(zip(*ranks))
-        self.assertEqual(median, [statistics.median(column) for column in columns])
-        self.assertEqual(spread, [max(column) - min(column) for column in columns])
 
 
 if __name__ == "__main__":

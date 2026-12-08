@@ -28,7 +28,7 @@ Results: one JSON per run under `results/<platform>/<cluster>/`; in CI, the `ope
 
 - Backend: `runners/<platform>/backends/<name>.py` exporting `IMPLS = [BackendImpl(...)]`; its image in `containers.toml`.
 - Op: `ops/<name>.py` calling `register(OpSpec(type=..., arg_schema=..., parallel_axes=...))`.
-- Shapes: `testlists/{official,dev,deprecated}/<name>.json`, a JSON array with one case per line.
+- Shapes: `testlists/{official,dev,deprecated}/<name>.json`.
 
 ## Ascend reproduction harness
 
