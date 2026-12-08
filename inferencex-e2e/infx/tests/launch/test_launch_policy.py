@@ -95,7 +95,7 @@ def test_a_power_lane_needs_its_clusters_gpu_exporter(monkeypatch):
     record = {**RECORD, "slurm": {**RECORD["slurm"], "srt-slurm": srt}}
     clusters = load_inventory({"labels": labels, "clusters": {"c": record}}).clusters
     monkeypatch.setitem(drivers.srt.lanes.SRT_LANES, ("c", MULTI), drivers.srt.lanes.SrtLane())
-    monkeypatch.setitem(power.POWER_LANES, ("c", MULTI), power.PowerLane(rules=()))
+    monkeypatch.setitem(power.POWER_LANES, ("c", MULTI), ())
     assert drivers.srt.table_problems(clusters, "c") == [
         "POWER_LANES['c', srt-multi]: no srt-slurm.extra.default_gpu_exporter"
     ]

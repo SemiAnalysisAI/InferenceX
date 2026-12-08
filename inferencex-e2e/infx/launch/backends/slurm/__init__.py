@@ -152,14 +152,12 @@ class SlurmBackend(Backend):
     def stream_logs(self, job: Job) -> None:
         """Follow the job's log file; a container step already streams to our output."""
         job = _slurm_job(job)
-        event = self.life.event
-        if job.step is not None:
-            with event.stage("run"):
-                job.step.wait()
-        elif job.log is None:
+        if job.step is None and job.log is None:
             raise BackendError(f"Slurm job {job.id} has no log to follow")
-        else:
-            with event.stage("run"):
+        with self.life.event.stage("run"):
+            if job.step is not None:
+                job.step.wait()
+            else:
                 cli.wait_for_log(job, job.log)
                 cli.follow_log(job, job.log)
 

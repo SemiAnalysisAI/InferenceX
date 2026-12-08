@@ -167,11 +167,6 @@ def point_settings(request: LaunchRequest) -> frozenset[str]:
 
 def table_problems(clusters: Mapping[str, Cluster], only: str | None = None) -> list[str]:
     """Rows of this module's tables that ``clusters`` contradicts; only ``only``'s rows if given."""
-
-    def keys(table: Mapping[str, object]) -> list[str]:
-        """Return the keys of ``table`` within the checked scope."""
-        return [key for key in table if only in (None, key)]
-
     tables: dict[str, Mapping[str, object]] = {
         "NATIVE_SRT_LANES": NATIVE_SRT_LANES,
         "BATCH_WRAPPED_LANES": BATCH_WRAPPED_LANES,
@@ -180,6 +175,6 @@ def table_problems(clusters: Mapping[str, Cluster], only: str | None = None) -> 
     return [
         f"{name}[{key!r}]: no such cluster"
         for name, table in tables.items()
-        for key in keys(table)
-        if key not in clusters
+        for key in table
+        if only in (None, key) and key not in clusters
     ]
