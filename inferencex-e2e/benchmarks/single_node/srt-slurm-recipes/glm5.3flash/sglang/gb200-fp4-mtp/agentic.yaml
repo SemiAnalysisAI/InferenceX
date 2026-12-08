@@ -42,6 +42,9 @@ base:
         watchdog-timeout: 1800
         enable-cache-report: true
         enable-metrics: true
+        # Overrides the image's Glm5Next defaults of 0.25 and extra_buffer_lazy, which shrink the Mamba state pool.
+        mamba-full-memory-ratio: 0.9
+        mamba-radix-cache-strategy: extra_buffer
       env:
         PYTHONNOUSERSITE: '1'
         # Outlast AIPerf's pooled connections past Uvicorn's keep-alive.
