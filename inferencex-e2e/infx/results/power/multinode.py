@@ -39,873 +39,53 @@ or invalid CPU leg fails the run only with ``require_power`` and
 from __future__ import annotations
 
 import argparse
-import csv
 import hashlib
-import itertools
 import json
 import math
 import os
 import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from pathlib import Path, PurePosixPath
-from typing import Any
+from pathlib import Path
 
-from . import (
-    ALL_POWER_METRIC_KEYS as _ALL_POWER_METRIC_KEYS,
-    CPU_METRIC_KEYS as CPU_METRIC_KEYS,
-    POWER_METRIC_SCHEMA_VERSION,
-    ROLE_METRIC_KEYS as ROLE_METRIC_KEYS,
-    WHOLE_METRIC_KEYS as WHOLE_METRIC_KEYS,
-    with_power_metrics,
-)
+from . import ALL_POWER_METRIC_KEYS, POWER_METRIC_SCHEMA_VERSION, with_power_metrics
 from .common import (
-    MAX_SAMPLE_GAP_SECONDS,
     BenchmarkData,
     _append_reason,
-    _bracketing_sequence,
     _integrate_device,
     _load_benchmark_data,
     _percentile_total_power,
     _write_json_atomic,
     audit_metrics,
     benchmark_window_payload,
+    max_sample_gap,
 )
 from .cpu_side import CPU_DIRNAME, CpuPowerAudit, validate_cpu_leg
-
-SCHEMA_VERSION = 1
-PRODUCER = "srt-slurm.dcgm-power"
-POWER_UNIT = "W"
-CLOCK_SOURCE = "head_node_unix_clock"
-
-MANIFEST_FILENAME = "manifest.json"
-SAMPLES_FILENAME = "samples.csv"
-WINDOWS_DIRNAME = "windows"
-
-SAMPLES_HEADER = (
-    "schema_version",
-    "timestamp_unix",
-    "scrape_seq",
-    "hostname",
-    "gpu_index",
-    "gpu_uuid",
-    "power_w",
+from .package import (
+    MANIFEST_FILENAME,
+    SAMPLES_FILENAME,
+    WORKER_ROLES,
+    ExpectedDevice,
+    ExpectedWindow,
+    ObservedDevice,
+    SampleRow,
+    check_role_topology,
+    check_stored_evidence,
+    check_wire_contract,
+    derive_observed_devices,
+    parse_expected_devices,
+    parse_expected_windows,
+    read_samples,
+    validate_devices,
 )
-
-SAMPLES_HEADER_V2 = (*SAMPLES_HEADER, "gpu_util_pct", "sm_active")
-SAMPLES_HEADER_V3 = (*SAMPLES_HEADER_V2, "temperature_c")
-SAMPLES_HEADERS = {1: SAMPLES_HEADER, 2: SAMPLES_HEADER_V2, 3: SAMPLES_HEADER_V3}
-
-MAX_TEMPERATURE_C = 200.0
-
-WORKER_ROLES = ("prefill", "decode", "agg")
-
-STATUS_COMPLETE = "complete"
-WINDOW_STATUS_RUNNING = "running"
-WINDOW_STATUS_COMPLETED = "completed"
-_WINDOW_ALLOWED_STATUSES = ("running", "completed", "failed", "interrupted")
-
-_CLOCK_TOLERANCE_SECONDS = 0.5
-_CLOCK_TOLERANCE_FRACTION = 0.01
-
-_FATAL_LIFECYCLE_REASONS = (
-    "exporter_exited",
-    "collector_exception",
-    "collector_interrupted",
-    "collector_join_timeout",
-    "benchmark_child_reap_timeout",
-)
-_STARTUP_FAILURE_REASONS = (
-    "exporter_startup_timeout",
-    "exporter_launch_failed",
-    "endpoint_resolution_failed",
+from .window_audit import (
+    WINDOW_STATUS_COMPLETED,
+    ParsedWindow,
+    validate_expected_windows,
+    window_contract_holds,
 )
 
 _INTEGRATION_METHOD = "per_device_trapezoidal_with_linear_boundary_interpolation"
-
-
-def _dedupe(values: list[str]) -> tuple[str, ...]:
-    """Return ``values`` as a tuple without duplicates, keeping first-seen order."""
-    return tuple(dict.fromkeys(values))
-
-
-def _is_safe_relative_subpath(value: str) -> bool:
-    """Return whether ``value`` is a non-empty relative POSIX path with no ``..`` or empty parts."""
-    if not value or value.startswith(("/", "~")):
-        return False
-    parts = PurePosixPath(value).parts
-    return bool(parts) and not any(part in ("..", "") for part in parts)
-
-
-def _stays_below(root: Path, relative: str) -> bool:
-    """Return whether ``root / relative`` resolves inside ``root``."""
-    try:
-        (root / relative).resolve().relative_to(root.resolve())
-    except (ValueError, OSError):
-        return False
-    return True
-
-
-def _is_finite(value: Any) -> bool:
-    """Return whether ``value`` is a finite int or float, excluding booleans."""
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
-
-
-def _is_positive_finite(value: Any) -> bool:
-    """Return whether ``value`` is finite and greater than zero."""
-    return _is_finite(value) and value > 0
-
-
-@dataclass(frozen=True)
-class DeviceAssignment:
-    worker_role: str
-    worker_index: int
-    worker_process: int
-    het_group: int | None
-
-
-@dataclass(frozen=True)
-class ExpectedDevice:
-    hostname: str
-    gpu_index: int
-    assignments: tuple[DeviceAssignment, ...]
-
-    @property
-    def key(self) -> tuple[str, int]:
-        """The (hostname, gpu_index) pair identifying this device."""
-        return (self.hostname, self.gpu_index)
-
-
-@dataclass(frozen=True)
-class ExpectedWindow:
-    benchmark_type: str
-    concurrency: int
-
-    @property
-    def key(self) -> tuple[str, int]:
-        """The (benchmark_type, concurrency) pair identifying this window."""
-        return (self.benchmark_type, self.concurrency)
-
-
-@dataclass(frozen=True)
-class SampleRow:
-    timestamp_unix: float
-    scrape_seq: int
-    hostname: str
-    gpu_index: int
-    gpu_uuid: str
-    power_w: float
-
-    @property
-    def key(self) -> tuple[int, str, int]:
-        """The (scrape_seq, hostname, gpu_index) triple identifying this sample."""
-        return (self.scrape_seq, self.hostname, self.gpu_index)
-
-
-@dataclass(frozen=True)
-class ObservedDevice:
-    hostname: str
-    gpu_index: int
-    gpu_uuids: tuple[str, ...]
-    first_sample_time_unix: float
-    last_sample_time_unix: float
-    sample_times: tuple[float, ...] = field(default=(), repr=False)
-
-    @property
-    def key(self) -> tuple[str, int]:
-        """The (hostname, gpu_index) pair identifying this device."""
-        return (self.hostname, self.gpu_index)
-
-    def to_dict(self) -> dict:
-        """Return this device as a JSON-ready dict without its sample times."""
-        return {
-            "hostname": self.hostname,
-            "gpu_index": self.gpu_index,
-            "gpu_uuids": list(self.gpu_uuids),
-            "first_sample_time_unix": self.first_sample_time_unix,
-            "last_sample_time_unix": self.last_sample_time_unix,
-        }
-
-
-def _text(value: Any, label: str) -> str:
-    """Return ``value`` if it is a non-empty string, else raise ValueError naming ``label``."""
-    if not isinstance(value, str) or not value:
-        raise ValueError(f"{label} is not a non-empty string: {value!r}")
-    return value
-
-
-def _whole(value: Any, label: str, *, minimum: int) -> int:
-    """Return ``value`` if it is an int of at least ``minimum``, else raise ValueError naming ``label``."""
-    if not isinstance(value, int) or isinstance(value, bool) or value < minimum:
-        raise ValueError(f"{label} is not an integer >= {minimum}: {value!r}")
-    return value
-
-
-def _role(value: Any, roles: tuple[str, ...] = WORKER_ROLES) -> str:
-    """Return ``value`` if it is one of ``roles``, else raise ValueError."""
-    if value not in roles:
-        raise ValueError(f"worker_role is not one of {roles}: {value!r}")
-    return value
-
-
-def _parse_expected_devices(
-    manifest: dict, roles: tuple[str, ...] = WORKER_ROLES
-) -> list[ExpectedDevice]:
-    """Parse expected devices, including declared service-pool roles."""
-    entries = manifest.get("expected_devices") or []
-    if not isinstance(entries, list):
-        raise TypeError(f"expected_devices is not a list: {entries!r}")
-    devices: list[ExpectedDevice] = []
-    for entry in entries:
-        raw_assignments = entry.get("assignments") or []
-        if not isinstance(raw_assignments, list) or not raw_assignments:
-            raise ValueError(f"assignments is not a non-empty list: {raw_assignments!r}")
-        assignments = tuple(
-            DeviceAssignment(
-                worker_role=_role(assignment["worker_role"], roles),
-                worker_index=_whole(assignment["worker_index"], "worker_index", minimum=0),
-                worker_process=_whole(assignment["worker_process"], "worker_process", minimum=0),
-                het_group=(
-                    None
-                    if assignment.get("het_group") is None
-                    else _whole(assignment["het_group"], "het_group", minimum=0)
-                ),
-            )
-            for assignment in raw_assignments
-        )
-        devices.append(
-            ExpectedDevice(
-                hostname=_text(entry["hostname"], "hostname"),
-                gpu_index=_whole(entry["gpu_index"], "gpu_index", minimum=0),
-                assignments=assignments,
-            )
-        )
-    return devices
-
-
-def _parse_expected_windows(manifest: dict) -> list[ExpectedWindow]:
-    """Parse the manifest's expected_windows into ExpectedWindow entries.
-
-    Raises TypeError, ValueError or KeyError on malformed entries.
-    """
-    entries = manifest.get("expected_windows") or []
-    if not isinstance(entries, list):
-        raise TypeError(f"expected_windows is not a list: {entries!r}")
-    return [
-        ExpectedWindow(
-            benchmark_type=_text(entry["benchmark_type"], "benchmark_type"),
-            concurrency=_whole(entry["concurrency"], "concurrency", minimum=1),
-        )
-        for entry in entries
-    ]
-
-
-def _check_wire_contract(manifest: dict) -> list[str]:
-    """Mirror srt-slurm's manifest wire/lifecycle checks (verdict excluded)."""
-    failures: list[str] = []
-    for key, expected in (
-        ("schema_version", SCHEMA_VERSION),
-        ("producer", PRODUCER),
-        ("unit", POWER_UNIT),
-        ("timestamp_source", CLOCK_SOURCE),
-    ):
-        if manifest.get(key) != expected:
-            failures.append(f"{key} is {manifest.get(key)!r}, expected {expected!r}")
-    for key in ("source_metric", "power_scope"):
-        value = manifest.get(key)
-        if not (isinstance(value, str) and value):
-            failures.append(f"{key} is not a non-empty string")
-
-    status = manifest.get("status")
-    if status != STATUS_COMPLETE:
-        failures.append(f"status is {status!r}, expected {STATUS_COMPLETE!r}")
-
-    if not _is_finite(manifest.get("started_at_unix")):
-        failures.append("started_at_unix is not a finite number")
-    if not _is_finite(manifest.get("stopped_at_unix")):
-        failures.append("stopped_at_unix is not finite in a terminal manifest")
-    failures.extend(
-        f"{key} is not finite and positive"
-        for key in ("sample_interval_seconds", "request_timeout_seconds")
-        if not _is_positive_finite(manifest.get(key))
-    )
-    for key in ("scrape_count", "sample_row_count"):
-        value = manifest.get(key)
-        if not isinstance(value, int) or isinstance(value, bool) or value < 0:
-            failures.append(f"{key} is not a non-negative integer")
-
-    required = manifest.get("required")
-    if not isinstance(required, bool):
-        failures.append(f"required is {required!r}, expected a boolean")
-
-    reasons = manifest.get("reason_codes")
-    if not isinstance(reasons, list) or not all(isinstance(reason, str) for reason in reasons):
-        failures.append("reason_codes is not a list of strings")
-    else:
-        blocking = set(_FATAL_LIFECYCLE_REASONS)
-        if required is True:
-            blocking |= set(_STARTUP_FAILURE_REASONS)
-        incompatible = sorted({str(reason) for reason in reasons} & blocking)
-        if incompatible:
-            failures.append(
-                f"complete manifest carries lifecycle-failure reasons: {', '.join(incompatible)}"
-            )
-
-    exporter = manifest.get("dcgm_exporter")
-    if not isinstance(exporter, dict):
-        failures.append("dcgm_exporter is not an object")
-    elif not exporter.get("container_image_resolved"):
-        failures.append("dcgm_exporter.container_image_resolved is empty")
-
-    return failures
-
-
-def _parse_sample_row(raw: list[str], expected_version: int) -> SampleRow | None:
-    """Validate the selected CSV generation, including optional utilization and temperature."""
-    if len(raw) != len(SAMPLES_HEADERS[expected_version]):
-        return None
-    try:
-        schema_version = int(raw[0])
-        timestamp_unix = float(raw[1])
-        scrape_seq = int(raw[2])
-        gpu_index = int(raw[4])
-        power_w = float(raw[6])
-        if expected_version >= 2:
-            for cell, maximum in zip(raw[7:9], (100.0, 1.0), strict=False):
-                if cell:
-                    value = float(cell)
-                    if not math.isfinite(value) or not 0 <= value <= maximum:
-                        return None
-        if expected_version == 3 and raw[9]:
-            temperature = float(raw[9])
-            if not math.isfinite(temperature) or not -273.15 <= temperature <= MAX_TEMPERATURE_C:
-                return None
-    except ValueError:
-        return None
-    hostname, gpu_uuid = raw[3], raw[5]
-    if schema_version != expected_version or not hostname or not gpu_uuid:
-        return None
-    if not math.isfinite(timestamp_unix) or not math.isfinite(power_w) or power_w < 0:
-        return None
-    if scrape_seq < 0 or gpu_index < 0:
-        return None
-    return SampleRow(
-        timestamp_unix=timestamp_unix,
-        scrape_seq=scrape_seq,
-        hostname=hostname,
-        gpu_index=gpu_index,
-        gpu_uuid=gpu_uuid,
-        power_w=power_w,
-    )
-
-
-def read_samples(path: Path) -> tuple[tuple[SampleRow, ...], tuple[str, ...]]:
-    """Return the valid unique sample rows of the samples CSV at ``path`` and the reasons it is unsound."""
-    if not path.is_file():
-        return (), ("samples_csv_missing",)
-
-    reasons: list[str] = []
-    rows: list[SampleRow] = []
-    try:
-        with open(path, newline="", encoding="utf-8") as handle:
-            reader = csv.reader(handle)
-            header = next(reader, None)
-            expected_version = next(
-                (version for version, names in SAMPLES_HEADERS.items() if header == list(names)),
-                None,
-            )
-            if expected_version is None:
-                return (), ("samples_csv_header_mismatch",)
-            for raw in reader:
-                row = _parse_sample_row(raw, expected_version)
-                if row is None:
-                    reasons.append("samples_csv_malformed")
-                    continue
-                rows.append(row)
-    except (OSError, UnicodeDecodeError, csv.Error):
-        reasons.append("samples_csv_malformed")
-
-    seen: set[tuple[int, str, int]] = set()
-    unique: list[SampleRow] = []
-    for row in rows:
-        if row.key in seen:
-            reasons.append("duplicate_sample_row")
-            continue
-        seen.add(row.key)
-        unique.append(row)
-
-    per_device: dict[tuple[str, int], list[SampleRow]] = {}
-    for row in unique:
-        per_device.setdefault((row.hostname, row.gpu_index), []).append(row)
-    for device_rows in per_device.values():
-        ordered = sorted(device_rows, key=lambda row: row.scrape_seq)
-        if any(
-            current.timestamp_unix <= previous.timestamp_unix
-            for previous, current in itertools.pairwise(ordered)
-        ):
-            reasons.append("timestamp_non_monotonic")
-            break
-
-    return tuple(unique), _dedupe(reasons)
-
-
-def derive_observed_devices(rows: tuple[SampleRow, ...]) -> list[ObservedDevice]:
-    """Group sample ``rows`` per (hostname, gpu_index) into ObservedDevice entries sorted by key."""
-    ordered: dict[tuple[str, int], list[SampleRow]] = {}
-    for row in rows:
-        ordered.setdefault((row.hostname, row.gpu_index), []).append(row)
-
-    devices: list[ObservedDevice] = []
-    for key in sorted(ordered):
-        device_rows = sorted(ordered[key], key=lambda row: row.scrape_seq)
-        times = tuple(row.timestamp_unix for row in device_rows)
-        devices.append(
-            ObservedDevice(
-                hostname=key[0],
-                gpu_index=key[1],
-                gpu_uuids=tuple(dict.fromkeys(row.gpu_uuid for row in device_rows)),
-                first_sample_time_unix=min(times),
-                last_sample_time_unix=max(times),
-                sample_times=tuple(sorted(times)),
-            )
-        )
-    return devices
-
-
-def _resolve_roles(
-    devices: list[ExpectedDevice],
-) -> tuple[dict[tuple[str, int], str], list[str]]:
-    """Map each expected device to its single worker role, or return {} and a conflict reason."""
-    roles: dict[tuple[str, int], str] = {}
-    for device in devices:
-        distinct = {assignment.worker_role for assignment in device.assignments}
-        if len(distinct) != 1:
-            return {}, ["conflicting_worker_roles"]
-        roles[device.key] = distinct.pop()
-    return roles, []
-
-
-def _resolve_het_groups(
-    devices: list[ExpectedDevice],
-) -> tuple[dict[str, int | None], list[str]]:
-    """Map each expected host to its single het group, or return {} and a conflict reason."""
-    groups: dict[str, int | None] = {}
-    for device in devices:
-        distinct = {assignment.het_group for assignment in device.assignments}
-        if len(distinct) != 1:
-            return {}, ["conflicting_het_groups"]
-        group = distinct.pop()
-        if device.hostname in groups and groups[device.hostname] != group:
-            return {}, ["conflicting_het_groups"]
-        groups[device.hostname] = group
-    return groups, []
-
-
-def _validate_devices(
-    expected: list[ExpectedDevice],
-    observed: list[ObservedDevice],
-) -> tuple[list[str], dict[tuple[str, int], str]]:
-    """Compare ``expected`` and ``observed`` devices and return the mismatch reasons and the role per device."""
-    reasons: list[str] = []
-    expected_keys = {device.key for device in expected}
-    observed_keys = {device.key for device in observed}
-
-    if not expected_keys or expected_keys - observed_keys:
-        reasons.append("expected_device_missing")
-    if observed_keys - expected_keys:
-        reasons.append("unexpected_device")
-    if any(len(device.gpu_uuids) != 1 for device in observed):
-        reasons.append("gpu_uuid_changed")
-    else:
-        uuids = [device.gpu_uuids[0] for device in observed]
-        if len(set(uuids)) != len(uuids):
-            reasons.append("gpu_uuid_changed")
-
-    roles, role_conflicts = _resolve_roles(expected)
-    _, group_conflicts = _resolve_het_groups(expected)
-    reasons.extend(role_conflicts)
-    reasons.extend(group_conflicts)
-    return list(_dedupe(reasons)), roles
-
-
-def _check_role_topology(
-    expected_devices: list[ExpectedDevice],
-    roles: dict[tuple[str, int], str],
-    expected_roles: dict[str, int],
-) -> list[str]:
-    """Exact role-count match against the workflow env; distinct het groups when present."""
-    failures: list[str] = []
-    counts: dict[str, int] = {}
-    for role in roles.values():
-        counts[role] = counts.get(role, 0) + 1
-
-    if set(counts) != set(expected_roles):
-        failures.append(f"expected roles {sorted(expected_roles)}, found {sorted(counts)}")
-    for role, count in sorted(expected_roles.items()):
-        if counts.get(role, 0) != count:
-            failures.append(f"expected {count} {role} GPUs, found {counts.get(role, 0)}")
-
-    groups, group_conflicts = _resolve_het_groups(expected_devices)
-    if group_conflicts:
-        return failures + [f"{reason} (topology)" for reason in group_conflicts]
-
-    per_role: dict[str, set] = {}
-    for device in expected_devices:
-        if device.key in roles:
-            per_role.setdefault(roles[device.key], set()).add(groups[device.hostname])
-
-    non_het_deployment = all(group is None for group in groups.values())
-
-    assigned: list[int] = []
-    for role, role_groups in sorted(per_role.items()):
-        if len(role_groups) != 1:
-            failures.append(
-                f"role {role} spans het groups {sorted(role_groups, key=str)}, expected exactly one"
-            )
-            continue
-        group = next(iter(role_groups))
-        if group is None:
-            if not non_het_deployment:
-                failures.append(
-                    f"role {role} has het group None while other devices report real het groups"
-                )
-            continue
-        if not isinstance(group, int) or isinstance(group, bool) or group < 0:
-            failures.append(f"role {role} has het group {group!r}, expected a non-negative integer")
-            continue
-        assigned.append(group)
-    if len(set(assigned)) != len(assigned):
-        failures.append("roles share a het group")
-    return failures
-
-
-@dataclass(frozen=True)
-class ParsedWindow:
-    relative_path: str
-    benchmark_type: str
-    concurrency: int
-    result_path: str
-    status: str
-    start_unix: float
-    end_unix: float | None
-    duration: float | None
-
-
-def _window_status_invariants_hold(status: str, end: Any, duration: Any, reason: Any) -> bool:
-    """Return whether ``end``, ``duration`` and ``reason`` are consistent with window ``status``."""
-    if status == WINDOW_STATUS_RUNNING:
-        return end is None and duration is None and reason is None
-    if status == "interrupted":
-        return end is None and duration is None and isinstance(reason, str) and bool(reason)
-    if not _is_finite(end) or not _is_finite(duration) or duration <= 0:
-        return False
-    if status == WINDOW_STATUS_COMPLETED:
-        return reason is None
-    return isinstance(reason, str) and bool(reason)
-
-
-def _parse_window(
-    path: Path, relative: str, result_root: Path
-) -> tuple[ParsedWindow | None, list[str]]:
-    """Parse the window JSON at ``path`` whose result must stay below ``result_root``.
-
-    Returns the window, or None with the reason codes when it is malformed.
-    """
-    try:
-        payload = json.loads(path.read_text())
-    except (OSError, ValueError):
-        return None, ["measurement_window_malformed"]
-    if not isinstance(payload, dict):
-        return None, ["measurement_window_malformed"]
-
-    status = payload.get("status")
-    concurrency = payload.get("concurrency")
-    benchmark_type = payload.get("benchmark_type")
-    start = payload.get("benchmark_start_time_unix")
-    if (
-        payload.get("schema_version") != SCHEMA_VERSION
-        or payload.get("clock_source") != CLOCK_SOURCE
-        or status not in _WINDOW_ALLOWED_STATUSES
-        or not isinstance(benchmark_type, str)
-        or not isinstance(concurrency, int)
-        or not _is_finite(start)
-    ):
-        return None, ["measurement_window_malformed"]
-
-    result_path = payload.get("result_path")
-    if not isinstance(result_path, str) or not _is_safe_relative_subpath(result_path):
-        return None, ["measurement_window_result_path_invalid"]
-    if not _stays_below(result_root, result_path) or Path(result_path).stem != path.stem:
-        return None, ["measurement_window_result_path_invalid"]
-
-    end = payload.get("benchmark_end_time_unix")
-    duration = payload.get("duration")
-    if not _window_status_invariants_hold(status, end, duration, payload.get("reason")):
-        return None, ["measurement_window_malformed"]
-
-    return (
-        ParsedWindow(
-            relative_path=relative,
-            benchmark_type=benchmark_type,
-            concurrency=concurrency,
-            result_path=result_path,
-            status=status,
-            start_unix=float(start),
-            end_unix=float(end) if end is not None else None,
-            duration=float(duration) if duration is not None else None,
-        ),
-        [],
-    )
-
-
-def _scan_windows(
-    windows_dir: Path,
-    result_root: Path,
-    artifact_errors: list[dict],
-) -> tuple[dict[tuple[str, int], ParsedWindow], set[tuple[str, int]]]:
-    """Parse every window file in ``windows_dir`` keyed by (type, concurrency), dropping duplicated keys.
-
-    Returns the windows and the duplicated keys, appending file problems to ``artifact_errors``.
-    """
-    parsed: dict[tuple[str, int], ParsedWindow] = {}
-    duplicates: set[tuple[str, int]] = set()
-    if not windows_dir.is_dir():
-        return parsed, duplicates
-
-    if not _stays_below(windows_dir.parent, WINDOWS_DIRNAME):
-        artifact_errors.append(
-            {
-                "path": WINDOWS_DIRNAME,
-                "reason_codes": ["measurement_window_artifact_path_invalid"],
-            }
-        )
-        return parsed, duplicates
-
-    for path in sorted(windows_dir.iterdir()):
-        relative = f"{WINDOWS_DIRNAME}/{path.name}"
-        if path.is_symlink() or not path.is_file():
-            artifact_errors.append(
-                {
-                    "path": relative,
-                    "reason_codes": ["measurement_window_artifact_path_invalid"],
-                }
-            )
-            continue
-
-        window, reasons = _parse_window(path, relative, result_root)
-        if window is None:
-            artifact_errors.append({"path": relative, "reason_codes": reasons})
-            continue
-
-        key = (window.benchmark_type, window.concurrency)
-        if key in parsed:
-            duplicates.add(key)
-            artifact_errors.append(
-                {
-                    "path": parsed[key].relative_path,
-                    "reason_codes": ["measurement_window_duplicate"],
-                }
-            )
-            artifact_errors.append(
-                {"path": relative, "reason_codes": ["measurement_window_duplicate"]}
-            )
-            continue
-        parsed[key] = window
-
-    for key in duplicates:
-        parsed.pop(key, None)
-    return parsed, duplicates
-
-
-def _check_window_result(window: ParsedWindow, result_root: Path) -> list[str]:
-    """Return reasons the window's result JSON under ``result_root`` is missing or disagrees with ``window``."""
-    result_file = result_root / window.result_path
-    if not result_file.is_file():
-        return ["measurement_window_result_missing"]
-    try:
-        result = json.loads(result_file.read_text())
-    except (OSError, ValueError):
-        return ["measurement_window_result_missing"]
-    if not isinstance(result, dict):
-        return ["measurement_window_result_mismatch"]
-
-    if (
-        result.get("benchmark_start_time_unix") != window.start_unix
-        or result.get("benchmark_end_time_unix") != window.end_unix
-        or result.get("duration") != window.duration
-    ):
-        return ["measurement_window_result_mismatch"]
-
-    wall = window.end_unix - window.start_unix
-    tolerance = max(_CLOCK_TOLERANCE_SECONDS, _CLOCK_TOLERANCE_FRACTION * window.duration)
-    if abs(wall - window.duration) > tolerance:
-        return ["measurement_window_clock_mismatch"]
-    return []
-
-
-def _check_coverage(
-    start: float,
-    end: float,
-    expected_device_keys: set[tuple[str, int]],
-    observed_devices: list[ObservedDevice],
-) -> tuple[dict[str, float], list[str]]:
-    """Return the largest sample gap per expected device across ``start``..``end`` and the coverage reasons."""
-    by_key = {device.key: device for device in observed_devices}
-    gaps: dict[str, float] = {}
-    reasons: list[str] = []
-
-    for key in sorted(expected_device_keys):
-        device = by_key.get(key)
-        if device is None:
-            reasons.append("measurement_window_not_bracketed")
-            continue
-        if len(device.gpu_uuids) != 1:
-            reasons.append("gpu_uuid_changed")
-            continue
-        sequence = _bracketing_sequence(device.sample_times, start, end)
-        if sequence is None:
-            reasons.append("measurement_window_not_bracketed")
-            continue
-        largest = max(
-            (later - earlier for earlier, later in itertools.pairwise(sequence)),
-            default=0.0,
-        )
-        gaps[f"{device.hostname}/{device.gpu_uuids[0]}"] = largest
-        if largest > MAX_SAMPLE_GAP_SECONDS:
-            reasons.append("sample_gap_exceeded")
-
-    return gaps, reasons
-
-
-def _validate_expected_windows(
-    *,
-    power_dir: Path,
-    result_root: Path,
-    expected_windows: list[ExpectedWindow],
-    expected_device_keys: set[tuple[str, int]],
-    observed_devices: list[ObservedDevice],
-    artifact_errors: list[dict],
-) -> tuple[list[dict], dict[tuple[str, int], ParsedWindow]]:
-    """Mirror the producer's per-expected-window audit rows exactly."""
-    parsed, duplicates = _scan_windows(power_dir / WINDOWS_DIRNAME, result_root, artifact_errors)
-    expected_keys = {window.key for window in expected_windows}
-
-    for key, window in sorted(parsed.items()):
-        if key not in expected_keys:
-            artifact_errors.append(
-                {
-                    "path": window.relative_path,
-                    "reason_codes": ["measurement_window_unexpected"],
-                }
-            )
-
-    validations: list[dict] = []
-    for expected in expected_windows:
-        window = parsed.get(expected.key)
-        if window is None:
-            reasons = (
-                ["measurement_window_duplicate"]
-                if expected.key in duplicates
-                else ["measurement_window_missing"]
-            )
-            validations.append(
-                {
-                    "benchmark_type": expected.benchmark_type,
-                    "concurrency": expected.concurrency,
-                    "window_file": None,
-                    "power_coverage_valid": False,
-                    "reason_codes": reasons,
-                    "per_device_max_sample_gap_seconds": {},
-                }
-            )
-            continue
-
-        reasons = []
-        if window.status != WINDOW_STATUS_COMPLETED:
-            reasons.append("measurement_window_incomplete")
-        else:
-            reasons.extend(_check_window_result(window, result_root))
-
-        gaps: dict[str, float] = {}
-        if not reasons:
-            gaps, coverage_reasons = _check_coverage(
-                window.start_unix,
-                window.end_unix,
-                expected_device_keys,
-                observed_devices,
-            )
-            reasons.extend(coverage_reasons)
-            if coverage_reasons:
-                gaps = {}
-
-        validations.append(
-            {
-                "benchmark_type": expected.benchmark_type,
-                "concurrency": expected.concurrency,
-                "window_file": window.relative_path,
-                "power_coverage_valid": not reasons,
-                "reason_codes": list(_dedupe(reasons)),
-                "per_device_max_sample_gap_seconds": gaps,
-            }
-        )
-    return validations, parsed
-
-
-def _check_stored_evidence(
-    manifest: dict,
-    expected_devices: list[ExpectedDevice],
-    expected_windows: list[ExpectedWindow],
-    rows: tuple[SampleRow, ...],
-    observed: list[ObservedDevice],
-    validations: list[dict],
-    artifact_errors: list[dict],
-) -> list[str]:
-    """Return mismatches between the ``manifest``'s stored evidence and the values recomputed from disk."""
-    failures: list[str] = []
-
-    stored_rows = manifest.get("sample_row_count")
-    if stored_rows != len(rows):
-        failures.append(f"sample_row_count is {stored_rows!r}, disk has {len(rows)} rows")
-
-    stored_scrapes = manifest.get("scrape_count")
-    if rows:
-        least = max(row.scrape_seq for row in rows) + 1
-        if (
-            not isinstance(stored_scrapes, int)
-            or isinstance(stored_scrapes, bool)
-            or stored_scrapes < least
-        ):
-            failures.append(f"scrape_count is {stored_scrapes!r}, disk needs at least {least}")
-
-    if not observed:
-        failures.append("observed_devices is empty")
-    if manifest.get("observed_devices") != [device.to_dict() for device in observed]:
-        failures.append("observed_devices does not match the devices derived from samples.csv")
-    if manifest.get("window_validations") != validations:
-        failures.append("window_validations does not match the recomputed window audit")
-    if manifest.get("artifact_errors") != artifact_errors:
-        failures.append("artifact_errors does not match the recomputed artifact scan")
-
-    for label, keys in (
-        ("expected_devices", [device.key for device in expected_devices]),
-        ("expected_windows", [window.key for window in expected_windows]),
-    ):
-        if len(set(keys)) != len(keys):
-            failures.append(f"{label} contains duplicate keys")
-
-    clock_sync_failures = manifest.get("clock_sync_failures", [])
-    if not isinstance(clock_sync_failures, list) or not all(
-        isinstance(node, str) for node in clock_sync_failures
-    ):
-        failures.append("clock_sync_failures is not a list of strings")
-    elif clock_sync_failures:
-        failures.append(
-            "clock_sync_unverified: "
-            + ", ".join(clock_sync_failures)
-            + " did not prove NTP synchronisation"
-        )
-
-    return failures
 
 
 @dataclass
@@ -994,7 +174,7 @@ def validate_and_integrate(
         server_gpu_uuids=server_gpu_uuids,
     )
     window = None
-    if audit.window is not None and _window_contract_holds(audit.window, audit.window_validations):
+    if audit.window is not None and window_contract_holds(audit.window, audit.window_validations):
         window = (audit.window["start_time_unix"], audit.window["end_time_unix"])
     audit.cpu = validate_cpu_leg(
         power_dir / CPU_DIRNAME,
@@ -1018,27 +198,104 @@ def _validate_gpu_leg(
     service_gpus: dict[str, int],
     server_gpu_uuids: Sequence[str] | None,
 ) -> MultinodePowerAudit:
-    audit = MultinodePowerAudit(
-        expected_producer_git_commit=expected_producer_sha,
-    )
+    """Re-validate the GPU package and, when it and the bound window hold, integrate energy."""
+    audit = MultinodePowerAudit(expected_producer_git_commit=expected_producer_sha)
+    manifest = _read_manifest(audit, power_dir)
+    if manifest is None:
+        return audit
+    _check_producer(audit, manifest, expected_producer_sha)
+    try:
+        expected_devices = parse_expected_devices(manifest, (*WORKER_ROLES, *service_gpus))
+        expected_windows = parse_expected_windows(manifest)
+    except (AttributeError, KeyError, TypeError, ValueError) as exc:
+        _add_reason(audit, "manifest_malformed", f"manifest malformed: {exc!r}")
+        audit.recomputed_publication_valid = False
+        return audit
+    audit.expected_worker_hosts = tuple(sorted({device.hostname for device in expected_devices}))
 
-    if not power_dir.is_dir():
-        _add_reason(audit, "power_artifacts_missing", f"power dir missing: {power_dir}")
+    rows, observed, roles, parsed_windows = _recompute_package(
+        audit, manifest, power_dir, logs_root, expected_devices, expected_windows
+    )
+    engine_gpus = (("prefill", prefill_gpus), ("decode", decode_gpus), ("agg", aggregate_gpus))
+    expected_roles = {role: count for role, count in engine_gpus if count > 0}
+    topology_valid = _check_topology_env(
+        audit, expected_devices, roles, expected_roles, service_gpus
+    )
+    uuid_label = _record_gpu_identity(audit, expected_devices, observed, roles, server_gpu_uuids)
+    window = _select_window_for_result(
+        audit, parsed_windows, logs_root, bench_result_path, benchmark
+    )
+    if (
+        not audit.package_integrity_valid
+        or not topology_valid
+        or window is None
+        or benchmark is None
+        or not any(
+            validation["benchmark_type"] == window.benchmark_type
+            and validation["concurrency"] == window.concurrency
+            and validation["power_coverage_valid"]
+            for validation in audit.window_validations
+        )
+    ):
         return audit
 
+    per_key_samples: dict[tuple[str, int], list[tuple[float, float]]] = {}
+    for row in rows:
+        per_key_samples.setdefault((row.hostname, row.gpu_index), []).append(
+            (row.timestamp_unix, row.power_w)
+        )
+    curves = [sorted(per_key_samples.get(device.key, [])) for device in expected_devices]
+    sample_times = {device.key: device.sample_times for device in observed}
+    role_energy = {"prefill": 0.0, "decode": 0.0}
+    for device, curve in zip(expected_devices, curves, strict=True):
+        label = uuid_label[device.key]
+        energy = _integrate_device(curve, start_unix=window.start_unix, end_unix=window.end_unix)
+        audit.per_gpu_energy_j[label] = energy
+        role = roles.get(device.key)
+        if role in role_energy:
+            role_energy[role] += energy
+        audit.per_gpu_max_sample_gap_s[label] = max_sample_gap(
+            sample_times[device.key], window.start_unix, window.end_unix
+        )
+    metrics = _window_metrics(
+        audit.per_gpu_energy_j, curves, window, benchmark, role_energy, prefill_gpus, decode_gpus
+    )
+    non_finite = sorted(key for key, value in metrics.items() if not math.isfinite(value))
+    if non_finite:
+        _add_reason(audit, "non_finite_power_metric", f"non-finite: {', '.join(non_finite)}")
+        return audit
+    audit.window_metrics = metrics
+    audit.window_power_valid = True
+    if not audit.reasons:
+        audit.metrics = metrics
+        audit.power_valid = True
+    return audit
+
+
+def _read_manifest(audit: MultinodePowerAudit, power_dir: Path) -> dict | None:
+    """Return the package manifest under ``power_dir``, or None after recording why it is unusable."""
+    if not power_dir.is_dir():
+        _add_reason(audit, "power_artifacts_missing", f"power dir missing: {power_dir}")
+        return None
     manifest_path = power_dir / MANIFEST_FILENAME
     if not manifest_path.is_file():
         _add_reason(audit, "manifest_missing", f"manifest missing: {manifest_path}")
-        return audit
+        return None
     try:
         manifest = json.loads(manifest_path.read_text())
     except (OSError, ValueError) as exc:
         _add_reason(audit, "manifest_malformed", f"manifest unreadable: {exc}")
-        return audit
+        return None
     if not isinstance(manifest, dict):
         _add_reason(audit, "manifest_malformed", "manifest is not an object")
-        return audit
+        return None
+    return manifest
 
+
+def _check_producer(
+    audit: MultinodePowerAudit, manifest: dict, expected_producer_sha: str | None
+) -> None:
+    """Record the producer's stored verdict and provenance, and require the pinned producer."""
     stored_valid = manifest.get("publication_valid")
     audit.stored_publication_valid = stored_valid if isinstance(stored_valid, bool) else None
     commit = manifest.get("producer_git_commit")
@@ -1060,26 +317,33 @@ def _validate_gpu_leg(
             f"producer_git_commit {audit.producer_git_commit!r} != expected {expected_producer_sha!r}",
         )
 
-    recompute_failures: list[str] = _check_wire_contract(manifest)
 
-    try:
-        expected_devices = _parse_expected_devices(manifest, (*WORKER_ROLES, *service_gpus))
-        expected_windows = _parse_expected_windows(manifest)
-    except (AttributeError, KeyError, TypeError, ValueError) as exc:
-        _add_reason(audit, "manifest_malformed", f"manifest malformed: {exc!r}")
-        audit.recomputed_publication_valid = False
-        return audit
-    audit.expected_worker_hosts = tuple(sorted({device.hostname for device in expected_devices}))
+def _recompute_package(
+    audit: MultinodePowerAudit,
+    manifest: dict,
+    power_dir: Path,
+    logs_root: Path,
+    expected_devices: list[ExpectedDevice],
+    expected_windows: list[ExpectedWindow],
+) -> tuple[
+    tuple[SampleRow, ...],
+    list[ObservedDevice],
+    dict[tuple[str, int], str],
+    dict[tuple[str, int], ParsedWindow],
+]:
+    """Recompute the publication verdict from the package bytes and cross-check the stored one.
 
+    Returns the sample rows, the devices they show, the role per expected device and the windows.
+    """
+    recompute_failures = check_wire_contract(manifest)
     rows, sample_reasons = read_samples(power_dir / SAMPLES_FILENAME)
     recompute_failures += [f"{reason} in {SAMPLES_FILENAME}" for reason in sample_reasons]
-
     observed = derive_observed_devices(rows)
-    device_reasons, roles = _validate_devices(expected_devices, observed)
+    device_reasons, roles = validate_devices(expected_devices, observed)
     recompute_failures += [f"{reason} (device identity/topology)" for reason in device_reasons]
 
     artifact_errors: list[dict] = []
-    validations, parsed_windows = _validate_expected_windows(
+    validations, parsed_windows = validate_expected_windows(
         power_dir=power_dir,
         result_root=logs_root,
         expected_windows=expected_windows,
@@ -1100,54 +364,49 @@ def _validate_gpu_leg(
         for error in artifact_errors
         for reason in error["reason_codes"]
     ]
-    recompute_failures += _check_stored_evidence(
-        manifest,
-        expected_devices,
-        expected_windows,
-        rows,
-        observed,
-        validations,
-        artifact_errors,
+    recompute_failures += check_stored_evidence(
+        manifest, expected_devices, expected_windows, rows, observed, validations, artifact_errors
     )
 
-    audit.recomputed_publication_valid = not (recompute_failures or window_failures)
+    stored = audit.stored_publication_valid
+    recomputed = audit.recomputed_publication_valid = not (recompute_failures or window_failures)
     audit.package_integrity_valid = (
-        not recompute_failures
-        and not audit.reasons
-        and audit.stored_publication_valid == audit.recomputed_publication_valid
+        not recompute_failures and not audit.reasons and stored == recomputed
     )
     audit.failures.extend(recompute_failures + window_failures)
     if recompute_failures or window_failures:
         _append_reason(audit.reasons, "package_recompute_invalid")
+    if stored != recomputed:
+        _add_reason(
+            audit,
+            "producer_verdict_mismatch",
+            f"stored publication_valid={stored!r}, recomputed={recomputed!r}",
+        )
+    elif stored is not True:
+        _add_reason(audit, "package_recompute_invalid", "stored and recomputed both invalid")
+    return rows, observed, roles, parsed_windows
 
-    if audit.stored_publication_valid is not True or (
-        audit.stored_publication_valid != audit.recomputed_publication_valid
-    ):
-        if audit.stored_publication_valid != audit.recomputed_publication_valid:
-            _add_reason(
-                audit,
-                "producer_verdict_mismatch",
-                f"stored publication_valid={audit.stored_publication_valid!r}, "
-                f"recomputed={audit.recomputed_publication_valid!r}",
-            )
-        elif audit.stored_publication_valid is not True:
-            _add_reason(audit, "package_recompute_invalid", "stored and recomputed both invalid")
 
-    expected_roles = {}
+def _check_topology_env(
+    audit: MultinodePowerAudit,
+    expected_devices: list[ExpectedDevice],
+    roles: dict[tuple[str, int], str],
+    expected_roles: dict[str, int],
+    service_gpus: dict[str, int],
+) -> bool:
+    """Check the workflow's engine role and service GPU counts against the package topology.
+
+    ``expected_roles`` holds the engine roles with GPUs. Returns whether the counts match,
+    recording each mismatch on ``audit``.
+    """
     topology_valid = True
-    if aggregate_gpus > 0 and (prefill_gpus > 0 or decode_gpus > 0):
+    if "agg" in expected_roles and ("prefill" in expected_roles or "decode" in expected_roles):
         topology_valid = False
         _add_reason(
             audit,
             "topology_env_mismatch",
             "aggregate GPUs cannot be combined with prefill/decode GPUs",
         )
-    if prefill_gpus > 0:
-        expected_roles["prefill"] = prefill_gpus
-    if decode_gpus > 0:
-        expected_roles["decode"] = decode_gpus
-    if aggregate_gpus > 0:
-        expected_roles["agg"] = aggregate_gpus
     if service_gpus and expected_roles:
         topology_valid = False
         _add_reason(
@@ -1161,18 +420,31 @@ def _validate_gpu_leg(
             _add_reason(audit, "topology_env_mismatch", f"invalid service role {service!r}")
         expected_roles[service] = count
     if not expected_roles:
-        topology_valid = False
         _add_reason(
             audit,
             "topology_env_mismatch",
             "prefill, decode, aggregate and service GPU counts are all zero",
         )
-    elif roles:
-        topology_failures = _check_role_topology(expected_devices, roles, expected_roles)
+        return False
+    if roles:
+        topology_failures = check_role_topology(expected_devices, roles, expected_roles)
         topology_valid = topology_valid and not topology_failures
         for failure in topology_failures:
             _add_reason(audit, "topology_env_mismatch", failure)
+    return topology_valid
 
+
+def _record_gpu_identity(
+    audit: MultinodePowerAudit,
+    expected_devices: list[ExpectedDevice],
+    observed: list[ObservedDevice],
+    roles: dict[tuple[str, int], str],
+    server_gpu_uuids: Sequence[str] | None,
+) -> dict[tuple[str, int], str]:
+    """Record GPU counts, roles and worker indices, and check the server's GPU UUIDs.
+
+    Returns the ``host/uuid`` label of each observed device that kept one UUID.
+    """
     audit.expected_gpu_count = len(expected_devices)
     audit.observed_gpu_count = len(observed)
     uuid_label = {
@@ -1200,106 +472,54 @@ def _validate_gpu_leg(
                 "server_power_gpu_mismatch",
                 "server GPU UUIDs differ from native power samples",
             )
+    return uuid_label
 
-    window = _select_window_for_result(
-        audit, parsed_windows, logs_root, bench_result_path, benchmark
-    )
-    if (
-        not audit.package_integrity_valid
-        or not topology_valid
-        or window is None
-        or benchmark is None
-        or not any(
-            validation["benchmark_type"] == window.benchmark_type
-            and validation["concurrency"] == window.concurrency
-            and validation["power_coverage_valid"]
-            for validation in validations
-        )
-    ):
-        return audit
 
-    per_key_samples: dict[tuple[str, int], list[tuple[float, float]]] = {}
-    for row in rows:
-        per_key_samples.setdefault((row.hostname, row.gpu_index), []).append(
-            (row.timestamp_unix, row.power_w)
-        )
-    by_key = {device.key: device for device in observed}
-    per_gpu_energy: dict[str, float] = {}
-    per_gpu_gap: dict[str, float] = {}
-    role_energy: dict[str, float] = {"prefill": 0.0, "decode": 0.0}
-    for device in expected_devices:
-        samples = sorted(per_key_samples.get(device.key, []))
-        label = uuid_label[device.key]
-        energy = _integrate_device(samples, start_unix=window.start_unix, end_unix=window.end_unix)
-        per_gpu_energy[label] = energy
-        role = roles.get(device.key)
-        if role in role_energy:
-            role_energy[role] += energy
-        sequence = _bracketing_sequence(
-            by_key[device.key].sample_times, window.start_unix, window.end_unix
-        )
-        per_gpu_gap[label] = max(
-            (later - earlier for earlier, later in itertools.pairwise(sequence)),
-            default=0.0,
-        )
-
-    audit.per_gpu_energy_j = per_gpu_energy
-    audit.per_gpu_max_sample_gap_s = per_gpu_gap
-
+def _window_metrics(
+    per_gpu_energy_j: dict[str, float],
+    curves: list[list[tuple[float, float]]],
+    window: ParsedWindow,
+    benchmark: BenchmarkData,
+    role_energy: dict[str, float],
+    prefill_gpus: int,
+    decode_gpus: int,
+) -> dict[str, float]:
+    """The whole-deployment and role power metrics of one integrated window."""
     duration_s = window.end_unix - window.start_unix
-    total_energy = sum(per_gpu_energy.values())
-    total_tokens = benchmark.total_input_tokens + benchmark.total_output_tokens
-    device_samples = [sorted(per_key_samples[device.key]) for device in expected_devices]
+    gpu_count = len(curves)
+    total_energy = sum(per_gpu_energy_j.values())
     p75_total = _percentile_total_power(
-        device_samples,
-        start_unix=window.start_unix,
-        end_unix=window.end_unix,
-        quantile=0.75,
+        curves, start_unix=window.start_unix, end_unix=window.end_unix, quantile=0.75
     )
     p90_total = _percentile_total_power(
-        device_samples,
-        start_unix=window.start_unix,
-        end_unix=window.end_unix,
-        quantile=0.9,
+        curves, start_unix=window.start_unix, end_unix=window.end_unix, quantile=0.9
     )
     metrics = {
-        "avg_power_w": total_energy / duration_s / len(expected_devices),
-        "p75_power_w": p75_total / len(expected_devices),
+        "avg_power_w": total_energy / duration_s / gpu_count,
+        "p75_power_w": p75_total / gpu_count,
         "p75_total_gpu_power_w": p75_total,
-        "p90_power_w": p90_total / len(expected_devices),
+        "p90_power_w": p90_total / gpu_count,
         "p90_total_gpu_power_w": p90_total,
         "avg_total_gpu_power_w": total_energy / duration_s,
         "total_gpu_energy_j": total_energy,
         "joules_per_successful_query": total_energy / benchmark.completed,
     }
     if benchmark.per_token:
+        total_tokens = benchmark.total_input_tokens + benchmark.total_output_tokens
         metrics.update(
             joules_per_input_token=total_energy / benchmark.total_input_tokens,
             joules_per_output_token=total_energy / benchmark.total_output_tokens,
             joules_per_total_token=total_energy / total_tokens,
         )
-    if prefill_gpus > 0:
-        metrics["prefill_gpu_energy_j"] = role_energy["prefill"]
-        metrics["prefill_avg_power_w"] = role_energy["prefill"] / duration_s / prefill_gpus
-        metrics["prefill_joules_per_input_token"] = (
-            role_energy["prefill"] / benchmark.total_input_tokens
-        )
-    if decode_gpus > 0:
-        metrics["decode_gpu_energy_j"] = role_energy["decode"]
-        metrics["decode_avg_power_w"] = role_energy["decode"] / duration_s / decode_gpus
-        metrics["decode_joules_per_output_token"] = (
-            role_energy["decode"] / benchmark.total_output_tokens
-        )
-    non_finite = sorted(key for key, value in metrics.items() if not math.isfinite(value))
-    if non_finite:
-        _add_reason(audit, "non_finite_power_metric", f"non-finite: {', '.join(non_finite)}")
-        return audit
-    audit.window_metrics = metrics
-    audit.window_power_valid = True
-    if not audit.reasons:
-        audit.metrics = metrics
-        audit.power_valid = True
-    return audit
+    for role, role_gpus, role_tokens, per_token_key in (
+        ("prefill", prefill_gpus, benchmark.total_input_tokens, "prefill_joules_per_input_token"),
+        ("decode", decode_gpus, benchmark.total_output_tokens, "decode_joules_per_output_token"),
+    ):
+        if role_gpus > 0:
+            metrics[f"{role}_gpu_energy_j"] = role_energy[role]
+            metrics[f"{role}_avg_power_w"] = role_energy[role] / duration_s / role_gpus
+            metrics[per_token_key] = role_energy[role] / role_tokens
+    return metrics
 
 
 def _select_window_for_result(
@@ -1374,30 +594,6 @@ def _select_window_for_result(
     return window
 
 
-# Per-window audit codes that describe GPU sample coverage rather than the
-# window's own contract (srt-slurm power/windows.py _check_coverage); the
-# CPU-side leg re-checks its own coverage.
-_GPU_COVERAGE_REASONS = frozenset(
-    {
-        "measurement_window_not_bracketed",
-        "sample_gap_exceeded",
-        "gpu_uuid_changed",
-        "sample_loss_exceeded",
-    }
-)
-
-
-def _window_contract_holds(window: dict, validations: list[dict]) -> bool:
-    """True when the bound window passed every check that is not GPU coverage."""
-    for validation in validations:
-        if (validation["benchmark_type"], validation["concurrency"]) == (
-            window["benchmark_type"],
-            window["concurrency"],
-        ):
-            return all(reason in _GPU_COVERAGE_REASONS for reason in validation["reason_codes"])
-    return False
-
-
 def _host_workers(audit: MultinodePowerAudit) -> list[dict]:
     """Project validated device energy onto one entry per worker per physical host.
 
@@ -1438,7 +634,7 @@ def _patch_agg(agg_path: Path, audit: MultinodePowerAudit) -> None:
     data = with_power_metrics(
         data,
         schema_version=POWER_METRIC_SCHEMA_VERSION,
-        metric_keys=_ALL_POWER_METRIC_KEYS,
+        metric_keys=ALL_POWER_METRIC_KEYS,
         power_valid=audit.power_valid,
         metrics=audit.metrics,
         cpu_power_valid=None if cpu is None else cpu.valid,

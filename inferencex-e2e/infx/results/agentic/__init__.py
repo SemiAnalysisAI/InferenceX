@@ -140,23 +140,10 @@ def _gpu_shape(env: Mapping[str, str]) -> tuple[dict[str, Any], int, int, int, s
         return fields, _required_gpu_count(env, "GPU_COUNT"), tp, ep, dp_attention
 
     prefill_num_workers = _env_int(env, "PREFILL_NUM_WORKERS")
-    prefill = Parallelism(
-        tp=_env_int(env, "PREFILL_TP"),
-        pp=_env_int(env, "PREFILL_PP_SIZE", 1),
-        dcp_size=_env_int(env, "PREFILL_DCP_SIZE", 1),
-        pcp_size=_env_int(env, "PREFILL_PCP_SIZE", 1),
-        dwdp_size=_env_int(env, "PREFILL_DWDP_SIZE", 1),
-        ep=_env_int(env, "PREFILL_EP", 1),
-    )
+    prefill = _role_parallelism(env, "PREFILL", with_dwdp=True)
     prefill_dp_attention = env.get("PREFILL_DP_ATTN", "false")
     decode_num_workers = _env_int(env, "DECODE_NUM_WORKERS")
-    decode = Parallelism(
-        tp=_env_int(env, "DECODE_TP"),
-        pp=_env_int(env, "DECODE_PP_SIZE", 1),
-        dcp_size=_env_int(env, "DECODE_DCP_SIZE", 1),
-        pcp_size=_env_int(env, "DECODE_PCP_SIZE", 1),
-        ep=_env_int(env, "DECODE_EP", 1),
-    )
+    decode = _role_parallelism(env, "DECODE", with_dwdp=False)
     decode_dp_attention = env.get("DECODE_DP_ATTN", "false")
     validate_parallelism(prefill, decode, error_type=SystemExit)
     prefill_hardware = env.get("PREFILL_HARDWARE", "")
@@ -186,6 +173,19 @@ def _gpu_shape(env: Mapping[str, str]) -> tuple[dict[str, Any], int, int, int, s
         fields["prefill_hw"] = prefill_hardware
         fields["decode_hw"] = decode_hardware
     return fields, num_gpus, tp, ep, dp_attention
+
+
+def _role_parallelism(env: Mapping[str, str], role: str, *, with_dwdp: bool) -> Parallelism:
+    """Read one disaggregated role's parallelism from its ``<role>_*`` variables."""
+    sizes = {
+        "tp": _env_int(env, f"{role}_TP"),
+        "pp": _env_int(env, f"{role}_PP_SIZE", 1),
+        "dcp_size": _env_int(env, f"{role}_DCP_SIZE", 1),
+        "pcp_size": _env_int(env, f"{role}_PCP_SIZE", 1),
+    }
+    if with_dwdp:
+        sizes["dwdp_size"] = _env_int(env, f"{role}_DWDP_SIZE", 1)
+    return Parallelism(**sizes, ep=_env_int(env, f"{role}_EP", 1))
 
 
 def build_result(
@@ -270,7 +270,7 @@ def build_result(
             agg["dataset"] = dataset
 
     request_flat, request_nested = compute_request_metrics(records, aggregate, traces=traces)
-    _, server_nested, warnings = compute_server_metrics(
+    server_nested, warnings = compute_server_metrics(
         server_metrics,
         framework=framework,
         records=records,

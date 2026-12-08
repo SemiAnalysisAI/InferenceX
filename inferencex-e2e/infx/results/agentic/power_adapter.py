@@ -17,15 +17,16 @@ from typing import Any
 
 from infx.results.agentic.request_metrics import extract_per_record_ints
 from infx.results.power import (
-    ALL_POWER_METRIC_KEYS as _ALL_POWER_METRIC_KEYS,
+    ALL_POWER_METRIC_KEYS,
     POWER_METRIC_SCHEMA_VERSION,
     with_power_metrics,
 )
 from infx.results.power.audit import audit_summary
 from infx.results.power.common import _write_json_atomic
-from infx.results.power.multinode import WINDOWS_DIRNAME, run as run_multinode_power
+from infx.results.power.multinode import run as run_multinode_power
+from infx.results.power.package import WINDOWS_DIRNAME
 
-from .artifacts import load_aggregate, load_records, resolve_artifact_dir
+from .artifacts import find_artifact_dir, load_aggregate, load_records
 
 _UTC_OFFSET_RE = re.compile(r"^([+-])(\d{2}):?(\d{2})$")
 _COMMIT_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
@@ -76,7 +77,7 @@ def build_power_window(
     result_dir: Path,
 ) -> tuple[dict[str, int | float] | None, list[str]]:
     """Build a strict benchmark window from successful profiling requests."""
-    artifact_dir = resolve_artifact_dir(result_dir)
+    artifact_dir = find_artifact_dir(result_dir / "aiperf_artifacts", "profile_export.jsonl")
     aggregate_path = artifact_dir / "profile_export_aiperf.json"
     records_path = artifact_dir / "profile_export.jsonl"
     if not aggregate_path.is_file() or not records_path.is_file():
@@ -193,7 +194,6 @@ def _multinode_window_contract(
 
 
 def _window_payload(
-    *,
     result_path: Path,
     concurrency: int,
     status: str,
@@ -247,14 +247,7 @@ def write_multinode_power_window(
         )
 
     if opening:
-        payload = _window_payload(
-            result_path=result_path,
-            concurrency=concurrency,
-            status="running",
-            start=time.time(),
-            end=None,
-            duration=None,
-        )
+        payload = _window_payload(result_path, concurrency, "running", time.time(), None, None)
         try:
             _write_json_atomic(formal_window, payload)
         except OSError as exc:
@@ -277,14 +270,10 @@ def write_multinode_power_window(
             fatal=require_power,
         )
     formal_result_payload = {"max_concurrency": concurrency, **boundary}
-    completed = _window_payload(
-        result_path=result_path,
-        concurrency=concurrency,
-        status="completed",
-        start=float(boundary["benchmark_start_time_unix"]),
-        end=float(boundary["benchmark_end_time_unix"]),
-        duration=float(boundary["duration"]),
-    )
+    start = float(boundary["benchmark_start_time_unix"])
+    end = float(boundary["benchmark_end_time_unix"])
+    duration = float(boundary["duration"])
+    completed = _window_payload(result_path, concurrency, "completed", start, end, duration)
     try:
         _write_json_atomic(formal_result, formal_result_payload)
         _write_json_atomic(formal_window, completed)
@@ -309,7 +298,7 @@ def _record_multinode_adapter_failure(
             raise ValueError("AgentX aggregate must be a JSON object")
         aggregate = with_power_metrics(
             aggregate,
-            metric_keys=_ALL_POWER_METRIC_KEYS,
+            metric_keys=ALL_POWER_METRIC_KEYS,
             schema_version=POWER_METRIC_SCHEMA_VERSION,
             power_valid=False,
             metrics={},
@@ -329,6 +318,18 @@ def _write_multinode_failure_validation(validation_result: Path, reasons: list[s
             "window_source": "aiperf_multinode_custom_benchmark",
         },
     )
+
+
+def _record_failure(agg_result: Path, validation_result: Path, reasons: list[str]) -> bool:
+    """Record ``reasons`` as the point's power verdict. Report and return False when that fails."""
+    try:
+        _record_multinode_adapter_failure(
+            agg_result=agg_result, validation_result=validation_result, reasons=reasons
+        )
+    except (OSError, json.JSONDecodeError, ValueError) as exc:
+        print(f"[agentx_power] Failed to record multinode adapter failure: {exc}", file=sys.stderr)
+        return False
+    return True
 
 
 def _formal_result_for_directory(result_dir: Path) -> Path | None:
@@ -391,10 +392,8 @@ def run_native_agentic_power(
         aggregate = json.loads(agg_result.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         aggregate = None
-        reasons.append("agentic_aggregate_invalid")
     if not isinstance(aggregate, dict):
-        if not reasons:
-            reasons.append("agentic_aggregate_invalid")
+        reasons.append("agentic_aggregate_invalid")
         aggregate = {}
 
     topology = _power_topology(aggregate)
@@ -410,25 +409,13 @@ def run_native_agentic_power(
     if _COMMIT_SHA_RE.fullmatch(expected_producer_sha) is None:
         reasons.append("expected_producer_sha_invalid")
 
-    if reasons:
-        try:
-            _record_multinode_adapter_failure(
-                agg_result=agg_result,
-                validation_result=validation_result,
-                reasons=reasons,
-            )
-        except (OSError, json.JSONDecodeError, ValueError) as exc:
-            print(
-                f"[agentx_power] Failed to record multinode adapter failure: {exc}",
-                file=sys.stderr,
-            )
+    if topology is None or bench_result is None or reasons:
+        _record_failure(agg_result, validation_result, reasons)
         status = _fail_multinode_adapter(
             "Multinode AgentX power adaptation failed: " + ", ".join(reasons),
             fatal=require_power,
         )
     else:
-        assert topology is not None  # noqa: S101
-        assert bench_result is not None  # noqa: S101
         prefill_gpus, decode_gpus, aggregate_gpus = topology
         status = run_multinode_power(
             power_dir=power_dir,
@@ -482,17 +469,7 @@ def main() -> int:
             parser.error("--agg-result is required with --multinode-contract-missing")
         validation_result = args.result_dir / "power_validation.json"
         reasons = ["multinode_power_contract_missing"]
-        try:
-            _record_multinode_adapter_failure(
-                agg_result=args.agg_result,
-                validation_result=validation_result,
-                reasons=reasons,
-            )
-        except (OSError, json.JSONDecodeError, ValueError) as exc:
-            print(
-                f"[agentx_power] Failed to record multinode adapter failure: {exc}",
-                file=sys.stderr,
-            )
+        if not _record_failure(args.agg_result, validation_result, reasons):
             try:
                 _write_multinode_failure_validation(validation_result, reasons)
             except (OSError, ValueError) as validation_exc:
