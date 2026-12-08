@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import fnmatch
 import os
-import re
 import shutil
 import sys
 import tarfile
@@ -17,7 +16,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from infx.launch import proc
-from infx.results.result_filename import point_filename
+from infx.point import point_filename, srt_result_fields
 
 if TYPE_CHECKING:
     from infx.launch.backends.base import JobStatus
@@ -54,19 +53,6 @@ def copy_to_workspace(source: Path, destination: Path) -> None:
     _say(f"Copied {source.name} to {destination}")
 
 
-_POINT_FIELDS = (
-    re.compile(r"results_concurrency_([0-9]*)_gpus_"),
-    re.compile(r"_gpus_([0-9]+)"),
-    re.compile(r"_ctx_([0-9]*)_gen_"),
-    re.compile(r"_gen_([0-9]*)\.json"),
-)
-
-
-def _point_fields(filename: str) -> list[str]:
-    """Return the concurrency, GPU, ctx and gen fields of a result filename, blank if absent."""
-    return [match.group(1) if (match := p.search(filename)) else "" for p in _POINT_FIELDS]
-
-
 def _result_subdirs(logs_dir: Path) -> list[Path]:
     """``logs_dir`` and its subdirectories named ``*isl*osl*``, sorted; no symlinks."""
     if not logs_dir.exists():
@@ -93,7 +79,7 @@ def copy_fixed_sequence_results(logs_dir: Path, workspace: Path, result_filename
         for result_file in sorted(subdir.rglob("results_concurrency_*.json")):
             if not result_file.is_file() or result_file.name.endswith(".pytorch.json"):
                 continue
-            concurrency, gpus, ctx, gen = _point_fields(result_file.name)
+            concurrency, gpus, ctx, gen = srt_result_fields(result_file.name)
             _say(
                 f"Processing concurrency {concurrency} with {gpus} GPUs "
                 f"(ctx: {ctx}, gen: {gen}): {result_file}"

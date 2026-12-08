@@ -10,8 +10,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from infx.point import conc_suffix
+
 EVAL_RESULT_FORMAT = "inferencex-eval-v1"
-_CONC_SUFFIX_RE = re.compile(r"_conc(\d+)(?:_\d+)?\.json$")
 _TIMESTAMP_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}(?:\.\d+)?")
 
 
@@ -42,8 +43,8 @@ def read_eval_results(
 
 def result_concurrency(name: str) -> int | None:
     """Read a trailing ``_concN`` with an optional numeric staging suffix."""
-    match = _CONC_SUFFIX_RE.search(name)
-    return int(match.group(1)) if match else None
+    conc = conc_suffix(name)
+    return int(conc) if conc is not None else None
 
 
 def result_order(path: Path) -> tuple[int, str]:

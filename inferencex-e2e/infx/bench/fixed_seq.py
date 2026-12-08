@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from infx.bench import env, proc, server
+from infx.point import srt_result_name
 
 PYTHON = "python3"
 SINGLE_NODE_BACKENDS = {"sglang": "vllm", "atom": "vllm", "trt": "openai", "tokenspeed": "vllm"}
@@ -143,7 +144,7 @@ def srt_sweep(args: argparse.Namespace) -> int:
     result_dir.mkdir(parents=True, exist_ok=True)
     with proc.RelaySignals() as relay:
         for conc in concs:
-            name = f"results_concurrency_{conc}_gpus_{ctx + gen}_ctx_{ctx}_gen_{gen}.json"
+            name = srt_result_name(conc, ctx, gen)
             point = Point(
                 base_url=base_url,
                 model=model,

@@ -8,13 +8,12 @@ import glob
 import json
 import math
 import os
-import re
 import sys
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-CONC_SUFFIX_RE = re.compile(r"_conc(\d+)(?:_\d+)?\.json$")
+from infx.point import conc_suffix
 
 
 def _is_finite_number(value: object) -> bool:
@@ -159,7 +158,7 @@ def validate_batch_manifest(
             meta = json.load(f)
     except (json.JSONDecodeError, OSError) as exc:
         if expected_concs is not None or any(
-            CONC_SUFFIX_RE.search(Path(result_file).name) for result_file in result_files
+            conc_suffix(Path(result_file).name) is not None for result_file in result_files
         ):
             return [
                 (
@@ -225,11 +224,11 @@ def _result_file_errors(result_files: list[str], expected: set[int]) -> list[str
     errors = []
     actual = set()
     for result_file in result_files:
-        match = CONC_SUFFIX_RE.search(Path(result_file).name)
-        if match is None:
+        conc = conc_suffix(Path(result_file).name)
+        if conc is None:
             errors.append(f"batched eval result lacks a concurrency suffix: {result_file}")
             continue
-        actual.add(int(match.group(1)))
+        actual.add(int(conc))
     if missing := expected - actual:
         errors.append(_listed("batched eval is missing result files for concurrency: ", missing))
     if unexpected := actual - expected:
@@ -252,8 +251,8 @@ def score_lines(
 
     Yields each PASS or FAIL line as soon as it is known, with whether it reports a checked metric.
     """
-    match = CONC_SUFFIX_RE.search(Path(path).name)
-    conc_label = f"[conc={match.group(1)}] " if match else ""
+    conc = conc_suffix(Path(path).name)
+    conc_label = f"[conc={conc}] " if conc is not None else ""
     if isinstance(data, dict) and "integration_error" in data:
         message = integration_error_message(data["integration_error"])
         yield f"FAIL: {conc_label}integration failure: {message}", False

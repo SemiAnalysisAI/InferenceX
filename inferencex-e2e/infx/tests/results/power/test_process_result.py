@@ -18,7 +18,8 @@ MODULE_COMMAND = [sys.executable, "-m", "infx.results.fixed_sequence"]
 def test_long_multinode_names_survive_result_and_power_processing(
     tmp_path, multinode_env_vars, sample_benchmark_result, fingerprint
 ):
-    from infx.results.result_filename import point_filename, result_stem
+    from infx.point import point_filename
+    from infx.results.result_filename import result_stem
 
     base = ('example_8k1k_fp4_dynamo-sglang_prefill-tp4-pp1-dcp1-pcp1-ep1-dpfalse-nw1_'
             'decode-tp4-pp1-dcp1-pcp1-ep1-dpfalse-nw1_disagg-true_spec-none_'
