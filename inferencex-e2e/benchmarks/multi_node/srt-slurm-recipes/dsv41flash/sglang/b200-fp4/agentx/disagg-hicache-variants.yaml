@@ -211,6 +211,10 @@ override_1p1d_dep4_dep8_b18_c256:
         max-running-requests: 144
         cuda-graph-max-bs-decode: 18
         disaggregation-decode-extra-slots: 36
+  benchmark:
+    env:
+      # hicache-size 120 GB on each of the 4 prefill ranks.
+      KV_OFFLOAD_DRAM_SIZE: '480GB'
 
 override_1p1d_dep4_dep8_b32_c512:
   name: dsv41flash-fp4-b200-dynamo-sglang-agentx-disagg-hicache-1p1d-dep4-dep8-b32-c512
@@ -220,6 +224,10 @@ override_1p1d_dep4_dep8_b32_c512:
         max-running-requests: 256
         cuda-graph-max-bs-decode: 32
         disaggregation-decode-extra-slots: 64
+  benchmark:
+    env:
+      # hicache-size 120 GB on each of the 4 prefill ranks.
+      KV_OFFLOAD_DRAM_SIZE: '480GB'
 
 override_2p1d_dep4_dep8_b64_c1024:
   name: dsv41flash-fp4-b200-dynamo-sglang-agentx-disagg-hicache-2p1d-dep4-dep8-b64-c1024
@@ -229,6 +237,10 @@ override_2p1d_dep4_dep8_b64_c1024:
         max-running-requests: 512
         cuda-graph-max-bs-decode: 64
         disaggregation-decode-extra-slots: 128
+  benchmark:
+    env:
+      # hicache-size 120 GB on each of the 8 prefill ranks.
+      KV_OFFLOAD_DRAM_SIZE: '960GB'
 
 override_3p1d_dep4_dep8_b112_c1792:
   name: dsv41flash-fp4-b200-dynamo-sglang-agentx-disagg-hicache-3p1d-dep4-dep8-b112-c1792
@@ -240,3 +252,7 @@ override_3p1d_dep4_dep8_b112_c1792:
         max-running-requests: 896
         cuda-graph-max-bs-decode: 112
         disaggregation-decode-extra-slots: 224
+  benchmark:
+    env:
+      # hicache-size 120 GB on each of the 12 prefill ranks.
+      KV_OFFLOAD_DRAM_SIZE: '1440GB'
