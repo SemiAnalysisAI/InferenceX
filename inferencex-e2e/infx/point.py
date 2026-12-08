@@ -1,9 +1,11 @@
 """The facts about a benchmark point that every package reads the same way.
 
-Standard library only and Python 3.10, because ``infx/bench`` imports it inside vendor images.
-Pure functions and constants over plain data, with no I/O and no environment reads.
+Standard library only. Pure functions and constants over plain data, with no I/O and no
+environment reads.
 """
 
+# Python 3.7 at most. The benchmark workflows run python3 -m infx.results.result_filename, which
+# imports this module, on the runner's own Python, and infx/bench imports it in vendor images.
 from __future__ import annotations
 
 import hashlib
@@ -51,6 +53,7 @@ _SRT_RESULT_FIELDS = (
     re.compile(r"_gen_([0-9]*)\.json"),
 )
 _CONC_SUFFIX = re.compile(r"_conc(\d+)(?:_\d+)?\.json$")
+_CLUSTER_PREFIX = re.compile(r"\A" + re.escape(CLUSTER_LABEL_PREFIX))
 
 
 def is_agentic(row: Mapping[str, Any]) -> bool:
@@ -147,7 +150,8 @@ def srt_result_name(conc: int, ctx: int, gen: int) -> str:
 
 def srt_result_fields(filename: str) -> list[str]:
     """Return the concurrency, GPU, ctx and gen fields of a result filename, blank if absent."""
-    return [match.group(1) if (match := p.search(filename)) else "" for p in _SRT_RESULT_FIELDS]
+    matches = (pattern.search(filename) for pattern in _SRT_RESULT_FIELDS)
+    return [match.group(1) if match else "" for match in matches]
 
 
 def conc_suffix(name: str) -> str | None:
@@ -158,7 +162,7 @@ def conc_suffix(name: str) -> str | None:
 
 def hardware_family(label: str) -> str:
     """Return the hardware family of a label, such as b200 for cluster:b200-dgxc."""
-    return label.removeprefix(CLUSTER_LABEL_PREFIX).split("-", 1)[0]
+    return _CLUSTER_PREFIX.sub("", label, count=1).split("-", 1)[0]
 
 
 def parse_component_metadata(
