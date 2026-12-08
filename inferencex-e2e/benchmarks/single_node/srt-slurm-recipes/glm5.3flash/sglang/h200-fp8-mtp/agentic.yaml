@@ -55,3 +55,4 @@ override_hicache:
   benchmark:
     env:
       KV_OFFLOADING: dram
+      KV_OFFLOAD_DRAM_SIZE: '1013GB'
