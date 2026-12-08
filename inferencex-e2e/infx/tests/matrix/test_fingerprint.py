@@ -251,10 +251,10 @@ def offload_row(project: Path, tiers: list[str], bench_env: dict) -> dict:
 
 @pytest.mark.parametrize(("tiers", "bench_env"), [
     ([], {}),
-    (["dram"], {"KV_OFFLOAD_DRAM_GB": "160"}),
-    (["nvme"], {"KV_OFFLOAD_NVME_GB": "2000"}),
-    (["nvme"], {"KV_OFFLOAD_DRAM_GB": "64", "KV_OFFLOAD_NVME_GB": "2000"}),
-    (["dram", "nvme"], {"KV_OFFLOAD_DRAM_GB": 64, "KV_OFFLOAD_NVME_GB": "2000"}),
+    (["dram"], {"KV_OFFLOAD_DRAM_SIZE": "160GiB"}),
+    (["nvme"], {"KV_OFFLOAD_NVME_SIZE": "2TB"}),
+    (["nvme"], {"KV_OFFLOAD_DRAM_SIZE": "64GB", "KV_OFFLOAD_NVME_SIZE": "2000GB"}),
+    (["dram", "nvme"], {"KV_OFFLOAD_DRAM_SIZE": "64GB", "KV_OFFLOAD_NVME_SIZE": "2000GB"}),
 ])  # fmt: skip
 def test_offload_points_with_declared_pools_plan(project, tiers, bench_env):
     check_kv_offload_pools(offload_row(project, tiers, bench_env), project)
@@ -263,14 +263,16 @@ def test_offload_points_with_declared_pools_plan(project, tiers, bench_env):
 @pytest.mark.parametrize(("tiers", "bench_env", "message"), [
     (["dram"], {}, "agentx.yaml:override_bench (dsr1_p1x8_d1x8_conc2_kvdram-hicache): "
      "kv-offloading is dram, so the recipe variant this point runs must declare the size of each "
-     "offload pool it uses. Missing from benchmark.env: KV_OFFLOAD_DRAM_GB."),
-    (["dram", "nvme"], {"KV_OFFLOAD_DRAM_GB": "64"}, "Missing from benchmark.env: KV_OFFLOAD_NVME_GB."),
-    ([], {"KV_OFFLOAD_DRAM_GB": "64"}, "sets KV_OFFLOAD_DRAM_GB, but kv-offloading is none"),
-    (["dram"], {"KV_OFFLOAD_DRAM_GB": "64", "KV_OFFLOAD_NVME_GB": "2000"},
-     "sets KV_OFFLOAD_NVME_GB, but kv-offloading is dram"),
-    (["dram"], {"KV_OFFLOAD_DRAM_GB": "64.5"},
-     "KV_OFFLOAD_DRAM_GB must be a positive whole number of decimal GB, got '64.5'"),
-    (["dram"], {"KV_OFFLOAD_DRAM_GB": "0"}, "must be a positive whole number"),
+     "offload pool it uses. Missing from benchmark.env: KV_OFFLOAD_DRAM_SIZE."),
+    (["dram", "nvme"], {"KV_OFFLOAD_DRAM_SIZE": "64GB"}, "Missing from benchmark.env: KV_OFFLOAD_NVME_SIZE."),
+    ([], {"KV_OFFLOAD_DRAM_SIZE": "64GB"}, "sets KV_OFFLOAD_DRAM_SIZE, but kv-offloading is none"),
+    (["dram"], {"KV_OFFLOAD_DRAM_SIZE": "64GB", "KV_OFFLOAD_NVME_SIZE": "2000GB"},
+     "sets KV_OFFLOAD_NVME_SIZE, but kv-offloading is dram"),
+    (["dram"], {"KV_OFFLOAD_DRAM_SIZE": "64"},
+     "benchmark.env KV_OFFLOAD_DRAM_SIZE must be a whole number followed by GB, GiB, TB or TiB"),
+    (["dram"], {"KV_OFFLOAD_DRAM_SIZE": "64.5GB"}, "got '64.5GB'"),
+    (["dram"], {"KV_OFFLOAD_DRAM_SIZE": "0GB"}, "got '0GB'"),
+    (["dram"], {"KV_OFFLOAD_DRAM_SIZE": "64gb"}, "got '64gb'"),
 ])  # fmt: skip
 def test_offload_points_without_valid_pools_fail_planning(project, tiers, bench_env, message):
     with pytest.raises(ValueError) as error:

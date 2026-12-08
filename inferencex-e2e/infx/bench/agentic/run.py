@@ -31,7 +31,6 @@ POWER_SWITCHES = ("ENABLE_AGENTX_POWER", "REQUIRE_POWER")
 FAILED_REQUEST_THRESHOLD = "0.10"
 TRUE_VALUES = frozenset({"1", "true", "TRUE", "yes", "YES"})
 PowerMode = Literal["off", "window", "missing"]
-KV_OFFLOAD_POOL_GB = {"dram": "KV_OFFLOAD_DRAM_GB", "nvme": "KV_OFFLOAD_NVME_GB"}
 
 
 @dataclass(frozen=True)
@@ -108,7 +107,7 @@ def _validate_kv_offload(env: Mapping[str, str], *, require_pools: bool) -> None
             f"unsupported KV_OFFLOADING value {mode!r} (expected one of: none, dram, nvme, dram-nvme)"
         )
     tiers = set(mode.split("-")) if mode != "none" else set()
-    for tier, name in KV_OFFLOAD_POOL_GB.items():
+    for tier, name in inputs.KV_OFFLOAD_POOL_SIZE.items():
         value = env.get(name)
         if value:
             if tier not in tiers and not (tier == "dram" and "nvme" in tiers):
@@ -116,12 +115,12 @@ def _validate_kv_offload(env: Mapping[str, str], *, require_pools: bool) -> None
                     f"{name} must be empty when KV_OFFLOADING={mode}: the point does not "
                     f"offload to {tier}"
                 )
-            inputs.parse_positive_int(name, value)
+            inputs.parse_size_gb(name, value)
         elif tier in tiers and require_pools:
             raise inputs.InputError(
                 f"{name} is required when KV_OFFLOADING={mode}: set it in the recipe's "
-                f"benchmark.env to the {tier} offload pool in whole decimal GB, summed over the "
-                "deployment (see configs/CONFIGS.md, kv-offloading)"
+                f"benchmark.env to the {tier} offload pool summed over the deployment, with its "
+                "unit, for example '64GB' or '160GiB' (see configs/CONFIGS.md, kv-offloading)"
             )
 
 

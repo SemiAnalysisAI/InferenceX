@@ -149,29 +149,29 @@ def _events(tmp_path: Path) -> list[str]:
             {"IS_AGENTIC": None, "SCENARIO_TYPE": "agentic-coding", "KV_OFFLOADING": None},
             "  - KV_OFFLOADING",
         ),
-        ({"KV_OFFLOAD_DRAM_GB": "64"}, "KV_OFFLOAD_DRAM_GB must be empty when KV_OFFLOADING=none"),
+        ({"KV_OFFLOAD_DRAM_SIZE": "64GB"}, "KV_OFFLOAD_DRAM_SIZE must be empty when KV_OFFLOADING=none"),
         (
             {"KV_OFFLOADING": "dram", "KV_OFFLOAD_BACKEND": "vllm-simple"},
-            "KV_OFFLOAD_DRAM_GB is required when KV_OFFLOADING=dram",
+            "KV_OFFLOAD_DRAM_SIZE is required when KV_OFFLOADING=dram",
         ),
         (
             {
                 "KV_OFFLOADING": "dram", "KV_OFFLOAD_BACKEND": "umbp",
-                "KV_OFFLOAD_DRAM_GB": "64", "KV_OFFLOAD_NVME_GB": "2000",
+                "KV_OFFLOAD_DRAM_SIZE": "64GB", "KV_OFFLOAD_NVME_SIZE": "2000GB",
             },
-            "KV_OFFLOAD_NVME_GB must be empty when KV_OFFLOADING=dram",
+            "KV_OFFLOAD_NVME_SIZE must be empty when KV_OFFLOADING=dram",
         ),
         (
             {"KV_OFFLOADING": "nvme", "KV_OFFLOAD_BACKEND": "umbp"},
-            "KV_OFFLOAD_NVME_GB is required when KV_OFFLOADING=nvme",
+            "KV_OFFLOAD_NVME_SIZE is required when KV_OFFLOADING=nvme",
         ),
         (
-            {"KV_OFFLOADING": "dram-nvme", "KV_OFFLOAD_BACKEND": "umbp", "KV_OFFLOAD_NVME_GB": "2000"},
-            "KV_OFFLOAD_DRAM_GB is required when KV_OFFLOADING=dram-nvme",
+            {"KV_OFFLOADING": "dram-nvme", "KV_OFFLOAD_BACKEND": "umbp", "KV_OFFLOAD_NVME_SIZE": "2000GB"},
+            "KV_OFFLOAD_DRAM_SIZE is required when KV_OFFLOADING=dram-nvme",
         ),
         (
-            {"KV_OFFLOADING": "dram", "KV_OFFLOAD_BACKEND": "umbp", "KV_OFFLOAD_DRAM_GB": "64.5"},
-            "KV_OFFLOAD_DRAM_GB must be a positive integer, got '64.5'",
+            {"KV_OFFLOADING": "dram", "KV_OFFLOAD_BACKEND": "umbp", "KV_OFFLOAD_DRAM_SIZE": "64"},
+            "KV_OFFLOAD_DRAM_SIZE must be a whole number followed by GB, GiB, TB or TiB",
         ),
         ({"CONC_LIST": "4 8"}, "CONC_LIST='4 8' must equal CONC='8'"),
         ({"CONC_LIST": ""}, "CONC_LIST='' must equal CONC='8'"),
@@ -197,15 +197,15 @@ def test_standalone_srt_slurm_point_needs_no_kv_offload_declaration(tmp_path):
 @pytest.mark.parametrize(
     "overrides",
     [
-        {"KV_OFFLOADING": "dram", "KV_OFFLOAD_BACKEND": "vllm-simple", "KV_OFFLOAD_DRAM_GB": "160"},
+        {"KV_OFFLOADING": "dram", "KV_OFFLOAD_BACKEND": "vllm-simple", "KV_OFFLOAD_DRAM_SIZE": "160GB"},
         {
             "KV_OFFLOADING": "nvme", "KV_OFFLOAD_BACKEND": "umbp",
-            "KV_OFFLOAD_DRAM_GB": "64", "KV_OFFLOAD_NVME_GB": "2000",
+            "KV_OFFLOAD_DRAM_SIZE": "64GB", "KV_OFFLOAD_NVME_SIZE": "2000GB",
         },
-        {"KV_OFFLOADING": "nvme", "KV_OFFLOAD_BACKEND": "umbp", "KV_OFFLOAD_NVME_GB": "2000"},
+        {"KV_OFFLOADING": "nvme", "KV_OFFLOAD_BACKEND": "umbp", "KV_OFFLOAD_NVME_SIZE": "2000GB"},
         {
             "KV_OFFLOADING": "dram-nvme", "KV_OFFLOAD_BACKEND": "umbp",
-            "KV_OFFLOAD_DRAM_GB": "64", "KV_OFFLOAD_NVME_GB": "2000",
+            "KV_OFFLOAD_DRAM_SIZE": "64GB", "KV_OFFLOAD_NVME_SIZE": "2000GB",
         },
     ],
 )
@@ -257,7 +257,7 @@ def test_single_node_native_power_records_windows_without_local_sampler(tmp_path
         ),
         pytest.param(
             {**WINDOW, "ENABLE_AGENTX_POWER": "0", "KV_OFFLOADING": "dram",
-             "KV_OFFLOAD_BACKEND": "lmcache", "KV_OFFLOAD_DRAM_GB": "160"},
+             "KV_OFFLOAD_BACKEND": "lmcache", "KV_OFFLOAD_DRAM_SIZE": "160GB"},
             0,
             ["replay", "aggregate agentx_conc8", "analyze", "validate"],
             {f"conc_8/{name}" for name in REPLAYED},
