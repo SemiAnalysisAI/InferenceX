@@ -136,6 +136,8 @@ base:
     env:
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'vllm:'
       KV_OFFLOADING: dram-nvme
+      KV_OFFLOAD_DRAM_SIZE: '1349GB'
+      KV_OFFLOAD_NVME_SIZE: '6TB'
 
 override_tp4_umbp_c64:
   roles:

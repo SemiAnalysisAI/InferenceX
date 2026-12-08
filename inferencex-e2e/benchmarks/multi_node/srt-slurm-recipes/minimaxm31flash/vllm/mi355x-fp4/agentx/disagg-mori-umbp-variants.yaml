@@ -206,6 +206,8 @@ base:
       node: head
     env:
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'vllm:'
+      KV_OFFLOAD_DRAM_SIZE: '350GiB'
+      KV_OFFLOAD_NVME_SIZE: '4TB'
 
 override_1p1d_c48:
   roles:
