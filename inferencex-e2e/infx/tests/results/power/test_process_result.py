@@ -208,6 +208,17 @@ def multinode_env_vars(base_env_vars):
     }
 
 
+def _plan_aggregate_role(pkg, **manifest_fields):
+    """Relabel every planned GPU in the package's manifest as one aggregate worker."""
+    manifest_path = pkg.power_dir / 'manifest.json'
+    manifest = {**json.loads(manifest_path.read_text()), **manifest_fields}
+    for device in manifest['expected_devices']:
+        for assignment in device['assignments']:
+            assignment.update(worker_role='agg', het_group=None)
+    manifest_path.write_text(json.dumps(manifest))
+    return manifest
+
+
 def run_script(tmp_path, env, benchmark_result, result_filename="benchmark_result"):
     """Helper to run the infx.results.fixed_sequence script."""
     result_file = tmp_path / f"{result_filename}.json"
@@ -813,6 +824,22 @@ class TestMultinodePower:
         sidecar = json.loads((tmp_path / "power_validation_benchmark_result.json").read_text())
         assert agg["power_audit"]["warning_details"] == sidecar["warning_details"]
 
+    @pytest.mark.parametrize("case", ["unpinned_producer", "other_roles_planned"])
+    def test_env_counts_stand_when_manifest_is_not_applied(self, tmp_path, power_env, case):
+        env = {**power_env, "PREFILL_GPUS": "4"}
+        pkg = build_package(tmp_path, bench_extra=self.BENCH_EXTRA)
+        if case == "unpinned_producer":
+            del env["POWER_PRODUCER_SHA"]
+        else:
+            _plan_aggregate_role(pkg)
+
+        run_script(tmp_path, env, json.loads(pkg.original_result.read_text()))
+
+        agg = json.loads((tmp_path / "agg_benchmark_result.json").read_text())
+        assert agg["power_valid"] == 0
+        assert (agg["num_prefill_gpu"], agg["num_decode_gpu"]) == (4, 2)
+        assert agg["tput_per_gpu"] == 15000.5 / 6
+
     def test_missing_package_is_best_effort(self, tmp_path, power_env):
         result = run_script(tmp_path, power_env, self._bench_without_package())
 
@@ -913,12 +940,7 @@ def test_native_aggregate_role_through_result_processor(
 ):
     pkg = build_package(tmp_path, bench_extra=TestMultinodePower.BENCH_EXTRA)
     manifest_path = pkg.power_dir / 'manifest.json'
-    manifest = json.loads(manifest_path.read_text())
-    manifest.update(provenance)
-    for device in manifest['expected_devices']:
-        for assignment in device['assignments']:
-            assignment.update(worker_role='agg', het_group=None)
-    manifest_path.write_text(json.dumps(manifest))
+    manifest = _plan_aggregate_role(pkg, **provenance)
     env = {**(multinode_env_vars if multinode else single_node_env_vars),
            'DISAGG': 'false', 'PREFILL_GPUS': '0',
            'DECODE_GPUS': '0', 'AGGREGATE_GPUS': '4', 'POWER_PRODUCER_SHA': PRODUCER_SHA,
@@ -946,6 +968,21 @@ def test_native_aggregate_role_through_result_processor(
     invalid = json.loads((tmp_path / 'agg_benchmark_result.json').read_text())
     assert invalid['power_valid'] == 0
     assert 'avg_power_w' not in invalid
+
+
+def test_single_node_gpu_count_must_match_the_manifest(tmp_path, single_node_env_vars):
+    pkg = build_package(tmp_path, bench_extra=TestMultinodePower.BENCH_EXTRA)
+    _plan_aggregate_role(pkg)
+    env = {**single_node_env_vars, 'DISAGG': 'false', 'POWER_PRODUCER_SHA': PRODUCER_SHA,
+           'POWER_ARTIFACT_DIR': str(pkg.power_dir), 'REQUIRE_POWER': '1'}
+
+    result = run_script(tmp_path, env, json.loads(pkg.original_result.read_text()))
+
+    assert result.returncode == 1
+    aggregate = json.loads((tmp_path / 'agg_benchmark_result.json').read_text())
+    assert aggregate['power_valid'] == 0
+    assert 'avg_power_w' not in aggregate
+    assert 'topology_row_mismatch' in aggregate['power_invalid_reasons']
 
 
 @pytest.mark.parametrize('conc_token,rate_suffix', [

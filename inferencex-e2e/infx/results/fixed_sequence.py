@@ -47,7 +47,7 @@ def manifest_role_env(env: Mapping[str, str]) -> dict[str, str]:
     try:
         from .power.multinode import planned_role_gpus
     except ImportError:
-        # aggregate_power_result records the unimportable power package as an internal error.
+        # aggregate_power_result records an unimportable power.multinode as an internal error.
         return {}
     planned = planned_role_gpus(Path(env.get("POWER_ARTIFACT_DIR", "LOGS/power")))
     declared = {role for role, name in _ROLE_GPU_ENV.items() if int(env.get(name, "0")) > 0}
@@ -281,8 +281,13 @@ def aggregate_power_result(
     env: Mapping[str, str],
     bench_path: Path,
     agg_path: Path,
+    workflow_gpus: Mapping[str, int] | None = None,
 ) -> int:
-    """Enrich a written result from retained native telemetry."""
+    """Enrich a written result from retained native telemetry.
+
+    ``env`` carries the GPU counts the result divides by; ``workflow_gpus``, when the result
+    took them from the manifest instead, are the workflow's own role counts.
+    """
     require_power = env.get("REQUIRE_POWER", "").lower() in {"1", "true", "yes"}
     validation_path = Path(f"power_validation_{env['RESULT_FILENAME']}.json")
     source = Path(env.get("POWER_ARTIFACT_DIR", "LOGS/power"))
@@ -305,6 +310,7 @@ def aggregate_power_result(
             expected_cpu=env.get("CPU_POWER") == "1",
             validation_result=validation_path,
             require_power=require_power,
+            workflow_gpus=workflow_gpus,
         )
     except Exception as exc:  # noqa: BLE001
         print(f"[process_result] power aggregation failed: {exc}", file=sys.stderr)
@@ -330,7 +336,9 @@ def process_result(env: Mapping[str, str]) -> int:
     with open(bench_path) as f:
         benchmark = json.load(f)
     is_multinode = env.get("IS_MULTINODE", "false").lower() == "true"
-    data = build_result(benchmark, {**env, **manifest_role_env(env)} if is_multinode else env)
+    placement = manifest_role_env(env) if is_multinode else {}
+    row_env = {**env, **placement}
+    data = build_result(benchmark, row_env)
     if (attempt := run_attempt(env)) is not None:
         data["run_attempt"] = attempt
     agg_path = Path(f"agg_{result_filename}.json")
@@ -338,11 +346,19 @@ def process_result(env: Mapping[str, str]) -> int:
         json.dump(data, f, indent=2)
     status = 0
     if data["is_multinode"] or env.get("POWER_PRODUCER_SHA"):
-        status = aggregate_power_result(env, bench_path, agg_path)
+        workflow_gpus = (
+            {role: int(env.get(name, "0")) for role, name in _ROLE_GPU_ENV.items()}
+            if placement
+            else None
+        )
+        status = aggregate_power_result(row_env, bench_path, agg_path, workflow_gpus=workflow_gpus)
         validation_path = Path(f"power_validation_{result_filename}.json")
         from .power.audit import audit_summary
 
         result = json.loads(agg_path.read_text())
+        if placement and result.get("power_valid") != 1:
+            # A manifest the GPU leg did not validate cannot set the published GPU counts.
+            result |= build_result(benchmark, env)
         try:
             validation = json.loads(validation_path.read_text())
             result.update(audit_summary(validation, validation_path.name))

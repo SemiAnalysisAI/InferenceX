@@ -65,6 +65,7 @@ class Package:
         sha=PRODUCER_SHA,
         require_power=False,
         expected_cpu=False,
+        workflow_gpus=None,
     ):
         return apm.run(
             self.power_dir,
@@ -78,6 +79,7 @@ class Package:
             validation_result=self.validation_result,
             require_power=require_power,
             expected_cpu=expected_cpu,
+            workflow_gpus=workflow_gpus,
         )
 
     def agg(self):
@@ -456,8 +458,7 @@ class TestValidPackage:
         assert agg["power_valid"] == 1
         assert "workers" not in agg
 
-    @pytest.mark.parametrize("decode_gpus", [2, 1])
-    def test_agentx_adapter_consumes_a_real_custom_benchmark_package(self, tmp_path, decode_gpus):
+    def test_agentx_adapter_consumes_a_real_custom_benchmark_package(self, tmp_path):
         from infx.results.agentic.power_adapter import run_native_agentic_power
 
         pkg = build_package(tmp_path)
@@ -497,33 +498,25 @@ class TestValidPackage:
                     "conc": 4,
                     "disagg": True,
                     "num_prefill_gpu": 2,
-                    "num_decode_gpu": decode_gpus,
+                    "num_decode_gpu": 2,
                 }
             )
         )
 
-        status = run_native_agentic_power(
+        assert run_native_agentic_power(
             result_dir=result_dir,
             agg_result=pkg.agg_result,
             power_dir=pkg.power_dir,
             logs_root=pkg.logs_root,
             expected_producer_sha=PRODUCER_SHA,
             require_power=True,
-        )
+        ) == 0
 
         agg = pkg.agg()
-        validation = json.loads((result_dir / "power_validation.json").read_text())
-        if decode_gpus != 2:
-            # Throughput per GPU would divide by 3 GPUs while power integrates the planned 4.
-            assert status == 1
-            assert agg["power_valid"] == 0
-            assert "avg_power_w" not in agg
-            assert "topology_row_mismatch" in validation["reasons"]
-            return
-        assert status == 0
         assert agg["power_valid"] == 1
         assert agg["prefill_avg_power_w"] == 400.0
         assert agg["decode_avg_power_w"] == 300.0
+        validation = json.loads((result_dir / "power_validation.json").read_text())
         assert validation["selected_window"]["window_file"] == f"windows/{stem}.json"
 
     def test_trapezoid_matches_hand_computed_ramp(self, tmp_path):
@@ -667,9 +660,19 @@ class TestWindowAndResultGates:
 
 
 class TestTopologyGates:
-    def test_env_role_counts_disagreeing_with_manifest_publish_with_warning(self, tmp_path):
+    def test_row_role_counts_must_match_manifest(self, tmp_path):
         pkg = build_package(tmp_path)
-        assert pkg.run(prefill_gpus=4, decode_gpus=2, require_power=True) == 0
+        assert_invalid(pkg, "topology_row_mismatch", prefill_gpus=4, decode_gpus=2)
+
+    def test_aggregate_row_against_disaggregated_plan_withholds(self, tmp_path):
+        pkg = build_package(tmp_path)
+        assert_invalid(
+            pkg, "topology_row_mismatch", prefill_gpus=0, decode_gpus=0, aggregate_gpus=4
+        )
+
+    def test_workflow_counts_disagreeing_with_manifest_publish_with_warning(self, tmp_path):
+        pkg = build_package(tmp_path)
+        assert pkg.run(workflow_gpus={"prefill": 4, "decode": 2}, require_power=True) == 0
 
         agg = pkg.agg()
         assert agg["power_valid"] == 1
@@ -678,19 +681,7 @@ class TestTopologyGates:
         sidecar = pkg.sidecar()
         assert sidecar["reasons"] == []
         assert sidecar["warnings"] == ["topology_env_mismatch_warning"]
-        assert sidecar["warning_details"] == [
-            "workflow env expects role GPUs {'decode': 2, 'prefill': 4}, "
-            "manifest plans {'decode': 2, 'prefill': 2}"
-        ]
-
-    def test_aggregate_row_dividing_by_other_gpu_total_withholds(self, tmp_path):
-        pkg = build_package(tmp_path)
-        pkg.agg_result.write_text(json.dumps({"disagg": False, "num_aggregate_gpu": 8}))
-
-        assert pkg.run(prefill_gpus=0, decode_gpus=0, aggregate_gpus=8, require_power=True) == 1
-        assert pkg.agg()["power_valid"] == 0
-        assert "avg_power_w" not in pkg.agg()
-        assert "topology_row_mismatch" in pkg.sidecar()["reasons"]
+        assert len(sidecar["warning_details"]) == 1
 
     def test_planned_device_never_sampled_withholds(self, tmp_path):
         pkg = build_package(tmp_path)

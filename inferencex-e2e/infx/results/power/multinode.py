@@ -486,7 +486,7 @@ def _resolve_roles(
     return roles, []
 
 
-def planned_role_gpus(power_dir: Path) -> dict[str, int] | None:
+def planned_role_gpus(power_dir: Path) -> Counter[str] | None:
     """GPUs per engine role in the manifest's placement, or None when the manifest cannot say."""
     try:
         manifest = json.loads((power_dir / MANIFEST_FILENAME).read_text())
@@ -496,7 +496,7 @@ def planned_role_gpus(power_dir: Path) -> dict[str, int] | None:
     roles, conflicts = _resolve_roles(devices)
     if conflicts or not roles:
         return None
-    return dict(Counter(roles.values()))
+    return Counter(roles.values())
 
 
 def _resolve_het_groups(
@@ -542,14 +542,8 @@ def _validate_devices(
     return list(_dedupe(reasons)), roles
 
 
-def _env_role_mismatch(planned: Counter[str], env_roles: dict[str, int]) -> str | None:
-    """Describe how the workflow env's role GPU counts differ from the manifest plan, if at all."""
-    if planned == Counter(env_roles):
-        return None
-    return (
-        f"workflow env expects role GPUs {dict(sorted(env_roles.items()))}, "
-        f"manifest plans {dict(sorted(planned.items()))}"
-    )
+def _role_gpus(counts: Mapping[str, int]) -> Counter[str]:
+    return Counter({role: count for role, count in counts.items() if count})
 
 
 def _check_het_groups(
@@ -984,6 +978,7 @@ def validate_and_integrate(
     service_gpus: Mapping[str, int] | None = None,
     server_gpu_uuids: Sequence[str] | None = None,
     expected_cpu: bool = False,
+    workflow_gpus: Mapping[str, int] | None = None,
 ) -> MultinodePowerAudit:
     """Recompute package validity, cross-check verdicts, and integrate energy.
 
@@ -993,9 +988,11 @@ def validate_and_integrate(
     energy only, and ``cpu_power_valid`` judges the CPU samples on their own.
 
     The manifest's planned devices are the topology. ``prefill_gpus``, ``decode_gpus``,
-    ``aggregate_gpus`` and ``service_gpus`` are the workflow's own role GPU counts; a
-    disagreement with the manifest is recorded as ``topology_env_mismatch_warning``
-    and does not withhold power.
+    ``aggregate_gpus`` and ``service_gpus`` are the GPUs the result row divides by; any
+    difference from the plan withholds power as ``topology_row_mismatch``.
+    ``workflow_gpus`` are the workflow env's role GPU counts when the row took its counts
+    from the manifest instead; a difference from the plan only records
+    ``topology_env_mismatch_warning``.
 
     ``service_gpus`` names recipe services that own the job's GPUs instead of engine
     workers (a diffusion server started as a generic service); each is a role the
@@ -1013,6 +1010,7 @@ def validate_and_integrate(
         expected_producer_sha=expected_producer_sha,
         service_gpus=dict(service_gpus or {}),
         server_gpu_uuids=server_gpu_uuids,
+        workflow_gpus=workflow_gpus,
     )
     window = None
     if audit.window is not None and _window_contract_holds(audit.window, audit.window_validations):
@@ -1038,6 +1036,7 @@ def _validate_gpu_leg(
     expected_producer_sha: str | None,
     service_gpus: dict[str, int],
     server_gpu_uuids: Sequence[str] | None,
+    workflow_gpus: Mapping[str, int] | None,
 ) -> MultinodePowerAudit:
     audit = MultinodePowerAudit(
         expected_producer_git_commit=expected_producer_sha,
@@ -1157,21 +1156,26 @@ def _validate_gpu_leg(
     het_group_failures = _check_het_groups(expected_devices, roles) if roles else []
     for failure in het_group_failures:
         _add_reason(audit, "het_group_invalid", failure)
-    # The manifest's placement is the topology; the env's role counts are only a cross-check.
-    env_roles = {
-        role: count
-        for role, count in (
-            ("prefill", prefill_gpus),
-            ("decode", decode_gpus),
-            ("agg", aggregate_gpus),
-            *service_gpus.items(),
-        )
-        if count
-    }
     planned_roles = Counter(roles.values())
-    if roles and (mismatch := _env_role_mismatch(planned_roles, env_roles)):
+    planned_text = dict(sorted(planned_roles.items()))
+    row_roles = _role_gpus(
+        {"prefill": prefill_gpus, "decode": decode_gpus, "agg": aggregate_gpus, **service_gpus}
+    )
+    row_mismatch = bool(roles) and row_roles != planned_roles
+    if row_mismatch:
+        _add_reason(
+            audit,
+            "topology_row_mismatch",
+            f"result row divides by GPUs {dict(sorted(row_roles.items()))}, "
+            f"manifest plans {planned_text}",
+        )
+    workflow_roles = None if workflow_gpus is None else _role_gpus(workflow_gpus)
+    if roles and workflow_roles is not None and workflow_roles != planned_roles:
         audit.warnings.append("topology_env_mismatch_warning")
-        audit.warning_details.append(mismatch)
+        audit.warning_details.append(
+            f"workflow env expects role GPUs {dict(sorted(workflow_roles.items()))}, "
+            f"manifest plans {planned_text}"
+        )
 
     audit.expected_gpu_count = len(expected_devices)
     audit.observed_gpu_count = len(observed)
@@ -1207,6 +1211,7 @@ def _validate_gpu_leg(
     if (
         not audit.package_integrity_valid
         or het_group_failures
+        or row_mismatch
         or window is None
         or benchmark is None
         or not any(
@@ -1431,34 +1436,6 @@ def _host_workers(audit: MultinodePowerAudit) -> list[dict]:
     ]
 
 
-def _row_gpu_mismatch(agg_path: Path, planned: Counter[str]) -> str | None:
-    """Describe how the result row's per-GPU divisors differ from the manifest plan, if they do.
-
-    A disaggregated row divides by each role's GPUs and any other row by the whole deployment's.
-    A row that records no GPU count (single-node fixed-sequence) is not compared.
-    """
-    try:
-        row = json.loads(agg_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    if not planned or not isinstance(row, dict):
-        return None
-    if row.get("disagg") is True:
-        recorded: Any = {role: row.get(f"num_{role}_gpu") for role in ("prefill", "decode")}
-        expected = {role: planned[role] for role in recorded}
-        if recorded == expected and planned.total() == sum(expected.values()):
-            return None
-    else:
-        counts = [row.get(f"num_{role}_gpu") for role in ("prefill", "decode")]
-        recorded = next(
-            (row[key] for key in ("num_aggregate_gpu", "num_gpus") if key in row),
-            sum(counts) if all(type(count) is int for count in counts) else None,
-        )
-        if recorded is None or recorded == planned.total():
-            return None
-    return f"result row divides by GPUs {recorded}, manifest plans {dict(sorted(planned.items()))}"
-
-
 def _patch_agg(agg_path: Path, audit: MultinodePowerAudit) -> None:
     """Write the ``audit`` verdict and power metrics into the aggregate JSON at ``agg_path``."""
     cpu = audit.cpu
@@ -1560,6 +1537,7 @@ def run(
     validation_result: Path | None = None,
     require_power: bool = False,
     expected_cpu: bool = False,
+    workflow_gpus: Mapping[str, int] | None = None,
 ) -> int:
     """Validate multinode power artifacts, patch metrics, and audit the verdict."""
     validation_result = validation_result or bench_result.with_name(
@@ -1580,11 +1558,10 @@ def run(
         service_gpus=service_gpus,
         server_gpu_uuids=server_gpu_uuids,
         expected_cpu=expected_cpu,
+        workflow_gpus=workflow_gpus,
     )
     for reason in benchmark_reasons:
         _add_reason(audit, reason)
-    if mismatch := _row_gpu_mismatch(agg_result, Counter(audit.per_gpu_role.values())):
-        _add_reason(audit, "topology_row_mismatch", mismatch)
     if benchmark is None or audit.reasons:
         _withhold_metrics(audit)
 
@@ -1688,19 +1665,19 @@ def main() -> int:
         "--prefill-gpus",
         type=int,
         required=True,
-        help="Workflow PREFILL_GPUS, cross-checked against the manifest plan",
+        help="Expected prefill GPU count from the workflow's PREFILL_GPUS",
     )
     parser.add_argument(
         "--decode-gpus",
         type=int,
         required=True,
-        help="Workflow DECODE_GPUS, cross-checked against the manifest plan",
+        help="Expected decode GPU count from the workflow's DECODE_GPUS",
     )
     parser.add_argument(
         "--aggregate-gpus",
         type=int,
         default=0,
-        help="Workflow aggregate-worker GPU count, cross-checked against the manifest plan",
+        help="Expected aggregate-worker GPU count (mutually exclusive with prefill/decode)",
     )
     parser.add_argument(
         "--expected-producer-sha",
