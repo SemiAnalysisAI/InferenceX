@@ -137,7 +137,7 @@ AMD EPYC (RAPL):
 
 Integration and audit:
 
-- Every CPU series is integrated over the bound formal GPU window with the GPU leg's trapezoid, boundary interpolation and 3.0 s gap limit.
+- Every CPU series is integrated over the bound formal GPU window with the GPU leg's trapezoid, boundary interpolation and sample-gap limit (`max_sample_gap_seconds` in `inferencex-e2e/infx/results/power/thresholds.json`).
 - The sidecar's `cpu` block, mirrored as `power_audit.cpu`, records `sensor_kind` (`grace_socket` or `rapl_package`), `source`, socket and row counts, and reason codes.
 
 CPU verdict:
