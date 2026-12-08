@@ -985,6 +985,7 @@ minimaxm31flash-fp4-mi355x-vllm-agentic-dspark-umbp-ssd:
   scenarios:
     agentic-coding:
     - search-space:
+      - { gpus-per-worker: 4, tp: 4, kv-offloading: [dram, nvme], kv-offload-backend: { name: umbp, version: "0.1.1.dev840+g538d3e926" }, spec-decoding: mtp, conc-list: [64], srt-recipe: agentic-umbp-ssd.yaml:override_tp4_umbp_c64 }
       - { gpus-per-worker: 4, tp: 4, kv-offloading: [dram, nvme], kv-offload-backend: { name: umbp, version: "0.1.1.dev840+g538d3e926" }, spec-decoding: mtp, conc-list: [96], srt-recipe: agentic-umbp-ssd.yaml:override_tp4_umbp_c96 }
 
 minimaxm31flash-fp4-mi355x-vllm-agentic-dspark-umbp-disagg:
