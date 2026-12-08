@@ -1,5 +1,5 @@
 schema: 2
-name: minimaxm31flash-fp4-mi355x-atom-agentx-disagg-1p2d-mcstore-c240
+name: minimaxm31flash-fp4-mi355x-atom-agentx-disagg-1p2d-mcstore
 slurm:
   time_limit: "08:00:00"
 resources:
