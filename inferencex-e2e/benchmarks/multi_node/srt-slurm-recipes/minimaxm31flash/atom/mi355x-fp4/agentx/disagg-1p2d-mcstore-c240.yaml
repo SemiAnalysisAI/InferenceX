@@ -215,6 +215,11 @@ srun_options:
   mem: "0"
   container-writable: ""
   container-remap-root: ""
+# The image's ionic verbs provider supports only kernel ABI 4; the hosts' driver reports ABI 1. Mount the
+# host's provider and its driver entry so every container (Store, prefill, decode) finds the RDMA devices.
+extra_mount:
+  - /usr/lib/x86_64-linux-gnu/libibverbs/libionic-rdmav34.so:/usr/lib/x86_64-linux-gnu/libibverbs/libionic-rdmav34.so:ro
+  - /etc/libibverbs.d/ionic.driver:/etc/libibverbs.d/ionic.driver:ro
 # The ionic driver charges each GPU KV registration against the soft RLIMIT_MEMLOCK (8 MiB from Slurm)
 # before falling back to peer memory, and the remapped root has no CAP_IPC_LOCK.
 setup_script: raise-memlock-soft-limit.sh
