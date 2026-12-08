@@ -156,6 +156,8 @@ def verifier(role: Mapping[str, Any], engine: str) -> Fact:
     do not expose their verifier, and TokenSpeed's is known only when the role sets it."""
     args = role.get("args") or {}
     if engine == "tokenspeed" and (method := args.get("speculative-rejection-sample-method")):
+        if method == "synthetic" and args.get("enable-speculative-sampling") is True:
+            return Fact("block", "documented")
         return Fact(method, "explicit")
     if engine == "vllm":
         method = spec_parameters(role, engine).get("rejection_sample_method")
@@ -281,6 +283,12 @@ def build_overrides(
         return []
     roles = recipe.get("roles", {})
     al = _simulated_length(recipe, framework, environment, golden_dir=golden_dir)
+    generation_args = generation_role(recipe).get("args") or {}
+    sampled_tokenspeed = (
+        engine == "tokenspeed"
+        and generation_args.get("enable-speculative-sampling") is True
+        and generation_args.get("sampling-backend") == "flashinfer"
+    )
     overrides = []
     variables = {
         "sglang": SGLANG_VARIABLES,
@@ -341,17 +349,36 @@ def build_overrides(
         elif worker_engine == "tokenspeed":
             key = "synthetic-acceptance-length"
             args = role.get("args") or {}
+            if sampled_tokenspeed and name == "prefill":
+                if key in args:
+                    overrides += ["--unset", f"{prefix}.args.{key}"]
+                continue
             if worker_al is not None and worker_spec:
                 overrides += ["--set", f"{prefix}.args.{key}={worker_al:g}"]
-                overrides += ["--set", f'{prefix}.args.sampling-backend="greedy"']
-                # Greedy verifies by exact match and rejects sampled verification; a synthetic
-                # length is itself the rejection method, so it conflicts with block.
-                for flag in ("enable-speculative-sampling", "speculative-rejection-sample-method"):
-                    if flag in args:
-                        overrides += ["--unset", f"{prefix}.args.{flag}"]
+                if sampled_tokenspeed:
+                    overrides += [
+                        "--set",
+                        f'{prefix}.args.speculative-rejection-sample-method="synthetic"',
+                    ]
+                else:
+                    overrides += ["--set", f'{prefix}.args.sampling-backend="greedy"']
+                    for flag in (
+                        "enable-speculative-sampling",
+                        "speculative-rejection-sample-method",
+                    ):
+                        if flag in args:
+                            overrides += ["--unset", f"{prefix}.args.{flag}"]
             else:
                 if key in args:
                     overrides += ["--unset", f"{prefix}.args.{key}"]
+                if (
+                    sampled_tokenspeed
+                    and args.get("speculative-rejection-sample-method") == "synthetic"
+                ):
+                    overrides += [
+                        "--set",
+                        f'{prefix}.args.speculative-rejection-sample-method="block"',
+                    ]
                 if worker_spec.get("method") == "dflash":
                     # Only the triton sampler reads the DFlash2 draft distribution.
                     overrides += ["--set", f'{prefix}.args.sampling-backend="triton"']
