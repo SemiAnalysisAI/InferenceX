@@ -1398,7 +1398,7 @@ class TestMultiNodeAgenticMatrixEntry:
             validate_row(without_prefill, "agentic-coding", multinode=False)
 
     def test_smoke_rows_satisfy_the_dispatch_schema(self):
-        from infx.matrix.generate import smoke_entries
+        from infx.matrix.evals import smoke_entries
 
         row = {**MULTINODE_AGENTIC_EVAL_ROW, "conc": [8, 32]}
         del row["eval-only"]

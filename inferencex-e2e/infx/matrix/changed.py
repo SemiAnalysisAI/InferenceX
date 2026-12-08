@@ -14,8 +14,9 @@ import yaml
 from infx.config import MASTER_CONFIGS, RUNNER_CONFIG, git_repository_root
 
 from .fingerprint import recipe_fingerprint, row_fingerprint
-from .generate import SCENARIO_TYPES, generate_config_matrix
+from .generate import generate_config_matrix
 from .revision import NESTED_PROJECT, REPOSITORY_PATHS, SNAPSHOT_PATHS, Revision, snapshot
+from .rows import SCENARIO_TYPES
 from .validation import config_root, load_config_files, load_runner_file
 
 Matrix = dict[str, tuple[dict[tuple[str, int], dict[str, Any]], list[str]]]

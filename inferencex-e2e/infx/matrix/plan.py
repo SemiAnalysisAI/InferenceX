@@ -5,21 +5,16 @@ import subprocess
 import traceback
 from collections import defaultdict
 from contextlib import ExitStack
+from pathlib import Path
 
 from infx import yamlio
 from infx.config import MASTER_CONFIGS, RUNNER_CONFIG, git_path_at_ref
 
+from .evals import EvalMode, drop_app_colliding_evals, row_identity, trim_conc
 from .fingerprint import check_kv_offload_pools, recipe_fingerprint
-from .generate import (
-    SCENARIO_TYPES,
-    EvalMode,
-    drop_app_colliding_evals,
-    freeze_config_value,
-    generate_config_matrix,
-    seq_len_itos,
-    trim_conc,
-)
+from .generate import generate_config_matrix
 from .revision import GENERATOR, snapshot
+from .rows import SCENARIO_TYPES, seq_len_itos
 from .validation import (
     ChangelogEntry,
     ChangelogMatrixEntry,
@@ -31,6 +26,8 @@ from .validation import (
 
 # An entry without scenario-type reruns these; video runs only for entries that name it.
 DEFAULT_SCENARIO_TYPES = ("fixed-seq-len", "agentic-coding")
+# Rows that differ only in these keys are points of one curve.
+CURVE_IGNORED = frozenset({"conc", "exp-name", "recipe-fingerprint"})
 
 
 def get_added_lines(base_ref: str, head_ref: str, filepath: str) -> str:
@@ -137,17 +134,6 @@ def get_config_keys_from_master(config_keys: list[str], master_config: dict) -> 
     return list(resolved_keys)
 
 
-def _matrix_curve_key(entry: dict) -> tuple:
-    """Return a hashable identity of a matrix row's curve, ignoring its conc and naming fields."""
-    return tuple(
-        sorted(
-            (key, freeze_config_value(value))
-            for key, value in entry.items()
-            if key not in {"conc", "exp-name", "recipe-fingerprint"}
-        )
-    )
-
-
 def _matrix_visual_series_key(entry: dict) -> tuple:
     """Return the fields that place a matrix row on one visual curve of the dashboard."""
     is_agentic = entry.get("scenario-type") == "agentic-coding"
@@ -193,9 +179,9 @@ def append_only_delta(base_entries: list[dict], head_entries: list[dict]) -> lis
     base_groups: dict[tuple, set[int]] = defaultdict(set)
     head_groups: dict[tuple, set[int]] = defaultdict(set)
     for entry in base_entries:
-        base_groups[_matrix_curve_key(entry)].update(_matrix_concurrencies(entry))
+        base_groups[row_identity(entry, CURVE_IGNORED)].update(_matrix_concurrencies(entry))
     for entry in head_entries:
-        head_groups[_matrix_curve_key(entry)].update(_matrix_concurrencies(entry))
+        head_groups[row_identity(entry, CURVE_IGNORED)].update(_matrix_concurrencies(entry))
 
     if not base_groups:
         raise ValueError("append-only requires an existing curve in the base revision")
@@ -214,7 +200,7 @@ def append_only_delta(base_entries: list[dict], head_entries: list[dict]) -> lis
     delta: list[dict] = []
     emitted_concurrencies: dict[tuple, set[int]] = defaultdict(set)
     for entry in head_entries:
-        key = _matrix_curve_key(entry)
+        key = row_identity(entry, CURVE_IGNORED)
         added = head_groups[key] - base_groups.get(key, set())
         conc = entry.get("conc")
         if isinstance(conc, int):
@@ -287,13 +273,14 @@ def validate_append_only_scope(
             )
 
         for scenario in base_scenarios:
-            if scenario not in allowed_scenarios:
-                if base_scenarios[scenario] != head_scenarios[scenario]:
-                    raise ValueError(
-                        "append-only changed a scenario outside its changelog scope: "
-                        f"{config!r} / {scenario!r}"
-                    )
-                continue
+            if (
+                scenario in unselected_scenarios
+                and base_scenarios[scenario] != head_scenarios[scenario]
+            ):
+                raise ValueError(
+                    "append-only changed a scenario outside its changelog scope: "
+                    f"{config!r} / {scenario!r}"
+                )
 
 
 def group_unseen_scenarios(
@@ -322,6 +309,81 @@ class MatrixGenerationError(ValueError):
         self.command, self.cause = command, cause
 
 
+def _check_modifiers(entries: list[ChangelogEntry], sweep_evals: bool) -> bool:
+    """Raise ValueError for entries one sweep cannot combine; return whether it is append-only.
+
+    ``sweep_evals`` is whether the sweep's own modifiers select evals.
+    """
+    if any(entry.retired for entry in entries) and sweep_evals:
+        raise ValueError("retired entries cannot use all-evals or evals-only modifiers")
+    if any(entry.no_evals for entry in entries) and sweep_evals:
+        raise ValueError("no-evals entries cannot use all-evals or evals-only modifiers")
+    append_only = any(entry.append_only for entry in entries)
+    if append_only and not all(entry.append_only for entry in entries):
+        raise ValueError("append-only entries cannot share a sweep with regular changelog entries")
+    if append_only and sweep_evals:
+        raise ValueError("append-only sweeps cannot use all-evals or evals-only modifiers")
+    return append_only
+
+
+def _entry_configs(entry: ChangelogEntry, master_config: dict) -> list[str]:
+    """Return the config keys an entry selects.
+
+    Wildcards may match video configs a non-video entry means to skip, but a video config the
+    entry names must plan a job: raise ValueError otherwise.
+    """
+    configs = get_config_keys_from_master(entry.config_keys, master_config)
+    selected = set(entry.scenario_type or DEFAULT_SCENARIO_TYPES)
+    empty = [
+        key
+        for key in entry.config_keys
+        if "*" not in key
+        and "video-generation" in master_config[key]["scenarios"]
+        and not selected & master_config[key]["scenarios"].keys()
+    ]
+    if empty:
+        fix = "add video-generation to the entry's scenario-type"
+        if set(empty) != set(configs):
+            fix += " and keep fixed-seq-len and agentic-coding for its other configs"
+        raise ValueError(
+            f"{fix}; under {sorted(selected)} these video configs plan no jobs: {empty}"
+        )
+    return configs
+
+
+def _placed(benchmarks: list[dict], evals: list[dict], root: Path) -> dict:
+    """Return the plan's rows by node type and sweep job, each benchmark row fingerprinted.
+
+    Raise ValueError for a fixed-sequence point with no sweep job in run-sweep.yml and for an
+    agentic recipe that does not declare its KV offload pools.
+    """
+    plan: dict = {"single_node": {}, "multi_node": {}}
+    for result in benchmarks:
+        result["recipe-fingerprint"] = recipe_fingerprint(result, root)
+        node_type = "multi_node" if result.get("prefill") is not None else "single_node"
+        if result.get("scenario-type") == "agentic-coding":
+            scenario = "agentic"
+            if result.get("srt-recipe"):
+                check_kv_offload_pools(result, root)
+        elif result.get("scenario-type") == "video-generation":
+            scenario = "video"
+        else:
+            scenario = seq_len_itos.get((result["isl"], result["osl"]))
+            if scenario is None:
+                raise ValueError(
+                    f"{result['exp-name']}: fixed-sequence isl={result['isl']} "
+                    f"osl={result['osl']} has no sweep job; supported: "
+                    f"{', '.join(seq_len_itos.values())}"
+                )
+        plan[node_type].setdefault(scenario, []).append(result)
+    for result in drop_app_colliding_evals(evals):
+        if result.get("run-eval"):
+            prefix = "multinode_" if result.get("prefill") is not None else ""
+            suffix = "agentic_evals" if result.get("scenario-type") == "agentic-coding" else "evals"
+            plan.setdefault(prefix + suffix, []).append(result)
+    return plan
+
+
 def build_plan(
     changelog_data: list[dict],
     *,
@@ -343,32 +405,7 @@ def build_plan(
 
     with ExitStack() as stack:
         parsed_entries = [ChangelogEntry.model_validate(entry) for entry in changelog_data]
-        if any(entry.retired for entry in parsed_entries) and (all_evals or evals_only):
-            raise ValueError("retired entries cannot use all-evals or evals-only modifiers")
-        if any(entry.no_evals for entry in parsed_entries) and (all_evals or evals_only):
-            raise ValueError("no-evals entries cannot use all-evals or evals-only modifiers")
-        has_append_only = any(entry.append_only for entry in parsed_entries)
-        if has_append_only and not all(entry.append_only for entry in parsed_entries):
-            raise ValueError(
-                "append-only entries cannot share a sweep with regular changelog entries"
-            )
-        if has_append_only and (all_evals or evals_only):
-            raise ValueError("append-only sweeps cannot use all-evals or evals-only modifiers")
-
-        final_results = {
-            "single_node": defaultdict(list),
-            "multi_node": defaultdict(list),
-            "evals": [],
-            "agentic_evals": [],
-            "multinode_evals": [],
-            "multinode_agentic_evals": [],
-            "changelog_metadata": {
-                "base_ref": base_ref,
-                "head_ref": head_ref,
-                "entries": changelog_data,
-            },
-        }
-
+        has_append_only = _check_modifiers(parsed_entries, all_evals or evals_only)
         all_benchmark_results = []
         all_eval_results = []
         benchmark_scenarios_seen = defaultdict(set)
@@ -428,24 +465,7 @@ def build_plan(
                 if still_active:
                     raise ValueError(f"retired configs still exist in head: {still_active}")
                 continue
-            all_configs = get_config_keys_from_master(entry.config_keys, master_config)
-            # Wildcards may match video configs a non-video entry means to skip; a named one must plan.
-            selected = set(entry.scenario_type or DEFAULT_SCENARIO_TYPES)
-            empty = [
-                key
-                for key in entry.config_keys
-                if "*" not in key
-                and "video-generation" in master_config[key]["scenarios"]
-                and not selected & master_config[key]["scenarios"].keys()
-            ]
-            if empty:
-                fix = "add video-generation to the entry's scenario-type"
-                if set(empty) != set(all_configs):
-                    fix += " and keep fixed-seq-len and agentic-coding for its other configs"
-                raise ValueError(
-                    f"{fix}; under {sorted(selected)} these video configs plan no jobs: {empty}"
-                )
-            resolved_entries.append((entry, all_configs))
+            resolved_entries.append((entry, _entry_configs(entry, master_config)))
 
         if has_append_only:
             base = stack.enter_context(snapshot(base_ref))
@@ -463,11 +483,7 @@ def build_plan(
                     "append-only requires every selected config to exist in the base "
                     f"revision; missing: {sorted(missing_from_base)}"
                 )
-            validate_append_only_scope(
-                base_master,
-                master_config,
-                selected_config_scenarios,
-            )
+            validate_append_only_scope(base_master, master_config, selected_config_scenarios)
 
         resolved_entries.sort(
             key=lambda item: (not item[0].all_evals, item[0].eval_min_prefill_ep or 0)
@@ -514,37 +530,13 @@ def build_plan(
 
         if trim:
             all_benchmark_results = trim_conc(all_benchmark_results)
-
-        for result in all_benchmark_results:
-            result["recipe-fingerprint"] = recipe_fingerprint(result, root)
-            node_type = "multi_node" if result.get("prefill") is not None else "single_node"
-            if result.get("scenario-type") == "agentic-coding":
-                scenario = "agentic"
-                if result.get("srt-recipe"):
-                    check_kv_offload_pools(result, root)
-            elif result.get("scenario-type") == "video-generation":
-                scenario = "video"
-            else:
-                scenario = seq_len_itos.get((result["isl"], result["osl"]))
-                if scenario is None:
-                    raise ValueError(
-                        f"{result['exp-name']}: fixed-sequence isl={result['isl']} "
-                        f"osl={result['osl']} has no sweep job; supported: "
-                        f"{', '.join(seq_len_itos.values())}"
-                    )
-            final_results[node_type][scenario].append(result)
-
-        all_eval_results = [
-            result
-            for result in drop_app_colliding_evals(all_eval_results)
-            if result.get("run-eval")
-        ]
-        for result in all_eval_results:
-            prefix = "multinode_" if result.get("prefill") is not None else ""
-            suffix = "agentic_evals" if result.get("scenario-type") == "agentic-coding" else "evals"
-            final_results[prefix + suffix].append(result)
-
-        return ChangelogMatrixEntry.model_validate(final_results)
+        plan = _placed(all_benchmark_results, all_eval_results, root)
+        plan["changelog_metadata"] = {
+            "base_ref": base_ref,
+            "head_ref": head_ref,
+            "entries": changelog_data,
+        }
+        return ChangelogMatrixEntry.model_validate(plan)
 
 
 def main() -> None:
