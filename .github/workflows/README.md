@@ -224,58 +224,6 @@ cancels siblings within each matrix family, not every independent family.
 Find the first actual failure before treating a cancelled run as a flake.
 Manual `e2e-tests.yml` has no canary and defaults `fail-fast` to false.
 
-## Incremental Sweeps
-
-The opt-in `incremental-sweep` label makes a sweep run only the points that
-changed or that have no successful measurement on this PR yet. Every other
-point's artifacts are copied from the earlier `run-sweep.yml` run of the same
-PR that measured it, under their original names, so collection, `/use` and
-ingest see a complete run. The label is a modifier like `agentx-fast`. Adding
-or removing it does not start, cancel or retrigger a sweep. The setup summary
-lists every carried point and links the run that measured it.
-
-`infx.workflows.incremental` gives each planned point a reuse key. The key
-covers the point's recipe fingerprint (the row and its rendered srt recipe,
-including the eval-only recipe of an eval row), its concurrency, its plan
-bucket, the `agentx-fast` label, and the files the PR changes relative to the
-PR's target branch. That last part is every path in
-`git diff <merge base with the target branch> <PR head>` with its content at the
-head, except paths the fingerprint already covers or that cannot affect a run.
-Those are `perf-changelog.yaml`, `configs/*-master.yaml`, recipe YAML under
-`benchmarks/*/srt-slurm-recipes/` (but not its `configs/` directory, which is
-mounted at run time), `infx/tests/`, and Markdown files. When the PR changes a
-script, launcher, workflow, `runners.yaml` or the srt-slurm pin, every key
-changes. A stacked PR plans against its parent, but its key still covers the
-parent's changes, because its jobs run them.
-
-Jobs run the PR merged with the target branch as it was when the run started. A
-change that lands on the target branch between two runs changes no key, the
-same rule `/use` applies. A run can therefore hold carried points measured
-before such a change beside points measured after it, which append-only curves
-and `/use` already accept. Remove the label when every point must be measured
-on one state of the target branch.
-
-A benchmark job whose row has a key uploads a `reuse_<key>_a<attempt>` marker
-after its last result upload, only when every step up to it succeeded. The
-next sweep reads markers from the 20 most recent earlier runs of the PR that
-hold any marker, among its 100 most recent runs, so label events do not use up
-the window. A run counts only while its head commit is still one of the PR's
-commits, because a branch name can outlive its PR. A force push therefore drops
-reuse from the runs of the replaced commits. A point is carried only when the
-marker's job concluded `success`, its primary result artifact exists and none
-of its artifacts has expired. Markers are never copied, so a point is always
-carried from the run that measured it. A point whose experiment name changed
-runs again, so no artifact is carried under a stale name. At most 250
-artifacts are carried per run. Video points always run, and Klaud's sweeps
-ignore the label. The canary is chosen among the points that still run. If any
-lookup or the PR diff fails, the sweep prints a warning and runs every point. A
-malformed marker is skipped like a missing one. A `carry-forward` job that
-fails leaves its point out of the run. "Re-run failed jobs" repairs that unless
-the source artifact has expired since, in which case re-run all jobs or push.
-
-To force a full sweep, remove the `incremental-sweep` label and push or
-reapply the primary label.
-
 ## Speculative acceptance gate
 
 AgentX throughput forces speculative acceptance to the committed golden acceptance length (AL). The acceptance gate, milestone M1 of [#1651](https://github.com/SemiAnalysisAI/InferenceX/issues/1651), measures each agentic speculative eval's real AL on the eval's own server, in the same Slurm job, before the eval runs. `run-sweep.yml` and `e2e-tests.yml` call [`al-gate-prompts.yml`](al-gate-prompts.yml) for the SPEED-Bench prompts before their agentic eval jobs, and `collect-evals.yml` tabulates the verdicts. The gate is report-only: a verdict, a skipped gate or a failed measurement never fails the eval or the run. See [the speculative acceptance gate](../../inferencex-e2e/infx/evals/EVALS.md#speculative-acceptance-gate) for how it is planned, run, and skipped.

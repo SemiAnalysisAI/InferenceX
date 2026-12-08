@@ -282,7 +282,6 @@ jobs:
             # Empty when the priority scheduler is disabled, as for setup's own scoring.
             priority-criteria: ${{ steps.priority-criteria.outputs.criteria }}
             has-benchmark-results: ${{ steps.setup.outputs.has-benchmark-results }}
-            carried-artifacts: ${{ steps.setup.outputs.carried-artifacts }}
         steps:
             - name: Checkout code
               id: checkout
@@ -335,14 +334,6 @@ jobs:
                   PRIORITY_CRITERIA: ${{ steps.priority-criteria.outputs.criteria || '' }}
                   ALL_EVALS: ${{ contains(github.event.pull_request.labels.*.name, 'all-evals') }}
                   EVALS_ONLY: ${{ contains(github.event.pull_request.labels.*.name, 'evals-only') }}
-                  INCREMENTAL_SWEEP: ${{ contains(github.event.pull_request.labels.*.name, 'incremental-sweep') }}
-                  AGENTX_FAST: ${{ contains(github.event.pull_request.labels.*.name, 'agentx-fast') }}
-                  # Klaud validates its sweep manifest strictly against the full matrix.
-                  KLAUD_RUN: &klaud-run ${{ github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'Klaud-Cold' && (startsWith(github.head_ref, 'klaud/auto-') || startsWith(github.head_ref, 'klaude/auto-')) }}
-                  PR_NUMBER: ${{ github.event.pull_request.number }}
-                  PR_TARGET_REF: ${{ format('origin/{0}', github.base_ref) }}
-                  HEAD_BRANCH: ${{ github.head_ref }}
-                  GH_TOKEN: ${{ github.token }}
               run: |
                   cd "$GITHUB_WORKSPACE/inferencex-e2e"
 
@@ -370,28 +361,9 @@ jobs:
                     --criteria-json "$PRIORITY_CRITERIA" \
                     --facts-file "${RUNNER_TEMP}/scheduling-facts.json")
 
+                  echo "search-space-config=$CONFIG_JSON" >> "$GITHUB_OUTPUT"
                   has_benchmark_results=$(jq '[.single_node | to_entries[] | select(.key != "video") | .value[]] + [.multi_node | .[][]] | length > 0' <<<"$CONFIG_JSON")
-                  carried_artifacts='[]'
-                  if [ "$INCREMENTAL_SWEEP" = "true" ] && [ "$KLAUD_RUN" != "true" ]; then
-                      CONFIG_JSON=$(printf '%s' "$CONFIG_JSON" | uv run --no-project --exclude-newer PT12H --python 3.12 --with pydantic --with pyyaml \
-                        python -m infx.workflows.incremental \
-                        --repo "${GITHUB_REPOSITORY}" \
-                        --pr-number "${PR_NUMBER}" \
-                        --head-branch "${HEAD_BRANCH}" \
-                        --run-id "${GITHUB_RUN_ID}" \
-                        --target-ref "${PR_TARGET_REF}" \
-                        --head-ref "${PR_HEAD_SHA}" \
-                        --agentx-fast "${AGENTX_FAST}" \
-                        --carried-file "${RUNNER_TEMP}/carried-artifacts.json" \
-                        --summary-file "${GITHUB_STEP_SUMMARY}")
-                      carried_artifacts=$(jq -c . "${RUNNER_TEMP}/carried-artifacts.json")
-                  fi
-
-                  {
-                      echo "search-space-config=$CONFIG_JSON"
-                      echo "has-benchmark-results=$has_benchmark_results"
-                      echo "carried-artifacts=$carried_artifacts"
-                  } >> "$GITHUB_OUTPUT"
+                  echo "has-benchmark-results=$has_benchmark_results" >> "$GITHUB_OUTPUT"
 
             - name: Upload scheduling facts
               if: vars.PRIORITY_SCHEDULER_ENABLED == 'true'
@@ -399,43 +371,6 @@ jobs:
               with:
                   path: ${{ runner.temp }}/scheduling-facts.json
                   archive: false
-                  overwrite: true
-                  if-no-files-found: error
-
-    carry-forward:
-        name: carry-forward ${{ strategy.job-index }} from ${{ matrix.artifact.run-id }}
-        needs: setup
-        # setup's own needs are often skipped, which an implicit success() would inherit.
-        if: >-
-            ${{
-              !cancelled() &&
-              needs.setup.result == 'success' &&
-              needs.setup.outputs.carried-artifacts != '' &&
-              needs.setup.outputs.carried-artifacts != '[]'
-            }}
-        runs-on: ubuntu-latest
-        permissions:
-            actions: read # Download artifacts of this PR's earlier sweep runs.
-            contents: read
-        strategy:
-            fail-fast: false
-            matrix:
-                artifact: ${{ fromJson(needs.setup.outputs.carried-artifacts) }}
-        steps:
-            - name: Download the measured artifact
-              uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-              with:
-                  name: ${{ matrix.artifact.name }}
-                  run-id: ${{ matrix.artifact.run-id }}
-                  github-token: ${{ github.token }}
-                  path: carried
-
-            - name: Upload it to this run under the same name
-              uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-              with:
-                  name: ${{ matrix.artifact.name }}
-                  path: carried
-                  # A re-run of all jobs copies the same artifact again.
                   overwrite: true
                   if-no-files-found: error
 
@@ -510,7 +445,7 @@ jobs:
         with:
             config: ${{ toJSON(matrix.config) }}
             pr-number: &pr-number ${{ github.event.pull_request.number }}
-            klaud-run: *klaud-run
+            klaud-run: &klaud-run ${{ github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'Klaud-Cold' && (startsWith(github.head_ref, 'klaud/auto-') || startsWith(github.head_ref, 'klaude/auto-')) }}
             runner: ${{ matrix.config.runner }}
             queue-token: ${{ matrix.config['queue-token'] }}
             dp-attn: ${{ matrix.config.dp-attn }}
@@ -1002,7 +937,6 @@ jobs:
                 sweep-multi-node-8k1k,
                 sweep-multi-node-agentic,
                 setup,
-                carry-forward,
             ]
         if: >-
             ${{
@@ -1017,13 +951,7 @@ jobs:
                 needs.sweep-agentic.result != 'skipped' ||
                 needs.sweep-multi-node-1k1k.result != 'skipped' ||
                 needs.sweep-multi-node-8k1k.result != 'skipped' ||
-                needs.sweep-multi-node-agentic.result != 'skipped' ||
-                (
-                  needs.carry-forward.result != 'skipped' &&
-                  needs.canary-sweep.result != 'failure' &&
-                  needs.canary-multi-node-sweep.result != 'failure' &&
-                  contains(needs.setup.outputs.carried-artifacts, '"name":"bmk_')
-                )
+                needs.sweep-multi-node-agentic.result != 'skipped'
               )
             }}
         uses: $/.github/workflows/collect-results.yml
@@ -1044,9 +972,6 @@ jobs:
                 sweep-multi-node-evals-last,
                 sweep-multi-node-agentic-evals-last,
                 setup,
-                canary-sweep,
-                canary-multi-node-sweep,
-                carry-forward,
             ]
         if: >-
             ${{
@@ -1060,13 +985,7 @@ jobs:
                 needs.sweep-evals-last.result != 'skipped' ||
                 needs.sweep-agentic-evals-last.result != 'skipped' ||
                 needs.sweep-multi-node-evals-last.result != 'skipped' ||
-                needs.sweep-multi-node-agentic-evals-last.result != 'skipped' ||
-                (
-                  needs.carry-forward.result != 'skipped' &&
-                  needs.canary-sweep.result != 'failure' &&
-                  needs.canary-multi-node-sweep.result != 'failure' &&
-                  contains(needs.setup.outputs.carried-artifacts, '"name":"eval_')
-                )
+                needs.sweep-multi-node-agentic-evals-last.result != 'skipped'
               )
             }}
         uses: $/.github/workflows/collect-evals.yml
