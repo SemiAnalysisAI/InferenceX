@@ -6163,7 +6163,7 @@ minimaxm31flash-fp4-gb300-dynamo-sglang-agentic-dspark-disagg:
 # buffer at startup, which is 16 GiB at 1M context and does not fit 80 GB
 # alongside the weights. Tracked separately.
 dsv41flash-fp4-h200-vllm-agentic-dspark:
-  image: vllm/vllm-openai:v0.33.0@sha256:d825baf9ce4b1b6bfc5ecc7b79880c7e6748c65a72d697ce3d47607aafa84c6e
+  image: vllm/vllm-openai:nightly-335dd77b09161c5d63139b4e7ae51bb9928305b1@sha256:66f19872e759e7d74f0729c4c7068eaaf71bc8b35f613573c36062a81be8cb3d
   model: deepseek-ai/DeepSeek-V4.1-Flash
   model-prefix: dsv41flash
   runner: cluster:h200-dgxc
@@ -6174,15 +6174,11 @@ dsv41flash-fp4-h200-vllm-agentic-dspark:
   scenarios:
     agentic-coding:
     - search-space:
-      # 8x141 GB holds the 511 GB checkpoint minus the UVA-offloaded Engram
-      # tables, so the KV cache stays GPU-resident across the full range.
-      - { gpus-per-worker: 8, tp: 8, kv-offloading: none, spec-decoding: mtp, conc-list: [1, 2, 4, 8, 16, 32, 64, 128], srt-recipe: agentic.yaml }
-      # TP4 doubles the per-GPU share to ~99 GiB of weights on each 141 GB H200
-      # with the Engram tables offloaded, leaving ~15 GiB of KV per GPU (~17M
-      # tokens across the four ranks, about 3x the pool that served c1-c128 on
-      # B200 TP2). The script caps batched tokens and the scheduler batch on
-      # this arm so the sparse-attention indexer buffer does not consume it.
-      - { gpus-per-worker: 4, tp: 4, kv-offloading: none, spec-decoding: mtp, conc-list: [1, 2, 4, 8, 16, 32, 64, 128], srt-recipe: agentic.yaml }
+      # GPU-resident TP8 c1 and TP4 c1, then TP4 with native vLLM CPU KV
+      # offload (256 GiB) at c4-c64.
+      - { gpus-per-worker: 8, tp: 8, kv-offloading: none, spec-decoding: mtp, conc-list: [1], srt-recipe: agentic.yaml }
+      - { gpus-per-worker: 4, tp: 4, kv-offloading: none, spec-decoding: mtp, conc-list: [1], srt-recipe: agentic.yaml }
+      - { gpus-per-worker: 4, tp: 4, kv-offloading: dram, kv-offload-backend: { name: native }, spec-decoding: mtp, conc-list: [4, 8, 16, 32, 64], srt-recipe: agentic-tp4-dram.yaml }
 
 # SGLang arm for DeepSeek-V4.1-Flash AgentX on H200, from the SGLang cookbook
 # (https://lmsysorg.mintlify.app/cookbook/autoregressive/DeepSeek/DeepSeek-V4_1).

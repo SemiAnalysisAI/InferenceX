@@ -1,0 +1,135 @@
+base:
+  schema: 2
+  name: dsv41flash-fp4-h200-vllm-agentic-tp4-dram
+  resources:
+    gpu_type: h200
+    gpus_per_node: 8
+  frontend:
+    type: vllm
+    enable_multiple_frontends: false
+  observability:
+    enabled: false
+    tachometer:
+      enabled: false
+  engine:
+    type: vllm
+    connector: null
+  # The engine may take the full VLLM_ENGINE_READY_TIMEOUT_S to become ready.
+  health_check:
+    interval_seconds: 10
+    max_attempts: 720
+  roles:
+    agg:
+      nodes: 1
+      workers: 1
+      args:
+        served-model-name: deepseek-ai/DeepSeek-V4.1-Flash
+        language-model-only: true
+        tokenizer-mode: deepseek_v41
+        tool-call-parser: deepseek_v41
+        enable-auto-tool-choice: true
+        reasoning-parser: deepseek_v41
+        engram-config: '{"cpu_offload":true}'
+        # Five-token DSpark with probabilistic drafting. Throughput runs replace
+        # block rejection with the golden acceptance length.
+        speculative-config: '{"method":"dspark","num_speculative_tokens":5,"draft_sample_method":"probabilistic","rejection_sample_method":"block","enable_adaptive_verification":false}'
+        max-model-len: 1048576
+        # The HF cache is a VIRTIOFS mount, which vLLM does not treat as a
+        # network FS, so it would memory-map the 475 GiB checkpoint lazily. Stream
+        # the shards into page cache with parallel readers first.
+        safetensors-load-strategy: prefetch
+        disable-uvicorn-access-log: true
+        # Tokens per streamed output chunk (vLLM default 1).
+        stream-interval: 10
+      env:
+        VLLM_ENGINE_READY_TIMEOUT_S: '7200'
+        VLLM_USE_RUST_FRONTEND: '1'
+        PYTHONUNBUFFERED: '1'
+        # Per-token FP8 activations for the Humming MXFP4 MoE. Braces are doubled
+        # because srtctl formats environment values.
+        VLLM_HUMMING_INPUT_QUANT_CONFIG: '{{"dtype":"float8e4m3"}}'
+  benchmark:
+    env:
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'vllm:'
+
+# TP4 c4-c64: native vLLM CPU KV offload (256 GiB), 8192 batched tokens, 128
+# sequences and a CUDA graph cap of 512 on every row.
+override_tp4_c4_dram:
+  roles:
+    agg:
+      gpus: 4
+      args:
+        tensor-parallel-size: 4
+        max-cudagraph-capture-size: 512
+        max-num-batched-tokens: 8192
+        max-num-seqs: 128
+        kv-offloading-backend: native
+        kv-offloading-size: 256
+  benchmark:
+    env:
+      CONC: '4'
+      KV_OFFLOADING: dram
+
+override_tp4_c8_dram:
+  roles:
+    agg:
+      gpus: 4
+      args:
+        tensor-parallel-size: 4
+        max-cudagraph-capture-size: 512
+        max-num-batched-tokens: 8192
+        max-num-seqs: 128
+        kv-offloading-backend: native
+        kv-offloading-size: 256
+  benchmark:
+    env:
+      CONC: '8'
+      KV_OFFLOADING: dram
+
+override_tp4_c16_dram:
+  roles:
+    agg:
+      gpus: 4
+      args:
+        tensor-parallel-size: 4
+        max-cudagraph-capture-size: 512
+        max-num-batched-tokens: 8192
+        max-num-seqs: 128
+        kv-offloading-backend: native
+        kv-offloading-size: 256
+  benchmark:
+    env:
+      CONC: '16'
+      KV_OFFLOADING: dram
+
+override_tp4_c32_dram:
+  roles:
+    agg:
+      gpus: 4
+      args:
+        tensor-parallel-size: 4
+        max-cudagraph-capture-size: 512
+        max-num-batched-tokens: 8192
+        max-num-seqs: 128
+        kv-offloading-backend: native
+        kv-offloading-size: 256
+  benchmark:
+    env:
+      CONC: '32'
+      KV_OFFLOADING: dram
+
+override_tp4_c64_dram:
+  roles:
+    agg:
+      gpus: 4
+      args:
+        tensor-parallel-size: 4
+        max-cudagraph-capture-size: 512
+        max-num-batched-tokens: 8192
+        max-num-seqs: 128
+        kv-offloading-backend: native
+        kv-offloading-size: 256
+  benchmark:
+    env:
+      CONC: '64'
+      KV_OFFLOADING: dram

@@ -39,10 +39,17 @@ base:
         # into page cache with parallel readers first.
         safetensors-load-strategy: prefetch
         disable-uvicorn-access-log: true
+        # Tokens per streamed output chunk (vLLM default 1).
+        stream-interval: 10
       env:
         VLLM_ENGINE_READY_TIMEOUT_S: '7200'
         VLLM_USE_RUST_FRONTEND: '1'
         PYTHONUNBUFFERED: '1'
+        # Keep BF16 activations for the Humming MXFP4 MoE. Any non-empty value
+        # replaces the checkpoint's MXFP8 activation request, and this one resolves
+        # to Humming's default input schema. Braces are doubled because srtctl
+        # formats environment values.
+        VLLM_HUMMING_INPUT_QUANT_CONFIG: '{{"allow_fallback":false}}'
   benchmark:
     env:
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'vllm:'
