@@ -237,7 +237,8 @@ def main() -> None:
     if outputs is None:
         print("Comment is not a staging request; skipping.")
         return
-    actions.write_outputs(os.environ["GITHUB_OUTPUT"], outputs)
+    with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as handle:
+        handle.writelines(f"{key}={value}\n" for key, value in outputs.items())
 
 
 if __name__ == "__main__":

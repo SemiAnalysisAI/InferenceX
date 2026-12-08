@@ -211,8 +211,10 @@ def main() -> int:
         return 1
 
     print(f"Planning base: {result.base_ref} ({result.reason})", file=sys.stderr)
-    outputs = {"base-ref": result.base_ref, "parent-pr": str(result.parent_pr or "")}
-    actions.write_outputs(os.environ.get("GITHUB_OUTPUT"), outputs)
+    if output := os.environ.get("GITHUB_OUTPUT"):
+        with open(output, "a", encoding="utf-8") as handle:
+            handle.write(f"base-ref={result.base_ref}\n")
+            handle.write(f"parent-pr={result.parent_pr or ''}\n")
     actions.append_summary(f"Changelog planning base: `{result.base_ref}` ({result.reason})\n")
     print(result.base_ref)
     return 0

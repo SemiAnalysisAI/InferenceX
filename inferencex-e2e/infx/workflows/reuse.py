@@ -287,12 +287,13 @@ def _push_outputs(args: argparse.Namespace, token: str) -> dict[str, str]:
     if not isinstance(pulls, list) or len(pulls) == 0:
         return result(enabled=False, reason="no associated pull request")
     if len(pulls) > 1:
-        numbers = [int(pr["number"]) for pr in pulls if pr.get("number")]
-        authorized_prs = [
-            number
-            for number in numbers
-            if find_reuse_authorization(args.repo, number, token, command)[0]
-        ]
+        authorized_prs: list[int] = []
+        for pr in pulls:
+            if not pr.get("number"):
+                continue
+            number = int(pr["number"])
+            if find_reuse_authorization(args.repo, number, token, command)[0]:
+                authorized_prs.append(number)
         if authorized_prs:
             raise RuntimeError(
                 f"Commit {args.commit_sha} maps to multiple PRs "

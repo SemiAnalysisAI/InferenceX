@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import base64
+import json
 import os
 import re
+from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
@@ -82,7 +84,7 @@ def main() -> None:
 
     Raises ValueError if a dispatch pr-number does not match comment_url.
     """
-    event = actions.event()
+    event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
     number = (event.get("pull_request") or event.get("issue") or {}).get("number")
     if number is None:
         inputs = event.get("inputs", {})
