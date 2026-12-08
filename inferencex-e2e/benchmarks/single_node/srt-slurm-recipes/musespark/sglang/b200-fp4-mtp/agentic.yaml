@@ -82,6 +82,9 @@ override_tp8_c1:
       env:
         PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
         SGLANG_OPT_UNIFIED_CACHE_FREE_OUT_OF_WINDOW_SLOTS: '1'
+        # Per-rank JSON autotune: on the managed store this arm re-profiles the FP4 MoE
+        # on every call and never reaches health.
+        SGLANG_FLASHINFER_AUTOTUNE_CACHE: '0'
   benchmark:
     env:
       CONC: '1'
