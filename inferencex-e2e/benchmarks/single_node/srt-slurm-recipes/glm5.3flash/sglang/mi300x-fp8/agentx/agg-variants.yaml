@@ -142,6 +142,7 @@ override_tp4_ep4_c24_hicache:
   benchmark:
     env:
       KV_OFFLOADING: dram
+      KV_OFFLOAD_DRAM_SIZE: '503GB'
 
 override_tp4_ep4_c32_hicache:
   roles:
@@ -153,6 +154,7 @@ override_tp4_ep4_c32_hicache:
   benchmark:
     env:
       KV_OFFLOADING: dram
+      KV_OFFLOAD_DRAM_SIZE: '478GB'
 
 override_tp4_ep4_c40_hicache:
   roles:
@@ -164,3 +166,4 @@ override_tp4_ep4_c40_hicache:
   benchmark:
     env:
       KV_OFFLOADING: dram
+      KV_OFFLOAD_DRAM_SIZE: '452GB'
