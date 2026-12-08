@@ -14128,3 +14128,14 @@
   description:
     - "Update the vLLM image from nightly-1b7ddf0e to nightly-f07ca063."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5449
+
+- config-keys:
+    - dsv41flash-fp4-mi300x-vllm-agentic-dspark
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Pin the image to nightly-rocm101-f07ca06331e194be6b7ef56504f38a0f258535ee by digest. It carries vllm-project/vllm#60731 and #67540 for the gfx942 mono decode, #68033 for the large-step MoE block and #72065 for the launcher cache."
+    - "Add --monokernel to the nine TP8 points, including concurrency 20, 24 and 28. Those three are the H100 points the curve had no AMD reading for, which is why the c24 row previously compared an H100 point against an AMD point the sweep never sampled."
+    - "TP4 keeps its six points without the mono path. On a 192 GB card the resident weights, the mono kernels repacked tile-major weight copies and the indexer buffer leave the KV cache at a negative 4.97 GiB at 0.9 utilization, so the engine refuses to start. MI325X fits the same point because those cards carry 256 GB."
+    - "TP2 stays absent for the reason already recorded: a 192 GB card measured negative KV memory at TP2."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5046
