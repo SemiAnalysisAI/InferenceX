@@ -233,9 +233,24 @@ def resolve_reusable_run(
     return run
 
 
-def _pull_request_outputs(
-    args: argparse.Namespace, token: str, incompatible_labels: set[str]
-) -> dict[str, str]:
+def _source_run(
+    args: argparse.Namespace, token: str, pr_number: int, pr: dict[str, Any], pinned: int | None
+) -> dict[str, Any]:
+    """Select and validate the reuse source run of pr_number under the CLI arguments."""
+    labels = {value.strip() for value in args.reuse_incompatible_label.split(",") if value.strip()}
+    return resolve_reusable_run(
+        args.repo,
+        args.workflow_id,
+        pr_number,
+        pr,
+        token,
+        pinned,
+        incompatible_labels=labels,
+        command=args.pinned_run_command,
+    )
+
+
+def _pull_request_outputs(args: argparse.Namespace, token: str) -> dict[str, str]:
     """Return the reuse gate outputs for a pull_request event."""
     command = args.pinned_run_command
     if args.event_action != "synchronize":
@@ -250,16 +265,7 @@ def _pull_request_outputs(
     source: dict[str, str] = {}
     if authorized:
         pr = github.api(args.repo, f"/pulls/{args.pr_number}", token)
-        run = resolve_reusable_run(
-            args.repo,
-            args.workflow_id,
-            args.pr_number,
-            pr,
-            token,
-            pinned_run_id,
-            incompatible_labels=incompatible_labels,
-            command=command,
-        )
+        run = _source_run(args, token, args.pr_number, pr, pinned_run_id)
         source = {
             "source_run_id": str(run["id"]),
             "source_run_attempt": str(run.get("run_attempt") or "1"),
@@ -274,9 +280,7 @@ def _pull_request_outputs(
     )
 
 
-def _push_outputs(
-    args: argparse.Namespace, token: str, incompatible_labels: set[str]
-) -> dict[str, str]:
+def _push_outputs(args: argparse.Namespace, token: str) -> dict[str, str]:
     """Return the merge ingest outputs for a push of a merge commit to main."""
     command = args.pinned_run_command
     pulls = github.api(args.repo, f"/commits/{args.commit_sha}/pulls", token)
@@ -309,16 +313,7 @@ def _push_outputs(
     pr = github.api(args.repo, f"/pulls/{pr_number}", token)
     if not pr.get("merged_at"):
         raise RuntimeError(f"PR #{pr_number} is not marked as merged.")
-    run = resolve_reusable_run(
-        args.repo,
-        args.workflow_id,
-        pr_number,
-        pr,
-        token,
-        pinned_run_id,
-        incompatible_labels=incompatible_labels,
-        command=command,
-    )
+    run = _source_run(args, token, pr_number, pr, pinned_run_id)
     run_id = int(run["id"])
     head_sha = source_head_sha(args.repo, run, token)
     if head_sha in pr_commit_shas(args.repo, pr_number, token):
@@ -336,13 +331,13 @@ def _push_outputs(
     )
 
 
-def decide(args: argparse.Namespace, token: str, incompatible_labels: set[str]) -> dict[str, str]:
+def decide(args: argparse.Namespace, token: str) -> dict[str, str]:
     """Return the reuse outputs for the workflow event described by the CLI arguments."""
     if args.event_name == "pull_request":
-        return _pull_request_outputs(args, token, incompatible_labels)
+        return _pull_request_outputs(args, token)
     if args.event_name != "push" or args.ref != "refs/heads/main":
         return result(enabled=False, reason="not a push to main")
-    return _push_outputs(args, token, incompatible_labels)
+    return _push_outputs(args, token)
 
 
 def main() -> int:
@@ -366,9 +361,7 @@ def main() -> int:
     parser.add_argument("--pinned-run-command", default="/reuse-sweep-run")
     parser.add_argument("--github-output", default=os.environ.get("GITHUB_OUTPUT"))
     args = parser.parse_args()
-    token = actions.token()
-    labels = {value.strip() for value in args.reuse_incompatible_label.split(",") if value.strip()}
-    outputs = decide(args, token, labels)
+    outputs = decide(args, actions.token())
     actions.write_outputs(args.github_output, outputs)
     print(json.dumps(outputs, indent=2))
     return 0
