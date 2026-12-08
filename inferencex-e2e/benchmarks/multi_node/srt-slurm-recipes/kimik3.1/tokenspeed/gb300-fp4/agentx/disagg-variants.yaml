@@ -19,7 +19,7 @@ base:
   sbatch_directives:
     mem: '0'
   health_check:
-    max_attempts: 720
+    max_attempts: 2880
     interval_seconds: 5
   observability:
     enabled: false
@@ -65,8 +65,8 @@ base:
       queue-timeout-secs: 21600
       pd-admission-wait-secs: 21600
       max-concurrent-requests: -1
-      zmq-startup-timeout-secs: 10800
-      worker-startup-timeout-secs: 10800
+      zmq-startup-timeout-secs: 14400
+      worker-startup-timeout-secs: 14400
       log-level: info
       dp-aware: true
       prefill-dp-aware: 'true'
@@ -144,7 +144,7 @@ base:
     - --decode-ranks
     - '16'
     - --startup-timeout-s
-    - '3600'
+    - '14400'
     - --poll-interval-s
     - '2'
   roles:
