@@ -9,6 +9,8 @@ from collections import Counter
 from pathlib import Path, PurePosixPath
 from typing import Any, Iterator
 
+from specs import video_spec
+
 from . import media
 
 PLAN_FIELDS = ("model_id", "model_revision", "generation", "fairness")
@@ -28,6 +30,12 @@ def _checksums(root: Path) -> dict[str, str]:
             raise ValueError(f"{root.name}: malformed or duplicate checksum entry")
         sums[match[2]] = match[1]
     return sums
+
+
+def _workload(descriptor: dict) -> str:
+    """The plan hash a launch binds for the descriptor's spec and set."""
+    spec = video_spec.load_spec(Path(video_spec.__file__).parents[1] / descriptor["spec"])
+    return video_spec.plan_sha256(video_spec.plan_for(spec, descriptor["set"]))
 
 
 def _references(descriptor: dict, directory: Path) -> dict[str, tuple[dict, Path]]:
@@ -141,6 +149,7 @@ def _score_bundle(
     scratch: Path,
     run_id: str,
     descriptor: dict,
+    workload: str,
     references: dict[str, tuple[dict, Path]],
 ) -> tuple[list[dict], list[dict]]:
     root = path
@@ -149,20 +158,17 @@ def _score_bundle(
         with zipfile.ZipFile(path) as archive:
             archive.extractall(root)
     sums = _checksums(root)
-    # Settle ownership before reading the rest, so another descriptor's broken bundle stays out
-    # of this attachment. A bundle sealed before the manifest carried a workload_plan names its
-    # model per cell below and has no ci.json, so a descriptor bound to GPUs leaves it alone.
-    model = (_sealed(root, sums, "manifest.json").get("workload_plan") or {}).get("model_id")
-    covered = descriptor.get("hardware")
-    if model not in (None, descriptor["model_id"]) or (model is None and covered is not None):
+    # Settle ownership from the sealed workload before reading the rest, so another workload's
+    # bundle, broken or not, is left to that workload's descriptor.
+    planned = _sealed(root, sums, "manifest.json").get("workload_plan")
+    if video_spec.plan_sha256(planned) != workload:
         return [], []
+    covered = descriptor.get("hardware")
     if covered is not None and _runner_sku(root, sums) not in covered:
         # References whose noise came from another GPU generation show a different scene.
         return [], []
     pairs, unscored = [], []
     for plan, record, candidate in _measured(root, sums, run_id, artifact_id):
-        if plan.get("model_id") != descriptor["model_id"]:
-            continue  # another model's bundle is scored against its own descriptor
         failure = _unscored_reason(root, sums, plan, record, candidate, descriptor, references)
         if failure is not None:
             reason, fields = failure
@@ -201,12 +207,13 @@ def score_quality(
     raw = descriptor.read_bytes()
     spec = json.loads(raw)
     known = _references(spec, references)
+    workload = _workload(spec)
     pairs, unscored, unreadable = [], [], []
     with tempfile.TemporaryDirectory() as scratch:
         for artifact_id, path in sorted(bundles.items()):
             try:
                 scored, skipped = _score_bundle(
-                    artifact_id, path, Path(scratch), run_id, spec, known
+                    artifact_id, path, Path(scratch), run_id, spec, workload, known
                 )
             except (OSError, ValueError, KeyError, TypeError, zipfile.BadZipFile) as error:
                 unreadable.append({"artifact_id": artifact_id, "error": _error(error)})

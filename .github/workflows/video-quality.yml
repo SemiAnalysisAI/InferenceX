@@ -109,7 +109,7 @@ jobs:
             bundles+=("$(basename "$zip" .zip)=$zip")
           done
           uv run --no-project --python 3.12 --with 'av==16.1.0' --with 'numpy==2.3.5' \
-            python -m evaluator.cli score-quality "${bundles[@]}" \
+            --with 'pyyaml==6.0.3' python -m evaluator.cli score-quality "${bundles[@]}" \
             --descriptor "reference/$DESCRIPTOR" --references "$RUNNER_TEMP/references" \
             --run-id "$RUN_ID" --source-revision "$GITHUB_SHA" --output "$RUNNER_TEMP/quality"
       - name: Keep the attachment only when it lists a bundle
