@@ -5727,15 +5727,6 @@ dsv41flash-fp4-gb200-dynamo-sglang-agentic-agg:
           tp: 4
           ep: 1
           dp-attn: false
-      - spec-decoding: mtp
-        conc-list: [32]
-        srt-recipe: agg-variants.yaml:override_tp4_c32
-        worker:
-          num-worker: 1
-          gpus-per-worker: 4
-          tp: 4
-          ep: 1
-          dp-attn: false
 
 dsv41flash-fp4-gb200-dynamo-sglang-agentic-dspark-disagg-hicache:
   image: lmsysorg/sglang:nightly-dev-cu13-20261207-11249fb5@sha256:2e3bcb0ab8a7ea4397ff57c4983a25b757871ff614819b8bb6d8d2191e87c780
@@ -5805,7 +5796,7 @@ dsv41flash-fp4-gb200-dynamo-sglang-agentic-dspark-disagg-hicache:
           dp-attn: true
       - spec-decoding: mtp
         conc-list: [6720]
-        srt-recipe: disagg-hicache-variants.yaml:override_5p1d_dep4_dep16_b96_c6720
+        srt-recipe: disagg-hicache-variants.yaml:override_5p1d_dep4_dep16_b144_c6720
         kv-offloading: dram
         kv-offload-backend: { name: hicache }
         prefill:

@@ -155,21 +155,7 @@ override_tp4_c12:
         mem-fraction-static: 0.76
         prefill-decode-interval: 96
         schedule-policy: shortest-prefill-first
-        # The SWA pool is sized from the tail count; about 32 per conversation, as at c8 and c32.
+        # The SWA pool is sized from the tail count; about 32 per conversation, as at c8.
         swa-prefix-tails: 384
-      env:
-        SGLANG_OPT_DSV41_MEGA_MHC_PREFILL: "1"
-
-override_tp4_c32:
-  name: dsv41flash-fp4-gb200-dynamo-sglang-agentx-agg-tp4ep1-c32
-  roles:
-    agg:
-      args:
-        dsv4-attn-backend: trtllm
-        max-running-requests: 64
-        mem-fraction-static: 0.76
-        prefill-decode-interval: 80
-        schedule-policy: shortest-prefill-first
-        swa-prefix-tails: 1024
       env:
         SGLANG_OPT_DSV41_MEGA_MHC_PREFILL: "1"

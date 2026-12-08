@@ -278,8 +278,8 @@ override_4p1d_dep4_dep16_b72_c4992:
       # HiCache host pools of all prefill ranks: 16 x 95 GB.
       KV_OFFLOAD_DRAM_SIZE: '1520GB'
 
-override_5p1d_dep4_dep16_b96_c6720:
-  name: dsv41flash-fp4-gb200-dynamo-sglang-agentx-disagg-hicache-5p1d-dep4-dep16-b96-c6720
+override_5p1d_dep4_dep16_b144_c6720:
+  name: dsv41flash-fp4-gb200-dynamo-sglang-agentx-disagg-hicache-5p1d-dep4-dep16-b144-c6720
   roles:
     prefill:
       nodes: 5
@@ -287,8 +287,12 @@ override_5p1d_dep4_dep16_b96_c6720:
         engram-config: '{"placement":"cpu","replication":"group_shards","group_size":20,"group_store":"/logs/engram-group-store"}'
     decode:
       args:
-        max-running-requests: 1536
-        cuda-graph-max-bs-decode: 96
+        # At 96 slots per rank every decode rank ran full, with its KV pool at 100% and
+        # requests queued; 0.78 grows the pool about half for 144 slots and keeps about
+        # 27 GB per GPU outside it for EPLB rebalances.
+        mem-fraction-static: 0.78
+        max-running-requests: 2304
+        cuda-graph-max-bs-decode: 144
   benchmark:
     env:
       # HiCache host pools of all prefill ranks: 20 x 95 GB.
