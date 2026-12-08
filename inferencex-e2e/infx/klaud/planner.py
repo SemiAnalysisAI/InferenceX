@@ -22,25 +22,23 @@ from .discovery import (
     observation_key,
 )
 from .holds import (
+    History,
     image_held,
     maintainer_closed_families,
     order_by_cooldown,
     recent_candidate_outcomes,
     weights_key,
 )
-from .models import Policy, PRReview, identity, key_families
+from .models import Ownership, Policy, PRReview, identity, key_families
 
 PRODUCERS = "producers.json"
 CLUSTER_STATE = "cluster-state.json"
-
-
 PRODUCER_MARGIN = 5
 PRODUCER_ALTERNATES = 3
-
-
 REVIEW_PER_SLOT = 3
 REVIEW_MARGIN = 4
 FINISHED_BACKLOG_CAP = 8
+KLAUD_BRANCH = re.compile(r"^klaud[e]?/auto-")
 
 
 def choose(
@@ -211,7 +209,7 @@ class WaveCapacity:
 
 def klaud_pulls(pulls: list[dict]) -> list[dict]:
     """Return ``pulls`` on Klaud candidate branches. Other PRs never own a family."""
-    return [pr for pr in pulls if re.match(r"^klaud[e]?/auto-", pr["head"]["ref"])]
+    return [pr for pr in pulls if KLAUD_BRANCH.match(pr["head"]["ref"])]
 
 
 def plan(
@@ -244,24 +242,14 @@ def plan(
     if issues:
         raise ReadError("public-feed-invalid: " + ", ".join(issues))
     refs = github.read(repository, "git/matching-refs/heads/klaud", paginate=True)
-    occupied = {ref["ref"].removeprefix("refs/heads/") for page in refs for ref in page}
-    pulls = github.read(repository, "pulls?state=open&per_page=100", paginate=True)
-    occupied.update(pr["head"]["ref"] for page in pulls for pr in page)
-    occupied.update(
-        pr["head"]["ref"].rsplit("-", 1)[0] + "-"
-        for page in pulls
-        for pr in page
-        if re.match(r"^klaud[e]?/auto-", pr["head"]["ref"])
-    )
+    pages = github.read(repository, "pulls?state=open&per_page=100", paginate=True)
+    pulls = [pr for page in pages for pr in page]
+    occupied = occupied_branches(refs, pulls)
     owners = claims.family_owners(repository)
     blocked = {candidate.family for owner in owners for candidate in owner.candidates}
     families = live_families(root)
     now = datetime.now(UTC)
-    superseded = set(
-        requeue_superseded(
-            repository, [pr for page in pulls for pr in page], master_images(root), owners, now
-        )
-    )
+    superseded = set(requeue_superseded(repository, pulls, master_images(root), owners, now))
     capacity = fetch_capacity(policy) or Capacity(idle={}, queued={}, size={})
     committed = committed_demand(blocked, families, capacity.size)
     headroom = capacity.headroom(committed)
@@ -269,84 +257,18 @@ def plan(
     recovery_file = Path(os.environ.get("RUNNER_TEMP", directory.parent)) / "klaud-recovery.json"
     if recovery_file.exists():
         blocked.update(json.loads(recovery_file.read_text()))
-    blocked_keys = {member for family in blocked for member in key_families(family)}
-    candidates = [
-        candidate
-        for candidate in candidates
-        if not key_families(candidate["family"]) & blocked_keys
-    ]
-    held, requeued = maintainer_closed_families(repository, now)
-    candidates = [
-        candidate for candidate in candidates if not family_prefixes(candidate["family"]) & held
-    ]
+    closed = maintainer_closed_families(repository, now)
     history = recent_candidate_outcomes(repository, cooldown_hours)
-    candidates = [
-        candidate
-        for candidate in candidates
-        if weights_key(candidate["source"]) not in history.paused_weights
-        and not image_held(candidate, history.held_images, now)
-        and not family_prefixes(candidate["family"]) & history.held_families
-    ]
-    models = display_models()
-    candidates = [
-        {**candidate, "baseline-model": models[candidate["source"]["model"]]}
-        for candidate in candidates
-        if candidate["source"]["model"] in models
-    ]
-    recent = {
-        candidate: label
-        for candidate, label in history.recent.items()
-        if not (candidate in requeued and label == "closed-by-maintainer")
-    }
-    candidates = order_by_cooldown(candidates, recent)
+    candidates = eligible(candidates, blocked, closed, history, display_models(), now)
     open_prs = [
-        {
-            "number": pr["number"],
-            "title": pr["title"],
-            "url": pr["html_url"],
-            "author": pr["user"]["login"],
-            "draft": pr["draft"],
-            "branch": pr["head"]["ref"],
-            "head": pr["head"]["sha"],
-            "finished": finished(repository, pr) is not None,
-        }
-        for pr in klaud_pulls([pr for page in pulls for pr in page])
+        pr_index(pr, finished(repository, pr) is not None)
+        for pr in klaud_pulls(pulls)
         if pr["number"] not in superseded
     ]
     if candidates:
         for pr in open_prs:
-            try:
-                pages = github.read(
-                    repository,
-                    f"pulls/{pr['number']}/files?per_page=100",
-                    paginate=True,
-                )
-            except (subprocess.SubprocessError, ValueError):
-                pr.update({"files": [], "files-complete": False})
-                continue
-            pr["files"] = sorted(
-                {
-                    name
-                    for page in pages
-                    for file in page
-                    for name in (file["filename"], file.get("previous_filename"))
-                    if name
-                }
-            )
-            pr["files-complete"] = sum(len(page) for page in pages) < 3000
-    awaiting = {pr["branch"].removeprefix("klaud/auto-") for pr in open_prs if pr["finished"]}
-    backlog = Counter(
-        group
-        for pr in open_prs
-        if pr["finished"]
-        for group in {config_group(name) for name in pr.get("files", [])} - {None}
-    )
-    backlog.update(
-        config_group(candidate.family)
-        for owner in owners
-        for candidate in owner.candidates
-        if candidate.id not in awaiting
-    )
+            pr.update(changed_files(repository, pr["number"]))
+    backlog = finished_backlog(open_prs, owners)
     wave = WaveCapacity({}, {}, set(), backlog)
     candidates = sorted(candidates, key=lambda candidate: wave.blocker(candidate) == "backlog")
     candidates = candidates[: min(review_batch_size, REVIEW_PER_SLOT * free_slots + REVIEW_MARGIN)]
@@ -369,22 +291,111 @@ def plan(
         json.dumps(contexts, indent=2, allow_nan=False) + "\n"
     )
     (directory / "open-prs.json").write_text(json.dumps(open_prs, indent=2) + "\n")
-    (directory / CLUSTER_STATE).write_text(
-        json.dumps(
-            {
-                "committed-demand": committed,
-                "infra-backoff": sorted(history.infra_clusters),
-                "headroom": headroom,
-                "size": capacity.size,
-                "finished-backlog": dict(backlog),
-            },
-            indent=2,
-        )
-        + "\n"
-    )
-    if filename := os.environ.get("GITHUB_OUTPUT"):
+    state = {
+        "committed-demand": committed,
+        "infra-backoff": sorted(history.infra_clusters),
+        "headroom": headroom,
+        "size": capacity.size,
+        "finished-backlog": dict(backlog),
+    }
+    (directory / CLUSTER_STATE).write_text(json.dumps(state, indent=2) + "\n")
+    if os.environ.get("GITHUB_OUTPUT"):
         schema = PRReview.model_json_schema(by_alias=True)
         schema["properties"]["decisions"].update(minItems=len(contexts), maxItems=len(contexts))
-        with open(filename, "a") as output:
-            output.write(f"has_candidates={str(bool(candidates)).lower()}\n")
-            output.write(f"review_schema={json.dumps(schema)}\n")
+        github.append_step_file(
+            "GITHUB_OUTPUT",
+            f"has_candidates={str(bool(candidates)).lower()}\nreview_schema={json.dumps(schema)}\n",
+        )
+
+
+def occupied_branches(refs: list[list[dict]], pulls: list[dict]) -> set[str]:
+    """The Klaud branches and open PR heads that occupy a family, with each Klaud PR's prefix.
+
+    ``refs`` holds the pages of Klaud branch refs.
+    """
+    occupied = {ref["ref"].removeprefix("refs/heads/") for page in refs for ref in page}
+    occupied.update(pr["head"]["ref"] for pr in pulls)
+    occupied.update(pr["head"]["ref"].rsplit("-", 1)[0] + "-" for pr in klaud_pulls(pulls))
+    return occupied
+
+
+def eligible(
+    candidates: list[dict],
+    blocked: set[str],
+    closed: tuple[set[str], set[str]],
+    history: History,
+    models: dict[str, str],
+    now: datetime,
+) -> list[dict]:
+    """Return ``candidates`` that no claim, close or hold keeps out, in cooldown order.
+
+    A candidate sharing a key with a ``blocked`` family, of a family a maintainer recently
+    ``closed``, or whose weights, image or family ``history`` holds stays out, and so does one
+    whose source model has no display model in ``models``. The rest carry their display model.
+    """
+    held, requeued = closed
+    blocked_keys = {member for family in blocked for member in key_families(family)}
+    candidates = [
+        {**candidate, "baseline-model": models[candidate["source"]["model"]]}
+        for candidate in candidates
+        if not key_families(candidate["family"]) & blocked_keys
+        and not family_prefixes(candidate["family"]) & held
+        and weights_key(candidate["source"]) not in history.paused_weights
+        and not image_held(candidate, history.held_images, now)
+        and not family_prefixes(candidate["family"]) & history.held_families
+        and candidate["source"]["model"] in models
+    ]
+    recent = {
+        candidate: label
+        for candidate, label in history.recent.items()
+        if not (candidate in requeued and label == "closed-by-maintainer")
+    }
+    return order_by_cooldown(candidates, recent)
+
+
+def pr_index(pr: dict, finished: bool) -> dict:
+    """The overlap review's index entry of open Klaud PR ``pr``, ``finished`` or not."""
+    return {
+        "number": pr["number"],
+        "title": pr["title"],
+        "url": pr["html_url"],
+        "author": pr["user"]["login"],
+        "draft": pr["draft"],
+        "branch": pr["head"]["ref"],
+        "head": pr["head"]["sha"],
+        "finished": finished,
+    }
+
+
+def changed_files(repository: str, number: int) -> dict:
+    """The files PR ``number`` changes or renames, and whether GitHub listed all of them."""
+    try:
+        pages = github.read(repository, f"pulls/{number}/files?per_page=100", paginate=True)
+    except (subprocess.SubprocessError, ValueError):
+        return {"files": [], "files-complete": False}
+    files = {
+        name
+        for page in pages
+        for file in page
+        for name in (file["filename"], file.get("previous_filename"))
+        if name
+    }
+    return {"files": sorted(files), "files-complete": sum(len(page) for page in pages) < 3000}
+
+
+def finished_backlog(open_prs: list[dict], owners: list[Ownership]) -> Counter[str]:
+    """The finished Klaud PRs and claimed candidates awaiting review, by master config."""
+    awaiting = {pr["branch"].removeprefix("klaud/auto-") for pr in open_prs if pr["finished"]}
+    backlog = Counter(
+        group
+        for pr in open_prs
+        if pr["finished"]
+        for group in {config_group(name) for name in pr.get("files", [])} - {None}
+    )
+    backlog.update(
+        config_group(candidate.family)
+        for owner in owners
+        for candidate in owner.candidates
+        if candidate.id not in awaiting
+    )
+    return backlog
