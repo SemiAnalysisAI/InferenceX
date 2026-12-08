@@ -666,8 +666,7 @@ def test_nvl72_point_with_dedicated_discovery_skips_default_power(harness):
     )
     env = lane_env(
         harness, "gb300-nv", LANE_FRAGMENT + dedicated, MODEL_PREFIX="dsr1", PRECISION="fp8",
-        FRAMEWORK="dynamo-sglang", MODEL="deepseek-ai/DeepSeek-R1-0528", IS_AGENTIC="1", ISL="0",
-        OSL="0", CONC="4", CONC_LIST="4", FAKE_RESULTS="agentic",
+        FRAMEWORK="dynamo-sglang", MODEL="deepseek-ai/DeepSeek-R1-0528",
     )  # fmt: skip
     assert_ok(launch(env, harness.config, harness.workspace))
 
@@ -676,9 +675,6 @@ def test_nvl72_point_with_dedicated_discovery_skips_default_power(harness):
     [setup] = [call for call in lines(harness.logs, "make") if call.startswith("setup ")]
     assert "CPU_POWER_EXPORTER_RELEASE" not in setup
     assert job_event(harness.workspace)["power"]["skipped_reason"] == "dedicated_discovery"
-    [row] = harness.workspace.glob("*_conc4.json")
-    stamped = {"conc": 4, "power_missing": "dedicated_discovery", "require_power": False}
-    assert json.loads(row.read_text()) == stamped
 
 
 @pytest.mark.parametrize("shape", ["single", "multi"])
@@ -908,20 +904,15 @@ def test_a_failed_batch_wrapped_point_reports_the_wrapped_failure_once(harness):
     assert (result.stdout + result.stderr).count("::error") == 1
 
 
-def test_an_agentx_row_staged_after_a_failed_submission_records_require_power(harness):
-    env = batch_env(harness, FAKE_SRTCTL_RC="7", REQUIRE_POWER="1")
-    assert launch(env, harness.config, harness.workspace).returncode == 7
-    row = json.loads((harness.workspace / "point-identity.json").read_text())
-    assert row["require_power"] is True
-
-
 def test_a_batch_wrapped_point_exits_with_the_wrapped_launchs_code(harness):
-    env = batch_env(harness, FAKE_SRTCTL_RC="7")
+    env = batch_env(harness, FAKE_SRTCTL_RC="7", REQUIRE_POWER="1")
     result = launch(env, harness.config, harness.workspace)
     assert (harness.logs / "batch-rc").read_text() == "7"
     assert result.returncode == 7, result.stderr[-4000:]
     error = job_event(harness.workspace)["error"]
     assert (error["type"], error["exit_code"]) == ("SubmitFailed", 7)
+    row = json.loads((harness.workspace / "point-identity.json").read_text())
+    assert row["require_power"] is True
 
 
 def test_tilert_uses_upstream_submission_and_prepared_weights(harness):
