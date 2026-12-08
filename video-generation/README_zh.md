@@ -53,25 +53,29 @@ preset。实际编码器实现和跨引擎质量仍需单独证据。
 [Video Quality](../.github/workflows/video-quality.yml) 在 Run Sweep 结束后，
 以 Diffusers 参考视频为基准，为每段测量视频计算 PSNR。它在 GitHub 托管的
 runner 上运行 main 分支的代码，sweep 的 `h3-results-*` 产物只作为数据读取。
-[`reference/h3-v2.json`](reference/h3-v2.json) 记录参考视频所在的 release、
-生成参数与实现身份，以及每个 case 的 prompt、seed、MP4 的 SHA256 和字节数。
-任务先下载 release 资源，哈希与描述文件不一致的资源直接拒绝，然后运行：
+每个[描述文件](reference/README.md#descriptors)对应一个工作负载，即一个 spec 与一个
+set。它记录参考视频所在的 release、生成参数与实现身份，以及每个 case 的 prompt、
+seed、MP4 的 SHA256 和字节数。Wan2.2 的描述文件还在 `hardware` 中列出同一 GPU
+系列的 runner SKU，该系列共用其参考视频的初始噪声。任务为每个描述文件下载
+release 资源，哈希与描述文件不一致的资源直接拒绝，然后运行：
 
 ```bash
 python -m evaluator.cli score-quality <artifact-id>=<bundle.zip|dir> ... \
-  --descriptor reference/h3-v2.json --references <release-mp4-dir> \
+  --descriptor reference/<descriptor>.json --references <release-mp4-dir> \
   --run-id <run> --source-revision <git-sha> --output <new-dir>
 ```
 
-只有记录的 prompt、seed、模型与生成参数都与描述文件一致时才评分，随后由
-`compare_media` 比较全部解码帧。其余视频列在 `unscored` 中并注明原因：
-`invalid_candidate`、`checksum_mismatch`、`no_reference`，或 `settings_mismatch`
-及不一致的字段。描述文件只覆盖 `h3-v2.yaml` 的 `release-v1`，因此 `release-v2`
-与 Wan2.2 的视频都会标为 `no_reference`。无法读取的 bundle 列在 `unreadable` 中，其余 bundle 照常评分。
-每个部署只取不晚于该 attempt 的最新 bundle。`h3-quality-<run>-<attempt>` 产物包含 `quality.json`、描述文件
-副本和 `SHA256SUMS`。PSNR 只衡量相对单一参考实现的技术保真度，因此
-`quality_status` 仍为 `unjudged`。如需为较早的运行补算，按其 `run_id` 与
-`run_attempt` 手动触发该 workflow。
+只有 bundle 密封 manifest 中的计划哈希等于描述文件 spec 与 set 的计划哈希，且描述
+文件列出 `hardware` 时密封的 `ci.json` runner 名以其中某个 SKU 开头，该描述文件
+才为这个 bundle 评分。其余 bundle 无论是否损坏，都留给各自的描述文件。只有记录的
+prompt、seed、模型与生成参数都与描述文件一致时才评分，随后由 `compare_media`
+比较全部解码帧。其余视频列在 `unscored` 中并注明原因：`invalid_candidate`、
+`checksum_mismatch`、`no_reference`，或 `settings_mismatch` 及不一致的字段。无法
+读取的 bundle 列在 `unreadable` 中，其余 bundle 照常评分。每个部署只取不晚于该
+attempt 的最新 bundle。每个描述文件的 `<artifact>-<run>-<attempt>` 产物包含
+`quality.json`、描述文件副本和 `SHA256SUMS`，只在列出了 bundle 时上传。PSNR
+只衡量相对单一参考实现的技术保真度，因此 `quality_status` 仍为 `unjudged`。如需为
+较早的运行补算，按其 `run_id` 与 `run_attempt` 手动触发该 workflow。
 
 仪表板上的[质量指南](https://inferencex.semianalysis.com/zh/vgx/quality)说明如何用这些分数
 评估有损加速，并按 GPU 展示一次已发布运行中每段视频的 PSNR。

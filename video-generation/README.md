@@ -59,28 +59,33 @@ cross-engine quality still require separate evidence.
 [Video Quality](../.github/workflows/video-quality.yml) scores every measured clip
 of a finished Run Sweep against the Diffusers references. It runs main's code on a
 GitHub-hosted runner and reads the sweep's `h3-results-*` artifacts only as data.
-[`reference/h3-v2.json`](reference/h3-v2.json) names the reference release, the
-generation settings and implementation identity, and each case's prompt, seed,
-MP4 SHA256 and size. The job downloads the release assets, rejects any asset whose
-hash differs from the descriptor, and runs:
+Each [descriptor](reference/README.md#descriptors) covers one workload, a spec and a
+set. It names the reference release, the generation settings and implementation
+identity, and each case's prompt, seed, MP4 SHA256 and size. A Wan2.2 descriptor also
+lists in `hardware` the runner SKUs of the one GPU family whose initial noise its
+references share. For each descriptor the job downloads the release assets, rejects
+any asset whose hash differs from the descriptor, and runs:
 
 ```bash
 python -m evaluator.cli score-quality <artifact-id>=<bundle.zip|dir> ... \
-  --descriptor reference/h3-v2.json --references <release-mp4-dir> \
+  --descriptor reference/<descriptor>.json --references <release-mp4-dir> \
   --run-id <run> --source-revision <git-sha> --output <new-dir>
 ```
 
-A clip is scored only when its recorded prompt, seed, model and generation
-settings equal the descriptor; `compare_media` then compares every decoded frame.
-Other clips are listed under `unscored` with a reason: `invalid_candidate`,
-`checksum_mismatch`, `no_reference`, or `settings_mismatch` with the differing
-fields. The descriptor covers `h3-v2.yaml` `release-v1`, so every clip of
-`release-v2` and of Wan2.2 is `no_reference`. A bundle that cannot be read is listed under `unreadable` and the others are still
-scored. Each deployment contributes its newest bundle up to the scored attempt. The
-`h3-quality-<run>-<attempt>` artifact holds `quality.json`, a copy of
-the descriptor and `SHA256SUMS`. PSNR measures technical fidelity to one reference
-implementation, so `quality_status` stays `unjudged`. To score an earlier run,
-dispatch the workflow with its `run_id` and `run_attempt`.
+A descriptor scores a bundle only when the plan in the bundle's sealed manifest has the
+plan hash of the descriptor's spec and set, and, if the descriptor lists `hardware`,
+when the sealed `ci.json` runner name starts with one of those SKUs. Every other bundle,
+broken or not, is left to its own descriptor. A clip is scored only when its recorded
+prompt, seed, model and generation settings equal the descriptor; `compare_media` then
+compares every decoded frame. Other clips are listed under `unscored` with a reason:
+`invalid_candidate`, `checksum_mismatch`, `no_reference`, or `settings_mismatch` with
+the differing fields. A bundle that cannot be read is listed under `unreadable` and the
+others are still scored. Each deployment contributes its newest bundle up to the scored
+attempt. Each descriptor's `<artifact>-<run>-<attempt>` artifact holds `quality.json`, a
+copy of the descriptor and `SHA256SUMS`, and is uploaded only when it lists a bundle.
+PSNR measures technical fidelity to one reference implementation, so `quality_status`
+stays `unjudged`. To score an earlier run, dispatch the workflow with its `run_id` and
+`run_attempt`.
 
 The dashboard's [quality guide](https://inferencex.semianalysis.com/vgx/quality)
 explains how these scores judge a lossy speedup and plots one published run's

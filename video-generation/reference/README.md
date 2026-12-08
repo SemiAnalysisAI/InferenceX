@@ -138,6 +138,53 @@ HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 "$REFERENCE_ENV/bin/python" \
   --device cuda:0 --encoder-threads 1
 ```
 
-[`wan22-hopper.json`](wan22-hopper.json) records the set generated on H100: its
-release, the contract above, the runner SKUs it covers (`h100`, `h200`) and each
-case's asset, size and SHA256.
+[`specs/wan22-v2.yaml`](../specs/wan22-v2.yaml) is the schema-2, 1280x720 Wan2.2
+workload. Its `fairness` block names no `reference_identity`, so the same pinned
+contract applies, and the command rejects the spec if its declared encoding differs
+from the pinned one. Pass `--spec specs/wan22-v2.yaml` to the commands above.
+
+### One reference set per GPU family
+
+A Wan2.2 reference set scores only the GPUs that draw the same initial noise as the
+GPU that generated it. CUDA generator draws of the reference's latent shape, for
+five seeds with torch 2.10.0+cu128, are equal on H100 and H200 and differ on B200,
+so `wan22-v2.yaml` has a Hopper set generated on H100 and a Blackwell set generated
+on B200. B300 was not probed. It uses the B200 set because B200's references score
+B300 vLLM-Omni clips at a median 16.7 dB, against 16.6 dB for B200's own clips. Each
+descriptor lists the runner SKUs it covers in `hardware`. A Wan2.2 run on any other
+GPU has no reference.
+
+At 720p, a reference scores clips of the right GPU family at 11-28 dB per case, with
+a median near 16.6 dB on H100, H200, B200 and B300. Clips of the wrong family score
+about 10 dB, so a single per-case score does not show which family a clip came from;
+the gap between the two families and a frame check do.
+
+Two reference clips differ from every engine's clip of the same case, and neither
+difference is explained. The H3 `release-v2` reference of `night-market-wok` scores
+about 10 dB against both H100 engines, whose clips score 16.9 dB against each other;
+the reference shows a different framing. The Wan2.2 v2 Hopper reference of
+`glass-blowing` scores 11.4 dB against H100 and H200 SGLang and also shows a different
+framing. Both cases score within the usual range in the other sets.
+
+## Descriptors
+
+The scorer reads one descriptor per workload. Each lists its release, generation
+settings, implementation identity, covered GPUs and every case's asset, size and
+SHA256:
+
+- [`h3-v2.json`](h3-v2.json): `h3-v2.yaml` `release-v1`, all GPUs, release
+  `h3-v2-release-v1-references`, quality artifact `h3-quality`.
+- [`h3-v2-release-v2.json`](h3-v2-release-v2.json): `h3-v2.yaml` `release-v2`, all
+  GPUs, release `h3-v2-release-v2-references`, quality artifact
+  `h3-v2-release-v2-quality`.
+- [`wan22-hopper.json`](wan22-hopper.json): `wan22.yaml` `release-v1` (832x480), H100
+  and H200, release `wan22-release-v1-hopper-references`, quality artifact
+  `wan22-hopper-quality`.
+- [`wan22-v2-hopper.json`](wan22-v2-hopper.json): `wan22-v2.yaml` `release-v1`, H100
+  and H200, release `wan22-v2-release-v1-hopper-references`, quality artifact
+  `wan22-v2-hopper-quality`.
+- [`wan22-v2-blackwell.json`](wan22-v2-blackwell.json): `wan22-v2.yaml` `release-v1`,
+  B200 and B300, release `wan22-v2-release-v1-blackwell-references`, quality artifact
+  `wan22-v2-blackwell-quality`.
+
+H3 draws its noise from a CPU generator, so one H3 set covers every GPU.
