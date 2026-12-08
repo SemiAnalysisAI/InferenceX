@@ -796,11 +796,19 @@ class TestMultinodePower:
         assert "power_missing" not in agg
         assert (tmp_path / "power_validation_benchmark_result.json").is_file()
 
-    @pytest.mark.parametrize("skipped", [None, "dedicated_discovery"])
-    def test_missing_package_is_best_effort_and_says_why(self, tmp_path, power_env, skipped):
+    @pytest.mark.parametrize(("skipped", "empty_package", "missing"), [
+        (None, False, "power_artifacts_missing"),
+        ("dedicated_discovery", False, "dedicated_discovery"),
+        (None, True, "manifest_missing"),
+    ])  # fmt: skip
+    def test_missing_package_is_best_effort_and_says_why(
+        self, tmp_path, power_env, skipped, empty_package, missing
+    ):
         if skipped:
             launcher = {"power": {"dcgm": False, "agentx": False, "skipped_reason": skipped}}
             (tmp_path / "job_event.json").write_text(json.dumps(launcher))
+        if empty_package:
+            (tmp_path / "LOGS" / "power").mkdir(parents=True)
         summary = tmp_path / "summary.md"
         env = {**power_env, "GITHUB_STEP_SUMMARY": str(summary)}
 
@@ -813,7 +821,6 @@ class TestMultinodePower:
         for key in WHOLE_METRIC_KEYS + ROLE_METRIC_KEYS:
             assert key not in agg
         assert (tmp_path / "power_validation_benchmark_result.json").is_file()
-        missing = skipped or "power_artifacts_missing"
         assert agg["power_missing"] == missing
         assert agg["require_power"] is False
         assert summary.read_text() == f"- `agg_benchmark_result.json`: power_missing `{missing}`\n"
