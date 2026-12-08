@@ -149,6 +149,8 @@ def test_a_launch_that_marked_its_power_package_missing_fails_the_job(tmp_path, 
     completed = subprocess.run(
         ["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", step["run"]],
         cwd=tmp_path, text=True, capture_output=True, timeout=30,
+        env={**os.environ, "INFERENCEX_LAUNCH_PYTHON": sys.executable,
+             "PYTHONPATH": str(ROOT / "inferencex-e2e")},
     )  # fmt: skip
 
     assert completed.returncode == (1 if missing else 0), completed.stdout + completed.stderr
