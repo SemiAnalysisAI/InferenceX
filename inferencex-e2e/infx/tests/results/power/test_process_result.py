@@ -824,14 +824,29 @@ class TestMultinodePower:
         sidecar = json.loads((tmp_path / "power_validation_benchmark_result.json").read_text())
         assert agg["power_audit"]["warning_details"] == sidecar["warning_details"]
 
-    @pytest.mark.parametrize("case", ["unpinned_producer", "other_roles_planned"])
+    def test_manifest_counts_hold_on_a_point_whose_power_is_invalid(self, tmp_path, power_env):
+        pkg = build_package(tmp_path, bench_extra=self.BENCH_EXTRA)
+        for window in pkg.windows_dir.iterdir():
+            window.unlink()
+
+        run_script(
+            tmp_path, {**power_env, "PREFILL_GPUS": "4"}, json.loads(pkg.original_result.read_text())
+        )
+
+        agg = json.loads((tmp_path / "agg_benchmark_result.json").read_text())
+        assert agg["power_valid"] == 0
+        assert (agg["num_prefill_gpu"], agg["num_decode_gpu"]) == (2, 2)
+
+    @pytest.mark.parametrize("case", ["unpinned_producer", "other_roles_planned", "unparseable"])
     def test_env_counts_stand_when_manifest_is_not_applied(self, tmp_path, power_env, case):
         env = {**power_env, "PREFILL_GPUS": "4"}
         pkg = build_package(tmp_path, bench_extra=self.BENCH_EXTRA)
         if case == "unpinned_producer":
             del env["POWER_PRODUCER_SHA"]
-        else:
+        elif case == "other_roles_planned":
             _plan_aggregate_role(pkg)
+        else:
+            (pkg.power_dir / "manifest.json").write_text("[" * 100_000 + "]" * 100_000)
 
         run_script(tmp_path, env, json.loads(pkg.original_result.read_text()))
 

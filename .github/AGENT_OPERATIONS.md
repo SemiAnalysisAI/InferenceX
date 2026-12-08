@@ -97,7 +97,7 @@ Eval selection, the `--no-evals` / `--evals-only` / `--all-evals` flags, and cha
   - Role energy covers the whole formal benchmark window, not kernel-level phases.
   - Role watts = role energy ÷ window duration ÷ role GPU count.
 - Topology: the manifest's `expected_devices` placement is the deployment's topology, and GPU power publishes only when the GPUs the result row divides by match it role for role.
-  - A fixed-sequence multi-node row takes `num_prefill_gpu`, `num_decode_gpu`, `num_aggregate_gpu` and its per-GPU throughput denominators from the placement when the placement plans the workflow's roles and the GPU leg validates. Otherwise the workflow's counts stand. AgentX, video and single-node rows keep their own counts.
+  - A fixed-sequence multi-node row takes `num_prefill_gpu`, `num_decode_gpu`, `num_aggregate_gpu` and its per-GPU throughput denominators from the placement when the manifest comes from the pinned producer (`POWER_PRODUCER_SHA`) and plans the workflow's roles. Otherwise the workflow's counts stand. AgentX, video and single-node rows keep their own counts.
   - Withheld: a row whose GPU counts differ from the placement (`topology_row_mismatch`), roles sharing or straddling het groups (`het_group_invalid`), and a planned device that was never sampled (`package_recompute_invalid`).
   - When the workflow's `PREFILL_GPUS`, `DECODE_GPUS` or `AGGREGATE_GPUS` disagree with the placement, power still publishes, and the sidecar and `power_audit` add `warnings: ["topology_env_mismatch_warning"]` with `warning_details`.
 - A valid GPU leg also publishes `workers[]`: one entry per worker per host, with `role`, the manifest's `worker_idx`, `hosts` (that one host), `num_gpus` and `avg_power_w`.

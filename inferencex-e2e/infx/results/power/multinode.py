@@ -486,14 +486,15 @@ def _resolve_roles(
     return roles, []
 
 
-def planned_role_gpus(power_dir: Path) -> Counter[str] | None:
-    """GPUs per engine role in the manifest's placement, or None when the manifest cannot say."""
-    try:
-        manifest = json.loads((power_dir / MANIFEST_FILENAME).read_text())
-        devices = _parse_expected_devices(manifest)
-    except (OSError, ValueError, AttributeError, KeyError, TypeError):
+def planned_role_gpus(power_dir: Path, expected_producer_sha: str | None) -> Counter[str] | None:
+    """GPUs per engine role in the pinned producer's placement, or None when it cannot say.
+
+    Raises whatever reading or parsing the manifest raises.
+    """
+    manifest = json.loads((power_dir / MANIFEST_FILENAME).read_text())
+    if not expected_producer_sha or manifest.get("producer_git_commit") != expected_producer_sha:
         return None
-    roles, conflicts = _resolve_roles(devices)
+    roles, conflicts = _resolve_roles(_parse_expected_devices(manifest))
     if conflicts or not roles:
         return None
     return Counter(roles.values())

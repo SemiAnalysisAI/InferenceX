@@ -42,15 +42,20 @@ def manifest_role_env(env: Mapping[str, str]) -> dict[str, str]:
     """The power manifest's role GPU counts as ``build_result`` env, when it plans the env's roles.
 
     Placement is the topology, so per-GPU throughput divides by the GPUs the power metrics
-    integrate. Without a readable manifest, or with other roles planned, the env counts stand.
+    integrate. The manifest must come from the pinned producer, which every point of a job
+    shares, so one deployment's points divide by the same counts. Without such a manifest, or
+    with other roles planned, the env counts stand.
     """
     try:
         from .power.multinode import planned_role_gpus
-    except ImportError:
-        # aggregate_power_result records an unimportable power.multinode as an internal error.
+
+        planned = planned_role_gpus(
+            Path(env.get("POWER_ARTIFACT_DIR", "LOGS/power")), env.get("POWER_PRODUCER_SHA")
+        )
+        declared = {role for role, name in _ROLE_GPU_ENV.items() if int(env.get(name, "0")) > 0}
+    except Exception:  # noqa: BLE001
+        # The row is written whatever the manifest holds; aggregate_power_result judges power.
         return {}
-    planned = planned_role_gpus(Path(env.get("POWER_ARTIFACT_DIR", "LOGS/power")))
-    declared = {role for role, name in _ROLE_GPU_ENV.items() if int(env.get(name, "0")) > 0}
     if planned is None or set(planned) != declared:
         return {}
     return {_ROLE_GPU_ENV[role]: str(count) for role, count in planned.items()}
@@ -356,9 +361,6 @@ def process_result(env: Mapping[str, str]) -> int:
         from .power.audit import audit_summary
 
         result = json.loads(agg_path.read_text())
-        if placement and result.get("power_valid") != 1:
-            # A manifest the GPU leg did not validate cannot set the published GPU counts.
-            result |= build_result(benchmark, env)
         try:
             validation = json.loads(validation_path.read_text())
             result.update(audit_summary(validation, validation_path.name))
