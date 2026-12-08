@@ -247,6 +247,12 @@ def build_result(
         agg["allocated_cpu_dram_gb"] = worker_memory_mib * 2**20 / 1e9
     if decode_memory_mib := _env_int(env, "INFERENCEX_DECODE_MEMORY_MIB"):
         agg["decode_allocated_cpu_dram_gb"] = decode_memory_mib * 2**20 / 1e9
+    for field, name in (
+        ("kv_offload_dram_gb", "KV_OFFLOAD_DRAM_GB"),
+        ("kv_offload_nvme_gb", "KV_OFFLOAD_NVME_GB"),
+    ):
+        if pool_gb := _env_int(env, name):
+            agg[field] = pool_gb
 
     router = _optional_component_metadata(env, "ROUTER_METADATA")
     if router is not None:
