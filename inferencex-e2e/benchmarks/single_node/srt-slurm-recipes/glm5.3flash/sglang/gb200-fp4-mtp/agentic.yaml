@@ -98,8 +98,8 @@ override_c24:
     env:
       CONC: '24'
       KV_OFFLOADING: dram
-      # HiCache auto-sizes 150.4 GiB of host pools per rank on this node; four ranks.
-      KV_OFFLOAD_DRAM_SIZE: '602GiB'
+      # Allocated host pools per rank: 103.59 GB KV + 6.68 GB DSA indexer + 34.62 GB Mamba; four ranks.
+      KV_OFFLOAD_DRAM_SIZE: '580GB'
 
 override_c32:
   roles:
@@ -110,8 +110,8 @@ override_c32:
     env:
       CONC: '32'
       KV_OFFLOADING: dram
-      # HiCache auto-sizes 150.4 GiB of host pools per rank on this node; four ranks.
-      KV_OFFLOAD_DRAM_SIZE: '602GiB'
+      # Allocated host pools per rank: 103.58 GB KV + 6.68 GB DSA indexer + 34.62 GB Mamba; four ranks.
+      KV_OFFLOAD_DRAM_SIZE: '580GB'
 
 override_c40:
   roles:
@@ -122,8 +122,8 @@ override_c40:
     env:
       CONC: '40'
       KV_OFFLOADING: dram
-      # HiCache auto-sizes 150.4 GiB of host pools per rank on this node; four ranks.
-      KV_OFFLOAD_DRAM_SIZE: '602GiB'
+      # Allocated host pools per rank: 103.59 GB KV + 6.68 GB DSA indexer + 34.62 GB Mamba; four ranks.
+      KV_OFFLOAD_DRAM_SIZE: '580GB'
 
 override_c48:
   roles:
@@ -134,5 +134,5 @@ override_c48:
     env:
       CONC: '48'
       KV_OFFLOADING: dram
-      # HiCache auto-sizes 150.4 GiB of host pools per rank on this node; four ranks.
-      KV_OFFLOAD_DRAM_SIZE: '602GiB'
+      # Allocated host pools per rank: 103.59 GB KV + 6.68 GB DSA indexer + 34.62 GB Mamba; four ranks.
+      KV_OFFLOAD_DRAM_SIZE: '580GB'
