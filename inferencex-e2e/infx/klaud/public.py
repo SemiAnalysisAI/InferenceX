@@ -72,12 +72,12 @@ def _matches_public_point(row: dict, point: dict) -> bool:
 
 def matrix_points(matrix: dict) -> list[dict]:
     """Return one copy of each benchmark entry in ``matrix`` per concurrency, as ``conc``."""
-    from .validation import benchmark_entries
+    from .validation import benchmark_entries, concurrencies
 
     return [
         {**entry, "conc": int(conc)}
         for entry in benchmark_entries(matrix)
-        for conc in (entry["conc"] if isinstance(entry["conc"], list) else [entry["conc"]])
+        for conc in concurrencies(entry)
     ]
 
 

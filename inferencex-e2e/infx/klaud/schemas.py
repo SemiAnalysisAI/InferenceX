@@ -30,8 +30,6 @@ Number = Annotated[float, Field(ge=0, allow_inf_nan=False)]
 
 
 SHA = Annotated[str, Field(pattern=r"^[0-9a-f]{40}$")]
-
-
 SCENARIO_NAME = r"[A-Za-z0-9][A-Za-z0-9 ._/-]{0,59}"
 
 

@@ -40,13 +40,28 @@ def benchmark_entries(matrix: dict) -> list[dict]:
     ]
 
 
+def concurrencies(entry: dict) -> list:
+    """The concurrencies of matrix ``entry``, which holds one or a list."""
+    return entry["conc"] if isinstance(entry["conc"], list) else [entry["conc"]]
+
+
 def benchmark_points(entries: list[dict]) -> set[tuple]:
     """Return the (recipe fingerprint, concurrency, image) point of each entry concurrency."""
     return {
         (entry["recipe-fingerprint"], int(conc), entry["image"])
         for entry in entries
-        for conc in (entry["conc"] if isinstance(entry["conc"], list) else [entry["conc"]])
+        for conc in concurrencies(entry)
     }
+
+
+def result_rows(directory: Path) -> list[dict]:
+    """The fixed-sequence aggregate rows then the AgentX point rows of sweep artifacts."""
+    paths = list((directory / "results_bmk").glob("*.json"))
+    fixed = [
+        row for _, row in artifacts.json_rows(paths) if row.get("scenario_type") != "agentic-coding"
+    ]
+    agentic = [row for _, row in artifacts.json_rows(artifacts.agentic_point_files(directory))]
+    return fixed + agentic
 
 
 def project_prefix(repository: str, head: str) -> str:
@@ -256,10 +271,7 @@ def check_matrix(matrix: dict, canonical: dict, head: str, family: str) -> None:
         normalized = schema.validate_python(measured).model_dump(by_alias=True, exclude_none=True)
         if any(generated.get(point) != normalized for point in benchmark_points([entry])):
             raise VerificationError("Matrix settings do not match the canonical recipe")
-    count = sum(
-        len(entry["conc"]) if isinstance(entry["conc"], list) else 1
-        for entry in benchmark_entries(matrix)
-    )
+    count = sum(len(concurrencies(entry)) for entry in benchmark_entries(matrix))
     if count != len(benchmark_points(benchmark_entries(matrix))):
         raise VerificationError("Duplicate point in final matrix")
     if not expected or benchmark_points(benchmark_entries(matrix)) != expected:
@@ -328,13 +340,9 @@ def check_coverage(
     matrix = manifest["matrix"]
     check_matrix(matrix, canonical, run["head_sha"], family)
     expected = benchmark_points(benchmark_entries(matrix))
-    paths = list((directory / "results_bmk").glob("*.json"))
-    fixed = [
-        row for _, row in artifacts.json_rows(paths) if row.get("scenario_type") != "agentic-coding"
-    ]
-    agentic = [row for _, row in artifacts.json_rows(artifacts.agentic_point_files(directory))]
     actual = [
-        (row["recipe_fingerprint"], int(row["conc"]), row["image"]) for row in fixed + agentic
+        (row["recipe_fingerprint"], int(row["conc"]), row["image"])
+        for row in result_rows(directory)
     ]
     errors = artifacts.duplicate_identity_errors("benchmark", actual)
     errors += artifacts.validate_identity_set("benchmark", expected, set(actual))
@@ -357,7 +365,7 @@ def point_labels(matrix: dict) -> dict[tuple, str]:
     return {
         (entry["recipe-fingerprint"], int(conc), entry["image"]): f"{entry['exp-name']} c{conc}"
         for entry in benchmark_entries(matrix)
-        for conc in (entry["conc"] if isinstance(entry["conc"], list) else [entry["conc"]])
+        for conc in concurrencies(entry)
     }
 
 
@@ -457,14 +465,8 @@ def verify_sweep(repository: str, run: dict, family: str) -> tuple[dict, list[di
             github.download_json(repository, artifact, directory / artifact["name"])
         manifest = json.loads((directory / "klaud-sweep-manifest/sweep_manifest.json").read_text())
         check_coverage(directory, manifest, run, family, canonical)
-        paths = list((directory / "results_bmk").glob("*.json"))
-        fixed = [
-            row
-            for _, row in artifacts.json_rows(paths)
-            if row.get("scenario_type") != "agentic-coding"
-        ]
-        agentic = [row for _, row in artifacts.json_rows(artifacts.agentic_point_files(directory))]
+        rows = result_rows(directory)
         evals = [
             row for _, row in artifacts.json_rows((directory / "eval_results_all").glob("*.json"))
         ]
-        return canonical, fixed + agentic, evals
+        return canonical, rows, evals

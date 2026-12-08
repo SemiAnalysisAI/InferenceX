@@ -73,6 +73,8 @@ def point_identities(rows: list[dict]) -> set[tuple]:
     """Return the (settings, concurrency) identity of each benchmark point in matrix ``rows``."""
     from infx.matrix.generate import freeze_config_value
 
+    from .validation import concurrencies
+
     return {
         (
             freeze_config_value(
@@ -86,7 +88,7 @@ def point_identities(rows: list[dict]) -> set[tuple]:
         )
         for row in rows
         if not row.get("eval-only")
-        for conc in (row["conc"] if isinstance(row["conc"], list) else [row["conc"]])
+        for conc in concurrencies(row)
     }
 
 

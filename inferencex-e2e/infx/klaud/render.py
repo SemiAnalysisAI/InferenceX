@@ -237,9 +237,7 @@ def point_table(
         if point.result != "passed":
             reasons.append(point.result)
         if b.request_errors:
-            reasons.append(
-                f"{number(b.request_errors)} request error" + ("s" if b.request_errors != 1 else "")
-            )
+            reasons.append(request_errors(b.request_errors))
         elif b.request_errors is None:
             reasons.append("request errors unavailable")
         if unmatched:
@@ -367,10 +365,7 @@ def baseline_table(baseline: Baseline, *, context: bool = True) -> str:
         if point.key in retired:
             issues.setdefault(retired[point.key], []).append(shown)
         if point.values.request_errors:
-            reason = f"{number(point.values.request_errors)} request error" + (
-                "s" if point.values.request_errors != 1 else ""
-            )
-            issues.setdefault(reason, []).append(shown)
+            issues.setdefault(request_errors(point.values.request_errors), []).append(shown)
     return "\n\n".join(
         part
         for part in (
@@ -389,6 +384,11 @@ def baseline_table(baseline: Baseline, *, context: bool = True) -> str:
         )
         if part
     )
+
+
+def request_errors(count: int) -> str:
+    """The note that ``count`` requests of a point errored."""
+    return f"{number(count)} request error" + ("s" if count != 1 else "")
 
 
 def render_body(baseline: Baseline) -> str:

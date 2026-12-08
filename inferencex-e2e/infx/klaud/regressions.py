@@ -13,11 +13,7 @@ from .reporting import final_evals, final_points
 from .schemas import Baseline, request_counts
 
 MAX_THROUGHPUT_DROP = 0.3
-
-
 MAX_DASHBOARD_REGRESSION = 0.1
-
-
 # The name a regression reports for each Dashboard field
 DASHBOARD_AXES = {
     "intvty": "interactivity",
@@ -25,18 +21,10 @@ DASHBOARD_AXES = {
     "ttft_ms": "TTFT",
     "e2e_norm_intvty": "E2E normalized interactivity",
 }
-
-
 # Regressions on these fields only warn, however large
 WARN_ONLY_AXES = ("e2e_norm_intvty",)
-
-
 MIN_EVAL_RETENTION = 0.5
-
-
 MIN_EVAL_SCORE = 0.5
-
-
 # Published scores of these suites sit above 0.9, while BFCL and GPQA legitimately score lower.
 FLOORED_EVAL_SUITES = (
     "gsm8k",
