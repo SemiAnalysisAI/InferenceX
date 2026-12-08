@@ -56,7 +56,7 @@ def choose(
     maps each key to the curve's newest observation of that key's image as ``sources``, and
     each key whose image has none to that image as ``unbaselined-keys``.
     """
-    occupied = {re.sub(r"^klaud[e]?/auto-", "klaud/auto-", branch) for branch in occupied}
+    occupied = {KLAUD_BRANCH.sub("klaud/auto-", branch) for branch in occupied}
     selected = []
     keys: list[float] = []
     seen = set()
@@ -71,60 +71,67 @@ def choose(
             newest.setdefault((family, observation_key(item["source"])[-1]), item["source"])
     for item in valid:
         row = item["source"]
-        legacy = identity(
-            {
-                key: row[key]
-                for key in (
-                    "model",
-                    "hardware",
-                    "framework",
-                    "precision",
-                    "spec_method",
-                    "disagg",
-                )
-            }
-        )[:16]
-        image_key = identity(observation_key(row)[-1])[:16]
+        image = observation_key(row)[-1]
         for family, record in sorted(families.get(observation_key(row), {}).items()):
-            branch = "klaud/auto-" + identity(family)[:16] + "-" + image_key
-            claims = {f"klaud/auto-{legacy}-{image_key}", f"klaud/auto-{legacy}-"}
-            for member in {family, *key_families(family)}:
-                name = identity(member)[:16]
-                claims |= {f"klaud/auto-{name}-", f"klaud/auto-{name}-{image_key}"}
-                claims.add(f"klaud/claim-{name}")
-            sources = {
-                key: row if image == observation_key(row)[-1] else newest.get((family, image))
-                for key, image in record.images
-            }
             if (
                 family in seen
-                or claims & occupied
+                or occupying_branches(row, family) & occupied
                 or any(headroom.get(cluster, 0) < record.node_demand for cluster in record.clusters)
             ):
                 continue
-            mixed = {
-                "sources": {key: source for key, source in sources.items() if source},
-                "unbaselined-keys": {
-                    key: image for key, image in record.images if not sources[key]
-                },
+            sources = {
+                key: row if key_image == image else newest.get((family, key_image))
+                for key, key_image in record.images
             }
-            selected.append(
-                {
-                    "id": branch.removeprefix("klaud/auto-"),
-                    "family": family,
-                    "clusters": sorted(record.clusters),
-                    "node-demand": record.node_demand,
-                    "sweep-node-demand": record.sweep_node_demand,
-                    "smoke-covers-full": record.smoke_covers_full,
-                    "source": row,
-                    "branch": branch,
-                    **(mixed if sources else {}),
-                }
-            )
+            selected.append(family_candidate(row, family, record, sources))
             keys.append(random.expovariate(item["benchmark-age-days"] + 1))
             seen.add(family)
     ordered = sorted(zip(keys, selected, strict=True), key=lambda pair: pair[0])
     return [candidate for _, candidate in ordered]
+
+
+def occupying_branches(row: dict, family: str) -> set[str]:
+    """The branches and claims whose existence occupies ``family`` for feed ``row``'s image.
+
+    Those are the family's, those of each single-key family of its keys, and the legacy
+    branches named after the row's curve.
+    """
+    image_key = identity(observation_key(row)[-1])[:16]
+    legacy = identity(
+        {
+            key: row[key]
+            for key in ("model", "hardware", "framework", "precision", "spec_method", "disagg")
+        }
+    )[:16]
+    names = {f"klaud/auto-{legacy}-{image_key}", f"klaud/auto-{legacy}-"}
+    for member in {family, *key_families(family)}:
+        name = identity(member)[:16]
+        names |= {f"klaud/auto-{name}-", f"klaud/auto-{name}-{image_key}", f"klaud/claim-{name}"}
+    return names
+
+
+def family_candidate(row: dict, family: str, record: Family, sources: dict[str, dict]) -> dict:
+    """The candidate that updates ``family`` from feed ``row``.
+
+    A family whose keys use different images carries the observation of each key with one as
+    ``sources`` and the image of each key without one as ``unbaselined-keys``.
+    """
+    branch = "klaud/auto-" + identity(family)[:16] + "-" + identity(observation_key(row)[-1])[:16]
+    mixed = {
+        "sources": {key: source for key, source in sources.items() if source},
+        "unbaselined-keys": {key: image for key, image in record.images if not sources[key]},
+    }
+    return {
+        "id": branch.removeprefix("klaud/auto-"),
+        "family": family,
+        "clusters": sorted(record.clusters),
+        "node-demand": record.node_demand,
+        "sweep-node-demand": record.sweep_node_demand,
+        "smoke-covers-full": record.smoke_covers_full,
+        "source": row,
+        "branch": branch,
+        **(mixed if sources else {}),
+    }
 
 
 def committed_demand(

@@ -101,16 +101,11 @@ def live_families(root: Path) -> dict[tuple, dict[str, Family]]:
     """
     from infx.clusters import load_inventory
     from infx.config import project_root
-    from infx.matrix.generate import (
-        _hardware_family,
-        generate_test_config_sweep,
-        mark_eval_entries,
-        select_matrix_evals,
-    )
+    from infx.matrix.generate import _hardware_family, generate_test_config_sweep
     from infx.matrix.validation import load_config_files, load_runner_file
     from infx.results.identity import public_framework
 
-    from .validation import expected_evals, in_scope
+    from .validation import in_scope
 
     root = project_root(root)
     runners = load_runner_file(str(root / "configs/runners.yaml"))
@@ -149,42 +144,66 @@ def live_families(root: Path) -> dict[tuple, dict[str, Family]]:
             )
             continue
         family = sources.pop() + ":" + ",".join(sorted(key for _, key in members))
-        entries = [entry for rows in members.values() for entry in rows]
-        clusters = target_clusters(entries, inventory)
-        if not clusters:
+        record = family_record(members, inventory, root)
+        if record is None:
             print(f"::warning::Klaud live-family-clusters-unresolved: {family}")
             continue
-        images = {key: normalized_image(rows[0]["image"]) for (_, key), rows in members.items()}
-        evals = [
-            dict(row, **{"eval-only": True})
-            for row in mark_eval_entries(deepcopy(entries), root)
-            if row.get("run-eval")
-        ]
-        smoke = select_matrix_evals(deepcopy(entries), mode="smoke", root=root)
-        smoke_evals = [row for row in smoke if row.get("eval-only")]
-        record = Family(
-            clusters=clusters,
-            node_demand=max(entry.get("node-count", 1) for entry in entries),
-            sweep_node_demand=sum(entry.get("node-count", 1) for entry in [*entries, *evals]),
-            smoke_covers_full=point_identities(smoke) == point_identities(entries)
-            and expected_evals({"evals": smoke_evals}) == expected_evals({"evals": evals}),
-            images=tuple(sorted(images.items())) if len(set(images.values())) > 1 else (),
-        )
-        for entry in entries:
-            row = {
-                "model": entry["model-prefix"],
-                "hardware": _hardware_family(entry["runner"]),
-                "framework": public_framework(entry["framework"]),
-                "precision": entry["precision"],
-                "spec_method": entry["spec-decoding"],
-                "disagg": entry.get("disagg", False),
-                "benchmark_type": "agentic_traces",
-                "isl": None,
-                "osl": None,
-                "image": entry["image"],
-            }
-            index.setdefault(observation_key(row), {})[family] = record
+        for rows in members.values():
+            for entry in rows:
+                index.setdefault(observation_key(observation_row(entry)), {})[family] = record
     return index
+
+
+def family_record(
+    members: dict[tuple[str, str], list[dict]], inventory: RunnerInventory, root: Path
+) -> Family | None:
+    """The record of the family whose (source, key) ``members`` generate their entries.
+
+    None when a target cluster of its runners is unknown.
+    """
+    from infx.matrix.generate import mark_eval_entries, select_matrix_evals
+
+    from .validation import expected_evals
+
+    entries = [entry for rows in members.values() for entry in rows]
+    clusters = target_clusters(entries, inventory)
+    if not clusters:
+        return None
+    images = {key: normalized_image(rows[0]["image"]) for (_, key), rows in members.items()}
+    evals = [
+        dict(row, **{"eval-only": True})
+        for row in mark_eval_entries(deepcopy(entries), root)
+        if row.get("run-eval")
+    ]
+    smoke = select_matrix_evals(deepcopy(entries), mode="smoke", root=root)
+    smoke_evals = [row for row in smoke if row.get("eval-only")]
+    return Family(
+        clusters=clusters,
+        node_demand=max(entry.get("node-count", 1) for entry in entries),
+        sweep_node_demand=sum(entry.get("node-count", 1) for entry in [*entries, *evals]),
+        smoke_covers_full=point_identities(smoke) == point_identities(entries)
+        and expected_evals({"evals": smoke_evals}) == expected_evals({"evals": evals}),
+        images=tuple(sorted(images.items())) if len(set(images.values())) > 1 else (),
+    )
+
+
+def observation_row(entry: dict) -> dict:
+    """The public feed row an AgentX matrix ``entry`` publishes, without its date."""
+    from infx.matrix.generate import _hardware_family
+    from infx.results.identity import public_framework
+
+    return {
+        "model": entry["model-prefix"],
+        "hardware": _hardware_family(entry["runner"]),
+        "framework": public_framework(entry["framework"]),
+        "precision": entry["precision"],
+        "spec_method": entry["spec-decoding"],
+        "disagg": entry.get("disagg", False),
+        "benchmark_type": "agentic_traces",
+        "isl": None,
+        "osl": None,
+        "image": entry["image"],
+    }
 
 
 def family_prefixes(family: str) -> set[str]:
