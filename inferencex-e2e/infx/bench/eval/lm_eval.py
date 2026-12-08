@@ -9,6 +9,7 @@ import sys
 import tempfile
 from collections.abc import Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +32,79 @@ GPQA_MAX_OUTPUT_TOKENS = 262144
 GPQA_MIN_CONC = 16  # infx.matrix.generate.MIN_EVAL_CONC
 GPQA_TIMEOUT_S = "7200"
 GPQA_MERGED_KEYS = ("results", "configs", "n-samples", "versions", "higher_is_better")
+# EXPERIMENT (not for merge): one lm-eval call with --tasks gsm8k,gpqa_diamond at
+# COMBINED_CONC_MULT x the eval concurrency. 0 keeps the PR's two concurrent calls.
+COMBINED_CONC_MULT = 1
+
+
+def _run_combined(ctx: EvalContext, gsm8k_max_tokens: int) -> EvalOutcome:
+    """GSM8K and GPQA in a single lm-eval invocation; each task carries its own generation kwargs.
+
+    CLI --gen_kwargs would override every task's settings, so none is passed: the GSM8K and GPQA
+    task YAMLs are regenerated with their settings inlined.
+    """
+    prefix = ctx.env.get("MODEL_PREFIX") or "unknown"
+    sampling = gpqa_sampling(prefix)
+    if sampling is None or ctx.batched or env.optional("EVAL_TASKS_DIR", env=ctx.env):
+        raise env.BenchError(f"combined GPQA experiment cannot run for {prefix}")
+    timeout = env.parse_positive_int(
+        "EVAL_GPQA_TIMEOUT_S", ctx.env.get("EVAL_GPQA_TIMEOUT_S") or GPQA_TIMEOUT_S
+    )
+    gpqa_kwargs = {
+        "until": ["</s>"],
+        **sampling,
+        "max_tokens": max_output_tokens(ctx.context_length, GPQA_MAX_OUTPUT_TOKENS),
+    }
+    conc = ctx.concurrency * COMBINED_CONC_MULT
+    print(f"Combined eval: --tasks gsm8k,{GPQA_TASK} at num_concurrent={conc}; GPQA {gpqa_kwargs}")
+    root = proc.REPO_ROOT
+    with tempfile.TemporaryDirectory(prefix="gpqa-combined-") as scratch:
+        gsm_dir, gpqa_dir = Path(scratch, "gsm8k"), Path(scratch, "gpqa")
+        gsm_dir.mkdir()
+        gpqa_dir.mkdir()
+        gsm_text = (root / DEFAULT_TASKS).read_text()
+        anchor = "  temperature: 0.0\n"
+        if gsm_text.count(anchor) != 1:
+            raise env.BenchError("gsm8k.yaml generation_kwargs changed")
+        gsm_text = gsm_text.replace(anchor, f"{anchor}  max_tokens: {gsm8k_max_tokens}\n")
+        (gsm_dir / "gsm8k.yaml").write_text(gsm_text)
+        gpqa_text = (root / GPQA_TASKS).read_text()
+        anchor = 'generation_kwargs:\n  until: ["</s>"]\n'
+        if gpqa_text.count(anchor) != 1:
+            raise env.BenchError("gpqa_diamond.yaml generation_kwargs changed")
+        gpqa_text = gpqa_text.replace(anchor, f"generation_kwargs: {json.dumps(gpqa_kwargs)}\n")
+        (gpqa_dir / "gpqa_diamond.yaml").write_text(gpqa_text)
+        shutil.copyfile(
+            root / GPQA_TASKS.replace("gpqa_diamond.yaml", "utils.py"), gpqa_dir / "utils.py"
+        )
+        combined = replace(ctx, concurrency=conc)
+        rc = _lm_eval(
+            combined,
+            f"{gsm_dir / 'gsm8k.yaml'},{GPQA_TASK}",
+            ctx.results_dir,
+            ["--include_path", str(gpqa_dir)],
+            timeout,
+            request_timeout=timeout,
+        )
+    report: dict[str, Any] = {
+        "task": GPQA_TASK, "status": "failed", "gen_kwargs": gpqa_kwargs,
+        "mode": f"combined x{COMBINED_CONC_MULT}", "num_concurrent": conc,
+    }  # fmt: skip
+    if rc:
+        report["reason"] = f"timed out after {timeout}s" if rc == 124 else f"lm-eval exit code {rc}"
+    else:
+        [source] = ctx.results_dir.rglob("results*.json")
+        extra = json.loads(source.read_text())
+        metrics = extra["results"][GPQA_TASK]
+        report.update(
+            status="ok",
+            score=metrics.get("exact_match,strict-match"),
+            score_stderr=metrics.get("exact_match_stderr,strict-match"),
+            n_eff=(extra.get("n-samples") or {}).get(GPQA_TASK, {}).get("effective"),
+        )
+    print(f"GPQA Diamond: {report['status']}: {report.get('reason', '')}")
+    (ctx.results_dir / GPQA_REPORT).write_text(json.dumps(report, indent=2) + "\n")
+    return EvalOutcome(rc, suite(ctx.env))
 
 
 def install(environ: Mapping[str, str]) -> None:
@@ -138,6 +212,8 @@ def run(ctx: EvalContext) -> EvalOutcome:
         return EvalOutcome(
             _lm_eval(ctx, tasks(ctx.env), ctx.results_dir, generation), suite(ctx.env)
         )
+    if COMBINED_CONC_MULT:
+        return _run_combined(ctx, max_tokens)
     # GPQA runs alongside GSM8K on the same server.
     with ThreadPoolExecutor(1) as pool:
         gsm8k = pool.submit(_lm_eval, ctx, tasks(ctx.env), ctx.results_dir, generation)
