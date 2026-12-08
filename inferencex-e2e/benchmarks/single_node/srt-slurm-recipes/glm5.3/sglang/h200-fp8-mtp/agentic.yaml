@@ -1,0 +1,189 @@
+base:
+  schema: 2
+  name: glm5.3-fp8-h200-sglang-agentic
+  resources:
+    gpu_type: h200
+    gpus_per_node: 8
+  frontend:
+    type: sglang
+    enable_multiple_frontends: false
+  observability:
+    enabled: false
+    tachometer:
+      enabled: false
+  engine: sglang
+  roles:
+    agg:
+      nodes: 1
+      args:
+        served-model-name: zai-org/GLM-5.3
+        trust-remote-code: true
+        tensor-parallel-size: 8
+        expert-parallel-size: 1
+        kv-cache-dtype: fp8_e4m3
+        # v0.5.23 auto-selects the Blackwell-only trtllm DSA backends for an FP8 KV cache.
+        dsa-prefill-backend: flashmla_sparse
+        dsa-decode-backend: flashmla_kv
+        page-size: 64
+        tool-call-parser: auto
+        reasoning-parser: auto
+        speculative-algorithm: EAGLE
+        speculative-num-steps: 3
+        speculative-eagle-topk: 1
+        speculative-num-draft-tokens: 4
+        # Without DSA DCP on Hopper the GPU KV pool caps one request: 0.88 gives ~603K tokens (0.85: ~522K).
+        mem-fraction-static: 0.88
+        # 16384 runs out of prefill activation memory at 0.88.
+        chunked-prefill-size: 8192
+        max-prefill-tokens: 8192
+        enable-hierarchical-cache: true
+        # GB per rank; every TP rank keeps its own copy (~1.1 TB host DRAM per node).
+        hicache-size: 135
+        hicache-write-policy: write_back
+        hicache-io-backend: direct
+        hicache-mem-layout: page_first_direct
+        watchdog-timeout: 1800
+        enable-metrics: true
+        enable-cache-report: true
+        model-loader-extra-config: '{"enable_multithread_load":true}'
+        weight-loader-prefetch-checkpoints: true
+      env:
+        PYTHONNOUSERSITE: '1'
+        SGLANG_CACHE_DIR: /tmp/sglang-cache
+        # Outlast AIPerf's pooled keep-alive connections.
+        SGLANG_TIMEOUT_KEEP_ALIVE: '900'
+  benchmark:
+    env:
+      # Warmup can leave bytes unacknowledged past AIPerf's 30 s default.
+      AIPERF_HTTP_TCP_USER_TIMEOUT: '900000'
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
+      KV_OFFLOADING: dram
+      # 8 TP ranks x 135 GB hicache-size.
+      KV_OFFLOAD_DRAM_SIZE: '1080GB'
+
+override_c1:
+  roles:
+    agg:
+      args:
+        max-running-requests: 2
+        cuda-graph-max-bs-decode: 2
+  benchmark:
+    env:
+      CONC: '1'
+
+override_c2:
+  roles:
+    agg:
+      args:
+        max-running-requests: 4
+        cuda-graph-max-bs-decode: 4
+  benchmark:
+    env:
+      CONC: '2'
+
+override_c4:
+  roles:
+    agg:
+      args:
+        max-running-requests: 8
+        cuda-graph-max-bs-decode: 8
+  benchmark:
+    env:
+      CONC: '4'
+
+override_c6:
+  roles:
+    agg:
+      args:
+        max-running-requests: 6
+        cuda-graph-max-bs-decode: 6
+        prefill-decode-interval: 32
+        prefill-decode-interval-min-bs: 0
+        schedule-policy: shortest-prefill-first
+  benchmark:
+    env:
+      CONC: '6'
+
+override_c8:
+  roles:
+    agg:
+      args:
+        max-running-requests: 8
+        cuda-graph-max-bs-decode: 8
+        prefill-decode-interval: 32
+        prefill-decode-interval-min-bs: 0
+        schedule-policy: shortest-prefill-first
+  benchmark:
+    env:
+      CONC: '8'
+
+override_c12:
+  roles:
+    agg:
+      args:
+        dsa-prefill-backend: flashmla_sparse_q8
+        # Disable prefill CUDA graphs so mem-fraction-static 0.92 fits the 696K-token max AgentX turn.
+        cuda-graph-backend-prefill: disabled
+        mem-fraction-static: 0.92
+        # Cap prefill chunk at 4096 under 0.92 so expandable_segments leaves headroom for cuBLAS workspaces.
+        chunked-prefill-size: 4096
+        max-prefill-tokens: 4096
+        max-running-requests: 12
+        cuda-graph-max-bs-decode: 12
+        prefill-decode-interval: 32
+        prefill-decode-interval-min-bs: 0
+        schedule-policy: shortest-prefill-first
+      env:
+        PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
+        SGLANG_ENABLE_DSA_Q8KV8_BORN_FP8_Q: '1'
+        SGLANG_ENABLE_DSA_Q8KV8_KV_CAT_FUSION: '1'
+  benchmark:
+    env:
+      CONC: '12'
+
+override_c16:
+  roles:
+    agg:
+      args:
+        dsa-prefill-backend: flashmla_sparse_q8
+        cuda-graph-backend-prefill: disabled
+        mem-fraction-static: 0.92
+        chunked-prefill-size: 4096
+        max-prefill-tokens: 4096
+        max-running-requests: 16
+        cuda-graph-max-bs-decode: 16
+        prefill-decode-interval: 32
+        prefill-decode-interval-min-bs: 0
+        schedule-policy: shortest-prefill-first
+      env:
+        PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
+        SGLANG_ENABLE_DSA_Q8KV8_BORN_FP8_Q: '1'
+        SGLANG_ENABLE_DSA_Q8KV8_KV_CAT_FUSION: '1'
+  benchmark:
+    env:
+      CONC: '16'
+
+override_c24:
+  roles:
+    agg:
+      args:
+        dsa-prefill-backend: flashmla_sparse_q8
+        cuda-graph-backend-prefill: disabled
+        mem-fraction-static: 0.92
+        chunked-prefill-size: 4096
+        max-prefill-tokens: 4096
+        max-running-requests: 20
+        cuda-graph-max-bs-decode: 20
+        enable-prefill-delayer: true
+        prefill-max-requests: 2
+        prefill-delayer-max-delay-ms: 800
+        prefill-delayer-max-delay-passes: 32
+        prefill-delayer-queue-min-ratio: 0.5
+        schedule-policy: shortest-prefill-first
+      env:
+        PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
+        SGLANG_ENABLE_DSA_Q8KV8_BORN_FP8_Q: '1'
+        SGLANG_ENABLE_DSA_Q8KV8_KV_CAT_FUSION: '1'
+  benchmark:
+    env:
+      CONC: '24'

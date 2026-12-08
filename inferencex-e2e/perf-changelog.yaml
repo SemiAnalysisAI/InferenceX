@@ -14068,3 +14068,11 @@
   description:
     - "Update the SGLang image from v0.5.23-rocm10-mi30x to sglang-rocm v0.5.23-rocm10-mi30x-20261128."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5286
+
+- config-keys:
+    - glm5.3-fp8-h200-sglang-agentic-mtp
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add GLM-5.3 FP8 H200 SGLang AgentX on lmsysorg/sglang:v0.5.23-cu130: TP8 EP1, EAGLE MTP 3-1-4, FP8 E4M3 KV cache (page size 64), chunked prefill 8192, and HiCache (135 GB/rank, 1080GB total, direct write-back) across concurrencies 1, 2, 4, 6, 8, 12, 16, and 24; concurrencies 1-8 use flashmla_sparse prefill + flashmla_kv decode at mem-fraction-static 0.88 (~603K KV tokens), while concurrencies 12, 16, and 24 switch to SM90 flashmla_sparse_q8 prefill with prefill CUDA graphs disabled and expandable_segments at mem-fraction-static 0.92 (~715K KV tokens), pairing bounded admission (20) and prefill-delayer coalescing at c24."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5417
