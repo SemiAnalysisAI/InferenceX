@@ -14068,3 +14068,10 @@
   description:
     - "Update the SGLang image from v0.5.23-rocm10-mi30x to sglang-rocm v0.5.23-rocm10-mi30x-20261128."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5286
+
+- config-keys:
+    - minimaxm31flash-fp4-h100-vllm-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the vLLM image from nightly-8ca76632 to nightly-89994346."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5442
