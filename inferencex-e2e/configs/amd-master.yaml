@@ -250,7 +250,7 @@ qwen3.8next-fp4-mi355x-tokenspeed-agentic-mtp:
       - { gpus-per-worker: 1, tp: 1, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: kvstore }, conc-list: [108], srt-recipe: agg-variants.yaml:override_tp1_c108 }
 
 glm5.3flash-fp8-mi300x-sglang-agentic-mtp:
-  image: lmsysorg/sglang:v1.0.0-rocm10-mi30x@sha256:5269b8c95150ba884e3750b8a334864649de33d44c69140edffa2b8fc1c51a44
+  image: lmsysorg/sglang-rocm:v1.0.0-rocm10-mi30x-20261207@sha256:d5c39880972a2f0f6cc50bc60e58a4ead7bf367f60d329e0672866d04b2f911e
   model: zai-org/GLM-5.3-Flash
   model-prefix: glm5.3flash
   runner: cluster:mi300x-amd
