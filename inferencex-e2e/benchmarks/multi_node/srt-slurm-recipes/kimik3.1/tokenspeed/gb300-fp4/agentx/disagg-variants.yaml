@@ -324,6 +324,7 @@ base:
       node: head
     colocate_with_frontend: true
     env:
+      KV_OFFLOAD_DRAM_SIZE: '5451GB'
       AIPERF_HTTP_X_SMG_ROUTING_KEY_FROM_CORRELATION_ID: 'true'
       AIPERF_HTTP_KEEPALIVE_TIMEOUT: '60'
       AGENTIC_WARMUP_GRACE_PERIOD: '1800'
