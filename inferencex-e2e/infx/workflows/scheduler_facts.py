@@ -21,7 +21,13 @@ from infx.config import MASTER_CONFIGS, repository_root
 FACTS_VERSION = 1
 RUN_FACT_KEYS = ("version", "event", "patchwork", "checklist-complete")
 FLAG_CRITERIA = frozenset({"multi-node", "agentic", "eval-only", "checklist-complete", "patchwork"})
-CATALOG_FIELDS = ("precision", "spec-decoding", "framework", "model-prefix")
+CATALOG_FIELDS = ("framework", "model-prefix", "precision", "spec-decoding")
+PREFIX_FIELDS = frozenset({"framework", "model-prefix"})
+FLAG_FACTS = {
+    "agentic": lambda entry: entry.get("scenario-type") == "agentic-coding",
+    "eval-only": lambda entry: entry.get("eval-only") is True,
+    "multi-node": lambda entry: entry.get("prefill") is not None,
+}
 
 
 @dataclass(frozen=True)
@@ -56,57 +62,35 @@ def supported_criteria(root: Path) -> frozenset[str]:
     return FLAG_CRITERIA.union(*criteria_catalog(root).values())
 
 
-def _prefix_matches(value: str, criteria: frozenset[str]) -> bool:
-    """Return whether value equals a criterion or starts with one followed by a hyphen."""
-    return any(value == criterion or value.startswith(f"{criterion}-") for criterion in criteria)
+def _credited(field: str, value: str, values: frozenset[str]) -> bool:
+    """Return whether value equals a criterion, or for a prefix field extends one with a hyphen."""
+    return value in values or (
+        field in PREFIX_FIELDS and any(value.startswith(f"{criterion}-") for criterion in values)
+    )
 
 
-def project(entry: dict[str, Any], criteria: frozenset[str]) -> dict[str, Any]:
-    """Project entry onto only the facts its criteria credit, keeping the real node-count.
+def job_facts(entry: dict[str, Any], criteria: frozenset[str] | None = None) -> dict[str, Any]:
+    """Return the scheduling facts of one matrix entry, keeping only those the criteria credit.
 
-    Every criterion beyond the fixed flags is a candidate value. Precision and
-    spec-decoding must equal one, framework and model-prefix may also extend one
-    with a hyphen. Criteria matching nothing credit nothing.
-    """
-    values = criteria - FLAG_CRITERIA
-    precision = str(entry.get("precision", ""))
-    spec_decoding = str(entry.get("spec-decoding", ""))
-    framework = str(entry.get("framework", ""))
-    model_prefix = str(entry.get("model-prefix", ""))
-    return {
-        "prefill": ({} if "multi-node" in criteria and entry.get("prefill") is not None else None),
-        "scenario-type": (
-            "agentic-coding"
-            if "agentic" in criteria and entry.get("scenario-type") == "agentic-coding"
-            else ""
-        ),
-        "eval-only": "eval-only" in criteria and entry.get("eval-only") is True,
-        "precision": precision if precision in values else "",
-        "spec-decoding": spec_decoding if spec_decoding in values else "",
-        "framework": framework if _prefix_matches(framework, values) else "",
-        "model-prefix": model_prefix if _prefix_matches(model_prefix, values) else "",
-        "node-count": entry.get("node-count", 1),
-    }
-
-
-def job_facts(entry: dict[str, Any]) -> dict[str, Any]:
-    """Return the scheduling facts of one (possibly projected) matrix entry.
+    Without criteria every fact counts. Otherwise a flag counts only when it is a criterion,
+    and every criterion beyond the fixed flags is a candidate value: precision and
+    spec-decoding must equal one, framework and model-prefix may also extend one with a
+    hyphen. Criteria matching nothing credit nothing. The node-count is always the real one.
 
     Raises ValueError unless node-count is a positive integer.
     """
     node_count = entry.get("node-count", 1)
     if not isinstance(node_count, int) or isinstance(node_count, bool) or node_count < 1:
         raise ValueError(f"node-count must be a positive integer, got {node_count!r}")
-    return {
-        "framework": str(entry.get("framework", "")),
-        "model-prefix": str(entry.get("model-prefix", "")),
-        "precision": str(entry.get("precision", "")),
-        "spec-decoding": str(entry.get("spec-decoding", "")),
-        "agentic": entry.get("scenario-type") == "agentic-coding",
-        "eval-only": entry.get("eval-only") is True,
-        "multi-node": entry.get("prefill") is not None,
-        "node-count": node_count,
-    }
+    values = None if criteria is None else criteria - FLAG_CRITERIA
+    facts: dict[str, Any] = {}
+    for field in CATALOG_FIELDS:
+        value = str(entry.get(field, ""))
+        facts[field] = value if values is None or _credited(field, value, values) else ""
+    for flag, has in FLAG_FACTS.items():
+        facts[flag] = has(entry) and (criteria is None or flag in criteria)
+    facts["node-count"] = node_count
+    return facts
 
 
 def queue_token(value: dict[str, Any], namespace: str, path: tuple[str, ...]) -> str:
@@ -117,15 +101,13 @@ def queue_token(value: dict[str, Any], namespace: str, path: tuple[str, ...]) ->
 
 
 def annotate_jobs(
-    value: Any,
-    context: SchedulingContext = SchedulingContext(),
+    value: Any, context: SchedulingContext = SchedulingContext()
 ) -> tuple[Any, dict[str, dict[str, Any]]]:
     """Copy a generated matrix payload with a queue token on every job.
 
     Returns the copy and each job's scheduling facts keyed by its queue token.
     Jobs are dicts holding both `runner` and `framework`.
     """
-    criteria = context.criteria
     jobs: dict[str, dict[str, Any]] = {}
 
     def annotate(node: Any, path: tuple[str, ...]) -> Any:
@@ -136,7 +118,7 @@ def annotate_jobs(
         annotated = {key: annotate(item, (*path, key)) for key, item in node.items()}
         if "runner" in node and "framework" in node:
             token = queue_token(node, context.queue_namespace, path)
-            jobs[token] = job_facts(node if criteria is None else project(node, criteria))
+            jobs[token] = job_facts(node, context.criteria)
             annotated["queue-token"] = token
         return annotated
 
@@ -205,14 +187,10 @@ def main() -> int:
         help="Repository whose master configs --list-criteria reads (default: this checkout)",
     )
     parser.add_argument(
-        "--facts-file",
-        type=Path,
-        help="Merge every job's scheduling facts into this JSON file",
+        "--facts-file", type=Path, help="Merge every job's scheduling facts into this JSON file"
     )
     parser.add_argument(
-        "--input",
-        type=Path,
-        help="Read matrix JSON from this file instead of stdin",
+        "--input", type=Path, help="Read matrix JSON from this file instead of stdin"
     )
     parser.add_argument(
         "--list-criteria",

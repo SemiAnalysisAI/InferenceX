@@ -8,18 +8,16 @@ updated in place.
 
 from __future__ import annotations
 
-import json
 import os
 import re
-import sys
-from pathlib import Path
 from typing import Any
 
 from infx import github
 
+from . import actions
+
 APP_REPOSITORY = os.environ.get("APP_REPO") or "SemiAnalysisAI/InferenceX-app"
 MERGE_WORKFLOW = ".github/workflows/merge-ingest.yml"
-BOT_LOGIN = "github-actions[bot]"
 CATEGORIES = ("benchmark", "eval", "trace", "power")
 OUTCOMES = ("new", "duplicate", "skipped", "unmapped", "failed")
 DETAIL_KEYS = (
@@ -35,6 +33,33 @@ DETAIL_KEYS = (
     "powerPublicationPoints",
     "changelogEntriesWritten",
 )
+INGEST_STATUS = {
+    "true": (
+        "✅ Results ingested into the `{target}` database.",
+        "✅ 结果已写入 `{target}` 数据库。",
+    ),
+    "false": (
+        "❌ Ingest into the `{target}` database failed. [Inspect the ingest workflow]({app_url}).",
+        "❌ 写入 `{target}` 数据库的 ingest 失败，请[查看 ingest workflow]({app_url})。",
+    ),
+}
+REPORT = """{marker}
+**Ingest report** — {status_en}
+
+[Ingest workflow]({app_url}) · [Merge Ingest run]({merge_url}) · [Benchmark source run]({source_url})
+
+{table}
+
+Counts cover only this run. Rows: benchmark_results, eval_results, agentic rows linked to a trace, gpu_metrics series. This comment updates if the ingest is rerun.
+
+<details>
+<summary>中文</summary>
+
+**Ingest 报告** — {status_zh}
+
+上表仅统计本次运行写入的数据，各行单位依次为 benchmark_results 行、eval_results 行、已关联 trace 的 agentic 行和 gpu_metrics 序列。重新运行 ingest 时本评论会原地更新。
+
+</details>"""
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/+-]{0,79}")
 MAX_NAMES = 20
 
@@ -137,71 +162,27 @@ def report(repo: str, event: dict[str, Any], token: str, server_url: str) -> Non
         return
 
     app_url = f"{server_url}/{APP_REPOSITORY}/actions/runs/{app_run_id}/attempts/{app_attempt}"
-    merge_url = f"{server_url}/{repo}/actions/runs/{merge_run_id}"
-    source_url = f"{server_url}/{repo}/actions/runs/{source_run_id}"
     marker = f"<!-- ingest-results-report merge-run={merge_run_id} -->"
-    if succeeded == "true":
-        status_en = f"✅ Results ingested into the `{target}` database."
-        status_zh = f"✅ 结果已写入 `{target}` 数据库。"
-    else:
-        status_en = (
-            f"❌ Ingest into the `{target}` database failed. "
-            f"[Inspect the ingest workflow]({app_url})."
-        )
-        status_zh = (
-            f"❌ 写入 `{target}` 数据库的 ingest 失败，请[查看 ingest workflow]({app_url})。"
-        )
-    links = (
-        f"[Ingest workflow]({app_url}) · [Merge Ingest run]({merge_url}) · "
-        f"[Benchmark source run]({source_url})"
+    status_en, status_zh = (
+        text.format(target=target, app_url=app_url) for text in INGEST_STATUS[succeeded]
     )
-    body = "\n".join(
-        [
-            marker,
-            f"**Ingest report** — {status_en}",
-            "",
-            links,
-            "",
-            *table,
-            "",
-            (
-                "Counts cover only this run. Rows: benchmark_results, eval_results, agentic rows "
-                "linked to a trace, gpu_metrics series. This comment updates if the ingest is rerun."
-            ),
-            "",
-            "<details>",
-            "<summary>中文</summary>",
-            "",
-            f"**Ingest 报告** — {status_zh}",
-            "",
-            (
-                "上表仅统计本次运行写入的数据，各行单位依次为 benchmark_results 行、eval_results 行、"
-                "已关联 trace 的 agentic 行和 gpu_metrics 序列。重新运行 ingest 时本评论会原地更新。"
-            ),
-            "",
-            "</details>",
-        ]
+    body = REPORT.format(
+        marker=marker,
+        status_en=status_en,
+        status_zh=status_zh,
+        app_url=app_url,
+        merge_url=f"{server_url}/{repo}/actions/runs/{merge_run_id}",
+        source_url=f"{server_url}/{repo}/actions/runs/{source_run_id}",
+        table="\n".join(table),
     )
-    comments = github.paginate(repo, f"/issues/{pr_number}/comments", token, "")
-    existing = next(
-        (
-            c
-            for c in comments
-            if c.get("user", {}).get("login") == BOT_LOGIN and marker in str(c.get("body"))
-        ),
-        None,
-    )
-    if existing:
-        github.api(
-            repo, f"/issues/comments/{existing['id']}", token, method="PATCH", data={"body": body}
-        )
-    else:
-        github.api(repo, f"/issues/{pr_number}/comments", token, method="POST", data={"body": body})
+    comments = github.paginate(repo, f"/issues/{pr_number}/comments", token)
+    existing = actions.bot_comment(comments, marker)
+    actions.write_comment(repo, pr_number, body, token, existing and existing["id"])
 
 
 def main() -> None:
     """Report the ingest callback from the GitHub Actions environment."""
-    event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+    event = actions.event()
     report(
         os.environ["GITHUB_REPOSITORY"],
         event,
@@ -211,8 +192,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except RuntimeError as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        sys.exit(1)
+    actions.run_step(main)

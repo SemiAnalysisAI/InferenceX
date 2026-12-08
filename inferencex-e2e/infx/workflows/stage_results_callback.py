@@ -2,18 +2,24 @@
 
 from __future__ import annotations
 
-import json
 import os
 import re
-import sys
-from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, quote, urlsplit
 
-from infx import github
+from . import actions
 
 APP_REPOSITORY = os.environ.get("APP_REPO") or "SemiAnalysisAI/InferenceX-app"
 INFERENCE_PATH = "/infx/inference"
+STAGING_COMMENTS = {
+    "started": "@{requester} staging [run {run_id}]({source_url}). [InferenceX-app staging workflow]({app_url}) is now running. Existing staged runs will be preserved; this comment will be updated when staging completes.",
+    "true": """@{requester} staged [run {run_id}]({source_url}).
+
+{links}
+
+This run remains available across future `/stage-results` requests. Staging the same run ID again updates its staged data. [Staging workflow]({app_url})""",
+    "false": "@{requester} staging run {run_id} failed. [Inspect the staging workflow]({app_url}).",
+}
 
 
 def chart_links(
@@ -84,35 +90,16 @@ def report(
     if callback_type == "stage-results-completed" and succeeded not in {"true", "false"}:
         raise RuntimeError("Callback stage-succeeded value must be true or false")
 
-    app_url = f"{server_url}/{APP_REPOSITORY}/actions/runs/{app_run_id}"
-    source_url = f"{server_url}/{repo}/actions/runs/{run_id}"
-    if callback_type == "stage-results-started":
-        body = (
-            f"@{requester} staging [run {run_id}]({source_url}). "
-            f"[InferenceX-app staging workflow]({app_url}) is now running. "
-            "Existing staged runs will be preserved; this comment will be updated when staging completes."
-        )
-    elif succeeded == "true":
-        links = chart_links(payload, run_id, run_date, staging_site)
-        body = "\n".join(
-            [
-                f"@{requester} staged [run {run_id}]({source_url}).",
-                "",
-                *(links or ["This run has no staged performance curves."]),
-                "",
-                (
-                    "This run remains available across future `/stage-results` requests. "
-                    "Staging the same run ID again updates its staged data. "
-                    f"[Staging workflow]({app_url})"
-                ),
-            ]
-        )
-    else:
-        body = (
-            f"@{requester} staging run {run_id} failed. [Inspect the staging workflow]({app_url})."
-        )
-    path = f"/issues/comments/{comment_id}" if comment_id else f"/issues/{pr_number}/comments"
-    github.api(repo, path, token, method="PATCH" if comment_id else "POST", data={"body": body})
+    outcome = "started" if callback_type == "stage-results-started" else succeeded
+    links = chart_links(payload, run_id, run_date, staging_site) if outcome == "true" else []
+    body = STAGING_COMMENTS[outcome].format(
+        requester=requester,
+        run_id=run_id,
+        source_url=f"{server_url}/{repo}/actions/runs/{run_id}",
+        app_url=f"{server_url}/{APP_REPOSITORY}/actions/runs/{app_run_id}",
+        links="\n".join(links or ["This run has no staged performance curves."]),
+    )
+    actions.write_comment(repo, pr_number, body, token, comment_id)
 
 
 def main() -> None:
@@ -120,7 +107,7 @@ def main() -> None:
     staging_site = os.environ.get("STAGING_APP_URL")
     if not staging_site:
         raise RuntimeError("STAGING_APP_URL must be set to the app's staging site origin")
-    event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+    event = actions.event()
     report(
         os.environ["GITHUB_REPOSITORY"],
         event,
@@ -131,8 +118,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except RuntimeError as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        sys.exit(1)
+    actions.run_step(main)

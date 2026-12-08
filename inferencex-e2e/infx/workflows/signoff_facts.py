@@ -8,10 +8,8 @@ from __future__ import annotations
 
 import argparse
 import io
-import itertools
 import json
 import math
-import re
 import subprocess
 import sys
 import tarfile
@@ -24,119 +22,28 @@ from typing import Any
 from infx import github
 from infx.golden_al_distribution import curves
 from infx.klaud import api
-from infx.results import published_metrics
 
-SERIES = ("model", "precision", "framework", "hardware", "spec_method")
-TOPOLOGY = (
-    "disagg",
-    "is_multinode",
-    "prefill_tp",
-    "prefill_ep",
-    "prefill_dp_attention",
-    "prefill_num_workers",
-    "num_prefill_gpu",
-    "decode_tp",
-    "decode_ep",
-    "decode_dp_attention",
-    "decode_num_workers",
-    "num_decode_gpu",
+from .signoff_evidence import (
+    SERIES,
+    changed_models,
+    commit_validation,
+    dominance,
+    eval_cohorts,
+    eval_gaps,
+    image_refs,
+    latest_measured,
+    points_diff,
+    series_points,
 )
-EVAL_METRICS = ("em_strict", "em_strict_se", "n_eff")
-POINT_FIELDS = ("benchmark_type", "isl", "osl", "image", "recipe_fingerprint")
-POINT_METRICS = ("tput_per_gpu", "mean_intvty", "median_e2el", "p90_e2el")
-BENCH_JOB = re.compile(r"^(?:(?:single|multi)-node )?(?:agentic|canary|\d+k\d+k) /")
-EVAL_JOB = re.compile(r"^(?:(?:single|multi)-node )?(?:agentic )?eval /")
-RUN_ID = re.compile(r"/actions/runs/([0-9]+)")
-IMAGE_REF = re.compile(r"""\b(?:image|container):\s*["']?([A-Za-z0-9][\w./#:@+-]*)""")
+
 DATA_PATHS = (
     "inferencex-e2e/configs",
     "inferencex-e2e/benchmarks/single_node/srt-slurm-recipes",
     "inferencex-e2e/benchmarks/multi_node/srt-slurm-recipes",
 )
-SIGMAS = 2
-
-
-# --- public InferenceX evidence -------------------------------------------------------
-
-
-def _summary(row: dict[str, Any], fields: tuple[str, ...], metrics: tuple[str, ...]) -> dict:
-    values = row.get("metrics") or {}
-    return {
-        **{field: row.get(field) for field in (*fields, "date", "conc", *TOPOLOGY)},
-        **{metric: values.get(metric) for metric in metrics},
-        "run_url": row.get("run_url"),
-    }
-
-
-def _newest(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    return sorted(rows, key=lambda row: (str(row["date"]), str(row["run_url"])), reverse=True)
-
-
-def eval_cohorts(rows: list[Any], target: dict[str, str], limit: int) -> dict[str, Any]:
-    """Split ingested evaluations into the exact cohort and same model/precision/task peers."""
-    exact, wider = [], []
-    for row in rows:
-        if not isinstance(row, dict) or any(
-            row.get(field) != target[field] for field in ("model", "precision", "task")
-        ):
-            continue
-        same = all(row.get(field) == target[field] for field in target)
-        (exact if same else wider).append(_summary(row, (*SERIES, "task"), EVAL_METRICS))
-    exact, wider = _newest(exact), _newest(wider)
-    return {
-        "target": target,
-        "exact": exact[:limit],
-        "exact_total": len(exact),
-        "same_model_precision_task": wider[:limit],
-        "same_model_precision_task_total": len(wider),
-    }
-
-
-def series_points(rows: list[Any], target: dict[str, str], limit: int) -> dict[str, Any]:
-    """Return the ingested benchmark points of one model/precision/framework/hardware/spec series."""
-    points = _newest(
-        [
-            _summary(row, (*SERIES, *POINT_FIELDS), POINT_METRICS)
-            for row in rows
-            if isinstance(row, dict) and all(row.get(field) == target[field] for field in target)
-        ]
-    )
-    return {"target": target, "points": points[:limit], "points_total": len(points)}
 
 
 # --- Check 1(a): sweep and eval check runs per in-PR commit ---------------------------
-
-
-def commit_validation(check_runs: list[dict[str, Any]]) -> dict[str, Any]:
-    """Summarize the newest attempt of every benchmark and eval check run on one commit."""
-    newest: dict[str, dict[str, Any]] = {}
-    for run in check_runs:
-        name = str(run.get("name", ""))
-        if (BENCH_JOB.match(name) or EVAL_JOB.match(name)) and (
-            name not in newest or int(run.get("id", 0)) > int(newest[name].get("id", 0))
-        ):
-            newest[name] = run
-    report: dict[str, Any] = {"benchmark": {}, "eval": {}, "run_ids": set()}
-    for name, run in sorted(newest.items()):
-        kind = "eval" if EVAL_JOB.match(name) else "benchmark"
-        conclusion = run.get("conclusion") or run.get("status") or "pending"
-        report[kind].setdefault(conclusion, []).append(name)
-        if conclusion == "success" and (match := RUN_ID.search(str(run.get("details_url", "")))):
-            report["run_ids"].add(int(match[1]))
-    executed_bench = [
-        name
-        for name in report["benchmark"].get("success", [])
-        if not name.startswith(("canary", "multi-node canary"))
-    ]
-    blocking = {
-        conclusion
-        for kind in ("benchmark", "eval")
-        for conclusion in report[kind]
-        if conclusion not in ("success", "skipped", "neutral")
-    }
-    report["satisfied"] = bool(executed_bench and report["eval"].get("success")) and not blocking
-    report["run_ids"] = sorted(report["run_ids"])
-    return report
 
 
 def sweep_checks(repo: str, pr: int, fetch: Callable[..., Any] = github.paginate) -> list[dict]:
@@ -150,213 +57,6 @@ def sweep_checks(repo: str, pr: int, fetch: Callable[..., Any] = github.paginate
         }
         for commit in commits
     ]
-
-
-# --- Check 2(b): accuracy gap against siblings and the ingested cohort ----------------
-
-
-def hardware_of(hw: str) -> str:
-    """Map an eval artifact runner label such as ``CLUSTER:MI355X-AMDS`` to ``mi355x``."""
-    return hw.rpartition(":")[2].split("-")[0].lower()
-
-
-def _standard_error(row: dict) -> tuple[float | None, bool]:
-    """Reported SE, or the binomial SE from ``n_eff`` when the reported one is zero or absent."""
-    se, score, n = row.get("em_strict_se"), row.get("em_strict"), row.get("n_eff")
-    if isinstance(se, int | float) and se > 0:
-        return se, False
-    if isinstance(score, int | float) and isinstance(n, int | float) and n > 0 and 0 <= score <= 1:
-        return math.sqrt(score * (1 - score) / n), True
-    return None, False
-
-
-def _gap(candidate: dict, reference: dict | None) -> dict[str, Any] | None:
-    if reference is None:
-        return None
-    score, ref = candidate.get("em_strict"), reference.get("em_strict")
-    (se, se_estimated), (ref_se, ref_estimated) = (
-        _standard_error(candidate),
-        _standard_error(reference),
-    )
-    result: dict[str, Any] = {"reference": reference}
-    if not all(isinstance(value, int | float) for value in (score, ref, se, ref_se)):
-        return result | {"verdict": "unverifiable", "reason": "missing score or standard error"}
-    if se_estimated or ref_estimated:
-        result["standard_error_estimated_from_n_eff"] = True
-    gap = ref - score
-    threshold = SIGMAS * math.sqrt(se**2 + ref_se**2)
-    return result | {
-        "gap": round(gap, 6),
-        "threshold": round(threshold, 6),
-        "verdict": "materially-weaker" if gap > threshold else "ok",
-    }
-
-
-def _topology(row: dict) -> tuple:
-    def text(value: Any) -> str:
-        return str(value).lower()
-
-    return tuple(
-        text(row.get(field)) for field in ("decode_tp", "decode_ep", "decode_dp_attention")
-    )
-
-
-def eval_gaps(
-    candidates: list[dict], feed: list[Any], run_id: int | None, hardware: str | None
-) -> list[dict]:
-    """Compare each candidate eval with its best sibling and its closest ingested peer."""
-    report = []
-    for candidate in candidates:
-        target = {
-            "model": candidate.get("model_prefix"),
-            "precision": candidate.get("precision"),
-            "framework": candidate.get("framework"),
-            "hardware": hardware or hardware_of(str(candidate.get("hw", ""))),
-            "spec_method": candidate.get("spec_decoding"),
-            "task": candidate.get("task"),
-        }
-        siblings = [
-            row
-            for row in candidates
-            if row is not candidate
-            and row.get("task") == candidate.get("task")
-            and isinstance(row.get("em_strict"), int | float)
-        ]
-        best_sibling = max(siblings, key=lambda row: row["em_strict"], default=None)
-        peers = [
-            row
-            for row in feed
-            if isinstance(row, dict)
-            and all(row.get(field) == value for field, value in target.items())
-            and not (run_id and str(row.get("run_url", "")).endswith(f"/{run_id}"))
-        ]
-        scope = "exact"
-        if not peers:
-            scope = "same_model_precision_task"
-            peers = [
-                row
-                for row in feed
-                if isinstance(row, dict)
-                and all(row.get(field) == target[field] for field in ("model", "precision", "task"))
-                and not (run_id and str(row.get("run_url", "")).endswith(f"/{run_id}"))
-            ]
-        topology = _topology(candidate)
-        same_shape = [row for row in peers if _topology(row) == topology]
-        newest = _newest(
-            [_summary(row, (*SERIES, "task"), EVAL_METRICS) for row in same_shape or peers]
-        )
-        report.append(
-            {
-                "candidate": {
-                    **target,
-                    "decode_tp": candidate.get("decode_tp"),
-                    "decode_ep": candidate.get("decode_ep"),
-                    "decode_dp_attention": candidate.get("decode_dp_attention"),
-                    "conc": candidate.get("conc"),
-                    "em_strict": candidate.get("em_strict"),
-                    "em_strict_se": candidate.get("em_strict_se"),
-                    "n_eff": candidate.get("n_eff"),
-                },
-                "sibling": _gap(
-                    candidate,
-                    best_sibling
-                    and {
-                        key: best_sibling.get(key)
-                        for key in (
-                            "decode_tp",
-                            "decode_ep",
-                            "decode_dp_attention",
-                            "conc",
-                            "em_strict",
-                            "em_strict_se",
-                            "n_eff",
-                        )
-                    },
-                ),
-                "cohort_scope": scope if newest else "none",
-                "cohort_same_topology": bool(same_shape),
-                "cohort": _gap(candidate, newest[0] if newest else None),
-            }
-        )
-    return report
-
-
-# --- Check 18(g,h): removed points, dominance, and deltas -----------------------------
-
-REGRESSION_LIMIT = 0.10
-DASHBOARD_METRICS = {"tput_per_gpu": "max", **published_metrics.X_AXES}
-
-
-def _dominates(a: dict, b: dict) -> bool:
-    x, y = "tput_per_gpu", "mean_intvty"
-    return a[x] >= b[x] and a[y] >= b[y] and (a[x] > b[x] or a[y] > b[y])
-
-
-def _cover(point: dict, others: list[dict]) -> str | None:
-    """Name a head point at least as good as the removed point on both metrics, or else the
-    frontier segment over it.
-
-    The segment is the straight line between the two adjacent non-dominated points that
-    bracket the point's interactivity. Nothing covers a point outside their range.
-    """
-    covers = [other for other in others if _dominates(other, point)]
-    covers += [
-        other
-        for other in others
-        if other["tput_per_gpu"] == point["tput_per_gpu"]
-        and other["mean_intvty"] == point["mean_intvty"]
-    ]
-    if covers:
-        return covers[0]["label"]
-    x, y = "mean_intvty", "tput_per_gpu"
-    frontier = sorted(
-        (other for other in others if not any(_dominates(o, other) for o in others)),
-        key=lambda other: other[x],
-    )
-    for low, high in itertools.pairwise(frontier):
-        if low[x] < point[x] < high[x]:
-            line = low[y] + (high[y] - low[y]) * (point[x] - low[x]) / (high[x] - low[x])
-            return f"between {low['label']} and {high['label']}" if line >= point[y] else None
-    return None
-
-
-def dominance(before: list[dict], after: list[dict]) -> dict[str, Any]:
-    """Removed points must lie under the after frontier; shared points report deltas."""
-    for point in (*before, *after):
-        if not isinstance(point.get("label"), str) or not all(
-            isinstance(point.get(metric), int | float)
-            and math.isfinite(point[metric])
-            and point[metric] > 0
-            for metric in ("tput_per_gpu", "mean_intvty")
-        ):
-            raise ValueError(
-                f"Each point needs a label and positive tput_per_gpu and mean_intvty: {point}"
-            )
-    after_by_label = {point["label"]: point for point in after}
-    removed = []
-    for point in before:
-        if point["label"] in after_by_label:
-            continue
-        removed.append({"label": point["label"], "dominated_by": _cover(point, after)})
-    deltas = [
-        {
-            "label": point["label"],
-            "tput_per_gpu_pct": round(
-                100 * (after_by_label[point["label"]]["tput_per_gpu"] / point["tput_per_gpu"] - 1),
-                2,
-            ),
-            "mean_intvty_pct": round(
-                100 * (after_by_label[point["label"]]["mean_intvty"] / point["mean_intvty"] - 1), 2
-            ),
-        }
-        for point in before
-        if point["label"] in after_by_label
-    ]
-    return {
-        "removed": removed,
-        "undominated_removed": [item["label"] for item in removed if item["dominated_by"] is None],
-        "deltas": deltas,
-    }
 
 
 # --- git data at a PR commit ----------------------------------------------------------
@@ -401,36 +101,6 @@ def matrix_at(rev: str, workdir: Path) -> tuple[dict, dict[str, str]]:
     return matrix, errors
 
 
-def public_model_name(point: dict) -> str:
-    return str(point.get("model", "")).rpartition("/")[2]
-
-
-def _point(point: dict) -> dict:
-    shape = (
-        str(point.get("srt-recipe", "")).rpartition("/")[2]
-        if "prefill" in point
-        else f"tp{point.get('tp')} ep{point.get('ep')} dpa{point.get('dp-attn')}"
-    )
-    return {
-        "label": f"{point.get('exp-name')} {shape} conc {point.get('conc')}",
-        "conc": point.get("conc"),
-        "image": point.get("image"),
-        "recipe_fingerprint": point.get("recipe-fingerprint"),
-    }
-
-
-def _measurement(row: dict) -> dict | None:
-    metrics = row.get("metrics") or {}
-    values = {metric: metrics.get(metric) for metric in ("tput_per_gpu", "mean_intvty")}
-    if not all(isinstance(value, int | float) and value > 0 for value in values.values()):
-        return None
-    return (
-        values
-        | published_metrics.x_axes(row)
-        | {"date": row.get("date"), "run_url": row.get("run_url")}
-    )
-
-
 def unofficial_run(run_id: int) -> list[dict]:
     """Benchmark rows of one PR sweep from the public unofficial-run API."""
     url = f"{api.PUBLIC}/api/unofficial-run?runId={int(run_id)}"
@@ -443,133 +113,6 @@ def unofficial_run(run_id: int) -> list[dict]:
     if not isinstance(rows, list):
         raise ValueError(f"unofficial-run {run_id} returned no benchmark list")
     return rows
-
-
-def _latest(rows: list[Any]) -> dict[tuple, dict]:
-    latest: dict[tuple, dict] = {}
-    for row in rows:
-        if isinstance(row, dict) and row.get("recipe_fingerprint") and _measurement(row):
-            key = (row["recipe_fingerprint"], row.get("conc"))
-            if key not in latest or str(row.get("date")) > str(latest[key].get("date")):
-                latest[key] = row
-    return latest
-
-
-def _pct(old: float | None, new: float | None) -> float | None:
-    return round(100 * (new / old - 1), 2) if old and new else None
-
-
-def _regressions(label: str, old: dict, new: dict) -> list[dict]:
-    """Each dashboard metric on which ``new`` is worse than ``old`` by more than the limit."""
-    worse = []
-    for metric, better in DASHBOARD_METRICS.items():
-        before, after = old.get(metric), new.get(metric)
-        if (
-            before
-            and after
-            and (
-                after < (1 - REGRESSION_LIMIT) * before
-                if better == "max"
-                else after > (1 + REGRESSION_LIMIT) * before
-            )
-        ):
-            worse.append(
-                {
-                    "label": label,
-                    "metric": metric,
-                    "old": before,
-                    "new": after,
-                    "pct": _pct(before, after),
-                }
-            )
-    return worse
-
-
-def points_diff(base: dict, head: dict, ingested: list[Any], new_run: list[Any]) -> list[dict]:
-    """Added and removed generated points per config key, with measurements and dominance.
-
-    Points match measurements by recipe fingerprint and concurrency. Base points use the
-    ingested curve; head points prefer the PR's validated sweep, then the ingested curve.
-    A removed point passes only when the measured head frontier covers it. Re-tuned points
-    report the change on each dashboard metric, and ``regressions`` lists every metric worse
-    by more than REGRESSION_LIMIT in its better direction.
-    """
-    from infx.matrix.changed import compare
-
-    before, after = _latest(ingested), {**_latest(ingested), **_latest(new_run)}
-
-    def measured(point: dict, table: dict[tuple, dict]) -> dict:
-        item = _point(point)
-        row = table.get((item["recipe_fingerprint"], item["conc"]))
-        return item | {"measured": row and _measurement(row)}
-
-    report = []
-    for change in compare(base, head):
-        head_points = [
-            measured(point, after) for point in head.get(change["config-key"], ({}, []))[0].values()
-        ]
-        added = [measured(point, after) for point in change["added"]]
-        covers = [
-            other["measured"] | {"label": other["label"]}
-            for other in head_points
-            if other["measured"]
-        ]
-        removed = []
-        for point in change["removed"]:
-            item = measured(point, before)
-            if item["measured"]:
-                item["dominated_by"] = _cover(item["measured"], covers)
-            removed.append(item)
-        added_labels = {item["label"] for item in added}
-        replaced = {item["label"]: item for item in added if item["measured"]}
-        dropped = [item for item in removed if item["label"] not in added_labels]
-        retuned = [
-            (item["label"], item["measured"], replaced[item["label"]]["measured"])
-            for item in removed
-            if item["measured"] and item["label"] in replaced
-        ]
-        deltas = [
-            {"label": label}
-            | {
-                f"{metric}_pct": _pct(old.get(metric), new.get(metric))
-                for metric in ("tput_per_gpu", "mean_intvty", *published_metrics.X_AXES)
-            }
-            for label, old, new in retuned
-        ]
-        report.append(
-            {
-                "config-key": change["config-key"],
-                "base-points": change["base-points"],
-                "head-points": change["head-points"],
-                "added": added,
-                "removed": removed,
-                "undominated_removed": [
-                    item["label"]
-                    for item in dropped
-                    if item["measured"] and not item.get("dominated_by")
-                ],
-                "unmeasured_removed": [item["label"] for item in dropped if not item["measured"]],
-                "retuned_deltas": deltas,
-                "regressions": [
-                    regression
-                    for label, old, new in retuned
-                    for regression in _regressions(label, old, new)
-                ],
-            }
-        )
-    return report
-
-
-def changed_models(base: dict, head: dict) -> list[tuple[str, str]]:
-    """(model prefix, checkpoint name) for every config key whose points changed."""
-    from infx.matrix.changed import compare
-
-    models = set()
-    for change in compare(base, head):
-        for matrix in (base, head):
-            for point in matrix.get(change["config-key"], ({}, []))[0].values():
-                models.add((str(point.get("model-prefix", "")), public_model_name(point)))
-    return sorted(model for model in models if all(model))
 
 
 def ingested_points(prefix: str, checkpoint: str, as_of: str | None) -> tuple[str, list[dict]]:
@@ -597,7 +140,7 @@ def add_normalized_interactivity(ingested: list[Any]) -> str | None:
     derived-agentic-metrics, where the dashboard reads it. Return the read error, if any."""
     agentic = [
         row
-        for row in _latest(ingested).values()
+        for row in latest_measured(ingested).values()
         if row.get("benchmark_type") == "agentic_traces" and str(row.get("id")).isdigit()
     ]
     try:
@@ -611,10 +154,6 @@ def add_normalized_interactivity(ingested: list[Any]) -> str | None:
 
 
 # --- Check 18(c): newly referenced images ---------------------------------------------
-
-
-def image_refs(text: str) -> set[str]:
-    return {match.replace("#", "/") for match in IMAGE_REF.findall(text)}
 
 
 def new_images(base: str, sha: str) -> list[str]:
@@ -723,30 +262,61 @@ def later_commits(since: str, sha: str) -> list[dict[str, Any]]:
 def _eval_rows(repo: str, run_id: int, workdir: Path) -> list[dict]:
     target = workdir / str(run_id)
     for pattern in ("eval_results_*", "eval_*"):
-        result = subprocess.run(
-            [
-                "gh",
-                "run",
-                "download",
-                str(run_id),
-                "--repo",
-                repo,
-                "-p",
-                pattern,
-                "-D",
-                str(target),
-            ],
-            capture_output=True,
-            check=False,
-            text=True,
-            timeout=600,
-        )
+        command = ["gh", "run", "download", str(run_id), "--repo", repo]
+        command += ["-p", pattern, "-D", str(target)]
+        result = subprocess.run(command, capture_output=True, check=False, text=True, timeout=600)
         if result.returncode == 0:
             break
     rows = []
     for path in sorted(target.rglob("agg_eval_all.json")):
         rows.extend(row for row in json.loads(path.read_text()) if isinstance(row, dict))
     return rows
+
+
+def _latest_validated(checks: Any, sha: str) -> dict[str, Any] | None:
+    """Return the newest satisfied commit of Check 1 that the pinned sha contains, if any."""
+    if not isinstance(checks, list):
+        return None
+    for commit in reversed(checks):
+        if not commit["satisfied"]:
+            continue
+        if _git("merge-base", "--is-ancestor", commit["sha"], sha, check=False).returncode == 0:
+            return commit
+    return None
+
+
+def _eval_gaps_by_run(repo: str, run_ids: list[int], workdir: Path) -> dict[str, Any]:
+    """Check 2(b): the eval gaps of each validated run against the ingested evaluations."""
+    feed = api.fetch("evaluations").payload
+    return {
+        str(run_id): eval_gaps(_eval_rows(repo, run_id, workdir), feed, run_id, None)
+        for run_id in run_ids
+    }
+
+
+def _points_report(
+    base: str, sha: str, run_ids: list[int], as_of: str | None, workdir: Path
+) -> dict[str, Any]:
+    """Check 18(g): the generated points sha changes against base, with their measurements."""
+    before, before_errors = matrix_at(base, workdir / "base")
+    after, after_errors = matrix_at(sha, workdir / "head")
+    ingested, unavailable = [], {}
+    for prefix, checkpoint in changed_models(before, after):
+        try:
+            ingested += ingested_points(prefix, checkpoint, as_of)[1]
+        except LookupError as error:
+            unavailable[prefix] = str(error)
+    new_run = [row for run_id in run_ids for row in unofficial_run(run_id)]
+    normalized_error = add_normalized_interactivity(ingested)
+    return {
+        "changes": points_diff(before, after, ingested, new_run),
+        "normalized_interactivity_unavailable": normalized_error,
+        "ingested_models_unavailable": unavailable,
+        "generation_errors": {
+            "base": before_errors,
+            "head": {key: error for key, error in after_errors.items() if key not in before_errors},
+        },
+    }
 
 
 def build_report(
@@ -757,69 +327,20 @@ def build_report(
     report["merge_base"] = base
     checks = _section(lambda: sweep_checks(repo, pr))
     report["check_1_commits"] = checks
-    validated = (
-        next(
-            (
-                commit
-                for commit in reversed(checks)
-                if commit["satisfied"]
-                and _git("merge-base", "--is-ancestor", commit["sha"], sha, check=False).returncode
-                == 0
-            ),
-            None,
-        )
-        if isinstance(checks, list)
-        else None
-    )
-    report["check_1_latest_validated"] = validated and {
-        "sha": validated["sha"],
-        "run_ids": validated["run_ids"],
-    }
+    validated = _latest_validated(checks, sha)
+    run_ids = validated["run_ids"] if validated else []
+    report["check_1_latest_validated"] = validated and {"sha": validated["sha"], "run_ids": run_ids}
     if validated:
         report["check_1_later_commits"] = _section(lambda: later_commits(validated["sha"], sha))
     with tempfile.TemporaryDirectory() as scratch:
         workdir = Path(scratch)
         if validated:
-
-            def gaps() -> dict[str, Any]:
-                feed = api.fetch("evaluations").payload
-                return {
-                    str(run_id): eval_gaps(_eval_rows(repo, run_id, workdir), feed, run_id, None)
-                    for run_id in validated["run_ids"]
-                }
-
-            report["check_2_eval_gaps"] = _section(gaps)
-
-        def diff() -> dict[str, Any]:
-            before, before_errors = matrix_at(base, workdir / "base")
-            after, after_errors = matrix_at(sha, workdir / "head")
-            ingested, unavailable = [], {}
-            for prefix, checkpoint in changed_models(before, after):
-                try:
-                    ingested += ingested_points(prefix, checkpoint, as_of)[1]
-                except LookupError as error:
-                    unavailable[prefix] = str(error)
-            new_run = [
-                row
-                for run_id in (validated or {}).get("run_ids", [])
-                for row in unofficial_run(run_id)
-            ]
-            normalized_error = add_normalized_interactivity(ingested)
-            return {
-                "changes": points_diff(before, after, ingested, new_run),
-                "normalized_interactivity_unavailable": normalized_error,
-                "ingested_models_unavailable": unavailable,
-                "generation_errors": {
-                    "base": before_errors,
-                    "head": {
-                        key: error
-                        for key, error in after_errors.items()
-                        if key not in before_errors
-                    },
-                },
-            }
-
-        report["check_18g_points"] = _section(diff)
+            report["check_2_eval_gaps"] = _section(
+                lambda: _eval_gaps_by_run(repo, run_ids, workdir)
+            )
+        report["check_18g_points"] = _section(
+            lambda: _points_report(base, sha, run_ids, as_of, workdir)
+        )
     report["check_18c_images"] = _section(
         lambda: [inspect_image(image) for image in new_images(base, sha)]
     )
@@ -844,7 +365,8 @@ def _series_args(command: argparse.ArgumentParser) -> None:
         command.add_argument("--" + field.replace("_", "-"), required=True)
 
 
-def main(argv: list[str] | None = None) -> None:
+def _parser() -> argparse.ArgumentParser:
+    """Return the parser of every subcommand."""
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
 
@@ -881,7 +403,12 @@ def main(argv: list[str] | None = None) -> None:
     al.add_argument("--draft-sample-method")
     al.add_argument("--verify", choices=("standard", "block", "relaxed"))
     al.add_argument("--pinned", type=float, help="value set in the recipe")
+    return parser
 
+
+def main(argv: list[str] | None = None) -> None:
+    """Run one subcommand and print its JSON report, or write the full report to --out."""
+    parser = _parser()
     args = parser.parse_args(argv)
     if args.command == "report":
         report: Any = build_report(args.repo, args.pr, args.sha, args.base_ref, args.as_of)

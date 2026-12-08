@@ -9,6 +9,7 @@ from hypothesis import given, strategies as st
 
 from infx.klaud.models import Feed
 from infx.matrix.validation import VIDEO_SPEC_DIR
+from infx.results import published_metrics
 from infx.tests.srt_recipes import (
     VIDEO_RECIPE,
     VIDEO_SPEC,
@@ -18,7 +19,7 @@ from infx.tests.srt_recipes import (
     video_fragment,
     write_shared_blocks,
 )
-from infx.workflows import signoff_facts
+from infx.workflows import signoff_evidence, signoff_facts
 
 SERIES = ["--model", "m", "--precision", "fp4", "--framework", "sglang", "--hardware", "b200"]
 SERIES += ["--spec-method", "mtp"]
@@ -118,12 +119,12 @@ def check(name, conclusion, run_id=1, check_id=1):
     ],
 )
 def test_commit_validation_needs_executed_benchmark_and_eval_without_failures(runs, satisfied):
-    assert signoff_facts.commit_validation(runs)["satisfied"] is satisfied
+    assert signoff_evidence.commit_validation(runs)["satisfied"] is satisfied
 
 
 def test_commit_validation_reports_run_ids_of_successful_jobs():
     runs = [check("agentic / a", "success", 11), check("agentic eval / a", "success", 12)]
-    assert signoff_facts.commit_validation(runs)["run_ids"] == [11, 12]
+    assert signoff_evidence.commit_validation(runs)["run_ids"] == [11, 12]
 
 
 def candidate(em, se, tp=8, **overrides):
@@ -148,7 +149,7 @@ def test_eval_gap_fails_only_beyond_two_combined_standard_errors():
     peer["decode_dp_attention"] = False
     # threshold = 2 * sqrt(0.003^2 + 0.004^2) = 0.01
     weak, ok = candidate(0.9590, 0.004), candidate(0.9610, 0.004, tp=4)
-    report = signoff_facts.eval_gaps([weak, ok], [peer], run_id=None, hardware=None)
+    report = signoff_evidence.eval_gaps([weak, ok], [peer], run_id=None, hardware=None)
     assert report[0]["candidate"]["hardware"] == "b200"
     assert report[0]["cohort"]["threshold"] == pytest.approx(0.01)
     assert report[0]["cohort"]["verdict"] == "materially-weaker"
@@ -160,7 +161,7 @@ def test_eval_gap_fails_only_beyond_two_combined_standard_errors():
 
 def test_eval_gap_excludes_own_run_and_reports_missing_cohort():
     own = row(42, "2026-10-24", {"em_strict": 0.99, "em_strict_se": 0.001})
-    report = signoff_facts.eval_gaps([candidate(0.9, 0.01)], [own], run_id=42, hardware=None)
+    report = signoff_evidence.eval_gaps([candidate(0.9, 0.01)], [own], run_id=42, hardware=None)
     assert report[0]["cohort_scope"] == "none"
     assert report[0]["cohort"] is None
 
@@ -172,7 +173,7 @@ def point(label, tput, intvty):
 def test_dominance_requires_removed_points_to_be_dominated():
     before = [point("a", 100, 50), point("b", 200, 30), point("keep", 150, 40)]
     after = [point("keep", 165, 40), point("new", 210, 30)]
-    report = signoff_facts.dominance(before, after)
+    report = signoff_evidence.dominance(before, after)
     assert report["removed"] == [
         {"label": "a", "dominated_by": None},
         {"label": "b", "dominated_by": "new"},
@@ -194,13 +195,13 @@ def test_dominance_requires_removed_points_to_be_dominated():
 def test_dominance_covers_points_under_the_head_frontier_segment(removed, covered_by):
     # "slow" is dominated by c48; as a segment end it would drop the line under c56.
     after = [point("c48", 11792, 133.7), point("c64", 15322, 103.5), point("slow", 9000, 120.0)]
-    report = signoff_facts.dominance([removed], after)
+    report = signoff_evidence.dominance([removed], after)
     assert report["removed"] == [{"label": removed["label"], "dominated_by": covered_by}]
 
 
 def test_dominance_rejects_missing_metrics():
     with pytest.raises(ValueError, match="positive"):
-        signoff_facts.dominance([point("a", 0, 50)], [])
+        signoff_evidence.dominance([point("a", 0, 50)], [])
 
 
 def matrix(points):
@@ -265,7 +266,7 @@ def test_points_diff_flags_undominated_removals_and_reports_retuned_deltas():
             p90_e2e_norm_intvty=17,
         ),
     ]
-    [change] = signoff_facts.points_diff(base, head, ingested, new_run)
+    [change] = signoff_evidence.points_diff(base, head, ingested, new_run)
     assert change["undominated_removed"] == ["x tp4 ep1 dpaFalse conc 8"]
     assert [item["dominated_by"] for item in change["removed"] if item["conc"] == 64] == [
         "y tp2 ep1 dpaFalse conc 32"
@@ -315,7 +316,7 @@ def test_ingested_agentx_rows_take_normalized_interactivity_from_derived_metrics
     fixed = measured("b", 4, 100, 50) | {"id": "8"}
     assert signoff_facts.add_normalized_interactivity([stale, latest, fixed]) is None
     assert requested == [7]
-    assert signoff_facts.published_metrics.x_axes(latest)["e2e_norm_intvty"] == 12.5
+    assert published_metrics.x_axes(latest)["e2e_norm_intvty"] == 12.5
 
 
 def test_unreadable_derived_metrics_are_reported_not_raised(monkeypatch):
@@ -330,7 +331,7 @@ def test_unreadable_derived_metrics_are_reported_not_raised(monkeypatch):
 
 def test_image_refs_normalize_registry_separator():
     text = 'image: "nvcr.io#nvidia/trt:1.0"\n  container: lmsysorg/sglang:v1@sha256:ab\nfoo: bar'
-    assert signoff_facts.image_refs(text) == {"nvcr.io/nvidia/trt:1.0", "lmsysorg/sglang:v1@sha256:ab"}
+    assert signoff_evidence.image_refs(text) == {"nvcr.io/nvidia/trt:1.0", "lmsysorg/sglang:v1@sha256:ab"}
 
 
 @pytest.mark.parametrize(("framework", "setting", "pinned", "matches"), [("dynamo-trt", 2.5, 2.5, True), ("vllm", 3.5, 2.5, False)])
@@ -346,7 +347,7 @@ def test_eval_gap_estimates_zero_standard_errors_from_sample_size():
     # 0.98 vs 0.97 at n=102: binomial SEs 0.01386 and 0.01689, threshold 0.0437 > gap 0.01
     peer = row(5, "2026-10-20", {"em_strict": 0.98, "em_strict_se": 0, "n_eff": 102})
     weak = candidate(0.97, 0, n_eff=102)
-    [report] = signoff_facts.eval_gaps([weak], [peer], run_id=None, hardware=None)
+    [report] = signoff_evidence.eval_gaps([weak], [peer], run_id=None, hardware=None)
     assert report["cohort"]["verdict"] == "ok"
     assert report["cohort"]["threshold"] == pytest.approx(0.0437, abs=1e-4)
     assert report["cohort"]["standard_error_estimated_from_n_eff"] is True
@@ -427,7 +428,7 @@ def head_frontier(draw):
 @given(head_frontier(), st.floats(0.5, 0.999))
 def test_removed_point_under_any_head_frontier_segment_is_covered(case, below):
     after, x, line = case
-    report = signoff_facts.dominance([point("removed", line * below, x)], after)
+    report = signoff_evidence.dominance([point("removed", line * below, x)], after)
     assert report["removed"][0]["dominated_by"] is not None
     assert report["undominated_removed"] == []
 
@@ -435,5 +436,5 @@ def test_removed_point_under_any_head_frontier_segment_is_covered(case, below):
 @given(head_frontier(), st.floats(1.001, 2.0))
 def test_removed_point_above_every_head_frontier_segment_is_uncovered(case, above):
     after, x, line = case
-    report = signoff_facts.dominance([point("removed", line * above, x)], after)
+    report = signoff_evidence.dominance([point("removed", line * above, x)], after)
     assert report["removed"] == [{"label": "removed", "dominated_by": None}]
