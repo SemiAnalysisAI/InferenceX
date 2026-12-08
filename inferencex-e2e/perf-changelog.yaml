@@ -14165,3 +14165,11 @@
   description:
     - "Require valid GPU power on every point and rerun them with the GPU exporter image cached on the cluster."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5430
+
+- config-keys:
+    - minimaxm31flash-fp4-mi355x-vllm-agentic-dspark
+    - minimaxm31flash-fp4-mi355x-vllm-agentic-dspark-umbp-ssd
+  scenario-type: [agentic-coding]
+  description:
+    - "Update MiniMax-M3.1 Flash MI355X TP4 image; use 64 GB DRAM and 2 TB SSD at concurrency 32/64/96."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5431
