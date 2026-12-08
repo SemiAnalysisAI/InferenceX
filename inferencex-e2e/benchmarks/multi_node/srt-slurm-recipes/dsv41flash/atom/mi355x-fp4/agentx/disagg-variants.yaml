@@ -98,8 +98,9 @@ base:
       args:
         <<: *server
         max-num-batched-tokens: 1024
-  # One Mooncake master and two NUMA-bound Store owners on each prefill node; every owner registers
+  # One Mooncake master and two NUMA-bound Store owners on the prefill node; every owner registers
   # on rdma0-7. The size per owner is set per point (the prefill node's DRAM share, see the master config).
+  # Multi-prefill points run a single master on the first prefill node (the head) shared by all prefills.
   services: &store_256g
     - &mc_master
       name: mc-master
@@ -256,19 +257,23 @@ override_2p1d_dep2_dep8:
   resources: &spread
     # One prefill instance per node: co-located ATOM DP servers would share the default DP ports.
     spread_workers: true
-  # 2 x 256 GiB Store per prefill node.
+  # One shared Store: a single master on the head node (the first prefill node) and 2 x 256 GiB of
+  # owners on each prefill node, all registered with that master.
   services: &store_512g
-    - <<: *mc_master
+    - &mc_master_head
+      <<: *mc_master
+      placement:
+        node: head
       env: *store_env_nonotify
     - <<: *mc_owner
-      command: [python3, /app/ATOM/.github/scripts/atomesh/numa_exec.py, "0", mooncake_client, "--host={node_ip}", --port=26052, --master_server_address=127.0.0.1:26051, --metadata_server=http://127.0.0.1:26080/metadata, --protocol=rdma, "--device_names=rdma0,rdma1,rdma2,rdma3,rdma4,rdma5,rdma6,rdma7", --global_segment_size=274877906944, --local_buffer_size=0, --threads=4]
+      command: [python3, /app/ATOM/.github/scripts/atomesh/numa_exec.py, "0", mooncake_client, "--host={node_ip}", --port=26052, "--master_server_address={head_ip}:26051", "--metadata_server=http://{head_ip}:26080/metadata", --protocol=rdma, "--device_names=rdma0,rdma1,rdma2,rdma3,rdma4,rdma5,rdma6,rdma7", --global_segment_size=274877906944, --local_buffer_size=0, --threads=4]
       env: &owner_env_nonotify
         <<: *store_env_nonotify
         MC_MAX_MR_SIZE: "1073741824"
         MC_TCP_BIND_ADDRESS: "{node_ip}"
     - <<: *mc_owner
       name: mc-owner-numa1
-      command: [python3, /app/ATOM/.github/scripts/atomesh/numa_exec.py, "1", mooncake_client, "--host={node_ip}", --port=26053, --master_server_address=127.0.0.1:26051, --metadata_server=http://127.0.0.1:26080/metadata, --protocol=rdma, "--device_names=rdma0,rdma1,rdma2,rdma3,rdma4,rdma5,rdma6,rdma7", --global_segment_size=274877906944, --local_buffer_size=0, --threads=4]
+      command: [python3, /app/ATOM/.github/scripts/atomesh/numa_exec.py, "1", mooncake_client, "--host={node_ip}", --port=26053, "--master_server_address={head_ip}:26051", "--metadata_server=http://{head_ip}:26080/metadata", --protocol=rdma, "--device_names=rdma0,rdma1,rdma2,rdma3,rdma4,rdma5,rdma6,rdma7", --global_segment_size=274877906944, --local_buffer_size=0, --threads=4]
       env: *owner_env_nonotify
   benchmark:
     env:
@@ -277,7 +282,10 @@ override_2p1d_dep2_dep8:
   roles:
     prefill:
       nodes: 2
-      env: *hc_prefill_env
+      env: &shared_store_prefill_env
+        <<: *hc_prefill_env
+        # Every prefill uses the shared Store; ATOM expands $HEAD_NODE_IP from the worker environment.
+        ATOM_KV_OFFLOAD_EXTRA_CONFIG: '{{"mooncake_store.master":"$HEAD_NODE_IP:26051","mooncake_store.metadata":"http://$HEAD_NODE_IP:26080/metadata","mooncake_store.protocol":"rdma"}}'
       args: *prefill_eplb_r32
     decode:
       env: *hc_decode_env
@@ -285,19 +293,18 @@ override_2p1d_dep2_dep8:
         <<: *dep8_decode_hc_args
         api-server-count: 4
 
-# c1280: three DEP2 prefills (one per node), 2 x 340 GiB Store per prefill node, and a DEP8 decode with
-# 4 API servers and EPLB learned once on decode load (8 redundant experts, armed after 3000 forwards).
+# c1280: three DEP2 prefills (one per node) sharing one Store (2 x 340 GiB of owners per prefill node), and a
+# DEP8 decode with 4 API servers and EPLB learned once on decode load (8 redundant experts, armed after 3000 forwards).
 override_3p1d_dep2_dep8eplb_c1280:
   resources: *spread
   services:
-    - <<: *mc_master
-      env: *store_env_nonotify
+    - *mc_master_head
     - <<: *mc_owner
-      command: [python3, /app/ATOM/.github/scripts/atomesh/numa_exec.py, "0", mooncake_client, "--host={node_ip}", --port=26052, --master_server_address=127.0.0.1:26051, --metadata_server=http://127.0.0.1:26080/metadata, --protocol=rdma, "--device_names=rdma0,rdma1,rdma2,rdma3,rdma4,rdma5,rdma6,rdma7", --global_segment_size=365072220160, --local_buffer_size=0, --threads=4]
+      command: [python3, /app/ATOM/.github/scripts/atomesh/numa_exec.py, "0", mooncake_client, "--host={node_ip}", --port=26052, "--master_server_address={head_ip}:26051", "--metadata_server=http://{head_ip}:26080/metadata", --protocol=rdma, "--device_names=rdma0,rdma1,rdma2,rdma3,rdma4,rdma5,rdma6,rdma7", --global_segment_size=365072220160, --local_buffer_size=0, --threads=4]
       env: *owner_env_nonotify
     - <<: *mc_owner
       name: mc-owner-numa1
-      command: [python3, /app/ATOM/.github/scripts/atomesh/numa_exec.py, "1", mooncake_client, "--host={node_ip}", --port=26053, --master_server_address=127.0.0.1:26051, --metadata_server=http://127.0.0.1:26080/metadata, --protocol=rdma, "--device_names=rdma0,rdma1,rdma2,rdma3,rdma4,rdma5,rdma6,rdma7", --global_segment_size=365072220160, --local_buffer_size=0, --threads=4]
+      command: [python3, /app/ATOM/.github/scripts/atomesh/numa_exec.py, "1", mooncake_client, "--host={node_ip}", --port=26053, "--master_server_address={head_ip}:26051", "--metadata_server=http://{head_ip}:26080/metadata", --protocol=rdma, "--device_names=rdma0,rdma1,rdma2,rdma3,rdma4,rdma5,rdma6,rdma7", --global_segment_size=365072220160, --local_buffer_size=0, --threads=4]
       env: *owner_env_nonotify
   benchmark:
     env:
@@ -306,7 +313,7 @@ override_3p1d_dep2_dep8eplb_c1280:
   roles:
     prefill:
       nodes: 3
-      env: *hc_prefill_env
+      env: *shared_store_prefill_env
       args: *prefill_eplb_r32
     decode:
       env: &decode_eplb_env
@@ -322,19 +329,18 @@ override_3p1d_dep2_dep8eplb_c1280:
         enable-eplb: true
         eplb-config: '{"load_window_size": 1000, "rebalance_interval": 4000, "num_redundant_experts": 8}'
 
-# c2048: two DEP4 prefills (one per node, 64 redundant experts), 2 x 512 GiB Store per prefill node,
-# and the c1280 decode armed after 8000 forwards.
+# c2048: two DEP4 prefills (one per node, 64 redundant experts) sharing one Store (2 x 512 GiB of owners per
+# prefill node), and the c1280 decode armed after 8000 forwards.
 override_2p1d_dep4_dep8eplb_c2048:
   resources: *spread
   services:
-    - <<: *mc_master
-      env: *store_env_nonotify
+    - *mc_master_head
     - <<: *mc_owner
-      command: [python3, /app/ATOM/.github/scripts/atomesh/numa_exec.py, "0", mooncake_client, "--host={node_ip}", --port=26052, --master_server_address=127.0.0.1:26051, --metadata_server=http://127.0.0.1:26080/metadata, --protocol=rdma, "--device_names=rdma0,rdma1,rdma2,rdma3,rdma4,rdma5,rdma6,rdma7", --global_segment_size=549755813888, --local_buffer_size=0, --threads=4]
+      command: [python3, /app/ATOM/.github/scripts/atomesh/numa_exec.py, "0", mooncake_client, "--host={node_ip}", --port=26052, "--master_server_address={head_ip}:26051", "--metadata_server=http://{head_ip}:26080/metadata", --protocol=rdma, "--device_names=rdma0,rdma1,rdma2,rdma3,rdma4,rdma5,rdma6,rdma7", --global_segment_size=549755813888, --local_buffer_size=0, --threads=4]
       env: *owner_env_nonotify
     - <<: *mc_owner
       name: mc-owner-numa1
-      command: [python3, /app/ATOM/.github/scripts/atomesh/numa_exec.py, "1", mooncake_client, "--host={node_ip}", --port=26053, --master_server_address=127.0.0.1:26051, --metadata_server=http://127.0.0.1:26080/metadata, --protocol=rdma, "--device_names=rdma0,rdma1,rdma2,rdma3,rdma4,rdma5,rdma6,rdma7", --global_segment_size=549755813888, --local_buffer_size=0, --threads=4]
+      command: [python3, /app/ATOM/.github/scripts/atomesh/numa_exec.py, "1", mooncake_client, "--host={node_ip}", --port=26053, "--master_server_address={head_ip}:26051", "--metadata_server=http://{head_ip}:26080/metadata", --protocol=rdma, "--device_names=rdma0,rdma1,rdma2,rdma3,rdma4,rdma5,rdma6,rdma7", --global_segment_size=549755813888, --local_buffer_size=0, --threads=4]
       env: *owner_env_nonotify
   benchmark:
     env:
@@ -343,7 +349,7 @@ override_2p1d_dep4_dep8eplb_c2048:
   roles:
     prefill:
       nodes: 2
-      env: *hc_prefill_env
+      env: *shared_store_prefill_env
       args:
         enable-eplb: true
         eplb-config: '{"load_window_size":128,"rebalance_interval":4096,"num_redundant_experts":64}'

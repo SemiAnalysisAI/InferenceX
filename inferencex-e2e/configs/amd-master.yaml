@@ -1222,13 +1222,13 @@ dsv41flash-fp4-mi355x-tilert-agentic-dspark:
 # Every prefill is DEP (DP attention + expert-parallel MegaMoE) and offloads prefix KV to a
 # Mooncake Store in the CPU DRAM of its own node; decode is TP8 Mono at c1-c32 and DEP8 above.
 dsv41flash-fp4-mi355x-atom-disagg-agentic-dspark:
-  image: rocm/atom-dev:nightly_202612061605@sha256:702931f2c40e0e579b1872a80b86d734a17bb59b2777b3acd3cc6e992b847d98
+  image: rocm/atom-dev:nightly_202612080903@sha256:ae8a2b7a1ac713253869cc1d61a9f5f00e27277ea96ad29fe0dea85d9764ae25
   model: deepseek-ai/DeepSeek-V4.1-Flash
   model-prefix: dsv41flash
   runner: cluster:mi355x-amds
   precision: fp4
   framework: atom
-  router: { name: atomesh, version: "2823a5a35a630b6307eb6ea3b45d34be3142354d" }
+  router: { name: atomesh, version: "798e0a5712239cc44f8844890f17c4d2ff7b0537" }
   kv-p2p-transfer: mooncake
   multinode: true
   disagg: true
@@ -1237,7 +1237,8 @@ dsv41flash-fp4-mi355x-atom-disagg-agentic-dspark:
     agentic-coding:
     # Store per prefill node against its DRAM share (3 TB x GPUs used / 8): 256 GiB on a 2-GPU node
     # (c1-c256), 512 GiB on a 2-GPU node (c512, c768), 680 GiB on a 2-GPU node (c1280) and
-    # 1 TiB on a 4-GPU node (c2048). Multi-prefill points place one prefill per node. The recipe
+    # 1 TiB on a 4-GPU node (c2048). Multi-prefill points place one prefill per node and share one Store:
+    # a single Mooncake master on the first prefill node, with every owner and prefill pointed at it. The recipe
     # declares the deployment's pool as KV_OFFLOAD_DRAM_SIZE: 256GiB (c1-c256), 1024GiB (c512, c768),
     # 2040GiB (c1280) and 2048GiB (c2048).
     - search-space:
