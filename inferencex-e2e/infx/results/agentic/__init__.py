@@ -5,11 +5,12 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from typing import Any
 
+from infx.bench.env import KV_OFFLOAD_POOL_SIZE, InputError, parse_size_gb
 from infx.results.metadata import parse_component_metadata, speculation_fields
 from infx.results.topology import Parallelism, validate_parallelism
 
 from .request_metrics import compute_request_metrics
-from .server_metrics import compute_server_metrics
+from .server_metrics import compute_server_metrics, endpoint_roles_from_env
 
 # Eviction under load costs up to ~0.2 on healthy runs; a wider gap points at the metric.
 SERVER_HIT_RATE_WARN_GAP = 0.25
@@ -247,6 +248,12 @@ def build_result(
         agg["allocated_cpu_dram_gb"] = worker_memory_mib * 2**20 / 1e9
     if decode_memory_mib := _env_int(env, "INFERENCEX_DECODE_MEMORY_MIB"):
         agg["decode_allocated_cpu_dram_gb"] = decode_memory_mib * 2**20 / 1e9
+    for tier, name in KV_OFFLOAD_POOL_SIZE.items():
+        if value := env.get(name):
+            try:
+                agg[f"kv_offload_{tier}_gb"] = parse_size_gb(name, value)
+            except InputError as error:
+                raise SystemExit(str(error)) from None
 
     router = _optional_component_metadata(env, "ROUTER_METADATA")
     if router is not None:
@@ -268,6 +275,7 @@ def build_result(
         framework=framework,
         records=records,
         server_logs=server_logs,
+        endpoint_roles=endpoint_roles_from_env(env),
     )
 
     warnings.extend(_server_hit_rate_warnings(agg["disagg"], server_nested, request_nested))

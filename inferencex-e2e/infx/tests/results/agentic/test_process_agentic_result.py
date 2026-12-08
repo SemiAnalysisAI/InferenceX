@@ -35,7 +35,7 @@ from infx.results.agentic import (
     _optional_component_metadata,
     _optional_kv_offload_backend_metadata,
 )
-from infx.results.agentic.server_metrics import compute_server_metrics
+from infx.results.agentic.server_metrics import compute_server_metrics, endpoint_roles_from_env
 
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -458,6 +458,37 @@ def test_processor_emits_kv_offload_backend_metadata(
     )
 
     assert agg["kv_offload_backend"] == metadata
+
+
+@pytest.mark.parametrize(
+    ("pools", "expected"),
+    [
+        ({}, {}),
+        (
+            {"KV_OFFLOAD_DRAM_SIZE": "64GB", "KV_OFFLOAD_NVME_SIZE": "2000GB"},
+            {"kv_offload_dram_gb": 64, "kv_offload_nvme_gb": 2000},
+        ),
+        (
+            {"KV_OFFLOAD_DRAM_SIZE": "160GiB", "KV_OFFLOAD_NVME_SIZE": "2TiB"},
+            {"kv_offload_dram_gb": 172, "kv_offload_nvme_gb": 2199},
+        ),
+    ],
+)
+def test_processor_records_declared_kv_offload_pool_sizes(tmp_path: Path, pools, expected):
+    result_dir = _write_fixture(tmp_path)
+    agg = _run_processor(
+        result_dir,
+        tmp_path / "out",
+        env_overrides={
+            "KV_OFFLOADING": "dram-nvme",
+            "KV_OFFLOAD_BACKEND": "umbp",
+            "KV_OFFLOAD_BACKEND_METADATA": json.dumps({"name": "umbp"}),
+            **pools,
+        },
+    )
+
+    for field in ("kv_offload_dram_gb", "kv_offload_nvme_gb"):
+        assert agg.get(field) == expected.get(field)
 
 
 def test_processor_latency_units_are_seconds(tmp_path: Path):
@@ -1963,6 +1994,165 @@ def test_processor_normalizes_dynamo_server_metrics(tmp_path: Path):
     assert agg["server_metrics"]["cache"]["frontend_cache_hit_rate"] == pytest.approx(0.5)
     assert agg["server_metrics"]["cache"]["router_shared_cache_hit_rate"] == pytest.approx(0.55)
     assert any(source["role"] == "prefill" for source in agg["server_metrics"]["sources"])
+
+
+def test_dynamo_vllm_cache_hit_rate_excludes_decode_kv_transfer(tmp_path):
+    """Decode workers report prefill->decode NIXL KV as external_kv_transfer; it is not a cache hit."""
+    result_dir = _write_fixture(tmp_path)
+    artifact = result_dir / "aiperf_artifacts"
+    prefill = {"dynamo_component": "prefill", "worker_id": "p0"}
+    decode = {"dynamo_component": "backend", "worker_id": "d0"}
+
+    def by_source(labels, local_hit, external, compute):
+        return [
+            {"labels": {**labels, "source": "local_cache_hit"}, "stats": {"total": local_hit}},
+            {"labels": {**labels, "source": "external_kv_transfer"}, "stats": {"total": external}},
+            {"labels": {**labels, "source": "local_compute"}, "stats": {"total": compute}},
+        ]
+
+    server_metrics = {
+        "metrics": {
+            "vllm:prefix_cache_hits": {
+                "type": "counter",
+                "series": [
+                    {"labels": prefill, "stats": {"total": 970.0}},
+                    {"labels": decode, "stats": {"total": 0.0}},
+                ],
+            },
+            "vllm:prefix_cache_queries": {
+                "type": "counter",
+                "series": [
+                    {"labels": prefill, "stats": {"total": 1000.0}},
+                    {"labels": decode, "stats": {"total": 1000.0}},
+                ],
+            },
+            "vllm:prompt_tokens_by_source": {
+                "type": "counter",
+                "series": by_source(prefill, 960.0, 10.0, 30.0)
+                + by_source(decode, 0.0, 1000.0, 0.0),
+            },
+        }
+    }
+    with open(artifact / "server_metrics_export.json", "w") as f:
+        json.dump(server_metrics, f)
+
+    agg = _run_processor(
+        result_dir,
+        tmp_path / "out",
+        env_overrides={"FRAMEWORK": "dynamo-vllm", "IS_MULTINODE": "true"},
+    )
+
+    cache = agg["server_metrics"]["cache"]
+    assert cache["gpu_cache_hit_rate"] == pytest.approx(0.96)
+    assert cache["external_cache_hit_rate"] == pytest.approx(0.01)
+    assert cache["overall_cache_hit_rate"] == pytest.approx(0.97)
+    assert cache["prefix_cache_queries"] == pytest.approx(1000.0)
+
+
+def _vllm_by_source(labels, local_hit, external, compute, endpoint=None):
+    rows = [
+        ("local_cache_hit", local_hit),
+        ("external_kv_transfer", external),
+        ("local_compute", compute),
+    ]
+    out = []
+    for source, total in rows:
+        series = {"labels": {**labels, "source": source}, "stats": {"total": total}}
+        if endpoint:
+            series["endpoint_url"] = endpoint
+        out.append(series)
+    return out
+
+
+def test_vllm_decode_local_prefill_still_counts():
+    """Conditional disagg: decode's own local hits/compute are real; only its KV transfer is dropped."""
+    prefill = {"dynamo_component": "prefill", "worker_id": "p0"}
+    decode = {"dynamo_component": "backend", "worker_id": "d0"}
+    metrics = {
+        "metrics": {
+            "vllm:prompt_tokens_by_source": {
+                "type": "counter",
+                "series": _vllm_by_source(prefill, 900.0, 0.0, 100.0)
+                + _vllm_by_source(decode, 80.0, 1000.0, 20.0),
+            },
+        }
+    }
+    flat, nested, _ = compute_server_metrics(metrics, framework="dynamo-vllm", records=[])
+    assert nested["cache"]["gpu_cache_hit_rate"] == pytest.approx(980 / 1100)
+    assert nested["cache"]["external_cache_hit_rate"] == pytest.approx(0.0)
+    assert nested["cache"]["overall_cache_hit_rate"] == pytest.approx(980 / 1100)
+
+
+def test_vllm_aggregated_backend_keeps_external_hits():
+    """Aggregated dynamo workers are labelled backend; with no prefill worker, offload hits stay."""
+    backend = {"dynamo_component": "backend", "worker_id": "w0"}
+    metrics = {
+        "metrics": {
+            "vllm:prompt_tokens_by_source": {
+                "type": "counter",
+                "series": _vllm_by_source(backend, 700.0, 200.0, 100.0),
+            },
+        }
+    }
+    _, nested, _ = compute_server_metrics(metrics, framework="dynamo-vllm", records=[])
+    assert nested["cache"]["gpu_cache_hit_rate"] == pytest.approx(0.7)
+    assert nested["cache"]["external_cache_hit_rate"] == pytest.approx(0.2)
+    assert nested["cache"]["overall_cache_hit_rate"] == pytest.approx(0.9)
+
+
+def test_vllm_unmatched_srt_endpoints_warn():
+    raw = {
+        "metrics": {
+            "vllm:prompt_tokens_by_source": {
+                "type": "counter",
+                "series": _vllm_by_source({}, 970.0, 0.0, 30.0, "http://node-a:8000/metrics"),
+            },
+        }
+    }
+    _, _, warnings = compute_server_metrics(
+        raw, framework="llmd-vllm", records=[], endpoint_roles={"10.0.0.1:8000": "prefill"}
+    )
+    assert any("match no scraped endpoint_url" in w for w in warnings)
+
+
+def test_vllm_unlabelled_disagg_uses_srt_endpoint_roles():
+    """llm-d scrapes carry only endpoint_url; SRT_*_ENDPOINTS supplies the role."""
+    p_url, d_url = "http://10.0.0.1:8000/metrics", "http://10.0.0.2:8000/metrics"
+    raw = {
+        "metrics": {
+            "vllm:prefix_cache_hits": {
+                "type": "counter",
+                "series": [
+                    {"endpoint_url": p_url, "stats": {"total": 970.0}},
+                    {"endpoint_url": d_url, "stats": {"total": 0.0}},
+                ],
+            },
+            "vllm:prefix_cache_queries": {
+                "type": "counter",
+                "series": [
+                    {"endpoint_url": p_url, "stats": {"total": 1000.0}},
+                    {"endpoint_url": d_url, "stats": {"total": 1000.0}},
+                ],
+            },
+            "vllm:prompt_tokens_by_source": {
+                "type": "counter",
+                "series": _vllm_by_source({}, 970.0, 0.0, 30.0, p_url)
+                + _vllm_by_source({}, 0.0, 1000.0, 0.0, d_url),
+            },
+        }
+    }
+    before = json.dumps(raw, sort_keys=True)
+    roles = endpoint_roles_from_env(
+        {"SRT_PREFILL_ENDPOINTS": "10.0.0.1:8000", "SRT_DECODE_ENDPOINTS": "10.0.0.2:8000"}
+    )
+    _, nested, _ = compute_server_metrics(
+        raw, framework="llmd-vllm", records=[], endpoint_roles=roles
+    )
+    assert json.dumps(raw, sort_keys=True) == before
+    assert nested["cache"]["prefix_cache_queries"] == pytest.approx(1000.0)
+    assert nested["cache"]["gpu_cache_hit_rate"] == pytest.approx(0.97)
+    assert nested["cache"]["overall_cache_hit_rate"] == pytest.approx(0.97)
+    assert {source["role"] for source in nested["sources"]} == {"prefill", "decode"}
 
 
 @pytest.mark.parametrize(("cached", "router_shared", "expected"), [
