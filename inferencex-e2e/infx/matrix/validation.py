@@ -1,20 +1,11 @@
 import fnmatch
 import pprint
 import re
-from enum import Enum
 from pathlib import Path, PurePosixPath
-from typing import Annotated, Any, Literal, Self
+from typing import Annotated, Any, Literal
 
 import yaml
-from pydantic import (
-    AfterValidator,
-    BaseModel,
-    ConfigDict,
-    Field,
-    ValidationError,
-    field_validator,
-    model_validator,
-)
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from infx import yamlio
 from infx.clusters import CLUSTER_LABEL_PREFIX, RunnerInventory
@@ -29,112 +20,47 @@ RECIPE_SELECTOR = re.compile(
 )
 
 
-class Fields(Enum):
-    IMAGE = "image"
-    MODEL = "model"
-    MODEL_PREFIX = "model-prefix"
-    PRECISION = "precision"
-    FRAMEWORK = "framework"
-    RUNNER = "runner"
-    HARDWARE = "hardware"
-    SCENARIOS = "scenarios"
-    MULTINODE = "multinode"
+def _kebab(name: str) -> str:
+    """Return the YAML and JSON key of a schema field, its name with dashes for underscores."""
+    return name.replace("_", "-")
 
-    FIXED_SEQ_LEN = "fixed-seq-len"
-    AGENTIC_CODING = "agentic-coding"
-    VIDEO_GENERATION = "video-generation"
 
-    ISL = "isl"
-    OSL = "osl"
-    SEARCH_SPACE = "search-space"
-    SPEC = "spec"
-    GPUS = "gpus"
+# Config and row keys are kebab-case; Python field names are the same words in snake_case.
+KEBAB = ConfigDict(extra="forbid", alias_generator=_kebab)
+after = model_validator(mode="after")
 
-    TP = "tp"
-    SRT_RECIPE = "srt-recipe"
-    SRT_RECIPE_DIR = "srt-recipe-dir"
-    EVAL_SRT_RECIPE = "eval-srt-recipe"
-    PP = "pp"
-    DCP_SIZE = "dcp-size"
-    PCP_SIZE = "pcp-size"
-    DWDP_SIZE = "dwdp-size"
-    CONC_START = "conc-start"
-    CONC_END = "conc-end"
-    CONC_LIST = "conc-list"
-    EP = "ep"
-    DP_ATTN = "dp-attn"
+Positive = Annotated[int, Field(gt=0, strict=True)]
+StrictBool = Annotated[bool, Field(strict=True)]
+Name = Annotated[str, Field(min_length=1)]
+Fingerprint = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+SpecDecoding = Literal["mtp", "draft_model", "none"]
 
-    SPEC_DECODING = "spec-decoding"
-    WORKER = "worker"
-    PREFILL = "prefill"
-    DECODE = "decode"
-    NUM_WORKER = "num-worker"
-    BATCH_SIZE = "batch-size"
-    MAX_NUM_TOKENS = "max-num-tokens"
-    ADDITIONAL_SETTINGS = "additional-settings"
 
-    KV_OFFLOADING = "kv-offloading"
-    KV_OFFLOAD_BACKEND = "kv-offload-backend"
-    ROUTER = "router"
-    KV_P2P_TRANSFER = "kv-p2p-transfer"
-    AVAILABLE_CPU_DRAM_MIB = "available-cpu-dram-mib"
-    GPUS_PER_NODE = "gpus-per-node"
-    GPUS_PER_WORKER = "gpus-per-worker"
-    NODE_COUNT = "node-count"
-    DURATION = "duration"
-    REQUIRE_POWER = "require-power"
-    POWER = "power"
-    CPU_POWER = "cpu-power"
+def _release_version(version: str) -> str:
+    """Return ``version``, rejecting an ``image:`` reference with ValueError."""
+    if version.startswith("image:"):
+        raise ValueError(
+            "component version must be a release, package version, or "
+            "source commit, not an image reference"
+        )
+    return version
 
-    CONC = "conc"
-    MAX_MODEL_LEN = "max-model-len"
-    EXP_NAME = "exp-name"
-    RECIPE_FINGERPRINT = "recipe-fingerprint"
-    DISAGG = "disagg"
-    SCENARIO_TYPE = "scenario-type"
 
-    RUN_EVAL = "run-eval"
-    EVAL_ONLY = "eval-only"
-    EVAL_CONC = "eval-conc"
-    EVAL_ALL_CONCS = "eval-all-concs"
-    EVAL_FRAMEWORK = "eval-framework"
-    EVAL_SUITE = "eval-suite"
+Version = Annotated[str, Field(min_length=1), AfterValidator(_release_version)]
 
 
 class ComponentMetadata(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = KEBAB
 
-    name: str = Field(min_length=1)
-    version: str = Field(min_length=1)
-
-    @field_validator("version")
-    @classmethod
-    def validate_component_version(cls, version: str) -> str:
-        """Return ``version``, rejecting an ``image:`` reference with ValueError."""
-        if version.startswith("image:"):
-            raise ValueError(
-                "component version must be a release, package version, or "
-                "source commit, not an image reference"
-            )
-        return version
+    name: Name
+    version: Version
 
 
 class KVOffloadBackendMetadata(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = KEBAB
 
-    name: str = Field(min_length=1)
-    version: str | None = Field(default=None, min_length=1)
-
-    @field_validator("version")
-    @classmethod
-    def validate_component_version(cls, version: str | None) -> str | None:
-        """Return ``version``, rejecting an ``image:`` reference with ValueError."""
-        if version is not None and version.startswith("image:"):
-            raise ValueError(
-                "component version must be a release, package version, or "
-                "source commit, not an image reference"
-            )
-        return version
+    name: Name
+    version: Version | None = None
 
 
 def kv_offloading_mode(value: str | list[str]) -> str:
@@ -145,7 +71,7 @@ def kv_offloading_mode(value: str | list[str]) -> str:
     if not isinstance(value, list):
         return value
     if len(set(value)) != len(value):
-        raise ValueError(f"{Fields.KV_OFFLOADING.value} repeats a tier: {value}")
+        raise ValueError(f"kv-offloading repeats a tier: {value}")
     return "-".join(tier for tier in ("dram", "nvme") if tier in value) or "none"
 
 
@@ -155,310 +81,273 @@ KVOffloadingTiers = Annotated[
 ]
 
 
-def _validate_tp_context_topology(self: Any) -> Any:
+def _tp_divisible_by_dcp(self: Any) -> Any:
     """Return the model, raising ValueError unless its TP is divisible by its DCP size."""
     if self.tp % self.dcp_size != 0:
-        raise ValueError(
-            f"'{Fields.TP.value}' ({self.tp}) must be divisible by "
-            f"'{Fields.DCP_SIZE.value}' ({self.dcp_size})"
-        )
+        raise ValueError(f"'tp' ({self.tp}) must be divisible by 'dcp-size' ({self.dcp_size})")
     return self
 
 
-class SingleNodeMatrixEntry(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    gpus_per_worker: int = Field(alias=Fields.GPUS_PER_WORKER.value, gt=0, strict=True)
-
-    image: str
-    srt_recipe: str | None = Field(default=None, alias=Fields.SRT_RECIPE.value, min_length=1)
-    model: str
-    model_prefix: str = Field(alias=Fields.MODEL_PREFIX.value)
-    precision: str
-    framework: str
-    spec_decoding: Literal["mtp", "draft_model", "none"] = Field(alias=Fields.SPEC_DECODING.value)
-    runner: str
-    isl: int
-    osl: int
-    tp: int
-    pp: int = Field(gt=0, strict=True)
-    dcp_size: int = Field(alias=Fields.DCP_SIZE.value, gt=0, strict=True)
-    pcp_size: int = Field(alias=Fields.PCP_SIZE.value, gt=0, strict=True)
-    ep: int
-    dp_attn: bool = Field(alias=Fields.DP_ATTN.value)
-    conc: int | list[int]
-    max_model_len: int = Field(alias=Fields.MAX_MODEL_LEN.value)
-    exp_name: str = Field(alias=Fields.EXP_NAME.value)
-    disagg: Literal[False]
-    run_eval: bool = Field(alias=Fields.RUN_EVAL.value)
-    eval_only: bool = Field(alias=Fields.EVAL_ONLY.value, default=False)
-    eval_framework: str | None = Field(default=None, alias=Fields.EVAL_FRAMEWORK.value)
-    eval_suite: str | None = Field(default=None, alias=Fields.EVAL_SUITE.value)
-    router: ComponentMetadata | None = None
-    cpu_power: bool = Field(default=False, alias=Fields.CPU_POWER.value, strict=True)
-    recipe_fingerprint: str | None = Field(
-        default=None,
-        alias=Fields.RECIPE_FINGERPRINT.value,
-        pattern=r"^[0-9a-f]{64}$",
-    )
-
-    @model_validator(mode="after")
-    def validate_single_node_topology(self) -> Self:
-        """Return the entry, raising ValueError unless TP is divisible by DCP size."""
-        return _validate_tp_context_topology(self)
+def _worker_topology(self: Any) -> Any:
+    """Return the worker, raising ValueError for an invalid DWDP or TP and DCP topology."""
+    if self.dwdp_size > 1 and (
+        self.num_worker <= 0
+        or (self.tp, self.ep, self.pp, self.dcp_size, self.pcp_size) != (1, 1, 1, 1, 1)
+        or self.dp_attn
+    ):
+        raise ValueError("DWDP requires active workers with TP=EP=PP=DCP=PCP=1 and dp-attn=false")
+    return _tp_divisible_by_dcp(self)
 
 
-class WorkerConfig(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    gpus_per_worker: int = Field(alias=Fields.GPUS_PER_WORKER.value, gt=0, strict=True)
-
-    num_worker: int = Field(alias=Fields.NUM_WORKER.value, ge=0, strict=True)
-    tp: int = Field(gt=0)
-    pp: int = Field(default=1, gt=0, strict=True)
-    dcp_size: int = Field(default=1, alias=Fields.DCP_SIZE.value, gt=0, strict=True)
-    pcp_size: int = Field(default=1, alias=Fields.PCP_SIZE.value, gt=0, strict=True)
-    dwdp_size: int = Field(default=1, alias=Fields.DWDP_SIZE.value, gt=0, strict=True)
-    ep: int
-    dp_attn: bool = Field(alias=Fields.DP_ATTN.value)
-    hardware: str | None = Field(default=None, min_length=1)
-    additional_settings: list[str] | None = Field(
-        default_factory=list, alias=Fields.ADDITIONAL_SETTINGS.value
-    )
-
-    @model_validator(mode="after")
-    def validate_worker_topology(self) -> Self:
-        """Return the worker, raising ValueError for an invalid DWDP or TP and DCP topology."""
-        if self.dwdp_size > 1 and (
-            self.num_worker <= 0
-            or (self.tp, self.ep, self.pp, self.dcp_size, self.pcp_size) != (1, 1, 1, 1, 1)
-            or self.dp_attn
-        ):
-            raise ValueError(
-                "DWDP requires active workers with TP=EP=PP=DCP=PCP=1 and dp-attn=false"
-            )
-        return _validate_tp_context_topology(self)
-
-
-class AggregateWorkerConfig(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    gpus_per_worker: int = Field(alias=Fields.GPUS_PER_WORKER.value, gt=0, strict=True)
-
-    num_worker: int = Field(default=1, alias=Fields.NUM_WORKER.value, gt=0, strict=True)
-    tp: int = Field(gt=0)
-    pp: int = Field(default=1, gt=0, strict=True)
-    dcp_size: int = Field(default=1, alias=Fields.DCP_SIZE.value, gt=0, strict=True)
-    pcp_size: int = Field(default=1, alias=Fields.PCP_SIZE.value, gt=0, strict=True)
-    ep: int
-    dp_attn: bool = Field(alias=Fields.DP_ATTN.value)
-    hardware: str | None = Field(default=None, min_length=1)
-    additional_settings: list[str] | None = Field(
-        default_factory=list, alias=Fields.ADDITIONAL_SETTINGS.value
-    )
-
-    @model_validator(mode="after")
-    def validate_worker_topology(self) -> Self:
-        """Return the worker, raising ValueError unless TP is divisible by DCP size."""
-        return _validate_tp_context_topology(self)
-
-
-def _validate_worker_hardware_pair(self: Any) -> Any:
+def _worker_hardware_pair(self: Any) -> Any:
     """Return the model, raising ValueError for DWDP on decode or hardware set on one side only."""
     if self.decode.dwdp_size > 1:
         raise ValueError("DWDP is supported only on prefill workers")
     if bool(self.prefill.hardware) != bool(self.decode.hardware):
+        raise ValueError("'hardware' must be specified for both 'prefill' and 'decode', or neither")
+    return self
+
+
+def _disagg_transfer(self: Any) -> Any:
+    """Return the row, raising ValueError if it is disaggregated without a KV transfer."""
+    if self.disagg and self.kv_p2p_transfer is None:
+        raise ValueError("disagg=true requires kv-p2p-transfer")
+    return self
+
+
+def _kv_offload_fields(self: Any) -> Any:
+    """Return the model, raising ValueError unless a KV offload backend comes with offloading."""
+    backend = self.kv_offload_backend
+    if self.kv_offloading is None:
+        if backend is not None:
+            raise ValueError("kv-offload-backend requires kv-offloading")
+        return self
+    if self.kv_offloading == "none":
+        if backend is not None:
+            raise ValueError("kv-offload-backend can only be set when kv-offloading is not 'none'")
+        return self
+    if backend is None:
         raise ValueError(
-            f"'{Fields.HARDWARE.value}' must be specified for both "
-            f"'{Fields.PREFILL.value}' and '{Fields.DECODE.value}', or neither"
+            f"kv-offload-backend is required when kv-offloading is '{self.kv_offloading}'"
         )
     return self
 
 
+def _conc_fields(self: Any) -> Any:
+    """Return the model, raising ValueError unless it has exactly one valid conc range or list."""
+    has_range = self.conc_start is not None and self.conc_end is not None
+    has_list = self.conc_list is not None and len(self.conc_list) > 0
+    if has_list and (self.conc_start is not None or self.conc_end is not None):
+        raise ValueError(
+            "Cannot specify both 'conc-list' list and 'conc-start'/'conc-end'. "
+            "Use either a list or a range, not both."
+        )
+    if not has_range and not has_list:
+        raise ValueError(
+            "Must specify either 'conc-list' list or both 'conc-start' and 'conc-end'."
+        )
+    if has_range:
+        if self.conc_start <= 0 or self.conc_end <= 0:
+            raise ValueError("Input 'conc-start' and 'conc-end' must be greater than 0.")
+        if self.conc_start > self.conc_end:
+            raise ValueError(
+                f"'conc-start' ({self.conc_start}) must be <= 'conc-end' ({self.conc_end})."
+            )
+    if has_list and not all(x > 0 for x in self.conc_list):
+        raise ValueError("Input 'conc-list' entries must be greater than 0.")
+    if has_list and len(set(self.conc_list)) != len(self.conc_list):
+        raise ValueError("Input 'conc-list' entries must not repeat.")
+    return self
+
+
+def _cpu_power_rides_on_power(self: Any) -> Any:
+    """``cpu-power`` adds the cluster's Grace CPU exporter to a point that measures power."""
+    if self.cpu_power and not self.power:
+        raise ValueError("cpu-power requires power on the entry")
+    return self
+
+
+class SingleNodeMatrixEntry(BaseModel):
+    model_config = KEBAB
+
+    gpus_per_worker: Positive
+    image: str
+    srt_recipe: Name | None = None
+    model: str
+    model_prefix: str
+    precision: str
+    framework: str
+    spec_decoding: SpecDecoding
+    runner: str
+    isl: int
+    osl: int
+    tp: int
+    pp: Positive
+    dcp_size: Positive
+    pcp_size: Positive
+    ep: int
+    dp_attn: bool
+    conc: int | list[int]
+    max_model_len: int
+    exp_name: str
+    disagg: Literal[False]
+    run_eval: bool
+    eval_only: bool = False
+    eval_framework: str | None = None
+    eval_suite: str | None = None
+    router: ComponentMetadata | None = None
+    cpu_power: StrictBool = False
+    recipe_fingerprint: Fingerprint | None = None
+
+    validate_single_node_topology = after(_tp_divisible_by_dcp)
+
+
+class WorkerConfig(BaseModel):
+    model_config = KEBAB
+
+    gpus_per_worker: Positive
+    num_worker: int = Field(ge=0, strict=True)
+    tp: int = Field(gt=0)
+    pp: Positive = 1
+    dcp_size: Positive = 1
+    pcp_size: Positive = 1
+    dwdp_size: Positive = 1
+    ep: int
+    dp_attn: bool
+    hardware: Name | None = None
+    additional_settings: list[str] | None = Field(default_factory=list)
+
+    validate_worker_topology = after(_worker_topology)
+
+
+class AggregateWorkerConfig(BaseModel):
+    model_config = KEBAB
+
+    gpus_per_worker: Positive
+    num_worker: Positive = 1
+    tp: int = Field(gt=0)
+    pp: Positive = 1
+    dcp_size: Positive = 1
+    pcp_size: Positive = 1
+    ep: int
+    dp_attn: bool
+    hardware: Name | None = None
+    additional_settings: list[str] | None = Field(default_factory=list)
+
+    validate_worker_topology = after(_tp_divisible_by_dcp)
+
+
 class MultiNodeMatrixEntry(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = KEBAB
 
     image: str
     model: str
-    model_prefix: str = Field(alias=Fields.MODEL_PREFIX.value)
+    model_prefix: str
     precision: str
     framework: str
-    spec_decoding: Literal["mtp", "draft_model", "none"] = Field(alias=Fields.SPEC_DECODING.value)
+    spec_decoding: SpecDecoding
     runner: str
-    srt_recipe: str | None = Field(default=None, alias=Fields.SRT_RECIPE.value, min_length=1)
-    eval_srt_recipe: str | None = Field(
-        default=None, alias=Fields.EVAL_SRT_RECIPE.value, min_length=1
-    )
-    node_count: int = Field(alias=Fields.NODE_COUNT.value, gt=0, strict=True)
+    srt_recipe: Name | None = None
+    eval_srt_recipe: Name | None = None
+    node_count: Positive
     isl: int
     osl: int
-    require_power: bool = Field(default=False, alias=Fields.REQUIRE_POWER.value, strict=True)
-    power: bool = Field(default=False, strict=True)
-    cpu_power: bool = Field(default=False, alias=Fields.CPU_POWER.value, strict=True)
+    require_power: StrictBool = False
+    power: StrictBool = False
+    cpu_power: StrictBool = False
     prefill: WorkerConfig
     decode: WorkerConfig
     conc: list[int]
-    max_model_len: int = Field(alias=Fields.MAX_MODEL_LEN.value)
-    exp_name: str = Field(alias=Fields.EXP_NAME.value)
+    max_model_len: int
+    exp_name: str
     disagg: bool
-    run_eval: bool = Field(alias=Fields.RUN_EVAL.value)
-    eval_only: bool = Field(alias=Fields.EVAL_ONLY.value, default=False)
-    eval_conc: int | None = Field(default=None, alias=Fields.EVAL_CONC.value)
-    eval_all_concs: bool = Field(default=False, alias=Fields.EVAL_ALL_CONCS.value)
-    eval_framework: str | None = Field(default=None, alias=Fields.EVAL_FRAMEWORK.value)
-    eval_suite: str | None = Field(default=None, alias=Fields.EVAL_SUITE.value)
+    run_eval: bool
+    eval_only: bool = False
+    eval_conc: int | None = None
+    eval_all_concs: bool = False
+    eval_framework: str | None = None
+    eval_suite: str | None = None
     router: ComponentMetadata | None = None
-    kv_p2p_transfer: str | None = Field(
-        default=None, alias=Fields.KV_P2P_TRANSFER.value, min_length=1
-    )
-    recipe_fingerprint: str | None = Field(
-        default=None,
-        alias=Fields.RECIPE_FINGERPRINT.value,
-        pattern=r"^[0-9a-f]{64}$",
-    )
+    kv_p2p_transfer: Name | None = None
+    recipe_fingerprint: Fingerprint | None = None
 
-    @model_validator(mode="after")
-    def validate_worker_hardware_pair(self) -> Self:
-        """Return the entry, raising ValueError unless its workers' hardware fields agree."""
-        return _validate_worker_hardware_pair(self)
-
-    @model_validator(mode="after")
-    def validate_disagg_transfer(self) -> Self:
-        """Return the entry, raising ValueError if it is disaggregated without a KV transfer."""
-        if self.disagg and self.kv_p2p_transfer is None:
-            raise ValueError(f"{Fields.DISAGG.value}=true requires {Fields.KV_P2P_TRANSFER.value}")
-        return self
+    validate_worker_hardware_pair = after(_worker_hardware_pair)
+    validate_disagg_transfer = after(_disagg_transfer)
 
 
 class SingleNodeAgenticMatrixEntry(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = KEBAB
 
-    gpus_per_worker: int = Field(alias=Fields.GPUS_PER_WORKER.value, gt=0, strict=True)
-
+    gpus_per_worker: Positive
     image: str
-    require_power: bool = Field(default=False, alias=Fields.REQUIRE_POWER.value, strict=True)
-    srt_recipe: str | None = Field(default=None, alias=Fields.SRT_RECIPE.value, min_length=1)
+    require_power: StrictBool = False
+    srt_recipe: Name | None = None
     model: str
-    model_prefix: str = Field(alias=Fields.MODEL_PREFIX.value)
+    model_prefix: str
     precision: str
     framework: str
     runner: str
     tp: int
-    pp: int = Field(gt=0, strict=True)
-    dcp_size: int = Field(alias=Fields.DCP_SIZE.value, gt=0, strict=True)
-    pcp_size: int = Field(alias=Fields.PCP_SIZE.value, gt=0, strict=True)
+    pp: Positive
+    dcp_size: Positive
+    pcp_size: Positive
     ep: int
-    dp_attn: bool = Field(alias=Fields.DP_ATTN.value)
-    spec_decoding: Literal["mtp", "draft_model", "none"] = Field(
-        default="none", alias=Fields.SPEC_DECODING.value
-    )
+    dp_attn: bool
+    spec_decoding: SpecDecoding = "none"
     conc: int
-    kv_offloading: KVOffloading = Field(alias=Fields.KV_OFFLOADING.value)
-    kv_offload_backend: KVOffloadBackendMetadata | None = Field(
-        default=None, alias=Fields.KV_OFFLOAD_BACKEND.value
-    )
+    kv_offloading: KVOffloading
+    kv_offload_backend: KVOffloadBackendMetadata | None = None
     router: ComponentMetadata | None = None
-    duration: int = Field(alias=Fields.DURATION.value)
-    exp_name: str = Field(alias=Fields.EXP_NAME.value)
-    scenario_type: str = Field(alias=Fields.SCENARIO_TYPE.value)
-    run_eval: bool | None = Field(default=None, alias=Fields.RUN_EVAL.value)
-    eval_only: bool | None = Field(default=None, alias=Fields.EVAL_ONLY.value)
-    eval_framework: str | None = Field(default=None, alias=Fields.EVAL_FRAMEWORK.value)
-    eval_suite: str | None = Field(default=None, alias=Fields.EVAL_SUITE.value)
-    recipe_fingerprint: str | None = Field(
-        default=None,
-        alias=Fields.RECIPE_FINGERPRINT.value,
-        pattern=r"^[0-9a-f]{64}$",
-    )
+    duration: int
+    exp_name: str
+    scenario_type: str
+    run_eval: bool | None = None
+    eval_only: bool | None = None
+    eval_framework: str | None = None
+    eval_suite: str | None = None
+    recipe_fingerprint: Fingerprint | None = None
 
-    @model_validator(mode="after")
-    def validate_kv_offload_fields(self) -> Self:
-        """Return the entry, raising ValueError for inconsistent KV offload fields."""
-        return _validate_kv_offload_fields(self)
-
-    @model_validator(mode="after")
-    def validate_single_node_topology(self) -> Self:
-        """Return the entry, raising ValueError unless TP is divisible by DCP size."""
-        return _validate_tp_context_topology(self)
+    validate_kv_offload_fields = after(_kv_offload_fields)
+    validate_single_node_topology = after(_tp_divisible_by_dcp)
 
 
 class MultiNodeAgenticMatrixEntry(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = KEBAB
 
     image: str
-    require_power: bool = Field(default=False, alias=Fields.REQUIRE_POWER.value, strict=True)
+    require_power: StrictBool = False
     model: str
-    model_prefix: str = Field(alias=Fields.MODEL_PREFIX.value)
+    model_prefix: str
     precision: str
     framework: str
-    spec_decoding: Literal["mtp", "draft_model", "none"] = Field(alias=Fields.SPEC_DECODING.value)
+    spec_decoding: SpecDecoding
     runner: str
-    srt_recipe: str | None = Field(default=None, alias=Fields.SRT_RECIPE.value, min_length=1)
-    eval_srt_recipe: str | None = Field(
-        default=None, alias=Fields.EVAL_SRT_RECIPE.value, min_length=1
-    )
-    node_count: int = Field(alias=Fields.NODE_COUNT.value, gt=0, strict=True)
-    power: bool = Field(default=False, strict=True)
-    cpu_power: bool = Field(default=False, alias=Fields.CPU_POWER.value, strict=True)
+    srt_recipe: Name | None = None
+    eval_srt_recipe: Name | None = None
+    node_count: Positive
+    power: StrictBool = False
+    cpu_power: StrictBool = False
     prefill: WorkerConfig
     decode: WorkerConfig
     conc: list[int]
-    kv_offloading: KVOffloading = Field(alias=Fields.KV_OFFLOADING.value)
-    kv_offload_backend: KVOffloadBackendMetadata | None = Field(
-        default=None, alias=Fields.KV_OFFLOAD_BACKEND.value
-    )
+    kv_offloading: KVOffloading
+    kv_offload_backend: KVOffloadBackendMetadata | None = None
     router: ComponentMetadata | None = None
-    kv_p2p_transfer: str | None = Field(
-        default=None, alias=Fields.KV_P2P_TRANSFER.value, min_length=1
-    )
-    duration: int = Field(alias=Fields.DURATION.value)
-    exp_name: str = Field(alias=Fields.EXP_NAME.value)
+    kv_p2p_transfer: Name | None = None
+    duration: int
+    exp_name: str
     disagg: bool
-    scenario_type: str = Field(alias=Fields.SCENARIO_TYPE.value)
-    run_eval: bool | None = Field(default=None, alias=Fields.RUN_EVAL.value)
-    eval_only: bool | None = Field(default=None, alias=Fields.EVAL_ONLY.value)
-    eval_conc: int | None = Field(default=None, alias=Fields.EVAL_CONC.value)
-    eval_framework: str | None = Field(default=None, alias=Fields.EVAL_FRAMEWORK.value)
-    eval_suite: str | None = Field(default=None, alias=Fields.EVAL_SUITE.value)
-    recipe_fingerprint: str | None = Field(
-        default=None,
-        alias=Fields.RECIPE_FINGERPRINT.value,
-        pattern=r"^[0-9a-f]{64}$",
-    )
+    scenario_type: str
+    run_eval: bool | None = None
+    eval_only: bool | None = None
+    eval_conc: int | None = None
+    eval_framework: str | None = None
+    eval_suite: str | None = None
+    recipe_fingerprint: Fingerprint | None = None
 
-    @model_validator(mode="after")
-    def validate_worker_hardware_pair(self) -> Self:
-        """Return the entry, raising ValueError unless its workers' hardware fields agree."""
-        return _validate_worker_hardware_pair(self)
-
-    @model_validator(mode="after")
-    def validate_kv_offload_fields(self) -> Self:
-        """Return the entry, raising ValueError for inconsistent KV offload fields."""
-        return _validate_kv_offload_fields(self)
-
-    @model_validator(mode="after")
-    def validate_disagg_transfer(self) -> Self:
-        """Return the entry, raising ValueError if it is disaggregated without a KV transfer."""
-        if self.disagg and self.kv_p2p_transfer is None:
-            raise ValueError(f"{Fields.DISAGG.value}=true requires {Fields.KV_P2P_TRANSFER.value}")
-        return self
-
-
-AgenticMatrixEntry = SingleNodeAgenticMatrixEntry | MultiNodeAgenticMatrixEntry
-
-
-def validate_agentic_matrix_entry(entry: dict) -> dict:
-    """Return an agentic matrix row unchanged, raising ValueError with the row if it is invalid."""
-    try:
-        if Fields.PREFILL.value in entry:
-            MultiNodeAgenticMatrixEntry(**entry)
-        else:
-            SingleNodeAgenticMatrixEntry(**entry)
-    except ValidationError as e:
-        raise ValueError(
-            f"The following parsed agentic matrix entry failed validation:\n{pprint.pformat(entry)}\n{e}"
-        ) from e
-    return entry
+    validate_worker_hardware_pair = after(_worker_hardware_pair)
+    validate_kv_offload_fields = after(_kv_offload_fields)
+    validate_disagg_transfer = after(_disagg_transfer)
 
 
 VIDEO_SPEC_DIR = "video-generation/specs"
@@ -512,138 +401,62 @@ VideoSet = Annotated[str, Field(pattern=r"^release-v[1-9][0-9]*$")]
 class VideoMatrixEntry(BaseModel):
     """One video-generation job: one server measured at concurrency 1."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = KEBAB
 
     # A tag can move to another image; a digest cannot (STANDARD.md rule 2).
     image: str = Field(pattern=r"^[^\s@]+@sha256:[0-9a-f]{64}$")
-    srt_recipe: str = Field(alias=Fields.SRT_RECIPE.value, min_length=1)
+    srt_recipe: Name
     model: str
-    model_prefix: str = Field(alias=Fields.MODEL_PREFIX.value)
+    model_prefix: str
     precision: str
     framework: str
     runner: str
     spec: VideoSpec
     video_set: VideoSet = Field(alias="set")
-    gpus: int = Field(gt=0, strict=True)
-    conc_list: VideoConcList = Field(alias=Fields.CONC_LIST.value)
-    exp_name: str = Field(alias=Fields.EXP_NAME.value)
-    scenario_type: Literal["video-generation"] = Field(alias=Fields.SCENARIO_TYPE.value)
-    spec_decoding: Literal["none"] = Field(alias=Fields.SPEC_DECODING.value)
+    gpus: Positive
+    conc_list: VideoConcList
+    exp_name: str
+    scenario_type: Literal["video-generation"]
+    spec_decoding: Literal["none"]
     disagg: Literal[False]
-    dp_attn: Literal[False] = Field(alias=Fields.DP_ATTN.value)
-    run_eval: Literal[False] = Field(alias=Fields.RUN_EVAL.value)
-    recipe_fingerprint: str | None = Field(
-        default=None,
-        alias=Fields.RECIPE_FINGERPRINT.value,
-        pattern=r"^[0-9a-f]{64}$",
-    )
+    dp_attn: Literal[False]
+    run_eval: Literal[False]
+    recipe_fingerprint: Fingerprint | None = None
 
 
-def validate_video_matrix_entry(entry: dict) -> dict:
+# The schema and error label of a generated row, by scenario type and whether it is multinode.
+ROW_SCHEMAS = {
+    ("fixed-seq-len", False): (SingleNodeMatrixEntry, "matrix"),
+    ("fixed-seq-len", True): (MultiNodeMatrixEntry, "matrix"),
+    ("agentic-coding", False): (SingleNodeAgenticMatrixEntry, "agentic matrix"),
+    ("agentic-coding", True): (MultiNodeAgenticMatrixEntry, "agentic matrix"),
+    ("video-generation", False): (VideoMatrixEntry, "video matrix"),
+}
+
+
+def validate_row(entry: dict, scenario: str, multinode: bool) -> dict:
+    """Return a generated row unchanged, raising ValueError with the row if it is invalid."""
+    schema, label = ROW_SCHEMAS[scenario, multinode]
     try:
-        VideoMatrixEntry(**entry)
+        schema(**entry)
     except ValidationError as e:
         raise ValueError(
-            f"The following parsed video matrix entry failed validation:\n{pprint.pformat(entry)}\n{e}"
+            f"The following parsed {label} entry failed validation:\n{pprint.pformat(entry)}\n{e}"
         ) from e
     return entry
 
 
-def validate_matrix_entry(entry: dict, is_multinode: bool) -> dict:
-    """Return a fixed-sequence matrix row unchanged, raising ValueError with the row if invalid."""
-    try:
-        if is_multinode:
-            MultiNodeMatrixEntry(**entry)
-        else:
-            SingleNodeMatrixEntry(**entry)
-    except ValidationError as e:
-        raise ValueError(
-            f"The following parsed matrix entry failed validation:\n{pprint.pformat(entry)}\n{e}"
-        ) from e
-    return entry
-
-
-def _validate_conc_fields(self: Any) -> Any:
-    """Return the model, raising ValueError unless it has exactly one valid conc range or list."""
-    has_range = self.conc_start is not None and self.conc_end is not None
-    has_list = self.conc_list is not None and len(self.conc_list) > 0
-
-    if has_list and (self.conc_start is not None or self.conc_end is not None):
-        raise ValueError(
-            f"Cannot specify both '{Fields.CONC_LIST.value}' list and "
-            f"'{Fields.CONC_START.value}'/'{Fields.CONC_END.value}'. "
-            "Use either a list or a range, not both."
-        )
-
-    if not has_range and not has_list:
-        raise ValueError(
-            f"Must specify either '{Fields.CONC_LIST.value}' list or both "
-            f"'{Fields.CONC_START.value}' and '{Fields.CONC_END.value}'."
-        )
-
-    if has_range:
-        if self.conc_start is None or self.conc_end is None:
+def _validate_agentic_runner_is_cluster(self: Any) -> Any:
+    """Return the config, raising ValueError if agentic or video scenarios use a non-cluster runner."""
+    for scenarios, kind in (
+        (self.scenarios.agentic_coding, "Agentic"),
+        (getattr(self.scenarios, "video_generation", None), "Video-generation"),
+    ):
+        if scenarios and not self.runner.startswith(CLUSTER_LABEL_PREFIX):
             raise ValueError(
-                f"Both '{Fields.CONC_START.value}' and '{Fields.CONC_END.value}' "
-                "must be provided together."
+                f"{kind} master configs must use a '{CLUSTER_LABEL_PREFIX}<name>' runner "
+                "so every point runs on one exact hardware fleet."
             )
-
-        if self.conc_start <= 0 or self.conc_end <= 0:
-            raise ValueError(
-                f"Input '{Fields.CONC_START.value}' and "
-                f"'{Fields.CONC_END.value}' must be greater than 0."
-            )
-
-        if self.conc_start > self.conc_end:
-            raise ValueError(
-                f"'{Fields.CONC_START.value}' ({self.conc_start}) must be <= "
-                f"'{Fields.CONC_END.value}' ({self.conc_end})."
-            )
-
-    if has_list and not all(x > 0 for x in self.conc_list):
-        raise ValueError(f"Input '{Fields.CONC_LIST.value}' entries must be greater than 0.")
-
-    if has_list and len(set(self.conc_list)) != len(self.conc_list):
-        raise ValueError(f"Input '{Fields.CONC_LIST.value}' entries must not repeat.")
-
-    return self
-
-
-def _validate_agentic_runner_is_cluster(runner: str, scenarios: Any) -> None:
-    """Raise ValueError if an agentic config's ``runner`` is not a cluster label."""
-    if scenarios.agentic_coding and not runner.startswith(CLUSTER_LABEL_PREFIX):
-        raise ValueError(
-            f"Agentic master configs must use a '{CLUSTER_LABEL_PREFIX}<name>' runner "
-            "so every point runs on one exact hardware fleet."
-        )
-    if getattr(scenarios, "video_generation", None) and not runner.startswith(CLUSTER_LABEL_PREFIX):
-        raise ValueError(
-            f"Video-generation master configs must use a '{CLUSTER_LABEL_PREFIX}<name>' runner "
-            "so every point runs on one exact hardware fleet."
-        )
-
-
-def _validate_kv_offload_fields(self: Any) -> Any:
-    """Return the model, raising ValueError unless a KV offload backend comes with offloading."""
-    backend = getattr(self, "kv_offload_backend", None)
-    if self.kv_offloading is None:
-        if backend is not None:
-            raise ValueError(
-                f"{Fields.KV_OFFLOAD_BACKEND.value} requires {Fields.KV_OFFLOADING.value}"
-            )
-        return self
-    if self.kv_offloading == "none":
-        if backend is not None:
-            raise ValueError(
-                f"{Fields.KV_OFFLOAD_BACKEND.value} can only be set when "
-                f"{Fields.KV_OFFLOADING.value} is not 'none'"
-            )
-        return self
-    if backend is None:
-        raise ValueError(
-            f"{Fields.KV_OFFLOAD_BACKEND.value} is required when "
-            f"{Fields.KV_OFFLOADING.value} is '{self.kv_offloading}'"
-        )
     return self
 
 
@@ -677,294 +490,211 @@ RecipeReference = Annotated[str, AfterValidator(_recipe_reference)]
 
 
 class SingleNodeSearchSpaceEntry(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = KEBAB
 
-    gpus_per_worker: int = Field(alias=Fields.GPUS_PER_WORKER.value, gt=0, strict=True)
-
+    gpus_per_worker: Positive
     tp: int = Field(gt=0)
-    srt_recipe: RecipeReference | None = Field(default=None, alias=Fields.SRT_RECIPE.value)
-    pp: int = Field(default=1, gt=0, strict=True)
-    dcp_size: int = Field(default=1, alias=Fields.DCP_SIZE.value, gt=0, strict=True)
-    pcp_size: int = Field(default=1, alias=Fields.PCP_SIZE.value, gt=0, strict=True)
+    srt_recipe: RecipeReference | None = None
+    pp: Positive = 1
+    dcp_size: Positive = 1
+    pcp_size: Positive = 1
     ep: int | None = None
-    spec_decoding: Literal["mtp", "draft_model", "none"] = Field(
-        default="none", alias=Fields.SPEC_DECODING.value
-    )
-    dp_attn: bool | None = Field(default=None, alias=Fields.DP_ATTN.value)
+    spec_decoding: SpecDecoding = "none"
+    dp_attn: bool | None = None
     router: ComponentMetadata | None = None
     # Native single-node points always measure GPU power; this adds the cluster's CPU exporter.
-    cpu_power: bool = Field(default=False, alias=Fields.CPU_POWER.value, strict=True)
-    conc_start: int | None = Field(default=None, alias=Fields.CONC_START.value)
-    conc_end: int | None = Field(default=None, alias=Fields.CONC_END.value)
-    conc_list: list[int] | None = Field(default=None, alias=Fields.CONC_LIST.value)
+    cpu_power: StrictBool = False
+    conc_start: int | None = None
+    conc_end: int | None = None
+    conc_list: list[int] | None = None
 
-    @model_validator(mode="after")
-    def validate_conc_fields(self) -> Self:
-        """Return the entry, raising ValueError for an invalid conc range or list."""
-        return _validate_conc_fields(self)
-
-    @model_validator(mode="after")
-    def validate_single_node_topology(self) -> Self:
-        """Return the entry, raising ValueError unless TP is divisible by DCP size."""
-        return _validate_tp_context_topology(self)
+    validate_conc_fields = after(_conc_fields)
+    validate_single_node_topology = after(_tp_divisible_by_dcp)
 
 
-def _cpu_power_rides_on_power(self: Any) -> Any:
-    """``cpu-power`` adds the cluster's Grace CPU exporter to a point that measures power."""
-    if self.cpu_power and not self.power:
-        raise ValueError(f"{Fields.CPU_POWER.value} requires {Fields.POWER.value} on the entry")
+def _one_worker_or_pair(self: Any) -> Any:
+    """Return the entry, raising ValueError unless it has one worker or a matching pair."""
+    has_worker = self.worker is not None
+    has_any_disagg_worker = self.prefill is not None or self.decode is not None
+    has_complete_disagg_workers = self.prefill is not None and self.decode is not None
+    if has_worker == has_any_disagg_worker or (
+        has_any_disagg_worker and not has_complete_disagg_workers
+    ):
+        raise ValueError(
+            "Multinode search-space entries must specify either worker or both prefill and decode"
+        )
+    if has_complete_disagg_workers:
+        _worker_hardware_pair(self)
     return self
 
 
 class MultiNodeSearchSpaceEntry(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = KEBAB
 
-    spec_decoding: Literal["mtp", "draft_model", "none"] = Field(
-        default="none", alias=Fields.SPEC_DECODING.value
-    )
+    spec_decoding: SpecDecoding = "none"
     worker: AggregateWorkerConfig | None = None
     prefill: WorkerConfig | None = None
     decode: WorkerConfig | None = None
-    srt_recipe: RecipeReference | None = Field(default=None, alias=Fields.SRT_RECIPE.value)
-    eval_srt_recipe: RecipeReference | None = Field(
-        default=None, alias=Fields.EVAL_SRT_RECIPE.value
-    )
-    power: bool = Field(default=False, strict=True)
-    cpu_power: bool = Field(default=False, alias=Fields.CPU_POWER.value, strict=True)
+    srt_recipe: RecipeReference | None = None
+    eval_srt_recipe: RecipeReference | None = None
+    power: StrictBool = False
+    cpu_power: StrictBool = False
     router: ComponentMetadata | None = None
-    kv_p2p_transfer: str | None = Field(
-        default=None, alias=Fields.KV_P2P_TRANSFER.value, min_length=1
-    )
-    conc_start: int | None = Field(default=None, alias=Fields.CONC_START.value)
-    conc_end: int | None = Field(default=None, alias=Fields.CONC_END.value)
-    conc_list: list[int] | None = Field(default=None, alias=Fields.CONC_LIST.value)
+    kv_p2p_transfer: Name | None = None
+    conc_start: int | None = None
+    conc_end: int | None = None
+    conc_list: list[int] | None = None
 
-    @model_validator(mode="after")
-    def validate_cpu_power(self) -> Self:
-        return _cpu_power_rides_on_power(self)
-
-    @model_validator(mode="after")
-    def validate_conc_fields(self) -> Self:
-        """Return the entry, raising ValueError for an invalid conc range or list."""
-        return _validate_conc_fields(self)
-
-    @model_validator(mode="after")
-    def validate_worker_hardware_pair(self) -> Self:
-        """Return the entry, raising ValueError unless it has one worker or a matching pair."""
-        has_worker = self.worker is not None
-        has_any_disagg_worker = self.prefill is not None or self.decode is not None
-        has_complete_disagg_workers = self.prefill is not None and self.decode is not None
-        if has_worker == has_any_disagg_worker or (
-            has_any_disagg_worker and not has_complete_disagg_workers
-        ):
-            raise ValueError(
-                "Multinode search-space entries must specify either worker "
-                "or both prefill and decode"
-            )
-        if has_complete_disagg_workers:
-            _validate_worker_hardware_pair(self)
-        return self
+    validate_cpu_power = after(_cpu_power_rides_on_power)
+    validate_conc_fields = after(_conc_fields)
+    validate_worker_hardware_pair = after(_one_worker_or_pair)
 
 
 class SingleNodeSeqLenConfig(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = KEBAB
 
     isl: int
     osl: int
-    search_space: list[SingleNodeSearchSpaceEntry] = Field(alias=Fields.SEARCH_SPACE.value)
+    search_space: list[SingleNodeSearchSpaceEntry]
 
 
 class MultiNodeSeqLenConfig(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = KEBAB
 
     isl: int
     osl: int
-    require_power: bool = Field(default=False, alias=Fields.REQUIRE_POWER.value, strict=True)
-    search_space: list[MultiNodeSearchSpaceEntry] = Field(alias=Fields.SEARCH_SPACE.value)
+    require_power: StrictBool = False
+    search_space: list[MultiNodeSearchSpaceEntry]
+
+
+def _agentic_topology(self: Any) -> Any:
+    """Return the entry, raising ValueError unless it sets exactly one valid topology."""
+    has_single_node = self.tp is not None
+    has_aggregate_worker = self.worker is not None
+    has_any_multinode_field = self.prefill is not None or self.decode is not None
+    has_complete_multinode = self.prefill is not None and self.decode is not None
+    topology_count = sum((has_single_node, has_aggregate_worker, has_complete_multinode))
+    if topology_count != 1 or (has_any_multinode_field and not has_complete_multinode):
+        raise ValueError(
+            "Agentic search-space entries must specify exactly one of tp, "
+            "worker, or both prefill and decode"
+        )
+    if has_single_node:
+        if self.gpus_per_worker is None:
+            raise ValueError("Single-node entries must specify gpus-per-worker")
+        if self.kv_offloading is None:
+            raise ValueError("Single-node agentic search-space entries must specify kv-offloading")
+        if self.power:
+            raise ValueError("Only multinode entries measure DCGM power; remove power")
+        _tp_divisible_by_dcp(self)
+    _cpu_power_rides_on_power(self)
+    if has_aggregate_worker or has_complete_multinode:
+        if {"pp", "dcp_size", "pcp_size", "gpus_per_worker"} & self.model_fields_set:
+            raise ValueError(
+                "Multinode agentic search-space entries cannot specify "
+                "'pp', 'dcp-size', 'pcp-size', 'dwdp-size', 'gpus-per-worker'"
+            )
+        if has_complete_multinode:
+            _worker_hardware_pair(self)
+    return self
 
 
 class AgenticCodingSearchSpaceEntry(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = KEBAB
 
-    require_power: bool = Field(default=False, alias=Fields.REQUIRE_POWER.value, strict=True)
+    require_power: StrictBool = False
     tp: int | None = Field(default=None, gt=0)
-    gpus_per_worker: int | None = Field(
-        default=None, alias=Fields.GPUS_PER_WORKER.value, gt=0, strict=True
-    )
-    srt_recipe: RecipeReference | None = Field(default=None, alias=Fields.SRT_RECIPE.value)
-    eval_srt_recipe: RecipeReference | None = Field(
-        default=None, alias=Fields.EVAL_SRT_RECIPE.value
-    )
-    power: bool = Field(default=False, strict=True)
-    cpu_power: bool = Field(default=False, alias=Fields.CPU_POWER.value, strict=True)
-    pp: int = Field(default=1, gt=0, strict=True)
-    dcp_size: int = Field(default=1, alias=Fields.DCP_SIZE.value, gt=0, strict=True)
-    pcp_size: int = Field(default=1, alias=Fields.PCP_SIZE.value, gt=0, strict=True)
+    gpus_per_worker: Positive | None = None
+    srt_recipe: RecipeReference | None = None
+    eval_srt_recipe: RecipeReference | None = None
+    power: StrictBool = False
+    cpu_power: StrictBool = False
+    pp: Positive = 1
+    dcp_size: Positive = 1
+    pcp_size: Positive = 1
     ep: int | None = None
-    dp_attn: bool | None = Field(default=None, alias=Fields.DP_ATTN.value)
-    spec_decoding: Literal["mtp", "draft_model", "none"] = Field(
-        default="none", alias=Fields.SPEC_DECODING.value
-    )
+    dp_attn: bool | None = None
+    spec_decoding: SpecDecoding = "none"
     worker: AggregateWorkerConfig | None = None
     prefill: WorkerConfig | None = None
     decode: WorkerConfig | None = None
-    kv_offloading: KVOffloadingTiers | None = Field(default=None, alias=Fields.KV_OFFLOADING.value)
-    kv_offload_backend: KVOffloadBackendMetadata | None = Field(
-        default=None, alias=Fields.KV_OFFLOAD_BACKEND.value
-    )
+    kv_offloading: KVOffloadingTiers | None = None
+    kv_offload_backend: KVOffloadBackendMetadata | None = None
     router: ComponentMetadata | None = None
-    kv_p2p_transfer: str | None = Field(
-        default=None, alias=Fields.KV_P2P_TRANSFER.value, min_length=1
-    )
-    conc_start: int | None = Field(default=None, alias=Fields.CONC_START.value)
-    conc_end: int | None = Field(default=None, alias=Fields.CONC_END.value)
-    conc_list: list[int] | None = Field(default=None, alias=Fields.CONC_LIST.value)
+    kv_p2p_transfer: Name | None = None
+    conc_start: int | None = None
+    conc_end: int | None = None
+    conc_list: list[int] | None = None
 
-    @model_validator(mode="after")
-    def validate_conc_fields(self) -> Self:
-        """Return the entry, raising ValueError for an invalid conc range or list."""
-        return _validate_conc_fields(self)
+    validate_conc_fields = after(_conc_fields)
+    validate_kv_offload_fields = after(_kv_offload_fields)
+    validate_topology_fields = after(_agentic_topology)
 
-    @model_validator(mode="after")
-    def validate_kv_offload_fields(self) -> Self:
-        """Return the entry, raising ValueError for inconsistent KV offload fields."""
-        return _validate_kv_offload_fields(self)
 
-    @model_validator(mode="after")
-    def validate_topology_fields(self) -> Self:
-        """Return the entry, raising ValueError unless it sets exactly one valid topology."""
-        has_single_node = self.tp is not None
-        has_aggregate_worker = self.worker is not None
-        has_any_multinode_field = self.prefill is not None or self.decode is not None
-        has_complete_multinode = self.prefill is not None and self.decode is not None
-        topology_count = sum(
-            (
-                has_single_node,
-                has_aggregate_worker,
-                has_complete_multinode,
-            )
-        )
-        if topology_count != 1 or (has_any_multinode_field and not has_complete_multinode):
+def _dram_offload_hardware(self: Any) -> Any:
+    """Return the config, raising ValueError for unsupported heterogeneous DRAM offload."""
+    for entry in self.search_space:
+        if entry.kv_offloading in (None, "none"):
+            continue
+        if entry.prefill is not None and entry.prefill.hardware is not None:
             raise ValueError(
-                "Agentic search-space entries must specify exactly one of tp, "
-                "worker, or both prefill and decode"
+                f"kv-offloading='{entry.kv_offloading}' does not support per-worker 'hardware'"
             )
-        if has_single_node:
-            if self.gpus_per_worker is None:
-                raise ValueError("Single-node entries must specify gpus-per-worker")
-            if self.kv_offloading is None:
-                raise ValueError(
-                    f"Single-node agentic search-space entries must specify "
-                    f"{Fields.KV_OFFLOADING.value}"
-                )
-            if self.power:
-                raise ValueError(
-                    f"Only multinode entries measure DCGM power; remove {Fields.POWER.value}"
-                )
-            _validate_tp_context_topology(self)
-        _cpu_power_rides_on_power(self)
-        if has_aggregate_worker or has_complete_multinode:
-            explicitly_single_node_fields = {
-                "pp",
-                "dcp_size",
-                "pcp_size",
-                "gpus_per_worker",
-            } & self.model_fields_set
-            if explicitly_single_node_fields:
-                field_names = ", ".join(
-                    f"'{name}'"
-                    for name in (
-                        Fields.PP.value,
-                        Fields.DCP_SIZE.value,
-                        Fields.PCP_SIZE.value,
-                        Fields.DWDP_SIZE.value,
-                        Fields.GPUS_PER_WORKER.value,
-                    )
-                )
-                raise ValueError(
-                    f"Multinode agentic search-space entries cannot specify {field_names}"
-                )
-            if has_complete_multinode:
-                _validate_worker_hardware_pair(self)
-        return self
+    return self
 
 
 class AgenticCodingConfig(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = KEBAB
 
-    search_space: list[AgenticCodingSearchSpaceEntry] = Field(alias=Fields.SEARCH_SPACE.value)
+    search_space: list[AgenticCodingSearchSpaceEntry]
 
-    @model_validator(mode="after")
-    def validate_dram_offload_hardware(self) -> Self:
-        """Return the config, raising ValueError for unsupported heterogeneous DRAM offload."""
-        for entry in self.search_space:
-            if entry.kv_offloading in (None, "none"):
-                continue
-            if entry.prefill is not None and entry.prefill.hardware is not None:
-                raise ValueError(
-                    f"{Fields.KV_OFFLOADING.value}='{entry.kv_offloading}' does not support "
-                    f"per-worker '{Fields.HARDWARE.value}'"
-                )
-        return self
+    validate_dram_offload_hardware = after(_dram_offload_hardware)
 
 
 class VideoGenerationSearchSpaceEntry(BaseModel):
     """One video serving job: a GPU count and its recipe, measured at concurrency 1."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = KEBAB
 
-    gpus: int = Field(gt=0, strict=True)
-    srt_recipe: VideoRecipeReference = Field(alias=Fields.SRT_RECIPE.value)
-    conc_list: VideoConcList = Field(alias=Fields.CONC_LIST.value)
+    gpus: Positive
+    srt_recipe: VideoRecipeReference
+    conc_list: VideoConcList
 
 
 class VideoGenerationConfig(BaseModel):
     """One selected set of the video YAML workload and the deployments that serve it."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = KEBAB
 
     spec: VideoSpec
     video_set: VideoSet = Field(alias="set")
-    search_space: list[VideoGenerationSearchSpaceEntry] = Field(alias=Fields.SEARCH_SPACE.value)
+    search_space: list[VideoGenerationSearchSpaceEntry]
+
+
+def _at_least_one_scenario(self: Any) -> Any:
+    """Return the scenarios, raising ValueError when none is set."""
+    if not any(getattr(self, name) for name in type(self).model_fields):
+        raise ValueError("At least one scenario type must be specified")
+    return self
 
 
 class SingleNodeScenarios(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = KEBAB
 
-    fixed_seq_len: list[SingleNodeSeqLenConfig] | None = Field(
-        default=None, alias=Fields.FIXED_SEQ_LEN.value
-    )
-    agentic_coding: list[AgenticCodingConfig] | None = Field(
-        default=None, alias=Fields.AGENTIC_CODING.value
-    )
-    video_generation: list[VideoGenerationConfig] | None = Field(
-        default=None, alias=Fields.VIDEO_GENERATION.value
-    )
+    fixed_seq_len: list[SingleNodeSeqLenConfig] | None = None
+    agentic_coding: list[AgenticCodingConfig] | None = None
+    video_generation: list[VideoGenerationConfig] | None = None
 
-    @model_validator(mode="after")
-    def at_least_one_scenario(self) -> Self:
-        """Return the scenarios, raising ValueError when none is set."""
-        if not self.fixed_seq_len and not self.agentic_coding and not self.video_generation:
-            raise ValueError("At least one scenario type must be specified")
-        return self
+    at_least_one_scenario = after(_at_least_one_scenario)
 
 
 class MultiNodeScenarios(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = KEBAB
 
-    fixed_seq_len: list[MultiNodeSeqLenConfig] | None = Field(
-        default=None, alias=Fields.FIXED_SEQ_LEN.value
-    )
-    agentic_coding: list[AgenticCodingConfig] | None = Field(
-        default=None, alias=Fields.AGENTIC_CODING.value
-    )
+    fixed_seq_len: list[MultiNodeSeqLenConfig] | None = None
+    agentic_coding: list[AgenticCodingConfig] | None = None
 
-    @model_validator(mode="after")
-    def at_least_one_scenario(self) -> Self:
-        """Return the scenarios, raising ValueError when none is set."""
-        if not self.fixed_seq_len and not self.agentic_coding:
-            raise ValueError("At least one scenario type must be specified")
-        return self
+    at_least_one_scenario = after(_at_least_one_scenario)
 
 
 def _master_search_space_entries(self: BaseModel) -> list[BaseModel]:
@@ -981,30 +711,24 @@ def _master_search_space_entries(self: BaseModel) -> list[BaseModel]:
     ]
 
 
-def _validate_component_metadata_scope(self: BaseModel) -> BaseModel:
+def _component_metadata_scope(self: Any) -> Any:
     """Return the config, raising ValueError if router or KV transfer settings are misplaced."""
     search_space_entries = _master_search_space_entries(self)
-
-    for field in (Fields.ROUTER, Fields.KV_P2P_TRANSFER):
-        attribute = field.value.replace("-", "_")
+    for attribute in ("router", "kv_p2p_transfer"):
         top_level_value = getattr(self, attribute, None)
         has_search_space_value = any(
             getattr(entry, attribute, None) is not None for entry in search_space_entries
         )
         if top_level_value is not None and has_search_space_value:
             raise ValueError(
-                f"{field.value} must be declared either at the top level or "
+                f"{_kebab(attribute)} must be declared either at the top level or "
                 "in search-space entries, not both"
             )
-
     has_search_space_transfer = any(
         getattr(entry, "kv_p2p_transfer", None) is not None for entry in search_space_entries
     )
     if not self.multinode and has_search_space_transfer:
-        raise ValueError(
-            f"{Fields.KV_P2P_TRANSFER.value} is only valid when {Fields.MULTINODE.value}=true"
-        )
-
+        raise ValueError("kv-p2p-transfer is only valid when multinode=true")
     top_level_transfer = getattr(self, "kv_p2p_transfer", None)
     if (
         self.disagg
@@ -1015,147 +739,98 @@ def _validate_component_metadata_scope(self: BaseModel) -> BaseModel:
         )
     ):
         raise ValueError(
-            f"{Fields.DISAGG.value}=true requires "
-            f"{Fields.KV_P2P_TRANSFER.value} at the top level or in every "
-            "search-space entry"
+            "disagg=true requires kv-p2p-transfer at the top level or in every search-space entry"
         )
-
     return self
 
 
-def _validate_multinode_entry_scope(self: BaseModel) -> BaseModel:
+def _multinode_entry_scope(self: Any) -> Any:
     """Return the config, raising ValueError if an entry's workers do not fit its node type."""
-    search_space_entries = _master_search_space_entries(self)
-    for entry in search_space_entries:
+    for entry in _master_search_space_entries(self):
         worker = getattr(entry, "worker", None)
         prefill = getattr(entry, "prefill", None)
         decode = getattr(entry, "decode", None)
-
         if not self.multinode:
             if worker is not None or prefill is not None or decode is not None:
                 raise ValueError(
                     "Single-node search-space entries must specify tp topology "
                     "and cannot declare worker, prefill, or decode"
                 )
-            continue
-
-        if self.disagg:
+        elif self.disagg:
             if worker is not None:
-                raise ValueError(
-                    f"{Fields.DISAGG.value}=true requires prefill and decode "
-                    f"and rejects {Fields.WORKER.value}"
-                )
+                raise ValueError("disagg=true requires prefill and decode and rejects worker")
             if prefill is None or decode is None:
-                raise ValueError(f"{Fields.DISAGG.value}=true requires prefill and decode")
-            continue
-
-        if worker is None or prefill is not None or decode is not None:
-            raise ValueError(
-                f"{Fields.DISAGG.value}=false requires one "
-                f"{Fields.WORKER.value} and rejects prefill and decode"
-            )
+                raise ValueError("disagg=true requires prefill and decode")
+        elif worker is None or prefill is not None or decode is not None:
+            raise ValueError("disagg=false requires one worker and rejects prefill and decode")
     return self
 
 
-_RECIPE_SETTINGS = {"CONFIG_FILE": Fields.SRT_RECIPE, "EVAL_CONFIG_FILE": Fields.EVAL_SRT_RECIPE}
+_RECIPE_SETTINGS = {"CONFIG_FILE": "srt-recipe", "EVAL_CONFIG_FILE": "eval-srt-recipe"}
 
 
-def _validate_srt_recipes(self: Any) -> Any:
+def _srt_recipes(self: Any) -> Any:
     """Return the config, raising ValueError unless every entry names a valid srt recipe."""
     entries = _master_search_space_entries(self)
     if self.srt_recipe_dir is None:
-        raise ValueError(f"srt-slurm configs require {Fields.SRT_RECIPE_DIR.value}")
+        raise ValueError("srt-slurm configs require srt-recipe-dir")
     for entry in entries:
         if entry.srt_recipe is None:
-            raise ValueError(f"Every search-space entry requires {Fields.SRT_RECIPE.value}")
+            raise ValueError("Every search-space entry requires srt-recipe")
         if not self.multinode and getattr(entry, "eval_srt_recipe", None) is not None:
-            raise ValueError(f"{Fields.EVAL_SRT_RECIPE.value} is only valid for multinode configs")
+            raise ValueError("eval-srt-recipe is only valid for multinode configs")
         workers = (getattr(entry, role, None) for role in ("worker", "prefill", "decode"))
         for worker in filter(None, workers):
             for setting in worker.additional_settings or []:
                 name = setting.partition("=")[0]
                 if name in _RECIPE_SETTINGS:
                     raise ValueError(
-                        f"{name} is not an additional-setting; use {_RECIPE_SETTINGS[name].value}"
+                        f"{name} is not an additional-setting; use {_RECIPE_SETTINGS[name]}"
                     )
     return self
 
 
 class SingleNodeMasterConfigEntry(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = KEBAB
 
     image: str
     model: str
-    model_prefix: str = Field(alias=Fields.MODEL_PREFIX.value)
+    model_prefix: str
     precision: str
     framework: str
     runner: str
     multinode: Literal[False]
-    disagg: Literal[False] = Field(default=False)
+    disagg: Literal[False] = False
     router: ComponentMetadata | None = None
-    srt_recipe_dir: RecipeDir = Field(alias=Fields.SRT_RECIPE_DIR.value)
+    srt_recipe_dir: RecipeDir
     scenarios: SingleNodeScenarios
 
-    @model_validator(mode="after")
-    def validate_agentic_runner(self) -> Self:
-        """Return the config, raising ValueError if agentic scenarios use a non-cluster runner."""
-        _validate_agentic_runner_is_cluster(self.runner, self.scenarios)
-        return self
-
-    @model_validator(mode="after")
-    def validate_component_metadata_scope(self) -> Self:
-        """Return the config, raising ValueError if router or KV transfer settings are misplaced."""
-        return _validate_component_metadata_scope(self)
-
-    @model_validator(mode="after")
-    def validate_multinode_entry_scope(self) -> Self:
-        """Return the config, raising ValueError if an entry's workers do not fit its node type."""
-        return _validate_multinode_entry_scope(self)
-
-    @model_validator(mode="after")
-    def validate_srt_recipes(self) -> Self:
-        """Return the config, raising ValueError unless every entry names a valid srt recipe."""
-        return _validate_srt_recipes(self)
+    validate_agentic_runner = after(_validate_agentic_runner_is_cluster)
+    validate_component_metadata_scope = after(_component_metadata_scope)
+    validate_multinode_entry_scope = after(_multinode_entry_scope)
+    validate_srt_recipes = after(_srt_recipes)
 
 
 class MultiNodeMasterConfigEntry(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = KEBAB
 
     image: str
     model: str
-    model_prefix: str = Field(alias=Fields.MODEL_PREFIX.value)
+    model_prefix: str
     precision: str
     framework: str
     runner: str
     multinode: Literal[True]
-    disagg: bool = Field(default=False)
+    disagg: bool = False
     router: ComponentMetadata | None = None
-    kv_p2p_transfer: str | None = Field(
-        default=None, alias=Fields.KV_P2P_TRANSFER.value, min_length=1
-    )
-    srt_recipe_dir: RecipeDir | None = Field(default=None, alias=Fields.SRT_RECIPE_DIR.value)
+    kv_p2p_transfer: Name | None = None
+    srt_recipe_dir: RecipeDir | None = None
     scenarios: MultiNodeScenarios
 
-    @model_validator(mode="after")
-    def validate_agentic_runner(self) -> Self:
-        """Return the config, raising ValueError if agentic scenarios use a non-cluster runner."""
-        _validate_agentic_runner_is_cluster(self.runner, self.scenarios)
-        return self
-
-    @model_validator(mode="after")
-    def validate_component_metadata_scope(self) -> Self:
-        """Return the config, raising ValueError if router or KV transfer settings are misplaced."""
-        return _validate_component_metadata_scope(self)
-
-    @model_validator(mode="after")
-    def validate_multinode_entry_scope(self) -> Self:
-        """Return the config, raising ValueError if an entry's workers do not fit its node type."""
-        return _validate_multinode_entry_scope(self)
-
-    @model_validator(mode="after")
-    def validate_srt_recipes(self) -> Self:
-        """Return the config, raising ValueError unless every entry names a valid srt recipe."""
-        return _validate_srt_recipes(self)
+    validate_agentic_runner = after(_validate_agentic_runner_is_cluster)
+    validate_component_metadata_scope = after(_component_metadata_scope)
+    validate_multinode_entry_scope = after(_multinode_entry_scope)
+    validate_srt_recipes = after(_srt_recipes)
 
 
 def srt_recipe_path(multinode: bool, directory: str, reference: str) -> str:
@@ -1256,6 +931,7 @@ def srt_recipe_references(master_configs: dict) -> dict[str, list[str]]:
 
 
 def _worker_labels(worker: BaseModel) -> dict[str, Any]:
+    """Return the TP, EP and DP-attention labels of a parsed worker."""
     return {"tp": worker.tp, "ep": worker.ep, "dp-attn": worker.dp_attn}
 
 
@@ -1304,27 +980,20 @@ def validate_master_config(master_configs: dict, root: Path) -> dict:
     return master_configs
 
 
-def _validate_runner_labels(labels: dict) -> None:
-    """Raise ValueError unless every runner label maps to a non-empty list of strings."""
-    for key, value in labels.items():
-        if not isinstance(value, list):
-            raise ValueError(
-                f"Runner config entry '{key}' must be a list, got {type(value).__name__}"
-            )
-
-        if not all(isinstance(item, str) for item in value):
-            raise ValueError(f"Runner config entry '{key}' must contain only strings")
-
-        if not value:
-            raise ValueError(f"Runner config entry '{key}' cannot be an empty list")
-
-
 def validate_runner_config(runner_configs: dict) -> dict:
     """Return the runner config, raising ValueError if its labels or clusters are invalid."""
     labels = runner_configs.get("labels")
     if not isinstance(labels, dict):
         raise ValueError("Runner config must define a labels mapping")
-    _validate_runner_labels(labels)
+    for key, value in labels.items():
+        if not isinstance(value, list):
+            raise ValueError(
+                f"Runner config entry '{key}' must be a list, got {type(value).__name__}"
+            )
+        if not all(isinstance(item, str) for item in value):
+            raise ValueError(f"Runner config entry '{key}' must contain only strings")
+        if not value:
+            raise ValueError(f"Runner config entry '{key}' cannot be an empty list")
     try:
         RunnerInventory.model_validate(runner_configs)
     except ValidationError as e:
@@ -1332,17 +1001,30 @@ def validate_runner_config(runner_configs: dict) -> dict:
     return runner_configs
 
 
-class ChangelogEntry(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+def _changelog_modes(self: Any) -> Any:
+    """Reject incompatible retirement, append-only, and eval-selection fields."""
+    eval_selection = self.evals_only or self.all_evals or self.eval_min_prefill_ep is not None
+    if self.retired and (
+        self.append_only or self.no_evals or eval_selection or self.scenario_type is not None
+    ):
+        raise ValueError("retired entries cannot use sweep or scenario selection fields")
+    if self.no_evals and eval_selection:
+        raise ValueError("no-evals cannot be combined with eval selection fields")
+    if self.append_only and eval_selection:
+        raise ValueError("append-only cannot be combined with eval selection fields")
+    return self
 
-    config_keys: list[str] = Field(alias="config-keys", min_length=1)
+
+class ChangelogEntry(BaseModel):
+    model_config = KEBAB
+
+    config_keys: list[str] = Field(min_length=1)
     description: list[str] = Field(min_length=1)
-    pr_link: str = Field(alias="pr-link")
-    evals_only: bool = Field(alias="evals-only", default=False)
-    all_evals: bool = Field(alias="all-evals", default=False)
-    no_evals: bool = Field(alias="no-evals", default=False)
+    pr_link: str
+    evals_only: bool = False
+    all_evals: bool = False
+    no_evals: bool = False
     append_only: bool = Field(
-        alias="append-only",
         default=False,
         description=(
             "Run only generated points or recipe variants added while preserving "
@@ -1354,7 +1036,6 @@ class ChangelogEntry(BaseModel):
         description="Record configs removed from the base revision without scheduling benchmarks",
     )
     eval_min_prefill_ep: int | None = Field(
-        alias="eval-min-prefill-ep",
         default=None,
         ge=1,
         description=(
@@ -1364,7 +1045,6 @@ class ChangelogEntry(BaseModel):
     )
     scenario_type: list[Literal["fixed-seq-len", "agentic-coding", "video-generation"]] | None = (
         Field(
-            alias="scenario-type",
             default=None,
             min_length=1,
             description=(
@@ -1374,27 +1054,7 @@ class ChangelogEntry(BaseModel):
         )
     )
 
-    @model_validator(mode="after")
-    def validate_append_only_mode(self) -> Self:
-        """Reject incompatible retirement, append-only, and eval-selection fields."""
-        if self.retired and (
-            self.append_only
-            or self.evals_only
-            or self.all_evals
-            or self.no_evals
-            or self.eval_min_prefill_ep is not None
-            or self.scenario_type is not None
-        ):
-            raise ValueError("retired entries cannot use sweep or scenario selection fields")
-        if self.no_evals and (
-            self.evals_only or self.all_evals or self.eval_min_prefill_ep is not None
-        ):
-            raise ValueError("no-evals cannot be combined with eval selection fields")
-        if self.append_only and (
-            self.evals_only or self.all_evals or self.eval_min_prefill_ep is not None
-        ):
-            raise ValueError("append-only cannot be combined with eval selection fields")
-        return self
+    validate_append_only_mode = after(_changelog_modes)
 
 
 class ChangelogMetadata(BaseModel):
@@ -1421,6 +1081,18 @@ class ChangelogMatrixEntry(BaseModel):
     changelog_metadata: ChangelogMetadata
 
 
+def _load_yaml(path: str, missing: str) -> Any:
+    """Return the YAML document at ``path``, rejecting repeated keys.
+
+    Raise ValueError with ``missing`` when the file does not exist.
+    """
+    try:
+        with open(path) as f:
+            return yamlio.load(f, yamlio.UniqueKeySafeLoader)
+    except FileNotFoundError as e:
+        raise ValueError(missing) from e
+
+
 def load_config_files(config_files: list[str], validate: bool = True) -> dict:
     """Load and merge the master config files, validating them unless ``validate`` is False.
 
@@ -1428,35 +1100,23 @@ def load_config_files(config_files: list[str], validate: bool = True) -> dict:
     """
     all_config_data = {}
     for config_file in config_files:
-        try:
-            with open(config_file) as f:
-                config_data = yamlio.load(f, yamlio.UniqueKeySafeLoader)
-                if not isinstance(config_data, dict):
-                    raise ValueError(f"Config file '{config_file}' must contain a dictionary")
-
-                for key in config_data:
-                    if not isinstance(key, str):
-                        raise ValueError(
-                            f"Configuration key {key!r} in '{config_file}' must be a string"
-                        )
-                    if "*" in key:
-                        raise ValueError(
-                            f" Wildcard '*' is not allowed in master config keys: '{key}'"
-                        )
-
-                duplicate_keys = all_config_data.keys() & config_data.keys()
-                if duplicate_keys:
-                    raise ValueError(
-                        f"Duplicate configuration keys found in '{config_file}': {', '.join(sorted(duplicate_keys))}"
-                    )
-
-                all_config_data.update(config_data)
-        except FileNotFoundError as e:
-            raise ValueError(f"Input file '{config_file}' does not exist.") from e
-
+        config_data = _load_yaml(config_file, f"Input file '{config_file}' does not exist.")
+        if not isinstance(config_data, dict):
+            raise ValueError(f"Config file '{config_file}' must contain a dictionary")
+        for key in config_data:
+            if not isinstance(key, str):
+                raise ValueError(f"Configuration key {key!r} in '{config_file}' must be a string")
+            if "*" in key:
+                raise ValueError(f" Wildcard '*' is not allowed in master config keys: '{key}'")
+        duplicate_keys = all_config_data.keys() & config_data.keys()
+        if duplicate_keys:
+            raise ValueError(
+                f"Duplicate configuration keys found in '{config_file}': "
+                f"{', '.join(sorted(duplicate_keys))}"
+            )
+        all_config_data.update(config_data)
     if validate:
         validate_master_config(all_config_data, config_root(config_files))
-
     return all_config_data
 
 
@@ -1465,13 +1125,7 @@ def load_runner_file(runner_file: str, validate: bool = True) -> dict:
 
     Raise ValueError when the file is missing or invalid.
     """
-    try:
-        with open(runner_file) as f:
-            runner_config = yamlio.load(f, yamlio.UniqueKeySafeLoader)
-    except FileNotFoundError as e:
-        raise ValueError(f"Runner config file '{runner_file}' does not exist.") from e
-
+    runner_config = _load_yaml(runner_file, f"Runner config file '{runner_file}' does not exist.")
     if validate:
         validate_runner_config(runner_config)
-
     return runner_config

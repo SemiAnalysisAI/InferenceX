@@ -18,8 +18,9 @@ from hypothesis import HealthCheck, assume, given, settings, strategies as st
 
 from infx.matrix import plan as process_changelog
 from infx.matrix import revision
-from infx.matrix.generate import _eval_concs as eval_concs
-from infx.matrix.generate import app_eval_identity, generate_test_config_sweep
+from infx.matrix.evals import _eval_concs as eval_concs
+from infx.matrix.evals import app_eval_identity
+from infx.matrix.generate import generate_test_config_sweep
 from infx.matrix.validation import validate_master_config
 from infx.tests.srt_recipes import single_node_fragment, write_shared_blocks
 from infx.tests.trees import clone_contents, copy_package

@@ -4,22 +4,18 @@ import re
 import subprocess
 import traceback
 from collections import defaultdict
+from collections.abc import Callable
 from contextlib import ExitStack
+from pathlib import Path
 
 from infx import yamlio
 from infx.config import MASTER_CONFIGS, RUNNER_CONFIG, git_path_at_ref
 
-from .fingerprint import check_kv_offload_pools, recipe_fingerprint
-from .generate import (
-    SCENARIO_TYPES,
-    EvalMode,
-    drop_app_colliding_evals,
-    freeze_config_value,
-    generate_config_matrix,
-    seq_len_itos,
-    trim_conc,
-)
-from .revision import GENERATOR, snapshot
+from .evals import EvalMode, drop_app_colliding_evals, row_identity, trim_conc
+from .fingerprint import ROW_EXCLUDED, check_kv_offload_pools, recipe_fingerprint
+from .generate import generate_config_matrix
+from .revision import GENERATOR, Revision, generator_arguments, snapshot
+from .rows import SCENARIO_TYPES, seq_len_itos
 from .validation import (
     ChangelogEntry,
     ChangelogMatrixEntry,
@@ -137,17 +133,6 @@ def get_config_keys_from_master(config_keys: list[str], master_config: dict) -> 
     return list(resolved_keys)
 
 
-def _matrix_curve_key(entry: dict) -> tuple:
-    """Return a hashable identity of a matrix row's curve, ignoring its conc and naming fields."""
-    return tuple(
-        sorted(
-            (key, freeze_config_value(value))
-            for key, value in entry.items()
-            if key not in {"conc", "exp-name", "recipe-fingerprint"}
-        )
-    )
-
-
 def _matrix_visual_series_key(entry: dict) -> tuple:
     """Return the fields that place a matrix row on one visual curve of the dashboard."""
     is_agentic = entry.get("scenario-type") == "agentic-coding"
@@ -193,9 +178,9 @@ def append_only_delta(base_entries: list[dict], head_entries: list[dict]) -> lis
     base_groups: dict[tuple, set[int]] = defaultdict(set)
     head_groups: dict[tuple, set[int]] = defaultdict(set)
     for entry in base_entries:
-        base_groups[_matrix_curve_key(entry)].update(_matrix_concurrencies(entry))
+        base_groups[row_identity(entry, ROW_EXCLUDED)].update(_matrix_concurrencies(entry))
     for entry in head_entries:
-        head_groups[_matrix_curve_key(entry)].update(_matrix_concurrencies(entry))
+        head_groups[row_identity(entry, ROW_EXCLUDED)].update(_matrix_concurrencies(entry))
 
     if not base_groups:
         raise ValueError("append-only requires an existing curve in the base revision")
@@ -214,7 +199,7 @@ def append_only_delta(base_entries: list[dict], head_entries: list[dict]) -> lis
     delta: list[dict] = []
     emitted_concurrencies: dict[tuple, set[int]] = defaultdict(set)
     for entry in head_entries:
-        key = _matrix_curve_key(entry)
+        key = row_identity(entry, ROW_EXCLUDED)
         added = head_groups[key] - base_groups.get(key, set())
         conc = entry.get("conc")
         if isinstance(conc, int):
@@ -287,13 +272,14 @@ def validate_append_only_scope(
             )
 
         for scenario in base_scenarios:
-            if scenario not in allowed_scenarios:
-                if base_scenarios[scenario] != head_scenarios[scenario]:
-                    raise ValueError(
-                        "append-only changed a scenario outside its changelog scope: "
-                        f"{config!r} / {scenario!r}"
-                    )
-                continue
+            if (
+                scenario in unselected_scenarios
+                and base_scenarios[scenario] != head_scenarios[scenario]
+            ):
+                raise ValueError(
+                    "append-only changed a scenario outside its changelog scope: "
+                    f"{config!r} / {scenario!r}"
+                )
 
 
 def group_unseen_scenarios(
@@ -322,6 +308,183 @@ class MatrixGenerationError(ValueError):
         self.command, self.cause = command, cause
 
 
+def _check_modifiers(entries: list[ChangelogEntry], sweep_evals: bool) -> bool:
+    """Raise ValueError for entries one sweep cannot combine; return whether it is append-only.
+
+    ``sweep_evals`` is whether the sweep's own modifiers select evals.
+    """
+    if any(entry.retired for entry in entries) and sweep_evals:
+        raise ValueError("retired entries cannot use all-evals or evals-only modifiers")
+    if any(entry.no_evals for entry in entries) and sweep_evals:
+        raise ValueError("no-evals entries cannot use all-evals or evals-only modifiers")
+    append_only = any(entry.append_only for entry in entries)
+    if append_only and not all(entry.append_only for entry in entries):
+        raise ValueError("append-only entries cannot share a sweep with regular changelog entries")
+    if append_only and sweep_evals:
+        raise ValueError("append-only sweeps cannot use all-evals or evals-only modifiers")
+    return append_only
+
+
+def _entry_configs(entry: ChangelogEntry, master_config: dict) -> list[str]:
+    """Return the config keys an entry selects.
+
+    Wildcards may match video configs a non-video entry means to skip, but a video config the
+    entry names must plan a job: raise ValueError otherwise.
+    """
+    configs = get_config_keys_from_master(entry.config_keys, master_config)
+    selected = set(entry.scenario_type or DEFAULT_SCENARIO_TYPES)
+    empty = [
+        key
+        for key in entry.config_keys
+        if "*" not in key
+        and "video-generation" in master_config[key]["scenarios"]
+        and not selected & master_config[key]["scenarios"].keys()
+    ]
+    if empty:
+        fix = "add video-generation to the entry's scenario-type"
+        if set(empty) != set(configs):
+            fix += " and keep fixed-seq-len and agentic-coding for its other configs"
+        raise ValueError(
+            f"{fix}; under {sorted(selected)} these video configs plan no jobs: {empty}"
+        )
+    return configs
+
+
+def _placed(benchmarks: list[dict], evals: list[dict], root: Path) -> dict:
+    """Return the plan's rows by node type and sweep job, each benchmark row fingerprinted.
+
+    Raise ValueError for a fixed-sequence point with no sweep job in run-sweep.yml and for an
+    agentic recipe that does not declare its KV offload pools.
+    """
+    plan: dict = {"single_node": {}, "multi_node": {}}
+    for result in benchmarks:
+        result["recipe-fingerprint"] = recipe_fingerprint(result, root)
+        node_type = "multi_node" if result.get("prefill") is not None else "single_node"
+        if result.get("scenario-type") == "agentic-coding":
+            scenario = "agentic"
+            if result.get("srt-recipe"):
+                check_kv_offload_pools(result, root)
+        elif result.get("scenario-type") == "video-generation":
+            scenario = "video"
+        else:
+            scenario = seq_len_itos.get((result["isl"], result["osl"]))
+            if scenario is None:
+                raise ValueError(
+                    f"{result['exp-name']}: fixed-sequence isl={result['isl']} "
+                    f"osl={result['osl']} has no sweep job; supported: "
+                    f"{', '.join(seq_len_itos.values())}"
+                )
+        plan[node_type].setdefault(scenario, []).append(result)
+    for result in drop_app_colliding_evals(evals):
+        if result.get("run-eval"):
+            prefix = "multinode_" if result.get("prefill") is not None else ""
+            suffix = "agentic_evals" if result.get("scenario-type") == "agentic-coding" else "evals"
+            plan.setdefault(prefix + suffix, []).append(result)
+    return plan
+
+
+def _head_generator(
+    master_config: dict, config_files: list[str], runner_config: str, root: Path
+) -> Callable[[list[str], EvalMode, tuple[str, ...] | None], list[dict]]:
+    """Return a function that generates the working tree's rows for config keys.
+
+    It reads the runner config on first use. A failure raises MatrixGenerationError with the
+    generator command that reproduces it.
+    """
+    runner_data = None
+
+    def generate(keys: list[str], mode: EvalMode, scenarios: tuple[str, ...] | None) -> list[dict]:
+        """Generate the working tree's rows for ``keys``, or raise MatrixGenerationError."""
+        nonlocal runner_data
+        try:
+            if runner_data is None:
+                runner_data = load_runner_file(runner_config)
+            return generate_config_matrix(
+                keys,
+                master_config,
+                runner_data,
+                scenario_types=scenarios,
+                eval_mode=mode,
+                root=root,
+            )
+        except Exception as error:
+            flags = _generation_flags(mode, scenarios)
+            arguments = generator_arguments(keys, flags, config_files, runner_config)
+            command = ["python3", "-m", GENERATOR.module, *arguments]
+            raise MatrixGenerationError(command, error) from error
+
+    return generate
+
+
+def _check_append_only_scope(
+    resolved_entries: list[tuple[ChangelogEntry, list[str]]], base_master: dict, head_master: dict
+) -> None:
+    """Raise ValueError unless every selected config exists in the base and only it changed."""
+    selected_config_scenarios: dict[str, set[str]] = defaultdict(set)
+    for entry, configs in resolved_entries:
+        for config in configs:
+            selected_config_scenarios[config].update(entry.scenario_type or DEFAULT_SCENARIO_TYPES)
+    missing_from_base = selected_config_scenarios.keys() - base_master.keys()
+    if missing_from_base:
+        raise ValueError(
+            "append-only requires every selected config to exist in the base "
+            f"revision; missing: {sorted(missing_from_base)}"
+        )
+    validate_append_only_scope(base_master, head_master, selected_config_scenarios)
+
+
+def _entry_rows(
+    resolved_entries: list[tuple[ChangelogEntry, list[str]]],
+    generate: Callable[[list[str], EvalMode, tuple[str, ...] | None], list[dict]],
+    base: Revision | None,
+    *,
+    all_evals: bool,
+    evals_only: bool,
+) -> tuple[list[dict], list[dict]]:
+    """Return the benchmark rows and eval rows the entries select, in entry order.
+
+    Each config's scenario runs throughput once and evals once per selection. An append-only
+    entry keeps the points ``base`` lacks and runs no evals.
+    """
+    benchmark_rows: list[dict] = []
+    eval_rows: list[dict] = []
+    benchmark_scenarios_seen = defaultdict(set)
+    # Eval rows depend on the selection mode and EP floor, so only an equal selection is a repeat.
+    eval_scenarios_seen: defaultdict[tuple[EvalMode, int | None], defaultdict[str, set[str]]]
+    eval_scenarios_seen = defaultdict(lambda: defaultdict(set))
+    for entry, all_configs in resolved_entries:
+        entry_scenarios = tuple(entry.scenario_type or DEFAULT_SCENARIO_TYPES)
+        if not (evals_only or entry.evals_only or entry.all_evals):
+            benchmark_groups = group_unseen_scenarios(
+                all_configs, entry_scenarios, benchmark_scenarios_seen
+            )
+            for scenarios, benchmark_configs in benchmark_groups.items():
+                selection = scenarios if scenarios != DEFAULT_SCENARIO_TYPES else None
+                head_results = generate(benchmark_configs, "none", selection)
+                if entry.append_only:
+                    if base is None:
+                        raise AssertionError
+                    try:
+                        base_results = base.generate(
+                            benchmark_configs, _generation_flags("none", selection)
+                        )
+                    except subprocess.CalledProcessError as error:
+                        print(error.stderr)
+                        raise
+                    head_results = append_only_delta(base_results, head_results)
+                benchmark_rows.extend(head_results)
+        if entry.append_only or entry.no_evals:
+            continue
+        mode: EvalMode = "all" if all_evals or entry.all_evals else "subset"
+        seen = eval_scenarios_seen[mode, entry.eval_min_prefill_ep]
+        for scenarios, eval_configs in group_unseen_scenarios(
+            all_configs, entry_scenarios, seen
+        ).items():
+            rows = generate(eval_configs, mode, scenarios)
+            eval_rows.extend(filter_eval_rows_by_prefill_ep(rows, entry.eval_min_prefill_ep))
+    return benchmark_rows, eval_rows
+
+
 def build_plan(
     changelog_data: list[dict],
     *,
@@ -343,78 +506,10 @@ def build_plan(
 
     with ExitStack() as stack:
         parsed_entries = [ChangelogEntry.model_validate(entry) for entry in changelog_data]
-        if any(entry.retired for entry in parsed_entries) and (all_evals or evals_only):
-            raise ValueError("retired entries cannot use all-evals or evals-only modifiers")
-        if any(entry.no_evals for entry in parsed_entries) and (all_evals or evals_only):
-            raise ValueError("no-evals entries cannot use all-evals or evals-only modifiers")
-        has_append_only = any(entry.append_only for entry in parsed_entries)
-        if has_append_only and not all(entry.append_only for entry in parsed_entries):
-            raise ValueError(
-                "append-only entries cannot share a sweep with regular changelog entries"
-            )
-        if has_append_only and (all_evals or evals_only):
-            raise ValueError("append-only sweeps cannot use all-evals or evals-only modifiers")
-
-        final_results = {
-            "single_node": defaultdict(list),
-            "multi_node": defaultdict(list),
-            "evals": [],
-            "agentic_evals": [],
-            "multinode_evals": [],
-            "multinode_agentic_evals": [],
-            "changelog_metadata": {
-                "base_ref": base_ref,
-                "head_ref": head_ref,
-                "entries": changelog_data,
-            },
-        }
-
-        all_benchmark_results = []
-        all_eval_results = []
-        benchmark_scenarios_seen = defaultdict(set)
-        # Eval rows depend on the selection mode and EP floor, so only an equal selection is a repeat.
-        eval_scenarios_seen: defaultdict[tuple[EvalMode, int | None], defaultdict[str, set[str]]]
-        eval_scenarios_seen = defaultdict(lambda: defaultdict(set))
-
+        has_append_only = _check_modifiers(parsed_entries, all_evals or evals_only)
         config_files = MASTER_CONFIGS if config_files is None else config_files
         master_config = load_config_files(config_files)
         root = config_root(config_files)
-        runner_data = None
-
-        def generate_current(
-            keys: list[str],
-            mode: EvalMode,
-            scenarios: tuple[str, ...] | None,
-        ) -> list[dict]:
-            """Generate the working tree's rows for ``keys``, or raise MatrixGenerationError."""
-            nonlocal runner_data
-            try:
-                if runner_data is None:
-                    runner_data = load_runner_file(runner_config)
-                return generate_config_matrix(
-                    keys,
-                    master_config,
-                    runner_data,
-                    scenario_types=scenarios,
-                    eval_mode=mode,
-                    root=root,
-                )
-            except Exception as error:
-                command = [
-                    "python3",
-                    "-m",
-                    GENERATOR.module,
-                    "test-config",
-                    "--config-keys",
-                    *keys,
-                    "--config-files",
-                    *config_files,
-                    "--runner-config",
-                    runner_config,
-                    *_generation_flags(mode, scenarios),
-                ]
-                raise MatrixGenerationError(command, error) from error
-
         resolved_entries = []
         base = None
         base_master = {}
@@ -428,123 +523,30 @@ def build_plan(
                 if still_active:
                     raise ValueError(f"retired configs still exist in head: {still_active}")
                 continue
-            all_configs = get_config_keys_from_master(entry.config_keys, master_config)
-            # Wildcards may match video configs a non-video entry means to skip; a named one must plan.
-            selected = set(entry.scenario_type or DEFAULT_SCENARIO_TYPES)
-            empty = [
-                key
-                for key in entry.config_keys
-                if "*" not in key
-                and "video-generation" in master_config[key]["scenarios"]
-                and not selected & master_config[key]["scenarios"].keys()
-            ]
-            if empty:
-                fix = "add video-generation to the entry's scenario-type"
-                if set(empty) != set(all_configs):
-                    fix += " and keep fixed-seq-len and agentic-coding for its other configs"
-                raise ValueError(
-                    f"{fix}; under {sorted(selected)} these video configs plan no jobs: {empty}"
-                )
-            resolved_entries.append((entry, all_configs))
+            resolved_entries.append((entry, _entry_configs(entry, master_config)))
 
         if has_append_only:
             base = stack.enter_context(snapshot(base_ref))
             base_master = load_config_files(base.master_configs, validate=False)
-            selected_config_scenarios: dict[str, set[str]] = defaultdict(set)
-            for entry, configs in resolved_entries:
-                for config in configs:
-                    selected_config_scenarios[config].update(
-                        entry.scenario_type or DEFAULT_SCENARIO_TYPES
-                    )
-            selected_configs = selected_config_scenarios.keys()
-            missing_from_base = selected_configs - base_master.keys()
-            if missing_from_base:
-                raise ValueError(
-                    "append-only requires every selected config to exist in the base "
-                    f"revision; missing: {sorted(missing_from_base)}"
-                )
-            validate_append_only_scope(
-                base_master,
-                master_config,
-                selected_config_scenarios,
-            )
+            _check_append_only_scope(resolved_entries, base_master, master_config)
 
         resolved_entries.sort(
             key=lambda item: (not item[0].all_evals, item[0].eval_min_prefill_ep or 0)
         )
 
-        for entry, all_configs in resolved_entries:
-            entry_scenarios = tuple(entry.scenario_type or DEFAULT_SCENARIO_TYPES)
-            expand_all_evals = all_evals or entry.all_evals
-            suppress_throughput = evals_only or entry.evals_only or entry.all_evals
-
-            if not suppress_throughput:
-                benchmark_groups = group_unseen_scenarios(
-                    all_configs, entry_scenarios, benchmark_scenarios_seen
-                )
-                for scenarios, benchmark_configs in benchmark_groups.items():
-                    selection = scenarios if scenarios != DEFAULT_SCENARIO_TYPES else None
-                    head_results = generate_current(benchmark_configs, "none", selection)
-                    if entry.append_only:
-                        if base is None:
-                            raise AssertionError
-                        try:
-                            base_results = base.generate(
-                                benchmark_configs, _generation_flags("none", selection)
-                            )
-                        except subprocess.CalledProcessError as error:
-                            print(error.stderr)
-                            raise
-                        head_results = append_only_delta(base_results, head_results)
-                    all_benchmark_results.extend(head_results)
-
-            if entry.append_only or entry.no_evals:
-                continue
-
-            mode: EvalMode = "all" if expand_all_evals else "subset"
-            seen = eval_scenarios_seen[mode, entry.eval_min_prefill_ep]
-            for scenarios, eval_configs in group_unseen_scenarios(
-                all_configs, entry_scenarios, seen
-            ).items():
-                entry_eval_results = generate_current(eval_configs, mode, scenarios)
-                entry_eval_results = filter_eval_rows_by_prefill_ep(
-                    entry_eval_results, entry.eval_min_prefill_ep
-                )
-                all_eval_results.extend(entry_eval_results)
-
+        generate = _head_generator(master_config, config_files, runner_config, root)
+        benchmark_rows, eval_rows = _entry_rows(
+            resolved_entries, generate, base, all_evals=all_evals, evals_only=evals_only
+        )
         if trim:
-            all_benchmark_results = trim_conc(all_benchmark_results)
-
-        for result in all_benchmark_results:
-            result["recipe-fingerprint"] = recipe_fingerprint(result, root)
-            node_type = "multi_node" if result.get("prefill") is not None else "single_node"
-            if result.get("scenario-type") == "agentic-coding":
-                scenario = "agentic"
-                if result.get("srt-recipe"):
-                    check_kv_offload_pools(result, root)
-            elif result.get("scenario-type") == "video-generation":
-                scenario = "video"
-            else:
-                scenario = seq_len_itos.get((result["isl"], result["osl"]))
-                if scenario is None:
-                    raise ValueError(
-                        f"{result['exp-name']}: fixed-sequence isl={result['isl']} "
-                        f"osl={result['osl']} has no sweep job; supported: "
-                        f"{', '.join(seq_len_itos.values())}"
-                    )
-            final_results[node_type][scenario].append(result)
-
-        all_eval_results = [
-            result
-            for result in drop_app_colliding_evals(all_eval_results)
-            if result.get("run-eval")
-        ]
-        for result in all_eval_results:
-            prefix = "multinode_" if result.get("prefill") is not None else ""
-            suffix = "agentic_evals" if result.get("scenario-type") == "agentic-coding" else "evals"
-            final_results[prefix + suffix].append(result)
-
-        return ChangelogMatrixEntry.model_validate(final_results)
+            benchmark_rows = trim_conc(benchmark_rows)
+        plan = _placed(benchmark_rows, eval_rows, root)
+        plan["changelog_metadata"] = {
+            "base_ref": base_ref,
+            "head_ref": head_ref,
+            "entries": changelog_data,
+        }
+        return ChangelogMatrixEntry.model_validate(plan)
 
 
 def main() -> None:

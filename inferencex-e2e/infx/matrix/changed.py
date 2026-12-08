@@ -5,7 +5,7 @@ import json
 import os
 import subprocess
 import threading
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -14,8 +14,9 @@ import yaml
 from infx.config import MASTER_CONFIGS, RUNNER_CONFIG, git_repository_root
 
 from .fingerprint import recipe_fingerprint, row_fingerprint
-from .generate import SCENARIO_TYPES, generate_config_matrix
+from .generate import generate_config_matrix
 from .revision import NESTED_PROJECT, REPOSITORY_PATHS, SNAPSHOT_PATHS, Revision, snapshot
+from .rows import SCENARIO_TYPES
 from .validation import config_root, load_config_files, load_runner_file
 
 Matrix = dict[str, tuple[dict[tuple[str, int], dict[str, Any]], list[str]]]
@@ -231,6 +232,45 @@ def _label(point: dict) -> str:
     return f"{point['exp-name']} {shape} conc {point['conc']} {recipe}"
 
 
+def report(base_ref: str, base: Matrix, head: Matrix, as_json: bool) -> Iterator[str]:
+    """Yield the lines that report the config keys whose points differ from ``base_ref``."""
+    changed = compare(base, head)
+    keys = _keys(base, head)
+    if as_json:
+        errors = [
+            {"config-key": key, "revision": revision, "error": message}
+            for revision, matrix in (("base", base), ("head", head))
+            for key, (_, messages) in matrix.items()
+            for message in messages
+        ]
+        document = {
+            "base": base_ref,
+            "config-keys": len(keys),
+            "changed": changed,
+            "errors": errors,
+        }
+        yield json.dumps(document, indent=2)
+        return
+    for change in changed:
+        yield (
+            f"{change['config-key']}: {change['base-points']} -> {change['head-points']} points, "
+            f"{len(change['added'])} added, {len(change['removed'])} removed"
+        )
+        for sign, points in (("+", change["added"]), ("-", change["removed"])):
+            for point in points:
+                yield f"  {sign} {_label(point)}"
+    yield f"{len(changed)} of {len(keys)} config keys changed since {base_ref}."
+    for key in keys:
+        current, previous = head.get(key, ({}, []))[1], base.get(key, ({}, []))[1]
+        if current:
+            yield f"warning: {len(current)} rows of {key} have no fingerprint: {current[0][:300]}"
+        if previous and previous != current:
+            yield (
+                f"warning: {len(previous)} rows of {key} have no fingerprint at {base_ref}: "
+                f"{previous[0][:300]}"
+            )
+
+
 def main(argv: list[str] | None = None) -> None:
     """Report config keys whose points or recipes changed since ``--base``, as text or JSON."""
     parser = argparse.ArgumentParser(
@@ -298,37 +338,8 @@ def main(argv: list[str] | None = None) -> None:
         if isinstance(error, subprocess.CalledProcessError):
             parser.exit(1, f"{args.base} could not generate its matrix:\n{error.stderr}")
         raise
-    head = finished_head()
-    changed = compare(base, head)
-    keys = _keys(base, head)
-    if args.json:
-        errors = [
-            {"config-key": key, "revision": revision, "error": message}
-            for revision, matrix in (("base", base), ("head", head))
-            for key, (_, messages) in matrix.items()
-            for message in messages
-        ]
-        report = {"base": args.base, "config-keys": len(keys), "changed": changed, "errors": errors}
-        print(json.dumps(report, indent=2))
-        return
-    for change in changed:
-        print(
-            f"{change['config-key']}: {change['base-points']} -> {change['head-points']} points, "
-            f"{len(change['added'])} added, {len(change['removed'])} removed"
-        )
-        for sign, points in (("+", change["added"]), ("-", change["removed"])):
-            for point in points:
-                print(f"  {sign} {_label(point)}")
-    print(f"{len(changed)} of {len(keys)} config keys changed since {args.base}.")
-    for key in keys:
-        current, previous = head.get(key, ({}, []))[1], base.get(key, ({}, []))[1]
-        if current:
-            print(f"warning: {len(current)} rows of {key} have no fingerprint: {current[0][:300]}")
-        if previous and previous != current:
-            print(
-                f"warning: {len(previous)} rows of {key} have no fingerprint at {args.base}: "
-                f"{previous[0][:300]}"
-            )
+    for line in report(args.base, base, finished_head(), args.json):
+        print(line)
 
 
 if __name__ == "__main__":

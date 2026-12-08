@@ -14,19 +14,20 @@ import yaml
 from hypothesis import HealthCheck, example, given, settings, strategies as st
 
 from infx.matrix import generate as generate_sweep_configs
+from infx.matrix.evals import MIN_EVAL_CONC, mark_all_eval_entries, trim_conc
 from infx.matrix.generate import (
-    MIN_EVAL_CONC,
-    add_multinode_node_count,
     apply_node_type_defaults,
     expand_config_keys,
     filter_exp_names,
     generate_full_sweep,
     generate_test_config_sweep,
-    mark_all_eval_entries,
     mark_eval_entries,
+)
+from infx.matrix.rows import (
+    add_multinode_node_count,
     multinode_worker_pair,
+    recipe_node_count,
     seq_len_to_str,
-    trim_conc,
 )
 from infx.matrix.validation import validate_runner_config
 
@@ -129,7 +130,7 @@ def test_recipe_node_count_reads_aggregate_disaggregate_and_colocated_nodes(
     tmp_path, multinode_recipe, roles, expected
 ):
     reference = multinode_recipe({"schema": 2, "roles": roles})
-    assert generate_sweep_configs.recipe_node_count(tmp_path, reference) == expected
+    assert recipe_node_count(tmp_path, reference) == expected
 
 
 @pytest.mark.parametrize("roles", [None, {}, {"agg": None}, {"agg": {}},
@@ -138,7 +139,7 @@ def test_recipe_node_count_reads_aggregate_disaggregate_and_colocated_nodes(
 def test_recipe_node_count_rejects_missing_or_invalid_reservations(tmp_path, multinode_recipe, roles):
     reference = multinode_recipe({"schema": 2, "roles": roles})
     with pytest.raises(ValueError, match="[Rr]ole"):
-        generate_sweep_configs.recipe_node_count(tmp_path, reference)
+        recipe_node_count(tmp_path, reference)
 
 
 @pytest.mark.parametrize("sections", [
@@ -149,20 +150,18 @@ def test_recipe_node_count_rejects_missing_or_invalid_reservations(tmp_path, mul
     {"services": [{"type": "etcd", "placement": None}, {"type": "nats"}]},
 ])
 def test_recipe_node_count_treats_null_sections_as_absent(tmp_path, multinode_recipe, sections):
-    import infx.matrix.generate as generate
     srt_recipe = multinode_recipe(
         {"schema": 2, "roles": {"prefill": {"nodes": 1}, "decode": {"nodes": 2}}, **sections}
     )
-    assert generate.recipe_node_count(
+    assert recipe_node_count(
         tmp_path, srt_recipe
     ) == 3
 
 
 def test_recipe_node_count_rejects_an_empty_recipe(tmp_path, multinode_recipe):
-    import infx.matrix.generate as generate
     srt_recipe = multinode_recipe(None)
     with pytest.raises(ValueError, match="must declare schema: 2: .*test.yaml"):
-        generate.recipe_node_count(tmp_path, srt_recipe)
+        recipe_node_count(tmp_path, srt_recipe)
 
 
 @pytest.mark.parametrize("selector, expected", [
@@ -180,7 +179,7 @@ def test_recipe_node_count_resolves_override_selectors(tmp_path, multinode_recip
         "override_colocated": {"roles": {"decode": {"nodes": "colocate"}}},
         "zip_override_sweep": {"roles": {"decode": {"nodes": [1, 3]}}},
     }, "variants.yaml")
-    assert generate_sweep_configs.recipe_node_count(tmp_path, f"{reference}:{selector}") == expected
+    assert recipe_node_count(tmp_path, f"{reference}:{selector}") == expected
 
 
 def test_recipe_schema_can_be_declared_in_bundle_base(tmp_path, multinode_recipe):
@@ -188,7 +187,7 @@ def test_recipe_schema_can_be_declared_in_bundle_base(tmp_path, multinode_recipe
         "base": {"schema": 2, "roles": {"agg": {"nodes": 2}}},
         "override_packed": {},
     })
-    assert generate_sweep_configs.recipe_node_count(tmp_path, f"{reference}:override_packed") == 2
+    assert recipe_node_count(tmp_path, f"{reference}:override_packed") == 2
 
 
 @pytest.mark.parametrize("other_nodes", [2, 3])
@@ -201,9 +200,9 @@ def test_unselected_recipe_variants_must_agree_on_node_count(tmp_path, multinode
     })
     if other_nodes != 2:
         with pytest.raises(ValueError, match="variants require different node counts"):
-            generate_sweep_configs.recipe_node_count(tmp_path, reference)
+            recipe_node_count(tmp_path, reference)
     else:
-        assert generate_sweep_configs.recipe_node_count(tmp_path, reference) == 2
+        assert recipe_node_count(tmp_path, reference) == 2
 
 
 @pytest.mark.parametrize("auxiliary, expected", [
@@ -225,15 +224,13 @@ def test_unselected_recipe_variants_must_agree_on_node_count(tmp_path, multinode
                     "enabled": False}]}, 3),
 ])
 def test_recipe_node_count_includes_auxiliary_nodes(tmp_path, multinode_recipe, auxiliary, expected):
-    import infx.matrix.generate as generate
-
     srt_recipe = multinode_recipe({
         "schema": 2,
         "base": {"roles": {"prefill": {"nodes": 1}, "decode": {"nodes": 2}}},
         "override_auxiliary": auxiliary,
     })
 
-    assert generate.recipe_node_count(
+    assert recipe_node_count(
         tmp_path, f"{srt_recipe}:override_auxiliary",
     ) == expected
 
@@ -2403,7 +2400,7 @@ class TestCommandLine:
         assert all(row['run-eval'] for row in evals)
 
     def test_multinode_smoke_preserves_representative_eval_concurrency(self):
-        from infx.matrix.generate import smoke_entries
+        from infx.matrix.evals import smoke_entries
         entry = {'prefill': {'num-worker': 1, "gpus-per-worker": 8, 'tp': 8}, 'decode': {'num-worker': 1, "gpus-per-worker": 8, 'tp': 8},
                  'conc': [4, 32, 64], 'run-eval': True, 'eval-conc': 64}
         result = smoke_entries([entry])
@@ -2412,7 +2409,7 @@ class TestCommandLine:
         assert result[1]['eval-conc'] == 64
 
     def test_smoke_does_not_turn_a_standalone_eval_into_an_idle_row(self):
-        from infx.matrix.generate import smoke_entries
+        from infx.matrix.evals import smoke_entries
         shape = {"gpus-per-worker": 4, 'tp': 4, 'model': 'm'}
         vendor = {**shape, 'conc': 4, 'run-eval': True, 'eval-framework': 'minimax-vendor'}
         gsm8k = {**shape, 'conc': 8, 'run-eval': True, 'eval-only': True,
@@ -3377,7 +3374,7 @@ def test_trimming_keeps_one_lowest_conc_row_per_deployment_and_every_standalone_
 
 @given(bundle_rows())
 def test_smoke_rows_are_throughput_without_evals_or_evals_without_idle_rows(rows):
-    from infx.matrix.generate import smoke_entries
+    from infx.matrix.evals import smoke_entries
 
     result = smoke_entries(rows)
     benchmarks = [row for row in result if not row.get("eval-only")]
@@ -3423,7 +3420,7 @@ def matrix_row_grid():
 
 
 def test_trimming_and_eval_deduplication_are_idempotent_on_every_pair_of_rows():
-    from infx.matrix.generate import _eval_concs, app_eval_identity, drop_app_colliding_evals
+    from infx.matrix.evals import _eval_concs, app_eval_identity, drop_app_colliding_evals
 
     grid = list(matrix_row_grid())
     for pair in itertools.chain(((row,) for row in grid), itertools.combinations(grid, 2)):
@@ -3547,3 +3544,41 @@ def test_full_sweep_rows_are_unique_whatever_the_ep_limit(
     args.max_ep = max_ep
     rows = generate_matrix(generate_full_sweep, args, config, sample_runner_config)
     assert len({json.dumps(row, sort_keys=True) for row in rows}) == len(rows)
+
+
+def test_a_null_multinode_flag_generates_single_node_rows(
+    sample_single_node_config, sample_runner_config, full_sweep_args_both
+):
+    """An unvalidated config reads multinode by truthiness, so null means single node."""
+    key, config = next(iter(sample_single_node_config.items()))
+    config["multinode"] = None
+    vars(full_sweep_args_both).update(config_keys=[key])
+    rows = generate_matrix(
+        generate_test_config_sweep, full_sweep_args_both, sample_single_node_config,
+        sample_runner_config,
+    )
+    assert {(row["tp"], row["isl"], "prefill" in row) for row in rows} == {
+        (8, 1024, False), (8, 8192, False)}
+
+
+def test_a_null_fixed_sequence_scenario_fails_for_either_node_type(
+    sample_single_node_config, sample_runner_config, full_sweep_args_multi_node
+):
+    """The fixed-seq-len list is walked before the node-type filter skips the config."""
+    config = next(iter(sample_single_node_config.values()))
+    config["scenarios"]["fixed-seq-len"] = None
+    with pytest.raises(TypeError, match="'NoneType' object is not iterable"):
+        generate_matrix(
+            generate_full_sweep, full_sweep_args_multi_node, sample_single_node_config,
+            sample_runner_config,
+        )
+
+
+def test_an_eval_row_without_a_conc_is_refused():
+    """A row's eval concurrencies are read from its conc, even when eval-conc names one."""
+    from infx.matrix.evals import drop_app_colliding_evals
+
+    worker = {"tp": 8, "ep": 1, "dp-attn": False, "num-worker": 1}
+    row = {"prefill": worker, "decode": worker, "run-eval": True, "eval-conc": 4}
+    with pytest.raises(KeyError, match="conc"):
+        drop_app_colliding_evals([row])
