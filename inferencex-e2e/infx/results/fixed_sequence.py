@@ -42,9 +42,9 @@ def manifest_role_env(env: Mapping[str, str]) -> dict[str, str]:
     """The power manifest's role GPU counts as ``build_result`` env, when it plans the env's roles.
 
     Placement is the topology, so per-GPU throughput divides by the GPUs the power metrics
-    integrate. The manifest must come from the pinned producer, which every point of a job
-    shares, so one deployment's points divide by the same counts. Without such a manifest, or
-    with other roles planned, the env counts stand.
+    integrate. The manifest must come from the pinned producer and match the GPUs the run
+    sampled; both are whole-job checks, so one deployment's points divide by the same counts.
+    Otherwise, or with other roles planned, the env counts stand.
     """
     try:
         from .power.multinode import planned_role_gpus
@@ -286,12 +286,12 @@ def aggregate_power_result(
     env: Mapping[str, str],
     bench_path: Path,
     agg_path: Path,
-    workflow_gpus: Mapping[str, int] | None = None,
+    declared_gpus: Mapping[str, int] | None = None,
 ) -> int:
     """Enrich a written result from retained native telemetry.
 
-    ``env`` carries the GPU counts the result divides by; ``workflow_gpus``, when the result
-    took them from the manifest instead, are the workflow's own role counts.
+    ``env`` carries the GPU counts the result divides by; ``declared_gpus``, when the result
+    took them from the manifest instead, are the role counts the job declared.
     """
     require_power = env.get("REQUIRE_POWER", "").lower() in {"1", "true", "yes"}
     validation_path = Path(f"power_validation_{env['RESULT_FILENAME']}.json")
@@ -315,7 +315,7 @@ def aggregate_power_result(
             expected_cpu=env.get("CPU_POWER") == "1",
             validation_result=validation_path,
             require_power=require_power,
-            workflow_gpus=workflow_gpus,
+            declared_gpus=declared_gpus,
         )
     except Exception as exc:  # noqa: BLE001
         print(f"[process_result] power aggregation failed: {exc}", file=sys.stderr)
@@ -351,12 +351,12 @@ def process_result(env: Mapping[str, str]) -> int:
         json.dump(data, f, indent=2)
     status = 0
     if data["is_multinode"] or env.get("POWER_PRODUCER_SHA"):
-        workflow_gpus = (
+        declared_gpus = (
             {role: int(env.get(name, "0")) for role, name in _ROLE_GPU_ENV.items()}
             if placement
             else None
         )
-        status = aggregate_power_result(row_env, bench_path, agg_path, workflow_gpus=workflow_gpus)
+        status = aggregate_power_result(row_env, bench_path, agg_path, declared_gpus=declared_gpus)
         validation_path = Path(f"power_validation_{result_filename}.json")
         from .power.audit import audit_summary
 

@@ -487,15 +487,20 @@ def _resolve_roles(
 
 
 def planned_role_gpus(power_dir: Path, expected_producer_sha: str | None) -> Counter[str] | None:
-    """GPUs per engine role in the pinned producer's placement, or None when it cannot say.
+    """GPUs per engine role in the pinned producer's placement, when the run's samples confirm it.
 
-    Raises whatever reading or parsing the manifest raises.
+    None unless the manifest comes from ``expected_producer_sha`` and ``samples.csv`` covers
+    exactly the planned GPUs with resolvable roles. These are whole-job checks, so every point
+    of a job gets the same answer. Raises whatever reading or parsing the package raises.
     """
     manifest = json.loads((power_dir / MANIFEST_FILENAME).read_text())
     if not expected_producer_sha or manifest.get("producer_git_commit") != expected_producer_sha:
         return None
-    roles, conflicts = _resolve_roles(_parse_expected_devices(manifest))
-    if conflicts or not roles:
+    rows, sample_reasons = read_samples(power_dir / SAMPLES_FILENAME)
+    device_reasons, roles = _validate_devices(
+        _parse_expected_devices(manifest), derive_observed_devices(rows)
+    )
+    if sample_reasons or device_reasons or not roles:
         return None
     return Counter(roles.values())
 
@@ -979,7 +984,7 @@ def validate_and_integrate(
     service_gpus: Mapping[str, int] | None = None,
     server_gpu_uuids: Sequence[str] | None = None,
     expected_cpu: bool = False,
-    workflow_gpus: Mapping[str, int] | None = None,
+    declared_gpus: Mapping[str, int] | None = None,
 ) -> MultinodePowerAudit:
     """Recompute package validity, cross-check verdicts, and integrate energy.
 
@@ -991,8 +996,9 @@ def validate_and_integrate(
     The manifest's planned devices are the topology. ``prefill_gpus``, ``decode_gpus``,
     ``aggregate_gpus`` and ``service_gpus`` are the GPUs the result row divides by; any
     difference from the plan withholds power as ``topology_row_mismatch``.
-    ``workflow_gpus`` are the workflow env's role GPU counts when the row took its counts
-    from the manifest instead; a difference from the plan only records
+    ``declared_gpus`` are the role counts the job declared (``PREFILL_GPUS``, ``DECODE_GPUS``,
+    ``AGGREGATE_GPUS``; the multinode ``--all`` path reads them from each result filename) when
+    the row took its counts from the manifest instead; a difference from the plan only records
     ``topology_env_mismatch_warning``.
 
     ``service_gpus`` names recipe services that own the job's GPUs instead of engine
@@ -1011,7 +1017,7 @@ def validate_and_integrate(
         expected_producer_sha=expected_producer_sha,
         service_gpus=dict(service_gpus or {}),
         server_gpu_uuids=server_gpu_uuids,
-        workflow_gpus=workflow_gpus,
+        declared_gpus=declared_gpus,
     )
     window = None
     if audit.window is not None and _window_contract_holds(audit.window, audit.window_validations):
@@ -1037,7 +1043,7 @@ def _validate_gpu_leg(
     expected_producer_sha: str | None,
     service_gpus: dict[str, int],
     server_gpu_uuids: Sequence[str] | None,
-    workflow_gpus: Mapping[str, int] | None,
+    declared_gpus: Mapping[str, int] | None,
 ) -> MultinodePowerAudit:
     audit = MultinodePowerAudit(
         expected_producer_git_commit=expected_producer_sha,
@@ -1174,11 +1180,11 @@ def _validate_gpu_leg(
             f"result row divides by GPUs {dict(sorted(row_roles.items()))}, "
             f"manifest plans {planned_text}",
         )
-    workflow_roles = None if workflow_gpus is None else _role_gpus(workflow_gpus)
-    if roles and workflow_roles is not None and workflow_roles != planned_roles:
+    declared_roles = None if declared_gpus is None else _role_gpus(declared_gpus)
+    if roles and declared_roles is not None and declared_roles != planned_roles:
         audit.warnings.append("topology_env_mismatch_warning")
         audit.warning_details.append(
-            f"workflow env expects role GPUs {dict(sorted(workflow_roles.items()))}, "
+            f"declared role GPUs {dict(sorted(declared_roles.items()))}, "
             f"manifest plans {planned_text}"
         )
 
@@ -1542,7 +1548,7 @@ def run(
     validation_result: Path | None = None,
     require_power: bool = False,
     expected_cpu: bool = False,
-    workflow_gpus: Mapping[str, int] | None = None,
+    declared_gpus: Mapping[str, int] | None = None,
 ) -> int:
     """Validate multinode power artifacts, patch metrics, and audit the verdict."""
     validation_result = validation_result or bench_result.with_name(
@@ -1563,7 +1569,7 @@ def run(
         service_gpus=service_gpus,
         server_gpu_uuids=server_gpu_uuids,
         expected_cpu=expected_cpu,
-        workflow_gpus=workflow_gpus,
+        declared_gpus=declared_gpus,
     )
     for reason in benchmark_reasons:
         _add_reason(audit, reason)

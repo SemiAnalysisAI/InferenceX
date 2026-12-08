@@ -65,7 +65,7 @@ class Package:
         sha=PRODUCER_SHA,
         require_power=False,
         expected_cpu=False,
-        workflow_gpus=None,
+        declared_gpus=None,
         service_gpus=None,
     ):
         return apm.run(
@@ -80,7 +80,7 @@ class Package:
             validation_result=self.validation_result,
             require_power=require_power,
             expected_cpu=expected_cpu,
-            workflow_gpus=workflow_gpus,
+            declared_gpus=declared_gpus,
             service_gpus=service_gpus,
         )
 
@@ -695,7 +695,7 @@ class TestTopologyGates:
 
     def test_workflow_counts_disagreeing_with_manifest_publish_with_warning(self, tmp_path):
         pkg = build_package(tmp_path)
-        assert pkg.run(workflow_gpus={"prefill": 4, "decode": 2}, require_power=True) == 0
+        assert pkg.run(declared_gpus={"prefill": 4, "decode": 2}, require_power=True) == 0
 
         agg = pkg.agg()
         assert agg["power_valid"] == 1

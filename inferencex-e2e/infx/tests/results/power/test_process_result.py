@@ -837,7 +837,9 @@ class TestMultinodePower:
         assert agg["power_valid"] == 0
         assert (agg["num_prefill_gpu"], agg["num_decode_gpu"]) == (2, 2)
 
-    @pytest.mark.parametrize("case", ["unpinned_producer", "other_roles_planned", "unparseable"])
+    @pytest.mark.parametrize(
+        "case", ["unpinned_producer", "other_roles_planned", "unsampled_planned_gpu", "unparseable"]
+    )
     def test_env_counts_stand_when_manifest_is_not_applied(self, tmp_path, power_env, case):
         env = {**power_env, "PREFILL_GPUS": "4"}
         pkg = build_package(tmp_path, bench_extra=self.BENCH_EXTRA)
@@ -845,6 +847,11 @@ class TestMultinodePower:
             del env["POWER_PRODUCER_SHA"]
         elif case == "other_roles_planned":
             _plan_aggregate_role(pkg)
+        elif case == "unsampled_planned_gpu":
+            manifest = json.loads((pkg.power_dir / "manifest.json").read_text())
+            extra = {**manifest["expected_devices"][0], "gpu_index": 7}
+            manifest["expected_devices"].append(extra)
+            (pkg.power_dir / "manifest.json").write_text(json.dumps(manifest))
         else:
             (pkg.power_dir / "manifest.json").write_text("[" * 100_000 + "]" * 100_000)
 
