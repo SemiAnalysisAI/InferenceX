@@ -345,8 +345,44 @@ def bind_commits(
     return variants, unbound, found_hints
 
 
-def main(argv: list[str] | None = None) -> int:
-    """Write the snapshot named on the command line and return the exit status."""
+def coverage_warnings(rows: list[dict], prices: Mapping[str, Any]) -> list[str]:
+    """Why some of ``rows`` will have no tok/$ or no frontier mark."""
+    warnings = []
+    if unpriced := sorted(
+        {row["hardware"] for row in rows if not (prices.get(row["hardware"]) or {}).get(PRICE_KEY)}
+    ):
+        warnings.append(
+            f"/api/v1/views/options has no costPerHour.{PRICE_KEY} for {unpriced}: tok_per_usd null"
+        )
+    if unplotted := len([row for row in rows if not plotted(row)]):
+        warnings.append(f"{unplotted} rows lack P90 ITL or tput_per_gpu: on_frontier null")
+    return warnings
+
+
+def marked_entries(
+    rows: list[dict], prices: Mapping[str, Any], frontiers: list[tuple[str, ...]] | None
+) -> list[dict]:
+    """Each of ``rows`` as published, marked on its line's default frontier and on ``frontiers``."""
+    entries = [published(row, prices) for row in rows]
+    lines: dict[str, list[dict]] = {}
+    for entry in entries:
+        lines.setdefault(json.dumps(line_of(entry)), []).append(entry)
+    marked = {
+        axes: {id(entry) for group in lines.values() for entry in frontier(group, axes)}
+        for axes in (DEFAULT_FRONTIER, *(frontiers or []))
+    }
+    for entry in entries:
+        entry["on_frontier"] = id(entry) in marked[DEFAULT_FRONTIER] if plotted(entry) else None
+        if frontiers:
+            entry["frontiers"] = {
+                ",".join(axes): id(entry) in marked[axes] if plotted(entry, axes) else None
+                for axes in frontiers
+            }
+    return entries
+
+
+def _parser() -> argparse.ArgumentParser:
+    """The command line of ``main``."""
     summary, _, details = __doc__.partition("\n\n")
     parser = argparse.ArgumentParser(
         description=summary,
@@ -370,6 +406,12 @@ def main(argv: list[str] | None = None) -> int:
         metavar="X,Y",
         help=f"also mark each row's frontier on these axes (repeatable): {', '.join(BETTER)}",
     )
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Write the snapshot named on the command line and return the exit status."""
+    parser = _parser()
     args = parser.parse_args(argv)
     out = args.output_dir
     if out.exists() and any(out.iterdir()):
@@ -419,14 +461,7 @@ def main(argv: list[str] | None = None) -> int:
         entry.get("key"): entry.get("costPerHour")
         for entry in options.payload.get("hardware") or []
     }
-    if unpriced := sorted(
-        {row["hardware"] for row in rows if not (prices.get(row["hardware"]) or {}).get(PRICE_KEY)}
-    ):
-        warnings.append(
-            f"/api/v1/views/options has no costPerHour.{PRICE_KEY} for {unpriced}: tok_per_usd null"
-        )
-    if unplotted := len([row for row in rows if not plotted(row)]):
-        warnings.append(f"{unplotted} rows lack P90 ITL or tput_per_gpu: on_frontier null")
+    warnings += coverage_warnings(rows, prices)
     producers = {str(row["id"]): producer(row, payloads, args.repository) for row in mine}
     out.mkdir(parents=True, exist_ok=True)
     commits: dict[str, list[dict]] = {}
@@ -438,22 +473,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     unbound |= {key: found["unbound"] for key, found in producers.items() if "unbound" in found}
     files = {row_id: item["file"] for item in variants for row_id in item["row_ids"]}
-    entries = [published(row, prices) for row in rows]
-    lines: dict[str, list[dict]] = {}
-    for entry in entries:
-        lines.setdefault(json.dumps(line_of(entry)), []).append(entry)
-    marked = {
-        axes: {id(entry) for group in lines.values() for entry in frontier(group, axes)}
-        for axes in (DEFAULT_FRONTIER, *(args.frontier or []))
-    }
-    snapshot_rows = []
+    entries = marked_entries(rows, prices, args.frontier)
     for row, entry in zip(rows, entries, strict=True):
-        entry["on_frontier"] = id(entry) in marked[DEFAULT_FRONTIER] if plotted(entry) else None
-        if args.frontier:
-            entry["frontiers"] = {
-                ",".join(axes): id(entry) in marked[axes] if plotted(entry, axes) else None
-                for axes in args.frontier
-            }
         if str(row["id"]) in producers:
             entry |= {
                 "requested": True,
@@ -462,7 +483,6 @@ def main(argv: list[str] | None = None) -> int:
                 "unbound": unbound.get(str(row["id"])),
                 "hints": found_hints.get(str(row["id"])),
             }
-        snapshot_rows.append(entry)
     document = {
         "fetched_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "target": {
@@ -476,7 +496,7 @@ def main(argv: list[str] | None = None) -> int:
             for feed in (options, benchmarks, evaluations, *infos.values())
             if feed
         },
-        "rows": snapshot_rows,
+        "rows": entries,
         "variants": variants,
         "evaluations": evaluated(evaluations.payload, target, args.precision)
         if evaluations

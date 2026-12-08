@@ -10,7 +10,6 @@ from pathlib import Path
 from typing import Any
 
 from infx.results.artifacts import (
-    as_bool,
     as_int,
     duplicate_identity_errors,
     load_json,
@@ -18,12 +17,16 @@ from infx.results.artifacts import (
     validate_identity_set,
 )
 from infx.results.evals import (
+    as_bool,
     read_eval_results,
     result_concurrency,
     result_error,
     result_order,
     select_latest_result,
 )
+
+# An eval identity and the batched concurrency it comes from, None for a legacy artifact.
+Contribution = tuple[tuple[Any, ...], int | None]
 
 
 def normalized_runner(value: Any) -> str:
@@ -85,13 +88,8 @@ def _positive_int(value: Any) -> bool:
 
 
 def _raw_meta_contributions(
-    artifact_name: str,
-    meta: dict[str, Any],
-) -> tuple[
-    list[tuple[tuple[Any, ...], int | None]],
-    bool,
-    list[str],
-]:
+    artifact_name: str, meta: dict[str, Any]
+) -> tuple[list[Contribution], bool, list[str]]:
     """Validate raw eval metadata and return its logical contributions."""
     prefix = f"raw eval artifact {artifact_name!r}"
     if "eval_concs" not in meta:
@@ -148,7 +146,7 @@ class RawEvalArtifact:
 
     path: Path
     meta: dict[str, Any]
-    contributions: list[tuple[tuple[Any, ...], int | None]]
+    contributions: list[Contribution]
     batched: bool
     errors: list[str]
 

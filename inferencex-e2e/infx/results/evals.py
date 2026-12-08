@@ -145,6 +145,30 @@ def _primary_metric(metrics: dict[str, Any]) -> str | None:
     return next((name for name in _SCORE_NAMES if metrics.get(name) is not None), None)
 
 
+def _configured_scores(task_results: dict[str, Any], task_config: dict[str, Any]) -> dict[str, Any]:
+    """Each score family and its stderr where the task's metric and filter config name them."""
+    metric_list = task_config.get("metric_list", [])
+    base_metric = metric_list[0]["metric"] if metric_list else "exact_match"
+    filter_list = task_config.get("filter_list", [])
+    if not filter_list:
+        metric = "acc" if "acc" in task_results else base_metric
+        family = "accuracy" if "acc" in task_results else "strict"
+        return {
+            family: task_results.get(metric),
+            f"{family}_se": task_results.get(f"{metric}_stderr"),
+        }
+    scores = {}
+    for filter_config in filter_list:
+        name = filter_config["name"]
+        family = metric_family(name)
+        if base_metric == "acc" and name == "none":
+            family = "accuracy"
+        if family is not None:
+            scores[family] = task_results.get(f"{base_metric},{name}")
+            scores[f"{family}_se"] = task_results.get(f"{base_metric}_stderr,{name}")
+    return scores
+
+
 def extract_metrics(data: dict[str, Any], *, source: str) -> list[dict[str, Any]]:
     """Extract collector metrics from loaded JSON without I/O or input mutation.
 
@@ -198,23 +222,7 @@ def extract_metrics(data: dict[str, Any], *, source: str) -> list[dict[str, Any]
                 }
             metrics["n_eff"] = 0
         else:
-            metric_list = task_config.get("metric_list", [])
-            base_metric = metric_list[0]["metric"] if metric_list else "exact_match"
-            filter_list = task_config.get("filter_list", [])
-            if not filter_list:
-                metric = "acc" if "acc" in task_results else base_metric
-                family = "accuracy" if "acc" in task_results else "strict"
-                metrics[family] = task_results.get(metric)
-                metrics[f"{family}_se"] = task_results.get(f"{metric}_stderr")
-            else:
-                for filter_config in filter_list:
-                    name = filter_config["name"]
-                    family = metric_family(name)
-                    if base_metric == "acc" and name == "none":
-                        family = "accuracy"
-                    if family is not None:
-                        metrics[family] = task_results.get(f"{base_metric},{name}")
-                        metrics[f"{family}_se"] = task_results.get(f"{base_metric}_stderr,{name}")
+            metrics.update(_configured_scores(task_results, task_config))
         extracted.append(metrics)
     return extracted
 
@@ -336,6 +344,58 @@ def build_rows(
     return rows
 
 
+def _task_error(
+    task: str, metrics: Any, task_config: Any, sample_counts: dict[str, Any] | None
+) -> str | None:
+    """Return a structural error in one task's results, config or sample count, or None."""
+    if not isinstance(metrics, dict) or not metrics:
+        return f"has empty or malformed results for task {task!r}"
+    if not isinstance(task_config, dict):
+        return f"has malformed config for task {task!r}"
+    metric_list = task_config.get("metric_list", [])
+    filter_list = task_config.get("filter_list", [])
+    if not isinstance(metric_list, list) or not isinstance(filter_list, list):
+        return f"has malformed config for task {task!r}"
+    if metric_list:
+        first_metric = metric_list[0]
+        if (
+            not isinstance(first_metric, dict)
+            or not isinstance(first_metric.get("metric"), str)
+            or not first_metric["metric"]
+        ):
+            return f"has malformed metric config for task {task!r}"
+        base_metric = first_metric["metric"]
+    else:
+        base_metric = "exact_match"
+    if filter_list:
+        if any(
+            not isinstance(item, dict) or not isinstance(item.get("name"), str) or not item["name"]
+            for item in filter_list
+        ):
+            return f"has malformed filter config for task {task!r}"
+        configured_names = [f"{base_metric},{item['name']}" for item in filter_list]
+        strict_names = [name for name in configured_names if metric_family(name) == "strict"]
+        fallback_names = [name for name in configured_names if metric_family(name) == "flex"]
+        primary_names = strict_names or fallback_names or configured_names
+    else:
+        primary_names = ["acc" if "acc" in metrics else base_metric]
+    if not primary_names or any(name not in metrics for name in primary_names):
+        return f"has no score for task {task!r}"
+
+    for name in primary_names:
+        score = metrics[name]
+        if not is_valid_score(score):
+            return f"has invalid score {name!r} for task {task!r}: {score!r}"
+    if sample_counts is not None:
+        task_counts = sample_counts.get(task)
+        if not isinstance(task_counts, dict) or "effective" not in task_counts:
+            return f"has malformed effective sample count for task {task!r}"
+        effective = task_counts["effective"]
+        if not is_valid_effective_count(effective):
+            return f"has invalid effective sample count for task {task!r}: {effective!r}"
+    return None
+
+
 def result_error(data: Any) -> str | None:
     """Return a structural error for a raw result, or None when reusable."""
     if not isinstance(data, dict):
@@ -359,52 +419,6 @@ def result_error(data: Any) -> str | None:
     for task, metrics in results.items():
         if not isinstance(task, str) or not task:
             return "has an invalid task name"
-        if not isinstance(metrics, dict) or not metrics:
-            return f"has empty or malformed results for task {task!r}"
-        task_config = configs.get(task, {})
-        if not isinstance(task_config, dict):
-            return f"has malformed config for task {task!r}"
-        metric_list = task_config.get("metric_list", [])
-        filter_list = task_config.get("filter_list", [])
-        if not isinstance(metric_list, list) or not isinstance(filter_list, list):
-            return f"has malformed config for task {task!r}"
-        if metric_list:
-            first_metric = metric_list[0]
-            if (
-                not isinstance(first_metric, dict)
-                or not isinstance(first_metric.get("metric"), str)
-                or not first_metric["metric"]
-            ):
-                return f"has malformed metric config for task {task!r}"
-            base_metric = first_metric["metric"]
-        else:
-            base_metric = "exact_match"
-        if filter_list:
-            if any(
-                not isinstance(item, dict)
-                or not isinstance(item.get("name"), str)
-                or not item["name"]
-                for item in filter_list
-            ):
-                return f"has malformed filter config for task {task!r}"
-            configured_names = [f"{base_metric},{item['name']}" for item in filter_list]
-            strict_names = [name for name in configured_names if metric_family(name) == "strict"]
-            fallback_names = [name for name in configured_names if metric_family(name) == "flex"]
-            primary_names = strict_names or fallback_names or configured_names
-        else:
-            primary_names = ["acc" if "acc" in metrics else base_metric]
-        if not primary_names or any(name not in metrics for name in primary_names):
-            return f"has no score for task {task!r}"
-
-        for name in primary_names:
-            score = metrics[name]
-            if not is_valid_score(score):
-                return f"has invalid score {name!r} for task {task!r}: {score!r}"
-        if sample_counts is not None:
-            task_counts = sample_counts.get(task)
-            if not isinstance(task_counts, dict) or "effective" not in task_counts:
-                return f"has malformed effective sample count for task {task!r}"
-            effective = task_counts["effective"]
-            if not is_valid_effective_count(effective):
-                return f"has invalid effective sample count for task {task!r}: {effective!r}"
+        if error := _task_error(task, metrics, configs.get(task, {}), sample_counts):
+            return error
     return None

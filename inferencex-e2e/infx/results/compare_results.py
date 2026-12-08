@@ -3,6 +3,7 @@ import os
 import re
 import sys
 from pathlib import Path
+from typing import Any
 
 import psycopg2
 from tabulate import tabulate
@@ -39,22 +40,16 @@ def extract_hardware(runner: str) -> str:
 
 def build_config_params(result: dict) -> dict:
     """Build the DB config lookup parameters from a result JSON."""
-    is_multinode = result.get("is_multinode", False)
-    hw = extract_hardware(result["hw"])
-    model = result["infmax_model_prefix"].lower()
-    framework = public_framework(result["framework"])
-    precision = result["precision"].lower()
-    spec_method = result.get("spec_decoding", "none").lower()
-    disagg = parse_bool(result.get("disagg", False))
-
-    if is_multinode:
-        return {
-            "hardware": hw,
-            "model": model,
-            "framework": framework,
-            "precision": precision,
-            "spec_method": spec_method,
-            "disagg": disagg,
+    config = {
+        "hardware": extract_hardware(result["hw"]),
+        "model": result["infmax_model_prefix"].lower(),
+        "framework": public_framework(result["framework"]),
+        "precision": result["precision"].lower(),
+        "spec_method": result.get("spec_decoding", "none").lower(),
+        "disagg": parse_bool(result.get("disagg", False)),
+    }
+    if result.get("is_multinode", False):
+        return config | {
             "is_multinode": True,
             "prefill_tp": int(result["prefill_tp"]),
             "prefill_ep": int(result["prefill_ep"]),
@@ -66,13 +61,7 @@ def build_config_params(result: dict) -> dict:
     tp = int(result["tp"])
     ep = int(result["ep"])
     dp_attention = parse_bool(result["dp_attention"])
-    return {
-        "hardware": hw,
-        "model": model,
-        "framework": framework,
-        "precision": precision,
-        "spec_method": spec_method,
-        "disagg": disagg,
+    return config | {
         "is_multinode": False,
         "prefill_tp": tp,
         "prefill_ep": ep,
@@ -208,6 +197,23 @@ def load_results(results_dir: Path) -> list[dict]:
     return [r for r in results if r.get("scenario_type") != "agentic-coding"]
 
 
+def fetch_baseline(conn: Any, query_params: dict) -> dict | None:
+    """Main's latest metrics for the config and point in ``query_params``, logged to stderr."""
+    print(
+        f"\nQuery params: {json.dumps({k: str(v) for k, v in query_params.items()}, indent=2)}",
+        file=sys.stderr,
+    )
+    with conn.cursor() as cur:
+        cur.execute(BASELINE_QUERY, query_params)
+        row = cur.fetchone()
+    if not row:
+        print("  -> No baseline found", file=sys.stderr)
+        return None
+    metrics = row[0] if isinstance(row[0], dict) else json.loads(row[0])
+    print(f"  -> Matched DB model={row[1]}, tput={metrics.get('tput_per_gpu')}", file=sys.stderr)
+    return metrics
+
+
 def main() -> None:
     """Print markdown tables comparing fixed-sequence results in the argv dir to DATABASE_URL baselines."""
     if len(sys.argv) < 2:
@@ -228,25 +234,8 @@ def main() -> None:
     for r in results:
         config = build_config_params(r)
         isl, osl, conc = int(r["isl"]), int(r["osl"]), int(r["conc"])
-        query_params = {**config, "isl": isl, "osl": osl, "conc": conc}
-        print(
-            f"\nQuery params: {json.dumps({k: str(v) for k, v in query_params.items()}, indent=2)}",
-            file=sys.stderr,
-        )
-        with conn.cursor() as cur:
-            cur.execute(BASELINE_QUERY, query_params)
-            row = cur.fetchone()
-
-        baseline_metrics = None
-        if row:
-            matched += 1
-            baseline_metrics = row[0] if isinstance(row[0], dict) else json.loads(row[0])
-            print(
-                f"  -> Matched DB model={row[1]}, tput={baseline_metrics.get('tput_per_gpu')}",
-                file=sys.stderr,
-            )
-        else:
-            print("  -> No baseline found", file=sys.stderr)
+        baseline_metrics = fetch_baseline(conn, {**config, "isl": isl, "osl": osl, "conc": conc})
+        matched += baseline_metrics is not None
 
         multinode = bool(r.get("is_multinode", False))
         hardware = extract_hardware(r["hw"]).upper()

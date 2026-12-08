@@ -8,12 +8,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
-
-def as_bool(value: Any) -> bool:
-    """Parse booleans stored as bools or strings."""
-    if isinstance(value, bool):
-        return value
-    return str(value).lower() == "true"
+from infx.results.evals import as_bool
 
 
 def as_int(value: Any, default: int = 0) -> int:
