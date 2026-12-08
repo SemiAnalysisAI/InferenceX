@@ -3638,7 +3638,7 @@ qwen3.8next-fp8-b300-sglang-agentic-mtp:
       - { gpus-per-worker: 1, tp: 1, ep: 1, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: hicache }, conc-list: [24, 48], srt-recipe: agentic.yaml }
 
 glm5.3flash-fp8-h200-sglang-agentic-mtp:
-  image: lmsysorg/sglang:v0.5.22-cu130@sha256:e3a4f06001a29542fc4a8638536d9ffc5eb9c9942b08603c09b19a56eae4a1ae
+  image: lmsysorg/sglang:v1.0.0-cu130@sha256:02dea624d027bf1ecd8bbab4638b7c8481f8bb90a882c5b187e609c6b7110c97
   model: zai-org/GLM-5.3-Flash
   model-prefix: glm5.3flash
   runner: cluster:h200-dgxc
@@ -7736,7 +7736,7 @@ glm5.3flash-fp4-b200-sglang-agentic-mtp:
       - { gpus-per-worker: 8, tp: 8, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: hicache }, conc-list: [40, 48], srt-recipe: agentic.yaml }
 
 glm5.3flash-fp8-gb200-sglang-agentic-mtp:
-  image: lmsysorg/sglang:v0.5.22-cu130@sha256:e3a4f06001a29542fc4a8638536d9ffc5eb9c9942b08603c09b19a56eae4a1ae
+  image: lmsysorg/sglang:v1.0.0-cu130@sha256:02dea624d027bf1ecd8bbab4638b7c8481f8bb90a882c5b187e609c6b7110c97
   model: zai-org/GLM-5.3-Flash
   model-prefix: glm5.3flash
   runner: cluster:gb200-nv
