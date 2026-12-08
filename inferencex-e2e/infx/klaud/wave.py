@@ -164,6 +164,7 @@ def select(
         else:
             slots = max(0, max_candidates - active_sessions)
     state = json.loads((directory / CLUSTER_STATE).read_text())
+    backoff = set(state["infra-backoff"])
     capacity = None
     if slots and any(decision.decision == "proceed" for decision in review.decisions):
         try:
@@ -175,7 +176,7 @@ def select(
     wave = WaveCapacity(
         capacity.headroom(state["committed-demand"]) if capacity else {},
         capacity.size if capacity else {},
-        set(state["infra-backoff"]),
+        backoff,
         state["finished-backlog"],
     )
     selected = []
@@ -201,10 +202,11 @@ def select(
             preflight, mismatch = baseline_preflight(
                 owned, candidate, producers.get(candidate["family"], {})
             )
-            reason = mismatch["reason"] if mismatch else None
         except STATE_ERRORS as error:
-            mismatch, reason = None, deferral_reason(error)
-        if reason:
+            preflight, mismatch, reason = None, None, deferral_reason(error)
+        else:
+            reason = mismatch["reason"] if mismatch else None
+        if preflight is None:
             baseline_deferred.append(candidate["id"])
             baseline_reasons[candidate["id"]] = reason
             if mismatch:

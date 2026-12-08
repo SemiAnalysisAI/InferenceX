@@ -242,16 +242,17 @@ def save_diagnostics(
         diagnostics["parked-runs"] = len(parked_runs)
         diagnostics["candidate-outcome"] = None
         write_diagnostics(output, diagnostics)
-        github.append_step_file(
-            "GITHUB_STEP_SUMMARY",
-            f"Parked to rerun the failed jobs of run {rerun['run']} after"
-            f" {rerun['not-before']}; recovery then resumes the candidate. / "
-            f"已等待：恢复流程将在 {rerun['not-before']} 后重跑运行 {rerun['run']}"
-            "的失败作业，然后继续该候选。\n"
-            if rerun
-            else f"Parked on {len(parked_runs)} owned runs; recovery resumes the"
-            f" candidate. / 已等待 {len(parked_runs)} 个自有运行；恢复流程将继续该候选。\n",
-        )
+        if os.environ.get("GITHUB_STEP_SUMMARY"):
+            github.append_step_file(
+                "GITHUB_STEP_SUMMARY",
+                f"Parked to rerun the failed jobs of run {rerun['run']} after"
+                f" {rerun['not-before']}; recovery then resumes the candidate. / "
+                f"已等待：恢复流程将在 {rerun['not-before']} 后重跑运行 {rerun['run']}"
+                "的失败作业，然后继续该候选。\n"
+                if rerun
+                else f"Parked on {len(parked_runs)} owned runs; recovery resumes the"
+                f" candidate. / 已等待 {len(parked_runs)} 个自有运行；恢复流程将继续该候选。\n",
+            )
         return True
     if failure is not None:
         observed = diagnostics.get("observed-session", {})

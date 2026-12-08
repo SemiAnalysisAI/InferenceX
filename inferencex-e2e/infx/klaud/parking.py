@@ -27,7 +27,7 @@ from .lifecycle import (
 )
 from .models import BOT, stamp, utc
 from .render import marked, park_text, resume_text, run_links
-from .reporting import bot_comments, comments_path, hidden, newest_marked
+from .reporting import comments_path, hidden, newest_marked
 
 RERUN_GRACE_SECONDS = 30 * 60
 RERUN_GIVE_UP_SECONDS = 24 * 60 * 60
@@ -447,7 +447,10 @@ def resume_marker(parent: int, candidate: str, number: int) -> str:
 def granted(session: Session, pull: dict, number: int) -> bool:
     """Whether recovery granted this candidate's session ``number``."""
     marker = resume_marker(session.parent["id"], session.candidate.id, number)
-    return bool(bot_comments(github.items(session.repository, comments_path(pull)), marker))
+    return any(
+        comment["user"]["login"] == BOT and comment["body"].startswith(marker)
+        for comment in github.items(session.repository, comments_path(pull))
+    )
 
 
 def grant(session: Session, pull: dict) -> int:

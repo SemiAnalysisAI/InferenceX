@@ -249,9 +249,11 @@ def plan(
     if issues:
         raise ReadError("public-feed-invalid: " + ", ".join(issues))
     refs = github.read(repository, "git/matching-refs/heads/klaud", paginate=True)
+    occupied = {ref["ref"].removeprefix("refs/heads/") for page in refs for ref in page}
     pages = github.read(repository, "pulls?state=open&per_page=100", paginate=True)
     pulls = [pr for page in pages for pr in page]
-    occupied = occupied_branches(refs, pulls)
+    occupied.update(pr["head"]["ref"] for pr in pulls)
+    occupied.update(pr["head"]["ref"].rsplit("-", 1)[0] + "-" for pr in klaud_pulls(pulls))
     owners = claims.family_owners(repository)
     blocked = {candidate.family for owner in owners for candidate in owner.candidates}
     families = live_families(root)
@@ -264,9 +266,10 @@ def plan(
     recovery_file = Path(os.environ.get("RUNNER_TEMP", directory.parent)) / "klaud-recovery.json"
     if recovery_file.exists():
         blocked.update(json.loads(recovery_file.read_text()))
+    blocked_keys = {member for family in blocked for member in key_families(family)}
     closed = maintainer_closed_families(repository, now)
     history = recent_candidate_outcomes(repository, cooldown_hours)
-    candidates = eligible(candidates, blocked, closed, history, display_models(), now)
+    candidates = eligible(candidates, blocked_keys, closed, history, display_models(), now)
     open_prs = [
         pr_index(pr, finished(repository, pr) is not None)
         for pr in klaud_pulls(pulls)
@@ -315,20 +318,9 @@ def plan(
         )
 
 
-def occupied_branches(refs: list[list[dict]], pulls: list[dict]) -> set[str]:
-    """The Klaud branches and open PR heads that occupy a family, with each Klaud PR's prefix.
-
-    ``refs`` holds the pages of Klaud branch refs.
-    """
-    occupied = {ref["ref"].removeprefix("refs/heads/") for page in refs for ref in page}
-    occupied.update(pr["head"]["ref"] for pr in pulls)
-    occupied.update(pr["head"]["ref"].rsplit("-", 1)[0] + "-" for pr in klaud_pulls(pulls))
-    return occupied
-
-
 def eligible(
     candidates: list[dict],
-    blocked: set[str],
+    blocked_keys: set[str],
     closed: tuple[set[str], set[str]],
     history: History,
     models: dict[str, str],
@@ -336,12 +328,12 @@ def eligible(
 ) -> list[dict]:
     """Return ``candidates`` that no claim, close or hold keeps out, in cooldown order.
 
-    A candidate sharing a key with a ``blocked`` family, of a family a maintainer recently
-    ``closed``, or whose weights, image or family ``history`` holds stays out, and so does one
-    whose source model has no display model in ``models``. The rest carry their display model.
+    A candidate sharing a single-key family with ``blocked_keys``, of a family a maintainer
+    recently ``closed``, or whose weights, image or family ``history`` holds stays out, and so
+    does one whose source model has no display model in ``models``. The rest carry their
+    display model.
     """
     held, requeued = closed
-    blocked_keys = {member for family in blocked for member in key_families(family)}
     candidates = [
         {**candidate, "baseline-model": models[candidate["source"]["model"]]}
         for candidate in candidates

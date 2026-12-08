@@ -227,40 +227,44 @@ def reconcile(session: Session, now: datetime) -> bool:
         return True
 
     pending = session.pending(pull) if pull else None
-    if pending:
-        session.finish(pending)
-        return True
-    if pull and (closed or session.closed_by_maintainer(pull)):
+    if pull and not pending and (closed or session.closed_by_maintainer(pull)):
         return settle("closed-by-maintainer", "cleanup")
     finals = final_sweeps(runs, pull) if pull else []
     latest = newest(finals) if finals else None
-    attempts = [
-        run for run in runs if run["event"] != "pull_request" and run["conclusion"] != "skipped"
-    ]
-    targeted = newest(attempts) if attempts else None
+    targeted = max(
+        (run for run in runs if run["event"] != "pull_request" and run["conclusion"] != "skipped"),
+        key=lambda run: run["created_at"],
+        default=None,
+    )
     if targeted and latest and targeted["created_at"] < latest["created_at"]:
         targeted = None
-    live = [run for run in runs if not terminal(run)]
-    stuck = next(
-        (run for run in (*live, latest, targeted) if run and no_capacity(session, run, now)), None
-    )
-    if stuck:
-        return settle(
-            "no-capacity", "final-sweep" if stuck["event"] == "pull_request" else "targeted"
+    if not pending:
+        live = [run for run in runs if not terminal(run)]
+        stuck = next(
+            (run for run in (*live, latest, targeted) if run and no_capacity(session, run, now)),
+            None,
         )
-    if live:
-        raise PendingCleanup("Owned work is still running; retained for the next recovery pass")
-    if pull and pull["state"] == "open":
-        if due := due_rerun(session, pull, runs, now):
-            request_rerun(session, pull, due, "Reran failed jobs at the requested time")
-        for run in (latest, targeted):
-            if (
-                run
-                and run["conclusion"] == "cancelled"
-                and now - utc(run["updated_at"]) < timedelta(seconds=RERUN_GIVE_UP_SECONDS)
-            ):
-                await_rerun(session, pull, run, now)
-    if latest and terminal(latest) and latest["conclusion"] == "success":
+        if stuck:
+            return settle(
+                "no-capacity", "final-sweep" if stuck["event"] == "pull_request" else "targeted"
+            )
+        if live:
+            raise PendingCleanup("Owned work is still running; retained for the next recovery pass")
+        if pull and pull["state"] == "open":
+            if due := due_rerun(session, pull, runs, now):
+                request_rerun(session, pull, due, "Reran failed jobs at the requested time")
+            for run in (latest, targeted):
+                if (
+                    run
+                    and run["conclusion"] == "cancelled"
+                    and now - utc(run["updated_at"]) < timedelta(seconds=RERUN_GIVE_UP_SECONDS)
+                ):
+                    await_rerun(session, pull, run, now)
+    validated = bool(latest and terminal(latest) and latest["conclusion"] == "success")
+    if pending:
+        session.finish(pending)
+        return True
+    if validated:
         try:
             session.validation(latest)
         except ListingUnavailable as error:
@@ -291,8 +295,8 @@ def read_claims(repository: str, target: str | None) -> list[Ownership] | None:
 
 def read_owners(
     repository: str, target: str | None, claimed: list[Ownership] | None
-) -> tuple[list[tuple[Ownership, dict | None]], dict[int, dict], list[Ownership]]:
-    """Return the ownerships to reconcile, their planner runs and those whose run is unreadable.
+) -> tuple[list[tuple[Ownership, dict | None]], dict[int, dict]]:
+    """Return the ownerships to reconcile and the trusted planner runs their artifacts named.
 
     Each ownership comes with its artifact, or None for a family claim. A wake for ``target``
     reads only its planner's artifact and keeps only its ownership. Raises if the artifacts are
@@ -335,15 +339,7 @@ def read_owners(
         owners.append((owner, artifact))
     if target:
         owners = [pair for pair in owners if target in (owned.id for owned in pair[0].candidates)]
-    unreadable = []
-    for owner, _ in owners:
-        if owner.run_id in parents:
-            continue
-        try:
-            parents[owner.run_id] = github.read(repository, f"actions/runs/{owner.run_id}")
-        except STATE_ERRORS:
-            unreadable.append(owner)
-    return [pair for pair in owners if pair[0].run_id in parents], parents, unreadable
+    return owners, parents
 
 
 def reconcile_owned(
@@ -351,27 +347,33 @@ def reconcile_owned(
     target: str | None,
     owners: list[tuple[Ownership, dict | None]],
     parents: dict[int, dict],
-    unreadable: list[Ownership],
     now: datetime,
 ) -> tuple[dict[tuple[int, str], bool], set[str], set[str], list[tuple[Session, dict]]]:
     """Reconcile each owned candidate, newest planner first, and report how the pass went.
 
-    Returns whether each (planner run, candidate) is settled, the families still blocked, the
-    candidates with live work, and the sessions approved to resume with their PRs. Candidates
-    of ``unreadable`` ownerships stay blocked and live.
+    First reads each claim's planner run into ``parents``; the candidates of one that cannot be
+    read stay blocked and live. Returns whether each (planner run, candidate) is settled, the
+    families still blocked, the candidates with live work, and the sessions approved to resume
+    with their PRs.
     """
     results: dict[tuple[int, str], bool] = {}
     blocked: set[str] = set()
     live: set[str] = set()
-    for owner in unreadable:
-        for candidate in owner.candidates:
-            if target and candidate.id != target:
-                continue
-            results[(owner.run_id, candidate.id)] = False
-            blocked.add(candidate.family)
-            live.add(candidate.id)
-            status = "needs inspection / 需要检查 (state unavailable or invalid)"
-            summarize(repository, candidate, owner.run_id, status)
+    for owner, _ in owners:
+        if owner.run_id in parents:
+            continue
+        try:
+            parents[owner.run_id] = github.read(repository, f"actions/runs/{owner.run_id}")
+        except STATE_ERRORS:
+            for candidate in owner.candidates:
+                if target and candidate.id != target:
+                    continue
+                results[(owner.run_id, candidate.id)] = False
+                blocked.add(candidate.family)
+                live.add(candidate.id)
+                status = "needs inspection / 需要检查 (state unavailable or invalid)"
+                summarize(repository, candidate, owner.run_id, status)
+    owners = [pair for pair in owners if pair[0].run_id in parents]
     if not all(trusted_planner(parent) for parent in parents.values()):
         raise VerificationError("Untrusted ownership parent")
     approved: list[tuple[Session, dict]] = []
@@ -538,10 +540,8 @@ def recover(max_sessions: int, target: str | None = None) -> None:
         print(f"Klaud: candidate {target} holds no family claim; nothing to recover.")
         if not deferred:
             return
-    owners, parents, unreadable = read_owners(repository, target, claimed)
-    results, blocked, live, approved = reconcile_owned(
-        repository, target, owners, parents, unreadable, now
-    )
+    owners, parents = read_owners(repository, target, claimed)
+    results, blocked, live, approved = reconcile_owned(repository, target, owners, parents, now)
     listed, planners, running = None, set(), 0
     try:
         if approved or deferred or not target:

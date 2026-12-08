@@ -140,8 +140,9 @@ def latest_next(session: Session, pull: dict) -> Prose | None:
     attempts = attempt_comments(session, pull)
     if not attempts:
         return None
+    latest = max(attempts, key=lambda c: c["id"])
     try:
-        value = hidden(max(attempts, key=lambda c: c["id"]))
+        value = hidden(latest)
         return Prose.model_validate(value.get("record", value)["next"])
     except (ValueError, KeyError, TypeError, IndexError, AttributeError):
         return None
