@@ -39,11 +39,10 @@ if [[ "$TILERT_ROLE" == decode && -n "${BOOTSTRAP_TORCH:-}" ]]; then
 fi
 
 # Every role but the frontend runs the exact wheel that was tested and signed off for this
-# recipe: download it, check its sha256, then use that file.
-# TODO(0.2.2): pin the sha256 of the public tilert 0.2.2 wheel when it ships; until then the
-# check below fails on purpose, so no run can start against an unpinned wheel.
+# recipe: download it, check its sha256, then use that file. A version without a pinned sha256
+# here does not start.
 declare -A TILERT_WHEEL_SHA256=(
-    [0.2.2]=TODO(0.2.2)
+    [0.2.2]=62a5e60fed681847b41cdc291283bdbae21649330b1010935453fda7554977e4
 )
 if [[ "$TILERT_ROLE" != frontend ]]; then
     want_sha=${TILERT_WHEEL_SHA256[$TILERT_VERSION]:-}
@@ -82,6 +81,12 @@ elif [[ "$TILERT_ROLE" == decode ]]; then
     # The tilert release carries the serving layer (PD code, its engine API and the Dynamo
     # worker registration of the decode fronts).
     pip_retry install --quiet --no-cache-dir "$tilert_wheel"
+fi
+
+# DYN_DISCOVERY_BACKEND=file (the recipe's one-line switch from etcd): every Dynamo process
+# shares the DYN_FILE_KV directory, so make sure it exists before any of them starts.
+if [[ "${DYN_DISCOVERY_BACKEND:-}" == file && -n "${DYN_FILE_KV:-}" ]]; then
+    mkdir -p "$DYN_FILE_KV"
 fi
 
 # srt-slurm starts the decode server as `python -m ...`; the CUDA runtime decode image has
