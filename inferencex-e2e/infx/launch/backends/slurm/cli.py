@@ -286,6 +286,19 @@ def observe(job: Job) -> JobStatus:
     )
 
 
+def node_count(nodes: str | None) -> int:
+    """How many hosts a Slurm node list names; 0 when it names none or cannot be expanded."""
+    if not nodes:
+        return 0
+    return len(_query(["scontrol", "show", "hostnames", nodes]).split())
+
+
+def step_accounting(job: Job) -> str:
+    """``sacct`` rows of every step of ``job``: raw id, name, start and end in epoch seconds."""
+    env = {**os.environ, "SLURM_TIME_FORMAT": "%s"}
+    return _query(["sacct", "-n", "-P", "-j", job.id, "--format=JobIDRaw,JobName,Start,End"], env)
+
+
 def job_status(state: str, exit_code: str) -> JobStatus:
     """Only ``COMPLETED`` with ``0:0`` succeeds; any other state after the job ran failed.
 

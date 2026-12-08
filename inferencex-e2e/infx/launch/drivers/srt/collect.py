@@ -7,11 +7,12 @@ from __future__ import annotations
 
 import contextlib
 import importlib.util
+import json
 import os
 import shutil
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -346,6 +347,10 @@ def collect(
             except ArtifactError as error:
                 event.error(error)
                 rc = rc or 1
+            if request.is_agentic:
+                record_host_memory(
+                    run, job, run.workspace.glob(f"{request.result_filename}_conc*.json")
+                )
         if request.run_eval or request.eval_only:
             copy_al_gate_result(logs, run.workspace, request.result_filename)
             try:
@@ -357,6 +362,22 @@ def collect(
                 rc = rc or _write_eval_meta(run)
         cleanup_outputs(checkout.root)
     return rc
+
+
+def record_host_memory(run: SrtRun, job: Job, results: Iterable[Path]) -> None:
+    """Add what the serving steps measurably used to each AgentX result.
+
+    A job that was not sampled keeps its results unchanged; pricing then reads the declared pools.
+    """
+    use = run.backend.host_use(job)
+    if use is None:
+        print(f"WARNING: no host memory samples for job {job.id}", file=sys.stderr)
+        return
+    fields = use.result_fields()
+    for path in results:
+        if path.is_file():
+            path.write_text(json.dumps({**json.loads(path.read_text()), **fields}, indent=2))
+    print(f"Job {job.id} serving steps used {fields}", flush=True)
 
 
 def _write_eval_meta(run: SrtRun) -> int:

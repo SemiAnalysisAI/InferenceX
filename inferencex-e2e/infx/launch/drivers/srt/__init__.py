@@ -233,6 +233,8 @@ def follow_single_node(
     with run.life.event.stage("collect"):
         logs = run.backend.fetch_outputs(job, fetched) / "logs"
         rc = finalize(logs, job.id, status)
+        if run.request.is_agentic and not run.request.eval_only:
+            collect.record_host_memory(run, job, [logs / f"{run.request.result_filename}.json"])
     return rc or int(not status.succeeded)
 
 

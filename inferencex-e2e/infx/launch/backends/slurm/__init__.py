@@ -32,7 +32,7 @@ from infx.launch.backends.base import (
     JobState,
     JobStatus,
 )
-from infx.launch.backends.slurm import cli
+from infx.launch.backends.slurm import cli, host_memory
 from infx.launch.backends.slurm.squash import (
     ensure_image,
     registry_reference,
@@ -161,7 +161,32 @@ class SlurmBackend(Backend):
         else:
             with event.stage("run"):
                 cli.wait_for_log(job, job.log)
-                cli.follow_log(job, job.log)
+                sampler = self._sample_host_memory(job)
+                try:
+                    cli.follow_log(job, job.log)
+                finally:
+                    if sampler is not None:
+                        host_memory.stop(sampler)
+
+    def _sample_host_memory(self, job: SlurmJob) -> subprocess.Popen[bytes] | None:
+        """Sample the running job's step cgroups into its outputs; None when it cannot."""
+        nodes = cli.node_count(cli.observe(job).nodes)
+        if job.outputs is None or not nodes:
+            return None
+        try:
+            return host_memory.start(job.id, nodes, job.outputs / host_memory.SAMPLES_FILE)
+        except OSError as error:
+            print(f"WARNING: host memory sampling did not start: {error}", file=sys.stderr)
+            return None
+
+    def host_use(self, job: Job) -> host_memory.HostUse | None:
+        """Host memory and local disk the job's serving steps used during its benchmark."""
+        job = _slurm_job(job)
+        if job.outputs is None:
+            return None
+        return host_memory.host_use(
+            job.outputs / host_memory.SAMPLES_FILE, cli.step_accounting(job), job.id
+        )
 
     @override
     def state(self, job: Job) -> JobStatus:
