@@ -87,12 +87,7 @@ def _reference(
 
 
 def resolve(
-    repo: str,
-    event_name: str,
-    event: dict[str, Any],
-    actor: str,
-    scoped_head_sha: str,
-    token: str,
+    repo: str, event_name: str, event: dict[str, Any], actor: str, scoped_head_sha: str, token: str
 ) -> dict[str, str]:
     """Decide whether an event is a trusted sign-off request and return the workflow outputs.
 

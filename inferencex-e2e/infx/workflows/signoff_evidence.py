@@ -375,6 +375,63 @@ def _regressions(label: str, old: dict, new: dict) -> list[dict]:
     return worse
 
 
+def _measured(point: dict, table: dict[tuple, dict]) -> dict:
+    """Return a generated point's summary with its measurement from table, if any."""
+    item = _point(point)
+    row = table.get((item["recipe_fingerprint"], item["conc"]))
+    return item | {"measured": row and _measurement(row)}
+
+
+def _change_report(change: dict, head: dict, before: dict, after: dict) -> dict[str, Any]:
+    """Report one config key's added and removed points against the measured head frontier."""
+    head_points = [
+        _measured(point, after) for point in head.get(change["config-key"], ({}, []))[0].values()
+    ]
+    added = [_measured(point, after) for point in change["added"]]
+    covers = [
+        other["measured"] | {"label": other["label"]} for other in head_points if other["measured"]
+    ]
+    removed = []
+    for point in change["removed"]:
+        item = _measured(point, before)
+        if item["measured"]:
+            item["dominated_by"] = _cover(item["measured"], covers)
+        removed.append(item)
+    added_labels = {item["label"] for item in added}
+    replaced = {item["label"]: item for item in added if item["measured"]}
+    dropped = [item for item in removed if item["label"] not in added_labels]
+    retuned = [
+        (item["label"], item["measured"], replaced[item["label"]]["measured"])
+        for item in removed
+        if item["measured"] and item["label"] in replaced
+    ]
+    deltas = [
+        {"label": label}
+        | {
+            f"{metric}_pct": _pct(old.get(metric), new.get(metric))
+            for metric in ("tput_per_gpu", "mean_intvty", *published_metrics.X_AXES)
+        }
+        for label, old, new in retuned
+    ]
+    return {
+        "config-key": change["config-key"],
+        "base-points": change["base-points"],
+        "head-points": change["head-points"],
+        "added": added,
+        "removed": removed,
+        "undominated_removed": [
+            item["label"] for item in dropped if item["measured"] and not item.get("dominated_by")
+        ],
+        "unmeasured_removed": [item["label"] for item in dropped if not item["measured"]],
+        "retuned_deltas": deltas,
+        "regressions": [
+            regression
+            for label, old, new in retuned
+            for regression in _regressions(label, old, new)
+        ],
+    }
+
+
 def points_diff(base: dict, head: dict, ingested: list[Any], new_run: list[Any]) -> list[dict]:
     """Added and removed generated points per config key, with measurements and dominance.
 
@@ -388,67 +445,7 @@ def points_diff(base: dict, head: dict, ingested: list[Any], new_run: list[Any])
 
     before = latest_measured(ingested)
     after = {**before, **latest_measured(new_run)}
-
-    def measured(point: dict, table: dict[tuple, dict]) -> dict:
-        item = _point(point)
-        row = table.get((item["recipe_fingerprint"], item["conc"]))
-        return item | {"measured": row and _measurement(row)}
-
-    report = []
-    for change in compare(base, head):
-        head_points = [
-            measured(point, after) for point in head.get(change["config-key"], ({}, []))[0].values()
-        ]
-        added = [measured(point, after) for point in change["added"]]
-        covers = [
-            other["measured"] | {"label": other["label"]}
-            for other in head_points
-            if other["measured"]
-        ]
-        removed = []
-        for point in change["removed"]:
-            item = measured(point, before)
-            if item["measured"]:
-                item["dominated_by"] = _cover(item["measured"], covers)
-            removed.append(item)
-        added_labels = {item["label"] for item in added}
-        replaced = {item["label"]: item for item in added if item["measured"]}
-        dropped = [item for item in removed if item["label"] not in added_labels]
-        retuned = [
-            (item["label"], item["measured"], replaced[item["label"]]["measured"])
-            for item in removed
-            if item["measured"] and item["label"] in replaced
-        ]
-        deltas = [
-            {"label": label}
-            | {
-                f"{metric}_pct": _pct(old.get(metric), new.get(metric))
-                for metric in ("tput_per_gpu", "mean_intvty", *published_metrics.X_AXES)
-            }
-            for label, old, new in retuned
-        ]
-        report.append(
-            {
-                "config-key": change["config-key"],
-                "base-points": change["base-points"],
-                "head-points": change["head-points"],
-                "added": added,
-                "removed": removed,
-                "undominated_removed": [
-                    item["label"]
-                    for item in dropped
-                    if item["measured"] and not item.get("dominated_by")
-                ],
-                "unmeasured_removed": [item["label"] for item in dropped if not item["measured"]],
-                "retuned_deltas": deltas,
-                "regressions": [
-                    regression
-                    for label, old, new in retuned
-                    for regression in _regressions(label, old, new)
-                ],
-            }
-        )
-    return report
+    return [_change_report(change, head, before, after) for change in compare(base, head)]
 
 
 def changed_models(base: dict, head: dict) -> list[tuple[str, str]]:

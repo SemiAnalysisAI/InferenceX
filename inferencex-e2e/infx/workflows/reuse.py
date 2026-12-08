@@ -233,62 +233,62 @@ def resolve_reusable_run(
     return run
 
 
-def decide(args: argparse.Namespace, token: str, incompatible_labels: set[str]) -> dict[str, str]:
-    """Return the reuse outputs for the workflow event described by the CLI arguments."""
+def _pull_request_outputs(
+    args: argparse.Namespace, token: str, incompatible_labels: set[str]
+) -> dict[str, str]:
+    """Return the reuse gate outputs for a pull_request event."""
     command = args.pinned_run_command
-
-    def authorization(pr_number: int) -> tuple[bool, int | None]:
-        """Return whether pr_number has an allowed reuse command, and the run it pins."""
-        return find_reuse_authorization(args.repo, pr_number, token, command)
-
-    def source_run(pr_number: int, pr: dict[str, Any], pinned_run_id: int | None) -> dict:
-        """Select and validate the reuse source run of pr_number."""
-        return resolve_reusable_run(
+    if args.event_action != "synchronize":
+        return result(
+            enabled=False,
+            reason=f"pull_request action {args.event_action or 'unknown'} is not synchronize",
+        )
+    if args.pr_number is None:
+        raise RuntimeError("--pr-number is required for pull_request synchronize")
+    authorized, pinned_run_id = find_reuse_authorization(args.repo, args.pr_number, token, command)
+    # The selected run lets video-reuse-check validate it against this head's plan.
+    source: dict[str, str] = {}
+    if authorized:
+        pr = github.api(args.repo, f"/pulls/{args.pr_number}", token)
+        run = resolve_reusable_run(
             args.repo,
             args.workflow_id,
-            pr_number,
+            args.pr_number,
             pr,
             token,
             pinned_run_id,
             incompatible_labels=incompatible_labels,
             command=command,
         )
+        source = {
+            "source_run_id": str(run["id"]),
+            "source_run_attempt": str(run.get("run_attempt") or "1"),
+            "source_head_sha": source_head_sha(args.repo, run, token),
+        }
+    return result(
+        enabled=False,
+        skip_pr_sweep=authorized,
+        reason=f"PR #{args.pr_number} has {'' if authorized else 'no '}{command} authorization",
+        source_pr_number=str(args.pr_number),
+        **source,
+    )
 
-    if args.event_name == "pull_request":
-        if args.event_action != "synchronize":
-            return result(
-                enabled=False,
-                reason=f"pull_request action {args.event_action or 'unknown'} is not synchronize",
-            )
-        if args.pr_number is None:
-            raise RuntimeError("--pr-number is required for pull_request synchronize")
-        authorized, pinned_run_id = authorization(args.pr_number)
-        # The selected run lets video-reuse-check validate it against this head's plan.
-        source: dict[str, str] = {}
-        if authorized:
-            pr = github.api(args.repo, f"/pulls/{args.pr_number}", token)
-            run = source_run(args.pr_number, pr, pinned_run_id)
-            source = {
-                "source_run_id": str(run["id"]),
-                "source_run_attempt": str(run.get("run_attempt") or "1"),
-                "source_head_sha": source_head_sha(args.repo, run, token),
-            }
-        return result(
-            enabled=False,
-            skip_pr_sweep=authorized,
-            reason=f"PR #{args.pr_number} has {'' if authorized else 'no '}{command} authorization",
-            source_pr_number=str(args.pr_number),
-            **source,
-        )
 
-    if args.event_name != "push" or args.ref != "refs/heads/main":
-        return result(enabled=False, reason="not a push to main")
+def _push_outputs(
+    args: argparse.Namespace, token: str, incompatible_labels: set[str]
+) -> dict[str, str]:
+    """Return the merge ingest outputs for a push of a merge commit to main."""
+    command = args.pinned_run_command
     pulls = github.api(args.repo, f"/commits/{args.commit_sha}/pulls", token)
     if not isinstance(pulls, list) or len(pulls) == 0:
         return result(enabled=False, reason="no associated pull request")
     if len(pulls) > 1:
         numbers = [int(pr["number"]) for pr in pulls if pr.get("number")]
-        authorized_prs = [number for number in numbers if authorization(number)[0]]
+        authorized_prs = [
+            number
+            for number in numbers
+            if find_reuse_authorization(args.repo, number, token, command)[0]
+        ]
         if authorized_prs:
             raise RuntimeError(
                 f"Commit {args.commit_sha} maps to multiple PRs "
@@ -299,7 +299,7 @@ def decide(args: argparse.Namespace, token: str, incompatible_labels: set[str]) 
         return result(enabled=False, reason="multiple associated pull requests")
 
     pr_number = int(pulls[0]["number"])
-    authorized, pinned_run_id = authorization(pr_number)
+    authorized, pinned_run_id = find_reuse_authorization(args.repo, pr_number, token, command)
     if not authorized:
         return result(
             enabled=False,
@@ -309,7 +309,16 @@ def decide(args: argparse.Namespace, token: str, incompatible_labels: set[str]) 
     pr = github.api(args.repo, f"/pulls/{pr_number}", token)
     if not pr.get("merged_at"):
         raise RuntimeError(f"PR #{pr_number} is not marked as merged.")
-    run = source_run(pr_number, pr, pinned_run_id)
+    run = resolve_reusable_run(
+        args.repo,
+        args.workflow_id,
+        pr_number,
+        pr,
+        token,
+        pinned_run_id,
+        incompatible_labels=incompatible_labels,
+        command=command,
+    )
     run_id = int(run["id"])
     head_sha = source_head_sha(args.repo, run, token)
     if head_sha in pr_commit_shas(args.repo, pr_number, token):
@@ -325,6 +334,15 @@ def decide(args: argparse.Namespace, token: str, incompatible_labels: set[str]) 
         source_pr_number=str(source_pr or ""),
         source_head_sha=head_sha,
     )
+
+
+def decide(args: argparse.Namespace, token: str, incompatible_labels: set[str]) -> dict[str, str]:
+    """Return the reuse outputs for the workflow event described by the CLI arguments."""
+    if args.event_name == "pull_request":
+        return _pull_request_outputs(args, token, incompatible_labels)
+    if args.event_name != "push" or args.ref != "refs/heads/main":
+        return result(enabled=False, reason="not a push to main")
+    return _push_outputs(args, token, incompatible_labels)
 
 
 def main() -> int:

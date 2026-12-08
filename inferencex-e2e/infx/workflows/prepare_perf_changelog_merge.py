@@ -116,6 +116,37 @@ def canonicalize_appended_links(
     return result
 
 
+def _with_corrections(
+    main_raw: bytes,
+    main_entries: list[dict[str, Any]],
+    base_entries: list[dict[str, Any]],
+    pr_entries: list[dict[str, Any]],
+) -> bytes:
+    """Apply the PR's pr-link corrections of base entries to main's bytes."""
+    main_spans = entry_spans(main_raw, main_entries)
+    blocks = []
+    for index, (base_entry, pr_entry) in enumerate(zip(base_entries, pr_entries, strict=False)):
+        if base_entry == pr_entry:
+            continue
+        if index >= len(main_entries):
+            raise ChangelogValidationError(f"main is missing corrected entry {index + 1}")
+        main_entry = main_entries[index]
+        if without_pr_link(main_entry) != without_pr_link(base_entry):
+            raise ChangelogValidationError(
+                f"main changed corrected entry {index + 1}; resolve manually"
+            )
+        desired_link = str(pr_entry.get("pr-link") or "")
+        main_link = str(main_entry.get("pr-link") or "")
+        if main_link == desired_link:
+            continue
+        if main_link != str(base_entry.get("pr-link") or ""):
+            raise ChangelogValidationError(f"main has a conflicting pr-link for entry {index + 1}")
+        blocks.append(relinked(main_raw, main_spans[index], desired_link))
+    if not blocks:
+        raise ChangelogValidationError("the PR's pr-link corrections are already present on main")
+    return splice(main_raw, blocks)
+
+
 def resolve_conflict_bytes(
     base_raw: bytes, pr_raw: bytes, main_raw: bytes, pr_number: int, repo: str
 ) -> bytes:
@@ -145,32 +176,7 @@ def resolve_conflict_bytes(
         separator = b"" if main_raw.endswith(b"\n\n") else b"\n"
         result = main_raw + separator + b"\n".join(contribution_blocks)
     elif corrections:
-        main_spans = entry_spans(main_raw, main_entries)
-        blocks = []
-        for index, (base_entry, pr_entry) in enumerate(zip(base_entries, pr_entries, strict=False)):
-            if base_entry == pr_entry:
-                continue
-            if index >= len(main_entries):
-                raise ChangelogValidationError(f"main is missing corrected entry {index + 1}")
-            main_entry = main_entries[index]
-            if without_pr_link(main_entry) != without_pr_link(base_entry):
-                raise ChangelogValidationError(
-                    f"main changed corrected entry {index + 1}; resolve manually"
-                )
-            desired_link = str(pr_entry.get("pr-link") or "")
-            main_link = str(main_entry.get("pr-link") or "")
-            if main_link == desired_link:
-                continue
-            if main_link != str(base_entry.get("pr-link") or ""):
-                raise ChangelogValidationError(
-                    f"main has a conflicting pr-link for entry {index + 1}"
-                )
-            blocks.append(relinked(main_raw, main_spans[index], desired_link))
-        if not blocks:
-            raise ChangelogValidationError(
-                "the PR's pr-link corrections are already present on main"
-            )
-        result = splice(main_raw, blocks)
+        result = _with_corrections(main_raw, main_entries, base_entries, pr_entries)
     else:
         raise ChangelogValidationError(
             "the PR has no appended entry or pr-link correction to preserve"

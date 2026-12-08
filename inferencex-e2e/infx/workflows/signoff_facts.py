@@ -365,7 +365,8 @@ def _series_args(command: argparse.ArgumentParser) -> None:
         command.add_argument("--" + field.replace("_", "-"), required=True)
 
 
-def main(argv: list[str] | None = None) -> None:
+def _parser() -> argparse.ArgumentParser:
+    """Return the parser of every subcommand."""
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
 
@@ -402,7 +403,12 @@ def main(argv: list[str] | None = None) -> None:
     al.add_argument("--draft-sample-method")
     al.add_argument("--verify", choices=("standard", "block", "relaxed"))
     al.add_argument("--pinned", type=float, help="value set in the recipe")
+    return parser
 
+
+def main(argv: list[str] | None = None) -> None:
+    """Run one subcommand and print its JSON report, or write the full report to --out."""
+    parser = _parser()
     args = parser.parse_args(argv)
     if args.command == "report":
         report: Any = build_report(args.repo, args.pr, args.sha, args.base_ref, args.as_of)

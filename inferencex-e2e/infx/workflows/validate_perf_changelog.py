@@ -161,65 +161,68 @@ def compare_entries(
     return additions, corrections
 
 
+def _validate_appended_bytes(base_raw: bytes, head_raw: bytes, additions: int) -> None:
+    """Require head to be base plus additions entries, each after exactly one empty line."""
+    if not head_raw.startswith(base_raw):
+        raise ChangelogValidationError(
+            "appended entries changed historical perf-changelog.yaml bytes; "
+            "restore the base file byte-for-byte and append at the end"
+        )
+    suffix = head_raw[len(base_raw) :]
+    expected_start = b"- config-keys:" if base_raw.endswith(b"\n\n") else b"\n- config-keys:"
+    if not suffix.startswith(expected_start):
+        raise ChangelogValidationError(
+            "new changelog entries must be separated from history by one "
+            "empty line and appended at the end"
+        )
+    appended_starts = [match.start() for match in ENTRY_START.finditer(head_raw)][-additions:]
+    for start in appended_starts[1:]:
+        prefix = head_raw[:start]
+        if not prefix.endswith(b"\n\n") or prefix.endswith(b"\n\n\n"):
+            raise ChangelogValidationError(
+                "appended changelog entries must have exactly one empty separator line"
+            )
+    if re.search(rb"\n *\n\Z", head_raw):
+        raise ChangelogValidationError(
+            "the final appended changelog entry must end with one newline"
+        )
+
+
+def _validate_corrected_bytes(base_raw: bytes, head_raw: bytes, corrections: int) -> None:
+    """Require head to differ from base in exactly the corrected pr-link lines."""
+    base_lines = base_raw.splitlines(keepends=True)
+    head_lines = head_raw.splitlines(keepends=True)
+    if len(base_lines) != len(head_lines):
+        raise ChangelogValidationError("pr-link corrections may not add or delete lines")
+    changed = 0
+    for line_number, (base_line, head_line) in enumerate(
+        zip(base_lines, head_lines, strict=True), start=1
+    ):
+        if base_line == head_line:
+            continue
+        changed += 1
+        if not (
+            base_line.startswith(b"  pr-link:")
+            and head_line.startswith(b"  pr-link:")
+            and base_line.endswith(b"\n")
+            and head_line.endswith(b"\n")
+        ):
+            raise ChangelogValidationError(
+                f"historical bytes changed outside a pr-link line at line {line_number}"
+            )
+    if changed != corrections:
+        raise ChangelogValidationError(
+            f"expected {corrections} changed pr-link line(s), found {changed}"
+        )
+
+
 def validate_raw_change(base_raw: bytes, head_raw: bytes, additions: int, corrections: int) -> None:
     """Require historical bytes to remain exact outside explicit link fixes."""
     if additions:
-        if not head_raw.startswith(base_raw):
-            raise ChangelogValidationError(
-                "appended entries changed historical perf-changelog.yaml bytes; "
-                "restore the base file byte-for-byte and append at the end"
-            )
-
-        suffix = head_raw[len(base_raw) :]
-        expected_start = b"- config-keys:" if base_raw.endswith(b"\n\n") else b"\n- config-keys:"
-        if not suffix.startswith(expected_start):
-            raise ChangelogValidationError(
-                "new changelog entries must be separated from history by one "
-                "empty line and appended at the end"
-            )
-        appended_starts = [match.start() for match in ENTRY_START.finditer(head_raw)][-additions:]
-        for start in appended_starts[1:]:
-            prefix = head_raw[:start]
-            if not prefix.endswith(b"\n\n") or prefix.endswith(b"\n\n\n"):
-                raise ChangelogValidationError(
-                    "appended changelog entries must have exactly one empty separator line"
-                )
-        if re.search(rb"\n *\n\Z", head_raw):
-            raise ChangelogValidationError(
-                "the final appended changelog entry must end with one newline"
-            )
-        return
-
-    if corrections:
-        base_lines = base_raw.splitlines(keepends=True)
-        head_lines = head_raw.splitlines(keepends=True)
-        if len(base_lines) != len(head_lines):
-            raise ChangelogValidationError("pr-link corrections may not add or delete lines")
-
-        changed = 0
-        for line_number, (base_line, head_line) in enumerate(
-            zip(base_lines, head_lines, strict=True), start=1
-        ):
-            if base_line == head_line:
-                continue
-            changed += 1
-            if not (
-                base_line.startswith(b"  pr-link:")
-                and head_line.startswith(b"  pr-link:")
-                and base_line.endswith(b"\n")
-                and head_line.endswith(b"\n")
-            ):
-                raise ChangelogValidationError(
-                    f"historical bytes changed outside a pr-link line at line {line_number}"
-                )
-
-        if changed != corrections:
-            raise ChangelogValidationError(
-                f"expected {corrections} changed pr-link line(s), found {changed}"
-            )
-        return
-
-    if base_raw != head_raw:
+        _validate_appended_bytes(base_raw, head_raw, additions)
+    elif corrections:
+        _validate_corrected_bytes(base_raw, head_raw, corrections)
+    elif base_raw != head_raw:
         raise ChangelogValidationError(
             "changelog diff has no appended entry or pr-link correction; "
             "historical whitespace and formatting are immutable"

@@ -51,6 +51,28 @@ def warn_outside_pr(
     github.api(repo, f"/issues/{pr_number}/comments", token, method="POST", data={"body": body})
 
 
+def requested_run(
+    repo: str, pr_number: int, comment: dict[str, Any], comment_id: int, token: str
+) -> dict[str, Any]:
+    """Return the validated source run a reuse request comment asks for.
+
+    Raises RuntimeError naming why the request is rejected.
+    """
+    login = str((comment.get("user") or {}).get("login") or "")
+    if not login or not reuse.can_authorize_reuse(repo, login, token):
+        raise RuntimeError("Reuse requires a request from a user with write access.")
+    matched, pinned_run_id = reuse.parse_reuse_command(str(comment.get("body") or ""))
+    if not matched:
+        raise RuntimeError("Usage: /use <run_id> or /reuse-sweep-run [run_id]")
+    selected, _ = reuse.find_reuse_request(repo, pr_number, token, "/reuse-sweep-run")
+    if selected is None or selected.get("id") != comment_id:
+        raise RuntimeError("A newer reuse request supersedes this comment.")
+    pr = github.api(repo, f"/pulls/{pr_number}", token)
+    if pr.get("state") != "open":
+        raise RuntimeError(f"PR #{pr_number} is not open.")
+    return reuse.resolve_reusable_run(repo, "run-sweep.yml", pr_number, pr, token, pinned_run_id)
+
+
 def acknowledge(repo: str, event: dict[str, Any], token: str) -> int:
     """React to a reuse command comment on a PR and report whether it was accepted.
 
@@ -78,24 +100,11 @@ def acknowledge(repo: str, event: dict[str, Any], token: str) -> int:
     if edited(comment, event["comment"]):
         return 0
     react(None)
-    body = str(comment.get("body") or "")
-    if not command_pattern.search(body):
+    if not command_pattern.search(str(comment.get("body") or "")):
         return 0
 
     try:
-        login = str((comment.get("user") or {}).get("login") or "")
-        if not login or not reuse.can_authorize_reuse(repo, login, token):
-            raise RuntimeError("Reuse requires a request from a user with write access.")
-        matched, pinned_run_id = reuse.parse_reuse_command(body)
-        if not matched:
-            raise RuntimeError("Usage: /use <run_id> or /reuse-sweep-run [run_id]")
-        selected, _ = reuse.find_reuse_request(repo, pr_number, token, "/reuse-sweep-run")
-        if selected is None or selected.get("id") != comment_id:
-            raise RuntimeError("A newer reuse request supersedes this comment.")
-        pr = github.api(repo, f"/pulls/{pr_number}", token)
-        if pr.get("state") != "open":
-            raise RuntimeError(f"PR #{pr_number} is not open.")
-        run = reuse.resolve_reusable_run(repo, "run-sweep.yml", pr_number, pr, token, pinned_run_id)
+        run = requested_run(repo, pr_number, comment, comment_id, token)
         head_sha = sweep_runs.source_head_sha(repo, run, token)
         outside_pr = head_sha not in sweep_runs.pr_commit_shas(repo, pr_number, token)
 

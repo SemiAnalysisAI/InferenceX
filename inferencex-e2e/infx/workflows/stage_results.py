@@ -139,6 +139,29 @@ def use_command(body: str) -> re.Match[str] | None:
     return re.fullmatch(rf"/use[{COMMAND_SPACE}]+([0-9]+)", body.strip(COMMAND_SPACE))
 
 
+def permission_denial(access: Any, actor: str) -> tuple[str, str] | None:
+    """Return the reason and the PR reply that deny actor staging, or None if access allows it.
+
+    Raises RuntimeError on a malformed permission response.
+    """
+    if not isinstance(access, dict) or any(
+        not isinstance(access.get(key), str) or not access[key]
+        for key in ("permission", "role_name")
+    ):
+        raise RuntimeError("Invalid repository permission response.")
+    permission, role = access["permission"], access["role_name"]
+    if all(value in reuse.REUSE_PERMISSIONS for value in (permission, role)):
+        return None
+    reason = (
+        f'@{actor} has repository permission "{permission}" and role "{role}"; '
+        "both must be write, maintain, or admin to stage results."
+    )
+    return reason, (
+        f'{reason}\n\n@{actor} 的仓库权限为 "{permission}"，角色为 "{role}"；'
+        "两者都必须是 write、maintain 或 admin 才能暂存结果。"
+    )
+
+
 def request(repo: str, event: dict[str, Any], token: str) -> dict[str, str] | None:
     """Validate a /stage-results comment event and return the staging outputs.
 
@@ -167,23 +190,10 @@ def request(repo: str, event: dict[str, Any], token: str) -> dict[str, str] | No
             "Unsupported /stage-results syntax",
             "Usage: `/stage-results` or `/stage-results <run-id>`.",
         )
-    access = github.api(repo, f"/collaborators/{actor}/permission", token)
-    if not isinstance(access, dict) or any(
-        not isinstance(access.get(key), str) or not access[key]
-        for key in ("permission", "role_name")
+    if denial := permission_denial(
+        github.api(repo, f"/collaborators/{actor}/permission", token), actor
     ):
-        raise RuntimeError("Invalid repository permission response.")
-    permission, role = access["permission"], access["role_name"]
-    if any(value not in {"admin", "maintain", "write"} for value in (permission, role)):
-        reason = (
-            f'@{actor} has repository permission "{permission}" and role "{role}"; '
-            "both must be write, maintain, or admin to stage results."
-        )
-        reject(
-            reason,
-            f'{reason}\n\n@{actor} 的仓库权限为 "{permission}"，角色为 "{role}"；'
-            "两者都必须是 write、maintain 或 admin 才能暂存结果。",
-        )
+        reject(*denial)
     pull = github.api(repo, f"/pulls/{pr_number}", token)
     labels = {label if isinstance(label, str) else label.get("name") for label in pull["labels"]}
     reuse_run_id = None
