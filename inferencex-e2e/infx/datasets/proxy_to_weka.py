@@ -26,11 +26,19 @@ session-scoped: first-seen hash gets 0, second 1, etc.
 from __future__ import annotations
 
 import argparse
+import itertools
 import json
 import re
 import sys
 from pathlib import Path
 from typing import Any
+
+BLOCK_SIZE = 64
+"""Tokens per proxy hash block. Partial trailing blocks make hash_token_count / len(hash_ids) unreliable."""
+MIN_CLI_FOR_HEADER_AS_TRUTH = (2, 1, 139)
+_SLUG_RE = re.compile(r"[^a-z0-9]+")
+
+Item = tuple[dict, float | None]
 
 
 def _dump_trace_inline_hash_ids(trace: dict, path: Path) -> None:
@@ -66,8 +74,7 @@ def _dump_trace_inline_hash_ids(trace: dict, path: Path) -> None:
 def parse_args() -> argparse.Namespace:
     """Parse the command line and return the input and output directories."""
     p = argparse.ArgumentParser(
-        description=__doc__,
-        formatter_class=argparse.RawDescriptionHelpFormatter,
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     p.add_argument(
         "--in-dir",
@@ -86,9 +93,6 @@ def parse_args() -> argparse.Namespace:
     return p.parse_args()
 
 
-_SLUG_RE = re.compile(r"[^a-z0-9]+")
-
-
 def slugify(label: str) -> str:
     """Return ``label`` lowercased with non-alphanumeric runs as underscores, or ``subagent`` if empty."""
     return _SLUG_RE.sub("_", label.lower()).strip("_") or "subagent"
@@ -96,12 +100,8 @@ def slugify(label: str) -> str:
 
 def load_session_rows(path: Path) -> list[dict]:
     """Read the JSONL rows at ``path`` and return them sorted by timestamp with exact duplicates dropped."""
-    rows: list[dict] = []
     with path.open() as f:
-        for line in f:
-            line = line.strip()
-            if line:
-                rows.append(json.loads(line))
+        rows = [json.loads(line) for line in f if line.strip()]
     rows.sort(key=lambda r: r["timestamp"])
 
     seen: set[tuple] = set()
@@ -115,15 +115,13 @@ def load_session_rows(path: Path) -> list[dict]:
             r.get("duration_ms"),
             r.get("agent_id") or "",
         )
-        if fp in seen:
-            continue
-        seen.add(fp)
-        deduped.append(r)
+        if fp not in seen:
+            seen.add(fp)
+            deduped.append(r)
     n_dropped = len(rows) - len(deduped)
     if n_dropped:
         print(
-            f"  dedup: dropped {n_dropped} exact-duplicate row(s) from {path.name}",
-            file=sys.stderr,
+            f"  dedup: dropped {n_dropped} exact-duplicate row(s) from {path.name}", file=sys.stderr
         )
     return deduped
 
@@ -135,15 +133,7 @@ def remap_hash(h: str, m: dict[str, int]) -> int:
     return m[h]
 
 
-def infer_block_size() -> int:
-    """Return the proxy's 64-token block size.
-
-    Partial trailing blocks make hash_token_count / len(hash_ids) unreliable.
-    """
-    return 64
-
-
-def effective_input_length(row: dict, block_size: int = 64) -> int:
+def effective_input_length(row: dict) -> int:
     """Replay only hashed tokens, excluding the synthetic unhashed tail.
 
     Prefer hash_token_count (which accounts for partial blocks), then hash
@@ -154,7 +144,7 @@ def effective_input_length(row: dict, block_size: int = 64) -> int:
         return hash_tok
     hashes = row.get("hash_ids") or []
     if hashes:
-        return len(hashes) * block_size
+        return len(hashes) * BLOCK_SIZE
     return (
         (row.get("input_tokens") or 0)
         + (row.get("cache_read_input_tokens") or 0)
@@ -162,11 +152,14 @@ def effective_input_length(row: dict, block_size: int = 64) -> int:
     )
 
 
-def build_normal_request(row: dict, hash_map: dict[str, int], think_time: float | None) -> dict:
-    """Inner subagent request — Normal type, per weka v1 spec."""
+def _end(row: dict) -> float:
+    """When ``row``'s request finished, in seconds from the session start."""
+    return row["t_sec"] + (row.get("duration_ms") or 0) / 1000.0
+
+
+def _measures(row: dict, hash_map: dict[str, int], think_time: float | None) -> dict:
+    """The weka request fields after ``t`` and ``type``, shared by both request kinds."""
     out = {
-        "t": row["t_sec"],
-        "type": "n",
         "model": row["model"],
         "in": effective_input_length(row),
         "out": row.get("output_tokens") or 0,
@@ -178,25 +171,17 @@ def build_normal_request(row: dict, hash_map: dict[str, int], think_time: float 
     return out
 
 
+def build_normal_request(row: dict, hash_map: dict[str, int], think_time: float | None) -> dict:
+    """Inner subagent request — Normal type, per weka v1 spec."""
+    return {"t": row["t_sec"], "type": "n", **_measures(row, hash_map, think_time)}
+
+
 def build_top_request(row: dict, hash_map: dict[str, int], think_time: float | None) -> dict:
     """Top-level main-agent request — Normal or Streaming."""
-    out = {
-        "t": row["t_sec"],
-        "model": row["model"],
-        "in": effective_input_length(row),
-        "out": row.get("output_tokens") or 0,
-        "hash_ids": [remap_hash(h, hash_map) for h in (row.get("hash_ids") or [])],
-        "api_time": (row.get("duration_ms") or 0) / 1000.0,
-    }
-    if think_time is not None:
-        out["think_time"] = think_time
-    if row.get("is_streaming"):
-        out["type"] = "s"
-        ttft_ms = row.get("ttft_ms")
-        if ttft_ms is not None:
-            out["ttft"] = ttft_ms / 1000.0
-    else:
-        out["type"] = "n"
+    out = {"t": row["t_sec"], **_measures(row, hash_map, think_time)}
+    out["type"] = "s" if row.get("is_streaming") else "n"
+    if row.get("is_streaming") and row.get("ttft_ms") is not None:
+        out["ttft"] = row["ttft_ms"] / 1000.0
     return out
 
 
@@ -207,19 +192,8 @@ def compute_think_times(rows: list[dict]) -> list[float | None]:
     timestamps are millisecond-precise; minor reorderings within the
     same millisecond can produce small negatives).
     """
-    out: list[float | None] = []
-    prev_end: float | None = None
-    for r in rows:
-        if prev_end is None:
-            out.append(None)
-        else:
-            gap = r["t_sec"] - prev_end
-            out.append(max(0.0, gap))
-        prev_end = r["t_sec"] + (r.get("duration_ms") or 0) / 1000.0
-    return out
-
-
-MIN_CLI_FOR_HEADER_AS_TRUTH = (2, 1, 139)
+    gaps = [max(0.0, row["t_sec"] - _end(prev)) for prev, row in itertools.pairwise(rows)]
+    return [None, *gaps] if rows else []
 
 
 def _parse_cli_version(s: str | None) -> tuple[int, int, int] | None:
@@ -269,23 +243,13 @@ def _id_group_key(row: dict) -> str | None:
 
 
 def build_subagent_entry(
-    label: str,
-    instance_idx: int,
-    items: list[tuple[dict, float | None]],
-    hash_map: dict[str, int],
+    label: str, instance_idx: int, items: list[Item], hash_map: dict[str, int]
 ) -> dict:
     """Return the weka sub-agent entry for one ``label`` instance built from its rows and think times."""
     inner = [build_normal_request(row, hash_map, tt) for row, tt in items]
     first_row = items[0][0]
-    last_row = items[-1][0]
-    end_t = last_row["t_sec"] + (last_row.get("duration_ms") or 0) / 1000.0
-    duration_ms = round((end_t - first_row["t_sec"]) * 1000)
-    total_tokens = sum(r["in"] + r["out"] for r in inner)
-    models = sorted({row["model"] for row, _ in items})
-    cc_agent_id = first_row.get("agent_id")
-    thread_id = first_row.get("thread_id")
     agent_id = f"{slugify(label)}_{instance_idx:03d}"
-    suffix = cc_agent_id or thread_id
+    suffix = first_row.get("agent_id") or first_row.get("thread_id")
     if suffix:
         agent_id = f"{agent_id}_{suffix[-8:]}"
     return {
@@ -293,33 +257,19 @@ def build_subagent_entry(
         "type": "subagent",
         "agent_id": agent_id,
         "subagent_type": label,
-        "duration_ms": duration_ms,
-        "total_tokens": total_tokens,
+        "duration_ms": round((_end(items[-1][0]) - first_row["t_sec"]) * 1000),
+        "total_tokens": sum(r["in"] + r["out"] for r in inner),
         "tool_use_count": None,
         "status": "completed",
         "requests": inner,
-        "models": models,
+        "models": sorted({row["model"] for row, _ in items}),
     }
 
 
-def session_to_weka(session_id: str, rows: list[dict]) -> dict:
-    """Convert one session's proxy ``rows`` into a weka trace dict for ``session_id``."""
-    if not rows:
-        return {
-            "id": session_id,
-            "models": [],
-            "block_size": 64,
-            "hash_id_scope": "local",
-            "requests": [],
-        }
-
-    n_demoted = 0
-    demoted_rows: list[dict] = []
-    for r in rows:
-        if _is_utility_label_only(r):
-            r = {**r, "subagent_label": None}
-            n_demoted += 1
-        demoted_rows.append(r)
+def _demote_utility_rows(rows: list[dict]) -> list[dict]:
+    """Return ``rows`` with utility-labelled rows turned into main turns, reporting how many."""
+    demoted = [{**r, "subagent_label": None} if _is_utility_label_only(r) else r for r in rows]
+    n_demoted = sum(1 for r in rows if _is_utility_label_only(r))
     if n_demoted:
         print(
             f"  demoted {n_demoted} utility-labelled row(s) to main turns "
@@ -327,67 +277,61 @@ def session_to_weka(session_id: str, rows: list[dict]) -> dict:
             f"{'.'.join(str(x) for x in MIN_CLI_FOR_HEADER_AS_TRUTH)})",
             file=sys.stderr,
         )
-    rows = demoted_rows
+    return demoted
 
+
+def session_to_weka(session_id: str, rows: list[dict]) -> dict:
+    """Convert one session's proxy ``rows`` into a weka trace dict for ``session_id``."""
+    rows = _demote_utility_rows(rows)
     think_times = compute_think_times(rows)
     hash_map: dict[str, int] = {}
-    block_size = infer_block_size()
-
     out_requests: list[dict] = []
     instance_count: dict[str, int] = {}
     models_seen: set[str] = set()
 
-    id_groups: dict[str, list[tuple[dict, float | None]]] = {}
+    def emit(label: str, items: list[Item]) -> None:
+        """Append the next ``label`` instance built from ``items``."""
+        instance_count[label] = instance_count.get(label, 0) + 1
+        entry = build_subagent_entry(label, instance_count[label], items, hash_map)
+        out_requests.append(entry)
+        models_seen.update(entry["models"])
+
+    id_groups: dict[str, list[Item]] = {}
     for r, tt in zip(rows, think_times, strict=False):
         key = _id_group_key(r)
-        if key is None:
-            continue
-        id_groups.setdefault(key, []).append((r, tt))
+        if key is not None:
+            id_groups.setdefault(key, []).append((r, tt))
 
     emitted: set[str] = set()
     i = 0
     while i < len(rows):
         row = rows[i]
+        key = _id_group_key(row)
         if row.get("subagent_label") is None:
             out_requests.append(build_top_request(row, hash_map, think_times[i]))
             models_seen.add(row["model"])
             i += 1
-            continue
-
-        key = _id_group_key(row)
-        if key is not None:
+        elif key is not None:
             if key not in emitted:
                 emitted.add(key)
-                items = id_groups[key]
-                use_label = "Subagent" if row.get("agent_id") else row["subagent_label"]
-                instance_count[use_label] = instance_count.get(use_label, 0) + 1
-                entry = build_subagent_entry(use_label, instance_count[use_label], items, hash_map)
-                out_requests.append(entry)
-                models_seen.update(entry["models"])
+                emit("Subagent" if row.get("agent_id") else row["subagent_label"], id_groups[key])
             i += 1
-            continue
-
-        stretch_rows: list[tuple[dict, float | None]] = []
-        while (
-            i < len(rows)
-            and rows[i].get("subagent_label") is not None
-            and _id_group_key(rows[i]) is None
-        ):
-            stretch_rows.append((rows[i], think_times[i]))
-            i += 1
-        groups: dict[str, list[tuple[dict, float | None]]] = {}
-        for r, tt in stretch_rows:
-            groups.setdefault(r["subagent_label"], []).append((r, tt))
-        for label, items in groups.items():
-            instance_count[label] = instance_count.get(label, 0) + 1
-            entry = build_subagent_entry(label, instance_count[label], items, hash_map)
-            out_requests.append(entry)
-            models_seen.update(entry["models"])
+        else:
+            groups: dict[str, list[Item]] = {}
+            while (
+                i < len(rows)
+                and rows[i].get("subagent_label") is not None
+                and _id_group_key(rows[i]) is None
+            ):
+                groups.setdefault(rows[i]["subagent_label"], []).append((rows[i], think_times[i]))
+                i += 1
+            for label, items in groups.items():
+                emit(label, items)
 
     return {
         "id": session_id,
         "models": sorted(models_seen),
-        "block_size": block_size,
+        "block_size": BLOCK_SIZE,
         "hash_id_scope": "local",
         "requests": out_requests,
     }
@@ -396,44 +340,29 @@ def session_to_weka(session_id: str, rows: list[dict]) -> dict:
 def main() -> int:
     """Convert every session JSONL in ``--in-dir`` into a weka trace in ``--out-dir``, returning 0."""
     args = parse_args()
-
-    in_files = sorted(p for p in args.in_dir.glob("*.jsonl"))
+    in_files = sorted(args.in_dir.glob("*.jsonl"))
     if not in_files:
         sys.exit(f"ERROR: no .jsonl files in {args.in_dir}")
-
     args.out_dir.mkdir(parents=True, exist_ok=True)
 
-    n_traces = 0
-    n_top = 0
-    n_subagent_entries = 0
-    n_inner = 0
+    n_top = n_subagent_entries = n_inner = 0
     for src in in_files:
-        session_id = src.stem
         rows = load_session_rows(src)
-        trace = session_to_weka(session_id, rows)
-
-        out_path = args.out_dir / f"{session_id}.json"
+        trace = session_to_weka(src.stem, rows)
+        out_path = args.out_dir / f"{src.stem}.json"
         _dump_trace_inline_hash_ids(trace, out_path)
-
-        n_traces += 1
-        for entry in trace["requests"]:
-            if entry.get("type") == "subagent":
-                n_subagent_entries += 1
-                n_inner += len(entry["requests"])
-            else:
-                n_top += 1
-
+        groups = [e for e in trace["requests"] if e.get("type") == "subagent"]
+        n_subagent_entries += len(groups)
+        n_inner += sum(len(e["requests"]) for e in groups)
+        n_top += len(trace["requests"]) - len(groups)
         print(
-            f"{session_id}: {len(rows)} row(s) -> "
-            f"{len(trace['requests'])} entries "
-            f"({sum(1 for e in trace['requests'] if e.get('type') == 'subagent')} subagent groups)"
-            f" -> {out_path}",
+            f"{src.stem}: {len(rows)} row(s) -> {len(trace['requests'])} entries "
+            f"({len(groups)} subagent groups) -> {out_path}",
             file=sys.stderr,
         )
 
     print(
-        f"\nWrote {n_traces} trace(s): "
-        f"{n_top} main turns, "
+        f"\nWrote {len(in_files)} trace(s): {n_top} main turns, "
         f"{n_subagent_entries} subagent groups ({n_inner} inner requests)",
         file=sys.stderr,
     )

@@ -202,13 +202,19 @@ def pythonpath(environ: Mapping[str, str] = os.environ) -> str:
 SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 
 
-class _Signals:
-    """Handle ``SIGNALS`` for the ``with`` block and remember the first one received."""
+class RelaySignals:
+    """Handle ``SIGNALS`` for the ``with`` block and remember the first one received.
+
+    ``run`` runs commands one at a time and relays each signal to the running one. After a
+    signal, nothing new starts. A block that starts its child some other way only holds the
+    signals until it ends, since the foreground child in our process group gets them itself.
+    """
 
     def __init__(self) -> None:
-        """Start with no signal received and no saved handlers."""
+        """Start with no signal received, no saved handlers and no running child."""
         self.received: int | None = None
         self._previous: dict[int, Any] = {}
+        self._child: subprocess.Popen[bytes] | None = None
 
     def __enter__(self) -> Self:
         """Install ``_handle`` for every signal in ``SIGNALS`` and return self."""
@@ -222,25 +228,8 @@ class _Signals:
             signal.signal(signum, handler)
 
     def _handle(self, signum: int, _frame: FrameType | None) -> None:
-        """Record ``signum`` unless an earlier signal was already recorded."""
+        """Record ``signum`` unless an earlier one was recorded, and forward it to the running child."""
         self.received = self.received or signum
-
-
-class DeferSignals(_Signals):
-    """Hold signals until the block ends; the foreground child in our group gets them itself."""
-
-
-class RelaySignals(_Signals):
-    """Run commands one at a time, relaying signals; after one, nothing new starts."""
-
-    def __init__(self) -> None:
-        """Start with no running child."""
-        super().__init__()
-        self._child: subprocess.Popen[bytes] | None = None
-
-    def _handle(self, signum: int, frame: FrameType | None) -> None:
-        """Record ``signum`` and forward it to the running child, if any."""
-        super()._handle(signum, frame)
         if self._child is not None:
             self._child.send_signal(signum)
 
