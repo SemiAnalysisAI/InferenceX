@@ -124,9 +124,10 @@ base:
         hicache-mem-layout: page_first_direct
         hicache-io-backend: direct
         hicache-write-policy: write_back
-        # Four ranks per node share host DRAM with the node's Engram group shards:
-        # 128 GB per rank (decimal GB, as SGLang sizes it) is 512 GB per node.
-        hicache-size: 128
+        # DeepSeek V4 HiCache sizes its host pool only by ratio (it rejects hicache-size):
+        # 3.0 x the 35,687,168-token, 890 B/token device pool is 95 GB per rank,
+        # 381 GB per node beside the node's Engram group shards.
+        hicache-ratio: 3.0
         speculative-algorithm: DSPARK
         speculative-dspark-block-size: 5
         reasoning-parser: auto
@@ -243,8 +244,8 @@ override_3p1d_dep4_dep32_b24_c3456:
         disaggregation-decode-extra-slots: 128
   benchmark:
     env:
-      # HiCache host pools of all prefill ranks: 12 x 128 GB.
-      KV_OFFLOAD_DRAM_SIZE: '1536GB'
+      # HiCache host pools of all prefill ranks: 12 x 95 GB.
+      KV_OFFLOAD_DRAM_SIZE: '1140GB'
 
 override_3p1d_dep4_dep16_b48_c3456:
   name: dsv41flash-fp4-gb200-dynamo-sglang-agentx-disagg-hicache-3p1d-dep4-dep16-b48-c3456
@@ -258,8 +259,8 @@ override_3p1d_dep4_dep16_b48_c3456:
         cuda-graph-max-bs-decode: 48
   benchmark:
     env:
-      # HiCache host pools of all prefill ranks: 12 x 128 GB.
-      KV_OFFLOAD_DRAM_SIZE: '1536GB'
+      # HiCache host pools of all prefill ranks: 12 x 95 GB.
+      KV_OFFLOAD_DRAM_SIZE: '1140GB'
 
 override_4p1d_dep4_dep16_b72_c4992:
   name: dsv41flash-fp4-gb200-dynamo-sglang-agentx-disagg-hicache-4p1d-dep4-dep16-b72-c4992
@@ -274,8 +275,8 @@ override_4p1d_dep4_dep16_b72_c4992:
         cuda-graph-max-bs-decode: 72
   benchmark:
     env:
-      # HiCache host pools of all prefill ranks: 16 x 128 GB.
-      KV_OFFLOAD_DRAM_SIZE: '2048GB'
+      # HiCache host pools of all prefill ranks: 16 x 95 GB.
+      KV_OFFLOAD_DRAM_SIZE: '1520GB'
 
 override_5p1d_dep4_dep16_b96_c6720:
   name: dsv41flash-fp4-gb200-dynamo-sglang-agentx-disagg-hicache-5p1d-dep4-dep16-b96-c6720
@@ -290,5 +291,5 @@ override_5p1d_dep4_dep16_b96_c6720:
         cuda-graph-max-bs-decode: 96
   benchmark:
     env:
-      # HiCache host pools of all prefill ranks: 20 x 128 GB.
-      KV_OFFLOAD_DRAM_SIZE: '2560GB'
+      # HiCache host pools of all prefill ranks: 20 x 95 GB.
+      KV_OFFLOAD_DRAM_SIZE: '1900GB'
