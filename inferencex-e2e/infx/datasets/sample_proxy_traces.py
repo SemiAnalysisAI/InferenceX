@@ -116,8 +116,7 @@ SECURITY_MONITOR_FILTER_SQL = f"""
 def parse_args() -> argparse.Namespace:
     """Parse and validate the command line, exiting on bad flag combinations, and return the options."""
     p = argparse.ArgumentParser(
-        description=__doc__,
-        formatter_class=argparse.RawDescriptionHelpFormatter,
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     p.add_argument(
         "--out",
@@ -129,25 +128,17 @@ def parse_args() -> argparse.Namespace:
     p.add_argument(
         "--min-requests",
         type=int,
-        default=None,
         help="Drop sessions with fewer than this many Anthropic requests.",
     )
-    p.add_argument(
-        "--max-requests",
-        type=int,
-        default=None,
-        help="Drop sessions larger than this.",
-    )
+    p.add_argument("--max-requests", type=int, help="Drop sessions larger than this.")
     p.add_argument(
         "--max-span-hours",
         type=float,
-        default=None,
         help="Drop sessions whose first→last request spans more than this many hours.",
     )
     p.add_argument(
         "--min-main-turns",
         type=int,
-        default=None,
         help=(
             "Drop sessions with fewer than this many MAIN-AGENT turns (rows "
             "with effective subagent_label IS NULL). This is the count that "
@@ -159,7 +150,6 @@ def parse_args() -> argparse.Namespace:
     p.add_argument(
         "--min-trace-version",
         type=int,
-        default=None,
         help=(
             "Require min(trace_version) over the session's SUCCESSFUL anon "
             "Claude rows to be >= N. Equivalent to 'every replayable request "
@@ -170,7 +160,6 @@ def parse_args() -> argparse.Namespace:
     p.add_argument(
         "--max-trace-version",
         type=int,
-        default=None,
         help=(
             "Require max(trace_version) over the session's SUCCESSFUL anon "
             "Claude rows to be <= N. Combine with --min-trace-version=N to "
@@ -181,7 +170,6 @@ def parse_args() -> argparse.Namespace:
     p.add_argument(
         "--max-parallel-subagents",
         type=int,
-        default=None,
         metavar="N",
         help=(
             "Drop sessions whose peak concurrent subagent GROUP count exceeds "
@@ -200,8 +188,6 @@ def parse_args() -> argparse.Namespace:
     )
     p.add_argument(
         "--require-cli-min",
-        type=str,
-        default=None,
         metavar="X.Y.Z",
         help=(
             "Require every successful Claude row in the session to be on "
@@ -213,12 +199,7 @@ def parse_args() -> argparse.Namespace:
             "unreliable for sessions with concurrent same-label subagents."
         ),
     )
-    p.add_argument(
-        "--until",
-        type=str,
-        default=None,
-        help="Latest timestamp to consider (ISO).",
-    )
+    p.add_argument("--until", help="Latest timestamp to consider (ISO).")
     p.add_argument(
         "--exclude-dynamic-workflow-bug",
         action="store_true",
@@ -249,45 +230,26 @@ def parse_args() -> argparse.Namespace:
         default="anon",
         help="Privacy filter (default: anon — request bodies are redacted; metric columns are intact). Pass `full` to include un-redacted rows. There is no opt-in for mixing both, by design.",
     )
-    p.add_argument(
-        "--limit",
-        type=int,
-        default=None,
-        help="Max sessions to dump.",
-    )
+    p.add_argument("--limit", type=int, help="Max sessions to dump.")
     p.add_argument(
         "--sampling",
         choices=("top", "recent", "random"),
-        default=None,
         help="`top` = largest req_count, `recent` = newest last activity, `random` = deterministic md5(session_id||seed). Required if --limit is set.",
     )
     p.add_argument(
         "--seed",
         type=int,
-        default=None,
         help="Salt for --sampling random (md5 of session_id + seed). Required when --sampling random.",
     )
-    p.add_argument(
-        "--db-url",
-        type=str,
-        default=None,
-        help=f"Postgres connection string. Falls back to ${DEFAULT_ENV}.",
-    )
+    p.add_argument("--db-url", help=f"Postgres connection string. Falls back to ${DEFAULT_ENV}.")
     p.add_argument(
         "--dry-run",
         action="store_true",
         help="Print matching-session summary; do not fetch row-level data or write files.",
     )
-    p.add_argument(
-        "-v",
-        "--verbose",
-        action="store_true",
-        help="Enable DEBUG-level logging.",
-    )
+    p.add_argument("-v", "--verbose", action="store_true", help="Enable DEBUG-level logging.")
     p.add_argument(
         "--session-id",
-        type=str,
-        default=None,
         help=(
             "Dump exactly one session by its `sessions.id`. Skips phase 1 "
             "(candidate aggregates), phase 2 (v1/v2 image exclusion), and "
@@ -323,18 +285,13 @@ def parse_args() -> argparse.Namespace:
                     "--max-parallel-subagents requires --require-cli-min "
                     "2.1.139 or newer (header-based agent_id grouping)"
                 )
-            req_parts = args.require_cli_min.split(".")
-            if len(req_parts) != 3 or not all(p.isdigit() for p in req_parts):
-                pass
-            else:
-                req_int = (
-                    int(req_parts[0]) * 1_000_000 + int(req_parts[1]) * 1_000 + int(req_parts[2])
+            parts = args.require_cli_min.split(".")
+            numeric = len(parts) == 3 and all(part.isdigit() for part in parts)
+            if numeric and _version_int(*map(int, parts)) < 2_001_139:
+                p.error(
+                    "--max-parallel-subagents requires --require-cli-min "
+                    f">= 2.1.139 (got {args.require_cli_min})"
                 )
-                if req_int < 2_001_139:
-                    p.error(
-                        "--max-parallel-subagents requires --require-cli-min "
-                        f">= 2.1.139 (got {args.require_cli_min})"
-                    )
     else:
         ignored = [
             name
@@ -352,6 +309,25 @@ def parse_args() -> argparse.Namespace:
         if ignored:
             sys.stderr.write(f"warning: --session-id is set; ignoring {' '.join(ignored)}\n")
     return args
+
+
+def _version_int(major: int, minor: int, patch: int) -> int:
+    """Encode a CLI version as the one comparable int the SQL computes from user agents."""
+    return major * 1_000_000 + minor * 1_000 + patch
+
+
+def _require_cli_min_int(s: str | None) -> int | None:
+    """Encode ``--require-cli-min`` ``X.Y.Z`` as one comparable int, None when empty, exiting when malformed."""
+    if not s:
+        return None
+    parts = s.split(".")
+    if len(parts) != 3:
+        sys.exit(f"ERROR: --require-cli-min must be X.Y.Z, got {s!r}")
+    try:
+        x, y, z = (int(p) for p in parts)
+    except ValueError:
+        sys.exit(f"ERROR: --require-cli-min must be X.Y.Z numeric, got {s!r}")
+    return _version_int(x, y, z)
 
 
 def get_db_url(args: argparse.Namespace) -> str:
@@ -494,38 +470,32 @@ def _sort_and_limit(rows: list[dict], args: argparse.Namespace) -> list[dict]:
     return rows
 
 
+def _query(conn: psycopg.Connection, sql: str, params: dict) -> list[dict]:
+    """Run ``sql`` with ``params`` and return every row as a dict."""
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(sql, params)
+        return cur.fetchall()
+
+
 def find_sessions(
     conn: psycopg.Connection, args: argparse.Namespace, model_like: str
 ) -> list[dict]:
     """Return the sampled summary rows of sessions passing every filter in ``args``."""
-
-    def _encode_cli_int(s: str | None) -> int | None:
-        """Encode ``X.Y.Z`` as one comparable int, None when empty, exiting when malformed."""
-        if not s:
-            return None
-        parts = s.split(".")
-        if len(parts) != 3:
-            sys.exit(f"ERROR: --require-cli-min must be X.Y.Z, got {s!r}")
-        try:
-            x, y, z = (int(p) for p in parts)
-        except ValueError:
-            sys.exit(f"ERROR: --require-cli-min must be X.Y.Z numeric, got {s!r}")
-        return x * 1_000_000 + y * 1_000 + z
-
-    min_cli_int = _encode_cli_int(args.require_cli_min)
-
-    phase1_params = {
+    scope = {
         "model_like": model_like,
         "migration_floor": SUBAGENT_MIGRATION_TS,
         "until": args.until,
         "privacy": args.privacy_mode,
+    }
+    phase1_params = {
+        **scope,
         "min_requests": args.min_requests,
         "max_requests": args.max_requests,
         "max_span_sec": (args.max_span_hours * 3600.0 if args.max_span_hours is not None else None),
         "min_main_turns": args.min_main_turns,
         "min_trace_version": args.min_trace_version,
         "max_trace_version": args.max_trace_version,
-        "min_cli_int": min_cli_int,
+        "min_cli_int": _require_cli_min_int(args.require_cli_min),
     }
     logger.info(
         "phase 1 (cheap aggregates): min_requests=%s max_requests=%s "
@@ -542,9 +512,7 @@ def find_sessions(
         args.privacy_mode,
     )
     t1 = time.time()
-    with conn.cursor(row_factory=dict_row) as cur:
-        cur.execute(CANDIDATES_PHASE1_SQL, phase1_params)
-        candidates = cur.fetchall()
+    candidates = _query(conn, CANDIDATES_PHASE1_SQL, phase1_params)
     logger.info("phase 1: %d candidate session(s) in %.1fs", len(candidates), time.time() - t1)
 
     if not candidates:
@@ -556,9 +524,8 @@ def find_sessions(
         len(candidate_ids),
     )
     t2 = time.time()
-    with conn.cursor(row_factory=dict_row) as cur:
-        cur.execute(IMAGE_CHECK_SQL, {"session_ids": candidate_ids})
-        excluded_ids = {row["session_id"] for row in cur.fetchall()}
+    images = _query(conn, IMAGE_CHECK_SQL, {"session_ids": candidate_ids})
+    excluded_ids = {row["session_id"] for row in images}
     logger.info(
         "phase 2: %d session(s) excluded for v1/v2 image content in %.1fs",
         len(excluded_ids),
@@ -577,25 +544,12 @@ def find_sessions(
         t25 = time.time()
         peak_by_id: dict[str, int] = {}
         if surviving_ids:
-            with conn.cursor(row_factory=dict_row) as cur:
-                cur.execute(
-                    SUBAGENT_CONCURRENCY_SQL,
-                    {
-                        "session_ids": surviving_ids,
-                        "model_like": model_like,
-                        "migration_floor": SUBAGENT_MIGRATION_TS,
-                        "until": args.until,
-                        "privacy": args.privacy_mode,
-                    },
-                )
-                for row in cur.fetchall():
-                    peak_by_id[row["session_id"]] = row["max_parallel_subagents"]
-        kept = []
+            params = {"session_ids": surviving_ids, **scope}
+            for row in _query(conn, SUBAGENT_CONCURRENCY_SQL, params):
+                peak_by_id[row["session_id"]] = row["max_parallel_subagents"]
         for c in surviving:
-            peak = peak_by_id.get(c["session_id"], 0)
-            c["max_parallel_subagents"] = peak
-            if peak <= args.max_parallel_subagents:
-                kept.append(c)
+            c["max_parallel_subagents"] = peak_by_id.get(c["session_id"], 0)
+        kept = [c for c in surviving if c["max_parallel_subagents"] <= args.max_parallel_subagents]
         logger.info(
             "phase 2.5: %d session(s) survive peak <= %d in %.1fs (dropped %d)",
             len(kept),
@@ -643,16 +597,8 @@ def find_one_session(
     """Return the summary row of session ``session_id``, or an empty list when no rows match."""
     logger.info("looking up session %s (--session-id mode)", session_id)
     t = time.time()
-    with conn.cursor(row_factory=dict_row) as cur:
-        cur.execute(
-            ONE_SESSION_SUMMARY_SQL,
-            {
-                "sid": session_id,
-                "model_like": model_like,
-                "privacy": privacy_mode,
-            },
-        )
-        rows = cur.fetchall()
+    params = {"sid": session_id, "model_like": model_like, "privacy": privacy_mode}
+    rows = _query(conn, ONE_SESSION_SUMMARY_SQL, params)
     if not rows:
         logger.warning(
             "no matching rows for session %s "
@@ -717,7 +663,7 @@ def _parse_cli_tuple(s: str | None) -> tuple[int, int, int] | None:
     if len(parts) != 3:
         return None
     try:
-        return tuple(int(p) for p in parts)  # type: ignore[return-value]
+        return (int(parts[0]), int(parts[1]), int(parts[2]))
     except ValueError:
         return None
 
@@ -777,12 +723,8 @@ def fetch_session_rows(
     conn: psycopg.Connection, session_id: str, privacy_mode: str, model_like: str
 ) -> list[dict]:
     """Fetch all filtered rows for a session (ordered by timestamp)."""
-    with conn.cursor(row_factory=dict_row) as cur:
-        cur.execute(
-            REQUESTS_SQL,
-            {"sid": session_id, "model_like": model_like, "privacy": privacy_mode},
-        )
-        rows = cur.fetchall()
+    params = {"sid": session_id, "model_like": model_like, "privacy": privacy_mode}
+    rows = _query(conn, REQUESTS_SQL, params)
     for row in rows:
         if row["privacy_mode"] != privacy_mode:
             raise RuntimeError(
@@ -800,6 +742,117 @@ def write_session_rows(rows: list[dict], out_path: Path) -> int:
         for row in rows:
             f.write(json.dumps(row, default=str) + "\n")
     return len(rows)
+
+
+def _log_preview(sessions: list[dict]) -> None:
+    """Log the first five matched sessions and how many more there are."""
+    logger.info("preview of matched sessions (showing up to 5):")
+    for s in sessions[:5]:
+        peak = s.get("max_parallel_subagents")
+        peak_str = f"  peak_par={peak}" if peak is not None else ""
+        logger.info(
+            "    %s  reqs=%5d  sub=%5d  span=%5.1fh  in=%10s  out=%10s%s",
+            s["session_id"],
+            s["req_count"],
+            s["subagent_reqs"],
+            s["span_sec"] / 3600,
+            s["total_in"],
+            s["total_out"],
+            peak_str,
+        )
+    if len(sessions) > 5:
+        logger.info("    ... (%d more)", len(sessions) - 5)
+
+
+def _manifest_filters(args: argparse.Namespace, model_like: str) -> dict:
+    """The manifest's record of every filter the dump applied."""
+    return {
+        "migration_floor": SUBAGENT_MIGRATION_TS,
+        "until": args.until,
+        "min_requests": args.min_requests,
+        "max_requests": args.max_requests,
+        "max_span_hours": args.max_span_hours,
+        "min_main_turns": args.min_main_turns,
+        "min_trace_version": args.min_trace_version,
+        "max_trace_version": args.max_trace_version,
+        "require_cli_min": args.require_cli_min,
+        "privacy_mode": args.privacy_mode,
+        "sampling": args.sampling,
+        "seed": args.seed,
+        "model_like": model_like,
+        "allow_non_anthropic": args.allow_non_anthropic,
+        "session_id": args.session_id,
+        "security_monitor_excluded": True,
+        "classifier_calls_excluded": True,
+        "dynamic_workflow_bug_excluded": args.exclude_dynamic_workflow_bug,
+        "dwbug_min_peak": (args.dwbug_min_peak if args.exclude_dynamic_workflow_bug else None),
+    }
+
+
+def _manifest_entry(summary: dict, n_rows: int) -> dict:
+    """The manifest entry of one dumped session from its summary row and dumped row count."""
+    return {
+        "session_id": summary["session_id"],
+        "file": f"{summary['session_id']}.jsonl",
+        "request_count_filtered": n_rows,
+        "request_count_raw": summary["req_count"],
+        "subagent_reqs": summary["subagent_reqs"],
+        "distinct_models": summary["distinct_models"],
+        "total_input_tokens": summary["total_in"],
+        "total_output_tokens": summary["total_out"],
+        "first_ts": summary["first_ts"].isoformat(),
+        "last_ts": summary["last_ts"].isoformat(),
+        "span_sec": summary["span_sec"],
+    }
+
+
+def dump_sessions(
+    conn: psycopg.Connection, args: argparse.Namespace, sessions: list[dict], model_like: str
+) -> tuple[int, int]:
+    """Write each session's rows and manifest.json under ``--out``; return (excluded, rows written)."""
+    args.out.mkdir(parents=True, exist_ok=True)
+    logger.info("dumping %d session(s) to %s/", len(sessions), args.out)
+    manifest: dict = {
+        "generated_at": datetime.now(UTC).isoformat(),
+        "filters": _manifest_filters(args, model_like),
+        "sessions": [],
+    }
+    total_rows = 0
+    n_excluded_dwbug = 0
+    for i, s in enumerate(sessions, 1):
+        sid = s["session_id"]
+        out_path = args.out / f"{sid}.jsonl"
+        t_dump = time.time()
+        rows = fetch_session_rows(conn, sid, args.privacy_mode, model_like)
+        if args.exclude_dynamic_workflow_bug and is_dynamic_workflow_bug(rows, args.dwbug_min_peak):
+            n_excluded_dwbug += 1
+            logger.info(
+                "[%4d/%d] %s  EXCLUDED (dynamic-workflow bug: CLI<2.1.174 + "
+                ">=%d concurrent unlabeled trajectories)",
+                i,
+                len(sessions),
+                sid,
+                args.dwbug_min_peak,
+            )
+            continue
+        n_rows = write_session_rows(rows, out_path)
+        total_rows += n_rows
+        manifest["sessions"].append(_manifest_entry(s, n_rows))
+        logger.info(
+            "[%4d/%d] %s  rows=%5d  (%4.1fs)  -> %s",
+            i,
+            len(sessions),
+            sid,
+            n_rows,
+            time.time() - t_dump,
+            out_path,
+        )
+
+    manifest_path = args.out / "manifest.json"
+    with manifest_path.open("w") as f:
+        json.dump(manifest, f, indent=2, default=str)
+    logger.info("wrote manifest: %s", manifest_path)
+    return n_excluded_dwbug, total_rows
 
 
 def main() -> int:
@@ -827,114 +880,14 @@ def main() -> int:
             sessions = find_one_session(conn, args.session_id, args.privacy_mode, model_like)
         else:
             sessions = find_sessions(conn, args, model_like)
-
-        logger.info("preview of matched sessions (showing up to 5):")
-        for s in sessions[:5]:
-            peak = s.get("max_parallel_subagents")
-            peak_str = f"  peak_par={peak}" if peak is not None else ""
-            logger.info(
-                "    %s  reqs=%5d  sub=%5d  span=%5.1fh  in=%10s  out=%10s%s",
-                s["session_id"],
-                s["req_count"],
-                s["subagent_reqs"],
-                s["span_sec"] / 3600,
-                s["total_in"],
-                s["total_out"],
-                peak_str,
-            )
-        if len(sessions) > 5:
-            logger.info("    ... (%d more)", len(sessions) - 5)
-
+        _log_preview(sessions)
         if not sessions:
             logger.warning("no sessions matched — nothing to dump")
             return 0
-
         if args.dry_run:
             logger.info("dry-run: skipping per-session dump and manifest write")
             return 0
-
-        args.out.mkdir(parents=True, exist_ok=True)
-        logger.info("dumping %d session(s) to %s/", len(sessions), args.out)
-        manifest: dict = {
-            "generated_at": datetime.now(UTC).isoformat(),
-            "filters": {
-                "migration_floor": SUBAGENT_MIGRATION_TS,
-                "until": args.until,
-                "min_requests": args.min_requests,
-                "max_requests": args.max_requests,
-                "max_span_hours": args.max_span_hours,
-                "min_main_turns": args.min_main_turns,
-                "min_trace_version": args.min_trace_version,
-                "max_trace_version": args.max_trace_version,
-                "require_cli_min": args.require_cli_min,
-                "privacy_mode": args.privacy_mode,
-                "sampling": args.sampling,
-                "seed": args.seed,
-                "model_like": model_like,
-                "allow_non_anthropic": args.allow_non_anthropic,
-                "session_id": args.session_id,
-                "security_monitor_excluded": True,
-                "classifier_calls_excluded": True,
-                "dynamic_workflow_bug_excluded": args.exclude_dynamic_workflow_bug,
-                "dwbug_min_peak": (
-                    args.dwbug_min_peak if args.exclude_dynamic_workflow_bug else None
-                ),
-            },
-            "sessions": [],
-        }
-
-        total_rows = 0
-        n_excluded_dwbug = 0
-        for i, s in enumerate(sessions, 1):
-            sid = s["session_id"]
-            fname = f"{sid}.jsonl"
-            out_path = args.out / fname
-            t_dump = time.time()
-            rows = fetch_session_rows(conn, sid, args.privacy_mode, model_like)
-            if args.exclude_dynamic_workflow_bug and is_dynamic_workflow_bug(
-                rows, args.dwbug_min_peak
-            ):
-                n_excluded_dwbug += 1
-                logger.info(
-                    "[%4d/%d] %s  EXCLUDED (dynamic-workflow bug: CLI<2.1.174 + "
-                    ">=%d concurrent unlabeled trajectories)",
-                    i,
-                    len(sessions),
-                    sid,
-                    args.dwbug_min_peak,
-                )
-                continue
-            n_rows = write_session_rows(rows, out_path)
-            total_rows += n_rows
-            manifest["sessions"].append(
-                {
-                    "session_id": sid,
-                    "file": fname,
-                    "request_count_filtered": n_rows,
-                    "request_count_raw": s["req_count"],
-                    "subagent_reqs": s["subagent_reqs"],
-                    "distinct_models": s["distinct_models"],
-                    "total_input_tokens": s["total_in"],
-                    "total_output_tokens": s["total_out"],
-                    "first_ts": s["first_ts"].isoformat(),
-                    "last_ts": s["last_ts"].isoformat(),
-                    "span_sec": s["span_sec"],
-                }
-            )
-            logger.info(
-                "[%4d/%d] %s  rows=%5d  (%4.1fs)  -> %s",
-                i,
-                len(sessions),
-                sid,
-                n_rows,
-                time.time() - t_dump,
-                out_path,
-            )
-
-        manifest_path = args.out / "manifest.json"
-        with manifest_path.open("w") as f:
-            json.dump(manifest, f, indent=2, default=str)
-        logger.info("wrote manifest: %s", manifest_path)
+        n_excluded_dwbug, total_rows = dump_sessions(conn, args, sessions, model_like)
         if args.exclude_dynamic_workflow_bug:
             logger.info(
                 "dynamic-workflow-bug filter: excluded %d session(s) "
