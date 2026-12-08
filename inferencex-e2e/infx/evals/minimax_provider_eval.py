@@ -6,29 +6,21 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import math
-import os
 import subprocess
-import urllib.parse
-from collections.abc import Callable, Mapping, Sequence
-from datetime import datetime, timezone
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 if __package__:
-    from .minimax_m3_full_eval import UPSTREAM_REF, verify_source_tree
+    from . import minimax_m3_full_eval as full
+    from .eval_result import error_dict, exact_match_result, fresh_result_path, write_json
 else:
-    from minimax_m3_full_eval import UPSTREAM_REF, verify_source_tree
-
-UTC = timezone.utc  # noqa: UP017
+    import minimax_m3_full_eval as full
+    from eval_result import error_dict, exact_match_result, fresh_result_path, write_json
 
 TASK_NAME = "minimax_m3_smoke"
-NATIVE_REPORT_FILENAME = "minimax_vendor_report.json"
-NATIVE_RESULTS_FILENAME = "minimax_vendor_results.jsonl"
-COMPATIBILITY_GLOB = "results_minimax_vendor_*.json"
 DEFAULT_FIXTURE_PATH = Path(__file__).with_name("minimax_m3_smoke.json")
-RESULT_FORMAT = "inferencex-eval-v1"
-ADAPTER_NAME = "minimax-provider-verifier"
+SMOKE_INPUT_FILENAME = "minimax_vendor_smoke_input.jsonl"
 EXPECTED_INDICES = (71,)
 EXPECTED_LICENSE_SHA256 = "aa7cec386fcb5e555aba0e8b1c31307940af41967708c9bc0f78b4e02e235dd5"
 EXPECTED_CASE_SHA256 = {
@@ -36,11 +28,15 @@ EXPECTED_CASE_SHA256 = {
 }
 UPSTREAM_SOURCE = (
     "https://raw.githubusercontent.com/MiniMax-AI/MiniMax-Provider-Verifier/"
-    f"{UPSTREAM_REF}/sample.jsonl"
+    f"{full.UPSTREAM_REF}/sample.jsonl"
 )
 UPSTREAM_TIMEOUT_SECONDS = 60 * 60
-
-Runner = Callable[..., subprocess.CompletedProcess[Any]]
+NATIVE_METRICS = [
+    "tool_calls_match_rate",
+    "tool_calls_schema_validation_error_count",
+    "tool_calls_total_count",
+    "error_only_reasoning_rate",
+]
 
 
 class SmokeSuiteError(RuntimeError):
@@ -57,7 +53,7 @@ def _mapping(value: Any, name: str) -> Mapping[str, Any]:
 def load_fixture(path: Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Load the exact pinned row without modifying its request fields."""
     root = _mapping(json.loads(path.read_text(encoding="utf-8")), "fixture")
-    if root.get("source") != UPSTREAM_SOURCE or root.get("ref") != UPSTREAM_REF:
+    if root.get("source") != UPSTREAM_SOURCE or root.get("ref") != full.UPSTREAM_REF:
         raise ValueError("fixture source or ref does not match the pinned upstream")
     if root.get("indices") != list(EXPECTED_INDICES):
         raise ValueError("fixture indices must be exactly [71]")
@@ -82,25 +78,6 @@ def load_fixture(path: Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     return dict(root), [row]
 
 
-def _normalized_base_url(value: str) -> str:
-    """Return value stripped of whitespace and trailing slashes.
-
-    Raises ValueError unless it is an absolute HTTP(S) URL without query or fragment.
-    """
-    if not isinstance(value, str) or not value.strip():
-        raise ValueError("base_url must be a non-empty string")
-    normalized = value.strip().rstrip("/")
-    parsed = urllib.parse.urlsplit(normalized)
-    if (
-        parsed.scheme not in {"http", "https"}
-        or not parsed.netloc
-        or parsed.query
-        or parsed.fragment
-    ):
-        raise ValueError("base_url must be an absolute HTTP(S) URL without query or fragment")
-    return normalized
-
-
 def prepare_smoke_input(*, fixture_path: Path, destination: Path) -> None:
     """Write the pinned row as stock verifier JSONL input."""
     _, rows = load_fixture(fixture_path)
@@ -122,129 +99,52 @@ def build_verifier_command(
     """Build one stock verify.py invocation over the pinned smoke row."""
     if not isinstance(model, str) or not model.strip():
         raise ValueError("model must be a non-empty string")
-    extra_body = json.dumps(
-        {"temperature": 0, "top_p": 1, "max_tokens": 40960},
-        separators=(",", ":"),
+    if not isinstance(base_url, str) or not base_url.strip():
+        raise ValueError("base_url must be a non-empty string")
+    return full.verifier_command(
+        python=python,
+        source_dir=source_dir,
+        sample_path=sample_path,
+        concurrency=1,
+        base_url=base_url,
+        model=model,
+        output_dir=output_dir,
     )
-    return [
-        str(python),
-        str(source_dir / "verify.py"),
-        str(sample_path),
-        "--model",
-        model,
-        "--base-url",
-        _normalized_base_url(base_url),
-        "--api-key",
-        "EMPTY",
-        "--concurrency",
-        "1",
-        "--output",
-        str(output_dir / NATIVE_RESULTS_FILENAME),
-        "--summary",
-        str(output_dir / NATIVE_REPORT_FILENAME),
-        "--timeout",
-        "600",
-        "--retries",
-        "3",
-        "--extra-body",
-        extra_body,
-    ]
 
 
-def _error_dict(error: BaseException) -> dict[str, str]:
-    """Return the type name and message of error as a dict."""
-    return {"type": type(error).__name__, "message": str(error)}
-
-
-def _rate(value: Any, name: str) -> float:
-    """Return value as a float if it is a finite rate in [0, 1].
-
-    Raises SmokeSuiteError naming field name otherwise.
-    """
-    if (
-        isinstance(value, bool)
-        or not isinstance(value, (int, float))
-        or not math.isfinite(value)
-        or not 0.0 <= value <= 1.0
-    ):
-        raise SmokeSuiteError(f"native summary {name} must be a finite rate")
-    return float(value)
-
-
-def _nonnegative_count(value: Any, name: str) -> int:
-    """Return value if it is a non-negative int, else raise SmokeSuiteError naming field name."""
-    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-        raise SmokeSuiteError(f"native summary {name} must be a non-negative integer")
-    return value
+def _compatibility_result(
+    *, model: str, score: float, effective: int, integration_error: BaseException | None = None
+) -> dict[str, Any]:
+    """Build the lm-eval style result for model with score over effective samples."""
+    return exact_match_result(
+        adapter=full.ADAPTER_NAME,
+        model=model,
+        task=TASK_NAME,
+        score=score,
+        original=1,
+        effective=effective,
+        config={"native_metrics": NATIVE_METRICS},
+        source={
+            "repository": full.UPSTREAM_REPOSITORY,
+            "ref": full.UPSTREAM_REF,
+            "indices": list(EXPECTED_INDICES),
+        },
+        error=integration_error,
+    )
 
 
 def _compatibility_path(output_dir: Path) -> Path:
     """Delete stale compatibility results in output_dir and return a new timestamped result path."""
-    for stale_path in output_dir.glob(COMPATIBILITY_GLOB):
-        stale_path.unlink()
-    timestamp = datetime.now(UTC).strftime("%Y-%m-%dT%H-%M-%S.%f")
-    return output_dir / f"results_minimax_vendor_{timestamp}.json"
-
-
-def _compatibility_result(
-    *,
-    model: str,
-    score: float,
-    effective: int,
-    integration_error: BaseException | None = None,
-) -> dict[str, Any]:
-    """Build the lm-eval style result for model with score over effective samples.
-
-    Records integration_error in the result when given.
-    """
-    result: dict[str, Any] = {
-        "result_format": RESULT_FORMAT,
-        "eval_adapter": ADAPTER_NAME,
-        "model_name": model,
-        "results": {
-            TASK_NAME: {
-                "exact_match,strict-match": score,
-                "exact_match_stderr,strict-match": 0.0,
-            }
-        },
-        "configs": {
-            TASK_NAME: {
-                "metric_list": [{"metric": "exact_match"}],
-                "filter_list": [{"name": "strict-match"}],
-                "native_metrics": [
-                    "tool_calls_match_rate",
-                    "tool_calls_schema_validation_error_count",
-                    "tool_calls_total_count",
-                    "error_only_reasoning_rate",
-                ],
-            }
-        },
-        "n-samples": {
-            TASK_NAME: {"original": 1, "effective": effective},
-        },
-        "source": {
-            "repository": "MiniMax-AI/MiniMax-Provider-Verifier",
-            "ref": UPSTREAM_REF,
-            "indices": list(EXPECTED_INDICES),
-        },
-    }
-    if integration_error is not None:
-        result["integration_error"] = _error_dict(integration_error)
-    return result
-
-
-def _write_json(path: Path, value: Mapping[str, Any]) -> None:
-    """Write value to path as indented UTF-8 JSON."""
-    path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return fresh_result_path(output_dir, full.COMPATIBILITY_GLOB, "results_minimax_vendor_")
 
 
 def project_native_artifacts(*, output_dir: Path, model: str) -> Path:
     """Validate stock outputs and project only their published metrics."""
     report = _mapping(
-        json.loads((output_dir / NATIVE_REPORT_FILENAME).read_text(encoding="utf-8")),
+        json.loads((output_dir / full.NATIVE_REPORT_FILENAME).read_text(encoding="utf-8")),
         "native summary",
     )
-    result_text = (output_dir / NATIVE_RESULTS_FILENAME).read_text(encoding="utf-8")
+    result_text = (output_dir / full.NATIVE_RESULTS_FILENAME).read_text(encoding="utf-8")
     result_lines = result_text.removesuffix("\n").split("\n")
     if len(result_lines) != 1 or not result_lines[0].strip():
         raise SmokeSuiteError("native results must contain exactly one row")
@@ -258,54 +158,41 @@ def project_native_artifacts(*, output_dir: Path, model: str) -> Path:
     if report.get("success_count") != 1 or report.get("failure_count") != 0:
         raise SmokeSuiteError("native summary does not describe one successful request")
 
-    match_rate = _rate(report.get("tool_calls_match_rate"), "tool_calls_match_rate")
-    schema_errors = _nonnegative_count(
-        report.get("tool_calls_schema_validation_error_count"),
-        "tool_calls_schema_validation_error_count",
+    match_rate = full.summary_rate(report, "tool_calls_match_rate", SmokeSuiteError)
+    schema_errors = full.summary_count(
+        report, "tool_calls_schema_validation_error_count", SmokeSuiteError
     )
-    tool_call_total = _nonnegative_count(
-        report.get("tool_calls_total_count"), "tool_calls_total_count"
-    )
+    tool_call_total = full.summary_count(report, "tool_calls_total_count", SmokeSuiteError)
     if schema_errors > tool_call_total:
         raise SmokeSuiteError("native summary tool-call schema counts are inconsistent")
     schema_rate = 0.0 if tool_call_total == 0 else 1.0 - (schema_errors / tool_call_total)
-    reasoning_error_rate = _rate(
-        report.get("error_only_reasoning_rate"), "error_only_reasoning_rate"
-    )
+    reasoning_error_rate = full.summary_rate(report, "error_only_reasoning_rate", SmokeSuiteError)
     score = min(match_rate, schema_rate, 1.0 - reasoning_error_rate)
     compatibility_path = _compatibility_path(output_dir)
-    _write_json(
-        compatibility_path,
-        _compatibility_result(model=model, score=score, effective=1),
-    )
+    write_json(compatibility_path, _compatibility_result(model=model, score=score, effective=1))
     return compatibility_path
 
 
 def publish_failure(*, output_dir: Path, model: str, error: BaseException) -> Path:
     """Publish integration metadata without rewriting stock artifacts."""
     output_dir.mkdir(parents=True, exist_ok=True)
-    native_report_path = output_dir / NATIVE_REPORT_FILENAME
+    native_report_path = output_dir / full.NATIVE_REPORT_FILENAME
     if not native_report_path.exists():
-        _write_json(
+        write_json(
             native_report_path,
             {
-                "verifier": ADAPTER_NAME,
+                "verifier": full.ADAPTER_NAME,
                 "task": TASK_NAME,
                 "model": model,
                 "completed": False,
-                "source": {"ref": UPSTREAM_REF, "indices": list(EXPECTED_INDICES)},
-                "integration_error": _error_dict(error),
+                "source": {"ref": full.UPSTREAM_REF, "indices": list(EXPECTED_INDICES)},
+                "integration_error": error_dict(error),
             },
         )
     compatibility_path = _compatibility_path(output_dir)
-    _write_json(
+    write_json(
         compatibility_path,
-        _compatibility_result(
-            model=model,
-            score=0.0,
-            effective=0,
-            integration_error=error,
-        ),
+        _compatibility_result(model=model, score=0.0, effective=0, integration_error=error),
     )
     return compatibility_path
 
@@ -319,18 +206,14 @@ def run_evaluation(
     model: str,
     output_dir: Path,
     fixture_path: Path = DEFAULT_FIXTURE_PATH,
-    runner: Runner = subprocess.run,
+    runner: full.Runner = subprocess.run,
 ) -> bool:
     """Run the stock upstream verifier once, then project its native metrics."""
-    output_dir.mkdir(parents=True, exist_ok=True)
-    for filename in (NATIVE_REPORT_FILENAME, NATIVE_RESULTS_FILENAME):
-        (output_dir / filename).unlink(missing_ok=True)
-    for stale_path in output_dir.glob(COMPATIBILITY_GLOB):
-        stale_path.unlink()
-    smoke_input = output_dir / "minimax_vendor_smoke_input.jsonl"
+    full.clear_native_outputs(output_dir)
+    smoke_input = output_dir / SMOKE_INPUT_FILENAME
     smoke_input.unlink(missing_ok=True)
     try:
-        verify_source_tree(source_dir)
+        full.verify_source_tree(source_dir)
         prepare_smoke_input(fixture_path=fixture_path, destination=smoke_input)
         command = build_verifier_command(
             python=python,
@@ -340,26 +223,16 @@ def run_evaluation(
             model=model,
             output_dir=output_dir,
         )
-        environment = os.environ.copy()
-        environment["PYTHONPATH"] = os.pathsep.join((str(source_dir), str(dependency_dir)))
-        environment["PYTHONNOUSERSITE"] = "1"
-        completed = runner(
+        full.run_verifier(
             command,
-            env=environment,
+            source_dir=source_dir,
+            dependency_dir=dependency_dir,
             timeout=UPSTREAM_TIMEOUT_SECONDS,
-            check=False,
+            error=SmokeSuiteError,
+            runner=runner,
         )
-        if completed.returncode != 0:
-            raise SmokeSuiteError(
-                f"pinned upstream verifier exited with code {completed.returncode}"
-            )
         project_native_artifacts(output_dir=output_dir, model=model)
-    except (
-        OSError,
-        ValueError,
-        SmokeSuiteError,
-        subprocess.TimeoutExpired,
-    ) as exc:
+    except (OSError, ValueError, SmokeSuiteError, subprocess.TimeoutExpired) as exc:
         publish_failure(output_dir=output_dir, model=model, error=exc)
         return False
     finally:
@@ -372,21 +245,10 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Run the pinned MiniMax M3 smoke through stock verify.py."
     )
-    subparsers = parser.add_subparsers(dest="command", required=True)
-
-    run = subparsers.add_parser("run")
-    run.add_argument("--python", required=True, type=Path)
-    run.add_argument("--source-dir", required=True, type=Path)
-    run.add_argument("--dependency-dir", required=True, type=Path)
-    run.add_argument("--base-url", required=True)
-    run.add_argument("--model", required=True)
-    run.add_argument("--output-dir", required=True, type=Path)
+    commands = parser.add_subparsers(dest="command", required=True)
+    run = full.add_run_arguments(commands.add_parser("run"))
     run.add_argument("--fixture", type=Path, default=DEFAULT_FIXTURE_PATH)
-
-    failure = subparsers.add_parser("failure")
-    failure.add_argument("--model", required=True)
-    failure.add_argument("--output-dir", required=True, type=Path)
-    failure.add_argument("--message", required=True)
+    full.add_failure_arguments(commands.add_parser("failure"))
     return parser.parse_args(argv)
 
 
@@ -395,9 +257,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
     if args.command == "failure":
         publish_failure(
-            output_dir=args.output_dir,
-            model=args.model,
-            error=SmokeSuiteError(args.message),
+            output_dir=args.output_dir, model=args.model, error=SmokeSuiteError(args.message)
         )
         return 0
     completed = run_evaluation(
