@@ -14294,3 +14294,11 @@
     - "Add DeepSeek-V4.1-Flash FP4 AgentX disaggregated curves for llm-d vLLM on GB200 behind the llm-d router, with external-LB DP4/EP4 prefill workers, a CPU KV tier of 70 GiB at the 3P1D DEP16 point and 90 GiB at the others, NIXL pull KV transfer, DSpark MTP speculative decoding with block verification in the recipe, with AgentX golden acceptance applied by the sweep as for the Dynamo baselines, and EPLB on decode."
     - "Four points: 3P1D DEP16 at concurrency 3018, 3P8D DEP32 at 3018, 4P1D DEP16 at 4096, and 5P1D DEP16 at 5600. The 5P1D decode enables the fused DSpark Markov sampler; the other points keep it off."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5451
+
+- config-keys:
+    - dsv41flash-fp4-gb200-llmd-vllm-agentic-dspark-disagg
+  scenario-type: [agentic-coding]
+  description:
+    - "Add DeepSeek-V4.1-Flash FP4 AgentX disaggregated curves for llm-d vLLM on GB200 behind the llm-d router, with external-LB DP4/EP4 prefill workers, a CPU KV tier of 70 GiB at the 3P1D DEP16 point and 90 GiB at the others, NIXL push KV transfer with a 900 s lease, DSpark MTP speculative decoding with block verification in the recipe, with AgentX golden acceptance applied by the sweep as for the Dynamo baselines, and EPLB on decode."
+    - "Four points: 3P1D DEP16 at concurrency 3018, 3P8D DEP32 at 3018, 4P1D DEP16 at 4096, and 5P1D DEP16 at 5600. The 5P1D decode enables the fused DSpark Markov sampler; the other points keep it off."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5451
