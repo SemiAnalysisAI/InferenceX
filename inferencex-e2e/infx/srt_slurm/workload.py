@@ -23,7 +23,7 @@ from infx import yamlio
 from infx.config import repository_root
 from infx.fastcopy import deepcopy
 from infx.launch.resources import worker_resources
-from infx.point import POWER_FLAGS, is_positive_int
+from infx.point import POWER_FLAGS
 from infx.results.metadata import parse_component_metadata
 from infx.srt_slurm.memory import bind_memory, bind_worker_resources
 from infx.srt_slurm.spec_identity import speculation_facts
@@ -273,7 +273,7 @@ def parse_concurrencies(conc_list: str) -> list[int]:
     """Parse a whitespace-separated CONC_LIST of unique, canonical positive integers."""
     values = []
     for word in conc_list.split():
-        if not is_positive_int(word):
+        if not word.isascii() or not word.isdecimal() or str(int(word)) != word or int(word) <= 0:
             raise ValueError(f"CONC_LIST entries must be canonical positive integers: {word!r}")
         values.append(int(word))
     if not values or len(set(values)) != len(values):
