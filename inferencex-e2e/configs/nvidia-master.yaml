@@ -9199,3 +9199,23 @@ qwen3.8next-fp4-b300-tokenspeed-agentic-mtp:
       - { gpus-per-worker: 1, tp: 1, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: kvstore }, conc-list: [56], srt-recipe: agg-variants.yaml:override_tp1_c56 }
       - { gpus-per-worker: 1, tp: 1, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: kvstore }, conc-list: [80], srt-recipe: agg-variants.yaml:override_tp1_c80 }
       - { gpus-per-worker: 1, tp: 1, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: kvstore }, conc-list: [108], srt-recipe: agg-variants.yaml:override_tp1_c108 }
+
+qwen3.8next-fp4-rtx6000pro-sglang-agentic-mtp:
+  image: lmsysorg/sglang:v0.5.23-cu130@sha256:f832b5c39559c9caa900b22ad37c76fcce66470676855c42052102c537812f1f
+  model: RadixArk/Qwen3.8-Flash-Next-NVFP4
+  model-prefix: qwen3.8next
+  runner: cluster:rtx6000pro-exo
+  precision: fp4
+  framework: sglang
+  multinode: false
+  srt-recipe-dir: qwen3.8next/sglang/rtx6000pro-fp4-mtp
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - { gpus-per-worker: 4, tp: 4, ep: 4, spec-decoding: mtp, kv-offloading: none, conc-list: [2], srt-recipe: agentic.yaml:override_tp4ep4_c2 }
+      - { gpus-per-worker: 4, tp: 4, ep: 4, spec-decoding: mtp, kv-offloading: none, conc-list: [6], srt-recipe: agentic.yaml:override_tp4ep4_c6 }
+      - { gpus-per-worker: 4, tp: 4, ep: 4, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: hicache }, conc-list: [8], srt-recipe: agentic.yaml:override_tp4ep4_c8 }
+      - { gpus-per-worker: 4, tp: 4, ep: 4, spec-decoding: mtp, kv-offloading: none, conc-list: [12], srt-recipe: agentic.yaml:override_tp4ep4_c12 }
+      - { gpus-per-worker: 4, tp: 4, ep: 4, dp-attn: true, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: hicache }, router: { name: sglang-router, version: "0.3.2" }, conc-list: [32], srt-recipe: agentic.yaml:override_dep4_c32 }
+      - { gpus-per-worker: 4, tp: 4, ep: 4, dp-attn: true, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: hicache }, router: { name: sglang-router, version: "0.3.2" }, conc-list: [40], srt-recipe: agentic.yaml:override_dep4_c40 }
+      - { gpus-per-worker: 4, tp: 4, ep: 4, dp-attn: true, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: hicache }, router: { name: sglang-router, version: "0.3.2" }, conc-list: [64], srt-recipe: agentic.yaml:override_dep4_c64 }

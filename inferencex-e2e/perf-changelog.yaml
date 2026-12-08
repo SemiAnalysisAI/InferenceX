@@ -14068,3 +14068,15 @@
   description:
     - "Update the SGLang image from v0.5.23-rocm10-mi30x to sglang-rocm v0.5.23-rocm10-mi30x-20261128."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5286
+
+- config-keys:
+  - qwen3.8next-fp4-rtx6000pro-sglang-agentic-mtp
+  scenario-type:
+  - agentic-coding
+  description:
+  - 'Add first-ever SM120 workstation (cluster:rtx6000pro-exo, 4x RTX PRO 6000 Blackwell Max-Q 96 GiB) AgentX recipes for
+    RadixArk/Qwen3.8-Flash-Next-NVFP4 across concurrencies [2, 6, 8, 12, 32, 40, 64] using TP4xEP4 (c2/6/8/12) and DEP4
+    (c32/40/64, sglang-router consistent-hashing session affinity) with HiCache (12 GB/rank, 48GB total on c8/32/40/64;
+    disabled on c2/6/12): pair flashinfer_cutlass NVFP4/BF16 MoE + FP4 GEMM, TP4-sharded GPU-resident FP8 PLE N-gram table
+    (--no-ple-offload-embedding), SM120 QSA + GDN ReplaySSM NEXTN MTP, and SGLANG_NVFP4_CKPT_FP8_NEXTN_MOE=0.'
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5419
