@@ -173,35 +173,3 @@ override_tp4_c32:
         swa-prefix-tails: 1024
       env:
         SGLANG_OPT_DSV41_MEGA_MHC_PREFILL: "1"
-
-override_tp4_megakernel_cap2:
-  name: dsv41flash-fp4-gb200-dynamo-sglang-agentx-agg-tp4ep1-megakernel-cap2
-  roles:
-    agg:
-      args:
-        tensor-parallel-size: 4
-        expert-parallel-size: 1
-        mem-fraction-static: 0.91
-        chunked-prefill-size: 16384
-        kv-cache-dtype: fp8_e4m3
-        dsv4-attn-backend: flashmla
-        moe-a2a-backend: none
-        enable-nvidia-megakernel: true
-        startup-weight-load-mode: serial
-        enable-decoder-swa-bounded-replay: true
-        context-length: 1048576
-        # The megakernel serves decode batches of 1-8; a cap below the concurrency keeps each step short.
-        max-running-requests: 2
-        cuda-graph-max-bs-decode: 2
-        prefill-decode-interval: 96
-        schedule-policy: lpm
-        swa-prefix-tails: 4096
-        stream-interval: 32
-        enable-metrics-for-all-schedulers: true
-      env:
-        SGLANG_SPEC_TP_SYNC: rng,-dspark-accept-sample
-        SGLANG_ENABLE_NV_MEGA_RUNTIME_OPTIMIZATION: "1"
-        SGLANG_SIMULATE_ACC_GREEDY: "0"
-        SGLANG_OPT_DSV41_DSPARK_SIM_DRAW_AHEAD: "1"
-        NCCL_CUMEM_ENABLE: "0"
-        NCCL_MNNVL_ENABLE: "0"
