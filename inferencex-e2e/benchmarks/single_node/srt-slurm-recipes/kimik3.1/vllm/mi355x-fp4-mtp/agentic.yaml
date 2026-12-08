@@ -185,6 +185,8 @@ override_dram_c16:
     env:
       CONC: '16'
       KV_OFFLOADING: 'dram'
+      # cpu_bytes_to_use_per_rank 224.875 GB x 8 ranks
+      KV_OFFLOAD_DRAM_SIZE: '1799GB'
 
 override_dram_c24:
   roles:
@@ -200,6 +202,8 @@ override_dram_c24:
     env:
       CONC: '24'
       KV_OFFLOADING: 'dram'
+      # cpu_bytes_to_use_per_rank 224.875 GB x 8 ranks
+      KV_OFFLOAD_DRAM_SIZE: '1799GB'
 
 override_dram_c32:
   roles:
@@ -222,6 +226,8 @@ override_dram_c32:
     env:
       CONC: '32'
       KV_OFFLOADING: 'dram'
+      # cpu_bytes_to_use_per_rank 224.875 GB x 8 ranks
+      KV_OFFLOAD_DRAM_SIZE: '1799GB'
 
 override_dram_c48:
   roles:
@@ -236,3 +242,5 @@ override_dram_c48:
     env:
       CONC: '48'
       KV_OFFLOADING: 'dram'
+      # cpu_bytes_to_use_per_rank 224.875 GB x 8 ranks
+      KV_OFFLOAD_DRAM_SIZE: '1799GB'
