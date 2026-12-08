@@ -8,6 +8,7 @@ import secrets
 import subprocess
 from collections import Counter
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from . import github
 from .api import KLAUD_QUEUE_MAX_AGE, ReadError, fetch_capacity
@@ -23,6 +24,9 @@ from .planner import (
     PRODUCERS,
     WaveCapacity,
 )
+
+if TYPE_CHECKING:
+    from .schemas import BaselinePreflight
 
 
 def reviewed(contexts: list[dict]) -> tuple[PRReview, str | None]:
@@ -141,15 +145,12 @@ def select(
     Candidates whose master config has FINISHED_BACKLOG_CAP Klaud candidates running or awaiting
     review, counting those this wave takes, wait.
     """
-    from . import claims, validation
-    from .baselines import missing_baseline_points, resolve_baseline, unpublished_keys
-    from .schemas import BaselinePreflight, Prose
+    from . import claims
 
     contexts = json.loads((directory / "candidates.json").read_text())
     producers = json.loads((directory / PRODUCERS).read_text())
     review, deferred = reviewed(contexts)
     decisions = {decision.candidate_id: decision for decision in review.decisions}
-    selected = []
     slots = max(0, max_candidates - active_sessions)
     if slots and github.budget_low():
         slots, deferred = 0, deferred or "api-budget-low"
@@ -163,7 +164,6 @@ def select(
         else:
             slots = max(0, max_candidates - active_sessions)
     state = json.loads((directory / CLUSTER_STATE).read_text())
-    backoff = set(state["infra-backoff"])
     capacity = None
     if slots and any(decision.decision == "proceed" for decision in review.decisions):
         try:
@@ -175,16 +175,15 @@ def select(
     wave = WaveCapacity(
         capacity.headroom(state["committed-demand"]) if capacity else {},
         capacity.size if capacity else {},
-        backoff,
+        set(state["infra-backoff"]),
         state["finished-backlog"],
     )
-    capacity_deferred = []
-    backoff_deferred = []
-    backlog_deferred = []
+    selected = []
+    preflights = {}
+    deferrals: dict[str, list[str]] = {"capacity": [], "backoff": [], "backlog": []}
     baseline_deferred = []
     baseline_reasons: dict[str, str] = {}
     baseline_mismatches = []
-    preflights = {}
     families = {decision.family for decision in review.decisions if decision.decision != "proceed"}
     for candidate in contexts:
         if len(selected) >= slots:
@@ -192,70 +191,24 @@ def select(
         decision = decisions.get(candidate["id"])
         if decision is None or decision.decision != "proceed" or decision.family in families:
             continue
-        blocker = wave.blocker(candidate)
-        if blocker == "backlog":
-            backlog_deferred.append(candidate["id"])
-            continue
-        if blocker == "backoff":
-            backoff_deferred.append(candidate["id"])
-            continue
-        if blocker:
-            capacity_deferred.append(candidate["id"])
+        if blocker := wave.blocker(candidate):
+            deferrals[blocker].append(candidate["id"])
             continue
         owned = OwnedCandidate.model_validate(
             {key: candidate[key] for key in ("id", "family", "base")}
         )
         try:
-            matrix = validation.canonical_matrix(
-                os.environ["GITHUB_REPOSITORY"], owned.base, owned.family
+            preflight, mismatch = baseline_preflight(
+                owned, candidate, producers.get(candidate["family"], {})
             )
-            baseline = resolve_baseline(
-                os.environ["GITHUB_REPOSITORY"],
-                owned,
-                candidate,
-                candidate["baseline-model"],
-                Prose(
-                    en="Verify the complete published baseline before candidate dispatch.",
-                    zh="在调度候选任务前验证完整的已发布基线。",
-                ),
-                producers.get(candidate["family"], {}),
-                matrix,
-            )
-            preflight = BaselinePreflight(
-                candidate_id=candidate["id"],
-                base=candidate["base"],
-                baseline_model=candidate["baseline-model"],
-                source_identity=identity(candidate["source"]),
-                baseline=baseline,
-            )
-            missing = missing_baseline_points(matrix, baseline)
-            unpublished = unpublished_keys(matrix, baseline)
-        except (VerificationError, ReadError) as error:
+            reason = mismatch["reason"] if mismatch else None
+        except STATE_ERRORS as error:
+            mismatch, reason = None, deferral_reason(error)
+        if reason:
             baseline_deferred.append(candidate["id"])
-            baseline_reasons[candidate["id"]] = str(error)
-            families.add(decision.family)
-            continue
-        except subprocess.SubprocessError as error:
-            baseline_deferred.append(candidate["id"])
-            baseline_reasons[candidate["id"]] = type(error).__name__
-            families.add(decision.family)
-            continue
-        except (OSError, ValueError, KeyError, TypeError) as error:
-            baseline_deferred.append(candidate["id"])
-            baseline_reasons[candidate["id"]] = f"{type(error).__name__}: {str(error)[:300]}"
-            families.add(decision.family)
-            continue
-        if missing or unpublished:
-            baseline_deferred.append(candidate["id"])
-            baseline_reasons[candidate["id"]] = "baseline-point-mismatch"
-            baseline_mismatches.append(
-                {
-                    "id": candidate["id"],
-                    "reason": "baseline-point-mismatch",
-                    "missing-points": len(missing),
-                    **({"unpublished-keys": unpublished} if unpublished else {}),
-                }
-            )
+            baseline_reasons[candidate["id"]] = reason
+            if mismatch:
+                baseline_mismatches.append(mismatch)
             families.add(decision.family)
             continue
         if not claims.claim_family(
@@ -263,12 +216,7 @@ def select(
         ):
             continue
         wave.take(candidate)
-        selected.append(
-            {
-                **candidate,
-                "pr-review": decision.model_dump(by_alias=True),
-            }
-        )
+        selected.append({**candidate, "pr-review": decision.model_dump(by_alias=True)})
         preflights[candidate["id"]] = preflight
         families.add(decision.family)
     for candidate in selected:
@@ -289,25 +237,20 @@ def select(
     )
     (directory / "ownership.json").write_text(ownership.model_dump_json(by_alias=True) + "\n")
     candidates = [candidate["id"] for candidate in selected]
-    (directory / "selection.json").write_text(
-        json.dumps(
-            {
-                "candidates": candidates,
-                "deferred-reason": deferred,
-                "capacity-deferred-candidates": capacity_deferred,
-                "infra-backoff-clusters": sorted(backoff),
-                "backoff-deferred-candidates": backoff_deferred,
-                "backlogged-configs": sorted(wave.backlogged),
-                "backlog-deferred-candidates": backlog_deferred,
-                "baseline-deferred-candidates": baseline_deferred,
-                "baseline-deferral-reasons": baseline_reasons,
-                "baseline-mismatch-candidates": baseline_mismatches,
-                **review.model_dump(by_alias=True),
-            },
-            indent=2,
-        )
-        + "\n"
-    )
+    selection = {
+        "candidates": candidates,
+        "deferred-reason": deferred,
+        "capacity-deferred-candidates": deferrals["capacity"],
+        "infra-backoff-clusters": sorted(wave.backoff),
+        "backoff-deferred-candidates": deferrals["backoff"],
+        "backlogged-configs": sorted(wave.backlogged),
+        "backlog-deferred-candidates": deferrals["backlog"],
+        "baseline-deferred-candidates": baseline_deferred,
+        "baseline-deferral-reasons": baseline_reasons,
+        "baseline-mismatch-candidates": baseline_mismatches,
+        **review.model_dump(by_alias=True),
+    }
+    (directory / "selection.json").write_text(json.dumps(selection, indent=2) + "\n")
     if execution_file is not None:
         (directory / "review-diagnostics.json").write_text(
             json.dumps(execution_diagnostics(execution_file), indent=2) + "\n"
@@ -320,44 +263,104 @@ def select(
     if deferred:
         summary += f" Selection stopped: {deferred}."
         print(f"::warning::{summary}")
-    if capacity_deferred:
-        summary += (
-            f" {len(capacity_deferred)} reviewed candidates deferred by the latest capacity check"
-            " (a target cluster had queued human jobs, Klaud jobs queued over"
-            f" {KLAUD_QUEUE_MAX_AGE.total_seconds() / 3600:g}h, or too few idle nodes"
-            " beyond the full sweeps of claimed families)."
-        )
-    if backoff:
-        summary += (
-            f" Infrastructure backoff on {', '.join(sorted(backoff))}: at least"
-            f" {INFRA_BACKOFF_OUTCOMES} infrastructure failures in {INFRA_BACKOFF_HOURS}h, so at"
-            f" most one new candidate per cluster this wave ({len(backoff_deferred)} deferred)."
-        )
-    if backlog_deferred:
-        summary += (
-            f" {len(backlog_deferred)} reviewed candidates wait because"
-            f" {', '.join(sorted(wave.backlogged))} already have {FINISHED_BACKLOG_CAP} or more"
-            " Klaud candidates running or awaiting review."
-        )
-    if baseline_deferred:
-        summary += f" {len(baseline_deferred)} candidates lacked a verifiable full baseline: " + (
-            "; ".join(
-                f"{count}× {reason[:120]}"
-                for reason, count in Counter(baseline_reasons.values()).most_common()
-            )
-            + "."
-        )
-    if baseline_mismatches:
-        summary += (
-            f" {len(baseline_mismatches)} of them have frozen baseline points"
-            " the current family no longer generates."
-        )
     github.append_step_file(
         "GITHUB_STEP_SUMMARY",
         summary
+        + deferral_summary(selection)
         + "\n\nSee selection.json and review-diagnostics.json in the klaud-plan artifact.\n",
     )
     github.append_step_file(
         "GITHUB_OUTPUT",
         f"selected={str(bool(candidates)).lower()}\ncandidates={json.dumps(candidates)}\n",
     )
+
+
+def baseline_preflight(
+    owned: OwnedCandidate, candidate: dict, producers: dict
+) -> tuple[BaselinePreflight | None, dict | None]:
+    """Freeze ``candidate``'s published baseline against its canonical family at its base.
+
+    Returns the preflight, or the mismatch record when the family no longer generates a frozen
+    point or a key's old image. Raises like the reads it makes.
+    """
+    from . import validation
+    from .baselines import missing_baseline_points, resolve_baseline, unpublished_keys
+    from .schemas import BaselinePreflight, Prose
+
+    matrix = validation.canonical_matrix(os.environ["GITHUB_REPOSITORY"], owned.base, owned.family)
+    baseline = resolve_baseline(
+        os.environ["GITHUB_REPOSITORY"],
+        owned,
+        candidate,
+        candidate["baseline-model"],
+        Prose(
+            en="Verify the complete published baseline before candidate dispatch.",
+            zh="在调度候选任务前验证完整的已发布基线。",
+        ),
+        producers,
+        matrix,
+    )
+    preflight = BaselinePreflight(
+        candidate_id=candidate["id"],
+        base=candidate["base"],
+        baseline_model=candidate["baseline-model"],
+        source_identity=identity(candidate["source"]),
+        baseline=baseline,
+    )
+    missing = missing_baseline_points(matrix, baseline)
+    unpublished = unpublished_keys(matrix, baseline)
+    if not missing and not unpublished:
+        return preflight, None
+    return None, {
+        "id": candidate["id"],
+        "reason": "baseline-point-mismatch",
+        "missing-points": len(missing),
+        **({"unpublished-keys": unpublished} if unpublished else {}),
+    }
+
+
+def deferral_reason(error: Exception) -> str:
+    """The public reason a baseline check that raised ``error`` defers its candidate."""
+    if isinstance(error, (VerificationError, ReadError)):
+        return str(error)
+    if isinstance(error, subprocess.SubprocessError):
+        return type(error).__name__
+    return f"{type(error).__name__}: {str(error)[:300]}"
+
+
+def deferral_summary(selection: dict) -> str:
+    """The job summary sentences that explain each deferral in ``selection``."""
+    summary = ""
+    if capacity := selection["capacity-deferred-candidates"]:
+        summary += (
+            f" {len(capacity)} reviewed candidates deferred by the latest capacity check"
+            " (a target cluster had queued human jobs, Klaud jobs queued over"
+            f" {KLAUD_QUEUE_MAX_AGE.total_seconds() / 3600:g}h, or too few idle nodes"
+            " beyond the full sweeps of claimed families)."
+        )
+    if backoff := selection["infra-backoff-clusters"]:
+        summary += (
+            f" Infrastructure backoff on {', '.join(backoff)}: at least"
+            f" {INFRA_BACKOFF_OUTCOMES} infrastructure failures in {INFRA_BACKOFF_HOURS}h, so at"
+            " most one new candidate per cluster this wave"
+            f" ({len(selection['backoff-deferred-candidates'])} deferred)."
+        )
+    if backlog := selection["backlog-deferred-candidates"]:
+        summary += (
+            f" {len(backlog)} reviewed candidates wait because"
+            f" {', '.join(selection['backlogged-configs'])} already have {FINISHED_BACKLOG_CAP}"
+            " or more Klaud candidates running or awaiting review."
+        )
+    if baseline := selection["baseline-deferred-candidates"]:
+        reasons = Counter(selection["baseline-deferral-reasons"].values()).most_common()
+        summary += (
+            f" {len(baseline)} candidates lacked a verifiable full baseline: "
+            + "; ".join(f"{count}× {reason[:120]}" for reason, count in reasons)
+            + "."
+        )
+    if mismatches := selection["baseline-mismatch-candidates"]:
+        summary += (
+            f" {len(mismatches)} of them have frozen baseline points"
+            " the current family no longer generates."
+        )
+    return summary
