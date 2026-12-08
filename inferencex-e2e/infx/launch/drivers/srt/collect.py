@@ -310,28 +310,17 @@ def collect(
             python = request.inferencex_results_python
             if power.agentx:
                 power_rc = collect_agentic_power_results(
-                    status,
-                    job.id,
-                    logs,
-                    infmax,
-                    *audit,
-                    results_python=python,
-                    require_power=not power.best_effort,
-                    expected_cpu=power.expect_cpu,
-                )
+                    status, job.id, logs, infmax, *audit, results_python=python,
+                    require_power=not power.best_effort, expected_cpu=power.expect_cpu,
+                )  # fmt: skip
             else:
                 power_rc = validate_agentic_power(
-                    logs,
-                    *audit,
-                    results_python=python,
-                    require_power=request.require_power,
-                    expected_cpu=power.expect_cpu,
-                )
+                    logs, *audit, results_python=python,
+                    require_power=request.require_power, expected_cpu=power.expect_cpu,
+                )  # fmt: skip
             if power_rc:
-                event.fail(
-                    "PowerValidationFailed",
-                    "AgentX power validation failed; staging audit and server artifacts",
-                )
+                message = "AgentX power validation failed; staging audit and server artifacts"
+                event.fail("PowerValidationFailed", message)
             rc = rc or power_rc
         logs_staged = True
         _stage_logs(run, logs, power)

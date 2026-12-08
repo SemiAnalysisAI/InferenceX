@@ -37,21 +37,12 @@ class PowerRule:
     require: bool = False
 
 
-@dataclass(frozen=True)
-class PowerLane:
-    """Ordered power rules for one lane; first match wins."""
-
-    rules: tuple[PowerRule, ...]
-
-
-POWER_LANES: dict[tuple[str, LaunchPath], PowerLane] = {
-    ("h200-dgxc", LaunchPath.SRT_MULTI): PowerLane(
-        rules=(
-            PowerRule(
-                Match(any_of("glm5.2"), any_of("fp8"), any_of("dynamo-sglang"), agentic=True),
-                agentx=False,
-                adapter=True,
-            ),
+POWER_LANES: dict[tuple[str, LaunchPath], tuple[PowerRule, ...]] = {
+    ("h200-dgxc", LaunchPath.SRT_MULTI): (
+        PowerRule(
+            Match(any_of("glm5.2"), any_of("fp8"), any_of("dynamo-sglang"), agentic=True),
+            agentx=False,
+            adapter=True,
         ),
     ),
 }
@@ -102,8 +93,8 @@ def decide_power(
         )
     if not request.power and dedicated_discovery():
         return NO_POWER
-    lane = POWER_LANES.get((cluster_id, path), PowerLane(rules=()))
-    rule = next((rule for rule in lane.rules if rule.when(request)), None)
+    rules = POWER_LANES.get((cluster_id, path), ())
+    rule = next((rule for rule in rules if rule.when(request)), None)
     return PowerDecision(
         dcgm=True,
         agentx=rule.agentx if rule else request.is_agentic,

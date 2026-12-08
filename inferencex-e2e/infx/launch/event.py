@@ -11,13 +11,12 @@ import signal
 import sys
 import time
 from collections.abc import Iterator, Mapping
-from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, Self
+from typing import Annotated, Any, Self
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 from infx.bench.agentic.venv import REQUIREMENTS
 from infx.config import repository_root
@@ -97,6 +96,14 @@ class Topology(_Record):
     decode: RoleTopology | None = None
 
 
+def _rounded(value: float | None) -> float | None:
+    """Round a metric to three decimals, keeping None."""
+    return None if value is None else round(value, 3)
+
+
+Rounded = Annotated[float | None, AfterValidator(_rounded)]
+
+
 class Metrics(_Record):
     """One benchmark point's outcome as its result file ``source`` reports it."""
 
@@ -104,25 +111,12 @@ class Metrics(_Record):
     conc: int | None = None
     requests_completed: int | None = None
     requests_failed: int | None = None
-    request_throughput: float | None = None
-    output_throughput: float | None = None
-    total_throughput_per_gpu: float | None = None
-    ttft_p50_ms: float | None = None
-    ttft_p99_ms: float | None = None
-    tpot_p50_ms: float | None = None
-
-    @field_validator(
-        "request_throughput",
-        "output_throughput",
-        "total_throughput_per_gpu",
-        "ttft_p50_ms",
-        "ttft_p99_ms",
-        "tpot_p50_ms",
-    )
-    @classmethod
-    def _rounded(cls, value: float | None) -> float | None:
-        """Round a metric to three decimals, keeping None."""
-        return None if value is None else round(value, 3)
+    request_throughput: Rounded = None
+    output_throughput: Rounded = None
+    total_throughput_per_gpu: Rounded = None
+    ttft_p50_ms: Rounded = None
+    ttft_p99_ms: Rounded = None
+    tpot_p50_ms: Rounded = None
 
 
 class GitHub(_Record):
@@ -189,16 +183,6 @@ class JobEvent(_Record):
     artifacts: list[str] = Field(default_factory=list)
 
 
-@dataclass(frozen=True)
-class _Failure:
-    stage: str
-    kind: str
-    message: str
-    retriable: bool | None
-    evidence: Path | None
-    detail: str | None
-
-
 class JobEventBuilder:
     """One launch's JobEvent, enriched as the launch learns facts and emitted once at its end.
 
@@ -222,7 +206,7 @@ class JobEventBuilder:
         self._active: list[str] = []
         self._last: str | None = None
         self._evidence: Path | None = None
-        self._failure: _Failure | None = None
+        self._failure: JobError | None = None
         self._reentry: JobEvent | None = None
         self._before = _files(workspace)
 
@@ -322,10 +306,16 @@ class JobEventBuilder:
         if report:
             print(f"ERROR: {message}", file=sys.stderr, flush=True)
         if self._failure is None:
-            stage = stage or self.current_stage
             evidence = self._evidence
-            detail = error_detail(evidence) if evidence is not None else None
-            self._failure = _Failure(stage, kind, message, retriable, evidence, detail)
+            self._failure = JobError(
+                stage=stage or self.current_stage,
+                type=kind,
+                message=message,
+                exit_code=None,
+                retriable=retriable,
+                evidence=self._shown(evidence),
+                detail=error_detail(evidence) if evidence is not None else None,
+            )
 
     def error(self, error: BaseException, *, stage: str | None = None, report: bool = True) -> None:
         """``fail`` for an exception; its class may declare ``retriable``."""
@@ -374,28 +364,16 @@ class JobEventBuilder:
             record.batch_queue_s = outer.queue_s
             stages = {f"batch_{name}": seconds for name, seconds in stages.items()} | inner.stages
             if failure is not None and inner.error is not None:
-                error = inner.error
-                evidence = Path(error.evidence) if error.evidence else None
-                failure = _Failure(
-                    error.stage, error.type, error.message, error.retriable, evidence, error.detail
-                )
+                failure = inner.error
             elif failure is not None:
-                failure = replace(failure, stage=f"batch_{failure.stage}")
+                failure = failure.model_copy(update={"stage": f"batch_{failure.stage}"})
         record.started_at = self._started_at
         record.duration_s = round(time.monotonic() - self._started, 3)
         record.stages = {name: round(seconds, 3) for name, seconds in stages.items()}
         record.outcome = Outcome.FAILURE if returncode else Outcome.SUCCESS
         record.error = None
         if returncode and failure is not None:
-            record.error = JobError(
-                stage=failure.stage,
-                type=failure.kind,
-                message=failure.message,
-                exit_code=returncode,
-                retriable=failure.retriable,
-                evidence=self._shown(failure.evidence),
-                detail=failure.detail,
-            )
+            record.error = failure.model_copy(update={"exit_code": returncode})
         after = _files(self.workspace)
         record.artifacts = sorted(
             name

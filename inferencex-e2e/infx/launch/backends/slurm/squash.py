@@ -247,22 +247,16 @@ def _run_node_script(
     alloc_args: Sequence[str],
 ) -> None:
     """Run the node script on ``job``'s node, or in a one-node step ``alloc_args`` allocates."""
+    path, lock = str(squash_path(image, policy)), str(lock_path(image, policy))
     argv = [
-        "bash",
-        "-c",
-        _NODE_SCRIPT,
-        "infx-image",
-        str(squash_path(image, policy)),
-        str(lock_path(image, policy)),
-        enroot_uri(image),
-        str(policy.lock_timeout_s),
-        action,
-    ]
+        "bash", "-c", _NODE_SCRIPT, "infx-image", path, lock, enroot_uri(image),
+        str(policy.lock_timeout_s), action,
+    ]  # fmt: skip
     step_args = ["--nodes=1", "--ntasks-per-node=1", "--chdir=/tmp", "--label"]
     rc = srun(job, argv, extra=[*(alloc_args if job is None else ()), *step_args])
     if rc == _EXIT_NOT_STAGED:
         raise _PermanentImageError(
-            f"pre-staged image {image} is missing or invalid at {squash_path(image, policy)} "
+            f"pre-staged image {image} is missing or invalid at {path} "
             "on at least one node; stage it there before running"
         )
     if rc == _EXIT_LOCK_TIMEOUT:
