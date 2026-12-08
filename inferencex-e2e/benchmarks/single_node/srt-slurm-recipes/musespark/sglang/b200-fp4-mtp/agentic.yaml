@@ -139,7 +139,7 @@ override_tp8_c64:
         schedule-policy: shortest-prefill-first
         stream-interval: 20
         swa-full-tokens-ratio: 0.25
-        speculative-draft-attention-backend: null
+        speculative-draft-attention-backend: trtllm_mha
       env:
         SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK: '8192'
         SGLANG_OPT_UNIFIED_CACHE_FREE_OUT_OF_WINDOW_SLOTS: '1'
@@ -170,7 +170,7 @@ override_tp4_c7:
         swa-full-tokens-ratio: 0.1
         tensor-parallel-size: 4
         schedule-policy: shortest-prefill-first
-        speculative-draft-attention-backend: null
+        speculative-draft-attention-backend: trtllm_mha
       env:
         SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK: '2048'
         SGLANG_OPT_UNIFIED_CACHE_FREE_OUT_OF_WINDOW_SLOTS: '1'
@@ -201,7 +201,7 @@ override_tp4_c16:
         stream-interval: 20
         swa-full-tokens-ratio: 0.1
         tensor-parallel-size: 4
-        speculative-draft-attention-backend: null
+        speculative-draft-attention-backend: trtllm_mha
       env:
         SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK: '2048'
         SGLANG_OPT_UNIFIED_CACHE_FREE_OUT_OF_WINDOW_SLOTS: '1'
@@ -231,7 +231,7 @@ override_tp4_c24:
         swa-full-tokens-ratio: 0.1
         tensor-parallel-size: 4
         stream-interval: 20
-        speculative-draft-attention-backend: null
+        speculative-draft-attention-backend: trtllm_mha
       env:
         PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
         SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK: '2048'
@@ -264,7 +264,7 @@ override_tp4_c40:
         tensor-parallel-size: 4
         disable-prefill-cuda-graph: true
         cuda-graph-backend-prefill: null
-        speculative-draft-attention-backend: null
+        speculative-draft-attention-backend: trtllm_mha
       env:
         PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
         SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK: '4096'
