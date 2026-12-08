@@ -131,10 +131,10 @@ base:
           enable-prompt-tokens-details: true
           disable-uvicorn-access-log: true
         tensor-parallel-size: 1
-        gpu-memory-utilization: 0.98
+        gpu-memory-utilization: 0.97
         attention-config: '{"indexer_kv_dtype":"nvfp4"}'
-        max-num-batched-tokens: 32768
-        long-prefill-token-threshold: 8192
+        max-num-batched-tokens: 16384
+        long-prefill-token-threshold: 4096
         compilation-config: '{"mode":"NONE","cudagraph_mode":"NONE"}'
         kv-transfer-config: '{"kv_connector":"MultiConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"connectors":[{"kv_connector":"MoRIIOConnector","kv_role":"kv_producer","kv_load_failure_policy":"fail","kv_connector_extra_config":{"backend":"rdma","read_mode":true,"qp_per_transfer":4,"num_workers":4}},{"kv_connector":"UMBPStoreConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"mode":"standalone","endpoint":"unix:///umbp-host/umbp/standalone.grpc.sock","lazy_offload":false,"lookup_async":true,"load_async":true,"touch_gpu_hits":true,"prefetch_on_enqueue":false}}]}}'
       env:
@@ -181,12 +181,13 @@ base:
         UMBP_COALESCE_RANGES: '1'
         UMBP_LOAD_PIPE_CHUNK: '128'
         UMBP_LOAD_PIPE_WORKERS: '4'
+        PYTORCH_CUDA_ALLOC_CONF: 'expandable_segments:True'
     decode:
       nodes: colocate
       args:
         <<: *common_args
         tensor-parallel-size: 4
-        gpu-memory-utilization: 0.85
+        gpu-memory-utilization: 0.93
         attention-config: '{"indexer_kv_dtype":"nvfp4","indexer_decode_cp":true}'
         enable-batch-sharded-sampling: true
         max-num-batched-tokens: 8192
