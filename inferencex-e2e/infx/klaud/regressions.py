@@ -69,9 +69,54 @@ def check_regressions(
     """
     from infx.bench_serving.benchmark_outcome import MAX_FAILURE_RATE
 
-    from .validation import COVERAGE_LABELS, eval_labels
+    from .validation import listed
 
     matrix, rows, eval_rows = evidence
+    slower, failing, unknown, worse = point_regressions(run, matrix, rows, baseline)
+    dropped, weak = eval_regressions(run, matrix, eval_rows, baseline)
+    problems = [
+        f"{reason} at {listed(items)}"
+        for reason, items in (
+            (f"output tok/s/GPU fell more than {MAX_THROUGHPUT_DROP:.0%}", slower),
+            *(
+                (
+                    f"dashboard {name} "
+                    + ("rose" if field.endswith("_ms") else "fell")
+                    + f" more than {MAX_DASHBOARD_REGRESSION:.0%}",
+                    worse[field],
+                )
+                for field, name in DASHBOARD_AXES.items()
+                if field not in WARN_ONLY_AXES
+            ),
+            (f"request errors exceed {MAX_FAILURE_RATE:.0%}", failing),
+            ("output throughput cannot be compared (missing or zero)", unknown),
+            (f"eval score fell below {MIN_EVAL_RETENTION:.0%} of its baseline", dropped),
+            (f"eval score below {MIN_EVAL_SCORE:.0%}", weak),
+        )
+        if items
+    ]
+    for field in WARN_ONLY_AXES:
+        if worse[field]:
+            print(
+                f"::warning::Klaud: dashboard {DASHBOARD_AXES[field]} fell more than "
+                f"{MAX_DASHBOARD_REGRESSION:.0%} at {', '.join(worse[field])}"
+            )
+    if problems:
+        raise VerificationError(
+            "Final sweep cannot be validated against the frozen baseline: " + "; ".join(problems)
+        )
+
+
+def point_regressions(
+    run: dict, matrix: dict, rows: list[dict], baseline: Baseline
+) -> tuple[list[str], list[str], list[str], dict[str, list[str]]]:
+    """The final sweep's points that fell in throughput, failed requests or lost comparability.
+
+    Returns them as labels with their change, in that order, then by dashboard field those that
+    regressed on it. Only a point comparable with its frozen point counts as slower or worse.
+    """
+    from infx.bench_serving.benchmark_outcome import MAX_FAILURE_RATE
+
     old = {point.key: point for point in baseline.points}
     unbaselined = unbaselined_reasons(baseline)
     slower, failing, unknown = [], [], []
@@ -104,6 +149,15 @@ def check_regressions(
                 regressed = b > (1 + MAX_DASHBOARD_REGRESSION) * a
             if regressed:
                 worse[field].append(f"{point.label} ({delta(a, b)})")
+    return slower, failing, unknown, worse
+
+
+def eval_regressions(
+    run: dict, matrix: dict, eval_rows: list[dict], baseline: Baseline
+) -> tuple[list[str], list[str]]:
+    """The final sweep's evals that fell below their baseline share, then below their floor."""
+    from .validation import eval_labels
+
     labels = {identity(key): label for key, label in eval_labels(matrix).items()}
     frozen = {
         (row.key, row.suite, row.metric): row.score
@@ -119,35 +173,4 @@ def check_regressions(
             dropped.append(f"{labels[row.key]} ({row.score:.0%} vs {reference:.0%})")
         elif row.suite in FLOORED_EVAL_SUITES and row.score < MIN_EVAL_SCORE:
             weak.append(f"{labels[row.key]} ({row.score:.0%})")
-    problems = [
-        f"{reason} at {', '.join(items[:COVERAGE_LABELS])}"
-        + (f" and {len(items) - COVERAGE_LABELS} more" if len(items) > COVERAGE_LABELS else "")
-        for reason, items in (
-            (f"output tok/s/GPU fell more than {MAX_THROUGHPUT_DROP:.0%}", slower),
-            *(
-                (
-                    f"dashboard {name} "
-                    + ("rose" if field.endswith("_ms") else "fell")
-                    + f" more than {MAX_DASHBOARD_REGRESSION:.0%}",
-                    worse[field],
-                )
-                for field, name in DASHBOARD_AXES.items()
-                if field not in WARN_ONLY_AXES
-            ),
-            (f"request errors exceed {MAX_FAILURE_RATE:.0%}", failing),
-            ("output throughput cannot be compared (missing or zero)", unknown),
-            (f"eval score fell below {MIN_EVAL_RETENTION:.0%} of its baseline", dropped),
-            (f"eval score below {MIN_EVAL_SCORE:.0%}", weak),
-        )
-        if items
-    ]
-    for field in WARN_ONLY_AXES:
-        if worse[field]:
-            print(
-                f"::warning::Klaud: dashboard {DASHBOARD_AXES[field]} fell more than "
-                f"{MAX_DASHBOARD_REGRESSION:.0%} at {', '.join(worse[field])}"
-            )
-    if problems:
-        raise VerificationError(
-            "Final sweep cannot be validated against the frozen baseline: " + "; ".join(problems)
-        )
+    return dropped, weak

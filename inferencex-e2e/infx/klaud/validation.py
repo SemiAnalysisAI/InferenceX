@@ -372,6 +372,12 @@ def eval_labels(matrix: dict) -> dict[tuple, str]:
 COVERAGE_LABELS = 5
 
 
+def listed(labels: list[str]) -> str:
+    """The first COVERAGE_LABELS ``labels`` separated by commas, with how many more there are."""
+    more = len(labels) - COVERAGE_LABELS
+    return ", ".join(labels[:COVERAGE_LABELS]) + (f" and {more} more" if more > 0 else "")
+
+
 def coverage_summary(kind: str, labels: dict[tuple, str], found: set[tuple]) -> str:
     """Count the ``kind`` identities missing from or extra to ``labels``, naming a few missing.
 
@@ -379,10 +385,8 @@ def coverage_summary(kind: str, labels: dict[tuple, str], found: set[tuple]) -> 
     """
     missing = sorted(label for key, label in labels.items() if key not in found)
     extra = len(found - labels.keys())
-    named = ", ".join(missing[:COVERAGE_LABELS])
-    more = f" and {len(missing) - COVERAGE_LABELS} more" if len(missing) > COVERAGE_LABELS else ""
-    named_part = f" ({named}{more})" if missing else ""
-    return f"{len(missing)} {kind}(s) missing{named_part}, {extra} unexpected"
+    named = f" ({listed(missing)})" if missing else ""
+    return f"{len(missing)} {kind}(s) missing{named}, {extra} unexpected"
 
 
 def select_artifacts(inventory: list[dict], run: dict, attempt: dict) -> list[dict]:
