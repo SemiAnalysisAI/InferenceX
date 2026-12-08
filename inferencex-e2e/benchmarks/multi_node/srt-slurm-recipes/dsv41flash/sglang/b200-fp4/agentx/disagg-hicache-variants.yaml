@@ -20,6 +20,10 @@ base:
       - deepseek_v41
       - --dyn-reasoning-parser
       - deepseek_v41
+  # b200-nscale stages no checkpoint for this model; workers read the Hub snapshot from
+  # the shared cache the job mounts.
+  environment:
+    HF_HUB_CACHE: /hf_hub_cache
   observability:
     tachometer:
       enabled: false
