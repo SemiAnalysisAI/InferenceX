@@ -45,8 +45,9 @@ CAP_TOKENS = 256_000
 HERE = Path(__file__).resolve().parent
 SAMPLER = HERE / "sample_proxy_traces.py"
 CONVERTER = HERE / "proxy_to_weka.py"
-PLOT_WEKA = HERE / "plot_weka_distributions.py"
-PLOT_SUBAGENT = HERE / "plot_subagent_distributions.py"
+# They import infx.datasets, so they run as modules found from the build's working directory.
+PLOT_WEKA = "infx.datasets.plot_weka_distributions"
+PLOT_SUBAGENT = "infx.datasets.plot_subagent_distributions"
 SAMPLER_FILTERS = (
     "--min-trace-version",
     "--max-trace-version",
@@ -447,20 +448,20 @@ def _build_payload(
 
     plots = payload_dir / "plots"
     plots.mkdir(exist_ok=True)
-    for script in (PLOT_WEKA, PLOT_SUBAGENT):
+    for module in (PLOT_WEKA, PLOT_SUBAGENT):
+        argv = [
+            sys.executable,
+            "-m",
+            module,
+            "--in-dir",
+            str(per_trace_dir),
+            "--out-dir",
+            str(plots),
+        ]
         try:
-            _run(
-                [
-                    sys.executable,
-                    str(script),
-                    "--in-dir",
-                    str(per_trace_dir),
-                    "--out-dir",
-                    str(plots),
-                ]
-            )
+            _run(argv)
         except subprocess.CalledProcessError as e:
-            print(f"  WARN plot {script.name} failed: {e}", file=sys.stderr)
+            print(f"  WARN plot {module.rpartition('.')[2]}.py failed: {e}", file=sys.stderr)
 
     readme = _build_readme(
         repo_id=repo_id,
