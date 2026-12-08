@@ -27,6 +27,7 @@ base:
     args:
     - --prefill-max-retries=3
     - --zap-log-level=1
+    - --max-idle-conns-per-host=1024
   frontend:
     type: llm-d
     enable_multiple_frontends: false
@@ -37,6 +38,8 @@ base:
       health-checking: true
       tracing: false
       metrics-endpoint-auth: false
+      zap-encoder: json
+      drain-timeout: 45s
     epp_config:
       apiVersion: llm-d.ai/v1alpha1
       kind: EndpointPickerConfig
