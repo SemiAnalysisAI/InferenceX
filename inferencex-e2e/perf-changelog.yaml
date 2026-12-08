@@ -14128,3 +14128,12 @@
   description:
     - "Update the vLLM image from nightly-1b7ddf0e to nightly-f07ca063."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5449
+
+- config-keys:
+    - dsv41flash-fp4-mi325x-vllm-agentic-dspark
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Pin the image to nightly-rocm101-f07ca06331e194be6b7ef56504f38a0f258535ee by digest. It carries vllm-project/vllm#72065, the launcher cache fix, so this entry records the exact image the curve below was measured on."
+    - "TP8 gains --monokernel on all six points and TP4 gains concurrency 48 and 64, as described in the entry above this one. This entry exists only to name the image and to keep the changelog append-only."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5395
