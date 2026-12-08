@@ -318,8 +318,8 @@ def mark_all_eval_entries(matrix_values: list[dict]) -> list[dict]:
     Agentic vendor evals become separate eval-only rows.
     """
     expanded_entries: list[dict] = []
-    multinode_indices: dict[tuple, int] = {}
-    multinode_agentic_indices: dict[tuple, int] = {}
+    # Agentic rows carry their scenario type, so their shapes never meet fixed-sequence ones.
+    batches: dict[tuple, int] = {}
     for entry in matrix_values:
         if entry.get("eval-only"):
             continue
@@ -343,51 +343,29 @@ def mark_all_eval_entries(matrix_values: list[dict]) -> list[dict]:
                 if key not in ("eval-framework", "eval-suite", "eval-conc")
             }
 
-        if entry.get("scenario-type") == "agentic-coding":
-            if "prefill" not in entry:
-                entry["run-eval"] = True
-                expanded_entries.append(entry)
-                continue
-            parallelism_key = row_identity(entry, SHAPE_IGNORED)
-            if parallelism_key in multinode_agentic_indices:
-                existing = expanded_entries[multinode_agentic_indices[parallelism_key]]
-                existing["conc"] = sorted(set(existing["conc"] + row_concs(entry)))
-                existing["eval-conc"] = max(existing["conc"])
-                continue
-            multinode_agentic_indices[parallelism_key] = len(expanded_entries)
-            expanded_entries.append(
-                {
-                    **entry,
-                    "conc": sorted(set(row_concs(entry))),
-                    "run-eval": True,
-                    "eval-conc": max(row_concs(entry)),
-                }
-            )
-            continue
-
-        if (entry.get("isl"), entry.get("osl")) != EVAL_SEQUENCE:
+        agentic = entry.get("scenario-type") == "agentic-coding"
+        if not agentic and (entry.get("isl"), entry.get("osl")) != EVAL_SEQUENCE:
             expanded_entries.append(entry)
             continue
-
-        if "prefill" in entry:
-            parallelism_key = row_identity(entry, SHAPE_IGNORED)
-            if parallelism_key in multinode_indices:
-                existing = expanded_entries[multinode_indices[parallelism_key]]
-                existing["conc"] = sorted(set(existing["conc"] + row_concs(entry)))
-                continue
-            batched_entry = {
-                **entry,
-                "conc": sorted(set(row_concs(entry))),
-                "run-eval": True,
-                "eval-all-concs": True,
-            }
-            batched_entry.pop("eval-conc", None)
-            multinode_indices[parallelism_key] = len(expanded_entries)
-            expanded_entries.append(batched_entry)
+        if "prefill" not in entry:
+            entry["run-eval"] = True
+            expanded_entries.append(entry)
             continue
-
-        entry["run-eval"] = True
-        expanded_entries.append(entry)
+        shape = row_identity(entry, SHAPE_IGNORED)
+        if shape in batches:
+            existing = expanded_entries[batches[shape]]
+            existing["conc"] = sorted(set(existing["conc"] + row_concs(entry)))
+            if agentic:
+                existing["eval-conc"] = max(existing["conc"])
+            continue
+        batches[shape] = len(expanded_entries)
+        batched_entry = {**entry, "conc": sorted(set(row_concs(entry))), "run-eval": True}
+        if agentic:
+            batched_entry["eval-conc"] = max(row_concs(entry))
+        else:
+            batched_entry["eval-all-concs"] = True
+            batched_entry.pop("eval-conc", None)
+        expanded_entries.append(batched_entry)
 
     for entry in expanded_entries:
         if not entry.get("run-eval"):

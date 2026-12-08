@@ -65,17 +65,6 @@ def seq_len_to_str(isl: int, osl: int) -> str:
     return seq_len_itos.get((isl, osl), f"{isl}_{osl}")
 
 
-def runner_hardware(runner_data: dict) -> dict:
-    """Return GPU and CPU DRAM facts keyed by cluster label, for clusters that declare them."""
-    node_fields = ("gpus-per-node", "available-cpu-dram-mib")
-    return {
-        f"{CLUSTER_LABEL_PREFIX}{cluster_id}": {
-            field: cluster[field] for field in node_fields if field in cluster
-        }
-        for cluster_id, cluster in runner_data.get("clusters", {}).items()
-    }
-
-
 def _hardware_family(label: str) -> str:
     """Return the hardware family of a label, such as b200 for cluster:b200-dgxc."""
     return label.removeprefix("cluster:").split("-", 1)[0]
@@ -86,14 +75,17 @@ def scheduling_gpus_per_node(label: str, runner_data: dict) -> int:
 
     Raise ValueError when no cluster or more than one GPU count matches.
     """
-    hardware = runner_hardware(runner_data)
-    if label in hardware:
-        return hardware[label]["gpus-per-node"]
+    clusters = {
+        f"{CLUSTER_LABEL_PREFIX}{cluster_id}": cluster
+        for cluster_id, cluster in runner_data.get("clusters", {}).items()
+    }
+    if label in clusters:
+        return clusters[label]["gpus-per-node"]
     family = _hardware_family(label)
     matches = {
-        facts["gpus-per-node"]
-        for hardware_label, facts in hardware.items()
-        if _hardware_family(hardware_label) == family
+        cluster["gpus-per-node"]
+        for cluster_label, cluster in clusters.items()
+        if _hardware_family(cluster_label) == family
     }
     if len(matches) == 1:
         return matches.pop()

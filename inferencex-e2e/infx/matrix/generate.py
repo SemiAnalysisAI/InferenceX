@@ -512,14 +512,12 @@ def _parser() -> argparse.ArgumentParser:
     )
     common.add_argument(
         "--runner-node-filter",
-        required=False,
         help='Filter runner nodes by substring match (e.g., "amd" to only include nodes containing that string). Expands each config to individual matching nodes.',
     )
     common.add_argument(
         "--scenario-type",
         nargs="+",
         choices=list(SCENARIO_TYPES),
-        required=False,
         help="Scenario type(s) to include. If not specified, fixed-seq-len and agentic-coding are generated; video-generation runs only when named.",
     )
 
@@ -543,14 +541,12 @@ def _parser() -> argparse.ArgumentParser:
         full_sweep.add_argument(
             flag,
             nargs="+",
-            required=False,
             help=f"{help_text} (optional, can specify multiple)",
         )
     full_sweep.add_argument(
         "--seq-lens",
         nargs="+",
         choices=list(seq_len_stoi.keys()),
-        required=False,
         help=f"Sequence length configurations to include: {', '.join(seq_len_stoi.keys())}. If not specified, all sequence lengths are included.",
     )
     full_sweep.add_argument(
@@ -574,7 +570,7 @@ def _parser() -> argparse.ArgumentParser:
         ("--max-tp", "Drop single-node fixed-sequence configs whose TP exceeds this value"),
         ("--max-ep", "Cap the EP of single-node fixed-sequence configs at this value"),
     ):
-        full_sweep.add_argument(flag, type=int, required=False, help=help_text)
+        full_sweep.add_argument(flag, type=int, help=help_text)
     for node_type, flag in (("single-node", "--single-node"), ("multi-node", "--multi-node")):
         full_sweep.add_argument(
             flag,
@@ -599,13 +595,11 @@ def _parser() -> argparse.ArgumentParser:
         "--conc",
         nargs="+",
         type=int,
-        required=False,
         help="Only include these concurrency values. Values must exist in the config conc-range/list.",
     )
     test_config.add_argument(
         "--exp-names",
         nargs="+",
-        required=False,
         help=(
             "Only include exact generated experiment names. Each name must "
             "match exactly one row after config and concurrency filtering."
@@ -615,7 +609,6 @@ def _parser() -> argparse.ArgumentParser:
         "--seq-lens",
         nargs="+",
         choices=list(seq_len_stoi.keys()),
-        required=False,
         help="Only include these sequence length configurations (e.g., 1k1k 8k1k)",
     )
     test_config.add_argument("-h", "--help", action="help", help="Show this help message and exit")

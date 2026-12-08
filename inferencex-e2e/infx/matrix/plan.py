@@ -13,7 +13,7 @@ from infx.config import MASTER_CONFIGS, RUNNER_CONFIG, git_path_at_ref
 from .evals import EvalMode, drop_app_colliding_evals, row_identity, trim_conc
 from .fingerprint import check_kv_offload_pools, recipe_fingerprint
 from .generate import generate_config_matrix
-from .revision import GENERATOR, snapshot
+from .revision import GENERATOR, generator_arguments, snapshot
 from .rows import SCENARIO_TYPES, seq_len_itos
 from .validation import (
     ChangelogEntry,
@@ -437,19 +437,9 @@ def build_plan(
                     root=root,
                 )
             except Exception as error:
-                command = [
-                    "python3",
-                    "-m",
-                    GENERATOR.module,
-                    "test-config",
-                    "--config-keys",
-                    *keys,
-                    "--config-files",
-                    *config_files,
-                    "--runner-config",
-                    runner_config,
-                    *_generation_flags(mode, scenarios),
-                ]
+                flags = _generation_flags(mode, scenarios)
+                arguments = generator_arguments(keys, flags, config_files, runner_config)
+                command = ["python3", "-m", GENERATOR.module, *arguments]
                 raise MatrixGenerationError(command, error) from error
 
         resolved_entries = []

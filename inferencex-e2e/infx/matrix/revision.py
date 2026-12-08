@@ -97,6 +97,25 @@ for line in sys.stdin:
 GenerateRequest = tuple[Sequence[str], Sequence[str], Sequence[str] | None]
 
 
+def generator_arguments(
+    config_keys: Sequence[str],
+    flags: Sequence[str],
+    config_files: Sequence[str],
+    runner_config: str,
+) -> list[str]:
+    """Return the generator's ``test-config`` arguments for these keys, flags, and configs."""
+    return [
+        "test-config",
+        "--config-keys",
+        *config_keys,
+        "--config-files",
+        *config_files,
+        "--runner-config",
+        runner_config,
+        *flags,
+    ]
+
+
 @dataclass(frozen=True)
 class Revision:
     root: Path
@@ -152,16 +171,8 @@ class Revision:
         self, config_keys: Sequence[str], flags: Sequence[str], config_files: Sequence[str] | None
     ) -> list[str]:
         """Return the generator's ``test-config`` arguments for these keys, flags, and configs."""
-        return [
-            "test-config",
-            "--config-keys",
-            *config_keys,
-            "--config-files",
-            *(self.master_configs if config_files is None else config_files),
-            "--runner-config",
-            self.runner_config,
-            *flags,
-        ]
+        files = self.master_configs if config_files is None else config_files
+        return generator_arguments(config_keys, flags, files, self.runner_config)
 
     def generate(
         self,
