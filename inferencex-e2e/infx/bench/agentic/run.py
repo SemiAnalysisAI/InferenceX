@@ -31,6 +31,7 @@ POWER_SWITCHES = ("ENABLE_AGENTX_POWER", "REQUIRE_POWER")
 FAILED_REQUEST_THRESHOLD = "0.10"
 TRUE_VALUES = frozenset({"1", "true", "TRUE", "yes", "YES"})
 PowerMode = Literal["off", "window", "missing"]
+KV_OFFLOAD_POOL_GB = {"dram": "KV_OFFLOAD_DRAM_GB", "nvme": "KV_OFFLOAD_NVME_GB"}
 
 
 @dataclass(frozen=True)
@@ -88,7 +89,10 @@ def _require_single_point(env: Mapping[str, str], conc: str) -> None:
 
 
 def _validate_kv_offload(env: Mapping[str, str]) -> None:
-    """Raise ``InputError`` unless ``env``'s KV-offload settings match a matrix ``kv-offloading`` value."""
+    """Raise ``InputError`` unless ``env``'s KV-offload settings match a matrix ``kv-offloading`` value.
+
+    Pool sizes are positive whole GB. Every tier of a mode that includes ``nvme`` needs one.
+    """
     mode = inputs.require("KV_OFFLOADING", env=env)["KV_OFFLOADING"]
     backend = env.get("KV_OFFLOAD_BACKEND")
     if mode == "none":
@@ -101,6 +105,15 @@ def _validate_kv_offload(env: Mapping[str, str]) -> None:
         raise inputs.InputError(
             f"unsupported KV_OFFLOADING value {mode!r} (expected one of: none, dram, nvme, dram-nvme)"
         )
+    tiers = set(mode.split("-")) if mode != "none" else set()
+    for tier, name in KV_OFFLOAD_POOL_GB.items():
+        value = env.get(name)
+        if value:
+            if not tiers:
+                raise inputs.InputError(f"{name} must be empty when KV_OFFLOADING=none")
+            inputs.parse_positive_int(name, value)
+        elif tier in tiers and "nvme" in tiers:
+            raise inputs.InputError(f"{name} is required when KV_OFFLOADING={mode}")
 
 
 def _power_mode(switches: Mapping[str, str], env: Mapping[str, str]) -> PowerMode:

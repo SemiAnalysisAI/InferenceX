@@ -460,6 +460,33 @@ def test_processor_emits_kv_offload_backend_metadata(
     assert agg["kv_offload_backend"] == metadata
 
 
+@pytest.mark.parametrize(
+    ("pools", "expected"),
+    [
+        ({}, {}),
+        (
+            {"KV_OFFLOAD_DRAM_GB": "64", "KV_OFFLOAD_NVME_GB": "2000"},
+            {"kv_offload_dram_gb": 64, "kv_offload_nvme_gb": 2000},
+        ),
+    ],
+)
+def test_processor_records_declared_kv_offload_pool_sizes(tmp_path: Path, pools, expected):
+    result_dir = _write_fixture(tmp_path)
+    agg = _run_processor(
+        result_dir,
+        tmp_path / "out",
+        env_overrides={
+            "KV_OFFLOADING": "dram-nvme",
+            "KV_OFFLOAD_BACKEND": "umbp",
+            "KV_OFFLOAD_BACKEND_METADATA": json.dumps({"name": "umbp"}),
+            **pools,
+        },
+    )
+
+    for field in ("kv_offload_dram_gb", "kv_offload_nvme_gb"):
+        assert agg.get(field) == expected.get(field)
+
+
 def test_processor_latency_units_are_seconds(tmp_path: Path):
     """aiperf reports ms; legacy schema is seconds. Verify conversion."""
     result_dir = _write_fixture(tmp_path)
