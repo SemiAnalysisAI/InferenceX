@@ -21,6 +21,9 @@ RECIPE_EXCLUDED = (
     ("benchmark", "env", "CONC"),
     ("benchmark", "env", "SPEC_ALGORITHM"),
     ("benchmark", "env", "SPEC_DRAFT_MODEL"),
+    # Pool sizes only price host memory; the served recipe is the same with or without them.
+    ("benchmark", "env", "KV_OFFLOAD_DRAM_SIZE"),
+    ("benchmark", "env", "KV_OFFLOAD_NVME_SIZE"),
     ("telemetry", "dcgm_exporter", "port"),
 )
 BIND_ERRORS = (OSError, KeyError, TypeError, ValueError, yaml.YAMLError)
