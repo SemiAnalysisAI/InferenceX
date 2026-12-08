@@ -14041,6 +14041,35 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5340
 
 - config-keys:
+    - glm5.3flash-fp8-gb200-sglang-agentic-mtp
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Update the SGLang image from v0.5.22-cu130 to v1.0.0-cu130, keeping the v0.5.22 Mamba state pool settings."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5318
+
+- config-keys:
+    - glm5.3flash-fp8-h200-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Update SGLang image from v0.5.22-cu130 to v1.0.0-cu130, keeping v0.5.22 Mamba prefix-cache settings."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5341
+
+- config-keys:
+    - glm5.3flash-fp8-mi300x-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Update SGLang image from v0.5.23-rocm10-mi30x to v1.0.0-rocm10-mi30x, keeping v0.5.23 Mamba prefix-cache settings."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5377
+
+- config-keys:
+    - glm5.3flash-fp8-mi325x-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the SGLang image from v0.5.23-rocm10-mi30x to sglang-rocm v0.5.23-rocm10-mi30x-20261128."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5286
+
+- config-keys:
     - glm5.2-fp4-mi355x-sglang-agentic-mtp
     - glm5.2-fp8-mi355x-sglang-agentic-mtp
   scenario-type:
