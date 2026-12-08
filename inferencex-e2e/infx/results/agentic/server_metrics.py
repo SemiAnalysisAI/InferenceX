@@ -8,11 +8,6 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from .backends import detect_backend
-from .backends.base import (
-    SERVER_CACHE_FLAT_FIELDS,
-    apply_profile_totals,
-    empty_server_metrics,
-)
 from .common import index_server_metrics
 
 
@@ -23,15 +18,14 @@ def compute_server_metrics(
     records: list[dict[str, Any]],
     server_logs: Iterable[str | None] = (),
     endpoint_roles: Mapping[str, str] | None = None,
-) -> tuple[dict[str, Any], dict[str, Any], list[str]]:
-    """Return flat and nested server metrics plus warnings from aiperf's ``server_metrics`` export.
+) -> tuple[dict[str, Any], list[str]]:
+    """Return the nested server metrics and warnings from aiperf's ``server_metrics`` export.
 
     ``endpoint_roles`` maps ``host:port`` to ``prefill``/``decode`` for scrapes whose series
     carry no Dynamo role label (llm-d). Token totals fall back to ``records``.
     Raises ValueError when no backend adapter matches.
     """
     metrics = index_server_metrics(server_metrics)
-    flat = SERVER_CACHE_FLAT_FIELDS.copy()
     warnings: list[str] = []
     if endpoint_roles:
         metrics = copy.deepcopy(metrics)
@@ -45,43 +39,105 @@ def compute_server_metrics(
 
     if not metrics:
         warnings.append("server_metrics_export.json missing or empty")
-        if adapter is not None:
-            capacity = adapter.gpu_kv_capacity_tokens(metrics, server_logs)
-            if capacity is not None:
-                nested["kv_cache"]["gpu_total_tokens"] = capacity
-        apply_profile_totals(flat, records)
-        nested["tokens"]["prompt_total"] = flat["total_prompt_tokens"]
-        nested["tokens"]["generation_total"] = flat["total_generation_tokens"]
-        nested["tokens"]["requests_completed"] = flat["total_requests_completed"]
-        return flat, nested, warnings
-
-    if adapter is None:
+    elif adapter is None:
         preview = ", ".join(sorted(metrics)[:10])
         raise ValueError(
             "Unsupported agentic server metrics backend; "
             f"framework={framework.lower()!r}, metric_names=[{preview}]"
         )
-    nested["adapter"] = adapter.name
-    adapter.populate(metrics, flat, nested)
+    else:
+        nested["adapter"] = adapter.name
+        adapter.populate(metrics, nested)
 
-    if framework.lower() == "dynamo-sglang" and adapter.name == "sglang":
+    if metrics and framework.lower() == "dynamo-sglang" and adapter.name == "sglang":
         nested["kv_cache"]["gpu_total_tokens"] = None
         warnings.append(
             "Dynamo-SGLang logical KV capacity is unsupported: rank replicas are not normalized"
         )
-    else:
+    elif adapter is not None:
         capacity = adapter.gpu_kv_capacity_tokens(metrics, server_logs)
         if capacity is not None:
             nested["kv_cache"]["gpu_total_tokens"] = capacity
 
-    apply_profile_totals(flat, records)
-    if nested["tokens"]["prompt_total"] is None:
-        nested["tokens"]["prompt_total"] = flat["total_prompt_tokens"]
-    if nested["tokens"]["generation_total"] is None:
-        nested["tokens"]["generation_total"] = flat["total_generation_tokens"]
-    nested["tokens"]["requests_completed"] = flat["total_requests_completed"]
+    prompt_from_records = _record_token_sum(records, "input_sequence_length")
+    generation_from_records = _record_token_sum(records, "output_sequence_length")
+    tokens = nested["tokens"]
+    if tokens["prompt_total"] is None:
+        tokens["prompt_total"] = prompt_from_records
+    if tokens["generation_total"] is None:
+        tokens["generation_total"] = generation_from_records
+    tokens["requests_completed"] = len(records)
 
-    return flat, nested, warnings
+    return nested, warnings
+
+
+def empty_server_metrics(present: bool, metric_count: int) -> dict[str, Any]:
+    """Return the nested server metrics skeleton with every value None, tagged ``present`` and ``metric_count``."""
+    return {
+        "present": present,
+        "adapter": "none",
+        "metric_count": metric_count,
+        "cache": {
+            "gpu_cache_hit_rate": None,
+            "cpu_cache_hit_rate": None,
+            "external_cache_hit_rate": None,
+            "overall_cache_hit_rate": None,
+            "prefix_cache_hits": None,
+            "prefix_cache_queries": None,
+            "external_prefix_cache_hits": None,
+            "external_prefix_cache_queries": None,
+            "cached_tokens_by_source": {},
+            "frontend_cache_hit_rate": None,
+            "router_kv_hit_rate": None,
+            "router_shared_cache_hit_rate": None,
+            "frontend_cached_tokens": None,
+            "frontend_input_tokens": None,
+        },
+        "kv_cache": {
+            "gpu_usage_pct": None,
+            "gpu_total_tokens": None,
+            "cpu_usage_pct": None,
+            "cpu_used_tokens": None,
+            "cpu_total_tokens": None,
+        },
+        "kv_offload": {
+            "bytes_gpu_to_cpu": None,
+            "bytes_cpu_to_gpu": None,
+            "time_gpu_to_cpu": None,
+            "time_cpu_to_gpu": None,
+            "bandwidth_gpu_to_cpu_bytes_per_second": None,
+            "bandwidth_cpu_to_gpu_bytes_per_second": None,
+        },
+        "tokens": {
+            "prompt_total": None,
+            "generation_total": None,
+            "requests_completed": None,
+            "prompt_by_source": {
+                "gpu_cache_hit": None,
+                "cpu_or_external_cache_hit": None,
+                "computed": None,
+                "raw": {},
+            },
+        },
+        "sources": [],
+    }
+
+
+def _record_token_sum(records: list[dict[str, Any]], metric_name: str) -> int | None:
+    """Sum the integer ``metric_name`` values across ``records``, or None when no record has one."""
+    total = 0
+    found = False
+    for record in records:
+        metric = record.get("metrics", {}).get(metric_name)
+        value = metric.get("value") if isinstance(metric, dict) else metric
+        if value is None:
+            continue
+        try:
+            total += int(value)
+            found = True
+        except (TypeError, ValueError):
+            continue
+    return total if found else None
 
 
 def endpoint_roles_from_env(env: Mapping[str, str]) -> dict[str, str]:

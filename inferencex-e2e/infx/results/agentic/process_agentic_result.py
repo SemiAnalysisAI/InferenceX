@@ -13,13 +13,30 @@ from infx.results.agentic.request_metrics import replayed_trace_ids
 from infx.results.metadata import run_attempt
 
 from .artifacts import (
+    find_artifact_dir,
     find_server_log_paths,
     iter_trace_blobs,
     load_aggregate,
     load_records_with_accounting,
     load_server_log_head,
     load_server_metrics,
-    resolve_artifact_dir,
+)
+
+# Optional summary lines: (template, key path in the aggregate of the value it prints).
+_SUMMARY_LINES = (
+    ("  GPU cache hit rate: {:.1%}", ("server_metrics", "cache", "gpu_cache_hit_rate")),
+    ("  CPU/offload cache hit rate: {:.1%}", ("server_metrics", "cache", "cpu_cache_hit_rate")),
+    ("  External cache hit rate: {:.1%}", ("server_metrics", "cache", "external_cache_hit_rate")),
+    ("  GPU KV cache usage:  {:.1%}", ("server_metrics", "kv_cache", "gpu_usage_pct")),
+    ("  GPU KV cache capacity: {} tokens", ("server_metrics", "kv_cache", "gpu_total_tokens")),
+    (
+        "  Theoretical cache hit rate: {:.1%}",
+        ("request_metrics", "cache", "theoretical_cache_hit_rate"),
+    ),
+    (
+        "  Throughput per GPU: {:.0f} tok/s",
+        ("request_metrics", "throughput", "per_gpu", "total_tput_tps"),
+    ),
 )
 
 
@@ -33,7 +50,7 @@ def main() -> int:
     result_dir = Path(os.environ.get("RESULT_DIR", "results"))
     output_dir = Path(os.environ.get("AGENTIC_OUTPUT_DIR", "."))
 
-    artifact_dir = resolve_artifact_dir(result_dir)
+    artifact_dir = find_artifact_dir(result_dir / "aiperf_artifacts", "profile_export.jsonl")
     aggregate_path = artifact_dir / "profile_export_aiperf.json"
     jsonl_path = artifact_dir / "profile_export.jsonl"
     server_metrics_path = artifact_dir / "server_metrics_export.json"
@@ -73,33 +90,19 @@ def main() -> int:
         f"({request_accounting['records_warmup_dropped']} warmup, "
         f"{request_accounting['records_error_dropped']} error dropped)"
     )
-    request_metrics = agg.get("request_metrics", {})
-    qps_metrics = request_metrics.get("qps", {})
+    qps_metrics = agg["request_metrics"]["qps"]
     if "mean" in qps_metrics:
         print(
             f"  QPS: mean={qps_metrics['mean']:.2f} "
             f"p75={qps_metrics.get('p75', 0):.2f} "
             f"p95={qps_metrics.get('p95', 0):.2f}"
         )
-    server_metrics = agg.get("server_metrics", {})
-    server_cache = server_metrics.get("cache", {})
-    server_kv_cache = server_metrics.get("kv_cache", {})
-    if server_cache.get("gpu_cache_hit_rate") is not None:
-        print(f"  GPU cache hit rate: {server_cache['gpu_cache_hit_rate']:.1%}")
-    if server_cache.get("cpu_cache_hit_rate") is not None:
-        print(f"  CPU/offload cache hit rate: {server_cache['cpu_cache_hit_rate']:.1%}")
-    if server_cache.get("external_cache_hit_rate") is not None:
-        print(f"  External cache hit rate: {server_cache['external_cache_hit_rate']:.1%}")
-    if server_kv_cache.get("gpu_usage_pct") is not None:
-        print(f"  GPU KV cache usage:  {server_kv_cache['gpu_usage_pct']:.1%}")
-    if server_kv_cache.get("gpu_total_tokens") is not None:
-        print(f"  GPU KV cache capacity: {server_kv_cache['gpu_total_tokens']} tokens")
-    request_cache = request_metrics.get("cache", {})
-    if request_cache.get("theoretical_cache_hit_rate") is not None:
-        print(f"  Theoretical cache hit rate: {request_cache['theoretical_cache_hit_rate']:.1%}")
-    throughput_per_gpu = request_metrics.get("throughput", {}).get("per_gpu", {})
-    if throughput_per_gpu.get("total_tput_tps") is not None:
-        print(f"  Throughput per GPU: {throughput_per_gpu['total_tput_tps']:.0f} tok/s")
+    for template, path in _SUMMARY_LINES:
+        value = agg
+        for key in path:
+            value = value.get(key) if isinstance(value, dict) else None
+        if value is not None:
+            print(template.format(value))
     return 0
 
 

@@ -6,6 +6,9 @@ from collections.abc import Callable, Iterable
 from typing import Any
 
 from infx.results.agentic.common import (
+    average_rate,
+    counter_int,
+    first_counter_total,
     gauge_stat,
     label_value,
     normalize_fraction,
@@ -13,134 +16,100 @@ from infx.results.agentic.common import (
     sum_stat,
 )
 
-from .base import ServerMetricsBackend, counter_int
-
 _OPENENGINE_PREFIX = "trtllm_openengine_"
+# Disaggregation mode labels by the role they name; any other label is kept lowercased.
+_ROLE_BY_MODE = {
+    "prefill": "prefill",
+    "context": "prefill",
+    "ctx": "prefill",
+    "decode": "decode",
+    "generation": "decode",
+    "gen": "decode",
+    "backend": "decode",
+    "aggregated": "combined",
+    "prefill_and_decode": "combined",
+    "agg": "combined",
+}
 
 
-class TrtllmBackend(ServerMetricsBackend):
-    name = "trtllm"
+def populate(metrics: dict[str, dict[str, Any]], nested: dict[str, Any]) -> None:
+    """Fill token totals, KV hit rate, usage and offload bytes and per-endpoint sources from ``metrics``."""
+    roles = _endpoint_roles(metrics)
+    prefill_endpoints = {endpoint for endpoint, role in roles.items() if role == "prefill"}
+    scope = _endpoint_filter(prefill_endpoints) if prefill_endpoints else None
+    prompt_total = sum_stat(metrics, "dynamo_frontend_input_sequence_tokens")
+    if prompt_total is None:
+        prompt_total = _counter(metrics, "trtllm_prompt_tokens", scope)
+    generation_total = first_counter_total(
+        metrics,
+        [
+            "dynamo_frontend_output_tokens",
+            "trtllm_generation_tokens_total",
+            "trtllm_generation_tokens",
+        ],
+    )
+    # Prefix reuse saves compute only where prompts are prefilled; a disaggregated decode
+    # worker receives its KV by transfer, so its hits measure transfer savings instead.
+    hit_rate, cached_tokens, queried_tokens = _prefix_hit_rate(
+        metrics, scope, None if scope else prompt_total
+    )
+    computed_tokens = None
+    if queried_tokens is not None and cached_tokens is not None:
+        computed_tokens = max(queried_tokens - cached_tokens, 0.0)
+    by_source = {"device": cached_tokens} if cached_tokens is not None else {}
 
-    def matches(self, metrics: dict[str, dict[str, Any]], framework: str) -> bool:
-        """Return True for trtllm_ metric names, or for an empty scrape from a TRT-LLM ``framework``."""
-        metric_names = set(metrics)
-        return any(name.startswith("trtllm_") for name in metric_names) or (
-            not metrics and framework.lower() in ("trtllm", "dynamo-trt", "dynamo-trtllm")
-        )
+    nested["cache"].update(
+        {
+            "gpu_cache_hit_rate": hit_rate,
+            "overall_cache_hit_rate": hit_rate,
+            "prefix_cache_hits": cached_tokens,
+            "prefix_cache_queries": queried_tokens,
+            "cached_tokens_by_source": by_source,
+        }
+    )
+    nested["kv_cache"].update(
+        {
+            "gpu_usage_pct": normalize_fraction(gauge_stat(metrics, "trtllm_kv_cache_utilization")),
+            "cpu_usage_pct": normalize_fraction(
+                gauge_stat(metrics, "trtllm_kv_cache_host_utilization")
+            ),
+        }
+    )
+    nested["kv_offload"].update(
+        {
+            "bytes_gpu_to_cpu": _counter(metrics, "trtllm_kv_cache_offload_bytes"),
+            "bytes_cpu_to_gpu": _counter(metrics, "trtllm_kv_cache_onboard_bytes"),
+        }
+    )
+    nested["tokens"].update(
+        {
+            "prompt_total": counter_int(prompt_total),
+            "generation_total": counter_int(generation_total),
+            "prompt_by_source": {
+                "gpu_cache_hit": cached_tokens,
+                "cpu_or_external_cache_hit": None,
+                "computed": computed_tokens,
+                "raw": by_source,
+            },
+        }
+    )
+    nested["sources"] = _trtllm_sources(metrics, roles)
 
-    def populate(
-        self,
-        metrics: dict[str, dict[str, Any]],
-        flat: dict[str, Any],
-        nested: dict[str, Any],
-    ) -> None:
-        """Fill token totals, KV hit rate, usage and offload bytes and per-endpoint sources from ``metrics``."""
-        roles = _endpoint_roles(metrics)
-        prefill_endpoints = {endpoint for endpoint, role in roles.items() if role == "prefill"}
-        scope = _endpoint_filter(prefill_endpoints) if prefill_endpoints else None
-        prompt_total = sum_stat(metrics, "dynamo_frontend_input_sequence_tokens")
-        if prompt_total is None:
-            prompt_total = _counter(metrics, "trtllm_prompt_tokens", scope)
-        generation_total = _first_counter_total(
-            metrics,
-            [
-                "dynamo_frontend_output_tokens",
-                "trtllm_generation_tokens_total",
-                "trtllm_generation_tokens",
-            ],
-        )
-        # Prefix reuse saves compute only where prompts are prefilled; a disaggregated decode
-        # worker receives its KV by transfer, so its hits measure transfer savings instead.
-        hit_rate, cached_tokens, queried_tokens = _prefix_hit_rate(
-            metrics, scope, None if scope else prompt_total
-        )
 
-        flat["total_prompt_tokens"] = counter_int(prompt_total)
-        flat["total_generation_tokens"] = counter_int(generation_total)
-        flat["server_gpu_cache_hit_rate"] = hit_rate
-        flat["server_overall_cache_hit_rate"] = hit_rate
-
-        flat["gpu_kv_cache_usage_pct"] = normalize_fraction(
-            gauge_stat(
-                metrics,
-                "trtllm_kv_cache_utilization",
-                preferred_keys=("max", "avg", "total"),
-                combine="max",
-            )
-        )
-        flat["cpu_kv_cache_usage_pct"] = normalize_fraction(
-            gauge_stat(
-                metrics,
-                "trtllm_kv_cache_host_utilization",
-                preferred_keys=("max", "avg", "total"),
-                combine="max",
-            )
-        )
-        flat["kv_offload_bytes_gpu_to_cpu"] = _counter(metrics, "trtllm_kv_cache_offload_bytes")
-        flat["kv_offload_bytes_cpu_to_gpu"] = _counter(metrics, "trtllm_kv_cache_onboard_bytes")
-
-        computed_tokens = None
-        if queried_tokens is not None and cached_tokens is not None:
-            computed_tokens = max(queried_tokens - cached_tokens, 0.0)
-
-        nested["cache"].update(
-            {
-                "gpu_cache_hit_rate": flat["server_gpu_cache_hit_rate"],
-                "overall_cache_hit_rate": flat["server_overall_cache_hit_rate"],
-                "prefix_cache_hits": cached_tokens,
-                "prefix_cache_queries": queried_tokens,
-                "cached_tokens_by_source": {"device": cached_tokens}
-                if cached_tokens is not None
-                else {},
-            }
-        )
-        nested["kv_cache"].update(
-            {
-                "gpu_usage_pct": flat["gpu_kv_cache_usage_pct"],
-                "cpu_usage_pct": flat["cpu_kv_cache_usage_pct"],
-            }
-        )
-        nested["kv_offload"].update(
-            {
-                "bytes_gpu_to_cpu": flat["kv_offload_bytes_gpu_to_cpu"],
-                "bytes_cpu_to_gpu": flat["kv_offload_bytes_cpu_to_gpu"],
-            }
-        )
-        nested["tokens"].update(
-            {
-                "prompt_total": flat["total_prompt_tokens"],
-                "generation_total": flat["total_generation_tokens"],
-                "prompt_by_source": {
-                    "gpu_cache_hit": cached_tokens,
-                    "cpu_or_external_cache_hit": None,
-                    "computed": computed_tokens,
-                    "raw": {"device": cached_tokens} if cached_tokens is not None else {},
-                },
-            }
-        )
-        nested["sources"] = _trtllm_sources(metrics)
-
-    def gpu_kv_capacity_tokens(
-        self,
-        metrics: dict[str, dict[str, Any]],
-        server_logs: Iterable[str | None],
-    ) -> int | None:
-        """Return KV max blocks times tokens per block from ``metrics``, or None if either is missing."""
-        del server_logs
-        max_blocks = sum_stat(
-            metrics,
-            "trtllm_kv_cache_max_blocks",
-            preferred_keys=("max", "avg", "total", "sum"),
-        )
-        tokens_per_block = gauge_stat(
-            metrics,
-            "trtllm_kv_cache_tokens_per_block",
-            preferred_keys=("max", "avg", "total"),
-            combine="max",
-        )
-        if max_blocks is None or tokens_per_block is None:
-            return None
-        return counter_int(max_blocks * tokens_per_block)
+def gpu_kv_capacity_tokens(
+    metrics: dict[str, dict[str, Any]], server_logs: Iterable[str | None]
+) -> int | None:
+    """Return KV max blocks times tokens per block from ``metrics``, or None if either is missing."""
+    del server_logs
+    max_blocks = sum_stat(
+        metrics,
+        "trtllm_kv_cache_max_blocks",
+        preferred_keys=("max", "avg", "total", "sum"),
+    )
+    tokens_per_block = gauge_stat(metrics, "trtllm_kv_cache_tokens_per_block")
+    if max_blocks is None or tokens_per_block is None:
+        return None
+    return counter_int(max_blocks * tokens_per_block)
 
 
 def _counter(
@@ -152,27 +121,7 @@ def _counter(
 
     aiperf exports a counter under its ``_total`` name or, as aiperf 1.0.12 does, its base name.
     """
-    for metric_name in (f"{base_name}_total", base_name):
-        value = sum_stat(metrics, metric_name, series_filter=series_filter)
-        if value is not None:
-            return value
-    return None
-
-
-def _first_counter_total(
-    metrics: dict[str, dict[str, Any]],
-    metric_names: list[str],
-) -> float | None:
-    """Return the first non-None counter total among ``metric_names`` in ``metrics``."""
-    for metric_name in metric_names:
-        value = sum_stat(
-            metrics,
-            metric_name,
-            preferred_keys=("total", "sum", "max", "avg"),
-        )
-        if value is not None:
-            return value
-    return None
+    return first_counter_total(metrics, [f"{base_name}_total", base_name], series_filter)
 
 
 def _endpoint_roles(metrics: dict[str, dict[str, Any]]) -> dict[str, str]:
@@ -242,42 +191,25 @@ def _prefix_hit_rate(
             return block_rate, None, None
 
     # The gauge is TRT-LLM's process-lifetime ratio, so it includes warmup traffic.
-    gauge_rate = normalize_fraction(
-        gauge_stat(
-            metrics,
-            "trtllm_kv_cache_hit_rate",
-            preferred_keys=("avg", "max", "total"),
-            combine="avg",
-            series_filter=series_filter,
-        )
-    )
-    return gauge_rate, None, None
+    return average_rate(metrics, "trtllm_kv_cache_hit_rate", series_filter), None, None
 
 
-def _trtllm_sources(metrics: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+def _trtllm_sources(
+    metrics: dict[str, dict[str, Any]], roles: dict[str, str]
+) -> list[dict[str, Any]]:
     """Return per-endpoint token, hit rate and KV usage rows from TRT-LLM ``metrics``, sorted by endpoint."""
-    roles = _endpoint_roles(metrics)
-
     sources: list[dict[str, Any]] = []
     for endpoint in sorted(roles):
         series_filter = _endpoint_filter({endpoint})
-
-        prompt_tokens = _counter(metrics, "trtllm_prompt_tokens", series_filter)
-        generation_tokens = _counter(metrics, "trtllm_generation_tokens", series_filter)
-        hit_rate, _, _ = _prefix_hit_rate(metrics, series_filter, None)
         sources.append(
             {
                 "id": f"{roles[endpoint]}|{endpoint}",
                 "role": roles[endpoint],
-                "prompt_tokens": prompt_tokens,
-                "generation_tokens": generation_tokens,
-                "prefix_cache_hit_rate": hit_rate,
+                "prompt_tokens": _counter(metrics, "trtllm_prompt_tokens", series_filter),
+                "generation_tokens": _counter(metrics, "trtllm_generation_tokens", series_filter),
+                "prefix_cache_hit_rate": _prefix_hit_rate(metrics, series_filter, None)[0],
                 "gpu_kv_cache_usage_pct": normalize_fraction(
-                    gauge_stat(
-                        metrics,
-                        "trtllm_kv_cache_utilization",
-                        series_filter=series_filter,
-                    )
+                    gauge_stat(metrics, "trtllm_kv_cache_utilization", series_filter=series_filter)
                 ),
             }
         )
@@ -287,10 +219,4 @@ def _trtllm_sources(metrics: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
 def _normalize_role(mode: str) -> str:
     """Map a disaggregation ``mode`` label to prefill, decode or combined, else return it lowercased."""
     lowered = mode.lower()
-    if lowered in ("prefill", "context", "ctx"):
-        return "prefill"
-    if lowered in ("decode", "generation", "gen", "backend"):
-        return "decode"
-    if lowered in ("aggregated", "prefill_and_decode", "agg"):
-        return "combined"
-    return lowered
+    return _ROLE_BY_MODE.get(lowered, lowered)

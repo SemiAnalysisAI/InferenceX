@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from infx.results.power.multinode import ROLE_METRIC_KEYS, WHOLE_METRIC_KEYS
+from infx.results.power import ROLE_METRIC_KEYS, WHOLE_METRIC_KEYS
 from test_aggregate_power_multinode import PRODUCER_SHA, build_package
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
