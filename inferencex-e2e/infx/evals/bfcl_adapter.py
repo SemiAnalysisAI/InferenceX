@@ -26,11 +26,8 @@ COMPATIBILITY_FILENAME = "results_bfcl.json"
 COMPATIBILITY_GLOB = "results_bfcl*.json"
 RESULT_FORMAT = "inferencex-eval-v1"
 ADAPTER_NAME = "bfcl-v4-openai-completions"
-DEFAULT_NUM_THREADS = 4
-REQUIRED_SCORE = 0.0
 FULL_SUITE_REQUEST_TIMEOUT_SECONDS = 180
 FULL_SUITE_REQUEST_MAX_RETRIES = 2
-KIMI_MAXIMUM_STEP_LIMIT = 10
 
 BFCL_PACKAGE = "bfcl-eval"
 BFCL_PACKAGE_VERSION = "2026.3.23"
@@ -60,7 +57,6 @@ SMOKE_CASE_IDS: Mapping[str, tuple[str, ...]] = MappingProxyType(
         "irrelevance": ("irrelevance_0",),
     }
 )
-EXPECTED_SAMPLE_COUNT = sum(len(case_ids) for case_ids in SMOKE_CASE_IDS.values())
 
 UpstreamRunner = Callable[..., None]
 """Runs BFCL generation and evaluation; called with model, project_root, base_url, api_key and
@@ -111,8 +107,8 @@ SMOKE_SUITE = SuiteSpec(
         (category, len(case_ids)) for category, case_ids in SMOKE_CASE_IDS.items()
     ),
     temperature=0.0,
-    default_num_threads=DEFAULT_NUM_THREADS,
-    threshold=REQUIRED_SCORE,
+    default_num_threads=4,
+    threshold=0.0,
     case_ids=SMOKE_CASE_IDS,
     task_prefix="bfcl",
     bounded_transport=False,
@@ -145,7 +141,7 @@ KIMI_SUITE = SuiteSpec(
     default_num_threads=16,
     threshold=0.0,
     category_limits=(("multi_turn", 240),),
-    step_limit=KIMI_MAXIMUM_STEP_LIMIT,
+    step_limit=10,
     aggregates=(("multi_turn", tuple(category for category, _ in MULTI_TURN_COUNTS)),),
 )
 SUITE_SPECS: Mapping[str, SuiteSpec] = MappingProxyType(
@@ -503,11 +499,7 @@ def _load_dataset_helpers() -> tuple[
     Callable[[Any], Any],
 ]:
     """Import BFCL's pinned dataset helpers only when a full suite is selected."""
-    from bfcl_eval.utils import (
-        load_dataset_entry,
-        parse_test_category_argument,
-        sort_key,
-    )
+    from bfcl_eval.utils import load_dataset_entry, parse_test_category_argument, sort_key
 
     return load_dataset_entry, parse_test_category_argument, sort_key
 
@@ -615,15 +607,12 @@ def _run_upstream(
 
     import bfcl_eval.constants.model_config as bfcl_model_config
     from bfcl_eval.__main__ import evaluate, generate
-    from bfcl_eval.constants.model_config import ModelConfig
-    from bfcl_eval.model_handler.api_inference.openai_completion import (
-        OpenAICompletionsHandler,
-    )
+    from bfcl_eval.model_handler.api_inference.openai_completion import OpenAICompletionsHandler
 
     handler = OpenAICompletionsHandler
     if suite.bounded_transport:
         handler = _bounded_openai_handler(OpenAICompletionsHandler)
-    model_config = ModelConfig(
+    model_config = bfcl_model_config.ModelConfig(
         model_name=model,
         display_name=f"{model} (FC) (InferenceX)",
         url="",
@@ -830,6 +819,25 @@ def publish_integration_error(
     )
 
 
+def _checked_inputs(
+    suite: SuiteSpec,
+    base_url: str,
+    model: str,
+    api_key: str,
+    num_threads: int,
+    upstream_runner: UpstreamRunner,
+) -> tuple[str, str, str]:
+    """Return the normalized (base URL, model, API key) of a run, or raise on a bad input."""
+    if suite.name not in SUITE_SPECS or SUITE_SPECS[suite.name] is not suite:
+        raise ValueError(f"unsupported BFCL suite: {suite.name}")
+    normalized = (_absolute_http_url(base_url), _nonempty_string(model), _nonempty_string(api_key))
+    if isinstance(num_threads, bool) or not isinstance(num_threads, int) or num_threads <= 0:
+        raise ValueError("num_threads must be a positive integer")
+    if not callable(upstream_runner):
+        raise TypeError("upstream_runner must be callable")
+    return normalized
+
+
 def run_evaluation(
     *,
     base_url: str,
@@ -849,20 +857,9 @@ def run_evaluation(
     scores: list[CategoryScore] | None = None
     error: BaseException | None = None
     try:
-        if suite.name not in SUITE_SPECS or SUITE_SPECS[suite.name] is not suite:
-            raise ValueError(f"unsupported BFCL suite: {suite.name}")
-        normalized_url = _absolute_http_url(base_url)
-        normalized_model = _nonempty_string(model)
-        normalized_key = _nonempty_string(api_key)
-        if (
-            isinstance(resolved_num_threads, bool)
-            or not isinstance(resolved_num_threads, int)
-            or resolved_num_threads <= 0
-        ):
-            raise ValueError("num_threads must be a positive integer")
-        if not callable(upstream_runner):
-            raise TypeError("upstream_runner must be callable")
-
+        normalized_url, normalized_model, normalized_key = _checked_inputs(
+            suite, base_url, model, api_key, resolved_num_threads, upstream_runner
+        )
         os.environ["BFCL_PROJECT_ROOT"] = str(bfcl_project_root)
         _clear_upstream_modules()
         _write_upstream_attribution(bfcl_project_root)

@@ -11,6 +11,7 @@ import os
 import re
 import sys
 from pathlib import Path
+from typing import Any
 
 CONC_SUFFIX_RE = re.compile(r"_conc(\d+)(?:_\d+)?\.json$")
 
@@ -180,7 +181,13 @@ def validate_batch_manifest(
         return errors
     if "eval_concs" not in meta:
         return []
+    return _batch_errors(meta, result_files, expected_concs)
 
+
+def _batch_errors(
+    meta: dict, result_files: list[str], expected_concs: list[int] | None
+) -> list[str]:
+    """Check batched eval metadata and result files against the expected concurrencies."""
     metadata_expected = meta.get("eval_concs")
     completed = meta.get("completed_eval_concs")
     failed = meta.get("failed_eval_concs")
@@ -209,23 +216,24 @@ def validate_batch_manifest(
         errors.append(_listed("batched eval is missing completed concurrency: ", missing))
     if unexpected := completed_set - expected_set:
         errors.append(_listed("batched eval completed unexpected concurrency: ", unexpected))
+    return errors + _result_file_errors(result_files, expected_set)
 
-    actual_concs = set()
+
+def _result_file_errors(result_files: list[str], expected: set[int]) -> list[str]:
+    """Check that the batched result files carry exactly the expected concurrency suffixes."""
+    errors = []
+    actual = set()
     for result_file in result_files:
         match = CONC_SUFFIX_RE.search(Path(result_file).name)
         if match is None:
             errors.append(f"batched eval result lacks a concurrency suffix: {result_file}")
             continue
-        actual_concs.add(int(match.group(1)))
-    if missing_results := expected_set - actual_concs:
+        actual.add(int(match.group(1)))
+    if missing := expected - actual:
+        errors.append(_listed("batched eval is missing result files for concurrency: ", missing))
+    if unexpected := actual - expected:
         errors.append(
-            _listed("batched eval is missing result files for concurrency: ", missing_results)
-        )
-    if unexpected_results := actual_concs - expected_set:
-        errors.append(
-            _listed(
-                "batched eval has unexpected result files for concurrency: ", unexpected_results
-            )
+            _listed("batched eval has unexpected result files for concurrency: ", unexpected)
         )
     return errors
 
@@ -306,15 +314,32 @@ def _say(line: str) -> None:
     print(line, file=sys.stderr if line.startswith(("FAIL", "WARN")) else sys.stdout)
 
 
-def _read_result(path: str) -> object:
-    """Load one result file, raising ValueError with the FAIL reason if it is unreadable."""
+def _check_file(path: str, **thresholds: Any) -> tuple[list[str], int]:
+    """Load one result file and check it with score_lines; an unreadable file is one FAIL line."""
     try:
         with open(path) as fh:
-            return json.load(fh)
+            data = json.load(fh)
     except json.JSONDecodeError as exc:
-        raise ValueError(f"invalid JSON: {exc}") from exc
+        return [f"FAIL: unreadable result file {path}: invalid JSON: {exc}"], 0
     except (OSError, UnicodeDecodeError) as exc:
-        raise ValueError(str(exc)) from exc
+        return [f"FAIL: unreadable result file {path}: {exc}"], 0
+    return score_lines(path, data, **thresholds)
+
+
+def _manifest_lines(
+    meta_env_path: str, result_files: list[str], expected_concs: list[int] | None
+) -> list[str]:
+    """FAIL lines for a broken batch manifest, else the batched PASS line or a WARN if unreadable."""
+    errors = validate_batch_manifest(meta_env_path, result_files, expected_concs)
+    if errors:
+        return [f"FAIL: {error}" for error in errors]
+    try:
+        with open(meta_env_path) as f:
+            if "eval_concs" in json.load(f):
+                return ["PASS: batched eval produced every requested concurrency"]
+    except (json.JSONDecodeError, OSError) as exc:
+        return [f"WARN: could not inspect eval metadata for batched concurrency status: {exc}"]
+    return []
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -399,33 +424,18 @@ def main() -> int:
         print("Model prefix: <unknown> (using global default thresholds)")
 
     result_files = sorted(glob.glob(args.results_glob))
-    manifest_errors = validate_batch_manifest(args.meta_env, result_files, expected_concs)
-    lines = [f"FAIL: {error}" for error in manifest_errors]
+    lines = _manifest_lines(args.meta_env, result_files, expected_concs)
     for line in lines:
         _say(line)
-    if not manifest_errors:
-        try:
-            with open(args.meta_env) as f:
-                if "eval_concs" in json.load(f):
-                    print("PASS: batched eval produced every requested concurrency")
-        except (json.JSONDecodeError, OSError) as exc:
-            _say(f"WARN: could not inspect eval metadata for batched concurrency status: {exc}")
-
     checked = 0
     for path in result_files:
-        try:
-            data = _read_result(path)
-        except ValueError as exc:
-            file_lines, file_checked = [f"FAIL: unreadable result file {path}: {exc}"], 0
-        else:
-            file_lines, file_checked = score_lines(
-                path,
-                data,
-                config=config,
-                prefix=prefix,
-                min_score=args.min_score,
-                metric_prefix=args.metric_prefix,
-            )
+        file_lines, file_checked = _check_file(
+            path,
+            config=config,
+            prefix=prefix,
+            min_score=args.min_score,
+            metric_prefix=args.metric_prefix,
+        )
         for line in file_lines:
             _say(line)
         lines += file_lines
