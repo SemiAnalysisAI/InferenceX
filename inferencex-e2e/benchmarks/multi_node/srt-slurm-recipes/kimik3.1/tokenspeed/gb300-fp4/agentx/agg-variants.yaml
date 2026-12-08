@@ -19,7 +19,7 @@ base:
   sbatch_directives:
     mem: '0'
   health_check:
-    max_attempts: 720
+    max_attempts: 2880
     interval_seconds: 5
   observability:
     enabled: false
@@ -62,8 +62,8 @@ base:
       request-timeout-secs: 21600
       queue-timeout-secs: 21600
       max-concurrent-requests: -1
-      zmq-startup-timeout-secs: 10800
-      worker-startup-timeout-secs: 10800
+      zmq-startup-timeout-secs: 14400
+      worker-startup-timeout-secs: 14400
       log-level: info
   roles:
     agg:
