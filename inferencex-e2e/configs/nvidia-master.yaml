@@ -3695,7 +3695,7 @@ minimaxm31flash-fp4-h200-vllm-agentic-dspark:
 # Qwen3.8-Flash-Next NVFP4 AgentX on B200 via SGLang with native NEXTN MTP.
 # TP1 matches the verified single-node recipe.
 qwen3.8next-fp4-b200-sglang-agentic-mtp:
-  image: lmsysorg/sglang:v0.5.23-cu130@sha256:f832b5c39559c9caa900b22ad37c76fcce66470676855c42052102c537812f1f
+  image: lmsysorg/sglang:nightly-dev-cu13-20261121-a8ac8659@sha256:56e4024e21c35266192fd4c3313f39960156fcee1bee6aa8aab293e65131d838
   model: RadixArk/Qwen3.8-Flash-Next-NVFP4
   model-prefix: qwen3.8next
   runner: cluster:b200-nscale
@@ -5581,7 +5581,7 @@ glm5.3flash-fp4-gb300-dynamo-sglang-agentic-disagg:
 # caps batched tokens at 4096. Concurrency is bounded by the measured KV
 # ceiling rather than a guess; see the search-space comment.
 dsv41flash-fp4-h100-vllm-agentic-dspark:
-  image: vllm/vllm-openai:nightly-00b6c4c565a8732c131e1f452d4a17803bb0842b@sha256:76a9614ed4ed20694914c87e82a0344bd73e1c6e081459a2467175ab903657e4
+  image: vllm/vllm-openai:nightly-1b7ddf0ef7cf16fe6fd4e6adc7c2a7f596518e84@sha256:206f242402932fa9b6d1a9f8887a52f0ff591c9764ed6f06177ff211d8b5f02a
   model: deepseek-ai/DeepSeek-V4.1-Flash
   model-prefix: dsv41flash
   runner: cluster:h100-dsxe
@@ -7840,7 +7840,7 @@ h3-bf16-h100-sglang-video:
             conc-list: [1]
 
 h3-bf16-h100-vllm-omni-video:
-  image: vllm/vllm-omni:v0.32.0@sha256:6b44ee504a0dc3a21eacf72e7dc5da318b7bcc8ed0e349dc928e67278414430c
+  image: vllm/vllm-omni:nightly-6793dedca04686cc093ba21f1c5f362df0ba08c9@sha256:ce15e94c329e76caccdfae1d7d568b682e5d4fb38490b518d8c6bfcfc7595f07
   model: MiniMaxAI/MiniMax-H3
   model-prefix: h3
   runner: cluster:h100-dsxe
@@ -7891,7 +7891,7 @@ h3-bf16-h200-sglang-video:
             conc-list: [1]
 
 h3-bf16-h200-vllm-omni-video:
-  image: vllm/vllm-omni:v0.32.0@sha256:6b44ee504a0dc3a21eacf72e7dc5da318b7bcc8ed0e349dc928e67278414430c
+  image: vllm/vllm-omni:nightly-6793dedca04686cc093ba21f1c5f362df0ba08c9@sha256:ce15e94c329e76caccdfae1d7d568b682e5d4fb38490b518d8c6bfcfc7595f07
   model: MiniMaxAI/MiniMax-H3
   model-prefix: h3
   runner: cluster:h200-dgxc
