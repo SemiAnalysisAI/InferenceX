@@ -161,6 +161,9 @@ base:
       # dp_sticky keys sessions on X-Session-ID.
       AIPERF_HTTP_X_SESSION_ID_FROM_CORRELATION_ID: 'true'
       AIPERF_HTTP_X_DYNAMO_SESSION_ID_FROM_CORRELATION_ID: 'true'
+      # Host KV pool over the deployment: SimpleCPUOffloadConnector's cpu_bytes_to_use per prefill
+      # server (one per DP rank), 2 workers x 2 ranks x 300 GB.
+      KV_OFFLOAD_DRAM_SIZE: '1200GB'
 
 override_2p1d_c512: {}
 
@@ -172,6 +175,10 @@ override_3p1d_c1024: &three_prefill
       args:
         # 150 GB of host KV per rank, eager with LRU eviction: three workers share the prefill node.
         kv-transfer-config: '{"kv_connector":"MultiConnector","kv_role":"kv_both","kv_connector_extra_config":{"connectors":[{"kv_connector":"MooncakeConnector","kv_role":"kv_producer","kv_connector_extra_config":{"mooncake_protocol":"rdma","num_workers":10,"canonical_kv":true}},{"kv_connector":"SimpleCPUOffloadConnector","kv_role":"kv_both","kv_connector_extra_config":{"cpu_bytes_to_use":150000000000,"lazy_offload":false,"cpu_lru_eviction":true,"canonical_kv":true}}]}}'
+  benchmark:
+    env:
+      # 3 workers x 2 ranks x 150 GB.
+      KV_OFFLOAD_DRAM_SIZE: '900GB'
 
 override_3p1d_c1280: *three_prefill
 
@@ -191,3 +198,7 @@ override_2p1d_dep4_c2048:
         compilation-config: '{"cudagraph_capture_sizes":[6,12,18,24,30,36,42,48,60,72,84,96,120,144,168,192,240,288,336,384,480,576,768],"max_cudagraph_capture_size":768}'
       env:
         VLLM_UPSTREAM_PRS: 71196 72215
+  benchmark:
+    env:
+      # 2 workers x 4 ranks x 150 GB.
+      KV_OFFLOAD_DRAM_SIZE: '1200GB'
