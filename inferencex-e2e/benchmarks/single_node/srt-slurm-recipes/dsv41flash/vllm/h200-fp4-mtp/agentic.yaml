@@ -42,6 +42,9 @@ base:
       env:
         VLLM_ENGINE_READY_TIMEOUT_S: '7200'
         VLLM_USE_RUST_FRONTEND: '1'
+        # AgentX reuses pooled connections that idle past the 5 s default while
+        # warmup ramps, and the frontend closes them under the next request.
+        VLLM_HTTP_TIMEOUT_KEEP_ALIVE: '900'
         PYTHONUNBUFFERED: '1'
   benchmark:
     env:
