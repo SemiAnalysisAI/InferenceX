@@ -23,7 +23,6 @@ FALLBACK_CONTEXT = 16384
 PROMPT_RESERVE = 4096
 MAX_OUTPUT_TOKENS = 16384
 CONTEXT_FIELDS = ("max_position_embeddings", "max_sequence_length", "seq_length", "n_positions")
-# GPQA Diamond beside an AgentX GSM8K eval: thinking on, the model's own sampling.
 GPQA_TASKS = "infx/evals/gpqa_diamond.yaml"
 GPQA_TASK = "gpqa_diamond"
 GPQA_REPORT = "gpqa_report.json"
@@ -193,15 +192,18 @@ def _lm_eval(
         return proc.call(argv, environ, cwd=proc.REPO_ROOT, timeout=timeout)
 
 
-def gpqa_sampling(prefix: str) -> dict[str, Any] | None:
+def gpqa_sampling(prefix: str, golden_dir: Path | None = None) -> dict[str, Any] | None:
     """The thinking-on request settings of the first golden AL curve of ``prefix`` recording them."""
+    # PyYAML comes with lm-eval, so only a GPQA run that will send requests imports it.
     from infx import yamlio
     from infx.golden_al_distribution import GOLDEN_DIR, load_curve
 
-    identities = yamlio.safe_load((GOLDEN_DIR / "identities.yaml").read_text())
+    golden_dir = golden_dir or GOLDEN_DIR
+    identities = yamlio.safe_load((golden_dir / "identities.yaml").read_text())
     for name, identity in identities.items():
         if prefix in identity["select"]["model_prefixes"]:
-            mode = ((load_curve(name).collection or {}).get("modes") or {}).get("thinking_on")
+            curve = load_curve(name, golden_dir)
+            mode = ((curve.collection or {}).get("modes") or {}).get("thinking_on")
             if mode:
                 template = mode.get("chat_template_kwargs")
                 kwargs = {"chat_template_kwargs": template} if template else {}
@@ -212,15 +214,15 @@ def gpqa_sampling(prefix: str) -> dict[str, Any] | None:
 def gpqa(ctx: EvalContext, gsm8k: Future[int]) -> dict[str, Any]:
     """Run GPQA Diamond while ``gsm8k`` runs, merge it into a passing GSM8K result; return its report."""
     prefix = ctx.env.get("MODEL_PREFIX") or "unknown"
-    sampling = gpqa_sampling(prefix)
     reason = (
         "custom EVAL_TASKS_DIR" if env.optional("EVAL_TASKS_DIR", env=ctx.env)
         else "batched concurrency" if ctx.batched
         else f"concurrency < {GPQA_MIN_CONC}" if ctx.concurrency < GPQA_MIN_CONC
-        else f"no thinking_on sampling for {prefix}" if sampling is None
         else None
     )  # fmt: skip
-    if reason:
+    sampling = None if reason else gpqa_sampling(prefix)
+    if sampling is None:
+        reason = reason or f"no thinking_on sampling for {prefix}"
         return {"task": GPQA_TASK, "status": "skipped", "reason": reason}
     timeout = env.parse_positive_int(
         "EVAL_GPQA_TIMEOUT_S", ctx.env.get("EVAL_GPQA_TIMEOUT_S") or GPQA_TIMEOUT_S

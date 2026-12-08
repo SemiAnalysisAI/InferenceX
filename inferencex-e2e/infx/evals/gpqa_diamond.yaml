@@ -1,5 +1,3 @@
-# GPQA Diamond, 0-shot chain of thought. utils.process_docs repeats the 198 questions twice
-# with seeded shuffled options. The strict-match filter takes the last "Answer: X" line.
 task: gpqa_diamond
 dataset_path: Idavidrein/gpqa
 dataset_name: gpqa_diamond

@@ -478,11 +478,6 @@ GPQA_RESULT = {
     "higher_is_better": {"gpqa_diamond": {"exact_match": True}},
     "date": "not merged",
 }  # fmt: skip
-# The qwen3.5 golden AL curve's thinking_on collection.
-QWEN_THINKING = {
-    "temperature": 0.6, "top_p": 0.95, "top_k": 20, "presence_penalty": 0.0,
-    "repetition_penalty": 1.0, "chat_template_kwargs": {"enable_thinking": True},
-}  # fmt: skip
 
 
 @pytest.fixture
@@ -509,7 +504,8 @@ def test_agentic_lm_eval_runs_gpqa_alongside_gsm8k_and_merges_it(
     assert include == Path("infx/evals") and (REPO_ROOT / include / "gpqa_diamond.yaml").is_file()
     assert gsm8k["argv"][gsm8k["argv"].index("--gen_kwargs") + 1] == "max_tokens=16384,temperature=0"
     assert "--config" not in gsm8k["argv"] and "--gen_kwargs" not in gpqa["argv"]
-    assert gpqa["config"] == {"gen_kwargs": {**QWEN_THINKING, "max_tokens": max_tokens}}
+    sampling = lm_eval.gpqa_sampling("qwen3.5")
+    assert gpqa["config"] == {"gen_kwargs": {**sampling, "max_tokens": max_tokens}}
     assert model_args(gpqa) == [
         "timeout=7200" if arg == "timeout=1800" else arg for arg in model_args(gsm8k)
     ]
@@ -574,22 +570,38 @@ def test_a_failed_gpqa_fails_the_eval(agentic_env, openai, tmp_path, inputs, rea
     assert not (staged / "samples_gpqa_diamond_stub.jsonl").exists()
 
 
+def golden_curve(model, thinking_on):
+    modes = {"thinking_on": thinking_on} if thinking_on else {"thinking_off": {"sampling": {}}}
+    collection = {"renderer": "chat_template", "modes": modes}
+    return json.dumps({model: {"thinking_on": {"3": 2.5}}, "collection": collection})
+
+
 @pytest.mark.parametrize(("prefix", "expected"), [
-    ("qwen3.5", QWEN_THINKING),
-    # glm5.3's curve thinks through its chat template's default, so it sends no kwargs.
-    ("glm5.3", {"temperature": 1.0, "top_p": 0.95}),
-    ("dsv41flash", {"temperature": 1.0, "repetition_penalty": 1.0,
-                    "chat_template_kwargs": {"thinking": True, "reasoning_effort": "high"}}),
-    ("minimaxm31flash", {"temperature": 1.0, "top_p": 0.95, "repetition_penalty": 1.0}),
-    ("dsr1", None),
+    ("alpha", {"temperature": 0.6, "top_k": 20, "chat_template_kwargs": {"enable_thinking": True}}),
+    ("beta", {"temperature": 1.0}),
+    ("gamma", None),
+    ("delta", None),
 ])  # fmt: skip
-def test_gpqa_sampling_is_the_golden_curves_thinking_on_collection(prefix, expected):
-    assert lm_eval.gpqa_sampling(prefix) == expected
+def test_gpqa_sampling_is_the_first_golden_curve_with_a_thinking_on_collection(
+    tmp_path, prefix, expected
+):
+    curves = {
+        "gamma-off": ("gamma", None),
+        "alpha-on": ("alpha", {"sampling": {"temperature": 0.6, "top_k": 20},
+                               "chat_template_kwargs": {"enable_thinking": True}}),
+        "beta-on": ("beta", {"sampling": {"temperature": 1.0}, "chat_template_kwargs": None}),
+    }  # fmt: skip
+    identities = {name: {"select": {"model_prefixes": [model]}} for name, (model, _) in curves.items()}
+    (tmp_path / "identities.yaml").write_text(json.dumps(identities))
+    for name, (model, thinking_on) in curves.items():
+        (tmp_path / f"{name}.yaml").write_text(golden_curve(model, thinking_on))
+
+    assert lm_eval.gpqa_sampling(prefix, tmp_path) == expected
 
 
 @pytest.mark.parametrize(("score", "rc", "verdict"), [
-    (0.85, 0, "PASS: gpqa_diamond exact_match,strict-match = 0.8500 (>= 0.8 from default)"),
-    (0.05, 1, "FAIL: gpqa_diamond exact_match,strict-match = 0.0500 (< 0.8 from default)"),
+    (0.65, 0, "PASS: gpqa_diamond exact_match,strict-match = 0.6500 (>= 0.6 from default)"),
+    (0.55, 1, "FAIL: gpqa_diamond exact_match,strict-match = 0.5500 (< 0.6 from default)"),
 ])  # fmt: skip
 def test_gpqa_is_gated_by_its_threshold_in_score_validation(
     tmp_path, monkeypatch, capsys, score, rc, verdict
@@ -604,7 +616,10 @@ def test_gpqa_is_gated_by_its_threshold_in_score_validation(
     monkeypatch.setattr(sys, "argv", [
         "validate_scores.py", "--meta-env", str(tmp_path / "meta_env.json"),
         "--results-glob", str(tmp_path / "results*.json"), "--expected-concs", "16",
+        "--thresholds", str(tmp_path / "thresholds.yaml"),
     ])  # fmt: skip
+    thresholds = {"default": {"gsm8k": 0.9, "gpqa_diamond": 0.6}}
+    (tmp_path / "thresholds.yaml").write_text(json.dumps(thresholds))
 
     assert validate_scores_main() == rc
     captured = capsys.readouterr()
