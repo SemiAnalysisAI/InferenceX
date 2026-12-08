@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from infx import github
-from infx.point import CLUSTER_LABEL_PREFIX
+from infx.core.cluster import CLUSTER_LABEL_PREFIX
 
 FILENAME = "job_event.json"
 SCHEMA_VERSION = 2

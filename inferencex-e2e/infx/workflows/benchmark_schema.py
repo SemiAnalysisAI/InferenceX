@@ -12,6 +12,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, ValidationError
 
+from infx.core.scenario import is_agentic, is_multinode, is_video
 from infx.matrix.validation import (
     MultiNodeAgenticMatrixEntry,
     MultiNodeMatrixEntry,
@@ -19,7 +20,6 @@ from infx.matrix.validation import (
     SingleNodeMatrixEntry,
     VideoMatrixEntry,
 )
-from infx.point import is_agentic, is_multinode, is_video
 
 
 class _WorkflowFields(BaseModel):

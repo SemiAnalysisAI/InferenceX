@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from infx.point import conc_suffix
+from infx.core.names import conc_suffix
 
 EVAL_RESULT_FORMAT = "inferencex-eval-v1"
 _TIMESTAMP_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}(?:\.\d+)?")

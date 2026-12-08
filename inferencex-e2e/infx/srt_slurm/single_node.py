@@ -14,8 +14,9 @@ from typing import TYPE_CHECKING, Any
 import yaml
 
 from infx.config import repository_root
+from infx.core.cluster import resolve_fabric
+from infx.core.engines import ENGINES
 from infx.fastcopy import deepcopy
-from infx.point import ENGINES, resolve_fabric
 from infx.srt_slurm import BIND_ERRORS
 from infx.srt_slurm.memory import bind_memory, bind_worker_resources
 from infx.srt_slurm.resources import worker_resources

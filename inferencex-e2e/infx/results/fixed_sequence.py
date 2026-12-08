@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from infx.bench_serving.benchmark_outcome import benchmark_outcome
-from infx.point import parse_component_metadata
+from infx.core.values import parse_component_metadata
 
 from .metadata import run_attempt
 from .power import (

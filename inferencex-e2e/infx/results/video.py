@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from infx.bench.video import cell_dir, read_object, run_complete, window_file
-from infx.point import VIDEO_GENERATION
+from infx.core.scenario import VIDEO_GENERATION
 from infx.results.power import multinode
 from infx.results.power.audit import audit_summary
 from infx.results.power.common import _write_json_atomic

@@ -8,7 +8,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, NamedTuple
 
-from infx.point import EVAL_FIELDS, freeze, hardware_family, is_agentic, row_concs
+from infx.core.cluster import hardware_family
+from infx.core.identity import EVAL_FIELDS, freeze, row_concs
+from infx.core.scenario import is_agentic
 
 from .api import ReadError
 from .models import identity, key_families, normalized_image

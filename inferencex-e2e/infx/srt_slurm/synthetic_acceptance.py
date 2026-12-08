@@ -15,9 +15,9 @@ from typing import Any, NamedTuple
 
 from infx import yamlio
 from infx.bench.proc import status
+from infx.core.engines import ENGINES
 from infx.golden_al_distribution import GOLDEN_DIR, golden_length
 from infx.golden_al_distribution.identity import Fact
-from infx.point import ENGINES
 from infx.srt_slurm import BIND_ERRORS
 from infx.srt_slurm.variants import ZIP_VARIANT, without_nulls
 

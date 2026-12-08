@@ -15,8 +15,8 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from infx.core.names import point_filename, srt_result_fields
 from infx.launch import proc
-from infx.point import point_filename, srt_result_fields
 
 if TYPE_CHECKING:
     from infx.launch.backends.base import JobStatus

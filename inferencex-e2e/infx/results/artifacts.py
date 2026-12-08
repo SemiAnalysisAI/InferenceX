@@ -8,7 +8,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
-from infx.point import freeze
+from infx.core.identity import freeze
 from infx.results.evals import as_bool
 
 

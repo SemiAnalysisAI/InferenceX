@@ -11,7 +11,7 @@ import math
 import re
 from typing import Any
 
-from infx.point import is_multinode
+from infx.core.scenario import is_multinode
 from infx.results import published_metrics
 
 SERIES = ("model", "precision", "framework", "hardware", "spec_method")

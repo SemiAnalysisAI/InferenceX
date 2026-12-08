@@ -31,6 +31,7 @@ The Python project is `inferencex-e2e/` (`pyproject.toml`, `uv.lock`, `.python-v
 - Follow the nearest existing pattern. Python uses typed signatures and strict Pydantic schemas; YAML uses kebab-case fields.
 - Python under `inferencex-e2e/infx/` uses all stable Ruff rules (exclusions in `infx/ruff.toml`), line length 100, and the Ruff formatter; CI's Lint job fails on any finding. Run the [local checks](#local-checks) before pushing Python changes and fix findings where practical; justified exceptions use inline `# noqa: CODE`, never file-wide ignores.
 - Shared benchmark behavior that runs inside serving containers belongs in `inferencex-e2e/infx/bench/` as stdlib-only, Python 3.10 compatible commands (`python3 -m infx.bench <command>`) configured by env vars or flags. Bash entrypoints stay thin shims.
+- Facts about a benchmark point that more than one package reads (scenario kinds, result names, hardware labels, KV offload rules, row identity) belong in `inferencex-e2e/infx/core/` as pure functions and constants. That package is stdlib-only, imports nothing else from `infx`, and stays Python 3.7 compatible, because workflows run `python3 -m infx.results.result_filename` on the runner's own Python.
 
 ### Bash (mandatory)
 

@@ -21,14 +21,10 @@ import yaml
 
 from infx import yamlio
 from infx.config import repository_root
+from infx.core.cluster import CPU_POWER_SOURCES, resolve_fabric
+from infx.core.engines import ENGINES
+from infx.core.values import POWER_FLAGS, parse_component_metadata
 from infx.fastcopy import deepcopy
-from infx.point import (
-    CPU_POWER_SOURCES,
-    ENGINES,
-    POWER_FLAGS,
-    parse_component_metadata,
-    resolve_fabric,
-)
 from infx.srt_slurm import BIND_ERRORS
 from infx.srt_slurm.memory import bind_memory, bind_worker_resources
 from infx.srt_slurm.resources import worker_resources

@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from infx.bench import env, proc, server
-from infx.point import srt_result_name
+from infx.core.names import srt_result_name
 
 PYTHON = "python3"
 SINGLE_NODE_BACKENDS = {"sglang": "vllm", "atom": "vllm", "trt": "openai", "tokenspeed": "vllm"}

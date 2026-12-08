@@ -17,7 +17,7 @@ from typing import Any
 
 from infx import yamlio
 from infx.config import MASTER_CONFIGS, repository_root
-from infx.point import is_agentic
+from infx.core.scenario import is_agentic
 
 FACTS_VERSION = 1
 RUN_FACT_KEYS = ("version", "event", "patchwork", "checklist-complete")

@@ -13,7 +13,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-from infx.point import conc_suffix
+from infx.core.names import conc_suffix
 
 
 def _is_finite_number(value: object) -> bool:

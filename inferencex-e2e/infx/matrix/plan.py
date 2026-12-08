@@ -10,7 +10,7 @@ from pathlib import Path
 
 from infx import yamlio
 from infx.config import MASTER_CONFIGS, RUNNER_CONFIG, git_path_at_ref
-from infx.point import AGENTIC_CODING, FIXED_SEQ_LEN, SCENARIOS, is_agentic, is_video
+from infx.core.scenario import AGENTIC_CODING, FIXED_SEQ_LEN, SCENARIOS, is_agentic, is_video
 
 from .evals import EvalMode, drop_app_colliding_evals, row_identity, trim_conc
 from .fingerprint import ROW_EXCLUDED, check_kv_offload_pools, recipe_fingerprint

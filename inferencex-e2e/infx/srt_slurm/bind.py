@@ -7,7 +7,8 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from infx.point import VIDEO_GENERATION, format_concs, is_agentic, is_multinode, is_video
+from infx.core.scenario import VIDEO_GENERATION, is_agentic, is_multinode, is_video
+from infx.core.values import format_concs
 from infx.srt_slurm.single_node import select_recipe
 from infx.srt_slurm.synthetic_acceptance import selected_recipes
 from infx.srt_slurm.video import prepare as prepare_video

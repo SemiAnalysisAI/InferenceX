@@ -9,7 +9,7 @@ from typing import Any
 
 from infx.bench.env import InputError, parse_size_gb
 from infx.config import repository_root
-from infx.point import KV_OFFLOAD_POOL_SIZE, kv_pool_allowed, kv_tiers
+from infx.core.kv import KV_OFFLOAD_POOL_SIZE, kv_pool_allowed, kv_tiers
 from infx.srt_slurm import BIND_ERRORS
 from infx.srt_slurm.bind import bound_variant, point_environment
 from infx.srt_slurm.variants import expand_variants

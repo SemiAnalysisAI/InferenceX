@@ -6,7 +6,7 @@ import os
 import re
 from collections.abc import Mapping
 
-from infx.point import is_positive_int
+from infx.core.values import is_positive_int
 
 
 class BenchError(Exception):

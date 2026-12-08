@@ -6,7 +6,8 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, fields
 from pathlib import Path
 
-from infx.point import SCENARIOS, freeze, is_video, row_concs
+from infx.core.identity import freeze, row_concs
+from infx.core.scenario import SCENARIOS, is_video
 
 from .evals import EvalMode, select_matrix_evals
 from .fingerprint import recipe_fingerprint

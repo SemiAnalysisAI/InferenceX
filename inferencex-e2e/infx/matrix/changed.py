@@ -12,7 +12,7 @@ from typing import Any
 import yaml
 
 from infx.config import MASTER_CONFIGS, RUNNER_CONFIG, git_repository_root
-from infx.point import SCENARIOS, VIDEO_GENERATION, is_multinode, is_video
+from infx.core.scenario import SCENARIOS, VIDEO_GENERATION, is_multinode, is_video
 
 from .fingerprint import recipe_fingerprint, row_fingerprint
 from .generate import generate_config_matrix

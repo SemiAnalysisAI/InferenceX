@@ -28,9 +28,11 @@ import yaml
 
 from infx import yamlio
 from infx.config import MASTER_CONFIGS, repository_root
+from infx.core.cluster import CLUSTER_LABEL_PREFIX
+from infx.core.identity import row_concs
+from infx.core.scenario import is_multinode
 from infx.klaud.api import ReadError, fetch
 from infx.matrix.revision import Revision, snapshot
-from infx.point import CLUSTER_LABEL_PREFIX, is_multinode, row_concs
 from infx.results.published_metrics import (
     BETTER,
     DEFAULT_FRONTIER,

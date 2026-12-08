@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from infx.point import is_positive_int
+from infx.core.values import is_positive_int
 
 
 def _positive(name: str, value: int) -> None:

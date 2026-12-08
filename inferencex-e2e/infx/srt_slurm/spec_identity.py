@@ -19,6 +19,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from infx.core.engines import ENGINES
+from infx.core.scenario import is_agentic
 from infx.golden_al_distribution import GOLDEN_DIR, curve_name, golden_length
 from infx.golden_al_distribution.identity import (
     Collection,
@@ -28,7 +30,6 @@ from infx.golden_al_distribution.identity import (
     normalize_kv_dtype,
     normalize_method,
 )
-from infx.point import ENGINES, is_agentic
 from infx.srt_slurm.synthetic_acceptance import is_integer, spec_parameters, verifier
 
 # Arguments of a generation role that describe speculative decoding, per engine spelling.

@@ -2,7 +2,7 @@ from pathlib import Path
 
 from infx import yamlio
 from infx.clusters.slurm import Fabric
-from infx.point import CLUSTER_LABEL_PREFIX, hardware_family, resolve_fabric
+from infx.core.cluster import CLUSTER_LABEL_PREFIX, hardware_family, resolve_fabric
 from infx.srt_slurm.variants import expand_variants
 from infx.srt_slurm.workload import discovery_on_dedicated_node
 

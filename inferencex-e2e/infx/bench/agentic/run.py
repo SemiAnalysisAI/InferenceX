@@ -19,13 +19,9 @@ from infx.bench.agentic.replay import (
     replay_argv,
 )
 from infx.bench.agentic.venv import Runtime, reexec
-from infx.point import (
-    AGENTIC_CODING,
-    KV_OFFLOAD_POOL_SIZE,
-    POWER_FLAGS,
-    kv_pool_allowed,
-    kv_tiers,
-)
+from infx.core.kv import KV_OFFLOAD_POOL_SIZE, kv_pool_allowed, kv_tiers
+from infx.core.scenario import AGENTIC_CODING
+from infx.core.values import POWER_FLAGS
 
 REQUIRED = (
     "RESULT_DIR",

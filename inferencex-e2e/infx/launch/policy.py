@@ -13,9 +13,9 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
+from infx.core.scenario import VIDEO_GENERATION
 from infx.launch.context import LaunchError
 from infx.launch.request import RequestError
-from infx.point import VIDEO_GENERATION
 
 if TYPE_CHECKING:
     from infx.clusters import Cluster

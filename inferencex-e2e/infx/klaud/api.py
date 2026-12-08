@@ -22,7 +22,7 @@ from typing import Any, Never
 
 from pydantic import ValidationError
 
-from infx.point import CLUSTER_LABEL_PREFIX
+from infx.core.cluster import CLUSTER_LABEL_PREFIX
 
 from .models import Feed, Policy, PublicRow, identity, stamp, utc
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import os
 
-from infx.point import compact, point_filename
+from infx.core.names import compact, point_filename
 
 
 def result_stem(base: str, fingerprint: str = "") -> str:

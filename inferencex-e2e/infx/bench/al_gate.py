@@ -24,7 +24,7 @@ from infx.bench import env as inputs, proc, speedbench
 from infx.bench.agentic import replay
 from infx.bench.agentic.venv import Runtime, reexec
 from infx.bench.env import BenchError, InputError
-from infx.point import ENGINES
+from infx.core.engines import ENGINES
 
 REQUIRED = (
     "AL_GATE", "AL_GATE_CURVE", "AL_GATE_DRAFT_TOKENS", "AL_GATE_DATASET", "AL_GATE_OUTPUT_DIR",

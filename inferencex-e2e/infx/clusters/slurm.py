@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal, Self
 from pydantic import AfterValidator, Field, PlainSerializer, field_validator, model_validator
 
 from infx.clusters.base import Record, SchedulerSettings, Visibility, Volume
-from infx.point import resolve_fabric
+from infx.core.cluster import resolve_fabric
 
 if TYPE_CHECKING:
     from infx.clusters import Cluster

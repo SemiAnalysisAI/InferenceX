@@ -5,7 +5,10 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from infx.point import hardware_family, is_agentic, offloads_kv, row_concs
+from infx.core.cluster import hardware_family
+from infx.core.identity import row_concs
+from infx.core.kv import offloads_kv
+from infx.core.scenario import is_agentic
 
 from .models import (
     identity,

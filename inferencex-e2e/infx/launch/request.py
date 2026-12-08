@@ -15,7 +15,7 @@ from typing import Annotated, Any, Self
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationError, model_validator
 
-from infx.point import POWER_FLAGS, format_concs
+from infx.core.values import POWER_FLAGS, format_concs
 
 
 class RequestError(ValueError):

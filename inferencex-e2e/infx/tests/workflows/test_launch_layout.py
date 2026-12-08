@@ -54,7 +54,11 @@ def measured_checkout(root: Path, launcher: str) -> tuple[Path, Path]:
     results.mkdir()
     (results / "__init__.py").write_text("")
     shutil.copy(ROOT / "inferencex-e2e/infx/results/result_filename.py", results)
-    shutil.copy(ROOT / "inferencex-e2e/infx/point.py", project / "infx")
+    shutil.copytree(
+        ROOT / "inferencex-e2e/infx/core",
+        project / "infx" / "core",
+        ignore=shutil.ignore_patterns("__pycache__"),
+    )
     return checkout, project
 
 

@@ -10,7 +10,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
-from infx.point import is_agentic, row_concs
+from infx.core.identity import row_concs
+from infx.core.scenario import is_agentic
 from infx.results import artifacts, eval_artifacts
 
 from . import github

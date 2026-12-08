@@ -20,9 +20,9 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 from infx.bench.agentic.venv import REQUIREMENTS
 from infx.config import repository_root
+from infx.core.scenario import AGENTIC_CODING
 from infx.launch.evidence import error_detail
 from infx.launch.request import BATCH_REENTRY_ENV
-from infx.point import AGENTIC_CODING
 from infx.results.collect_events import FILENAME, SCHEMA_VERSION
 
 _SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")

@@ -15,8 +15,9 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from infx.core.cluster import CLUSTER_LABEL_PREFIX
+from infx.core.engines import ENGINES
 from infx.golden_al_distribution import GOLDEN_DIR, curve_name, load_curve
-from infx.point import CLUSTER_LABEL_PREFIX, ENGINES
 from infx.srt_slurm.synthetic_acceptance import generation_role, spec_parameters, verifier
 
 COMMAND = "bash /infmax-workspace/benchmarks/srt_al_gate.sh"
