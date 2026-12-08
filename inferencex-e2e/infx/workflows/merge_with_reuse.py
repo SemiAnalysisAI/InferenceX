@@ -193,9 +193,9 @@ class GitOps:
     checkout.
     """
 
-    def __init__(self, repo: gitpython.Repo | None = None) -> None:
-        """Wrap repo, or the repository containing the current directory."""
-        self.repo = repo or gitpython.Repo(".", search_parent_directories=True)
+    def __init__(self, repo: gitpython.Repo) -> None:
+        """Wrap repo."""
+        self.repo = repo
 
     def is_clean(self) -> bool:
         """Return True if the working tree has no changes or untracked files."""
@@ -552,23 +552,22 @@ class _MergeState:
 def merge_pr(
     pr: int,
     *,
+    git_ops: GitOps,
     repo: str = DEFAULT_REPO,
     check_timeout: int = DEFAULT_CHECK_TIMEOUT,
     head_lag_retries: int = DEFAULT_HEAD_LAG_RETRIES,
     head_lag_delay: int = DEFAULT_HEAD_LAG_DELAY,
     run_id: int | None = None,
-    _git_ops: GitOps | None = None,
     _gh: Github | None = None,
 ) -> int:
     """Execute the full merge-with-reuse sequence.
 
     Returns 0 on success, non-zero on failure. *run_id* pins the sweep run to
-    reuse instead of searching for one on a current PR commit.
-    ``_git_ops`` and ``_gh`` are test-injection seams.
+    reuse instead of searching for one on a current PR commit. ``git_ops`` is
+    the checkout the merge is prepared in. ``_gh`` is a test-injection seam.
     """
     token = _resolve_token()
     gh = _gh or _make_github(token)
-    git_ops = _git_ops or GitOps()
 
     if not git_ops.is_clean():
         return die("Working tree is not clean")
@@ -806,6 +805,7 @@ def main() -> int:
 
     return merge_pr(
         pr,
+        git_ops=GitOps(gitpython.Repo(".", search_parent_directories=True)),
         repo=repo,
         check_timeout=check_timeout,
         head_lag_retries=head_lag_retries,

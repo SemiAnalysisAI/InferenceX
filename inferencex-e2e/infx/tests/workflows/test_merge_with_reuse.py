@@ -916,21 +916,21 @@ class TestMergePrEligibility:
     def test_dirty_worktree_exits_one(self):
         git_ops = make_mock_git_ops(clean=False)
         gh = make_mock_gh()
-        result = merge_pr(7, repo="example/repo", _git_ops=git_ops, _gh=gh)
+        result = merge_pr(7, repo="example/repo", git_ops=git_ops, _gh=gh)
         assert result == 1
 
     def test_closed_pr_exits_one(self):
         pull = make_mock_pull(state="closed")
         gh = make_mock_gh(pull)
         git_ops = make_mock_git_ops()
-        result = merge_pr(7, repo="example/repo", _git_ops=git_ops, _gh=gh)
+        result = merge_pr(7, repo="example/repo", git_ops=git_ops, _gh=gh)
         assert result == 1
 
     def test_fork_exits_one(self):
         pull = make_mock_pull(is_fork=True)
         gh = make_mock_gh(pull)
         git_ops = make_mock_git_ops()
-        result = merge_pr(7, repo="example/repo", _git_ops=git_ops, _gh=gh)
+        result = merge_pr(7, repo="example/repo", git_ops=git_ops, _gh=gh)
         assert result == 1
 
     def test_deleted_fork_exits_one(self):
@@ -938,7 +938,7 @@ class TestMergePrEligibility:
         pull = make_mock_pull(head_repo_none=True)
         gh = make_mock_gh(pull)
         git_ops = make_mock_git_ops()
-        result = merge_pr(7, repo="example/repo", _git_ops=git_ops, _gh=gh)
+        result = merge_pr(7, repo="example/repo", git_ops=git_ops, _gh=gh)
         assert result == 1
 
     def test_deleted_fork_error_message(self, capsys):
@@ -946,7 +946,7 @@ class TestMergePrEligibility:
         pull = make_mock_pull(head_repo_none=True)
         gh = make_mock_gh(pull)
         git_ops = make_mock_git_ops()
-        merge_pr(7, repo="example/repo", _git_ops=git_ops, _gh=gh)
+        merge_pr(7, repo="example/repo", git_ops=git_ops, _gh=gh)
         captured = capsys.readouterr()
         assert "unavailable" in captured.err
         assert "deleted fork" in captured.err
@@ -955,14 +955,14 @@ class TestMergePrEligibility:
         pull = make_mock_pull(labels=["full-sweep-fail-fast", "full-sweep-enabled"])
         gh = make_mock_gh(pull)
         git_ops = make_mock_git_ops()
-        result = merge_pr(7, repo="example/repo", _git_ops=git_ops, _gh=gh)
+        result = merge_pr(7, repo="example/repo", git_ops=git_ops, _gh=gh)
         assert result == 1
 
     def test_incompatible_label_exits_one(self):
         pull = make_mock_pull(labels=["evals-only"])
         gh = make_mock_gh(pull)
         git_ops = make_mock_git_ops()
-        result = merge_pr(7, repo="example/repo", _git_ops=git_ops, _gh=gh)
+        result = merge_pr(7, repo="example/repo", git_ops=git_ops, _gh=gh)
         assert result == 1
 
     def test_no_eligible_run_exits_one(self):
@@ -973,7 +973,7 @@ class TestMergePrEligibility:
             "infx.workflows.merge_with_reuse.find_eligible_run",
             return_value=None,
         ):
-            result = merge_pr(7, repo="example/repo", _git_ops=git_ops, _gh=gh)
+            result = merge_pr(7, repo="example/repo", git_ops=git_ops, _gh=gh)
         assert result == 1
 
 
@@ -985,7 +985,7 @@ class TestMergePrCommentPosting:
         gh = make_mock_gh(pull)
         git_ops = make_mock_git_ops()
         with patch("infx.workflows.merge_with_reuse.find_eligible_run", return_value=None) as mock_find:
-            result = merge_pr(7, repo="example/repo", run_id=99, _git_ops=git_ops, _gh=gh)
+            result = merge_pr(7, repo="example/repo", run_id=99, git_ops=git_ops, _gh=gh)
         assert result == 1
         assert mock_find.call_args.kwargs["run_id"] == 99
 
@@ -999,7 +999,7 @@ class TestMergePrCommentPosting:
             patch("infx.workflows.merge_with_reuse.canonicalize_changelog"),
             pytest.raises(StopIteration),
         ):
-            merge_pr(7, repo="example/repo", _git_ops=git_ops, _gh=gh)
+            merge_pr(7, repo="example/repo", git_ops=git_ops, _gh=gh)
         pull.create_issue_comment.assert_called_once_with("/use 123")
 
     def test_a_merge_that_aborts_on_a_conflict_posts_no_comment(self):
@@ -1009,7 +1009,7 @@ class TestMergePrCommentPosting:
         git_ops.merge.return_value = 1
         git_ops.diff_name_only_unmerged.return_value = "README.md"
         with patch("infx.workflows.merge_with_reuse.find_eligible_run", return_value=123):
-            result = merge_pr(7, repo="example/repo", _git_ops=git_ops, _gh=gh)
+            result = merge_pr(7, repo="example/repo", git_ops=git_ops, _gh=gh)
         assert result == 1
         pull.create_issue_comment.assert_not_called()
         git_ops.push.assert_not_called()
@@ -1044,7 +1044,7 @@ class TestMergePrFullFlow:
                 repo="example/repo",
                 head_lag_retries=3,
                 head_lag_delay=0,
-                _git_ops=git_ops,
+                git_ops=git_ops,
                 _gh=gh,
             )
         assert result == 0
@@ -1085,7 +1085,7 @@ class TestMergePrFullFlow:
                 repo="example/repo",
                 head_lag_retries=0,
                 head_lag_delay=0,
-                _git_ops=git_ops,
+                git_ops=git_ops,
                 _gh=gh,
             )
         assert result == 1
@@ -1119,7 +1119,7 @@ class TestMergePrFullFlow:
                 repo="example/repo",
                 head_lag_retries=0,
                 head_lag_delay=0,
-                _git_ops=git_ops,
+                git_ops=git_ops,
                 _gh=gh,
             )
         assert result == 0
@@ -1152,7 +1152,7 @@ class TestMergePrFullFlow:
                 repo="example/repo",
                 head_lag_retries=0,
                 head_lag_delay=0,
-                _git_ops=git_ops,
+                git_ops=git_ops,
                 _gh=gh,
             )
         assert result == 1
@@ -1197,7 +1197,7 @@ class TestMergePrFullFlow:
                 repo="example/repo",
                 head_lag_retries=0,
                 head_lag_delay=0,
-                _git_ops=git_ops,
+                git_ops=git_ops,
                 _gh=gh,
             )
         assert result == 1
@@ -1227,7 +1227,7 @@ class TestMergePrFullFlow:
                 repo="example/repo",
                 head_lag_retries=0,
                 head_lag_delay=0,
-                _git_ops=git_ops,
+                git_ops=git_ops,
                 _gh=gh,
             )
         assert result == 1
@@ -1273,7 +1273,7 @@ class TestMergePrFullFlow:
                 repo="example/repo",
                 head_lag_retries=0,
                 head_lag_delay=0,
-                _git_ops=git_ops,
+                git_ops=git_ops,
                 _gh=gh,
             )
         assert result == 0
@@ -1307,7 +1307,7 @@ class TestMergePrFullFlow:
                 repo="example/repo",
                 head_lag_retries=0,
                 head_lag_delay=0,
-                _git_ops=git_ops,
+                git_ops=git_ops,
                 _gh=gh,
             )
         assert result == 0
@@ -1356,7 +1356,7 @@ def test_merge_happens_only_after_every_gate_for_every_outcome_combination(capsy
             patch("infx.workflows.merge_with_reuse.wait_for_checks", return_value=all_checks),
         ):
             rc = merge_pr(7, repo="example/repo", head_lag_retries=1, head_lag_delay=0,
-                          _git_ops=git_ops, _gh=make_mock_gh(pull))
+                          git_ops=git_ops, _gh=make_mock_gh(pull))
         prepared = run is not None and conflict in ("none", "changelog resolved")
         gates = prepared and head in ("current", "lagging") and failing_check is None and not all_checks
         expected = ["/use 123", "push"] if prepared else []
@@ -1423,7 +1423,7 @@ class TestTokenNeverLeaks:
                 repo="example/repo",
                 head_lag_retries=0,
                 head_lag_delay=0,
-                _git_ops=git_ops,
+                git_ops=git_ops,
                 _gh=gh,
             )
         assert result == 1
@@ -1443,7 +1443,7 @@ class TestTokenNeverLeaks:
             "infx.workflows.merge_with_reuse._resolve_token",
             return_value=secret,
         ):
-            result = merge_pr(7, repo="example/repo", _git_ops=git_ops, _gh=gh)
+            result = merge_pr(7, repo="example/repo", git_ops=git_ops, _gh=gh)
         assert result == 1
         captured = capsys.readouterr()
         assert secret not in captured.out
@@ -1563,7 +1563,7 @@ class TestBranchCleanup:
             "infx.workflows.merge_with_reuse._merge_pr_inner",
             side_effect=fake_inner,
         ):
-            result = merge_pr(7, _git_ops=git_ops, _gh=MagicMock())
+            result = merge_pr(7, git_ops=git_ops, _gh=MagicMock())
 
         assert result == 0
         assert branch_name not in [b.name for b in temp_repo.heads]
@@ -1587,7 +1587,7 @@ class TestBranchCleanup:
             side_effect=fake_inner,
         ):
             with pytest.raises(RuntimeError, match="simulated failure"):
-                merge_pr(7, _git_ops=git_ops, _gh=MagicMock())
+                merge_pr(7, git_ops=git_ops, _gh=MagicMock())
 
         assert branch_name not in [b.name for b in temp_repo.heads]
         assert temp_repo.active_branch.name == main_branch
@@ -1637,7 +1637,7 @@ class TestMergeAbortInCleanup:
             side_effect=fake_inner,
         ):
             with pytest.raises(RuntimeError, match="simulated failure"):
-                merge_pr(7, _git_ops=git_ops, _gh=MagicMock())
+                merge_pr(7, git_ops=git_ops, _gh=MagicMock())
 
         assert repo.active_branch.name == main_branch
         assert not repo.is_dirty(untracked_files=True)
@@ -1747,13 +1747,13 @@ def test_merge_from_nested_directory_survives_historical_checkout(
     monkeypatch.chdir(project)
 
     if outcome == "success":
-        assert merge_pr(7, _git_ops=git_ops, _gh=gh) == 0
+        assert merge_pr(7, git_ops=git_ops, _gh=gh) == 0
         assert origin.git.show("legacy-pr:inferencex-e2e/perf-changelog.yaml") == (
             base + contribution.replace("XXX", "https://github.com/SemiAnalysisAI/InferenceX/pull/7")
         ).rstrip("\n")
     else:
         with pytest.raises(RuntimeError, match="controlled fetch failure"):
-            merge_pr(7, _git_ops=git_ops, _gh=gh)
+            merge_pr(7, git_ops=git_ops, _gh=gh)
 
     if outcome == "restore-failure":
         assert Path.cwd() == checkout
