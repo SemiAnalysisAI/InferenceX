@@ -53,9 +53,6 @@ base:
       node: dedicated
     env:
       DYN_ROUTER_TEMPERATURE: "0"
-      # Dynamo 1.9 picks its V2 tool-call parser by default, which drops a DeepSeek-V4.1
-      # tool-call block it judges incomplete and leaves the response empty; keep V1.
-      DYN_PARSER_VERSION: "1"
       DYN_ROUTER_QUEUE_THRESHOLD: None
       DYN_ROUTER_ACTIVE_REQUEST_EXPIRY_SECS: "3600"
       DYN_TOKENIZER: "fastokens"
