@@ -129,6 +129,18 @@ override_gpu_kv_c1:
         # DCP1: the amd-kernels DSA and draft-MLA routes need DCP = TP (the draft MLA path is validated on DCP8),
         # so every amd_kernels route stays off here and the stock kernels run.
         VLLM_KIMI_AKR: '0'
+        # The measured conc-1 specialized-decode stack, set explicitly: KDA run kernel (runs of up to 3 KDA layers
+        # in one launch), K2 option word, K1 all-reduce, batched DSA indexer, DSpark draft monokernels.
+        VLLM_KIMI_SD_RUN: '3'
+        VLLM_KIMI_SD_K2_OPT_BITS: '403274752'
+        VLLM_KIMI_SD_K1_AR: '1'
+        VLLM_KIMI_SD_DSA_IBATCH: '3'
+        VLLM_KIMI_SD_DSA_PROLOGUE_OPT: '-1'
+        VLLM_KIMI_SD_COMPILED_LAUNCH: '1'
+        VLLM_K3_INDEXER_LOGITS: '1'
+        VLLM_K31_DRAFT_MONO: '1'
+        VLLM_K31_DRAFT_MONO_EMBED: '0'
+        VLLM_K31_BEAT_SIDEPREP: '1'
   benchmark:
     env:
       CONC: '1'
@@ -194,10 +206,15 @@ override_dram_c32:
     agg:
       args:
         max-num-seqs: 20
-        max-num-batched-tokens: 10240
-        gpu-memory-utilization: 0.91
-        prefill-schedule-interval: 32
-        compilation-config: '{"mode":3,"cudagraph_mode":"FULL_AND_PIECEWISE","max_cudagraph_capture_size":10240,"custom_ops":["+fused_rms_norm_gated"],"cudagraph_capture_sizes":[5,10,15,20,25,30,35,40,45,50,55,60,65,70,75,80,85,90,95,100,128,160,192,224,256,288,320,352,384,416,448,480,512,640,768,896,1024,1280,1536,1792,2048,2560,3072,3584,4096,4608,5120,6144,6400,7168,8192,8704,10240]}'
+        max-num-batched-tokens: 16384
+        gpu-memory-utilization: 0.90
+        # Admit prefill every 48th step; on those steps the prefill hold weighs waiting TTFT (x0.15) against the decode
+        # stall and holds prefill for at most 1.5 s. The 16384-token budget keeps prefill capacity at the longer interval.
+        prefill-schedule-interval: 48
+        enable-prefill-hold: true
+        prefill-hold-ttft-weight: 0.15
+        prefill-hold-max-wait: 1.5
+        compilation-config: '{"mode":3,"cudagraph_mode":"FULL_AND_PIECEWISE","max_cudagraph_capture_size":16384,"custom_ops":["+fused_rms_norm_gated"],"cudagraph_capture_sizes":[5,10,15,20,25,30,35,40,45,50,55,60,65,70,75,80,85,90,95,100,128,160,192,224,256,288,320,352,384,416,448,480,512,640,768,896,1024,1280,1536,1792,2048,2560,3072,3584,4096,4608,5120,6144,6400,7168,8192,8704,9344,10240,11264,12288,13312,14336,15360,16384]}'
         speculative-config: '{"method":"dspark","model":"Inferact/Kimi-K3.1-Pro-DSpark","revision":"e4e6e6261e9f8b6d5f249f9627eb6b109d762d5f","num_speculative_tokens":4,"attention_backend":"KIMI_K3_FLYDSL_SWA_GQA","kv_cache_dtype":"fp8","draft_sample_method":"probabilistic","rejection_sample_method":"block"}'
       env:
         VLLM_PREFILL_CADENCE_NO_ESCAPE: '1'
