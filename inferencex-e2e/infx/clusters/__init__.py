@@ -22,9 +22,9 @@ from pydantic import (
 
 from infx import yamlio
 from infx.clusters.base import Record, SchedulerSettings
-from infx.clusters.slurm import Fabric, SlurmSettings, resolve_fabric
+from infx.clusters.slurm import Fabric, SlurmSettings
 from infx.config import RUNNER_CONFIG, repository_root
-from infx.point import CLUSTER_LABEL_PREFIX
+from infx.point import CLUSTER_LABEL_PREFIX, resolve_fabric
 
 SCHEDULERS: dict[str, type[SchedulerSettings]] = {"slurm": SlurmSettings}
 

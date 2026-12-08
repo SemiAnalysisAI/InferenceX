@@ -9,14 +9,13 @@ import os
 import re
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import yaml
 
-from infx.clusters.slurm import CpuPowerSource, resolve_fabric
 from infx.config import repository_root
 from infx.fastcopy import deepcopy
-from infx.point import ENGINES
+from infx.point import ENGINES, resolve_fabric
 from infx.srt_slurm import BIND_ERRORS
 from infx.srt_slurm.memory import bind_memory, bind_worker_resources
 from infx.srt_slurm.resources import worker_resources
@@ -35,6 +34,9 @@ from infx.srt_slurm.workload import (
     compose_recipe,
     point_concurrency,
 )
+
+if TYPE_CHECKING:
+    from infx.clusters.slurm import CpuPowerSource
 
 # The single-node frameworks, each with the arguments that set its server's context length.
 CONTEXT_ARGS = {

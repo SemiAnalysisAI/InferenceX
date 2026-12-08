@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 import yaml
 
 from infx.clusters import load_inventory
-from infx.clusters.slurm import resolve_fabric, slurm_settings
+from infx.clusters.slurm import slurm_settings
 from infx.fastcopy import deepcopy
 from infx.launch.context import LaunchError
 from infx.launch.drivers.srt import config, lanes, power
@@ -21,7 +21,7 @@ from infx.launch.policy import launch_path
 from infx.launch.request import MultiNodeRequest
 from infx.matrix.generate import expand_config_keys, generate_config_matrix
 from infx.matrix.validation import config_root, load_config_files, load_runner_file
-from infx.point import SCENARIOS, VIDEO_GENERATION, is_multinode, is_video
+from infx.point import SCENARIOS, VIDEO_GENERATION, is_multinode, is_video, resolve_fabric
 from infx.srt_slurm.bind import bound_variant, point_environment
 from infx.srt_slurm.memory import bind_memory
 from infx.srt_slurm.resources import worker_resources

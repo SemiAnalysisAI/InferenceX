@@ -10,7 +10,8 @@ from pathlib import Path
 import pytest
 import yaml
 
-from infx.clusters.slurm import Fabric, resolve_fabric
+from infx.clusters.slurm import Fabric
+from infx.point import resolve_fabric
 from infx.srt_slurm.synthetic_acceptance import selected_recipes
 from infx.srt_slurm.workload import (
     bind_multinode,

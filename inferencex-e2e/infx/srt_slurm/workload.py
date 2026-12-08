@@ -15,21 +15,29 @@ import os
 import re
 from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
-from typing import Any, Literal, get_args
+from typing import TYPE_CHECKING, Any, Literal
 
 import yaml
 
 from infx import yamlio
-from infx.clusters.slurm import CpuPowerSource, resolve_fabric
 from infx.config import repository_root
 from infx.fastcopy import deepcopy
-from infx.point import ENGINES, POWER_FLAGS, parse_component_metadata
+from infx.point import (
+    CPU_POWER_SOURCES,
+    ENGINES,
+    POWER_FLAGS,
+    parse_component_metadata,
+    resolve_fabric,
+)
 from infx.srt_slurm import BIND_ERRORS
 from infx.srt_slurm.memory import bind_memory, bind_worker_resources
 from infx.srt_slurm.resources import worker_resources
 from infx.srt_slurm.spec_identity import speculation_facts
 from infx.srt_slurm.synthetic_acceptance import generation_role, selected_recipes, spec_parameters
 from infx.srt_slurm.variants import expand_variants
+
+if TYPE_CHECKING:
+    from infx.clusters.slurm import CpuPowerSource
 
 SHARED_BLOCKS = {
     (False, False): Path("configs/srt-recipes/fixed-sequence-single.yaml"),
@@ -525,7 +533,7 @@ def add_cpu_power_source_argument(parser: argparse.ArgumentParser) -> None:
     """``--cpu-power-source``: the cluster's CPU power exporter source, for a cpu-power point."""
     parser.add_argument(
         "--cpu-power-source",
-        choices=get_args(CpuPowerSource),
+        choices=CPU_POWER_SOURCES,
         help="bind the cluster's CPU power exporter with this source",
     )
 
