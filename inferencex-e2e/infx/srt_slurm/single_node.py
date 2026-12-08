@@ -17,6 +17,7 @@ from infx.clusters.slurm import CpuPowerSource, resolve_fabric
 from infx.config import repository_root
 from infx.fastcopy import deepcopy
 from infx.point import ENGINES
+from infx.srt_slurm import BIND_ERRORS
 from infx.srt_slurm.memory import bind_memory, bind_worker_resources
 from infx.srt_slurm.resources import worker_resources
 from infx.srt_slurm.synthetic_acceptance import selected_recipes, spec_parameters
@@ -406,7 +407,7 @@ def main() -> None:
             parsed.output.write_bytes("\0".join([selected, str(config), *arguments, ""]).encode())
         else:
             print("\n".join(submission_fields(parsed.manifest)))
-    except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError) as exc:
+    except BIND_ERRORS as exc:
         parser.error(str(exc))
 
 

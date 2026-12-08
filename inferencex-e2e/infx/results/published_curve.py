@@ -43,13 +43,13 @@ from infx.results.published_metrics import (
     plotted,
     published,
 )
+from infx.srt_slurm import BIND_ERRORS
 from infx.srt_slurm.bind import bound_variant, point_environment
 from infx.srt_slurm.variants import expand_variants
 
 INFERENCEX = "SemiAnalysisAI/InferenceX"
 RUN_URL = re.compile(r"https://github\.com/([\w.-]+/[\w.-]+)/actions/runs/(\d+)")
 PULL_URL = re.compile(r"/pull/(\d+)")
-BIND_ERRORS = (OSError, KeyError, TypeError, ValueError, yaml.YAMLError)
 IDENTITY = ("id", "model", "hardware", "framework", "precision", "conc", "benchmark_type")
 
 

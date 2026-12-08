@@ -7,10 +7,9 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-import yaml
-
 from infx.bench.env import KV_OFFLOAD_POOL_SIZE, InputError, parse_size_gb
 from infx.config import repository_root
+from infx.srt_slurm import BIND_ERRORS
 from infx.srt_slurm.bind import bound_variant, point_environment
 from infx.srt_slurm.variants import expand_variants
 
@@ -23,7 +22,6 @@ RECIPE_EXCLUDED = (
     ("benchmark", "env", "SPEC_DRAFT_MODEL"),
     ("telemetry", "dcgm_exporter", "port"),
 )
-BIND_ERRORS = (OSError, KeyError, TypeError, ValueError, yaml.YAMLError)
 EXPORTER_PORT = 0
 
 

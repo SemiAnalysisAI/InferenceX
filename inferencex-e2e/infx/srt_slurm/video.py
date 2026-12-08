@@ -20,6 +20,7 @@ from infx.bench.video import CREDENTIAL_ENV, parse_args
 from infx.clusters.slurm import resolve_fabric
 from infx.config import repository_root
 from infx.point import POWER_FLAGS, format_concs
+from infx.srt_slurm import BIND_ERRORS
 from infx.srt_slurm.single_node import srun_overrides
 from infx.srt_slurm.workload import (
     BOUND_RECIPE,
@@ -649,7 +650,7 @@ def main() -> None:
         parsed.output.write_bytes(
             "\0".join([str(parsed.recipe), str(config), *arguments, ""]).encode()
         )
-    except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError) as exc:
+    except BIND_ERRORS as exc:
         parser.error(str(exc))
 
 

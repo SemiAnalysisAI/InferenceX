@@ -13,13 +13,12 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, NamedTuple
 
-import yaml
-
 from infx import yamlio
 from infx.bench.proc import status
 from infx.golden_al_distribution import GOLDEN_DIR, golden_length
 from infx.golden_al_distribution.identity import Fact
 from infx.point import ENGINES
+from infx.srt_slurm import BIND_ERRORS
 from infx.srt_slurm.variants import ZIP_VARIANT, without_nulls
 
 SGLANG_VARIABLES = (
@@ -522,7 +521,7 @@ def main(argv: list[str] | None = None) -> int:
     arguments = args.arguments[1:] if args.arguments[:1] == ["--"] else args.arguments
     try:
         plans = plan_commands(args.config, args.framework, arguments, os.environ)
-    except (OSError, KeyError, ValueError, TypeError, yaml.YAMLError) as error:
+    except BIND_ERRORS as error:
         print(f"ERROR: golden acceptance: {error}", file=sys.stderr)
         return 1
     if args.record is not None:

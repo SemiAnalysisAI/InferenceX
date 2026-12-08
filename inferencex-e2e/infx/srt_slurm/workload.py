@@ -24,6 +24,7 @@ from infx.clusters.slurm import CpuPowerSource, resolve_fabric
 from infx.config import repository_root
 from infx.fastcopy import deepcopy
 from infx.point import ENGINES, POWER_FLAGS, parse_component_metadata
+from infx.srt_slurm import BIND_ERRORS
 from infx.srt_slurm.memory import bind_memory, bind_worker_resources
 from infx.srt_slurm.resources import worker_resources
 from infx.srt_slurm.spec_identity import speculation_facts
@@ -581,7 +582,7 @@ def main(argv: list[str] | None = None) -> None:
             bound, args.available_memory_mib, args.gpus_per_node, worker_resources(os.environ)
         )
         check_setup_script(bound, Path(args.recipe.partition(":")[0]), root)
-    except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError) as error:
+    except BIND_ERRORS as error:
         parser.error(str(error))
     args.output.write_text(yaml.safe_dump(bound, sort_keys=False))
 

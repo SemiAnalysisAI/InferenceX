@@ -5,10 +5,9 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-import yaml
-
 from infx.config import MASTER_CONFIGS, RUNNER_CONFIG, repository_root
 from infx.recipes import generate_recipes
+from infx.srt_slurm import BIND_ERRORS
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -39,7 +38,7 @@ def main(argv: list[str] | None = None) -> int:
         )
     except ImportError as error:
         parser.error(f"{error}; run it with uv run --extra recipes")
-    except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError) as error:
+    except BIND_ERRORS as error:
         parser.error(str(error))
     print(f"Wrote {len(manifest['recipes'])} recipes and manifest.json to {args.output_dir}")
     return 0
