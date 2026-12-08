@@ -1122,7 +1122,11 @@ def final_evals(run: dict, eval_rows: list[dict]) -> list[Evaluation]:
     return [
         Evaluation(
             key=identity(eval_key(row)),
-            suite=row.get("eval_suite") or "gsm8k",
+            suite=(
+                row["task"]
+                if row.get("task") in OWN_SUITE_TASKS
+                else row.get("eval_suite") or "gsm8k"
+            ),
             label=f"c{row['conc']}",
             metric=row.get("score_name") or "em_strict",
             score=row.get("score", row.get("em_strict")),
@@ -1315,9 +1319,13 @@ DASHBOARD_AXES = {
 WARN_ONLY_AXES = ("e2e_norm_intvty",)
 MIN_EVAL_RETENTION = 0.5
 MIN_EVAL_SCORE = 0.5
-# Published scores of these suites sit above 0.9, while BFCL and GPQA legitimately score lower.
+# Published scores of these suites sit well above MIN_EVAL_SCORE, while BFCL legitimately
+# scores lower.
+# AgentX GPQA shares GSM8K's result file and eval suite but is validated as its own suite.
+OWN_SUITE_TASKS = ("gpqa_diamond",)
 FLOORED_EVAL_SUITES = (
     "gsm8k",
+    "gpqa_diamond",
     "kimi_tool_call_schema",
     "kimi_tool_call_schema_full",
     "minimax_m3_full",

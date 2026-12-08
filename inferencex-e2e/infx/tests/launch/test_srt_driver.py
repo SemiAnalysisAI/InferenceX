@@ -1189,9 +1189,12 @@ def test_a_missing_input_is_named_before_any_setup(harness, shape, overrides, mi
 
 
 def test_post_eval_is_handed_the_workload_contract_and_no_other_secret(harness):
-    handed = {"EVAL_NEW_KNOB": "7", "AIPERF_NEW": "1", "OPENAI_API_KEY": "sk-fixture"}
+    handed = {
+        "EVAL_NEW_KNOB": "7", "AIPERF_NEW": "1", "OPENAI_API_KEY": "sk-fixture",
+        "HF_TOKEN": "hf_fixture",
+    }  # fmt: skip
     withheld = {
-        "HF_TOKEN": "hf_fixture", "GITHUB_TOKEN": "ghs_fixture", "PORT": "8888",
+        "GITHUB_TOKEN": "ghs_fixture", "PORT": "8888",
         "EVAL_EMPTY": "", "EVAL_NOT-A-NAME": "x", "SLURM_JOB_ID": "99",
     }  # fmt: skip
     env = single_node_env(harness, "h100-cw", **handed, **withheld)

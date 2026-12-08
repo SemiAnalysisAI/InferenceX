@@ -4,6 +4,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import yaml
 from tabulate import tabulate
 
 from infx.results.evals import (
@@ -41,6 +42,7 @@ EM_STRICT = "EM Strict"
 EM_FLEXIBLE = "EM Flexible"
 N_EFF = "N (eff)"
 SPEC_DECODING = "Spec Decode"
+GOLDEN_SCORES = Path(__file__).resolve().parents[1] / "evals" / "golden_scores.yaml"
 
 
 def load_json(path: Path) -> dict[str, Any] | None:
@@ -131,6 +133,37 @@ def collect_eval_rows(root: Path) -> list[dict[str, Any]]:
 
             rows.extend(build_rows(results[lm_path], row_meta, source=str(lm_path)))
     return rows
+
+
+def gpqa_rows(root: Path, golden_path: Path = GOLDEN_SCORES) -> list[list[Any]]:
+    """One GPQA Diamond row per eval set with a ``gpqa_report*.json``."""
+    golden = (yaml.safe_load(golden_path.read_text()) or {}).get("gpqa_diamond") or {}
+    table = []
+    for d in find_eval_sets(root):
+        reports = sorted(d.glob("gpqa_report*.json"))
+        if not reports:
+            continue
+        meta = load_json(d / "meta_env.json") or {}
+        report = load_json(reports[0]) or {}
+        prefix = meta.get("infmax_model_prefix", "unknown")
+        score, reference = report.get("score"), golden.get(prefix)
+        if report.get("status") == "ok":
+            result = f"{pct(score)}{se(report.get('score_stderr'))}"
+        else:
+            result = f"{report.get('status', 'unknown')} ({report.get('reason', 'no reason')})"
+        measured = all(isinstance(value, (int, float)) for value in (score, reference))
+        table.append([
+            prefix,
+            str(meta.get("hw", "unknown")).upper(),
+            str(meta.get("framework", "unknown")).upper(),
+            str(meta.get("precision", "unknown")).upper(),
+            meta.get("spec_decoding", ""),
+            meta.get("conc", ""),
+            result,
+            "no golden" if reference is None else pct(reference),
+            f"{(score - reference) * 100:+.2f} pts" if measured else "",
+        ])  # fmt: skip
+    return table
 
 
 def main() -> None:
@@ -325,6 +358,11 @@ def main() -> None:
                 print("\n")
             print("### Multi-Node Eval Results\n")
             print(tabulate(table_rows, headers=headers, tablefmt="github"))
+
+        if gpqa := gpqa_rows(root):
+            headers = [model_prefix_header, HARDWARE, FRAMEWORK, PRECISION, SPEC_DECODING, CONC]
+            print("\n\n### GPQA Diamond\n")
+            print(tabulate(gpqa, headers=[*headers, SCORE, "Golden", "Delta"], tablefmt="github"))
 
     out_path = Path(f"agg_eval_{exp_name}.json")
     with open(out_path, "w") as f:

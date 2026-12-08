@@ -8,7 +8,9 @@ import shutil
 import sys
 import tempfile
 from collections.abc import Mapping
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 
 from infx.bench import env, proc, uv
 from infx.bench.eval.context import EvalContext, EvalOutcome
@@ -21,6 +23,15 @@ FALLBACK_CONTEXT = 16384
 PROMPT_RESERVE = 4096
 MAX_OUTPUT_TOKENS = 16384
 CONTEXT_FIELDS = ("max_position_embeddings", "max_sequence_length", "seq_length", "n_positions")
+# GPQA Diamond beside an AgentX GSM8K eval: thinking on, the model's own sampling.
+GPQA_TASKS = "infx/evals/gpqa_diamond.yaml"
+GPQA_TASK = "gpqa_diamond"
+GPQA_REPORT = "gpqa_report.json"
+# Long enough for 99% of GLM-5.3 max-effort replies; the rest run away to the full context.
+GPQA_MAX_OUTPUT_TOKENS = 262144
+GPQA_MIN_CONC = 16  # infx.matrix.generate.MIN_EVAL_CONC
+GPQA_TIMEOUT_S = "7200"
+GPQA_MERGED_KEYS = ("results", "configs", "n-samples", "versions", "higher_is_better")
 
 
 def install(environ: Mapping[str, str]) -> None:
@@ -93,10 +104,10 @@ def context_length(environ: Mapping[str, str]) -> int:
     return FALLBACK_CONTEXT
 
 
-def max_output_tokens(context: int) -> int:
+def max_output_tokens(context: int, cap: int = MAX_OUTPUT_TOKENS) -> int:
     """Leave room for the prompt, and bound the KV cache TRT-LLM reserves per request."""
     budget = context - PROMPT_RESERVE if context > PROMPT_RESERVE else context // 2
-    return min(budget, MAX_OUTPUT_TOKENS)
+    return min(budget, cap)
 
 
 def tasks(environ: Mapping[str, str]) -> str:
@@ -120,9 +131,41 @@ def prepare(environ: Mapping[str, str]) -> int:
 
 
 def run(ctx: EvalContext) -> EvalOutcome:
-    """Evaluate ``ctx.model`` through the server's chat completions route."""
+    """Evaluate ``ctx.model`` through the server's chat completions route; AgentX adds GPQA."""
     max_tokens = max_output_tokens(ctx.context_length)
     print(f"Eval budget: eval_context_len={ctx.context_length}, max_output_tokens={max_tokens}")
+    generation = ["--gen_kwargs", f"max_tokens={max_tokens},temperature=0"]
+    if ctx.env.get("IS_AGENTIC") != "1":
+        return EvalOutcome(
+            _lm_eval(ctx, tasks(ctx.env), ctx.results_dir, generation), suite(ctx.env)
+        )
+    # GPQA runs alongside GSM8K on the same server.
+    with ThreadPoolExecutor(1) as pool:
+        gsm8k = pool.submit(_lm_eval, ctx, tasks(ctx.env), ctx.results_dir, generation)
+        try:
+            report = gpqa(ctx, gsm8k)
+        except Exception as error:  # noqa: BLE001 - recorded in the report, fails the eval
+            report = {"task": GPQA_TASK, "status": "failed", "reason": f"{error!r}"}
+        rc = gsm8k.result()
+    print(f"GPQA Diamond: {report['status']}: {report.get('reason', '')}")
+    if report["status"] == "failed" and not rc:
+        rc = 1
+    try:
+        (ctx.results_dir / GPQA_REPORT).write_text(json.dumps(report, indent=2) + "\n")
+    except OSError as error:
+        print(f"WARN: cannot write {GPQA_REPORT}: {error}", file=sys.stderr)
+    return EvalOutcome(rc, suite(ctx.env))
+
+
+def _lm_eval(
+    ctx: EvalContext,
+    task_file: str,
+    output: Path,
+    generation: list[str],
+    timeout: float | None = None,
+    request_timeout: int = 1800,
+) -> int:
+    """Run lm-eval on ``task_file`` into ``output`` with the sitecustomize patch."""
     model_args = [
         f"model={ctx.model}",
         f"base_url={ctx.base_url}/v1/chat/completions",
@@ -130,21 +173,93 @@ def run(ctx: EvalContext) -> EvalOutcome:
         "eos_string=</s>",
         "max_retries=5",
         f"num_concurrent={ctx.concurrency}",
-        "timeout=1800",
+        f"timeout={request_timeout}",
         "tokenized_requests=False",
         f"max_length={ctx.context_length}",
     ]
     argv = [
         sys.executable, "-m", "lm_eval", "--model", "local-chat-completions",
-        "--apply_chat_template", "--tasks", tasks(ctx.env),
-        "--output_path", str(ctx.results_dir), "--log_samples",
+        "--apply_chat_template", "--tasks", task_file,
+        "--output_path", str(output), "--log_samples",
         "--model_args", ",".join(model_args),
-        "--gen_kwargs", f"max_tokens={max_tokens},temperature=0",
+        *generation,
     ]  # fmt: skip
     if limit := env.optional("EVAL_LIMIT", env=ctx.env):
         argv += ["--limit", limit]
     with tempfile.TemporaryDirectory(prefix="lm-eval-patch-") as patch:
         shutil.copyfile(proc.REPO_ROOT / PATCH, Path(patch, "sitecustomize.py"))
         pythonpath = os.pathsep.join([patch, proc.pythonpath(ctx.env)])
-        rc = proc.call(argv, {**ctx.env, "PYTHONPATH": pythonpath}, cwd=proc.REPO_ROOT)
-    return EvalOutcome(rc, suite(ctx.env))
+        environ = {**ctx.env, "PYTHONPATH": pythonpath}
+        return proc.call(argv, environ, cwd=proc.REPO_ROOT, timeout=timeout)
+
+
+def gpqa_sampling(prefix: str) -> dict[str, Any] | None:
+    """The thinking-on request settings of the first golden AL curve of ``prefix`` recording them."""
+    from infx import yamlio
+    from infx.golden_al_distribution import GOLDEN_DIR, load_curve
+
+    identities = yamlio.safe_load((GOLDEN_DIR / "identities.yaml").read_text())
+    for name, identity in identities.items():
+        if prefix in identity["select"]["model_prefixes"]:
+            mode = ((load_curve(name).collection or {}).get("modes") or {}).get("thinking_on")
+            if mode:
+                template = mode.get("chat_template_kwargs")
+                kwargs = {"chat_template_kwargs": template} if template else {}
+                return {**mode["sampling"], **kwargs}
+    return None
+
+
+def gpqa(ctx: EvalContext, gsm8k: Future[int]) -> dict[str, Any]:
+    """Run GPQA Diamond while ``gsm8k`` runs, merge it into a passing GSM8K result; return its report."""
+    prefix = ctx.env.get("MODEL_PREFIX") or "unknown"
+    sampling = gpqa_sampling(prefix)
+    reason = (
+        "custom EVAL_TASKS_DIR" if env.optional("EVAL_TASKS_DIR", env=ctx.env)
+        else "batched concurrency" if ctx.batched
+        else f"concurrency < {GPQA_MIN_CONC}" if ctx.concurrency < GPQA_MIN_CONC
+        else f"no thinking_on sampling for {prefix}" if sampling is None
+        else None
+    )  # fmt: skip
+    if reason:
+        return {"task": GPQA_TASK, "status": "skipped", "reason": reason}
+    timeout = env.parse_positive_int(
+        "EVAL_GPQA_TIMEOUT_S", ctx.env.get("EVAL_GPQA_TIMEOUT_S") or GPQA_TIMEOUT_S
+    )
+    gen_kwargs = {
+        **sampling,
+        "max_tokens": max_output_tokens(ctx.context_length, GPQA_MAX_OUTPUT_TOKENS),
+    }
+    report = {"task": GPQA_TASK, "status": "failed", "gen_kwargs": gen_kwargs}
+    with tempfile.TemporaryDirectory(prefix="gpqa-") as scratch:
+        config, output = Path(scratch, "config.json"), Path(scratch, "out")
+        config.write_text(json.dumps({"gen_kwargs": gen_kwargs}))  # --gen_kwargs splits dicts
+        # By name from --include_path: a task given as a file path is missing from lm-eval's task
+        # index, and lm-eval then fails looking it up (KeyError) before sending any request.
+        include = ["--include_path", str(Path(GPQA_TASKS).parent)]
+        generation = [*include, "--config", str(config)]
+        # A 262144-token reply can outlast 1800 s, and lm-eval aborts once its retries time out.
+        rc = _lm_eval(ctx, GPQA_TASK, output, generation, timeout, request_timeout=timeout)
+        if rc:
+            failure = f"timed out after {timeout}s" if rc == 124 else f"lm-eval exit code {rc}"
+            return {**report, "reason": failure}
+        [source] = output.rglob("results*.json")
+        extra = json.loads(source.read_text())
+        if gsm8k.result():
+            report["reason"] = "GSM8K failed; not merged"
+        else:
+            # One result file per eval: collection and reuse read only the latest.
+            [target] = ctx.results_dir.rglob("results*.json")
+            merged = json.loads(target.read_text())
+            for key in GPQA_MERGED_KEYS:
+                merged.setdefault(key, {}).update(extra.get(key) or {})
+            target.write_text(json.dumps(merged, indent=2, default=str))
+            for samples in output.rglob("samples_*.jsonl"):
+                shutil.copyfile(samples, target.parent / samples.name)
+    metrics = extra["results"][GPQA_TASK]
+    return {
+        **report,
+        "status": "ok",
+        "score": metrics.get("exact_match,strict-match"),
+        "score_stderr": metrics.get("exact_match_stderr,strict-match"),
+        "n_eff": (extra.get("n-samples") or {}).get(GPQA_TASK, {}).get("effective"),
+    }

@@ -14,6 +14,7 @@ from infx.bench import uv
 from infx.bench.env import BenchError, InputError
 from infx.bench.eval import FRAMEWORKS, evaluate, lm_eval
 from infx.bench.eval.context import EvalOutcome
+from infx.evals.validate_scores import main as validate_scores_main
 from infx.evals.validate_scores import validate_batch_manifest
 from infx.tests.bench.stubs import executable
 
@@ -25,18 +26,29 @@ STUBS = {
     "lm_eval/models/openai_completions.py": "class LocalChatCompletion:\n    pass\n",
     "lm_eval/models/api_models.py": "class JsonChatStr(str):\n    pass\n\n\nclass TemplateAPI:\n    pass\n",
     "lm_eval/__main__.py": """
-import json, os, sys, urllib.request
+import json, os, sys, time, urllib.request
 from pathlib import Path
 from lm_eval.models.api_models import TemplateAPI
 
 args = sys.argv[1:]
 model_args = dict(item.split("=", 1) for item in args[args.index("--model_args") + 1].split(","))
+config = json.loads(Path(args[args.index("--config") + 1]).read_text()) if "--config" in args else None
 with open(os.environ["STUB_LM_EVAL_TRACE"], "a") as trace:
     trace.write(json.dumps({
         "argv": args,
         "tasks_found": Path(args[args.index("--tasks") + 1]).is_file(),
         "patched": getattr(TemplateAPI, "apply_chat_template", None) is not None,
+        "config": config,
     }) + "\\n")
+if config is not None:
+    time.sleep(float(os.environ.get("STUB_GPQA_SLEEP", "0")))
+    if os.environ.get("STUB_GPQA_FAIL"):
+        sys.exit(4)
+    output = Path(args[args.index("--output_path") + 1]) / "served-model"
+    output.mkdir(parents=True)
+    (output / "results_gpqa.json").write_text(os.environ["STUB_GPQA_RESULT"])
+    (output / "samples_gpqa_diamond_stub.jsonl").write_text("{}\\n")
+    sys.exit(0)
 if model_args["num_concurrent"] == os.environ.get("STUB_LM_EVAL_FAIL_AT"):
     sys.exit(3)
 body = json.dumps({"model": model_args["model"], "messages": [{"role": "user", "content": "6*7?"}]})
@@ -456,3 +468,144 @@ def test_lm_eval_install_only_warns_when_uv_is_unavailable(base_env, monkeypatch
     lm_eval.install(base_env)
 
     assert "WARN: uv installation did not create /scratch/uv" in capfd.readouterr().err
+
+
+GPQA_RESULT = {
+    "results": {"gpqa_diamond": {"exact_match,strict-match": 0.75, "exact_match_stderr,strict-match": 0.02}},
+    "configs": {"gpqa_diamond": {"metric_list": [{"metric": "exact_match"}], "filter_list": [{"name": "strict-match"}]}},
+    "n-samples": {"gpqa_diamond": {"original": 396, "effective": 396}},
+    "versions": {"gpqa_diamond": 1.0},
+    "higher_is_better": {"gpqa_diamond": {"exact_match": True}},
+    "date": "not merged",
+}  # fmt: skip
+# The qwen3.5 golden AL curve's thinking_on collection.
+QWEN_THINKING = {
+    "temperature": 0.6, "top_p": 0.95, "top_k": 20, "presence_penalty": 0.0,
+    "repetition_penalty": 1.0, "chat_template_kwargs": {"enable_thinking": True},
+}  # fmt: skip
+
+
+@pytest.fixture
+def agentic_env(base_env):
+    return {
+        **base_env, "IS_MULTINODE": "false", "IS_AGENTIC": "1", "MODEL_PREFIX": "qwen3.5",
+        "EVAL_MAX_MODEL_LEN": "40000", "STUB_GPQA_RESULT": json.dumps(GPQA_RESULT),
+    }  # fmt: skip
+
+
+@pytest.mark.parametrize(("context", "max_tokens"), [("40000", 40000 - 4096), ("1048576", 262144)])
+def test_agentic_lm_eval_runs_gpqa_alongside_gsm8k_and_merges_it(
+    agentic_env, openai, tmp_path, context, max_tokens
+):
+    staged = tmp_path / "out"
+
+    environ = {**agentic_env, "EVAL_MAX_MODEL_LEN": context}
+    assert evaluate(openai.url, "16", staged, environ=environ) == 0
+
+    gsm8k, gpqa = sorted(trace(tmp_path / "lm_eval.jsonl"), key=lambda run: run["config"] is not None)
+    tasks = [run["argv"][run["argv"].index("--tasks") + 1] for run in (gsm8k, gpqa)]
+    assert tasks == ["infx/evals/gsm8k.yaml", "gpqa_diamond"]
+    include = Path(gpqa["argv"][gpqa["argv"].index("--include_path") + 1])
+    assert include == Path("infx/evals") and (REPO_ROOT / include / "gpqa_diamond.yaml").is_file()
+    assert gsm8k["argv"][gsm8k["argv"].index("--gen_kwargs") + 1] == "max_tokens=16384,temperature=0"
+    assert "--config" not in gsm8k["argv"] and "--gen_kwargs" not in gpqa["argv"]
+    assert gpqa["config"] == {"gen_kwargs": {**QWEN_THINKING, "max_tokens": max_tokens}}
+    assert model_args(gpqa) == [
+        "timeout=7200" if arg == "timeout=1800" else arg for arg in model_args(gsm8k)
+    ]
+    assert sorted(path.name for path in staged.iterdir()) == [
+        "gpqa_report.json", "meta_env.json", "results_stub.json",
+        "samples_gpqa_diamond_stub.jsonl", "samples_gsm8k_stub.jsonl",
+    ]  # fmt: skip
+    merged = {key: value for key, value in GPQA_RESULT.items() if key != "date"}
+    assert json.loads((staged / "results_stub.json").read_text()) == {"answer": "42", **merged}
+    report = json.loads((staged / "gpqa_report.json").read_text())
+    assert (report["status"], report["score"], report["score_stderr"], report["n_eff"]) == ("ok", 0.75, 0.02, 396)
+    assert json.loads((staged / "meta_env.json").read_text())["eval_suite"] == "gsm8k"
+
+
+@pytest.mark.parametrize(("concurrency", "inputs", "reason"), [
+    ("8", {}, "concurrency < 16"),
+    ("16 32", {}, "batched concurrency"),
+    ("16", {"MODEL_PREFIX": "dsr1"}, "no thinking_on sampling for dsr1"),
+    ("16", {"EVAL_TASKS_DIR": "infx/evals/gsm8k.yaml"}, "custom EVAL_TASKS_DIR"),
+])  # fmt: skip
+def test_gpqa_skips_record_their_reason_and_leave_gsm8k_alone(
+    agentic_env, openai, tmp_path, concurrency, inputs, reason
+):
+    staged = tmp_path / "out"
+
+    rc = evaluate(openai.url, concurrency, staged, environ={**agentic_env, **inputs})
+
+    assert rc == 0
+    runs = trace(tmp_path / "lm_eval.jsonl")
+    assert [run["config"] for run in runs] == [None] * len(concurrency.split())
+    reports = sorted(staged.glob("gpqa_report*.json"))
+    assert len(reports) == len(concurrency.split())
+    for path in reports:
+        assert json.loads(path.read_text()) == {"task": "gpqa_diamond", "status": "skipped", "reason": reason}
+    for path in staged.glob("results*.json"):
+        assert json.loads(path.read_text()) == {"answer": "42"}
+
+
+def test_gpqa_is_not_merged_into_a_failed_gsm8k(agentic_env, openai, tmp_path):
+    staged = tmp_path / "out"
+
+    assert evaluate(openai.url, "16", staged, environ={**agentic_env, "STUB_LM_EVAL_FAIL_AT": "16"}) == 3
+
+    report = json.loads((staged / "gpqa_report.json").read_text())
+    assert (report["status"], report["reason"], report["score"]) == ("ok", "GSM8K failed; not merged", 0.75)
+    assert not list(staged.glob("results*.json"))
+
+
+@pytest.mark.parametrize(("inputs", "reason"), [
+    ({"STUB_GPQA_FAIL": "1"}, "lm-eval exit code 4"),
+    ({"STUB_GPQA_SLEEP": "5", "EVAL_GPQA_TIMEOUT_S": "1"}, "timed out after 1s"),
+    ({"EVAL_GPQA_TIMEOUT_S": "soon"}, "EVAL_GPQA_TIMEOUT_S"),
+])  # fmt: skip
+def test_a_failed_gpqa_fails_the_eval(agentic_env, openai, tmp_path, inputs, reason):
+    staged = tmp_path / "out"
+
+    assert evaluate(openai.url, "16", staged, environ={**agentic_env, **inputs}) != 0
+
+    report = json.loads((staged / "gpqa_report.json").read_text())
+    assert report["status"] == "failed" and reason in report["reason"]
+    assert json.loads((staged / "results_stub.json").read_text()) == {"answer": "42"}
+    assert not (staged / "samples_gpqa_diamond_stub.jsonl").exists()
+
+
+@pytest.mark.parametrize(("prefix", "expected"), [
+    ("qwen3.5", QWEN_THINKING),
+    # glm5.3's curve thinks through its chat template's default, so it sends no kwargs.
+    ("glm5.3", {"temperature": 1.0, "top_p": 0.95}),
+    ("dsv41flash", {"temperature": 1.0, "repetition_penalty": 1.0,
+                    "chat_template_kwargs": {"thinking": True, "reasoning_effort": "high"}}),
+    ("minimaxm31flash", {"temperature": 1.0, "top_p": 0.95, "repetition_penalty": 1.0}),
+    ("dsr1", None),
+])  # fmt: skip
+def test_gpqa_sampling_is_the_golden_curves_thinking_on_collection(prefix, expected):
+    assert lm_eval.gpqa_sampling(prefix) == expected
+
+
+@pytest.mark.parametrize(("score", "rc", "verdict"), [
+    (0.85, 0, "PASS: gpqa_diamond exact_match,strict-match = 0.8500 (>= 0.8 from default)"),
+    (0.05, 1, "FAIL: gpqa_diamond exact_match,strict-match = 0.0500 (< 0.8 from default)"),
+])  # fmt: skip
+def test_gpqa_is_gated_by_its_threshold_in_score_validation(
+    tmp_path, monkeypatch, capsys, score, rc, verdict
+):
+    (tmp_path / "meta_env.json").write_text(json.dumps({"infmax_model_prefix": "qwen3.5", "conc": 16}))
+    result = {
+        "results": {"gsm8k": {"exact_match,strict-match": 0.95}, "gpqa_diamond": {"exact_match,strict-match": score}},
+        "configs": {task: {"metric_list": [{"metric": "exact_match"}]} for task in ("gsm8k", "gpqa_diamond")},
+        "n-samples": {"gsm8k": {"effective": 1319}, "gpqa_diamond": {"effective": 792}},
+    }  # fmt: skip
+    (tmp_path / "results_x.json").write_text(json.dumps(result))
+    monkeypatch.setattr(sys, "argv", [
+        "validate_scores.py", "--meta-env", str(tmp_path / "meta_env.json"),
+        "--results-glob", str(tmp_path / "results*.json"), "--expected-concs", "16",
+    ])  # fmt: skip
+
+    assert validate_scores_main() == rc
+    captured = capsys.readouterr()
+    assert verdict in captured.out + captured.err
