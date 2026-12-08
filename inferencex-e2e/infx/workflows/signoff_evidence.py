@@ -31,7 +31,6 @@ TOPOLOGY = (
 EVAL_METRICS = ("em_strict", "em_strict_se", "n_eff")
 EVAL_SHAPE = ("decode_tp", "decode_ep", "decode_dp_attention")
 EVAL_POINT = (*EVAL_SHAPE, "conc", *EVAL_METRICS)
-# Ingested evaluations compared with a candidate, narrowest first: (scope, fields that must match).
 EVAL_PEER_SCOPES = (
     ("exact", (*SERIES, "task")),
     ("same_model_precision_task", ("model", "precision", "task")),
