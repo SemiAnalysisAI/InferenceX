@@ -14086,3 +14086,10 @@
   description:
     - "Update the H200 SGLang image from v0.5.23-cu130 to v1.0.0-cu130 and set hybrid-cache-checkpoints-level to 3."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5426
+
+- config-keys:
+    - glm5.3flash-fp8-mi325x-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the SGLang image from sglang-rocm v0.5.23-rocm10-mi30x-20261128 to v1.0.0-rocm10-mi30x-20261207."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5443
