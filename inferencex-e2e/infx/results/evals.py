@@ -111,34 +111,24 @@ _PARALLELISM_SIZE_KEYS = (
 )  # fmt: skip
 
 
+def _finite_number(value: object) -> bool:
+    """Return whether ``value`` is a finite int or float, excluding booleans."""
+    return not isinstance(value, bool) and isinstance(value, (int, float)) and math.isfinite(value)
+
+
 def is_valid_score(value: object) -> bool:
     """Accept finite numeric scores in [0, 1], excluding booleans."""
-    return (
-        not isinstance(value, bool)
-        and isinstance(value, (int, float))
-        and math.isfinite(value)
-        and 0 <= value <= 1
-    )
+    return _finite_number(value) and 0 <= value <= 1
 
 
 def is_valid_effective_count(value: object) -> bool:
     """Accept positive finite sample counts, including fractional counts."""
-    return (
-        not isinstance(value, bool)
-        and isinstance(value, (int, float))
-        and math.isfinite(value)
-        and value > 0
-    )
+    return _finite_number(value) and value > 0
 
 
 def _is_standard_error(value: object) -> bool:
     """Return whether ``value`` is a finite non-negative number, excluding booleans."""
-    return (
-        not isinstance(value, bool)
-        and isinstance(value, (int, float))
-        and math.isfinite(value)
-        and value >= 0
-    )
+    return _finite_number(value) and value >= 0
 
 
 def metric_family(name: str) -> str | None:
@@ -193,12 +183,7 @@ def extract_metrics(data: dict[str, Any], *, source: str) -> list[dict[str, Any]
             }
         metrics = {
             "task": task,
-            "strict": None,
-            "strict_se": None,
-            "flex": None,
-            "flex_se": None,
-            "accuracy": None,
-            "accuracy_se": None,
+            **dict.fromkeys(("strict", "strict_se", "flex", "flex_se", "accuracy", "accuracy_se")),
             "n_eff": n_eff,
             "model": model,
             "source": source,
@@ -257,18 +242,16 @@ def build_row(meta: dict[str, Any], m: dict[str, Any]) -> dict[str, Any]:
     Parallelism sizes in ``meta`` are copied because raw artifact identities include them.
     """
     is_multinode = as_bool(meta.get("is_multinode"), False)
-    prefill_tp = as_int(meta.get("prefill_tp", meta.get("tp", 1)), 1)
-    prefill_ep = as_int(meta.get("prefill_ep", meta.get("ep", 1)), 1)
-    prefill_num_workers = as_int(meta.get("prefill_num_workers", 1), 1)
-    decode_tp = as_int(meta.get("decode_tp", meta.get("tp", 1)), 1)
-    decode_ep = as_int(meta.get("decode_ep", meta.get("ep", 1)), 1)
-    decode_num_workers = as_int(meta.get("decode_num_workers", 1), 1)
-    prefill_dp_attention = meta.get("prefill_dp_attention")
-    decode_dp_attention = meta.get("decode_dp_attention")
+    roles = {}
+    for role in ("prefill", "decode"):
+        roles[f"{role}_tp"] = as_int(meta.get(f"{role}_tp", meta.get("tp", 1)), 1)
+        roles[f"{role}_ep"] = as_int(meta.get(f"{role}_ep", meta.get("ep", 1)), 1)
+        roles[f"{role}_num_workers"] = as_int(meta.get(f"{role}_num_workers", 1), 1)
     dp_attention = meta.get("dp_attention", "none")
-
+    prefill_dp_attention = meta.get("prefill_dp_attention")
     if prefill_dp_attention is None:
         prefill_dp_attention = dp_attention
+    decode_dp_attention = meta.get("decode_dp_attention")
     if decode_dp_attention is None:
         decode_dp_attention = dp_attention
 
@@ -288,14 +271,9 @@ def build_row(meta: dict[str, Any], m: dict[str, Any]) -> dict[str, Any]:
         "spec_decoding": meta.get("spec_decoding", "unknown"),
         "isl": as_int(meta.get("isl", 0), 0),
         "osl": as_int(meta.get("osl", 0), 0),
-        "tp": as_int(meta.get("tp", prefill_tp), prefill_tp),
-        "ep": as_int(meta.get("ep", prefill_ep), prefill_ep),
-        "prefill_tp": prefill_tp,
-        "prefill_ep": prefill_ep,
-        "prefill_num_workers": prefill_num_workers,
-        "decode_tp": decode_tp,
-        "decode_ep": decode_ep,
-        "decode_num_workers": decode_num_workers,
+        "tp": as_int(meta.get("tp", roles["prefill_tp"]), roles["prefill_tp"]),
+        "ep": as_int(meta.get("ep", roles["prefill_ep"]), roles["prefill_ep"]),
+        **roles,
         "conc": as_int(meta.get("conc", 0), 0),
         "dp_attention": str(dp_attention).lower(),
         "prefill_dp_attention": str(prefill_dp_attention).lower(),

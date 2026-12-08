@@ -22,17 +22,29 @@ from .power import (
 from .topology import Parallelism, validate_parallelism
 
 _BASE_ENV_VARS = (
-    "RUNNER_TYPE",
-    "FRAMEWORK",
-    "PRECISION",
-    "SPEC_DECODING",
-    "RESULT_FILENAME",
-    "ISL",
-    "OSL",
-    "DISAGG",
-    "MODEL_PREFIX",
-    "IMAGE",
-)
+    "RUNNER_TYPE", "FRAMEWORK", "PRECISION", "SPEC_DECODING", "RESULT_FILENAME", "ISL", "OSL",
+    "DISAGG", "MODEL_PREFIX", "IMAGE",
+)  # fmt: skip
+_MULTINODE_ENV_VARS = (
+    "PREFILL_GPUS", "DECODE_GPUS", "PREFILL_NUM_WORKERS", "PREFILL_TP", "PREFILL_EP",
+    "PREFILL_DP_ATTN", "DECODE_NUM_WORKERS", "DECODE_TP", "DECODE_EP", "DECODE_DP_ATTN",
+)  # fmt: skip
+# Each layout's parallelism fields: (field, environment variable, default or None if required),
+# in the order they are read.
+_SINGLE_NODE_LAYOUT = (
+    ("tp", "TP", None), ("ep", "EP_SIZE", None), ("pp", "PP_SIZE", "1"),
+    ("dcp_size", "DCP_SIZE", "1"), ("pcp_size", "PCP_SIZE", "1"),
+)  # fmt: skip
+_PREFILL_LAYOUT = (
+    ("tp", "PREFILL_TP", None), ("pp", "PREFILL_PP_SIZE", "1"),
+    ("dcp_size", "PREFILL_DCP_SIZE", "1"), ("pcp_size", "PREFILL_PCP_SIZE", "1"),
+    ("dwdp_size", "PREFILL_DWDP_SIZE", "1"), ("ep", "PREFILL_EP", None),
+)  # fmt: skip
+_DECODE_LAYOUT = (
+    ("tp", "DECODE_TP", None), ("pp", "DECODE_PP_SIZE", "1"),
+    ("dcp_size", "DECODE_DCP_SIZE", "1"), ("pcp_size", "DECODE_PCP_SIZE", "1"),
+    ("ep", "DECODE_EP", None),
+)  # fmt: skip
 
 
 def require_environment(env: Mapping[str, str], names: Iterable[str]) -> None:
@@ -40,6 +52,94 @@ def require_environment(env: Mapping[str, str], names: Iterable[str]) -> None:
     missing = [name for name in names if env.get(name) is None]
     if missing:
         raise OSError(f"Missing required environment variables: {', '.join(missing)}")
+
+
+def _layout(env: Mapping[str, str], fields: Iterable[tuple[str, str, str | None]]) -> Parallelism:
+    """The parallelism ``fields`` name in ``env``."""
+    return Parallelism(
+        **{
+            field: int(env[name] if default is None else env.get(name, default))
+            for field, name, default in fields
+        }
+    )
+
+
+def _throughputs(
+    benchmark: Mapping[str, Any], total_gpus: int, output_gpus: int, input_gpus: int
+) -> dict[str, float]:
+    """Total, output and input token throughput per GPU of their denominators."""
+    return {
+        "tput_per_gpu": float(benchmark["total_token_throughput"]) / total_gpus,
+        "output_tput_per_gpu": float(benchmark["output_throughput"]) / output_gpus,
+        "input_tput_per_gpu": (
+            float(benchmark["total_token_throughput"]) - float(benchmark["output_throughput"])
+        )
+        / input_gpus,
+    }
+
+
+def _single_node_fields(benchmark: Mapping[str, Any], env: Mapping[str, str]) -> dict[str, Any]:
+    """The topology and per-GPU throughput of a single-node result."""
+    require_environment(env, ["TP", "EP_SIZE", "DP_ATTENTION", "GPU_COUNT"])
+    parallelism = _layout(env, _SINGLE_NODE_LAYOUT)
+    validate_parallelism(parallelism)
+    num_gpus = int(env["GPU_COUNT"])
+    if num_gpus <= 0:
+        raise ValueError("GPU_COUNT must be a positive integer")
+    return {
+        "is_multinode": False,
+        **parallelism.fields(),
+        "dp_attention": env["DP_ATTENTION"],
+        **_throughputs(benchmark, num_gpus, num_gpus, num_gpus),
+    }
+
+
+def _multinode_fields(
+    benchmark: Mapping[str, Any], env: Mapping[str, str], disagg: bool
+) -> dict[str, Any]:
+    """The topology and per-GPU throughput of a multinode result."""
+    require_environment(env, _MULTINODE_ENV_VARS)
+    prefill_hardware = env.get("PREFILL_HARDWARE", "")
+    decode_hardware = env.get("DECODE_HARDWARE", "")
+    if bool(prefill_hardware) != bool(decode_hardware):
+        raise ValueError("PREFILL_HARDWARE and DECODE_HARDWARE must be specified together.")
+    fields: dict[str, Any] = {}
+    prefill_gpus = int(env["PREFILL_GPUS"])
+    decode_gpus = int(env["DECODE_GPUS"])
+    aggregate_gpus = int(env.get("AGGREGATE_GPUS", "0"))
+    if aggregate_gpus:
+        if aggregate_gpus < 0 or prefill_gpus or decode_gpus or disagg:
+            raise ValueError("Aggregate GPUs require non-disaggregated topology without role GPUs")
+        prefill_gpus = aggregate_gpus
+        fields["num_aggregate_gpu"] = aggregate_gpus
+    prefill_num_workers = int(env["PREFILL_NUM_WORKERS"])
+    prefill = _layout(env, _PREFILL_LAYOUT)
+    decode_num_workers = int(env["DECODE_NUM_WORKERS"])
+    decode = _layout(env, _DECODE_LAYOUT)
+    validate_parallelism(prefill, decode)
+
+    total_gpus = prefill_gpus + decode_gpus
+    if total_gpus <= 0:
+        raise ValueError("Multinode results require at least one GPU.")
+    if prefill_gpus <= 0:
+        raise ValueError("Multinode results require at least one prefill GPU.")
+    output_gpus = decode_gpus if decode_gpus > 0 else total_gpus
+    fields |= {
+        "is_multinode": True,
+        **prefill.fields("prefill_"),
+        "prefill_dp_attention": env["PREFILL_DP_ATTN"],
+        "prefill_num_workers": prefill_num_workers,
+        **decode.for_decode(decode_gpus).fields("decode_"),
+        "decode_dp_attention": env["DECODE_DP_ATTN"],
+        "decode_num_workers": decode_num_workers,
+        "num_prefill_gpu": prefill_gpus,
+        "num_decode_gpu": decode_gpus,
+        **_throughputs(benchmark, total_gpus, output_gpus, prefill_gpus),
+    }
+    if prefill_hardware:
+        fields["prefill_hw"] = prefill_hardware
+        fields["decode_hw"] = decode_hardware
+    return fields
 
 
 def build_result(benchmark: Mapping[str, Any], env: Mapping[str, str]) -> dict[str, Any]:
@@ -85,121 +185,12 @@ def build_result(benchmark: Mapping[str, Any], env: Mapping[str, str]) -> dict[s
     if kv_p2p_transfer:
         data["kv_p2p_transfer"] = kv_p2p_transfer
 
-    is_multinode = env.get("IS_MULTINODE", "false").lower() == "true"
-
-    if is_multinode:
-        multinode_vars = [
-            "PREFILL_GPUS",
-            "DECODE_GPUS",
-            "PREFILL_NUM_WORKERS",
-            "PREFILL_TP",
-            "PREFILL_EP",
-            "PREFILL_DP_ATTN",
-            "DECODE_NUM_WORKERS",
-            "DECODE_TP",
-            "DECODE_EP",
-            "DECODE_DP_ATTN",
-        ]
-        require_environment(env, multinode_vars)
-        prefill_hardware = env.get("PREFILL_HARDWARE", "")
-        decode_hardware = env.get("DECODE_HARDWARE", "")
-        if bool(prefill_hardware) != bool(decode_hardware):
-            raise ValueError("PREFILL_HARDWARE and DECODE_HARDWARE must be specified together.")
-        prefill_gpus = int(env["PREFILL_GPUS"])
-        decode_gpus = int(env["DECODE_GPUS"])
-        aggregate_gpus = int(env.get("AGGREGATE_GPUS", "0"))
-        if aggregate_gpus:
-            if aggregate_gpus < 0 or prefill_gpus or decode_gpus or disagg:
-                raise ValueError(
-                    "Aggregate GPUs require non-disaggregated topology without role GPUs"
-                )
-            prefill_gpus = aggregate_gpus
-            data["num_aggregate_gpu"] = aggregate_gpus
-        prefill_num_workers = int(env["PREFILL_NUM_WORKERS"])
-        prefill = Parallelism(
-            tp=int(env["PREFILL_TP"]),
-            pp=int(env.get("PREFILL_PP_SIZE", "1")),
-            dcp_size=int(env.get("PREFILL_DCP_SIZE", "1")),
-            pcp_size=int(env.get("PREFILL_PCP_SIZE", "1")),
-            dwdp_size=int(env.get("PREFILL_DWDP_SIZE", "1")),
-            ep=int(env["PREFILL_EP"]),
-        )
-        prefill_dp_attn = env["PREFILL_DP_ATTN"]
-        decode_num_workers = int(env["DECODE_NUM_WORKERS"])
-        decode = Parallelism(
-            tp=int(env["DECODE_TP"]),
-            pp=int(env.get("DECODE_PP_SIZE", "1")),
-            dcp_size=int(env.get("DECODE_DCP_SIZE", "1")),
-            pcp_size=int(env.get("DECODE_PCP_SIZE", "1")),
-            ep=int(env["DECODE_EP"]),
-        )
-        decode_dp_attn = env["DECODE_DP_ATTN"]
-        validate_parallelism(prefill, decode)
-
-        total_gpus = prefill_gpus + decode_gpus
-        if total_gpus <= 0:
-            raise ValueError("Multinode results require at least one GPU.")
-        if prefill_gpus <= 0:
-            raise ValueError("Multinode results require at least one prefill GPU.")
-
-        output_tput_denominator = decode_gpus if decode_gpus > 0 else total_gpus
-        decode = decode.for_decode(decode_gpus)
-
-        multi_node_data = {
-            "is_multinode": True,
-            **prefill.fields("prefill_"),
-            "prefill_dp_attention": prefill_dp_attn,
-            "prefill_num_workers": prefill_num_workers,
-            **decode.fields("decode_"),
-            "decode_dp_attention": decode_dp_attn,
-            "decode_num_workers": decode_num_workers,
-            "num_prefill_gpu": prefill_gpus,
-            "num_decode_gpu": decode_gpus,
-            "tput_per_gpu": float(benchmark["total_token_throughput"]) / total_gpus,
-            "output_tput_per_gpu": float(benchmark["output_throughput"]) / output_tput_denominator,
-            "input_tput_per_gpu": (
-                float(benchmark["total_token_throughput"]) - float(benchmark["output_throughput"])
-            )
-            / prefill_gpus,
-        }
-        if prefill_hardware:
-            multi_node_data["prefill_hw"] = prefill_hardware
-            multi_node_data["decode_hw"] = decode_hardware
-
-        data = data | multi_node_data
+    if env.get("IS_MULTINODE", "false").lower() == "true":
+        data |= _multinode_fields(benchmark, env, disagg)
+    elif disagg:
+        raise ValueError("Disaggregated mode requires multinode setup.")
     else:
-        if disagg:
-            raise ValueError("Disaggregated mode requires multinode setup.")
-
-        require_environment(env, ["TP", "EP_SIZE", "DP_ATTENTION", "GPU_COUNT"])
-        tp_size = int(env["TP"])
-        ep_size = int(env["EP_SIZE"])
-        dp_attention = env["DP_ATTENTION"]
-        parallelism = Parallelism(
-            tp=tp_size,
-            pp=int(env.get("PP_SIZE", "1")),
-            dcp_size=int(env.get("DCP_SIZE", "1")),
-            pcp_size=int(env.get("PCP_SIZE", "1")),
-            ep=ep_size,
-        )
-        validate_parallelism(parallelism)
-        num_gpus = int(env["GPU_COUNT"])
-        if num_gpus <= 0:
-            raise ValueError("GPU_COUNT must be a positive integer")
-
-        single_node_data = {
-            "is_multinode": False,
-            **parallelism.fields(),
-            "dp_attention": dp_attention,
-            "tput_per_gpu": float(benchmark["total_token_throughput"]) / num_gpus,
-            "output_tput_per_gpu": float(benchmark["output_throughput"]) / num_gpus,
-            "input_tput_per_gpu": (
-                float(benchmark["total_token_throughput"]) - float(benchmark["output_throughput"])
-            )
-            / num_gpus,
-        }
-
-        data = data | single_node_data
+        data |= _single_node_fields(benchmark, env)
 
     for key, value in benchmark.items():
         if key.endswith("ms") and math.isfinite(float(value)):
@@ -207,6 +198,11 @@ def build_result(benchmark: Mapping[str, Any], env: Mapping[str, str]) -> dict[s
         if "tpot" in key and math.isfinite(float(value)) and float(value) > 0:
             data[key.replace("_ms", "").replace("tpot", "intvty")] = 1000.0 / float(value)
     return data
+
+
+def _require_power(env: Mapping[str, str]) -> bool:
+    """Whether ``env`` makes a power failure fail the point."""
+    return env.get("REQUIRE_POWER", "").lower() in {"1", "true", "yes"}
 
 
 def record_power_internal_error(
@@ -262,7 +258,7 @@ def aggregate_power_result(
     agg_path: Path,
 ) -> int:
     """Enrich a written result from retained native telemetry."""
-    require_power = env.get("REQUIRE_POWER", "").lower() in {"1", "true", "yes"}
+    require_power = _require_power(env)
     validation_path = Path(f"power_validation_{env['RESULT_FILENAME']}.json")
     source = Path(env.get("POWER_ARTIFACT_DIR", "LOGS/power"))
     is_multinode = env.get("IS_MULTINODE", "false").lower() == "true"
@@ -327,12 +323,38 @@ def process_result(env: Mapping[str, str]) -> int:
         except (OSError, ValueError, TypeError) as exc:
             print(f"[process_result] audit summary unavailable: {exc}", file=sys.stderr)
             result["power_invalid_reasons"] = ["validation_artifact_unavailable"]
-            if env.get("REQUIRE_POWER", "").lower() in {"1", "true", "yes"}:
+            if _require_power(env):
                 status = 1
         agg_path.write_text(json.dumps(result, indent=2))
     with open(agg_path) as f:
         print(json.dumps(json.load(f), indent=2))
     return max(status, int(data.get("benchmark_outcome", {}).get("status") == "failed"))
+
+
+def _point_env(env: Mapping[str, str], stem: str, match: re.Match[str]) -> dict[str, str]:
+    """``env`` for the point result ``stem``, with the GPU counts its name records."""
+    total = int(match[2])
+    point_env = {**env, "RESULT_FILENAME": stem, "IS_MULTINODE": "true"}
+    disagg = env["DISAGG"].lower() == "true"
+    if not disagg or int(env["DECODE_NUM_WORKERS"]) == 0:
+        if match[3] is not None and (int(match[3]) != total or int(match[4]) != 0):
+            raise ValueError("Aggregate result contains separate role GPU counts")
+        return point_env | {
+            "DISAGG": "false",
+            "PREFILL_GPUS": "0",
+            "DECODE_GPUS": "0",
+            "AGGREGATE_GPUS": str(total),
+        }
+    if match[3] is None:
+        raise ValueError("Disaggregated result lacks prefill/decode GPU counts")
+    prefill, decode = int(match[3]), int(match[4])
+    if prefill + decode != total:
+        raise ValueError("Role GPU counts do not equal total GPU count")
+    return point_env | {
+        "PREFILL_GPUS": str(prefill),
+        "DECODE_GPUS": str(decode),
+        "AGGREGATE_GPUS": "0",
+    }
 
 
 def process_multinode_results(env: Mapping[str, str]) -> int:
@@ -357,7 +379,7 @@ def process_multinode_results(env: Mapping[str, str]) -> int:
             )
             if match is None:
                 raise ValueError("Result filename lacks concurrency and physical GPU counts")
-            concurrency, total = int(match[1]), int(match[2])
+            concurrency = int(match[1])
             raw = json.loads(path.read_text())
             if raw["max_concurrency"] != concurrency:
                 raise ValueError("Result concurrency does not match its filename")
@@ -365,30 +387,7 @@ def process_multinode_results(env: Mapping[str, str]) -> int:
                 raise ValueError("Duplicate concurrency result within one recipe")
             observed.add(concurrency)
             point["concurrency"] = concurrency
-            point_env = {**env, "RESULT_FILENAME": path.stem, "IS_MULTINODE": "true"}
-            disagg = env["DISAGG"].lower() == "true"
-            aggregate = not disagg or int(env["DECODE_NUM_WORKERS"]) == 0
-            if aggregate:
-                if match[3] is not None and (int(match[3]) != total or int(match[4]) != 0):
-                    raise ValueError("Aggregate result contains separate role GPU counts")
-                point_env.update(
-                    DISAGG="false",
-                    PREFILL_GPUS="0",
-                    DECODE_GPUS="0",
-                    AGGREGATE_GPUS=str(total),
-                )
-            else:
-                if match[3] is None:
-                    raise ValueError("Disaggregated result lacks prefill/decode GPU counts")
-                prefill, decode = int(match[3]), int(match[4])
-                if prefill + decode != total:
-                    raise ValueError("Role GPU counts do not equal total GPU count")
-                point_env.update(
-                    PREFILL_GPUS=str(prefill),
-                    DECODE_GPUS=str(decode),
-                    AGGREGATE_GPUS="0",
-                )
-            point["exit_code"] = process_result(point_env)
+            point["exit_code"] = process_result(_point_env(env, path.stem, match))
         except (OSError, ValueError, KeyError, TypeError) as exc:
             point.update(exit_code=1, error=str(exc))
             print(f"[process_result] {path}: {exc}", file=sys.stderr)
