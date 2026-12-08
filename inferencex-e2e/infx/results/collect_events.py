@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from infx import github
+from infx.point import CLUSTER_LABEL_PREFIX
 
 FILENAME = "job_event.json"
 SCHEMA_VERSION = 2
@@ -146,7 +147,11 @@ def _synthesized(job: dict[str, Any], run_url: str) -> dict[str, Any]:
         "conc_list": concurrencies if multinode else [],
         "github": {"run_url": run_url, **outcome},
         "runner": job.get("runner_name"),
-        "cluster": runner.removeprefix("cluster:") if runner.startswith("cluster:") else None,
+        "cluster": (
+            runner.removeprefix(CLUSTER_LABEL_PREFIX)
+            if runner.startswith(CLUSTER_LABEL_PREFIX)
+            else None
+        ),
         "eval_only": identity["eval"] == "eval-only",
         "run_eval": identity["eval"] is not None,
         "started_at": job.get("started_at"),

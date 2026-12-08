@@ -8,6 +8,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, NamedTuple
 
+from infx.point import hardware_family, is_agentic
+
 from .api import ReadError
 from .models import identity, key_families, normalized_image
 
@@ -103,9 +105,8 @@ def live_families(root: Path) -> dict[tuple, dict[str, Family]]:
     """
     from infx.clusters import load_inventory
     from infx.config import project_root
-    from infx.matrix.generate import _hardware_family, generate_test_config_sweep
+    from infx.matrix.generate import generate_test_config_sweep
     from infx.matrix.validation import load_config_files, load_runner_file
-    from infx.point import is_agentic
     from infx.results.identity import public_framework
 
     root = project_root(root)
@@ -130,7 +131,7 @@ def live_families(root: Path) -> dict[tuple, dict[str, Family]]:
                 if is_agentic(entry):
                     curve = (
                         entry["model-prefix"],
-                        _hardware_family(entry["runner"]),
+                        hardware_family(entry["runner"]),
                         public_framework(entry["framework"]),
                         entry["precision"],
                     )
@@ -190,12 +191,11 @@ def family_record(
 
 def observation_row(entry: dict) -> dict:
     """The public feed row an AgentX matrix ``entry`` publishes, without its date."""
-    from infx.matrix.generate import _hardware_family
     from infx.results.identity import public_framework
 
     return {
         "model": entry["model-prefix"],
-        "hardware": _hardware_family(entry["runner"]),
+        "hardware": hardware_family(entry["runner"]),
         "framework": public_framework(entry["framework"]),
         "precision": entry["precision"],
         "spec_method": entry["spec-decoding"],

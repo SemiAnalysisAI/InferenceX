@@ -30,7 +30,7 @@ from infx import yamlio
 from infx.config import MASTER_CONFIGS, repository_root
 from infx.klaud.api import ReadError, fetch
 from infx.matrix.revision import Revision, snapshot
-from infx.point import is_multinode
+from infx.point import CLUSTER_LABEL_PREFIX, is_multinode
 from infx.results.published_metrics import (
     BETTER,
     DEFAULT_FRONTIER,
@@ -264,7 +264,7 @@ def evaluated(rows: list[dict], target: Mapping[str, Any], precision: str) -> li
 
 def runs_on(point: Mapping[str, Any], hardware: str) -> bool:
     """Whether a matrix point's runner (``cluster:gb300-nv``) is named for ``hardware``."""
-    runner = str(point.get("runner")).removeprefix("cluster:").lower()
+    runner = str(point.get("runner")).removeprefix(CLUSTER_LABEL_PREFIX).lower()
     return runner == hardware or runner.startswith(hardware + "-")
 
 

@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from infx.golden_al_distribution import GOLDEN_DIR, curve_name, load_curve
+from infx.point import CLUSTER_LABEL_PREFIX
 from infx.srt_slurm.synthetic_acceptance import (
     ENGINES,
     generation_role,
@@ -52,7 +53,7 @@ def leader_only_metrics(
         return False
     gpus_per_node = (recipe.get("resources") or {}).get("gpus_per_node")
     if gpus_per_node is None:  # srtctl then uses the cluster's, from runners.yaml
-        from infx.clusters import CLUSTER_LABEL_PREFIX, load_clusters
+        from infx.clusters import load_clusters
 
         cluster = environment["RUNNER_TYPE"].removeprefix(CLUSTER_LABEL_PREFIX)
         gpus_per_node = load_clusters()[cluster].gpus_per_node

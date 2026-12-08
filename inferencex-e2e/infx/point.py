@@ -18,6 +18,8 @@ VIDEO_GENERATION = "video-generation"
 SCENARIOS = (FIXED_SEQ_LEN, AGENTIC_CODING, VIDEO_GENERATION)
 # The words that switch REQUIRE_POWER and ENABLE_AGENTX_POWER on.
 POWER_FLAGS = frozenset({"1", "true", "TRUE", "yes", "YES"})
+# A runner label naming a whole cluster is this prefix and the cluster id.
+CLUSTER_LABEL_PREFIX = "cluster:"
 _POSITIVE_INT = re.compile(r"[1-9][0-9]*")
 _SRT_RESULT_FIELDS = (
     re.compile(r"results_concurrency_([0-9]*)_gpus_"),
@@ -98,3 +100,8 @@ def conc_suffix(name: str) -> str | None:
     """The concurrency a staged result name ends with, as in ``_conc8.json`` or ``_conc8_2.json``."""
     match = _CONC_SUFFIX.search(name)
     return match.group(1) if match else None
+
+
+def hardware_family(label: str) -> str:
+    """Return the hardware family of a label, such as b200 for cluster:b200-dgxc."""
+    return label.removeprefix(CLUSTER_LABEL_PREFIX).split("-", 1)[0]

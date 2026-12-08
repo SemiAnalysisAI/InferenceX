@@ -22,6 +22,8 @@ from typing import Any, Never
 
 from pydantic import ValidationError
 
+from infx.point import CLUSTER_LABEL_PREFIX
+
 from .models import Feed, Policy, PublicRow, identity, stamp, utc
 
 PUBLIC = "https://inferencex.semianalysis.com"
@@ -407,21 +409,25 @@ def cluster_capacity(feed: Feed, policy: Policy, now: datetime) -> Capacity | No
         seen: set[str] = set()
         for metric in snapshot["packingMetrics"]:
             label = metric["clusterLabel"]
-            if not isinstance(label, str) or not label.startswith("cluster:") or label in seen:
+            if (
+                not isinstance(label, str)
+                or not label.startswith(CLUSTER_LABEL_PREFIX)
+                or label in seen
+            ):
                 return None
             seen.add(label)
             schedulable, allocated = metric["schedulableNodes"], metric["allocatedNodes"]
             if type(schedulable) is not int or type(allocated) is not int or allocated < 0:
                 continue
-            cluster = label.removeprefix("cluster:")
+            cluster = label.removeprefix(CLUSTER_LABEL_PREFIX)
             size[cluster] = schedulable
             stale = label in oldest and utc(now) - oldest[label] > KLAUD_QUEUE_MAX_AGE
             if label not in human and not stale:
                 idle[cluster] = schedulable - allocated
         queued = {
-            label.removeprefix("cluster:"): nodes
+            label.removeprefix(CLUSTER_LABEL_PREFIX): nodes
             for label, nodes in klaud.items()
-            if label.startswith("cluster:")
+            if label.startswith(CLUSTER_LABEL_PREFIX)
         }
         return Capacity(idle=idle, queued=queued, size=size)
     except (KeyError, ValueError, TypeError, AttributeError):

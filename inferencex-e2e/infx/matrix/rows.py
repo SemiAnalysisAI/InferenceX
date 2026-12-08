@@ -1,8 +1,8 @@
 from pathlib import Path
 
 from infx import yamlio
-from infx.clusters import CLUSTER_LABEL_PREFIX
 from infx.clusters.slurm import Fabric
+from infx.point import CLUSTER_LABEL_PREFIX, hardware_family
 from infx.srt_slurm.variants import expand_variants
 from infx.srt_slurm.workload import discovery_on_dedicated_node, resolve_fabric
 
@@ -62,11 +62,6 @@ def seq_len_to_str(isl: int, osl: int) -> str:
     return seq_len_itos.get((isl, osl), f"{isl}_{osl}")
 
 
-def _hardware_family(label: str) -> str:
-    """Return the hardware family of a label, such as b200 for cluster:b200-dgxc."""
-    return label.removeprefix("cluster:").split("-", 1)[0]
-
-
 def scheduling_gpus_per_node(label: str, runner_data: dict) -> int:
     """Return the GPUs per node of ``label``, or of its hardware family when that is unambiguous.
 
@@ -78,11 +73,11 @@ def scheduling_gpus_per_node(label: str, runner_data: dict) -> int:
     }
     if label in clusters:
         return clusters[label]["gpus-per-node"]
-    family = _hardware_family(label)
+    family = hardware_family(label)
     matches = {
         cluster["gpus-per-node"]
         for cluster_label, cluster in clusters.items()
-        if _hardware_family(cluster_label) == family
+        if hardware_family(cluster_label) == family
     }
     if len(matches) == 1:
         return matches.pop()

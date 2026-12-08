@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from infx.point import is_agentic
+from infx.point import hardware_family, is_agentic
 
 from .models import (
     identity,
@@ -16,7 +16,6 @@ from .schemas import Evaluation
 
 def public_point(entry: dict) -> dict:
     """Project generated settings onto the public BenchmarkRow identity (not metrics)."""
-    from infx.matrix.generate import _hardware_family
     from infx.results.identity import public_framework
 
     from .models import normalized_image
@@ -25,7 +24,7 @@ def public_point(entry: dict) -> dict:
     multi = entry.get("prefill") is not None
     point = {
         "model": entry["model-prefix"],
-        "hardware": _hardware_family(entry["runner"]),
+        "hardware": hardware_family(entry["runner"]),
         "framework": public_framework(entry["framework"]),
         "precision": entry["precision"],
         "spec_method": entry["spec-decoding"],

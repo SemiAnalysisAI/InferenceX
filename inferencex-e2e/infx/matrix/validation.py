@@ -8,7 +8,8 @@ import yaml
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from infx import yamlio
-from infx.clusters import CLUSTER_LABEL_PREFIX, RunnerInventory
+from infx.clusters import RunnerInventory
+from infx.point import CLUSTER_LABEL_PREFIX
 from infx.srt_slurm.labels import label_mismatches
 from infx.srt_slurm.variants import expand_variants
 

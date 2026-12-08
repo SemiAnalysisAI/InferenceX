@@ -24,9 +24,8 @@ from infx import yamlio
 from infx.clusters.base import Record, SchedulerSettings
 from infx.clusters.slurm import Fabric, SlurmSettings
 from infx.config import RUNNER_CONFIG, repository_root
+from infx.point import CLUSTER_LABEL_PREFIX
 from infx.srt_slurm.workload import resolve_fabric
-
-CLUSTER_LABEL_PREFIX = "cluster:"
 
 SCHEDULERS: dict[str, type[SchedulerSettings]] = {"slurm": SlurmSettings}
 

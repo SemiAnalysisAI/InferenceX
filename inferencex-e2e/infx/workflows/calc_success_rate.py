@@ -5,7 +5,8 @@ import sys
 from collections.abc import Iterable
 
 from infx import github
-from infx.clusters import CLUSTER_LABEL_PREFIX, load_clusters
+from infx.clusters import load_clusters
+from infx.point import CLUSTER_LABEL_PREFIX
 
 
 def load_hardware_labels() -> list[str]:

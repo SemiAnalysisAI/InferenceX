@@ -17,7 +17,6 @@ from .evals import (
     select_matrix_evals,
 )
 from .rows import (
-    _hardware_family as _hardware_family,
     agentic_rows,
     check_fabric_references,
     fixed_sequence_rows,
