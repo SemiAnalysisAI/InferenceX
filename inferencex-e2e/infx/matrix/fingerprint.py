@@ -104,6 +104,62 @@ def engine_environment(entry: Mapping[str, Any], root: Path) -> str:
     )
 
 
+KV_OFFLOAD_POOL_ENV = {"dram": "KV_OFFLOAD_DRAM_GB", "nvme": "KV_OFFLOAD_NVME_GB"}
+
+
+def check_kv_offload_pools(entry: Mapping[str, Any], root: Path) -> None:
+    """Raise ValueError unless the row's bound srt recipe declares each offload tier's pool.
+
+    Pools are whole decimal GB in the bound variant's ``benchmark.env``. A tier the row does not
+    offload to may not declare one, except the DRAM staging buffer of an NVMe-only row.
+    """
+    kv_offloading = entry.get("kv-offloading", "none")
+    tiers = set() if kv_offloading == "none" else set(kv_offloading.split("-"))
+    where = f"{entry['srt-recipe']} ({entry.get('exp-name')})"
+    try:
+        _, recipe = bound_variant(entry, point_environment(entry), root, expand=expand_variants)
+    except BIND_ERRORS as error:
+        raise ValueError(f"{where}: {error}") from error
+    env = (recipe.get("benchmark") or {}).get("env") or {}
+    _check_pool_env(env, kv_offloading, tiers, where)
+
+
+def _check_pool_env(
+    env: Mapping[str, Any], kv_offloading: str, tiers: set[str], where: str
+) -> None:
+    """Raise ValueError naming ``where`` unless ``env`` declares exactly the pools ``tiers`` use."""
+    missing = [
+        name for tier, name in KV_OFFLOAD_POOL_ENV.items() if tier in tiers and not env.get(name)
+    ]
+    if missing:
+        example = "\n".join(f"      {name}: '<GB>'" for name in missing)
+        raise ValueError(
+            f"{where}: kv-offloading is {kv_offloading}, so the recipe variant this point runs "
+            f"must declare the size of each offload pool it uses. Missing from benchmark.env: "
+            f"{', '.join(missing)}.\n"
+            "Set each to the pool the offload backend is configured with (for example "
+            "UMBP_DRAM_CAPACITY, cpu_bytes_to_use or hicache-size), in whole decimal GB summed "
+            f"over the whole deployment:\n  benchmark:\n    env:\n{example}\n"
+            "The dashboard prices host memory by use from these sizes. "
+            "See configs/CONFIGS.md, kv-offloading."
+        )
+    for tier, name in KV_OFFLOAD_POOL_ENV.items():
+        value = env.get(name)
+        if value in (None, ""):
+            continue
+        if tier not in tiers and not (tier == "dram" and "nvme" in tiers):
+            raise ValueError(
+                f"{where}: benchmark.env sets {name}, but kv-offloading is {kv_offloading}. "
+                f"Remove it, or add {tier} to kv-offloading in the master config if the point "
+                "offloads there."
+            )
+        if isinstance(value, bool) or not str(value).isdigit() or int(value) <= 0:
+            raise ValueError(
+                f"{where}: benchmark.env {name} must be a positive whole number of decimal GB, "
+                f"got {value!r}. Example: {name}: '64'."
+            )
+
+
 def main() -> None:
     """Read matrix rows as JSON from stdin and print their recipe fingerprints as a JSON list."""
     root = repository_root()

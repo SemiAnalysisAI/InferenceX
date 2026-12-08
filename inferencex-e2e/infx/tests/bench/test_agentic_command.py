@@ -151,6 +151,17 @@ def _events(tmp_path: Path) -> list[str]:
         ),
         ({"KV_OFFLOAD_DRAM_GB": "64"}, "KV_OFFLOAD_DRAM_GB must be empty when KV_OFFLOADING=none"),
         (
+            {"KV_OFFLOADING": "dram", "KV_OFFLOAD_BACKEND": "vllm-simple"},
+            "KV_OFFLOAD_DRAM_GB is required when KV_OFFLOADING=dram",
+        ),
+        (
+            {
+                "KV_OFFLOADING": "dram", "KV_OFFLOAD_BACKEND": "umbp",
+                "KV_OFFLOAD_DRAM_GB": "64", "KV_OFFLOAD_NVME_GB": "2000",
+            },
+            "KV_OFFLOAD_NVME_GB must be empty when KV_OFFLOADING=dram",
+        ),
+        (
             {"KV_OFFLOADING": "nvme", "KV_OFFLOAD_BACKEND": "umbp"},
             "KV_OFFLOAD_NVME_GB is required when KV_OFFLOADING=nvme",
         ),
@@ -186,7 +197,11 @@ def test_standalone_srt_slurm_point_needs_no_kv_offload_declaration(tmp_path):
 @pytest.mark.parametrize(
     "overrides",
     [
-        {"KV_OFFLOADING": "dram", "KV_OFFLOAD_BACKEND": "vllm-simple"},
+        {"KV_OFFLOADING": "dram", "KV_OFFLOAD_BACKEND": "vllm-simple", "KV_OFFLOAD_DRAM_GB": "160"},
+        {
+            "KV_OFFLOADING": "nvme", "KV_OFFLOAD_BACKEND": "umbp",
+            "KV_OFFLOAD_DRAM_GB": "64", "KV_OFFLOAD_NVME_GB": "2000",
+        },
         {"KV_OFFLOADING": "nvme", "KV_OFFLOAD_BACKEND": "umbp", "KV_OFFLOAD_NVME_GB": "2000"},
         {
             "KV_OFFLOADING": "dram-nvme", "KV_OFFLOAD_BACKEND": "umbp",
@@ -197,6 +212,14 @@ def test_standalone_srt_slurm_point_needs_no_kv_offload_declaration(tmp_path):
 def test_kv_offload_point_with_required_pool_sizes_is_measurable(tmp_path, overrides):
     plan = Plan.from_env(_point(tmp_path, **overrides))
     assert plan.result_filename == "agentx"
+
+
+def test_eval_only_offload_point_needs_no_pool_sizes(tmp_path):
+    plan = Plan.from_env(_point(
+        tmp_path, KV_OFFLOADING="dram", KV_OFFLOAD_BACKEND="vllm-simple", EVAL_ONLY="true",
+        EVAL_ENDPOINT_READY_TIMEOUT_SECONDS="60", EVAL_MODEL_STABILIZATION_SECONDS="0",
+    ))
+    assert plan.chat_budget is not None
 
 
 WINDOW = {
@@ -234,7 +257,7 @@ def test_single_node_native_power_records_windows_without_local_sampler(tmp_path
         ),
         pytest.param(
             {**WINDOW, "ENABLE_AGENTX_POWER": "0", "KV_OFFLOADING": "dram",
-             "KV_OFFLOAD_BACKEND": "lmcache"},
+             "KV_OFFLOAD_BACKEND": "lmcache", "KV_OFFLOAD_DRAM_GB": "160"},
             0,
             ["replay", "aggregate agentx_conc8", "analyze", "validate"],
             {f"conc_8/{name}" for name in REPLAYED},
