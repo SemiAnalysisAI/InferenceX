@@ -14128,3 +14128,10 @@
   description:
     - "Update the vLLM image from nightly-1b7ddf0e to nightly-f07ca063."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5449
+
+- config-keys:
+    - glm5.3flash-fp4-gb200-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the SGLang image from v1.0.0-cu130 to nightly-dev-cu13-20261208-51d9f3de."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5453
