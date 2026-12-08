@@ -3709,6 +3709,26 @@ qwen3.8next-fp4-b200-sglang-agentic-mtp:
       - { gpus-per-worker: 1, tp: 1, ep: 1, spec-decoding: mtp, kv-offloading: none, conc-list: [8], srt-recipe: agentic.yaml }
       - { gpus-per-worker: 2, tp: 2, ep: 1, spec-decoding: mtp, kv-offloading: none, conc-list: [8], srt-recipe: agentic.yaml }
       - { gpus-per-worker: 1, tp: 1, ep: 1, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: hicache }, conc-list: [16, 24, 32], srt-recipe: agentic.yaml }
+
+qwen3.8next-fp4-b200-vllm-agentic-mtp:
+  image: vllm/vllm-openai:cu135-nightly-1b7ddf0ef7cf16fe6fd4e6adc7c2a7f596518e84@sha256:7718cd7ca2838e89befb59ffd2cd32fe3898fb9d9a984a7ffa76b7eaeab713ad
+  model: RadixArk/Qwen3.8-Flash-Next-NVFP4
+  model-prefix: qwen3.8next
+  runner: cluster:b200-nscale
+  precision: fp4
+  framework: vllm
+  multinode: false
+  srt-recipe-dir: qwen3.8next/vllm/b200-fp4/agentx
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - { gpus-per-worker: 1, tp: 1, spec-decoding: mtp, kv-offloading: none, conc-list: [4], srt-recipe: agg-variants.yaml:override_tp1_c4 }
+      - { gpus-per-worker: 1, tp: 1, spec-decoding: mtp, kv-offloading: none, conc-list: [8], srt-recipe: agg-variants.yaml:override_tp1_c8 }
+      - { gpus-per-worker: 1, tp: 1, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: native }, conc-list: [16], srt-recipe: agg-variants.yaml:override_tp1_c16 }
+      - { gpus-per-worker: 1, tp: 1, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: native }, conc-list: [24], srt-recipe: agg-variants.yaml:override_tp1_c24 }
+      - { gpus-per-worker: 1, tp: 1, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: native }, conc-list: [32], srt-recipe: agg-variants.yaml:override_tp1_c32 }
+      - { gpus-per-worker: 1, tp: 1, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: native }, conc-list: [48], srt-recipe: agg-variants.yaml:override_tp1_c48 }
+
 minimaxm31flash-fp4-b200-vllm-agentic-dspark:
   image: vllm/vllm-openai:minimax-m31-flash@sha256:86f582dae25ea92802353727164ae4eb03b37b18baf9119b805ffaec2a7ef07c
   model: MiniMaxAI/MiniMax-M3.1-Flash

@@ -14128,3 +14128,13 @@
   description:
     - "Update the vLLM image from nightly-1b7ddf0e to nightly-f07ca063."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5449
+
+- config-keys:
+    - qwen3.8next-fp4-b200-vllm-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Add a vLLM AgentX curve for Qwen3.8-Flash-Next NVFP4 on B200: one GPU (TP1) at concurrency 4, 8, 16, 24, 32 and 48, serving RadixArk/Qwen3.8-Flash-Next-NVFP4 (the checkpoint of the SGLang B200 FP4 lane) on the official vllm/vllm-openai:cu135-nightly-1b7ddf0ef7cf16fe6fd4e6adc7c2a7f596518e84 image (vLLM main 1b7ddf0ef7), run as shipped."
+    - "Serve flags are the merged vLLM recipe's Blackwell flags for Qwen/Qwen3.8-Flash-Next: FP8 KV and indexer caches, prefix caching, text-only, three-token native MTP, the qwen3 reasoning and qwen3_coder tool parsers, and a 262,144-token context. --max-num-seqs stays at vLLM's B200 default (1024), not the page's 256. Throughput points use synthetic acceptance 2.32 from qwen3.8-flash-next-fp8__mtp__native__default-default.yaml."
+    - "Concurrency 16 to 48 add vLLM's native OffloadingConnector CPU tier (--kv-offloading-size 128: 128 GiB, 137.4 GB, mapped in /dev/shm), below the 375 GB per-GPU CPU KV offload limit (3 TB per HGX B200 server / 8 GPUs)."
+    - "Draft runs as shipped: the checkpoint excludes mtp.* from NVFP4 (hf_quant_config.json), so the MTP module loads as BF16 through the image's default path and uses the target's FP8 KV cache."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5373
