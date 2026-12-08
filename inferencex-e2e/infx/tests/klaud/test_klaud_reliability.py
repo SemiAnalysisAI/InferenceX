@@ -14,7 +14,7 @@ import pytest
 from hypothesis import given, settings, strategies as st
 
 from infx import github as gh
-from infx.klaud import github, lifecycle, reporting, validation
+from infx.klaud import baselines, github, lifecycle, regressions, reporting, schemas, validation
 from infx.klaud.models import OwnedCandidate, identity
 from infx.results.eval_artifacts import eval_key
 from infx.tests.klaud.test_klaud_github import CANDIDATE_ID, FAMILY
@@ -289,25 +289,25 @@ def agentx_eval_row(conc, score, suite="minimax_m3_full"):
 def agentx_baseline(output=100.0, dataset="cc-traces-weka-062126", evals=(), dashboard=None):
     """A frozen baseline of the AGENTX c4 and c8 points, each at ``output`` tok/s/GPU."""
     points = [
-        reporting.Point(
-            key=reporting.point_key({**AGENTX, "conc": conc}),
-            label=reporting.point_label({**AGENTX, "conc": conc}), conc=conc,
+        schemas.Point(
+            key=schemas.point_key({**AGENTX, "conc": conc}),
+            label=schemas.point_label({**AGENTX, "conc": conc}), conc=conc,
             scenario="agentic-coding", dataset=dataset,
-            values=reporting.Values(
-                output_tps_gpu=output, dashboard=dashboard or reporting.Dashboard()
+            values=schemas.Values(
+                output_tps_gpu=output, dashboard=dashboard or schemas.Dashboard()
             ),
             result="passed",
         )
         for conc in (4, 8)
     ]  # fmt: skip
-    return reporting.Baseline(
+    return schemas.Baseline(
         family=FAMILY, date="2026-09-01", image="fixture:old",
-        goal=reporting.Prose(en="Update the image.", zh="更新镜像。"), sources=[], points=points,
+        goal=schemas.Prose(en="Update the image.", zh="更新镜像。"), sources=[], points=points,
         evals=list(evals),
     )  # fmt: skip
 
 
-FROZEN_AXES = reporting.Dashboard(intvty=100.0, e2el_ms=10000.0, ttft_ms=1000.0,
+FROZEN_AXES = schemas.Dashboard(intvty=100.0, e2el_ms=10000.0, ttft_ms=1000.0,
                                   e2e_norm_intvty=50.0)  # fmt: skip
 
 
@@ -371,17 +371,17 @@ OTHER_CORPUS = "semianalysisai/cc-traces-weka-062126-256k"
 def test_final_validation_blocks_regressions_against_the_frozen_baseline(rows, baseline, blocked):
     evidence = (AGENTX_MATRIX, rows, [agentx_eval_row(8, 0.95)])
     if blocked is None:
-        reporting.check_regressions(FINAL_RUN, evidence, baseline)
+        regressions.check_regressions(FINAL_RUN, evidence, baseline)
         return
     with pytest.raises(github.VerificationError, match=re.escape(blocked)):
-        reporting.check_regressions(FINAL_RUN, evidence, baseline)
+        regressions.check_regressions(FINAL_RUN, evidence, baseline)
 
 
 def test_normalized_interactivity_regression_only_warns(capsys):
     rows = [agentx_row(4, 100.0, latency=p90(normalized=5.0)), agentx_row(8, 100.0)]
     evidence = (AGENTX_MATRIX, rows, [agentx_eval_row(8, 0.95)])
 
-    reporting.check_regressions(FINAL_RUN, evidence, agentx_baseline(dashboard=FROZEN_AXES))
+    regressions.check_regressions(FINAL_RUN, evidence, agentx_baseline(dashboard=FROZEN_AXES))
 
     assert capsys.readouterr().out.startswith(
         "::warning::Klaud: dashboard E2E normalized interactivity fell more than 10% at AgentX c4"
@@ -402,16 +402,16 @@ def test_normalized_interactivity_regression_only_warns(capsys):
 ])  # fmt: skip
 def test_final_validation_blocks_evals_far_below_baseline_or_floor(suite, score, frozen, blocked):
     row = agentx_eval_row(8, score, suite)
-    evals = [] if frozen is None else [reporting.Evaluation(
+    evals = [] if frozen is None else [schemas.Evaluation(
         key=identity(eval_key(row)), suite=suite, metric="em_strict", score=frozen,
         samples=102, result="passed",
     )]  # fmt: skip
     evidence = (agentx_matrix(suite), [agentx_row(4, 100.0), agentx_row(8, 100.0)], [row])
     if blocked is None:
-        reporting.check_regressions(FINAL_RUN, evidence, agentx_baseline(evals=evals))
+        regressions.check_regressions(FINAL_RUN, evidence, agentx_baseline(evals=evals))
         return
     with pytest.raises(github.VerificationError, match=re.escape(blocked)):
-        reporting.check_regressions(FINAL_RUN, evidence, agentx_baseline(evals=evals))
+        regressions.check_regressions(FINAL_RUN, evidence, agentx_baseline(evals=evals))
 
 
 def test_final_validation_runs_the_regression_guard(monkeypatch):
@@ -421,7 +421,7 @@ def test_final_validation_runs_the_regression_guard(monkeypatch):
     )  # fmt: skip
     monkeypatch.setattr(session, "pulls", lambda: [{"number": 7}])
     monkeypatch.setattr(reporting, "baseline_for", lambda *_: agentx_baseline())
-    monkeypatch.setattr(reporting, "check_baseline_coverage", lambda *_: None)
+    monkeypatch.setattr(baselines, "check_baseline_coverage", lambda *_: None)
     monkeypatch.setattr(lifecycle, "verify_sweep", lambda *_: (
         AGENTX_MATRIX, [agentx_row(4, 20.0), agentx_row(8, 20.0)], [agentx_eval_row(8, 0.95)],
     ))  # fmt: skip
@@ -432,7 +432,7 @@ def test_final_validation_runs_the_regression_guard(monkeypatch):
 
 def attempt_evals(*keys):
     return [
-        reporting.Evaluation(key=key * 64, suite="gsm8k", metric="em_strict", result="passed")
+        schemas.Evaluation(key=key * 64, suite="gsm8k", metric="em_strict", result="passed")
         for key in keys
     ]
 
@@ -454,10 +454,10 @@ def test_publishing_an_attempt_warns_when_no_eval_matches_the_baseline(
         refresh=lambda pull: pull,
         runs=lambda: [{"id": 9, "head_sha": "c" * 40, "run_attempt": 1}],
     )
-    frozen = None if baseline is None else reporting.Baseline.model_construct(
+    frozen = None if baseline is None else schemas.Baseline.model_construct(
         evals=attempt_evals(*baseline)
     )
-    record = reporting.Attempt.model_construct(
+    record = schemas.Attempt.model_construct(
         kind="initial", number=0, head="c" * 40, run_id=9, run_attempt=1, status="running",
         points=[], evals=attempt_evals(*attempt),
     )
@@ -569,12 +569,12 @@ def test_only_profiled_request_errors_count_toward_the_error_gate(counts, warmup
     row = profiled_row(failed, profiled, *warmup)
     evidence = (AGENTX_MATRIX, [agentx_row(4, 100.0), row], [agentx_eval_row(8, 0.95)])
 
-    assert reporting.values(row).request_errors == failed
+    assert schemas.values(row).request_errors == failed
     if Fraction(failed, profiled) > Fraction(1, 20):
         with pytest.raises(github.VerificationError, match=r"request errors exceed 5% at AgentX"):
-            reporting.check_regressions(FINAL_RUN, evidence, agentx_baseline())
+            regressions.check_regressions(FINAL_RUN, evidence, agentx_baseline())
     else:
-        reporting.check_regressions(FINAL_RUN, evidence, agentx_baseline())
+        regressions.check_regressions(FINAL_RUN, evidence, agentx_baseline())
 
 
 @given(prefill=st.integers(1, 64), decode=st.integers(1, 64), disagg=st.booleans(),
@@ -587,5 +587,5 @@ def test_disaggregated_output_throughput_compares_per_decode_gpu(
     row = {**agentx_row(4, per_gpu), "disagg": disagg, "num_gpus": gpus, "num_decode_gpu": decode}
     evidence = (AGENTX_MATRIX, [row, agentx_row(8, published)], [agentx_eval_row(8, 0.95)])
 
-    assert math.isclose(reporting.values(row).output_tps_gpu, published)
-    reporting.check_regressions(FINAL_RUN, evidence, agentx_baseline(output=published))
+    assert math.isclose(schemas.values(row).output_tps_gpu, published)
+    regressions.check_regressions(FINAL_RUN, evidence, agentx_baseline(output=published))

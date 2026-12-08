@@ -14,7 +14,7 @@ from pydantic import ValidationError
 
 from . import github
 from .api import ReadError
-from .github import VerificationError
+from .github import STATE_ERRORS, VerificationError
 from .hooks import check_stop, resume_check, save_diagnostics
 from .models import CandidateOutcome, SessionEnd
 from .planner import REVIEW_MARGIN, REVIEW_PER_SLOT, plan
@@ -166,16 +166,10 @@ def main() -> int:
     args = parser.parse_args()
     try:
         if args.command in ("report", "report-schema", "prepare-baseline"):
+            from .baselines import prepare_baseline
             from .lifecycle import current_session
-            from .reporting import (
-                Attempt,
-                Baseline,
-                Prose,
-                baseline_for,
-                check_reported_datasets,
-                prepare_baseline,
-                publish,
-            )
+            from .reporting import baseline_for, check_reported_datasets, publish
+            from .schemas import Attempt, Baseline, Prose
 
             if args.command == "prepare-baseline":
                 if args.output.exists():
@@ -203,8 +197,9 @@ def main() -> int:
                 publish(current_session(), record)
             return 0
         if args.command == "check-final":
+            from .baselines import check_baseline_coverage
             from .lifecycle import current_session
-            from .reporting import baseline_for, check_baseline_coverage
+            from .reporting import baseline_for
             from .validation import canonical_matrix, check_matrix
 
             session = current_session()
@@ -227,7 +222,9 @@ def main() -> int:
             return 0
         if args.command == "recover-current":
             from . import claims
-            from .lifecycle import PendingCleanup, current_session, reconcile, show_status
+            from .lifecycle import PendingCleanup, current_session
+            from .recovery import reconcile
+            from .status_labels import show_status
 
             session = current_session()
             try:
@@ -255,7 +252,8 @@ def main() -> int:
                     output.write(outputs)
             return 0
         if args.command == "recover":
-            from .lifecycle import CANDIDATE_ID, recover
+            from .lifecycle import CANDIDATE_ID
+            from .recovery import recover
 
             if not 0 <= args.max_sessions <= 256:
                 parser.error("--max-sessions must be between 0 and 256")
@@ -286,7 +284,8 @@ def main() -> int:
             )
             return 0
         if args.command == "park":
-            from .lifecycle import PARK_AFTER_SECONDS, current_session, park
+            from .lifecycle import current_session
+            from .parking import PARK_AFTER_SECONDS, park
 
             if (args.rerun_run is None) != (args.rerun_after_minutes is None):
                 parser.error("--rerun-run and --rerun-after-minutes go together")
@@ -356,13 +355,7 @@ def main() -> int:
                 with open(filename, "a") as output:
                     output.write(message + "\n")
         return 1
-    except (
-        OSError,
-        ValueError,
-        KeyError,
-        TypeError,
-        subprocess.SubprocessError,
-    ) as error:
+    except STATE_ERRORS as error:
         if isinstance(error, VerificationError):
             reason = str(error)
         elif isinstance(error, ValidationError) and args.command == "report":

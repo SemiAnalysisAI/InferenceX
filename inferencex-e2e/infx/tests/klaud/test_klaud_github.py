@@ -18,8 +18,9 @@ from hypothesis import given, settings, strategies as st
 
 from infx.bench.agentic.traces import LOADERS
 from infx.klaud import __main__ as klaud
-from infx.klaud import discovery, holds, hooks, planner, wave
 from infx.klaud import api, claims, github, lifecycle, reporting, validation
+from infx.klaud import discovery, holds, hooks, planner, wave
+from infx.klaud import abandoned, baselines, parking, public, recovery, render, schemas, status_labels
 from infx.klaud.models import (
     LEGACY_OUTCOMES,
     CandidateOutcome,
@@ -276,9 +277,9 @@ def test_pr_commands_fail_cleanly_before_the_candidate_pr_exists(
     tmp_path, monkeypatch, capfd, command
 ):
     record = tmp_path / "record.json"
-    record.write_text(reporting.Baseline(
+    record.write_text(schemas.Baseline(
         family=FAMILY, date="2026-09-19", image="example/image:1",
-        goal=reporting.Prose(en="Update the image.", zh="更新镜像。"), sources=[], points=[],
+        goal=schemas.Prose(en="Update the image.", zh="更新镜像。"), sources=[], points=[],
     ).model_dump_json(by_alias=True))  # fmt: skip
     options = (["--kind", "baseline", "--file"] if command == "report" else ["--matrix-file"])
     monkeypatch.setattr(sys, "argv", ["klaud", command, *options, str(record)])
@@ -661,8 +662,8 @@ def test_sweep_frees_klaud_work_only_after_its_session_and_final_sweep_end(
     monkeypatch.setattr(claims, "release_family", lambda _r, candidate, run: released.append(
         (candidate.id, run)))
 
-    listed, _, planners = lifecycle.plan_activity("example/project")
-    live = lifecycle.sweep_abandoned(
+    listed, _, planners = recovery.plan_activity("example/project")
+    live = abandoned.sweep_abandoned(
         "example/project", listed, claims.family_owners("example/project"), planners)
 
     assert live == {ids[name] for name in ("session", "sweeping", "human", "ready")}
@@ -684,7 +685,7 @@ UNEXPECTED_ERROR = CandidateOutcome(
 
 
 def ended_session_sweep(monkeypatch, *, attempt=1, jobs=(), conclusion="cancelled", state="open",
-                        artifacts=(), sessions=("failure",) * lifecycle.MAX_EXPIRED_SESSIONS,
+                        artifacts=(), sessions=("failure",) * parking.MAX_EXPIRED_SESSIONS,
                         reruns=(), planner="failure", gated=True):
     """Serve planner run 42 whose draft PR 7 has one final sweep, run 9, that ended
     ``conclusion`` (``None`` while it runs) at attempt ``attempt`` on 2026-10-15 00:00 UTC with
@@ -741,8 +742,8 @@ def ended_session_sweep(monkeypatch, *, attempt=1, jobs=(), conclusion="cancelle
             began = created if kind == "skipped" else created + timedelta(minutes=1)
         steps = [] if kind == "skipped" else [
             {"name": "Set up job", "conclusion": "success"},
-            *([{"name": lifecycle.GATE_STEP, "conclusion": gate}] if gated else []),
-            {"name": lifecycle.AGENT_STEP, "conclusion": agent},
+            *([{"name": parking.GATE_STEP, "conclusion": gate}] if gated else []),
+            {"name": parking.AGENT_STEP, "conclusion": agent},
         ]
         return {"id": job_id, "run_id": run_id, "name": name, "run_attempt": number,
                 "conclusion": ended, "runner_name": "GitHub Actions 1", "steps": steps,
@@ -906,9 +907,9 @@ def test_recovery_holds_a_preempted_final_sweep_and_reruns_it_after_the_grace_pe
 
     if waiting:
         with pytest.raises(lifecycle.AwaitingRerun, match=waiting):
-            lifecycle.reconcile(world.session, at)
+            recovery.reconcile(world.session, at)
     else:
-        assert lifecycle.reconcile(world.session, at) is True
+        assert recovery.reconcile(world.session, at) is True
     # Within the grace period a wake is due when it ends, not at the next hourly pass.
     grace = waiting == "Preempted run is waiting for its rerun"
     assert world.writes == ([WAKE] if grace else []) + (
@@ -948,7 +949,7 @@ def test_recovery_retries_a_preempted_final_sweep_after_github_errors(
     monkeypatch.setattr(github, broken, flaky)
 
     with pytest.raises(lifecycle.AwaitingRerun, match=waiting):
-        lifecycle.reconcile(world.session, lifecycle.utc("2026-10-15T01:00:00Z"))
+        recovery.reconcile(world.session, lifecycle.utc("2026-10-15T01:00:00Z"))
     assert world.finished == []
 
 
@@ -961,13 +962,13 @@ def recovery_pass(monkeypatch, tmp_path, max_sessions=5, now="2026-10-15T01:00:0
                         ("GITHUB_OUTPUT", str(output))):
         monkeypatch.setenv(name, value)
 
-    class Clock(lifecycle.datetime):
+    class Clock(recovery.datetime):
         @classmethod
         def now(cls, tz=None):
             return lifecycle.utc(now)
 
-    monkeypatch.setattr(lifecycle, "datetime", Clock)
-    lifecycle.recover(max_sessions, target)
+    monkeypatch.setattr(recovery, "datetime", Clock)
+    recovery.recover(max_sessions, target)
     return summary, output
 
 
@@ -1083,7 +1084,7 @@ def test_recovery_stops_tracking_a_session_it_cannot_reconcile_a_week_after_it_e
 
     monkeypatch.setattr(github, "items", items)
     monkeypatch.setattr(github, "download_json", download)
-    monkeypatch.setattr(lifecycle, "reconcile", unreconciled)
+    monkeypatch.setattr(recovery, "reconcile", unreconciled)
 
     summary, _ = recovery_pass(monkeypatch, tmp_path, now=now)
 
@@ -1132,7 +1133,7 @@ def test_abandoned_work_sweep_keeps_a_claim_whose_planner_run_is_gone(monkeypatc
     monkeypatch.setattr(github, "items", items)
 
     owners = claims.family_owners("example/project")
-    assert lifecycle.sweep_abandoned("example/project", set(), owners, set()) == {other.id}
+    assert abandoned.sweep_abandoned("example/project", set(), owners, set()) == {other.id}
     assert world.released == [(candidate.id, 42)]
     assert world.writes == [
         ("DELETE", f"git/refs/heads/klaud/recovery-42-{candidate.id}"),
@@ -1147,7 +1148,7 @@ def test_recovery_warns_why_a_passed_final_sweep_failed_validation(monkeypatch, 
         "created_at": "2026-10-14T03:00:00Z", "workflow_run": {"id": 9, "head_sha": "c" * 40},
     }])
 
-    assert lifecycle.reconcile(world.session, lifecycle.utc("2026-10-15T01:00:00Z")) is True
+    assert recovery.reconcile(world.session, lifecycle.utc("2026-10-15T01:00:00Z")) is True
     assert capsys.readouterr().out == (
         f"::warning::Klaud: final sweep of candidate {world.session.candidate.id} failed "
         "validation: Manifest belongs to an earlier run attempt.\n")
@@ -1171,7 +1172,7 @@ def recorded(session, marker="klaud-outcome:"):
 def grant_comment(world, number, author="Klaud-Cold"):
     """A PR comment granting the world's candidate session ``number`` of planner run 42."""
     return {"id": 50 + number, "user": {"login": author}, "body": (
-        lifecycle.resume_marker(42, world.session.candidate.id, number) + "\nResumed.")}
+        parking.resume_marker(42, world.session.candidate.id, number) + "\nResumed.")}
 
 
 def resume_check(tmp_path, monkeypatch, world, number, attempt=1, run=None, session=None):
@@ -1196,11 +1197,11 @@ def resume_check(tmp_path, monkeypatch, world, number, attempt=1, run=None, sess
 def park_comment(world, number, runs=(9,)):
     """A Klaud comment recording that the world's session ``number`` parked on ``runs``."""
     return {"id": 70 + number, "user": {"login": "Klaud-Cold"}, "body": (
-        lifecycle.park_marker(42, world.session.candidate.id, number)
+        parking.park_marker(42, world.session.candidate.id, number)
         + json.dumps({"runs": list(runs)}) + "\n-->\nParked.")}
 
 
-EXPIRED = lifecycle.MAX_EXPIRED_SESSIONS
+EXPIRED = parking.MAX_EXPIRED_SESSIONS
 
 
 @pytest.mark.parametrize("conclusion", [None, "failure"], ids=["running", "finished"])
@@ -1230,9 +1231,9 @@ EXPIRED = lifecycle.MAX_EXPIRED_SESSIONS
     pytest.param(("success",), {"parked": {1: (9,)}}, 1, True, id="parked-session"),
     pytest.param(("success",) * (EXPIRED + 1), {"parked": dict.fromkeys(range(1, EXPIRED + 2),
                  (9,))}, EXPIRED + 1, True, id="parked-sessions-never-expire"),
-    pytest.param(("success",) * lifecycle.MAX_SESSIONS,
-                 {"parked": dict.fromkeys(range(1, lifecycle.MAX_SESSIONS + 1), (9,))},
-                 lifecycle.MAX_SESSIONS, False, id="at-the-session-cap"),
+    pytest.param(("success",) * parking.MAX_SESSIONS,
+                 {"parked": dict.fromkeys(range(1, parking.MAX_SESSIONS + 1), (9,))},
+                 parking.MAX_SESSIONS, False, id="at-the-session-cap"),
     pytest.param(("failure",) * (EXPIRED - 1) + ("success",), {"parked": {EXPIRED: ()}},
                  EXPIRED, False, id="parking-at-the-deadline-expires"),
     pytest.param(("failure",) * EXPIRED, {"parked": dict.fromkeys(range(1, EXPIRED + 1), (9,))},
@@ -1246,16 +1247,16 @@ def test_recovery_approves_resuming_only_sessions_a_resume_run_can_continue(
     for number, runs in options.get("parked", {}).items():
         world.comments.append(park_comment(world, number, runs))
 
-    assert lifecycle.sessions_started(world.session) == started
+    assert parking.sessions_started(world.session) == started
     if conclusion is None:
         with pytest.raises(lifecycle.PendingCleanup, match="Owned work is still running"):
-            lifecycle.reconcile(world.session, NOW)
+            recovery.reconcile(world.session, NOW)
     elif approved:
         with pytest.raises(lifecycle.ResumeSession, match="approved to resume") as raised:
-            lifecycle.reconcile(world.session, NOW)
+            recovery.reconcile(world.session, NOW)
         assert raised.value.pull is world.pull
     else:
-        assert lifecycle.reconcile(world.session, NOW) is True
+        assert recovery.reconcile(world.session, NOW) is True
     assert world.writes == world.released == []
     assert world.finished == ([UNEXPECTED_ERROR] if conclusion and not approved else [])
 
@@ -1286,9 +1287,9 @@ def test_recovery_stops_resuming_a_day_after_the_last_session_or_run_ended(
 
     if approved:
         with pytest.raises(lifecycle.ResumeSession):
-            lifecycle.reconcile(world.session, lifecycle.utc(now))
+            recovery.reconcile(world.session, lifecycle.utc(now))
     else:
-        assert lifecycle.reconcile(world.session, lifecycle.utc(now)) is True
+        assert recovery.reconcile(world.session, lifecycle.utc(now)) is True
     assert world.finished == ([] if approved else [UNEXPECTED_ERROR])
 
 
@@ -1299,7 +1300,7 @@ def test_recovery_keeps_a_draft_while_its_runs_are_live_however_long_they_queue(
 ):
     world = ended_session_sweep(monkeypatch, conclusion=conclusion, sessions=("failure",))
 
-    assert lifecycle.retained(world.session, lifecycle.utc("2026-10-20T00:00:00Z")) is kept
+    assert recovery.retained(world.session, lifecycle.utc("2026-10-20T00:00:00Z")) is kept
 
 
 @pytest.mark.parametrize(("sweep", "targeted", "rerun"), [
@@ -1332,7 +1333,7 @@ def test_recovery_reruns_the_preempted_final_sweep_or_a_newer_targeted_run(
     monkeypatch.setattr(github, "items", items)
 
     with pytest.raises(lifecycle.AwaitingRerun, match="Reran preempted run"):
-        lifecycle.reconcile(world.session, NOW)
+        recovery.reconcile(world.session, NOW)
     assert world.writes == [("POST", f"actions/runs/{rerun}/rerun-failed-jobs")]
 
 
@@ -1374,13 +1375,13 @@ def test_a_session_parks_only_on_reported_live_runs_or_at_its_deadline(
 
     if error:
         with pytest.raises(github.VerificationError, match=error):
-            lifecycle.park(session, 1, overdue=overdue)
+            parking.park(session, 1, overdue=overdue)
         assert world.writes == []
     else:
         waiting = [] if conclusion else [9]
-        assert lifecycle.park(session, 1, overdue=overdue) == waiting
-        assert lifecycle.parked(session, world.pull, 1) == waiting
-        lifecycle.park(session, 1, overdue=overdue)
+        assert parking.park(session, 1, overdue=overdue) == waiting
+        assert parking.parked(session, world.pull, 1) == waiting
+        parking.park(session, 1, overdue=overdue)
         assert [method for method, _ in world.writes] == ["POST", "PATCH"]
 
 
@@ -1450,8 +1451,8 @@ def candidate_steps() -> dict[str, dict]:
 
 # Offsets keep a second ticking between the test and the hook from changing the result.
 @pytest.mark.parametrize(("elapsed", "minutes"), [
-    (lifecycle.PARK_AFTER_SECONDS - 30, None), (lifecycle.PARK_AFTER_SECONDS + 30, 29),
-    (lifecycle.SESSION_SECONDS + 600, 0),
+    (parking.PARK_AFTER_SECONDS - 30, None), (parking.PARK_AFTER_SECONDS + 30, 29),
+    (parking.SESSION_SECONDS + 600, 0),
 ])  # fmt: skip
 def test_the_deadline_hook_tells_a_session_to_park_near_its_time_limit(elapsed, minutes):
     settings = json.loads(candidate_steps()["claude"]["with"]["settings"])
@@ -1501,7 +1502,7 @@ def test_recovery_never_resumes_a_closed_or_recorded_pr(monkeypatch, change):
         world.comments.append(recorded(
             world.session, "klaud-cleanup:" if change == "cleanup-pending" else "klaud-outcome:"))
 
-    lifecycle.resume(world.session, world.pull, NOW)
+    parking.resume(world.session, world.pull, NOW)
 
     assert world.writes == []
 
@@ -1517,7 +1518,7 @@ def test_a_maintainer_closing_the_pr_finishes_the_candidate_as_closed_by_maintai
     world = ended_session_sweep(monkeypatch, conclusion=conclusion, sessions=("failure",))
     close_by(world, closer)
 
-    assert lifecycle.reconcile(world.session, NOW) is True
+    assert recovery.reconcile(world.session, NOW) is True
     assert [finished.outcome for finished in world.finished] == [outcome]
     assert world.writes == []
 
@@ -1543,7 +1544,7 @@ def test_finishing_a_pr_a_maintainer_closed_leaves_it_closed_as_is(monkeypatch, 
 
     monkeypatch.setattr(github, "write", write)
 
-    assert lifecycle.reconcile(world.session, NOW) is True
+    assert recovery.reconcile(world.session, NOW) is True
     assert readied == []
     assert ("PATCH", "pulls/7") not in world.writes
     assert world.session.report(world.pull)["outcome"]["outcome"] == "closed-by-maintainer"
@@ -1641,7 +1642,7 @@ def test_status_label_follows_outcome_park_and_owned_runs(monkeypatch, conclusio
         outcome, _, reason = change.partition(":")
         world.comments.append(outcome_comment(world.session, outcome, reason=reason or None))
 
-    assert lifecycle.status_label(world.session, world.pull) == label
+    assert status_labels.status_label(world.session, world.pull) == label
 
 
 @pytest.mark.parametrize(("old", "new"), list(LEGACY_OUTCOMES.items()))
@@ -1682,7 +1683,7 @@ def test_show_status_sets_one_label_with_the_workflow_token(
 
     monkeypatch.setattr(github, "write", write)
 
-    lifecycle.show_status(world.session)
+    status_labels.show_status(world.session)
 
     assert [(method, path) for method, path, _, _ in sent] == writes
     assert all(sent_token == "t" for *_, sent_token in sent)
@@ -1695,7 +1696,7 @@ def test_a_resumed_session_never_adopts_a_newer_runs_pr_on_its_branch(tmp_path, 
     # A newer planner run opened this PR on the candidate branch after planner run 42 ended.
     world.pull["created_at"] = "2026-10-14T07:00:00Z"
 
-    assert lifecycle.reconcile(world.session, NOW) is False
+    assert recovery.reconcile(world.session, NOW) is False
     assert world.writes == world.finished == world.released == []
     world.start_resume(3)
     world.comments.append(grant_comment(world, 3))
@@ -1715,7 +1716,7 @@ def test_recovery_dispatches_a_resume_run_that_continues_an_unfinished_session(
     assert world.dispatches == [{"ref": "main", "inputs": {
         "resume-parent": "42", "resume-candidate": candidate, "resume-session": "2"}}]
     assert [comment["body"] for comment in world.comments] == [
-        f"<!-- klaud-resume:42:{candidate}:session-2 -->\n" + reporting.translated(
+        f"<!-- klaud-resume:42:{candidate}:session-2 -->\n" + render.translated(
             f"**resumed** · The session ended before finishing; session 2 continues it in a "
             f"new run of [its planner]({link}).",
             f"**resumed** · 会话未完成即已结束；第 2 个会话将在[其规划运行]({link})的新运行中继续。",
@@ -1791,7 +1792,7 @@ def test_recovery_keeps_a_session_whose_resume_dispatch_failed_without_leaving_i
 
     assert world.writes[2:] == [GRANT, DISPATCH]
     assert [comment["body"].split("\n", 1)[0] for comment in world.comments] == [
-        lifecycle.resume_marker(42, candidate, 2)]
+        parking.resume_marker(42, candidate, 2)]
     assert output.read_text() == "active-sessions=0\nactive-sessions=1\n"
 
 
@@ -1800,7 +1801,7 @@ def test_recovery_dispatches_nothing_for_a_session_that_resumed_meanwhile(
     monkeypatch, tmp_path, capsys, change
 ):
     world = ended_session_sweep(monkeypatch, conclusion="failure", sessions=("failure",))
-    reconcile = lifecycle.reconcile
+    reconcile = recovery.reconcile
 
     def resumed_meanwhile(session, now):
         try:
@@ -1814,7 +1815,7 @@ def test_recovery_dispatches_nothing_for_a_session_that_resumed_meanwhile(
                     "run_attempt": 2,
                 }
 
-    monkeypatch.setattr(lifecycle, "reconcile", resumed_meanwhile)
+    monkeypatch.setattr(recovery, "reconcile", resumed_meanwhile)
     _, output = recovery_pass(monkeypatch, tmp_path)
 
     assert world.writes == world.finished == world.released == []
@@ -1865,7 +1866,7 @@ def test_an_unfinished_session_keeps_its_pr_and_claim_for_a_later_resume(
 
     if kept:
         with pytest.raises(lifecycle.PendingCleanup, match="Unfinished session kept for a later"):
-            lifecycle.reconcile(own, NOW)
+            recovery.reconcile(own, NOW)
     assert klaud.main() == 0
     assert world.finished == ([] if kept else [UNEXPECTED_ERROR])
     assert world.released == ([] if kept else [(own.candidate.id, 42)])
@@ -1890,11 +1891,11 @@ def test_a_planner_job_runs_only_its_first_attempts_session_without_reading_gith
 
 @pytest.mark.parametrize(("sessions", "change", "resumes"), [
     pytest.param(("failure", None), None, True, id="granted"),
-    pytest.param(("failure",) * (lifecycle.MAX_SESSIONS - 1) + (None,), None, True,
+    pytest.param(("failure",) * (parking.MAX_SESSIONS - 1) + (None,), None, True,
                  id="last-session"),
     pytest.param(("failure", "gated-off", None), None, True,
                  id="ungranted-resume-run-not-counted"),
-    pytest.param(("failure",) * lifecycle.MAX_SESSIONS + (None,), None, False, id="over-the-cap"),
+    pytest.param(("failure",) * parking.MAX_SESSIONS + (None,), None, False, id="over-the-cap"),
     pytest.param(("failure", None), "outcome-recorded", False, id="outcome-recorded"),
     pytest.param(("failure", None), "maintainer-closed", False, id="closed-despite-a-grant"),
     pytest.param(("failure", None), "ungranted", False, id="no-grant"),
@@ -1993,11 +1994,11 @@ def test_select_continues_after_one_baseline_state_failure(tmp_path, monkeypatch
     def resolve(_repository, candidate, _context, _model, _goal, _producers, _matrix):
         if candidate.id == first_id:
             raise OSError("transient")
-        return reporting.Baseline(
+        return schemas.Baseline(
             family=candidate.family,
             date="2026-09-19",
             image="example/image:1",
-            goal=reporting.Prose(en="Check the baseline.", zh="检查基线。"),
+            goal=schemas.Prose(en="Check the baseline.", zh="检查基线。"),
             sources=["https://inferencex.semianalysis.com/api/v1/benchmarks"],
             points=[],
         )
@@ -2008,7 +2009,7 @@ def test_select_continues_after_one_baseline_state_failure(tmp_path, monkeypatch
     monkeypatch.setenv("KLAUD_PR_REVIEW", json.dumps(review))
     monkeypatch.setattr(wave, "fetch_capacity", lambda _policy: api.Capacity(
         idle={"cluster-a": 1}, queued={}, size={"cluster-a": 1}))
-    monkeypatch.setattr(reporting, "resolve_baseline", resolve)
+    monkeypatch.setattr(baselines, "resolve_baseline", resolve)
     monkeypatch.setattr(validation, "canonical_matrix", lambda *_: {"single_node": {"all": []}})
     monkeypatch.setattr(claims, "claim_family", lambda *_args: True)
 
@@ -2019,7 +2020,7 @@ def test_select_continues_after_one_baseline_state_failure(tmp_path, monkeypatch
     assert selection["baseline-deferred-candidates"] == [first_id]
     assert selection["baseline-deferral-reasons"] == {first_id: "OSError: transient"}
     assert selection["deferred-reason"] is None
-    preflight = reporting.BaselinePreflight.model_validate_json(
+    preflight = schemas.BaselinePreflight.model_validate_json(
         (tmp_path / second_id / "baseline-preflight.json").read_text()
     )
     assert preflight.candidate_id == second_id
@@ -2059,9 +2060,9 @@ def test_select_needs_headroom_on_every_target_cluster_and_shares_it_within_a_wa
     ]}  # fmt: skip
 
     def resolve(_repository, candidate, _context, _model, _goal, _producers, _matrix):
-        return reporting.Baseline(
+        return schemas.Baseline(
             family=candidate.family, date="2026-09-19", image="example/image:1",
-            goal=reporting.Prose(en="Check the baseline.", zh="检查基线。"),
+            goal=schemas.Prose(en="Check the baseline.", zh="检查基线。"),
             sources=["https://inferencex.semianalysis.com/api/v1/benchmarks"], points=[],
         )  # fmt: skip
 
@@ -2070,7 +2071,7 @@ def test_select_needs_headroom_on_every_target_cluster_and_shares_it_within_a_wa
     monkeypatch.setenv("KLAUD_PR_REVIEW", json.dumps(review))
     monkeypatch.setattr(wave, "fetch_capacity", lambda _policy: api.Capacity(
         idle=dict(headroom), queued={}, size=dict(headroom)))
-    monkeypatch.setattr(reporting, "resolve_baseline", resolve)
+    monkeypatch.setattr(baselines, "resolve_baseline", resolve)
     monkeypatch.setattr(validation, "canonical_matrix", lambda *_: {"single_node": {"all": []}})
     monkeypatch.setattr(claims, "claim_family", lambda *_args: True)
 
@@ -2115,9 +2116,9 @@ def test_select_leaves_the_slots_of_running_and_resumed_sessions_to_them(
     ]}  # fmt: skip
 
     def resolve(_repository, candidate, _context, _model, _goal, _producers, _matrix):
-        return reporting.Baseline(
+        return schemas.Baseline(
             family=candidate.family, date="2026-09-19", image="example/image:1",
-            goal=reporting.Prose(en="Check the baseline.", zh="检查基线。"),
+            goal=schemas.Prose(en="Check the baseline.", zh="检查基线。"),
             sources=["https://inferencex.semianalysis.com/api/v1/benchmarks"], points=[],
         )  # fmt: skip
 
@@ -2131,7 +2132,7 @@ def test_select_leaves_the_slots_of_running_and_resumed_sessions_to_them(
     monkeypatch.setattr(wave, "fetch_capacity", lambda _policy: api.Capacity(
         idle={"cluster-a": 3}, queued={}, size={"cluster-a": 3}))
     monkeypatch.setattr(github, "api_budget", lambda: budget)
-    monkeypatch.setattr(reporting, "resolve_baseline", resolve)
+    monkeypatch.setattr(baselines, "resolve_baseline", resolve)
     monkeypatch.setattr(validation, "canonical_matrix", lambda *_: {"single_node": {"all": []}})
     monkeypatch.setattr(claims, "claim_family", lambda _r, owned, _run: (
         claimed.append(owned.id) or True))
@@ -2154,26 +2155,26 @@ def test_prepare_baseline_uses_bound_preflight_and_rejects_source_drift(
         base="a" * 40,
     )
     context = {"source": {"date": "2026-09-19", "image": "example/image:1"}}
-    original_goal = reporting.Prose(en="Check the baseline.", zh="检查基线。")
-    goal = reporting.Prose(en="Update the image.", zh="更新镜像。")
-    baseline = reporting.Baseline(
+    original_goal = schemas.Prose(en="Check the baseline.", zh="检查基线。")
+    goal = schemas.Prose(en="Update the image.", zh="更新镜像。")
+    baseline = schemas.Baseline(
         family=candidate.family,
         date="2026-09-19",
         image="example/image:1",
         goal=original_goal,
         sources=["https://inferencex.semianalysis.com/api/v1/benchmarks"],
         points=[
-            reporting.Point(
+            schemas.Point(
                 key="b" * 64,
                 label="8k/1k c4",
                 conc=4,
                 scenario="fixed-seq-len",
-                values=reporting.Values(total_tps_gpu=42),
+                values=schemas.Values(total_tps_gpu=42),
                 result="passed",
             )
         ],
     )
-    preflight = reporting.BaselinePreflight(
+    preflight = schemas.BaselinePreflight(
         candidate_id=candidate.id,
         base=candidate.base,
         baseline_model="Model",
@@ -2186,11 +2187,11 @@ def test_prepare_baseline_uses_bound_preflight_and_rejects_source_drift(
     monkeypatch.setenv("KLAUD_EVIDENCE", str(tmp_path))
     session = SimpleNamespace(repository="example/project", candidate=candidate)
 
-    prepared = reporting.prepare_baseline(session, context, "Model", goal)
+    prepared = baselines.prepare_baseline(session, context, "Model", goal)
     assert prepared.goal == goal
     assert prepared.points[0].values.total_tps_gpu == 42
     with pytest.raises(github.VerificationError, match="preflight does not match"):
-        reporting.prepare_baseline(
+        baselines.prepare_baseline(
             session,
             {"source": {**context["source"], "image": "example/image:2"}},
             "Model",
@@ -2198,29 +2199,29 @@ def test_prepare_baseline_uses_bound_preflight_and_rejects_source_drift(
         )
     (tmp_path / "baseline-preflight.json").unlink()
     with pytest.raises(github.VerificationError, match="artifact is missing"):
-        reporting.prepare_baseline(session, context, "Model", goal)
+        baselines.prepare_baseline(session, context, "Model", goal)
 
 
 @pytest.mark.parametrize("frozen", [True, False], ids=["resumed-session", "first-session"])
 def test_prepare_baseline_keeps_the_baseline_the_candidate_pr_froze(tmp_path, monkeypatch, frozen):
     candidate = OwnedCandidate(id=CANDIDATE_ID, family=FAMILY, base="a" * 40)
     source = {"date": "2026-09-19", "image": "example/image:1"}
-    preflight = reporting.Baseline(
+    preflight = schemas.Baseline(
         family=FAMILY, date=source["date"], image=source["image"],
-        goal=reporting.Prose(en="Check the baseline.", zh="检查基线。"),
+        goal=schemas.Prose(en="Check the baseline.", zh="检查基线。"),
         sources=["https://inferencex.semianalysis.com/api/v1/benchmarks"],
-        points=[reporting.Point(
+        points=[schemas.Point(
             key="b" * 64, label="8k/1k c4", conc=4, scenario="fixed-seq-len",
-            values=reporting.Values(total_tps_gpu=42), result="passed",
+            values=schemas.Values(total_tps_gpu=42), result="passed",
         )],
     )  # fmt: skip
-    published = preflight.model_copy(update={"goal": reporting.Prose(
+    published = preflight.model_copy(update={"goal": schemas.Prose(
         en="Update the image to 2.", zh="将镜像更新为 2。")})
-    goal = reporting.Prose(en="Update the image to 3.", zh="将镜像更新为 3。")
+    goal = schemas.Prose(en="Update the image to 3.", zh="将镜像更新为 3。")
     if not frozen:
         (tmp_path / "goal.json").write_text(goal.model_dump_json())
     (tmp_path / "candidate.json").write_text(json.dumps({"source": source}))
-    (tmp_path / "baseline-preflight.json").write_text(reporting.BaselinePreflight(
+    (tmp_path / "baseline-preflight.json").write_text(schemas.BaselinePreflight(
         candidate_id=CANDIDATE_ID, base="a" * 40, baseline_model="Model",
         source_identity=identity(source), baseline=preflight,
     ).model_dump_json(by_alias=True))  # fmt: skip
@@ -2240,7 +2241,7 @@ def test_prepare_baseline_keeps_the_baseline_the_candidate_pr_froze(tmp_path, mo
     ])  # fmt: skip
 
     assert klaud.main() == 0
-    assert reporting.Baseline.model_validate_json(output.read_text()) == (
+    assert schemas.Baseline.model_validate_json(output.read_text()) == (
         published if frozen else preflight.model_copy(update={"goal": goal}))
 
 
@@ -2356,12 +2357,12 @@ def test_baseline_normalizes_enroot_image_and_rejects_unverified_provenance(
         }
     }
 
-    baseline = reporting.resolve_baseline(
+    baseline = baselines.resolve_baseline(
         "example/project",
         candidate,
         context,
         "Model",
-        reporting.Prose(en="Update the image.", zh="更新镜像。"),
+        schemas.Prose(en="Update the image.", zh="更新镜像。"),
         producers,
         current,
     )
@@ -2380,12 +2381,12 @@ def test_baseline_normalizes_enroot_image_and_rejects_unverified_provenance(
     with pytest.raises(
         github.VerificationError, match="producer provenance is unavailable"
     ):
-        reporting.resolve_baseline(
+        baselines.resolve_baseline(
             "example/project",
             candidate,
             context,
             "Model",
-            reporting.Prose(en="Update the image.", zh="更新镜像。"),
+            schemas.Prose(en="Update the image.", zh="更新镜像。"),
             producers,
             current,
         )
@@ -2441,9 +2442,9 @@ def test_baseline_freezes_published_points_of_every_curve_key(monkeypatch):
         "framework": "sglang", "precision": "fp8", "spec_method": "none", "disagg": False,
     }}  # fmt: skip
 
-    baseline = reporting.resolve_baseline(
+    baseline = baselines.resolve_baseline(
         "example/project", candidate, context, "DeepSeek-R1",
-        reporting.Prose(en="Update the image.", zh="更新镜像。"), {head: matrix}, matrix,
+        schemas.Prose(en="Update the image.", zh="更新镜像。"), {head: matrix}, matrix,
     )  # fmt: skip
 
     assert {
@@ -2452,8 +2453,8 @@ def test_baseline_freezes_published_points_of_every_curve_key(monkeypatch):
         )
         for point in baseline.points
     } == {
-        reporting.point_key({**entry("none"), "conc": 4}): ("passed", 8.0, 30.0),
-        reporting.point_key({**entry("mtp"), "conc": 4}): ("passed", 12.0, None),
+        schemas.point_key({**entry("none"), "conc": 4}): ("passed", 8.0, 30.0),
+        schemas.point_key({**entry("mtp"), "conc": 4}): ("passed", 12.0, None),
     }  # fmt: skip
 
 
@@ -2536,12 +2537,12 @@ def test_mixed_image_baseline_freezes_each_key_from_its_own_image(monkeypatch):
     context, producers, matrix = serve_mixed_curve(monkeypatch)
     candidate = OwnedCandidate(id=CANDIDATE_ID, family=MIXED_FAMILY, base="a" * 40)
 
-    baseline = reporting.resolve_baseline(
+    baseline = baselines.resolve_baseline(
         "example/project", candidate, context, "DeepSeek-R1",
-        reporting.Prose(en="Update the image.", zh="更新镜像。"), producers, matrix,
+        schemas.Prose(en="Update the image.", zh="更新镜像。"), producers, matrix,
     )  # fmt: skip
 
-    keys = {p["spec-decoding"]: reporting.point_key(p) for p in reporting.matrix_points(matrix)}
+    keys = {p["spec-decoding"]: schemas.point_key(p) for p in public.matrix_points(matrix)}
     assert {
         point.key: (point.result, point.values.output_tps_gpu, point.run_id, point.head)
         for point in baseline.points
@@ -2551,21 +2552,21 @@ def test_mixed_image_baseline_freezes_each_key_from_its_own_image(monkeypatch):
     }
     assert (baseline.date, baseline.image) == ("2026-09-19", "example/image:2")
     assert baseline.keys == {
-        "agg": reporting.KeyBaseline(date="2026-09-01", image="example/image:1"),
-        "mtp": reporting.KeyBaseline(date="2026-09-19", image="example/image:2"),
+        "agg": schemas.KeyBaseline(date="2026-09-01", image="example/image:1"),
+        "mtp": schemas.KeyBaseline(date="2026-09-19", image="example/image:2"),
     }
-    assert reporting.Baseline.model_validate_json(baseline.model_dump_json(by_alias=True)) == (
+    assert schemas.Baseline.model_validate_json(baseline.model_dump_json(by_alias=True)) == (
         baseline
     )
-    assert reporting.unpublished_keys(matrix, baseline) == []
+    assert baselines.unpublished_keys(matrix, baseline) == []
     assert "**Baseline:** `agg` 2026-09-01 · `example/image:1`; `mtp` 2026-09-19 · " in (
-        reporting.render_body(baseline)
+        render.render_body(baseline)
     )
-    assert "**Baseline:** 2026-09-19 · `example/image:2`  \n" in reporting.render_body(
+    assert "**Baseline:** 2026-09-19 · `example/image:2`  \n" in render.render_body(
         baseline.model_copy(update={"keys": {}})
     )
     with pytest.raises(ValueError, match="every family key"):
-        reporting.Baseline.model_validate({
+        schemas.Baseline.model_validate({
             **baseline.model_dump(by_alias=True),
             "keys": {"mtp": {"date": "2026-09-19", "image": "example/image:2"}},
         })  # fmt: skip
@@ -2573,10 +2574,10 @@ def test_mixed_image_baseline_freezes_each_key_from_its_own_image(monkeypatch):
         point.model_copy(update={"dataset": "cc"}) for point in baseline.points]})  # fmt: skip
     measured = [
         point.model_copy(update={"dataset": "cc", "run_id": None, "head": None, "values":
-            reporting.Values(output_tps_gpu=point.values.output_tps_gpu * 1.25, request_errors=0)})
+            schemas.Values(output_tps_gpu=point.values.output_tps_gpu * 1.25, request_errors=0)})
         for point in baseline.points
     ]  # fmt: skip
-    table = reporting.point_table(measured, labelled)
+    table = render.point_table(measured, labelled)
     assert "10 (+25%)" in table
     assert "15 (+25%)" in table
 
@@ -2621,9 +2622,9 @@ def test_select_freezes_a_mixed_image_curve_or_defers_a_key_without_published_po
     monkeypatch.setenv("KLAUD_EVIDENCE", str(tmp_path / CANDIDATE_ID))
     session = SimpleNamespace(
         candidate=OwnedCandidate(id=CANDIDATE_ID, family=MIXED_FAMILY, base="a" * 40))
-    goal = reporting.Prose(en="Update the image.", zh="更新镜像。")
-    baseline = reporting.prepare_baseline(session, selected, "DeepSeek-R1", goal)
-    keys = {p["spec-decoding"]: reporting.point_key(p) for p in reporting.matrix_points(matrix)}
+    goal = schemas.Prose(en="Update the image.", zh="更新镜像。")
+    baseline = baselines.prepare_baseline(session, selected, "DeepSeek-R1", goal)
+    keys = {p["spec-decoding"]: schemas.point_key(p) for p in public.matrix_points(matrix)}
     if agg == "published":
         assert {key: (row.date, row.image) for key, row in baseline.keys.items()} == {
             "agg": ("2026-09-01", "example/image:1"), "mtp": ("2026-09-19", "example/image:2")}
@@ -2631,22 +2632,22 @@ def test_select_freezes_a_mixed_image_curve_or_defers_a_key_without_published_po
             **selected["sources"], "agg": {**selected["sources"]["agg"], "date": "2026-08-01"}}}
     else:
         assert baseline.keys == {
-            "agg": reporting.KeyBaseline(image="example/image:1", points=[keys["none"]]),
-            "mtp": reporting.KeyBaseline(date="2026-09-19", image="example/image:2"),
+            "agg": schemas.KeyBaseline(image="example/image:1", points=[keys["none"]]),
+            "mtp": schemas.KeyBaseline(date="2026-09-19", image="example/image:2"),
         }
         assert [point.key for point in baseline.points] == [keys["mtp"]]
         assert "**Baseline:** `agg` no published baseline · `example/image:1`; `mtp` " in (
-            reporting.render_body(baseline))
-        updated = [{**entry, "image": "example/image:3"} for entry in reporting.matrix_points(matrix)]
+            render.render_body(baseline))
+        updated = [{**entry, "image": "example/image:3"} for entry in public.matrix_points(matrix)]
         measured = [
-            point.model_copy(update={"values": reporting.Values(output_tps_gpu=15.0)})
+            point.model_copy(update={"values": schemas.Values(output_tps_gpu=15.0)})
             for point in baseline.points
-        ] + [reporting.Point(
-            key=keys["none"], label=reporting.point_label(updated[0]), conc=4,
-            scenario="agentic-coding", dataset="cc", values=reporting.Values(output_tps_gpu=9.0),
+        ] + [schemas.Point(
+            key=keys["none"], label=schemas.point_label(updated[0]), conc=4,
+            scenario="agentic-coding", dataset="cc", values=schemas.Values(output_tps_gpu=9.0),
             result="passed",
         )]  # fmt: skip
-        assert "no published baseline for agg on `example/image:1`" in reporting.point_table(
+        assert "no published baseline for agg on `example/image:1`" in render.point_table(
             measured, baseline
         )
         without_agg = {
@@ -2658,11 +2659,11 @@ def test_select_freezes_a_mixed_image_curve_or_defers_a_key_without_published_po
                 ]
             }
         }
-        assert reporting.missing_baseline_points(matrix, baseline) == []
-        assert reporting.missing_baseline_points(without_agg, baseline) == [keys["none"]]
+        assert baselines.missing_baseline_points(matrix, baseline) == []
+        assert baselines.missing_baseline_points(without_agg, baseline) == [keys["none"]]
         drifted = {**selected, "unbaselined-keys": {"agg": "example/image:0"}}
     with pytest.raises(github.VerificationError, match="preflight does not match"):
-        reporting.prepare_baseline(session, drifted, "DeepSeek-R1", goal)
+        baselines.prepare_baseline(session, drifted, "DeepSeek-R1", goal)
 
 
 @pytest.mark.parametrize("disagg, workers, published, matches", [
@@ -2696,7 +2697,7 @@ def test_multinode_identity_matches_published_aggregate_encodings(
         "decode_num_workers": decode_workers,
     }  # fmt: skip
 
-    assert reporting._matches_public_point(row, reporting.public_point(entry)) is matches
+    assert public._matches_public_point(row, public.public_point(entry)) is matches
 
 
 def test_sglang_disagg_identity_matches_its_published_mori_sglang_rows():
@@ -2716,7 +2717,7 @@ def test_sglang_disagg_identity_matches_its_published_mori_sglang_rows():
         "decode_ep": 1, "decode_dp_attention": False, "decode_num_workers": 1,
     }  # fmt: skip
 
-    assert reporting._matches_public_point(row, reporting.public_point(entry)) is True
+    assert public._matches_public_point(row, public.public_point(entry)) is True
 
 
 @pytest.fixture
@@ -2955,7 +2956,7 @@ def test_select_builds_baselines_from_regenerated_producers_without_starting_a_p
     selection = json.loads((directory / "selection.json").read_text())
     assert (selection["candidates"], selection["baseline-deferred-candidates"]) == (selected, deferred)
     if regenerated:
-        preflight = reporting.BaselinePreflight.model_validate_json(
+        preflight = schemas.BaselinePreflight.model_validate_json(
             (directory / CANDIDATE_ID / "baseline-preflight.json").read_text()
         )
         assert [
@@ -3197,13 +3198,13 @@ def test_select_exempts_only_points_models_md_retired_after_the_baseline(
         ]
         return
     assert (selection["candidates"], selection["baseline-mismatch-candidates"]) == ([CANDIDATE_ID], [])
-    baseline = reporting.BaselinePreflight.model_validate_json(
+    baseline = schemas.BaselinePreflight.model_validate_json(
         (directory / CANDIDATE_ID / "baseline-preflight.json").read_text()
     ).baseline
     assert [(point.label.split(" c")[0], point.result) for point in baseline.points] == [
         ("1024/1024", "passed"), ("8192/1024", "passed"),
     ]
-    assert baseline.retirements == [reporting.Retirement(
+    assert baseline.retirements == [schemas.Retirement(
         scenario="Single-turn 1k1k", date="2026-07-17",
         pr_link="https://github.com/example/project/pull/2263", model_prefix="dsr1", isl=1024,
         osl=1024, points=[baseline.points[0].key],
@@ -3214,37 +3215,37 @@ def test_final_coverage_exempts_retired_points_and_reports_their_evidence(monkey
     current = [dsr1_point(8192, [1])]
     producers, source = serve_dsr1_baseline(monkeypatch, current, models_md())
     candidate = OwnedCandidate(id=CANDIDATE_ID, family=FAMILY, base="a" * 40)
-    baseline = reporting.resolve_baseline(
+    baseline = baselines.resolve_baseline(
         "example/project",
         candidate,
         {"source": source},
         "DeepSeek-R1",
-        reporting.Prose(en="Update the image.", zh="更新镜像。"),
+        schemas.Prose(en="Update the image.", zh="更新镜像。"),
         producers,
         {"single_node": {"all": current}},
     )
     retired, kept = baseline.points
 
-    reporting.check_baseline_coverage(
+    baselines.check_baseline_coverage(
         "example/project", candidate, {"single_node": {"all": current}}, baseline
     )
     with pytest.raises(github.VerificationError, match="omits or changes frozen baseline points"):
-        reporting.check_baseline_coverage(
+        baselines.check_baseline_coverage(
             "example/project", candidate, {"single_node": {"all": [dsr1_point(8192, [2])]}},
             baseline,
         )
 
-    final = reporting.Attempt(
+    final = schemas.Attempt(
         kind="final", number=0, head="c" * 40, image="example/image:next", run_id=7,
         run_attempt=1, status="passed",
-        change=reporting.Prose(en="Validate the family.", zh="验证配置族。"),
-        next=reporting.Prose(en="Mark ready.", zh="标记就绪。"),
+        change=schemas.Prose(en="Validate the family.", zh="验证配置族。"),
+        next=schemas.Prose(en="Mark ready.", zh="标记就绪。"),
         benchmarks_expected=1, benchmarks_passed=1, evals_expected=0, evals_passed=0,
         points=[kept.model_copy(update={"run_id": 7, "head": "c" * 40})],
     )
     for text in (
-        reporting.render_body(baseline),
-        reporting.render_attempt(final, baseline, "example/project"),
+        render.render_body(baseline),
+        render.render_attempt(final, baseline, "example/project"),
     ):
         [note] = [
             line for line in text.splitlines()
@@ -3257,15 +3258,15 @@ def test_final_coverage_exempts_retired_points_and_reports_their_evidence(monkey
 
 def test_baseline_rejects_retirements_it_cannot_justify():
     fixed = [
-        reporting.Point(
+        schemas.Point(
             key=key * 64, label=f"8k/1k c{conc}", conc=conc, scenario="fixed-seq-len",
-            values=reporting.Values(), result="passed",
+            values=schemas.Values(), result="passed",
         )
         for key, conc in (("a", 1), ("b", 2))
     ]
-    agentic = reporting.Point(
+    agentic = schemas.Point(
         key="c" * 64, label="AgentX c1", conc=1, scenario="agentic-coding",
-        values=reporting.Values(), result="passed",
+        values=schemas.Values(), result="passed",
     )
 
     def baseline(roster, **changes):
@@ -3274,10 +3275,10 @@ def test_baseline_rejects_retirements_it_cannot_justify():
             "pr_link": "https://github.com/example/project/pull/2263", "model_prefix": "dsr1",
             "isl": 1024, "osl": 1024, "points": ["a" * 64],
         }
-        return reporting.Baseline(
+        return schemas.Baseline(
             family=FAMILY, date="2026-05-22", image="example/image:1",
-            goal=reporting.Prose(en="Update the image.", zh="更新镜像。"), sources=[],
-            points=roster, retirements=[reporting.Retirement(**{**retirement, **changes})],
+            goal=schemas.Prose(en="Update the image.", zh="更新镜像。"), sources=[],
+            points=roster, retirements=[schemas.Retirement(**{**retirement, **changes})],
         )
 
     for roster, changes, error in (
@@ -3294,19 +3295,19 @@ def test_baseline_rejects_retirements_it_cannot_justify():
 
 
 def test_baselines_without_retirements_keep_the_earlier_record_format():
-    baseline = reporting.Baseline(
+    baseline = schemas.Baseline(
         family=FAMILY, date="2026-05-22", image="example/image:1",
-        goal=reporting.Prose(en="Update the image.", zh="更新镜像。"), sources=[],
-        points=[reporting.Point(
+        goal=schemas.Prose(en="Update the image.", zh="更新镜像。"), sources=[],
+        points=[schemas.Point(
             key="a" * 64, label="8192/1024 c1 TP8 EP1 aaaaaa", conc=1, scenario="fixed-seq-len",
-            values=reporting.Values(), result="passed",
+            values=schemas.Values(), result="passed",
         )],
     )
 
     record = baseline.model_dump_json(by_alias=True)
 
     assert "retirements" not in json.loads(record)
-    assert reporting.Baseline.model_validate_json(record) == baseline
+    assert schemas.Baseline.model_validate_json(record) == baseline
 
 
 def frozen_dsr1_baseline(monkeypatch):
@@ -3314,9 +3315,9 @@ def frozen_dsr1_baseline(monkeypatch):
     1k/1k after the 2026-05-22 publication: points are 1k/1k c1 (retired), 8k/1k c1 and c2."""
     current = [dsr1_point(8192, [1, 2])]
     producers, source = serve_dsr1_baseline(monkeypatch, current, models_md())
-    return reporting.resolve_baseline(
+    return baselines.resolve_baseline(
         "example/project", OwnedCandidate(id=CANDIDATE_ID, family=FAMILY, base="a" * 40),
-        {"source": source}, "DeepSeek-R1", reporting.Prose(en="Update the image.", zh="更新镜像。"),
+        {"source": source}, "DeepSeek-R1", schemas.Prose(en="Update the image.", zh="更新镜像。"),
         producers, {"single_node": {"all": current}},
     )
 
@@ -3350,7 +3351,7 @@ def test_check_final_accepts_a_retirement_it_rederives_at_the_candidate_base(
     tmp_path, monkeypatch, capfd
 ):
     baseline = frozen_dsr1_baseline(monkeypatch)
-    record = baseline.model_copy(update={"retirements": [reporting.Retirement(
+    record = baseline.model_copy(update={"retirements": [schemas.Retirement(
         scenario="Single-turn 1k1k", date="2026-07-17",
         pr_link="https://github.com/example/project/pull/2263", model_prefix="dsr1", isl=1024,
         osl=1024, points=[baseline.points[0].key],
@@ -3409,10 +3410,10 @@ def test_finish_and_recovery_rederive_retirements_before_readiness(monkeypatch):
 
 def attempt_comment(number, en, zh, *, author="Klaud-Cold", parent=42, candidate=CANDIDATE_ID,
                     run=9, chunked=False):
-    record = reporting.Attempt(
+    record = schemas.Attempt(
         kind="initial", number=0, head="c" * 40, image="example/image:next", run_id=run,
-        run_attempt=1, status="cancelled", change=reporting.Prose(en="Pin the image.", zh="固定镜像。"),
-        next=reporting.Prose.model_construct(en=en, zh=zh), benchmarks_expected=1,
+        run_attempt=1, status="cancelled", change=schemas.Prose(en="Pin the image.", zh="固定镜像。"),
+        next=schemas.Prose.model_construct(en=en, zh=zh), benchmarks_expected=1,
         benchmarks_passed=0, evals_expected=0, evals_passed=0, points=[],
     ).model_dump(by_alias=True)
     data = {"record": record, "chunks": [f"run-{run}-1-part-1-{'0' * 16}"]} if chunked else record
@@ -3588,7 +3589,7 @@ def test_closing_report_translates_an_unknown_repair_count(monkeypatch):
 
 
 def test_every_candidate_pr_body_says_how_to_stop_the_candidate(monkeypatch):
-    body = reporting.render_body(frozen_dsr1_baseline(monkeypatch))
+    body = render.render_body(frozen_dsr1_baseline(monkeypatch))
     english, chinese = body.split("<summary>中文</summary>")
 
     assert ("**Stop:** Close this PR at any time to stop this candidate now; Klaud cancels its "
@@ -4111,9 +4112,9 @@ def test_a_curve_family_lists_its_keys_sorted_and_distinct(family):
 
 
 def agentx_point(dataset, **values):
-    return reporting.Point(
+    return schemas.Point(
         key="d" * 64, label="AgentX c4 TP8 EP1 dddddd", conc=4, scenario="agentic-coding",
-        dataset=dataset, values=reporting.Values(**values), result="passed",
+        dataset=dataset, values=schemas.Values(**values), result="passed",
     )  # fmt: skip
 
 
@@ -4128,14 +4129,14 @@ def agentx_point(dataset, **values):
                  "dataset cc-traces-weka-062126 vs cc-traces-weka-062126-256k", id="other-corpus"),
 ])  # fmt: skip
 def test_agentx_deltas_compare_only_the_same_replay_corpus(old, new, cell, note):
-    baseline = reporting.Baseline(
+    baseline = schemas.Baseline(
         family=f"configs/nvidia-master.yaml:{KEY}", date="2026-09-19", image="example/image:1",
-        goal=reporting.Prose(en="Update the image.", zh="更新镜像。"), sources=[],
+        goal=schemas.Prose(en="Update the image.", zh="更新镜像。"), sources=[],
         points=[agentx_point(old, output_tps_gpu=10.0, ttft_ms=100.0, tpot_ms=10.0)],
     )  # fmt: skip
     point = agentx_point(new, output_tps_gpu=12.0, ttft_ms=90.0, tpot_ms=11.0, request_errors=0)
 
-    text = reporting.point_table([point], baseline)
+    text = render.point_table([point], baseline)
 
     assert f"| 4 | {cell} |" in text
     notes = [line for line in text.splitlines() if "Δ N/A" in line]
@@ -4161,13 +4162,13 @@ def test_a_fixed_sequence_result_reports_its_failed_requests(completed, errors, 
         "ISL": "1024", "OSL": "1024", "DISAGG": "false", "MODEL_PREFIX": "dsr1", "IMAGE": "i:1",
         "TP": "8", "EP_SIZE": "1", "DP_ATTENTION": "false", "GPU_COUNT": "8",
     }  # fmt: skip
-    values = reporting.values(build_result(raw, env))
-    point = reporting.Point(
+    values = schemas.values(build_result(raw, env))
+    point = schemas.Point(
         key="f" * 64, label="1024/1024 c4 TP8 EP1 ffffff", conc=4, scenario="fixed-seq-len",
         values=values, result="passed",
     )  # fmt: skip
 
-    text = reporting.point_table([point])
+    text = render.point_table([point])
 
     assert values.request_errors == errors
     assert values.output_tps_gpu == 50.0
@@ -4191,9 +4192,9 @@ def test_a_fixed_sequence_result_reads_the_dashboards_median_axes():
         "TP": "8", "GPU_COUNT": "8", "EP_SIZE": "1", "DP_ATTENTION": "false",
     }  # fmt: skip
 
-    axes = reporting.values(build_result(raw, env)).dashboard
+    axes = schemas.values(build_result(raw, env)).dashboard
 
-    assert axes == reporting.Dashboard(intvty=50.0, e2el_ms=8000.0, ttft_ms=200.0)
+    assert axes == schemas.Dashboard(intvty=50.0, e2el_ms=8000.0, ttft_ms=200.0)
 
 
 def test_baseline_notes_name_concurrency_rows_like_their_table():
@@ -4202,12 +4203,12 @@ def test_baseline_notes_name_concurrency_rows_like_their_table():
         agentx_point("cc", output_tps_gpu=10.0).model_copy(update={
             "key": "e" * 64, "label": "AgentX c8 TP8 EP1 eeeeee", "conc": 8}),
     ]  # fmt: skip
-    baseline = reporting.Baseline(
+    baseline = schemas.Baseline(
         family=f"configs/nvidia-master.yaml:{KEY}", date="2026-09-19", image="example/image:1",
-        goal=reporting.Prose(en="Update the image.", zh="更新镜像。"), sources=[], points=points,
+        goal=schemas.Prose(en="Update the image.", zh="更新镜像。"), sources=[], points=points,
     )  # fmt: skip
 
-    text = reporting.baseline_table(baseline)
+    text = render.baseline_table(baseline)
 
     assert "| 4 | N/A | 10 | N/A | N/A |" in text
     assert text.endswith("**Note:** c4: 2 request errors.")
@@ -4219,15 +4220,15 @@ def test_baseline_notes_name_concurrency_rows_like_their_table():
                  "**变更：**更新镜像。实测数值及异常说明见上表。  \n", id="with-results"),
 ])  # fmt: skip
 def test_attempt_translation_points_to_a_table_only_when_one_is_shown(points, change):
-    record = reporting.Attempt(
+    record = schemas.Attempt(
         kind="initial", number=0, head="c" * 40, image="example/image:2", run_id=7,
         run_attempt=1, status="running",
-        change=reporting.Prose(en="Update the image.", zh="更新镜像。"),
-        next=reporting.Prose(en="Wait.", zh="等待。"), benchmarks_expected=1,
+        change=schemas.Prose(en="Update the image.", zh="更新镜像。"),
+        next=schemas.Prose(en="Wait.", zh="等待。"), benchmarks_expected=1,
         benchmarks_passed=0, evals_expected=0, evals_passed=0, points=points,
     )  # fmt: skip
 
-    english, chinese = reporting.render_attempt(record, None, "example/project").split("<details>")
+    english, chinese = render.render_attempt(record, None, "example/project").split("<details>")
 
     assert ("| Concurrency |" in english) == bool(points)
     assert change in chinese
@@ -4247,10 +4248,10 @@ def test_chunked_attempt_tells_both_languages_where_results_continue(monkeypatch
             "key": f"{conc:064x}", "label": f"AgentX c{conc} TP8 EP1 {conc:06x}", "conc": conc})
         for conc in range(1, 22)
     ]  # fmt: skip
-    record = reporting.Attempt(
+    record = schemas.Attempt(
         kind="initial", number=0, head=head, image="example/image:2", run_id=9, run_attempt=1,
-        status="running", change=reporting.Prose(en="Update the image.", zh="更新镜像。"),
-        next=reporting.Prose(en="Wait.", zh="等待。"), benchmarks_expected=21,
+        status="running", change=schemas.Prose(en="Update the image.", zh="更新镜像。"),
+        next=schemas.Prose(en="Wait.", zh="等待。"), benchmarks_expected=21,
         benchmarks_passed=0, evals_expected=0, evals_passed=0, points=points,
     )  # fmt: skip
     posted = []
@@ -4301,7 +4302,7 @@ def test_baseline_evals_use_artifact_keys_of_verified_producers(monkeypatch, row
     ))  # fmt: skip
     matrix = {"evals": [eval_entry(8)]}
 
-    _, evals = reporting.published_evals("example/project", matrix, {42, 43})
+    _, evals = public.published_evals("example/project", matrix, {42, 43})
 
     if frozen is None:
         assert evals == []
@@ -4310,13 +4311,13 @@ def test_baseline_evals_use_artifact_keys_of_verified_producers(monkeypatch, row
     assert [(row.key, row.label, row.score, row.samples) for row in evals] == [
         (identity(key), "c8", frozen, 1319)
     ]
-    baseline = reporting.Baseline(
+    baseline = schemas.Baseline(
         family=f"configs/nvidia-master.yaml:{KEY}", date="2026-09-19", image="example/image:1",
-        goal=reporting.Prose(en="Update the image.", zh="更新镜像。"), sources=[], points=[],
+        goal=schemas.Prose(en="Update the image.", zh="更新镜像。"), sources=[], points=[],
         evals=evals,
     )  # fmt: skip
     attempt = evals[0].model_copy(update={"score": 0.96, "run_id": 7})
-    assert "| gsm8k/em_strict · c8 | 96% (+1.00 pp) | 1,319 each |" in reporting.eval_table(
+    assert "| gsm8k/em_strict · c8 | 96% (+1.00 pp) | 1,319 each |" in render.eval_table(
         [attempt], baseline
     )
 
@@ -4330,8 +4331,8 @@ def test_attempt_rejects_unnumbered_infrastructure_retries():
         "evals-passed": 0, "points": [],
     }  # fmt: skip
     with pytest.raises(ValueError, match="numbered 1 or 2"):
-        reporting.Attempt.model_validate(record)
-    assert reporting.Attempt.model_validate({**record, "number": 2}).number == 2
+        schemas.Attempt.model_validate(record)
+    assert schemas.Attempt.model_validate({**record, "number": 2}).number == 2
 
 
 CLOSED_PULLS = st.lists(st.fixed_dictionaries({
@@ -4450,9 +4451,9 @@ def test_recovery_waits_for_a_rerun_only_while_no_job_of_the_cancelled_sweep_fai
         preempted = not {"failure", "timed_out", "cancelled-timeout"} & set(jobs)
         if preempted:
             with pytest.raises(lifecycle.AwaitingRerun, match="waiting for its rerun"):
-                lifecycle.reconcile(world.session, lifecycle.utc("2026-10-15T00:10:00Z"))
+                recovery.reconcile(world.session, lifecycle.utc("2026-10-15T00:10:00Z"))
         else:
-            assert lifecycle.reconcile(world.session, lifecycle.utc("2026-10-15T00:10:00Z"))
+            assert recovery.reconcile(world.session, lifecycle.utc("2026-10-15T00:10:00Z"))
 
     assert world.finished == ([] if preempted else [UNEXPECTED_ERROR])
 
@@ -4503,20 +4504,20 @@ def corpus_spellings(slug):
 def test_every_spelling_of_a_replay_corpus_compares_as_its_dashboard_slug(spellings, other):
     slug, frozen, measured = spellings
     row = {"dataset": {"source_type": "public_dataset", "hf_dataset_name": measured}}
-    baseline = reporting.Baseline(
+    baseline = schemas.Baseline(
         family=f"configs/nvidia-master.yaml:{KEY}", date="2026-09-19", image="example/image:1",
-        goal=reporting.Prose(en="Update the image.", zh="更新镜像。"), sources=[],
+        goal=schemas.Prose(en="Update the image.", zh="更新镜像。"), sources=[],
         points=[agentx_point(frozen, output_tps_gpu=10.0)],
     )  # fmt: skip
 
     def notes(dataset):
         point = agentx_point(dataset, output_tps_gpu=12.0, request_errors=0)
-        return [line for line in reporting.point_table([point], baseline).splitlines()
+        return [line for line in render.point_table([point], baseline).splitlines()
                 if "Δ N/A" in line]  # fmt: skip
 
-    assert reporting.row_dataset(row) == slug
+    assert schemas.row_dataset(row) == slug
     assert baseline.points[0].dataset == slug
-    assert notes(reporting.row_dataset(row)) == []
+    assert notes(schemas.row_dataset(row)) == []
     assert notes(other) == ([] if other == slug
                             else [f"**Note:** All rows: Δ N/A: dataset {slug} vs {other}."])
 
@@ -4530,19 +4531,19 @@ EVAL_ROWS = st.lists(st.fixed_dictionaries({
 @given(drawn=EVAL_ROWS, compare=st.booleans())
 def test_eval_samples_show_old_and_new_counts_only_beside_a_frozen_eval(drawn, compare):
     def evaluation(number, samples):
-        return reporting.Evaluation(key=f"{number:064x}", suite="gsm8k", metric="em_strict",
+        return schemas.Evaluation(key=f"{number:064x}", suite="gsm8k", metric="em_strict",
                                     label=f"c{number}", score=0.9, samples=samples,
                                     result="passed")  # fmt: skip
 
     rows = [evaluation(number, item["samples"]) for number, item in enumerate(drawn, 1)]
-    baseline = reporting.Baseline(
+    baseline = schemas.Baseline(
         family=f"configs/nvidia-master.yaml:{KEY}", date="2026-09-19", image="example/image:1",
-        goal=reporting.Prose(en="Update the image.", zh="更新镜像。"), sources=[], points=[],
+        goal=schemas.Prose(en="Update the image.", zh="更新镜像。"), sources=[], points=[],
         evals=[evaluation(number, item["frozen_samples"])
                for number, item in enumerate(drawn, 1) if item["frozen"]],
     )  # fmt: skip
 
-    text = reporting.eval_table(rows, baseline, compare=compare)
+    text = render.eval_table(rows, baseline, compare=compare)
 
     for number, item in enumerate(drawn, 1):
         [cell] = [line.split(" | ")[2].removesuffix(" |") for line in text.splitlines()
@@ -4571,10 +4572,10 @@ def test_attempts_number_initial_zero_repairs_one_to_five_and_retries_one_or_two
              "infrastructure-retry": 1 <= number <= 2, "final": True}[kind]  # fmt: skip
 
     if valid:
-        assert reporting.Attempt.model_validate(record).number == number
+        assert schemas.Attempt.model_validate(record).number == number
     else:
         with pytest.raises(ValueError, match=r"numbered 1 or 2|five-repair budget"):
-            reporting.Attempt.model_validate(record)
+            schemas.Attempt.model_validate(record)
 
 
 @given(st.lists(st.fixed_dictionaries({
@@ -4587,12 +4588,12 @@ def test_baseline_notes_name_rows_as_the_table_labels_them(drawn):
             "result": item["result"]})
         for conc, item in zip((1, 2, 4, 8, 16), drawn, strict=False)
     ]  # fmt: skip
-    baseline = reporting.Baseline(
+    baseline = schemas.Baseline(
         family=f"configs/nvidia-master.yaml:{KEY}", date="2026-09-19", image="example/image:1",
-        goal=reporting.Prose(en="Update the image.", zh="更新镜像。"), sources=[], points=points,
+        goal=schemas.Prose(en="Update the image.", zh="更新镜像。"), sources=[], points=points,
     )  # fmt: skip
 
-    text = reporting.baseline_table(baseline)
+    text = render.baseline_table(baseline)
 
     notes = re.findall(r"\*\*Note:\*\* (.+?): ([^:]+)\.", text)
     named = {reason: labels.split(", ") for labels, reason in notes if labels != "All rows"}
@@ -4626,7 +4627,7 @@ def test_a_fixed_sequence_result_counts_every_request_it_did_not_complete(reques
         "TP": "8", "EP_SIZE": "1", "DP_ATTENTION": "false", "GPU_COUNT": "8",
     }  # fmt: skip
 
-    assert reporting.values(build_result(raw, env)).request_errors == total - completed
+    assert schemas.values(build_result(raw, env)).request_errors == total - completed
 
 
 TOPOLOGIES = st.fixed_dictionaries({"tp": st.sampled_from([1, 2, 4, 8, 16]),
@@ -4659,7 +4660,7 @@ def test_an_aggregate_multinode_point_matches_the_encodings_the_app_publishes(
         "conc": 4, "image": "example/image:1", **published,
     }  # fmt: skip
 
-    assert reporting._matches_public_point(row, reporting.public_point(entry)) is (
+    assert public._matches_public_point(row, public.public_point(entry)) is (
         not legacy or workers == 1
     )
 
@@ -4825,17 +4826,17 @@ def test_a_published_point_freezes_once_under_its_current_key_whatever_its_routi
         mp.setattr(api, "fetch", lambda resource, **_kwargs: Feed(
             url=f"https://inferencex.semianalysis.com/api/v1/{resource}",
             retrieved_at="2026-09-20T00:00:00Z", sha256="0" * 64, payload=feeds[resource]))
-        baseline = reporting.resolve_baseline(
+        baseline = baselines.resolve_baseline(
             "example/project", candidate, context, "Model",
-            reporting.Prose(en="Update the image.", zh="更新镜像。"),
+            schemas.Prose(en="Update the image.", zh="更新镜像。"),
             {"b" * 40: {"single_node": {"all": [entry]}}}, current,
         )  # fmt: skip
 
     assert [(point.key, point.conc, point.result) for point in baseline.points] == [
-        (reporting.point_key({**current_entry, "conc": 1}), 1, "passed"),
-        (reporting.point_key({**current_entry, "conc": 2}), 2, "unavailable"),
+        (schemas.point_key({**current_entry, "conc": 1}), 1, "passed"),
+        (schemas.point_key({**current_entry, "conc": 2}), 2, "unavailable"),
     ]
-    assert reporting.missing_baseline_points(current, baseline) == []
+    assert baselines.missing_baseline_points(current, baseline) == []
 
 
 def test_final_coverage_accepts_only_the_retirements_the_candidate_base_derives(monkeypatch):
@@ -4857,10 +4858,10 @@ def test_final_coverage_accepts_only_the_retirements_the_candidate_base_derives(
         record = baseline.model_copy(update={"retirements": recorded})
         final = {"single_node": {"all": [dsr1_point(8192, [1, 2])]}}
         if recorded == baseline.retirements:
-            reporting.check_baseline_coverage("example/project", candidate, final, record)
+            baselines.check_baseline_coverage("example/project", candidate, final, record)
             return
         with pytest.raises(github.VerificationError, match=r"retirements do not match MODELS\.md"):
-            reporting.check_baseline_coverage("example/project", candidate, final, record)
+            baselines.check_baseline_coverage("example/project", candidate, final, record)
 
     rederived()
 

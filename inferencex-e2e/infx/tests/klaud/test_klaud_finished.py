@@ -4,7 +4,7 @@ import subprocess
 import pytest
 from hypothesis import given, strategies as st
 
-from infx.klaud import finished, github, reporting
+from infx.klaud import finished, github, recovery, reporting, schemas
 from infx.klaud.models import OwnedCandidate, Ownership, utc
 from infx.tests.klaud.test_klaud_github import ended_session_sweep, recovery_pass
 from infx.workflows.validate_perf_changelog import parse_changelog
@@ -187,9 +187,9 @@ OLD, NEW = "example/sglang:v1", "example/sglang:v2"
 
 
 def baseline_body():
-    record = reporting.Baseline(
+    record = schemas.Baseline(
         family=FAMILY, date="2026-10-19", image=OLD,
-        goal=reporting.Prose(en="Check the baseline.", zh="检查基线。"),
+        goal=schemas.Prose(en="Check the baseline.", zh="检查基线。"),
         sources=["https://inferencex.semianalysis.com/api/v1/benchmarks"], points=[],
     )  # fmt: skip
     return "Summary\n" + reporting.baseline_marker(record) + "\n"
@@ -302,9 +302,9 @@ def test_a_finished_pr_is_superseded_only_by_a_change_to_its_own_curve_keys(
     keys, frozen, states, others
 ):
     family = "configs/nvidia-master.yaml:" + ",".join(keys)
-    record = reporting.Baseline(
+    record = schemas.Baseline(
         family=family, date="2026-10-19", image=frozen,
-        goal=reporting.Prose(en="Check the baseline.", zh="检查基线。"),
+        goal=schemas.Prose(en="Check the baseline.", zh="检查基线。"),
         sources=["https://inferencex.semianalysis.com/api/v1/benchmarks"], points=[],
     )  # fmt: skip
     images = {name: image for name, image in others.items() if name.rsplit(":", 1)[1] not in keys}

@@ -18,6 +18,7 @@ from urllib.parse import quote
 from infx import github
 
 MIN_API_BUDGET = 1000
+STATE_ERRORS = (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError)
 
 
 class VerificationError(ValueError):
@@ -94,7 +95,7 @@ def api_budget() -> int | None:
         )
         core = json.loads(result.stdout)["resources"]["core"]
         remaining, limit, reset = int(core["remaining"]), int(core["limit"]), int(core["reset"])
-    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+    except STATE_ERRORS:
         return None
     print(
         f"Klaud GitHub API budget: {remaining} of {limit} requests left, "

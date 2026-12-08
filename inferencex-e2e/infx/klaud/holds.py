@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import re
-import subprocess
 import tempfile
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
@@ -15,6 +14,7 @@ from typing import NamedTuple
 from . import github
 from .api import ReadError
 from .discovery import family_prefixes
+from .github import STATE_ERRORS
 from .models import (
     ASSET_REASONS,
     DATASET_PROVENANCE_UNAVAILABLE,
@@ -101,7 +101,8 @@ def recent_candidate_outcomes(repository: str, cooldown_hours: int) -> History:
     downloaded once. An unreadable run or artifact listing raises ReadError, since planning
     without the holds would retry held candidates.
     """
-    from .lifecycle import BOT, MAX_SESSIONS, WAKE_TITLE, WAVE_HOURS, resume_parent
+    from .lifecycle import BOT, WAKE_TITLE, WAVE_HOURS, resume_parent
+    from .parking import MAX_SESSIONS
 
     def artifacts(run_id: int) -> list[dict]:
         return github.items(
@@ -136,7 +137,7 @@ def recent_candidate_outcomes(repository: str, cooldown_hours: int) -> History:
                     continue
             ordered = [run_id for _, run_id in sorted(dated, reverse=True)]
             listings = dict(zip(ordered, pool.map(artifacts, ordered), strict=True))
-        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+        except STATE_ERRORS as error:
             raise ReadError("candidate-history-unavailable") from error
         sessions: dict[str, dict[int, tuple[dict, int]]] = {}
         for run_id in ordered:
@@ -222,7 +223,7 @@ def recent_candidate_outcomes(repository: str, cooldown_hours: int) -> History:
         unlisted = [plan_run for plan_run in planned_labels if plan_run not in listings]
         try:
             listings.update(zip(unlisted, pool.map(artifacts, unlisted), strict=True))
-        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+        except STATE_ERRORS as error:
             raise ReadError("candidate-history-unavailable") from error
         unread = [plan_run for plan_run in planned_labels if plan_run not in records]
         records.update(
@@ -264,7 +265,7 @@ def plan_record(repository: str, artifacts: list[dict]) -> tuple[dict, list[dict
     with tempfile.TemporaryDirectory() as scratch:
         try:
             github.download_json(repository, plan, Path(scratch))
-        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        except STATE_ERRORS:
             return {}, []
         documents = []
         for name in ("selection.json", "candidates.json"):
@@ -297,13 +298,7 @@ def recorded_outcome(repository: str, artifact: dict) -> tuple[str | None, str |
             reason = outcome.reason_code
             labelled = reason in ASSET_REASONS or reason in INFRA_REASONS + LIMIT_REASONS
             return (reason if labelled else outcome.outcome), outcome.phase
-        except (
-            OSError,
-            ValueError,
-            KeyError,
-            TypeError,
-            subprocess.SubprocessError,
-        ):
+        except STATE_ERRORS:
             return None, None
 
 

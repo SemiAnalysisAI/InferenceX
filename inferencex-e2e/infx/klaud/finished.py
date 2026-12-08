@@ -19,10 +19,12 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from . import github
-from .github import VerificationError
-from .lifecycle import BOT, CANDIDATE_ID, COMMITTER, owned_activity
+from .abandoned import owned_activity
+from .github import STATE_ERRORS, VerificationError
+from .lifecycle import BOT, CANDIDATE_ID, COMMITTER
 from .models import REQUEUE_LABEL, Ownership, family_keys, normalized_image, utc
-from .reporting import baseline_from_body, translated
+from .render import translated
+from .reporting import baseline_from_body
 
 CHANGELOG = "inferencex-e2e/perf-changelog.yaml"
 COMMITTER_EMAIL = "41898282+github-actions[bot]@users.noreply.github.com"
@@ -189,7 +191,7 @@ def sync_conflicts(repository: str, live: set[str], claimed: list[Ownership]) ->
                 env=authenticated(),
             )
             main = git("rev-parse", SYNC_REFS + "main")
-    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+    except STATE_ERRORS as error:
         print(f"::warning::Klaud changelog sync skipped: {type(error).__name__}")
         return
     synced = 0
@@ -286,7 +288,7 @@ def requeue_superseded(
         return []
     try:
         owned = owned_candidates(repository, claimed)
-    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+    except STATE_ERRORS as error:
         print(f"::warning::Klaud requeue skipped: ownership unavailable ({type(error).__name__})")
         return []
     token = os.environ["KLAUD_REQUEUE_TOKEN"]

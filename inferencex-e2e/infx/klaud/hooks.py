@@ -6,11 +6,10 @@ import json
 import math
 import os
 import shlex
-import subprocess
 from collections import Counter
 from pathlib import Path
 
-from .github import VerificationError
+from .github import STATE_ERRORS, VerificationError
 from .models import CandidateOutcome, SessionEnd
 
 
@@ -134,7 +133,8 @@ def check_stop() -> dict:
     A PR a maintainer closed never blocks, since the recover-current step cleans it up. A session
     that parked may stop while a run it parked on is still live, or if it parked at its deadline.
     """
-    from .lifecycle import current_session, parked, terminal
+    from .lifecycle import current_session, terminal
+    from .parking import parked
 
     try:
         session = current_session()
@@ -155,7 +155,7 @@ def check_stop() -> dict:
             return {}
         outcome = CandidateOutcome.model_validate_json((evidence / "outcome.json").read_text())
         session.verify(outcome)
-    except (KeyError, TypeError, ValueError, subprocess.SubprocessError, OSError):
+    except STATE_ERRORS:
         return {
             "decision": "block",
             "reason": "No verified terminal outcome. Continue monitoring and repairs, then run the documented finish command to validate or complete failure/deferral cleanup and reporting, or park while owned runs are queued or running. Inspect read failures; never dispatch replacements or cancel healthy work just to stop.",
@@ -178,15 +178,8 @@ def resume_check() -> dict[str, bool]:
     number = int(os.environ.get("KLAUD_SESSION") or "0")
     if attempt != 1 or number < 2:
         return no
-    from .lifecycle import (
-        MAX_SESSIONS,
-        candidate_jobs,
-        current_session,
-        granted,
-        resumable,
-        resume_title,
-        started_session,
-    )
+    from .lifecycle import current_session, resume_title
+    from .parking import MAX_SESSIONS, candidate_jobs, granted, resumable, started_session
 
     session = current_session()
     title = resume_title(session.parent["id"], session.candidate.id, number)
@@ -236,7 +229,8 @@ def save_diagnostics(
     parked_runs = None
     rerun = None
     try:
-        from .lifecycle import current_session, park_record, resumable
+        from .lifecycle import current_session
+        from .parking import park_record, resumable
 
         session = current_session()
         pulls, runs = session.pulls(), session.runs()
@@ -257,7 +251,7 @@ def save_diagnostics(
             record = park_record(session, pulls[0], int(os.environ.get("KLAUD_SESSION") or "1"))
             if record is not None:
                 parked_runs, rerun = record["runs"], record.get("rerun")
-    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+    except STATE_ERRORS:
         failure = "session-state-unavailable"
     else:
         if receipt:
@@ -290,7 +284,7 @@ def save_diagnostics(
         if outcome is not None and failure is None:
             try:
                 session.verify(outcome)
-            except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+            except STATE_ERRORS:
                 failure = "lifecycle-unverified"
     if parked_runs is not None and failure is None:
         diagnostics["session-state"] = "parked"

@@ -11,7 +11,7 @@ from pathlib import Path
 
 from . import github
 from .api import KLAUD_QUEUE_MAX_AGE, ReadError, fetch_capacity
-from .github import VerificationError
+from .github import STATE_ERRORS, VerificationError
 from .holds import INFRA_BACKOFF_HOURS, INFRA_BACKOFF_OUTCOMES
 from .hooks import execution_diagnostics
 from .models import OwnedCandidate, Ownership, Policy, PRReview, identity
@@ -65,7 +65,7 @@ def regenerate_producers(directory: Path, max_candidates: int, active_sessions: 
     regenerate their own families, so this step runs without credentials. A producer that fails
     is logged and left out; ``select`` defers the candidates needing it.
     """
-    from .reporting import publication
+    from .public import publication
     from .validation import ProducerRegenerationError, producer_matrix
 
     contexts = json.loads((directory / "candidates.json").read_text())
@@ -121,7 +121,7 @@ def regenerate_producers(directory: Path, max_candidates: int, active_sessions: 
 
 def running_sessions(repository: str) -> int:
     """Return the Klaud sessions whose candidate job has not finished in an active planner run."""
-    from .lifecycle import plan_activity
+    from .recovery import plan_activity
 
     return len(plan_activity(repository)[1])
 
@@ -142,13 +142,8 @@ def select(
     review, counting those this wave takes, wait.
     """
     from . import claims, validation
-    from .reporting import (
-        BaselinePreflight,
-        Prose,
-        missing_baseline_points,
-        resolve_baseline,
-        unpublished_keys,
-    )
+    from .baselines import missing_baseline_points, resolve_baseline, unpublished_keys
+    from .schemas import BaselinePreflight, Prose
 
     contexts = json.loads((directory / "candidates.json").read_text())
     producers = json.loads((directory / PRODUCERS).read_text())
@@ -163,7 +158,7 @@ def select(
             active_sessions = max(
                 active_sessions, running_sessions(os.environ["GITHUB_REPOSITORY"])
             )
-        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        except STATE_ERRORS:
             slots, deferred = 0, deferred or "active-sessions-unavailable"
         else:
             slots = max(0, max_candidates - active_sessions)

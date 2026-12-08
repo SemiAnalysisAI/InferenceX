@@ -14,7 +14,7 @@ from hypothesis import given, settings, strategies as st
 
 from infx.klaud import __main__ as klaud
 from infx.klaud import api, claims, github, lifecycle, reporting, validation
-from infx.klaud import discovery, holds, hooks, planner, wave
+from infx.klaud import baselines, discovery, holds, hooks, parking, planner, public, schemas, wave
 from infx.klaud.models import (
     CandidateOutcome,
     Feed,
@@ -526,9 +526,9 @@ def select_wave(tmp_path, monkeypatch, contexts, capacity, committed=None, backo
     ]}  # fmt: skip
 
     def resolve(_repository, candidate, _context, _model, _goal, _producers, _matrix):
-        return reporting.Baseline(
+        return schemas.Baseline(
             family=candidate.family, date="2026-09-19", image="example/image:1",
-            goal=reporting.Prose(en="Check the baseline.", zh="检查基线。"),
+            goal=schemas.Prose(en="Check the baseline.", zh="检查基线。"),
             sources=["https://inferencex.semianalysis.com/api/v1/benchmarks"], points=[],
         )  # fmt: skip
 
@@ -539,7 +539,7 @@ def select_wave(tmp_path, monkeypatch, contexts, capacity, committed=None, backo
         monkeypatch.setenv(name, value)
     monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
     monkeypatch.setattr(wave, "fetch_capacity", capacity)
-    monkeypatch.setattr(reporting, "resolve_baseline", resolve)
+    monkeypatch.setattr(baselines, "resolve_baseline", resolve)
     monkeypatch.setattr(validation, "canonical_matrix", lambda *_: {"single_node": {"all": []}})
     monkeypatch.setattr(claims, "claim_family", lambda *_args: True)
     if running:
@@ -885,7 +885,7 @@ def regeneration_wave(tmp_path, monkeypatch, proceeding, blocked=0, cluster=None
         for context in contexts
     ]}))  # fmt: skip
     published = []
-    monkeypatch.setattr(reporting, "publication", lambda _repository, candidate, _model: (
+    monkeypatch.setattr(public, "publication", lambda _repository, candidate, _model: (
         published.append(candidate["family"].rsplit(":", 1)[1]) or SimpleNamespace(heads=[])))
     return published
 
@@ -962,7 +962,7 @@ def test_a_parked_sessions_summary_names_its_scheduled_rerun(
 ):
     world = ended_session_sweep(monkeypatch, conclusion=None, sessions=(None,))
     world.comments.append({**park_comment(world, 1), "body": (
-        lifecycle.park_marker(42, world.session.candidate.id, 1) + json.dumps(record)
+        parking.park_marker(42, world.session.candidate.id, 1) + json.dumps(record)
         + "\n-->\nParked.")})  # fmt: skip
     (tmp_path / "session-end.json").write_text(json.dumps({"status": "parked"}))
     monkeypatch.setattr(lifecycle, "current_session", lambda: world.session)
@@ -1068,7 +1068,7 @@ def test_regeneration_prepares_alternates_only_for_candidates_the_wave_can_take(
             "size": dict.fromkeys(WAVE_CLUSTERS, 10), "finished-backlog": {}}))  # fmt: skip
         mp.setenv("GITHUB_REPOSITORY", "example/project")
         mp.setenv("KLAUD_PR_REVIEW", json.dumps(review))
-        mp.setattr(reporting, "publication", lambda _repository, candidate, _model: (
+        mp.setattr(public, "publication", lambda _repository, candidate, _model: (
             published.append(candidate["id"]) or SimpleNamespace(heads=[])))  # fmt: skip
 
         wave.regenerate_producers(directory, max_candidates, active_sessions=active)
@@ -1180,13 +1180,13 @@ def test_select_claims_a_candidate_only_within_budget_and_when_its_family_keeps_
                              "reason": "No overlap"}]}  # fmt: skip
 
     def resolve(_repository, candidate, _context, _model, _goal, _producers, _matrix):
-        return reporting.Baseline(
+        return schemas.Baseline(
             family=candidate.family, date="2026-09-19", image="example/image:1",
-            goal=reporting.Prose(en="Check the baseline.", zh="检查基线。"), sources=[],
-            points=[reporting.Point(
-                key=reporting.point_key({**SELECTED_ENTRY, "conc": conc}),
-                label=reporting.point_label({**SELECTED_ENTRY, "conc": conc}), conc=conc,
-                scenario="agentic-coding", values=reporting.Values(), result="passed",
+            goal=schemas.Prose(en="Check the baseline.", zh="检查基线。"), sources=[],
+            points=[schemas.Point(
+                key=schemas.point_key({**SELECTED_ENTRY, "conc": conc}),
+                label=schemas.point_label({**SELECTED_ENTRY, "conc": conc}), conc=conc,
+                scenario="agentic-coding", values=schemas.Values(), result="passed",
             ) for conc in sorted(frozen)],
         )  # fmt: skip
 
@@ -1205,7 +1205,7 @@ def test_select_claims_a_candidate_only_within_budget_and_when_its_family_keeps_
         mp.setattr(github, "api_budget", lambda: budget)
         mp.setattr(wave, "fetch_capacity", lambda _policy: api.Capacity(
             idle={"a": 8}, queued={}, size={"a": 8}))  # fmt: skip
-        mp.setattr(reporting, "resolve_baseline", resolve)
+        mp.setattr(baselines, "resolve_baseline", resolve)
         mp.setattr(validation, "canonical_matrix", lambda *_: {
             "single_node": {"all": [{**SELECTED_ENTRY, "conc": sorted(generated)}]}})
         mp.setattr(claims, "claim_family", lambda *args: claimed.append(args[1].id) or True)
