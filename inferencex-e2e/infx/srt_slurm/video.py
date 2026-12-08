@@ -18,11 +18,11 @@ from infx import yamlio
 from infx.bench.env import BenchError
 from infx.bench.video import CREDENTIAL_ENV, parse_args
 from infx.config import repository_root
+from infx.point import POWER_FLAGS, format_concs
 from infx.srt_slurm.single_node import srun_overrides
 from infx.srt_slurm.workload import (
     BOUND_RECIPE,
     NATIVE_TELEMETRY_BLOCK,
-    POWER_FLAGS,
     VIDEO_BLOCK,
     _block,
     _lookup,
@@ -590,7 +590,7 @@ def bind_video(
     revision = _check_engine_settings(runtime, model, bound, service, arguments)
     values = {
         "MODEL": model,
-        "CONC_LIST": " ".join(map(str, concurrencies)),
+        "CONC_LIST": format_concs(concurrencies),
         "RESULT_FILENAME": _required(environment, "RESULT_FILENAME"),
         "RESULT_DIR": "/logs",
         "VIDEO_SPEC_PATH": f"{PACKAGE_MOUNT}/{SPEC_DIR}/{spec_name}",

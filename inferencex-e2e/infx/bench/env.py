@@ -6,6 +6,8 @@ import os
 import re
 from collections.abc import Mapping
 
+from infx.point import is_positive_int
+
 
 class BenchError(Exception):
     """Reported by ``python3 -m infx.bench`` as one ``ERROR:`` line, exit code 1."""
@@ -44,7 +46,7 @@ def positive_int(name: str, env: Mapping[str, str] = os.environ) -> int:
 
 def parse_positive_int(name: str, value: str) -> int:
     """Parse ``value`` as a positive decimal integer named ``name`` in errors."""
-    if not re.fullmatch(r"[1-9][0-9]*", value):
+    if not is_positive_int(value):
         raise InputError(f"{name} must be a positive integer, got {value!r}")
     return int(value)
 

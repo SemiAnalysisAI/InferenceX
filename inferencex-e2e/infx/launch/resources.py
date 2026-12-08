@@ -1,8 +1,9 @@
 from __future__ import annotations
 
-import re
 from collections.abc import Mapping
 from dataclasses import dataclass
+
+from infx.point import is_positive_int
 
 
 def _positive(name: str, value: int) -> None:
@@ -13,7 +14,7 @@ def _positive(name: str, value: int) -> None:
 def _count(environment: Mapping[str, str], name: str) -> int:
     """Parse input ``name`` as a positive decimal integer; ``int`` would also take ' 8 ' or '1_6'."""
     value = environment[name]
-    if not re.fullmatch(r"[1-9][0-9]*", value):
+    if not is_positive_int(value):
         raise ValueError(f"{name} must be a positive integer, got {value!r}")
     return int(value)
 

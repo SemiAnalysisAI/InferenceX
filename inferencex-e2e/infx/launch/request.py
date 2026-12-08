@@ -15,6 +15,8 @@ from typing import Annotated, Any, Self
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationError, model_validator
 
+from infx.point import POWER_FLAGS, format_concs
+
 
 class RequestError(ValueError):
     """The workflow environment lacks an input the launch path needs, or has an invalid one."""
@@ -37,7 +39,7 @@ def _int_list(value: Any) -> Any:
 
 OneFlag = Annotated[bool, _equals("1")]
 TrueFlag = Annotated[bool, _equals("true")]
-PowerFlag = Annotated[bool, _equals("1", "true", "TRUE", "yes", "YES")]
+PowerFlag = Annotated[bool, _equals(*POWER_FLAGS)]
 IntList = Annotated[list[int], BeforeValidator(_int_list)]
 
 
@@ -101,7 +103,7 @@ class LaunchRequest(BaseModel):
             raise ValueError(
                 "AgentX requires exactly one positive concurrency per server deployment; launch a "
                 f"fresh server for each concurrency (CONC={self.conc}, "
-                f"CONC_LIST={' '.join(map(str, self.conc_list))})"
+                f"CONC_LIST={format_concs(self.conc_list)})"
             )
         return self
 

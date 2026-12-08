@@ -22,7 +22,14 @@ from infx.launch.request import MultiNodeRequest
 from infx.launch.resources import worker_resources
 from infx.matrix.generate import expand_config_keys, generate_config_matrix
 from infx.matrix.validation import config_root, load_config_files, load_runner_file
-from infx.point import SCENARIOS, VIDEO_GENERATION, is_agentic, is_multinode, is_video
+from infx.point import (
+    SCENARIOS,
+    VIDEO_GENERATION,
+    format_concs,
+    is_agentic,
+    is_multinode,
+    is_video,
+)
 from infx.srt_slurm.memory import bind_memory
 from infx.srt_slurm.single_node import select_recipe
 from infx.srt_slurm.synthetic_acceptance import build_overrides, selected_recipes
@@ -101,7 +108,7 @@ def point_environment(point: Mapping[str, Any]) -> dict[str, str]:
             "VIDEO_SPEC": point["spec"],
             "VIDEO_SET": point["set"],
             "GPU_COUNT": str(point["gpus"]),
-            "CONC_LIST": " ".join(map(str, point["conc-list"])),
+            "CONC_LIST": format_concs(point["conc-list"]),
             "HF_HUB_CACHE": HF_HUB_CACHE,
             "RESULT_FILENAME": point["exp-name"],
         }
@@ -136,7 +143,7 @@ def point_environment(point: Mapping[str, Any]) -> dict[str, str]:
         SRT_RECIPE=point["srt-recipe"],
         POWER=_switch(point.get("power")),
         CPU_POWER=_switch(point.get("cpu-power")),
-        CONC_LIST=" ".join(map(str, point["conc"])),
+        CONC_LIST=format_concs(point["conc"]),
     )
     if agentic:
         environment["CONC"] = str(point["conc"][0])

@@ -19,7 +19,7 @@ from infx.bench.agentic.replay import (
     replay_argv,
 )
 from infx.bench.agentic.venv import Runtime, reexec
-from infx.point import AGENTIC_CODING
+from infx.point import AGENTIC_CODING, POWER_FLAGS
 
 REQUIRED = (
     "RESULT_DIR",
@@ -30,7 +30,6 @@ REQUIRED = (
 )
 POWER_SWITCHES = ("ENABLE_AGENTX_POWER", "REQUIRE_POWER")
 FAILED_REQUEST_THRESHOLD = "0.10"
-TRUE_VALUES = frozenset({"1", "true", "TRUE", "yes", "YES"})
 PowerMode = Literal["off", "window", "missing"]
 
 
@@ -72,7 +71,7 @@ class Plan:
             result_filename=result_filename,
             chat_budget=server.chat_route_budget(env) if eval_only else None,
             power=_power_mode(switches, env),
-            require_power=switches.get("REQUIRE_POWER") in TRUE_VALUES,
+            require_power=switches.get("REQUIRE_POWER") in POWER_FLAGS,
             required_metric_prefix=inputs.optional("AIPERF_REQUIRED_SERVER_METRIC_PREFIX", env),
         )
 
@@ -127,7 +126,7 @@ def _validate_kv_offload(env: Mapping[str, str], *, require_pools: bool) -> None
 
 def _power_mode(switches: Mapping[str, str], env: Mapping[str, str]) -> PowerMode:
     """Pick the power mode from ``ENABLE_AGENTX_POWER`` and the srt-slurm window directory."""
-    if switches.get("ENABLE_AGENTX_POWER") not in TRUE_VALUES:
+    if switches.get("ENABLE_AGENTX_POWER") not in POWER_FLAGS:
         return "off"
     return "window" if env.get("SRT_MEASUREMENT_WINDOW_DIR") else "missing"
 
