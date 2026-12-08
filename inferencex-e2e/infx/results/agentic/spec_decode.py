@@ -81,7 +81,7 @@ def _sglang(counters: Increase) -> Reading:
     return tokens - requests - verifications, verifications
 
 
-# ``(accepted draft tokens, verifications)`` or None, by the engine names of infx.point.ENGINES.
+# ``(accepted draft tokens, verifications)`` or None, by synthetic_acceptance.ENGINES names.
 READERS: dict[str, Callable[[Increase], Reading]] = {
     "vllm": lambda c: _read(
         c, "vllm:spec_decode_num_accepted_tokens", "vllm:spec_decode_num_drafts"
