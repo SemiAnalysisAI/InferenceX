@@ -1159,10 +1159,14 @@ def _validate_gpu_leg(
         _add_reason(audit, "het_group_invalid", failure)
     planned_roles = Counter(roles.values())
     planned_text = dict(sorted(planned_roles.items()))
-    row_roles = _role_gpus(
-        {"prefill": prefill_gpus, "decode": decode_gpus, "agg": aggregate_gpus, **service_gpus}
+    row_roles = _role_gpus({"prefill": prefill_gpus, "decode": decode_gpus, "agg": aggregate_gpus})
+    row_invalid = (
+        (aggregate_gpus and (prefill_gpus or decode_gpus))
+        or (service_gpus and row_roles)
+        or any(service in WORKER_ROLES or count <= 0 for service, count in service_gpus.items())
     )
-    row_mismatch = bool(roles) and row_roles != planned_roles
+    row_roles.update(service_gpus)
+    row_mismatch = bool(row_invalid) or (bool(roles) and row_roles != planned_roles)
     if row_mismatch:
         _add_reason(
             audit,

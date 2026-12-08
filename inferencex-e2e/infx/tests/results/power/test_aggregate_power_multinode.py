@@ -66,6 +66,7 @@ class Package:
         require_power=False,
         expected_cpu=False,
         workflow_gpus=None,
+        service_gpus=None,
     ):
         return apm.run(
             self.power_dir,
@@ -80,6 +81,7 @@ class Package:
             require_power=require_power,
             expected_cpu=expected_cpu,
             workflow_gpus=workflow_gpus,
+            service_gpus=service_gpus,
         )
 
     def agg(self):
@@ -669,6 +671,27 @@ class TestTopologyGates:
         assert_invalid(
             pkg, "topology_row_mismatch", prefill_gpus=0, decode_gpus=0, aggregate_gpus=4
         )
+
+    @pytest.mark.parametrize(
+        ("relabel", "row"),
+        [
+            ({"decode": "agg"}, {"prefill_gpus": 2, "decode_gpus": 0, "aggregate_gpus": 2}),
+            (
+                {"prefill": "agg", "decode": "agg"},
+                {"prefill_gpus": 0, "decode_gpus": 0, "service_gpus": {"agg": 4}},
+            ),
+        ],
+        ids=["aggregate_with_roles", "service_named_like_a_worker_role"],
+    )
+    def test_row_mixing_roles_withholds_even_when_counts_match(self, tmp_path, relabel, row):
+        pkg = build_package(tmp_path)
+        manifest = json.loads((pkg.power_dir / "manifest.json").read_text())
+        for device in manifest["expected_devices"]:
+            for assignment in device["assignments"]:
+                role = assignment["worker_role"]
+                assignment.update(worker_role=relabel.get(role, role), het_group=None)
+        _edit_manifest(pkg, expected_devices=manifest["expected_devices"])
+        assert_invalid(pkg, "topology_row_mismatch", **row)
 
     def test_workflow_counts_disagreeing_with_manifest_publish_with_warning(self, tmp_path):
         pkg = build_package(tmp_path)
