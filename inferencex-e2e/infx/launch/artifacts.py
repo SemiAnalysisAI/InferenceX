@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from infx.launch import proc
+from infx.results.power.common import _write_json_atomic
 from infx.results.result_filename import point_filename
 
 if TYPE_CHECKING:
@@ -136,12 +137,10 @@ def stamp_rows(paths: Iterable[Path], fields: Mapping[str, object]) -> None:
     A row that cannot be updated only warns, and keeps its previous content.
     """
     for path in paths:
-        temporary = path.with_name(f".{path.name}.tmp")
         try:
             row = json.loads(path.read_text())
             row.update(fields)
-            temporary.write_text(json.dumps(row, indent=2) + "\n")
-            temporary.replace(path)
+            _write_json_atomic(path, row)
         except (OSError, ValueError, AttributeError) as error:
             _warn(f"WARNING: could not update {path}: {error}")
 

@@ -307,10 +307,10 @@ def aggregate_power_result(
 def _skipped_reason(job_event: Path) -> str | None:
     """The reason the launcher recorded in ``job_event`` for measuring no power, else None."""
     try:
-        skipped = (json.loads(job_event.read_text()).get("power") or {}).get("skipped_reason")
-    except (OSError, ValueError, AttributeError):
+        power = json.loads(job_event.read_text()).get("power") or {}
+    except (OSError, ValueError):
         return None
-    return skipped if isinstance(skipped, str) and skipped else None
+    return power.get("skipped_reason")
 
 
 def _report_power_missing(name: str, reason: str, env: Mapping[str, str]) -> None:
