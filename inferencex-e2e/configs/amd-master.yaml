@@ -973,6 +973,51 @@ minimaxm31flash-fp4-mi355x-vllm-agentic-dspark:
       - { gpus-per-worker: 4, tp: 4, kv-offloading: none, spec-decoding: mtp, conc-list: [1, 2, 4, 8, 16], srt-recipe: agentic.yaml }
       - { gpus-per-worker: 4, tp: 4, kv-offloading: dram, kv-offload-backend: { name: vllm-simple }, spec-decoding: mtp, conc-list: [32, 64], srt-recipe: agentic.yaml }
 
+minimaxm31flash-fp4-mi355x-vllm-agentic-dspark-umbp-ssd:
+  image: vllm/vllm-openai-rocm:minimax-m31-flash-mori-2c8c581d@sha256:cdb336c7deb3d618a7530e3a49e9f1a6c7dcd92e0c177b136e83b6d29aa4b006
+  model: amd/MiniMax-M3.1-Flash-Quark-MXFP4
+  model-prefix: minimaxm31flash
+  runner: cluster:mi355x-amds
+  precision: fp4
+  framework: vllm
+  multinode: false
+  srt-recipe-dir: minimaxm31flash/vllm/mi355x-fp4
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - { gpus-per-worker: 4, tp: 4, kv-offloading: [dram, nvme], kv-offload-backend: { name: umbp, version: "0.1.1.dev840+g538d3e926" }, spec-decoding: mtp, conc-list: [64], srt-recipe: agentic-umbp-ssd.yaml:override_tp4_umbp_c64 }
+      - { gpus-per-worker: 4, tp: 4, kv-offloading: [dram, nvme], kv-offload-backend: { name: umbp, version: "0.1.1.dev840+g538d3e926" }, spec-decoding: mtp, conc-list: [96], srt-recipe: agentic-umbp-ssd.yaml:override_tp4_umbp_c96 }
+
+minimaxm31flash-fp4-mi355x-vllm-agentic-dspark-umbp-disagg:
+  image: vllm/vllm-openai-rocm:minimax-m31-flash-mori-2c8c581d@sha256:cdb336c7deb3d618a7530e3a49e9f1a6c7dcd92e0c177b136e83b6d29aa4b006
+  model: amd/MiniMax-M3.1-Flash-Quark-MXFP4
+  model-prefix: minimaxm31flash
+  runner: cluster:mi355x-amds
+  precision: fp4
+  framework: vllm
+  router: { name: vllm-router, version: "0.1.17" }
+  kv-p2p-transfer: moriio
+  multinode: true
+  disagg: true
+  srt-recipe-dir: minimaxm31flash/vllm/mi355x-fp4/agentx
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - spec-decoding: mtp
+        kv-offloading: [dram, nvme]
+        kv-offload-backend: { name: umbp, version: "0.1.1.dev840+g538d3e926" }
+        conc-list: [48]
+        srt-recipe: disagg-mori-umbp-variants.yaml:override_1p1d_c48
+        prefill: { num-worker: 1, gpus-per-worker: 1, tp: 1, ep: 1, dp-attn: false }
+        decode: { num-worker: 1, gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false }
+      - spec-decoding: mtp
+        kv-offloading: [dram, nvme]
+        kv-offload-backend: { name: umbp, version: "0.1.1.dev840+g538d3e926" }
+        conc-list: [64]
+        srt-recipe: disagg-mori-umbp-variants.yaml:override_1p1d_c64
+        prefill: { num-worker: 1, gpus-per-worker: 1, tp: 1, ep: 1, dp-attn: false }
+        decode: { num-worker: 1, gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false }
+
 minimaxm31flash-fp4-mi355x-vllm-agentic-dspark-disagg:
   image: vllm/vllm-openai-rocm:minimax-m31-flash-75bc8cf1@sha256:f8e8ab239e5edb7c3070c5802fc7fc0cbb889513bf81183dfc98ce1c77e1dfe1
   model: amd/MiniMax-M3.1-Flash-Quark-MXFP4

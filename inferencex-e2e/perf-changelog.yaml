@@ -14068,3 +14068,14 @@
   description:
     - "Update the SGLang image from v0.5.23-rocm10-mi30x to sglang-rocm v0.5.23-rocm10-mi30x-20261128."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5286
+
+- config-keys:
+    - minimaxm31flash-fp4-mi355x-vllm-agentic-dspark-umbp-ssd
+    - minimaxm31flash-fp4-mi355x-vllm-agentic-dspark-umbp-disagg
+  scenario-type: [agentic-coding]
+  description:
+    - "Add two sibling MI355X MiniMax-M3.1-Flash FP4 vLLM AgentX keys on vllm/vllm-openai-rocm:minimax-m31-flash-mori-2c8c581d@sha256:cdb336c7deb3d618a7530e3a49e9f1a6c7dcd92e0c177b136e83b6d29aa4b006 with MoRI UMBP tiered DRAM + NVMe SSD KV offloading. Existing keys minimaxm31flash-fp4-mi355x-vllm-agentic-dspark and minimaxm31flash-fp4-mi355x-vllm-agentic-dspark-disagg are unchanged and are not rerun."
+    - "minimaxm31flash-fp4-mi355x-vllm-agentic-dspark-umbp-ssd adds aggregated TP4 concurrency 64 (max-num-seqs 128) and 96 (max-num-seqs 192) with DSpark 3, GPU memory utilization 0.90, NVFP4 KV cache, DBO (16384/32768), and UMBPStoreConnector standalone backed by 1349 GB host DRAM (512 KiB pages, THP) plus up to 6 TB 8-shard NVMe SSD on /umbp-ssd (host /tmp on /dev/md0 XFS, capped at 70% available space with cleanup on exit)."
+    - "minimaxm31flash-fp4-mi355x-vllm-agentic-dspark-umbp-disagg adds single-node colocated 1P(TP1)x1D(TP4) (5 GPUs) concurrency 48 and 64 with vllm-router 0.1.17 (consistent_hash), MoRI-IO RDMA READ P->D KV transfer, DSpark 7, prefill GPU memory utilization 0.97 (max-num-batched-tokens 16384, long-prefill-token-threshold 4096) backed by 350 GiB DRAM + up to 4 TB 8-shard NVMe SSD UMBP, and decode GPU memory utilization 0.93 (max-num-seqs 22 at c48, 64 at c64)."
+    - "Draft weights and precision are unchanged: the DSpark draft loads as shipped from the checkpoint with FP8 KV cache, and target weights/KV remain MXFP4/NVFP4."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5413
