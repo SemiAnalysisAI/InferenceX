@@ -14032,3 +14032,10 @@
   description:
     - "Update the H100 H3 BF16 video sweep from vLLM-Omni v0.32.0 to nightly 6793dedc for the H3 denoising, tiled VAE decode and worker MP4 encoding updates."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5406
+
+- config-keys:
+    - dsv41flash-fp4-mi300x-vllm-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the vLLM ROCm image from nightly-rocm100-f8b29fab to nightly-rocm100-de7cf7f8."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5437
