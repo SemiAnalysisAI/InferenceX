@@ -14121,3 +14121,11 @@
     - "Add GLM-5.3 Quark MXFP4 (FP8 attention) TokenSpeed AgentX on MI355X with the checkpoint's native MTP head, served as it ships, on the 20261207 nightly wheels built from lightseekorg/tokenspeed@80bdd65b929dafd9358847d9149b316284a728e1 and the digest-pinned ROCm 7.2.4 runner image. One aggregated worker with attention and MoE TP and EP1, FP8 KV, prefix caching, no Host L2, a 1,048,576-token context, 8192-token prefill chunks and a running cap of twice the concurrency: TP4 at concurrency 4, 8, 10, 12 and 16 (three drafts, prefill graphs up to 2048 tokens, INT8 prefill all-reduce), TP8 at 1, 2 and 4 (five drafts, exact all-reduce)."
     - "The TP4 points set --allreduce-quantization int8 --comm-fusion-max-num-tokens 256: fused all-reduce + RMSNorm launches of more than 256 rows (prefill chunks) send INT8 codes with an FP32 scale per 32 elements, while decode-sized forwards keep the exact fused all-reduce. GLM-5.3 is grandfathered under the integer all-reduce policy in MODELS.md. The TP8 points keep TokenSpeed's exact defaults: forwards of up to 2048 rows take the fused all-reduce + RMSNorm, and longer prefill chunks reduce through RCCL. Synthetic acceptance comes from the GLM-5.3 golden MTP curve with the greedy sampler; evals verify for real with the triton sampler."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5420
+
+- config-keys:
+    - minimaxm31flash-fp4-mi355x-vllm-agentic-dspark
+    - minimaxm31flash-fp4-mi355x-vllm-agentic-dspark-umbp-ssd
+  scenario-type: [agentic-coding]
+  description:
+    - "Update MiniMax-M3.1 Flash MI355X TP4 image; use 64 GB DRAM and 2 TB SSD at concurrency 32/64/96."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5431
