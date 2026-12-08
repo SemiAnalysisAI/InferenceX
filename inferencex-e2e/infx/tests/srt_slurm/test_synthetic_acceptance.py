@@ -720,6 +720,30 @@ def test_tilert_dsv41_profile_selects_the_dspark_curve(tmp_path: Path, golden_di
 
 
 @pytest.mark.parametrize(
+    ("recipe_engine", "role_engine"), [(["tilert"], None), (None, {"type": ["tilert"]})]
+)
+def test_a_tilert_decode_engine_that_is_not_a_string_simulates_nothing(
+    tmp_path: Path, golden_dir: Path, recipe_engine: Any, role_engine: Any
+) -> None:
+    recipe = tilert_recipe()
+    decode = recipe["roles"]["decode"]
+    decode["env"]["TILERT_SIMULATE_ACC_LEN"] = "99"
+    if recipe_engine is None:
+        decode["engine"] = role_engine
+    else:
+        recipe["engine"] = recipe_engine
+        del decode["engine"]
+    path = tmp_path / "tilert.yaml"
+    path.write_text(yaml.safe_dump(recipe))
+    env = {**ENV, "MODEL_PREFIX": "glm5.3"}
+    [planned] = plan_commands(str(path), "tilert", [], env, golden_dir=golden_dir)
+    assert planned.command == [
+        "srtctl", "apply", "--file", str(path), "--unset", "roles.decode.env.TILERT_SIMULATE_ACC_LEN",
+    ]  # fmt: skip
+    assert planned.acceptance_length == 3.2
+
+
+@pytest.mark.parametrize(
     "environment",
     [{"EVAL_ONLY": "true"}, {"IS_AGENTIC": "0"}, {"SPEC_DECODING": "none"}, {}],
 )

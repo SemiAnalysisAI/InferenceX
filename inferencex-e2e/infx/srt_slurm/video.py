@@ -506,6 +506,51 @@ def _refuse_cached_vllm_omni(
             )
 
 
+def _check_engine_settings(
+    runtime: str,
+    model: str,
+    bound: Mapping[str, Any],
+    service: Mapping[str, Any],
+    arguments: list[str],
+) -> str:
+    """Refuse an unfair workload or an engine setting outside the reviewed registries; return
+    the runtime revision the server pins."""
+    env = {**(bound.get("environment") or {}), **service["env"]}
+    if runtime == "sglang":
+        if service["args"].count("--disable-conditioning-cache") != 1:
+            raise ValueError("fairness workload requires --disable-conditioning-cache")
+    elif env.get("OMNI_DIFFUSION_PROMPT_EMBED_CACHE") != "0":
+        raise ValueError("fairness workload requires OMNI_DIFFUSION_PROMPT_EMBED_CACHE=0")
+    revision = str((service.get("env") or {}).get("VIDEO_RUNTIME_REVISION", ""))
+    if not re.fullmatch(r"[0-9a-f]{40}", revision):
+        raise ValueError("video service requires a pinned VIDEO_RUNTIME_REVISION")
+    reviewed = _REVIEWED[runtime]
+    additions = _REVIEWED_MODELS.get(model, _NO_ADDITIONS)
+    precision = bound["model"]["precision"]
+    precision_flags = _PRECISION_FLAGS[runtime].get(precision)
+    if precision_flags is None:
+        raise ValueError(f"{reviewed.engine} video rows have no reviewed {precision} precision")
+    # Only the row's precision grants a precision flag, even if a registry above lists it.
+    owned = {flag for spec in _PRECISION_FLAGS[runtime].values() for flag in spec}
+    allowed = {**reviewed.flags, **additions.flags[runtime]}
+    flags = _refuse_unreviewed(
+        replace(
+            reviewed,
+            flags={
+                **{flag: values for flag, values in allowed.items() if flag not in owned},
+                **{flag: frozenset({value}) for flag, value in precision_flags.items()},
+            },
+            required=reviewed.required | frozenset(precision_flags),
+        ),
+        arguments,
+        env,
+        service.get("preamble"),
+    )
+    if runtime == "vllm-omni":
+        _refuse_cached_vllm_omni(model, additions.vllm_omni_default_on, flags.get("--cache-config"))
+    return revision
+
+
 def bind_video(
     recipe: Mapping[str, Any], environment: Mapping[str, str], *, root: Path
 ) -> dict[str, Any]:
@@ -542,40 +587,7 @@ def bind_video(
         port=workload["VIDEO_SERVER_PORT"],
         gpus=gpus,
     )
-    if runtime == "sglang":
-        if service["args"].count("--disable-conditioning-cache") != 1:
-            raise ValueError("fairness workload requires --disable-conditioning-cache")
-    elif {**(bound.get("environment") or {}), **service["env"]}.get(
-        "OMNI_DIFFUSION_PROMPT_EMBED_CACHE"
-    ) != "0":
-        raise ValueError("fairness workload requires OMNI_DIFFUSION_PROMPT_EMBED_CACHE=0")
-    revision = str((service.get("env") or {}).get("VIDEO_RUNTIME_REVISION", ""))
-    if not re.fullmatch(r"[0-9a-f]{40}", revision):
-        raise ValueError("video service requires a pinned VIDEO_RUNTIME_REVISION")
-    reviewed = _REVIEWED[runtime]
-    additions = _REVIEWED_MODELS.get(model, _NO_ADDITIONS)
-    precision = bound["model"]["precision"]
-    precision_flags = _PRECISION_FLAGS[runtime].get(precision)
-    if precision_flags is None:
-        raise ValueError(f"{reviewed.engine} video rows have no reviewed {precision} precision")
-    # Only the row's precision grants a precision flag, even if a registry above lists it.
-    owned = {flag for spec in _PRECISION_FLAGS[runtime].values() for flag in spec}
-    allowed = {**reviewed.flags, **additions.flags[runtime]}
-    flags = _refuse_unreviewed(
-        replace(
-            reviewed,
-            flags={
-                **{flag: values for flag, values in allowed.items() if flag not in owned},
-                **{flag: frozenset({value}) for flag, value in precision_flags.items()},
-            },
-            required=reviewed.required | frozenset(precision_flags),
-        ),
-        arguments,
-        {**(bound.get("environment") or {}), **service["env"]},
-        service.get("preamble"),
-    )
-    if runtime == "vllm-omni":
-        _refuse_cached_vllm_omni(model, additions.vllm_omni_default_on, flags.get("--cache-config"))
+    revision = _check_engine_settings(runtime, model, bound, service, arguments)
     values = {
         "MODEL": model,
         "CONC_LIST": " ".join(map(str, concurrencies)),

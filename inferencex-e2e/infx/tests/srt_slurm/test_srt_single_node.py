@@ -195,6 +195,14 @@ def test_a_variant_missing_a_required_field_is_reported_not_raised(point):
         select_recipe(f"{path}:override_broken", env)
 
 
+@pytest.mark.parametrize("engine", [["sglang"], {"type": ["sglang"]}])
+def test_a_variant_naming_an_engine_that_is_not_a_string_is_reported_as_unsupported(point, engine):
+    path, recipe, env = point
+    path.write_text(yaml.safe_dump({"base": {**recipe, "engine": engine}}))
+    with pytest.raises(ValueError, match=r"base: Unsupported single-node SRT engine: \['sglang'\]$"):
+        select_recipe(f"{path}:base", env)
+
+
 def test_prepare_refuses_an_arguments_file_named_like_the_bound_recipe(
     point, tmp_path, monkeypatch, capsys
 ):
