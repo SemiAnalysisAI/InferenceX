@@ -100,7 +100,7 @@ def supervise(commands: Sequence[Sequence[str]], interval_s: float) -> int:
             for child in children:
                 try:
                     child.wait(timeout=10)
-                except subprocess.TimeoutExpired:
+                except subprocess.TimeoutExpired:  # noqa: PERF203 -- Reap every provider.
                     child.kill()
                     child.wait()
 
