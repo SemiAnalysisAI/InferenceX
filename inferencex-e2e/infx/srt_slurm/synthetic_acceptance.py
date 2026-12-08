@@ -58,6 +58,12 @@ def is_integer(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
+def engine_entry(table: Mapping[str, Any], engine: Any, default: Any) -> Any:
+    """``table``'s entry for ``engine``, or ``default``: a recipe may name an engine that is not
+    a string, which matches no entry."""
+    return table.get(engine, default) if isinstance(engine, str) else default
+
+
 def _tokenspeed_spec(args: Mapping[str, Any]) -> dict[str, Any]:
     """TokenSpeed's explicit MTP, DFlash or DSpark flags."""
     if "speculative-config" in args:
@@ -172,7 +178,7 @@ def spec_parameters(role: Mapping[str, Any], engine: str) -> dict[str, Any]:
     Empty when the role does not speculate. DFlash's draft length is its verify block minus the
     current token. Raises ValueError on a malformed or conflicting config.
     """
-    return SPEC_READERS.get(engine, _trtllm_spec)(role.get("args", {}))
+    return engine_entry(SPEC_READERS, engine, _trtllm_spec)(role.get("args", {}))
 
 
 def verifier(role: Mapping[str, Any], engine: str) -> Fact:

@@ -11,6 +11,8 @@ import json
 from collections.abc import Iterator, Mapping
 from typing import Any
 
+from infx.srt_slurm.synthetic_acceptance import engine_entry
+
 # The transport each vLLM P2P KV connector moves KV state with, as a kv-p2p-transfer name.
 VLLM_TRANSFER_CONNECTORS = {
     "NixlConnector": "nixl",
@@ -68,7 +70,7 @@ def _parallelism(engine: str | None, args: Mapping[str, Any]) -> dict[str, tuple
     switch, not a size, so it is left out.
     """
     found = {}
-    for field, candidates in PARALLELISM_ARGS.get(engine, {}).items():
+    for field, candidates in engine_entry(PARALLELISM_ARGS, engine, {}).items():
         name = next((name for name in candidates if name in args), None)
         if name is not None and args[name] is not None:
             found[field] = (name, args[name])

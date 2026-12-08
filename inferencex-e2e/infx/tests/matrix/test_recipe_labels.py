@@ -127,6 +127,14 @@ def test_a_worker_label_the_recipe_leaves_to_the_engine_default_is_not_checked(t
     validate(tmp_path, recipe, entry)
 
 
+@pytest.mark.parametrize("engine", [["sglang"], {"type": ["sglang"]}])
+def test_a_recipe_naming_an_engine_that_is_not_a_string_has_no_labels_to_check(tmp_path, engine):
+    args = {"tensor-parallel-size": 4, "enable-dp-attention": False}
+    recipe = {"schema": 2, "engine": engine, "roles": {"agg": {"nodes": 1, "args": args}}}
+    entry = {"conc-list": [8], "srt-recipe": "recipe.yaml", "worker": worker(8, 8, True)}
+    validate(tmp_path, recipe, entry)
+
+
 @st.composite
 def transfer(draw):
     """An engine, the transport its disaggregated roles name, and their arguments."""
