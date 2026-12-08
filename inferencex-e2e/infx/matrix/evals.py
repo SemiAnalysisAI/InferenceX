@@ -3,6 +3,8 @@ from collections.abc import Callable, Collection
 from pathlib import Path
 from typing import Any, Literal
 
+from infx.point import is_agentic, is_multinode, is_video
+
 from .rows import row_keys, seq_len_stoi
 
 MIN_EVAL_CONC = 16
@@ -54,7 +56,7 @@ def trim_conc(entries: list[dict]) -> list[dict]:
     groups: dict[tuple, list[int]] = {}
     out: list[dict] = []
     for entry in entries:
-        if entry.get("scenario-type") == "video-generation":
+        if is_video(entry):
             # One job serves every listed concurrency; a smoke keeps the lowest.
             out.append({**entry, "conc-list": [min(entry["conc-list"])]})
             continue
@@ -111,14 +113,14 @@ def smoke_entries(entries: list[dict]) -> list[dict]:
 
 def automatic_agentic_vendor_eval(entry: dict) -> tuple[str, str] | None:
     """Return the vendor eval framework and suite run automatically for an agentic row, or None."""
-    if entry.get("scenario-type") != "agentic-coding":
+    if not is_agentic(entry):
         return None
     return AUTOMATIC_AGENTIC_VENDOR_EVALS.get(entry.get("model-prefix"))
 
 
 def app_eval_identity(entry: dict, conc: int) -> tuple:
     """Return the identity of the app eval a row runs at ``conc``, to detect duplicate evals."""
-    if "prefill" in entry:
+    if is_multinode(entry):
         topology = tuple(
             tuple(entry[role].get(field) for field in ("tp", "ep", "dp-attn", "num-worker"))
             for role in ("prefill", "decode")
@@ -144,7 +146,7 @@ def app_eval_identity(entry: dict, conc: int) -> tuple:
 def _eval_concs(entry: dict) -> list[int]:
     """Return the concurrencies a row would evaluate at."""
     concs = row_concs(entry)
-    if "prefill" in entry and not entry.get("eval-all-concs"):
+    if is_multinode(entry) and not entry.get("eval-all-concs"):
         return [entry["eval-conc"]]
     return sorted(set(concs))
 
@@ -193,7 +195,7 @@ def _fixed_sequence_picks(rows: list[dict]) -> dict[int, int | None]:
     single_node_groups = defaultdict(list)
     multinode_groups = defaultdict(list)
     for i, entry in enumerate(rows):
-        if "tp" not in entry and "prefill" not in entry:
+        if "tp" not in entry and not is_multinode(entry):
             continue
         if (entry.get("isl"), entry.get("osl")) != EVAL_SEQUENCE:
             continue
@@ -230,11 +232,11 @@ def _agentic_gsm8k_picks(
     fallback: dict[tuple, tuple[int, int]] = {}
     paths: dict[int, tuple] = {}
     for i, entry in enumerate(rows):
-        if entry.get("scenario-type") != "agentic-coding":
+        if not is_agentic(entry):
             continue
         top_conc = max(row_concs(entry))
         deployment = tuple(entry[field] for field in ("model", "runner", "framework", "precision"))
-        if "prefill" in entry:
+        if is_multinode(entry):
             path = (*deployment, engine_env(entry))
             paths[i] = path
             if top_conc > fallback.get(path, (-1, -1))[1]:
@@ -288,7 +290,7 @@ def mark_eval_entries(matrix_values: list[dict], root: Path | None = None) -> li
             continue
         automatic_eval_specs[i] = eval_spec
         eval_indices.add(i)
-        if "prefill" in entry:
+        if is_multinode(entry):
             mn_eval_conc[i] = max(row_concs(entry))
     picks = _fixed_sequence_picks(matrix_values)
     extra_gsm8k: dict[int, int | None] = {}
@@ -355,7 +357,7 @@ def mark_all_eval_entries(matrix_values: list[dict]) -> list[dict]:
                 "eval-framework": eval_framework,
                 "eval-suite": eval_suite,
             }
-            if "prefill" in entry:
+            if is_multinode(entry):
                 eval_entry["conc"] = sorted(set(row_concs(entry)))
                 eval_entry["eval-conc"] = max(row_concs(entry))
             expanded_entries.append(eval_entry)
@@ -365,11 +367,11 @@ def mark_all_eval_entries(matrix_values: list[dict]) -> list[dict]:
                 if key not in ("eval-framework", "eval-suite", "eval-conc")
             }
 
-        agentic = entry.get("scenario-type") == "agentic-coding"
+        agentic = is_agentic(entry)
         if not agentic and (entry.get("isl"), entry.get("osl")) != EVAL_SEQUENCE:
             expanded_entries.append(entry)
             continue
-        if "prefill" not in entry:
+        if not is_multinode(entry):
             entry["run-eval"] = True
             expanded_entries.append(entry)
             continue

@@ -24,11 +24,11 @@ from pathlib import Path
 from typing import Any
 
 from infx.bench.video import cell_dir, read_object, run_complete, window_file
+from infx.point import VIDEO_GENERATION
 from infx.results.power import multinode
 from infx.results.power.audit import audit_summary
 from infx.results.power.common import _write_json_atomic
 
-SCENARIO_TYPE = "video-generation"
 SERVICE = "video-server"
 VIDEO_DIR = "video"
 POWER_DIR = "power"
@@ -83,7 +83,7 @@ def build_aggregate(
     valid_per_second = summary.get("valid_clips_per_second")
     return {
         "schema_version": 1,
-        "scenario_type": SCENARIO_TYPE,
+        "scenario_type": VIDEO_GENERATION,
         "evidence_kind": "srt_slurm_h3_service",
         **{key: identity.get(key) for key in IDENTITY},
         "model_id": plan.get("model_id"),
@@ -184,7 +184,7 @@ def run(
         rc = rc or step or int(not complete)
     summary = {
         "schema_version": 1,
-        "scenario_type": SCENARIO_TYPE,
+        "scenario_type": VIDEO_GENERATION,
         **{key: identity.get(key) for key in IDENTITY},
         "num_gpus": gpu_count,
         "concurrencies": [int(c) for c in concurrencies],

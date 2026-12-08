@@ -22,9 +22,9 @@ from infx.bench.agentic.venv import REQUIREMENTS
 from infx.config import repository_root
 from infx.launch.evidence import error_detail
 from infx.launch.request import BATCH_REENTRY_ENV
+from infx.point import AGENTIC_CODING
 from infx.results.collect_events import FILENAME, SCHEMA_VERSION
 
-AGENTIC = "agentic-coding"
 _SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 _PINNED = re.compile(r"@(sha256:[0-9a-f]{64})$")
 _HARNESS = re.compile(r"^agentx-harness==(\S+)", re.MULTILINE)
@@ -238,13 +238,13 @@ class JobEventBuilder:
                 for word in env.get("CONC_LIST", "").split()
                 if word.isascii() and word.isdecimal()
             ],
-            isl=None if scenario == AGENTIC else _number(env, "ISL"),
-            osl=None if scenario == AGENTIC else _number(env, "OSL"),
+            isl=None if scenario == AGENTIC_CODING else _number(env, "ISL"),
+            osl=None if scenario == AGENTIC_CODING else _number(env, "OSL"),
             topology=_topology(env, multinode=multinode),
             image=_text(env, "IMAGE"),
             recipe=_text(env, "SRT_RECIPE") or _text(env, "CONFIG_FILE"),
             recipe_fingerprint=_text(env, "RECIPE_FINGERPRINT"),
-            versions=_versions(env, agentx=scenario == AGENTIC and not eval_only),
+            versions=_versions(env, agentx=scenario == AGENTIC_CODING and not eval_only),
             github=_github(env),
             runner=_text(env, "RUNNER_NAME"),
             eval_only=eval_only,

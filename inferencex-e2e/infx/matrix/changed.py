@@ -12,15 +12,15 @@ from typing import Any
 import yaml
 
 from infx.config import MASTER_CONFIGS, RUNNER_CONFIG, git_repository_root
+from infx.point import SCENARIOS, VIDEO_GENERATION, is_multinode, is_video
 
 from .fingerprint import recipe_fingerprint, row_fingerprint
 from .generate import generate_config_matrix
 from .revision import NESTED_PROJECT, REPOSITORY_PATHS, SNAPSHOT_PATHS, Revision, snapshot
-from .rows import SCENARIO_TYPES
 from .validation import config_root, load_config_files, load_runner_file
 
 Matrix = dict[str, tuple[dict[tuple[str, int], dict[str, Any]], list[str]]]
-VIDEO_FLAGS = ["--no-evals", "--scenario-type", "video-generation"]
+VIDEO_FLAGS = ["--no-evals", "--scenario-type", VIDEO_GENERATION]
 
 
 def _base_fingerprint(row: dict, base: Revision) -> str:
@@ -53,9 +53,7 @@ def _points(rows: list[dict], root: Path, base: Revision | None = None) -> tuple
             fingerprint = None
             identity = row_fingerprint(row)
             errors.append(str(error))
-        concurrencies = (
-            row["conc-list"] if row.get("scenario-type") == "video-generation" else row["conc"]
-        )
+        concurrencies = row["conc-list"] if is_video(row) else row["conc"]
         for conc in concurrencies if isinstance(concurrencies, list) else [concurrencies]:
             points[identity, conc] = {**row, "conc": conc, "recipe-fingerprint": fingerprint}
     return points, errors
@@ -64,7 +62,7 @@ def _points(rows: list[dict], root: Path, base: Revision | None = None) -> tuple
 def config_points(key: str, master: dict, runners: dict, root: Path) -> tuple[dict, list[str]]:
     """Every point of config ``key``, across the scenario types a changelog entry can select."""
     rows = generate_config_matrix(
-        [key], master, runners, scenario_types=SCENARIO_TYPES, eval_mode="none", root=root
+        [key], master, runners, scenario_types=SCENARIOS, eval_mode="none", root=root
     )
     return _points(rows, root)
 
@@ -221,9 +219,9 @@ def compare(base: Matrix, head: Matrix) -> list[dict]:
 
 def _label(point: dict) -> str:
     """Describe a point in one line by experiment, shape, conc, and short fingerprint."""
-    if point.get("scenario-type") == "video-generation":
+    if is_video(point):
         shape = f"gpus{point['gpus']}"
-    elif "prefill" in point:
+    elif is_multinode(point):
         shape = str(point.get("srt-recipe", "")).rpartition("/")[2]
     else:
         shape = f"tp{point['tp']} ep{point['ep']}"

@@ -6,6 +6,8 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, fields
 from pathlib import Path
 
+from infx.point import SCENARIOS, is_video
+
 # Other packages import these from the generator.
 from .evals import (
     EvalMode,
@@ -15,7 +17,6 @@ from .evals import (
     select_matrix_evals,
 )
 from .rows import (
-    SCENARIO_TYPES,
     _hardware_family as _hardware_family,
     agentic_rows,
     check_fabric_references,
@@ -469,7 +470,7 @@ def with_fingerprints(rows: list[dict], root: Path) -> list[dict]:
         try:
             fingerprint = recipe_fingerprint(row, root)
         except ValueError as error:
-            if row.get("scenario-type") == "video-generation":
+            if is_video(row):
                 raise
             print(f"WARNING: no recipe fingerprint: {error}", file=sys.stderr)
             fingerprinted.append(row)
@@ -531,7 +532,7 @@ def _parser() -> argparse.ArgumentParser:
     common.add_argument(
         "--scenario-type",
         nargs="+",
-        choices=list(SCENARIO_TYPES),
+        choices=list(SCENARIOS),
         help="Scenario type(s) to include. If not specified, fixed-seq-len and agentic-coding are generated; video-generation runs only when named.",
     )
 

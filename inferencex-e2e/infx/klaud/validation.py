@@ -10,6 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
+from infx.point import is_agentic
 from infx.results import artifacts, eval_artifacts
 
 from . import github
@@ -18,16 +19,6 @@ from .models import OwnedCandidate, family_keys, utc
 
 if TYPE_CHECKING:
     from infx.matrix.revision import Revision
-
-SCENARIO = "agentic-coding"
-
-
-def in_scope(entry: dict) -> bool:
-    """Return True if matrix ``entry`` is an AgentX point.
-
-    Klaud autosweeps cover only AgentX, so fixed-seq-len points are out of scope.
-    """
-    return entry.get("scenario-type") == SCENARIO
 
 
 def benchmark_entries(matrix: dict) -> list[dict]:
@@ -111,7 +102,7 @@ def canonical_matrix(repository: str, head: str, family: str) -> dict:
                 validate_runner_config(runners),
                 root,
             )
-            if in_scope(entry)
+            if is_agentic(entry)
         ]
         fingerprinted = [
             {**row, "recipe-fingerprint": recipe_fingerprint(row, root)} for row in entries
@@ -164,7 +155,7 @@ def producer_matrix(repository: str, head: str, family: str) -> dict:
             rows = throughput_rows(producer, producer_keys(producer, family))
             if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
                 raise ValueError("the generator did not print a list of matrix rows")
-            rows = [row for row in rows if in_scope(row)]
+            rows = [row for row in rows if is_agentic(row)]
             fingerprints = producer.fingerprints(rows)
     except subprocess.SubprocessError as error:
         stderr = getattr(error, "stderr", None) or b""

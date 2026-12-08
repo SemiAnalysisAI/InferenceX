@@ -28,6 +28,7 @@ from infx.golden_al_distribution.identity import (
     normalize_kv_dtype,
     normalize_method,
 )
+from infx.point import is_agentic
 from infx.srt_slurm.synthetic_acceptance import ENGINES, is_integer, spec_parameters, verifier
 
 # Arguments of a generation role that describe speculative decoding, per engine spelling.
@@ -197,7 +198,7 @@ def snapshot(matrix: list[Mapping[str, Any]], root: Path) -> list[dict[str, Any]
 
     cases: dict[str, dict[str, Any]] = {}
     for row in matrix:
-        if row.get("scenario-type") != "agentic-coding" or not row.get("srt-recipe"):
+        if not is_agentic(row) or not row.get("srt-recipe"):
             continue
         if row.get("spec-decoding", "none") == "none":
             continue

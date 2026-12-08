@@ -19,6 +19,7 @@ from infx.bench.agentic.replay import (
     replay_argv,
 )
 from infx.bench.agentic.venv import Runtime, reexec
+from infx.point import AGENTIC_CODING
 
 REQUIRED = (
     "RESULT_DIR",
@@ -52,7 +53,7 @@ class Plan:
         """Validate every input before any setup, so a bad point fails in seconds."""
         values = inputs.require(*REQUIRED, *REPLAY_REQUIRED, env=env)
         multinode = inputs.flag("IS_MULTINODE", env)
-        matrix_point = env.get("IS_AGENTIC") == "1" or env.get("SCENARIO_TYPE") == "agentic-coding"
+        matrix_point = env.get("IS_AGENTIC") == "1" or env.get("SCENARIO_TYPE") == AGENTIC_CODING
         switches = inputs.require(*POWER_SWITCHES, env=env) if multinode or matrix_point else {}
         result_dir = Path(values["RESULT_DIR"]).absolute()
         result_filename = values["RESULT_FILENAME"]

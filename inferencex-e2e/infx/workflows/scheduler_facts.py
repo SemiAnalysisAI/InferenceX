@@ -17,6 +17,7 @@ from typing import Any
 
 from infx import yamlio
 from infx.config import MASTER_CONFIGS, repository_root
+from infx.point import is_agentic
 
 FACTS_VERSION = 1
 RUN_FACT_KEYS = ("version", "event", "patchwork", "checklist-complete")
@@ -24,7 +25,7 @@ FLAG_CRITERIA = frozenset({"multi-node", "agentic", "eval-only", "checklist-comp
 CATALOG_FIELDS = ("framework", "model-prefix", "precision", "spec-decoding")
 PREFIX_FIELDS = frozenset({"framework", "model-prefix"})
 FLAG_FACTS = {
-    "agentic": lambda entry: entry.get("scenario-type") == "agentic-coding",
+    "agentic": is_agentic,
     "eval-only": lambda entry: entry.get("eval-only") is True,
     "multi-node": lambda entry: entry.get("prefill") is not None,
 }

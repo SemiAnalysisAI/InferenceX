@@ -5,6 +5,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from infx.point import is_agentic
+
 from .models import (
     identity,
     normalized_image,
@@ -19,7 +21,7 @@ def public_point(entry: dict) -> dict:
 
     from .models import normalized_image
 
-    agentic = entry.get("scenario-type") == "agentic-coding"
+    agentic = is_agentic(entry)
     multi = entry.get("prefill") is not None
     point = {
         "model": entry["model-prefix"],

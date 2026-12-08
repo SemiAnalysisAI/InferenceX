@@ -19,6 +19,7 @@ from infx.matrix.validation import (
     SingleNodeMatrixEntry,
     VideoMatrixEntry,
 )
+from infx.point import is_agentic, is_multinode, is_video
 
 
 class _WorkflowFields(BaseModel):
@@ -79,12 +80,12 @@ def _validate_rows(
         location = f"{path}[{index}]"
         if not isinstance(row, dict):
             raise ValueError(f"{location}: expected a matrix object")
-        is_multinode = "prefill" in row if multinode is None else multinode
-        is_agentic = row.get("scenario-type") == "agentic-coding" if agentic is None else agentic
-        is_video = row.get("scenario-type") == "video-generation" if video is None else video
-        if is_video and (is_multinode or is_agentic):
+        multi = is_multinode(row) if multinode is None else multinode
+        agentic_row = is_agentic(row) if agentic is None else agentic
+        video_row = is_video(row) if video is None else video
+        if video_row and (multi or agentic_row):
             raise ValueError(f"{location}: video-generation rows are single-node, non-agentic")
-        schema = VideoMatrixEntry if is_video else SCHEMAS[is_multinode, is_agentic]
+        schema = VideoMatrixEntry if video_row else SCHEMAS[multi, agentic_row]
         try:
             schema.model_validate(row, strict=True, by_alias=True, by_name=False)
         except ValidationError as error:

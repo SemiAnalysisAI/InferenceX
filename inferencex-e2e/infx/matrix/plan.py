@@ -10,12 +10,13 @@ from pathlib import Path
 
 from infx import yamlio
 from infx.config import MASTER_CONFIGS, RUNNER_CONFIG, git_path_at_ref
+from infx.point import AGENTIC_CODING, FIXED_SEQ_LEN, SCENARIOS, is_agentic, is_video
 
 from .evals import EvalMode, drop_app_colliding_evals, row_identity, trim_conc
 from .fingerprint import ROW_EXCLUDED, check_kv_offload_pools, recipe_fingerprint
 from .generate import generate_config_matrix
 from .revision import GENERATOR, Revision, generator_arguments, snapshot
-from .rows import SCENARIO_TYPES, seq_len_itos
+from .rows import seq_len_itos
 from .validation import (
     ChangelogEntry,
     ChangelogMatrixEntry,
@@ -26,7 +27,7 @@ from .validation import (
 )
 
 # An entry without scenario-type reruns these; video runs only for entries that name it.
-DEFAULT_SCENARIO_TYPES = ("fixed-seq-len", "agentic-coding")
+DEFAULT_SCENARIO_TYPES = (FIXED_SEQ_LEN, AGENTIC_CODING)
 
 
 def get_added_lines(base_ref: str, head_ref: str, filepath: str) -> str:
@@ -135,7 +136,7 @@ def get_config_keys_from_master(config_keys: list[str], master_config: dict) -> 
 
 def _matrix_visual_series_key(entry: dict) -> tuple:
     """Return the fields that place a matrix row on one visual curve of the dashboard."""
-    is_agentic = entry.get("scenario-type") == "agentic-coding"
+    agentic = is_agentic(entry)
     kv_offloading = entry.get("kv-offloading", "none")
     offload_mode = "off" if kv_offloading in (None, "", "none") else "on"
     prefill = entry.get("prefill") or {}
@@ -147,11 +148,11 @@ def _matrix_visual_series_key(entry: dict) -> tuple:
         entry.get("framework"),
         entry.get("runner"),
         bool(entry.get("disagg", False)),
-        "agentic_traces" if is_agentic else "single_turn",
-        None if is_agentic else entry.get("isl"),
-        None if is_agentic else entry.get("osl"),
+        "agentic_traces" if agentic else "single_turn",
+        None if agentic else entry.get("isl"),
+        None if agentic else entry.get("osl"),
         offload_mode,
-        "" if is_agentic else entry.get("spec-decoding", "none"),
+        "" if agentic else entry.get("spec-decoding", "none"),
         prefill.get("hardware"),
         decode.get("hardware"),
     )
@@ -159,7 +160,7 @@ def _matrix_visual_series_key(entry: dict) -> tuple:
 
 def _matrix_concurrencies(entry: dict) -> tuple[int, ...]:
     """Return a row's concurrencies as a tuple, or raise ValueError if they are not ints."""
-    if entry.get("scenario-type") == "video-generation":
+    if is_video(entry):
         raise ValueError("video-generation requires a regular sweep; append-only is not supported")
     conc = entry.get("conc")
     if isinstance(conc, int):
@@ -292,7 +293,7 @@ def group_unseen_scenarios(
     for config in config_keys:
         unseen = tuple(
             scenario
-            for scenario in SCENARIO_TYPES
+            for scenario in SCENARIOS
             if scenario in scenarios and scenario not in seen[config]
         )
         if unseen:
@@ -360,11 +361,11 @@ def _placed(benchmarks: list[dict], evals: list[dict], root: Path) -> dict:
     for result in benchmarks:
         result["recipe-fingerprint"] = recipe_fingerprint(result, root)
         node_type = "multi_node" if result.get("prefill") is not None else "single_node"
-        if result.get("scenario-type") == "agentic-coding":
+        if is_agentic(result):
             scenario = "agentic"
             if result.get("srt-recipe"):
                 check_kv_offload_pools(result, root)
-        elif result.get("scenario-type") == "video-generation":
+        elif is_video(result):
             scenario = "video"
         else:
             scenario = seq_len_itos.get((result["isl"], result["osl"]))
@@ -378,7 +379,7 @@ def _placed(benchmarks: list[dict], evals: list[dict], root: Path) -> dict:
     for result in drop_app_colliding_evals(evals):
         if result.get("run-eval"):
             prefix = "multinode_" if result.get("prefill") is not None else ""
-            suffix = "agentic_evals" if result.get("scenario-type") == "agentic-coding" else "evals"
+            suffix = "agentic_evals" if is_agentic(result) else "evals"
             plan.setdefault(prefix + suffix, []).append(result)
     return plan
 

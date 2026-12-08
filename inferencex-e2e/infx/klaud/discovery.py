@@ -105,9 +105,8 @@ def live_families(root: Path) -> dict[tuple, dict[str, Family]]:
     from infx.config import project_root
     from infx.matrix.generate import _hardware_family, generate_test_config_sweep
     from infx.matrix.validation import load_config_files, load_runner_file
+    from infx.point import is_agentic
     from infx.results.identity import public_framework
-
-    from .validation import in_scope
 
     root = project_root(root)
     runners = load_runner_file(str(root / "configs/runners.yaml"))
@@ -128,7 +127,7 @@ def live_families(root: Path) -> dict[tuple, dict[str, Family]]:
                 print(f"::warning::Klaud live-family-unrenderable: {source}:{key}")
                 continue
             for entry in entries:
-                if in_scope(entry):
+                if is_agentic(entry):
                     curve = (
                         entry["model-prefix"],
                         _hardware_family(entry["runner"]),

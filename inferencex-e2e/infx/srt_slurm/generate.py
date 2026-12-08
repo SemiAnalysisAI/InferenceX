@@ -20,8 +20,9 @@ from infx.launch.drivers.srt import config, lanes, power
 from infx.launch.policy import launch_path
 from infx.launch.request import MultiNodeRequest
 from infx.launch.resources import worker_resources
-from infx.matrix.generate import SCENARIO_TYPES, expand_config_keys, generate_config_matrix
+from infx.matrix.generate import expand_config_keys, generate_config_matrix
 from infx.matrix.validation import config_root, load_config_files, load_runner_file
+from infx.point import SCENARIOS, VIDEO_GENERATION, is_agentic, is_multinode, is_video
 from infx.srt_slurm.memory import bind_memory
 from infx.srt_slurm.single_node import select_recipe
 from infx.srt_slurm.synthetic_acceptance import build_overrides, selected_recipes
@@ -72,10 +73,6 @@ WORKER_FIELDS = {
 }
 
 
-def is_video(point: Mapping[str, Any]) -> bool:
-    return point.get("scenario-type") == "video-generation"
-
-
 def _switch(value: Any) -> str:
     """A matrix switch as the launcher reads it."""
     return "1" if value else "0"
@@ -93,7 +90,7 @@ def point_environment(point: Mapping[str, Any]) -> dict[str, str]:
         return {
             **environment,
             "SPEC_DECODING": "none",
-            "SCENARIO_TYPE": "video-generation",
+            "SCENARIO_TYPE": VIDEO_GENERATION,
             "IS_AGENTIC": "0",
             "IS_MULTINODE": "false",
             "ISL": "0",
@@ -108,8 +105,8 @@ def point_environment(point: Mapping[str, Any]) -> dict[str, str]:
             "HF_HUB_CACHE": HF_HUB_CACHE,
             "RESULT_FILENAME": point["exp-name"],
         }
-    agentic = point.get("scenario-type") == "agentic-coding"
-    multinode = "prefill" in point
+    agentic = is_agentic(point)
+    multinode = is_multinode(point)
     offload = point.get("kv-offload-backend") if agentic else None
     environment.update(
         SPEC_DECODING=point["spec-decoding"],
@@ -166,7 +163,7 @@ def _binder_inputs(
     Raises ``ValueError`` when they depend on a cluster the runner label does not single out,
     or the cluster's lanes refuse the point.
     """
-    single_node = "prefill" not in point
+    single_node = not is_multinode(point)
     cpu_power = bool(point.get("cpu-power"))
     if placement is None:
         multinode_binds = environment["IS_AGENTIC"] == "1" or point.get("power")
@@ -228,7 +225,7 @@ def bound_variant(
     """
     if is_video(point):
         return None, prepare_video(root / point["srt-recipe"], environment, root=root)
-    if "prefill" not in point:
+    if not is_multinode(point):
         selected, recipe = select_recipe(
             str(root / point["srt-recipe"]),
             environment,
@@ -270,7 +267,7 @@ def _apply_acceptance_and_validate(
 
     arguments = (
         []
-        if environment.get("SCENARIO_TYPE") == "video-generation"
+        if environment.get("SCENARIO_TYPE") == VIDEO_GENERATION
         else build_overrides(recipe, environment["FRAMEWORK"], environment)
     )
     pairs = list(zip(arguments[::2], arguments[1::2], strict=True))
@@ -356,7 +353,7 @@ def generate_recipes(
     records = []
     for key in expand_config_keys(config_keys, master):
         points = generate_config_matrix(
-            [key], master, runners, scenario_types=SCENARIO_TYPES, eval_mode="none", root=root
+            [key], master, runners, scenario_types=SCENARIOS, eval_mode="none", root=root
         )
         points = [point for point in points if point.get("srt-recipe")]
         if not points:

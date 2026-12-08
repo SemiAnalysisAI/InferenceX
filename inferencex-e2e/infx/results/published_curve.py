@@ -30,6 +30,7 @@ from infx import yamlio
 from infx.config import MASTER_CONFIGS, repository_root
 from infx.klaud.api import ReadError, fetch
 from infx.matrix.revision import Revision, snapshot
+from infx.point import is_multinode
 from infx.results.published_metrics import (
     BETTER,
     DEFAULT_FRONTIER,
@@ -215,7 +216,7 @@ def variant(revision: Revision, point: dict) -> dict[str, Any]:
     srtctl expands it. Raise one of BIND_ERRORS when the point has no bindable recipe."""
     if not point.get("srt-recipe"):
         raise ValueError("the point has no srt recipe")
-    run = {**point, "conc": [point["conc"]]} if "prefill" in point else point
+    run = {**point, "conc": [point["conc"]]} if is_multinode(point) else point
     selector, _ = bound_variant(run, point_environment(run), revision.root, expand=expand_variants)
     path = point["srt-recipe"].partition(":")[0]
     text = (revision.root / path).read_text()

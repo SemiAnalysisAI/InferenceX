@@ -11,6 +11,7 @@ import math
 import re
 from typing import Any
 
+from infx.point import is_multinode
 from infx.results import published_metrics
 
 SERIES = ("model", "precision", "framework", "hardware", "spec_method")
@@ -314,7 +315,7 @@ def public_model_name(point: dict) -> str:
 def _point(point: dict) -> dict:
     shape = (
         str(point.get("srt-recipe", "")).rpartition("/")[2]
-        if "prefill" in point
+        if is_multinode(point)
         else f"tp{point.get('tp')} ep{point.get('ep')} dpa{point.get('dp-attn')}"
     )
     return {
