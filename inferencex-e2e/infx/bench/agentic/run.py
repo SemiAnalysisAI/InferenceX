@@ -31,7 +31,6 @@ POWER_SWITCHES = ("ENABLE_AGENTX_POWER", "REQUIRE_POWER")
 FAILED_REQUEST_THRESHOLD = "0.10"
 TRUE_VALUES = frozenset({"1", "true", "TRUE", "yes", "YES"})
 PowerMode = Literal["off", "window", "missing"]
-KV_OFFLOAD_POOL_GB = {"dram": "KV_OFFLOAD_DRAM_GB", "nvme": "KV_OFFLOAD_NVME_GB"}
 
 
 @dataclass(frozen=True)
@@ -62,9 +61,9 @@ class Plan:
             result_filename += f"_conc{values['CONC']}"
         replay = ReplayConfig.from_env(env, result_dir)
         _require_single_point(env, values["CONC"])
-        if matrix_point:
-            _validate_kv_offload(env)
         eval_only = inputs.flag("EVAL_ONLY", env)
+        if matrix_point:
+            _validate_kv_offload(env, require_pools=not eval_only)
         return cls(
             replay=replay,
             result_dir=result_dir,
@@ -88,10 +87,12 @@ def _require_single_point(env: Mapping[str, str], conc: str) -> None:
         )
 
 
-def _validate_kv_offload(env: Mapping[str, str]) -> None:
+def _validate_kv_offload(env: Mapping[str, str], *, require_pools: bool) -> None:
     """Raise ``InputError`` unless ``env``'s KV-offload settings match a matrix ``kv-offloading`` value.
 
-    Pool sizes are positive whole GB. Every tier of a mode that includes ``nvme`` needs one.
+    Pool sizes are positive whole GB. Every tier the point offloads to needs one, unless
+    ``require_pools`` is false (eval-only jobs price nothing). An NVMe-only point may also
+    declare its DRAM staging buffer.
     """
     mode = inputs.require("KV_OFFLOADING", env=env)["KV_OFFLOADING"]
     backend = env.get("KV_OFFLOAD_BACKEND")
@@ -106,14 +107,21 @@ def _validate_kv_offload(env: Mapping[str, str]) -> None:
             f"unsupported KV_OFFLOADING value {mode!r} (expected one of: none, dram, nvme, dram-nvme)"
         )
     tiers = set(mode.split("-")) if mode != "none" else set()
-    for tier, name in KV_OFFLOAD_POOL_GB.items():
+    for tier, name in inputs.KV_OFFLOAD_POOL_SIZE.items():
         value = env.get(name)
         if value:
-            if not tiers:
-                raise inputs.InputError(f"{name} must be empty when KV_OFFLOADING=none")
-            inputs.parse_positive_int(name, value)
-        elif tier in tiers and "nvme" in tiers:
-            raise inputs.InputError(f"{name} is required when KV_OFFLOADING={mode}")
+            if tier not in tiers and not (tier == "dram" and "nvme" in tiers):
+                raise inputs.InputError(
+                    f"{name} must be empty when KV_OFFLOADING={mode}: the point does not "
+                    f"offload to {tier}"
+                )
+            inputs.parse_size_gb(name, value)
+        elif tier in tiers and require_pools:
+            raise inputs.InputError(
+                f"{name} is required when KV_OFFLOADING={mode}: set it in the recipe's "
+                f"benchmark.env to the {tier} offload pool summed over the deployment, with its "
+                "unit, for example '64GB' or '160GiB' (see configs/CONFIGS.md, kv-offloading)"
+            )
 
 
 def _power_mode(switches: Mapping[str, str], env: Mapping[str, str]) -> PowerMode:

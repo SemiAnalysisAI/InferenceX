@@ -465,8 +465,12 @@ def test_processor_emits_kv_offload_backend_metadata(
     [
         ({}, {}),
         (
-            {"KV_OFFLOAD_DRAM_GB": "64", "KV_OFFLOAD_NVME_GB": "2000"},
+            {"KV_OFFLOAD_DRAM_SIZE": "64GB", "KV_OFFLOAD_NVME_SIZE": "2000GB"},
             {"kv_offload_dram_gb": 64, "kv_offload_nvme_gb": 2000},
+        ),
+        (
+            {"KV_OFFLOAD_DRAM_SIZE": "160GiB", "KV_OFFLOAD_NVME_SIZE": "2TiB"},
+            {"kv_offload_dram_gb": 172, "kv_offload_nvme_gb": 2199},
         ),
     ],
 )
