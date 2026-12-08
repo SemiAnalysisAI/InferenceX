@@ -111,9 +111,6 @@ def resolve_baseline(
     unique workload/topology/concurrency match are required. A mixed-image family freezes each
     point only from rows of its own current image. Raw API data stays private.
     """
-    from fnmatch import fnmatchcase
-
-    from infx.results.identity import public_config_key
 
     from .api import fetch, normalized_interactivity
     from .validation import PRODUCER_UNAVAILABLE
@@ -176,16 +173,7 @@ def resolve_baseline(
             sources.append(feed.url)
         return datasets[run_id, run_attempt]
 
-    published_keys = [public_config_key(key) for key in family_keys(candidate.family)]
-    family_runs = {
-        int(change["workflow_run_id"])
-        for change in public.changelogs
-        if any(
-            fnmatchcase(published, key)
-            for published in published_keys
-            for key in change["config_keys"]
-        )
-    }
+    runs = family_runs(public.changelogs, candidate.family)
     for row, run_id, run_attempt, head in public.rows:
         if head is None:
             unverified.append(row)
@@ -196,20 +184,10 @@ def resolve_baseline(
             historical[head] = [
                 (entry, public_point(entry)) for entry in matrix_points(producers[head])
             ]
-        matches = [entry for entry, point in historical[head] if _matches_public_point(row, point)]
-        if not matches:
+        match = producer_entry(row, run_id, historical[head], runs)
+        if match is None:
             continue
-        if row.get("recipe_fingerprint"):
-            matches = [
-                entry
-                for entry in matches
-                if entry["recipe-fingerprint"] == row["recipe_fingerprint"]
-            ]
-        elif run_id not in family_runs:
-            raise VerificationError("Legacy baseline producer does not select the candidate family")
-        if len(matches) != 1:
-            raise VerificationError("Public baseline recipe identity is ambiguous or mismatched")
-        key = current_key(matches[0]) or point_key(matches[0])
+        key = current_key(match) or point_key(match)
         image = normalized_image(row["image"])
         if key in current and current[key]["image"] != image:
             continue
@@ -247,21 +225,7 @@ def resolve_baseline(
         sources += urls
         for key, result in result_ids.items():
             published[key].values.dashboard.e2e_norm_intvty = normalized.get(result)
-    points = sorted(
-        (
-            published.get(key)
-            or Point(
-                key=key,
-                label=point_label(entry),
-                conc=entry["conc"],
-                scenario=entry.get("scenario-type", "fixed-seq-len"),
-                values=Values(),
-                result="unavailable",
-            )
-            for key, entry in entries.items()
-        ),
-        key=lambda point: (point.label.split(" c")[0], point.conc, point.label),
-    )
+    points = roster(entries, published)
     eval_source, evals = published_evals(
         repository,
         matrix,
@@ -278,28 +242,87 @@ def resolve_baseline(
         retirements=retirements(
             repository, candidate.base, context["source"]["date"], points, current
         ),
-        keys=dict(
-            sorted(
-                {
-                    **{
-                        key: KeyBaseline(date=row["date"], image=row["image"])
-                        for key, row in key_sources.items()
-                    },
-                    **{
-                        key: KeyBaseline(
-                            image=image,
-                            points=sorted(
-                                point
-                                for point, fields in current.items()
-                                if fields["image"] == normalized_image(image)
-                            ),
-                        )
-                        for key, image in unbaselined.items()
-                    },
-                }.items()
-            )
-        ),
+        keys=key_baselines(key_sources, unbaselined, current),
     )
+
+
+def family_runs(changelogs: list[dict], family: str) -> set[int]:
+    """The producer runs whose published changelog selects a key of ``family``."""
+    from fnmatch import fnmatchcase
+
+    from infx.results.identity import public_config_key
+
+    published_keys = [public_config_key(key) for key in family_keys(family)]
+    return {
+        int(change["workflow_run_id"])
+        for change in changelogs
+        if any(
+            fnmatchcase(published, key)
+            for published in published_keys
+            for key in change["config_keys"]
+        )
+    }
+
+
+def producer_entry(
+    row: dict, run_id: int, points: list[tuple[dict, dict]], runs: set[int]
+) -> dict | None:
+    """The producer matrix entry that published ``row``, or None if none of ``points`` matches.
+
+    ``points`` pairs each producer entry with its public identity. A row without a fingerprint
+    counts only from one of the family's producer ``runs``. Raises VerificationError when the
+    match is not unique.
+    """
+    matches = [entry for entry, point in points if _matches_public_point(row, point)]
+    if not matches:
+        return None
+    if row.get("recipe_fingerprint"):
+        matches = [
+            entry for entry in matches if entry["recipe-fingerprint"] == row["recipe_fingerprint"]
+        ]
+    elif run_id not in runs:
+        raise VerificationError("Legacy baseline producer does not select the candidate family")
+    if len(matches) != 1:
+        raise VerificationError("Public baseline recipe identity is ambiguous or mismatched")
+    return matches[0]
+
+
+def roster(entries: dict[str, dict], published: dict[str, Point]) -> list[Point]:
+    """Every frozen point of ``entries``: the published one, or an unavailable placeholder."""
+    return sorted(
+        (
+            published.get(key)
+            or Point(
+                key=key,
+                label=point_label(entry),
+                conc=entry["conc"],
+                scenario=entry.get("scenario-type", "fixed-seq-len"),
+                values=Values(),
+                result="unavailable",
+            )
+            for key, entry in entries.items()
+        ),
+        key=lambda point: (point.label.split(" c")[0], point.conc, point.label),
+    )
+
+
+def key_baselines(
+    key_sources: dict[str, dict], unbaselined: dict[str, str], current: dict[str, dict]
+) -> dict[str, KeyBaseline]:
+    """Each key's old image and observation date, and each unbaselined key's current points."""
+    keys = {
+        key: KeyBaseline(date=row["date"], image=row["image"]) for key, row in key_sources.items()
+    }
+    for key, image in unbaselined.items():
+        keys[key] = KeyBaseline(
+            image=image,
+            points=sorted(
+                point
+                for point, fields in current.items()
+                if fields["image"] == normalized_image(image)
+            ),
+        )
+    return dict(sorted(keys.items()))
 
 
 def prepare_baseline(session: Session, context: dict, model: str, goal: Prose) -> Baseline:
