@@ -449,7 +449,13 @@ def main() -> None:
     parser.add_argument("--audio-bitrate", type=int)
     args = parser.parse_args()
     plan = video_spec.plan_for(video_spec.load_spec(args.spec), args.set)
-    if "reference_identity" not in plan.get("fairness", {}):
+    # Wan2.2's reference contract is pinned in WAN22_REFERENCE; a schema 2 Wan2.2 spec's declared
+    # encoding must still match it.
+    if is_wan22(plan):
+        declared = plan.get("fairness", {}).get("encoding")
+        if declared is not None and declared != WAN22_REFERENCE["encoding"]:
+            parser.error(f"{args.spec.name} declares an encoding the Wan2.2 reference does not use")
+    elif "reference_identity" not in plan.get("fairness", {}):
         parser.error(f"{args.spec.name} names no fairness.reference_identity to reproduce")
     cases = select_cases(plan, args.case)
     identity = runtime_identity(plan)
