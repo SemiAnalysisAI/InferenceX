@@ -148,18 +148,15 @@ def validate_identity_set(
 ) -> list[str]:
     """Return detailed errors for an exact identity-set comparison."""
     errors: list[str] = []
-    missing = expected - actual
-    extra = actual - expected
-    if missing:
-        errors.append(f"{label} artifacts are missing {len(missing)} expected row(s)")
-        errors.extend(f"  missing: {key}" for key in sorted(missing, key=repr)[:20])
-        if len(missing) > 20:
-            errors.append(f"  ... and {len(missing) - 20} more")
-    if extra:
-        errors.append(f"{label} artifacts contain {len(extra)} unexpected row(s)")
-        errors.extend(f"  unexpected: {key}" for key in sorted(extra, key=repr)[:20])
-        if len(extra) > 20:
-            errors.append(f"  ... and {len(extra) - 20} more")
+    for keys, summary, kind in (
+        (expected - actual, "are missing {} expected row(s)", "missing"),
+        (actual - expected, "contain {} unexpected row(s)", "unexpected"),
+    ):
+        if keys:
+            errors.append(f"{label} artifacts {summary.format(len(keys))}")
+            errors.extend(f"  {kind}: {key}" for key in sorted(keys, key=repr)[:20])
+            if len(keys) > 20:
+                errors.append(f"  ... and {len(keys) - 20} more")
     return errors
 
 

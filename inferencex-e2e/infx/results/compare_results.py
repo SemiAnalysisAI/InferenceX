@@ -126,21 +126,18 @@ TABLES = (
 )  # fmt: skip
 
 
-def get_metric_value(data: dict, key: str) -> float | None:
-    """Get a metric value from a result dict, converting to float if present."""
+def display_value(data: dict, key: str) -> float | None:
+    """``data``'s metric ``key`` as a float in the table's unit (TTFT in ms), or None."""
     val = data.get(key)
     if val is None:
         return None
-    return float(val)
+    return float(val) * 1000 if key in MS_DISPLAY_KEYS else float(val)
 
 
-def format_value(val: float | None, key: str, fmt: str) -> str:
-    """Format a metric value for display, converting seconds to ms for TTFT keys."""
-    if val is None:
-        return "N/A"
-    if key in MS_DISPLAY_KEYS:
-        val = val * 1000
-    return f"{val:{fmt}}"
+def format_value(data: dict, key: str, fmt: str) -> str:
+    """Format ``data``'s metric ``key`` for display, N/A when it has none."""
+    val = display_value(data, key)
+    return "N/A" if val is None else f"{val:{fmt}}"
 
 
 def compute_metric_delta(
@@ -151,18 +148,12 @@ def compute_metric_delta(
     fmt: str,
 ) -> str:
     """Compute colored delta string for a metric."""
-    current = get_metric_value(current_data, key)
-    baseline = get_metric_value(baseline_data, key) if baseline_data else None
+    current = display_value(current_data, key)
+    baseline = display_value(baseline_data, key) if baseline_data else None
     if current is None or baseline is None or baseline == 0:
         return "N/A"
-    if key in MS_DISPLAY_KEYS:
-        current_display = current * 1000
-        baseline_display = baseline * 1000
-    else:
-        current_display = current
-        baseline_display = baseline
-    delta = current_display - baseline_display
-    pct = (delta / baseline_display) * 100
+    delta = current - baseline
+    pct = (delta / baseline) * 100
     return colorize_delta(delta, pct, higher_is_better, fmt)
 
 
@@ -179,7 +170,7 @@ def metric_cells(result: dict, baseline: dict | None) -> list[str]:
     """Each metric of ``result`` and its colored delta from ``baseline``, in METRIC_DEFS order."""
     cells = []
     for key, _, higher_is_better, fmt in METRIC_DEFS:
-        cells.append(format_value(get_metric_value(result, key), key, fmt))
+        cells.append(format_value(result, key, fmt))
         cells.append(compute_metric_delta(result, baseline, key, higher_is_better, fmt))
     return cells
 
