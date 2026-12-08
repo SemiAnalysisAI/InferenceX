@@ -1380,7 +1380,7 @@ kimik3.1-fp4-mi355x-tokenspeed-agentic-dflash:
       - { gpus-per-worker: 8, tp: 8, ep: 1, dcp-size: 8, spec-decoding: draft_model, kv-offloading: dram, kv-offload-backend: { name: kvstore }, conc-list: [48], srt-recipe: agentic-dflash.yaml:override_tp8_dcp8_c48 }
 
 glm5.3flash-fp8-mi325x-sglang-agentic-mtp:
-  image: lmsysorg/sglang:v0.5.23-rocm10-mi30x@sha256:84615bde43049c4380587b267b0163455c4916173535cb1c3574fc3e9f35abcf
+  image: lmsysorg/sglang-rocm:v0.5.23-rocm10-mi30x-20261128@sha256:b285ad89621ba8c5916036d2f816c61c4aa3521d7cffaf968d0485631868a998
   model: zai-org/GLM-5.3-Flash
   model-prefix: glm5.3flash
   runner: cluster:mi325x-amd
