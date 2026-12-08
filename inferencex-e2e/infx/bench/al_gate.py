@@ -153,20 +153,22 @@ def _measure(
         previous = counted
         time.sleep(SETTLE_INTERVAL_S)
     (raw / "metrics_after.json").write_text(json.dumps(after, indent=2))
+    accepted, verifications = counted or (None, None)
+    # Recorded before the arithmetic, so a SIGTERM stop during it keeps the counters.
+    document.update(accepted_tokens=accepted, verifications=verifications)
     document.update(verdict(counted, golden))
     return 0
 
 
 def verdict(counted: tuple[float, float] | None, golden: float) -> dict[str, Any]:
-    """The result fields of settled counters ``(accepted draft tokens, verifications)``."""
+    """The status, realized AL and golden ratio of settled ``(accepted, verifications)`` counters."""
     accepted, verifications = counted or (None, None)
-    fields = {"accepted_tokens": accepted, "verifications": verifications}
     if not verifications:
-        return {**fields, "status": "no-counters" if counted is None else "no-drafting"}
+        return {"status": "no-counters" if counted is None else "no-drafting"}
     length = 1 + accepted / verifications
     ratio = round(length / golden, 4)
     status = "below" if ratio < MIN_RATIO else "pass" if ratio <= MAX_RATIO else "above"
-    return {**fields, "acceptance_length": round(length, 4), "ratio": ratio, "status": status}
+    return {"acceptance_length": round(length, 4), "ratio": ratio, "status": status}
 
 
 def render(prompt: str, renderer: str, kwargs: Mapping[str, Any], tokenizer: Any) -> str:
