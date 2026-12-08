@@ -15,6 +15,11 @@ from pathlib import Path
 CONC_SUFFIX_RE = re.compile(r"_conc(\d+)(?:_\d+)?\.json$")
 
 
+def _is_finite_number(value: object) -> bool:
+    """Whether value is an int or float other than a bool, and finite."""
+    return not isinstance(value, bool) and isinstance(value, (int, float)) and math.isfinite(value)
+
+
 def load_config(path: str) -> dict:
     """Load YAML or JSON thresholds, including legacy flat configs."""
     with open(path) as f:
@@ -55,11 +60,7 @@ def load_config(path: str) -> dict:
         if not isinstance(tasks, dict):
             raise ValueError(f"thresholds config {name!r} must be a mapping")
         for task, value in tasks.items():
-            if (
-                isinstance(value, bool)
-                or not isinstance(value, (int, float))
-                or not math.isfinite(value)
-            ):
+            if not _is_finite_number(value):
                 raise ValueError(
                     f"thresholds config {name}.{task} must be a finite number, got {value!r}"
                 )
@@ -107,13 +108,7 @@ def invalid_effective_count(data: dict, task: str) -> tuple[bool, object]:
     if not isinstance(task_samples, dict) or "effective" not in task_samples:
         return True, task_samples
     effective = task_samples["effective"]
-    invalid = (
-        isinstance(effective, bool)
-        or not isinstance(effective, (int, float))
-        or not math.isfinite(effective)
-        or effective <= 0
-    )
-    return invalid, effective
+    return not _is_finite_number(effective) or effective <= 0, effective
 
 
 def metric_prefixes(data: dict, task: str, override: str | None) -> tuple[str, ...]:
@@ -144,6 +139,11 @@ def integration_error_message(error: object) -> str:
         message = error.get("message", "")
         return f"{error_type}: {message}"
     return f"unknown: {error}"
+
+
+def _listed(message: str, values: set[int]) -> str:
+    """message followed by the sorted values, comma separated."""
+    return message + ", ".join(str(value) for value in sorted(values))
 
 
 def validate_batch_manifest(
@@ -197,31 +197,18 @@ def validate_batch_manifest(
     metadata_expected_set = set(metadata_expected)
     expected_set = set(expected_concs or metadata_expected)
     completed_set = set(completed)
-    failed_set = set(failed)
     if len(metadata_expected_set) != len(metadata_expected):
         errors.append("batched eval metadata contains duplicate expected concurrencies")
     if len(completed_set) != len(completed):
         errors.append("batched eval metadata contains duplicate completed concurrencies")
     if expected_concs is not None and metadata_expected_set != expected_set:
         errors.append("batched eval metadata does not match workflow concurrencies")
-    if failed_set:
-        errors.append(
-            "batched eval failed for concurrency: "
-            + ", ".join(str(value) for value in sorted(failed_set))
-        )
-    if completed_set != expected_set:
-        missing = sorted(expected_set - completed_set)
-        unexpected = sorted(completed_set - expected_set)
-        if missing:
-            errors.append(
-                "batched eval is missing completed concurrency: "
-                + ", ".join(str(value) for value in missing)
-            )
-        if unexpected:
-            errors.append(
-                "batched eval completed unexpected concurrency: "
-                + ", ".join(str(value) for value in unexpected)
-            )
+    if failed:
+        errors.append(_listed("batched eval failed for concurrency: ", set(failed)))
+    if missing := expected_set - completed_set:
+        errors.append(_listed("batched eval is missing completed concurrency: ", missing))
+    if unexpected := completed_set - expected_set:
+        errors.append(_listed("batched eval completed unexpected concurrency: ", unexpected))
 
     actual_concs = set()
     for result_file in result_files:
@@ -230,31 +217,108 @@ def validate_batch_manifest(
             errors.append(f"batched eval result lacks a concurrency suffix: {result_file}")
             continue
         actual_concs.add(int(match.group(1)))
-
-    missing_results = sorted(expected_set - actual_concs)
-    unexpected_results = sorted(actual_concs - expected_set)
-    if missing_results:
+    if missing_results := expected_set - actual_concs:
         errors.append(
-            "batched eval is missing result files for concurrency: "
-            + ", ".join(str(value) for value in missing_results)
+            _listed("batched eval is missing result files for concurrency: ", missing_results)
         )
-    if unexpected_results:
+    if unexpected_results := actual_concs - expected_set:
         errors.append(
-            "batched eval has unexpected result files for concurrency: "
-            + ", ".join(str(value) for value in unexpected_results)
+            _listed(
+                "batched eval has unexpected result files for concurrency: ", unexpected_results
+            )
         )
     return errors
 
 
-def main() -> int:
-    """Check each eval result file against its score threshold, printing PASS or FAIL per metric.
+def score_lines(
+    path: str,
+    data: object,
+    *,
+    config: dict,
+    prefix: str | None,
+    min_score: float,
+    metric_prefix: str | None,
+) -> tuple[list[str], int]:
+    """Check one result document against its thresholds.
 
-    Returns 0 if all metrics pass, 1 if any fail or none matched.
+    Returns its PASS and FAIL lines and the number of metrics checked.
     """
-    for _stream in (sys.stdout, sys.stderr):
-        with contextlib.suppress(AttributeError, ValueError):
-            _stream.reconfigure(line_buffering=True)
+    match = CONC_SUFFIX_RE.search(Path(path).name)
+    conc_label = f"[conc={match.group(1)}] " if match else ""
+    if isinstance(data, dict) and "integration_error" in data:
+        message = integration_error_message(data["integration_error"])
+        return [f"FAIL: {conc_label}integration failure: {message}"], 0
+    results = data.get("results", {}) if isinstance(data, dict) else None
+    if not isinstance(results, dict):
+        return [
+            f"FAIL: unreadable result file {path}: expected a JSON object with a 'results' mapping"
+        ], 0
+    lines: list[str] = []
+    checked = 0
+    for task, metrics in results.items():
+        invalid_effective, effective = invalid_effective_count(data, task)
+        if invalid_effective:
+            lines.append(f"FAIL: {conc_label}{task} invalid effective sample count: {effective!r}")
+            continue
+        if not isinstance(metrics, dict):
+            lines.append(
+                f"FAIL: {conc_label}{task} malformed result: 'results' entry is not a mapping"
+            )
+            continue
+        min_task_score, source = resolve_threshold(config, prefix, task, min_score)
+        try:
+            prefixes = metric_prefixes(data, task, metric_prefix)
+        except ValueError as exc:
+            lines.append(f"FAIL: {conc_label}{task} malformed result: {exc}")
+            continue
+        for name, val in metrics.items():
+            if not name.startswith(prefixes) or "stderr" in name:
+                continue
+            if not isinstance(val, (int, float)):
+                continue
+            checked += 1
+            label = f"{conc_label}{task} {name}"
+            if isinstance(val, bool) or not math.isfinite(val):
+                lines.append(f"FAIL: {label} = {val} is not a finite number")
+            elif val < min_task_score:
+                lines.append(f"FAIL: {label} = {val:.4f} (< {min_task_score} from {source})")
+            else:
+                lines.append(f"PASS: {label} = {val:.4f} (>= {min_task_score} from {source})")
+    if checked == 0:
+        selector = metric_prefix or "declared task metrics"
+        lines.append(f"FAIL: {conc_label}no metrics matched {selector!r} in {path}")
+    return lines, checked
 
+
+def parse_expected_concs(text: str) -> list[int] | None:
+    """Parse space-separated concurrencies; None unless they are unique positive integers."""
+    try:
+        concs = [int(value) for value in text.split()]
+    except ValueError:
+        return None
+    if not concs or any(value <= 0 for value in concs) or len(set(concs)) != len(concs):
+        return None
+    return concs
+
+
+def _say(line: str) -> None:
+    """Print a FAIL or WARN line to stderr and anything else to stdout."""
+    print(line, file=sys.stderr if line.startswith(("FAIL", "WARN")) else sys.stdout)
+
+
+def _read_result(path: str) -> object:
+    """Load one result file, raising ValueError with the FAIL reason if it is unreadable."""
+    try:
+        with open(path) as fh:
+            return json.load(fh)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"invalid JSON: {exc}") from exc
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ValueError(str(exc)) from exc
+
+
+def _parser() -> argparse.ArgumentParser:
+    """The validate_scores command line."""
     parser = argparse.ArgumentParser(description="Validate eval scores")
     parser.add_argument(
         "--min-score",
@@ -292,23 +356,24 @@ def main() -> int:
         default=None,
         help="Space-separated concurrencies requested by the workflow",
     )
-    args = parser.parse_args()
+    return parser
+
+
+def main() -> int:
+    """Check each eval result file against its score threshold, printing PASS or FAIL per metric.
+
+    Returns 0 if all metrics pass, 1 if any fail or none matched.
+    """
+    for _stream in (sys.stdout, sys.stderr):
+        with contextlib.suppress(AttributeError, ValueError):
+            _stream.reconfigure(line_buffering=True)
+    args = _parser().parse_args()
 
     expected_concs = None
     if args.expected_concs is not None:
-        try:
-            expected_concs = [int(value) for value in args.expected_concs.split()]
-        except ValueError:
-            expected_concs = []
-        if (
-            not expected_concs
-            or any(value <= 0 for value in expected_concs)
-            or len(set(expected_concs)) != len(expected_concs)
-        ):
-            print(
-                "FAIL: expected concurrencies must be unique positive integers",
-                file=sys.stderr,
-            )
+        expected_concs = parse_expected_concs(args.expected_concs)
+        if expected_concs is None:
+            _say("FAIL: expected concurrencies must be unique positive integers")
             return 1
 
     config = {"default": {}, "models": {}}
@@ -322,10 +387,7 @@ def main() -> int:
             config = load_config(thresholds_path)
             print(f"Loaded thresholds from {thresholds_path}")
         except (json.JSONDecodeError, OSError, ValueError) as e:
-            print(
-                f"FAIL: could not load thresholds from {thresholds_path}: {e}",
-                file=sys.stderr,
-            )
+            _say(f"FAIL: could not load thresholds from {thresholds_path}: {e}")
             return 1
 
     prefix = detect_model_prefix(args.meta_env, args.model_prefix)
@@ -336,114 +398,43 @@ def main() -> int:
     else:
         print("Model prefix: <unknown> (using global default thresholds)")
 
-    failed = False
-    checked = 0
-    selector = args.metric_prefix or "declared task metrics"
     result_files = sorted(glob.glob(args.results_glob))
-
-    manifest_errors = validate_batch_manifest(
-        args.meta_env,
-        result_files,
-        expected_concs,
-    )
-    for error in manifest_errors:
-        print(f"FAIL: {error}", file=sys.stderr)
-        failed = True
+    manifest_errors = validate_batch_manifest(args.meta_env, result_files, expected_concs)
+    lines = [f"FAIL: {error}" for error in manifest_errors]
+    for line in lines:
+        _say(line)
     if not manifest_errors:
         try:
             with open(args.meta_env) as f:
                 if "eval_concs" in json.load(f):
                     print("PASS: batched eval produced every requested concurrency")
         except (json.JSONDecodeError, OSError) as exc:
-            print(
-                f"WARN: could not inspect eval metadata for batched concurrency status: {exc}",
-                file=sys.stderr,
-            )
+            _say(f"WARN: could not inspect eval metadata for batched concurrency status: {exc}")
 
-    for f in result_files:
-        match = CONC_SUFFIX_RE.search(Path(f).name)
-        conc_label = f"[conc={match.group(1)}] " if match else ""
+    checked = 0
+    for path in result_files:
         try:
-            with open(f) as fh:
-                data = json.load(fh)
-        except json.JSONDecodeError as exc:
-            print(f"FAIL: unreadable result file {f}: invalid JSON: {exc}", file=sys.stderr)
-            failed = True
-            continue
-        except (OSError, UnicodeDecodeError) as exc:
-            print(f"FAIL: unreadable result file {f}: {exc}", file=sys.stderr)
-            failed = True
-            continue
-        if isinstance(data, dict) and "integration_error" in data:
-            print(
-                f"FAIL: {conc_label}integration failure: "
-                f"{integration_error_message(data['integration_error'])}",
-                file=sys.stderr,
+            data = _read_result(path)
+        except ValueError as exc:
+            file_lines, file_checked = [f"FAIL: unreadable result file {path}: {exc}"], 0
+        else:
+            file_lines, file_checked = score_lines(
+                path,
+                data,
+                config=config,
+                prefix=prefix,
+                min_score=args.min_score,
+                metric_prefix=args.metric_prefix,
             )
-            failed = True
-            continue
-        results = data.get("results", {}) if isinstance(data, dict) else None
-        if not isinstance(results, dict):
-            print(
-                f"FAIL: unreadable result file {f}: "
-                "expected a JSON object with a 'results' mapping",
-                file=sys.stderr,
-            )
-            failed = True
-            continue
-        file_checked = checked
-        for task, metrics in results.items():
-            invalid_effective, effective = invalid_effective_count(data, task)
-            if invalid_effective:
-                print(
-                    f"FAIL: {conc_label}{task} invalid effective sample count: {effective!r}",
-                    file=sys.stderr,
-                )
-                failed = True
-                continue
-            if not isinstance(metrics, dict):
-                print(
-                    f"FAIL: {conc_label}{task} malformed result: 'results' entry is not a mapping",
-                    file=sys.stderr,
-                )
-                failed = True
-                continue
-            min_score, source = resolve_threshold(config, prefix, task, args.min_score)
-            try:
-                prefixes = metric_prefixes(data, task, args.metric_prefix)
-            except ValueError as exc:
-                print(f"FAIL: {conc_label}{task} malformed result: {exc}", file=sys.stderr)
-                failed = True
-                continue
-            for name, val in metrics.items():
-                if not name.startswith(prefixes) or "stderr" in name:
-                    continue
-                if not isinstance(val, (int, float)):
-                    continue
-                checked += 1
-                if isinstance(val, bool) or not math.isfinite(val):
-                    print(
-                        f"FAIL: {conc_label}{task} {name} = {val} is not a finite number",
-                        file=sys.stderr,
-                    )
-                    failed = True
-                elif val < min_score:
-                    print(
-                        f"FAIL: {conc_label}{task} {name} = {val:.4f} (< {min_score} from {source})",
-                        file=sys.stderr,
-                    )
-                    failed = True
-                else:
-                    print(
-                        f"PASS: {conc_label}{task} {name} = {val:.4f} (>= {min_score} from {source})"
-                    )
-        if checked == file_checked:
-            print(f"FAIL: {conc_label}no metrics matched {selector!r} in {f}", file=sys.stderr)
-            failed = True
+        for line in file_lines:
+            _say(line)
+        lines += file_lines
+        checked += file_checked
 
     if checked == 0:
-        print(f"WARN: no metrics matched {selector!r}", file=sys.stderr)
-
+        selector = args.metric_prefix or "declared task metrics"
+        _say(f"WARN: no metrics matched {selector!r}")
+    failed = any(line.startswith("FAIL") for line in lines)
     return 1 if (failed or checked == 0) else 0
 
 

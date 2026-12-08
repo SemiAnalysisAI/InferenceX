@@ -13,12 +13,12 @@ import subprocess
 import sys
 import urllib.parse
 import urllib.request
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from importlib.metadata import distribution, distributions
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, Protocol
+from typing import Any
 
 TASK_NAME = "bfcl_smoke"
 NATIVE_REPORT_FILENAME = "bfcl_report.json"
@@ -62,9 +62,15 @@ SMOKE_CASE_IDS: Mapping[str, tuple[str, ...]] = MappingProxyType(
 )
 EXPECTED_SAMPLE_COUNT = sum(len(case_ids) for case_ids in SMOKE_CASE_IDS.values())
 
+UpstreamRunner = Callable[..., None]
+"""Runs BFCL generation and evaluation; called with model, project_root, base_url, api_key and
+num_threads keywords."""
+
 
 @dataclass(frozen=True)
 class SuiteSpec:
+    """One BFCL suite: what it generates, what it must score, and how it runs."""
+
     name: str
     generation_categories: tuple[str, ...]
     expected_leaf_counts: tuple[tuple[str, int], ...]
@@ -72,6 +78,16 @@ class SuiteSpec:
     default_num_threads: int
     threshold: float
     category_limits: tuple[tuple[str, int], ...] = ()
+    case_ids: Mapping[str, tuple[str, ...]] | None = None
+    """Fixed case IDs per category; None selects them from the pinned BFCL dataset."""
+    task_prefix: str | None = None
+    """Prefix of the projected per-category task names; None uses the suite name."""
+    bounded_transport: bool = True
+    """Bound the stock OpenAI handler's request timeout and retries."""
+    step_limit: int | None = None
+    """BFCL's multi-turn step limit; None keeps the upstream default."""
+    aggregates: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    """Extra projected tasks, each pooling the counts of its leaf categories."""
 
     @property
     def leaf_categories(self) -> tuple[str, ...]:
@@ -85,9 +101,7 @@ class SuiteSpec:
 
     def projected_task(self, category: str) -> str:
         """Return the projected lm-eval task name for category."""
-        if self.name == TASK_NAME:
-            return f"bfcl_{category}"
-        return f"{self.name}_{category}"
+        return f"{self.task_prefix or self.name}_{category}"
 
 
 SMOKE_SUITE = SuiteSpec(
@@ -99,79 +113,50 @@ SMOKE_SUITE = SuiteSpec(
     temperature=0.0,
     default_num_threads=DEFAULT_NUM_THREADS,
     threshold=REQUIRED_SCORE,
+    case_ids=SMOKE_CASE_IDS,
+    task_prefix="bfcl",
+    bounded_transport=False,
+)
+SINGLE_TURN_COUNTS = (
+    ("simple_python", 400),
+    ("multiple", 200),
+    ("parallel", 200),
+    ("parallel_multiple", 200),
+)
+MULTI_TURN_COUNTS = (
+    ("multi_turn_base", 60),
+    ("multi_turn_miss_func", 60),
+    ("multi_turn_miss_param", 60),
+    ("multi_turn_long_context", 60),
 )
 MINIMAX_SUITE = SuiteSpec(
     name="bfcl_vllm_minimax_m3",
-    generation_categories=(
-        "simple_python",
-        "multiple",
-        "parallel",
-        "parallel_multiple",
-    ),
-    expected_leaf_counts=(
-        ("simple_python", 400),
-        ("multiple", 200),
-        ("parallel", 200),
-        ("parallel_multiple", 200),
-    ),
+    generation_categories=tuple(category for category, _ in SINGLE_TURN_COUNTS),
+    expected_leaf_counts=SINGLE_TURN_COUNTS,
     temperature=0.001,
     default_num_threads=8,
     threshold=0.0,
 )
 KIMI_SUITE = SuiteSpec(
     name="bfcl_vllm_kimi",
-    generation_categories=(
-        "simple_python",
-        "multiple",
-        "parallel",
-        "parallel_multiple",
-        "multi_turn",
-    ),
-    expected_leaf_counts=(
-        ("simple_python", 400),
-        ("multiple", 200),
-        ("parallel", 200),
-        ("parallel_multiple", 200),
-        ("multi_turn_base", 60),
-        ("multi_turn_miss_func", 60),
-        ("multi_turn_miss_param", 60),
-        ("multi_turn_long_context", 60),
-    ),
+    generation_categories=(*MINIMAX_SUITE.generation_categories, "multi_turn"),
+    expected_leaf_counts=(*SINGLE_TURN_COUNTS, *MULTI_TURN_COUNTS),
     temperature=0.001,
     default_num_threads=16,
     threshold=0.0,
     category_limits=(("multi_turn", 240),),
+    step_limit=KIMI_MAXIMUM_STEP_LIMIT,
+    aggregates=(("multi_turn", tuple(category for category, _ in MULTI_TURN_COUNTS)),),
 )
 SUITE_SPECS: Mapping[str, SuiteSpec] = MappingProxyType(
-    {
-        suite.name: suite
-        for suite in (
-            SMOKE_SUITE,
-            MINIMAX_SUITE,
-            KIMI_SUITE,
-        )
-    }
+    {suite.name: suite for suite in (SMOKE_SUITE, MINIMAX_SUITE, KIMI_SUITE)}
 )
-
-
-class UpstreamRunner(Protocol):
-    """Injectable boundary around the optional BFCL installation."""
-
-    def __call__(
-        self,
-        *,
-        model: str,
-        project_root: Path,
-        base_url: str,
-        api_key: str,
-        num_threads: int,
-    ) -> None:
-        """Run BFCL generation and evaluation for model against base_url under project_root."""
-        ...
 
 
 @dataclass(frozen=True)
 class CategoryScore:
+    """One category's validated BFCL score file."""
+
     category: str
     case_ids: tuple[str, ...]
     score_file: str
@@ -242,11 +227,44 @@ def _positive_int(value: str) -> int:
     return parsed
 
 
-def _source_details(
+def _error_dict(error: BaseException) -> dict[str, str]:
+    """Return the type name and message of error as a dict."""
+    return {"type": type(error).__name__, "message": str(error)}
+
+
+def _accuracy(scores: Iterable[CategoryScore]) -> tuple[int, int, float]:
+    """Return the pooled (correct count, total count, accuracy) of scores; 0.0 when empty."""
+    scores = list(scores)
+    correct_count = sum(score.correct_count for score in scores)
+    total_count = sum(score.total_count for score in scores)
+    return correct_count, total_count, correct_count / total_count if total_count else 0.0
+
+
+def _diagnostics(
     case_ids_by_category: Mapping[str, tuple[str, ...]],
+    scores: Sequence[CategoryScore] | None = None,
 ) -> dict[str, Any]:
-    """Return the pinned upstream source metadata plus the case IDs selected per category."""
-    return {
+    """Return source metadata and per-category diagnostics.
+
+    Without scores every expected case is listed as failed.
+    """
+    if scores is not None:
+        categories = [score.as_dict() for score in scores]
+    else:
+        categories = [
+            {
+                "category": category,
+                "case_ids": list(case_ids),
+                "score_file": None,
+                "score_header": None,
+                "score_records": [],
+                "case_scores": [
+                    {"id": case_id, "score": 0.0, "correct": False} for case_id in case_ids
+                ],
+            }
+            for category, case_ids in case_ids_by_category.items()
+        ]
+    source = {
         "url": UPSTREAM_SOURCE,
         "repository": UPSTREAM_REPOSITORY,
         "ref": UPSTREAM_REF,
@@ -259,45 +277,7 @@ def _source_details(
             category: list(case_ids) for category, case_ids in case_ids_by_category.items()
         },
     }
-
-
-def _error_dict(error: BaseException) -> dict[str, str]:
-    """Return the type name and message of error as a dict."""
-    return {"type": type(error).__name__, "message": str(error)}
-
-
-def _expected_category_details(
-    case_ids_by_category: Mapping[str, tuple[str, ...]],
-) -> list[dict[str, Any]]:
-    """Return placeholder diagnostics that mark every expected case in each category as failed."""
-    return [
-        {
-            "category": category,
-            "case_ids": list(case_ids),
-            "score_file": None,
-            "score_header": None,
-            "score_records": [],
-            "case_scores": [
-                {"id": case_id, "score": 0.0, "correct": False} for case_id in case_ids
-            ],
-        }
-        for category, case_ids in case_ids_by_category.items()
-    ]
-
-
-def _diagnostics(
-    case_ids_by_category: Mapping[str, tuple[str, ...]],
-    scores: Sequence[CategoryScore] | None = None,
-) -> dict[str, Any]:
-    """Return source metadata and per-category diagnostics, with placeholders if scores is None."""
-    return {
-        "source": _source_details(case_ids_by_category),
-        "categories": (
-            [score.as_dict() for score in scores]
-            if scores is not None
-            else _expected_category_details(case_ids_by_category)
-        ),
-    }
+    return {"source": source, "categories": categories}
 
 
 def _native_report(
@@ -311,9 +291,7 @@ def _native_report(
     integration_error: BaseException | None = None,
 ) -> dict[str, Any]:
     """Build the native BFCL report for model from scores, recording integration_error if given."""
-    correct_count = sum(score.correct_count for score in scores or ())
-    total_count = sum(score.total_count for score in scores or ())
-    accuracy = correct_count / total_count if total_count else 0.0
+    correct_count, total_count, accuracy = _accuracy(scores or ())
     report: dict[str, Any] = {
         "verifier": ADAPTER_NAME,
         "task": suite.name,
@@ -322,10 +300,7 @@ def _native_report(
         "completed": integration_error is None,
         "passed": integration_error is None and accuracy >= suite.threshold,
         "threshold": suite.threshold,
-        "sampling": {
-            "temperature": suite.temperature,
-            "num_threads": num_threads,
-        },
+        "sampling": {"temperature": suite.temperature, "num_threads": num_threads},
         "summary": {
             "accuracy": accuracy,
             "correct_count": correct_count,
@@ -352,63 +327,38 @@ def _compatibility_result(
     Records integration_error in the result when given.
     """
     score_by_category = {score.category: score for score in scores or ()}
-    total_count = sum(score.total_count for score in scores or ())
-    correct_count = sum(score.correct_count for score in scores or ())
-    accuracy = correct_count / total_count if total_count else 0.0
-    task_scores = {suite.name: accuracy}
-    task_samples = {
-        suite.name: {
-            "original": suite.expected_sample_count,
-            "effective": total_count,
-        }
-    }
+    _, total_count, accuracy = _accuracy(scores or ())
+    accuracies = {suite.name: accuracy}
+    samples = {suite.name: {"original": suite.expected_sample_count, "effective": total_count}}
     for category, expected_count in suite.expected_leaf_counts:
-        category_score = score_by_category.get(category)
-        task_name = suite.projected_task(category)
-        task_scores[task_name] = category_score.accuracy if category_score is not None else 0.0
-        task_samples[task_name] = {
-            "original": expected_count,
-            "effective": (category_score.total_count if category_score is not None else 0),
-        }
+        score = score_by_category.get(category)
+        task = suite.projected_task(category)
+        accuracies[task] = score.accuracy if score is not None else 0.0
+        effective = score.total_count if score is not None else 0
+        samples[task] = {"original": expected_count, "effective": effective}
+    expected_counts = dict(suite.expected_leaf_counts)
+    for aggregate, leaves in suite.aggregates:
+        _, pooled_total, pooled_accuracy = _accuracy(
+            score_by_category[leaf] for leaf in leaves if leaf in score_by_category
+        )
+        task = suite.projected_task(aggregate)
+        accuracies[task] = pooled_accuracy
+        original = sum(expected_counts[leaf] for leaf in leaves)
+        samples[task] = {"original": original, "effective": pooled_total}
 
-    if suite is KIMI_SUITE:
-        multi_turn_categories = suite.leaf_categories[-4:]
-        multi_turn_scores = [
-            score_by_category[category]
-            for category in multi_turn_categories
-            if category in score_by_category
-        ]
-        multi_turn_total = sum(score.total_count for score in multi_turn_scores)
-        multi_turn_correct = sum(score.correct_count for score in multi_turn_scores)
-        multi_turn_accuracy = multi_turn_correct / multi_turn_total if multi_turn_total else 0.0
-        aggregate_task = suite.projected_task("multi_turn")
-        task_scores[aggregate_task] = multi_turn_accuracy
-        task_samples[aggregate_task] = {
-            "original": 240,
-            "effective": multi_turn_total,
-        }
-
-    results = {
-        task_name: {
-            "acc,none": task_score,
-            "acc_stderr,none": 0.0,
-        }
-        for task_name, task_score in task_scores.items()
-    }
-    configs = {
-        task_name: {
-            "metric_list": [{"metric": "acc"}],
-            "filter_list": [{"name": "none"}],
-        }
-        for task_name in task_scores
-    }
     result: dict[str, Any] = {
         "result_format": RESULT_FORMAT,
         "eval_adapter": ADAPTER_NAME,
         "model_name": model,
-        "results": results,
-        "configs": configs,
-        "n-samples": task_samples,
+        "results": {
+            task: {"acc,none": task_accuracy, "acc_stderr,none": 0.0}
+            for task, task_accuracy in accuracies.items()
+        },
+        "configs": {
+            task: {"metric_list": [{"metric": "acc"}], "filter_list": [{"name": "none"}]}
+            for task in accuracies
+        },
+        "n-samples": samples,
         "bfcl": _diagnostics(case_ids_by_category, scores),
     }
     if integration_error is not None:
@@ -419,6 +369,30 @@ def _compatibility_result(
 def _write_json(path: Path, value: Mapping[str, Any]) -> None:
     """Write value to path as indented UTF-8 JSON."""
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _write_reports(
+    paths: tuple[Path, Path],
+    *,
+    suite: SuiteSpec,
+    case_ids_by_category: Mapping[str, tuple[str, ...]],
+    model: str,
+    base_url: str | None,
+    num_threads: int,
+    scores: Sequence[CategoryScore] | None,
+    integration_error: BaseException | None = None,
+) -> None:
+    """Write the native report and the compatibility result to their (native, result) paths."""
+    native_path, compatibility_path = paths
+    shared = {
+        "suite": suite,
+        "case_ids_by_category": case_ids_by_category,
+        "model": model,
+        "scores": scores,
+        "integration_error": integration_error,
+    }
+    _write_json(native_path, _native_report(**shared, base_url=base_url, num_threads=num_threads))
+    _write_json(compatibility_path, _compatibility_result(**shared))
 
 
 def _write_upstream_attribution(project_root: Path) -> None:
@@ -477,10 +451,10 @@ def _clear_upstream_modules() -> None:
 
 def _apply_suite_runtime_limits(suite: SuiteSpec) -> None:
     """Apply pinned BFCL limits before importing its model handlers."""
-    if suite is KIMI_SUITE:
+    if suite.step_limit is not None:
         from bfcl_eval.constants import default_prompts as bfcl_prompts
 
-        bfcl_prompts.MAXIMUM_STEP_LIMIT = KIMI_MAXIMUM_STEP_LIMIT
+        bfcl_prompts.MAXIMUM_STEP_LIMIT = suite.step_limit
 
 
 def _bounded_openai_handler(stock_handler: type[Any]) -> type[Any]:
@@ -538,6 +512,13 @@ def _load_dataset_helpers() -> tuple[
     return load_dataset_entry, parse_test_category_argument, sort_key
 
 
+def _placeholder_case_ids(suite: SuiteSpec) -> dict[str, tuple[str, ...]]:
+    """The case IDs a report names before selection: fixed ones, else none per leaf."""
+    if suite.case_ids is not None:
+        return dict(suite.case_ids)
+    return dict.fromkeys(suite.leaf_categories, ())
+
+
 def _build_suite_case_ids(
     suite: SuiteSpec,
 ) -> dict[str, tuple[str, ...]]:
@@ -546,8 +527,8 @@ def _build_suite_case_ids(
     Splits each category limit evenly across its leaves. Raises ValueError on malformed or duplicate
     dataset entries or unexpected counts.
     """
-    if suite is SMOKE_SUITE:
-        return dict(SMOKE_CASE_IDS)
+    if suite.case_ids is not None:
+        return dict(suite.case_ids)
 
     load_dataset_entry, parse_test_category_argument, sort_key = _load_dataset_helpers()
     category_limits = dict(suite.category_limits)
@@ -563,9 +544,8 @@ def _build_suite_case_ids(
             base, extra = divmod(limit, len(leaf_categories))
             quotas = [base + (index < extra) for index in range(len(leaf_categories))]
         for leaf, quota in zip(leaf_categories, quotas, strict=True):
-            entries = by_leaf[leaf][:quota]
             ids: list[str] = []
-            for entry in entries:
+            for entry in by_leaf[leaf][:quota]:
                 if not isinstance(entry, Mapping):
                     raise ValueError(f"{leaf} dataset entry must be a mapping")
                 case_id = entry.get("id")
@@ -583,7 +563,7 @@ def _build_suite_case_ids(
         raise ValueError(
             f"{suite.name} selected leaf counts {actual_counts!r}; expected {expected_counts!r}"
         )
-    return {category: selected_by_leaf[category] for category, _ in suite.expected_leaf_counts}
+    return {category: selected_by_leaf[category] for category in suite.leaf_categories}
 
 
 def _read_selected_suite(
@@ -608,7 +588,7 @@ def _read_selected_suite(
     for suite in SUITE_SPECS.values():
         if shape != suite.expected_leaf_counts:
             continue
-        if suite is SMOKE_SUITE and case_ids_by_category != dict(SMOKE_CASE_IDS):
+        if suite.case_ids is not None and case_ids_by_category != dict(suite.case_ids):
             continue
         return suite, case_ids_by_category
     raise ValueError(f"test-case ID map does not match a supported suite: {shape!r}")
@@ -640,12 +620,9 @@ def _run_upstream(
         OpenAICompletionsHandler,
     )
 
-    handler = (
-        OpenAICompletionsHandler
-        if suite is SMOKE_SUITE
-        else _bounded_openai_handler(OpenAICompletionsHandler)
-    )
-
+    handler = OpenAICompletionsHandler
+    if suite.bounded_transport:
+        handler = _bounded_openai_handler(OpenAICompletionsHandler)
     model_config = ModelConfig(
         model_name=model,
         display_name=f"{model} (FC) (InferenceX)",
@@ -676,12 +653,48 @@ def _run_upstream(
     _validate_generated_results(project_root, case_ids_by_category)
 
     evaluation_kwargs = _function_defaults(evaluate)
-    evaluation_kwargs.update(
-        model=[model],
-        test_category=categories,
-        partial_eval=True,
-    )
+    evaluation_kwargs.update(model=[model], test_category=categories, partial_eval=True)
     evaluate(**evaluation_kwargs)
+
+
+def _single_file(project_root: Path, kind: str, category: str) -> Path:
+    """Return the one BFCL ``kind`` (result or score) file of category under project_root."""
+    matches = sorted(project_root.glob(f"{kind}/**/BFCL_v4_{category}_{kind}.json"))
+    if len(matches) != 1:
+        raise ValueError(f"expected exactly one {category} {kind} file, found {len(matches)}")
+    return matches[0]
+
+
+def _case_records(
+    lines: Iterable[str],
+    *,
+    category: str,
+    kind: str,
+    first_line: int,
+    case_ids: tuple[str, ...],
+) -> Iterator[tuple[str, Mapping[str, Any]]]:
+    """Yield (case id, record) per JSONL line of a BFCL ``kind`` file, numbered from first_line.
+
+    Raises ValueError on a malformed record or a case id that is unexpected or repeated.
+    """
+    seen_ids: set[str] = set()
+    for line_number, line in enumerate(lines, start=first_line):
+        where = f"{category} {kind} record on line {line_number}"
+        try:
+            record = json.loads(line)
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"{where} is malformed JSON") from exc
+        if not isinstance(record, Mapping):
+            raise ValueError(f"{where} must be a JSON object")
+        case_id = record.get("id")
+        if not isinstance(case_id, str) or not case_id:
+            raise ValueError(f"{where} must contain a non-empty string id")
+        if case_id not in case_ids:
+            raise ValueError(f"{category} {kind} file contains unexpected id {case_id}")
+        if case_id in seen_ids:
+            raise ValueError(f"{category} {kind} file contains duplicate id {case_id}")
+        seen_ids.add(case_id)
+        yield case_id, record
 
 
 def _validate_generated_results(
@@ -693,32 +706,11 @@ def _validate_generated_results(
     Raises ValueError on malformed files and RuntimeError if any case hit an inference error.
     """
     for category, case_ids in case_ids_by_category.items():
-        matches = sorted(project_root.glob(f"result/**/BFCL_v4_{category}_result.json"))
-        if len(matches) != 1:
-            raise ValueError(f"expected exactly one {category} result file, found {len(matches)}")
         result_ids: list[str] = []
-        with matches[0].open(encoding="utf-8") as result_file:
-            for line_number, result_line in enumerate(result_file, start=1):
-                try:
-                    record = json.loads(result_line)
-                except json.JSONDecodeError as exc:
-                    raise ValueError(
-                        f"{category} result record on line {line_number} is malformed JSON"
-                    ) from exc
-                if not isinstance(record, Mapping):
-                    raise ValueError(
-                        f"{category} result record on line {line_number} must be a JSON object"
-                    )
-                case_id = record.get("id")
-                if not isinstance(case_id, str) or not case_id:
-                    raise ValueError(
-                        f"{category} result record on line {line_number} "
-                        "must contain a non-empty string id"
-                    )
-                if case_id not in case_ids:
-                    raise ValueError(f"{category} result file contains unexpected id {case_id}")
-                if case_id in result_ids:
-                    raise ValueError(f"{category} result file contains duplicate id {case_id}")
+        with _single_file(project_root, "result", category).open(encoding="utf-8") as lines:
+            for case_id, record in _case_records(
+                lines, category=category, kind="result", first_line=1, case_ids=case_ids
+            ):
                 if "traceback" in record or (
                     isinstance(record.get("result"), str)
                     and record["result"].startswith("Error during inference:")
@@ -778,10 +770,7 @@ def _collect_scores(
     """
     scores: list[CategoryScore] = []
     for category, case_ids in case_ids_by_category.items():
-        matches = sorted(project_root.glob(f"score/**/BFCL_v4_{category}_score.json"))
-        if len(matches) != 1:
-            raise ValueError(f"expected exactly one {category} score file, found {len(matches)}")
-        score_path = matches[0]
+        score_path = _single_file(project_root, "score", category)
         with score_path.open(encoding="utf-8") as score_file:
             first_line = score_file.readline()
             record_lines = list(score_file)
@@ -792,35 +781,14 @@ def _collect_scores(
         except json.JSONDecodeError as exc:
             raise ValueError(f"{category} score header is malformed JSON") from exc
         accuracy, correct_count, total_count = _validate_header(
-            category=category,
-            header=header,
-            expected_count=len(case_ids),
+            category=category, header=header, expected_count=len(case_ids)
         )
-        records: list[dict[str, Any]] = []
-        record_ids: list[str] = []
-        for line_number, record_line in enumerate(record_lines, start=2):
-            try:
-                record = json.loads(record_line)
-            except json.JSONDecodeError as exc:
-                raise ValueError(
-                    f"{category} score record on line {line_number} is malformed JSON"
-                ) from exc
-            if not isinstance(record, Mapping):
-                raise ValueError(
-                    f"{category} score record on line {line_number} must be a JSON object"
-                )
-            case_id = record.get("id")
-            if not isinstance(case_id, str) or not case_id:
-                raise ValueError(
-                    f"{category} score record on line {line_number} "
-                    "must contain a non-empty string id"
-                )
-            if case_id not in case_ids:
-                raise ValueError(f"{category} score file contains unexpected id {case_id}")
-            if case_id in record_ids:
-                raise ValueError(f"{category} score file contains duplicate id {case_id}")
-            record_ids.append(case_id)
-            records.append(dict(record))
+        records = [
+            dict(record)
+            for _, record in _case_records(
+                record_lines, category=category, kind="score", first_line=2, case_ids=case_ids
+            )
+        ]
         expected_failure_count = total_count - correct_count
         if len(records) != expected_failure_count:
             raise ValueError(
@@ -850,31 +818,15 @@ def publish_integration_error(
     suite: SuiteSpec = SMOKE_SUITE,
 ) -> None:
     """Publish required zero-score artifacts without importing BFCL or Typer."""
-    native_path, compatibility_path = _prepare_output_paths(output_dir)
-    case_ids_by_category = (
-        dict(SMOKE_CASE_IDS) if suite is SMOKE_SUITE else dict.fromkeys(suite.leaf_categories, ())
-    )
-    _write_json(
-        native_path,
-        _native_report(
-            suite=suite,
-            case_ids_by_category=case_ids_by_category,
-            model=model,
-            base_url=None,
-            num_threads=suite.default_num_threads,
-            scores=None,
-            integration_error=error,
-        ),
-    )
-    _write_json(
-        compatibility_path,
-        _compatibility_result(
-            suite=suite,
-            case_ids_by_category=case_ids_by_category,
-            model=model,
-            scores=None,
-            integration_error=error,
-        ),
+    _write_reports(
+        _prepare_output_paths(output_dir),
+        suite=suite,
+        case_ids_by_category=_placeholder_case_ids(suite),
+        model=model,
+        base_url=None,
+        num_threads=suite.default_num_threads,
+        scores=None,
+        integration_error=error,
     )
 
 
@@ -890,20 +842,23 @@ def run_evaluation(
     upstream_runner: UpstreamRunner = _run_upstream,
 ) -> bool:
     """Run one immutable BFCL suite and always publish both report formats."""
-    native_path, compatibility_path = _prepare_output_paths(output_dir)
-    selected_case_ids: dict[str, tuple[str, ...]] = (
-        dict(SMOKE_CASE_IDS) if suite is SMOKE_SUITE else dict.fromkeys(suite.leaf_categories, ())
-    )
+    paths = _prepare_output_paths(output_dir)
+    selected_case_ids = _placeholder_case_ids(suite)
     resolved_num_threads = suite.default_num_threads if num_threads is None else num_threads
+    report_model, report_url = model, base_url
+    scores: list[CategoryScore] | None = None
+    error: BaseException | None = None
     try:
         if suite.name not in SUITE_SPECS or SUITE_SPECS[suite.name] is not suite:
             raise ValueError(f"unsupported BFCL suite: {suite.name}")
         normalized_url = _absolute_http_url(base_url)
         normalized_model = _nonempty_string(model)
         normalized_key = _nonempty_string(api_key)
-        if isinstance(resolved_num_threads, bool) or not isinstance(resolved_num_threads, int):
-            raise ValueError("num_threads must be a positive integer")
-        if resolved_num_threads <= 0:
+        if (
+            isinstance(resolved_num_threads, bool)
+            or not isinstance(resolved_num_threads, int)
+            or resolved_num_threads <= 0
+        ):
             raise ValueError("num_threads must be a positive integer")
         if not callable(upstream_runner):
             raise TypeError("upstream_runner must be callable")
@@ -924,48 +879,20 @@ def run_evaluation(
         scores = _collect_scores(bfcl_project_root, selected_case_ids)
         if sum(score.total_count for score in scores) != suite.expected_sample_count:
             raise ValueError(f"{suite.name} evaluated an unexpected total number of cases")
+        report_model, report_url = normalized_model, normalized_url
     except Exception as exc:  # noqa: BLE001
-        _write_json(
-            native_path,
-            _native_report(
-                suite=suite,
-                case_ids_by_category=selected_case_ids,
-                model=model,
-                base_url=base_url,
-                num_threads=resolved_num_threads,
-                scores=None,
-                integration_error=exc,
-            ),
-        )
-        _write_json(
-            compatibility_path,
-            _compatibility_result(
-                suite=suite,
-                case_ids_by_category=selected_case_ids,
-                model=model,
-                scores=None,
-                integration_error=exc,
-            ),
-        )
-        return False
-
-    native = _native_report(
+        scores, error = None, exc
+    _write_reports(
+        paths,
         suite=suite,
         case_ids_by_category=selected_case_ids,
-        model=normalized_model,
-        base_url=normalized_url,
+        model=report_model,
+        base_url=report_url,
         num_threads=resolved_num_threads,
         scores=scores,
+        integration_error=error,
     )
-    compatibility = _compatibility_result(
-        suite=suite,
-        case_ids_by_category=selected_case_ids,
-        model=normalized_model,
-        scores=scores,
-    )
-    _write_json(native_path, native)
-    _write_json(compatibility_path, compatibility)
-    return True
+    return error is None
 
 
 def install_runtime(download_dir: Path, uv: str) -> None:
@@ -1027,11 +954,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--model", type=_nonempty_string)
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--bfcl-project-root", type=Path)
-    parser.add_argument(
-        "--suite",
-        choices=tuple(SUITE_SPECS),
-        default=TASK_NAME,
-    )
+    parser.add_argument("--suite", choices=tuple(SUITE_SPECS), default=TASK_NAME)
     parser.add_argument("--num-threads", type=_positive_int)
     parser.add_argument("--integration-error")
     args = parser.parse_args(argv)
@@ -1044,11 +967,8 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             parser.error(f"the following arguments are required: {', '.join(missing)}")
     elif args.uv is None:
         parser.error("--install-runtime requires --uv")
-    args.num_threads = (
-        SUITE_SPECS[args.suite].default_num_threads
-        if args.num_threads is None
-        else args.num_threads
-    )
+    if args.num_threads is None:
+        args.num_threads = SUITE_SPECS[args.suite].default_num_threads
     return args
 
 
