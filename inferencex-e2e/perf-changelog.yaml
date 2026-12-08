@@ -14128,3 +14128,25 @@
   description:
     - "Update the vLLM image from nightly-1b7ddf0e to nightly-f07ca063."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5449
+
+- config-keys:
+    - kimik3.1-fp4-gb300-dynamo-vllm-agentic-dspark-mooncake-dcp8-disagg
+    - kimik3.1-fp4-gb300-dynamo-vllm-agentic-dspark-mooncake-ep-disagg
+    - kimik3.1-fp4-gb300-dynamo-vllm-agentic-dspark-mooncake-agg
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Move the Kimi-K3.1-Pro GB300 Dynamo+vLLM AgentX configs to vllm/vllm-openai:kimi-k31-cbadf19 (vLLM 0.1.dev26887+gcbadf192e.d20261208) with Dynamo a65403d113 and replace their points with six new ones."
+    - "dcp8-disagg (moonshotai/Kimi-K3.1-Pro): TP8/DCP8 1P5D at concurrency 44 and 36 (12 nodes). The c36 point runs one sequence per decode engine with KV routing and a FCFS router queue (decode_busy_threshold_frac 1e-5)."
+    - "New ep-disagg: PP4 x DEP8 prefill + DEP24 decode at concurrency 1024 (15 nodes, client on its own node) and DEP16 prefill + four TP8/DCP8 decode engines in DP with MegaMoE EP32 at 288 and 352 (12 nodes)."
+    - "agg: TP16/DCP16 at concurrency 1 with 7 draft tokens (4 nodes)."
+    - "Removed: dcp8-disagg 1P5D c104, hybrid 3P1D c448 (two variants) and 2P1D c256; the dep16-disagg and dep32-disagg configs are retired in the next entry."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
+
+- config-keys:
+    - kimik3.1-fp4-gb300-dynamo-vllm-agentic-dspark-mooncake-dep16-disagg
+    - kimik3.1-fp4-gb300-dynamo-vllm-agentic-dspark-mooncake-dep32-disagg
+  retired: true
+  description:
+    - "Retire the Kimi-K3.1-Pro GB300 Dynamo+vLLM dep16-disagg (c352) and dep32-disagg (c960) configs and delete their recipes; the ep-disagg points replace them."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
