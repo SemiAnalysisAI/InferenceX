@@ -65,15 +65,8 @@ def calculate_hardware_success_rates() -> dict[str, dict[str, int]]:
     return success_rates
 
 
-calculate_gpu_success_rates = calculate_hardware_success_rates
-
-
-def print_success_rates(success_rates: dict[str, dict[str, int]] | None) -> None:
+def print_success_rates(success_rates: dict[str, dict[str, int]]) -> None:
     """Pretty print the success rates."""
-    if success_rates is None:
-        print("No data to display")
-        return
-
     print("\n" + "=" * 60)
     print("Hardware Success Rates")
     print("=" * 60)
