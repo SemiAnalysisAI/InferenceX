@@ -453,7 +453,7 @@ jobs:
             require-power: ${{ matrix.config['require-power'] == true }}
             scenario-type: ${{ matrix.config['scenario-type'] || 'fixed-seq-len' }}
             duration: ${{ matrix.config.duration || '3600' }}
-            agentx-fast: ${{ contains(github.event.pull_request.labels.*.name, 'agentx-fast') }}
+            agentx-fast: ${{ contains(github.event.pull_request.labels.*.name, 'agentx-fast') && matrix.config['scenario-type'] == 'agentic-coding' }}
 
     canary-multi-node-sweep:
         needs: canary-select
