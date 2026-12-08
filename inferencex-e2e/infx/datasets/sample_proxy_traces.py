@@ -535,29 +535,7 @@ def find_sessions(
     surviving = [c for c in candidates if c["session_id"] not in excluded_ids]
 
     if args.max_parallel_subagents is not None:
-        surviving_ids = [c["session_id"] for c in surviving]
-        logger.info(
-            "phase 2.5 (max-parallel-subagents <= %d): scanning %d session(s)",
-            args.max_parallel_subagents,
-            len(surviving_ids),
-        )
-        t25 = time.time()
-        peak_by_id: dict[str, int] = {}
-        if surviving_ids:
-            params = {"session_ids": surviving_ids, **scope}
-            for row in _query(conn, SUBAGENT_CONCURRENCY_SQL, params):
-                peak_by_id[row["session_id"]] = row["max_parallel_subagents"]
-        for c in surviving:
-            c["max_parallel_subagents"] = peak_by_id.get(c["session_id"], 0)
-        kept = [c for c in surviving if c["max_parallel_subagents"] <= args.max_parallel_subagents]
-        logger.info(
-            "phase 2.5: %d session(s) survive peak <= %d in %.1fs (dropped %d)",
-            len(kept),
-            args.max_parallel_subagents,
-            time.time() - t25,
-            len(surviving) - len(kept),
-        )
-        surviving = kept
+        surviving = _within_parallel_subagents(conn, surviving, args.max_parallel_subagents, scope)
 
     logger.info(
         "phase 3 (sampling=%s, limit=%s): %d → %d session(s)",
@@ -567,6 +545,35 @@ def find_sessions(
         min(args.limit or len(surviving), len(surviving)),
     )
     return _sort_and_limit(surviving, args)
+
+
+def _within_parallel_subagents(
+    conn: psycopg.Connection, sessions: list[dict], limit: int, scope: dict
+) -> list[dict]:
+    """Record each session's peak concurrent subagent groups; keep those at most ``limit``."""
+    session_ids = [c["session_id"] for c in sessions]
+    logger.info(
+        "phase 2.5 (max-parallel-subagents <= %d): scanning %d session(s)",
+        limit,
+        len(session_ids),
+    )
+    started = time.time()
+    peak_by_id: dict[str, int] = {}
+    if session_ids:
+        params = {"session_ids": session_ids, **scope}
+        for row in _query(conn, SUBAGENT_CONCURRENCY_SQL, params):
+            peak_by_id[row["session_id"]] = row["max_parallel_subagents"]
+    for c in sessions:
+        c["max_parallel_subagents"] = peak_by_id.get(c["session_id"], 0)
+    kept = [c for c in sessions if c["max_parallel_subagents"] <= limit]
+    logger.info(
+        "phase 2.5: %d session(s) survive peak <= %d in %.1fs (dropped %d)",
+        len(kept),
+        limit,
+        time.time() - started,
+        len(sessions) - len(kept),
+    )
+    return kept
 
 
 ONE_SESSION_SUMMARY_SQL = f"""
