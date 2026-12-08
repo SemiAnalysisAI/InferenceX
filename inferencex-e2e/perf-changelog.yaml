@@ -14068,3 +14068,10 @@
   description:
     - "Update the SGLang image from v0.5.23-rocm10-mi30x to sglang-rocm v0.5.23-rocm10-mi30x-20261128."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5286
+
+- config-keys:
+    - glm5.3-fp4-b300-dynamo-sglang-agentic-mtp-disagg
+  scenario-type: [agentic-coding]
+  description:
+    - "Add Dynamo + SGLang multi-node disaggregated AgentX configs for nvidia/GLM-5.3-NVFP4 on B300 with lmsysorg/sglang:nightly-dev-cu13-20261203-daba845f: 1P(TP8)x1D(DEP8) at concurrency 8, 2P(TP1xPP4)x1D(DEP8) at concurrency 16, 32, 64, and 128, and 4P(TP1xPP4)x1D(DEP8) at concurrency 192, pairing trtllm DSA + flashinfer_trtllm/cutedsl NVFP4 MoE with intra-node NVLink one-sided A2A DEP8 decode and a HiCache host tier on prefill (200 GB/rank: 1600GB at c8/32/64/128, disabled at c16, 3200GB at c192) over 16-rail EFA Mooncake KV transfer."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5418
