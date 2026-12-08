@@ -1,10 +1,16 @@
 #!/usr/bin/env bash
 set -eo pipefail
-source /infmax-workspace/benchmarks/check_env.sh
-check_env_vars VLLM_UPSTREAM_PRS
+# srtctl also runs the recipe setup script in the router container (NVIDIA/srt-slurm#678,
+# bfa81cb8a), which has no vLLM; the vLLM workers patch themselves.
+if ! site=$(python3 -c 'import os, vllm; print(os.path.dirname(os.path.dirname(vllm.__file__)))' 2>/dev/null); then
+    echo "vllm-upstream-prs.sh: vllm is not importable here (router container); nothing to do"
+    exit 0
+fi
 patch_dir=/configs/vllm-upstream-prs
-site=$(python3 -c 'import os, vllm; print(os.path.dirname(os.path.dirname(vllm.__file__)))')
-read -r -a prs <<< "$VLLM_UPSTREAM_PRS"
+read -r -a prs <<< "${VLLM_UPSTREAM_PRS:-}"
+if [[ ${#prs[@]} -eq 0 ]]; then
+    echo "vllm-upstream-prs.sh: VLLM_UPSTREAM_PRS is unset or empty; no vLLM PR to apply"
+fi
 for pr in "${prs[@]}"; do
     diff="$patch_dir/$pr.patch"
     [[ -f "$diff" ]] || { echo "No diff for vllm-project/vllm#$pr at $diff" >&2; exit 1; }
