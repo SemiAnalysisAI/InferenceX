@@ -14093,3 +14093,10 @@
   description:
     - "Update the SGLang image from sglang-rocm v0.5.23-rocm10-mi30x-20261128 to v1.0.0-rocm10-mi30x-20261207."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5443
+
+- config-keys:
+    - glm5.3flash-fp4-gb200-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Update SGLang image from v0.5.22-cu130 to v1.0.0-cu130 and pin the Mamba state pool flags to their prior values."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5436
