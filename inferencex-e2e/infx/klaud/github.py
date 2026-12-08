@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+import os
 import re
 import subprocess
 import sys
@@ -18,6 +19,7 @@ from urllib.parse import quote
 from infx import github
 
 MIN_API_BUDGET = 1000
+STATE_ERRORS = (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError)
 
 
 class VerificationError(ValueError):
@@ -94,7 +96,7 @@ def api_budget() -> int | None:
         )
         core = json.loads(result.stdout)["resources"]["core"]
         remaining, limit, reset = int(core["remaining"]), int(core["limit"]), int(core["reset"])
-    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+    except STATE_ERRORS:
         return None
     print(
         f"Klaud GitHub API budget: {remaining} of {limit} requests left, "
@@ -107,6 +109,13 @@ def budget_low() -> bool:
     """Whether gh's token has fewer than MIN_API_BUDGET requests left; unreadable is not low."""
     remaining = api_budget()
     return remaining is not None and remaining < MIN_API_BUDGET
+
+
+def append_step_file(variable: str, text: str) -> None:
+    """Append ``text`` to the Actions step file ``$variable`` names, if the step has one."""
+    if filename := os.environ.get(variable):
+        with open(filename, "a") as output:
+            output.write(text)
 
 
 writes = 0

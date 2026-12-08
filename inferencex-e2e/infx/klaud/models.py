@@ -117,6 +117,7 @@ class Ownership(Contract):
     candidates: list[OwnedCandidate] = Field(max_length=256)
 
 
+BOT = "Klaud-Cold"
 ASSET_REASONS = ("weights-missing", "route-mismatch")
 INFRA_REASONS = ("infra-registry-rate-limit", "infra-hf-rate-limit", "infra-node-fault")
 LIMIT_REASONS = ("cluster-time-limit",)

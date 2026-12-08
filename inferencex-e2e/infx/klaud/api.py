@@ -94,6 +94,57 @@ def fetch(
     ``model``, ``date``, ``benchmark``, ``ids``, ``benchmark_type`` and ``token`` fill the query or auth header where the
     resource takes them. Retries transient failures, then raises ReadError with a fixed code.
     """
+    query = resource_query(
+        resource,
+        model=model,
+        date=date,
+        exact=exact,
+        benchmark=benchmark,
+        ids=ids,
+        benchmark_type=benchmark_type,
+    )
+    url = ENDPOINTS[resource] + ("?" + urllib.parse.urlencode(query) if query else "")
+    headers = request_headers(resource, token)
+    request = urllib.request.Request(url, headers=headers, method="GET")  # noqa: S310
+    open_request = opener or urllib.request.build_opener(NoRedirects()).open
+    for delay in (*RETRY_DELAYS_SECONDS, None):
+        try:
+            with open_request(request, timeout=15) as response:
+                if response.status == 200:
+                    decoded, metadata = response_body(response)
+                    break
+                if not (transient(response.status) and delay is not None):
+                    raise ReadError("http-status-error")
+                sleeper(delay)
+                continue
+        except urllib.error.HTTPError as error:
+            if not (transient(error.code) and delay is not None):
+                raise ReadError(f"http-{error.code}") from None
+        except (urllib.error.URLError, TimeoutError, OSError):
+            if delay is None:
+                raise ReadError("network-error") from None
+        sleeper(delay)
+    payload = response_payload(resource, decoded)
+    return Feed(
+        url=url,
+        retrieved_at=stamp(clock()),
+        sha256=hashlib.sha256(decoded).hexdigest(),
+        payload=payload,
+        headers=metadata,
+    )
+
+
+def resource_query(
+    resource: str,
+    *,
+    model: str | None,
+    date: str | None,
+    exact: bool,
+    benchmark: int | None,
+    ids: list[int] | None,
+    benchmark_type: str | None,
+) -> dict[str, str]:
+    """The query parameters of ``resource``, raising ReadError if one it requires is missing."""
     query = {}
     if resource == "derived-agentic-metrics":
         if not ids:
@@ -115,7 +166,11 @@ def fetch(
             query["exact"] = "true"
     if resource == "workflow-info" and benchmark_type:
         query["benchmarkType"] = benchmark_type
-    url = ENDPOINTS[resource] + ("?" + urllib.parse.urlencode(query) if query else "")
+    return query
+
+
+def request_headers(resource: str, token: str | None) -> dict[str, str]:
+    """The request headers of ``resource``; the private scheduler feed sends ``token``."""
     headers = {"Accept": "application/json", "User-Agent": USER_AGENT}
     if resource == "scheduler":
         if not token or not token.strip():
@@ -123,54 +178,44 @@ def fetch(
         if any(ord(char) < 33 or ord(char) > 126 for char in token.strip()):
             raise ReadError("private-status-key-invalid")
         headers["Authorization"] = "Bearer " + token.strip()
-    request = urllib.request.Request(url, headers=headers, method="GET")  # noqa: S310
-    open_request = opener or urllib.request.build_opener(NoRedirects()).open
-    for attempt in range(len(RETRY_DELAYS_SECONDS) + 1):
+    return headers
+
+
+def transient(status: int) -> bool:
+    """Whether HTTP ``status`` may clear when the request is repeated."""
+    return status in (408, 429) or status >= 500
+
+
+def response_body(response: Any) -> tuple[bytes, dict[str, str]]:
+    """The decoded JSON body of a 200 ``response`` and its cache headers, at most MAX_BYTES."""
+    raw = response.read(MAX_BYTES + 1)
+    if len(raw) > MAX_BYTES:
+        raise ReadError("response-too-large")
+    if "application/json" not in response.headers.get("Content-Type", "").lower():
+        raise ReadError("response-not-json")
+    encoding = response.headers.get("Content-Encoding", "").strip().lower()
+    if encoding == "gzip":
         try:
-            with open_request(request, timeout=15) as response:
-                if response.status != 200:
-                    if (response.status in (408, 429) or response.status >= 500) and attempt < len(
-                        RETRY_DELAYS_SECONDS
-                    ):
-                        sleeper(RETRY_DELAYS_SECONDS[attempt])
-                        continue
-                    raise ReadError("http-status-error")
-                raw = response.read(MAX_BYTES + 1)
-                if len(raw) > MAX_BYTES:
-                    raise ReadError("response-too-large")
-                if "application/json" not in response.headers.get("Content-Type", "").lower():
-                    raise ReadError("response-not-json")
-                encoding = response.headers.get("Content-Encoding", "").strip().lower()
-                if encoding == "gzip":
-                    try:
-                        with gzip.GzipFile(fileobj=io.BytesIO(raw)) as compressed:
-                            decoded = compressed.read(MAX_BYTES + 1)
-                    except (gzip.BadGzipFile, EOFError):
-                        raise ReadError("invalid-content-encoding") from None
-                    if len(decoded) > MAX_BYTES:
-                        raise ReadError("response-too-large")
-                elif encoding in ("", "identity"):
-                    decoded = raw
-                else:
-                    raise ReadError("unsupported-content-encoding")
-                metadata = {
-                    key.lower(): response.headers[key]
-                    for key in ("Age", "Cache-Control", "Date", "ETag")
-                    if key in response.headers
-                }
-            break
-        except urllib.error.HTTPError as error:
-            if (error.code in (408, 429) or error.code >= 500) and attempt < len(
-                RETRY_DELAYS_SECONDS
-            ):
-                sleeper(RETRY_DELAYS_SECONDS[attempt])
-                continue
-            raise ReadError(f"http-{error.code}") from None
-        except (urllib.error.URLError, TimeoutError, OSError):
-            if attempt < len(RETRY_DELAYS_SECONDS):
-                sleeper(RETRY_DELAYS_SECONDS[attempt])
-                continue
-            raise ReadError("network-error") from None
+            with gzip.GzipFile(fileobj=io.BytesIO(raw)) as compressed:
+                decoded = compressed.read(MAX_BYTES + 1)
+        except (gzip.BadGzipFile, EOFError):
+            raise ReadError("invalid-content-encoding") from None
+        if len(decoded) > MAX_BYTES:
+            raise ReadError("response-too-large")
+    elif encoding in ("", "identity"):
+        decoded = raw
+    else:
+        raise ReadError("unsupported-content-encoding")
+    metadata = {
+        key.lower(): response.headers[key]
+        for key in ("Age", "Cache-Control", "Date", "ETag")
+        if key in response.headers
+    }
+    return decoded, metadata
+
+
+def response_payload(resource: str, decoded: bytes) -> Any:
+    """The finite JSON payload of ``resource``, raising ReadError if it is not one it accepts."""
     try:
         payload = json.loads(decoded, parse_constant=reject_nonfinite, parse_float=finite_float)
         if resource == "images" and not isinstance(payload, list):
@@ -189,13 +234,7 @@ def fetch(
         raise
     except ValueError:
         raise ReadError("invalid-response") from None
-    return Feed(
-        url=url,
-        retrieved_at=stamp(clock()),
-        sha256=hashlib.sha256(decoded).hexdigest(),
-        payload=payload,
-        headers=metadata,
-    )
+    return payload
 
 
 def feed_issues(feed: Feed | None, now: datetime, policy: Policy) -> list[str]:

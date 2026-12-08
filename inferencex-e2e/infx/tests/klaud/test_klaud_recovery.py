@@ -9,8 +9,9 @@ import pytest
 from hypothesis import given, settings, strategies as st
 
 from infx.klaud import __main__ as klaud
-from infx.klaud import claims, github, lifecycle, reporting
-from infx.klaud.models import CandidateOutcome, OwnedCandidate, Ownership, identity
+from infx.klaud import abandoned, claims, github, lifecycle, parking, recovery, reporting, schemas
+from infx.klaud import status_labels
+from infx.klaud.models import CandidateOutcome, OwnedCandidate, Ownership, identity, stamp
 from infx.tests.historical_revision import FAMILY
 from infx.tests.klaud.test_klaud_github import (
     CANDIDATE_ID,
@@ -243,7 +244,7 @@ def test_sweep_steps_go_on_past_finished_targets_and_name_a_failed_write(
     monkeypatch.setattr(github, "write", write)
 
     owners = claims.family_owners("example/project")
-    assert lifecycle.sweep_abandoned("example/project", set(), owners, set()) == set()
+    assert abandoned.sweep_abandoned("example/project", set(), owners, set()) == set()
     assert world.released == [(candidate.id, 42)]
     assert attempted == [
         ("POST", "actions/runs/501/cancel"),
@@ -284,7 +285,7 @@ def test_recovery_frees_families_unless_the_sweep_cannot_tell_live_work(
 
     monkeypatch.setattr(github, "items", items)
     monkeypatch.setattr(github, "write", flaky)
-    monkeypatch.setattr(lifecycle, "reconcile", mismatch)
+    monkeypatch.setattr(recovery, "reconcile", mismatch)
 
     recovery_pass(monkeypatch, tmp_path)
 
@@ -333,7 +334,7 @@ def parked_on_live_sweeps(monkeypatch, count):
                 return [{**world.sweep, "id": 900 + n, "pull_requests": [{"number": pull["number"]}]}]
             if path == f"issues/{pull['number']}/comments?per_page=100":
                 return [{"id": 70, "user": {"login": "Klaud-Cold"}, "body": (
-                    lifecycle.park_marker(42, candidate.id, 1) + json.dumps({"runs": [900 + n]})
+                    parking.park_marker(42, candidate.id, 1) + json.dumps({"runs": [900 + n]})
                     + "\n-->\nParked.")}]
         return serve(repository, path, key)
 
@@ -385,7 +386,7 @@ def rerun_comment(world, number, due="2026-10-15T01:00:00Z"):
     failed attempt 1 after ``due``."""
     record = {"runs": [], "rerun": {"run": 9, "attempt": 1, "not-before": due}}
     return {"id": 70 + number, "user": {"login": "Klaud-Cold"}, "body": (
-        lifecycle.park_marker(42, world.session.candidate.id, number) + json.dumps(record)
+        parking.park_marker(42, world.session.candidate.id, number) + json.dumps(record)
         + "\n-->\nParked.")}
 
 
@@ -405,7 +406,7 @@ def test_recovery_reruns_a_parked_infrastructure_failure_once_when_due_then_resu
     assert world.writes == leases == []
     assert "(Infrastructure rerun is waiting for its requested time)" in summary.read_text()
     fresh = lifecycle.Session("example/project", world.session.parent, world.session.candidate)
-    assert lifecycle.status_label(fresh, world.pull) == "klaud-parked"
+    assert status_labels.status_label(fresh, world.pull) == "klaud-parked"
 
     recovery_pass(monkeypatch, tmp_path, now="2026-10-15T01:00:00Z")
     assert world.writes == [rerun]
@@ -436,9 +437,9 @@ def test_a_requested_rerun_waits_for_its_time_and_gives_up_after_a_day(monkeypat
 
     if outcome:
         with pytest.raises(lifecycle.AwaitingRerun, match=outcome):
-            lifecycle.reconcile(world.session, lifecycle.utc(now))
+            recovery.reconcile(world.session, lifecycle.utc(now))
     else:
-        assert lifecycle.reconcile(world.session, lifecycle.utc(now)) is True
+        assert recovery.reconcile(world.session, lifecycle.utc(now)) is True
     rerun = [("POST", "actions/runs/9/rerun-failed-jobs")]
     assert world.writes == (rerun if outcome and outcome.startswith("Reran") else [])
     assert world.finished == ([] if outcome else [UNEXPECTED_ERROR])
@@ -481,7 +482,7 @@ def test_park_records_when_recovery_may_rerun_a_reported_failed_run_and_wakes_it
 
     after = datetime.now(UTC)
     fresh = lifecycle.Session("example/project", world.session.parent, world.session.candidate)
-    record = lifecycle.park_record(fresh, world.pull, 1)
+    record = parking.park_record(fresh, world.pull, 1)
     due = lifecycle.utc(record["rerun"].pop("not-before"))
     assert record == {"runs": [], "rerun": {"run": 9, "attempt": 1}}
     assert before + timedelta(minutes=minutes) <= due <= after + timedelta(minutes=minutes)
@@ -492,7 +493,7 @@ def test_park_records_when_recovery_may_rerun_a_reported_failed_run_and_wakes_it
             "ref": "main",
             "inputs": {
                 "candidate": world.session.candidate.id,
-                "not-before": lifecycle.stamp(due.replace(microsecond=0)),
+                "not-before": stamp(due.replace(microsecond=0)),
             },
         }
     ]
@@ -504,7 +505,7 @@ def test_park_records_when_recovery_may_rerun_a_reported_failed_run_and_wakes_it
     pytest.param(None, 1, ["failure"], True, 9, "Only an ended owned run", id="still-running"),
     pytest.param("success", 1, ["success"], True, 9, "Only an ended owned run", id="nothing-failed"),
     pytest.param("failure", 1, ["failure"], True, 77, "Only an ended owned run", id="not-owned"),
-    pytest.param("failure", lifecycle.MAX_RUN_ATTEMPTS, ["failure"], True, 9,
+    pytest.param("failure", parking.MAX_RUN_ATTEMPTS, ["failure"], True, 9,
                  "Only an ended owned run", id="out-of-attempts"),
     pytest.param("failure", 1, ["failure"], False, 9, "Publish an attempt report", id="unreported"),
 ])  # fmt: skip
@@ -518,7 +519,7 @@ def test_park_refuses_a_rerun_recovery_could_not_make(
     session = lifecycle.Session("example/project", world.session.parent, world.session.candidate)
 
     with pytest.raises(github.VerificationError, match=error):
-        lifecycle.park(session, 1, overdue=False, rerun=(run, lifecycle.utc("2026-10-15T01:00:00Z")))
+        parking.park(session, 1, overdue=False, rerun=(run, lifecycle.utc("2026-10-15T01:00:00Z")))
     assert world.writes == []
 
 
@@ -675,7 +676,7 @@ def test_a_dispatched_resume_run_counts_as_a_running_session_before_its_job_exis
     monkeypatch.setattr(github, "items", items)
 
     # A queued resume run has no candidate job yet, but its session is about to run.
-    assert lifecycle.plan_activity("example/project") == ({queued, ended}, {queued}, {4303})
+    assert recovery.plan_activity("example/project") == ({queued, ended}, {queued}, {4303})
 
 
 def test_a_wake_defers_a_resume_while_another_pass_just_filled_the_last_slot(monkeypatch, tmp_path):
@@ -756,7 +757,7 @@ def test_deferred_resume_records_round_trip_through_their_branch_names(monkeypat
 ])  # fmt: skip
 def test_recover_cli_reconciles_one_well_formed_candidate_or_every_one(monkeypatch, args, target):
     passes = []
-    monkeypatch.setattr(lifecycle, "recover", lambda *args: passes.append(args))
+    monkeypatch.setattr(recovery, "recover", lambda *args: passes.append(args))
     monkeypatch.setattr(sys, "argv", ["klaud", "recover", "--max-sessions", "5", *args])
 
     if target is SystemExit:
@@ -777,7 +778,7 @@ def mark_unstarted(monkeypatch, runs):
         listed = serve(repository, path, key)
         run = path.removeprefix("actions/runs/").partition("/")[0]
         if path.endswith("/jobs?filter=all&per_page=100") and run.isdigit() and int(run) in runs:
-            return [{**job, "steps": [*job["steps"], {"name": lifecycle.UNSTARTED_STEP,
+            return [{**job, "steps": [*job["steps"], {"name": parking.UNSTARTED_STEP,
                                                       "conclusion": "success"}]} for job in listed]
         return listed
 
@@ -793,12 +794,12 @@ def test_a_session_whose_agent_never_used_a_tool_does_not_expire(monkeypatch, un
     mark_unstarted(monkeypatch, unstarted)
     later = lifecycle.utc("2026-10-15T02:00:00Z")
 
-    assert lifecycle.sessions_started(world.session) == EXPIRED
+    assert parking.sessions_started(world.session) == EXPIRED
     if approved:
         with pytest.raises(lifecycle.ResumeSession):
-            lifecycle.reconcile(world.session, later)
+            recovery.reconcile(world.session, later)
     else:
-        assert lifecycle.reconcile(world.session, later) is True
+        assert recovery.reconcile(world.session, later) is True
     assert world.finished == ([] if approved else [UNEXPECTED_ERROR])
 
 
@@ -817,14 +818,14 @@ def test_resumes_back_off_after_sessions_that_ended_without_parking(
     mark_unstarted(monkeypatch, unstarted)
     if parked:
         world.comments.append(park_comment(world, len(sessions)))
-    ended = lifecycle.utc(lifecycle.candidate_jobs(world.session)[-1]["completed_at"])
+    ended = lifecycle.utc(parking.candidate_jobs(world.session)[-1]["completed_at"])
     due = ended + timedelta(minutes=minutes)
 
     if minutes:
         with pytest.raises(lifecycle.PendingCleanup, match="backing off"):
-            lifecycle.reconcile(world.session, due - timedelta(seconds=1))
+            recovery.reconcile(world.session, due - timedelta(seconds=1))
     with pytest.raises(lifecycle.ResumeSession):
-        lifecycle.reconcile(world.session, due)
+        recovery.reconcile(world.session, due)
     assert world.writes == world.finished == []
 
 
@@ -907,11 +908,11 @@ def test_recovery_stops_a_final_sweep_whose_last_two_attempts_never_got_a_runner
     world.listings["actions/runs/9/attempts/1/jobs?per_page=100"] = previous
 
     if starved:
-        assert lifecycle.reconcile(world.session, NOW) is True
+        assert recovery.reconcile(world.session, NOW) is True
         assert world.writes == []
     else:
         with pytest.raises(lifecycle.AwaitingRerun, match="Reran preempted run"):
-            lifecycle.reconcile(world.session, NOW)
+            recovery.reconcile(world.session, NOW)
         assert world.writes == [("POST", "actions/runs/9/rerun-failed-jobs")]
     assert world.finished == ([NO_CAPACITY] if starved else [])
 
@@ -943,10 +944,10 @@ def test_recovery_stops_a_run_still_waiting_for_a_runner_two_days_after_its_atte
     at = lifecycle.utc(now)
 
     if starved:
-        assert lifecycle.check_waiting(world.session, at) is None
-        assert lifecycle.reconcile(world.session, at) is True
+        assert recovery.check_waiting(world.session, at) is None
+        assert recovery.reconcile(world.session, at) is True
     else:
-        for step in (lifecycle.check_waiting, lifecycle.reconcile):
+        for step in (recovery.check_waiting, recovery.reconcile):
             with pytest.raises(lifecycle.PendingCleanup, match="Owned work is still running"):
                 step(world.session, at)
     assert world.finished == ([NO_CAPACITY] if starved else [])
@@ -964,7 +965,7 @@ def test_an_unreadable_final_sweep_listing_keeps_the_session_for_a_later_pass(mo
     monkeypatch.setattr(github, "items", items)
 
     with pytest.raises(lifecycle.PendingCleanup, match="evidence unreadable"):
-        lifecycle.reconcile(world.session, NOW)
+        recovery.reconcile(world.session, NOW)
     assert world.finished == world.writes == []
 
 
@@ -1007,7 +1008,7 @@ def test_recovery_writes_its_outputs_whatever_deleting_a_done_ownership_artifact
         return write(repository, path, method, payload)
 
     monkeypatch.setattr(github, "write", flaky)
-    monkeypatch.setattr(lifecycle, "reconcile", lambda _session, _now: True)
+    monkeypatch.setattr(recovery, "reconcile", lambda _session, _now: True)
 
     _, output = recovery_pass(monkeypatch, tmp_path)
 
@@ -1043,7 +1044,7 @@ def test_recovery_finishes_a_validated_pr_a_maintainer_closed_as_closed_by_maint
     world.comments.append(validated_report(world))
 
     if closer == "maintainer":
-        assert lifecycle.reconcile(world.session, NOW) is True
+        assert recovery.reconcile(world.session, NOW) is True
         assert world.finished == [
             CandidateOutcome(
                 outcome="closed-by-maintainer",
@@ -1055,16 +1056,16 @@ def test_recovery_finishes_a_validated_pr_a_maintainer_closed_as_closed_by_maint
         ]
     else:
         with pytest.raises(github.VerificationError, match="must remain ready for review"):
-            lifecycle.reconcile(world.session, NOW)
+            recovery.reconcile(world.session, NOW)
         assert world.finished == []
 
 
 def attempt_report(world, run, kind, number, chunked=False):
     """A Klaud report of attempt ``kind`` ``number`` on attempt 1 of the world's run ``run``."""
-    record = reporting.Attempt(
+    record = schemas.Attempt(
         kind=kind, number=number, head="c" * 40, image="example/image:next", run_id=run,
-        run_attempt=1, status="failed", change=reporting.Prose(en="Pin the image.", zh="固定镜像。"),
-        next=reporting.Prose(en="Pin the image.", zh="固定镜像。"), benchmarks_expected=1,
+        run_attempt=1, status="failed", change=schemas.Prose(en="Pin the image.", zh="固定镜像。"),
+        next=schemas.Prose(en="Pin the image.", zh="固定镜像。"), benchmarks_expected=1,
         benchmarks_passed=0, evals_expected=0, evals_passed=0, points=[],
     ).model_dump(by_alias=True)
     data = {"record": record, "chunks": [f"run-{run}-1-part-1-{'0' * 16}"]} if chunked else record
@@ -1083,7 +1084,7 @@ def test_recovery_reports_the_repairs_its_session_published(monkeypatch):
         attempt_report(world, 9, "final", 0),
     ])
 
-    assert lifecycle.reconcile(world.session, NOW) is True
+    assert recovery.reconcile(world.session, NOW) is True
     assert world.finished == [CandidateOutcome(
         outcome="validated", phase="final-sweep", pull_request=7, run_ids=[9], repairs_used=2,
     )]
@@ -1185,7 +1186,7 @@ def test_recovery_reports_the_highest_repair_its_session_published(reports):
             for index, ((kind, number), author, chunked) in enumerate(reports)
         )
 
-        assert lifecycle.reconcile(world.session, NOW) is True
+        assert recovery.reconcile(world.session, NOW) is True
 
     repairs = [number for (kind, number), author, _ in reports
                if kind == "repair" and author == "Klaud-Cold"]  # fmt: skip
@@ -1261,9 +1262,9 @@ def test_recovery_stops_a_final_sweep_only_when_its_last_two_attempts_never_got_
         )
         if not starved and preempted:
             with pytest.raises(lifecycle.AwaitingRerun, match="Reran preempted run"):
-                lifecycle.reconcile(world.session, NOW)
+                recovery.reconcile(world.session, NOW)
         else:
-            assert lifecycle.reconcile(world.session, NOW) is True
+            assert recovery.reconcile(world.session, NOW) is True
 
     assert world.finished == (
         [NO_CAPACITY] if starved else [] if preempted
