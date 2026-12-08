@@ -3,9 +3,11 @@ schema: 2
 # The Dynamo 1.7.0 frontend in front of the TileRT P/D stack of disagg-dep-variants.yaml: a
 # separate dynamo-tilert curve with the two points the public tilert 0.2.2 release serves, 32
 # and 64 sequences per decode GPU at five drafts (concurrency 6000 and 10288). The prefill stays
-# the official vLLM image, running as in-process Dynamo workers (python3 -m dynamo.vllm); the
-# TileRT decode registers its front processes with the frontend instead of being routed by the
-# TileRT router.
+# the official vLLM image, running as in-process Dynamo workers through tilert's Dynamo prefill
+# entry (python3 -m tilert.pd_vllm.dynamo_prefill): the entry registers the TileRT connector
+# names with Dynamo's KV-connector registry and then runs Dynamo's vLLM worker unchanged, so
+# neither vLLM nor Dynamo files are modified; the TileRT decode registers its front processes
+# with the frontend instead of being routed by the TileRT router.
 base:
   name: dsv41flash-fp4-gb300-tilert-agentx-dyn
   identity:
@@ -111,9 +113,12 @@ base:
         # The release's connector sends each prompt's KV to the decode over NVLink; vLLM's own
         # SimpleCPUOffloadConnector keeps a lazy CPU DRAM KV tier of 170 GiB per DP rank
         # (340 GiB per worker, 680 GiB per tray).
-        # srt-slurm points the TileRT connector at the decode worker when the job starts:
-        # tilert_host is the IP of the decode worker's first node and tilert_ctrl_port the
-        # control port srt-slurm allocated it, so the recipe sets neither.
+        # srt-slurm starts this prefill through tilert's Dynamo prefill entry, which registers
+        # the TileRT connector names with Dynamo before running Dynamo's vLLM worker unchanged,
+        # and points the connector at the decode worker when the job starts: tilert_host is the
+        # IP of the decode worker's first node, tilert_ctrl_port the control port srt-slurm
+        # allocated it, and tilert_dynamo turns the connector's Dynamo handoff on, so the recipe
+        # sets none of the three.
         kv-transfer-config: '{"kv_connector":"MultiConnector","kv_role":"kv_both","kv_connector_extra_config":{"connectors":[{"kv_connector":"TileRTOfficialConnector","kv_connector_module_path":"tilert.pd_vllm.official_connector","kv_role":"kv_producer","kv_connector_extra_config":{"tilert_model":"dsv41","tilert_max_seq_len":1048576,"tilert_transport":"nvlink"}},{"kv_connector":"SimpleCPUOffloadConnector","kv_role":"kv_both","kv_connector_extra_config":{"cpu_bytes_to_use":182536110080,"lazy_offload":true}}]}}'
     decode:
       engine:
