@@ -70,8 +70,8 @@ def _run(runner_config: Path | None) -> int:
 def _check_power() -> int:
     """Return 1 when the job record in the current directory names a missing power package.
 
-    ``run`` exits 0 for such a job so the workflow uploads its rows before this check runs.
-    An unreadable record passes.
+    ``run`` does not fail on that record alone, so a best-effort point uploads its rows before
+    this check runs. An unreadable record passes.
     """
     try:
         missing = json.loads(Path(JOB_EVENT).read_text()).get("power_missing")

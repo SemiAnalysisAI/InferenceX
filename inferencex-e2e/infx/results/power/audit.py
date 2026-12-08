@@ -92,10 +92,10 @@ def audit_summary(validation: Mapping[str, Any], source: str) -> dict[str, Any]:
 
 
 def power_missing(result: Mapping[str, Any], skipped_reason: str | None = None) -> str | None:
-    """Why a result with an invalid power verdict has no power package, else None.
+    """Why a result with an invalid power verdict has no usable power package, else None.
 
     ``skipped_reason``, the launcher's reason for measuring no power, comes first, then the
-    validation reason that says no package arrived.
+    validation reason that says no package, or one without a manifest, arrived.
     """
     if "power_valid" not in result or result["power_valid"] == 1:
         return None

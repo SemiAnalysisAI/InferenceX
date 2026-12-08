@@ -179,8 +179,8 @@ class JobEvent(_Record):
     batch_queue_s: float | None = None
     launch_path: str | None = None
     power: Power | None = None
-    # Set when a job that measured power left no power package. The launch still succeeds so
-    # the workflow uploads the point's rows, then a later workflow step fails the job.
+    # Set when a job that measured power left no power package. It does not fail the launch,
+    # so a best-effort point uploads its rows; a later workflow step then fails the job.
     power_missing: Literal["power_artifacts_missing"] | None = None
     golden_acceptance_length: float | None = None
     eval_only: bool = False

@@ -293,8 +293,8 @@ def stamp_rows_on_exit(run: SrtRun, pattern: str, **fields: object) -> None:
 def mark_power_missing(run: SrtRun, power_dir: Path) -> None:
     """Record that a job which measured power left no package at ``power_dir``.
 
-    The launch still succeeds, so the workflow uploads the point's rows, which name the
-    missing package; a later workflow step fails the job on this record.
+    The record alone does not fail the launch, so a best-effort point uploads its rows, which
+    name the missing package; a later workflow step fails the job on this record.
     """
     print(f"ERROR: power_artifacts_missing: no {power_dir}", file=sys.stderr, flush=True)
     run.life.event.set(power_missing="power_artifacts_missing")

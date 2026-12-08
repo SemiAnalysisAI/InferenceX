@@ -83,8 +83,8 @@ Eval selection, the `--no-evals` / `--evals-only` / `--all-evals` flags, and cha
 
 | Case | Result |
 | --- | --- |
-| Default | Invalid GPU power records `power_valid: 0` without energy keys, an invalid CPU leg records `cpu_power_valid: 0`, and the result is kept. |
-| `REQUIRE_POWER=1`, any lane | srt-slurm's `telemetry.required` is set, so telemetry that cannot produce publishable artifacts fails the job; invalid GPU power fails the job. |
+| Default | Invalid GPU power records `power_valid: 0` without energy keys, an invalid CPU leg records `cpu_power_valid: 0`, and the result is kept. A job that measured power but left no power package uploads its rows, then fails at the `Fail on a missing power package` step. |
+| `REQUIRE_POWER=1`, any lane | srt-slurm's `telemetry.required` is set, so telemetry that cannot produce publishable artifacts fails the job; invalid GPU power fails the job. A point that cannot measure power (`no_gpu_exporter`, `dedicated_discovery`) fails at launch. |
 | `power: true`, multi-node | srt-slurm's `telemetry.required` is set; on an AgentX point the launcher collects, invalid AgentX power also fails the point. |
 | `cpu-power: true` and power required | An invalid CPU leg fails the job, and missing CPU artifacts count as `cpu_artifacts_missing`. Without `cpu-power` the CPU leg never changes the exit code. |
 | AgentX window mis-wired, for example a result directory outside srt-slurm's log directory | The point fails before the replay on every row, and the cause is logged. |
