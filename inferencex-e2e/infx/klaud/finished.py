@@ -21,8 +21,8 @@ from pathlib import Path
 from . import github
 from .abandoned import owned_activity
 from .github import STATE_ERRORS, VerificationError
-from .lifecycle import BOT, CANDIDATE_ID, COMMITTER
-from .models import REQUEUE_LABEL, Ownership, family_keys, normalized_image, utc
+from .lifecycle import CANDIDATE_ID, COMMITTER
+from .models import BOT, REQUEUE_LABEL, Ownership, family_keys, normalized_image, utc
 from .render import translated
 from .reporting import baseline_from_body
 

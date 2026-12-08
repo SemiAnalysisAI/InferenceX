@@ -10,7 +10,6 @@ agent used a tool may end without parking or finishing.
 from __future__ import annotations
 
 import contextlib
-import json
 import re
 import subprocess
 from datetime import datetime, timedelta
@@ -18,52 +17,31 @@ from typing import NoReturn
 
 from . import github
 from .github import STATE_ERRORS, VerificationError
-from .lifecycle import BOT, AwaitingRerun, PendingCleanup, ResumeSession, Session, terminal
-from .models import (
-    stamp,
-    utc,
+from .lifecycle import (
+    AwaitingRerun,
+    PendingCleanup,
+    ResumeSession,
+    Session,
+    post_comment,
+    terminal,
 )
-from .render import translated
+from .models import BOT, stamp, utc
+from .render import marked, park_text, resume_text, run_links
+from .reporting import bot_comments, comments_path, hidden, newest_marked
 
 RERUN_GRACE_SECONDS = 30 * 60
-
-
 RERUN_GIVE_UP_SECONDS = 24 * 60 * 60
-
-
 NO_CAPACITY_SECONDS = 48 * 60 * 60
-
-
 MAX_RUN_ATTEMPTS = 10
-
-
 MAX_SESSIONS = 12
-
-
 MAX_EXPIRED_SESSIONS = 4
-
-
 RESUME_GIVE_UP_SECONDS = 24 * 60 * 60
-
-
 RESUME_BACKOFF_MINUTES = (10, 30, 90)
-
-
 SESSION_SECONDS = 330 * 60
-
-
 PARK_AFTER_SECONDS = 300 * 60
-
-
 GATE_STEP = "Check whether this session should run"
-
-
 AGENT_STEP = "Let Klaud Cold own the candidate PR"
-
-
 UNSTARTED_STEP = "Record that the agent never used a tool"
-
-
 TIMEOUT_ANNOTATION = "exceeded the maximum execution time"
 
 
@@ -267,15 +245,8 @@ def park_marker(parent: int, candidate: str, number: int) -> str:
 def park_record(session: Session, pull: dict, number: int) -> dict | None:
     """The record of what session ``number`` parked on, or None if it never parked."""
     marker = park_marker(session.parent["id"], session.candidate.id, number)
-    matches = [
-        comment
-        for comment in session.listing(f"issues/{pull['number']}/comments?per_page=100")
-        if comment["user"]["login"] == BOT and comment["body"].startswith(marker)
-    ]
-    if not matches:
-        return None
-    body = max(matches, key=lambda comment: comment["id"])["body"]
-    return json.loads(body[len(marker) :].split("\n-->", 1)[0])
+    comment = newest_marked(session.listing(comments_path(pull)), marker)
+    return None if comment is None else hidden(comment)
 
 
 def parked(session: Session, pull: dict, number: int) -> list[int] | None:
@@ -354,8 +325,7 @@ def park(
     """
     from .reporting import reported_runs
 
-    pulls = session.pulls()
-    pull = pulls[0] if pulls else None
+    pull = session.pull()
     if not resumable(session, pull):
         raise VerificationError("Only an unfinished draft candidate PR can park; finish instead")
     runs = session.runs()
@@ -390,56 +360,19 @@ def park(
         raise VerificationError("Publish an attempt report for every owned run before parking")
     session.refresh(pull)
     repository = session.repository
-    links = ", ".join(
-        f"[{run}](https://github.com/{repository}/actions/runs/{run})" for run in waiting
+    due = f"{utc(rerun[1]):%Y-%m-%d %H:%M} UTC" if request else None
+    text = park_text(
+        number,
+        run_links(repository, waiting),
+        (run_links(repository, [request["run"]]), due) if request else None,
     )
-    if request:
-        link = f"https://github.com/{repository}/actions/runs/{request['run']}"
-        target = f"[{request['run']}]({link})"
-        due = f"{utc(rerun[1]):%Y-%m-%d %H:%M} UTC"
-        text = translated(
-            f"**parked** · Session {number} is waiting for recovery to rerun the failed jobs of "
-            f"{target} after {due}" + (f" and on {links}" if waiting else "") + ". Recovery "
-            "starts the next session once they end.",
-            f"**parked** · 第 {number} 个会话正在等待恢复流程在 {due} 后重跑 {target} 的失败作业"
-            + (f"，并等待 {links}" if waiting else "")
-            + "。运行结束后，恢复流程将启动下一个会话。",
-        )
-    elif waiting:
-        text = translated(
-            f"**parked** · Session {number} is waiting on {links}. Recovery reruns "
-            "preempted runs and starts the next session once they end.",
-            f"**parked** · 第 {number} 个会话正在等待 {links}。恢复流程会重跑被抢占的运行，"
-            "并在运行结束后启动下一个会话。",
-        )
-    else:
-        text = translated(
-            f"**parked** · Session {number} reached its time limit; the next session continues it.",
-            f"**parked** · 第 {number} 个会话已到时限；下一个会话将继续。",
-        )
-    body = (
-        park_marker(session.parent["id"], session.candidate.id, number)
-        + json.dumps({"runs": waiting, **({"rerun": request} if request else {})})
-        + "\n-->\n"
-        + text
-    )
-    previous = [
-        comment
-        for comment in session.listing(f"issues/{pull['number']}/comments?per_page=100")
-        if comment["user"]["login"] == BOT
-        and comment["body"].startswith(
-            park_marker(session.parent["id"], session.candidate.id, number)
-        )
-    ]
+    marker = park_marker(session.parent["id"], session.candidate.id, number)
+    body = marked(marker, {"runs": waiting, **({"rerun": request} if request else {})}, text)
+    previous = newest_marked(session.listing(comments_path(pull)), marker)
     if previous:
-        github.write(
-            repository,
-            f"issues/comments/{max(previous, key=lambda c: c['id'])['id']}",
-            "PATCH",
-            {"body": body},
-        )
+        github.write(repository, f"issues/comments/{previous['id']}", "PATCH", {"body": body})
     else:
-        github.write(repository, f"issues/{pull['number']}/comments", "POST", {"body": body})
+        post_comment(repository, pull["number"], body)
     if request:
         wake_at(session, rerun[1])
     return waiting
@@ -514,12 +447,7 @@ def resume_marker(parent: int, candidate: str, number: int) -> str:
 def granted(session: Session, pull: dict, number: int) -> bool:
     """Whether recovery granted this candidate's session ``number``."""
     marker = resume_marker(session.parent["id"], session.candidate.id, number)
-    return any(
-        comment["user"]["login"] == BOT and comment["body"].startswith(marker)
-        for comment in github.items(
-            session.repository, f"issues/{pull['number']}/comments?per_page=100"
-        )
-    )
+    return bool(bot_comments(github.items(session.repository, comments_path(pull)), marker))
 
 
 def grant(session: Session, pull: dict) -> int:
@@ -536,18 +464,9 @@ def grant(session: Session, pull: dict) -> int:
     if not granted(session, pull, number):
         link = f"https://github.com/{repository}/actions/runs/{parent}"
         body = (
-            resume_marker(parent, session.candidate.id, number)
-            + "\n"
-            + translated(
-                f"**resumed** · The session ended before finishing; session {number} continues "
-                f"it in a new run of [its planner]({link}).",
-                f"**resumed** · 会话未完成即已结束；第 {number} 个会话将在"
-                f"[其规划运行]({link})的新运行中继续。",
-            )
+            resume_marker(parent, session.candidate.id, number) + "\n" + resume_text(number, link)
         )
-        posted = github.write(
-            repository, f"issues/{pull['number']}/comments", "POST", {"body": body}
-        )["id"]
+        posted = post_comment(repository, pull["number"], body)["id"]
     try:
         github.write(
             repository,
@@ -564,9 +483,7 @@ def grant(session: Session, pull: dict) -> int:
         )
     except STATE_ERRORS:
         if posted is not None:
-            with contextlib.suppress(
-                OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError
-            ):
+            with contextlib.suppress(*STATE_ERRORS):
                 github.write(repository, f"issues/comments/{posted}", "DELETE")
         raise
     return number

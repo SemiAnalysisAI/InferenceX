@@ -10,14 +10,11 @@ import base64
 import json
 import re
 import zlib
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from . import github
 from .github import VerificationError
-from .models import (
-    Contract,
-    identity,
-)
+from .models import BOT, Contract, identity
 
 if TYPE_CHECKING:
     from infx.klaud.lifecycle import Session
@@ -36,6 +33,27 @@ from .schemas import (
 )
 
 
+def comments_path(pull: dict) -> str:
+    """The listing of the comments on ``pull``."""
+    return f"issues/{pull['number']}/comments?per_page=100"
+
+
+def bot_comments(comments: list[dict], marker: str) -> list[dict]:
+    """The bot's comments among ``comments`` whose body starts with ``marker``."""
+    return [c for c in comments if c["user"]["login"] == BOT and c["body"].startswith(marker)]
+
+
+def newest_marked(comments: list[dict], marker: str) -> dict | None:
+    """The newest of the bot's comments among ``comments`` that start with ``marker``, or None."""
+    matches = bot_comments(comments, marker)
+    return max(matches, key=lambda comment: comment["id"]) if matches else None
+
+
+def hidden(comment: dict) -> Any:
+    """The JSON record ``comment`` hides between its marker line and ``-->``."""
+    return json.loads(comment["body"].split("\n", 1)[1].split("\n-->", 1)[0])
+
+
 def marker(session: Session, name: str) -> str:
     """Return the comment marker of report ``name`` in ``session``."""
     return f"<!-- klaud-report:{session.parent['id']}:{session.candidate.id}:{name}\n"
@@ -46,11 +64,8 @@ def stored(session: Session, pull: dict, name: str) -> dict | None:
 
     Raises VerificationError if more than one comment matches.
     """
-    matches = [
-        c
-        for c in github.items(session.repository, f"issues/{pull['number']}/comments?per_page=100")
-        if c["user"]["login"] == "Klaud-Cold" and c["body"].startswith(marker(session, name))
-    ]
+    comments = github.items(session.repository, comments_path(pull))
+    matches = bot_comments(comments, marker(session, name))
     if len(matches) > 1:
         raise VerificationError("Ambiguous report comment")
     return matches[0] if matches else None
@@ -66,14 +81,14 @@ def decode[Record: Contract](
 
     Chunks are read from ``pull``, and a missing one raises VerificationError.
     """
-    value = json.loads(comment["body"].split("\n", 1)[1].split("\n-->", 1)[0])
+    value = hidden(comment)
     if "record" in value:
         record = value["record"]
         for name in value["chunks"]:
             chunk = stored(session, pull, name)
             if not chunk:
                 raise VerificationError("Incomplete persisted report")
-            data = json.loads(chunk["body"].split("\n", 1)[1].split("\n-->", 1)[0])
+            data = hidden(chunk)
             for key in ("points", "evals"):
                 record[key].extend(data[key])
         value = record
@@ -84,8 +99,8 @@ def reported_runs(session: Session, pull: dict) -> set[int]:
     """Return the IDs of the owned runs that the session's attempt reports on ``pull`` describe."""
     return {
         int(match[1])
-        for c in github.items(session.repository, f"issues/{pull['number']}/comments?per_page=100")
-        if c["user"]["login"] == "Klaud-Cold"
+        for c in github.items(session.repository, comments_path(pull))
+        if c["user"]["login"] == BOT
         and (
             match := re.fullmatch(r"run-(\d+)-\d+", c["body"].split("\n", 1)[0].rpartition(":")[2])
         )
@@ -97,8 +112,8 @@ def attempt_comments(session: Session, pull: dict) -> list[dict]:
     """Return the comments holding the session's attempt reports on ``pull``."""
     return [
         c
-        for c in github.items(session.repository, f"issues/{pull['number']}/comments?per_page=100")
-        if c["user"]["login"] == "Klaud-Cold"
+        for c in github.items(session.repository, comments_path(pull))
+        if c["user"]["login"] == BOT
         and re.fullmatch(r"run-\d+-\d+", name := c["body"].split("\n", 1)[0].rpartition(":")[2])
         and c["body"].startswith(marker(session, name))
     ]
@@ -113,7 +128,7 @@ def reported_repairs(session: Session, pull: dict | None) -> int:
         return 0
     numbers = [0]
     for comment in attempt_comments(session, pull):
-        value = json.loads(comment["body"].split("\n", 1)[1].split("\n-->", 1)[0])
+        value = hidden(comment)
         record = value.get("record", value)
         if record["kind"] == "repair":
             numbers.append(record["number"])
@@ -125,9 +140,8 @@ def latest_next(session: Session, pull: dict) -> Prose | None:
     attempts = attempt_comments(session, pull)
     if not attempts:
         return None
-    body = max(attempts, key=lambda c: c["id"])["body"]
     try:
-        value = json.loads(body.split("\n", 1)[1].split("\n-->", 1)[0])
+        value = hidden(max(attempts, key=lambda c: c["id"]))
         return Prose.model_validate(value.get("record", value)["next"])
     except (ValueError, KeyError, TypeError, IndexError, AttributeError):
         return None

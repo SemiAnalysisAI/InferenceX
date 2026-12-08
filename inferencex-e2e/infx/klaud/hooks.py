@@ -8,9 +8,49 @@ import os
 import shlex
 from collections import Counter
 from pathlib import Path
+from typing import TYPE_CHECKING
 
+from . import github
 from .github import STATE_ERRORS, VerificationError
 from .models import CandidateOutcome, SessionEnd
+
+if TYPE_CHECKING:
+    from .lifecycle import Session
+
+BASH_CATEGORIES = {
+    **dict.fromkeys(("cd", "env", "bash", "sh"), "shell-wrapper"),
+    **dict.fromkeys(
+        ("cat", "ls", "find", "sed", "awk", "rg", "grep", "head", "tail", "pwd", "wc", "jq"),
+        "file-read-or-filter",
+    ),
+    **dict.fromkeys(("python", "python3", "uv"), "python-or-uv"),
+    "git": "git",
+    "gh": "github-cli",
+}
+TOOLS = frozenset(
+    {
+        "Read",
+        "Glob",
+        "Grep",
+        "Bash",
+        "WebFetch",
+        "WebSearch",
+        "Write",
+        "Edit",
+        "Agent",
+        "Task",
+        "StructuredOutput",
+    }
+)
+TERMINATIONS = frozenset(
+    {
+        "success",
+        "error_max_turns",
+        "error_during_execution",
+        "error_max_budget_usd",
+        "error_max_structured_output_retries",
+    }
+)
 
 
 def denied_bash_category(denial: dict) -> str:
@@ -28,30 +68,9 @@ def denied_bash_category(denial: dict) -> str:
         return "unknown"
     if not words:
         return "unknown"
-    if words[0] in {"cd", "env", "bash", "sh"} or "=" in words[0]:
+    if "=" in words[0]:
         return "shell-wrapper"
-    if words[0] in {
-        "cat",
-        "ls",
-        "find",
-        "sed",
-        "awk",
-        "rg",
-        "grep",
-        "head",
-        "tail",
-        "pwd",
-        "wc",
-        "jq",
-    }:
-        return "file-read-or-filter"
-    if words[0] in {"python", "python3", "uv"}:
-        return "python-or-uv"
-    if words[0] == "git":
-        return "git"
-    if words[0] == "gh":
-        return "github-cli"
-    return "other"
+    return BASH_CATEGORIES.get(words[0], "other")
 
 
 def execution_diagnostics(path: Path) -> dict:
@@ -81,40 +100,22 @@ def execution_diagnostics(path: Path) -> dict:
     denials = result.get("permission_denials", [])
     if not isinstance(denials, list):
         denials = []
-    tools = {
-        "Read",
-        "Glob",
-        "Grep",
-        "Bash",
-        "WebFetch",
-        "WebSearch",
-        "Write",
-        "Edit",
-        "Agent",
-        "Task",
-        "StructuredOutput",
-    }
     denied_tools = Counter(
         denial["tool_name"]
-        if isinstance(denial.get("tool_name"), str) and denial["tool_name"] in tools
+        if isinstance(denial.get("tool_name"), str) and denial["tool_name"] in TOOLS
         else "other"
         for denial in denials
         if isinstance(denial, dict)
     )
-    subtypes = {
-        "success",
-        "error_max_turns",
-        "error_during_execution",
-        "error_max_budget_usd",
-        "error_max_structured_output_retries",
-    }
     subtype = result.get("subtype")
     return {
         "execution-log": "available",
         "result-present": bool(result),
         **metrics,
         "structured-output-present": isinstance(result.get("structured_output"), dict),
-        "termination": subtype if isinstance(subtype, str) and subtype in subtypes else "unknown",
+        "termination": subtype
+        if isinstance(subtype, str) and subtype in TERMINATIONS
+        else "unknown",
         "is-error": result.get("is_error") if type(result.get("is_error")) is bool else None,
         "permission-denials": dict(denied_tools),
         "denied-bash-categories": dict(
@@ -224,63 +225,13 @@ def save_diagnostics(
         "action-outcome": action_outcome,
         **execution_diagnostics(execution_file),
     }
-    failure = None
-    outcome = None
-    parked_runs = None
-    rerun = None
+    outcome = parked_runs = rerun = None
     try:
-        from .lifecycle import current_session
-        from .parking import park_record, resumable
-
-        session = current_session()
-        pulls, runs = session.pulls(), session.runs()
-        diagnostics["observed-session"] = {
-            "pull-request": pulls[0]["number"] if pulls else None,
-            "head": pulls[0]["head"]["sha"] if pulls else None,
-            "runs": [
-                {
-                    "id": run["id"],
-                    "attempt": run["run_attempt"],
-                    "terminal": run["status"] == "completed",
-                }
-                for run in runs
-            ],
-        }
-        receipt = session.report(pulls[0]) if pulls else None
-        if not receipt and pulls and ended_parked(action_outcome) and resumable(session, pulls[0]):
-            record = park_record(session, pulls[0], int(os.environ.get("KLAUD_SESSION") or "1"))
-            if record is not None:
-                parked_runs, rerun = record["runs"], record.get("rerun")
+        session, receipt, parked_runs, rerun = observe_session(diagnostics, action_outcome)
     except STATE_ERRORS:
         failure = "session-state-unavailable"
     else:
-        if receipt:
-            try:
-                outcome = CandidateOutcome.model_validate(receipt["outcome"])
-            except (ValueError, KeyError, TypeError):
-                failure = "receipt-invalid"
-            else:
-                diagnostics["outcome-source"] = "verified-receipt"
-        elif parked_runs is None:
-            evidence = os.environ.get("KLAUD_EVIDENCE")
-            if evidence:
-                try:
-                    outcome = CandidateOutcome.model_validate_json(
-                        (Path(evidence) / "outcome.json").read_text()
-                    )
-                except (OSError, ValueError, TypeError):
-                    outcome = None
-                else:
-                    diagnostics["outcome-source"] = "verified-outcome"
-            if outcome is None:
-                try:
-                    outcome = SessionEnd.model_validate_json(outcome_file.read_text()).outcome
-                except (OSError, ValueError, TypeError):
-                    outcome = None
-                if outcome is None:
-                    failure = "candidate-outcome-unavailable"
-                else:
-                    diagnostics["outcome-source"] = "structured-response"
+        outcome, failure = agent_outcome(diagnostics, receipt, parked_runs, outcome_file)
         if outcome is not None and failure is None:
             try:
                 session.verify(outcome)
@@ -290,19 +241,17 @@ def save_diagnostics(
         diagnostics["session-state"] = "parked"
         diagnostics["parked-runs"] = len(parked_runs)
         diagnostics["candidate-outcome"] = None
-        output.parent.mkdir(parents=True, exist_ok=True)
-        output.write_text(json.dumps(diagnostics, indent=2) + "\n")
-        if filename := os.environ.get("GITHUB_STEP_SUMMARY"):
-            with open(filename, "a") as summary:
-                summary.write(
-                    f"Parked to rerun the failed jobs of run {rerun['run']} after"
-                    f" {rerun['not-before']}; recovery then resumes the candidate. / "
-                    f"已等待：恢复流程将在 {rerun['not-before']} 后重跑运行 {rerun['run']}"
-                    "的失败作业，然后继续该候选。\n"
-                    if rerun
-                    else f"Parked on {len(parked_runs)} owned runs; recovery resumes the"
-                    f" candidate. / 已等待 {len(parked_runs)} 个自有运行；恢复流程将继续该候选。\n"
-                )
+        write_diagnostics(output, diagnostics)
+        github.append_step_file(
+            "GITHUB_STEP_SUMMARY",
+            f"Parked to rerun the failed jobs of run {rerun['run']} after"
+            f" {rerun['not-before']}; recovery then resumes the candidate. / "
+            f"已等待：恢复流程将在 {rerun['not-before']} 后重跑运行 {rerun['run']}"
+            "的失败作业，然后继续该候选。\n"
+            if rerun
+            else f"Parked on {len(parked_runs)} owned runs; recovery resumes the"
+            f" candidate. / 已等待 {len(parked_runs)} 个自有运行；恢复流程将继续该候选。\n",
+        )
         return True
     if failure is not None:
         observed = diagnostics.get("observed-session", {})
@@ -319,25 +268,104 @@ def save_diagnostics(
         diagnostics["outcome-report"] = "available"
         diagnostics["session-state"] = "finished"
     diagnostics["candidate-outcome"] = outcome.model_dump(by_alias=True, exclude_unset=True)
+    write_diagnostics(output, diagnostics)
+    if os.environ.get("GITHUB_STEP_SUMMARY"):
+        github.append_step_file("GITHUB_STEP_SUMMARY", outcome_row(outcome))
+    return outcome.outcome != "no-outcome"
+
+
+def observe_session(
+    diagnostics: dict, action_outcome: str
+) -> tuple[Session, dict | None, list[int] | None, dict | None]:
+    """Read this job's session into ``diagnostics`` and return it, its receipt and any park.
+
+    The park, the runs it waits on and its delayed rerun, counts only when the agent ended
+    cleanly right after parking on its unfinished draft PR without a receipt.
+    """
+    from .lifecycle import current_session
+    from .parking import park_record, resumable
+
+    session = current_session()
+    pulls, runs = session.pulls(), session.runs()
+    diagnostics["observed-session"] = {
+        "pull-request": pulls[0]["number"] if pulls else None,
+        "head": pulls[0]["head"]["sha"] if pulls else None,
+        "runs": [
+            {
+                "id": run["id"],
+                "attempt": run["run_attempt"],
+                "terminal": run["status"] == "completed",
+            }
+            for run in runs
+        ],
+    }
+    receipt = session.report(pulls[0]) if pulls else None
+    if not receipt and pulls and ended_parked(action_outcome) and resumable(session, pulls[0]):
+        record = park_record(session, pulls[0], int(os.environ.get("KLAUD_SESSION") or "1"))
+        if record is not None:
+            return session, receipt, record["runs"], record.get("rerun")
+    return session, receipt, None, None
+
+
+def agent_outcome(
+    diagnostics: dict, receipt: dict | None, parked_runs: list[int] | None, outcome_file: Path
+) -> tuple[CandidateOutcome | None, str | None]:
+    """Return the session's claimed outcome and why it is unavailable, noting its source.
+
+    A receipt wins; a parked session has none; otherwise the evidence outcome, then the agent's
+    structured response in ``outcome_file``.
+    """
+    if receipt:
+        try:
+            outcome = CandidateOutcome.model_validate(receipt["outcome"])
+        except (ValueError, KeyError, TypeError):
+            return None, "receipt-invalid"
+        diagnostics["outcome-source"] = "verified-receipt"
+        return outcome, None
+    if parked_runs is not None:
+        return None, None
+    if evidence := os.environ.get("KLAUD_EVIDENCE"):
+        try:
+            outcome = CandidateOutcome.model_validate_json(
+                (Path(evidence) / "outcome.json").read_text()
+            )
+        except (OSError, ValueError, TypeError):
+            pass
+        else:
+            diagnostics["outcome-source"] = "verified-outcome"
+            return outcome, None
+    try:
+        outcome = SessionEnd.model_validate_json(outcome_file.read_text()).outcome
+    except (OSError, ValueError, TypeError):
+        outcome = None
+    if outcome is None:
+        return None, "candidate-outcome-unavailable"
+    diagnostics["outcome-source"] = "structured-response"
+    return outcome, None
+
+
+def write_diagnostics(output: Path, diagnostics: dict) -> None:
+    """Write ``diagnostics`` as indented JSON to ``output``."""
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(diagnostics, indent=2) + "\n")
-    if filename := os.environ.get("GITHUB_STEP_SUMMARY"):
-        repository = os.environ["GITHUB_REPOSITORY"]
-        prefix = f"https://github.com/{repository}"
-        pr = (
-            f"[#{outcome.pull_request}]({prefix}/pull/{outcome.pull_request})"
-            if outcome.pull_request
-            else "—"
-        )
-        runs = ", ".join(f"[{run}]({prefix}/actions/runs/{run})" for run in outcome.run_ids) or "—"
-        repairs = (
-            str(outcome.repairs_used) if outcome.repairs_used is not None else "unknown / 未知"
-        )
-        reason = outcome.reason_code or "—"
-        with open(filename, "a") as summary:
-            summary.write(
-                "| Outcome / 结果 | Phase / 阶段 | Reason / 原因 | PR | Repairs / 修复 | Runs / 运行 |\n"
-                "| --- | --- | --- | --- | --- | --- |\n"
-                f"| {outcome.outcome} | {outcome.phase} | {reason} | {pr} | {repairs} | {runs} |\n"
-            )
-    return outcome.outcome != "no-outcome"
+
+
+def outcome_row(outcome: CandidateOutcome) -> str:
+    """The bilingual Markdown table of ``outcome`` for the job summary."""
+    from .render import run_links
+
+    repository = os.environ["GITHUB_REPOSITORY"]
+    prefix = f"https://github.com/{repository}"
+    pr = (
+        f"[#{outcome.pull_request}]({prefix}/pull/{outcome.pull_request})"
+        if outcome.pull_request
+        else "—"
+    )
+    runs = run_links(repository, outcome.run_ids) or "—"
+    repairs = str(outcome.repairs_used) if outcome.repairs_used is not None else "unknown / 未知"
+    return (
+        "| Outcome / 结果 | Phase / 阶段 | Reason / 原因 | PR | Repairs / 修复 | Runs / 运行 |\n"
+        "| --- | --- | --- | --- | --- | --- |\n"
+        f"| {outcome.outcome} | {outcome.phase} | {outcome.reason_code or '—'} | {pr} | {repairs}"
+        f" | {runs} |\n"
+    )

@@ -273,9 +273,7 @@ def run_resume_check(_args: argparse.Namespace, _parser: argparse.ArgumentParser
     github.api_budget()
     outputs = "".join(f"{key}={str(value).lower()}\n" for key, value in resume_check().items())
     print(outputs, end="")
-    if filename := os.environ.get("GITHUB_OUTPUT"):
-        with open(filename, "a") as output:
-            output.write(outputs)
+    github.append_step_file("GITHUB_OUTPUT", outputs)
     return 0
 
 
@@ -428,9 +426,7 @@ def main() -> int:
         if args.command == "plan":
             message = f"Klaud Cold preparation failed: {error}"
             print(f"::error::{message}")
-            if filename := os.environ.get("GITHUB_STEP_SUMMARY"):
-                with open(filename, "a") as output:
-                    output.write(message + "\n")
+            github.append_step_file("GITHUB_STEP_SUMMARY", message + "\n")
         return 1
     except STATE_ERRORS as error:
         print(f"::error::Klaud: {failure_reason(error, args.command)}.")

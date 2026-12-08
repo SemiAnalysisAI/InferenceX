@@ -101,7 +101,8 @@ def recent_candidate_outcomes(repository: str, cooldown_hours: int) -> History:
     downloaded once. An unreadable run or artifact listing raises ReadError, since planning
     without the holds would retry held candidates.
     """
-    from .lifecycle import BOT, WAKE_TITLE, WAVE_HOURS, resume_parent
+    from .lifecycle import WAKE_TITLE, WAVE_HOURS, resume_parent
+    from .models import BOT
     from .parking import MAX_SESSIONS
 
     def artifacts(run_id: int) -> list[dict]:
@@ -345,7 +346,7 @@ def maintainer_closed_families(repository: str, now: datetime) -> tuple[set[str]
     the pool and names its candidate among the requeued ones. Closed PRs are read newest-updated
     first until the window ends.
     """
-    from .lifecycle import BOT
+    from .models import BOT
 
     cutoff = now - timedelta(days=MAINTAINER_CLOSE_HOLD_DAYS)
     held = set()

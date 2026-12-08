@@ -352,14 +352,12 @@ def select(
             f" {len(baseline_mismatches)} of them have frozen baseline points"
             " the current family no longer generates."
         )
-    if filename := os.environ.get("GITHUB_STEP_SUMMARY"):
-        with open(filename, "a") as output:
-            output.write(
-                summary
-                + "\n\nSee selection.json and review-diagnostics.json in the klaud-plan artifact.\n"
-            )
-    if filename := os.environ.get("GITHUB_OUTPUT"):
-        with open(filename, "a") as output:
-            output.write(
-                f"selected={str(bool(candidates)).lower()}\ncandidates={json.dumps(candidates)}\n"
-            )
+    github.append_step_file(
+        "GITHUB_STEP_SUMMARY",
+        summary
+        + "\n\nSee selection.json and review-diagnostics.json in the klaud-plan artifact.\n",
+    )
+    github.append_step_file(
+        "GITHUB_OUTPUT",
+        f"selected={str(bool(candidates)).lower()}\ncandidates={json.dumps(candidates)}\n",
+    )

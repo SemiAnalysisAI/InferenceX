@@ -9,11 +9,16 @@ from urllib.parse import urlencode
 
 from . import claims, github
 from .github import STATE_ERRORS
-from .lifecycle import ACTIVE_STATUSES, BOT, CANDIDATE_ID, COMMITTER, terminal
-from .models import (
-    Ownership,
-)
+from .lifecycle import ACTIVE_STATUSES, CANDIDATE_ID, COMMITTER, terminal
+from .models import BOT, Ownership
 from .render import translated
+
+ABANDONED = translated(
+    "**abandoned** · The owning Klaud session ended without cleanup. Closed, with any "
+    "leftover smoke runs cancelled, so a new candidate can take this family.",
+    "**abandoned** · 所属 Klaud 会话已结束但未完成清理。已关闭并取消残留的冒烟运行，"
+    "新的候选可以接手该配置族。",
+)
 
 
 def sweep_failed(action: str, error: Exception) -> None:
@@ -147,35 +152,43 @@ def sweep_abandoned(
             except STATE_ERRORS as error:
                 sweep_failed("release of " + claims.family_name(candidate), error)
     if planners <= {int(os.environ.get("GITHUB_RUN_ID", "0"))}:
-        try:
-            leases = sweep_items(repository, "git/matching-refs/heads/klaud/recovery-")
-        except (OSError, ValueError, subprocess.SubprocessError):
-            leases = []
-        finished: dict[int, bool] = {}
-        for lease in leases:
-            match = re.fullmatch(rf"refs/heads/klaud/recovery-(\d+)-({CANDIDATE_ID})", lease["ref"])
-            if not match or match[2] in live:
-                continue
-            parent = int(match[1])
-            if parent not in finished:
-                try:
-                    finished[parent] = terminal(sweep_read(repository, f"actions/runs/{parent}"))
-                except (OSError, ValueError, subprocess.SubprocessError):
-                    finished[parent] = False
-            if finished[parent]:
-                sweep_write(repository, "git/" + lease["ref"], "DELETE")
+        delete_stale_leases(repository, live)
     for pull in abandoned:
-        comment = translated(
-            "**abandoned** · The owning Klaud session ended without cleanup. Closed, with any "
-            "leftover smoke runs cancelled, so a new candidate can take this family.",
-            "**abandoned** · 所属 Klaud 会话已结束但未完成清理。已关闭并取消残留的冒烟运行，"
-            "新的候选可以接手该配置族。",
-        )
         if sweep_write(
-            repository, f"issues/{pull['number']}/comments", "POST", {"body": comment}
+            repository, f"issues/{pull['number']}/comments", "POST", {"body": ABANDONED}
         ) and sweep_write(repository, f"pulls/{pull['number']}", "PATCH", {"state": "closed"}):
             sweep_write(repository, f"git/refs/heads/{pull['head']['ref']}", "DELETE")
-    open_heads = {pull["head"]["ref"] for pull in pulls}
+    delete_orphan_branches(repository, live, {pull["head"]["ref"] for pull in pulls})
+    return live
+
+
+def delete_stale_leases(repository: str, live: set[str]) -> None:
+    """Delete the recovery leases of candidates not in ``live`` whose planner run has ended."""
+    try:
+        leases = sweep_items(repository, "git/matching-refs/heads/klaud/recovery-")
+    except (OSError, ValueError, subprocess.SubprocessError):
+        leases = []
+    finished: dict[int, bool] = {}
+    for lease in leases:
+        match = re.fullmatch(rf"refs/heads/klaud/recovery-(\d+)-({CANDIDATE_ID})", lease["ref"])
+        if not match or match[2] in live:
+            continue
+        parent = int(match[1])
+        if parent not in finished:
+            try:
+                finished[parent] = terminal(sweep_read(repository, f"actions/runs/{parent}"))
+            except (OSError, ValueError, subprocess.SubprocessError):
+                finished[parent] = False
+        if finished[parent]:
+            sweep_write(repository, "git/" + lease["ref"], "DELETE")
+
+
+def delete_orphan_branches(repository: str, live: set[str], open_heads: set[str]) -> None:
+    """Delete candidate branches outside ``live`` and ``open_heads`` that only Klaud touched.
+
+    That is a branch whose latest PR Klaud opened and closed, or without a PR, whose head the
+    Actions bot committed. A branch whose history cannot be read is kept.
+    """
     try:
         refs = sweep_items(repository, "git/matching-refs/heads/klaud/auto-")
     except (OSError, ValueError, subprocess.SubprocessError):
@@ -202,4 +215,3 @@ def sweep_abandoned(
         except (OSError, ValueError, subprocess.SubprocessError):
             continue
         sweep_write(repository, f"git/refs/heads/{branch}", "DELETE")
-    return live

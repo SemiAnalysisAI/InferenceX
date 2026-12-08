@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import json
 import re
 from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Any
 
-from .schemas import Attempt, Baseline, Evaluation, Point, Values
+from .schemas import Attempt, Baseline, Evaluation, Point, Prose, Values
+
+if TYPE_CHECKING:
+    from .models import CandidateOutcome
 
 
 def number(value: float | None) -> str:
@@ -23,6 +28,90 @@ def delta(old: float | None, new: float | None, comparable: bool = True) -> str:
 def translated(english: str, chinese: str) -> str:
     """Return ``english`` followed by ``chinese`` in a collapsed details block."""
     return english + "\n\n<details>\n<summary>中文</summary>\n\n" + chinese + "\n\n</details>"
+
+
+def run_links(repository: str, runs: list[int]) -> str:
+    """Markdown links to the workflow ``runs`` of ``repository``, separated by commas."""
+    return ", ".join(f"[{run}](https://github.com/{repository}/actions/runs/{run})" for run in runs)
+
+
+def marked(marker: str, record: Any, text: str) -> str:
+    """A comment body that hides ``record`` as JSON after ``marker`` above the visible ``text``."""
+    return marker + json.dumps(record) + "\n-->\n" + text
+
+
+def cleanup_text(outcome: str) -> str:
+    """The visible text of a cleanup request for a session that ended as ``outcome``."""
+    return translated(
+        f"**{outcome}** · Cleanup pending. Stop and confirm owned runs before closing.",
+        f"**{outcome}** · 清理待完成。先停止并确认自有运行结束，再关闭 PR。",
+    )
+
+
+def outcome_text(
+    outcome: CandidateOutcome, repository: str, validated: bool, why: Prose | None
+) -> str:
+    """The visible text of a session's completion report of ``outcome``.
+
+    ``validated`` reports a verified full sweep, and ``why`` gives the reason, if any.
+    """
+    links = run_links(repository, outcome.run_ids) or "—"
+    repairs = outcome.repairs_used if outcome.repairs_used is not None else "unknown"
+    repairs_zh = outcome.repairs_used if outcome.repairs_used is not None else "未知"
+    reason_en = f" · Reason: {outcome.reason_code}" if outcome.reason_code else ""
+    reason_zh = f" · 原因：{outcome.reason_code}" if outcome.reason_code else ""
+    why_en = f"**Reason:** {why.en}  \n" if why else ""
+    why_zh = f"**原因：**{why.zh}  \n" if why else ""
+    if validated:
+        ending = ("Full sweep verified; ready for review.", "完整 sweep 已验证；已就绪，等待审查。")
+    elif outcome.outcome == "closed-by-maintainer":
+        ending = ("PR closed; branch deleted.", "PR 已关闭；分支已删除。")
+    else:
+        ending = ("PR closed; branch deleted for retry.", "PR 已关闭；分支已删除，可重新尝试。")
+    return translated(
+        f"**{outcome.outcome}**{reason_en} · Repairs: {repairs} · Runs: {links}  \n{why_en}"
+        f"All owned runs ended. {ending[0]}",
+        f"**{outcome.outcome}**{reason_zh} · 修复次数：{repairs_zh} · 运行：{links}  \n{why_zh}"
+        f"所有自有运行均已结束。{ending[1]}",
+    )
+
+
+def park_text(number: int, links: str, rerun: tuple[str, str] | None) -> str:
+    """The visible text of session ``number``'s park on the runs ``links`` show.
+
+    ``rerun`` pairs the link of the run whose failed jobs recovery reruns with when it may.
+    """
+    if rerun:
+        target, due = rerun
+        return translated(
+            f"**parked** · Session {number} is waiting for recovery to rerun the failed jobs of "
+            f"{target} after {due}" + (f" and on {links}" if links else "") + ". Recovery "
+            "starts the next session once they end.",
+            f"**parked** · 第 {number} 个会话正在等待恢复流程在 {due} 后重跑 {target} 的失败作业"
+            + (f"，并等待 {links}" if links else "")
+            + "。运行结束后，恢复流程将启动下一个会话。",
+        )
+    if links:
+        return translated(
+            f"**parked** · Session {number} is waiting on {links}. Recovery reruns "
+            "preempted runs and starts the next session once they end.",
+            f"**parked** · 第 {number} 个会话正在等待 {links}。恢复流程会重跑被抢占的运行，"
+            "并在运行结束后启动下一个会话。",
+        )
+    return translated(
+        f"**parked** · Session {number} reached its time limit; the next session continues it.",
+        f"**parked** · 第 {number} 个会话已到时限；下一个会话将继续。",
+    )
+
+
+def resume_text(number: int, planner: str) -> str:
+    """The visible text of the grant of session ``number`` in a new run of ``planner``."""
+    return translated(
+        f"**resumed** · The session ended before finishing; session {number} continues "
+        f"it in a new run of [its planner]({planner}).",
+        f"**resumed** · 会话未完成即已结束；第 {number} 个会话将在"
+        f"[其规划运行]({planner})的新运行中继续。",
+    )
 
 
 def short_label(label: str) -> str:

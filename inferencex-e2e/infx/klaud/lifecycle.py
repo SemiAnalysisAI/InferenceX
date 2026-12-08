@@ -15,29 +15,15 @@ from urllib.parse import urlencode
 
 from . import claims, github
 from .github import VerificationError
-from .models import (
-    LEGACY_OUTCOMES,
-    CandidateOutcome,
-    OwnedCandidate,
-    utc,
-)
-from .render import translated
-from .reporting import latest_next
+from .models import BOT, LEGACY_OUTCOMES, CandidateOutcome, OwnedCandidate, utc
+from .render import cleanup_text, marked, outcome_text
+from .reporting import comments_path, hidden, latest_next, newest_marked
 from .schemas import Prose
 from .validation import verify_sweep
 
-BOT = "Klaud-Cold"
-
-
 COMMITTER = "github-actions[bot]"
-
-
 ACTIVE_STATUSES = ("requested", "waiting", "pending", "queued", "in_progress")
-
-
 CANDIDATE_ID = r"[0-9a-f]{16}-[0-9a-f]{16}"
-
-
 SWEEP_LABELS = {
     "full-sweep-enabled",
     "non-canary-full-sweep-enabled",
@@ -46,11 +32,7 @@ SWEEP_LABELS = {
     "evals-only",
     "agentx-fast",
 }
-
-
 WAVE_HOURS = 4
-
-
 WAKE_TITLE = "Klaud Cold wake"
 
 
@@ -87,6 +69,32 @@ def terminal(run: dict) -> bool:
     return run["status"] == "completed" and bool(run.get("conclusion"))
 
 
+def final_sweeps(runs: list[dict], pull: dict) -> list[dict]:
+    """The PR sweeps among ``runs`` that ran ``pull``'s exact head and were not skipped."""
+    return [
+        run
+        for run in runs
+        if run["event"] == "pull_request"
+        and run["head_sha"] == pull["head"]["sha"]
+        and run["conclusion"] != "skipped"
+    ]
+
+
+def newest(runs: list[dict]) -> dict:
+    """The run created last among ``runs``."""
+    return max(runs, key=lambda run: run["created_at"])
+
+
+def sweep_proof(pull: dict, run: dict) -> dict:
+    """The validation record that ties ``pull``'s head to final sweep ``run``'s attempt."""
+    return {"head": pull["head"]["sha"], "run-id": run["id"], "run-attempt": run["run_attempt"]}
+
+
+def post_comment(repository: str, number: int, body: str) -> dict | None:
+    """Post ``body`` as a comment on PR ``number`` and return GitHub's reply."""
+    return github.write(repository, f"issues/{number}/comments", "POST", {"body": body})
+
+
 class Session:
     def __init__(
         self,
@@ -106,6 +114,7 @@ class Session:
         self.recovering = recovering
         self.branch = f"klaud/auto-{candidate.id}"
         self.marker = f"<!-- klaud-outcome:{parent['id']}:{candidate.id}\n"
+        self.cleanup_marker = f"<!-- klaud-cleanup:{parent['id']}:{candidate.id}\n"
         self.validations = {}
         self.first_attempt_end: datetime | None = None
         self.listings = {} if listings is None else listings
@@ -186,6 +195,11 @@ class Session:
             if pull["user"]["login"] != BOT or pull["head"]["repo"]["full_name"] != self.repository:
                 raise VerificationError("Candidate ownership mismatch")
         return pulls
+
+    def pull(self) -> dict | None:
+        """This candidate's PR, or None without one; see ``pulls``."""
+        pulls = self.pulls()
+        return pulls[0] if pulls else None
 
     def resume_runs(self) -> list[dict]:
         """Recovery's resume runs of this candidate's session, oldest first."""
@@ -333,16 +347,10 @@ class Session:
 
         An outcome name from an older report is renamed to its current name.
         """
-        comments = self.listing(f"issues/{pull['number']}/comments?per_page=100")
-        matches = [
-            comment
-            for comment in comments
-            if comment["user"]["login"] == BOT and comment["body"].startswith(self.marker)
-        ]
-        if not matches:
+        comment = newest_marked(self.listing(comments_path(pull)), self.marker)
+        if comment is None:
             return None
-        body = max(matches, key=lambda c: c["id"])["body"]
-        record = json.loads(body[len(self.marker) :].split("\n-->", 1)[0])
+        record = hidden(comment)
         name = record["outcome"]["outcome"]
         record["outcome"]["outcome"] = LEGACY_OUTCOMES.get(name, name)
         return record
@@ -352,15 +360,10 @@ class Session:
 
         Raises VerificationError if the PR head moved since or the outcome claims validated.
         """
-        marker = self.marker.replace("klaud-outcome:", "klaud-cleanup:")
-        comments = self.listing(f"issues/{pull['number']}/comments?per_page=100")
-        matches = [
-            c for c in comments if c["user"]["login"] == BOT and c["body"].startswith(marker)
-        ]
-        if not matches:
+        comment = newest_marked(self.listing(comments_path(pull)), self.cleanup_marker)
+        if comment is None:
             return None
-        body = max(matches, key=lambda c: c["id"])["body"]
-        record = json.loads(body[len(marker) :].split("\n-->", 1)[0])
+        record = hidden(comment)
         if record["head"] != pull["head"]["sha"]:
             raise VerificationError("PR head changed after cleanup was requested")
         outcome = CandidateOutcome.model_validate(record["outcome"])
@@ -396,8 +399,7 @@ class Session:
         Raises PendingCleanup while owned jobs run and VerificationError on any mismatch. The
         flags relax the report, ready-for-review and deleted-branch checks.
         """
-        pulls = self.pulls()
-        pull = pulls[0] if pulls else None
+        pull = self.pull()
         if pull and pull["merged_at"]:
             raise VerificationError("Maintainer owns the PR")
         runs = self.runs()
@@ -413,31 +415,20 @@ class Session:
             sweep_labels = {label["name"] for label in pull["labels"]} & SWEEP_LABELS
             if sweep_labels != {"full-sweep-fail-fast"}:
                 raise VerificationError("Validated PR has incompatible sweep labels")
-            finals = [
-                run
-                for run in runs
-                if run["event"] == "pull_request"
-                and run["head_sha"] == pull["head"]["sha"]
-                and run["conclusion"] != "skipped"
-            ]
+            finals = final_sweeps(runs, pull)
             if not finals:
                 raise VerificationError("No exact-head final sweep")
-            latest = max(finals, key=lambda run: run["created_at"])
+            latest = newest(finals)
             if latest["conclusion"] != "success":
                 raise VerificationError("Latest exact-head final sweep failed")
             receipt = self.report(pull) if require_report else None
-            proof = {
-                "head": pull["head"]["sha"],
-                "run-id": latest["id"],
-                "run-attempt": latest["run_attempt"],
-            }
-            if receipt and receipt.get("validation") == proof:
+            if receipt and receipt.get("validation") == sweep_proof(pull, latest):
                 inventory = github.artifacts(self.repository, latest["id"])
                 if not any(
                     a["name"] == "klaud-sweep-manifest" and not a["expired"] for a in inventory
                 ):
                     raise VerificationError("Verified sweep artifacts have expired")
-            if not receipt or receipt.get("validation") != proof:
+            else:
                 self.validation(latest)
         else:
             if pull and (
@@ -463,8 +454,7 @@ class Session:
         Others have runs cancelled, the PR closed and the branch deleted. Then the report is
         posted and the family claim released.
         """
-        pulls = self.pulls()
-        pull = pulls[0] if pulls else None
+        pull = self.pull()
         runs = self.runs()
         if pull and pull["merged_at"]:
             raise VerificationError("Merged PR belongs to maintainers")
@@ -478,160 +468,84 @@ class Session:
             self.verify(outcome, require_report=False, require_ready=False)
             from .reporting import publish_final
 
-            final = max(
-                (
-                    run
-                    for run in runs
-                    if run["event"] == "pull_request"
-                    and run["head_sha"] == pull["head"]["sha"]
-                    and run["conclusion"] != "skipped"
-                ),
-                key=lambda run: run["created_at"],
-            )
+            final = newest(final_sweeps(runs, pull))
             publish_final(self, final, self.validation(final))
-            current = self.refresh(pull)
-            if current["draft"]:
+            if self.refresh(pull)["draft"]:
                 subprocess_ready(self.repository, pull["number"], undo=False)
         if outcome.outcome != "validated":
-            if pull and not self.report(pull):
-                self.refresh(pull)
-                if not self.pending(pull):
-                    pending = self.marker.replace("klaud-outcome:", "klaud-cleanup:")
-                    request = {
-                        "head": pull["head"]["sha"],
-                        "outcome": outcome.model_dump(by_alias=True, exclude_unset=True),
-                    }
-                    body = (
-                        pending
-                        + json.dumps(request)
-                        + "\n-->\n"
-                        + translated(
-                            f"**{outcome.outcome}** · Cleanup pending. Stop and confirm owned runs before closing.",
-                            f"**{outcome.outcome}** · 清理待完成。先停止并确认自有运行结束，再关闭 PR。",
-                        )
-                    )
-                    github.write(
-                        self.repository,
-                        f"issues/{pull['number']}/comments",
-                        "POST",
-                        {"body": body},
-                    )
-            for run in runs:
-                if not terminal(run):
-                    self.check_parent()
-                    if pull:
-                        self.refresh(pull)
-                    try:
-                        github.write(self.repository, f"actions/runs/{run['id']}/cancel", "POST")
-                    except (OSError, subprocess.SubprocessError):
-                        if not terminal(github.read(self.repository, f"actions/runs/{run['id']}")):
-                            raise
-            if any(not terminal(run) for run in self.runs()):
-                raise PendingCleanup(
-                    "Cancellation requested; wait for terminal jobs then finish again"
-                )
-            if pull:
-                current = self.refresh(pull)
-                if current["state"] == "open" and not current["draft"]:
-                    subprocess_ready(self.repository, pull["number"])
-                self.refresh(pull)
-                if current["state"] != "closed":
-                    github.write(
-                        self.repository,
-                        f"pulls/{pull['number']}",
-                        "PATCH",
-                        {"state": "closed"},
-                    )
-                self.delete_branch(pull)
+            self.clean_up(pull, runs, outcome)
         outcome = outcome.model_copy(update={"run_ids": sorted(run["id"] for run in self.runs())})
         self.verify(outcome, require_report=False)
         if pull:
-            self.refresh(pull)
-            proof = None
-            if outcome.outcome == "validated":
-                final = max(
-                    (
-                        run
-                        for run in self.runs()
-                        if run["event"] == "pull_request"
-                        and run["head_sha"] == pull["head"]["sha"]
-                        and run["conclusion"] != "skipped"
-                    ),
-                    key=lambda run: run["created_at"],
-                )
-                proof = {
-                    "head": pull["head"]["sha"],
-                    "run-id": final["id"],
-                    "run-attempt": final["run_attempt"],
-                }
-                use = f"/use {final['id']}"
-                if not any(
-                    comment["user"]["login"] == BOT and comment["body"].strip() == use
-                    for comment in self.listing(f"issues/{pull['number']}/comments?per_page=100")
-                ):
-                    github.write(
-                        self.repository,
-                        f"issues/{pull['number']}/comments",
-                        "POST",
-                        {"body": use},
-                    )
-            record = {
-                "head": pull["head"]["sha"],
-                "outcome": outcome.model_dump(by_alias=True, exclude_unset=True),
-                "validation": proof,
-            }
-            if self.report(pull) != record:
-                links = (
-                    ", ".join(
-                        f"[{run}](https://github.com/{self.repository}/actions/runs/{run})"
-                        for run in outcome.run_ids
-                    )
-                    or "—"
-                )
-                repairs = outcome.repairs_used if outcome.repairs_used is not None else "unknown"
-                repairs_zh = outcome.repairs_used if outcome.repairs_used is not None else "未知"
-                reason_en = f" · Reason: {outcome.reason_code}" if outcome.reason_code else ""
-                reason_zh = f" · 原因：{outcome.reason_code}" if outcome.reason_code else ""
-                why = (
-                    Prose(en="Closed by a maintainer.", zh="已由维护者关闭。")
-                    if outcome.outcome == "closed-by-maintainer"
-                    else None
-                    if proof or self.recovering
-                    else latest_next(self, pull)
-                )
-                why_en = f"**Reason:** {why.en}  \n" if why else ""
-                why_zh = f"**原因：**{why.zh}  \n" if why else ""
-                body = (
-                    self.marker
-                    + json.dumps(record)
-                    + "\n-->\n"
-                    + translated(
-                        f"**{outcome.outcome}**{reason_en} · Repairs: {repairs} · Runs: {links}  \n{why_en}All owned runs ended. "
-                        + (
-                            "Full sweep verified; ready for review."
-                            if proof
-                            else "PR closed; branch deleted."
-                            if outcome.outcome == "closed-by-maintainer"
-                            else "PR closed; branch deleted for retry."
-                        ),
-                        f"**{outcome.outcome}**{reason_zh} · 修复次数：{repairs_zh} · 运行：{links}  \n{why_zh}所有自有运行均已结束。"
-                        + (
-                            "完整 sweep 已验证；已就绪，等待审查。"
-                            if proof
-                            else "PR 已关闭；分支已删除。"
-                            if outcome.outcome == "closed-by-maintainer"
-                            else "PR 已关闭；分支已删除，可重新尝试。"
-                        ),
-                    )
-                )
-                github.write(
-                    self.repository,
-                    f"issues/{pull['number']}/comments",
-                    "POST",
-                    {"body": body},
-                )
+            self.post_report(pull, outcome)
         claims.release_family(self.repository, self.candidate, self.parent["id"])
         return outcome
+
+    def clean_up(self, pull: dict | None, runs: list[dict], outcome: CandidateOutcome) -> None:
+        """Request cleanup on ``pull``, cancel live ``runs``, close the PR and delete its branch.
+
+        Raises PendingCleanup until every cancelled run has ended.
+        """
+        if pull and not self.report(pull):
+            self.refresh(pull)
+            if not self.pending(pull):
+                request = {
+                    "head": pull["head"]["sha"],
+                    "outcome": outcome.model_dump(by_alias=True, exclude_unset=True),
+                }
+                body = marked(self.cleanup_marker, request, cleanup_text(outcome.outcome))
+                post_comment(self.repository, pull["number"], body)
+        for run in runs:
+            if not terminal(run):
+                self.check_parent()
+                if pull:
+                    self.refresh(pull)
+                try:
+                    github.write(self.repository, f"actions/runs/{run['id']}/cancel", "POST")
+                except (OSError, subprocess.SubprocessError):
+                    if not terminal(github.read(self.repository, f"actions/runs/{run['id']}")):
+                        raise
+        if any(not terminal(run) for run in self.runs()):
+            raise PendingCleanup("Cancellation requested; wait for terminal jobs then finish again")
+        if pull:
+            current = self.refresh(pull)
+            if current["state"] == "open" and not current["draft"]:
+                subprocess_ready(self.repository, pull["number"])
+            self.refresh(pull)
+            if current["state"] != "closed":
+                github.write(
+                    self.repository, f"pulls/{pull['number']}", "PATCH", {"state": "closed"}
+                )
+            self.delete_branch(pull)
+
+    def post_report(self, pull: dict, outcome: CandidateOutcome) -> None:
+        """Post the completion report of ``outcome`` on ``pull`` unless it is already there.
+
+        A validated outcome first gets its one ``/use <final run ID>`` comment.
+        """
+        self.refresh(pull)
+        proof = None
+        if outcome.outcome == "validated":
+            final = newest(final_sweeps(self.runs(), pull))
+            proof = sweep_proof(pull, final)
+            use = f"/use {final['id']}"
+            if not any(
+                comment["user"]["login"] == BOT and comment["body"].strip() == use
+                for comment in self.listing(comments_path(pull))
+            ):
+                post_comment(self.repository, pull["number"], use)
+        record = {
+            "head": pull["head"]["sha"],
+            "outcome": outcome.model_dump(by_alias=True, exclude_unset=True),
+            "validation": proof,
+        }
+        if self.report(pull) != record:
+            if outcome.outcome == "closed-by-maintainer":
+                why = Prose(en="Closed by a maintainer.", zh="已由维护者关闭。")
+            else:
+                why = None if proof or self.recovering else latest_next(self, pull)
+            text = outcome_text(outcome, self.repository, bool(proof), why)
+            post_comment(self.repository, pull["number"], marked(self.marker, record, text))
 
 
 def subprocess_ready(repository: str, number: int, *, undo: bool = True) -> None:
