@@ -22,7 +22,7 @@ from typing import Any
 
 from infx.bench import env as inputs, proc, speedbench
 from infx.bench.agentic import replay
-from infx.bench.agentic.venv import Runtime, bootstrap
+from infx.bench.agentic.venv import Runtime, reexec
 from infx.bench.env import BenchError, InputError
 
 REQUIRED = (
@@ -93,15 +93,9 @@ def _measure(
     prompts = speedbench.load(dataset)
     if (actual := speedbench.digest(prompts)) != speedbench.PROMPTS_SHA256:
         raise BenchError(f"{dataset} has sha256 {actual}, not {speedbench.PROMPTS_SHA256}")
-    if not runtime.active():
-        print(f"Preparing the AIPerf runtime in {runtime.venv}", flush=True)
-        rc = bootstrap(runtime)
-        if rc:
-            document["error"] = f"creating the AIPerf runtime exited with code {rc}"
-            return rc
-        # The venv interpreter needs the same safe sys.path as this one had.
-        environ = {**env, "PYTHONPATH": proc.pythonpath(), "PYTHONSAFEPATH": "1"}
-        runtime.exec_python(["-m", "infx.bench", "al-gate"], environ)
+    if not runtime.active() and (rc := reexec(runtime, "AIPerf", ["al-gate"], env)):
+        document["error"] = f"creating the AIPerf runtime exited with code {rc}"
+        return rc
 
     # Client venv only: PyYAML for the curves, Python 3.11 for infx.results and infx.srt_slurm.
     from infx.golden_al_distribution import GOLDEN_DIR, load_curve

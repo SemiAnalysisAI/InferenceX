@@ -18,7 +18,7 @@ from infx.bench.agentic.replay import (
     ReplayConfig,
     replay_argv,
 )
-from infx.bench.agentic.venv import Runtime, bootstrap
+from infx.bench.agentic.venv import Runtime, reexec
 
 REQUIRED = (
     "RESULT_DIR",
@@ -157,7 +157,7 @@ def execute(plan: Plan, runtime: Runtime, environ: Mapping[str, str]) -> int:
     argv = replay_argv(cfg, runtime.agentx)
     (plan.result_dir / "benchmark_command.txt").write_text(f"{shlex.join(argv)}\n")
     log = plan.result_dir / "benchmark.log"
-    with proc.DeferSignals() as signals:
+    with proc.RelaySignals() as signals:
         replay_rc = 0 if signals.received else proc.tee(argv, log, env)
     if signals.received:
         return 128 + signals.received
@@ -272,11 +272,6 @@ def main(argv: list[str]) -> int:
     ).parse_args(argv)
     plan = Plan.from_env(os.environ)
     runtime = Runtime.for_job(os.environ)
-    if not runtime.active():
-        print(f"Preparing the AgentX runtime in {runtime.venv}", flush=True)
-        rc = bootstrap(runtime)
-        if rc:
-            return rc
-        environ = {**os.environ, "PYTHONPATH": proc.pythonpath(), "PYTHONSAFEPATH": "1"}
-        runtime.exec_python(["-m", "infx.bench", "agentic", *argv], environ)
+    if not runtime.active() and (rc := reexec(runtime, "AgentX", ["agentic", *argv], os.environ)):
+        return rc
     return execute(plan, runtime, os.environ)

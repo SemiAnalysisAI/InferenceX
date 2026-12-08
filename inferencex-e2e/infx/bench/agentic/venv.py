@@ -91,6 +91,17 @@ def bootstrap(runtime: Runtime) -> int:
     return 0
 
 
+def reexec(runtime: Runtime, name: str, args: Sequence[str], environ: Mapping[str, str]) -> int:
+    """Build ``runtime`` and rerun ``python -m infx.bench <args>`` in it; return a failed build's status."""
+    print(f"Preparing the {name} runtime in {runtime.venv}", flush=True)
+    rc = bootstrap(runtime)
+    if rc == 0:
+        # The venv interpreter needs the same safe sys.path as this one had.
+        environ = {**environ, "PYTHONPATH": proc.pythonpath(), "PYTHONSAFEPATH": "1"}
+        runtime.exec_python(["-m", "infx.bench", *args], environ)
+    return rc
+
+
 def _executable(path: Path) -> bool:
     """Whether ``path`` is a file this process may execute."""
     return path.is_file() and os.access(path, os.X_OK)
