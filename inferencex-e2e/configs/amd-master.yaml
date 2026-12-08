@@ -1237,7 +1237,9 @@ dsv41flash-fp4-mi355x-atom-disagg-agentic-dspark:
     agentic-coding:
     # Store per prefill node against its DRAM share (3 TB x GPUs used / 8): 256 GiB on a 2-GPU node
     # (c1-c256), 512 GiB on a 2-GPU node (c512, c768), 680 GiB on a 2-GPU node (c1280) and
-    # 1 TiB on a 4-GPU node (c2048). Multi-prefill points place one prefill per node.
+    # 1 TiB on a 4-GPU node (c2048). Multi-prefill points place one prefill per node. The recipe
+    # declares the deployment's pool as KV_OFFLOAD_DRAM_SIZE: 256GiB (c1-c256), 1024GiB (c512, c768),
+    # 2040GiB (c1280) and 2048GiB (c2048).
     - search-space:
       - spec-decoding: draft_model
         conc-list: [1]

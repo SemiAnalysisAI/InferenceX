@@ -23,7 +23,7 @@ base:
       prepare-timeout-ms: 1800000
       prepare-workers: 4
       prepare-queue-capacity: 16384
-      health-check-timeout-secs: 30
+      health-check-timeout-secs: 120
       queue-size: 16384
   engine: atom
   roles:
@@ -54,6 +54,7 @@ base:
         ATOM_PD_EARLY_HANDOFF: "0"
         ATOM_DP_IDLE_WHEN_BLOCKED: "1"
         OFFLOAD_LOAD_WORKERS: "1"
+        ATOM_OFFLOAD_PRESTART_LOAD_WAIT_MS: "20"
         # Prefix KV offload to the CPU DRAM Mooncake Store on the prefill node.
         ATOM_KV_OFFLOAD: mooncake_store
         ATOM_KV_OFFLOAD_EXTRA_CONFIG: '{{"mooncake_store.master":"127.0.0.1:26051","mooncake_store.metadata":"http://127.0.0.1:26080/metadata","mooncake_store.protocol":"rdma"}}'
@@ -89,6 +90,7 @@ base:
         max-num-batched-tokens: 16384
         max-num-seqs: 128
         cudagraph-capture-sizes: '[1,2,4,8,16,24,32,48,64,96,128]'
+        api-server-count: 4
     decode:
       nodes: 1
       env:
@@ -115,6 +117,9 @@ base:
         MC_NUM_QP_PER_EP: "1"
         MC_GID_INDEX: "@fabric.rdma-gid-index"
         MC_DISABLE_HIP: "1"
+        # Register memory regions one at a time (the owners register 1 GiB regions).
+        MC_ENABLE_PARALLEL_REG_MR: "0"
+        MC_MAX_CONCURRENT_REG_MR: "1"
       readiness:
         port: 26051
         timeout_seconds: 300
@@ -124,7 +129,7 @@ base:
       command: [python3, /app/ATOM/.github/scripts/atomesh/numa_exec.py, "0", mooncake_client, "--host={node_ip}", --port=26052, --master_server_address=127.0.0.1:26051, --metadata_server=http://127.0.0.1:26080/metadata, --protocol=rdma, "--device_names=rdma0,rdma1,rdma2,rdma3,rdma4,rdma5,rdma6,rdma7", --global_segment_size=137438953472, --local_buffer_size=0, --threads=4]
       env:
         <<: *store_env
-        MC_MAX_MR_SIZE: "68719476736"
+        MC_MAX_MR_SIZE: "1073741824"
         MC_TCP_BIND_ADDRESS: "{node_ip}"
       preamble: ulimit -l unlimited
       readiness:
@@ -159,6 +164,8 @@ base:
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: "atom:"
       TOKENIZERS_PARALLELISM: "false"
       TRANSFORMERS_VERBOSITY: error
+      # Mooncake Store DRAM pool summed over the deployment: 2 x 128 GiB on the prefill node.
+      KV_OFFLOAD_DRAM_SIZE: '256GiB'
 
 # c1: one DEP2 prefill (MegaMoE A8W4) and a TP8 Mono decode serving one sequence; early handoff on.
 override_1p1d_dep2_tp8mono_c1:
@@ -199,14 +206,14 @@ override_1p1d_dep2_dep8mono_c64:
     - <<: *mc_owner
       env:
         <<: *store_env_nonotify
-        MC_MAX_MR_SIZE: "68719476736"
+        MC_MAX_MR_SIZE: "1073741824"
         MC_TCP_BIND_ADDRESS: "{node_ip}"
     - <<: *mc_owner
       name: mc-owner-numa1
       command: [python3, /app/ATOM/.github/scripts/atomesh/numa_exec.py, "1", mooncake_client, "--host={node_ip}", --port=26053, --master_server_address=127.0.0.1:26051, --metadata_server=http://127.0.0.1:26080/metadata, --protocol=rdma, "--device_names=rdma0,rdma1,rdma2,rdma3,rdma4,rdma5,rdma6,rdma7", --global_segment_size=137438953472, --local_buffer_size=0, --threads=4]
       env:
         <<: *store_env_nonotify
-        MC_MAX_MR_SIZE: "68719476736"
+        MC_MAX_MR_SIZE: "1073741824"
         MC_TCP_BIND_ADDRESS: "{node_ip}"
   roles:
     decode:
@@ -257,12 +264,16 @@ override_2p1d_dep2_dep8:
       command: [python3, /app/ATOM/.github/scripts/atomesh/numa_exec.py, "0", mooncake_client, "--host={node_ip}", --port=26052, --master_server_address=127.0.0.1:26051, --metadata_server=http://127.0.0.1:26080/metadata, --protocol=rdma, "--device_names=rdma0,rdma1,rdma2,rdma3,rdma4,rdma5,rdma6,rdma7", --global_segment_size=274877906944, --local_buffer_size=0, --threads=4]
       env: &owner_env_nonotify
         <<: *store_env_nonotify
-        MC_MAX_MR_SIZE: "68719476736"
+        MC_MAX_MR_SIZE: "1073741824"
         MC_TCP_BIND_ADDRESS: "{node_ip}"
     - <<: *mc_owner
       name: mc-owner-numa1
       command: [python3, /app/ATOM/.github/scripts/atomesh/numa_exec.py, "1", mooncake_client, "--host={node_ip}", --port=26053, --master_server_address=127.0.0.1:26051, --metadata_server=http://127.0.0.1:26080/metadata, --protocol=rdma, "--device_names=rdma0,rdma1,rdma2,rdma3,rdma4,rdma5,rdma6,rdma7", --global_segment_size=274877906944, --local_buffer_size=0, --threads=4]
       env: *owner_env_nonotify
+  benchmark:
+    env:
+      # 2 x 256 GiB on each of the two prefill nodes.
+      KV_OFFLOAD_DRAM_SIZE: '1024GiB'
   roles:
     prefill:
       nodes: 2
@@ -288,6 +299,10 @@ override_3p1d_dep2_dep8eplb_c1280:
       name: mc-owner-numa1
       command: [python3, /app/ATOM/.github/scripts/atomesh/numa_exec.py, "1", mooncake_client, "--host={node_ip}", --port=26053, --master_server_address=127.0.0.1:26051, --metadata_server=http://127.0.0.1:26080/metadata, --protocol=rdma, "--device_names=rdma0,rdma1,rdma2,rdma3,rdma4,rdma5,rdma6,rdma7", --global_segment_size=365072220160, --local_buffer_size=0, --threads=4]
       env: *owner_env_nonotify
+  benchmark:
+    env:
+      # 2 x 340 GiB on each of the three prefill nodes.
+      KV_OFFLOAD_DRAM_SIZE: '2040GiB'
   roles:
     prefill:
       nodes: 3
@@ -321,6 +336,10 @@ override_2p1d_dep4_dep8eplb_c2048:
       name: mc-owner-numa1
       command: [python3, /app/ATOM/.github/scripts/atomesh/numa_exec.py, "1", mooncake_client, "--host={node_ip}", --port=26053, --master_server_address=127.0.0.1:26051, --metadata_server=http://127.0.0.1:26080/metadata, --protocol=rdma, "--device_names=rdma0,rdma1,rdma2,rdma3,rdma4,rdma5,rdma6,rdma7", --global_segment_size=549755813888, --local_buffer_size=0, --threads=4]
       env: *owner_env_nonotify
+  benchmark:
+    env:
+      # 2 x 512 GiB on each of the two prefill nodes.
+      KV_OFFLOAD_DRAM_SIZE: '2048GiB'
   roles:
     prefill:
       nodes: 2
