@@ -14,7 +14,8 @@ diffusion 引擎在单节点上提供服务，选定的冻结 YAML 工作负载�
 `python3 -m infx.bench video serve` 把引擎作为 generic service 启动，
 并以 `benchmark.type: custom` 运行 `python3 -m infx.bench video client`。
 本目录以 `/video-package` 挂载进任务。H100、H200、B200 与 MI355X 选用
-`h3-v2.yaml/release-v1`，在 C1 测量 20 个不同 prompt。
+`h3-v2.yaml/release-v2`，在 C1 测量 20 个不同 prompt。Wan2.2 部署选用
+`wan22-v2.yaml/release-v1`，以 1280×720 运行同一组 prompt 和 seed。
 产物身份、复用校验与合并后发布见
 [原生视频交付](../inferencex-e2e/docs/video-generation.md)。
 
@@ -40,24 +41,21 @@ diffusion 引擎在单节点上提供服务，选定的冻结 YAML 工作负载�
 参考生成与服务延迟测试分开，跨引擎质量仍为未评估。
 
 [`specs/h3-v2.yaml`](specs/h3-v2.yaml) 提供独立的 H3 5 秒、20 个不同
-prompt 合同，集合选择器为 `release-v1`。请求使用 49 次去噪更新，预期输出
+prompt 合同，集合选择器为 `release-v1` 和 `release-v2`；`release-v2` 是与
+`wan22-v2.yaml` 共用的长 prompt 集合。两者都使用 49 次去噪更新，预期输出
 124 帧，warmup prompt 与测量集不重叠。runner 按引擎发送显式 H.264 参数，
 并把编码策略计入计划哈希。媒体解码验证可观察的流属性，并从 x264 的 SEI
 头读取 CRF 和 preset 固定的参数加以核对。计划只能使用这项检查能核对的
-preset。实际编码器实现和跨引擎质量仍需单独证据。比较器将跨引擎质量标为未评估；
-同实现数值检查则要求封存的镜像、启动命令、环境、GPU 和算法身份一致。
+preset。实际编码器实现和跨引擎质量仍需单独证据。
 
 ## 参考 PSNR
 
 [Video Quality](../.github/workflows/video-quality.yml) 在 Run Sweep 结束后，
 以 Diffusers 参考视频为基准，为每段测量视频计算 PSNR。它在 GitHub 托管的
 runner 上运行 main 分支的代码，sweep 的 `h3-results-*` 产物只作为数据读取。
-每个工作负载有一个描述文件，记录参考视频所在的 release、生成参数与实现身份，
-以及每个 case 的 prompt、seed、MP4 的 SHA256 和字节数：MiniMax-H3 用
-[`reference/h3-v2.json`](reference/h3-v2.json)，H100 与 H200 上的 Wan2.2-T2V-A14B 用
-[`reference/wan22-hopper.json`](reference/wan22-hopper.json)。Wan2.2 引擎在 GPU 上生成
-初始噪声，不同代 GPU 生成的噪声不同，因此 Wan2.2 描述文件在 `hardware` 中列出所覆盖的
-runner SKU。任务对每个描述文件先下载 release 资源，哈希与描述文件不一致的资源直接拒绝，然后运行：
+[`reference/h3-v2.json`](reference/h3-v2.json) 记录参考视频所在的 release、
+生成参数与实现身份，以及每个 case 的 prompt、seed、MP4 的 SHA256 和字节数。
+任务先下载 release 资源，哈希与描述文件不一致的资源直接拒绝，然后运行：
 
 ```bash
 python -m evaluator.cli score-quality <artifact-id>=<bundle.zip|dir> ... \
@@ -65,13 +63,13 @@ python -m evaluator.cli score-quality <artifact-id>=<bundle.zip|dir> ... \
   --run-id <run> --source-revision <git-sha> --output <new-dir>
 ```
 
-每个描述文件只为同一模型的 bundle 评分；列出 `hardware` 时，只为封存的 `ci.json` 中
-runner 名以这些 SKU 开头的 bundle 评分。只有记录的 prompt、seed、模型与生成参数都与描述文件一致时才评分，随后由
+只有记录的 prompt、seed、模型与生成参数都与描述文件一致时才评分，随后由
 `compare_media` 比较全部解码帧。其余视频列在 `unscored` 中并注明原因：
 `invalid_candidate`、`checksum_mismatch`、`no_reference`，或 `settings_mismatch`
-及不一致的字段。评分前先从封存的 manifest 与 `ci.json` 读取模型和 runner SKU，因此属于其他描述文件的 bundle 即使损坏也不会列入。属于本描述文件但无法读取的 bundle 列在 `unreadable` 中，其余 bundle 照常评分。
-每个部署只取不晚于该 attempt 的最新 bundle。`h3-quality-<run>-<attempt>` 与 `wan22-hopper-quality-<run>-<attempt>` 产物各自包含
-`quality.json`、描述文件副本和 `SHA256SUMS`，只在运行中有该描述文件覆盖的 bundle 时上传。PSNR 只衡量相对单一参考实现的技术保真度，因此
+及不一致的字段。描述文件只覆盖 `h3-v2.yaml` 的 `release-v1`，因此 `release-v2`
+与 Wan2.2 的视频都会标为 `no_reference`。无法读取的 bundle 列在 `unreadable` 中，其余 bundle 照常评分。
+每个部署只取不晚于该 attempt 的最新 bundle。`h3-quality-<run>-<attempt>` 产物包含 `quality.json`、描述文件
+副本和 `SHA256SUMS`。PSNR 只衡量相对单一参考实现的技术保真度，因此
 `quality_status` 仍为 `unjudged`。如需为较早的运行补算，按其 `run_id` 与
 `run_attempt` 手动触发该 workflow。
 
