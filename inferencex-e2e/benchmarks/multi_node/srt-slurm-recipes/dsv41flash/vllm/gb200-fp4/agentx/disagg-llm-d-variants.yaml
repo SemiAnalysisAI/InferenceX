@@ -181,6 +181,8 @@ base:
         NIXL_UCX_SGL_ENABLE: '1'
         PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
         TQDM_DISABLE: '1'
+        TORCH_SYMM_MEM_ALLOW_OVERLAPPING_DEVICES: '1'
+        VLLM_USE_NCCL_SYMM_MEM: '0'
       args:
         kv-transfer-config: '{"kv_connector":"MultiConnector","kv_role":"kv_both","kv_load_failure_policy":"fail","kv_connector_extra_config":{"connectors":[{"kv_connector":"NixlConnector","kv_role":"kv_both","kv_load_failure_policy":"fail","kv_buffer_device":"cuda","kv_connector_extra_config":{"transfer_mode":"push","backends":["UCX"],"enforce_handshake_compat":false,"kv_lease_duration":900,"push_registration_timeout":900}},{"kv_connector":"SimpleCPUOffloadConnector","kv_role":"kv_both","kv_connector_extra_config":{"cpu_bytes_to_use":96636764160,"cpu_bytes_to_use_per_rank":96636764160,"lazy_offload":true}}]}}'
         served-model-name: deepseek-ai/DeepSeek-V4.1-Flash
@@ -264,6 +266,8 @@ base:
         NIXL_UCX_SGL_ENABLE: '1'
         PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
         TQDM_DISABLE: '1'
+        TORCH_SYMM_MEM_ALLOW_OVERLAPPING_DEVICES: '1'
+        VLLM_USE_NCCL_SYMM_MEM: '0'
       args:
         kv-transfer-config: '{"kv_connector":"NixlConnector","kv_role":"kv_consumer","kv_load_failure_policy":"fail","kv_buffer_device":"cuda","kv_connector_extra_config":{"transfer_mode":"push","backends":["UCX"],"enforce_handshake_compat":false,"kv_lease_duration":900,"push_registration_timeout":900}}'
         data-parallel-size: 16
