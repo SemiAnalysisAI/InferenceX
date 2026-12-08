@@ -118,7 +118,8 @@ Read `report-schema --kind attempt` once and publish/update each typed record wi
 `report --kind attempt --file "$KLAUD_EVIDENCE/attempt.json"`.
 In attempts, copy each AgentX point's `dataset` from its result row's `dataset.hf_dataset_name`
 and key evals by `identity(eval_key(row))` of the aggregate eval row, never by a point key.
-Schemas, arithmetic and rendering live in inferencex-e2e/infx/klaud/reporting.py;
+Schemas and value arithmetic live in inferencex-e2e/infx/klaud/schemas.py, regression checks in
+regressions.py and rendering in render.py, all in that directory;
 candidate.json provides the planner-verified exact `baseline-model`; use that value unchanged.
 The planner supplies `baseline-preflight.json` beside candidate.json. It contains the verified
 benchmark roster bound to the selected candidate, base SHA, source observation and model.
