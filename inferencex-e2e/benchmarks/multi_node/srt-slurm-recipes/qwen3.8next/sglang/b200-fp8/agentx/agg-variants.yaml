@@ -1,0 +1,297 @@
+schema: 2
+
+base:
+  name: qwen3.8next-fp8-b200-dynamo-sglang-agentx-agg
+  resources:
+    gpu_type: b200
+    gpus_per_node: 8
+  slurm:
+    time_limit: '4:00:00'
+  health_check:
+    max_attempts: 360
+    interval_seconds: 10
+  dynamo:
+    install: true
+  frontend:
+    type: dynamo
+    enable_multiple_frontends: false
+    numa_bind: true
+    args:
+      router-mode: round-robin
+  observability:
+    enabled: false
+    tachometer:
+      enabled: false
+  engine: sglang
+  roles:
+    agg:
+      nodes: 1
+      args:
+        served-model-name: Qwen/Qwen3.8-Flash-Next-FP8
+        trust-remote-code: true
+        data-parallel-size: 1
+        mem-fraction-static: 0.85
+        chunked-prefill-size: 8192
+        linear-attn-prefill-backend: flashinfer
+        linear-attn-decode-backend: flashinfer
+        mamba-ssm-dtype: bfloat16
+        speculative-algorithm: NEXTN
+        speculative-num-steps: 3
+        speculative-eagle-topk: 1
+        speculative-num-draft-tokens: 4
+        reasoning-parser: auto
+        stream-interval: 50
+        tokenizer-worker-num: 6
+        enable-metrics: true
+        enable-cache-report: true
+      env:
+        # The checkpoint is not staged on b200-nscale; the worker downloads it into the shared hub mount.
+        HF_HUB_CACHE: /hf_hub_cache
+        PYTHONNOUSERSITE: '1'
+        SGLANG_TIMEOUT_KEEP_ALIVE: '1800'
+  benchmark:
+    env:
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
+      AIPERF_HTTP_X_DYNAMO_SESSION_ID_FROM_CORRELATION_ID: 'true'
+      AIPERF_USE_DYNAMO_CONV_AWARE_ROUTING: '0'
+
+override_tp4_c2_megakernel:
+  name: qwen3.8next-fp8-b200-dynamo-sglang-agentx-agg-tp4-c2-megakernel
+  dynamo:
+    source:
+      pypi: 1.8.0.dev20261127
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 4
+        expert-parallel-size: 4
+        scheduler-recv-interval: 1
+        max-running-requests: 1
+        cuda-graph-max-bs-decode: 1
+        hybrid-cache-checkpoints-level: 3
+      env:
+        SGLANG_ENABLE_NV_MEGA_RUNTIME_OPTIMIZATION: '1'
+        SGLANG_OPT_SPEC_COMPACT_VERIFY_SAMPLING: '0'
+
+override_tp2_c2_megakernel:
+  name: qwen3.8next-fp8-b200-dynamo-sglang-agentx-agg-tp2-c2-megakernel
+  dynamo:
+    source:
+      pypi: 1.8.0.dev20261127
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 2
+        expert-parallel-size: 2
+        scheduler-recv-interval: 1
+        max-running-requests: 1
+        cuda-graph-max-bs-decode: 1
+        hybrid-cache-checkpoints-level: 3
+      env:
+        SGLANG_ENABLE_NV_MEGA_RUNTIME_OPTIMIZATION: '1'
+        SGLANG_OPT_SPEC_COMPACT_VERIFY_SAMPLING: '0'
+
+override_tp2_c8_megakernel:
+  name: qwen3.8next-fp8-b200-dynamo-sglang-agentx-agg-tp2-c8-megakernel
+  dynamo:
+    source:
+      pypi: 1.8.0.dev20261127
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 2
+        expert-parallel-size: 2
+        scheduler-recv-interval: 1
+        max-running-requests: 3
+        cuda-graph-max-bs-decode: 3
+        enable-linear-replayssm-spec: true
+        hybrid-cache-checkpoints-level: 3
+      env:
+        SGLANG_ENABLE_NV_MEGA_RUNTIME_OPTIMIZATION: '1'
+        SGLANG_OPT_SPEC_COMPACT_VERIFY_SAMPLING: '0'
+
+override_tp2_c24_hicache:
+  name: qwen3.8next-fp8-b200-dynamo-sglang-agentx-agg-tp2-c24-hicache
+  benchmark:
+    env:
+      # hicache-size 200 GB per TP rank, two ranks.
+      KV_OFFLOAD_DRAM_SIZE: '400GB'
+  dynamo:
+    source:
+      pypi: 1.8.0.dev20261127
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 2
+        expert-parallel-size: 2
+        scheduler-recv-interval: 1
+        max-running-requests: 8
+        cuda-graph-max-bs-decode: 8
+        enable-linear-replayssm-spec: true
+        kv-cache-dtype: fp8_e4m3
+        speculative-draft-kv-cache-dtype: fp8_e4m3
+        mamba-radix-cache-strategy: extra_buffer_lazy
+        mamba-track-interval: 256
+        enable-hierarchical-cache: true
+        hicache-size: 200
+        hicache-io-backend: kernel
+        hicache-mem-layout: page_first
+        hicache-write-policy: write_back
+        hybrid-cache-checkpoints-level: 3
+
+override_tp2_c32_hicache:
+  name: qwen3.8next-fp8-b200-dynamo-sglang-agentx-agg-tp2-c32-hicache
+  benchmark:
+    env:
+      # hicache-size 200 GB per TP rank, two ranks.
+      KV_OFFLOAD_DRAM_SIZE: '400GB'
+  dynamo:
+    source:
+      pypi: 1.8.0.dev20261127
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 2
+        expert-parallel-size: 2
+        scheduler-recv-interval: 1
+        max-running-requests: 14
+        cuda-graph-max-bs-decode: 14
+        enable-linear-replayssm-spec: true
+        kv-cache-dtype: fp8_e4m3
+        speculative-draft-kv-cache-dtype: fp8_e4m3
+        mamba-radix-cache-strategy: extra_buffer_lazy
+        mamba-track-interval: 256
+        enable-hierarchical-cache: true
+        hicache-size: 200
+        hicache-io-backend: kernel
+        hicache-mem-layout: page_first
+        hicache-write-policy: write_back
+        hybrid-cache-checkpoints-level: 3
+
+override_tp2_c40_hicache_pdi16:
+  name: qwen3.8next-fp8-b200-dynamo-sglang-agentx-agg-tp2-c40-hicache-pdi16
+  benchmark:
+    env:
+      # hicache-size 200 GB per TP rank, two ranks.
+      KV_OFFLOAD_DRAM_SIZE: '400GB'
+  dynamo:
+    source:
+      pypi: 1.8.0.dev20261127
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 2
+        expert-parallel-size: 2
+        prefill-decode-interval: 16
+        prefill-decode-interval-min-bs: 8
+        scheduler-recv-interval: 10
+        max-running-requests: 96
+        cuda-graph-max-bs-decode: 96
+        enable-linear-replayssm-spec: true
+        kv-cache-dtype: fp8_e4m3
+        speculative-draft-kv-cache-dtype: fp8_e4m3
+        mamba-radix-cache-strategy: extra_buffer_lazy
+        mamba-track-interval: 256
+        enable-hierarchical-cache: true
+        hicache-size: 200
+        hicache-io-backend: kernel
+        hicache-mem-layout: page_first
+        hicache-write-policy: write_back
+        hybrid-cache-checkpoints-level: 3
+
+override_tp2_c50_hicache_pdi16:
+  name: qwen3.8next-fp8-b200-dynamo-sglang-agentx-agg-tp2-c50-hicache-pdi16
+  benchmark:
+    env:
+      # hicache-size 200 GB per TP rank, two ranks.
+      KV_OFFLOAD_DRAM_SIZE: '400GB'
+  dynamo:
+    source:
+      pypi: 1.8.0.dev20261127
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 2
+        expert-parallel-size: 2
+        prefill-decode-interval: 16
+        prefill-decode-interval-min-bs: 8
+        scheduler-recv-interval: 10
+        max-running-requests: 96
+        cuda-graph-max-bs-decode: 96
+        enable-linear-replayssm-spec: true
+        kv-cache-dtype: fp8_e4m3
+        speculative-draft-kv-cache-dtype: fp8_e4m3
+        mamba-radix-cache-strategy: extra_buffer_lazy
+        mamba-track-interval: 256
+        enable-hierarchical-cache: true
+        hicache-size: 200
+        hicache-io-backend: kernel
+        hicache-mem-layout: page_first
+        hicache-write-policy: write_back
+        hybrid-cache-checkpoints-level: 3
+
+override_tp2_c72_hicache_pdi8:
+  name: qwen3.8next-fp8-b200-dynamo-sglang-agentx-agg-tp2-c72-hicache-pdi8
+  benchmark:
+    env:
+      # hicache-size 200 GB per TP rank, two ranks.
+      KV_OFFLOAD_DRAM_SIZE: '400GB'
+  dynamo:
+    source:
+      pypi: 1.8.0.dev20261127
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 2
+        expert-parallel-size: 2
+        prefill-decode-interval: 8
+        prefill-decode-interval-min-bs: 8
+        scheduler-recv-interval: 10
+        max-running-requests: 128
+        cuda-graph-max-bs-decode: 128
+        enable-linear-replayssm-spec: true
+        kv-cache-dtype: fp8_e4m3
+        speculative-draft-kv-cache-dtype: fp8_e4m3
+        mamba-radix-cache-strategy: extra_buffer_lazy
+        mamba-track-interval: 262144
+        max-mamba-cache-size: 640
+        mamba-max-states-per-path: 2
+        strip-thinking-cache: true
+        enable-hierarchical-cache: true
+        hicache-size: 200
+        hicache-io-backend: kernel
+        hicache-mem-layout: page_first
+        hicache-write-policy: write_back
+        hybrid-cache-checkpoints-level: 3
+
+override_tp2_c96_hicache:
+  name: qwen3.8next-fp8-b200-dynamo-sglang-agentx-agg-tp2-c96-hicache
+  benchmark:
+    env:
+      # hicache-size 200 GB per TP rank, two ranks.
+      KV_OFFLOAD_DRAM_SIZE: '400GB'
+  dynamo:
+    source:
+      pypi: 1.8.0.dev20261127
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 2
+        expert-parallel-size: 2
+        scheduler-recv-interval: 10
+        max-running-requests: 128
+        cuda-graph-max-bs-decode: 128
+        enable-linear-replayssm-spec: true
+        kv-cache-dtype: fp8_e4m3
+        speculative-draft-kv-cache-dtype: fp8_e4m3
+        mamba-radix-cache-strategy: extra_buffer_lazy
+        mamba-track-interval: 262144
+        max-mamba-cache-size: 640
+        mamba-max-states-per-path: 2
+        strip-thinking-cache: true
+        enable-hierarchical-cache: true
+        hicache-size: 200
+        hicache-io-backend: kernel
+        hicache-mem-layout: page_first
+        hicache-write-policy: write_back
+        hybrid-cache-checkpoints-level: 3
