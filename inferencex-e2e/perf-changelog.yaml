@@ -14177,5 +14177,5 @@
     - glm5.3flash-fp8-mi300x-sglang-agentic-mtp
   scenario-type: [agentic-coding]
   description:
-    - "Update the SGLang image from v1.0.0-rocm10-mi30x to the sglang-rocm v1.0.0-rocm10-mi30x-20261209 nightly."
+    - "Update the SGLang image to sglang-rocm v1.0.0-rocm10-mi30x-20261209 and use the Triton block-FP8 GEMM on gfx942."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5486

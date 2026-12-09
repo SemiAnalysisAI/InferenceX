@@ -28,6 +28,8 @@ base:
         SGLANG_TIMEOUT_KEEP_ALIVE: '900'
         SGLANG_USE_AITER: '1'
         AITER_ONLINE_TUNE: '0'
+        # The bundled AITER has no tuned rows for gfx942 preshuffled CK block-FP8 GEMM shapes.
+        SGLANG_AITER_GFX942_BLOCKSCALE_USE_CK: '0'
         # Override the image's INT8 reduction default.
         ROCM_QUICK_REDUCE_QUANTIZATION: 'NONE'
         # gfx942 HIP cannot compile the fused TileLang mHC lane-index operation.
