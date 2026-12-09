@@ -14159,6 +14159,14 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/4993
 
 - config-keys:
+    - qwen3.8next-fp4-mi355x-tokenspeed-agentic-mtp
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Require valid GPU power on every point and rerun them with the GPU exporter image cached on the cluster."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5430
+
+- config-keys:
     - qwen3.8next-fp4-b300-sglang-agentic-mtp
   scenario-type:
     - agentic-coding
