@@ -386,6 +386,7 @@ def test_bundle_counts_malformed_power_samples_instead_of_hiding_them(tmp_path):
         writer.writerow([1, 1070.0, 70, "node", 0, "GPU-x", "n/a"])
         writer.writerow([1, 1071.0, 71, "node", 0, "GPU-x", "nan"])
         writer.writerow([1, 1072.0, 72, "node", 0, "GPU-x", "-5.0"])
+        writer.writerow([1, 1000.0, 0, "node\n2", 0, "GPU-y", 1.0])
     output = tmp_path / "h3-results"
     srt_bundle.build_bundle(
         video_dir=logs / "video",

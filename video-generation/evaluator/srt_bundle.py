@@ -13,6 +13,7 @@ work attestation from the engine's own startup arguments and log.
 
 from __future__ import annotations
 
+import csv
 import os
 import shutil
 import subprocess
@@ -92,7 +93,7 @@ def _ci_context(environ: dict[str, str]) -> dict:
 
 def _samples(power_dir: Path) -> tuple[list[dict], list[str], int]:
     """Per-scrape total and per-GPU watts from the samples.csv rows InferenceX's power validator
-    keeps, and how many data rows it drops."""
+    keeps, and how many CSV records it drops."""
     path = power_dir / multinode.SAMPLES_FILENAME
     if not path.is_file():
         return [], [], 0
@@ -119,8 +120,14 @@ def _samples(power_dir: Path) -> tuple[list[dict], list[str], int]:
                 "per_gpu_watts": dict(sorted(scrape["per_gpu_watts"].items())),
             }
         )
-    data_rows = len(path.read_bytes().splitlines()) - 1
-    return series, uuids, max(data_rows - len(rows), 0)
+    records = -1  # the header
+    try:
+        with path.open(newline="", encoding="utf-8", errors="replace") as stream:
+            for _ in csv.reader(stream):
+                records += 1
+    except csv.Error:
+        records += 1  # the record the validator's reader also refused
+    return series, uuids, max(records - len(rows), 0)
 
 
 def _power(
