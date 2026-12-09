@@ -14172,3 +14172,11 @@
   description:
     - "Update the A100 H3 BF16 video sweep from vLLM-Omni v0.32.0 to nightly 6793dedc."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5425
+
+- config-keys:
+    - dsv41flash-fp4-mi355x-sglang-agentic-dspark
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Move the DSV4.1-Flash MI355X SGLang AgentX points to the 20261208 ROCm nightly. The recipe uses enable-amd-monokernel, attn-dp-size and engram-config, as SGLang 1.0 requires."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5479
