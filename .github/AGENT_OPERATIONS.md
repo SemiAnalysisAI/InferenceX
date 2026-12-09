@@ -79,16 +79,19 @@ Eval selection, the `--no-evals` / `--evals-only` / `--all-evals` flags, and cha
 
 ### When a power failure fails the job
 
-`REQUIRE_POWER=1` comes from a row's `require-power` field or the workflow's `require-power` input. "Power is required" below means `REQUIRE_POWER=1`, or `power: true` on a multi-node AgentX point that the launcher collects (every multi-node AgentX lane except those with a power-adapter rule in `infx/launch/drivers/srt/power.py`).
+`REQUIRE_POWER=1` comes from a row's `require-power` field or the workflow's `require-power` input. "Power is required" below means `REQUIRE_POWER=1`, or `power: true` on a multi-node AgentX point, whose AgentX power the launcher always collects.
 
 | Case | Result |
 | --- | --- |
-| Default | Invalid GPU power records `power_valid: 0` without energy keys, an invalid CPU leg records `cpu_power_valid: 0`, and the result is kept. |
-| `REQUIRE_POWER=1`, any lane | srt-slurm's `telemetry.required` is set, so telemetry that cannot produce publishable artifacts fails the job; invalid GPU power fails the job. |
+| Default | Invalid GPU power records `power_valid: 0` without energy keys, an invalid CPU leg records `cpu_power_valid: 0`, and the result is kept. A job that measured power but left no power package uploads its rows, then fails at the `Fail on a missing power package` step. |
+| `REQUIRE_POWER=1`, any lane | srt-slurm's `telemetry.required` is set, so telemetry that cannot produce publishable artifacts fails the job; invalid GPU power fails the job. A point that cannot measure power (`no_gpu_exporter`, `dedicated_discovery`) fails at launch. |
 | `power: true`, multi-node | srt-slurm's `telemetry.required` is set; on an AgentX point the launcher collects, invalid AgentX power also fails the point. |
 | `cpu-power: true` and power required | An invalid CPU leg fails the job, and missing CPU artifacts count as `cpu_artifacts_missing`. Without `cpu-power` the CPU leg never changes the exit code. |
 | AgentX window mis-wired, for example a result directory outside srt-slurm's log directory | The point fails before the replay on every row, and the cause is logged. |
 | AgentX window I/O error on open | With `REQUIRE_POWER=1` the client stops before the replay. Otherwise the replay runs and the missing window is judged as invalid AgentX power. |
+
+- Fixed-sequence agg rows and AgentX rows without power name why in `power_missing`: the launcher's skip reason (`dedicated_discovery`, `no_gpu_exporter`), else `power_artifacts_missing` or `manifest_missing`. Fixed-sequence points also list it in the job summary. Only the Default row's no-package case fails the job.
+- The same rows record `REQUIRE_POWER` as the boolean `require_power`. Rows written before these keys existed carry neither.
 
 ### GPU keys
 
@@ -137,7 +140,7 @@ AMD EPYC (RAPL):
 
 Integration and audit:
 
-- Every CPU series is integrated over the bound formal GPU window with the GPU leg's trapezoid, boundary interpolation and 3.0 s gap limit.
+- Every CPU series is integrated over the bound formal GPU window with the GPU leg's trapezoid, boundary interpolation and sample-gap limit (`max_sample_gap_seconds` in `inferencex-e2e/infx/results/power/thresholds.json`).
 - The sidecar's `cpu` block, mirrored as `power_audit.cpu`, records `sensor_kind` (`grace_socket` or `rapl_package`), `source`, socket and row counts, and reason codes.
 
 CPU verdict:
