@@ -764,9 +764,7 @@ def _write_gpqa_set(root: Path, name: str, prefix: str, report: dict) -> None:
     (directory / "gpqa_report.json").write_text(json.dumps({"task": "gpqa_diamond", **report}))
 
 
-def test_gpqa_rows_show_scores_against_golden_and_list_skips(tmp_path: Path) -> None:
-    golden = tmp_path / "golden.yaml"
-    golden.write_text("gpqa_diamond:\n  qwen3.5: 0.8\n")
+def test_gpqa_rows_show_scores_and_list_skips(tmp_path: Path) -> None:
     root = tmp_path / "evals"
     root.mkdir()
     _write_gpqa_set(root, "eval_a", "qwen3.5", {"status": "ok", "score": 0.75, "score_stderr": 0.02})
@@ -775,10 +773,10 @@ def test_gpqa_rows_show_scores_against_golden_and_list_skips(tmp_path: Path) -> 
     (root / "eval_gsm8k_only").mkdir()
     (root / "eval_gsm8k_only" / "meta_env.json").write_text("{}")
 
-    assert gpqa_rows(root, golden) == [
-        ["qwen3.5", "B200", "SGLANG", "FP8", "mtp", 16, "75.00% ±2.00%", "80.00%", "-5.00 pts"],
-        ["glm5.2", "B200", "SGLANG", "FP8", "mtp", 16, "skipped (concurrency < 16)", "no golden", ""],
-        ["qwen3.5", "B200", "SGLANG", "FP8", "mtp", 16, "failed (timed out after 7200s)", "80.00%", ""],
+    assert gpqa_rows(root) == [
+        ["qwen3.5", "B200", "SGLANG", "FP8", "mtp", 16, "75.00% ±2.00%"],
+        ["glm5.2", "B200", "SGLANG", "FP8", "mtp", 16, "skipped (concurrency < 16)"],
+        ["qwen3.5", "B200", "SGLANG", "FP8", "mtp", 16, "failed (timed out after 7200s)"],
     ]  # fmt: skip
 
 
@@ -794,4 +792,4 @@ def test_collector_cli_prints_the_gpqa_table(tmp_path: Path) -> None:
 
     assert completed.returncode == 0, completed.stderr
     table = completed.stdout.split("### GPQA Diamond\n")[1]
-    assert "50.00% ±1.00%" in table and "no golden" in table
+    assert "| qwen3.5 " in table and "50.00% ±1.00%" in table

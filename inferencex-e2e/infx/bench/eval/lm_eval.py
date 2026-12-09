@@ -8,7 +8,6 @@ import shutil
 import sys
 import tempfile
 from collections.abc import Mapping
-from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -30,7 +29,6 @@ GPQA_REPORT = "gpqa_report.json"
 GPQA_MAX_OUTPUT_TOKENS = 262144
 GPQA_MIN_CONC = 16  # infx.matrix.generate.MIN_EVAL_CONC
 GPQA_TIMEOUT_S = "7200"
-GPQA_MERGED_KEYS = ("results", "configs", "n-samples", "versions", "higher_is_better")
 
 
 def install(environ: Mapping[str, str]) -> None:
@@ -136,16 +134,19 @@ def run(ctx: EvalContext) -> EvalOutcome:
     generation = ["--gen_kwargs", f"max_tokens={max_tokens},temperature=0"]
     if ctx.env.get("IS_AGENTIC") != "1":
         return EvalOutcome(
-            _lm_eval(ctx, tasks(ctx.env), ctx.results_dir, generation), suite(ctx.env)
+            _lm_eval(ctx, [tasks(ctx.env)], ctx.results_dir, generation), suite(ctx.env)
         )
-    # GPQA runs alongside GSM8K on the same server.
-    with ThreadPoolExecutor(1) as pool:
-        gsm8k = pool.submit(_lm_eval, ctx, tasks(ctx.env), ctx.results_dir, generation)
+    try:
+        report, timeout = gpqa_request(ctx)
+    except Exception as error:  # noqa: BLE001 - recorded in the report, fails the eval
+        report, timeout = {"task": GPQA_TASK, "status": "failed", "reason": f"{error!r}"}, 0
+    if timeout:
         try:
-            report = gpqa(ctx, gsm8k)
+            rc = with_gpqa(ctx, max_tokens, report, timeout)
         except Exception as error:  # noqa: BLE001 - recorded in the report, fails the eval
-            report = {"task": GPQA_TASK, "status": "failed", "reason": f"{error!r}"}
-        rc = gsm8k.result()
+            report["reason"], rc = f"{error!r}", 1
+    else:
+        rc = _lm_eval(ctx, [tasks(ctx.env)], ctx.results_dir, generation)
     print(f"GPQA Diamond: {report['status']}: {report.get('reason', '')}")
     if report["status"] == "failed" and not rc:
         rc = 1
@@ -158,13 +159,13 @@ def run(ctx: EvalContext) -> EvalOutcome:
 
 def _lm_eval(
     ctx: EvalContext,
-    task_file: str,
+    task_files: list[str],
     output: Path,
     generation: list[str],
     timeout: float | None = None,
     request_timeout: int = 1800,
 ) -> int:
-    """Run lm-eval on ``task_file`` into ``output`` with the sitecustomize patch."""
+    """Run lm-eval on ``task_files`` into ``output`` with the sitecustomize patch."""
     model_args = [
         f"model={ctx.model}",
         f"base_url={ctx.base_url}/v1/chat/completions",
@@ -178,7 +179,7 @@ def _lm_eval(
     ]
     argv = [
         sys.executable, "-m", "lm_eval", "--model", "local-chat-completions",
-        "--apply_chat_template", "--tasks", task_file,
+        "--apply_chat_template", "--tasks", *task_files,
         "--output_path", str(output), "--log_samples",
         "--model_args", ",".join(model_args),
         *generation,
@@ -211,8 +212,8 @@ def gpqa_sampling(prefix: str, golden_dir: Path | None = None) -> dict[str, Any]
     return None
 
 
-def gpqa(ctx: EvalContext, gsm8k: Future[int]) -> dict[str, Any]:
-    """Run GPQA Diamond while ``gsm8k`` runs, merge it into a passing GSM8K result; return its report."""
+def gpqa_request(ctx: EvalContext) -> tuple[dict[str, Any], int]:
+    """GPQA's report so far, and its deadline in seconds, or 0 when GPQA is skipped."""
     prefix = ctx.env.get("MODEL_PREFIX") or "unknown"
     reason = (
         "custom EVAL_TASKS_DIR" if env.optional("EVAL_TASKS_DIR", env=ctx.env)
@@ -223,7 +224,7 @@ def gpqa(ctx: EvalContext, gsm8k: Future[int]) -> dict[str, Any]:
     sampling = None if reason else gpqa_sampling(prefix)
     if sampling is None:
         reason = reason or f"no thinking_on sampling for {prefix}"
-        return {"task": GPQA_TASK, "status": "skipped", "reason": reason}
+        return {"task": GPQA_TASK, "status": "skipped", "reason": reason}, 0
     timeout = env.parse_positive_int(
         "EVAL_GPQA_TIMEOUT_S", ctx.env.get("EVAL_GPQA_TIMEOUT_S") or GPQA_TIMEOUT_S
     )
@@ -231,37 +232,51 @@ def gpqa(ctx: EvalContext, gsm8k: Future[int]) -> dict[str, Any]:
         **sampling,
         "max_tokens": max_output_tokens(ctx.context_length, GPQA_MAX_OUTPUT_TOKENS),
     }
-    report = {"task": GPQA_TASK, "status": "failed", "gen_kwargs": gen_kwargs}
+    return {"task": GPQA_TASK, "status": "failed", "gen_kwargs": gen_kwargs}, timeout
+
+
+def generation_kwargs(task_yaml: str) -> dict[str, Any]:
+    """The ``generation_kwargs`` of a checked-in lm-eval task YAML."""
+    import yaml
+
+    class TaskLoader(yaml.SafeLoader):
+        """Reads lm-eval's ``!function`` tags as their dotted names."""
+
+    TaskLoader.add_constructor("!function", lambda loader, node: loader.construct_scalar(node))
+    config = yaml.load((proc.REPO_ROOT / task_yaml).read_text(), Loader=TaskLoader)  # noqa: S506
+    return dict(config["generation_kwargs"])
+
+
+def with_gpqa(ctx: EvalContext, max_tokens: int, report: dict[str, Any], timeout: int) -> int:
+    """Run GSM8K and GPQA Diamond in one lm-eval call; fill ``report`` and return its rc."""
+    gsm8k = {**generation_kwargs(DEFAULT_TASKS), "max_tokens": max_tokens, "temperature": 0}
+    gpqa = {**generation_kwargs(GPQA_TASKS), **report["gen_kwargs"]}
     with tempfile.TemporaryDirectory(prefix="gpqa-") as scratch:
-        config, output = Path(scratch, "config.json"), Path(scratch, "out")
-        config.write_text(json.dumps({"gen_kwargs": gen_kwargs}))  # --gen_kwargs splits dicts
-        # By name from --include_path: a task given as a file path is missing from lm-eval's task
-        # index, and lm-eval then fails looking it up (KeyError) before sending any request.
-        include = ["--include_path", str(Path(GPQA_TASKS).parent)]
-        generation = [*include, "--config", str(config)]
-        # A 262144-token reply can outlast 1800 s, and lm-eval aborts once its retries time out.
-        rc = _lm_eval(ctx, GPQA_TASK, output, generation, timeout, request_timeout=timeout)
-        if rc:
-            failure = f"timed out after {timeout}s" if rc == 124 else f"lm-eval exit code {rc}"
-            return {**report, "reason": failure}
-        [source] = output.rglob("results*.json")
-        extra = json.loads(source.read_text())
-        if gsm8k.result():
-            report["reason"] = "GSM8K failed; not merged"
-        else:
-            # One result file per eval: collection and reuse read only the latest.
-            [target] = ctx.results_dir.rglob("results*.json")
-            merged = json.loads(target.read_text())
-            for key in GPQA_MERGED_KEYS:
-                merged.setdefault(key, {}).update(extra.get(key) or {})
-            target.write_text(json.dumps(merged, indent=2, default=str))
-            for samples in output.rglob("samples_*.jsonl"):
-                shutil.copyfile(samples, target.parent / samples.name)
-    metrics = extra["results"][GPQA_TASK]
-    return {
-        **report,
-        "status": "ok",
-        "score": metrics.get("exact_match,strict-match"),
-        "score_stderr": metrics.get("exact_match_stderr,strict-match"),
-        "n_eff": (extra.get("n-samples") or {}).get(GPQA_TASK, {}).get("effective"),
-    }
+        # --gen_kwargs would apply to every task, so each task gets its own from a derived YAML.
+        # Tasks in --include_path override lm-eval's built-in ones of the same name.
+        for task, task_yaml, kwargs in (
+            ("gsm8k", DEFAULT_TASKS, gsm8k), (GPQA_TASK, GPQA_TASKS, gpqa)
+        ):  # fmt: skip
+            derived = {
+                "include": str(proc.REPO_ROOT / task_yaml), "task": task, "generation_kwargs": kwargs,
+            }  # fmt: skip
+            Path(scratch, f"{task}.yaml").write_text(json.dumps(derived))
+        # lm-eval sends one task's requests after the other's, at num_concurrent each. A
+        # 262144-token reply can outlast 1800 s, and lm-eval aborts once its retries time out.
+        rc = _lm_eval(
+            ctx, ["gsm8k", GPQA_TASK], ctx.results_dir, ["--include_path", scratch],
+            timeout, request_timeout=timeout,
+        )  # fmt: skip
+    if rc:
+        report["reason"] = f"timed out after {timeout}s" if rc == 124 else f"lm-eval exit code {rc}"
+        return rc
+    [source] = ctx.results_dir.rglob("results*.json")
+    results = json.loads(source.read_text())
+    metrics = results["results"][GPQA_TASK]
+    report.update(
+        status="ok",
+        score=metrics.get("exact_match,strict-match"),
+        score_stderr=metrics.get("exact_match_stderr,strict-match"),
+        n_eff=(results.get("n-samples") or {}).get(GPQA_TASK, {}).get("effective"),
+    )
+    return rc
