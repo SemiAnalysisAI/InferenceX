@@ -146,7 +146,9 @@ HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 "$REFERENCE_ENV/bin/python" \
 [`specs/wan22-v2.yaml`](../specs/wan22-v2.yaml) is the schema-2, 1280x720 Wan2.2
 workload. Its `fairness` block names no `reference_identity`, so the same pinned
 contract applies, and the command rejects the spec if its declared encoding differs
-from the pinned one. Pass `--spec specs/wan22-v2.yaml` to the commands above.
+from the pinned one. To use the commands above, pass `--spec specs/wan22-v2.yaml`
+and one of its case IDs, such as `pottery-wheel`. Its `--case all` also renders
+the warmup case `bike-repair`, which no descriptor scores.
 
 ### One reference set per GPU family
 

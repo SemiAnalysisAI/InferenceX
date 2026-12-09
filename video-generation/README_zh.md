@@ -89,7 +89,8 @@ python -m evaluator.cli score-quality <artifact-id>=<bundle.zip|dir> ... \
 - bundle 密封 manifest 中的计划哈希等于描述文件 spec 与 set 的计划哈希；
 - 若描述文件列出 `hardware`，该 manifest 中的 runner 名以其中某个 SKU 开头。
 
-其余 bundle 无论是否损坏，都留给各自的描述文件。在评分的 bundle 内：
+其余 bundle 留给各自的描述文件。manifest 无法校验或读取的 bundle 没有已知的
+workload，因此每个描述文件都会把它列在 `unreadable` 中。在评分的 bundle 内：
 
 - 只有视频记录的 prompt、seed、模型与生成参数都与描述文件一致时才评分，随后由
   `compare_media` 比较全部解码帧。

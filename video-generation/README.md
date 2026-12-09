@@ -99,8 +99,9 @@ A descriptor scores a bundle only when both hold:
 - if the descriptor lists `hardware`, the manifest's runner name starts with one
   of those SKUs.
 
-Every other bundle, broken or not, is left to its own descriptor. Inside a scored
-bundle:
+Every other bundle is left to its own descriptor. A bundle whose manifest cannot be
+verified or read has no known workload, so every descriptor lists it in
+`unreadable`. Inside a scored bundle:
 
 - A clip is scored only when its recorded prompt, seed, model and generation
   settings equal the descriptor; `compare_media` then compares every decoded frame.
