@@ -6,7 +6,8 @@ This package is the client and server side of the `video-generation` benchmark
 scenario. In each job:
 
 - one diffusion engine serves the model (MiniMax-H3 or Wan2.2) on one node;
-- the selected frozen YAML workload is sent at every configured concurrency;
+- the selected frozen YAML workload is sent at each concurrency in the deployment's
+  `conc-list` (C1 in every current deployment);
 - each generated clip is decoded and validated;
 - every cell's measured window is published to srt-slurm's native GPU power telemetry.
 
@@ -19,12 +20,12 @@ identity, reuse validation and post-merge publication.
 InferenceX owns scheduling and results:
 
 1. `inferencex-e2e/configs/nvidia-master.yaml` and `amd-master.yaml` declare the
-   deployments (`h3-bf16-<sku>-<engine>-video`).
+   deployments (`<model>-<precision>-<sku>-<engine>-video`).
 2. `infx.matrix` plans them from `perf-changelog.yaml`.
 3. `run-sweep.yml` runs the `video` bucket through `benchmark-tmpl.yml`.
 4. `python -m infx.launch run` takes the `srt-video` path.
-5. The SKU recipe under `benchmarks/single_node/srt-slurm-recipes/h3/` starts the
-   engine through `python3 -m infx.bench video serve` as a generic service.
+5. The SKU recipe under `benchmarks/single_node/srt-slurm-recipes/h3/` or `wan22/`
+   starts the engine through `python3 -m infx.bench video serve` as a generic service.
 6. The recipe runs `python3 -m infx.bench video client` as `benchmark.type: custom`.
 
 ## Entry points
@@ -48,7 +49,7 @@ the cells, their power validation sidecars and the server record into the
 `specs/video_spec.py` loads the YAML workload, validates it and hashes the
 selected plan; `infx.srt_slurm.video` imports it when binding a point.
 
-- H100, H200, B200 and MI355X select `h3-v2.yaml/release-v2`: 20 distinct
+- A100, H100, H200, B200 and MI355X select `h3-v2.yaml/release-v2`: 20 distinct
   measured prompts at C1.
 - Wan2.2 deployments select `wan22-v2.yaml/release-v1`: the same prompts and
   seeds at 1280×720.

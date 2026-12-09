@@ -5,7 +5,7 @@
 本目录是 `video-generation` 基准场景的客户端与服务端。每个任务中：
 
 - 一个 diffusion 引擎在单节点上为模型（MiniMax-H3 或 Wan2.2）提供服务；
-- 选定的冻结 YAML 工作负载按每个配置的并发度发送；
+- 选定的冻结 YAML 工作负载按部署 `conc-list` 中的每个并发度发送（当前所有部署均为 C1）；
 - 每段生成的视频都会被解码并校验；
 - 每个单元的测量窗口会发布给 srt-slurm 的原生 GPU 功耗遥测。
 
@@ -17,11 +17,11 @@
 调度与结果由 InferenceX 负责：
 
 1. `inferencex-e2e/configs/nvidia-master.yaml` 与 `amd-master.yaml` 声明部署
-   （`h3-bf16-<sku>-<engine>-video`）。
+   （`<model>-<precision>-<sku>-<engine>-video`）。
 2. `infx.matrix` 根据 `perf-changelog.yaml` 生成计划。
 3. `run-sweep.yml` 通过 `benchmark-tmpl.yml` 运行 `video` 桶。
 4. `python -m infx.launch run` 走 `srt-video` 路径。
-5. `benchmarks/single_node/srt-slurm-recipes/h3/` 下的 SKU 配方通过
+5. `benchmarks/single_node/srt-slurm-recipes/h3/` 或 `wan22/` 下的 SKU 配方通过
    `python3 -m infx.bench video serve` 把引擎作为 generic service 启动。
 6. 配方以 `benchmark.type: custom` 运行 `python3 -m infx.bench video client`。
 
@@ -45,7 +45,7 @@
 `specs/video_spec.py` 加载 YAML 工作负载、校验并对选定计划做哈希；
 `infx.srt_slurm.video` 在绑定测试点时导入它。
 
-- H100、H200、B200 与 MI355X 选用 `h3-v2.yaml/release-v2`：在 C1 测量 20 个
+- A100、H100、H200、B200 与 MI355X 选用 `h3-v2.yaml/release-v2`：在 C1 测量 20 个
   不同 prompt。
 - Wan2.2 部署选用 `wan22-v2.yaml/release-v1`：以 1280×720 运行同一组 prompt
   和 seed。
