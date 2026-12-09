@@ -88,3 +88,9 @@ PYTHONPATH=../inferencex-e2e uv run --no-project --python 3.12 \
 [Test Video Harness](../.github/workflows/test-video-harness.yml) 会在相关
 变更上运行这些 CPU 检查。它们不调用模型、调度器或 GPU；sweep 产物才是验收
 证据。
+
+## 提交部署
+
+- [`STANDARD.md`](STANDARD.md)（英文）写明结果计入 VideoGenX v0.1 须满足的规则、
+  BF16 和 FP8 两个精度档的范围，以及 `main` 上的代码检查到哪一步。
+- 新增或修改部署的步骤见 [`SUBMITTING.md`](SUBMITTING.md)（英文）。
