@@ -4,8 +4,8 @@ This script is used by ``merge-ingest.yml`` on push-to-main runs and by the
 ``run-sweep.yml`` PR reuse gate.  The gate reads the PR's ``/use <run_id>`` or legacy
 ``/reuse-sweep-run`` comment. The legacy command may omit the source run ID; without
 one, the latest successful ``pull_request`` ``run-sweep.yml`` run for the PR head is used.
-On push it reads only the pin trailers of the pull request's squash commit, so nothing
-that changes after the merge changes what is published. A pinned run ID may come from
+On push it reads only the pin trailers of the pull request's squash commit, so a comment
+posted after the merge cannot change which run is published. A pinned run ID may come from
 any PR, or be a trusted external-PR ``e2e-tests.yml`` dispatch; its commit need not be
 part of the PR being merged.
 """
@@ -58,11 +58,13 @@ class ReusePin(NamedTuple):
 def pin_message(body: str, pin: ReusePin, head_sha: str) -> str:
     """Return the squash commit body ``body`` ending in the trailers that pin ``pin`` for ``head_sha``.
 
-    Drops every ``body`` line ``read_pin`` could read. The trailers join a closing trailer block
-    such as ``Co-authored-by`` lines, so that block stays the message's trailers.
+    Drops every ``body`` line that reads as a pin trailer once GitHub normalizes its line endings
+    and whitespace. The trailers join a closing trailer block such as ``Co-authored-by`` lines,
+    so that block stays the message's trailers.
     """
     planted = re.compile(rf"(?i)(?:{'|'.join(PIN_TRAILERS)}):")
-    kept = "\n".join(line for line in body.split("\n") if not planted.match(line)).strip()
+    lines = body.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    kept = "\n".join(line for line in lines if not planted.match(line.lstrip())).strip()
     trailers = "\n".join(
         f"{key}: {value}" for key, value in zip(PIN_TRAILERS, (*pin, head_sha), strict=True)
     )
@@ -74,13 +76,13 @@ def pin_message(body: str, pin: ReusePin, head_sha: str) -> str:
 
 
 def read_pin(message: str, head_sha: str) -> ReusePin | None:
-    """Return the pin a squash commit message records for ``head_sha``, or None without trailers.
+    """Return the pin a squash commit message's body records for ``head_sha``, or None without trailers.
 
     Raises RuntimeError unless each trailer appears once and well formed, and names ``head_sha``.
     """
-    found = {
-        key: re.findall(rf"(?im)^{key}:[^\S\n]*(\S+)[^\S\n]*$", message) for key in PIN_TRAILERS
-    }
+    # The subject line is the PR title, which the PR author can set to a trailer key.
+    body = message.partition("\n")[2]
+    found = {key: re.findall(rf"(?im)^{key}:[^\S\n]*(\S+)[^\S\n]*$", body) for key in PIN_TRAILERS}
     if not any(found.values()):
         return None
     if any(

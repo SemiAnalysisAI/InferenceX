@@ -30,9 +30,9 @@ PUSH = [
 ]
 
 
-def squash_commit(run_id, run_attempt=1):
+def squash_commit(run_id, run_attempt=1, title="Add a config (#1321)"):
     return {"commit": {"message": (
-        "Add a config (#1321)\n\n"
+        f"{title}\n\n"
         f"Reuse-Run-Id: {run_id}\nReuse-Run-Attempt: {run_attempt}\nReuse-Head-Sha: {HEAD}"
     )}}
 
@@ -465,13 +465,16 @@ SWEEP_PAGES = {
 }
 
 
-@pytest.mark.parametrize("labels", [[], ["non-canary-full-sweep-enabled", "all-evals"]])
+@pytest.mark.parametrize("labels,title", [
+    ([], "Add a config (#1321)"),
+    (["non-canary-full-sweep-enabled", "all-evals"], "Reuse-Run-Id: (#1321)"),
+], ids=["plain", "labels-and-trailer-shaped-title"])
 def test_main_reuses_the_run_and_attempt_the_squash_commit_pins(
-    monkeypatch, tmp_path, labels,
+    monkeypatch, tmp_path, labels, title,
 ) -> None:
     outputs = run_merge_ingest(monkeypatch, tmp_path, {
         "/pulls/1321": merged_pr(labels),
-        "/commits/merge-sha": squash_commit(25763404168, 3),
+        "/commits/merge-sha": squash_commit(25763404168, 3, title),
         "/actions/runs/25763404168": SWEEP_RUN,
     }, SWEEP_PAGES)
 

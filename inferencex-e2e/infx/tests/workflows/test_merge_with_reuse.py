@@ -1127,7 +1127,7 @@ class TestMergePrFullFlow:
         pull = make_mock_pull(head_sha=sha)
         pull.merge.return_value = SimpleNamespace(merged=True, sha=merge_sha, message="ok")
         gh = make_mock_gh(pull, squash_body=(
-            "* fix: a change\n\nreuse-run-id: 99\n\n* docs: note\n\n"
+            " Reuse-Run-Id: 99\n* fix: a change\rreuse-run-id: 98\n\n* docs: note\n\n"
             "Co-authored-by: Dev <dev@example.com>"
         ))
         git_ops = make_mock_git_ops(sha=sha)
@@ -1160,7 +1160,7 @@ class TestMergePrFullFlow:
         merge = pull.merge.call_args.kwargs
         assert (merge["merge_method"], merge["sha"]) == ("squash", sha)
         assert merge["commit_message"] == (
-            "* fix: a change\n\n\n* docs: note\n\nCo-authored-by: Dev <dev@example.com>\n"
+            "* fix: a change\n\n* docs: note\n\nCo-authored-by: Dev <dev@example.com>\n"
             f"Reuse-Run-Id: 42\nReuse-Run-Attempt: 2\nReuse-Head-Sha: {sha}"
         )
         assert read_pin(f"Title (#7)\n\n{merge['commit_message']}", sha) == PIN
@@ -1785,7 +1785,8 @@ def test_merge_from_nested_directory_survives_historical_checkout(
             base + contribution.replace("XXX", "https://github.com/SemiAnalysisAI/InferenceX/pull/7")
         ).rstrip("\n")
         pushed_head = origin.commit("refs/heads/legacy-pr").hexsha
-        assert read_pin(pull.merge.call_args.kwargs["commit_message"], pushed_head) == PIN
+        message = pull.merge.call_args.kwargs["commit_message"]
+        assert read_pin(f"Title (#7)\n\n{message}", pushed_head) == PIN
     else:
         with pytest.raises(RuntimeError, match="controlled fetch failure"):
             merge_pr(7, _git_ops=git_ops, _gh=gh)
