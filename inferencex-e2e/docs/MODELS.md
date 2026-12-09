@@ -156,6 +156,39 @@ Agreed by the vLLM and SGLang communities for week-1 official AgentX results. "N
 - Engines outside vLLM, SGLang, TileRT and TokenSpeed on widely available hardware (i.e. not MI455X, Rubin, etc.) must first pass KVV (and/or TB 4.0), with logs and reproduction scripts, before submitting.
 - Any rule may be revisited after week 1 with a passing KVV (and/or TB 4.0) result. Passing requires public reproduction scripts and full logs.
 
+### Amazon Ergo precision policy
+
+Applies to every submitter of official AgentX results on Amazon Ergo (vLLM, SGLang, NVIDIA, AMD, Amazon and others). Reasonable changes can be made if mutually agreed upon. "Native" means the precision of the original released checkpoint, [Amazon-FMR/Ergo](https://huggingface.co/Amazon-FMR/Ergo) (MXFP4 routed experts).
+
+InferenceX is an accelerator benchmark. Official submissions from both vLLM and SGLang are supported on this model, but vLLM and SGLang results on the same accelerator SKU are not shown side by side on the same dashboard.
+
+| Component | Rule |
+|---|---|
+| Linear ops (attention QKV/O projections, dense first-layer FFN) weights | Must match native (BF16) |
+| Shared expert weights | MXFP8 or BF16 (native BF16) |
+| Shared expert activations | MXFP8 or BF16 |
+| MoE weights | Must match native MXFP4 (official Amazon-FMR/Ergo checkpoint) |
+| MoE activations | MXFP8 or W4A8 allowed. W4A4 not allowed |
+| MoE EP dispatch | MX-style quantization allowed |
+| MoE EP combine | Native: BF16 input, FP32 accumulation |
+| Chip-to-chip reductions (AllReduce, ReduceScatter, MoE EP combine, etc.) | Native: BF16 input, FP32 accumulation |
+| KV cache (global-attention layers) | BF16 or FP8 |
+| KV cache (sliding-window layers) | BF16 only |
+| KV cache (all layers) | FP4 not allowed |
+| Embedding | BF16 or FP32 (native FP32) |
+| LM head weights | Must match native (BF16) |
+| Router / gating weights | Must match native (BF16 gate, FP32 bias) |
+| Norms and residual scales | BF16 or FP32 (native FP32) |
+| Draft model (native DSpark) | Serve as it ships, per [Draft-model precision](../../CONTRIBUTING.md#draft-model-precision) ([Amazon-FMR/Ergo-dspark](https://huggingface.co/Amazon-FMR/Ergo-dspark), native BF16) |
+| Draft KV cache | Must follow the draft KV-cache dtype rule in [Draft-model precision](../../CONTRIBUTING.md#draft-model-precision) |
+
+- EPLB: none or dynamic, static EPLB not allowed.
+- W4A4 MoE is not allowed: Amazon reports quality degradation with FP4 activations on this model in production.
+- Sliding-window KV cache stays BF16 because Amazon runs sliding-window attention in BF16 in production.
+- Speculative decoding: every submission uses the native Ergo DSpark drafter.
+- Golden AL: SemiAnalysis collected the curve with the standard SPEED-Bench coding collector ([#5344](https://github.com/SemiAnalysisAI/InferenceX/pull/5344), [curve](../infx/golden_al_distribution/ergo-mxfp8__dspark__ergo-dspark__probabilistic-block.yaml)).
+- Any rule may be revisited with a passing hard SOTA evals result. Passing requires public reproduction scripts and full logs.
+
 ## Model support matrix
 
 | Model architecture class | Prefix | Date added | Active scenarios | Deprecated scenarios |

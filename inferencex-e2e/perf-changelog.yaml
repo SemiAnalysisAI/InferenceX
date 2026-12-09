@@ -14128,3 +14128,32 @@
   description:
     - "Update the vLLM image from nightly-1b7ddf0e to nightly-f07ca063."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5449
+
+- config-keys:
+    - glm5.3-fp4-mi355x-sglang-agentic-mtp
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Move the GLM-5.3 Quark MXFP4 MI355X SGLang AgentX config to lmsysorg/sglang-rocm:v0.5.23-rocm10-mi35x-20261120, whose sgl-amd-mono (32a1220) serves this checkpoint on the gfx950 monokernel. Images from 20261121 to 20261130 include SGLang's EAGLE draft capture check (2b248971db), which rejects the monokernel's NextN draft at startup; sgl-project/sglang#53137 lifts it for draft runners from the 20261201 image on (not yet validated here). All points rerun on the new image."
+    - "TP8/EP1 C1, C2 and C4 enable the AMD monokernel with EAGLE MTP 3/1/4 (the NextN draft's row-table Triton kernel needs a power-of-two draft width), the auto MoE runner and admission/decode graph caps of 80. The NextN draft runs at its stored precision (block-FP8 attention, MXFP4 experts). TP4/EP4 HiCache points keep MTP 5/1/6."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5306
+
+- config-keys:
+    - musespark-fp4-mi355x-sglang-agentic-dflash
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Bump to lmsysorg/sglang-rocm:v1.0.0-rocm10-mi35x-20261205 (pinned by digest)."
+    - "TP8/EP8 with GPU-only KV at concurrency 1, 4, 7, 17, 28 and 32: concurrency 1 to 17 enable the AMD monokernel backend (--enable-amd-monokernel, SGLANG_ROCM_ENABLE_DFLASH_SWA_DRAFT_KV=0) and concurrency 28 and 32 run the non-mono path with shortest-prefill-first scheduling."
+    - "TP4/EP4 with a 310 GB-per-rank HiCache DRAM tier at concurrency 24, 28, 36, 48 and 58, dropping expandable_segments and setting SGLANG_OPT_UNIFIED_CACHE_FREE_OUT_OF_WINDOW_SLOTS=1 and HSA_ENABLE_SCRATCH_ASYNC_RECLAIM=0 across all TP4 points, with mem-fraction-static 0.84 and SGLANG_USE_AITER_AG=0 at concurrency 48 and 58."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5422
+
+- config-keys:
+    - dsv41flash-fp4-a100-vllm-agentic-dspark
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add the A100 AgentX arm for DeepSeek-V4.1-Flash on vLLM: TP8 over eight A100-SXM4-80GB on the new CoreWeave a100-cw cluster, five-token DSpark, concurrency 1, 2, 4, 8, 16, 24 and 28."
+    - "Image vllm/vllm-openai:nightly-f07ca06331e194be6b7ef56504f38a0f258535ee (vLLM main of 2026-12-08), pinned by digest. It includes vllm-project/vllm#66497, which adds the SM80 decode kernels for this model."
+    - "The recipe is the H100 arm's without the c20 point and without PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True: SM80 falls back to the custom all-reduce, which cannot IPC-register CUDA graph buffers backed by CUDA VMM memory."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/4993

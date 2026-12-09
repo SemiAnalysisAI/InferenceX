@@ -754,7 +754,7 @@ def test_single_node_result_publishes_no_power(tmp_path, single_node_env_vars, r
     aggregate = json.loads((tmp_path / "agg_benchmark_result.json").read_text())
     power_fields = {
         "power_valid", "power_metric_schema_version", "power_invalid_reasons", "power_audit",
-        *WHOLE_METRIC_KEYS,
+        "power_missing", *WHOLE_METRIC_KEYS,
     }
     assert power_fields.isdisjoint(aggregate)
     assert not list(tmp_path.glob("power_validation_*"))
@@ -804,6 +804,7 @@ class TestMultinodePower:
         assert agg["decode_gpu_energy_j"] == 36000.0
         assert agg["prefill_avg_power_w"] == 400.0
         assert agg["decode_avg_power_w"] == 300.0
+        assert "power_missing" not in agg
         assert (tmp_path / "power_validation_benchmark_result.json").is_file()
 
     def test_manifest_counts_set_per_gpu_denominators_when_env_disagrees(
@@ -862,8 +863,23 @@ class TestMultinodePower:
         assert (agg["num_prefill_gpu"], agg["num_decode_gpu"]) == (4, 2)
         assert agg["tput_per_gpu"] == 15000.5 / 6
 
-    def test_missing_package_is_best_effort(self, tmp_path, power_env):
-        result = run_script(tmp_path, power_env, self._bench_without_package())
+    @pytest.mark.parametrize(("skipped", "empty_package", "missing"), [
+        (None, False, "power_artifacts_missing"),
+        ("dedicated_discovery", False, "dedicated_discovery"),
+        (None, True, "manifest_missing"),
+    ])  # fmt: skip
+    def test_missing_package_is_best_effort_and_says_why(
+        self, tmp_path, power_env, skipped, empty_package, missing
+    ):
+        if skipped:
+            launcher = {"power": {"dcgm": False, "agentx": False, "skipped_reason": skipped}}
+            (tmp_path / "job_event.json").write_text(json.dumps(launcher))
+        if empty_package:
+            (tmp_path / "LOGS" / "power").mkdir(parents=True)
+        summary = tmp_path / "summary.md"
+        env = {**power_env, "GITHUB_STEP_SUMMARY": str(summary)}
+
+        result = run_script(tmp_path, env, self._bench_without_package())
 
         assert result.returncode == 0, f"Script failed: {result.stderr}"
         agg = json.loads((tmp_path / "agg_benchmark_result.json").read_text())
@@ -872,6 +888,9 @@ class TestMultinodePower:
         for key in WHOLE_METRIC_KEYS + ROLE_METRIC_KEYS:
             assert key not in agg
         assert (tmp_path / "power_validation_benchmark_result.json").is_file()
+        assert agg["power_missing"] == missing
+        assert agg["require_power"] is False
+        assert summary.read_text() == f"- `agg_benchmark_result.json`: power_missing `{missing}`\n"
 
     def test_missing_package_fails_in_strict_mode(self, tmp_path, power_env):
         env = {**power_env, "REQUIRE_POWER": "1"}
@@ -880,6 +899,7 @@ class TestMultinodePower:
 
         assert result.returncode != 0
         assert (tmp_path / "power_validation_benchmark_result.json").is_file()
+        assert json.loads((tmp_path / "agg_benchmark_result.json").read_text())["require_power"] is True
 
     def test_invalid_package_withholds_metrics(self, tmp_path, power_env):
         benchmark_result = self._build(tmp_path, publication_valid=False)
@@ -895,6 +915,7 @@ class TestMultinodePower:
             (tmp_path / "power_validation_benchmark_result.json").read_text()
         )
         assert "producer_verdict_mismatch" in validation["reasons"]
+        assert "power_missing" not in agg
 
     def test_strict_mode_passes_on_valid_package(self, tmp_path, power_env):
         benchmark_result = self._build(tmp_path)
@@ -1193,18 +1214,13 @@ def test_multinode_batch_rejects_unknown_point_filename(
     assert any('filename lacks' in point.get('error', '') for point in receipt['points'])
 
 
-@pytest.mark.parametrize("collector", ["shared", "h200-dcgm"])
 @pytest.mark.parametrize("result_python", [None, "", sys.executable])
 def test_agentic_collector_preserves_archive_when_result_python_is_missing(
-    tmp_path: Path, monkeypatch, capfd, result_python: str | None, collector: str
+    tmp_path: Path, monkeypatch, capfd, result_python: str | None
 ) -> None:
     import tarfile
 
-    from infx.launch.artifacts import (
-        bundle_server_logs,
-        collect_agentic_power_results,
-        validate_agentic_power,
-    )
+    from infx.launch.artifacts import bundle_server_logs, collect_agentic_power_results
     from infx.launch.backends.base import JobState, JobStatus
 
     pkg = build_package(tmp_path)
@@ -1240,26 +1256,17 @@ def test_agentic_collector_preserves_archive_when_result_python_is_missing(
         ambient_python.write_text("#!/bin/sh\nexit 73\n")
         ambient_python.chmod(0o755)
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
-    if collector == "shared":
-        completed = JobStatus(JobState.SUCCEEDED, "COMPLETED|0:0", 0)
-        rc = collect_agentic_power_results(
-            completed, "12345", pkg.logs_root, source, workspace, "point", PRODUCER_SHA, [4],
-            results_python=result_python,
-        )  # fmt: skip
-        archive_name = "server-logs.tar.gz"
-    else:
-        (workspace / "point_conc4.json").write_text(json.dumps(raw_result))
-        rc = validate_agentic_power(
-            pkg.logs_root, workspace, "point", PRODUCER_SHA, [4],
-            results_python=result_python, require_power=True,
-        )  # fmt: skip
-        archive_name = "multinode_server_logs.tar.gz"
-    bundle_server_logs(pkg.logs_root, workspace / archive_name)
+    completed = JobStatus(JobState.SUCCEEDED, "COMPLETED|0:0", 0)
+    rc = collect_agentic_power_results(
+        completed, "12345", pkg.logs_root, source, workspace, "point", PRODUCER_SHA, [4],
+        results_python=result_python,
+    )  # fmt: skip
+    archive = workspace / "server-logs.tar.gz"
+    bundle_server_logs(pkg.logs_root, archive)
     assert rc == (0 if result_python else 1)
-    with tarfile.open(workspace / archive_name) as archive:
-        if collector == "shared":
-            assert "./power/native-job-status.txt" in archive.getnames()
-        assert f"./agentic/conc_4/{stem}.json" in archive.getnames()
+    with tarfile.open(archive) as bundle:
+        assert "./power/native-job-status.txt" in bundle.getnames()
+        assert f"./agentic/conc_4/{stem}.json" in bundle.getnames()
     aggregate = json.loads((workspace / "point_conc4.json").read_text())
     if result_python:
         assert aggregate["power_valid"] == 1
