@@ -31,6 +31,8 @@ row. To add a deployment that must stay separately selectable, copy the row unde
 distinct key with its own recipe. A new model, engine API, topology, or model-view
 format needs maintainer adapter validation before it can be a recipe-only
 contribution.
+A workload change adds the next `release-v<N>` set, or a new spec file when it changes the
+model or a generation parameter ([specs/README.md](specs/README.md)).
 
 ## 2. Change the recipe and config row
 
@@ -39,12 +41,16 @@ the Python client. Keep the native serve and client entrypoints and the telemetr
 binding.
 
 - Put the complete engine command after the `--` in `services[].args`.
-- Put nonsecret process settings in `services[].env` or the recipe-wide
-  `environment`. [Native video delivery](../inferencex-e2e/docs/video-generation.md)
+- Put nonsecret process settings in `services[].env`.
+  [Native video delivery](../inferencex-e2e/docs/video-generation.md)
   lists the placeholders the binder substitutes and the names it rejects.
 - Set `services[].env.VIDEO_RUNTIME_REVISION` to the engine's 40-character commit.
   The binder rejects any other value, and the server records it as the engine
   revision.
+- Set only the keys `_RECIPE_KEYS` in
+  [`video.py`](../inferencex-e2e/infx/srt_slurm/video.py) lists, on the one `video-server`
+  service; the binder rejects any other key, so a recipe cannot change the image, the node
+  pool or the srun options.
 - Pin the image by SHA256 digest, and use its real interpreter and architecture.
   The A100, H100, H200, and B200 SGLang rows, the B200, H200, H100 and A100 vLLM-Omni H3 rows, and
   the H100, H200, B200 and B300 vLLM-Omni Wan2.2 rows use the public CUDA amd64 image. The MI355X SGLang
@@ -118,8 +124,8 @@ every label and modifier.
 The qualifying run is a full sweep of the final changelog matrix on a commit in the
 PR. Its `validate-video-results` job must pass. That job checks the
 [reuse conditions](../inferencex-e2e/docs/video-generation.md) against the retained
-evidence of every selected deployment. A valid `release-v1` deployment needs 20
-valid measured C1 clips plus its separate warmup. Keep failed attempts. An ad hoc
+evidence of every selected deployment. A valid deployment of a schema version 2
+set needs 20 valid measured C1 clips plus its separate warmup. Keep failed attempts. An ad hoc
 diagnostic run cannot replace the qualifying sweep.
 
 Inspect the run's artifacts:

@@ -15,8 +15,6 @@ base:
   roles:
     agg:
       nodes: 1
-      workers: 1
-      gpus: 4
       args:
         served-model-name: Qwen/Qwen3.8-Flash-Next-FP8
         trust-remote-code: true
@@ -28,6 +26,7 @@ base:
         linear-attn-prefill-backend: flashinfer
         linear-attn-decode-backend: flashinfer
         mamba-ssm-dtype: float32
+        hybrid-cache-checkpoints-level: 3  # SGLang 1.0 defaults to 2 (one cached state per path); 3 keeps the v0.5.23 every-chunk checkpoints
         speculative-algorithm: NEXTN
         speculative-num-steps: 3
         speculative-eagle-topk: 1
@@ -43,7 +42,6 @@ base:
 override_tp2_c1:
   roles:
     agg:
-      gpus: 2
       args:
         tensor-parallel-size: 2
         expert-parallel-size: 2
@@ -56,7 +54,6 @@ override_tp2_c1:
 override_tp2_c8:
   roles:
     agg:
-      gpus: 2
       args:
         tensor-parallel-size: 2
         expert-parallel-size: 2
@@ -70,7 +67,6 @@ override_tp2_c8:
 override_tp2_c12:
   roles:
     agg:
-      gpus: 2
       args:
         tensor-parallel-size: 2
         expert-parallel-size: 2
@@ -84,7 +80,6 @@ override_tp2_c12:
 override_tp2_c14:
   roles:
     agg:
-      gpus: 2
       args:
         tensor-parallel-size: 2
         expert-parallel-size: 2
@@ -98,7 +93,6 @@ override_tp2_c14:
 override_tp2_c16:
   roles:
     agg:
-      gpus: 2
       args:
         tensor-parallel-size: 2
         expert-parallel-size: 2
@@ -108,6 +102,7 @@ override_tp2_c16:
   benchmark:
     env:
       CONC: '16'
+      KV_OFFLOADING: none
 
 override_tp4_c1:
   roles:
@@ -128,3 +123,48 @@ override_tp4_c8:
   benchmark:
     env:
       CONC: '8'
+
+override_tp2_c16_hicache:
+  roles:
+    agg:
+      args: &tp2_hicache_args
+        tensor-parallel-size: 2
+        expert-parallel-size: 2
+        max-running-requests: 32
+        cuda-graph-max-bs-decode: 32
+        enable-linear-replayssm-spec: true
+        kv-cache-dtype: fp8_e4m3
+        enable-hierarchical-cache: true
+        hicache-size: 50
+        hicache-io-backend: kernel
+        hicache-mem-layout: page_first
+        hicache-write-policy: write_back
+  benchmark:
+    env: &tp2_hicache_client
+      KV_OFFLOADING: dram
+      KV_OFFLOAD_DRAM_SIZE: '100GB'  # hicache-size 50 is decimal GB per TP rank, two ranks
+      CONC: '16'
+
+override_tp2_c20_hicache:
+  roles:
+    agg:
+      args:
+        <<: *tp2_hicache_args
+        max-running-requests: 40
+        cuda-graph-max-bs-decode: 40
+  benchmark:
+    env:
+      <<: *tp2_hicache_client
+      CONC: '20'
+
+override_tp2_c24_hicache:
+  roles:
+    agg:
+      args:
+        <<: *tp2_hicache_args
+        max-running-requests: 48
+        cuda-graph-max-bs-decode: 48
+  benchmark:
+    env:
+      <<: *tp2_hicache_client
+      CONC: '24'

@@ -276,6 +276,38 @@ class TestFindEligibleRun:
             result = find_eligible_run("owner/repo", 7, "feature", "token")
             assert result is None
 
+    def test_pinned_run_off_the_pr_commits_is_eligible(self):
+        """A pinned run may sit on a commit a force push removed from the PR."""
+        with (
+            patch("infx.workflows.merge_with_reuse.pr_commit_shas") as mock_shas,
+            patch("infx.workflows.merge_with_reuse.completed_pr_runs") as mock_runs,
+            patch("infx.workflows.merge_with_reuse.artifact_names") as mock_artifacts,
+        ):
+            mock_runs.return_value = [
+                {"id": 50, "conclusion": "success", "head_sha": "new_sha"},
+                {"id": 42, "conclusion": "success", "head_sha": "rebuilt_away"},
+            ]
+            mock_artifacts.return_value = {"results_bmk"}
+            result = find_eligible_run("owner/repo", 7, "feature", "token", run_id=42)
+            assert result == 42
+            mock_shas.assert_not_called()
+
+    @pytest.mark.parametrize(
+        ("runs", "artifacts"),
+        [
+            ([{"id": 42, "conclusion": "failure", "head_sha": "a"}], {"results_bmk"}),
+            ([{"id": 42, "conclusion": "success", "head_sha": "a"}], {"run-stats"}),
+            ([{"id": 50, "conclusion": "success", "head_sha": "a"}], {"results_bmk"}),
+        ],
+        ids=["failed", "no-reusable-artifacts", "not-a-run-of-this-branch"],
+    )
+    def test_pinned_run_must_still_qualify(self, runs, artifacts):
+        with (
+            patch("infx.workflows.merge_with_reuse.completed_pr_runs", return_value=runs),
+            patch("infx.workflows.merge_with_reuse.artifact_names", return_value=artifacts),
+        ):
+            assert find_eligible_run("owner/repo", 7, "feature", "token", run_id=42) is None
+
     def test_agentic_artifact_is_eligible(self):
         with (
             patch("infx.workflows.merge_with_reuse.pr_commit_shas") as mock_shas,
@@ -839,6 +871,19 @@ class TestMainCli:
         with patch("sys.argv", ["merge_with_reuse", "123", "456"]):
             assert main() == 2
 
+    def test_usage_with_non_numeric_run_id(self):
+        with patch("sys.argv", ["merge_with_reuse", "123", "--run-id", "abc"]):
+            assert main() == 2
+
+    def test_run_id_is_passed_to_merge_pr(self):
+        with (
+            patch("sys.argv", ["prog", "42", "--run-id", "987"]),
+            patch("infx.workflows.merge_with_reuse.merge_pr", return_value=0) as mock_merge,
+        ):
+            assert main() == 0
+        assert mock_merge.call_args.args == (42,)
+        assert mock_merge.call_args.kwargs["run_id"] == 987
+
     def test_missing_workflows_extra_exits_one(self, capsys):
         """When PyGithub/GitPython are missing, main() exits 1 with install hint."""
         with patch("infx.workflows.merge_with_reuse._WORKFLOWS_AVAILABLE", False):
@@ -932,6 +977,15 @@ class TestMergePrEligibility:
 
 class TestMergePrCommentPosting:
     """Test when the reuse comment is posted and which run ID it carries."""
+
+    def test_pinned_run_id_reaches_find_eligible_run(self):
+        pull = make_mock_pull()
+        gh = make_mock_gh(pull)
+        git_ops = make_mock_git_ops()
+        with patch("infx.workflows.merge_with_reuse.find_eligible_run", return_value=None) as mock_find:
+            result = merge_pr(7, repo="example/repo", run_id=99, _git_ops=git_ops, _gh=gh)
+        assert result == 1
+        assert mock_find.call_args.kwargs["run_id"] == 99
 
     def test_comment_posted_with_eligible_run_id_before_the_push(self):
         pull = make_mock_pull()
@@ -1069,7 +1123,8 @@ class TestMergePrFullFlow:
         assert result == 0
         pull.merge.assert_called_once_with(merge_method="squash", sha=sha)
 
-    def test_check_changelog_failure_exits_nonzero(self):
+    @pytest.mark.parametrize("failing", ["check-changelog", "video-reuse-check"])
+    def test_named_check_failure_exits_before_merge(self, failing):
         sha = "a" * 40
         pull = make_mock_pull(head_sha=sha)
         gh = make_mock_gh(pull)
@@ -1082,7 +1137,11 @@ class TestMergePrFullFlow:
             ),
             patch(
                 "infx.workflows.merge_with_reuse.wait_for_check",
-                return_value=1,
+                side_effect=lambda _sha, name, *_: int(name == failing),
+            ),
+            patch(
+                "infx.workflows.merge_with_reuse.wait_for_checks",
+                return_value=0,
             ),
             patch("infx.workflows.merge_with_reuse.canonicalize_changelog"),
         ):
@@ -1095,6 +1154,7 @@ class TestMergePrFullFlow:
                 _gh=gh,
             )
         assert result == 1
+        pull.merge.assert_not_called()
 
     def test_merge_api_error_surfaces_message(self, capsys):
         """Verify API error message is surfaced verbatim but token is not leaked."""
@@ -1601,6 +1661,8 @@ def test_merge_from_nested_directory_survives_historical_checkout(
     gh = make_mock_gh(pull)
     gh.get_repo.return_value.get_commit.return_value.get_check_runs.return_value = [
         make_check_run(name="check-changelog"),
+        make_check_run(name="reuse-sweep-gate"),
+        make_check_run(name="video-reuse-check"),
     ]
     gh.get_repo.return_value.get_commit.return_value.get_combined_status.return_value.statuses = []
 

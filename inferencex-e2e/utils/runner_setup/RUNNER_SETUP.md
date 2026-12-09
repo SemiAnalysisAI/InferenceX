@@ -210,20 +210,15 @@ workflow's setup job uploads a `scheduling-facts.json` artifact keyed by the
 token in every `ci-job-<token>` label. The priority scheduler scores jobs from
 those facts, node count included, with weights kept outside this repository.
 
-Aggregated multi-node search-space entries must declare one aggregate `worker`
-role and `num-nodes`; that value becomes the generated `node-count` directly.
-The worker may set `num-worker` when the aggregate engine uses multiple process
-replicas, otherwise it defaults to one. The generator expands this role into
-the legacy internal prefill/decode matrix shape expected by the launcher.
+Aggregated multi-node search-space entries declare one aggregate `worker`
+role. The worker may set `num-worker` when the aggregate engine uses multiple
+process replicas, otherwise it defaults to one. The generator expands this role
+into the internal prefill/decode matrix shape expected by the launcher.
 Aggregate master entries cannot declare separate `prefill` or `decode` roles.
 
-Disaggregated entries must declare `prefill` and `decode`, and reject both
-`worker` and `num-nodes`. Their generated `node-count` is derived from, in
-precedence order:
-
-1. checked-in srt-slurm recipe `resources`;
-2. explicit `PREFILL_NODES` and `DECODE_NODES` settings; or
-3. worker GPU footprints divided by the relevant hardware's GPUs per node.
+Disaggregated entries declare `prefill` and `decode`, and reject `worker`.
+For both topologies, the generated `node-count` reads the SRT recipe’s declared worker
+node reservations, accounting for colocated roles and auxiliary nodes.
 
 Runner leases account for GitHub-managed work only. Slurm remains the final
 capacity authority for external users, reservations, offline compute nodes,
@@ -330,6 +325,25 @@ whole node, so two runners match the two nodes and Slurm queues anything beyond 
 other workflows (profiling, SpeedBench, multi-node) keep their admission labels and cannot
 run here. Deploy a collector and remove that exception before the cluster shares capacity
 with multi-node or externally submitted work.
+
+### Exo Labs RTX workstations
+
+`rtx5090-exo` (two RTX 5090 32 GB GPUs, Slurm partition `rtx5090`) and `rtx6000pro-exo`
+(four RTX PRO 6000 Blackwell Max-Q 96 GB GPUs, partition `rtxpro6000`) are single-node Slurm
+workstations lent by Exo Labs. Each host is both the login and the compute node, so the runner
+home and every cache sit on its local disk under `/home/inferencex`. One runner per host,
+`rtx5090-exo_00` or `rtx6000pro-exo_00`, runs as `inferencex` in the default `github-actions`
+tmux session. Provision with tags `slurm,rtx5090,cluster:rtx5090-exo` or
+`slurm,rtx6000pro,cluster:rtx6000pro-exo`.
+
+The hosts reach the internet only through an HTTP proxy set in `/etc/environment`. An SSH login
+shell loads it, so runners started from one with `start_runners.sh` inherit it, and their Slurm
+jobs inherit it from the runner. A systemd unit does not read that file: the dashboard collector
+units load it with `EnvironmentFile=-/etc/environment`, and without it name resolution fails.
+
+Both hosts run the dashboard collector, so the priority controller admits their jobs like any
+other cluster. The RTX 5090 host holds neither H3 nor Wan2.2 in bf16 across its 64 GB, so no
+video config targets it yet.
 
 The login node (where the runners live) and the Slurm compute nodes (where benchmarks
 run) exchange everything through the filesystem, so every path the CI touches must be

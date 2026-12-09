@@ -25,6 +25,7 @@ from infx.golden_al_distribution.identity import (
     Fact,
     compare,
     load_identities,
+    normalize_kv_dtype,
     normalize_method,
 )
 from infx.srt_slurm.synthetic_acceptance import ENGINES, spec_parameters, verifier
@@ -32,10 +33,8 @@ from infx.srt_slurm.synthetic_acceptance import ENGINES, spec_parameters, verifi
 # Arguments of a generation role that describe speculative decoding, per engine spelling.
 SPEC_ARGUMENTS = (
     "speculative", "with-mtp", "num-mtp", "method", "num-speculative-tokens", "draft-model",
-    "kv-cache-dtype", "kv_cache_dtype", "kv_cache_config",
+    "kv-cache-dtype", "kv_cache_dtype", "kv_cache_config", "enable-speculative-sampling",
 )  # fmt: skip
-# Spellings of one KV cache dtype; "auto" leaves the engine default.
-DTYPE_ALIASES = {"fp8_e4m3": "fp8", "bfloat16": "bf16", "auto": None}
 DEFAULT = Fact(None, "default")
 UNKNOWN = Fact(None, "unknown")
 CHAIN = Fact("chain", "documented")
@@ -82,8 +81,13 @@ def _sglang(args: Mapping[str, Any], method: str) -> dict[str, Fact]:
     }
 
 
-def _trtllm() -> dict[str, Fact]:
-    return {"draft_sample": DEFAULT, "adaptive": NOT_ADAPTIVE, "topology": CHAIN}
+def _trtllm(spec: Mapping[str, Any]) -> dict[str, Fact]:
+    sampler = spec.get("draft_sample_method")
+    return {
+        "draft_sample": DEFAULT if sampler is None else Fact(sampler, "documented"),
+        "adaptive": NOT_ADAPTIVE,
+        "topology": CHAIN,
+    }
 
 
 def _atom(method: str) -> dict[str, Fact]:
@@ -106,9 +110,7 @@ def _tokenspeed(args: Mapping[str, Any]) -> dict[str, Fact]:
 
 
 def _dtype(value: Any) -> Fact:
-    if isinstance(value, str):
-        value = DTYPE_ALIASES.get(value.lower(), value.lower())
-    return _set(value)
+    return _set(normalize_kv_dtype(value))
 
 
 def _precision(args: Mapping[str, Any], spec: Mapping[str, Any], engine: str) -> dict[str, Fact]:
@@ -152,7 +154,7 @@ def run_collection(model_prefix: str, role: Mapping[str, Any], framework: str) -
     facts = {
         "vllm": lambda: _vllm(spec),
         "sglang": lambda: _sglang(args, method),
-        "trtllm": _trtllm,
+        "trtllm": lambda: _trtllm(spec),
         "atom": lambda: _atom(method),
         "tilert": _tilert,
         "tokenspeed": lambda: _tokenspeed(args),

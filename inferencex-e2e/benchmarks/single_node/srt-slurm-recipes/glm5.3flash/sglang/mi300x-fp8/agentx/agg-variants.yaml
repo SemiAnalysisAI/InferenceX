@@ -6,7 +6,7 @@ base:
       revision: 46a050bec13002ad29ee795c16e61cf4fa3c4a9c
     container: {}
     frameworks:
-      sglang: v0.5.22
+      sglang: v1.0.0
   resources:
     gpu_type: mi300x
     gpus_per_node: 8
@@ -21,8 +21,6 @@ base:
   roles:
     agg:
       nodes: 1
-      workers: 1
-      gpus: 4
       env:
         HF_HUB_OFFLINE: '1'
         TRANSFORMERS_OFFLINE: '1'
@@ -55,6 +53,11 @@ base:
         max-prefill-tokens: 8192
         prefill-decode-interval: 0
         min-free-slots-delay: 1
+        # v1.0.0's Glm5Next override otherwise shrinks the Mamba state pool to 0.25/extra_buffer_lazy.
+        mamba-full-memory-ratio: 0.9
+        mamba-radix-cache-strategy: extra_buffer
+        # v1.0.0's default level 2 keeps one Mamba state per path; 3 checkpoints every chunk.
+        hybrid-cache-checkpoints-level: 3
         attention-backend: dsa
         dsa-prefill-backend: tilelang
         dsa-decode-backend: tilelang
@@ -139,6 +142,7 @@ override_tp4_ep4_c24_hicache:
   benchmark:
     env:
       KV_OFFLOADING: dram
+      KV_OFFLOAD_DRAM_SIZE: '503GB'
 
 override_tp4_ep4_c32_hicache:
   roles:
@@ -150,6 +154,7 @@ override_tp4_ep4_c32_hicache:
   benchmark:
     env:
       KV_OFFLOADING: dram
+      KV_OFFLOAD_DRAM_SIZE: '478GB'
 
 override_tp4_ep4_c40_hicache:
   roles:
@@ -161,3 +166,4 @@ override_tp4_ep4_c40_hicache:
   benchmark:
     env:
       KV_OFFLOADING: dram
+      KV_OFFLOAD_DRAM_SIZE: '452GB'

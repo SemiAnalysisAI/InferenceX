@@ -38,6 +38,7 @@ from infx.launch.drivers.srt.recipe import (
     staged_recipe,
 )
 from infx.launch.drivers.srt.run import SrtRun, require, slurm_backend
+from infx.launch.memory import gpu_share_mib
 from infx.launch.request import (
     BATCH_REENTRY_ENV,
     MultiNodeRequest,
@@ -45,8 +46,12 @@ from infx.launch.request import (
     SingleNodeRequest,
     VideoRequest,
 )
-from infx.srt_slurm.video import PACKAGE_MOUNT, load_spec, video_package
-from infx.srt_slurm.workload import BOUND_RECIPE, selects_dedicated_discovery
+from infx.srt_slurm.video import PACKAGE_MOUNT, video_package
+from infx.srt_slurm.workload import (
+    BOUND_RECIPE,
+    selects_dedicated_discovery,
+    selects_frontend_image,
+)
 
 if TYPE_CHECKING:
     from infx.clusters import Cluster
@@ -66,7 +71,7 @@ def run_single_node(launch: Launch) -> int:
         hf_cache = models.single_node_hf_cache(run.cluster, request)
         time_limit = lanes.srt_time_limit(run.cluster.id, request, None, run.srt)
         root = Path(tempfile.mkdtemp(prefix="srt-single.", dir=run.workspace))
-        checkout, job_mib = prepare_single_node(run, request, root, power=not request.eval_only)
+        checkout = prepare_single_node(run, root, power=not request.eval_only)
         native_power = not request.eval_only
         cpu_source = config.cpu_power_source(
             run.cluster, run.srt, native_power and request.cpu_power, default=native_power
@@ -88,7 +93,6 @@ def run_single_node(launch: Launch) -> int:
             request,
             checkout,
             time_limit,
-            job_mib,
             nginx=config.NGINX_IMAGE if run.srt.nginx_aliases else None,
             containers=containers,
             model_paths={f"hf:{request.model}": model_path},
@@ -100,14 +104,19 @@ def run_single_node(launch: Launch) -> int:
 
     fetched = root / "fetched-outputs"
     submitted = submit.Submitted(manifest=run.workspace / submit.SINGLE_NODE_SUBMISSION)
+    if request.is_agentic:
+        rows = f"{request.result_filename}.json"
+        collect.stamp_rows_on_exit(run, rows, require_power=request.require_power)
     run.life.callback(collect.finish_single_node, run, submitted, fetched)
     submit.request_al_gate(run)
     eval_args = submit.eval_args(run.env, submit.SINGLE_NODE_EVAL_COMMAND)
 
     def finalize(logs: Path, job_id: str, status: JobStatus) -> int:
-        if native_power:
-            (logs / "power").mkdir(parents=True, exist_ok=True)
-            (logs / "power/native-job-status.txt").write_text(f"{job_id}|{status.raw}\n")
+        power_dir = logs / "power"
+        if native_power and power_dir.is_dir():
+            (power_dir / "native-job-status.txt").write_text(f"{job_id}|{status.raw}\n")
+        elif native_power and status.succeeded and logs.is_dir():
+            collect.mark_power_missing(run, power_dir)
         return collect.finalize_single_node_results(run, logs, checkout.commit)
 
     arguments = ["--set", "benchmark.stream_output=true", *runtime_args, *eval_args]
@@ -131,15 +140,14 @@ def run_video(launch: Launch) -> int:
         hf_cache = models.single_node_hf_cache(run.cluster, request)
         time_limit = str(request.salloc_time_limit)
         root = Path(tempfile.mkdtemp(prefix="srt-video.", dir=run.workspace))
-        checkout, job_mib = prepare_single_node(run, request, root, power=True)
+        checkout = prepare_single_node(run, root, power=True)
         if rc := submit.bind_video(run, checkout, root / "arguments"):
             return rc
         selected, bound, runtime_args = submit.bound_arguments(root / "arguments")
         event.set(recipe=selected.removeprefix(f"{run.workspace}/"))
-        collect.stage_video_identity(run, Path(bound))
-        spec = load_spec(request.video_spec, root=run.workspace, set_id=request.video_set)
+        plan = collect.stage_video_identity(run, Path(bound))
         models.download_video_model(
-            run.cluster, run.env, hf_cache, request.model, spec["plan"]["model_revision"]
+            run.cluster, run.env, hf_cache, request.model, plan["model_revision"]
         )
         fetched = root / "fetched-outputs"
         submitted = submit.Submitted(manifest=run.workspace / submit.VIDEO_SUBMISSION)
@@ -150,7 +158,6 @@ def run_video(launch: Launch) -> int:
             request,
             checkout,
             time_limit,
-            job_mib,
             containers={image: reference},
             model_paths={f"hf:{request.model}": f"hf:{request.model}"},
             mounts=[(str(hf_cache), request.hf_hub_cache), (str(package), PACKAGE_MOUNT)],
@@ -167,18 +174,13 @@ def run_video(launch: Launch) -> int:
     )
 
 
-def prepare_single_node(
-    run: SrtRun, request: SingleNodeRequest | VideoRequest, root: Path, *, power: bool
-) -> tuple[Checkout, int | None]:
-    """Install srt-slurm under ``root`` and route the job's GPU share into srun's options."""
+def prepare_single_node(run: SrtRun, root: Path, *, power: bool) -> Checkout:
+    """Install srt-slurm under ``root`` and forward the cluster's srun options."""
     checkout = prepare_checkout(run, root / "checkout", power=power)
     install_srtctl(run, checkout)
-    step_mib = job_mib = config.gpu_share_mib(run.cluster, request.gpu_count)
-    if run.srt.single_node_exclusive and job_mib is not None:
-        step_mib, job_mib = None, 0
-    if (options := config.srun_options(run.backend.settings, step_mib)) is not None:
+    if (options := config.srun_options(run.backend.settings)) is not None:
         run.env["SRT_SRUN_OPTIONS"] = options
-    return checkout, job_mib
+    return checkout
 
 
 def write_single_node_job(
@@ -186,10 +188,16 @@ def write_single_node_job(
     request: SingleNodeRequest | VideoRequest,
     checkout: Checkout,
     time_limit: str,
-    job_mib: int | None,
     **fields: Any,
 ) -> None:
     """Write the single-node srtslurm.yaml; ``fields`` are the job's own SrtJob inputs."""
+    job_mib = (
+        0
+        if run.srt.single_node_exclusive
+        else gpu_share_mib(
+            run.cluster.available_cpu_dram_mib, request.gpu_count, run.cluster.gpus_per_node
+        )
+    )
     job_config = config.SrtJob(
         srtctl_root=checkout.root,
         workspace=run.workspace,
@@ -296,7 +304,11 @@ def run_multinode(launch: Launch) -> int:
             ),
         )
         event.set(power=asdict(decision))
-        if not request.eval_only and (decision.agentx or decision.adapter):
+        if request.is_agentic:
+            missing = {"power_missing": decision.skipped_reason} if decision.skipped_reason else {}
+            rows = f"{request.result_filename}_conc*.json"
+            collect.stamp_rows_on_exit(run, rows, require_power=request.require_power, **missing)
+        if not request.eval_only and decision.agentx:
             require(request, "INFERENCEX_RESULTS_PYTHON")
         preflight = run.srt.preflight and not (model_paths and model and model.node_local)
         if request.framework == "tilert":
@@ -309,7 +321,10 @@ def run_multinode(launch: Launch) -> int:
             "/usr/bin/python3" if shared and os.access("/usr/bin/python3", os.X_OK) else None
         )
         install_srtctl(run, checkout, python=system_python)
-        config.write_lane_config(run, lane, checkout, decision, model_paths)
+        frontend_image = selects_frontend_image(
+            mirrored, agentic=request.is_agentic, root=repository_root()
+        )
+        config.write_lane_config(run, lane, checkout, decision, model_paths, frontend_image)
         if rc := run_setup(run, checkout, cpu_power_exporter=decision.cpu):
             return rc
         infmax = compute_workspace(run, checkout, shared=shared)
@@ -370,14 +385,6 @@ def table_problems(clusters: Mapping[str, Cluster], only: str | None = None) -> 
             problems.append(f"{where}: no srt-slurm.shared-run-root")
         if srt.default_time_limit is not None and (lane.time_limit or lane.long_time_limit):
             problems.append(f"{where}: its time limits are shadowed by default-time-limit")
-    for cluster_id, path in power.POWER_LANES:
-        where = f"POWER_LANES[{cluster_id!r}, {path}]"
-        if not scoped(cluster_id):
-            continue
-        if (cluster_id, path) not in lanes.SRT_LANES:
-            problems.append(f"{where}: no SRT_LANES row")
-        elif (srt := _srt_settings(clusters.get(cluster_id))) and srt.gpu_exporter_image is None:
-            problems.append(f"{where}: no srt-slurm.extra.default_gpu_exporter")
     for cluster_id, overrides in models.OVERRIDES.items():
         if scoped(cluster_id) and profile("OVERRIDES", cluster_id) is not None:
             entries = clusters[cluster_id].models.entries

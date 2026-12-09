@@ -1,0 +1,222 @@
+schema: 2
+
+base:
+  name: qwen3.8next-fp4-mi355x-tokenspeed-agentic-mtp
+  identity:
+    model:
+      revision: bd6e49d9abfe0ce1da53a45593daaee83580035b
+    container: {}
+    frameworks:
+      tokenspeed: 0.1.1.post20261130
+      tokenspeed-kernel: 0.1.5.post20261130
+      tokenspeed-kernel-amd: 0.1.4.post20261130
+      tokenspeed-scheduler: 0.1.58
+      tokenspeed-engine: 0.1.1.post20261130
+  resources:
+    gpu_type: mi355x
+    gpus_per_node: 8
+  observability:
+    enabled: false
+    tachometer:
+      enabled: false
+  # Weight loading, graph capture and the first kernel compilations.
+  health_check:
+    max_attempts: 720
+    interval_seconds: 10
+  frontend:
+    type: smg
+    enable_multiple_frontends: false
+    args:
+      reasoning-parser: qwen3_thinking
+      health-check-timeout-secs: 610
+      policy: passthrough
+      disable-circuit-breaker: true
+      disable-retries: true
+      disable-load-monitoring: true
+      tokenizer-cache-enable-l0: true
+      tokenizer-cache-enable-l1: true
+      log-level: warn
+  engine: tokenspeed
+  setup_script: tokenspeed-nightly-rocm.sh
+  environment:
+    TOKENSPEED_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-nightly-v0.1.1.post20261130/tokenspeed-0.1.1.post20261130-py3-none-any.whl#sha256=9fd34dccba412f3fd249e15d22279f455871f9c19b7f419e05032efe9db713e7
+    TOKENSPEED_KERNEL_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-kernel-nightly-v0.1.5.post20261130-rocm72/tokenspeed_kernel-0.1.5.post20261130-cp312-cp312-manylinux_2_28_x86_64.whl#sha256=baa0f6ab5718b660062f8295f7d15923c87c9bbb0ca359c30640067c61943a16
+    TOKENSPEED_KERNEL_AMD_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-kernel-amd-nightly-v0.1.4.post20261130/tokenspeed_kernel_amd-0.1.4.post20261130-py3-none-any.whl#sha256=88f6adfafcff8982a5b98202d9c3914cd3c36a4ee1b6378a31d48fdfd23c257f
+    TOKENSPEED_ENGINE_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-engine-v0.1.1.post20261130/tokenspeed_engine-0.1.1.post20261130-cp312-abi3-manylinux_2_28_x86_64.whl#sha256=d92c2bbd89b7536afaae7c3ec6ab9b659a1ddfdbd76ef111962444a5a79a7c36
+    TOKENSPEED_SCHEDULER_VERSION: 0.1.58
+  roles:
+    agg:
+      nodes: 1
+      env:
+        PYTHONNOUSERSITE: '1'
+        TOKENSPEED_QWEN4_EXP_QSA_TOPK_PATH: auto
+        # A 2 GB score budget keeps QSA prefill top-k on the single-pass logits path.
+        TOKENSPEED_QWEN4_EXP_QSA_MAX_LOGITS_MB: '2048'
+      args:
+        served-model-name: amd/Qwen3.8-Flash-Next-Quark-MXFP4-AttnFP8-PLEFP8
+        revision: bd6e49d9abfe0ce1da53a45593daaee83580035b
+        trust-remote-code: true
+        quantization: mxfp4
+        max-model-len: 262144
+        attn-tp-size: 1
+        data-parallel-size: 1
+        ep-size: 1
+        pipeline-parallel-size: 1
+        mamba-ssm-dtype: bfloat16
+        kv-cache-dtype: fp8_e4m3
+        gpu-memory-utilization: 0.92
+        chunked-prefill-size: 16384
+        max-prefill-tokens: 16384
+        speculative-algorithm: MTP
+        speculative-num-steps: 3
+        speculative-eagle-topk: 1
+        speculative-num-draft-tokens: 4
+        # Real verification on ROCm, which has no FlashInfer sampler. The connector
+        # selects greedy sampling only for synthetic throughput.
+        sampling-backend: triton
+        enable-state-checkpoint-in-forward: true
+        # 0 evicts State checkpoints by their own last use (plain LRU).
+        checkpoint-retention-requests: 0
+        disable-cudagraph-memory-reserve: true
+        enable-prefix-caching: true
+        kvstore-size: 200
+        retraction-snapshot-host-gb: 4
+        kvstore-io-backend: kernel
+        kvstore-write-policy: write_back
+        enable-metrics: true
+        metrics-host: 0.0.0.0
+        stream-interval: 20
+        decode-log-interval: 10
+  benchmark:
+    env:
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'tokenspeed:'
+      KV_OFFLOADING: dram
+      KV_OFFLOAD_DRAM_SIZE: '200GB'
+
+override_tp1_c1:
+  roles:
+    agg:
+      args:
+        # One persistent launch per decoder layer for a single running request.
+        decode-monokernel: true
+        max-num-seqs: 1
+        max-cudagraph-capture-size: 1
+  benchmark:
+    env:
+      CONC: '1'
+
+override_tp1_c2:
+  roles:
+    agg:
+      args:
+        # Running cap below concurrency: the other sessions wait for their first token.
+        decode-monokernel: true
+        max-num-seqs: 1
+        max-cudagraph-capture-size: 1
+  benchmark:
+    env:
+      CONC: '2'
+
+override_tp1_c4:
+  roles:
+    agg:
+      args:
+        decode-monokernel: true
+        max-num-seqs: 1
+        max-cudagraph-capture-size: 1
+  benchmark:
+    env:
+      CONC: '4'
+
+override_tp1_c8:
+  roles:
+    agg:
+      args:
+        decode-monokernel: true
+        max-num-seqs: 1
+        max-cudagraph-capture-size: 1
+  benchmark:
+    env:
+      CONC: '8'
+
+override_tp1_c4_cap2:
+  roles:
+    agg:
+      args:
+        # Two requests per monokernel launch: queued sessions reach their first token
+        # sooner than under a running cap of 1, at a lower per-user decode rate.
+        decode-monokernel: true
+        max-num-seqs: 2
+        max-cudagraph-capture-size: 2
+  benchmark:
+    env:
+      CONC: '4'
+
+override_tp1_c8_cap2:
+  roles:
+    agg:
+      args:
+        decode-monokernel: true
+        max-num-seqs: 2
+        max-cudagraph-capture-size: 2
+  benchmark:
+    env:
+      CONC: '8'
+
+override_tp1_c20:
+  roles:
+    agg:
+      args:
+        max-num-seqs: 6
+        max-cudagraph-capture-size: 6
+  benchmark:
+    env:
+      CONC: '20'
+
+override_tp1_c36:
+  roles:
+    agg:
+      args:
+        max-num-seqs: 12
+        max-cudagraph-capture-size: 12
+        # The 51.2 GB FP8 PLE table moves to pinned host memory, freeing HBM for KV.
+        hf-overrides: '{"ple_offload_embedding":true}'
+  benchmark:
+    env:
+      CONC: '36'
+
+override_tp1_c56:
+  roles:
+    agg:
+      args:
+        max-num-seqs: 35
+        max-cudagraph-capture-size: 35
+        hf-overrides: '{"ple_offload_embedding":true}'
+  benchmark:
+    env:
+      CONC: '56'
+
+override_tp1_c80:
+  roles:
+    agg:
+      args:
+        max-num-seqs: 72
+        max-cudagraph-capture-size: 72
+        hf-overrides: '{"ple_offload_embedding":true}'
+  benchmark:
+    env:
+      CONC: '80'
+
+override_tp1_c108:
+  roles:
+    agg:
+      args:
+        max-num-seqs: 104
+        max-cudagraph-capture-size: 104
+        hf-overrides: '{"ple_offload_embedding":true}'
+        # Host L2, the snapshot pool and the PLE table fit the GPU's 384,924 MiB share.
+        kvstore-size: 300
+  benchmark:
+    env:
+      CONC: '108'
+      KV_OFFLOAD_DRAM_SIZE: '300GB'
