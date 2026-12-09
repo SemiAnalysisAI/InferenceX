@@ -14068,3 +14068,10 @@
   description:
     - "Update the SGLang image from v0.5.23-rocm10-mi30x to sglang-rocm v0.5.23-rocm10-mi30x-20261128."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5286
+
+- config-keys:
+    - musespark-fp4-b200-sglang-agentic-dflash
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the SGLang image from nightly-dev-cu13-20261030-302b78cc to nightly-dev-cu13-20261208-51d9f3de."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5444
