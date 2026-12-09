@@ -241,6 +241,9 @@ override_tp4_c24:
         tensor-parallel-size: 4
         stream-interval: 20
         speculative-draft-attention-backend: trtllm_mha
+        # FlashInfer 0.7.6 keeps re-profiling the FP4 MoE on this arm and never reaches
+        # health; the op serves its heuristic tactic.
+        flashinfer-autotune-skip-ops: flashinfer::trtllm_fp4_block_scale_moe
       env:
         PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
         SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK: '2048'
@@ -275,6 +278,9 @@ override_tp4_c40:
         disable-prefill-cuda-graph: true
         cuda-graph-backend-prefill: null
         speculative-draft-attention-backend: trtllm_mha
+        # FlashInfer 0.7.6 keeps re-profiling the FP4 MoE on this arm and never reaches
+        # health; the op serves its heuristic tactic.
+        flashinfer-autotune-skip-ops: flashinfer::trtllm_fp4_block_scale_moe
       env:
         PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
         SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK: '4096'
