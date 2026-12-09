@@ -244,6 +244,10 @@ uv run --extra workflows python -m infx.workflows.validate_perf_changelog \
 The helper preserves main's bytes and appends only unique PR contributions.
 Stop on any refusal or unexpected historical edit. Never accept only one side,
 hand-merge, or reformat history. Resolve non-changelog conflicts separately.
+Stage only the files you resolve: `git add -A` or `git commit -a` also stages a
+stale `utils/srt-slurm` checkout and moves the pin backward, which CI rejects.
+Run `git submodule update --init utils/srt-slurm` after the merge so the
+checkout matches the merged pin.
 For authorized reuse, prefer `infx.workflows.merge_with_reuse`, which performs
 the synchronization and validation together.
 
