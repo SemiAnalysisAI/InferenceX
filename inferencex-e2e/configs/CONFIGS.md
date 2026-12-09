@@ -275,7 +275,9 @@ schema; unknown keys fail.
   (use the squash path untouched). Imports lock `<squash>.lock`; `lock-file: locks-dir`
   locks `<dir>/.locks/<key>.lock`. Jobs srtctl submits allocate themselves, so nothing is imported inside them:
   they reuse a valid squash or let Pyxis import the registry image, unless
-  `single-node-import: true` or `multi-node-import` (the default) imports first.
+  `single-node-import: true` or `multi-node-import` (the default) imports first. The GPU
+  exporter is always imported first, so a rate-limited in-job pull cannot drop a job's power;
+  if that import fails, the job pulls the exporter itself.
   `framework-dirs.<framework>` (and its `model-prefixes.<prefix>`) and
   `helper-dirs.nginx`/`helper-dirs.dcgm-exporter` give multi-node images another `dir`,
   `key-style` or `import`; unset fields are the cache's, and a model prefix's location
@@ -319,7 +321,7 @@ schema; unknown keys fail.
   measurement fails the job under `REQUIRE_POWER=1` and otherwise records an invalid
   verdict without energy metrics. NVIDIA clusters run `dcgm-exporter`; AMD clusters use
   srt-slurm's
-  [`kind: custom` schema](https://github.com/NVIDIA/srt-slurm/blob/26d75be98faec44ada73833ea96d5c49e67996b9/docs/power-telemetry.md#gpu-exporter-labels-and-metrics),
+  [`kind: custom` schema](https://github.com/NVIDIA/srt-slurm/blob/c5c8052d149ec8b2aa3124b9b410477863350ed8/docs/power-telemetry.md#gpu-exporter-labels-and-metrics),
   which requires `gpu_labels` and `gpu_metrics` and rejects unknown keys such as the
   former `power_profile`. The AMD exporter reads
   [`runners/srt-slurm/exporters/amd-power.json`](../runners/srt-slurm/exporters/amd-power.json);
