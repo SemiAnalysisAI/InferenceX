@@ -39,7 +39,7 @@ from .prepare_perf_changelog_merge import (
     canonicalize_appended_links,
     resolve_conflict_bytes,
 )
-from .reuse import ReusePin, pin_trailers, requested_run
+from .reuse import ReusePin, pin_message, requested_run
 from .sweep_runs import (
     FULL_SWEEP_LABELS,
     artifact_names,
@@ -316,13 +316,20 @@ def find_eligible_run(
     return None
 
 
-def requested_pin(repo: str, pr: int, token: str) -> ReusePin | None:
-    """Return the run attempt the PR's reuse request selects now, as the reuse gate resolves it.
+def default_squash_body(gh: Github, repo: str, pr: int) -> str:
+    """Return the body GitHub writes by default when squash-merging ``pr``.
 
-    Raises RuntimeError when the selected run fails reuse validation.
+    Under the repository's ``COMMIT_MESSAGES`` default it holds the PR's commit messages and
+    ``Co-authored-by`` trailers, which a ``commit_message`` passed to the merge would replace.
     """
-    run = requested_run(repo, pr, token)
-    return None if run is None else ReusePin.of(run)
+    owner, name = repo.split("/", 1)
+    _, data = gh.requester.graphql_query(
+        "query($owner: String!, $name: String!, $number: Int!) {"
+        " repository(owner: $owner, name: $name) {"
+        " pullRequest(number: $number) { viewerMergeBodyText(mergeType: SQUASH) } } }",
+        {"owner": owner, "name": name, "number": pr},
+    )
+    return str(data["data"]["repository"]["pullRequest"]["viewerMergeBodyText"])
 
 
 def _check_run_recency(cr: object) -> tuple:
@@ -754,13 +761,13 @@ def _merge_pr_inner(
     # The reuse gate resolved this same request between the sync push and here. An unchanged
     # run and attempt at both ends means the gate checked the pin the commit records.
     try:
-        requested = requested_pin(repo, pr, token)
+        requested = requested_run(repo, pr, token)
     except RuntimeError as exc:
         return die(f"PR #{pr} reuse request no longer validates: {exc}")
-    if requested != pin:
+    if requested is None or ReusePin.of(requested) != pin:
         return die(
-            f"PR #{pr} reuse request selects {requested}, not {pin}; "
-            "its checks did not validate the run this merge would pin"
+            f"PR #{pr} reuse request no longer selects run {pin.run_id} attempt "
+            f"{pin.run_attempt}; its checks did not validate the run this merge would pin"
         )
 
     log(f"Squash-merging PR #{pr} into main, pinning run {pin.run_id} attempt {pin.run_attempt}")
@@ -768,7 +775,7 @@ def _merge_pr_inner(
         merge_status = pull.merge(
             merge_method="squash",
             sha=post_merge,
-            commit_message=pin_trailers(pin, post_merge),
+            commit_message=pin_message(default_squash_body(gh, repo, pr), pin, post_merge),
         )
     except GithubException as exc:
         api_message = (

@@ -55,11 +55,22 @@ class ReusePin(NamedTuple):
         return cls(int(run["id"]), int(run["run_attempt"]))
 
 
-def pin_trailers(pin: ReusePin, head_sha: str) -> str:
-    """Return the squash commit trailers that pin ``pin`` for the PR head being merged."""
-    return "\n".join(
+def pin_message(body: str, pin: ReusePin, head_sha: str) -> str:
+    """Return the squash commit body ``body`` ending in the trailers that pin ``pin`` for ``head_sha``.
+
+    Drops every ``body`` line ``read_pin`` could read. The trailers join a closing trailer block
+    such as ``Co-authored-by`` lines, so that block stays the message's trailers.
+    """
+    planted = re.compile(rf"(?i)(?:{'|'.join(PIN_TRAILERS)}):")
+    kept = "\n".join(line for line in body.split("\n") if not planted.match(line)).strip()
+    trailers = "\n".join(
         f"{key}: {value}" for key, value in zip(PIN_TRAILERS, (*pin, head_sha), strict=True)
     )
+    if not kept:
+        return trailers
+    closing = kept.rsplit("\n\n", 1)[-1].split("\n")
+    joiner = "\n" if all(re.match(r"[A-Za-z0-9-]+: ", line) for line in closing) else "\n\n"
+    return f"{kept}{joiner}{trailers}"
 
 
 def read_pin(message: str, head_sha: str) -> ReusePin | None:

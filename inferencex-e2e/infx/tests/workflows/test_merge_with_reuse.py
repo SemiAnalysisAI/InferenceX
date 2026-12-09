@@ -102,11 +102,14 @@ def make_mock_pull(
     return pull
 
 
-def make_mock_gh(pull: MagicMock | None = None) -> MagicMock:
-    """Build a mock Github client with a mock Repository."""
+def make_mock_gh(pull: MagicMock | None = None, squash_body: str = "* fix: a change") -> MagicMock:
+    """Build a mock Github client with a mock Repository and GitHub's default squash body."""
     gh = MagicMock()
     gh_repo = MagicMock()
     gh.get_repo.return_value = gh_repo
+    gh.requester.graphql_query.return_value = (
+        {}, {"data": {"repository": {"pullRequest": {"viewerMergeBodyText": squash_body}}}},
+    )
     if pull is not None:
         gh_repo.get_pull.return_value = pull
     return gh
@@ -1118,12 +1121,15 @@ class TestMergePrFullFlow:
         assert result == 1
 
     def test_merge_calls_squash_with_sha(self):
-        """Verify merge is called with merge_method=squash, sha pinned and the reuse pin."""
+        """The squash keeps GitHub's default body, minus planted pins, and ends in the reuse pin."""
         sha = "a" * 40
         merge_sha = "b" * 40
         pull = make_mock_pull(head_sha=sha)
         pull.merge.return_value = SimpleNamespace(merged=True, sha=merge_sha, message="ok")
-        gh = make_mock_gh(pull)
+        gh = make_mock_gh(pull, squash_body=(
+            "* fix: a change\n\nreuse-run-id: 99\n\n* docs: note\n\n"
+            "Co-authored-by: Dev <dev@example.com>"
+        ))
         git_ops = make_mock_git_ops(sha=sha)
 
         with (
@@ -1153,6 +1159,10 @@ class TestMergePrFullFlow:
         pull.merge.assert_called_once()
         merge = pull.merge.call_args.kwargs
         assert (merge["merge_method"], merge["sha"]) == ("squash", sha)
+        assert merge["commit_message"] == (
+            "* fix: a change\n\n\n* docs: note\n\nCo-authored-by: Dev <dev@example.com>\n"
+            f"Reuse-Run-Id: 42\nReuse-Run-Attempt: 2\nReuse-Head-Sha: {sha}"
+        )
         assert read_pin(f"Title (#7)\n\n{merge['commit_message']}", sha) == PIN
 
     @pytest.mark.parametrize("change", [
