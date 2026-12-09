@@ -4,8 +4,7 @@ A GateLinear router, FusedMoEFactory experts and a shared-expert MLP under the q
 descriptors imply, holding the harness's weights (data()), quantized here, then
 process_weights_after_loading; timed on the harness's bf16 x (CUDA graph where vLLM would capture
 one). Splits shard as vLLM's parallel config does; shared experts and sequence-parallel chunking
-follow DeepseekV2MLP / DeepseekV2MoE. A data-parallel split has no reference data yet: its groups
-run on random weights and tokens of their own.
+follow DeepseekV2MLP / DeepseekV2MoE. Each data-parallel group runs its own tokens of the harness's.
 """
 from __future__ import annotations
 
@@ -24,19 +23,6 @@ __all__ = ["_launcher", "versions"]
 # scale of a layer that quantizes it with one is set from this
 _ACT_BOUND = 32.0
 
-
-def _fill(layer: torch.nn.Module) -> None:
-    """Random data in the layer's stored format (a data-parallel split, which has no reference data)."""
-    for name, p in layer.named_parameters(recurse=False):
-        with torch.no_grad():
-            if p.dtype in (torch.float8_e4m3fn, torch.float8_e5m2, torch.float8_e4m3fnuz):
-                p.copy_((torch.randn(p.shape, device=p.device) * 0.5).to(p.dtype))
-            elif p.dtype in (torch.uint8, torch.int8, torch.int32):
-                p.copy_(torch.randint(0, 127, p.shape, device=p.device, dtype=p.dtype))
-            elif "scale" in name:
-                p.fill_(0.01)
-            else:
-                p.copy_((torch.randn(p.shape, device=p.device) * 0.02).to(p.dtype))
 
 _DTYPES = {"bf16": torch.bfloat16, "fp32": torch.float32}
 _MAX_TOKENS = 65536  # the largest token count in the testlists
@@ -105,13 +91,6 @@ def _dp_rank() -> int:
     return get_dp_group().rank_in_group
 
 
-def _dp_generator(seed: int, device=None):
-    """Generator for this data-parallel group's token draws. Group 0 returns None, so callers use
-    the generator every group shares."""
-    r = _dp_rank()
-    return None if r == 0 else torch.Generator(device=device).manual_seed(seed * 1000 + r)
-
-
 class _SharedMLP(torch.nn.Module):
 
     def __init__(self, hidden: int, inter: int, act: dict, qc, prefix: str, expert_gate=None,
@@ -154,23 +133,6 @@ def _scores(logits: torch.Tensor, scoring: str) -> torch.Tensor:
     if scoring == "sigmoid":
         return torch.sigmoid(logits)
     return torch.sqrt(torch.nn.functional.softplus(logits))  # sqrtsoftplus
-
-
-def _forced_ids(dist, tokens: int, experts: int, top_k: int, seed: int, dp_rank: int = 0) -> torch.Tensor:
-    """[tokens, top_k] expert ids with the requested expert-load distribution. Data-parallel groups
-    draw their own tokens from the same distribution (group 0 draws as a single group does)."""
-    g = torch.Generator().manual_seed(seed)
-    gr = g if dp_rank == 0 else torch.Generator().manual_seed(seed * 1000 + dp_rank)
-    if dist == "balanced":  # round-robin over all groups' slots: every expert gets tokens*top_k*dp/experts
-        base = (torch.arange(tokens * top_k) + dp_rank * tokens * top_k) % experts
-        ids = base.view(tokens, top_k)
-        return ids[:, torch.randperm(top_k, generator=gr)]
-    if dist == "single_hot":  # expert 0 is hot in every group
-        rest = torch.stack([torch.randperm(experts - 1, generator=gr)[: top_k - 1] + 1 for _ in range(tokens)])
-        return torch.cat([torch.zeros(tokens, 1, dtype=torch.long), rest], dim=1)
-    p = 1.0 / torch.arange(1, experts + 1, dtype=torch.float64) ** dist["s"]  # zipf over expert rank
-    ranked = torch.randperm(experts, generator=g)  # the same expert ranking in every group
-    return ranked[torch.multinomial(p.expand(tokens, -1), top_k, replacement=False, generator=gr)]
 
 
 def _kimi_latent():
@@ -232,18 +194,14 @@ class _MoeBlock(torch.nn.Module):
         self.gate.tid2eid = None
         self.register_buffer("input_ids", None)
         if sel["kind"] == "hash":  # DeepSeek-V4 hash layers: token id -> experts table
-            g = torch.Generator().manual_seed(routing["seed"])
-            self.gate.tid2eid = torch.nn.Parameter(
-                torch.randint(0, E, (sel["vocab"], K), generator=g, dtype=torch.int32), requires_grad=False)
-            # tid2eid is the model's table, the same in every group; the token ids are each group's own
-            self.register_buffer("input_ids", torch.randint(0, sel["vocab"], (_MAX_TOKENS,),
-                                                            generator=_dp_generator(routing["seed"]) or g))
+            self.gate.tid2eid = torch.nn.Parameter(torch.zeros(sel["vocab"], K, dtype=torch.int32),
+                                                   requires_grad=False)
+            self.register_buffer("input_ids", torch.zeros(_MAX_TOKENS, dtype=torch.long))
         custom = None
         if routing["distribution"] != "natural":
             if sel["kind"] == "hash":
                 raise UnsupportedOpError("a forced expert-load distribution conflicts with hash routing")
-            ids = _forced_ids(routing["distribution"], _MAX_TOKENS, E, K, routing["seed"], _dp_rank())
-            self.register_buffer("forced_ids", ids.to(torch.int32))
+            self.register_buffer("forced_ids", torch.zeros(_MAX_TOKENS, K, dtype=torch.int32))
             custom = _ForcedRouting(self, rt["scoring"])
         shared, shared_gate, fused_shared = None, None, False
         self.loads: dict = {}  # layers held inside vLLM's runner that take the harness's weights
@@ -461,18 +419,10 @@ def _load_block(block: _MoeBlock, t: dict, a: dict) -> None:
 
 
 def _generic_block(a: dict, prefix: str, data) -> _MoeBlock:
-    """The layer holding the harness's weights (data()); data None: random ones of its own."""
+    """The layer holding the harness's weights (data())."""
     from vllm.model_executor.layers.quantization.base_config import QuantizeMethodBase
     block = _MoeBlock(a, prefix).to(device())
-    if data is not None:
-        _load_block(block, data(), a)
-    else:
-        for m in block.modules():
-            _fill(m)
-        if block.gate.e_score_correction_bias is not None:
-            block.gate.e_score_correction_bias.data.zero_()
-        if block.gate.tid2eid is not None:  # the filler knows nothing of expert ids
-            block.gate.tid2eid.data.random_(0, a["experts"]["num"])
+    _load_block(block, data(), a)
     methods = []
     for m in block.modules():
         qm = getattr(m, "quant_method", None)
@@ -523,8 +473,6 @@ def _build_moe(a: dict, data) -> dict:
 
 def _prepare_moe(op: Op, data) -> dict:
     a = op.args
-    if (a.get("parallel") or {}).get("dp", 1) > 1:  # no reference data for a data-parallel split yet
-        data = None
     if a.get("out", "bf16") != "bf16":
         raise UnsupportedOpError("vLLM MoE layers return bf16")
     if a["tokens"] > _MAX_TOKENS:
@@ -545,24 +493,16 @@ def _prepare_moe(op: Op, data) -> dict:
     if "unsupported" in _BUILT:
         raise UnsupportedOpError(_BUILT["unsupported"])
     block, kernels = _BUILT["block"], _BUILT["kernels"]
-    # the tokens of one data-parallel group, identical on its tensor-parallel ranks
-    g = torch.Generator(device=device()).manual_seed(routing["seed"] * 1000 + _dp_rank())
-    if data is not None:
-        t = data()
-        x = t["x"].to(device())
-        # routing inputs of the op's tokens; a replayed graph's padding rows repeat them
-        rows = torch.arange(_MAX_TOKENS, device=x.device) % a["tokens"]
-        if "input_ids" in t:
-            block.input_ids.copy_(t["input_ids"][rows])
-        if "expert_ids" in t:
-            block.forced_ids.copy_(t["expert_ids"][rows])
-    else:
-        if routing["distribution"] == "balanced" and _dp_rank():
-            # a group's round-robin offset follows the op's token count, which the ladder varies
-            ex = a["experts"]
-            block.forced_ids[: a["tokens"]].copy_(_forced_ids(
-                "balanced", a["tokens"], ex["num"], ex["top_k"], routing["seed"], _dp_rank()).to(torch.int32))
-        x = torch.randn(a["tokens"], a["hidden"], device=device(), dtype=torch.bfloat16, generator=g)
+    # the harness's tokens for this rank's data-parallel group, identical on its tensor-parallel ranks
+    t = data()
+    x = t["x"].to(device())
+    # routing inputs of the op's tokens; a replayed graph's padding rows repeat them
+    rows = torch.arange(_MAX_TOKENS, device=x.device) % a["tokens"]
+    if "input_ids" in t:
+        block.input_ids.copy_(t["input_ids"][rows])
+    if "expert_ids" in t:
+        block.forced_ids.copy_(t["expert_ids"][rows])
+    g = torch.Generator(device=device()).manual_seed(routing["seed"] * 1000 + _dp_rank())  # a graph's padding rows
     ctx = {"layer": block, "x": x, "generator": g,
            "meta": {"vllm_modules": kernels, "fused_shared_experts": block.fused_shared,
                     "sequence_parallel_moe": block.sequence_parallel,

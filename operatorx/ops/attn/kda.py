@@ -21,7 +21,6 @@ def weights(args: dict, device: str = "cpu") -> dict:
     [H * D, W] fp32 N(0, 1/W), depthwise taps with tap W - 1 on the current token; the decay gate's "A_log" [H]
     fp32 N(0, 1/100) and "dt_bias" [H * D] fp32 U(-16, 0); "o_norm" [D] bf16, the output RMSNorm's scale,
     1 + N(0, 1/100)."""
-    common.one_device(args)
     hidden, h, d, w = args["hidden"], args["heads"], args["head_dim"], args["conv_kernel"]
     g = torch.Generator(device=device).manual_seed(0)
     out = {}
@@ -38,18 +37,17 @@ def weights(args: dict, device: str = "cpu") -> dict:
     return out
 
 
-def inputs(args: dict, device: str = "cpu") -> dict:
+def inputs(args: dict, device: str = "cpu", group: int = 0) -> dict:
     """"x" [T, hidden] bf16 N(0, 1) with common.layout's "request" / "positions"; and the state every request
     (R of them, numbered as in "request") holds after its ctx cached tokens, all zero when ctx is 0:
     "recurrent_state" [R, H, D, D] N(0, 1) in state_dtype, indexed [request, head, value dim, key dim];
     "conv_state" [R, W - 1, 3 * H * D] bf16 N(0, 1), the q | k | v projections (before the conv) of the last
     W - 1 cached tokens, oldest first, zero where the request has fewer cached tokens."""
-    common.one_device(args)
     batch = args["batch"]
     h, d, w = args["heads"], args["head_dim"], args["conv_kernel"]
     new, ctx = (torch.tensor(column, device=device) for column in zip(*common.requests(batch)))
     out = _new_tokens(new, ctx)
-    g = torch.Generator(device=device).manual_seed(batch.get("seed", 0) * 1000003 + len(out["request"]))
+    g = torch.Generator(device=device).manual_seed(common.input_seed(batch, len(out["request"]), group))
     out["x"] = torch.randn(len(out["request"]), args["hidden"], generator=g, device=device).to(torch.bfloat16)
     state = torch.randn(len(ctx), h, d, d, generator=g, device=device)
     state[ctx == 0] = 0.0
@@ -68,9 +66,9 @@ def _new_tokens(new: torch.Tensor, ctx: torch.Tensor) -> dict:
     return {"request": request, "positions": torch.arange(len(request), device=new.device) + (ctx - first)[request]}
 
 
-def data(args: dict, device: str = "cpu") -> dict:
+def data(args: dict, device: str = "cpu", group: int = 0) -> dict:
     """The case's tensors: weights() and inputs() together."""
-    return {**weights(args, device), **inputs(args, device)}
+    return {**weights(args, device), **inputs(args, device, group)}
 
 
 def reference(args: dict, data: dict, rows=None) -> torch.Tensor:

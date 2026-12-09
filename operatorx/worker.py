@@ -12,6 +12,7 @@ from multiprocessing.connection import Connection
 
 import operatorx.ops  # noqa: F401  populates op registry
 from operatorx import check
+from operatorx.core import parallel
 from operatorx.core import FreshProcessError, Op, UnsupportedOpError, lookup_versions, op_registry
 
 
@@ -48,7 +49,8 @@ def run_case(op: Op, impl, platform) -> dict:
         def data() -> dict:
             if not made:
                 try:
-                    made.update(spec.data(args, device))
+                    group = parallel.dp_group(args.get("parallel"), int(os.environ.get("RANK", "0")))
+                    made.update(spec.data(args, device, group))
                 except NotImplementedError as e:
                     raise UnsupportedOpError(f"no reference data for these args: {e}") from e
             return made

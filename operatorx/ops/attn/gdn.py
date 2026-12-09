@@ -22,7 +22,6 @@ def weights(args: dict, device: str = "cpu") -> dict:
     "out_proj" [hidden, Hv * D] (common.proj_weight); "conv1d" [(2 * Hk + Hv) * D, conv_kernel] bf16,
     one causal filter per in_proj_qkv output, its last tap on the current token; "A_log" [Hv] fp32
     and "dt_bias" [Hv] bf16 of the decay gate; "norm" [D] bf16, the output RMSNorm's weight."""
-    common.one_device(args)
     hidden, hk, hv, d, kernel = (args[k] for k in ("hidden", "qk_heads", "v_heads", "head_dim", "conv_kernel"))
     g = torch.Generator(device=device).manual_seed(0)
     out = {}
@@ -39,14 +38,13 @@ def weights(args: dict, device: str = "cpu") -> dict:
     return out
 
 
-def inputs(args: dict, device: str = "cpu") -> dict:
+def inputs(args: dict, device: str = "cpu", group: int = 0) -> dict:
     """"x" [T, hidden] bf16 N(0, 1) with "request" / "positions" [T] of the new tokens (request by
     request, each continuing after its cached tokens); every request's state after its cached tokens:
     "conv_state" [R, conv_kernel - 1, (2 * Hk + Hv) * D] bf16, the in_proj_qkv outputs of its last
     conv_kernel - 1 cached tokens, oldest first, N(0, 1), zero where it has fewer; "recurrent_state"
     [R, Hv, D, D] (value dim, then key dim) N(0, 1 / D) in state_dtype, zero for a request with no
     cached tokens."""
-    common.one_device(args)
     hk, hv, d, taps = args["qk_heads"], args["v_heads"], args["head_dim"], args["conv_kernel"] - 1
     batch = args["batch"]
     reqs = common.requests(batch)
@@ -54,7 +52,7 @@ def inputs(args: dict, device: str = "cpu") -> dict:
     ctx = torch.tensor([c for _, c in reqs], dtype=torch.long, device=device)
     request = torch.repeat_interleave(torch.arange(len(reqs), device=device), new)
     positions = torch.arange(len(request), device=device) - (new.cumsum(0) - new)[request] + ctx[request]
-    g = torch.Generator(device=device).manual_seed(batch.get("seed", 0) * 1000003 + len(request))
+    g = torch.Generator(device=device).manual_seed(common.input_seed(batch, len(request), group))
     out = {"request": request, "positions": positions}
     out["x"] = torch.randn(len(request), args["hidden"], generator=g, device=device).to(torch.bfloat16)
     conv = torch.randn(len(reqs), taps, (2 * hk + hv) * d, generator=g, device=device)
@@ -71,9 +69,9 @@ def _l2_norm(x: torch.Tensor) -> torch.Tensor:
     return x * torch.rsqrt(x.pow(2).sum(-1, keepdim=True) + _L2_EPS)
 
 
-def data(args: dict, device: str = "cpu") -> dict:
+def data(args: dict, device: str = "cpu", group: int = 0) -> dict:
     """The case's tensors: weights() and inputs() together."""
-    return {**weights(args, device), **inputs(args, device)}
+    return {**weights(args, device), **inputs(args, device, group)}
 
 
 def reference(args: dict, data: dict, rows=None) -> torch.Tensor:

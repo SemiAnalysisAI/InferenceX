@@ -8,10 +8,9 @@ from operatorx.ops.gemm import error_budget
 BF16 = {"dtype": "bf16"}
 
 
-def one_device(args: dict) -> None:
-    """Reference data covers one device: a split's per-rank shares are not defined yet."""
-    if any(v != 1 for v in (args.get("parallel") or {}).values()):
-        raise NotImplementedError("reference data for a parallel split")
+def input_seed(batch: dict, tokens: int, group: int) -> int:
+    """The seed of a case's inputs: the batch's, the token count and the data-parallel group."""
+    return batch.get("seed", 0) * 1000003 + tokens + 15485863 * group
 
 
 def requests(batch: dict) -> list[tuple[int, int]]:

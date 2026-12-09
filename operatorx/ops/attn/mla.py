@@ -17,7 +17,6 @@ def weights(args: dict, device: str = "cpu") -> dict:
     "kv_b_proj" [heads * (nope + v), kv_lora_rank] (each head's rows: k_nope then v), "o_proj"
     [hidden, heads * v], "g_proj" [heads * v, hidden] when gate (common.proj_weight); the RMSNorm weights
     "q_a_layernorm" [q_lora_rank] and "kv_a_layernorm" [kv_lora_rank], bf16."""
-    common.one_device(args)
     return _weights(args, torch.Generator(device=device).manual_seed(0))
 
 
@@ -37,13 +36,12 @@ def _weights(args: dict, g: torch.Generator) -> dict:
     return out
 
 
-def inputs(args: dict, device: str = "cpu") -> dict:
+def inputs(args: dict, device: str = "cpu", group: int = 0) -> dict:
     """"x" [T, hidden] bf16 N(0, 1) with common.layout's "request" / "positions"; the latent cache, one
     row per cached token: "cache_kv_c" [C, kv_lora_rank] (the kv_a RMSNorm output) and "cache_k_pe"
     [C, rope_dim] (rotated already when rope), bf16 N(0, 1), with "cache_request". An fp8 cache is the
     implementation's to quantize."""
-    common.one_device(args)
-    out, g = _tokens(args, device)
+    out, g = _tokens(args, device, group)
     cached = len(out["cache_request"])
     out["cache_kv_c"] = tensors.normal((cached, args["kv_lora_rank"]), g)
     out["cache_k_pe"] = tensors.normal((cached, args["rope_dim"]), g)
@@ -51,11 +49,11 @@ def inputs(args: dict, device: str = "cpu") -> dict:
     return out
 
 
-def _tokens(args: dict, device: str) -> tuple[dict, torch.Generator]:
+def _tokens(args: dict, device: str, group: int = 0) -> tuple[dict, torch.Generator]:
     """common.layout plus "x", and the generator the cache contents continue from."""
     batch = args["batch"]
     out = common.layout(batch, device)
-    g = torch.Generator(device=device).manual_seed(batch.get("seed", 0) * 1000003 + len(out["request"]))
+    g = torch.Generator(device=device).manual_seed(common.input_seed(batch, len(out["request"]), group))
     out["x"] = torch.randn(len(out["request"]), args["hidden"], generator=g, device=device).to(torch.bfloat16)
     return out, g
 
@@ -160,9 +158,9 @@ def _output(args: dict, data: dict, latent: torch.Tensor, x: torch.Tensor) -> to
     return common.project(args, data, "o_proj", out)
 
 
-def data(args: dict, device: str = "cpu") -> dict:
+def data(args: dict, device: str = "cpu", group: int = 0) -> dict:
     """The case's tensors: weights() and inputs() together."""
-    return {**weights(args, device), **inputs(args, device)}
+    return {**weights(args, device), **inputs(args, device, group)}
 
 
 def reference(args: dict, data: dict, rows=None) -> torch.Tensor:

@@ -18,7 +18,6 @@ def _own(args: dict) -> bool:
 
 
 def _covered(args: dict) -> None:
-    common.one_device(args)
     if args.get("selection", "natural") != "natural":
         raise NotImplementedError("reference data for a forced token selection")
     if _own(args) and args["rope_dim"] > args["index_dim"]:
@@ -43,7 +42,7 @@ def weights(args: dict, device: str = "cpu") -> dict:
     return out
 
 
-def inputs(args: dict, device: str = "cpu") -> dict:
+def inputs(args: dict, device: str = "cpu", group: int = 0) -> dict:
     """"x" [T, hidden] bf16 N(0, 1) with common.layout's "request" / "positions", and "cache_request"
     of the C cached tokens (each request's in position order). The latent cache, bf16 N(0, 1):
     "cache_kv_c" [C, kv_lora_rank] (the kv_a RMSNorm output) and "cache_k_pe" [C, rope_dim] (rotated
@@ -54,7 +53,7 @@ def inputs(args: dict, device: str = "cpu") -> dict:
     request, drawn uniformly from the tokens it sees (itself included); -1 past the end when it sees
     fewer than topk."""
     _covered(args)
-    out, g = mla._tokens(args, device)
+    out, g = mla._tokens(args, device, group)
     cached, lkv, rd = len(out["cache_request"]), args["kv_lora_rank"], args["rope_dim"]
 
     def randn(rows: int, cols: int) -> torch.Tensor:
@@ -139,9 +138,9 @@ def _select(q: torch.Tensor, weight: torch.Tensor, k: torch.Tensor, topk: int) -
     return score.topk(min(topk, len(score))).indices
 
 
-def data(args: dict, device: str = "cpu") -> dict:
+def data(args: dict, device: str = "cpu", group: int = 0) -> dict:
     """The case's tensors: weights() and inputs() together."""
-    return {**weights(args, device), **inputs(args, device)}
+    return {**weights(args, device), **inputs(args, device, group)}
 
 
 def reference(args: dict, data: dict, rows=None) -> torch.Tensor:

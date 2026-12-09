@@ -42,7 +42,9 @@ class OpSpec:
     parallel_axes: tuple[str, ...] = ()
     # the op's reference, in plain PyTorch, pure functions of a case's args (NotImplementedError:
     # none for these args):
-    #   data(args, device) -> {name: tensor}    the case's weights, activations and cache contents
+    #   data(args, device, group=0) -> {name: tensor}    the case's weights, activations and cache
+    #       contents; group: the data-parallel group asking (groups share weights, each has its own
+    #       inputs). Other splits do not change the op: its output is the one-device output.
     #   reference(args, data, rows=None) -> the output (its given rows), fp32
     #   tolerance(args) -> largest relative error of a correct output
     data: Callable[..., dict] | None = None

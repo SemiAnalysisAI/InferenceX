@@ -175,8 +175,6 @@ class MoeArgs:
 
 
 def _one_group(args: dict) -> None:
-    if (args.get("parallel") or {}).get("dp", 1) > 1:
-        raise NotImplementedError("reference data for several data-parallel groups")
     if args["experts"].get("zero"):
         raise NotImplementedError("reference for identity experts")
     if not args["activation"].get("gated", True):
@@ -185,23 +183,26 @@ def _one_group(args: dict) -> None:
         raise NotImplementedError(f"reference for activation {args['activation']['kind']!r}")
 
 
-def forced_ids(distribution, tokens: int, experts: int, top_k: int, seed: int):
-    """[tokens, top_k] expert ids with the requested expert-load distribution."""
+def forced_ids(distribution, tokens: int, experts: int, top_k: int, seed: int, group: int = 0):
+    """[tokens, top_k] expert ids with the requested expert-load distribution. Data-parallel groups
+    draw their own tokens from one distribution over all of them (group 0 as a single group does)."""
     import torch
     g = torch.Generator().manual_seed(seed)
-    if distribution == "balanced":  # round-robin: every expert gets tokens * top_k / experts
-        ids = (torch.arange(tokens * top_k) % experts).view(tokens, top_k)
-        return ids[:, torch.randperm(top_k, generator=g)]
-    if distribution == "single_hot":  # expert 0 in every token, the rest random
-        rest = torch.stack([torch.randperm(experts - 1, generator=g)[: top_k - 1] + 1 for _ in range(tokens)])
+    own = g if group == 0 else torch.Generator().manual_seed(seed * 1000 + group)
+    if distribution == "balanced":  # round-robin over every group's slots: equal load on every expert
+        ids = ((torch.arange(tokens * top_k) + group * tokens * top_k) % experts).view(tokens, top_k)
+        return ids[:, torch.randperm(top_k, generator=own)]
+    if distribution == "single_hot":  # expert 0 in every token of every group, the rest random
+        rest = torch.stack([torch.randperm(experts - 1, generator=own)[: top_k - 1] + 1 for _ in range(tokens)])
         return torch.cat([torch.zeros(tokens, 1, dtype=torch.long), rest], dim=1)
     p = 1.0 / torch.arange(1, experts + 1, dtype=torch.float64) ** distribution["s"]  # zipf over expert rank
-    ranked = torch.randperm(experts, generator=g)
-    return ranked[torch.multinomial(p.expand(tokens, -1), top_k, replacement=False, generator=g)]
+    ranked = torch.randperm(experts, generator=g)  # the same ranking in every group
+    return ranked[torch.multinomial(p.expand(tokens, -1), top_k, replacement=False, generator=own)]
 
 
-def data(args: dict, device: str = "cpu") -> dict:
-    """The case's tensors, seeded by routing.seed. Activations: "x" [T, H] bf16 N(0, 1);
+def data(args: dict, device: str = "cpu", group: int = 0) -> dict:
+    """The case's tensors, seeded by routing.seed; a data-parallel group's activations, token ids and
+    forced expert ids also by its number. Activations: "x" [T, H] bf16 N(0, 1);
     "input_ids" [T] for hash selection; "expert_ids" [T, top_k] when routing forces the expert
     choice. Weights, each N(0, 1/fan-in):
     "router" [E, H] (+ "router_bias" [E]); "w1" [E * 2I, W] and "w2" [E * W, I], every expert's
@@ -245,13 +246,13 @@ def data(args: dict, device: str = "cpu") -> dict:
         out["tid2eid"] = torch.rand(vocab, count, generator=g, device=device).topk(ex["top_k"]).indices
     tokens = args["tokens"]
     routing = args.get("routing") or {"distribution": "natural", "seed": 0}
-    g = torch.Generator(device=device).manual_seed(routing["seed"] * 1000003 + tokens)
+    g = torch.Generator(device=device).manual_seed(routing["seed"] * 1000003 + tokens + 15485863 * group)
     out["x"] = torch.randn(tokens, hidden, generator=g, device=device).to(torch.bfloat16)
     if rt["select"]["kind"] == "hash":
         out["input_ids"] = torch.randint(0, rt["select"]["vocab"], (tokens,), generator=g, device=device)
     if routing["distribution"] != "natural":
         out["expert_ids"] = forced_ids(routing["distribution"], tokens, ex["num"], ex["top_k"],
-                                       routing["seed"]).to(device)
+                                       routing["seed"], group).to(device)
     return out
 
 

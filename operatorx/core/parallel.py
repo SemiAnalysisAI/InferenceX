@@ -39,6 +39,11 @@ def world_size(p: dict | None) -> int:
     return p.get("tp", 1) * p.get("dp", 1)
 
 
+def dp_group(p: dict | None, rank: int) -> int:
+    """The data-parallel group a rank is in: ranks are numbered group by group."""
+    return rank // (world_size(p) // (p or {}).get("dp", 1))
+
+
 def normalize(p: dict | None) -> dict:
     """Every axis spelled out: the key a process's parallel state is built for."""
     return {k: (p or {}).get(k, 1) for k in AXES}

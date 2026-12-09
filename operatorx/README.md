@@ -37,7 +37,7 @@ Results: one JSON per run under `results/<platform>/<cluster>/`; in CI, the `ope
 
 The driver replaces workers after a case that fails, crashes or hangs (a rank that has not answered two minutes after another rank's failure counts as hung), runs that case once more in fresh ones if they had run earlier cases, and stops running a testlist entry whose cases failed twice in fresh workers. With `--time-limit-s` it stops a case still running at the limit and records the cases after it as not run; a CI part passes its remaining time, so a hung case leaves its row and its workers' stacks before the scheduler ends the part.
 
-`backends=reference` runs the reference itself as the implementation. An implementation that does not use the reference data gives rows without a check.
+`backends=reference` runs the reference itself as the implementation. A split does not change what is compared: tp, ep and dcp give the one-device output, and each data-parallel group gets its own inputs over shared weights (`data(args, device, group)`). An implementation that does not use the reference data gives rows without a check.
 
 ## Adding an implementation / platform / op
 

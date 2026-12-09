@@ -12,7 +12,6 @@ def weights(args: dict, device: str = "cpu") -> dict:
     """"q_proj" [Hq * D (x2 with the gate: each head's rows are its query then its gate), hidden],
     "k_proj" / "v_proj" [Hk * D, hidden], "o_proj" [hidden, Hq * D] (common.proj_weight);
     "q_norm" / "k_norm" [D] when qk_norm."""
-    common.one_device(args)
     hidden, hq, hk, d = args["hidden"], args["q_heads"], args["kv_heads"], args["head_dim"]
     g = torch.Generator(device=device).manual_seed(0)
     out = {}
@@ -25,14 +24,13 @@ def weights(args: dict, device: str = "cpu") -> dict:
     return out
 
 
-def inputs(args: dict, device: str = "cpu") -> dict:
+def inputs(args: dict, device: str = "cpu", group: int = 0) -> dict:
     """"x" [T, hidden] bf16 N(0, 1) with common.layout's "request" / "positions"; the cache:
     "cache_k" / "cache_v" [C, Hk, D] bf16 N(0, 1), keys normed and rotated already, with
     "cache_request". An fp8 cache is the implementation's to quantize."""
-    common.one_device(args)
     batch = args["batch"]
     out = common.layout(batch, device)
-    g = torch.Generator(device=device).manual_seed(batch.get("seed", 0) * 1000003 + len(out["request"]))
+    g = torch.Generator(device=device).manual_seed(common.input_seed(batch, len(out["request"]), group))
     out["x"] = torch.randn(len(out["request"]), args["hidden"], generator=g, device=device).to(torch.bfloat16)
     cached = (len(out["cache_request"]), args["kv_heads"], args["head_dim"])
     for name in ("cache_k", "cache_v"):
@@ -45,9 +43,9 @@ def _cache_dtype(args: dict) -> str:
     return {"bf16": "bf16", "fp8": "e4m3"}[args.get("kv_cache_dtype", "bf16")]
 
 
-def data(args: dict, device: str = "cpu") -> dict:
+def data(args: dict, device: str = "cpu", group: int = 0) -> dict:
     """The case's tensors: weights() and inputs() together."""
-    return {**weights(args, device), **inputs(args, device)}
+    return {**weights(args, device), **inputs(args, device, group)}
 
 
 def reference(args: dict, data: dict, rows=None) -> torch.Tensor:

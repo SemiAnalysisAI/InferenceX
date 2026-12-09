@@ -55,7 +55,6 @@ def weights(args: dict, device: str = "cpu") -> dict:
     [D], "indexer.compressor.norm" / "indexer.k_norm" [index_dim]. "compressor.ape" /
     "indexer.compressor.ape" [ratio, coff * width] fp32 (ratio 4 / 128): added to the gate by position %
     ratio. "attn_sink" [heads] fp32: the logit of a key of value zero."""
-    common.one_device(args)
     plan = _plan(args)
     hidden, heads, d, rank = args["hidden"], args["heads"], args["head_dim"], args["q_lora_rank"]
     groups, coff, ratio = args["o_groups"], plan["coff"], args["compress_ratio"]
@@ -115,7 +114,7 @@ def _sample(count: torch.Tensor, k: int, g: torch.Generator) -> torch.Tensor:
     return torch.where(hi > lo, pick, -1).int()
 
 
-def inputs(args: dict, device: str = "cpu") -> dict:
+def inputs(args: dict, device: str = "cpu", group: int = 0) -> dict:
     """"x" [T, hidden] bf16 N(0, 1) with "request" / "positions" [T] (as common.layout). What the module
     reads for cached tokens, bf16 N(0, 1), each ordered by request then position (the model packs the
     latent caches and the index-K cache into fp8 or mxfp4 records, which is the implementation's to do):
@@ -133,7 +132,6 @@ def inputs(args: dict, device: str = "cpu") -> dict:
     - "topk" [T, topk] int32 (indexer reuse): the compressed tokens each new token attends, -1 padded.
     - "candidate_blocks" [T, 2048] int32 (indexer shared): the blocks of 8 compressed tokens the scores are
       limited to, -1 padded; the newest block is always one of them."""
-    common.one_device(args)
     plan = _plan(args)
     batch, ratio, d = args["batch"], args["compress_ratio"], args["head_dim"]
     reqs = common.requests(batch)
@@ -142,7 +140,7 @@ def inputs(args: dict, device: str = "cpu") -> dict:
     out = {}
     out["request"], out["positions"] = _entries(ctx, ctx + q)
     tokens = len(out["request"])
-    g = torch.Generator(device=device).manual_seed(batch.get("seed", 0) * 1000003 + tokens)
+    g = torch.Generator(device=device).manual_seed(common.input_seed(batch, tokens, group))
     out["x"] = torch.randn(tokens, args["hidden"], generator=g, device=device).to(torch.bfloat16)
 
     out["window_request"], out["window_positions"] = _entries((ctx - (args["window"] - 1)).clamp_min(0), ctx)
@@ -246,9 +244,9 @@ def _pool(args: dict, plan: dict, data: dict, prefix: str, state: str, dim: int,
     return _norm((kv * torch.softmax(score, dim=1)).sum(1), data[prefix + "norm"], plan["eps"])
 
 
-def data(args: dict, device: str = "cpu") -> dict:
+def data(args: dict, device: str = "cpu", group: int = 0) -> dict:
     """The case's tensors: weights() and inputs() together."""
-    return {**weights(args, device), **inputs(args, device)}
+    return {**weights(args, device), **inputs(args, device, group)}
 
 
 def reference(args: dict, data: dict, rows=None) -> torch.Tensor:

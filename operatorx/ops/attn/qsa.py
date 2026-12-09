@@ -23,7 +23,6 @@ def weights(args: dict, device: str = "cpu") -> dict:
     "q_norm" / "k_norm" [D]; and the indexer's: "indexer.index_qk_proj" [(Hi + 1) * Di, hidden]
     (the Hi index query heads, then the one index key), and
     "indexer.q_layernorm" / "indexer.k_layernorm" [Di]."""
-    common.one_device(args)
     out = gqa.weights(_dense(args), device)
     hi, di = args["index_heads"], args["index_dim"]
     g = torch.Generator(device=device).manual_seed(1)
@@ -33,7 +32,7 @@ def weights(args: dict, device: str = "cpu") -> dict:
     return out
 
 
-def inputs(args: dict, device: str = "cpu") -> dict:
+def inputs(args: dict, device: str = "cpu", group: int = 0) -> dict:
     """gqa's inputs: "x" [T, hidden] bf16 N(0, 1) with common.layout's "request" / "positions",
     and the KV cache "cache_k" / "cache_v" [C, Hk, D] bf16 N(0, 1), keys as stored (normed and
     rotated already), with "cache_request"; and the indexer's two caches, bf16 N(0, 1), every
@@ -44,11 +43,10 @@ def inputs(args: dict, device: str = "cpu") -> dict:
     "index_state_k" [S, 1, Di] with "index_state_request" [S]: the compressor state, the raw
     index key (projected; not pooled, normed or rotated) of every cached token of the request's
     open group (its last ctx % compress)."""
-    common.one_device(args)
     batch, ratio = args["batch"], args["compress"]
-    out = gqa.inputs(_dense(args), device)
+    out = gqa.inputs(_dense(args), device, group)
     ctx = [c for _, c in common.requests(batch)]
-    g = torch.Generator(device=device).manual_seed((batch.get("seed", 0) * 1000003 + len(out["request"])) * 2 + 1)
+    g = torch.Generator(device=device).manual_seed(common.input_seed(batch, len(out["request"]), group) * 2 + 1)
     for name, counts in (("index_cache", [c // ratio for c in ctx]), ("index_state", [c % ratio for c in ctx])):
         owner = torch.repeat_interleave(torch.arange(len(ctx)), torch.tensor(counts)).to(device)
         out[name + "_request"] = owner
@@ -99,9 +97,9 @@ def _select(args: dict, index_q: torch.Tensor, index_k: torch.Tensor, position: 
     return torch.cat([members.flatten(), torch.arange(visible * ratio, position + 1, device=best.device)])
 
 
-def data(args: dict, device: str = "cpu") -> dict:
+def data(args: dict, device: str = "cpu", group: int = 0) -> dict:
     """The case's tensors: weights() and inputs() together."""
-    return {**weights(args, device), **inputs(args, device)}
+    return {**weights(args, device), **inputs(args, device, group)}
 
 
 def reference(args: dict, data: dict, rows=None) -> torch.Tensor:

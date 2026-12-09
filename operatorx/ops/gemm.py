@@ -110,7 +110,7 @@ def error_budget(operands) -> float:
     return sum(FORMAT_ERROR.get(d["dtype"], 0.0) ** 2 for d in operands) ** 0.5
 
 
-def data(args: dict, device: str = "cpu") -> dict:
+def data(args: dict, device: str = "cpu", group: int = 0) -> dict:
     """{"a": [M, K], "b": [N, K], "bias"?: [N]}, seeded: "b" N(0, 1/K) (so outputs are O(1)), "a"
     N(0, 1). Each is in its operand's element type when that is a float type and in bf16 when it
     is a quantized one: quantizing an operand as its descriptor says is the implementation's job."""
