@@ -25,6 +25,7 @@ The Python project is `inferencex-e2e/` (`pyproject.toml`, `uv.lock`, `.python-v
 
 - Pareto logic changes update both InferenceX and InferenceX-app with matching regression tests and cross-linked PRs.
 - `power_model/` changes also update the InferenceX-app TypeScript port, landing InferenceX first; follow the app's [sync procedure](https://github.com/SemiAnalysisAI/InferenceX-app/blob/master/AGENTS.md#power-model--ts-port-and-upstream-python-must-stay-in-sync) and list its steps in the PR description.
+- `inferencex-e2e/infx/results/power/thresholds.json` changes follow the same procedure: the app copies it at its power-model pin to show the validity thresholds.
 
 ## Code style
 

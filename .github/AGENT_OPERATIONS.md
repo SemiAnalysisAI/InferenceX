@@ -79,7 +79,7 @@ Eval selection, the `--no-evals` / `--evals-only` / `--all-evals` flags, and cha
 
 ### When a power failure fails the job
 
-`REQUIRE_POWER=1` comes from a row's `require-power` field or the workflow's `require-power` input. "Power is required" below means `REQUIRE_POWER=1`, or `power: true` on a multi-node AgentX point that the launcher collects (every multi-node AgentX lane except those with a power-adapter rule in `infx/launch/drivers/srt/power.py`).
+`REQUIRE_POWER=1` comes from a row's `require-power` field or the workflow's `require-power` input. "Power is required" below means `REQUIRE_POWER=1`, or `power: true` on a multi-node AgentX point, whose AgentX power the launcher always collects.
 
 | Case | Result |
 | --- | --- |
@@ -137,7 +137,7 @@ AMD EPYC (RAPL):
 
 Integration and audit:
 
-- Every CPU series is integrated over the bound formal GPU window with the GPU leg's trapezoid, boundary interpolation and 3.0 s gap limit.
+- Every CPU series is integrated over the bound formal GPU window with the GPU leg's trapezoid, boundary interpolation and sample-gap limit (`max_sample_gap_seconds` in `inferencex-e2e/infx/results/power/thresholds.json`).
 - The sidecar's `cpu` block, mirrored as `power_audit.cpu`, records `sensor_kind` (`grace_socket` or `rapl_package`), `source`, socket and row counts, and reason codes.
 
 CPU verdict:
@@ -151,7 +151,7 @@ CPU verdict:
 - CI derives `POWER_PRODUCER_SHA` from the launcher stamp.
 - The aggregate-power and AgentX power tests check telemetry and provenance. They do not prove that real hardware collects power.
 - Eligible `dynamo-sglang` dcgm-power lanes are validated.
-- Power audit artifacts are named `power_audit_<result>` and contain the `power_validation*.json` sidecars plus, for native telemetry jobs, `LOGS/power/` (`samples.csv` v3 with `temperature_c`, `manifest.json`, `windows/`). They are uploaded even when validation fails.
+- Power audit artifacts are named `power_audit_<result>` and contain the `power_validation*.json` sidecars plus, for native telemetry jobs, `LOGS/power/` (`samples.csv` v3 with `temperature_c`, `manifest.json`, `windows/`). They are uploaded even when validation fails, and a failed upload is retried after 10 s and 30 s like `bmk_` results, so only a third failed attempt fails the job.
 
 ## Result artifacts and metrics
 
