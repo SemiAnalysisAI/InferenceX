@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Report whether the configs a diff changes run their framework's official Docker Hub image.
+"""Report whether the configs a diff changes run an image from their framework's official namespace.
 
 The patchwork classifier reads these facts: an official image used as is counts as an
 upstream build, whatever branch it was built from.
@@ -19,18 +19,21 @@ import yaml
 
 from infx.config import MASTER_CONFIGS
 
-SGLANG_ACCOUNTS = frozenset({"lmsysorg"})
-VLLM_ACCOUNTS = frozenset({"vllm"})
-OFFICIAL_DOCKER_HUB_ACCOUNTS: dict[str, frozenset[str]] = {
-    "sglang": SGLANG_ACCOUNTS,
-    "sglang-disagg": SGLANG_ACCOUNTS,
-    "dynamo-sglang": SGLANG_ACCOUNTS,
-    "vllm": VLLM_ACCOUNTS,
-    "vllm-omni": VLLM_ACCOUNTS,
-    "dynamo-vllm": VLLM_ACCOUNTS,
-    "llmd-vllm": VLLM_ACCOUNTS,
-    "atom": frozenset({"rocm"}),
-    "tokenspeed": frozenset({"lightseekorg"}),
+SGLANG_NAMESPACES = frozenset({"docker.io/lmsysorg"})
+VLLM_NAMESPACES = frozenset({"docker.io/vllm"})
+NGC_NVIDIA = frozenset({"nvcr.io/nvidia"})
+OFFICIAL_IMAGE_NAMESPACES: dict[str, frozenset[str]] = {
+    "sglang": SGLANG_NAMESPACES,
+    "sglang-disagg": SGLANG_NAMESPACES,
+    "dynamo-sglang": SGLANG_NAMESPACES,
+    "vllm": VLLM_NAMESPACES,
+    "vllm-omni": VLLM_NAMESPACES,
+    "dynamo-vllm": VLLM_NAMESPACES,
+    "llmd-vllm": VLLM_NAMESPACES,
+    "atom": frozenset({"docker.io/rocm"}),
+    "tokenspeed": frozenset({"docker.io/lightseekorg", "ghcr.io/lightseekorg"}),
+    "trt": NGC_NVIDIA,
+    "dynamo-trt": NGC_NVIDIA,
 }
 DOCKER_HUB_HOSTS = frozenset({"docker.io", "index.docker.io", "registry-1.docker.io"})
 # Values reach the classifier prompt, so anything outside these shapes is withheld.
@@ -38,23 +41,22 @@ CONFIG_KEY = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 IMAGE_REF = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/:@#+-]{0,255}")
 
 
-def docker_hub_account(image: str) -> str | None:
-    """Return the Docker Hub account that publishes image, or None for other registries."""
-    repository = image.split("@", 1)[0]
-    parts = repository.split("/")
+def image_namespace(image: str) -> str | None:
+    """Return the ``registry/account`` that publishes image, or None without an account."""
+    # enroot writes ``nvcr.io#nvidia/...`` for ``nvcr.io/nvidia/...``.
+    parts = image.split("@", 1)[0].replace("#", "/", 1).split("/")
+    host = "docker.io"
     if len(parts) > 1 and ("." in parts[0] or ":" in parts[0] or parts[0] == "localhost"):
-        if parts[0] not in DOCKER_HUB_HOSTS:
-            return None
+        host = "docker.io" if parts[0] in DOCKER_HUB_HOSTS else parts[0]
         parts = parts[1:]
     if len(parts) < 2:
         return None
-    return parts[0]
+    return f"{host}/{parts[0]}"
 
 
 def is_official_image(framework: str, image: str) -> bool:
-    """Return whether image comes from the Docker Hub account that publishes framework."""
-    account = docker_hub_account(image)
-    return account is not None and account in OFFICIAL_DOCKER_HUB_ACCOUNTS.get(framework, ())
+    """Return whether image comes from a namespace that officially publishes framework."""
+    return image_namespace(image) in OFFICIAL_IMAGE_NAMESPACES.get(framework, ())
 
 
 def changed_entries(base: dict[str, Any], head: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -77,7 +79,7 @@ def image_facts(entries: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
         facts.append(
             {
                 "config-key": key if CONFIG_KEY.fullmatch(key) else "<withheld>",
-                "framework": framework if framework in OFFICIAL_DOCKER_HUB_ACCOUNTS else "<other>",
+                "framework": framework if framework in OFFICIAL_IMAGE_NAMESPACES else "<other>",
                 "image": image if IMAGE_REF.fullmatch(image) else "<withheld>",
                 "official-image": is_official_image(framework, image),
             }

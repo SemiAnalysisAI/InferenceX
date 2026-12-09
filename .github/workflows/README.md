@@ -215,11 +215,13 @@ classifier must cite the file and code, command, or explicit provenance behind
 its verdict; unknown provenance alone does not qualify. Actual patching still
 counts when configured through YAML or environment variables.
 
-An image from the framework's own Docker Hub account counts as an upstream build,
-whatever branch it was built from. A config that uses it as is is not patchwork;
-only changes the PR applies on top of it count. `infx.workflows.image_provenance`
-checks each changed config's image against the accounts in its
-`OFFICIAL_DOCKER_HUB_ACCOUNTS` table and passes the result to the classifier.
+An image from the framework's official registry namespace (its Docker Hub
+account, `nvcr.io/nvidia` on NGC, or its GHCR organization) counts as an
+upstream build, whatever branch it was built from. A config that uses it as is
+is not patchwork; only changes the PR applies on top of it count.
+`infx.workflows.image_provenance` checks each changed config's image against the
+namespaces in its `OFFICIAL_IMAGE_NAMESPACES` table and passes the result to the
+classifier.
 
 The canary is the lowest-concurrency non-eval candidate among single-node
 fixed-sequence 1k/1k, 8k/1k, or AgentX entries, falling back to multi-node AgentX.

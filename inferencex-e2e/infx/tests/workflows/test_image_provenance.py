@@ -6,8 +6,8 @@ import yaml
 
 from infx.workflows.image_provenance import (
     changed_entries,
-    docker_hub_account,
     image_facts,
+    image_namespace,
     is_official_image,
     main,
     summary,
@@ -18,19 +18,19 @@ VLLM_DEV = "vllm/vllm-openai:kimi-k31-cbadf19@sha256:" + "b" * 64
 
 
 @pytest.mark.parametrize(
-    ("image", "account"),
+    ("image", "namespace"),
     [
-        (SGLANG_DEV, "lmsysorg"),
-        ("docker.io/vllm/vllm-openai:v0.12.0", "vllm"),
-        ("nvcr.io/nvidia/tensorrt-llm/release:1.2.0", None),
-        ("nvcr.io#nvidia/tensorrt-llm/release:1.2.0", None),
-        ("ghcr.io/lightseekorg/tokenspeed-runner:cu130", None),
-        ("localhost:5000/lmsysorg/sglang:dev", None),
+        (SGLANG_DEV, "docker.io/lmsysorg"),
+        ("docker.io/vllm/vllm-openai:v0.12.0", "docker.io/vllm"),
+        ("nvcr.io/nvidia/tensorrt-llm/release:1.2.0", "nvcr.io/nvidia"),
+        ("nvcr.io#nvidia/tensorrt-llm/release:1.2.0", "nvcr.io/nvidia"),
+        ("ghcr.io/lightseekorg/tokenspeed-runner:cu130", "ghcr.io/lightseekorg"),
+        ("localhost:5000/lmsysorg/sglang:dev", "localhost:5000/lmsysorg"),
         ("ubuntu:24.04", None),
     ],
 )
-def test_docker_hub_account_only_for_docker_hub_images(image, account):
-    assert docker_hub_account(image) == account
+def test_image_namespace_is_registry_and_account(image, namespace):
+    assert image_namespace(image) == namespace
 
 
 @pytest.mark.parametrize(
@@ -41,7 +41,13 @@ def test_docker_hub_account_only_for_docker_hub_images(image, account):
         ("sglang", "lmsysorg/sglang-rocm:v0.5.17", True),
         ("dynamo-sglang", "someuser/sglang:dev", False),
         ("dynamo-vllm", SGLANG_DEV, False),
-        ("dynamo-trt", "nvcr.io/nvidia/ai-dynamo/tensorrtllm-runtime:0.9.0", False),
+        ("dynamo-trt", "nvcr.io#nvidia/ai-dynamo/tensorrtllm-runtime:0.9.0", True),
+        ("trt", "nvcr.io/nvidia/tensorrt-llm/release:1.2.0", True),
+        ("tokenspeed", "ghcr.io/lightseekorg/tokenspeed-runner:cu130", True),
+        ("tokenspeed", "lightseekorg/tokenspeed-runner-amd:v1", True),
+        ("trt", "nvcr.io/someorg/tensorrt-llm:1.2.0", False),
+        ("tokenspeed", "ghcr.io/someone/tokenspeed-runner:dev", False),
+        ("dynamo-sglang", "localhost:5000/lmsysorg/sglang:dev", False),
     ],
 )
 def test_official_image_needs_the_frameworks_own_account(framework, image, official):
