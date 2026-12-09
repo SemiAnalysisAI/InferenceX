@@ -151,7 +151,7 @@ CPU verdict:
 - CI derives `POWER_PRODUCER_SHA` from the launcher stamp.
 - The aggregate-power and AgentX power tests check telemetry and provenance. They do not prove that real hardware collects power.
 - Eligible `dynamo-sglang` dcgm-power lanes are validated.
-- Power audit artifacts are named `power_audit_<result>` and contain the `power_validation*.json` sidecars plus, for native telemetry jobs, `LOGS/power/` (`samples.csv` v3 with `temperature_c`, `manifest.json`, `windows/`). They are uploaded even when validation fails.
+- Power audit artifacts are named `power_audit_<result>` and contain the `power_validation*.json` sidecars plus, for native telemetry jobs, `LOGS/power/` (`samples.csv` v3 with `temperature_c`, `manifest.json`, `windows/`). They are uploaded even when validation fails, and a failed upload is retried after 10 s and 30 s like `bmk_` results, so only a third failed attempt fails the job.
 
 ## Result artifacts and metrics
 
