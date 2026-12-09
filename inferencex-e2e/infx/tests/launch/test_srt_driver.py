@@ -521,7 +521,8 @@ def test_multinode_lane_stages_workflow_artifacts(harness, monkeypatch, cluster_
     assert launch_here(monkeypatch, env, lab_config(tmp), workspace) == 0
 
     if env["FAKE_RESULTS"] == "agentic":
-        assert json.loads((workspace / "point-identity_conc4.json").read_text()) == {"conc": 4}
+        row = json.loads((workspace / "point-identity_conc4.json").read_text())
+        assert row == {"conc": 4, "power_missing": "no_gpu_exporter", "require_power": False}
     else:
         [point] = workspace.glob("point-identity_*.json")
         assert point.name == "point-identity_sweep_isl_1024_osl_1024_conc4_gpus_16_ctx_8_gen_8.json"
@@ -624,6 +625,8 @@ def test_power_lane_stages_provenance_and_validates_each_concurrency(
     assert [run.split("--result-dir ")[1].split()[0].rsplit("/", 1)[1] for run in runs] == ["conc_4"]
     assert all(f"--expected-producer-sha {commit}" in run for run in runs)
     assert all(run.endswith("--require-power") for run in runs)
+    [row] = workspace.glob("*_conc4.json")
+    assert json.loads(row.read_text())["require_power"] is False
     status = (workspace / "LOGS/power/native-job-status.txt").read_text()
     assert status == "42|COMPLETED|0:0\n"
 
@@ -671,6 +674,23 @@ def test_nvl72_point_with_dedicated_discovery_skips_default_power(harness):
     assert "telemetry" not in yaml.safe_load((checkout / "recipe.yaml").read_text())
     [setup] = [call for call in lines(harness.logs, "make") if call.startswith("setup ")]
     assert "CPU_POWER_EXPORTER_RELEASE" not in setup
+    assert job_event(harness.workspace)["power"]["skipped_reason"] == "dedicated_discovery"
+
+
+@pytest.mark.parametrize("shape", ["single", "multi"])
+def test_a_measured_point_whose_job_left_no_power_package_keeps_its_result_and_is_marked(harness, shape):
+    if shape == "single":
+        env = single_node_env(harness, "h100-cw", FAKE_POWER_PACKAGE="absent")
+    else:
+        env = lane_env(
+            harness, "gb300-nv", MODEL_PREFIX="dsr1", PRECISION="fp8", FRAMEWORK="dynamo-sglang",
+            MODEL="deepseek-ai/DeepSeek-R1-0528", FAKE_POWER_PACKAGE="absent",
+        )  # fmt: skip
+    assert_ok(launch(env, harness.config, harness.workspace))
+
+    event = job_event(harness.workspace)
+    assert (event["power_missing"], event["error"]) == ("power_artifacts_missing", None)
+    assert not (harness.workspace / "LOGS/power").exists()
 
 
 def test_a_frontend_image_of_its_own_is_staged_like_the_main_image(harness):
@@ -885,12 +905,14 @@ def test_a_failed_batch_wrapped_point_reports_the_wrapped_failure_once(harness):
 
 
 def test_a_batch_wrapped_point_exits_with_the_wrapped_launchs_code(harness):
-    env = batch_env(harness, FAKE_SRTCTL_RC="7")
+    env = batch_env(harness, FAKE_SRTCTL_RC="7", REQUIRE_POWER="1")
     result = launch(env, harness.config, harness.workspace)
     assert (harness.logs / "batch-rc").read_text() == "7"
     assert result.returncode == 7, result.stderr[-4000:]
     error = job_event(harness.workspace)["error"]
     assert (error["type"], error["exit_code"]) == ("SubmitFailed", 7)
+    row = json.loads((harness.workspace / "point-identity.json").read_text())
+    assert row["require_power"] is True
 
 
 def test_tilert_uses_upstream_submission_and_prepared_weights(harness):
