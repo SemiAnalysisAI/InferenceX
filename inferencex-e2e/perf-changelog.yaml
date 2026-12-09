@@ -14215,3 +14215,10 @@
   description:
     - "Update the H100 GLM-5.3-Flash FP8 SGLang AgentX image from v0.5.22 to v1.0.0, pinning v0.5.22 Mamba cache settings."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5481
+
+- config-keys:
+    - dsv41flash-fp4-h200-vllm-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the vLLM image from v0.33.0 to v0.35.0, raising HTTP keep-alive and bounding max-num-seqs and KV sizing on TP8."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5447
