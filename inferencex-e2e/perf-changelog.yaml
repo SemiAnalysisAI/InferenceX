@@ -14178,6 +14178,7 @@
   scenario-type:
     - agentic-coding
   description:
-    - "Move the Kimi-K3.1-Pro MI355X SGLang AgentX points from the dev build to the 20261208 ROCm nightly."
-    - "Enable language-model-only on every point, and the draft KV ring and mamba-track-interval 2097152 on the TP8 DCP8 points."
+    - "Move the Kimi-K3.1-Pro MI355X SGLang AgentX points from the dev build to the 20261209 ROCm nightly (SGLang 03f956eadd, sgl-amd-mono db7d660)."
+    - "Enable language-model-only and the AMD monokernels on every point, the draft KV ring and mamba-track-interval 2097152 on the TP8 DCP8 points, and tiled narrow-launch weights at C1."
+    - "Drop SGLANG_ROCM_SPARSE_MLA_DECODE_HIP, SGLANG_OPT_DFLASH_RING_LOCS_FUSED and SGLANG_AMD_MONO_K31_WIDE: neither SGLang nor sgl-amd-mono reads them."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5480
