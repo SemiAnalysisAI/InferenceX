@@ -48,7 +48,6 @@ base:
         # Without ReplaySSM, DFLASH keeps one KDA state per draft token and the KV pool collapses.
         enable-linear-replayssm-spec: true
         random-seed: 42
-        # AgentX sends text only: skips the vision tower, about 1.6 GB of weights per GPU.
         language-model-only: true
       env:
         PYTHONNOUSERSITE: '1'
@@ -132,7 +131,6 @@ override_tp8_dcp8_c8:
         dcp-size: 8
         dcp-comm-backend: a2a
         mamba-full-memory-ratio: 0.65
-        # A TP8 DCP8 server needs no decode-time state checkpoints in between.
         mamba-track-interval: 2097152
         enable-hierarchical-cache: true
         hicache-write-policy: write_back
@@ -144,7 +142,6 @@ override_tp8_dcp8_c8:
         prefill-decode-interval: 32
       env:
         SGLANG_ROCM_RUNTIME_RESERVE_GB: '10'
-        # The draft keeps its context in a window ring instead of the KV pool: +15% target KV.
         SGLANG_ENABLE_DFLASH_DRAFT_KV_RING: '1'
         # 170-185 GB of pinned host pools per GPU: the 8 ranks share the node's 1511 GiB GTT.
         SGLANG_HICACHE_MAMBA_HOST_RATIO: '10'
@@ -167,7 +164,6 @@ override_tp8_dcp8_c16:
         dcp-size: 8
         dcp-comm-backend: a2a
         mamba-full-memory-ratio: 0.65
-        # A TP8 DCP8 server needs no decode-time state checkpoints in between.
         mamba-track-interval: 2097152
         enable-hierarchical-cache: true
         hicache-write-policy: write_back
@@ -181,7 +177,6 @@ override_tp8_dcp8_c16:
         speculative-num-draft-tokens: 5
       env:
         SGLANG_ROCM_RUNTIME_RESERVE_GB: '10'
-        # The draft keeps its context in a window ring instead of the KV pool: +15% target KV.
         SGLANG_ENABLE_DFLASH_DRAFT_KV_RING: '1'
         SGLANG_HICACHE_MAMBA_HOST_RATIO: '10'
         RUSTUP_TOOLCHAIN: stable
@@ -202,7 +197,6 @@ override_tp8_dcp8_c24:
         dcp-size: 8
         dcp-comm-backend: a2a
         mamba-full-memory-ratio: 0.65
-        # A TP8 DCP8 server needs no decode-time state checkpoints in between.
         mamba-track-interval: 2097152
         enable-hierarchical-cache: true
         hicache-write-policy: write_back
@@ -216,7 +210,6 @@ override_tp8_dcp8_c24:
         speculative-num-draft-tokens: 5
       env:
         SGLANG_ROCM_RUNTIME_RESERVE_GB: '10'
-        # The draft keeps its context in a window ring instead of the KV pool: +15% target KV.
         SGLANG_ENABLE_DFLASH_DRAFT_KV_RING: '1'
         SGLANG_HICACHE_MAMBA_HOST_RATIO: '10'
         RUSTUP_TOOLCHAIN: stable
@@ -237,7 +230,6 @@ override_tp8_dcp8_c32:
         dcp-size: 8
         dcp-comm-backend: a2a
         mamba-full-memory-ratio: 0.65
-        # A TP8 DCP8 server needs no decode-time state checkpoints in between.
         mamba-track-interval: 2097152
         enable-hierarchical-cache: true
         hicache-write-policy: write_back
@@ -251,7 +243,6 @@ override_tp8_dcp8_c32:
         speculative-num-draft-tokens: 5
       env:
         SGLANG_ROCM_RUNTIME_RESERVE_GB: '10'
-        # The draft keeps its context in a window ring instead of the KV pool: +15% target KV.
         SGLANG_ENABLE_DFLASH_DRAFT_KV_RING: '1'
         SGLANG_HICACHE_MAMBA_HOST_RATIO: '10'
         RUSTUP_TOOLCHAIN: stable
@@ -272,7 +263,6 @@ override_tp8_dcp8_c48:
         dcp-size: 8
         dcp-comm-backend: a2a
         mamba-full-memory-ratio: 0.65
-        # A TP8 DCP8 server needs no decode-time state checkpoints in between.
         mamba-track-interval: 2097152
         enable-hierarchical-cache: true
         hicache-write-policy: write_back
@@ -286,7 +276,6 @@ override_tp8_dcp8_c48:
         speculative-num-draft-tokens: 5
       env:
         SGLANG_ROCM_RUNTIME_RESERVE_GB: '10'
-        # The draft keeps its context in a window ring instead of the KV pool: +15% target KV.
         SGLANG_ENABLE_DFLASH_DRAFT_KV_RING: '1'
         SGLANG_HICACHE_MAMBA_HOST_RATIO: '10'
         RUSTUP_TOOLCHAIN: stable
@@ -307,7 +296,6 @@ override_tp8_dcp8_c56:
         dcp-size: 8
         dcp-comm-backend: a2a
         mamba-full-memory-ratio: 0.65
-        # A TP8 DCP8 server needs no decode-time state checkpoints in between.
         mamba-track-interval: 2097152
         enable-hierarchical-cache: true
         hicache-write-policy: write_back
@@ -321,7 +309,6 @@ override_tp8_dcp8_c56:
         speculative-num-draft-tokens: 5
       env:
         SGLANG_ROCM_RUNTIME_RESERVE_GB: '10'
-        # The draft keeps its context in a window ring instead of the KV pool: +15% target KV.
         SGLANG_ENABLE_DFLASH_DRAFT_KV_RING: '1'
         SGLANG_HICACHE_MAMBA_HOST_RATIO: '10'
         RUSTUP_TOOLCHAIN: stable
