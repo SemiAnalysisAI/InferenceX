@@ -1,14 +1,14 @@
-"""Agreement across this implementation's ranks; no-ops on one rank.
+"""Decisions this implementation's ranks must take alike; no-ops on one rank.
 
-Every rank must take the same branch wherever a collective launches, or the others hang.
+A failure is not one of them: a rank that fails raises at once and answers the driver, which stops
+ranks that have not answered two minutes later. Waiting for the others in a collective hangs when
+one of them is stuck (H100, 8 ranks: one rank out of memory, the rest inside a vLLM warmup kernel).
 """
 from __future__ import annotations
 
 from contextlib import contextmanager
 
 import torch
-
-from operatorx.core import UnsupportedOpError
 
 
 def _group():
@@ -28,11 +28,5 @@ def agree(ok: bool) -> bool:
 
 @contextmanager
 def together(what: str):
-    """Every rank reports once whether it got through; all stop if any did not."""
-    try:
-        yield
-    except BaseException:
-        agree(False)
-        raise
-    if not agree(True):
-        raise UnsupportedOpError(f"another rank could not {what}")
+    """A step every rank takes; it launches no collective of its own."""
+    yield

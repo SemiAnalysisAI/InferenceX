@@ -14,7 +14,7 @@ import json
 import torch
 
 from operatorx.core import Op, UnsupportedOpError
-from operatorx_implementations.vllm import engine, quantize, ranks
+from operatorx_implementations.vllm import engine, quantize
 from operatorx_implementations.vllm import linear as vllm_linear
 from operatorx_implementations.vllm.linear import _ENV_KEYS, _is_fault, _launcher, device, sync, versions
 
@@ -502,23 +502,22 @@ def _build_moe(a: dict, data) -> dict:
     torch.manual_seed(routing["seed"])
     _LAYER += 1  # vLLM registers layers by name; each layer is built fresh
     prefix = f"model.layers.{_LAYER}.mlp"
-    with ranks.together("build this layer"):
-        prev = torch.get_default_dtype()
-        torch.set_default_dtype(torch.bfloat16)
-        try:
-            block = _generic_block(a, prefix, data)
-        except ImportError as e:  # an image whose vLLM predates the MoE API this block uses
-            raise UnsupportedOpError(f"this image's vLLM has no {e.name or e}"[:400]) from e
-        except (NotImplementedError, AssertionError, ValueError, RuntimeError, TypeError, KeyError,
-                AttributeError) as e:
-            if _is_fault(e) or (isinstance(e, AttributeError) and not _missing_op(e)):
-                raise
-            raise UnsupportedOpError(f"vLLM rejected this MoE layer: {type(e).__name__}: {e}"[:400]) from e
-        finally:
-            torch.set_default_dtype(prev)
-        kernels = _describe(block)
-        if any("Emulation" in str(v) for e in kernels.values() for v in e.values()):
-            raise UnsupportedOpError(f"vLLM has only an emulation kernel for this MoE layer here: {kernels}")
+    prev = torch.get_default_dtype()
+    torch.set_default_dtype(torch.bfloat16)
+    try:
+        block = _generic_block(a, prefix, data)
+    except ImportError as e:  # an image whose vLLM predates the MoE API this block uses
+        raise UnsupportedOpError(f"this image's vLLM has no {e.name or e}"[:400]) from e
+    except (NotImplementedError, AssertionError, ValueError, RuntimeError, TypeError, KeyError,
+            AttributeError) as e:
+        if _is_fault(e) or (isinstance(e, AttributeError) and not _missing_op(e)):
+            raise
+        raise UnsupportedOpError(f"vLLM rejected this MoE layer: {type(e).__name__}: {e}"[:400]) from e
+    finally:
+        torch.set_default_dtype(prev)
+    kernels = _describe(block)
+    if any("Emulation" in str(v) for e in kernels.values() for v in e.values()):
+        raise UnsupportedOpError(f"vLLM has only an emulation kernel for this MoE layer here: {kernels}")
     return {"block": block, "kernels": kernels}
 
 
@@ -569,14 +568,13 @@ def _prepare_moe(op: Op, data) -> dict:
                     "sequence_parallel_moe": block.sequence_parallel,
                     "vllm_env": {k: getattr(envs, k) for k in (*_ENV_KEYS, *_MOE_ENV_KEYS) if hasattr(envs, k)},
                     "vllm_engine": engine.meta()}}
-    with ranks.together("run this layer"):
-        try:
-            _kernel_moe(ctx)
-            sync()
-        except (NotImplementedError, AssertionError, RuntimeError, ValueError, TypeError, AttributeError) as e:
-            if _is_fault(e) or (isinstance(e, AttributeError) and not _missing_op(e)):
-                raise
-            raise UnsupportedOpError(f"vLLM MoE kernel failed: {type(e).__name__}: {e}"[:400]) from e
+    try:
+        _kernel_moe(ctx)
+        sync()
+    except (NotImplementedError, AssertionError, RuntimeError, ValueError, TypeError, AttributeError) as e:
+        if _is_fault(e) or (isinstance(e, AttributeError) and not _missing_op(e)):
+            raise
+        raise UnsupportedOpError(f"vLLM MoE kernel failed: {type(e).__name__}: {e}"[:400]) from e
     return ctx
 
 

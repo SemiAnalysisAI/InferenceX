@@ -230,34 +230,33 @@ def _build_gemm(a: dict, data) -> dict:
     The layer takes the harness's weight (data()), quantized here when the op names a format."""
     from vllm.model_executor.layers.linear import RowParallelLinear
     k, n = a["k"], a["n"]
-    with ranks.together("build this layer"):
-        qc = _quant_config(a)
-        _set_quant_fp8_op(qc)
-        prev = torch.get_default_dtype()
-        torch.set_default_dtype(torch.bfloat16)  # as vLLM's model loader does while building layers
-        try:
-            layer = RowParallelLinear(k, n, bias=bool(a.get("bias")), quant_config=qc, params_dtype=torch.bfloat16,
-                                      reduce_results=True, prefix="model.layers.0.mlp.down_proj").to(device())
-            if qc is None:
-                _load_dense(layer, data())
-            else:
-                t = data()
-                _load_quantized(layer, t["b"][:, _columns(layer)], a["b"], t.get("bias"),
-                                _input_scale(t["a"], a["a"]))
-            loaded = _param_dtypes(layer)
-            qm = layer.quant_method
-            _reject_fallback(qc, qm)
-            if hasattr(qm, "process_weights_after_loading"):
-                qm.process_weights_after_loading(layer)
-        except (NotImplementedError, AssertionError, ValueError, RuntimeError) as e:
-            if _is_fault(e):
-                raise
-            raise UnsupportedOpError(f"vLLM rejected {a}: {type(e).__name__}: {e}"[:400]) from e
-        finally:
-            torch.set_default_dtype(prev)
-        kernels = _kernel_names(layer)
-        if any(v.startswith("Emulation") for v in kernels.values()):
-            raise UnsupportedOpError(f"vLLM has only an emulation kernel for {a} here: {kernels}")
+    qc = _quant_config(a)
+    _set_quant_fp8_op(qc)
+    prev = torch.get_default_dtype()
+    torch.set_default_dtype(torch.bfloat16)  # as vLLM's model loader does while building layers
+    try:
+        layer = RowParallelLinear(k, n, bias=bool(a.get("bias")), quant_config=qc, params_dtype=torch.bfloat16,
+                                  reduce_results=True, prefix="model.layers.0.mlp.down_proj").to(device())
+        if qc is None:
+            _load_dense(layer, data())
+        else:
+            t = data()
+            _load_quantized(layer, t["b"][:, _columns(layer)], a["b"], t.get("bias"),
+                            _input_scale(t["a"], a["a"]))
+        loaded = _param_dtypes(layer)
+        qm = layer.quant_method
+        _reject_fallback(qc, qm)
+        if hasattr(qm, "process_weights_after_loading"):
+            qm.process_weights_after_loading(layer)
+    except (NotImplementedError, AssertionError, ValueError, RuntimeError) as e:
+        if _is_fault(e):
+            raise
+        raise UnsupportedOpError(f"vLLM rejected {a}: {type(e).__name__}: {e}"[:400]) from e
+    finally:
+        torch.set_default_dtype(prev)
+    kernels = _kernel_names(layer)
+    if any(v.startswith("Emulation") for v in kernels.values()):
+        raise UnsupportedOpError(f"vLLM has only an emulation kernel for {a} here: {kernels}")
     return {"layer": layer, "qm": qm, "kernels": kernels, "loaded": loaded}
 
 
@@ -296,14 +295,13 @@ def _prepare_gemm(op: Op, data) -> dict:
                     "param_dtypes_loaded": loaded, "param_dtypes": _param_dtypes(layer),
                     "vllm_env": {k: getattr(envs, k) for k in _ENV_KEYS if hasattr(envs, k)},
                     "vllm_engine": engine.meta()}}
-    with ranks.together("run this layer"):
-        try:
-            _kernel_gemm(ctx)
-            sync()
-        except (NotImplementedError, AssertionError, RuntimeError, ValueError) as e:
-            if _is_fault(e):
-                raise
-            raise UnsupportedOpError(f"vLLM kernel failed for {a}: {type(e).__name__}: {e}"[:400]) from e
+    try:
+        _kernel_gemm(ctx)
+        sync()
+    except (NotImplementedError, AssertionError, RuntimeError, ValueError) as e:
+        if _is_fault(e):
+            raise
+        raise UnsupportedOpError(f"vLLM kernel failed for {a}: {type(e).__name__}: {e}"[:400]) from e
     return ctx
 
 
