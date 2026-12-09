@@ -14157,3 +14157,12 @@
     - "Image vllm/vllm-openai:nightly-f07ca06331e194be6b7ef56504f38a0f258535ee (vLLM main of 2026-12-08), pinned by digest. It includes vllm-project/vllm#66497, which adds the SM80 decode kernels for this model."
     - "The recipe is the H100 arm's without the c20 point and without PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True: SM80 falls back to the custom all-reduce, which cannot IPC-register CUDA graph buffers backed by CUDA VMM memory."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/4993
+
+- config-keys:
+    - glm5.3flash-fp8-mi355x-tokenspeed-agentic-mtp
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add GLM-5.3-Flash FP8 TokenSpeed AgentX on MI355X with the checkpoint's native MTP head, served as it ships, on the 20261209 nightly wheels built from lightseekorg/tokenspeed@e5b38d9f80e5e134125981998cde891f23015ea9 and the digest-pinned ROCm 7.2.4 runner image. One aggregated TP4 worker (attention and MoE TP, EP1), FP8 KV, prefix caching with in-forward state checkpoints, exact all-reduce, a 1,048,576-token context, 8192-token prefill chunks and a running cap of twice the concurrency, at concurrency 1, 2, 8, 16, 24, 32, 40 and 48."
+    - "Five drafts at concurrency 1, 2 and 8, four at 16, three from 24. Mixed prefill/decode batches from concurrency 8, and a 160 GB per-rank Host L2 (640 GB) at 40 and 48. Synthetic acceptance comes from the GLM-5.3-Flash golden MTP curve with the greedy sampler; evals verify for real with the triton sampler."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX

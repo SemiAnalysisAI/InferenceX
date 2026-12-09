@@ -1261,6 +1261,30 @@ glm5.3flash-fp8-mi355x-sglang-agentic-mtp:
       - { gpus-per-worker: 4, tp: 4, ep: 4, kv-offloading: none, conc-list: [1, 2, 8, 16, 24, 32], spec-decoding: mtp, srt-recipe: agentic.yaml }
       - { gpus-per-worker: 4, tp: 4, ep: 4, kv-offloading: dram, kv-offload-backend: { name: hicache }, conc-list: [40, 48], spec-decoding: mtp, srt-recipe: agentic.yaml }
 
+glm5.3flash-fp8-mi355x-tokenspeed-agentic-mtp:
+  image: lightseekorg/tokenspeed-runner-amd:rocm7.2.4-pytorch-2.14.0-gfx950@sha256:25949b7a6306e9fbc0165091cc67d9bded9965ed1d664b55f9966e7df0b05e51
+  model: zai-org/GLM-5.3-Flash
+  model-prefix: glm5.3flash
+  runner: cluster:mi355x-amds
+  precision: fp8
+  framework: tokenspeed
+  multinode: false
+  router: { name: smg, version: 1.16.0.post20261204 }
+  srt-recipe-dir: glm5.3flash/tokenspeed/mi355x-fp8/agentx
+  scenarios:
+    agentic-coding:
+    # The recipe's Host L2 (concurrency 40 and 48) pins 4 x 160 GB = 640 GB of the TP4
+    # worker's 1,539,698 MiB DRAM share.
+    - search-space:
+      - { gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: none, conc-list: [1], srt-recipe: agg-variants.yaml:override_tp4_c1 }
+      - { gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: none, conc-list: [2], srt-recipe: agg-variants.yaml:override_tp4_c2 }
+      - { gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: none, conc-list: [8], srt-recipe: agg-variants.yaml:override_tp4_c8 }
+      - { gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: none, conc-list: [16], srt-recipe: agg-variants.yaml:override_tp4_c16 }
+      - { gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: none, conc-list: [24], srt-recipe: agg-variants.yaml:override_tp4_c24 }
+      - { gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: none, conc-list: [32], srt-recipe: agg-variants.yaml:override_tp4_c32 }
+      - { gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: kvstore }, conc-list: [40], srt-recipe: agg-variants.yaml:override_tp4_c40 }
+      - { gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: kvstore }, conc-list: [48], srt-recipe: agg-variants.yaml:override_tp4_c48 }
+
 # SGLang ROCm 10 MI35X release image. TP2/EP1 up to c32, TP4/EP1 up to c16,
 # DP2 attention with TP MoE at c32 and c64 (c32 overlaps TP2). Host Engram on all.
 dsv41flash-fp4-mi355x-sglang-agentic-dspark:

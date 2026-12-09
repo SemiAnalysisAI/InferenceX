@@ -1,0 +1,71 @@
+# GLM-5.3-Flash FP8 on MI355X with TokenSpeed
+
+The `agg-variants.yaml` bundle backs the
+`glm5.3flash-fp8-mi355x-tokenspeed-agentic-mtp` matrix: one aggregated
+TokenSpeed worker serving `zai-org/GLM-5.3-Flash` (FP8 E4M3 128x128
+block-scale weights) on four MI355X GPUs, with attention and MoE
+tensor-parallel and EP1. Each concurrency selects its own override:
+
+| Concurrency | `max-num-seqs` | MTP drafts per step | Mixed batches | Host L2 |
+| ---: | ---: | ---: | --- | --- |
+| 1 | 2 | 5 | no | none |
+| 2 | 4 | 5 | no | none |
+| 8 | 16 | 5 | yes | none |
+| 16 | 32 | 4 | yes | none |
+| 24 | 48 | 3 | yes | none |
+| 32 | 64 | 3 | yes | none |
+| 40 | 80 | 3 | yes | 160 GB per rank |
+| 48 | 96 | 3 | yes | 160 GB per rank |
+
+The running cap is twice the concurrency, because AgentX sub-agent branches
+put more requests in flight than the session count, and decode graphs are
+captured up to it. All points use the full 1,048,576-token context,
+8192-token prefill chunks, an FP8 KV cache, 0.92 of GPU memory, and text-only
+serving (`language-model-only`). Prefix caching runs with in-forward state
+checkpoints: the prefill forward that crosses a prompt's last prefix-page
+boundary also writes the Kimi Delta Attention (KDA) recurrent state there, so
+a later turn that resends or extends the prompt resumes from it without an
+extra prefill round. All-reduces are exact (`allreduce-quantization: none`,
+TokenSpeed's default): GLM-5.3-Flash is not grandfathered under the integer
+all-reduce policy in [`MODELS.md`](../../../../../../../docs/MODELS.md#all-reduce-policy).
+
+Deeper drafting pays off while decode batches are small; as concurrency grows,
+each draft adds a verify row per request to every decode step, so the draft
+count falls from five to three. From concurrency 8, `enable-mixed-batch` runs
+a prefill chunk in the same forward as the running requests' decode step
+instead of in a separate round that stalls them, trading some time to first
+token for steadier decode. At concurrency 40 and 48 a Host L2 of 160 GB per
+rank (`kvstore-size`, decimal GB; 640 GB for the worker, declared as
+`KV_OFFLOAD_DRAM_SIZE`) keeps evicted prefixes in pinned host memory from the
+amdgpu GTT pool (`HSA_USERPTR_FOR_PAGED_MEM=0`); the other points disable it
+(`disable-kvstore`).
+
+The draft is the checkpoint's own NextN layer (`draft-model-path-use-base`),
+loaded as it ships: FP8 E4M3 128x128 block-scale linears, with the layers the
+checkpoint excludes from quantization (`eh_proj`, the router gate, `kv_b_proj`
+and the indexer projections) in BF16. Its KV cache uses the target's FP8 KV
+cache dtype. The verify window is the draft count plus one, with one draft per
+position (`speculative-eagle-topk: 1`).
+
+The recipe installs the TokenSpeed `0.1.1.post20261209`, ROCm 7.2 kernel
+`0.1.5.post20261209`, kernel-amd `0.1.4.post20261209` and engine
+`0.1.1.post20261209` wheels by release URL and SHA256, all built from
+`lightseekorg/tokenspeed@e5b38d9f80e5e134125981998cde891f23015ea9`, with `tokenspeed-scheduler`
+`0.1.58` and `tokenspeed-smg` `1.16.0.post20261204`, the gateway that revision
+pins. The runner image, pinned by digest in the master config, provides ROCm
+torch; `tokenspeed-nightly-rocm.sh` installs the pinned packages without
+replacing it. The worker pins the checkpoint revision
+`46a050bec13002ad29ee795c16e61cf4fa3c4a9c`.
+
+Workers launch headless behind SMG's ZMQ transport. srtctl runs SMG directly,
+so the recipe passes the gateway settings `ts serve` applies to GLM-5.3-Flash
+when the engine gets the passthrough reasoning parser: the `glm47_moe`
+tool-call parser, passthrough routing, L0 and L1 tokenizer caches, warn
+logging, and no retries, circuit breaker or load monitoring.
+
+For synthetic throughput, the golden-AL connector derives acceptance from the
+committed GLM-5.3-Flash MTP curve at each override's draft count (3.00 at
+three drafts, 3.35 at four, 3.60 at five) and selects the greedy sampler.
+Eval-only runs remove synthetic acceptance and verify for real with the
+recipe's `triton` sampler, since ROCm has no FlashInfer sampler. Acceptance
+lengths are not stored in the recipe.
