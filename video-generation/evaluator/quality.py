@@ -207,7 +207,14 @@ def score_quality(
                 scored, skipped = _score_bundle(
                     artifact_id, path, Path(scratch), run_id, spec, workload, known
                 )
-            except (OSError, ValueError, KeyError, TypeError, zipfile.BadZipFile) as error:
+            except (
+                OSError,
+                ValueError,
+                KeyError,
+                TypeError,
+                AttributeError,
+                zipfile.BadZipFile,
+            ) as error:
                 unreadable.append({"artifact_id": artifact_id, "error": _error(error)})
                 continue
             pairs += scored

@@ -120,9 +120,13 @@ def scored(tmp_path_factory):
     descriptor, references, bundle = _setup(root)
     shutil.copytree(bundle, root / "partial")
     (root / "partial/manifest.json").unlink()
+    malformed = shutil.copytree(bundle, root / "malformed")
+    (malformed / "manifest.json").write_text("[]")
+    _reseal(malformed)
     zipped, directory, partial = f"7={root / 'bundle.zip'}", f"8={bundle}", f"9={root / 'partial'}"
-    assert _score(descriptor, references, root / "first", zipped, partial, directory) == 0
-    assert _score(descriptor, references, root / "second", directory, zipped, partial) == 0
+    listed = (zipped, partial, directory, f"10={malformed}")
+    assert _score(descriptor, references, root / "first", *listed) == 0
+    assert _score(descriptor, references, root / "second", *reversed(listed)) == 0
     return root
 
 
@@ -171,7 +175,8 @@ def test_reports_a_clip_generated_with_other_settings_instead_of_scoring_it(scor
 def test_lists_a_partial_bundle_as_unreadable_and_still_scores_the_others(scored):
     quality = json.loads((scored / "first/quality.json").read_bytes())
     assert quality["unreadable"] == [
-        {"artifact_id": 9, "error": "FileNotFoundError: manifest.json"}
+        {"artifact_id": 9, "error": "FileNotFoundError: manifest.json"},
+        {"artifact_id": 10, "error": "AttributeError: 'list' object has no attribute 'get'"},
     ]
     assert {pair["candidate"]["artifact_id"] for pair in quality["pairs"]} == {7, 8}
 
