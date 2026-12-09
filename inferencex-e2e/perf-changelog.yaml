@@ -14180,4 +14180,4 @@
   description:
     - "Add Qwen3.8-Flash-Next FP8 B200 Dynamo SGLang aggregated AgentX on lmsysorg/sglang:nightly-dev-20261128-96367507 (digest sha256:59f1dd900b4dcad7152790d5e921058736cd578ef95a466816ab86960ab55b3b) with MTP."
     - "Run TP4/EP4 concurrency 2 and TP2/EP2 concurrency 2 and 8 without KV offload, and TP2/EP2 concurrency 24, 32, 40, 50, 72 and 96 with HiCache DRAM offload."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5490
