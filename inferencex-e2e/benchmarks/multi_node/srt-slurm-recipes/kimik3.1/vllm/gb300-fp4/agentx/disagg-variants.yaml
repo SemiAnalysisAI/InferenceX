@@ -1,7 +1,5 @@
 schema: 2
 
-# Kimi-K3.1-Pro: one TP8 x DCP8 prefill engine and five TP8 x DCP8 decode engines.
-# c44 and c36 differ only in decode slots and request routing.
 base:
   name: kimik3.1-fp4-gb300-dynamo-vllm-agentx-disagg-dcp8
   identity:
@@ -10,7 +8,6 @@ base:
     frameworks:
       vllm: "0.1.dev26887+gcbadf192e.d20261208"
       dynamo: a65403d1133e02a2bb9415fab0ff8a35dc94568b
-  # Dynamo built from source at a65403d113.
   dynamo:
     install: true
     source:

@@ -1,7 +1,5 @@
 schema: 2
 
-# The master entry binds the model path: one DEP16 prefill engine; decode runs four
-# TP8 x DCP8 engines in DP with MegaMoE EP32 across 32 GPUs.
 base:
   name: kimik3.1-fp4-gb300-dynamo-vllm-agentx-disagg-hyb4
   identity:
@@ -10,7 +8,6 @@ base:
     frameworks:
       vllm: "0.1.dev26887+gcbadf192e.d20261208"
       dynamo: a65403d1133e02a2bb9415fab0ff8a35dc94568b
-  # Dynamo built from source at a65403d113.
   dynamo:
     install: true
     source:
@@ -239,7 +236,6 @@ base:
       # (Mooncake reads GB as GiB), so the pool is 48 GPUs x 160 GiB.
       KV_OFFLOAD_DRAM_SIZE: '7680GiB'
 
-# c352.
 override_hyb4_1p1d:
   roles:
     prefill:
