@@ -7,6 +7,7 @@ import json
 import os
 import signal
 import sys
+import time
 import traceback
 from multiprocessing.connection import Connection
 
@@ -61,9 +62,11 @@ def run_case(op: Op, impl, platform) -> dict:
         made.clear()  # the timed op holds what it loaded; the reference's tensors are made again for the check
         row = {"status": "ok", "metrics": platform.measure(op, runnable), "message": None}
         if asked:
+            began = time.perf_counter()
             if runnable.reset is not None:
                 runnable.reset()
             verdict = check.check(op, spec.data(args, device, group), runnable.call())
+            verdict["seconds"] = round(time.perf_counter() - began, 3)  # the tensors made again, the reference
             row["metrics"]["check"] = verdict
             if not verdict["ok"]:
                 row.update(status="error", mismatch=True, message=verdict.get("message") or (

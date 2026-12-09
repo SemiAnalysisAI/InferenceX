@@ -14,7 +14,8 @@ def rows(count: int) -> list[int]:
 
 
 def check(op, inputs: dict, output) -> dict:
-    """{"rel_err", "tol", "ok"}: the relative error of the op's output over the sampled rows."""
+    """{"rel_err", "tol", "ok"}: the relative error of the op's output over the sampled rows. The
+    worker adds "seconds", what the check took (the tensors made again, the reference, the call)."""
     import torch
     spec = op_registry.get(op.type)
     args = dict(op.args)
