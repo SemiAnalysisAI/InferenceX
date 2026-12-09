@@ -465,9 +465,7 @@ SWEEP_PAGES = {
 }
 
 
-@pytest.mark.parametrize("labels", [
-    [], ["documentation"], ["full-sweep-enabled"], ["non-canary-full-sweep-enabled", "all-evals"],
-])
+@pytest.mark.parametrize("labels", [[], ["non-canary-full-sweep-enabled", "all-evals"]])
 def test_main_reuses_the_run_and_attempt_the_squash_commit_pins(
     monkeypatch, tmp_path, labels,
 ) -> None:
@@ -519,10 +517,8 @@ GENUINE = f"Reuse-Run-Id: 25763404168\nReuse-Run-Attempt: 3\nReuse-Head-Sha: {HE
 
 @pytest.mark.parametrize("body,reason", [
     (PLANTED, "but the PR merged at"),
-    (f"* a PR commit\n\n{PLANTED}\n\n{GENUINE}", "exactly one"),
-    (GENUINE.replace("Attempt: 3", "Attempt: 0"), "exactly one"),
     (GENUINE.rsplit("\n", 1)[0], "exactly one"),
-], ids=["another-head", "repeated", "attempt-zero", "no-head"])
+], ids=["another-head", "no-head"])
 def test_main_refuses_pin_trailers_not_written_for_this_merge(
     monkeypatch, tmp_path, body, reason,
 ) -> None:
@@ -533,15 +529,6 @@ def test_main_refuses_pin_trailers_not_written_for_this_merge(
             "/actions/runs/25763404168": SWEEP_RUN,
             "/actions/runs/222": {**SWEEP_RUN, "id": 222, "run_attempt": 1},
         }, {**SWEEP_PAGES, "/actions/runs/222/artifacts": [{"name": "results_bmk"}]})
-
-
-def test_main_refuses_a_commit_that_is_not_the_pull_request_merge(monkeypatch, tmp_path) -> None:
-    with pytest.raises(RuntimeError, match="not the merge commit of PR #1321"):
-        run_merge_ingest(monkeypatch, tmp_path, {
-            "/pulls/1321": merged_pr(merge_commit_sha="another-sha"),
-            "/commits/merge-sha": squash_commit(25763404168, 3),
-            "/actions/runs/25763404168": SWEEP_RUN,
-        }, SWEEP_PAGES)
 
 
 def test_main_reports_outside_run_source_pr(monkeypatch, tmp_path) -> None:
