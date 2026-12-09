@@ -32,6 +32,8 @@ base:
         # Draft passes under long-context load outlast the 1800 s default watchdog.
         watchdog-timeout: 3600
         enable-metrics: true
+        # Per-rank host tables: SGLang 1.0 sets them with engram-config, not env switches.
+        engram-config: '{"placement": "cpu"}'
       env:
         PYTHONNOUSERSITE: '1'
         PYTHONUNBUFFERED: '1'
@@ -40,8 +42,6 @@ base:
         # AgentX measures thinking on, the regime of the golden acceptance curve.
         SGLANG_DEFAULT_THINKING: '1'
         SGLANG_DSV41_REASONING_EFFORT: high
-        SGLANG_ENABLE_DSV41_ENGRAM_HOST_TABLE: '1'
-        SGLANG_DSV41_ENGRAM_HOST_TABLE_LAYOUT: per_rank
         SGLANG_USE_AITER: '1'
         SGLANG_USE_ROCM700A: '0'
         TRITON_HIP_USE_ASYNC_COPY: '0'
