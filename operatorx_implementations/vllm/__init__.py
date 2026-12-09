@@ -28,5 +28,7 @@ def build(op: Op, data) -> RunnableOp:
     def call():
         run()
         out = ctx.get("graph_out") if graph else ctx.get("out")
+        if isinstance(out, tuple):  # vLLM's linear layers return (output, bias)
+            out = out[0]
         return out if rows is None or out is None else out[:rows]
     return RunnableOp(call=call, info={"cuda_graph": graph, **ctx.get("meta", {})})
