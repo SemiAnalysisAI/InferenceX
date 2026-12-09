@@ -14172,3 +14172,12 @@
   description:
     - "Update the A100 H3 BF16 video sweep from vLLM-Omni v0.32.0 to nightly 6793dedc."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5425
+
+- config-keys:
+    - qwen3.8next-fp8-b200-sglang-agentic-mtp
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Move qwen3.8next-fp8-b200-sglang-agentic-mtp to lmsysorg/sglang:nightly-dev-20261129-888fd080 (digest sha256:7766c518239e2f992bbd8b80a482c7cc9d47efcf22df30ac8f0d66000f95c05e)."
+    - "Add TP2/EP2 concurrency 3, 50, 52, 96 and 112, and TP1/EP1 concurrency 6, 10, 16 and 20 points to the existing curve."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
