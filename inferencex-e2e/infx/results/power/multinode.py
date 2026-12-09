@@ -485,21 +485,34 @@ def _resolve_roles(
     return roles, []
 
 
-def planned_role_gpus(power_dir: Path, expected_producer_sha: str | None) -> Counter[str] | None:
-    """GPUs per engine role in the pinned producer's placement, when the run's samples confirm it.
+def planned_role_gpus(
+    power_dir: Path, logs_root: Path, bench_result: Path, expected_producer_sha: str | None
+) -> Counter[str] | None:
+    """GPUs per engine role in the placement of ``bench_result``'s own power package.
 
-    None unless the manifest comes from ``expected_producer_sha`` and ``samples.csv`` covers
-    exactly the planned GPUs with resolvable roles. These are whole-job checks, so every point
-    of a job gets the same answer. Raises whatever reading or parsing the package raises.
+    None unless the manifest comes from ``expected_producer_sha`` and parses, ``samples.csv``
+    covers exactly the planned GPUs with resolvable roles, and ``bench_result`` binds to one
+    of the package's completed windows, the identity check aggregation runs. A point whose
+    samples break inside its window still binds, so it keeps its deployment's counts.
+    Raises whatever reading or parsing the package raises.
     """
     manifest = json.loads((power_dir / MANIFEST_FILENAME).read_text())
     if not expected_producer_sha or manifest.get("producer_git_commit") != expected_producer_sha:
         return None
+    _parse_expected_windows(manifest)
     rows, sample_reasons = read_samples(power_dir / SAMPLES_FILENAME)
     device_reasons, roles = _validate_devices(
         _parse_expected_devices(manifest), derive_observed_devices(rows)
     )
     if sample_reasons or device_reasons or not roles:
+        return None
+    windows, _ = _scan_windows(power_dir / WINDOWS_DIRNAME, logs_root, [])
+    benchmark, benchmark_reasons = _load_benchmark_data(bench_result)
+    probe = MultinodePowerAudit(expected_producer_git_commit=expected_producer_sha)
+    window = _select_window_for_result(
+        probe, windows, logs_root, bench_result, None if benchmark_reasons else benchmark
+    )
+    if window is None:
         return None
     return Counter(roles.values())
 

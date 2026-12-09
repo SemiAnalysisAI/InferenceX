@@ -43,15 +43,18 @@ def manifest_role_env(env: Mapping[str, str]) -> dict[str, str]:
     """The power manifest's role GPU counts as ``build_result`` env, when it plans the env's roles.
 
     Placement is the topology, so per-GPU throughput divides by the GPUs the power metrics
-    integrate. The manifest must come from the pinned producer and match the GPUs the run
-    sampled; both are whole-job checks, so one deployment's points divide by the same counts.
-    Otherwise, or with other roles planned, the env counts stand.
+    integrate. The manifest must come from the pinned producer, match the GPUs the run
+    sampled, and be this result's own package (``planned_role_gpus``). Otherwise, or with
+    other roles planned, the env counts stand.
     """
     try:
         from .power.multinode import planned_role_gpus
 
         planned = planned_role_gpus(
-            Path(env.get("POWER_ARTIFACT_DIR", "LOGS/power")), env.get("POWER_PRODUCER_SHA")
+            Path(env.get("POWER_ARTIFACT_DIR", "LOGS/power")),
+            Path(env.get("POWER_RESULT_ROOT", "LOGS")),
+            Path(f"{env['RESULT_FILENAME']}.json"),
+            env.get("POWER_PRODUCER_SHA"),
         )
         declared = {role for role, name in _ROLE_GPU_ENV.items() if int(env.get(name, "0")) > 0}
     except Exception:  # noqa: BLE001

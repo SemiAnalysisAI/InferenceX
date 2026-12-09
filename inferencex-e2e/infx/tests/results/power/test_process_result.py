@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from infx.results.power.multinode import ROLE_METRIC_KEYS, WHOLE_METRIC_KEYS
-from test_aggregate_power_multinode import PRODUCER_SHA, build_package
+from test_aggregate_power_multinode import PRODUCER_SHA, _rewrite_samples, build_package
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 MODULE_COMMAND = [sys.executable, "-m", "infx.results.fixed_sequence"]
@@ -825,10 +825,16 @@ class TestMultinodePower:
         sidecar = json.loads((tmp_path / "power_validation_benchmark_result.json").read_text())
         assert agg["power_audit"]["warning_details"] == sidecar["warning_details"]
 
-    def test_manifest_counts_hold_on_a_point_whose_power_is_invalid(self, tmp_path, power_env):
+    def test_manifest_counts_hold_on_a_point_whose_samples_break(self, tmp_path, power_env):
         pkg = build_package(tmp_path, bench_extra=self.BENCH_EXTRA)
-        for window in pkg.windows_dir.iterdir():
-            window.unlink()
+        _rewrite_samples(
+            pkg,
+            lambda body: [
+                row
+                for row in body
+                if not (row[3] == "node-p" and row[4] == "0" and 20 <= int(row[2]) <= 24)
+            ],
+        )
 
         run_script(
             tmp_path, {**power_env, "PREFILL_GPUS": "4"}, json.loads(pkg.original_result.read_text())
@@ -839,11 +845,21 @@ class TestMultinodePower:
         assert (agg["num_prefill_gpu"], agg["num_decode_gpu"]) == (2, 2)
 
     @pytest.mark.parametrize(
-        "case", ["unpinned_producer", "other_roles_planned", "unsampled_planned_gpu", "unparseable"]
+        "case",
+        [
+            "unpinned_producer",
+            "other_roles_planned",
+            "unsampled_planned_gpu",
+            "malformed_window",
+            "other_runs_result",
+            "unbound_point",
+            "unparseable",
+        ],
     )
     def test_env_counts_stand_when_manifest_is_not_applied(self, tmp_path, power_env, case):
         env = {**power_env, "PREFILL_GPUS": "4"}
         pkg = build_package(tmp_path, bench_extra=self.BENCH_EXTRA)
+        benchmark = json.loads(pkg.original_result.read_text())
         if case == "unpinned_producer":
             del env["POWER_PRODUCER_SHA"]
         elif case == "other_roles_planned":
@@ -853,10 +869,19 @@ class TestMultinodePower:
             extra = {**manifest["expected_devices"][0], "gpu_index": 7}
             manifest["expected_devices"].append(extra)
             (pkg.power_dir / "manifest.json").write_text(json.dumps(manifest))
+        elif case == "malformed_window":
+            manifest = json.loads((pkg.power_dir / "manifest.json").read_text())
+            manifest["expected_windows"][0]["concurrency"] = 0
+            (pkg.power_dir / "manifest.json").write_text(json.dumps(manifest))
+        elif case == "other_runs_result":
+            benchmark["model_id"] = "other/model"
+        elif case == "unbound_point":
+            for window in pkg.windows_dir.iterdir():
+                window.unlink()
         else:
             (pkg.power_dir / "manifest.json").write_text("[" * 100_000 + "]" * 100_000)
 
-        run_script(tmp_path, env, json.loads(pkg.original_result.read_text()))
+        run_script(tmp_path, env, benchmark)
 
         agg = json.loads((tmp_path / "agg_benchmark_result.json").read_text())
         assert agg["power_valid"] == 0
