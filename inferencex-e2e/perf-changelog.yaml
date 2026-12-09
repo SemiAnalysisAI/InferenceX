@@ -14201,3 +14201,10 @@
   description:
     - "Update the vLLM ROCm image from nightly-rocm100-de7cf7f8 to nightly-rocm101-f07ca063."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5470
+
+- config-keys:
+    - musespark-fp4-h200-sglang-agentic-dflash
+  scenario-type: [agentic-coding]
+  description:
+    - "Update Muse Spark Open H200 SGLang AgentX from dev-muse-spark-open to nightly-dev-cu13-20261209-3517ced1."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5478
