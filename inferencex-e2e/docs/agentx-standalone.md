@@ -1,6 +1,8 @@
 # Run AgentX-Harness Standalone
 
-Run the AgentX client against an already-running OpenAI-compatible server.
+Run the AgentX client against an already-running OpenAI-compatible server. The client
+may run on non-inference compute, such as a CPU-only node; see
+[benchmark client placement](MODELS.md#benchmark-client-placement).
 
 ## Install
 
