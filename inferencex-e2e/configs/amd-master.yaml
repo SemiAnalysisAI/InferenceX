@@ -760,18 +760,15 @@ glm5.2-fp4-mi355x-sglang-agentic-mtp:
 # measured on glm-5.2-fp8). TP8-only: ~94.5 GB/rank of weights leaves a ~150
 # GB/rank fp8 KV pool at --mem-fraction-static 0.85; TP4 would leave ~56 GB/rank
 # and is not attempted on day zero (the MI325X FP8 sibling is TP8-only too).
-# Three arms:
+# Two arms, steps of at least 2 and a hard stop at 16:
 # (1) TP8/EP1 without KV offloading, conc [1, 2, 4, 10] -- mirrors the MXFP4
 #     sibling's TP8 arm exactly; GPU-resident KV keeps latency independent of
 #     DRAM bandwidth.
-# (2) TP8/EP1 with HiCache KV offloading to DRAM, conc [8, 12] -- the
+# (2) TP8/EP1 with HiCache KV offloading to DRAM, conc [8, 12, 16] -- the
 #     throughput-dominant regime where the working set outgrows the device pool.
-# (3) TP8/EP1 with DCP8 on HiCache, conc [16, 20, 24]; striping the latent KV
-#     across the eight ranks widens the device pool, and a 192 GB/rank host
-#     tier carries the rest.
 # SA selects the Pareto-optimal arm per concurrency point.
 glm5.2-fp8-mi355x-sglang-agentic-mtp:
-  image: lmsysorg/sglang-rocm:v1.0.0-rocm724-mi35x-20261202
+  image: lmsysorg/sglang:v0.5.22-rocm720-mi35x@sha256:c4b61360b251d62bb17da63f175d571ab22479eb46a144548d79f3ed3998ea11
   model: zai-org/GLM-5.2-FP8
   model-prefix: glm5.2
   runner: cluster:mi355x-amds
@@ -783,8 +780,7 @@ glm5.2-fp8-mi355x-sglang-agentic-mtp:
     agentic-coding:
     - search-space:
       - { gpus-per-worker: 8, tp: 8, ep: 1, kv-offloading: none, conc-list: [1, 2, 4, 10], spec-decoding: mtp, srt-recipe: agentic.yaml }
-      - { gpus-per-worker: 8, tp: 8, ep: 1, kv-offloading: dram, kv-offload-backend: { name: hicache }, conc-list: [8, 12], spec-decoding: mtp, srt-recipe: agentic.yaml }
-      - { gpus-per-worker: 8, tp: 8, ep: 1, dcp-size: 8, kv-offloading: dram, kv-offload-backend: { name: hicache }, conc-list: [16, 20, 24], spec-decoding: mtp, srt-recipe: agentic.yaml }
+      - { gpus-per-worker: 8, tp: 8, ep: 1, kv-offloading: dram, kv-offload-backend: { name: hicache }, conc-list: [8, 12, 16], spec-decoding: mtp, srt-recipe: agentic.yaml }
 # GLM-5.2 FP4 agentic-coding benchmark on MI355X via ATOM with MTP speculative
 # decoding, matching the standalone recipe (ROCm/ATOM PR 2632). Small
 # concurrency (C1-C10) is TP4-only on the GPU prefix cache with no KV offload;
