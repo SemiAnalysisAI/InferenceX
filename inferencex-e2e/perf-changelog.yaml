@@ -14070,6 +14070,75 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5286
 
 - config-keys:
+    - qwen3.8next-fp8-mi355x-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the SGLang image from v0.5.23-rocm10-mi35x-20261128 to v1.0.0-rocm10-mi35x-20261203, pinned by digest. The new image packs the FP8 GDN input projections for Qwen3.8-Flash-Next on ROCm (sgl-project/sglang#50024), runs the GDN prefill causal conv1d on AITER FlyDSL on gfx950 by default (sgl-project/sglang#41879) and speeds up the HIP speculative-verify sampling (sgl-project/sglang#46808); aiter and Triton are unchanged."
+    - "Run the GDN prefill on the AITER FlyDSL linear-attention backend (linear-attn-prefill-backend flydsl, sgl-project/sglang#39595) at every point; decode and MTP verify stay on Triton."
+    - "Use FP8 E4M3 KV at concurrency 8, 12, and 16 for more KV capacity. The MTP draft inherits the target KV dtype at all points. Concurrency 1, 2, and 4 keep BF16 KV, and concurrency 24 and 48 keep FP8 KV and HiCache."
+    - "Set hybrid-cache-checkpoints-level to 3 at concurrency 1, 2, and 4 to retain recurrent states near reusable prompt ends in AgentX. Higher concurrencies keep level 2."
+    - "Cap the Mamba state pool at 448 slots at concurrency 48 to allocate more GPU memory to the KV cache. The search space is unchanged."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5382
+
+- config-keys:
+    - qwen3.8next-fp8-h200-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the H200 SGLang image from v0.5.23-cu130 to v1.0.0-cu130 and set hybrid-cache-checkpoints-level to 3."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5426
+
+- config-keys:
+    - glm5.3flash-fp8-mi325x-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the SGLang image from sglang-rocm v0.5.23-rocm10-mi30x-20261128 to v1.0.0-rocm10-mi30x-20261207."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5443
+
+- config-keys:
+    - glm5.3flash-fp4-gb200-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Update SGLang image from v0.5.22-cu130 to v1.0.0-cu130 and pin the Mamba state pool flags to their prior values."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5436
+
+- config-keys:
+    - musespark-fp4-gb300-dynamo-sglang-agentic-dflash-mk-agg
+    - musespark-fp4-gb300-dynamo-sglang-agentic-dflash-agg
+    - musespark-fp4-gb300-dynamo-sglang-agentic-dflash-disagg
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add musespark-fp4-gb300-dynamo-sglang-agentic-dflash-mk-agg: Muse Spark Open on the sgl-muse-mega NVIDIA megakernel (--enable-nvidia-megakernel) at concurrency 1, one TP8/EP8 worker over two GB300 nodes, on lmsysorg/sglang:dev-e2ec302-20261202-cu13-arm64 (SGLang 5884e4fec, sgl-muse-mega e2ec302, ai-dynamo 1.7.0.dev20261026). sgl-muse-mega e2ec302 runs the DFlash2 draft LM head in BF16."
+    - "Linear DFlash2 chain of 7 drafts (8 draft tokens, SGLANG_MUSE_MEGA_TREE=0) on the committed golden curve, BF16 KV cache, 128-token pages, trtllm_mha attention and a 1M context length. Requests are greedy: under simulated acceptance the megakernel runs only greedy batch-1 decode steps. The draft is read from its pinned local snapshot, which the megakernel's draft build requires."
+    - "The agg and disagg keys are listed so the whole Muse Spark GB300 Dynamo + SGLang curve comes from this sweep: the new key shares its model, hardware, framework and precision, and the newest run replaces that curve. Their image, recipes and points are unchanged from #5143: agg TP4 c56 and c76 and two-node TP8 c8, c15, c16, c21, c26 and c32; multi-node disagg with separate prefill and decode workers (6 to 14 GB300 nodes per point), 1P2D c176, 1P3D c192 and 3P4D c672."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5063
+
+- config-keys:
+    - glm5.3-fp4-mi355x-tokenspeed-agentic-mtp
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add GLM-5.3 Quark MXFP4 (FP8 attention) TokenSpeed AgentX on MI355X with the checkpoint's native MTP head, served as it ships, on the 20261207 nightly wheels built from lightseekorg/tokenspeed@80bdd65b929dafd9358847d9149b316284a728e1 and the digest-pinned ROCm 7.2.4 runner image. One aggregated worker with attention and MoE TP and EP1, FP8 KV, prefix caching, no Host L2, a 1,048,576-token context, 8192-token prefill chunks and a running cap of twice the concurrency: TP4 at concurrency 4, 8, 10, 12 and 16 (three drafts, prefill graphs up to 2048 tokens, INT8 prefill all-reduce), TP8 at 1, 2 and 4 (five drafts, exact all-reduce)."
+    - "The TP4 points set --allreduce-quantization int8 --comm-fusion-max-num-tokens 256: fused all-reduce + RMSNorm launches of more than 256 rows (prefill chunks) send INT8 codes with an FP32 scale per 32 elements, while decode-sized forwards keep the exact fused all-reduce. GLM-5.3 is grandfathered under the integer all-reduce policy in MODELS.md. The TP8 points keep TokenSpeed's exact defaults: forwards of up to 2048 rows take the fused all-reduce + RMSNorm, and longer prefill chunks reduce through RCCL. Synthetic acceptance comes from the GLM-5.3 golden MTP curve with the greedy sampler; evals verify for real with the triton sampler."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5420
+
+- config-keys:
+    - dsv41flash-fp4-h100-vllm-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the vLLM image from nightly-1b7ddf0e to nightly-f07ca063."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5449
+
+- config-keys:
+    - glm5.3-fp4-mi355x-sglang-agentic-mtp
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Move the GLM-5.3 Quark MXFP4 MI355X SGLang AgentX config to lmsysorg/sglang-rocm:v0.5.23-rocm10-mi35x-20261120, whose sgl-amd-mono (32a1220) serves this checkpoint on the gfx950 monokernel. Images from 20261121 to 20261130 include SGLang's EAGLE draft capture check (2b248971db), which rejects the monokernel's NextN draft at startup; sgl-project/sglang#53137 lifts it for draft runners from the 20261201 image on (not yet validated here). All points rerun on the new image."
+    - "TP8/EP1 C1, C2 and C4 enable the AMD monokernel with EAGLE MTP 3/1/4 (the NextN draft's row-table Triton kernel needs a power-of-two draft width), the auto MoE runner and admission/decode graph caps of 80. The NextN draft runs at its stored precision (block-FP8 attention, MXFP4 experts). TP4/EP4 HiCache points keep MTP 5/1/6."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5306
+
+- config-keys:
     - musespark-fp4-mi355x-sglang-agentic-dflash
   scenario-type:
     - agentic-coding
