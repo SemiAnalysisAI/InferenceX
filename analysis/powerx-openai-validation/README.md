@@ -18,6 +18,7 @@ A1 and A3 label a regression statistic by its weakest input; A2 labels regressio
 | Item | Question | Answer |
 | --- | --- | --- |
 | [A1](#a1-token-proxy) | Do token counts explain GPU energy as well as OpenAI reports (R² 0.86)? | Only partly. With OpenAI's controls (model and GPU-count fixed effects, one token slope) active tokens give R² 0.80 on PowerX against their 0.86, but the controls alone give 0.74, so tokens explain about 22% of what the controls leave. Within one deployment the fit is good (median R² 0.91 over 173 groups), and the load-independent intercept is about half of peak GPU power. |
+| [A2](#a2-what-a-cached-input-token-costs) | What does a cached input token cost? | Not distinguishable from zero: 0.00004 J per token (pooled 95% interval ±0.00008) against 0.031 J (±0.0015) per uncached input token and 0.5 to 9 J per output token, from within-window regressions. OpenAI's zero weight is consistent with our data. Per-request cached counts exist in client records only for ATOM; engine counters give a Measured cached share on 204 of 262 rows. |
 
 ## A1. Token proxy
 
@@ -116,12 +117,177 @@ In watts against active tokens per second the intercept is positive in all 173 g
 - The server-reported rate (b2) lacks an external-tier counter on some engines even with KV offload on, so its cached share is a lower bound there.
 - GPU energy only. CPU, memory, network and cooling are outside this item.
 
+## A2. What a cached input token costs
+
+**Answer.** On current data the marginal GPU energy of a cached input token is not distinguishable from zero: 0.00004 J per token (pooled 95% interval ±0.00008; the 23 individual estimates run from −0.0066 to +0.0019 and 18 of the 23 intervals include zero), against 0.031 J (±0.0015) per uncached input token and 0.5 to 9 J per output token (all Modelled, from regressing 1 Hz GPU energy on engine token counters inside 23 benchmark windows at concurrency 32 or below). OpenAI's zero weight for cached tokens is consistent with our data: a cached token costs at most a few percent of an uncached one. The cross-point regression requested as a fallback does not identify the split, because uncached and cached counts correlate at 0.99 across points.
+
+Data, read on 2026-12-09 at 23:17 to 23:18 UTC (`date=2026-12-09` pins the benchmark snapshot):
+
+- `GET /api/v1/benchmarks?model=DeepSeek-V4.1-Flash&powerValid=strictV2&date=2026-12-09` (262 rows, all AgentX)
+- `GET /api/v1/benchmarks?model=DeepSeek-V4-Pro&powerValid=strictV2&date=2026-12-09` (155 rows)
+- `GET /api/v1/gpu-metrics-point?id=<id>` and `GET /api/v1/trace-server-metrics?id=<id>` for the 27 ids in the within-window table
+- Three stored run artifacts (step 1) and `agentx-harness` 1.0.14 from PyPI for the AIPerf source
+
+In this section a cached share taken from engine counters is Measured (engine counter) and carries the caveat in "Which rows the engine share is used on".
+
+### Step 1: do per-request cached-token counts exist?
+
+Not for vLLM or SGLang. Yes for ATOM, in the run artifact only. For every engine there is a per-run and per-second (not per-request) split of prompt tokens into cached and computed, taken from the engine's own Prometheus counters, and it is in the public API. Paths in this section are under `inferencex-e2e/infx/results/agentic/` unless a longer path is given; app paths are in InferenceX-app at `01f1963`.
+
+What a client record holds. PowerX reads token counts from AIPerf's `profile_export.jsonl`: `power_adapter.py:120-121` sums `input_sequence_length` and `output_sequence_length` per record and nothing else. The `agentic_*` artifact of three concurrency-1 runs was opened:
+
+| Run (result id) | Records | Token fields per record |
+|---|---|---|
+| 48165371880, A100 vLLM, Dec 9 (449189) | 293 (282 profiling) | `input_sequence_length`, `output_sequence_length`, `usage_prompt_tokens`, `usage_completion_tokens`, `usage_total_tokens`, `usage_reasoning_tokens`. No cached count. |
+| 46945304155, H200 SGLang, Dec 7 (449019) | 275 (264 profiling) | Same as vLLM. No cached count. |
+| 47514319543, MI355X ATOM, Dec 7 (448968) | 539 (528 profiling) | Same, plus `usage_prompt_cache_read_tokens` on every record (AIPerf's name for `usage.prompt_tokens_details.cached_tokens`). |
+
+Each record also carries `request_start_ns`, `request_ack_ns`, `request_end_ns`, `time_to_first_token`, conversation id and turn index. AIPerf (`agentx-harness==1.0.14`, pinned in `inferencex-e2e/infx/bench/agentic/requirements.txt:1`) emits `usage_prompt_cache_read_tokens` whenever the server reports cached tokens (`aiperf/metrics/types/usage_cache_metrics.py:33-61`); its own hint says vLLM needs `--enable-prompt-tokens-details` and SGLang `--enable-cache-report` (`aiperf/metrics/cache_reporting_hint.py:4-9`). No DeepSeek-V4.1-Flash recipe sets either flag; recipes for other models do (for example `inferencex-e2e/benchmarks/single_node/srt-slurm-recipes/glm5.3flash/sglang/gb200-fp4-mtp/agentic.yaml:43`). Nothing in InferenceX or the app reads the per-request cached count, and `/api/v1/request-timeline` returns only `isl` and `osl` per request. On the ATOM artifact the per-request counts sum to 122,433,792 cached of 124,980,458 prompt tokens (0.9796, Measured); 14 of 528 requests had no hit at all and the median request was 99.1% cached.
+
+What `theoretical_cache_hit_rate` is. It is not an achieved rate. `request_metrics.py:263-297` copies AIPerf's `theoretical_prefix_cache_hit`, hit blocks ÷ total blocks. AIPerf computes it from the trace alone: per turn, "the number of leading hash-id blocks that would be prefix-cache hits for this turn under an infinite per-session cache" (`aiperf/common/models/dataset_models.py:255-262`, accumulated in `aiperf/metrics/theoretical_prefix_cache.py:24-38`). It is a ceiling set by the replayed conversations, counted in blocks, and blind to eviction.
+
+Engine cache metrics that are stored. AIPerf scrapes each engine's Prometheus endpoint during the run (`inferencex-e2e/infx/bench/agentic/replay.py:160-161`) and the result processor turns the counters into row fields: vLLM `vllm:prefix_cache_hits` ÷ `vllm:prefix_cache_queries`, or `vllm:prompt_tokens_by_source` (`local_cache_hit`, `external_kv_transfer`, `local_compute`) when present (`backends/vllm.py:51-112`); SGLang `sglang:cached_tokens` (`backends/sglang.py:58-69`); ATOM `prefix_cache_cached_tokens` ÷ `prefix_cache_full_tokens` (`backends/atom.py:52-62`). The stored result also keeps the split as `tokens.prompt_by_source` (`gpu_cache_hit`, `cpu_or_external_cache_hit`, `computed`; `backends/base.py:89-99`). The public API serves them per row as `server_gpu_cache_hit_rate`, `server_cpu_cache_hit_rate` and `server_external_cache_hit_rate`, and per second through `/api/v1/trace-server-metrics` (`prefillTps`, `prefixCacheHitsTps`, `decodeTps`, `promptTokensBySource`). In the A100 artifact the counters reconcile exactly with the client: `local_cache_hit` 78,538,752 + `local_compute` 1,494,095 = 80,032,847 = the sum of `input_sequence_length` over the 282 profiling records. vLLM also exports a per-request histogram, `vllm:request_prefill_kv_computed_tokens`, which cannot be tied back to individual client records.
+
+Which rows the engine share is used on. The engine share here is `server_gpu_cache_hit_rate` + `server_cpu_cache_hit_rate`. The counters are summed over every scraped metrics endpoint, so their totals can be wrong while the per-request records are right (A4). This section therefore uses only the ratio, cached ÷ prompt tokens, checks it against the theoretical rate, and drops it where either check fails:
+
+- 53 of the 262 power-valid DeepSeek-V4.1-Flash rows have an engine prompt total (`total_prompt_tokens`) more than 1% away from the client total: 35 vLLM (ratio 2.0), 9 Dynamo-SGLang, 5 ATOM, 4 SGLang. Not used.
+- 5 more rows, all disaggregated Dynamo-vLLM (448169 to 448173), report a share up to 0.012 above the theoretical rate, which is a ceiling. Not used.
+- On the remaining 204 rows the engine share is 0.297 to 0.984 and sits 0.003 below the theoretical rate at the median (largest excess 0.001, largest shortfall 0.65); 9 rows are below 0.95. The theoretical rate itself runs only 0.949 to 0.985 across all 262 rows. The two agree at low concurrency and separate once the KV pool starts evicting.
+
+Rows where the engine share is not used fall back to the theoretical rate, labelled Assumed. The script writes every row's share, counter ratio and whether it is used to `data/rows/a2_points.csv` (not committed).
+
+So the two branches of the question do not describe the data: there is a third source, better than the fallback where its totals check out. Step 2 uses the Measured engine counters as the main route and also runs the Assumed fallback as requested.
+
+### Step 2: method
+
+1. **Bounds, no regression.** Per row: J per total token = window GPU joules ÷ (input + output); J per active token = window GPU joules ÷ (uncached input + output), with uncached input = input × (1 − hit rate), with the Assumed theoretical rate on every row and with the Measured engine share on the 204 rows where it is used. Token counts are `total_gpu_energy_j` ÷ `joules_per_*_token`, which equals requests × mean tokens to within 0.05% on every row.
+2. **Cross-point regression** (the requested fallback). Within each chip and engine with at least 8 aggregated single-node rows: window joules on GPU-seconds, uncached input, cached input and output tokens, ordinary least squares, Student-t intervals. Run with the Assumed split on all rows and again with the Measured split on the rows where the engine share is used, if at least 8 remain.
+3. **Within-window regression** (what the data supports). For 27 points, the validated power window is cut into 60 s bins. Bin energy is the sum of the 1 Hz per-GPU power samples; bin token counts are the engine counters: prompt tokens, cached prompt tokens, generated tokens. Regression: bin joules on GPU-seconds (a constant floor in W per GPU), uncached, cached and output tokens, with Newey-West intervals (2 lags). Summed over the window the trace reproduces the row's `total_gpu_energy_j` within 0.03% on all 27 points, and the per-second counters reproduce the row's engine share. For 26 of the 27 points the engine prompt total matches the client total within 1%; the exception (448968, ATOM, 2% high) is shown but left out of the pooled figures. The script also prints the cached coefficient with 30 s and 120 s bins.
+4. **Fixed-sequence comparison** (cruder). DeepSeek-V4-Pro has both workloads on three chip and engine pairs. Fixed-sequence prompts are random tokens with no shared prefix (`inferencex-e2e/infx/bench/fixed_seq.py:41`, `--random-prefix-len` left at its default 0 in `inferencex-e2e/infx/bench_serving/benchmark_serving.py:1233-1235`), so nothing is reused.
+
+### Bounds per chip
+
+DeepSeek-V4.1-Flash, each chip's lowest J-per-total-token row.
+
+| Chip | Result id | Engine | Conc | Engine cached share (Measured) | Counter ÷ client prompt total | Theoretical rate (Assumed) | J per total token (Measured) | J per active token, engine share (Measured) | J per active token, theoretical rate (Assumed) | Active ÷ total (Assumed) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| a100 | 449191 | vllm | 28 | 0.9740 | 1.00 | 0.9770 | 0.01605 | 0.4980 | 0.5488 | 34.2x |
+| b200 | 447344 | vllm | 576 | 0.9623 | 2.00 | 0.9715 | 0.00204 | not used | 0.0574 | 28.2x |
+| b300 | 448925 | dynamo-sglang | 3584 | 0.6663 | 2.00 | 0.9700 | 0.00103 | not used | 0.0277 | 26.9x |
+| gb200 | 448980 | tokenspeed | 6720 | 0.9666 | 1.00 | 0.9709 | 0.00097 | 0.0241 | 0.0269 | 27.7x |
+| gb300 | 448724 | dynamo-sglang | 6600 | 0.9669 | 1.25 | 0.9716 | 0.00097 | not used | 0.0273 | 28.2x |
+| h100 | 449173 | vllm | 28 | 0.9391 | 1.00 | 0.9779 | 0.01881 | 0.2819 | 0.6676 | 35.5x |
+| h200 | 447780 | vllm | 64 | 0.9629 | 1.01 | 0.9690 | 0.00980 | 0.2204 | 0.2547 | 26.0x |
+| mi300x | 449031 | vllm | 32 | 0.9728 | 1.00 | 0.9759 | 0.01961 | 0.5869 | 0.6459 | 32.9x |
+| mi325x | 449043 | vllm | 32 | 0.9702 | 1.00 | 0.9737 | 0.01690 | 0.4631 | 0.5127 | 30.3x |
+| mi355x | 448799 | vllm | 1024 | 0.9589 | 2.00 | 0.9689 | 0.00188 | not used | 0.0492 | 26.1x |
+| vr200 | 448146 | dynamo-vllm | 1 | 0.9795 | 1.00 | 0.9812 | 0.12009 | 4.4587 | 4.7584 | 39.6x |
+
+"Not used" marks rows whose engine counters fail the checks above; 448925's share of 0.666 against a theoretical 0.970 is the clearest case. J per active token is 16.2x to 47.7x J per total token across all 262 rows with the Assumed rate (median 33.3x), and 1.4x to 45.8x across the 204 rows with the Measured share (median 30.9x; the low end is 447774, where the engine reused only 30% of the prompt). If cached tokens cost nothing the right-hand columns are the cost of a token; if they cost the same as any other input token the J-per-total column is.
+
+![J per token under the two denominators, per chip](plots/a2_bounds.png)
+
+### Cross-point regression: not identified
+
+One fit per chip and engine (17 pairs with the Assumed split, 11 of them also with the Measured split; `a2_cached_tokens.py` prints all 28). With the Assumed split the uncached and cached counts correlate at 0.92 to 0.999, because the theoretical rate barely moves. The Measured split brings that below 0.9 in two groups only (H200 vLLM 0.34, H100 vLLM 0.87). Across the 28 fits the interval for a cached token is ±0.006 to ±0.32 J, signs differ between chips, and the uncached coefficient is negative in 17. Six intervals exclude zero (B300 and MI355X positive at 0.009 to 0.016 J, H100 vLLM negative at −0.011 J); the positive values are the size of those groups' J per total token, which is what a regression returns when 97% of all tokens sit in one column. Concurrency also moves these points from mostly idle to pinned at full power, which a linear model across points cannot represent. None of these coefficients should be quoted as the cost of a cached token.
+
+![Cross-point regression: J per cached input token](plots/a2_cross_point.png)
+
+### Within-window regression
+
+All coefficients Modelled; cached shares Measured (engine counter).
+
+| Result id | Chip | Engine | Conc | Engine cached share (Measured) | Floor W/GPU | J per uncached input token [95% CI] | J per cached input token [95% CI] | J per output token | R² | Cached share of window energy |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 449189 | a100 | vllm | 1 | 0.9813 | 126 | 0.0560 [0.0499, 0.0620] | -0.00092 [-0.00192, 0.00008] | 2.82 | 0.99 | -1.4% |
+| 449188 | a100 | vllm | 16 | 0.9738 | 197 | 0.0504 [0.0385, 0.0622] | 0.00043 [0.00003, 0.00082] | 1.04 | 0.92 | +1.8% |
+| 449170 | h100 | vllm | 1 | 0.9831 | 128 | 0.0380 [0.0284, 0.0476] | -0.00051 [-0.00158, 0.00056] | 3.25 | 0.99 | -0.9% |
+| 449176 | h100 | vllm | 8 | 0.9763 | 166 | 0.0207 [0.0018, 0.0396] | 0.00080 [-0.00042, 0.00203] | 1.90 | 0.94 | +2.2% |
+| 449173 | h100 | vllm | 28 | 0.9391 | 311 | 0.0378 [0.0297, 0.0459] | 0.00004 [-0.00087, 0.00095] | 0.55 | 0.79 | +0.2% |
+| 447784 | h200 | vllm | 1 | 0.9808 | 136 | 0.0129 [-0.0178, 0.0436] | -0.00081 [-0.00254, 0.00092] | 3.71 | 0.97 | -1.1% |
+| 447783 | h200 | vllm | 16 | 0.9742 | 210 | 0.0245 [0.0124, 0.0366] | 0.00116 [0.00058, 0.00174] | 1.32 | 0.91 | +4.4% |
+| 447337 | b200 | vllm | 4 | 0.9764 | 242 | 0.0296 [0.0205, 0.0388] | 0.00033 [-0.00002, 0.00067] | 1.60 | 0.99 | +0.9% |
+| 447336 | b200 | vllm | 24 | 0.9754 | 371 | 0.0190 [0.0134, 0.0246] | 0.00016 [-0.00020, 0.00051] | 0.65 | 0.96 | +1.2% |
+| 447884 | b300 | vllm | 1 | 0.9820 | 242 | 0.0422 [0.0382, 0.0462] | -0.00025 [-0.00050, -0.00001] | 1.32 | 0.99 | -0.6% |
+| 447883 | b300 | vllm | 16 | 0.9746 | 285 | 0.0203 [0.0121, 0.0286] | 0.00015 [-0.00010, 0.00040] | 0.90 | 0.98 | +0.9% |
+| 448414 | gb200 | vllm | 4 | 0.9760 | 222 | 0.0389 [0.0343, 0.0435] | -0.00002 [-0.00035, 0.00031] | 1.60 | 0.99 | -0.1% |
+| 448411 | gb200 | vllm | 16 | 0.9738 | 280 | 0.0182 [0.0099, 0.0266] | 0.00019 [-0.00004, 0.00041] | 0.94 | 0.97 | +1.1% |
+| 447901 | gb300 | vllm | 1 | 0.9818 | 228 | 0.0488 [0.0451, 0.0526] | -0.00020 [-0.00038, -0.00003] | 1.18 | 0.99 | -0.5% |
+| 447899 | gb300 | vllm | 16 | 0.9746 | 269 | 0.0225 [0.0174, 0.0276] | 0.00004 [-0.00018, 0.00026] | 0.89 | 0.98 | +0.3% |
+| 449035 | mi300x | vllm | 1 | 0.9788 | 232 | -0.0126 [-0.0395, 0.0143] | -0.00259 [-0.00577, 0.00059] | 9.03 | 0.98 | -1.6% |
+| 449028 | mi300x | vllm | 16 | 0.9701 | 511 | -0.0039 [-0.0266, 0.0188] | 0.00051 [-0.00067, 0.00169] | 1.23 | 0.68 | +1.5% |
+| 449047 | mi325x | vllm | 1 | 0.9832 | 227 | 0.0222 [0.0003, 0.0442] | -0.00146 [-0.00294, 0.00002] | 4.08 | 0.98 | -2.5% |
+| 449051 | mi325x | vllm | 8 | 0.9763 | 301 | 0.0160 [-0.0089, 0.0408] | 0.00192 [0.00014, 0.00369] | 2.68 | 0.94 | +4.6% |
+| 448800 | mi355x | vllm | 1 | 0.9820 | 278 | 0.0501 [0.0297, 0.0705] | 0.00014 [-0.00074, 0.00101] | 2.90 | 0.97 | +0.2% |
+| 448788 | mi355x | vllm | 16 | 0.9739 | 418 | 0.0032 [-0.0005, 0.0068] | 0.00012 [-0.00012, 0.00037] | 0.84 | 0.95 | +0.9% |
+| 447766 | b200 | sglang | 1 | 0.9833 | 248 | 0.0305 [0.0238, 0.0372] | -0.00042 [-0.00100, 0.00017] | 1.63 | 0.96 | -1.0% |
+| 449024 | h200 | sglang | 1 | 0.9795 | 182 | 0.0944 [-0.0125, 0.2013] | -0.00655 [-0.01545, 0.00234] | 2.12 | 0.64 | -7.8% |
+| 448968 | mi355x | atom | 1 | 0.9799 [^cnt] | 301 | -0.0198 [-0.0426, 0.0031] | -0.00319 [-0.00560, -0.00078] | 2.08 | 0.71 | -4.0% |
+| 447774 | h200 | vllm | 128 | 0.2972 | 674 | 0.0000 [-0.0005, 0.0006] | -0.00092 [-0.00130, -0.00055] | 0.02 | 0.84 | -0.4% |
+| 447768 | b200 | sglang | 256 | 0.9593 | 796 | 0.0017 [-0.0003, 0.0037] | 0.00002 [-0.00008, 0.00011] | 0.03 | 0.58 | +0.7% |
+| 448973 | mi355x | atom | 512 | 0.9678 | 404 | -0.0008 [-0.0028, 0.0011] | -0.00013 [-0.00091, 0.00066] | 0.22 | 0.80 | -4.0% |
+
+[^cnt]: Engine prompt total 2% above the client total; shown, not pooled. On ATOM the per-second cached series counts HBM hits only, so on 448973 the 19% of prompt tokens restored from CPU offload sit in the uncached column.
+
+- **Cached tokens.** Over the 23 points at concurrency 32 or below with matching counter totals, 18 intervals include zero, 3 are above and 2 below; 21 estimates are within ±0.002 J and 18 within ±0.001 J. The precision-weighted mean is 0.00004 J (±0.00008). The points are not draws of one number, so the range (−0.0066 to +0.0019) is the honest uncertainty, not the pooled interval. Restricted to the 21 vLLM points the range is −0.0026 to +0.0019 and no interval reaches beyond −0.0058 or +0.0037.
+- **Uncached tokens.** Precision-weighted mean 0.031 J (±0.0015); 16 of 21 vLLM intervals are above zero, with estimates from 0.018 to 0.056 J. A cached token is therefore 0.1% of an uncached one at the pooled estimate and no more than about 6% at the upper end of the range.
+- **Where the energy goes.** The floor (power that does not move with tokens) is 47% to 87% of window energy at these points; output tokens 18% to 47%; uncached input −0.3% to 12%; cached input −7.8% to +4.6% (median 0.2%). Because cached tokens outnumber uncached ones about 40 to 1, a coefficient at the top of the range would give them as much energy as the uncached tokens or more. The data cannot rule that out point by point; pooled, it does.
+- **Not identified at saturation.** The last three rows run near full power (floor 404 to 796 W per GPU). Energy is then time, and no token coefficient is identified. That includes 447774, the one point with a low cached share (0.297).
+- **Bin width.** For the vLLM points the cached coefficient moves by at most 0.0009 J with 30 s bins and 0.0022 J with 120 s bins.
+
+![Within-window regression: marginal J per token](plots/a2_within_window.png)
+
+### Check with real per-request counts (ATOM, one-off)
+
+This check needs a downloaded run artifact (a GitHub Actions artifact, which needs a login and expires), so no script is committed for it and `a2_cached_tokens.py` does not reproduce it.
+
+The MI355X ATOM concurrency-1 artifact (448968) is the only inspected run with client-side cached counts. Its requests last 1.3 s on average, too short to read per-request energy from 1 Hz samples, so the check uses request duration (Measured) instead: ordinary least squares of duration on uncached, cached and output tokens over the 528 profiling records of `profile_export.jsonl` gives 11.9 µs per uncached token [6.3, 17.5], 0.148 µs per cached token [0.055, 0.240] and 705 µs per output token [694, 717] (Modelled, R² 0.93). A cached token takes 1.2% of the time of an uncached one. Priced at the power the 8 GPUs draw above the floor while a request runs (756 − 301 W per GPU), that is about 0.0005 J per cached token, 0.043 J per uncached token and 2.6 J per output token (Inference). This agrees with the vLLM windows above and is a better estimate for this point than its own within-window fit (R² 0.71). Here the client records, not the engine counters, are the source, so the counter caveat does not apply.
+
+### Fixed-sequence comparison (DeepSeek-V4-Pro)
+
+Lowest J-per-total-token row of each workload. J per token Measured unless the column says otherwise; the reading is Inference.
+
+| Chip | Engine | Fixed-sequence 8k/1k row | AgentX row | J per input token: fixed-seq | J per input token: AgentX | Ratio | J per total token, fixed-seq (every token active) | J per active token, AgentX, theoretical rate (Assumed) | Ratio | J per active token, AgentX, engine share (fails the counter-total check) | Ratio | AgentX counter ÷ client prompt total |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| b200 | vllm | 440980 (conc 1024) | 446841 (conc 192) | 0.1609 | 0.0113 | 14.2x | 0.1430 | 0.2860 | 2.00x | 0.2188 | 1.53x | 2.01 |
+| mi355x | sglang | 441326 (conc 2048) | 446922 (conc 384) | 0.1925 | 0.0108 | 17.7x | 0.1711 | 0.2426 | 1.42x | 0.2161 | 1.26x | 1.02 |
+| mi355x | vllm | 441245 (conc 512) | 446926 (conc 192) | 0.4412 | 0.0242 | 18.2x | 0.3922 | 0.5183 | 1.32x | 0.3807 | 0.97x | 2.09 |
+
+Per input token AgentX is 14x to 18x cheaper than the fixed-sequence run. Drop the cached tokens from the AgentX denominator and the gap closes to 1.3x to 2.0x with the theoretical rate (Assumed). All three AgentX rows fail the counter-total check, so the engine-share column (0.97x to 1.5x) is shown for reference only. With cached tokens weighted 1 the two workloads disagree by an order of magnitude; with OpenAI's weight of 0 they agree within a factor of two. This is crude: the rows differ in date (September against late October), speculative decoding, concurrency, and the active-token mix (about 4 to 7 uncached input tokens per output token on these AgentX rows against 8 on 8k/1k). The remaining excess on AgentX is the size of effect a long cached context could have on the tokens that are computed, and this comparison cannot separate it from those differences.
+
+### Is OpenAI's zero weight consistent with our data?
+
+Yes, for cached tokens. Three independent handles point the same way: the within-window coefficient is zero within ±0.002 J at most points, the ATOM per-request timing puts a cached token at 1.2% of an uncached one, and the fixed-sequence comparison comes within a factor of two only when cached tokens are left out. A weight between 0 and about 0.05 fits everything here.
+
+The same regressions show one thing that bears on the "active token" denominator: an output token costs roughly 15 to 90 times an uncached input token at the margin (0.5 to 9 J against 0.02 to 0.06 J), whereas active tokens count them equally.
+
+### Where the question as posed did not hold
+
+- "Per-request cached-token counts from the client records if they exist; otherwise the theoretical rate." Neither branch fits. Client counts exist for ATOM only, and only in artifacts. Engine counters give a Measured cached share for every engine, per run and per second, in the public API, usable on 204 of 262 rows.
+- "Theoretical cache-hit rate near 0.97." True of the field, but it is a property of the trace, not of the run. The Measured share falls to 0.30 on one row and is below 0.95 on 9 of the 204 rows where it is used.
+- "On result ids 447344, 448925 and 448724 the `total_prompt_tokens` field does not equal requests × mean." It differs by more than 1% on 53 of 262 rows, and on 40 of them the ratio is 2.0. The field is the engine's prompt counter summed over scraped endpoints, not the client sum (`backends/vllm.py:42-44`); see A4.
+- The 1 Hz trace used here is `/api/v1/gpu-metrics-point?id=` (JSON, per-GPU samples; InferenceX-app `packages/app/src/app/api/v1/gpu-metrics-point/route.ts`). The API reference documents only `/api/v1/gpu-metrics-point/stats`.
+
+### Caveats
+
+- One model (DeepSeek-V4.1-Flash, FP4) and aggregated single-node deployments for the regressions. Disaggregated and multi-node rows appear only in the bounds.
+- GPU-board energy only. CPU, memory, networking and cooling are outside every figure.
+- The marginal figures leave out the floor, which is most of the energy at low concurrency. How the floor is shared between token types is an allocation choice, not something these regressions measure; the bounds table is the fully allocated view.
+- Engine counters credit a prompt when its prefill finishes, while the energy is spent just before. 60 s bins absorb most of that; the bin-width check shows what is left.
+- The cached coefficient captures any cost that moves with cached tokens from bin to bin. A cost of long context that shows up as dearer output or uncached tokens is carried by those coefficients instead.
+- Negative estimates are noise or omitted structure, not negative energy. The weakest fits are the SGLang and ATOM concurrency-1 points and MI300X (R² 0.64 to 0.71).
+- CPU-offload hits count as cached in the row-level share. Among the 27 windows only the two saturated SGLang and ATOM points have a material offload share (17% and 19%), so the cost of restoring offloaded KV is not measured here.
+- The within-window points are all aggregated single-node, where one engine endpoint is scraped and the counter totals match the client. The engine share on multi-node and disaggregated rows is used only in the bounds, and only where it passes the two checks.
+- 10 of the 262 rows have no `power_audit` window and could not be used for the within-window fit.
+- The Student-t quantile uses a series approximation (within 1% for the degrees of freedom used).
+
 ## Reproduce
 
 From this directory:
 
 ```bash
 uv run a1_token_proxy.py
+uv run a2_cached_tokens.py
 uv run --with pytest --with numpy pytest
 ```
 

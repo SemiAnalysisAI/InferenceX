@@ -112,8 +112,11 @@ def ols(y: np.ndarray, *regressors: np.ndarray, intercept: bool = True) -> dict:
     }
 
 
-def write_csv(name: str, table: dict | list[dict]) -> None:
-    """Write columns or dict rows to data/<name>.csv with 6 significant figures."""
+def write_csv(name: str, table: dict | list[dict], fields: tuple | None = None) -> None:
+    """Write columns or dict rows to data/<name>.csv with 6 significant figures.
+
+    `fields` selects and orders the columns of dict rows; a row may lack some of them.
+    """
     rows = (
         table
         if isinstance(table, list)
@@ -122,7 +125,7 @@ def write_csv(name: str, table: dict | list[dict]) -> None:
     path = HERE / "data" / f"{name}.csv"
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", newline="") as handle:
-        writer = csv.DictWriter(handle, rows[0].keys())
+        writer = csv.DictWriter(handle, fields or rows[0].keys(), extrasaction="ignore")
         writer.writeheader()
         writer.writerows(
             {k: f"{v:.6g}" if isinstance(v, float) else v for k, v in row.items()} for row in rows
