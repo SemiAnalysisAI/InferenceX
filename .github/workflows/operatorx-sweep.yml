@@ -1,8 +1,13 @@
 name: OperatorX Sweep
+run-name: ${{ inputs.run_name || 'OperatorX Sweep' }}
 
 on:
   workflow_dispatch:
     inputs:
+      run_name:
+        description: Name shown for this run in the Actions list
+        type: string
+        default: ''
       runner:
         description: Self-hosted runner label (one physical node per shard)
         type: choice
