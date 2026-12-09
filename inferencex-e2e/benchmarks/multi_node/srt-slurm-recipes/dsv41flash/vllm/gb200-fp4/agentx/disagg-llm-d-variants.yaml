@@ -31,7 +31,7 @@ base:
   frontend:
     type: llm-d
     enable_multiple_frontends: false
-    container_image: ghcr.io/llm-d/llm-d-router-endpoint-picker@sha256:20a7527eca2133c2773e0163dd537f94e5b8875e9fec8ac547cfd93e794965b9
+    container_image: "ghcr.io/llm-d/llm-d-router-consolidated:v1.0.0@sha256:644be0359dfb462527b7cb9a4e535b42fe8cc900ed382bd62bc06d6ba26a1810"
     args:
       v: 4
       allow-experimental-plugins: true
@@ -146,7 +146,6 @@ base:
       nodes: 3
       workers: 3
       gpus: 4
-      kv_events: true
       env:
         VLLM_SERVER_DEV_MODE: '1'
         VLLM_NO_USAGE_STATS: '1'
