@@ -1420,7 +1420,7 @@ glm5.3flash-fp8-mi325x-sglang-agentic-mtp:
       - { gpus-per-worker: 4, tp: 4, ep: 4, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: hicache }, conc-list: [16, 24, 32], srt-recipe: agentic.yaml }
 
 h3-bf16-mi355x-sglang-video:
-  image: lmsysorg/sglang:v0.5.23-rocm724-mi35x@sha256:e5278f805bb4482cadc4957af63633a0b914b40c778f7f3ea63693a31ee04fdf
+  image: lmsysorg/sglang-rocm:v1.0.0-rocm10-mi35x-20261208@sha256:0e09224b661b13d3a678013a420cb1473ed01d222cde39d65c53d402269eb1e0
   model: MiniMaxAI/MiniMax-H3
   model-prefix: h3
   runner: cluster:mi355x-amds
