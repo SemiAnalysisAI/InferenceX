@@ -787,6 +787,7 @@ clusters:
         visibility: shared
         import: compute
         lock-timeout-s: 600
+        multi-node-import: false
       srt-slurm:
         workspace-mounts: *amd-exporter-config
         network-interface: ""
