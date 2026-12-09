@@ -2,10 +2,9 @@ from __future__ import annotations
 
 import torch
 
-from operatorx.ops import quant
+from operatorx.ops import tensors
+from operatorx.ops.gemm import error_budget
 
-# relative output error an operand quantized inside the op may add (as ops/gemm.py)
-QUANTIZED_IN_OP = {"e4m3": 0.1, "e5m2": 0.2, "int8": 0.1, "e2m1": 0.35, "int4": 0.35}
 BF16 = {"dtype": "bf16"}
 
 
@@ -53,18 +52,18 @@ def proj_operands(args: dict, name: str) -> tuple[dict, dict]:
 
 
 def proj_weight(args: dict, name: str, shape: tuple[int, int], generator: torch.Generator) -> dict:
-    """A projection's weight [out, in], N(0, 1/in), stored as its proj descriptor says."""
-    return quant.named(name, quant.weight(shape, proj_operands(args, name)[1], generator, shape[1] ** -0.5))
+    """{name: a projection's weight [out, in]}, N(0, 1/in), in its element type when that is a float
+    type and in bf16 when it is a quantized one."""
+    return {name: tensors.normal(shape, generator, shape[1] ** -0.5, tensors.plain(proj_operands(args, name)[1]["dtype"]))}
 
 
 def project(args: dict, data: dict, name: str, x: torch.Tensor) -> torch.Tensor:
-    return x @ quant.value(quant.operand(data, name), proj_operands(args, name)[1]).T
+    return x @ data[name].float().T
 
 
 def proj_tolerance(args: dict, names) -> float:
-    """The error budget of the projections whose input is quantized inside the op."""
-    in_op = [proj_operands(args, n)[0] for n in names]
-    return sum(QUANTIZED_IN_OP.get(a["dtype"], 0.0) ** 2 for a in in_op if "scale" in a) ** 0.5
+    """The error budget of these projections' quantized inputs and weights."""
+    return error_budget(d for n in names for d in proj_operands(args, n))
 
 
 def rms_norm(x: torch.Tensor, weight: torch.Tensor, eps: float = 1e-6) -> torch.Tensor:

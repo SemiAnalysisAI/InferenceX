@@ -98,44 +98,44 @@ class GemmArgs:
 
 
 _ACTIVATIONS = {"relu": "relu", "silu": "silu", "gelu": "gelu"}
-# relative output error an operand quantized inside the op may add (the reference multiplies the
-# unquantized input); stored operands are exact in the reference
-_QUANTIZED_IN_OP = {"e4m3": 0.1, "e5m2": 0.2, "int8": 0.1, "e2m1": 0.35, "int4": 0.35}
+# relative output error one operand held in this element type may add (the reference multiplies the
+# unquantized tensors, an implementation the quantized ones): about twice what rounding data()'s
+# tensors to the type, with a scale per group, measures
+FORMAT_ERROR = {"e4m3": 0.06, "e5m2": 0.1, "int8": 0.02, "e2m1": 0.2, "int4": 0.25}
+
+
+def error_budget(operands) -> float:
+    """The relative output error the quantized ones of these operand descriptors may add together."""
+    return sum(FORMAT_ERROR.get(d["dtype"], 0.0) ** 2 for d in operands) ** 0.5
 
 
 def data(args: dict, device: str = "cpu") -> dict:
-    """{"a": [M, K], "b": [N, K], "bias"?: [N]}, seeded. "b" is N(0, 1/K) (so outputs are O(1)),
-    stored as its descriptor says; a quantized operand adds "<name>_scale" and "_scale2"
-    (ops/quant.py). "a" is N(0, 1) in the dtype it arrives in ("input"): quantizing it is the op's
-    job unless it arrives quantized (input == dtype)."""
+    """{"a": [M, K], "b": [N, K], "bias"?: [N]}, seeded: "b" N(0, 1/K) (so outputs are O(1)), "a"
+    N(0, 1). Each is in its operand's element type when that is a float type and in bf16 when it
+    is a quantized one: quantizing an operand as its descriptor says is the implementation's job."""
     import torch
 
-    from operatorx.ops import quant
+    from operatorx.ops import tensors
     m, n, k, qa = args["m"], args["n"], args["k"], args["a"]
     if args.get("activation") not in (None, *_ACTIVATIONS):
         raise NotImplementedError(f"no reference for activation {args['activation']!r}")
     g = torch.Generator(device=device).manual_seed(0)
-    out = quant.named("b", quant.weight((n, k), args["b"], g, k ** -0.5))
+    out = {"b": tensors.normal((n, k), g, k ** -0.5, tensors.plain(args["b"]["dtype"]))}
     if args.get("bias"):
-        out["bias"] = quant.codes(torch.randn(n, generator=g, device=device), args.get("out", "bf16"))
+        out["bias"] = torch.randn(n, generator=g, device=device).to(tensors.plain(args.get("out", "bf16")))
     x = torch.randn(m, k, generator=torch.Generator(device=device).manual_seed(m), device=device)
-    if "scale" in qa and qa.get("input", "bf16") == qa["dtype"]:
-        out.update(quant.named("a", quant.quantize(x, qa)))
-    else:
-        out["a"] = quant.codes(x, qa.get("input", "bf16"))
+    out["a"] = x.to(tensors.plain(qa.get("input", "bf16")))
     return out
 
 
 def reference(args: dict, data: dict, rows=None):
-    """The op's output (its given rows), fp32, on the data's device."""
+    """The op's output (its given rows) on the unquantized tensors, fp32, on the data's device."""
     import torch
-
-    from operatorx.ops import quant
-    x = quant.value(quant.operand(data, "a"), args["a"], rows)
-    b = quant.operand(data, "b")
-    n, k = b[""].shape
-    step = max(1, (1 << 27) // k)  # the weight's fp32 value, a piece of rows at a time
-    y = torch.cat([x @ quant.value(b, args["b"], slice(i, min(i + step, n))).T for i in range(0, n, step)], dim=1)
+    x, b = data["a"], data["b"]
+    x = (x if rows is None else x[rows]).float()
+    n, k = b.shape
+    step = max(1, (1 << 27) // k)  # the weight in fp32, a piece of rows at a time
+    y = torch.cat([x @ b[i:i + step].float().T for i in range(0, n, step)], dim=1)
     if "bias" in data:
         y = y + data["bias"].float()
     act = args.get("activation")
@@ -145,9 +145,7 @@ def reference(args: dict, data: dict, rows=None):
 
 
 def tolerance(args: dict) -> float:
-    qa = args["a"]
-    in_op = qa["dtype"] if "scale" in qa and qa.get("input", "bf16") != qa["dtype"] else None
-    return max(0.02, _QUANTIZED_IN_OP.get(in_op, 0.0))
+    return max(0.02, error_budget((args["a"], args["b"])))
 
 
 GEMM = OpSpec(

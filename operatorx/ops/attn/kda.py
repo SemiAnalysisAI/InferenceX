@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import torch
 
-from operatorx.ops import quant
+from operatorx.ops import tensors
 from operatorx.ops.attn import common
 
 _PROJ = ("q_proj", "k_proj", "v_proj", "g_proj", "f_a_proj", "f_b_proj", "b_proj", "o_proj")
@@ -17,7 +17,7 @@ _PIECE = 1024
 
 def weights(args: dict, device: str = "cpu") -> dict:
     """"q_proj" / "k_proj" / "v_proj" / "g_proj" [H * D, hidden], "f_a_proj" [D, hidden], "f_b_proj" [H * D, D],
-    "b_proj" [H, hidden], "o_proj" [hidden, H * D], stored as proj says; "q_conv1d" / "k_conv1d" / "v_conv1d"
+    "b_proj" [H, hidden], "o_proj" [hidden, H * D] (common.proj_weight); "q_conv1d" / "k_conv1d" / "v_conv1d"
     [H * D, W] fp32 N(0, 1/W), depthwise taps with tap W - 1 on the current token; the decay gate's "A_log" [H]
     fp32 N(0, 1/100) and "dt_bias" [H * D] fp32 U(-16, 0); "o_norm" [D] bf16, the output RMSNorm's scale,
     1 + N(0, 1/100)."""
@@ -53,7 +53,7 @@ def inputs(args: dict, device: str = "cpu") -> dict:
     out["x"] = torch.randn(len(out["request"]), args["hidden"], generator=g, device=device).to(torch.bfloat16)
     state = torch.randn(len(ctx), h, d, d, generator=g, device=device)
     state[ctx == 0] = 0.0
-    out["recurrent_state"] = quant.codes(state, args.get("state_dtype", "fp32"))
+    out["recurrent_state"] = state.to(tensors.plain(args.get("state_dtype", "fp32")))
     conv = torch.randn(len(ctx), w - 1, 3 * h * d, generator=g, device=device)
     tokens_back = torch.arange(w - 1, 0, -1, device=device)
     out["conv_state"] = (conv * (tokens_back[None, :] <= ctx[:, None])[:, :, None]).to(torch.bfloat16)

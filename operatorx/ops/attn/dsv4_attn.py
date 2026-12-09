@@ -4,8 +4,8 @@ import math
 
 import torch
 
-from operatorx.ops import quant
 from operatorx.ops.attn import common
+from operatorx.ops.gemm import FORMAT_ERROR
 
 _PROJ = ("wq_a", "wkv", "wq_b", "wo_a", "wo_b", "compressor.wkv", "compressor.wgate", "indexer.wq_b", "indexer.wk",
          "indexer.weights_proj", "indexer.compressor.wkv", "indexer.compressor.wgate")
@@ -14,11 +14,8 @@ _V4_LAYERS = {(4, True, "own"), (128, True, None)}
 _V41_LAYERS = {(0, True, None), (2, True, "own"), (2, False, "reuse"), (1, True, "own"), (1, False, "reuse"),
                (1, False, "shared")}
 _EPS = {False: 1e-6, True: 1e-20}  # rms_norm_eps of DeepSeek-V4-Pro / DeepSeek-V4.1-Flash
-# packed KV record: e4m3 NoPE dims with a power-of-two scale per 64, bf16 RoPE dims
-_NOPE = {"dtype": "e4m3", "scale": {"dtype": "ue8m0", "group": [1, 64]}}
-_INDEX_K = {"fp8": {"dtype": "e4m3", "scale": {"dtype": "ue8m0", "group": [1, -1]}},
-            "mxfp4": {"dtype": "e2m1", "scale": {"dtype": "ue8m0", "group": [1, 32]}}}
-_E2M1 = (0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0)
+# element type of the index-K cache, by index_cache_dtype
+_INDEX_K = {"fp8": "e4m3", "mxfp4": "e2m1"}
 # DeepSeek-V4.1-Flash candidate_topk_blocks and candidate_block_size
 _CANDIDATE_BLOCKS, _CANDIDATE_BLOCK = 2048, 8
 # relative output error of a top-k that differs in a few keys of near-equal index score
@@ -38,15 +35,15 @@ def _plan(args: dict) -> dict:
         raise NotImplementedError("a latent without NoPE dims")
     index = args.get("index_cache_dtype") or "fp8"
     scores = indexer in ("own", "shared")
-    if scores and (index not in _INDEX_K or (index == "mxfp4" and args["index_dim"] % 32)):
-        raise NotImplementedError(f"an index-K cache of {args['index_dim']} dims stored as {index}")
+    if scores and index not in _INDEX_K:
+        raise NotImplementedError(f"an index-K cache stored as {index}")
     return {"v41": v41, "eps": _EPS[v41], "packed": args.get("kv_cache_dtype", "auto") != "bf16",
             "compressor": source and ratio > 0, "coff": 2 if ratio == 4 else 1, "gate": ratio > 1,
             "ape": not v41 and ratio > 1, "scores": scores, "own": indexer == "own", "index": index}
 
 
 def weights(args: dict, device: str = "cpu") -> dict:
-    """Projections [out, in], stored as proj says: "wq_a" [q_lora_rank, hidden], "wkv" [D, hidden],
+    """Projections [out, in] (common.proj_weight): "wq_a" [q_lora_rank, hidden], "wkv" [D, hidden],
     "wq_b" [heads * D, q_lora_rank], "wo_a" [o_groups * o_lora_rank, heads / o_groups * D] (group g is rows
     g * o_lora_rank ...), "wo_b" [hidden, o_groups * o_lora_rank]; a source layer's "compressor.wkv" and
     (ratio > 1) "compressor.wgate" [coff * D, hidden], coff = 2 at ratio 4 (dims [0, D) pool a token into
@@ -101,12 +98,12 @@ def _entries(lo: torch.Tensor, hi: torch.Tensor) -> tuple[torch.Tensor, torch.Te
     return owner, torch.arange(int(n.sum()), device=n.device) - first[owner] + lo[owner]
 
 
-def _random_stored(rows: int, width: int, d: dict, g: torch.Generator) -> dict:
-    """rows of N(0, 1) [rows, width] stored as d says, drawn in pieces to bound the fp32 held."""
+def _random(rows: int, width: int, g: torch.Generator) -> torch.Tensor:
+    """N(0, 1) [rows, width] bf16, drawn in pieces to bound the fp32 held."""
     step = max(1, (1 << 24) // width)
     sizes = [min(step, rows - i) for i in range(0, rows, step)] or [0]
-    parts = [quant.quantize(torch.randn(max(n, 1), width, generator=g, device=g.device), d) for n in sizes]
-    return {k: torch.cat([p[k][:n] for p, n in zip(parts, sizes)]) for k in parts[0]}
+    return torch.cat([torch.randn(max(n, 1), width, generator=g, device=g.device)[:n].to(torch.bfloat16)
+                      for n in sizes])
 
 
 def _sample(count: torch.Tensor, k: int, g: torch.Generator) -> torch.Tensor:
@@ -120,17 +117,16 @@ def _sample(count: torch.Tensor, k: int, g: torch.Generator) -> torch.Tensor:
 
 def inputs(args: dict, device: str = "cpu") -> dict:
     """"x" [T, hidden] bf16 N(0, 1) with "request" / "positions" [T] (as common.layout). What the module
-    reads for cached tokens, N(0, 1) in the form the model stores, each ordered by request then position:
+    reads for cached tokens, bf16 N(0, 1), each ordered by request then position (the model packs the
+    latent caches and the index-K cache into fp8 or mxfp4 records, which is the implementation's to do):
     - window cache: the last window - 1 cached tokens of each request, "window_request" /
       "window_positions" [W]; latents after kv_norm and RoPE at the token's position.
     - compressed cache (ratio > 0), "comp_request" / "comp_index" [C]: compressed token i of a request pools
       positions [i * ratio, (i + 1) * ratio), RoPE at i * ratio. A source layer holds the ctx // ratio the
       cached tokens closed; a layer reading another's cache (source false) also holds the new tokens'.
-    - a latent cache <name> in {window, comp} is "<name>_nope" [N, D - rope_dim] e4m3 with "<name>_nope_scale"
-      [N, ceil((D - rope_dim) / 64)] (a power of two per 64 dims) and "<name>_rope" [N, rope_dim] bf16;
-      kv_cache_dtype bf16: "<name>_kv" [N, D] bf16.
+    - a latent cache <name> in {window, comp} is "<name>_kv" [N, D].
     - "index_k" [C, index_dim] (indexer own / shared): the index key of every compressed-cache entry, after
-      RoPE; e4m3 with "index_k_scale" [C, 1], or (mxfp4) e2m1 with a scale per 32 dims.
+      RoPE.
     - compressor state (source, ratio > 1): "state" [S, 2 * coff * D] fp32 = [kv | gate (+ ape)] of the last
       coff * ratio - 1 cached tokens, "state_request" / "state_positions" [S]; "index_state"
       [S, 2 * coff * index_dim] for the ratio-4 indexer's compressor.
@@ -139,7 +135,7 @@ def inputs(args: dict, device: str = "cpu") -> dict:
       limited to, -1 padded; the newest block is always one of them."""
     common.one_device(args)
     plan = _plan(args)
-    batch, ratio, d, rope = args["batch"], args["compress_ratio"], args["head_dim"], args["rope_dim"]
+    batch, ratio, d = args["batch"], args["compress_ratio"], args["head_dim"]
     reqs = common.requests(batch)
     q = torch.tensor([r[0] for r in reqs], dtype=torch.long, device=device)
     ctx = torch.tensor([r[1] for r in reqs], dtype=torch.long, device=device)
@@ -149,23 +145,15 @@ def inputs(args: dict, device: str = "cpu") -> dict:
     g = torch.Generator(device=device).manual_seed(batch.get("seed", 0) * 1000003 + tokens)
     out["x"] = torch.randn(tokens, args["hidden"], generator=g, device=device).to(torch.bfloat16)
 
-    def latents(name: str, rows: int) -> None:
-        if not plan["packed"]:
-            out[name + "_kv"] = _random_stored(rows, d, common.BF16, g)[""]
-            return
-        out.update(quant.named(name + "_nope", _random_stored(rows, d - rope, _NOPE, g)))
-        out[name + "_rope"] = _random_stored(rows, rope, common.BF16, g)[""]
-
     out["window_request"], out["window_positions"] = _entries((ctx - (args["window"] - 1)).clamp_min(0), ctx)
-    latents("window", len(out["window_request"]))
+    out["window_kv"] = _random(len(out["window_request"]), d, g)
     if ratio == 0:
         return out
     held = (ctx if plan["compressor"] else ctx + q) // ratio
     out["comp_request"], out["comp_index"] = _entries(torch.zeros_like(held), held)
-    latents("comp", len(out["comp_request"]))
+    out["comp_kv"] = _random(len(out["comp_request"]), d, g)
     if plan["scores"]:
-        out.update(quant.named("index_k", _random_stored(len(out["comp_request"]), args["index_dim"],
-                                                         _INDEX_K[plan["index"]], g)))
+        out["index_k"] = _random(len(out["comp_request"]), args["index_dim"], g)
     if plan["compressor"] and ratio > 1:
         coff = plan["coff"]
         out["state_request"], out["state_positions"] = _entries((ctx - (coff * ratio - 1)).clamp_min(0), ctx)
@@ -223,36 +211,9 @@ def _rotate(x: torch.Tensor, positions: torch.Tensor, inv_freq: torch.Tensor, in
     return torch.cat([x[..., :-rot], pairs], dim=-1)
 
 
-def _store(plan: dict, latent: torch.Tensor, positions: torch.Tensor, inv_freq: torch.Tensor) -> torch.Tensor:
-    """What a latent cache returns for latents [N, D] written at these positions."""
-    rope = 2 * len(inv_freq)
-    rotated = _rotate(latent, positions, inv_freq).to(torch.bfloat16).float()
-    if not plan["packed"]:
-        return rotated
-    nope = latent[:, :-rope].to(torch.bfloat16).float()
-    return torch.cat([quant.value(quant.quantize(nope, _NOPE), _NOPE), rotated[:, -rope:]], dim=-1)
-
-
-def _cached(plan: dict, data: dict, name: str, rows) -> torch.Tensor:
-    """The fp32 latents of the given rows of the latent cache `name`."""
-    if not plan["packed"]:
-        return data[name + "_kv"][rows].float()
-    nope = quant.value(quant.operand(data, name + "_nope"), _NOPE, rows)
-    return torch.cat([nope, data[name + "_rope"][rows].float()], dim=-1)
-
-
-def _index_stored(plan: dict, x: torch.Tensor) -> torch.Tensor:
-    """x [N, index_dim] as the index-K cache's format returns it."""
-    x = x.to(torch.bfloat16).float()
-    if plan["index"] == "fp8":
-        return quant.value(quant.quantize(x, _INDEX_K["fp8"]), _INDEX_K["fp8"])
-    blocks = x.reshape(len(x), -1, 32)
-    scale = torch.exp2(torch.ceil(torch.log2(blocks.abs().amax(-1, keepdim=True).clamp_min(6.0 * 2.0 ** -126) / 6.0)))
-    grid = torch.tensor(_E2M1, device=x.device)
-    middle, y = (grid[1:] + grid[:-1]) / 2, (blocks / scale).abs()
-    down, up = torch.bucketize(y, middle), torch.bucketize(y, middle, right=True)
-    code = torch.where(down % 2 == 0, down, up)  # a tie rounds to the even code
-    return (grid[code] * blocks.sign() * scale).reshape(x.shape)
+def _store(latent: torch.Tensor, positions: torch.Tensor, inv_freq: torch.Tensor) -> torch.Tensor:
+    """What a latent cache returns for latents [N, D] written at these positions: rotated, in bf16."""
+    return _rotate(latent, positions, inv_freq).to(torch.bfloat16).float()
 
 
 def _span(owner: torch.Tensor, request: int) -> tuple[int, int]:
@@ -295,7 +256,7 @@ def reference(args: dict, data: dict, rows=None) -> torch.Tensor:
     key and value, its request's raw tokens at positions (p - window, p] and compressed tokens below
     (p + 1) // ratio: all of them at ratio 128; with an indexer the top-k by index score (own / shared; shared
     scores only the candidate blocks) or the given "topk" (reuse). Latents and index keys of new tokens are
-    read back from their caches, so they carry the caches' formats."""
+    read back from their caches, in bf16."""
     plan = _plan(args)
     heads, d, ratio, window = args["heads"], args["head_dim"], args["compress_ratio"], args["window"]
     eps, v41 = plan["eps"], plan["v41"]
@@ -322,7 +283,7 @@ def reference(args: dict, data: dict, rows=None) -> torch.Tensor:
                 latent = _pool(args, plan, data, "compressor.", "state", d, x, r, ctx, groups)
                 if v41:
                     latent = latent.to(torch.bfloat16).float()
-                fresh = _store(plan, latent, groups * ratio, inv_freq)
+                fresh = _store(latent, groups * ratio, inv_freq)
                 if plan["own"] and v41:
                     k = common.project(args, data, "indexer.wk", latent).to(torch.bfloat16).float()
                     k = _norm(k, data["indexer.k_norm"], eps).to(torch.bfloat16).float()
@@ -330,11 +291,11 @@ def reference(args: dict, data: dict, rows=None) -> torch.Tensor:
                     k = _pool(args, plan, data, "indexer.compressor.", "index_state", args["index_dim"], x, r, ctx,
                               groups)
                 if plan["own"]:
-                    fresh_k = _index_stored(plan, _rotate(k, groups * ratio, inv_freq))
+                    fresh_k = _rotate(k, groups * ratio, inv_freq).to(torch.bfloat16).float()
                 del x
             if plan["scores"]:
                 read = slice(c_lo, c_lo + min(held, (last + 1) // ratio))
-                keys = quant.value(quant.operand(data, "index_k"), _INDEX_K[plan["index"]], read)
+                keys = data["index_k"][read].float()
                 keys = keys if fresh_k is None else torch.cat([keys, fresh_k])
         for i in wanted.tolist():
             token = int(index[i])
@@ -348,8 +309,8 @@ def reference(args: dict, data: dict, rows=None) -> torch.Tensor:
             start = max(0, p - window + 1)
             new = mine[max(start, ctx) - ctx: p - ctx + 1]
             kv = _norm(common.project(args, data, "wkv", data["x"][new].float()), data["kv_norm"], eps)
-            latents = [_cached(plan, data, "window", slice(w_lo + start - w_first, w_lo + max(start, ctx) - w_first)),
-                       _store(plan, kv.to(torch.bfloat16).float(), positions[new], inv_freq)]
+            latents = [data["window_kv"][w_lo + start - w_first:w_lo + max(start, ctx) - w_first].float(),
+                       _store(kv.to(torch.bfloat16).float(), positions[new], inv_freq)]
             if ratio:
                 visible = (p + 1) // ratio
                 if args.get("indexer") is None:
@@ -360,7 +321,7 @@ def reference(args: dict, data: dict, rows=None) -> torch.Tensor:
                 else:
                     hi, di = args["index_heads"], args["index_dim"]
                     q_i = common.project(args, data, "indexer.wq_b", qr).view(1, hi, di)
-                    q_i = _index_stored(plan, _rotate(q_i, positions[token:token + 1], inv_freq)[0])
+                    q_i = _rotate(q_i, positions[token:token + 1], inv_freq)[0].to(torch.bfloat16).float()
                     weight = common.project(args, data, "indexer.weights_proj", x) * (di * hi) ** -0.5
                     score = torch.relu(keys[:visible] @ q_i.T) @ weight
                     if "candidate_blocks" in data and visible:
@@ -372,7 +333,7 @@ def reference(args: dict, data: dict, rows=None) -> torch.Tensor:
                     top = torch.topk(score, min(args["topk"], visible))
                     chosen = top.indices[top.values > float("-inf")]
                 old = chosen[chosen < held]
-                latents.append(_cached(plan, data, "comp", c_lo + old))
+                latents.append(data["comp_kv"][c_lo + old].float())
                 if fresh is not None:
                     latents.append(fresh[chosen[chosen >= held] - held])
             latents = torch.cat(latents)
@@ -380,13 +341,13 @@ def reference(args: dict, data: dict, rows=None) -> torch.Tensor:
             out[i] = torch.softmax(logits, dim=-1)[:, :-1] @ latents
     out = _rotate(out, positions[index], inv_freq, inverse=True)
     groups = args["o_groups"]
-    wo_a = quant.value(quant.operand(data, "wo_a"), common.proj_operands(args, "wo_a")[1])
-    z = torch.einsum("ngk,grk->ngr", out.reshape(len(index), groups, -1), wo_a.view(groups, args["o_lora_rank"], -1))
+    wo_a = data["wo_a"].float().view(groups, args["o_lora_rank"], -1)
+    z = torch.einsum("ngk,grk->ngr", out.reshape(len(index), groups, -1), wo_a)
     return common.project(args, data, "wo_b", z.flatten(1))
 
 
 def tolerance(args: dict) -> float:
     plan = _plan(args)
-    cache = common.QUANTIZED_IN_OP["e4m3"] if plan["packed"] else 0.0
+    cache = FORMAT_ERROR["e4m3"] if plan["packed"] else 0.0
     selection = _SELECTION if plan["scores"] else 0.0
     return min(0.6, max(0.02, (common.proj_tolerance(args, _PROJ) ** 2 + cache ** 2 + selection ** 2) ** 0.5))

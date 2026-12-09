@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import torch
 
-from operatorx.ops import quant
 from operatorx.ops.attn import common, gqa
 
 _PROJ = ("q_proj", "k_proj", "v_proj", "o_proj")
@@ -22,7 +21,7 @@ def weights(args: dict, device: str = "cpu") -> dict:
     """gqa's weights with the gate and the norms: "q_proj" [Hq * 2D, hidden] (each head's rows are
     its query then its gate), "k_proj" / "v_proj" [Hk * D, hidden], "o_proj" [hidden, Hq * D],
     "q_norm" / "k_norm" [D]; and the indexer's: "indexer.index_qk_proj" [(Hi + 1) * Di, hidden]
-    (the Hi index query heads, then the one index key), stored as proj says, and
+    (the Hi index query heads, then the one index key), and
     "indexer.q_layernorm" / "indexer.k_layernorm" [Di]."""
     common.one_device(args)
     out = gqa.weights(_dense(args), device)
@@ -60,7 +59,7 @@ def inputs(args: dict, device: str = "cpu") -> dict:
 
 def _index_project(args: dict, data: dict, x: torch.Tensor, rows: slice) -> torch.Tensor:
     """x through the given output rows of indexer.index_qk_proj."""
-    return x @ quant.value(quant.operand(data, _INDEX), common.proj_operands(args, _INDEX)[1], rows).T
+    return x @ data[_INDEX][rows].float().T
 
 
 def _request(args: dict, data: dict, r: int) -> dict:
@@ -76,7 +75,7 @@ def _request(args: dict, data: dict, r: int) -> dict:
     k = common.rms_norm(common.project(args, data, "k_proj", x).view(-1, hk, d), data["k_norm"])
     k = common.rope(k, positions, rot, theta)
     v = common.project(args, data, "v_proj", x).view(-1, hk, d)
-    raw = quant.codes(_index_project(args, data, x, slice(hi * di, None)), "bf16").float()
+    raw = _index_project(args, data, x, slice(hi * di, None)).to(torch.bfloat16).float()
     cached = data["index_cache_k"][data["index_cache_request"] == r, 0].float()
     stream = torch.cat([data["index_state_k"][data["index_state_request"] == r, 0].float(), raw])
     groups = len(stream) // ratio
@@ -84,8 +83,8 @@ def _request(args: dict, data: dict, r: int) -> dict:
     first = (len(cached) + torch.arange(groups, device=x.device)) * ratio
     fresh = common.rope(common.rms_norm(pooled, data["indexer.k_layernorm"]), first, rot, theta)[:, 0]
     return {"old": (data["cache_request"] == r).nonzero()[:, 0], "new": new,
-            "k": quant.codes(k, "bf16").float(), "v": quant.codes(v, "bf16").float(),
-            "index_k": torch.cat([cached, quant.codes(fresh, "bf16").float()])}
+            "k": k.to(torch.bfloat16).float(), "v": v.to(torch.bfloat16).float(),
+            "index_k": torch.cat([cached, fresh.to(torch.bfloat16).float()])}
 
 
 def _select(args: dict, index_q: torch.Tensor, index_k: torch.Tensor, position: int) -> torch.Tensor:
@@ -141,8 +140,8 @@ def reference(args: dict, data: dict, rows=None) -> torch.Tensor:
 def tolerance(args: dict) -> float:
     """The dense module's budget while every new token keeps all the groups it sees. Past that,
     correct implementations pick different groups: rounding swaps groups at the edge of the kept
-    ones (bf16 against this fp32 reference: about 1 group in 512, 0.05 of the output; an index
-    projection input quantized in the op: 0.11 for e4m3, 0.24 for e2m1), and while fewer groups
+    ones (bf16 against this fp32 reference: about 1 group in 512, 0.05 of the output; a quantized
+    index projection input: 0.11 for e4m3, 0.24 for e2m1), and while fewer groups
     score above zero than are kept, the pick among the zero scores is the implementation's (0.12
     with 4 index heads; on random data a group scores zero under every head with chance 2^-Hi)."""
     ratio, kept, zero = args["compress"], args["budget"] // args["compress"], 0.5 ** args["index_heads"]

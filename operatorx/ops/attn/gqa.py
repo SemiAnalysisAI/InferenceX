@@ -2,15 +2,15 @@ from __future__ import annotations
 
 import torch
 
-from operatorx.ops import quant
 from operatorx.ops.attn import common
+from operatorx.ops.gemm import error_budget
 
 _PROJ = ("q_proj", "k_proj", "v_proj", "o_proj")
 
 
 def weights(args: dict, device: str = "cpu") -> dict:
     """"q_proj" [Hq * D (x2 with the gate: each head's rows are its query then its gate), hidden],
-    "k_proj" / "v_proj" [Hk * D, hidden], "o_proj" [hidden, Hq * D], stored as proj says;
+    "k_proj" / "v_proj" [Hk * D, hidden], "o_proj" [hidden, Hq * D] (common.proj_weight);
     "q_norm" / "k_norm" [D] when qk_norm."""
     common.one_device(args)
     hidden, hq, hk, d = args["hidden"], args["q_heads"], args["kv_heads"], args["head_dim"]
@@ -27,8 +27,8 @@ def weights(args: dict, device: str = "cpu") -> dict:
 
 def inputs(args: dict, device: str = "cpu") -> dict:
     """"x" [T, hidden] bf16 N(0, 1) with common.layout's "request" / "positions"; the cache:
-    "cache_k" / "cache_v" [C, Hk, D] N(0, 1) in the cache's dtype, keys as stored (normed and
-    rotated already), with "cache_request"."""
+    "cache_k" / "cache_v" [C, Hk, D] bf16 N(0, 1), keys normed and rotated already, with
+    "cache_request". An fp8 cache is the implementation's to quantize."""
     common.one_device(args)
     batch = args["batch"]
     out = common.layout(batch, device)
@@ -36,7 +36,7 @@ def inputs(args: dict, device: str = "cpu") -> dict:
     out["x"] = torch.randn(len(out["request"]), args["hidden"], generator=g, device=device).to(torch.bfloat16)
     cached = (len(out["cache_request"]), args["kv_heads"], args["head_dim"])
     for name in ("cache_k", "cache_v"):
-        out[name] = quant.codes(torch.randn(cached, generator=g, device=device), _cache_dtype(args))
+        out[name] = torch.randn(cached, generator=g, device=device).to(torch.bfloat16)
     del out["cache_positions"]
     return out
 
@@ -53,7 +53,7 @@ def data(args: dict, device: str = "cpu") -> dict:
 def reference(args: dict, data: dict, rows=None) -> torch.Tensor:
     """The module's output for the given new tokens, fp32. Each attends, causally, to its
     request's cached tokens and new tokens; a new token's key and value are read back from the
-    cache, so they carry the cache's dtype."""
+    cache, in bf16."""
     hq, hk, d = args["q_heads"], args["kv_heads"], args["head_dim"]
     x, request, positions = data["x"].float(), data["request"], data["positions"]
     index = torch.arange(x.shape[0], device=x.device)
@@ -69,7 +69,7 @@ def reference(args: dict, data: dict, rows=None) -> torch.Tensor:
         q, k = common.rms_norm(q, data["q_norm"]), common.rms_norm(k, data["k_norm"])
     q = common.rope(q, positions[index], args["rope_dim"], args["rope_theta"])
     k = common.rope(k, positions, args["rope_dim"], args["rope_theta"])
-    k, v = (quant.codes(t, _cache_dtype(args)).float() for t in (k, v))
+    k, v = (t.to(torch.bfloat16).float() for t in (k, v))
     out = torch.empty(len(index), hq, d, device=x.device)
     for i, token in enumerate(index.tolist()):
         mine = data["cache_request"] == request[token]
@@ -84,5 +84,5 @@ def reference(args: dict, data: dict, rows=None) -> torch.Tensor:
 
 
 def tolerance(args: dict) -> float:
-    cache = common.QUANTIZED_IN_OP.get(_cache_dtype(args), 0.0)
+    cache = error_budget([{"dtype": _cache_dtype(args)}] * 2)  # keys and values
     return min(0.6, max(0.02, (common.proj_tolerance(args, _PROJ) ** 2 + cache ** 2) ** 0.5))

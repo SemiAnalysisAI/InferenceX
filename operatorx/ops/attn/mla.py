@@ -4,8 +4,9 @@ import math
 
 import torch
 
-from operatorx.ops import quant
+from operatorx.ops import tensors
 from operatorx.ops.attn import common
+from operatorx.ops.gemm import error_budget
 
 _PROJ = ("q_a_proj", "kv_a_proj_with_mqa", "q_b_proj", "kv_b_proj", "o_proj", "g_proj")
 
@@ -14,7 +15,7 @@ def weights(args: dict, device: str = "cpu") -> dict:
     """"q_a_proj" [q_lora_rank, hidden], "kv_a_proj_with_mqa" [kv_lora_rank + rope_dim, hidden] (rows: kv_c
     then k_pe), "q_b_proj" [heads * (nope + rope_dim), q_lora_rank] (each head's rows: q_nope then q_pe),
     "kv_b_proj" [heads * (nope + v), kv_lora_rank] (each head's rows: k_nope then v), "o_proj"
-    [hidden, heads * v], "g_proj" [heads * v, hidden] when gate, stored as proj says; the RMSNorm weights
+    [hidden, heads * v], "g_proj" [heads * v, hidden] when gate (common.proj_weight); the RMSNorm weights
     "q_a_layernorm" [q_lora_rank] and "kv_a_layernorm" [kv_lora_rank], bf16."""
     common.one_device(args)
     return _weights(args, torch.Generator(device=device).manual_seed(0))
@@ -38,14 +39,14 @@ def _weights(args: dict, g: torch.Generator) -> dict:
 
 def inputs(args: dict, device: str = "cpu") -> dict:
     """"x" [T, hidden] bf16 N(0, 1) with common.layout's "request" / "positions"; the latent cache, one
-    row per cached token as the model stores it: "cache_kv_c" [C, kv_lora_rank] (the kv_a RMSNorm
-    output) and "cache_k_pe" [C, rope_dim] (rotated already when rope), N(0, 1) in the cache's dtype,
-    with "cache_request"."""
+    row per cached token: "cache_kv_c" [C, kv_lora_rank] (the kv_a RMSNorm output) and "cache_k_pe"
+    [C, rope_dim] (rotated already when rope), bf16 N(0, 1), with "cache_request". An fp8 cache is the
+    implementation's to quantize."""
     common.one_device(args)
     out, g = _tokens(args, device)
     cached = len(out["cache_request"])
-    out["cache_kv_c"] = _random((cached, args["kv_lora_rank"]), _cache_dtype(args), g)
-    out["cache_k_pe"] = _random((cached, args["rope_dim"]), _cache_dtype(args), g)
+    out["cache_kv_c"] = tensors.normal((cached, args["kv_lora_rank"]), g)
+    out["cache_k_pe"] = tensors.normal((cached, args["rope_dim"]), g)
     del out["cache_positions"]
     return out
 
@@ -57,14 +58,6 @@ def _tokens(args: dict, device: str) -> tuple[dict, torch.Generator]:
     g = torch.Generator(device=device).manual_seed(batch.get("seed", 0) * 1000003 + len(out["request"]))
     out["x"] = torch.randn(len(out["request"]), args["hidden"], generator=g, device=device).to(torch.bfloat16)
     return out, g
-
-
-def _random(shape: tuple[int, int], dtype: str, g: torch.Generator, piece_elements: int = 1 << 27) -> torch.Tensor:
-    """N(0, 1) [rows, cols] rounded to dtype, built in row pieces so only one is ever held in fp32."""
-    step = max(1, piece_elements // shape[1])
-    pieces = [quant.codes(torch.randn(min(step, shape[0] - i), shape[1], generator=g, device=g.device), dtype)
-              for i in range(0, shape[0], step)]
-    return torch.cat(pieces) if pieces else quant.codes(torch.empty(shape, device=g.device), dtype)
 
 
 def _cache_dtype(args: dict) -> str:
@@ -147,8 +140,7 @@ def _latents(args: dict, data: dict, x: torch.Tensor, positions: torch.Tensor,
 
 def _kv_b(args: dict, data: dict) -> tuple[torch.Tensor, torch.Tensor]:
     """kv_b_proj split into W_UK [heads, nope, kv_lora_rank] and W_UV [heads, v, kv_lora_rank]."""
-    w = quant.value(quant.operand(data, "kv_b_proj"), common.proj_operands(args, "kv_b_proj")[1])
-    w = w.view(args["heads"], args["nope"] + args["v"], args["kv_lora_rank"])
+    w = data["kv_b_proj"].float().view(args["heads"], args["nope"] + args["v"], args["kv_lora_rank"])
     return w[:, :args["nope"]], w[:, args["nope"]:]
 
 
@@ -175,16 +167,16 @@ def data(args: dict, device: str = "cpu") -> dict:
 
 def reference(args: dict, data: dict, rows=None) -> torch.Tensor:
     """The module's output for the given new tokens, fp32. Each attends, causally, to its request's
-    cached tokens and new tokens; a new token's kv_c and k_pe are read back from the latent cache, so
-    they carry the cache's dtype. Up-projecting every latent with kv_b_proj and attending per head over
+    cached tokens and new tokens; a new token's kv_c and k_pe are read back from the latent cache, in
+    bf16. Up-projecting every latent with kv_b_proj and attending per head over
     [k_nope | k_pe] and v (prefill) equals attending in latent space with q_nope x W_UK and then
     applying W_UV (decode); the latter is computed."""
-    nope, dtype = args["nope"], _cache_dtype(args)
+    nope = args["nope"]
     x, request, positions = data["x"].float(), data["request"], data["positions"]
     index = torch.arange(x.shape[0], device=x.device)
     index = index if rows is None else index[rows]
     _, q = _queries(args, data, x[index], positions[index], _eps(args))
-    kv_c, k_pe = (quant.codes(t, dtype).float() for t in _latents(args, data, x, positions, _eps(args)))
+    kv_c, k_pe = (t.to(torch.bfloat16).float() for t in _latents(args, data, x, positions, _eps(args)))
     q_latent = torch.einsum("thp,hpl->thl", q[..., :nope], _kv_b(args, data)[0])
     out = torch.empty(len(index), args["heads"], args["kv_lora_rank"], device=x.device)
     for i, token in enumerate(index.tolist()):
@@ -196,5 +188,5 @@ def reference(args: dict, data: dict, rows=None) -> torch.Tensor:
 
 
 def tolerance(args: dict) -> float:
-    cache = common.QUANTIZED_IN_OP.get(_cache_dtype(args), 0.0)
+    cache = error_budget([{"dtype": _cache_dtype(args)}] * 2)  # keys and values
     return min(0.6, max(0.02, (common.proj_tolerance(args, _PROJ) ** 2 + cache ** 2) ** 0.5))

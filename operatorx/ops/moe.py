@@ -6,7 +6,7 @@ from typing import Any
 from operatorx.core import parallel
 from operatorx.core.op import OpSpec
 from operatorx.core.op_registry import register
-from operatorx.ops.gemm import ELEMENT_DTYPES, check_operand
+from operatorx.ops.gemm import ELEMENT_DTYPES, check_operand, error_budget
 
 SCORING = {"softmax", "sigmoid", "sqrtsoftplus"}
 ACTIVATIONS = {"silu", "gelu", "gelu_tanh", "swigluoai", "situ", "swiglustep"}
@@ -171,8 +171,7 @@ class MoeArgs:
             raise ValueError(f"out {self.out!r} not in {sorted(ELEMENT_DTYPES)}")
 
 
-# relative output error an operand quantized inside the op may add (as ops/gemm.py)
-_QUANTIZED_IN_OP = {"e4m3": 0.1, "e5m2": 0.2, "int8": 0.1, "e2m1": 0.35, "int4": 0.35}
+
 
 
 def _one_group(args: dict) -> None:
@@ -206,13 +205,14 @@ def data(args: dict, device: str = "cpu") -> dict:
     "input_ids" [T] for hash selection; "expert_ids" [T, top_k] when routing forces the expert
     choice. Weights, each N(0, 1/fan-in):
     "router" [E, H] (+ "router_bias" [E]); "w1" [E * 2I, W] and "w2" [E * W, I], every expert's
-    rows stacked and stored as their descriptors say (ops/quant.py; W = latent or hidden), with
+    rows stacked (W = latent or hidden), in their element type when that is a float type and in
+    bf16 when it is a quantized one (quantizing is the implementation's job), with
     "b1" [E, 2I] / "b2" [E, W] when experts.bias; "latent_down" [L, H], "latent_up" [H, L] and
     "latent_norm" [L]; "shared_w1" [2S, H], "shared_w2" [H, S] (S = shared inter x count) and
     "shared_gate" [1, H]; "tid2eid" [vocab, top_k] for hash selection."""
     import torch
 
-    from operatorx.ops import quant
+    from operatorx.ops import tensors
     _one_group(args)
     ex, rt, sh, hidden = args["experts"], args["router"], args.get("shared"), args["hidden"]
     seed = (args.get("routing") or {}).get("seed", 0)
@@ -222,13 +222,11 @@ def data(args: dict, device: str = "cpu") -> dict:
     def normal(*shape, fan_in):
         return torch.randn(*shape, generator=g, device=device) * fan_in ** -0.5
 
-    out = {"router": quant.codes(normal(count, hidden, fan_in=hidden), rt["gate"]["dtype"])}
+    out = {"router": normal(count, hidden, fan_in=hidden).to(tensors.plain(rt["gate"]["dtype"]))}
     if rt.get("bias"):
         out["router_bias"] = normal(count, fan_in=100.0)
     for name, shape, d in (("w1", (count * 2 * inter, width), ex["w1"]), ("w2", (count * width, inter), ex["w2"])):
-        if "scale" in d and (d["scale"]["group"][0] == -1 or shape[0] // count % d["scale"]["group"][0]):
-            raise NotImplementedError("a scale group spanning experts")
-        out.update(quant.named(name, quant.weight(shape, d, g, shape[1] ** -0.5)))
+        out[name] = tensors.normal(shape, g, shape[1] ** -0.5, tensors.plain(d["dtype"]))
     if ex.get("bias"):
         out.update(b1=normal(count, 2 * inter, fan_in=100.0), b2=normal(count, width, fan_in=100.0))
     if ex.get("latent"):
@@ -238,8 +236,8 @@ def data(args: dict, device: str = "cpu") -> dict:
             out["latent_norm"] = torch.ones(width, device=device, dtype=torch.bfloat16)
     if sh is not None:
         total = sh["inter"] * sh["count"]
-        out.update(quant.named("shared_w1", quant.weight((2 * total, hidden), sh["w1"], g, hidden ** -0.5)))
-        out.update(quant.named("shared_w2", quant.weight((hidden, total), sh["w2"], g, total ** -0.5)))
+        out["shared_w1"] = tensors.normal((2 * total, hidden), g, hidden ** -0.5, tensors.plain(sh["w1"]["dtype"]))
+        out["shared_w2"] = tensors.normal((hidden, total), g, total ** -0.5, tensors.plain(sh["w2"]["dtype"]))
         if sh.get("gate") == "sigmoid":
             out["shared_gate"] = normal(1, hidden, fan_in=hidden).to(torch.bfloat16)
     if rt["select"]["kind"] == "hash":
@@ -304,10 +302,8 @@ def _route(args: dict, data: dict, x, rows):
 
 
 def reference(args: dict, data: dict, rows=None):
-    """The op's output (its given tokens), fp32, on the data's device."""
+    """The op's output (its given tokens) on the unquantized tensors, fp32, on the data's device."""
     import torch
-
-    from operatorx.ops import quant
     ex, rt, sh, act = args["experts"], args["router"], args.get("shared"), args["activation"]
     inter, width = ex["inter"], ex.get("latent") or args["hidden"]
     index = torch.arange(data["x"].shape[0], device=data["x"].device)
@@ -315,16 +311,16 @@ def reference(args: dict, data: dict, rows=None):
     x = data["x"][index].float()
     ids, weight = _route(args, data, x, index)
     h = x @ data["latent_down"].float().T if "latent_down" in data else x
-    w1, w2 = quant.operand(data, "w1"), quant.operand(data, "w2")
+    w1, w2 = data["w1"], data["w2"]
     routed = torch.zeros(len(index), width, device=x.device)
     for e in ids.unique().tolist():  # one expert's weights at a time
         token, slot = (ids == e).nonzero(as_tuple=True)
         share = weight[token, slot][:, None]
         own = h[token] * share if rt.get("weight_on_input") else h[token]
-        mid = own @ quant.value(w1, ex["w1"], slice(e * 2 * inter, (e + 1) * 2 * inter)).T
+        mid = own @ w1[e * 2 * inter:(e + 1) * 2 * inter].float().T
         if "b1" in data:
             mid = mid + data["b1"][e].float()
-        y = _activate(mid, act) @ quant.value(w2, ex["w2"], slice(e * width, (e + 1) * width)).T
+        y = _activate(mid, act) @ w2[e * width:(e + 1) * width].float().T
         if "b2" in data:
             y = y + data["b2"][e].float()
         routed.index_add_(0, token, y if rt.get("weight_on_input") else y * share)
@@ -334,17 +330,16 @@ def reference(args: dict, data: dict, rows=None):
         routed = routed @ data["latent_up"].float().T
     if sh is None:
         return routed
-    shared = _activate(x @ quant.value(quant.operand(data, "shared_w1"), sh["w1"]).T, act) \
-        @ quant.value(quant.operand(data, "shared_w2"), sh["w2"]).T
+    shared = _activate(x @ data["shared_w1"].float().T, act) @ data["shared_w2"].float().T
     if "shared_gate" in data:
         shared = shared * torch.sigmoid(x @ data["shared_gate"].float().T)
     return routed + shared
 
 
 def tolerance(args: dict) -> float:
-    ex, sh = args["experts"], args.get("shared") or {}
-    in_op = [d["dtype"] for d in (ex["a1"], ex["a2"], sh.get("a1", {"dtype": "bf16"})) if "scale" in d]
-    return min(0.6, max(0.02, sum(_QUANTIZED_IN_OP.get(t, 0.0) ** 2 for t in in_op) ** 0.5))
+    ex, sh = args["experts"], args.get("shared")
+    operands = [ex[k] for k in EXPERT_OPERANDS] + ([sh[k] for k in SHARED_OPERANDS] if sh else [])
+    return min(0.6, max(0.02, error_budget(operands)))
 
 
 MOE = OpSpec(

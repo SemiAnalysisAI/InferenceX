@@ -213,7 +213,7 @@ def _load_dense(layer, tensors: dict) -> None:
 def _build_gemm(a: dict, data=None) -> dict:
     """Build the layer once per ladder: weights, quantization and kernel choice do not depend on M.
     An unquantized layer takes the harness's weight (data()); a quantized one is filled with
-    random checkpoint-format data of its own, and never asks for the harness's."""
+    random data of its own in the layer's stored format, and never asks for the harness's."""
     from vllm.model_executor.layers.linear import RowParallelLinear
     k, n = a["k"], a["n"]
     with ranks.together("build this layer"):

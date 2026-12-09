@@ -5,7 +5,7 @@ import math
 import torch
 import torch.nn.functional as F
 
-from operatorx.ops import quant
+from operatorx.ops import tensors
 from operatorx.ops.attn import common
 
 _PROJ = ("in_proj_qkv", "in_proj_z", "in_proj_a", "in_proj_b", "out_proj")
@@ -19,7 +19,7 @@ _BLOCK = 4096
 def weights(args: dict, device: str = "cpu") -> dict:
     """"in_proj_qkv" [(2 * Hk + Hv) * D, hidden] (rows: every key head's query, every key head's key,
     every value head's value), "in_proj_z" [Hv * D, hidden], "in_proj_a" / "in_proj_b" [Hv, hidden],
-    "out_proj" [hidden, Hv * D], stored as proj says; "conv1d" [(2 * Hk + Hv) * D, conv_kernel] bf16,
+    "out_proj" [hidden, Hv * D] (common.proj_weight); "conv1d" [(2 * Hk + Hv) * D, conv_kernel] bf16,
     one causal filter per in_proj_qkv output, its last tap on the current token; "A_log" [Hv] fp32
     and "dt_bias" [Hv] bf16 of the decay gate; "norm" [D] bf16, the output RMSNorm's weight."""
     common.one_device(args)
@@ -63,7 +63,7 @@ def inputs(args: dict, device: str = "cpu") -> dict:
     out["conv_state"] = conv.to(torch.bfloat16)
     state = torch.randn(len(reqs), hv, d, d, generator=g, device=device).mul_(d ** -0.5)
     state[ctx == 0] = 0.0
-    out["recurrent_state"] = quant.codes(state, args.get("state_dtype", "fp32"))
+    out["recurrent_state"] = state.to(tensors.plain(args.get("state_dtype", "fp32")))
     return out
 
 

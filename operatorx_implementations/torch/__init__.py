@@ -26,6 +26,17 @@ def resolve_dtype(name: str) -> torch.dtype:
     raise UnsupportedOpError(f"ROCm torch GEMM does not support dtype={name!r}")
 
 
+# largest finite value of each fp8 element type
+_FP8_MAX = {torch.float8_e4m3fn: 448.0, torch.float8_e4m3fnuz: 240.0}
+
+
+def _per_tensor_fp8(x: torch.Tensor, dtype: torch.dtype) -> tuple[torch.Tensor, torch.Tensor]:
+    """x as fp8 codes in units of one fp32 scale that maps its largest magnitude to the type's."""
+    x = x.to("cuda").float()
+    scale = x.abs().amax() / _FP8_MAX[dtype]
+    return (x / scale).to(dtype), scale
+
+
 def prepare(op: Op, inputs: dict) -> dict:
     a = op.args
     if a.get("activation") is not None:
@@ -46,11 +57,10 @@ def prepare(op: Op, inputs: dict) -> dict:
     if out_name not in {"bf16", "fp16", "fp32"}:
         raise UnsupportedOpError(f"unsupported GEMM output dtype={out_name!r}")
     out_dtype = resolve_dtype(out_name)
-    if fp8:  # the harness's codes; gfx942 stores them in its own fp8 type
-        left = inputs["a"].float().to("cuda").to(dtype)
-        right = inputs["b"].float().to("cuda").to(dtype).t()
-        scale_a = inputs["a_scale"].reshape(()).to("cuda")
-        scale_b = inputs["b_scale"].reshape(()).to("cuda")
+    if fp8:
+        left, scale_a = _per_tensor_fp8(inputs["a"], dtype)
+        right, scale_b = _per_tensor_fp8(inputs["b"], dtype)
+        right = right.t()
     else:
         if dtype != out_dtype:
             raise UnsupportedOpError("unscaled GEMM output must match the input dtype")
