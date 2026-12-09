@@ -14157,3 +14157,12 @@
     - "Image vllm/vllm-openai:nightly-f07ca06331e194be6b7ef56504f38a0f258535ee (vLLM main of 2026-12-08), pinned by digest. It includes vllm-project/vllm#66497, which adds the SM80 decode kernels for this model."
     - "The recipe is the H100 arm's without the c20 point and without PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True: SM80 falls back to the custom all-reduce, which cannot IPC-register CUDA graph buffers backed by CUDA VMM memory."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/4993
+
+- config-keys:
+    - glm5.2-fp4-mi355x-sglang-agentic-mtp
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Use lmsysorg/sglang-rocm:v1.0.0-rocm724-mi35x-20261202 for the GLM-5.2 MXFP4 MI355X SGLang AgentX config; it carries sgl-project/sglang#45205, which lets a DCP decode group run on the hierarchical cache. The GLM-5.2 FP8 and GLM-5.3 configs stay on the images they run today: this one cannot capture their decode graphs."
+    - "GLM-5.2 MXFP4 DCP4 arm: 256 GB/rank write-through host tier at concurrency 16, 24, 32, 40 and 48 (32 is new). The dense TP4/EP4 HiCache arm gives up concurrency 16 and stops at 14."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5128
