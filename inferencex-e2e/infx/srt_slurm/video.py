@@ -542,9 +542,9 @@ def bind_video(
         raise ValueError("video service requires a pinned VIDEO_RUNTIME_REVISION")
     reviewed = _REVIEWED[runtime]
     # Only a model's row can name a cache its engine defaults on, and vLLM-Omni has no later check.
-    if model not in _REVIEWED_MODELS:
+    additions = _REVIEWED_MODELS.get(model)
+    if additions is None:
         raise ValueError(f"video model {model!r} requires a reviewed row in _REVIEWED_MODELS")
-    additions = _REVIEWED_MODELS[model]
     precision = bound["model"]["precision"]
     precision_flags = _PRECISION_FLAGS[runtime].get(precision)
     if precision_flags is None:
