@@ -447,7 +447,7 @@ jobs:
 
       - name: Upload power audit bundle
         if: ${{ always() && !inputs.eval-only }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: $/.github/actions/upload-artifact-retry
         with:
           name: power_audit_${{ env.RESULT_FILENAME }}
           path: |
@@ -499,6 +499,13 @@ jobs:
           source "$PYTHONPATH/benchmarks/check_env.sh"
           check_env_vars INFERENCEX_RESULTS_PYTHON
           "$INFERENCEX_RESULTS_PYTHON" -P -m infx.evals.validate_scores
+
+      - name: Fail on a missing power package
+        env:
+          PYTHONPATH: ${{ github.workspace }}/.result-tooling/inferencex-e2e
+        run: |
+          if [[ -f inferencex-e2e/configs/runners.yaml ]]; then cd inferencex-e2e; fi
+          "$INFERENCEX_LAUNCH_PYTHON" -P -m infx.launch check-power
 
       - name: Cleanup eval outputs (post-upload)
         if: ${{ always() && (env.RUN_EVAL == 'true' || inputs.eval-only) }}
