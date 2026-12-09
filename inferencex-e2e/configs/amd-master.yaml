@@ -1142,7 +1142,7 @@ dsv41flash-fp4-mi355x-atom-agentic-dspark:
 
 glm5.3-fp4-mi355x-sglang-agentic-mtp:
   # Dated nightly: this Quark checkpoint needs sgl-project/sglang#40776, which v0.5.22 predates.
-  image: lmsysorg/sglang-rocm:v0.5.22-rocm10-mi35x-20261025@sha256:bb3370918fb7fc4adce40d4192e61ad7dbccbc8159e2f6063318120d0bc0e949
+  image: lmsysorg/sglang-rocm:v0.5.23-rocm10-mi35x-20261120@sha256:d548ce1ad6479ec8004521e1964a464ebecd8b1f28b4625cf05b88646264a386
   model: amd/GLM-5.3-Quark-MXFP4-AttnFP8
   model-prefix: glm5.3
   runner: cluster:mi355x-amds
