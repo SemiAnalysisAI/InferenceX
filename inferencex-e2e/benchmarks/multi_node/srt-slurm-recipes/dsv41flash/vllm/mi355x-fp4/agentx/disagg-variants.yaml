@@ -156,6 +156,9 @@ base:
       # dp_sticky keys sessions on X-Session-ID.
       AIPERF_HTTP_X_SESSION_ID_FROM_CORRELATION_ID: 'true'
       AIPERF_HTTP_X_DYNAMO_SESSION_ID_FROM_CORRELATION_ID: 'true'
+      # The primers rebuild every lane's ~130K-token prefix from cold caches; at C2048 they take
+      # ~1320 s of the 1800 s AgentX default even when the router spreads them evenly.
+      AGENTIC_WARMUP_GRACE_PERIOD: '3600'
       # Host KV pool over the deployment: SimpleCPUOffloadConnector's cpu_bytes_to_use per prefill
       # server (one per DP rank), 2 workers x 2 ranks x 150 GB.
       KV_OFFLOAD_DRAM_SIZE: '600GB'
