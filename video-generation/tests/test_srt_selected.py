@@ -1,6 +1,7 @@
 """The native YAML route preserves the selected request and model-view contract."""
 
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -70,6 +71,17 @@ def test_selected_server_executes_recipe_command_and_records_selected_environmen
     monkeypatch.setenv("VLLM_OMNI_SERVER_STORAGE__PATH", str(tmp_path / "storage"))
     monkeypatch.setenv("SECRET_TOKEN", "never-record")
     monkeypatch.setenv("VIDEO_CONTAINER_IMAGE", "example/engine:v1@sha256:" + "b" * 64)
+    listed = (
+        "GPU-2, NVIDIA H100 80GB HBM3, 81559, 570.124.06\n"
+        "GPU-9, NVIDIA H100 80GB HBM3, 81559, 570.124.06\n"
+        "GPU-1, NVIDIA H200, 143771, 570.124.06\n"
+    )
+    monkeypatch.setattr(
+        srt_selected.subprocess,
+        "run",
+        lambda query, **_: subprocess.CompletedProcess(query, 0, stdout=listed),
+    )
+    monkeypatch.setattr(srt_selected.time, "time", lambda: 1_000_000.25)
     output = tmp_path / "server"
     command = (
         [
@@ -98,6 +110,11 @@ def test_selected_server_executes_recipe_command_and_records_selected_environmen
             "2",
             "--ring",
             "1",
+            "--vae-patch-parallel-size",
+            "2",
+            "--quantization",
+            "fp8",
+            "--vae-use-tiling",
         ]
     )
     srt_selected.serve(
@@ -119,6 +136,35 @@ def test_selected_server_executes_recipe_command_and_records_selected_environmen
         if runtime == "sglang"
         else {"tp_size": 1, "ulysses_degree": 2}
     )
+    factors = {"tp_size": 1, "cfg_parallel_size": None, "ulysses_degree": 2, "ring_degree": None}
+    assert {key: value for key, value in spec["deployment"].items() if value is not None} == (
+        {"gpu_factors": factors, "dit_cpu_offload": False}
+        if runtime == "sglang"
+        else {
+            "gpu_factors": {**factors, "ring_degree": 1},
+            "vae_patch_parallel_size": 2,
+            "quantization": "fp8",
+            "vae_tiling": True,
+        }
+    )
+    assert spec["gpu_hardware"] == {
+        "source": "nvidia-smi",
+        "gpus": [
+            {
+                "uuid": "GPU-1",
+                "name": "NVIDIA H200",
+                "memory_total_mib": 143771,
+                "driver_version": "570.124.06",
+            },
+            {
+                "uuid": "GPU-2",
+                "name": "NVIDIA H100 80GB HBM3",
+                "memory_total_mib": 81559,
+                "driver_version": "570.124.06",
+            },
+        ],
+        "unavailable_reason": None,
+    }
     assert spec["baseline"]["name"] == launch["runtime"] == runtime
     assert spec["baseline"]["revision"] == launch["runtime_revision"] == "a" * 40
     assert spec["baseline"]["argv"] == launch["argv"] == executed[0][1]
@@ -130,6 +176,7 @@ def test_selected_server_executes_recipe_command_and_records_selected_environmen
     assert "SECRET_TOKEN" not in launch["environment"]
     assert executed[0][2]["VGBENCH_GPU_UUIDS"] == "GPU-1,GPU-2"
     assert launch["image_digest"] == "b" * 64
+    assert launch["started_at_unix"] == 1_000_000.25
     if runtime == "vllm-omni":
         assert spec["baseline"]["model_path"] == executed[0][1][2]
         assert (tmp_path / "storage").is_dir()
@@ -155,6 +202,9 @@ def test_selected_server_requires_the_recipe_gpus_and_snapshot_path(tmp_path, mo
         srt_selected.serve(plan, runtime="sglang", gpus=4, **kwargs)
     with pytest.raises(ValueError, match="model snapshot path exactly once"):
         srt_selected.serve(plan, runtime="sglang", gpus=2, **{**kwargs, "command": ["python3"]})
+    unfilled = [*kwargs["command"], "--cfg-parallel-size", "2", "--ulysses-degree", "2"]
+    with pytest.raises(ValueError, match="do not multiply to 2 GPUs"):
+        srt_selected.serve(plan, runtime="sglang", gpus=2, **{**kwargs, "command": unfilled})
     assert not (tmp_path / "server").exists()
 
 
@@ -268,6 +318,11 @@ def test_rocm_server_names_hip_devices_by_board_serial(tmp_path, monkeypatch):
     monkeypatch.setattr(srt_selected, "KFD", kfd)
     monkeypatch.setattr(srt_selected, "PCI_DEVICES", tmp_path / "pci")
     monkeypatch.setattr(srt_selected.ctypes, "CDLL", {"libamdhip64.so": Hip()}.__getitem__)
+
+    def no_nvidia_smi(query, **_):
+        raise FileNotFoundError(2, "No such file or directory")
+
+    monkeypatch.setattr(srt_selected.subprocess, "run", no_nvidia_smi)
     executed = []
     monkeypatch.setattr(
         srt_selected.os, "execvpe", lambda file, argv, env: executed.append((argv, env))
@@ -282,12 +337,25 @@ def test_rocm_server_names_hip_devices_by_board_serial(tmp_path, monkeypatch):
         model_path=model,
         gpus=2,
         output=output,
-        command=["/opt/venv/bin/python3", "-m", "evaluator.srt_selected", "serve", str(model)],
+        command=[
+            "/opt/venv/bin/python3",
+            "-m",
+            "evaluator.srt_selected",
+            "serve",
+            str(model),
+            "--ulysses-degree",
+            "2",
+        ],
         model_view="snapshot",
     )
     spec = json.loads((output / "spec.json").read_text())
     launch = json.loads((output / "launch.json").read_text())
     assert spec["gpu_uuids"] == launch["gpu_uuids"] == ["PCB-F5", "PCB-05"]
+    assert spec["gpu_hardware"] == {
+        "source": "nvidia-smi",
+        "gpus": None,
+        "unavailable_reason": "FileNotFoundError(2, 'No such file or directory')",
+    }
     assert executed[0][1]["VGBENCH_GPU_UUIDS"] == "PCB-F5,PCB-05"
 
 

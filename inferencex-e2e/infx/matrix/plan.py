@@ -18,6 +18,7 @@ from .generate import (
     generate_config_matrix,
     seq_len_itos,
     trim_conc,
+    video_not_run,
 )
 from .revision import GENERATOR, snapshot
 from .validation import (
@@ -362,6 +363,7 @@ def build_plan(
             "agentic_evals": [],
             "multinode_evals": [],
             "multinode_agentic_evals": [],
+            "video_not_run": [],
             "changelog_metadata": {
                 "base_ref": base_ref,
                 "head_ref": head_ref,
@@ -493,6 +495,10 @@ def build_plan(
                             raise
                         head_results = append_only_delta(base_results, head_results)
                     all_benchmark_results.extend(head_results)
+                    if "video-generation" in scenarios:
+                        final_results["video_not_run"] += video_not_run(
+                            benchmark_configs, master_config
+                        )
 
             if entry.append_only or entry.no_evals:
                 continue

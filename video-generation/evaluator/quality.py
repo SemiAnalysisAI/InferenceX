@@ -13,6 +13,19 @@ from . import media
 
 PLAN_FIELDS = ("model_id", "model_revision", "generation", "fairness")
 CASE_FIELDS = ("case_id", "prompt", "seed", "requires_motion", "requires_sound")
+CELL_FACTS = {
+    "aggregate.json": (
+        "cluster",
+        "framework",
+        "runtime_revision",
+        "image",
+        "num_gpus",
+        "precision",
+    ),
+    "spec.json": ("server",),
+}
+# The facts a pairing lets its two cells differ in; any other difference is refused.
+PAIRINGS = {"repeat": {"run"}, "precision-twin": {"run", "precision"}}
 
 
 def _digest(path: Path) -> str:
@@ -81,6 +94,28 @@ def _measured(
             )
 
 
+def _invalid(root: Path, sums: dict[str, str], record: dict, clip: dict) -> str | None:
+    path = clip["media_path"]
+    if (
+        record.get("status") != "succeeded"
+        or (record.get("media") or {}).get("valid") is not True
+        or path is None
+        or not (root / path).is_file()
+    ):
+        return "invalid_candidate"
+    if not (clip["media_sha256"] == sums.get(path) == _digest(root / path)):
+        return "checksum_mismatch"
+    return None
+
+
+def _recorded(plan: dict, clip: dict) -> dict:
+    planned = [case for case in plan.get("cases") or [] if case.get("case_id") == clip["case_id"]]
+    return {
+        **(planned[0] if len(planned) == 1 else {}),
+        **{field: clip[field] for field in ("case_id", "prompt", "seed")},
+    }
+
+
 def _unscored_reason(
     root: Path,
     sums: dict[str, str],
@@ -88,28 +123,15 @@ def _unscored_reason(
     record: dict,
     candidate: dict,
     descriptor: dict,
-    references: dict[str, tuple[dict, Path]],
+    references: dict[str, tuple[dict, Any]],
 ) -> tuple[str, list[str]] | None:
-    path = candidate["media_path"]
-    if (
-        record.get("status") != "succeeded"
-        or (record.get("media") or {}).get("valid") is not True
-        or path is None
-        or not (root / path).is_file()
-    ):
-        return "invalid_candidate", []
-    if not (candidate["media_sha256"] == sums.get(path) == _digest(root / path)):
-        return "checksum_mismatch", []
+    invalid = _invalid(root, sums, record, candidate)
+    if invalid is not None:
+        return invalid, []
     if candidate["case_id"] not in references:
         return "no_reference", []
     reference = references[candidate["case_id"]][0]
-    planned = [
-        case for case in plan.get("cases") or [] if case.get("case_id") == candidate["case_id"]
-    ]
-    recorded = {
-        **(planned[0] if len(planned) == 1 else {}),
-        **{field: candidate[field] for field in ("case_id", "prompt", "seed")},
-    }
+    recorded = _recorded(plan, candidate)
     fields = [field for field in PLAN_FIELDS if plan.get(field) != descriptor[field]]
     fields += [field for field in CASE_FIELDS if recorded.get(field) != reference[field]]
     return ("settings_mismatch", fields) if fields else None
@@ -121,6 +143,15 @@ def _error(error: Exception) -> str:
     return f"{type(error).__name__}: {error}"
 
 
+def _open(artifact_id: int, path: Path, scratch: Path) -> tuple[Path, dict[str, str]]:
+    root = path
+    if path.is_file():
+        root = scratch / str(artifact_id)
+        with zipfile.ZipFile(path) as archive:
+            archive.extractall(root)
+    return root, _checksums(root)
+
+
 def _score_bundle(
     artifact_id: int,
     path: Path,
@@ -129,12 +160,7 @@ def _score_bundle(
     descriptor: dict,
     references: dict[str, tuple[dict, Path]],
 ) -> tuple[list[dict], list[dict]]:
-    root = path
-    if path.is_file():
-        root = scratch / str(artifact_id)
-        with zipfile.ZipFile(path) as archive:
-            archive.extractall(root)
-    sums = _checksums(root)
+    root, sums = _open(artifact_id, path, scratch)
     pairs, unscored = [], []
     for plan, record, candidate in _measured(root, sums, run_id, artifact_id):
         failure = _unscored_reason(root, sums, plan, record, candidate, descriptor, references)
@@ -168,10 +194,7 @@ def score_quality(
     output: Path,
 ) -> dict[str, Any]:
     """Score every measured clip against its public reference; unscorable clips and bundles stay listed."""
-    if not re.fullmatch(r"[0-9a-f]{40}", source_revision):
-        raise ValueError("source revision must be a 40-character git commit")
-    if output.exists():
-        raise ValueError(f"output already exists: {output}")
+    _check_request(source_revision, output)
     raw = descriptor.read_bytes()
     spec = json.loads(raw)
     known = _references(spec, references)
@@ -187,6 +210,109 @@ def score_quality(
                 continue
             pairs += scored
             unscored += skipped
+    body = {
+        "references": {
+            "descriptor": descriptor.name,
+            "descriptor_sha256": hashlib.sha256(raw).hexdigest(),
+            "release": spec["release"],
+        },
+        "pairs": pairs,
+        "unscored": unscored,
+        "unreadable": unreadable,
+    }
+    _write(output, source_revision, body, {descriptor.name: raw})
+    return {**_summary(output, pairs, unscored), "unreadable": len(unreadable)}
+
+
+def _cells(root: Path, sums: dict[str, str], run_id: str, artifact_id: int) -> dict[str, dict]:
+    cells: dict[str, dict] = {}
+    for plan, record, clip in _measured(root, sums, run_id, artifact_id):
+        if clip["cell_id"] not in cells:
+            facts = {"run": clip["manifest_sha256"]}
+            for name, fields in CELL_FACTS.items():
+                path = f"gpu/{clip['cell_id']}/{name}"
+                if sums.get(path) != _digest(root / path):
+                    raise ValueError(f"artifact {artifact_id}: {path} does not match SHA256SUMS")
+                document = json.loads((root / path).read_bytes())
+                facts.update({field: document[field] for field in fields})
+            cells[clip["cell_id"]] = {"facts": facts, "plan": plan, "clips": []}
+        cells[clip["cell_id"]]["clips"].append((record, clip))
+    return cells
+
+
+def score_pairs(
+    *,
+    reference: tuple[int, Path],
+    candidate: tuple[int, Path],
+    run_ids: tuple[str, str],
+    pairing: str,
+    source_revision: str,
+    output: Path,
+) -> dict[str, Any]:
+    """Score a bundle's measured clips against another bundle's clips of the same prompt and seed.
+
+    The two cells may differ only in what the pairing names; otherwise every clip stays unscored.
+    """
+    _check_request(source_revision, output)
+    pairs, unscored = [], []
+    with tempfile.TemporaryDirectory() as scratch:
+        try:
+            base_root, base_sums = _open(*reference, Path(scratch))
+            root, sums = _open(*candidate, Path(scratch))
+            bases = _cells(base_root, base_sums, run_ids[0], reference[0])
+            for cell_id, cell in _cells(root, sums, run_ids[1], candidate[0]).items():
+                base = bases.get(cell_id)
+                if base is None:
+                    unscored += [
+                        {"candidate": clip, "reason": "no_reference", "fields": []}
+                        for _, clip in cell["clips"]
+                    ]
+                    continue
+                differing = sorted(
+                    fact for fact, value in cell["facts"].items() if base["facts"][fact] != value
+                )
+                descriptor = {field: base["plan"].get(field) for field in PLAN_FIELDS}
+                references = {
+                    clip["case_id"]: (_recorded(base["plan"], clip), clip)
+                    for record, clip in base["clips"]
+                    if _invalid(base_root, base_sums, record, clip) is None
+                }
+                for record, clip in cell["clips"]:
+                    failure = (
+                        ("pairing_mismatch", differing)
+                        if set(differing) != PAIRINGS[pairing]
+                        else _unscored_reason(
+                            root, sums, cell["plan"], record, clip, descriptor, references
+                        )
+                    )
+                    if failure is not None:
+                        reason, fields = failure
+                        unscored.append({"candidate": clip, "reason": reason, "fields": fields})
+                        continue
+                    twin = references[clip["case_id"]][1]
+                    pairs.append(
+                        {
+                            "candidate": clip,
+                            "reference": twin,
+                            "comparison": media.compare_media(
+                                base_root / twin["media_path"], root / clip["media_path"]
+                            ),
+                        }
+                    )
+        except (OSError, KeyError, TypeError, zipfile.BadZipFile) as error:
+            raise ValueError(f"unreadable bundle: {_error(error)}") from error
+    _write(output, source_revision, {"pairing": pairing, "pairs": pairs, "unscored": unscored}, {})
+    return {"pairing": pairing, **_summary(output, pairs, unscored)}
+
+
+def _check_request(source_revision: str, output: Path) -> None:
+    if not re.fullmatch(r"[0-9a-f]{40}", source_revision):
+        raise ValueError("source revision must be a 40-character git commit")
+    if output.exists():
+        raise ValueError(f"output already exists: {output}")
+
+
+def _write(output: Path, source_revision: str, body: dict, copies: dict[str, bytes]) -> None:
     attachment = {
         "schema_version": 1,
         "quality_status": "unjudged",
@@ -197,30 +323,22 @@ def score_quality(
             "source_revision": source_revision,
             "sha256": _digest(Path(media.__file__)),
         },
-        "references": {
-            "descriptor": descriptor.name,
-            "descriptor_sha256": hashlib.sha256(raw).hexdigest(),
-            "release": spec["release"],
-        },
-        "pairs": pairs,
-        "unscored": unscored,
-        "unreadable": unreadable,
+        **body,
     }
+    quality = json.dumps(attachment, indent=2, sort_keys=True, allow_nan=False) + "\n"
+    files = {**copies, "quality.json": quality.encode()}
     output.mkdir(parents=True)
-    (output / descriptor.name).write_bytes(raw)
-    (output / "quality.json").write_text(
-        json.dumps(attachment, indent=2, sort_keys=True, allow_nan=False) + "\n"
-    )
+    for name, content in files.items():
+        (output / name).write_bytes(content)
     (output / "SHA256SUMS").write_text(
-        "".join(
-            f"{_digest(output / name)}  {name}\n"
-            for name in sorted([descriptor.name, "quality.json"])
-        )
+        "".join(f"{_digest(output / name)}  {name}\n" for name in sorted(files))
     )
+
+
+def _summary(output: Path, pairs: list[dict], unscored: list[dict]) -> dict[str, Any]:
     return {
         "output": str(output),
         "pairs": len(pairs),
         "compatible": sum(pair["comparison"]["compatible"] for pair in pairs),
         "unscored": dict(sorted(Counter(item["reason"] for item in unscored).items())),
-        "unreadable": len(unreadable),
     }

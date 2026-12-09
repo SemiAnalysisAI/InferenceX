@@ -78,7 +78,7 @@ def native_fragment(tmp_path):
                 "--model-path", "{model_path}", "--model-id", "{model_id}",
                 "--revision", "{model_revision}", "--port", "30283",
                 "--num-gpus", "{gpus_per_node}", "--host", "0.0.0.0",
-                "--tp-size", "{gpus_per_node}", "--ulysses-degree", "{gpus_per_node}",
+                "--tp-size", "1", "--ulysses-degree", "{gpus_per_node}",
                 "--attention-backend", "fa", "--performance-mode", "speed",
             ],
             "env": {"VIDEO_RUNTIME_REVISION": "b" * 40},
@@ -106,7 +106,7 @@ def _as_vllm(raw):
     server["args"] = [
         "--model-view", "h3-fl2va", "--", "vllm", "serve", "{model_path}",
         "--served-model-name", "{model_id}", "--port", "30283",
-        "--num-gpus", "{gpus_per_node}", "--host", "0.0.0.0", "--omni",
+        "--num-gpus", "{gpus_per_node}", "--host", "0.0.0.0", "--omni", "--usp", "{gpus_per_node}",
         "--cache-config", '{"minimax_h3_adaln_cache": false}',
     ]
     server["env"] = {"VIDEO_RUNTIME_REVISION": "b" * 40}
@@ -177,6 +177,18 @@ def test_an_fp8_row_must_quantize_on_an_engine_that_reviewed_fp8(native_fragment
     server.update(args=sglang_args, env={"VIDEO_RUNTIME_REVISION": "b" * 40})
     with pytest.raises(ValueError, match="SGLang video rows have no reviewed fp8 precision"):
         video.prepare(write(raw), {**fp8, "FRAMEWORK": "sglang"}, root=ROOT)
+
+
+def test_a_layout_that_does_not_fill_the_point_gpus_is_refused_at_bind(native_fragment):
+    raw, write = native_fragment
+    args = raw["services"][0]["args"]
+    args += ["--disable-conditioning-cache", "--cfg-parallel-size", "2"]
+    refusal = "'cfg_parallel_size': 2, 'ulysses_degree': 2, 'ring_degree': None} do not multiply to 2"
+    with pytest.raises(ValueError, match=re.escape(refusal)):
+        video.prepare(write(raw), {**ENV, "FRAMEWORK": "sglang"}, root=ROOT)
+
+    args[args.index("--ulysses-degree") + 1] = "1"
+    video.prepare(write(raw), {**ENV, "FRAMEWORK": "sglang"}, root=ROOT)
 
 
 def test_sglang_recipe_must_reach_the_engine_through_the_harness_and_fix_its_mode(native_fragment):
@@ -271,7 +283,7 @@ def test_bound_selected_service_executes_its_engine_and_retains_launch_receipts(
     expected_command = [sys.executable, str(engine), *server["args"][5:]]
     assert child["argv"] == expected_command[1:]
     flags = dict(zip(child["argv"][1:-1:2], child["argv"][2:-1:2], strict=True))
-    assert flags["--tp-size"] == flags["--ulysses-degree"] == "2"
+    assert flags["--ulysses-degree"] == "2"
     assert launch["environment"]["SGLANG_USE_AITER"] == launch["model_revision"]
     assert launch["argv"] == expected_command == spec["baseline"]["argv"]
     assert child["tunable"] == launch["model_revision"]
@@ -279,6 +291,9 @@ def test_bound_selected_service_executes_its_engine_and_retains_launch_receipts(
     assert "VIDEO_RECIPE_ENV_KEYS" not in launch["environment"]
     assert child["gpu_uuids"].split(",") == launch["gpu_uuids"] == spec["gpu_uuids"]
     assert launch["model_revision"] == spec["baseline"]["model_revision"]
+    assert spec["deployment"]["gpu_factors"] == {
+        "tp_size": 1, "cfg_parallel_size": None, "ulysses_degree": 2, "ring_degree": None,
+    }  # fmt: skip
 
 
 def test_recipe_sets_only_allowlisted_keys_on_the_one_shared_server(tmp_path):

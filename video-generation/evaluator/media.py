@@ -15,10 +15,15 @@ from pathlib import Path
 from typing import Any
 
 
-IMPLEMENTATION_VERSION = "1.2.0"
+IMPLEMENTATION_VERSION = "1.3.0"
 SILENCE_AMPLITUDE = 1e-4  # -80 dBFS sample threshold, also used for RMS presence.
 CLIPPING_AMPLITUDE = 1.0 - 1.0 / 32768.0
 FROZEN_MAE = 1.0 / 1024.0
+# An encoder's repeat of the previous frame; a calm scene's own shimmer stays above it.
+REPEATED_MAE = 1.0 / 32768.0
+# Spatial standard deviation, as a share of full scale, at or below which a channel is one colour.
+# An encoded solid frame measures under 0.3/255; the calmest published frame measures 13/255.
+FLAT_STDDEV = 1.0 / 64.0
 SPECTRAL_WINDOW_SAMPLES = 1024
 # An MP4 records the codec family, not which encoder produced it.
 _DECODED_VIDEO_CODEC = {"libx264": "h264"}
@@ -98,6 +103,8 @@ def _validate_expected(expected: dict) -> None:
         "duration_tolerance_seconds",
         "max_av_start_skew_seconds",
         "max_av_end_skew_seconds",
+        "max_flat_fraction",
+        "max_repeated_fraction",
         "max_frozen_fraction",
     }
     for key in (positive_keys | nonnegative_keys) & expected.keys():
@@ -113,8 +120,8 @@ def _validate_expected(expected: dict) -> None:
             raise ValueError(f"expected.{key} is outside its nonnegative/positive domain")
         if key in integer_keys and int(value) != value:
             raise ValueError(f"expected.{key} must be an integer")
-        if key == "max_frozen_fraction" and value > 1:
-            raise ValueError("expected.max_frozen_fraction must be <=1")
+        if key.endswith("_fraction") and value > 1:
+            raise ValueError(f"expected.{key} must be <=1")
     for key in {
         "audio_required",
         "requires_motion",
@@ -198,9 +205,24 @@ class _Timing:
         self.last, self.last_duration = timestamp, duration
 
 
+def _channel_stddev(pixels: Any, np: Any) -> float:
+    """Largest spatial standard deviation of any colour channel, as a share of full scale.
+
+    A frame of one colour leaves every channel flat; a real picture varies in at least one.
+    """
+    samples = pixels.shape[0] * pixels.shape[1]
+    wide = pixels.astype(np.uint16)
+    # Column sums first keep the reduction vectorized; uint32 holds 66,000 rows of squares.
+    mean = wide.sum(axis=0, dtype=np.uint32).sum(axis=0, dtype=np.int64) / samples
+    wide *= wide
+    mean_square = wide.sum(axis=0, dtype=np.uint32).sum(axis=0, dtype=np.int64) / samples
+    return math.sqrt(max(0.0, float((mean_square - mean * mean).max()))) / 255.0
+
+
 def _video_analysis(container: Any, stream: Any, np: Any, deadline: float | None) -> dict:
     timing = _Timing()
-    count = blank = black = white = duplicates = frozen = corrupt = 0
+    count = blank = black = white = flat = duplicates = repeated = frozen = corrupt = 0
+    min_stddev = math.inf
     previous = None
     first_shape = None
     geometry_stable = True
@@ -228,6 +250,9 @@ def _video_analysis(container: Any, stream: Any, np: Any, deadline: float | None
         black += int(maximum <= 3)
         white += int(minimum >= 252)
         blank += int(maximum <= 3 or minimum >= 252)
+        stddev = _channel_stddev(pixels, np)
+        min_stddev = min(min_stddev, stddev)
+        flat += int(stddev <= FLAT_STDDEV)
         if previous is not None and previous.shape == shape:
             exact = bool(np.array_equal(previous, pixels))
             duplicates += int(exact)
@@ -237,6 +262,7 @@ def _video_analysis(container: Any, stream: Any, np: Any, deadline: float | None
                 absolute_sum += float(np.abs(difference).sum(dtype=np.float64))
             mae = absolute_sum / (pixels.size * 255.0)
             adjacent_mae_sum += mae
+            repeated += int(mae <= REPEATED_MAE)
             frozen += int(mae <= FROZEN_MAE)
         previous = pixels
     tail_duration = timing.last_duration
@@ -288,7 +314,10 @@ def _video_analysis(container: Any, stream: Any, np: Any, deadline: float | None
         "blank_fraction": blank / count if count else None,
         "black_fraction": black / count if count else None,
         "white_fraction": white / count if count else None,
+        "flat_fraction": flat / count if count else None,
+        "min_frame_stddev": min_stddev if count else None,
         "duplicate_fraction": duplicates / (count - 1) if count > 1 else None,
+        "repeated_fraction": repeated / (count - 1) if count > 1 else None,
         "frozen_fraction": frozen / (count - 1) if count > 1 else None,
         "mean_adjacent_frame_mae": adjacent_mae_sum / (count - 1) if count > 1 else None,
     }
@@ -429,7 +458,9 @@ def analyze_media(path: Path, expected: dict | None = None) -> dict:
             "video_comparison_color_space": "decoded RGB24; no spatial resizing",
             "silence_amplitude_threshold": SILENCE_AMPLITUDE,
             "clipping_amplitude_threshold": CLIPPING_AMPLITUDE,
+            "repeated_adjacent_rgb_mae_threshold": REPEATED_MAE,
             "frozen_adjacent_rgb_mae_threshold": FROZEN_MAE,
+            "flat_frame_rgb_stddev_threshold": FLAT_STDDEV,
             "blank_definition": "all decoded RGB samples <=3 or all >=252 on the 0..255 scale",
             "timestamp_policy": "use decoded PTS; final video duration fallback is explicitly labeled",
             "timeout_policy": "monotonic checks between hash chunks and decoded frames; not a native-call interrupt",
@@ -751,18 +782,32 @@ def analyze_media(path: Path, expected: dict | None = None) -> dict:
                 "At least one decoded frame is not uniformly black or white; a technical proxy, not visual quality.",
             )
         )
-    if "max_frozen_fraction" in expected:
-        actual = video.get("frozen_fraction")
-        target = expected["max_frozen_fraction"]
-        checks.append(
-            _check(
-                "video.frozen_fraction",
-                actual is not None and actual <= target,
-                actual,
-                {"maximum": target},
-                "Explicit caller-supplied limit on near-identical adjacent-frame transitions; no universal freeze threshold is assumed.",
+    for key, detail in (
+        (
+            "flat_fraction",
+            "Caller-supplied limit on frames whose every colour channel is flat: black, white, gray or any single colour.",
+        ),
+        (
+            "repeated_fraction",
+            "Caller-supplied limit on adjacent-frame transitions that repeat the previous frame.",
+        ),
+        (
+            "frozen_fraction",
+            "Explicit caller-supplied limit on near-identical adjacent-frame transitions; no universal freeze threshold is assumed.",
+        ),
+    ):
+        if f"max_{key}" in expected:
+            actual = video.get(key)
+            target = expected[f"max_{key}"]
+            checks.append(
+                _check(
+                    f"video.{key}",
+                    actual is not None and actual <= target,
+                    actual,
+                    {"maximum": target},
+                    detail,
+                )
             )
-        )
     if expected.get("requires_sound"):
         actual = max(audio.get("rms_channels", []) or [0.0])
         checks.append(
@@ -777,7 +822,9 @@ def analyze_media(path: Path, expected: dict | None = None) -> dict:
     metrics = report["metrics"]
     for key in (
         "blank_fraction",
+        "flat_fraction",
         "duplicate_fraction",
+        "repeated_fraction",
         "frozen_fraction",
         "mean_adjacent_frame_mae",
     ):

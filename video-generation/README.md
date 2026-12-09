@@ -82,6 +82,25 @@ the descriptor and `SHA256SUMS`. PSNR measures technical fidelity to one referen
 implementation, so `quality_status` stays `unjudged`. To score an earlier run,
 dispatch the workflow with its `run_id` and `run_attempt`.
 
+`score-pairs` applies the same rule between two bundles instead of against a
+reference:
+
+```bash
+python -m evaluator.cli score-pairs <artifact-id>=<bundle> <artifact-id>=<bundle> \
+  --run-ids <run> <run> --pairing repeat|precision-twin \
+  --source-revision <git-sha> --output <new-dir>
+```
+
+- `repeat` pairs two runs of one cell and `precision-twin` the same cell at two
+  precisions.
+- Cluster, engine, engine revision, image, GPU count and server layout must
+  otherwise be equal, or every clip is listed as `pairing_mismatch` with the facts
+  that differ.
+- The first bundle fills each pair's `reference`; a clip whose cell it lacks is listed
+  as `no_reference`.
+- A repeat gives the PSNR that one configuration reaches against itself; read a
+  precision twin's score against that.
+
 The dashboard's [quality guide](https://inferencex.semianalysis.com/vgx/quality)
 explains how these scores judge a lossy speedup and plots one published run's
 per-clip PSNR for each GPU.
