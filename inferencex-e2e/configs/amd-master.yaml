@@ -907,7 +907,7 @@ dsv41flash-fp4-mi355x-vllm-agentic-dspark:
       # are excluded: c128 did not raise the scored metric at TP=2 (150,683
       # against 151,896 tok/s/chip at c64).
       - { gpus-per-worker: 4, tp: 4, kv-offloading: none, spec-decoding: mtp, conc-list: [1, 2], srt-recipe: agentic.yaml }
-      - { gpus-per-worker: 2, tp: 2, kv-offloading: none, spec-decoding: mtp, conc-list: [1, 2, 4, 8, 16, 32, 64], srt-recipe: agentic.yaml }
+      - { gpus-per-worker: 2, tp: 2, kv-offloading: none, spec-decoding: mtp, conc-list: [4, 8, 16, 32], srt-recipe: agentic.yaml }
 
 dsv41flash-fp4-mi355x-vllm-agentic-dspark-tp8-c1:
   # image carries vllm-project/vllm#64101; --monokernel at TP8 is refused without it.
@@ -923,25 +923,6 @@ dsv41flash-fp4-mi355x-vllm-agentic-dspark-tp8-c1:
     agentic-coding:
     - search-space:
       - { gpus-per-worker: 8, tp: 8, kv-offloading: none, spec-decoding: mtp, conc-list: [1], srt-recipe: agentic.yaml }
-
-dsv41flash-fp4-mi355x-vllm-agentic-dspark-umbp:
-  # image carries vllm-project/vllm#64715 (UMBP standalone for DeepSeek-V4.1-Flash), #66036 (per-tensor
-  # fp8_e4m3 KV for sparse MLA), #67377 (AITER FlyDSL dense MXFP8 GEMMs); its MoRI 1.2.4 ships the UMBP
-  # standalone server.
-  image: vllm/vllm-openai-rocm:nightly-2ef14f90f01ff9db39141c957f6935e6480ea898@sha256:e114ba7582b967a613721e42898697969a44dd0c0ad502a2a9e0b80f8e2e2d26
-  model: deepseek-ai/DeepSeek-V4.1-Flash
-  model-prefix: dsv41flash
-  runner: cluster:mi355x-amds
-  precision: fp4
-  framework: vllm
-  multinode: false
-  srt-recipe-dir: dsv41flash/vllm/mi355x-fp4-mtp
-  scenarios:
-    agentic-coding:
-    - search-space:
-      - { gpus-per-worker: 2, tp: 2, dp-attn: true, kv-offloading: none, spec-decoding: mtp, conc-list: [128], router: { name: vllm-router, version: "0.1.14" }, srt-recipe: agentic.yaml:override_dp2_c128 }
-      - { gpus-per-worker: 2, tp: 2, dp-attn: true, kv-offloading: dram, kv-offload-backend: { name: umbp, version: "1.2.4" }, spec-decoding: mtp, conc-list: [256], router: { name: vllm-router, version: "0.1.14" }, srt-recipe: agentic.yaml:override_dp2_umbp_c256 }
-      - { gpus-per-worker: 2, tp: 2, dp-attn: true, kv-offloading: dram, kv-offload-backend: { name: umbp, version: "1.2.4" }, spec-decoding: mtp, conc-list: [384], router: { name: vllm-router, version: "0.1.14" }, srt-recipe: agentic.yaml:override_dp2_umbp_c384 }
 
 dsv41flash-fp4-mi355x-vllm-agentic-dspark-dep8:
   # image carries vllm-project/vllm#66927 (cross-DP prefill hold) and #69415 (amd_kernels routes for
