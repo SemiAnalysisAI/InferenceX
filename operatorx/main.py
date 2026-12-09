@@ -43,6 +43,9 @@ _CASE_TIMEOUT_S = float(os.environ.get("OPERATORX_CASE_TIMEOUT_S", "300"))
 # over 15 minutes cold, eight ranks at once)
 _FIRST_CASE_TIMEOUT_S = float(os.environ.get("OPERATORX_FIRST_CASE_TIMEOUT_S", "1800"))
 _START_TIMEOUT_S = float(os.environ.get("OPERATORX_START_TIMEOUT_S", "600"))
+# once a rank has answered that the case failed, the others get this long: one waiting on it in
+# a collective never answers
+_PEER_GRACE_S = 120.0
 # device memory a failed case may leave behind before its workers are replaced
 _LEAK_BYTES = float(os.environ.get("OPERATORX_RECOVER_USED_GIB", "8")) * 2**30
 # a testlist entry whose cases fail this many times in fresh workers: the rest is recorded, not run
@@ -109,7 +112,12 @@ def _resolve_split() -> dict:
 
 
 class Died(Exception):
-    """The workers cannot go on: one exited, or they did not answer in time."""
+    """The workers cannot go on: one exited, or they did not answer in time. rows: the failures
+    that did arrive."""
+
+    def __init__(self, message: str, rows: list[dict] | None = None):
+        super().__init__(message)
+        self.rows = rows or []
 
 
 class Group:
@@ -141,14 +149,22 @@ class Group:
         """One message from every worker; Died if one exits first or the time runs out."""
         out: dict[int, dict] = {}
         deadline = time.monotonic() + timeout
+        failed: list[dict] = []
         while len(out) < len(self.conns):
             waiting = {self.conns[i]: i for i in range(len(self.conns)) if i not in out}
             ready = wait(list(waiting), max(0.0, deadline - time.monotonic()))
             if not ready:
+                if failed:
+                    raise Died(f"ranks {sorted(waiting.values())} did not answer within {_PEER_GRACE_S:.0f} s of "
+                               "another rank's failure (the harness stopped them)", failed)
                 raise Died(f"did not finish within {timeout:.0f} s (the harness stopped it)")
             for conn in ready:
                 try:
                     out[waiting[conn]] = conn.recv()
+                    if out[waiting[conn]].get("status", "ok") != "ok":
+                        if not failed:
+                            deadline = min(deadline, time.monotonic() + _PEER_GRACE_S)
+                        failed.append(out[waiting[conn]])
                 except (EOFError, OSError):
                     try:
                         code = self.procs[waiting[conn]].wait(timeout=30)
@@ -283,8 +299,9 @@ def main() -> int:
                 try:
                     row, died = _row(group.run(payload, timeout)), False
                 except Died as e:
-                    row, died = {"status": "error", "metrics": {}, "message": str(e)}, True
-                if _unusable(row):
+                    row = _row(e.rows) if e.rows else {"status": "error", "metrics": {}}
+                    row, died = {**row, "message": " | ".join(m for m in (row.get("message"), str(e)) if m)}, True
+                if died or _unusable(row):
                     group.close(kill=died)
                     group = None
                 if fresh or group is not None:

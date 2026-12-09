@@ -35,7 +35,7 @@ Results: one JSON per run under `results/<platform>/<cluster>/`; in CI, the `ope
 3. times `RunnableOp.call` the platform's way (`platforms/<platform>.py: measure`),
 4. compares sampled rows of the output with the op's reference (`OpSpec.reference`: the op's math on those tensors, unquantized) within `OpSpec.tolerance`, which allows each quantized operand the error its element type adds; a mismatch is an `error` row that keeps its `metrics.check`.
 
-The driver replaces workers after a case that fails, crashes or hangs, runs that case once more in fresh ones if they had run earlier cases, and stops running a testlist entry whose cases failed twice in fresh workers. With `--time-limit-s` it stops a case still running at the limit and records the cases after it as not run; a CI part passes its remaining time, so a hung case leaves its row and its workers' stacks before the scheduler ends the part.
+The driver replaces workers after a case that fails, crashes or hangs (a rank that has not answered two minutes after another rank's failure counts as hung), runs that case once more in fresh ones if they had run earlier cases, and stops running a testlist entry whose cases failed twice in fresh workers. With `--time-limit-s` it stops a case still running at the limit and records the cases after it as not run; a CI part passes its remaining time, so a hung case leaves its row and its workers' stacks before the scheduler ends the part.
 
 `backends=reference` runs the reference itself as the implementation. An implementation that does not use the reference data gives rows without a check.
 
