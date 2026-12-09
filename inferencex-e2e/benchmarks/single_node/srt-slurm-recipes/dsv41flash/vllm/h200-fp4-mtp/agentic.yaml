@@ -62,8 +62,10 @@ override_tp8_c1:
       args:
         tensor-parallel-size: 8
         max-cudagraph-capture-size: 64
-        # The uncapped 8192-token prefill peaks at 25 GiB of activations, and the
-        # extensible KV cache holds back 75% more on top, which leaves 21 GiB of KV.
+        # The profile run reserves indexer decode logits for max-num-seqs x 6 rows
+        # at max-model-len width: at the H200 default of 1024 its peak is 25 GiB,
+        # and the extensible KV cache holds back 75% more on top of that.
+        max-num-seqs: 16
         no-enable-extensible-kv-cache: true
   benchmark:
     env:
@@ -75,6 +77,7 @@ override_tp8_c2:
       args:
         tensor-parallel-size: 8
         max-cudagraph-capture-size: 64
+        max-num-seqs: 16
         no-enable-extensible-kv-cache: true
   benchmark:
     env:
@@ -86,6 +89,7 @@ override_tp8_c4:
       args:
         tensor-parallel-size: 8
         max-cudagraph-capture-size: 64
+        max-num-seqs: 16
         no-enable-extensible-kv-cache: true
   benchmark:
     env:
@@ -97,6 +101,7 @@ override_tp8_c8:
       args:
         tensor-parallel-size: 8
         max-cudagraph-capture-size: 64
+        max-num-seqs: 16
         no-enable-extensible-kv-cache: true
   benchmark:
     env:
@@ -108,6 +113,7 @@ override_tp8_c16:
       args:
         tensor-parallel-size: 8
         max-cudagraph-capture-size: 128
+        max-num-seqs: 32
         no-enable-extensible-kv-cache: true
   benchmark:
     env:
@@ -119,6 +125,7 @@ override_tp8_c32:
       args:
         tensor-parallel-size: 8
         max-cudagraph-capture-size: 256
+        max-num-seqs: 64
         no-enable-extensible-kv-cache: true
   benchmark:
     env:
@@ -130,6 +137,7 @@ override_tp8_c64:
       args:
         tensor-parallel-size: 8
         max-cudagraph-capture-size: 512
+        max-num-seqs: 128
         no-enable-extensible-kv-cache: true
   benchmark:
     env:
@@ -141,6 +149,7 @@ override_tp8_c128:
       args:
         tensor-parallel-size: 8
         max-cudagraph-capture-size: 1024
+        max-num-seqs: 256
         no-enable-extensible-kv-cache: true
   benchmark:
     env:

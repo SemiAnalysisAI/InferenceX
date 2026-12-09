@@ -14084,5 +14084,5 @@
     - dsv41flash-fp4-h200-vllm-agentic-dspark
   scenario-type: [agentic-coding]
   description:
-    - "Update the vLLM image from v0.33.0 to v0.35.0, raising HTTP keep-alive and disabling the extensible KV cache on TP8."
+    - "Update the vLLM image from v0.33.0 to v0.35.0, raising HTTP keep-alive and bounding max-num-seqs and KV sizing on TP8."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5447
