@@ -841,7 +841,9 @@ class TestMultinodePower:
         )
 
         agg = json.loads((tmp_path / "agg_benchmark_result.json").read_text())
-        assert agg["power_valid"] == 0
+        sidecar = json.loads((tmp_path / "power_validation_benchmark_result.json").read_text())
+        assert "package_recompute_invalid" in agg["power_invalid_reasons"]
+        assert any("sample_gap_exceeded" in failure for failure in sidecar["failures"])
         assert (agg["num_prefill_gpu"], agg["num_decode_gpu"]) == (2, 2)
 
     @pytest.mark.parametrize(

@@ -105,6 +105,7 @@ Eval selection, the `--no-evals` / `--evals-only` / `--all-evals` flags, and cha
   - A fixed-sequence multi-node row takes `num_prefill_gpu`, `num_decode_gpu`, `num_aggregate_gpu` and its per-GPU throughput denominators from the placement when `planned_role_gpus` finds the package is the row's own: pinned producer (`POWER_PRODUCER_SHA`), a parseable manifest, clean device and sample checks, and a result that binds to one of the package's completed windows by concurrency and content. The placement must also plan exactly the row's declared roles.
   - Otherwise the declared `PREFILL_GPUS`, `DECODE_GPUS` and `AGGREGATE_GPUS` stand; the multi-node `--all` path parses them from each result filename.
   - A point whose samples break inside its window still binds, so it keeps its deployment's counts.
+  - A point without a completed window of its own keeps its declared counts: srt-slurm leaves a window `failed`, `interrupted` or `running` only when the benchmark produced no publishable result, and a malformed or duplicated window cannot bind.
   - When placement counts replace different declared counts, the sidecar and `power_audit` add `warnings: ["topology_env_mismatch_warning"]` and `warning_details`; that alone does not withhold power.
   - AgentX, video and single-node rows keep their own counts.
 - A valid GPU leg also publishes `workers[]`: one entry per worker per host, with `role`, the manifest's `worker_idx`, `hosts` (that one host), `num_gpus` and `avg_power_w`.

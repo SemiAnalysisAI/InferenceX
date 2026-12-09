@@ -688,15 +688,17 @@ class TestWindowAndResultGates:
 
 
 class TestTopologyGates:
-    def test_row_role_counts_must_match_manifest(self, tmp_path):
+    @pytest.mark.parametrize(
+        "row",
+        [
+            {"prefill_gpus": 4, "decode_gpus": 2},
+            {"prefill_gpus": 0, "decode_gpus": 0, "aggregate_gpus": 4},
+        ],
+        ids=["prefill_count_differs", "aggregate_against_disaggregated_plan"],
+    )
+    def test_row_role_counts_must_match_manifest(self, tmp_path, row):
         pkg = build_package(tmp_path)
-        assert_invalid(pkg, "topology_row_mismatch", prefill_gpus=4, decode_gpus=2)
-
-    def test_aggregate_row_against_disaggregated_plan_withholds(self, tmp_path):
-        pkg = build_package(tmp_path)
-        assert_invalid(
-            pkg, "topology_row_mismatch", prefill_gpus=0, decode_gpus=0, aggregate_gpus=4
-        )
+        assert_invalid(pkg, "topology_row_mismatch", **row)
 
     @pytest.mark.parametrize(
         ("relabel", "row"),
