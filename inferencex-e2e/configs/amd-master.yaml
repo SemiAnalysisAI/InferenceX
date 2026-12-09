@@ -959,15 +959,15 @@ dsv41flash-fp4-mi355x-vllm-agentic-dspark-dep8:
       - { gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true, kv-offloading: none, spec-decoding: mtp, conc-list: [256, 512, 1024], router: { name: vllm-router, version: "0.1.14" }, srt-recipe: agentic.yaml }
 
 dsv41flash-fp4-mi355x-vllm-agentic-dspark-disagg:
-  # image carries vllm-project/vllm#71195 (Mooncake packed rows on padded ROCm KV storage); the recipe's
-  # setup script applies #71196, #71862 and (concurrency 2048) #72215 under docs/waiver/5383.md.
-  image: vllm/vllm-openai-rocm:deepseek-v41-flash-8a13616
+  # vLLM main f07ca0633 nightly: carries vllm-project/vllm#69415, #71195, #71196, #71862 and #72322.
+  # Mooncake's ZMQ socket cap (#72215) arrives with the next nightly; C2048 runs without it.
+  image: vllm/vllm-openai-rocm:nightly-f07ca06331e194be6b7ef56504f38a0f258535ee@sha256:9568bcda8769922d290d1f7430213e2cccf9dcd0f7cabc7c9e72135ca4d0656a
   model: deepseek-ai/DeepSeek-V4.1-Flash
   model-prefix: dsv41flash
   runner: cluster:mi355x-amds
   precision: fp4
   framework: vllm
-  router: { name: atomesh, version: "47afc1353299e93fc29d31df81d2870194af2929" }
+  router: { name: atomesh, version: "0.2.0.dev202612080744" }
   kv-p2p-transfer: mooncake
   multinode: true
   disagg: true

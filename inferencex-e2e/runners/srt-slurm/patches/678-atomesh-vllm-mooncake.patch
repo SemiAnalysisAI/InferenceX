@@ -1,8 +1,8 @@
 diff --git a/docs/schema/recipe.schema.json b/docs/schema/recipe.schema.json
-index 18eed1d0..63c25a46 100644
+index 2fe9a917..ee913077 100644
 --- a/docs/schema/recipe.schema.json
 +++ b/docs/schema/recipe.schema.json
-@@ -4099,7 +4099,7 @@
+@@ -4128,7 +4128,7 @@
                "type": "null"
              }
            ],
@@ -12,10 +12,10 @@ index 18eed1d0..63c25a46 100644
          },
          "failover": {
 diff --git a/src/srtctl/backends/vllm.py b/src/srtctl/backends/vllm.py
-index 6b1ef7ab..554f09f8 100644
+index 0da36cfc..3ad801eb 100644
 --- a/src/srtctl/backends/vllm.py
 +++ b/src/srtctl/backends/vllm.py
-@@ -363,7 +363,7 @@ class VLLMBackend(Backend):
+@@ -361,7 +361,7 @@ class VLLMBackend(Backend):
  
      # Default KV connector: "nixl", "lmcache", "lmcache-mp", "kvbm", "moriio", "mooncake", or a raw JSON string for
      # --kv-transfer-config. Can be overridden per role by setting "connector" in roles.<role>.args; connector_for_mode
@@ -24,7 +24,7 @@ index 6b1ef7ab..554f09f8 100644
      # "mooncake" (vLLM MooncakeConnector) runs the vLLM Router in --kv-connector mooncake mode.
      # dynamo 1.0.0+: translated to --kv-transfer-config (--connector was removed).
      connector: str | None = "nixl"
-@@ -544,11 +544,10 @@ class VLLMBackend(Backend):
+@@ -542,11 +542,10 @@ class VLLMBackend(Backend):
          )
  
      def discovers_workers(self) -> bool:
@@ -39,7 +39,7 @@ index 6b1ef7ab..554f09f8 100644
          """
          return any(row is not None and row.discovery for row in map(self.kv_connector_for_mode, ("prefill", "decode")))
  
-@@ -572,6 +571,7 @@ class VLLMBackend(Backend):
+@@ -570,6 +569,7 @@ class VLLMBackend(Backend):
          runtime: RuntimeContext | None = None,
          *,
          use_default: bool = True,
@@ -47,7 +47,7 @@ index 6b1ef7ab..554f09f8 100644
      ) -> str | None:
          """``--kv-transfer-config`` JSON for a worker mode, or None when the mode has no connector.
  
-@@ -595,11 +595,13 @@ class VLLMBackend(Backend):
+@@ -593,11 +593,13 @@ class VLLMBackend(Backend):
              return _connector_to_kv_transfer_config(connector, mode)
          if process is None or runtime is None:
              raise ValueError(
@@ -64,7 +64,7 @@ index 6b1ef7ab..554f09f8 100644
              configured = extra.get(key, value)
              if key.endswith("_port") and type(configured) is int:
                  configured = str(configured)
-@@ -656,7 +658,9 @@ class VLLMBackend(Backend):
+@@ -654,7 +656,9 @@ class VLLMBackend(Backend):
              raise TypeError("discovery read_mode must be a JSON boolean")
          return payload, extra
  
@@ -75,7 +75,7 @@ index 6b1ef7ab..554f09f8 100644
          """MoRI-IO's ``kv_connector_extra_config`` (the keys ``moriio_common.py`` reads, vllm-project/vllm 9679173788)."""
          from srtctl.core.slurm import get_hostname_ip
  
-@@ -666,7 +670,7 @@ class VLLMBackend(Backend):
+@@ -664,7 +668,7 @@ class VLLMBackend(Backend):
                  "the topology was built without a discovery connector"
              )
          return {
@@ -84,7 +84,7 @@ index 6b1ef7ab..554f09f8 100644
              "proxy_ping_port": str(VLLM_DISCOVERY_PORT),
              "http_port": str(process.http_port),
              # Upstream falls back to its own interface guess, which is the wrong NIC on multi-homed nodes.
-@@ -961,6 +965,30 @@ class VLLMBackend(Backend):
+@@ -959,6 +963,30 @@ class VLLMBackend(Backend):
              )
          return local_gpu_count // model_parallel_size
  
@@ -115,7 +115,7 @@ index 6b1ef7ab..554f09f8 100644
      def _validate_endpoint_parallelism(self, endpoint: Endpoint) -> tuple[int, int]:
          """Validate vLLM's configured world size against an endpoint allocation."""
          configured_dp_size = self._get_dp_size(endpoint.mode)
-@@ -1109,14 +1137,20 @@ class VLLMBackend(Backend):
+@@ -1107,14 +1135,20 @@ class VLLMBackend(Backend):
          return [self._with_connector_ports(process, allocator) for process in processes]
  
      def _with_bootstrap_ports(self, processes: list[Process], allocator: NodePortAllocator) -> list[Process]:
@@ -139,7 +139,7 @@ index 6b1ef7ab..554f09f8 100644
                  if key not in ports:
                      ports[key] = allocator.next(BOOTSTRAP_PORTS, process.node)
                  process = replace(process, bootstrap_port=ports[key])
-@@ -1386,7 +1420,13 @@ class VLLMBackend(Backend):
+@@ -1384,7 +1418,13 @@ class VLLMBackend(Backend):
  
              # A prefill/decode worker gets its KV connector. An aggregate worker gets
              # only the one its role names (e.g. lmcache-mp offload), not the P/D default.
@@ -155,10 +155,10 @@ index 6b1ef7ab..554f09f8 100644
                  config.pop(key, None)
              if kv_transfer_config is not None:
 diff --git a/src/srtctl/core/schema.py b/src/srtctl/core/schema.py
-index 0c55c1f5..96535604 100755
+index 3029de31..5e1358d4 100755
 --- a/src/srtctl/core/schema.py
 +++ b/src/srtctl/core/schema.py
-@@ -3791,13 +3791,17 @@ class SrtConfig:
+@@ -3806,13 +3806,17 @@ class SrtConfig:
          )
          if not discovery and not bootstrap:
              return
@@ -183,10 +183,10 @@ index 0c55c1f5..96535604 100755
      def _validate_vllm_failover(self) -> None:
          """Rules for ``backend.failover`` (vLLM shadow engine recovery).
 diff --git a/src/srtctl/frontends/atomesh.py b/src/srtctl/frontends/atomesh.py
-index debaae03..60d33e40 100644
+index debaae03..439f454b 100644
 --- a/src/srtctl/frontends/atomesh.py
 +++ b/src/srtctl/frontends/atomesh.py
-@@ -1,38 +1,163 @@
+@@ -1,38 +1,171 @@
  # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  # SPDX-License-Identifier: Apache-2.0
  
@@ -202,7 +202,8 @@ index debaae03..60d33e40 100644
 +from srtctl.backends.atom import AtomBackend
 +from srtctl.backends.vllm import VLLMBackend
  from srtctl.frontends.base import register_frontend
- from srtctl.frontends.static_router import StaticRouterFrontend
+-from srtctl.frontends.static_router import StaticRouterFrontend
++from srtctl.frontends.static_router import StaticRouterFrontend, setup_script_preamble
 +from srtctl.frontends.vllm_common import validate_mooncake_workers
  
  if TYPE_CHECKING:
@@ -238,6 +239,14 @@ index debaae03..60d33e40 100644
  
 -    def worker_metrics_port(self, process: Process, runtime: RuntimeContext) -> None:
 -        """Native ATOM workers do not expose the Prometheus metrics endpoint."""
++    def build_bash_preamble(self, config: Any) -> str | None:
++        """Run the recipe setup script in the router container.
++
++        A recipe can then install ATOMesh into the model image (``pip install``)
++        instead of running the router in a separate ATOM image.
++        """
++        return setup_script_preamble(config)
++
 +    def validate(self, config: Any) -> None:
 +        backend = config.backend
 +        if isinstance(backend, AtomBackend):
@@ -356,7 +365,7 @@ index debaae03..60d33e40 100644
      def get_managed_frontend_args(
          self,
          config: Any,
-@@ -41,6 +166,31 @@ class AtomeshFrontend(StaticRouterFrontend):
+@@ -41,6 +174,31 @@ class AtomeshFrontend(StaticRouterFrontend):
          runtime: RuntimeContext | None = None,
      ) -> list[str]:
          normalized = {str(key).replace("_", "-") for key in (config.frontend.args or {})}
@@ -392,7 +401,7 @@ index debaae03..60d33e40 100644
 +            args.extend(["--model-path", runtime.shared_model_arg])
 +        return args
 diff --git a/src/srtctl/frontends/base.py b/src/srtctl/frontends/base.py
-index 1b2c879d..95a78e27 100644
+index da8ce795..a6e46fd3 100644
 --- a/src/srtctl/frontends/base.py
 +++ b/src/srtctl/frontends/base.py
 @@ -58,6 +58,12 @@ class Frontend(ABC):

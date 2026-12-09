@@ -57,6 +57,7 @@ def test_an_installer_fails_without_the_version_the_binder_writes(tmp_path, scri
 
 @pytest.mark.parametrize(("script", "env", "expected"), [
     ("vllm-router.sh", {"ROUTER_VERSION": "9.8.7"}, {"vllm-router==9.8.7"}),
+    ("atomesh-router.sh", {"ROUTER_VERSION": "9.8.7"}, {"atomesh==9.8.7"}),
     ("vllm-mooncake.sh", {"KV_OFFLOAD_BACKEND_VERSION": "9.8.7"},
      {"mooncake-transfer-engine-cuda13==9.8.7"}),
     ("glm5.3-tilert-rocm.sh", {"ROUTER_VERSION": "9.8.7", "TILERT_ROLE": "prefill"}, {"tilert==9.8.7"}),

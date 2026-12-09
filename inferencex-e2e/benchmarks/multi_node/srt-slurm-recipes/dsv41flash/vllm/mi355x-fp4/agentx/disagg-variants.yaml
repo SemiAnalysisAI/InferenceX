@@ -21,8 +21,7 @@ base:
     NCCL_IB_GID_INDEX: '@fabric.rdma-gid-index'
   frontend:
     type: atomesh
-    # ATOMesh needs the ATOM image's Python 3.12 runtime; the vLLM image ships Python 3.14.
-    container_image: rocm/atom-dev:nightly_202612031551@sha256:18128e3333dc9d51746aec6bba2440705d5535333be68d8ca23f62cf1d766ec5
+    # The router runs in the model image; setup_script installs it there.
     enable_multiple_frontends: false
     args:
       # Each session stays on one prefill rank (its prefix cache) and one decode DP rank.
@@ -40,8 +39,8 @@ base:
       prepare-timeout-ms: 1800000
       prometheus-port: 29100
       log-level: info
-  # Applies vllm-project/vllm#71196, #71862 and, at concurrency 2048, #72215 to the image's vLLM (VLLM_UPSTREAM_PRS per role).
-  setup_script: vllm-upstream-prs.sh
+  # Installs the master config's ATOMesh wheel (ROUTER_VERSION) in every container; only the router uses it.
+  setup_script: atomesh-router.sh
   observability:
     enabled: false
     tachometer:
@@ -120,7 +119,6 @@ base:
           HF_HOME: /hf_hub_cache
           HF_HUB_CACHE: /hf_hub_cache/hub
         MC_MAX_MR_SIZE: '1073741824'
-        VLLM_UPSTREAM_PRS: 71196 71862
     decode:
       nodes: 1
       args:
@@ -128,10 +126,8 @@ base:
         data-parallel-size: 8
         all2all-backend: mori
         moe-backend: aiter_mega_moe
-        # Every amd_kernels route on with the static expert placement shipped in the image (49 slots per rank).
-        # expert_perm and serving_transient_gib exist only in this image so far; the upstream route PR
-        # vllm-project/vllm#69415 (which replaces #69097) and main do not have them yet.
-        kernel-config: '{"amd_kernels":{"enabled":true,"expert_perm":"expert_plan_S49.npz","serving_transient_gib":4}}'
+        # Every amd_kernels route on (vllm-project/vllm#69415). The static expert placement comes with #72383.
+        kernel-config: '{"amd_kernels":{"enabled":true}}'
         engram-config: '{"cpu_offload":false,"embedding_across_dp":true}'
         gpu-memory-utilization: 0.88
         max-num-seqs: 72
@@ -147,7 +143,6 @@ base:
         VLLM_RPC_TIMEOUT: '600000'
         # The vLLM default, which the decode DEP8 layout was validated with over full 3600 s runs.
         VLLM_RANDOMIZE_DP_DUMMY_INPUTS: '0'
-        VLLM_UPSTREAM_PRS: '71196'
   sbatch_directives:
     cpus-per-task: "128"
     mem: "0"
@@ -188,16 +183,11 @@ override_2p1d_dep4_c2048:
       args:
         data-parallel-size: 4
         kv-transfer-config: '{"kv_connector":"MultiConnector","kv_role":"kv_both","kv_connector_extra_config":{"connectors":[{"kv_connector":"MooncakeConnector","kv_role":"kv_producer","kv_connector_extra_config":{"mooncake_protocol":"rdma","num_workers":10,"canonical_kv":true}},{"kv_connector":"SimpleCPUOffloadConnector","kv_role":"kv_both","kv_connector_extra_config":{"cpu_bytes_to_use":150000000000,"lazy_offload":false,"cpu_lru_eviction":true,"canonical_kv":true}}]}}'
-      env:
-        # vllm-project/vllm#72215: libzmq's default of 1023 sockets per context caps Mooncake at 341 in-flight KV pulls per worker.
-        VLLM_UPSTREAM_PRS: 71196 71862 72215
     decode:
       args:
         max-num-seqs: 128
         # Capture sizes up to 128 requests x (1 + 5 draft tokens).
         compilation-config: '{"cudagraph_capture_sizes":[6,12,18,24,30,36,42,48,60,72,84,96,120,144,168,192,240,288,336,384,480,576,768],"max_cudagraph_capture_size":768}'
-      env:
-        VLLM_UPSTREAM_PRS: 71196 72215
   benchmark:
     env:
       # 2 workers x 4 ranks x 150 GB.

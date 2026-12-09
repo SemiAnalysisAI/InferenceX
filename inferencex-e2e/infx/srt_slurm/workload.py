@@ -107,6 +107,7 @@ INSTALLERS = {
     "dsv41flash-tilert-nv.sh": ("router", "tilert-pd-router"),
     "vllm-mooncake.sh": ("kv-offload-backend", "mooncake"),
     "vllm-router.sh": ("router", "vllm-router"),
+    "atomesh-router.sh": ("router", "atomesh"),
 }
 VERSION_ENV = {"router": "ROUTER_VERSION", "kv-offload-backend": "KV_OFFLOAD_BACKEND_VERSION"}
 _METADATA_ENV = {"router": "ROUTER_METADATA", "kv-offload-backend": "KV_OFFLOAD_BACKEND_METADATA"}
