@@ -104,7 +104,8 @@ _PLAN_FIELDS = {
     "flow_shift": "flow_shift",
 }
 
-# vLLM-Omni's log grammar at vllm-project/vllm-omni@5917730a (0.32.0) and @a8576ccb (0.30.0).
+# vLLM-Omni's log grammar at vllm-project/vllm-omni@5917730a (0.32.0), @a8576ccb (0.30.0) and
+# @6793dedc (nightly, 0.34.0).
 # The API server lists every standard vLLM argument that differs from its default, so a parsed
 # line without "quantization" shows that none was requested.
 _OMNI_ARGS = re.compile(r"non-default args: (\{.*\})$", re.M)
@@ -151,8 +152,12 @@ _OMNI_OUTPUT = re.compile(
     r"Video response encoding route selected: \S+ frames=(\d+) "
     r"frame_shape=\((\d+), (\d+), 3\) dtype=\w+ fps=(\S+)"
 )
+# The nightly engine encodes the clip itself and logs no output shape, which leaves the shape to
+# the client's media check.
+_OMNI_ENGINE_ENCODED = re.compile(r"Video response received pre-encoded MP4 bytes")
 _OMNI_PERSISTED = re.compile(r"Video request (\S+) persisted")
-_OMNI_FIELDS = ("steps", "guidance", "guidance_2", "seed", "frames", "height", "width", "fps")
+_OMNI_SAMPLED = ("steps", "guidance", "guidance_2", "seed")
+_OMNI_SHAPE = ("frames", "height", "width", "fps")
 _OMNI_PLAN_FIELDS = {
     "steps": "num_inference_steps",
     "guidance": "guidance_scale",
@@ -297,6 +302,8 @@ def _omni_server(text: str, precision: str) -> dict:
     unseen = [name for name, values in facts.items() if not values]
     if declared and not kernels:
         unseen.append("quantized_linear_kernels")
+    if _OMNI_ENGINE_ENCODED.search(text):
+        unseen.append("output_shape")
     return {
         "observed": observed,
         "declared_only": [*_OMNI_DECLARED_ONLY, *unseen],
@@ -304,35 +311,43 @@ def _omni_server(text: str, precision: str) -> dict:
     }
 
 
-def _sglang_served(text: str) -> dict[str, list[tuple[dict, str]]]:
+# Per job: its logged fields, its log span, and the plan fields its log cannot show.
+Served = dict[str, list[tuple[dict, str, tuple[str, ...]]]]
+
+
+def _sglang_served(text: str) -> Served:
     blocks = list(_SAMPLING.finditer(text))
-    by_job: dict[str, list[tuple[dict, str]]] = {}
+    by_job: Served = {}
     for index, block in enumerate(blocks):
         fields = dict(_FIELD.findall(block.group(1)))
         end = blocks[index + 1].start() if index + 1 < len(blocks) else len(text)
         job = PurePosixPath(fields.get("output_file_path", "")).stem
-        by_job.setdefault(job, []).append((fields, text[block.end() : end]))
+        by_job.setdefault(job, []).append((fields, text[block.end() : end], ()))
     return by_job
 
 
-def _omni_served(text: str) -> dict[str, list[tuple[dict, str]]]:
+def _omni_served(text: str) -> Served:
     # The sampling line does not name its job. A job belongs to the one sampling line since
     # the previous job's output, which holds only while requests do not overlap, so a span
     # with any other number of outputs ties nothing.
     marks = list(_OMNI_SAMPLING.finditer(text))
-    by_job: dict[str, list[tuple[dict, str]]] = {}
+    by_job: Served = {}
     for index, mark in enumerate(marks):
         end = marks[index + 1].start() if index + 1 < len(marks) else len(text)
         span = text[mark.end() : end]
         jobs, outputs = _OMNI_PERSISTED.findall(span), _OMNI_OUTPUT.findall(span)
-        if len(jobs) == len(outputs) == 1:
-            fields = dict(zip(_OMNI_FIELDS, (*mark.groups(), *outputs[0]), strict=True))
-            by_job.setdefault(jobs[0], []).append((fields, span))
+        encoded = len(_OMNI_ENGINE_ENCODED.findall(span))
+        if len(jobs) != 1 or (len(outputs), encoded) not in {(1, 0), (0, 1)}:
+            continue
+        fields = dict(zip(_OMNI_SAMPLED, mark.groups(), strict=True))
+        if outputs:
+            fields.update(zip(_OMNI_SHAPE, outputs[0], strict=True))
+        by_job.setdefault(jobs[0], []).append((fields, span, () if outputs else _OMNI_SHAPE))
     return by_job
 
 
 def _requests(
-    by_job: Mapping[str, list[tuple[dict, str]]],
+    by_job: Served,
     plan_fields: Mapping[str, str],
     generation: Mapping[str, Any],
     records: list[dict],
@@ -346,8 +361,9 @@ def _requests(
             continue
         matches = by_job.get(record["job_id"], [])
         found = len(matches) == 1
-        fields, region = matches[0] if found else ({}, "")
-        expected = {**declared, "seed": record.get("seed")}
+        fields, region, unshown = matches[0] if found else ({}, "", ())
+        planned = {**declared, "seed": record.get("seed")}
+        expected = {name: value for name, value in planned.items() if name not in unshown}
         parameters = {name: _number(fields[name]) for name in expected if name in fields}
         progress = [(int(step), int(total)) for step, total in _PROGRESS.findall(region)]
         denoise = {
@@ -376,7 +392,7 @@ def _requests(
                         found and parameters == expected,
                         parameters or None,
                         expected,
-                        "the engine ran the declared shape, seed and schedule",
+                        "the shape, seed and schedule the log shows are the declared ones",
                     ),
                     _check(
                         "request.denoise_steps",

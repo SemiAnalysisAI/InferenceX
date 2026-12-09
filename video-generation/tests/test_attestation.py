@@ -299,6 +299,29 @@ def test_vllm_omni_log_attests_the_work_it_shows_and_lists_what_it_cannot(
     assert "203.0.113.1" not in json.dumps(document) and "/model" not in json.dumps(document)
 
 
+def test_vllm_omni_log_without_an_output_shape_attests_the_rest(tmp_path):
+    source, plan, records = OMNI_H3
+    log = tmp_path / "server.out"
+    # The nightly server, whose engine encodes the clip, logs this line in place of the shape.
+    nightly = re.sub(
+        r"Video response encoding route selected: .*",
+        "Video response received pre-encoded MP4 bytes: 0.00 ms",
+        source.read_text(encoding="utf-8"),
+    )
+    log.write_text(nightly, encoding="utf-8")
+
+    document = attest("vllm-omni", log, plan, records, "bf16")
+
+    assert (document["valid"], _failed(document)) == (True, set())
+    assert "output_shape" in document["server"]["declared_only"]
+    assert [
+        check["expected"]
+        for request in document["requests"]
+        for check in request["checks"]
+        if check["name"] == "request.parameters"
+    ] == 2 * [{"steps": 49, "guidance": None, "guidance_2": None, "seed": 11}]
+
+
 def _overlap(text):
     first, second = re.findall(r"^.*Video sampling params.*\n", text, re.M)
     return text.replace(second, "").replace(first, first + second)
