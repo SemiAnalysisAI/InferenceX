@@ -7,16 +7,18 @@ raises ``ArtifactError``; warnings stay warnings.
 from __future__ import annotations
 
 import fnmatch
+import json
 import os
 import re
 import shutil
 import sys
 import tarfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from infx.launch import proc
+from infx.results.power.common import _write_json_atomic
 from infx.results.result_filename import point_filename
 
 if TYPE_CHECKING:
@@ -129,6 +131,20 @@ def copy_agentic_results(source_dir: Path, workspace: Path, result_filename: str
     _say(f"Copied {len(files)} agentic result file(s)")
 
 
+def stamp_rows(paths: Iterable[Path], fields: Mapping[str, object]) -> None:
+    """Merge ``fields`` into each JSON result row in ``paths``, replacing it atomically.
+
+    A row that cannot be updated only warns, and keeps its previous content.
+    """
+    for path in paths:
+        try:
+            row = json.loads(path.read_text())
+            row.update(fields)
+            _write_json_atomic(path, row)
+        except (OSError, ValueError, AttributeError) as error:
+            _warn(f"WARNING: could not update {path}: {error}")
+
+
 def copy_al_gate_result(logs_dir: Path, workspace: Path, result_filename: str) -> None:
     """Copy an eval's acceptance gate verdict when the job ran one; a failed copy only warns.
 
@@ -179,8 +195,9 @@ def collect_agentic_power_results(
 ) -> int:
     """Stage the AgentX power audit inputs and run the power adapter for every concurrency.
 
-    ``power/native-job-status.txt`` records the job's final ``status`` for the audit, and
-    only a successful job passes. With ``require_power`` a concurrency without a valid power
+    A power package gets ``native-job-status.txt``, the job's final ``status`` for the audit;
+    a job that left none gets no package, so its audit reads ``power_artifacts_missing``.
+    Only a successful job passes. With ``require_power`` a concurrency without a valid power
     window fails, and with ``expected_cpu`` one without a valid CPU leg fails too.
     Every step runs; returns the last failing step's code.
     """
@@ -188,8 +205,8 @@ def collect_agentic_power_results(
         return 1
     logs_dir, workspace = logs_dir.resolve(), workspace.resolve()
     power_dir = logs_dir / "power"
-    power_dir.mkdir(parents=True, exist_ok=True)
-    (power_dir / "native-job-status.txt").write_text(f"{job_id}|{status.raw}\n")
+    if power_dir.is_dir():
+        (power_dir / "native-job-status.txt").write_text(f"{job_id}|{status.raw}\n")
     rc = 0 if status.succeeded else 1
 
     try:
