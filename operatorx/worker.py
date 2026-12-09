@@ -36,6 +36,18 @@ def _is_oom(e: BaseException) -> bool:
     return any(s in str(e).lower() for s in ("out of memory", "hiperroroutofmemory"))
 
 
+def _tensors(spec, args: dict, device, group: int) -> dict:
+    """spec.data under torch's fp32 default: an implementation may ask for the tensors while it
+    has another default set (vLLM builds layers under bf16), and a draw made in that type differs."""
+    import torch
+    default = torch.get_default_dtype()
+    torch.set_default_dtype(torch.float32)
+    try:
+        return spec.data(args, device, group)
+    finally:
+        torch.set_default_dtype(default)
+
+
 def run_case(op: Op, impl, platform) -> dict:
     """One case's row. The reference data is made when the implementation asks for it (data());
     a row whose implementation never asked is not checked."""
@@ -52,7 +64,7 @@ def run_case(op: Op, impl, platform) -> dict:
         def data() -> dict:
             if not made:
                 try:
-                    made.update(spec.data(args, device, group))
+                    made.update(_tensors(spec, args, device, group))
                 except NotImplementedError as e:
                     raise UnsupportedOpError(f"no reference data for these args: {e}") from e
             return dict(made)
@@ -65,7 +77,7 @@ def run_case(op: Op, impl, platform) -> dict:
             began = time.perf_counter()
             if runnable.reset is not None:
                 runnable.reset()
-            verdict = check.check(op, spec.data(args, device, group), runnable.call())
+            verdict = check.check(op, _tensors(spec, args, device, group), runnable.call())
             verdict["seconds"] = round(time.perf_counter() - began, 3)  # the tensors made again, the reference
             row["metrics"]["check"] = verdict
             if not verdict["ok"]:
