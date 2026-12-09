@@ -641,6 +641,32 @@ class TestWindowAndResultGates:
             for failure in sidecar["failures"]
         )
 
+    @pytest.mark.parametrize(
+        "wall, duration, clock_ok",
+        [
+            # 30 s window: the 0.5 s floor applies.
+            (30.0, 29.55, True),
+            (30.0, 29.45, False),
+            # 60 s window: 1% of the duration (0.59 s) exceeds the floor.
+            (60.0, 59.45, True),
+            (60.0, 59.35, False),
+        ],
+    )
+    def test_window_clock_tolerance(self, tmp_path, wall, duration, clock_ok):
+        end = WINDOW_START + wall
+        pkg = build_package(
+            tmp_path, bench_extra={"benchmark_end_time_unix": end, "duration": duration}
+        )
+        window_path = pkg.windows_dir / f"{RESULT_STEM}.json"
+        window = json.loads(window_path.read_text())
+        window.update(benchmark_end_time_unix=end, duration=duration)
+        window_path.write_text(json.dumps(window))
+        pkg.run()
+        sidecar = pkg.sidecar()
+        assert ("benchmark_duration_mismatch" in sidecar["reasons"]) is not clock_ok
+        clock_failures = [f for f in sidecar["failures"] if "measurement_window_clock_mismatch" in f]
+        assert bool(clock_failures) is not clock_ok
+
     def test_workspace_copy_content_mismatch_rejected(self, tmp_path):
         pkg = build_package(tmp_path)
         tampered = dict(BENCH_FIELDS, completed=9)
