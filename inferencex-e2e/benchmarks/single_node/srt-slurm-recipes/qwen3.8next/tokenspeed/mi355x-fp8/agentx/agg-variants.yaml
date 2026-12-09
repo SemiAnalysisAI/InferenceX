@@ -93,6 +93,7 @@ base:
     env:
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'tokenspeed:'
       KV_OFFLOADING: dram
+      KV_OFFLOAD_DRAM_SIZE: '200GB'
 
 # The decode monokernel is not enabled at any point: it runs MXFP4 or BF16 routed experts
 # and per-channel FP8 projections, and this checkpoint's experts and projections are
@@ -194,3 +195,4 @@ override_tp1_c108:
   benchmark:
     env:
       CONC: '108'
+      KV_OFFLOAD_DRAM_SIZE: '300GB'
