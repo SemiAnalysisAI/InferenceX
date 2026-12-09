@@ -280,7 +280,8 @@ def agentic_client_env(
     targets = dict(srt.volume_mounts)
     for volume, target, _ in _lane_volumes(srt, lane, request):
         targets[volume] = target or str(volume_path(cluster, volume))
-    env = {"RESULT_DIR": lane.agentic_result_dir}
+    # The power-window writer accepts results only below srt-slurm's log root, mounted at /logs.
+    env = {"RESULT_DIR": "/logs/agentic"}
     for name, (volumes, unmounted) in _CLIENT_CACHES.items():
         env[name] = next((targets[volume] for volume in volumes if volume in targets), unmounted)
     return env
@@ -313,8 +314,7 @@ def binder_inputs(
     GPU power is the DCGM block on the cluster's ``power-exporter-port`` where it declares one,
     else the cluster's own GPU exporter. The CPU source is the cluster's CPU exporter when the
     point selected cpu-power. The client marks power windows exactly when the launcher collects
-    the point's AgentX power, and fails invalid power when the workflow or the lane's power rule
-    requires it.
+    the point's AgentX power, and fails invalid power when the workflow requires it.
     """
     gpu_power: GpuPower | None = None
     if decision.dcgm:
@@ -328,8 +328,8 @@ def binder_inputs(
         {
             **agentic_client_env(cluster, srt, lane, request),
             "IS_MULTINODE": str(request.is_multinode).lower(),
-            "ENABLE_AGENTX_POWER": "1" if decision.agentx or decision.adapter else "0",
-            "REQUIRE_POWER": "1" if decision.require or request.require_power else "0",
+            "ENABLE_AGENTX_POWER": "1" if decision.agentx else "0",
+            "REQUIRE_POWER": "1" if request.require_power else "0",
         },
     )
 
@@ -340,8 +340,12 @@ def write_lane_config(
     checkout: Checkout,
     power: PowerDecision,
     model_paths: dict[str, str],
+    frontend_image: str | None = None,
 ) -> None:
-    """Stage a multi-node job's images, create its mounts, and write its srtslurm.yaml."""
+    """Stage a multi-node job's images, create its mounts, and write its srtslurm.yaml.
+
+    ``frontend_image`` is the image of its own the recipe's frontend runs in, if any.
+    """
     backend, request = run.backend, run.request
     container = backend.stage_image(
         request.image, framework=request.framework, model_prefix=request.model_prefix
@@ -355,6 +359,8 @@ def write_lane_config(
     if request.framework == "tilert":
         prefill_image = request.env["PREFILL_IMAGE"]
         containers[prefill_image] = backend.stage_image(prefill_image).reference
+    if frontend_image and frontend_image != request.image:
+        containers[frontend_image] = backend.stage_image(frontend_image).reference
     if power.dcgm:
         image, reference = stage_gpu_exporter(run)
         containers["dcgm-exporter"] = reference

@@ -34,6 +34,8 @@ a deployment that must stay separately selectable, copy the row under a distinct
 key with its own recipe. A new model, engine API, topology, or model-view
 format needs maintainer adapter validation before it can be a recipe-only
 contribution.
+A workload change adds the next `release-v<N>` set, or a new spec file when it changes the
+model or a generation parameter ([specs/README.md](specs/README.md)).
 
 ## 2. Change the recipe and config row
 
@@ -42,12 +44,16 @@ the Python client. Keep the native serve and client entrypoints and the telemetr
 binding.
 
 - Put the complete engine command after the `--` in `services[].args`.
-- Put nonsecret process settings in `services[].env` or the recipe-wide
-  `environment`. [Native video delivery](../inferencex-e2e/docs/video-generation.md)
+- Put nonsecret process settings in `services[].env`.
+  [Native video delivery](../inferencex-e2e/docs/video-generation.md)
   lists the placeholders the binder substitutes and the names it rejects.
 - Set `services[].env.VIDEO_RUNTIME_REVISION` to the engine's 40-character commit.
   The binder rejects any other value, and the server records it as the engine
   revision.
+- Set only the keys `_RECIPE_KEYS` in
+  [`video.py`](../inferencex-e2e/infx/srt_slurm/video.py) lists, on the one `video-server`
+  service; the binder rejects any other key, so a recipe cannot change the image, the node
+  pool or the srun options.
 - Pin the image by SHA256 digest, and use its real interpreter and architecture.
   Each row's current image is in its master config entry.
 

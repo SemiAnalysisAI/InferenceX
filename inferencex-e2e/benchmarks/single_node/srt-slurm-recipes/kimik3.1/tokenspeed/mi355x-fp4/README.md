@@ -43,10 +43,10 @@ let prefill and decode share an iteration. The caps keep decode batches small
 and the intervals keep prefill from interrupting decode; both lower TPOT at the
 cost of time to first token.
 
-The recipe installs the November 24 TokenSpeed, kernel, kernel-amd and engine
-wheels by release URL and SHA256, `tokenspeed-scheduler` `0.1.58` from PyPI,
-and `tokenspeed-smg` `1.16.0.post20261121`, the gateway that TokenSpeed
-revision pins. On gfx950 the November 24 kernels run each MoE layer's
+`agentic.yaml` installs the December 2 TokenSpeed, kernel, kernel-amd and
+engine wheels by release URL and SHA256, `tokenspeed-scheduler` `0.1.58` from
+PyPI, and `tokenspeed-smg` `1.16.0.post20261121`, the gateway that TokenSpeed
+revision pins. On gfx950 the December 2 kernels run each MoE layer's
 post-attention work as one launch in decode steps that hold one request. The
 runner image, pinned by digest in the master config,
 provides ROCm torch; `tokenspeed-nightly-rocm.sh` installs the pinned packages
@@ -69,3 +69,27 @@ synthetic length is itself the rejection method, the connector also removes the
 speculative-sampling and block-verification settings. Eval runs keep the
 recipe's real verification: the triton sampler with speculative sampling and
 block verification.
+
+## DFlash
+
+The `agentic-dflash.yaml` recipe backs the
+`kimik3.1-fp4-mi355x-tokenspeed-agentic-dflash` matrix with the same worker,
+KV cache, context, Host L2 and per-concurrency caps and intervals as
+`agentic.yaml`. The draft is `RadixArk/Kimi-K3.1-Dflash2-Preview-v2` at
+revision `b5459bb8`, the revision of the committed DFlash2 v2 golden curve: a
+five-layer MLA stack attended through TokenSpeed's MLA drafter backend and
+served as it ships, in BF16. It proposes five tokens per step, seven at
+concurrency 1 and 4 and four at concurrency 32. The memory fraction is 0.92,
+and 0.95 at concurrency 1 and 4, which run without Host L2.
+
+The recipe installs the December 5 TokenSpeed, kernel, kernel-amd and engine
+wheels by release URL and SHA256, the first nightly that serves the v2 draft on
+gfx950 (lightseekorg/tokenspeed PR 4203), `tokenspeed-scheduler` `0.1.58` from
+PyPI, and `tokenspeed-smg` `1.16.0.post20261204`, the gateway that TokenSpeed
+revision pins.
+
+For synthetic throughput, the golden-AL connector derives acceptance from the
+DFlash2 v2 curve (block verification) at each override's draft count and, as
+for DSpark, selects the greedy sampler and removes the speculative-sampling and
+block-verification settings. Eval runs verify for real with the triton sampler,
+speculative sampling and block verification.

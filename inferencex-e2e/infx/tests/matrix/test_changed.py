@@ -77,7 +77,7 @@ def test_keys_with_changed_recipes_or_points_are_listed(tmp_path, monkeypatch, c
         "same": fixed_seq_entry("stable.yaml", [8]),
         "video": video_entry(),
         "unbound": video_entry(UNBOUND_RECIPE),
-    }, single_node_fragment(4, **{"max-running-requests": 16}), video_fragment(**{"max-running-requests": "7"}))  # fmt: skip
+    }, single_node_fragment(4, **{"max-running-requests": 16}), video_fragment(**{"warmup-num-frames": "7"}))  # fmt: skip
     (project / RECIPES / UNBOUND_RECIPE).write_text(yaml.safe_dump(video_fragment()))
     monkeypatch.chdir(project)
 
@@ -124,10 +124,13 @@ def write_fixed(root: Path, master: dict, edited: dict) -> None:
     (root / RECIPES / "edited.yaml").write_text(yaml.safe_dump(edited))
 
 
-def fixed_project(root: Path, master: dict = BASE_MASTER, **recipes: dict) -> None:
+def fixed_project(
+    root: Path, master: dict = BASE_MASTER, repository: Path | None = None, **recipes: dict
+) -> None:
     """A project of fixed-sequence keys with the real generator and extra ``recipes``, tagged ``base``."""
+    repository = repository or root
     shutil.copytree(ROOT / "infx", root / "infx", ignore=shutil.ignore_patterns("__pycache__"))
-    (root / RECIPES).mkdir(parents=True)
+    (root / RECIPES).mkdir(parents=True, exist_ok=True)
     write_shared_blocks(root)
     (root / ".gitignore").write_text("__pycache__/\n")
     (root / "configs/amd-master.yaml").write_text("{}\n")
@@ -140,12 +143,12 @@ def fixed_project(root: Path, master: dict = BASE_MASTER, **recipes: dict) -> No
     for name, recipe in recipes.items():
         (root / RECIPES / f"{name}.yaml").write_text(yaml.safe_dump(recipe))
     write_fixed(root, master, single_node_fragment(4))
-    git(root, "init", "-q")
-    git(root, "config", "user.name", "Test")
-    git(root, "config", "user.email", "test@example.com")
-    git(root, "add", ".")
-    git(root, "commit", "-qm", "base")
-    git(root, "tag", "base")
+    git(repository, "init", "-q")
+    git(repository, "config", "user.name", "Test")
+    git(repository, "config", "user.email", "test@example.com")
+    git(repository, "add", ".")
+    git(repository, "commit", "-qm", "base")
+    git(repository, "tag", "base")
 
 
 def changes(report: dict) -> list[tuple]:
@@ -202,6 +205,73 @@ def test_a_base_with_the_same_code_and_recipes_still_reports_every_difference(tm
     untracked = run_from(tmp_path, "--base", "HEAD")
     assert untracked.returncode == 1
     assert "HEAD could not generate its matrix" in untracked.stderr
+
+
+BINDER = "infx/srt_slurm/generate.py"
+WARMED = {"warmup-num-frames": "7"}
+RENDERS = """
+_bind = bound_variant
+def bound_variant(*args, **inputs):
+    name, recipe = _bind(*args, **inputs)
+    return name, {**recipe, "warm": True} if "warmup-num-frames" in str(recipe) else recipe
+"""
+REFUSES = """
+_bind = bound_variant
+def bound_variant(*args, **inputs):
+    name, recipe = _bind(*args, **inputs)
+    if "warmup-num-frames" in str(recipe):
+        raise ValueError("warmup-num-frames is retired")
+    return name, recipe
+"""
+
+
+@pytest.mark.parametrize(
+    ("head_binder", "head_arguments"),
+    [pytest.param(RENDERS, WARMED, id="renders"), pytest.param(REFUSES, {}, id="refuses")],
+)
+def test_base_recipes_are_fingerprinted_by_the_bases_own_binder(
+    tmp_path, head_binder, head_arguments
+):
+    project = tmp_path / "inferencex-e2e"
+    master = {
+        "same": fixed_seq_entry("stable.yaml", [8]),
+        "tuned": fixed_seq_entry("tuned.yaml", [2]),
+        "clip": video_entry(),
+    }
+    write_video_specs(tmp_path)
+    (project / RECIPES / "video").mkdir(parents=True)
+    (project / RECIPES / VIDEO_RECIPE).write_text(yaml.safe_dump(video_fragment(**WARMED)))
+    fixed_project(project, master, tmp_path, tuned=single_node_fragment(4, **WARMED))
+
+    with (project / BINDER).open("a") as binder:
+        binder.write(head_binder)
+    (project / RECIPES / "tuned.yaml").write_text(
+        yaml.safe_dump(single_node_fragment(4, **head_arguments))
+    )
+    (project / RECIPES / VIDEO_RECIPE).write_text(yaml.safe_dump(video_fragment(**head_arguments)))
+    report = json.loads(run_from(project, "--base", "base", "--json").stdout)
+
+    assert changes(report) == [("clip", 1, 1, [1], [1]), ("tuned", 1, 1, [2], [2])]
+    assert report["errors"] == []
+
+
+def test_a_base_row_the_bases_own_binder_refuses_is_reported_at_the_base(tmp_path):
+    master = {"tuned": fixed_seq_entry("tuned.yaml", [2])}
+    fixed_project(tmp_path, master, tuned=single_node_fragment(4, **WARMED))
+    binder = tmp_path / BINDER
+    released = binder.read_text()
+    binder.write_text(released + REFUSES)
+    git(tmp_path, "commit", "-qam", "refuse")
+    git(tmp_path, "tag", "-f", "base")
+
+    binder.write_text(released)
+    report = json.loads(run_from(tmp_path, "--base", "base", "--json").stdout)
+
+    assert changes(report) == [("tuned", 1, 1, [2], [2])]
+    assert report["errors"] == [{
+        "config-key": "tuned", "revision": "base",
+        "error": f"{RECIPES}/tuned.yaml (dsr1_1024_128 conc 2): warmup-num-frames is retired",
+    }]  # fmt: skip
 
 
 def test_only_keys_whose_entry_changed_run_the_bases_generator(tmp_path, monkeypatch, capsys):

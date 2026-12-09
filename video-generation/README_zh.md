@@ -2,26 +2,22 @@
 
 [English](README.md) | **中文**
 
-本目录是 `video-generation` 基准场景的客户端与服务端：MiniMax-H3 或 Wan2.2-T2V-A14B
-由一个 diffusion 引擎在单节点上提供服务，选定的冻结 YAML 工作负载每次只发送一个请求，每段生成的视频都会被解码并校验，每个单元的
+本目录是 `video-generation` 基准场景的客户端与服务端：MiniMax-H3 由一个
+diffusion 引擎在单节点上提供服务，选定的冻结 YAML 工作负载按每个配置的并发度发送，每段生成的视频都会被解码并校验，每个单元的
 测量窗口会发布给 srt-slurm 的原生 GPU 功耗遥测。
 
 调度与结果由 InferenceX 负责。`inferencex-e2e/configs/nvidia-master.yaml`
 与 `amd-master.yaml` 声明部署（`h3-bf16-<sku>-<engine>-video`），`infx.matrix` 根据
 `perf-changelog.yaml` 生成计划，`run-sweep.yml` 通过 `benchmark-tmpl.yml`
 运行 `video` 桶，`python -m infx.launch run` 走 `srt-video` 路径：
-`benchmarks/single_node/srt-slurm-recipes/<model>/` 下的 SKU 配方通过
+`benchmarks/single_node/srt-slurm-recipes/h3/` 下的 SKU 配方通过
 `python3 -m infx.bench video serve` 把引擎作为 generic service 启动，
 并以 `benchmark.type: custom` 运行 `python3 -m infx.bench video client`。
-本目录以 `/video-package` 挂载进任务。master 配置中的每个 `*-video` 条目都写明
-所用的 spec 与集合。产物身份、复用校验与合并后发布见
+本目录以 `/video-package` 挂载进任务。H100、H200、B200 与 MI355X 选用
+`h3-v2.yaml/release-v2`，在 C1 测量 20 个不同 prompt。Wan2.2 部署选用
+`wan22-v2.yaml/release-v1`，以 1280×720 运行同一组 prompt 和 seed。
+产物身份、复用校验与合并后发布见
 [原生视频交付](../inferencex-e2e/docs/video-generation.md)。
-
-## VideoGenX 标准
-
-[`STANDARD.md`](STANDARD.md)（英文）写明结果计入 VideoGenX v0.1 须满足的规则、
-BF16 和 FP8 两个精度档的范围，以及 `main` 上的代码目前检查到哪一步。新增或修改部署的步骤见
-[`SUBMITTING.md`](SUBMITTING.md)（英文）。
 
 ## 入口
 
@@ -45,12 +41,12 @@ BF16 和 FP8 两个精度档的范围，以及 `main` 上的代码目前检查�
 参考生成与服务延迟测试分开，跨引擎质量仍为未评估。
 
 [`specs/h3-v2.yaml`](specs/h3-v2.yaml) 提供独立的 H3 5 秒、20 个不同
-prompt 合同，集合选择器为 `release-v1`。请求使用 49 次去噪更新，预期输出
+prompt 合同，集合选择器为 `release-v1` 和 `release-v2`；`release-v2` 是与
+`wan22-v2.yaml` 共用的长 prompt 集合。两者都使用 49 次去噪更新，预期输出
 124 帧，warmup prompt 与测量集不重叠。runner 按引擎发送显式 H.264 参数，
 并把编码策略计入计划哈希。媒体解码验证可观察的流属性，并从 x264 的 SEI
 头读取 CRF 和 preset 固定的参数加以核对。计划只能使用这项检查能核对的
-preset。实际编码器实现和跨引擎质量仍需单独证据。比较器将跨引擎质量标为未评估；
-同实现数值检查则要求封存的镜像、启动命令、环境、GPU 和算法身份一致。
+preset。实际编码器实现和跨引擎质量仍需单独证据。
 
 ## 参考 PSNR
 
@@ -70,7 +66,8 @@ python -m evaluator.cli score-quality <artifact-id>=<bundle.zip|dir> ... \
 只有记录的 prompt、seed、模型与生成参数都与描述文件一致时才评分，随后由
 `compare_media` 比较全部解码帧。其余视频列在 `unscored` 中并注明原因：
 `invalid_candidate`、`checksum_mismatch`、`no_reference`，或 `settings_mismatch`
-及不一致的字段。无法读取的 bundle 列在 `unreadable` 中，其余 bundle 照常评分。
+及不一致的字段。描述文件只覆盖 `h3-v2.yaml` 的 `release-v1`，因此 `release-v2`
+与 Wan2.2 的视频都会标为 `no_reference`。无法读取的 bundle 列在 `unreadable` 中，其余 bundle 照常评分。
 每个部署只取不晚于该 attempt 的最新 bundle。`h3-quality-<run>-<attempt>` 产物包含 `quality.json`、描述文件
 副本和 `SHA256SUMS`。PSNR 只衡量相对单一参考实现的技术保真度，因此
 `quality_status` 仍为 `unjudged`。如需为较早的运行补算，按其 `run_id` 与

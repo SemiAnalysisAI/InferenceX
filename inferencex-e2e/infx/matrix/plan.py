@@ -9,7 +9,7 @@ from contextlib import ExitStack
 from infx import yamlio
 from infx.config import MASTER_CONFIGS, RUNNER_CONFIG, git_path_at_ref
 
-from .fingerprint import recipe_fingerprint
+from .fingerprint import check_kv_offload_pools, recipe_fingerprint
 from .generate import (
     SCENARIO_TYPES,
     EvalMode,
@@ -517,6 +517,8 @@ def build_plan(
             node_type = "multi_node" if result.get("prefill") is not None else "single_node"
             if result.get("scenario-type") == "agentic-coding":
                 scenario = "agentic"
+                if result.get("srt-recipe"):
+                    check_kv_offload_pools(result, root)
             elif result.get("scenario-type") == "video-generation":
                 scenario = "video"
             else:
