@@ -36,6 +36,35 @@ _BASE_ENV_VARS = (
 )
 
 
+_ROLE_GPU_ENV = {"prefill": "PREFILL_GPUS", "decode": "DECODE_GPUS", "agg": "AGGREGATE_GPUS"}
+
+
+def manifest_role_env(env: Mapping[str, str]) -> dict[str, str]:
+    """The power manifest's role GPU counts as ``build_result`` env, when it plans the env's roles.
+
+    Placement is the topology, so per-GPU throughput divides by the GPUs the power metrics
+    integrate. The manifest must come from the pinned producer, match the GPUs the run
+    sampled, and be this result's own package (``planned_role_gpus``). Otherwise, or with
+    other roles planned, the env counts stand.
+    """
+    try:
+        from .power.multinode import planned_role_gpus
+
+        planned = planned_role_gpus(
+            Path(env.get("POWER_ARTIFACT_DIR", "LOGS/power")),
+            Path(env.get("POWER_RESULT_ROOT", "LOGS")),
+            Path(f"{env['RESULT_FILENAME']}.json"),
+            env.get("POWER_PRODUCER_SHA"),
+        )
+        declared = {role for role, name in _ROLE_GPU_ENV.items() if int(env.get(name, "0")) > 0}
+    except Exception:  # noqa: BLE001
+        # The row is written whatever the manifest holds; aggregate_power_result judges power.
+        return {}
+    if planned is None or set(planned) != declared:
+        return {}
+    return {_ROLE_GPU_ENV[role]: str(count) for role, count in planned.items()}
+
+
 def require_environment(env: Mapping[str, str], names: Iterable[str]) -> None:
     """Reject missing values in declaration order; empty strings remain present."""
     missing = [name for name in names if env.get(name) is None]
@@ -266,8 +295,13 @@ def aggregate_power_result(
     env: Mapping[str, str],
     bench_path: Path,
     agg_path: Path,
+    declared_gpus: Mapping[str, int] | None = None,
 ) -> int:
-    """Enrich a written result from retained native telemetry."""
+    """Enrich a written result from retained native telemetry.
+
+    ``env`` carries the GPU counts the result divides by; ``declared_gpus``, when the result
+    took them from the manifest instead, are the role counts the job declared.
+    """
     require_power = _required_power(env)
     validation_path = Path(f"power_validation_{env['RESULT_FILENAME']}.json")
     source = Path(env.get("POWER_ARTIFACT_DIR", "LOGS/power"))
@@ -290,6 +324,7 @@ def aggregate_power_result(
             expected_cpu=env.get("CPU_POWER") == "1",
             validation_result=validation_path,
             require_power=require_power,
+            declared_gpus=declared_gpus,
         )
     except Exception as exc:  # noqa: BLE001
         print(f"[process_result] power aggregation failed: {exc}", file=sys.stderr)
@@ -335,7 +370,10 @@ def process_result(env: Mapping[str, str]) -> int:
     with open(bench_path) as f:
         benchmark = json.load(f)
     require_power = _required_power(env)
-    data = build_result(benchmark, env)
+    is_multinode = env.get("IS_MULTINODE", "false").lower() == "true"
+    placement = manifest_role_env(env) if is_multinode else {}
+    row_env = {**env, **placement}
+    data = build_result(benchmark, row_env)
     data["require_power"] = require_power
     if (attempt := run_attempt(env)) is not None:
         data["run_attempt"] = attempt
@@ -344,7 +382,12 @@ def process_result(env: Mapping[str, str]) -> int:
         json.dump(data, f, indent=2)
     status = 0
     if data["is_multinode"] or env.get("POWER_PRODUCER_SHA"):
-        status = aggregate_power_result(env, bench_path, agg_path)
+        declared_gpus = (
+            {role: int(env.get(name, "0")) for role, name in _ROLE_GPU_ENV.items()}
+            if placement
+            else None
+        )
+        status = aggregate_power_result(row_env, bench_path, agg_path, declared_gpus=declared_gpus)
         validation_path = Path(f"power_validation_{result_filename}.json")
         from .power.audit import audit_summary, power_missing
 
