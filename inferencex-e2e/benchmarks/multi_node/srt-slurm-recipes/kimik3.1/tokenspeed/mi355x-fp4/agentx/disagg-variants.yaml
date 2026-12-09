@@ -1,0 +1,262 @@
+schema: 2
+
+base:
+  name: kimik3.1-fp4-mi355x-tokenspeed-agentic-dspark-disagg
+  identity:
+    model:
+      revision: d9e99b0792a5e93b78ea9bea62a68167e36ddd9e
+    container: {}
+    frameworks:
+      tokenspeed: 0.1.1.post20261209
+      tokenspeed-kernel: 0.1.5.post20261209
+      tokenspeed-kernel-amd: 0.1.4.post20261209
+      tokenspeed-scheduler: 0.1.58
+      tokenspeed-engine: 0.1.1.post20261209
+  slurm:
+    time_limit: '08:00:00'
+  sbatch_directives:
+    mem: '0'
+  srun_options:
+    container-remap-root: ''
+    container-writable: ''
+    mem: '0'
+  container_mounts:
+    /dev/infiniband: /dev/infiniband
+  extra_mount:
+    # The image has no Ionic verbs provider; libibverbs loads the host's only through its driver entry.
+    - /usr/lib/x86_64-linux-gnu/libibverbs/libionic-rdmav34.so:/usr/lib/x86_64-linux-gnu/libibverbs/libionic-rdmav34.so:ro
+    - /etc/libibverbs.d/ionic.driver:/etc/libibverbs.d/ionic.driver:ro
+  resources:
+    gpu_type: mi355x
+    gpus_per_node: 8
+  observability:
+    enabled: false
+    tachometer:
+      enabled: false
+  # Up to two hours to load the 1.56 TB checkpoint, capture graphs and compile the first kernels.
+  health_check:
+    max_attempts: 720
+    interval_seconds: 10
+  frontend:
+    type: smg
+    enable_multiple_frontends: false
+    placement:
+      node: head
+    args:
+      reasoning-parser: passthrough
+      tool-call-parser: passthrough
+      prefill-policy: cache_aware
+      decode-policy: cache_aware
+      disable-circuit-breaker: true
+      disable-retries: true
+      disable-load-monitoring: true
+      tokenizer-cache-enable-l0: true
+      tokenizer-cache-enable-l1: true
+      log-level: warn
+      worker-startup-timeout-secs: 10800
+      health-failure-threshold: 1000
+      worker-wedge-secs: 600
+      worker-stall-secs: 60
+      # Sessions wait at the gateway for a decode slot instead of queueing on a decode engine.
+      pd-admission-wait-secs: 3600
+      queue-timeout-secs: 3600
+      request-timeout-secs: 3600
+  engine: tokenspeed
+  setup_script: tokenspeed-nightly-rocm.sh
+  environment:
+    TOKENSPEED_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-nightly-v0.1.1.post20261209/tokenspeed-0.1.1.post20261209-py3-none-any.whl#sha256=0c4502c5dad30a1c8603bb542afdbed27b04abfcd87a6aa8d0e762121f79f765
+    TOKENSPEED_KERNEL_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-kernel-nightly-v0.1.5.post20261209-rocm72/tokenspeed_kernel-0.1.5.post20261209-cp312-cp312-manylinux_2_28_x86_64.whl#sha256=c749447d67f8ea1e01d58f010eb01f24e1a777a9d5f26a45dd4dd566fad60d73
+    TOKENSPEED_KERNEL_AMD_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-kernel-amd-nightly-v0.1.4.post20261209/tokenspeed_kernel_amd-0.1.4.post20261209-py3-none-any.whl#sha256=8aa7b2b8133f5cf20db867661812615a5b580b55b3eb5aed767da7a2cf176db3
+    TOKENSPEED_SCHEDULER_VERSION: 0.1.58
+    TOKENSPEED_ENGINE_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-engine-v0.1.1.post20261209/tokenspeed_engine-0.1.1.post20261209-cp312-abi3-manylinux_2_28_x86_64.whl#sha256=f06ec0c59686cfd26d087236582b8c887fa2d4738ad6c3e4d7e6ab1a09926a9a
+  roles:
+    prefill:
+      nodes: 1
+      env: &worker_env
+        GPU_MAX_HW_QUEUES: '2'
+        PYTHONNOUSERSITE: '1'
+        HF_HOME: /hf_hub_cache
+        HF_HUB_CACHE: /hf_hub_cache/hub
+        HUGGINGFACE_HUB_CACHE: /hf_hub_cache/hub
+        # Pinned Host L2 comes from hipHostMalloc's GTT pool; registering pageable memory
+        # pins it page by page and can outlast the distributed startup timeout.
+        HSA_USERPTR_FOR_PAGED_MEM: '0'
+        # The MI355X nodes report MEC firmware 38, below the 177 that fixes the
+        # RCCL memory reclaim issue.
+        HSA_NO_SCRATCH_RECLAIM: '1'
+        NCCL_SOCKET_IFNAME: '@fabric.socket-ifname'
+        GLOO_SOCKET_IFNAME: '@fabric.socket-ifname'
+        # Mooncake registers the KV pools through the HCAs' GPU peer-memory path. A dma-buf
+        # registration counts them twice against KFD's memory limit, which the 0.88 and 0.95
+        # GPU memory fractions leave no room for.
+        MC_DISABLE_HIP: '1'
+        MOONCAKE_DISABLE_HIP_DMABUF: '1'
+        # A decode GPU's KV pool exceeds the HCAs' 64 GiB memory-region limit.
+        MC_MAX_MR_SIZE: '2147483648'
+        MC_GID_INDEX: '@fabric.rdma-gid-index'
+        MC_TE_METRIC: '1'
+        TOKENSPEED_DISAGGREGATION_BOOTSTRAP_TIMEOUT: '3600'
+        TOKENSPEED_DISAGGREGATION_WAITING_TIMEOUT: '3600'
+      args:
+        <<: &worker_args
+          served-model-name: moonshotai/Kimi-K3.1-Pro
+          revision: d9e99b0792a5e93b78ea9bea62a68167e36ddd9e
+          trust-remote-code: true
+          # The weights come from a local Hugging Face cache snapshot, where Transformers 5.12
+          # looks for the tokenizer's remote-code imports beside the blobs. Loading the tokenizer
+          # by repository at the pinned revision avoids that.
+          tokenizer: moonshotai/Kimi-K3.1-Pro
+          # Attention and MoE TP8; EP1 keeps every expert on every GPU.
+          attn-tp-size: 8
+          data-parallel-size: 1
+          ep-size: 1
+          pipeline-parallel-size: 1
+          moe-backend: auto
+          kv-cache-dtype: fp8
+          # The K3.1 precision policy's FP4 DSA indexer key cache.
+          dsa-index-k-format: mxfp4
+          language-model-only: true
+          max-model-len: 1048560
+          enable-prefix-caching: true
+          reasoning-parser: passthrough
+          drafter-attention-backend: mha
+          speculative-algorithm: DSPARK
+          speculative-draft-model-path: Inferact/Kimi-K3.1-Pro-DSpark
+          speculative-draft-model-revision: e4e6e6261e9f8b6d5f249f9627eb6b109d762d5f
+          # Drafts per step; the verify window adds the current token. Seven suit decode batches
+          # up to 16; c264 runs four.
+          speculative-num-steps: 7
+          speculative-num-draft-tokens: 8
+          speculative-eagle-topk: 1
+          # Real verification. The connector selects greedy sampling and the golden acceptance
+          # length for synthetic throughput.
+          sampling-backend: triton
+          enable-speculative-sampling: true
+          speculative-rejection-sample-method: block
+          distributed-timeout-seconds: 7200
+          disaggregation-transfer-backend: mooncake
+          disaggregation-ib-device: '@fabric.rdma-devices'
+          enable-metrics: true
+          metrics-host: 0.0.0.0
+        # Each GPU stores one eighth of every request's KV pages.
+        kv-parallel-size: 8
+        # The Iris MoE tail takes up to 16384 rows per step.
+        chunked-prefill-size: 16384
+        max-prefill-tokens: 16384
+        # Pads eager prefill steps to whole 2048-row Iris tiles, which fuse the next KDA projection.
+        enable-eager-prefill-padding: true
+        gpu-memory-utilization: 0.88
+        max-num-seqs: 8
+        # Host L2 per GPU; the eight GPUs' Host L2 must fit the node's GTT pool.
+        kvstore-size: 176
+        # Host L2 takes only the pages the GPU evicts, so the two tiers hold mostly different pages.
+        kvstore-write-policy: write_back
+        # About 16 times the 132 sessions each prefill node serves at c264, the most of any
+        # point; the default, 16 times max-num-seqs, is 128.
+        checkpoint-retention-requests: 2112
+        prefill-graph-capture-sizes: [256, 512, 1024, 1536, 2048, 3072]
+        prefill-graph-max-tokens: 3072
+        prefill-scheduling-policy: short-prefill-first
+        # A long prompt yields to waiting short ones every 4096 tokens.
+        prefill-chunk-yield-tokens: 4096
+        enable-state-checkpoint-in-forward: true
+    decode:
+      nodes: 1
+      env: *worker_env
+      args:
+        <<: *worker_args
+        chunked-prefill-size: 8192
+        max-prefill-tokens: 8192
+        gpu-memory-utilization: 0.95
+        disable-prefill-graph: true
+        disable-kvstore: true
+  benchmark:
+    placement:
+      node: head
+    env:
+      # Warmup can leave bytes unacknowledged past AIPerf's 30 s default.
+      AIPERF_HTTP_TCP_USER_TIMEOUT: '900000'
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'tokenspeed:'
+
+# Per point: the decode batch cap with a CUDA graph for each batch size, and extra slots for
+# requests whose KV is still arriving. Decode is plain TP8 at batch 1 to 4; at batch 16 and 96
+# it splits each request's KV over its eight GPUs, as prefill does.
+override_1p3d_c24:
+  roles:
+    decode:
+      nodes: 3
+      args:
+        max-num-seqs: 1
+        max-cudagraph-capture-size: 1
+        cudagraph-capture-sizes: [1]
+        disaggregation-decode-extra-slots: 7
+  benchmark:
+    env: &one_prefill_node_env
+      # Host L2 on the 8 prefill GPUs at kvstore-size 176, which TokenSpeed reads as decimal GB.
+      KV_OFFLOAD_DRAM_SIZE: '1408GB'
+
+override_1p3d_c32:
+  roles:
+    decode:
+      nodes: 3
+      args:
+        max-num-seqs: 2
+        max-cudagraph-capture-size: 2
+        cudagraph-capture-sizes: [1, 2]
+        disaggregation-decode-extra-slots: 6
+  benchmark:
+    env: *one_prefill_node_env
+
+override_1p3d_c48:
+  roles:
+    decode:
+      nodes: 3
+      args:
+        max-num-seqs: 4
+        max-cudagraph-capture-size: 4
+        cudagraph-capture-sizes: [1, 2, 3, 4]
+        disaggregation-decode-extra-slots: 4
+  benchmark:
+    env: *one_prefill_node_env
+
+override_1p2d_c64:
+  roles:
+    decode:
+      nodes: 2
+      args:
+        max-num-seqs: 16
+        max-cudagraph-capture-size: 16
+        cudagraph-capture-sizes: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+        disaggregation-decode-extra-slots: 4
+        kv-parallel-size: 8
+        # Decode attends each GPU's own KV shard.
+        decode-context-parallel-size: 8
+  benchmark:
+    env: *one_prefill_node_env
+
+override_2p3d_c264:
+  roles:
+    prefill:
+      nodes: 2
+      args:
+        <<: &four_drafts
+          # From decode batch 24 up, four drafts run 10 to 18% faster per user than seven.
+          speculative-num-steps: 4
+          speculative-num-draft-tokens: 5
+        # A request keeps its slot until decode has its KV, about two steps after it starts,
+        # so with 8 slots four in ten prefill steps ran short of 16384 tokens at c264.
+        max-num-seqs: 24
+    decode:
+      nodes: 3
+      args:
+        <<: *four_drafts
+        max-num-seqs: 96
+        max-cudagraph-capture-size: 96
+        cudagraph-capture-sizes: [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 34, 36, 38, 40, 42, 44, 46, 48, 56, 64, 72, 80, 88, 96]
+        disaggregation-decode-extra-slots: 8
+        kv-parallel-size: 8
+        decode-context-parallel-size: 8
+  benchmark:
+    env:
+      # Host L2 on the 16 prefill GPUs at kvstore-size 176, which TokenSpeed reads as decimal GB.
+      KV_OFFLOAD_DRAM_SIZE: '2816GB'
