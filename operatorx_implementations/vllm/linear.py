@@ -13,7 +13,7 @@ import sys
 import torch
 
 from operatorx.core import Op, UnsupportedOpError, lookup_versions
-from operatorx_implementations.vllm import ranks
+from operatorx_implementations.vllm import quantize, ranks
 from operatorx_implementations.vllm import engine
 
 PER_TENSOR, PER_TOKEN, PER_CHANNEL = [-1, -1], [1, -1], [-1, 1]
@@ -152,18 +152,6 @@ def _is_fault(e: BaseException) -> bool:
         s in msg for s in ("CUDA error", "HIP error", "illegal memory", "out of memory", "device-side assert"))
 
 
-def _fill(layer: torch.nn.Module) -> None:
-    for name, p in layer.named_parameters(recurse=False):
-        with torch.no_grad():
-            if p.dtype in (torch.float8_e4m3fn, torch.float8_e5m2, torch.float8_e4m3fnuz):
-                p.copy_((torch.randn(p.shape, device=p.device) * 0.5).to(p.dtype))
-            elif p.dtype in (torch.uint8, torch.int8, torch.int32):
-                p.copy_(torch.randint(0, 127, p.shape, device=p.device, dtype=p.dtype))
-            elif "scale" in name:
-                p.fill_(0.01)
-            else:
-                p.copy_((torch.randn(p.shape, device=p.device) * 0.02).to(p.dtype))
-
 
 def _kernel_names(layer) -> dict[str, str]:
     qm = layer.quant_method
@@ -210,10 +198,53 @@ def _load_dense(layer, tensors: dict) -> None:
             layer.bias.copy_(tensors["bias"])
 
 
-def _build_gemm(a: dict, data=None) -> dict:
+def _e2m1_packed(codes: torch.Tensor) -> torch.Tensor:
+    """e2m1 codes [N, K] (quantize.codes) as [N, K / 2] bytes: a nibble is sign << 3 | index into
+    the e2m1 values, the even element in the low nibble."""
+    v = codes.float()
+    index = torch.bucketize(v.abs(), torch.tensor(quantize.E2M1, device=v.device))
+    nibble = (index | ((v < 0).long() << 3)).to(torch.uint8)
+    return nibble[:, 0::2] | (nibble[:, 1::2] << 4)
+
+
+def _load_quantized(layer, tensors: dict, a: dict) -> None:
+    """The harness's weight, quantized as the op's b operand says, as the parameters the layer's
+    quantization method registered. Every scale multiplies its codes; a power-of-two scale kept in
+    a byte is log2(scale) + 127."""
+    d = a["b"]
+    if d.get("scale", {}).get("group") == PER_CHANNEL:  # the lists write a scale per output row this way
+        d = {**d, "scale": {**d["scale"], "group": [1, -1]}}
+    q = quantize.quantize(tensors["b"][:, _columns(layer)], d)
+    rows = q["codes"].shape[0]
+    with torch.no_grad():
+        for name, p in layer.named_parameters(recurse=False):
+            if name == "bias":
+                value = tensors["bias"]
+            elif name in ("weight", "weight_packed"):
+                value = _e2m1_packed(q["codes"]) if p.dtype == torch.uint8 else q["codes"]
+            elif name in ("weight_scale", "weight_scale_inv"):
+                value = q["scale"]
+                if p.dim() == 2 and p.shape[0] == rows != value.shape[0]:  # the layer keeps a scale per row
+                    value = value.repeat_interleave(rows // value.shape[0], 0)
+                if p.dtype in (torch.uint8, torch.float8_e8m0fnu):
+                    exponent = (torch.log2(value).round() + 127).clamp(0, 254).to(torch.uint8)
+                    p.data.view(torch.uint8).copy_(exponent.reshape(p.shape))
+                    continue
+                value = value.reshape(p.shape)
+            elif name == "weight_scale_2":
+                value = q["scale2"].reshape(p.shape)
+            elif name == "input_scale":
+                value = quantize.static_scale(tensors["a"], a["a"]).reshape(p.shape)
+            else:
+                raise LookupError(f"no loader for the {type(layer.quant_method).__name__} parameter {name!r}")
+            if value.shape != p.shape:
+                raise LookupError(f"{name} is {list(p.shape)} in the layer, {list(value.shape)} from the op's operand")
+            p.copy_(value.to(p.dtype))
+
+
+def _build_gemm(a: dict, data) -> dict:
     """Build the layer once per ladder: weights, quantization and kernel choice do not depend on M.
-    An unquantized layer takes the harness's weight (data()); a quantized one is filled with
-    random data of its own in the layer's stored format, and never asks for the harness's."""
+    The layer takes the harness's weight (data()), quantized here when the op names a format."""
     from vllm.model_executor.layers.linear import RowParallelLinear
     k, n = a["k"], a["n"]
     with ranks.together("build this layer"):
@@ -224,10 +255,10 @@ def _build_gemm(a: dict, data=None) -> dict:
         try:
             layer = RowParallelLinear(k, n, bias=bool(a.get("bias")), quant_config=qc, params_dtype=torch.bfloat16,
                                       reduce_results=True, prefix="model.layers.0.mlp.down_proj").to(device())
-            _fill(layer)
-            harness_data = data is not None and qc is None
-            if harness_data:
+            if qc is None:
                 _load_dense(layer, data())
+            else:
+                _load_quantized(layer, data(), a)
             loaded = _param_dtypes(layer)
             qm = layer.quant_method
             _reject_fallback(qc, qm)
@@ -242,10 +273,10 @@ def _build_gemm(a: dict, data=None) -> dict:
         kernels = _kernel_names(layer)
         if any(v.startswith("Emulation") for v in kernels.values()):
             raise UnsupportedOpError(f"vLLM has only an emulation kernel for {a} here: {kernels}")
-    return {"layer": layer, "qm": qm, "kernels": kernels, "loaded": loaded, "harness_data": harness_data}
+    return {"layer": layer, "qm": qm, "kernels": kernels, "loaded": loaded}
 
 
-def _prepare_gemm(op: Op, data=None) -> dict:
+def _prepare_gemm(op: Op, data) -> dict:
     a = op.args
     if a.get("activation") is not None:
         raise UnsupportedOpError(f"vllm linear has no fused activation; got {a['activation']!r}")
@@ -274,10 +305,7 @@ def _prepare_gemm(op: Op, data=None) -> dict:
     if "unsupported" in BUILT:
         raise UnsupportedOpError(BUILT["unsupported"])
     layer, qm, kernels, loaded = BUILT["layer"], BUILT["qm"], BUILT["kernels"], BUILT["loaded"]
-    if BUILT["harness_data"]:
-        x = data()["a"][:, _columns(layer)].to(device())
-    else:
-        x = torch.randn(m, layer.input_size_per_partition, device=device(), dtype=torch.bfloat16)
+    x = data()["a"][:, _columns(layer)].to(device())
     ctx = {"layer": layer, "x": x,
            "meta": {"vllm_quant_method": type(qm).__name__, "vllm_kernels": kernels,
                     "param_dtypes_loaded": loaded, "param_dtypes": _param_dtypes(layer),
@@ -317,7 +345,7 @@ def _load_dense_plain(layer, tensors: dict) -> None:
             layer.bias.copy_(tensors["bias"])
 
 
-def _prepare_fp32_out(op: Op, data=None) -> dict:
+def _prepare_fp32_out(op: Op, data) -> dict:
     a = op.args
     qa, qb = a["a"], a["b"]
     if "scale" in qa or "scale" in qb or qa["dtype"] != "bf16" or qb["dtype"] not in ("bf16", "fp32") \
@@ -328,10 +356,8 @@ def _prepare_fp32_out(op: Op, data=None) -> dict:
     engine.context(a.get("parallel"))
     layer = _TorchMM(a["k"], a["n"], getattr(torch, {"bf16": "bfloat16", "fp32": "float32"}[qb["dtype"]]),
                      bool(a.get("bias")))
-    x = torch.randn(a["m"], a["k"], device=device(), dtype=torch.bfloat16)
-    if data is not None:
-        _load_dense_plain(layer, data())
-        x = data()["a"].to(device())
+    _load_dense_plain(layer, data())
+    x = data()["a"].to(device())
     ctx = {"layer": layer, "x": x,
            "meta": {"vllm_quant_method": "torch.mm", "vllm_kernels": {},
                     "param_dtypes_loaded": _param_dtypes(layer), "param_dtypes": _param_dtypes(layer)}}

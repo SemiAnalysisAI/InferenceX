@@ -15,10 +15,23 @@ from operatorx.core import Op, UnsupportedOpError
 from operatorx_implementations.vllm import ranks
 from operatorx_implementations.vllm import engine
 from operatorx_implementations.vllm import linear as vllm_linear
-from operatorx_implementations.vllm.linear import (_ENV_KEYS, _fill, _is_fault, _launcher, device, sync,
-                                                  versions)
+from operatorx_implementations.vllm.linear import _ENV_KEYS, _is_fault, _launcher, device, sync, versions
 
 __all__ = ["_launcher", "versions"]
+
+
+def _fill(layer: torch.nn.Module) -> None:
+    """Random data in the layer's stored format (these layers do not take the harness's yet)."""
+    for name, p in layer.named_parameters(recurse=False):
+        with torch.no_grad():
+            if p.dtype in (torch.float8_e4m3fn, torch.float8_e5m2, torch.float8_e4m3fnuz):
+                p.copy_((torch.randn(p.shape, device=p.device) * 0.5).to(p.dtype))
+            elif p.dtype in (torch.uint8, torch.int8, torch.int32):
+                p.copy_(torch.randint(0, 127, p.shape, device=p.device, dtype=p.dtype))
+            elif "scale" in name:
+                p.fill_(0.01)
+            else:
+                p.copy_((torch.randn(p.shape, device=p.device) * 0.02).to(p.dtype))
 
 _DTYPES = {"bf16": torch.bfloat16, "fp32": torch.float32}
 _MAX_TOKENS = 65536  # the largest token count in the testlists
