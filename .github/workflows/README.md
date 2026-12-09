@@ -345,8 +345,10 @@ Reuse-Head-Sha: <PR head SHA>
 They name the run and attempt the PR's reuse request selected when its checks passed,
 and the head the PR merged at. Merge Ingest publishes only this pin. A reuse comment
 posted, edited or deleted after the merge and a change of write access change nothing.
-A later attempt of the run is never published. Merge Ingest fails unless the run is
-still completed at the pinned attempt. A squash commit without the trailers publishes
+Merge Ingest fails unless the run is still completed at the pinned attempt, and checks
+that again after downloading video results. The app repository downloads LLM and AgentX
+results by run ID later, so a rerun started before that download can still change them.
+A squash commit without the trailers publishes
 nothing, and Merge Ingest fails at "Require sweep reuse". Recover from either failure
 with the [ingest recovery command](../../.claude/commands/recover-failed-ingest.md).
 
