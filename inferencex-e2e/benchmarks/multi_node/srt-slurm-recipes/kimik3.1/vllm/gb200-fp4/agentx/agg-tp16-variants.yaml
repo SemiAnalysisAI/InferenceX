@@ -90,6 +90,8 @@ base:
     env:
       AIPERF_SERVER_METRICS_URLS: "http://localhost:8000/metrics"
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: "vllm:"
+      # 16 offloading ranks x 112742379520 bytes each.
+      KV_OFFLOAD_DRAM_SIZE: '1680GiB'
 
 override_tp16_c1:
   roles:

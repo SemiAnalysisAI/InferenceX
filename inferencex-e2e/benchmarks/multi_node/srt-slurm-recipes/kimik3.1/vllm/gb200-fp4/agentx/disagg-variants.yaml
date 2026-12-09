@@ -118,6 +118,8 @@ base:
       node: head
     env:
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: "vllm:"
+      # 16 offloading ranks x 112742379520 bytes each.
+      KV_OFFLOAD_DRAM_SIZE: '1680GiB'
       AIPERF_HTTP_TCP_USER_TIMEOUT: "900000"
 
 # Admission is 2x CONC on both roles; decode graphs capture max-num-seqs x (1 + 4 draft tokens).
