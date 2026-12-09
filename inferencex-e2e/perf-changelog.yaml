@@ -14141,7 +14141,7 @@
     - "New ep-disagg: PP4 x DEP8 prefill + DEP24 decode at concurrency 1024 (15 nodes, client on its own node) and DEP16 prefill + four TP8/DCP8 decode engines in DP with MegaMoE EP32 at 288 and 352 (12 nodes)."
     - "agg: TP16/DCP16 at concurrency 1 with 7 draft tokens (4 nodes)."
     - "Removed: dcp8-disagg 1P5D c104, hybrid 3P1D c448 (two variants) and 2P1D c256; the dep16-disagg and dep32-disagg configs are retired in the next entry."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5466
 
 - config-keys:
     - kimik3.1-fp4-gb300-dynamo-vllm-agentic-dspark-mooncake-dep16-disagg
@@ -14149,4 +14149,4 @@
   retired: true
   description:
     - "Retire the Kimi-K3.1-Pro GB300 Dynamo+vLLM dep16-disagg (c352) and dep32-disagg (c960) configs and delete their recipes; the ep-disagg points replace them."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5466
