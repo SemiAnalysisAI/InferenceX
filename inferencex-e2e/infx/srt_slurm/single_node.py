@@ -59,6 +59,16 @@ def parallelism_constraints(
             "pipeline-parallel-size": (args["pipeline-parallel-size"], 1),
         }
     if engine == "sglang":
+        # SGLang 1.0 sets attention DP with attn-dp-size (data-parallel-size now counts model
+        # replicas); before 1.0 it was enable-dp-attention with data-parallel-size.
+        attn_dp = args.get("attn-dp-size", args.get("attention-data-parallel-size"))
+        if attn_dp is not None:
+            return {
+                "tensor-parallel-size": (args["tensor-parallel-size"], tp),
+                "attn-dp-size": (attn_dp, tp if dp_attention else 1),
+                "expert-parallel-size": (args.get("expert-parallel-size", args.get("ep-size", 1)), ep),
+                "DP_ATTENTION": (attn_dp > 1, dp_attention),
+            }
         return {
             "tensor-parallel-size": (args["tensor-parallel-size"], tp),
             "data-parallel-size": (args.get("data-parallel-size", 1), tp if dp_attention else 1),
