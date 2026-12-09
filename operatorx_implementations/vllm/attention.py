@@ -716,10 +716,215 @@ def _kda_weights(module, t: dict, a: dict) -> None:
     module.dt_bias.copy_(t["dt_bias"])
 
 
+def _dsv4_fits(a: dict) -> bool:
+    """DeepSeek-V4-Pro's two layers (compress ratio 128; ratio 4 with its own indexer) and
+    DeepSeek-V4.1's window-only layer. vLLM fuses wq_a with wkv (one scheme) and its packed-record
+    writer takes 448 NoPE + 64 RoPE dims. An index-K cache kept as mxfp4 has no writer here, and
+    DeepSeek-V4.1 may replay its window instead of reading it back: those load only when no token
+    is cached."""
+    ratio, indexer, batch = a["compress_ratio"], a.get("indexer"), a["batch"]
+    cached = _cached_tokens(batch)
+    if a["head_dim"] != 512 or a["rope_dim"] != 64 or _proj(a, "wq_a") != _proj(a, "wkv") or not _one_kind(batch):
+        return False
+    if ratio == 0:
+        known = indexer is None and cached == 0
+    elif ratio == 128:
+        known = indexer is None and a.get("source", True)
+    elif ratio == 4:
+        known = indexer == "own" and a.get("source", True) and (cached == 0 or a.get("index_cache_dtype") == "fp8")
+    else:
+        known = False
+    requests = sum(g["count"] for g in batch["groups"])
+    rows = requests * a["window"] * a["head_dim"]
+    if ratio:
+        rows += cached // ratio * (a["head_dim"] + (a.get("index_dim") or 0))
+    return known and _rows_fit(rows)
+
+
+def _dsv4_weights(module, t: dict, a: dict) -> None:
+    """fused_wqa_wkv's rows are wq_a then wkv; a compressor's fused_wkv_wgate's are wkv then wgate;
+    norm weights multiply as they are; the sink is padded past the heads with -inf. Every parameter
+    of the module must be one of the harness's."""
+    x, inner = t["x"], torch.tensor(_ACT_BOUND)
+    done: set[int] = set()
+
+    def linear(layer, weight: torch.Tensor, name: str, bound: torch.Tensor, like: str | None = None) -> None:
+        pair = _proj(a, name)
+        if like is not None and "scale" not in pair[1] and "Unquantized" not in type(layer.quant_method).__name__:
+            pair = _proj(a, like)  # vLLM keeps this weight in the model's linear format; the op lists it unquantized
+        _load_linear(layer, weight, pair, bound)
+        done.update(id(p) for p in layer.parameters())
+
+    def copy(param, value: torch.Tensor) -> None:
+        param.copy_(value)
+        done.add(id(param))
+
+    linear(module.fused_wqa_wkv, torch.cat([t["wq_a"], t["wkv"]]), "wq_a", x)
+    linear(module.wq_b, t["wq_b"], "wq_b", inner)
+    linear(module.wo_a, t["wo_a"], "wo_a", inner, like="wo_b")
+    linear(module.wo_b, t["wo_b"], "wo_b", inner)
+    copy(module.q_norm.weight, t["q_norm"])
+    copy(module.kv_norm.weight, t["kv_norm"])
+    module.attn_sink[: len(t["attn_sink"])] = t["attn_sink"]
+    done.add(id(module.attn_sink))
+    indexer = getattr(module, "indexer", None)
+    for owner, prefix in ((module, ""), (indexer, "indexer.")):
+        comp = getattr(owner, "compressor", None)
+        if comp is None:
+            continue
+        linear(comp.fused_wkv_wgate, torch.cat([t[prefix + "compressor.wkv"], t[prefix + "compressor.wgate"]]),
+               prefix + "compressor.wkv", x)
+        copy(comp.norm.weight, t[prefix + "compressor.norm"])
+        copy(comp.ape, t[prefix + "compressor.ape"])
+    if indexer is not None:
+        linear(indexer.wq_b, t["indexer.wq_b"], "indexer.wq_b", inner)
+        linear(indexer.weights_proj, t["indexer.weights_proj"], "indexer.weights_proj", x)
+    missed = [name for name, p in module.named_parameters() if id(p) not in done]
+    if missed:
+        raise LookupError(f"no loader for the module's parameters {missed}")
+
+
+def _paged(eng, blocks: list, layer_name: str, owner: torch.Tensor, entry: torch.Tensor,
+           per_block_entry: int = 1) -> tuple[torch.Tensor, int]:
+    """(slot, entries a block) of entry `entry` of request `owner` in a layer's paged cache, slot =
+    block * entries a block + offset. A cache manager block of the layer's group holds block_size
+    tokens, which is block_size / per_block_entry entries (a compressed token stands for several);
+    blocks[r][group] lists request r's blocks by logical index, block 0 where vLLM keeps none."""
+    index, group = _group(eng, layer_name)
+    per = _group_spec(group).block_size // per_block_entry
+    held = torch.tensor([len(b[index]) for b in blocks], device=owner.device)
+    logical = entry // per
+    if bool((logical >= held[owner]).any()):
+        raise LookupError(f"{layer_name}: a request's cached entries exceed the blocks vLLM allocated for it")
+    table = torch.zeros(len(blocks), max(int(held.max()), 1), dtype=torch.long, device=owner.device)
+    for r, b in enumerate(blocks):
+        table[r, :len(b[index])] = torch.tensor(b[index], dtype=torch.long, device=owner.device)
+    block = table[owner, logical]
+    if len(block) and int(block.min()) == 0:
+        raise LookupError(f"{layer_name}: a cached entry falls in a block vLLM did not keep")
+    return block * per + entry % per, per
+
+
+def _dsv4_store(module, cache: torch.Tensor, rows: torch.Tensor, slots: torch.Tensor, per: int) -> None:
+    """Latent rows [N, 512] into a DeepSeek-V4 latent cache at their slots: the packed fp8 record
+    (bytes) through vLLM's own writer, plain bf16 rows as they are, plain fp8 rows in units of the
+    layer's KV scale."""
+    if not len(rows):
+        return
+    if cache.dtype == torch.uint8:
+        from vllm.models.deepseek_v4.common.ops.cache_utils import quantize_and_insert_k_cache
+        flat = cache.view(cache.shape[0], -1)
+        for piece in torch.arange(len(rows), device=rows.device).split(1 << 20):
+            quantize_and_insert_k_cache(rows[piece].to(torch.bfloat16).contiguous(), flat,
+                                        slots[piece].contiguous(), block_size=per)
+        return
+    if cache.dim() != 3 or cache.shape[1] != per or cache.shape[2] != rows.shape[1]:
+        raise LookupError(f"the latent cache is {list(cache.shape)} {cache.dtype}, not [blocks, {per}, {rows.shape[1]}]")
+    if cache.dtype != torch.bfloat16:
+        scale = getattr(module, "_flashinfer_fp8_kv_scale", None)
+        rows = rows.float() / (1.0 if scale is None else float(scale))
+    cache[slots // per, slots % per] = rows.to(cache.dtype)
+
+
+def _dsv4_state(eng, comp, blocks: list, t: dict, key: str) -> None:
+    """A compressor's state rows [S, kv | gate] at their tokens' slots of its state cache."""
+    cache = comp.state_cache.kv_cache
+    slots, per = _paged(eng, blocks, comp.state_cache.prefix, t["state_request"], t["state_positions"])
+    if cache.dim() != 3 or cache.shape[1] != per or cache.shape[2] != t[key].shape[1]:
+        raise LookupError(f"the compressor state cache is {list(cache.shape)}, not [blocks, {per}, {t[key].shape[1]}]")
+    cache[slots // per, slots % per] = t[key].to(cache.dtype)
+
+
+def _dsv4_inputs(eng, module, seen: dict, t: dict, a: dict) -> None:
+    """The harness's cached rows where the module reads them: the window latents in the sliding
+    window cache, the compressed latents in the layer's own cache, the index keys in the indexer's
+    (through vLLM's index-K writer) and the compressors' states, each at the slot the request's
+    blocks give its position."""
+    ratio, blocks = a["compress_ratio"], seen["blocks"]
+    swa = module.swa_cache_layer
+    slots, per = _paged(eng, blocks, swa.prefix, t["window_request"], t["window_positions"])
+    _dsv4_store(module, swa.kv_cache, t["window_kv"], slots, per)
+    if ratio:
+        slots, per = _paged(eng, blocks, module.prefix, t["comp_request"], t["comp_index"], ratio)
+        _dsv4_store(module, module.kv_cache, t["comp_kv"], slots, per)
+        if "index_k" in t and len(t["index_k"]):
+            from vllm import _custom_ops as ops
+            from vllm.model_executor.layers.sparse_attn_indexer import mqa_logits_use_mx_scales
+            indexer = module.indexer
+            if getattr(indexer, "use_fp4_kv", False):
+                raise LookupError("the index-K cache holds mxfp4 records, which have no writer here")
+            cache = indexer.k_cache.kv_cache
+            slots, per = _paged(eng, blocks, indexer.k_cache.prefix, t["comp_request"], t["comp_index"], ratio)
+            if cache.dim() != 3 or cache.shape[1] != per:
+                raise LookupError(f"the index-K cache is {list(cache.shape)}, not [blocks, {per}, record bytes]")
+            ops.indexer_k_quant_and_cache(t["index_k"].to(torch.bfloat16).contiguous(), cache, slots.contiguous(),
+                                          indexer.quant_block_size,
+                                          "mxfp8" if mqa_logits_use_mx_scales() else indexer.scale_fmt)
+        if "state" in t:
+            _dsv4_state(eng, module.compressor, blocks, t, "state")
+        if "index_state" in t:
+            _dsv4_state(eng, module.indexer.compressor, blocks, t, "index_state")
+    _feed(seen, t["x"], t["positions"])
+
+
+def _mla_fits(a: dict) -> bool:
+    """Kimi-K3's gated MLA without RoPE: vLLM fuses q_a, kv_a and the gate into one input
+    projection (one scheme for the three); cached latents are [C, kv_lora_rank + rope_dim]."""
+    return (bool(a.get("gate")) and not a.get("rope", True)
+            and _proj(a, "q_a_proj") == _proj(a, "kv_a_proj_with_mqa") == _proj(a, "g_proj")
+            and _one_kind(a["batch"])
+            and _rows_fit(_cached_tokens(a["batch"]) * (a["kv_lora_rank"] + a["rope_dim"])))
+
+
+def _mla_weights(module, t: dict, a: dict) -> None:
+    """fused_qkv_a_g_proj's rows are q_a, then kv_a (kv_c then k_pe), then the gate; kv_b_proj's are
+    each head's k_nope then v, as vLLM splits them after loading. Every parameter of the module must
+    be one of the harness's."""
+    x, inner = t["x"], torch.tensor(_ACT_BOUND)
+    done: set[int] = set()
+    fused = getattr(module, "fused_qkv_a_g_proj", None)
+    if fused is None:
+        raise LookupError("the module has no fused q_a / kv_a / gate input projection")
+    for layer, weight, name, bound in (
+            (fused, torch.cat([t["q_a_proj"], t["kv_a_proj_with_mqa"], t["g_proj"]]), "q_a_proj", x),
+            (module.q_b_proj, t["q_b_proj"], "q_b_proj", inner), (module.kv_b_proj, t["kv_b_proj"], "kv_b_proj", inner),
+            (module.o_proj, t["o_proj"], "o_proj", inner)):
+        _load_linear(layer, weight, _proj(a, name), bound)
+        done.update(id(p) for p in layer.parameters())
+    for name in ("q_a_layernorm", "kv_a_layernorm"):
+        norm = getattr(module, name).weight
+        norm.copy_(t[name])
+        done.add(id(norm))
+    missed = [name for name, p in module.named_parameters() if id(p) not in done]
+    if missed:
+        raise LookupError(f"no loader for the module's parameters {missed}")
+
+
+def _mla_inputs(eng, module, seen: dict, t: dict, a: dict) -> None:
+    """The harness's cached latents in the layer's paged cache: logically [blocks, block size,
+    kv_lora_rank + rope_dim], a token's kv_c then its k_pe; an fp8 cache holds them in units of the
+    layer's key scale."""
+    cache = module.kv_cache
+    if cache.dim() != 3 or cache.shape[2] != a["kv_lora_rank"] + a["rope_dim"]:
+        raise LookupError(f"the layer's latent cache is {list(cache.shape)}, not [blocks, block size, "
+                          f"{a['kv_lora_rank'] + a['rope_dim']}]")
+    block, slot = _slots(seen["blocks"], _group(eng, module.layer_name), t["cache_request"], cache.shape[1])
+    if len(block) and int(block.max()) >= cache.shape[0]:
+        raise LookupError(f"the layer's latent cache has {cache.shape[0]} blocks, fewer than its block ids reach")
+    scale = getattr(module, "_k_scale", None) if cache.dtype != torch.bfloat16 else None
+    for rows in torch.arange(len(block), device=block.device).split(1 << 18):  # a piece at a time
+        latent = torch.cat([t["cache_kv_c"][rows], t["cache_k_pe"][rows]], dim=-1)
+        if scale is not None:
+            latent = latent.float() / float(scale)
+        cache[block[rows], slot[rows]] = _stored(latent, cache)
+    _feed(seen, t["x"], t["positions"])
+
+
 # per op type: whether a case's args can run on the harness's data, its weights into the module
 # (at engine build) and its cached rows and x into the engine (per case)
 _LOADERS = {"gqa": (_gqa_fits, _gqa_weights, _gqa_inputs), "gdn": (_gdn_fits, _gdn_weights, _state_inputs),
-            "kda": (_kda_fits, _kda_weights, _state_inputs)}
+            "kda": (_kda_fits, _kda_weights, _state_inputs), "dsv4_attn": (_dsv4_fits, _dsv4_weights, _dsv4_inputs),
+            "mla": (_mla_fits, _mla_weights, _mla_inputs)}
 
 _ENGINE: _Engine | None = None
 

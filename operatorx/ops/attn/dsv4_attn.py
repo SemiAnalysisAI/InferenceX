@@ -348,4 +348,7 @@ def tolerance(args: dict) -> float:
     plan = _plan(args)
     cache = FORMAT_ERROR["e4m3"] if plan["packed"] else 0.0
     selection = _SELECTION if plan["scores"] else 0.0
-    return min(0.6, max(0.02, (common.proj_tolerance(args, _PROJ) ** 2 + cache ** 2 + selection ** 2) ** 0.5))
+    # the lists leave wo_a out of proj; the model stores it as it stores wo_b
+    proj = {"wo_a": (args.get("proj") or {}).get("wo_b"), **(args.get("proj") or {})}
+    budget = common.proj_tolerance({"proj": proj}, _PROJ)
+    return min(0.6, max(0.02, (budget ** 2 + cache ** 2 + selection ** 2) ** 0.5))
