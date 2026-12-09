@@ -1162,6 +1162,30 @@ glm5.3-fp4-mi355x-sglang-agentic-mtp:
 
 # The golden acceptance curve is the GLM-5.3 NVFP4 SGLang curve in
 # infx/golden_al_distribution/glm-5.3-nvfp4__mtp__native__default-default.yaml.
+glm5.3-fp4-mi355x-tokenspeed-agentic-mtp:
+  image: lightseekorg/tokenspeed-runner-amd:rocm7.2.4-pytorch-2.14.0-gfx950@sha256:25949b7a6306e9fbc0165091cc67d9bded9965ed1d664b55f9966e7df0b05e51
+  model: amd/GLM-5.3-Quark-MXFP4-AttnFP8
+  model-prefix: glm5.3
+  runner: cluster:mi355x-amds
+  precision: fp4
+  framework: tokenspeed
+  multinode: false
+  router: { name: smg, version: 1.16.0.post20261204 }
+  srt-recipe-dir: glm5.3/tokenspeed/mi355x-fp4/agentx
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - { gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: none, conc-list: [4], srt-recipe: agg-variants.yaml:override_tp4_c4 }
+      - { gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: none, conc-list: [8], srt-recipe: agg-variants.yaml:override_tp4_c8 }
+      - { gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: none, conc-list: [10], srt-recipe: agg-variants.yaml:override_tp4_c10 }
+      - { gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: none, conc-list: [12], srt-recipe: agg-variants.yaml:override_tp4_c12 }
+      - { gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: none, conc-list: [16], srt-recipe: agg-variants.yaml:override_tp4_c16 }
+      - { gpus-per-worker: 8, tp: 8, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: none, conc-list: [1], srt-recipe: agg-variants.yaml:override_tp8_c1 }
+      - { gpus-per-worker: 8, tp: 8, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: none, conc-list: [2], srt-recipe: agg-variants.yaml:override_tp8_c2 }
+      - { gpus-per-worker: 8, tp: 8, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: none, conc-list: [4], srt-recipe: agg-variants.yaml:override_tp8_c4 }
+
+# The golden acceptance curve is the GLM-5.3 NVFP4 SGLang curve in
+# infx/golden_al_distribution/glm-5.3-nvfp4__mtp__native__default-default.yaml.
 glm5.3-fp8-mi355x-sglang-agentic-mtp:
   image: lmsysorg/sglang-rocm:v0.5.23-rocm10-mi35x-20261119@sha256:55917fb2b7fc4bf8068a02afd5bd70573c83c50465879a60cc2277fafba9769a
   model: zai-org/GLM-5.3
@@ -1411,7 +1435,7 @@ kimik3.1-fp4-mi355x-tokenspeed-agentic-dflash:
       - { gpus-per-worker: 8, tp: 8, ep: 1, dcp-size: 8, spec-decoding: draft_model, kv-offloading: dram, kv-offload-backend: { name: kvstore }, conc-list: [48], srt-recipe: agentic-dflash.yaml:override_tp8_dcp8_c48 }
 
 glm5.3flash-fp8-mi325x-sglang-agentic-mtp:
-  image: lmsysorg/sglang-rocm:v0.5.23-rocm10-mi30x-20261128@sha256:b285ad89621ba8c5916036d2f816c61c4aa3521d7cffaf968d0485631868a998
+  image: lmsysorg/sglang-rocm:v1.0.0-rocm10-mi30x-20261207@sha256:d5c39880972a2f0f6cc50bc60e58a4ead7bf367f60d329e0672866d04b2f911e
   model: zai-org/GLM-5.3-Flash
   model-prefix: glm5.3flash
   runner: cluster:mi325x-amd
