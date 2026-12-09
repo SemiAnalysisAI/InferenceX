@@ -1047,6 +1047,24 @@ def _video_entries(
     return entries
 
 
+def video_not_run(config_keys: list[str], master_config: dict) -> list[dict]:
+    """The GPU counts the configs' video scenarios declare not run, each with its deployment."""
+    return [
+        {
+            Fields.MODEL.value: config[Fields.MODEL.value],
+            Fields.PRECISION.value: config[Fields.PRECISION.value],
+            Fields.FRAMEWORK.value: config[Fields.FRAMEWORK.value],
+            "cluster": config[Fields.RUNNER.value].removeprefix(CLUSTER_LABEL_PREFIX),
+            Fields.SPEC.value: scenario[Fields.SPEC.value],
+            "set": scenario["set"],
+            **declared,
+        }
+        for config in (master_config[key] for key in config_keys)
+        for scenario in config[Fields.SCENARIOS.value].get(Fields.VIDEO_GENERATION.value, [])
+        for declared in scenario.get(Fields.NOT_RUN.value, [])
+    ]
+
+
 @dataclass(frozen=True)
 class FullSweepOptions:
     model_prefix: list[str] | None = None

@@ -14,7 +14,7 @@ from typing import Any
 import yaml
 
 from infx.bench.env import BenchError
-from infx.bench.video import CREDENTIAL_ENV, parse_args
+from infx.bench.video import CREDENTIAL_ENV, deployment, parse_args
 from infx.config import repository_root
 from infx.srt_slurm.single_node import srun_overrides
 from infx.srt_slurm.workload import (
@@ -341,8 +341,8 @@ _REVIEWED = {
         preambles=frozenset(),
         required=frozenset({"--performance-mode"}),
     ),
-    # vLLM-Omni has no log attestation, so this is its only check. --cache-config is judged by
-    # its JSON.
+    # vLLM-Omni's log attestation sees quantization and each request's sampling only, so this
+    # is the only check of every other setting. --cache-config is judged by its JSON.
     "vllm-omni": _Reviewed(
         engine="vLLM-Omni",
         switches=frozenset({"--omni", "--trust-remote-code", "--vae-use-tiling"}),
@@ -563,6 +563,8 @@ def bind_video(
     )
     if runtime == "vllm-omni":
         _refuse_cached_vllm_omni(model, additions.vllm_omni_default_on, flags.get("--cache-config"))
+    # The server records this layout in spec.json; refuse one it could not before a GPU runs it.
+    deployment(runtime, arguments, gpus)
     values = {
         "MODEL": model,
         "CONC_LIST": " ".join(map(str, concurrencies)),

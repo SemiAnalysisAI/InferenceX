@@ -1,10 +1,19 @@
 """Video matrix generation uses one job for each server deployment."""
 
 import pytest
+import yaml
 
 from infx.matrix.generate import generate_config_matrix, with_fingerprints
 from infx.matrix.validation import srt_recipe_references
+from infx.tests.srt_recipes import (
+    VIDEO_RECIPE,
+    video_entry,
+    video_fragment,
+    write_shared_blocks,
+    write_video_specs,
+)
 from infx.workflows.benchmark_schema import validate_matrix
+from infx.workflows.scheduler_facts import annotate_jobs
 
 
 @pytest.fixture
@@ -80,4 +89,58 @@ def test_video_recipe_must_be_named_by_its_gpu_split(master):
     for unsplit in ("serving-client.yaml", "serving-client-g2.yaml"):
         row["srt-recipe"] = unsplit
         with pytest.raises(ValueError, match="video/agg-<layout>.yaml"):
+            srt_recipe_references(master)
+
+
+NOT_RUN = {"gpus": 1, "reason": "exceeds-gpu-memory", "note": "does not fit one GPU"}
+
+
+def test_declared_non_result_reaches_the_plan_without_changing_or_adding_a_job(
+    tmp_path, monkeypatch
+):
+    from infx.matrix import plan
+
+    project = tmp_path / "inferencex-e2e"
+    recipe = project / "benchmarks/single_node/srt-slurm-recipes/fixture" / VIDEO_RECIPE
+    recipe.parent.mkdir(parents=True)
+    recipe.write_text(yaml.safe_dump(video_fragment()))
+    write_shared_blocks(project)
+    write_video_specs(tmp_path)
+    master = {"video": video_entry()}
+    monkeypatch.setattr(plan, "load_config_files", lambda *_, **__: master)
+    monkeypatch.setattr(plan, "load_runner_file", lambda *_: RUNNERS)
+    entry = {"config-keys": ["video"], "description": ["Add a video deployment"],
+             "pr-link": "https://github.com/SemiAnalysisAI/InferenceX/pull/1"}
+
+    def build(**fields):
+        return plan.build_plan(
+            [{**entry, **fields}], base_ref="base", head_ref="head",
+            config_files=[str(project / "configs/master.yaml")],
+        ).model_dump(by_alias=True, exclude_none=True)
+
+    undeclared = build(**{"scenario-type": VIDEO})
+    master["video"]["scenarios"]["video-generation"][0]["not-run"] = [NOT_RUN]
+    declared = build(**{"scenario-type": VIDEO})
+    assert undeclared["video_not_run"] == []
+    assert declared["video_not_run"] == [{
+        "model": "example/video-model", "precision": "bf16", "framework": "sglang",
+        "cluster": "fixture", "spec": "fixture.yaml", "set": "release-v1", **NOT_RUN,
+    }]
+    [row] = declared["single_node"]["video"]
+    assert [row] == undeclared["single_node"]["video"] and row["gpus"] == 2
+    assert len(annotate_jobs(declared)[1]) == 1
+    assert build(**{"config-keys": ["*"]})["video_not_run"] == []
+
+
+def test_declared_non_result_cannot_be_scheduled_repeated_or_unreasoned(master):
+    [scenario] = master["video"]["scenarios"]["video-generation"]
+    scenario["not-run"] = [NOT_RUN]
+    srt_recipe_references(master)
+    for not_run, rule in (
+        ([{**NOT_RUN, "gpus": 2}], r"'not-run' lists GPU counts 'search-space' schedules: \[2\]"),
+        ([NOT_RUN, NOT_RUN], r"'not-run' lists a GPU count twice: \[1, 1\]"),
+        ([{**NOT_RUN, "reason": "too slow"}], r"reason\n +Input should be 'exceeds-gpu-memory'"),
+    ):
+        scenario["not-run"] = not_run
+        with pytest.raises(ValueError, match=rule):
             srt_recipe_references(master)

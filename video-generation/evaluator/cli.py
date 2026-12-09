@@ -81,6 +81,20 @@ def _mvp_command(arguments: argparse.Namespace) -> int:
             print(json.dumps(result, indent=2, sort_keys=True, allow_nan=False))
             return 0
 
+        if arguments.command == "score-pairs":
+            from .quality import score_pairs
+
+            result = score_pairs(
+                reference=arguments.reference,
+                candidate=arguments.candidate,
+                run_ids=tuple(arguments.run_ids),
+                pairing=arguments.pairing,
+                source_revision=arguments.source_revision,
+                output=arguments.output,
+            )
+            print(json.dumps(result, indent=2, sort_keys=True, allow_nan=False))
+            return 0
+
         if arguments.command == "inspect-media":
             from .media import analyze_media
 
@@ -144,6 +158,25 @@ def _parser() -> argparse.ArgumentParser:
     score.add_argument("--run-id", required=True, help="GitHub run that stores the bundles")
     score.add_argument("--source-revision", required=True, help="git commit of this scorer")
     score.add_argument("--output", required=True, type=Path, help="new attachment directory")
+
+    from .quality import PAIRINGS
+
+    pair = subparsers.add_parser(
+        "score-pairs",
+        help="score an h3-results bundle against another run of its cell or its precision twin",
+    )
+    for side in ("reference", "candidate"):
+        pair.add_argument(side, type=_bundle_argument, metavar=f"{side.upper()}_ARTIFACT_ID=PATH")
+    pair.add_argument(
+        "--run-ids",
+        required=True,
+        nargs=2,
+        metavar=("REFERENCE_RUN", "CANDIDATE_RUN"),
+        help="GitHub runs that store the two bundles",
+    )
+    pair.add_argument("--pairing", required=True, choices=sorted(PAIRINGS))
+    pair.add_argument("--source-revision", required=True, help="git commit of this scorer")
+    pair.add_argument("--output", required=True, type=Path, help="new attachment directory")
 
     inspect = subparsers.add_parser(
         "inspect-media", help="fully decode a file and measure technical media integrity"

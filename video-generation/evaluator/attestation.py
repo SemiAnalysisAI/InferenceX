@@ -4,16 +4,19 @@ Cross-engine speed numbers compare only when each engine generated the declared 
 declared way: same resolution, frame count, seed and denoising steps, without step caching,
 quantization, LoRA, sparse attention or reused conditioning. The client cannot observe any of
 that; the engine's log can. The document keeps the log's SHA256, selected server arguments,
-per-request parameters and check results, never log text, paths, hosts or addresses.
+per-request parameters, stage timers and check results, never log text, paths, hosts or
+addresses. What a runtime's log cannot show is listed as declared only, never passed.
 """
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -79,8 +82,6 @@ SGLANG = Policy(
     # null, so the log line is the only evidence.
     optimizations={"cache-dit": re.compile(r"Enabling cache-dit on ")},
 )
-POLICIES: dict[str, Policy] = {"sglang": SGLANG}
-
 # SGLang's log grammar. A progress fragment cannot span a line break, so interleaved
 # access-log lines split the denoise bar without corrupting any "<step>/<total> [" match.
 _SERVER_ARGS = re.compile(r"^\[[^\]\n]*\] server_args: (.*)$", re.M)
@@ -92,6 +93,7 @@ _IPC_FALLBACK = "IPC all-to-all (multi-rank) unavailable"
 _SAMPLING = re.compile(r"^\[[^\]\n]*\] Sampling params:\n((?:[ \t]+\w+: .*\n)*)", re.M)
 _FIELD = re.compile(r"^[ \t]+(\w+): (.*)$", re.M)
 _PROGRESS = re.compile(r"(\d+)/(\d+) \[")
+_STAGE = re.compile(r"\[(\w+)\] finished in (\d+\.\d+) seconds")
 # Logged sampling field -> plan.generation key; the seed comes from the client record.
 _PLAN_FIELDS = {
     "width": "width",
@@ -100,6 +102,65 @@ _PLAN_FIELDS = {
     "fps": "fps",
     "infer_steps": "num_inference_steps",
     "flow_shift": "flow_shift",
+}
+
+# vLLM-Omni's log grammar at vllm-project/vllm-omni@5917730a (0.32.0) and @a8576ccb (0.30.0).
+# The API server lists every standard vLLM argument that differs from its default, so a parsed
+# line without "quantization" shows that none was requested.
+_OMNI_ARGS = re.compile(r"non-default args: (\{.*\})$", re.M)
+_OMNI_VERSION = re.compile(r"vLLM server version ([\w.+-]+),")
+_OMNI_QUANTIZATION_BUILT = re.compile(r"Building quantization config: (\w+)")
+_OMNI_QUANTIZATION = {"bf16": None, "fp8": "fp8"}
+_OMNI_QUANTIZED_KERNEL = re.compile(r"Selected (\w+Kernel for \w+)")
+# Worker lines. At 0.32.0 only a one-GPU server, whose worker runs inside the API server
+# process, logs them; a multi-GPU server's log shows none.
+_OMNI_WORKER_FACTS = {
+    "attention_backends": re.compile(r"Resolved diffusion attention backend '(\w+)'"),
+    "sequence_parallel": re.compile(
+        r"Building SP subgroups from explicit sp_group_ranks \(([\w=, ]+)\)"
+    ),
+    "compiled_components": re.compile(
+        r"Model runner: (\w+) configured for lazy regional torch\.compile"
+    ),
+    "model_load_gib": re.compile(r"Model loading took ([\d.]+) GiB"),
+}
+# Nothing here reads these from the log; they stay as the recipe and the request declare them.
+_OMNI_DECLARED_ONLY = (
+    "engine_revision",
+    "image_digest",
+    "flow_shift",
+    "audio_flow_shift",
+    "boundary_ratio",
+    "negative_prompt",
+    "scheduler",
+    "step_cache",
+    "conditioning_cache",
+    "lora",
+    "tensor_parallel_size",
+    "cfg_parallel_size",
+    "text_encoder_parallel_size",
+    "vae_parallelism",
+    "vae_tiling",
+    "text_encoder_precision",
+    "vae_precision",
+)
+_OMNI_SAMPLING = re.compile(
+    r"Video sampling params: steps=(\S+) guidance=(\S+) guidance_2=(\S+) seed=(\S+)"
+)
+_OMNI_OUTPUT = re.compile(
+    r"Video response encoding route selected: \S+ frames=(\d+) "
+    r"frame_shape=\((\d+), (\d+), 3\) dtype=\w+ fps=(\S+)"
+)
+_OMNI_PERSISTED = re.compile(r"Video request (\S+) persisted")
+_OMNI_FIELDS = ("steps", "guidance", "guidance_2", "seed", "frames", "height", "width", "fps")
+_OMNI_PLAN_FIELDS = {
+    "steps": "num_inference_steps",
+    "guidance": "guidance_scale",
+    "guidance_2": "guidance_scale_2",
+    "frames": "frame_count",
+    "height": "height",
+    "width": "width",
+    "fps": "fps",
 }
 
 
@@ -112,6 +173,8 @@ def _json_object(text: str) -> dict | None:
 
 
 def _number(text: str) -> Any:
+    if text == "None":
+        return None
     if re.fullmatch(r"-?\d+", text):
         return int(text)
     if re.fullmatch(r"-?\d+\.\d+", text):
@@ -128,7 +191,7 @@ def _attention_backends(text: str) -> list[str]:
     return sorted(set(names))
 
 
-def _server(policy: Policy, text: str, precision: str) -> tuple[dict, list[dict]]:
+def _server(policy: Policy, text: str, precision: str) -> dict:
     lines = _SERVER_ARGS.findall(text)
     args = _json_object(lines[0]) if len(lines) == 1 else None
     present = args or {}
@@ -143,7 +206,7 @@ def _server(policy: Policy, text: str, precision: str) -> tuple[dict, list[dict]
     observed["reduced_precision_numerics"] = bool(_REDUCED_NUMERICS.search(text))
     ipc_fallbacks = text.count(_IPC_FALLBACK)
     optimizations = sorted(name for name, line in policy.optimizations.items() if line.search(text))
-    return observed, [
+    checks = [
         _check(
             "server.args",
             args is not None,
@@ -187,9 +250,61 @@ def _server(policy: Policy, text: str, precision: str) -> tuple[dict, list[dict]
             "multi-rank IPC all-to-all did not fall back to NCCL",
         ),
     ]
+    return {"observed": observed, "checks": checks}
 
 
-def _requests(text: str, generation: Mapping[str, Any], records: list[dict]) -> list[dict]:
+def _omni_server(text: str, precision: str) -> dict:
+    lines = _OMNI_ARGS.findall(text)
+    try:
+        args = ast.literal_eval(lines[0]) if len(lines) == 1 else None
+    except (ValueError, SyntaxError):
+        args = None
+    parsed = isinstance(args, dict)
+    present = args if parsed else {}
+    declared = _OMNI_QUANTIZATION.get(precision)
+    expected = {"argument": declared, "configs_built": [declared] if declared else []}
+    kernels = sorted(set(_OMNI_QUANTIZED_KERNEL.findall(text)))
+    quantization = {
+        "argument": present.get("quantization"),
+        "configs_built": sorted(set(_OMNI_QUANTIZATION_BUILT.findall(text))),
+    }
+    facts = {name: sorted(set(line.findall(text))) for name, line in _OMNI_WORKER_FACTS.items()}
+    observed = {
+        "vllm_version": sorted(set(_OMNI_VERSION.findall(text))),
+        "non_default_args": sorted(present),
+        **{name: values for name, values in facts.items() if values},
+    }
+    checks = [
+        _check(
+            "server.args",
+            parsed,
+            len(lines),
+            1,
+            "exactly one non-default args line that parses as a mapping",
+        ),
+        _check(
+            "server.quantization",
+            parsed
+            and precision in _OMNI_QUANTIZATION
+            and quantization == expected
+            and bool(declared or not kernels),
+            {**quantization, "linear_kernels": kernels},
+            expected,
+            f"the engine was asked for and built exactly the declared {precision} quantization, "
+            "and selects a quantized linear kernel only under it",
+        ),
+    ]
+    unseen = [name for name, values in facts.items() if not values]
+    if declared and not kernels:
+        unseen.append("quantized_linear_kernels")
+    return {
+        "observed": observed,
+        "declared_only": [*_OMNI_DECLARED_ONLY, *unseen],
+        "checks": checks,
+    }
+
+
+def _sglang_served(text: str) -> dict[str, list[tuple[dict, str]]]:
     blocks = list(_SAMPLING.finditer(text))
     by_job: dict[str, list[tuple[dict, str]]] = {}
     for index, block in enumerate(blocks):
@@ -197,9 +312,34 @@ def _requests(text: str, generation: Mapping[str, Any], records: list[dict]) -> 
         end = blocks[index + 1].start() if index + 1 < len(blocks) else len(text)
         job = PurePosixPath(fields.get("output_file_path", "")).stem
         by_job.setdefault(job, []).append((fields, text[block.end() : end]))
+    return by_job
+
+
+def _omni_served(text: str) -> dict[str, list[tuple[dict, str]]]:
+    # The sampling line does not name its job. A job belongs to the one sampling line since
+    # the previous job's output, which holds only while requests do not overlap, so a span
+    # with any other number of outputs ties nothing.
+    marks = list(_OMNI_SAMPLING.finditer(text))
+    by_job: dict[str, list[tuple[dict, str]]] = {}
+    for index, mark in enumerate(marks):
+        end = marks[index + 1].start() if index + 1 < len(marks) else len(text)
+        span = text[mark.end() : end]
+        jobs, outputs = _OMNI_PERSISTED.findall(span), _OMNI_OUTPUT.findall(span)
+        if len(jobs) == len(outputs) == 1:
+            fields = dict(zip(_OMNI_FIELDS, (*mark.groups(), *outputs[0]), strict=True))
+            by_job.setdefault(jobs[0], []).append((fields, span))
+    return by_job
+
+
+def _requests(
+    by_job: Mapping[str, list[tuple[dict, str]]],
+    plan_fields: Mapping[str, str],
+    generation: Mapping[str, Any],
+    records: list[dict],
+) -> list[dict]:
     steps = generation.get("num_inference_steps")
     full_schedule = {"completed": steps, "totals": [steps]}
-    declared = {name: generation.get(key) for name, key in _PLAN_FIELDS.items()}
+    declared = {name: generation.get(key) for name, key in plan_fields.items()}
     attested = []
     for record in records:
         if not (record.get("attempted") and record.get("job_id")):
@@ -214,17 +354,22 @@ def _requests(text: str, generation: Mapping[str, Any], records: list[dict]) -> 
             "completed": max((step for step, _ in progress), default=None),
             "totals": sorted({total for _, total in progress}),
         }
+        stages = _STAGE.findall(region)
+        timers = {name: float(seconds) for name, seconds in stages}
         attested.append(
             {
                 "slot_id": record.get("slot_id"),
                 "job_id": record["job_id"],
+                # The engine's own pipeline stage timers, recorded and never checked. A stage
+                # logged twice cannot be assigned to one request.
+                "engine_stage_seconds": timers if timers and len(timers) == len(stages) else None,
                 "checks": [
                     _check(
                         "request.server_record",
                         found,
                         len(matches),
                         1,
-                        "exactly one engine Sampling params block names this job's output",
+                        "exactly one engine sampling record is tied to this job's output",
                     ),
                     _check(
                         "request.parameters",
@@ -246,6 +391,13 @@ def _requests(text: str, generation: Mapping[str, Any], records: list[dict]) -> 
     return attested
 
 
+# Per runtime: the server section, the served-request index and logged field -> plan key.
+POLICIES = {
+    "sglang": (partial(_server, SGLANG), _sglang_served, _PLAN_FIELDS),
+    "vllm-omni": (_omni_server, _omni_served, _OMNI_PLAN_FIELDS),
+}
+
+
 def attest(runtime: str, server_log: Path, plan: dict, records: list[dict], precision: str) -> dict:
     """Check the engine's log against the plan and every attempted request; a missing log fails."""
     try:
@@ -253,15 +405,16 @@ def attest(runtime: str, server_log: Path, plan: dict, records: list[dict], prec
     except OSError:
         data = None
     text = (data or b"").decode("utf-8", errors="replace")
-    observed, server_checks = _server(POLICIES[runtime], text, precision)
-    requests = _requests(text, plan["generation"], records)
-    every = server_checks + [check for request in requests for check in request["checks"]]
+    server_section, served, plan_fields = POLICIES[runtime]
+    server = server_section(text, precision)
+    requests = _requests(served(text), plan_fields, plan["generation"], records)
+    every = server["checks"] + [check for request in requests for check in request["checks"]]
     return {
         "schema_version": SCHEMA_VERSION,
         "bundle_type": BUNDLE_TYPE,
         "runtime": runtime,
         "server_log": {"sha256": None if data is None else hashlib.sha256(data).hexdigest()},
-        "server": {"observed": observed, "checks": server_checks},
+        "server": server,
         "requests": requests,
         "valid": all(check["status"] == "passed" for check in every),
     }
