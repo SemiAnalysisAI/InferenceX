@@ -32,6 +32,10 @@ base:
         # Draft passes under long-context load outlast the 1800 s default watchdog.
         watchdog-timeout: 3600
         enable-metrics: true
+        # SGLang 1.0 replaced the engram env vars; placement cpu = host table, one copy a rank.
+        engram-config: '{"placement": "cpu"}'
+        # Main's fastokens prompt path (sglang#47923); ~0.01-0.03 s TTFT p50 at every point.
+        tokenizer-backend: fastokens
       env:
         PYTHONNOUSERSITE: '1'
         PYTHONUNBUFFERED: '1'
@@ -40,8 +44,6 @@ base:
         # AgentX measures thinking on, the regime of the golden acceptance curve.
         SGLANG_DEFAULT_THINKING: '1'
         SGLANG_DSV41_REASONING_EFFORT: high
-        SGLANG_ENABLE_DSV41_ENGRAM_HOST_TABLE: '1'
-        SGLANG_DSV41_ENGRAM_HOST_TABLE_LAYOUT: per_rank
         SGLANG_USE_AITER: '1'
         SGLANG_USE_ROCM700A: '0'
         TRITON_HIP_USE_ASYNC_COPY: '0'
@@ -61,7 +63,7 @@ base:
 # One variant per point; the saturation point gets a longer warmup drain. A longer
 # prefill-decode interval trades TTFT for P90 ITL: 192 with lpm up to c8, 96 at c16
 # and 8 at c32. amd-master.yaml runs TP2 through c32, TP4 through c16; DP2 covers
-# c32 and c64. TP4 c1 and TP2 c4, c16 and c32 cap running requests at 1, 1, 4 and 8:
+# c32 and c64, DEP2 c128 and c256. TP4 c1 and TP2 c4, c16 and c32 cap running requests at 1, 1, 4 and 8:
 # sessions past the cap queue instead of joining the decode batch, which keeps each
 # token stream at small-batch speed and lifts P90 interactivity at the cost of TTFT.
 override_tp2_c1:
@@ -75,7 +77,15 @@ override_tp2_c1:
         schedule-policy: lpm
         swa-prefix-tails: 128
         max-running-requests: 2
-        monokernel-backend: amd
+        enable-amd-monokernel: true
+      env: &dspark_folds
+        SGLANG_OPT_DSV41_DSPARK_POST_FOLD: '1'
+        SGLANG_OPT_DSV41_POST_FORWARD_CUDA_GRAPH: '1'
+        SGLANG_OPT_DSV41_DSPARK_PREPARE_INPUTS_ONCE: '1'
+        SGLANG_OPT_DSV41_DSPARK_MID_FOLD: '1'
+        SGLANG_OPT_DSV41_DSPARK_SKIP_PREFILLED_INPUTS: '1'
+        SGLANG_OPT_CUDA_GRAPH_FILL_FAST_PATH: '1'
+        SGLANG_OPT_SMALL_FIELD_COPY_VECTORIZED: '1'
   benchmark:
     env:
       CONC: '1'
@@ -91,7 +101,8 @@ override_tp2_c2:
         schedule-policy: lpm
         swa-prefix-tails: 128
         max-running-requests: 4
-        monokernel-backend: amd
+        enable-amd-monokernel: true
+      env: *dspark_folds
   benchmark:
     env:
       CONC: '2'
@@ -107,7 +118,8 @@ override_tp2_c4:
         schedule-policy: lpm
         swa-prefix-tails: 256
         max-running-requests: 1
-        monokernel-backend: amd
+        enable-amd-monokernel: true
+      env: *dspark_folds
   benchmark:
     env:
       CONC: '4'
@@ -123,7 +135,8 @@ override_tp2_c8:
         schedule-policy: lpm
         swa-prefix-tails: 512
         max-running-requests: 16
-        monokernel-backend: amd
+        enable-amd-monokernel: true
+      env: *dspark_folds
   benchmark:
     env:
       CONC: '8'
@@ -138,7 +151,8 @@ override_tp2_c16:
         prefill-decode-interval: 96
         swa-prefix-tails: 1024
         max-running-requests: 4
-        monokernel-backend: amd
+        enable-amd-monokernel: true
+      env: *dspark_folds
   benchmark:
     env:
       CONC: '16'
@@ -155,9 +169,10 @@ override_tp2_c32:
         max-running-requests: 8
         # 8 running x (1 + 5 drafts) = 48 rows, all within the monokernel; it
         # refuses SGLANG_HIP_DSV41_INDEX_K_PAGE8, so that layout stays off here.
-        monokernel-backend: amd
-        # Needs an image that ships fastokens (sglang#47923).
-        tokenizer-backend: fastokens
+        enable-amd-monokernel: true
+      env:
+        <<: *dspark_folds
+        SGLANG_DSV4_DECODER_TAIL_GRAPH_MAX_ROWS: '1024'
   benchmark:
     env:
       CONC: '32'
@@ -181,21 +196,25 @@ override_tp2_c64:
 
 override_tp2_c32_dp:
   frontend:
-    type: sglang-router
+    # SGLang 1.0 dropped the `data_parallel_rank` body field that the python
+    # sglang-router sends (sglang#50671): with it every request lands on the
+    # server's own balancer and sessions split across DP ranks (c256 -24%).
+    # sgl-router sends `routed_dp_rank`; session_aware hashes AIPerf's routing
+    # key to a fixed rank (cache_aware switched rank on 47% of turns). Its 180 s
+    # stream-idle and 600 s stale-request defaults cut long AgentX requests.
+    type: sgl-router
     args:
-      policy: cache_aware
-      request-id-headers: x-correlation-id
       dp-aware: true
-      connect-timeout-secs: 900
+      policy: session_aware
+      session-id-header: x-smg-routing-key
       request-timeout-secs: 14400
-      disable-health-check: true
-      disable-retries: true
+      stream-idle-timeout-secs: 14400
+      stale-request-timeout-secs: 14400
   roles:
     agg:
       args:
         tensor-parallel-size: 2
-        data-parallel-size: 2
-        enable-dp-attention: true
+        attn-dp-size: 2
         enable-dp-lm-head: true
         enable-prefill-delayer: true
         enable-dp-attention-local-control-broadcast: true
@@ -222,21 +241,25 @@ override_tp2_c32_dp:
 
 override_tp2_c64_dp:
   frontend:
-    type: sglang-router
+    # SGLang 1.0 dropped the `data_parallel_rank` body field that the python
+    # sglang-router sends (sglang#50671): with it every request lands on the
+    # server's own balancer and sessions split across DP ranks (c256 -24%).
+    # sgl-router sends `routed_dp_rank`; session_aware hashes AIPerf's routing
+    # key to a fixed rank (cache_aware switched rank on 47% of turns). Its 180 s
+    # stream-idle and 600 s stale-request defaults cut long AgentX requests.
+    type: sgl-router
     args:
-      policy: cache_aware
-      request-id-headers: x-correlation-id
       dp-aware: true
-      connect-timeout-secs: 900
+      policy: session_aware
+      session-id-header: x-smg-routing-key
       request-timeout-secs: 14400
-      disable-health-check: true
-      disable-retries: true
+      stream-idle-timeout-secs: 14400
+      stale-request-timeout-secs: 14400
   roles:
     agg:
       args:
         tensor-parallel-size: 2
-        data-parallel-size: 2
-        enable-dp-attention: true
+        attn-dp-size: 2
         enable-dp-lm-head: true
         enable-prefill-delayer: true
         enable-dp-attention-local-control-broadcast: true
@@ -272,7 +295,8 @@ override_tp4_c1:
         schedule-policy: lpm
         swa-prefix-tails: 128
         max-running-requests: 1
-        monokernel-backend: amd
+        enable-amd-monokernel: true
+      env: *dspark_folds
   benchmark:
     env:
       CONC: '1'
@@ -288,7 +312,8 @@ override_tp4_c2:
         schedule-policy: lpm
         swa-prefix-tails: 128
         max-running-requests: 4
-        monokernel-backend: amd
+        enable-amd-monokernel: true
+      env: *dspark_folds
   benchmark:
     env:
       CONC: '2'
@@ -304,7 +329,8 @@ override_tp4_c4:
         schedule-policy: lpm
         swa-prefix-tails: 256
         max-running-requests: 8
-        monokernel-backend: amd
+        enable-amd-monokernel: true
+      env: *dspark_folds
   benchmark:
     env:
       CONC: '4'
@@ -320,7 +346,8 @@ override_tp4_c8:
         schedule-policy: lpm
         swa-prefix-tails: 512
         max-running-requests: 16
-        monokernel-backend: amd
+        enable-amd-monokernel: true
+      env: *dspark_folds
   benchmark:
     env:
       CONC: '8'
@@ -335,7 +362,156 @@ override_tp4_c16:
         prefill-decode-interval: 96
         swa-prefix-tails: 1024
         max-running-requests: 32
-        monokernel-backend: amd
+        enable-amd-monokernel: true
+      env: *dspark_folds
   benchmark:
     env:
       CONC: '16'
+
+# DEP2 c128 / c256 on SGLang 1.0 (mi355-4, 12-09): main + sgl-router session_aware
+# 395,093 TTT/GPU at c256 (dev tree 394,175 on the same GPUs and router); c128
+# needs the coalescing delayer fix sglang#55658 to reach 273,470 (263,327 without).
+# Chunk is a rank's 12k (c128) / 16k (c256) prefill budget times DP2.
+override_tp2_c128_dep:
+  frontend:
+    type: sgl-router
+    args:
+      dp-aware: true
+      policy: session_aware
+      session-id-header: x-smg-routing-key
+      request-timeout-secs: 14400
+      stream-idle-timeout-secs: 14400
+      stale-request-timeout-secs: 14400
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 2
+        ep-size: 2
+        attn-dp-size: 2
+        enable-dp-lm-head: true
+        # One engram host table a node, shared by both ranks.
+        engram-config: '{"placement": "cpu", "replication": "per_node"}'
+        enable-prefill-delayer: true
+        enable-dp-attention-local-control-broadcast: true
+        tokenizer-worker-num: 2
+        stream-interval: 1
+        prefill-delayer-token-usage-low-watermark: 0.7
+        load-balance-method: total_requests
+        mem-fraction-static: 0.85
+        chunked-prefill-size: 24576
+        prefill-decode-interval: 10
+        swa-prefix-tails: 4096
+        max-running-requests: 128
+        cuda-graph-max-bs-decode: 64
+        schedule-policy: shortest-prefill-first
+        # --prefill-delayer-mode coalesce (+3.9% TTT, +2.8 P90) waits for sglang#55658.
+        enable-hierarchical-cache: true
+        hicache-ratio: 4
+        hicache-io-backend: direct
+        hicache-mem-layout: page_first_direct
+        hicache-write-policy: write_back
+      env:
+        SGLANG_RAGGED_VERIFY_MODE: static
+        SGLANG_SHARED_EXPERT_TP1: '1'
+        SGLANG_DP_SHARED_EXPERT_LOCAL: '1'
+        SGLANG_DP_USE_GATHERV: '1'
+        SGLANG_DP_USE_REDUCE_SCATTER: '1'
+        SGLANG_AITER_CAPTURE_COPY_IN: '1'
+        GPU_MAX_HW_QUEUES: '5'
+        AITER_BF16_FP8_MOE_BOUND: '0'
+        SGLANG_HIP_DP_FUSED_PAD_GATHER: '1'
+        SGLANG_HIP_DSV41_MEGA_MHC: '1'
+        SGLANG_HIP_DSV41_MEGA_MHC_MAX_ROWS: '65536'
+        SGLANG_ROCM_MXFP8_AITER_PRESHUFFLE: '1'
+        SGLANG_HIP_DP_MASK_PAD_TOPK: '1'
+        SGLANG_HIP_DP_ROUTED_MXFP8_GATHER: '1'
+        SGLANG_HIP_DP_ROUTED_MXFP8_GATHER_PREFILL: '1'
+        SGLANG_DSV4_KV_LAYOUT: v41_new
+        SGLANG_DSV4_COMPRESSED_KV_LAYOUT: fp8
+        SGLANG_OPT_HIP_OPUS_SPARSE_PREFILL: '0'
+        SGLANG_ENABLE_DP_GATHER_FP8: '1'
+        # Needs aiter's pa_mqa_logits_fp4_prefill.py on @cache: AgentX's prefill
+        # shapes overflow @lru_cache(maxsize=32) -> GPU memory access fault.
+        SGLANG_HIP_FP4_INDEXER_OPUS_PREFILL: '1'
+        SGLANG_HIP_FP4_INDEXER_ROWGROUP: '1'
+        SGLANG_HIP_SILU_MXFP8_FLYDSL: '1'
+        SGLANG_HIP_DSV41_Q_ROPE_QUANT: '1'
+        SGLANG_HIP_DSV41_RADIX_TOPK: '1'
+        SGLANG_HIP_DSV41_INDEX_K_PAGE8: '1'
+  benchmark:
+    env:
+      CONC: '128'
+      AIPERF_HTTP_X_SMG_ROUTING_KEY_FROM_CORRELATION_ID: 'true'
+      AGENTIC_WARMUP_GRACE_PERIOD: '3600'
+
+override_tp2_c256_dep:
+  frontend:
+    type: sgl-router
+    args:
+      dp-aware: true
+      policy: session_aware
+      session-id-header: x-smg-routing-key
+      request-timeout-secs: 14400
+      stream-idle-timeout-secs: 14400
+      stale-request-timeout-secs: 14400
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 2
+        ep-size: 2
+        attn-dp-size: 2
+        enable-dp-lm-head: true
+        # One engram host table a node, shared by both ranks.
+        engram-config: '{"placement": "cpu", "replication": "per_node"}'
+        enable-prefill-delayer: true
+        enable-dp-attention-local-control-broadcast: true
+        tokenizer-worker-num: 2
+        stream-interval: 1
+        prefill-delayer-token-usage-low-watermark: 0.7
+        load-balance-method: total_requests
+        mem-fraction-static: 0.85
+        chunked-prefill-size: 32768
+        prefill-decode-interval: 12
+        swa-prefix-tails: 4096
+        max-running-requests: 256
+        cuda-graph-max-bs-decode: 128
+        schedule-policy: shortest-prefill-first
+        enable-hierarchical-cache: true
+        hicache-ratio: 4
+        hicache-io-backend: direct
+        hicache-mem-layout: page_first_direct
+        hicache-write-policy: write_back
+      env:
+        SGLANG_RAGGED_VERIFY_MODE: static
+        SGLANG_SHARED_EXPERT_TP1: '1'
+        SGLANG_DP_SHARED_EXPERT_LOCAL: '1'
+        SGLANG_DP_USE_GATHERV: '1'
+        SGLANG_DP_USE_REDUCE_SCATTER: '1'
+        SGLANG_AITER_CAPTURE_COPY_IN: '1'
+        GPU_MAX_HW_QUEUES: '5'
+        AITER_BF16_FP8_MOE_BOUND: '0'
+        SGLANG_HIP_DP_FUSED_PAD_GATHER: '1'
+        SGLANG_HIP_DSV41_MEGA_MHC: '1'
+        SGLANG_HIP_DSV41_MEGA_MHC_MAX_ROWS: '65536'
+        SGLANG_ROCM_MXFP8_AITER_PRESHUFFLE: '1'
+        SGLANG_HIP_DP_MASK_PAD_TOPK: '1'
+        SGLANG_HIP_DP_ROUTED_MXFP8_GATHER: '1'
+        SGLANG_HIP_DP_ROUTED_MXFP8_GATHER_PREFILL: '1'
+        SGLANG_DSV4_KV_LAYOUT: v41_new
+        SGLANG_DSV4_COMPRESSED_KV_LAYOUT: fp8
+        SGLANG_OPT_HIP_OPUS_SPARSE_PREFILL: '0'
+        SGLANG_ENABLE_DP_GATHER_FP8: '1'
+        # Needs aiter's pa_mqa_logits_fp4_prefill.py on @cache: AgentX's prefill
+        # shapes overflow @lru_cache(maxsize=32) -> GPU memory access fault.
+        SGLANG_HIP_FP4_INDEXER_OPUS_PREFILL: '1'
+        SGLANG_HIP_FP4_INDEXER_ROWGROUP: '1'
+        SGLANG_HIP_SILU_MXFP8_FLYDSL: '1'
+        SGLANG_HIP_DSV41_Q_ROPE_QUANT: '1'
+        SGLANG_HIP_DSV41_RADIX_TOPK: '1'
+        SGLANG_HIP_DSV41_INDEX_K_PAGE8: '1'
+        SGLANG_OPT_DSV41_ENGRAM_HOST_STAGING: '1'
+  benchmark:
+    env:
+      CONC: '256'
+      AIPERF_HTTP_X_SMG_ROUTING_KEY_FROM_CORRELATION_ID: 'true'
+      AGENTIC_WARMUP_GRACE_PERIOD: '3600'
