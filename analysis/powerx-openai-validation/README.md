@@ -19,6 +19,7 @@ A1 and A3 label a regression statistic by its weakest input; A2 labels regressio
 | --- | --- | --- |
 | [A1](#a1-token-proxy) | Do token counts explain GPU energy as well as OpenAI reports (R² 0.86)? | Only partly. With OpenAI's controls (model and GPU-count fixed effects, one token slope) active tokens give R² 0.80 on PowerX against their 0.86, but the controls alone give 0.74, so tokens explain about 22% of what the controls leave. Within one deployment the fit is good (median R² 0.91 over 173 groups), and the load-independent intercept is about half of peak GPU power. |
 | [A2](#a2-what-a-cached-input-token-costs) | What does a cached input token cost? | Not distinguishable from zero: 0.00004 J per token (pooled 95% interval ±0.00008) against 0.031 J (±0.0015) per uncached input token and 0.5 to 9 J per output token, from within-window regressions. OpenAI's zero weight is consistent with our data. Per-request cached counts exist in client records only for ATOM; engine counters give a Measured cached share on 204 of 262 rows. |
+| [A3](#a3-linearity-of-non-gpu-power-grace-socket) | Is non-GPU power proportional to GPU power? | Fixed + proportional, not proportional. Grace socket W = 91.0 + 0.0170 × GPU W (per socket against per GPU, 244 points); 82% to 95% of socket power is fixed across the observed GPU loads. One non-GPU component only, AgentX rows only. |
 
 ## A1. Token proxy
 
@@ -281,6 +282,101 @@ The same regressions show one thing that bears on the "active token" denominator
 - 10 of the 262 rows have no `power_audit` window and could not be used for the within-window fit.
 - The Student-t quantile uses a series approximation (within 1% for the degrees of freedom used).
 
+## A3. Linearity of non-GPU power (Grace socket)
+
+**Answer: fixed + proportional.** Grace socket W = 91.0 W + 0.0170 × GPU W (per socket, per GPU; 244 points). Between 82% and 95% of socket power is fixed across the GPU loads observed; a proportional fit has a residual standard error of 31 W against 3.6 W and an R² below zero.
+
+Data: the same rows as A1.
+
+### Method
+
+- **Points.** GB200 and GB300 rows with `cpu_power_valid = 1` and `power_audit.cpu.sensor_kind = "grace_socket"`: 273 rows, all with `source = "acpi"` (Measured). The sensor is ACPI "Grace Power Socket N", the whole socket: CPU core rail, SysIO rail, LPDDR5X and regulator loss (`inferencex-e2e/infx/results/power/cpu_side.py` lines 79 to 85). It is integrated over the same window as the GPUs.
+- **Variables.** `avg_cpu_socket_power_w` (W per socket) against `avg_power_w` (W per GPU). A Bianca board is one Grace socket and two GPUs, so the board ratio is (2 × GPU W + socket W) ÷ (2 × GPU W). The CPU leg counts every socket of a worker host while the GPU leg counts only worker GPUs, so the main fit keeps the 244 rows with exactly two worker GPUs per socket; the first table row shows all 273.
+- **Fits.** (i) socket W = k × GPU W. (ii) socket W = a + k × GPU W. R² is 1 − SSE ÷ SST about the mean for both, so the proportional R² can be negative (worse than a constant). The F statistic tests the intercept (1 and n − 2 degrees of freedom; the 0.1% critical value is about 11). ΔAIC = AIC(i) − AIC(ii). Confidence intervals are 95% percentile bootstrap intervals from 2,000 resamples of whole curves (chip, model, engine, KV offload, topology, GPU count), because points of one curve share hosts.
+- **Workload split.** Every one of the 273 rows is AgentX. No fixed-sequence row on GB200 or GB300 carries a Grace reading, so the requested fixed-sequence versus AgentX split cannot be made from stored data. The split below is by chip and by KV offload (`offload_mode`).
+
+### Results
+
+Fixed + proportional fit (Measured data, fitted coefficients):
+
+| split | n | curves | GPU W min | GPU W max | a (W) | a 95% CI | k (W per W) | k 95% CI | R² affine | RSE affine (W) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| all rows, partial boards included | 273 | 104 | 254.6990 | 1210.1020 | 91.2994 | 89.8 to 92.8 | 0.0158 | 0.0131 to 0.0184 | 0.4493 | 4.0567 |
+| full boards (main) | 244 | 93 | 254.6990 | 1210.1020 | 90.9612 | 89.5 to 92.4 | 0.0170 | 0.0144 to 0.0195 | 0.5409 | 3.6361 |
+| gb200 | 94 | 28 | 276.1800 | 941.7790 | 89.8996 | 87.3 to 92.7 | 0.0191 | 0.0142 to 0.0240 | 0.4974 | 3.6536 |
+| gb300 | 150 | 65 | 254.6990 | 1210.1020 | 91.2299 | 89.5 to 93.1 | 0.0164 | 0.0132 to 0.0194 | 0.5655 | 3.6263 |
+| KV offload off | 100 | 23 | 254.6990 | 1123.3850 | 90.6135 | 89.2 to 93.6 | 0.0178 | 0.0111 to 0.0203 | 0.6893 | 2.4600 |
+| KV offload on | 144 | 70 | 264.0200 | 1210.1020 | 91.2270 | 88.8 to 93.9 | 0.0166 | 0.0128 to 0.0203 | 0.3910 | 4.2816 |
+| gb200, KV offload off | 39 | 7 | 276.1800 | 915.8350 | 90.0729 | 87.2 to 95.2 | 0.0196 | 0.0096 to 0.0241 | 0.5552 | 2.8970 |
+| gb200, KV offload on | 55 | 21 | 309.7130 | 941.7790 | 88.4833 | 84.0 to 93.6 | 0.0208 | 0.0137 to 0.0277 | 0.4108 | 4.1286 |
+| gb300, KV offload off | 61 | 16 | 254.6990 | 1123.3850 | 90.6007 | 88.8 to 94.9 | 0.0174 | 0.0083 to 0.0198 | 0.7756 | 2.1439 |
+| gb300, KV offload on | 89 | 49 | 264.0200 | 1210.1020 | 92.1395 | 89.0 to 94.8 | 0.0153 | 0.0113 to 0.0200 | 0.3802 | 4.3755 |
+
+Proportional fit and the comparison:
+
+| split | k, proportional | R² prop | RSE prop (W) | F(1, n-2) | ΔAIC | fixed share at min GPU W | fixed share at max GPU W | mean socket W |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| all rows, partial boards included | 0.1401 | -31.0484 | 30.8918 | 15501.4459 | 1107.4450 | 0.9579 | 0.8272 | 101.5749 |
+| full boards (main) | 0.1426 | -32.7742 | 31.1214 | 17559.0491 | 1046.7303 | 0.9545 | 0.8154 | 101.8642 |
+| gb200 | 0.1563 | -27.5605 | 27.3927 | 5135.8442 | 377.7568 | 0.9444 | 0.8329 | 101.3164 |
+| gb300 | 0.1361 | -33.6900 | 32.2932 | 11668.0685 | 655.0005 | 0.9562 | 0.8212 | 102.2076 |
+| KV offload off | 0.1704 | -58.3104 | 33.8149 | 18608.7385 | 523.1672 | 0.9525 | 0.8196 | 99.7114 |
+| KV offload on | 0.1325 | -20.1012 | 25.1148 | 4778.2443 | 508.5212 | 0.9541 | 0.8194 | 103.3593 |
+| gb200, KV offload off | 0.1874 | -44.7475 | 28.9903 | 3768.3830 | 178.6969 | 0.9434 | 0.8339 | 99.5328 |
+| gb200, KV offload on | 0.1445 | -14.8903 | 21.2409 | 1376.3539 | 179.2077 | 0.9320 | 0.8185 | 102.5810 |
+| gb300, KV offload off | 0.1619 | -62.5969 | 35.7901 | 16662.4763 | 342.4616 | 0.9534 | 0.8228 | 99.8255 |
+| gb300, KV offload on | 0.1267 | -21.3726 | 26.1385 | 3053.4483 | 317.1729 | 0.9579 | 0.8324 | 103.8403 |
+
+- The intercept is 88 to 92 W in every split and the slope 0.015 to 0.021 W per GPU watt. With one intercept per curve the slope is 0.0150, so it is a within-deployment effect and not a difference between hosts.
+- GPU load observed: 255 to 1,210 W per GPU, 18% to 86% of GPU TDP (1,200 W GB200, 1,400 W GB300; TDP values are the `power_model` constants). No point reaches 100% of TDP.
+- Fixed share of socket power, a ÷ (a + k × GPU W): 95.5% at the lowest GPU load, 81.5% at the highest.
+- A proportional model fitted to the same points (k = 0.143) puts the socket at 36 W at the lowest load and 173 W at the highest; the fixed + proportional fit gives 95 W and 112 W.
+
+![Grace socket W vs GPU W, with both fits](plots/a3_grace_vs_gpu.png)
+
+Board ratio (2 GPUs + 1 Grace socket) ÷ 2 GPUs:
+
+| | value | label |
+| --- | --- | --- |
+| Points under 30% of GPU TDP (n = 45), median | 1.141 | Measured |
+| Points over 70% of GPU TDP (n = 32), median | 1.054 | Measured |
+| Proportional fit, any load | 1.071 | Inference (fit) |
+| Fixed + proportional fit at 25 / 50 / 100% of GB200 TDP | 1.160 / 1.084 / 1.046 | Inference (fit; 100% is extrapolated) |
+| Fixed + proportional fit at 25 / 50 / 100% of GB300 TDP | 1.138 / 1.073 / 1.041 | Inference (fit; 100% is extrapolated) |
+
+Where the socket's watts sit (per socket, against GPU W, 244 points; Measured rails, `remainder_w` = socket − CPU rail − SysIO, which is LPDDR5X plus regulator loss):
+
+| per socket, W | mean W | a (W) | k (W per GPU W) | R² |
+| --- | --- | --- | --- | --- |
+| cpu_rail_w | 51.3160 | 41.5116 | 0.0153 | 0.5470 |
+| sysio_w | 6.5904 | 5.7218 | 0.0014 | 0.4391 |
+| remainder_w | 43.9579 | 43.7279 | 0.0004 | 0.0051 |
+| socket_w | 101.8642 | 90.9612 | 0.0170 | 0.5409 |
+
+The CPU core rail carries nearly all of the slope. The 44 W of memory and regulator loss does not move with GPU load at all.
+
+Measured socket power against the model's constants. The model holds the Grace socket constant per workload state: CPU 90 W + LPDDR5X at 50 GB/s for AgentX, CPU 85 W + LPDDR5X at 250 GB/s for AgentX with CPU offloading (`power_model/src/power_model/models/advanced/components/grace_cpu.py` and `lpddr5x.py`):
+
+| KV offload | n | Measured mean W | Measured min W | Measured max W | Modelled W |
+| --- | --- | --- | --- | --- | --- |
+| off | 100 | 99.7 | 92.0 | 111.5 | 96.2 |
+| on | 144 | 103.4 | 95.2 | 119.1 | 102.4 |
+
+The model's constants are within 3.5 W of the measured means. What it lacks is the slope: about 1.7 W per 100 W of GPU power, a swing of 16 W across the observed range. The fixed-sequence constant (95 W CPU, 99.8 W with LPDDR5X; Modelled) has no stored measurement to compare with.
+
+### What this says about the two claims
+
+- **OpenAI's assumption** that non-GPU IT energy scales linearly with GPU energy does not hold for this component: the Grace socket is close to a constant. A single ratio is right at one load only. Here the two fitted lines cross near 720 W per GPU (Inference, from the two fits); below that a fixed ratio under-counts the socket and above it over-counts. How much that matters for OpenAI depends on how far their engines' load sits from the load at which their ratio was calibrated, which the paper does not give.
+- **Our model's shape** (IT ÷ GPU falling as GPU load rises) is supported for this component: the measured board ratio falls from 1.14 to 1.05 between the low and high ends. For reference the full model gives IT ÷ GPU of 1.757 at 50% and 1.442 at 100% of TDP on the Hopper chassis, and 1.481 and 1.283 on the GB300 NVL72 rack (Modelled; `power_model` at InferenceX `7ff0d93`, `fixed-seq-len`, scale-out off, recomputed for this check by calling `create_power_model(...).estimate_breakdown(gpu_w)`; not produced by `a3_grace_linearity.py`).
+- **Limit.** This tests one non-GPU component, the CPU socket with its memory, on one platform and one workload family. The socket is roughly 5% to 15% of board power (GPUs plus socket). NICs, DPUs, NVSwitch trays, fans, pumps, power-shelf and DC/DC conversion loss are not measured by PowerX anywhere, so most of the model's fixed share, and all of the Hopper chassis, remain Modelled. The result is partial evidence on both claims.
+
+### Caveats
+
+- AgentX only, 18% to 86% of GPU TDP. Nothing here measures an idle socket; the 91 W intercept is a fit extrapolated to zero GPU power (Inference).
+- The proportional part is small and noisy (R² of the fixed + proportional fit 0.54): socket power also varies by engine and by KV offload at a given GPU load.
+- 29 rows on partly used boards are excluded from the main fit; including them changes a to 91.3 W and k to 0.0158.
+- 14 VR200 rows also report `sensor_kind = "grace_socket"`; they are outside the requested chips and are not used. AMD rows carry a RAPL package reading (no DRAM) and are not used.
+
 ## Reproduce
 
 From this directory:
@@ -288,6 +384,7 @@ From this directory:
 ```bash
 uv run a1_token_proxy.py
 uv run a2_cached_tokens.py
+uv run a3_grace_linearity.py
 uv run --with pytest --with numpy pytest
 ```
 
