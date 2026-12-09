@@ -171,7 +171,7 @@ def sum_stat(
             )
             position = frozenset(pair for pair in pairs if pair[0] in _SHARD_RANK_LABELS)
             label_set = name, frozenset(pair for pair in pairs - position if pair[0] != "worker_id")
-            exporter = label_set, series.get("endpoint_url"), pairs - position
+            exporter = name, series.get("endpoint_url"), pairs - position
             exporters[label_set][position].add(exporter)
             copies[exporter].append(value)
     engines = set().union(*(max(positions.values(), key=len) for positions in exporters.values()))
