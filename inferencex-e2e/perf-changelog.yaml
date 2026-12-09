@@ -14157,3 +14157,11 @@
     - "Image vllm/vllm-openai:nightly-f07ca06331e194be6b7ef56504f38a0f258535ee (vLLM main of 2026-12-08), pinned by digest. It includes vllm-project/vllm#66497, which adds the SM80 decode kernels for this model."
     - "The recipe is the H100 arm's without the c20 point and without PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True: SM80 falls back to the custom all-reduce, which cannot IPC-register CUDA graph buffers backed by CUDA VMM memory."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/4993
+
+- config-keys:
+    - dsv41flash-fp4-mi325x-vllm-agentic-dspark
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Update the vLLM ROCm image from nightly-rocm100-de7cf7f8 to nightly-rocm101-f07ca063."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5470
