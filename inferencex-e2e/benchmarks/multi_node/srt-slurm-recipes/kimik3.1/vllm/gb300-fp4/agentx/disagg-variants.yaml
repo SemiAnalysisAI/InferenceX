@@ -216,16 +216,22 @@ base:
       # (Mooncake reads GB as GiB), so the pool is 48 GPUs x 160 GiB.
       KV_OFFLOAD_DRAM_SIZE: '7680GiB'
 
-override_1p5d_c44:
-  roles:
-    decode:
-      args:
-        max-num-seqs: 64
-
-override_1p5d_c44_eval:
+# c46: the Mooncake store connector on prefill and decode starts KV loads early (start_loads_early).
+override_1p5d_c46:
   roles:
     prefill:
       args:
+        kv-transfer-config: &kvtc_1p5d_c46_prefill '{"kv_connector":"MultiConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"connectors":[{"kv_connector":"NixlConnector","kv_role":"kv_both","kv_load_failure_policy":"fail","kv_buffer_device":"cuda","kv_connector_extra_config":{"enforce_handshake_compat":false,"enable_cross_layers_blocks":false}},{"kv_connector":"MooncakeStoreConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"load_async":true,"lookup_async":true,"lookup_timeout_s":60,"lookup_prefetch_limit":16,"lookup_prefetch_ttl_s":30,"enable_cross_layers_blocks":false,"enable_offload":false,"short_tail_ttl_s":0,"aligned_state_ttl_s":0,"start_loads_early":true}}]}}'
+    decode:
+      args:
+        max-num-seqs: 64
+        kv-transfer-config: &kvtc_1p5d_c46_decode '{"kv_connector":"MultiConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"connectors":[{"kv_connector":"NixlConnector","kv_role":"kv_both","kv_load_failure_policy":"fail","kv_buffer_device":"cuda","kv_connector_extra_config":{"enforce_handshake_compat":false,"enable_cross_layers_blocks":false,"kv_reread_on_disconnect":true}},{"kv_connector":"MooncakeStoreConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"load_async":true,"lookup_async":true,"lookup_timeout_s":60,"lookup_prefetch_limit":16,"lookup_prefetch_ttl_s":30,"enable_cross_layers_blocks":false,"enable_offload":false,"short_tail_ttl_s":0,"aligned_state_ttl_s":0,"start_loads_early":true}}]}}'
+
+override_1p5d_c46_eval:
+  roles:
+    prefill:
+      args:
+        kv-transfer-config: *kvtc_1p5d_c46_prefill
         reasoning-parser: kimi_k3
         dyn-tool-call-parser: kimi_k3
         dyn-reasoning-parser: kimi_k3
@@ -233,6 +239,7 @@ override_1p5d_c44_eval:
     decode:
       args:
         max-num-seqs: 64
+        kv-transfer-config: *kvtc_1p5d_c46_decode
         reasoning-parser: kimi_k3
         dyn-tool-call-parser: kimi_k3
         dyn-reasoning-parser: kimi_k3
