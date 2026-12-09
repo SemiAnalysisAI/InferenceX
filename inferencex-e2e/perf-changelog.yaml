@@ -14177,5 +14177,5 @@
     - h3-bf16-mi355x-sglang-video
   scenario-type: [video-generation]
   description:
-    - "Move the MI355X H3 SGLang video config from lmsysorg/sglang:v0.5.23-rocm724-mi35x to lmsysorg/sglang-rocm:v1.0.0-rocm10-mi35x-20261208, pinned by digest, and rerun 1, 2, 4 and 8 GPUs on h3-v2.yaml release-v2. The new image is built from SGLang main after sgl-project/sglang#53520 (the AITER tail-split attention fix for non-power-of-two head dims) merged, and uses ROCm 10."
+    - "Move the MI355X H3 SGLang video config from lmsysorg/sglang:v0.5.23-rocm724-mi35x to lmsysorg/sglang-rocm:v1.0.0-rocm10-mi35x-20261208, pinned by digest, and rerun 1, 2, 4 and 8 GPUs on h3-v2.yaml release-v2. The new image is built from SGLang main after sgl-project/sglang#53520 (the AITER tail-split attention fix for non-power-of-two head dims) merged, and uses ROCm 10. The recipe's VIDEO_RUNTIME_REVISION moves from the v0.5.23 SGLang commit 297e54fd to 994642fb, the SGLang commit the image is built from."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5475
