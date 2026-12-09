@@ -7,6 +7,7 @@ from operatorx.core import RunnableOp, Op
 from operatorx.platforms import cuda
 
 DEVICE = "cuda"
+bind = cuda.bind
 memory_used = cuda.memory_used
 _L2_BUF: dict[int, torch.Tensor] = {}
 

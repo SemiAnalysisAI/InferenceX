@@ -73,7 +73,8 @@ class GemmArgs:
       dtype: storage element type (bf16, e4m3, e2m1, int4, ...)
       scale: {"dtype", "static", "group": [rows, cols]}; group is the block of the stored
         operand (A [M, K], B [N, K]) sharing one scale, -1 spans the dim: [-1, -1] per-tensor,
-        [1, -1] per-token, [-1, 1] per-channel, [1, g] groups of g along K, [r, c] 2-D blocks.
+        [1, -1] per row (a token of A, an output channel of B), [-1, 1] per column, [1, g] groups of g
+        along K, [r, c] 2-D blocks.
         static=False: computed at runtime (quantization inside the op).
       scale2: second-level scale (e.g. NVFP4's per-tensor fp32 global scale).
       symmetric: False when the format has zero points.

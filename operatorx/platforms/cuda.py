@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import time
+from pathlib import Path
 
 from operatorx.core import RunnableOp, Op
 from operatorx.platforms import profiling, ranks, telemetry, timing
@@ -10,6 +11,19 @@ from operatorx.platforms import profiling, ranks, telemetry, timing
 # off by default: telemetry flags a throttled op and the timing retries it
 _COOLDOWN_RATIO = float(os.environ.get("OPERATORX_COOLDOWN_RATIO", "0"))
 _COOLDOWN_MAX_S = float(os.environ.get("OPERATORX_COOLDOWN_MAX_S", "1.0"))
+
+
+def bind(local_rank: int) -> None:
+    """Leave this process only its own GPU, as device 0, before it touches CUDA: a process that
+    sees every GPU ends up holding a context (about 0.5 GiB) on the other ranks' devices."""
+    name = "ROCR_VISIBLE_DEVICES" if Path("/dev/kfd").exists() else "CUDA_VISIBLE_DEVICES"
+    ids = os.environ[name].split(",") if os.environ.get(name) else None
+    os.environ[name] = ids[local_rank] if ids else str(local_rank)
+    if name == "ROCR_VISIBLE_DEVICES":  # HIP and CUDA renumber what ROCr leaves from 0
+        for upper in ("HIP_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES"):
+            if os.environ.get(upper):
+                os.environ[upper] = "0"
+    os.environ["LOCAL_RANK"] = "0"
 
 
 def memory_used() -> int:

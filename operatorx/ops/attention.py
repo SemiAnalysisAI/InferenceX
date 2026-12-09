@@ -230,8 +230,9 @@ class Dsv4AttnArgs:
     0 (window only), 1 / 2 V4.1; compressor overlap/pos-emb/gate follow the ratio.
     source false: reads another layer's pre-filled compressed cache, no compressor.
     rope_theta: window-only layers; compress_rope_theta (+ rope_scaling): compressed ones.
-    kv_cache_dtype: the latent caches' format: fp8 (the model's packed record: e4m3 NoPE dims with a
-    power-of-two scale per 64, bf16 RoPE dims) or bf16.
+    kv_cache_dtype: the latent caches' format: fp8_ds_mla (the model's packed record: e4m3 NoPE dims
+    with a power-of-two scale per 64, bf16 RoPE dims), fp8 (e4m3 rows) or bf16. None: not pinned; the
+    implementation takes its default for the hardware and reports what it ran.
     index_cache_dtype: the format of the indexer K cache.
     """
     hidden: int
@@ -252,7 +253,7 @@ class Dsv4AttnArgs:
     rope_theta: float = 10000.0
     compress_rope_theta: float | None = None
     rope_scaling: dict | None = None
-    kv_cache_dtype: str = "fp8"
+    kv_cache_dtype: str | None = None
     index_cache_dtype: str | None = None
     selection: str = "natural"
     proj: dict | None = None
@@ -285,7 +286,7 @@ class Dsv4AttnArgs:
             _check_rope_scaling(self.rope_scaling)
         elif self.compress_rope_theta is not None or self.rope_scaling is not None:
             raise ValueError("compress_rope_theta / rope_scaling need compress_ratio > 0")
-        _choice(self.kv_cache_dtype, "kv_cache_dtype", {"bf16", "fp8", "fp8_ds_mla"})
+        _choice(self.kv_cache_dtype, "kv_cache_dtype", {None, "bf16", "fp8", "fp8_ds_mla"})
         _choice(self.selection, "selection", SELECTIONS)
         _check_proj(self.proj or {}, DSV4_PROJ)
         _check_batch(self.batch)

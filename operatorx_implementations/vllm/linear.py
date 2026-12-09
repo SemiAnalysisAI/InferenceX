@@ -16,7 +16,7 @@ from operatorx.core import Op, UnsupportedOpError, lookup_versions
 from operatorx_implementations.vllm import quantize, ranks
 from operatorx_implementations.vllm import engine
 
-PER_TENSOR, PER_TOKEN, PER_CHANNEL = [-1, -1], [1, -1], [-1, 1]
+PER_TENSOR, PER_ROW = [-1, -1], [1, -1]  # a scale per row: a token of A, an output channel of B
 
 
 def device() -> "torch.device":
@@ -81,7 +81,7 @@ def _scheme(qa: dict, qb: dict) -> tuple[str, dict] | None:
             if sb["dtype"] == "ue8m0":
                 # DeepSeek-V4: vLLM remaps the checkpoint's fp8 config to deepseek_v4_fp8
                 return "deepseek_v4_fp8", {**cfg, "scale_fmt": "ue8m0"}
-        if ga == PER_TOKEN and gb == PER_CHANNEL and not sa["static"]:
+        if ga == gb == PER_ROW and not sa["static"]:
             return "compressed-tensors", {
                 "quant_method": "compressed-tensors", "format": "float-quantized", "ignore": [],
                 "config_groups": {"group_0": {
@@ -211,10 +211,7 @@ def _load_quantized(layer, tensors: dict, a: dict) -> None:
     """The harness's weight, quantized as the op's b operand says, as the parameters the layer's
     quantization method registered. Every scale multiplies its codes; a power-of-two scale kept in
     a byte is log2(scale) + 127."""
-    d = a["b"]
-    if d.get("scale", {}).get("group") == PER_CHANNEL:  # the lists write a scale per output row this way
-        d = {**d, "scale": {**d["scale"], "group": [1, -1]}}
-    q = quantize.quantize(tensors["b"][:, _columns(layer)], d)
+    q = quantize.quantize(tensors["b"][:, _columns(layer)], a["b"])
     rows = q["codes"].shape[0]
     with torch.no_grad():
         for name, p in layer.named_parameters(recurse=False):

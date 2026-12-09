@@ -76,6 +76,8 @@ def run_case(op: Op, impl, platform) -> dict:
 
 def serve(conn: Connection, platform_name: str, backends: list[str]) -> None:
     platform = importlib.import_module(platform_name if "." in platform_name else f"operatorx.platforms.{platform_name}")
+    if hasattr(platform, "bind"):  # before anything initializes the device
+        platform.bind(int(os.environ.get("LOCAL_RANK", "0")))
     impls, software = {}, {"python": sys.version.split()[0]}
     for name in backends:
         try:

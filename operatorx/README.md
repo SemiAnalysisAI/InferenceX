@@ -47,7 +47,7 @@ The driver replaces workers after a case that fails, crashes or hangs, runs that
   - `FreshProcessError` from `build` asks for worker processes that have built nothing yet; the case runs again in fresh ones.
   - On several devices each worker is one rank: `RANK`, `WORLD_SIZE`, `MASTER_ADDR` and `MASTER_PORT` are set for it, and joining the ranks is the implementation's job.
   - `versions() -> {package: version}` (optional) for the run header, and `images.toml`: its image per platform.
-- Platform: `platforms/<platform>.py` with `measure(op, runnable) -> metrics` (how the op is timed there), `collect()` (driver facts for the run header), `DEVICE` and `memory_used()`.
+- Platform: `platforms/<platform>.py` with `measure(op, runnable) -> metrics` (how the op is timed there), `collect()` (driver facts for the run header), `DEVICE`, `memory_used()` and `bind(local_rank)` (restrict a worker process to its own device before it initializes any).
 - Op: `ops/<name>.py` calling `register(OpSpec(type=..., arg_schema=..., parallel_axes=...))`, with `data`, `reference` and `tolerance` in plain PyTorch: no quantized formats in the data or the reference.
 - Shapes: `testlists/{official,dev,deprecated}/<name>.json`.
 

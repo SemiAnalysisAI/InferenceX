@@ -438,6 +438,18 @@ def _shuffle(blocks: list, rng: random.Random) -> list:
     return [tuple(b) for b in out]
 
 
+def _cache_dtypes(runner) -> dict[str, list[str]]:
+    """The element dtype of every layer's KV cache and state tensors, as allocated."""
+    out = {}
+    for name, layer in runner.vllm_config.compilation_config.static_forward_context.items():
+        kc = getattr(layer, "kv_cache", None)
+        dtypes = [str(t.dtype).removeprefix("torch.") for t in (kc if isinstance(kc, (list, tuple)) else [kc])
+                  if isinstance(t, torch.Tensor)]
+        if dtypes:
+            out[name] = dtypes
+    return out
+
+
 def _fill_caches(runner) -> None:
     """Random bytes below 0x40 in every KV cache/state buffer: small and finite as fp32, bf16,
     fp8 e4m3 / ue8m0 and int8 alike (caches are multi-dtype views over raw bytes)."""
@@ -529,6 +541,9 @@ def _prepare(op: Op, data=None) -> dict:
                     # the tensors the module was called with on this rank (tokens it computes)
                     "module_calls": [{"call": n, **_shapes(a, k)} for n, a, k, _ in seen["calls"]],
                     "scheduled_tokens": sum(r.num_tokens - r.num_computed_tokens for r in eng.reqs),
+                    # what the engine settled on: an unpinned or generic dtype resolves per attention backend
+                    "kv_cache_dtype": eng.runner.vllm_config.cache_config.cache_dtype,
+                    "kv_cache_tensors": _cache_dtypes(eng.runner),
                     "kv_cache_groups": [
                         {"spec": type(spec).__name__, "block_size": spec.block_size,
                          "dtype": str(getattr(spec, "dtype", "")).removeprefix("torch.")}

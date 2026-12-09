@@ -37,7 +37,7 @@ def _plan(args: dict) -> dict:
     scores = indexer in ("own", "shared")
     if scores and index not in _INDEX_K:
         raise NotImplementedError(f"an index-K cache stored as {index}")
-    return {"v41": v41, "eps": _EPS[v41], "packed": args.get("kv_cache_dtype", "fp8") != "bf16",
+    return {"v41": v41, "eps": _EPS[v41], "packed": args.get("kv_cache_dtype") != "bf16",
             "compressor": source and ratio > 0, "coff": 2 if ratio == 4 else 1, "gate": ratio > 1,
             "ape": not v41 and ratio > 1, "scores": scores, "own": indexer == "own", "index": index}
 
