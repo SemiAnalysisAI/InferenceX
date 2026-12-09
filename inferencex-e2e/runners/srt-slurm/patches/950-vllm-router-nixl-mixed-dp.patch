@@ -1,0 +1,34 @@
+diff --git a/src/srtctl/frontends/vllm_router.py b/src/srtctl/frontends/vllm_router.py
+index dae8ec0..12366dc 100644
+--- a/src/srtctl/frontends/vllm_router.py
++++ b/src/srtctl/frontends/vllm_router.py
+@@ -41,6 +41,11 @@ def routed_process_dp_size(backend: Any, process: Process) -> int:
+     return local_gpu_count // replica_size
+ 
+ 
++def routes_pools_locally(config: Any) -> bool:
++    """NIXL prefill returns its own DP rank's engine, host and port, so mixed pools need no Router expansion."""
++    return all(config.backend.connector_for_mode(mode) == "nixl" for mode in ("prefill", "decode"))
++
++
+ def node_local_data_parallel_size(config: Any, backend_processes: list[Process]) -> int:
+     """Return Router's single DP expansion factor for all advertised URLs."""
+     routable = [process for process in backend_processes if process.http_port > 0]
+@@ -57,6 +62,8 @@ def node_local_data_parallel_size(config: Any, backend_processes: list[Process])
+     routed_sizes = {
+         routed_process_dp_size(config.backend_for_role(process.endpoint_mode), process) for process in routable
+     }
++    if len(routed_sizes) > 1 and routes_pools_locally(config):
++        return 1
+     if len(routed_sizes) > 1:
+         sizes = ", ".join(str(size) for size in sorted(routed_sizes))
+         raise ValueError(f"vLLM Router requires one uniform node-local DP expansion factor; derived {sizes}")
+@@ -135,6 +142,8 @@ class VLLMRouterFrontend(StaticRouterFrontend):
+         # A single global Router expansion cannot express later pools' DP-rank offsets.
+         # Match node_local_data_parallel_size: any multi-node pool disables expansion.
+         expansions = {1} if has_multinode_pools else set(expansion_by_mode.values())
++        if len(expansions) > 1 and routes_pools_locally(config):
++            expansions = {1}
+         if len(expansions) > 1:
+             detail = ", ".join(f"{mode}={size}" for mode, size in expansion_by_mode.items())
+             raise ValueError(

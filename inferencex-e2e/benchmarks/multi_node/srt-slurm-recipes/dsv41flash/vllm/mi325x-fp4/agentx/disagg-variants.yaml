@@ -28,7 +28,6 @@ base:
       policy: consistent_hash
       vllm-pd-disaggregation: true
       kv-connector: nixl
-      intra-node-data-parallel-size: 2
       worker-startup-timeout-secs: 1800
   setup_script: vllm-router.sh
   benchmark:
