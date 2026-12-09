@@ -99,6 +99,15 @@ Eval selection, the `--no-evals` / `--evals-only` / `--all-evals` flags, and cha
 - Disaggregated multi-node results add `prefill_gpu_energy_j`, `decode_gpu_energy_j`, `prefill_avg_power_w`, `decode_avg_power_w`, `prefill_joules_per_input_token` and `decode_joules_per_output_token`.
   - Role energy covers the whole formal benchmark window, not kernel-level phases.
   - Role watts = role energy ÷ window duration ÷ role GPU count.
+- Topology: the manifest's `expected_devices` placement is the deployment's topology.
+  - GPU power publishes only when the result row's GPU counts match the placement role for role; a count mismatch withholds as `topology_row_mismatch`.
+  - Power is also withheld as `het_group_invalid` when roles share or straddle het groups, and as `package_recompute_invalid` when a planned GPU was never sampled or carries two roles.
+  - A fixed-sequence multi-node row takes `num_prefill_gpu`, `num_decode_gpu`, `num_aggregate_gpu` and its per-GPU throughput denominators from the placement when `planned_role_gpus` finds the package is the row's own: pinned producer (`POWER_PRODUCER_SHA`), a parseable manifest, clean device and sample checks, and a result that binds to one of the package's completed windows by concurrency and content. The placement must also plan exactly the row's declared roles.
+  - Otherwise the declared `PREFILL_GPUS`, `DECODE_GPUS` and `AGGREGATE_GPUS` stand; the multi-node `--all` path parses them from each result filename.
+  - A point whose samples break inside its window still binds, so it keeps its deployment's counts.
+  - A point without a completed window of its own keeps its declared counts: srt-slurm leaves a window `failed`, `interrupted` or `running` only when the benchmark produced no publishable result, and a malformed or duplicated window cannot bind.
+  - When placement counts replace different declared counts, the sidecar and `power_audit` add `warnings: ["topology_env_mismatch_warning"]` and `warning_details`; that alone does not withhold power.
+  - AgentX, video and single-node rows keep their own counts.
 - A valid GPU leg also publishes `workers[]`: one entry per worker per host, with `role`, the manifest's `worker_idx`, `hosts` (that one host), `num_gpus` and `avg_power_w`.
   - A worker spanning trays repeats its index once per host, so it can be modeled per tray.
   - `workers[]` is omitted when a GPU belongs to two workers.
