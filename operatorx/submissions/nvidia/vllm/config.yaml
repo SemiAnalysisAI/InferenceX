@@ -1,0 +1,29 @@
+image: vllm/vllm-openai:nightly-39983a5e7a5a575a7829f5d5ada50a33d9337ec1@sha256:9c482f0f927b7064777c7baf0faafe5721804a9eb8b9bfea9d939cfbc3138348
+runners:
+  - h100-dsxe
+  - h200-dgxc
+  - b200-nscale
+  - b300-dsxe
+  - gb200-nv
+  - gb300-nv
+testlists:
+  attn_deepseek_v4:
+  attn_formats:
+  attn_kimi_k3:
+  attn_minimax_m3:
+  attn_qwen3_5:
+  gemm_deepseek_v4:
+  gemm_formats:
+  gemm_glm5:
+  gemm_gpt_oss:
+  gemm_kimi_k3:
+  gemm_minimax_m3:
+  gemm_perf:
+  gemm_qwen3_5:
+  gemm_synthetic:
+  moe_deepseek_v4:
+  moe_formats:
+  moe_kimi_k3:
+  moe_minimax_m3:
+  moe_qwen3_5:
+  smoke_parallel:

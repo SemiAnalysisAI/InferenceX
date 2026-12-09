@@ -2,7 +2,7 @@
 
 Inference operator benchmarks: one op at a time, on NVIDIA and AMD.
 
-This directory holds two things. [`operatorx/`](operatorx/) is the harness: the op schemas (`operatorx/ops/`) and the code that times an op on each hardware platform (`operatorx/platforms/`). [`submissions/`](submissions/) holds what it times: implementations of the ops (`vllm`: the ops through vLLM's own layers). The shapes to run are in [`testlists/`](testlists/). Commands below run from the repository root with this directory on `PYTHONPATH`.
+This directory holds two things. [`operatorx/`](operatorx/) is the harness: the op schemas (`operatorx/ops/`) and the code that times an op on each hardware platform (`operatorx/platforms/`). [`submissions/`](submissions/) holds what it times: implementations of the ops, one folder per hardware and per implementation (`nvidia/vllm`, `amd/vllm`: the ops through vLLM's own layers), each with its own image ([how to add one](submissions/README.md)). The shapes to run are in [`testlists/`](testlists/). Commands below run from the repository root with this directory on `PYTHONPATH`.
 
 | Op type | Schema | What it is |
 | --- | --- | --- |
@@ -41,12 +41,12 @@ The driver replaces workers after a case that fails, crashes or hangs (a rank th
 
 ## Adding an implementation / platform / op
 
-- Implementation: a package `submissions/<name>/`, selected with `backends=<name>` (or the dotted path of a module kept elsewhere). It imports nothing from operatorx but `operatorx.core`, and what it does inside is its own. It provides:
+- Implementation: a package `submissions/<hardware>/<name>/`, selected with `backends=<name>` on a runner of that hardware (or the dotted path of a module kept elsewhere). It imports nothing from operatorx but `operatorx.core`, and what it does inside is its own. It provides:
   - `build(op, data) -> operatorx.core.RunnableOp`, or raises `UnsupportedOpError`. `RunnableOp.call()` runs the op once on this process's device and returns its output; `RunnableOp.info` holds facts kept with the row. An op whose call changes its own inputs (a recurrent state it advances) also gives `RunnableOp.reset()`, which puts them back as `build` loaded them; the worker runs it before the call whose output it checks.
   - `data()` returns the op's reference tensors on the platform's device (`None` in place of `data` for an op type with no reference; `UnsupportedOpError` when the reference has none for these args). An op built on them is checked; an implementation that never calls `data()` gets an unchecked row. Quantizing a tensor into the format the op's args name, in whatever layout the implementation runs, is the implementation's job.
   - `FreshProcessError` from `build` asks for worker processes that have built nothing yet; the case runs again in fresh ones.
   - On several devices each worker is one rank: `RANK`, `WORLD_SIZE`, `MASTER_ADDR` and `MASTER_PORT` are set for it, and joining the ranks is the implementation's job. The CUDA platforms start the ranks' timed calls together over `torch.distributed`'s default process group, so an implementation that wants that initializes it (`env://`); without one each rank is timed on its own.
-  - `versions() -> {package: version}` (optional) for the run header, and `images.toml`: its image per platform.
+  - `versions() -> {package: version}` (optional) for the run header, and `config.yaml`: its image, the runners it runs on and the testlists it covers ([submissions/README.md](submissions/README.md)).
 - Platform: `operatorx/platforms/<platform>.py` with `measure(op, runnable) -> metrics` (how the op is timed there), `collect()` (driver facts for the run header), `DEVICE`, `memory_used()` and `bind(local_rank)` (make a worker's own device its current one before it initializes any).
 - Op: `operatorx/ops/<name>.py` calling `register(OpSpec(type=..., arg_schema=..., parallel_axes=...))`, with `data`, `reference` and `tolerance` in plain PyTorch: no quantized formats in the data or the reference.
 - Shapes: `testlists/{official,dev,deprecated}/<name>.json`.

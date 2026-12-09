@@ -1,0 +1,15 @@
+image: vllm/vllm-openai-rocm:v0.31.0@sha256:749f6f3f944f12af49966ac523c1f8573e4b229594b541954bd5f879b4496b1f
+runners:
+  - mi300x-amd
+  - mi325x-amd
+  - mi355x-amds
+testlists:
+  gemm_deepseek_v4:
+  gemm_formats:
+  gemm_glm5:
+  gemm_gpt_oss:
+  gemm_kimi_k3:
+  gemm_minimax_m3:
+  gemm_perf:
+  gemm_qwen3_5:
+  gemm_synthetic:

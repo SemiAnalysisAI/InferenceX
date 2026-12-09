@@ -17,12 +17,12 @@ from operatorx.core import parallel
 from operatorx.core import FreshProcessError, Op, UnsupportedOpError, lookup_versions, op_registry
 
 
-def load(name: str):
-    """An implementation by name (submissions/<name>, or "reference"), or by the
+def load(name: str, platform: str):
+    """An implementation by name (submissions/<platform>/<name>, or "reference"), or by the
     dotted path of a module kept elsewhere."""
     if "." in name:
         return importlib.import_module(name)
-    return importlib.import_module("operatorx.reference" if name == "reference" else f"submissions.{name}")
+    return importlib.import_module("operatorx.reference" if name == "reference" else f"submissions.{platform}.{name}")
 
 
 def _is_oom(e: BaseException) -> bool:
@@ -103,7 +103,7 @@ def serve(conn: Connection, platform_name: str, backends: list[str]) -> None:
     impls, software = {}, {"python": sys.version.split()[0]}
     for name in backends:
         try:
-            impls[name] = load(name)
+            impls[name] = load(name, platform_name)
         except Exception as e:  # noqa: BLE001 - its cases become unsupported rows
             impls[name] = f"{type(e).__name__}: {e}"[:300]
     for probe in [getattr(platform, "collect", None), *(getattr(m, "versions", None) for m in impls.values())]:

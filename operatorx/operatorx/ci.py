@@ -125,6 +125,38 @@ def write_json(path: Path, value: object) -> None:
     temporary.replace(path)
 
 
+def coverage(vendor: str, backend: str, runner: str, testlists: list[str]) -> dict:
+    """{"image", "testlists": {name: image}}: the image an implementation runs each of these
+    testlists in on this runner (submissions/<vendor>/<backend>/config.yaml: image, runners, and
+    testlists, each of which may name an image or runners of its own). ValueError where the
+    implementation does not cover the runner or a testlist."""
+    if backend == "reference":  # the harness's own reference: any testlist, on any platform it has an image for
+        import tomllib
+        image = tomllib.loads((ROOT / "reference" / "images.toml").read_text()).get(vendor)
+        if not image:
+            raise ValueError(f"the reference has no {vendor} image")
+        return {"image": image, "testlists": {}}
+    import yaml
+    path = ROOT.parent / "submissions" / vendor / backend / "config.yaml"
+    if not path.is_file():
+        raise ValueError(f"no implementation submissions/{vendor}/{backend}")
+    config = yaml.safe_load(path.read_text())
+    if not isinstance(config, dict) or set(config) != {"image", "runners", "testlists"}:
+        raise ValueError(f"{path}: expected the keys image, runners and testlists")
+    label = runner.removeprefix("cluster:")
+    out = {}
+    for name in testlists:
+        if name not in config["testlists"]:
+            raise ValueError(f"{vendor}/{backend} does not list testlist {name}")
+        own = config["testlists"][name] or {}
+        if set(own) - {"image", "runners"}:
+            raise ValueError(f"{path}: testlist {name} may set image and runners only")
+        if label not in own.get("runners", config["runners"]):
+            raise ValueError(f"{vendor}/{backend} does not run {name} on {label}")
+        out[name] = own.get("image", config["image"])
+    return {"image": config["image"], "testlists": out}
+
+
 def plan(
     runner: str,
     backends: list[str],
@@ -135,7 +167,8 @@ def plan(
     platforms: dict[str, dict],
     mode: str = "timing",
 ) -> dict:
-    """Shards for a selection: per implementation image, each holding parts per parallel split."""
+    """Shards for a selection: per implementation image, each holding parts per parallel split.
+    images: {implementation: {"image", "testlists": {name: image}}} (coverage())."""
     from operatorx.core import parallel
     if runner not in platforms:
         raise ValueError(f"unsupported runner: {runner}")
@@ -176,17 +209,21 @@ def plan(
             # the entry's cases stay together: its layer is built once and every size timed on it
             groups[(json.dumps(split, sort_keys=True), state)].append(
                 [{"testlist": name, "entry": index, "shape": {**entry, "args": args}} for args in expanded])
-    image_groups = defaultdict(list)
+    # the implementations that run a testlist in one image share its shards
+    image_groups = defaultdict(lambda: defaultdict(list))
     for backend in sorted(set(backends)):
-        image_groups[images[backend]["image"]].append(backend)
+        for name in testlists:
+            image = images[backend].get("testlists", {}).get(name, images[backend]["image"])
+            image_groups[image][name].append(backend)
     # units: one entry's cases under one split and image
     units = []
     for (split, state), layers in sorted(groups.items()):
         split = json.loads(split)
         for image, selected in sorted(image_groups.items()):
             for layer in layers:
-                for offset in range(0, len(layer), chunk_size):
-                    units.append((image, selected, split, state, layer[offset : offset + chunk_size]))
+                running = selected.get(layer[0]["testlist"])
+                for offset in range(0, len(layer) if running else 0, chunk_size):
+                    units.append((image, running, split, state, layer[offset : offset + chunk_size]))
     # counters runs keep one split and one process per shard (profiler output is per rank)
     lanes_for = (lambda ws: max(1, gpus // ws)) if mode == "timing" else (lambda ws: 1)
     packs = defaultdict(list)  # (image, backends) -> shards in progress
@@ -891,8 +928,6 @@ def main() -> None:
     p.add_argument("--platform-config", required=True, type=Path)
     args = parser.parse_args()
     if args.command == "plan":
-        import tomllib
-
         names = args.testlists.split(",")
         if any(not re.fullmatch(r"[A-Za-z0-9_-]+", n) for n in names):
             raise ValueError("invalid testlist name")
@@ -902,16 +937,8 @@ def main() -> None:
         lists = {n: json.loads(paths[n].read_text()) for n in names}
         platforms = load_platforms(args.platform_config)
         vendor = platforms[args.runner]["platform"]
-        # each implementation names its image per platform (submissions/<name>/images.toml);
-        # fail before any node is allocated for one with no image here
-        images = {}
-        for b in args.backends.split(","):
-            home = ROOT / "reference" if b == "reference" else ROOT.parent / "submissions" / b
-            path = home / "images.toml"
-            image = tomllib.loads(path.read_text()).get(vendor) if path.is_file() else None
-            if not image:
-                raise ValueError(f"implementation {b!r} has no {vendor} image")
-            images[b] = {"image": image}
+        # fail before any node is allocated for an implementation that does not cover the selection
+        images = {b: coverage(vendor, b, args.runner, names) for b in args.backends.split(",")}
         result = plan(
             args.runner,
             args.backends.split(","),

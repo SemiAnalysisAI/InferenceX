@@ -90,7 +90,7 @@ jobs:
           set -eo pipefail
           source inferencex-e2e/benchmarks/check_env.sh
           check_env_vars OPERATORX_RUNNER OPERATORX_BACKENDS OPERATORX_TESTLISTS OPERATORX_WORLD_SIZES OPERATORX_MODE OPERATORX_CHUNK_SIZE GITHUB_RUN_ID GITHUB_RUN_ATTEMPT GITHUB_SHA GITHUB_OUTPUT
-          uv run --no-project --exclude-newer PT12H --python 3.12 \
+          uv run --no-project --exclude-newer PT12H --python 3.12 --with pyyaml \
             python -m operatorx.ci plan \
             --platform-config operatorx/operatorx/platforms.json \
             --runner "$OPERATORX_RUNNER" --backends "$OPERATORX_BACKENDS" \

@@ -2,7 +2,7 @@
 
 This process is the driver: it holds no device. It starts one worker process per device of the
 split (worker.py), sends them each case, and writes the rows. A worker builds the op through the
-implementation (submissions/<name>: build(op, inputs)), times it through the
+implementation (submissions/<platform>/<name>: build(op, data)), times it through the
 platform (operatorx/platforms/<platform>.py: measure(op, runnable)) and checks its output.
 UnsupportedOpError -> status="unsupported", other failures -> "error".
 Env: OPERATORX_CLUSTER, OPERATORX_BACKENDS, OPERATORX_PARALLEL (JSON), MASTER_PORT,
@@ -52,9 +52,9 @@ _LEAK_BYTES = 8.0 * 2**30
 _LAYER_FAILURES = 2
 
 
-def _discover_backends() -> list[str]:
+def _discover_backends(platform: str) -> list[str]:
     try:
-        pkg = importlib.import_module("submissions")
+        pkg = importlib.import_module(f"submissions.{platform}")
     except ImportError:
         return []
     return sorted(info.name for info in pkgutil.iter_modules(pkg.__path__) if not info.name.startswith("_"))
@@ -229,7 +229,7 @@ def main() -> int:
     ap.add_argument("--testlists", default=None,
                     help="comma-separated testlist names; default = all under operatorx/testlists/")
     ap.add_argument("--backends", default=None,
-                    help="comma-separated implementation names; default = all under submissions/")
+                    help="comma-separated implementation names; default = all under submissions/<platform>/")
     ap.add_argument("--testlist-dir", type=Path, default=TESTLIST_DIR)
     ap.add_argument("--results-dir", type=Path, default=RESULTS_DIR)
     ap.add_argument("--strict", action="store_true", help="fail on errors or zero successful rows")
@@ -241,9 +241,9 @@ def main() -> int:
 
     cluster = os.environ.get("OPERATORX_CLUSTER") or None
     platform = _resolve_platform(args.platform, cluster)
-    backends = _csv(args.backends) or _csv(os.environ.get("OPERATORX_BACKENDS")) or _discover_backends()
+    backends = _csv(args.backends) or _csv(os.environ.get("OPERATORX_BACKENDS")) or _discover_backends(platform)
     if not backends:
-        raise SystemExit("no implementations under submissions/")
+        raise SystemExit(f"no implementations under submissions/{platform}/")
     split = _resolve_split()
     world = parallel.world_size(split)
     testlists = _load_testlists(
