@@ -99,10 +99,14 @@ Eval selection, the `--no-evals` / `--evals-only` / `--all-evals` flags, and cha
 - Disaggregated multi-node results add `prefill_gpu_energy_j`, `decode_gpu_energy_j`, `prefill_avg_power_w`, `decode_avg_power_w`, `prefill_joules_per_input_token` and `decode_joules_per_output_token`.
   - Role energy covers the whole formal benchmark window, not kernel-level phases.
   - Role watts = role energy ÷ window duration ÷ role GPU count.
-- Topology: the manifest's `expected_devices` placement is the deployment's topology, and GPU power publishes only when the GPUs the result row divides by match it role for role.
-  - A fixed-sequence multi-node row takes `num_prefill_gpu`, `num_decode_gpu`, `num_aggregate_gpu` and its per-GPU throughput denominators from the placement when the manifest comes from the pinned producer (`POWER_PRODUCER_SHA`), plans the row's roles, and `samples.csv` covers exactly the planned GPUs. Otherwise the declared counts stand. These are whole-job checks, so every point of a job divides by the same counts, even a point whose power is withheld for its own window. AgentX, video and single-node rows keep their own counts.
-  - Withheld: a row whose GPU counts differ from the placement (`topology_row_mismatch`), roles sharing or straddling het groups (`het_group_invalid`), and a planned device that was never sampled (`package_recompute_invalid`).
-  - When the declared `PREFILL_GPUS`, `DECODE_GPUS` or `AGGREGATE_GPUS` disagree with the placement, power still publishes, and the sidecar and `power_audit` add `warnings: ["topology_env_mismatch_warning"]` with `warning_details`. The multi-node `--all` path declares them from each result filename's `ctx_<P>_gen_<D>`.
+- Topology: the manifest's `expected_devices` placement is the deployment's topology.
+  - GPU power publishes only when the result row's GPU counts match the placement role for role; a count mismatch withholds as `topology_row_mismatch`.
+  - Power is also withheld as `het_group_invalid` when roles share or straddle het groups, and as `package_recompute_invalid` when a planned GPU was never sampled or carries two roles.
+  - A fixed-sequence multi-node row takes `num_prefill_gpu`, `num_decode_gpu`, `num_aggregate_gpu` and its per-GPU throughput denominators from the placement when `planned_role_gpus` finds the package is the row's own: pinned producer (`POWER_PRODUCER_SHA`), a parseable manifest, clean device and sample checks, and a result that binds to one of the package's completed windows by concurrency and content. The placement must also plan exactly the row's declared roles.
+  - Otherwise the declared `PREFILL_GPUS`, `DECODE_GPUS` and `AGGREGATE_GPUS` stand; the multi-node `--all` path parses them from each result filename.
+  - A point whose samples break inside its window still binds, so it keeps its deployment's counts.
+  - When placement counts replace different declared counts, the sidecar and `power_audit` add `warnings: ["topology_env_mismatch_warning"]` and `warning_details`; that alone does not withhold power.
+  - AgentX, video and single-node rows keep their own counts.
 - A valid GPU leg also publishes `workers[]`: one entry per worker per host, with `role`, the manifest's `worker_idx`, `hosts` (that one host), `num_gpus` and `avg_power_w`.
   - A worker spanning trays repeats its index once per host, so it can be modeled per tray.
   - `workers[]` is omitted when a GPU belongs to two workers.
