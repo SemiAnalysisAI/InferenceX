@@ -5,7 +5,7 @@ import os
 
 import torch
 
-from operatorx.core import Built, Op
+from operatorx.core import RunnableOp, Op
 from operatorx.platforms import cuda
 
 # ROCm reports only the per-XCD L2 slice: size the flush buffer for the whole hierarchy
@@ -16,7 +16,7 @@ memory_used = cuda.memory_used
 _L2_BUF: dict[int, torch.Tensor] = {}
 
 
-def measure(op: Op, built: Built) -> dict:
+def measure(op: Op, runnable: RunnableOp) -> dict:
     if not torch.version.hip:
         raise RuntimeError("AMD measurements require a ROCm PyTorch build")
     device = torch.cuda.current_device()
@@ -25,7 +25,7 @@ def measure(op: Op, built: Built) -> dict:
         if size <= 0:
             raise RuntimeError("ROCm did not report a positive L2 cache size")
         _L2_BUF[device] = torch.empty(max(size, _FLUSH_MB << 20), dtype=torch.int8, device="cuda")
-    return cuda.measure(op, built, _L2_BUF[device].zero_)
+    return cuda.measure(op, runnable, _L2_BUF[device].zero_)
 
 
 def collect() -> dict[str, str]:

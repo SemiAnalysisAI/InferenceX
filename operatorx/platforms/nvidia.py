@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import torch
 
-from operatorx.core import Built, Op
+from operatorx.core import RunnableOp, Op
 from operatorx.platforms import cuda
 
 DEVICE = "cuda"
@@ -19,8 +19,8 @@ def _clear_l2() -> None:
     _L2_BUF[dev].zero_()
 
 
-def measure(op: Op, built: Built) -> dict:
-    return cuda.measure(op, built, _clear_l2)
+def measure(op: Op, runnable: RunnableOp) -> dict:
+    return cuda.measure(op, runnable, _clear_l2)
 
 
 def collect() -> dict[str, str]:

@@ -220,7 +220,7 @@ def test_strict_benchmark_writes_actual_status(
     fake.mkdir()
     (fake / "__init__.py").write_text("")
     (fake / "impl.py").write_text(f"""
-from operatorx.core import Built, UnsupportedOpError
+from operatorx.core import RunnableOp, UnsupportedOpError
 OUTCOME = {outcome!r}
 def build(op, data):
     if OUTCOME == "error":
@@ -228,9 +228,9 @@ def build(op, data):
     if OUTCOME == "unsupported":
         raise UnsupportedOpError("dtype unsupported")
     product = data()["a"].float() @ data()["b"].float().T
-    return Built(call=lambda: product * 0 if OUTCOME == "wrong" else product)
+    return RunnableOp(call=lambda: product * 0 if OUTCOME == "wrong" else product)
 """)
-    (fake / "platform.py").write_text("def measure(op, built):\n    return {'latency_us': 12.5}\n")
+    (fake / "platform.py").write_text("def measure(op, runnable):\n    return {'latency_us': 12.5}\n")
     monkeypatch.setenv("PYTHONPATH", f"{tmp_path}{os.pathsep}{Path(__file__).resolve().parents[2]}")
     monkeypatch.delenv("OPERATORX_PARALLEL", raising=False)
     (tmp_path / "tiny.json").write_text(

@@ -53,10 +53,10 @@ def run_case(op: Op, impl, platform) -> dict:
                     raise UnsupportedOpError(f"no reference data for these args: {e}") from e
             return made
 
-        built = impl.build(op, data if spec.reference is not None else None)
-        row = {"status": "ok", "metrics": platform.measure(op, built), "message": None}
+        runnable = impl.build(op, data if spec.reference is not None else None)
+        row = {"status": "ok", "metrics": platform.measure(op, runnable), "message": None}
         if made:
-            verdict = check.check(op, made, built.call())
+            verdict = check.check(op, made, runnable.call())
             row["metrics"]["check"] = verdict
             if not verdict["ok"]:
                 row.update(status="error", mismatch=True, message=verdict.get("message") or (

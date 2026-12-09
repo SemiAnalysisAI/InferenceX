@@ -31,8 +31,8 @@ Results: one JSON per run under `results/<platform>/<cluster>/`; in CI, the `ope
 `python -m operatorx` is a driver that holds no device. It starts one worker process per device of the case's split (`worker.py`) and sends them each case. A worker:
 
 1. offers the op's reference data, made on its device when asked for (`OpSpec.data`),
-2. asks the implementation to build the op on that data (`build(op, data) -> Built`),
-3. times `Built.call` the platform's way (`platforms/<platform>.py: measure`),
+2. asks the implementation to build the op on that data (`build(op, data) -> RunnableOp`),
+3. times `RunnableOp.call` the platform's way (`platforms/<platform>.py: measure`),
 4. compares sampled rows of the output with the op's reference (`OpSpec.reference`); a mismatch is an `error` row that keeps its `metrics.check`.
 
 The driver replaces workers after a case that fails, crashes or hangs, runs that case once more in fresh ones if they had run earlier cases, and stops running a testlist entry whose cases failed twice in fresh workers.
@@ -42,12 +42,12 @@ The driver replaces workers after a case that fails, crashes or hangs, runs that
 ## Adding an implementation / platform / op
 
 - Implementation: a package `operatorx_implementations/<name>/`, selected with `backends=<name>` (or the dotted path of a module kept elsewhere). It imports nothing from operatorx but `operatorx.core`, and what it does inside is its own. It provides:
-  - `build(op, data) -> operatorx.core.Built`, or raises `UnsupportedOpError`. `Built.call()` runs the op once on this process's device and returns its output; `Built.info` holds facts kept with the row.
+  - `build(op, data) -> operatorx.core.RunnableOp`, or raises `UnsupportedOpError`. `RunnableOp.call()` runs the op once on this process's device and returns its output; `RunnableOp.info` holds facts kept with the row.
   - `data()` returns the op's reference tensors on the platform's device (`None` in place of `data` for an op type with no reference; `UnsupportedOpError` when the reference has none for these args). An op built on them is checked; an implementation that never calls `data()` gets an unchecked row.
   - `FreshProcessError` from `build` asks for worker processes that have built nothing yet; the case runs again in fresh ones.
   - On several devices each worker is one rank: `RANK`, `WORLD_SIZE`, `MASTER_ADDR` and `MASTER_PORT` are set for it, and joining the ranks is the implementation's job.
   - `versions() -> {package: version}` (optional) for the run header, and `images.toml`: its image per platform.
-- Platform: `platforms/<platform>.py` with `measure(op, built) -> metrics` (how the op is timed there), `collect()` (driver facts for the run header), `DEVICE` and `memory_used()`.
+- Platform: `platforms/<platform>.py` with `measure(op, runnable) -> metrics` (how the op is timed there), `collect()` (driver facts for the run header), `DEVICE` and `memory_used()`.
 - Op: `ops/<name>.py` calling `register(OpSpec(type=..., arg_schema=..., parallel_axes=...))`, with `data`, `reference` and `tolerance` in plain PyTorch.
 - Shapes: `testlists/{official,dev,deprecated}/<name>.json`.
 

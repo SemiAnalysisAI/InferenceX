@@ -6,7 +6,7 @@ from typing import Any, Callable
 
 
 @dataclass
-class Built:
+class RunnableOp:
     """What an implementation's build(op, data) returns. call(): run the op once and return its
     output. info: facts kept with the row ("cuda_graph": call replays a captured graph; anything
     else lands in backend_meta)."""

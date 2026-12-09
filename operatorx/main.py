@@ -3,7 +3,7 @@
 This process is the driver: it holds no device. It starts one worker process per device of the
 split (worker.py), sends them each case, and writes the rows. A worker builds the op through the
 implementation (operatorx_implementations/<name>: build(op, inputs)), times it through the
-platform (operatorx/platforms/<platform>.py: measure(op, built)) and checks its output.
+platform (operatorx/platforms/<platform>.py: measure(op, runnable)) and checks its output.
 UnsupportedOpError -> status="unsupported", other failures -> "error".
 Env: OPERATORX_CLUSTER, OPERATORX_BACKENDS, OPERATORX_PARALLEL (JSON), MASTER_PORT,
 OPERATORX_CACHE (a directory: each rank's HOME and compile caches).

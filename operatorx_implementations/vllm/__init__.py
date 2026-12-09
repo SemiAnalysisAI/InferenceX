@@ -6,7 +6,7 @@ import torch
 if torch.version.hip:  # AITER on, as vLLM's ROCm launches set it
     os.environ.setdefault("VLLM_ROCM_USE_AITER", "1")
 
-from operatorx.core import Built, Op, UnsupportedOpError  # noqa: E402
+from operatorx.core import RunnableOp, Op, UnsupportedOpError  # noqa: E402
 from operatorx_implementations.vllm import attention, linear, moe  # noqa: E402
 from operatorx_implementations.vllm.linear import versions  # noqa: E402
 
@@ -17,7 +17,7 @@ _OPS = {"gemm": (linear._prepare_gemm, linear._launcher), "moe": (moe._prepare_m
 __all__ = ["build", "versions"]
 
 
-def build(op: Op, data) -> Built:
+def build(op: Op, data) -> RunnableOp:
     if op.type not in _OPS:
         raise UnsupportedOpError(f"vllm has no implementation for {op.type}")
     prepare, launcher = _OPS[op.type]
@@ -29,4 +29,4 @@ def build(op: Op, data) -> Built:
         run()
         out = ctx.get("graph_out") if graph else ctx.get("out")
         return out if rows is None or out is None else out[:rows]
-    return Built(call=call, info={"cuda_graph": graph, **ctx.get("meta", {})})
+    return RunnableOp(call=call, info={"cuda_graph": graph, **ctx.get("meta", {})})

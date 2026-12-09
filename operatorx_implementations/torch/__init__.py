@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import torch
 
-from operatorx.core import Built, Op, UnsupportedOpError, lookup_versions
+from operatorx.core import RunnableOp, Op, UnsupportedOpError, lookup_versions
 
 
 def versions() -> dict[str, str]:
@@ -85,7 +85,7 @@ def kernel(ctx: dict) -> None:
         ctx["C"] = torch.matmul(ctx["A"], ctx["B"])
 
 
-def build(op: Op, data) -> Built:
+def build(op: Op, data) -> RunnableOp:
     if op.type != "gemm":
         raise UnsupportedOpError(f"torch has no implementation for {op.type}")
     if not torch.version.hip:
@@ -97,4 +97,4 @@ def build(op: Op, data) -> Built:
     def call():
         kernel(ctx)
         return ctx["C"]
-    return Built(call=call)
+    return RunnableOp(call=call)

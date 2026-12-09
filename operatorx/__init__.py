@@ -1,5 +1,5 @@
 from operatorx.core.op import Op, OpSpec
-from operatorx.core.backend import Built
+from operatorx.core.backend import RunnableOp
 from operatorx.core.errors import UnsupportedOpError
 from operatorx.core.run import RunInfo
 from operatorx.core.result import Result, to_dict, write_run_result, read_run_result
@@ -10,7 +10,7 @@ __version__ = "0.1.0"
 __all__ = [
     "Op",
     "OpSpec",
-    "Built",
+    "RunnableOp",
     "UnsupportedOpError",
     "RunInfo",
     "Result",
