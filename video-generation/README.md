@@ -96,7 +96,8 @@ python -m evaluator.cli score-pairs <artifact-id>=<bundle> <artifact-id>=<bundle
 - Cluster, engine, engine revision, image, GPU count and server layout must
   otherwise be equal, or every clip is listed as `pairing_mismatch` with the facts
   that differ.
-- The first bundle fills each pair's `reference`.
+- The first bundle fills each pair's `reference`; a clip whose cell it lacks is listed
+  as `no_reference`.
 - A repeat gives the PSNR that one configuration reaches against itself; read a
   precision twin's score against that.
 

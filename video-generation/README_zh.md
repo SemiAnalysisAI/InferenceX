@@ -84,7 +84,7 @@ python -m evaluator.cli score-pairs <artifact-id>=<bundle> <artifact-id>=<bundle
 - `repeat` 配对同一 cell 的两次运行，`precision-twin` 配对同一 cell 的两种精度。
 - 除此之外，集群、引擎、引擎版本、镜像、GPU 数量和服务端布局必须一致，否则每个视频都列为
   `pairing_mismatch` 并注明不一致的字段。
-- 第一个 bundle 填入每对的 `reference`。
+- 第一个 bundle 填入每对的 `reference`；它缺少的 cell 中的视频列为 `no_reference`。
 - `repeat` 给出同一配置两次运行之间的 PSNR，`precision-twin` 的分数应对照它来读。
 
 仪表板上的[质量指南](https://inferencex.semianalysis.com/zh/vgx/quality)说明如何用这些分数

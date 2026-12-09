@@ -261,7 +261,13 @@ def score_pairs(
             root, sums = _open(*candidate, Path(scratch))
             bases = _cells(base_root, base_sums, run_ids[0], reference[0])
             for cell_id, cell in _cells(root, sums, run_ids[1], candidate[0]).items():
-                base = bases[cell_id]
+                base = bases.get(cell_id)
+                if base is None:
+                    unscored += [
+                        {"candidate": clip, "reason": "no_reference", "fields": []}
+                        for _, clip in cell["clips"]
+                    ]
+                    continue
                 differing = sorted(
                     fact for fact, value in cell["facts"].items() if base["facts"][fact] != value
                 )

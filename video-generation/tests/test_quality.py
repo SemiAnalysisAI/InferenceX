@@ -40,7 +40,7 @@ def _sha(path: Path) -> str:
 
 
 def _setup(
-    root: Path, suffix=".mp4", *, changed="changed", reseed=99, run_id="41", **facts
+    root: Path, suffix=".mp4", *, changed="changed", reseed=99, run_id="41", cell="c1", **facts
 ) -> tuple[Path, Path, Path]:
     references = root / "references"
     references.mkdir(parents=True)
@@ -67,7 +67,7 @@ def _setup(
         )
     )
     bundle = root / "bundle"
-    artifacts = bundle / "gpu/c1/baseline/artifacts"
+    artifacts = bundle / f"gpu/{cell}/baseline/artifacts"
     artifacts.mkdir(parents=True)
     for index, case in enumerate(CASES, 1):
         clip = artifacts / f"measurement-r001-c{index:03d}{suffix}"
@@ -90,10 +90,12 @@ def _setup(
         for index, case in enumerate(CASES, 1)
     ]
     run = {"plan": {**SETTINGS, "cases": CASES}, "records": records}
-    (bundle / "gpu/c1/baseline/run.json").write_text(json.dumps(run))
-    (bundle / "serving-smoke.json").write_text(json.dumps({"cells": [{"concurrency": 1}]}))
-    (bundle / "gpu/c1/aggregate.json").write_text(json.dumps({**CELL, **facts}))
-    (bundle / "gpu/c1/spec.json").write_text(json.dumps({"server": {"tp_size": 1}}))
+    (bundle / f"gpu/{cell}/baseline/run.json").write_text(json.dumps(run))
+    (bundle / "serving-smoke.json").write_text(
+        json.dumps({"cells": [{"concurrency": int(cell.removeprefix("c"))}]})
+    )
+    (bundle / f"gpu/{cell}/aggregate.json").write_text(json.dumps({**CELL, **facts}))
+    (bundle / f"gpu/{cell}/spec.json").write_text(json.dumps({"server": {"tp_size": 1}}))
     (bundle / "manifest.json").write_text(json.dumps({"run_id": run_id}))
     (bundle / "SHA256SUMS").write_text(
         "".join(
@@ -256,6 +258,11 @@ def test_scores_only_cells_that_differ_as_the_pairing_declares(
         if differing is None
         else [(case["case_id"], "pairing_mismatch", differing) for case in CASES]
     )
+
+
+def test_leaves_a_cell_the_reference_lacks_unscored(tmp_path):
+    assert _pair(tmp_path, "repeat", run_id="42", cell="c2") == 0
+    assert _unscored(tmp_path) == [(case["case_id"], "no_reference", []) for case in CASES]
 
 
 def test_refuses_to_pair_a_bundle_whose_cell_facts_are_not_recorded(tmp_path, monkeypatch):
