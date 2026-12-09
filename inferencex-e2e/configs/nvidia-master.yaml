@@ -9002,7 +9002,7 @@ kimik3.1-fp4-gb300-dynamo-vllm-agentic-dspark-mooncake-ep-disagg:
       - spec-decoding: mtp
         kv-offloading: dram
         kv-offload-backend: { name: mooncake, version: 0.3.14 }
-        conc-list: [288, 352]
+        conc-list: [352]
         srt-recipe: disagg-hyb4.yaml:override_hyb4_1p1d
         eval-srt-recipe: disagg-hyb4.yaml:override_hyb4_1p1d_eval
         power: true

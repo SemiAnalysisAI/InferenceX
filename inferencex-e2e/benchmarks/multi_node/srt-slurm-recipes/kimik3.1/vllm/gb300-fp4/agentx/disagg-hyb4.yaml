@@ -239,7 +239,7 @@ base:
       # (Mooncake reads GB as GiB), so the pool is 48 GPUs x 160 GiB.
       KV_OFFLOAD_DRAM_SIZE: '7680GiB'
 
-# c288 and c352.
+# c352.
 override_hyb4_1p1d:
   roles:
     prefill:
