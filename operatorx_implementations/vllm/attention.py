@@ -29,9 +29,10 @@ _MLP = 256  # width of the (untimed) MLP in the cut-down model
 _VOCAB = 1024
 _MAX_BATCHED_TOKENS = 32768
 _MAX_SEQS = 1024
-_KV_FRACTION = float(os.environ.get("OPERATORX_ATTN_KV_FRACTION", "0.5"))  # of device memory
+# of device memory: the lists' largest batches cache 32 M tokens
+_KV_FRACTION = 0.5
 # startup headroom check only; the KV cache is sized by _KV_FRACTION
-_GPU_UTIL = float(os.environ.get("OPERATORX_ATTN_GPU_UTIL", "0.6"))
+_GPU_UTIL = 0.6
 _KV_DTYPES = {"bf16": "bfloat16", "fp8": "fp8", "fp8_ds_mla": "fp8_ds_mla"}
 # the harness's cached rows are held beside the engine's own cache: a case whose rows need more
 # than this share of device memory runs on vLLM's own data

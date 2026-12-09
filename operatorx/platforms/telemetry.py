@@ -2,28 +2,25 @@
 
 An attempt is capped when a power/thermal reason is active with the SM clock below
 _CAP_CLOCK_FRACTION x rated boost (power cap at full boost is ordinary DVFS);
-capped attempts retry with doubling sleeps (_RETRY_SLEEP_MS, up to
-OPERATORX_THROTTLE_RETRIES) and the lowest median is kept.
+capped attempts retry with doubling sleeps (_RETRY_SLEEP_MS, up to _RETRIES) and the lowest
+median is kept.
 
 metrics["telemetry"]: provider, interval_ms, n_samples, window_ms, rated_sm_clock_mhz,
 <field>: {min, p50, max}, counters (window deltas), throttle_reasons, capped, attempts,
-inter_kernel_sleep_ms. Raw samples: OPERATORX_TELEMETRY_DIR/telemetry-rank<RANK>.jsonl.
+inter_kernel_sleep_ms.
 """
 from __future__ import annotations
 
-import json
-import os
 import threading
 import time
 
 import torch
 
-from operatorx.platforms import ranks
+from operatorx.platforms import COUNTERS, ranks
 
 _INTERVAL_MS = 5.0
-_DIR = os.environ.get("OPERATORX_TELEMETRY_DIR")
 _CAP_CLOCK_FRACTION = 0.985
-_RETRIES = int(os.environ.get("OPERATORX_THROTTLE_RETRIES", "3"))
+_RETRIES = 0 if COUNTERS else 3
 _RETRY_SLEEP_MS = 2.0
 
 _NVML_REASONS = {
@@ -280,22 +277,11 @@ def _summarize(provider: _Provider, samples: list[dict], counters: dict, window_
     return summary
 
 
-def _dump(op, attempt: int, summary: dict, samples: list[dict]) -> None:
-    if not _DIR:
-        return
-    os.makedirs(_DIR, exist_ok=True)
-    rec = {"op": {"type": op.type, "backend": op.backend, "args": dict(op.args)},
-           "attempt": attempt, "counters": summary.get("counters"), "samples": samples}
-    path = os.path.join(_DIR, f"telemetry-rank{os.environ.get('RANK', '0')}.jsonl")
-    with open(path, "a") as f:
-        f.write(json.dumps(rec) + "\n")
-
-
-def measure(op, time_once) -> tuple[float, dict]:
+def measure(time_once) -> tuple[float, dict]:
     """time_once(sleep_s) -> median_us, retried while capped; the best median and its telemetry."""
     provider = _provider()
     best = None
-    for attempt in range(1 + max(_RETRIES, 0)):
+    for attempt in range(1 + _RETRIES):
         sleep_s = _RETRY_SLEEP_MS * 2 ** (attempt - 1) / 1e3 if attempt else 0.0
         before = provider.counters()
         t0 = time.time_ns()
@@ -309,7 +295,6 @@ def measure(op, time_once) -> tuple[float, dict]:
         after = provider.counters()
         delta = {k: after[k] - before[k] for k in after if k in before}
         summary = _summarize(provider, samples, delta, t1 - t0)
-        _dump(op, attempt, summary, samples)
         if best is None or median_us < best[0]:
             best = (median_us, summary, sleep_s)
         if not ranks.any_(summary["capped"]):  # every rank retries, or none does

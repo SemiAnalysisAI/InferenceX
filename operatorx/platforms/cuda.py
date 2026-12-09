@@ -1,15 +1,8 @@
 """One op timed with device events on a torch.cuda device (NVIDIA, and ROCm through HIP)."""
 from __future__ import annotations
 
-import os
-import time
-
 from operatorx.core import RunnableOp, Op
 from operatorx.platforms import profiling, ranks, telemetry, timing
-
-# off by default: telemetry flags a throttled op and the timing retries it
-_COOLDOWN_RATIO = float(os.environ.get("OPERATORX_COOLDOWN_RATIO", "0"))
-_COOLDOWN_MAX_S = 1.0
 
 
 def bind(local_rank: int) -> None:
@@ -34,11 +27,7 @@ def memory_used() -> int:
 def measure(op: Op, runnable: RunnableOp, flush) -> dict:
     """The row's metrics for a runnable op; flush() empties the device's caches before each call."""
     fn = runnable.call
-    median_us, telem = telemetry.measure(op, lambda sleep_s: timing.time_op(fn, flush, sleep_s))
-
-    if _COOLDOWN_RATIO > 0.0:
-        busy_s = median_us * 1e-6 * (timing.ITERS + timing.WARMUP)
-        time.sleep(min(busy_s * _COOLDOWN_RATIO, _COOLDOWN_MAX_S))
+    median_us, telem = telemetry.measure(lambda sleep_s: timing.time_op(fn, flush, sleep_s))
 
     info = dict(runnable.info)
     metrics = {"latency_us": median_us, "cuda_graph": bool(info.pop("graph", False)), "telemetry": telem}

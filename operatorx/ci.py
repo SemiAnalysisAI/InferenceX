@@ -768,10 +768,6 @@ def part() -> None:
         if not counters:
             drivers.append([subprocess.Popen(bench, env=env)])
             continue
-        # one marked, profiled replay per op so counters join to ops; no timing warmups
-        env.update(OPERATORX_PROFILE="1", OPERATORX_PROFILE_MARKERS="1", OPERATORX_PROFILE_ITERS="1",
-                   OPERATORX_WARMUP_MIN_S="0", OPERATORX_FIRST_WARMUP_S="0", OPERATORX_COOLDOWN_RATIO="0",
-                   OPERATORX_THROTTLE_RETRIES="0")
         out = Path("/opx/results/counters")
         out.mkdir(parents=True, exist_ok=True)
         rocprof = shutil.which("rocprofv3")

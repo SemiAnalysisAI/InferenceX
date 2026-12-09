@@ -4,25 +4,20 @@ metrics["profile"]: iters, op_index, kernels [{name, cat, count_per_call, us_per
 regs, smem, blocks_per_sm, warps_per_sm, occupancy_pct}] (by time; launch fields where reported),
 gpu_us_per_call, span/busy/gap/overlap_us, streams, timeline (median-span replay), trace.
 
-Env OPERATORX_PROFILE_*: =0 off; _ITERS (3); _FLUSH_MB per replay (512, 0 = warm); _TRACE_DIR,
-_TRACE_EVERY (200); _MARKERS=1: nvtx/roctx range "opx<op_index>" for ncu/rocprofv3 instead.
+In counters mode the op instead runs once inside an nvtx/roctx range "opx<op_index>" for
+ncu / rocprofv3.
 """
 from __future__ import annotations
 
 import os
-import shutil
 import tempfile
 
 import torch
 
-from operatorx.platforms import trace
+from operatorx.platforms import COUNTERS, trace
 
-PROFILE = os.environ.get("OPERATORX_PROFILE", "1") == "1"
-_ITERS = int(os.environ.get("OPERATORX_PROFILE_ITERS", "3"))
+_ITERS = 1 if COUNTERS else 3
 _FLUSH_MB = 512
-_TRACE_DIR = os.environ.get("OPERATORX_PROFILE_TRACE_DIR") or None
-_TRACE_EVERY = 200
-_MARKERS = os.environ.get("OPERATORX_PROFILE_MARKERS", "") == "1"
 # name of the kernel the int8 zero_() flush dispatches
 _FLUSH_KERNEL_MARKER = "FillFunctor"
 # spin after each flush so launches queue behind it and the timeline shows device time,
@@ -137,12 +132,10 @@ def _markers_pass(kernel_fn, plat) -> dict:
 
 def profile_op(kernel_fn) -> dict | None:
     global _counter
-    if not PROFILE:
-        return None
     _counter += 1
     plat = _platform()
     iters = plat.iters
-    if _MARKERS:
+    if COUNTERS:
         try:
             return _markers_pass(kernel_fn, plat)
         except Exception as e:
@@ -179,14 +172,7 @@ def profile_op(kernel_fn) -> dict | None:
         summary.update(stats)
 
     try:
-        # "== 1 % N" so that TRACE_EVERY=1 keeps every trace
-        if _TRACE_DIR and _counter % _TRACE_EVERY == 1 % _TRACE_EVERY:
-            os.makedirs(_TRACE_DIR, exist_ok=True)
-            dest = os.path.join(_TRACE_DIR, f"op{_counter:06d}.json")
-            shutil.move(path, dest)  # tmp may be on another filesystem
-            summary["trace"] = dest
-        else:
-            os.unlink(path)
+        os.unlink(path)
     except OSError as e:
         summary["trace_error"] = str(e)[:120]
     return summary

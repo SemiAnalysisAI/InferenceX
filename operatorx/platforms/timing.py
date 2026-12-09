@@ -6,17 +6,16 @@ enqueue every iteration first; multi-device iterations start behind a device-sid
 """
 from __future__ import annotations
 
-import os
 import time
 
 import torch
 
-from operatorx.platforms import ranks
+from operatorx.platforms import COUNTERS, ranks
 
 WARMUP = 5
 ITERS = 10
-_WARMUP_MIN_S = float(os.environ.get("OPERATORX_WARMUP_MIN_S", "0.025"))
-_FIRST_WARMUP_S = float(os.environ.get("OPERATORX_FIRST_WARMUP_S", "1.0"))
+_WARMUP_MIN_S = 0.0 if COUNTERS else 0.025
+_FIRST_WARMUP_S = 0.0 if COUNTERS else 1.0
 _SHIELD_CYCLES = 100000000  # ~50 ms
 _ALIGN_CYCLES = 10000000  # ~5 ms
 _RETRY_SPIN_CYCLES = 2_000_000
