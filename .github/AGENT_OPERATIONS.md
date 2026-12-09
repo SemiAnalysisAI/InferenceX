@@ -90,6 +90,9 @@ Eval selection, the `--no-evals` / `--evals-only` / `--all-evals` flags, and cha
 | AgentX window mis-wired, for example a result directory outside srt-slurm's log directory | The point fails before the replay on every row, and the cause is logged. |
 | AgentX window I/O error on open | With `REQUIRE_POWER=1` the client stops before the replay. Otherwise the replay runs and the missing window is judged as invalid AgentX power. |
 
+- Fixed-sequence agg rows and AgentX rows without power name why in `power_missing`: the launcher's skip reason (`dedicated_discovery`, `no_gpu_exporter`), else `power_artifacts_missing` or `manifest_missing`. Fixed-sequence points also list it in the job summary. Only the Default row's no-package case fails the job.
+- The same rows record `REQUIRE_POWER` as the boolean `require_power`. Rows written before these keys existed carry neither.
+
 ### GPU keys
 
 - `power_valid`, `avg_power_w`, `avg_total_gpu_power_w`, `total_gpu_energy_j`, and joules per query, input token, output token and total token (`joules_per_*`). They appear on multi-node srt-slurm results and on single-node fixed-sequence and AgentX results that keep a native telemetry package.
