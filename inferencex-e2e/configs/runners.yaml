@@ -809,9 +809,16 @@ clusters:
       srt-slurm:
         workspace-mounts: *amd-exporter-config
         network-interface: ""
+        fabric:
+          rdma-devices: [bnxt_re0, bnxt_re1, bnxt_re4, bnxt_re5, bnxt_re6, bnxt_re7, bnxt_re10, bnxt_re11]
+          rdma-device-ports: [bnxt_re0:1, bnxt_re1:1, bnxt_re4:1, bnxt_re5:1, bnxt_re6:1, bnxt_re7:1, bnxt_re10:1, bnxt_re11:1]
+          socket-ifname: [enp193s0f0np0]
+          rdma-gid-index: 3
         single-node-time-limit: 480
         host-setup:
           script: runners/srt-slurm/hooks/mi325x-amd/setup.sh
+          env:
+            IBDEVICES: '@fabric.rdma-devices'
           timeout-s: 4200
           nodes: all
         gpus-per-node-directive: true
