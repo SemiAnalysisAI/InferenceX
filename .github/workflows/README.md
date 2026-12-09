@@ -147,7 +147,7 @@ test-config --config-keys dsr1* --config-files configs/nvidia-master.yaml
 
 **Mix exact keys and patterns:**
 ```
-test-config --config-keys dsr1-fp4-b200-sglang qwen3.5* --config-files configs/nvidia-master.yaml
+test-config --config-keys dsr1-fp4-b200-sglang glm5.2* --config-files configs/nvidia-master.yaml
 ```
 
 **Override concurrency for targeted testing:**

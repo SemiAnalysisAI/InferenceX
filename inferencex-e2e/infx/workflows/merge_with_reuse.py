@@ -285,21 +285,30 @@ def find_eligible_run(
     pr: int,
     head_branch: str,
     token: str,
+    run_id: int | None = None,
 ) -> ReusePin | None:
     """Find a successful run-sweep.yml run with reusable artifacts on a PR commit.
 
-    Returns the run at its current attempt, or None if no eligible run exists.
+    With *run_id*, only that run is considered, and it may sit on a commit no
+    longer in the PR (for example after a force-pushed rebuild): it must still
+    be a successful run-sweep.yml run of this PR's branch with reusable
+    artifacts. Returns the run at its current attempt, or None if no eligible
+    run exists.
     """
-    pr_shas = pr_commit_shas(repo, pr, token)
-    if not pr_shas:
-        return None
+    pr_shas: set[str] = set()
+    if run_id is None:
+        pr_shas = set(pr_commit_shas(repo, pr, token))
+        if not pr_shas:
+            return None
 
     runs = completed_pr_runs(repo, "run-sweep.yml", head_branch, token)
     for run in runs:
+        if run_id is not None and int(run["id"]) != run_id:
+            continue
         if run.get("conclusion") != "success":
             continue
         run_sha = str(run.get("head_sha") or "")
-        if run_sha not in pr_shas:
+        if run_id is None and run_sha not in pr_shas:
             continue
         names = artifact_names(repo, int(run["id"]), token)
         if has_reusable_result_artifacts(names):
@@ -560,12 +569,14 @@ def merge_pr(
     check_timeout: int = DEFAULT_CHECK_TIMEOUT,
     head_lag_retries: int = DEFAULT_HEAD_LAG_RETRIES,
     head_lag_delay: int = DEFAULT_HEAD_LAG_DELAY,
+    run_id: int | None = None,
     _git_ops: GitOps | None = None,
     _gh: Github | None = None,
 ) -> int:
     """Execute the full merge-with-reuse sequence.
 
-    Returns 0 on success, non-zero on failure.
+    Returns 0 on success, non-zero on failure. *run_id* pins the sweep run to
+    reuse instead of searching for one on a current PR commit.
     ``_git_ops`` and ``_gh`` are test-injection seams.
     """
     token = _resolve_token()
@@ -595,6 +606,7 @@ def merge_pr(
             check_timeout=check_timeout,
             head_lag_retries=head_lag_retries,
             head_lag_delay=head_lag_delay,
+            run_id=run_id,
             token=token,
             gh=gh,
             git_ops=git_ops,
@@ -616,6 +628,7 @@ def _merge_pr_inner(
     check_timeout: int,
     head_lag_retries: int,
     head_lag_delay: int,
+    run_id: int | None,
     token: str,
     gh: Github,
     git_ops: GitOps,
@@ -654,8 +667,13 @@ def _merge_pr_inner(
             f"PR #{pr} uses {', '.join(incompatible)}, which is not eligible for artifact reuse"
         )
 
-    pin = find_eligible_run(repo, pr, head_branch, token)
+    pin = find_eligible_run(repo, pr, head_branch, token, run_id=run_id)
     if pin is None:
+        if run_id is not None:
+            return die(
+                f"Run {run_id} is not a successful run-sweep.yml run of PR #{pr}'s branch "
+                "with reusable result artifacts"
+            )
         return die(f"PR #{pr} has no successful reusable run-sweep.yml run on a current commit")
 
     state.local_branch = f"pr-{pr}-reuse-{os.getpid()}"
@@ -801,10 +819,15 @@ def main() -> int:
         print(_INSTALL_HINT, file=sys.stderr)
         return 1
 
-    if len(sys.argv) != 2 or not re.fullmatch(r"\d+", sys.argv[1]):
-        print(f"Usage: {sys.argv[0]} <pr-number>", file=sys.stderr)
+    args = sys.argv[1:]
+    run_id: int | None = None
+    if len(args) == 3 and args[1] == "--run-id" and re.fullmatch(r"\d+", args[2]):
+        run_id = int(args[2])
+        args = args[:1]
+    if len(args) != 1 or not re.fullmatch(r"\d+", args[0]):
+        print(f"Usage: {sys.argv[0]} <pr-number> [--run-id <run-sweep-run-id>]", file=sys.stderr)
         return 2
-    pr = int(sys.argv[1])
+    pr = int(args[0])
     repo = os.environ.get("REPO", DEFAULT_REPO)
     check_timeout = int(os.environ.get("CHECK_TIMEOUT_SECONDS", str(DEFAULT_CHECK_TIMEOUT)))
     head_lag_retries = int(os.environ.get("HEAD_LAG_RETRIES", str(DEFAULT_HEAD_LAG_RETRIES)))
@@ -816,6 +839,7 @@ def main() -> int:
         check_timeout=check_timeout,
         head_lag_retries=head_lag_retries,
         head_lag_delay=head_lag_delay,
+        run_id=run_id,
     )
 
 
