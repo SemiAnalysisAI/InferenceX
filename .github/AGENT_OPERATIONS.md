@@ -79,7 +79,7 @@ Eval selection, the `--no-evals` / `--evals-only` / `--all-evals` flags, and cha
 
 ### When a power failure fails the job
 
-`REQUIRE_POWER=1` comes from a row's `require-power` field or the workflow's `require-power` input. "Power is required" below means `REQUIRE_POWER=1`, or `power: true` on a multi-node AgentX point that the launcher collects (every multi-node AgentX lane except those with a power-adapter rule in `infx/launch/drivers/srt/power.py`).
+`REQUIRE_POWER=1` comes from a row's `require-power` field or the workflow's `require-power` input. "Power is required" below means `REQUIRE_POWER=1`, or `power: true` on a multi-node AgentX point, whose AgentX power the launcher always collects.
 
 | Case | Result |
 | --- | --- |
