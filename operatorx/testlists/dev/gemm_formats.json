@@ -1,0 +1,431 @@
+[
+  {
+    "type": "gemm",
+    "args": {
+      "m": [
+        16,
+        1024
+      ],
+      "n": 6144,
+      "k": 2048,
+      "a": {
+        "dtype": "bf16"
+      },
+      "b": {
+        "dtype": "bf16"
+      },
+      "out": "bf16"
+    },
+    "sources": [
+      "amd/GLM-5.1-MXFP4/o_proj",
+      "amd/GLM-5.2-MXFP4/o_proj",
+      "amd/MiniMax-M3-MXFP4/o_proj",
+      "nvidia/GLM-5-NVFP4/o_proj",
+      "nvidia/GLM-5.1-NVFP4/o_proj",
+      "nvidia/GLM-5.2-NVFP4/o_proj"
+    ]
+  },
+  {
+    "type": "gemm",
+    "args": {
+      "m": [
+        16,
+        1024
+      ],
+      "a": {
+        "dtype": "bf16"
+      },
+      "b": {
+        "dtype": "bf16"
+      },
+      "k": 7168,
+      "n": 896,
+      "out": "fp32"
+    },
+    "sources": [
+      "moonshotai/Kimi-K3/block_sparse_moe.gate"
+    ]
+  },
+  {
+    "type": "gemm",
+    "args": {
+      "m": [
+        16,
+        1024
+      ],
+      "n": 6144,
+      "k": 1536,
+      "a": {
+        "dtype": "e4m3",
+        "scale": {
+          "dtype": "fp32",
+          "static": false,
+          "group": [
+            1,
+            128
+          ]
+        }
+      },
+      "b": {
+        "dtype": "e4m3",
+        "scale": {
+          "dtype": "fp32",
+          "static": true,
+          "group": [
+            128,
+            128
+          ]
+        }
+      },
+      "out": "bf16"
+    },
+    "sources": [
+      "deepseek-ai/DeepSeek-R1-0528/q_b_proj",
+      "zai-org/GLM-5-FP8/down_proj",
+      "zai-org/GLM-5.1-FP8/down_proj",
+      "zai-org/GLM-5.2-FP8/down_proj"
+    ]
+  },
+  {
+    "type": "gemm",
+    "args": {
+      "m": [
+        16,
+        1024
+      ],
+      "n": 7168,
+      "k": 2048,
+      "a": {
+        "dtype": "e4m3",
+        "scale": {
+          "dtype": "ue8m0",
+          "static": false,
+          "group": [
+            1,
+            128
+          ]
+        }
+      },
+      "b": {
+        "dtype": "e4m3",
+        "scale": {
+          "dtype": "ue8m0",
+          "static": true,
+          "group": [
+            128,
+            128
+          ]
+        }
+      },
+      "out": "bf16"
+    },
+    "sources": [
+      "deepseek-ai/DeepSeek-V4-Pro/attn.wo_b",
+      "deepseek-ai/DeepSeek-V4-Pro/mtp.attn.wo_b",
+      "sgl-project/DeepSeek-V4-Pro-FP8/attn.wo_b",
+      "sgl-project/DeepSeek-V4-Pro-FP8/mtp.attn.wo_b"
+    ]
+  },
+  {
+    "type": "gemm",
+    "args": {
+      "m": [
+        16,
+        1024
+      ],
+      "a": {
+        "dtype": "e4m3",
+        "scale": {
+          "dtype": "ue8m0",
+          "group": [
+            1,
+            32
+          ],
+          "static": false
+        }
+      },
+      "b": {
+        "dtype": "e4m3",
+        "scale": {
+          "dtype": "ue8m0",
+          "group": [
+            32,
+            32
+          ],
+          "static": true
+        }
+      },
+      "k": 5120,
+      "n": 4608,
+      "out": "bf16"
+    },
+    "sources": [
+      "deepseek-ai/DeepSeek-V4.1-Flash/ffn.shared_experts.w1+ffn.shared_experts.w3"
+    ]
+  },
+  {
+    "type": "gemm",
+    "args": {
+      "m": [
+        16,
+        1024
+      ],
+      "n": 6144,
+      "k": 3072,
+      "a": {
+        "dtype": "e2m1",
+        "scale": {
+          "dtype": "e4m3",
+          "static": false,
+          "group": [
+            1,
+            16
+          ]
+        },
+        "scale2": {
+          "dtype": "fp32",
+          "static": true,
+          "group": [
+            -1,
+            -1
+          ]
+        }
+      },
+      "b": {
+        "dtype": "e2m1",
+        "scale": {
+          "dtype": "e4m3",
+          "static": true,
+          "group": [
+            1,
+            16
+          ]
+        },
+        "scale2": {
+          "dtype": "fp32",
+          "static": true,
+          "group": [
+            -1,
+            -1
+          ]
+        }
+      },
+      "out": "bf16"
+    },
+    "sources": [
+      "nvidia/GLM-5-NVFP4/down_proj"
+    ]
+  },
+  {
+    "type": "gemm",
+    "args": {
+      "m": [
+        16,
+        1024
+      ],
+      "a": {
+        "dtype": "bf16"
+      },
+      "b": {
+        "dtype": "fp32"
+      },
+      "k": 6144,
+      "n": 128,
+      "out": "fp32"
+    },
+    "sources": [
+      "MiniMaxAI/MiniMax-M3-MXFP8/block_sparse_moe.gate",
+      "amd/MiniMax-M3-MXFP4/block_sparse_moe.gate",
+      "nvidia/MiniMax-M3-NVFP4/block_sparse_moe.gate"
+    ]
+  },
+  {
+    "type": "gemm",
+    "args": {
+      "m": [
+        16,
+        1024
+      ],
+      "a": {
+        "dtype": "e2m1",
+        "scale": {
+          "dtype": "ue8m0",
+          "group": [
+            1,
+            32
+          ],
+          "static": false
+        }
+      },
+      "b": {
+        "dtype": "e2m1",
+        "scale": {
+          "dtype": "ue8m0",
+          "group": [
+            1,
+            32
+          ],
+          "static": true
+        }
+      },
+      "k": 3072,
+      "n": 6144,
+      "out": "bf16"
+    },
+    "sources": [
+      "amd/MiniMax-M3-MXFP4/block_sparse_moe.shared_experts.down_proj"
+    ]
+  },
+  {
+    "type": "gemm",
+    "args": {
+      "m": [
+        16,
+        1024
+      ],
+      "a": {
+        "dtype": "e4m3",
+        "scale": {
+          "dtype": "ue8m0",
+          "group": [
+            1,
+            32
+          ],
+          "static": false
+        }
+      },
+      "b": {
+        "dtype": "e4m3",
+        "scale": {
+          "dtype": "ue8m0",
+          "group": [
+            1,
+            32
+          ],
+          "static": true
+        }
+      },
+      "k": 8192,
+      "n": 6144,
+      "out": "bf16"
+    },
+    "sources": [
+      "MiniMaxAI/MiniMax-M3-MXFP8/self_attn.o_proj",
+      "nvidia/MiniMax-M3-NVFP4/self_attn.o_proj"
+    ]
+  },
+  {
+    "type": "gemm",
+    "args": {
+      "m": [
+        16,
+        1024
+      ],
+      "n": 4096,
+      "k": 8192,
+      "a": {
+        "dtype": "e4m3",
+        "scale": {
+          "dtype": "fp32",
+          "group": [
+            1,
+            128
+          ],
+          "static": false
+        }
+      },
+      "b": {
+        "dtype": "e4m3",
+        "scale": {
+          "dtype": "bf16",
+          "group": [
+            128,
+            128
+          ],
+          "static": true
+        }
+      },
+      "out": "bf16"
+    },
+    "sources": [
+      "Qwen/Qwen3.5-397B-A17B-FP8/linear_attn.out_proj",
+      "Qwen/Qwen3.5-397B-A17B-FP8/mtp.layers.0.self_attn.o_proj",
+      "Qwen/Qwen3.5-397B-A17B-FP8/self_attn.o_proj"
+    ]
+  },
+  {
+    "type": "gemm",
+    "args": {
+      "m": [
+        16,
+        1024
+      ],
+      "n": 4096,
+      "k": 8192,
+      "a": {
+        "dtype": "e4m3",
+        "scale": {
+          "dtype": "fp32",
+          "group": [
+            -1,
+            -1
+          ],
+          "static": true
+        }
+      },
+      "b": {
+        "dtype": "e4m3",
+        "scale": {
+          "dtype": "fp32",
+          "group": [
+            -1,
+            -1
+          ],
+          "static": true
+        }
+      },
+      "out": "bf16"
+    },
+    "sources": [
+      "nvidia/Qwen3.5-397B-A17B-NVFP4-V2/linear_attn.out_proj",
+      "nvidia/Qwen3.5-397B-A17B-NVFP4-V2/self_attn.o_proj"
+    ]
+  },
+  {
+    "type": "gemm",
+    "args": {
+      "m": [
+        16,
+        1024
+      ],
+      "n": 17408,
+      "k": 4096,
+      "a": {
+        "dtype": "e4m3",
+        "scale": {
+          "dtype": "fp32",
+          "group": [
+            1,
+            -1
+          ],
+          "static": false
+        }
+      },
+      "b": {
+        "dtype": "e4m3",
+        "scale": {
+          "dtype": "bf16",
+          "group": [
+            -1,
+            1
+          ],
+          "static": true
+        }
+      },
+      "out": "bf16"
+    },
+    "sources": [
+      "amd/Qwen3.5-397B-A17B-MXFP4-AttnFP8-V2/self_attn.q_proj+self_attn.k_proj+self_attn.v_proj"
+    ]
+  }
+]
