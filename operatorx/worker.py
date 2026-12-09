@@ -46,19 +46,22 @@ def run_case(op: Op, impl, platform) -> dict:
         op_registry.validate(op)  # a case the schema rejects is a bad testlist entry: an error
         spec, args = op_registry.get(op.type), json.loads(json.dumps(dict(op.args)))
 
+        group = parallel.dp_group(args.get("parallel"), int(os.environ.get("RANK", "0")))
+
         def data() -> dict:
             if not made:
                 try:
-                    group = parallel.dp_group(args.get("parallel"), int(os.environ.get("RANK", "0")))
                     made.update(spec.data(args, device, group))
                 except NotImplementedError as e:
                     raise UnsupportedOpError(f"no reference data for these args: {e}") from e
-            return made
+            return dict(made)
 
         runnable = impl.build(op, data if spec.reference is not None else None)
+        asked = bool(made)
+        made.clear()  # the timed op holds what it loaded; the reference's tensors are made again for the check
         row = {"status": "ok", "metrics": platform.measure(op, runnable), "message": None}
-        if made:
-            verdict = check.check(op, made, runnable.call())
+        if asked:
+            verdict = check.check(op, spec.data(args, device, group), runnable.call())
             row["metrics"]["check"] = verdict
             if not verdict["ok"]:
                 row.update(status="error", mismatch=True, message=verdict.get("message") or (

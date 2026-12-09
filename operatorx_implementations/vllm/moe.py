@@ -9,6 +9,7 @@ follow DeepseekV2MLP / DeepseekV2MoE. Each data-parallel group runs its own toke
 from __future__ import annotations
 
 import json
+import traceback
 
 import torch
 
@@ -344,8 +345,8 @@ def _load_experts(routed, w13: torch.Tensor, w2: torch.Tensor, ex: dict, x: torc
              "w2": quantize.quantize(w2[i * width:(i + 1) * width], ex["w2"])} if local else {}
         for name, p in params.items():
             stem, _, kind = name.partition("_")
-            if stem not in ("w13", "w2"):
-                raise LookupError(f"no loader for the {type(routed.quant_method).__name__} parameter {name!r}")
+            if stem not in ("w13", "w2"):  # the router's parameters the module also holds: the block loads them
+                continue
             if kind == "input_scale":  # w13 reads the block's input, w2 the activation's output
                 value = quantize.static_scale(x if stem == "w13" else torch.tensor(_ACT_BOUND), ex["a1"])
             elif not local:
@@ -385,11 +386,12 @@ def _load_block(block: _MoeBlock, t: dict, a: dict) -> None:
 
     x = t["x"]
     copy(block.gate.weight, t["router"])
-    if block.gate.e_score_correction_bias is not None:
-        copy(block.gate.e_score_correction_bias, t["router_bias"])
+    routed = block.experts.routed_experts
+    for holder in (block.gate, routed):  # vLLM's routed-experts module keeps the bias as a parameter too
+        if getattr(holder, "e_score_correction_bias", None) is not None:
+            copy(holder.e_score_correction_bias, t["router_bias"])
     if block.gate.tid2eid is not None:
         copy(block.gate.tid2eid, t["tid2eid"])
-    routed = block.experts.routed_experts
     if block.down_proj is not None:  # the routed experts read the latent, whose scale the input bounds too
         copy(block.down_proj.weight, t["latent_down"])
         copy(block.loads["latent_up"].weight, t["latent_up"])
@@ -412,7 +414,7 @@ def _load_block(block: _MoeBlock, t: dict, a: dict) -> None:
             linear(down, t["shared_w2"][:, mine], sh["w2"], torch.tensor(_ACT_BOUND))
         if block.loads.get("shared_gate") is not None:
             copy(block.loads["shared_gate"].weight, t["shared_gate"])
-    loaded.update(id(p) for p in routed.parameters(recurse=False))
+    loaded.update(id(p) for name, p in routed.named_parameters(recurse=False) if name.partition("_")[0] in ("w13", "w2"))
     missed = [name for name, p in block.named_parameters() if id(p) not in loaded]
     if missed:
         raise LookupError(f"no loader for the block's parameters {missed}")
@@ -462,7 +464,9 @@ def _build_moe(a: dict, data) -> dict:
             AttributeError) as e:
         if _is_fault(e) or (isinstance(e, AttributeError) and not _missing_op(e)):
             raise
-        raise UnsupportedOpError(f"vLLM rejected this MoE layer: {type(e).__name__}: {e}"[:400]) from e
+        at = traceback.extract_tb(e.__traceback__)[-1]  # an assertion often carries no message
+        raise UnsupportedOpError(f"vLLM rejected this MoE layer: {type(e).__name__}: {e} "
+                                 f"({at.filename.rsplit('/', 1)[-1]}:{at.lineno} {at.line})"[:400]) from e
     finally:
         torch.set_default_dtype(prev)
     kernels = _describe(block)

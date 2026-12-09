@@ -16,6 +16,7 @@ def normal(shape: tuple[int, int], generator: torch.Generator, sigma: float = 1.
     """N(0, sigma) [rows, cols] in dtype, drawn in row pieces so only one is ever held in fp32."""
     rows, cols = shape
     step = max(1, piece_elements // cols)
-    pieces = [(torch.randn(min(step, rows - i), cols, generator=generator, device=generator.device) * sigma).to(dtype)
-              for i in range(0, rows, step)]
-    return torch.cat(pieces) if pieces else torch.empty(shape, dtype=dtype, device=generator.device)
+    out = torch.empty(shape, dtype=dtype, device=generator.device)
+    for i in range(0, rows, step):
+        out[i:i + step] = torch.randn(min(step, rows - i), cols, generator=generator, device=generator.device) * sigma
+    return out

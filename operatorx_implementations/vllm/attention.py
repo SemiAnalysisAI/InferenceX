@@ -6,6 +6,7 @@ computed, and the module's forward is timed with its decoder layer's arguments a
 """
 from __future__ import annotations
 
+import contextlib
 import copy
 import gc
 import json
@@ -32,6 +33,12 @@ _KV_FRACTION = float(os.environ.get("OPERATORX_ATTN_KV_FRACTION", "0.5"))  # of 
 # startup headroom check only; the KV cache is sized by _KV_FRACTION
 _GPU_UTIL = float(os.environ.get("OPERATORX_ATTN_GPU_UTIL", "0.6"))
 _KV_DTYPES = {"bf16": "bfloat16", "fp8": "fp8", "fp8_ds_mla": "fp8_ds_mla"}
+# the harness's cached rows are held beside the engine's own cache: a case whose rows need more
+# than this share of device memory runs on vLLM's own data
+_REFERENCE_FRACTION = 0.2
+# what a module's inner activations stay below on the harness's N(0, 1) data: the static scale of
+# an inner layer that quantizes its input with one is set from this
+_ACT_BOUND = 32.0
 
 
 @dataclass
@@ -271,10 +278,11 @@ _BUILDERS = {"mla": _build_mla, "mla_dsa": _build_mla_dsa, "dsv4_attn": _build_d
 class _Engine:
     """One vLLM engine (in-process) for one module config; reused while ops share it."""
 
-    def __init__(self, key: str, b: _Build, split: dict | None):
+    def __init__(self, key: str, b: _Build, split: dict | None, load=None):
         os.environ["VLLM_ENABLE_V1_MULTIPROCESSING"] = "0"
         from vllm import LLM
         self.key = key
+        self.loaded = b.module if load is not None else None  # the module holding the harness's weights
         self.dir = tempfile.mkdtemp(prefix="opx-attn-")
         Path(self.dir, "config.json").write_text(json.dumps(b.config))
         vllm_engine.launch()
@@ -297,7 +305,8 @@ class _Engine:
         self.reqs: list = []
         self.n = 0
         try:
-            self.llm = LLM(**kwargs)
+            with _loading(load):
+                self.llm = LLM(**kwargs)
             core = self.llm.llm_engine.engine_core.engine_core
             self.runner = core.model_executor.driver_worker.worker.model_runner
             self.kvm = core.scheduler.kv_cache_manager
@@ -347,8 +356,9 @@ class _Engine:
             self.kvm.free(r)
         self.reqs = []
 
-    def step(self, batch: dict, path: str) -> dict:
-        """Schedule the batch; return the model's call to the module at path, with its forward context."""
+    def step(self, batch: dict, path: str, sizes: list[tuple[int, int]] | None = None) -> dict:
+        """Schedule the batch; return the model's call to the module at path, with its forward context.
+        sizes: every request's (new tokens, cached tokens) when the harness's data fixes them."""
         from vllm import SamplingParams
         from vllm.forward_context import get_forward_context
         from vllm.v1.core.sched.output import NewRequestData
@@ -358,16 +368,17 @@ class _Engine:
         if sum(g["count"] * g["q"] for g in batch["groups"]) > budget:
             raise UnsupportedOpError(f"the batch schedules more than max-num-batched-tokens={budget} new tokens")
         rng = random.Random(batch.get("seed", 0))
-        for g in batch["groups"]:
-            for _ in range(g["count"]):
-                ctx = g["ctx"] if isinstance(g["ctx"], int) else rng.randint(g["ctx"]["min"], g["ctx"]["max"])
-                self.n += 1
-                r = Request(f"opx{self.n}", [0] * (ctx + g["q"]), SamplingParams(max_tokens=1), None)
-                # as the scheduler allocates computed ctx: every block (full), window only (sliding)
-                r.num_computed_tokens = ctx
-                self.reqs.append(r)
-                if self.kvm.allocate_slots(r, g["q"]) is None:
-                    raise UnsupportedOpError(f"the batch needs more KV cache than {_kv_bytes() >> 30} GiB")
+        if sizes is None:
+            sizes = [(g["q"], g["ctx"] if isinstance(g["ctx"], int) else rng.randint(g["ctx"]["min"], g["ctx"]["max"]))
+                     for g in batch["groups"] for _ in range(g["count"])]
+        for q, ctx in sizes:
+            self.n += 1
+            r = Request(f"opx{self.n}", [0] * (ctx + q), SamplingParams(max_tokens=1), None)
+            # as the scheduler allocates computed ctx: every block (full), window only (sliding)
+            r.num_computed_tokens = ctx
+            self.reqs.append(r)
+            if self.kvm.allocate_slots(r, q) is None:
+                raise UnsupportedOpError(f"the batch needs more KV cache than {_kv_bytes() >> 30} GiB")
         blocks = [self.kvm.get_block_ids(r.request_id) for r in self.reqs]
         if batch.get("pages", "contiguous") == "shuffled":
             blocks = _shuffle(blocks, rng)
@@ -416,6 +427,7 @@ class _Engine:
                 setattr(module, n, originals[n])
             self.runner.execute_model_state = None
         seen["fns"] = originals
+        seen["blocks"] = blocks
         if "fc" not in seen:
             near = [n for n in dict.fromkeys(called) if n.count(".") <= path.count(".") + 3][:40]
             raise RuntimeError(f"the model never called the attention module {path}; it called {near}")
@@ -470,10 +482,250 @@ def _fill_caches(runner) -> None:
                     c.random_(0, 0x40)
 
 
+@contextlib.contextmanager
+def _loading(load):
+    """load(model) runs once vLLM's dummy loader has set every weight, before vLLM processes them."""
+    if load is None:
+        yield
+        return
+    from vllm.model_executor.model_loader.dummy_loader import DummyModelLoader
+    original = DummyModelLoader.load_weights
+
+    def load_weights(self, model, model_config):
+        original(self, model, model_config)
+        with torch.no_grad():
+            load(model)
+
+    DummyModelLoader.load_weights = load_weights
+    try:
+        yield
+    finally:
+        DummyModelLoader.load_weights = original
+
+
+def _module(model, path: str):
+    found = [m for n, m in model.named_modules() if n.endswith(path)]
+    if not found:
+        raise LookupError(f"the model has no module {path}")
+    return found[0]
+
+
+def _proj(a: dict, name: str) -> tuple[dict, dict]:
+    """A projection's (input, weight) operand descriptors."""
+    pair = (a.get("proj") or {}).get(name) or {}
+    return pair.get("a", {"dtype": "bf16"}), pair.get("b", {"dtype": "bf16"})
+
+
+def _load_linear(layer, weight: torch.Tensor, pair: tuple[dict, dict], x: torch.Tensor) -> None:
+    """weight [out, in] as a not yet processed vLLM linear layer's parameters, quantized as the
+    pair's weight operand says; x bounds the layer's input where it keeps a static scale for it."""
+    if "Unquantized" in type(layer.quant_method).__name__:
+        layer.weight.copy_(weight)
+    elif "scale" not in pair[1]:
+        raise LookupError(f"vLLM built a {type(layer.quant_method).__name__} layer for a weight the op leaves {pair[1]}")
+    else:
+        vllm_linear._load_quantized(layer, weight, pair[1], None, vllm_linear._input_scale(x, pair[0]))
+
+
+def _sizes(t: dict) -> list[tuple[int, int]]:
+    """(new tokens, cached tokens) of every request, from the harness's token layout."""
+    counts = torch.bincount(t["request"])
+    first = torch.cumsum(counts, 0) - counts
+    return list(zip(counts.tolist(), t["positions"][first].tolist()))
+
+
+def _slots(blocks: list, where: tuple, owner: torch.Tensor, kernel: int) -> tuple[torch.Tensor, torch.Tensor]:
+    """(block, slot) of every cached token in a layer's paged cache whose blocks hold `kernel`
+    tokens: owner [C] is its request, each request's tokens in position order; blocks[r][group] are
+    request r's block ids. Where the cache's blocks are smaller than the cache manager's, block b
+    of the manager is the run of them starting at b * stride."""
+    index, group = where
+    page = _group_spec(group).block_size
+    if page % kernel:
+        raise LookupError(f"the layer's cache holds {kernel} tokens a block, the cache manager's blocks {page}")
+    counts = torch.bincount(owner, minlength=len(blocks))
+    position = torch.arange(len(owner), device=owner.device) - (torch.cumsum(counts, 0) - counts)[owner]
+    held = torch.tensor([len(b[index]) for b in blocks], device=owner.device)
+    if bool((position // page >= held[owner]).any()):
+        raise LookupError("a request's cached tokens exceed the blocks vLLM allocated for it")
+    table = torch.zeros(len(blocks), max(int(held.max()), 1), dtype=torch.long, device=owner.device)
+    for r, b in enumerate(blocks):
+        table[r, :len(b[index])] = torch.tensor(b[index], dtype=torch.long, device=owner.device)
+    block, within = table[owner, position // page], position % page
+    if kernel == page:
+        return block, within
+    stride = getattr(group, "kernel_block_stride", 0) or page // kernel
+    return block * stride + within // kernel, within % kernel
+
+
+def _stored(rows: torch.Tensor, cache: torch.Tensor) -> torch.Tensor:
+    """rows in the cache's element type; an fp8 cache holds its codes as bytes, scale 1."""
+    if cache.dtype != torch.uint8:
+        return rows.to(cache.dtype)
+    from vllm.platforms import current_platform
+    return rows.float().to(current_platform.fp8_dtype()).view(torch.uint8)
+
+
+def _group(eng, layer_name: str) -> tuple:
+    """(KV cache group index, vLLM's attention group) of a layer with a cache."""
+    for index, groups in enumerate(eng.runner.attn_groups):
+        for group in groups:
+            if layer_name in group.layer_names:
+                return index, group
+    raise LookupError(f"no attention group holds {layer_name}")
+
+
+def _feed(seen: dict, x: torch.Tensor, positions: torch.Tensor) -> None:
+    """The harness's x where the model passed its hidden states [T, hidden] to the module, in every
+    recorded call; the calls' tokens must be the harness's, in its order."""
+    swapped = [0]
+
+    def swap(v):
+        if isinstance(v, torch.Tensor) and v.is_floating_point() and v.shape == x.shape:
+            swapped[0] += 1
+            return x.to(v.dtype)
+        return v
+
+    calls = []
+    for name, args, kwargs, fc in seen["calls"]:
+        for v in (*args, *kwargs.values()):
+            if isinstance(v, torch.Tensor) and not v.is_floating_point() and v.shape[-1:] == positions.shape:
+                rows = v if v.dim() == 1 else v[0]
+                if not torch.equal(rows.to(positions.dtype), positions):
+                    raise LookupError("the module's tokens are not in the harness's order")
+        calls.append((name, tuple(swap(v) for v in args), {k: swap(v) for k, v in kwargs.items()}, fc))
+    if not swapped[0]:
+        raise LookupError(f"no call into the module takes hidden states {list(x.shape)}")
+    seen["calls"] = calls
+
+
+def _one_kind(batch: dict) -> bool:
+    """Every request decodes (one new token after cached ones) or every request prefills: vLLM's
+    runner moves decodes ahead of prefills, which would reorder a mixed batch's rows."""
+    kinds = set()
+    for g in batch["groups"]:
+        low, high = (g["ctx"], g["ctx"]) if isinstance(g["ctx"], int) else (g["ctx"]["min"], g["ctx"]["max"])
+        kinds |= {g["q"] == 1 and low > 0, g["q"] == 1 and high > 0}
+    return len(kinds) == 1
+
+
+def _cached_tokens(batch: dict) -> int:
+    return sum(g["count"] * (g["ctx"] if isinstance(g["ctx"], int) else g["ctx"]["max"]) for g in batch["groups"])
+
+
+def _rows_fit(elements: int) -> bool:
+    """Whether cached rows of this many bf16 elements fit beside the engine's cache."""
+    total = torch.cuda.get_device_properties(torch.cuda.current_device()).total_memory
+    return 2 * elements <= _REFERENCE_FRACTION * total
+
+
+def _gqa_fits(a: dict) -> bool:
+    """vLLM's module fuses q, k and v into one layer (one scheme for the three) and always norms q
+    and k; cached keys and values are two [C, kv heads, head dim] tensors."""
+    return (_proj(a, "q_proj") == _proj(a, "k_proj") == _proj(a, "v_proj") and bool(a.get("qk_norm"))
+            and _one_kind(a["batch"])
+            and _rows_fit(2 * _cached_tokens(a["batch"]) * a["kv_heads"] * a["head_dim"]))
+
+
+def _gqa_weights(module, t: dict, a: dict) -> None:
+    """qkv_proj's rows are q (each head's query then, when gated, its gate), then k, then v."""
+    _load_linear(module.qkv_proj, torch.cat([t["q_proj"], t["k_proj"], t["v_proj"]]), _proj(a, "q_proj"), t["x"])
+    _load_linear(module.o_proj, t["o_proj"], _proj(a, "o_proj"), t["x"])
+    module.q_norm.weight.copy_(t["q_norm"])
+    module.k_norm.weight.copy_(t["k_norm"])
+
+
+def _gqa_inputs(eng, module, seen: dict, t: dict, a: dict) -> None:
+    """The harness's cached keys and values in the layer's paged cache: logically [blocks, kv heads,
+    block size, 2 * head dim], a token's key then its value."""
+    cache = module.attn.kv_cache
+    if cache.dim() != 4 or cache.shape[1] != a["kv_heads"] or cache.shape[3] != 2 * a["head_dim"]:
+        raise LookupError(f"the layer's KV cache is {list(cache.shape)}, not [blocks, kv heads, block size, 2 * head dim]")
+    block, slot = _slots(seen["blocks"], _group(eng, module.attn.layer_name), t["cache_request"], cache.shape[2])
+    if len(block) and int(block.max()) >= cache.shape[0]:
+        raise LookupError(f"the layer's KV cache has {cache.shape[0]} blocks, fewer than its block ids reach")
+    for rows in torch.arange(len(block), device=block.device).split(1 << 18):  # a piece at a time
+        cache[block[rows], :, slot[rows]] = _stored(torch.cat([t["cache_k"][rows], t["cache_v"][rows]], dim=-1), cache)
+    _feed(seen, t["x"], t["positions"])
+
+
+def _gdn_fits(a: dict) -> bool:
+    """Qwen3.5's Gated DeltaNet (silu gate): vLLM fuses in_proj_qkv with in_proj_z and in_proj_b
+    with in_proj_a, one scheme each."""
+    return (a.get("norm_act", "silu") == "silu" and _proj(a, "in_proj_qkv") == _proj(a, "in_proj_z")
+            and _proj(a, "in_proj_b") == _proj(a, "in_proj_a") and _one_kind(a["batch"]))
+
+
+def _gdn_weights(module, t: dict, a: dict) -> None:
+    """in_proj_qkvz's rows are q, k, v, then z; in_proj_ba's are b, then a; conv1d holds one filter
+    [1, kernel] per in_proj_qkv output."""
+    x = t["x"]
+    _load_linear(module.in_proj_qkvz, torch.cat([t["in_proj_qkv"], t["in_proj_z"]]), _proj(a, "in_proj_qkv"), x)
+    _load_linear(module.in_proj_ba, torch.cat([t["in_proj_b"], t["in_proj_a"]]), _proj(a, "in_proj_b"), x)
+    _load_linear(module.out_proj, t["out_proj"], _proj(a, "out_proj"), torch.tensor(_ACT_BOUND))
+    module.conv1d.weight.copy_(t["conv1d"].unsqueeze(1))
+    module.A_log.copy_(t["A_log"])
+    module.dt_bias.copy_(t["dt_bias"])
+    module.norm.weight.copy_(t["norm"])
+
+
+def _state_inputs(eng, module, seen: dict, t: dict, a: dict) -> None:
+    """Every request's state in the slot the step's metadata gives it: the conv state [dim, taps] or
+    [taps, dim] as vLLM lays it out, oldest tap first, and the recurrent state [heads, value dim,
+    key dim]."""
+    if len(module.kv_cache) != 2:
+        raise LookupError(f"the layer keeps {len(module.kv_cache)} states a request, not a conv and a recurrent one")
+    conv, state = module.kv_cache
+    slots = seen["fc"].attn_metadata[module.prefix].non_spec_state_indices_tensor[: len(seen["blocks"])].long()
+    rows = t["conv_state"]
+    if tuple(conv.shape[-2:]) == tuple(rows.shape[-2:])[::-1]:
+        rows = rows.transpose(1, 2)
+    if tuple(conv.shape[1:]) != tuple(rows.shape[1:]) or tuple(state.shape[1:]) != tuple(t["recurrent_state"].shape[1:]):
+        raise LookupError(f"the layer's state is {list(conv.shape[1:])} and {list(state.shape[1:])} a request, the "
+                          f"harness's {list(rows.shape[1:])} and {list(t['recurrent_state'].shape[1:])}")
+    conv[slots] = rows.to(conv.dtype)
+    state[slots] = t["recurrent_state"].to(state.dtype)
+    _feed(seen, t["x"], t["positions"])
+
+
+_KDA_FUSED = ("q_proj", "k_proj", "v_proj", "g_proj", "f_a_proj", "b_proj")
+
+
+def _kda_fits(a: dict) -> bool:
+    """Kimi-K3's KDA: vLLM fuses q, k, v, g, f_a and b into one layer, one scheme for the six."""
+    return len({json.dumps(_proj(a, n), sort_keys=True) for n in _KDA_FUSED}) == 1 and _one_kind(a["batch"])
+
+
+def _kda_weights(module, t: dict, a: dict) -> None:
+    """in_proj_qkvgfab's rows are q, k, v, g, f_a, b, then zero rows up to its alignment; conv1d and
+    o_norm go through their own loaders, which also fill the copies the decode kernels read."""
+    x = t["x"]
+    fused = torch.cat([t[n] for n in _KDA_FUSED])
+    pad = module.in_proj_qkvgfab.weight.shape[0] - fused.shape[0]
+    _load_linear(module.in_proj_qkvgfab, torch.nn.functional.pad(fused, (0, 0, 0, pad)), _proj(a, "q_proj"), x)
+    _load_linear(module.f_b_proj, t["f_b_proj"], _proj(a, "f_b_proj"), torch.tensor(_ACT_BOUND))
+    _load_linear(module.o_proj, t["o_proj"], _proj(a, "o_proj"), torch.tensor(_ACT_BOUND))
+    for shard, name in enumerate(("q_conv1d", "k_conv1d", "v_conv1d")):
+        module.conv1d.weight.weight_loader(module.conv1d.weight, t[name].unsqueeze(1), shard)
+    norm = module.o_norm.weight
+    if hasattr(norm, "weight_loader"):
+        norm.weight_loader(norm, t["o_norm"])
+    else:
+        norm.copy_(t["o_norm"])
+    module.A_log.copy_(t["A_log"])
+    module.dt_bias.copy_(t["dt_bias"])
+
+
+# per op type: whether a case's args can run on the harness's data, its weights into the module
+# (at engine build) and its cached rows and x into the engine (per case)
+_LOADERS = {"gqa": (_gqa_fits, _gqa_weights, _gqa_inputs), "gdn": (_gdn_fits, _gdn_weights, _state_inputs),
+            "kda": (_kda_fits, _kda_weights, _state_inputs)}
+
 _ENGINE: _Engine | None = None
 
 
-def _engine(b: _Build, split: dict | None) -> _Engine:
+def _engine(b: _Build, split: dict | None, load=None) -> _Engine:
+    """The engine for this module config; a new one is built through load (see _loading)."""
     global _ENGINE
     key = json.dumps([b.family, b.config, b.engine, split], sort_keys=True)
     if _ENGINE is not None and _ENGINE.key == key:
@@ -486,7 +738,7 @@ def _engine(b: _Build, split: dict | None) -> _Engine:
     # them first, or vLLM's free-memory check rejects every later engine in this process
     gc.collect()
     torch.cuda.empty_cache()
-    _ENGINE = _Engine(key, b, split)
+    _ENGINE = _Engine(key, b, split, load)
     return _ENGINE
 
 
@@ -519,23 +771,38 @@ def _prepare(op: Op, data=None) -> dict:
     if kv is not None:
         b.engine["kv_cache_dtype"] = _KV_DTYPES[kv]
     split = a.get("parallel")
-    with ranks.together("build this engine"):
-        try:
-            eng = _engine(b, split)
-        # vLLM's startup (build, profiling, warmup) failing on this config
-        except (ValueError, NotImplementedError, AssertionError, RuntimeError) as e:
-            if vllm_linear._is_fault(e):
-                raise
-            raise UnsupportedOpError(f"vLLM rejected the {b.family} module: {type(e).__name__}: {e}"[:400]) from e
-    with ranks.together("schedule this batch"):
-        try:
-            seen = eng.step(a["batch"], b.module)
-        except (ValueError, NotImplementedError, AssertionError) as e:
-            if vllm_linear._is_fault(e):
-                raise
-            raise UnsupportedOpError(f"vLLM rejected the batch: {type(e).__name__}: {e}"[:400]) from e
+    # the harness's data: where the module type has loaders, on one device, and the args fit them
+    loaders = _LOADERS.get(op.type) if data is not None and not any(
+        v != 1 for v in (split or {}).values()) else None
+    if loaders is not None and not loaders[0](a):
+        loaders = None
+    load = None
+    if loaders is not None:
+        weights = loaders[1]
+
+        def load(model) -> None:
+            weights(_module(model, b.module), data(), a)
+    try:
+        eng = _engine(b, split, load)
+    # vLLM's startup (build, profiling, warmup) failing on this config
+    except (ValueError, NotImplementedError, AssertionError, RuntimeError) as e:
+        if vllm_linear._is_fault(e):
+            raise
+        raise UnsupportedOpError(f"vLLM rejected the {b.family} module: {type(e).__name__}: {e}"[:400]) from e
+    if eng.loaded != b.module:  # an engine built earlier without the harness's weights in this module
+        loaders = None
+    try:
+        seen = eng.step(a["batch"], b.module, None if loaders is None else _sizes(data()))
+    except (ValueError, NotImplementedError, AssertionError) as e:
+        if vllm_linear._is_fault(e):
+            raise
+        raise UnsupportedOpError(f"vLLM rejected the batch: {type(e).__name__}: {e}"[:400]) from e
+    if loaders is not None:
+        with torch.inference_mode():  # the caches are the runner's inference tensors
+            loaders[2](eng, _module(eng.runner.model, b.module), seen, data(), a)
     ctx = {"engine": eng, **seen,
-           "meta": {"vllm_engine": vllm_engine.meta(), "vllm_family": b.family, "vllm_repo": _MODELS[b.family]["repo"], "vllm_module": b.module,
+           "meta": {"reference_data": loaders is not None,
+                    "vllm_engine": vllm_engine.meta(), "vllm_family": b.family, "vllm_repo": _MODELS[b.family]["repo"], "vllm_module": b.module,
                     "vllm_backends": _backends(eng.runner),
                     "vllm_attn_metadata": {k: type(v).__name__ for k, v in (seen["fc"].attn_metadata or {}).items()},
                     # the tensors the module was called with on this rank (tokens it computes)

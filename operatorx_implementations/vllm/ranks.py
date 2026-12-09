@@ -6,8 +6,6 @@ one of them is stuck (H100, 8 ranks: one rank out of memory, the rest inside a v
 """
 from __future__ import annotations
 
-from contextlib import contextmanager
-
 import torch
 
 
@@ -24,9 +22,3 @@ def agree(ok: bool) -> bool:
     t = torch.tensor([1 if ok else 0], dtype=torch.int32, device="cuda")
     d.all_reduce(t, op=d.ReduceOp.MIN)
     return bool(t.item())
-
-
-@contextmanager
-def together(what: str):
-    """A step every rank takes; it launches no collective of its own."""
-    yield
