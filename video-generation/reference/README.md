@@ -2,10 +2,12 @@
 
 These commands produce reference media for a selected frozen workload:
 MiniMax-H3 below, and [Wan2.2-T2V-A14B](#wan22-t2v-a14b) with the same environment.
-The MiniMax-H3 command produces reference media for the selected frozen H3 workload. It
-does not benchmark serving latency, publish results, or establish cross-engine
-quality. A selected subset is recorded as a subset. The original float32 video
-and audio are retained alongside the MP4, before lossy encoding.
+
+- They do not benchmark serving latency, publish results, or establish cross-engine
+  quality.
+- A selected subset is recorded as a subset.
+- The original float32 video and audio are retained alongside the MP4, before lossy
+  encoding.
 
 ## Pinned environment
 
@@ -104,19 +106,22 @@ do not silently substitute an upstream branch or latest package at execution tim
 ## Wan2.2-T2V-A14B
 
 [`specs/wan22.yaml`](../specs/wan22.yaml) is a frozen schema-1 spec without a
-`fairness` block, so `evaluator/reference.py` pins its reference contract: the
-model card's `WanPipeline` with a float32 VAE and bfloat16 text encoder and
-experts, at the Diffusers archive above. vLLM-Omni and SGLang draw the initial
-latents from a generator on the GPU, and the drawn values differ between GPU
-generations, so each case seeds a generator on the reference's CUDA device instead
-of the CPU. A reference set therefore applies only to the GPUs that draw the same
-noise as the GPU that generated it. The scheduler is the snapshot's UniPC at
-the spec's `flow_shift` 12.0 (40 updates over 41 sigma points). Each request sends
-the spec's negative prompt, both guidance scales and size; the pipeline must report
-the spec's `boundary_ratio`. The clip is silent: each case retains `video.npy` and
-`reference.mp4`, encoded with libx264 ultrafast, CRF 18 and yuv420p, the encoding
-of the engines' measured Wan2.2 clips. `release-v1` has 20 measured cases and no
-separate warmup case.
+`fairness` block, so `evaluator/reference.py` pins its reference contract:
+
+- the model card's `WanPipeline` with a float32 VAE and bfloat16 text encoder and
+  experts, at the Diffusers archive above;
+- a generator seeded on the reference's CUDA device instead of the CPU, because
+  vLLM-Omni and SGLang draw the initial latents on the GPU and the drawn values
+  differ between GPU generations;
+- the snapshot's UniPC scheduler at the spec's `flow_shift` 12.0 (40 updates over
+  41 sigma points);
+- each request sends the spec's negative prompt, both guidance scales and size, and
+  the pipeline must report the spec's `boundary_ratio`;
+- a silent clip: each case retains `video.npy` and `reference.mp4`, encoded with
+  libx264 ultrafast, CRF 18 and yuv420p, the encoding of the engines' measured
+  Wan2.2 clips.
+
+`release-v1` has 20 measured cases and no separate warmup case.
 
 The check reads the scheduler config from the snapshot and loads no weights:
 
@@ -146,25 +151,34 @@ from the pinned one. Pass `--spec specs/wan22-v2.yaml` to the commands above.
 ### One reference set per GPU family
 
 A Wan2.2 reference set scores only the GPUs that draw the same initial noise as the
-GPU that generated it. CUDA generator draws of the reference's latent shape, for
-five seeds with torch 2.10.0+cu128, are equal on H100 and H200 and differ on B200,
-so `wan22-v2.yaml` has a Hopper set generated on H100 and a Blackwell set generated
-on B200. B300 was not probed. It uses the B200 set because B200's references score
-B300 vLLM-Omni clips at a median 16.7 dB, against 16.6 dB for B200's own clips. Each
-descriptor lists the runner SKUs it covers in `hardware`. A Wan2.2 run on any other
-GPU has no reference.
+GPU that generated it:
 
-At 720p, a reference scores clips of the right GPU family at 11-28 dB per case, with
-a median near 16.6 dB on H100, H200, B200 and B300. Clips of the wrong family score
-about 10 dB, so a single per-case score does not show which family a clip came from;
-the gap between the two families and a frame check do.
+- CUDA generator draws of the reference's latent shape, for five seeds with torch
+  2.10.0+cu128, are equal on H100 and H200 and differ on B200, so `wan22-v2.yaml`
+  has a Hopper set generated on H100 and a Blackwell set generated on B200.
+- B300 was not probed. It uses the B200 set because B200's references score B300
+  vLLM-Omni clips at a median 16.7 dB, against 16.6 dB for B200's own clips.
+- Each descriptor lists the runner SKUs it covers in `hardware`. A Wan2.2 run on any
+  other GPU has no reference.
+
+At 720p:
+
+- a reference scores clips of the right GPU family at 11-28 dB per case, with a
+  median near 16.6 dB on H100, H200, B200 and B300;
+- clips of the wrong family score about 10 dB, so a single per-case score does not
+  show which family a clip came from; the gap between the two families and a frame
+  check do.
 
 Two reference clips differ from every engine's clip of the same case, and neither
-difference is explained. The H3 `release-v2` reference of `night-market-wok` scores
-about 10 dB against both H100 engines, whose clips score 16.9 dB against each other;
-the reference shows a different framing. The Wan2.2 v2 Hopper reference of
-`glass-blowing` scores 11.4 dB against H100 and H200 SGLang and also shows a different
-framing. Both cases score within the usual range in the other sets.
+difference is explained:
+
+- The H3 `release-v2` reference of `night-market-wok` scores about 10 dB against
+  both H100 engines, whose clips score 16.9 dB against each other; the reference
+  shows a different framing.
+- The Wan2.2 v2 Hopper reference of `glass-blowing` scores 11.4 dB against H100 and
+  H200 SGLang and also shows a different framing.
+
+Both cases score within the usual range in the other sets.
 
 ## Descriptors
 
