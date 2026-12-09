@@ -330,6 +330,8 @@ override_dp2_umbp_c256:
     env:
       CONC: '256'
       KV_OFFLOADING: 'dram'
+      # The UMBP server's pool: UMBP_DRAM_CAPACITY above.
+      KV_OFFLOAD_DRAM_SIZE: '449GB'
 
 override_dp2_umbp_c384:
   container_mounts: *umbp_host_dir
@@ -342,6 +344,8 @@ override_dp2_umbp_c384:
     env:
       CONC: '384'
       KV_OFFLOADING: 'dram'
+      # The UMBP server's pool: UMBP_DRAM_CAPACITY above.
+      KV_OFFLOAD_DRAM_SIZE: '449GB'
 
 override_dp2_c128:
   frontend: *dp2_router
