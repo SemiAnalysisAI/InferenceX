@@ -1447,7 +1447,7 @@ h3-bf16-mi355x-sglang-video:
             conc-list: [1]
 
 h3-bf16-mi355x-vllm-omni-video:
-  image: rocm/vllm-omni:5917730a4b02aedb44d374173cdc1b10484ccd52@sha256:a294df8a129517ec51eeee64583cee5f7969136deafc6736aa6207dcaa6e483e
+  image: rocm/vllm-omni:6793dedca04686cc093ba21f1c5f362df0ba08c9@sha256:3fbede54ff95541af60384a991425a539b13b8c35bdbca60270ffa660ce24088
   model: MiniMaxAI/MiniMax-H3
   model-prefix: h3
   runner: cluster:mi355x-amds
