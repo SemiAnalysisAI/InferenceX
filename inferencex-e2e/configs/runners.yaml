@@ -800,7 +800,6 @@ clusters:
           script: runners/srt-slurm/hooks/mi325x-amd/setup.sh
           env:
             IBDEVICES: '@fabric.rdma-devices'
-          timeout-s: 4200
           nodes: all
         gpus-per-node-directive: true
         segment-directive: false
