@@ -14195,6 +14195,14 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5454
 
 - config-keys:
+    - dsv41flash-fp4-mi325x-vllm-agentic-dspark
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Update the vLLM ROCm image from nightly-rocm100-de7cf7f8 to nightly-rocm101-f07ca063."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5470
+
+- config-keys:
     - qwen3.8next-fp4-b300-sglang-agentic-mtp
   scenario-type:
     - agentic-coding
