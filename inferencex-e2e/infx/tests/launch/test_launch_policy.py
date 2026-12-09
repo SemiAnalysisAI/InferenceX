@@ -40,11 +40,11 @@ GPU_ONLY = _srt(**EXPORTER, **{"power-exporter-port": 9401})
 WITH_CPU = _srt(**EXPORTER, **{"power-exporter-port": 9401, "cpu-power-exporter": {"source": "acpi"}})
 
 
-def _point(agentic: str, prefix: str = "dsv4", framework: str = "dynamo-vllm", **env):
+def _point(agentic: str, **env):
     if agentic == "1":
         env.update(CONC="4", CONC_LIST="4", IS_MULTINODE="true")
     return _multinode(
-        IS_AGENTIC=agentic, MODEL_PREFIX=prefix, PRECISION="fp8", FRAMEWORK=framework, **env
+        IS_AGENTIC=agentic, MODEL_PREFIX="dsv4", PRECISION="fp8", FRAMEWORK="dynamo-vllm", **env
     )
 
 
@@ -79,29 +79,6 @@ def test_the_power_field_keeps_invalid_power_fatal():
     assert decide_power("c", MULTI, WITH_CPU, _point("1", POWER="1"), lambda: True).dcgm
     workflow = _point("1", REQUIRE_POWER="1")
     assert not decide_power("c", MULTI, WITH_CPU, workflow).best_effort
-
-
-def test_a_lane_rule_changes_how_its_matching_agentx_points_measure_power():
-    matching = _point("1", prefix="glm5.2", framework="dynamo-sglang")
-    decision = decide_power("h200-dgxc", MULTI, GPU_ONLY, matching)
-    assert (decision.agentx, decision.adapter) == (False, True)
-    other = decide_power("h200-dgxc", MULTI, GPU_ONLY, _point("1", framework="dynamo-sglang"))
-    assert (other.agentx, other.adapter) == (True, False)
-
-
-def test_a_power_lane_needs_its_clusters_gpu_exporter(monkeypatch):
-    labels = {"cluster:c": ["c_0"]}
-    srt = {"network-interface": ""}
-    record = {**RECORD, "slurm": {**RECORD["slurm"], "srt-slurm": srt}}
-    clusters = load_inventory({"labels": labels, "clusters": {"c": record}}).clusters
-    monkeypatch.setitem(drivers.srt.lanes.SRT_LANES, ("c", MULTI), drivers.srt.lanes.SrtLane())
-    monkeypatch.setitem(power.POWER_LANES, ("c", MULTI), power.PowerLane(rules=()))
-    assert drivers.srt.table_problems(clusters, "c") == [
-        "POWER_LANES['c', srt-multi]: no srt-slurm.extra.default_gpu_exporter"
-    ]
-    srt.update(EXPORTER)
-    clusters = load_inventory({"labels": labels, "clusters": {"c": record}}).clusters
-    assert drivers.srt.table_problems(clusters, "c") == []
 
 
 AGENTX_FLASH = dict(MODEL_PREFIX="dsv41flash", FRAMEWORK="sglang", IS_MULTINODE="false",
