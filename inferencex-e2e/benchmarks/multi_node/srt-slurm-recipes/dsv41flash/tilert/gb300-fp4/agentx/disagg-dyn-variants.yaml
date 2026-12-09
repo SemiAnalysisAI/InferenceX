@@ -105,9 +105,9 @@ base:
         enable-eplb: true
         eplb-config: '{"communicator":"symm_mem","num_redundant_experts":2,"window_size":1000,"step_interval":2000,"use_async":true,"log_balancedness":true,"log_balancedness_interval":1000}'
         compilation-config: '{"mode":"VLLM_COMPILE","cudagraph_mode":"FULL_AND_PIECEWISE","cudagraph_capture_sizes":[6,12,18,24,30,36,48,60,72,96,120,144,192,240,288,384,480,576,768,1020,1536,2046],"decoder_replay_cudagraph_capture_sizes":[6,12,18,24,30,36,48,60,72,96,120,144,192,240,288,384,480,576,768,1020,1536,2048],"max_cudagraph_capture_size":2046}'
-        # The Dynamo worker advertises the frontend's parsers; the structural-tag policy
-        # stays off (a string, so it reaches the CLI as --dyn-structural-tag false).
-        dyn-tool-call-parser: deepseek_v41
+        # The Dynamo worker advertises the frontend's reasoning parser (no tool-call parser);
+        # the structural-tag policy stays off (a string, so it reaches the CLI as
+        # --dyn-structural-tag false).
         dyn-reasoning-parser: deepseek_v41
         dyn-structural-tag: "false"
         # The release's connector sends each prompt's KV to the decode over NVLink; vLLM's own
