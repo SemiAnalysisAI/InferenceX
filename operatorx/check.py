@@ -19,8 +19,8 @@ def check(op, inputs: dict, output) -> dict:
     spec = op_registry.get(op.type)
     args = dict(op.args)
     index = rows(output.shape[0])
-    want = spec.reference(args, inputs, index).double().cpu()
-    got = output[index].detach().double().cpu()
+    want = spec.reference(args, inputs, index).cpu().double()  # not every device has fp64
+    got = output[index].detach().cpu().double()
     if got.shape != want.shape:
         return {"rel_err": None, "tol": spec.tolerance(args), "ok": False,
                 "message": f"output rows are {list(got.shape)}, the reference's {list(want.shape)}"}
