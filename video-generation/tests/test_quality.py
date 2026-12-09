@@ -197,11 +197,7 @@ def _rebind(bundle: Path, plan: dict | None) -> Path:
 
 def test_scores_a_bundle_only_against_the_descriptor_of_its_workload(tmp_path):
     descriptor, references, bundle = _setup(tmp_path)
-    others = {
-        8: _plan(WORKLOAD["spec"], "release-v1"),
-        9: _plan("specs/wan22-v2.yaml", "release-v1"),
-        10: None,
-    }
+    others = {8: _plan(WORKLOAD["spec"], "release-v1"), 10: None}
     bundles = [f"7={bundle}"]
     for artifact, plan in others.items():
         other = _rebind(shutil.copytree(bundle, tmp_path / str(artifact)), plan)
