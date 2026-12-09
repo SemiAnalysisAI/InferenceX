@@ -38,7 +38,7 @@ Differences from the MXFP4 bundle:
   not repeated.
 - **No `quantization` argument.** The checkpoint's metadata selects block-scaled
   FP8; the MXFP4 bundle sets `mxfp4` for its Quark checkpoint.
-- **More HBM for weights.** The checkpoint is about 185 GB against 116 GB, so
+- **More HBM for weights.** The checkpoint is 185.5 GB against 124.6 GB, so
   fewer KV pages fit at the same `gpu-memory-utilization`. The PLE table is the
   same 51.2 GB FP8 table in both checkpoints, so the host-memory budget in the
   master config, including the concurrency 108 point, is unchanged. The table

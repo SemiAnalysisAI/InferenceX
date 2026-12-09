@@ -249,9 +249,6 @@ qwen3.8next-fp4-mi355x-tokenspeed-agentic-mtp:
       - { gpus-per-worker: 1, tp: 1, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: kvstore }, conc-list: [80], srt-recipe: agg-variants.yaml:override_tp1_c80 }
       - { gpus-per-worker: 1, tp: 1, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: kvstore }, conc-list: [108], srt-recipe: agg-variants.yaml:override_tp1_c108 }
 
-# The FP8 counterpart of the MXFP4 TokenSpeed entry above: the same runner image, router,
-# wheels and serving configuration, without the decode monokernel (its experts are MXFP4 or
-# BF16 only), so every point runs the captured-graph decode path.
 qwen3.8next-fp8-mi355x-tokenspeed-agentic-mtp:
   image: lightseekorg/tokenspeed-runner-amd:rocm7.2.4-pytorch-2.14.0-gfx950@sha256:25949b7a6306e9fbc0165091cc67d9bded9965ed1d664b55f9966e7df0b05e51
   model: Qwen/Qwen3.8-Flash-Next-FP8
