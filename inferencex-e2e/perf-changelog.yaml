@@ -14172,3 +14172,10 @@
   description:
     - "Update the A100 H3 BF16 video sweep from vLLM-Omni v0.32.0 to nightly 6793dedc."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5425
+
+- config-keys:
+    - glm5.3flash-fp8-mi300x-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the SGLang image from v1.0.0-rocm10-mi30x to the sglang-rocm v1.0.0-rocm10-mi30x-20261209 nightly."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5486
