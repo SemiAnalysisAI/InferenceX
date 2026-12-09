@@ -9,9 +9,16 @@ import pytest
 import yaml
 
 from infx.srt_slurm import single_node
-from infx.srt_slurm.single_node import main, runtime_arguments, select_recipe, submission_fields
+from infx.srt_slurm.single_node import (
+    accepted_job_fields,
+    main,
+    runtime_arguments,
+    select_recipe,
+    submission_fields,
+)
 from infx.srt_slurm.synthetic_acceptance import Planned, plan_commands
 from infx.srt_slurm.variants import expand_variants
+from infx.tests.agentx_power_window import open_window_in_srt_log_mount
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "utils/srt-slurm/src"))
@@ -133,6 +140,29 @@ def test_agentx_fragments_are_composed_and_bound_to_the_point(point):
     path.write_text(yaml.safe_dump({"base": {**recipe, "model": {"container": "stale:tag"}}}))
     with pytest.raises(ValueError, match=r"remove base\.model\.container"):
         select_recipe(f"{path}:base", agentic)
+
+
+def test_the_agentx_clients_result_dir_opens_its_power_window_in_srt_slurms_log_mount(
+    point, tmp_path, monkeypatch
+):
+    """The single-node ``RESULT_DIR`` a bound AgentX recipe carries sits under srt-slurm's log
+    mount, so the client opens its power window there."""
+    recipe_path, _, env = point
+    agentic = {**env, "IS_AGENTIC": "1", "DURATION": "20"}
+    _, bound = select_recipe(f"{recipe_path}:base", agentic)
+    argv = runtime_arguments(f"{recipe_path}:base", agentic)
+    apply_overrides_to_recipe(bound, parse_overrides(argv[1::2], []))
+    telemetry = yaml.safe_load((ROOT / "configs/srt-recipes/telemetry-native.yaml").read_text())
+
+    accepted = open_window_in_srt_log_mount(
+        tmp_path,
+        monkeypatch,
+        storage_subdir=telemetry["telemetry"]["storage_subdir"],
+        result_dir=bound["benchmark"]["env"]["RESULT_DIR"],
+        concurrency=2,
+    )
+
+    assert accepted == ["agentic/agentic_power_concurrency_2.json"]
 
 
 def test_a_variant_with_another_offloading_mode_is_rejected(point):
@@ -434,6 +464,53 @@ def test_submission_manifest(tmp_path, record, expected):
             submission_fields(path)
     else:
         assert submission_fields(path) == expected
+
+
+ACCEPTED = {"schema_version": 1, "status": "accepted", "submission_index": 1, "slurm_job_id": "42",
+            "output_dir": "/shared/42", "job_name": "job"}
+SUBMITTED = {**ACCEPTED, "status": "submitted"}
+FAILED = {"schema_version": 1, "status": "error", "code": "metadata_write_failed",
+          "error": "Could not write job metadata", "submission_index": 1}
+
+
+def write_records(tmp_path: Path, records: list[dict]) -> Path:
+    path = tmp_path / "submission.json"
+    path.write_text("".join(json.dumps(record) + "\n" for record in records))
+    return path
+
+
+@pytest.mark.parametrize("records,expected", [
+    ([ACCEPTED, SUBMITTED], ("42", "/shared/42")),
+    ([ACCEPTED], "did not submit"),
+    ([ACCEPTED, SUBMITTED, {**SUBMITTED, "slurm_job_id": "43"}], "did not submit"),
+    ([ACCEPTED, FAILED], r"\[metadata_write_failed\] Could not write job metadata"),
+    ([ACCEPTED, SUBMITTED, FAILED], r"\[metadata_write_failed\]"),
+    ([], "not JSON object records"),
+])  # fmt: skip
+def test_submission_manifest_records(tmp_path, records, expected):
+    path = write_records(tmp_path, records)
+    if isinstance(expected, tuple):
+        assert submission_fields(path) == expected
+    else:
+        with pytest.raises(ValueError, match=expected):
+            submission_fields(path)
+
+
+@pytest.mark.parametrize("records,expected", [
+    ([SUBMITTED], ("42", "/shared/42")),
+    ([ACCEPTED, SUBMITTED], ("42", "/shared/42")),
+    ([ACCEPTED, FAILED], ("42", "/shared/42")),
+    ([ACCEPTED, {**FAILED, "slurm_job_id": "42", "output_dir": "/shared/42"}], ("42", "/shared/42")),
+    ([FAILED], None),
+    ([ACCEPTED, {**ACCEPTED, "slurm_job_id": "43", "output_dir": "/shared/43"}], None),
+])  # fmt: skip
+def test_cleanup_finds_the_job_slurm_accepted(tmp_path, records, expected):
+    path = write_records(tmp_path, records)
+    if expected is None:
+        with pytest.raises(ValueError):
+            accepted_job_fields(path)
+    else:
+        assert accepted_job_fields(path) == expected
 
 
 def test_runtime_container_options_remain_native_mapping(point):

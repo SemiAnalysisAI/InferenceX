@@ -1,0 +1,112 @@
+schema: 2
+
+base:
+  name: dsv41flash-fp4-gb200-tokenspeed-agentx-agg
+  identity:
+    model:
+      revision: 314113f8a7dadb388215396ba5fbee2c610a04d6
+    frameworks:
+      tokenspeed: 0.1.1rc1.post20261204
+  engine: tokenspeed
+  setup_script: tokenspeed-nightly.sh
+  resources:
+    gpu_type: gb200
+    gpus_per_node: 4
+  slurm:
+    time_limit: "6:00:00"
+  srun_options:
+    container-remap-root: ''
+  health_check:
+    max_attempts: 720
+    interval_seconds: 5
+  observability:
+    enabled: false
+    tachometer:
+      enabled: false
+  environment:
+    NVIDIA_VISIBLE_DEVICES: all
+    NVIDIA_DRIVER_CAPABILITIES: compute,utility
+    PYTHONNOUSERSITE: '1'
+    PYTHONUNBUFFERED: '1'
+    PYTHONSAFEPATH: '1'
+    NO_COLOR: '1'
+    HF_HUB_CACHE: /hf_hub_cache
+    TOKENSPEED_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-nightly-v0.1.1rc1.post20261204/tokenspeed-0.1.1rc1.post20261204-py3-none-any.whl
+    TOKENSPEED_KERNEL_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-kernel-nightly-v0.1.5rc1.post20261204-cu130/tokenspeed_kernel-0.1.5rc1.post20261204-cp312-cp312-manylinux_2_28_aarch64.whl#sha256=d1f0c0a1681b2e7f3a6300a13f79535952e7ad9097d37e62e02fbc5029ac3cf1
+    TOKENSPEED_ENGINE_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-engine-v0.1.1rc1.post20261204/tokenspeed_engine-0.1.1rc1.post20261204-cp312-abi3-manylinux_2_28_aarch64.whl
+    TOKENSPEED_SCHEDULER_VERSION: 0.1.58
+    TOKENSPEED_FLASHINFER_VERSION: 0.7.6
+    TOKENSPEED_CUDA_VERSION: '13.0'
+  frontend:
+    type: smg
+    enable_multiple_frontends: false
+    args:
+      policy: passthrough
+      reasoning-parser: deepseek_v41
+      tool-call-parser: deepseek_v41
+      disable-circuit-breaker: true
+      disable-retries: true
+      disable-load-monitoring: true
+      disable-worker-overload-protection: true
+      tokenizer-cache-enable-l0: true
+      tokenizer-cache-enable-l1: true
+      log-level: warn
+      worker-startup-timeout-secs: 3600
+      queue-timeout-secs: 1800
+      request-timeout-secs: 1800
+      idle-connection-timeout-secs: 360
+  roles:
+    agg:
+      nodes: 1
+      env:
+        PYTORCH_CUDA_ALLOC_CONF: per_process_memory_fraction:0.95
+        TOKENSPEED_DSV41_MQA_REDUCE_DTYPE: bfloat16
+        TOKENSPEED_PREFILL_INDEX_LOGITS_MB: '2048'
+      args:
+        served-model-name: deepseek-ai/DeepSeek-V4.1-Flash
+        revision: 314113f8a7dadb388215396ba5fbee2c610a04d6
+        trust-remote-code: true
+        language-model-only: true
+        reasoning-parser: deepseek_v41
+        max-model-len: 1048576
+        attn-tp-size: 4
+        data-parallel-size: 1
+        ep-size: 1
+        engram-host-table: true
+        disable-kvstore: true
+        retraction-snapshot-ratio: 0
+        gpu-memory-utilization: 0.93
+        # DSpark warmup needs one engine slot per attention TP rank.
+        max-num-seqs: 4
+        chunked-prefill-size: 8192
+        enable-mixed-batch: true
+        prefill-decode-interval: 192
+        max-cudagraph-capture-size: 4
+        cudagraph-capture-sizes: [1, 2, 3, 4]
+        speculative-algorithm: DSPARK
+        speculative-num-steps: 5
+        speculative-num-draft-tokens: 6
+        speculative-eagle-topk: 1
+        sampling-backend: flashinfer
+        stream-interval: 20
+        enable-metrics: true
+        metrics-host: 0.0.0.0
+  benchmark:
+    env:
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'tokenspeed:'
+      AIPERF_HTTP_X_DYNAMO_SESSION_ID_FROM_CORRELATION_ID: 'true'
+
+override_tp4_c4:
+  frontend:
+    args:
+      max-concurrent-requests: 1
+
+override_tp4_c8:
+  frontend:
+    args:
+      max-concurrent-requests: 2
+
+override_tp4_c12:
+  frontend:
+    args:
+      max-concurrent-requests: 3

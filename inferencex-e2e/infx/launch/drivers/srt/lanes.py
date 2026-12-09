@@ -41,7 +41,6 @@ class SrtLane:
     time_limit: str | None = None
     long_time_limit: str | None = None
     long_time: Match | None = None
-    agentic_result_dir: str = "/logs/agentic"
 
 
 _DYNAMO = any_of("dynamo-sglang", "dynamo-trt", "dynamo-vllm")
@@ -55,7 +54,13 @@ SRT_LANES: dict[tuple[str, LaunchPath], SrtLane] = {
     ),
     ("gb200-nv", LaunchPath.SRT_MULTI): SrtLane(
         frameworks=any_of(
-            "dynamo-sglang", "dynamo-trt", "dynamo-vllm", "llmd-vllm", "sglang", "vllm"
+            "dynamo-sglang",
+            "dynamo-trt",
+            "dynamo-vllm",
+            "llmd-vllm",
+            "sglang",
+            "tokenspeed",
+            "vllm",
         ),
         setup_scripts={"dynamo-sglang": "install-torchao.sh"},
         mounts=(
@@ -67,8 +72,8 @@ SRT_LANES: dict[tuple[str, LaunchPath], SrtLane] = {
             ),
         ),
         shared_run_root=(
-            Match(any_of("kimik3.1", "qwen3.5", "glm5.2")),
-            Match(any_of("dsv41flash"), frameworks=any_of("dynamo-vllm")),
+            Match(any_of("kimik3.1", "glm5.2")),
+            Match(any_of("dsv41flash"), frameworks=any_of("dynamo-vllm", "tokenspeed")),
         ),
     ),
     ("gb300-nv", LaunchPath.SRT_MULTI): SrtLane(
@@ -97,7 +102,6 @@ SRT_LANES: dict[tuple[str, LaunchPath], SrtLane] = {
             "roles.decode.args.ep-dispatch-algorithm",
         ),
         time_limit="01:00:00",
-        agentic_result_dir="/infmax-workspace/LOGS/agentic",
     ),
 }
 

@@ -137,11 +137,17 @@ def spec_parameters(role: Mapping[str, Any], engine: str) -> dict[str, Any]:
     spec = args.get("speculative_config") or {}
     if not spec:
         return {}
-    return {
+    result = {
         "method": str(spec.get("decoding_type", "")).lower(),
         "num_speculative_tokens": spec.get("max_draft_len"),
         "model": spec.get("speculative_model", ""),
     }
+    if result["method"] == "dspark":
+        # TRT-LLM samples DSpark drafts from the draft distribution only under rejection sampling.
+        result["draft_sample_method"] = (
+            "probabilistic" if spec.get("use_rejection_sampling") is True else "greedy"
+        )
+    return result
 
 
 def verifier(role: Mapping[str, Any], engine: str) -> Fact:
@@ -350,8 +356,15 @@ def build_overrides(
                     # Only the triton sampler reads the DFlash2 draft distribution.
                     overrides += ["--set", f'{prefix}.args.sampling-backend="triton"']
                     overrides += ["--set", f"{prefix}.args.enable-speculative-sampling=true"]
-                # DSPARK keeps the recipe's verification, which depends on the platform.
-                elif worker_spec.get("method") == "mtp":
+                # DSPARK keeps the recipe's verification, which depends on the platform. So
+                # does MTP with a recipe's real-verification sampler, such as triton on ROCm,
+                # which has no FlashInfer sampler; none, or one that synthetic acceptance
+                # runs on, becomes FlashInfer.
+                elif worker_spec.get("method") == "mtp" and args.get("sampling-backend") in (
+                    None,
+                    "greedy",
+                    "sonic",
+                ):
                     overrides += ["--set", f'{prefix}.args.sampling-backend="flashinfer"']
         elif worker_engine == "atom":
             key = "spec-decode-acceptance-length"

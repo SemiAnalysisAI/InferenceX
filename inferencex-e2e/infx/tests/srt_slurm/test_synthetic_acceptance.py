@@ -136,6 +136,29 @@ def test_tokenspeed_plan_uses_effective_mtp_depth_and_restores_real_sampling(
     assert recipe == original
 
 
+def test_tokenspeed_mtp_evals_keep_the_recipes_real_sampler(
+    tmp_path: Path, golden_dir: Path
+) -> None:
+    recipe = {"roles": {"agg": {"args": {
+        "speculative-algorithm": "MTP", "speculative-num-steps": 3,
+        "speculative-num-draft-tokens": 4, "speculative-eagle-topk": 1,
+        "sampling-backend": "triton",
+    }}}}
+    throughput = apply_native(
+        recipe, build_overrides(recipe, "tokenspeed", ENV, golden_dir=golden_dir)
+    )
+    assert throughput["roles"]["agg"]["args"] == {
+        **recipe["roles"]["agg"]["args"],
+        "synthetic-acceptance-length": 2.4, "sampling-backend": "greedy",
+    }
+    stale = copy.deepcopy(recipe)
+    stale["roles"]["agg"]["args"]["synthetic-acceptance-length"] = 2.4
+    evaluation = apply_native(stale, build_overrides(
+        stale, "tokenspeed", {**ENV, "EVAL_ONLY": "true"}, golden_dir=tmp_path / "absent",
+    ))
+    assert evaluation == recipe
+
+
 def test_tokenspeed_dflash_forces_greedy_throughput_and_restores_sampled_verification(
     tmp_path: Path, golden_dir: Path
 ) -> None:
@@ -203,6 +226,39 @@ def test_tokenspeed_greedy_dspark_has_no_kimi_k31_curve(golden_dir: Path) -> Non
     ):
         build_overrides(
             recipe, "tokenspeed", {**ENV, "MODEL_PREFIX": "kimik3.1"}, golden_dir=golden_dir
+        )
+
+
+def trtllm_dspark(**config: Any) -> dict[str, Any]:
+    return {"roles": {"decode": {"args": {"speculative_config": {
+        "decoding_type": "DSpark", "max_draft_len": 4,
+        "speculative_model": "Inferact/Kimi-K3.1-Pro-DSpark", **config,
+    }}, "env": {}}}}
+
+
+def test_trtllm_dspark_rejection_sampling_selects_the_probabilistic_curve(
+    golden_dir: Path,
+) -> None:
+    curve = "kimi-k3.1-pro__dspark__kimi-k3.1-pro-dspark__probabilistic-block.yaml"
+    (golden_dir / curve).write_text(yaml.safe_dump({"kimi-k3.1-pro": {"thinking_on": {4: 3.46}}}))
+    recipe = trtllm_dspark(use_rejection_sampling=True)
+    environment = {**ENV, "MODEL_PREFIX": "kimik3.1"}
+    result = apply_native(
+        recipe, build_overrides(recipe, "dynamo-trt", environment, golden_dir=golden_dir)
+    )
+    assert result["roles"]["decode"]["env"] == {"TLLM_SPEC_DECODE_FORCE_NUM_ACCEPTED_TOKENS": "2.46"}
+
+
+@pytest.mark.parametrize("config", [{}, {"use_rejection_sampling": False}])
+def test_trtllm_dspark_without_rejection_sampling_has_no_kimi_k31_curve(
+    golden_dir: Path, config: dict[str, Any]
+) -> None:
+    with pytest.raises(
+        ValueError, match=r"No kimik3\.1 dspark golden curve .* draft sampling 'greedy'"
+    ):
+        build_overrides(
+            trtllm_dspark(**config), "dynamo-trt", {**ENV, "MODEL_PREFIX": "kimik3.1"},
+            golden_dir=golden_dir,
         )
 
 

@@ -39,7 +39,7 @@ entry-name:
     - search-space:
       - gpus-per-worker: int
         tp: int
-        kv-offloading: dram
+        kv-offloading: [dram, nvme] # tier list, or the scalar none or dram
         kv-offload-backend: { name: string, version: string } # version optional
         conc-start: int
         conc-end: int
@@ -128,7 +128,10 @@ The below list describes what each field is:
       - For single-node entries, set `pp`, `dcp-size`, and `pcp-size` directly in the search-space entry.
       - For multinode entries, set them independently inside each `prefill` and `decode` worker block. A worker pool allocates `num-worker * gpus-per-worker` GPUs.
   - `agentic-coding`: Agentic trace replay benchmarks using real conversation traces. Each entry has:
-    - `search-space`: Same structure as `fixed-seq-len` search-space entries, plus `kv-offloading` (`none` or `dram`, required for single-node entries) and the optional `kv-offload-backend`.
+    - `search-space`: Same structure as `fixed-seq-len` search-space entries, plus `kv-offloading` (required for single-node entries) and `kv-offload-backend` (required when offloading, forbidden otherwise).
+      - `kv-offloading` lists the offload tiers the point uses, from `dram` and `nvme`, in any order and without repeats. `[]` means no offloading. The scalars `none` and `dram` are shorthand for `[]` and `[dram]`.
+      - Matrix points, the `KV_OFFLOADING` environment variable, and the result field `kv_offloading` carry one string: the tiers in the order `dram`, `nvme`, joined with `-`. Its values are `none`, `dram`, `nvme`, and `dram-nvme`.
+      - Pool sizes stay in the recipe. Its `benchmark.env` declares them summed over the whole deployment: `KV_OFFLOAD_DRAM_SIZE` for the host DRAM pool and `KV_OFFLOAD_NVME_SIZE` for the NVMe pool. Each is a whole number followed by `GB`, `GiB`, `TB` or `TiB`, written in the unit the offload backend uses, for example `'64GB'` or `'160GiB'`. A bare number is rejected, because GB and GiB differ by 7%. Every tier in `kv-offloading` needs its size. An `nvme`-only point may also declare its DRAM staging buffer. Other tiers, and `none`, must leave them unset. Sweep planning (`python -m infx.matrix.plan`) checks the recipe variant each benchmark point binds and fails before any job is scheduled. The AgentX benchmark checks again before setup. Eval-only jobs need no sizes. Results convert the sizes to whole decimal GB as `kv_offload_dram_gb` and `kv_offload_nvme_gb` (`'160GiB'` is 172), and the dashboard's by-use TCO prices host memory from them.
 
 `router` and `kv-p2p-transfer` may be omitted independently. Router metadata
 requires non-empty `name` and `version` strings. Its `version` must be the
@@ -162,7 +165,7 @@ input.
 
 Notes:
 - The fields above are the common ones, not the full schema. The Pydantic models in [`infx/matrix/validation.py`](../infx/matrix/validation.py) are the authoritative contract; they also accept fields such as `spec-decoding`, `require-power` and `power`, and they reject any field they do not define, which fails matrix generation.
-- Every multinode benchmark point on a cluster with a GPU exporter measures GPU power (DCGM where the cluster sets `srt-slurm.power-exporter-port`, its `default_gpu_exporter` elsewhere), and CPU power where the cluster declares a `cpu-power-exporter`, unless its recipe runs etcd and NATS on a dedicated node; it keeps its result when telemetry fails. A search-space entry with `power: true` makes failed telemetry or invalid AgentX power fail the point, and is rejected on a cluster without a GPU exporter.
+- Every multinode benchmark point on a cluster with a GPU exporter measures GPU power (DCGM where the cluster sets `srt-slurm.power-exporter-port`, its `default_gpu_exporter` elsewhere), and CPU power where the cluster declares a `cpu-power-exporter`, unless its recipe runs etcd and NATS on a dedicated node; it keeps its result when telemetry fails. An AgentX point whose power window is mis-wired, for example because its result directory is outside srt-slurm's log directory, fails before the replay whether or not it sets `power`. A search-space entry with `power: true` makes failed telemetry or invalid AgentX power fail the point, and is rejected on a cluster without a GPU exporter.
 - A multinode entry with `cpu-power: true` beside `power: true` also measures CPU power: its rows carry `cpu-power: true` and the launcher binds the cluster's `cpu-power-exporter` record beside the GPU telemetry block. Native single-node points measure CPU power by default on a cluster that declares a `cpu-power-exporter`; a single-node fixed-sequence entry sets `cpu-power: true` alone to count a missing CPU leg as invalid.
 - srt-slurm entries require `srt-recipe-dir`. Every row requires `srt-recipe: <file>[:<selector>]` under it (selector: `base`, `override_<name>` or `zip_override_<name>[<i>]`). Multinode rows may add `eval-srt-recipe`. Validation rejects missing files or variants, and `CONFIG_FILE`/`EVAL_CONFIG_FILE` settings. Only `llmd-vllm` keeps `CONFIG_FILE`. Generated rows carry the path from `inferencex-e2e/`.
 - Setting the fields above only guarantees that their values are passed as environment variables to benchmark scripts. Single-node jobs receive `PP_SIZE`, `DCP_SIZE`, and `PCP_SIZE`. Multinode jobs receive `PREFILL_PP_SIZE`, `PREFILL_DCP_SIZE`, `PREFILL_PCP_SIZE`, `DECODE_PP_SIZE`, `DECODE_DCP_SIZE`, and `DECODE_PCP_SIZE`. Actually using those variables is an implementation detail of the benchmark Bash script.
@@ -315,7 +318,7 @@ schema; unknown keys fail.
   measurement fails the job under `REQUIRE_POWER=1` and otherwise records an invalid
   verdict without energy metrics. NVIDIA clusters run `dcgm-exporter`; AMD clusters use
   srt-slurm's
-  [`kind: custom` schema](https://github.com/NVIDIA/srt-slurm/blob/2d9079c678e059c41d9186bbb7b14a16c414b8bc/docs/power-telemetry.md#gpu-exporter-labels-and-metrics),
+  [`kind: custom` schema](https://github.com/NVIDIA/srt-slurm/blob/26d75be98faec44ada73833ea96d5c49e67996b9/docs/power-telemetry.md#gpu-exporter-labels-and-metrics),
   which requires `gpu_labels` and `gpu_metrics` and rejects unknown keys such as the
   former `power_profile`. The AMD exporter reads
   [`runners/srt-slurm/exporters/amd-power.json`](../runners/srt-slurm/exporters/amd-power.json);
