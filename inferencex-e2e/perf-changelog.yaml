@@ -14203,6 +14203,13 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5470
 
 - config-keys:
+    - musespark-fp4-h200-sglang-agentic-dflash
+  scenario-type: [agentic-coding]
+  description:
+    - "Update Muse Spark Open H200 SGLang AgentX from dev-muse-spark-open to nightly-dev-cu13-20261209-3517ced1."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5478
+
+- config-keys:
     - qwen3.8next-fp4-b300-sglang-agentic-mtp
   scenario-type:
     - agentic-coding
