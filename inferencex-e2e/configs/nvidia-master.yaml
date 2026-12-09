@@ -8962,7 +8962,7 @@ kimik3.1-fp4-gb300-dynamo-vllm-agentic-dspark-mooncake-dcp8-disagg:
   runner: cluster:gb300-nv
   precision: fp4
   framework: dynamo-vllm
-  router: { name: dynamo-router, version: a65403d1133e02a2bb9415fab0ff8a35dc94568b }
+  router: { name: dynamo-router, version: "1.8.0.dev20261203" }
   kv-p2p-transfer: nixl
   multinode: true
   disagg: true
@@ -8996,7 +8996,7 @@ kimik3.1-fp4-gb300-dynamo-vllm-agentic-dspark-mooncake-ep-disagg:
   runner: cluster:gb300-nv
   precision: fp4
   framework: dynamo-vllm
-  router: { name: dynamo-router, version: a65403d1133e02a2bb9415fab0ff8a35dc94568b }
+  router: { name: dynamo-router, version: "1.8.0.dev20261203" }
   kv-p2p-transfer: nixl
   multinode: true
   disagg: true
@@ -9030,7 +9030,7 @@ kimik3.1-fp4-gb300-dynamo-vllm-agentic-dspark-mooncake-agg:
   runner: cluster:gb300-nv
   precision: fp4
   framework: dynamo-vllm
-  router: { name: dynamo-router, version: a65403d1133e02a2bb9415fab0ff8a35dc94568b }
+  router: { name: dynamo-router, version: "1.8.0.dev20261203" }
   multinode: true
   disagg: false
   srt-recipe-dir: kimik3.1/vllm/gb300-fp4/agentx
