@@ -86,6 +86,7 @@ SGLang、vLLM、TensorRT-LLM、CUDA、ROCm 等 AI 软件通过核函式優化、
 | H200 | ✅ |
 | H100 | ✅ |
 | TPUv7x Ironwood Ghostfish | ✅ |
+| AWS Trainium3 | ✅ |
 | RTX PRO 6000 Server | ✅ |
 | MI455 UALoE72 | Coming Soon 🔜 |
 | Rubin NVL8 | Coming Soon 🔜 |
