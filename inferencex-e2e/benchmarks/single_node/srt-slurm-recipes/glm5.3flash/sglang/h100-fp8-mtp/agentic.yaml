@@ -76,4 +76,5 @@ override_hicache:
   benchmark:
     env:
       KV_OFFLOADING: dram
-      KV_OFFLOAD_DRAM_SIZE: '256GB'  # hicache-size 32 is decimal GB per TP rank, eight ranks
+      # Each of the eight TP ranks allocates 32 GB (hicache-size) plus a 0.52 GB DSA indexer host pool.
+      KV_OFFLOAD_DRAM_SIZE: '260GB'
