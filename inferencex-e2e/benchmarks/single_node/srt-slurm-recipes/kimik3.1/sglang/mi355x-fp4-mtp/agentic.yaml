@@ -26,9 +26,12 @@ base:
         kv-cache-dtype: fp8_e4m3
         mem-fraction-static: 0.85
         chunked-prefill-size: 16384
-        schedule-policy: lpm
-        prefill-decode-interval: 16
+        schedule-policy: shortest-prefill-first
+        # Prefill every 64 decode steps.
+        prefill-decode-interval: 64
         mamba-radix-cache-strategy: extra_buffer_lazy
+        max-mamba-cache-size: 260
+        mamba-track-interval: 2097152
         cuda-graph-backend-prefill: breakable
         cuda-graph-bs-prefill: [256, 512, 768, 1024, 1536, 2048, 3072, 4096]
         weight-loader-prefetch-checkpoints: true
@@ -36,20 +39,20 @@ base:
         reasoning-parser: kimi_k3
         tool-call-parser: kimi_k3
         enable-metrics: true
+        enable-amd-monokernel: true
         speculative-algorithm: DFLASH
-        speculative-draft-model-path: RadixArk/Kimi-K3.1-Dflash2-Preview
-        speculative-draft-model-revision: d0d8bc2e3c6d0a195d2e00a49017e71ca8d881f1
+        speculative-draft-model-path: RadixArk/Kimi-K3.1-Dflash2-Preview-v2
+        speculative-draft-model-revision: b5459bb8e22fd543ef08cfd882696ca2ec28d9ef
         speculative-draft-attention-backend: triton
         speculative-draft-kv-cache-dtype: fp8_e4m3
         # The golden AL curve was collected with block verification.
         speculative-use-block-verification: true
-        # DFlash2 verifies the current token plus 5 drafts.
-        speculative-num-draft-tokens: 6
+        # The current token plus 7 drafts.
+        speculative-num-draft-tokens: 8
         # Without ReplaySSM, DFLASH keeps one KDA state per draft token and the KV pool collapses.
         enable-linear-replayssm-spec: true
         random-seed: 42
         language-model-only: true
-        enable-amd-monokernel: true
       env:
         PYTHONNOUSERSITE: '1'
         # Outlast AIPerf's pooled connections past Uvicorn's keep-alive.
@@ -61,13 +64,25 @@ base:
         # BF16 MoE combine and all-reduce.
         AITER_OPUS_STAGE2_FP8: '0'
         ROCM_QUICK_REDUCE_QUANTIZATION: NONE
-        PYTORCH_HIP_ALLOC_CONF: garbage_collection_threshold:0.95
+        AITER_CUSTOM_AR_DISABLE_LAMPORT: '1'
+        AITER_CUSTOM_AR_MAX_SIZE: '16777216'
+        HIPBLASLT_WORKSPACE_SIZE: '98304'
+        DEBUG_HIP_DYNAMIC_QUEUES: '0'
+        THP_MEM_ALLOC_ENABLE: '1'
+        ROCPROFILER_REGISTER_ENABLED: '0'
+        HSA_DISABLE_COREDUMP_ON_EXCEPTION: '1'
         SGLANG_OPT_MAMBA_SKIP_DECODE_LOCK: '1'
+        # No PYTORCH_HIP_ALLOC_CONF garbage-collection threshold: uneven per-rank frees deadlock TP8 collectives.
+        SGLANG_ROCM_RUNTIME_RESERVE_GB: '16'
         # Pinned host pools; registered pageable pools stall every GPU queue on page migration.
         HSA_USERPTR_FOR_PAGED_MEM: '0'
         # The MI355X nodes report MEC firmware 38, below the 177 that fixes the
         # RCCL memory reclaim issue.
         HSA_NO_SCRATCH_RECLAIM: '1'
+        # MoE front and residual stream on row shards in prefill (no extra memory).
+        SGLANG_ENABLE_ROCM_K3_ROW_SHARDED_ROUTED_FRONT: '1'
+        SGLANG_ENABLE_ROCM_K3_ROW_SHARDED_STREAM: '1'
+        RUSTUP_TOOLCHAIN: stable
   benchmark:
     env:
       # Warmup can leave bytes unacknowledged past AIPerf's 30 s default.
@@ -80,18 +95,11 @@ override_tp8_c1:
       args:
         # One running request: agent fan-out queues instead of sharing decode steps.
         max-running-requests: 1
-        cuda-graph-max-bs-decode: 4
-        # 150 state slots keep agent sessions' prefixes cached.
-        max-mamba-cache-size: 150
-        # The current token plus 7 drafts.
-        speculative-num-draft-tokens: 8
+        cuda-graph-max-bs-decode: 1
+        chunked-prefill-size: 32768
       env:
-        SGLANG_ROCM_RUNTIME_RESERVE_GB: '6'
         # Tiled copies of the narrow launches' bf16 weights (~7.4 GB/GPU); only one request runs.
         SGLANG_AMD_MONO_K3_TILED: '1'
-        # MoE front and residual stream on row shards in prefill (no extra memory).
-        SGLANG_ENABLE_ROCM_K3_ROW_SHARDED_ROUTED_FRONT: '1'
-        SGLANG_ENABLE_ROCM_K3_ROW_SHARDED_STREAM: '1'
   benchmark:
     env:
       CONC: '1'
@@ -101,17 +109,12 @@ override_tp8_c4:
   roles:
     agg:
       args:
-        max-running-requests: 4
-        cuda-graph-max-bs-decode: 4
-        # 150 state slots keep agent sessions' prefixes cached.
+        # One running request: the other sessions queue, which keeps decode steps short.
+        max-running-requests: 1
+        cuda-graph-max-bs-decode: 1
+        chunked-prefill-size: 32768
+        # Over an hour, 150 state slots keep the KV pool large enough for the sessions' prefixes.
         max-mamba-cache-size: 150
-        # The current token plus 7 drafts.
-        speculative-num-draft-tokens: 8
-      env:
-        SGLANG_ROCM_RUNTIME_RESERVE_GB: '6'
-        # MoE front and residual stream on row shards in prefill (no extra memory).
-        SGLANG_ENABLE_ROCM_K3_ROW_SHARDED_ROUTED_FRONT: '1'
-        SGLANG_ENABLE_ROCM_K3_ROW_SHARDED_STREAM: '1'
   benchmark:
     env:
       CONC: '4'
@@ -124,25 +127,16 @@ override_tp8_dcp8_c8:
         dcp-size: 8
         dcp-comm-backend: a2a
         mamba-full-memory-ratio: 0.65
-        mamba-track-interval: 2097152
         enable-hierarchical-cache: true
+        hicache-ratio: 2.0
+        hicache-io-backend: kernel
+        hicache-mem-layout: page_first
         hicache-write-policy: write_back
-        hicache-ratio: 2.5
-        # 6 running requests: the rest of the 8 sessions queue, which keeps decode steps short.
-        max-running-requests: 6
-        cuda-graph-max-bs-decode: 6
-        # Prefill every 32 decode steps: fewer stalls in running requests' token streams.
-        prefill-decode-interval: 32
+        max-running-requests: 4
+        cuda-graph-max-bs-decode: 4
+        prefill-decode-interval-min-bs: 3
       env:
-        SGLANG_ROCM_RUNTIME_RESERVE_GB: '10'
-        SGLANG_ENABLE_DFLASH_DRAFT_KV_RING: '1'
-        # 170-185 GB of pinned host pools per GPU: the 8 ranks share the node's 1511 GiB GTT.
-        SGLANG_HICACHE_MAMBA_HOST_RATIO: '10'
-        # Keeps every rank on the Rust TreeCore; write-back asserts on a mix with the Python one.
-        RUSTUP_TOOLCHAIN: stable
-        # MoE front and residual stream on row shards in prefill (no extra memory).
-        SGLANG_ENABLE_ROCM_K3_ROW_SHARDED_ROUTED_FRONT: '1'
-        SGLANG_ENABLE_ROCM_K3_ROW_SHARDED_STREAM: '1'
+        SGLANG_HICACHE_MAMBA_HOST_RATIO: '5'
   benchmark:
     env:
       CONC: '8'
@@ -155,25 +149,16 @@ override_tp8_dcp8_c16:
         dcp-size: 8
         dcp-comm-backend: a2a
         mamba-full-memory-ratio: 0.65
-        mamba-track-interval: 2097152
         enable-hierarchical-cache: true
+        hicache-ratio: 2.0
+        hicache-io-backend: kernel
+        hicache-mem-layout: page_first
         hicache-write-policy: write_back
-        hicache-ratio: 2.5
-        # 8 running requests: the rest of the 16 sessions queue, which keeps decode steps short.
-        max-running-requests: 8
-        cuda-graph-max-bs-decode: 8
-        # Prefill every 32 decode steps: fewer stalls in running requests' token streams.
-        prefill-decode-interval: 32
-        # The current token plus 4 drafts.
-        speculative-num-draft-tokens: 5
+        max-running-requests: 6
+        cuda-graph-max-bs-decode: 6
+        prefill-decode-interval-min-bs: 4
       env:
-        SGLANG_ROCM_RUNTIME_RESERVE_GB: '10'
-        SGLANG_ENABLE_DFLASH_DRAFT_KV_RING: '1'
-        SGLANG_HICACHE_MAMBA_HOST_RATIO: '10'
-        RUSTUP_TOOLCHAIN: stable
-        # MoE front and residual stream on row shards in prefill (no extra memory).
-        SGLANG_ENABLE_ROCM_K3_ROW_SHARDED_ROUTED_FRONT: '1'
-        SGLANG_ENABLE_ROCM_K3_ROW_SHARDED_STREAM: '1'
+        SGLANG_HICACHE_MAMBA_HOST_RATIO: '5'
   benchmark:
     env:
       CONC: '16'
@@ -186,25 +171,16 @@ override_tp8_dcp8_c24:
         dcp-size: 8
         dcp-comm-backend: a2a
         mamba-full-memory-ratio: 0.65
-        mamba-track-interval: 2097152
         enable-hierarchical-cache: true
+        hicache-ratio: 2.0
+        hicache-io-backend: kernel
+        hicache-mem-layout: page_first
         hicache-write-policy: write_back
-        hicache-ratio: 2.5
-        # 13 running requests: the rest of the 24 sessions queue, which keeps decode steps short.
-        max-running-requests: 13
-        cuda-graph-max-bs-decode: 13
-        # Prefill every 32 decode steps: fewer stalls in running requests' token streams.
-        prefill-decode-interval: 32
-        # The current token plus 4 drafts.
-        speculative-num-draft-tokens: 5
+        max-running-requests: 8
+        cuda-graph-max-bs-decode: 8
+        prefill-decode-interval-min-bs: 6
       env:
-        SGLANG_ROCM_RUNTIME_RESERVE_GB: '10'
-        SGLANG_ENABLE_DFLASH_DRAFT_KV_RING: '1'
-        SGLANG_HICACHE_MAMBA_HOST_RATIO: '10'
-        RUSTUP_TOOLCHAIN: stable
-        # MoE front and residual stream on row shards in prefill (no extra memory).
-        SGLANG_ENABLE_ROCM_K3_ROW_SHARDED_ROUTED_FRONT: '1'
-        SGLANG_ENABLE_ROCM_K3_ROW_SHARDED_STREAM: '1'
+        SGLANG_HICACHE_MAMBA_HOST_RATIO: '5'
   benchmark:
     env:
       CONC: '24'
@@ -217,25 +193,16 @@ override_tp8_dcp8_c32:
         dcp-size: 8
         dcp-comm-backend: a2a
         mamba-full-memory-ratio: 0.65
-        mamba-track-interval: 2097152
         enable-hierarchical-cache: true
+        hicache-ratio: 2.0
+        hicache-io-backend: kernel
+        hicache-mem-layout: page_first
         hicache-write-policy: write_back
-        hicache-ratio: 2.5
-        # 20 running requests: the rest of the 32 sessions queue, which keeps decode steps short.
-        max-running-requests: 20
-        cuda-graph-max-bs-decode: 20
-        # Prefill every 32 decode steps: fewer stalls in running requests' token streams.
-        prefill-decode-interval: 32
-        # The current token plus 4 drafts.
-        speculative-num-draft-tokens: 5
+        max-running-requests: 8
+        cuda-graph-max-bs-decode: 8
+        prefill-decode-interval-min-bs: 6
       env:
-        SGLANG_ROCM_RUNTIME_RESERVE_GB: '10'
-        SGLANG_ENABLE_DFLASH_DRAFT_KV_RING: '1'
-        SGLANG_HICACHE_MAMBA_HOST_RATIO: '10'
-        RUSTUP_TOOLCHAIN: stable
-        # MoE front and residual stream on row shards in prefill (no extra memory).
-        SGLANG_ENABLE_ROCM_K3_ROW_SHARDED_ROUTED_FRONT: '1'
-        SGLANG_ENABLE_ROCM_K3_ROW_SHARDED_STREAM: '1'
+        SGLANG_HICACHE_MAMBA_HOST_RATIO: '5'
   benchmark:
     env:
       CONC: '32'
@@ -248,25 +215,21 @@ override_tp8_dcp8_c48:
         dcp-size: 8
         dcp-comm-backend: a2a
         mamba-full-memory-ratio: 0.65
-        mamba-track-interval: 2097152
         enable-hierarchical-cache: true
+        hicache-ratio: 3.5
+        hicache-io-backend: kernel
+        hicache-mem-layout: page_first
         hicache-write-policy: write_back
-        hicache-ratio: 2.5
+        schedule-policy: lpm
         max-running-requests: 48
         cuda-graph-max-bs-decode: 48
         chunked-prefill-size: 32768
-        # Prefill every 32 decode steps: fewer stalls in running requests' token streams.
-        prefill-decode-interval: 32
-        # The current token plus 4 drafts: from 48 requests the shorter verify outweighs its lower acceptance.
-        speculative-num-draft-tokens: 5
+        prefill-decode-interval-min-bs: 12
+        # The current token plus 5 drafts: at 48 running requests the shorter verify outweighs its lower acceptance.
+        speculative-num-draft-tokens: 6
       env:
-        SGLANG_ROCM_RUNTIME_RESERVE_GB: '10'
         SGLANG_ENABLE_DFLASH_DRAFT_KV_RING: '1'
-        SGLANG_HICACHE_MAMBA_HOST_RATIO: '10'
-        RUSTUP_TOOLCHAIN: stable
-        # MoE front and residual stream on row shards in prefill (no extra memory).
-        SGLANG_ENABLE_ROCM_K3_ROW_SHARDED_ROUTED_FRONT: '1'
-        SGLANG_ENABLE_ROCM_K3_ROW_SHARDED_STREAM: '1'
+        SGLANG_HICACHE_MAMBA_HOST_RATIO: '4'
   benchmark:
     env:
       CONC: '48'
@@ -279,25 +242,21 @@ override_tp8_dcp8_c56:
         dcp-size: 8
         dcp-comm-backend: a2a
         mamba-full-memory-ratio: 0.65
-        mamba-track-interval: 2097152
         enable-hierarchical-cache: true
+        hicache-ratio: 3.5
+        hicache-io-backend: kernel
+        hicache-mem-layout: page_first
         hicache-write-policy: write_back
-        hicache-ratio: 2.5
-        max-running-requests: 56
-        cuda-graph-max-bs-decode: 56
+        schedule-policy: lpm
+        max-running-requests: 48
+        cuda-graph-max-bs-decode: 48
         chunked-prefill-size: 32768
-        # Prefill every 32 decode steps: fewer stalls in running requests' token streams.
-        prefill-decode-interval: 32
-        # The current token plus 4 drafts: from 48 requests the shorter verify outweighs its lower acceptance.
-        speculative-num-draft-tokens: 5
+        prefill-decode-interval-min-bs: 12
+        # The current token plus 5 drafts: at 48 running requests the shorter verify outweighs its lower acceptance.
+        speculative-num-draft-tokens: 6
       env:
-        SGLANG_ROCM_RUNTIME_RESERVE_GB: '10'
         SGLANG_ENABLE_DFLASH_DRAFT_KV_RING: '1'
-        SGLANG_HICACHE_MAMBA_HOST_RATIO: '10'
-        RUSTUP_TOOLCHAIN: stable
-        # MoE front and residual stream on row shards in prefill (no extra memory).
-        SGLANG_ENABLE_ROCM_K3_ROW_SHARDED_ROUTED_FRONT: '1'
-        SGLANG_ENABLE_ROCM_K3_ROW_SHARDED_STREAM: '1'
+        SGLANG_HICACHE_MAMBA_HOST_RATIO: '4'
   benchmark:
     env:
       CONC: '56'
