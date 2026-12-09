@@ -14172,3 +14172,12 @@
   description:
     - "Update the A100 H3 BF16 video sweep from vLLM-Omni v0.32.0 to nightly 6793dedc."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5425
+
+- config-keys:
+    - minimaxm31flash-fp4-mi355x-vllm-agentic-dspark
+    - minimaxm31flash-fp4-mi355x-vllm-agentic-dspark-umbp-ssd
+    - minimaxm31flash-fp4-mi355x-vllm-agentic-dspark-disagg
+  scenario-type: [agentic-coding]
+  description:
+    - "Run MiniMax-M3.1 Flash MI355X vLLM AGG with 2 TB and 6 TB SSD variants, and PD c56/c80."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5474

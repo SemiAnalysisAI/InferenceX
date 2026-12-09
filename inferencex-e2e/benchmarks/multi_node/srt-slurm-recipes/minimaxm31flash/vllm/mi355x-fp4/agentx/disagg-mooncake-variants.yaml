@@ -132,28 +132,7 @@ base:
       node: head
     env:
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'vllm:'
-
-override_c40:
-  roles:
-    prefill:
-      args:
-        max-num-seqs: 80
-    decode:
-      args:
-        # CONC/8 trades queueing before decode for shorter decode steps.
-        max-num-seqs: 5
-        # FULL graphs cover the batch x (1 + 7 draft tokens).
-        compilation-config: '{"cudagraph_capture_sizes":[8,16,24,32,40],"max_cudagraph_capture_size":40}'
-
-override_c48:
-  roles:
-    prefill:
-      args:
-        max-num-seqs: 96
-    decode:
-      args:
-        max-num-seqs: 6
-        compilation-config: '{"cudagraph_capture_sizes":[8,16,24,32,40,48],"max_cudagraph_capture_size":48}'
+      KV_OFFLOAD_DRAM_SIZE: '1349GB'
 
 override_c56:
   roles:
@@ -165,29 +144,10 @@ override_c56:
         max-num-seqs: 7
         compilation-config: '{"cudagraph_capture_sizes":[8,16,24,32,40,48,56],"max_cudagraph_capture_size":56}'
 
-override_c64:
-  roles:
-    prefill:
-      args:
-        max-num-seqs: 128
-    decode:
-      args:
-        max-num-seqs: 8
-        compilation-config: '{"cudagraph_capture_sizes":[8,16,24,32,40,48,56,64],"max_cudagraph_capture_size":64}'
-
-override_c72:
-  roles:
-    prefill:
-      args:
-        max-num-seqs: 144
-        # 1499 GB, the prefill's share of its node.
-        kv-transfer-config: '{"kv_connector":"MultiConnector","kv_role":"kv_both","kv_connector_extra_config":{"connectors":[{"kv_connector":"MooncakeConnector","kv_role":"kv_producer","kv_connector_extra_config":{"mooncake_protocol":"rdma","num_workers":10}},{"kv_connector":"SimpleCPUOffloadConnector","kv_role":"kv_both","kv_connector_extra_config":{"cpu_bytes_to_use":1499000000000,"lazy_offload":false,"cpu_lru_eviction":true}}]}}'
-    decode:
-      args:
-        max-num-seqs: 10
-        compilation-config: '{"cudagraph_capture_sizes":[8,16,24,32,40,48,56,64,72,80],"max_cudagraph_capture_size":80}'
-
 override_c80:
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '1499GB'
   roles:
     prefill:
       args:
