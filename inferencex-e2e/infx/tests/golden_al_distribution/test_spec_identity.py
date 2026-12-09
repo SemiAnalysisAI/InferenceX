@@ -59,6 +59,89 @@ def test_verify_selector_wins_and_unknown_verifiers_keep_the_general_curve(tmp_p
         curve_name("m", spec, tmp_path, None)
 
 
+def test_draft_kv_cache_dtype_selector_wins_for_matching_runs(tmp_path) -> None:
+    fp8 = _identity("m")
+    fp8["select"]["draft_kv_cache_dtype"] = "fp8"
+    identities = {"general": _identity("m"), "fp8": fp8}
+    (tmp_path / "identities.yaml").write_text(yaml.safe_dump(identities))
+    for dtype in ("fp8", "fp8_e4m3", "FP8"):
+        assert curve_name("m", {"method": "mtp", "kv_cache_dtype": dtype}, tmp_path) == "fp8"
+    for spec in ({"method": "mtp"}, {"method": "mtp", "kv_cache_dtype": "auto"}):
+        assert curve_name("m", spec, tmp_path) == "general"
+    assert curve_name("m", {"method": "mtp", "kv_cache_dtype": "bf16"}, tmp_path) == "general"
+    del identities["general"]
+    (tmp_path / "identities.yaml").write_text(yaml.safe_dump(identities))
+    with pytest.raises(ValueError, match="curves need draft_kv_cache_dtype=fp8"):
+        curve_name("m", {"method": "mtp"}, tmp_path)
+
+
+def test_draft_selector_wins_for_its_repo_and_the_general_curve_keeps_other_drafts(tmp_path) -> None:
+    v2 = _identity("m")
+    v2["select"]["draft"] = v2["collection"]["draft"] = "Org/Draft-v2"
+    identities = {"general": _identity("m"), "v2": v2}
+    (tmp_path / "identities.yaml").write_text(yaml.safe_dump(identities))
+    for model in (
+        "Org/Draft-v2",
+        "/models/draft-v2",
+        "/hf/hub/models--Org--Draft-v2/snapshots/0123abcd",
+    ):
+        assert curve_name("m", {"method": "mtp", "model": model}, tmp_path) == "v2"
+    for spec in ({"method": "mtp"}, {"method": "mtp", "model": "Org/Draft"}):
+        assert curve_name("m", spec, tmp_path) == "general"
+    del identities["general"]
+    (tmp_path / "identities.yaml").write_text(yaml.safe_dump(identities))
+    with pytest.raises(ValueError, match="curves need draft=Org/Draft-v2"):
+        curve_name("m", {"method": "mtp", "model": "Org/Draft"}, tmp_path)
+
+
+@pytest.mark.parametrize(
+    "model",
+    ["Org/Draft-v2/", "/models/draft-v2/", "/hf/hub/models--Org--Draft-v2/snapshots/0123abcd/"],
+)
+def test_draft_selector_ignores_a_trailing_slash(tmp_path, model) -> None:
+    v2 = _identity("m")
+    v2["select"]["draft"] = v2["collection"]["draft"] = "Org/Draft-v2"
+    (tmp_path / "identities.yaml").write_text(yaml.safe_dump({"general": _identity("m"), "v2": v2}))
+    assert curve_name("m", {"method": "mtp", "model": model}, tmp_path) == "v2"
+
+
+@pytest.mark.parametrize(
+    "draft",
+    [None, "RadixArk/Kimi-K3.1-Dflash2-Preview-v3", "/models/dflash", "native"],
+)
+def test_kimi_k31_dflash_runs_with_an_unmeasured_draft_have_no_curve(draft) -> None:
+    spec = {"method": "dflash"} if draft is None else {"method": "dflash", "model": draft}
+    with pytest.raises(ValueError):
+        curve_name("kimik3.1", spec)
+
+
+def test_draft_selector_must_name_the_collection_draft() -> None:
+    data = _identity("m")
+    data["select"]["draft"] = "Org/Other"
+    with pytest.raises(ValueError, match="select draft must equal the collection's draft"):
+        parse_identity("bad", data)
+
+
+@pytest.mark.parametrize(
+    ("draft", "curve"),
+    [
+        ("RadixArk/Kimi-K3.1-Dflash2-Preview", "kimi-k3.1-pro__dflash__kimi-k3.1-dflash2-preview__default-block"),
+        ("RadixArk/Kimi-K3.1-Dflash2-Preview-v2", "kimi-k3.1-pro__dflash__kimi-k3.1-dflash2-preview-v2__default-block"),
+    ],
+)  # fmt: skip
+def test_kimi_k31_dflash_runs_select_the_curve_of_the_draft_they_serve(draft, curve) -> None:
+    assert curve_name("kimik3.1", {"method": "dflash", "model": draft}) == curve
+
+
+def test_draft_kv_cache_dtype_selector_names_the_curve_and_is_normalized() -> None:
+    data = _identity("m")
+    data["select"]["draft_kv_cache_dtype"] = "fp8"
+    assert canonical_name("m", parse_identity("x", data)) == "m__mtp__native__default-default__draft-kv-fp8"
+    data["select"]["draft_kv_cache_dtype"] = "fp8_e4m3"
+    with pytest.raises(ValueError, match="normalized dtype"):
+        parse_identity("bad", data)
+
+
 @pytest.mark.parametrize(
     ("field", "fact", "message"),
     [
@@ -140,6 +223,17 @@ def test_trtllm_relaxed_acceptance_is_its_own_verifier() -> None:
     config = {"decoding_type": "MTP", "max_draft_len": 3, "use_relaxed_acceptance_for_thinking": True}
     run = run_collection("dsv4", _role(speculative_config=config), "dynamo-trt")
     assert run.verify == Fact("relaxed", "explicit")
+
+
+def test_trtllm_dspark_rejection_sampling_matches_the_kimi_k31_draft_sampler() -> None:
+    config = {
+        "decoding_type": "DSpark", "max_draft_len": 4,
+        "speculative_model": "Inferact/Kimi-K3.1-Pro-DSpark", "use_rejection_sampling": True,
+    }  # fmt: skip
+    result = audit("kimik3.1", _role(speculative_config=config), "dynamo-trt")
+    assert result["curve"] == "kimi-k3.1-pro__dspark__kimi-k3.1-pro-dspark__probabilistic-block"
+    assert not [f for f in result["findings"] if f[1] == "draft_sample"]
+    assert ["mismatch", "verify", "standard (documented)", "block (explicit)"] in result["findings"]
 
 
 def test_atom_verifier_is_unknown_and_reported_unverified() -> None:

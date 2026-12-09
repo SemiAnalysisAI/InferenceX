@@ -135,6 +135,24 @@ class KVOffloadBackendMetadata(BaseModel):
         return version
 
 
+def kv_offloading_mode(value: str | list[str]) -> str:
+    """Return the canonical ``kv-offloading`` string, joining a tier list as ``dram-nvme``.
+
+    Raise ValueError for a repeated tier.
+    """
+    if not isinstance(value, list):
+        return value
+    if len(set(value)) != len(value):
+        raise ValueError(f"{Fields.KV_OFFLOADING.value} repeats a tier: {value}")
+    return "-".join(tier for tier in ("dram", "nvme") if tier in value) or "none"
+
+
+KVOffloading = Literal["none", "dram", "nvme", "dram-nvme"]
+KVOffloadingTiers = Annotated[
+    Literal["none", "dram"] | list[Literal["dram", "nvme"]], AfterValidator(kv_offloading_mode)
+]
+
+
 def _validate_tp_context_topology(self: Any) -> Any:
     """Return the model, raising ValueError unless its TP is divisible by its DCP size."""
     if self.tp % self.dcp_size != 0:
@@ -333,7 +351,7 @@ class SingleNodeAgenticMatrixEntry(BaseModel):
         default="none", alias=Fields.SPEC_DECODING.value
     )
     conc: int
-    kv_offloading: Literal["none", "dram"] = Field(alias=Fields.KV_OFFLOADING.value)
+    kv_offloading: KVOffloading = Field(alias=Fields.KV_OFFLOADING.value)
     kv_offload_backend: KVOffloadBackendMetadata | None = Field(
         default=None, alias=Fields.KV_OFFLOAD_BACKEND.value
     )
@@ -383,7 +401,7 @@ class MultiNodeAgenticMatrixEntry(BaseModel):
     prefill: WorkerConfig
     decode: WorkerConfig
     conc: list[int]
-    kv_offloading: Literal["none", "dram"] = Field(alias=Fields.KV_OFFLOADING.value)
+    kv_offloading: KVOffloading = Field(alias=Fields.KV_OFFLOADING.value)
     kv_offload_backend: KVOffloadBackendMetadata | None = Field(
         default=None, alias=Fields.KV_OFFLOAD_BACKEND.value
     )
@@ -485,6 +503,8 @@ def _video_conc_list(value: list[int]) -> list[int]:
 
 
 VideoConcList = Annotated[list[int], AfterValidator(_video_conc_list)]
+# Only a released set never changes (STANDARD.md rule 1).
+VideoSet = Annotated[str, Field(pattern=r"^release-v[1-9][0-9]*$")]
 
 
 class VideoMatrixEntry(BaseModel):
@@ -492,7 +512,8 @@ class VideoMatrixEntry(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    image: str
+    # A tag can move to another image; a digest cannot (STANDARD.md rule 2).
+    image: str = Field(pattern=r"^[^\s@]+@sha256:[0-9a-f]{64}$")
     srt_recipe: str = Field(alias=Fields.SRT_RECIPE.value, min_length=1)
     model: str
     model_prefix: str = Field(alias=Fields.MODEL_PREFIX.value)
@@ -500,7 +521,7 @@ class VideoMatrixEntry(BaseModel):
     framework: str
     runner: str
     spec: VideoSpec
-    video_set: str = Field(alias="set", pattern=r"^[A-Za-z0-9_-]+$")
+    video_set: VideoSet = Field(alias="set")
     gpus: int = Field(gt=0, strict=True)
     conc_list: VideoConcList = Field(alias=Fields.CONC_LIST.value)
     exp_name: str = Field(alias=Fields.EXP_NAME.value)
@@ -785,9 +806,7 @@ class AgenticCodingSearchSpaceEntry(BaseModel):
     worker: AggregateWorkerConfig | None = None
     prefill: WorkerConfig | None = None
     decode: WorkerConfig | None = None
-    kv_offloading: Literal["none", "dram"] | None = Field(
-        default=None, alias=Fields.KV_OFFLOADING.value
-    )
+    kv_offloading: KVOffloadingTiers | None = Field(default=None, alias=Fields.KV_OFFLOADING.value)
     kv_offload_backend: KVOffloadBackendMetadata | None = Field(
         default=None, alias=Fields.KV_OFFLOAD_BACKEND.value
     )
@@ -877,12 +896,12 @@ class AgenticCodingConfig(BaseModel):
     def validate_dram_offload_hardware(self) -> Self:
         """Return the config, raising ValueError for unsupported heterogeneous DRAM offload."""
         for entry in self.search_space:
-            if entry.kv_offloading != "dram":
+            if entry.kv_offloading in (None, "none"):
                 continue
             if entry.prefill is not None and entry.prefill.hardware is not None:
                 raise ValueError(
-                    f"{Fields.KV_OFFLOADING.value}='dram' does not support per-worker "
-                    f"'{Fields.HARDWARE.value}'"
+                    f"{Fields.KV_OFFLOADING.value}='{entry.kv_offloading}' does not support "
+                    f"per-worker '{Fields.HARDWARE.value}'"
                 )
         return self
 
@@ -903,7 +922,7 @@ class VideoGenerationConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     spec: VideoSpec
-    video_set: str = Field(alias="set", pattern=r"^[A-Za-z0-9_-]+$")
+    video_set: VideoSet = Field(alias="set")
     search_space: list[VideoGenerationSearchSpaceEntry] = Field(alias=Fields.SEARCH_SPACE.value)
 
 

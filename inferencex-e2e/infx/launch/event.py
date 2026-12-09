@@ -15,7 +15,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, Self
+from typing import Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -37,6 +37,10 @@ class Outcome(StrEnum):
     FAILURE = "failure"
 
 
+# Why a launch measures no GPU power, as its job event and result rows (`power_missing`) record it.
+SkipReason = Literal["eval_only", "no_gpu_exporter", "dedicated_discovery"]
+
+
 class _Record(BaseModel):
     model_config = ConfigDict(extra="forbid", validate_assignment=True)
 
@@ -44,11 +48,11 @@ class _Record(BaseModel):
 class Power(_Record):
     dcgm: bool
     agentx: bool
-    adapter: bool
-    require: bool = False
     cpu: bool = False
     expect_cpu: bool = False
     best_effort: bool = False
+    # Why the launch measured no GPU power; None when it did.
+    skipped_reason: SkipReason | None = None
 
 
 class JobError(_Record):
@@ -175,6 +179,9 @@ class JobEvent(_Record):
     batch_queue_s: float | None = None
     launch_path: str | None = None
     power: Power | None = None
+    # Set when a job that measured power left no power package. It does not fail the launch,
+    # so a best-effort point uploads its rows; a later workflow step then fails the job.
+    power_missing: Literal["power_artifacts_missing"] | None = None
     golden_acceptance_length: float | None = None
     eval_only: bool = False
     run_eval: bool = False

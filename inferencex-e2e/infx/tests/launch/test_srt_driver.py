@@ -23,6 +23,7 @@ from infx.launch.drivers.srt.checkout import CPU_POWER_EXPORTER_RELEASE
 from infx.launch.drivers.srt.lanes import LaneMount, SrtLane
 from infx.launch.drivers.srt.models import Override
 from infx.launch.policy import LaunchPath, Match
+from infx.srt_slurm.single_node import submission_fields
 from infx.srt_slurm.workload import BOUND_RECIPE
 from infx.tests.launch.fake_slurm import (
     ROOT,
@@ -231,7 +232,7 @@ VIDEO_ENV = {
     "FRAMEWORK": "sglang", "MODEL": "MiniMaxAI/MiniMax-H3", "IMAGE": "test:tag", "PRECISION": "bf16",
     "MODEL_PREFIX": "h3", "SPEC_DECODING": "none", "IS_AGENTIC": "0", "ISL": "0", "OSL": "0",
     "SCENARIO_TYPE": "video-generation", "IS_MULTINODE": "false", "GPU_COUNT": "2",
-    "CONC_LIST": "1 2", "VIDEO_SPEC": "h3.yaml", "VIDEO_SET": "release-v1", "HF_HUB_CACHE": "/mnt/hf_hub_cache/",
+    "CONC_LIST": "1 2", "VIDEO_SPEC": "h3-v2.yaml", "VIDEO_SET": "release-v1", "HF_HUB_CACHE": "/mnt/hf_hub_cache/",
     "SRT_RECIPE": "benchmarks/single_node/srt-slurm-recipes/h3/sglang/b200-bf16/video/agg-ulysses.yaml",
     "FAKE_RESULTS": "video",
 }  # fmt: skip
@@ -251,14 +252,14 @@ def video_env(harness, cluster_id: str, **overrides: str) -> dict[str, str]:
     return {**harness.env, **VIDEO_ENV, "RUNNER_NAME": runner, **overrides}
 
 
-def test_video_point_serves_the_video_service_and_stages_every_concurrency(harness):
+def test_video_point_stages_every_concurrency_and_fails_without_valid_power(harness):
     workspace = harness.workspace
     allocation = "cpu=16,gres/gpu=8,mem=128G,node=1"
     env = video_env(
         harness, "b200-nscale", SALLOC_TIME_LIMIT="75",
         FAKE_STATE=f"COMPLETED|0:0|gpu03|1791547200|1791548100|1791551700|{allocation}",
     )
-    assert_ok(launch(env, harness.config, workspace))
+    assert launch(env, harness.config, workspace).returncode == 1
 
     [call] = srtctl_calls(harness.logs)
     argv = call["argv"]
@@ -282,9 +283,10 @@ def test_video_point_serves_the_video_service_and_stages_every_concurrency(harne
         aggregate = json.loads((workspace / f"point-identity_conc{conc}.json").read_text())
         assert (aggregate["max_concurrency"], aggregate["num_gpus"], aggregate["valid"]) == (conc, 2, 4)
         assert aggregate["power_valid"] == 0  # the fake retains no manifest: never measured
-        assert (workspace / f"power_validation_point-identity_conc{conc}.json").is_file()
+        sidecar = json.loads((workspace / f"power_validation_point-identity_conc{conc}.json").read_text())
+        assert "manifest_missing" in sidecar["reasons"]
     summary = json.loads((workspace / "point-identity.json").read_text())
-    assert summary["scenario_type"] == "video-generation" and summary["status"] == "complete"
+    assert summary["scenario_type"] == "video-generation" and summary["status"] == "failed"
     bundle = workspace / "h3-results"
     matrix = json.loads((bundle / "serving-smoke.json").read_text())
     assert [cell["concurrency"] for cell in matrix["cells"]] == [1, 2]
@@ -300,19 +302,6 @@ def test_video_point_serves_the_video_service_and_stages_every_concurrency(harne
     }
     assert (workspace / "srt-video-logs.tar.gz").stat().st_size > 0
     assert lines(harness.logs, "scancel") == []
-
-
-def test_video_point_requiring_power_fails_without_a_native_package(harness):
-    env = video_env(harness, "h100-cw", REQUIRE_POWER="1")
-    result = launch(env, harness.config, harness.workspace)
-    assert result.returncode == 1
-    ci = json.loads((harness.workspace / "h3-results/ci.json").read_text())
-    assert ci["slurm_job"] == {"job_id": "42", "state": "succeeded", "raw": "COMPLETED|0:0"}
-    aggregate = json.loads((harness.workspace / "point-identity_conc1.json").read_text())
-    assert aggregate["power_valid"] == 0
-    assert "manifest_missing" in json.loads(
-        (harness.workspace / "power_validation_point-identity_conc1.json").read_text()
-    )["reasons"]
 
 
 @pytest.mark.parametrize("require_power", ["0", "1"])
@@ -532,7 +521,8 @@ def test_multinode_lane_stages_workflow_artifacts(harness, monkeypatch, cluster_
     assert launch_here(monkeypatch, env, lab_config(tmp), workspace) == 0
 
     if env["FAKE_RESULTS"] == "agentic":
-        assert json.loads((workspace / "point-identity_conc4.json").read_text()) == {"conc": 4}
+        row = json.loads((workspace / "point-identity_conc4.json").read_text())
+        assert row == {"conc": 4, "power_missing": "no_gpu_exporter", "require_power": False}
     else:
         [point] = workspace.glob("point-identity_*.json")
         assert point.name == "point-identity_sweep_isl_1024_osl_1024_conc4_gpus_16_ctx_8_gen_8.json"
@@ -587,17 +577,16 @@ def test_multinode_lane_stages_workflow_artifacts(harness, monkeypatch, cluster_
         assert config["containers"][env["IMAGE"]].endswith(".sqsh") and imported == ["docker://test:tag"]
     else:
         assert config["containers"][env["IMAGE"]] == env["IMAGE"] and imported == []
-    outputs = Path(json.loads((workspace / "srt-submission.json").read_text())["output_dir"])
+    outputs = Path(submission_fields(workspace / "srt-submission.json")[1])
     assert outputs.exists() is not outputs.is_relative_to(checkout)
 
 
-@pytest.mark.parametrize(("cluster", "precision", "model", "require_power", "lane"), [
-    ("gb200-nv", "fp4", "zai-org/GLM-5.2", "0", "agentx"),
-    ("h200-dgxc", "fp8", "zai-org/GLM-5.2-FP8", "1", "adapter"),
-    ("h200-dgxc", "fp8", "zai-org/GLM-5.2-FP8", "0", "adapter"),
+@pytest.mark.parametrize(("cluster", "precision", "model"), [
+    ("gb200-nv", "fp4", "zai-org/GLM-5.2"),
+    ("h200-dgxc", "fp8", "zai-org/GLM-5.2-FP8"),
 ])  # fmt: skip
 def test_power_lane_stages_provenance_and_validates_each_concurrency(
-    harness, cluster, precision, model, require_power, lane
+    harness, cluster, precision, model
 ):
     adapter = harness.tmp / "results-python"
     adapter.write_text(
@@ -608,7 +597,7 @@ def test_power_lane_stages_provenance_and_validates_each_concurrency(
         harness, cluster, LANE_FRAGMENT + POWER_TELEMETRY,
         MODEL_PREFIX="glm5.2", PRECISION=precision, FRAMEWORK="dynamo-sglang", MODEL=model,
         IS_AGENTIC="1", ISL="0", OSL="0", CONC="4", CONC_LIST="4", FAKE_RESULTS="agentic",
-        REQUIRE_POWER=require_power, INFERENCEX_RESULTS_PYTHON=str(adapter), POWER="1",
+        REQUIRE_POWER="0", INFERENCEX_RESULTS_PYTHON=str(adapter), POWER="1",
     )  # fmt: skip
     assert_ok(launch(env, harness.config, harness.workspace))
 
@@ -625,7 +614,7 @@ def test_power_lane_stages_provenance_and_validates_each_concurrency(
     bound = yaml.safe_load((checkout / "recipe.yaml").read_text())
     assert bound["benchmark"]["concurrencies"] == [4]
     assert bound["benchmark"]["env"]["ENABLE_AGENTX_POWER"] == "1"
-    assert bound["benchmark"]["env"]["REQUIRE_POWER"] == require_power
+    assert bound["benchmark"]["env"]["REQUIRE_POWER"] == "0"
     assert bound["telemetry"]["collector_join_timeout_seconds"] == 12
     assert (bound["telemetry"]["enabled"], bound["telemetry"]["dcgm_exporter"]["port"]) == (True, 9401)
     nvl72 = cluster == "gb200-nv"
@@ -635,16 +624,16 @@ def test_power_lane_stages_provenance_and_validates_each_concurrency(
     runs = lines(harness.logs, "adapter")
     assert [run.split("--result-dir ")[1].split()[0].rsplit("/", 1)[1] for run in runs] == ["conc_4"]
     assert all(f"--expected-producer-sha {commit}" in run for run in runs)
-    required = lane == "agentx" or require_power == "1"
-    assert all(run.endswith("--require-power") is required for run in runs)
-    if lane == "agentx":
-        status = (workspace / "LOGS/power/native-job-status.txt").read_text()
-        assert status == "42|COMPLETED|0:0\n"
+    assert all(run.endswith("--require-power") for run in runs)
+    [row] = workspace.glob("*_conc4.json")
+    assert json.loads(row.read_text())["require_power"] is False
+    status = (workspace / "LOGS/power/native-job-status.txt").read_text()
+    assert status == "42|COMPLETED|0:0\n"
 
 
 @pytest.mark.parametrize(("point", "required"), [
-    ({"MODEL_PREFIX": "qwen3.5", "FRAMEWORK": "dynamo-trt", "MODEL": "nvidia/Qwen3.5-397B-A17B-NVFP4"}, False),
-    ({"MODEL_PREFIX": "qwen3.5", "FRAMEWORK": "dynamo-trt", "MODEL": "nvidia/Qwen3.5-397B-A17B-NVFP4", "REQUIRE_POWER": "1"}, True),
+    ({"MODEL_PREFIX": "glm5.2", "FRAMEWORK": "dynamo-trt", "MODEL": "nvidia/GLM-5.2-NVFP4"}, False),
+    ({"MODEL_PREFIX": "glm5.2", "FRAMEWORK": "dynamo-trt", "MODEL": "nvidia/GLM-5.2-NVFP4", "REQUIRE_POWER": "1"}, True),
 ])  # fmt: skip
 def test_nvl72_agentx_point_measures_gpu_and_cpu_power_by_default(harness, point, required):
     adapter = harness.tmp / "results-python"
@@ -676,8 +665,8 @@ def test_nvl72_point_with_dedicated_discovery_skips_default_power(harness):
         for kind in ("etcd", "nats")
     )
     env = lane_env(
-        harness, "gb300-nv", LANE_FRAGMENT + dedicated, MODEL_PREFIX="qwen3.5", PRECISION="fp8",
-        FRAMEWORK="dynamo-sglang", MODEL="Qwen/Qwen3.5-397B-A17B-FP8",
+        harness, "gb300-nv", LANE_FRAGMENT + dedicated, MODEL_PREFIX="dsr1", PRECISION="fp8",
+        FRAMEWORK="dynamo-sglang", MODEL="deepseek-ai/DeepSeek-R1-0528",
     )  # fmt: skip
     assert_ok(launch(env, harness.config, harness.workspace))
 
@@ -685,6 +674,23 @@ def test_nvl72_point_with_dedicated_discovery_skips_default_power(harness):
     assert "telemetry" not in yaml.safe_load((checkout / "recipe.yaml").read_text())
     [setup] = [call for call in lines(harness.logs, "make") if call.startswith("setup ")]
     assert "CPU_POWER_EXPORTER_RELEASE" not in setup
+    assert job_event(harness.workspace)["power"]["skipped_reason"] == "dedicated_discovery"
+
+
+@pytest.mark.parametrize("shape", ["single", "multi"])
+def test_a_measured_point_whose_job_left_no_power_package_keeps_its_result_and_is_marked(harness, shape):
+    if shape == "single":
+        env = single_node_env(harness, "h100-cw", FAKE_POWER_PACKAGE="absent")
+    else:
+        env = lane_env(
+            harness, "gb300-nv", MODEL_PREFIX="dsr1", PRECISION="fp8", FRAMEWORK="dynamo-sglang",
+            MODEL="deepseek-ai/DeepSeek-R1-0528", FAKE_POWER_PACKAGE="absent",
+        )  # fmt: skip
+    assert_ok(launch(env, harness.config, harness.workspace))
+
+    event = job_event(harness.workspace)
+    assert (event["power_missing"], event["error"]) == ("power_artifacts_missing", None)
+    assert not (harness.workspace / "LOGS/power").exists()
 
 
 def test_a_frontend_image_of_its_own_is_staged_like_the_main_image(harness):
@@ -701,8 +707,8 @@ def test_a_frontend_image_of_its_own_is_staged_like_the_main_image(harness):
         "      disaggregation-transfer-backend: nixl\n",
     )
     env = lane_env(
-        harness, "gb300-nv", lane + frontend, MODEL_PREFIX="qwen3.5", PRECISION="fp8",
-        FRAMEWORK="dynamo-sglang", MODEL="Qwen/Qwen3.5-397B-A17B-FP8",
+        harness, "gb300-nv", lane + frontend, MODEL_PREFIX="dsr1", PRECISION="fp8",
+        FRAMEWORK="dynamo-sglang", MODEL="deepseek-ai/DeepSeek-R1-0528",
     )  # fmt: skip
     assert_ok(launch(env, harness.config, harness.workspace))
 
@@ -727,6 +733,34 @@ def test_submission_failure_code_propagates_and_cancels_the_job(harness, shape):
         assert (harness.workspace / "point-identity.json").is_file()
     error = job_event(harness.workspace)["error"]
     assert (error["stage"], error["type"], error["exit_code"]) == ("submit", "SubmitFailed", 7)
+
+
+@pytest.mark.parametrize("shape", ["single", "multi"])
+def test_a_job_accepted_before_a_submission_failure_is_cancelled(harness, shape):
+    active = harness.tmp / "active"
+    failed = {"FAKE_SRTCTL_JSON": "failed", "FAKE_SRTCTL_RC": "3", "FAKE_ACTIVE": str(active)}
+    if shape == "single":
+        env = single_node_env(harness, "mi355x-amds", **failed)
+    else:
+        env = lane_env(harness, "b300-dsxe", MODEL_PREFIX="dsr1", PRECISION="fp4", FRAMEWORK="dynamo-trt",
+                       MODEL="deepseek-r1-fp4", **failed)  # fmt: skip
+    result = launch(env, harness.config, harness.workspace)
+    assert result.returncode == 3, result.stderr[-4000:]
+    assert lines(harness.logs, "scancel") == ["42"]
+    error = job_event(harness.workspace)["error"]
+    assert (error["stage"], error["type"], error["exit_code"]) == ("submit", "SubmitFailed", 3)
+    assert error["message"] == "srtctl apply exited 3; [job_preparation_failed] No space left on device"
+
+
+@pytest.mark.parametrize("shape", ["single", "multi"])
+def test_a_single_submitted_record_is_adopted(harness, shape):
+    if shape == "single":
+        env = single_node_env(harness, "mi355x-amds", FAKE_SRTCTL_JSON="single")
+    else:
+        env = lane_env(harness, "b300-dsxe", MODEL_PREFIX="dsr1", PRECISION="fp4", FRAMEWORK="dynamo-trt",
+                       MODEL="deepseek-r1-fp4", FAKE_SRTCTL_JSON="single")  # fmt: skip
+    assert_ok(launch(env, harness.config, harness.workspace))
+    assert job_event(harness.workspace)["slurm_job_id"] == "42"
 
 
 @pytest.mark.parametrize("shape", ["single", "multi"])
@@ -871,12 +905,14 @@ def test_a_failed_batch_wrapped_point_reports_the_wrapped_failure_once(harness):
 
 
 def test_a_batch_wrapped_point_exits_with_the_wrapped_launchs_code(harness):
-    env = batch_env(harness, FAKE_SRTCTL_RC="7")
+    env = batch_env(harness, FAKE_SRTCTL_RC="7", REQUIRE_POWER="1")
     result = launch(env, harness.config, harness.workspace)
     assert (harness.logs / "batch-rc").read_text() == "7"
     assert result.returncode == 7, result.stderr[-4000:]
     error = job_event(harness.workspace)["error"]
     assert (error["type"], error["exit_code"]) == ("SubmitFailed", 7)
+    row = json.loads((harness.workspace / "point-identity.json").read_text())
+    assert row["require_power"] is True
 
 
 def test_tilert_uses_upstream_submission_and_prepared_weights(harness):
@@ -1065,8 +1101,8 @@ CPU_POWER_POINTS = {
         harness, cluster_id, EVAL_ONLY="true", MAX_MODEL_LEN="1024"
     ),
     "multi-node": lambda harness, cluster_id: lane_env(
-        harness, cluster_id, LANE_FRAGMENT + POWER_TELEMETRY, MODEL_PREFIX="qwen3.5", PRECISION="fp8",
-        FRAMEWORK="dynamo-sglang", MODEL="Qwen/Qwen3.5-397B-A17B-FP8", POWER="1",
+        harness, cluster_id, LANE_FRAGMENT + POWER_TELEMETRY, MODEL_PREFIX="dsr1", PRECISION="fp8",
+        FRAMEWORK="dynamo-sglang", MODEL="deepseek-ai/DeepSeek-R1-0528", POWER="1",
     ),
 }  # fmt: skip
 
@@ -1255,10 +1291,10 @@ def test_launch_cpu_expectation_reaches_fixed_sequence_processor(harness, monkey
         harness,
         "gb300-nv",
         LANE_FRAGMENT + POWER_TELEMETRY,
-        MODEL_PREFIX="qwen3.5",
+        MODEL_PREFIX="dsr1",
         PRECISION="fp8",
         FRAMEWORK="dynamo-sglang",
-        MODEL="Qwen/Qwen3.5-397B-A17B-FP8",
+        MODEL="deepseek-ai/DeepSeek-R1-0528",
         REQUIRE_POWER="1",
         POWER="1",
         CPU_POWER="1",
