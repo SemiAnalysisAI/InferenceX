@@ -61,6 +61,8 @@ def run_case(op: Op, impl, platform) -> dict:
         made.clear()  # the timed op holds what it loaded; the reference's tensors are made again for the check
         row = {"status": "ok", "metrics": platform.measure(op, runnable), "message": None}
         if asked:
+            if runnable.reset is not None:
+                runnable.reset()
             verdict = check.check(op, spec.data(args, device, group), runnable.call())
             row["metrics"]["check"] = verdict
             if not verdict["ok"]:

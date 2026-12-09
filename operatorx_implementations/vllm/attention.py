@@ -655,10 +655,8 @@ def _gqa_inputs(eng, module, seen: dict, t: dict, a: dict) -> None:
 def _gdn_fits(a: dict) -> bool:
     """Qwen3.5's Gated DeltaNet (silu gate): vLLM fuses in_proj_qkv with in_proj_z and in_proj_b
     with in_proj_a, one scheme each."""
-    # only with nothing cached: with a conv and recurrent state written from the harness's the
-    # output is unrelated to the reference's (H100: relative error 1.2), cause not found
     return (a.get("norm_act", "silu") == "silu" and _proj(a, "in_proj_qkv") == _proj(a, "in_proj_z")
-            and _proj(a, "in_proj_b") == _proj(a, "in_proj_a") and all(g["ctx"] == 0 for g in a["batch"]["groups"]))
+            and _proj(a, "in_proj_b") == _proj(a, "in_proj_a") and _one_kind(a["batch"]))
 
 
 def _gdn_weights(module, t: dict, a: dict) -> None:
@@ -688,9 +686,44 @@ def _state_inputs(eng, module, seen: dict, t: dict, a: dict) -> None:
     if tuple(conv.shape[1:]) != tuple(rows.shape[1:]) or tuple(state.shape[1:]) != tuple(t["recurrent_state"].shape[1:]):
         raise LookupError(f"the layer's state is {list(conv.shape[1:])} and {list(state.shape[1:])} a request, the "
                           f"harness's {list(rows.shape[1:])} and {list(t['recurrent_state'].shape[1:])}")
-    conv[slots] = rows.to(conv.dtype)
-    state[slots] = t["recurrent_state"].to(state.dtype)
+    rows, recurrent = rows.to(conv.dtype), t["recurrent_state"].to(state.dtype)
+
+    def reset() -> None:  # every call leaves each request's state advanced past its new tokens
+        with torch.inference_mode():
+            conv[slots] = rows
+            state[slots] = recurrent
+
+    reset()
+    seen["reset"] = reset
     _feed(seen, t["x"], t["positions"])
+
+
+_KDA_FUSED = ("q_proj", "k_proj", "v_proj", "g_proj", "f_a_proj", "b_proj")
+
+
+def _kda_fits(a: dict) -> bool:
+    """Kimi-K3's KDA: vLLM fuses q, k, v, g, f_a and b into one layer, one scheme for the six."""
+    return len({json.dumps(_proj(a, n), sort_keys=True) for n in _KDA_FUSED}) == 1 and _one_kind(a["batch"])
+
+
+def _kda_weights(module, t: dict, a: dict) -> None:
+    """in_proj_qkvgfab's rows are q, k, v, g, f_a, b, then zero rows up to its alignment; conv1d and
+    o_norm go through their own loaders, which also fill the copies the decode kernels read."""
+    x = t["x"]
+    fused = torch.cat([t[n] for n in _KDA_FUSED])
+    pad = module.in_proj_qkvgfab.weight.shape[0] - fused.shape[0]
+    _load_linear(module.in_proj_qkvgfab, torch.nn.functional.pad(fused, (0, 0, 0, pad)), _proj(a, "q_proj"), x)
+    _load_linear(module.f_b_proj, t["f_b_proj"], _proj(a, "f_b_proj"), torch.tensor(_ACT_BOUND))
+    _load_linear(module.o_proj, t["o_proj"], _proj(a, "o_proj"), torch.tensor(_ACT_BOUND))
+    for shard, name in enumerate(("q_conv1d", "k_conv1d", "v_conv1d")):
+        module.conv1d.weight.weight_loader(module.conv1d.weight, t[name].unsqueeze(1), shard)
+    norm = module.o_norm.weight
+    if hasattr(norm, "weight_loader"):
+        norm.weight_loader(norm, t["o_norm"])
+    else:
+        norm.copy_(t["o_norm"])
+    module.A_log.copy_(t["A_log"])
+    module.dt_bias.copy_(t["dt_bias"])
 
 
 def _dsv4_fits(a: dict) -> bool:
@@ -900,7 +933,7 @@ def _mla_inputs(eng, module, seen: dict, t: dict, a: dict) -> None:
 # per op type: whether a case's args can run on the harness's data, its weights into the module
 # (at engine build) and its cached rows and x into the engine (per case)
 _LOADERS = {"gqa": (_gqa_fits, _gqa_weights, _gqa_inputs), "gdn": (_gdn_fits, _gdn_weights, _state_inputs),
-            "dsv4_attn": (_dsv4_fits, _dsv4_weights, _dsv4_inputs),
+            "kda": (_kda_fits, _kda_weights, _state_inputs), "dsv4_attn": (_dsv4_fits, _dsv4_weights, _dsv4_inputs),
             "mla": (_mla_fits, _mla_weights, _mla_inputs)}
 
 _ENGINE: _Engine | None = None

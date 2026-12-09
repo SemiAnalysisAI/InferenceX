@@ -9,9 +9,12 @@ from typing import Any, Callable
 class RunnableOp:
     """What an implementation's build(op, data) returns. call(): run the op once and return its
     output. info: facts kept with the row ("graph": call replays a captured or compiled graph, so
-    calls can queue back to back; anything else lands in backend_meta)."""
+    calls can queue back to back; anything else lands in backend_meta). reset(): for an op whose
+    call() changes its own inputs (a recurrent state it advances), put them back as build() loaded
+    them; run before the call whose output is checked."""
     call: Callable[[], Any]
     info: dict = field(default_factory=dict)
+    reset: Callable[[], None] | None = None
 
 
 def lookup_versions(*pkg_names: str) -> dict[str, str]:
