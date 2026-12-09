@@ -690,7 +690,7 @@ def execute(args) -> None:
         for i, part in enumerate(parts):
             ws = parallel_world_size(part["parallel"])
             left = int(deadline - time.monotonic())
-            if left < 60:
+            if left < 240:
                 failed = failed or RuntimeError(f"no time left for parts {i}..{len(parts) - 1}")
                 break
             part_env = dict(
@@ -699,6 +699,8 @@ def execute(args) -> None:
                 OPERATORX_PARALLEL=json.dumps(part["parallel"] or {}),
                 OPERATORX_PART=str(i),
                 OPERATORX_LANES=str(len(part["lanes"])),
+                # the drivers stop a hung case themselves, with its row and stacks, before the timeout below
+                OPERATORX_PART_SECONDS=str(left - 150),
                 MASTER_PORT=str(int(env["MASTER_PORT"]) + 40 * i),
             )
             # one task holding every CPU of the allocation: it starts a driver per lane, each
@@ -762,7 +764,7 @@ def part() -> None:
         testlists = Path("/opx/testlists") / f"p{index}-l{lane}"
         env["OPERATORX_TESTLISTS"] = ",".join(sorted(p.stem for p in testlists.glob("*.json")))
         bench = [sys.executable, "-m", "operatorx", "--strict", "--testlist-dir", str(testlists),
-                 "--results-dir", "/opx/results"]
+                 "--results-dir", "/opx/results", "--time-limit-s", os.environ["OPERATORX_PART_SECONDS"]]
         if not counters:
             drivers.append([subprocess.Popen(bench, env=env)])
             continue

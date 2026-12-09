@@ -217,6 +217,8 @@ def main() -> int:
     ap.add_argument("--testlist-dir", type=Path, default=TESTLIST_DIR)
     ap.add_argument("--results-dir", type=Path, default=RESULTS_DIR)
     ap.add_argument("--strict", action="store_true", help="fail on errors or zero successful rows")
+    ap.add_argument("--time-limit-s", type=float, default=None,
+                    help="seconds this run may take: a case still running then is stopped, later ones are not run")
     ap.add_argument("--worker-prefix", default="[]",
                     help="JSON argv a worker's command is run under (a profiler); {rank} is its rank")
     args = ap.parse_args()
@@ -251,6 +253,7 @@ def main() -> int:
         except Died as e:
             raise SystemExit(f"[operatorx] the workers did not start: {e}") from None
 
+    stop = None if args.time_limit_s is None else time.monotonic() + args.time_limit_s
     group = start()
     run = runtime_snapshot(group.software)
     out_path = args.results_dir / platform / (cluster or "unknown") / f"{run.id}.json"
@@ -267,12 +270,16 @@ def main() -> int:
         else:
             payload = {"type": op.type, "args": json.loads(json.dumps(dict(op.args))), "backend": op.backend,
                        "sources": list(op.sources)}
+            row = {"status": "error", "metrics": {}, "message": "not run: the run's time limit was reached"}
             # a failure in workers that ran earlier cases may be theirs: the case runs once more, alone
             for attempt in ("first", "again"):
+                left = float("inf") if stop is None else stop - time.monotonic()
+                if left <= 0:
+                    break
                 fresh = group is None
                 if fresh:
                     group = start()
-                timeout = _FIRST_CASE_TIMEOUT_S if fresh or layer != last_layer else _CASE_TIMEOUT_S
+                timeout = min(left, _FIRST_CASE_TIMEOUT_S if fresh or layer != last_layer else _CASE_TIMEOUT_S)
                 try:
                     row, died = _row(group.run(payload, timeout)), False
                 except Died as e:
