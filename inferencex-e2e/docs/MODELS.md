@@ -156,9 +156,9 @@ Agreed by the vLLM and SGLang communities for week-1 official AgentX results. "N
 - Engines outside vLLM, SGLang, TileRT and TokenSpeed on widely available hardware (i.e. not MI455X, Rubin, etc.) must first pass KVV (and/or TB 4.0), with logs and reproduction scripts, before submitting.
 - Any rule may be revisited after week 1 with a passing KVV (and/or TB 4.0) result. Passing requires public reproduction scripts and full logs.
 
-### Amazon Ergo week-1 precision policy
+### Amazon Ergo precision policy
 
-Applies to every submitter of week-1 official AgentX results on Amazon Ergo (vLLM, SGLang, NVIDIA, AMD, Amazon and others). Reasonable changes can be made if mutually agreed upon. "Native" means the precision of the original released checkpoint, [Amazon-FMR/Ergo](https://huggingface.co/Amazon-FMR/Ergo) (MXFP4 routed experts).
+Applies to every submitter of official AgentX results on Amazon Ergo (vLLM, SGLang, NVIDIA, AMD, Amazon and others). Reasonable changes can be made if mutually agreed upon. "Native" means the precision of the original released checkpoint, [Amazon-FMR/Ergo](https://huggingface.co/Amazon-FMR/Ergo) (MXFP4 routed experts).
 
 InferenceX is an accelerator benchmark. Official submissions from both vLLM and SGLang are supported on this model, but vLLM and SGLang results on the same accelerator SKU are not shown side by side on the same dashboard.
 
@@ -187,7 +187,7 @@ InferenceX is an accelerator benchmark. Official submissions from both vLLM and 
 - Sliding-window KV cache stays BF16 because Amazon runs sliding-window attention in BF16 in production.
 - Speculative decoding: every submission uses the native Ergo DSpark drafter.
 - Golden AL: SemiAnalysis collected the curve with the standard SPEED-Bench coding collector ([#5344](https://github.com/SemiAnalysisAI/InferenceX/pull/5344), [curve](../infx/golden_al_distribution/ergo-mxfp8__dspark__ergo-dspark__probabilistic-block.yaml)).
-- Any rule may be revisited after week 1 with a passing hard SOTA evals result. Passing requires public reproduction scripts and full logs.
+- Any rule may be revisited with a passing hard SOTA evals result. Passing requires public reproduction scripts and full logs.
 
 ## Model support matrix
 
