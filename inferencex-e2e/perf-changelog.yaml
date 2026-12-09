@@ -14186,3 +14186,10 @@
   description:
     - "Update the SGLang image from v1.0.0-cu130 to nightly-dev-cu13-20261208-51d9f3de."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5453
+
+- config-keys:
+    - glm5.3flash-fp8-mi325x-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the SGLang image from sglang-rocm v1.0.0-rocm10-mi30x-20261207 to v1.0.0-rocm10-mi30x-20261208."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5454
