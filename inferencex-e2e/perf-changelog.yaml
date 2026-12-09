@@ -14172,3 +14172,12 @@
   description:
     - "Update the A100 H3 BF16 video sweep from vLLM-Omni v0.32.0 to nightly 6793dedc."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5425
+
+- config-keys:
+    - kimik3.1-fp4-mi355x-sglang-agentic-dflash
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Move the Kimi-K3.1-Pro MI355X SGLang AgentX points from the dev build to the 20261208 ROCm nightly."
+    - "Enable language-model-only on every point, and the draft KV ring and mamba-track-interval 2097152 on the TP8 DCP8 points."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5480
