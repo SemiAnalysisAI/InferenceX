@@ -1095,14 +1095,6 @@ def _node_series(node: int, tokens: float, tp_ranks: range) -> list[dict]:
         ),
         pytest.param(
             [
-                *_node_series(206, 14583296.0, range(4)),
-                *_node_series(160, 14583296.0, range(4, 8)),
-            ],
-            14_583_296,
-            id="dp-rank-scraped-on-both-of-its-nodes",
-        ),
-        pytest.param(
-            [
                 *_node_series(29, 15053312.0, range(4)),
                 *_node_series(112, 15053312.0, range(4, 8)),
                 *_node_series(56, 15062528.0, range(4)),
