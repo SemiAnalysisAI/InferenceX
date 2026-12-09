@@ -70,23 +70,100 @@ Eval selection, the `--no-evals` / `--evals-only` / `--all-evals` flags, and cha
 
 ## Power telemetry
 
-Multinode srt-slurm results, and single-node fixed-sequence and AgentX results with a retained native telemetry package, may include `power_valid`, `avg_power_w`, `avg_total_gpu_power_w`, `total_gpu_energy_j`, and joules per query/input/output/total token. Invalid telemetry records `power_valid: 0` without energy metrics and fails only with `REQUIRE_POWER=1`, or always on AgentX lanes whose launcher validates power.
+### Which jobs collect power
 
-Multinode disaggregated results add `prefill_gpu_energy_j`, `decode_gpu_energy_j`, `prefill_avg_power_w`, `decode_avg_power_w`, `prefill_joules_per_input_token`, and `decode_joules_per_output_token`. Role energy covers the full formal benchmark window, not kernel-level phases, and the role watts are that energy divided by the same window and by the role's GPU count.
+- Multi-node: every point on a cluster with a GPU exporter measures GPU power, plus CPU power if the cluster declares a CPU exporter, whether or not its row sets `power: true`. A row with `power: true` enables official energy collection through the shared telemetry fragment.
+  - GPU exporter: the shared DCGM telemetry block if the cluster sets `power-exporter-port`, otherwise the cluster's `default_gpu_exporter`.
+- Native single-node (fixed-sequence and AgentX): the bound recipe turns telemetry on. Exporter image, labels and metrics come from the cluster's `default_gpu_exporter` in `inferencex-e2e/configs/runners.yaml`: DCGM on NVIDIA, the `kind: custom` AMD device-metrics-exporter on AMD. Single-node rows have no `power` field because their native points always measure GPU power.
+- Eval-only jobs: no collection.
 
-A multinode master row with `cpu-power: true` beside `power: true` adds srt-slurm's CPU leg; every multinode benchmark point on a cluster that declares a CPU exporter binds the leg, and `cpu-power: true` makes it expected. The binder merges `telemetry.cpu_power_exporter` into the bound recipe from the cluster's `srt-slurm.cpu-power-exporter` record in `inferencex-e2e/configs/runners.yaml` (ACPI on `gb200-nv` and `gb300-nv`, RAPL on the AMD clusters), the same way it merges the GPU telemetry block, so recipe fragments and `additional-settings` never carry it; `make setup` pins the exporter release from `CPU_POWER_EXPORTER_RELEASE` in `infx/launch/drivers/srt/checkout.py` for jobs that bind it, and the workflow exports `CPU_POWER=1` once for both the launcher and the result processor.
+### When a power failure fails the job
 
-The package then carries `power/cpu/samples.csv` in srt-slurm's wide format (one row per scrape, host, and Grace socket; two sockets per worker host in the manifest topology), and the aggregate adds `cpu_power_valid`, `avg_cpu_socket_power_w`, `avg_total_cpu_power_w`, and `total_cpu_energy_j` from the `CPU<n>:cpuSidePowerUsageW` series, plus `avg_total_cpu_rail_power_w` / `total_cpu_rail_energy_j` (ACPI `CPU Power Socket N`, cores only) and `avg_total_cpu_sysio_power_w` / `total_cpu_sysio_energy_j` (ACPI `SysIO Power Socket N`), each pair only when every socket reports that rail without gaps. The meters nest ([NVIDIA Grace power guide](https://docs.nvidia.com/dccpu/grace-perf-tuning-guide/power-thermals.html)): `Grace Power Socket N` is the whole socket (CPU rail, SysIO rail, LPDDR5X, and regulator loss) and the two rails are a breakdown inside it, so never add them to or subtract them from the total; a GB300 socket reads about 97 W while its rails sum to about 55 W. The DRAM rail is blank on the CI NVL72 firmware. srt-slurm v2.59.0+ writes NVML superchip module power as `module_w` (CPU samples schema v3) when its exporter can load NVML (the aarch64 glibc build, srt-slurm #609), and the aggregate then publishes `avg_total_module_power_w` / `total_module_energy_j` under the same every-socket, gap-free rule; the module includes both GPUs, so never add it to the CPU or GPU totals. Every series is integrated over the bound formal GPU window with the GPU leg's trapezoid, boundary interpolation, and 3.0 s gap limit; the sidecar's `cpu` block, mirrored as `power_audit.cpu`, records `sensor_kind: grace_socket`, `source`, socket and row counts, and reason codes. A valid GPU leg also publishes `workers[]`: one entry per worker per host (`role`, the manifest's `worker_idx`, `hosts` holding that one host, `num_gpus`, `avg_power_w`), so a worker spanning trays repeats its index once per host and can be modeled per tray; it is omitted when a GPU belongs to two workers.
+`REQUIRE_POWER=1` comes from a row's `require-power` field or the workflow's `require-power` input. "Power is required" below means `REQUIRE_POWER=1`, or `power: true` on a multi-node AgentX point, whose AgentX power the launcher always collects.
 
-A native single-node fixed-sequence row with `cpu-power: true` adds the same leg. Single-node rows have no `power` field because their native points always measure GPU power; eval-only and acceptance-gate jobs bind no CPU exporter. RAPL clusters (`mi300x-amd`, `mi325x-amd`, `mi355x-amds`) read each AMD EPYC package as `CPU<n>:packagePowerUsageW` and publish the three headline CPU keys with `sensor_kind: rapl_package` and no rail keys. RAPL `energy_uj` counters are root-only, so a job that binds a RAPL exporter adds a host-setup command that gives the job user each top-level counter and a teardown that returns them to root. A failed grant only warns, so the CPU leg is then judged by the verdict below; a cancelled job skips teardown, and a failed restore shows up only in the job's `logs/host_teardown_<node>.out`.
+| Case | Result |
+| --- | --- |
+| Default | Invalid GPU power records `power_valid: 0` without energy keys, an invalid CPU leg records `cpu_power_valid: 0`, and the result is kept. A job that measured power but left no power package uploads its rows, then fails at the `Fail on a missing power package` step. |
+| `REQUIRE_POWER=1`, any lane | srt-slurm's `telemetry.required` is set, so telemetry that cannot produce publishable artifacts fails the job; invalid GPU power fails the job. A point that cannot measure power (`no_gpu_exporter`, `dedicated_discovery`) fails at launch. |
+| `power: true`, multi-node | srt-slurm's `telemetry.required` is set; on an AgentX point the launcher collects, invalid AgentX power also fails the point. |
+| `cpu-power: true` and power required | An invalid CPU leg fails the job, and missing CPU artifacts count as `cpu_artifacts_missing`. Without `cpu-power` the CPU leg never changes the exit code. |
+| AgentX window mis-wired, for example a result directory outside srt-slurm's log directory | The point fails before the replay on every row, and the cause is logged. |
+| AgentX window I/O error on open | With `REQUIRE_POWER=1` the client stops before the replay. Otherwise the replay runs and the missing window is judged as invalid AgentX power. |
 
-The CPU verdict is independent of `power_valid`: a failed leg records `cpu_power_valid: 0` with no CPU keys and leaves every GPU field unchanged. It fails the job only when power is required (`REQUIRE_POWER=1`, or on AgentX lanes whose launcher validates power, except multinode points whose row omits `power`) and the row set `cpu-power`; missing CPU artifacts are then a verdict (`cpu_artifacts_missing`) rather than silence. Other reason codes: `cpu_samples_missing`, `cpu_samples_header_mismatch`, `cpu_samples_malformed`, `cpu_socket_count_mismatch` (also when a host reports only the DCGM CPU rail), `cpu_sample_gap_exceeded`, `cpu_window_not_bracketed`, `cpu_window_unavailable`, and the shared `non_finite_power_metric`.
+- Fixed-sequence agg rows and AgentX rows without power name why in `power_missing`: the launcher's skip reason (`dedicated_discovery`, `no_gpu_exporter`), else `power_artifacts_missing` or `manifest_missing`. Fixed-sequence points also list it in the job summary. Only the Default row's no-package case fails the job.
+- The same rows record `REQUIRE_POWER` as the boolean `require_power`. Rows written before these keys existed carry neither.
 
-Every power result, valid or invalid, carries `power_metric_schema_version`. Version 2 defines each unprefixed `joules_per_*` field as whole-deployment GPU-board energy over the named denominator; role-scoped energy uses the explicit `prefill_*` / `decode_*` keys. Rows without the field predate the whole-deployment switch and their unprefixed joules are not comparable across topologies.
+### GPU keys
 
-A multinode master row with `power: true` enables official energy collection through the shared telemetry fragment. Every multinode benchmark point on a cluster with a GPU exporter measures GPU power, and CPU power where the cluster declares a CPU exporter, whether or not its row sets `power`; invalid telemetry then records `power_valid: 0` and keeps the result, while `power: true` keeps invalid AgentX power fatal. Native single-node throughput and AgentX jobs enable telemetry through their bound recipe. Native single-node jobs inherit the exporter image, labels and metrics from the cluster's `default_gpu_exporter` in `inferencex-e2e/configs/runners.yaml`: DCGM on NVIDIA, the `kind: custom` AMD device-metrics-exporter on AMD. Multi-node points take the shared DCGM telemetry block on a cluster with `power-exporter-port` and the cluster's `default_gpu_exporter` elsewhere. Eval-only jobs omit collection. The Git submodule pointer at `inferencex-e2e/utils/srt-slurm` is the source of truth for every srt-slurm job, including TileRT. CI derives `POWER_PRODUCER_SHA` from the launcher stamp. The aggregate-power and AgentX power tests validate telemetry and provenance. These local tests do not prove hardware power collection. Eligible `dynamo-sglang` dcgm-power lanes are validated.
+- `power_valid`, `avg_power_w`, `avg_total_gpu_power_w`, `total_gpu_energy_j`, and joules per query, input token, output token and total token (`joules_per_*`). They appear on multi-node srt-slurm results and on single-node fixed-sequence and AgentX results that keep a native telemetry package.
+- Disaggregated multi-node results add `prefill_gpu_energy_j`, `decode_gpu_energy_j`, `prefill_avg_power_w`, `decode_avg_power_w`, `prefill_joules_per_input_token` and `decode_joules_per_output_token`.
+  - Role energy covers the whole formal benchmark window, not kernel-level phases.
+  - Role watts = role energy ÷ window duration ÷ role GPU count.
+- Topology: the manifest's `expected_devices` placement is the deployment's topology.
+  - GPU power publishes only when the result row's GPU counts match the placement role for role; a count mismatch withholds as `topology_row_mismatch`.
+  - Power is also withheld as `het_group_invalid` when roles share or straddle het groups, and as `package_recompute_invalid` when a planned GPU was never sampled or carries two roles.
+  - A fixed-sequence multi-node row takes `num_prefill_gpu`, `num_decode_gpu`, `num_aggregate_gpu` and its per-GPU throughput denominators from the placement when `planned_role_gpus` finds the package is the row's own: pinned producer (`POWER_PRODUCER_SHA`), a parseable manifest, clean device and sample checks, and a result that binds to one of the package's completed windows by concurrency and content. The placement must also plan exactly the row's declared roles.
+  - Otherwise the declared `PREFILL_GPUS`, `DECODE_GPUS` and `AGGREGATE_GPUS` stand; the multi-node `--all` path parses them from each result filename.
+  - A point whose samples break inside its window still binds, so it keeps its deployment's counts.
+  - A point without a completed window of its own keeps its declared counts: srt-slurm leaves a window `failed`, `interrupted` or `running` only when the benchmark produced no publishable result, and a malformed or duplicated window cannot bind.
+  - When placement counts replace different declared counts, the sidecar and `power_audit` add `warnings: ["topology_env_mismatch_warning"]` and `warning_details`; that alone does not withhold power.
+  - AgentX, video and single-node rows keep their own counts.
+- A valid GPU leg also publishes `workers[]`: one entry per worker per host, with `role`, the manifest's `worker_idx`, `hosts` (that one host), `num_gpus` and `avg_power_w`.
+  - A worker spanning trays repeats its index once per host, so it can be modeled per tray.
+  - `workers[]` is omitted when a GPU belongs to two workers.
 
-Power audit artifacts are named `power_audit_<result>` and contain the `power_validation*.json` sidecars plus, for native telemetry jobs, `LOGS/power/` (`samples.csv` v3 with `temperature_c`, `manifest.json`, `windows/`). They are uploaded even when validation fails.
+### Schema version
+
+- Every power result, valid or invalid, carries `power_metric_schema_version`.
+- Version 2: each unprefixed `joules_per_*` field is whole-deployment GPU-board energy over the named denominator. Role-scoped energy uses only the `prefill_*` / `decode_*` keys.
+- Rows without the field predate version 2. Their unprefixed joules are not comparable across topologies.
+
+### CPU power
+
+Binding:
+
+- Multi-node: every point on a cluster that declares a CPU exporter binds the CPU leg. `cpu-power: true`, which requires `power: true` on the entry, makes the leg expected.
+- Native single-node: every point on a cluster that declares a CPU exporter binds the leg; eval-only and acceptance-gate jobs bind none. A fixed-sequence row sets `cpu-power: true` to make the leg expected; on a cluster without a CPU exporter that row fails before binding.
+- The binder merges `telemetry.cpu_power_exporter` into the bound recipe from the cluster's `srt-slurm.cpu-power-exporter` record in `inferencex-e2e/configs/runners.yaml`, the same way it merges the GPU telemetry block. Recipe fragments and `additional-settings` never carry it.
+- ACPI clusters: `gb200-nv`, `gb300-nv`. RAPL clusters: `mi300x-amd`, `mi325x-amd`, `mi355x-amds`.
+- `make setup` pins the exporter release from `CPU_POWER_EXPORTER_RELEASE` in `infx/launch/drivers/srt/checkout.py` for jobs that bind it.
+- The workflow exports `CPU_POWER=1` once, for both the launcher and the result processor.
+
+NVIDIA Grace (ACPI):
+
+- Samples: `power/cpu/samples.csv` in srt-slurm's wide format, one row per scrape, host and Grace socket (two sockets per worker host in the manifest topology).
+- Headline keys `cpu_power_valid`, `avg_cpu_socket_power_w`, `avg_total_cpu_power_w` and `total_cpu_energy_j` come from `CPU<n>:cpuSidePowerUsageW`, which is the ACPI `Grace Power Socket N` meter.
+- Rail keys, each pair published only when every socket reports that rail without gaps:
+  - `avg_total_cpu_rail_power_w` / `total_cpu_rail_energy_j`: ACPI `CPU Power Socket N`, cores only.
+  - `avg_total_cpu_sysio_power_w` / `total_cpu_sysio_energy_j`: ACPI `SysIO Power Socket N`.
+- The meters nest ([NVIDIA Grace power guide](https://docs.nvidia.com/dccpu/grace-perf-tuning-guide/power-thermals.html)). `Grace Power Socket N`, and so the headline keys, is the whole socket: CPU rail, SysIO rail, LPDDR5X and regulator loss. The rails are a breakdown inside it, so never add them to or subtract them from the headline total. A GB300 socket reads about 97 W while its rails sum to about 55 W.
+- The DRAM rail is blank on the CI NVL72 firmware.
+- Module power: srt-slurm v2.59.0+ writes NVML superchip module power as `module_w` (CPU samples schema v3) when its exporter can load NVML (the aarch64 glibc build, srt-slurm #609). The aggregate then publishes `avg_total_module_power_w` / `total_module_energy_j` under the same every-socket, gap-free rule. The module includes both GPUs, so never add it to the CPU or GPU totals.
+
+AMD EPYC (RAPL):
+
+- Reads each package as `CPU<n>:packagePowerUsageW` and publishes the three headline CPU keys with `sensor_kind: rapl_package` and no rail keys.
+- RAPL `energy_uj` counters are root-only, so a job that binds a RAPL exporter adds a host-setup command that gives the job user each top-level counter and a teardown that returns them to root.
+- A failed grant only warns; the CPU verdict below then judges the leg.
+- A cancelled job skips teardown, and a failed restore shows up only in the job's `logs/host_teardown_<node>.out`.
+
+Integration and audit:
+
+- Every CPU series is integrated over the bound formal GPU window with the GPU leg's trapezoid, boundary interpolation and sample-gap limit (`max_sample_gap_seconds` in `inferencex-e2e/infx/results/power/thresholds.json`).
+- The sidecar's `cpu` block, mirrored as `power_audit.cpu`, records `sensor_kind` (`grace_socket` or `rapl_package`), `source`, socket and row counts, and reason codes.
+
+CPU verdict:
+
+- Independent of `power_valid`. A failed leg records `cpu_power_valid: 0`, drops every CPU key and leaves every GPU field unchanged. When it fails the job is in the table above.
+- Reason codes: `cpu_artifacts_missing`, `cpu_samples_missing`, `cpu_samples_header_mismatch`, `cpu_samples_malformed`, `cpu_socket_count_mismatch` (also when a host reports only the DCGM CPU rail), `cpu_sample_gap_exceeded`, `cpu_window_not_bracketed`, `cpu_window_unavailable`, and the shared `non_finite_power_metric`.
+
+### Provenance, tests and artifacts
+
+- The `inferencex-e2e/utils/srt-slurm` submodule pointer is the source of truth for every srt-slurm job, including TileRT.
+- CI derives `POWER_PRODUCER_SHA` from the launcher stamp.
+- The aggregate-power and AgentX power tests check telemetry and provenance. They do not prove that real hardware collects power.
+- Eligible `dynamo-sglang` dcgm-power lanes are validated.
+- Power audit artifacts are named `power_audit_<result>` and contain the `power_validation*.json` sidecars plus, for native telemetry jobs, `LOGS/power/` (`samples.csv` v3 with `temperature_c`, `manifest.json`, `windows/`). They are uploaded even when validation fails, and a failed upload is retried after 10 s and 30 s like `bmk_` results, so only a third failed attempt fails the job.
 
 ## Result artifacts and metrics
 

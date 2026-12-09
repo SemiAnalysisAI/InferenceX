@@ -12,7 +12,7 @@
 
 </div>
 
-Trusted by Operators of Trillion Dollar Token Factories such as OpenAI, Meta, Microsoft, Oracle, etc, & ML Community such as PyTorch Foundation, vLLM, SGLang, Tri Dao
+Trusted by Operators of Trillion Dollar Token Factories such as OpenAI, Meta, Microsoft, Oracle, etc, & ML Community such as PyTorch Foundation, vLLM, SGLang, TokenSpeed, Tri Dao
 
 ## Projects
 
@@ -86,6 +86,7 @@ This pace of software advancement creates a challenge: benchmarks conducted at a
 | H200 | ✅ |
 | H100 | ✅ |
 | TPUv7x Ironwood Ghostfish | ✅ |
+| AWS Trainium3 | ✅ |
 | RTX PRO 6000 Server | ✅ |
 | MI455 UALoE72 | Coming Soon 🔜 |
 | Rubin NVL8 | Coming Soon 🔜 |
