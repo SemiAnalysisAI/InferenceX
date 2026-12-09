@@ -20,6 +20,18 @@ A1 and A3 label a regression statistic by its weakest input; A2 labels regressio
 | [A1](#a1-token-proxy) | Do token counts explain GPU energy as well as OpenAI reports (R² 0.86)? | Only partly. With OpenAI's controls (model and GPU-count fixed effects, one token slope) active tokens give R² 0.80 on PowerX against their 0.86, but the controls alone give 0.74, so tokens explain about 22% of what the controls leave. Within one deployment the fit is good (median R² 0.91 over 173 groups), and the load-independent intercept is about half of peak GPU power. |
 | [A2](#a2-what-a-cached-input-token-costs) | What does a cached input token cost? | Not distinguishable from zero: 0.00004 J per token (pooled 95% interval ±0.00008) against 0.031 J (±0.0015) per uncached input token and 0.5 to 9 J per output token, from within-window regressions. OpenAI's zero weight is consistent with our data. Per-request cached counts exist in client records only for ATOM; engine counters give a Measured cached share on 204 of 262 rows. |
 | [A3](#a3-linearity-of-non-gpu-power-grace-socket) | Is non-GPU power proportional to GPU power? | Fixed + proportional, not proportional. Grace socket W = 91.0 + 0.0170 × GPU W (per socket against per GPU, 244 points); 82% to 95% of socket power is fixed across the observed GPU loads. One non-GPU component only, AgentX rows only. |
+| [A4](#a4-token-totals-that-do-not-equal-requests--mean-tokens-per-request) | Why do the token totals not equal requests × mean tokens? | Not an arithmetic bug. `total_prompt_tokens` and `total_generation_tokens` are engine Prometheus counters summed over every scraped metrics endpoint (duplicated, counted on both roles, or partly scraped), not sums over request records. 2,082 of 6,725 AgentX rows are outside ±2%. J per token, J per query, Wh per query and throughput use the client records and are not affected; the two API fields and the pinned-point token counts are. |
+| A5 | Idle floor | Pending. |
+
+## What this means for the next steps
+
+All five points are **Inference**.
+
+1. Tokens are a sound within-deployment proxy for GPU energy, but about half of peak power is load-independent. That is the case for measuring a real idle window and adding a utilisation term.
+2. A J-per-active-token metric is justified. A Measured cached share from engine counters is available on most rows, so the theoretical rate (an upper bound from the trace, not an achieved rate) should be the fallback, not the default. The counter must pass the totals check from A4 before it is used.
+3. Output tokens cost 15 to 90 times an uncached input token at the margin, so "active tokens" with equal weights is itself a coarse proxy.
+4. The power model's Grace constant is right in level (within 3.5 W of the measured means) and lacks the small slope. OpenAI's proportional assumption fails for this component.
+5. The token-total fields should be published from record sums, with the engine counters kept under diagnostic names and a totals-equal-records check.
 
 ## A1. Token proxy
 
@@ -377,6 +389,135 @@ The model's constants are within 3.5 W of the measured means. What it lacks is t
 - 29 rows on partly used boards are excluded from the main fit; including them changes a to 91.3 W and k to 0.0158.
 - 14 VR200 rows also report `sensor_kind = "grace_socket"`; they are outside the requested chips and are not used. AMD rows carry a RAPL package reading (no DRAM) and are not used.
 
+## A4. Token totals that do not equal requests × mean tokens per request
+
+**Answer.** Established cause: `total_prompt_tokens` and `total_generation_tokens` are not derived from the request records. They are engine Prometheus counters summed over every scraped metrics endpoint, so they double when one engine is scraped under two URLs (447344), count the prompt once on prefill and once on decode in a disaggregated deployment (448925), and miss most of the traffic when only one node of a multi-node worker is scraped (448724). J per query, Wh per query, J per input / output / total token and throughput per GPU are **not affected**: they divide by the client request records. Only the two total fields themselves, and the token breakdown in the dashboard's pinned point details that prints them, are wrong. Proposed fix: publish the request-record sums under these two fields (the numbers the energy metrics already use), keep the engine counters as separately named diagnostics, backfill stored rows, and add a producer check that the totals equal the sum over records.
+
+In this section Measured = published by the public API or read from a stored run artifact, and Inference = computed here from measured values. No modelled or assumed figures are used.
+
+Data, read on 2026-12-09 at 22:57 to 22:58 UTC (34 GET requests):
+
+- `GET /api/v1/availability`
+- `GET /api/v1/benchmarks?model=<key>` for each of the 20 model keys
+- `GET /api/v1/benchmarks/history?model=<key>&benchmarkType=agentic_traces` for the 13 keys with AgentX rows
+- Stored run artifacts for the check in section 4, fetched with `gh api repos/SemiAnalysisAI/InferenceX/actions/artifacts/<id>/zip`
+
+Power validity is applied locally with the `strictV2` predicate (`power_valid === 1` and `power_metric_schema_version === 2`). App paths are in InferenceX-app at `01f19631ba30`.
+
+### 1. Reproduction on the three reported ids
+
+AgentX (`agentic_traces`) rows of DeepSeek-V4.1-Flash. Field values are Measured; client totals and ratios are Inference (`requests × mean`, ratio = total ÷ client total).
+
+| id | chip, engine, topology | `total_requests_completed` | `mean_input_tokens` / `mean_output_tokens_actual` | `total_prompt_tokens` | ratio | `total_generation_tokens` | ratio |
+|---|---|---:|---:|---:|---:|---:|---:|
+| 447344 | B200, vllm, aggregated, 8 GPUs, conc 576, 2026-11-05 | 79,429 | 141,004.334 / 1,023.523 | 22,416,022,710 | 2.0015 | 162,963,948 | 2.0045 |
+| 448925 | B300, dynamo-sglang, 5×2 prefill + 1×8 decode GPUs, conc 3584, 2026-12-05 | 435,252 | 136,766.546 / 1,014.174 | 119,210,001,451 | 2.0026 | 442,005,241 | 1.0013 |
+| 448724 | GB300, dynamo-sglang, 7×2 prefill + 1×16 decode GPUs, conc 6600, 2026-12-01 | 935,406 | 142,164.562 / 1,027.667 | 166,618,256,809 | 1.2529 | 244,595,931 | 0.2544 |
+
+### 2. How widespread
+
+- 13,410 distinct rows (Measured): 6,682 single-turn rows, none of which carries the total fields, and 6,728 AgentX rows, of which 6,725 have every field needed for the comparison.
+- 2,082 of 6,725 AgentX rows (31%) have a prompt or generation ratio outside ±2% (Inference). 4,199 are outside ±0.1%; 1,541 are outside ±10%.
+- It is independent of power validity: 1,029 of 4,713 power-valid rows (22%) and 1,053 of 2,012 other rows (52%) are outside ±2%.
+- In the latest snapshot (what the dashboard plots): 494 of 1,925 rows, of which 277 of 1,550 power-valid rows.
+
+Rows by pattern (Inference; prompt ratio / generation ratio, tolerance ±2%). The script writes all 2,082 rows to `data/rows/a4_mismatched_rows.csv` (not committed).
+
+| pattern | all rows | power-valid | power-valid, latest | where |
+|---|---:|---:|---:|---|
+| match | 4,643 | 3,684 | 1,273 | |
+| 2x / 2x (both at least 1.96) | 251 | 198 | 72 | aggregated only: all 210 aggregated vllm rows behind `vllm-router`, 27 other aggregated vllm, 12 dynamo-vllm, 2 sglang |
+| 2x / 1x | 446 | 176 | 110 | 444 disaggregated: dynamo-sglang 305, mori-sglang 54, vllm 46, mooncake-atom 9, llmd-vllm 9, dynamo-vllm 8, vllm-disagg 6, atom 6, sglang 3 |
+| generation below 0.98 | 99 | 21 | 15 | 77 disaggregated, 22 aggregated: dynamo-sglang 32, dynamo-vllm 28, tilert 13, vllm 13, llmd-vllm 5, dynamo-trt 4, atom 4 |
+| other, server above client | 1,286 | 634 | 80 | 1,262 aggregated; by month Aug 515, Sep 452, Oct 265, Nov 47, Dec 4 |
+
+![Server token totals over client record totals, per AgentX row](plots/a4_token_total_ratios.png)
+
+By date: the 2x and partial patterns are present in every month from August to December 2026 and follow topology, not a date. The "other" pattern is concentrated before November (1,235 of 1,286 rows; see mechanism 4).
+
+### 3. Cause
+
+#### Where each quantity comes from
+
+Paths are under `inferencex-e2e/infx/` unless stated.
+
+| quantity | API field | source | file:line |
+|---|---|---|---|
+| requests | `total_requests_completed` | number of client records that are in the profiling phase and have no error | `results/agentic/artifacts.py:62-74`, `results/agentic/backends/base.py:112` |
+| mean tokens | `mean_input_tokens`, `mean_output_tokens_actual` | mean of `input_sequence_length` / `output_sequence_length` over the same records | `results/agentic/request_metrics.py:200-220` |
+| throughput | `input_tput_tps`, `output_tput_tps`, `tput_per_gpu`, ... | sum of the same record tokens ÷ (last request end − first request start), ÷ GPUs | `results/agentic/request_metrics.py:223-260`, `results/agentic/__init__.py:283-288` |
+| token totals | `total_prompt_tokens`, `total_generation_tokens` | engine counters (`vllm:prompt_tokens`, `sglang:prompt_tokens`, ...) from the harness's `server_metrics_export.json`; the record sum is used only when no counter exists | `results/agentic/backends/vllm.py:42-44,199-214`, `results/agentic/backends/sglang.py:43-54`, `results/agentic/backends/base.py:105-112` |
+| how counters are combined | | one value per (metric, endpoint URL, label set), added together; only series that differ by a tensor/expert rank label are merged | `results/agentic/common.py:136-165` |
+| which endpoints are scraped | | `AIPERF_SERVER_METRICS_URLS`, else the worker endpoints; one endpoint per worker | `bench/agentic/replay.py:114-138,160-161` |
+| energy denominators | `joules_per_successful_query`, `joules_per_input_token`, `joules_per_output_token`, `joules_per_total_token`, `prefill_joules_per_input_token`, `decode_joules_per_output_token` | count and token sums of the same client records, written to `agentic_power_concurrency_<N>.json`, then energy ÷ those | `results/agentic/power_adapter.py:116-139`, `results/power/common.py:207-223`, `results/power/multinode.py:1279,1301-1321` |
+| ingest and API | | copied unchanged: `server_metrics.tokens.prompt_total` → `total_prompt_tokens`, `generation_total` → `total_generation_tokens`, `requests_completed` → `total_requests_completed` | InferenceX-app `packages/db/src/etl/agentic-v3-flatten.ts:45-47` |
+
+So requests, mean tokens, throughput and every energy metric come from one set of client records, and the two totals come from a different measurement. Nothing is altered at ingest or in the API.
+
+#### Why the factors are 2.00 / 2.00, 2.00 / 1.00 and 1.25 / 0.25
+
+Four mechanisms, each confirmed against stored run artifacts (section 4). Assigning every row of a pattern in section 2 to its mechanism is Inference.
+
+1. **One engine scraped under two URLs (447344, 2x / 2x).** The harness scrapes the endpoint it sends requests to as well as the listed metrics endpoints: the exports contain series from the request endpoint although the command lists other URLs. On 447344 the request endpoint is the router on port 8000 and the listed endpoint is the engine on port 6100; both return the same eight `engine=0..7` series, and `sum_stat` adds both because the endpoint URL is part of the series identity (`results/agentic/common.py:164`). The same happens without a router when a recipe lists `http://localhost:8000/metrics` and the harness also scrapes the same server by its address (448898).
+2. **Prefill and decode both count the prompt (448925, 2x / 1x).** In a disaggregated deployment each request's prompt is counted by a prefill engine and again by the decode engine that receives it; the adapters add both roles. Generation is counted on decode only, plus one token per request on prefill. This is the behaviour already reported in InferenceX issue #5339.
+3. **Only one node of a multi-node worker is scraped (448724, 1.25 / 0.25).** The decode worker spans four nodes but exposes one scraped endpoint, which counted 25.6% of the requests. Prompt = prefill (1.00) + a quarter of decode (0.25); generation = a quarter of decode (0.25). The two other rows of that run with a decode worker on eight nodes are at 1.13 / 0.13 (448723, 448718) and the second row with four nodes at 1.25 / 0.25 (448725).
+4. **Counter window included warm-up (older rows, "other" pattern).** With harness 1.0.11 the exported counter total covers warm-up plus profiling, while the records keep profiling only (445848: exact match, section 4). With 1.0.13 and 1.0.14 the counter covers profiling only. The harness pin moved to 1.0.12 on 2026-10-19 (`caab79ad29`) and the pattern is rare from November on; that 1.0.12 is the version that changed the window is Inference.
+
+A fifth, small difference remains on every row: the counters include requests the client does not keep (records with an error, requests still running at the end). On 447344 that is +0.07% prompt and +0.23% generation per endpoint.
+
+Not established: the cause of the remaining "generation below 0.98" rows that are not multi-node dynamo-sglang (tilert at about 0.001, vllm on `trn3` at 0.50, dynamo-vllm at 0.2-0.6, dynamo-trt at 0.66-0.76) and of the 51 "other" rows dated after October. Reading one `server_metrics_export.csv` per group, as in section 4, would settle each.
+
+### 4. Artifact check
+
+Per-request records (`profile_export.jsonl`) and per-endpoint counters (`server_metrics_export.csv`) from the `agentic_*` artifact of each run, and the stored aggregate from the `bmk_agentic_*` artifact. All values Measured; sums and shares Inference.
+
+| id | run, artifact ids | Σ record input tokens (profiling, no error) | Σ record output tokens | stored `prompt_total` decomposes as | stored `generation_total` decomposes as |
+|---|---|---:|---:|---|---|
+| 447344 | 41894132869; 13370271730, 13369543261 | 11,199,833,258 (79,429 records) | 81,297,411 | 11,208,011,355 at `:6100` + the identical 11,208,011,355 at `:8000` = 22,416,022,710 | 81,481,974 + 81,481,974 = 162,963,948 |
+| 448925 | 47408053450; 15916650099, 15916256124 | 59,527,912,833 (435,252 records) | 441,421,393 | five prefill engines 59,635,479,558 + decode engine 59,574,521,893 = 119,210,001,451 | decode 441,569,616 + prefill 435,625 (one per request) = 442,005,241 |
+| 448724 | 46147871534; 15276020930, 15275153556 | 132,981,584,230 (935,406 records) | 961,286,245 | seven prefill engines 133,119,758,630 + the one scraped decode endpoint 33,498,498,179 = 166,618,256,809 | decode endpoint 243,660,131 + prefill 935,800 = 244,595,931 |
+| 445848 | 39070905314; 12118490526, 12117718608 | 120,592,601 (746 records) | 980,444 | profiling 120,592,601 + warm-up records 17,069,111 = 137,661,712 | 980,444 + 65 warm-up records = 980,509 |
+
+- The record sums equal `requests × mean` and equal `total_input_tokens` / `total_output_tokens` in each run's `agentic_power_concurrency_<N>.json`, the file the energy metrics divide by. The record sums are therefore the right numbers; the stored totals are not token counts of the run.
+- On all four runs each record's client token count equals the server's own `usage` for that request (identical sums of `input_sequence_length` and `usage_prompt_tokens`), so the difference is not a tokenizer difference.
+- 448724: the scraped decode endpoint reports 239,280 requests of the 935,800 the prefill engines report (25.6%), and the frontend's own counter reports 963,768,301 output tokens for the window against 243,660,131 on that endpoint. No endpoint on the other three decode nodes is in the scrape list.
+- 448898 (run 47018574853, artifact 15743013651): the stored aggregate lists `engine=0` twice, at the node address and at `localhost`, with the identical 87,527,989 prompt tokens; the sum 175,055,978 is the stored total. 448690 (run 46090524272, artifact 15249285449, trt): the same worker listed under two URLs with 864,176 generation tokens each, stored 1,728,352, ratio 1.00 / 2.00.
+- The behaviour is in current code: applying today's `sum_stat` to the per-endpoint counters of the three reported runs returns the stored totals exactly. The change that merges rank-replicated series (`129ca31`, #5326, merged 2026-12-02 UTC) does not cover these cases, because the duplicated series differ by endpoint, not by rank label; the runs behind 448925 and 448898 (started 2026-12-04 and 2026-12-03) already include it.
+
+### 5. Impact on displayed and returned metrics
+
+| metric | denominator or source | affected | evidence |
+|---|---|---|---|
+| J per query, Wh per query | energy ÷ client record count (`results/power/multinode.py:1301`; app `lib/charts/chart-utils.ts:438-442`, Wh = J ÷ 3600) | no | stored value × requests ÷ `total_gpu_energy_j` = 1.0000 on all 4,713 power-valid rows |
+| J per input / output / total token | energy ÷ client record token sums (`results/power/multinode.py:1305-1307`; app `chart-utils.ts:418-423`) | no | same product check: 0.9995-1.0004 (six-decimal rounding of the stored value) on 4,713 rows |
+| prefill J per input token, decode J per output token | role energy ÷ the same sums (`results/power/multinode.py:1314-1321`) | no | same check against `prefill_gpu_energy_j` / `decode_gpu_energy_j`: 0.9991-1.0009 on the 369 rows that carry them |
+| modelled and provisioned J per token | `tput_per_gpu`, `output_tput_per_gpu` (app `lib/power/power-basis.ts:243-252`) | no | throughput is client-based, next line |
+| throughput (`*_tput_tps`, `*_tput_per_gpu`) | client record tokens ÷ window | no | `input_tput_tps × duration_seconds` equals requests × mean input within 0.1% on 6,712 of 6,725 rows; the 13 exceptions are `trn3` rows without valid power at about 0.5, not examined here |
+| request count, mean / percentile tokens per request | client records | no | section 4 |
+| `total_prompt_tokens`, `total_generation_tokens` in the API | engine counters | **yes** | sections 1-4 |
+| "Tokens" bar and prompt / generated counts in the pinned point details | the two fields above (app `components/inference/utils/tooltipUtils.ts:686-733`) | **yes** | 447344 shows 22.4 B prompt tokens for a run that sent 11.2 B |
+| input share for token revenue and the throughput calculator | the two fields only as a third fallback (app `components/inference/token-revenue.ts:42-58`, `components/calculator/throughput-data.ts:150-181`) | no in practice | the fallback is reached on 0 of 6,725 rows; it would be wrong on 2x / 1x rows if it were |
+| server cache hit rates | ratios of the same per-endpoint counter sums | not assessed | they share mechanisms 1-3; issue #5339 measured at most 0.16 percentage points for mechanism 2 on four points |
+
+What the energy metrics would be if they did use the totals (Inference): 447344 J per input token 0.001025 instead of 0.002052; 448724 J per output token 0.530 instead of 0.135. The published values are the second of each pair.
+
+### 6. Proposed fix (not implemented)
+
+1. **Producer, `results/agentic/backends/base.py:105-112` (`apply_profile_totals`).** Always set `total_prompt_tokens` / `total_generation_tokens` (and the nested `server_metrics.tokens.prompt_total` / `generation_total`) from the record sums, the same sums `results/agentic/power_adapter.py:120-138` already computes. Keep what the adapters read from the engines under separate names, for example `server_metrics.tokens.engine_prompt_total` / `engine_generation_total` with the per-endpoint list, so the counters stay available for cache accounting without being presented as run totals.
+2. **Check.** In `results/agentic/__init__.py` (`build_result`, lines 272-294) assert `prompt_total == Σ input_sequence_length` and `generation_total == Σ output_sequence_length` over the records, and add a warning when the engine counter sum differs from the record sum by more than 2%, naming the ratio and the endpoints. A row that fails the equality should not be published. A ratio near 2 or below 1 then points at a scrape defect (mechanisms 1-3) at run time.
+3. **Stored rows.** No energy, throughput or latency value needs recomputing. Backfill the two fields on the 6,725 AgentX rows from `total_requests_completed × mean_*_tokens` (exact to within a few tokens, since the stored mean has five decimals: 448724 gives 132,981,584,226 against 132,981,584,230), or exactly from each run's `agentic_power_concurrency_<N>.json` where the artifact still exists. 2,082 rows change by more than 2%.
+4. **Scrape hygiene, separate from the totals.** De-duplicate metrics URLs that resolve to the request endpoint (`bench/agentic/replay.py:114-138`), list every node of a multi-node worker, and restrict prompt counters to prefill and generation counters to decode in the SGLang and vLLM adapters as `results/agentic/backends/trtllm.py:38-48` does. These matter for the cache hit rates; with item 1 they no longer affect the token totals.
+
+### 7. Where the question as posed did not hold
+
+- The mismatch is not limited to the three ids: 2,082 of 6,725 AgentX rows are outside ±2%.
+- On 448925 only the prompt total is 2.00x; the generation total matches (1.0013).
+- It is not an arithmetic or ingest error on `requests × mean`: the totals are a different measurement, stored as produced.
+
+## A5. Idle floor
+
+Pending. The section, `a5_idle_floor.py`, its plot and its summary table are added separately.
+
 ## Reproduce
 
 From this directory:
@@ -385,6 +526,7 @@ From this directory:
 uv run a1_token_proxy.py
 uv run a2_cached_tokens.py
 uv run a3_grace_linearity.py
+uv run a4_token_totals.py
 uv run --with pytest --with numpy pytest
 ```
 
