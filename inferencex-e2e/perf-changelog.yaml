@@ -14174,6 +14174,13 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5425
 
 - config-keys:
+    - glm5.3flash-fp8-gb200-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Update SGLang image from v1.0.0-cu130 to nightly-dev-cu13-20261208-51d9f3de."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5450
+
+- config-keys:
     - glm5.3flash-fp4-gb200-sglang-agentic-mtp
   scenario-type: [agentic-coding]
   description:
