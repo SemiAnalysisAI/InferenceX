@@ -38,16 +38,16 @@ RESULTS_DIR = _REPO_ROOT / "results"
 
 # a case (build, timing, profile) that runs longer is stopped with its workers: a collective that
 # hangs otherwise waits for NCCL's 10-minute watchdog
-_CASE_TIMEOUT_S = float(os.environ.get("OPERATORX_CASE_TIMEOUT_S", "300"))
+_CASE_TIMEOUT_S = 300.0
 # the first case of a layer builds it and compiles its kernels (DeepSeek-V4 attention on B200:
 # over 15 minutes cold, eight ranks at once)
-_FIRST_CASE_TIMEOUT_S = float(os.environ.get("OPERATORX_FIRST_CASE_TIMEOUT_S", "1800"))
-_START_TIMEOUT_S = float(os.environ.get("OPERATORX_START_TIMEOUT_S", "600"))
+_FIRST_CASE_TIMEOUT_S = 1800.0
+_START_TIMEOUT_S = 600.0
 # once a rank has answered that the case failed, the others get this long: one waiting on it in
 # a collective never answers
 _PEER_GRACE_S = 120.0
 # device memory a failed case may leave behind before its workers are replaced
-_LEAK_BYTES = float(os.environ.get("OPERATORX_RECOVER_USED_GIB", "8")) * 2**30
+_LEAK_BYTES = 8.0 * 2**30
 # a testlist entry whose cases fail this many times in fresh workers: the rest is recorded, not run
 _LAYER_FAILURES = 2
 

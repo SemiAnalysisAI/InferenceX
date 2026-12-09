@@ -7,7 +7,6 @@ activation, as a CUDA graph where vLLM would capture one. The chosen kernel is r
 from __future__ import annotations
 
 import json
-import os
 import sys
 
 import torch
@@ -360,12 +359,12 @@ def _capture_sizes() -> list[int]:
 
 def _launcher(ctx: dict):
     """(callable, cuda_graph): as served, a batch up to the largest capture size replays the next
-    size's graph, larger ones run eagerly. OPERATORX_CUDA_GRAPH_MAX_TOKENS caps it (0 = never)."""
+    size's graph, larger ones run eagerly."""
     from vllm.distributed.parallel_state import graph_capture
     x = ctx["x"]
     eager = (lambda: _kernel_gemm(ctx)), False  # noqa: E731
     sizes = _capture_sizes()
-    cap = int(os.environ.get("OPERATORX_CUDA_GRAPH_MAX_TOKENS", sizes[-1] if sizes else 0))
+    cap = sizes[-1] if sizes else 0
     size = next((s for s in sizes if s >= x.shape[0]), None)
     if cap <= 0 or size is None or size > cap:
         return eager

@@ -1,8 +1,8 @@
-"""Per-op GPU telemetry (sampled every OPERATORX_TELEMETRY_MS) and the throttle retry.
+"""Per-op GPU telemetry (sampled every _INTERVAL_MS) and the throttle retry.
 
 An attempt is capped when a power/thermal reason is active with the SM clock below
-OPERATORX_CAP_CLOCK_FRACTION x rated boost (power cap at full boost is ordinary DVFS);
-capped attempts retry with doubling sleeps (OPERATORX_RETRY_SLEEP_MS, up to
+_CAP_CLOCK_FRACTION x rated boost (power cap at full boost is ordinary DVFS);
+capped attempts retry with doubling sleeps (_RETRY_SLEEP_MS, up to
 OPERATORX_THROTTLE_RETRIES) and the lowest median is kept.
 
 metrics["telemetry"]: provider, interval_ms, n_samples, window_ms, rated_sm_clock_mhz,
@@ -20,11 +20,11 @@ import torch
 
 from operatorx.platforms import ranks
 
-_INTERVAL_MS = float(os.environ.get("OPERATORX_TELEMETRY_MS", "5"))
+_INTERVAL_MS = 5.0
 _DIR = os.environ.get("OPERATORX_TELEMETRY_DIR")
-_CAP_CLOCK_FRACTION = float(os.environ.get("OPERATORX_CAP_CLOCK_FRACTION", "0.985"))
+_CAP_CLOCK_FRACTION = 0.985
 _RETRIES = int(os.environ.get("OPERATORX_THROTTLE_RETRIES", "3"))
-_RETRY_SLEEP_MS = float(os.environ.get("OPERATORX_RETRY_SLEEP_MS", "2"))
+_RETRY_SLEEP_MS = 2.0
 
 _NVML_REASONS = {
     0x001: "GpuIdle",

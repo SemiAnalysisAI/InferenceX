@@ -1,7 +1,6 @@
 """AMD: HIP events through torch.cuda, the cache hierarchy flushed before each call."""
 from __future__ import annotations
 
-import os
 
 import torch
 
@@ -9,7 +8,7 @@ from operatorx.core import RunnableOp, Op
 from operatorx.platforms import cuda
 
 # ROCm reports only the per-XCD L2 slice: size the flush buffer for the whole hierarchy
-_FLUSH_MB = int(os.environ.get("OPERATORX_FLUSH_MB", "512"))
+_FLUSH_MB = 512
 
 DEVICE = "cuda"
 bind = cuda.bind

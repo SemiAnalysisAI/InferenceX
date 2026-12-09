@@ -10,7 +10,7 @@ from operatorx.platforms import profiling, ranks, telemetry, timing
 
 # off by default: telemetry flags a throttled op and the timing retries it
 _COOLDOWN_RATIO = float(os.environ.get("OPERATORX_COOLDOWN_RATIO", "0"))
-_COOLDOWN_MAX_S = float(os.environ.get("OPERATORX_COOLDOWN_MAX_S", "1.0"))
+_COOLDOWN_MAX_S = 1.0
 
 
 def bind(local_rank: int) -> None:

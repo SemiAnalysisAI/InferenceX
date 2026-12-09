@@ -19,15 +19,15 @@ from operatorx.platforms import trace
 
 PROFILE = os.environ.get("OPERATORX_PROFILE", "1") == "1"
 _ITERS = int(os.environ.get("OPERATORX_PROFILE_ITERS", "3"))
-_FLUSH_MB = int(os.environ.get("OPERATORX_PROFILE_FLUSH_MB", "512"))
+_FLUSH_MB = 512
 _TRACE_DIR = os.environ.get("OPERATORX_PROFILE_TRACE_DIR") or None
-_TRACE_EVERY = int(os.environ.get("OPERATORX_PROFILE_TRACE_EVERY", "200"))
+_TRACE_EVERY = 200
 _MARKERS = os.environ.get("OPERATORX_PROFILE_MARKERS", "") == "1"
 # name of the kernel the int8 zero_() flush dispatches
 _FLUSH_KERNEL_MARKER = "FillFunctor"
 # spin after each flush so launches queue behind it and the timeline shows device time,
 # not host gaps; torch.cuda._sleep's kernel
-_SHIELD_CYCLES = int(os.environ.get("OPERATORX_SHIELD_CYCLES", "4000000"))
+_SHIELD_CYCLES = 4000000
 _SHIELD_KERNEL_MARKER = "spin_kernel"
 
 _counter = 0
