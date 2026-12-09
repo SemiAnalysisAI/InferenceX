@@ -1,9 +1,11 @@
 """MoE layer through vLLM's MoE pipeline, so vLLM picks router, expert and shared-expert kernels.
 
 A GateLinear router, FusedMoEFactory experts and a shared-expert MLP under the quant configs the
-descriptors imply, synthetic weights + process_weights_after_loading, timed on bf16 x (CUDA graph
-where vLLM would capture one). Splits shard as vLLM's parallel config does; shared experts and
-sequence-parallel chunking follow DeepseekV2MLP / DeepseekV2MoE.
+descriptors imply, holding the harness's weights (data()), quantized here, then
+process_weights_after_loading; timed on the harness's bf16 x (CUDA graph where vLLM would capture
+one). Splits shard as vLLM's parallel config does; shared experts and sequence-parallel chunking
+follow DeepseekV2MLP / DeepseekV2MoE. A data-parallel split has no reference data yet: its groups
+run on random weights and tokens of their own.
 """
 from __future__ import annotations
 
@@ -12,16 +14,19 @@ import json
 import torch
 
 from operatorx.core import Op, UnsupportedOpError
-from operatorx_implementations.vllm import ranks
-from operatorx_implementations.vllm import engine
+from operatorx_implementations.vllm import engine, quantize, ranks
 from operatorx_implementations.vllm import linear as vllm_linear
 from operatorx_implementations.vllm.linear import _ENV_KEYS, _is_fault, _launcher, device, sync, versions
 
 __all__ = ["_launcher", "versions"]
 
+# what a gated activation's output stays below on the harness's N(0, 1) pre-activations: the static
+# scale of a layer that quantizes it with one is set from this
+_ACT_BOUND = 32.0
+
 
 def _fill(layer: torch.nn.Module) -> None:
-    """Random data in the layer's stored format (these layers do not take the harness's yet)."""
+    """Random data in the layer's stored format (a data-parallel split, which has no reference data)."""
     for name, p in layer.named_parameters(recurse=False):
         with torch.no_grad():
             if p.dtype in (torch.float8_e4m3fn, torch.float8_e5m2, torch.float8_e4m3fnuz):
@@ -241,6 +246,7 @@ class _MoeBlock(torch.nn.Module):
             self.register_buffer("forced_ids", ids.to(torch.int32))
             custom = _ForcedRouting(self, rt["scoring"])
         shared, shared_gate, fused_shared = None, None, False
+        self.loads: dict = {}  # layers held inside vLLM's runner that take the harness's weights
         if sh is not None:
             if sh["w1"] != sh["w2"]:
                 raise UnsupportedOpError("shared experts take one weight scheme for w1/w2")
@@ -252,6 +258,7 @@ class _MoeBlock(torch.nn.Module):
                 from vllm.model_executor.layers.linear import ReplicatedLinear
                 expert_gate = ReplicatedLinear(H, 1, bias=False, quant_config=None, disable_tp=True,
                                                prefix=f"{prefix}.shared_expert_gate")
+            self.loads["shared_gate"] = expert_gate
             if fused_shared:  # as Qwen's block: the runner takes the gate only with fused shared experts
                 shared_gate = expert_gate
             else:
@@ -268,6 +275,7 @@ class _MoeBlock(torch.nn.Module):
             norm = RMSNorm(L) if ex.get("latent_norm") else None
             up = ReplicatedLinear(L, H, bias=False, quant_config=None, prefix=f"{prefix}.routed_expert_up_proj")
             self.up_transform = KimiRoutedOutputTransform(norm, up)
+            self.loads.update(latent_norm=norm, latent_up=up)
             latent = {"routed_output_transform": self.up_transform, "runner_cls": LatentMoERunner}
         # a forced expert choice replaces selection, so vLLM's grouped/bias selection is off
         grouped = sel["kind"] == "grouped_topk" and custom is None
@@ -363,15 +371,108 @@ def _missing_op(e: BaseException) -> bool:
     return isinstance(e, AttributeError) and "_OpNamespace" in str(e)
 
 
-def _generic_block(a: dict, prefix: str) -> _MoeBlock:
+def _load_experts(routed, w13: torch.Tensor, w2: torch.Tensor, ex: dict, x: torch.Tensor, first: int = 0,
+                  b1=None, b2=None) -> None:
+    """Experts first, first + 1, ... of vLLM's routed-experts module from their stacked weights: w13
+    [n * 2I, W] (an expert's gate rows, then its up rows) and w2 [n * W, I], each expert quantized on
+    its own as ex's w1 / w2 operands say. Every parameter goes through the module's own loader as the
+    w1 (gate), w3 (up) and w2 shards of one expert, so it keeps the experts and the slice of I this
+    rank holds, at the sizes the quantization method registered."""
+    inter, width = w2.shape[1], w13.shape[1]
+    params = dict(routed.named_parameters(recurse=False))
+    for i in range(w2.shape[0] // width):
+        local = routed._map_global_expert_id_to_local_expert_id(first + i) != -1
+        q = {"w13": quantize.quantize(w13[i * 2 * inter:(i + 1) * 2 * inter], ex["w1"]),
+             "w2": quantize.quantize(w2[i * width:(i + 1) * width], ex["w2"])} if local else {}
+        for name, p in params.items():
+            stem, _, kind = name.partition("_")
+            if stem not in ("w13", "w2"):
+                raise LookupError(f"no loader for the {type(routed.quant_method).__name__} parameter {name!r}")
+            if kind == "input_scale":  # w13 reads the block's input, w2 the activation's output
+                value = quantize.static_scale(x if stem == "w13" else torch.tensor(_ACT_BOUND), ex["a1"])
+            elif not local:
+                continue
+            elif kind == "bias":
+                value = (b1 if stem == "w13" else b2)[i]
+            else:
+                value = quantize.stored(kind, p.dtype, q[stem])
+            load = getattr(p, "weight_loader", routed.weight_loader)
+            for half, shard in enumerate(("w1", "w3") if stem == "w13" else ("w2",)):
+                part = value
+                if value.numel() == 1:
+                    part = value.reshape(())
+                elif stem == "w13":
+                    if value.shape[0] % 2:
+                        raise LookupError(f"{name}: {value.shape[0]} rows do not split into gate and up")
+                    n = value.shape[0] // 2
+                    part = value[half * n:(half + 1) * n]
+                load(p, part, name, shard, first + i)
+
+
+def _load_block(block: _MoeBlock, t: dict, a: dict) -> None:
+    """The harness's tensors (ops/moe.py data) as the block's parameters, each quantized as its
+    operand says; a parameter nothing was loaded into is an error."""
+    ex, sh, act = a["experts"], a.get("shared"), a["activation"]
+    if act.get("interleaved"):
+        raise UnsupportedOpError("interleaved gate / up rows are not loaded yet")
+    loaded: set[int] = set()
+
+    def copy(p, value) -> None:
+        p.data.copy_(value)
+        loaded.add(id(p))
+
+    def linear(layer, weight, d: dict, x) -> None:
+        vllm_linear._load_quantized(layer, weight, d, None, vllm_linear._input_scale(x, sh["a1"]))
+        loaded.update(id(p) for p in layer.parameters(recurse=False))
+
+    x = t["x"]
+    copy(block.gate.weight, t["router"])
+    if block.gate.e_score_correction_bias is not None:
+        copy(block.gate.e_score_correction_bias, t["router_bias"])
+    if block.gate.tid2eid is not None:
+        copy(block.gate.tid2eid, t["tid2eid"])
+    routed = block.experts.routed_experts
+    if block.down_proj is not None:  # the routed experts read the latent, whose scale the input bounds too
+        copy(block.down_proj.weight, t["latent_down"])
+        copy(block.loads["latent_up"].weight, t["latent_up"])
+        if block.loads["latent_norm"] is not None:
+            copy(block.loads["latent_norm"].weight, t["latent_norm"])
+    _load_experts(routed, t["w1"], t["w2"], ex, x, 0, t.get("b1"), t.get("b2"))
+    if sh is not None:
+        hidden, total = t["shared_w2"].shape
+        gate, up = t["shared_w1"][:total], t["shared_w1"][total:]
+        if block.fused_shared:  # the shared experts are the routed module's experts past the last routed one
+            n, inter = sh["count"], sh["inter"]
+            w13 = torch.stack([gate.view(n, inter, hidden), up.view(n, inter, hidden)], 1).reshape(-1, hidden)
+            w2 = t["shared_w2"].view(hidden, n, inter).transpose(0, 1).reshape(-1, inter)
+            _load_experts(routed, w13, w2, {"w1": sh["w1"], "w2": sh["w2"], "a1": sh["a1"]}, x, ex["num"])
+        else:
+            up_proj, down = block.shared.gate_up_proj, block.shared.down_proj
+            per = total // up_proj.tp_size  # this rank's share of the intermediate dim
+            mine = slice(up_proj.tp_rank * per, (up_proj.tp_rank + 1) * per)
+            linear(up_proj, torch.cat([gate[mine], up[mine]]), sh["w1"], x)
+            linear(down, t["shared_w2"][:, mine], sh["w2"], torch.tensor(_ACT_BOUND))
+        if block.loads.get("shared_gate") is not None:
+            copy(block.loads["shared_gate"].weight, t["shared_gate"])
+    loaded.update(id(p) for p in routed.parameters(recurse=False))
+    missed = [name for name, p in block.named_parameters() if id(p) not in loaded]
+    if missed:
+        raise LookupError(f"no loader for the block's parameters {missed}")
+
+
+def _generic_block(a: dict, prefix: str, data) -> _MoeBlock:
+    """The layer holding the harness's weights (data()); data None: random ones of its own."""
     from vllm.model_executor.layers.quantization.base_config import QuantizeMethodBase
     block = _MoeBlock(a, prefix).to(device())
-    for m in block.modules():
-        _fill(m)
-    if block.gate.e_score_correction_bias is not None:
-        block.gate.e_score_correction_bias.data.zero_()
-    if block.gate.tid2eid is not None:  # the filler knows nothing of expert ids
-        block.gate.tid2eid.data.random_(0, a["experts"]["num"])
+    if data is not None:
+        _load_block(block, data(), a)
+    else:
+        for m in block.modules():
+            _fill(m)
+        if block.gate.e_score_correction_bias is not None:
+            block.gate.e_score_correction_bias.data.zero_()
+        if block.gate.tid2eid is not None:  # the filler knows nothing of expert ids
+            block.gate.tid2eid.data.random_(0, a["experts"]["num"])
     methods = []
     for m in block.modules():
         qm = getattr(m, "quant_method", None)
@@ -393,7 +494,7 @@ def forget() -> None:
         _release_previous()
 
 
-def _build_moe(a: dict) -> dict:
+def _build_moe(a: dict, data) -> dict:
     """Build the layer once per ladder: weights, quantization and kernel choice do not depend
     on the token count (the routing buffers cover the largest)."""
     global _LAYER
@@ -405,7 +506,7 @@ def _build_moe(a: dict) -> dict:
         prev = torch.get_default_dtype()
         torch.set_default_dtype(torch.bfloat16)
         try:
-            block = _generic_block(a, prefix)
+            block = _generic_block(a, prefix, data)
         except ImportError as e:  # an image whose vLLM predates the MoE API this block uses
             raise UnsupportedOpError(f"this image's vLLM has no {e.name or e}"[:400]) from e
         except (NotImplementedError, AssertionError, ValueError, RuntimeError, TypeError, KeyError,
@@ -421,8 +522,10 @@ def _build_moe(a: dict) -> dict:
     return {"block": block, "kernels": kernels}
 
 
-def _prepare_moe(op: Op, data=None) -> dict:
+def _prepare_moe(op: Op, data) -> dict:
     a = op.args
+    if (a.get("parallel") or {}).get("dp", 1) > 1:  # no reference data for a data-parallel split yet
+        data = None
     if a.get("out", "bf16") != "bf16":
         raise UnsupportedOpError("vLLM MoE layers return bf16")
     if a["tokens"] > _MAX_TOKENS:
@@ -436,21 +539,31 @@ def _prepare_moe(op: Op, data=None) -> dict:
         _BUILT.clear()
         _release_previous()
         try:
-            _BUILT.update(key=key, **_build_moe(a))
+            _BUILT.update(key=key, **_build_moe(a, data))
         except UnsupportedOpError as e:  # the rest of the ladder is unsupported for the same reason
             _BUILT.update(key=key, unsupported=str(e))
             raise
     if "unsupported" in _BUILT:
         raise UnsupportedOpError(_BUILT["unsupported"])
     block, kernels = _BUILT["block"], _BUILT["kernels"]
-    if routing["distribution"] == "balanced" and _dp_rank():
-        # a group's round-robin offset follows the op's token count, which the ladder varies
-        ex = a["experts"]
-        block.forced_ids[: a["tokens"]].copy_(_forced_ids(
-            "balanced", a["tokens"], ex["num"], ex["top_k"], routing["seed"], _dp_rank()).to(torch.int32))
     # the tokens of one data-parallel group, identical on its tensor-parallel ranks
     g = torch.Generator(device=device()).manual_seed(routing["seed"] * 1000 + _dp_rank())
-    x = torch.randn(a["tokens"], a["hidden"], device=device(), dtype=torch.bfloat16, generator=g)
+    if data is not None:
+        t = data()
+        x = t["x"].to(device())
+        # routing inputs of the op's tokens; a replayed graph's padding rows repeat them
+        rows = torch.arange(_MAX_TOKENS, device=x.device) % a["tokens"]
+        if "input_ids" in t:
+            block.input_ids.copy_(t["input_ids"][rows])
+        if "expert_ids" in t:
+            block.forced_ids.copy_(t["expert_ids"][rows])
+    else:
+        if routing["distribution"] == "balanced" and _dp_rank():
+            # a group's round-robin offset follows the op's token count, which the ladder varies
+            ex = a["experts"]
+            block.forced_ids[: a["tokens"]].copy_(_forced_ids(
+                "balanced", a["tokens"], ex["num"], ex["top_k"], routing["seed"], _dp_rank()).to(torch.int32))
+        x = torch.randn(a["tokens"], a["hidden"], device=device(), dtype=torch.bfloat16, generator=g)
     ctx = {"layer": block, "x": x, "generator": g,
            "meta": {"vllm_modules": kernels, "fused_shared_experts": block.fused_shared,
                     "sequence_parallel_moe": block.sequence_parallel,

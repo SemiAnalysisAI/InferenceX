@@ -62,6 +62,31 @@ def quantize(w: torch.Tensor, d: dict) -> dict[str, torch.Tensor]:
     return out
 
 
+def packed(codes: torch.Tensor) -> torch.Tensor:
+    """e2m1 codes [N, K] (codes()) as [N, K / 2] bytes: a nibble is sign << 3 | index into the e2m1
+    values, the even element in the low nibble."""
+    v = codes.float()
+    index = torch.bucketize(v.abs(), torch.tensor(E2M1, device=v.device))
+    nibble = (index | ((v < 0).long() << 3)).to(torch.uint8)
+    return nibble[:, 0::2] | (nibble[:, 1::2] << 4)
+
+
+def stored(name: str, dtype: torch.dtype, q: dict) -> torch.Tensor:
+    """What a layer parameter of this name and dtype holds for the quantized operand q (quantize()):
+    "weight" / "weight_packed" its codes (e2m1 ones packed when the parameter is bytes),
+    "weight_scale" / "weight_scale_inv" its scale and "weight_scale_2" its second-level scale, as
+    they multiply the codes. A power-of-two scale kept in a byte is log2(scale) + 127."""
+    if name in ("weight", "weight_packed"):
+        return packed(q["codes"]) if dtype == torch.uint8 else q["codes"].to(dtype)
+    if name in ("weight_scale", "weight_scale_inv"):
+        if dtype in (torch.uint8, torch.float8_e8m0fnu):
+            return (torch.log2(q["scale"]).round() + 127).clamp(0, 254).to(torch.uint8).view(dtype)
+        return q["scale"].to(dtype)
+    if name == "weight_scale_2":
+        return q["scale2"].to(dtype)
+    raise LookupError(f"no stored form for a parameter called {name!r}")
+
+
 def static_scale(x: torch.Tensor, d: dict) -> torch.Tensor:
     """The fixed scale of an activation operand whose scale is not computed per call (a per-tensor
     static scale, or the second-level scale under per-group ones): twice x's largest magnitude

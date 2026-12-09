@@ -198,45 +198,31 @@ def _load_dense(layer, tensors: dict) -> None:
             layer.bias.copy_(tensors["bias"])
 
 
-def _e2m1_packed(codes: torch.Tensor) -> torch.Tensor:
-    """e2m1 codes [N, K] (quantize.codes) as [N, K / 2] bytes: a nibble is sign << 3 | index into
-    the e2m1 values, the even element in the low nibble."""
-    v = codes.float()
-    index = torch.bucketize(v.abs(), torch.tensor(quantize.E2M1, device=v.device))
-    nibble = (index | ((v < 0).long() << 3)).to(torch.uint8)
-    return nibble[:, 0::2] | (nibble[:, 1::2] << 4)
+def _input_scale(x: torch.Tensor, d: dict) -> torch.Tensor | None:
+    """The static scale a layer may keep for an activation operand d that x bounds; None when d is
+    not quantized."""
+    return quantize.static_scale(x, d) if d["dtype"] in quantize.FMAX else None
 
 
-def _load_quantized(layer, tensors: dict, a: dict) -> None:
-    """The harness's weight, quantized as the op's b operand says, as the parameters the layer's
-    quantization method registered. Every scale multiplies its codes; a power-of-two scale kept in
-    a byte is log2(scale) + 127."""
-    q = quantize.quantize(tensors["b"][:, _columns(layer)], a["b"])
+def _load_quantized(layer, weight: torch.Tensor, d: dict, bias=None, input_scale=None) -> None:
+    """weight [N, K], quantized as the operand descriptor d says, as the parameters the layer's
+    quantization method registered (quantize.stored); input_scale: its static activation scale,
+    for a layer that keeps one."""
+    q = quantize.quantize(weight, d)
     rows = q["codes"].shape[0]
     with torch.no_grad():
         for name, p in layer.named_parameters(recurse=False):
-            if name == "bias":
-                value = tensors["bias"]
-            elif name in ("weight", "weight_packed"):
-                value = _e2m1_packed(q["codes"]) if p.dtype == torch.uint8 else q["codes"]
-            elif name in ("weight_scale", "weight_scale_inv"):
-                value = q["scale"]
-                if p.dim() == 2 and p.shape[0] == rows != value.shape[0]:  # the layer keeps a scale per row
-                    value = value.repeat_interleave(rows // value.shape[0], 0)
-                if p.dtype in (torch.uint8, torch.float8_e8m0fnu):
-                    exponent = (torch.log2(value).round() + 127).clamp(0, 254).to(torch.uint8)
-                    p.data.view(torch.uint8).copy_(exponent.reshape(p.shape))
-                    continue
-                value = value.reshape(p.shape)
-            elif name == "weight_scale_2":
-                value = q["scale2"].reshape(p.shape)
-            elif name == "input_scale":
-                value = quantize.static_scale(tensors["a"], a["a"]).reshape(p.shape)
-            else:
-                raise LookupError(f"no loader for the {type(layer.quant_method).__name__} parameter {name!r}")
-            if value.shape != p.shape:
+            value = {"bias": bias, "input_scale": input_scale}[name] if name in ("bias", "input_scale") \
+                else quantize.stored(name, p.dtype, q)
+            if value is None:
+                raise LookupError(f"nothing to load into the {type(layer.quant_method).__name__} parameter {name!r}")
+            if value.numel() == 1:  # one scale, kept once per logical shard of the layer
+                value = value.reshape(()).expand(p.shape)
+            elif "scale" in name and p.dim() == 2 and p.shape[0] == rows != value.shape[0]:
+                value = value.repeat_interleave(rows // value.shape[0], 0)  # the layer keeps a scale per row
+            if value.numel() != p.numel():
                 raise LookupError(f"{name} is {list(p.shape)} in the layer, {list(value.shape)} from the op's operand")
-            p.copy_(value.to(p.dtype))
+            p.copy_(value.reshape(p.shape))
 
 
 def _build_gemm(a: dict, data) -> dict:
@@ -255,7 +241,9 @@ def _build_gemm(a: dict, data) -> dict:
             if qc is None:
                 _load_dense(layer, data())
             else:
-                _load_quantized(layer, data(), a)
+                t = data()
+                _load_quantized(layer, t["b"][:, _columns(layer)], a["b"], t.get("bias"),
+                                _input_scale(t["a"], a["a"]))
             loaded = _param_dtypes(layer)
             qm = layer.quant_method
             _reject_fallback(qc, qm)

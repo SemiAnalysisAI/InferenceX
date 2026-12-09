@@ -23,7 +23,8 @@ def build(op: Op, data) -> RunnableOp:
     prepare, launcher = _OPS[op.type]
     ctx = prepare(op, data)
     run, graph = launcher(ctx)
-    rows = op.args["m"] if op.type == "gemm" else None  # a replayed graph is padded past the op's rows
+    # a replayed graph is padded past the op's rows
+    rows = op.args.get({"gemm": "m", "moe": "tokens"}.get(op.type))
 
     def call():
         run()
