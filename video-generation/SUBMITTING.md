@@ -135,12 +135,10 @@ Inspect the run's artifacts:
 - `video-sweep-manifest` identifies the selected attempt and deployments.
 - Each `h3-results-*` bundle holds `manifest.json`, `ci.json`, `SHA256SUMS`, and the
   request, media, and power evidence under `gpu/c*/`.
-- For SGLang, each cell's `gpu/c*/attestation.json` checks, from the engine's own
-  startup arguments and log, that no cache-dit config, quantization or LoRA is set,
-  that the conditioning cache is off, and that every request ran the declared shape,
-  seed and denoising steps. It does not prove the whole BF16 tier;
-  [Enforcement on main](STANDARD.md#enforcement-on-main) lists what it misses. A
-  failed attestation leaves the cell unverified.
+- For SGLang, each cell's `gpu/c*/attestation.json` checks the engine's own startup
+  arguments and log; rules 6 and 7 in [Enforcement on main](STANDARD.md#enforcement-on-main)
+  list what it checks and what it misses. A failed attestation leaves the cell
+  unverified.
 
 Never hand-edit a bundle to make its result eligible. If a deployment fails, see
 [Troubleshoot a run](#troubleshoot-a-run).
