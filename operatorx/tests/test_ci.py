@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from operatorx import ci
 from operatorx import main as benchmark
 
@@ -231,7 +231,7 @@ def build(op, data):
     return RunnableOp(call=lambda: product * 0 if OUTCOME == "wrong" else product)
 """)
     (fake / "platform.py").write_text("def measure(op, runnable):\n    return {'latency_us': 12.5}\n")
-    monkeypatch.setenv("PYTHONPATH", f"{tmp_path}{os.pathsep}{Path(__file__).resolve().parents[2]}")
+    monkeypatch.setenv("PYTHONPATH", f"{tmp_path}{os.pathsep}{Path(__file__).resolve().parents[1]}")
     monkeypatch.delenv("OPERATORX_PARALLEL", raising=False)
     (tmp_path / "tiny.json").write_text(
         json.dumps([{"type": "gemm", "sources": ["org/model/q_proj"],

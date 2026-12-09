@@ -7,8 +7,8 @@ if torch.version.hip:  # AITER on, as vLLM's ROCm launches set it
     os.environ.setdefault("VLLM_ROCM_USE_AITER", "1")
 
 from operatorx.core import RunnableOp, Op, UnsupportedOpError  # noqa: E402
-from operatorx_implementations.vllm import attention, linear, moe  # noqa: E402
-from operatorx_implementations.vllm.linear import versions  # noqa: E402
+from submissions.vllm import attention, linear, moe  # noqa: E402
+from submissions.vllm.linear import versions  # noqa: E402
 
 # per op type: prepare(op, data) -> ctx, and launcher(ctx) -> (callable, whether it replays a CUDA graph)
 _OPS = {"gemm": (linear._prepare_gemm, linear._launcher), "moe": (moe._prepare_moe, moe._launcher),

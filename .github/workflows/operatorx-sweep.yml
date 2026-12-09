@@ -49,7 +49,6 @@ on:
   pull_request:
     paths:
       - operatorx/**
-      - operatorx_implementations/**
       - .github/workflows/operatorx-sweep.yml
 
 permissions:
@@ -86,14 +85,14 @@ jobs:
           OPERATORX_MODE: ${{ inputs.mode || 'timing' }}
           OPERATORX_RECOVERY_RUN: ${{ inputs.recovery_run_id }}
           OPERATORX_CHUNK_SIZE: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.chunk_size) || '4000' }}
-          PYTHONPATH: .:inferencex-e2e
+          PYTHONPATH: operatorx:inferencex-e2e
         run: |
           set -eo pipefail
           source inferencex-e2e/benchmarks/check_env.sh
           check_env_vars OPERATORX_RUNNER OPERATORX_BACKENDS OPERATORX_TESTLISTS OPERATORX_WORLD_SIZES OPERATORX_MODE OPERATORX_CHUNK_SIZE GITHUB_RUN_ID GITHUB_RUN_ATTEMPT GITHUB_SHA GITHUB_OUTPUT
           uv run --no-project --exclude-newer PT12H --python 3.12 \
             python -m operatorx.ci plan \
-            --platform-config operatorx/platforms.json \
+            --platform-config operatorx/operatorx/platforms.json \
             --runner "$OPERATORX_RUNNER" --backends "$OPERATORX_BACKENDS" \
             --testlists "$OPERATORX_TESTLISTS" --world-sizes "$OPERATORX_WORLD_SIZES" \
             --chunk-size "$OPERATORX_CHUNK_SIZE" --mode "$OPERATORX_MODE" --run-id "$GITHUB_RUN_ID" \
@@ -153,7 +152,7 @@ jobs:
     env:
       OPERATORX_SHARD: ${{ matrix.id }}
       OPERATORX_OUTPUT: ${{ github.workspace }}/operatorx-output-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.id }}
-      PYTHONPATH: .:inferencex-e2e
+      PYTHONPATH: operatorx:inferencex-e2e
       PYTHONDONTWRITEBYTECODE: '1'
       OPERATORX_CLEANUP_SECONDS: '180'
     steps:
@@ -194,14 +193,14 @@ jobs:
           python3 -m operatorx.ci recover --artifacts operatorx-recovery \
             --run-id "$OPERATORX_RECOVERY_RUN" --runner "$OPERATORX_RUNNER" \
             --cleanup-seconds "$OPERATORX_CLEANUP_SECONDS" \
-            --platform-config operatorx/platforms.json
+            --platform-config operatorx/operatorx/platforms.json
       - name: Run one Slurm allocation
         run: |
           set -eo pipefail
           source inferencex-e2e/benchmarks/check_env.sh
           check_env_vars RUNNER_TEMP OPERATORX_SHARD OPERATORX_OUTPUT OPERATORX_CLEANUP_SECONDS GITHUB_RUN_ID GITHUB_RUN_ATTEMPT GITHUB_SHA RUNNER_NAME
           python3 -m operatorx.ci execute \
-            --platform-config operatorx/platforms.json \
+            --platform-config operatorx/operatorx/platforms.json \
             --manifest operatorx-control/operatorx-manifest.json --shard "$OPERATORX_SHARD" \
             --output "$OPERATORX_OUTPUT" --run-id "$GITHUB_RUN_ID" \
             --attempt "$GITHUB_RUN_ATTEMPT" --source-sha "$GITHUB_SHA" \
@@ -258,7 +257,7 @@ jobs:
           path: operatorx-artifacts
       - name: Report latest attempt for every requested shard
         env:
-          PYTHONPATH: .:inferencex-e2e
+          PYTHONPATH: operatorx:inferencex-e2e
         run: |
           set -eo pipefail
           source inferencex-e2e/benchmarks/check_env.sh

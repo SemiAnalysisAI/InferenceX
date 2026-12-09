@@ -15,9 +15,9 @@ import traceback
 import torch
 
 from operatorx.core import Op, UnsupportedOpError
-from operatorx_implementations.vllm import engine, quantize
-from operatorx_implementations.vllm import linear as vllm_linear
-from operatorx_implementations.vllm.linear import _ENV_KEYS, _is_fault, _launcher, device, sync, versions
+from submissions.vllm import engine, quantize
+from submissions.vllm import linear as vllm_linear
+from submissions.vllm.linear import _ENV_KEYS, _is_fault, _launcher, device, sync, versions
 
 __all__ = ["_launcher", "versions"]
 

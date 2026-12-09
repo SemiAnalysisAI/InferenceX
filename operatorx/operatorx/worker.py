@@ -18,11 +18,11 @@ from operatorx.core import FreshProcessError, Op, UnsupportedOpError, lookup_ver
 
 
 def load(name: str):
-    """An implementation by name (operatorx_implementations/<name>, or "reference"), or by the
+    """An implementation by name (submissions/<name>, or "reference"), or by the
     dotted path of a module kept elsewhere."""
     if "." in name:
         return importlib.import_module(name)
-    return importlib.import_module("operatorx.reference" if name == "reference" else f"operatorx_implementations.{name}")
+    return importlib.import_module("operatorx.reference" if name == "reference" else f"submissions.{name}")
 
 
 def _is_oom(e: BaseException) -> bool:

@@ -12,8 +12,8 @@ import sys
 import torch
 
 from operatorx.core import Op, UnsupportedOpError, lookup_versions
-from operatorx_implementations.vllm import quantize, ranks
-from operatorx_implementations.vllm import engine
+from submissions.vllm import quantize, ranks
+from submissions.vllm import engine
 
 PER_TENSOR, PER_ROW = [-1, -1], [1, -1]  # a scale per row: a token of A, an output channel of B
 
@@ -178,7 +178,7 @@ BUILT: dict = {}
 def release_built() -> None:
     """Drop the cached layer before building another (one layer resident at a time)."""
     BUILT.clear()
-    from operatorx_implementations.vllm import moe
+    from submissions.vllm import moe
     moe.forget()
 
 

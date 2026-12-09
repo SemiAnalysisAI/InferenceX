@@ -550,11 +550,11 @@ def execute(args) -> None:
         shutil.copytree(
             ROOT,
             stage / "source/operatorx",
-            ignore=shutil.ignore_patterns("__pycache__", "results", ".venv", "tests"),
+            ignore=shutil.ignore_patterns("__pycache__"),
         )
         shutil.copytree(
-            ROOT.parent / "operatorx_implementations",
-            stage / "source/operatorx_implementations",
+            ROOT.parent / "submissions",
+            stage / "source/submissions",
             ignore=shutil.ignore_patterns("__pycache__"),
         )
         (stage / "cache").mkdir()  # per-process compile caches, kept across parts
@@ -896,17 +896,17 @@ def main() -> None:
         names = args.testlists.split(",")
         if any(not re.fullmatch(r"[A-Za-z0-9_-]+", n) for n in names):
             raise ValueError("invalid testlist name")
-        paths = {p.stem: p for p in (ROOT / "testlists").glob("*/*.json")}
+        paths = {p.stem: p for p in (ROOT.parent / "testlists").glob("*/*.json")}
         if missing := [n for n in names if n not in paths]:
             raise ValueError(f"unknown testlist(s): {missing}")
         lists = {n: json.loads(paths[n].read_text()) for n in names}
         platforms = load_platforms(args.platform_config)
         vendor = platforms[args.runner]["platform"]
-        # each implementation names its image per platform (operatorx_implementations/<name>/images.toml);
+        # each implementation names its image per platform (submissions/<name>/images.toml);
         # fail before any node is allocated for one with no image here
         images = {}
         for b in args.backends.split(","):
-            home = ROOT / "reference" if b == "reference" else ROOT.parent / "operatorx_implementations" / b
+            home = ROOT / "reference" if b == "reference" else ROOT.parent / "submissions" / b
             path = home / "images.toml"
             image = tomllib.loads(path.read_text()).get(vendor) if path.is_file() else None
             if not image:

@@ -20,9 +20,9 @@ from pathlib import Path
 import torch
 
 from operatorx.core import FreshProcessError, Op, UnsupportedOpError
-from operatorx_implementations.vllm import ranks
-from operatorx_implementations.vllm import engine as vllm_engine
-from operatorx_implementations.vllm import linear as vllm_linear
+from submissions.vllm import ranks
+from submissions.vllm import engine as vllm_engine
+from submissions.vllm import linear as vllm_linear
 
 _MODELS = json.loads((Path(__file__).with_name("attention_models.json")).read_text())
 _MLP = 256  # width of the (untimed) MLP in the cut-down model

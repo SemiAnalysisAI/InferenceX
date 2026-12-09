@@ -2,7 +2,7 @@
 
 This process is the driver: it holds no device. It starts one worker process per device of the
 split (worker.py), sends them each case, and writes the rows. A worker builds the op through the
-implementation (operatorx_implementations/<name>: build(op, inputs)), times it through the
+implementation (submissions/<name>: build(op, inputs)), times it through the
 platform (operatorx/platforms/<platform>.py: measure(op, runnable)) and checks its output.
 UnsupportedOpError -> status="unsupported", other failures -> "error".
 Env: OPERATORX_CLUSTER, OPERATORX_BACKENDS, OPERATORX_PARALLEL (JSON), MASTER_PORT,
@@ -32,9 +32,9 @@ from operatorx.runtime import runtime_snapshot, utc_now_iso
 # a testlist source: "<org>/<model>/<role>"
 _SOURCE = re.compile(r"[^/\s]+/[^/\s]+/[^/\s]+")
 
-_REPO_ROOT = Path(__file__).resolve().parent
-TESTLIST_DIR = _REPO_ROOT / "testlists"
-RESULTS_DIR = _REPO_ROOT / "results"
+_PACKAGE = Path(__file__).resolve().parent
+TESTLIST_DIR = _PACKAGE.parent / "testlists"
+RESULTS_DIR = _PACKAGE.parent / "results"
 
 # a case (build, timing, profile) that runs longer is stopped with its workers: a collective that
 # hangs otherwise waits for NCCL's 10-minute watchdog
@@ -54,7 +54,7 @@ _LAYER_FAILURES = 2
 
 def _discover_backends() -> list[str]:
     try:
-        pkg = importlib.import_module("operatorx_implementations")
+        pkg = importlib.import_module("submissions")
     except ImportError:
         return []
     return sorted(info.name for info in pkgutil.iter_modules(pkg.__path__) if not info.name.startswith("_"))
@@ -97,7 +97,7 @@ def _resolve_platform(args_platform: str | None, run_cluster: str | None) -> str
     if args_platform:
         return args_platform
     if run_cluster:
-        records = json.loads((_REPO_ROOT / "platforms.json").read_text())["platforms"].values()
+        records = json.loads((_PACKAGE / "platforms.json").read_text())["platforms"].values()
         platform = next((r["platform"] for r in records if r["cluster"] == run_cluster), None)
         if platform:
             return platform
@@ -229,7 +229,7 @@ def main() -> int:
     ap.add_argument("--testlists", default=None,
                     help="comma-separated testlist names; default = all under operatorx/testlists/")
     ap.add_argument("--backends", default=None,
-                    help="comma-separated implementation names; default = all under operatorx_implementations/")
+                    help="comma-separated implementation names; default = all under submissions/")
     ap.add_argument("--testlist-dir", type=Path, default=TESTLIST_DIR)
     ap.add_argument("--results-dir", type=Path, default=RESULTS_DIR)
     ap.add_argument("--strict", action="store_true", help="fail on errors or zero successful rows")
@@ -243,7 +243,7 @@ def main() -> int:
     platform = _resolve_platform(args.platform, cluster)
     backends = _csv(args.backends) or _csv(os.environ.get("OPERATORX_BACKENDS")) or _discover_backends()
     if not backends:
-        raise SystemExit("no implementations under operatorx_implementations/")
+        raise SystemExit("no implementations under submissions/")
     split = _resolve_split()
     world = parallel.world_size(split)
     testlists = _load_testlists(
