@@ -359,6 +359,20 @@ def test_dp_attention_is_validated_without_replacing_recipe_topology(point):
         runtime_arguments(f"{path}:base", {**env, "DP_ATTENTION": "false"})
 
 
+def test_sglang_attn_dp_size_is_validated_as_dp_attention(point):
+    path, recipe, env = point
+    recipe["roles"]["agg"]["args"].update({"attn-dp-size": 4, "expert-parallel-size": 4})
+    path.write_text(yaml.safe_dump({"base": recipe}))
+    env = {**env, "DP_ATTENTION": "true", "EP_SIZE": "4"}
+    runtime_arguments(f"{path}:base", env)
+    with pytest.raises(ValueError, match="attn-dp-size|DP_ATTENTION"):
+        runtime_arguments(f"{path}:base", {**env, "DP_ATTENTION": "false"})
+    recipe["roles"]["agg"]["args"]["attn-dp-size"] = 2
+    path.write_text(yaml.safe_dump({"base": recipe}))
+    with pytest.raises(ValueError, match="attn-dp-size"):
+        runtime_arguments(f"{path}:base", env)
+
+
 def test_trt_binding_keeps_engine_options_and_sets_eval_token_budget(point):
     path, recipe, env = point
     recipe["engine"] = {"type": "trtllm", "served_model_name": "test/model"}

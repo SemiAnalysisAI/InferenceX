@@ -58,6 +58,16 @@ def parallelism_constraints(
             "ep-size": (args["ep-size"], ep),
             "pipeline-parallel-size": (args["pipeline-parallel-size"], 1),
         }
+    if engine == "sglang" and "attn-dp-size" in args:
+        # SGLang 1.0 sets attention DP with attn-dp-size; data-parallel-size counts replicas.
+        attention_data_parallel = args["attn-dp-size"]
+        return {
+            "tensor-parallel-size": (args["tensor-parallel-size"], tp),
+            "attn-dp-size": (attention_data_parallel, tp if dp_attention else 1),
+            "data-parallel-size": (args.get("data-parallel-size", 1), 1),
+            "expert-parallel-size": (args.get("expert-parallel-size", args.get("ep-size", 1)), ep),
+            "DP_ATTENTION": (attention_data_parallel > 1, dp_attention),
+        }
     if engine == "sglang":
         return {
             "tensor-parallel-size": (args["tensor-parallel-size"], tp),
