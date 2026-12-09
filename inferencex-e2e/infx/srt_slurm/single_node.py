@@ -59,7 +59,6 @@ def parallelism_constraints(
             "pipeline-parallel-size": (args["pipeline-parallel-size"], 1),
         }
     if engine == "sglang":
-        # SGLang 1.0 sets attention DP with attn-dp-size; data-parallel-size counts replicas.
         attn_dp = args.get("attn-dp-size", 1)
         data_parallel = attn_dp if attn_dp > 1 else args.get("data-parallel-size", 1)
         return {

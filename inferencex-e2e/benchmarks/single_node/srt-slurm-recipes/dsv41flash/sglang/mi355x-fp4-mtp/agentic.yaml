@@ -32,7 +32,6 @@ base:
         # Draft passes under long-context load outlast the 1800 s default watchdog.
         watchdog-timeout: 3600
         enable-metrics: true
-        # Per-rank host tables: SGLang 1.0 sets them with engram-config, not env switches.
         engram-config: '{"placement": "cpu"}'
       env:
         PYTHONNOUSERSITE: '1'
@@ -42,8 +41,6 @@ base:
         # AgentX measures thinking on, the regime of the golden acceptance curve.
         SGLANG_DEFAULT_THINKING: '1'
         SGLANG_DSV41_REASONING_EFFORT: high
-        # DSpark draft-step follow-ups of the mega-runtime switch, set one by one: fewer
-        # launches and copies per step on the non-DP points. The DP points turn them off.
         SGLANG_OPT_DSV41_DSPARK_PREPARE_INPUTS_ONCE: '1'
         SGLANG_OPT_DSV41_DSPARK_MID_FOLD: '1'
         SGLANG_OPT_DSV41_DSPARK_POST_FOLD: '1'
@@ -200,7 +197,6 @@ override_tp2_c32_dp:
     agg:
       args:
         tensor-parallel-size: 2
-        # SGLang 1.0 sets attention DP with attn-dp-size; dp-size now counts replicas.
         attn-dp-size: 2
         enable-dp-lm-head: true
         enable-prefill-delayer: true
@@ -220,7 +216,6 @@ override_tp2_c32_dp:
         SGLANG_AITER_CAPTURE_COPY_IN: '1'
         GPU_MAX_HW_QUEUES: '5'
         SGLANG_HIP_DSV41_INDEX_K_PAGE8: '1'
-        # POST_FOLD turns itself off under attention DP and the others are untested there.
         SGLANG_OPT_DSV41_DSPARK_PREPARE_INPUTS_ONCE: '0'
         SGLANG_OPT_DSV41_DSPARK_MID_FOLD: '0'
         SGLANG_OPT_DSV41_DSPARK_POST_FOLD: '0'
@@ -246,7 +241,6 @@ override_tp2_c64_dp:
     agg:
       args:
         tensor-parallel-size: 2
-        # SGLang 1.0 sets attention DP with attn-dp-size; dp-size now counts replicas.
         attn-dp-size: 2
         enable-dp-lm-head: true
         enable-prefill-delayer: true
@@ -266,7 +260,6 @@ override_tp2_c64_dp:
         SGLANG_AITER_CAPTURE_COPY_IN: '1'
         GPU_MAX_HW_QUEUES: '5'
         SGLANG_HIP_DSV41_INDEX_K_PAGE8: '1'
-        # POST_FOLD turns itself off under attention DP and the others are untested there.
         SGLANG_OPT_DSV41_DSPARK_PREPARE_INPUTS_ONCE: '0'
         SGLANG_OPT_DSV41_DSPARK_MID_FOLD: '0'
         SGLANG_OPT_DSV41_DSPARK_POST_FOLD: '0'
