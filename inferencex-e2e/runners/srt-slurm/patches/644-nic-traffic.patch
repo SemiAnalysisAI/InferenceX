@@ -230,7 +230,7 @@ index 00000000..4f65f70e
 +        writer.writerows(summary.rows)
 +    return summary
 diff --git a/src/srtctl/analysis/power_energy_report.py b/src/srtctl/analysis/power_energy_report.py
-index 4fb12dda..aef8af49 100644
+index 5ca5258a..84b748ca 100644
 --- a/src/srtctl/analysis/power_energy_report.py
 +++ b/src/srtctl/analysis/power_energy_report.py
 @@ -136,9 +136,7 @@ def discover_run(log_dir: Path, *, cpu_samples_csv: Path | None = None) -> RunPa
@@ -291,7 +291,7 @@ index 4fb12dda..aef8af49 100644
  
  
  def _discover_aiperf_sources(log_dir: Path) -> list[tuple[int, Path]]:
-@@ -637,7 +652,7 @@ class EnergyBreakdown:
+@@ -686,7 +701,7 @@ class EnergyBreakdown:
  POWER_STAT_FIELDS = ("mean_w", "min_w", "p5_w", "p50_w", "p95_w", "p99_w", "max_w")
  
  
@@ -300,7 +300,7 @@ index 4fb12dda..aef8af49 100644
      idx = int(np.searchsorted(times, target))
      if idx <= 0:
          return 0
-@@ -658,8 +673,8 @@ def windowed_energy(label: str, times: np.ndarray, watts: np.ndarray, start: flo
+@@ -707,8 +722,8 @@ def windowed_energy(label: str, times: np.ndarray, watts: np.ndarray, start: flo
      """
      if len(times) == 0:
          raise PowerReportError(f"{label}: no power samples available")
@@ -312,10 +312,10 @@ index 4fb12dda..aef8af49 100644
      end_gap = abs(times[end_i] - end)
      if start_gap > MAX_SAMPLE_GAP_SECONDS:
 diff --git a/src/srtctl/cli/do_sweep.py b/src/srtctl/cli/do_sweep.py
-index ba537850..592190d2 100644
+index 4219a587..9612a2d9 100644
 --- a/src/srtctl/cli/do_sweep.py
 +++ b/src/srtctl/cli/do_sweep.py
-@@ -900,6 +900,8 @@ class SweepOrchestrator(
+@@ -922,6 +922,8 @@ class SweepOrchestrator(
                      self.start_cpu_power_host_telemetry(registry)
                      self.start_incremental_power_report()
  
@@ -324,16 +324,16 @@ index ba537850..592190d2 100644
              # Tachometer capture aligns with the load window: benchmark runs
              # start it inside run_benchmark once the server is healthy and
              # stop it gracefully when the client exits (see
-@@ -953,6 +955,7 @@ class SweepOrchestrator(
+@@ -985,6 +987,7 @@ class SweepOrchestrator(
              exit_code = self.finalize_power_telemetry(exit_code, interrupted=stop_event.is_set())
              exit_code = self.finalize_cpu_power_telemetry(exit_code, interrupted=stop_event.is_set())
              exit_code = self.finalize_cpu_power_host_telemetry(exit_code, interrupted=stop_event.is_set())
 +            self.finalize_nic_traffic(interrupted=stop_event.is_set())
-             stop_event.set()
-             registry.cleanup()
-             # After cleanup so the GPUs are idle before node state is reverted.
+             if run_exit_code == 0 and exit_code != 0 and not self.failures.written:
+                 self.failures.write(
+                     SrtFailure(FailureCode.TELEMETRY_REQUIRED_FAILED, "Required telemetry failed after the run")
 diff --git a/src/srtctl/cli/mixins/postprocess_stage.py b/src/srtctl/cli/mixins/postprocess_stage.py
-index c2af7a89..ec789ea5 100644
+index 0ac9f6ac..42bb16c8 100644
 --- a/src/srtctl/cli/mixins/postprocess_stage.py
 +++ b/src/srtctl/cli/mixins/postprocess_stage.py
 @@ -29,6 +29,7 @@ from srtctl.benchmarks.base import SCRIPTS_DIR
@@ -704,18 +704,18 @@ index d64604ef..ebc92fc8 100644
          """Resolve a bare binary name against the checkout's ``bin/``.
  
 diff --git a/src/srtctl/cli/submit.py b/src/srtctl/cli/submit.py
-index edbb2d26..0b9136d3 100755
+index 99fbf20e..cdf84016 100755
 --- a/src/srtctl/cli/submit.py
 +++ b/src/srtctl/cli/submit.py
-@@ -667,6 +667,7 @@ def show_config_details(config: SrtConfig) -> None:
-         or config.benchmark.container_image
+@@ -765,6 +765,7 @@ def show_config_details(config: SrtConfig) -> None:
+         or config.benchmark.target_service is not None
          or config.observability.enabled
          or config.observability.tachometer.enabled
 +        or config.nic_traffic_enabled
          or config.telemetry.enabled
          or mooncake_cfg is not None
          or config.profiling.enabled
-@@ -785,6 +786,15 @@ def show_config_details(config: SrtConfig) -> None:
+@@ -888,6 +889,15 @@ def show_config_details(config: SrtConfig) -> None:
                  launch = f"host binary {proc.binary}" if proc.binary else proc.container_image
                  details.add_row("observability", "process_exporter", f"{launch} :{proc.port}")
  
@@ -1497,10 +1497,10 @@ index 00000000..e07ced9d
 +    missing = tuple(sorted(set(expected_nodes) - set(merged.observed_nodes)))
 +    return NodeCapture(merged=merged, missing_nodes=missing, exited_processes=exited)
 diff --git a/src/srtctl/core/schema.py b/src/srtctl/core/schema.py
-index 1e8d890d..849dff2c 100755
+index 3a03cd76..9fb6fa35 100755
 --- a/src/srtctl/core/schema.py
 +++ b/src/srtctl/core/schema.py
-@@ -64,6 +64,7 @@ from srtctl.core.formatting import (
+@@ -66,6 +66,7 @@ from srtctl.core.formatting import (
  from srtctl.core.power.contract import (
      CONTAINER_LOG_DIR,
      GPU_UTIL_METRIC,
@@ -1508,7 +1508,7 @@ index 1e8d890d..849dff2c 100755
      SM_ACTIVE_METRIC,
      TEMPERATURE_METRIC,
      UTILIZATION_METRICS,
-@@ -1889,6 +1890,49 @@ class NsysObservabilityConfig:
+@@ -2237,6 +2238,49 @@ class NsysObservabilityConfig:
      Schema: ClassVar[type[Schema]] = Schema
  
  
@@ -1558,7 +1558,7 @@ index 1e8d890d..849dff2c 100755
  @dataclass(frozen=True)
  class ObservabilityConfig:
      """Optional analytics capture and external OTEL export.
-@@ -1949,6 +1993,9 @@ class ObservabilityConfig:
+@@ -2297,6 +2341,9 @@ class ObservabilityConfig:
          tachometer: Native Tachometer capture configuration. Collects on every run,
              independent of ``enabled``, unless ``tachometer.enabled: false`` (see
              :class:`TachometerConfig`).
@@ -1568,7 +1568,7 @@ index 1e8d890d..849dff2c 100755
  
      The retired ``scrape_metrics`` / ``scrape_interval_seconds`` /
      ``scrape_output`` knobs (the in-job RAW Prometheus scraper) are rejected
-@@ -1961,6 +2008,7 @@ class ObservabilityConfig:
+@@ -2309,6 +2356,7 @@ class ObservabilityConfig:
  
      tachometer: TachometerConfig = field(default_factory=TachometerConfig)
      nsys: NsysObservabilityConfig = field(default_factory=NsysObservabilityConfig)
@@ -1576,7 +1576,7 @@ index 1e8d890d..849dff2c 100755
  
      Schema: ClassVar[type[Schema]] = Schema
  
-@@ -2895,6 +2943,7 @@ class SrtConfig:
+@@ -3336,6 +3384,7 @@ class SrtConfig:
          self._validate_profiling()
          self._validate_observability()
          self._validate_telemetry()
@@ -1584,7 +1584,7 @@ index 1e8d890d..849dff2c 100755
          self._validate_mooncake_kv_store()
          self._validate_het_jobs()
          self._validate_colocated_decode()
-@@ -4092,6 +4141,27 @@ class SrtConfig:
+@@ -4814,6 +4863,27 @@ class SrtConfig:
          self._validate_collector_budget()
          self._validate_cpu_power_exporter()
  
@@ -1612,7 +1612,7 @@ index 1e8d890d..849dff2c 100755
      @classmethod
      def from_yaml(cls, yaml_path: Path) -> "SrtConfig":
          """Load a recipe file without cluster defaults (``load_config`` applies them).
-@@ -4159,6 +4229,16 @@ class SrtConfig:
+@@ -4881,6 +4951,16 @@ class SrtConfig:
          """Node count of the job: the engine roles' nodes plus every service pool, at least one."""
          return (self.engine_node_count + (self.services_node_count or 0)) or 1
  
