@@ -30,8 +30,6 @@ base:
         # prompts, and 8192 OOMed c32 (run 35308550355).
         mem-fraction-static: 0.70
         chunked-prefill-size: 4096
-        # Keep active decode requests progressing while long prefixes are queued.
-        prefill-decode-interval: 16
         enable-decoder-swa-bounded-replay: true
         # The default 4*max-running-requests retained too few SWA prefix tails:
         # C16 exhausted its 94,976-slot SWA pool while the full pool had room.
@@ -66,11 +64,14 @@ base:
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
 
 # One variant per point. Admission is 2x CONC, capped at the decode graph batch.
+# TP4 runs four decode rounds between prefill chunks so active requests keep
+# progressing while long prefixes are queued; TP8 leaves the interval off.
 override_tp4_c1:
   roles:
     agg:
       args:
         tensor-parallel-size: 4
+        prefill-decode-interval: 4
         max-running-requests: 2
   benchmark:
     env:
@@ -82,6 +83,7 @@ override_tp4_c2:
     agg:
       args:
         tensor-parallel-size: 4
+        prefill-decode-interval: 4
         max-running-requests: 2
   benchmark:
     env:
@@ -93,6 +95,7 @@ override_tp4_c4:
     agg:
       args:
         tensor-parallel-size: 4
+        prefill-decode-interval: 4
         max-running-requests: 8
   benchmark:
     env:
@@ -104,6 +107,7 @@ override_tp4_c8:
     agg:
       args:
         tensor-parallel-size: 4
+        prefill-decode-interval: 4
         max-running-requests: 16
   benchmark:
     env:
@@ -115,6 +119,7 @@ override_tp4_c16:
     agg:
       args:
         tensor-parallel-size: 4
+        prefill-decode-interval: 4
         max-running-requests: 32
   benchmark:
     env:
