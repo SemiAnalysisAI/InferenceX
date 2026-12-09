@@ -14172,3 +14172,16 @@
   description:
     - "Update the A100 H3 BF16 video sweep from vLLM-Omni v0.32.0 to nightly 6793dedc."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5425
+
+- config-keys:
+    - minimaxm31flash-fp4-b200-dynamo-vllm-agentic-dspark-agg
+    - minimaxm31flash-fp4-b200-dynamo-vllm-agentic-dspark-disagg
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add MiniMax-M3.1-Flash NVFP4 AgentX on B200 with Dynamo + vLLM (Dynamo 1.6.0.dev20261023) and DSpark, 7 draft tokens (vllm/vllm-openai:minimax-m31-flash-x86_64-cu135-3a94b79, digest-pinned, no patches)."
+    - "Aggregated on one node with KV on GPU: TP8 at concurrency 1 (uncapped) and 8 (two requests running at a time), TP4 at concurrency 8 and 20 with two and four (max-num-active-seqs)."
+    - "Disaggregated: two DEP4 prefill and one DEP8 decode on two nodes at concurrency 192, 256 and 288 (12 per decode rank); 256 and 288 give the draft model's KV its own pool. The Dynamo frontend runs on a third node whose GPUs are not counted."
+    - "Mooncake store host-DRAM KV tier for prefill, pooled over both worker nodes; NIXL KV transfer (nixl-cu13 1.5.2, installed at job start); Dynamo KV router with session affinity."
+    - "NVFP4 KV cache, no reasoning parser."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
