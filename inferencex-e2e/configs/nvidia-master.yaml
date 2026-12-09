@@ -5599,6 +5599,20 @@ dsv41flash-fp4-h100-vllm-agentic-dspark:
       # the knee between c16 and the point where 1M-token trajectories preempt.
       - { gpus-per-worker: 8, tp: 8, kv-offloading: none, spec-decoding: mtp, conc-list: [1, 2, 4, 8, 16, 20, 24, 28], srt-recipe: agentic.yaml }
 
+dsv41flash-fp4-a100-vllm-agentic-dspark:
+  image: vllm/vllm-openai:nightly-f07ca06331e194be6b7ef56504f38a0f258535ee@sha256:7678c1f0bd1f042e0b9e8069dfa91005dc75c649e4352f540698aa0e4fc05f1d
+  model: deepseek-ai/DeepSeek-V4.1-Flash
+  model-prefix: dsv41flash
+  runner: cluster:a100-cw
+  precision: fp4
+  framework: vllm
+  multinode: false
+  srt-recipe-dir: dsv41flash/vllm/a100-fp4-mtp
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - { gpus-per-worker: 8, tp: 8, kv-offloading: none, spec-decoding: mtp, conc-list: [1, 2, 4, 8, 16, 24, 28], srt-recipe: agentic.yaml }
+
 # SGLang arm for DeepSeek-V4.1-Flash AgentX on H100, from the SGLang cookbook
 # (https://lmsysorg.mintlify.app/cookbook/autoregressive/DeepSeek/DeepSeek-V4_1).
 # Latest upstream CUDA 13 nightly, verified 2026-09-22. Manifest digest:
@@ -7824,7 +7838,7 @@ h3-bf16-a100-sglang-video:
             conc-list: [1]
 
 h3-bf16-a100-vllm-omni-video:
-  image: vllm/vllm-omni:v0.32.0@sha256:6b44ee504a0dc3a21eacf72e7dc5da318b7bcc8ed0e349dc928e67278414430c
+  image: vllm/vllm-omni:nightly-6793dedca04686cc093ba21f1c5f362df0ba08c9@sha256:ce15e94c329e76caccdfae1d7d568b682e5d4fb38490b518d8c6bfcfc7595f07
   model: MiniMaxAI/MiniMax-H3
   model-prefix: h3
   runner: cluster:a100-cw

@@ -79,16 +79,19 @@ Eval selection, the `--no-evals` / `--evals-only` / `--all-evals` flags, and cha
 
 ### When a power failure fails the job
 
-`REQUIRE_POWER=1` comes from a row's `require-power` field or the workflow's `require-power` input. "Power is required" below means `REQUIRE_POWER=1`, or `power: true` on a multi-node AgentX point that the launcher collects (every multi-node AgentX lane except those with a power-adapter rule in `infx/launch/drivers/srt/power.py`).
+`REQUIRE_POWER=1` comes from a row's `require-power` field or the workflow's `require-power` input. "Power is required" below means `REQUIRE_POWER=1`, or `power: true` on a multi-node AgentX point, whose AgentX power the launcher always collects.
 
 | Case | Result |
 | --- | --- |
-| Default | Invalid GPU power records `power_valid: 0` without energy keys, an invalid CPU leg records `cpu_power_valid: 0`, and the result is kept. |
-| `REQUIRE_POWER=1`, any lane | srt-slurm's `telemetry.required` is set, so telemetry that cannot produce publishable artifacts fails the job; invalid GPU power fails the job. |
+| Default | Invalid GPU power records `power_valid: 0` without energy keys, an invalid CPU leg records `cpu_power_valid: 0`, and the result is kept. A job that measured power but left no power package uploads its rows, then fails at the `Fail on a missing power package` step. |
+| `REQUIRE_POWER=1`, any lane | srt-slurm's `telemetry.required` is set, so telemetry that cannot produce publishable artifacts fails the job; invalid GPU power fails the job. A point that cannot measure power (`no_gpu_exporter`, `dedicated_discovery`) fails at launch. |
 | `power: true`, multi-node | srt-slurm's `telemetry.required` is set; on an AgentX point the launcher collects, invalid AgentX power also fails the point. |
 | `cpu-power: true` and power required | An invalid CPU leg fails the job, and missing CPU artifacts count as `cpu_artifacts_missing`. Without `cpu-power` the CPU leg never changes the exit code. |
 | AgentX window mis-wired, for example a result directory outside srt-slurm's log directory | The point fails before the replay on every row, and the cause is logged. |
 | AgentX window I/O error on open | With `REQUIRE_POWER=1` the client stops before the replay. Otherwise the replay runs and the missing window is judged as invalid AgentX power. |
+
+- Fixed-sequence agg rows and AgentX rows without power name why in `power_missing`: the launcher's skip reason (`dedicated_discovery`, `no_gpu_exporter`), else `power_artifacts_missing` or `manifest_missing`. Fixed-sequence points also list it in the job summary. Only the Default row's no-package case fails the job.
+- The same rows record `REQUIRE_POWER` as the boolean `require_power`. Rows written before these keys existed carry neither.
 
 ### GPU keys
 
@@ -96,6 +99,15 @@ Eval selection, the `--no-evals` / `--evals-only` / `--all-evals` flags, and cha
 - Disaggregated multi-node results add `prefill_gpu_energy_j`, `decode_gpu_energy_j`, `prefill_avg_power_w`, `decode_avg_power_w`, `prefill_joules_per_input_token` and `decode_joules_per_output_token`.
   - Role energy covers the whole formal benchmark window, not kernel-level phases.
   - Role watts = role energy ÷ window duration ÷ role GPU count.
+- Topology: the manifest's `expected_devices` placement is the deployment's topology.
+  - GPU power publishes only when the result row's GPU counts match the placement role for role; a count mismatch withholds as `topology_row_mismatch`.
+  - Power is also withheld as `het_group_invalid` when roles share or straddle het groups, and as `package_recompute_invalid` when a planned GPU was never sampled or carries two roles.
+  - A fixed-sequence multi-node row takes `num_prefill_gpu`, `num_decode_gpu`, `num_aggregate_gpu` and its per-GPU throughput denominators from the placement when `planned_role_gpus` finds the package is the row's own: pinned producer (`POWER_PRODUCER_SHA`), a parseable manifest, clean device and sample checks, and a result that binds to one of the package's completed windows by concurrency and content. The placement must also plan exactly the row's declared roles.
+  - Otherwise the declared `PREFILL_GPUS`, `DECODE_GPUS` and `AGGREGATE_GPUS` stand; the multi-node `--all` path parses them from each result filename.
+  - A point whose samples break inside its window still binds, so it keeps its deployment's counts.
+  - A point without a completed window of its own keeps its declared counts: srt-slurm leaves a window `failed`, `interrupted` or `running` only when the benchmark produced no publishable result, and a malformed or duplicated window cannot bind.
+  - When placement counts replace different declared counts, the sidecar and `power_audit` add `warnings: ["topology_env_mismatch_warning"]` and `warning_details`; that alone does not withhold power.
+  - AgentX, video and single-node rows keep their own counts.
 - A valid GPU leg also publishes `workers[]`: one entry per worker per host, with `role`, the manifest's `worker_idx`, `hosts` (that one host), `num_gpus` and `avg_power_w`.
   - A worker spanning trays repeats its index once per host, so it can be modeled per tray.
   - `workers[]` is omitted when a GPU belongs to two workers.
@@ -137,7 +149,7 @@ AMD EPYC (RAPL):
 
 Integration and audit:
 
-- Every CPU series is integrated over the bound formal GPU window with the GPU leg's trapezoid, boundary interpolation and 3.0 s gap limit.
+- Every CPU series is integrated over the bound formal GPU window with the GPU leg's trapezoid, boundary interpolation and sample-gap limit (`max_sample_gap_seconds` in `inferencex-e2e/infx/results/power/thresholds.json`).
 - The sidecar's `cpu` block, mirrored as `power_audit.cpu`, records `sensor_kind` (`grace_socket` or `rapl_package`), `source`, socket and row counts, and reason codes.
 
 CPU verdict:
@@ -151,7 +163,7 @@ CPU verdict:
 - CI derives `POWER_PRODUCER_SHA` from the launcher stamp.
 - The aggregate-power and AgentX power tests check telemetry and provenance. They do not prove that real hardware collects power.
 - Eligible `dynamo-sglang` dcgm-power lanes are validated.
-- Power audit artifacts are named `power_audit_<result>` and contain the `power_validation*.json` sidecars plus, for native telemetry jobs, `LOGS/power/` (`samples.csv` v3 with `temperature_c`, `manifest.json`, `windows/`). They are uploaded even when validation fails.
+- Power audit artifacts are named `power_audit_<result>` and contain the `power_validation*.json` sidecars plus, for native telemetry jobs, `LOGS/power/` (`samples.csv` v3 with `temperature_c`, `manifest.json`, `windows/`). They are uploaded even when validation fails, and a failed upload is retried after 10 s and 30 s like `bmk_` results, so only a third failed attempt fails the job.
 
 ## Result artifacts and metrics
 
