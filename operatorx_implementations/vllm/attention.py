@@ -95,8 +95,11 @@ def _build_mla(op: Op) -> _Build:
     if not a.get("rope", True) or a.get("gate"):
         if a.get("rope", True):
             raise UnsupportedOpError("the gated MLA module (Kimi-K3) has no RoPE")
-        return _kimi_k3(dict(_mla_dims(a), mla_use_nope=True, mla_use_output_gate=bool(a.get("gate"))), {},
-                        "layers.1.self_attn")
+        b = _kimi_k3(dict(_mla_dims(a), mla_use_nope=True, mla_use_output_gate=bool(a.get("gate"))), {},
+                     "layers.1.self_attn")
+        if a.get("kv_cache_dtype") == "fp8":  # vLLM asserts an fp8 prefill query with Kimi-K3's fp8 cache
+            b.engine["attention_config"] = {"use_prefill_query_quantization": True}
+        return b
     c = _family("deepseek_v3")
     c.update(hidden_size=a["hidden"], num_attention_heads=a["heads"], num_key_value_heads=a["heads"],
              q_lora_rank=a["q_lora_rank"], kv_lora_rank=a["kv_lora_rank"], qk_nope_head_dim=a["nope"],
