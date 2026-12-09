@@ -340,7 +340,11 @@ def reference(args: dict, data: dict, rows=None):
 def tolerance(args: dict) -> float:
     ex, sh = args["experts"], args.get("shared")
     operands = [ex[k] for k in EXPERT_OPERANDS] + ([sh[k] for k in SHARED_OPERANDS] if sh else [])
-    return min(0.6, max(0.02, error_budget(operands)))
+    # the router's own choice: at a near-tie an implementation scoring in bf16 picks another expert
+    # for a token, about (2 / top_k / sampled rows)^0.5 of the output (0.19 seen at top_k 8)
+    forced = (args.get("routing") or {}).get("distribution", "natural") != "natural"
+    choice = 0.0 if forced or args["router"]["select"]["kind"] == "hash" else 0.25
+    return min(0.6, max(0.02, (error_budget(operands) ** 2 + choice ** 2) ** 0.5))
 
 
 MOE = OpSpec(

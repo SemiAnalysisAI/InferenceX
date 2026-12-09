@@ -152,6 +152,15 @@
           "groups": [
             {
               "count": 1,
+              "q": 64,
+              "ctx": 0
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
               "q": 1,
               "ctx": 1024
             }
@@ -325,6 +334,15 @@
           "groups": [
             {
               "count": 1,
+              "q": 64,
+              "ctx": 0
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
               "q": 1,
               "ctx": 1024
             }
@@ -469,6 +487,15 @@
           "groups": [
             {
               "count": 1,
+              "q": 64,
+              "ctx": 0
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
               "q": 1,
               "ctx": 1024
             }
@@ -604,6 +631,15 @@
           "groups": [
             {
               "count": 1,
+              "q": 64,
+              "ctx": 0
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
               "q": 1,
               "ctx": 1024
             }
@@ -775,6 +811,15 @@
           "groups": [
             {
               "count": 1,
+              "q": 64,
+              "ctx": 0
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
               "q": 1,
               "ctx": 1024
             }
@@ -919,6 +964,15 @@
         }
       },
       "batch": [
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 64,
+              "ctx": 0
+            }
+          ]
+        },
         {
           "groups": [
             {
@@ -1094,6 +1148,15 @@
           "groups": [
             {
               "count": 1,
+              "q": 64,
+              "ctx": 0
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
               "q": 1,
               "ctx": 1024
             }
@@ -1238,6 +1301,15 @@
         }
       },
       "batch": [
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 64,
+              "ctx": 0
+            }
+          ]
+        },
         {
           "groups": [
             {
@@ -1414,6 +1486,15 @@
           "groups": [
             {
               "count": 1,
+              "q": 64,
+              "ctx": 0
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
               "q": 1,
               "ctx": 1024
             }
@@ -1452,6 +1533,15 @@
           "groups": [
             {
               "count": 1,
+              "q": 64,
+              "ctx": 0
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
               "q": 1,
               "ctx": 1024
             }
@@ -1485,6 +1575,15 @@
           "groups": [
             {
               "count": 1,
+              "q": 64,
+              "ctx": 0
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
               "q": 1,
               "ctx": 1024
             }
@@ -1514,6 +1613,15 @@
       "conv_kernel": 4,
       "state_dtype": "bf16",
       "batch": [
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 64,
+              "ctx": 0
+            }
+          ]
+        },
         {
           "groups": [
             {
@@ -1652,6 +1760,15 @@
           "groups": [
             {
               "count": 1,
+              "q": 64,
+              "ctx": 0
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
               "q": 1,
               "ctx": 1024
             }
@@ -1762,6 +1879,15 @@
           "groups": [
             {
               "count": 1,
+              "q": 64,
+              "ctx": 0
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
               "q": 1,
               "ctx": 1024
             }
@@ -1804,6 +1930,15 @@
           "groups": [
             {
               "count": 1,
+              "q": 64,
+              "ctx": 0
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
               "q": 1,
               "ctx": 1024
             }
@@ -1837,6 +1972,15 @@
       "state_dtype": "fp32",
       "v_heads": 64,
       "batch": [
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 64,
+              "ctx": 0
+            }
+          ]
+        },
         {
           "groups": [
             {
@@ -1981,6 +2125,15 @@
           "groups": [
             {
               "count": 1,
+              "q": 64,
+              "ctx": 0
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
               "q": 1,
               "ctx": 1024
             }
@@ -2086,6 +2239,15 @@
       "state_dtype": "fp32",
       "v_heads": 64,
       "batch": [
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 64,
+              "ctx": 0
+            }
+          ]
+        },
         {
           "groups": [
             {
@@ -2226,6 +2388,15 @@
       "rope_dim": 64,
       "rope_theta": 10000000,
       "batch": [
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 64,
+              "ctx": 0
+            }
+          ]
+        },
         {
           "groups": [
             {
@@ -2387,6 +2558,15 @@
           "groups": [
             {
               "count": 1,
+              "q": 64,
+              "ctx": 0
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
               "q": 1,
               "ctx": 1024
             }
@@ -2425,6 +2605,15 @@
       "rope_dim": 64,
       "rope_theta": 10000000,
       "batch": [
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 64,
+              "ctx": 0
+            }
+          ]
+        },
         {
           "groups": [
             {
@@ -2565,6 +2754,15 @@
       "rope_dim": 64,
       "rope_theta": 10000000,
       "batch": [
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 64,
+              "ctx": 0
+            }
+          ]
+        },
         {
           "groups": [
             {

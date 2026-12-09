@@ -5,6 +5,7 @@ descriptors imply, holding the harness's weights (data()), quantized here, then
 process_weights_after_loading; timed on the harness's bf16 x (CUDA graph where vLLM would capture
 one). Splits shard as vLLM's parallel config does; shared experts and sequence-parallel chunking
 follow DeepseekV2MLP / DeepseekV2MoE. Each data-parallel group runs its own tokens of the harness's.
+A layer whose reference weights do not fit on the device beside it runs on random data, unchecked.
 """
 from __future__ import annotations
 
@@ -195,9 +196,10 @@ class _MoeBlock(torch.nn.Module):
         self.gate.tid2eid = None
         self.register_buffer("input_ids", None)
         if sel["kind"] == "hash":  # DeepSeek-V4 hash layers: token id -> experts table
-            self.gate.tid2eid = torch.nn.Parameter(torch.zeros(sel["vocab"], K, dtype=torch.int32),
-                                                   requires_grad=False)
-            self.register_buffer("input_ids", torch.zeros(_MAX_TOKENS, dtype=torch.long))
+            g = torch.Generator().manual_seed(routing["seed"])
+            self.gate.tid2eid = torch.nn.Parameter(
+                torch.randint(0, E, (sel["vocab"], K), generator=g, dtype=torch.int32), requires_grad=False)
+            self.register_buffer("input_ids", torch.randint(0, sel["vocab"], (_MAX_TOKENS,), generator=g))
         custom = None
         if routing["distribution"] != "natural":
             if sel["kind"] == "hash":
@@ -420,11 +422,44 @@ def _load_block(block: _MoeBlock, t: dict, a: dict) -> None:
         raise LookupError(f"no loader for the block's parameters {missed}")
 
 
+def _fill(layer: torch.nn.Module) -> None:
+    """Random data in the layer's stored format."""
+    for name, p in layer.named_parameters(recurse=False):
+        with torch.no_grad():
+            if p.dtype in (torch.float8_e4m3fn, torch.float8_e5m2, torch.float8_e4m3fnuz):
+                p.copy_((torch.randn(p.shape, device=p.device) * 0.5).to(p.dtype))
+            elif p.dtype in (torch.uint8, torch.int8, torch.int32):
+                p.copy_(torch.randint(0, 127, p.shape, device=p.device, dtype=p.dtype))
+            elif "scale" in name:
+                p.fill_(0.01)
+            else:
+                p.copy_((torch.randn(p.shape, device=p.device) * 0.02).to(p.dtype))
+
+
+def _reference_fits(a: dict) -> bool:
+    """Whether the harness's weights (bf16) fit on this device beside the layer built from them
+    (Kimi-K3's 896 experts: 56 GiB beside a 14 GiB layer do not fit in 80 GiB)."""
+    ex, sh = a["experts"], a.get("shared")
+    width = ex.get("latent") or a["hidden"]
+    elements = ex["num"] * 3 * ex["inter"] * width + (3 * sh["inter"] * sh["count"] * a["hidden"] if sh else 0)
+    bits = {"e2m1": 4, "int4": 4, "e4m3": 8, "e5m2": 8, "int8": 8}.get(ex["w1"]["dtype"], 16)
+    total = torch.cuda.get_device_properties(torch.cuda.current_device()).total_memory
+    return elements * (16 + bits) / 8 < 0.8 * total
+
+
 def _generic_block(a: dict, prefix: str, data) -> _MoeBlock:
-    """The layer holding the harness's weights (data())."""
+    """The layer holding the harness's weights (data()); data None: random ones of its own."""
     from vllm.model_executor.layers.quantization.base_config import QuantizeMethodBase
     block = _MoeBlock(a, prefix).to(device())
-    _load_block(block, data(), a)
+    if data is not None:
+        _load_block(block, data(), a)
+    else:
+        for m in block.modules():
+            _fill(m)
+        if block.gate.e_score_correction_bias is not None:
+            block.gate.e_score_correction_bias.data.zero_()
+        if block.gate.tid2eid is not None:  # the filler knows nothing of expert ids
+            block.gate.tid2eid.data.random_(0, a["experts"]["num"])
     methods = []
     for m in block.modules():
         qm = getattr(m, "quant_method", None)
@@ -477,6 +512,10 @@ def _build_moe(a: dict, data) -> dict:
 
 def _prepare_moe(op: Op, data) -> dict:
     a = op.args
+    if not _reference_fits(a):  # the layer then runs on random weights and tokens of its own, unchecked
+        if (a.get("routing") or {}).get("distribution", "natural") != "natural":
+            raise UnsupportedOpError("the forced routing comes with the reference data, which does not fit this device")
+        data = None
     if a.get("out", "bf16") != "bf16":
         raise UnsupportedOpError("vLLM MoE layers return bf16")
     if a["tokens"] > _MAX_TOKENS:
@@ -498,17 +537,20 @@ def _prepare_moe(op: Op, data) -> dict:
         raise UnsupportedOpError(_BUILT["unsupported"])
     block, kernels = _BUILT["block"], _BUILT["kernels"]
     # the harness's tokens for this rank's data-parallel group, identical on its tensor-parallel ranks
-    t = data()
-    x = t["x"].to(device())
-    # routing inputs of the op's tokens; a replayed graph's padding rows repeat them
-    rows = torch.arange(_MAX_TOKENS, device=x.device) % a["tokens"]
-    if "input_ids" in t:
-        block.input_ids.copy_(t["input_ids"][rows])
-    if "expert_ids" in t:
-        block.forced_ids.copy_(t["expert_ids"][rows])
     g = torch.Generator(device=device()).manual_seed(routing["seed"] * 1000 + _dp_rank())  # a graph's padding rows
+    if data is None:
+        x = torch.randn(a["tokens"], a["hidden"], device=device(), dtype=torch.bfloat16, generator=g)
+    else:
+        t = data()
+        x = t["x"].to(device())
+        # routing inputs of the op's tokens; a replayed graph's padding rows repeat them
+        rows = torch.arange(_MAX_TOKENS, device=x.device) % a["tokens"]
+        if "input_ids" in t:
+            block.input_ids.copy_(t["input_ids"][rows])
+        if "expert_ids" in t:
+            block.forced_ids.copy_(t["expert_ids"][rows])
     ctx = {"layer": block, "x": x, "generator": g,
-           "meta": {"vllm_modules": kernels, "fused_shared_experts": block.fused_shared,
+           "meta": {"vllm_modules": kernels, "fused_shared_experts": block.fused_shared, "reference_data": data is not None,
                     "sequence_parallel_moe": block.sequence_parallel,
                     "vllm_env": {k: getattr(envs, k) for k in (*_ENV_KEYS, *_MOE_ENV_KEYS) if hasattr(envs, k)},
                     "vllm_engine": engine.meta()}}

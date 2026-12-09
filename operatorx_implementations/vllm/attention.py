@@ -71,7 +71,7 @@ def _quant(op: Op, family: str) -> dict | None:
     for v in _MODELS[family].get("variants", []):
         if all(v["proj"].get(name) == pair for name, pair in proj.items()):
             return copy.deepcopy(v["quantization_config"])
-    raise UnsupportedOpError(f"no {family} checkpoint quantizes these projections: {sorted(proj)}")
+    raise UnsupportedOpError(f"no {family} model variant quantizes these projections: {sorted(proj)}")
 
 
 def _kimi_k3(mla: dict, kda: dict, target: str) -> _Build:
