@@ -264,8 +264,7 @@ qwen3.8next-fp8-mi355x-tokenspeed-agentic-mtp:
     # A TP1 worker's memory limit is its 1/8 share of the node's 3,079,397 MiB:
     # 384,924 MiB. At concurrency 108 the host KV store (300 GB, 286,102 MiB),
     # the snapshot pool (4 GB, 3,815 MiB) and the pinned PLE table (51.2 GB,
-    # 48,828 MiB; the FP8 checkpoint's table is the same size as the MXFP4
-    # checkpoint's) take 338,745 MiB, leaving 46,179 MiB for the server processes.
+    # 48,828 MiB) take 338,745 MiB, leaving 46,179 MiB for the server processes.
     - search-space:
       - { gpus-per-worker: 1, tp: 1, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: kvstore }, conc-list: [1], srt-recipe: agg-variants.yaml:override_tp1_c1 }
       - { gpus-per-worker: 1, tp: 1, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: kvstore }, conc-list: [2], srt-recipe: agg-variants.yaml:override_tp1_c2 }

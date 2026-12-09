@@ -4,9 +4,9 @@ The `agg-variants.yaml` bundle backs the
 `qwen3.8next-fp8-mi355x-tokenspeed-agentic-mtp` matrix: one MI355X GPU per
 point serving `Qwen/Qwen3.8-Flash-Next-FP8` (block-scaled FP8, 128 x 128, for
 the experts and attention projections; FP8 PLE table) with TP1/EP1 and the
-native AgentX client. It mirrors the MXFP4 bundle in `../../mi355x-fp4/agentx`
-so that the two precisions share one serving configuration. Each concurrency
-selects its own override:
+native AgentX client. It follows the MXFP4 bundle in `../../mi355x-fp4/agentx`
+except for the differences listed below. Each concurrency selects its own
+override:
 
 | Concurrency | Maximum running requests | PLE table | Host KV store |
 | ---: | ---: | --- | ---: |
