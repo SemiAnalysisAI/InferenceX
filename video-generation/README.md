@@ -95,8 +95,8 @@ A descriptor scores a bundle only when both hold:
 
 - the plan in the bundle's sealed manifest has the plan hash of the descriptor's
   spec and set;
-- if the descriptor lists `hardware`, the sealed `ci.json` runner name starts with
-  one of those SKUs.
+- if the descriptor lists `hardware`, the manifest's runner name starts with one
+  of those SKUs.
 
 Every other bundle, broken or not, is left to its own descriptor. Inside a scored
 bundle:

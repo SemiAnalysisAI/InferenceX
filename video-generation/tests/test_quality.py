@@ -30,6 +30,16 @@ def _sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def _reseal(bundle: Path) -> None:
+    (bundle / "SHA256SUMS").write_text(
+        "".join(
+            f"{_sha(path)}  {path.relative_to(bundle).as_posix()}\n"
+            for path in sorted(bundle.rglob("*"))
+            if path.is_file() and path.name != "SHA256SUMS"
+        )
+    )
+
+
 def _setup(root: Path) -> tuple[Path, Path, Path]:
     references = root / "references"
     references.mkdir()
@@ -80,13 +90,7 @@ def _setup(root: Path) -> tuple[Path, Path, Path]:
     (bundle / "gpu/c1/baseline/run.json").write_text(json.dumps(run))
     (bundle / "serving-smoke.json").write_text(json.dumps({"cells": [{"concurrency": 1}]}))
     (bundle / "manifest.json").write_text(json.dumps({"run_id": "41", "workload_plan": PLAN}))
-    (bundle / "SHA256SUMS").write_text(
-        "".join(
-            f"{_sha(path)}  {path.relative_to(bundle).as_posix()}\n"
-            for path in sorted(bundle.rglob("*"))
-            if path.is_file()
-        )
-    )
+    _reseal(bundle)
     shutil.make_archive(str(root / "bundle"), "zip", bundle)
     return descriptor, references, bundle
 
@@ -181,16 +185,6 @@ def test_refuses_a_reference_asset_that_differs_from_the_descriptor(tmp_path):
     assert not (tmp_path / "out").exists()
 
 
-def _reseal(bundle: Path) -> None:
-    (bundle / "SHA256SUMS").write_text(
-        "".join(
-            f"{_sha(path)}  {path.relative_to(bundle).as_posix()}\n"
-            for path in sorted(bundle.rglob("*"))
-            if path.is_file() and path.name != "SHA256SUMS"
-        )
-    )
-
-
 def _rebind(bundle: Path, plan: dict | None) -> Path:
     """Reseal ``bundle`` as a run of ``plan``; with ``None`` its manifest names no workload."""
     run_path = bundle / "gpu/c1/baseline/run.json"
@@ -225,11 +219,14 @@ def test_scores_a_bundle_only_against_the_descriptor_of_its_workload(tmp_path):
 
 def test_scores_a_bundle_only_against_references_for_its_gpu(tmp_path):
     descriptor, references, bundle = _setup(tmp_path)
-    (bundle / "ci.json").write_text(json.dumps({"ci": {"runner_name": "b300-dsxe_04"}}))
+    manifest = {"run_id": "41", "workload_plan": PLAN}
+    (bundle / "manifest.json").write_text(
+        json.dumps({**manifest, "ci": {"runner_name": "b300-dsxe_04"}})
+    )
     _reseal(bundle)
     # A bundle sealed outside Actions has no runner name; it is unreadable, not fatal.
     local = shutil.copytree(bundle, tmp_path / "local")
-    (local / "ci.json").write_text(json.dumps({"ci": {"runner_name": None}}))
+    (local / "manifest.json").write_text(json.dumps({**manifest, "ci": {"runner_name": None}}))
     _reseal(local)
     spec = json.loads(descriptor.read_text())
     for name, hardware in (("hopper", ["h100", "h200"]), ("blackwell", ["b200", "b300"])):
@@ -240,7 +237,7 @@ def test_scores_a_bundle_only_against_references_for_its_gpu(tmp_path):
     blackwell = json.loads((tmp_path / "blackwell/quality.json").read_bytes())
     assert (hopper["pairs"], hopper["unscored"]) == ([], [])
     assert hopper["unreadable"] == [
-        {"artifact_id": 8, "error": "ValueError: ci.json names no runner"}
+        {"artifact_id": 8, "error": "ValueError: manifest.json names no runner"}
     ]
     assert sorted(pair["candidate"]["case_id"] for pair in blackwell["pairs"]) == sorted(
         [SAME, CHANGED]

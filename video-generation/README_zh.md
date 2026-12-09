@@ -87,7 +87,7 @@ python -m evaluator.cli score-quality <artifact-id>=<bundle.zip|dir> ... \
 描述文件只为同时满足以下两个条件的 bundle 评分：
 
 - bundle 密封 manifest 中的计划哈希等于描述文件 spec 与 set 的计划哈希；
-- 若描述文件列出 `hardware`，密封的 `ci.json` 中 runner 名以其中某个 SKU 开头。
+- 若描述文件列出 `hardware`，该 manifest 中的 runner 名以其中某个 SKU 开头。
 
 其余 bundle 无论是否损坏，都留给各自的描述文件。在评分的 bundle 内：
 
