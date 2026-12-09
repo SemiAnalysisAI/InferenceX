@@ -159,9 +159,7 @@ base:
         NVIDIA_GDRCOPY: enabled
         UCX_TLS: cuda_copy,cuda_ipc,tcp
         UCX_CUDA_IPC_ENABLE_MNNVL: '1'
-        GLOO_SOCKET_IFNAME: eth0
-        NCCL_SOCKET_IFNAME: eth0
-        NCCL_IB_HCA: ibp
+        NCCL_IB_HCA: '@fabric.rdma-devices'
         NUMPY_MADVISE_HUGEPAGE: '0'
         VLLM_LOGGING_LEVEL: INFO
         VLLM_HTTP_TIMEOUT_KEEP_ALIVE: '300'
@@ -243,9 +241,7 @@ base:
         NVIDIA_GDRCOPY: enabled
         UCX_TLS: cuda_copy,cuda_ipc,tcp
         UCX_CUDA_IPC_ENABLE_MNNVL: '1'
-        GLOO_SOCKET_IFNAME: eth0
-        NCCL_SOCKET_IFNAME: eth0
-        NCCL_IB_HCA: ibp
+        NCCL_IB_HCA: '@fabric.rdma-devices'
         NUMPY_MADVISE_HUGEPAGE: '0'
         VLLM_LOGGING_LEVEL: INFO
         VLLM_HTTP_TIMEOUT_KEEP_ALIVE: '300'
