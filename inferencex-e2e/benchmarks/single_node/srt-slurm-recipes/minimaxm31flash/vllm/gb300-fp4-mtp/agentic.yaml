@@ -139,6 +139,7 @@ override_tp2_c28_cpu_offload:
   benchmark:
     env:
       CONC: '28'
+      KV_OFFLOAD_DRAM_SIZE: '482GB'  # cpu_bytes_to_use, server-wide
 
 override_tp2_c32_cpu_offload:
   roles:
@@ -157,6 +158,7 @@ override_tp2_c32_cpu_offload:
   benchmark:
     env:
       CONC: '32'
+      KV_OFFLOAD_DRAM_SIZE: '482GB'  # cpu_bytes_to_use, server-wide
 
 override_tp2_c36_cpu_offload:
   roles:
@@ -175,6 +177,7 @@ override_tp2_c36_cpu_offload:
   benchmark:
     env:
       CONC: '36'
+      KV_OFFLOAD_DRAM_SIZE: '482GB'  # cpu_bytes_to_use, server-wide
 
 zip_override_dep4:
   frontend:
