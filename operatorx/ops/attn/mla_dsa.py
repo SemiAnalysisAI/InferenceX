@@ -178,7 +178,7 @@ def reference(args: dict, data: dict, rows=None) -> torch.Tensor:
 
 
 def tolerance(args: dict) -> float:
-    quantized = args.get("kv_cache_dtype", "auto") not in ("auto", "bf16")
+    quantized = args.get("kv_cache_dtype", "bf16") != "bf16"
     cache = error_budget([{"dtype": "e4m3"}] * 2) if quantized else 0.0  # keys and values
     terms = [common.proj_tolerance(args, _PROJ), cache]
     if _own(args) and any(q + ctx > args["topk"] for q, ctx in common.requests(args["batch"])):

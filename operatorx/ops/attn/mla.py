@@ -61,7 +61,7 @@ def _tokens(args: dict, device: str) -> tuple[dict, torch.Generator]:
 
 
 def _cache_dtype(args: dict) -> str:
-    return {"auto": "bf16", "bf16": "bf16", "fp8": "e4m3"}[args.get("kv_cache_dtype", "auto")]
+    return {"bf16": "bf16", "fp8": "e4m3"}[args.get("kv_cache_dtype", "bf16")]
 
 
 def _eps(args: dict) -> float:

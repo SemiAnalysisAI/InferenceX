@@ -5,7 +5,7 @@
       "gate": true,
       "head_dim": 256,
       "hidden": 4096,
-      "kv_cache_dtype": "auto",
+      "kv_cache_dtype": "bf16",
       "kv_heads": 2,
       "mrope_section": [
         11,
@@ -430,7 +430,7 @@
       "gate": true,
       "head_dim": 256,
       "hidden": 4096,
-      "kv_cache_dtype": "auto",
+      "kv_cache_dtype": "bf16",
       "kv_heads": 2,
       "mrope_section": [
         11,
@@ -858,7 +858,7 @@
       "gate": true,
       "head_dim": 256,
       "hidden": 4096,
-      "kv_cache_dtype": "auto",
+      "kv_cache_dtype": "bf16",
       "kv_heads": 2,
       "mrope_section": [
         11,
@@ -1286,7 +1286,7 @@
       "gate": true,
       "head_dim": 256,
       "hidden": 4096,
-      "kv_cache_dtype": "auto",
+      "kv_cache_dtype": "bf16",
       "kv_heads": 2,
       "mrope_section": [
         11,
@@ -1714,7 +1714,7 @@
       "gate": true,
       "head_dim": 256,
       "hidden": 4096,
-      "kv_cache_dtype": "auto",
+      "kv_cache_dtype": "bf16",
       "kv_heads": 2,
       "mrope_section": [
         11,
@@ -11487,7 +11487,7 @@
       "gate": true,
       "head_dim": 256,
       "hidden": 4096,
-      "kv_cache_dtype": "auto",
+      "kv_cache_dtype": "bf16",
       "kv_heads": 2,
       "mrope_section": [
         11,
@@ -11911,7 +11911,7 @@
       "gate": true,
       "head_dim": 256,
       "hidden": 4096,
-      "kv_cache_dtype": "auto",
+      "kv_cache_dtype": "bf16",
       "kv_heads": 2,
       "mrope_section": [
         11,
@@ -12338,7 +12338,7 @@
       "gate": true,
       "head_dim": 256,
       "hidden": 4096,
-      "kv_cache_dtype": "auto",
+      "kv_cache_dtype": "bf16",
       "kv_heads": 2,
       "mrope_section": [
         11,
@@ -12765,7 +12765,7 @@
       "gate": true,
       "head_dim": 256,
       "hidden": 4096,
-      "kv_cache_dtype": "auto",
+      "kv_cache_dtype": "bf16",
       "kv_heads": 2,
       "mrope_section": [
         11,
@@ -13192,7 +13192,7 @@
       "gate": true,
       "head_dim": 256,
       "hidden": 4096,
-      "kv_cache_dtype": "auto",
+      "kv_cache_dtype": "bf16",
       "kv_heads": 2,
       "mrope_section": [
         11,
@@ -15836,7 +15836,7 @@
       "gate": true,
       "head_dim": 256,
       "hidden": 4096,
-      "kv_cache_dtype": "auto",
+      "kv_cache_dtype": "bf16",
       "kv_heads": 2,
       "mrope_section": [
         11,
@@ -16162,7 +16162,7 @@
       "gate": true,
       "head_dim": 256,
       "hidden": 4096,
-      "kv_cache_dtype": "auto",
+      "kv_cache_dtype": "bf16",
       "kv_heads": 2,
       "mrope_section": [
         11,
@@ -16491,7 +16491,7 @@
       "gate": true,
       "head_dim": 256,
       "hidden": 4096,
-      "kv_cache_dtype": "auto",
+      "kv_cache_dtype": "bf16",
       "kv_heads": 2,
       "mrope_section": [
         11,
@@ -16820,7 +16820,7 @@
       "gate": true,
       "head_dim": 256,
       "hidden": 4096,
-      "kv_cache_dtype": "auto",
+      "kv_cache_dtype": "bf16",
       "kv_heads": 2,
       "mrope_section": [
         11,
@@ -17149,7 +17149,7 @@
       "gate": true,
       "head_dim": 256,
       "hidden": 4096,
-      "kv_cache_dtype": "auto",
+      "kv_cache_dtype": "bf16",
       "kv_heads": 2,
       "mrope_section": [
         11,
@@ -17470,6 +17470,2143 @@
     },
     "sources": [
       "amd/Qwen3.5-397B-A17B-MXFP4-AttnFP8-V2/mtp.layers.0.self_attn"
+    ]
+  },
+  {
+    "type": "gqa",
+    "args": {
+      "gate": true,
+      "head_dim": 256,
+      "hidden": 4096,
+      "kv_cache_dtype": "fp8",
+      "kv_heads": 2,
+      "mrope_section": [
+        11,
+        11,
+        10
+      ],
+      "proj": {
+        "k_proj": {
+          "a": {
+            "dtype": "e4m3",
+            "scale": {
+              "dtype": "fp32",
+              "group": [
+                1,
+                128
+              ],
+              "static": false
+            }
+          },
+          "b": {
+            "dtype": "e4m3",
+            "scale": {
+              "dtype": "bf16",
+              "group": [
+                128,
+                128
+              ],
+              "static": true
+            }
+          }
+        },
+        "o_proj": {
+          "a": {
+            "dtype": "e4m3",
+            "scale": {
+              "dtype": "fp32",
+              "group": [
+                1,
+                128
+              ],
+              "static": false
+            }
+          },
+          "b": {
+            "dtype": "e4m3",
+            "scale": {
+              "dtype": "bf16",
+              "group": [
+                128,
+                128
+              ],
+              "static": true
+            }
+          }
+        },
+        "q_proj": {
+          "a": {
+            "dtype": "e4m3",
+            "scale": {
+              "dtype": "fp32",
+              "group": [
+                1,
+                128
+              ],
+              "static": false
+            }
+          },
+          "b": {
+            "dtype": "e4m3",
+            "scale": {
+              "dtype": "bf16",
+              "group": [
+                128,
+                128
+              ],
+              "static": true
+            }
+          }
+        },
+        "v_proj": {
+          "a": {
+            "dtype": "e4m3",
+            "scale": {
+              "dtype": "fp32",
+              "group": [
+                1,
+                128
+              ],
+              "static": false
+            }
+          },
+          "b": {
+            "dtype": "e4m3",
+            "scale": {
+              "dtype": "bf16",
+              "group": [
+                128,
+                128
+              ],
+              "static": true
+            }
+          }
+        }
+      },
+      "q_heads": 32,
+      "qk_norm": true,
+      "rope_dim": 64,
+      "rope_theta": 10000000,
+      "batch": [
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 1,
+              "ctx": 1024
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 1,
+              "ctx": 4096
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 1,
+              "ctx": 16384
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 1,
+              "ctx": 65536
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 1,
+              "ctx": 131072
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 4,
+              "q": 1,
+              "ctx": 1024
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 4,
+              "q": 1,
+              "ctx": 4096
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 4,
+              "q": 1,
+              "ctx": 16384
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 4,
+              "q": 1,
+              "ctx": 65536
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 4,
+              "q": 1,
+              "ctx": 131072
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 16,
+              "q": 1,
+              "ctx": 1024
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 16,
+              "q": 1,
+              "ctx": 4096
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 16,
+              "q": 1,
+              "ctx": 16384
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 16,
+              "q": 1,
+              "ctx": 65536
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 16,
+              "q": 1,
+              "ctx": 131072
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 64,
+              "q": 1,
+              "ctx": 1024
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 64,
+              "q": 1,
+              "ctx": 4096
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 64,
+              "q": 1,
+              "ctx": 16384
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 64,
+              "q": 1,
+              "ctx": 65536
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 64,
+              "q": 1,
+              "ctx": 131072
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 256,
+              "q": 1,
+              "ctx": 1024
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 256,
+              "q": 1,
+              "ctx": 4096
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 256,
+              "q": 1,
+              "ctx": 16384
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 256,
+              "q": 1,
+              "ctx": 65536
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 256,
+              "q": 1,
+              "ctx": 131072
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 1024,
+              "ctx": 0
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 4096,
+              "ctx": 0
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 16384,
+              "ctx": 0
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 32768,
+              "ctx": 0
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 8192,
+              "ctx": 8192
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 8192,
+              "ctx": 32768
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 8192,
+              "ctx": 131072
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 8192,
+              "ctx": 8192
+            },
+            {
+              "count": 64,
+              "q": 1,
+              "ctx": 8192
+            }
+          ]
+        }
+      ]
+    },
+    "sources": [
+      "Qwen/Qwen3.5-397B-A17B-FP8/mtp.layers.0.self_attn",
+      "Qwen/Qwen3.5-397B-A17B-FP8/self_attn"
+    ]
+  },
+  {
+    "type": "gqa",
+    "args": {
+      "gate": true,
+      "head_dim": 256,
+      "hidden": 4096,
+      "kv_cache_dtype": "fp8",
+      "kv_heads": 2,
+      "mrope_section": [
+        11,
+        11,
+        10
+      ],
+      "proj": {
+        "k_proj": {
+          "a": {
+            "dtype": "e4m3",
+            "scale": {
+              "dtype": "fp32",
+              "group": [
+                1,
+                128
+              ],
+              "static": false
+            }
+          },
+          "b": {
+            "dtype": "e4m3",
+            "scale": {
+              "dtype": "bf16",
+              "group": [
+                128,
+                128
+              ],
+              "static": true
+            }
+          }
+        },
+        "o_proj": {
+          "a": {
+            "dtype": "e4m3",
+            "scale": {
+              "dtype": "fp32",
+              "group": [
+                1,
+                128
+              ],
+              "static": false
+            }
+          },
+          "b": {
+            "dtype": "e4m3",
+            "scale": {
+              "dtype": "bf16",
+              "group": [
+                128,
+                128
+              ],
+              "static": true
+            }
+          }
+        },
+        "q_proj": {
+          "a": {
+            "dtype": "e4m3",
+            "scale": {
+              "dtype": "fp32",
+              "group": [
+                1,
+                128
+              ],
+              "static": false
+            }
+          },
+          "b": {
+            "dtype": "e4m3",
+            "scale": {
+              "dtype": "bf16",
+              "group": [
+                128,
+                128
+              ],
+              "static": true
+            }
+          }
+        },
+        "v_proj": {
+          "a": {
+            "dtype": "e4m3",
+            "scale": {
+              "dtype": "fp32",
+              "group": [
+                1,
+                128
+              ],
+              "static": false
+            }
+          },
+          "b": {
+            "dtype": "e4m3",
+            "scale": {
+              "dtype": "bf16",
+              "group": [
+                128,
+                128
+              ],
+              "static": true
+            }
+          }
+        }
+      },
+      "q_heads": 32,
+      "qk_norm": true,
+      "rope_dim": 64,
+      "rope_theta": 10000000,
+      "batch": [
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 1,
+              "ctx": 1024
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 1,
+              "ctx": 4096
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 1,
+              "ctx": 16384
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 1,
+              "ctx": 65536
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 1,
+              "ctx": 131072
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 4,
+              "q": 1,
+              "ctx": 1024
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 4,
+              "q": 1,
+              "ctx": 4096
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 4,
+              "q": 1,
+              "ctx": 16384
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 4,
+              "q": 1,
+              "ctx": 65536
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 4,
+              "q": 1,
+              "ctx": 131072
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 16,
+              "q": 1,
+              "ctx": 1024
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 16,
+              "q": 1,
+              "ctx": 4096
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 16,
+              "q": 1,
+              "ctx": 16384
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 16,
+              "q": 1,
+              "ctx": 65536
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 16,
+              "q": 1,
+              "ctx": 131072
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 64,
+              "q": 1,
+              "ctx": 1024
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 64,
+              "q": 1,
+              "ctx": 4096
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 64,
+              "q": 1,
+              "ctx": 16384
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 64,
+              "q": 1,
+              "ctx": 65536
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 64,
+              "q": 1,
+              "ctx": 131072
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 256,
+              "q": 1,
+              "ctx": 1024
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 256,
+              "q": 1,
+              "ctx": 4096
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 256,
+              "q": 1,
+              "ctx": 16384
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 256,
+              "q": 1,
+              "ctx": 65536
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 256,
+              "q": 1,
+              "ctx": 131072
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 1024,
+              "ctx": 0
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 4096,
+              "ctx": 0
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 16384,
+              "ctx": 0
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 32768,
+              "ctx": 0
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 8192,
+              "ctx": 8192
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 8192,
+              "ctx": 32768
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 8192,
+              "ctx": 131072
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 8192,
+              "ctx": 8192
+            },
+            {
+              "count": 64,
+              "q": 1,
+              "ctx": 8192
+            }
+          ]
+        }
+      ],
+      "parallel": {
+        "tp": 2
+      }
+    },
+    "sources": [
+      "Qwen/Qwen3.5-397B-A17B-FP8/mtp.layers.0.self_attn",
+      "Qwen/Qwen3.5-397B-A17B-FP8/self_attn"
+    ]
+  },
+  {
+    "type": "gqa",
+    "args": {
+      "gate": true,
+      "head_dim": 256,
+      "hidden": 4096,
+      "kv_cache_dtype": "fp8",
+      "kv_heads": 2,
+      "mrope_section": [
+        11,
+        11,
+        10
+      ],
+      "proj": {
+        "k_proj": {
+          "a": {
+            "dtype": "e4m3",
+            "scale": {
+              "dtype": "fp32",
+              "group": [
+                1,
+                128
+              ],
+              "static": false
+            }
+          },
+          "b": {
+            "dtype": "e4m3",
+            "scale": {
+              "dtype": "bf16",
+              "group": [
+                128,
+                128
+              ],
+              "static": true
+            }
+          }
+        },
+        "o_proj": {
+          "a": {
+            "dtype": "e4m3",
+            "scale": {
+              "dtype": "fp32",
+              "group": [
+                1,
+                128
+              ],
+              "static": false
+            }
+          },
+          "b": {
+            "dtype": "e4m3",
+            "scale": {
+              "dtype": "bf16",
+              "group": [
+                128,
+                128
+              ],
+              "static": true
+            }
+          }
+        },
+        "q_proj": {
+          "a": {
+            "dtype": "e4m3",
+            "scale": {
+              "dtype": "fp32",
+              "group": [
+                1,
+                128
+              ],
+              "static": false
+            }
+          },
+          "b": {
+            "dtype": "e4m3",
+            "scale": {
+              "dtype": "bf16",
+              "group": [
+                128,
+                128
+              ],
+              "static": true
+            }
+          }
+        },
+        "v_proj": {
+          "a": {
+            "dtype": "e4m3",
+            "scale": {
+              "dtype": "fp32",
+              "group": [
+                1,
+                128
+              ],
+              "static": false
+            }
+          },
+          "b": {
+            "dtype": "e4m3",
+            "scale": {
+              "dtype": "bf16",
+              "group": [
+                128,
+                128
+              ],
+              "static": true
+            }
+          }
+        }
+      },
+      "q_heads": 32,
+      "qk_norm": true,
+      "rope_dim": 64,
+      "rope_theta": 10000000,
+      "batch": [
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 1,
+              "ctx": 1024
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 1,
+              "ctx": 4096
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 1,
+              "ctx": 16384
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 1,
+              "ctx": 65536
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 1,
+              "ctx": 131072
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 4,
+              "q": 1,
+              "ctx": 1024
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 4,
+              "q": 1,
+              "ctx": 4096
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 4,
+              "q": 1,
+              "ctx": 16384
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 4,
+              "q": 1,
+              "ctx": 65536
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 4,
+              "q": 1,
+              "ctx": 131072
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 16,
+              "q": 1,
+              "ctx": 1024
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 16,
+              "q": 1,
+              "ctx": 4096
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 16,
+              "q": 1,
+              "ctx": 16384
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 16,
+              "q": 1,
+              "ctx": 65536
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 16,
+              "q": 1,
+              "ctx": 131072
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 64,
+              "q": 1,
+              "ctx": 1024
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 64,
+              "q": 1,
+              "ctx": 4096
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 64,
+              "q": 1,
+              "ctx": 16384
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 64,
+              "q": 1,
+              "ctx": 65536
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 64,
+              "q": 1,
+              "ctx": 131072
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 256,
+              "q": 1,
+              "ctx": 1024
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 256,
+              "q": 1,
+              "ctx": 4096
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 256,
+              "q": 1,
+              "ctx": 16384
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 256,
+              "q": 1,
+              "ctx": 65536
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 256,
+              "q": 1,
+              "ctx": 131072
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 1024,
+              "ctx": 0
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 4096,
+              "ctx": 0
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 16384,
+              "ctx": 0
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 32768,
+              "ctx": 0
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 8192,
+              "ctx": 8192
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 8192,
+              "ctx": 32768
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 8192,
+              "ctx": 131072
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 8192,
+              "ctx": 8192
+            },
+            {
+              "count": 64,
+              "q": 1,
+              "ctx": 8192
+            }
+          ]
+        }
+      ],
+      "parallel": {
+        "tp": 4
+      }
+    },
+    "sources": [
+      "Qwen/Qwen3.5-397B-A17B-FP8/mtp.layers.0.self_attn",
+      "Qwen/Qwen3.5-397B-A17B-FP8/self_attn"
+    ]
+  },
+  {
+    "type": "gqa",
+    "args": {
+      "gate": true,
+      "head_dim": 256,
+      "hidden": 4096,
+      "kv_cache_dtype": "fp8",
+      "kv_heads": 2,
+      "mrope_section": [
+        11,
+        11,
+        10
+      ],
+      "proj": {
+        "k_proj": {
+          "a": {
+            "dtype": "e4m3",
+            "scale": {
+              "dtype": "fp32",
+              "group": [
+                1,
+                128
+              ],
+              "static": false
+            }
+          },
+          "b": {
+            "dtype": "e4m3",
+            "scale": {
+              "dtype": "bf16",
+              "group": [
+                128,
+                128
+              ],
+              "static": true
+            }
+          }
+        },
+        "o_proj": {
+          "a": {
+            "dtype": "e4m3",
+            "scale": {
+              "dtype": "fp32",
+              "group": [
+                1,
+                128
+              ],
+              "static": false
+            }
+          },
+          "b": {
+            "dtype": "e4m3",
+            "scale": {
+              "dtype": "bf16",
+              "group": [
+                128,
+                128
+              ],
+              "static": true
+            }
+          }
+        },
+        "q_proj": {
+          "a": {
+            "dtype": "e4m3",
+            "scale": {
+              "dtype": "fp32",
+              "group": [
+                1,
+                128
+              ],
+              "static": false
+            }
+          },
+          "b": {
+            "dtype": "e4m3",
+            "scale": {
+              "dtype": "bf16",
+              "group": [
+                128,
+                128
+              ],
+              "static": true
+            }
+          }
+        },
+        "v_proj": {
+          "a": {
+            "dtype": "e4m3",
+            "scale": {
+              "dtype": "fp32",
+              "group": [
+                1,
+                128
+              ],
+              "static": false
+            }
+          },
+          "b": {
+            "dtype": "e4m3",
+            "scale": {
+              "dtype": "bf16",
+              "group": [
+                128,
+                128
+              ],
+              "static": true
+            }
+          }
+        }
+      },
+      "q_heads": 32,
+      "qk_norm": true,
+      "rope_dim": 64,
+      "rope_theta": 10000000,
+      "batch": [
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 1,
+              "ctx": 1024
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 1,
+              "ctx": 4096
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 1,
+              "ctx": 16384
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 1,
+              "ctx": 65536
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 1,
+              "ctx": 131072
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 4,
+              "q": 1,
+              "ctx": 1024
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 4,
+              "q": 1,
+              "ctx": 4096
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 4,
+              "q": 1,
+              "ctx": 16384
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 4,
+              "q": 1,
+              "ctx": 65536
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 4,
+              "q": 1,
+              "ctx": 131072
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 16,
+              "q": 1,
+              "ctx": 1024
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 16,
+              "q": 1,
+              "ctx": 4096
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 16,
+              "q": 1,
+              "ctx": 16384
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 16,
+              "q": 1,
+              "ctx": 65536
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 16,
+              "q": 1,
+              "ctx": 131072
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 64,
+              "q": 1,
+              "ctx": 1024
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 64,
+              "q": 1,
+              "ctx": 4096
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 64,
+              "q": 1,
+              "ctx": 16384
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 64,
+              "q": 1,
+              "ctx": 65536
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 64,
+              "q": 1,
+              "ctx": 131072
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 256,
+              "q": 1,
+              "ctx": 1024
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 256,
+              "q": 1,
+              "ctx": 4096
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 256,
+              "q": 1,
+              "ctx": 16384
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 256,
+              "q": 1,
+              "ctx": 65536
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 256,
+              "q": 1,
+              "ctx": 131072
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 1024,
+              "ctx": 0
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 4096,
+              "ctx": 0
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 16384,
+              "ctx": 0
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 32768,
+              "ctx": 0
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 8192,
+              "ctx": 8192
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 8192,
+              "ctx": 32768
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 8192,
+              "ctx": 131072
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 8192,
+              "ctx": 8192
+            },
+            {
+              "count": 64,
+              "q": 1,
+              "ctx": 8192
+            }
+          ]
+        }
+      ],
+      "parallel": {
+        "tp": 8
+      }
+    },
+    "sources": [
+      "Qwen/Qwen3.5-397B-A17B-FP8/mtp.layers.0.self_attn",
+      "Qwen/Qwen3.5-397B-A17B-FP8/self_attn"
+    ]
+  },
+  {
+    "type": "gqa",
+    "args": {
+      "gate": true,
+      "head_dim": 256,
+      "hidden": 4096,
+      "kv_cache_dtype": "fp8",
+      "kv_heads": 2,
+      "mrope_section": [
+        11,
+        11,
+        10
+      ],
+      "proj": {
+        "k_proj": {
+          "a": {
+            "dtype": "e4m3",
+            "scale": {
+              "dtype": "fp32",
+              "group": [
+                1,
+                128
+              ],
+              "static": false
+            }
+          },
+          "b": {
+            "dtype": "e4m3",
+            "scale": {
+              "dtype": "bf16",
+              "group": [
+                128,
+                128
+              ],
+              "static": true
+            }
+          }
+        },
+        "o_proj": {
+          "a": {
+            "dtype": "e4m3",
+            "scale": {
+              "dtype": "fp32",
+              "group": [
+                1,
+                128
+              ],
+              "static": false
+            }
+          },
+          "b": {
+            "dtype": "e4m3",
+            "scale": {
+              "dtype": "bf16",
+              "group": [
+                128,
+                128
+              ],
+              "static": true
+            }
+          }
+        },
+        "q_proj": {
+          "a": {
+            "dtype": "e4m3",
+            "scale": {
+              "dtype": "fp32",
+              "group": [
+                1,
+                128
+              ],
+              "static": false
+            }
+          },
+          "b": {
+            "dtype": "e4m3",
+            "scale": {
+              "dtype": "bf16",
+              "group": [
+                128,
+                128
+              ],
+              "static": true
+            }
+          }
+        },
+        "v_proj": {
+          "a": {
+            "dtype": "e4m3",
+            "scale": {
+              "dtype": "fp32",
+              "group": [
+                1,
+                128
+              ],
+              "static": false
+            }
+          },
+          "b": {
+            "dtype": "e4m3",
+            "scale": {
+              "dtype": "bf16",
+              "group": [
+                128,
+                128
+              ],
+              "static": true
+            }
+          }
+        }
+      },
+      "q_heads": 32,
+      "qk_norm": true,
+      "rope_dim": 64,
+      "rope_theta": 10000000,
+      "batch": [
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 1,
+              "ctx": 1024
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 1,
+              "ctx": 4096
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 1,
+              "ctx": 16384
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 1,
+              "ctx": 65536
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 1,
+              "ctx": 131072
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 4,
+              "q": 1,
+              "ctx": 1024
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 4,
+              "q": 1,
+              "ctx": 4096
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 4,
+              "q": 1,
+              "ctx": 16384
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 4,
+              "q": 1,
+              "ctx": 65536
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 4,
+              "q": 1,
+              "ctx": 131072
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 16,
+              "q": 1,
+              "ctx": 1024
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 16,
+              "q": 1,
+              "ctx": 4096
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 16,
+              "q": 1,
+              "ctx": 16384
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 16,
+              "q": 1,
+              "ctx": 65536
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 16,
+              "q": 1,
+              "ctx": 131072
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 64,
+              "q": 1,
+              "ctx": 1024
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 64,
+              "q": 1,
+              "ctx": 4096
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 64,
+              "q": 1,
+              "ctx": 16384
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 64,
+              "q": 1,
+              "ctx": 65536
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 64,
+              "q": 1,
+              "ctx": 131072
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 256,
+              "q": 1,
+              "ctx": 1024
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 256,
+              "q": 1,
+              "ctx": 4096
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 256,
+              "q": 1,
+              "ctx": 16384
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 256,
+              "q": 1,
+              "ctx": 65536
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 256,
+              "q": 1,
+              "ctx": 131072
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 1024,
+              "ctx": 0
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 4096,
+              "ctx": 0
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 16384,
+              "ctx": 0
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 32768,
+              "ctx": 0
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 8192,
+              "ctx": 8192
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 8192,
+              "ctx": 32768
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 8192,
+              "ctx": 131072
+            }
+          ]
+        },
+        {
+          "groups": [
+            {
+              "count": 1,
+              "q": 8192,
+              "ctx": 8192
+            },
+            {
+              "count": 64,
+              "q": 1,
+              "ctx": 8192
+            }
+          ]
+        }
+      ],
+      "parallel": {
+        "dp": 4
+      }
+    },
+    "sources": [
+      "Qwen/Qwen3.5-397B-A17B-FP8/mtp.layers.0.self_attn",
+      "Qwen/Qwen3.5-397B-A17B-FP8/self_attn"
     ]
   }
 ]

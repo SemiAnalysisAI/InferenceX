@@ -124,7 +124,7 @@ class MlaArgs:
     gate (when gate) -> o_proj.
 
     rope false: NoPE; the rope_dim part is still cached and used, never rotated.
-    kv_cache_dtype: vLLM's --kv-cache-dtype (auto = the model dtype).
+    kv_cache_dtype: the format the latent cache holds (bf16, or fp8: e4m3 with no scale).
     """
     hidden: int
     heads: int
@@ -138,7 +138,7 @@ class MlaArgs:
     rope_theta: float | None = None
     rope_scaling: dict | None = None
     gate: bool = False
-    kv_cache_dtype: str = "auto"
+    kv_cache_dtype: str = "bf16"
     proj: dict | None = None
 
     def __post_init__(self):
@@ -151,7 +151,7 @@ class MlaArgs:
             _check_rope_scaling(self.rope_scaling)
         elif self.rope_theta is not None or self.rope_scaling is not None:
             raise ValueError("rope_theta / rope_scaling need rope")
-        _choice(self.kv_cache_dtype, "kv_cache_dtype", {"auto", "bf16", "fp8"})
+        _choice(self.kv_cache_dtype, "kv_cache_dtype", {"bf16", "fp8"})
         _check_proj(self.proj or {}, MLA_PROJ if self.gate else MLA_PROJ[:-1])
         _check_batch(self.batch)
 
@@ -171,7 +171,7 @@ class MlaDsaArgs:
     pre-filled) -> MQA over the top-k tokens (dense MHA prefill where the backend picks
     it for short sequences) -> x W_UV -> o_proj.
 
-    kv_cache_dtype: vLLM's --kv-cache-dtype; fp8_ds_mla is the fp8 latent with per-128
+    kv_cache_dtype: the format the latent cache holds; fp8_ds_mla is the fp8 latent with per-128
     scales and a bf16 rope part.
     """
     hidden: int
@@ -188,7 +188,7 @@ class MlaDsaArgs:
     batch: dict
     indexer: str = "own"
     rope_scaling: dict | None = None
-    kv_cache_dtype: str = "auto"
+    kv_cache_dtype: str = "bf16"
     selection: str = "natural"
     proj: dict | None = None
 
@@ -199,7 +199,7 @@ class MlaDsaArgs:
         _number(self.rope_theta, "rope_theta")
         _check_rope_scaling(self.rope_scaling)
         _choice(self.indexer, "indexer", {"own", "reuse"})
-        _choice(self.kv_cache_dtype, "kv_cache_dtype", {"auto", "bf16", "fp8", "fp8_ds_mla"})
+        _choice(self.kv_cache_dtype, "kv_cache_dtype", {"bf16", "fp8", "fp8_ds_mla"})
         _choice(self.selection, "selection", SELECTIONS)
         _check_proj(self.proj or {}, MLA_DSA_PROJ if self.indexer == "own" else MLA_DSA_PROJ[:5])
         _check_batch(self.batch)
@@ -230,7 +230,9 @@ class Dsv4AttnArgs:
     0 (window only), 1 / 2 V4.1; compressor overlap/pos-emb/gate follow the ratio.
     source false: reads another layer's pre-filled compressed cache, no compressor.
     rope_theta: window-only layers; compress_rope_theta (+ rope_scaling): compressed ones.
-    index_cache_dtype: the indexer K cache (vLLM indexer_kv_dtype).
+    kv_cache_dtype: the latent caches' format: fp8 (the model's packed record: e4m3 NoPE dims with a
+    power-of-two scale per 64, bf16 RoPE dims) or bf16.
+    index_cache_dtype: the format of the indexer K cache.
     """
     hidden: int
     heads: int
@@ -250,7 +252,7 @@ class Dsv4AttnArgs:
     rope_theta: float = 10000.0
     compress_rope_theta: float | None = None
     rope_scaling: dict | None = None
-    kv_cache_dtype: str = "auto"
+    kv_cache_dtype: str = "fp8"
     index_cache_dtype: str | None = None
     selection: str = "natural"
     proj: dict | None = None
@@ -283,7 +285,7 @@ class Dsv4AttnArgs:
             _check_rope_scaling(self.rope_scaling)
         elif self.compress_rope_theta is not None or self.rope_scaling is not None:
             raise ValueError("compress_rope_theta / rope_scaling need compress_ratio > 0")
-        _choice(self.kv_cache_dtype, "kv_cache_dtype", {"auto", "bf16", "fp8", "fp8_ds_mla"})
+        _choice(self.kv_cache_dtype, "kv_cache_dtype", {"bf16", "fp8", "fp8_ds_mla"})
         _choice(self.selection, "selection", SELECTIONS)
         _check_proj(self.proj or {}, DSV4_PROJ)
         _check_batch(self.batch)
@@ -311,7 +313,7 @@ class GqaArgs:
     mrope_section: list | None = None
     qk_norm: bool = False
     gate: bool = False
-    kv_cache_dtype: str = "auto"
+    kv_cache_dtype: str = "bf16"
     proj: dict | None = None
 
     def __post_init__(self):
@@ -325,7 +327,7 @@ class GqaArgs:
         _check_mrope(self.mrope_section, self.rope_dim)
         _bool(self.qk_norm, "qk_norm")
         _bool(self.gate, "gate")
-        _choice(self.kv_cache_dtype, "kv_cache_dtype", {"auto", "bf16", "fp8"})
+        _choice(self.kv_cache_dtype, "kv_cache_dtype", {"bf16", "fp8"})
         _check_proj(self.proj or {}, GQA_PROJ)
         _check_batch(self.batch)
 

@@ -33,7 +33,7 @@ def measure(op: Op, runnable: RunnableOp, flush) -> dict:
         time.sleep(min(busy_s * _COOLDOWN_RATIO, _COOLDOWN_MAX_S))
 
     info = dict(runnable.info)
-    metrics = {"latency_us": median_us, "cuda_graph": bool(info.pop("cuda_graph", False)), "telemetry": telem}
+    metrics = {"latency_us": median_us, "cuda_graph": bool(info.pop("graph", False)), "telemetry": telem}
     if info:
         metrics["backend_meta"] = info
     prof = profiling.profile_op(fn)

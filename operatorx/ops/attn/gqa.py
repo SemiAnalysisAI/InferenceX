@@ -42,7 +42,7 @@ def inputs(args: dict, device: str = "cpu") -> dict:
 
 
 def _cache_dtype(args: dict) -> str:
-    return {"auto": "bf16", "bf16": "bf16", "fp8": "e4m3"}[args.get("kv_cache_dtype", "auto")]
+    return {"bf16": "bf16", "fp8": "e4m3"}[args.get("kv_cache_dtype", "bf16")]
 
 
 def data(args: dict, device: str = "cpu") -> dict:

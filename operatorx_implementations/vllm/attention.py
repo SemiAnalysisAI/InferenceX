@@ -31,7 +31,7 @@ _MAX_SEQS = 1024
 _KV_FRACTION = float(os.environ.get("OPERATORX_ATTN_KV_FRACTION", "0.5"))  # of device memory
 # startup headroom check only; the KV cache is sized by _KV_FRACTION
 _GPU_UTIL = float(os.environ.get("OPERATORX_ATTN_GPU_UTIL", "0.6"))
-_KV_DTYPES = {"auto": "auto", "bf16": "bfloat16", "fp8": "fp8", "fp8_ds_mla": "fp8_ds_mla"}
+_KV_DTYPES = {"bf16": "bfloat16", "fp8": "fp8", "fp8_ds_mla": "fp8_ds_mla"}
 
 
 @dataclass
