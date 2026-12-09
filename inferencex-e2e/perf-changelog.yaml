@@ -14179,4 +14179,5 @@
     - agentic-coding
   description:
     - "Move the DSV4.1-Flash MI355X SGLang AgentX points to the 20261208 ROCm nightly. The recipe uses enable-amd-monokernel, attn-dp-size and engram-config, as SGLang 1.0 requires."
+    - "Enable the four DSpark draft-step switches (SGLANG_OPT_DSV41_DSPARK_PREPARE_INPUTS_ONCE, MID_FOLD, POST_FOLD, SKIP_PREFILLED_INPUTS) on the non-DP TP2 and TP4 points."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5479
