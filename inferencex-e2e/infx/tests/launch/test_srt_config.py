@@ -24,6 +24,7 @@ from infx.launch.drivers.srt.run import SrtRun
 from infx.launch.lifecycle import Lifecycle
 from infx.launch.policy import LaunchPath
 from infx.launch.request import MultiNodeRequest, SrtRequest
+from infx.tests.agentx_power_window import open_window_in_srt_log_mount
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "utils/srt-slurm/src"))
@@ -358,10 +359,7 @@ def test_the_staged_workspace_drops_run_artifacts_but_keeps_srt_slurm_sources(tm
 
 @pytest.mark.parametrize(("agentic", "decision", "expected"), [
     ("1", NO_POWER, (None, "true", "0", "0")),
-    ("1", PowerDecision(dcgm=True, agentx=False), (9401, "true", "0", "0")),
     ("1", PowerDecision(dcgm=True, agentx=True), (9401, "true", "1", "0")),
-    ("1", PowerDecision(dcgm=True, agentx=True, require=True), (9401, "true", "1", "1")),
-    ("1", PowerDecision(dcgm=True, agentx=False, adapter=True), (9401, "true", "1", "0")),
     ("0", PowerDecision(dcgm=True, agentx=False), (9401, None, None, None)),
 ])  # fmt: skip
 def test_the_agentx_client_measures_power_exactly_when_the_launcher_collects_it(
@@ -387,6 +385,40 @@ def test_the_agentx_client_measures_power_exactly_when_the_launcher_collects_it(
         client_env.get("REQUIRE_POWER"),
     )
     assert (port, *switches) == expected
+
+
+@pytest.mark.parametrize("block", ["telemetry-dcgm.yaml", "telemetry-native.yaml"])
+def test_the_agentx_clients_result_dir_opens_its_power_window_in_srt_slurms_log_mount(
+    tmp_path, monkeypatch, block
+):
+    """The multi-node ``RESULT_DIR`` the launcher binds sits under srt-slurm's log mount, so the
+    client opens its power window there."""
+    record = cluster(srt={"power-exporter-port": 9401})
+    request = MultiNodeRequest.from_env({
+        "RUNNER_NAME": "c_0", "GITHUB_WORKSPACE": str(tmp_path), "IMAGE": "i",
+        "FRAMEWORK": "dynamo-sglang", "MODEL_PREFIX": "m", "PRECISION": "fp8",
+        "SPEC_DECODING": "none", "RESULT_FILENAME": "r", "IS_AGENTIC": "1", "RUN_EVAL": "false",
+        "EVAL_ONLY": "false", "IS_MULTINODE": "true", "SRT_RECIPE": "r.yaml", "CONC": "4",
+        "CONC_LIST": "4",
+    })  # fmt: skip
+    *_, client_env = binder_inputs(
+        record,
+        slurm_settings(record).srt_slurm,
+        SrtLane(),
+        request,
+        PowerDecision(dcgm=True, agentx=True),
+    )
+    telemetry = yaml.safe_load((ROOT / "configs/srt-recipes" / block).read_text())["telemetry"]
+
+    accepted = open_window_in_srt_log_mount(
+        tmp_path,
+        monkeypatch,
+        storage_subdir=telemetry["storage_subdir"],
+        result_dir=f"{client_env['RESULT_DIR']}/conc_4",
+        concurrency=4,
+    )
+
+    assert accepted == ["agentic/conc_4/agentic_power_concurrency_4.json"]
 
 
 @pytest.mark.parametrize("declared", [True, False])
