@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from infx.results.power.multinode import ROLE_METRIC_KEYS, WHOLE_METRIC_KEYS
-from test_aggregate_power_multinode import PRODUCER_SHA, build_package
+from test_aggregate_power_multinode import PRODUCER_SHA, _rewrite_samples, build_package
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 MODULE_COMMAND = [sys.executable, "-m", "infx.results.fixed_sequence"]
@@ -206,6 +206,17 @@ def multinode_env_vars(base_env_vars):
         "PREFILL_HARDWARE": "gb200",
         "DECODE_HARDWARE": "h100",
     }
+
+
+def _plan_aggregate_role(pkg, **manifest_fields):
+    """Relabel every planned GPU in the package's manifest as one aggregate worker."""
+    manifest_path = pkg.power_dir / 'manifest.json'
+    manifest = {**json.loads(manifest_path.read_text()), **manifest_fields}
+    for device in manifest['expected_devices']:
+        for assignment in device['assignments']:
+            assignment.update(worker_role='agg', het_group=None)
+    manifest_path.write_text(json.dumps(manifest))
+    return manifest
 
 
 def run_script(tmp_path, env, benchmark_result, result_filename="benchmark_result"):
@@ -743,7 +754,7 @@ def test_single_node_result_publishes_no_power(tmp_path, single_node_env_vars, r
     aggregate = json.loads((tmp_path / "agg_benchmark_result.json").read_text())
     power_fields = {
         "power_valid", "power_metric_schema_version", "power_invalid_reasons", "power_audit",
-        *WHOLE_METRIC_KEYS,
+        "power_missing", *WHOLE_METRIC_KEYS,
     }
     assert power_fields.isdisjoint(aggregate)
     assert not list(tmp_path.glob("power_validation_*"))
@@ -793,10 +804,109 @@ class TestMultinodePower:
         assert agg["decode_gpu_energy_j"] == 36000.0
         assert agg["prefill_avg_power_w"] == 400.0
         assert agg["decode_avg_power_w"] == 300.0
+        assert "power_missing" not in agg
         assert (tmp_path / "power_validation_benchmark_result.json").is_file()
 
-    def test_missing_package_is_best_effort(self, tmp_path, power_env):
-        result = run_script(tmp_path, power_env, self._bench_without_package())
+    def test_manifest_counts_set_per_gpu_denominators_when_env_disagrees(
+        self, tmp_path, power_env
+    ):
+        benchmark_result = self._build(tmp_path)
+
+        result = run_script(tmp_path, {**power_env, "PREFILL_GPUS": "4"}, benchmark_result)
+
+        assert result.returncode == 0, f"Script failed: {result.stderr}"
+        agg = json.loads((tmp_path / "agg_benchmark_result.json").read_text())
+        assert agg["power_valid"] == 1
+        assert (agg["num_prefill_gpu"], agg["num_decode_gpu"]) == (2, 2)
+        assert agg["tput_per_gpu"] == 15000.5 / 4
+        assert agg["input_tput_per_gpu"] == 3000.5 / 2
+        assert agg["avg_total_gpu_power_w"] / 4 == agg["avg_power_w"] == 350.0
+        assert agg["power_audit"]["warnings"] == ["topology_env_mismatch_warning"]
+        sidecar = json.loads((tmp_path / "power_validation_benchmark_result.json").read_text())
+        assert agg["power_audit"]["warning_details"] == sidecar["warning_details"]
+
+    def test_manifest_counts_hold_on_a_point_whose_samples_break(self, tmp_path, power_env):
+        pkg = build_package(tmp_path, bench_extra=self.BENCH_EXTRA)
+        _rewrite_samples(
+            pkg,
+            lambda body: [
+                row
+                for row in body
+                if not (row[3] == "node-p" and row[4] == "0" and 20 <= int(row[2]) <= 24)
+            ],
+        )
+
+        run_script(
+            tmp_path, {**power_env, "PREFILL_GPUS": "4"}, json.loads(pkg.original_result.read_text())
+        )
+
+        agg = json.loads((tmp_path / "agg_benchmark_result.json").read_text())
+        sidecar = json.loads((tmp_path / "power_validation_benchmark_result.json").read_text())
+        assert "package_recompute_invalid" in agg["power_invalid_reasons"]
+        assert any("sample_gap_exceeded" in failure for failure in sidecar["failures"])
+        assert (agg["num_prefill_gpu"], agg["num_decode_gpu"]) == (2, 2)
+
+    @pytest.mark.parametrize(
+        "case",
+        [
+            "unpinned_producer",
+            "other_roles_planned",
+            "unsampled_planned_gpu",
+            "malformed_window",
+            "other_runs_result",
+            "unbound_point",
+            "unparseable",
+        ],
+    )
+    def test_env_counts_stand_when_manifest_is_not_applied(self, tmp_path, power_env, case):
+        env = {**power_env, "PREFILL_GPUS": "4"}
+        pkg = build_package(tmp_path, bench_extra=self.BENCH_EXTRA)
+        benchmark = json.loads(pkg.original_result.read_text())
+        if case == "unpinned_producer":
+            del env["POWER_PRODUCER_SHA"]
+        elif case == "other_roles_planned":
+            _plan_aggregate_role(pkg)
+        elif case == "unsampled_planned_gpu":
+            manifest = json.loads((pkg.power_dir / "manifest.json").read_text())
+            extra = {**manifest["expected_devices"][0], "gpu_index": 7}
+            manifest["expected_devices"].append(extra)
+            (pkg.power_dir / "manifest.json").write_text(json.dumps(manifest))
+        elif case == "malformed_window":
+            manifest = json.loads((pkg.power_dir / "manifest.json").read_text())
+            manifest["expected_windows"][0]["concurrency"] = 0
+            (pkg.power_dir / "manifest.json").write_text(json.dumps(manifest))
+        elif case == "other_runs_result":
+            benchmark["model_id"] = "other/model"
+        elif case == "unbound_point":
+            for window in pkg.windows_dir.iterdir():
+                window.unlink()
+        else:
+            (pkg.power_dir / "manifest.json").write_text("[" * 100_000 + "]" * 100_000)
+
+        run_script(tmp_path, env, benchmark)
+
+        agg = json.loads((tmp_path / "agg_benchmark_result.json").read_text())
+        assert agg["power_valid"] == 0
+        assert (agg["num_prefill_gpu"], agg["num_decode_gpu"]) == (4, 2)
+        assert agg["tput_per_gpu"] == 15000.5 / 6
+
+    @pytest.mark.parametrize(("skipped", "empty_package", "missing"), [
+        (None, False, "power_artifacts_missing"),
+        ("dedicated_discovery", False, "dedicated_discovery"),
+        (None, True, "manifest_missing"),
+    ])  # fmt: skip
+    def test_missing_package_is_best_effort_and_says_why(
+        self, tmp_path, power_env, skipped, empty_package, missing
+    ):
+        if skipped:
+            launcher = {"power": {"dcgm": False, "agentx": False, "skipped_reason": skipped}}
+            (tmp_path / "job_event.json").write_text(json.dumps(launcher))
+        if empty_package:
+            (tmp_path / "LOGS" / "power").mkdir(parents=True)
+        summary = tmp_path / "summary.md"
+        env = {**power_env, "GITHUB_STEP_SUMMARY": str(summary)}
+
+        result = run_script(tmp_path, env, self._bench_without_package())
 
         assert result.returncode == 0, f"Script failed: {result.stderr}"
         agg = json.loads((tmp_path / "agg_benchmark_result.json").read_text())
@@ -805,6 +915,9 @@ class TestMultinodePower:
         for key in WHOLE_METRIC_KEYS + ROLE_METRIC_KEYS:
             assert key not in agg
         assert (tmp_path / "power_validation_benchmark_result.json").is_file()
+        assert agg["power_missing"] == missing
+        assert agg["require_power"] is False
+        assert summary.read_text() == f"- `agg_benchmark_result.json`: power_missing `{missing}`\n"
 
     def test_missing_package_fails_in_strict_mode(self, tmp_path, power_env):
         env = {**power_env, "REQUIRE_POWER": "1"}
@@ -813,6 +926,7 @@ class TestMultinodePower:
 
         assert result.returncode != 0
         assert (tmp_path / "power_validation_benchmark_result.json").is_file()
+        assert json.loads((tmp_path / "agg_benchmark_result.json").read_text())["require_power"] is True
 
     def test_invalid_package_withholds_metrics(self, tmp_path, power_env):
         benchmark_result = self._build(tmp_path, publication_valid=False)
@@ -828,6 +942,7 @@ class TestMultinodePower:
             (tmp_path / "power_validation_benchmark_result.json").read_text()
         )
         assert "producer_verdict_mismatch" in validation["reasons"]
+        assert "power_missing" not in agg
 
     def test_strict_mode_passes_on_valid_package(self, tmp_path, power_env):
         benchmark_result = self._build(tmp_path)
@@ -895,12 +1010,7 @@ def test_native_aggregate_role_through_result_processor(
 ):
     pkg = build_package(tmp_path, bench_extra=TestMultinodePower.BENCH_EXTRA)
     manifest_path = pkg.power_dir / 'manifest.json'
-    manifest = json.loads(manifest_path.read_text())
-    manifest.update(provenance)
-    for device in manifest['expected_devices']:
-        for assignment in device['assignments']:
-            assignment.update(worker_role='agg', het_group=None)
-    manifest_path.write_text(json.dumps(manifest))
+    manifest = _plan_aggregate_role(pkg, **provenance)
     env = {**(multinode_env_vars if multinode else single_node_env_vars),
            'DISAGG': 'false', 'PREFILL_GPUS': '0',
            'DECODE_GPUS': '0', 'AGGREGATE_GPUS': '4', 'POWER_PRODUCER_SHA': PRODUCER_SHA,
@@ -928,6 +1038,21 @@ def test_native_aggregate_role_through_result_processor(
     invalid = json.loads((tmp_path / 'agg_benchmark_result.json').read_text())
     assert invalid['power_valid'] == 0
     assert 'avg_power_w' not in invalid
+
+
+def test_single_node_gpu_count_must_match_the_manifest(tmp_path, single_node_env_vars):
+    pkg = build_package(tmp_path, bench_extra=TestMultinodePower.BENCH_EXTRA)
+    _plan_aggregate_role(pkg)
+    env = {**single_node_env_vars, 'DISAGG': 'false', 'POWER_PRODUCER_SHA': PRODUCER_SHA,
+           'POWER_ARTIFACT_DIR': str(pkg.power_dir), 'REQUIRE_POWER': '1'}
+
+    result = run_script(tmp_path, env, json.loads(pkg.original_result.read_text()))
+
+    assert result.returncode == 1
+    aggregate = json.loads((tmp_path / 'agg_benchmark_result.json').read_text())
+    assert aggregate['power_valid'] == 0
+    assert 'avg_power_w' not in aggregate
+    assert 'topology_row_mismatch' in aggregate['power_invalid_reasons']
 
 
 @pytest.mark.parametrize('conc_token,rate_suffix', [
@@ -1116,18 +1241,13 @@ def test_multinode_batch_rejects_unknown_point_filename(
     assert any('filename lacks' in point.get('error', '') for point in receipt['points'])
 
 
-@pytest.mark.parametrize("collector", ["shared", "h200-dcgm"])
 @pytest.mark.parametrize("result_python", [None, "", sys.executable])
 def test_agentic_collector_preserves_archive_when_result_python_is_missing(
-    tmp_path: Path, monkeypatch, capfd, result_python: str | None, collector: str
+    tmp_path: Path, monkeypatch, capfd, result_python: str | None
 ) -> None:
     import tarfile
 
-    from infx.launch.artifacts import (
-        bundle_server_logs,
-        collect_agentic_power_results,
-        validate_agentic_power,
-    )
+    from infx.launch.artifacts import bundle_server_logs, collect_agentic_power_results
     from infx.launch.backends.base import JobState, JobStatus
 
     pkg = build_package(tmp_path)
@@ -1163,24 +1283,16 @@ def test_agentic_collector_preserves_archive_when_result_python_is_missing(
         ambient_python.write_text("#!/bin/sh\nexit 73\n")
         ambient_python.chmod(0o755)
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
-    if collector == "shared":
-        completed = JobStatus(JobState.SUCCEEDED, "COMPLETED|0:0", 0)
-        rc = collect_agentic_power_results(
-            completed, pkg.logs_root, source, workspace, "point", PRODUCER_SHA, [4],
-            results_python=result_python,
-        )  # fmt: skip
-        archive_name = "server-logs.tar.gz"
-    else:
-        (workspace / "point_conc4.json").write_text(json.dumps(raw_result))
-        rc = validate_agentic_power(
-            pkg.logs_root, workspace, "point", PRODUCER_SHA, [4],
-            results_python=result_python, require_power=True,
-        )  # fmt: skip
-        archive_name = "multinode_server_logs.tar.gz"
-    bundle_server_logs(pkg.logs_root, workspace / archive_name)
+    completed = JobStatus(JobState.SUCCEEDED, "COMPLETED|0:0", 0)
+    rc = collect_agentic_power_results(
+        completed, pkg.logs_root, source, workspace, "point", PRODUCER_SHA, [4],
+        results_python=result_python,
+    )  # fmt: skip
+    archive = workspace / "server-logs.tar.gz"
+    bundle_server_logs(pkg.logs_root, archive)
     assert rc == (0 if result_python else 1)
-    with tarfile.open(workspace / archive_name) as archive:
-        assert f"./agentic/conc_4/{stem}.json" in archive.getnames()
+    with tarfile.open(archive) as bundle:
+        assert f"./agentic/conc_4/{stem}.json" in bundle.getnames()
     aggregate = json.loads((workspace / "point_conc4.json").read_text())
     if result_python:
         assert aggregate["power_valid"] == 1

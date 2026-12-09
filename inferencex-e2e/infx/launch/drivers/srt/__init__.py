@@ -104,11 +104,17 @@ def run_single_node(launch: Launch) -> int:
 
     fetched = root / "fetched-outputs"
     submitted = submit.Submitted(manifest=run.workspace / submit.SINGLE_NODE_SUBMISSION)
+    if request.is_agentic:
+        rows = f"{request.result_filename}.json"
+        collect.stamp_rows_on_exit(run, rows, require_power=request.require_power)
     run.life.callback(collect.finish_single_node, run, submitted, fetched)
     submit.request_al_gate(run)
     eval_args = submit.eval_args(run.env, submit.SINGLE_NODE_EVAL_COMMAND)
 
-    def finalize(logs: Path, _job_id: str, _status: JobStatus) -> int:
+    def finalize(logs: Path, _job_id: str, status: JobStatus) -> int:
+        power_dir = logs / "power"
+        if native_power and status.succeeded and logs.is_dir() and not power_dir.is_dir():
+            collect.mark_power_missing(run, power_dir)
         return collect.finalize_single_node_results(run, logs, checkout.commit)
 
     arguments = ["--set", "benchmark.stream_output=true", *runtime_args, *eval_args]
@@ -296,7 +302,11 @@ def run_multinode(launch: Launch) -> int:
             ),
         )
         event.set(power=asdict(decision))
-        if not request.eval_only and (decision.agentx or decision.adapter):
+        if request.is_agentic:
+            missing = {"power_missing": decision.skipped_reason} if decision.skipped_reason else {}
+            rows = f"{request.result_filename}_conc*.json"
+            collect.stamp_rows_on_exit(run, rows, require_power=request.require_power, **missing)
+        if not request.eval_only and decision.agentx:
             require(request, "INFERENCEX_RESULTS_PYTHON")
         preflight = run.srt.preflight and not (model_paths and model and model.node_local)
         if request.framework == "tilert":
@@ -373,14 +383,6 @@ def table_problems(clusters: Mapping[str, Cluster], only: str | None = None) -> 
             problems.append(f"{where}: no srt-slurm.shared-run-root")
         if srt.default_time_limit is not None and (lane.time_limit or lane.long_time_limit):
             problems.append(f"{where}: its time limits are shadowed by default-time-limit")
-    for cluster_id, path in power.POWER_LANES:
-        where = f"POWER_LANES[{cluster_id!r}, {path}]"
-        if not scoped(cluster_id):
-            continue
-        if (cluster_id, path) not in lanes.SRT_LANES:
-            problems.append(f"{where}: no SRT_LANES row")
-        elif (srt := _srt_settings(clusters.get(cluster_id))) and srt.gpu_exporter_image is None:
-            problems.append(f"{where}: no srt-slurm.extra.default_gpu_exporter")
     for cluster_id, overrides in models.OVERRIDES.items():
         if scoped(cluster_id) and profile("OVERRIDES", cluster_id) is not None:
             entries = clusters[cluster_id].models.entries

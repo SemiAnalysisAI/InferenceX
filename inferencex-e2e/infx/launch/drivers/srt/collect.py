@@ -30,7 +30,7 @@ from infx.launch.artifacts import (
     copy_fixed_sequence_results,
     copy_to_workspace,
     run_power_adapter,
-    validate_agentic_power,
+    stamp_rows,
     validate_video_results,
 )
 from infx.launch.backends.base import BackendError, JobState, JobStatus
@@ -96,12 +96,18 @@ def finish_single_node(run: SrtRun, submitted: Submitted, fetched: Path) -> int:
 
 
 def _stage_power_package(run: SrtRun, logs: Path) -> int:
-    """Copy the native power package into LOGS; 1 when power was required and a copy failed."""
+    """Copy the job's logs, with any native power package, into LOGS.
+
+    Returns 1 when power was required and a copy failed. A job that left no package gets
+    none, so its audit reads ``power_artifacts_missing``.
+    """
+    if not logs.is_dir():
+        return 0
     try:
         power_dir = logs / "power"
-        power_dir.mkdir(parents=True, exist_ok=True)
-        for name in (EXPORTER_PROVENANCE, "power-producer-sha.txt"):
-            shutil.copyfile(run.workspace / name, power_dir / name)
+        if power_dir.is_dir():
+            for name in (EXPORTER_PROVENANCE, "power-producer-sha.txt"):
+                shutil.copyfile(run.workspace / name, power_dir / name)
         shutil.copytree(logs, run.workspace / "LOGS", symlinks=True, dirs_exist_ok=True)
     except OSError as error:
         message = f"failed to stage the native power package: {error}"
@@ -251,13 +257,12 @@ def finalize_video_results(run: SrtRun, logs: Path, producer_sha: str) -> int:
 
 
 def _stage_logs(run: SrtRun, logs: Path, power: PowerDecision) -> None:
-    """Stage LOGS/ and the server-log bundle, which carries a power lane's audit provenance."""
+    """Stage LOGS/ and the server-log bundle; a power package also gets its audit provenance."""
     if not logs.is_dir():
         return
     workspace = run.workspace
-    if power.dcgm:
-        power_dir = logs / "power"
-        power_dir.mkdir(parents=True, exist_ok=True)
+    power_dir = logs / "power"
+    if power.dcgm and power_dir.is_dir():
         for name in (EXPORTER_PROVENANCE, "power-producer-sha.txt"):
             try:
                 shutil.copyfile(workspace / name, power_dir / name)
@@ -270,10 +275,33 @@ def _stage_logs(run: SrtRun, logs: Path, power: PowerDecision) -> None:
     bundle_server_logs(logs, workspace / MULTINODE_LOGS)
 
 
+def stamp_rows_on_exit(run: SrtRun, pattern: str, **fields: object) -> None:
+    """Record ``fields`` on every AgentX row matching ``pattern`` in the workspace on exit.
+
+    Rows reach the workspace from the harness, from collect or from an exit cleanup, on any
+    exit path. Exit cleanups run last-registered first, so register this before the others.
+    """
+    run.life.callback(lambda: stamp_rows(sorted(run.workspace.glob(pattern)), fields))
+
+
+def mark_power_missing(run: SrtRun, power_dir: Path) -> None:
+    """Record that a job which measured power left no package at ``power_dir``.
+
+    The record alone does not fail the launch, so a best-effort point uploads its rows, which
+    name the missing package; a later workflow step fails the job on this record.
+    """
+    print(f"ERROR: power_artifacts_missing: no {power_dir}", file=sys.stderr, flush=True)
+    run.life.event.set(power_missing="power_artifacts_missing")
+
+
 def collect(
     run: SrtRun, lane: SrtLane, checkout: Checkout, job: Job, power: PowerDecision, infmax: Path
 ) -> int:
-    """Stream the job, then stage power, logs, results and evals; return the first failure."""
+    """Stream the job, then stage power, logs, results and evals; return the first failure.
+
+    A job that completed with telemetry bound but left no power package is marked missing,
+    even when its power is best-effort: srt-slurm creates the package before the benchmark.
+    """
     backend, request, event = run.backend, run.request, run.life.event
     fetched = checkout.root / "fetched-outputs"
     logs_staged = False
@@ -298,28 +326,22 @@ def collect(
         if not logs.is_dir():
             event.fail("LogsMissing", f"Logs directory not found at {logs}")
             return 1
-        if not request.eval_only and (power.agentx or power.adapter):
+        if status.succeeded and power.dcgm and not (logs / "power").is_dir():
+            mark_power_missing(run, logs / "power")
+        if not request.eval_only and power.agentx:
             require(request, "CONC_LIST")
-            audit = (run.workspace, request.result_filename, checkout.commit, request.conc_list)
-            python = request.inferencex_results_python
-            if power.agentx:
-                power_rc = collect_agentic_power_results(
-                    status,
-                    logs,
-                    infmax,
-                    *audit,
-                    results_python=python,
-                    require_power=not power.best_effort,
-                    expected_cpu=power.expect_cpu,
-                )
-            else:
-                power_rc = validate_agentic_power(
-                    logs,
-                    *audit,
-                    results_python=python,
-                    require_power=request.require_power,
-                    expected_cpu=power.expect_cpu,
-                )
+            power_rc = collect_agentic_power_results(
+                status,
+                logs,
+                infmax,
+                run.workspace,
+                request.result_filename,
+                checkout.commit,
+                request.conc_list,
+                results_python=request.inferencex_results_python,
+                require_power=not power.best_effort,
+                expected_cpu=power.expect_cpu,
+            )
             if power_rc:
                 event.fail(
                     "PowerValidationFailed",

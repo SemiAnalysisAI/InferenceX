@@ -41,7 +41,6 @@ services:
     env:
       VIDEO_RUNTIME_REVISION: 5917730a4b02aedb44d374173cdc1b10484ccd52
       VLLM_WORKER_MULTIPROC_METHOD: spawn
-      # The release set reuses each prompt across five seeds; cached text embeddings would skip work.
       OMNI_DIFFUSION_PROMPT_EMBED_CACHE: "0"
       VLLM_OMNI_VIDEO_SYNC_TIMEOUT: "14400"
       VLLM_OMNI_SERVER_STORAGE__PATH: /logs/video/server/storage
