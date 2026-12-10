@@ -14243,6 +14243,19 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5460
 
 - config-keys:
+    - kimik3.1-fp4-gb300-dynamo-sglang-agentic-dflash-disagg
+    - kimik3.1-fp4-gb300-dynamo-sglang-agentic-dflash-agg-mk
+  scenario-type: [agentic-coding]
+  description:
+    - "Move both entries to lmsysorg/sglang:dev-k31pro-agentx (sha256:5a3195f9ac0921268d07594883e9b2e4a4f78172c093d034c14013eb0ae8f7d8), built from sgl-project/sglang k31pro-agentx/consolidated a35464b38d, sgl-project/sgl-nvidia-mega k31pro-agentx/consolidated 2439cee and ai-dynamo 1.8.0.dev20261121, and to the RadixArk/Kimi-K3.1-Dflash2-Preview-v2 draft at b5459bb8 (golden AL curve from #5370)."
+    - "Replace the search space with nine points: attention-DP TP8 prefill (DP4 x DCP2, EP8 MegaMoE) feeding one TP32 decoder (DP4 x DCP8, EP32) at concurrency 300 (2P) and 520 (3P) and one TP28 decoder (DP14 x DCP2, EP28) at 960 (5P); one TP8/DCP8 prefill feeding five TP8/DCP8 megakernel decoders at 24, 44, 64 and 104 or three TP16/DCP16 megakernel decoders at 16; and one aggregated TP16/DCP1 megakernel worker at 1. The previous points (concurrency 16-520 from disagg-tp8/tp16-variants.yaml, aggregated 2 and 4) and those two recipe files are removed."
+    - "Prefill workers run shortest-prefill-first with a 16K-token small class and 120 s / 240 s age caps (--shortest-prefill-small-bypass-tokens 16384, --shortest-prefill-age-cap-s 120), and a prompt prefilled in chunks keeps a quarter of each per-rank pass for itself (--prefill-chunk-share-min-tokens 4096, 2048 at concurrency 300 and 960, 3072 at 520)."
+    - "The client sends top_p 1.0 instead of 0.95 (thinking on, temperature 1)."
+    - "Framework changes in the image: the K3.1 GB300 attention-DP, DCP megakernel and DCP1 megakernel serving lines of the SGLang and sgl-nvidia-mega k31pro-agentx/consolidated branches, the prefill admission options of sgl-project/sglang#54939 and #54949 (unmerged), and the late-bind decode change of ai-dynamo/dynamo#19785 (unmerged) in dynamo/sglang/register.py, applied in the image build."
+    - "Draft data type: the DFlash2 draft (DFlash2DominoDraftModel) runs as shipped in BF16 with an FP8 E4M3 draft KV cache; block verification at concurrency 16-960, per-token megakernel accept at concurrency 1."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5371
+
+- config-keys:
     - minimaxm31flash-fp4-mi355x-atom-disagg-agentic-dspark
     - minimaxm31flash-fp4-mi355x-atom-disagg-agentic-dspark-agg
   scenario-type:
