@@ -14268,3 +14268,14 @@
     - "Deviations from the recipe: 1P2D puts both decodes on one node and the prefill alone on the other, rather than a decode beside the prefill, which srtctl does not place while another node is free, so the Store's owners hold 1392 / 2000 GiB per node instead of the recipe's 1408 / 1984 GiB. The decodes run without the recipe's decode admission (pd_admission), which srtctl's ATOM backend cannot pass in the Mooncake connector config. The chat-template default thinking_mode=enabled is omitted because the checkpoint's chat template never reads thinking_mode."
     - "Draft data types: the DSpark draft weights run as shipped, MXFP8 (1x32 UE8M0 scales) attention and MLP linears with BF16 fc, Markov and confidence heads, sharing the target's embedding and LM head (ATOM fce1aa5f3 loads the draft with its own MXFP8 config, no online quantization); the draft path is the MiniMaxAI snapshot whose dspark/ files are byte-identical to the served checkpoint's. Its KV cache, in a pool of its own, is FP8 (--spec-decode-kv-cache-dtype fp8, as in the ATOM recipes) at every point, below ATOM's BF16 default beside an NVFP4 target; the draft KV-cache rule allows it, and the golden AL identity records draft_kv_cache_dtype fp8."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5414
+
+- config-keys:
+    - glm5.3flash-fp4-gb300-dynamo-sglang-agentic-disagg
+    - glm5.3flash-fp4-gb300-dynamo-sglang-agentic-agg-megakernel
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Pin GLM-5.3-Flash NVFP4 GB300 AgentX to lmsysorg/sglang:dev-glm53-flash-agentx@sha256:d9032b9d115446434646f70295068cd2ebbbcef0790979a12fb6d2e72ef1b075 (SGLang ab61c6361, sgl-nvidia-mega 00a3751db1, ai-dynamo 1.9.0.dev20261210, FlashInfer 0.7.5.post1)."
+    - "Enable --enable-nvidia-megakernel and SM103 speculative/host-gap runtime flags across low-latency disaggregated TP2/TP4/TP8 points (1P4+2D8 at concurrency 12 and 24, 1P4+4D4 at 32/48/64, 1P4+4D2 at 48/64) and add 2-node aggregated TP8 concurrency 1 (glm5.3flash-fp4-gb300-dynamo-sglang-agentic-agg-megakernel)."
+    - "Enable opt-in SM103 DEP8 fused NVFP4 MoE A2A, NVSwitch multicast DVP collectives, KDA ReplaySSM fold, dual-half EH RMSNorm, and SwapAB CUDA-graph autotuning across 2P2+1D_DEP8 (256), 4P2+1D_DEP8 (384, 512), and 6P2+1D_DEP8 (768, upgraded to K=3), dropping the dominated concurrency 128 point; preserves Pure FP8 KV cache, unquantized BF16 MTP draft, lossless BF16 MoE combine, and default LPM prefill scheduling."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX

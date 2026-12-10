@@ -7,14 +7,14 @@ base:
       revision: 1d00738646cbb0c6d0a9eb403dac5f366f1473a7
     container: {}
     frameworks:
-      dynamo: 1.8.0.dev20261130
-      sglang: 0.0.0.dev1+g58ec59a38
+      dynamo: 1.9.0.dev20261210
+      sglang: 0.0.0.dev1+gab61c6361
   resources:
     gpu_type: gb300
     gpus_per_node: 4
   slurm:
     time_limit: '4:00:00'
-  # The container image ships ai-dynamo 1.8.0.dev20261130 and SGLang's TokenizerManager.context_len shim.
+  # The container image ships ai-dynamo 1.9.0.dev20261210, SGLang ab61c6361, and sgl-nvidia-mega 00a3751db1.
   dynamo:
     install: false
   observability:
@@ -58,7 +58,7 @@ base:
         SGLANG_NVFP4_CKPT_FP8_NEXTN_MOE: '0'
         SGLANG_GLM_NEXTN_MOE_PTPC: '0'
         SGLANG_MB16_A2A_FP8_COMBINE: '0'
-        SGLANG_KDA_REPLAYSSM_REQUEST_RING: '1'
+        SGLANG_ENABLE_MLP_SYNC_METADATA_FILL: '1'
         MC_FORCE_MNNVL: '1'
         MC_USE_TENT: '0'
         MC_USE_TEV1: '0'
@@ -130,7 +130,10 @@ base:
         SGLANG_MB16_A2A_FP8_COMBINE: '0'
         SGLANG_EAGLE_DRAFT_NOSEED_CUDA_GRAPH: '1'
         SGLANG_DISAGG_DECODE_NONBLOCKING_ADMIT: '1'
-        SGLANG_KDA_REPLAYSSM_REQUEST_RING: '1'
+        SGLANG_OPT_SPEC_CHAIN_TOPP_SAMPLING: '1'
+        SGLANG_OPT_EH_NORM_SM103: '1'
+        SGLANG_OPT_EH_NORM_SM103_HALF_WARPS: '4'
+        SGLANG_OPT_DRAFT_EXTEND_ROW_SELECT: '1'
         MC_FORCE_MNNVL: '1'
         MC_USE_TENT: '0'
         MC_USE_TEV1: '0'
@@ -225,8 +228,18 @@ override_1p2d_tp4_tp8_c12:
   name: glm5.3flash-fp4-gb300-dynamo-sglang-agentx-disagg-1p2d-tp4-tp8-c12
   roles:
     decode:
+      env:
+        SGLANG_ENABLE_NV_MEGA_RUNTIME_OPTIMIZATION: '1'
+        SGLANG_ENABLE_METADATA_GLUE_GRAPH: '1'
+        SGLANG_SPEC_DRAFT_ARGMAX_EXCHANGE: '1'
+        SGLANG_SPEC_DRAFT_TOPK1_SINK: '1'
+        SGLANG_SPEC_DRAFT_INPUT_NO_COPY: '1'
+        SGLANG_NEXTN_MOE_DEFER_FINALIZE: '1'
+        SGLANG_OPT_MULTIMEM_AG_MNNVL: '1'
+        SGLANG_OPT_BF16_TGV_H4096_DISPATCH: '1'
       args:
         tensor-parallel-size: 8
+        enable-nvidia-megakernel: true
         max-running-requests: 16
         cuda-graph-max-bs-decode: 16
 
@@ -234,8 +247,18 @@ override_1p2d_tp4_tp8_c24:
   name: glm5.3flash-fp4-gb300-dynamo-sglang-agentx-disagg-1p2d-tp4-tp8-c24
   roles:
     decode:
+      env:
+        SGLANG_ENABLE_NV_MEGA_RUNTIME_OPTIMIZATION: '1'
+        SGLANG_ENABLE_METADATA_GLUE_GRAPH: '1'
+        SGLANG_SPEC_DRAFT_ARGMAX_EXCHANGE: '1'
+        SGLANG_SPEC_DRAFT_TOPK1_SINK: '1'
+        SGLANG_SPEC_DRAFT_INPUT_NO_COPY: '1'
+        SGLANG_NEXTN_MOE_DEFER_FINALIZE: '1'
+        SGLANG_OPT_MULTIMEM_AG_MNNVL: '1'
+        SGLANG_OPT_BF16_TGV_H4096_DISPATCH: '1'
       args:
         tensor-parallel-size: 8
+        enable-nvidia-megakernel: true
         max-running-requests: 24
         cuda-graph-max-bs-decode: 16
 
@@ -243,15 +266,35 @@ override_1p4d_tp4_c32:
   name: glm5.3flash-fp4-gb300-dynamo-sglang-agentx-disagg-1p4d-tp4-c32
   roles:
     decode:
+      env:
+        SGLANG_ENABLE_NV_MEGA_RUNTIME_OPTIMIZATION: '1'
+        SGLANG_ENABLE_METADATA_GLUE_GRAPH: '1'
+        SGLANG_SPEC_DRAFT_ARGMAX_EXCHANGE: '1'
+        SGLANG_SPEC_DRAFT_TOPK1_SINK: '1'
+        SGLANG_SPEC_DRAFT_INPUT_NO_COPY: '1'
+        SGLANG_NEXTN_MOE_DEFER_FINALIZE: '1'
+        SGLANG_OPT_MULTIMEM_AG_MNNVL: '1'
+        SGLANG_OPT_BF16_TGV_H4096_DISPATCH: '1'
       args:
+        enable-nvidia-megakernel: true
         max-running-requests: 32
-        cuda-graph-max-bs-decode: 24
+        cuda-graph-max-bs-decode: 16
 
 override_1p4d_tp4_c48:
   name: glm5.3flash-fp4-gb300-dynamo-sglang-agentx-disagg-1p4d-tp4-c48
   roles:
     decode:
+      env:
+        SGLANG_ENABLE_NV_MEGA_RUNTIME_OPTIMIZATION: '1'
+        SGLANG_ENABLE_METADATA_GLUE_GRAPH: '1'
+        SGLANG_SPEC_DRAFT_ARGMAX_EXCHANGE: '1'
+        SGLANG_SPEC_DRAFT_TOPK1_SINK: '1'
+        SGLANG_SPEC_DRAFT_INPUT_NO_COPY: '1'
+        SGLANG_NEXTN_MOE_DEFER_FINALIZE: '1'
+        SGLANG_OPT_MULTIMEM_AG_MNNVL: '1'
+        SGLANG_OPT_BF16_TGV_H4096_DISPATCH: '1'
       args:
+        enable-nvidia-megakernel: true
         max-running-requests: 48
         cuda-graph-max-bs-decode: 24
 
@@ -259,7 +302,17 @@ override_1p4d_tp4_c64:
   name: glm5.3flash-fp4-gb300-dynamo-sglang-agentx-disagg-1p4d-tp4-c64
   roles:
     decode:
+      env:
+        SGLANG_ENABLE_NV_MEGA_RUNTIME_OPTIMIZATION: '1'
+        SGLANG_ENABLE_METADATA_GLUE_GRAPH: '1'
+        SGLANG_SPEC_DRAFT_ARGMAX_EXCHANGE: '1'
+        SGLANG_SPEC_DRAFT_TOPK1_SINK: '1'
+        SGLANG_SPEC_DRAFT_INPUT_NO_COPY: '1'
+        SGLANG_NEXTN_MOE_DEFER_FINALIZE: '1'
+        SGLANG_OPT_MULTIMEM_AG_MNNVL: '1'
+        SGLANG_OPT_BF16_TGV_H4096_DISPATCH: '1'
       args:
+        enable-nvidia-megakernel: true
         max-running-requests: 64
         cuda-graph-max-bs-decode: 32
 
@@ -268,44 +321,40 @@ override_1p4d_tp2_c48:
   roles:
     decode:
       nodes: 2
+      env:
+        SGLANG_ENABLE_NV_MEGA_RUNTIME_OPTIMIZATION: '1'
+        SGLANG_ENABLE_METADATA_GLUE_GRAPH: '1'
+        SGLANG_SPEC_DRAFT_ARGMAX_EXCHANGE: '1'
+        SGLANG_SPEC_DRAFT_TOPK1_SINK: '1'
+        SGLANG_SPEC_DRAFT_INPUT_NO_COPY: '1'
+        SGLANG_NEXTN_MOE_DEFER_FINALIZE: '1'
+        SGLANG_OPT_MULTIMEM_AG_MNNVL: '1'
+        SGLANG_OPT_BF16_TGV_H4096_DISPATCH: '1'
       args:
         tensor-parallel-size: 2
-        max-running-requests: 48
-        cuda-graph-max-bs-decode: 24
+        enable-nvidia-megakernel: true
+        max-running-requests: 64
+        cuda-graph-max-bs-decode: 32
 
 override_1p4d_tp2_c64:
   name: glm5.3flash-fp4-gb300-dynamo-sglang-agentx-disagg-1p4d-tp2-c64
   roles:
     decode:
       nodes: 2
+      env:
+        SGLANG_ENABLE_NV_MEGA_RUNTIME_OPTIMIZATION: '1'
+        SGLANG_ENABLE_METADATA_GLUE_GRAPH: '1'
+        SGLANG_SPEC_DRAFT_ARGMAX_EXCHANGE: '1'
+        SGLANG_SPEC_DRAFT_TOPK1_SINK: '1'
+        SGLANG_SPEC_DRAFT_INPUT_NO_COPY: '1'
+        SGLANG_NEXTN_MOE_DEFER_FINALIZE: '1'
+        SGLANG_OPT_MULTIMEM_AG_MNNVL: '1'
+        SGLANG_OPT_BF16_TGV_H4096_DISPATCH: '1'
       args:
         tensor-parallel-size: 2
+        enable-nvidia-megakernel: true
         max-running-requests: 64
         cuda-graph-max-bs-decode: 32
-
-override_1p1d_tp4_dep8_c128:
-  name: glm5.3flash-fp4-gb300-dynamo-sglang-agentx-disagg-1p1d-tp4-dep8-c128
-  roles:
-    decode:
-      nodes: 2
-      env:
-        SGLANG_MB16_A2A_LAMPORT_NVFP4: '1'
-        SGLANG_FLASHINFER_WORKSPACE_SIZE: '402653184'
-      args:
-        tensor-parallel-size: 8
-        attn-dp-size: 8
-        expert-parallel-size: 8
-        enable-dp-lm-head: true
-        moe-runner-backend: flashinfer_cutedsl
-        moe-a2a-backend: flashinfer_nvlink_one_sided
-        speculative-moe-runner-backend: flashinfer_trtllm
-        flashinfer-autotune-skip-ops: CuteDslMoEWrapper::run::w4a4::Swiglu
-        speculative-num-steps: 4
-        speculative-num-draft-tokens: 5
-        disaggregation-decode-extra-slots: 32
-        mem-fraction-static: 0.86
-        max-running-requests: 320
-        cuda-graph-max-bs-decode: 36
 
 override_2p1d_tp2_dep8_c256:
   name: glm5.3flash-fp4-gb300-dynamo-sglang-agentx-disagg-2p1d-tp2-dep8-c256
@@ -318,7 +367,17 @@ override_2p1d_tp2_dep8_c256:
     decode:
       nodes: 2
       env:
-        SGLANG_MB16_A2A_LAMPORT_NVFP4: '1'
+        SGLANG_FLASHINFER_SWAPAB_AUTOTUNE_CUDA_GRAPH: '1'
+        SGLANG_EP_K1_MOEX_TAIL: '1'
+        SGLANG_EP_K1_FOLD_SHARED: '1'
+        SGLANG_EP_K1_FRECV: '1'
+        SGLANG_K4_FRECV_MCTA: '1'
+        SGLANG_K4_MULTICAST_DRAFT_LM_HEAD: '1'
+        SGLANG_K4_MULTICAST_DENSE_MLP: '1'
+        SGLANG_OPT_SPEC_DRAFT_TP_LM_HEAD: '1'
+        SGLANG_K4_DRAFT_LM_HEAD_ALLOW_AGG: '1'
+        SGLANG_OPT_KDA_FOLD_SM103: '1'
+        SGLANG_OPT_KDA_FOLD_SM103_VARIANT: '4'
         SGLANG_FLASHINFER_WORKSPACE_SIZE: '402653184'
       args:
         tensor-parallel-size: 8
@@ -347,7 +406,17 @@ override_4p1d_tp2_dep8_c384:
     decode:
       nodes: 2
       env:
-        SGLANG_MB16_A2A_LAMPORT_NVFP4: '1'
+        SGLANG_FLASHINFER_SWAPAB_AUTOTUNE_CUDA_GRAPH: '1'
+        SGLANG_EP_K1_MOEX_TAIL: '1'
+        SGLANG_EP_K1_FOLD_SHARED: '1'
+        SGLANG_EP_K1_FRECV: '1'
+        SGLANG_K4_FRECV_MCTA: '1'
+        SGLANG_K4_MULTICAST_DRAFT_LM_HEAD: '1'
+        SGLANG_K4_MULTICAST_DENSE_MLP: '1'
+        SGLANG_OPT_SPEC_DRAFT_TP_LM_HEAD: '1'
+        SGLANG_K4_DRAFT_LM_HEAD_ALLOW_AGG: '1'
+        SGLANG_OPT_KDA_FOLD_SM103: '1'
+        SGLANG_OPT_KDA_FOLD_SM103_VARIANT: '4'
         SGLANG_FLASHINFER_WORKSPACE_SIZE: '402653184'
       args:
         tensor-parallel-size: 8
@@ -376,7 +445,17 @@ override_4p1d_tp2_dep8_c512:
     decode:
       nodes: 2
       env:
-        SGLANG_MB16_A2A_LAMPORT_NVFP4: '1'
+        SGLANG_FLASHINFER_SWAPAB_AUTOTUNE_CUDA_GRAPH: '1'
+        SGLANG_EP_K1_MOEX_TAIL: '1'
+        SGLANG_EP_K1_FOLD_SHARED: '1'
+        SGLANG_EP_K1_FRECV: '1'
+        SGLANG_K4_FRECV_MCTA: '1'
+        SGLANG_K4_MULTICAST_DRAFT_LM_HEAD: '1'
+        SGLANG_K4_MULTICAST_DENSE_MLP: '1'
+        SGLANG_OPT_SPEC_DRAFT_TP_LM_HEAD: '1'
+        SGLANG_K4_DRAFT_LM_HEAD_ALLOW_AGG: '1'
+        SGLANG_OPT_KDA_FOLD_SM103: '1'
+        SGLANG_OPT_KDA_FOLD_SM103_VARIANT: '4'
         SGLANG_FLASHINFER_WORKSPACE_SIZE: '402653184'
         SGLANG_FLASHINFER_NUM_MAX_DISPATCH_TOKENS_PER_RANK: '2048'
       args:
@@ -406,7 +485,17 @@ override_6p1d_tp2_dep8_c768:
     decode:
       nodes: 2
       env:
-        SGLANG_MB16_A2A_LAMPORT_NVFP4: '1'
+        SGLANG_FLASHINFER_SWAPAB_AUTOTUNE_CUDA_GRAPH: '1'
+        SGLANG_EP_K1_MOEX_TAIL: '1'
+        SGLANG_EP_K1_FOLD_SHARED: '1'
+        SGLANG_EP_K1_FRECV: '1'
+        SGLANG_K4_FRECV_MCTA: '1'
+        SGLANG_K4_MULTICAST_DRAFT_LM_HEAD: '1'
+        SGLANG_K4_MULTICAST_DENSE_MLP: '1'
+        SGLANG_OPT_SPEC_DRAFT_TP_LM_HEAD: '1'
+        SGLANG_K4_DRAFT_LM_HEAD_ALLOW_AGG: '1'
+        SGLANG_OPT_KDA_FOLD_SM103: '1'
+        SGLANG_OPT_KDA_FOLD_SM103_VARIANT: '4'
         SGLANG_FLASHINFER_WORKSPACE_SIZE: '402653184'
         SGLANG_FLASHINFER_NUM_MAX_DISPATCH_TOKENS_PER_RANK: '2048'
       args:
@@ -418,8 +507,8 @@ override_6p1d_tp2_dep8_c768:
         moe-a2a-backend: flashinfer_nvlink_one_sided
         speculative-moe-runner-backend: flashinfer_trtllm
         flashinfer-autotune-skip-ops: CuteDslMoEWrapper::run::w4a4::Swiglu
-        speculative-num-steps: 2
-        speculative-num-draft-tokens: 3
+        speculative-num-steps: 3
+        speculative-num-draft-tokens: 4
         disaggregation-decode-extra-slots: 32
         mem-fraction-static: 0.86
         max-running-requests: 960
