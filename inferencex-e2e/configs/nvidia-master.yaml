@@ -5787,7 +5787,7 @@ dsv41flash-fp4-h100-sglang-agentic-dspark-dpa:
       - { gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true, kv-offloading: none, spec-decoding: mtp, conc-list: [4, 8, 16, 20], srt-recipe: agentic.yaml }
 
 dsv41flash-fp4-gb200-vllm-agentic-dspark:
-  image: vllm/vllm-openai:cu134-nightly-f5d93296c8ec82b7e7dabdb308d24d43cb1907bf@sha256:ad65ca93274c2f017a8753e05ed66dbf0a801787c09850602a7bbf5423557baa
+  image: vllm/vllm-openai:cu135-nightly-2ef14f90f01ff9db39141c957f6935e6480ea898@sha256:0385d6fb374a45b981e39ae9e5a8a7f381609068f0169548de309151cbb0e90c
   model: deepseek-ai/DeepSeek-V4.1-Flash
   model-prefix: dsv41flash
   runner: cluster:gb200-nv
