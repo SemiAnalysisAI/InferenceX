@@ -156,6 +156,10 @@ base:
         # this; the worker exports it before the setup script, whose own export covers only
         # the script itself, not the ai-dynamo install that follows it in the worker shell.
         PIP_BREAK_SYSTEM_PACKAGES: "1"
+        # The sixteen fronts are child processes of one decode worker and share its system port,
+        # so self-hosted model metadata would give one of them a different card checksum and the
+        # frontend would refuse it; with this off every front registers the same shared card.
+        DYN_SELF_HOST_METADATA: "0"
         # GB300: 152 SMs; the setup script refuses another part.
         DECODE_EXPECTED_SMS: "152"
         SERVE_DEPS: "fastapi==0.162.0 uvicorn==0.54.0 starlette==1.10.0 pydantic==2.14.2 pydantic_core==2.50.2 anyio==4.16.0 h11==0.16.0 httpx==0.28.1 httpcore==1.0.9 requests==2.34.2 pillow==13.0.0 transformers==5.20.2 tokenizers==0.23.3"
