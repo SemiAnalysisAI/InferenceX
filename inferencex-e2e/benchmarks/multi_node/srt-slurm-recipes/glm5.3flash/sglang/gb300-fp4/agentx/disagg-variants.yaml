@@ -133,7 +133,6 @@ base:
         SGLANG_OPT_SPEC_CHAIN_TOPP_SAMPLING: '1'
         SGLANG_OPT_EH_NORM_SM103: '1'
         SGLANG_OPT_EH_NORM_SM103_HALF_WARPS: '4'
-        SGLANG_OPT_DRAFT_EXTEND_ROW_SELECT: '1'
         MC_FORCE_MNNVL: '1'
         MC_USE_TENT: '0'
         MC_USE_TEV1: '0'
@@ -202,6 +201,8 @@ base:
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
       # The client splits this value on whitespace, so it has none.
       AIPERF_EXTRA_INPUTS: '{"chat_template_kwargs":{"reasoning_effort":"max"},"temperature":1,"top_p":0.95}'
+      # HiCache host pool: 120 GB per rank x 4 ranks x 1 prefill worker.
+      KV_OFFLOAD_DRAM_SIZE: '480GB'
   services:
     - name: etcd
       type: etcd
@@ -394,6 +395,10 @@ override_2p1d_tp2_dep8_c256:
         mem-fraction-static: 0.86
         max-running-requests: 320
         cuda-graph-max-bs-decode: 48
+  benchmark:
+    env:
+      # 180 GB per rank x 2 ranks x 2 prefill workers.
+      KV_OFFLOAD_DRAM_SIZE: '720GB'
 
 override_4p1d_tp2_dep8_c384:
   name: glm5.3flash-fp4-gb300-dynamo-sglang-agentx-disagg-4p1d-tp2-dep8-c384
@@ -433,6 +438,10 @@ override_4p1d_tp2_dep8_c384:
         mem-fraction-static: 0.86
         max-running-requests: 512
         cuda-graph-max-bs-decode: 64
+  benchmark:
+    env:
+      # 180 GB per rank x 2 ranks x 4 prefill workers.
+      KV_OFFLOAD_DRAM_SIZE: '1440GB'
 
 override_4p1d_tp2_dep8_c512:
   name: glm5.3flash-fp4-gb300-dynamo-sglang-agentx-disagg-4p1d-tp2-dep8-c512
@@ -473,6 +482,10 @@ override_4p1d_tp2_dep8_c512:
         mem-fraction-static: 0.86
         max-running-requests: 640
         cuda-graph-max-bs-decode: 80
+  benchmark:
+    env:
+      # 180 GB per rank x 2 ranks x 4 prefill workers.
+      KV_OFFLOAD_DRAM_SIZE: '1440GB'
 
 override_6p1d_tp2_dep8_c768:
   name: glm5.3flash-fp4-gb300-dynamo-sglang-agentx-disagg-6p1d-tp2-dep8-c768
@@ -513,3 +526,7 @@ override_6p1d_tp2_dep8_c768:
         mem-fraction-static: 0.86
         max-running-requests: 960
         cuda-graph-max-bs-decode: 120
+  benchmark:
+    env:
+      # 180 GB per rank x 2 ranks x 6 prefill workers.
+      KV_OFFLOAD_DRAM_SIZE: '2160GB'
