@@ -26,4 +26,5 @@ def build(op: Op, data) -> RunnableOp:
         if isinstance(out, tuple):  # vLLM's linear layers return (output, bias)
             out = out[0]
         return out if rows is None or out is None else out[:rows]
-    return RunnableOp(call=call, info={"graph": graph, **ctx.get("meta", {})}, reset=ctx.get("reset"))
+    return RunnableOp(call=call, info={"graph": graph, **ctx.get("meta", {})}, reset=ctx.get("reset"),
+                      unchecked="reference_data_skipped" in ctx.get("meta", {}))

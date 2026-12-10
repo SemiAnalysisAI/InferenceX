@@ -70,7 +70,7 @@ def run_case(op: Op, impl, platform) -> dict:
             return dict(made)
 
         runnable = impl.build(op, data if spec.reference is not None else None)
-        asked = bool(made)
+        asked = bool(made) and not runnable.unchecked
         made.clear()  # the timed op holds what it loaded; the reference's tensors are made again for the check
         row = {"status": "ok", "metrics": platform.measure(op, runnable), "message": None}
         if asked:

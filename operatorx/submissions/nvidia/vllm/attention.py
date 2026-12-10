@@ -309,7 +309,8 @@ class _Engine:
         self.reqs: list = []
         self.n = 0
         try:
-            with _loading(load):
+            self.skipped: list[str] = []  # why the module does not hold the harness's weights
+            with _loading(load, self.skipped):
                 self.llm = LLM(**kwargs)
             core = self.llm.llm_engine.engine_core.engine_core
             self.runner = core.model_executor.driver_worker.worker.model_runner
@@ -493,8 +494,10 @@ def _fill_caches(runner) -> None:
 
 
 @contextlib.contextmanager
-def _loading(load):
-    """load(model) runs once vLLM's dummy loader has set every weight, before vLLM processes them."""
+def _loading(load, skipped: list):
+    """load(model) runs once vLLM's dummy loader has set every weight, before vLLM processes them.
+    A module this vLLM lays out in a way the loader does not know keeps vLLM's weights: skipped
+    gets the reason."""
     if load is None:
         yield
         return
@@ -504,7 +507,10 @@ def _loading(load):
     def load_weights(self, model, model_config):
         original(self, model, model_config)
         with torch.no_grad():
-            load(model)
+            try:
+                load(model)
+            except (LookupError, ImportError) as e:
+                skipped.append(f"{type(e).__name__}: {e}"[:300])
 
     DummyModelLoader.load_weights = load_weights
     try:
@@ -1018,7 +1024,8 @@ def _prepare(op: Op, data=None) -> dict:
         if vllm_linear._is_fault(e):
             raise
         raise UnsupportedOpError(f"vLLM rejected the {b.family} module: {type(e).__name__}: {e}"[:400]) from e
-    if eng.loaded != b.module:  # an engine built earlier without the harness's weights in this module
+    skipped = eng.skipped[0] if loaders is not None and eng.skipped else None
+    if eng.loaded != b.module or skipped:  # the module does not hold the harness's weights
         loaders = None
     try:
         seen = eng.step(a["batch"], b.module, None if loaders is None else _sizes(data()))
@@ -1027,10 +1034,15 @@ def _prepare(op: Op, data=None) -> dict:
             raise
         raise UnsupportedOpError(f"vLLM rejected the batch: {type(e).__name__}: {e}"[:400]) from e
     if loaders is not None:
-        with torch.inference_mode():  # the caches are the runner's inference tensors
-            loaders[2](eng, _module(eng.runner.model, b.module), seen, data(), a)
+        try:
+            with torch.inference_mode():  # the caches are the runner's inference tensors
+                loaders[2](eng, _module(eng.runner.model, b.module), seen, data(), a)
+        except (LookupError, ImportError) as e:  # a cache this vLLM lays out in a way the loader does not know
+            skipped, loaders = f"{type(e).__name__}: {e}"[:300], None
+            seen.pop("reset", None)
     ctx = {"engine": eng, **seen,
            "meta": {"reference_data": loaders is not None,
+                    **({"reference_data_skipped": skipped} if skipped else {}),
                     "vllm_engine": vllm_engine.meta(), "vllm_family": b.family, "vllm_repo": _MODELS[b.family]["repo"], "vllm_module": b.module,
                     "vllm_backends": _backends(eng.runner),
                     "vllm_attn_metadata": {k: type(v).__name__ for k, v in (seen["fc"].attn_metadata or {}).items()},

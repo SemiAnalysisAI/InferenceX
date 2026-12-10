@@ -11,10 +11,12 @@ class RunnableOp:
     output. info: facts kept with the row ("graph": call replays a captured or compiled graph, so
     calls can queue back to back; anything else lands in backend_meta). reset(): for an op whose
     call() changes its own inputs (a recurrent state it advances), put them back as build() loaded
-    them; run before the call whose output is checked."""
+    them; run before the call whose output is checked. unchecked: the op asked for the reference
+    data and could not run on it, so its output is not compared."""
     call: Callable[[], Any]
     info: dict = field(default_factory=dict)
     reset: Callable[[], None] | None = None
+    unchecked: bool = False
 
 
 def lookup_versions(*pkg_names: str) -> dict[str, str]:
