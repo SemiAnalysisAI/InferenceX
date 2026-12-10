@@ -37,8 +37,7 @@ base:
     gpus_per_node: 4
   environment:
     PYTHONHASHSEED: "0"
-    # The tilert wheel; the setup script refuses a version whose sha256 it does not pin.
-    TILERT_VERSION: "0.2.2.dev7"
+    TILERT_VERSION: "0.2.2"
     # Dynamo discovery for every Dynamo process of the job (frontend, prefill workers, decode
     # fronts): etcd, srt-slurm's default, served by the job's own etcd service below. Set it to
     # "file" to switch the whole job to file discovery under DYN_FILE_KV (a directory in the
