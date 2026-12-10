@@ -14276,5 +14276,5 @@
   description:
     - "Update the GB300 MiniMax-M3.1-Flash Dynamo SGLang AgentX image to lmsysorg/sglang-staging:nightly-cu134-20261210-a04d0cd-arm64 and the Dynamo router to 1.9.0.dev20261207."
     - "Aggregated: TP8 c4 on two nodes and TP4 c18, both with the NVIDIA megakernel plugin, the FlashInfer CuTe DSL FP8 GEMM backend and stream interval 20; the earlier TP4 c1, c4, c8 and c16 points are removed."
-    - "Disaggregated: one c950 point with four DEP4 prefill workers and one DEP16 decode worker, the Mooncake linker in owned-load mode with packed page objects, prefill-complete decode allocation and late decode rank binding; the earlier 3P c500, 4P c680 and 6P c900 points are removed."
+    - "Disaggregated: DEP4 prefill workers and one DEP16 decode worker at 1P c260 and c340, 2P c590 and 4P c950, with the Mooncake linker in owned-load mode with packed page objects, prefill-complete decode allocation, late decode rank binding and the Python radix tree core; the four points differ only in the prefill worker count and the KV offload DRAM total. The earlier 3P c500, 4P c680 and 6P c900 points are removed."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5506
