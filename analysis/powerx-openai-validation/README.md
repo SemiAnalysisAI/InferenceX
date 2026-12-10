@@ -2,7 +2,7 @@
 
 OpenAI's paper (9 December 2026) uses active tokens, with cached input tokens weighted zero, as the proxy for GPU energy, and assumes non-GPU IT energy scales linearly with GPU energy. This report checks those choices against PowerX, the measured-power view of the InferenceX benchmark, and traces a mismatch in two published token-total fields. It is analysis only: nothing here changes a product or a published number. The data is the public API of the InferenceX dashboard (`https://inferencex.semianalysis.com`), plus stored GitHub Actions run artifacts where a section says so. Each section lists its exact routes.
 
-The numbers come from snapshots of live production data: A1 to A5 on 2026-12-09 between 22:57 and 23:51 UTC, A6 on 2026-12-10 at 03:22 to 03:23 UTC; see [Reproduce](#reproduce).
+The numbers come from snapshots of live production data: A1 to A5 on 2026-12-09 between 22:57 and 23:51 UTC, A6 and A7 on 2026-12-10 at 03:22 to 03:23 UTC; see [Reproduce](#reproduce).
 
 Every figure carries one of four labels:
 
@@ -11,7 +11,7 @@ Every figure carries one of four labels:
 - **Assumed**: an input nobody measured, such as the theoretical cache-hit rate applied as if achieved.
 - **Inference**: our reasoning: a value that needs a step beyond the numbers shown, or a fit extrapolated beyond the data.
 
-A1 and A3 label a regression statistic by its weakest input; A2 labels regression coefficients Modelled. Source paths are relative to the repository root (`../../` from this file). Line numbers are those of InferenceX `7ff0d93`; the cited files are identical at `bc097e9`, the commit this analysis was added on, and at `afe11c40f`, the base of A6.
+A1 and A3 label a regression statistic by its weakest input; A2 labels regression coefficients Modelled. Source paths are relative to the repository root (`../../` from this file). Line numbers are those of InferenceX `7ff0d93`; the cited files are identical at `bc097e9`, the commit this analysis was added on, and at `afe11c40f`, the base of A6 and A7.
 
 ## Summary
 
@@ -23,10 +23,11 @@ A1 and A3 label a regression statistic by its weakest input; A2 labels regressio
 | [A4](#a4-token-totals-that-do-not-equal-requests--mean-tokens-per-request) | Why do the token totals not equal requests × mean tokens? | Not an arithmetic bug. `total_prompt_tokens` and `total_generation_tokens` are engine Prometheus counters summed over every scraped metrics endpoint (duplicated, counted on both roles, or partly scraped), not sums over request records. 2,082 of 6,725 AgentX rows are outside ±2%. J per token, J per query, Wh per query and throughput use the client records and are not affected; the two API fields and the pinned-point token counts are. |
 | [A5](#a5-idle-floor) | Is `idleFloor` an idle measurement? | Corrected, not confirmed as worded. `idleFloor` is the interpolated 5th percentile of the one-second per-GPU-mean samples before the recorded serving-window start; on bundle traces those are the 60 s the app keeps before the window at read time, the end of warm-up with the model loaded, not a defined idle period. 357 of 1,373 published points with an idle floor (26%) have it above the serving-window mean, all of them AgentX. |
 | [A6](#a6-nvl72-module-power-against-the-models-board) | Does NVL72 module power check the model's compute tray? | It checks the board, not the tray. Measured module power exceeds 2 × GPU + Grace socket by 39.3 W per module (median of 12 points, range 37.1 to 46.2 W), flat from 314 to 1,065 W per GPU; `power_model` puts 0 W there. Adding it raises modelled all-in power per GPU by 1.6% to 3.3%. NICs, optics, drives, fans and the tray converter are outside the module. AMD `GPU_UBB_POWER` is not collected, so there is no AMD counterpart. |
+| [A7](#a7-p90-to-mean-ratio-of-gpu-power-by-vendor) | Is P90 ÷ mean GPU power higher on MI355X than on B200/B300, and is the sensor why? | The lead reproduces (1.123 over 10 points against 1.075 over 12) and holds with precision and MTP matched, but MI355X runs those points at lower % TDP and the ratio falls with load. At matched load, fixed-sequence pairs still lean AMD below 80% of TDP (by 0.056, 10 pairs); AgentX pairs show no gap (−0.010, 138 pairs). These 1 Hz data cannot tell an instantaneous sensor from an averaged one; that test is deferred to the design doc. |
 
 ## What this means for the next steps
 
-All seven points are **Inference**.
+All eight points are **Inference**.
 
 1. Tokens are a sound within-deployment proxy for GPU energy, but about half of peak power is load-independent. That is the case for measuring a real idle window and adding a utilisation term.
 2. A J-per-active-token metric is justified. A Measured cached share from engine counters is available on most rows, so the theoretical rate (an upper bound from the trace, not an achieved rate) should be the fallback, not the default. The counter must pass the totals check from A4 before it is used.
@@ -35,8 +36,9 @@ All seven points are **Inference**.
 5. The token-total fields should be published from record sums, with the engine counters kept under diagnostic names and a totals-equal-records check.
 6. A utilisation term needs an idle figure from a marked zero-request interval. `idleFloor` is not one: it is a pre-window 5th percentile that reads load on most AgentX points above concurrency 1. The field should be renamed to what it is.
 7. On NVL72 the board model should carry a fixed module term of about 39 W per module (about 20 W per GPU), or use the module reading where it is published. The tray parts outside the module, about a tenth of the modelled tray, still need a tray- or rack-level meter to check.
+8. A vendor comparison of P90 ÷ mean has to be made at matched load, because most of the published gap is a load difference. Whether sensor averaging adds to it needs the fast-sampling test in the design doc, not more 1 Hz data.
 
-Side findings, outside the six questions. App paths are in InferenceX-app at `01f19631ba30`.
+Side findings, outside the seven questions. App paths are in InferenceX-app at `01f19631ba30`.
 
 - The stats route returns HTTP 500 on 13 published points, ids 440437 and 440853 to 440864 (Measured). On 440437 the stored bundle has an empty validations object, which makes `storedBundle` throw at `packages/db/src/power-series/stored-power-series.ts:77-78` (Measured for that point, Inference for the other twelve).
 - 323 multi-node AgentX points get a null serving window from the stats route (Measured). Their `power_audit.source` is a nested path whose basename never equals the alias the validation is stored under (`packages/app/src/app/api/v1/gpu-metrics-point/stats/route.ts:106-125`, `packages/db/src/etl/power-audit-validations.ts:67-68`; Inference from the code).
@@ -776,6 +778,163 @@ All Inference.
 - The srt-slurm probe read `nvidia-smi power.draw.average`; PowerX reads DCGM field 155. We assume the two report the same NVML value; the published remainders falling in the probe's band supports this.
 - The workload state affects only the model's NIC states and its own Grace estimate; the remainder uses measured values only.
 
+## A7. P90 to mean ratio of GPU power by vendor
+
+**Answer: the lead reproduces, but load explains most of it, and these data cannot show whether the sensors differ.** In the backfill file the median P90 ÷ mean is 1.123 on MI355X (10 points) against 1.075 on B200/B300 (12 points) (Measured). With precision and MTP matched on the current snapshot the gap remains: FP8 without speculative decoding, concurrency 4 to 64, gives MI355X 1.144 against B200 1.071 and B300 1.087 (5 points each, Measured). MI355X runs those points at 50% of TDP against 73% and 59%, though, and the ratio falls with load on every chip. In fixed-sequence pairs with matched configuration and load, the AMD side is still higher below 80% of TDP (by 0.056; NVIDIA higher in 1 of 10 pairs) and level above it (0.000; 5 of 10) (Measured). AgentX pairs at matched load show no vendor gap (−0.010; NVIDIA higher in 63 of 138, Measured). Neither result can tell an instantaneous sensor from an averaged one; the fast-sampling test that can is deferred to the design doc.
+
+Data:
+
+- Backfill: InferenceX-app `docs/data/power-p90-backfill.json` at `503d7ba52320`, the commit that last changed it (identical at app main `289e8009e31d`). It holds 79 records retrieved on 2026-09-10 from runs of 2026-08-31 to 2026-09-10, computed by the method `time_weighted_synchronized_total_piecewise_linear`. None of its 79 row ids is in the current power-valid snapshot (Measured); newer runs of the same configurations are (Inference from the matched table below).
+- API: the A6 snapshot (2026-12-10, 03:22 to 03:23 UTC). Of 1,871 power-valid rows, 1,780 carry both `p90_power_w` and `avg_power_w`.
+
+### What the two statistics are
+
+- `p90_power_w` is the time-weighted 90th percentile of the summed GPU power of the whole fleet, linear between the 1 Hz samples, divided by the GPU count (`inferencex-e2e/infx/results/power/common.py:105-118`, `multinode.py:1287-1298`). `avg_power_w` is window energy ÷ duration ÷ GPU count. The ratio is therefore that of the fleet sum: GPUs out of phase with each other lower it.
+- NVIDIA readings are DCGM field 155 at a 1,000 ms collect interval (`inferencex-e2e/configs/srt-recipes/telemetry-dcgm.yaml:12`, `configs/runners.yaml:372`). That field reads `nvmlDeviceGetPowerUsage`, which NVML documents as a 1 s average on Ampere and newer except GA100, and as an instantaneous value on GA100 (A100) and older.
+- AMD readings are the device-metrics-exporter field `GPU_POWER_USAGE` at a 1 s fast period (`amd-power.json:6`, `9`). The exporter maps it to `current_socket_power` on MI300-series GPUs and `average_socket_power` on MI200-series (`internal/metricsmap.md` in ROCm/device-metrics-exporter at main `195346f9`, not checked at the pinned image). No source read here documents the firmware filtering behind `current_socket_power`.
+
+### Reproduction of the lead
+
+Backfill, Qwen3.5 8k/1k SGLang on 4 GPUs, concurrency 4 to 64 (Measured; values in concurrency order where a group has five):
+
+| Side | Chip, precision, spec | Points | P90 ÷ mean | Median |
+|---|---|---:|---|---:|
+| B200/B300 | b200 FP8 none | 5 | 1.084, 1.123, 1.086, 1.075, 1.041 | 1.084 |
+| B200/B300 | b300 FP4 MTP | 5 | 1.057, 1.089, 1.087, 1.071, 1.071 | 1.071 |
+| B200/B300 | b200 FP4 none | 1 | 1.074 | 1.074 |
+| B200/B300 | b200 FP4 MTP | 1 | 1.021 | 1.021 |
+| B200/B300 | all | 12 | | 1.075 |
+| MI355X | mi355x FP8 none | 5 | 1.194, 1.129, 1.129, 1.145, 1.094 | 1.129 |
+| MI355X | mi355x FP8 MTP | 5 | 1.117, 1.134, 1.092, 1.095, 1.055 | 1.095 |
+| MI355X | all | 10 | | 1.123 |
+
+Both of the lead's medians reproduce (1.0746 and 1.1228). The backfill also holds one exactly matched set, B200 FP8 against MI355X FP8 without speculative decoding, and MI355X is higher at each of its five concurrencies.
+
+### The lead's setup on the current snapshot
+
+Qwen3.5 8k/1k SGLang FP8 on 4 GPUs (Measured; % TDP uses the registry TDP, Assumed):
+
+| Spec | Conc | b200 P90 ÷ mean | b200 % TDP | b300 P90 ÷ mean | b300 % TDP | mi355x P90 ÷ mean | mi355x % TDP | mi355x window s |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| none | 4 | 1.071 | 54 | 1.083 | 46 | 1.157 | 38 | 86 |
+| none | 8 | 1.124 | 63 | 1.120 | 55 | 1.144 | 44 | 99 |
+| none | 16 | 1.094 | 73 | 1.129 | 59 | 1.175 | 50 | 134 |
+| none | 32 | 1.070 | 84 | 1.087 | 72 | 1.132 | 57 | 184 |
+| none | 64 | 1.040 | 91 | 1.063 | 81 | 1.082 | 62 | 276 |
+| none | 128 | 1.020 | 95 | 1.038 | 84 | 1.059 | 64 | 449 |
+| none | 256 | 1.009 | 95 | 1.022 | 86 | 1.023 | 66 | 724 |
+| MTP | 4 | 1.057 | 65 | 1.060 | 56 | 1.116 | 44 | 51 |
+| MTP | 8 | 1.051 | 72 | 1.067 | 65 | 1.107 | 50 | 67 |
+| MTP | 16 | 1.051 | 83 | 1.057 | 73 | 1.104 | 57 | 95 |
+| MTP | 32 | 1.040 | 90 | 1.053 | 76 | 1.081 | 61 | 141 |
+| MTP | 64 | 1.032 | 90 | 1.029 | 85 | 1.059 | 63 | 222 |
+| MTP | 128 | 1.009 | 97 | 1.018 | 85 | 1.018 | 67 | 369 |
+| MTP | 256 | 1.010 | 97 | 1.012 | 91 | 1.029 | 69 | 639 |
+
+Medians over concurrency 4 to 64, 5 points each: without speculative decoding B200 1.071, B300 1.087, MI355X 1.144; with MTP B200 1.051, B300 1.057, MI355X 1.104 (Measured; [`data/a7_lead_matched.csv`](data/a7_lead_matched.csv)). B200 also has concurrency 2 and 320 to 640 without speculative decoding, which the script prints. At concurrency 4 to 256, B200 and B300 windows are 34 to 532 s.
+
+MI355X is higher at every concurrency up to 64, and it also runs at the lowest share of TDP at every concurrency. At similar load the gap narrows but stays: B300 at concurrency 4 (46% of TDP) reads 1.083 against MI355X at concurrency 8 (44%) 1.144, and with MTP B300 at concurrency 4 (56%) reads 1.060 against MI355X at concurrency 16 (57%) 1.104 (Measured; different concurrencies, so not a matched pair).
+
+### Every published point, by chip
+
+P90 ÷ mean and mean power as % of TDP, P10 / P50 / P90 over points (Measured; TDP Assumed):
+
+| Scenario | Chip | Points | Configs | P90 ÷ mean | Mean % TDP |
+|---|---|---:|---:|---|---|
+| fixed-seq | h100 | 13 | 3 | 1.036 / 1.062 / 1.092 | 42 / 59 / 71 |
+| fixed-seq | h200 | 22 | 6 | 1.021 / 1.060 / 1.109 | 64 / 82 / 93 |
+| fixed-seq | b200 | 43 | 10 | 1.011 / 1.040 / 1.083 | 47 / 87 / 97 |
+| fixed-seq | b300 | 26 | 4 | 1.020 / 1.059 / 1.091 | 56 / 76 / 88 |
+| fixed-seq | gb200 | 21 | 9 | 1.054 / 1.084 / 1.202 | 28 / 53 / 64 |
+| fixed-seq | gb300 | 19 | 6 | 1.053 / 1.115 / 1.237 | 23 / 37 / 59 |
+| fixed-seq | mi300x | 5 | 1 | 1.009 / 1.046 / 1.145 | 78 / 95 / 99 |
+| fixed-seq | mi325x | 15 | 3 | 1.029 / 1.124 / 1.290 | 54 / 75 / 96 |
+| fixed-seq | mi355x | 85 | 16 | 1.035 / 1.099 / 1.179 | 41 / 55 / 66 |
+| AgentX | a100 | 7 | 1 | 1.085 / 1.216 / 1.377 | 47 / 63 / 84 |
+| AgentX | h100 | 47 | 10 | 1.053 / 1.278 / 1.546 | 29 / 43 / 71 |
+| AgentX | h200 | 102 | 16 | 1.082 / 1.293 / 1.533 | 32 / 50 / 84 |
+| AgentX | b200 | 247 | 53 | 1.085 / 1.186 / 1.362 | 38 / 63 / 80 |
+| AgentX | b300 | 263 | 71 | 1.067 / 1.163 / 1.380 | 35 / 65 / 84 |
+| AgentX | gb200 | 156 | 59 | 1.066 / 1.216 / 1.501 | 28 / 51 / 71 |
+| AgentX | gb300 | 244 | 111 | 1.057 / 1.160 / 1.515 | 25 / 50 / 71 |
+| AgentX | vr200 | 40 | 27 | 1.049 / 1.128 / 1.327 | 36 / 74 / 100 |
+| AgentX | mi300x | 37 | 8 | 1.029 / 1.149 / 1.393 | 54 / 84 / 97 |
+| AgentX | mi325x | 74 | 12 | 1.057 / 1.203 / 1.469 | 43 / 66 / 88 |
+| AgentX | mi355x | 314 | 75 | 1.073 / 1.197 / 1.547 | 31 / 51 / 66 |
+
+Median P90 ÷ mean by mean % TDP and vendor (Measured):
+
+| Scenario | Mean % TDP | NVIDIA points | NVIDIA median | AMD points | AMD median |
+|---|---|---:|---:|---:|---:|
+| fixed-seq | 0-40 | 19 | 1.108 | 9 | 1.148 |
+| fixed-seq | 40-60 | 35 | 1.084 | 53 | 1.116 |
+| fixed-seq | 60-80 | 40 | 1.066 | 32 | 1.076 |
+| fixed-seq | 80+ | 50 | 1.029 | 11 | 1.046 |
+| AgentX | 0-40 | 272 | 1.396 | 90 | 1.429 |
+| AgentX | 40-60 | 340 | 1.217 | 189 | 1.198 |
+| AgentX | 60-80 | 377 | 1.128 | 100 | 1.119 |
+| AgentX | 80+ | 117 | 1.080 | 46 | 1.082 |
+
+![P90 ÷ mean against mean GPU power as a share of TDP, by vendor](plots/a7_p90_ratio_by_load.png)
+
+### Matched configurations
+
+A pair is two chips that ran the same configuration (model, scenario, ISL and OSL, engine, precision, speculative method, disaggregation, KV offload, and TP, EP, DP attention and worker count per role, hence the same GPU count) at the same concurrency. When a chip has several points in one cell, the pair uses their median. In "NVIDIA (a) vs AMD (b)" rows, a is the NVIDIA chip. Selected rows (Measured; % TDP Assumed); every comparison with at least 3 pairs is in [`data/a7_matched_pairs.csv`](data/a7_matched_pairs.csv):
+
+| Comparison | Pairs | Configs | Median a | Median b | Median a − b | a higher | Median % TDP a | Median % TDP b |
+|---|---:|---:|---:|---:|---:|---|---:|---:|
+| fixed-seq, NVIDIA vs AMD, all | 65 | 7 | 1.051 | 1.094 | −0.040 | 8 of 65 | 83 | 60 |
+| fixed-seq, NVIDIA vs AMD, % TDP within 10 points | 20 | 5 | 1.063 | 1.087 | −0.026 | 6 of 20 | 77 | 80 |
+| of which pair mean below 80% TDP | 10 | 5 | 1.093 | 1.154 | −0.056 | 1 of 10 | 55 | 51 |
+| of which pair mean 80% TDP or above | 10 | 2 | 1.038 | 1.040 | 0.000 | 5 of 10 | 92 | 95 |
+| fixed-seq, b200 vs mi355x | 20 | 4 | 1.036 | 1.081 | −0.042 | 0 of 20 | 85 | 58 |
+| fixed-seq, b300 vs mi355x | 17 | 3 | 1.060 | 1.081 | −0.028 | 3 of 17 | 72 | 57 |
+| fixed-seq, h200 vs mi325x | 10 | 2 | 1.051 | 1.074 | −0.016 | 2 of 10 | 87 | 91 |
+| fixed-seq, h200 vs mi300x | 5 | 1 | 1.063 | 1.046 | 0.017 | 3 of 5 | 85 | 95 |
+| fixed-seq, mi300x vs mi355x | 5 | 1 | 1.046 | 1.183 | −0.075 | 0 of 5 | 95 | 54 |
+| fixed-seq, b200 vs b300 | 18 | 4 | 1.039 | 1.058 | −0.013 | 2 of 18 | 87 | 77 |
+| AgentX, NVIDIA vs AMD, all | 275 | 33 | 1.292 | 1.265 | 0.019 | 156 of 275 | 45 | 51 |
+| AgentX, NVIDIA vs AMD, % TDP within 10 points | 138 | 27 | 1.347 | 1.314 | −0.010 | 63 of 138 | 42 | 41 |
+| AgentX, b200 vs mi355x | 53 | 18 | 1.273 | 1.238 | 0.015 | 34 of 53 | 59 | 46 |
+| AgentX, b300 vs mi355x | 62 | 21 | 1.258 | 1.247 | −0.013 | 29 of 62 | 51 | 46 |
+| AgentX, h200 vs mi300x | 17 | 3 | 1.380 | 1.217 | 0.165 | 17 of 17 | 42 | 77 |
+| AgentX, a100 vs h100 | 7 | 1 | 1.216 | 1.311 | −0.096 | 0 of 7 | 63 | 40 |
+| AgentX, a100 vs h200 | 5 | 1 | 1.334 | 1.533 | −0.199 | 0 of 5 | 52 | 32 |
+
+What the pairs show (Inference):
+
+- Load is the largest single factor. The ratio falls with mean % TDP for both vendors in both scenarios. In fixed-seq the lower-load side of a cross-vendor pair has the higher ratio in 51 of 65 pairs, whichever vendor it is: MI355X against B200 (B200 higher in 0 of 20) but H200 against MI300X (H200 higher in 3 of 5). In AgentX it does so in only 151 of 275 pairs, so other differences between the chips weigh as much there, yet H200 against MI300X, at 42% against 77% of TDP, is higher in 17 of 17 (Measured counts; the column "lower-load side higher" in the CSV).
+- In fixed-seq, a gap toward AMD survives matched load below 80% of TDP (−0.056, 1 of 10, from 5 configurations); at 80% and above the two sides are level (0.000, 5 of 10). Concurrency levels of one configuration are not independent, and no fixed-sequence point has a repeat in the snapshot, so its run-to-run spread is unknown. On AgentX, the 24 cells that do repeat differ by 0.029 (median of max − min; P90 0.223). The gap is suggestive, not established.
+- The same-size gap appears inside AMD, where the sensor path is the same: MI300X against MI355X in fixed-seq differs by −0.075 (0 of 5), at 95% against 54% of TDP.
+- A100, the one chip whose NVIDIA reading is documented as instantaneous, has a lower ratio than H100 and H200 on its one AgentX configuration (DeepSeek-V4-Flash, vLLM, FP4, MTP, 8 GPUs), while running at higher load. An instantaneous reading does not show up as a higher ratio here, but load confounds this comparison too.
+- AgentX shows no vendor gap at matched load (−0.010, 63 of 138).
+
+### Confounds
+
+- Sensor definition: NVIDIA reports a 1 s average (A100 an instantaneous value). AMD MI300-series reports `current_socket_power`, whose filtering no source read here documents. Neither was checked at the pinned driver, firmware or exporter image.
+- Load: mean % TDP differs between the sides of most pairs, and the ratio falls with it. Power capping near TDP compresses the upper tail. TDP is the registry value, so the % TDP scale is Assumed.
+- Workload and chip speed: a faster chip finishes the same work in a shorter window with a different mix of prefill and decode phases. MI355X windows are about 1.5 times as long as B200's in the lead's setup (86 s against 58 s at concurrency 4 without speculative decoding).
+- Fleet sum: P90 is taken over the sum of all GPUs, so GPU count and how in-phase the GPUs run change it. Pairs keep the GPU count equal.
+- Precision and speculative decoding change the power shape; the backfill's two sides mix them.
+- Short windows: fixed-sequence windows run from 25 s (median 148 s), so a P90 can rest on as few as 25 one-second samples.
+- Software and date: engine images, versions and run dates differ between chips even within a pair. The API row records the exporter image digest but not the sensor field, driver or firmware version.
+- Vendor power management (clock and power-cap control loops) runs on different time constants, which changes sub-second swings independently of the sensor.
+
+**What these data cannot do.** Every point is a 1 Hz series, and a P90 taken from it mixes the sensor's own averaging with load, phase structure and sampling. These data cannot tell an instantaneous sensor from an averaged one. The fast-sampling test that can is deferred to the design doc.
+
+### Where the question as posed did not hold
+
+- "Precision and MTP differ between the two sides": true of the backfill selection as a whole, but the backfill also holds an exactly matched B200 against MI355X FP8 set without speculative decoding (MI355X higher at all five concurrencies). The current snapshot has FP8 points with and without MTP on all three chips.
+- The backfill points are no longer published: none of the 79 row ids is in the current snapshot. The current snapshot gives the same direction with precision and MTP matched.
+- The 1.075 side pools two chips and two precisions: B300 FP4 with MTP (1.071) and B200 FP8 without speculative decoding (1.084) make up 10 of its 12 points.
+
+### Caveats
+
+- Latest snapshot only, power-valid points only. Fixed-sequence points have no repeats, so their run-to-run spread is unknown.
+- A matched pair matches the recorded configuration fields and the concurrency, not the image, the engine version or the run date.
+- The "within 10 points of TDP" and "80% of TDP" cut-offs are descriptive choices made for this report.
+- Three AgentX H200 points have P90 below the mean (Measured). That happens when brief spikes in under a tenth of the window lift the mean above the 90th percentile.
+
 ## Reproduce
 
 From this directory:
@@ -787,9 +946,10 @@ uv run a3_grace_linearity.py
 uv run a4_token_totals.py
 uv run a5_idle_floor.py
 uv run a6_module_power.py
+uv run a7_p90_ratio.py
 uv run --with pytest --with numpy pytest
 ```
 
-Each script declares its dependencies inline (numpy and matplotlib; `a6_module_power.py` also pydantic, for the repository's `power_model` package, which it imports from `../../power_model/src`), prints the tables its section is built from and writes its plots to `plots/`. Summary tables go to `data/`; per-row listings go to `data/rows/`, which is not committed. `common.py` fetches each API URL once, at most one request per second, and keeps the response in `.cache/`; set `POWERX_ANALYSIS_CACHE` to use another directory. A cold run of `a5_idle_floor.py` makes about 1,900 requests and takes an estimated 35 to 45 minutes.
+Each script declares its dependencies inline (numpy and matplotlib; `a6_module_power.py` also pydantic, for the repository's `power_model` package, which it imports from `../../power_model/src`), prints the tables its section is built from and writes its plots to `plots/`. `a7_p90_ratio.py` also fetches the backfill file once from GitHub into the same cache. Summary tables go to `data/`; per-row listings go to `data/rows/`, which is not committed. `common.py` fetches each API URL once, at most one request per second, and keeps the response in `.cache/`; set `POWERX_ANALYSIS_CACHE` to use another directory. A cold run of `a5_idle_floor.py` makes about 1,900 requests and takes an estimated 35 to 45 minutes.
 
 Production data is live; the numbers here come from snapshots taken between 22:57 and 23:51 UTC on 2026-12-09 and at 03:22 to 03:23 UTC on 2026-12-10 (each section states its own), and a re-run fetches current rows, so third decimals can move.

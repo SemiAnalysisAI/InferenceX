@@ -1,0 +1,7 @@
+"FP8, spec",chip,points,median P90 / mean,median % TDP
+none,b200,5,1.071,73
+none,b300,5,1.087,59
+none,mi355x,5,1.144,50
+mtp,b200,5,1.051,83
+mtp,b300,5,1.057,73
+mtp,mi355x,5,1.104,57
