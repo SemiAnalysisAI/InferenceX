@@ -14268,3 +14268,12 @@
     - "Deviations from the recipe: 1P2D puts both decodes on one node and the prefill alone on the other, rather than a decode beside the prefill, which srtctl does not place while another node is free, so the Store's owners hold 1392 / 2000 GiB per node instead of the recipe's 1408 / 1984 GiB. The decodes run without the recipe's decode admission (pd_admission), which srtctl's ATOM backend cannot pass in the Mooncake connector config. The chat-template default thinking_mode=enabled is omitted because the checkpoint's chat template never reads thinking_mode."
     - "Draft data types: the DSpark draft weights run as shipped, MXFP8 (1x32 UE8M0 scales) attention and MLP linears with BF16 fc, Markov and confidence heads, sharing the target's embedding and LM head (ATOM fce1aa5f3 loads the draft with its own MXFP8 config, no online quantization); the draft path is the MiniMaxAI snapshot whose dspark/ files are byte-identical to the served checkpoint's. Its KV cache, in a pool of its own, is FP8 (--spec-decode-kv-cache-dtype fp8, as in the ATOM recipes) at every point, below ATOM's BF16 default beside an NVFP4 target; the draft KV-cache rule allows it, and the golden AL identity records draft_kv_cache_dtype fp8."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5414
+
+- config-keys:
+    - glm5.3-fp4-mi355x-sglang-agentic-disagg-infera034
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add glm5.3-fp4-mi355x-sglang-agentic-disagg-infera034: GLM-5.3 Quark MXFP4 (amd/GLM-5.3-Quark-MXFP4-AttnFP8) AgentX prefill/decode disaggregation behind Infera router 0.3.4 (amd-infera 0.3.4 installed by infera-sglang.sh), with stock, unpatched SGLang on the image of the single-node GLM-5.3 points (lmsysorg/sglang-rocm:v0.5.23-rocm10-mi35x-20261120, pinned by digest). Workers start through infera.engine.sglang and register in etcd; the router routes kv-aware with prefill session affinity, decode input demand and router-side tokenization."
+    - "Prefill TP1 x PP4 (layers 20/20/20/18) with write-back HiCache at 250 GB per stage (1000 GB per deployment); decode TP + DP attention; EAGLE MTP 5/1/6 on both roles; Mooncake KV transfer. Shapes: 1P1D with an 8-GPU decode at concurrency 32, 48, 64, 88 (decode request weight 1,000,000); 1P1D with a 4-GPU decode at 64, 80."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
