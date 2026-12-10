@@ -6,12 +6,12 @@ base:
     model: {}
     container: {}
     frameworks:
-      dynamo: "1.6.0"
-      sglang: "0.0.0.dev1+ge79de62d2.d20261104"
+      dynamo: "1.8.0.dev20261121"
+      sglang: "0.0.0.dev1+ga35464b38"
   resources:
     gpu_type: gb200
     gpus_per_node: 4
-  # The K3.1 image's Dynamo 1.6.0 lets Kimi-K3.1 decode with DCP on its DSA backend.
+  # The image ships the Dynamo build its SGLang worker integration targets.
   dynamo:
     install: false
     request_plane: tcp

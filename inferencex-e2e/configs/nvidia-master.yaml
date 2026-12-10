@@ -4904,7 +4904,7 @@ glm5.2-fp4-gb200-dynamo-sglang-agentic-disagg:
           ep: 16
           dp-attn: true
 kimik3.1-fp4-gb200-dynamo-sglang-agentic-dflash-agg:
-  image: lmsysorg/sglang:dev-kimi-k31-pro@sha256:67fc77d1cbe67de27ca54d874c82757a4844743fea899ea7d0df547e30c2c391
+  image: lmsysorg/sglang:dev-k31pro-agentx@sha256:5a3195f9ac0921268d07594883e9b2e4a4f78172c093d034c14013eb0ae8f7d8
   model: moonshotai/Kimi-K3.1-Pro
   model-prefix: kimik3.1
   runner: cluster:gb200-nv
@@ -4945,7 +4945,7 @@ kimik3.1-fp4-gb200-dynamo-sglang-agentic-dflash-agg:
           ep: 4
           dp-attn: false
 kimik3.1-fp4-gb200-dynamo-sglang-agentic-dflash-disagg:
-  image: lmsysorg/sglang:dev-kimi-k31-pro@sha256:67fc77d1cbe67de27ca54d874c82757a4844743fea899ea7d0df547e30c2c391
+  image: lmsysorg/sglang:dev-k31pro-agentx@sha256:5a3195f9ac0921268d07594883e9b2e4a4f78172c093d034c14013eb0ae8f7d8
   model: moonshotai/Kimi-K3.1-Pro
   model-prefix: kimik3.1
   runner: cluster:gb200-nv
