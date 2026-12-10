@@ -162,6 +162,7 @@ roles:
     nodes: 4
     env:
       SGLANG_RUST_BUILD_MODE: never
+      SGLANG_UNIFIED_RADIX_TREE_CORE_BACKEND: python
       PYTHONUNBUFFERED: '1'
       PYTHONNOUSERSITE: '1'
       FMHA_SM100_ALLOW_JIT: '1'
@@ -227,6 +228,7 @@ roles:
     nodes: 4
     env:
       SGLANG_RUST_BUILD_MODE: never
+      SGLANG_UNIFIED_RADIX_TREE_CORE_BACKEND: python
       PYTHONUNBUFFERED: '1'
       PYTHONNOUSERSITE: '1'
       FMHA_SM100_ALLOW_JIT: '1'
