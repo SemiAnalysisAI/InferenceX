@@ -292,14 +292,17 @@ def serve(
 
 
 def _sglang_main() -> None:
-    """Check the assigned device order before importing the engine in the child."""
+    """Check the assigned device order before the engine starts serving in the child."""
 
     expected = os.environ.get("VGBENCH_GPU_UUIDS")
     if not expected:
         raise RuntimeError("VGBENCH_GPU_UUIDS is required for the native SGLang server")
+    # Import the engine first: on ROCm 10 images, loading libamdhip64 before torch/triton
+    # registers a duplicate LLVM option and aborts the process (spirv-expand-step).
+    from sglang.cli.main import main
+
     if gpu_devices() != expected.split(","):
         raise RuntimeError("Runtime device UUIDs differ from assigned GPUs")
-    from sglang.cli.main import main
 
     main()
 

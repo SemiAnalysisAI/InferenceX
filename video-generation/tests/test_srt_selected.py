@@ -333,3 +333,49 @@ def test_server_prefetches_the_snapshot_only_when_the_recipe_asks(tmp_path, monk
         model_view="snapshot",
     )
     assert order == ([("prefetch", model)] if enabled else []) + [("exec", "python3")]
+
+
+def test_sglang_child_imports_the_engine_before_querying_hip(tmp_path, monkeypatch):
+    # Regression: on ROCm 10 images, loading libamdhip64 before torch/triton aborts the child
+    # with "Option 'spirv-expand-step' registered more than once". The engine must load first.
+    log = tmp_path / "order.log"
+    pkg = tmp_path / "pkg"
+    (pkg / "sglang" / "cli").mkdir(parents=True)
+    (pkg / "sglang" / "__init__.py").write_text("")
+    (pkg / "sglang" / "cli" / "__init__.py").write_text("")
+    (pkg / "sglang" / "cli" / "main.py").write_text(
+        "import os\n"
+        "with open(os.environ['ORDER_LOG'], 'a') as f:\n"
+        "    f.write('engine\\n')\n"
+        "def main():\n"
+        "    pass\n"
+    )
+    monkeypatch.syspath_prepend(str(pkg))
+    for name in ("sglang", "sglang.cli", "sglang.cli.main"):
+        monkeypatch.delitem(sys.modules, name, raising=False)
+    monkeypatch.setenv("ORDER_LOG", str(log))
+    monkeypatch.setenv("VGBENCH_GPU_UUIDS", "PCB-F5")
+
+    buses = ["0000:f5:00.0"]
+    (tmp_path / "pci" / buses[0]).mkdir(parents=True)
+    (tmp_path / "pci" / buses[0] / "serial_number").write_text("PCB-F5\n")
+    kfd = tmp_path / "kfd"
+    kfd.touch()
+
+    class Hip:
+        def hipGetDeviceCount(self, count):
+            count._obj.value = 1
+            with open(log, "a") as f:
+                f.write("hip\n")
+            return 0
+
+        def hipDeviceGetPCIBusId(self, bus, length, ordinal):
+            bus.value = buses[ordinal].encode()
+            return 0
+
+    monkeypatch.setattr(srt_selected, "KFD", kfd)
+    monkeypatch.setattr(srt_selected, "PCI_DEVICES", tmp_path / "pci")
+    monkeypatch.setattr(srt_selected.ctypes, "CDLL", {"libamdhip64.so": Hip()}.__getitem__)
+
+    srt_selected._sglang_main()
+    assert log.read_text() == "engine\nhip\n"
