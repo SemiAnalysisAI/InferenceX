@@ -1,4 +1,4 @@
-From b3e37c7dc978e1ff38e16b78c20873023803fdd5 Mon Sep 17 00:00:00 2001
+From 692816ff84f15bbcd73372ee6b45d96903571dad Mon Sep 17 00:00:00 2001
 From: CrimsonDump <56749892+CrimsonDump@users.noreply.github.com>
 Date: Mon, 7 Dec 2026 13:15:04 +0800
 Subject: [PATCH 1/2] feat(tilert): register TileRT decode fronts with the
@@ -31,22 +31,26 @@ validation as before.
   asking the serving TileRT engine to expand prefill endpoints too used
   to fail role-engine recipes with a cpu_power_exporter block at load.
 - engine.dynamo under any other frontend is rejected at load.
+- Only the registered-workers frontend.type: dynamo takes the shape:
+  srt-slurm c5c8052 also runs Dynamo through dynamo-direct, which dials
+  engines' native gRPC API instead of their registrations, and that
+  frontend keeps rejecting role-specific engines.
 ---
  docs/schema-reference.md              |  10 ++
  docs/schema/recipe.schema.json        |  34 ++++++
  src/srtctl/backends/tilert.py         | 115 ++++++++++++++++++-
  src/srtctl/cli/mixins/worker_stage.py |  33 ++++++
- src/srtctl/core/schema.py             |  75 +++++++++---
+ src/srtctl/core/schema.py             |  81 ++++++++++---
  src/srtctl/frontends/dynamo.py        |  45 ++++++--
  tests/test_health_expectations.py     |  60 +++++++++-
  tests/test_tilert.py                  | 159 +++++++++++++++++++++++++-
- 8 files changed, 501 insertions(+), 30 deletions(-)
+ 8 files changed, 507 insertions(+), 30 deletions(-)
 
 diff --git a/docs/schema-reference.md b/docs/schema-reference.md
-index fe24df87..4f0a2e6a 100644
+index 212089ef..2a3477df 100644
 --- a/docs/schema-reference.md
 +++ b/docs/schema-reference.md
-@@ -787,6 +787,7 @@ Launch TileRT's decode server with recipe-owned model and transport settings.
+@@ -788,6 +788,7 @@ Launch TileRT's decode server with recipe-owned model and transport settings.
  | `type` | one of `'tilert'` | `'tilert'` | Engine type discriminator. |
  | `served_model_name` | str \| None | `None` | Model name the server reports to clients; unset uses the default served name. |
  | `multi_node_launch` | one of `'node-env'`, `'torchrun'` \| None | `None` | How a decode worker that spans several nodes starts on each node; unset keeps decode workers single-node. `node-env` (recommended) runs one `python -m tilert.pd_vllm.decode_server ...` per node under TILERT_PD_NNODES, TILERT_PD_NODE_RANK and TILERT_PD_RDZV, and the server starts its local ranks; `torchrun` starts them with `torchrun --nnodes --nproc-per-node --node-rank --master-addr --master-port -m tilert.pd_vllm.decode_server ...`. Only the worker's first node is advertised to the router; see docs/tilert.md#multi-node-decode. |
@@ -54,7 +58,7 @@ index fe24df87..4f0a2e6a 100644
  
  ### TokenSpeedBackend
  
-@@ -856,6 +857,15 @@ Dynamo Mocker backend configuration and launch implementation.
+@@ -857,6 +858,15 @@ Dynamo Mocker backend configuration and launch implementation.
  | `enable_chunked_prefill` | bool | `True` | Simulate chunked prefill; false passes --no-enable-chunked-prefill |
  | `preemption_mode` | str \| None | `None` | Scheduler preemption policy; unset uses the mocker default |
  
@@ -71,10 +75,10 @@ index fe24df87..4f0a2e6a 100644
  
  Shadow engine recovery for vLLM workers (Dynamo GPU Memory Service).
 diff --git a/docs/schema/recipe.schema.json b/docs/schema/recipe.schema.json
-index 2fe9a917..91866da2 100644
+index 20bc330b..f495cbc3 100644
 --- a/docs/schema/recipe.schema.json
 +++ b/docs/schema/recipe.schema.json
-@@ -4085,10 +4085,44 @@
+@@ -4093,10 +4093,44 @@
            ],
            "description": "How a decode worker that spans several nodes starts on each node; unset keeps decode workers single-node. `node-env` (recommended) runs one `python -m tilert.pd_vllm.decode_server ...` per node under TILERT_PD_NNODES, TILERT_PD_NODE_RANK and TILERT_PD_RDZV, and the server starts its local ranks; `torchrun` starts them with `torchrun --nnodes --nproc-per-node --node-rank --master-addr --master-port -m tilert.pd_vllm.decode_server ...`. Only the worker's first node is advertised to the router; see docs/tilert.md#multi-node-decode.",
            "default": null
@@ -279,7 +283,7 @@ index 7f81ace7..dee5eeb9 100644
          self,
          num_prefill: int,
 diff --git a/src/srtctl/cli/mixins/worker_stage.py b/src/srtctl/cli/mixins/worker_stage.py
-index defb468a..f0d6908d 100644
+index b074b846..f01ea88b 100644
 --- a/src/srtctl/cli/mixins/worker_stage.py
 +++ b/src/srtctl/cli/mixins/worker_stage.py
 @@ -15,6 +15,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -337,7 +341,7 @@ index defb468a..f0d6908d 100644
          automatic_nsys = getattr(self.config, "observability_nsys_enabled", False) is True
          nsys_env: dict[str, str] = {}
 diff --git a/src/srtctl/core/schema.py b/src/srtctl/core/schema.py
-index 3029de31..e71350ab 100755
+index 3a03cd76..fb8fcb5e 100755
 --- a/src/srtctl/core/schema.py
 +++ b/src/srtctl/core/schema.py
 @@ -51,6 +51,7 @@ from srtctl.backends import (
@@ -348,7 +352,7 @@ index 3029de31..e71350ab 100755
  from srtctl.backends.trtllm import (
      trtllm_mooncake_block_only_key_problem,
      trtllm_mooncake_role_key_problem,
-@@ -3324,6 +3325,7 @@ class SrtConfig:
+@@ -3332,6 +3333,7 @@ class SrtConfig:
          self._validate_roles()
          _ = self.backend  # bind the roles onto the engine now, so a bad role setting fails at load
          self._validate_role_backends()
@@ -356,16 +360,22 @@ index 3029de31..e71350ab 100755
          self._validate_frontend_router_policy()
          self._validate_profiling()
          self._validate_observability()
-@@ -3528,7 +3530,7 @@ class SrtConfig:
-         if not self.has_role_backends:
-             return
-         if self.frontend.type == "dynamo" or self.dynamo.sidecar:
+@@ -3540,7 +3542,13 @@ class SrtConfig:
+         if self.dynamo.sidecar or (
+             self.frontend.type != FRONTEND_NONE and get_frontend(self.frontend.type).runs_dynamo
+         ):
 -            raise ValidationError("role-specific engines do not yet support the Dynamo frontend or sidecars")
-+            self._validate_role_engines_dynamo()
++            # Only the registered-workers ``dynamo`` type (and any sidecar job) takes the one
++            # role-engine shape below; dynamo-direct dials native gRPC engines and keeps the
++            # rejection.
++            if self.frontend.type == "dynamo" or self.dynamo.sidecar:
++                self._validate_role_engines_dynamo()
++            else:
++                raise ValidationError("role-specific engines do not yet support the Dynamo frontend or sidecars")
          if self.resources.het_jobs is True:
              raise ValidationError("role-specific engines do not yet support resources.het_jobs")
          if self.profiling.enabled or self.observability_nsys_enabled:
-@@ -3551,6 +3553,55 @@ class SrtConfig:
+@@ -3563,6 +3571,55 @@ class SrtConfig:
                          "multi-node TRT-LLM packing is not yet supported"
                      )
  
@@ -421,7 +431,7 @@ index 3029de31..e71350ab 100755
      def _validate_services_only(self) -> None:
          """Rules for ``frontend.type: none`` and for services that own nodes (pools).
  
-@@ -4557,25 +4608,11 @@ class SrtConfig:
+@@ -4603,25 +4660,11 @@ class SrtConfig:
          if self.frontend.type == "none" or get_frontend(self.frontend.type).worker_launch != "dynamo":
              return set()
  
@@ -442,7 +452,7 @@ index 3029de31..e71350ab 100755
 -        processes = self.backend.endpoints_to_processes(
 -            endpoints,
 -            frontend_type=self.frontend.type,
--            dynamo_sidecar=self.dynamo.sidecar,
+-            dynamo_sidecar=self.engines_serve_native_grpc,
 -        )
 +        endpoints = self.allocate_worker_endpoints(nodes)
 +        # Role-specific engines expand their own endpoints (a TileRT decode engine rejects
@@ -452,7 +462,7 @@ index 3029de31..e71350ab 100755
              processes = [process for process in processes if process.node_rank == 0]
          return {process.sys_port for process in processes}
 diff --git a/src/srtctl/frontends/dynamo.py b/src/srtctl/frontends/dynamo.py
-index cdd944a6..7ae93b8a 100644
+index 9f674a73..7bf47290 100644
 --- a/src/srtctl/frontends/dynamo.py
 +++ b/src/srtctl/frontends/dynamo.py
 @@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Literal, cast
@@ -502,7 +512,7 @@ index cdd944a6..7ae93b8a 100644
      if dp_size > 1 and backend.dp_launch_mode == "per_node":
          if backend_processes is None:
              raise ValueError("backend_processes are required for per-node DP health expectations")
-@@ -240,9 +246,34 @@ class DynamoFrontend(DynamicFrontend):
+@@ -253,9 +259,34 @@ class DynamoFrontend(DynamicFrontend):
          A vLLM worker registers one per DP rank (per_gpu launch) or one per
          node-local process (per_node launch). With native-gRPC sidecars, another
          engine registers one per sidecar (``dynamo_sidecar_health_entries``);
@@ -536,7 +546,7 @@ index cdd944a6..7ae93b8a 100644
 +                f"{n_prefill}P + {n_decode}D Dynamo generate instances; logical workers: {worker_desc}",
 +            )
          if not isinstance(config.backend, VLLMBackend):
-             if processes is None or not config.dynamo.sidecar:
+             if processes is None or not (config.dynamo.sidecar or self.dials_native_grpc):
                  return logical_prefill, logical_decode, worker_desc
 diff --git a/tests/test_health_expectations.py b/tests/test_health_expectations.py
 index effee9a8..85a010e5 100644
@@ -804,7 +814,7 @@ index e4991c06..4224c878 100644
 2.34.1
 
 
-From 78de881c09fa8c31c6afe823f4abba6801ceabf2 Mon Sep 17 00:00:00 2001
+From 65c5c59a7ea1fd254a7f70f1312f1ad050d41f78 Mon Sep 17 00:00:00 2001
 From: CrimsonDump <56749892+CrimsonDump@users.noreply.github.com>
 Date: Tue, 8 Dec 2026 20:01:02 +0800
 Subject: [PATCH 2/2] feat(tilert): start the Dynamo prefill through the
@@ -863,10 +873,10 @@ index 58f4ea2a..0dd9dd44 100644
  ### Safety Guards and Soak Schedules
  
 diff --git a/docs/schema-reference.md b/docs/schema-reference.md
-index 4f0a2e6a..7dcc0377 100644
+index 2a3477df..8299e132 100644
 --- a/docs/schema-reference.md
 +++ b/docs/schema-reference.md
-@@ -787,7 +787,7 @@ Launch TileRT's decode server with recipe-owned model and transport settings.
+@@ -788,7 +788,7 @@ Launch TileRT's decode server with recipe-owned model and transport settings.
  | `type` | one of `'tilert'` | `'tilert'` | Engine type discriminator. |
  | `served_model_name` | str \| None | `None` | Model name the server reports to clients; unset uses the default served name. |
  | `multi_node_launch` | one of `'node-env'`, `'torchrun'` \| None | `None` | How a decode worker that spans several nodes starts on each node; unset keeps decode workers single-node. `node-env` (recommended) runs one `python -m tilert.pd_vllm.decode_server ...` per node under TILERT_PD_NNODES, TILERT_PD_NODE_RANK and TILERT_PD_RDZV, and the server starts its local ranks; `torchrun` starts them with `torchrun --nnodes --nproc-per-node --node-rank --master-addr --master-port -m tilert.pd_vllm.decode_server ...`. Only the worker's first node is advertised to the router; see docs/tilert.md#multi-node-decode. |
@@ -875,7 +885,7 @@ index 4f0a2e6a..7dcc0377 100644
  
  ### TokenSpeedBackend
  
-@@ -863,7 +863,7 @@ Dynamo registration of a TileRT decode worker (`roles.decode.engine.dynamo`).
+@@ -864,7 +864,7 @@ Dynamo registration of a TileRT decode worker (`roles.decode.engine.dynamo`).
  
  | Key | Type | Default | Description |
  |---|---|---|---|
@@ -885,10 +895,10 @@ index 4f0a2e6a..7dcc0377 100644
  
  ### VLLMFailoverConfig
 diff --git a/docs/schema/recipe.schema.json b/docs/schema/recipe.schema.json
-index 91866da2..39580f36 100644
+index f495cbc3..aaf5233d 100644
 --- a/docs/schema/recipe.schema.json
 +++ b/docs/schema/recipe.schema.json
-@@ -4095,7 +4095,7 @@
+@@ -4103,7 +4103,7 @@
                "type": "null"
              }
            ],
@@ -897,7 +907,7 @@ index 91866da2..39580f36 100644
            "default": null
          }
        },
-@@ -4107,7 +4107,7 @@
+@@ -4115,7 +4115,7 @@
        "properties": {
          "front_procs": {
            "type": "integer",
@@ -985,7 +995,7 @@ index dee5eeb9..2b763a46 100644
      # The roles this engine runs (`roles.<role>` of the recipe), bound by SrtConfig and
      # never written on `engine:`. The decode role's env and args are read from here.
 diff --git a/src/srtctl/backends/vllm.py b/src/srtctl/backends/vllm.py
-index 0da36cfc..4d8c8ecf 100644
+index 71817b01..d488ca47 100644
 --- a/src/srtctl/backends/vllm.py
 +++ b/src/srtctl/backends/vllm.py
 @@ -403,8 +403,14 @@ class VLLMBackend(Backend):
@@ -1029,7 +1039,7 @@ index 8c2757b9..2ba18c7f 100644
  
  
 diff --git a/src/srtctl/cli/mixins/worker_stage.py b/src/srtctl/cli/mixins/worker_stage.py
-index f0d6908d..67788e25 100644
+index f01ea88b..28127119 100644
 --- a/src/srtctl/cli/mixins/worker_stage.py
 +++ b/src/srtctl/cli/mixins/worker_stage.py
 @@ -15,7 +15,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -1083,10 +1093,10 @@ index f0d6908d..67788e25 100644
          flag = cmd.index("--kv-transfer-config")
          return [*cmd[: flag + 1], bind_prefill_handoff(cmd[flag + 1], host, leader.nixl_port), *cmd[flag + 2 :]]
 diff --git a/src/srtctl/core/schema.py b/src/srtctl/core/schema.py
-index e71350ab..9c286301 100755
+index fb8fcb5e..fd546314 100755
 --- a/src/srtctl/core/schema.py
 +++ b/src/srtctl/core/schema.py
-@@ -3556,9 +3556,11 @@ class SrtConfig:
+@@ -3574,9 +3574,11 @@ class SrtConfig:
      def _validate_role_engines_dynamo(self) -> None:
          """The one role-engine shape the Dynamo frontend supports.
  
@@ -1101,7 +1111,7 @@ index e71350ab..9c286301 100755
          """
          if self.dynamo.sidecar:
              raise ValidationError("role-specific engines do not yet support Dynamo sidecars (TileRT rejects them)")
-@@ -3590,7 +3592,8 @@ class SrtConfig:
+@@ -3608,7 +3610,8 @@ class SrtConfig:
          if preset:
              raise ValidationError(
                  f"roles.prefill kv-transfer-config sets {', '.join(preset)}: srtctl binds the TileRT "
@@ -1112,10 +1122,10 @@ index e71350ab..9c286301 100755
  
      def _validate_tilert_dynamo_registration(self) -> None:
 diff --git a/tests/test_telemetry.py b/tests/test_telemetry.py
-index 7c235212..f2a386ee 100644
+index 5b155587..846789db 100644
 --- a/tests/test_telemetry.py
 +++ b/tests/test_telemetry.py
-@@ -191,6 +191,10 @@ class TestTachometerConfig:
+@@ -192,6 +192,10 @@ class TestTachometerConfig:
              ("sglang::data_parallel_controller", "sglang_dp_controller"),
              ("sglang::detokenizer", "sglang_detokenizer"),
              ("python3 -m dynamo.vllm --disaggregation-mode decode", "dynamo_vllm"),
