@@ -118,29 +118,6 @@ override_tp8_c4:
       CONC: '4'
       KV_OFFLOADING: none
 
-override_tp8_dcp8_c8:
-  roles:
-    agg:
-      args:
-        dcp-size: 8
-        dcp-comm-backend: a2a
-        mamba-full-memory-ratio: 0.65
-        enable-hierarchical-cache: true
-        hicache-ratio: 2.0
-        hicache-io-backend: kernel
-        hicache-mem-layout: page_first
-        hicache-write-policy: write_back
-        max-running-requests: 4
-        cuda-graph-max-bs-decode: 4
-        prefill-decode-interval-min-bs: 3
-      env:
-        SGLANG_HICACHE_MAMBA_HOST_RATIO: '5'
-  benchmark:
-    env:
-      CONC: '8'
-      KV_OFFLOADING: dram
-      # Allocated host pools per rank (HiCache 2.0, Mamba host ratio 5): 32.56 GB KV + 6.55 GB DSA indexer + 73.08 GB Mamba + 5.96 GB draft KV; eight ranks.
-      KV_OFFLOAD_DRAM_SIZE: '950GB'
 
 override_tp8_dcp8_c16:
   roles:
@@ -166,29 +143,6 @@ override_tp8_dcp8_c16:
       # Allocated host pools per rank (HiCache 2.0, Mamba host ratio 5): 32.56 GB KV + 6.55 GB DSA indexer + 73.08 GB Mamba + 5.96 GB draft KV; eight ranks.
       KV_OFFLOAD_DRAM_SIZE: '950GB'
 
-override_tp8_dcp8_c24:
-  roles:
-    agg:
-      args:
-        dcp-size: 8
-        dcp-comm-backend: a2a
-        mamba-full-memory-ratio: 0.65
-        enable-hierarchical-cache: true
-        hicache-ratio: 2.0
-        hicache-io-backend: kernel
-        hicache-mem-layout: page_first
-        hicache-write-policy: write_back
-        max-running-requests: 8
-        cuda-graph-max-bs-decode: 8
-        prefill-decode-interval-min-bs: 6
-      env:
-        SGLANG_HICACHE_MAMBA_HOST_RATIO: '5'
-  benchmark:
-    env:
-      CONC: '24'
-      KV_OFFLOADING: dram
-      # Allocated host pools per rank (HiCache 2.0, Mamba host ratio 5): 32.56 GB KV + 6.55 GB DSA indexer + 73.08 GB Mamba + 5.96 GB draft KV; eight ranks.
-      KV_OFFLOAD_DRAM_SIZE: '950GB'
 
 override_tp8_dcp8_c32:
   roles:
@@ -214,60 +168,119 @@ override_tp8_dcp8_c32:
       # Allocated host pools per rank (HiCache 2.0, Mamba host ratio 5): 32.56 GB KV + 6.55 GB DSA indexer + 73.08 GB Mamba + 5.96 GB draft KV; eight ranks.
       KV_OFFLOAD_DRAM_SIZE: '950GB'
 
-override_tp8_dcp8_c48:
+override_tp8_dcp8_c72:
   roles:
     agg:
       args:
         dcp-size: 8
         dcp-comm-backend: a2a
+        enable-dsa-fp4-indexer: true
+        page-size: 8
+        mem-fraction-static: 0.885
         mamba-full-memory-ratio: 0.65
+        max-mamba-cache-size: 320
         enable-hierarchical-cache: true
-        hicache-ratio: 3.5
+        hicache-ratio: 2.25
         hicache-io-backend: kernel
         hicache-mem-layout: page_first
         hicache-write-policy: write_back
         schedule-policy: lpm
+        schedule-conservativeness: 0.5
+        min-free-slots-delay: 1
+        # Pareto point: cap 48 under 72 sessions, the current token plus 5 drafts.
         max-running-requests: 48
-        cuda-graph-max-bs-decode: 48
-        chunked-prefill-size: 32768
-        prefill-decode-interval-min-bs: 12
-        # The current token plus 5 drafts: at 48 running requests the shorter verify outweighs its lower acceptance.
+        cuda-graph-bs-decode: [1, 2, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48]
+        cuda-graph-backend-prefill: disabled
+        prefill-decode-interval: 24
+        prefill-decode-interval-min-bs: 32
         speculative-num-draft-tokens: 6
       env:
+        SGLANG_ENABLE_AMD_MONO_RUNTIME_K31_OPTIMIZATION: '1'
+        SGLANG_DOMINO_FUSED_ROLLOUT: '1'
         SGLANG_ENABLE_DFLASH_DRAFT_KV_RING: '1'
-        SGLANG_HICACHE_MAMBA_HOST_RATIO: '4'
+        SGLANG_AMD_MONO_K31_WIDE_BUCKETS: '16,32,64,96,128,160,192,224,256,288,320,352,384'
+        SGLANG_HICACHE_MAMBA_HOST_RATIO: '2.65'
+        SGLANG_ROCM_RUNTIME_RESERVE_GB: '12'
   benchmark:
     env:
-      CONC: '48'
+      CONC: '72'
       KV_OFFLOADING: dram
-      # Host pools per rank at HiCache 3.5, Mamba host ratio 4, draft KV ring: about 53 GB KV + 11 GB DSA indexer + 58 GB Mamba; eight ranks.
       KV_OFFLOAD_DRAM_SIZE: '980GB'
 
-override_tp8_dcp8_c56:
+override_tp8_dcp8_c88:
   roles:
     agg:
       args:
         dcp-size: 8
         dcp-comm-backend: a2a
+        enable-dsa-fp4-indexer: true
+        page-size: 8
+        mem-fraction-static: 0.885
         mamba-full-memory-ratio: 0.65
+        max-mamba-cache-size: 320
         enable-hierarchical-cache: true
-        hicache-ratio: 3.5
+        hicache-ratio: 2.25
         hicache-io-backend: kernel
         hicache-mem-layout: page_first
         hicache-write-policy: write_back
         schedule-policy: lpm
-        max-running-requests: 48
-        cuda-graph-max-bs-decode: 48
-        chunked-prefill-size: 32768
-        prefill-decode-interval-min-bs: 12
-        # The current token plus 5 drafts: at 48 running requests the shorter verify outweighs its lower acceptance.
+        schedule-conservativeness: 0.5
+        min-free-slots-delay: 1
+        # Mid point: cap 52 under 88 sessions, the current token plus 5 drafts.
+        max-running-requests: 52
+        cuda-graph-bs-decode: [1, 2, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48, 52]
+        cuda-graph-backend-prefill: disabled
+        prefill-decode-interval: 20
+        prefill-decode-interval-min-bs: 40
         speculative-num-draft-tokens: 6
       env:
+        SGLANG_ENABLE_AMD_MONO_RUNTIME_K31_OPTIMIZATION: '1'
+        SGLANG_DOMINO_FUSED_ROLLOUT: '1'
         SGLANG_ENABLE_DFLASH_DRAFT_KV_RING: '1'
-        SGLANG_HICACHE_MAMBA_HOST_RATIO: '4'
+        SGLANG_AMD_MONO_K31_WIDE_BUCKETS: '16,32,64,96,128,160,192,224,256,288,320,352,384,416'
+        SGLANG_HICACHE_MAMBA_HOST_RATIO: '2.65'
+        SGLANG_ROCM_RUNTIME_RESERVE_GB: '12'
   benchmark:
     env:
-      CONC: '56'
+      CONC: '88'
       KV_OFFLOADING: dram
-      # Host pools per rank at HiCache 3.5, Mamba host ratio 4, draft KV ring: about 53 GB KV + 11 GB DSA indexer + 58 GB Mamba; eight ranks.
+      KV_OFFLOAD_DRAM_SIZE: '980GB'
+
+override_tp8_dcp8_c96:
+  roles:
+    agg:
+      args:
+        dcp-size: 8
+        dcp-comm-backend: a2a
+        enable-dsa-fp4-indexer: true
+        page-size: 8
+        mem-fraction-static: 0.890
+        mamba-full-memory-ratio: 0.65
+        max-mamba-cache-size: 320
+        enable-hierarchical-cache: true
+        hicache-ratio: 2.20
+        hicache-io-backend: kernel
+        hicache-mem-layout: page_first
+        hicache-write-policy: write_back
+        schedule-policy: lpm
+        schedule-conservativeness: 0.5
+        min-free-slots-delay: 1
+        # Peak throughput: cap 64 under 96 sessions; at 64 running requests the current token plus 3 drafts verifies fastest.
+        max-running-requests: 64
+        cuda-graph-bs-decode: [1, 2, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48, 52, 56, 60, 64]
+        cuda-graph-backend-prefill: disabled
+        prefill-decode-interval: 20
+        prefill-decode-interval-min-bs: 56
+        speculative-num-draft-tokens: 4
+      env:
+        SGLANG_ENABLE_AMD_MONO_RUNTIME_K31_OPTIMIZATION: '1'
+        SGLANG_DOMINO_FUSED_ROLLOUT: '1'
+        SGLANG_ENABLE_DFLASH_DRAFT_KV_RING: '1'
+        SGLANG_AMD_MONO_K31_WIDE_BUCKETS: '32,64,96,128,160,256,320,384,448,480,512'
+        SGLANG_HICACHE_MAMBA_HOST_RATIO: '2.70'
+        SGLANG_ROCM_RUNTIME_RESERVE_GB: '12'
+  benchmark:
+    env:
+      CONC: '96'
+      KV_OFFLOADING: dram
       KV_OFFLOAD_DRAM_SIZE: '980GB'
