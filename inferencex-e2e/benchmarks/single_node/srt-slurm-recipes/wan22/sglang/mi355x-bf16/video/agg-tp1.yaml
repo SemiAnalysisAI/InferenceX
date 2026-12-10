@@ -51,7 +51,7 @@ services:
       - --dit-cpu-offload
       - "false"
     env:
-      VIDEO_RUNTIME_REVISION: 297e54fd105e974cdf401e5b4d20253a22c16f90
+      VIDEO_RUNTIME_REVISION: be2cd8ae4365f8999995b438254a4198195744ac
       SGLANG_USE_AITER: "1"
       # The image defaults quick all-reduce to INT8.
       ROCM_QUICK_REDUCE_QUANTIZATION: NONE
