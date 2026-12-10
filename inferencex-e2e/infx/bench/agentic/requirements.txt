@@ -1,2 +1,2 @@
-agentx-harness==1.0.14
+agentx-harness @ https://github.com/SemiAnalysisAI/agentx-harness/archive/dd52b2e341c95d8ecb1b807302d4443cb2a8b5d6.tar.gz
 datasets>=4.7.0
