@@ -14234,6 +14234,15 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5399
 
 - config-keys:
+    - qwen3.8next-fp8-h200-sglang-agentic-mtp
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add TP2/EP2 concurrency 7, 10, 19, 22, 28, 40 and 64, TP4/EP4 concurrency 5 and TP8/EP8 concurrency 1 points to the existing curve."
+    - "Existing points and the lmsysorg/sglang:v1.0.0-cu130 image are unchanged."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5460
+
+- config-keys:
     - qwen3.8next-fp4-b300-sglang-agentic-mtp
   scenario-type:
     - agentic-coding
