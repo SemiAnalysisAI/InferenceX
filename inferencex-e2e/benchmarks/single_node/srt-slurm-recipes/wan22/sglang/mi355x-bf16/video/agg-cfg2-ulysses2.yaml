@@ -1,0 +1,66 @@
+schema: 2
+name: wan22-sglang-agg-cfg2-ulysses2
+
+resources:
+  gpu_type: mi355x
+
+services:
+  - name: video-server
+    args:
+      - --model-view
+      - snapshot
+      - --
+      - /opt/venv/bin/python3
+      - -m
+      - evaluator.srt_selected
+      - serve
+      - --model-type
+      - diffusion
+      - --model-path
+      - "{model_path}"
+      - --model-id
+      - "{model_id}"
+      - --revision
+      - "{model_revision}"
+      - --num-gpus
+      - "{gpus_per_node}"
+      # Deployment only: CFG branches on two GPUs, Ulysses across two GPUs per branch.
+      - --cfg-parallel-size
+      - "2"
+      - --ulysses-degree
+      - "2"
+      - --tp-size
+      - "1"
+      - --attention-backend
+      - aiter
+      - --encoder-parallel
+      - auto
+      # SGLang takes the UniPC shift from this flag and ignores the request field.
+      - --flow-shift
+      - "12.0"
+      - --warmup-resolutions
+      - 1280x720
+      - --disable-conditioning-cache
+      - --performance-mode
+      - speed
+      - --host
+      - 0.0.0.0
+      - --port
+      - "30283"
+      - --enable-torch-compile
+      - "false"
+      - --dit-cpu-offload
+      - "false"
+    env:
+      VIDEO_RUNTIME_REVISION: 297e54fd105e974cdf401e5b4d20253a22c16f90
+      SGLANG_USE_AITER: "1"
+      # The image defaults quick all-reduce to INT8.
+      ROCM_QUICK_REDUCE_QUANTIZATION: NONE
+      # Native BF16 Conv3d in the VAE.
+      SGLANG_ROCM_VAE_NATIVE_CONV3D: "1"
+      # Triton LayerNorm with scale and shift.
+      SGLANG_ROCM_TRITON_NORM_SCALE_SHIFT: "true"
+      # MHA v4 kernel for BF16 head-dim-128 dense attention.
+      SGLANG_ROCM_MHA_V4: "1"
+    readiness:
+      timeout_seconds: 3600

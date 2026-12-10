@@ -1517,6 +1517,30 @@ h3-bf16-mi355x-vllm-omni-video:
             srt-recipe: video/agg-ulysses.yaml
             conc-list: [1]
 
+wan22-bf16-mi355x-sglang-video:
+  image: rocm/sgl-dev:v1.0.0-rocm720-mi35x-20261210@sha256:5950f2229e047f61cba70bb620e75489f2221e9fa25b3c695ba09acb2d499aea
+  model: Wan-AI/Wan2.2-T2V-A14B-Diffusers
+  model-prefix: wan22
+  runner: cluster:mi355x-amds
+  precision: bf16
+  framework: sglang
+  multinode: false
+  srt-recipe-dir: wan22/sglang/mi355x-bf16
+  scenarios:
+    video-generation:
+      - spec: wan22-v2.yaml
+        set: release-v1
+        search-space:
+          - gpus: 1
+            srt-recipe: video/agg-tp1.yaml
+            conc-list: [1]
+          - gpus: 2
+            srt-recipe: video/agg-cfg2.yaml
+            conc-list: [1]
+          - gpus: 4
+            srt-recipe: video/agg-cfg2-ulysses2.yaml
+            conc-list: [1]
+
 kimik3.1-fp4-mi355x-vllm-agentic-disagg-mtp:
   image: vllm/vllm-openai-rocm:kimi-k31-278c367@sha256:b600bb42f82e3ce0102eb10a8deb80d83b7f4f300da19e65271b828e1925b6d2
   model: moonshotai/Kimi-K3.1-Pro

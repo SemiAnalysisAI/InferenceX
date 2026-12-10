@@ -335,6 +335,12 @@ _REVIEWED = {
             "PYTHONUNBUFFERED": None,
             "ROCM_QUICK_REDUCE_QUANTIZATION": frozenset({"NONE"}),
             "SGLANG_USE_AITER": None,
+            # Native BF16 Conv3d in the VAE.
+            "SGLANG_ROCM_VAE_NATIVE_CONV3D": frozenset({"1"}),
+            # Triton LayerNorm with scale and shift.
+            "SGLANG_ROCM_TRITON_NORM_SCALE_SHIFT": frozenset({"true"}),
+            # MHA v4 kernel for BF16 head-dim-128 dense attention.
+            "SGLANG_ROCM_MHA_V4": frozenset({"1"}),
             "VIDEO_RUNTIME_REVISION": None,
             "VIDEO_SERVER_PORT": None,
         },
