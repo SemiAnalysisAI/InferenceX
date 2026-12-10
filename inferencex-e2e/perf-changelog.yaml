@@ -14243,4 +14243,4 @@
     - "Route the TP2 DP-attention points through sgl-router with the session_aware policy keyed on x-smg-routing-key, and lift its stream-idle and stale-request timeouts to 14400 s: SGLang 1.0 dropped the data_parallel_rank body field the python sglang-router sends."
     - "Cap running requests at 1 on TP2 c2 and TP4 c2, and at 2 on TP2 c8 (was 4, 4 and 16)."
     - "Add the TP2 EP2 DP-attention points at c128 and c256 (host Engram shared per node, HiCache, shortest-prefill-first)."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5501
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5503
