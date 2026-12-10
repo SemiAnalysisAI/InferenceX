@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -16,7 +17,7 @@ from infx.tests.results.power.test_aggregate_power_multinode import PRODUCER_SHA
 
 @pytest.mark.parametrize("require_power", [False, True])
 @pytest.mark.parametrize("failure", [None, "samples_csv_missing", "agentic_gpu_topology_invalid",
-                                     "producer_commit_mismatch"])
+                                     "producer_commit_mismatch", "power_artifacts_missing"])
 def test_single_node_collector_finalizes_native_agentx_power(
     tmp_path: Path, require_power: bool, failure: str | None,
 ) -> None:
@@ -51,6 +52,8 @@ def test_single_node_collector_finalizes_native_agentx_power(
     }))
     if failure == "samples_csv_missing":
         (pkg.power_dir / "samples.csv").unlink()
+    if failure == "power_artifacts_missing":
+        shutil.rmtree(pkg.power_dir)
     env = {**os.environ, "INFERENCEX_RESULTS_PYTHON": sys.executable,
            "REQUIRE_POWER": str(int(require_power)),
            "PYTHONPATH": str(Path(__file__).resolve().parents[4])}
@@ -69,6 +72,8 @@ def test_single_node_collector_finalizes_native_agentx_power(
     assert not (result_dir / "power_validation.json").exists()
     assert aggregate["power_valid"] == int(failure is None)
     assert aggregate["power_audit"]["source"] == "power_validation_point.json"
+    no_package = failure == "power_artifacts_missing"
+    assert aggregate.get("power_missing") == ("power_artifacts_missing" if no_package else None)
     if failure is None:
         assert aggregate["total_gpu_energy_j"] == 84_000
         assert aggregate["avg_power_w"] == 350
@@ -396,44 +401,88 @@ def test_multinode_window_writer_publishes_boundary_identical_result_last(
 
 
 @pytest.mark.parametrize(
-    ("window_subdir", "result_subdir", "require_power", "expected_exit"),
+    ("window_dir", "result_dir", "concurrency", "cause"),
     [
-        (None, "logs/agentic/conc_8", False, 0),
-        (None, "logs/agentic/conc_8", True, 1),
-        ("logs/power/win", "logs/agentic/conc_8", True, 1),
-        ("logs/power", "logs/agentic/conc_8", True, 1),
-        ("logs/power/windows", "elsewhere/agentic/conc_8", True, 1),
-        ("missing/power/windows", "logs/agentic/conc_8", True, 1),
+        ("{tmp}/logs/power/win", "{tmp}/logs/agentic/conc_8", 8, "ending in windows"),
+        ("/power/windows", "{tmp}/logs/agentic/conc_8", 8, "has no log root two levels above it"),
+        ("{tmp}/missing/power/windows", "{tmp}/logs/agentic/conc_8", 8,
+         "missing/power/windows does not exist"),
+        ("{tmp}/logs/power/windows", "{tmp}/elsewhere/agentic/conc_8", 8,
+         "elsewhere/agentic/conc_8 is outside the log root"),
+        ("{tmp}/logs/power/windows", "logs/agentic/conc_8", 8, "is not absolute"),
+        ("{tmp}/logs/power/windows", "{tmp}/logs/agentic/conc_8", 0, "concurrency 0 is not"),
+        ("{tmp}/logs/power/windows", "{tmp}/logs/agentic/conc_8", True, "concurrency True is not"),
     ],
-)
-def test_multinode_window_writer_fails_closed_on_invalid_window_environment(
+)  # fmt: skip
+def test_a_window_that_cannot_open_fails_the_point_and_names_the_cause(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
-    window_subdir: str | None,
-    result_subdir: str,
-    require_power: bool,
-    expected_exit: int,
+    window_dir: str,
+    result_dir: str,
+    concurrency: int,
+    cause: str,
 ):
     from infx.results.agentic.power_adapter import write_multinode_power_window
 
-    result_dir = tmp_path / result_subdir
-    result_dir.mkdir(parents=True)
-    (tmp_path / "logs" / "power" / "windows").mkdir(parents=True)
-    (tmp_path / "logs" / "power" / "win").mkdir()
-    monkeypatch.delenv("SRT_MEASUREMENT_WINDOW_DIR", raising=False)
-    if window_subdir is not None:
-        monkeypatch.setenv("SRT_MEASUREMENT_WINDOW_DIR", str(tmp_path / window_subdir))
+    for subdir in ("logs/power/windows", "logs/power/win", "logs/agentic/conc_8", "elsewhere/agentic/conc_8"):
+        (tmp_path / subdir).mkdir(parents=True)
+    monkeypatch.setenv("SRT_MEASUREMENT_WINDOW_DIR", window_dir.format(tmp=tmp_path))
 
     exit_code = write_multinode_power_window(
-        result_dir=result_dir,
-        concurrency=8,
-        state="running",
-        require_power=require_power,
+        result_dir=Path(result_dir.format(tmp=tmp_path)), concurrency=concurrency, state="running"
     )
 
-    assert exit_code == expected_exit
-    assert "formal measurement-window contract" in capsys.readouterr().err
+    assert exit_code == 1
+    error = capsys.readouterr().err
+    assert "Invalid formal measurement-window contract for multinode AgentX" in error
+    assert cause in error
+    assert not list((tmp_path / "logs/power/windows").iterdir())
+
+
+@pytest.mark.parametrize("require_power", [False, True])
+def test_a_window_that_cannot_close_fails_only_a_point_that_requires_power(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    require_power: bool,
+):
+    from infx.results.agentic.power_adapter import write_multinode_power_window
+
+    (tmp_path / "logs/power/windows").mkdir(parents=True)
+    result_dir = tmp_path / "elsewhere/agentic/conc_8"
+    result_dir.mkdir(parents=True)
+    monkeypatch.setenv("SRT_MEASUREMENT_WINDOW_DIR", str(tmp_path / "logs/power/windows"))
+
+    exit_code = write_multinode_power_window(
+        result_dir=result_dir, concurrency=8, state="completed", require_power=require_power
+    )
+
+    assert exit_code == int(require_power)
+    assert "is outside the log root" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("require_power", [False, True])
+def test_a_running_window_that_cannot_be_written_fails_only_a_point_that_requires_power(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    require_power: bool,
+):
+    from infx.results.agentic.power_adapter import write_multinode_power_window
+
+    windows = tmp_path / "logs/power/windows"
+    result_dir = tmp_path / "logs/agentic/conc_8"
+    (windows / "agentic_power_concurrency_8.json").mkdir(parents=True)
+    result_dir.mkdir(parents=True)
+    monkeypatch.setenv("SRT_MEASUREMENT_WINDOW_DIR", str(windows))
+
+    exit_code = write_multinode_power_window(
+        result_dir=result_dir, concurrency=8, state="running", require_power=require_power
+    )
+
+    assert exit_code == int(require_power)
+    assert "Failed to write formal measurement-window contract" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(
