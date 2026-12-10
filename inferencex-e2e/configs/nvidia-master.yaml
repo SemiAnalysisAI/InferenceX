@@ -3657,7 +3657,7 @@ glm5.3flash-fp8-h200-sglang-agentic-mtp:
 # Upstream does not enable DSpark on Hopper; this adds the GB200 recipe's
 # three-token DSpark, with synthetic acceptance from minimax-m3.1-flash__dspark__native__probabilistic-block.yaml.
 minimaxm31flash-fp4-h100-vllm-agentic-dspark:
-  image: vllm/vllm-openai:nightly-2ef14f90f01ff9db39141c957f6935e6480ea898@sha256:2b0f027f0f18b1fe2c3ac6347d15e07d097fce95f00d3d9303efe3a35f8b7a03
+  image: vllm/vllm-openai:nightly-9bf3920799299413edbed2e23ad1f216dc5e0e91@sha256:9224f65cc0f6526e5c4f964cd0bf818cfb3d3dd23095a9183942c4458c25c9b2
   model: MiniMaxAI/MiniMax-M3.1-Flash
   model-prefix: minimaxm31flash
   runner: cluster:h100-dsxe
