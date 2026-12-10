@@ -152,6 +152,42 @@ def test_finite_input_cannot_produce_infinite_facility_power():
 def test_unsupported_cooling_is_rejected():
     with pytest.raises(ValidationError):
         CoolingProfile(mode="hybrid")
+    with pytest.raises(ValidationError):
+        create_power_model(system="hopper", pue_preset="pue-1.2")
+
+
+@pytest.mark.parametrize(
+    "model, system, cooling_mode, default_pue",
+    [
+        ("oss", "hopper", "air", 1.3),
+        ("oss", "gb300-nvl72", "liquid", 1.1),
+        ("example", "hopper", "air", 1.3),
+    ],
+)
+def test_pue_preset_replaces_the_cooling_mode_pue_and_leaves_it_power_unchanged(
+    model, system, cooling_mode, default_pue
+):
+    default = create_power_model(model=model, system=system).estimate_breakdown(400)
+    chosen = create_power_model(
+        model=model, system=system, pue_preset="uptime-2025-average"
+    ).estimate_breakdown(400)
+    assert (default.cooling_mode, default.pue, default.pue_preset) == (
+        cooling_mode,
+        default_pue,
+        None,
+    )
+    assert (chosen.cooling_mode, chosen.pue, chosen.pue_preset) == (
+        cooling_mode,
+        1.54,
+        "uptime-2025-average",
+    )
+    assert chosen.it_power_w == default.it_power_w
+    assert chosen.facility_power_w == pytest.approx(default.it_power_w * 1.54)
+    assert chosen.facility_overhead_w == pytest.approx(default.it_power_w * 0.54)
+    assert chosen.AllInPower_per_gpu == pytest.approx(default.it_power_w * 1.54 / default.gpu_count)
+    stored = default.model_dump()
+    del stored["pue_preset"]
+    assert PowerEstimate.model_validate(stored) == default
 
 
 def test_hgx_complete_power_and_serializable_provenance():
@@ -418,4 +454,8 @@ def test_inconsistent_exported_estimate_is_rejected():
     values = advanced().estimate_breakdown(125).model_dump()
     values["gpu_count"] = 16
     with pytest.raises(ValidationError, match="do not reconcile"):
+        PowerEstimate.model_validate(values)
+    values = advanced(cooling="air").estimate_breakdown(125).model_dump()
+    values["pue_preset"] = "uptime-2025-average"
+    with pytest.raises(ValidationError, match="PUE does not match its preset"):
         PowerEstimate.model_validate(values)

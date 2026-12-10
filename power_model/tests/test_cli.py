@@ -328,6 +328,36 @@ def test_cli_measured_x86_cpu_input_reaches_json_and_bom_only_when_given(capsys)
     assert "X86CPU" not in output
 
 
+def test_cli_pue_preset_reaches_json_and_bom_only_when_given(capsys):
+    args = rack_args("gb300-nvl72")
+    main(args)
+    default = json.loads(capsys.readouterr().out)
+    assert "pue_preset" not in default
+    main([*args, "--pue-preset=openai-2026-implied"])
+    chosen = json.loads(capsys.readouterr().out)
+    assert (chosen["cooling_mode"], chosen["pue"], chosen["pue_preset"]) == (
+        "liquid",
+        1.16,
+        "openai-2026-implied",
+    )
+    main([*args, "--power-breakdown-per-chassis"])
+    lines = capsys.readouterr().out.splitlines()
+    assert "PUE: 1.1" in lines
+    assert not [line for line in lines if line.startswith("PUE source")]
+    main([*args, "--pue-preset=openai-2026-implied", "--power-breakdown-per-chassis"])
+    lines = capsys.readouterr().out.splitlines()
+    assert "PUE: 1.16 (preset openai-2026-implied, Inference)" in lines
+    (source,) = [line for line in lines if line.startswith("PUE source: ")]
+    assert source.endswith(
+        "(OpenAI, 2026), https://cdn.openai.com/pdf/inference-energy-and-water-use.pdf"
+    )
+    main([*hgx_args(), "--pue-preset=liquid-default", "--power-breakdown-per-chassis"])
+    lines = capsys.readouterr().out.splitlines()
+    assert "PUE: 1.1 (preset liquid-default, Assumed)" in lines
+    (source,) = [line for line in lines if line.startswith("PUE source: ")]
+    assert "http" not in source
+
+
 @pytest.mark.parametrize(
     "system, flag, field",
     [
@@ -395,6 +425,7 @@ def test_cli_help_lists_models_and_systems(capsys):
     assert "--fan-watts-per-watt" not in help_text
     assert "--power-conversion-loss-w" not in help_text
     assert "--network-power-w" not in help_text
+    assert "  openai-2026-implied  1.16  Inference" in help_text
 
 
 @pytest.mark.parametrize(
@@ -435,6 +466,7 @@ def test_cli_help_lists_models_and_systems(capsys):
             ],
             "unrecognized arguments: --cooling=air",
         ),
+        (hgx_args() + ["--pue-preset=1.2"], "argument --pue-preset: invalid choice: '1.2'"),
         (hgx_args() + ["--cpu-power-w=120"], "unrecognized arguments: --cpu-power-w=120"),
         (hgx_args() + ["--fan-base-power-w=0"], "unrecognized arguments: --fan-base-power-w=0"),
         (

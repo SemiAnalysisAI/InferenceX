@@ -31,6 +31,7 @@ python -m power_model --gpu-level-power-per-gpu=400 --system=h100 \
 | `--model` | `oss` (default) or `example` |
 | `--workload` | `fixed-seq-len` (default), `agentic`, or `agentic-cpu-offloading` |
 | `--scale-out-enabled` | Activate NICs and external switches; alias `--using-scale-out`; default off |
+| `--pue-preset` | Facility PUE from the [presets](#facility-pue-presets), applied whatever the system's cooling; by default the system's cooling decides |
 | `--systems` | OSS model quantity of the selected chassis or rack; default 1 |
 | `--power-breakdown-per-chassis` | OSS model nested BoM for one chassis or rack, followed by cluster totals |
 | `--help` | List options, systems, and models |
@@ -63,6 +64,37 @@ AMD Zen RAPL has not been validated against wall power, and Schöne et al. (TU D
 ```bash
 python -m power_model --system=mi355 --gpu-level-power-per-gpu=612.5 \
   --cpu-measured-power-per-socket=180 --power-breakdown-per-chassis
+```
+
+### Facility PUE presets
+
+Facility power is IT power times PUE. With no preset, the PUE follows the system's cooling: 1.3 for air-cooled HGX chassis and 1.1 for liquid-cooled NVL72 racks. `--pue-preset` applies one named PUE instead, so the same preset on every system compares them under one site assumption. `cooling_mode` in the output still reports the system's cooling.
+
+| Preset | PUE | Evidence |
+| --- | --- | --- |
+| `liquid-default` | 1.10 | Assumed |
+| `air-default` | 1.30 | Assumed |
+| `openai-2026-implied` | 1.16 | Inference |
+| `uptime-2025-average` | 1.54 | Measured |
+
+- `liquid-default` and `air-default` are the model's defaults for liquid-cooled and air-cooled systems. Neither value has a public source.
+- `openai-2026-implied` comes from [Inference Water and Energy Use](https://cdn.openai.com/pdf/inference-energy-and-water-use.pdf) (OpenAI, December 2026). Its mean ChatGPT or Codex query in July 2026 used 2.9 Wh, of which 2.5 Wh was IT energy, and 2.9 ÷ 2.5 = 1.16. The paper states no PUE, and both figures are rounded, so the ratio lies between 1.12 and 1.20.
+- `uptime-2025-average` is the weighted average annual PUE that 681 respondents reported in the [Uptime Institute Global Data Center Survey 2025](https://datacenter.uptimeinstitute.com/rs/711-RIA-145/images/2025.Annual.Survey.Report.pdf). It is an industry-wide figure, not one for AI sites.
+
+Each evidence label says how the value was obtained:
+
+- Measured: reported by data center operators.
+- Modelled: computed by a model.
+- Assumed: chosen without a public source.
+- Inference: derived from published figures that do not state the value.
+
+A chosen preset appears as `pue_preset` in the JSON output, and the per-chassis breakdown prints the preset, its evidence label and its source under the PUE. Without a preset, both outputs omit them.
+
+In Python, pass `pue_preset` to `create_power_model`. `power_model.cooling.PUE_PRESETS` holds each preset's value, label, evidence and source, and `DEFAULT_PUE_PRESET` names the preset behind each cooling mode's default.
+
+```bash
+python -m power_model --system=gb300 --gpu-level-power-per-gpu=594.191 \
+  --pue-preset=uptime-2025-average --power-breakdown-per-chassis
 ```
 
 ## License

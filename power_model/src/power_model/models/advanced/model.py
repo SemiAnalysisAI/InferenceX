@@ -4,6 +4,7 @@
 from typing import Self
 
 from power_model.base import ITPowerBreakdown, PowerModel, WorkloadState
+from power_model.cooling import CoolingProfile, PuePresetId
 from power_model.models.advanced.cluster import Cluster
 from power_model.models.advanced.systems.base import GPUSystem, SystemGroup
 from power_model.models.advanced.systems.catalog import get_system_class
@@ -20,6 +21,7 @@ class OSSAllinPowerModel(PowerModel):
         workload_state: WorkloadState | str = WorkloadState.FIXED_SEQ_LEN,
         using_scale_out: bool = False,
         systems: int = 1,
+        pue_preset: PuePresetId | None = None,
     ) -> Self:
         system_class = get_system_class(system)
         hardware = system_class()
@@ -30,7 +32,7 @@ class OSSAllinPowerModel(PowerModel):
             group.scaled(system_group.quantity) for group in hardware.default_networking
         )
         return cls(
-            cooling=system_class.default_cooling,
+            cooling=CoolingProfile(mode=system_class.default_cooling.mode, pue_preset=pue_preset),
             workload_state=workload_state,
             using_scale_out=using_scale_out,
             cluster=Cluster(

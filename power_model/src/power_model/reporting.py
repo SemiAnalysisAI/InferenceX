@@ -2,6 +2,7 @@
 """Readable power bills of materials from the model's computed component tree."""
 
 from power_model.base import PowerComponentBreakdown, PowerEstimate
+from power_model.cooling import PUE_PRESETS
 
 
 def _component_rows(
@@ -51,6 +52,22 @@ def _format_table(rows: list[tuple[str, str, str, str]]) -> str:
 
     return "\n".join(
         (line(header), "  ".join("-" * width for width in widths), *(line(row) for row in rows))
+    )
+
+
+def _pue_lines(estimate: PowerEstimate) -> tuple[str, ...]:
+    if estimate.pue_preset is None:
+        return (f"PUE: {estimate.pue:g}",)
+    preset = PUE_PRESETS[estimate.pue_preset]
+    source = preset.source
+    cited = (
+        ""
+        if source is None
+        else f"; {source.title} ({source.publisher}, {source.year}), {source.url}"
+    )
+    return (
+        f"PUE: {estimate.pue:g} (preset {preset.id}, {preset.evidence})",
+        f"PUE source: {preset.label}{cited}",
     )
 
 
@@ -106,7 +123,7 @@ def format_power_breakdown_per_chassis(estimate: PowerEstimate) -> str:
             f"{estimate.gpu_count} GPUs)",
             f"Shared external network AC power: {networking.power_w:,.2f} W",
             f"IT AC power: {estimate.it_power_w:,.2f} W",
-            f"PUE: {estimate.pue:g}",
+            *_pue_lines(estimate),
             f"Facility overhead: {estimate.facility_overhead_w:,.2f} W",
             f"All in Utility Power: {estimate.facility_power_w:,.2f} W",
             f"AllInPower_per_gpu: {estimate.AllInPower_per_gpu:,.2f} W/GPU",

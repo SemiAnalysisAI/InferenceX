@@ -16,7 +16,7 @@ from pydantic import (
     model_validator,
 )
 
-from power_model.cooling import CoolingMode, CoolingProfile
+from power_model.cooling import PUE_PRESETS, CoolingMode, CoolingProfile, PuePresetId
 
 Watts = Annotated[float, Field(strict=True, ge=0, allow_inf_nan=False)]
 PositiveCount = Annotated[int, Field(strict=True, gt=0)]
@@ -172,6 +172,7 @@ class PowerEstimate(FrozenModel):
     gpu_count: PositiveCount
     cooling_mode: CoolingMode
     pue: Annotated[float, Field(ge=1, allow_inf_nan=False)]
+    pue_preset: PuePresetId | None = None
     it_power_w: Watts
     facility_overhead_w: Watts
     facility_power_w: Watts
@@ -189,6 +190,10 @@ class PowerEstimate(FrozenModel):
         )
         if any(not isclose(a, b, rel_tol=1e-12, abs_tol=1e-9) for a, b in checks):
             raise ValueError("Power estimate totals do not reconcile")
+        if self.pue_preset is not None and not isclose(
+            self.pue, PUE_PRESETS[self.pue_preset].pue, rel_tol=1e-12
+        ):
+            raise ValueError("PUE does not match its preset")
         return self
 
 
@@ -258,6 +263,7 @@ class PowerModel(OperatingState, ABC):
             gpu_count=breakdown.gpu_count,
             cooling_mode=self.cooling.mode,
             pue=self.cooling.pue,
+            pue_preset=self.cooling.pue_preset,
             it_power_w=it_power,
             facility_overhead_w=facility_power - it_power,
             facility_power_w=facility_power,

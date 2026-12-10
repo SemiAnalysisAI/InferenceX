@@ -8,6 +8,7 @@ from math import isfinite
 
 from power_model import WorkloadState, create_power_model
 from power_model.base import validate_watts
+from power_model.cooling import PUE_PRESETS
 from power_model.models.advanced.systems.catalog import SYSTEMS, system_name
 from power_model.models.catalog import MODELS, model_name
 from power_model.reporting import format_power_breakdown_per_chassis
@@ -21,7 +22,11 @@ def _help_catalog() -> str:
         f"  {name:<14} {system.__name__}" + (" (H100 / H200)" if name == "hopper" else "")
         for name, system in SYSTEMS.items()
     )
-    return f"Models:\n{models}\n\nSystems:\n{systems}"
+    presets = "\n".join(
+        f"  {name:<20} {preset.pue:<5g} {preset.evidence:<10} {preset.label}"
+        for name, preset in PUE_PRESETS.items()
+    )
+    return f"Models:\n{models}\n\nSystems:\n{systems}\n\nPUE presets:\n{presets}"
 
 
 def _measured_watts(value: str) -> float:
@@ -86,6 +91,13 @@ def main(argv: Sequence[str] | None = None) -> None:
         action="store_true",
         help="Use active NIC and switch power (default: off)",
     )
+    parser.add_argument(
+        "--pue-preset",
+        choices=tuple(PUE_PRESETS),
+        metavar="PRESET",
+        help="Facility PUE from the list below, applied whatever the system's cooling "
+        "(default: the system's cooling decides)",
+    )
     common = parser.add_argument_group("oss systems")
     common.add_argument("--systems", type=int, default=1, help="Quantity of the selected system")
     common.add_argument(
@@ -101,6 +113,7 @@ def main(argv: Sequence[str] | None = None) -> None:
             workload_state=args.workload,
             using_scale_out=args.using_scale_out,
             systems=args.systems,
+            pue_preset=args.pue_preset,
         )
         result = model.estimate_breakdown(
             args.gpu_level_power_per_gpu,
