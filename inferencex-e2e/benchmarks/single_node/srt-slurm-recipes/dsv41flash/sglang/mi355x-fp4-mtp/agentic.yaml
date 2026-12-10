@@ -395,9 +395,7 @@ override_tp2_c128_dep:
         schedule-policy: shortest-prefill-first
         # --prefill-delayer-mode coalesce waits for sglang#55658.
         enable-hierarchical-cache: true
-        # Two ranks x 240 GB, the engram table and the server processes fit the worker's
-        # 2/8 share of node memory.
-        hicache-size: 240
+        hicache-ratio: 2.7
         hicache-io-backend: direct
         hicache-mem-layout: page_first_direct
         hicache-write-policy: write_back
@@ -471,9 +469,7 @@ override_tp2_c256_dep:
         cuda-graph-max-bs-decode: 128
         schedule-policy: shortest-prefill-first
         enable-hierarchical-cache: true
-        # Two ranks x 240 GB, the engram table and the server processes fit the worker's
-        # 2/8 share of node memory.
-        hicache-size: 240
+        hicache-ratio: 2.7
         hicache-io-backend: direct
         hicache-mem-layout: page_first_direct
         hicache-write-policy: write_back
