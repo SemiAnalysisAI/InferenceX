@@ -206,7 +206,7 @@ qwen3.8next-fp4-mi355x-sglang-agentic-mtp:
       - { gpus-per-worker: 1, tp: 1, ep: 1, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: hicache }, conc-list: [48, 80], srt-recipe: agentic.yaml }
 
 qwen3.8next-fp8-mi355x-sglang-agentic-mtp:
-  image: lmsysorg/sglang-rocm:v0.5.23-rocm10-mi35x-20261128@sha256:08e2fbd5eb8efc4221f5f2bc9a83e818c5099456efd72edef825c2d045fdcca0
+  image: lmsysorg/sglang-rocm:v1.0.0-rocm10-mi35x-20261203@sha256:2648b731edd8c2228d4eb636b251fb0dd1fb0124ef817e37f5a9377966cbec58
   model: Qwen/Qwen3.8-Flash-Next-FP8
   model-prefix: qwen3.8next
   runner: cluster:mi355x-amds
@@ -237,17 +237,17 @@ qwen3.8next-fp4-mi355x-tokenspeed-agentic-mtp:
     # the snapshot pool (4 GB, 3,815 MiB) and the pinned PLE table (51.2 GB,
     # 48,828 MiB) take 338,745 MiB, leaving 46,179 MiB for the server processes.
     - search-space:
-      - { gpus-per-worker: 1, tp: 1, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: kvstore }, conc-list: [1], srt-recipe: agg-variants.yaml:override_tp1_c1 }
-      - { gpus-per-worker: 1, tp: 1, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: kvstore }, conc-list: [2], srt-recipe: agg-variants.yaml:override_tp1_c2 }
-      - { gpus-per-worker: 1, tp: 1, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: kvstore }, conc-list: [4], srt-recipe: agg-variants.yaml:override_tp1_c4 }
-      - { gpus-per-worker: 1, tp: 1, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: kvstore }, conc-list: [8], srt-recipe: agg-variants.yaml:override_tp1_c8 }
-      - { gpus-per-worker: 1, tp: 1, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: kvstore }, conc-list: [4], srt-recipe: agg-variants.yaml:override_tp1_c4_cap2 }
-      - { gpus-per-worker: 1, tp: 1, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: kvstore }, conc-list: [8], srt-recipe: agg-variants.yaml:override_tp1_c8_cap2 }
-      - { gpus-per-worker: 1, tp: 1, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: kvstore }, conc-list: [20], srt-recipe: agg-variants.yaml:override_tp1_c20 }
-      - { gpus-per-worker: 1, tp: 1, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: kvstore }, conc-list: [36], srt-recipe: agg-variants.yaml:override_tp1_c36 }
-      - { gpus-per-worker: 1, tp: 1, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: kvstore }, conc-list: [56], srt-recipe: agg-variants.yaml:override_tp1_c56 }
-      - { gpus-per-worker: 1, tp: 1, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: kvstore }, conc-list: [80], srt-recipe: agg-variants.yaml:override_tp1_c80 }
-      - { gpus-per-worker: 1, tp: 1, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: kvstore }, conc-list: [108], srt-recipe: agg-variants.yaml:override_tp1_c108 }
+      - { gpus-per-worker: 1, tp: 1, ep: 1, dp-attn: false, require-power: true, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: kvstore }, conc-list: [1], srt-recipe: agg-variants.yaml:override_tp1_c1 }
+      - { gpus-per-worker: 1, tp: 1, ep: 1, dp-attn: false, require-power: true, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: kvstore }, conc-list: [2], srt-recipe: agg-variants.yaml:override_tp1_c2 }
+      - { gpus-per-worker: 1, tp: 1, ep: 1, dp-attn: false, require-power: true, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: kvstore }, conc-list: [4], srt-recipe: agg-variants.yaml:override_tp1_c4 }
+      - { gpus-per-worker: 1, tp: 1, ep: 1, dp-attn: false, require-power: true, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: kvstore }, conc-list: [8], srt-recipe: agg-variants.yaml:override_tp1_c8 }
+      - { gpus-per-worker: 1, tp: 1, ep: 1, dp-attn: false, require-power: true, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: kvstore }, conc-list: [4], srt-recipe: agg-variants.yaml:override_tp1_c4_cap2 }
+      - { gpus-per-worker: 1, tp: 1, ep: 1, dp-attn: false, require-power: true, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: kvstore }, conc-list: [8], srt-recipe: agg-variants.yaml:override_tp1_c8_cap2 }
+      - { gpus-per-worker: 1, tp: 1, ep: 1, dp-attn: false, require-power: true, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: kvstore }, conc-list: [20], srt-recipe: agg-variants.yaml:override_tp1_c20 }
+      - { gpus-per-worker: 1, tp: 1, ep: 1, dp-attn: false, require-power: true, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: kvstore }, conc-list: [36], srt-recipe: agg-variants.yaml:override_tp1_c36 }
+      - { gpus-per-worker: 1, tp: 1, ep: 1, dp-attn: false, require-power: true, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: kvstore }, conc-list: [56], srt-recipe: agg-variants.yaml:override_tp1_c56 }
+      - { gpus-per-worker: 1, tp: 1, ep: 1, dp-attn: false, require-power: true, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: kvstore }, conc-list: [80], srt-recipe: agg-variants.yaml:override_tp1_c80 }
+      - { gpus-per-worker: 1, tp: 1, ep: 1, dp-attn: false, require-power: true, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: kvstore }, conc-list: [108], srt-recipe: agg-variants.yaml:override_tp1_c108 }
 
 glm5.3flash-fp8-mi300x-sglang-agentic-mtp:
   image: lmsysorg/sglang:v1.0.0-rocm10-mi30x@sha256:5269b8c95150ba884e3750b8a334864649de33d44c69140edffa2b8fc1c51a44
@@ -700,7 +700,7 @@ glm5.2-fp8-mi325x-sglang-agentic-mtp:
 # golden AL 3.51 for throughput, real block verification for evals, adaptive
 # verification off on ROCm.
 dsv41flash-fp4-mi325x-vllm-agentic-dspark:
-  image: vllm/vllm-openai-rocm:nightly-rocm100-de7cf7f8cb5dc47d2e65207e0fabbe2c8f0d73b3@sha256:c520c1c71a0d83daebde2d9c17ba0c1b666526a8d041d13ea0fe03cc13a595bd
+  image: vllm/vllm-openai-rocm:nightly-rocm101-f07ca06331e194be6b7ef56504f38a0f258535ee@sha256:9568bcda8769922d290d1f7430213e2cccf9dcd0f7cabc7c9e72135ca4d0656a
   model: deepseek-ai/DeepSeek-V4.1-Flash
   model-prefix: dsv41flash
   runner: cluster:mi325x-amd
@@ -1115,7 +1115,7 @@ dsv41flash-fp4-mi355x-atom-agentic-dspark:
 
 glm5.3-fp4-mi355x-sglang-agentic-mtp:
   # Dated nightly: this Quark checkpoint needs sgl-project/sglang#40776, which v0.5.22 predates.
-  image: lmsysorg/sglang-rocm:v0.5.22-rocm10-mi35x-20261025@sha256:bb3370918fb7fc4adce40d4192e61ad7dbccbc8159e2f6063318120d0bc0e949
+  image: lmsysorg/sglang-rocm:v0.5.23-rocm10-mi35x-20261120@sha256:d548ce1ad6479ec8004521e1964a464ebecd8b1f28b4625cf05b88646264a386
   model: amd/GLM-5.3-Quark-MXFP4-AttnFP8
   model-prefix: glm5.3
   runner: cluster:mi355x-amds
@@ -1128,6 +1128,30 @@ glm5.3-fp4-mi355x-sglang-agentic-mtp:
     - search-space:
       - { gpus-per-worker: 4, tp: 4, ep: 4, kv-offloading: dram, kv-offload-backend: { name: hicache }, conc-list: [4, 8, 10, 12, 14, 16, 20], spec-decoding: mtp, srt-recipe: agentic.yaml }
       - { gpus-per-worker: 8, tp: 8, ep: 1, kv-offloading: none, conc-list: [1, 2, 4], spec-decoding: mtp, srt-recipe: agentic.yaml }
+
+# The golden acceptance curve is the GLM-5.3 NVFP4 SGLang curve in
+# infx/golden_al_distribution/glm-5.3-nvfp4__mtp__native__default-default.yaml.
+glm5.3-fp4-mi355x-tokenspeed-agentic-mtp:
+  image: lightseekorg/tokenspeed-runner-amd:rocm7.2.4-pytorch-2.14.0-gfx950@sha256:25949b7a6306e9fbc0165091cc67d9bded9965ed1d664b55f9966e7df0b05e51
+  model: amd/GLM-5.3-Quark-MXFP4-AttnFP8
+  model-prefix: glm5.3
+  runner: cluster:mi355x-amds
+  precision: fp4
+  framework: tokenspeed
+  multinode: false
+  router: { name: smg, version: 1.16.0.post20261204 }
+  srt-recipe-dir: glm5.3/tokenspeed/mi355x-fp4/agentx
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - { gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: none, conc-list: [4], srt-recipe: agg-variants.yaml:override_tp4_c4 }
+      - { gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: none, conc-list: [8], srt-recipe: agg-variants.yaml:override_tp4_c8 }
+      - { gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: none, conc-list: [10], srt-recipe: agg-variants.yaml:override_tp4_c10 }
+      - { gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: none, conc-list: [12], srt-recipe: agg-variants.yaml:override_tp4_c12 }
+      - { gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: none, conc-list: [16], srt-recipe: agg-variants.yaml:override_tp4_c16 }
+      - { gpus-per-worker: 8, tp: 8, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: none, conc-list: [1], srt-recipe: agg-variants.yaml:override_tp8_c1 }
+      - { gpus-per-worker: 8, tp: 8, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: none, conc-list: [2], srt-recipe: agg-variants.yaml:override_tp8_c2 }
+      - { gpus-per-worker: 8, tp: 8, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: none, conc-list: [4], srt-recipe: agg-variants.yaml:override_tp8_c4 }
 
 # The golden acceptance curve is the GLM-5.3 NVFP4 SGLang curve in
 # infx/golden_al_distribution/glm-5.3-nvfp4__mtp__native__default-default.yaml.
@@ -1256,7 +1280,7 @@ dsv41flash-fp4-mi355x-sglang-agentic-dspark:
       - { gpus-per-worker: 2, tp: 2, ep: 1, dp-attn: true, kv-offloading: none, spec-decoding: mtp, conc-list: [32, 64], srt-recipe: agentic.yaml }
 
 musespark-fp4-mi355x-sglang-agentic-dflash:
-  image: lmsysorg/sglang-rocm:muse-spark-open-mi355-1106@sha256:d231181df079a5b271a0459d024492c84a36caf8cb26ee019abad29e17eea4d2
+  image: lmsysorg/sglang-rocm:v1.0.0-rocm10-mi35x-20261205@sha256:84cb806da54e742298045c262374d9f55c2d09f2c3d27dde13f9cba18a90b5fb
   model: amd/Muse-Spark-Open-816B-A42B-Quark-MXFP4
   model-prefix: musespark
   runner: cluster:mi355x-amds
@@ -1267,8 +1291,8 @@ musespark-fp4-mi355x-sglang-agentic-dflash:
   scenarios:
     agentic-coding:
     - search-space:
-      - { gpus-per-worker: 8, tp: 8, ep: 8, kv-offloading: none, spec-decoding: draft_model, conc-list: [6, 10, 28], srt-recipe: agentic.yaml }
-      - { gpus-per-worker: 4, tp: 4, ep: 4, kv-offloading: dram, kv-offload-backend: { name: hicache }, spec-decoding: draft_model, conc-list: [28, 36, 40, 58], srt-recipe: agentic.yaml }
+      - { gpus-per-worker: 8, tp: 8, ep: 8, kv-offloading: none, spec-decoding: draft_model, conc-list: [1, 4, 7, 17, 28, 32], srt-recipe: agentic.yaml }
+      - { gpus-per-worker: 4, tp: 4, ep: 4, kv-offloading: dram, kv-offload-backend: { name: hicache }, spec-decoding: draft_model, conc-list: [24, 28, 36, 48, 58], srt-recipe: agentic.yaml }
 
 musespark-fp4-mi355x-tokenspeed-agentic-dflash:
   image: lightseekorg/tokenspeed-runner-amd:rocm7.2.4-pytorch-2.14.0-gfx950@sha256:25949b7a6306e9fbc0165091cc67d9bded9965ed1d664b55f9966e7df0b05e51
@@ -1380,7 +1404,7 @@ kimik3.1-fp4-mi355x-tokenspeed-agentic-dflash:
       - { gpus-per-worker: 8, tp: 8, ep: 1, dcp-size: 8, spec-decoding: draft_model, kv-offloading: dram, kv-offload-backend: { name: kvstore }, conc-list: [48], srt-recipe: agentic-dflash.yaml:override_tp8_dcp8_c48 }
 
 glm5.3flash-fp8-mi325x-sglang-agentic-mtp:
-  image: lmsysorg/sglang-rocm:v0.5.23-rocm10-mi30x-20261128@sha256:b285ad89621ba8c5916036d2f816c61c4aa3521d7cffaf968d0485631868a998
+  image: lmsysorg/sglang-rocm:v1.0.0-rocm10-mi30x-20261208@sha256:ef2b3c755c3cb398d161a5f75663daca56fc54f41f46881b879d33c283f2205d
   model: zai-org/GLM-5.3-Flash
   model-prefix: glm5.3flash
   runner: cluster:mi325x-amd

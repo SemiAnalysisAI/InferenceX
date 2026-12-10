@@ -39,9 +39,13 @@ class BenchmarkData:
 ENERGY_NORMALIZATIONS = ("tokens", "clips")
 
 
+# InferenceX-app copies thresholds.json at its power-model pin to show these thresholds.
+_THRESHOLDS = json.loads(Path(__file__).with_name("thresholds.json").read_text())
 # Widest gap between consecutive samples inside the integration window that
 # still counts as continuous coverage (srt-slurm contract.MAX_SAMPLE_GAP_SECONDS).
-MAX_SAMPLE_GAP_SECONDS = 3.0
+MAX_SAMPLE_GAP_SECONDS = float(_THRESHOLDS["max_sample_gap_seconds"])
+CLOCK_TOLERANCE_SECONDS = float(_THRESHOLDS["clock_tolerance_seconds"])
+CLOCK_TOLERANCE_FRACTION = float(_THRESHOLDS["clock_tolerance_fraction"])
 
 
 def _append_reason(reasons: list[str], reason: str) -> None:
@@ -193,7 +197,9 @@ def _load_benchmark_data(
 
     reasons: list[str] = []
     integration_duration = end - start
-    duration_tolerance = max(0.5, integration_duration * 0.01)
+    duration_tolerance = max(
+        CLOCK_TOLERANCE_SECONDS, CLOCK_TOLERANCE_FRACTION * integration_duration
+    )
     if abs(duration - integration_duration) > duration_tolerance:
         _append_reason(reasons, "benchmark_duration_mismatch")
 
