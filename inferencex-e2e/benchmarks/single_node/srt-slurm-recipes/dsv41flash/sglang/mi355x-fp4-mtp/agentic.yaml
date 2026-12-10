@@ -32,9 +32,9 @@ base:
         # Draft passes under long-context load outlast the 1800 s default watchdog.
         watchdog-timeout: 3600
         enable-metrics: true
-        # SGLang 1.0 replaced the engram env vars; placement cpu = host table, one copy a rank.
+        # placement cpu: a host table, one copy a rank.
         engram-config: '{"placement": "cpu"}'
-        # Main's fastokens prompt path (sglang#47923); ~0.01-0.03 s TTFT p50 at every point.
+        # Tokenizes prompts with fastokens (sglang#47923).
         tokenizer-backend: fastokens
       env:
         PYTHONNOUSERSITE: '1'
@@ -61,13 +61,9 @@ base:
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
 
 # One variant per point; the saturation point gets a longer warmup drain. A longer
-# prefill-decode interval trades TTFT for P90 ITL: 192 with lpm up to c8, 96 at c16
-# and 8 at c32. amd-master.yaml runs TP2 through c32, TP4 through c16; DP2 covers
-# c32 and c64, DEP2 c128 and c256. TP4 c1 and c2 and TP2 c2, c4, c8, c16 and c32 cap
-# running requests at 1, 1, 1, 1, 2, 4 and 8: sessions past the cap queue instead of
-# joining the decode batch, which keeps each token stream at small-batch speed and
-# lifts P90 interactivity at the cost of TTFT (TP2 c2 / c8 and TP4 c2 measured on
-# mi355-4 12-08: 605.0 / 468.2 / 783.1 P90).
+# prefill-decode interval trades TTFT for P90 ITL. A running-request cap queues
+# sessions past it instead of joining the decode batch, which keeps each token stream
+# at small-batch speed and lifts P90 interactivity at the cost of TTFT.
 override_tp2_c1:
   roles:
     agg:
@@ -198,11 +194,8 @@ override_tp2_c64:
 
 override_tp2_c32_dp:
   frontend:
-    # SGLang 1.0 dropped the `data_parallel_rank` body field that the python
-    # sglang-router sends (sglang#50671): with it every request lands on the
-    # server's own balancer and sessions split across DP ranks (c256 -24%).
-    # sgl-router sends `routed_dp_rank`; session_aware hashes AIPerf's routing
-    # key to a fixed rank (cache_aware switched rank on 47% of turns). Its 180 s
+    # sgl-router sends `routed_dp_rank` (the python router's `data_parallel_rank` is
+    # ignored, sglang#50671); session_aware pins a session to one rank. Its 180 s
     # stream-idle and 600 s stale-request defaults cut long AgentX requests.
     type: sgl-router
     args:
@@ -243,11 +236,8 @@ override_tp2_c32_dp:
 
 override_tp2_c64_dp:
   frontend:
-    # SGLang 1.0 dropped the `data_parallel_rank` body field that the python
-    # sglang-router sends (sglang#50671): with it every request lands on the
-    # server's own balancer and sessions split across DP ranks (c256 -24%).
-    # sgl-router sends `routed_dp_rank`; session_aware hashes AIPerf's routing
-    # key to a fixed rank (cache_aware switched rank on 47% of turns). Its 180 s
+    # sgl-router sends `routed_dp_rank` (the python router's `data_parallel_rank` is
+    # ignored, sglang#50671); session_aware pins a session to one rank. Its 180 s
     # stream-idle and 600 s stale-request defaults cut long AgentX requests.
     type: sgl-router
     args:
@@ -370,10 +360,6 @@ override_tp4_c16:
     env:
       CONC: '16'
 
-# DEP2 c128 / c256 on SGLang 1.0 (mi355-4, 12-09): main + sgl-router session_aware
-# 395,093 TTT/GPU at c256 (dev tree 394,175 on the same GPUs and router); c128
-# needs the coalescing delayer fix sglang#55658 to reach 273,470 (263,327 without).
-# Chunk is a rank's 12k (c128) / 16k (c256) prefill budget times DP2.
 override_tp2_c128_dep:
   frontend:
     type: sgl-router
@@ -400,13 +386,14 @@ override_tp2_c128_dep:
         prefill-delayer-token-usage-low-watermark: 0.7
         load-balance-method: total_requests
         mem-fraction-static: 0.85
+        # A rank's 12k prefill budget times DP2.
         chunked-prefill-size: 24576
         prefill-decode-interval: 10
         swa-prefix-tails: 4096
         max-running-requests: 128
         cuda-graph-max-bs-decode: 64
         schedule-policy: shortest-prefill-first
-        # --prefill-delayer-mode coalesce (+3.9% TTT, +2.8 P90) waits for sglang#55658.
+        # --prefill-delayer-mode coalesce waits for sglang#55658.
         enable-hierarchical-cache: true
         hicache-ratio: 4
         hicache-io-backend: direct
@@ -472,6 +459,7 @@ override_tp2_c256_dep:
         prefill-delayer-token-usage-low-watermark: 0.7
         load-balance-method: total_requests
         mem-fraction-static: 0.85
+        # A rank's 16k prefill budget times DP2.
         chunked-prefill-size: 32768
         prefill-decode-interval: 12
         swa-prefix-tails: 4096
