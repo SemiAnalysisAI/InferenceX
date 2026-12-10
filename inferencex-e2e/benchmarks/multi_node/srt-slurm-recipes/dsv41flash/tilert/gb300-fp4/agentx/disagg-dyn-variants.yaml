@@ -266,6 +266,9 @@ override_10p1d_dep2_dep32_eb32_c6000:
     decode:
       env:
         TILERT_EP_BATCH: "32"
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '3400GiB'  # prefill cpu_bytes_to_use: 20 DP ranks x 170 GiB
 
 override_12p1d_dep2_dep32_eb64_c8500:
   name: dsv41flash-fp4-gb300-tilert-agentx-12p1d-dep2-dep32-eb64-dyn-c8500
@@ -279,6 +282,9 @@ override_12p1d_dep2_dep32_eb64_c8500:
     decode:
       env:
         TILERT_EP_BATCH: "64"
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '4080GiB'  # prefill cpu_bytes_to_use: 24 DP ranks x 170 GiB
 
 override_12p1d_dep2_dep32_eb64_c10288:
   name: dsv41flash-fp4-gb300-tilert-agentx-12p1d-dep2-dep32-eb64-dyn-c10288
@@ -292,6 +298,9 @@ override_12p1d_dep2_dep32_eb64_c10288:
     decode:
       env:
         TILERT_EP_BATCH: "64"
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '4080GiB'  # prefill cpu_bytes_to_use: 24 DP ranks x 170 GiB
 
 # No 128-sequences point: the release's point table holds (32, 5) and (64, 5) only, and the
 # three-draft (128, 3) shape (the golden AL 2.90 one) would need a later release.
