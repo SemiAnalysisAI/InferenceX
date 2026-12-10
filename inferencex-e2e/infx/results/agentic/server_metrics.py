@@ -45,28 +45,25 @@ def compute_server_metrics(
 
     if not metrics:
         warnings.append("server_metrics_export.json missing or empty")
-        if adapter is not None:
-            capacity = adapter.gpu_kv_capacity_tokens(metrics, server_logs)
-            if capacity is not None:
-                nested["kv_cache"]["gpu_total_tokens"] = capacity
-        apply_profile_totals(flat, records)
-        nested["tokens"]["prompt_total"] = flat["total_prompt_tokens"]
-        nested["tokens"]["generation_total"] = flat["total_generation_tokens"]
-        nested["tokens"]["requests_completed"] = flat["total_requests_completed"]
-        return flat, nested, warnings
-
-    if adapter is None:
+    elif adapter is None:
         preview = ", ".join(sorted(metrics)[:10])
         raise ValueError(
             "Unsupported agentic server metrics backend; "
             f"framework={framework.lower()!r}, metric_names=[{preview}]"
         )
-    nested["adapter"] = adapter.name
-    adapter.populate(metrics, flat, nested)
+    else:
+        nested["adapter"] = adapter.name
+        adapter.populate(metrics, flat, nested)
 
-    capacity = adapter.gpu_kv_capacity_tokens(metrics, server_logs)
+    capacity = adapter.gpu_kv_capacity_tokens(metrics, server_logs) if adapter else None
     if capacity is not None:
         nested["kv_cache"]["gpu_total_tokens"] = capacity
+    elif framework.lower() == "dynamo-sglang":
+        # A Dynamo sidecar scrapes each engine on its leader node only, missing other nodes' DP ranks.
+        nested["kv_cache"]["gpu_total_tokens"] = None
+        warnings.append(
+            "Dynamo-SGLang KV capacity needs a node log pool line; the metric can miss DP ranks"
+        )
 
     apply_profile_totals(flat, records)
     if nested["tokens"]["prompt_total"] is None:

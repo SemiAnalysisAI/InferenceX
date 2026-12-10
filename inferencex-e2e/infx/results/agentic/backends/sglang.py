@@ -29,10 +29,12 @@ class SglangBackend(ServerMetricsBackend):
     _CAPACITY_LINE_RE = re.compile(r"^.*(?:max_total_num_tokens=|dp_size).*$", re.MULTILINE)
 
     def matches(self, metrics: dict[str, dict[str, Any]], framework: str) -> bool:
-        """Return True for sglang: metric names, or for an empty scrape when ``framework`` is sglang."""
-        metric_names = set(metrics)
-        return any(name.startswith("sglang:") for name in metric_names) or (
-            not metrics and framework.lower() == "sglang"
+        """Return True for sglang: metric names, any dynamo-sglang scrape, or an empty sglang scrape."""
+        framework = framework.lower()
+        return (
+            framework == "dynamo-sglang"
+            or any(name.startswith("sglang:") for name in metrics)
+            or (not metrics and framework == "sglang")
         )
 
     def populate(

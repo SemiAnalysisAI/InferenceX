@@ -146,6 +146,57 @@ def test_dynamo_sglang_kv_capacity_counts_each_engine_once(
     assert nested["kv_cache"]["gpu_total_tokens"] == expected
 
 
+# A Dynamo sidecar scrapes a 32-rank DP-attention decode engine on its leader node only.
+_LEADER_ONLY_SCRAPE = {
+    "sglang:max_total_num_tokens": {
+        "type": "gauge",
+        "series": [
+            {
+                "endpoint_url": "http://10.3.10.60:6100/metrics",
+                "labels": {"dp_rank": str(rank), "tp_rank": str(rank), "engine_type": "decode"},
+                "stats": {"max": 107622656.0},
+            }
+            for rank in range(4)
+        ],
+    }
+}
+
+
+@pytest.mark.parametrize(
+    ("metrics", "server_logs", "expected"),
+    [
+        pytest.param(
+            _LEADER_ONLY_SCRAPE,
+            [_node_log(_A, "[2026-11-28 15:10:02 DP0 TP0 EP0] max_total_num_tokens=107622656, ", attn_dp_size=32)],
+            3_443_924_992,
+            id="leader-only-scrape-with-node-log",
+        ),
+        pytest.param(_LEADER_ONLY_SCRAPE, [], None, id="leader-only-scrape-without-node-log"),
+        pytest.param(
+            {},
+            [_node_log(None, "[2026-11-27 04:56:15 TP0 PID3063681] max_total_num_tokens=3289216, ")],
+            3_289_216,
+            id="empty-scrape",
+        ),
+        pytest.param(
+            {"dynamo_frontend_input_sequence_tokens": {"series": []}},
+            [_node_log(None, "[2026-11-27 04:56:15 TP0 PID3063681] max_total_num_tokens=3289216, ")],
+            3_289_216,
+            id="dynamo-only-scrape",
+        ),
+    ],
+)
+def test_dynamo_sglang_kv_capacity_comes_from_sglang_node_logs_only(
+    metrics: dict, server_logs: list[str], expected: int | None
+) -> None:
+    _, nested, warnings = compute_server_metrics(
+        {"metrics": metrics}, framework="dynamo-sglang", records=[], server_logs=server_logs
+    )
+
+    assert nested["kv_cache"]["gpu_total_tokens"] == expected
+    assert any("needs a node log" in warning for warning in warnings) == (expected is None)
+
+
 def test_dynamo_vllm_uses_vllm_server_log_capacity_parser(tmp_path: Path) -> None:
     worker_log = tmp_path / "watchtower-worker.out"
     worker_log.write_text(
