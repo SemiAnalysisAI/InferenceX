@@ -331,6 +331,8 @@ override_3p1d_dep16_c512_b8_mtp6_pool:
             balance_abs_threshold: 1
             balance_rel_threshold: 1.1
   benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '5120GiB'  # kv_pool host_memory: 12 prefill ranks x 192 GiB + 16 decode ranks x 176 GiB
     placement:
       node: last_decode
   observability:
@@ -451,6 +453,8 @@ override_4p1d_dep32_c720_b5_mtp6_pool_bounce:
             balance_abs_threshold: 1
             balance_rel_threshold: 1.1
   benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '8704GiB'  # kv_pool host_memory: 16 prefill ranks x 192 GiB + 32 decode ranks x 176 GiB
     placement:
       node: last_decode
   observability:
@@ -567,6 +571,8 @@ override_4p1d_dep32_c720_b5_mtp6_pool:
             balance_abs_threshold: 1
             balance_rel_threshold: 1.1
   benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '8704GiB'  # kv_pool host_memory: 16 prefill ranks x 192 GiB + 32 decode ranks x 176 GiB
     placement:
       node: last_decode
   observability:
@@ -682,6 +688,8 @@ override_4p1d_dep32_c640_b4_mtp6_pool:
             balance_abs_threshold: 1
             balance_rel_threshold: 1.1
   benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '8704GiB'  # kv_pool host_memory: 16 prefill ranks x 192 GiB + 32 decode ranks x 176 GiB
     placement:
       node: last_decode
   observability:
@@ -740,6 +748,8 @@ override_1p4d_tp8_c46_b2_mtp5:
             balance_abs_threshold: 1
             balance_rel_threshold: 1.1
   benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '768GiB'  # prefill host_cache_size: 4 ranks x 192 GiB
     placement:
       node: head
   observability:
@@ -786,6 +796,8 @@ override_1p4d_tp8_c30_b1_mtp5_si60:
     placement:
       node: head
   benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '512GiB'  # prefill host_cache_size: 4 ranks x 128 GiB
     placement:
       node: head
 
@@ -897,6 +909,8 @@ override_4p1d_dep32_c384_b3_mtp6_pool:
             balance_abs_threshold: 1
             balance_rel_threshold: 1.1
   benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '8704GiB'  # kv_pool host_memory: 16 prefill ranks x 192 GiB + 32 decode ranks x 176 GiB
     placement:
       node: last_decode
   observability:
