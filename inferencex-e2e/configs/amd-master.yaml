@@ -959,9 +959,8 @@ dsv41flash-fp4-mi355x-vllm-agentic-dspark-dep8:
       - { gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true, kv-offloading: none, spec-decoding: mtp, conc-list: [256, 512, 1024], router: { name: vllm-router, version: "0.1.14" }, srt-recipe: agentic.yaml }
 
 dsv41flash-fp4-mi355x-vllm-agentic-dspark-disagg:
-  # vLLM main f07ca0633 nightly: carries vllm-project/vllm#69415, #71195, #71196, #71862 and #72322.
-  # Mooncake's ZMQ socket cap (#72215) arrives with the next nightly; C2048 runs without it.
-  image: vllm/vllm-openai-rocm:nightly-f07ca06331e194be6b7ef56504f38a0f258535ee@sha256:9568bcda8769922d290d1f7430213e2cccf9dcd0f7cabc7c9e72135ca4d0656a
+  # vLLM main a7969e711 nightly: carries vllm-project/vllm#69415, #71195, #71196, #71862, #72215, #72322 and #72383.
+  image: vllm/vllm-openai-rocm:nightly-a7969e711d0c399ab6e652d833873969d54ad5e4@sha256:7cb6d4cd4e840cb05144e84d9f4fb43b931ed601f0af0105844ca903b3abc4a7
   model: deepseek-ai/DeepSeek-V4.1-Flash
   model-prefix: dsv41flash
   runner: cluster:mi355x-amds
