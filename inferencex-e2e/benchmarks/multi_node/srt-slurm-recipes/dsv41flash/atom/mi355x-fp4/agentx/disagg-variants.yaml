@@ -6,8 +6,6 @@ base:
   resources:
     gpu_type: mi355x
     gpus_per_node: 8
-  # AToMesh routes prefill and decode over ATOM's gRPC API (grpc-mode on both roles): it renders the chat,
-  # tokenizes with fastokens and sends token ids.
   frontend:
     type: atomesh
     enable_multiple_frontends: false
@@ -23,11 +21,10 @@ base:
       prometheus-port: 29100
       prepare-queue-timeout-ms: 1200000
       prepare-timeout-ms: 1800000
-      prepare-workers: 16
+      prepare-workers: 4
       prepare-queue-capacity: 16384
       health-check-timeout-secs: 120
       queue-size: 16384
-      fastokens-models: '*'
   engine: atom
   roles:
     prefill:
@@ -66,8 +63,6 @@ base:
         MC_ENABLE_DEST_DEVICE_AFFINITY: "1"
       args:
         <<: &server
-          # ATOM's gRPC API on the worker port; ATOM's --grpc-port needs one API server per instance.
-          grpc-mode: true
           served-model-name: deepseek-ai/DeepSeek-V4.1-Flash
           trust-remote-code: true
           kv_cache_dtype: fp8
@@ -95,6 +90,7 @@ base:
         max-num-batched-tokens: 16384
         max-num-seqs: 128
         cudagraph-capture-sizes: '[1,2,4,8,16,24,32,48,64,96,128]'
+        api-server-count: 4
     decode:
       nodes: 1
       env:
@@ -256,7 +252,7 @@ override_1p1d_dep2_dep8_c256:
         max-num-seqs: 128
         cudagraph-capture-sizes: '[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,68,72,76,80,84,85,88,92,96,100,104,108,112,116,120,124,128]'
 
-# c512 and c768: two DEP2 prefills (one per node) and a DEP8 decode.
+# c512 and c768: two DEP2 prefills (one per node) and a DEP8 decode with 4 API servers.
 override_2p1d_dep2_dep8:
   resources: &spread
     # One prefill instance per node: co-located ATOM DP servers would share the default DP ports.
@@ -288,15 +284,18 @@ override_2p1d_dep2_dep8:
       nodes: 2
       env: &shared_store_prefill_env
         <<: *hc_prefill_env
-        # Every prefill uses the shared Store; ATOM expands $HEAD_NODE_IP from the worker environment.
-        ATOM_KV_OFFLOAD_EXTRA_CONFIG: '{{"mooncake_store.master":"$HEAD_NODE_IP:26051","mooncake_store.metadata":"http://$HEAD_NODE_IP:26080/metadata","mooncake_store.protocol":"rdma"}}'
+        # Every prefill uses the shared Store and registers its client on its own node's IP; ATOM expands
+        # $HEAD_NODE_IP and $ATOM_HOST_IP (the worker's node IP, set by srtctl) from the worker environment.
+        ATOM_KV_OFFLOAD_EXTRA_CONFIG: '{{"mooncake_store.master":"$HEAD_NODE_IP:26051","mooncake_store.metadata":"http://$HEAD_NODE_IP:26080/metadata","mooncake_store.local_hostname":"$ATOM_HOST_IP","mooncake_store.protocol":"rdma"}}'
       args: *prefill_eplb_r32
     decode:
       env: *hc_decode_env
-      args: *dep8_decode_hc_args
+      args:
+        <<: *dep8_decode_hc_args
+        api-server-count: 4
 
 # c1280: three DEP2 prefills (one per node) sharing one Store (2 x 340 GiB of owners per prefill node), and a
-# DEP8 decode with EPLB learned once on decode load (8 redundant experts, armed after 3000 forwards).
+# DEP8 decode with 4 API servers and EPLB learned once on decode load (8 redundant experts, armed after 3000 forwards).
 override_3p1d_dep2_dep8eplb_c1280:
   resources: *spread
   services:
@@ -327,33 +326,34 @@ override_3p1d_dep2_dep8eplb_c1280:
         ATOM_EPLB_DECODER_LAYERS: "1"
       args: &dep8_decode_eplb_args
         <<: *dep8_decode_hc_args
+        api-server-count: 4
         enable-eplb: true
         eplb-config: '{"load_window_size": 1000, "rebalance_interval": 4000, "num_redundant_experts": 8}'
 
-# c2048: two DEP4 prefills (one per node, 64 redundant experts) sharing one Store (2 x 512 GiB of owners per
-# prefill node), and the c1280 decode armed after 8000 forwards.
-override_2p1d_dep4_dep8eplb_c2048:
+# c2048: four DEP2 prefills (one per node, 32 redundant experts each, one API server each) sharing one Store
+# (2 x 340 GiB of owners per prefill node), and the c1280 decode armed after 8000 forwards.
+override_4p1d_dep2_dep8eplb_c2048:
   resources: *spread
   services:
     - *mc_master_head
     - <<: *mc_owner
-      command: [python3, /app/ATOM/.github/scripts/atomesh/numa_exec.py, "0", mooncake_client, "--host={node_ip}", --port=26052, "--master_server_address={head_ip}:26051", "--metadata_server=http://{head_ip}:26080/metadata", --protocol=rdma, "--device_names=rdma0,rdma1,rdma2,rdma3,rdma4,rdma5,rdma6,rdma7", --global_segment_size=549755813888, --local_buffer_size=0, --threads=4]
+      command: [python3, /app/ATOM/.github/scripts/atomesh/numa_exec.py, "0", mooncake_client, "--host={node_ip}", --port=26052, "--master_server_address={head_ip}:26051", "--metadata_server=http://{head_ip}:26080/metadata", --protocol=rdma, "--device_names=rdma0,rdma1,rdma2,rdma3,rdma4,rdma5,rdma6,rdma7", --global_segment_size=365072220160, --local_buffer_size=0, --threads=4]
       env: *owner_env_nonotify
     - <<: *mc_owner
       name: mc-owner-numa1
-      command: [python3, /app/ATOM/.github/scripts/atomesh/numa_exec.py, "1", mooncake_client, "--host={node_ip}", --port=26053, "--master_server_address={head_ip}:26051", "--metadata_server=http://{head_ip}:26080/metadata", --protocol=rdma, "--device_names=rdma0,rdma1,rdma2,rdma3,rdma4,rdma5,rdma6,rdma7", --global_segment_size=549755813888, --local_buffer_size=0, --threads=4]
+      command: [python3, /app/ATOM/.github/scripts/atomesh/numa_exec.py, "1", mooncake_client, "--host={node_ip}", --port=26053, "--master_server_address={head_ip}:26051", "--metadata_server=http://{head_ip}:26080/metadata", --protocol=rdma, "--device_names=rdma0,rdma1,rdma2,rdma3,rdma4,rdma5,rdma6,rdma7", --global_segment_size=365072220160, --local_buffer_size=0, --threads=4]
       env: *owner_env_nonotify
   benchmark:
     env:
-      # 2 x 512 GiB on each of the two prefill nodes.
-      KV_OFFLOAD_DRAM_SIZE: '2048GiB'
+      # 2 x 340 GiB on each of the four prefill nodes.
+      KV_OFFLOAD_DRAM_SIZE: '2720GiB'
   roles:
     prefill:
-      nodes: 2
+      nodes: 4
       env: *shared_store_prefill_env
       args:
-        enable-eplb: true
-        eplb-config: '{"load_window_size":128,"rebalance_interval":4096,"num_redundant_experts":64}'
+        <<: *prefill_eplb_r32
+        api-server-count: 1
     decode:
       env:
         <<: *decode_eplb_env
