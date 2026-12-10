@@ -243,11 +243,6 @@ override_dep8_c256:
       prometheus-port: 18000
       request-timeout-secs: 14400
       disable-retries: true
-    env:
-      # vllm-router 0.1.14 listens with a backlog of 128, which resets connections in the AgentX warm-up burst;
-      # vllm-router.sh builds the shim that raises it at this path.
-      LD_PRELOAD: /usr/local/lib/listen_backlog_shim.so
-      LISTEN_BACKLOG_MIN: '4096'
   setup_script: vllm-router.sh
   roles:
     agg:
@@ -292,11 +287,6 @@ override_dep8_c512:
       prometheus-port: 18000
       request-timeout-secs: 14400
       disable-retries: true
-    env:
-      # vllm-router 0.1.14 listens with a backlog of 128, which resets connections in the AgentX warm-up burst;
-      # vllm-router.sh builds the shim that raises it at this path.
-      LD_PRELOAD: /usr/local/lib/listen_backlog_shim.so
-      LISTEN_BACKLOG_MIN: '4096'
   setup_script: vllm-router.sh
   roles:
     agg:
@@ -341,11 +331,6 @@ override_dep8_c1024:
       prometheus-port: 18000
       request-timeout-secs: 14400
       disable-retries: true
-    env:
-      # vllm-router 0.1.14 listens with a backlog of 128, which resets connections in the AgentX warm-up burst;
-      # vllm-router.sh builds the shim that raises it at this path.
-      LD_PRELOAD: /usr/local/lib/listen_backlog_shim.so
-      LISTEN_BACKLOG_MIN: '4096'
   setup_script: vllm-router.sh
   roles:
     agg:
