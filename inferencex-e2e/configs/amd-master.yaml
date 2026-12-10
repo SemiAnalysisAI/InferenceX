@@ -738,9 +738,9 @@ dsv41flash-fp4-mi325x-vllm-agentic-dspark:
 #     GPU-resident KV keeps latency independent of DRAM bandwidth.
 # SA selects the Pareto-optimal arm per concurrency point.
 glm5.2-fp4-mi355x-sglang-agentic-mtp:
-  # SGLang 3a41a59919, AITER 581579ab, FlyDSL 0.4.2. The monokernel points need the image's
-  # sgl-amd-mono to serve the MXFP4 checkpoint and to take verify steps of up to 12 rows.
-  image: lmsysorg/sglang-rocm:v0.5.23-rocm10-mi35x-20261118@sha256:723fbc92690378341609b5395055df1187cdac06f299554ac75e57cfde89c9f1
+  # Its sgl-amd-mono serves the MXFP4 checkpoint (#126, #123, #110) and takes verify steps
+  # of up to 12 rows (#133 with its follow-ups); the monokernel points need both.
+  image: lmsysorg/sglang-rocm:v1.0.0-rocm720-mi35x-20261209@sha256:187603667b6b9ff341c1513c1e91a236b8119cffa8c1c2bb9df383f3d90ed220
   model: amd/GLM-5.2-MXFP4
   model-prefix: glm5.2
   runner: cluster:mi355x-amds
