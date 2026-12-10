@@ -14276,4 +14276,4 @@
     - "Add a Wan2.2-T2V-A14B SGLang row on 1, 2 and 4 MI355X GPUs on rocm/sgl-dev:v1.0.0-rocm720-mi35x-20261210 (sha256:5950f2229e047f61cba70bb620e75489f2221e9fa25b3c695ba09acb2d499aea), on the H200 SGLang row's workload (wan22-v2.yaml release-v1, 1280x720) and parallel layout: 1 GPU, 2 GPUs with CFG parallel 2, and 4 GPUs with CFG parallel 2 x Ulysses 2."
     - "All three GPU counts run the aiter attention backend with three ROCm kernel changes from sgl-project/sglang enabled as global server environment variables: native BF16 Conv3d in the VAE (SGLANG_ROCM_VAE_NATIVE_CONV3D=1, #53042), Triton LayerNorm with scale and shift (SGLANG_ROCM_TRITON_NORM_SCALE_SHIFT=true, #53044), and MHA v4 (SGLANG_ROCM_MHA_V4=1, #53047)."
     - "Those three changes were measured at 832x480 (wan22.yaml release-v1), not at 1280x720; this row's 720p numbers come from this sweep."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/PLACEHOLDER
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5514
