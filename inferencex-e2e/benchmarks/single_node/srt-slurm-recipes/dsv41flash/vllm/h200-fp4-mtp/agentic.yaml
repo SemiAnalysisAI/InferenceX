@@ -42,6 +42,9 @@ base:
       env:
         VLLM_ENGINE_READY_TIMEOUT_S: '7200'
         VLLM_USE_RUST_FRONTEND: '1'
+        # AgentX reuses pooled connections that idle past the 5 s default while
+        # warmup ramps, and the frontend closes them under the next request.
+        VLLM_HTTP_TIMEOUT_KEEP_ALIVE: '900'
         PYTHONUNBUFFERED: '1'
   benchmark:
     env:
@@ -59,6 +62,11 @@ override_tp8_c1:
       args:
         tensor-parallel-size: 8
         max-cudagraph-capture-size: 64
+        # The profile run reserves indexer decode logits for max-num-seqs x 6 rows
+        # at max-model-len width: at the H200 default of 1024 its peak is 25 GiB,
+        # and the extensible KV cache holds back 75% more on top of that.
+        max-num-seqs: 16
+        no-enable-extensible-kv-cache: true
   benchmark:
     env:
       CONC: '1'
@@ -69,6 +77,8 @@ override_tp8_c2:
       args:
         tensor-parallel-size: 8
         max-cudagraph-capture-size: 64
+        max-num-seqs: 16
+        no-enable-extensible-kv-cache: true
   benchmark:
     env:
       CONC: '2'
@@ -79,6 +89,8 @@ override_tp8_c4:
       args:
         tensor-parallel-size: 8
         max-cudagraph-capture-size: 64
+        max-num-seqs: 16
+        no-enable-extensible-kv-cache: true
   benchmark:
     env:
       CONC: '4'
@@ -89,6 +101,8 @@ override_tp8_c8:
       args:
         tensor-parallel-size: 8
         max-cudagraph-capture-size: 64
+        max-num-seqs: 16
+        no-enable-extensible-kv-cache: true
   benchmark:
     env:
       CONC: '8'
@@ -99,6 +113,8 @@ override_tp8_c16:
       args:
         tensor-parallel-size: 8
         max-cudagraph-capture-size: 128
+        max-num-seqs: 32
+        no-enable-extensible-kv-cache: true
   benchmark:
     env:
       CONC: '16'
@@ -109,6 +125,8 @@ override_tp8_c32:
       args:
         tensor-parallel-size: 8
         max-cudagraph-capture-size: 256
+        max-num-seqs: 64
+        no-enable-extensible-kv-cache: true
   benchmark:
     env:
       CONC: '32'
@@ -119,6 +137,8 @@ override_tp8_c64:
       args:
         tensor-parallel-size: 8
         max-cudagraph-capture-size: 512
+        max-num-seqs: 128
+        no-enable-extensible-kv-cache: true
   benchmark:
     env:
       CONC: '64'
@@ -129,6 +149,8 @@ override_tp8_c128:
       args:
         tensor-parallel-size: 8
         max-cudagraph-capture-size: 1024
+        max-num-seqs: 256
+        no-enable-extensible-kv-cache: true
   benchmark:
     env:
       CONC: '128'
