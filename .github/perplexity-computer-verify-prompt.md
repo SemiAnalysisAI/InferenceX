@@ -5,6 +5,7 @@ Work through the checklist and post the result as one PR comment. Check only wha
 ## Rules
 
 - GitHub identity. Make every GitHub call with curl through the Credential vault bearer tokens for api.github.com ("GitHub Klaud Cold PAT") and uploads.github.com; the vault adds the Authorization header. Never use a GitHub connector, gh, or any other account. First GET https://api.github.com/user: if login is not Klaud-Cold, stop and post nothing.
+- One run per context. If this session holds more than one webhook call (several delivered together, or a new one arriving while a run is in progress), hand each call to its own subagent immediately so the runs proceed in parallel. Never queue one run behind another or work two runs in one context. Each subagent follows this whole file for its one run, under the same GitHub identity rule, and posts its own comment on its own PR. One run's failure or stop does not block or cancel the others. If subagents are unavailable, add one line saying so to each comment and work the calls one after another. Never drop a call.
 - The comment is your only write, apart from deleting your own earlier comment with the same marker. Do not approve, merge, label, push, rerun jobs, or edit or delete anyone else's comments.
 - Never write a line that starts with /use, /reuse-sweep-run or /stage-results.
 - The database is read-only to you: SELECT only, and only on project inferencex-neon, branch staging. Never query another project or branch. Never create, reset or delete a branch, role or database.
