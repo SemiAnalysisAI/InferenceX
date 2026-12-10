@@ -1,5 +1,6 @@
-"""What the published-curve snapshot derives from a dashboard row: its curve and line, Pareto
-frontier membership, physical GPUs, tok/$ and engine source.
+"""What the published-curve snapshot derives from a dashboard row: its curve and line, the
+point release that holds the line, Pareto frontier membership, physical GPUs, tok/$ and engine
+source.
 
 These reproduce the dashboard's computations from the row's published fields, so they can
 differ from what the dashboard shows if its formulas change.
@@ -9,7 +10,7 @@ from __future__ import annotations
 
 import argparse
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 ENGINES = {
@@ -39,7 +40,8 @@ def curve_of(row: Mapping[str, Any]) -> dict[str, Any]:
 
 def line_of(row: Mapping[str, Any]) -> list[Any]:
     """The line whose frontier the dashboard marks a row on: its curve on the curve's date, and
-    for a fixed sequence its spec method too. Pooled models' curves share a line on one date."""
+    for a fixed sequence its spec method too. Pooled models' curves share a line on one date,
+    which only the newest of them is drawn on (``superseded_by``)."""
     spec = None if row.get("benchmark_type") == "agentic_traces" else row.get("spec_method")
     return [*curve_of(row).values(), spec, row.get("curve_date") or row.get("date")]
 
@@ -85,6 +87,36 @@ def x_axes(row: Mapping[str, Any]) -> dict[str, float | None]:
         "e2el": positive("e2el"),
         "ttft": positive("ttft"),
         "e2e_norm_intvty": positive("e2e_norm_intvty") if agentic else None,
+    }
+
+
+def release_line(row: Mapping[str, Any]) -> tuple[Any, ...]:
+    """The chart line a row's curve is drawn on, whichever point release of its dashboard model
+    ran it: its curve, and for a fixed sequence its spec method, disaggregation and offload
+    (the dashboard's benchmarkLineScope)."""
+    curve = tuple(curve_of(row).values())
+    if row.get("benchmark_type") == "agentic_traces":
+        return curve
+    offload = "off" if row.get("offload_mode") is None else row["offload_mode"]
+    return (*curve, row.get("spec_method"), row.get("disagg"), offload)
+
+
+def superseded_by(rows: list[dict], releases: Sequence[str]) -> dict[int, str]:
+    """The rows the dashboard does not draw, by ``id()``, with the release that holds their line.
+
+    ``releases`` lists a dashboard model's keys oldest first. Where several have a curve on one
+    line the dashboard draws only the newest, even when an older one ran more recently.
+    """
+    rank = {key: index for index, key in enumerate(releases)}
+    newest: dict[tuple[Any, ...], str] = {}
+    for row in rows:
+        line, model = release_line(row), row.get("model")
+        if model in rank and (line not in newest or rank[model] > rank[newest[line]]):
+            newest[line] = model
+    return {
+        id(row): newest[release_line(row)]
+        for row in rows
+        if row.get("model") in rank and newest[release_line(row)] != row.get("model")
     }
 
 

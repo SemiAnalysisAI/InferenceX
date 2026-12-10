@@ -97,7 +97,12 @@ committed. A row that cannot be bound keeps its values, commit and run URL, with
 [openapi.json](https://inferencex.semianalysis.com/api/openapi.json).
 
 `on_frontier` marks the dashboard's frontier: P90 interactivity against tok/s/GPU on each line
-the chart draws. To mark a frontier on other axes too, add `--frontier X,Y` once per pair, e.g.
+the chart draws. Where several pooled models have a curve on one line, the chart draws only the
+newest of them, even if an older one ran more recently; `dbKeys` in `/api/v1/views/options`
+lists them oldest first. The older ones' rows on that line name the newest in `superseded_by`
+and are on no frontier. Every other row has `superseded_by: null`.
+
+To mark a frontier on other axes too, add `--frontier X,Y` once per pair, e.g.
 `--frontier p90_e2el,tok_per_usd`; each row then has `frontiers: {"p90_e2el,tok_per_usd": ...}`,
 null where it lacks either metric. The axes are the median, p75 or p90 `intvty`, `ttft` or
 `e2el`, `tput_per_gpu`, `input_tput_per_gpu`, `output_tput_per_gpu`, `tput_per_physical_gpu`

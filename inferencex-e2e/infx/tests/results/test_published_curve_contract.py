@@ -181,6 +181,22 @@ def test_other_frontier_axes_leave_the_default_frontier_as_it_was(monkeypatch, t
         for row in default["rows"]]
 
 
+def test_an_older_release_is_off_a_line_the_newer_release_has_run(monkeypatch, tmp_path):
+    # Pooled, "a" would beat "n" on both axes and take the frontier from it
+    slower = {"p90_full_response_itl": 0.004, "tput_per_gpu": 2000.0}
+    benchmarks = [row("a", False), row("n", False, model="glm5.3", metrics=slower),
+                  row("o", False, hardware="b300")]
+
+    _, snapshot = run_main(monkeypatch, tmp_path, benchmarks=benchmarks,
+                           flags=["--agentic", "--frontier", "p90_intvty,tok_per_usd"])
+
+    rows = {row["id"]: row for row in snapshot["rows"]}
+    assert [rows[id]["superseded_by"] for id in "ano"] == ["glm5.3", None, None]
+    assert [rows[id]["on_frontier"] for id in "ano"] == [False, True, True]
+    assert rows["a"]["frontiers"] == {"p90_intvty,tok_per_usd": False}
+    assert rows["n"]["frontiers"] == {"p90_intvty,tok_per_usd": True}
+
+
 UNTYPED = [{k: v for k, v in row("a", False).items() if k != "benchmark_type"}]
 
 

@@ -66,6 +66,42 @@ def test_lines_split_a_curve_by_date_and_a_fixed_sequence_by_spec_method():
     assert metrics.line_of(fixed) != metrics.line_of({**fixed, "spec_method": "none"})
 
 
+def test_a_release_line_is_a_curve_split_for_a_fixed_sequence_as_the_dashboard_splits_it():
+    agentic = {"model": "glm5.2", "hardware": "gb300", "framework": "dynamo-trt", "precision": "fp4",
+               "benchmark_type": "agentic_traces", "spec_method": "mtp", "disagg": True,
+               "offload_mode": "host", "curve_date": "2026-11-11"}
+    fixed = {**agentic, "benchmark_type": "single_turn", "isl": 8192, "osl": 1024}
+
+    assert metrics.release_line(agentic) == metrics.release_line(
+        {**agentic, "model": "glm5.3", "curve_date": "2026-12-10", "spec_method": "none",
+         "disagg": False, "offload_mode": None})
+    assert metrics.release_line(agentic) != metrics.release_line({**agentic, "precision": "fp8"})
+    assert metrics.release_line(fixed) == metrics.release_line({**fixed, "model": "glm5.3"})
+    for field, other in [("spec_method", "none"), ("disagg", False), ("offload_mode", None)]:
+        assert metrics.release_line(fixed) != metrics.release_line({**fixed, field: other})
+    assert metrics.release_line({**fixed, "offload_mode": None}) == metrics.release_line(
+        {**fixed, "offload_mode": "off"})
+
+
+def test_the_newest_release_on_a_line_supersedes_the_older_ones_whichever_ran_last():
+    def row(model, hardware, date):
+        return {"model": model, "hardware": hardware, "framework": "sglang", "precision": "fp4",
+                "benchmark_type": "agentic_traces", "date": date}
+
+    rows = [
+        row("kimik2.5", "b300", "2026-12-04"), row("kimik2.6", "b300", "2026-11-18"),
+        row("kimik2.7-code", "b300", "2026-12-01"),
+        row("kimik2.5", "mi355x", "2026-12-04"), row("kimik2.6", "mi355x", "2026-12-01"),
+        row("kimik2.5", "h200", "2026-10-12"), row("kimik3", "b300", "2026-12-05"),
+    ]
+
+    hidden = metrics.superseded_by(rows, ["kimik2.5", "kimik2.6", "kimik2.7-code"])
+
+    assert [hidden.get(id(row)) for row in rows] == [
+        "kimik2.7-code", "kimik2.7-code", None, "kimik2.6", None, None, None]
+    assert metrics.superseded_by(rows, ["kimik2.5"]) == {}
+
+
 @pytest.mark.parametrize("fields,gpus", [
     ({"disagg": False, "prefill_tp": 8, "prefill_ep": 8, "num_prefill_gpu": 64}, 8),
     ({"disagg": False, "prefill_tp": 4, "prefill_ep": 1, "num_prefill_gpu": 4}, 4),
