@@ -208,6 +208,9 @@ override_3p1d_dep4_dep32_c3018:
         max-num-inflight-kv-loads: 18
         max-async-kv-loads-per-step: 2
         compilation-config: '{"cudagraph_mode":"FULL_DECODE_ONLY","max_cudagraph_capture_size":108,"cudagraph_capture_sizes":[6,12,18,24,30,36,42,48,54,60,66,72,78,84,90,96,102,108]}'
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '1080GiB'  # cpu_bytes_to_use: 12 prefill ranks x 90 GiB
 
 override_3p1d_dep4_dep16_c3018:
   name: "dsv41flash-fp4-gb200-dynamo-vllm-agentx-disagg-3p1d-dep4-dep16-c3018"
@@ -224,6 +227,9 @@ override_3p1d_dep4_dep16_c3018:
         max-num-inflight-kv-loads: 48
         max-async-kv-loads-per-step: 3
         compilation-config: '{"cudagraph_mode":"FULL_DECODE_ONLY","max_cudagraph_capture_size":288,"cudagraph_capture_sizes":[6,12,18,24,30,36,42,48,54,60,66,72,78,84,90,96,102,108,114,120,126,132,138,144,150,156,162,168,174,180,186,192,198,204,210,216,222,228,234,240,246,252,258,264,270,276,282,288]}'
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '840GiB'  # cpu_bytes_to_use: 12 prefill ranks x 70 GiB
 
 override_4p1d_dep4_dep16_c4096:
   name: "dsv41flash-fp4-gb200-dynamo-vllm-agentx-disagg-4p1d-dep4-dep16-c4096"
@@ -237,6 +243,9 @@ override_4p1d_dep4_dep16_c4096:
         additional-config: '{"dspark_fused_markov":true}'
         max-num-inflight-kv-loads: 64
         compilation-config: '{"cudagraph_mode":"FULL_DECODE_ONLY","max_cudagraph_capture_size":384,"cudagraph_capture_sizes":[6,12,18,24,30,36,42,48,54,60,66,72,78,84,90,96,102,108,114,120,126,132,138,144,150,156,162,168,174,180,186,192,198,204,210,216,222,228,234,240,246,252,258,264,270,276,282,288,294,300,306,312,318,324,330,336,342,348,354,360,366,372,378,384]}'
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '1440GiB'  # cpu_bytes_to_use: 16 prefill ranks x 90 GiB
 
 override_5p1d_dep4_dep16_c5600:
   name: "dsv41flash-fp4-gb200-dynamo-vllm-agentx-disagg-5p1d-dep4-dep16-c5600"
@@ -250,3 +259,6 @@ override_5p1d_dep4_dep16_c5600:
         max-num-inflight-kv-loads: 112
         max-async-kv-loads-per-step: 7
         compilation-config: '{"cudagraph_mode":"FULL_DECODE_ONLY","max_cudagraph_capture_size":672,"cudagraph_capture_sizes":[6,12,18,24,30,36,42,48,54,60,66,72,78,84,90,96,102,108,114,120,126,132,138,144,150,156,162,168,174,180,186,192,198,204,210,216,222,228,234,240,246,252,258,264,270,276,282,288,294,300,306,312,318,324,330,336,342,348,354,360,366,372,378,384,390,396,402,408,414,420,426,432,438,444,450,456,462,468,474,480,486,492,498,504,510,516,522,528,534,540,546,552,558,564,570,576,582,588,594,600,606,612,618,624,630,636,642,648,654,660,666,672]}'
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '1800GiB'  # cpu_bytes_to_use: 20 prefill ranks x 90 GiB
