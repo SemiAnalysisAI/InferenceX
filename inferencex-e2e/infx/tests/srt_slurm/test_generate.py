@@ -89,7 +89,11 @@ def project(tmp_path):
             "volumes": {"hf-hub-cache": {"path": "/srv/hf"}, "aiperf-cache": {"path": "/srv/aiperf"}},
             "srt-slurm": {
                 "network-interface": "eth0", "power-exporter-port": 9555,
-                "extra": {"default_gpu_exporter": {"container_image": "exporter:test", "port": 9499}},
+                # The extra-metric keys come from carry patch 901; the pinned schema lacks them.
+                "extra": {"default_gpu_exporter": {
+                    "container_image": "exporter:test", "port": 9499,
+                    "gpu_extra_metrics": ["gpu_energy_consumed"], "gpu_extra_labels": ["vbios_version"],
+                }},
                 "volume-mounts": {"hf-hub-cache": "/hf"},
                 "agentic-volume-mounts": {"aiperf-cache": "/aiperf"},
                 "fabric": {"socket-ifname": ["eth7"]},

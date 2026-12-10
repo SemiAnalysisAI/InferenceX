@@ -769,6 +769,15 @@ clusters:
                 metric: gpu_gfx_activity
               temperature:
                 metric: gpu_junction_temperature
+            # Kept in power/extra-metrics.csv by runners/srt-slurm/patches/901-extra-gpu-metrics.patch.
+            gpu_extra_metrics:
+              - gpu_energy_consumed
+              - gpu_violation_ppt_residency_accumulated
+              - gpu_violation_socket_thermal_residency_accumulated
+              - gpu_violation_processor_hot_residency_accumulated
+              - gpu_violation_vr_thermal_residency_accumulated
+              - gpu_violation_hbm_thermal_residency_accumulated
+            gpu_extra_labels: [driver_version, vbios_version]
   # Barite shares its login and NFS with mi300x-amd, but not its GPU partition.
   mi325x-amd:
     gpus-per-node: 8

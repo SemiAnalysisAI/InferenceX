@@ -323,7 +323,14 @@ schema; unknown keys fail.
   srt-slurm's
   [`kind: custom` schema](https://github.com/NVIDIA/srt-slurm/blob/c5c8052d149ec8b2aa3124b9b410477863350ed8/docs/power-telemetry.md#gpu-exporter-labels-and-metrics),
   which requires `gpu_labels` and `gpu_metrics` and rejects unknown keys such as the
-  former `power_profile`. The AMD exporter reads
+  former `power_profile`. The AMD block's `gpu_extra_metrics` and `gpu_extra_labels` are
+  read by the carry patch `901-extra-gpu-metrics.patch`, not by the pinned schema: they
+  name the exporter series and labels a job copies into `power/extra-metrics.csv`, and
+  each must also be in the `Fields` or `Labels` of `amd-power.json`. `infx generate`
+  drops the two keys before it checks a recipe against the pinned schema. NVIDIA blocks
+  set neither key: the patch keeps DCGM's names for a `kind: dcgm` block, and
+  [`dcgm-counters-noprof.csv`](../benchmarks/multi_node/srt-slurm-recipes/configs/dcgm-counters-noprof.csv)
+  asks the exporter for them. The AMD exporter reads
   [`runners/srt-slurm/exporters/amd-power.json`](../runners/srt-slurm/exporters/amd-power.json);
   [`runners/srt-slurm/patches/README.md`](../runners/srt-slurm/patches/README.md) lists
   the srt-slurm patches native power collection relies on.

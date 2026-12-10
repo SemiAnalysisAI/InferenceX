@@ -23,6 +23,7 @@ from infx.launch.drivers.srt.checkout import CPU_POWER_EXPORTER_RELEASE
 from infx.launch.drivers.srt.lanes import LaneMount, SrtLane
 from infx.launch.drivers.srt.models import Override
 from infx.launch.policy import LaunchPath, Match
+from infx.srt_slurm.generate import pinned_cluster_config
 from infx.srt_slurm.single_node import submission_fields
 from infx.srt_slurm.workload import BOUND_RECIPE
 from infx.tests.launch.fake_slurm import (
@@ -321,7 +322,7 @@ def test_single_node_native_power_is_bound_and_retained(
     selected = Path(argv[argv.index("--file") + 1])
     assert selected.name == "recipe.yaml"
     rendered = srtslurm(workspace)
-    ClusterConfig.Schema().load(rendered)
+    ClusterConfig.Schema().load(pinned_cluster_config(rendered))
     variant = yaml.safe_load(selected.read_text())
     sets = [argv[i + 1] for i, arg in enumerate(argv) if arg == "--set"]
     apply_overrides_to_recipe(variant, parse_overrides(sets, []))
