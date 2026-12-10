@@ -14263,4 +14263,4 @@
     - "Move the Kimi-K3.1-Pro MI355X SGLang AgentX points from the dev build to the 20261209 ROCm nightly (SGLang 03f956eadd, sgl-amd-mono db7d660) and to the RadixArk/Kimi-K3.1-Dflash2-Preview-v2 draft (b5459bb8)."
     - "Per-point settings from 3600 s AgentX runs on 8x MI355X: C1 and C4 one running request with 8 draft tokens; C8-C32 shortest-prefill-first with caps 4/6/8/8 and 8 draft tokens; C48 and C56 the peak config (cap 48, lpm, 6 draft tokens, HiCache 3.5, draft KV ring)."
     - "Monokernels and language-model-only on every point; no PYTORCH_HIP_ALLOC_CONF garbage-collection threshold and a 16 GB runtime reserve."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5480
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5511
