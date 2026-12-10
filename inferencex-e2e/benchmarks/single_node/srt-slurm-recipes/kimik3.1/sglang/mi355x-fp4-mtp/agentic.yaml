@@ -27,7 +27,6 @@ base:
         mem-fraction-static: 0.85
         chunked-prefill-size: 16384
         schedule-policy: shortest-prefill-first
-        # Prefill every 64 decode steps.
         prefill-decode-interval: 64
         mamba-radix-cache-strategy: extra_buffer_lazy
         max-mamba-cache-size: 260
@@ -72,7 +71,6 @@ base:
         ROCPROFILER_REGISTER_ENABLED: '0'
         HSA_DISABLE_COREDUMP_ON_EXCEPTION: '1'
         SGLANG_OPT_MAMBA_SKIP_DECODE_LOCK: '1'
-        # No PYTORCH_HIP_ALLOC_CONF garbage-collection threshold: uneven per-rank frees deadlock TP8 collectives.
         SGLANG_ROCM_RUNTIME_RESERVE_GB: '16'
         # Pinned host pools; registered pageable pools stall every GPU queue on page migration.
         HSA_USERPTR_FOR_PAGED_MEM: '0'
