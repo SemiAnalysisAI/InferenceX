@@ -71,6 +71,9 @@ base:
         dcp-size: 16
         expert-parallel-size: 1
         kv-cache-dtype: fp8_e4m3
+        # On SM100 the engine otherwise picks prims_ts, whose raw-FP8 KV is not the reference fp8_ds_mla numerics.
+        dsa-prefill-backend: flashmla_kv
+        dsa-decode-backend: flashmla_kv
         # Week-1 K3.1 precision policy: FP32 KDA recurrent state.
         mamba-ssm-dtype: float32
         # K3.1 with DCP rejects every other PD transfer backend.
@@ -127,6 +130,8 @@ base:
         dcp-size: 16
         expert-parallel-size: 1
         kv-cache-dtype: fp8_e4m3
+        dsa-prefill-backend: flashmla_kv
+        dsa-decode-backend: flashmla_kv
         mamba-ssm-dtype: float32
         disaggregation-transfer-backend: mooncake
         disaggregation-decode-extra-slots: 16
@@ -179,10 +184,13 @@ override_1p1d_tp16_c16:
   roles:
     prefill:
       args:
+        # DCP16 merges indexer top-k over rows of at most 2^20 scores; the row is the context plus the draft and page run-ahead.
+        context-length: 1040384
         # The cookbook's PD cells launch prefill with the decode role's verification width.
         speculative-num-draft-tokens: 8
     decode:
       args:
+        context-length: 1040384
         speculative-num-draft-tokens: 8
         max-running-requests: 32
         cuda-graph-max-bs-decode: 32
@@ -194,6 +202,8 @@ override_1p1d_tp16_ep16:
   roles:
     prefill:
       args:
+        # DCP16 merges indexer top-k over rows of at most 2^20 scores; the row is the context plus the draft and page run-ahead.
+        context-length: 1040384
         page-size: 64
         speculative-num-draft-tokens: 8
     decode:
@@ -207,6 +217,7 @@ override_1p1d_tp16_ep16:
       args:
         expert-parallel-size: 16
         moe-a2a-backend: megamoe
+        context-length: 1040384
         page-size: 64
         # DCP16 without the megakernel merges indexer top-k through an fp32 buffer of
         # verify rows x 1M context (4 MiB per row); 96 x 8 rows is 3 GiB of HBM.
@@ -233,6 +244,8 @@ override_1p2d_tp16_c32:
         IN_BATCH_PREFIX_CACHING_CHECK_THRESHOLD: '-1'
       args:
         expert-parallel-size: 4
+        # DCP16 merges indexer top-k over rows of at most 2^20 scores; the row is the context plus the draft and page run-ahead.
+        context-length: 1040384
         # Host KV, Mamba and DSA indexer pools total ~1.1 x hicache-size per rank; 108 is ~475 GB per 4-GPU tray.
         hicache-size: 108
         load-format: runai_streamer
@@ -244,6 +257,7 @@ override_1p2d_tp16_c32:
     decode:
       nodes: 8
       args:
+        context-length: 1040384
         max-running-requests: 32
         cuda-graph-max-bs-decode: 32
         load-format: runai_streamer

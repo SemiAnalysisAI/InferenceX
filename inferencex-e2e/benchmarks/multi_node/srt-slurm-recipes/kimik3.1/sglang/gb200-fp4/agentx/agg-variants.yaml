@@ -69,6 +69,9 @@ base:
         # The per-layer DCP combine on each verify and draft step spans two trays instead of four.
         dcp-size: 8
         kv-cache-dtype: fp8_e4m3
+        # On SM100 the engine otherwise picks prims_ts, whose raw-FP8 KV is not the reference fp8_ds_mla numerics.
+        dsa-prefill-backend: flashmla_kv
+        dsa-decode-backend: flashmla_kv
         # Week-1 K3.1 precision policy: FP32 KDA recurrent state.
         mamba-ssm-dtype: float32
         chunked-prefill-size: 16384
