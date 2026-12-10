@@ -7780,7 +7780,7 @@ glm5.3flash-fp4-b200-sglang-agentic-mtp:
       - { gpus-per-worker: 8, tp: 8, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: hicache }, conc-list: [40, 48], srt-recipe: agentic.yaml }
 
 glm5.3flash-fp8-gb200-sglang-agentic-mtp:
-  image: lmsysorg/sglang:nightly-dev-cu13-20261208-51d9f3de@sha256:2aaf49451ca80e4eb8f62a7e94486f65d13b8ccb71b8971e3f08193b669caafe
+  image: lmsysorg/sglang:nightly-dev-cu13-20261209-3517ced1@sha256:99e48a9e3a54a4161552257891a21054aeb94d1881bd735ea78decc336b31c9c
   model: zai-org/GLM-5.3-Flash
   model-prefix: glm5.3flash
   runner: cluster:gb200-nv
