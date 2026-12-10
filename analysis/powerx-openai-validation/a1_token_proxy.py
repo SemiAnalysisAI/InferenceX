@@ -254,8 +254,9 @@ def main() -> None:
               "duration_s", "tokens_in", "tokens_out", "theoretical_hit", "server_hit",
               "stored_in_ratio", "stored_out_ratio")  # fmt: skip
     write_csv("rows/a1_points", {key: table[key] for key in stored})
+    write_csv("a1_groups_power", groups["power"])
+    write_csv("rows/a1_groups_energy", groups["energy"])
     for unit, title in UNITS.items():
-        write_csv(f"a1_groups_{unit}", groups[unit])
         rows = [
             {"sample": name, **summary([g for g in groups[unit] if g["agentic"] in kinds])}
             for name, kinds in SAMPLES.items()
