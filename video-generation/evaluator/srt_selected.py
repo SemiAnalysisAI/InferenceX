@@ -293,9 +293,6 @@ def serve(
 
 def _sglang_main() -> None:
     """Serve through SGLang's CLI in the process serve() exec'd with the checked environment."""
-
-    # No device query here: on ROCm 10 images, loading libamdhip64 before SGLang loads
-    # torch and triton aborts the server (LLVM option 'spirv-expand-step' registered twice).
     from sglang.cli.main import main
 
     main()
