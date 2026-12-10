@@ -16,7 +16,9 @@ from typing import get_args
 import pytest
 
 from infx.results.power import multinode as apm
+from infx.results.power.audit import audit_summary
 from infx.results.power.cpu_side import SOCKET_METERS
+from infx.results.power.extra_metrics import gpu_device_record
 from infx.srt_slurm.workload import CpuPowerSource
 
 PRODUCER_SHA = "a" * 40
@@ -1168,3 +1170,206 @@ def test_each_cluster_cpu_source_reads_the_socket_meter_srt_slurm_writes(monkeyp
     assert set(SOCKET_METERS) == set(sources)
     for source in sources:
         assert SOCKET_METERS[source].sensor_suffix == SENSOR_SUFFIXES[PRIMARY_KIND_BY_SOURCE[source]]
+
+
+EXTRA_KEY_COLUMNS = [
+    "schema_version", "timestamp_unix", "scrape_seq", "hostname", "gpu_index", "gpu_uuid",
+]  # fmt: skip
+DCGM_ENERGY = "DCGM_FI_DEV_TOTAL_ENERGY_CONSUMPTION"
+AMD_ENERGY = "gpu_energy_consumed"
+RECORD_KEYS = {
+    "counter_energy",
+    "per_gpu_counter_energy_j",
+    "per_gpu_counter_energy_rel_diff",
+    "per_gpu_device_state",
+}
+GPU_D0, GPU_D1, GPU_P0, GPU_P1 = (f"{host}/{_uuid(host, idx)}" for host, idx, *_ in DEVICES)
+
+
+def add_extra_metrics(pkg, columns, cells):
+    """Write ``extra-metrics.csv`` as srt-slurm does: one row per ``samples.csv`` row.
+
+    ``cells(host, idx, ts, watts)`` returns that row's cell for each of ``columns``.
+    """
+    with open(pkg.power_dir / "samples.csv", newline="") as handle:
+        samples = list(csv.reader(handle))[1:]
+    with open(pkg.power_dir / "extra-metrics.csv", "w", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow([*EXTRA_KEY_COLUMNS, *columns])
+        for row in samples:
+            host, idx, ts, watts = row[3], int(row[4]), float(row[1]), float(row[6])
+            writer.writerow([*row[:6], *cells(host, idx, ts, watts)])
+
+
+def counted(joules_per_unit, scale=1.0, since=FIRST_TS - 3600.0):
+    """A counter cell: the energy a GPU drawing ``watts`` has accumulated since ``since``."""
+    return lambda watts, ts: repr(scale * watts * (ts - since) / joules_per_unit)
+
+
+class TestDeviceCounterAndState:
+    @pytest.mark.parametrize(
+        ("metric", "joules_per_unit"), [(DCGM_ENERGY, 1e-3), (AMD_ENERGY, 1e-6)]
+    )
+    def test_counter_energy_is_recorded_in_joules_beside_an_unchanged_verdict(
+        self, tmp_path, metric, joules_per_unit
+    ):
+        reference = build_package(tmp_path / "reference")
+        assert reference.run(require_power=True) == 0
+        pkg = build_package(tmp_path / "counted")
+        cell = counted(joules_per_unit)
+        add_extra_metrics(pkg, [metric], lambda host, idx, ts, watts: [cell(watts, ts)])
+        assert pkg.run(require_power=True) == 0
+
+        sidecar, published = pkg.sidecar(), reference.sidecar()
+        assert sidecar["per_gpu_counter_energy_j"] == pytest.approx(sidecar["per_gpu_energy_j"])
+        assert sidecar["per_gpu_energy_j"][GPU_D0] == 18000.0
+        assert sidecar["per_gpu_counter_energy_rel_diff"] == pytest.approx(
+            dict.fromkeys(sidecar["per_gpu_energy_j"], 0.0), abs=1e-9
+        )
+        assert sidecar["counter_energy"] == {
+            "metric": metric,
+            "joules_per_unit": joules_per_unit,
+            "flag_rel_diff_above": 0.02,
+            "flagged_gpus": [],
+        }
+        assert set(sidecar) - set(published) == RECORD_KEYS
+        paths = {"telemetry_source", "benchmark_result", "selected_window", "window_validations"}
+        assert {key: sidecar[key] for key in set(published) - paths} == {
+            key: published[key] for key in set(published) - paths
+        }
+        assert sidecar["selected_window"]["metrics"] == published["selected_window"]["metrics"]
+        assert pkg.agg() == reference.agg()
+        assert audit_summary(sidecar, "s") == audit_summary(published, "s")
+
+    @pytest.mark.parametrize("fault", ["reset", "absent", "hole_at_window_start"])
+    def test_a_gpu_whose_counter_cannot_cover_the_window_has_no_counter_energy(
+        self, tmp_path, fault
+    ):
+        pkg = build_package(tmp_path)
+        cell = counted(1e-3)
+
+        def cells(host, idx, ts, watts):
+            if (host, idx) != ("node-d", 0):
+                return [cell(watts, ts)]
+            if fault == "reset":
+                return [counted(1e-3, since=1030.0 if ts >= 1030.0 else FIRST_TS)(watts, ts)]
+            if fault == "hole_at_window_start":
+                return [cell(watts, ts) if not 998.0 < ts < 1002.0 else ""]
+            return [""]
+
+        add_extra_metrics(pkg, [DCGM_ENERGY], cells)
+        assert pkg.run(require_power=True) == 0
+
+        sidecar = pkg.sidecar()
+        assert sidecar["per_gpu_counter_energy_j"] == {
+            GPU_D0: None,
+            GPU_D1: pytest.approx(18000.0),
+            GPU_P0: pytest.approx(24000.0),
+            GPU_P1: pytest.approx(24000.0),
+        }
+        assert sidecar["per_gpu_counter_energy_rel_diff"][GPU_D0] is None
+        assert sidecar["counter_energy"]["flagged_gpus"] == []
+        assert sidecar["power_valid"] is True
+
+    def test_the_flag_flips_above_two_percent_either_way_and_stays_out_of_the_verdict(
+        self, tmp_path
+    ):
+        pkg = build_package(tmp_path)
+        scale = {GPU_D0: 1.0199, GPU_D1: 1.0201, GPU_P0: 0.9799, GPU_P1: 0.9801}
+        add_extra_metrics(
+            pkg,
+            [DCGM_ENERGY],
+            lambda host, idx, ts, watts: [
+                counted(1e-3, scale[f"{host}/{_uuid(host, idx)}"])(watts, ts)
+            ],
+        )
+        assert pkg.run(require_power=True) == 0
+
+        sidecar = pkg.sidecar()
+        assert sidecar["per_gpu_counter_energy_rel_diff"] == pytest.approx(
+            {GPU_D0: 0.0199, GPU_D1: 0.0201, GPU_P0: -0.0201, GPU_P1: -0.0199}, abs=1e-9
+        )
+        assert sidecar["counter_energy"]["flagged_gpus"] == [GPU_D1, GPU_P0]
+        assert (sidecar["power_valid"], sidecar["reasons"]) == (True, [])
+        assert "warnings" not in sidecar
+        assert pkg.agg()["power_valid"] == 1
+
+    def test_a_window_bound_between_scrapes_reads_the_interpolated_counter(self, tmp_path):
+        pkg = build_package(tmp_path)
+        cell = counted(1e-3)
+        add_extra_metrics(pkg, [DCGM_ENERGY], lambda host, idx, ts, watts: [cell(watts, ts)])
+
+        record = gpu_device_record(
+            pkg.power_dir, {"start_time_unix": 1000.5, "end_time_unix": 1059.25}, {GPU_P0: 23500.0}
+        )
+
+        assert record["per_gpu_counter_energy_j"] == {GPU_P0: pytest.approx(400.0 * 58.75)}
+
+    def test_device_state_reports_versions_limits_and_throttling_inside_the_window(
+        self, tmp_path
+    ):
+        pkg = build_package(tmp_path)
+        columns = [
+            "DCGM_FI_DEV_POWER_MGMT_LIMIT",
+            "DCGM_FI_DEV_ENFORCED_POWER_LIMIT",
+            "DCGM_FI_DEV_POWER_VIOLATION",
+            "DCGM_FI_DEV_THERMAL_VIOLATION",
+            "DCGM_FI_DRIVER_VERSION",
+            "DCGM_FI_DEV_VBIOS_VERSION",
+        ]
+
+        def cells(host, idx, ts, watts):
+            gpu = (host, idx)
+            capped = gpu == ("node-d", 0) and ts >= 1030.0
+            # node-d/0 throttles inside the window; node-d/1 only before it starts.
+            throttled_ns = {("node-d", 0): max(0.0, ts - 1030.0), ("node-d", 1): min(ts, 999.0)}
+            return [
+                700,
+                600 if capped else 700,
+                repr(1e9 * throttled_ns.get(gpu, 0.0)),
+                "" if gpu == ("node-p", 0) else 0,
+                "580.126.20",
+                "SKIPPING DCGM VALUE" if gpu == ("node-p", 1) else "97.00.B9.00.1C",
+            ]
+
+        add_extra_metrics(pkg, columns, cells)
+        assert pkg.run(require_power=True) == 0
+
+        sidecar = pkg.sidecar()
+        assert RECORD_KEYS & set(sidecar) == {"per_gpu_device_state"}
+        state = sidecar["per_gpu_device_state"]
+        assert state[GPU_D0] == {
+            "driver_version": "580.126.20",
+            "firmware_version": "97.00.B9.00.1C",
+            "configured_power_limit_w": {"min": 700.0, "max": 700.0},
+            "enforced_power_limit_w": {"min": 600.0, "max": 700.0},
+            "power_throttled": True,
+            "thermal_throttled": False,
+            "throttle_counter_increase": {
+                "DCGM_FI_DEV_POWER_VIOLATION": 30e9,
+                "DCGM_FI_DEV_THERMAL_VIOLATION": 0.0,
+            },
+        }
+        assert state[GPU_D1]["power_throttled"] is False
+        assert state[GPU_P0]["thermal_throttled"] is None
+        assert state[GPU_P1]["firmware_version"] is None
+        assert state[GPU_P1]["enforced_power_limit_w"] == {"min": 700.0, "max": 700.0}
+
+    @pytest.mark.parametrize(
+        "content",
+        [
+            b"timestamp_unix,hostname,gpu_uuid,gpu_energy_consumed\n1000.0,node-d,GPU-node-d-0,1\n",
+            b"\xff\xfe\x00 not a csv",
+            b"",
+        ],
+        ids=["another_layout", "not_text", "empty"],
+    )
+    def test_an_unreadable_extra_metrics_file_adds_nothing(self, tmp_path, content):
+        pkg = build_package(tmp_path)
+        assert pkg.run(require_power=True) == 0
+        published, aggregate = pkg.sidecar(), pkg.agg()
+
+        (pkg.power_dir / "extra-metrics.csv").write_bytes(content)
+        assert pkg.run(require_power=True) == 0
+
+        assert (pkg.sidecar(), pkg.agg()) == (published, aggregate)

@@ -75,6 +75,7 @@ from .common import (
     benchmark_window_payload,
 )
 from .cpu_side import CPU_DIRNAME, CpuPowerAudit, validate_cpu_leg
+from .extra_metrics import gpu_device_record
 
 SCHEMA_VERSION = 1
 PRODUCER = "srt-slurm.dcgm-power"
@@ -1542,6 +1543,7 @@ def _sidecar_payload(
         payload["warning_details"] = list(audit.warning_details)
     if audit.cpu is not None:
         payload["cpu"] = audit.cpu.to_payload()
+    payload.update(gpu_device_record(power_dir, audit.window, audit.per_gpu_energy_j))
     return payload
 
 
