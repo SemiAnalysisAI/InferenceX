@@ -55,11 +55,9 @@ services:
       SGLANG_USE_AITER: "1"
       # The image defaults quick all-reduce to INT8.
       ROCM_QUICK_REDUCE_QUANTIZATION: NONE
-      # Native BF16 Conv3d in the VAE.
+      # Off by default: each changes BF16 rounding against the default kernels.
       SGLANG_ROCM_VAE_NATIVE_CONV3D: "1"
-      # Triton LayerNorm with scale and shift.
       SGLANG_ROCM_TRITON_NORM_SCALE_SHIFT: "true"
-      # MHA v4 kernel for BF16 head-dim-128 dense attention.
       SGLANG_ROCM_MHA_V4: "1"
     readiness:
       timeout_seconds: 3600
