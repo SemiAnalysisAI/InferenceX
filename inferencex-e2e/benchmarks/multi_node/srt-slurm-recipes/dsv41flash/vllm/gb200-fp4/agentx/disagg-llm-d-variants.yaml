@@ -209,11 +209,6 @@ base:
         long-prefill-token-threshold: 8192
         prefix-cache-retention-interval: 32768
         numa-bind: true
-        numa-bind-nodes:
-        - 0
-        - 0
-        - 1
-        - 1
         safetensors-load-strategy: lazy
         compilation-config: '{"mode":"VLLM_COMPILE","cudagraph_mode":"FULL_AND_PIECEWISE","cudagraph_capture_sizes":[6,12,18,24,30,36,48,60,72,96,120,144,192,240,288,384,480,576,768,1020,1536,2046],"decoder_replay_cudagraph_capture_sizes":[6,12,18,24,30,36,48,60,72,96,120,144,192,240,288,384,480,576,768,1020,1536,2046,2048],"max_cudagraph_capture_size":2046}'
         disable-uvicorn-access-log: true
@@ -296,11 +291,6 @@ base:
         kernel-config: '{"enable_flashinfer_autotune":true,"moe_backend":"deep_gemm_mega_moe","sparse_indexer_topk_backend":"deep_select"}'
         no-enable-prefix-caching: true
         numa-bind: true
-        numa-bind-nodes:
-        - 0
-        - 0
-        - 1
-        - 1
         safetensors-load-strategy: lazy
         disable-uvicorn-access-log: true
         disable-access-log-for-endpoints: /health,/metrics,/v1/models
