@@ -341,32 +341,23 @@ def test_eval_binding_changes_context_without_changing_selected_concurrency(poin
     assert actual["benchmark"]["env"]["CONC"] == "4"
 
 
-def test_dp_attention_is_validated_without_replacing_recipe_topology(point):
+@pytest.mark.parametrize(
+    "dp_args",
+    [{"data-parallel-size": 4, "enable-dp-attention": True}, {"attn-dp-size": 4}],
+)
+def test_dp_attention_is_validated_without_replacing_recipe_topology(point, dp_args):
     path, recipe, env = point
-    recipe["roles"]["agg"]["args"].update({
-        "data-parallel-size": 4, "expert-parallel-size": 4, "enable-dp-attention": True,
-    })
+    recipe["roles"]["agg"]["args"].update({"expert-parallel-size": 4, **dp_args})
     path.write_text(yaml.safe_dump({"base": recipe}))
     env = {**env, "DP_ATTENTION": "true", "EP_SIZE": "4"}
     actual = copy.deepcopy(recipe)
     argv = runtime_arguments(f"{path}:base", env)
     apply_overrides_to_recipe(actual, parse_overrides(argv[1::2], []))
     assert actual["roles"]["agg"]["args"] == {
-        "tensor-parallel-size": 4, "data-parallel-size": 4,
-        "max-running-requests": 32, "expert-parallel-size": 4, "enable-dp-attention": True,
+        "tensor-parallel-size": 4, "data-parallel-size": 1,
+        "max-running-requests": 32, "expert-parallel-size": 4, **dp_args,
     }
     with pytest.raises(ValueError, match="data-parallel-size|DP_ATTENTION"):
-        runtime_arguments(f"{path}:base", {**env, "DP_ATTENTION": "false"})
-
-
-def test_sglang_1_0_attn_dp_size_is_dp_attention(point):
-    path, recipe, env = point
-    recipe["roles"]["agg"]["args"].pop("data-parallel-size")
-    recipe["roles"]["agg"]["args"].update({"attn-dp-size": 4, "ep-size": 4})
-    path.write_text(yaml.safe_dump({"base": recipe}))
-    env = {**env, "DP_ATTENTION": "true", "EP_SIZE": "4"}
-    runtime_arguments(f"{path}:base", env)
-    with pytest.raises(ValueError, match="attn-dp-size|DP_ATTENTION"):
         runtime_arguments(f"{path}:base", {**env, "DP_ATTENTION": "false"})
 
 
