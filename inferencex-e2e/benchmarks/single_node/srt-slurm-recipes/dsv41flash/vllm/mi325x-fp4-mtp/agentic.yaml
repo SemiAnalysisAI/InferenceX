@@ -136,7 +136,6 @@ override_tp4_c1:
       args:
         tensor-parallel-size: 4
         engram-config: '{"cpu_offload":true}'
-        # The gfx942 mono decode kernels build for TP4 only (vllm-project/vllm#60731).
         monokernel: true
   benchmark:
     env:
