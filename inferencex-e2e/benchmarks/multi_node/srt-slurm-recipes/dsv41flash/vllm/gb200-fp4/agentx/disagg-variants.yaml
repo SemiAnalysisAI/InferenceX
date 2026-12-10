@@ -98,7 +98,7 @@ base:
         UCX_MEMTYPE_CACHE: "n"
         UCX_MEMTYPE_REG_WHOLE: "n"
         UCX_RNDV_PIPELINE_ERROR_HANDLING: "y"
-        UCX_MODULE_DIR: "/usr/local/lib/python3.12/dist-packages/nixl_cu13.libs/ucx"
+        UCX_MODULE_DIR: "/usr/local/lib/python3.14/dist-packages/nixl_cu13.libs/ucx"
         NIXL_UCX_SGL_ENABLE: "1"
         PYTORCH_CUDA_ALLOC_CONF: "expandable_segments:True"
       args:
@@ -149,7 +149,7 @@ base:
         UCX_MEMTYPE_CACHE: "n"
         UCX_MEMTYPE_REG_WHOLE: "n"
         UCX_RNDV_PIPELINE_ERROR_HANDLING: "y"
-        UCX_MODULE_DIR: "/usr/local/lib/python3.12/dist-packages/nixl_cu13.libs/ucx"
+        UCX_MODULE_DIR: "/usr/local/lib/python3.14/dist-packages/nixl_cu13.libs/ucx"
         NIXL_UCX_SGL_ENABLE: "1"
         PYTORCH_CUDA_ALLOC_CONF: "expandable_segments:True"
       args:

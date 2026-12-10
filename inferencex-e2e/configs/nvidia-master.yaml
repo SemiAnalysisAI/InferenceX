@@ -6874,7 +6874,7 @@ dsv41flash-fp4-gb300-dynamo-vllm-agentic-dspark-disagg:
           dp-attn: true
 
 dsv41flash-fp4-gb200-dynamo-vllm-agentic-dspark-agg:
-  image: vllm/vllm-openai:cu134-nightly-aarch64-01fba62-1111d@sha256:9aa51d63c0f9e408a6a38df5aaeac2794da5de766d7398035a380bdf3d41389a
+  image: vllm/vllm-openai:cu135-nightly-a7969e711d0c399ab6e652d833873969d54ad5e4@sha256:73bc48c7429124153bfea5a763de83684fe389b642f21306dd8ed25ea8ed411d
   model: deepseek-ai/DeepSeek-V4.1-Flash
   model-prefix: dsv41flash
   runner: cluster:gb200-nv
@@ -6919,7 +6919,7 @@ dsv41flash-fp4-gb200-dynamo-vllm-agentic-dspark-agg:
           dp-attn: false
 
 dsv41flash-fp4-gb200-dynamo-vllm-agentic-dspark-disagg:
-  image: vllm/vllm-openai:cu134-nightly-aarch64-01fba62-1111d@sha256:9aa51d63c0f9e408a6a38df5aaeac2794da5de766d7398035a380bdf3d41389a
+  image: vllm/vllm-openai:cu135-nightly-a7969e711d0c399ab6e652d833873969d54ad5e4@sha256:73bc48c7429124153bfea5a763de83684fe389b642f21306dd8ed25ea8ed411d
   model: deepseek-ai/DeepSeek-V4.1-Flash
   model-prefix: dsv41flash
   runner: cluster:gb200-nv
