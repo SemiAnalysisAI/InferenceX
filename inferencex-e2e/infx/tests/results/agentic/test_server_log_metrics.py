@@ -160,20 +160,24 @@ def test_dynamo_vllm_uses_vllm_server_log_capacity_parser(tmp_path: Path) -> Non
     assert DynamoVllmBackend().gpu_kv_capacity_tokens({}, [load_server_log_head(worker_log)]) == 11_500_000
 
 
-def test_find_server_log_paths_includes_multinode_watchtower_logs(tmp_path: Path) -> None:
+def test_find_server_log_paths_includes_worker_logs_of_every_cluster(tmp_path: Path) -> None:
     result_dir = tmp_path / "logs" / "agentic" / "conc_128"
     result_dir.mkdir(parents=True)
     server_log = result_dir / "server.log"
-    worker_log = tmp_path / "logs" / "watchtower-node_prefill_w0.out"
+    worker_logs = [
+        tmp_path / "logs" / "watchtower-node_prefill_w0.out",
+        tmp_path / "logs" / "im-gb300-r03-c004_decode_w0.out",
+    ]
     ignored = tmp_path / "logs" / "benchmark.out"
     server_log.write_text("server")
-    worker_log.write_text("worker")
+    for worker_log in worker_logs:
+        worker_log.write_text("worker")
     ignored.write_text("ignored")
 
     paths = find_server_log_paths(result_dir)
 
     assert server_log in paths
-    assert worker_log in paths
+    assert all(worker_log in paths for worker_log in worker_logs)
     assert ignored not in paths
 
 
