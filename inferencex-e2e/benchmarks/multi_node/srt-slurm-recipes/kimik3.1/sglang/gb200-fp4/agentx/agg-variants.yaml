@@ -110,6 +110,8 @@ base:
       AIPERF_USE_DYNAMO_CONV_AWARE_ROUTING: '0'
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
       AIPERF_HTTP_TCP_USER_TIMEOUT: '900000'
+      # HiCache host pool: 108 GB per rank x 16 ranks.
+      KV_OFFLOAD_DRAM_SIZE: '1728GB'
   services:
     - name: etcd
       type: etcd

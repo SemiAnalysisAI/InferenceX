@@ -156,6 +156,8 @@ base:
       AIPERF_USE_DYNAMO_CONV_AWARE_ROUTING: '0'
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
       AIPERF_HTTP_TCP_USER_TIMEOUT: '900000'
+      # HiCache host pool: 120 GB per rank x 16 prefill ranks.
+      KV_OFFLOAD_DRAM_SIZE: '1920GB'
   services:
     - name: etcd
       type: etcd
@@ -218,6 +220,10 @@ override_1p2d_tp16_c32:
     args:
       # Balances the decode hop across the two workers by active requests.
       router-decode-active-request-weight: '1000000'
+  benchmark:
+    env:
+      # 108 GB per rank x 16 prefill ranks.
+      KV_OFFLOAD_DRAM_SIZE: '1728GB'
   roles:
     prefill:
       # A single prefill worker leaves the KV router nothing to choose, so it publishes no KV events.
@@ -253,6 +259,10 @@ override_1p2d_tp16_c32:
 # keys and list only their own changes.
 override_1p1d_pp2_c200:
   name: kimik3.1-fp4-gb200-dynamo-sglang-agentx-disagg-1p1d-pp2-c200-dflash5
+  benchmark:
+    env:
+      # 108 GB per rank x 16 prefill ranks.
+      KV_OFFLOAD_DRAM_SIZE: '1728GB'
   roles:
     prefill:
       # A single prefill worker leaves the KV router nothing to choose, so it publishes no KV events.
@@ -311,6 +321,10 @@ override_1p2d_pp2_c76:
     args:
       # Balances the decode hop across the two workers by active requests.
       router-decode-active-request-weight: '1000000'
+  benchmark:
+    env:
+      # 108 GB per rank x 16 prefill ranks.
+      KV_OFFLOAD_DRAM_SIZE: '1728GB'
   roles:
     prefill:
       kv_events: null
@@ -331,6 +345,10 @@ override_1p2d_pp2_c150:
   frontend:
     args:
       router-decode-active-request-weight: '1000000'
+  benchmark:
+    env:
+      # 108 GB per rank x 16 prefill ranks.
+      KV_OFFLOAD_DRAM_SIZE: '1728GB'
   roles:
     prefill:
       kv_events: null
@@ -352,6 +370,10 @@ override_1p2d_pp2_c150:
 
 override_1p1d_pp2_c150:
   name: kimik3.1-fp4-gb200-dynamo-sglang-agentx-disagg-1p1d-pp2-c150-dflash4
+  benchmark:
+    env:
+      # 108 GB per rank x 16 prefill ranks.
+      KV_OFFLOAD_DRAM_SIZE: '1728GB'
   roles:
     prefill:
       kv_events: null
