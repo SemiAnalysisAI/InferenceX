@@ -203,11 +203,10 @@ def _input_scale(x: torch.Tensor, d: dict) -> torch.Tensor | None:
     return quantize.static_scale(x, d) if d["dtype"] in quantize.FMAX else None
 
 
-def _load_quantized(layer, weight: torch.Tensor, d: dict, bias=None, input_scale=None, loaders: bool = False) -> None:
+def _load_quantized(layer, weight: torch.Tensor, d: dict, bias=None, input_scale=None) -> None:
     """weight [N, K], quantized as the operand descriptor d says, as the parameters the layer's
     quantization method registered (quantize.stored); input_scale: its static activation scale,
-    for a layer that keeps one. loaders: each value goes through its parameter's own weight
-    loader (a layer that reorders what it loads), not straight into the parameter."""
+    for a layer that keeps one."""
     q = quantize.quantize(weight, d)
     rows = q["codes"].shape[0]
     with torch.no_grad():
@@ -222,11 +221,7 @@ def _load_quantized(layer, weight: torch.Tensor, d: dict, bias=None, input_scale
                 value = value.repeat_interleave(rows // value.shape[0], 0)  # the layer keeps a scale per row
             if value.numel() != p.numel():
                 raise LookupError(f"{name} is {list(p.shape)} in the layer, {list(value.shape)} from the op's operand")
-            value = value.reshape(p.shape)
-            if loaders and hasattr(p, "weight_loader"):
-                p.weight_loader(p, value.to(p.dtype))
-            else:
-                p.copy_(value)
+            p.copy_(value.reshape(p.shape))
 
 
 def _build_gemm(a: dict, data) -> dict:
