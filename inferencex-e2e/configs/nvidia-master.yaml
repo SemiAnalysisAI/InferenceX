@@ -5724,7 +5724,7 @@ musespark-fp4-b200-sglang-agentic-dflash:
       - { gpus-per-worker: 4, tp: 4, ep: 4, kv-offloading: dram, kv-offload-backend: { name: hicache }, spec-decoding: draft_model, conc-list: [7, 16, 24, 40], srt-recipe: agentic.yaml }
 
 musespark-fp4-h200-sglang-agentic-dflash:
-  image: lmsysorg/sglang:nightly-dev-cu13-20261209-3517ced1@sha256:99e48a9e3a54a4161552257891a21054aeb94d1881bd735ea78decc336b31c9c
+  image: lmsysorg/sglang:nightly-dev-cu13-20261210-3079fec2@sha256:ac1d812d2a2d39b82344a196f9cdf6bd2502f4a9d0efd641eab59ef50e085709
   model: meta-models/Muse-Spark-Open-816B-A42B-NVFP4
   model-prefix: musespark
   runner: cluster:h200-dgxc
