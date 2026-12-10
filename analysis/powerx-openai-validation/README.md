@@ -2,7 +2,7 @@
 
 OpenAI's paper (9 December 2026) uses active tokens, with cached input tokens weighted zero, as the proxy for GPU energy, and assumes non-GPU IT energy scales linearly with GPU energy. This report checks those choices against PowerX, the measured-power view of the InferenceX benchmark, and traces a mismatch in two published token-total fields. It is analysis only: nothing here changes a product or a published number. The data is the public API of the InferenceX dashboard (`https://inferencex.semianalysis.com`), plus stored GitHub Actions run artifacts where a section says so. Each section lists its exact routes.
 
-The numbers come from snapshots of live production data taken on 2026-12-09 between 22:57 and about 23:20 UTC; see [Reproduce](#reproduce).
+The numbers come from snapshots of live production data taken on 2026-12-09 between 22:57 and 23:51 UTC; see [Reproduce](#reproduce).
 
 Every figure carries one of four labels:
 
@@ -21,7 +21,7 @@ A1 and A3 label a regression statistic by its weakest input; A2 labels regressio
 | [A2](#a2-what-a-cached-input-token-costs) | What does a cached input token cost? | Not distinguishable from zero: 0.00004 J per token (pooled 95% interval ±0.00008) against 0.031 J (±0.0015) per uncached input token and 0.5 to 9 J per output token, from within-window regressions. OpenAI's zero weight is consistent with our data. Per-request cached counts exist in client records only for ATOM; engine counters give a Measured cached share on 204 of 262 rows. |
 | [A3](#a3-linearity-of-non-gpu-power-grace-socket) | Is non-GPU power proportional to GPU power? | Fixed + proportional, not proportional. Grace socket W = 91.0 + 0.0170 × GPU W (per socket against per GPU, 244 points); 82% to 95% of socket power is fixed across the observed GPU loads. One non-GPU component only, AgentX rows only. |
 | [A4](#a4-token-totals-that-do-not-equal-requests--mean-tokens-per-request) | Why do the token totals not equal requests × mean tokens? | Not an arithmetic bug. `total_prompt_tokens` and `total_generation_tokens` are engine Prometheus counters summed over every scraped metrics endpoint (duplicated, counted on both roles, or partly scraped), not sums over request records. 2,082 of 6,725 AgentX rows are outside ±2%. J per token, J per query, Wh per query and throughput use the client records and are not affected; the two API fields and the pinned-point token counts are. |
-| A5 | Idle floor | Pending. |
+| [A5](#a5-idle-floor) | Is `idleFloor` an idle measurement? | Corrected, not confirmed as worded. `idleFloor` is the interpolated 5th percentile of the one-second per-GPU-mean samples before the recorded serving-window start; on bundle traces those are the 60 s the app keeps before the window at read time, the end of warm-up with the model loaded, not a defined idle period. 357 of 1,373 published points with an idle floor (26%) have it above the serving-window mean, all of them AgentX. |
 
 ## What this means for the next steps
 
@@ -516,7 +516,172 @@ What the energy metrics would be if they did use the totals (Inference): 447344 
 
 ## A5. Idle floor
 
-Pending. The section, `a5_idle_floor.py`, its plot and its summary table are added separately.
+**Answer.** Corrected, not confirmed as worded: `idleFloor` is the linearly interpolated 5th percentile of the one-second per-GPU-mean samples that precede the recorded serving-window start. On `power_audit_*` bundle traces (1,307 of the 1,373 points with an idle floor) those are the 60 seconds the app keeps before the window at read time, which are the end of warm-up with the model loaded, not a defined idle period. 357 of the 1,373 (26%) have it above the serving-window mean, all of them AgentX points, and 485 (35%) are above 0.8 × the mean.
+
+In this section Measured = returned by the production API or computed directly from a response, Inference = reasoned from code or from measured values, and Assumed = taken as given. Nothing is modelled.
+
+Data, read on 2026-12-09 between 22:58 and 23:51 UTC:
+
+- `GET /api/openapi.json` and `GET /api/v1/benchmarks?model=<Model>&powerValid=strictV2` for each of the 19 display models, as in A1: 1,863 points from 13 models, run dates 2026-08-26 to 2026-12-09
+- `GET /api/v1/gpu-metrics-point/stats?id=<id>` for each of the 1,863 points (per-GPU means over all GPUs of the trace)
+- `GET /api/v1/gpu-metrics-point?id=<id>` for the 54 points of the full-trace check; this is the point-detail route behind the PowerX page, not in the API reference
+
+Every point is covered; only the full-trace check is a sample. A 404 is counted as a result. A 5xx is retried twice and then counted; the script stops if 25 points in a row fail or a 429 persists. A sweep bundle returns one series entry per concurrency window, and the script takes the entry whose `source` is the basename of the point's `power_audit.source`.
+
+### Code findings
+
+Commits read: InferenceX-app `01f19631ba30`, InferenceX `7ff0d93`, srt-slurm submodule `c5c8052d149e`. Paths starting with `packages/` or `docs/` are in InferenceX-app; paths starting with `inferencex-e2e/` or `.github/` are in InferenceX.
+
+**Definition.**
+
+- `packages/app/src/lib/power/load-swing-stats.ts:93` selects `before`: every sample with bucket time `< windowStartSeconds`, and only when a window exists (lines 83-88). Lines 138-141 return `quantile(before, 0.05)`. Line 15 is the doc comment ("Idle floor: P5 of the samples before the serving window starts").
+- `quantile` (lines 64-71) interpolates linearly at index `(n − 1) × q`. With 60 samples the index is 2.95, so the value is 0.05 × the 3rd-lowest plus 0.95 × the 4th-lowest sample: four low seconds anywhere in the pad are enough to set it.
+- A sample is the mean across the trace's GPUs of each GPU's one-second bucket (line 189; `meanPowerAt` in `packages/db/src/power-series/power-series.ts:129-140`).
+- With no window, or no sample before it, `before` is empty, `idleFloor` is `null` and `preServingSampleCount` is 0.
+- The API route and the Over Time view call the same function: `packages/app/src/app/api/v1/gpu-metrics-point/stats/route.ts:139` and `packages/app/src/components/inference/powerx/PowerLoadSwings.tsx:155`.
+
+**Why 60 samples.** The number is not in `load-swing-stats.ts` and no producer sets it. It is `BUNDLE_WINDOW_PAD_SECONDS = 60` in `packages/db/src/power-series/power-audit-cut.ts:30`, applied at read time: `cutPowerAuditSamples` keeps samples from `window.start − 60` to `window.end + 60` (lines 257-259) for every artifact named `power_audit_*` (`packages/db/src/power-series/stored-power-series.ts:154`). The producer samples the whole job (`inferencex-e2e/infx/results/power/window.py:3-4`) and ingest stores all of it, so the pad is the same for single-node, multi-node and AgentX bundles. Older `gpu_metrics_*` CSV artifacts are bucketed whole with no cut (`stored-power-series.ts:155-159`); their pre-window count is whatever the file holds.
+
+**What the pre-window period carries by construction.** In both scenarios the window opens when warm-up ends, so the pad is the end of warm-up. No step in either path reserves an idle interval.
+
+- Fixed-sequence: the client sends `2 × concurrency` warm-up requests at the benchmark concurrency (`inferencex-e2e/infx/bench/fixed_seq.py:50`, `inferencex-e2e/infx/bench_serving/benchmark_serving.py:554-574`) and stamps `benchmark_start_time_unix` right after they finish (`benchmark_serving.py:625-626`). Before the warm-up the client loads the tokenizer and builds the prompts (`benchmark_serving.py:858-888`) while the server sits loaded and unused. A multi-node job runs every concurrency in turn against the same server (`fixed_seq.py:144-165`), so each pad also follows the previous point.
+- AgentX: the window is the harness's profiling phase (`inferencex-e2e/infx/results/agentic/power_adapter.py:93-94`, `111-113`, `131-135`). It follows a warm-up of primer requests plus ten requests per lane on official runs (`inferencex-e2e/docs/agentx-standalone.md:40`, `.github/AGENT_OPERATIONS.md:55`), sent without inter-turn delay and with one-token outputs (`packages/app/content/blog/agentx-inferencexv3-does-cuda-moat.mdx:859-866`), then a drain bounded by a grace period (`inferencex-e2e/infx/bench/agentic/replay.py:150-151`).
+- Power telemetry starts after the workers and the frontend are launched and before the health gate (`inferencex-e2e/utils/srt-slurm/src/srtctl/cli/do_sweep.py:896-923`), so a stored trace begins during model load. That is the lowest-power part of a trace, and the 60 s cut never reaches it.
+
+**Why some windows are null.** `windowForSeries` (`stats/route.ts:106-125`) keeps a point's `power_audit` only when the basename of `power_audit.source` equals the series' `source`. Multi-node AgentX points carry `source = "LOGS/agentic/conc_<N>/power_validation.json"` (`inferencex-e2e/infx/launch/artifacts.py:228`), while ingest stores that validation under the alias `power_validation_<artifact stem>_conc<N>.json` (`packages/db/src/etl/power-audit-validations.ts:67-68`), which becomes the series `source` (`power-audit-cut.ts:287`). The names never match, so the window is `null` although the trace was cut around that same window. The cause is the nested source name, not the node count: multi-node points whose audit names a top-level `power_validation_<name>.json` do get a window. The Over Time view joins a point to its trace through the same name (`packages/app/src/components/inference/utils/powerTimeline.ts:13`, `19-23`), so by the code it draws no trace for the nested-source points (Inference; not checked in a browser).
+
+**Where the value is called idle.** A rename or a fix has to touch all of these.
+
+| Surface | Location |
+|---|---|
+| Field `idleFloor` in the stats type, the doc comments and the rack scaling list | `packages/app/src/lib/power/load-swing-stats.ts:15`, `42-43`, `138`, `156` |
+| Unit tests (fixture comment "100 W idle for 5 s", test names, assertions) | `packages/app/src/lib/power/load-swing-stats.test.ts:12`, `37`, `43-45`, `96`, `173`, `189`, `200`, `224` |
+| API response: `stats.idleFloor` and the `definitions.idle_floor` text | `packages/app/src/app/api/v1/gpu-metrics-point/stats/route.ts:56`; test `stats/route.test.ts:113` |
+| Over Time table, English: column "Idle floor", footnote "idle floor is P5 before serving starts" | `packages/app/src/components/inference/powerx/PowerLoadSwings.tsx:37`, `53` |
+| Over Time table, Chinese: column "空闲底线", footnote "空闲底线为服务开始前的 P5" | `PowerLoadSwings.tsx:70`, `86` |
+| Over Time table cell and sort key `idle` | `PowerLoadSwings.tsx:190`, `296` |
+| API reference and OpenAPI document: English and Chinese descriptions, schema field, example `definitions`, example value | `packages/app/src/lib/api/api-documentation.ts:3208`, `3209`, `3289`, `3312`, `3337` |
+| View documentation | `docs/powerx-permanent-view.md:241` |
+| Skills reference, English and Chinese | `packages/skills/skills/inferencex-api/references/dashboard-views.md:1003`, `1013` |
+
+The API reference example (`api-documentation.ts:3333-3338`) shows `preServingSampleCount: 212` and `idleFloor: 143.8` against a window mean of 871.5, a shape no bundle trace returns. The "idle" of the PowerX tutorial (`packages/app/content/powerx/tutorial.mdx:43` and its `/zh` sibling) is the power-model slider, a different value.
+
+### Measured on published points
+
+Coverage and headline counts by scenario and node count (Measured):
+
+| Scenario, nodes | Points | No trace (404) | Server error (5xx) | Trace | Window null | idleFloor non-null | idleFloor > mean | idleFloor > 0.8 × mean |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| AgentX multi | 382 | 0 | 0 | 382 | 323 | 59 | 14 (24%) | 25 (42%) |
+| AgentX single | 1168 | 35 | 0 | 1133 | 59 | 1074 | 343 (32%) | 446 (42%) |
+| fixed-seq multi | 55 | 0 | 13 | 42 | 1 | 41 | 0 (0%) | 0 (0%) |
+| fixed-seq single | 258 | 16 | 0 | 242 | 43 | 199 | 0 (0%) | 14 (7%) |
+| All | 1863 | 51 | 13 | 1799 | 426 | 1373 | 357 (26%) | 485 (35%) |
+
+Of 1,863 points, 1,799 return a trace, 51 return 404 (no linked telemetry) and 13 return HTTP 500 on every attempt. 1,373 have a non-null `idleFloor`; the other 426 traces have a null window.
+
+Distribution of `idleFloor` ÷ serving-window mean (Measured):
+
+| Ratio | AgentX (n=1133) | fixed-seq (n=240) | All (n=1373) |
+|---|---:|---:|---:|
+| 0 - 0.25 | 0 (0%) | 34 (14%) | 34 (2%) |
+| 0.25 - 0.5 | 313 (28%) | 158 (66%) | 471 (34%) |
+| 0.5 - 0.8 | 349 (31%) | 34 (14%) | 383 (28%) |
+| 0.8 - 1 | 114 (10%) | 14 (6%) | 128 (9%) |
+| 1 - 1.25 | 214 (19%) | 0 (0%) | 214 (16%) |
+| 1.25 - 1.5 | 96 (8%) | 0 (0%) | 96 (7%) |
+| 1.5 and above | 47 (4%) | 0 (0%) | 47 (3%) |
+
+P10 / P50 / P90 of the ratio is 0.32 / 0.60 / 1.26 and the maximum is 2.04 (Measured).
+
+![idleFloor divided by the serving-window mean, per chip](plots/a5_idle_floor_ratio.png)
+
+The same counts per chip, scenario and node class are in [`data/a5_idle_floor_summary.csv`](data/a5_idle_floor_summary.csv) (28 classes, 25 of them with an idle floor); `a5_idle_floor.py` prints that table with the spreads. No fixed-sequence class has a point above the window mean. Among AgentX classes the share above the mean runs from 0% (GB300 multi-node, 9 points) to 57% (A100, 7 points), with 55% on MI325X (74 points) and 38% on single-node B200 (179 points) (Measured).
+
+Where the pre-window P5 lands, by scenario and client concurrency (Measured):
+
+| Scenario, concurrency | n | > window mean | > 0.8 × mean | > window P5 | within 5% of trace min | idleFloor ÷ mean P10 / P50 / P90 |
+|---|---:|---:|---:|---:|---:|---:|
+| AgentX c1 | 118 | 2 (2%) | 4 (3%) | 9 (8%) | 111 (94%) | 0.46 / 0.61 / 0.75 |
+| AgentX c2-8 | 284 | 54 (19%) | 67 (24%) | 134 (47%) | 160 (56%) | 0.40 / 0.57 / 1.32 |
+| AgentX c9-32 | 422 | 219 (52%) | 269 (64%) | 297 (70%) | 38 (9%) | 0.38 / 1.02 / 1.45 |
+| AgentX c33-128 | 259 | 82 (32%) | 130 (50%) | 129 (50%) | 16 (6%) | 0.34 / 0.81 / 1.15 |
+| AgentX c129+ | 50 | 0 (0%) | 1 (2%) | 4 (8%) | 0 (0%) | 0.42 / 0.57 / 0.73 |
+| fixed-seq c1 | 7 | 0 (0%) | 0 (0%) | 0 (0%) | 6 (86%) | 0.53 / 0.63 / 0.74 |
+| fixed-seq c2-8 | 79 | 0 (0%) | 0 (0%) | 0 (0%) | 72 (91%) | 0.26 / 0.38 / 0.57 |
+| fixed-seq c9-32 | 70 | 0 (0%) | 6 (9%) | 2 (3%) | 54 (77%) | 0.21 / 0.31 / 0.64 |
+| fixed-seq c33-128 | 54 | 0 (0%) | 6 (11%) | 3 (6%) | 37 (69%) | 0.22 / 0.29 / 0.79 |
+| fixed-seq c129+ | 30 | 0 (0%) | 2 (7%) | 2 (7%) | 12 (40%) | 0.20 / 0.37 / 0.76 |
+| AgentX | 1133 | 357 (32%) | 471 (42%) | 573 (51%) | 325 (29%) | 0.38 / 0.67 / 1.31 |
+| fixed-seq | 240 | 0 (0%) | 14 (6%) | 7 (3%) | 181 (75%) | 0.23 / 0.34 / 0.67 |
+| All | 1373 | 357 (26%) | 485 (35%) | 580 (42%) | 506 (37%) | 0.32 / 0.60 / 1.26 |
+
+"Within 5% of trace min" means `idleFloor ≤ 1.05 × min`, where `min` is the lowest sample of the returned trace. On 506 points (37%) the P5 sits on the trace's own floor; on the rest it reads load. The split follows concurrency: at AgentX concurrency 1 the pad has enough unloaded seconds for the P5 to reach the floor (94%); at 9 to 32 the warm-up keeps the GPUs busier than the serving window does, and 52% of points read above the window mean; at 129 and above the pad is a partly loaded drain. Fixed-sequence points read the floor on 75% of points and never exceed the window mean, because the client's start-up leaves a few unloaded seconds at the start of the pad unless the warm-up alone lasts about 57 s or more (Inference from the request counts and the full-trace check).
+
+Window and `preServingSampleCount` by trace kind and `power_audit.source` shape (Measured):
+
+| Scenario, nodes, artifact, audit source | Traces | Window null | Pre-window samples: 0 | 60 | Other | Other range |
+|---|---:|---:|---:|---:|---:|---:|
+| AgentX multi, power_audit_* bundle, audit source: nested path | 323 | 323 | 323 | 0 | 0 | - |
+| AgentX multi, power_audit_* bundle, audit source: top-level name | 59 | 0 | 0 | 59 | 0 | - |
+| AgentX single, gpu_metrics_* CSV, audit source: none | 59 | 59 | 59 | 0 | 0 | - |
+| AgentX single, power_audit_* bundle, audit source: top-level name | 1074 | 0 | 0 | 1067 | 7 | 51-59 |
+| fixed-seq multi, power_audit_* bundle, audit source: none | 1 | 1 | 1 | 0 | 0 | - |
+| fixed-seq multi, power_audit_* bundle, audit source: top-level name | 41 | 0 | 0 | 41 | 0 | - |
+| fixed-seq single, gpu_metrics_* CSV, audit source: none | 43 | 43 | 43 | 0 | 0 | - |
+| fixed-seq single, gpu_metrics_* CSV, audit source: top-level name | 66 | 0 | 0 | 1 | 65 | 19-1802 |
+| fixed-seq single, power_audit_* bundle, audit source: top-level name | 133 | 0 | 0 | 132 | 1 | 59-59 |
+
+Among the 1,373 points with an idle floor, `preServingSampleCount` is exactly 60 on 1,300, 51 to 59 on 8 bundle traces (all eight have telemetry gaps) and 19 to 1,802 on 65 of the 66 uncut `gpu_metrics_*` CSV traces that have a window. Every null window is one of three cases: 323 multi-node AgentX points with the nested audit source, 102 single-node `gpu_metrics_*` CSV points with no `power_audit`, and one multi-node bundle point with no `power_audit`. The 13 HTTP 500 points are multi-node fixed-sequence B200 points from 2026-08-26 and 2026-09-01 with no `power_audit`; the one inspected (id 440437) is a `power_audit_*` bundle that stores an empty validations object, which makes `storedBundle` throw at `stored-power-series.ts:77-78` (Measured for that point, Inference for the other twelve).
+
+Whole-trace minimum, `idleFloor` and window mean as % of TDP, by chip (Measured; TDP is the registry value in `packages/constants/src/gpu-keys.ts`, Assumed):
+
+| Chip | TDP W | Traces | trace min % TDP P10 / P50 / P90 | With idleFloor | idleFloor % TDP P10 / P50 / P90 | window mean % TDP P10 / P50 / P90 |
+|---|---:|---:|---:|---:|---:|---:|
+| a100 | 400 | 7 | 29 / 29 / 29 | 7 | 29 / 89 / 91 | 47 / 63 / 84 |
+| b200 | 1000 | 314 | 19 / 25 / 25 | 238 | 23 / 32 / 88 | 38 / 68 / 87 |
+| b300 | 1100 | 289 | 22 / 22 / 23 | 214 | 22 / 30 / 89 | 35 / 67 / 85 |
+| gb200 | 1200 | 177 | 17 / 18 / 18 | 94 | 18 / 27 / 66 | 28 / 52 / 69 |
+| gb300 | 1400 | 257 | 16 / 16 / 16 | 131 | 16 / 21 / 70 | 25 / 50 / 66 |
+| h100 | 700 | 52 | 10 / 17 / 18 | 34 | 16 / 17 / 76 | 32 / 51 / 70 |
+| h200 | 700 | 122 | 17 / 17 / 18 | 122 | 17 / 19 / 86 | 33 / 57 / 86 |
+| mi300x | 750 | 42 | 24 / 24 / 26 | 42 | 24 / 80 / 96 | 54 / 84 / 97 |
+| mi325x | 1000 | 89 | 18 / 19 / 20 | 89 | 18 / 82 / 91 | 44 / 71 / 92 |
+| mi355x | 1400 | 410 | 17 / 18 / 19 | 398 | 18 / 23 / 68 | 32 / 52 / 66 |
+| vr200 | 1800 | 40 | 27 / 27 / 28 | 4 | 28 / 64 / 108 | 54 / 65 / 89 |
+
+Across all 1,373 points `idleFloor` is 18% / 27% / 86% of TDP (P10 / P50 / P90) against a window mean of 33% / 57% / 83%. The trace minimum is the lowest one-second per-GPU mean in the returned trace: for bundles the window plus 60 s on each side, for `gpu_metrics_*` CSV traces the whole file. It is a lowest reading, not a defined idle.
+
+### Does any class of run contain a true idle period before load?
+
+Not as a defined, recorded interval. But the stored telemetry of every sampled bundle trace starts long before the 60 s pad. The check reads the full stored samples of the lowest- and highest-concurrency bundle point of each chip, scenario and node class (54 points in 28 classes, traces of at most 16 GPUs) and rebuilds the same one-second per-GPU mean; `a5_idle_floor.py` prints the 54 rows.
+
+- Measured: 168 to 4,132 s of telemetry are stored before the window start (median about 1,030 s).
+- Measured: the recomputed P5 of the last 60 s equals the API's `idleFloor` to the printed percent of TDP on all 46 sampled points that have one, so the reconstruction matches the app's function.
+- Measured: the first 60 s of the stored trace is within one percentage point of TDP of the pre-window minimum on all 54 points: from 10% of TDP on H100 to 23% on VR200.
+- Measured: on the sampled points at concurrency 8 or below, the P5 of the last 60 s is 16% (GB300) to 29% (A100) of TDP, higher than the trace start on most chips. Across all 54 points it exceeds the trace-start level by three percentage points of TDP or more on 46.
+- Inference: a trace therefore holds two different low levels. The trace start is the GPU during model load, before the server answers. The floor that low-concurrency points reach in the pad is the server up with the model loaded and no request in flight. Neither interval is marked in the data, and which one a utilisation model needs is a design choice; an under-used deployment keeps the model loaded.
+- Measured, 8 sampled multi-node AgentX points whose API window is null: the P5 of the last 60 s would be 18% to 88% of TDP against window means of 23% to 91%, and above the window mean on one of the eight.
+
+### What a real idle figure needs
+
+Inference. The field should be renamed to what it is, a pre-window P5, in every location of the table above, and it should not feed a utilisation or energy-per-token model. A real idle figure needs a defined interval: either a server-ready idle window that the producer stamps between the health gate and the first warm-up request, or a figure the app derives from the whole-job trace it already stores, with the choice between trace-start and server-up idle stated in the name. The null windows of the 323 multi-node AgentX points are a separate source-name join defect and have to be fixed first for a per-point idle figure to cover rack-scale points.
+
+### Where the question as posed did not hold
+
+- "`load-swing-stats.ts:14-16`": line 15 is the doc comment. The computation is at lines 93 and 138-141.
+- "The 60 pre-window samples": 60 is not part of the definition. It comes from the 60 s read-time pad on `power_audit_*` bundles (`power-audit-cut.ts:30`). 1,300 of 1,373 idle floors rest on exactly 60 samples; 73 rest on another count.
+- "Therefore reads warm-up load": true of the period by construction, but not of the statistic. A P5 of 60 samples needs only about four low seconds, so it reads the loaded-but-unused floor on 37% of points, warm-up or drain load on the rest, and more than the serving-window mean on 26%.
+- Multi-node points and null windows: the null comes from the nested `power_audit.source` of multi-node AgentX points, not from the node count. 59 multi-node AgentX points and 41 multi-node fixed-sequence points return a window and an idle floor.
+
+### Caveats
+
+- Latest snapshot only, and only points with `strictV2`-valid power. The stats route is marked beta and production data changes with every ingest; the counts are those of the pull time.
+- TDP is the registry value per chip, not a measured limit. Two single-node VR200 AgentX points read an `idleFloor` above the registry's 1,800 W (1,805 W and 2,001 W).
+- The full-trace check covers 54 of the 1,630 bundle points whose `power_audit` carries a window and leaves out traces above 16 GPUs (165 points), so its ranges describe those 54 points only. Most of the script's response cache, about 200 MB, comes from this check.
+- The AgentX harness is an external package (`agentx-harness==1.0.14`, `inferencex-e2e/infx/bench/agentic/requirements.txt`). Its warm-up behaviour is taken from the repository's documents and the published methodology text, not from harness source.
+- Reading the two low levels as "model load" and "server up, no request" is an inference from the stage order in the orchestrator and from the traces; no phase marker in the telemetry confirms it.
+- The "within 5% of trace min" and "0.8 × mean" thresholds are descriptive cut-offs chosen for this report.
 
 ## Reproduce
 
@@ -527,9 +692,10 @@ uv run a1_token_proxy.py
 uv run a2_cached_tokens.py
 uv run a3_grace_linearity.py
 uv run a4_token_totals.py
+uv run a5_idle_floor.py
 uv run --with pytest --with numpy pytest
 ```
 
-Each script declares its dependencies inline (numpy and matplotlib), prints the tables its section is built from and writes its plots to `plots/`. Summary tables go to `data/`; per-row listings go to `data/rows/`, which is not committed. `common.py` fetches each API URL once, at most one request per second, and keeps the response in `.cache/`; set `POWERX_ANALYSIS_CACHE` to use another directory.
+Each script declares its dependencies inline (numpy and matplotlib), prints the tables its section is built from and writes its plots to `plots/`. Summary tables go to `data/`; per-row listings go to `data/rows/`, which is not committed. `common.py` fetches each API URL once, at most one request per second, and keeps the response in `.cache/`; set `POWERX_ANALYSIS_CACHE` to use another directory. A cold run of `a5_idle_floor.py` makes about 1,900 requests and takes an estimated 35 to 45 minutes.
 
-Production data is live; the numbers here come from snapshots taken between 22:57 and about 23:20 UTC on 2026-12-09 (each section states its own), and a re-run fetches current rows, so third decimals can move.
+Production data is live; the numbers here come from snapshots taken between 22:57 and 23:51 UTC on 2026-12-09 (each section states its own), and a re-run fetches current rows, so third decimals can move.
