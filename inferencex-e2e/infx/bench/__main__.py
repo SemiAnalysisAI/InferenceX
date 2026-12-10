@@ -18,12 +18,17 @@ COMMANDS = {
 }
 
 
-def main(argv: list[str]) -> int:
-    """Dispatch ``argv[0]``; a ``BenchError`` is one ``ERROR:`` line, not a traceback."""
+def main(argv: list[str], *, keep_safe_path: bool = False) -> int:
+    """
+    Dispatch ``argv[0]``; a ``BenchError`` is one ``ERROR:`` line, not a traceback.
+
+    ``PYTHONSAFEPATH`` is dropped for the command's children unless ``keep_safe_path`` is set.
+    """
     if not argv or argv[0] not in COMMANDS:
         print(f"usage: python3 -m infx.bench {{{','.join(COMMANDS)}}} [args]", file=sys.stderr)
         return 2
-    os.environ.pop("PYTHONSAFEPATH", None)
+    if not keep_safe_path:
+        os.environ.pop("PYTHONSAFEPATH", None)
     command = importlib.import_module(COMMANDS[argv[0]])
     try:
         return command.main(argv[1:])
