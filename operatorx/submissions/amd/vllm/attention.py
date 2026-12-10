@@ -33,7 +33,7 @@ _MAX_SEQS = 1024
 _KV_FRACTION = 0.5
 # startup headroom check only; the KV cache is sized by _KV_FRACTION
 _GPU_UTIL = 0.6
-_KV_DTYPES = {"bf16": "bfloat16", "fp8": "fp8", "fp8_ds_mla": "fp8_ds_mla"}
+_KV_DTYPES = {"bf16": "bfloat16", "fp8": "fp8", "fp8_ds_mla": "fp8_ds_mla", "nvfp4_ds_mla": "nvfp4_ds_mla"}
 # the harness's cached rows are held beside the engine's own cache: a case whose rows need more
 # than this share of device memory runs on vLLM's own data
 _REFERENCE_FRACTION = 0.2
@@ -971,6 +971,8 @@ _LOADERS = {"gqa": (_gqa_fits, _gqa_weights, _gqa_inputs), "gdn": (_gdn_fits, _g
             "mla": (_mla_fits, _mla_weights, _mla_inputs)}
 
 _ENGINE: _Engine | None = None
+# configs vLLM refused to build, with its message: an entry's later cases do not start it again
+_REFUSED: dict[str, str] = {}
 
 
 def _engine(b: _Build, split: dict | None, load=None) -> _Engine:
@@ -1031,13 +1033,23 @@ def _prepare(op: Op, data=None) -> dict:
 
         def load(model) -> None:
             weights(_module(model, b.module), data(), a)
+    config = json.dumps([b.family, b.config, b.engine, split], sort_keys=True)
+    if config in _REFUSED:
+        raise UnsupportedOpError(_REFUSED[config])
     try:
         eng = _engine(b, split, load)
     # vLLM's startup (build, profiling, warmup) failing on this config
     except (ValueError, NotImplementedError, AssertionError, RuntimeError) as e:
         if vllm_linear._is_fault(e):
             raise
-        raise UnsupportedOpError(f"vLLM rejected the {b.family} module: {type(e).__name__}: {e}"[:400]) from e
+        message = f"vLLM rejected the {b.family} module: {type(e).__name__}: {e}"[:400]
+        if isinstance(e, (ValueError, NotImplementedError)):  # a setting it does not take, not a failed run
+            _REFUSED[config] = message
+        raise UnsupportedOpError(message) from e
+    # an unspecific name resolves per attention backend (DeepSeek-V4 turns fp8 into its packed record)
+    stored = eng.runner.vllm_config.cache_config.cache_dtype
+    if kv is not None and stored != _KV_DTYPES[kv]:
+        raise UnsupportedOpError(f"vLLM keeps this cache as {stored} here, not as {kv}")
     skipped = eng.skipped[0] if loaders is not None and eng.skipped else None
     if eng.loaded != b.module or skipped:  # the module does not hold the harness's weights
         loaders = None
@@ -1063,8 +1075,7 @@ def _prepare(op: Op, data=None) -> dict:
                     # the tensors the module was called with on this rank (tokens it computes)
                     "module_calls": [{"call": n, **_shapes(a, k)} for n, a, k, _ in seen["calls"]],
                     "scheduled_tokens": sum(r.num_tokens - r.num_computed_tokens for r in eng.reqs),
-                    # what the engine settled on: an unpinned or generic dtype resolves per attention backend
-                    "kv_cache_dtype": eng.runner.vllm_config.cache_config.cache_dtype,
+                    "kv_cache_dtype": stored,
                     "kv_cache_tensors": _cache_dtypes(eng.runner),
                     "kv_cache_groups": [
                         {"spec": type(spec).__name__, "block_size": spec.block_size,

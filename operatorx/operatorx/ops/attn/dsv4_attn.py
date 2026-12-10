@@ -16,6 +16,9 @@ _V41_LAYERS = {(0, True, None), (2, True, "own"), (2, False, "reuse"), (1, True,
 _EPS = {False: 1e-6, True: 1e-20}  # rms_norm_eps of DeepSeek-V4-Pro / DeepSeek-V4.1-Flash
 # element type of the index-K cache, by index_cache_dtype
 _INDEX_K = {"fp8": "e4m3", "mxfp4": "e2m1"}
+# element type of the latent caches' NoPE dims, by kv_cache_dtype (nvfp4_ds_mla: the compressed cache's;
+# its window cache stays e4m3)
+_CACHE = {"bf16": None, "fp8": "e4m3", "fp8_ds_mla": "e4m3", "nvfp4_ds_mla": "e2m1"}
 # DeepSeek-V4.1-Flash candidate_topk_blocks and candidate_block_size
 _CANDIDATE_BLOCKS, _CANDIDATE_BLOCK = 2048, 8
 # relative output error of a top-k that differs in a few keys of near-equal index score
@@ -33,11 +36,12 @@ def _plan(args: dict) -> dict:
                                   f"source {source}, indexer {indexer}")
     if args["rope_dim"] >= args["head_dim"]:
         raise NotImplementedError("a latent without NoPE dims")
-    index = args.get("index_cache_dtype") or "fp8"
+    index = args.get("index_cache_dtype")
     scores = indexer in ("own", "shared")
     if scores and index not in _INDEX_K:
         raise NotImplementedError(f"an index-K cache stored as {index}")
-    return {"v41": v41, "eps": _EPS[v41], "packed": args.get("kv_cache_dtype") != "bf16",
+    cache = _CACHE[args["kv_cache_dtype"]]
+    return {"v41": v41, "eps": _EPS[v41], "cache": "e4m3" if cache == "e2m1" and not ratio else cache,
             "compressor": source and ratio > 0, "coff": 2 if ratio == 4 else 1, "gate": ratio > 1,
             "ape": not v41 and ratio > 1, "scores": scores, "own": indexer == "own", "index": index}
 
@@ -346,7 +350,7 @@ def reference(args: dict, data: dict, rows=None) -> torch.Tensor:
 
 def tolerance(args: dict) -> float:
     plan = _plan(args)
-    cache = FORMAT_ERROR["e4m3"] if plan["packed"] else 0.0
+    cache = FORMAT_ERROR.get(plan["cache"], 0.0)
     selection = _SELECTION if plan["scores"] else 0.0
     # the lists leave wo_a out of proj; the model stores it as it stores wo_b
     proj = {"wo_a": (args.get("proj") or {}).get("wo_b"), **(args.get("proj") or {})}

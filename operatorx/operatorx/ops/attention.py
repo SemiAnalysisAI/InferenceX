@@ -230,10 +230,11 @@ class Dsv4AttnArgs:
     0 (window only), 1 / 2 V4.1; compressor overlap/pos-emb/gate follow the ratio.
     source false: reads another layer's pre-filled compressed cache, no compressor.
     rope_theta: window-only layers; compress_rope_theta (+ rope_scaling): compressed ones.
-    kv_cache_dtype: the latent caches' format: fp8_ds_mla (the model's packed record: e4m3 NoPE dims
-    with a power-of-two scale per 64, bf16 RoPE dims), fp8 (e4m3 rows) or bf16. None: not pinned; the
-    implementation takes its default for the hardware and reports what it ran.
-    index_cache_dtype: the format of the indexer K cache.
+    kv_cache_dtype (required): the format the latent caches hold. fp8_ds_mla: the model's packed
+    record (e4m3 NoPE dims with a power-of-two scale per 64, bf16 RoPE dims); nvfp4_ds_mla: that
+    record with the compressed cache's NoPE dims in NVFP4 (V4.1); fp8: e4m3 rows; bf16.
+    index_cache_dtype (required with indexer own / shared): the format of the index-K cache they
+    write and score. A reused top-k reads none.
     """
     hidden: int
     heads: int
@@ -274,19 +275,24 @@ class Dsv4AttnArgs:
             raise ValueError("a window-only layer has no compressed cache to share")
         index = ("topk", "index_heads", "index_dim")
         if self.indexer is None:
-            if any(getattr(self, k) is not None for k in index) or self.index_cache_dtype is not None:
-                raise ValueError("topk / index_heads / index_dim / index_cache_dtype need an indexer")
+            if any(getattr(self, k) is not None for k in index):
+                raise ValueError("topk / index_heads / index_dim need an indexer")
         else:
             for k in index:
                 _pos_int(getattr(self, k), k)
-            _choice(self.index_cache_dtype or "fp8", "index_cache_dtype", {"bf16", "fp8", "mxfp4", "nvfp4"})
+        if self.indexer in ("own", "shared"):
+            _choice(self.index_cache_dtype, "index_cache_dtype", {"bf16", "fp8", "mxfp4", "nvfp4"})
+        elif self.index_cache_dtype is not None:
+            raise ValueError("index_cache_dtype needs an indexer that scores (own / shared)")
         _number(self.rope_theta, "rope_theta")
         if self.compress_ratio:
             _number(self.compress_rope_theta, "compress_rope_theta")
             _check_rope_scaling(self.rope_scaling)
         elif self.compress_rope_theta is not None or self.rope_scaling is not None:
             raise ValueError("compress_rope_theta / rope_scaling need compress_ratio > 0")
-        _choice(self.kv_cache_dtype, "kv_cache_dtype", {None, "bf16", "fp8", "fp8_ds_mla"})
+        _choice(self.kv_cache_dtype, "kv_cache_dtype", {"bf16", "fp8", "fp8_ds_mla", "nvfp4_ds_mla"})
+        if self.kv_cache_dtype == "nvfp4_ds_mla" and self.compress_ratio not in (0, 1, 2):
+            raise ValueError("nvfp4_ds_mla is a DeepSeek-V4.1 record (compress_ratio 0 / 1 / 2)")
         _choice(self.selection, "selection", SELECTIONS)
         _check_proj(self.proj or {}, DSV4_PROJ)
         _check_batch(self.batch)
