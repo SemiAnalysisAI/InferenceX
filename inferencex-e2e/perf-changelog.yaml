@@ -14224,6 +14224,16 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5447
 
 - config-keys:
+    - glm5.3-fp4-gb300-dynamo-trt-agentic-disagg-mtp-fp8kv
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add GLM-5.3 (nvidia/GLM-5.3-NVFP4) GB300 Dynamo TensorRT-LLM AgentX: seven disaggregated points behind the Dynamo 1.7.0.dev20261030 frontend, on the public TensorRT-LLM release nvcr.io/nvidia/tensorrt-llm/release:glm5.3-1.4.0rc5.dev202612011737 (095d87ef8f5402c8e436749da04f4b0d28d086bd), whose decode code routes every point by default with no overlay and no environment switch. Each point except c384 was measured on gb300-nv at 3600 s with 0 errors and TTFT p90 under 10 s; c384 is new."
+    - "Points (x = 1000 / ITL p90, tok/s/GPU, TTFT p90, E2E p90 expected): 3 DEP4 + DEP16 b8 c480, MTP 6: 161.0 / 90,910 / 7.42 s / 22.27 s; 4 DEP4 + DEP32 b5 c720, MTP 6, decode KV-transfer bounce on: 185.5 / 80,352 / 8.83 s / 21.96 s; 4 DEP4 + DEP32 b5 c640, MTP 6: 200.0 / 75,409 / 8.11 s / 19.77 s; 4 DEP4 + DEP32 b4 c512, MTP 6: 210.5 / 61,054 / 7.92 s / 17.93 s; 4 DEP4 + DEP32 b3 c384, MTP 6 (the c512 recipe with decode max batch 3 and CUDA graphs 1-3): about 220 / 51,500 / 8.0 s / 17.5 s; 1 DEP4 + 4 TP8 b2 c46, MTP 5, stream interval 20: 408.1 / 9,526 / 3.87 s / 8.92 s; 1 DEP4 + 4 TP8 b1 c30, MTP 5: 574.0 / 6,012 / 6.55 s / 10.48 s."
+    - "Every point: FP8 KV cache on both roles, a 1,048,576-token context, iteration stats every 40 iterations with the iteration log on, stream interval 60 unless stated, no KV-cache compression, no static EPLB; MTP drafts forced at InferenceX's golden-curve acceptance (2.70 at MTP 6, 2.48 at MTP 5). DEP16 / DEP32 points: MEGAMOE_CUTEDSL experts with KV-balanced admission, TRTLLM_THROWAWAY_TOPK on the MTP 6 points' prefill, one FP8 KV pool over all servers (kv_pool_config: 192 GiB of host memory per prefill rank, 176 GiB per decode rank) whose transfer agent uses the four IB rails. TP8 points: a per-rank prefill host tier (192 GiB at c46, 128 GiB at c30) and the 1024 MB transfer-agent bounce on both roles."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5399
+
+- config-keys:
     - qwen3.8next-fp4-b300-sglang-agentic-mtp
   scenario-type:
     - agentic-coding
