@@ -9,6 +9,8 @@ from collections import Counter
 from pathlib import Path, PurePosixPath
 from typing import Any, Iterator
 
+from specs import video_spec
+
 from . import media
 
 PLAN_FIELDS = ("model_id", "model_revision", "generation", "fairness")
@@ -30,6 +32,12 @@ def _checksums(root: Path) -> dict[str, str]:
     return sums
 
 
+def _workload(descriptor: dict) -> str:
+    """The plan hash a launch binds for the descriptor's spec and set."""
+    spec = video_spec.load_spec(Path(video_spec.__file__).parents[1] / descriptor["spec"])
+    return video_spec.plan_sha256(video_spec.plan_for(spec, descriptor["set"]))
+
+
 def _references(descriptor: dict, directory: Path) -> dict[str, tuple[dict, Path]]:
     references = {}
     for case in descriptor["cases"]:
@@ -45,12 +53,8 @@ def _references(descriptor: dict, directory: Path) -> dict[str, tuple[dict, Path
 
 
 def _measured(
-    root: Path, sums: dict[str, str], run_id: str, artifact_id: int
+    root: Path, sums: dict[str, str], manifest: dict, run_id: str, artifact_id: int
 ) -> Iterator[tuple[dict, dict, dict]]:
-    manifest_sha = _digest(root / "manifest.json")
-    if sums.get("manifest.json") != manifest_sha:
-        raise ValueError(f"artifact {artifact_id}: manifest.json does not match SHA256SUMS")
-    source_id = json.loads((root / "manifest.json").read_bytes())["run_id"]
     for cell in json.loads((root / "serving-smoke.json").read_bytes())["cells"]:
         cell_id = f"c{cell['concurrency']}"
         base = PurePosixPath("gpu", cell_id, "baseline")
@@ -68,8 +72,8 @@ def _measured(
                 {
                     "run_id": run_id,
                     "artifact_id": artifact_id,
-                    "source_id": source_id,
-                    "manifest_sha256": manifest_sha,
+                    "source_id": manifest["run_id"],
+                    "manifest_sha256": sums["manifest.json"],
                     "cell_id": cell_id,
                     "slot_id": record.get("slot_id"),
                     "case_id": record.get("case_id"),
@@ -79,6 +83,14 @@ def _measured(
                     "media_sha256": record.get("sha256"),
                 },
             )
+
+
+def _runner_sku(manifest: dict) -> str:
+    """The SKU prefix of the sealed CI runner name, such as ``h100`` in ``h100-dgxc-new_00``."""
+    runner = manifest["ci"]["runner_name"]
+    if not isinstance(runner, str) or not runner:
+        raise ValueError("manifest.json names no runner")
+    return runner.split("-", 1)[0]
 
 
 def _unscored_reason(
@@ -127,6 +139,7 @@ def _score_bundle(
     scratch: Path,
     run_id: str,
     descriptor: dict,
+    workload: str,
     references: dict[str, tuple[dict, Path]],
 ) -> tuple[list[dict], list[dict]]:
     root = path
@@ -135,8 +148,19 @@ def _score_bundle(
         with zipfile.ZipFile(path) as archive:
             archive.extractall(root)
     sums = _checksums(root)
+    if sums.get("manifest.json") != _digest(root / "manifest.json"):
+        raise ValueError("manifest.json does not match SHA256SUMS")
+    manifest = json.loads((root / "manifest.json").read_bytes())
+    # Settle ownership from the sealed workload before reading the rest, so another workload's
+    # bundle, broken or not, is left to that workload's descriptor.
+    if video_spec.plan_sha256(manifest.get("workload_plan")) != workload:
+        return [], []
+    covered = descriptor.get("hardware")
+    if covered is not None and _runner_sku(manifest) not in covered:
+        # References whose noise came from another GPU generation show a different scene.
+        return [], []
     pairs, unscored = [], []
-    for plan, record, candidate in _measured(root, sums, run_id, artifact_id):
+    for plan, record, candidate in _measured(root, sums, manifest, run_id, artifact_id):
         failure = _unscored_reason(root, sums, plan, record, candidate, descriptor, references)
         if failure is not None:
             reason, fields = failure
@@ -175,14 +199,22 @@ def score_quality(
     raw = descriptor.read_bytes()
     spec = json.loads(raw)
     known = _references(spec, references)
+    workload = _workload(spec)
     pairs, unscored, unreadable = [], [], []
     with tempfile.TemporaryDirectory() as scratch:
         for artifact_id, path in sorted(bundles.items()):
             try:
                 scored, skipped = _score_bundle(
-                    artifact_id, path, Path(scratch), run_id, spec, known
+                    artifact_id, path, Path(scratch), run_id, spec, workload, known
                 )
-            except (OSError, ValueError, KeyError, TypeError, zipfile.BadZipFile) as error:
+            except (
+                OSError,
+                ValueError,
+                KeyError,
+                TypeError,
+                AttributeError,
+                zipfile.BadZipFile,
+            ) as error:
                 unreadable.append({"artifact_id": artifact_id, "error": _error(error)})
                 continue
             pairs += scored
