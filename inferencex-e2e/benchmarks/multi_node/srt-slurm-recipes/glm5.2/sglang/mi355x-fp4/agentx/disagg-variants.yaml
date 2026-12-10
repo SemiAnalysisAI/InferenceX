@@ -147,6 +147,8 @@ base:
     interval_seconds: 5
   benchmark:
     env:
+      # HiCache on the PP4 prefill: 250 GB on each of its four ranks.
+      KV_OFFLOAD_DRAM_SIZE: '1000GB'
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: "sglang:"
       TOKENIZERS_PARALLELISM: "false"
       TRANSFORMERS_VERBOSITY: error
