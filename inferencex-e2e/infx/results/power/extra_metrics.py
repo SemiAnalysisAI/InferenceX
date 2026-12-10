@@ -68,6 +68,11 @@ Row = tuple[float, dict[str, Any]]
 Rows = dict[str, list[Row]]
 
 
+def _finite(value: float) -> float | None:
+    """``value``, or None for an infinity or NaN: strict JSON readers reject both in the sidecar."""
+    return value if math.isfinite(value) else None
+
+
 def _series(rows: list[Row], column: str) -> Series:
     """The finite readings of ``column`` in time order; an empty or unreadable cell is skipped."""
     series = []
@@ -84,8 +89,9 @@ def _series(rows: list[Row], column: str) -> Series:
 def _counter_increase(series: Series, start: float, end: float) -> float | None:
     """The counter at ``end`` minus the counter at ``start``, each interpolated between samples.
 
-    None when a bound has no sample on each side within the continuity gap, or when the counter
-    falls anywhere between them (a reset or a wrap): the result is never a partial increase.
+    None when a bound has no sample on each side within the continuity gap, when the counter
+    falls anywhere between them (a reset or a wrap), or when the difference overflows: the
+    result is never a partial increase.
     """
     before = [index for index, (timestamp, _) in enumerate(series) if timestamp <= start]
     after = [index for index, (timestamp, _) in enumerate(series) if timestamp >= end]
@@ -100,7 +106,7 @@ def _counter_increase(series: Series, start: float, end: float) -> float | None:
         return None
     if any(right[0] - left[0] > MAX_SAMPLE_GAP_SECONDS for left, right in (pairs[0], pairs[-1])):
         return None
-    return _interpolate_power(span, end) - _interpolate_power(span, start)
+    return _finite(_interpolate_power(span, end) - _interpolate_power(span, start))
 
 
 def _throttled(increases: list[float | None]) -> bool | None:
@@ -173,7 +179,7 @@ def _counter_energy(
         energy_j = None if increase is None else increase * ENERGY_COUNTERS[metric]
         counter_j[label] = energy_j
         rel_diff[label] = (
-            (energy_j - integral_j) / integral_j
+            _finite((energy_j - integral_j) / integral_j)
             if energy_j is not None and math.isfinite(integral_j) and integral_j > 0
             else None
         )

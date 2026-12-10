@@ -1241,7 +1241,7 @@ class TestDeviceCounterAndState:
         assert pkg.agg() == reference.agg()
         assert audit_summary(sidecar, "s") == audit_summary(published, "s")
 
-    @pytest.mark.parametrize("fault", ["reset", "absent", "hole_at_window_start"])
+    @pytest.mark.parametrize("fault", ["reset", "absent", "hole_at_window_start", "overflow"])
     def test_a_gpu_whose_counter_cannot_cover_the_window_has_no_counter_energy(
         self, tmp_path, fault
     ):
@@ -1255,6 +1255,8 @@ class TestDeviceCounterAndState:
                 return [counted(1e-3, since=1030.0 if ts >= 1030.0 else FIRST_TS)(watts, ts)]
             if fault == "hole_at_window_start":
                 return [cell(watts, ts) if not 998.0 < ts < 1002.0 else ""]
+            if fault == "overflow":
+                return ["-1.7e308" if ts < 1030.0 else "1.7e308"]
             return [""]
 
         add_extra_metrics(pkg, [DCGM_ENERGY], cells)
