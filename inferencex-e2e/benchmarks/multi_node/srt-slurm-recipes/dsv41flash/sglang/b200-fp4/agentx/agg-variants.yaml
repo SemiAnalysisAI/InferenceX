@@ -164,3 +164,43 @@ override_tp4_c26:
         swa-prefix-tails: 1664
         prefill-decode-interval: 16
         schedule-policy: shortest-prefill-first
+
+# These points admit fewer requests than the benchmark's concurrency: the rest wait in
+# the scheduler queue, so each decode step runs a small batch at a higher token rate,
+# and the wait shows up in TTFT. swa-prefix-tails still follows the concurrency so idle
+# conversations keep their prefixes.
+override_tp4_c10_run2:
+  name: dsv41flash-fp4-b200-dynamo-sglang-agentx-agg-tp4-c10-run2
+  roles:
+    agg:
+      args:
+        chunked-prefill-size: 8192
+        max-running-requests: 2
+        cuda-graph-max-bs-decode: 2
+        swa-prefix-tails: 640
+        prefill-decode-interval: 16
+        schedule-policy: shortest-prefill-first
+
+override_tp4_c16_run3:
+  name: dsv41flash-fp4-b200-dynamo-sglang-agentx-agg-tp4-c16-run3
+  roles:
+    agg:
+      args:
+        chunked-prefill-size: 8192
+        max-running-requests: 3
+        cuda-graph-max-bs-decode: 4
+        swa-prefix-tails: 1024
+        prefill-decode-interval: 16
+        schedule-policy: shortest-prefill-first
+
+override_tp4_c24_run4:
+  name: dsv41flash-fp4-b200-dynamo-sglang-agentx-agg-tp4-c24-run4
+  roles:
+    agg:
+      args:
+        chunked-prefill-size: 8192
+        max-running-requests: 4
+        cuda-graph-max-bs-decode: 4
+        swa-prefix-tails: 1536
+        prefill-decode-interval: 16
+        schedule-policy: shortest-prefill-first

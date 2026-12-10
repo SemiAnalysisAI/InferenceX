@@ -13,6 +13,7 @@ from typing import Any
 
 from infx.bench_serving.benchmark_outcome import benchmark_outcome
 
+from .collect_events import FILENAME as JOB_EVENT
 from .metadata import parse_component_metadata, run_attempt
 from .power import (
     ALL_POWER_METRIC_KEYS,
@@ -33,6 +34,35 @@ _BASE_ENV_VARS = (
     "MODEL_PREFIX",
     "IMAGE",
 )
+
+
+_ROLE_GPU_ENV = {"prefill": "PREFILL_GPUS", "decode": "DECODE_GPUS", "agg": "AGGREGATE_GPUS"}
+
+
+def manifest_role_env(env: Mapping[str, str]) -> dict[str, str]:
+    """The power manifest's role GPU counts as ``build_result`` env, when it plans the env's roles.
+
+    Placement is the topology, so per-GPU throughput divides by the GPUs the power metrics
+    integrate. The manifest must come from the pinned producer, match the GPUs the run
+    sampled, and be this result's own package (``planned_role_gpus``). Otherwise, or with
+    other roles planned, the env counts stand.
+    """
+    try:
+        from .power.multinode import planned_role_gpus
+
+        planned = planned_role_gpus(
+            Path(env.get("POWER_ARTIFACT_DIR", "LOGS/power")),
+            Path(env.get("POWER_RESULT_ROOT", "LOGS")),
+            Path(f"{env['RESULT_FILENAME']}.json"),
+            env.get("POWER_PRODUCER_SHA"),
+        )
+        declared = {role for role, name in _ROLE_GPU_ENV.items() if int(env.get(name, "0")) > 0}
+    except Exception:  # noqa: BLE001
+        # The row is written whatever the manifest holds; aggregate_power_result judges power.
+        return {}
+    if planned is None or set(planned) != declared:
+        return {}
+    return {_ROLE_GPU_ENV[role]: str(count) for role, count in planned.items()}
 
 
 def require_environment(env: Mapping[str, str], names: Iterable[str]) -> None:
@@ -256,13 +286,23 @@ def record_power_internal_error(
         )
 
 
+def _required_power(env: Mapping[str, str]) -> bool:
+    """The workflow's REQUIRE_POWER input, which agg rows record as ``require_power``."""
+    return env.get("REQUIRE_POWER", "").lower() in {"1", "true", "yes"}
+
+
 def aggregate_power_result(
     env: Mapping[str, str],
     bench_path: Path,
     agg_path: Path,
+    declared_gpus: Mapping[str, int] | None = None,
 ) -> int:
-    """Enrich a written result from retained native telemetry."""
-    require_power = env.get("REQUIRE_POWER", "").lower() in {"1", "true", "yes"}
+    """Enrich a written result from retained native telemetry.
+
+    ``env`` carries the GPU counts the result divides by; ``declared_gpus``, when the result
+    took them from the manifest instead, are the role counts the job declared.
+    """
+    require_power = _required_power(env)
     validation_path = Path(f"power_validation_{env['RESULT_FILENAME']}.json")
     source = Path(env.get("POWER_ARTIFACT_DIR", "LOGS/power"))
     is_multinode = env.get("IS_MULTINODE", "false").lower() == "true"
@@ -284,6 +324,7 @@ def aggregate_power_result(
             expected_cpu=env.get("CPU_POWER") == "1",
             validation_result=validation_path,
             require_power=require_power,
+            declared_gpus=declared_gpus,
         )
     except Exception as exc:  # noqa: BLE001
         print(f"[process_result] power aggregation failed: {exc}", file=sys.stderr)
@@ -298,6 +339,26 @@ def aggregate_power_result(
         return int(require_power)
 
 
+def _skipped_reason(job_event: Path) -> str | None:
+    """The reason the launcher recorded in ``job_event`` for measuring no power, else None."""
+    try:
+        power = json.loads(job_event.read_text()).get("power") or {}
+    except (OSError, ValueError):
+        return None
+    return power.get("skipped_reason")
+
+
+def _report_power_missing(name: str, reason: str, env: Mapping[str, str]) -> None:
+    """Print a result's missing-power reason and add it to the GitHub job summary."""
+    print(f"[process_result] {name}: power_missing {reason}", file=sys.stderr)
+    if summary := env.get("GITHUB_STEP_SUMMARY"):
+        try:
+            with open(summary, "a", encoding="utf-8") as handle:
+                handle.write(f"- `{name}`: power_missing `{reason}`\n")
+        except OSError as exc:
+            print(f"[process_result] job summary unavailable: {exc}", file=sys.stderr)
+
+
 def process_result(env: Mapping[str, str]) -> int:
     """Write agg_<RESULT_FILENAME>.json from the benchmark JSON and ``env``, join power when configured.
 
@@ -308,7 +369,12 @@ def process_result(env: Mapping[str, str]) -> int:
     bench_path = Path(f"{result_filename}.json")
     with open(bench_path) as f:
         benchmark = json.load(f)
-    data = build_result(benchmark, env)
+    require_power = _required_power(env)
+    is_multinode = env.get("IS_MULTINODE", "false").lower() == "true"
+    placement = manifest_role_env(env) if is_multinode else {}
+    row_env = {**env, **placement}
+    data = build_result(benchmark, row_env)
+    data["require_power"] = require_power
     if (attempt := run_attempt(env)) is not None:
         data["run_attempt"] = attempt
     agg_path = Path(f"agg_{result_filename}.json")
@@ -316,9 +382,14 @@ def process_result(env: Mapping[str, str]) -> int:
         json.dump(data, f, indent=2)
     status = 0
     if data["is_multinode"] or env.get("POWER_PRODUCER_SHA"):
-        status = aggregate_power_result(env, bench_path, agg_path)
+        declared_gpus = (
+            {role: int(env.get(name, "0")) for role, name in _ROLE_GPU_ENV.items()}
+            if placement
+            else None
+        )
+        status = aggregate_power_result(row_env, bench_path, agg_path, declared_gpus=declared_gpus)
         validation_path = Path(f"power_validation_{result_filename}.json")
-        from .power.audit import audit_summary
+        from .power.audit import audit_summary, power_missing
 
         result = json.loads(agg_path.read_text())
         try:
@@ -327,8 +398,11 @@ def process_result(env: Mapping[str, str]) -> int:
         except (OSError, ValueError, TypeError) as exc:
             print(f"[process_result] audit summary unavailable: {exc}", file=sys.stderr)
             result["power_invalid_reasons"] = ["validation_artifact_unavailable"]
-            if env.get("REQUIRE_POWER", "").lower() in {"1", "true", "yes"}:
+            if require_power:
                 status = 1
+        if missing := power_missing(result, _skipped_reason(Path(JOB_EVENT))):
+            result["power_missing"] = missing
+            _report_power_missing(agg_path.name, missing, env)
         agg_path.write_text(json.dumps(result, indent=2))
     with open(agg_path) as f:
         print(json.dumps(json.load(f), indent=2))
