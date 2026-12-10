@@ -336,7 +336,13 @@ class _Engine:
 
     def _output(self, new: list, scheduled: dict, finished: set):
         from vllm.v1.core.sched.output import CachedRequestData, SchedulerOutput
+        # as the scheduler does: blocks newly given to a request are zeroed before the step where
+        # the model needs it (a hybrid model's attention block may be a freed recurrent-state
+        # block, whose bytes past the sequence a paged decode kernel still loads)
+        taken = self.kvm.take_new_block_ids() if hasattr(self.kvm, "take_new_block_ids") else []
+        zeroed = getattr(self.runner.kv_cache_config, "needs_kv_cache_zeroing", False)
         kwargs = dict(
+            new_block_ids_to_zero=(taken or None) if zeroed else None,
             scheduled_new_reqs=new, scheduled_cached_reqs=CachedRequestData.make_empty(),
             num_scheduled_tokens=scheduled, total_num_scheduled_tokens=sum(scheduled.values()),
             scheduled_spec_decode_tokens={}, scheduled_encoder_inputs={},
@@ -520,15 +526,19 @@ def _proj(a: dict, name: str) -> tuple[dict, dict]:
     return pair.get("a", {"dtype": "bf16"}), pair.get("b", {"dtype": "bf16"})
 
 
-def _load_linear(layer, weight: torch.Tensor, pair: tuple[dict, dict], x: torch.Tensor) -> None:
+def _load_linear(layer, weight: torch.Tensor, pair: tuple[dict, dict], x: torch.Tensor, loaders: bool = False) -> None:
     """weight [out, in] as a not yet processed vLLM linear layer's parameters, quantized as the
-    pair's weight operand says; x bounds the layer's input where it keeps a static scale for it."""
+    pair's weight operand says; x bounds the layer's input where it keeps a static scale for it.
+    loaders: through each parameter's own weight loader, for a layer that reorders what it loads."""
     if "Unquantized" in type(layer.quant_method).__name__:
-        layer.weight.copy_(weight)
+        if loaders:
+            layer.weight.weight_loader(layer.weight, weight.to(layer.weight.dtype))
+        else:
+            layer.weight.copy_(weight)
     elif "scale" not in pair[1]:
         raise LookupError(f"vLLM built a {type(layer.quant_method).__name__} layer for a weight the op leaves {pair[1]}")
     else:
-        vllm_linear._load_quantized(layer, weight, pair[1], None, vllm_linear._input_scale(x, pair[0]))
+        vllm_linear._load_quantized(layer, weight, pair[1], None, vllm_linear._input_scale(x, pair[0]), loaders)
 
 
 def _sizes(t: dict) -> list[tuple[int, int]]:
@@ -759,11 +769,12 @@ def _dsv4_weights(module, t: dict, a: dict) -> None:
     x, inner = t["x"], torch.tensor(_ACT_BOUND)
     done: set[int] = set()
 
-    def linear(layer, weight: torch.Tensor, name: str, bound: torch.Tensor, like: str | None = None) -> None:
+    def linear(layer, weight: torch.Tensor, name: str, bound: torch.Tensor, like: str | None = None,
+               loaders: bool = False) -> None:
         pair = _proj(a, name)
         if like is not None and "scale" not in pair[1] and "Unquantized" not in type(layer.quant_method).__name__:
             pair = _proj(a, like)  # vLLM keeps this weight in the model's linear format; the op lists it unquantized
-        _load_linear(layer, weight, pair, bound)
+        _load_linear(layer, weight, pair, bound, loaders)
         done.update(id(p) for p in layer.parameters())
 
     def copy(param, value: torch.Tensor) -> None:
@@ -771,8 +782,10 @@ def _dsv4_weights(module, t: dict, a: dict) -> None:
         done.add(id(param))
 
     linear(module.fused_wqa_wkv, torch.cat([t["wq_a"], t["wkv"]]), "wq_a", x)
-    linear(module.wq_b, t["wq_b"], "wq_b", inner)
-    linear(module.wo_a, t["wo_a"], "wo_a", inner, like="wo_b")
+    # Blackwell's layer keeps wq_b's rows and wo_a's columns in its kernel's interleaved order,
+    # which it applies in these parameters' loaders
+    linear(module.wq_b, t["wq_b"], "wq_b", inner, loaders=True)
+    linear(module.wo_a, t["wo_a"], "wo_a", inner, like="wo_b", loaders=True)
     linear(module.wo_b, t["wo_b"], "wo_b", inner)
     copy(module.q_norm.weight, t["q_norm"])
     copy(module.kv_norm.weight, t["kv_norm"])

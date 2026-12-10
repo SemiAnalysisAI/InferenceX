@@ -274,28 +274,85 @@ def _activate(h, act: dict):
     return torch.nn.functional.gelu(gate, approximate="tanh" if kind == "gelu_tanh" else "none") * up
 
 
+# how far a router's logit may sit from the reference's, as a fraction of itself: two units in the
+# last place of the type the router produces it in
+_LOGIT_SLACK = {"bf16": 2.0 ** -7, "fp32": 2.0 ** -22}
+
+
+def _logits(args: dict, data: dict, x):
+    """The router's logits [R, experts], in the type the router produces them in."""
+    from operatorx.ops import tensors
+    gate = args["router"]["gate"]
+    return (x @ data["router"].float().T).to(tensors.plain(gate.get("logits", gate["dtype"]))).float()
+
+
+def _scores(scoring: str, logits, slack=None):
+    """The routing scores of the logits; with slack, of the logits moved by it (softmax: against
+    the unmoved normalizer)."""
+    import torch
+    if scoring == "softmax":
+        scores = torch.softmax(logits, dim=-1)
+        return scores if slack is None else scores * torch.exp(slack)
+    moved = logits if slack is None else logits + slack
+    return torch.sigmoid(moved) if scoring == "sigmoid" else torch.sqrt(torch.nn.functional.softplus(moved))
+
+
+def _select(args: dict, data: dict, logits, slack=None):
+    """(expert ids [R, top_k], settled [R]) of the router's own choice. settled: no rounding of the
+    logits within slack of themselves changes the set, so every member's lowest score is above
+    every other expert's highest (and so for the groups a grouped selection keeps)."""
+    import torch
+    ex, rt = args["experts"], args["router"]
+    bias = data.get("router_bias", 0.0)
+    choice = _scores(rt["scoring"], logits) + bias
+    low = high = choice
+    if slack is not None:
+        low, high = (_scores(rt["scoring"], logits, s * logits.abs() * slack) + bias for s in (-1, 1))
+    settled = torch.ones(choice.shape[0], dtype=torch.bool, device=choice.device)
+    if rt["select"]["kind"] == "grouped_topk":  # keep the groups with the largest top-2 sums
+        groups, keep = rt["select"]["groups"], rt["select"]["topk_groups"]
+
+        def top2(v):
+            g = v.view(v.shape[0], groups, -1)
+            return g.topk(min(2, g.shape[-1]), dim=-1).values.sum(-1)
+
+        kept = torch.zeros(choice.shape[0], groups, dtype=torch.bool, device=choice.device).scatter_(
+            1, top2(choice).topk(keep, dim=-1).indices, True)
+        if keep < groups:
+            settled &= (top2(low).masked_fill(~kept, float("inf")).amin(-1)
+                        > top2(high).masked_fill(kept, float("-inf")).amax(-1))
+        mask = kept[..., None].expand(-1, -1, choice.shape[1] // groups).reshape(choice.shape)
+        choice, low, high = (v.masked_fill(~mask, float("-inf")) for v in (choice, low, high))
+    ids = choice.topk(ex["top_k"], dim=-1).indices
+    member = torch.zeros_like(choice, dtype=torch.bool).scatter_(1, ids, True)
+    settled &= low.masked_fill(~member, float("inf")).amin(-1) > high.masked_fill(member, float("-inf")).amax(-1)
+    return ids, settled
+
+
+def decided(args: dict, data: dict):
+    """[tokens] bool: the tokens whose expert set the reference determines. A router that picks its
+    own experts rounds its logits, and where the last expert in and the first one out are within
+    that rounding either set is right; hash selection and forced routing leave nothing open."""
+    import torch
+    rt, x = args["router"], data["x"]
+    if "expert_ids" in data or rt["select"]["kind"] == "hash":
+        return torch.ones(x.shape[0], dtype=torch.bool, device=x.device)
+    slack = _LOGIT_SLACK[rt["gate"].get("logits", rt["gate"]["dtype"])]
+    return torch.cat([_select(args, data, _logits(args, data, piece.float()), slack)[1] for piece in x.split(4096)])
+
+
 def _route(args: dict, data: dict, x, rows):
     """(expert ids, weights) [R, top_k] of the given tokens: the router's own choice, or the one
     hash selection or forced routing fixes, weighted by the router's scores either way."""
-    import torch
-    ex, rt = args["experts"], args["router"]
-    logits = x @ data["router"].float().T
-    scores = {"softmax": lambda v: torch.softmax(v, dim=-1), "sigmoid": torch.sigmoid,
-              "sqrtsoftplus": lambda v: torch.sqrt(torch.nn.functional.softplus(v))}[rt["scoring"]](logits)
+    rt = args["router"]
+    logits = _logits(args, data, x)
+    scores = _scores(rt["scoring"], logits)
     if "expert_ids" in data:
         ids = data["expert_ids"][rows]
     elif rt["select"]["kind"] == "hash":
         ids = data["tid2eid"][data["input_ids"][rows]]
     else:
-        choice = scores + data["router_bias"] if "router_bias" in data else scores
-        if rt["select"]["kind"] == "grouped_topk":  # keep the groups with the largest top-2 sums
-            groups, keep = rt["select"]["groups"], rt["select"]["topk_groups"]
-            grouped = choice.view(choice.shape[0], groups, -1)
-            top = grouped.topk(min(2, grouped.shape[-1]), dim=-1).values.sum(-1).topk(keep, dim=-1).indices
-            mask = torch.zeros_like(grouped, dtype=torch.bool).scatter_(
-                1, top[..., None].expand(-1, -1, grouped.shape[-1]), True).view_as(choice)
-            choice = choice.masked_fill(~mask, float("-inf"))
-        ids = choice.topk(ex["top_k"], dim=-1).indices
+        ids = _select(args, data, logits)[0]
     weight = scores.gather(1, ids)
     if rt.get("renormalize"):
         weight = weight / weight.sum(-1, keepdim=True).clamp_min(1e-20)
@@ -351,6 +408,7 @@ MOE = OpSpec(
     data=data,
     reference=reference,
     tolerance=tolerance,
+    decided=decided,
 )
 
 register(MOE)

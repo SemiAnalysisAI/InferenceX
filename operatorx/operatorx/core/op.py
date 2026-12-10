@@ -47,6 +47,9 @@ class OpSpec:
     #       inputs). Other splits do not change the op: its output is the one-device output.
     #   reference(args, data, rows=None) -> the output (its given rows), fp32
     #   tolerance(args) -> largest relative error of a correct output
+    #   decided(args, data) -> bool [rows]: the output rows the reference determines (optional;
+    #       all of them without it). The check compares only those.
     data: Callable[..., dict] | None = None
     reference: Callable[..., Any] | None = None
     tolerance: Callable[[dict], float] | None = None
+    decided: Callable[[dict, dict], Any] | None = None

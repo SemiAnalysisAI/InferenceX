@@ -33,7 +33,7 @@ Results: one JSON per run under `results/<platform>/<cluster>/`; in CI, the `ope
 1. offers the op's reference data, made on its device when asked for (`OpSpec.data`): plain float tensors, bf16 where the op's args name a quantized format,
 2. asks the implementation to build the op on that data (`build(op, data) -> RunnableOp`),
 3. times `RunnableOp.call` the platform's way (`operatorx/platforms/<platform>.py: measure`),
-4. compares sampled rows of the output with the op's reference (`OpSpec.reference`: the op's math on those tensors, unquantized) within `OpSpec.tolerance`, which allows each quantized operand the error its element type adds; a mismatch is an `error` row that keeps its `metrics.check`.
+4. compares sampled rows of the output with the op's reference (`OpSpec.reference`: the op's math on those tensors, unquantized) within `OpSpec.tolerance`, which allows each quantized operand the error its element type adds; a mismatch is an `error` row that keeps its `metrics.check`. Rows the reference does not determine are left out of the sample (`OpSpec.decided`: a MoE token whose last expert in and first expert out score within the router's rounding of each other).
 
 The driver replaces workers after a case that fails, crashes or hangs (a rank that has not answered two minutes after another rank's failure counts as hung), runs that case once more in fresh ones if they had run earlier cases, and stops running a testlist entry whose cases failed twice in fresh workers. With `--time-limit-s` it stops a case still running at the limit and records the cases after it as not run; a CI part passes its remaining time, so a hung case leaves its row and its workers' stacks before the scheduler ends the part.
 
