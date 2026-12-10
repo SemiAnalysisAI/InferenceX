@@ -14137,4 +14137,5 @@
     - "Update the image to vllm/vllm-openai-rocm:m31flash-d656e49, built from vllm-project/vllm k31-amd-tracking d656e497a2."
     - "Conc 32: prefill-schedule-interval 32 -> 48 with the prefill hold (TTFT weight 0.15, max wait 1.5 s), max-num-batched-tokens 10240 -> 16384, gpu-memory-utilization 0.91 -> 0.90, and CUDA graph capture sizes up to 16384."
     - "Conc 1: set the specialized-decode stack explicitly (KDA run kernel, K2 option word, K1 all-reduce, batched DSA indexer, DSpark draft monokernels)."
+    - "Every point sets VLLM_HTTP_TIMEOUT_KEEP_ALIVE=900 so the server keeps AIPerf's pooled session connections open past uvicorn's 5 s default; a reused closed socket aborted the dram c32 warmup with a broken pipe (job 148475982195 of run 48184591007)."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5462
