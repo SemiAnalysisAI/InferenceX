@@ -270,6 +270,9 @@ override_dep8_c256:
         kv-cache-dtype: fp8_e4m3
         # Every amd_kernels route on.
         kernel-config: '{"amd_kernels":{"enabled":true}}'
+        # Static expert placement (vllm-project/vllm#72383): 49 slots per rank on EP8 from the plan vLLM ships, never rebalanced.
+        enable-eplb: true
+        eplb-config: '{"initial_placement":"expert_plan_S49.npz","rebalance":false,"num_redundant_experts":8}'
         # Mono decode is off for the data-parallel layout.
         monokernel: null
       env:
@@ -316,6 +319,9 @@ override_dep8_c512:
         kv-cache-dtype: fp8_e4m3
         # Every amd_kernels route on.
         kernel-config: '{"amd_kernels":{"enabled":true}}'
+        # Static expert placement (vllm-project/vllm#72383): 49 slots per rank on EP8 from the plan vLLM ships, never rebalanced.
+        enable-eplb: true
+        eplb-config: '{"initial_placement":"expert_plan_S49.npz","rebalance":false,"num_redundant_experts":8}'
         # Mono decode is off for the data-parallel layout.
         monokernel: null
       env:
@@ -362,6 +368,9 @@ override_dep8_c1024:
         kv-cache-dtype: fp8_e4m3
         # Every amd_kernels route on.
         kernel-config: '{"amd_kernels":{"enabled":true}}'
+        # Static expert placement (vllm-project/vllm#72383): 49 slots per rank on EP8 from the plan vLLM ships, never rebalanced.
+        enable-eplb: true
+        eplb-config: '{"initial_placement":"expert_plan_S49.npz","rebalance":false,"num_redundant_experts":8}'
         # Mono decode is off for the data-parallel layout.
         monokernel: null
       env:
