@@ -1,0 +1,15 @@
+id,hardware,model,framework,scenario,kv_offload,multinode,conc,date,gpus,sockets,gpu_w,socket_w,module_w,residual_w
+447906,gb300,dsv41flash,vllm,agentic_traces,off,False,32,2026-11-10,4,2,576.296,99.389,1292.47,40.486
+448412,gb200,dsv41flash,vllm,agentic_traces,off,False,170,2026-11-21,4,2,871.627,102.836,1892.28,46.194
+447898,gb300,dsv41flash,vllm,agentic_traces,off,False,136,2026-11-10,4,2,817.986,104.151,1780.67,40.5495
+447900,gb300,dsv41flash,vllm,agentic_traces,off,False,170,2026-11-10,4,2,852.634,105.238,1848.51,38
+447902,gb300,dsv41flash,vllm,agentic_traces,off,False,200,2026-11-10,4,2,832.942,106.012,1811.28,39.382
+447904,gb300,dsv41flash,vllm,agentic_traces,off,False,256,2026-11-10,4,2,929.223,109.326,2004.9,37.128
+447905,gb300,dsv41flash,vllm,agentic_traces,off,False,320,2026-11-10,4,2,924.983,109.496,1996.97,37.5105
+449210,gb200,glm5.3flash,sglang,agentic_traces,on,False,32,2026-12-09,4,2,795.47,102.85,1732.81,39.023
+447497,gb300,glm5.3flash,sglang,agentic_traces,off,False,1,2026-11-06,4,2,314.287,97.432,764.62,38.6135
+447503,gb300,glm5.3flash,sglang,agentic_traces,on,False,40,2026-11-06,4,2,655.521,100.043,1451.39,40.303
+447507,gb300,glm5.3flash,sglang,agentic_traces,on,False,48,2026-11-06,4,2,693.456,101.248,1527.34,39.1845
+449141,gb300,musespark,dynamo-sglang,agentic_traces,on,True,56,2026-12-08,4,2,1065.03,100.428,2271.6,41.1205
+448670,gb200,qwen3.5,dynamo-sglang,agentic_traces,on,True,32,2026-11-28,2,2,822.217,97.682,1159.62,239.721
+448671,gb200,qwen3.5,dynamo-sglang,agentic_traces,on,True,40,2026-11-28,2,2,874,98.996,1208.95,235.955

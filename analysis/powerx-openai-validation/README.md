@@ -2,7 +2,7 @@
 
 OpenAI's paper (9 December 2026) uses active tokens, with cached input tokens weighted zero, as the proxy for GPU energy, and assumes non-GPU IT energy scales linearly with GPU energy. This report checks those choices against PowerX, the measured-power view of the InferenceX benchmark, and traces a mismatch in two published token-total fields. It is analysis only: nothing here changes a product or a published number. The data is the public API of the InferenceX dashboard (`https://inferencex.semianalysis.com`), plus stored GitHub Actions run artifacts where a section says so. Each section lists its exact routes.
 
-The numbers come from snapshots of live production data taken on 2026-12-09 between 22:57 and 23:51 UTC; see [Reproduce](#reproduce).
+The numbers come from snapshots of live production data: A1 to A5 on 2026-12-09 between 22:57 and 23:51 UTC, A6 on 2026-12-10 at 03:22 to 03:23 UTC; see [Reproduce](#reproduce).
 
 Every figure carries one of four labels:
 
@@ -11,7 +11,7 @@ Every figure carries one of four labels:
 - **Assumed**: an input nobody measured, such as the theoretical cache-hit rate applied as if achieved.
 - **Inference**: our reasoning: a value that needs a step beyond the numbers shown, or a fit extrapolated beyond the data.
 
-A1 and A3 label a regression statistic by its weakest input; A2 labels regression coefficients Modelled. Source paths are relative to the repository root (`../../` from this file). Line numbers are those of InferenceX `7ff0d93`; the cited files are identical at `bc097e9`, the commit this analysis was added on.
+A1 and A3 label a regression statistic by its weakest input; A2 labels regression coefficients Modelled. Source paths are relative to the repository root (`../../` from this file). Line numbers are those of InferenceX `7ff0d93`; the cited files are identical at `bc097e9`, the commit this analysis was added on, and at `afe11c40f`, the base of A6.
 
 ## Summary
 
@@ -22,10 +22,11 @@ A1 and A3 label a regression statistic by its weakest input; A2 labels regressio
 | [A3](#a3-linearity-of-non-gpu-power-grace-socket) | Is non-GPU power proportional to GPU power? | Fixed + proportional, not proportional. Grace socket W = 91.0 + 0.0170 × GPU W (per socket against per GPU, 244 points); 82% to 95% of socket power is fixed across the observed GPU loads. One non-GPU component only, AgentX rows only. |
 | [A4](#a4-token-totals-that-do-not-equal-requests--mean-tokens-per-request) | Why do the token totals not equal requests × mean tokens? | Not an arithmetic bug. `total_prompt_tokens` and `total_generation_tokens` are engine Prometheus counters summed over every scraped metrics endpoint (duplicated, counted on both roles, or partly scraped), not sums over request records. 2,082 of 6,725 AgentX rows are outside ±2%. J per token, J per query, Wh per query and throughput use the client records and are not affected; the two API fields and the pinned-point token counts are. |
 | [A5](#a5-idle-floor) | Is `idleFloor` an idle measurement? | Corrected, not confirmed as worded. `idleFloor` is the interpolated 5th percentile of the one-second per-GPU-mean samples before the recorded serving-window start; on bundle traces those are the 60 s the app keeps before the window at read time, the end of warm-up with the model loaded, not a defined idle period. 357 of 1,373 published points with an idle floor (26%) have it above the serving-window mean, all of them AgentX. |
+| [A6](#a6-nvl72-module-power-against-the-models-board) | Does NVL72 module power check the model's compute tray? | It checks the board, not the tray. Measured module power exceeds 2 × GPU + Grace socket by 39.3 W per module (median of 12 points, range 37.1 to 46.2 W), flat from 314 to 1,065 W per GPU; `power_model` puts 0 W there. Adding it raises modelled all-in power per GPU by 1.6% to 3.3%. NICs, optics, drives, fans and the tray converter are outside the module. AMD `GPU_UBB_POWER` is not collected, so there is no AMD counterpart. |
 
 ## What this means for the next steps
 
-All six points are **Inference**.
+All seven points are **Inference**.
 
 1. Tokens are a sound within-deployment proxy for GPU energy, but about half of peak power is load-independent. That is the case for measuring a real idle window and adding a utilisation term.
 2. A J-per-active-token metric is justified. A Measured cached share from engine counters is available on most rows, so the theoretical rate (an upper bound from the trace, not an achieved rate) should be the fallback, not the default. The counter must pass the totals check from A4 before it is used.
@@ -33,8 +34,9 @@ All six points are **Inference**.
 4. The power model's Grace constant is right in level (within 3.5 W of the measured means) and lacks the small slope. OpenAI's proportional assumption fails for this component.
 5. The token-total fields should be published from record sums, with the engine counters kept under diagnostic names and a totals-equal-records check.
 6. A utilisation term needs an idle figure from a marked zero-request interval. `idleFloor` is not one: it is a pre-window 5th percentile that reads load on most AgentX points above concurrency 1. The field should be renamed to what it is.
+7. On NVL72 the board model should carry a fixed module term of about 39 W per module (about 20 W per GPU), or use the module reading where it is published. The tray parts outside the module, about a tenth of the modelled tray, still need a tray- or rack-level meter to check.
 
-Side findings, outside the five questions. App paths are in InferenceX-app at `01f19631ba30`.
+Side findings, outside the six questions. App paths are in InferenceX-app at `01f19631ba30`.
 
 - The stats route returns HTTP 500 on 13 published points, ids 440437 and 440853 to 440864 (Measured). On 440437 the stored bundle has an empty validations object, which makes `storedBundle` throw at `packages/db/src/power-series/stored-power-series.ts:77-78` (Measured for that point, Inference for the other twelve).
 - 323 multi-node AgentX points get a null serving window from the stats route (Measured). Their `power_audit.source` is a nested path whose basename never equals the alias the validation is stored under (`packages/app/src/app/api/v1/gpu-metrics-point/stats/route.ts:106-125`, `packages/db/src/etl/power-audit-validations.ts:67-68`; Inference from the code).
@@ -692,6 +694,88 @@ Inference. The field should be renamed to what it is, a pre-window P5, in every 
 - Reading the two low levels as "model load" and "server up, no request" is an inference from the stage order in the orchestrator and from the traces; no phase marker in the telemetry confirms it.
 - The "within 5% of trace min" and "0.8 × mean" thresholds are descriptive cut-offs chosen for this report.
 
+## A6. NVL72 module power against the model's board
+
+**Answer: it checks the board, not the tray.** The stored module reading covers one Grace socket, both GPUs with their HBM, the memory and the module's regulators, and nothing else in the compute tray. On the 12 published points that have it on full modules, measured module power exceeds 2 × GPU + Grace socket by 39.3 W per module (median; range 37.1 to 46.2 W; 2.3% of module power), flat from 314 to 1,065 W per GPU (Measured). `power_model` puts 0 W there (Modelled). Adding the 39 W raises the modelled all-in power per GPU by 1.9% (median; 1.6% to 3.3%) (Inference). NICs, optics, drives, fans and the tray converter sit outside the module, so this check does not reach them.
+
+The AMD half of issue 6 has no stored data: AMD `GPU_UBB_POWER` is not collected today, because `inferencex-e2e/runners/srt-slurm/exporters/amd-power.json:9` lists three fields (`GPU_POWER_USAGE`, `GPU_GFX_ACTIVITY`, `GPU_JUNCTION_TEMPERATURE`).
+
+Data, read on 2026-12-10 at 03:22 to 03:23 UTC (20 GET requests, the routes of A1): 1,871 power-valid rows, 8 more than A1's snapshot. 14 carry `avg_total_module_power_w`, all GB200 or GB300 AgentX points with the Grace socket meter, run dates 2026-11-06 to 2026-12-09, from 6 workflow runs. A one-off read of the same routes without `powerValid=strictV2` at 03:30 UTC found no other row with module power (not repeated by the script).
+
+### What the module reading covers
+
+Sources: `inferencex-e2e/infx/results/power/cpu_side.py`, srt-slurm `docs/cpu-power-telemetry.md` at the submodule pin `c5c8052d149e` (lines 243 to 310), NVIDIA's [Grace Performance Tuning Guide, Power and Thermals](https://docs.nvidia.com/grace-perf-tuning-guide/power-thermals.html), and the NVML header (`nvml.h` as vendored in NVIDIA/go-nvml at `bf0799eb`).
+
+- **Sensor.** NVML field 185, `NVML_FI_DEV_POWER_AVERAGE` (a 1 s average), read at `NVML_POWER_SCOPE_MODULE`, the value `nvidia-smi` prints as `module.power.draw.average` (srt-slurm doc lines 251 to 253).
+- **Components.** NVIDIA describes Module Power as "Total power of the CG1 module, including DRAM power and regulator loss. This also includes GPU and GPU HBM Power." That text names the one-GPU Grace Hopper module. For the two-GPU GB200 module, srt-slurm measured on one node that each GPU's module reading is the whole module: loading GPU0 alone raised GPU1's module reading by 191 W while GPU1's own reading stayed flat (doc lines 280 to 299).
+- **Granularity.** One module is one Bianca board: one Grace socket and two GPUs. The exporter publishes the mean of a socket's two GPU readings as one sample per socket and withholds a socket whose readings differ by more than 5% (doc lines 266 to 273). `cpu_side.py` integrates it per socket over the GPU window and publishes `avg_total_module_power_w`, summed over sockets, only when every socket reports it with no gap (lines 287 to 292 and 325 to 328). It is never added to the CPU or GPU totals (lines 10 to 11). This section divides that host total by the socket count, so the GPU-to-socket mapping, verified on GB200 and not on GB300, does not affect it.
+- **Outside the module.** NICs, optics, NVMe drives, fans, BMC and DPU, the tray's 48 V-class converter, NVSwitch trays and power shelves (Inference from the component description: the module is one board).
+- **The two legs subtracted.** GPU W is DCGM field 155, `DCGM_FI_DEV_POWER_USAGE`, which reads `nvmlDeviceGetPowerUsage`: "power usage for this GPU and its associated circuitry (e.g. memory)". Grace socket W is the ACPI "Grace Power Socket N" meter. `cpu_side.py:78-80` describes it as the whole socket (CPU rail, SysIO, LPDDR5X and regulator loss). NVIDIA's page says that of the Grace CPU Superchip but only "Power of Grace socket" for Grace Hopper and Grace Blackwell, so LPDDR5X inside the socket meter is Assumed on GB200 and GB300. The same page notes that "Sensor1 on GB200 (Bianca) now includes additional regulator power" and that rail power "initially reported only in Total Module Power" is "now included as part of Grace power reporting". Firmware therefore moves power between the socket meter and the remainder; the module total does not depend on it.
+
+**What the model assigns.** `BiancaBoard` is 2 × the GPU input plus the measured Grace socket (`power_model/src/power_model/models/advanced/components/bianca/bianca.py:49-108`). Its assumptions say "GPU input includes local GPU module regulation but excludes tray DC/DC loss" and "No separate board-level regulation loss is added to this selected inventory" (lines 41 to 46). So the model's remainder is exactly 0 W. The compute tray adds two boards, four NICs with optics, eight NVMe drives, eight fan modules and one 48 V-class converter (`systems/rack_scale/compute_tray.py:39-105`). The converter loses 25 W at no load and runs at 94%, 96%, 96.7% and 96% efficiency at 10%, 20%, 50% and 100% of 8 kW (`components/dc_converter.py:84-109`, Assumed in the model).
+
+### Method
+
+- Remainder per module = module W − 2 × GPU W − Grace socket W, from each point's window means (Measured).
+- Points: power-valid rows with module power, GB200 or GB300, `sensor_kind = grace_socket`: 14. Full modules, where the GPU count is twice the socket count: 12 (2 GB200, 10 GB300), from 5 workflow runs and 12 different hosts; 11 single-node and one multi-node.
+- Two GB200 points (448670 and 448671) run 2 GPUs over 2 sockets, so each module holds one GPU of the job and one outside it. Their remainder reads 239.7 and 236.0 W per module: the other GPU's own draw (198 to 204 W when idle in the srt-slurm probe) plus about 40 W (Inference). They are excluded.
+- Model: `power_model` at each point's measured GPU W and Grace socket W, with the workload state `agentic` or `agentic-cpu-offloading` from the point's KV offload mode. "All-in change" reruns the rack model with half the remainder added to each GPU's DC load, since the remainder sits inside the module next to the GPUs.
+
+### Results
+
+Per point, W per module unless stated (GPU W per GPU; Measured: GPU W, socket W, module W and remainder; Modelled: tray W; Inference: remainder share of tray and all-in change):
+
+| Id | Chip | Model | Engine | Conc | GPU W | Socket W | Module W | Remainder W | % of module | Modelled tray W | % of tray | All-in change % |
+|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 449210 | gb200 | glm5.3flash | sglang | 32 | 795.5 | 102.8 | 1,732.8 | 39.0 | 2.3 | 3,705.2 | 2.1 | 1.9 |
+| 448412 | gb200 | dsv41flash | vllm | 170 | 871.6 | 102.8 | 1,892.3 | 46.2 | 2.4 | 4,015.5 | 2.3 | 2.1 |
+| 447497 | gb300 | glm5.3flash | sglang | 1 | 314.3 | 97.4 | 764.6 | 38.6 | 5.1 | 1,806.8 | 4.3 | 3.3 |
+| 447906 | gb300 | dsv41flash | vllm | 32 | 576.3 | 99.4 | 1,292.5 | 40.5 | 3.1 | 2,897.2 | 2.8 | 2.4 |
+| 447503 | gb300 | glm5.3flash | sglang | 40 | 655.5 | 100.0 | 1,451.4 | 40.3 | 2.8 | 3,233.5 | 2.5 | 2.2 |
+| 447507 | gb300 | glm5.3flash | sglang | 48 | 693.5 | 101.2 | 1,527.3 | 39.2 | 2.6 | 3,393.5 | 2.3 | 2.0 |
+| 447898 | gb300 | dsv41flash | vllm | 136 | 818.0 | 104.2 | 1,780.7 | 40.5 | 2.3 | 3,909.8 | 2.1 | 1.9 |
+| 447902 | gb300 | dsv41flash | vllm | 200 | 832.9 | 106.0 | 1,811.3 | 39.4 | 2.2 | 3,975.7 | 2.0 | 1.8 |
+| 447900 | gb300 | dsv41flash | vllm | 170 | 852.6 | 105.2 | 1,848.5 | 38.0 | 2.1 | 4,055.9 | 1.9 | 1.7 |
+| 447905 | gb300 | dsv41flash | vllm | 320 | 925.0 | 109.5 | 1,997.0 | 37.5 | 1.9 | 4,370.8 | 1.7 | 1.6 |
+| 447904 | gb300 | dsv41flash | vllm | 256 | 929.2 | 109.3 | 2,004.9 | 37.1 | 1.9 | 4,388.5 | 1.7 | 1.6 |
+| 449141 | gb300 | musespark | dynamo-sglang | 56 | 1,065.0 | 100.4 | 2,271.6 | 41.1 | 1.8 | 4,955.4 | 1.7 | 1.6 |
+
+- Measured: the remainder is 39.3 W per module (median of 12; range 37.1 to 46.2 W), 2.3% of module power (median; 1.8% to 5.1%). GB300: 39.3 W (10 points, 37.1 to 41.1 W). GB200: 39.0 and 46.2 W (2 points).
+- Modelled: on GB300 the remainder is 39.5 W − 0.0004 × GPU W (slope standard error 0.0023) over 314 to 1,065 W per GPU, a change of −0.3 W across the range. On all 12 it is 38.9 W + 0.0012 × GPU W (standard error 0.0038). The remainder does not grow with load.
+- Measured: the srt-slurm probe found 38 to 42 W per socket on one GB200 node at idle, with one GPU loaded and with both loaded. Nine of the 12 points fall in that band; GB300 points 447905 and 447904 sit just below it at 37.5 and 37.1 W, and GB200 point 448412 above it at 46.2 W.
+- Modelled: `power_model` assigns 0 W to the remainder at every point, and the two boards are 80% to 92% of the modelled tray (median 89%).
+- Inference: the remainder is 1.7% to 4.3% of the modelled tray (median 2.1%), and adding it raises modelled all-in power per GPU by 1.6% to 3.3% (median 1.9%). The share is largest at low GPU load, because the remainder is fixed.
+- Modelled: with the model's own Grace and LPDDR5X estimate in place of the measured socket, measured module power exceeds the modelled board by 37.9 to 52.8 W (median 45.4 W).
+
+![Measured module power against the modelled board, and the remainder against GPU power](plots/a6_module_residual.png)
+
+The per-point model outputs are in [`data/a6_module_model.csv`](data/a6_module_model.csv); all 14 points, the two partial ones included, are in [`data/a6_module_points.csv`](data/a6_module_points.csv).
+
+### What it validates and what it does not
+
+All Inference.
+
+- It validates the board accounting and finds it short. "2 × GPU + Grace socket" leaves out about 39 W per module that the module meter sees, and the gap is the model's "no separate board-level regulation loss" assumption. The term is fixed, about 20 W per GPU, not a share of GPU power, so it matters most at low load.
+- It is not the tray converter loss in another place. A conversion loss scales with the power it converts (the model's converter loses 3% to 4% at these loads), and the remainder stays flat from 765 to 2,272 W of module power.
+- It checks the two meters against each other. A gain error e in the GPU reading against the module meter would give the remainder a slope of −2e per GPU W. The GB300 slope keeps e within about 0.25% (two standard errors), provided the true remainder does not change with load.
+- It does not validate the tray parts outside the module: NICs, optics, drives, fans and converter loss, which are 8% to 20% of the modelled tray, or the NVSwitch trays, power shelves and PUE above it.
+- It does not validate the absolute GPU reading. Both are NVML readings on the same board, and a calibration error common to both would barely move the remainder.
+- It does not say what the 39 W is. Module regulator loss, LPDDR5X if the socket meter leaves it out, and other module rails are all candidates; the data cannot split them.
+- It covers AgentX only, at 314 W per GPU and above, with two GB200 points.
+
+### Where the question as posed did not hold
+
+- "Already collected": the exporter collects module power on GB200 and GB300 jobs from srt-slurm v2.59.0 (schema v3, `cpu_side.py:9-11`), but only 14 power-valid points publish it, and 2 of those are on partial modules. That leaves 12 usable points, all AgentX.
+- "The model uses only the Grace socket reading": true when the socket is measured. The board also assumes no board-level regulation loss (`bianca.py:44`), and that assumption, not the use of the socket reading, is where the 39 W goes missing.
+- "Checks the model's estimate for the compute tray": the module is one board, not the tray. The check covers the two boards, 80% to 92% of the modelled tray, and nothing outside them.
+
+### Caveats
+
+- Latest snapshot only, power-valid points only. The 12 points come from 5 workflow runs; GB200 has 2.
+- The NVIDIA note says firmware has moved rail power from the module remainder into the Grace socket meter. Another firmware would shift power between the socket term and the remainder, not change the module total or the model's total gap.
+- The srt-slurm probe read `nvidia-smi power.draw.average`; PowerX reads DCGM field 155. We assume the two report the same NVML value; the published remainders falling in the probe's band supports this.
+- The workload state affects only the model's NIC states and its own Grace estimate; the remainder uses measured values only.
+
 ## Reproduce
 
 From this directory:
@@ -702,9 +786,10 @@ uv run a2_cached_tokens.py
 uv run a3_grace_linearity.py
 uv run a4_token_totals.py
 uv run a5_idle_floor.py
+uv run a6_module_power.py
 uv run --with pytest --with numpy pytest
 ```
 
-Each script declares its dependencies inline (numpy and matplotlib), prints the tables its section is built from and writes its plots to `plots/`. Summary tables go to `data/`; per-row listings go to `data/rows/`, which is not committed. `common.py` fetches each API URL once, at most one request per second, and keeps the response in `.cache/`; set `POWERX_ANALYSIS_CACHE` to use another directory. A cold run of `a5_idle_floor.py` makes about 1,900 requests and takes an estimated 35 to 45 minutes.
+Each script declares its dependencies inline (numpy and matplotlib; `a6_module_power.py` also pydantic, for the repository's `power_model` package, which it imports from `../../power_model/src`), prints the tables its section is built from and writes its plots to `plots/`. Summary tables go to `data/`; per-row listings go to `data/rows/`, which is not committed. `common.py` fetches each API URL once, at most one request per second, and keeps the response in `.cache/`; set `POWERX_ANALYSIS_CACHE` to use another directory. A cold run of `a5_idle_floor.py` makes about 1,900 requests and takes an estimated 35 to 45 minutes.
 
-Production data is live; the numbers here come from snapshots taken between 22:57 and 23:51 UTC on 2026-12-09 (each section states its own), and a re-run fetches current rows, so third decimals can move.
+Production data is live; the numbers here come from snapshots taken between 22:57 and 23:51 UTC on 2026-12-09 and at 03:22 to 03:23 UTC on 2026-12-10 (each section states its own), and a re-run fetches current rows, so third decimals can move.
