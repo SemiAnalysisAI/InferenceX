@@ -1,9 +1,10 @@
 schema: 2
 
 # The Dynamo 1.7.0 frontend in front of the TileRT P/D stack of disagg-dep-variants.yaml: a
-# separate dynamo-tilert curve with the two points the public tilert 0.2.2 release serves, 32
-# and 64 sequences per decode GPU at five drafts (concurrency 6000 and 10288). The prefill stays
-# the official vLLM image, running as in-process Dynamo workers through tilert's Dynamo prefill
+# separate dynamo-tilert curve on the two shapes the public tilert 0.2.2 release serves, 32
+# and 64 sequences per decode GPU at five drafts (concurrency 6000; 8500 and 10288, the same
+# shape at two concurrencies). The prefill stays the official vLLM image, running as
+# in-process Dynamo workers through tilert's Dynamo prefill
 # entry (python3 -m tilert.pd_vllm.dynamo_prefill): the entry registers the TileRT connector
 # names with Dynamo's KV-connector registry and then runs Dynamo's vLLM worker unchanged, so
 # neither vLLM nor Dynamo files are modified; the TileRT decode registers its front processes
@@ -261,6 +262,19 @@ override_10p1d_dep2_dep32_eb32_c6000:
     decode:
       env:
         TILERT_EP_BATCH: "32"
+
+override_12p1d_dep2_dep32_eb64_c8500:
+  name: dsv41flash-fp4-gb300-tilert-agentx-12p1d-dep2-dep32-eb64-dyn-c8500
+  roles:
+    prefill:
+      # The c10288 shape at a lower concurrency: the same twelve prefill workers (six trays,
+      # 24 prefill GPUs) and the same decode; only the concurrency differs.
+      nodes: 6
+      args:
+        engram-config: '{"cpu_offload":false,"embedding_across_dp":true,"use_thp":false,"peer_group_size":24,"peer_group_store":"/logs/engram-peers/store"}'
+    decode:
+      env:
+        TILERT_EP_BATCH: "64"
 
 override_12p1d_dep2_dep32_eb64_c10288:
   name: dsv41flash-fp4-gb300-tilert-agentx-12p1d-dep2-dep32-eb64-dyn-c10288
