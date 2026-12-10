@@ -56,7 +56,8 @@ jobs:
               staging_site: $staging,
               chart_links: ($p["chart-links"] // [])
             }' "$GITHUB_EVENT_PATH" |
-            curl -fsS --max-time 30 -X POST "$WEBHOOK_URL" \
-              -H "Authorization: Bearer $WEBHOOK_TOKEN" \
+            curl -fsS --max-time 30 --retry 3 -X POST "$WEBHOOK_URL" \
+              -H "X-Pplx-Automation-Webhook-Token: $WEBHOOK_TOKEN" \
+              -H "x-pplx-webhook-delivery-id: $GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
               -H 'Content-Type: application/json' \
               --data-binary @-
