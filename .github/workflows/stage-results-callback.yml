@@ -41,7 +41,7 @@ jobs:
         continue-on-error: true
         env:
           WEBHOOK_URL: ${{ vars.COMPUTER_VERIFY_WEBHOOK_URL }}
-          WEBHOOK_TOKEN: ${{ secrets.COMPUTER_VERIFY_WEBHOOK_TOKEN }} # zizmor: ignore[secrets-outside-env]
+          WEBHOOK_TOKEN: ${{ secrets.PERPLEXITY_COMPUTER_VERIFY_WEBHOOK_TOKEN }} # zizmor: ignore[secrets-outside-env]
           STAGING_APP_URL: ${{ vars.STAGING_APP_URL }}
         run: |
           jq -c --arg repo "$GITHUB_REPOSITORY" --arg server "$GITHUB_SERVER_URL" --arg staging "$STAGING_APP_URL" '
