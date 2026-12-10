@@ -181,7 +181,10 @@ override_tp4_c16_hicache:
       KV_OFFLOADING: dram
       KV_OFFLOAD_DRAM_SIZE: '720GB'
 
-# DSA DCP rejects HiCache; DCP4 stripes the latent KV across the TP4 ranks instead.
+# sgl-project/sglang#45205 lets a host tier sit under DCP4, so these points stripe the
+# latent KV across the TP4 ranks and still offload. 256 GB a rank leaves the DSA indexer
+# its host allocation and fits two groups on a node. Concurrency 16 also runs on the dense
+# TP4/EP4 HiCache arm above, so the sweep measures the two against each other.
 override_tp4_dcp4_c16:
   roles:
     agg:
@@ -191,10 +194,14 @@ override_tp4_dcp4_c16:
         decode-context-parallel-size: 4
         max-running-requests: 32
         cuda-graph-max-bs-decode: 32
+        enable-hierarchical-cache: true
+        hicache-size: 256
+        hicache-write-policy: write_through
   benchmark:
     env:
       CONC: '16'
-      KV_OFFLOADING: none
+      KV_OFFLOADING: dram
+      KV_OFFLOAD_DRAM_SIZE: '1024GB'
 
 override_tp4_dcp4_c24:
   roles:
@@ -205,10 +212,32 @@ override_tp4_dcp4_c24:
         decode-context-parallel-size: 4
         max-running-requests: 48
         cuda-graph-max-bs-decode: 48
+        enable-hierarchical-cache: true
+        hicache-size: 256
+        hicache-write-policy: write_through
   benchmark:
     env:
       CONC: '24'
-      KV_OFFLOADING: none
+      KV_OFFLOADING: dram
+      KV_OFFLOAD_DRAM_SIZE: '1024GB'
+
+override_tp4_dcp4_c32:
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 4
+        expert-parallel-size: 4
+        decode-context-parallel-size: 4
+        max-running-requests: 64
+        cuda-graph-max-bs-decode: 64
+        enable-hierarchical-cache: true
+        hicache-size: 256
+        hicache-write-policy: write_through
+  benchmark:
+    env:
+      CONC: '32'
+      KV_OFFLOADING: dram
+      KV_OFFLOAD_DRAM_SIZE: '1024GB'
 
 override_tp4_dcp4_c40:
   roles:
@@ -219,10 +248,14 @@ override_tp4_dcp4_c40:
         decode-context-parallel-size: 4
         max-running-requests: 80
         cuda-graph-max-bs-decode: 64
+        enable-hierarchical-cache: true
+        hicache-size: 256
+        hicache-write-policy: write_through
   benchmark:
     env:
       CONC: '40'
-      KV_OFFLOADING: none
+      KV_OFFLOADING: dram
+      KV_OFFLOAD_DRAM_SIZE: '1024GB'
 
 override_tp4_dcp4_c48:
   roles:
@@ -233,10 +266,14 @@ override_tp4_dcp4_c48:
         decode-context-parallel-size: 4
         max-running-requests: 96
         cuda-graph-max-bs-decode: 64
+        enable-hierarchical-cache: true
+        hicache-size: 256
+        hicache-write-policy: write_through
   benchmark:
     env:
       CONC: '48'
-      KV_OFFLOADING: none
+      KV_OFFLOADING: dram
+      KV_OFFLOAD_DRAM_SIZE: '1024GB'
 
 override_tp8_c1:
   roles:
