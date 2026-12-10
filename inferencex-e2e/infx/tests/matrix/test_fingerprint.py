@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from infx.matrix.fingerprint import recipe_fingerprint
+from infx.matrix.fingerprint import check_kv_offload_pools, recipe_fingerprint
 from infx.matrix.generate import generate_config_matrix
 from infx.matrix.validation import load_config_files, load_runner_file
 from infx.srt_slurm.generate import bound_variant, point_environment
@@ -172,6 +172,13 @@ AGENTX_POINTS = {("agentx", "agentx.yaml:override_bench", 2)}
         set(), id="agentx-eval-variant",
     ),
     pytest.param(
+        f"{MULTI}/agentx.yaml",
+        lambda recipe: recipe["override_bench"].update(benchmark={"env": {
+            "KV_OFFLOAD_DRAM_SIZE": "64GB", "KV_OFFLOAD_NVME_SIZE": "2TB",
+        }}),
+        set(), id="kv-offload-pool-sizes",
+    ),
+    pytest.param(
         "configs/runners.yaml",
         lambda runners: runners["clusters"]["fixture"]["slurm"]["srt-slurm"].update({
             "mounts": {"/scratch/models": "/models"}, "power-exporter-port": 9500,
@@ -234,3 +241,47 @@ def test_the_planner_binds_a_script_installed_version_from_the_row(project):
 
     _, recipe = bound_variant(row, point_environment(row), project, expand=expand_variants)
     assert recipe["environment"] == {"ROUTER_VERSION": "0.1.14"}
+
+
+def offload_row(project: Path, tiers: list[str], bench_env: dict) -> dict:
+    """The agentx row after giving it ``tiers`` and its bench variant ``bench_env``."""
+    backend = {"kv-offload-backend": {"name": "hicache"}} if tiers else {}
+    edit(project, "configs/master.yaml", lambda master: master["agentx"]["scenarios"]["agentic-coding"][0][
+        "search-space"][0].update({"kv-offloading": tiers, **backend}))  # fmt: skip
+    edit(project, f"{MULTI}/agentx.yaml", lambda recipe: recipe["override_bench"].update(
+        benchmark={"env": bench_env}))  # fmt: skip
+    master = load_config_files([str(project / "configs/master.yaml")])
+    runners = load_runner_file(str(project / "configs/runners.yaml"))
+    [row] = generate_config_matrix(["agentx"], master, runners, eval_mode="none", root=project)
+    return row
+
+
+@pytest.mark.parametrize(("tiers", "bench_env"), [
+    ([], {}),
+    (["dram"], {"KV_OFFLOAD_DRAM_SIZE": "160GiB"}),
+    (["nvme"], {"KV_OFFLOAD_NVME_SIZE": "2TB"}),
+    (["nvme"], {"KV_OFFLOAD_DRAM_SIZE": "64GB", "KV_OFFLOAD_NVME_SIZE": "2000GB"}),
+    (["dram", "nvme"], {"KV_OFFLOAD_DRAM_SIZE": "64GB", "KV_OFFLOAD_NVME_SIZE": "2000GB"}),
+])  # fmt: skip
+def test_offload_points_with_declared_pools_plan(project, tiers, bench_env):
+    check_kv_offload_pools(offload_row(project, tiers, bench_env), project)
+
+
+@pytest.mark.parametrize(("tiers", "bench_env", "message"), [
+    (["dram"], {}, "agentx.yaml:override_bench (dsr1_p1x8_d1x8_conc2_kvdram-hicache): "
+     "kv-offloading is dram, so the recipe variant this point runs must declare the size of each "
+     "offload pool it uses. Missing from benchmark.env: KV_OFFLOAD_DRAM_SIZE."),
+    (["dram", "nvme"], {"KV_OFFLOAD_DRAM_SIZE": "64GB"}, "Missing from benchmark.env: KV_OFFLOAD_NVME_SIZE."),
+    ([], {"KV_OFFLOAD_DRAM_SIZE": "64GB"}, "sets KV_OFFLOAD_DRAM_SIZE, but kv-offloading is none"),
+    (["dram"], {"KV_OFFLOAD_DRAM_SIZE": "64GB", "KV_OFFLOAD_NVME_SIZE": "2000GB"},
+     "sets KV_OFFLOAD_NVME_SIZE, but kv-offloading is dram"),
+    (["dram"], {"KV_OFFLOAD_DRAM_SIZE": "64"},
+     "benchmark.env KV_OFFLOAD_DRAM_SIZE must be a whole number followed by GB, GiB, TB or TiB"),
+    (["dram"], {"KV_OFFLOAD_DRAM_SIZE": "64.5GB"}, "got '64.5GB'"),
+    (["dram"], {"KV_OFFLOAD_DRAM_SIZE": "0GB"}, "got '0GB'"),
+    (["dram"], {"KV_OFFLOAD_DRAM_SIZE": "64gb"}, "got '64gb'"),
+])  # fmt: skip
+def test_offload_points_without_valid_pools_fail_planning(project, tiers, bench_env, message):
+    with pytest.raises(ValueError) as error:
+        check_kv_offload_pools(offload_row(project, tiers, bench_env), project)
+    assert message in str(error.value)
