@@ -14277,4 +14277,4 @@
     - "The prefill and the frontend run the official vllm/vllm-openai:cu134-nightly-aarch64-01fba62-1111d image by digest, unmodified, with TileRT entering the prefill only as the KV connector; the decode is on the CUDA 13.2 runtime image by digest. Decode, prefill KV connector and the decode-front registration run tilert 0.2.2 from PyPI, sha256-checked; srt-slurm pip-installs ai-dynamo 1.7.0 into every container. The recipe needs the srt-slurm role-engines Dynamo patch under runners/srt-slurm/patches/ until the submodule pin includes it upstream."
     - "DSpark with five drafts; acceptance is simulated at the golden AL 3.51 (TILERT_SIMULATE_ACC_LEN). 30-minute warm-up grace."
     - "The existing tilert framework curve (the concurrency-1 TP points and the concurrency 1200, 2000 and 3200 DEP points of dsv41flash-fp4-gb300-tilert-agentic-dspark-tp / -dep) is unchanged: its configs are not modified and none of its points is rerun. The new points are a separate curve because the framework is part of a curve's scope; every point of the new curve comes from this single run."
-  pr-link: XXX
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5521
