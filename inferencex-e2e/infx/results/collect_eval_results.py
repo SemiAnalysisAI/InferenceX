@@ -133,6 +133,32 @@ def collect_eval_rows(root: Path) -> list[dict[str, Any]]:
     return rows
 
 
+def gpqa_rows(root: Path) -> list[list[Any]]:
+    """One GPQA Diamond row per eval set with a ``gpqa_report*.json``."""
+    table = []
+    for d in find_eval_sets(root):
+        reports = sorted(d.glob("gpqa_report*.json"))
+        if not reports:
+            continue
+        meta = load_json(d / "meta_env.json") or {}
+        report = load_json(reports[0]) or {}
+        prefix = meta.get("infmax_model_prefix", "unknown")
+        if report.get("status") == "ok":
+            result = f"{pct(report.get('score'))}{se(report.get('score_stderr'))}"
+        else:
+            result = f"{report.get('status', 'unknown')} ({report.get('reason', 'no reason')})"
+        table.append([
+            prefix,
+            str(meta.get("hw", "unknown")).upper(),
+            str(meta.get("framework", "unknown")).upper(),
+            str(meta.get("precision", "unknown")).upper(),
+            meta.get("spec_decoding", ""),
+            meta.get("conc", ""),
+            result,
+        ])  # fmt: skip
+    return table
+
+
 def main() -> None:
     """Print single-node and multinode eval tables for the results dir in argv and write agg_eval_<exp_name>.json."""
     if len(sys.argv) < 3:
@@ -325,6 +351,11 @@ def main() -> None:
                 print("\n")
             print("### Multi-Node Eval Results\n")
             print(tabulate(table_rows, headers=headers, tablefmt="github"))
+
+        if gpqa := gpqa_rows(root):
+            headers = [model_prefix_header, HARDWARE, FRAMEWORK, PRECISION, SPEC_DECODING, CONC]
+            print("\n\n### GPQA Diamond\n")
+            print(tabulate(gpqa, headers=[*headers, SCORE], tablefmt="github"))
 
     out_path = Path(f"agg_eval_{exp_name}.json")
     with open(out_path, "w") as f:
