@@ -73,6 +73,7 @@ override_tp4_c4_hicache:
     env:
       CONC: '4'
       KV_OFFLOADING: dram
+      KV_OFFLOAD_DRAM_SIZE: '720GB'
 
 override_tp4_c8_hicache:
   roles:
@@ -96,6 +97,7 @@ override_tp4_c8_hicache:
     env:
       CONC: '8'
       KV_OFFLOADING: dram
+      KV_OFFLOAD_DRAM_SIZE: '720GB'
 
 override_tp4_c10_hicache:
   roles:
@@ -119,6 +121,7 @@ override_tp4_c10_hicache:
     env:
       CONC: '10'
       KV_OFFLOADING: dram
+      KV_OFFLOAD_DRAM_SIZE: '720GB'
 
 override_tp4_c12_hicache:
   roles:
@@ -142,6 +145,7 @@ override_tp4_c12_hicache:
     env:
       CONC: '12'
       KV_OFFLOADING: dram
+      KV_OFFLOAD_DRAM_SIZE: '720GB'
 
 override_tp4_c14_hicache:
   roles:
@@ -158,6 +162,7 @@ override_tp4_c14_hicache:
     env:
       CONC: '14'
       KV_OFFLOADING: dram
+      KV_OFFLOAD_DRAM_SIZE: '720GB'
 
 override_tp4_c16_hicache:
   roles:
@@ -174,6 +179,7 @@ override_tp4_c16_hicache:
     env:
       CONC: '16'
       KV_OFFLOADING: dram
+      KV_OFFLOAD_DRAM_SIZE: '720GB'
 
 # DSA DCP rejects HiCache; DCP4 stripes the latent KV across the TP4 ranks instead.
 override_tp4_dcp4_c16:
