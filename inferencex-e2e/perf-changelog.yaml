@@ -14241,3 +14241,14 @@
     - "Add TP2/EP2 concurrency 7, 10, 19, 22, 28, 40 and 64, TP4/EP4 concurrency 5 and TP8/EP8 concurrency 1 points to the existing curve."
     - "Existing points and the lmsysorg/sglang:v1.0.0-cu130 image are unchanged."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5460
+
+- config-keys:
+    - glm5.2-fp4-mi355x-sglang-agentic-mtp
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Move to lmsysorg/sglang-rocm:v1.0.0-rocm720-mi35x-20261209 (digest-pinned). Its sgl-amd-mono serves the GLM-5.2 Quark MXFP4 checkpoint (sgl-amd-mono #126, #123, #110) and takes verify steps of up to 12 rows at TP4 and TP8 (sgl-amd-mono #133 with its follow-ups): MXFP8 activations for the MXFP4 experts, HiCache on the MXFP4 checkpoint, owner-rank TP reduce on long rows. SGLang and AITER are not patched."
+    - "TP4 HiCache at concurrency 4, 8, 10 and 12 moves to EP1 on the monokernel (--enable-amd-monokernel) with MTP 3/1/4 and a prefill hold: --prefill-decode-interval 64 with --prefill-decode-interval-min-bs 2 at concurrency 4, 128 with min-bs 2 at 8 and 10, 128 with min-bs 3 at 12. HiCache (180 GB a rank, write_through) and 2x CONC admission are unchanged. Concurrency 14 and 16 stay on TP4/EP4 with MTP 5/1/6 as a separate search-space entry."
+    - "TP8/EP1 replaces the Gluon target MoE with the monokernel and MTP 3/1/4 at concurrency 1 and 2, and adds concurrency 4 with --prefill-decode-interval 64 and min-bs 2; admission and the decode graph batch are 2x CONC."
+    - "The TP4/EP4 DCP4 arm moves onto a 256 GB a rank write_through host tier, which sgl-project/sglang#45205 lets sit under a DCP decode group, and gains concurrency 32: the arm is now 16, 24, 32, 40 and 48. Concurrency 16 keeps its dense TP4/EP4 HiCache point as well, so both run and the curve takes whichever wins."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5381
