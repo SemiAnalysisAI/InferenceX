@@ -296,11 +296,13 @@ base:
     env:
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: "vllm:"
       AIPERF_HTTP_X_SESSION_ID_FROM_CORRELATION_ID: "true"
+      # Mooncake store: one 160 GiB segment per rank x 64 ranks (32 prefill + 32 decode).
+      KV_OFFLOAD_DRAM_SIZE: '10240GiB'
 
 override_1p1d_dep32:
   # The client runs on the head node (the base placement): a node of its own makes this a 17-node
   # job, more than a GB300 partition offers.
-  roles: &override_1p1d_dep32_roles
+  roles:
     prefill:
       # One DEP32 prefill engine (28 experts per rank) gives each rank room for an 80 GiB KV cache.
       nodes: 8
@@ -395,11 +397,3 @@ override_1p1d_dep32_eval:
         reasoning-parser: kimi_k3
         tool-call-parser: kimi_k3
         enable-auto-tool-choice: true
-
-override_1p1d_dep32_rerun:
-  # override_1p1d_dep32 unchanged, under a new name so an append-only sweep can rerun the c960 point.
-  roles: *override_1p1d_dep32_roles
-  benchmark:
-    env:
-      # Mooncake store: one 160 GiB segment per rank x 64 ranks (32 prefill + 32 decode).
-      KV_OFFLOAD_DRAM_SIZE: '10240GiB'
