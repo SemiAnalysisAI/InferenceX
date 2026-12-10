@@ -8,13 +8,13 @@ base:
     container: {}
     frameworks:
       dynamo: 1.9.0.dev20261210
-      sglang: 0.0.0.dev1+gab61c6361
+      sglang: 0.0.0.dev1+g5c6826e5e
   resources:
     gpu_type: gb300
     gpus_per_node: 4
   slurm:
     time_limit: '4:00:00'
-  # The container image ships ai-dynamo 1.9.0.dev20261210, SGLang ab61c6361, and sgl-nvidia-mega 00a3751db1.
+  # The container image ships ai-dynamo 1.9.0.dev20261210, SGLang 5c6826e5e, and sgl-nvidia-mega 00a3751db1.
   dynamo:
     install: false
   observability:

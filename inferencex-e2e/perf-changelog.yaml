@@ -14275,7 +14275,7 @@
   scenario-type:
     - agentic-coding
   description:
-    - "Pin GLM-5.3-Flash NVFP4 GB300 AgentX to lmsysorg/sglang:dev-glm53-flash-agentx@sha256:d9032b9d115446434646f70295068cd2ebbbcef0790979a12fb6d2e72ef1b075 (SGLang ab61c6361, sgl-nvidia-mega 00a3751db1, ai-dynamo 1.9.0.dev20261210, FlashInfer 0.7.5.post1)."
+    - "Pin GLM-5.3-Flash NVFP4 GB300 AgentX to lmsysorg/sglang:dev-glm53-flash-agentx@sha256:0dd53a4da901e196f9af84923cc7b4464c78670cd05ffa1c948f719be30516d9 (SGLang 5c6826e5e, sgl-nvidia-mega 00a3751db1, ai-dynamo 1.9.0.dev20261210, FlashInfer 0.7.5.post1)."
     - "Enable --enable-nvidia-megakernel and SM103 speculative/host-gap runtime flags across low-latency disaggregated TP2/TP4/TP8 points (1P4+2D8 at concurrency 12 and 24, 1P4+4D4 at 32/48/64, 1P4+4D2 at 48/64) and add 2-node aggregated TP8 concurrency 1 (glm5.3flash-fp4-gb300-dynamo-sglang-agentic-agg-megakernel)."
     - "Enable opt-in SM103 DEP8 fused NVFP4 MoE A2A, NVSwitch multicast DVP collectives, KDA ReplaySSM fold, dual-half EH RMSNorm, and SwapAB CUDA-graph autotuning across 2P2+1D_DEP8 (256), 4P2+1D_DEP8 (384, 512), and 6P2+1D_DEP8 (768, upgraded to K=3), dropping the dominated concurrency 128 point; preserves Pure FP8 KV cache, unquantized BF16 MTP draft, lossless BF16 MoE combine, and default LPM prefill scheduling."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
