@@ -292,13 +292,10 @@ def serve(
 
 
 def _sglang_main() -> None:
-    """Check the assigned device order before importing the engine in the child."""
+    """Serve through SGLang's CLI in the process serve() exec'd with the checked environment."""
 
-    expected = os.environ.get("VGBENCH_GPU_UUIDS")
-    if not expected:
-        raise RuntimeError("VGBENCH_GPU_UUIDS is required for the native SGLang server")
-    if gpu_devices() != expected.split(","):
-        raise RuntimeError("Runtime device UUIDs differ from assigned GPUs")
+    # No device query here: on ROCm 10 images, loading libamdhip64 before SGLang loads
+    # torch and triton aborts the server (LLVM option 'spirv-expand-step' registered twice).
     from sglang.cli.main import main
 
     main()
