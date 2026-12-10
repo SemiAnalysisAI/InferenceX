@@ -1,27 +1,33 @@
-# 视频生成测试工具
+# 视频生成测试工具 [实验性]
 
 [English](README.md) | **中文**
 
-本目录是 `video-generation` 基准场景的客户端与服务端：MiniMax-H3 由一个
-diffusion 引擎在单节点上提供服务，选定的冻结 YAML 工作负载按每个配置的并发度发送，每段生成的视频都会被解码并校验，每个单元的
-测量窗口会发布给 srt-slurm 的原生 GPU 功耗遥测。
+本目录是 `video-generation` 基准场景的客户端与服务端。每个任务中：
 
-调度与结果由 InferenceX 负责。`inferencex-e2e/configs/nvidia-master.yaml`
-与 `amd-master.yaml` 声明部署（`h3-bf16-<sku>-<engine>-video`），`infx.matrix` 根据
-`perf-changelog.yaml` 生成计划，`run-sweep.yml` 通过 `benchmark-tmpl.yml`
-运行 `video` 桶，`python -m infx.launch run` 走 `srt-video` 路径：
-`benchmarks/single_node/srt-slurm-recipes/h3/` 下的 SKU 配方通过
-`python3 -m infx.bench video serve` 把引擎作为 generic service 启动，
-并以 `benchmark.type: custom` 运行 `python3 -m infx.bench video client`。
-本目录以 `/video-package` 挂载进任务。H100、H200、B200 与 MI355X 选用
-`h3-v2.yaml/release-v2`，在 C1 测量 20 个不同 prompt。Wan2.2 部署选用
-`wan22-v2.yaml/release-v1`，以 1280×720 运行同一组 prompt 和 seed。
-产物身份、复用校验与合并后发布见
+- 一个 diffusion 引擎在单节点上为模型（MiniMax-H3 或 Wan2.2）提供服务；
+- 选定的冻结 YAML 工作负载按部署 `conc-list` 中的每个并发度发送（当前所有部署均为 C1）；
+- 每段生成的视频都会被解码并校验；
+- 每个单元的测量窗口会发布给 srt-slurm 的原生 GPU 功耗遥测。
+
+本目录以 `/video-package` 挂载进任务。产物身份、复用校验与合并后发布见
 [原生视频交付](../inferencex-e2e/docs/video-generation.md)。
+
+## 调度
+
+调度与结果由 InferenceX 负责：
+
+1. `inferencex-e2e/configs/nvidia-master.yaml` 与 `amd-master.yaml` 声明部署
+   （`<model>-<precision>-<sku>-<engine>-video`）。
+2. `infx.matrix` 根据 `perf-changelog.yaml` 生成计划。
+3. `run-sweep.yml` 通过 `benchmark-tmpl.yml` 运行 `video` 桶。
+4. `python -m infx.launch run` 走 `srt-video` 路径。
+5. `benchmarks/single_node/srt-slurm-recipes/h3/` 或 `wan22/` 下的 SKU 配方通过
+   `python3 -m infx.bench video serve` 把引擎作为 generic service 启动。
+6. 配方以 `benchmark.type: custom` 运行 `python3 -m infx.bench video client`。
 
 ## 入口
 
-原生入口 `python3 -m infx.bench video` 直接调用 `evaluator.srt_selected`。
+原生入口 `python3 -m infx.bench video` 调用 `evaluator.srt_selected`。
 两个动作都会先加载 `specs/` 中选定的 spec 与集合，并核对其 `plan_sha256`
 与绑定值一致。
 
@@ -34,44 +40,69 @@ diffusion 引擎在单节点上提供服务，选定的冻结 YAML 工作负载�
 其功耗校验边车与服务端记录合并为仪表盘摄入的
 `h3-results-<run>-<attempt>-<recipe-fingerprint>` 包。
 
+## 工作负载
+
 `specs/video_spec.py` 加载 YAML 工作负载、校验并对选定计划做哈希；
 `infx.srt_slurm.video` 在绑定测试点时导入它。
 
-离线 Diffusers 参考媒体使用[固定依赖与生成命令](reference/README.md)。
-参考生成与服务延迟测试分开，跨引擎质量仍为未评估。
+- A100、H100、H200、B200 与 MI355X 选用 `h3-v2.yaml/release-v2`：在 C1 测量 20 个
+  不同 prompt。
+- Wan2.2 部署选用 `wan22-v2.yaml/release-v1`：以 1280×720 运行同一组 prompt
+  和 seed。
 
-[`specs/h3-v2.yaml`](specs/h3-v2.yaml) 提供独立的 H3 5 秒、20 个不同
-prompt 合同，集合选择器为 `release-v1` 和 `release-v2`；`release-v2` 是与
-`wan22-v2.yaml` 共用的长 prompt 集合。两者都使用 49 次去噪更新，预期输出
-124 帧，warmup prompt 与测量集不重叠。runner 按引擎发送显式 H.264 参数，
-并把编码策略计入计划哈希。媒体解码验证可观察的流属性，并从 x264 的 SEI
-头读取 CRF 和 preset 固定的参数加以核对。计划只能使用这项检查能核对的
-preset。实际编码器实现和跨引擎质量仍需单独证据。
+[`specs/h3-v2.yaml`](specs/h3-v2.yaml) 提供独立的 H3 5 秒、20 个不同 prompt
+合同，集合选择器为 `release-v1` 和 `release-v2`：
+
+- `release-v2` 是与 `wan22-v2.yaml` 共用的长 prompt 集合。
+- 两者都使用 49 次去噪更新，预期输出 124 帧，warmup prompt 与测量集不重叠。
+- runner 按引擎发送显式 H.264 参数，并把编码策略计入计划哈希。
+- 媒体解码验证可观察的流属性，并从 x264 的 SEI 头读取 CRF 和 preset 固定的
+  参数加以核对。
+- 计划只能使用这项检查能核对的 preset。实际编码器实现仍需单独证据。
 
 ## 参考 PSNR
 
 [Video Quality](../.github/workflows/video-quality.yml) 在 Run Sweep 结束后，
-以 Diffusers 参考视频为基准，为每段测量视频计算 PSNR。它在 GitHub 托管的
-runner 上运行 main 分支的代码，sweep 的 `h3-results-*` 产物只作为数据读取。
-[`reference/h3-v2.json`](reference/h3-v2.json) 记录参考视频所在的 release、
-生成参数与实现身份，以及每个 case 的 prompt、seed、MP4 的 SHA256 和字节数。
-任务先下载 release 资源，哈希与描述文件不一致的资源直接拒绝，然后运行：
+以 Diffusers 参考视频为基准，为每段测量视频计算 PSNR。参考视频按
+[固定依赖与生成命令](reference/README.md)离线生成，与服务延迟测试分开。该任务在
+GitHub 托管的 runner 上运行 main 分支的代码，sweep 的 `h3-results-*` 产物只作为
+数据读取。
+
+每个[描述文件](reference/README.md#descriptors)对应一个工作负载，即一个 spec 与
+一个 set，并记录：
+
+- 参考视频所在的 release、生成参数与实现身份；
+- 每个 case 的 prompt、seed、MP4 的 SHA256 和字节数；
+- Wan2.2 的描述文件还在 `hardware` 中列出同一 GPU 系列的 runner SKU，该系列
+  共用其参考视频的初始噪声。
+
+任务为每个描述文件下载 release 资源，哈希与描述文件不一致的资源直接拒绝，然后运行：
 
 ```bash
 python -m evaluator.cli score-quality <artifact-id>=<bundle.zip|dir> ... \
-  --descriptor reference/h3-v2.json --references <release-mp4-dir> \
+  --descriptor reference/<descriptor>.json --references <release-mp4-dir> \
   --run-id <run> --source-revision <git-sha> --output <new-dir>
 ```
 
-只有记录的 prompt、seed、模型与生成参数都与描述文件一致时才评分，随后由
-`compare_media` 比较全部解码帧。其余视频列在 `unscored` 中并注明原因：
-`invalid_candidate`、`checksum_mismatch`、`no_reference`，或 `settings_mismatch`
-及不一致的字段。描述文件只覆盖 `h3-v2.yaml` 的 `release-v1`，因此 `release-v2`
-与 Wan2.2 的视频都会标为 `no_reference`。无法读取的 bundle 列在 `unreadable` 中，其余 bundle 照常评分。
-每个部署只取不晚于该 attempt 的最新 bundle。`h3-quality-<run>-<attempt>` 产物包含 `quality.json`、描述文件
-副本和 `SHA256SUMS`。PSNR 只衡量相对单一参考实现的技术保真度，因此
-`quality_status` 仍为 `unjudged`。如需为较早的运行补算，按其 `run_id` 与
-`run_attempt` 手动触发该 workflow。
+描述文件只为同时满足以下两个条件的 bundle 评分：
+
+- bundle 密封 manifest 中的计划哈希等于描述文件 spec 与 set 的计划哈希；
+- 若描述文件列出 `hardware`，该 manifest 中的 runner 名以其中某个 SKU 开头。
+
+其余 bundle 留给各自的描述文件。manifest 无法校验或读取的 bundle 没有已知的
+workload，因此每个描述文件都会把它列在 `unreadable` 中。在评分的 bundle 内：
+
+- 只有视频记录的 prompt、seed、模型与生成参数都与描述文件一致时才评分，随后由
+  `compare_media` 比较全部解码帧。
+- 其余视频列在 `unscored` 中并注明原因：`invalid_candidate`、
+  `checksum_mismatch`、`no_reference`，或 `settings_mismatch` 及不一致的字段。
+- 无法读取的 bundle 列在 `unreadable` 中，其余 bundle 照常评分。
+- 每个部署只取不晚于该 attempt 的最新 bundle。
+
+每个描述文件的 `<artifact>-<run>-<attempt>` 产物包含 `quality.json`、描述文件
+副本和 `SHA256SUMS`，只在列出了 bundle 时上传。PSNR 只衡量相对单一参考实现的
+技术保真度，不代表跨引擎质量，因此 `quality_status` 仍为 `unjudged`。如需为较早
+的运行补算，按其 `run_id` 与 `run_attempt` 手动触发该 workflow。
 
 仪表板上的[质量指南](https://inferencex.semianalysis.com/zh/vgx/quality)说明如何用这些分数
 评估有损加速，并按 GPU 展示一次已发布运行中每段视频的 PSNR。

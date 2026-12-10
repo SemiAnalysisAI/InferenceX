@@ -10,7 +10,7 @@ def process_docs(
 ) -> datasets.Dataset:
     """Return dataset repeated n_repeats times with answers shuffled into A to D by seed.
 
-    Each row gets its correct letter in answer and its repeat index in repeat_id.
+    Questions and options are stripped. Each row gets its correct letter in answer and its repeat index in repeat_id.
     """
     rng = random.Random(seed)  # noqa: S311
     docs = list(dataset)
@@ -19,10 +19,13 @@ def process_docs(
     for r in range(n_repeats):
         for doc in docs:
             base_choices = [
-                doc["Correct Answer"],
-                doc["Incorrect Answer 1"],
-                doc["Incorrect Answer 2"],
-                doc["Incorrect Answer 3"],
+                doc[key].strip()
+                for key in (
+                    "Correct Answer",
+                    "Incorrect Answer 1",
+                    "Incorrect Answer 2",
+                    "Incorrect Answer 3",
+                )
             ]
             perm = rng.sample(range(4), 4)
 
@@ -30,6 +33,7 @@ def process_docs(
             correct_letter = LETTERS[perm.index(0)]
 
             new_doc = dict(doc)
+            new_doc["Question"] = doc["Question"].strip()
             new_doc["A"], new_doc["B"], new_doc["C"], new_doc["D"] = new_choices
             new_doc["answer"] = correct_letter
             new_doc["repeat_id"] = r
