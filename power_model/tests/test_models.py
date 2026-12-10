@@ -190,6 +190,21 @@ def test_pue_preset_replaces_the_cooling_mode_pue_and_leaves_it_power_unchanged(
     assert PowerEstimate.model_validate(stored) == default
 
 
+@pytest.mark.parametrize("model", ["oss", "example"])
+def test_a_system_keeps_its_own_cooling_profile_until_a_pue_preset_is_chosen(model):
+    class SitePue(CoolingProfile):
+        @property
+        def pue(self) -> float:
+            return 1.2
+
+    class SiteHopper(HopperHGXSystemChassis):
+        default_cooling = SitePue(mode="air")
+
+    assert create_power_model(model=model, system=SiteHopper).estimate_breakdown(400).pue == 1.2
+    chosen = create_power_model(model=model, system=SiteHopper, pue_preset="uptime-2025-average")
+    assert chosen.estimate_breakdown(400).pue == 1.54
+
+
 def test_hgx_complete_power_and_serializable_provenance():
     model = advanced()
     result = model.estimate_breakdown(125)

@@ -2,7 +2,7 @@
 """Public construction of a power model from scenario inputs."""
 
 from power_model.base import PowerModel, WorkloadState
-from power_model.cooling import CoolingProfile, PuePresetId
+from power_model.cooling import PuePresetId, with_pue_preset
 from power_model.models.advanced.model import OSSAllinPowerModel
 from power_model.models.advanced.systems.base import GPUSystem
 from power_model.models.advanced.systems.catalog import get_system_class
@@ -31,7 +31,7 @@ def create_power_model(
     system_class = get_system_class(system)
     if selected == "example":
         return ExamplePowerModel(
-            cooling=CoolingProfile(mode=system_class.default_cooling.mode, pue_preset=pue_preset),
+            cooling=with_pue_preset(system_class.default_cooling, pue_preset),
             workload_state=workload_state,
             using_scale_out=using_scale_out,
         )

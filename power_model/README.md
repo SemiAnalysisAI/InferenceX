@@ -34,7 +34,7 @@ python -m power_model --gpu-level-power-per-gpu=400 --system=h100 \
 | `--pue-preset` | Facility PUE from the [presets](#facility-pue-presets), applied whatever the system's cooling; by default the system's cooling decides |
 | `--systems` | OSS model quantity of the selected chassis or rack; default 1 |
 | `--power-breakdown-per-chassis` | OSS model nested BoM for one chassis or rack, followed by cluster totals |
-| `--help` | List options, systems, and models |
+| `--help` | List options, systems, models, and PUE presets |
 
 ### Measured Grace socket
 
@@ -78,7 +78,7 @@ Facility power is IT power times PUE. With no preset, the PUE follows the system
 | `uptime-2025-average` | 1.54 | Measured |
 
 - `liquid-default` and `air-default` are the model's defaults for liquid-cooled and air-cooled systems. Neither value has a public source.
-- `openai-2026-implied` comes from [Inference Water and Energy Use](https://cdn.openai.com/pdf/inference-energy-and-water-use.pdf) (OpenAI, December 2026). Its mean ChatGPT or Codex query in July 2026 used 2.9 Wh, of which 2.5 Wh was IT energy, and 2.9 ÷ 2.5 = 1.16. The paper states no PUE, and both figures are rounded, so the ratio lies between 1.12 and 1.20.
+- `openai-2026-implied` comes from [Inference Water and Energy Use](https://cdn.openai.com/pdf/inference-energy-and-water-use.pdf) (OpenAI, December 2026). Its mean ChatGPT or Codex query in July 2026 used 2.9 Wh, of which 2.5 Wh was IT energy, and 2.9 ÷ 2.5 = 1.16. The paper states no PUE, and both figures are rounded, so the ratio lies between 1.118 and 1.204.
 - `uptime-2025-average` is the weighted average annual PUE that 681 respondents reported in the [Uptime Institute Global Data Center Survey 2025](https://datacenter.uptimeinstitute.com/rs/711-RIA-145/images/2025.Annual.Survey.Report.pdf). It is an industry-wide figure, not one for AI sites.
 
 Each evidence label says how the value was obtained:

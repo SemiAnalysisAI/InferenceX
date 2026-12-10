@@ -90,3 +90,10 @@ class CoolingProfile(BaseModel):
     @property
     def pue(self) -> float:
         return PUE_PRESETS[self.pue_preset or DEFAULT_PUE_PRESET[self.mode]].pue
+
+
+def with_pue_preset(cooling: CoolingProfile, pue_preset: PuePresetId | None) -> CoolingProfile:
+    """A chosen preset replaces the profile's PUE and keeps its mode; None keeps the profile."""
+    if pue_preset is None:
+        return cooling
+    return CoolingProfile(mode=cooling.mode, pue_preset=pue_preset)
