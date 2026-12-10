@@ -1,0 +1,788 @@
+diff --git a/docs/power-telemetry.md b/docs/power-telemetry.md
+index a78f2940..16e61505 100644
+--- a/docs/power-telemetry.md
++++ b/docs/power-telemetry.md
+@@ -159,6 +159,39 @@ The artifact layout is identical for every exporter. `manifest.json` records
+ `source_metric`, `power_scope`, `utilization_metrics` and `temperature_metric`, so a consumer can tell
+ the measurement boundaries apart without the config.
+ 
++### Extra metrics and labels
++
++Beside the power samples the collector keeps further per-GPU series and labels
++of the same exporter in `extra-metrics.csv`, as served. A `kind: dcgm` block
++keeps DCGM's energy counter, configured and enforced power limits, power and
++thermal violation counters, and driver and VBIOS version labels (see
++`DCGM_EXTRA_METRICS` and `DCGM_EXTRA_LABELS` in
++[`contract.py`](https://github.com/NVIDIA/srt-slurm/blob/main/src/srtctl/core/power/contract.py)).
++A `kind: custom` block keeps none. Either kind can name its own, and empty
++lists turn the file off:
++
++```yaml
++# srtslurm.yaml
++default_gpu_exporter:
++  container_image: "nvcr.io#nvidia/k8s/dcgm-exporter:3.3.9-3.6.1-ubuntu22.04"
++  port: 9401
++  gpu_extra_metrics: [DCGM_FI_DEV_TOTAL_ENERGY_CONSUMPTION, DCGM_FI_DEV_POWER_MGMT_LIMIT]
++  gpu_extra_labels: [DCGM_FI_DRIVER_VERSION]
++```
++
++The file has the key columns
++`schema_version,timestamp_unix,scrape_seq,hostname,gpu_index,gpu_uuid`, then one
++column per metric name, then one per label name. Each row belongs to the
++`samples.csv` row with the same `(scrape_seq, hostname, gpu_index)` and carries
++its timestamp. Labels are read from the GPU's power sample. A metric the
++exporter does not serve, serves twice for one GPU, or serves as a non-finite
++value leaves an empty cell.
++
++The file is outside the publication contract. It never changes `samples.csv`,
++`manifest.json`, readiness, a reason code or the exit code, and a failed write
++ends the file without failing the run. The exporter must be configured to
++serve the named series; the collector does not change the exporter's field list.
++
+ ### Example: a `kind: custom` exporter
+ 
+ Any Prometheus exporter that reports per-GPU power can be used. This example
+@@ -209,6 +242,7 @@ For any `kind: custom` exporter:
+ <log_dir>/<storage_subdir>/
+ ├── manifest.json
+ ├── samples.csv
++├── extra-metrics.csv   # unless the exporter block keeps no extra metrics or labels
+ └── windows/
+     └── <benchmark-result-stem>.json
+ ```
+diff --git a/docs/schema-reference.md b/docs/schema-reference.md
+index 212089ef..a8670778 100644
+--- a/docs/schema-reference.md
++++ b/docs/schema-reference.md
+@@ -502,6 +502,8 @@ Configuration for a metrics exporter deployed on worker nodes.
+ | `kind` | one of `'dcgm'`, `'custom'` | `'dcgm'` | GPU exporter kind: `dcgm` (built-in DCGM command, labels, metrics and tachometer scrape) or `custom` (any other exporter; set `command`, `gpu_labels` and `gpu_metrics`, and tachometer keeps its rows as served). |
+ | `gpu_labels` | [GpuLabelsConfig](#gpulabelsconfig) \| None | `None` | GPU power telemetry: labels identifying a GPU in the scrape; unset means DCGM (`gpu`, `UUID`). |
+ | `gpu_metrics` | [GpuMetricsConfig](#gpumetricsconfig) \| None | `None` | GPU power telemetry: per-GPU metrics to record; unset means DCGM. |
++| `gpu_extra_metrics` | list[str] \| None | `None` | GPU power telemetry: further per-GPU Prometheus metric names to copy as served into `extra-metrics.csv` beside `samples.csv`; unset means DCGM's energy counter, power limits and violation counters for `kind: dcgm`, none for `kind: custom`. A metric the exporter does not serve leaves an empty cell. |
++| `gpu_extra_labels` | list[str] \| None | `None` | GPU power telemetry: labels of the power metric's samples to copy into `extra-metrics.csv`; unset means DCGM's driver and VBIOS version labels for `kind: dcgm`, none for `kind: custom`. |
+ 
+ ### CpuPowerExporterConfig
+ 
+diff --git a/docs/schema/cluster.schema.json b/docs/schema/cluster.schema.json
+index 89f12303..409cab10 100644
+--- a/docs/schema/cluster.schema.json
++++ b/docs/schema/cluster.schema.json
+@@ -890,6 +890,36 @@
+           ],
+           "description": "GPU power telemetry: per-GPU metrics to record; unset means DCGM.",
+           "default": null
++        },
++        "gpu_extra_metrics": {
++          "anyOf": [
++            {
++              "type": "array",
++              "items": {
++                "type": "string"
++              }
++            },
++            {
++              "type": "null"
++            }
++          ],
++          "description": "GPU power telemetry: further per-GPU Prometheus metric names to copy as served into `extra-metrics.csv` beside `samples.csv`; unset means DCGM's energy counter, power limits and violation counters for `kind: dcgm`, none for `kind: custom`. A metric the exporter does not serve leaves an empty cell.",
++          "default": null
++        },
++        "gpu_extra_labels": {
++          "anyOf": [
++            {
++              "type": "array",
++              "items": {
++                "type": "string"
++              }
++            },
++            {
++              "type": "null"
++            }
++          ],
++          "description": "GPU power telemetry: labels of the power metric's samples to copy into `extra-metrics.csv`; unset means DCGM's driver and VBIOS version labels for `kind: dcgm`, none for `kind: custom`.",
++          "default": null
+         }
+       },
+       "description": "Configuration for a metrics exporter deployed on worker nodes.",
+diff --git a/docs/schema/recipe.schema.json b/docs/schema/recipe.schema.json
+index 20bc330b..0b16d890 100644
+--- a/docs/schema/recipe.schema.json
++++ b/docs/schema/recipe.schema.json
+@@ -4048,6 +4048,36 @@
+           ],
+           "description": "GPU power telemetry: per-GPU metrics to record; unset means DCGM.",
+           "default": null
++        },
++        "gpu_extra_metrics": {
++          "anyOf": [
++            {
++              "type": "array",
++              "items": {
++                "type": "string"
++              }
++            },
++            {
++              "type": "null"
++            }
++          ],
++          "description": "GPU power telemetry: further per-GPU Prometheus metric names to copy as served into `extra-metrics.csv` beside `samples.csv`; unset means DCGM's energy counter, power limits and violation counters for `kind: dcgm`, none for `kind: custom`. A metric the exporter does not serve leaves an empty cell.",
++          "default": null
++        },
++        "gpu_extra_labels": {
++          "anyOf": [
++            {
++              "type": "array",
++              "items": {
++                "type": "string"
++              }
++            },
++            {
++              "type": "null"
++            }
++          ],
++          "description": "GPU power telemetry: labels of the power metric's samples to copy into `extra-metrics.csv`; unset means DCGM's driver and VBIOS version labels for `kind: dcgm`, none for `kind: custom`.",
++          "default": null
+         }
+       },
+       "description": "Configuration for a metrics exporter deployed on worker nodes.",
+diff --git a/src/srtctl/core/power/contract.py b/src/srtctl/core/power/contract.py
+index c87663c6..23c52789 100644
+--- a/src/srtctl/core/power/contract.py
++++ b/src/srtctl/core/power/contract.py
+@@ -60,6 +60,30 @@ UTILIZATION_METRICS: tuple[UtilizationMetric, ...] = (
+ MANIFEST_FILENAME = "manifest.json"
+ SAMPLES_FILENAME = "samples.csv"
+ WINDOWS_DIRNAME = "windows"
++# Optional and outside the publication contract: written only when the exporter
++# mapping names extra metrics or labels. Its header is these key columns, then
++# the mapping's extra metric names, then its extra label names.
++EXTRA_METRICS_FILENAME = "extra-metrics.csv"
++EXTRA_METRICS_SCHEMA_VERSION = 1
++EXTRA_METRICS_KEY_COLUMNS = (
++    "schema_version",
++    "timestamp_unix",
++    "scrape_seq",
++    "hostname",
++    "gpu_index",
++    "gpu_uuid",
++)
++# What a `kind: dcgm` exporter block keeps there unless it names its own: the energy
++# counter (mJ), the configured and enforced power limits (W), the power and thermal
++# violation counters, and the driver and VBIOS version labels.
++DCGM_EXTRA_METRICS = (
++    "DCGM_FI_DEV_TOTAL_ENERGY_CONSUMPTION",
++    "DCGM_FI_DEV_POWER_MGMT_LIMIT",
++    "DCGM_FI_DEV_ENFORCED_POWER_LIMIT",
++    "DCGM_FI_DEV_POWER_VIOLATION",
++    "DCGM_FI_DEV_THERMAL_VIOLATION",
++)
++DCGM_EXTRA_LABELS = ("DCGM_FI_DRIVER_VERSION", "DCGM_FI_DEV_VBIOS_VERSION")
+ 
+ SAMPLES_HEADER_V1 = (
+     "schema_version",
+diff --git a/src/srtctl/core/power/mapping.py b/src/srtctl/core/power/mapping.py
+index b314764c..85007442 100644
+--- a/src/srtctl/core/power/mapping.py
++++ b/src/srtctl/core/power/mapping.py
+@@ -17,6 +17,8 @@ from __future__ import annotations
+ from dataclasses import dataclass
+ 
+ from srtctl.core.power.contract import (
++    DCGM_EXTRA_LABELS,
++    DCGM_EXTRA_METRICS,
+     POWER_METRIC,
+     POWER_SCOPE,
+     TEMPERATURE_METRIC,
+@@ -42,6 +44,9 @@ class PowerMetricMapping:
+     with ``mig_instance_unsupported``. ``utilization_metrics`` fill contract
+     columns with the contract's unit and range. ``temperature_metric``, when
+     set, fills the optional ``temperature_c`` column in Celsius.
++    ``extra_metrics`` and ``extra_labels`` name further per-GPU series and
++    labels to copy verbatim into ``extra-metrics.csv``; they never reach
++    ``samples.csv`` or the manifest.
+     """
+ 
+     power_metric: str
+@@ -51,6 +56,8 @@ class PowerMetricMapping:
+     utilization_metrics: tuple[UtilizationMetric, ...] = ()
+     instance_labels: tuple[str, ...] = ()
+     temperature_metric: str | None = None
++    extra_metrics: tuple[str, ...] = ()
++    extra_labels: tuple[str, ...] = ()
+ 
+ 
+ DCGM_POWER_MAPPING = PowerMetricMapping(
+@@ -61,6 +68,8 @@ DCGM_POWER_MAPPING = PowerMetricMapping(
+     utilization_metrics=UTILIZATION_METRICS,
+     instance_labels=("GPU_I_ID", "GPU_I_PROFILE"),
+     temperature_metric=TEMPERATURE_METRIC,
++    extra_metrics=DCGM_EXTRA_METRICS,
++    extra_labels=DCGM_EXTRA_LABELS,
+ )
+ 
+ 
+diff --git a/src/srtctl/core/power/parser.py b/src/srtctl/core/power/parser.py
+index ab407eee..72a56974 100644
+--- a/src/srtctl/core/power/parser.py
++++ b/src/srtctl/core/power/parser.py
+@@ -6,6 +6,8 @@
+ The mapping's power metric is mandatory and decides which GPUs produce a
+ reading. The mapping's temperature and utilization metrics are optional riders: they attach to a
+ GPU's power reading when present and valid, and are dropped silently otherwise.
++The mapping's extra metrics and labels are collected in a separate pass that
++cannot change a reading or a reason code.
+ Device identity comes from the mapping's index and identity labels; any
+ exporter hostname label is deliberately ignored because the collector already
+ knows which allocated node it polled. Samples carrying one of the mapping's
+@@ -14,14 +16,22 @@ instance labels (MIG instances, partitions) are unsupported and dropped.
+ 
+ from __future__ import annotations
+ 
++import logging
+ import math
+-from dataclasses import dataclass
++from collections.abc import Iterable
++from dataclasses import dataclass, field
+ 
++from prometheus_client.metrics_core import Metric
+ from prometheus_client.parser import text_string_to_metric_families
+ 
+ from srtctl.core.power.contract import Reason, dedupe, is_valid_temperature_c
+ from srtctl.core.power.mapping import DCGM_POWER_MAPPING, PowerMetricMapping
+ 
++logger = logging.getLogger(__name__)
++
++# One GPU's extra cells: a value per ``mapping.extra_metrics``, then one per ``mapping.extra_labels``.
++ExtraCells = tuple[float | str | None, ...]
++
+ 
+ @dataclass(frozen=True)
+ class PowerReading:
+@@ -41,6 +51,8 @@ class ParsedScrape:
+ 
+     readings: tuple[PowerReading, ...] = ()
+     reason_codes: tuple[str, ...] = ()
++    # Keyed by (gpu_index, gpu_uuid); empty unless the mapping names extra metrics or labels.
++    extras: dict[tuple[int, str], ExtraCells] = field(default_factory=dict)
+ 
+ 
+ def parse_power_scrape(text: str, mapping: PowerMetricMapping = DCGM_POWER_MAPPING) -> ParsedScrape:
+@@ -107,7 +119,61 @@ def parse_power_scrape(text: str, mapping: PowerMetricMapping = DCGM_POWER_MAPPI
+         readings.append(
+             PowerReading(gpu_index=gpu_index, gpu_uuid=gpu_uuid, power_w=power_w, temperature_c=temperature, **extras)
+         )
+-    return ParsedScrape(readings=tuple(readings), reason_codes=dedupe(reasons))
++    return ParsedScrape(
++        readings=tuple(readings),
++        reason_codes=dedupe(reasons),
++        extras=_collect_extras(families, mapping),
++    )
++
++
++def _collect_extras(families: Iterable[Metric], mapping: PowerMetricMapping) -> dict[tuple[int, str], ExtraCells]:
++    """Copy the mapping's extra metrics and labels per GPU; any failure yields no extras.
++
++    A metric cell is empty when its series is absent, non-finite, or repeated for
++    that GPU. Label cells come from the GPU's power sample.
++    """
++    if not (mapping.extra_metrics or mapping.extra_labels):
++        return {}
++    columns = {name: column for column, name in enumerate(mapping.extra_metrics)}
++    width = len(mapping.extra_metrics) + len(mapping.extra_labels)
++    cells: dict[tuple[int, str], list[float | str | None]] = {}
++    seen: set[tuple[tuple[int, str], int]] = set()
++    repeated: set[tuple[tuple[int, str], int]] = set()
++    try:
++        for family in families:
++            for sample in family.samples:
++                served = sample.name
++                if served not in columns and family.type == "counter":
++                    # prometheus_client appends `_total` to a counter served without it.
++                    served = served.removesuffix("_total")
++                column = columns.get(served)
++                is_power = sample.name == mapping.power_metric
++                if column is None and not is_power:
++                    continue
++                if any(sample.labels.get(label) for label in mapping.instance_labels):
++                    continue
++                gpu_index = _parse_index(sample.labels.get(mapping.gpu_index_label))
++                gpu_uuid = (sample.labels.get(mapping.gpu_identity_label) or "").strip()
++                if gpu_index is None or not gpu_uuid:
++                    continue
++                key = (gpu_index, gpu_uuid)
++                row = cells.setdefault(key, [None] * width)
++                if column is not None:
++                    if (key, column) in seen:
++                        repeated.add((key, column))
++                    elif math.isfinite(sample.value):
++                        row[column] = sample.value
++                    seen.add((key, column))
++                if is_power:
++                    for offset, label in enumerate(mapping.extra_labels, start=len(mapping.extra_metrics)):
++                        row[offset] = sample.labels.get(label) or None
++        for key, column in repeated:
++            cells[key][column] = None
++    except Exception:
++        # Extras are optional: whatever goes wrong here must not fail a power scrape.
++        logger.debug("Extra GPU metrics dropped for one scrape", exc_info=True)
++        return {}
++    return {key: tuple(row) for key, row in cells.items()}
+ 
+ 
+ def _collect_power(
+diff --git a/src/srtctl/core/power/samples.py b/src/srtctl/core/power/samples.py
+index bcd28b47..97f9d1ce 100644
+--- a/src/srtctl/core/power/samples.py
++++ b/src/srtctl/core/power/samples.py
+@@ -18,6 +18,7 @@ from pathlib import Path
+ from typing import Any, TextIO
+ 
+ from srtctl.core.power.contract import (
++    EXTRA_METRICS_SCHEMA_VERSION,
+     SAMPLES_HEADER,
+     SAMPLES_HEADER_V1,
+     SAMPLES_HEADER_V2,
+@@ -73,6 +74,25 @@ def _optional_cell(value: float | None) -> str:
+     return "" if value is None else repr(value)
+ 
+ 
++@dataclass(frozen=True)
++class ExtraMetricsRow:
++    """One GPU's extra metric and label cells for one scrape, keyed like its ``SampleRow``."""
++
++    sample: SampleRow
++    cells: tuple[float | str | None, ...]
++
++    def to_csv(self) -> list[Any]:
++        return [
++            EXTRA_METRICS_SCHEMA_VERSION,
++            repr(self.sample.timestamp_unix),
++            self.sample.scrape_seq,
++            self.sample.hostname,
++            self.sample.gpu_index,
++            self.sample.gpu_uuid,
++            *(cell if isinstance(cell, str) else _optional_cell(cell) for cell in self.cells),
++        ]
++
++
+ @dataclass(frozen=True)
+ class ObservedDevice:
+     """A device as it actually appeared in the persisted samples."""
+@@ -99,16 +119,16 @@ class ObservedDevice:
+ 
+ 
+ class SampleWriter:
+-    """Append-only ``samples.csv`` writer owned by the collector thread."""
++    """Append-only CSV writer owned by the collector thread: ``samples.csv`` unless given another header."""
+ 
+-    def __init__(self, path: Path):
++    def __init__(self, path: Path, header: Sequence[str] = SAMPLES_HEADER):
+         path.parent.mkdir(parents=True, exist_ok=True)
+         self.path = path
+         self.row_count = 0
+         handle = open(path, "w", newline="", encoding="utf-8")  # noqa: SIM115
+         try:
+             writer = csv.writer(handle)
+-            writer.writerow(SAMPLES_HEADER)
++            writer.writerow(header)
+             handle.flush()
+         except BaseException:
+             handle.close()
+@@ -120,7 +140,7 @@ class SampleWriter:
+     def closed(self) -> bool:
+         return self._handle is None
+ 
+-    def append(self, rows: Iterable[SampleRow]) -> None:
++    def append(self, rows: Iterable[SampleRow | ExtraMetricsRow]) -> None:
+         if self._handle is None:
+             raise ValueError("samples.csv writer is closed")
+         for row in rows:
+diff --git a/src/srtctl/core/power/session.py b/src/srtctl/core/power/session.py
+index d3428e52..607318ff 100644
+--- a/src/srtctl/core/power/session.py
++++ b/src/srtctl/core/power/session.py
+@@ -17,7 +17,7 @@ import queue
+ import threading
+ import time
+ from collections.abc import Callable, Sequence
+-from dataclasses import dataclass
++from dataclasses import dataclass, field
+ from pathlib import Path
+ from typing import Any
+ 
+@@ -25,6 +25,8 @@ import requests
+ 
+ from srtctl.core.power.contract import (
+     COLLECT_CYCLE_TIMEOUT_GRACE_SECONDS,
++    EXTRA_METRICS_FILENAME,
++    EXTRA_METRICS_KEY_COLUMNS,
+     FATAL_LIFECYCLE_REASONS,
+     MANIFEST_FILENAME,
+     OPERATIONAL_FAILURE_REASONS,
+@@ -49,7 +51,13 @@ from srtctl.core.power.manifest import (
+ )
+ from srtctl.core.power.mapping import DCGM_POWER_MAPPING, PowerMetricMapping
+ from srtctl.core.power.parser import parse_power_scrape
+-from srtctl.core.power.samples import SampleRow, SampleWriter, derive_observed_devices, read_samples
++from srtctl.core.power.samples import (
++    ExtraMetricsRow,
++    SampleRow,
++    SampleWriter,
++    derive_observed_devices,
++    read_samples,
++)
+ from srtctl.core.power.topology import ExpectedDevice, validate_devices
+ from srtctl.core.power.windows import convert_running_windows, validate_expected_windows
+ from srtctl.core.processes import ManagedProcess
+@@ -111,6 +119,7 @@ class _EndpointResult:
+     duration_seconds: float | None
+     timing: dict[str, Any] | None = None
+     started_monotonic: float | None = None
++    extra_rows: list[ExtraMetricsRow] = field(default_factory=list)
+ 
+ 
+ class PowerTelemetrySession:
+@@ -139,6 +148,7 @@ class PowerTelemetrySession:
+         self._ready_at_monotonic: float | None = None
+         self._thread: threading.Thread | None = None
+         self._writer: SampleWriter | None = None
++        self._extra_writer: SampleWriter | None = None
+         self._diagnostics: ScrapeDiagnostics | None = None
+         self._exporters: list[ManagedProcess] = []
+ 
+@@ -200,9 +210,42 @@ class PowerTelemetrySession:
+         """Create the exact CSV header and the ``starting`` manifest."""
+         self.windows_dir.mkdir(parents=True, exist_ok=True)
+         self._writer = SampleWriter(self.samples_path)
++        self._extra_writer = self._open_extra_writer()
+         self._diagnostics = ScrapeDiagnostics(self.power_dir / "scrape-timings.jsonl")
+         self._write_manifest()
+ 
++    def _open_extra_writer(self) -> SampleWriter | None:
++        """``extra-metrics.csv`` exists only when the mapping names extra metrics or labels."""
++        mapping = self._settings.mapping
++        columns = (*mapping.extra_metrics, *mapping.extra_labels)
++        if not columns:
++            return None
++        try:
++            return SampleWriter(self.power_dir / EXTRA_METRICS_FILENAME, (*EXTRA_METRICS_KEY_COLUMNS, *columns))
++        except OSError:
++            logger.warning("Extra GPU metrics unavailable", exc_info=True)
++            return None
++
++    def _append_extras(self, results: Sequence[_EndpointResult]) -> None:
++        """Best-effort, after the samples are flushed: a failed write ends the extras file and nothing else."""
++        writer = self._extra_writer
++        if writer is None:
++            return
++        try:
++            writer.append(row for result in results for row in result.extra_rows)
++            writer.flush()
++        except Exception:
++            logger.warning("Extra GPU metrics stopped", exc_info=True)
++            self._close_extras()
++
++    def _close_extras(self) -> None:
++        writer, self._extra_writer = self._extra_writer, None
++        if writer is not None:
++            try:
++                writer.close()
++            except OSError:
++                logger.warning("Extra GPU metrics not closed cleanly", exc_info=True)
++
+     def add_exporter(self, process: ManagedProcess) -> None:
+         """Track an exporter the registry already owns."""
+         with self._exporters_lock:
+@@ -369,6 +412,7 @@ class PowerTelemetrySession:
+                 ):
+                     self._ready_at_monotonic = time.monotonic()
+                     self._ready.set()
++                self._append_extras(results)
+             return len(rows)
+         finally:
+             finished_at = time.monotonic()
+@@ -445,9 +489,13 @@ class PowerTelemetrySession:
+             if endpoint.hostname not in self._worker_hosts
+             or (endpoint.hostname, reading.gpu_index) in self._expected_device_keys
+         ]
++        extras = scrape.extras if scrape is not None else {}
+         return _EndpointResult(
+             hostname=endpoint.hostname,
+             rows=rows,
++            extra_rows=[
++                ExtraMetricsRow(row, extras[key]) for row in rows if (key := (row.gpu_index, row.gpu_uuid)) in extras
++            ],
+             reason_codes=list(scrape.reason_codes) if scrape is not None else reasons,
+             duration_seconds=settled_monotonic - started_monotonic if body is not None else None,
+             started_monotonic=started_monotonic,
+@@ -530,6 +578,7 @@ class PowerTelemetrySession:
+             self._mutation_disabled = True
+             if self._writer is not None:
+                 self._writer.close()
++            self._close_extras()
+         finally:
+             self._writer_lock.release()
+ 
+diff --git a/src/srtctl/core/schema.py b/src/srtctl/core/schema.py
+index 3a03cd76..e442d01b 100755
+--- a/src/srtctl/core/schema.py
++++ b/src/srtctl/core/schema.py
+@@ -65,6 +65,7 @@ from srtctl.core.formatting import (
+ # Leaf modules (stdlib and prometheus-free imports), so these cannot cycle back into schema.
+ from srtctl.core.power.contract import (
+     CONTAINER_LOG_DIR,
++    EXTRA_METRICS_KEY_COLUMNS,
+     GPU_UTIL_METRIC,
+     SM_ACTIVE_METRIC,
+     TEMPERATURE_METRIC,
+@@ -2047,17 +2048,43 @@ class TelemetryExporterConfig:
+     gpu_labels: GpuLabelsConfig | None = None
+     # GPU power telemetry: per-GPU metrics to record; unset means DCGM.
+     gpu_metrics: GpuMetricsConfig | None = None
++    # GPU power telemetry: further per-GPU Prometheus metric names to copy as served into
++    # `extra-metrics.csv` beside `samples.csv`; unset means DCGM's energy counter, power limits and
++    # violation counters for `kind: dcgm`, none for `kind: custom`. A metric the exporter does not
++    # serve leaves an empty cell.
++    gpu_extra_metrics: list[str] | None = None
++    # GPU power telemetry: labels of the power metric's samples to copy into `extra-metrics.csv`;
++    # unset means DCGM's driver and VBIOS version labels for `kind: dcgm`, none for `kind: custom`.
++    gpu_extra_labels: list[str] | None = None
+ 
+     Schema: ClassVar[type[Schema]] = Schema
+ 
+     def __post_init__(self) -> None:
+         if self.kind == "dcgm" and self.gpu_labels is not None:
+             raise ValidationError("`gpu_labels` needs `kind: custom`; a `kind: dcgm` exporter uses DCGM's labels")
++        extra_columns = [*EXTRA_METRICS_KEY_COLUMNS, *self._extra_metrics, *self._extra_labels]
++        if len(set(extra_columns)) != len(extra_columns):
++            raise ValidationError(
++                "`gpu_extra_metrics` and `gpu_extra_labels` name `extra-metrics.csv` columns; each name must be "
++                f"unique and none of {', '.join(EXTRA_METRICS_KEY_COLUMNS)}"
++            )
+         if self.kind == "custom" and (
+             (self.command is None and self.binary is None) or self.gpu_labels is None or self.gpu_metrics is None
+         ):
+             raise ValidationError("a `kind: custom` GPU exporter needs `command`, `gpu_labels` and `gpu_metrics`")
+ 
++    @property
++    def _extra_metrics(self) -> tuple[str, ...]:
++        if self.gpu_extra_metrics is not None:
++            return tuple(self.gpu_extra_metrics)
++        return DCGM_POWER_MAPPING.extra_metrics if self.kind == "dcgm" else ()
++
++    @property
++    def _extra_labels(self) -> tuple[str, ...]:
++        if self.gpu_extra_labels is not None:
++            return tuple(self.gpu_extra_labels)
++        return DCGM_POWER_MAPPING.extra_labels if self.kind == "dcgm" else ()
++
+     @property
+     def power_mapping(self) -> PowerMetricMapping:
+         """How the power collector reads this exporter's scrape."""
+@@ -2077,6 +2104,8 @@ class TelemetryExporterConfig:
+             ),
+             instance_labels=tuple(labels.instance),
+             temperature_metric=metrics.temperature.metric if metrics.temperature is not None else None,
++            extra_metrics=self._extra_metrics,
++            extra_labels=self._extra_labels,
+         )
+ 
+ 
+diff --git a/tests/test_power_mapping.py b/tests/test_power_mapping.py
+index ca8c00da..8e20f408 100644
+--- a/tests/test_power_mapping.py
++++ b/tests/test_power_mapping.py
+@@ -11,6 +11,7 @@ exercises every place that used to hard-code a DCGM metric or label.
+ from __future__ import annotations
+ 
+ import json
++from dataclasses import replace
+ from pathlib import Path
+ from unittest.mock import MagicMock, patch
+ 
+@@ -19,7 +20,14 @@ from marshmallow import ValidationError
+ 
+ from srtctl.cli.mixins.telemetry_stage import TelemetryStageMixin, resolve_exporter_command
+ from srtctl.core.config import resolve_config_with_defaults
+-from srtctl.core.power.contract import MANIFEST_FILENAME, UTILIZATION_METRICS, Reason
++from srtctl.core.power.contract import (
++    DCGM_EXTRA_LABELS,
++    DCGM_EXTRA_METRICS,
++    EXTRA_METRICS_FILENAME,
++    MANIFEST_FILENAME,
++    UTILIZATION_METRICS,
++    Reason,
++)
+ from srtctl.core.power.manifest import DcgmExporterIdentity, ExpectedWindow, PowerManifest
+ from srtctl.core.power.mapping import DCGM_EXPORTER_COMMAND_TEMPLATE, DCGM_POWER_MAPPING, TACHOMETER_SCRAPE
+ from srtctl.core.power.parser import parse_power_scrape
+@@ -588,3 +596,169 @@ class TestTemperature:
+         assert AMD.temperature_metric is None
+         body = _amd_body(count=1) + 'gpu_junction_temperature{gpu_id="0",serial_number="SN0"} 61.0\n'
+         assert [r.temperature_c for r in parse_power_scrape(body, AMD).readings] == [None]
++
++
++ENERGY = "DCGM_FI_DEV_TOTAL_ENERGY_CONSUMPTION"
++LIMIT = "DCGM_FI_DEV_POWER_MGMT_LIMIT"
++DRIVER = "DCGM_FI_DRIVER_VERSION"
++DCGM_EXTRAS = TelemetryExporterConfig(
++    container_image="dcgm-exporter", port=9401, gpu_extra_metrics=[ENERGY, LIMIT], gpu_extra_labels=[DRIVER]
++).power_mapping
++NO_EXTRAS = replace(DCGM_POWER_MAPPING, extra_metrics=(), extra_labels=())
++
++
++def _dcgm_line(metric, index, value, labels=""):
++    return f'{metric}{{gpu="{index}",UUID="GPU-{index}",{DRIVER}="580.126.20"{labels}}} {value}\n'
++
++
++POWER_TWO_GPUS = "".join(_dcgm_line("DCGM_FI_DEV_POWER_USAGE", index, 400.0 + index) for index in range(2))
++
++
++class TestExtraMetrics:
++    def test_extras_are_copied_per_gpu_with_labels_from_the_power_sample(self):
++        body = POWER_TWO_GPUS + _dcgm_line(ENERGY, 0, 5e9) + _dcgm_line(LIMIT, 0, 300) + _dcgm_line(ENERGY, 1, 7e9)
++
++        assert parse_power_scrape(body, DCGM_EXTRAS).extras == {
++            (0, "GPU-0"): (5e9, 300.0, "580.126.20"),
++            (1, "GPU-1"): (7e9, None, "580.126.20"),
++        }
++        assert parse_power_scrape(body, NO_EXTRAS).extras == {}
++
++    def test_a_counter_is_matched_by_the_name_the_exporter_serves(self):
++        # prometheus_client renames a `# TYPE ... counter` family's samples to `<name>_total`.
++        body = (
++            "# TYPE DCGM_FI_DEV_POWER_USAGE gauge\n"
++            + POWER_TWO_GPUS
++            + f"# HELP {ENERGY} Total energy consumption since boot (in mJ).\n# TYPE {ENERGY} counter\n"
++            + _dcgm_line(ENERGY, 0, 5e9)
++            + _dcgm_line(ENERGY, 1, 7e9)
++        )
++
++        assert parse_power_scrape(body, DCGM_EXTRAS).extras == {
++            (0, "GPU-0"): (5e9, None, "580.126.20"),
++            (1, "GPU-1"): (7e9, None, "580.126.20"),
++        }
++
++    @pytest.mark.parametrize(
++        ("riders", "gpu0"),
++        [
++            ("", (None, None, "580.126.20")),
++            (_dcgm_line(ENERGY, 0, 5e9) + _dcgm_line(ENERGY, 0, 6e9), (None, None, "580.126.20")),
++            (_dcgm_line(ENERGY, 0, "NaN") + _dcgm_line(LIMIT, 0, "+Inf"), (None, None, "580.126.20")),
++            (f'{ENERGY}{{UUID="GPU-0"}} 5e9\n{LIMIT}{{gpu="0"}} 300\n', (None, None, "580.126.20")),
++            (_dcgm_line(ENERGY, 0, 5e9, ',GPU_I_ID="1"'), (None, None, "580.126.20")),
++            (_dcgm_line(ENERGY, 9, 5e9), (None, None, "580.126.20")),
++        ],
++        ids=["absent", "repeated", "non-finite", "unidentified", "mig-instance", "gpu-without-power"],
++    )
++    def test_an_unusable_extra_leaves_its_cell_empty_and_the_power_reading_alone(self, riders, gpu0):
++        body = POWER_TWO_GPUS + riders
++        plain, extended = parse_power_scrape(body, NO_EXTRAS), parse_power_scrape(body, DCGM_EXTRAS)
++
++        assert (extended.readings, extended.reason_codes) == (plain.readings, plain.reason_codes)
++        assert [reading.power_w for reading in extended.readings] == [400.0, 401.0]
++        assert extended.extras[(0, "GPU-0")] == gpu0
++
++    def test_a_failing_extras_pass_drops_the_extras_and_keeps_the_readings(self):
++        unhashable_label = replace(DCGM_EXTRAS, extra_labels=([],))
++        scrape = parse_power_scrape(POWER_TWO_GPUS + _dcgm_line(ENERGY, 0, 5e9), unhashable_label)
++
++        assert [reading.power_w for reading in scrape.readings] == [400.0, 401.0]
++        assert (scrape.reason_codes, scrape.extras) == ((), {})
++
++    def test_unset_means_dcgm_extras_for_a_dcgm_exporter_and_none_for_a_custom_one(self):
++        exporter = {"container_image": "dcgm-exporter", "port": 9401}
++        dcgm = TelemetryExporterConfig.Schema().load(exporter).power_mapping
++        off = TelemetryExporterConfig.Schema().load({**exporter, "gpu_extra_metrics": [], "gpu_extra_labels": []})
++
++        assert (dcgm.extra_metrics, dcgm.extra_labels) == (DCGM_EXTRA_METRICS, DCGM_EXTRA_LABELS)
++        assert (AMD.extra_metrics, AMD.extra_labels) == ((), ())
++        assert off.power_mapping == NO_EXTRAS
++
++    def test_column_names_must_be_unique_and_not_a_key_column(self):
++        for fields in ({"gpu_extra_metrics": [ENERGY, ENERGY]}, {"gpu_extra_labels": ["hostname"]}):
++            with pytest.raises(ValidationError, match="extra-metrics.csv"):
++                TelemetryExporterConfig.Schema().load({"container_image": "dcgm-exporter", "port": 9401, **fields})
++
++
++class TestSessionWithExtraMetrics:
++    BODY = POWER_TWO_GPUS + _dcgm_line(ENERGY, 0, 5e9) + _dcgm_line(ENERGY, 1, 7e9) + _dcgm_line(LIMIT, 1, 300)
++
++    def _session(self, tmp_path, mapping, *, gpus=range(2)):
++        settings = PowerSessionSettings(
++            power_dir=tmp_path / "logs" / "power",
++            log_dir=tmp_path / "logs",
++            job_id="12345",
++            run_name="recipe_12345",
++            sample_interval_seconds=0.05,
++            startup_timeout_seconds=2.0,
++            request_timeout_seconds=0.5,
++            collector_join_timeout_seconds=5.0,
++            required=True,
++            exporter_port=9401,
++            exporter_image="dcgm-exporter",
++            exporter_command="dcgm-exporter",
++            mapping=mapping,
++        )
++        session = PowerTelemetrySession(
++            settings=settings,
++            expected_devices=build_expected_devices([_worker(gpus=gpus)]),
++            expected_windows=[ExpectedWindow("sa-bench", 4)],
++            nodes=["node-a"],
++            endpoints=[PowerEndpoint("node-a", "http://node-a:9401/metrics")],
++        )
++        session.initialize()
++        return session
++
++    def _collect(self, session):
++        with patch("srtctl.core.power.session.requests.get", return_value=_FakeResponse(self.BODY)):
++            return session.collect_once()
++
++    def _published(self, session):
++        """What the publication contract carries, minus wall-clock values."""
++        outcome = session.stop_and_finalize()
++        rows, reasons = read_samples(session.samples_path)
++        manifest = json.loads(session.manifest_path.read_text())
++        for clocked in ("started_at_unix", "stopped_at_unix", "samples_sha256", "max_scrape_duration_seconds"):
++            manifest.pop(clocked)
++        manifest["observed_devices"] = [
++            (d["hostname"], d["gpu_index"], d["gpu_uuids"]) for d in manifest["observed_devices"]
++        ]
++        samples = [(r.scrape_seq, r.hostname, r.gpu_index, r.gpu_uuid, r.power_w, r.gpu_util_pct) for r in rows]
++        return outcome.reason_codes, reasons, samples, session.samples_path.read_text().splitlines()[0], manifest
++
++    def test_extras_land_in_their_own_file_and_change_nothing_published(self, tmp_path):
++        plain = self._session(tmp_path / "plain", NO_EXTRAS)
++        extended = self._session(tmp_path / "extended", DCGM_EXTRAS)
++        assert self._collect(plain) == self._collect(extended) == 2
++
++        assert self._published(extended) == self._published(plain)
++        assert not (plain.power_dir / EXTRA_METRICS_FILENAME).exists()
++        header, *rows = (extended.power_dir / EXTRA_METRICS_FILENAME).read_text().splitlines()
++        assert (
++            header == f"schema_version,timestamp_unix,scrape_seq,hostname,gpu_index,gpu_uuid,{ENERGY},{LIMIT},{DRIVER}"
++        )
++        timestamp = extended.samples_path.read_text().splitlines()[1].split(",")[1]
++        assert rows == [
++            f"1,{timestamp},0,node-a,0,GPU-0,5000000000.0,,580.126.20",
++            f"1,{timestamp},0,node-a,1,GPU-1,7000000000.0,300,580.126.20",
++        ]
++
++    def test_extras_follow_the_participating_gpu_filter(self, tmp_path):
++        session = self._session(tmp_path, DCGM_EXTRAS, gpus=[1])
++        assert self._collect(session) == 1
++        session.stop_and_finalize()
++
++        rows = (session.power_dir / EXTRA_METRICS_FILENAME).read_text().splitlines()[1:]
++        assert [row.split(",")[4:6] for row in rows] == [["1", "GPU-1"]]
++
++    def test_a_failed_extras_write_ends_the_extras_file_and_keeps_the_cycle(self, tmp_path):
++        plain = self._session(tmp_path / "plain", NO_EXTRAS)
++        extended = self._session(tmp_path / "extended", DCGM_EXTRAS)
++        with patch.object(extended._extra_writer, "append", side_effect=OSError("disk full")):
++            assert self._collect(extended) == 2
++        assert self._collect(extended) == 2
++        assert [self._collect(plain), self._collect(plain)] == [2, 2]
++
++        assert self._published(extended) == self._published(plain)
++        assert (extended.power_dir / EXTRA_METRICS_FILENAME).read_text().count("\n") == 1
