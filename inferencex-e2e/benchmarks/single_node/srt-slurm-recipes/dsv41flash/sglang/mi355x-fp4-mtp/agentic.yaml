@@ -395,7 +395,9 @@ override_tp2_c128_dep:
         schedule-policy: shortest-prefill-first
         # --prefill-delayer-mode coalesce waits for sglang#55658.
         enable-hierarchical-cache: true
-        hicache-ratio: 4
+        # Two ranks x 240 GB, the engram table and the server processes fit the worker's
+        # 2/8 share of node memory.
+        hicache-size: 240
         hicache-io-backend: direct
         hicache-mem-layout: page_first_direct
         hicache-write-policy: write_back
@@ -430,6 +432,8 @@ override_tp2_c128_dep:
   benchmark:
     env:
       CONC: '128'
+      KV_OFFLOADING: dram
+      KV_OFFLOAD_DRAM_SIZE: '480GB'
       AIPERF_HTTP_X_SMG_ROUTING_KEY_FROM_CORRELATION_ID: 'true'
       AGENTIC_WARMUP_GRACE_PERIOD: '3600'
 
@@ -467,7 +471,9 @@ override_tp2_c256_dep:
         cuda-graph-max-bs-decode: 128
         schedule-policy: shortest-prefill-first
         enable-hierarchical-cache: true
-        hicache-ratio: 4
+        # Two ranks x 240 GB, the engram table and the server processes fit the worker's
+        # 2/8 share of node memory.
+        hicache-size: 240
         hicache-io-backend: direct
         hicache-mem-layout: page_first_direct
         hicache-write-policy: write_back
@@ -503,5 +509,7 @@ override_tp2_c256_dep:
   benchmark:
     env:
       CONC: '256'
+      KV_OFFLOADING: dram
+      KV_OFFLOAD_DRAM_SIZE: '480GB'
       AIPERF_HTTP_X_SMG_ROUTING_KEY_FROM_CORRELATION_ID: 'true'
       AGENTIC_WARMUP_GRACE_PERIOD: '3600'
