@@ -181,14 +181,19 @@ def test_other_frontier_axes_leave_the_default_frontier_as_it_was(monkeypatch, t
         for row in default["rows"]]
 
 
-def test_an_older_release_is_off_a_line_the_newer_release_has_run(monkeypatch, tmp_path):
+def test_an_interchangeable_release_is_off_a_line_another_has_run_since(monkeypatch, tmp_path):
     # Pooled, "a" would beat "n" on both axes and take the frontier from it
     slower = {"p90_full_response_itl": 0.004, "tput_per_gpu": 2000.0}
-    benchmarks = [row("a", False), row("n", False, model="glm5.3", metrics=slower),
+    benchmarks = [row("a", False), row("n", False, model="glm5.3", metrics=slower,
+                                       date="2026-12-10", run_started_at="2026-12-10T04:49:42Z"),
                   row("o", False, hardware="b300")]
+    options = {**OPTIONS, "models": [{**OPTIONS["models"][0], "interchangeableReleases": True}]}
 
-    _, snapshot = run_main(monkeypatch, tmp_path, benchmarks=benchmarks,
+    _, pooled = run_main(monkeypatch, tmp_path / "pooled", benchmarks=benchmarks)
+    _, snapshot = run_main(monkeypatch, tmp_path, benchmarks=benchmarks, options=options,
                            flags=["--agentic", "--frontier", "p90_intvty,tok_per_usd"])
+
+    assert [row["superseded_by"] for row in pooled["rows"]] == [None, None, None]
 
     rows = {row["id"]: row for row in snapshot["rows"]}
     assert [rows[id]["superseded_by"] for id in "ano"] == ["glm5.3", None, None]

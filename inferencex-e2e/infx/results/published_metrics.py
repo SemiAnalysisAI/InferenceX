@@ -1,5 +1,5 @@
 """What the published-curve snapshot derives from a dashboard row: its curve and line, the
-point release that holds the line, Pareto frontier membership, physical GPUs, tok/$ and engine
+interchangeable release that holds the line, Pareto frontier membership, physical GPUs, tok/$ and engine
 source.
 
 These reproduce the dashboard's computations from the row's published fields, so they can
@@ -41,7 +41,8 @@ def curve_of(row: Mapping[str, Any]) -> dict[str, Any]:
 def line_of(row: Mapping[str, Any]) -> list[Any]:
     """The line whose frontier the dashboard marks a row on: its curve on the curve's date, and
     for a fixed sequence its spec method too. Pooled models' curves share a line on one date,
-    which only the newest of them is drawn on (``superseded_by``)."""
+    which only the one that ran last is drawn on if they are interchangeable
+    (``superseded_by``)."""
     spec = None if row.get("benchmark_type") == "agentic_traces" else row.get("spec_method")
     return [*curve_of(row).values(), spec, row.get("curve_date") or row.get("date")]
 
@@ -101,22 +102,34 @@ def release_line(row: Mapping[str, Any]) -> tuple[Any, ...]:
     return (*curve, row.get("spec_method"), row.get("disagg"), offload)
 
 
+def _recency(row: Mapping[str, Any]) -> tuple[str, str, float]:
+    """When a row's curve ran: its curve date, then its run's start and id (the dashboard's
+    isLaterCurve)."""
+    run = row.get("curve_workflow_run_id") or row.get("workflow_run_id")
+    return (
+        str(row.get("curve_date") or row.get("date") or ""),
+        str(row.get("curve_run_started_at") or row.get("run_started_at") or ""),
+        run if isinstance(run, int | float) else float("-inf"),
+    )
+
+
 def superseded_by(rows: list[dict], releases: Sequence[str]) -> dict[int, str]:
     """The rows the dashboard does not draw, by ``id()``, with the release that holds their line.
 
-    ``releases`` lists a dashboard model's keys oldest first. Where several have a curve on one
-    line the dashboard draws only the newest, even when an older one ran more recently.
+    ``releases`` are a dashboard model's keys when it marks them interchangeable, else empty.
+    Where several have a curve on one line the dashboard draws only the one that ran last.
     """
-    rank = {key: index for index, key in enumerate(releases)}
-    newest: dict[tuple[Any, ...], str] = {}
+    latest: dict[tuple[Any, ...], Mapping[str, Any]] = {}
     for row in rows:
-        line, model = release_line(row), row.get("model")
-        if model in rank and (line not in newest or rank[model] > rank[newest[line]]):
-            newest[line] = model
+        line = release_line(row)
+        if row.get("model") in releases and (
+            line not in latest or _recency(row) > _recency(latest[line])
+        ):
+            latest[line] = row
     return {
-        id(row): newest[release_line(row)]
+        id(row): latest[release_line(row)]["model"]
         for row in rows
-        if row.get("model") in rank and newest[release_line(row)] != row.get("model")
+        if row.get("model") in releases and latest[release_line(row)]["model"] != row["model"]
     }
 
 

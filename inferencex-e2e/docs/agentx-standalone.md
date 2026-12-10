@@ -97,10 +97,10 @@ committed. A row that cannot be bound keeps its values, commit and run URL, with
 [openapi.json](https://inferencex.semianalysis.com/api/openapi.json).
 
 `on_frontier` marks the dashboard's frontier: P90 interactivity against tok/s/GPU on each line
-the chart draws. Where several pooled models have a curve on one line, the chart draws only the
-newest of them, even if an older one ran more recently; `dbKeys` in `/api/v1/views/options`
-lists them oldest first. The older ones' rows on that line name the newest in `superseded_by`
-and are on no frontier. Every other row has `superseded_by: null`.
+the chart draws. Where a dashboard model marks its pooled models interchangeable
+(`interchangeableReleases` in `/api/v1/views/options`, today only GLM-5.2) and several have a
+curve on one line, the chart draws only the one that ran last. The others' rows on that line
+name it in `superseded_by` and are on no frontier. Every other row has `superseded_by: null`.
 
 To mark a frontier on other axes too, add `--frontier X,Y` once per pair, e.g.
 `--frontier p90_e2el,tok_per_usd`; each row then has `frontiers: {"p90_e2el,tok_per_usd": ...}`,

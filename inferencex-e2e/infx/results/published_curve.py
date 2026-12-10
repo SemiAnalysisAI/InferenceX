@@ -58,7 +58,8 @@ def _spelling(name: str) -> str:
 
 def family(models: list[dict], name: str) -> dict[str, Any]:
     """The dashboard model that shows ``name`` (a display name or a raw key in any spelling), the
-    raw keys it pools, and ``name``'s own key, None when a display name pools several."""
+    raw keys it pools, whether they are interchangeable, and ``name``'s own key, None when a
+    display name pools several."""
     for entry in models:
         keys = entry["dbKeys"]
         named = [key for key in keys if _spelling(key) == _spelling(name)]
@@ -67,6 +68,7 @@ def family(models: list[dict], name: str) -> dict[str, Any]:
             return {
                 "display_model": entry["name"],
                 "pooled_models": keys,
+                "interchangeable": entry.get("interchangeableReleases") is True,
                 "model_key": model,
                 "category": entry.get("category"),
             }
@@ -88,7 +90,7 @@ def family_rows(rows: list[dict], models: list[str], agentic: bool) -> list[dict
     """The rows of the pooled ``models``, AgentX only with ``agentic``, by curve and concurrency.
 
     The API returns only each curve's latest snapshot. The dashboard draws these rows, except
-    those of an older pooled model on a line a newer one has run (``superseded_by``).
+    those of an interchangeable pooled model on a line another has run since (``superseded_by``).
     Raise KeyError naming the first identity field a row lacks.
     """
     for row in rows:
@@ -440,7 +442,7 @@ def main(argv: list[str] | None = None) -> int:
     unbound |= {key: found["unbound"] for key, found in producers.items() if "unbound" in found}
     files = {row_id: item["file"] for item in variants for row_id in item["row_ids"]}
     entries = [published(row, prices) for row in rows]
-    hidden = superseded_by(entries, target["pooled_models"])
+    hidden = superseded_by(entries, target["pooled_models"] if target["interchangeable"] else [])
     lines: dict[str, list[dict]] = {}
     for entry in entries:
         if id(entry) not in hidden:

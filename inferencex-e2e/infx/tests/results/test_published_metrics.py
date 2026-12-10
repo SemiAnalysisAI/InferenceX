@@ -83,23 +83,25 @@ def test_a_release_line_is_a_curve_split_for_a_fixed_sequence_as_the_dashboard_s
         {**fixed, "offload_mode": "off"})
 
 
-def test_the_newest_release_on_a_line_supersedes_the_older_ones_whichever_ran_last():
-    def row(model, hardware, date):
+def test_the_release_that_ran_last_on_a_line_supersedes_the_other_interchangeable_ones():
+    def row(model, hardware, date, started="04:00", run=1):
         return {"model": model, "hardware": hardware, "framework": "sglang", "precision": "fp4",
-                "benchmark_type": "agentic_traces", "date": date}
+                "benchmark_type": "agentic_traces", "date": date, "workflow_run_id": run,
+                "run_started_at": f"{date}T{started}:00Z"}
 
     rows = [
-        row("kimik2.5", "b300", "2026-12-04"), row("kimik2.6", "b300", "2026-11-18"),
-        row("kimik2.7-code", "b300", "2026-12-01"),
-        row("kimik2.5", "mi355x", "2026-12-04"), row("kimik2.6", "mi355x", "2026-12-01"),
-        row("kimik2.5", "h200", "2026-10-12"), row("kimik3", "b300", "2026-12-05"),
+        row("glm5.2", "b300", "2026-10-12"), row("glm5.3", "b300", "2026-12-03"),
+        row("glm5.2", "mi355x", "2026-12-04"), row("glm5.3", "mi355x", "2026-12-01"),
+        row("glm5.3", "gb300", "2026-11-18", "01:48"), row("glm5.2", "gb300", "2026-11-18", "02:08"),
+        row("glm5.2", "h200", "2026-11-18", run=7), row("glm5.3", "h200", "2026-11-18", run=9),
+        row("glm5.2", "gb200", "2026-10-12"), row("glm5.3flash", "b300", "2026-12-05"),
     ]
 
-    hidden = metrics.superseded_by(rows, ["kimik2.5", "kimik2.6", "kimik2.7-code"])
+    hidden = metrics.superseded_by(rows, ["glm5.2", "glm5.3"])
 
     assert [hidden.get(id(row)) for row in rows] == [
-        "kimik2.7-code", "kimik2.7-code", None, "kimik2.6", None, None, None]
-    assert metrics.superseded_by(rows, ["kimik2.5"]) == {}
+        "glm5.3", None, None, "glm5.2", "glm5.2", None, "glm5.3", None, None, None]
+    assert metrics.superseded_by(rows, []) == {}
 
 
 @pytest.mark.parametrize("fields,gpus", [
