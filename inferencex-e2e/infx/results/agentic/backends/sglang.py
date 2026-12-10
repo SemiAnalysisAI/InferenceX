@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Iterable
 from typing import Any
@@ -24,7 +25,11 @@ class SglangBackend(ServerMetricsBackend):
     _TP_RANK_RE = re.compile(r"\bTP\d+\b")
     _DP_RANK_RE = re.compile(r"\bDP(?P<dp>\d+)\b")
     _MAX_TOKENS_RE = re.compile(r"\bmax_total_num_tokens=(?P<tokens>\d+)\b")
-    _DP_SIZE_RE = re.compile(r"\bdp_size=(?P<dp_size>\d+)\b")
+    # ServerArgs logs `dp_size=N` as a repr and `'dp_size': N` as a dict.
+    _DP_SIZE_RES = tuple(
+        re.compile(rf"\b{name}['\"]?\s*[=:]\s*(?P<size>\d+)\b")
+        for name in ("dp_size", "attn_dp_size")
+    )
 
     def matches(self, metrics: dict[str, dict[str, Any]], framework: str) -> bool:
         """Return True for sglang: metric names, or for an empty scrape when ``framework`` is sglang."""
@@ -160,7 +165,7 @@ class SglangBackend(ServerMetricsBackend):
         """Return the KV pool tokens from max_total_num_tokens lines in ``server_log``, or None.
 
         Sums one pool per DP rank, since TP/EP ranks of a DP rank each log that rank's
-        pool, and scales a single logged DP rank by dp_size.
+        pool, and scales a single logged DP rank by the DP rank count.
         """
         if not server_log:
             return None
@@ -196,9 +201,11 @@ class SglangBackend(ServerMetricsBackend):
 
     @classmethod
     def _dp_size(cls, server_log: str) -> int | None:
-        """Return the positive dp_size logged in ``server_log``, or None."""
-        match = cls._DP_SIZE_RE.search(server_log)
-        if not match:
+        """Return the DP rank count ``dp_size * attn_dp_size`` logged in ``server_log``, or None.
+
+        Replicas and attention-DP ranks each run a scheduler; a size the log omits counts as 1.
+        """
+        sizes = [int(m.group("size")) for rx in cls._DP_SIZE_RES if (m := rx.search(server_log))]
+        if not sizes or min(sizes) <= 0:
             return None
-        dp_size = int(match.group("dp_size"))
-        return dp_size if dp_size > 0 else None
+        return math.prod(sizes)
