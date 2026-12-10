@@ -14254,3 +14254,10 @@
     - "Framework changes in the image: the K3.1 GB300 attention-DP, DCP megakernel and DCP1 megakernel serving lines of the SGLang and sgl-nvidia-mega k31pro-agentx/consolidated branches, the prefill admission options of sgl-project/sglang#54939 and #54949 (unmerged), and the late-bind decode change of ai-dynamo/dynamo#19785 (unmerged) in dynamo/sglang/register.py, applied in the image build."
     - "Draft data type: the DFlash2 draft (DFlash2DominoDraftModel) runs as shipped in BF16 with an FP8 E4M3 draft KV cache; block verification at concurrency 16-960, per-token megakernel accept at concurrency 1."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5371
+
+- config-keys:
+    - glm5.3flash-fp8-mi325x-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the SGLang image from sglang-rocm v1.0.0-rocm10-mi30x-20261208 to v1.0.0-rocm10-mi30x-20261209."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5507
