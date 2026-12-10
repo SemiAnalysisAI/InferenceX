@@ -418,6 +418,25 @@ def test_final_validation_blocks_evals_far_below_baseline_or_floor(suite, score,
         reporting.check_regressions(FINAL_RUN, evidence, agentx_baseline(evals=evals))
 
 
+def test_final_validation_floors_gpqa_beside_gsm8k_as_its_own_suite():
+    gsm8k = {**agentx_eval_row(8, 0.95, "gsm8k"), "task": "gsm8k", "score_name": "em_strict"}
+    gpqa = {**gsm8k, "task": "gpqa_diamond", "score": 0.2}
+    frozen = reporting.Evaluation(
+        key=identity(eval_key(gsm8k)), suite="gsm8k", metric="em_strict", score=0.95,
+        samples=1319, result="passed",
+    )  # fmt: skip
+    evidence = (agentx_matrix("gsm8k"), [agentx_row(4, 100.0), agentx_row(8, 100.0)], [gsm8k, gpqa])
+
+    assert [row.suite for row in reporting.final_evals(FINAL_RUN, [gsm8k, gpqa])] == [
+        "gsm8k", "gpqa_diamond",
+    ]
+    with pytest.raises(github.VerificationError, match="20%"):
+        reporting.check_regressions(FINAL_RUN, evidence, agentx_baseline(evals=[frozen]))
+    passing = {**gpqa, "score": 0.85}
+    evidence = (evidence[0], evidence[1], [gsm8k, passing])
+    reporting.check_regressions(FINAL_RUN, evidence, agentx_baseline(evals=[frozen]))
+
+
 def test_final_validation_runs_the_regression_guard(monkeypatch):
     session = lifecycle.Session(
         "example/project", {"id": 42},
