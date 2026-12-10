@@ -44,6 +44,24 @@ def test_reference_retains_float_media_and_encodes_explicit_streams(tmp_path: Pa
         save_media(target, video, audio, generation, encoding, threads=1, audio_bitrate=128000)
 
 
+def test_silent_reference_encodes_video_without_an_audio_stream(tmp_path: Path) -> None:
+    video = np.random.default_rng(3).random((9, 3, 32, 32), dtype=np.float32)
+    generation = {"frame_count": 9, "width": 32, "height": 32, "fps": 16}
+    encoding = {
+        "video_codec": "libx264",
+        "preset": "ultrafast",
+        "crf": 18,
+        "pixel_format": "yuv420p",
+    }
+    target = tmp_path / "clip"
+    hashes = save_media(target, video, None, generation, encoding, threads=1, audio_bitrate=None)
+    assert set(hashes) == {"video.npy", "reference.mp4"}
+    with av.open(str(target / "reference.mp4")) as container:
+        assert not container.streams.audio
+        assert container.streams.video[0].average_rate == 16
+        assert len(list(container.decode(video=0))) == 9
+
+
 def test_reference_rejects_invalid_raw_outputs_before_creating_files(tmp_path: Path) -> None:
     video = np.zeros((1, 3, 32, 32), dtype=np.float32)
     audio = np.zeros((2, 10), dtype=np.float32)
