@@ -211,7 +211,7 @@ def test_dynamo_vllm_uses_vllm_server_log_capacity_parser(tmp_path: Path) -> Non
     assert DynamoVllmBackend().gpu_kv_capacity_tokens({}, [load_server_log_head(worker_log)]) == 11_500_000
 
 
-def test_find_server_log_paths_includes_worker_logs_of_every_cluster(tmp_path: Path) -> None:
+def test_find_server_log_paths_includes_sglang_worker_logs_of_every_cluster(tmp_path: Path) -> None:
     result_dir = tmp_path / "logs" / "agentic" / "conc_128"
     result_dir.mkdir(parents=True)
     server_log = result_dir / "server.log"
@@ -225,7 +225,7 @@ def test_find_server_log_paths_includes_worker_logs_of_every_cluster(tmp_path: P
         worker_log.write_text("worker")
     ignored.write_text("ignored")
 
-    paths = find_server_log_paths(result_dir)
+    paths = find_server_log_paths(result_dir, "dynamo-sglang")
 
     assert server_log in paths
     assert all(worker_log in paths for worker_log in worker_logs)

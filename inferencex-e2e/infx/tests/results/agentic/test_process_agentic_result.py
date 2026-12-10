@@ -1048,12 +1048,20 @@ def test_processor_emits_sglang_kv_pool_from_server_log(tmp_path: Path):
     _assert_stable_server_metrics_schema(agg)
 
 
+@pytest.mark.parametrize(
+    ("host", "expected"),
+    [
+        pytest.param("watchtower-node", 18_500_000, id="watchtower"),
+        # vLLM reads node logs of watchtower hosts only, until its parser is checked on other clusters.
+        pytest.param("im-b200-c001", None, id="other-cluster"),
+    ],
+)
 def test_processor_reads_multinode_gpu_kv_cache_capacity_from_worker_logs(
-    tmp_path: Path,
+    tmp_path: Path, host: str, expected: int | None
 ):
     result_dir = _write_fixture(tmp_path)
     log_root = result_dir.parent
-    (log_root / "watchtower-node-a_prefill_w0.out").write_text(
+    (log_root / f"{host}-a_prefill_w0.out").write_text(
         "\n".join(
             [
                 "INFO (EngineCore_DP0 pid=100) GPU KV cache size: 5,000,000 tokens",
@@ -1061,13 +1069,13 @@ def test_processor_reads_multinode_gpu_kv_cache_capacity_from_worker_logs(
             ]
         )
     )
-    (log_root / "watchtower-node-b_decode_w0.out").write_text(
+    (log_root / f"{host}-b_decode_w0.out").write_text(
         "INFO (EngineCore_DP0 pid=200) GPU KV cache size: 7,000,000 tokens"
     )
 
     agg = _run_processor(result_dir, tmp_path / "out")
 
-    assert agg["server_metrics"]["kv_cache"]["gpu_total_tokens"] == 18_500_000
+    assert agg["server_metrics"]["kv_cache"]["gpu_total_tokens"] == expected
     _assert_stable_server_metrics_schema(agg)
 
 
