@@ -335,7 +335,6 @@ _REVIEWED = {
             "PYTHONUNBUFFERED": None,
             "ROCM_QUICK_REDUCE_QUANTIZATION": frozenset({"NONE"}),
             "SGLANG_USE_AITER": None,
-            "SGLANG_ROCM_VAE_NATIVE_CONV3D": frozenset({"1"}),
             "SGLANG_ROCM_TRITON_NORM_SCALE_SHIFT": frozenset({"true"}),
             "SGLANG_ROCM_MHA_V4": frozenset({"1"}),
             "VIDEO_RUNTIME_REVISION": None,

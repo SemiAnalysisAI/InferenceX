@@ -56,8 +56,7 @@ services:
       SGLANG_USE_AITER: "1"
       # The image defaults quick all-reduce to INT8.
       ROCM_QUICK_REDUCE_QUANTIZATION: NONE
-      # Off by default: each changes BF16 rounding against the default kernels.
-      SGLANG_ROCM_VAE_NATIVE_CONV3D: "1"
+      # Off by default: both change BF16 rounding against the default kernels.
       SGLANG_ROCM_TRITON_NORM_SCALE_SHIFT: "true"
       SGLANG_ROCM_MHA_V4: "1"
     readiness:
