@@ -68,6 +68,10 @@ base:
           MOONCAKE_DISABLE_HIP_DMABUF: "1"
           MC_MAX_MR_SIZE: "1073741824"
           RDMAV_FORK_SAFE: "1"
+          # As on the single-node GLM-5.3 points with this image: ranks pick the Rust or
+          # Python TreeCore on their own and fold the write-back reclaim digest differently
+          # (sgl-project/sglang#48112); pin every rank to the Python core.
+          SGLANG_UNIFIED_RADIX_TREE_CORE_BACKEND: "python"
         SGLANG_HICACHE_HOST_REGISTER_CHUNK_GB: "512"
         SGLANG_PP_LAYER_PARTITION: "20,20,20,18"
       args:
