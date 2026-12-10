@@ -381,28 +381,39 @@ def test_bundle_joins_cells_power_and_identity_into_the_app_layout(tmp_path):
 
 def test_bundle_counts_malformed_power_samples_instead_of_hiding_them(tmp_path):
     logs, workspace = _native_job(tmp_path, concurrencies=(1,))
-    with (logs / "power/samples.csv").open("a", newline="") as stream:
+    samples = logs / "power/samples.csv"
+    with samples.open("a", newline="") as stream:
         writer = csv.writer(stream)
         writer.writerow([1, 1070.0, 70, "node", 0, "GPU-x", "n/a"])
         writer.writerow([1, 1071.0, 71, "node", 0, "GPU-x", "nan"])
         writer.writerow([1, 1072.0, 72, "node", 0, "GPU-x", "-5.0"])
         writer.writerow([1, 1000.0, 0, "node\n2", 0, "GPU-y", 1.0])
-    output = tmp_path / "h3-results"
-    srt_bundle.build_bundle(
-        video_dir=logs / "video",
-        power_dir=logs / "power",
-        server_log=logs / "service_video-server.out",
-        precision="bf16",
-        workspace=workspace,
-        result_filename="r",
-        concurrencies=[1],
-        output=output,
-        environ={"PATH": os.environ["PATH"], "GITHUB_SHA": "b" * 40},
-    )
-    power = json.loads((output / "gpu/c1/power.json").read_text())
+
+    def bundle_power(output):
+        srt_bundle.build_bundle(
+            video_dir=logs / "video",
+            power_dir=logs / "power",
+            server_log=logs / "service_video-server.out",
+            precision="bf16",
+            workspace=workspace,
+            result_filename="r",
+            concurrencies=[1],
+            output=output,
+            environ={"PATH": os.environ["PATH"], "GITHUB_SHA": "b" * 40},
+        )
+        return json.loads((output / "gpu/c1/power.json").read_text())
+
+    power = bundle_power(tmp_path / "h3-results")
     assert power["malformed_sample_rows"] == 3
     assert power["semantics"]["sensor"] is None and power["semantics"]["scope"] is None
     assert len(power["sample_series"]) == 70
+
+    # The validator stops reading at a field over the csv size limit, dropping every later record.
+    with samples.open("a", newline="") as stream:
+        writer = csv.writer(stream)
+        writer.writerow([1, 1080.0, 80, "node", 0, "GPU-x", "9" * 200_000])
+        writer.writerow([1, 1081.0, 81, "node", 0, "GPU-x", 1.0])
+    assert bundle_power(tmp_path / "h3-results-oversize")["malformed_sample_rows"] == 5
 
 
 def test_power_sample_is_valid_only_when_it_reads_every_server_gpu(tmp_path):

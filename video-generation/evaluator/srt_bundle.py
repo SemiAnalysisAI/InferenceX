@@ -121,12 +121,16 @@ def _samples(power_dir: Path) -> tuple[list[dict], list[str], int]:
             }
         )
     records = -1  # the header
-    try:
-        with path.open(newline="", encoding="utf-8", errors="replace") as stream:
-            for _ in csv.reader(stream):
-                records += 1
-    except csv.Error:
-        records += 1  # the record the validator's reader also refused
+    with path.open(newline="", encoding="utf-8", errors="replace") as stream:
+        reader = csv.reader(stream)
+        while True:
+            try:
+                next(reader)
+            except StopIteration:
+                break
+            except csv.Error:
+                pass  # the validator stops at this record; it and every later one still count
+            records += 1
     return series, uuids, max(records - len(rows), 0)
 
 
