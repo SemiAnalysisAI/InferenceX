@@ -331,7 +331,8 @@ override_3p1d_dep2_dep8eplb_c1280:
         eplb-config: '{"load_window_size": 1000, "rebalance_interval": 4000, "num_redundant_experts": 8}'
 
 # c2048: four DEP2 prefills (one per node, 32 redundant experts each, one API server each) sharing one Store
-# (2 x 340 GiB of owners per prefill node), and the c1280 decode armed after 8000 forwards.
+# (2 x 340 GiB of owners per prefill node), and the c1280 decode armed after 8000 forwards with ATOM's default DP
+# LM head mode.
 override_4p1d_dep2_dep8eplb_c2048:
   resources: *spread
   services:
@@ -358,4 +359,6 @@ override_4p1d_dep2_dep8eplb_c2048:
       env:
         <<: *decode_eplb_env
         ATOM_EPLB_DECODE_ARM_FORWARDS: "8000"
+        # LM head in ATOM's default DP mode on the c2048 decode.
+        ATOM_DP_LM_HEAD_MODE: default
       args: *dep8_decode_eplb_args
