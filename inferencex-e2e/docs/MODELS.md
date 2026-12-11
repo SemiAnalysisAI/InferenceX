@@ -111,6 +111,14 @@ The table also records both the agreed plan-of-record (PoR) draft-model mapping 
 | GLM-5.3-Flash (`glm5.3flash`) | native/upstream SGLang engine | native MTP | None | Additional non-vLLM/SGLang engines under the ordering guideline and exceptions above |
 | Qwen3.8-Flash-Next (`qwen3.8next`) | native/upstream SGLang engine | TBD | native MTP (built-in 4B multi-step module; golden AL collector: [`qwen3.8next_fp4_b300_vllm.sh`](../benchmarks/single_node/speedbench/qwen3.8next_fp4_b300_vllm.sh)) | Additional non-vLLM/SGLang engines under the ordering guideline and exceptions above |
 
+### Framework key policy
+
+The `framework` key in `*-master.yaml` names only the base serving engine, such as `vllm`, `sglang`, `trt` (TensorRT-LLM), `atom`, `tokenspeed`, or `vllm-omni`. It never encodes disaggregation, the router, or the orchestration layer: values such as `dynamo-vllm`, `dynamo-sglang`, `dynamo-trt`, `vllm-disagg`, `sglang-disagg`, `atom-disagg`, `vllm-llmd`, and `llmd-vllm` are not allowed.
+
+Disaggregated serving and routers or orchestrators such as SMG, vllm-router, Dynamo, atomesh, and llm-d remain allowed. Declare disaggregation with `disagg: true` and the router or orchestrator with the `router` metadata key (see [config fields](../configs/CONFIGS.md)); neither changes `framework`.
+
+The following existing models are grandfathered and may keep their current composite `framework` values: Kimi-K3.1-Pro (`kimik3.1`), DeepSeek-V4.1-Flash (`dsv41flash`), MiniMax-M3.1-Flash (`minimaxm31flash`), Muse Spark Open 816B-A42B (`musespark`), GLM-5.3-Flash (`glm5.3flash`), GLM-5.3 (`glm5.3`), GLM-5.2 (`glm5.2`), Qwen3.8-Flash-Next (`qwen3.8next`), and DeepSeek-R1-0528 (`dsr1`). Every other model, including all newly added models, must use the base framework value.
+
 ### KV cache offloading policy
 
 To align with the design principle of shipping quickly by limiting scope, the initial AgentX policy permits only CPU DRAM KV cache offloading, and its use is optional. Supported approaches include the vLLM Connector, LMCache, SGLang HiCache, Mooncake CPU DRAM Connector, Dynamo KVBM, CPU DRAM P2P pooling, and similar CPU-memory mechanisms. Vendors may enable or disable CPU KV cache offloading for each submission at their discretion, including disabling it when that produces better Pareto points.
@@ -175,6 +183,7 @@ InferenceX is an accelerator benchmark. Official submissions from both vLLM and 
 | KV cache (global-attention layers) | BF16 or FP8 |
 | KV cache (sliding-window layers) | BF16 only |
 | KV cache (all layers) | FP4 not allowed |
+| Attention query (Q) | BF16 only. FP8 query quantization is not allowed until the Amazon model team confirms whether production uses it |
 | Embedding | BF16 or FP32 (native FP32) |
 | LM head weights | Must match native (BF16) |
 | Router / gating weights | Must match native (BF16 gate, FP32 bias) |
@@ -185,6 +194,7 @@ InferenceX is an accelerator benchmark. Official submissions from both vLLM and 
 - EPLB: none or dynamic, static EPLB not allowed.
 - W4A4 MoE is not allowed: Amazon reports quality degradation with FP4 activations on this model in production.
 - Sliding-window KV cache stays BF16 because Amazon runs sliding-window attention in BF16 in production.
+- FP8 query quantization is not allowed until the Amazon model team confirms whether they use it in production. This covers FlashInfer Q quantization, which vLLM disables with `attention-config` `"disable_flashinfer_q_quantization": true`, and prefill query quantization, so vLLM `attention-config` `"use_prefill_query_quantization": true` is not allowed.
 - Speculative decoding: every submission uses the native Ergo DSpark drafter.
 - Golden AL: SemiAnalysis collected the curve with the standard SPEED-Bench coding collector ([#5344](https://github.com/SemiAnalysisAI/InferenceX/pull/5344), [curve](../infx/golden_al_distribution/ergo-mxfp8__dspark__ergo-dspark__probabilistic-block.yaml)).
 - Any rule may be revisited with a passing hard SOTA evals result. Passing requires public reproduction scripts and full logs.
