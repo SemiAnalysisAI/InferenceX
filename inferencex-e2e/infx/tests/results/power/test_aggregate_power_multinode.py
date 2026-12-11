@@ -1262,12 +1262,14 @@ class TestIdleWindow:
             ({"manifest": {"sample_interval_seconds": 0.5}}, "idle_sample_loss_exceeded"),
             ({"v1_samples": True}, "idle_gpu_util_missing"),
             ({"util_fn": lambda ts: 0.0 if ts == IDLE_START + 30 else None}, "idle_gpu_util_missing"),
+            ({"util_fn": lambda ts: None if ts < IDLE_START + 7 else _idle_util(ts)}, "idle_gpu_util_missing"),
             ({"window": {"end": math.nextafter(IDLE_START + 15, math.inf)}}, "idle_window_too_short"),
             ({"window": {"end": IDLE_START + 15.001}}, "idle_window_too_short"),
             ({"window": {"settle_seconds": 0}}, "idle_window_too_short"),
         ],
         ids=["requests-inside", "warmup-bursts", "still-falling", "overlaps-warmup", "settle-too-long", "sample-loss",
-             "no-utilization", "one-utilization-reading", "one-ulp-settled-span", "one-ms-settled-span", "no-settle"],
+             "no-utilization", "one-utilization-reading", "utilization-on-under-90-percent", "one-ulp-settled-span",
+             "one-ms-settled-span", "no-settle"],
     )
     def test_failed_gate_withholds_idle_numbers_and_leaves_serving_power(self, tmp_path, setup, reason):
         if setup.get("v1_samples"):

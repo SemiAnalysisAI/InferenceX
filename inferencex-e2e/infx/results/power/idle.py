@@ -32,7 +32,8 @@ from .cpu_side import CpuPowerAudit, validate_cpu_leg
 MAX_GPU_UTIL_PCT = 5.0
 # The two halves of the settled span must agree this closely, relative to their mean.
 MAX_SETTLED_HALVES_DIFFERENCE = 0.03
-# Each GPU needs this share of the samples its sample interval implies over the window.
+# Each GPU needs this share of the samples its sample interval implies over the window, and this
+# share of its samples inside the window must report utilization.
 MIN_SAMPLE_FRACTION = 0.9
 # A window must wait at least the client's settle and then hold at least the settled span the
 # client's shortest window leaves (30 s minus a 15 s settle), so each half averages 7.5 s.
@@ -183,7 +184,7 @@ def validate_idle_leg(
         if len(inside) < expected_samples:
             audit.invalidate("idle_sample_loss_exceeded")
         utils = [util for _, _, util in inside if util is not None]
-        if len(utils) < expected_samples:
+        if not utils or len(utils) < MIN_SAMPLE_FRACTION * len(inside):
             audit.invalidate("idle_gpu_util_missing")
         if not utils:
             continue
