@@ -9373,3 +9373,49 @@ qwen3.8next-fp4-b300-tokenspeed-agentic-mtp:
       - { gpus-per-worker: 1, tp: 1, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: kvstore }, conc-list: [56], srt-recipe: agg-variants.yaml:override_tp1_c56 }
       - { gpus-per-worker: 1, tp: 1, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: kvstore }, conc-list: [80], srt-recipe: agg-variants.yaml:override_tp1_c80 }
       - { gpus-per-worker: 1, tp: 1, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: kvstore }, conc-list: [108], srt-recipe: agg-variants.yaml:override_tp1_c108 }
+
+dsv41flash-fp4-gb200-llmd-vllm-agentic-dspark-disagg:
+  image: vllm/vllm-openai:cu135-nightly-2ef14f90f01ff9db39141c957f6935e6480ea898@sha256:0385d6fb374a45b981e39ae9e5a8a7f381609068f0169548de309151cbb0e90c
+  model: deepseek-ai/DeepSeek-V4.1-Flash
+  model-prefix: dsv41flash
+  runner: cluster:gb200-nv
+  precision: fp4
+  framework: llmd-vllm
+  router: { name: llm-d-router, version: "1.0.0" }
+  kv-p2p-transfer: nixl
+  multinode: true
+  disagg: true
+  srt-recipe-dir: dsv41flash/vllm/gb200-fp4/agentx
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - spec-decoding: mtp
+        kv-offloading: dram
+        kv-offload-backend: { name: vllm-simple }
+        srt-recipe: disagg-llm-d-variants.yaml:override_3p8d_dep32_c3018
+        conc-list: [3018]
+        prefill: { num-worker: 3, gpus-per-worker: 4, tp: 4, ep: 4, dp-attn: true }
+        decode: { num-worker: 1, gpus-per-worker: 32, tp: 32, ep: 32, dp-attn: true }
+      - spec-decoding: mtp
+        kv-offloading: dram
+        kv-offload-backend: { name: vllm-simple }
+        srt-recipe: disagg-llm-d-variants.yaml:override_4p1d_dep16_c4096
+        conc-list: [4096]
+        prefill: { num-worker: 4, gpus-per-worker: 4, tp: 4, ep: 4, dp-attn: true }
+        decode: { num-worker: 1, gpus-per-worker: 16, tp: 16, ep: 16, dp-attn: true }
+      - spec-decoding: mtp
+        kv-offloading: dram
+        kv-offload-backend: { name: vllm-simple }
+        srt-recipe: disagg-llm-d-variants.yaml:override_5p1d_dep16_c5600
+        conc-list: [5600]
+        prefill: { num-worker: 5, gpus-per-worker: 4, tp: 4, ep: 4, dp-attn: true }
+        decode: { num-worker: 1, gpus-per-worker: 16, tp: 16, ep: 16, dp-attn: true }
+    # The 3P1D DEP16 point offloads up to 70 GiB of KV per prefill rank.
+    - search-space:
+      - spec-decoding: mtp
+        kv-offloading: dram
+        kv-offload-backend: { name: vllm-simple }
+        srt-recipe: disagg-llm-d-variants.yaml:override_3p1d_dep16_c3018
+        conc-list: [3018]
+        prefill: { num-worker: 3, gpus-per-worker: 4, tp: 4, ep: 4, dp-attn: true }
+        decode: { num-worker: 1, gpus-per-worker: 16, tp: 16, ep: 16, dp-attn: true }
