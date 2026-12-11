@@ -116,6 +116,10 @@ def test_single_node_collector_finalizes_native_agentx_power(
     pytest.param({"server_metrics": {"cache": {"gpu_cache_hit_rate": 0.0},
                                      "tokens": {"prompt_total": 32768}}}, None,
                  id="no-hit-counter"),
+    pytest.param({"server_metrics": "unavailable"}, None, id="malformed-server-metrics"),
+    pytest.param({"request_metrics": {"cache": {"theoretical_cache_hit_rate": 0.6},
+                                      "tokens": {"input": 4096.0}}}, None,
+                 id="malformed-input-tokens"),
 ])  # fmt: skip
 def test_cached_share_is_used_only_when_engine_counters_check_out(change, share):
     from infx.results.agentic.power_adapter import _trusted_cached_share

@@ -155,6 +155,10 @@ def _positive(value: Any) -> bool:
     return isinstance(value, int | float) and not isinstance(value, bool) and value > 0
 
 
+def _mapping(value: Any) -> Mapping[str, Any]:
+    return value if isinstance(value, Mapping) else {}
+
+
 def _trusted_cached_share(aggregate: Mapping[str, Any]) -> float | None:
     """The engine's cached share of prompt tokens when its counters can be trusted, else None.
 
@@ -166,10 +170,10 @@ def _trusted_cached_share(aggregate: Mapping[str, Any]) -> float | None:
     """
     if aggregate.get("disagg") is not False:
         return None
-    server = aggregate.get("server_metrics") or {}
-    cache = server.get("cache") or {}
-    request_metrics = aggregate.get("request_metrics") or {}
-    theoretical = (request_metrics.get("cache") or {}).get("theoretical_cache_hit_rate")
+    server = _mapping(aggregate.get("server_metrics"))
+    cache = _mapping(server.get("cache"))
+    request_metrics = _mapping(aggregate.get("request_metrics"))
+    theoretical = _mapping(request_metrics.get("cache")).get("theoretical_cache_hit_rate")
     gpu, cpu = cache.get("gpu_cache_hit_rate"), cache.get("cpu_cache_hit_rate")
     if not _share(theoretical) or not _share(gpu) or not (cpu is None or _share(cpu)):
         return None
@@ -177,8 +181,8 @@ def _trusted_cached_share(aggregate: Mapping[str, Any]) -> float | None:
     # An engine that exports no hit counter stores 0, which measures nothing on a trace with reuse.
     if share == 0 and theoretical > 0:
         return None
-    engine_prompt = (server.get("tokens") or {}).get("prompt_total")
-    mean_input = ((request_metrics.get("tokens") or {}).get("input") or {}).get("mean")
+    engine_prompt = _mapping(server.get("tokens")).get("prompt_total")
+    mean_input = _mapping(_mapping(request_metrics.get("tokens")).get("input")).get("mean")
     requests = aggregate.get("num_requests_successful")
     if not (_positive(engine_prompt) and _positive(mean_input) and _positive(requests)):
         return None
