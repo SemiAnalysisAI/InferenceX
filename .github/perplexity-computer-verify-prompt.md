@@ -124,11 +124,12 @@ J. Rules visible only in run artifacts
 
 ## Comment
 
-Post one comment on the PR, readable in about 15 seconds, in the layout of the CODEOWNER sign-off verdict:
-1. First line, the verdict header, exactly one of:
-   `## ✅✅✅ **Verdict: PASS** ✅✅✅` when no check is FAIL or WARN,
-   `## ⚠️ **Verdict: WARN** ⚠️` when a check is WARN and none is FAIL,
-   `## ❌❌❌ **Verdict: FAIL** ❌❌❌` when any check is FAIL.
+Post one comment on the PR, readable in about 15 seconds. It follows the layout of the CODEOWNER sign-off verdict below the header, but the header must show that this is a different check:
+1. First line, the header, exactly one of:
+   `## ✅ Staged run verification: PASS` when no check is FAIL or WARN,
+   `## ⚠️ Staged run verification: WARN` when a check is WARN and none is FAIL,
+   `## ❌ Staged run verification: FAIL` when any check is FAIL.
+   Then one line, exactly: `Automated check of the data staged from run [{run_id}]({run_url}): the ingested rows, logs, artifacts and staging charts. This is separate from the PR review verdict.`
 2. Every FAIL and WARN check, one short row each, FAIL rows first:
    `❌ B2 (Coverage): FAIL — <root issue, with a link to the artifact or log>`
    `⚠️ F3 (Interactivity): WARN — <what looks off, with a link>`
