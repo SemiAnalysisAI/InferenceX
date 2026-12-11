@@ -13,26 +13,20 @@ from pathlib import Path
 from typing import NoReturn
 
 from infx.bench import proc, uv
-from infx.bench.env import BenchError, InputError, optional
+from infx.bench.env import BenchError
 
 PYTHON_VERSION = "3.11"
 REQUIREMENTS = Path(__file__).with_name("requirements.txt")
-HARNESS_VERSION = "AGENTX_HARNESS_VERSION"
 HARNESS_PIN = re.compile(r"^agentx-harness==(\S+)", re.MULTILINE)
+# Model prefix to agentx-harness version; every other model runs the pinned one.
+HARNESS_VERSIONS: dict[str, str] = {}
 
 
 def requirements(environ: Mapping[str, str]) -> str:
-    """``requirements.txt``, with the harness at ``AGENTX_HARNESS_VERSION`` when that is set."""
+    """``requirements.txt``, with the harness at ``MODEL_PREFIX``'s ``HARNESS_VERSIONS`` entry."""
     pinned = REQUIREMENTS.read_text()
-    version = optional(HARNESS_VERSION, environ)
-    if version is None:
-        return pinned
-    if not re.fullmatch(r"[0-9]+(\.[0-9a-z]+)*", version):
-        raise InputError(f"{HARNESS_VERSION} must be a version number, got {version!r}")
-    selected, pins = HARNESS_PIN.subn(f"agentx-harness=={version}", pinned)
-    if not pins:
-        raise BenchError(f"{REQUIREMENTS} pins no agentx-harness release to replace")
-    return selected
+    version = HARNESS_VERSIONS.get(environ.get("MODEL_PREFIX", ""))
+    return HARNESS_PIN.sub(f"agentx-harness=={version}", pinned) if version else pinned
 
 
 @dataclass(frozen=True)
@@ -96,10 +90,10 @@ def bootstrap(runtime: Runtime) -> int:
     rc = proc.call([uv_exe, "venv", "--python", PYTHON_VERSION, str(runtime.venv)], env)
     if rc:
         return rc
-    pinned = runtime.root / REQUIREMENTS.name
-    pinned.write_text(requirements(os.environ))
+    selected = runtime.root / REQUIREMENTS.name
+    selected.write_text(requirements(os.environ))
     install = [uv_exe, "pip", "install", "--python", str(runtime.python)]
-    install += ["--no-config", "-r", str(pinned)]
+    install += ["--no-config", "-r", str(selected)]
     if proc.call(install, {**env, "UV_HTTP_TIMEOUT": "120", "UV_HTTP_RETRIES": "3"}):
         raise BenchError(
             "benchmark client dependency bootstrap failed; inspect network/package "

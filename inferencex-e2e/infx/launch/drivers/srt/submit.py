@@ -229,7 +229,6 @@ def apply(
     ]  # fmt: skip
     env = {**run.env, "RUNNER_NAME": srtctl_job_name(run.request.runner_name)}
     event = run.life.event
-    event.select_harness(Path(config))
     event.evidence(stdout)
     with event.stage("submit"):
         echo(argv, env)
