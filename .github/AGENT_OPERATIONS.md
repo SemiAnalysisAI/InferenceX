@@ -157,6 +157,14 @@ CPU verdict:
 - Independent of `power_valid`. A failed leg records `cpu_power_valid: 0`, drops every CPU key and leaves every GPU field unchanged. When it fails the job is in the table above.
 - Reason codes: `cpu_artifacts_missing`, `cpu_samples_missing`, `cpu_samples_header_mismatch`, `cpu_samples_malformed`, `cpu_socket_count_mismatch` (also when a host reports only the DCGM CPU rail), `cpu_sample_gap_exceeded`, `cpu_window_not_bracketed`, `cpu_window_unavailable`, and the shared `non_finite_power_metric`.
 
+### Idle window
+
+- Off by default. A recipe turns it on with `benchmark.env.IDLE_WINDOW_SECONDS` (0 or at least 30); `60` is the intended setting. It runs only on points that measure power.
+- The benchmark command holds the ready server idle for that many seconds before its first request and writes `idle_window.json` beside the result: once per server start, so a multi-node fixed-sequence job's concurrencies share one, and each AgentX concurrency has its own. The file never goes in `power/windows/`, where srt-slurm treats an unexpected file as an artifact error.
+- The validator integrates the same GPU samples, and the CPU sub-package when present, over the window's last N − 15 s (the 15 s settle is Assumed) and publishes `idle_power_valid`, `idle_duration_s`, `idle_avg_power_w` (per GPU), `idle_avg_total_gpu_power_w`, and, when the CPU leg is valid over that span, `idle_avg_cpu_socket_power_w` and `idle_avg_total_module_power_w`. `power_audit` adds `idle_window_start_unix`, `idle_window_end_unix`, `idle_sample_count` (all GPUs) and `idle_reason_codes`; the sidecar's `idle` block has the per-GPU detail.
+- Gate (thresholds Assumed): a pinned, consistent package whose GPUs are the server's (`idle_package_invalid`); a well-formed file (`idle_window_malformed`); the window ends before the earliest measurement window starts (`idle_window_overlaps_benchmark`); every planned GPU is bracketed (`idle_window_not_bracketed`), with gaps of at most `max_sample_gap_seconds` (`idle_sample_gap_exceeded`) and at least 90% of the samples its interval implies (`idle_sample_loss_exceeded`); at least 90% of its samples carry utilization (`idle_gpu_util_missing`), with a median and a mean of at most 5% (`idle_gpu_busy`; the mean catches warm-up bursts); and the two halves of the settled span agree within 3% (`idle_not_settled`).
+- Independent of `power_valid` and `cpu_power_valid`, and never changes the exit code. A failed gate records `idle_power_valid: 0` and drops every idle number. Results without `idle_window.json` carry no idle keys.
+
 ### Provenance, tests and artifacts
 
 - The `inferencex-e2e/utils/srt-slurm` submodule pointer is the source of truth for every srt-slurm job, including TileRT.

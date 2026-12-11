@@ -67,6 +67,7 @@ class Package:
         expected_cpu=False,
         declared_gpus=None,
         service_gpus=None,
+        server_gpu_uuids=None,
     ):
         return apm.run(
             self.power_dir,
@@ -82,6 +83,7 @@ class Package:
             expected_cpu=expected_cpu,
             declared_gpus=declared_gpus,
             service_gpus=service_gpus,
+            server_gpu_uuids=server_gpu_uuids,
         )
 
     def agg(self):
@@ -95,29 +97,37 @@ def _uuid(host, idx):
     return f"GPU-{host}-{idx}"
 
 
-def _rows(power_fn=None):
+def _rows(power_fn=None, first_ts=FIRST_TS, util_fn=None):
+    """Samples every second; ``util_fn`` adds schema 2's utilization column."""
     rows = []
     seq = 0
-    ts = FIRST_TS
+    ts = first_ts
     while ts <= LAST_TS:
         for host, idx, _role, _het, watts in DEVICES:
             power = power_fn(host, idx, ts) if power_fn else watts
-            rows.append([1, repr(ts), seq, host, idx, _uuid(host, idx), repr(power)])
+            row = [1, repr(ts), seq, host, idx, _uuid(host, idx), repr(power)]
+            if util_fn:
+                util = util_fn(ts)
+                row = [2, *row[1:], "" if util is None else repr(util), ""]
+            rows.append(row)
         seq += 1
         ts += 1.0
     return rows, seq
 
 
-def build_package(tmp_path, power_fn=None, publication_valid=True, bench_extra=None) -> Package:
+def build_package(
+    tmp_path, power_fn=None, publication_valid=True, bench_extra=None, first_ts=FIRST_TS,
+    util_fn=None,
+) -> Package:
     pkg = Package(tmp_path)
     pkg.windows_dir.mkdir(parents=True)
 
-    rows, scrapes = _rows(power_fn)
+    rows, scrapes = _rows(power_fn, first_ts, util_fn)
     with open(pkg.power_dir / "samples.csv", "w", newline="") as handle:
         writer = csv.writer(handle)
         writer.writerow([
             "schema_version", "timestamp_unix", "scrape_seq", "hostname",
-            "gpu_index", "gpu_uuid", "power_w",
+            "gpu_index", "gpu_uuid", "power_w", *(["gpu_util_pct", "sm_active"] if util_fn else []),
         ])
         writer.writerows(rows)
 
@@ -126,7 +136,7 @@ def build_package(tmp_path, power_fn=None, publication_valid=True, bench_extra=N
             "hostname": host,
             "gpu_index": idx,
             "gpu_uuids": [_uuid(host, idx)],
-            "first_sample_time_unix": FIRST_TS,
+            "first_sample_time_unix": first_ts,
             "last_sample_time_unix": LAST_TS,
         }
         for host, idx, _role, _het, _w in sorted(DEVICES)
@@ -897,11 +907,11 @@ def _cpu_row(ts, host, socket, kind, watts):
     return [2, repr(ts), host, "acpi", GRACE_SENSOR.format(s=socket), socket, repr(watts), *rails, "", ""]
 
 
-def _cpu_rows(kinds_by_host=None, *, hosts=CPU_HOSTS):
+def _cpu_rows(kinds_by_host=None, *, hosts=CPU_HOSTS, first_ts=FIRST_TS):
     """One row per (scrape, host, socket, kind); ``None`` watts means the Grace constant."""
     kinds_by_host = kinds_by_host or {host: {"grace": None} for host in hosts}
     rows = []
-    ts = FIRST_TS
+    ts = first_ts
     while ts <= LAST_TS:
         for host in hosts:
             for socket in (0, 1):
@@ -1168,3 +1178,141 @@ def test_each_cluster_cpu_source_reads_the_socket_meter_srt_slurm_writes(monkeyp
     assert set(SOCKET_METERS) == set(sources)
     for source in sources:
         assert SOCKET_METERS[source].sensor_suffix == SENSOR_SUFFIXES[PRIMARY_KIND_BY_SOURCE[source]]
+
+
+IDLE_START, IDLE_END = 925.0, 985.0
+IDLE_W = 100.0
+
+
+def _idle_power(host, idx, ts):
+    return IDLE_W if ts < WINDOW_START else dict(((h, i), w) for h, i, _r, _g, w in DEVICES)[(host, idx)]
+
+
+def _idle_util(ts):
+    return 0.0 if ts < WINDOW_START else 80.0
+
+
+def write_idle_window(pkg, start=IDLE_START, end=IDLE_END, **changes):
+    window = {
+        "schema_version": 1,
+        "clock_source": "head_node_unix_clock",
+        "start_time_unix": start,
+        "end_time_unix": end,
+        "settle_seconds": 15,
+        **changes,
+    }
+    (pkg.logs_root / "idle_window.json").write_text(json.dumps(window))
+
+
+def idle_package(tmp_path, power_fn=_idle_power, util_fn=_idle_util):
+    """A package sampled from 920 s, idle at 100 W per GPU until the formal window opens."""
+    return build_package(tmp_path, power_fn=power_fn, first_ts=920.0, util_fn=util_fn)
+
+
+def _without_idle(agg):
+    return {k: v for k, v in agg.items() if not k.startswith("idle_") and k not in apm.CPU_METRIC_KEYS
+            and k != "cpu_power_valid"}
+
+
+class TestIdleWindow:
+    def test_flat_idle_publishes_settled_means_beside_unchanged_serving_power(self, tmp_path):
+        from infx.results.power.audit import audit_summary
+
+        pkg = idle_package(tmp_path)
+        write_idle_window(pkg)
+        add_cpu_package(pkg, _v3(_cpu_rows(first_ts=920.0)), CPU_HEADER_V3)
+        assert pkg.run(require_power=True) == 0
+
+        agg = pkg.agg()
+        assert {key: agg[key] for key in agg if key.startswith("idle_")} == {
+            "idle_power_valid": 1,
+            "idle_duration_s": 45.0,
+            "idle_avg_power_w": 100.0,
+            "idle_avg_total_gpu_power_w": 400.0,
+            "idle_avg_cpu_socket_power_w": 600.0,
+            "idle_avg_total_module_power_w": 6000.0,
+        }
+        reference = _reference_agg(tmp_path)
+        assert _without_idle(agg) == reference
+        assert not any(key.startswith("idle_") for key in reference)
+        assert "idle" not in json.loads((tmp_path / "reference" / "power_validation.json").read_text())
+
+        idle = pkg.sidecar()["idle"]
+        assert idle["reason_codes"] == []
+        assert idle["window_file"] == "idle_window.json"
+        assert idle["settled_halves_avg_total_gpu_power_w"] == [400.0, 400.0]
+        power_audit = audit_summary(pkg.sidecar(), "power_validation.json")["power_audit"]
+        assert {key: value for key, value in power_audit.items() if key.startswith("idle_")} == {
+            "idle_window_start_unix": IDLE_START,
+            "idle_window_end_unix": IDLE_END,
+            "idle_sample_count": 4 * 61,
+            "idle_reason_codes": [],
+        }
+
+    @pytest.mark.parametrize(
+        ("setup", "reason"),
+        [
+            ({"util_fn": lambda ts: 80.0}, "idle_gpu_busy"),
+            ({"util_fn": lambda ts: 100.0 if int(ts) % 4 == 0 else 0.0}, "idle_gpu_busy"),
+            ({"power_fn": lambda h, i, ts: ts - 800.0 if ts < WINDOW_START else _idle_power(h, i, ts)},
+             "idle_not_settled"),
+            ({"window": {"start": 945.0, "end": 1005.0}}, "idle_window_overlaps_benchmark"),
+            ({"window": {"settle_seconds": 60}}, "idle_window_malformed"),
+            ({"manifest": {"sample_interval_seconds": 0.5}}, "idle_sample_loss_exceeded"),
+            ({"v1_samples": True}, "idle_gpu_util_missing"),
+            ({"util_fn": lambda ts: 0.0 if ts == IDLE_START + 30 else None}, "idle_gpu_util_missing"),
+        ],
+        ids=["requests-inside", "warmup-bursts", "still-falling", "overlaps-warmup", "settle-too-long", "sample-loss",
+             "no-utilization", "one-utilization-reading"],
+    )
+    def test_failed_gate_withholds_idle_numbers_and_leaves_serving_power(self, tmp_path, setup, reason):
+        if setup.get("v1_samples"):
+            pkg = build_package(tmp_path, power_fn=_idle_power, first_ts=920.0)
+        else:
+            pkg = idle_package(
+                tmp_path,
+                power_fn=setup.get("power_fn", _idle_power),
+                util_fn=setup.get("util_fn", _idle_util),
+            )
+        write_idle_window(pkg, **setup.get("window", {}))
+        if "manifest" in setup:
+            _edit_manifest(pkg, **setup["manifest"])
+        assert pkg.run(require_power=True) == 0
+
+        agg = pkg.agg()
+        assert {key: agg[key] for key in agg if key.startswith("idle_")} == {"idle_power_valid": 0}
+        assert reason in pkg.sidecar()["idle"]["reason_codes"]
+        assert _without_idle(agg) == _reference_agg(tmp_path)
+
+    @pytest.mark.parametrize(
+        "run_args",
+        [{"sha": "b" * 40}, {"server_gpu_uuids": ["GPU-another-server"]}],
+        ids=["unpinned-producer", "other-server-gpus"],
+    )
+    def test_untrusted_package_withholds_idle_with_serving_power(self, tmp_path, run_args):
+        pkg = idle_package(tmp_path)
+        write_idle_window(pkg)
+        assert pkg.run(**run_args) == 0
+        assert pkg.agg()["power_valid"] == 0
+        assert pkg.agg()["idle_power_valid"] == 0
+        assert pkg.sidecar()["idle"]["reason_codes"] == ["idle_package_invalid"]
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            '{"schema_version": 1, "clock_source": "head_node_unix_clock", "start_time_unix": 1'
+            + "0" * 400 + ', "end_time_unix": 985.0, "settle_seconds": 15}',
+            "[" * 100_000 + "]" * 100_000,
+        ],
+        ids=["int-beyond-float", "deep-nesting"],
+    )
+    def test_unparseable_idle_window_leaves_serving_power(self, tmp_path, text):
+        pkg = idle_package(tmp_path)
+        (pkg.logs_root / "idle_window.json").write_text(text)
+        assert pkg.run(require_power=True) == 0
+
+        agg = pkg.agg()
+        assert {key: agg[key] for key in agg if key.startswith("idle_")} == {"idle_power_valid": 0}
+        assert pkg.sidecar()["idle"]["reason_codes"] == ["idle_window_malformed"]
+        assert _without_idle(agg) == _reference_agg(tmp_path)
+
