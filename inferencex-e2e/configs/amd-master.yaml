@@ -938,7 +938,7 @@ dsv41flash-fp4-mi355x-vllm-agentic-dspark-dep8:
   scenarios:
     agentic-coding:
     - search-space:
-      - { gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true, kv-offloading: none, spec-decoding: mtp, conc-list: [256, 512, 1024], router: { name: vllm-router, version: "0.1.14" }, srt-recipe: agentic.yaml }
+      - { gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true, kv-offloading: none, spec-decoding: mtp, conc-list: [256, 512, 1024, 1280], router: { name: vllm-router, version: "0.1.14" }, srt-recipe: agentic.yaml }
 
 minimaxm31flash-fp4-mi355x-vllm-agentic-dspark:
   image: vllm/vllm-openai-rocm:m31flash-dda6553@sha256:83e2de6ab5fe7b72d2c1e16ffb27f7e0a2c36737271c9219b4f79058c2988d7d
