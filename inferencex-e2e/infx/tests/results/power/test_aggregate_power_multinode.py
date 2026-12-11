@@ -895,9 +895,28 @@ class TestIdleWorkerGpus:
             failure for failure in sidecar["failures"] if failure.endswith("(device identity/topology)")
         ] == ["unexpected_device (device identity/topology)"]
 
-    def test_malformed_proof_is_manifest_malformed(self, tmp_path):
+    @pytest.mark.parametrize("probe", ["nvidia-smi", "kfd"])
+    def test_proof_naming_its_probe_excuses_idle_gpus(self, tmp_path, probe):
+        pkg = self._package(tmp_path, {**_proof(), "probe": probe})
+        assert pkg.run(prefill_gpus=4, decode_gpus=4, require_power=True) == 0
+        assert pkg.agg()["total_gpu_energy_j"] == 168000.0
+
+    @pytest.mark.parametrize(
+        ("probe", "uuid"),
+        [
+            (None, "not-a-uuid"),
+            ("nvidia-smi", "not-a-uuid"),
+            ("kfd", "serial 1"),
+            ("rocm-smi", "GPU-node-p-0"),
+            (7, "GPU-node-p-0"),
+        ],
+        ids=["absent_probe_non_uuid", "nvidia_smi_non_uuid", "kfd_whitespace", "unknown", "int"],
+    )
+    def test_malformed_proof_is_manifest_malformed(self, tmp_path, probe, uuid):
         proof = _proof()
-        proof["workers"][0]["gpu_uuids"] = ["not-a-uuid"]
+        proof["workers"][1]["gpu_uuids"][0] = uuid
+        if probe is not None:
+            proof["probe"] = probe
         pkg = self._package(tmp_path, proof)
         assert_invalid(pkg, "manifest_malformed", prefill_gpus=4, decode_gpus=4)
 

@@ -275,14 +275,19 @@ def _parse_assignment(assignment: Any, roles: tuple[str, ...]) -> DeviceAssignme
     )
 
 
+def _is_device_identity(value: Any) -> bool:
+    """Return whether ``value`` is a non-empty GPU identity without whitespace."""
+    return isinstance(value, str) and bool(value) and not any(c.isspace() for c in value)
+
+
 def _is_gpu_uuid(value: Any) -> bool:
     """Return whether ``value`` is a full-GPU ``GPU-...`` UUID."""
-    return (
-        isinstance(value, str)
-        and value.startswith("GPU-")
-        and len(value) > 4
-        and not any(c.isspace() for c in value)
-    )
+    return _is_device_identity(value) and value.startswith("GPU-") and len(value) > 4
+
+
+# The identity each srt-slurm worker GPU probe records: nvidia-smi a GPU UUID, kfd the
+# PCI serial number the AMD exporter labels.
+_PROBE_IDENTITIES = {"nvidia-smi": _is_gpu_uuid, "kfd": _is_device_identity}
 
 
 def _parse_worker_identity(manifest: dict) -> WorkerIdentityProof | None:
@@ -293,8 +298,13 @@ def _parse_worker_identity(manifest: dict) -> WorkerIdentityProof | None:
     raw = manifest.get("worker_identity_proof")
     if raw is None:
         return None
-    if not isinstance(raw, dict) or set(raw) != {"captured_at_unix", "workers", "error"}:
+    fields = {"captured_at_unix", "workers", "error"}
+    if not isinstance(raw, dict) or not fields <= set(raw) <= {*fields, "probe"}:
         raise ValueError(f"worker_identity_proof has invalid fields: {raw!r}")
+    # A proof without ``probe`` predates the field and came from nvidia-smi.
+    is_identity = _PROBE_IDENTITIES.get(raw.get("probe", "nvidia-smi"))
+    if is_identity is None:
+        raise ValueError(f"worker_identity_proof probe is unknown: {raw['probe']!r}")
     if not _is_positive_finite(raw["captured_at_unix"]):
         raise ValueError(f"worker_identity_proof capture time is invalid: {raw!r}")
     error = raw["error"]
@@ -319,9 +329,9 @@ def _parse_worker_identity(manifest: dict) -> WorkerIdentityProof | None:
             not isinstance(uuids, list)
             or not uuids
             or len(set(uuids)) != len(uuids)
-            or not all(map(_is_gpu_uuid, uuids))
+            or not all(map(is_identity, uuids))
         ):
-            raise ValueError(f"worker gpu_uuids is not a list of distinct GPU UUIDs: {uuids!r}")
+            raise ValueError(f"worker gpu_uuids is not a list of distinct identities: {uuids!r}")
         _text(entry["step_name"], "step_name")
         _text(entry["step_id"], "step_id")
         workers.append(
