@@ -111,6 +111,10 @@ The table also records both the agreed plan-of-record (PoR) draft-model mapping 
 | GLM-5.3-Flash (`glm5.3flash`) | native/upstream SGLang engine | native MTP | None | Additional non-vLLM/SGLang engines under the ordering guideline and exceptions above |
 | Qwen3.8-Flash-Next (`qwen3.8next`) | native/upstream SGLang engine | TBD | native MTP (built-in 4B multi-step module; golden AL collector: [`qwen3.8next_fp4_b300_vllm.sh`](../benchmarks/single_node/speedbench/qwen3.8next_fp4_b300_vllm.sh)) | Additional non-vLLM/SGLang engines under the ordering guideline and exceptions above |
 
+### Benchmark client placement
+
+The AgentX harness (`agentx-harness`) may run on compute that is not part of the system under test, such as a separate CPU-only node, a login or head node, or another machine with network access to the serving endpoint. It does not have to run on the accelerator servers. Any server that runs only the harness runs none of the configuration's inference workers, so it adds no GPUs to the configuration and, per the [KV cache offloading policy](#kv-cache-offloading-policy), its CPU DRAM may not hold KV cache.
+
 ### KV cache offloading policy
 
 To align with the design principle of shipping quickly by limiting scope, the initial AgentX policy permits only CPU DRAM KV cache offloading, and its use is optional. Supported approaches include the vLLM Connector, LMCache, SGLang HiCache, Mooncake CPU DRAM Connector, Dynamo KVBM, CPU DRAM P2P pooling, and similar CPU-memory mechanisms. Vendors may enable or disable CPU KV cache offloading for each submission at their discretion, including disabling it when that produces better Pareto points.
