@@ -60,6 +60,7 @@ override_tp4_c40:
   benchmark:
     env:
       CONC: '40'
+      KV_OFFLOAD_DRAM_SIZE: '966GB'
 
 override_tp4_c48:
   roles:
@@ -71,6 +72,7 @@ override_tp4_c48:
   benchmark:
     env:
       CONC: '48'
+      KV_OFFLOAD_DRAM_SIZE: '966GB'
 
 override_tp4_c56:
   roles:
@@ -82,3 +84,4 @@ override_tp4_c56:
   benchmark:
     env:
       CONC: '56'
+      KV_OFFLOAD_DRAM_SIZE: '966GB'
