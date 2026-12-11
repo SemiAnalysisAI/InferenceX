@@ -121,13 +121,12 @@ every label and modifier.
 
 ## 6. Confirm the run qualifies
 
-The qualifying run is a full regular sweep whose video rows carry the same recipe
-fingerprints as the merged commit's video rows. It may come from any PR, as rule 13 of
-the [standard](STANDARD.md#rules-for-a-result) states. Its `validate-video-results`
+The qualifying run is the full regular sweep, from any PR, that rule 13 of the
+[standard](STANDARD.md#rules-for-a-result) defines. Its `validate-video-results`
 job must pass. That job checks the
 [reuse conditions](../inferencex-e2e/docs/video-generation.md) against the retained
-evidence of every selected deployment. A deployment qualifies as rule 11 of the
-standard defines. Keep failed attempts. An ad hoc diagnostic run cannot replace the
+evidence of every selected deployment, and a deployment qualifies as rule 11
+defines. Keep failed attempts. An ad hoc diagnostic run cannot replace the
 qualifying sweep.
 
 Inspect the run's artifacts:
