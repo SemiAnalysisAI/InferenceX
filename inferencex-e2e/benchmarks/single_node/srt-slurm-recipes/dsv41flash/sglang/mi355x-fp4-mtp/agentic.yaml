@@ -184,15 +184,14 @@ override_tp2_c64:
 
 override_tp2_c32_dp:
   frontend:
-    type: sglang-router
+    type: sgl-router
     args:
-      policy: cache_aware
-      request-id-headers: x-correlation-id
       dp-aware: true
-      connect-timeout-secs: 900
+      policy: session_aware
+      session-id-header: x-smg-routing-key
       request-timeout-secs: 14400
-      disable-health-check: true
-      disable-retries: true
+      stream-idle-timeout-secs: 14400
+      stale-request-timeout-secs: 14400
   roles:
     agg:
       args:
@@ -228,15 +227,14 @@ override_tp2_c32_dp:
 
 override_tp2_c64_dp:
   frontend:
-    type: sglang-router
+    type: sgl-router
     args:
-      policy: cache_aware
-      request-id-headers: x-correlation-id
       dp-aware: true
-      connect-timeout-secs: 900
+      policy: session_aware
+      session-id-header: x-smg-routing-key
       request-timeout-secs: 14400
-      disable-health-check: true
-      disable-retries: true
+      stream-idle-timeout-secs: 14400
+      stale-request-timeout-secs: 14400
   roles:
     agg:
       args:
