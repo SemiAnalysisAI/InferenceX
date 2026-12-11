@@ -14279,6 +14279,15 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5471
 
 - config-keys:
+    - minimaxm31flash-fp4-mi355x-vllm-agentic-dspark
+    - minimaxm31flash-fp4-mi355x-vllm-agentic-dspark-umbp-ssd
+    - minimaxm31flash-fp4-mi355x-vllm-agentic-dspark-disagg
+  scenario-type: [agentic-coding]
+  description:
+    - "Run MiniMax-M3.1 Flash MI355X vLLM AGG with 2 TB and 6 TB SSD variants, and PD c56/c80."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5474
+
+- config-keys:
     - dsv41flash-fp4-mi325x-vllm-disagg-agentic-dspark
   scenario-type:
     - agentic-coding
