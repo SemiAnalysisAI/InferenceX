@@ -14286,3 +14286,10 @@
   description:
     - "Run MiniMax-M3.1 Flash MI355X vLLM AGG with 2 TB and 6 TB SSD variants, and PD c56/c80."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5474
+
+- config-keys:
+    - glm5.2-fp4-b300-dynamo-sglang-agentic-agg-tp4
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the SGLang image to nightly-dev-cu13-20261211-285fab5a with Dynamo 1.9.0.dev20261211 and renamed flags."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5566
