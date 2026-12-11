@@ -692,7 +692,9 @@ clusters:
         dir: /data/home/sa-shared/gharunners/squash
         visibility: shared
         import: compute
-        lock-timeout-s: 600
+        # Every multi-node job of a sweep waits on the first one's import of a new image; a 16 GiB (compressed)
+        # TensorRT-LLM release takes longer than 600 s.
+        lock-timeout-s: 3600
         import-step-args: [--exclusive]
         single-node-import: true
       srt-slurm:

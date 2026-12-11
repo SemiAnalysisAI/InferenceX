@@ -3,29 +3,36 @@
 **English** | [中文](README_zh.md)
 
 This package is the client and server side of the `video-generation` benchmark
-scenario: MiniMax-H3 served by one diffusion engine on one node, the selected
-frozen YAML workload sent at every configured concurrency, each generated clip
-decoded and validated, and every cell's
-measured window published to srt-slurm's native GPU power telemetry.
+scenario. In each job:
 
-InferenceX owns scheduling and results. `inferencex-e2e/configs/nvidia-master.yaml`
-and `amd-master.yaml` declare the deployments (`h3-bf16-<sku>-<engine>-video`), `infx.matrix` plans
-them from `perf-changelog.yaml`, `run-sweep.yml` runs the `video` bucket through
-`benchmark-tmpl.yml`, and `python -m infx.launch run` takes the `srt-video` path:
-the SKU recipe under `benchmarks/single_node/srt-slurm-recipes/h3/` starts the
-engine through `python3 -m infx.bench video serve` as a generic service and runs
-`python3 -m infx.bench video client` as `benchmark.type: custom`. This directory
-is mounted into the job as `/video-package`. H100, H200, B200 and MI355X select
-`h3-v2.yaml/release-v2`: 20 distinct measured prompts at C1. Wan2.2 deployments
-select `wan22-v2.yaml/release-v1`, the same prompts and seeds at 1280×720. See
-[native video delivery](../inferencex-e2e/docs/video-generation.md) for
-artifact identity, reuse validation and post-merge publication.
+- one diffusion engine serves the model (MiniMax-H3 or Wan2.2) on one node;
+- the selected frozen YAML workload is sent at each concurrency in the deployment's
+  `conc-list` (C1 in every current deployment);
+- each generated clip is decoded and validated;
+- every cell's measured window is published to srt-slurm's native GPU power telemetry.
+
+This directory is mounted into the job as `/video-package`. See
+[native video delivery](../inferencex-e2e/docs/video-generation.md) for artifact
+identity, reuse validation and post-merge publication.
+
+## Scheduling
+
+InferenceX owns scheduling and results:
+
+1. `inferencex-e2e/configs/nvidia-master.yaml` and `amd-master.yaml` declare the
+   deployments (`<model>-<precision>-<sku>-<engine>-video`).
+2. `infx.matrix` plans them from `perf-changelog.yaml`.
+3. `run-sweep.yml` runs the `video` bucket through `benchmark-tmpl.yml`.
+4. `python -m infx.launch run` takes the `srt-video` path.
+5. The SKU recipe under `benchmarks/single_node/srt-slurm-recipes/h3/` or `wan22/`
+   starts the engine through `python3 -m infx.bench video serve` as a generic service.
+6. The recipe runs `python3 -m infx.bench video client` as `benchmark.type: custom`.
 
 ## Entry points
 
-The native entry `python3 -m infx.bench video` calls `evaluator.srt_selected`
-directly. Both actions first load the selected spec and set from `specs/` and
-check its `plan_sha256` against the bound value.
+The native entry `python3 -m infx.bench video` calls `evaluator.srt_selected`.
+Both actions first load the selected spec and set from `specs/` and check its
+`plan_sha256` against the bound value.
 
 - `serve` records the sealed server spec and launch, then execs the engine
   (`sglang` or `vllm-omni`) on the job's GPUs.
@@ -37,50 +44,77 @@ After the job, the launcher runs `python -m evaluator.cli srt-finalize`. It join
 the cells, their power validation sidecars and the server record into the
 `h3-results-<run>-<attempt>-<recipe-fingerprint>` bundle the dashboard ingests.
 
+## Workloads
+
 `specs/video_spec.py` loads the YAML workload, validates it and hashes the
 selected plan; `infx.srt_slurm.video` imports it when binding a point.
 
-For offline Diffusers reference media, use the [pinned environment and generation
-command](reference/README.md). Reference generation is separate from serving
-latency and leaves cross-engine quality unjudged.
+- A100, H100, H200, B200 and MI355X select `h3-v2.yaml/release-v2`: 20 distinct
+  measured prompts at C1.
+- Wan2.2 deployments select `wan22-v2.yaml/release-v1`: the same prompts and
+  seeds at 1280×720.
 
-[`specs/h3-v2.yaml`](specs/h3-v2.yaml) supplies a separate 20-prompt,
-5-second H3 contract under the `release-v1` and `release-v2` selectors.
-`release-v2` holds the long prompts that `wan22-v2.yaml` shares. Both request 49
-denoising updates, expect 124 delivered frames, and use a disjoint warmup. The runner
-sends each engine's explicit H.264 options and records the encoding policy in
-the plan hash. Media decoding verifies observable stream properties, plus CRF
-and the preset's fixed options from x264's SEI header. A plan may request only
-a preset whose options the check can verify. Exact encoder implementation and
-cross-engine quality still require separate evidence.
+[`specs/h3-v2.yaml`](specs/h3-v2.yaml) supplies a separate 20-prompt, 5-second
+H3 contract under the `release-v1` and `release-v2` selectors:
+
+- `release-v2` holds the long prompts that `wan22-v2.yaml` shares.
+- Both request 49 denoising updates, expect 124 delivered frames, and use a
+  disjoint warmup.
+- The runner sends each engine's explicit H.264 options and records the encoding
+  policy in the plan hash.
+- Media decoding verifies observable stream properties, plus CRF and the preset's
+  fixed options from x264's SEI header.
+- A plan may request only a preset whose options the check can verify. Exact
+  encoder implementation needs separate evidence.
 
 ## Reference PSNR
 
 [Video Quality](../.github/workflows/video-quality.yml) scores every measured clip
-of a finished Run Sweep against the Diffusers references. It runs main's code on a
-GitHub-hosted runner and reads the sweep's `h3-results-*` artifacts only as data.
-[`reference/h3-v2.json`](reference/h3-v2.json) names the reference release, the
-generation settings and implementation identity, and each case's prompt, seed,
-MP4 SHA256 and size. The job downloads the release assets, rejects any asset whose
+of a finished Run Sweep against the Diffusers references, which are generated
+offline, apart from serving latency, with the [pinned environment and generation
+command](reference/README.md). The job runs main's code on a GitHub-hosted runner
+and reads the sweep's `h3-results-*` artifacts only as data.
+
+Each [descriptor](reference/README.md#descriptors) covers one workload, a spec and
+a set, and names:
+
+- the reference release, the generation settings and implementation identity;
+- each case's prompt, seed, MP4 SHA256 and size;
+- for Wan2.2, in `hardware`, the runner SKUs of the one GPU family whose initial
+  noise its references share.
+
+For each descriptor the job downloads the release assets, rejects any asset whose
 hash differs from the descriptor, and runs:
 
 ```bash
 python -m evaluator.cli score-quality <artifact-id>=<bundle.zip|dir> ... \
-  --descriptor reference/h3-v2.json --references <release-mp4-dir> \
+  --descriptor reference/<descriptor>.json --references <release-mp4-dir> \
   --run-id <run> --source-revision <git-sha> --output <new-dir>
 ```
 
-A clip is scored only when its recorded prompt, seed, model and generation
-settings equal the descriptor; `compare_media` then compares every decoded frame.
-Other clips are listed under `unscored` with a reason: `invalid_candidate`,
-`checksum_mismatch`, `no_reference`, or `settings_mismatch` with the differing
-fields. The descriptor covers `h3-v2.yaml` `release-v1`, so every clip of
-`release-v2` and of Wan2.2 is `no_reference`. A bundle that cannot be read is listed under `unreadable` and the others are still
-scored. Each deployment contributes its newest bundle up to the scored attempt. The
-`h3-quality-<run>-<attempt>` artifact holds `quality.json`, a copy of
-the descriptor and `SHA256SUMS`. PSNR measures technical fidelity to one reference
-implementation, so `quality_status` stays `unjudged`. To score an earlier run,
-dispatch the workflow with its `run_id` and `run_attempt`.
+A descriptor scores a bundle only when both hold:
+
+- the plan in the bundle's sealed manifest has the plan hash of the descriptor's
+  spec and set;
+- if the descriptor lists `hardware`, the manifest's runner name starts with one
+  of those SKUs.
+
+Every other bundle is left to its own descriptor. A bundle whose manifest cannot be
+verified or read has no known workload, so every descriptor lists it in
+`unreadable`. Inside a scored bundle:
+
+- A clip is scored only when its recorded prompt, seed, model and generation
+  settings equal the descriptor; `compare_media` then compares every decoded frame.
+- Other clips are listed under `unscored` with a reason: `invalid_candidate`,
+  `checksum_mismatch`, `no_reference`, or `settings_mismatch` with the differing fields.
+- A bundle that cannot be read is listed under `unreadable`; the others are still scored.
+- Each deployment contributes its newest bundle up to the scored attempt.
+
+Each descriptor's `<artifact>-<run>-<attempt>` artifact holds `quality.json`, a
+copy of the descriptor and `SHA256SUMS`, and is uploaded only when it lists a
+bundle. PSNR measures technical fidelity to one reference implementation, not
+cross-engine quality, so `quality_status` stays `unjudged`. To score an earlier
+run, dispatch the workflow with its `run_id` and `run_attempt`.
 
 The dashboard's [quality guide](https://inferencex.semianalysis.com/vgx/quality)
 explains how these scores judge a lossy speedup and plots one published run's

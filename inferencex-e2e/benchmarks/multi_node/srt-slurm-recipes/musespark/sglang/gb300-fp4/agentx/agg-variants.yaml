@@ -119,6 +119,9 @@ override_tp4_c76:
         hicache-size: 195
         hicache-write-policy: write_back
         speculative-draft-attention-backend: trtllm_mha
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '780GB'
 
 override_tp4_c56:
   roles:
@@ -139,6 +142,9 @@ override_tp4_c56:
         hicache-size: 170
         hicache-write-policy: write_back
         speculative-draft-attention-backend: trtllm_mha
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '680GB'
 
 override_tp8_c32:
   roles:

@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 from hypothesis import given, strategies as st
 
-from infx.results.collect_eval_results import collect_eval_rows, detect_lm_eval_jsons
+from infx.results.collect_eval_results import collect_eval_rows, detect_lm_eval_jsons, gpqa_rows
 from infx.results.evals import (
     EVAL_RESULT_FORMAT,
     build_row,
@@ -779,3 +779,43 @@ def test_published_standard_errors_are_finite_non_negative_numbers_or_null(
     for published, raw in ((row["em_strict_se"], strict_se), (row["em_flexible_se"], flex_se)):
         valid = type(raw) in {int, float} and math.isfinite(raw) and raw >= 0
         assert published == (raw if valid else None)
+
+
+def _write_gpqa_set(root: Path, name: str, prefix: str, report: dict) -> None:
+    directory = root / name
+    directory.mkdir()
+    meta = {"infmax_model_prefix": prefix, "hw": "b200", "framework": "sglang",
+            "precision": "fp8", "spec_decoding": "mtp", "conc": 16}
+    (directory / "meta_env.json").write_text(json.dumps(meta))
+    (directory / "gpqa_report.json").write_text(json.dumps({"task": "gpqa_diamond", **report}))
+
+
+def test_gpqa_rows_show_scores_and_list_skips(tmp_path: Path) -> None:
+    root = tmp_path / "evals"
+    root.mkdir()
+    _write_gpqa_set(root, "eval_a", "qwen3.5", {"status": "ok", "score": 0.75, "score_stderr": 0.02})
+    _write_gpqa_set(root, "eval_b", "glm5.2", {"status": "skipped", "reason": "concurrency < 16"})
+    _write_gpqa_set(root, "eval_c", "qwen3.5", {"status": "failed", "reason": "timed out after 7200s"})
+    (root / "eval_gsm8k_only").mkdir()
+    (root / "eval_gsm8k_only" / "meta_env.json").write_text("{}")
+
+    assert gpqa_rows(root) == [
+        ["qwen3.5", "B200", "SGLANG", "FP8", "mtp", 16, "75.00% ±2.00%"],
+        ["glm5.2", "B200", "SGLANG", "FP8", "mtp", 16, "skipped (concurrency < 16)"],
+        ["qwen3.5", "B200", "SGLANG", "FP8", "mtp", 16, "failed (timed out after 7200s)"],
+    ]  # fmt: skip
+
+
+def test_collector_cli_prints_the_gpqa_table(tmp_path: Path) -> None:
+    _write_gpqa_set(tmp_path, "eval_a", "qwen3.5", {"status": "ok", "score": 0.5, "score_stderr": 0.01})
+    _write_lm_eval_result(tmp_path / "eval_a" / "results_x.json", 0.95)
+    env = {**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[3])}
+
+    completed = subprocess.run(
+        [sys.executable, "-m", "infx.results.collect_eval_results", str(tmp_path), "test"],
+        cwd=tmp_path, env=env, capture_output=True, text=True, timeout=10,
+    )  # fmt: skip
+
+    assert completed.returncode == 0, completed.stderr
+    table = completed.stdout.split("### GPQA Diamond\n")[1]
+    assert "| qwen3.5 " in table and "50.00% ±1.00%" in table

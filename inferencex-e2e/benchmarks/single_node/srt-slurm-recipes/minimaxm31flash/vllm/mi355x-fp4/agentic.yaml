@@ -96,23 +96,3 @@ zip_override_tp4_dspark7:
   benchmark:
     env:
       CONC: ['1', '2', '4', '8', '16']
-
-# c32-c64: the working set outgrows the GPU KV cache, so
-# SimpleCPUOffloadConnector (eager) keeps about 24M tokens in 1349 GB of host
-# memory. LRU eviction drops the least recently used prefixes from their tail,
-# so a hot session's chain stays whole. c64 runs DSpark 3 at 0.90 memory utilization.
-zip_override_tp4_offload:
-  roles:
-    agg:
-      args:
-        gpu-memory-utilization: [0.85, 0.9]
-        speculative-config:
-          - '{"method":"dspark","num_speculative_tokens":7,"attention_backend":"TRITON_ATTN","kv_cache_dtype":"fp8","draft_sample_method":"probabilistic","rejection_sample_method":"block"}'
-          - '{"method":"dspark","num_speculative_tokens":3,"attention_backend":"TRITON_ATTN","kv_cache_dtype":"fp8","draft_sample_method":"probabilistic","rejection_sample_method":"block"}'
-        max-num-seqs: [64, 128]
-        enable-batch-sharded-sampling: true
-        kv-transfer-config: '{"kv_connector":"SimpleCPUOffloadConnector","kv_role":"kv_both","kv_connector_extra_config":{"cpu_bytes_to_use":1349000000000,"lazy_offload":false,"cpu_lru_eviction":true}}'
-  benchmark:
-    env:
-      CONC: ['32', '64']
-      KV_OFFLOADING: 'dram'

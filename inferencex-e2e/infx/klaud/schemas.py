@@ -115,6 +115,10 @@ class Point(Contract):
         return dataset_slug(value) if isinstance(value, str) else value
 
 
+# AgentX GPQA shares GSM8K's result file and eval suite but is validated as its own suite.
+OWN_SUITE_TASKS = ("gpqa_diamond",)
+
+
 class Evaluation(Contract):
     key: str = Field(
         pattern=r"^[0-9a-f]{64}$",

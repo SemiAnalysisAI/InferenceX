@@ -6,29 +6,38 @@ from pathlib import Path
 import pytest
 
 from evaluator import cli
+from specs import video_spec
 from test_media import encode_media
 
 REVISION = "a" * 40
-CASES = [
-    {
-        "case_id": name,
-        "prompt": f"{name} prompt",
-        "seed": seed,
-        "requires_motion": True,
-        "requires_sound": True,
-    }
-    for seed, name in enumerate(("same", "changed", "reseeded"), 1)
-]
+PACKAGE = Path(__file__).parents[1]
+WORKLOAD = {"spec": "specs/h3-v2.yaml", "set": "release-v2"}
+
+
+def _plan(spec: str, set_id: str) -> dict:
+    return video_spec.plan_for(video_spec.load_spec(PACKAGE / spec), set_id)
+
+
+PLAN = _plan(WORKLOAD["spec"], WORKLOAD["set"])
+CASES = PLAN["cases"][:3]
+SAME, CHANGED, RESEEDED = (case["case_id"] for case in CASES)
 SETTINGS = {
-    "model_id": "MiniMaxAI/MiniMax-H3",
-    "model_revision": "b" * 40,
-    "generation": {"frame_count": 8, "fps": 10},
-    "fairness": {"encoding": {"crf": 18}},
+    field: PLAN[field] for field in ("model_id", "model_revision", "generation", "fairness")
 }
 
 
 def _sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _reseal(bundle: Path) -> None:
+    (bundle / "SHA256SUMS").write_text(
+        "".join(
+            f"{_sha(path)}  {path.relative_to(bundle).as_posix()}\n"
+            for path in sorted(bundle.rglob("*"))
+            if path.is_file() and path.name != "SHA256SUMS"
+        )
+    )
 
 
 def _setup(root: Path) -> tuple[Path, Path, Path]:
@@ -40,6 +49,7 @@ def _setup(root: Path) -> tuple[Path, Path, Path]:
     descriptor.write_text(
         json.dumps(
             {
+                **WORKLOAD,
                 **SETTINGS,
                 "release": {"repository": "SemiAnalysisAI/InferenceX", "tag": "refs-v1"},
                 "cases": [
@@ -59,16 +69,16 @@ def _setup(root: Path) -> tuple[Path, Path, Path]:
     bundle = root / "bundle"
     artifacts = bundle / "gpu/c1/baseline/artifacts"
     artifacts.mkdir(parents=True)
-    shutil.copyfile(references / "same.mp4", artifacts / "measurement-r001-c001.mp4")
+    shutil.copyfile(references / f"{SAME}.mp4", artifacts / "measurement-r001-c001.mp4")
     encode_media(artifacts / "measurement-r001-c002.mp4", video_change=True)
-    shutil.copyfile(references / "reseeded.mp4", artifacts / "measurement-r001-c003.mp4")
+    shutil.copyfile(references / f"{RESEEDED}.mp4", artifacts / "measurement-r001-c003.mp4")
     records = [
         {
             "phase": "measurement",
             "slot_id": f"measurement-r001-c{index:03d}",
             "case_id": case["case_id"],
             "prompt": case["prompt"],
-            "seed": 99 if case["case_id"] == "reseeded" else case["seed"],
+            "seed": 99 if case["case_id"] == RESEEDED else case["seed"],
             "status": "succeeded",
             "media": {"valid": True},
             "artifact_path": f"artifacts/measurement-r001-c{index:03d}.mp4",
@@ -76,17 +86,11 @@ def _setup(root: Path) -> tuple[Path, Path, Path]:
         }
         for index, case in enumerate(CASES, 1)
     ]
-    run = {"plan": {**SETTINGS, "cases": CASES}, "records": records}
+    run = {"plan": PLAN, "records": records}
     (bundle / "gpu/c1/baseline/run.json").write_text(json.dumps(run))
     (bundle / "serving-smoke.json").write_text(json.dumps({"cells": [{"concurrency": 1}]}))
-    (bundle / "manifest.json").write_text(json.dumps({"run_id": "41"}))
-    (bundle / "SHA256SUMS").write_text(
-        "".join(
-            f"{_sha(path)}  {path.relative_to(bundle).as_posix()}\n"
-            for path in sorted(bundle.rglob("*"))
-            if path.is_file()
-        )
-    )
+    (bundle / "manifest.json").write_text(json.dumps({"run_id": "41", "workload_plan": PLAN}))
+    _reseal(bundle)
     shutil.make_archive(str(root / "bundle"), "zip", bundle)
     return descriptor, references, bundle
 
@@ -116,9 +120,13 @@ def scored(tmp_path_factory):
     descriptor, references, bundle = _setup(root)
     shutil.copytree(bundle, root / "partial")
     (root / "partial/manifest.json").unlink()
+    malformed = shutil.copytree(bundle, root / "malformed")
+    (malformed / "manifest.json").write_text("[]")
+    _reseal(malformed)
     zipped, directory, partial = f"7={root / 'bundle.zip'}", f"8={bundle}", f"9={root / 'partial'}"
-    assert _score(descriptor, references, root / "first", zipped, partial, directory) == 0
-    assert _score(descriptor, references, root / "second", directory, zipped, partial) == 0
+    listed = (zipped, partial, directory, f"10={malformed}")
+    assert _score(descriptor, references, root / "first", *listed) == 0
+    assert _score(descriptor, references, root / "second", *reversed(listed)) == 0
     return root
 
 
@@ -134,10 +142,12 @@ def test_scores_each_measured_clip_against_its_own_reference(scored):
     pairs = {
         (p["candidate"]["artifact_id"], p["candidate"]["case_id"]): p for p in quality["pairs"]
     }
-    assert sorted(pairs) == [(7, "changed"), (7, "same"), (8, "changed"), (8, "same")]
+    assert sorted(pairs) == sorted(
+        (artifact, case) for artifact in (7, 8) for case in (SAME, CHANGED)
+    )
     for artifact in (7, 8):
-        same, changed = pairs[artifact, "same"], pairs[artifact, "changed"]
-        assert same["reference"]["media_path"] == "same.mp4"
+        same, changed = pairs[artifact, SAME], pairs[artifact, CHANGED]
+        assert same["reference"]["media_path"] == f"{SAME}.mp4"
         assert same["comparison"]["metrics"]["video_identical"] is True
         assert changed["candidate"]["media_path"] == (
             "gpu/c1/baseline/artifacts/measurement-r001-c002.mp4"
@@ -157,23 +167,79 @@ def test_reports_a_clip_generated_with_other_settings_instead_of_scoring_it(scor
         )
         for item in quality["unscored"]
     ] == [
-        (7, "reseeded", "settings_mismatch", ["seed"]),
-        (8, "reseeded", "settings_mismatch", ["seed"]),
+        (7, RESEEDED, "settings_mismatch", ["seed"]),
+        (8, RESEEDED, "settings_mismatch", ["seed"]),
     ]
 
 
 def test_lists_a_partial_bundle_as_unreadable_and_still_scores_the_others(scored):
     quality = json.loads((scored / "first/quality.json").read_bytes())
     assert quality["unreadable"] == [
-        {"artifact_id": 9, "error": "FileNotFoundError: manifest.json"}
+        {"artifact_id": 9, "error": "FileNotFoundError: manifest.json"},
+        {"artifact_id": 10, "error": "AttributeError: 'list' object has no attribute 'get'"},
     ]
     assert {pair["candidate"]["artifact_id"] for pair in quality["pairs"]} == {7, 8}
 
 
 def test_refuses_a_reference_asset_that_differs_from_the_descriptor(tmp_path):
     descriptor, references, bundle = _setup(tmp_path)
-    tampered = bytearray((references / "changed.mp4").read_bytes())
+    tampered = bytearray((references / f"{CHANGED}.mp4").read_bytes())
     tampered[-1] ^= 1
-    (references / "changed.mp4").write_bytes(tampered)
+    (references / f"{CHANGED}.mp4").write_bytes(tampered)
     assert _score(descriptor, references, tmp_path / "out", f"7={bundle}") == 2
     assert not (tmp_path / "out").exists()
+
+
+def _rebind(bundle: Path, plan: dict | None) -> Path:
+    """Reseal ``bundle`` as a run of ``plan``; with ``None`` its manifest names no workload."""
+    run_path = bundle / "gpu/c1/baseline/run.json"
+    run_path.write_text(json.dumps({**json.loads(run_path.read_text()), "plan": plan or PLAN}))
+    manifest = {"run_id": "41"} if plan is None else {"run_id": "41", "workload_plan": plan}
+    (bundle / "manifest.json").write_text(json.dumps(manifest))
+    _reseal(bundle)
+    return bundle
+
+
+def test_scores_a_bundle_only_against_the_descriptor_of_its_workload(tmp_path):
+    descriptor, references, bundle = _setup(tmp_path)
+    others = {8: _plan(WORKLOAD["spec"], "release-v1"), 10: None}
+    bundles = [f"7={bundle}"]
+    for artifact, plan in others.items():
+        other = _rebind(shutil.copytree(bundle, tmp_path / str(artifact)), plan)
+        bundles.append(f"{artifact}={other}")
+    # A broken bundle of another workload is left out too, not listed unreadable.
+    broken = shutil.copytree(tmp_path / "8", tmp_path / "broken")
+    (broken / "serving-smoke.json").unlink()
+    _reseal(broken)
+    bundles.append(f"11={broken}")
+    assert _score(descriptor, references, tmp_path / "out", *bundles) == 0
+    quality = json.loads((tmp_path / "out/quality.json").read_bytes())
+    listed = [item["candidate"]["artifact_id"] for item in quality["pairs"] + quality["unscored"]]
+    assert (set(listed), quality["unreadable"]) == ({7}, [])
+
+
+def test_scores_a_bundle_only_against_references_for_its_gpu(tmp_path):
+    descriptor, references, bundle = _setup(tmp_path)
+    manifest = {"run_id": "41", "workload_plan": PLAN}
+    (bundle / "manifest.json").write_text(
+        json.dumps({**manifest, "ci": {"runner_name": "b300-dsxe_04"}})
+    )
+    _reseal(bundle)
+    # A bundle sealed outside Actions has no runner name; it is unreadable, not fatal.
+    local = shutil.copytree(bundle, tmp_path / "local")
+    (local / "manifest.json").write_text(json.dumps({**manifest, "ci": {"runner_name": None}}))
+    _reseal(local)
+    spec = json.loads(descriptor.read_text())
+    for name, hardware in (("hopper", ["h100", "h200"]), ("blackwell", ["b200", "b300"])):
+        covered = tmp_path / f"{name}.json"
+        covered.write_text(json.dumps({**spec, "hardware": hardware}))
+        assert _score(covered, references, tmp_path / name, f"7={bundle}", f"8={local}") == 0
+    hopper = json.loads((tmp_path / "hopper/quality.json").read_bytes())
+    blackwell = json.loads((tmp_path / "blackwell/quality.json").read_bytes())
+    assert (hopper["pairs"], hopper["unscored"]) == ([], [])
+    assert hopper["unreadable"] == [
+        {"artifact_id": 8, "error": "ValueError: manifest.json names no runner"}
+    ]
+    assert sorted(pair["candidate"]["case_id"] for pair in blackwell["pairs"]) == sorted(
+        [SAME, CHANGED]
+    )

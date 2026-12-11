@@ -44,11 +44,17 @@ import json
 import math
 import os
 import sys
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import ALL_POWER_METRIC_KEYS, POWER_METRIC_SCHEMA_VERSION, with_power_metrics
+from . import (
+    ALL_POWER_METRIC_KEYS,
+    POWER_METRIC_SCHEMA_VERSION,
+    per_request_energy,
+    with_power_metrics,
+)
 from .common import (
     BenchmarkData,
     _append_reason,
@@ -64,12 +70,13 @@ from .cpu_side import CPU_DIRNAME, CpuPowerAudit, validate_cpu_leg
 from .package import (
     MANIFEST_FILENAME,
     SAMPLES_FILENAME,
+    WINDOWS_DIRNAME,
     WORKER_ROLES,
     ExpectedDevice,
     ExpectedWindow,
     ObservedDevice,
     SampleRow,
-    check_role_topology,
+    check_het_groups,
     check_stored_evidence,
     check_wire_contract,
     derive_observed_devices,
@@ -81,6 +88,7 @@ from .package import (
 from .window_audit import (
     WINDOW_STATUS_COMPLETED,
     ParsedWindow,
+    scan_windows,
     validate_expected_windows,
     window_contract_holds,
 )
@@ -95,6 +103,9 @@ class MultinodePowerAudit:
     power_valid: bool = False
     reasons: list[str] = field(default_factory=list)
     failures: list[str] = field(default_factory=list)
+    # Recorded beside the verdict; never withholds power.
+    warnings: list[str] = field(default_factory=list)
+    warning_details: list[str] = field(default_factory=list)
     stored_publication_valid: bool | None = None
     recomputed_publication_valid: bool | None = None
     package_integrity_valid: bool = False
@@ -114,7 +125,7 @@ class MultinodePowerAudit:
     per_gpu_max_sample_gap_s: dict[str, float] = field(default_factory=dict)
     observed_gpu_count: int = 0
     expected_gpu_count: int = 0
-    metrics: dict[str, float] = field(default_factory=dict)
+    metrics: dict[str, float | str] = field(default_factory=dict)
     # Input the CPU-side leg borrows from the GPU package; not serialized.
     expected_worker_hosts: tuple[str, ...] = ()
     # None when the package carried no cpu/ sub-package.
@@ -148,6 +159,7 @@ def validate_and_integrate(
     service_gpus: Mapping[str, int] | None = None,
     server_gpu_uuids: Sequence[str] | None = None,
     expected_cpu: bool = False,
+    declared_gpus: Mapping[str, int] | None = None,
 ) -> MultinodePowerAudit:
     """Recompute package validity, cross-check verdicts, and integrate energy.
 
@@ -155,6 +167,14 @@ def validate_and_integrate(
     reuses that window and the manifest topology as inputs. No GPU verdict
     reaches it: an unpinned producer or failed GPU coverage withholds GPU
     energy only, and ``cpu_power_valid`` judges the CPU samples on their own.
+
+    The manifest's planned devices are the topology. ``prefill_gpus``, ``decode_gpus``,
+    ``aggregate_gpus`` and ``service_gpus`` are the GPUs the result row divides by; any
+    difference from the plan withholds power as ``topology_row_mismatch``.
+    ``declared_gpus`` are the role counts the job declared (``PREFILL_GPUS``, ``DECODE_GPUS``,
+    ``AGGREGATE_GPUS``; the multinode ``--all`` path reads them from each result filename) when
+    the row took its counts from the manifest instead; a difference from the plan only records
+    ``topology_env_mismatch_warning``.
 
     ``service_gpus`` names recipe services that own the job's GPUs instead of engine
     workers (a diffusion server started as a generic service); each is a role the
@@ -172,6 +192,7 @@ def validate_and_integrate(
         expected_producer_sha=expected_producer_sha,
         service_gpus=dict(service_gpus or {}),
         server_gpu_uuids=server_gpu_uuids,
+        declared_gpus=declared_gpus,
     )
     window = None
     if audit.window is not None and window_contract_holds(audit.window, audit.window_validations):
@@ -197,6 +218,7 @@ def _validate_gpu_leg(
     expected_producer_sha: str | None,
     service_gpus: dict[str, int],
     server_gpu_uuids: Sequence[str] | None,
+    declared_gpus: Mapping[str, int] | None,
 ) -> MultinodePowerAudit:
     """Re-validate the GPU package and, when it and the bound window hold, integrate energy."""
     audit = MultinodePowerAudit(expected_producer_git_commit=expected_producer_sha)
@@ -216,10 +238,9 @@ def _validate_gpu_leg(
     rows, observed, roles, parsed_windows = _recompute_package(
         audit, manifest, power_dir, logs_root, expected_devices, expected_windows
     )
-    engine_gpus = (("prefill", prefill_gpus), ("decode", decode_gpus), ("agg", aggregate_gpus))
-    expected_roles = {role: count for role, count in engine_gpus if count > 0}
-    topology_valid = _check_topology_env(
-        audit, expected_devices, roles, expected_roles, service_gpus
+    row_gpus = {"prefill": prefill_gpus, "decode": decode_gpus, "agg": aggregate_gpus}
+    topology_valid, planned_roles = _check_topology(
+        audit, expected_devices, roles, row_gpus, service_gpus, declared_gpus
     )
     uuid_label = _record_gpu_identity(audit, expected_devices, observed, roles, server_gpu_uuids)
     window = _select_window_for_result(
@@ -258,7 +279,7 @@ def _validate_gpu_leg(
             sample_times[device.key], window.start_unix, window.end_unix
         )
     metrics = _window_metrics(
-        audit.per_gpu_energy_j, curves, window, benchmark, role_energy, prefill_gpus, decode_gpus
+        audit.per_gpu_energy_j, curves, window, benchmark, role_energy, planned_roles
     )
     non_finite = sorted(key for key, value in metrics.items() if not math.isfinite(value))
     if non_finite:
@@ -387,51 +408,54 @@ def _recompute_package(
     return rows, observed, roles, parsed_windows
 
 
-def _check_topology_env(
+def _role_gpus(counts: Mapping[str, int]) -> Counter[str]:
+    """The GPUs per role of ``counts``, without the roles that have none."""
+    return Counter({role: count for role, count in counts.items() if count})
+
+
+def _check_topology(
     audit: MultinodePowerAudit,
     expected_devices: list[ExpectedDevice],
     roles: dict[tuple[str, int], str],
-    expected_roles: dict[str, int],
+    row_gpus: Mapping[str, int],
     service_gpus: dict[str, int],
-) -> bool:
-    """Check the workflow's engine role and service GPU counts against the package topology.
+    declared_gpus: Mapping[str, int] | None,
+) -> tuple[bool, Counter[str]]:
+    """Check the manifest's planned placement against the GPUs the result row divides by.
 
-    ``expected_roles`` holds the engine roles with GPUs. Returns whether the counts match,
-    recording each mismatch on ``audit``.
+    ``row_gpus`` holds the row's prefill, decode and agg GPU counts. Returns whether the
+    placement can be integrated and the planned GPUs per role, recording each het group
+    failure and a row mismatch on ``audit``. Declared counts that differ from the plan only
+    record a warning.
     """
-    topology_valid = True
-    if "agg" in expected_roles and ("prefill" in expected_roles or "decode" in expected_roles):
-        topology_valid = False
+    het_group_failures = check_het_groups(expected_devices, roles) if roles else []
+    for failure in het_group_failures:
+        _add_reason(audit, "het_group_invalid", failure)
+    planned_roles = Counter(roles.values())
+    planned_text = dict(sorted(planned_roles.items()))
+    row_roles = _role_gpus(row_gpus)
+    row_invalid = (
+        (row_gpus["agg"] and (row_gpus["prefill"] or row_gpus["decode"]))
+        or (service_gpus and row_roles)
+        or any(service in WORKER_ROLES or count <= 0 for service, count in service_gpus.items())
+    )
+    row_roles.update(service_gpus)
+    row_mismatch = bool(row_invalid) or (bool(roles) and row_roles != planned_roles)
+    if row_mismatch:
         _add_reason(
             audit,
-            "topology_env_mismatch",
-            "aggregate GPUs cannot be combined with prefill/decode GPUs",
+            "topology_row_mismatch",
+            f"result row divides by GPUs {dict(sorted(row_roles.items()))}, "
+            f"manifest plans {planned_text}",
         )
-    if service_gpus and expected_roles:
-        topology_valid = False
-        _add_reason(
-            audit,
-            "topology_env_mismatch",
-            "service GPUs cannot be combined with engine worker GPUs",
+    declared_roles = None if declared_gpus is None else _role_gpus(declared_gpus)
+    if roles and declared_roles is not None and declared_roles != planned_roles:
+        audit.warnings.append("topology_env_mismatch_warning")
+        audit.warning_details.append(
+            f"declared role GPUs {dict(sorted(declared_roles.items()))}, "
+            f"manifest plans {planned_text}"
         )
-    for service, count in sorted(service_gpus.items()):
-        if service in WORKER_ROLES or count <= 0:
-            topology_valid = False
-            _add_reason(audit, "topology_env_mismatch", f"invalid service role {service!r}")
-        expected_roles[service] = count
-    if not expected_roles:
-        _add_reason(
-            audit,
-            "topology_env_mismatch",
-            "prefill, decode, aggregate and service GPU counts are all zero",
-        )
-        return False
-    if roles:
-        topology_failures = check_role_topology(expected_devices, roles, expected_roles)
-        topology_valid = topology_valid and not topology_failures
-        for failure in topology_failures:
-            _add_reason(audit, "topology_env_mismatch", failure)
-    return topology_valid
+    return not (het_group_failures or row_mismatch), planned_roles
 
 
 def _record_gpu_identity(
@@ -481,8 +505,7 @@ def _window_metrics(
     window: ParsedWindow,
     benchmark: BenchmarkData,
     role_energy: dict[str, float],
-    prefill_gpus: int,
-    decode_gpus: int,
+    planned_roles: Counter[str],
 ) -> dict[str, float]:
     """The whole-deployment and role power metrics of one integrated window."""
     duration_s = window.end_unix - window.start_unix
@@ -511,13 +534,13 @@ def _window_metrics(
             joules_per_output_token=total_energy / benchmark.total_output_tokens,
             joules_per_total_token=total_energy / total_tokens,
         )
-    for role, role_gpus, role_tokens, per_token_key in (
-        ("prefill", prefill_gpus, benchmark.total_input_tokens, "prefill_joules_per_input_token"),
-        ("decode", decode_gpus, benchmark.total_output_tokens, "decode_joules_per_output_token"),
+    for role, role_tokens, per_token_key in (
+        ("prefill", benchmark.total_input_tokens, "prefill_joules_per_input_token"),
+        ("decode", benchmark.total_output_tokens, "decode_joules_per_output_token"),
     ):
-        if role_gpus > 0:
+        if planned_roles[role]:
             metrics[f"{role}_gpu_energy_j"] = role_energy[role]
-            metrics[f"{role}_avg_power_w"] = role_energy[role] / duration_s / role_gpus
+            metrics[f"{role}_avg_power_w"] = role_energy[role] / duration_s / planned_roles[role]
             metrics[per_token_key] = role_energy[role] / role_tokens
     return metrics
 
@@ -592,6 +615,38 @@ def _select_window_for_result(
         "duration": window.duration,
     }
     return window
+
+
+def planned_role_gpus(
+    power_dir: Path, logs_root: Path, bench_result: Path, expected_producer_sha: str | None
+) -> Counter[str] | None:
+    """GPUs per engine role in the placement of ``bench_result``'s own power package.
+
+    None unless the manifest comes from ``expected_producer_sha`` and parses, ``samples.csv``
+    covers exactly the planned GPUs with resolvable roles, and ``bench_result`` binds to one
+    of the package's completed windows, the identity check aggregation runs. A point whose
+    samples break inside its window still binds, so it keeps its deployment's counts.
+    Raises whatever reading or parsing the package raises.
+    """
+    manifest = json.loads((power_dir / MANIFEST_FILENAME).read_text())
+    if not expected_producer_sha or manifest.get("producer_git_commit") != expected_producer_sha:
+        return None
+    parse_expected_windows(manifest)
+    rows, sample_reasons = read_samples(power_dir / SAMPLES_FILENAME)
+    device_reasons, roles = validate_devices(
+        parse_expected_devices(manifest), derive_observed_devices(rows)
+    )
+    if sample_reasons or device_reasons or not roles:
+        return None
+    windows, _ = scan_windows(power_dir / WINDOWS_DIRNAME, logs_root, [])
+    benchmark, benchmark_reasons = _load_benchmark_data(bench_result)
+    probe = MultinodePowerAudit(expected_producer_git_commit=expected_producer_sha)
+    window = _select_window_for_result(
+        probe, windows, logs_root, bench_result, None if benchmark_reasons else benchmark
+    )
+    if window is None:
+        return None
+    return Counter(roles.values())
 
 
 def _host_workers(audit: MultinodePowerAudit) -> list[dict]:
@@ -702,7 +757,10 @@ def _sidecar_payload(
         },
         "metrics": audit_metrics(audit.metrics),
     }
-    # Only when the package carried cpu/: sidecars without it stay byte-identical.
+    # Only when present, so sidecars without them stay byte-identical.
+    if audit.warnings:
+        payload["warnings"] = list(audit.warnings)
+        payload["warning_details"] = list(audit.warning_details)
     if audit.cpu is not None:
         payload["cpu"] = audit.cpu.to_payload()
     return payload
@@ -723,8 +781,14 @@ def run(
     validation_result: Path | None = None,
     require_power: bool = False,
     expected_cpu: bool = False,
+    declared_gpus: Mapping[str, int] | None = None,
+    cached_share: float | None = None,
 ) -> int:
-    """Validate multinode power artifacts, patch metrics, and audit the verdict."""
+    """Validate multinode power artifacts, patch metrics, and audit the verdict.
+
+    ``cached_share`` is the point's trusted cached prompt share, which weights the requests
+    when the result carries no per-request cached counts or the deployment is disaggregated.
+    """
     validation_result = validation_result or bench_result.with_name(
         f"power_validation_{bench_result.stem}.json"
     )
@@ -743,11 +807,22 @@ def run(
         service_gpus=service_gpus,
         server_gpu_uuids=server_gpu_uuids,
         expected_cpu=expected_cpu,
+        declared_gpus=declared_gpus,
     )
     for reason in benchmark_reasons:
         _add_reason(audit, reason)
     if benchmark is None or audit.reasons:
         _withhold_metrics(audit)
+    elif audit.power_valid:
+        requests = benchmark.requests
+        if prefill_gpus or decode_gpus:
+            # A disaggregated decode worker can report KV received from prefill as cached.
+            requests = tuple(request._replace(cached=None) for request in requests)
+        # A new dict: the sidecar's selected window shares the old one.
+        audit.metrics = {
+            **audit.metrics,
+            **per_request_energy(audit.metrics["total_gpu_energy_j"], requests, cached_share),
+        }
 
     if not agg_result.is_file():
         _add_reason(audit, "aggregate_result_missing", f"aggregate missing: {agg_result}")
@@ -780,6 +855,9 @@ def run(
             file=sys.stderr,
         )
         return 1 if require_power else 0
+
+    for detail in audit.warning_details:
+        print(f"[aggregate_power_multinode] warning: {detail}", file=sys.stderr)
 
     if audit.cpu is not None:
         cpu = audit.cpu

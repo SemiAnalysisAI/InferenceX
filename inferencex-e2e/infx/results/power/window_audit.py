@@ -7,7 +7,12 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from .common import MAX_SAMPLE_GAP_SECONDS, max_sample_gap
+from .common import (
+    CLOCK_TOLERANCE_FRACTION,
+    CLOCK_TOLERANCE_SECONDS,
+    MAX_SAMPLE_GAP_SECONDS,
+    max_sample_gap,
+)
 from .package import (
     CLOCK_SOURCE,
     SCHEMA_VERSION,
@@ -21,9 +26,6 @@ from .package import (
 WINDOW_STATUS_RUNNING = "running"
 WINDOW_STATUS_COMPLETED = "completed"
 _WINDOW_ALLOWED_STATUSES = ("running", "completed", "failed", "interrupted")
-
-_CLOCK_TOLERANCE_SECONDS = 0.5
-_CLOCK_TOLERANCE_FRACTION = 0.01
 
 
 def _is_safe_relative_subpath(value: str) -> bool:
@@ -122,7 +124,7 @@ def _parse_window(
     )
 
 
-def _scan_windows(
+def scan_windows(
     windows_dir: Path,
     result_root: Path,
     artifact_errors: list[dict],
@@ -195,7 +197,7 @@ def _check_window_result(window: ParsedWindow, result_root: Path) -> list[str]:
         return ["measurement_window_result_mismatch"]
 
     wall = window.end_unix - window.start_unix
-    tolerance = max(_CLOCK_TOLERANCE_SECONDS, _CLOCK_TOLERANCE_FRACTION * window.duration)
+    tolerance = max(CLOCK_TOLERANCE_SECONDS, CLOCK_TOLERANCE_FRACTION * window.duration)
     if abs(wall - window.duration) > tolerance:
         return ["measurement_window_clock_mismatch"]
     return []
@@ -241,7 +243,7 @@ def validate_expected_windows(
     artifact_errors: list[dict],
 ) -> tuple[list[dict], dict[tuple[str, int], ParsedWindow]]:
     """Mirror the producer's per-expected-window audit rows exactly."""
-    parsed, duplicates = _scan_windows(power_dir / WINDOWS_DIRNAME, result_root, artifact_errors)
+    parsed, duplicates = scan_windows(power_dir / WINDOWS_DIRNAME, result_root, artifact_errors)
     expected_keys = {window.key for window in expected_windows}
 
     for key, window in sorted(parsed.items()):

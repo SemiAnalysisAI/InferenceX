@@ -91,6 +91,7 @@ base:
     env:
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'tokenspeed:'
       KV_OFFLOADING: dram
+      KV_OFFLOAD_DRAM_SIZE: '200GB'
 
 override_tp1_c1:
   roles:
@@ -218,3 +219,4 @@ override_tp1_c108:
   benchmark:
     env:
       CONC: '108'
+      KV_OFFLOAD_DRAM_SIZE: '300GB'

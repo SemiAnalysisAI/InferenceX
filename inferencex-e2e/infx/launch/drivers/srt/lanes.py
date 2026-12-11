@@ -95,6 +95,9 @@ SRT_LANES: dict[tuple[str, LaunchPath], SrtLane] = {
             "roles.decode.args.ep-dispatch-algorithm",
         ),
         time_limit="01:00:00",
+        # An agentic eval runs GSM8K and GPQA Diamond in one call of up to EVAL_GPQA_TIMEOUT_S (2 h).
+        long_time_limit="03:00:00",
+        long_time=Match(agentic=True),
     ),
 }
 

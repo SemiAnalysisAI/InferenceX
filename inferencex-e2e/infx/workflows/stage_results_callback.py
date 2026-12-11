@@ -59,10 +59,8 @@ def chart_links(
     return result
 
 
-def report(
-    repo: str, event: dict[str, Any], token: str, server_url: str, staging_site: str
-) -> None:
-    """Post or update the PR comment for a staging callback event.
+def report(repo: str, event: dict[str, Any], token: str, server_url: str, staging_site: str) -> str:
+    """Post or update the PR comment for a staging callback event and return its id.
 
     Raises RuntimeError if the payload is malformed or from an unexpected source.
     """
@@ -99,7 +97,8 @@ def report(
         app_url=f"{server_url}/{APP_REPOSITORY}/actions/runs/{app_run_id}",
         links="\n".join(links or ["This run has no staged performance curves."]),
     )
-    actions.write_comment(repo, pr_number, body, token, comment_id)
+    comment = actions.write_comment(repo, pr_number, body, token, comment_id)
+    return str(comment["id"])
 
 
 def main() -> None:
@@ -108,13 +107,14 @@ def main() -> None:
     if not staging_site:
         raise RuntimeError("STAGING_APP_URL must be set to the app's staging site origin")
     event = actions.event()
-    report(
+    comment_id = report(
         os.environ["GITHUB_REPOSITORY"],
         event,
         os.environ["GH_TOKEN"],
         os.environ["GITHUB_SERVER_URL"],
         staging_site,
     )
+    actions.write_outputs(os.environ["GITHUB_OUTPUT"], {"comment-id": comment_id})
 
 
 if __name__ == "__main__":

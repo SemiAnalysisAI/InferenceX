@@ -292,13 +292,7 @@ def serve(
 
 
 def _sglang_main() -> None:
-    """Check the assigned device order before importing the engine in the child."""
-
-    expected = os.environ.get("VGBENCH_GPU_UUIDS")
-    if not expected:
-        raise RuntimeError("VGBENCH_GPU_UUIDS is required for the native SGLang server")
-    if gpu_devices() != expected.split(","):
-        raise RuntimeError("Runtime device UUIDs differ from assigned GPUs")
+    """Serve through SGLang's CLI in the process serve() exec'd with the checked environment."""
     from sglang.cli.main import main
 
     main()

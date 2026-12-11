@@ -120,6 +120,33 @@ GRACE_CPU_SOCKET_INPUT = Provenance(
     input_boundary="One Grace CPU without its LPDDR5X memory pool",
     assumptions=("Replaces modeled GraceCPU power; LPDDR5X remains modeled.",),
 )
+BIANCA_OTHER_MODULE_POWER = Provenance(
+    profile_id="bianca-other-module-power",
+    version="1",
+    kind="estimated",
+    source=(
+        "Measured on the 12 current published AgentX points whose 4-GPU host of two boards meters "
+        "every GPU (2 GB200, 10 GB300): NVML module power less 2 x DCGM GPU power less the ACPI "
+        "Grace socket, per board"
+    ),
+    input_boundary=(
+        "One Bianca board inside the NVML module, outside both GPU meters and the Grace socket "
+        "meter; excludes tray DC/DC loss"
+    ),
+    assumptions=(
+        "39.3 W per board: median of the 12 fitted points, range 37.1 to 46.2 W. Checked on 13 "
+        "earlier full-module points: median 40.2 W (33.1 to 45.2 W); module minus board after the "
+        "term -6.2 to +5.9 W.",
+        "Flat from 314 to 1,065 W per GPU on those points (slope 0.0012 +/- 0.0038 W/W) and "
+        "38-42 W from idle to full load on one GB200 probe, so one value is used in every "
+        "workload state; fixed-sequence serving is not measured.",
+        "Not split into parts: board regulation, LPDDR5X outside the socket meter and other "
+        "module rails are candidates.",
+        "Grace firmware that moves a rail into the socket meter would shrink this remainder.",
+        "Assumed cold-plate heat: as tray air heat it would add up to about 0.5 kW per rack, "
+        "less once the tray fans run at full speed.",
+    ),
+)
 NVME_BASELINE = Provenance(
     profile_id="hgx-idle-nvme",
     version="1",

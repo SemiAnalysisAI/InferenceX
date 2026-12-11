@@ -172,8 +172,10 @@ comparison must not publish it. Do not copy media by hand.
 
 After a same-repository Run Sweep finishes, the
 [Video Quality](../.github/workflows/video-quality.yml) workflow scores each measured
-clip against the public Diffusers reference videos. It uploads the scores as the
-`h3-quality-<run>-<attempt>` artifact. It does not score a trusted fork sweep
+clip against the public Diffusers reference videos of its workload and, for Wan2.2,
+its GPU family. It uploads each workload's scores as an artifact such as
+`h3-quality-<run>-<attempt>`; [the descriptor list](reference/README.md#descriptors)
+names them all. It does not score a trusted fork sweep
 automatically. A maintainer dispatches it with that run's `run_id` and
 `run_attempt`.
 

@@ -25,9 +25,11 @@ DASHBOARD_AXES = {
 WARN_ONLY_AXES = ("e2e_norm_intvty",)
 MIN_EVAL_RETENTION = 0.5
 MIN_EVAL_SCORE = 0.5
-# Published scores of these suites sit above 0.9, while BFCL and GPQA legitimately score lower.
+# Published scores of these suites sit well above MIN_EVAL_SCORE, while BFCL legitimately
+# scores lower.
 FLOORED_EVAL_SUITES = (
     "gsm8k",
+    "gpqa_diamond",
     "kimi_tool_call_schema",
     "kimi_tool_call_schema_full",
     "minimax_m3_full",

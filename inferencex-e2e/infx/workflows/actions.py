@@ -57,14 +57,15 @@ def bot_comment(comments: list[dict[str, Any]], marker: str) -> dict[str, Any] |
 
 def write_comment(
     repo: str, pr_number: int | str, body: str, token: str, comment_id: int | str | None = None
-) -> None:
-    """Update comment comment_id with body, or post body as a new comment on the PR."""
+) -> dict[str, Any]:
+    """Update comment comment_id with body, or post body as a new PR comment; return the comment."""
     if comment_id:
-        github.api(
+        return github.api(
             repo, f"/issues/comments/{comment_id}", token, method="PATCH", data={"body": body}
         )
-    else:
-        github.api(repo, f"/issues/{pr_number}/comments", token, method="POST", data={"body": body})
+    return github.api(
+        repo, f"/issues/{pr_number}/comments", token, method="POST", data={"body": body}
+    )
 
 
 def run_step(main: Callable[[], None]) -> None:

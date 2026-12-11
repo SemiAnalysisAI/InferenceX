@@ -90,11 +90,13 @@ record for every benchmark or eval job that wrote none (runner setup, checkout, 
 cancelled run keeps only the per-job artifacts. A failure's `error` names the first failing
 stage and type, marks likely infrastructure faults `retriable` (a hint, not a diagnosis),
 points `evidence` at the log to open first, and quotes that log's likeliest cause line and
-last lines in `detail`.
+last lines in `detail`. A measured job that left no power package keeps `outcome` `success`
+with `power_missing` set, and fails afterwards at the `Fail on a missing power package` step.
 
 ```bash
 gh run download "$RUN_ID" --repo SemiAnalysisAI/InferenceX -n job_events
 jq -r 'select(.outcome == "failure") | [.error.stage, .error.type, .result_filename, (.error.detail // "" | split("\n")[0])] | @tsv' events.jsonl
+jq -r 'select(.power_missing) | [.result_filename, .power_missing] | @tsv' events.jsonl
 gh run view "$RUN_ID" --repo SemiAnalysisAI/InferenceX --json jobs \
   --jq '.jobs[] | select(.conclusion=="failure") | "\(.databaseId)\t\(.name)"'
 gh run view "$RUN_ID" --repo SemiAnalysisAI/InferenceX --log-failed > /tmp/sweep_failed.txt

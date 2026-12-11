@@ -21,6 +21,7 @@ if TYPE_CHECKING:
 from .public import matrix_points
 from .render import eval_table, point_table, render_attempt, render_body
 from .schemas import (
+    OWN_SUITE_TASKS,
     Attempt,
     Baseline,
     Evaluation,
@@ -358,7 +359,11 @@ def final_evals(run: dict, eval_rows: list[dict]) -> list[Evaluation]:
     return [
         Evaluation(
             key=identity(eval_key(row)),
-            suite=row.get("eval_suite") or "gsm8k",
+            suite=(
+                row["task"]
+                if row.get("task") in OWN_SUITE_TASKS
+                else row.get("eval_suite") or "gsm8k"
+            ),
             label=f"c{row['conc']}",
             metric=row.get("score_name") or "em_strict",
             score=row.get("score", row.get("em_strict")),

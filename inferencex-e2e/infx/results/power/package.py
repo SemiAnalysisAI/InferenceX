@@ -436,26 +436,15 @@ def validate_devices(
     return list(dedupe(reasons)), roles
 
 
-def check_role_topology(
+def check_het_groups(
     expected_devices: list[ExpectedDevice],
     roles: dict[tuple[str, int], str],
-    expected_roles: dict[str, int],
 ) -> list[str]:
-    """Exact role-count match against the workflow env; distinct het groups when present."""
+    """Each role occupies exactly one het group and no two roles share one."""
     failures: list[str] = []
-    counts: dict[str, int] = {}
-    for role in roles.values():
-        counts[role] = counts.get(role, 0) + 1
-
-    if set(counts) != set(expected_roles):
-        failures.append(f"expected roles {sorted(expected_roles)}, found {sorted(counts)}")
-    for role, count in sorted(expected_roles.items()):
-        if counts.get(role, 0) != count:
-            failures.append(f"expected {count} {role} GPUs, found {counts.get(role, 0)}")
-
     groups, group_conflicts = _resolve_het_groups(expected_devices)
     if group_conflicts:
-        return failures + [f"{reason} (topology)" for reason in group_conflicts]
+        return [f"{reason} (topology)" for reason in group_conflicts]
 
     per_role: dict[str, set] = {}
     for device in expected_devices:

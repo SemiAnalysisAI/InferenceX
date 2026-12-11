@@ -26,6 +26,7 @@ base:
         linear-attn-prefill-backend: flashinfer
         linear-attn-decode-backend: flashinfer
         mamba-ssm-dtype: float32
+        hybrid-cache-checkpoints-level: 3  # SGLang 1.0 defaults to 2 (one cached state per path); 3 keeps the v0.5.23 every-chunk checkpoints
         speculative-algorithm: NEXTN
         speculative-num-steps: 3
         speculative-eagle-topk: 1
@@ -141,6 +142,7 @@ override_tp2_c16_hicache:
   benchmark:
     env: &tp2_hicache_client
       KV_OFFLOADING: dram
+      KV_OFFLOAD_DRAM_SIZE: '100GB'  # hicache-size 50 is decimal GB per TP rank, two ranks
       CONC: '16'
 
 override_tp2_c20_hicache:
@@ -166,3 +168,156 @@ override_tp2_c24_hicache:
     env:
       <<: *tp2_hicache_client
       CONC: '24'
+
+override_tp2_c7:
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 2
+        expert-parallel-size: 2
+        max-running-requests: 3
+        cuda-graph-max-bs-decode: 3
+        enable-linear-replayssm-spec: true
+  benchmark:
+    env:
+      CONC: '7'
+
+override_tp2_c10:
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 2
+        expert-parallel-size: 2
+        max-running-requests: 4
+        cuda-graph-max-bs-decode: 4
+        enable-linear-replayssm-spec: true
+  benchmark:
+    env:
+      CONC: '10'
+
+override_tp2_c19:
+  roles:
+    agg:
+      args: &tp2_capped_args
+        tensor-parallel-size: 2
+        expert-parallel-size: 2
+        mem-fraction-static: 0.88
+        max-running-requests: 8
+        cuda-graph-max-bs-decode: 8
+        enable-linear-replayssm-spec: true
+        kv-cache-dtype: fp8_e4m3
+        max-mamba-cache-size: 256
+        mamba-radix-cache-strategy: extra_buffer_lazy
+        mamba-track-interval: 262144
+        mamba-max-states-per-path: 2
+        strip-thinking-cache: true
+  benchmark:
+    env:
+      CONC: '19'
+
+override_tp2_c22:
+  roles:
+    agg:
+      args:
+        <<: *tp2_capped_args
+        speculative-num-steps: 2
+        speculative-num-draft-tokens: 3
+        max-running-requests: 10
+        cuda-graph-max-bs-decode: 10
+  benchmark:
+    env:
+      CONC: '22'
+
+override_tp2_c28:
+  roles:
+    agg:
+      args:
+        <<: *tp2_capped_args
+        max-running-requests: 16
+        cuda-graph-max-bs-decode: 16
+  benchmark:
+    env:
+      CONC: '28'
+
+override_tp4_c5:
+  roles:
+    agg:
+      args:
+        max-running-requests: 2
+        cuda-graph-max-bs-decode: 2
+  benchmark:
+    env:
+      CONC: '5'
+
+override_tp8_c1:
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 8
+        expert-parallel-size: 8
+        max-running-requests: 2
+        cuda-graph-max-bs-decode: 2
+  benchmark:
+    env:
+      CONC: '1'
+
+override_tp2_c40_hicache:
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 2
+        expert-parallel-size: 2
+        mem-fraction-static: 0.88
+        max-running-requests: 40
+        cuda-graph-max-bs-decode: 40
+        enable-linear-replayssm-spec: true
+        kv-cache-dtype: fp8_e4m3
+        max-mamba-cache-size: 384
+        mamba-radix-cache-strategy: extra_buffer_lazy
+        mamba-track-interval: 262144
+        mamba-max-states-per-path: 2
+        strip-thinking-cache: true
+        enable-hierarchical-cache: true
+        hicache-size: 120
+        hicache-io-backend: kernel
+        hicache-mem-layout: page_first
+        hicache-write-policy: write_back
+        cuda-graph-backend-prefill: disabled
+  benchmark:
+    env:
+      KV_OFFLOADING: dram
+      KV_OFFLOAD_DRAM_SIZE: '240GB'  # hicache-size 120 GB on each of 2 TP ranks
+      CONC: '40'
+
+override_tp2_c64_hicache:
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 2
+        expert-parallel-size: 2
+        mem-fraction-static: 0.89
+        linear-attn-decode-backend: triton
+        mamba-ssm-dtype: bfloat16
+        speculative-algorithm: null
+        speculative-num-steps: null
+        speculative-eagle-topk: null
+        speculative-num-draft-tokens: null
+        max-running-requests: 64
+        cuda-graph-max-bs-decode: 64
+        kv-cache-dtype: fp8_e4m3
+        max-mamba-cache-size: 384
+        mamba-track-interval: 262144
+        mamba-max-states-per-path: 2
+        enable-fused-moe-sum-all-reduce: true
+        enable-hierarchical-cache: true
+        hicache-size: 120
+        hicache-io-backend: kernel
+        hicache-mem-layout: page_first
+        hicache-write-policy: write_back
+      env:
+        OMP_NUM_THREADS: '1'
+  benchmark:
+    env:
+      CONC: '64'
+      KV_OFFLOADING: dram
+      KV_OFFLOAD_DRAM_SIZE: '240GB'  # hicache-size 120 GB on each of 2 TP ranks
