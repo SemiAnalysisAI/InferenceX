@@ -201,6 +201,8 @@ base:
         trust-remote-code: true
         reasoning-parser: minimax-m3
         tool-call-parser: minimax-m3
+        dyn-reasoning-parser: minimax_m3
+        dyn-tool-call-parser: minimax_m3
         tensor-parallel-size: 4
         attn-dp-size: 4
         expert-parallel-size: 4
@@ -276,6 +278,8 @@ base:
         trust-remote-code: true
         reasoning-parser: minimax-m3
         tool-call-parser: minimax-m3
+        dyn-reasoning-parser: minimax_m3
+        dyn-tool-call-parser: minimax_m3
         tensor-parallel-size: 16
         attn-dp-size: 16
         expert-parallel-size: 16
@@ -315,9 +319,15 @@ base:
 
 override_1p:
   name: minimaxm31flash-fp4-gb300-dynamo-sglang-agentx-disagg-1p-dep4-dep16-linker
+  # With one prefill worker the shared store does not need prefill HBM, so each
+  # prefill GPU keeps it for its own KV cache instead of lending it.
   roles:
     prefill:
       nodes: 1
+      env:
+        MOONCAKE_HBM_SEGMENT_SIZE: '0'
+      args:
+        max-total-tokens: 3932160
   benchmark:
     env:
       KV_OFFLOAD_DRAM_SIZE: 4000GiB
