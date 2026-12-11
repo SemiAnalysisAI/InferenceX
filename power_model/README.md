@@ -50,6 +50,10 @@ python -m power_model --system=gb200 --gpu-level-power-per-gpu=594.191 \
   --cpu-and-dram-measured-power-per-socket=98.066 --power-breakdown-per-chassis
 ```
 
+### NVL72 other module power
+
+Each GB200 and GB300 Bianca board carries an `Other module power` line of 39.3 W: the board's NVML module power less both GPUs' power and the Grace socket meter, the median of 12 published AgentX points (40.2 W on 13 held-out points). It sits downstream of the tray converter, so converter loss, power shelves and PUE respond to it, and it counts as cold-plate heat. The line is the same in every workload state. HGX and AMD systems have no such line.
+
 ### Measured x86 CPU
 
 `--cpu-measured-power-per-socket` takes measured CPU-only watts per socket. The currently available HGX source is RAPL package power: compute each socket's `package-N` energy delta over the measurement window, divide it by the window length, and average across sockets. Pass package power only. Do not add a RAPL DRAM domain on Intel hosts, because the model keeps DIMMs modeled. AMD EPYC exposes no RAPL DRAM domain.
