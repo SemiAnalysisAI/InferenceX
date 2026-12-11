@@ -12,8 +12,13 @@ from urllib.parse import parse_qs, quote, urlsplit
 
 from infx import github
 
+from .ingest_results_callback import render_unmapped
+
 APP_REPOSITORY = os.environ.get("APP_REPO") or "SemiAnalysisAI/InferenceX-app"
 INFERENCE_PATH = "/infx/inference"
+STATUS_MARKER = re.compile(
+    r"<!-- stage-results run=([0-9]{1,20}) status=(running|succeeded|failed) -->"
+)
 
 
 def chart_links(
@@ -85,12 +90,14 @@ def report(repo: str, event: dict[str, Any], token: str, server_url: str, stagin
     app_url = f"{server_url}/{APP_REPOSITORY}/actions/runs/{app_run_id}"
     source_url = f"{server_url}/{repo}/actions/runs/{run_id}"
     if callback_type == "stage-results-started":
+        status = "running"
         body = (
             f"@{requester} staging [run {run_id}]({source_url}). "
             f"[InferenceX-app staging workflow]({app_url}) is now running. "
             "Existing staged runs will be preserved; this comment will be updated when staging completes."
         )
     elif succeeded == "true":
+        status = "succeeded"
         links = chart_links(payload, run_id, run_date, staging_site)
         body = "\n".join(
             [
@@ -106,9 +113,34 @@ def report(repo: str, event: dict[str, Any], token: str, server_url: str, stagin
             ]
         )
     else:
-        body = (
-            f"@{requester} staging run {run_id} failed. [Inspect the staging workflow]({app_url})."
+        status = "failed"
+        staging_report = payload.get("report")
+        try:
+            unmapped = render_unmapped(
+                staging_report.get("unmapped")
+                if isinstance(staging_report, dict)
+                else staging_report
+            )
+        except RuntimeError:
+            # Raising here would leave the comment at running, which merge_with_reuse waits on.
+            unmapped = ["", "The app's unmapped names failed validation and are not shown."]
+        body = "\n".join(
+            [
+                (
+                    f"@{requester} staging run {run_id} failed. "
+                    f"[Inspect the staging workflow]({app_url})."
+                ),
+                *unmapped,
+                "",
+                (
+                    f"After fixing the cause, comment `/stage-results {run_id}` to stage the run "
+                    "again; `merge_with_reuse` refuses this run while its newest staging comment "
+                    "says failed."
+                ),
+            ]
         )
+    # merge_with_reuse reads this marker, and only at the very start of the comment.
+    body = f"<!-- stage-results run={run_id} status={status} -->\n{body}"
     path = f"/issues/comments/{comment_id}" if comment_id else f"/issues/{pr_number}/comments"
     comment = github.api(
         repo, path, token, method="PATCH" if comment_id else "POST", data={"body": body}

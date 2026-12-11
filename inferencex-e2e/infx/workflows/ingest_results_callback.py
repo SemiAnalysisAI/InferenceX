@@ -71,9 +71,18 @@ def render_report(report: Any) -> list[str]:
     extras = [f"{key} {_count(detail[key])}" for key in DETAIL_KEYS if key in detail]
     if extras:
         lines += ["", f"<sub>{', '.join(extras)}</sub>"]
-    unmapped = report.get("unmapped") or {}
+    return lines + render_unmapped(report.get("unmapped"))
+
+
+def render_unmapped(unmapped: Any) -> list[str]:
+    """Return one markdown line per kind of unmapped name, validating every name.
+
+    Raises RuntimeError on a malformed value. A missing value renders nothing.
+    """
+    unmapped = unmapped or {}
     if not isinstance(unmapped, dict):
         raise RuntimeError("Callback report unmapped must be an object")
+    lines = []
     for kind in ("models", "hardware", "precisions", "datasets"):
         names = unmapped.get(kind) or []
         if not isinstance(names, list):
