@@ -38,8 +38,8 @@ MAX_SETTLED_HALVES_DIFFERENCE = 0.03
 # Each GPU needs this share of the samples its sample interval implies over the window, and this
 # share of its samples inside the window must report utilization.
 MIN_SAMPLE_FRACTION = 0.9
-# A window must wait at least the client's settle and then hold at least the settled span the
-# client's shortest window leaves (30 s minus a 15 s settle), so each half averages 7.5 s.
+# A window must wait at least the client's settle, then hold at least the settled span the
+# client's shortest window leaves, so each half averages 7.5 s.
 MIN_SETTLE_SECONDS = SETTLE_SECONDS
 MIN_SETTLED_SECONDS = MINIMUM_SECONDS - SETTLE_SECONDS
 

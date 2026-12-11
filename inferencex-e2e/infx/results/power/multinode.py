@@ -1451,8 +1451,7 @@ def _idle_leg(
 
     ``labels`` names each planned GPU as the GPU leg's sidecar does. ``trusted`` is False when
     the package fails integrity, its GPUs are not the server's, or its topology or het groups
-    differ from the plan. An error inside the leg withholds the idle numbers as
-    ``idle_internal_error`` and never reaches serving power.
+    differ from the plan.
     """
     relative = PurePosixPath(window.result_path).parent / IDLE_WINDOW_FILENAME
     try:

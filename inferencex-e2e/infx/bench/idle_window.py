@@ -1,8 +1,7 @@
 """Hold a ready server idle before its first request, so the power validator can measure idle draw.
 
-A recipe turns the window on with ``benchmark.env.IDLE_WINDOW_SECONDS``; unset or ``0`` keeps it off.
-The window is written beside the benchmark result, not in srt-slurm's ``windows/`` directory,
-where the producer treats any file it did not expect as an artifact error.
+``benchmark.env.IDLE_WINDOW_SECONDS`` sets the hold; unset or ``0`` keeps it off. The file goes
+beside the result, not in srt-slurm's ``windows/``, where any unexpected file is an artifact error.
 """
 
 from __future__ import annotations
