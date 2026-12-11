@@ -14274,4 +14274,4 @@
   scenario-type: [video-generation]
   description:
     - "Update the H200 SGLang Wan2.2 BF16 video sweep from v0.5.23 to v1.0.0."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5537
