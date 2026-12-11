@@ -129,6 +129,7 @@ base:
     interval_seconds: 5
   benchmark:
     env:
+      IDLE_WINDOW_SECONDS: '60'
       HF_HOME: /hf_hub_cache
       HF_HUB_CACHE: /hf_hub_cache/hub
       HUGGINGFACE_HUB_CACHE: /hf_hub_cache/hub

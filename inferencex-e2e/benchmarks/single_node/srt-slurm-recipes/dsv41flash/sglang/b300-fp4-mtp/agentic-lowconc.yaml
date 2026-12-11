@@ -57,6 +57,7 @@ base:
       # Warmup can leave bytes unacknowledged past AIPerf's 30 s default.
       AIPERF_HTTP_TCP_USER_TIMEOUT: '900000'
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
+      IDLE_WINDOW_SECONDS: '60'
 
 override_tp4_c1:
   roles:
