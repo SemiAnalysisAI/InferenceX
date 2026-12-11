@@ -24,6 +24,9 @@ CLOCK_SOURCE = "head_node_unix_clock"
 SETTLE_SECONDS = 15
 # Leaves at least 15 s of settled samples, enough to compare two halves at 1 Hz.
 MINIMUM_SECONDS = 2 * SETTLE_SECONDS
+# Every server start pays the hold in GPU time. Ten minutes is 40 settle lengths, room to watch a
+# slow board settle; a longer hold only burns the job's time limit.
+MAXIMUM_SECONDS = 600
 
 
 def requested_seconds(environ: Mapping[str, str] = os.environ) -> int:
@@ -34,8 +37,10 @@ def requested_seconds(environ: Mapping[str, str] = os.environ) -> int:
     if not re.fullmatch(r"[0-9]+", raw):
         raise env.InputError(f"{ENV} must be a whole number of seconds, got {raw!r}")
     seconds = int(raw)
-    if 0 < seconds < MINIMUM_SECONDS:
-        raise env.InputError(f"{ENV} must be 0 or at least {MINIMUM_SECONDS}, got {seconds}")
+    if 0 < seconds < MINIMUM_SECONDS or seconds > MAXIMUM_SECONDS:
+        raise env.InputError(
+            f"{ENV} must be 0 or from {MINIMUM_SECONDS} to {MAXIMUM_SECONDS}, got {seconds}"
+        )
     return seconds
 
 

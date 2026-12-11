@@ -268,10 +268,11 @@ def test_single_node_shim_runs_one_point_with_native_power(
         ({"USE_CHAT_TEMPLATE": "yes"}, 1, "ERROR: USE_CHAT_TEMPLATE must be true or false, got 'yes'\n"),
         ({"RESULT_DIR": "/nonexistent/logs"}, 1, "ERROR: RESULT_DIR must be an existing"),
         ({}, 1, "SRT_MEASUREMENT_WINDOW_DIR"),
-        ({"IDLE_WINDOW_SECONDS": "10"}, 1, "ERROR: IDLE_WINDOW_SECONDS must be 0 or at least 30, got 10\n"),
+        ({"IDLE_WINDOW_SECONDS": "10"}, 1, "ERROR: IDLE_WINDOW_SECONDS must be 0 or from 30 to 600, got 10\n"),
+        ({"IDLE_WINDOW_SECONDS": "9" * 25}, 1, f"ERROR: IDLE_WINDOW_SECONDS must be 0 or from 30 to 600, got {'9' * 25}\n"),
     ],
     ids=["eval-only", "missing", "unsupported-framework", "malformed-flag", "no-result-dir",
-         "missing-native-power", "idle-window-too-short"],
+         "missing-native-power", "idle-window-too-short", "idle-window-too-long"],
 )
 def test_single_node_point_runs_nothing_when_eval_only_or_misconfigured(
     tmp_path, tools, monkeypatch, capsys, overrides, returncode, reported

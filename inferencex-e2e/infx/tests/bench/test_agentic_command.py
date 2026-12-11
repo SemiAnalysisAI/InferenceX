@@ -182,7 +182,8 @@ def _events(tmp_path: Path) -> list[str]:
             {"IS_MULTINODE": "true", "ENABLE_AGENTX_POWER": None, "REQUIRE_POWER": None},
             "  - ENABLE_AGENTX_POWER\n  - REQUIRE_POWER",
         ),
-        ({"IDLE_WINDOW_SECONDS": "5"}, "IDLE_WINDOW_SECONDS must be 0 or at least 30, got 5"),
+        ({"IDLE_WINDOW_SECONDS": "5"}, "IDLE_WINDOW_SECONDS must be 0 or from 30 to 600, got 5"),
+        ({"IDLE_WINDOW_SECONDS": "601"}, "IDLE_WINDOW_SECONDS must be 0 or from 30 to 600, got 601"),
         ({"IDLE_WINDOW_SECONDS": "60s"}, "IDLE_WINDOW_SECONDS must be a whole number of seconds"),
     ],
 )
