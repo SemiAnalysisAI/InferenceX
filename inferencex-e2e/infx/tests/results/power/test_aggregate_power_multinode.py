@@ -1206,8 +1206,8 @@ def counted(joules_per_unit, scale=1.0, since=FIRST_TS - 3600.0):
     return lambda watts, ts: repr(scale * watts * (ts - since) / joules_per_unit)
 
 
-# The GB200 c1 canary of sweep 48758946267: window bounds, and each GPU's
-# DCGM_FI_DEV_POWER_VIOLATION increase in ns over it, at 343 W mean against 1200 W limits.
+# A healthy GB200 canary's window bounds and each GPU's DCGM_FI_DEV_POWER_VIOLATION increase
+# over it in ns.
 CANARY_WINDOW = (1796987033.407624, 1796990638.530439)
 CANARY_POWER_VIOLATION_NS = (1456461376.0, 1276440928.0, 1151265440.0, 2442035616.0)
 CANARY_SECONDS = CANARY_WINDOW[1] - CANARY_WINDOW[0]

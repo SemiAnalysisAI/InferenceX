@@ -1,16 +1,13 @@
 """The device's own energy counter and power state, read from srt-slurm's ``extra-metrics.csv``.
 
-A record beside the published integral for a reader who wants to check it. Nothing here
-feeds ``power_valid``, a reason code, a threshold or a published metric, and a package
-without the file, or with one this module cannot read, yields no record.
+A check beside the published integral: nothing here feeds ``power_valid``, a reason code, a
+threshold or a published metric, and a missing or unreadable file yields no record. Columns
+keep the exporter's names, documented with their units at:
 
-The file's columns are the exporter's own metric and label names. The tables below name
-the ones read here and where the exporter documents them:
-
-- dcgm-exporter fields and units:
+- dcgm-exporter:
   https://github.com/NVIDIA/dcgm-exporter/blob/4.6.0-4.8.3/etc/default-counters.csv and
   https://github.com/NVIDIA/go-dcgm/blob/v1.4601.1/pkg/dcgm/const_fields.go
-- AMD device-metrics-exporter fields and units:
+- AMD device-metrics-exporter:
   https://github.com/ROCm/device-metrics-exporter/blob/98d3dce5b7146b4198c872b160ac423086f75987/docs/configuration/metricslist.md
 """
 
@@ -58,20 +55,17 @@ THERMAL_THROTTLE_COUNTERS = (
     "gpu_violation_vr_thermal_residency_accumulated",
     "gpu_violation_hbm_thermal_residency_accumulated",
 )
-# DCGM counts violation time in ns: DCGM field IDs 240 and 241, from NVML's nvmlViolationTime_t
-# ("violationTime in Nanoseconds", nvml.h).
+# DCGM counts violation time in ns, from NVML's nvmlViolationTime_t.
 THROTTLE_UNITS_PER_SECOND = {
     "DCGM_FI_DEV_POWER_VIOLATION": 1e9,
     "DCGM_FI_DEV_THERMAL_VIOLATION": 1e9,
 }
-# AMD counts each residency in ticks of this counter, with no documented tick period: amd-smi
-# takes a violation's share as the residency's increase over this counter's (amd_smi.cc,
-# amdsmi_get_violation_status).
+# AMD counts residency in ticks of this counter, whose period is undocumented; as amd-smi does,
+# a violation's share is the residency's increase over this counter's.
 AMD_THROTTLE_TICKS = "gpu_violation_current_accumulated_counter"
-# A GPU is flagged throttled when a counter throttled it for at least this share of the window.
-# Assumed: throttling below 1% of the window can move the window's throughput or energy per
-# token by at most about 1%, inside the 2% the counter-energy flag tolerates. The healthy GB200
-# canary of sweep 48758946267 throttled for 0.03% to 0.07%.
+# A GPU is flagged throttled when a counter throttled it for at least this share of the window;
+# less is assumed to move throughput or energy per token by about 1% at most, inside the 2%
+# the counter-energy flag tolerates.
 THROTTLE_FLAG_SHARE = 0.01
 DRIVER_VERSION_LABELS = ("DCGM_FI_DRIVER_VERSION", "driver_version")
 FIRMWARE_VERSION_LABELS = ("DCGM_FI_DEV_VBIOS_VERSION", "vbios_version")
@@ -280,16 +274,9 @@ def gpu_device_record(
 ) -> dict[str, Any]:
     """Sidecar keys for the integrated GPUs over the selected window; empty without a usable file.
 
-    ``per_gpu_counter_energy_j`` is each GPU's counter increase in joules, None where the counter
-    is absent, not continuous at a window bound, or falls inside the window.
-    ``per_gpu_counter_energy_rel_diff`` is ``(counter - integral) / integral``, and
-    ``counter_energy.flagged_gpus`` lists the GPUs where it exceeds the flag fraction either
-    way. ``per_gpu_device_state`` holds the driver and firmware versions, the configured and
-    enforced power limits seen in the window, and each throttle counter's raw increase, its
-    seconds and share of the window; ``power_throttled`` and ``thermal_throttled`` are true
-    when a counter's share reaches ``THROTTLE_FLAG_SHARE``.
-
-    Never raises: the record sits beside a verdict it must not be able to fail.
+    The keys are described under "Device energy counter and state" in
+    ``.github/AGENT_OPERATIONS.md``. Never raises: the record sits beside a verdict it must not
+    be able to fail.
     """
     if window is None or not per_gpu_energy_j:
         return {}

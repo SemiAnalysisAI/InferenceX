@@ -121,8 +121,11 @@ A record beside the published integral, for checking it. It changes no key above
   - `per_gpu_counter_energy_j`: the device counter's increase over the selected window in joules (DCGM counts mJ, AMD uJ), each bound interpolated between scrapes. It is `null` for a GPU whose counter is absent, falls inside the window (a reset), or whose two samples around a bound are more than the sample-gap limit apart.
   - `per_gpu_counter_energy_rel_diff`: `(counter - integral) / integral` against `per_gpu_energy_j`.
   - `counter_energy`: the metric read, its joules per unit, and `flagged_gpus`, the GPUs whose difference exceeds 2% either way. The flag is diagnostic only.
-  - `per_gpu_device_state`: driver and VBIOS version, the configured and enforced power limit seen in the window (NVIDIA only; the pinned AMD exporter serves none), each throttle counter's raw increase with its `throttle_seconds` and `throttle_window_share` (DCGM counts violation time in ns; AMD counts residency in ticks of `gpu_violation_current_accumulated_counter`, so its share is the residency's rise over that counter's), and `power_throttled` and `thermal_throttled`, true when a counter's share reaches `throttle_flag_share_at_least` (1%) and `null` when it cannot be read or comes out above 100%.
-- A package without the file, such as every run before the patch, gets none of the four keys.
+  - `per_gpu_device_state`, for each GPU over the window:
+    - Driver and VBIOS version, and the configured and enforced power limit seen (NVIDIA only; the pinned AMD exporter serves none).
+    - Each throttle counter's raw increase with its `throttle_seconds` and `throttle_window_share`. DCGM counts violation time in ns; AMD counts residency in ticks of `gpu_violation_current_accumulated_counter`, so its share is the residency's rise over that counter's.
+    - `power_throttled` and `thermal_throttled`: true when a counter's share reaches `throttle_flag_share_at_least` (1%), `null` when it cannot be read or comes out above 100%.
+- A package without a readable file gets none of the four keys.
 
 ### Schema version
 
