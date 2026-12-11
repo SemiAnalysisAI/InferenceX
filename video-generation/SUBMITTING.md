@@ -27,11 +27,10 @@ The configured deployments are the `*-video` keys in
 recipe directory under
 [`srt-slurm-recipes/`](../inferencex-e2e/benchmarks/single_node/srt-slurm-recipes/).
 
-Start from an existing combination. Keep everything the
-[standard](STANDARD.md) fixes: workload, model revision,
-concurrency and measurement boundary. To change a deployment, edit its row. To add
-a deployment that must stay separately selectable, copy the row under a distinct
-key with its own recipe. A new model, engine API, topology, or model-view
+Start from an existing combination. Keep its frozen workload, model revision,
+concurrency population, and measurement boundary. To change a deployment, edit its
+row. To add a deployment that must stay separately selectable, copy the row under a
+distinct key with its own recipe. A new model, engine API, topology, or model-view
 format needs maintainer adapter validation before it can be a recipe-only
 contribution.
 A workload change adds the next `release-v<N>` set, or a new spec file when it changes the
