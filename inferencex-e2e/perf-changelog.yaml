@@ -14306,3 +14306,13 @@
     - "Precision: MXFP4 expert weights with MXFP8-rounded activations (Marlin W4A16 emulating the experts' MXFP8 QAT activations, which the pinned image forces on SM90), BF16 KV cache on every layer, FlashInfer attention with Q quantization disabled (disable_flashinfer_q_quantization), prefix caching, 1,048,576-token context."
     - "Draft data type: the Amazon-FMR/Ergo-dspark draft (revision dd6ea892) runs as shipped in BF16 with eight-token DSpark, probabilistic drafting and block verification, in a dedicated BF16 draft KV pool; throughput runs use the ergo golden AL curve from #5344."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5546
+
+- config-keys:
+    - dsv41flash-fp4-a100-vllm-agentic-dspark
+    - dsr1-fp8-h200-sglang
+  scenario-type:
+    - agentic-coding
+    - fixed-seq-len
+  description:
+    - "Rerun two aggregated keys to publish the per-query energy median and P90 from the engine cache share (vLLM AgentX) and all prompt tokens (fixed sequence)."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5543
