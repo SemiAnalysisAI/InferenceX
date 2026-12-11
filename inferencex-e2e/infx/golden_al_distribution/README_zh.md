@@ -100,7 +100,7 @@ python -m atom.entrypoints.openai_server \
    AL = 1 + (delta accepted draft tokens / delta verification drafts)
    ```
 
-   其中 `1` 是目标模型保证生成的验证 token。结果四舍五入到小数点后两位。
+   其中 `1` 是目标模型保证生成的验证 token。结果四舍五入到小数点后两位。按轮次汇总的收集脚本会在同一个服务上重复第 4 步，并累加每一轮的计数器增量；详见[运行间波动](#运行间波动)。
 6. 收集脚本生成 YAML 矩阵。工作流将其发布到 GitHub Actions step summary，并上传为 `speedbench-reference-al-<model-prefix>` artifact。
 7. 工作流保留服务日志和逐请求详细结果，以便审阅者确认输出合理、思考模式正确，并且没有静默的服务或聊天模板故障。
 8. 审阅完成后，将矩阵连同准确的采样元数据、[收集设置](#收集设置)和源 Actions run URL 一并提交到本目录。设置 `open-pr=true` 和 `golden-curve=<曲线文件名>`（例如 `deepseek-v4-pro__mtp__native__default-default`）时，工作流会写入本目录下的 `<曲线文件名>.yaml`，`source_run` 键为源 run URL，再通过 `python -m infx.golden_al_distribution show` 加载校验，然后开启 PR。它会替换整个文件，因此本次未收集的格子会被删除。
@@ -125,6 +125,24 @@ collection:
 - 其余设置对所有收集都相同：SPEED-Bench Qualitative `coding` 类别的 80 条提示词，按 vLLM 加载器的发送顺序，以流式 `/v1/completions` 请求发送，`max_tokens` 为 4096，且不设置 `ignore_eos`。各次收集的并发数不同；门禁始终以并发 64 重放，即视 AL 与并发无关。
 - 新曲线必须包含该块；没有该块的曲线会被门禁跳过。[`muse-spark-open-816b-a42b-nvfp4__dflash__muse-spark-open-dflash2__default-default.yaml`](muse-spark-open-816b-a42b-nvfp4__dflash__muse-spark-open-dflash2__default-default.yaml) 使用 SGLang 的 `bench_serving` 客户端在其原生 `/generate` 端点上收集，不发送 `repetition_penalty`；门禁在 `/v1/completions` 上重放相同的渲染后提示词和采样设置。[`glm-5.3-nvfp4__mtp__native__default-default.yaml`](glm-5.3-nvfp4__mtp__native__default-default.yaml) 的收集方式相同，记录了相同的设置。
 
+## 运行间波动
+
+对 80 条提示词运行一轮只是一个随机样本。请求以 0.6–1.0 的温度采样且不带种子，生成长度在 4096 token 上限内变化，而 AL 按 token 汇总，因此少数长输出占了很大权重。在 run [45688362130](https://github.com/SemiAnalysisAI/InferenceX/actions/runs/45688362130) 中，每个草稿长度都是对相同提示词的一轮独立运行；各格子之间的总生成 token 数相差 ±3.2%，中位提示词的输出长度变异系数为 21%。在这些格子之间对每条提示词的输出重采样，估计单轮的标准差约为 AL 的 1%：95% 区间在 1 个草稿 token 时约为 ±0.04，在 7 个时约为 ±0.08。在相同设置下，黄金值与外部测量之间这种量级的差距属于采样噪声，而不是草稿、内核或采样路径的差异。
+
+按轮次汇总的收集脚本在同一个服务上用 `python3 -m infx.bench al-passes run` 测量每个格子：
+
+- 先发送 `al-min-passes` 轮提示词（默认 4），然后继续增加轮次，最多 `al-max-passes` 轮（默认 8），直到各轮 AL 的 95% 置信区间半宽不超过 AL 的 `al-target-rel-ci`（默认 0.01）。
+- 曲线值仍是同一个按 token 加权的估计量，覆盖所有轮次：`1 + sum(accepted) / sum(drafts)`。
+- 保留顶层键 `al_stats` 记录每个格子的汇总 AL、轮数、各轮 AL、`ci95` 半宽、计数器总量以及是否达到目标；`load_curve(name).al_stats` 返回它（单轮曲线返回 `None`）。
+
+```yaml
+al_stats:
+  thinking_on:
+    7: {"al": 3.9567, "passes": 8, "ci95": 0.0312, "per_pass": [3.97, 3.93, ...], "accepted": 655302, "drafts": 223714, "converged": true}
+```
+
+Kimi-K3.1 vLLM DSpark 概率草稿收集脚本按轮次汇总；其他收集脚本仍对每个格子只运行一轮。将外部测量与黄金值比较时，请使用曲线的收集设置，至少运行四轮，并比较两个区间而不是两个点值。
+
 ## 复现一次收集
 
 首先测试模型专用收集脚本和镜像，然后从包含该收集脚本的分支触发工作流：
@@ -141,6 +159,9 @@ gh workflow run speedbench-al.yml \
   -f 'thinking-modes=off on' \
   -f category=coding \
   -f output-len=4096 \
+  -f al-min-passes=4 \
+  -f al-max-passes=8 \
+  -f al-target-rel-ci=0.01 \
   -f open-pr=false
 ```
 
@@ -152,6 +173,7 @@ gh workflow run speedbench-al.yml \
 - YAML 元数据与触发时使用的镜像、采样设置、模型和推测方法一致。
 - `collection` 块与收集脚本的并发数、提示词渲染方式和各模式设置一致。
 - `source_run` 是生成该 artifact 的 Actions run。
+- 对按轮次汇总的收集脚本，`al_stats` 覆盖所有格子，并且 PR 中说明了每个 `converged: false` 的格子。
 - 提交的数值与工作流 artifact 完全一致。
 
 ## 当前黄金曲线
