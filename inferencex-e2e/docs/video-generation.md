@@ -62,11 +62,12 @@ It forwards every point's image as `VIDEO_CONTAINER_IMAGE`. The video matrix row
 refuses an image without a SHA256 digest before any job starts, and the server
 records the digest in its launch receipt.
 The SGLang work attestation fails when the engine log shows cache-dit running.
+
 The vLLM-Omni work attestation fails when the logged quantization is not the row's
 `precision`, or a request's logged steps, guidance, seed, output shape or denoise
-progress is not the plan's. Its `server.declared_only` names what the log cannot show,
-among them the caches, the attention backend on a multi-GPU server, and the output shape
-when the nightly engine encodes the clip itself; the media check still measures that shape.
+progress is not the plan's. `server.declared_only` lists what the log cannot show, such
+as the caches and a multi-GPU server's attention backend. When the nightly engine
+encodes the clip, only the media check measures its shape.
 
 The launch receipt records the server `env` values after binding. Use `env` only for
 nonsecret settings: credential-like names and launcher-owned workload, device,

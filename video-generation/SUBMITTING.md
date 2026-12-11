@@ -138,11 +138,14 @@ Inspect the run's artifacts:
   steps without step caching, quantization, LoRA, or sparse attention. A failed
   attestation leaves the cell unverified. A vLLM-Omni log shows less: its attestation
   checks quantization and each request, and lists the rest under `server.declared_only`.
-- Each cell's `metrics.time_breakdown` in `serving-smoke.json` says where a clip's
-  time goes, by source: client-measured segment medians, the engine's own stage
-  timers (null with a reason when the engine's log carries none; they do not sum to
-  the client latency), and the cold start, with the warmup clip's time to set against
-  the cell's `metrics.client_ready_p50_seconds`. It gates nothing.
+- Each cell's `metrics.time_breakdown` in `serving-smoke.json` splits a clip's time
+  by source and gates nothing:
+  - `client_measured`: segment medians the client measured;
+  - `engine_reported`: the engine's own stage timers, which do not sum to the client
+    latency, or null with a reason when its log carries none;
+  - `cold_start`: when the server started, the launcher saw it ready and the first
+    request started, and the warmup clip's time to set against the cell's
+    `metrics.client_ready_p50_seconds`.
 
 Never hand-edit a bundle to make its result eligible. If a deployment fails, see
 [Troubleshoot a run](#troubleshoot-a-run).
