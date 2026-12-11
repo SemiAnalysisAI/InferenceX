@@ -58,6 +58,7 @@ from . import (
     POWER_METRIC_SCHEMA_VERSION,
     ROLE_METRIC_KEYS as ROLE_METRIC_KEYS,
     WHOLE_METRIC_KEYS as WHOLE_METRIC_KEYS,
+    per_request_energy,
     with_power_metrics,
 )
 from .common import (
@@ -962,7 +963,7 @@ class MultinodePowerAudit:
     per_gpu_max_sample_gap_s: dict[str, float] = field(default_factory=dict)
     observed_gpu_count: int = 0
     expected_gpu_count: int = 0
-    metrics: dict[str, float] = field(default_factory=dict)
+    metrics: dict[str, float | str] = field(default_factory=dict)
     # Input the CPU-side leg borrows from the GPU package; not serialized.
     expected_worker_hosts: tuple[str, ...] = ()
     # None when the package carried no cpu/ sub-package.
@@ -1561,8 +1562,13 @@ def run(
     require_power: bool = False,
     expected_cpu: bool = False,
     declared_gpus: Mapping[str, int] | None = None,
+    cached_share: float | None = None,
 ) -> int:
-    """Validate multinode power artifacts, patch metrics, and audit the verdict."""
+    """Validate multinode power artifacts, patch metrics, and audit the verdict.
+
+    ``cached_share`` is the point's trusted cached prompt share, which weights the requests
+    when the result carries no per-request cached counts.
+    """
     validation_result = validation_result or bench_result.with_name(
         f"power_validation_{bench_result.stem}.json"
     )
@@ -1587,6 +1593,12 @@ def run(
         _add_reason(audit, reason)
     if benchmark is None or audit.reasons:
         _withhold_metrics(audit)
+    elif audit.power_valid:
+        audit.metrics.update(
+            per_request_energy(
+                audit.metrics["total_gpu_energy_j"], benchmark.requests, cached_share
+            )
+        )
 
     if not agg_result.is_file():
         _add_reason(audit, "aggregate_result_missing", f"aggregate missing: {agg_result}")

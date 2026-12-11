@@ -15,6 +15,16 @@ import pytest
 from infx.tests.results.power.test_aggregate_power_multinode import PRODUCER_SHA, build_package
 
 
+# A cached share of 0.5 that the engine's prompt counter (8 requests x 4096) backs.
+TRUSTED_CACHE_FIELDS = {
+    "num_requests_successful": 8,
+    "server_metrics": {"cache": {"gpu_cache_hit_rate": 0.5}, "tokens": {"prompt_total": 32768}},
+    "request_metrics": {
+        "cache": {"theoretical_cache_hit_rate": 0.6}, "tokens": {"input": {"mean": 4096.0}},
+    },
+}
+
+
 @pytest.mark.parametrize("require_power", [False, True])
 @pytest.mark.parametrize("failure", [None, "samples_csv_missing", "agentic_gpu_topology_invalid",
                                      "producer_commit_mismatch", "power_artifacts_missing"])
@@ -24,7 +34,9 @@ def test_single_node_collector_finalizes_native_agentx_power(
     from infx.launch.drivers.srt.collect import finalize_single_node_results
     from infx.launch.lifecycle import Lifecycle
 
-    pkg = build_package(tmp_path)
+    pkg = build_package(tmp_path, bench_extra={
+        "input_lens": [2048] * 6 + [4096, 16384], "output_lens": [256] * 6 + [512, 2048],
+    })
     result_dir = pkg.logs_root / "agentic"
     result_dir.mkdir()
     stem = "agentic_power_concurrency_4"
@@ -49,6 +61,7 @@ def test_single_node_collector_finalizes_native_agentx_power(
         "conc": 4, "num_gpus": 0 if failure == "agentic_gpu_topology_invalid" else 4,
         "is_multinode": False, "disagg": False,
         "power_valid": 1, "avg_power_w": 999, "total_gpu_energy_j": 999,
+        **TRUSTED_CACHE_FIELDS,
     }))
     if failure == "samples_csv_missing":
         (pkg.power_dir / "samples.csv").unlink()
@@ -80,12 +93,34 @@ def test_single_node_collector_finalizes_native_agentx_power(
         assert aggregate["power_audit"]["expected_gpu_count"] == 4
         assert aggregate["power_audit"]["producer_sha"] == PRODUCER_SHA
         assert aggregate["power_invalid_reasons"] == []
+        assert aggregate["active_token_weight_source"] == "uniform_share"
+        assert aggregate["active_token_joules_per_query_p50"] == 5250
+        assert aggregate["active_token_joules_per_query_p90"] == 19950
     else:
         assert "avg_power_w" not in aggregate
         assert "total_gpu_energy_j" not in aggregate
         reason = "package_recompute_invalid" if failure == "samples_csv_missing" else failure
         assert reason in aggregate["power_invalid_reasons"]
         assert reason in validation["reasons"]
+
+
+@pytest.mark.parametrize(("change", "share"), [
+    pytest.param({}, 0.5, id="trusted"),
+    pytest.param({"disagg": True}, None, id="disaggregated"),
+    pytest.param({"server_metrics": {"cache": {"gpu_cache_hit_rate": 0.5},
+                                     "tokens": {"prompt_total": 33424}}}, None,
+                 id="prompt-counter-2pct-high"),
+    pytest.param({"server_metrics": {"cache": {"gpu_cache_hit_rate": 0.7},
+                                     "tokens": {"prompt_total": 32768}}}, None,
+                 id="above-theoretical"),
+    pytest.param({"server_metrics": {"cache": {"gpu_cache_hit_rate": 0.0},
+                                     "tokens": {"prompt_total": 32768}}}, None,
+                 id="no-hit-counter"),
+])  # fmt: skip
+def test_cached_share_is_used_only_when_engine_counters_check_out(change, share):
+    from infx.results.agentic.power_adapter import _trusted_cached_share
+
+    assert _trusted_cached_share({"disagg": False, **TRUSTED_CACHE_FIELDS, **change}) == share
 
 
 @pytest.mark.parametrize("require_power", [False, True])
@@ -145,6 +180,7 @@ def _record(
     end_ns: int,
     input_tokens: int | None = 100,
     output_tokens: int | None = 50,
+    cached_tokens: int | None = None,
     phase: str = "profiling",
     error: dict | None = None,
 ) -> dict:
@@ -153,6 +189,8 @@ def _record(
         metrics["input_sequence_length"] = {"value": input_tokens, "unit": "tokens"}
     if output_tokens is not None:
         metrics["output_sequence_length"] = {"value": output_tokens, "unit": "tokens"}
+    if cached_tokens is not None:
+        metrics["usage_prompt_cache_read_tokens"] = {"value": cached_tokens, "unit": "tokens"}
     return {
         "metadata": {
             "benchmark_phase": phase,
@@ -292,6 +330,28 @@ def test_build_power_window_rejects_ambiguous_inputs(
     assert expected_reason in reasons
 
 
+@pytest.mark.parametrize(("cached", "listed"), [
+    ((90, 150), [90, 150]),
+    # A list missing one request would pair the counts with the wrong requests.
+    ((90, None), None),
+])
+def test_build_power_window_lists_cached_counts_only_when_every_request_has_one(
+    tmp_path: Path, cached: tuple[int | None, int | None], listed: list[int] | None
+):
+    from infx.results.agentic.power_adapter import build_power_window
+
+    result_dir = _write_artifacts(tmp_path, records=[
+        _record(start_ns=1_700_000_001_500_000_000, end_ns=1_700_000_002_000_000_000,
+                cached_tokens=cached[0]),
+        _record(start_ns=1_700_000_002_500_000_000, end_ns=1_700_000_003_500_000_000,
+                input_tokens=200, cached_tokens=cached[1]),
+    ])  # fmt: skip
+    boundary, reasons = build_power_window(result_dir)
+    assert reasons == []
+    assert boundary is not None
+    assert boundary.get("cached_lens") == listed
+
+
 @pytest.mark.parametrize(
     ("aggregate", "records"),
     [(["2023-11-14T22:13:21+00:00"], None), (None, [["not", "an", "object"]])],
@@ -392,6 +452,8 @@ def test_multinode_window_writer_publishes_boundary_identical_result_last(
         "completed": 2,
         "total_input_tokens": 300,
         "total_output_tokens": 150,
+        "input_lens": [100, 200],
+        "output_lens": [50, 100],
     }
     assert completed["status"] == "completed"
     assert completed["benchmark_start_time_unix"] == result_payload["benchmark_start_time_unix"]

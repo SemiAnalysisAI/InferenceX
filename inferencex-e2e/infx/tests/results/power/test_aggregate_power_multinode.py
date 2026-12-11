@@ -395,6 +395,42 @@ class TestValidPackage:
         }
         assert set(sidecar["per_gpu_energy_j"]) == set(sidecar["per_gpu_role"])
 
+    @pytest.mark.parametrize(("lists", "expected"), [
+        pytest.param(
+            {"input_lens": [4096] * 8, "output_lens": [512] * 8,
+             "cached_lens": [4096] * 6 + [3584, 512]},
+            (5250.0, 19950.0, "per_request"),
+            id="cached-counts",
+        ),
+        pytest.param(
+            # The fixed-sequence client lists a failed request with 0 output tokens.
+            {"input_lens": [1792] * 6 + [4096, 4096, 17920], "output_lens": [512] * 7 + [0, 512]},
+            (5250.0, 19950.0, "total_tokens"),
+            id="failed-request-left-out",
+        ),
+        pytest.param(
+            {"input_lens": [4096] * 8, "output_lens": [512] * 7 + [513]}, None,
+            id="lists-disagree-with-totals",
+        ),
+    ])  # fmt: skip
+    def test_allocates_window_energy_to_requests_by_active_tokens(self, tmp_path, lists, expected):
+        pkg = build_package(tmp_path, bench_extra=lists)
+        assert pkg.run() == 0
+        agg = pkg.agg()
+        assert agg["joules_per_successful_query"] == 10500.0
+        published = {key: value for key, value in agg.items() if key.startswith("active_token")}
+        if expected is None:
+            assert published == {}
+            return
+        p50, p90, source = expected
+        assert published == {
+            "active_token_joules_per_query_p50": p50,
+            "active_token_joules_per_query_p90": p90,
+            "active_token_request_count": 8,
+            "active_token_weight_source": source,
+        }
+        assert pkg.sidecar()["metrics"]["active_token_weight_source"] == source
+
     def test_role_and_deployment_power_use_their_own_gpu_counts(self, tmp_path):
         """Role means must not divide by the whole deployment's GPU count."""
 

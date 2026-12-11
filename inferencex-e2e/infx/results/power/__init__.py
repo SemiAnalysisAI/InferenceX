@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable, Mapping
-from typing import Any
+import statistics
+from collections.abc import Iterable, Mapping, Sequence
+from typing import Any, NamedTuple
 
 POWER_METRIC_SCHEMA_VERSION = 2
 
@@ -20,6 +21,10 @@ WHOLE_METRIC_KEYS = (
     "joules_per_input_token",
     "joules_per_output_token",
     "joules_per_total_token",
+    "active_token_joules_per_query_p50",
+    "active_token_joules_per_query_p90",
+    "active_token_request_count",
+    "active_token_weight_source",
 )
 ROLE_METRIC_KEYS = (
     "prefill_gpu_energy_j",
@@ -46,7 +51,57 @@ CPU_METRIC_KEYS = (
 )
 
 
-def _rounded_metric(key: str, value: float | None) -> float:
+class RequestTokens(NamedTuple):
+    """One completed request's client-counted tokens; ``cached`` is None when no count was reported."""
+
+    input: int
+    output: int
+    cached: int | None
+
+
+def per_request_energy(
+    total_energy_j: float,
+    requests: Sequence[RequestTokens],
+    cached_share: float | None,
+) -> dict[str, float | int | str]:
+    """Median and P90 of the window energy allocated to requests by their active tokens.
+
+    Request i gets E x a_i / sum(a), with a_i its uncached prompt plus output tokens (OpenAI's
+    eq. 1), so the mean equals the energy per successful query. Without per-request cached
+    counts the uncached prompt is (1 - s) x input with the point's ``cached_share`` s, or the
+    whole prompt when no share is trusted.
+    """
+    if not requests:
+        return {}
+    if all(request.cached is not None for request in requests):
+        source = "per_request"
+        weights = [r.input - r.cached + r.output for r in requests]
+    elif cached_share is not None:
+        source = "uniform_share"
+        weights = [(1 - cached_share) * r.input + r.output for r in requests]
+    else:
+        source = "total_tokens"
+        weights = [r.input + r.output for r in requests]
+    total_weight = sum(weights)
+    if total_weight <= 0:
+        return {}
+    energies = [total_energy_j * weight / total_weight for weight in weights]
+    p90 = (
+        statistics.quantiles(energies, n=10, method="inclusive")[-1]
+        if len(energies) > 1
+        else energies[0]
+    )
+    return {
+        "active_token_joules_per_query_p50": statistics.median(energies),
+        "active_token_joules_per_query_p90": p90,
+        "active_token_request_count": len(requests),
+        "active_token_weight_source": source,
+    }
+
+
+def _rounded_metric(key: str, value: float | str | None) -> float | str:
+    if isinstance(value, str):
+        return value
     if value is None or not math.isfinite(value):
         raise ValueError(f"non-finite power metric: {key}")
     return round(value, 3 if key.endswith(("_w", "_j")) else 6)
@@ -58,7 +113,7 @@ def with_power_metrics(
     metric_keys: Iterable[str],
     schema_version: int,
     power_valid: bool,
-    metrics: Mapping[str, float],
+    metrics: Mapping[str, float | str],
     cpu_power_valid: bool | None = None,
     cpu_metrics: Mapping[str, float] | None = None,
 ) -> dict[str, Any]:

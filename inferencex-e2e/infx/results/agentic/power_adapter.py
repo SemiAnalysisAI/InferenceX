@@ -31,6 +31,7 @@ _UTC_OFFSET_RE = re.compile(r"^([+-])(\d{2}):?(\d{2})$")
 _COMMIT_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 _MULTINODE_WINDOW_STEM_RE = re.compile(r"^agentic_power_concurrency_([1-9][0-9]*)$")
 _WINDOW_DIR_ENV = "SRT_MEASUREMENT_WINDOW_DIR"
+_PROMPT_COUNTER_TOLERANCE = 0.01
 
 
 def _captured_timezone(result_dir: Path) -> tuple[timezone | None, str | None]:
@@ -127,6 +128,8 @@ def build_power_window(
         or sum(output_tokens) <= 0
     ):
         return None, ["incomplete_token_accounting"]
+    # AIPerf's name for usage.prompt_tokens_details.cached_tokens, sent only by some engines.
+    cached_tokens = extract_per_record_ints(records, "usage_prompt_cache_read_tokens")
 
     return (
         {
@@ -136,9 +139,52 @@ def build_power_window(
             "completed": completed,
             "total_input_tokens": sum(input_tokens),
             "total_output_tokens": sum(output_tokens),
+            "input_lens": input_tokens,
+            "output_lens": output_tokens,
+            **({"cached_lens": cached_tokens} if len(cached_tokens) == completed else {}),
         },
         [],
     )
+
+
+def _share(value: Any) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool) and 0 <= value <= 1
+
+
+def _positive(value: Any) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool) and value > 0
+
+
+def _trusted_cached_share(aggregate: Mapping[str, Any]) -> float | None:
+    """The engine's cached share of prompt tokens when its counters can be trusted, else None.
+
+    The checks follow InferenceX-app's measured share for J per active token. A disaggregated
+    row's rate averages prefill and decode workers, whose decode side counts KV received from
+    prefill as hits. The engine counters are summed over every scraped endpoint, so the rate
+    counts only when the engine's prompt total is within 1% of the client's and the rate stays
+    within the trace's theoretical rate.
+    """
+    if aggregate.get("disagg") is not False:
+        return None
+    server = aggregate.get("server_metrics") or {}
+    cache = server.get("cache") or {}
+    request_metrics = aggregate.get("request_metrics") or {}
+    theoretical = (request_metrics.get("cache") or {}).get("theoretical_cache_hit_rate")
+    gpu, cpu = cache.get("gpu_cache_hit_rate"), cache.get("cpu_cache_hit_rate")
+    if not _share(theoretical) or not _share(gpu) or not (cpu is None or _share(cpu)):
+        return None
+    share = gpu + (cpu or 0.0)
+    # An engine that exports no hit counter stores 0, which measures nothing on a trace with reuse.
+    if share == 0 and theoretical > 0:
+        return None
+    engine_prompt = (server.get("tokens") or {}).get("prompt_total")
+    mean_input = ((request_metrics.get("tokens") or {}).get("input") or {}).get("mean")
+    requests = aggregate.get("num_requests_successful")
+    if not (_positive(engine_prompt) and _positive(mean_input) and _positive(requests)):
+        return None
+    if abs(engine_prompt / (mean_input * requests) - 1) > _PROMPT_COUNTER_TOLERANCE:
+        return None
+    return share if share <= theoretical else None
 
 
 def _fail_multinode_adapter(message: str, *, fatal: bool) -> int:
@@ -442,6 +488,7 @@ def run_native_agentic_power(
             validation_result=validation_result,
             require_power=require_power,
             expected_cpu=expected_cpu,
+            cached_share=_trusted_cached_share(aggregate),
         )
     if audit_source is not None:
         try:

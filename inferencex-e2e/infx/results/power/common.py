@@ -10,6 +10,9 @@ import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
+
+from . import RequestTokens
 
 
 @dataclass(frozen=True)
@@ -25,6 +28,8 @@ class BenchmarkData:
     # "tokens": per-token energy needs positive token counts (the default).
     # "clips": the result counts generated clips; it carries no tokens to normalize by.
     energy_normalization: str = "tokens"
+    # The completed requests' tokens, when the result lists them and they add up to the totals.
+    requests: tuple[RequestTokens, ...] = ()
 
     @property
     def integration_duration_s(self) -> float:
@@ -231,10 +236,49 @@ def _load_benchmark_data(
             end_unix=end,
             reported_duration_s=duration,
             energy_normalization=normalization,
+            requests=_completed_requests(bench, counts) if normalization == "tokens" else (),
             **counts,
         ),
         reasons,
     )
+
+
+def _token_counts(value: Any) -> bool:
+    return isinstance(value, list) and all(
+        isinstance(count, int) and not isinstance(count, bool) and count >= 0 for count in value
+    )
+
+
+def _completed_requests(
+    bench: Mapping[str, Any], counts: Mapping[str, int]
+) -> tuple[RequestTokens, ...]:
+    """The completed requests' ``input_lens``, ``output_lens`` and ``cached_lens``, or ().
+
+    The fixed-sequence client lists every request and records 0 output tokens for a failed
+    one; the AgentX formal result lists only completed requests. The lists count only when
+    they reproduce the result's completed count and token totals.
+    """
+    inputs, outputs = bench.get("input_lens"), bench.get("output_lens")
+    if not (_token_counts(inputs) and _token_counts(outputs) and len(inputs) == len(outputs)):
+        return ()
+    cached = bench.get("cached_lens")
+    if cached is None:
+        cached = [None] * len(inputs)
+    elif not (_token_counts(cached) and len(cached) == len(inputs)):
+        return ()
+    requests = tuple(map(RequestTokens, inputs, outputs, cached))
+    if len(requests) != counts["completed"]:
+        requests = tuple(request for request in requests if request.output > 0)
+    if (
+        len(requests) != counts["completed"]
+        or sum(request.input for request in requests) != counts["total_input_tokens"]
+        or sum(request.output for request in requests) != counts["total_output_tokens"]
+        or any(
+            request.cached is not None and request.cached > request.input for request in requests
+        )
+    ):
+        return ()
+    return requests
 
 
 def _write_json_atomic(path: Path, data: dict) -> None:
@@ -290,10 +334,10 @@ def invalid_validation_payload(
     }
 
 
-def audit_metrics(metrics: Mapping[str, float | None]) -> dict[str, float]:
+def audit_metrics(metrics: Mapping[str, float | str | None]) -> dict[str, float | str]:
     """Keep finite sidecar metrics at audit precision, independent of display units."""
     return {
-        key: round(value, 6)
+        key: value if isinstance(value, str) else round(value, 6)
         for key, value in metrics.items()
-        if value is not None and math.isfinite(value)
+        if isinstance(value, str) or (value is not None and math.isfinite(value))
     }
