@@ -14286,3 +14286,24 @@
   description:
     - "Run MiniMax-M3.1 Flash MI355X vLLM AGG with 2 TB and 6 TB SSD variants, and PD c56/c80."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5474
+
+- config-keys:
+    - kimik3.1-fp4-gb300-llmd-vllm-agentic-dspark-mooncake-dcp8-disagg
+    - kimik3.1-fp4-gb300-llmd-vllm-agentic-dspark-mooncake-ep-disagg
+    - kimik3.1-fp4-gb300-llmd-vllm-agentic-dspark-mooncake-agg
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Move the Kimi-K3.1-Pro GB300 llm-d+vLLM AgentX configs to vllm/vllm-openai:kimi-k31-cbadf19 (vLLM 0.1.dev26887+gcbadf192e.d20261208) with llm-d-router v1.0.0 and replace their points with six new ones."
+    - "dcp8-disagg (moonshotai/Kimi-K3.1-Pro): TP8/DCP8 1P5D at concurrency 46 (12 nodes), with start_loads_early on the Mooncake store connector of prefill and decode."
+    - "New ep-disagg (nvidia/Kimi-K3.1-Pro-NVFP4, served as shipped): PP4 x DEP8 prefill + DEP24 decode at concurrency 752 and 1024 (15 nodes, client on its own node; external-LB per DP rank on prefill and decode; NIXL pull because llm-d-router v1.0.0 nixlv2 sidecar does not emit transfer_id for NIXL push) and DEP16 external-LB prefill + four TP8/DCP8 decode engines in DP with MegaMoE EP32 at 352 and 448 (12 nodes; the c448 point gives the prefill engine 85 GiB of KV cache, kv-cache-memory-bytes in disagg-llm-d-hyb4-variants.yaml)."
+    - "The c752 and c1024 points run the DSA indexer KV cache in FP8 with FP32 logits on prefill and decode (attention-config indexer_kv_dtype fp8, indexer_logits_dtype float32 in disagg-llm-d-dep-variants.yaml); the other points keep the MXFP4 indexer KV cache."
+    - "agg (moonshotai/Kimi-K3.1-Pro): TP16/DCP16 at concurrency 1 with 7 draft tokens (4 nodes)."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5559
+
+- config-keys:
+    - kimik3.1-fp4-gb300-llmd-vllm-agentic-dspark-mooncake-dep32-disagg
+  retired: true
+  description:
+    - "Retire the Kimi-K3.1-Pro GB300 llm-d+vLLM dep32-disagg config and delete disagg-llm-d-dep32.yaml; the ep-disagg points replace it."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5559
