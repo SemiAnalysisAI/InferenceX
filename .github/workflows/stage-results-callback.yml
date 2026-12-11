@@ -26,6 +26,7 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
       - name: Validate callback and comment
+        id: comment
         working-directory: inferencex-e2e
         env:
           GH_TOKEN: ${{ github.token }}
@@ -43,6 +44,8 @@ jobs:
           WEBHOOK_URL: ${{ vars.COMPUTER_VERIFY_WEBHOOK_URL }}
           WEBHOOK_TOKEN: ${{ secrets.PERPLEXITY_COMPUTER_VERIFY_WEBHOOK_TOKEN }} # zizmor: ignore[secrets-outside-env]
           STAGING_APP_URL: ${{ vars.STAGING_APP_URL }}
+          GH_TOKEN: ${{ github.token }}
+          COMMENT_ID: ${{ steps.comment.outputs.comment-id }}
         run: |
           jq -c --arg repo "$GITHUB_REPOSITORY" --arg server "$GITHUB_SERVER_URL" --arg staging "$STAGING_APP_URL" '
             .client_payload as $p | {
@@ -61,3 +64,8 @@ jobs:
               -H "x-pplx-webhook-delivery-id: $GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
               -H 'Content-Type: application/json' \
               --data-binary @-
+          # The webhook returns no session link, so the staged comment only says the check is running.
+          comment="repos/$GITHUB_REPOSITORY/issues/comments/$COMMENT_ID"
+          gh api "$comment" --jq .body > "$RUNNER_TEMP/staged-comment.md"
+          printf '\n\n%s\n' 'A separate automated verification of the staged data is running. It posts its result as a new comment on this pull request, usually within 15 minutes.' >> "$RUNNER_TEMP/staged-comment.md"
+          gh api --method PATCH "$comment" -F "body=@$RUNNER_TEMP/staged-comment.md" --silent
