@@ -1,13 +1,8 @@
 """Find an approved pull-request sweep run that can be reused after merge.
 
-This script is used by ``merge-ingest.yml`` on push-to-main runs and by the
-``run-sweep.yml`` PR reuse gate.  The gate reads the PR's ``/use <run_id>`` or legacy
-``/reuse-sweep-run`` comment. The legacy command may omit the source run ID; without
-one, the latest successful ``pull_request`` ``run-sweep.yml`` run for the PR head is used.
-On push it reads only the pin trailers of the pull request's squash commit, so a comment
-posted after the merge cannot change which run is published. A pinned run ID may come from
-any PR, or be a trusted external-PR ``e2e-tests.yml`` dispatch; its commit need not be
-part of the PR being merged.
+The ``run-sweep.yml`` PR reuse gate reads the PR's ``/use <run_id>`` comment.
+``merge-ingest.yml`` on push to main reads only the squash commit's pin trailers, so a
+comment posted after the merge cannot change which run is published.
 """
 
 from __future__ import annotations
