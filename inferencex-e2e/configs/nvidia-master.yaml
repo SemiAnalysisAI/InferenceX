@@ -6215,46 +6215,35 @@ dsv41flash-fp4-b200-dynamo-sglang-agentic-dspark-agg:
       - spec-decoding: mtp
         kv-offloading: dram
         kv-offload-backend: { name: hicache }
-        srt-recipe: agg-variants.yaml:override_dep4_c48_run16
-        conc-list: [48]
-        worker:
-          num-worker: 1
-          gpus-per-worker: 4
-          tp: 4
-          ep: 4
-          dp-attn: true
-      - spec-decoding: mtp
-        kv-offloading: dram
-        kv-offload-backend: { name: hicache }
-        srt-recipe: agg-variants.yaml:override_dep4_c64_run24
+        srt-recipe: agg-variants.yaml:override_dep8_c64_run16
         conc-list: [64]
         worker:
           num-worker: 1
-          gpus-per-worker: 4
-          tp: 4
-          ep: 4
+          gpus-per-worker: 8
+          tp: 8
+          ep: 8
           dp-attn: true
       - spec-decoding: mtp
         kv-offloading: dram
         kv-offload-backend: { name: hicache }
-        srt-recipe: agg-variants.yaml:override_dep4_c96_run32
+        srt-recipe: agg-variants.yaml:override_dep8_c96_run32
         conc-list: [96]
         worker:
           num-worker: 1
-          gpus-per-worker: 4
-          tp: 4
-          ep: 4
+          gpus-per-worker: 8
+          tp: 8
+          ep: 8
           dp-attn: true
       - spec-decoding: mtp
         kv-offloading: dram
         kv-offload-backend: { name: hicache }
-        srt-recipe: agg-variants.yaml:override_dep4_c128_run48
-        conc-list: [128]
+        srt-recipe: agg-variants.yaml:override_dep8_c160_run48
+        conc-list: [160]
         worker:
           num-worker: 1
-          gpus-per-worker: 4
-          tp: 4
-          ep: 4
+          gpus-per-worker: 8
+          tp: 8
+          ep: 8
           dp-attn: true
       - spec-decoding: mtp
         kv-offloading: dram
