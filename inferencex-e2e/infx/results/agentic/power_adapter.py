@@ -152,7 +152,13 @@ def _share(value: Any) -> bool:
 
 
 def _positive(value: Any) -> bool:
-    return isinstance(value, int | float) and not isinstance(value, bool) and value > 0
+    """A finite number above 0; an int too large for a float is not finite."""
+    if not isinstance(value, int | float) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value) and value > 0
+    except OverflowError:
+        return False
 
 
 def _mapping(value: Any) -> Mapping[str, Any]:
@@ -186,7 +192,11 @@ def _trusted_cached_share(aggregate: Mapping[str, Any]) -> float | None:
     requests = aggregate.get("num_requests_successful")
     if not (_positive(engine_prompt) and _positive(mean_input) and _positive(requests)):
         return None
-    if abs(engine_prompt / (mean_input * requests) - 1) > _PROMPT_COUNTER_TOLERANCE:
+    client_prompt = mean_input * requests
+    # Finite counters can still overflow to inf or underflow to 0 here; neither is a count.
+    if not _positive(client_prompt):
+        return None
+    if abs(engine_prompt / client_prompt - 1) > _PROMPT_COUNTER_TOLERANCE:
         return None
     return share if share <= theoretical else None
 

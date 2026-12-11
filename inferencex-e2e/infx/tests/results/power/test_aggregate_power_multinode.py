@@ -425,6 +425,10 @@ class TestValidPackage:
             {"input_lens": [4096] * 8, "output_lens": [512] * 7 + [513]}, False, None,
             id="lists-disagree-with-totals",
         ),
+        # Totals that match but overflow a float leave the row as it was, without the fields.
+        pytest.param({"input_lens": [10**305] + [4096] * 7, "output_lens": [512] * 8,
+                      "total_input_tokens": 10**305 + 4096 * 7}, False, None,
+                     id="token-counts-overflow-energy"),
     ])  # fmt: skip
     def test_allocates_window_energy_to_requests_by_active_tokens(
         self, tmp_path, lists, aggregated, expected
@@ -432,6 +436,7 @@ class TestValidPackage:
         pkg = build_package(tmp_path, bench_extra=lists)
         assert (run_aggregated(pkg) if aggregated else pkg.run()) == 0
         agg = pkg.agg()
+        assert agg["power_valid"] == 1
         assert agg["joules_per_successful_query"] == 10500.0
         published = {key: value for key, value in agg.items() if key.startswith("active_token")}
         if expected is None:

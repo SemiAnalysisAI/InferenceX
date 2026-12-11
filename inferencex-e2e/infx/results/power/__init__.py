@@ -70,29 +70,38 @@ def per_request_energy(
     eq. 1), so the mean equals the energy per successful query. Without per-request cached
     counts the uncached prompt is (1 - s) x input with the point's ``cached_share`` s, or the
     whole prompt when no share is trusted.
+
+    Returns {} when the arithmetic overflows or gives a non-finite value, so these optional
+    fields can never invalidate the row.
     """
     if not requests:
         return {}
-    if all(request.cached is not None for request in requests):
-        source = "per_request"
-        weights = [r.input - r.cached + r.output for r in requests]
-    elif cached_share is not None:
-        source = "uniform_share"
-        weights = [(1 - cached_share) * r.input + r.output for r in requests]
-    else:
-        source = "total_tokens"
-        weights = [r.input + r.output for r in requests]
-    total_weight = sum(weights)
-    if total_weight <= 0:
+    try:
+        if all(request.cached is not None for request in requests):
+            source = "per_request"
+            weights = [r.input - r.cached + r.output for r in requests]
+        elif cached_share is not None:
+            source = "uniform_share"
+            weights = [(1 - cached_share) * r.input + r.output for r in requests]
+        else:
+            source = "total_tokens"
+            weights = [r.input + r.output for r in requests]
+        total_weight = sum(weights)
+        if not total_weight > 0:
+            return {}
+        energies = [total_energy_j * weight / total_weight for weight in weights]
+        p50 = statistics.median(energies)
+        p90 = (
+            statistics.quantiles(energies, n=10, method="inclusive")[-1]
+            if len(energies) > 1
+            else energies[0]
+        )
+    except (ArithmeticError, ValueError):
         return {}
-    energies = [total_energy_j * weight / total_weight for weight in weights]
-    p90 = (
-        statistics.quantiles(energies, n=10, method="inclusive")[-1]
-        if len(energies) > 1
-        else energies[0]
-    )
+    if not all(math.isfinite(value) for value in (*energies, p50, p90)):
+        return {}
     return {
-        "active_token_joules_per_query_p50": statistics.median(energies),
+        "active_token_joules_per_query_p50": p50,
         "active_token_joules_per_query_p90": p90,
         "active_token_request_count": len(requests),
         "active_token_weight_source": source,
