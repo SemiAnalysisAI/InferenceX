@@ -64,15 +64,12 @@ def per_request_energy(
     requests: Sequence[RequestTokens],
     cached_share: float | None,
 ) -> dict[str, float | int | str]:
-    """Median and P90 of the window energy allocated to requests by their active tokens.
+    """Median and P90 of the window energy split across requests by active tokens.
 
-    Request i gets E x a_i / sum(a), with a_i its uncached prompt plus output tokens (OpenAI's
-    eq. 1), so the mean equals the energy per successful query. Without per-request cached
-    counts the uncached prompt is (1 - s) x input with the point's ``cached_share`` s, or the
-    whole prompt when no share is trusted.
-
-    Returns {} when the arithmetic overflows or gives a non-finite value, so these optional
-    fields can never invalidate the row.
+    Request i gets E x a_i / sum(a), a_i its uncached prompt plus output tokens, so the mean is
+    the J per query. Without per-request cached counts, ``cached_share`` (if not None) discounts
+    every prompt. Returns {} on non-finite arithmetic, so these optional fields never invalidate
+    the row.
     """
     if not requests:
         return {}
