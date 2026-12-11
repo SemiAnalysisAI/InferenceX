@@ -741,7 +741,7 @@ dsv41flash-fp4-mi325x-vllm-agentic-dspark:
 glm5.2-fp4-mi355x-sglang-agentic-mtp:
   # Its sgl-amd-mono serves the MXFP4 checkpoint (#126, #123, #110) and takes verify steps
   # of up to 12 rows (#133 with its follow-ups); the monokernel points need both.
-  image: lmsysorg/sglang-rocm:v1.0.0-rocm720-mi35x-20261209@sha256:187603667b6b9ff341c1513c1e91a236b8119cffa8c1c2bb9df383f3d90ed220
+  image: lmsysorg/sglang-rocm:v1.0.0-rocm724-mi35x-20261210@sha256:9a946e8a1b8c21ca27c4783e82cc7332532596e1b22354b7e05f1154046dfb30
   model: amd/GLM-5.2-MXFP4
   model-prefix: glm5.2
   runner: cluster:mi355x-amds
