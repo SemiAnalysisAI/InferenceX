@@ -124,6 +124,28 @@ def test_explicit_idle_calibration_and_missing_profile_error():
     assert board.estimate_breakdown(0, operating_state=state).power_w == pytest.approx(53.396)
 
 
+@pytest.mark.parametrize("system", ["gb200", "gb300"])
+def test_idle_rack_takes_a_measured_grace_socket_without_an_idle_profile(system):
+    state = OperatingState(workload_state="idle")
+    model = create_power_model(system=system, workload_state="idle")
+    with pytest.raises(ValueError, match="calibrated workload"):
+        model.estimate_breakdown(224)
+    with pytest.raises(ValueError, match="calibrated workload"):
+        model.estimate_breakdown(224, cpu_measured_power_per_socket=60)
+    idle = model.estimate_breakdown(224, cpu_and_dram_measured_power_per_socket=94.8)
+    rack = idle.components[0].children[0]
+    assert named(rack, "Grace socket (measured)")[0].power_w == pytest.approx(36 * 94.8)
+    tray = GB200ComputeTray(converter=ideal_converter())
+    fans = named(
+        tray.estimate_breakdown(
+            224, cpu_and_dram_measured_power_per_socket=94.8, operating_state=state
+        ),
+        "Fan module",
+    )[0]
+    # 2 x 3.396 W LPDDR5X at 0 GB/s + 4 x 15 W idle NICs + 4 x 8 W optics + 8 x 5 W NVMe
+    assert dict(fans.details)["air_heat_w"] == pytest.approx(138.792)
+
+
 def test_converter_idle_interpolation_and_overload():
     converter = DCConverterAssembly(
         module_capacity_w=1000,

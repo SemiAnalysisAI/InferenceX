@@ -56,9 +56,9 @@ class BiancaBoard(FrozenModel):
     ) -> PowerComponentBreakdown:
         per_gpu = validate_watts(gpu_level_power_per_gpu)
         state = OperatingState.model_validate(operating_state)
-        point = self.workload_profile.resolve(state)
-        memory = LPDDR5XMemory(bandwidth_gbps=point.memory_bandwidth_gbps).estimate_breakdown()
         if cpu_and_dram_measured_power_per_socket is None:
+            point = self.workload_profile.resolve(state)
+            memory = LPDDR5XMemory(bandwidth_gbps=point.memory_bandwidth_gbps).estimate_breakdown()
             grace = (
                 GraceCPU(
                     power_w=(
@@ -76,6 +76,9 @@ class BiancaBoard(FrozenModel):
                 memory,
             )
         else:
+            # The measured socket already holds LPDDR5X; the model sizes only its air heat.
+            bandwidth = self.workload_profile.memory_bandwidth_gbps(state)
+            memory = LPDDR5XMemory(bandwidth_gbps=bandwidth).estimate_breakdown()
             socket_w = validate_watts(cpu_and_dram_measured_power_per_socket)
             grace = (
                 PowerComponentBreakdown(
