@@ -14286,10 +14286,3 @@
   description:
     - "Run MiniMax-M3.1 Flash MI355X vLLM AGG with 2 TB and 6 TB SSD variants, and PD c56/c80."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5474
-
-- config-keys:
-    - dsv41flash-fp4-mi355x-vllm-agentic-dspark-tp8-c1
-  scenario-type: [agentic-coding]
-  description:
-    - "Record a 60 s idle window before the first request on the MI355X DeepSeek-V4.1-Flash vLLM TP8 c1 AgentX key."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5544
