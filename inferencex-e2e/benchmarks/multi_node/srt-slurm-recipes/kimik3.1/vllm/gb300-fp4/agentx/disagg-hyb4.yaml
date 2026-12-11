@@ -259,3 +259,32 @@ override_hyb4_1p1d_eval:
         dyn-tool-call-parser: kimi_k3
         dyn-reasoning-parser: kimi_k3
         dyn-enable-structural-tag: true
+
+# Concurrency 448: the prefill engine keeps 85 GiB of KV cache instead of 57.67 GiB, so loads of
+# external prefix hits from the Mooncake store find free blocks at this load.
+override_hyb4_1p1d_pkv85:
+  roles:
+    prefill:
+      nodes: 4
+      args:
+        kv-cache-memory-bytes: 91268055040
+    decode:
+      nodes: 8
+
+override_hyb4_1p1d_pkv85_eval:
+  roles:
+    prefill:
+      nodes: 4
+      args:
+        kv-cache-memory-bytes: 91268055040
+        reasoning-parser: kimi_k3
+        dyn-tool-call-parser: kimi_k3
+        dyn-reasoning-parser: kimi_k3
+        dyn-enable-structural-tag: true
+    decode:
+      nodes: 8
+      args:
+        reasoning-parser: kimi_k3
+        dyn-tool-call-parser: kimi_k3
+        dyn-reasoning-parser: kimi_k3
+        dyn-enable-structural-tag: true
