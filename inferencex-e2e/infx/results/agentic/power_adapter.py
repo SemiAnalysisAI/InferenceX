@@ -166,13 +166,10 @@ def _mapping(value: Any) -> Mapping[str, Any]:
 
 
 def _trusted_cached_share(aggregate: Mapping[str, Any]) -> float | None:
-    """The engine's cached share of prompt tokens when its counters can be trusted, else None.
+    """The engine's cached share of prompt tokens, or None when its counters cannot be trusted.
 
-    The checks follow InferenceX-app's measured share for J per active token. A disaggregated
-    row's rate averages prefill and decode workers, whose decode side counts KV received from
-    prefill as hits. The engine counters are summed over every scraped endpoint, so the rate
-    counts only when the engine's prompt total is within 1% of the client's and the rate stays
-    within the trace's theoretical rate.
+    Same gate as InferenceX-app's measured share for J per active token: an aggregated row, an
+    engine prompt total within 1% of the client's, and a rate at most the trace's theoretical rate.
     """
     if aggregate.get("disagg") is not False:
         return None
