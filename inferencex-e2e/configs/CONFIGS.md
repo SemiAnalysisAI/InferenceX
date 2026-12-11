@@ -321,7 +321,7 @@ schema; unknown keys fail.
   measurement fails the job under `REQUIRE_POWER=1` and otherwise records an invalid
   verdict without energy metrics. NVIDIA clusters run `dcgm-exporter`; AMD clusters use
   srt-slurm's
-  [`kind: custom` schema](https://github.com/NVIDIA/srt-slurm/blob/c5c8052d149ec8b2aa3124b9b410477863350ed8/docs/power-telemetry.md#gpu-exporter-labels-and-metrics),
+  [`kind: custom` schema](https://github.com/NVIDIA/srt-slurm/blob/ecadb98b869fd2820708ce2f1a3c42ec18a1fa3f/docs/power-telemetry.md#gpu-exporter-labels-and-metrics),
   which requires `gpu_labels` and `gpu_metrics` and rejects unknown keys such as the
   former `power_profile`. The AMD block's `gpu_extra_metrics` and `gpu_extra_labels` are
   read by the carry patch `901-extra-gpu-metrics.patch`, not by the pinned schema: they
