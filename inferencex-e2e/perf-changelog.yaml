@@ -14279,16 +14279,10 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5471
 
 - config-keys:
-    - dsr1-fp8-h200-sglang
-    - dsr1-fp8-b200-sglang
-    - dsr1-fp4-b300-sglang
-    - dsr1-fp8-gb200-dynamo-sglang
-    - dsr1-fp8-gb300-dynamo-sglang
-    - dsr1-fp8-mi300x-sglang
-    - dsr1-fp8-mi325x-sglang
-    - dsr1-fp8-mi355x-sglang-mtp
+    - qwen3.8next-fp8-b200-sglang-agentic-mtp
+    - qwen3.8next-fp4-mi355x-sglang-agentic-mtp
   scenario-type:
-    - fixed-seq-len
+    - agentic-coding
   description:
-    - "Rerun unchanged configs so each run records every GPU's own energy counter, power limits, throttle counters and driver and VBIOS versions beside the unchanged power integral."
+    - "Rerun one NVIDIA and one AMD AgentX config so each point records every GPU's own energy counter, power limits, throttle counters and driver and VBIOS versions beside the unchanged power integral."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5535
