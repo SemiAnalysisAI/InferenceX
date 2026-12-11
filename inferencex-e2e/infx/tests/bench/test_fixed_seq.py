@@ -44,6 +44,7 @@ result = Path(value("--result-dir")) / value("--result-filename")
 record = {
     "argv": argv,
     "monitored": (result.parent / "gpu_metrics.csv").exists(),
+    "idle_recorded": (result.parent / "idle_window.json").exists(),
     "safe_path": os.environ.get("PYTHONSAFEPATH"),
 }
 with open(os.environ["FAKE_CLIENT_LOG"], "a") as log:
@@ -267,9 +268,10 @@ def test_single_node_shim_runs_one_point_with_native_power(
         ({"USE_CHAT_TEMPLATE": "yes"}, 1, "ERROR: USE_CHAT_TEMPLATE must be true or false, got 'yes'\n"),
         ({"RESULT_DIR": "/nonexistent/logs"}, 1, "ERROR: RESULT_DIR must be an existing"),
         ({}, 1, "SRT_MEASUREMENT_WINDOW_DIR"),
+        ({"IDLE_WINDOW_SECONDS": "10"}, 1, "ERROR: IDLE_WINDOW_SECONDS must be 0 or at least 30, got 10\n"),
     ],
     ids=["eval-only", "missing", "unsupported-framework", "malformed-flag", "no-result-dir",
-         "missing-native-power"],
+         "missing-native-power", "idle-window-too-short"],
 )
 def test_single_node_point_runs_nothing_when_eval_only_or_misconfigured(
     tmp_path, tools, monkeypatch, capsys, overrides, returncode, reported
@@ -327,6 +329,38 @@ def test_multi_node_shim_writes_one_result_and_power_window_per_concurrency(
         names[0]: (f"sa-bench_isl_1024_osl_128/{names[0]}", 4),
         names[1]: (f"sa-bench_isl_1024_osl_128/{names[1]}", 16),
     }
+
+
+@pytest.mark.parametrize("lane", ["single", "sweep"])
+def test_idle_window_is_recorded_once_beside_the_results_before_any_request(
+    tmp_path, tools, http_server, monkeypatch, lane
+):
+    from infx.bench import idle_window
+
+    slept: list[int] = []
+    monkeypatch.setattr(idle_window.time, "sleep", slept.append)
+    windows = tmp_path / "logs" / "power" / "windows"
+    windows.mkdir(parents=True)
+    if lane == "single":
+        use_env(monkeypatch, single_node_env(
+            tmp_path, tools, SRT_MEASUREMENT_WINDOW_DIR=str(windows), IDLE_WINDOW_SECONDS="60",
+        ))  # fmt: skip
+        argv, result_dir = ["fixed-seq", "srt-single"], tmp_path / "logs"
+    else:
+        url = http_server(frontend("served/model-id"))
+        use_env(monkeypatch, sweep_env(
+            tmp_path, tools, url, SRT_MEASUREMENT_WINDOW_DIR=str(windows), IDLE_WINDOW_SECONDS="60",
+        ))  # fmt: skip
+        argv = ["fixed-seq", "srt-sweep", "--logs-dir", str(tmp_path / "logs")]
+        result_dir = tmp_path / "logs" / "sa-bench_isl_1024_osl_128"
+
+    assert bench(argv) == 0
+    assert slept == [60]
+    assert [run["idle_recorded"] for run in client_runs(tmp_path)] == [True] * (1 if lane == "single" else 2)
+    idle = json.loads((result_dir / "idle_window.json").read_text())
+    assert idle["settle_seconds"] == 15
+    assert idle["start_time_unix"] <= idle["end_time_unix"]
+    assert "idle_window.json" not in {path.name for path in windows.iterdir()}
 
 
 def test_sweep_stops_at_the_first_failing_point(tmp_path, tools, http_server, monkeypatch):

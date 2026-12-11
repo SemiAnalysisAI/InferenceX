@@ -1,0 +1,58 @@
+"""Hold a ready server idle before its first request, so the power validator can measure idle draw.
+
+A recipe turns the window on with ``benchmark.env.IDLE_WINDOW_SECONDS``; unset or ``0`` keeps it off.
+The window is written beside the benchmark result, not in srt-slurm's ``windows/`` directory,
+where the producer treats any file it did not expect as an artifact error.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import time
+from collections.abc import Mapping
+from pathlib import Path
+
+from infx.bench import env
+
+ENV = "IDLE_WINDOW_SECONDS"
+FILENAME = "idle_window.json"
+SCHEMA_VERSION = 1
+CLOCK_SOURCE = "head_node_unix_clock"
+# Assumed until a fast-sampling run measures how long board power takes to settle after server ready.
+SETTLE_SECONDS = 15
+# Leaves at least 15 s of settled samples, enough to compare two halves at 1 Hz.
+MINIMUM_SECONDS = 2 * SETTLE_SECONDS
+
+
+def requested_seconds(environ: Mapping[str, str] = os.environ) -> int:
+    """The idle window length ``environ`` asks for, 0 when unset; raise ``InputError`` when malformed."""
+    raw = env.optional(ENV, environ)
+    if raw is None:
+        return 0
+    if not re.fullmatch(r"[0-9]+", raw):
+        raise env.InputError(f"{ENV} must be a whole number of seconds, got {raw!r}")
+    seconds = int(raw)
+    if 0 < seconds < MINIMUM_SECONDS:
+        raise env.InputError(f"{ENV} must be 0 or at least {MINIMUM_SECONDS}, got {seconds}")
+    return seconds
+
+
+def hold(directory: Path, seconds: int) -> None:
+    """Send nothing for ``seconds``, then record that interval as ``directory/idle_window.json``."""
+    if seconds == 0:
+        return
+    print(f"Holding the server idle for {seconds} s to measure its idle power", flush=True)
+    start = time.time()
+    time.sleep(seconds)
+    window = {
+        "schema_version": SCHEMA_VERSION,
+        "clock_source": CLOCK_SOURCE,
+        "start_time_unix": start,
+        "end_time_unix": time.time(),
+        "settle_seconds": SETTLE_SECONDS,
+    }
+    temporary = directory / f".{FILENAME}.tmp"
+    temporary.write_text(json.dumps(window, indent=2))
+    temporary.replace(directory / FILENAME)

@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from infx.bench import env as inputs, proc, server
+from infx.bench import env as inputs, idle_window, proc, server
 from infx.bench.agentic.replay import (
     REQUIRED as REPLAY_REQUIRED,
     ReplayConfig,
@@ -44,6 +44,7 @@ class Plan:
     chat_budget: tuple[int, int] | None
     """``(timeout, stabilization)`` seconds when an eval-only job waits for the chat route."""
     power: PowerMode
+    idle_seconds: int
     require_power: bool
     required_metric_prefix: str | None
 
@@ -71,6 +72,7 @@ class Plan:
             result_filename=result_filename,
             chat_budget=server.chat_route_budget(env) if eval_only else None,
             power=_power_mode(switches, env),
+            idle_seconds=idle_window.requested_seconds(env),
             require_power=switches.get("REQUIRE_POWER") in TRUE_VALUES,
             required_metric_prefix=inputs.optional("AIPERF_REQUIRED_SERVER_METRIC_PREFIX", env),
         )
@@ -151,6 +153,8 @@ def execute(plan: Plan, runtime: Runtime, environ: Mapping[str, str]) -> int:
 
     plan.result_dir.mkdir(parents=True, exist_ok=True)
     print(f"Running agentic concurrency {cfg.concurrency} on this server deployment", flush=True)
+    if plan.power == "window":
+        idle_window.hold(plan.result_dir, plan.idle_seconds)
     rc = _open_power_window(plan, python, env)
     if rc:
         return rc

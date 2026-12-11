@@ -182,6 +182,8 @@ def _events(tmp_path: Path) -> list[str]:
             {"IS_MULTINODE": "true", "ENABLE_AGENTX_POWER": None, "REQUIRE_POWER": None},
             "  - ENABLE_AGENTX_POWER\n  - REQUIRE_POWER",
         ),
+        ({"IDLE_WINDOW_SECONDS": "5"}, "IDLE_WINDOW_SECONDS must be 0 or at least 30, got 5"),
+        ({"IDLE_WINDOW_SECONDS": "60s"}, "IDLE_WINDOW_SECONDS must be a whole number of seconds"),
     ],
 )
 def test_points_that_cannot_be_measured_fail_before_setup(tmp_path, overrides, message):
@@ -319,6 +321,32 @@ def test_point_shape_decides_the_steps_status_and_artifacts(tmp_path, overrides,
     assert written == files
     for offset in results.rglob(OFFSET):
         assert re.fullmatch(r"[+-]\d{4}\n", offset.read_text())
+
+
+@pytest.mark.parametrize(
+    ("overrides", "events", "idle_file"),
+    [
+        (WINDOW, ["idle 60", f"{MARK} running", "replay"], "conc_8/idle_window.json"),
+        ({"ENABLE_AGENTX_POWER": "0"}, ["replay"], None),
+    ],
+    ids=["measured", "power-off"],
+)
+def test_idle_window_precedes_the_formal_window_only_when_power_is_measured(
+    tmp_path, monkeypatch, overrides, events, idle_file
+):
+    from infx.bench import idle_window
+
+    def sleep(seconds):
+        with open(tmp_path / "events.log", "a") as log:
+            log.write(f"idle {seconds}\n")
+
+    monkeypatch.setattr(idle_window.time, "sleep", sleep)
+    assert _run(tmp_path, IDLE_WINDOW_SECONDS="60", **overrides) == 0
+
+    results = tmp_path / "results"
+    assert _events(tmp_path)[: len(events)] == [event.format(results=results) for event in events]
+    written = {str(path.relative_to(results)) for path in results.rglob("idle_window.json")}
+    assert written == ({idle_file} if idle_file else set())
 
 
 @pytest.mark.parametrize(
