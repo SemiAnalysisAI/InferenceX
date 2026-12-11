@@ -11,30 +11,47 @@ from unittest.mock import Mock
 
 import pytest
 
-from infx.clusters import load_clusters
 from infx.launch.drivers.srt import checkout
 from infx.launch.drivers.srt.recipe import RECIPES_MIRROR
 from infx.results.power.extra_metrics import gpu_device_record
 from infx.tests.launch.fake_slurm import ROOT
 
-# The extra-metrics file the srtctl a job runs writes for each cluster's GPU exporter block.
+# The extra-metrics file the srtctl a job runs writes for each GPU exporter block.
 EXTRA_METRICS_LAYOUT = """
 import json, sys
 from srtctl.core.power import contract
 from srtctl.core.schema import TelemetryExporterConfig
 
 mappings = {
-    cluster: TelemetryExporterConfig.Schema().load(exporter).power_mapping
-    for cluster, exporter in json.load(sys.stdin).items()
+    kind: TelemetryExporterConfig.Schema().load(exporter).power_mapping
+    for kind, exporter in json.load(sys.stdin).items()
 }
 json.dump({
     "filename": contract.EXTRA_METRICS_FILENAME,
     "key_columns": contract.EXTRA_METRICS_KEY_COLUMNS,
     "schema_version": contract.EXTRA_METRICS_SCHEMA_VERSION,
-    "metrics": {cluster: mapping.extra_metrics for cluster, mapping in mappings.items()},
-    "labels": {cluster: mapping.extra_labels for cluster, mapping in mappings.items()},
+    "metrics": {kind: mapping.extra_metrics for kind, mapping in mappings.items()},
+    "labels": {kind: mapping.extra_labels for kind, mapping in mappings.items()},
 }, sys.stdout)
 """
+# A DCGM block records the patch's default extras; a custom block records the extras it lists.
+EXPORTERS = {
+    "dcgm": {"container_image": "dcgm-exporter:4.6.0", "port": 9401, "command": "dcgm-exporter"},
+    "custom": {
+        "container_image": "device-metrics-exporter:1",
+        "port": 19500,
+        "command": "exporter",
+        "kind": "custom",
+        "gpu_labels": {"index": "gpu_id", "identity": "serial_number"},
+        "gpu_metrics": {"power": {"metric": "gpu_power_usage", "scope": "board"}},
+        "gpu_extra_metrics": [
+            "gpu_energy_consumed",
+            "gpu_violation_ppt_residency_accumulated",
+            "gpu_violation_hbm_thermal_residency_accumulated",
+        ],
+        "gpu_extra_labels": ["driver_version", "vbios_version"],
+    },
+}
 GPU = "node-a/GPU-0"
 DCGM_LIMITS = {"DCGM_FI_DEV_POWER_MGMT_LIMIT", "DCGM_FI_DEV_ENFORCED_POWER_LIMIT"}
 
@@ -54,19 +71,13 @@ def patched_srt_slurm(tmp_path_factory) -> Path:
     return checkout.prepare_checkout(run, scratch / "srt-slurm", power=False).root
 
 
-def test_the_sidecar_reads_every_extra_metric_each_cluster_exporter_records(
+def test_the_sidecar_reads_every_extra_metric_a_dcgm_or_custom_exporter_records(
     patched_srt_slurm, tmp_path
 ):
-    exporters = {
-        cluster_id: exporter
-        for cluster_id, cluster in load_clusters().items()
-        if (srt := cluster.scheduler_settings.srt_slurm) is not None
-        and isinstance(exporter := srt.extra.get("default_gpu_exporter"), dict)
-    }
     layout = json.loads(
         subprocess.run(
             [sys.executable, "-c", EXTRA_METRICS_LAYOUT],
-            input=json.dumps(exporters),
+            input=json.dumps(EXPORTERS),
             env={**os.environ, "PYTHONPATH": str(patched_srt_slurm / "src")},
             check=True,
             capture_output=True,
@@ -74,9 +85,9 @@ def test_the_sidecar_reads_every_extra_metric_each_cluster_exporter_records(
         ).stdout
     )
 
-    for cluster_id, exporter in exporters.items():
-        metrics, labels = layout["metrics"][cluster_id], layout["labels"][cluster_id]
-        power_dir = tmp_path / cluster_id
+    for kind in EXPORTERS:
+        metrics, labels = layout["metrics"][kind], layout["labels"][kind]
+        power_dir = tmp_path / kind
         power_dir.mkdir()
         with (power_dir / layout["filename"]).open("w", newline="") as handle:
             rows = csv.writer(handle)
@@ -89,15 +100,15 @@ def test_the_sidecar_reads_every_extra_metric_each_cluster_exporter_records(
             power_dir, {"start_time_unix": 1000.0, "end_time_unix": 1003.0}, {GPU: 1.0}
         )
 
-        dcgm = exporter.get("kind", "dcgm") == "dcgm"
+        dcgm = kind == "dcgm"
         # Every series rose 3e9 units over the window; DCGM counts energy in mJ, AMD in uJ.
-        assert record["per_gpu_counter_energy_j"] == {GPU: 3e6 if dcgm else 3e3}, cluster_id
+        assert record["per_gpu_counter_energy_j"] == {GPU: 3e6 if dcgm else 3e3}, kind
         state = record["per_gpu_device_state"][GPU]
-        assert (state["driver_version"], state["firmware_version"]) == ("v1", "v1"), cluster_id
-        assert (state["power_throttled"], state["thermal_throttled"]) == (True, True), cluster_id
+        assert (state["driver_version"], state["firmware_version"]) == ("v1", "v1"), kind
+        assert (state["power_throttled"], state["thermal_throttled"]) == (True, True), kind
         limits = DCGM_LIMITS if dcgm else set()
         read = {record["counter_energy"]["metric"], *state["throttle_counter_increase"], *limits}
-        assert read == set(metrics), cluster_id
+        assert read == set(metrics), kind
         if dcgm:
             ramp = {"min": 0.0, "max": 3e9}
             assert state["configured_power_limit_w"] == state["enforced_power_limit_w"] == ramp
