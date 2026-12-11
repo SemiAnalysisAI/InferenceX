@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from infx.bench.idle_window import CLOCK_SOURCE, SCHEMA_VERSION
+from infx.bench.idle_window import CLOCK_SOURCE, MINIMUM_SECONDS, SCHEMA_VERSION, SETTLE_SECONDS
 
 from .common import (
     MAX_SAMPLE_GAP_SECONDS,
@@ -34,6 +34,10 @@ MAX_GPU_UTIL_PCT = 5.0
 MAX_SETTLED_HALVES_DIFFERENCE = 0.03
 # Each GPU needs this share of the samples its sample interval implies over the window.
 MIN_SAMPLE_FRACTION = 0.9
+# A window must wait at least the client's settle and then hold at least the settled span the
+# client's shortest window leaves (30 s minus a 15 s settle), so each half averages 7.5 s.
+MIN_SETTLE_SECONDS = SETTLE_SECONDS
+MIN_SETTLED_SECONDS = MINIMUM_SECONDS - SETTLE_SECONDS
 
 
 @dataclass(frozen=True)
@@ -81,6 +85,8 @@ class IdlePowerAudit:
             "max_gpu_util_pct": MAX_GPU_UTIL_PCT,
             "max_settled_halves_difference": MAX_SETTLED_HALVES_DIFFERENCE,
             "min_sample_fraction": MIN_SAMPLE_FRACTION,
+            "min_settle_seconds": MIN_SETTLE_SECONDS,
+            "min_settled_seconds": MIN_SETTLED_SECONDS,
             "per_gpu_sample_count": dict(self.per_gpu_sample_count),
             "per_gpu_max_sample_gap_s": dict(self.per_gpu_max_sample_gap_s),
             "per_gpu_median_util_pct": dict(self.per_gpu_median_util_pct),
@@ -149,6 +155,9 @@ def validate_idle_leg(
         return audit
     start, end, settle = window
     audit.start_unix, audit.end_unix, audit.settle_seconds = start, end, settle
+    if settle < MIN_SETTLE_SECONDS or end - (start + settle) < MIN_SETTLED_SECONDS:
+        audit.invalidate("idle_window_too_short")
+        return audit
     if not package_valid or not _finite(sample_interval_s) or sample_interval_s <= 0:
         audit.invalidate("idle_package_invalid")
         return audit

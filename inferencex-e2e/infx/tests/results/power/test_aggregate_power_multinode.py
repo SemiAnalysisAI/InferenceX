@@ -9,6 +9,7 @@ metrics; REQUIRE_POWER fails the run after the audit sidecar exists.
 
 import csv
 import json
+import math
 import shutil
 from pathlib import Path
 from typing import get_args
@@ -1261,9 +1262,12 @@ class TestIdleWindow:
             ({"manifest": {"sample_interval_seconds": 0.5}}, "idle_sample_loss_exceeded"),
             ({"v1_samples": True}, "idle_gpu_util_missing"),
             ({"util_fn": lambda ts: 0.0 if ts == IDLE_START + 30 else None}, "idle_gpu_util_missing"),
+            ({"window": {"end": math.nextafter(IDLE_START + 15, math.inf)}}, "idle_window_too_short"),
+            ({"window": {"end": IDLE_START + 15.001}}, "idle_window_too_short"),
+            ({"window": {"settle_seconds": 0}}, "idle_window_too_short"),
         ],
         ids=["requests-inside", "warmup-bursts", "still-falling", "overlaps-warmup", "settle-too-long", "sample-loss",
-             "no-utilization", "one-utilization-reading"],
+             "no-utilization", "one-utilization-reading", "one-ulp-settled-span", "one-ms-settled-span", "no-settle"],
     )
     def test_failed_gate_withholds_idle_numbers_and_leaves_serving_power(self, tmp_path, setup, reason):
         if setup.get("v1_samples"):
@@ -1296,6 +1300,21 @@ class TestIdleWindow:
         assert pkg.agg()["power_valid"] == 0
         assert pkg.agg()["idle_power_valid"] == 0
         assert pkg.sidecar()["idle"]["reason_codes"] == ["idle_package_invalid"]
+
+    def test_error_inside_the_idle_leg_withholds_idle_and_leaves_serving_power(self, tmp_path, monkeypatch):
+        def fail(*_args, **_kwargs):
+            raise ZeroDivisionError("float division by zero")
+
+        reference = _reference_agg(tmp_path)
+        monkeypatch.setattr(apm, "validate_idle_leg", fail)
+        pkg = idle_package(tmp_path)
+        write_idle_window(pkg)
+        assert pkg.run(require_power=True) == 0
+
+        agg = pkg.agg()
+        assert {key: agg[key] for key in agg if key.startswith("idle_")} == {"idle_power_valid": 0}
+        assert pkg.sidecar()["idle"]["reason_codes"] == ["idle_internal_error"]
+        assert _without_idle(agg) == reference
 
     @pytest.mark.parametrize(
         "text",

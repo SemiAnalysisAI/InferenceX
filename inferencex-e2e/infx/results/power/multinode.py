@@ -1447,27 +1447,33 @@ def _idle_leg(
     """Judge the idle window the client wrote beside ``window``'s result, if it wrote one.
 
     ``labels`` names each planned GPU as the GPU leg's sidecar does. ``trusted`` is False when
-    the package fails integrity or its GPUs are not the server's.
+    the package fails integrity or its GPUs are not the server's. An error inside the leg
+    withholds the idle numbers as ``idle_internal_error`` and never reaches serving power.
     """
     relative = PurePosixPath(window.result_path).parent / IDLE_WINDOW_FILENAME
-    samples: dict[tuple[str, int], list[tuple[float, float, float | None]]] = {}
-    for row in rows:
-        samples.setdefault((row.hostname, row.gpu_index), []).append(
-            (row.timestamp_unix, row.power_w, row.gpu_util_pct)
+    try:
+        samples: dict[tuple[str, int], list[tuple[float, float, float | None]]] = {}
+        for row in rows:
+            samples.setdefault((row.hostname, row.gpu_index), []).append(
+                (row.timestamp_unix, row.power_w, row.gpu_util_pct)
+            )
+        return validate_idle_leg(
+            logs_root / relative,
+            window_file=relative.as_posix(),
+            package_valid=trusted,
+            gpus=[
+                GpuSeries(labels[key], tuple(sorted(samples.get(key, []), key=lambda row: row[0])))
+                for key in sorted(labels)
+            ],
+            sample_interval_s=manifest.get("sample_interval_seconds"),
+            first_window_start_unix=min(parsed.start_unix for parsed in parsed_windows.values()),
+            cpu_dir=power_dir / CPU_DIRNAME,
+            expected_hosts=audit.expected_worker_hosts,
         )
-    return validate_idle_leg(
-        logs_root / relative,
-        window_file=relative.as_posix(),
-        package_valid=trusted,
-        gpus=[
-            GpuSeries(labels[key], tuple(sorted(samples.get(key, []), key=lambda row: row[0])))
-            for key in sorted(labels)
-        ],
-        sample_interval_s=manifest.get("sample_interval_seconds"),
-        first_window_start_unix=min(parsed.start_unix for parsed in parsed_windows.values()),
-        cpu_dir=power_dir / CPU_DIRNAME,
-        expected_hosts=audit.expected_worker_hosts,
-    )
+    except Exception:  # noqa: BLE001 - the idle verdict must never change serving power
+        failed = IdlePowerAudit(window_file=relative.as_posix())
+        failed.invalidate("idle_internal_error")
+        return failed
 
 
 # Per-window audit codes that describe GPU sample coverage rather than the
