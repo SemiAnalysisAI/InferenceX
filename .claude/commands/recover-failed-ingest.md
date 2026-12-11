@@ -216,11 +216,10 @@ the sole blocker. Do not use `merge_with_reuse` here. It posts its own
 source and finds no sweep. Merge Ingest publishes only the run the squash commit pins,
 so merge directly with the pin trailers as the commit body.
 
-Pin what was validated above. `RECOVERY_COMMIT` is the validated recovery commit, and
-`SOURCE_RUN_ATTEMPT` is the source attempt whose artifacts were inspected. In a new
-shell, set every variable again to those same values. Do not read the PR head or the
-run's attempt from GitHub at merge time, because a commit pushed or a rerun finished
-after the checks would then be merged and pinned unchecked.
+Pin what was validated above: `RECOVERY_COMMIT` and the `SOURCE_RUN_ATTEMPT` whose
+artifacts were inspected. In a new shell, set every variable again to those values.
+Never read the PR head or run attempt from GitHub at merge time, or a later push or
+rerun is merged and pinned unchecked.
 
 ```bash
 : "${RECOVERY_PR:?}" "${RECOVERY_COMMIT:?}" "${SOURCE_RUN_ID:?}" "${SOURCE_RUN_ATTEMPT:?}" &&
@@ -232,10 +231,9 @@ Reuse-Run-Attempt: $SOURCE_RUN_ATTEMPT
 Reuse-Head-Sha: $RECOVERY_COMMIT"
 ```
 
-The command refuses to merge when a variable is unset, when the source run is not
-completed at `SOURCE_RUN_ATTEMPT`, or when the PR head is no longer `RECOVERY_COMMIT`.
-Run it as one `&&` chain, because an interactive shell runs the next line even after a
-line fails.
+Run it as one `&&` chain so a failed check stops the merge: it refuses when a
+variable is unset, the source run is not completed at `SOURCE_RUN_ATTEMPT`, or the
+PR head differs from `RECOVERY_COMMIT`.
 
 ## Verify the exact publication
 

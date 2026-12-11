@@ -297,9 +297,8 @@ a primary sweep label on the PR:
 
 Keep the command and required run ID on one line. This pins an eligible completed
 `run-sweep.yml` PR run, including failed or cancelled runs with usable results. The
-run may come from any PR; its commit need not be part of this one. `merge_with_reuse`
-pins only a successful run of the PR's own branch, so a PR that reuses any other run
-is merged by hand with the pin trailers, as described below.
+run may come from any PR; its commit need not be part of this one, though
+`merge_with_reuse` merges only some of these runs (see below).
 
 The legacy `/reuse-sweep-run <run_id>` remains equivalent. Bare `/reuse-sweep-run`
 selects the latest successful eligible run automatically; bare `/use` is rejected.
@@ -343,27 +342,30 @@ Reuse-Head-Sha: <PR head SHA>
 ```
 
 They name the run and attempt the PR's reuse request selected when its checks passed,
-and the head the PR merged at. Merge Ingest publishes only this pin. A reuse comment
-posted, edited or deleted after the merge and a change of write access change nothing.
-Merge Ingest fails unless the run is still completed at the pinned attempt, and checks
-that again after downloading video results. The app repository downloads LLM and AgentX
-results by run ID later, so a rerun started before that download can still change them.
-A squash commit without the trailers publishes
-nothing, and Merge Ingest fails at "Require sweep reuse". Recover from either failure
-with the [ingest recovery command](../../.claude/commands/recover-failed-ingest.md).
+and the head the PR merged at. Merge Ingest publishes only this pin:
 
-`merge_with_reuse` refuses a fork PR. On any other PR it pins only a successful
-`run-sweep.yml` run of the PR's own branch, and its own `/use` replaces any
-other reuse request. Squash-merge by hand an external PR, an ingest-recovery PR, and a
-PR that reuses any other run, such as one from another PR or a failed run with usable
-results. Use the same three trailers as the commit body, after the reuse request is
-accepted. An ingest-recovery PR uses the copy of this merge in the
+- Reuse comments and write-access changes after the merge have no effect.
+- The run must still be completed at the pinned attempt, and video results are checked
+  again after download. The app repository downloads LLM and AgentX results by run ID
+  later, so a rerun started before then can still change them.
+- A squash commit without the trailers publishes nothing and fails at "Require sweep reuse".
+
+Recover from these failures with the
 [ingest recovery command](../../.claude/commands/recover-failed-ingest.md).
 
-Set `PR` and `RUN_ID`. Set `RUN_ATTEMPT` to the attempt of the run whose results you
-reviewed, and `HEAD_SHA` to the full 40-character SHA of the PR head commit you
-reviewed. Do not read the attempt or the head from GitHub at merge time. A rerun or a
-commit pushed after your review would then be merged and pinned unreviewed.
+`merge_with_reuse` refuses fork PRs, pins only a successful `run-sweep.yml` run of the
+PR's own branch, and posts its own `/use`, which replaces any other reuse request.
+Once the reuse request is accepted, squash-merge these PRs by hand with the three
+trailers as the commit body:
+
+- an external (fork) PR;
+- a PR that reuses another PR's run or a failed run with usable results;
+- an ingest-recovery PR, with the copy of this merge in the
+  [ingest recovery command](../../.claude/commands/recover-failed-ingest.md).
+
+Set `PR` and `RUN_ID`, then `RUN_ATTEMPT` and `HEAD_SHA` (full 40-character SHA) to the
+run attempt and PR head you reviewed. Never read the attempt or head from GitHub at
+merge time, or a later rerun or push is merged and pinned unreviewed.
 
 ```bash
 : "${PR:?}" "${RUN_ID:?}" "${RUN_ATTEMPT:?}" "${HEAD_SHA:?}" &&
@@ -374,21 +376,20 @@ Reuse-Run-Attempt: $RUN_ATTEMPT
 Reuse-Head-Sha: $HEAD_SHA"
 ```
 
-The command refuses to merge when a value is unset, when the run is not completed at
-`RUN_ATTEMPT`, or when the PR head is no longer `HEAD_SHA`. Run it as one `&&` chain,
-because an interactive shell runs the next line even after a line fails.
+It refuses to merge when a value is unset, the run is not completed at `RUN_ATTEMPT`,
+or the PR head differs from `HEAD_SHA`. Run it as one `&&` chain: an interactive shell
+runs the next line even after a line fails.
 
-The head trailer must be the head the PR merges at. No commit message can contain the
-SHA of its own PR head, so trailers that the default squash message copies from a PR's
+`Reuse-Head-Sha` must be the head the PR merges at. No PR commit message can contain
+its own PR head's SHA, so trailers the default squash message copies from the PR's
 commits are refused.
 
 At merge, `merge-ingest.yml` ("Merge Ingest") publishes the reused sweep. It
 runs on pushes to `main` that change `inferencex-e2e/perf-changelog.yaml`. Its
 single `ingest` job first computes the changelog delta with `infx.matrix.plan`.
-For entries with results, `infx.workflows.reuse` reads the pin from the squash commit
-of the merged PR and validates the source run, which must still be completed at the
-pinned attempt. It fails before uploading or dispatching anything when the commit has
-no pin or the run fails validation. It then uploads merge-time `changelog-metadata`
+For entries with results, `infx.workflows.reuse` reads the pin from the merged PR's
+squash commit and fails before uploading or dispatching anything unless the pinned
+run validates. It then uploads merge-time `changelog-metadata`
 and sends one `repository_dispatch` to the app repository (`APP_REPO`, below): `ingest-agentic-results`
 (with `database-target: production`) when the delta has agentic entries,
 otherwise `ingest-results`. The payload's `source-run-id` is the reused PR
