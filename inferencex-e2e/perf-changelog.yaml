@@ -14277,3 +14277,13 @@
     - "Add GLM-5.3-Flash FP8 TokenSpeed AgentX on MI355X with the checkpoint's native MTP head, served as it ships, on the 20261209 nightly wheels built from lightseekorg/tokenspeed@e5b38d9f80e5e134125981998cde891f23015ea9 and the digest-pinned ROCm 7.2.4 runner image. One aggregated TP4 worker (attention and MoE TP, EP1), FP8 KV, prefix caching with in-forward state checkpoints, exact all-reduce, a 1,048,576-token context, 8192-token prefill chunks and a running cap of twice the concurrency, at concurrency 1, 2, 8, 16, 24, 32, 40 and 48."
     - "Five drafts at concurrency 1, 2 and 8, four at 16, three from 24. Mixed prefill/decode batches from concurrency 8, and a 160 GB per-rank Host L2 (640 GB) at 40 and 48. Synthetic acceptance comes from the GLM-5.3-Flash golden MTP curve with the greedy sampler; evals verify for real with the triton sampler."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5471
+
+- config-keys:
+    - dsv41flash-fp4-mi355x-sglang-agentic-dspark
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Move the DSV4.1-Flash MI355X SGLang AgentX points to the 20261209 ROCm nightly (SGLang 03f956eadd). The recipe uses enable-amd-monokernel, attn-dp-size and engram-config, as SGLang 1.0 requires."
+    - "Enable the four DSpark draft-step switches (SGLANG_OPT_DSV41_DSPARK_PREPARE_INPUTS_ONCE, MID_FOLD, POST_FOLD, SKIP_PREFILLED_INPUTS) on the non-DP TP2 and TP4 points."
+    - "Serve the two TP2 DP-attention points through sgl-router with the session_aware policy keyed on x-smg-routing-key, because the 20261209 image no longer ships the python sglang_router."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5510

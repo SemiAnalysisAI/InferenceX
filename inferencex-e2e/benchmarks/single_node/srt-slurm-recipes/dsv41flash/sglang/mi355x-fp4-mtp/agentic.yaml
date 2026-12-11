@@ -32,6 +32,7 @@ base:
         # Draft passes under long-context load outlast the 1800 s default watchdog.
         watchdog-timeout: 3600
         enable-metrics: true
+        engram-config: '{"placement": "cpu"}'
       env:
         PYTHONNOUSERSITE: '1'
         PYTHONUNBUFFERED: '1'
@@ -40,8 +41,10 @@ base:
         # AgentX measures thinking on, the regime of the golden acceptance curve.
         SGLANG_DEFAULT_THINKING: '1'
         SGLANG_DSV41_REASONING_EFFORT: high
-        SGLANG_ENABLE_DSV41_ENGRAM_HOST_TABLE: '1'
-        SGLANG_DSV41_ENGRAM_HOST_TABLE_LAYOUT: per_rank
+        SGLANG_OPT_DSV41_DSPARK_PREPARE_INPUTS_ONCE: '1'
+        SGLANG_OPT_DSV41_DSPARK_MID_FOLD: '1'
+        SGLANG_OPT_DSV41_DSPARK_POST_FOLD: '1'
+        SGLANG_OPT_DSV41_DSPARK_SKIP_PREFILLED_INPUTS: '1'
         SGLANG_USE_AITER: '1'
         SGLANG_USE_ROCM700A: '0'
         TRITON_HIP_USE_ASYNC_COPY: '0'
@@ -75,7 +78,7 @@ override_tp2_c1:
         schedule-policy: lpm
         swa-prefix-tails: 128
         max-running-requests: 2
-        monokernel-backend: amd
+        enable-amd-monokernel: true
   benchmark:
     env:
       CONC: '1'
@@ -91,7 +94,7 @@ override_tp2_c2:
         schedule-policy: lpm
         swa-prefix-tails: 128
         max-running-requests: 4
-        monokernel-backend: amd
+        enable-amd-monokernel: true
   benchmark:
     env:
       CONC: '2'
@@ -107,7 +110,7 @@ override_tp2_c4:
         schedule-policy: lpm
         swa-prefix-tails: 256
         max-running-requests: 1
-        monokernel-backend: amd
+        enable-amd-monokernel: true
   benchmark:
     env:
       CONC: '4'
@@ -123,7 +126,7 @@ override_tp2_c8:
         schedule-policy: lpm
         swa-prefix-tails: 512
         max-running-requests: 16
-        monokernel-backend: amd
+        enable-amd-monokernel: true
   benchmark:
     env:
       CONC: '8'
@@ -138,7 +141,7 @@ override_tp2_c16:
         prefill-decode-interval: 96
         swa-prefix-tails: 1024
         max-running-requests: 4
-        monokernel-backend: amd
+        enable-amd-monokernel: true
   benchmark:
     env:
       CONC: '16'
@@ -155,7 +158,7 @@ override_tp2_c32:
         max-running-requests: 8
         # 8 running x (1 + 5 drafts) = 48 rows, all within the monokernel; it
         # refuses SGLANG_HIP_DSV41_INDEX_K_PAGE8, so that layout stays off here.
-        monokernel-backend: amd
+        enable-amd-monokernel: true
         # Needs an image that ships fastokens (sglang#47923).
         tokenizer-backend: fastokens
   benchmark:
@@ -181,21 +184,19 @@ override_tp2_c64:
 
 override_tp2_c32_dp:
   frontend:
-    type: sglang-router
+    type: sgl-router
     args:
-      policy: cache_aware
-      request-id-headers: x-correlation-id
       dp-aware: true
-      connect-timeout-secs: 900
+      policy: session_aware
+      session-id-header: x-smg-routing-key
       request-timeout-secs: 14400
-      disable-health-check: true
-      disable-retries: true
+      stream-idle-timeout-secs: 14400
+      stale-request-timeout-secs: 14400
   roles:
     agg:
       args:
         tensor-parallel-size: 2
-        data-parallel-size: 2
-        enable-dp-attention: true
+        attn-dp-size: 2
         enable-dp-lm-head: true
         enable-prefill-delayer: true
         enable-dp-attention-local-control-broadcast: true
@@ -214,6 +215,10 @@ override_tp2_c32_dp:
         SGLANG_AITER_CAPTURE_COPY_IN: '1'
         GPU_MAX_HW_QUEUES: '5'
         SGLANG_HIP_DSV41_INDEX_K_PAGE8: '1'
+        SGLANG_OPT_DSV41_DSPARK_PREPARE_INPUTS_ONCE: '0'
+        SGLANG_OPT_DSV41_DSPARK_MID_FOLD: '0'
+        SGLANG_OPT_DSV41_DSPARK_POST_FOLD: '0'
+        SGLANG_OPT_DSV41_DSPARK_SKIP_PREFILLED_INPUTS: '0'
   benchmark:
     env:
       CONC: '32'
@@ -222,21 +227,19 @@ override_tp2_c32_dp:
 
 override_tp2_c64_dp:
   frontend:
-    type: sglang-router
+    type: sgl-router
     args:
-      policy: cache_aware
-      request-id-headers: x-correlation-id
       dp-aware: true
-      connect-timeout-secs: 900
+      policy: session_aware
+      session-id-header: x-smg-routing-key
       request-timeout-secs: 14400
-      disable-health-check: true
-      disable-retries: true
+      stream-idle-timeout-secs: 14400
+      stale-request-timeout-secs: 14400
   roles:
     agg:
       args:
         tensor-parallel-size: 2
-        data-parallel-size: 2
-        enable-dp-attention: true
+        attn-dp-size: 2
         enable-dp-lm-head: true
         enable-prefill-delayer: true
         enable-dp-attention-local-control-broadcast: true
@@ -255,6 +258,10 @@ override_tp2_c64_dp:
         SGLANG_AITER_CAPTURE_COPY_IN: '1'
         GPU_MAX_HW_QUEUES: '5'
         SGLANG_HIP_DSV41_INDEX_K_PAGE8: '1'
+        SGLANG_OPT_DSV41_DSPARK_PREPARE_INPUTS_ONCE: '0'
+        SGLANG_OPT_DSV41_DSPARK_MID_FOLD: '0'
+        SGLANG_OPT_DSV41_DSPARK_POST_FOLD: '0'
+        SGLANG_OPT_DSV41_DSPARK_SKIP_PREFILLED_INPUTS: '0'
   benchmark:
     env:
       CONC: '64'
@@ -272,7 +279,7 @@ override_tp4_c1:
         schedule-policy: lpm
         swa-prefix-tails: 128
         max-running-requests: 1
-        monokernel-backend: amd
+        enable-amd-monokernel: true
   benchmark:
     env:
       CONC: '1'
@@ -288,7 +295,7 @@ override_tp4_c2:
         schedule-policy: lpm
         swa-prefix-tails: 128
         max-running-requests: 4
-        monokernel-backend: amd
+        enable-amd-monokernel: true
   benchmark:
     env:
       CONC: '2'
@@ -304,7 +311,7 @@ override_tp4_c4:
         schedule-policy: lpm
         swa-prefix-tails: 256
         max-running-requests: 8
-        monokernel-backend: amd
+        enable-amd-monokernel: true
   benchmark:
     env:
       CONC: '4'
@@ -320,7 +327,7 @@ override_tp4_c8:
         schedule-policy: lpm
         swa-prefix-tails: 512
         max-running-requests: 16
-        monokernel-backend: amd
+        enable-amd-monokernel: true
   benchmark:
     env:
       CONC: '8'
@@ -335,7 +342,7 @@ override_tp4_c16:
         prefill-decode-interval: 96
         swa-prefix-tails: 1024
         max-running-requests: 32
-        monokernel-backend: amd
+        enable-amd-monokernel: true
   benchmark:
     env:
       CONC: '16'
