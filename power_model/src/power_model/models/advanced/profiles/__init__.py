@@ -140,7 +140,8 @@ BIANCA_OTHER_MODULE_POWER = Provenance(
         "Not split into parts: board regulation, LPDDR5X outside the socket meter and other "
         "module rails are candidates.",
         "Grace firmware that moves a rail into the socket meter would shrink this remainder.",
-        "Assumed cold-plate heat: as tray air heat it would add about 0.3-0.5 kW per rack.",
+        "Assumed cold-plate heat: as tray air heat it would add up to about 0.5 kW per rack, "
+        "less once the tray fans run at full speed.",
     ),
 )
 NVME_BASELINE = Provenance(
