@@ -1285,14 +1285,13 @@ def test_agentic_collector_preserves_archive_when_result_python_is_missing(
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
     completed = JobStatus(JobState.SUCCEEDED, "COMPLETED|0:0", 0)
     rc = collect_agentic_power_results(
-        completed, "12345", pkg.logs_root, source, workspace, "point", PRODUCER_SHA, [4],
+        completed, pkg.logs_root, source, workspace, "point", PRODUCER_SHA, [4],
         results_python=result_python,
     )  # fmt: skip
     archive = workspace / "server-logs.tar.gz"
     bundle_server_logs(pkg.logs_root, archive)
     assert rc == (0 if result_python else 1)
     with tarfile.open(archive) as bundle:
-        assert "./power/native-job-status.txt" in bundle.getnames()
         assert f"./agentic/conc_4/{stem}.json" in bundle.getnames()
     aggregate = json.loads((workspace / "point_conc4.json").read_text())
     if result_python:

@@ -6,19 +6,13 @@ from pathlib import Path
 
 import pytest
 
-from infx.results.artifacts import (
-    agentic_key,
-    benchmark_key,
-    validate_agentic_artifacts,
-    validate_fixed_artifacts,
-)
+from infx.results.artifacts import agentic_key
 from infx.results.evals import result_error, result_order
 from infx.results.eval_artifacts import (
     dedupe_reran_evals,
     eval_key,
     eval_result_key,
     inspect_eval_artifacts,
-    validate_eval_artifacts,
 )
 
 
@@ -242,27 +236,6 @@ def write_raw_batched_eval_artifact(
         )
 
 
-def fixed_result(conc: int) -> dict:
-    return {
-        "hw": "h100",
-        "infmax_model_prefix": "gptoss",
-        "framework": "vllm",
-        "precision": "fp8",
-        "spec_decoding": "none",
-        "disagg": False,
-        "isl": 1024,
-        "osl": 1024,
-        "gpus-per-worker": 2, "tp": 2,
-        "pp": 1,
-        "dcp_size": 1,
-        "pcp_size": 1,
-        "ep": 1,
-        "dp_attention": False,
-        "conc": conc,
-        "is_multinode": False,
-    }
-
-
 def agentic_result(conc: int = 16) -> dict:
     return {
         "hw": "b200-nscale",
@@ -284,7 +257,6 @@ def agentic_result(conc: int = 16) -> dict:
 
 def test_single_node_reusable_keys_normalize_legacy_parallelism_and_separate_variants() -> None:
     cases = (
-        ("fixed", benchmark_key, fixed_result(16)),
         ("agentic", agentic_key, agentic_result()),
         ("eval", eval_key, single_eval_result(16)),
     )
@@ -327,7 +299,7 @@ def test_multinode_keys_normalize_legacy_parallelism_and_separate_topologies() -
         "conc": 64,
     }
 
-    for identity in (benchmark_key, agentic_key, eval_key):
+    for identity in (agentic_key, eval_key):
         legacy_row = dict(row)
         for field in (
             "prefill_pp",
@@ -396,19 +368,6 @@ def test_agentic_identity_freezes_nested_kv_offload_backend() -> None:
     )
 
 
-def write_agentic_artifacts(
-    root: Path,
-    conc: int = 16,
-) -> None:
-    result_name = f"dsv4_tp8_conc{conc}_offloadcpu_result"
-    point_dir = root / f"bmk_agentic_{result_name}"
-    point_dir.mkdir()
-    (point_dir / f"{result_name}.json").write_text(
-        json.dumps(agentic_result(conc))
-    )
-    (root / f"agentic_{result_name}").mkdir()
-
-
 def test_eval_validation_matches_mixed_case_raw_meta_to_lowercased_aggregate(
     tmp_path: Path,
 ) -> None:
@@ -419,7 +378,7 @@ def test_eval_validation_matches_mixed_case_raw_meta_to_lowercased_aggregate(
     )
     write_eval_aggregate(tmp_path, [single_eval_result(32)])
 
-    assert validate_eval_artifacts(tmp_path) == []
+    assert inspect_eval_artifacts(tmp_path)[1] == []
 
 
 def test_eval_validation_accepts_legacy_results_alongside_debug_artifacts(
@@ -437,7 +396,7 @@ def test_eval_validation_accepts_legacy_results_alongside_debug_artifacts(
     )
     (tmp_path / "eval_server_logs_fixture").mkdir()
 
-    assert validate_eval_artifacts(tmp_path) == []
+    assert inspect_eval_artifacts(tmp_path)[1] == []
 
 
 @pytest.mark.parametrize("metadata,error", [
@@ -554,7 +513,7 @@ def test_eval_validation_separates_explicit_suite_identities(
     )
 
     assert eval_key(gsm8k) != eval_key(tool_use)
-    assert validate_eval_artifacts(tmp_path) == []
+    assert inspect_eval_artifacts(tmp_path)[1] == []
 
 
 def test_eval_validation_distinguishes_sequence_lengths(tmp_path: Path) -> None:
@@ -573,7 +532,7 @@ def test_eval_validation_distinguishes_sequence_lengths(tmp_path: Path) -> None:
         isl=8192,
     )
 
-    assert validate_eval_artifacts(tmp_path) == []
+    assert inspect_eval_artifacts(tmp_path)[1] == []
 
 
 def test_eval_validation_rejects_raw_aggregate_mismatch(tmp_path: Path) -> None:
@@ -585,7 +544,7 @@ def test_eval_validation_rejects_raw_aggregate_mismatch(tmp_path: Path) -> None:
         physical_runner="h100-dgxc-slurm_01",
     )
 
-    errors = validate_eval_artifacts(tmp_path)
+    errors = inspect_eval_artifacts(tmp_path)[1]
 
     assert any("missing" in error for error in errors)
 
@@ -599,7 +558,7 @@ def test_eval_validation_rejects_duplicate_raw_identity(tmp_path: Path) -> None:
         physical_runner="h100-dgxc-slurm_01",
     )
 
-    errors = validate_eval_artifacts(tmp_path)
+    errors = inspect_eval_artifacts(tmp_path)[1]
 
     assert any("duplicate" in error for error in errors)
 
@@ -615,7 +574,7 @@ def test_eval_validation_uses_logical_runner_from_metadata(
         physical_runner="mi300x-amd_04",
     )
 
-    assert validate_eval_artifacts(tmp_path) == []
+    assert inspect_eval_artifacts(tmp_path)[1] == []
 
 
 def test_eval_validation_expands_one_batched_multinode_artifact(
@@ -628,7 +587,7 @@ def test_eval_validation_expands_one_batched_multinode_artifact(
     )
     write_raw_batched_eval_artifact(tmp_path, concs)
 
-    assert validate_eval_artifacts(tmp_path) == []
+    assert inspect_eval_artifacts(tmp_path)[1] == []
 
 
 def test_eval_validation_accepts_legacy_batch_without_failed_list(
@@ -645,7 +604,7 @@ def test_eval_validation_accepts_legacy_batch_without_failed_list(
     meta.pop("failed_eval_concs")
     meta_path.write_text(json.dumps(meta))
 
-    assert validate_eval_artifacts(tmp_path) == []
+    assert inspect_eval_artifacts(tmp_path)[1] == []
 
 
 def test_eval_validation_rejects_failed_batch(
@@ -664,7 +623,7 @@ def test_eval_validation_rejects_failed_batch(
         failed_concs=[16],
     )
 
-    errors = validate_eval_artifacts(tmp_path)
+    errors = inspect_eval_artifacts(tmp_path)[1]
 
     assert any("reports failed eval concurrencies" in error for error in errors)
 
@@ -676,7 +635,7 @@ def test_eval_aggregate_validation_is_exact(tmp_path: Path) -> None:
     )
     write_raw_eval_artifact(tmp_path, 32)
 
-    errors = validate_eval_artifacts(tmp_path)
+    errors = inspect_eval_artifacts(tmp_path)[1]
 
     assert any(
         "eval aggregate" in error and "unexpected" in error
@@ -693,7 +652,7 @@ def test_eval_aggregate_validation_rejects_duplicate_identity(
     )
     write_raw_eval_artifact(tmp_path, 32)
 
-    errors = validate_eval_artifacts(tmp_path)
+    errors = inspect_eval_artifacts(tmp_path)[1]
 
     assert any(
         "eval aggregate" in error and "duplicate" in error
@@ -711,7 +670,7 @@ def test_eval_aggregate_validation_rejects_non_list_file(
         json.dumps(single_eval_result(32))
     )
 
-    errors = validate_eval_artifacts(tmp_path)
+    errors = inspect_eval_artifacts(tmp_path)[1]
 
     assert any("is not a list" in error for error in errors)
 
@@ -726,7 +685,7 @@ def test_eval_aggregate_validation_rejects_non_object_row(
         json.dumps([single_eval_result(32), "not-a-row"])
     )
 
-    errors = validate_eval_artifacts(tmp_path)
+    errors = inspect_eval_artifacts(tmp_path)[1]
 
     assert any("row 1 is not an object" in error for error in errors)
 
@@ -746,7 +705,7 @@ def test_eval_validation_rejects_scores_outside_unit_interval(
         result_path.write_text(json.dumps(raw_eval_result(score)))
         write_eval_aggregate(root, [single_eval_result(32)])
 
-        errors = validate_eval_artifacts(root)
+        errors = inspect_eval_artifacts(root)[1]
 
         assert any("invalid score" in error for error in errors)
 
@@ -765,7 +724,7 @@ def test_eval_validation_rejects_directory_with_only_markerless_results(
     result_path.write_text(json.dumps(data))
     write_eval_aggregate(tmp_path, [single_eval_result(32)])
 
-    errors = validate_eval_artifacts(tmp_path)
+    errors = inspect_eval_artifacts(tmp_path)[1]
 
     assert any("has no recognized eval result" in error for error in errors)
 
@@ -785,7 +744,7 @@ def test_eval_validation_accepts_neutral_result_format_marker(
     result_path.write_text(json.dumps(data))
     write_eval_aggregate(tmp_path, [single_eval_result(32)])
 
-    assert validate_eval_artifacts(tmp_path) == []
+    assert inspect_eval_artifacts(tmp_path)[1] == []
 
 
 def test_eval_validation_accepts_neutral_filter_primary_score(
@@ -808,7 +767,7 @@ def test_eval_validation_accepts_neutral_filter_primary_score(
         [single_eval_result(32, eval_suite="bfcl_smoke")],
     )
 
-    assert validate_eval_artifacts(tmp_path) == []
+    assert inspect_eval_artifacts(tmp_path)[1] == []
 
 
 def test_eval_validation_accepts_multiple_tasks_from_one_artifact(
@@ -830,7 +789,7 @@ def test_eval_validation_accepts_multiple_tasks_from_one_artifact(
         [base_row, {**base_row, "task": "bfcl_smoke"}],
     )
 
-    assert validate_eval_artifacts(tmp_path) == []
+    assert inspect_eval_artifacts(tmp_path)[1] == []
 
 
 def test_eval_validation_rejects_invalid_legacy_concurrency(
@@ -848,7 +807,7 @@ def test_eval_validation_rejects_invalid_legacy_concurrency(
             json.dumps(raw_eval_result())
         )
 
-        errors = validate_eval_artifacts(root)
+        errors = inspect_eval_artifacts(root)[1]
 
         assert any("invalid legacy concurrency" in error for error in errors)
 
@@ -885,7 +844,7 @@ def test_eval_validation_rejects_malformed_batch_metadata(
         meta.update(overrides)
         (artifact_dir / "meta_env.json").write_text(json.dumps(meta))
 
-        errors = validate_eval_artifacts(root)
+        errors = inspect_eval_artifacts(root)[1]
 
         assert any(expected in error for error in errors), errors
 
@@ -908,105 +867,6 @@ def test_reuse_reports_unexpected_results_before_missing_concurrency(tmp_path: P
         f"{prefix} has result 'results_test_conc8.json' for unexpected concurrency 8",
     }
     assert errors[-1] == f"{prefix} has no recognized eval result for concurrency 4"
-
-
-def test_fixed_sequence_validation_accepts_unique_source_rows(tmp_path: Path) -> None:
-    results = tmp_path / "results_bmk"
-    results.mkdir()
-    (results / "agg_bmk.json").write_text(
-        json.dumps([fixed_result(8), fixed_result(16)])
-    )
-
-    assert validate_fixed_artifacts(tmp_path) == []
-
-
-def test_fixed_sequence_validation_rejects_duplicate_identity(
-    tmp_path: Path,
-) -> None:
-    results = tmp_path / "results_bmk"
-    results.mkdir()
-    (results / "agg_bmk.json").write_text(
-        json.dumps([fixed_result(8), fixed_result(8)])
-    )
-
-    errors = validate_fixed_artifacts(tmp_path)
-
-    assert "fixed-sequence artifacts contain 1 duplicate row(s)" in errors
-
-
-def test_agentic_validation_accepts_additional_source_identity(
-    tmp_path: Path,
-) -> None:
-    write_agentic_artifacts(tmp_path)
-    extra_dir = tmp_path / "bmk_agentic_extra"
-    extra_dir.mkdir()
-    (extra_dir / "extra.json").write_text(json.dumps(agentic_result(32)))
-    (tmp_path / "agentic_extra").mkdir()
-
-    assert validate_agentic_artifacts(tmp_path) == []
-
-
-def test_agentic_validation_requires_point_and_raw_artifacts(
-    tmp_path: Path,
-) -> None:
-    aggregate = tmp_path / "results_bmk"
-    aggregate.mkdir()
-    (aggregate / "agg_bmk.json").write_text(
-        json.dumps([agentic_result()])
-    )
-
-    errors = validate_agentic_artifacts(tmp_path)
-
-    assert "agentic aggregate artifacts contain 1 unexpected row(s)" in errors
-
-
-def test_agentic_validation_ignores_raw_dir_of_superseded_attempt(tmp_path: Path) -> None:
-    for attempt in (1, 2):
-        name = f"agentic_dsv4_conc16_a{attempt}_runner"
-        point_dir = tmp_path / f"bmk_{name}"
-        point_dir.mkdir()
-        (point_dir / "point.json").write_text(
-            json.dumps({**agentic_result(), "run_attempt": attempt})
-        )
-        (tmp_path / name).mkdir()
-
-    assert validate_agentic_artifacts(tmp_path) == []
-
-
-def test_agentic_validation_rejects_duplicate_point_identity(
-    tmp_path: Path,
-) -> None:
-    write_agentic_artifacts(tmp_path)
-    point_dir = (
-        tmp_path / "bmk_agentic_dsv4_tp8_conc16_offloadcpu_result"
-    )
-    result_path = next(point_dir.glob("*.json"))
-    result_path.write_text(
-        json.dumps([agentic_result(), agentic_result()])
-    )
-
-    errors = validate_agentic_artifacts(tmp_path)
-
-    assert "agentic point artifacts contain 1 duplicate row(s)" in errors
-
-
-def test_agentic_validation_handles_mapping_kv_offload_backend(
-    tmp_path: Path,
-) -> None:
-    row = {
-        **agentic_result(),
-        "kv_offloading": "dram",
-        "kv_offload_backend": {"name": "native"},
-    }
-    row.pop("offloading")
-    point_dir = tmp_path / "bmk_agentic_native_offload"
-    point_dir.mkdir()
-    (point_dir / "result.json").write_text(json.dumps([row, row]))
-    (tmp_path / "agentic_native_offload").mkdir()
-
-    errors = validate_agentic_artifacts(tmp_path)
-
-    assert "agentic point artifacts contain 1 duplicate row(s)" in errors
 
 
 def _dd_meta(conc: int) -> dict:
@@ -1116,7 +976,7 @@ def test_dedupe_keeps_latest_legacy_rerun(tmp_path: Path) -> None:
 
     messages = dedupe_reran_evals(tmp_path)
 
-    assert validate_eval_artifacts(tmp_path) == []
+    assert inspect_eval_artifacts(tmp_path)[1] == []
     rows = json.loads((tmp_path / "eval_results_all" / "agg_eval_all.json").read_text())
     assert [r["em_strict"] for r in rows] == [0.95]
     assert (tmp_path / new).is_dir()
@@ -1136,7 +996,7 @@ def test_dedupe_leaves_ambiguous_artifacts_for_validation(tmp_path: Path) -> Non
     assert dedupe_reran_evals(tmp_path) == []
     assert any(
         "no recognized eval result" in error
-        for error in validate_eval_artifacts(tmp_path)
+        for error in inspect_eval_artifacts(tmp_path)[1]
     )
 
 
@@ -1152,7 +1012,7 @@ def test_dedupe_is_noop_for_clean_artifacts(tmp_path: Path) -> None:
     assert dedupe_reran_evals(tmp_path) == []
     assert agg_path.read_text() == before
     assert (tmp_path / name).is_dir()
-    assert validate_eval_artifacts(tmp_path) == []
+    assert inspect_eval_artifacts(tmp_path)[1] == []
 
 
 def test_dedupe_prunes_superseded_batched_conc(tmp_path: Path) -> None:
@@ -1184,7 +1044,7 @@ def test_dedupe_prunes_superseded_batched_conc(tmp_path: Path) -> None:
 
     dedupe_reran_evals(tmp_path)
 
-    assert validate_eval_artifacts(tmp_path) == []
+    assert inspect_eval_artifacts(tmp_path)[1] == []
     assert json.loads((older / "meta_env.json").read_text())["completed_eval_concs"] == [16]
     assert json.loads((older / "meta_env.json").read_text())["eval_concs"] == [16]
     assert not (older / "results_2026-06-26T10-00-00.000000_conc32.json").exists()
@@ -1226,7 +1086,7 @@ def test_dedupe_orders_timestamped_and_legacy_results_coherently(
 
     dedupe_reran_evals(tmp_path)
 
-    assert validate_eval_artifacts(tmp_path) == []
+    assert inspect_eval_artifacts(tmp_path)[1] == []
     assert (tmp_path / legacy).is_dir()
     assert not (tmp_path / timestamped).exists()
     rows = json.loads(
@@ -1288,7 +1148,7 @@ def test_dedupe_collapses_identity_across_aggregate_files(
     ] == [0.9]
     assert not (tmp_path / old).exists()
     assert (tmp_path / new).is_dir()
-    assert validate_eval_artifacts(tmp_path) == []
+    assert inspect_eval_artifacts(tmp_path)[1] == []
     assert any("old.json: kept 0 of 1" in message for message in messages)
 
 
@@ -1311,7 +1171,7 @@ def test_dedupe_accepts_zero_score_as_structurally_valid(
 
     dedupe_reran_evals(tmp_path)
 
-    assert validate_eval_artifacts(tmp_path) == []
+    assert inspect_eval_artifacts(tmp_path)[1] == []
     assert (tmp_path / new).is_dir()
     assert not (tmp_path / old).exists()
 
@@ -1343,7 +1203,7 @@ def test_dedupe_does_not_resurrect_stale_result_after_integration_error(
     )
 
     assert dedupe_reran_evals(tmp_path) == []
-    errors = validate_eval_artifacts(tmp_path)
+    errors = inspect_eval_artifacts(tmp_path)[1]
 
     assert any("integration error" in error for error in errors)
     assert (tmp_path / name).is_dir()
@@ -1375,7 +1235,7 @@ def test_newer_foreign_result_does_not_suppress_recognized_result(
         )
 
         assert dedupe_reran_evals(root) == []
-        assert validate_eval_artifacts(root) == []
+        assert inspect_eval_artifacts(root)[1] == []
 
 
 def test_dedupe_does_not_prune_when_latest_recognized_result_is_invalid(
@@ -1441,7 +1301,7 @@ def test_dedupe_does_not_prune_when_latest_recognized_result_is_invalid(
         )
 
         assert dedupe_reran_evals(root) == []
-        errors = validate_eval_artifacts(root)
+        errors = inspect_eval_artifacts(root)[1]
 
         assert any(expected in error for error in errors), errors
         assert (root / name).is_dir()
@@ -1470,7 +1330,7 @@ def test_dedupe_requires_aggregate_row_for_latest_raw_directory(
     assert agg_path.read_text() == before
     assert (tmp_path / old).is_dir()
     assert (tmp_path / new).is_dir()
-    assert any("duplicate" in error for error in validate_eval_artifacts(tmp_path))
+    assert any("duplicate" in error for error in inspect_eval_artifacts(tmp_path)[1])
 
 
 def test_eval_validation_accepts_extract_filter_primary_score(
@@ -1496,7 +1356,7 @@ def test_eval_validation_accepts_extract_filter_primary_score(
         ],
     )
 
-    assert validate_eval_artifacts(tmp_path) == []
+    assert inspect_eval_artifacts(tmp_path)[1] == []
 
 
 def test_eval_dedupe_leaves_invalid_suite_for_validation(
@@ -1513,7 +1373,7 @@ def test_eval_dedupe_leaves_invalid_suite_for_validation(
     write_eval_aggregate(tmp_path, [row])
 
     assert dedupe_reran_evals(tmp_path) == []
-    errors = validate_eval_artifacts(tmp_path)
+    errors = inspect_eval_artifacts(tmp_path)[1]
     assert any("invalid eval_suite" in error for error in errors)
 
 
@@ -1555,7 +1415,7 @@ def test_dedupe_uses_winning_legacy_result_for_aggregate(
         (tmp_path / "eval_results_all" / "agg_eval_all.json").read_text()
     )
     assert [row["em_strict"] for row in rows] == [0.9]
-    assert validate_eval_artifacts(tmp_path) == []
+    assert inspect_eval_artifacts(tmp_path)[1] == []
 
 
 @pytest.mark.parametrize("separator", ["/", "\\"])
@@ -1583,7 +1443,7 @@ def test_dedupe_breaks_ties_by_directory_then_aggregate_location(
     assert json.loads(last.read_text()) == [chosen]
     assert not (tmp_path / "eval_retry_a").exists()
     assert (tmp_path / "eval_retry_z" / f"results_{stamp}.json").is_file()
-    assert validate_eval_artifacts(tmp_path) == []
+    assert inspect_eval_artifacts(tmp_path)[1] == []
     assert dedupe_reran_evals(tmp_path) == []
 
 
@@ -1608,7 +1468,7 @@ def test_dedupe_selects_result_files_per_batched_concurrency(tmp_path: Path) -> 
     assert dedupe_reran_evals(tmp_path) == ["agg_eval_all.json: kept 2 of 4 eval row(s)"]
     assert [row["em_strict"] for row in json.loads(aggregate.read_text())] == [0.6, 0.9]
     assert {path: path.read_bytes() for path in (tmp_path / name).iterdir()} == raw_bytes
-    assert validate_eval_artifacts(tmp_path) == []
+    assert inspect_eval_artifacts(tmp_path)[1] == []
 
 
 def test_dedupe_leaves_rows_without_the_selected_result_filename(tmp_path: Path) -> None:
@@ -1622,4 +1482,4 @@ def test_dedupe_leaves_rows_without_the_selected_result_filename(tmp_path: Path)
 
     assert dedupe_reran_evals(tmp_path) == []
     assert aggregate.read_bytes() == before
-    assert any("duplicate" in error for error in validate_eval_artifacts(tmp_path))
+    assert any("duplicate" in error for error in inspect_eval_artifacts(tmp_path)[1])

@@ -12,14 +12,10 @@ from typing import Any, Iterator
 from specs import video_spec
 
 from . import media
+from ._io import file_sha256
 
 PLAN_FIELDS = ("model_id", "model_revision", "generation", "fairness")
 CASE_FIELDS = ("case_id", "prompt", "seed", "requires_motion", "requires_sound")
-
-
-def _digest(path: Path) -> str:
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 def _checksums(root: Path) -> dict[str, str]:
@@ -45,7 +41,7 @@ def _references(descriptor: dict, directory: Path) -> dict[str, tuple[dict, Path
         if (
             not path.is_file()
             or path.stat().st_size != case["bytes"]
-            or _digest(path) != case["sha256"]
+            or file_sha256(path) != case["sha256"]
         ):
             raise ValueError(f"reference asset {case['asset']} does not match the descriptor")
         references[case["case_id"]] = (case, path)
@@ -110,7 +106,7 @@ def _unscored_reason(
         or not (root / path).is_file()
     ):
         return "invalid_candidate", []
-    if not (candidate["media_sha256"] == sums.get(path) == _digest(root / path)):
+    if not (candidate["media_sha256"] == sums.get(path) == file_sha256(root / path)):
         return "checksum_mismatch", []
     if candidate["case_id"] not in references:
         return "no_reference", []
@@ -148,7 +144,7 @@ def _score_bundle(
         with zipfile.ZipFile(path) as archive:
             archive.extractall(root)
     sums = _checksums(root)
-    if sums.get("manifest.json") != _digest(root / "manifest.json"):
+    if sums.get("manifest.json") != file_sha256(root / "manifest.json"):
         raise ValueError("manifest.json does not match SHA256SUMS")
     manifest = json.loads((root / "manifest.json").read_bytes())
     # Settle ownership from the sealed workload before reading the rest, so another workload's
@@ -227,7 +223,7 @@ def score_quality(
             "name": "evaluator.media.compare_media",
             "method": "decoded-rgb24-all-frames",
             "source_revision": source_revision,
-            "sha256": _digest(Path(media.__file__)),
+            "sha256": file_sha256(Path(media.__file__)),
         },
         "references": {
             "descriptor": descriptor.name,
@@ -245,7 +241,7 @@ def score_quality(
     )
     (output / "SHA256SUMS").write_text(
         "".join(
-            f"{_digest(output / name)}  {name}\n"
+            f"{file_sha256(output / name)}  {name}\n"
             for name in sorted([descriptor.name, "quality.json"])
         )
     )

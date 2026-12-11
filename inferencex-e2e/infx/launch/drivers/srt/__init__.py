@@ -111,11 +111,9 @@ def run_single_node(launch: Launch) -> int:
     submit.request_al_gate(run)
     eval_args = submit.eval_args(run.env, submit.SINGLE_NODE_EVAL_COMMAND)
 
-    def finalize(logs: Path, job_id: str, status: JobStatus) -> int:
+    def finalize(logs: Path, _job_id: str, status: JobStatus) -> int:
         power_dir = logs / "power"
-        if native_power and power_dir.is_dir():
-            (power_dir / "native-job-status.txt").write_text(f"{job_id}|{status.raw}\n")
-        elif native_power and status.succeeded and logs.is_dir():
+        if native_power and status.succeeded and logs.is_dir() and not power_dir.is_dir():
             collect.mark_power_missing(run, power_dir)
         return collect.finalize_single_node_results(run, logs, checkout.commit)
 
