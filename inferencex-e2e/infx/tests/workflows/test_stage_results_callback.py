@@ -48,7 +48,8 @@ def test_main_outputs_the_staged_comment_id(monkeypatch, tmp_path, comment_id, m
     assert (tmp_path / "outputs").read_text() == "comment-id=81\n"
 
 
-def written_body(monkeypatch, action, **fields):
+def comment_bodies(monkeypatch):
+    """Record the body of every comment the callback writes."""
     bodies = []
 
     def api(repo, path, token=None, params=None, *, method="GET", data=None, paginate=False):
@@ -56,15 +57,17 @@ def written_body(monkeypatch, action, **fields):
         return {"id": 81}
 
     monkeypatch.setattr(github, "api", api)
-    callback.report(
+    return bodies
+
+
+def report(action, **fields):
+    return callback.report(
         "example/project",
         {"action": action, "client_payload": {**PAYLOAD, "comment-id": "81", **fields}},
         "test-token",
         "https://github.com",
         "https://staging.example",
     )
-    [body] = bodies
-    return body
 
 
 @pytest.mark.parametrize(
@@ -76,14 +79,18 @@ def written_body(monkeypatch, action, **fields):
     ],
 )
 def test_every_comment_starts_with_the_run_and_status_marker(monkeypatch, action, fields, status):
-    body = written_body(monkeypatch, action, **fields)
+    bodies = comment_bodies(monkeypatch)
 
+    report(action, **fields)
+
+    [body] = bodies
     assert body.startswith(f"<!-- stage-results run=123 status={status} -->\n@reviewer ")
 
 
 def test_failure_comment_names_the_unmapped_models_and_the_rerun_command(monkeypatch):
-    body = written_body(
-        monkeypatch,
+    bodies = comment_bodies(monkeypatch)
+
+    report(
         "stage-results-completed",
         **{
             "stage-succeeded": "false",
@@ -91,16 +98,55 @@ def test_failure_comment_names_the_unmapped_models_and_the_rerun_command(monkeyp
         },
     )
 
+    [body] = bodies
     assert "Unmapped models: `ergo`" in body
     assert "comment `/stage-results 123`" in body
 
 
-@pytest.mark.parametrize("report", ["oops", {"unmapped": {"models": ["Qwen 3 (FP8)"]}}])
-def test_failure_comment_is_still_written_when_the_report_fails_validation(monkeypatch, report):
-    body = written_body(
-        monkeypatch, "stage-results-completed", **{"stage-succeeded": "false", "report": report}
-    )
+@pytest.mark.parametrize(
+    ("fields", "status", "rejected_text"),
+    [
+        pytest.param(
+            {
+                "stage-succeeded": "true",
+                "chart-links": [{"label": "Qwen", "url": "https://evil.example/infx/inference"}],
+            },
+            "succeeded",
+            "evil.example",
+            id="chart-link-off-the-staging-site",
+        ),
+        pytest.param(
+            {
+                "stage-succeeded": "true",
+                "chart-links": [{"label": "Qwen", "url": "https://[staging.example/infx/inference"}],
+            },
+            "succeeded",
+            "[staging.example",
+            id="chart-link-url-unparsable",
+        ),
+        pytest.param(
+            {"stage-succeeded": "false", "report": "not-an-object"},
+            "failed",
+            "not-an-object",
+            id="report-not-an-object",
+        ),
+        pytest.param(
+            {"stage-succeeded": "false", "report": {"unmapped": {"models": ["Qwen 3 (FP8)"]}}},
+            "failed",
+            "Qwen 3",
+            id="unmapped-name-not-an-identifier",
+        ),
+    ],
+)
+def test_completed_comment_records_the_result_before_a_rejected_payload_raises(
+    monkeypatch, fields, status, rejected_text
+):
+    bodies = comment_bodies(monkeypatch)
 
-    assert body.startswith("<!-- stage-results run=123 status=failed -->\n@reviewer ")
+    with pytest.raises(RuntimeError):
+        report("stage-results-completed", **fields)
+
+    [body] = bodies
+    assert body.startswith(f"<!-- stage-results run=123 status={status} -->\n@reviewer ")
     assert "failed validation and are not shown" in body
-    assert "Qwen" not in body
+    assert rejected_text not in body

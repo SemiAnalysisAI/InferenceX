@@ -42,7 +42,10 @@ def chart_links(
             raise RuntimeError("Chart link labels must be nonempty single-line strings")
         if not isinstance(url, str):
             raise RuntimeError("Chart link URLs must be strings")
-        parsed = urlsplit(url)
+        try:
+            parsed, target = urlsplit(url), quote(url, safe=":/?&=%~+-._")
+        except ValueError as error:
+            raise RuntimeError("Chart link URLs must be well-formed") from error
         query = parse_qs(parsed.query)
         if (
             f"{parsed.scheme}://{parsed.netloc}" != staging_site
@@ -54,14 +57,15 @@ def chart_links(
         ):
             raise RuntimeError("Chart link must select a Pareto line from the staged run")
         escaped = label.replace("\\", "\\\\").replace("[", "\\[").replace("]", "\\]")
-        result.append(f"- [{escaped}]({quote(url, safe=':/?&=%~+-._')})")
+        result.append(f"- [{escaped}]({target})")
     return result
 
 
 def report(repo: str, event: dict[str, Any], token: str, server_url: str, staging_site: str) -> str:
     """Post or update the PR comment for a staging callback event and return its id.
 
-    Raises RuntimeError if the payload is malformed or from an unexpected source.
+    Raises RuntimeError if the payload is malformed or from an unexpected source. A completed
+    event whose chart links or unmapped names are rejected raises after its comment is written.
     """
     payload = event["client_payload"]
     if payload.get("source-repository") != APP_REPOSITORY:
@@ -89,6 +93,7 @@ def report(repo: str, event: dict[str, Any], token: str, server_url: str, stagin
 
     app_url = f"{server_url}/{APP_REPOSITORY}/actions/runs/{app_run_id}"
     source_url = f"{server_url}/{repo}/actions/runs/{run_id}"
+    rejected = None
     if callback_type == "stage-results-started":
         status = "running"
         body = (
@@ -98,7 +103,10 @@ def report(repo: str, event: dict[str, Any], token: str, server_url: str, stagin
         )
     elif succeeded == "true":
         status = "succeeded"
-        links = chart_links(payload, run_id, run_date, staging_site)
+        try:
+            links = chart_links(payload, run_id, run_date, staging_site)
+        except RuntimeError as error:
+            links, rejected = ["The chart links failed validation and are not shown."], error
         body = "\n".join(
             [
                 f"@{requester} staged [run {run_id}]({source_url}).",
@@ -121,9 +129,9 @@ def report(repo: str, event: dict[str, Any], token: str, server_url: str, stagin
                 if isinstance(staging_report, dict)
                 else staging_report
             )
-        except RuntimeError:
-            # Raising here would leave the comment at running, which merge_with_reuse waits on.
+        except RuntimeError as error:
             unmapped = ["", "The app's unmapped names failed validation and are not shown."]
+            rejected = error
         body = "\n".join(
             [
                 (
@@ -145,6 +153,9 @@ def report(repo: str, event: dict[str, Any], token: str, server_url: str, stagin
     comment = github.api(
         repo, path, token, method="PATCH" if comment_id else "POST", data={"body": body}
     )
+    if rejected:
+        # Raised only now: a comment left at running would make merge_with_reuse wait forever.
+        raise rejected
     return str(comment["id"])
 
 
