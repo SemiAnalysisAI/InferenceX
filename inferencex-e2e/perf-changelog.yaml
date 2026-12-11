@@ -14322,7 +14322,7 @@
   scenario-type:
     - agentic-coding
   description:
-    - "Move the Kimi-K3.1-Pro MI355X SGLang AgentX points from the dev build to lmsysorg/sglang-staging:nightly-rocm10-mi35x-20261210-f922edf (SGLang k3.1-amd-agentX ad009a9c4c, sgl-amd-mono bc12fd4c3c, pinned by digest) and to the RadixArk/Kimi-K3.1-Dflash2-Preview-v2 draft (b5459bb8)."
+    - "Move the Kimi-K3.1-Pro MI355X SGLang AgentX points from the dev build to lmsysorg/sglang-staging:nightly-rocm10-mi35x-20261210-f922edf (SGLang k3.1-amd-agentX b394bcdc3e, sgl-amd-mono bc12fd4c3c, pinned by digest) and to the RadixArk/Kimi-K3.1-Dflash2-Preview-v2 draft (b5459bb8)."
     - "Points: C1 and C4 one running request with 8 draft tokens; C16 and C32 shortest-prefill-first with caps 6 and 8 and 8 draft tokens; C48, C72, C88 and C96 TP8 DCP8 with the FP4 indexer, page size 8, lpm, HiCache with an int8 Mamba host pool and state-cost radix eviction, and the K3.1 runtime switches, at caps 48, 48, 52 and 64 with 6, 6, 6 and 4 draft tokens."
     - "C8, C24 and C56 are dropped: each sits on or under the curve of the remaining points."
     - "Monokernels and language-model-only on every point."
