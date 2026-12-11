@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import threading
 import time
@@ -15,6 +16,7 @@ from unittest.mock import MagicMock, patch
 import git as gitpython
 import pytest
 import requests
+import yaml
 
 from infx.workflows.merge_with_reuse import (
     changelog_path,
@@ -1052,6 +1054,19 @@ def merge_run_42(comments: list[SimpleNamespace], **kwargs) -> tuple[int, MagicM
     return result, pull, git_ops
 
 
+def acknowledgement_body(run_id: int) -> str:
+    """Render the comment the staging workflow posts for *run_id* before the app answers."""
+    workflow = Path(__file__).resolve().parents[4] / ".github/workflows/stage-results.yml"
+    steps = yaml.safe_load(workflow.read_text())["jobs"]["dispatch"]["steps"]
+    step = next(step for step in steps if step.get("id") == "acknowledge")
+    # As on the runner, the script sees only the variables its step declares.
+    env = {name: str(run_id) if name == "RUN_ID" else "dev" for name in step["env"]}
+    template = re.search(r"const body = `(.*)`;", step["with"]["script"])[1].replace("\\n", "\n")
+    return re.sub(
+        r"\$\{process\.env\.(\w+)\}", lambda name: env.get(name[1], "undefined"), template
+    )
+
+
 class TestMergePrStagingCheck:
     """Test which staging comments stop the merge of the reused run."""
 
@@ -1099,6 +1114,15 @@ class TestMergePrStagingCheck:
             pull.create_issue_comment.assert_not_called()
             git_ops.push.assert_not_called()
             pull.merge.assert_not_called()
+
+    def test_a_staging_request_the_app_has_not_answered_refuses_the_merge(self):
+        comment = staging_comment(42, "running")
+        comment.body = acknowledgement_body(42)
+
+        result, pull, _ = merge_run_42([comment])
+
+        assert result == 1
+        pull.merge.assert_not_called()
 
     @pytest.mark.parametrize("status", ["failed", "running"])
     def test_refusal_links_the_comment_and_the_override_flag_merges(self, capsys, status):
