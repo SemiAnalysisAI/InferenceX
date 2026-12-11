@@ -279,12 +279,13 @@ class GitOps:
             self.repo.git.merge("--abort")
 
 
-def staging_status(pull: PullRequest, run_id: int) -> tuple[str, str] | None:
-    """Return the status and URL of the newest Actions-bot staging comment for *run_id*.
+def staging_status(pull: PullRequest, run_id: int) -> tuple[str | None, str | None]:
+    """Return the result and comment URL of the newest completed staging of *run_id*.
 
-    Returns None when the PR has no such comment. GitHub lists issue comments oldest first.
+    Reads the Actions-bot comments, which GitHub lists oldest first; a staging still in flight
+    has no result. Returns (None, None) when no staging of *run_id* has completed.
     """
-    newest = None
+    newest = (None, None)
     for comment in pull.get_issue_comments():
         if getattr(comment.user, "login", None) != BOT_LOGIN:
             continue
@@ -582,7 +583,7 @@ def merge_pr(
 
     Returns 0 on success, non-zero on failure. *run_id* pins the sweep run to
     reuse instead of searching for one on a current PR commit.
-    *skip_staging_check* merges even when the reused run's staging failed or is running.
+    *skip_staging_check* merges even when staging rejected the reused run's data.
     ``_git_ops`` and ``_gh`` are test-injection seams.
     """
     token = _resolve_token()
@@ -684,19 +685,18 @@ def _merge_pr_inner(
             )
         return die(f"PR #{pr} has no successful reusable run-sweep.yml run on a current commit")
 
-    staged = None if skip_staging_check else staging_status(pull, eligible_run)
-    if staged and staged[0] != "succeeded":
-        status, comment_url = staged
-        problem = (
-            "failed; fix the cause and stage the run again"
-            if status == "failed"
-            else "is still running; retry when it finishes, or stage the run again if that "
-            "comment never updates"
-        )
+    status, comment_url = (None, None) if skip_staging_check else staging_status(pull, eligible_run)
+    if status == "rejected":
         return die(
-            f"Staging of run {eligible_run} {problem} ({comment_url}). "
-            f"`/stage-results {eligible_run}` on PR #{pr} stages it again. Pass "
-            "--skip-staging-check only when staging broke for a reason unrelated to this PR's data."
+            f"Staging rejected run {eligible_run}: its data has names InferenceX-app does not map "
+            f"({comment_url}). Register the names in InferenceX-app, then comment "
+            f"`/stage-results {eligible_run}` on PR #{pr} to stage the run again. "
+            "--skip-staging-check merges anyway."
+        )
+    if status == "failed":
+        log(
+            f"Staging of run {eligible_run} failed without naming this run's data "
+            f"({comment_url}); merging anyway"
         )
 
     state.local_branch = f"pr-{pr}-reuse-{os.getpid()}"

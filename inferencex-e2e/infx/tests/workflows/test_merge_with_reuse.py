@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import subprocess
 import threading
 import time
@@ -16,7 +15,6 @@ from unittest.mock import MagicMock, patch
 import git as gitpython
 import pytest
 import requests
-import yaml
 
 from infx.workflows.merge_with_reuse import (
     changelog_path,
@@ -1020,12 +1018,17 @@ class TestMergePrCommentPosting:
 
 
 def staging_comment(
-    run_id: int | str, status: str, *, login: str | None = "github-actions[bot]", prefix: str = ""
+    run_id: int | str,
+    status: str | None,
+    *,
+    login: str | None = "github-actions[bot]",
+    prefix: str = "",
 ) -> SimpleNamespace:
-    """Build an issue comment carrying a staging marker, as PyGithub's IssueComment exposes it."""
+    """Build a staging comment as PyGithub's IssueComment exposes it; no *status* is in flight."""
+    marker = f"<!-- stage-results run={run_id} status={status} -->\n" if status else ""
     return SimpleNamespace(
         user=SimpleNamespace(login=login) if login else None,
-        body=f"{prefix}<!-- stage-results run={run_id} status={status} -->\n@dev staging text",
+        body=f"{prefix}{marker}@dev staging [run {run_id}](https://github.com/example/run)",
         html_url=f"https://github.com/example/repo/pull/7#issuecomment-{run_id}-{status}",
     )
 
@@ -1054,55 +1057,46 @@ def merge_run_42(comments: list[SimpleNamespace], **kwargs) -> tuple[int, MagicM
     return result, pull, git_ops
 
 
-def acknowledgement_body(run_id: int) -> str:
-    """Render the comment the staging workflow posts for *run_id* before the app answers."""
-    workflow = Path(__file__).resolve().parents[4] / ".github/workflows/stage-results.yml"
-    steps = yaml.safe_load(workflow.read_text())["jobs"]["dispatch"]["steps"]
-    step = next(step for step in steps if step.get("id") == "acknowledge")
-    # As on the runner, the script sees only the variables its step declares.
-    env = {name: str(run_id) if name == "RUN_ID" else "dev" for name in step["env"]}
-    template = re.search(r"const body = `(.*)`;", step["with"]["script"])[1].replace("\\n", "\n")
-    return re.sub(
-        r"\$\{process\.env\.(\w+)\}", lambda name: env.get(name[1], "undefined"), template
-    )
-
-
 class TestMergePrStagingCheck:
-    """Test which staging comments stop the merge of the reused run."""
+    """Test which staging results stop the merge of the reused run."""
 
     @pytest.mark.parametrize(
         ("comments", "merged"),
         [
-            pytest.param([staging_comment(42, "failed")], False, id="failed"),
-            pytest.param([staging_comment(42, "running")], False, id="running"),
+            pytest.param([staging_comment(42, "rejected")], False, id="rejected"),
             pytest.param(
-                [staging_comment(42, "failed"), staging_comment(42, "succeeded")],
+                [staging_comment(42, "rejected"), staging_comment(42, "succeeded")],
                 True,
-                id="restaged-after-a-failure",
+                id="restaged-after-a-rejection",
             ),
             pytest.param(
-                [staging_comment(42, "succeeded"), staging_comment(42, "failed")],
+                [staging_comment(42, "succeeded"), staging_comment(42, "rejected")],
                 False,
-                id="failed-after-a-success",
-            ),
-            pytest.param([staging_comment(41, "failed")], True, id="another-run-failed"),
-            pytest.param(
-                [staging_comment(42, "failed", login="dev")], True, id="marker-typed-by-a-user"
+                id="rejected-after-a-success",
             ),
             pytest.param(
-                [staging_comment(42, "failed", prefix="quoted:\n")],
+                [staging_comment(42, "rejected"), staging_comment(42, None)],
+                False,
+                id="restage-of-a-rejection-still-in-flight",
+            ),
+            pytest.param([staging_comment(41, "rejected")], True, id="another-run-rejected"),
+            pytest.param(
+                [staging_comment(42, "rejected", login="dev")], True, id="marker-typed-by-a-user"
+            ),
+            pytest.param(
+                [staging_comment(42, "rejected", prefix="quoted:\n")],
                 True,
                 id="marker-not-at-the-comment-start",
             ),
             pytest.param(
-                [staging_comment(42, "failed", login=None)], True, id="author-account-deleted"
+                [staging_comment(42, "rejected", login=None)], True, id="author-account-deleted"
             ),
             pytest.param(
-                [staging_comment("4" * 4301, "failed")], True, id="run-id-too-long-for-int"
+                [staging_comment("4" * 4301, "rejected")], True, id="run-id-too-long-for-int"
             ),
         ],
     )
-    def test_newest_actions_bot_marker_for_the_reused_run_decides(self, comments, merged):
+    def test_newest_completed_staging_of_the_reused_run_decides(self, comments, merged):
         result, pull, git_ops = merge_run_42(comments)
 
         if merged:
@@ -1115,25 +1109,23 @@ class TestMergePrStagingCheck:
             git_ops.push.assert_not_called()
             pull.merge.assert_not_called()
 
-    def test_a_staging_request_the_app_has_not_answered_refuses_the_merge(self):
-        comment = staging_comment(42, "running")
-        comment.body = acknowledgement_body(42)
+    def test_failed_staging_that_names_no_data_is_logged_and_merges(self, capsys):
+        result, pull, _ = merge_run_42([staging_comment(42, "failed")])
 
-        result, pull, _ = merge_run_42([comment])
+        assert result == 0
+        pull.merge.assert_called_once()
+        assert "https://github.com/example/repo/pull/7#issuecomment-42-failed" in capsys.readouterr().out
 
-        assert result == 1
-        pull.merge.assert_not_called()
-
-    @pytest.mark.parametrize("status", ["failed", "running"])
-    def test_refusal_links_the_comment_and_the_override_flag_merges(self, capsys, status):
-        comments = [staging_comment(42, status)]
+    def test_refusal_names_the_comment_and_the_fix_and_the_override_flag_merges(self, capsys):
+        comments = [staging_comment(42, "rejected")]
 
         refused, _, _ = merge_run_42(comments)
         error = capsys.readouterr().err
         overridden, pull, _ = merge_run_42(comments, skip_staging_check=True)
 
         assert refused == 1
-        assert f"https://github.com/example/repo/pull/7#issuecomment-42-{status}" in error
+        assert "https://github.com/example/repo/pull/7#issuecomment-42-rejected" in error
+        assert "Register the names in InferenceX-app" in error
         assert "`/stage-results 42`" in error
         assert "--skip-staging-check" in error
         assert overridden == 0

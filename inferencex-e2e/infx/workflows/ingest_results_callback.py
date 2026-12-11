@@ -36,6 +36,7 @@ DETAIL_KEYS = (
     "changelogEntriesWritten",
 )
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/+-]{0,79}")
+UNMAPPED_KINDS = ("models", "hardware", "precisions", "datasets")
 MAX_NAMES = 20
 
 
@@ -83,7 +84,7 @@ def render_unmapped(unmapped: Any) -> list[str]:
     if not isinstance(unmapped, dict):
         raise RuntimeError("Callback report unmapped must be an object")
     lines = []
-    for kind in ("models", "hardware", "precisions", "datasets"):
+    for kind in UNMAPPED_KINDS:
         names = unmapped.get(kind) or []
         if not isinstance(names, list):
             raise RuntimeError("Unmapped names must be lists")

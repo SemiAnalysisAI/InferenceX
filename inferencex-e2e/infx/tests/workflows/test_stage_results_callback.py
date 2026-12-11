@@ -71,23 +71,47 @@ def report(action, **fields):
 
 
 @pytest.mark.parametrize(
-    ("action", "fields", "status"),
+    ("action", "fields", "first_line"),
     [
-        ("stage-results-started", {}, "running"),
-        ("stage-results-completed", {"stage-succeeded": "true", "chart-links": []}, "succeeded"),
-        ("stage-results-completed", {"stage-succeeded": "false"}, "failed"),
+        pytest.param("stage-results-started", {}, "@reviewer staging [run 123]", id="started"),
+        pytest.param(
+            "stage-results-completed",
+            {"stage-succeeded": "true", "chart-links": []},
+            "<!-- stage-results run=123 status=succeeded -->",
+            id="succeeded",
+        ),
+        pytest.param(
+            "stage-results-completed",
+            {"stage-succeeded": "false"},
+            "<!-- stage-results run=123 status=failed -->",
+            id="failed-without-a-report",
+        ),
+        pytest.param(
+            "stage-results-completed",
+            {"stage-succeeded": "false", "report": {"unmapped": {"models": [], "hardware": []}}},
+            "<!-- stage-results run=123 status=failed -->",
+            id="failed-with-no-unmapped-name",
+        ),
+        pytest.param(
+            "stage-results-completed",
+            {"stage-succeeded": "false", "report": {"unmapped": {"hardware": ["b300"]}}},
+            "<!-- stage-results run=123 status=rejected -->",
+            id="rejected-for-an-unmapped-name",
+        ),
     ],
 )
-def test_every_comment_starts_with_the_run_and_status_marker(monkeypatch, action, fields, status):
+def test_only_a_completed_staging_comment_starts_with_its_result_marker(
+    monkeypatch, action, fields, first_line
+):
     bodies = comment_bodies(monkeypatch)
 
     report(action, **fields)
 
     [body] = bodies
-    assert body.startswith(f"<!-- stage-results run=123 status={status} -->\n@reviewer ")
+    assert body.startswith(first_line)
 
 
-def test_failure_comment_names_the_unmapped_models_and_the_rerun_command(monkeypatch):
+def test_rejected_comment_names_the_unmapped_models_and_what_unblocks_the_merge(monkeypatch):
     bodies = comment_bodies(monkeypatch)
 
     report(
@@ -97,14 +121,18 @@ def test_failure_comment_names_the_unmapped_models_and_the_rerun_command(monkeyp
             "report": {"counts": {}, "unmapped": {"models": ["ergo"], "hardware": []}},
         },
     )
+    report("stage-results-completed", **{"stage-succeeded": "false"})
 
-    [body] = bodies
-    assert "Unmapped models: `ergo`" in body
-    assert "comment `/stage-results 123`" in body
+    rejected, failed = bodies
+    assert "Unmapped models: `ergo`" in rejected
+    assert "comment `/stage-results 123`" in rejected
+    assert "`merge_with_reuse` refuses this run" in rejected
+    assert "comment `/stage-results 123`" in failed
+    assert "merge_with_reuse" not in failed
 
 
 @pytest.mark.parametrize(
-    ("fields", "status", "rejected_text"),
+    ("fields", "status", "invalid_text"),
     [
         pytest.param(
             {
@@ -132,14 +160,14 @@ def test_failure_comment_names_the_unmapped_models_and_the_rerun_command(monkeyp
         ),
         pytest.param(
             {"stage-succeeded": "false", "report": {"unmapped": {"models": ["Qwen 3 (FP8)"]}}},
-            "failed",
+            "rejected",
             "Qwen 3",
             id="unmapped-name-not-an-identifier",
         ),
     ],
 )
-def test_completed_comment_records_the_result_before_a_rejected_payload_raises(
-    monkeypatch, fields, status, rejected_text
+def test_completed_comment_records_the_result_before_an_invalid_payload_raises(
+    monkeypatch, fields, status, invalid_text
 ):
     bodies = comment_bodies(monkeypatch)
 
@@ -149,4 +177,4 @@ def test_completed_comment_records_the_result_before_a_rejected_payload_raises(
     [body] = bodies
     assert body.startswith(f"<!-- stage-results run=123 status={status} -->\n@reviewer ")
     assert "failed validation and are not shown" in body
-    assert rejected_text not in body
+    assert invalid_text not in body
