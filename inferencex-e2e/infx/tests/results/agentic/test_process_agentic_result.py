@@ -1050,12 +1050,20 @@ def test_processor_emits_sglang_kv_pool_from_server_log(tmp_path: Path):
     _assert_stable_server_metrics_schema(agg)
 
 
+@pytest.mark.parametrize(
+    ("host", "expected"),
+    [
+        pytest.param("watchtower-node", 18_500_000, id="watchtower"),
+        # vLLM reads node logs of watchtower hosts only, until its parser is checked on other clusters.
+        pytest.param("im-b200-c001", None, id="other-cluster"),
+    ],
+)
 def test_processor_reads_multinode_gpu_kv_cache_capacity_from_worker_logs(
-    tmp_path: Path,
+    tmp_path: Path, host: str, expected: int | None
 ):
     result_dir = _write_fixture(tmp_path)
     log_root = result_dir.parent
-    (log_root / "watchtower-node-a_prefill_w0.out").write_text(
+    (log_root / f"{host}-a_prefill_w0.out").write_text(
         "\n".join(
             [
                 "INFO (EngineCore_DP0 pid=100) GPU KV cache size: 5,000,000 tokens",
@@ -1063,28 +1071,58 @@ def test_processor_reads_multinode_gpu_kv_cache_capacity_from_worker_logs(
             ]
         )
     )
-    (log_root / "watchtower-node-b_decode_w0.out").write_text(
+    (log_root / f"{host}-b_decode_w0.out").write_text(
         "INFO (EngineCore_DP0 pid=200) GPU KV cache size: 7,000,000 tokens"
     )
 
     agg = _run_processor(result_dir, tmp_path / "out")
 
-    assert agg["server_metrics"]["kv_cache"]["gpu_total_tokens"] == 18_500_000
+    assert agg["server_metrics"]["kv_cache"]["gpu_total_tokens"] == expected
     _assert_stable_server_metrics_schema(agg)
 
 
-def test_processor_falls_back_to_sglang_max_total_num_tokens(tmp_path: Path):
+def _node_series(node: int, tokens: float, tp_ranks: range) -> list[dict]:
+    return [
+        {
+            "endpoint_url": f"http://10.30.1.{node}:7500/metrics",
+            "labels": {"dp_rank": "0", "worker_id": f"worker-{node}", "tp_rank": str(tp)},
+            "stats": {"max": tokens},
+        }
+        for tp in tp_ranks
+    ]
+
+
+@pytest.mark.parametrize(
+    ("series", "expected"),
+    [
+        pytest.param(
+            [
+                {"labels": {"dp_rank": "0"}, "stats": {"max": 1000.0}},
+                {"labels": {"dp_rank": "1"}, "stats": {"max": 1200.0}},
+            ],
+            2200,
+            id="dp-ranks",
+        ),
+        pytest.param(
+            [
+                *_node_series(29, 15053312.0, range(4)),
+                *_node_series(112, 15053312.0, range(4, 8)),
+                *_node_series(56, 15062528.0, range(4)),
+                *_node_series(171, 15062528.0, range(4, 8)),
+            ],
+            30_115_840,
+            id="two-engines-with-a-dp-rank-on-two-nodes-each",
+        ),
+    ],
+)
+def test_processor_falls_back_to_sglang_max_total_num_tokens(
+    tmp_path: Path, series: list[dict], expected: int
+):
     result_dir = _write_fixture(tmp_path)
     artifact = result_dir / "aiperf_artifacts"
     server_metrics = {
         "metrics": {
-            "sglang:max_total_num_tokens": {
-                "type": "gauge",
-                "series": [
-                    {"labels": {"dp_rank": "0"}, "stats": {"max": 1000.0}},
-                    {"labels": {"dp_rank": "1"}, "stats": {"max": 1200.0}},
-                ],
-            },
+            "sglang:max_total_num_tokens": {"type": "gauge", "series": series},
             "sglang:token_usage": {
                 "type": "gauge",
                 "series": [{"stats": {"max": 0.25}}],
@@ -1100,7 +1138,7 @@ def test_processor_falls_back_to_sglang_max_total_num_tokens(tmp_path: Path):
         env_overrides={"FRAMEWORK": "sglang"},
     )
 
-    assert agg["server_metrics"]["kv_cache"]["gpu_total_tokens"] == 2200
+    assert agg["server_metrics"]["kv_cache"]["gpu_total_tokens"] == expected
     assert agg["server_metrics"]["kv_cache"]["gpu_usage_pct"] == pytest.approx(0.25)
     _assert_stable_server_metrics_schema(agg)
 
@@ -1621,11 +1659,9 @@ def test_processor_normalizes_sglang_server_metrics(tmp_path: Path, framework: s
     assert agg["server_metrics"]["tokens"]["prompt_total"] == 1000
     assert agg["server_metrics"]["tokens"]["generation_total"] == 200
     if framework == "dynamo-sglang":
-        assert agg["server_metrics"]["kv_cache"]["gpu_total_tokens"] is None
-        assert agg["kv_cache_pool_tokens"] is None
-        assert any(
-            "rank replicas are not normalized" in warning for warning in agg["warnings"]
-        )
+        assert agg["server_metrics"]["kv_cache"]["gpu_total_tokens"] == 1000
+        assert agg["kv_cache_pool_tokens"] == 1000
+        assert "warnings" not in agg
 
 
 def test_processor_normalizes_trtllm_server_metrics(tmp_path: Path):
@@ -2435,7 +2471,6 @@ def test_builder_uses_explicit_inputs_without_environment_or_file_access(monkeyp
 @pytest.mark.parametrize("framework,metric_names", [
     ("atom", ["atom:prompt_tokens"]),
     ("trtllm", ["trtllm_kv_cache_max_blocks"]),
-    ("dynamo-sglang", ["sglang:num_requests_total"]),
 ])
 def test_builder_does_not_consume_logs_when_backend_does_not_use_them(framework, metric_names):
     def unavailable_logs():
@@ -2449,10 +2484,6 @@ def test_builder_does_not_consume_logs_when_backend_does_not_use_them(framework,
     )
     assert result["kv_cache_pool_tokens"] is None
     assert result["num_requests_successful"] == 0
-    if framework == "dynamo-sglang":
-        assert result["warnings"] == [
-            "Dynamo-SGLang logical KV capacity is unsupported: rank replicas are not normalized"
-        ]
 
 
 @pytest.mark.parametrize("override,message", [

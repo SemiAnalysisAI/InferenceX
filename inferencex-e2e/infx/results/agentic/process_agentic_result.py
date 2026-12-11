@@ -45,7 +45,7 @@ def main() -> int:
     records, request_accounting = load_records_with_accounting(jsonl_path)
     aggregate = load_aggregate(aggregate_path) if aggregate_path.exists() else {}
     server_metrics = load_server_metrics(server_metrics_path)
-    server_log_paths = find_server_log_paths(result_dir)
+    server_log_paths = find_server_log_paths(result_dir, os.environ.get("FRAMEWORK", ""))
     agg = round_floats(
         build_result(
             records,

@@ -9,6 +9,10 @@ from pathlib import Path
 from typing import Any
 
 _AFTER_ID_KEY = re.compile(r'[ \t\r\n]*(:[ \t\r\n]*(?:"([^"]*)")?)?')
+# srt-slurm names each worker's node log <host>_<mode>_w<index>.out; host names differ per cluster.
+_WORKER_LOG_GLOBS = ("*_prefill_w*.out", "*_decode_w*.out", "*_agg_w*.out")
+# Only the SGLang parser is checked against node logs of every cluster.
+_WATCHTOWER_LOG_GLOBS = ("watchtower-*.out",)
 
 
 def resolve_artifact_dir(result_dir: Path) -> Path:
@@ -112,8 +116,12 @@ def load_server_log_head(path: Path, max_bytes: int = 64 * 1024 * 1024) -> str |
     return data.decode("utf-8", errors="replace").replace("\x00", "")
 
 
-def find_server_log_paths(result_dir: Path) -> list[Path]:
-    """List server.log in ``result_dir`` and watchtower-*.out files from it and three parents, deduplicated."""
+def find_server_log_paths(result_dir: Path, framework: str) -> list[Path]:
+    """List server.log in ``result_dir`` and node logs from it and three parents, deduplicated.
+
+    SGLang frameworks read srt-slurm worker logs of any host; other frameworks read ``watchtower-*.out`` only.
+    """
+    globs = _WORKER_LOG_GLOBS if "sglang" in framework.lower() else _WATCHTOWER_LOG_GLOBS
     paths: list[Path] = []
     direct = result_dir / "server.log"
     if direct.is_file():
@@ -122,7 +130,7 @@ def find_server_log_paths(result_dir: Path) -> list[Path]:
     for root in (result_dir, *result_dir.parents[:3]):
         if not root.is_dir():
             continue
-        paths.extend(sorted(root.glob("watchtower-*.out")))
+        paths.extend(sorted(path for pattern in globs for path in root.glob(pattern)))
 
     deduped: list[Path] = []
     seen: set[Path] = set()
