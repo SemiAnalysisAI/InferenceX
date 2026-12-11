@@ -47,6 +47,20 @@ def test_an_agentic_point_records_no_sequence_lengths_and_its_pinned_versions(tm
     assert (fixed.isl, fixed.versions.agentx_harness) == (8192, None)
 
 
+def test_only_a_recipe_that_selects_a_harness_version_replaces_a_recorded_pin(tmp_path):
+    recipe = tmp_path / "recipe.yaml"
+    recipe.write_text("benchmark:\n  env:\n    CONC: '4'\n")
+    builder = JobEventBuilder.begin({"SCENARIO_TYPE": "agentic-coding"})
+    pinned = builder.event.versions.agentx_harness
+    builder.select_harness(recipe)
+    assert pinned and builder.event.versions.agentx_harness == pinned
+
+    recipe.write_text("benchmark:\n  env:\n    AGENTX_HARNESS_VERSION: '9.8.7'\n")
+    eval_only = JobEventBuilder.begin({"SCENARIO_TYPE": "agentic-coding", "EVAL_ONLY": "true"})
+    eval_only.select_harness(recipe)
+    assert eval_only.event.versions.agentx_harness is None
+
+
 FIXED = {
     "max_concurrency": 4, "completed": 98, "num_prompts": 100, "request_throughput": 2.5,
     "output_throughput": 1000.0, "total_token_throughput": 1600.0, "median_ttft_ms": 120.0,

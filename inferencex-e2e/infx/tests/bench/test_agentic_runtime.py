@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from infx.bench.agentic import venv
 from infx.bench.agentic.venv import Runtime, bootstrap
 from infx.bench.env import BenchError
 from infx.tests.bench.stubs import executable
@@ -95,6 +96,46 @@ def test_bootstrap_builds_a_fresh_venv_with_the_client_requirements(
     assert caches == {str(tmp_path / "runtime" / "uv-cache")}
     assert not (tmp_path / "forbidden").exists()
     assert (tmp_path / "runtime/uv/bin/uv").is_file() == (not uv_on_path)
+
+
+@pytest.mark.parametrize(
+    ("version", "harness"), [("", "agentx-harness==1.2.3"), ("9.8.7rc1", "agentx-harness==9.8.7rc1")]
+)
+def test_bootstrap_installs_the_selected_harness_version_else_the_pinned_one(
+    tmp_path, tools, monkeypatch, version, harness
+):
+    executable(tools / "uv", FAKE_UV)
+    pinned = tmp_path / "requirements.txt"
+    pinned.write_text("agentx-harness==1.2.3\ndatasets>=4.7.0\n")
+    monkeypatch.setattr(venv, "REQUIREMENTS", pinned)
+    monkeypatch.setenv("AGENTX_HARNESS_VERSION", version)
+
+    assert bootstrap(Runtime(tmp_path / "runtime")) == 0
+
+    *_, flag, installed = (tmp_path / "uv-calls").read_text().splitlines()
+    assert flag == "-r"
+    assert Path(installed).read_text() == f"{harness}\ndatasets>=4.7.0\n"
+
+
+@pytest.mark.parametrize(
+    ("pinned", "version", "message"),
+    [
+        ("agentx-harness==1.2.3\n", "git+https://example.com/harness", "must be a version number"),
+        ("agentx-harness @ https://example.com/h.tar.gz\n", "9.8.7", "pins no agentx-harness"),
+    ],
+)
+def test_a_harness_version_that_cannot_replace_the_pin_fails_before_installing(
+    tmp_path, tools, monkeypatch, pinned, version, message
+):
+    executable(tools / "uv", FAKE_UV)
+    (tmp_path / "requirements.txt").write_text(pinned)
+    monkeypatch.setattr(venv, "REQUIREMENTS", tmp_path / "requirements.txt")
+    monkeypatch.setenv("AGENTX_HARNESS_VERSION", version)
+
+    with pytest.raises(BenchError, match=message):
+        bootstrap(Runtime(tmp_path / "runtime"))
+
+    assert "pip" not in (tmp_path / "uv-calls").read_text().splitlines()
 
 
 def test_failed_venv_creation_returns_uv_status_without_installing(tmp_path, tools, monkeypatch):

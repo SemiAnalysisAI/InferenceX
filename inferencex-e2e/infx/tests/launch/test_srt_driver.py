@@ -871,6 +871,27 @@ def test_single_node_agentx_shares_the_clusters_dataset_cache(
     assert all(Path(host).stat().st_mode & opened == opened for host in hosts)
 
 
+@pytest.mark.parametrize("shape", ["single", "multi"])
+def test_an_agentx_point_records_the_harness_version_its_recipe_selects(harness, shape):
+    selected = {"benchmark": {"env": {"AGENTX_HARNESS_VERSION": "9.8.7"}}}
+    if shape == "single":
+        recipe = {"base": {**POINT_RECIPE, **selected}}
+        (harness.workspace / "recipe.yaml").write_text(yaml.safe_dump(recipe))
+        env = {
+            **harness.env, **POINT_ENV, "RUNNER_NAME": runner_for("h100-cw"), "IS_AGENTIC": "1",
+            "DURATION": "600", "SRT_RECIPE": "recipe.yaml:base",
+        }  # fmt: skip
+    else:
+        env = lane_env(
+            harness, "gb300-nv", LANE_FRAGMENT + yaml.safe_dump(selected), MODEL_PREFIX="glm5.2",
+            PRECISION="fp4", FRAMEWORK="dynamo-trt", MODEL="nvidia/GLM-5.2-NVFP4", IS_AGENTIC="1",
+            ISL="0", OSL="0", CONC="4", FAKE_RESULTS="agentic", INFERENCEX_RESULTS_PYTHON="true",
+        )  # fmt: skip
+    assert_ok(launch({**env, "SCENARIO_TYPE": "agentic-coding"}, harness.config, harness.workspace))
+
+    assert job_event(harness.workspace)["versions"]["agentx_harness"] == "9.8.7"
+
+
 def test_b300_flash_agentx_reenters_inside_a_batch_allocation(harness):
     env = batch_env(harness)
     assert_ok(launch(env, harness.config, harness.workspace))

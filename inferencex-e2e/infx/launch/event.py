@@ -17,9 +17,11 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any, Literal, Self
 
+import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from infx.bench.agentic.venv import REQUIREMENTS
+from infx import yamlio
+from infx.bench.agentic.venv import HARNESS_PIN, HARNESS_VERSION, REQUIREMENTS
 from infx.config import repository_root
 from infx.launch.evidence import error_detail
 from infx.launch.request import BATCH_REENTRY_ENV
@@ -28,7 +30,6 @@ from infx.results.collect_events import FILENAME, SCHEMA_VERSION
 AGENTIC = "agentic-coding"
 _SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 _PINNED = re.compile(r"@(sha256:[0-9a-f]{64})$")
-_HARNESS = re.compile(r"^agentx-harness==(\S+)", re.MULTILINE)
 _RESULT_GPUS = re.compile(r"_gpus_([0-9]+)")
 
 
@@ -289,6 +290,13 @@ class JobEventBuilder:
         for name, value in versions.items():
             setattr(self.event.versions, name, value)
 
+    def select_harness(self, recipe: Path) -> None:
+        """Record the AgentX harness version the bound ``recipe`` selects over the pinned one."""
+        with contextlib.suppress(OSError, KeyError, TypeError, yaml.YAMLError):
+            version = yamlio.safe_load(recipe.read_text())["benchmark"]["env"][HARNESS_VERSION]
+            if version and self.event.versions.agentx_harness:
+                self.event.versions.agentx_harness = str(version)
+
     @contextlib.contextmanager
     def stage(self, name: str) -> Iterator[None]:
         """Time the block as ``name``. A nested stage's time counts only toward itself."""
@@ -547,7 +555,7 @@ def _versions(env: Mapping[str, str], *, agentx: bool) -> Versions:
     harness = None
     if agentx:
         with contextlib.suppress(OSError):
-            match = _HARNESS.search(REQUIREMENTS.read_text())
+            match = HARNESS_PIN.search(REQUIREMENTS.read_text())
             harness = match.group(1) if match else None
     return Versions(
         inferencex_sha=head,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -12,10 +13,26 @@ from pathlib import Path
 from typing import NoReturn
 
 from infx.bench import proc, uv
-from infx.bench.env import BenchError
+from infx.bench.env import BenchError, InputError, optional
 
 PYTHON_VERSION = "3.11"
 REQUIREMENTS = Path(__file__).with_name("requirements.txt")
+HARNESS_VERSION = "AGENTX_HARNESS_VERSION"
+HARNESS_PIN = re.compile(r"^agentx-harness==(\S+)", re.MULTILINE)
+
+
+def requirements(environ: Mapping[str, str]) -> str:
+    """``requirements.txt``, with the harness at ``AGENTX_HARNESS_VERSION`` when that is set."""
+    pinned = REQUIREMENTS.read_text()
+    version = optional(HARNESS_VERSION, environ)
+    if version is None:
+        return pinned
+    if not re.fullmatch(r"[0-9]+(\.[0-9a-z]+)*", version):
+        raise InputError(f"{HARNESS_VERSION} must be a version number, got {version!r}")
+    selected, pins = HARNESS_PIN.subn(f"agentx-harness=={version}", pinned)
+    if not pins:
+        raise BenchError(f"{REQUIREMENTS} pins no agentx-harness release to replace")
+    return selected
 
 
 @dataclass(frozen=True)
@@ -79,8 +96,10 @@ def bootstrap(runtime: Runtime) -> int:
     rc = proc.call([uv_exe, "venv", "--python", PYTHON_VERSION, str(runtime.venv)], env)
     if rc:
         return rc
+    pinned = runtime.root / REQUIREMENTS.name
+    pinned.write_text(requirements(os.environ))
     install = [uv_exe, "pip", "install", "--python", str(runtime.python)]
-    install += ["--no-config", "-r", str(REQUIREMENTS)]
+    install += ["--no-config", "-r", str(pinned)]
     if proc.call(install, {**env, "UV_HTTP_TIMEOUT": "120", "UV_HTTP_RETRIES": "3"}):
         raise BenchError(
             "benchmark client dependency bootstrap failed; inspect network/package "
