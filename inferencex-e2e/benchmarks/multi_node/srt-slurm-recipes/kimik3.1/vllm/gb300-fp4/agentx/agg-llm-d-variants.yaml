@@ -6,32 +6,27 @@ base:
     model: {}
     container: {}
     frameworks:
-      vllm: "0.1.dev25380+gf4c96184b"
-
+      vllm: "0.1.dev26887+gcbadf192e.d20261208"
   dynamo:
     install: false
-
+  # The DSpark draft is read from the shared Hub cache.
   environment:
-    HF_HUB_CACHE: /hf_hub_cache
-
+    HF_HUB_CACHE: "/hf_hub_cache"
   slurm:
     time_limit: "04:00:00"
-
   health_check:
     max_attempts: 720
     interval_seconds: 10
-
   resources:
-    gpu_type: "gb300"
+    gpu_type: gb300
     gpus_per_node: 4
-
   services:
-  - name: mooncake-master
-    type: mooncake-master
-    # The first container start on a node unpacks the image and has taken over the default 120 s.
+  - name: "mooncake-master"
+    type: "mooncake-master"
+    # First-use container unpack on the infra node can exceed the default 120 s timeout.
     readiness:
       port: 8700
-      timeout_seconds: 300
+      timeout_seconds: 600
     args:
     - "--default_kv_lease_ttl=60000"
     - "--eviction_high_watermark_ratio=0.95"
@@ -41,11 +36,10 @@ base:
         metadata_server: "P2PHANDSHAKE"
         global_segment_size: "160GB"
         local_buffer_size: "4GB"
-        protocol: "rdma"
+        protocol: rdma
         device_name: "@fabric.rdma-devices"
-        mode: "embedded"
+        mode: embedded
         enable_offload: false
-
   frontend:
     type: llm-d
     enable_multiple_frontends: false
@@ -114,15 +108,12 @@ base:
         - pluginRef: kv-cache-utilization-scorer
           weight: 3
         - pluginRef: max-score-picker
-
   engine:
     type: vllm
     connector:
     dp_launch_mode: per_node
-
   roles:
     agg:
-      nodes: 2
       env:
         PYTHONHASHSEED: "42"
         VLLM_HTTP_TIMEOUT_KEEP_ALIVE: "120"
@@ -138,10 +129,8 @@ base:
         NCCL_MNNVL_ENABLE: "1"
         NCCL_NVLS_ENABLE: "1"
         VLLM_SERVER_DEV_MODE: "1"
-        VLLM_USE_V2_MODEL_RUNNER: "1"
         VLLM_USE_RUST_FRONTEND: "1"
         VLLM_MOONCAKE_LOAD_RECV_THREADS: "4"
-        # Lookups lease only the store keys a hit loads.
         VLLM_MOONCAKE_STORE_SELECTIVE_LEASE: "1"
         MC_SLICE_SIZE: "1048576"
         MC_MAX_MR_SIZE: "4294967296"
@@ -156,20 +145,20 @@ base:
         TOKENSPEED_MLA_FP16_PARTIALS: "0"
         VLLM_ENGINE_READY_TIMEOUT_S: "3600"
         VLLM_ENABLE_GEMM_RS: "0"
+        VLLM_KIMI_K3_LOW_LATENCY_DECODE: "1"
+        VLLM_SHORT_PREFILL_FIRST: "8192:0.25"
       args:
-        # DRAM offload through the Mooncake store only: no NIXL, no P/D.
-        kv-transfer-config: '{"kv_connector":"MooncakeStoreConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"load_async":true,"lookup_async":true,"enable_cross_layers_blocks":false,"enable_offload":false}}'
+        kv-transfer-config: '{"kv_connector":"MooncakeStoreConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"load_async":true,"lookup_async":true,"enable_cross_layers_blocks":false,"enable_offload":false,"enable_lookup":false}}'
         served-model-name: "moonshotai/Kimi-K3.1-Pro"
-        prefix-match-unit: 128
-        load-format: "fastsafetensors"
-        kv-cache-dtype: "fp8"
+        load-format: fastsafetensors
+        kv-cache-dtype: fp8
         attention-config: '{"indexer_kv_dtype":"mxfp4"}'
-        mamba-ssm-cache-dtype: "float32"
-        mamba-cache-dtype: "float32"
-        gpu-memory-utilization: 0.95
-        tensor-parallel-size: 8
-        decode-context-parallel-size: 8
-        dcp-comm-backend: "a2a"
+        mamba-ssm-cache-dtype: float32
+        mamba-cache-dtype: float32
+        gpu-memory-utilization: 0.9
+        tensor-parallel-size: 16
+        decode-context-parallel-size: 16
+        dcp-comm-backend: a2a
         cp-kv-cache-interleave-size: 1
         no-enable-flashinfer-autotune: true
         enable-cumem-allocator: true
@@ -179,73 +168,44 @@ base:
         enable-prefix-caching: true
         additional-config: '{"decode_backend":"latency_specialized"}'
         use-replayssm: true
-        # A lone prompt prefills in 16384-token chunks (8 of the 2048-token Mamba blocks);
-        # next to other requests each prompt's chunk stops at 4096 tokens.
         max-num-batched-tokens: 16384
         long-prefill-token-threshold: 4096
-        speculative-config: '{"model":"Inferact/Kimi-K3.1-Pro-DSpark","revision":"e4e6e6261e9f8b6d5f249f9627eb6b109d762d5f","method":"dspark","num_speculative_tokens":4,"draft_sample_method":"probabilistic","rejection_sample_method":"block"}'
-
+        speculative-config: '{"model":"Inferact/Kimi-K3.1-Pro-DSpark","revision":"e4e6e6261e9f8b6d5f249f9627eb6b109d762d5f","method":"dspark","num_speculative_tokens":7,"draft_sample_method":"probabilistic","rejection_sample_method":"block"}'
+        max-num-seqs: 1
+        max-cudagraph-capture-size: 4096
+        compilation-config: '{"cudagraph_mode":"FULL_AND_PIECEWISE","cudagraph_capture_sizes":[7,8,14,16,28,32,56,64,128,256,512,1024,2048,3072,4096]}'
+        prefix-match-unit: 768
   sbatch_directives:
     mem: "0"
     cpus-per-task: "144"
     comment: >-
       '{"OccupiedIdleGPUsJobReaper":{"exemptIdleTimeMins":"60","reason":"model_loading","description":"Very large model will
       take extra loading time."}}'
-
   srun_options:
     mem: "0"
     container-remap-root: ""
-
   telemetry:
     collector_join_timeout_seconds: 12
-
   benchmark:
     placement:
       node: head
     env:
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: "vllm:"
       AIPERF_HTTP_X_SESSION_ID_FROM_CORRELATION_ID: "true"
+      # Host DRAM offload pool: in embedded mode every GPU rank mounts a Mooncake segment of global_segment_size
+      # (Mooncake reads GB as GiB), so the pool is 16 GPUs x 160 GiB.
+      KV_OFFLOAD_DRAM_SIZE: '2560GiB'
 
 override_agg16_c1:
   roles:
     agg:
       nodes: 4
-      # Opt-in c=1 decode paths of this image (default off): published-mailbox MoE tail (PUB8),
-      # one-pass decode prep (NP1), fused drafter layers (DRF/S31), KDA/attention kernels for 8 rows.
-      env: &override_agg16_c1_env
-        K31_PUB8: "1"
-        K31_PUB8_JOIN: "1"
-        K31_PUB8_DPUSH: "1"
-        K31_PUB8_AHEAD: "16"
-        K31_NP1: "1"
-        K31_S31MK: "1"
-        K31_S31FC: "1"
-        K31_S31DG: "1"
-        K31_KDA8: "1"
-        K31_S24FM: "1"
-        K31_S24FL_HEADS: "12,6"
-        K31_S22SP: "1"
-        K31_DRF_ATTN: "1"
-        K31_DRF_ACT: "1"
-        K31_DRF_NORM: "1"
-      args: &override_agg16_c1_args
-        tensor-parallel-size: 16
-        gpu-memory-utilization: 0.90
-        decode-context-parallel-size: 16
-        speculative-config: '{"model":"Inferact/Kimi-K3.1-Pro-DSpark","revision":"e4e6e6261e9f8b6d5f249f9627eb6b109d762d5f","method":"dspark","num_speculative_tokens":7,"draft_sample_method":"probabilistic","rejection_sample_method":"block"}'
-        # The released drafter's KV block at TP16 x DCP16.
-        prefix-match-unit: 768
-        max-num-seqs: 1
-        max-cudagraph-capture-size: 2048
-        compilation-config: '{"cudagraph_mode":"FULL_AND_PIECEWISE","cudagraph_capture_sizes":[7,8,14,16,28,32,56,64,128,256,512,1024,2048]}'
 
 override_agg16_c1_eval:
   roles:
     agg:
       nodes: 4
-      env: *override_agg16_c1_env
       args:
-        <<: *override_agg16_c1_args
         reasoning-parser: kimi_k3
         tool-call-parser: kimi_k3
         enable-auto-tool-choice: true
