@@ -30,6 +30,9 @@ from .cpu_side import CpuPowerAudit, validate_cpu_leg
 # Gate thresholds (Assumed): an idle GPU's median and mean utilization both stay at or below this
 # percent. The mean catches warm-up bursts, which leave the median at zero.
 MAX_GPU_UTIL_PCT = 5.0
+# A GPU may spend at most this share of its settled samples above MAX_GPU_UTIL_PCT, so a few
+# seconds of real load cannot hide under a median of 0 and a mean below the limit.
+MAX_BUSY_SAMPLE_FRACTION = 0.05
 # The two halves of the settled span must agree this closely, relative to their mean.
 MAX_SETTLED_HALVES_DIFFERENCE = 0.03
 # Each GPU needs this share of the samples its sample interval implies over the window, and this
@@ -63,6 +66,7 @@ class IdlePowerAudit:
     per_gpu_max_sample_gap_s: dict[str, float] = field(default_factory=dict)
     per_gpu_median_util_pct: dict[str, float] = field(default_factory=dict)
     per_gpu_mean_util_pct: dict[str, float] = field(default_factory=dict)
+    per_gpu_busy_sample_fraction: dict[str, float] = field(default_factory=dict)
     settled_halves_avg_total_gpu_power_w: list[float] = field(default_factory=list)
     metrics: dict[str, float] = field(default_factory=dict)
     cpu: CpuPowerAudit | None = None
@@ -84,6 +88,7 @@ class IdlePowerAudit:
             "end_time_unix": self.end_unix,
             "settle_seconds": self.settle_seconds,
             "max_gpu_util_pct": MAX_GPU_UTIL_PCT,
+            "max_busy_sample_fraction": MAX_BUSY_SAMPLE_FRACTION,
             "max_settled_halves_difference": MAX_SETTLED_HALVES_DIFFERENCE,
             "min_sample_fraction": MIN_SAMPLE_FRACTION,
             "min_settle_seconds": MIN_SETTLE_SECONDS,
@@ -92,6 +97,7 @@ class IdlePowerAudit:
             "per_gpu_max_sample_gap_s": dict(self.per_gpu_max_sample_gap_s),
             "per_gpu_median_util_pct": dict(self.per_gpu_median_util_pct),
             "per_gpu_mean_util_pct": dict(self.per_gpu_mean_util_pct),
+            "per_gpu_busy_sample_fraction": dict(self.per_gpu_busy_sample_fraction),
             "settled_halves_avg_total_gpu_power_w": list(self.settled_halves_avg_total_gpu_power_w),
             "metrics": audit_metrics(self.metrics),
             "cpu": None if self.cpu is None else self.cpu.to_payload(),
@@ -191,7 +197,12 @@ def validate_idle_leg(
         median, mean = statistics.median(utils), statistics.fmean(utils)
         audit.per_gpu_median_util_pct[gpu.label] = median
         audit.per_gpu_mean_util_pct[gpu.label] = mean
-        if max(median, mean) > MAX_GPU_UTIL_PCT:
+        settled_utils = [
+            util for time, _, util in inside if util is not None and time >= start + settle
+        ]
+        busy = sum(util > MAX_GPU_UTIL_PCT for util in settled_utils) / max(len(settled_utils), 1)
+        audit.per_gpu_busy_sample_fraction[gpu.label] = busy
+        if max(median, mean) > MAX_GPU_UTIL_PCT or busy > MAX_BUSY_SAMPLE_FRACTION:
             audit.invalidate("idle_gpu_busy")
     if audit.reason_codes:
         return audit
