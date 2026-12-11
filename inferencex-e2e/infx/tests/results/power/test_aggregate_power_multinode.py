@@ -895,6 +895,24 @@ class TestIdleWorkerGpus:
             failure for failure in sidecar["failures"] if failure.endswith("(device identity/topology)")
         ] == ["unexpected_device (device identity/topology)"]
 
+    @pytest.mark.parametrize("probe", ["absent", None], ids=["absent", "null"])
+    def test_errored_proof_without_a_probe_parses_and_withholds_idle_gpus(self, tmp_path, probe):
+        """An AMD exporter has no probe: the producer records ``probe: null`` beside the error."""
+        proof = _proof(error="no worker GPU probe for exporter kind custom")
+        if probe != "absent":
+            proof["probe"] = probe
+        pkg = self._package(tmp_path, proof, publication_valid=False)
+        sidecar = assert_invalid(pkg, "package_recompute_invalid", prefill_gpus=4, decode_gpus=4)
+        assert "manifest_malformed" not in sidecar["reasons"]
+        assert "worker_identity_invalid (device identity/topology)" in sidecar["failures"]
+
+    def test_errored_proof_with_a_null_probe_leaves_a_fully_used_node_valid(self, tmp_path):
+        pkg = build_package(tmp_path, devices=HALF_USED)
+        proof = {**_proof(error="no worker GPU probe for exporter kind custom"), "probe": None}
+        _edit_manifest(pkg, worker_identity_proof=proof)
+        assert pkg.run(prefill_gpus=4, decode_gpus=4, require_power=True) == 0
+        assert pkg.agg()["total_gpu_energy_j"] == 168000.0
+
     @pytest.mark.parametrize("probe", ["nvidia-smi", "kfd"])
     def test_proof_naming_its_probe_excuses_idle_gpus(self, tmp_path, probe):
         pkg = self._package(tmp_path, {**_proof(), "probe": probe})
@@ -909,14 +927,24 @@ class TestIdleWorkerGpus:
             ("kfd", "serial 1"),
             ("rocm-smi", "GPU-node-p-0"),
             (7, "GPU-node-p-0"),
+            ([], "GPU-node-p-0"),
+            ("null", "GPU-node-p-0"),
         ],
-        ids=["absent_probe_non_uuid", "nvidia_smi_non_uuid", "kfd_whitespace", "unknown", "int"],
+        ids=[
+            "absent_probe_non_uuid",
+            "nvidia_smi_non_uuid",
+            "kfd_whitespace",
+            "unknown",
+            "int",
+            "unhashable",
+            "null_probe_with_workers",
+        ],
     )
     def test_malformed_proof_is_manifest_malformed(self, tmp_path, probe, uuid):
         proof = _proof()
         proof["workers"][1]["gpu_uuids"][0] = uuid
         if probe is not None:
-            proof["probe"] = probe
+            proof["probe"] = None if probe == "null" else probe
         pkg = self._package(tmp_path, proof)
         assert_invalid(pkg, "manifest_malformed", prefill_gpus=4, decode_gpus=4)
 

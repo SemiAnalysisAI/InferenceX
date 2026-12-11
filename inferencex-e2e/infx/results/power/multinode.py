@@ -299,12 +299,15 @@ def _parse_worker_identity(manifest: dict) -> WorkerIdentityProof | None:
     if raw is None:
         return None
     fields = {"captured_at_unix", "workers", "error"}
-    if not isinstance(raw, dict) or not fields <= set(raw) <= {*fields, "probe"}:
+    if not isinstance(raw, dict) or set(raw) - {"probe"} != fields:
         raise ValueError(f"worker_identity_proof has invalid fields: {raw!r}")
-    # A proof without ``probe`` predates the field and came from nvidia-smi.
-    is_identity = _PROBE_IDENTITIES.get(raw.get("probe", "nvidia-smi"))
-    if is_identity is None:
-        raise ValueError(f"worker_identity_proof probe is unknown: {raw['probe']!r}")
+    # A proof from before ``probe`` was recorded could only have run nvidia-smi; an errored
+    # or empty proof records ``probe: null``.
+    probe = raw.get("probe", "nvidia-smi" if raw["workers"] else None)
+    if probe is not None and probe not in _PROBE_IDENTITIES:
+        raise ValueError(f"worker_identity_proof probe is unknown: {probe!r}")
+    if probe is None and raw["workers"]:
+        raise ValueError("worker_identity_proof records workers without a probe")
     if not _is_positive_finite(raw["captured_at_unix"]):
         raise ValueError(f"worker_identity_proof capture time is invalid: {raw!r}")
     error = raw["error"]
@@ -329,7 +332,7 @@ def _parse_worker_identity(manifest: dict) -> WorkerIdentityProof | None:
             not isinstance(uuids, list)
             or not uuids
             or len(set(uuids)) != len(uuids)
-            or not all(map(is_identity, uuids))
+            or not all(map(_PROBE_IDENTITIES[probe], uuids))
         ):
             raise ValueError(f"worker gpu_uuids is not a list of distinct identities: {uuids!r}")
         _text(entry["step_name"], "step_name")
