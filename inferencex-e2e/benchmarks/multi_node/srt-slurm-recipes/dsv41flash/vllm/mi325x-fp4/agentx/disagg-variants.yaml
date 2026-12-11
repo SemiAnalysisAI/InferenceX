@@ -58,7 +58,7 @@ base:
         max-num-seqs: 64
         max-cudagraph-capture-size: 512
         compilation-config: '{"cudagraph_mode":"FULL_DECODE_ONLY"}'
-        kv-transfer-config: '{"kv_connector":"NixlConnector","kv_role":"kv_producer"}'
+        kv-transfer-config: '{"kv_connector":"NixlConnector","kv_role":"kv_producer","kv_connector_extra_config":{"kv_lease_duration":120}}'
       env:
         VLLM_ROCM_USE_AITER: '1'
         VLLM_ROCM_USE_AITER_MOE: '1'
@@ -95,7 +95,7 @@ base:
         monokernel: true
         max-num-inflight-kv-loads: 72
         max-async-kv-loads-per-step: 6
-        kv-transfer-config: '{"kv_connector":"NixlConnector","kv_role":"kv_consumer"}'
+        kv-transfer-config: '{"kv_connector":"NixlConnector","kv_role":"kv_consumer","kv_connector_extra_config":{"kv_lease_duration":120}}'
       env:
         VLLM_ROCM_USE_AITER: '1'
         VLLM_ROCM_USE_AITER_MOE: '1'
