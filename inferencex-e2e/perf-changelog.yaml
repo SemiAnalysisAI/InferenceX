@@ -14288,8 +14288,8 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5474
 
 - config-keys:
-    - qwen3.8next-fp8-b200-sglang-agentic-mtp
-    - qwen3.8next-fp4-mi355x-sglang-agentic-mtp
+    - glm5.3flash-fp8-gb200-sglang-agentic-mtp
+    - qwen3.8next-fp8-mi355x-sglang-agentic-mtp
   scenario-type:
     - agentic-coding
   description:
