@@ -14286,3 +14286,13 @@
   description:
     - "Run MiniMax-M3.1 Flash MI355X vLLM AGG with 2 TB and 6 TB SSD variants, and PD c56/c80."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5474
+
+- config-keys:
+    - minimaxm31flash-fp4-gb300-dynamo-sglang-agentic-dspark-agg
+    - minimaxm31flash-fp4-gb300-dynamo-sglang-agentic-dspark-disagg
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the GB300 MiniMax-M3.1-Flash Dynamo SGLang AgentX image to lmsysorg/sglang-staging:nightly-cu134-20261210-a04d0cd-arm64 and the Dynamo router to 1.9.0.dev20261207."
+    - "Aggregated: TP8 c4 on two nodes and TP4 c18, both with the NVIDIA megakernel plugin, the FlashInfer CuTe DSL FP8 GEMM backend and stream interval 20; the earlier TP4 c1, c4, c8 and c16 points are removed."
+    - "Disaggregated: DEP4 prefill workers and one DEP16 decode worker at 1P c260 and c340, 2P c590 and 4P c950, with the Mooncake linker in owned-load mode with packed page objects, prefill-complete decode allocation, late decode rank binding, the Python radix tree core and the Dynamo frontend reasoning and tool-call parsers (minimax_m3); the points differ in the prefill worker count and the KV offload DRAM total, and at the 1P points the prefill GPUs lend no HBM to the shared store and keep a 3.93M-token KV cache instead (108 GiB lent and 1.52M tokens at 2P and 4P). The earlier 3P c500, 4P c680 and 6P c900 points are removed."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5506
