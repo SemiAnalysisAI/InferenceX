@@ -93,19 +93,6 @@ override_tp4_c1:
     env:
       CONC: '1'
 
-override_tp4_c2:
-  roles:
-    agg:
-      args:
-        tensor-parallel-size: 4
-        engram-config: '{"cpu_offload":false}'
-        max-cudagraph-capture-size: 8
-        max-num-batched-tokens: 32768
-        max-num-seqs: 1
-  benchmark:
-    env:
-      CONC: '2'
-
 override_tp4_c4:
   roles:
     agg:
@@ -220,19 +207,6 @@ override_tp2_c16:
   benchmark:
     env:
       CONC: '16'
-
-override_tp2_c32:
-  roles:
-    agg:
-      args:
-        tensor-parallel-size: 2
-        engram-config: '{"cpu_offload":true}'
-        max-cudagraph-capture-size: 1024
-        max-num-batched-tokens: 8192
-        max-num-seqs: 8
-  benchmark:
-    env:
-      CONC: '32'
 
 override_dep8_c256:
   frontend:
