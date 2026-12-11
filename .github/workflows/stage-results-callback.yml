@@ -43,11 +43,13 @@ jobs:
         env:
           WEBHOOK_URL: ${{ vars.COMPUTER_VERIFY_WEBHOOK_URL }}
           WEBHOOK_TOKEN: ${{ secrets.PERPLEXITY_COMPUTER_VERIFY_WEBHOOK_TOKEN }} # zizmor: ignore[secrets-outside-env]
+          PRIVATE_INSTRUCTIONS: ${{ secrets.PERPLEXITY_COMPUTER_VERIFY_PRIVATE_INSTRUCTIONS }} # zizmor: ignore[secrets-outside-env]
           STAGING_APP_URL: ${{ vars.STAGING_APP_URL }}
           GH_TOKEN: ${{ github.token }}
           COMMENT_ID: ${{ steps.comment.outputs.comment-id }}
         run: |
-          jq -c --arg repo "$GITHUB_REPOSITORY" --arg server "$GITHUB_SERVER_URL" --arg staging "$STAGING_APP_URL" '
+          jq -c --arg repo "$GITHUB_REPOSITORY" --arg server "$GITHUB_SERVER_URL" --arg staging "$STAGING_APP_URL" \
+            --arg private "$PRIVATE_INSTRUCTIONS" '
             .client_payload as $p | {
               repository: $repo,
               pr_number: $p["pr-number"],
@@ -58,7 +60,7 @@ jobs:
               requested_by: $p["requested-by"],
               staging_site: $staging,
               chart_links: ($p["chart-links"] // [])
-            }' "$GITHUB_EVENT_PATH" |
+            } + (if $private == "" then {} else {private_instructions: $private} end)' "$GITHUB_EVENT_PATH" |
             curl -fsS --max-time 30 --retry 3 -X POST "$WEBHOOK_URL" \
               -H "X-Pplx-Automation-Webhook-Token: $WEBHOOK_TOKEN" \
               -H "x-pplx-webhook-delivery-id: $GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
