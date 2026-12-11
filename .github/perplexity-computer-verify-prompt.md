@@ -20,6 +20,10 @@ Work through the checklist and post the result as one PR comment. Check only wha
 
 Before anything else, read the PR's comments. Continue only if both exist: a comment that starts with /use {run_id} or /stage-results {run_id}, and a later comment from github-actions[bot] saying it staged run {run_id}. If either is missing, stop. Run no checks, post no comment, and end with one line saying which was missing.
 
+Then look the run up in the staging database (Inputs, source 1). If it has no benchmark_results rows, there is no staged result to verify, which is the case for workloads that are neither fixed-sequence nor agentic, such as video generation. Without the connector, an empty chart_links means the same. Stop: run no checks and post one comment with exactly this body, plain text with no header and no emoji, followed by the marker from the Comment section:
+
+`Staged run verification skipped: run [{run_id}]({run_url}) has no staged benchmark results, so there is nothing to check. This verification covers fixed-sequence and agentic runs.`
+
 ## Inputs
 
 Every check applies to every point; do not sample. Read from the fastest source that holds the evidence, in this order, and use a slower one only for what the faster one lacks. Fetch in parallel where requests are independent, and fetch each payload once: keep what you download and reuse it across checks.
