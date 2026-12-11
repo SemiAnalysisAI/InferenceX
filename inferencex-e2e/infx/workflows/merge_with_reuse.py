@@ -33,10 +33,12 @@ from typing import TYPE_CHECKING, ClassVar
 
 from infx.config import git_repository_root, project_root
 
+from .ingest_results_callback import BOT_LOGIN
 from .prepare_perf_changelog_merge import (
     canonicalize_appended_links,
     resolve_conflict_bytes,
 )
+from .stage_results_callback import STATUS_MARKER
 from .sweep_runs import (
     FULL_SWEEP_LABELS,
     artifact_names,
@@ -275,6 +277,21 @@ class GitOps:
         """Abort an in-progress merge, ignoring git errors."""
         with contextlib.suppress(gitpython.GitCommandError):
             self.repo.git.merge("--abort")
+
+
+def staging_status(pull: PullRequest, run_id: int) -> tuple[str, str] | None:
+    """Return the status and URL of the newest Actions-bot staging comment for *run_id*.
+
+    Returns None when the PR has no such comment. GitHub lists issue comments oldest first.
+    """
+    newest = None
+    for comment in pull.get_issue_comments():
+        if getattr(comment.user, "login", None) != BOT_LOGIN:
+            continue
+        marker = STATUS_MARKER.match(comment.body or "")
+        if marker and int(marker[1]) == run_id:
+            newest = (marker[2], comment.html_url)
+    return newest
 
 
 def find_eligible_run(
@@ -557,6 +574,7 @@ def merge_pr(
     head_lag_retries: int = DEFAULT_HEAD_LAG_RETRIES,
     head_lag_delay: int = DEFAULT_HEAD_LAG_DELAY,
     run_id: int | None = None,
+    skip_staging_check: bool = False,
     _git_ops: GitOps | None = None,
     _gh: Github | None = None,
 ) -> int:
@@ -564,6 +582,7 @@ def merge_pr(
 
     Returns 0 on success, non-zero on failure. *run_id* pins the sweep run to
     reuse instead of searching for one on a current PR commit.
+    *skip_staging_check* merges even when the reused run's staging failed or is running.
     ``_git_ops`` and ``_gh`` are test-injection seams.
     """
     token = _resolve_token()
@@ -594,6 +613,7 @@ def merge_pr(
             head_lag_retries=head_lag_retries,
             head_lag_delay=head_lag_delay,
             run_id=run_id,
+            skip_staging_check=skip_staging_check,
             token=token,
             gh=gh,
             git_ops=git_ops,
@@ -616,6 +636,7 @@ def _merge_pr_inner(
     head_lag_retries: int,
     head_lag_delay: int,
     run_id: int | None,
+    skip_staging_check: bool,
     token: str,
     gh: Github,
     git_ops: GitOps,
@@ -662,6 +683,21 @@ def _merge_pr_inner(
                 "with reusable result artifacts"
             )
         return die(f"PR #{pr} has no successful reusable run-sweep.yml run on a current commit")
+
+    staged = None if skip_staging_check else staging_status(pull, eligible_run)
+    if staged and staged[0] != "succeeded":
+        status, comment_url = staged
+        problem = (
+            "failed; fix the cause and stage the run again"
+            if status == "failed"
+            else "is still running; retry when it finishes, or stage the run again if that "
+            "comment never updates"
+        )
+        return die(
+            f"Staging of run {eligible_run} {problem} ({comment_url}). "
+            f"`/stage-results {eligible_run}` on PR #{pr} stages it again. Pass "
+            "--skip-staging-check only when staging broke for a reason unrelated to this PR's data."
+        )
 
     state.local_branch = f"pr-{pr}-reuse-{os.getpid()}"
     log(f"Fetching PR branch {head_branch}")
@@ -791,12 +827,17 @@ def main() -> int:
         return 1
 
     args = sys.argv[1:]
+    skip_staging_check = "--skip-staging-check" in args
+    args = [arg for arg in args if arg != "--skip-staging-check"]
     run_id: int | None = None
     if len(args) == 3 and args[1] == "--run-id" and re.fullmatch(r"\d+", args[2]):
         run_id = int(args[2])
         args = args[:1]
     if len(args) != 1 or not re.fullmatch(r"\d+", args[0]):
-        print(f"Usage: {sys.argv[0]} <pr-number> [--run-id <run-sweep-run-id>]", file=sys.stderr)
+        print(
+            f"Usage: {sys.argv[0]} <pr-number> [--run-id <run-sweep-run-id>] [--skip-staging-check]",
+            file=sys.stderr,
+        )
         return 2
     pr = int(args[0])
     repo = os.environ.get("REPO", DEFAULT_REPO)
@@ -811,6 +852,7 @@ def main() -> int:
         head_lag_retries=head_lag_retries,
         head_lag_delay=head_lag_delay,
         run_id=run_id,
+        skip_staging_check=skip_staging_check,
     )
 
 
