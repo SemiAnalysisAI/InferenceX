@@ -1206,6 +1206,17 @@ def counted(joules_per_unit, scale=1.0, since=FIRST_TS - 3600.0):
     return lambda watts, ts: repr(scale * watts * (ts - since) / joules_per_unit)
 
 
+# The GB200 c1 canary of sweep 48758946267: window bounds, and each GPU's
+# DCGM_FI_DEV_POWER_VIOLATION increase in ns over it, at 343 W mean against 1200 W limits.
+CANARY_WINDOW = (1796987033.407624, 1796990638.530439)
+CANARY_POWER_VIOLATION_NS = (1456461376.0, 1276440928.0, 1151265440.0, 2442035616.0)
+CANARY_SECONDS = CANARY_WINDOW[1] - CANARY_WINDOW[0]
+DCGM_POWER, DCGM_THERMAL = "DCGM_FI_DEV_POWER_VIOLATION", "DCGM_FI_DEV_THERMAL_VIOLATION"
+AMD_PPT = "gpu_violation_ppt_residency_accumulated"
+AMD_HBM = "gpu_violation_hbm_thermal_residency_accumulated"
+AMD_TICKS = "gpu_violation_current_accumulated_counter"
+
+
 class TestDeviceCounterAndState:
     @pytest.mark.parametrize(
         ("metric", "joules_per_unit"), [(DCGM_ENERGY, 1e-3), (AMD_ENERGY, 1e-6)]
@@ -1347,8 +1358,17 @@ class TestDeviceCounterAndState:
             "enforced_power_limit_w": {"min": 600.0, "max": 700.0},
             "power_throttled": True,
             "thermal_throttled": False,
+            "throttle_flag_share_at_least": 0.01,
             "throttle_counter_increase": {
                 "DCGM_FI_DEV_POWER_VIOLATION": 30e9,
+                "DCGM_FI_DEV_THERMAL_VIOLATION": 0.0,
+            },
+            "throttle_seconds": {
+                "DCGM_FI_DEV_POWER_VIOLATION": 30.0,
+                "DCGM_FI_DEV_THERMAL_VIOLATION": 0.0,
+            },
+            "throttle_window_share": {
+                "DCGM_FI_DEV_POWER_VIOLATION": 0.5,
                 "DCGM_FI_DEV_THERMAL_VIOLATION": 0.0,
             },
         }
@@ -1356,6 +1376,62 @@ class TestDeviceCounterAndState:
         assert state[GPU_P0]["thermal_throttled"] is None
         assert state[GPU_P1]["firmware_version"] is None
         assert state[GPU_P1]["enforced_power_limit_w"] == {"min": 700.0, "max": 700.0}
+
+    @pytest.mark.parametrize(
+        ("increases", "power_throttled", "share"),
+        [
+            *(
+                pytest.param(
+                    {DCGM_POWER: ns, DCGM_THERMAL: 0.0},
+                    False,
+                    ns * 1e-9 / CANARY_SECONDS,
+                    id=f"gb200_canary_gpu{index}",
+                )
+                for index, ns in enumerate(CANARY_POWER_VIOLATION_NS)
+            ),
+            pytest.param(
+                {DCGM_POWER: 0.02 * CANARY_SECONDS * 1e9, DCGM_THERMAL: 0.0},
+                True,
+                0.02,
+                id="dcgm_two_percent",
+            ),
+            # Read as ns, the counter would have throttled longer than the window: the unit is wrong.
+            pytest.param(
+                {DCGM_POWER: 1.5 * CANARY_SECONDS * 1e9, DCGM_THERMAL: 0.0},
+                None,
+                None,
+                id="dcgm_share_above_one",
+            ),
+            pytest.param({AMD_PPT: 30.0, AMD_HBM: 0.0, AMD_TICKS: 1000.0}, True, 0.03, id="amd_3pct"),
+            pytest.param(
+                {AMD_PPT: 5.0, AMD_HBM: 0.0, AMD_TICKS: 1000.0}, False, 0.005, id="amd_half_pct"
+            ),
+            # amd-smi counts residency in ticks of the accumulation counter; without it, no share.
+            pytest.param({AMD_PPT: 30.0, AMD_HBM: 0.0}, None, None, id="amd_without_tick_counter"),
+        ],
+    )
+    def test_a_gpu_is_flagged_throttled_only_for_a_share_of_the_window(
+        self, tmp_path, increases, power_throttled, share
+    ):
+        start, end = CANARY_WINDOW
+        gpu = "node-a/GPU-0"
+        with (tmp_path / "extra-metrics.csv").open("w", newline="") as handle:
+            writer = csv.writer(handle)
+            writer.writerow([*EXTRA_KEY_COLUMNS, *increases])
+            for seq, ts in enumerate((start - 0.5, start + 0.5, end - 0.5, end + 0.5)):
+                cells = [rise * (1 + (ts - start) / CANARY_SECONDS) for rise in increases.values()]
+                writer.writerow(["1", repr(ts), seq, "node-a", 0, "GPU-0", *map(repr, cells)])
+
+        state = gpu_device_record(
+            tmp_path, {"start_time_unix": start, "end_time_unix": end}, {gpu: 1.0}
+        )["per_gpu_device_state"][gpu]
+
+        power = next(iter(increases))
+        assert state["power_throttled"] is power_throttled
+        assert state["thermal_throttled"] is (None if share is None and power == AMD_PPT else False)
+        assert state["throttle_counter_increase"] == pytest.approx(increases)
+        assert state["throttle_window_share"][power] == (share and pytest.approx(share))
+        assert state["throttle_seconds"][power] == (share and pytest.approx(share * CANARY_SECONDS))
 
     @pytest.mark.parametrize(
         "content",

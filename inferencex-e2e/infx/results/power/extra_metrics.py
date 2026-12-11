@@ -46,7 +46,7 @@ ENERGY_COUNTERS = {
 }
 CONFIGURED_POWER_LIMITS_W = ("DCGM_FI_DEV_POWER_MGMT_LIMIT",)
 ENFORCED_POWER_LIMITS_W = ("DCGM_FI_DEV_ENFORCED_POWER_LIMIT",)
-# Counters that grow while the device throttles; only their increase is read, not their unit.
+# Counters that grow while the device throttles.
 POWER_THROTTLE_COUNTERS = (
     "DCGM_FI_DEV_POWER_VIOLATION",
     "gpu_violation_ppt_residency_accumulated",
@@ -58,6 +58,21 @@ THERMAL_THROTTLE_COUNTERS = (
     "gpu_violation_vr_thermal_residency_accumulated",
     "gpu_violation_hbm_thermal_residency_accumulated",
 )
+# DCGM counts violation time in ns: DCGM field IDs 240 and 241, from NVML's nvmlViolationTime_t
+# ("violationTime in Nanoseconds", nvml.h).
+THROTTLE_UNITS_PER_SECOND = {
+    "DCGM_FI_DEV_POWER_VIOLATION": 1e9,
+    "DCGM_FI_DEV_THERMAL_VIOLATION": 1e9,
+}
+# AMD counts each residency in ticks of this counter, with no documented tick period: amd-smi
+# takes a violation's share as the residency's increase over this counter's (amd_smi.cc,
+# amdsmi_get_violation_status).
+AMD_THROTTLE_TICKS = "gpu_violation_current_accumulated_counter"
+# A GPU is flagged throttled when a counter throttled it for at least this share of the window.
+# Assumed: throttling below 1% of the window can move the window's throughput or energy per
+# token by at most about 1%, inside the 2% the counter-energy flag tolerates. The healthy GB200
+# canary of sweep 48758946267 throttled for 0.03% to 0.07%.
+THROTTLE_FLAG_SHARE = 0.01
 DRIVER_VERSION_LABELS = ("DCGM_FI_DRIVER_VERSION", "driver_version")
 FIRMWARE_VERSION_LABELS = ("DCGM_FI_DEV_VBIOS_VERSION", "vbios_version")
 # dcgm-exporter 4.5.2 writes this as the value of a label field the device does not report.
@@ -109,11 +124,34 @@ def _counter_increase(series: Series, start: float, end: float) -> float | None:
     return _finite(_interpolate_power(span, end) - _interpolate_power(span, start))
 
 
-def _throttled(increases: list[float | None]) -> bool | None:
-    """Whether any counter grew; None when none grew and at least one is unknown, or none exist."""
-    if any(increase is not None and increase > 0 for increase in increases):
+def _throttle_time(
+    metric: str, increase: float | None, window_s: float, ticks: float | None
+) -> tuple[float | None, float | None]:
+    """How long ``metric`` throttled the GPU in the window: (seconds, share of the window).
+
+    Both None when the counter cannot be read, or when the share comes out above 1: the counter
+    then counts in a unit other than the one assumed.
+    """
+    if increase is None or window_s <= 0:
+        return None, None
+    if metric in THROTTLE_UNITS_PER_SECOND:
+        seconds = increase / THROTTLE_UNITS_PER_SECOND[metric]
+        share = seconds / window_s
+    elif ticks:
+        share = increase / ticks
+        seconds = share * window_s
+    else:
+        return None, None
+    if not math.isfinite(share) or share > 1:
+        return None, None
+    return seconds, share
+
+
+def _throttled(shares: list[float | None]) -> bool | None:
+    """Whether a counter throttled for the flag share; None when none did and one is unknown."""
+    if any(share is not None and share >= THROTTLE_FLAG_SHARE for share in shares):
         return True
-    return False if increases and None not in increases else None
+    return False if shares and None not in shares else None
 
 
 def _range(series: Series, start: float, end: float) -> dict[str, float] | None:
@@ -205,9 +243,17 @@ def _device_state(
     """One GPU's versions, power limits and throttle counters over the window."""
     increases = {
         metric: _counter_increase(_series(gpu_rows, metric), start, end)
-        for metric in (*POWER_THROTTLE_COUNTERS, *THERMAL_THROTTLE_COUNTERS)
+        for metric in (*POWER_THROTTLE_COUNTERS, *THERMAL_THROTTLE_COUNTERS, AMD_THROTTLE_TICKS)
         if metric in columns
     }
+    times = {
+        metric: _throttle_time(
+            metric, increases[metric], end - start, increases.get(AMD_THROTTLE_TICKS)
+        )
+        for metric in (*POWER_THROTTLE_COUNTERS, *THERMAL_THROTTLE_COUNTERS)
+        if metric in increases
+    }
+    shares = {metric: share for metric, (_, share) in times.items()}
     configured = _first(CONFIGURED_POWER_LIMITS_W, columns)
     enforced = _first(ENFORCED_POWER_LIMITS_W, columns)
     return {
@@ -217,12 +263,15 @@ def _device_state(
         and _range(_series(gpu_rows, configured), start, end),
         "enforced_power_limit_w": enforced and _range(_series(gpu_rows, enforced), start, end),
         "power_throttled": _throttled(
-            [increases[metric] for metric in POWER_THROTTLE_COUNTERS if metric in increases]
+            [shares[metric] for metric in POWER_THROTTLE_COUNTERS if metric in shares]
         ),
         "thermal_throttled": _throttled(
-            [increases[metric] for metric in THERMAL_THROTTLE_COUNTERS if metric in increases]
+            [shares[metric] for metric in THERMAL_THROTTLE_COUNTERS if metric in shares]
         ),
+        "throttle_flag_share_at_least": THROTTLE_FLAG_SHARE,
         "throttle_counter_increase": increases,
+        "throttle_seconds": {metric: seconds for metric, (seconds, _) in times.items()},
+        "throttle_window_share": shares,
     }
 
 
@@ -236,7 +285,9 @@ def gpu_device_record(
     ``per_gpu_counter_energy_rel_diff`` is ``(counter - integral) / integral``, and
     ``counter_energy.flagged_gpus`` lists the GPUs where it exceeds the flag fraction either
     way. ``per_gpu_device_state`` holds the driver and firmware versions, the configured and
-    enforced power limits seen in the window, and whether a throttle counter grew in it.
+    enforced power limits seen in the window, and each throttle counter's raw increase, its
+    seconds and share of the window; ``power_throttled`` and ``thermal_throttled`` are true
+    when a counter's share reaches ``THROTTLE_FLAG_SHARE``.
 
     Never raises: the record sits beside a verdict it must not be able to fail.
     """

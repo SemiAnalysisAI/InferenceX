@@ -46,6 +46,7 @@ EXPORTERS = {
         "gpu_metrics": {"power": {"metric": "gpu_power_usage", "scope": "board"}},
         "gpu_extra_metrics": [
             "gpu_energy_consumed",
+            "gpu_violation_current_accumulated_counter",
             "gpu_violation_ppt_residency_accumulated",
             "gpu_violation_hbm_thermal_residency_accumulated",
         ],
@@ -105,6 +106,7 @@ def test_the_sidecar_reads_every_extra_metric_a_dcgm_or_custom_exporter_records(
         assert record["per_gpu_counter_energy_j"] == {GPU: 3e6 if dcgm else 3e3}, kind
         state = record["per_gpu_device_state"][GPU]
         assert (state["driver_version"], state["firmware_version"]) == ("v1", "v1"), kind
+        # DCGM's 3e9 ns span the 3 s window; AMD's residency rose as far as its tick counter.
         assert (state["power_throttled"], state["thermal_throttled"]) == (True, True), kind
         limits = DCGM_LIMITS if dcgm else set()
         read = {record["counter_energy"]["metric"], *state["throttle_counter_increase"], *limits}
