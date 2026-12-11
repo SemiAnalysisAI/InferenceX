@@ -14268,3 +14268,12 @@
     - "Deviations from the recipe: 1P2D puts both decodes on one node and the prefill alone on the other, rather than a decode beside the prefill, which srtctl does not place while another node is free, so the Store's owners hold 1392 / 2000 GiB per node instead of the recipe's 1408 / 1984 GiB. The decodes run without the recipe's decode admission (pd_admission), which srtctl's ATOM backend cannot pass in the Mooncake connector config. The chat-template default thinking_mode=enabled is omitted because the checkpoint's chat template never reads thinking_mode."
     - "Draft data types: the DSpark draft weights run as shipped, MXFP8 (1x32 UE8M0 scales) attention and MLP linears with BF16 fc, Markov and confidence heads, sharing the target's embedding and LM head (ATOM fce1aa5f3 loads the draft with its own MXFP8 config, no online quantization); the draft path is the MiniMaxAI snapshot whose dspark/ files are byte-identical to the served checkpoint's. Its KV cache, in a pool of its own, is FP8 (--spec-decode-kv-cache-dtype fp8, as in the ATOM recipes) at every point, below ATOM's BF16 default beside an NVFP4 target; the draft KV-cache rule allows it, and the golden AL identity records draft_kv_cache_dtype fp8."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5414
+
+- config-keys:
+    - glm5.3flash-fp8-mi355x-tokenspeed-agentic-mtp
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add GLM-5.3-Flash FP8 TokenSpeed AgentX on MI355X with the checkpoint's native MTP head, served as it ships, on the 20261209 nightly wheels built from lightseekorg/tokenspeed@e5b38d9f80e5e134125981998cde891f23015ea9 and the digest-pinned ROCm 7.2.4 runner image. One aggregated TP4 worker (attention and MoE TP, EP1), FP8 KV, prefix caching with in-forward state checkpoints, exact all-reduce, a 1,048,576-token context, 8192-token prefill chunks and a running cap of twice the concurrency, at concurrency 1, 2, 8, 16, 24, 32, 40 and 48."
+    - "Five drafts at concurrency 1, 2 and 8, four at 16, three from 24. Mixed prefill/decode batches from concurrency 8, and a 160 GB per-rank Host L2 (640 GB) at 40 and 48. Synthetic acceptance comes from the GLM-5.3-Flash golden MTP curve with the greedy sampler; evals verify for real with the triton sampler."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5471

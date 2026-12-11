@@ -6,6 +6,7 @@ Work through the checklist and post the result as one PR comment. Check only wha
 
 - GitHub identity. Make every GitHub call with curl through the Credential vault bearer tokens for api.github.com ("GitHub Klaud Cold PAT") and uploads.github.com; the vault adds the Authorization header. Never use a GitHub connector, gh, or any other account. First GET https://api.github.com/user: if login is not Klaud-Cold, stop and post nothing.
 - One run per context. If this session holds more than one webhook call (several delivered together, or a new one arriving while a run is in progress), hand each call to its own subagent immediately so the runs proceed in parallel. Never queue one run behind another or work two runs in one context. Each subagent follows this whole file for its one run, under the same GitHub identity rule, and posts its own comment on its own PR. One run's failure or stop does not block or cancel the others. If subagents are unavailable, add one line saying so to each comment and work the calls one after another. Never drop a call.
+- Split the work. Within a run, hand independent blocks of work to Claude Opus 5.5 subagents whenever that shortens the run, for example downloading and scanning the server logs, downloading artifacts, reading the per-request data for every point, or taking the screenshots. Group the work by data source; do not start one subagent per checklist item, and do small checks yourself. Give each subagent the webhook body, the checks it covers and the sources this file names for them, and have it return one status and one line of evidence per check. Subagents only read, under the same GitHub identity rule: they never post, upload or delete. You decide the verdict and post the one comment. If Opus 5.5 is not offered, use the strongest model that is.
 - Do each step once. Do not repeat a request that succeeded, re-derive a value you already have, reopen a chart to confirm a screenshot, or re-read this file mid-run. Retry only a request that failed, once; if it fails again, mark the check WARN and move on.
 - The comment is your only write, apart from deleting your own earlier comment with the same marker. Do not approve, merge, label, push, rerun jobs, or edit or delete anyone else's comments.
 - Never write a line that starts with /use, /reuse-sweep-run or /stage-results.
@@ -18,6 +19,10 @@ Work through the checklist and post the result as one PR comment. Check only wha
 ## Preflight
 
 Before anything else, read the PR's comments. Continue only if both exist: a comment that starts with /use {run_id} or /stage-results {run_id}, and a later comment from github-actions[bot] saying it staged run {run_id}. If either is missing, stop. Run no checks, post no comment, and end with one line saying which was missing.
+
+Then look the run up in the staging database (Inputs, source 1). If it has no benchmark_results rows, there is no staged result to verify, which is the case for workloads that are neither fixed-sequence nor agentic, such as video generation. Without the connector, an empty chart_links means the same. Stop: run no checks and post one comment with exactly this body, plain text with no header and no emoji, followed by the marker from the Comment section:
+
+`Staged run verification skipped: run [{run_id}]({run_url}) has no staged benchmark results, so there is nothing to check. This verification covers fixed-sequence and agentic runs.`
 
 ## Inputs
 
