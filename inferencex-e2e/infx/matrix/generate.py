@@ -286,10 +286,13 @@ def _expand_selected_configs(
 
 
 def _scenarios(config: dict, name: str, scenario_types: Iterable[str] | None) -> list[dict]:
-    """Return the config's scenarios of type ``name``, or none when the selection leaves it out."""
+    """Return the config's scenarios of type ``name``, or none when the selection leaves it out.
+
+    A scenario type the config spells as null has no scenarios, as validation reads it.
+    """
     if scenario_types and name not in scenario_types:
         return []
-    return config["scenarios"].get(name, [])
+    return config["scenarios"].get(name) or []
 
 
 def _expand_configs(
@@ -353,7 +356,7 @@ def _expand_configs(
                 rows += agentic_rows(config, benchmark, values, runners, runner_data, root)
         # Video is opt-in: a selection that names no scenario type keeps the LLM scenarios.
         if scenario_types and "video-generation" in scenario_types:
-            for scenario in config["scenarios"].get("video-generation", []):
+            for scenario in _scenarios(config, "video-generation", scenario_types):
                 for benchmark in scenario["search-space"]:
                     values = [
                         conc

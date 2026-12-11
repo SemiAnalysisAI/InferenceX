@@ -34,7 +34,7 @@ from infx.matrix.rows import (
     recipe_node_count,
     seq_len_to_str,
 )
-from infx.matrix.validation import validate_runner_config
+from infx.matrix.validation import SingleNodeScenarios, validate_runner_config
 
 
 
@@ -3565,17 +3565,30 @@ def test_a_null_multinode_flag_generates_single_node_rows(
         (8, 1024, False), (8, 8192, False)}
 
 
-def test_a_null_fixed_sequence_scenario_fails_for_either_node_type(
-    sample_single_node_config, sample_runner_config, full_sweep_args_multi_node
+@pytest.mark.parametrize("scenario", ["fixed-seq-len", "agentic-coding", "video-generation"])
+@pytest.mark.parametrize("selected", [None, ["fixed-seq-len", "agentic-coding", "video-generation"]])
+@pytest.mark.parametrize("generate", [generate_full_sweep, generate_test_config_sweep])
+def test_a_null_scenario_generates_what_a_config_without_it_generates(
+    scenario, selected, generate, sample_single_node_config, sample_runner_config,
+    full_sweep_args_both,
 ):
-    """The fixed-seq-len list is walked before the node-type filter skips the config."""
-    config = next(iter(sample_single_node_config.values()))
-    config["scenarios"]["fixed-seq-len"] = None
-    with pytest.raises(TypeError, match="'NoneType' object is not iterable"):
-        generate_matrix(
-            generate_full_sweep, full_sweep_args_multi_node, sample_single_node_config,
-            sample_runner_config,
-        )
+    """A scenario type a config spells as null has no scenarios, as validation reads it."""
+    key, entry = next(iter(sample_single_node_config.items()))
+    entry["runner"] = "cluster:b300-nv"
+    agentic = {"gpus-per-worker": 4, "tp": 4, "kv-offloading": "none", "conc-list": [1, 4]}
+    entry["scenarios"]["agentic-coding"] = [{"search-space": [agentic]}]
+    without = copy.deepcopy(sample_single_node_config)
+    without[key]["scenarios"].pop(scenario, None)
+    entry["scenarios"][scenario] = None
+    SingleNodeScenarios.model_validate(entry["scenarios"])
+    vars(full_sweep_args_both).update(config_keys=[key], conc=None, scenario_type=selected)
+
+    rows = generate_matrix(
+        generate, full_sweep_args_both, sample_single_node_config, sample_runner_config
+    )
+
+    assert rows
+    assert rows == generate_matrix(generate, full_sweep_args_both, without, sample_runner_config)
 
 
 def test_an_eval_row_without_a_conc_is_refused():
