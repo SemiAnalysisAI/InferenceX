@@ -14290,11 +14290,10 @@
 - config-keys:
     - glm5.2-fp4-mi355x-atom-agentic-mtp-mono
     - dsv41flash-fp4-a100-vllm-agentic-dspark
-    - dsv41flash-fp4-h200-sglang-agentic-dspark
     - dsr1-fp8-h200-sglang
   scenario-type:
     - agentic-coding
     - fixed-seq-len
   description:
-    - "Rerun four aggregated keys to publish the per-query energy median and P90 from per-request cached counts (ATOM), the engine cache share (vLLM, SGLang) and all prompt tokens (fixed sequence)."
+    - "Rerun three aggregated keys to publish the per-query energy median and P90 from per-request cached counts (ATOM), the engine cache share (vLLM) and all prompt tokens (fixed sequence)."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5543
