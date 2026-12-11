@@ -1257,7 +1257,10 @@ def _validate_gpu_leg(
             power_dir,
             rows,
             labels,
-            trusted=audit.package_integrity_valid and samples_are_the_servers,
+            trusted=audit.package_integrity_valid
+            and samples_are_the_servers
+            and not het_group_failures
+            and not row_mismatch,
         )
     if (
         not audit.package_integrity_valid
@@ -1447,8 +1450,9 @@ def _idle_leg(
     """Judge the idle window the client wrote beside ``window``'s result, if it wrote one.
 
     ``labels`` names each planned GPU as the GPU leg's sidecar does. ``trusted`` is False when
-    the package fails integrity or its GPUs are not the server's. An error inside the leg
-    withholds the idle numbers as ``idle_internal_error`` and never reaches serving power.
+    the package fails integrity, its GPUs are not the server's, or its topology or het groups
+    differ from the plan. An error inside the leg withholds the idle numbers as
+    ``idle_internal_error`` and never reaches serving power.
     """
     relative = PurePosixPath(window.result_path).parent / IDLE_WINDOW_FILENAME
     try:

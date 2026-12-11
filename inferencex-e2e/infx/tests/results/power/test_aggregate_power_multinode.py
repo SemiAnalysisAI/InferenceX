@@ -1289,13 +1289,24 @@ class TestIdleWindow:
         assert _without_idle(agg) == _reference_agg(tmp_path)
 
     @pytest.mark.parametrize(
-        "run_args",
-        [{"sha": "b" * 40}, {"server_gpu_uuids": ["GPU-another-server"]}],
-        ids=["unpinned-producer", "other-server-gpus"],
+        ("het_group", "run_args"),
+        [
+            (None, {"sha": "b" * 40}),
+            (None, {"server_gpu_uuids": ["GPU-another-server"]}),
+            (None, {"prefill_gpus": 4, "decode_gpus": 2}),
+            (0, {}),
+        ],
+        ids=["unpinned-producer", "other-server-gpus", "row-topology-differs", "roles-share-het-group"],
     )
-    def test_untrusted_package_withholds_idle_with_serving_power(self, tmp_path, run_args):
+    def test_untrusted_package_withholds_idle_with_serving_power(self, tmp_path, het_group, run_args):
         pkg = idle_package(tmp_path)
         write_idle_window(pkg)
+        if het_group is not None:
+            manifest = json.loads((pkg.power_dir / "manifest.json").read_text())
+            for device in manifest["expected_devices"]:
+                for assignment in device["assignments"]:
+                    assignment["het_group"] = het_group
+            _edit_manifest(pkg, expected_devices=manifest["expected_devices"])
         assert pkg.run(**run_args) == 0
         assert pkg.agg()["power_valid"] == 0
         assert pkg.agg()["idle_power_valid"] == 0
