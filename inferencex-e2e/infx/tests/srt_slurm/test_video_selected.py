@@ -157,6 +157,22 @@ def test_sglang_recipe_binds_only_reviewed_settings(native_fragment, args, env, 
         video.prepare(write(raw), {**ENV, "FRAMEWORK": "sglang"}, root=ROOT)
 
 
+@pytest.mark.parametrize(("args", "refusal"), [
+    (["--log-requests-level", "2"], "flag --log-requests-level='2' is not a reviewed value"),
+    (["--log-requests-level", "3"], "flag --log-requests-level='3' is not a reviewed value"),
+    (["--log-requests"], "argument --log-requests is given twice"),
+])  # fmt: skip
+def test_sglang_recipe_may_log_the_seed_but_not_the_prompts(native_fragment, args, refusal):
+    raw, write = native_fragment
+    [server] = raw["services"]
+    server["args"] += ["--disable-conditioning-cache", "--log-requests", "--log-requests-level", "1"]
+    video.prepare(write(raw), {**ENV, "FRAMEWORK": "sglang"}, root=ROOT)
+
+    server["args"] += args
+    with pytest.raises(ValueError, match=re.escape(refusal)):
+        video.prepare(write(raw), {**ENV, "FRAMEWORK": "sglang"}, root=ROOT)
+
+
 def test_an_fp8_row_must_quantize_on_an_engine_that_reviewed_fp8(native_fragment):
     raw, write = native_fragment
     fp8 = {**ENV, "PRECISION": "fp8"}
