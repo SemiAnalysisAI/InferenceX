@@ -37,6 +37,10 @@ services:
       - --warmup-resolutions
       - 1344x768
       - --disable-conditioning-cache
+      # The v1.0.0 image does not log the seed by default; the work attestation compares it.
+      - --log-requests
+      - --log-requests-level
+      - "1"
       - --performance-mode
       - speed
       - --host
