@@ -183,6 +183,7 @@ InferenceX is an accelerator benchmark. Official submissions from both vLLM and 
 | KV cache (global-attention layers) | BF16 or FP8 |
 | KV cache (sliding-window layers) | BF16 only |
 | KV cache (all layers) | FP4 not allowed |
+| Attention query (Q) | BF16 only. FP8 query quantization is not allowed until the Amazon model team confirms whether production uses it |
 | Embedding | BF16 or FP32 (native FP32) |
 | LM head weights | Must match native (BF16) |
 | Router / gating weights | Must match native (BF16 gate, FP32 bias) |
@@ -193,6 +194,7 @@ InferenceX is an accelerator benchmark. Official submissions from both vLLM and 
 - EPLB: none or dynamic, static EPLB not allowed.
 - W4A4 MoE is not allowed: Amazon reports quality degradation with FP4 activations on this model in production.
 - Sliding-window KV cache stays BF16 because Amazon runs sliding-window attention in BF16 in production.
+- FP8 query quantization is not allowed until the Amazon model team confirms whether they use it in production. This covers FlashInfer Q quantization, which vLLM disables with `attention-config` `"disable_flashinfer_q_quantization": true`, and prefill query quantization, so vLLM `attention-config` `"use_prefill_query_quantization": true` is not allowed.
 - Speculative decoding: every submission uses the native Ergo DSpark drafter.
 - Golden AL: SemiAnalysis collected the curve with the standard SPEED-Bench coding collector ([#5344](https://github.com/SemiAnalysisAI/InferenceX/pull/5344), [curve](../infx/golden_al_distribution/ergo-mxfp8__dspark__ergo-dspark__probabilistic-block.yaml)).
 - Any rule may be revisited with a passing hard SOTA evals result. Passing requires public reproduction scripts and full logs.
