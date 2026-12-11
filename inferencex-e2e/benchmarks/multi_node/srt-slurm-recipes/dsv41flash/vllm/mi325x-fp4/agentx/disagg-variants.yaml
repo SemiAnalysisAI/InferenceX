@@ -71,8 +71,9 @@ base:
         # srtctl's pre-download reads HF_HOME from role env only.
         HF_HOME: /hf_hub_cache
         HF_HUB_CACHE: /hf_hub_cache/hub
-        UCX_NET_DEVICES: '@fabric.socket-ifname'
-        UCX_TLS: tcp,rocm_copy,rocm_ipc,self,sm
+        UCX_NET_DEVICES: '@fabric.rdma-device-ports'
+        # Registering over ~64 GiB of GPU memory on these bnxt_re NICs breaks HIP kernel loads (code 209).
+        UCX_IB_GPU_DIRECT_RDMA: 'no'
         PYTHONUNBUFFERED: '1'
     decode:
       nodes: 1
@@ -107,8 +108,9 @@ base:
         # srtctl's pre-download reads HF_HOME from role env only.
         HF_HOME: /hf_hub_cache
         HF_HUB_CACHE: /hf_hub_cache/hub
-        UCX_NET_DEVICES: '@fabric.socket-ifname'
-        UCX_TLS: tcp,rocm_copy,rocm_ipc,self,sm
+        UCX_NET_DEVICES: '@fabric.rdma-device-ports'
+        # Registering over ~64 GiB of GPU memory on these bnxt_re NICs breaks HIP kernel loads (code 209).
+        UCX_IB_GPU_DIRECT_RDMA: 'no'
         PYTHONUNBUFFERED: '1'
 
 override_1p1d_tp4_c128_seqs132:
