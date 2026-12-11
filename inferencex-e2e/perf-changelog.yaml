@@ -14286,3 +14286,33 @@
   description:
     - "Run MiniMax-M3.1 Flash MI355X vLLM AGG with 2 TB and 6 TB SSD variants, and PD c56/c80."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5474
+
+- config-keys:
+    - ergo-fp4-b300-vllm-agentic-dspark
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add Amazon Ergo (Amazon-FMR/Ergo, native MXFP4 routed experts) on B300 vLLM AgentX from the vLLM recipe's b300_tp8 preset with the Rust frontend, on vllm/vllm-openai:amazon-fmr-ergo (sha256:ce9a16ef7397842efaaaed5eaf41ac81a8c7eda3514bee23ebd9f8ffbe36b40b): TP8/EP8 with DeepGEMM MegaMoE at concurrency 1, 4, 8, 16, 32, 64, 128 and 256, with max-num-seqs at 2x concurrency (minimum 64) for subagent fan-out."
+    - "Every point: FP8 KV on global-attention layers with sliding-window layers kept BF16 (--kv-cache-dtype-skip-layers sliding_window), FlashInfer attention with Q quantization disabled (disable_flashinfer_q_quantization), prefix caching, 1,048,576-token context, 8192 batched tokens."
+    - "Draft data type: the Amazon-FMR/Ergo-dspark draft (revision dd6ea892) runs as shipped in BF16 with eight-token DSpark, probabilistic drafting and block verification, in a dedicated draft KV pool at the image's default draft KV dtype; throughput runs use the ergo golden AL curve from #5344."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5545
+
+- config-keys:
+    - ergo-fp4-h200-vllm-agentic-dspark
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add Amazon Ergo (Amazon-FMR/Ergo, native MXFP4 routed experts) on H200 vLLM AgentX from the vLLM recipe's h200_dep2_tp4 preset with the Rust frontend, on vllm/vllm-openai:amazon-fmr-ergo (sha256:ce9a16ef7397842efaaaed5eaf41ac81a8c7eda3514bee23ebd9f8ffbe36b40b): one 8x H200 node, DP2 x TP4 attention with EP8 experts on Marlin and all-gather / reduce-scatter dispatch, max-num-seqs per DP rank at 2x CONC split over the two ranks (16 at concurrency 1 to 16, 32 at 32, 64 at 64), behind vllm-router 0.1.17 sticky_least_loaded with AIPerf sending X-Session-ID from the correlation ID, at concurrency 1, 4, 8, 16, 32 and 64."
+    - "Precision: MXFP4 expert weights with MXFP8-rounded activations (Marlin W4A16 emulating the experts' MXFP8 QAT activations, which the pinned image forces on SM90), BF16 KV cache on every layer, FlashInfer attention with Q quantization disabled (disable_flashinfer_q_quantization), prefix caching, 1,048,576-token context."
+    - "Draft data type: the Amazon-FMR/Ergo-dspark draft (revision dd6ea892) runs as shipped in BF16 with eight-token DSpark, probabilistic drafting and block verification, in a dedicated BF16 draft KV pool; throughput runs use the ergo golden AL curve from #5344."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5546
+
+- config-keys:
+    - dsv41flash-fp4-a100-vllm-agentic-dspark
+    - dsr1-fp8-h200-sglang
+  scenario-type:
+    - agentic-coding
+    - fixed-seq-len
+  description:
+    - "Rerun two aggregated keys to publish the per-query energy median and P90 from the engine cache share (vLLM AgentX) and all prompt tokens (fixed sequence)."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5543
