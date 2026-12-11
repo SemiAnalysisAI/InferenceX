@@ -148,7 +148,7 @@ base:
         VLLM_KIMI_K3_LOW_LATENCY_DECODE: "1"
         VLLM_SHORT_PREFILL_FIRST: "8192:0.25"
       args:
-        kv-transfer-config: '{"kv_connector":"MooncakeStoreConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"load_async":true,"lookup_async":true,"enable_cross_layers_blocks":false,"enable_offload":false,"enable_lookup":false}}'
+        kv-transfer-config: '{"kv_connector":"MooncakeStoreConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"load_async":true,"lookup_async":true,"enable_cross_layers_blocks":false,"enable_offload":false}}'
         served-model-name: "moonshotai/Kimi-K3.1-Pro"
         load-format: fastsafetensors
         kv-cache-dtype: fp8
