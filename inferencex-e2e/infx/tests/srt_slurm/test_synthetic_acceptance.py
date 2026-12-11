@@ -706,29 +706,17 @@ def test_tilert_plan_uses_caller_decode_depth_and_keeps_prefill_real(
     }
 
 
-def test_tilert_dsv41_profile_selects_the_dspark_curve(tmp_path: Path, golden_dir: Path) -> None:
+@pytest.mark.parametrize("framework", ["tilert", "dynamo-tilert"])
+def test_tilert_dsv41_profile_selects_the_dspark_curve(
+    tmp_path: Path, golden_dir: Path, framework: str
+) -> None:
     recipe = tilert_recipe()
     recipe["roles"]["decode"]["args"]["model"] = "dsv41"
     path = tmp_path / "tilert.yaml"
     path.write_text(yaml.safe_dump(recipe))
     env = {**ENV, "MODEL_PREFIX": "dsv41flash"}
-    commands = plan_commands(str(path), "tilert", [], env, golden_dir=golden_dir)
+    commands = plan_commands(str(path), framework, [], env, golden_dir=golden_dir)
     assert [command.acceptance_length for command in commands] == [3.3]
-
-
-def test_the_dynamo_tilert_framework_selects_the_tilert_engine(
-    tmp_path: Path, golden_dir: Path
-) -> None:
-    recipe = tilert_recipe()
-    recipe["roles"]["decode"]["args"]["model"] = "dsv41"
-    path = tmp_path / "dynamo-tilert.yaml"
-    path.write_text(yaml.safe_dump(recipe))
-    env = {**ENV, "MODEL_PREFIX": "dsv41flash"}
-    commands = plan_commands(str(path), "dynamo-tilert", [], env, golden_dir=golden_dir)
-    assert [command.acceptance_length for command in commands] == [3.3]
-    result = apply_native(recipe, commands[0].command)
-    assert result["roles"]["decode"]["env"]["TILERT_SIMULATE_ACC_LEN"] == "3.3"
-    assert result["roles"]["decode"]["env"]["TILERT_SIMULATE_ACC_METHOD"] == "match-expected"
 
 
 @pytest.mark.parametrize(

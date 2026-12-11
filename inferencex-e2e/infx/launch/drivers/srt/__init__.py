@@ -311,7 +311,7 @@ def run_multinode(launch: Launch) -> int:
         if not request.eval_only and decision.agentx:
             require(request, "INFERENCEX_RESULTS_PYTHON")
         preflight = run.srt.preflight and not (model_paths and model and model.node_local)
-        if request.framework in config.PREFILL_IMAGE_FRAMEWORKS:
+        if request.framework in ("tilert", "dynamo-tilert"):
             require(request, "PREFILL_IMAGE")
         shared = any(match(request) for match in lane.shared_run_root)
 

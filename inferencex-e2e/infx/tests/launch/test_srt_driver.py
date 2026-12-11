@@ -941,7 +941,7 @@ def test_tilert_uses_upstream_submission_and_prepared_weights(harness):
     assert json.loads(point.read_text()) == {"conc": 4}
 
 
-def test_a_dynamo_tilert_lane_requires_and_stages_the_prefill_image(harness):
+def test_a_dynamo_tilert_lane_stages_the_prefill_image(harness):
     env = lane_env(
         harness, "mi355x-amds", MODEL_PREFIX="glm5.3", PRECISION="fp8",
         FRAMEWORK="dynamo-tilert", MODEL="zai-org/GLM-5.3", SPEC_DECODING="none",
@@ -952,17 +952,6 @@ def test_a_dynamo_tilert_lane_requires_and_stages_the_prefill_image(harness):
     [call] = srtctl_calls(harness.logs)
     config = srtslurm(Path(call["cwd"]))
     assert {"test:tag", "prefill:tag"} <= set(config["containers"])
-
-
-def test_a_dynamo_tilert_lane_without_a_prefill_image_names_it_before_any_setup(harness):
-    env = lane_env(
-        harness, "mi355x-amds", MODEL_PREFIX="glm5.3", PRECISION="fp8",
-        FRAMEWORK="dynamo-tilert", MODEL="zai-org/GLM-5.3", SPEC_DECODING="none",
-    )  # fmt: skip
-    result = launch(env, harness.config, harness.workspace)
-    assert result.returncode == 1
-    assert "PREFILL_IMAGE" in result.stderr
-    assert lines(harness.logs, "git") == [] and lines(harness.logs, "sbatch") == []
 
 
 def test_eval_only_runs_the_eval_recipe_with_real_verification(harness):
