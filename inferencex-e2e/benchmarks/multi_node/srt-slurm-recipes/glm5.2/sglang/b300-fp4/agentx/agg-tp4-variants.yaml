@@ -94,8 +94,8 @@ base:
       # Warmup can leave bytes unacknowledged past AIPerf's 30 s default.
       AIPERF_HTTP_TCP_USER_TIMEOUT: '900000'
       AGENTIC_WARMUP_GRACE_PERIOD: '1800'
-      # HiCache host pool: 270 GB per rank x 4 ranks.
-      KV_OFFLOAD_DRAM_SIZE: '1080GB'
+      # Allocated host pools per rank: 270.00 GB KV + 17.23 GB DSA indexer; four ranks.
+      KV_OFFLOAD_DRAM_SIZE: '1149GB'
   services:
     - name: etcd
       type: etcd
@@ -168,8 +168,8 @@ override_c24:
         cuda-graph-max-bs-decode: 64
   benchmark:
     env:
-      # 295 GB per rank x 4 ranks.
-      KV_OFFLOAD_DRAM_SIZE: '1180GB'
+      # Allocated host pools per rank: 295.00 GB KV + 18.83 GB DSA indexer; four ranks.
+      KV_OFFLOAD_DRAM_SIZE: '1255GB'
 
 override_c32:
   name: glm52-b300-agg-tp4-dp4attn-c32-mtp
