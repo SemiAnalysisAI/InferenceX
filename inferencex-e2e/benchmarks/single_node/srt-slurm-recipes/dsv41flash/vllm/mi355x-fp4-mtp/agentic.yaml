@@ -93,19 +93,6 @@ override_tp4_c1:
     env:
       CONC: '1'
 
-override_tp4_c2:
-  roles:
-    agg:
-      args:
-        tensor-parallel-size: 4
-        engram-config: '{"cpu_offload":false}'
-        max-cudagraph-capture-size: 8
-        max-num-batched-tokens: 32768
-        max-num-seqs: 1
-  benchmark:
-    env:
-      CONC: '2'
-
 override_tp4_c4:
   roles:
     agg:
@@ -182,32 +169,6 @@ override_tp8_c1:
     env:
       CONC: '1'
 
-override_tp2_c1:
-  roles:
-    agg:
-      args:
-        tensor-parallel-size: 2
-        engram-config: '{"cpu_offload":true}'
-        max-cudagraph-capture-size: 8
-        max-num-batched-tokens: 32768
-        max-num-seqs: 1
-  benchmark:
-    env:
-      CONC: '1'
-
-override_tp2_c2:
-  roles:
-    agg:
-      args:
-        tensor-parallel-size: 2
-        engram-config: '{"cpu_offload":true}'
-        max-cudagraph-capture-size: 8
-        max-num-batched-tokens: 32768
-        max-num-seqs: 1
-  benchmark:
-    env:
-      CONC: '2'
-
 override_tp2_c4:
   roles:
     agg:
@@ -247,123 +208,6 @@ override_tp2_c16:
     env:
       CONC: '16'
 
-override_tp2_c32:
-  roles:
-    agg:
-      args:
-        tensor-parallel-size: 2
-        engram-config: '{"cpu_offload":true}'
-        max-cudagraph-capture-size: 1024
-        max-num-batched-tokens: 8192
-        max-num-seqs: 8
-  benchmark:
-    env:
-      CONC: '32'
-
-override_tp2_c64:
-  roles:
-    agg:
-      args:
-        tensor-parallel-size: 2
-        engram-config: '{"cpu_offload":true}'
-        max-cudagraph-capture-size: 1024
-        max-num-batched-tokens: 16384
-  benchmark:
-    env:
-      CONC: '64'
-
-override_dp2_umbp_c256:
-  # Each srtctl step has its own mount namespace; a node-local host directory is
-  # the one place the UMBP server and the engine workers both see its sockets.
-  container_mounts: &umbp_host_dir
-    /dev/shm: /umbp-host
-  frontend: &dp2_router
-    type: vllm-router
-    args:
-      policy: consistent_hash
-      prometheus-host: 127.0.0.1
-      prometheus-port: 18000
-      request-timeout-secs: 14400
-      disable-retries: true
-  setup_script: vllm-router.sh
-  services: &umbp_server
-  - name: umbp-server
-    type: generic
-    start: before_workers
-    critical: true
-    preamble: mkdir -p /umbp-host/umbp
-    # The server binary ships inside the MORI package and loads its libraries from there.
-    command:
-    - bash
-    - -c
-    - P=$(python3 -c 'import mori, os; print(os.path.dirname(mori.__file__))') && LD_LIBRARY_PATH=$P:$LD_LIBRARY_PATH exec $P/umbp_standalone_server unix:///umbp-host/umbp/standalone.grpc.sock
-    env:
-      UMBP_STANDALONE_ADDRESS: unix:///umbp-host/umbp/standalone.grpc.sock
-      # 449 GB in bytes.
-      UMBP_DRAM_CAPACITY: '449000000000'
-      # The mi355x-amds host setup releases hugepages, so the pool uses 4 KiB pages.
-      UMBP_DRAM_USE_HUGEPAGES: '0'
-      UMBP_SSD_ENABLED: '0'
-      # The readiness line below is logged at INFO; the default level is WARN.
-      MORI_UMBP_LOG_LEVEL: INFO
-    readiness:
-      log:
-        pattern: '\[StandaloneServer\] listening'
-      # Faulting in a ~450 GB pool on 4 KiB pages takes several minutes.
-      timeout_seconds: 1800
-  roles:
-    agg: &dp2_umbp_agg
-      args:
-        tensor-parallel-size: 1
-        data-parallel-size: 2
-        engram-config: '{"cpu_offload":true}'
-        max-cudagraph-capture-size: 1024
-        max-num-batched-tokens: 16384
-        # The DP2 points were tuned without mono decode.
-        monokernel: null
-        prefill-schedule-interval: 11
-        # Per-tensor fp8 KV rows (vllm-project/vllm#66036) instead of the block-scaled
-        # fp8_ds_mla record; the DSpark draft layers share the same cache dtype.
-        kv-cache-dtype: fp8_e4m3
-        kv-transfer-config: '{"kv_connector":"UMBPStoreConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"mode":"standalone","endpoint":"unix:///umbp-host/umbp/standalone.grpc.sock"}}'
-  benchmark:
-    env:
-      CONC: '256'
-      KV_OFFLOADING: 'dram'
-
-override_dp2_umbp_c384:
-  container_mounts: *umbp_host_dir
-  frontend: *dp2_router
-  setup_script: vllm-router.sh
-  services: *umbp_server
-  roles:
-    agg: *dp2_umbp_agg
-  benchmark:
-    env:
-      CONC: '384'
-      KV_OFFLOADING: 'dram'
-
-override_dp2_c128:
-  frontend: *dp2_router
-  setup_script: vllm-router.sh
-  roles:
-    agg:
-      args:
-        tensor-parallel-size: 1
-        data-parallel-size: 2
-        engram-config: '{"cpu_offload":true}'
-        max-cudagraph-capture-size: 1024
-        max-num-batched-tokens: 16384
-        # The DP2 points were tuned without mono decode.
-        monokernel: null
-        prefill-schedule-interval: 11
-        # Per-tensor fp8 KV rows (vllm-project/vllm#66036) instead of the block-scaled
-        # fp8_ds_mla record; the DSpark draft layers share the same cache dtype.
-        kv-cache-dtype: fp8_e4m3
-  benchmark:
-    env:
-      CONC: '128'
-
 override_dep8_c256:
   frontend:
     type: vllm-router
@@ -373,10 +217,6 @@ override_dep8_c256:
       prometheus-port: 18000
       request-timeout-secs: 14400
       disable-retries: true
-    env:
-      # vllm-router 0.1.14 listens with a backlog of 128, which resets connections in the AgentX warm-up burst.
-      LD_PRELOAD: /opt/dsv41f/lib/listen_backlog_shim.so
-      LISTEN_BACKLOG_MIN: '4096'
   setup_script: vllm-router.sh
   roles:
     agg:
@@ -389,15 +229,19 @@ override_dep8_c256:
         engram-config: '{"cpu_offload":false,"embedding_across_dp":true}'
         max-num-seqs: 128
         max-num-batched-tokens: 32768
-        prefill-schedule-interval: 96
-        prefill-schedule-policy: delayer
-        prefill-max-wait-ms: 5000
+        # Cross-DP prefill hold (vllm-project/vllm#66927); it requires the default prefill-schedule-interval of 1.
+        enable-prefill-hold: true
+        prefill-hold-ttft-weight: 0.15
+        prefill-hold-max-wait: 1.5
         long-prefill-token-threshold: 8192
         max-cudagraph-capture-size: 1024
         # Per-tensor-scale FP8 KV cache for sparse MLA (vllm-project/vllm#66036).
         kv-cache-dtype: fp8_e4m3
-        # Every amd_kernels route on; expert_perm is the static expert placement (49 slots per rank) shipped in the image.
-        kernel-config: '{"amd_kernels":{"enabled":true,"expert_perm":"expert_plan_S49.npz"}}'
+        # Every amd_kernels route on.
+        kernel-config: '{"amd_kernels":{"enabled":true}}'
+        # Static expert placement (vllm-project/vllm#72383): 49 slots per rank on EP8 from the plan vLLM ships, never rebalanced.
+        enable-eplb: true
+        eplb-config: '{"initial_placement":"expert_plan_S49.npz","rebalance":false,"num_redundant_experts":8}'
         # Mono decode is off for the data-parallel layout.
         monokernel: null
       env:
@@ -417,10 +261,6 @@ override_dep8_c512:
       prometheus-port: 18000
       request-timeout-secs: 14400
       disable-retries: true
-    env:
-      # vllm-router 0.1.14 listens with a backlog of 128, which resets connections in the AgentX warm-up burst.
-      LD_PRELOAD: /opt/dsv41f/lib/listen_backlog_shim.so
-      LISTEN_BACKLOG_MIN: '4096'
   setup_script: vllm-router.sh
   roles:
     agg:
@@ -433,15 +273,19 @@ override_dep8_c512:
         engram-config: '{"cpu_offload":false,"embedding_across_dp":true}'
         max-num-seqs: 128
         max-num-batched-tokens: 32768
-        prefill-schedule-interval: 96
-        prefill-schedule-policy: delayer
-        prefill-max-wait-ms: 5000
+        # Cross-DP prefill hold (vllm-project/vllm#66927); it requires the default prefill-schedule-interval of 1.
+        enable-prefill-hold: true
+        prefill-hold-ttft-weight: 0.16
+        prefill-hold-max-wait: 1.0
         long-prefill-token-threshold: 8192
         max-cudagraph-capture-size: 1024
         # Per-tensor-scale FP8 KV cache for sparse MLA (vllm-project/vllm#66036).
         kv-cache-dtype: fp8_e4m3
-        # Every amd_kernels route on; expert_perm is the static expert placement (49 slots per rank) shipped in the image.
-        kernel-config: '{"amd_kernels":{"enabled":true,"expert_perm":"expert_plan_S49.npz"}}'
+        # Every amd_kernels route on.
+        kernel-config: '{"amd_kernels":{"enabled":true}}'
+        # Static expert placement (vllm-project/vllm#72383): 49 slots per rank on EP8 from the plan vLLM ships, never rebalanced.
+        enable-eplb: true
+        eplb-config: '{"initial_placement":"expert_plan_S49.npz","rebalance":false,"num_redundant_experts":8}'
         # Mono decode is off for the data-parallel layout.
         monokernel: null
       env:
@@ -461,10 +305,6 @@ override_dep8_c1024:
       prometheus-port: 18000
       request-timeout-secs: 14400
       disable-retries: true
-    env:
-      # vllm-router 0.1.14 listens with a backlog of 128, which resets connections in the AgentX warm-up burst.
-      LD_PRELOAD: /opt/dsv41f/lib/listen_backlog_shim.so
-      LISTEN_BACKLOG_MIN: '4096'
   setup_script: vllm-router.sh
   roles:
     agg:
@@ -477,15 +317,19 @@ override_dep8_c1024:
         engram-config: '{"cpu_offload":false,"embedding_across_dp":true}'
         max-num-seqs: 160
         max-num-batched-tokens: 32768
-        prefill-schedule-interval: 96
-        prefill-schedule-policy: delayer
-        prefill-max-wait-ms: 5000
+        # Cross-DP prefill hold (vllm-project/vllm#66927); it requires the default prefill-schedule-interval of 1.
+        enable-prefill-hold: true
+        prefill-hold-ttft-weight: 0.16
+        prefill-hold-max-wait: 3.0
         long-prefill-token-threshold: 8192
         max-cudagraph-capture-size: 1024
         # Per-tensor-scale FP8 KV cache for sparse MLA (vllm-project/vllm#66036).
         kv-cache-dtype: fp8_e4m3
-        # Every amd_kernels route on; expert_perm is the static expert placement (49 slots per rank) shipped in the image.
-        kernel-config: '{"amd_kernels":{"enabled":true,"expert_perm":"expert_plan_S49.npz"}}'
+        # Every amd_kernels route on.
+        kernel-config: '{"amd_kernels":{"enabled":true}}'
+        # Static expert placement (vllm-project/vllm#72383): 49 slots per rank on EP8 from the plan vLLM ships, never rebalanced.
+        enable-eplb: true
+        eplb-config: '{"initial_placement":"expert_plan_S49.npz","rebalance":false,"num_redundant_experts":8}'
         # Mono decode is off for the data-parallel layout.
         monokernel: null
       env:
@@ -495,3 +339,47 @@ override_dep8_c1024:
   benchmark:
     env:
       CONC: '1024'
+
+override_dep8_c1280:
+  frontend:
+    type: vllm-router
+    args:
+      policy: consistent_hash
+      prometheus-host: 127.0.0.1
+      prometheus-port: 18000
+      request-timeout-secs: 14400
+      disable-retries: true
+  setup_script: vllm-router.sh
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 1
+        data-parallel-size: 8
+        enable-expert-parallel: true
+        all2all-backend: mori
+        moe-backend: aiter_mega_moe
+        engram-config: '{"cpu_offload":false,"embedding_across_dp":true}'
+        max-num-seqs: 160
+        max-num-batched-tokens: 32768
+        # Cross-DP prefill hold (vllm-project/vllm#66927); it requires the default prefill-schedule-interval of 1.
+        enable-prefill-hold: true
+        prefill-hold-ttft-weight: 0.16
+        prefill-hold-max-wait: 3.0
+        long-prefill-token-threshold: 8192
+        max-cudagraph-capture-size: 1024
+        # Per-tensor-scale FP8 KV cache for sparse MLA (vllm-project/vllm#66036).
+        kv-cache-dtype: fp8_e4m3
+        # Every amd_kernels route on.
+        kernel-config: '{"amd_kernels":{"enabled":true}}'
+        # Static expert placement (vllm-project/vllm#72383): 49 slots per rank on EP8 from the plan vLLM ships, never rebalanced.
+        enable-eplb: true
+        eplb-config: '{"initial_placement":"expert_plan_S49.npz","rebalance":false,"num_redundant_experts":8}'
+        # Mono decode is off for the data-parallel layout.
+        monokernel: null
+      env:
+        MORI_SHMEM_HEAP_SIZE: 64G
+        VLLM_RPC_TIMEOUT: '600000'
+        VLLM_RANDOMIZE_DP_DUMMY_INPUTS: '1'
+  benchmark:
+    env:
+      CONC: '1280'
