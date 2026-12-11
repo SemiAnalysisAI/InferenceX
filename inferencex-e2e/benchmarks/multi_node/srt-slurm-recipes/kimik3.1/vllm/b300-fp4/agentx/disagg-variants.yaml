@@ -422,40 +422,6 @@ override_4p5d_kv98_eval:
         dyn-enable-structural-tag: true
   services: *services_evict_2pct
 
-override_2p5d_kv98:
-  benchmark:
-    env:
-      KV_OFFLOAD_DRAM_SIZE: "10640GiB"
-  roles:
-    prefill: &override_2p5d_kv98_prefill
-      <<: *override_2p3d_kv98_prefill
-      args: &override_2p5d_kv98_prefill_args
-        <<: *override_2p3d_kv98_prefill_args
-    decode: &override_2p5d_kv98_decode
-      <<: *override_2p3d_kv98_decode
-      nodes: 5
-      args: &override_2p5d_kv98_decode_args
-        <<: *override_2p3d_kv98_decode_args
-
-override_2p5d_kv98_eval:
-  roles:
-    prefill:
-      <<: *override_2p5d_kv98_prefill
-      args:
-        <<: *override_2p5d_kv98_prefill_args
-        reasoning-parser: kimi_k3
-        dyn-tool-call-parser: kimi_k3
-        dyn-reasoning-parser: kimi_k3
-        dyn-enable-structural-tag: true
-    decode:
-      <<: *override_2p5d_kv98_decode
-      args:
-        <<: *override_2p5d_kv98_decode_args
-        reasoning-parser: kimi_k3
-        dyn-tool-call-parser: kimi_k3
-        dyn-reasoning-parser: kimi_k3
-        dyn-enable-structural-tag: true
-
 override_1p5d_k5_seqs3:
   benchmark:
     env:

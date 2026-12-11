@@ -14134,6 +14134,6 @@
     - kimik3.1-fp4-b300-dynamo-vllm-agentic-dspark-mooncake-agg
   scenario-type: [agentic-coding]
   description:
-    - "Move kimik3.1-fp4-b300-dynamo-vllm-agentic-dspark-mooncake-dcp8-disagg to vllm/vllm-openai:kimi-k31-mc-f4c9618 and add concurrency 48, 56, 64 and 190 points."
+    - "Move kimik3.1-fp4-b300-dynamo-vllm-agentic-dspark-mooncake-dcp8-disagg to vllm/vllm-openai:kimi-k31-mc-f4c9618 and add concurrency 48, 56 and 64 points."
     - "Add kimik3.1-fp4-b300-dynamo-vllm-agentic-dspark-mooncake-agg with a concurrency 25 point."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX

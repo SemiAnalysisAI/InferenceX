@@ -5967,15 +5967,6 @@ kimik3.1-fp4-b300-dynamo-vllm-agentic-dspark-mooncake-dcp8-disagg:
       - spec-decoding: mtp
         kv-offloading: dram
         kv-offload-backend: { name: mooncake, version: 0.3.14 }
-        conc-list: [190]
-        srt-recipe: disagg-variants.yaml:override_2p5d_kv98
-        eval-srt-recipe: disagg-variants.yaml:override_2p5d_kv98_eval
-        power: true
-        prefill: { num-worker: 2, gpus-per-worker: 8, tp: 8, dcp-size: 8, ep: 8, dp-attn: false }
-        decode: { num-worker: 5, gpus-per-worker: 8, tp: 8, dcp-size: 8, ep: 1, dp-attn: false }
-      - spec-decoding: mtp
-        kv-offloading: dram
-        kv-offload-backend: { name: mooncake, version: 0.3.14 }
         conc-list: [64]
         srt-recipe: disagg-variants.yaml:override_1p5d_k5_seqs3
         eval-srt-recipe: disagg-variants.yaml:override_1p5d_k5_seqs3_eval
