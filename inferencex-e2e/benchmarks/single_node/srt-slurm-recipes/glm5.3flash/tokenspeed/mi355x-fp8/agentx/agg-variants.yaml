@@ -1,0 +1,218 @@
+schema: 2
+
+base:
+  name: glm5.3flash-fp8-mi355x-tokenspeed-agentic-mtp
+  identity:
+    model:
+      revision: 46a050bec13002ad29ee795c16e61cf4fa3c4a9c
+    container: {}
+    frameworks:
+      tokenspeed: 0.1.1.post20261209
+      tokenspeed-kernel: 0.1.5.post20261209
+      tokenspeed-kernel-amd: 0.1.4.post20261209
+      tokenspeed-scheduler: 0.1.58
+      tokenspeed-engine: 0.1.1.post20261209
+  resources:
+    gpu_type: mi355x
+    gpus_per_node: 8
+  observability:
+    enabled: false
+    tachometer:
+      enabled: false
+  # Weight loading, graph capture and the first kernel compilations.
+  health_check:
+    max_attempts: 720
+    interval_seconds: 10
+  frontend:
+    type: smg
+    enable_multiple_frontends: false
+    # srtctl runs SMG directly: these are the gateway settings `ts serve` applies to GLM-5.3-Flash
+    # when the engine is given the passthrough reasoning parser.
+    args:
+      reasoning-parser: passthrough
+      tool-call-parser: glm47_moe
+      policy: passthrough
+      disable-circuit-breaker: true
+      disable-retries: true
+      disable-load-monitoring: true
+      tokenizer-cache-enable-l0: true
+      tokenizer-cache-enable-l1: true
+      log-level: warn
+  engine: tokenspeed
+  setup_script: tokenspeed-nightly-rocm.sh
+  environment:
+    TOKENSPEED_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-nightly-v0.1.1.post20261209/tokenspeed-0.1.1.post20261209-py3-none-any.whl#sha256=0c4502c5dad30a1c8603bb542afdbed27b04abfcd87a6aa8d0e762121f79f765
+    TOKENSPEED_KERNEL_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-kernel-nightly-v0.1.5.post20261209-rocm72/tokenspeed_kernel-0.1.5.post20261209-cp312-cp312-manylinux_2_28_x86_64.whl#sha256=c749447d67f8ea1e01d58f010eb01f24e1a777a9d5f26a45dd4dd566fad60d73
+    TOKENSPEED_KERNEL_AMD_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-kernel-amd-nightly-v0.1.4.post20261209/tokenspeed_kernel_amd-0.1.4.post20261209-py3-none-any.whl#sha256=8aa7b2b8133f5cf20db867661812615a5b580b55b3eb5aed767da7a2cf176db3
+    TOKENSPEED_ENGINE_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-engine-v0.1.1.post20261209/tokenspeed_engine-0.1.1.post20261209-cp312-abi3-manylinux_2_28_x86_64.whl#sha256=f06ec0c59686cfd26d087236582b8c887fa2d4738ad6c3e4d7e6ab1a09926a9a
+    TOKENSPEED_SCHEDULER_VERSION: 0.1.58
+  roles:
+    agg:
+      nodes: 1
+      env:
+        GPU_MAX_HW_QUEUES: '2'
+        PYTHONNOUSERSITE: '1'
+        # hipHostMalloc takes pinned host buffers from the amdgpu GTT pool instead of
+        # registering pageable memory page by page.
+        HSA_USERPTR_FOR_PAGED_MEM: '0'
+      args:
+        served-model-name: zai-org/GLM-5.3-Flash
+        revision: 46a050bec13002ad29ee795c16e61cf4fa3c4a9c
+        trust-remote-code: true
+        # AgentX sends text only; the vision encoder is not loaded.
+        language-model-only: true
+        attn-tp-size: 4
+        data-parallel-size: 1
+        ep-size: 1
+        pipeline-parallel-size: 1
+        kv-cache-dtype: fp8
+        max-model-len: 1048576
+        chunked-prefill-size: 8192
+        max-prefill-tokens: 8192
+        gpu-memory-utilization: 0.92
+        enable-prefix-caching: true
+        # The prefill forward that crosses a prompt's last prefix-page boundary also writes the
+        # KDA recurrent state there, so a resent or extended prompt resumes from it.
+        enable-state-checkpoint-in-forward: true
+        disable-kvstore: true
+        # GLM-5.3-Flash is not grandfathered under MODELS.md's integer all-reduce policy.
+        allreduce-quantization: none
+        reasoning-parser: passthrough
+        speculative-algorithm: MTP
+        # The checkpoint's own NextN layer drafts, loaded as it ships.
+        draft-model-path-use-base: true
+        speculative-eagle-topk: 1
+        # Real verification on ROCm, which has no FlashInfer sampler. The connector selects
+        # greedy sampling and the golden acceptance length for synthetic throughput.
+        sampling-backend: triton
+        enable-metrics: true
+        metrics-host: 0.0.0.0
+  benchmark:
+    env:
+      # Warmup can leave bytes unacknowledged past AIPerf's 30 s default.
+      AIPERF_HTTP_TCP_USER_TIMEOUT: '900000'
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'tokenspeed:'
+      KV_OFFLOADING: none
+
+override_tp4_c1:
+  roles:
+    agg:
+      args:
+        # Running cap of twice the concurrency: AgentX sub-agent branches put more requests
+        # in flight than the session count.
+        max-num-seqs: 2
+        max-cudagraph-capture-size: 2
+        cudagraph-capture-sizes: [1, 2]
+        speculative-num-steps: 5
+        speculative-num-draft-tokens: 6
+  benchmark:
+    env:
+      CONC: '1'
+
+override_tp4_c2:
+  roles:
+    agg:
+      args:
+        max-num-seqs: 4
+        max-cudagraph-capture-size: 4
+        cudagraph-capture-sizes: [1, 2, 4]
+        speculative-num-steps: 5
+        speculative-num-draft-tokens: 6
+  benchmark:
+    env:
+      CONC: '2'
+
+override_tp4_c8:
+  roles:
+    agg:
+      args:
+        max-num-seqs: 16
+        max-cudagraph-capture-size: 16
+        cudagraph-capture-sizes: [1, 2, 4, 8, 12, 16]
+        speculative-num-steps: 5
+        speculative-num-draft-tokens: 6
+        # Prefill chunks share a forward with the running requests' decode step instead of
+        # stalling it for a separate prefill round.
+        enable-mixed-batch: true
+  benchmark:
+    env:
+      CONC: '8'
+
+override_tp4_c16:
+  roles:
+    agg:
+      args:
+        max-num-seqs: 32
+        max-cudagraph-capture-size: 32
+        cudagraph-capture-sizes: [1, 2, 4, 8, 12, 16, 20, 24, 28, 32]
+        speculative-num-steps: 4
+        speculative-num-draft-tokens: 5
+        enable-mixed-batch: true
+  benchmark:
+    env:
+      CONC: '16'
+
+override_tp4_c24:
+  roles:
+    agg:
+      args:
+        max-num-seqs: 48
+        max-cudagraph-capture-size: 48
+        cudagraph-capture-sizes: [1, 2, 4, 8, 12, 16, 20, 24, 28, 32, 40, 48]
+        speculative-num-steps: 3
+        speculative-num-draft-tokens: 4
+        enable-mixed-batch: true
+  benchmark:
+    env:
+      CONC: '24'
+
+override_tp4_c32:
+  roles:
+    agg:
+      args:
+        max-num-seqs: 64
+        max-cudagraph-capture-size: 64
+        cudagraph-capture-sizes: [1, 2, 4, 8, 12, 16, 20, 24, 28, 32, 40, 48, 56, 64]
+        speculative-num-steps: 3
+        speculative-num-draft-tokens: 4
+        enable-mixed-batch: true
+  benchmark:
+    env:
+      CONC: '32'
+
+override_tp4_c40:
+  roles:
+    agg:
+      args:
+        max-num-seqs: 80
+        max-cudagraph-capture-size: 80
+        cudagraph-capture-sizes: [1, 2, 4, 8, 12, 16, 20, 24, 28, 32, 40, 48, 56, 64, 80]
+        speculative-num-steps: 3
+        speculative-num-draft-tokens: 4
+        enable-mixed-batch: true
+        # Host L2 per rank: 640 GB for the TP4 worker, within its half of the node's DRAM.
+        disable-kvstore: null
+        kvstore-size: 160
+  benchmark:
+    env:
+      CONC: '40'
+      KV_OFFLOADING: dram
+      KV_OFFLOAD_DRAM_SIZE: '640GB'
+
+override_tp4_c48:
+  roles:
+    agg:
+      args:
+        max-num-seqs: 96
+        max-cudagraph-capture-size: 96
+        cudagraph-capture-sizes: [1, 2, 4, 8, 12, 16, 20, 24, 28, 32, 40, 48, 56, 64, 80, 96]
+        speculative-num-steps: 3
+        speculative-num-draft-tokens: 4
+        enable-mixed-batch: true
+        disable-kvstore: null
+        kvstore-size: 160
+  benchmark:
+    env:
+      CONC: '48'
+      KV_OFFLOADING: dram
+      KV_OFFLOAD_DRAM_SIZE: '640GB'
