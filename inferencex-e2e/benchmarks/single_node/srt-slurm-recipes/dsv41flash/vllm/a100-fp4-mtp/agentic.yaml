@@ -63,6 +63,7 @@ override_tp8_c1:
   benchmark:
     env:
       CONC: '1'
+      IDLE_WINDOW_SECONDS: '60'
 
 override_tp8_c2:
   roles:
