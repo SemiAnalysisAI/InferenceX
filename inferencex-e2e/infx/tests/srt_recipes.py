@@ -9,7 +9,9 @@ from infx.matrix.validation import VIDEO_SPEC_DIR
 from infx.srt_slurm.workload import NATIVE_TELEMETRY_BLOCK, SHARED_BLOCKS, TELEMETRY_BLOCK, VIDEO_BLOCK
 
 ROOT = Path(__file__).resolve().parents[2]
-VIDEO_MODEL = "example/video-model"
+# A model whose reviewed row adds nothing: infx.matrix.changed binds the base in a subprocess,
+# which a row patched in by a test would not reach.
+VIDEO_MODEL = "Wan-AI/Wan2.2-T2V-A14B-Diffusers"
 VIDEO_SPEC = "fixture.yaml"
 VIDEO_SET = "release-v1"
 VIDEO_IMAGE = f"example/video@sha256:{'a' * 64}"
@@ -52,14 +54,14 @@ def write_shared_blocks(project: Path) -> None:
         (project / path).write_text(text)
 
 
-def write_video_specs(repository: Path) -> None:
-    """Put the workload helper and a one-case spec serving ``VIDEO_MODEL`` beside the project."""
+def write_video_specs(repository: Path, model: str = VIDEO_MODEL) -> None:
+    """Put the workload helper and a one-case spec serving ``model`` beside the project."""
     specs = repository / VIDEO_SPEC_DIR
     specs.mkdir(parents=True, exist_ok=True)
     shutil.copy(ROOT.parent / VIDEO_SPEC_DIR / "video_spec.py", specs / "video_spec.py")
     (specs / VIDEO_SPEC).write_text(yaml.safe_dump({
         "schema_version": 1,
-        "model": {"id": VIDEO_MODEL, "revision": "a" * 40},
+        "model": {"id": model, "revision": "a" * 40},
         "generation": {"num_inference_steps": 1, "width": 16, "height": 16},
         "prompts": {"fixture": {"text": "a fixture prompt", "requires_motion": False, "requires_sound": False}},
         "sets": {VIDEO_SET: {
@@ -91,7 +93,7 @@ VIDEO_RECIPE = "video/agg-tp2.yaml"
 def video_entry(recipe: str = VIDEO_RECIPE) -> dict:
     """A master entry with one 2-GPU video point of ``VIDEO_SPEC``'s set served by ``recipe``."""
     return {
-        "image": VIDEO_IMAGE, "model": VIDEO_MODEL, "model-prefix": "h3",
+        "image": VIDEO_IMAGE, "model": VIDEO_MODEL, "model-prefix": "wan22",
         "precision": "bf16", "framework": "sglang", "runner": "cluster:fixture",
         "multinode": False, "srt-recipe-dir": "fixture",
         "scenarios": {"video-generation": [{"spec": VIDEO_SPEC, "set": VIDEO_SET, "search-space": [
