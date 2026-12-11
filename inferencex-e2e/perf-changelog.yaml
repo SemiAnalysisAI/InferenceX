@@ -14288,12 +14288,8 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5474
 
 - config-keys:
-    - dsr1-fp4-b200-sglang
-    - dsr1-fp4-b200-dynamo-sglang
-    - dsv41flash-fp4-b300-sglang-agentic-dspark-lowconc
-    - musespark-fp4-gb300-dynamo-sglang-agentic-dflash-mk-agg
-    - dsr1-fp8-mi355x-sglang-disagg
-  scenario-type: [fixed-seq-len, agentic-coding]
+    - dsv41flash-fp4-mi355x-vllm-agentic-dspark-tp8-c1
+  scenario-type: [agentic-coding]
   description:
-    - "Record a 60 s idle window before the first request on five keys across B200, B300, GB300 and MI355X."
+    - "Record a 60 s idle window before the first request on the MI355X DeepSeek-V4.1-Flash vLLM TP8 c1 AgentX key."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5544

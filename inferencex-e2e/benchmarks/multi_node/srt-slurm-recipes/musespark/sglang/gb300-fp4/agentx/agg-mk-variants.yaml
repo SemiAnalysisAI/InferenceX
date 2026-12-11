@@ -121,4 +121,3 @@ base:
       # Greedy requests, so every batch-1 decode step stays on the megakernel.
       AIPERF_EXTRA_INPUTS: '{"temperature":0}'
       AGENTIC_WARMUP_GRACE_PERIOD: "3600"
-      IDLE_WINDOW_SECONDS: "60"

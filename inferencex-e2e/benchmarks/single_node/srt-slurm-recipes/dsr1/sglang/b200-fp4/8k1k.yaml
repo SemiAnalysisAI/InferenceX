@@ -38,9 +38,6 @@ base:
       env:
         SGLANG_RADIX_FORCE_MISS: '1'
         PYTHONNOUSERSITE: '1'
-  benchmark:
-    env:
-      IDLE_WINDOW_SECONDS: '60'
 zip_override_tp4_ep1:
   roles:
     agg:
