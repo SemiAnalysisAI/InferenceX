@@ -7221,12 +7221,7 @@ dsv41flash-fp4-gb300-dynamo-tilert-agentic-dspark-dep:
   srt-recipe-dir: dsv41flash/tilert/gb300-fp4/agentx
   scenarios:
     agentic-coding:
-    # Each prefill DP rank offloads up to 170 GiB of KV on an 840 GiB tray; the decode is one
-    # TileRT DEP32 across eight trays. The two shapes the public tilert 0.2.2 release serves,
-    # 32 and 64 sequences per decode GPU at five drafts: concurrency 6000 with ten prefill
-    # workers (52 GPUs), and concurrency 8000, 8500, 9000 and 10288 with twelve (56 GPUs), each
-    # prefill worker data-parallel 2 with expert parallel over 2 GPUs. The four 64-sequence
-    # points are one shape at four concurrencies; nothing else differs.
+    # Each prefill DP rank offloads up to 170 GiB of KV on an 840 GiB tray.
     - search-space:
       - spec-decoding: "mtp"
         kv-offloading: dram
