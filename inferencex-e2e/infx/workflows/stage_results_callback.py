@@ -53,10 +53,8 @@ def chart_links(
     return result
 
 
-def report(
-    repo: str, event: dict[str, Any], token: str, server_url: str, staging_site: str
-) -> None:
-    """Post or update the PR comment for a staging callback event.
+def report(repo: str, event: dict[str, Any], token: str, server_url: str, staging_site: str) -> str:
+    """Post or update the PR comment for a staging callback event and return its id.
 
     Raises RuntimeError if the payload is malformed or from an unexpected source.
     """
@@ -112,7 +110,10 @@ def report(
             f"@{requester} staging run {run_id} failed. [Inspect the staging workflow]({app_url})."
         )
     path = f"/issues/comments/{comment_id}" if comment_id else f"/issues/{pr_number}/comments"
-    github.api(repo, path, token, method="PATCH" if comment_id else "POST", data={"body": body})
+    comment = github.api(
+        repo, path, token, method="PATCH" if comment_id else "POST", data={"body": body}
+    )
+    return str(comment["id"])
 
 
 def main() -> None:
@@ -121,13 +122,15 @@ def main() -> None:
     if not staging_site:
         raise RuntimeError("STAGING_APP_URL must be set to the app's staging site origin")
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
-    report(
+    comment_id = report(
         os.environ["GITHUB_REPOSITORY"],
         event,
         os.environ["GH_TOKEN"],
         os.environ["GITHUB_SERVER_URL"],
         staging_site,
     )
+    with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
+        output.write(f"comment-id={comment_id}\n")
 
 
 if __name__ == "__main__":
