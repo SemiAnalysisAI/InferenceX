@@ -1402,6 +1402,70 @@ def test_processor_aggregates_across_multiple_series(tmp_path: Path):
     assert agg["server_metrics"]["cache"]["gpu_cache_hit_rate"] == pytest.approx(0.3)
 
 
+def _counter(series: list[tuple[str, dict[str, str], float]]) -> dict:
+    return {
+        "type": "counter",
+        "series": [
+            {"endpoint_url": url, "labels": labels, "stats": {"total": total}}
+            for url, labels, total in series
+        ],
+    }
+
+
+# The fixture's five records hold 840 input and 275 output tokens. Each scrape counts them
+# twice: one engine scraped under two URLs, or the prompt counted on prefill and on decode.
+_ENGINE_ONLY = {"engine": "0"}
+_PREFILL, _DECODE = {"engine_type": "prefill"}, {"engine_type": "decode"}
+_DOUBLE_COUNTING_SCRAPES = {
+    "duplicated_endpoint": (
+        "vllm",
+        {
+            "vllm:prompt_tokens": _counter([
+                ("http://node-a:8000/metrics", _ENGINE_ONLY, 841.0),
+                ("http://node-a:6100/metrics", _ENGINE_ONLY, 841.0),
+            ]),
+            "vllm:generation_tokens": _counter([
+                ("http://node-a:8000/metrics", _ENGINE_ONLY, 276.0),
+                ("http://node-a:6100/metrics", _ENGINE_ONLY, 276.0),
+            ]),
+        },
+        (1682, 552),
+    ),
+    "prefill_and_decode_roles": (
+        "dynamo-sglang",
+        {
+            "sglang:prompt_tokens": _counter([
+                ("http://node-p:6100/metrics", _PREFILL, 840.0),
+                ("http://node-d:6100/metrics", _DECODE, 840.0),
+            ]),
+            "sglang:generation_tokens": _counter([
+                ("http://node-p:6100/metrics", _PREFILL, 5.0),
+                ("http://node-d:6100/metrics", _DECODE, 275.0),
+            ]),
+        },
+        (1680, 280),
+    ),
+}
+
+
+@pytest.mark.parametrize("scrape", sorted(_DOUBLE_COUNTING_SCRAPES))
+def test_client_token_totals_match_the_records_whatever_the_scrape_counts(
+    tmp_path: Path, scrape: str
+):
+    framework, metrics, engine_totals = _DOUBLE_COUNTING_SCRAPES[scrape]
+    result_dir = _write_fixture(tmp_path)
+    (result_dir / "aiperf_artifacts" / "server_metrics_export.json").write_text(
+        json.dumps({"metrics": metrics})
+    )
+
+    agg = _run_processor(result_dir, tmp_path / "out", env_overrides={"FRAMEWORK": framework})
+
+    tokens = agg["request_metrics"]["tokens"]
+    assert (tokens["input"]["total"], tokens["output_actual"]["total"]) == (840, 275)
+    server = agg["server_metrics"]["tokens"]
+    assert (server["prompt_total"], server["generation_total"]) == engine_totals
+
+
 def test_processor_surfaces_vllm_kv_offload_transfer_stats(tmp_path: Path):
     result_dir = _write_fixture(tmp_path)
     artifact = result_dir / "aiperf_artifacts"

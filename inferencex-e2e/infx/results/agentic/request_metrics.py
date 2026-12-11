@@ -49,10 +49,11 @@ def _ms_to_s(values_ms: Iterable[float]) -> list[float]:
 
 
 def _distribution(prefix: str, values: list[int]) -> dict[str, float]:
-    """Return mean, p50, p75, p90, p95 and std of integer ``values`` keyed with ``prefix``, or {} when empty."""
+    """Return total, mean, p50, p75, p90, p95 and std of integer ``values`` keyed with ``prefix``, or {} when empty."""
     if not values:
         return {}
     return {
+        f"total_{prefix}": sum(values),
         f"mean_{prefix}": statistics.mean(values),
         f"p50_{prefix}": percentile([float(v) for v in values], 50),
         f"p75_{prefix}": percentile([float(v) for v in values], 75),
