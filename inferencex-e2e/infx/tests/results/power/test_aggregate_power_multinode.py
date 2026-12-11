@@ -95,12 +95,12 @@ def _uuid(host, idx):
     return f"GPU-{host}-{idx}"
 
 
-def _rows(power_fn=None):
+def _rows(power_fn=None, devices=DEVICES):
     rows = []
     seq = 0
     ts = FIRST_TS
     while ts <= LAST_TS:
-        for host, idx, _role, _het, watts in DEVICES:
+        for host, idx, _role, _het, watts in devices:
             power = power_fn(host, idx, ts) if power_fn else watts
             rows.append([1, repr(ts), seq, host, idx, _uuid(host, idx), repr(power)])
         seq += 1
@@ -108,11 +108,15 @@ def _rows(power_fn=None):
     return rows, seq
 
 
-def build_package(tmp_path, power_fn=None, publication_valid=True, bench_extra=None) -> Package:
+def build_package(
+    tmp_path, power_fn=None, publication_valid=True, bench_extra=None, devices=DEVICES, idle=()
+) -> Package:
+    """``idle`` are (host, idx, watts) GPUs the exporter samples that no worker is planned on."""
     pkg = Package(tmp_path)
     pkg.windows_dir.mkdir(parents=True)
 
-    rows, scrapes = _rows(power_fn)
+    sampled = [*devices, *((host, idx, None, None, watts) for host, idx, watts in idle)]
+    rows, scrapes = _rows(power_fn, sampled)
     with open(pkg.power_dir / "samples.csv", "w", newline="") as handle:
         writer = csv.writer(handle)
         writer.writerow([
@@ -129,9 +133,9 @@ def build_package(tmp_path, power_fn=None, publication_valid=True, bench_extra=N
             "first_sample_time_unix": FIRST_TS,
             "last_sample_time_unix": LAST_TS,
         }
-        for host, idx, _role, _het, _w in sorted(DEVICES)
+        for host, idx, *_ in sorted(sampled)
     ]
-    gaps = {f"{host}/{_uuid(host, idx)}": 1.0 for host, idx, _r, _h, _w in sorted(DEVICES)}
+    gaps = {f"{host}/{_uuid(host, idx)}": 1.0 for host, idx, _r, _h, _w in sorted(devices)}
     manifest = {
         "schema_version": 1,
         "producer": "srt-slurm.dcgm-power",
@@ -170,7 +174,7 @@ def build_package(tmp_path, power_fn=None, publication_valid=True, bench_extra=N
                     }
                 ],
             }
-            for host, idx, role, het, _w in sorted(DEVICES)
+            for host, idx, role, het, _w in sorted(devices)
         ],
         "observed_devices": observed,
         "expected_windows": [{"benchmark_type": "sa-bench", "concurrency": 4}],
@@ -782,6 +786,120 @@ class TestTopologyGates:
             "het group None while other devices" in failure
             for failure in sidecar["failures"]
         )
+
+
+HALF_USED = tuple(
+    (host, idx, role, het, watts)
+    for host, role, het, watts in (("node-d", "decode", 1, 300.0), ("node-p", "prefill", 0, 400.0))
+    for idx in range(4)
+)
+IDLE = tuple((host, idx, 90.0) for host in ("node-d", "node-p") for idx in range(4, 8))
+
+
+def _proof(uuids=None, error=None):
+    """The producer's worker GPU identity record for the HALF_USED workers."""
+    workers = [
+        {
+            "hostname": host,
+            "assignment": {
+                "worker_role": role,
+                "worker_index": 0,
+                "worker_process": 0,
+                "het_group": het,
+            },
+            "step_name": f"{role}_0",
+            "step_id": f"12345.{het}",
+            "gpu_uuids": (uuids or {}).get(host, [_uuid(host, idx) for idx in range(4)]),
+        }
+        for host, role, het in (("node-d", "decode", 1), ("node-p", "prefill", 0))
+    ]
+    return {"captured_at_unix": 1001.0, "workers": [] if error else workers, "error": error}
+
+
+class TestIdleWorkerGpus:
+    """Four of eight GPUs per worker node; the exporter samples all eight."""
+
+    def _package(self, tmp_path, proof, *, publication_valid=True):
+        pkg = build_package(
+            tmp_path, devices=HALF_USED, idle=IDLE, publication_valid=publication_valid
+        )
+        if proof is not None:
+            _edit_manifest(pkg, worker_identity_proof=proof)
+        return pkg
+
+    def test_matching_proof_excuses_idle_gpus_and_energy_counts_workers_only(self, tmp_path):
+        pkg = self._package(tmp_path, _proof())
+        assert pkg.run(prefill_gpus=4, decode_gpus=4, require_power=True) == 0
+
+        agg = pkg.agg()
+        assert agg["power_valid"] == 1
+        assert agg["total_gpu_energy_j"] == 168000.0
+        assert agg["prefill_gpu_energy_j"] == 96000.0
+        assert agg["decode_gpu_energy_j"] == 72000.0
+        sidecar = pkg.sidecar()
+        assert sidecar["reasons"] == []
+        assert sidecar["observed_gpu_count"] == 16
+        assert sidecar["expected_gpu_count"] == 8
+        assert len(sidecar["per_gpu_energy_j"]) == 8
+
+    @pytest.mark.parametrize(
+        ("proof", "reasons"),
+        [
+            (
+                _proof({"node-p": [_uuid("node-p", idx) for idx in (0, 1, 2, 4)]}),
+                ["unexpected_device", "worker_gpu_uuid_mismatch"],
+            ),
+            (None, ["unexpected_device"]),
+            (_proof(error="probe step failed"), ["unexpected_device", "worker_identity_invalid"]),
+        ],
+        ids=["uuid_mismatch", "proof_absent", "proof_errored"],
+    )
+    def test_idle_gpus_without_a_matching_proof_withhold(self, tmp_path, proof, reasons):
+        pkg = self._package(tmp_path, proof, publication_valid=False)
+        sidecar = assert_invalid(pkg, "package_recompute_invalid", prefill_gpus=4, decode_gpus=4)
+        assert [
+            failure.removesuffix(" (device identity/topology)")
+            for failure in sidecar["failures"]
+            if failure.endswith("(device identity/topology)")
+        ] == reasons
+
+    def test_uuid_mismatch_blocks_a_fully_used_node(self, tmp_path):
+        pkg = build_package(tmp_path, devices=HALF_USED, publication_valid=False)
+        _edit_manifest(
+            pkg,
+            worker_identity_proof=_proof({"node-d": [_uuid("node-p", idx) for idx in range(4)]}),
+        )
+        sidecar = assert_invalid(pkg, "package_recompute_invalid", prefill_gpus=4, decode_gpus=4)
+        assert "worker_gpu_uuid_mismatch (device identity/topology)" in sidecar["failures"]
+
+    @pytest.mark.parametrize(
+        "proof", [None, _proof(error="probe step failed")], ids=["absent", "errored"]
+    )
+    def test_fully_used_node_needs_no_proof(self, tmp_path, proof):
+        pkg = build_package(tmp_path, devices=HALF_USED)
+        if proof is not None:
+            _edit_manifest(pkg, worker_identity_proof=proof)
+        assert pkg.run(prefill_gpus=4, decode_gpus=4, require_power=True) == 0
+        assert pkg.agg()["total_gpu_energy_j"] == 168000.0
+
+    def test_pool_node_extra_is_unexpected(self, tmp_path):
+        pool = tuple(("node-s", idx, "sim", None, 500.0) for idx in range(4))
+        pkg = build_package(
+            tmp_path, devices=pool, idle=(("node-s", 4, 90.0),), publication_valid=False
+        )
+        _edit_manifest(pkg, worker_identity_proof=_proof(error="no engine workers to probe"))
+        sidecar = assert_invalid(
+            pkg, "package_recompute_invalid", prefill_gpus=0, decode_gpus=0, service_gpus={"sim": 4}
+        )
+        assert [
+            failure for failure in sidecar["failures"] if failure.endswith("(device identity/topology)")
+        ] == ["unexpected_device (device identity/topology)"]
+
+    def test_malformed_proof_is_manifest_malformed(self, tmp_path):
+        proof = _proof()
+        proof["workers"][0]["gpu_uuids"] = ["not-a-uuid"]
+        pkg = self._package(tmp_path, proof)
+        assert_invalid(pkg, "manifest_malformed", prefill_gpus=4, decode_gpus=4)
 
 
 class TestManifestGates:
