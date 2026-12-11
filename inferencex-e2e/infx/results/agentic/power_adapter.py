@@ -15,7 +15,7 @@ from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from infx.results.agentic.request_metrics import extract_per_record_ints
+from infx.results.agentic.request_metrics import compute_cache_stats, extract_per_record_ints
 from infx.results.power import (
     ALL_POWER_METRIC_KEYS as _ALL_POWER_METRIC_KEYS,
     POWER_METRIC_SCHEMA_VERSION,
@@ -130,6 +130,10 @@ def build_power_window(
         return None, ["incomplete_token_accounting"]
     # AIPerf's name for usage.prompt_tokens_details.cached_tokens, sent only by some engines.
     cached_tokens = extract_per_record_ints(records, "usage_prompt_cache_read_tokens")
+    cached_counted = len(cached_tokens) == completed and _measures_prefix_hits(
+        sum(cached_tokens) / sum(input_tokens),
+        compute_cache_stats(aggregate)[0]["theoretical_cache_hit_rate"],
+    )
 
     return (
         {
@@ -141,7 +145,7 @@ def build_power_window(
             "total_output_tokens": sum(output_tokens),
             "input_lens": input_tokens,
             "output_lens": output_tokens,
-            **({"cached_lens": cached_tokens} if len(cached_tokens) == completed else {}),
+            **({"cached_lens": cached_tokens} if cached_counted else {}),
         },
         [],
     )
@@ -165,6 +169,15 @@ def _mapping(value: Any) -> Mapping[str, Any]:
     return value if isinstance(value, Mapping) else {}
 
 
+def _measures_prefix_hits(share: float, theoretical: Any) -> bool:
+    """Whether an engine's cached share of prompt tokens can be a prefix-hit measurement.
+
+    It is at most the trace's theoretical rate, and above 0 when the trace has reuse: an engine
+    that exports no hit counter reports 0, which measures nothing.
+    """
+    return _share(theoretical) and not (share == 0 and theoretical > 0) and share <= theoretical
+
+
 def _trusted_cached_share(aggregate: Mapping[str, Any]) -> float | None:
     """The engine's cached share of prompt tokens, or None when its counters cannot be trusted.
 
@@ -181,8 +194,7 @@ def _trusted_cached_share(aggregate: Mapping[str, Any]) -> float | None:
     if not _share(theoretical) or not _share(gpu) or not (cpu is None or _share(cpu)):
         return None
     share = gpu + (cpu or 0.0)
-    # An engine that exports no hit counter stores 0, which measures nothing on a trace with reuse.
-    if share == 0 and theoretical > 0:
+    if not _measures_prefix_hits(share, theoretical):
         return None
     engine_prompt = _mapping(server.get("tokens")).get("prompt_total")
     mean_input = _mapping(_mapping(request_metrics.get("tokens")).get("input")).get("mean")
@@ -195,7 +207,7 @@ def _trusted_cached_share(aggregate: Mapping[str, Any]) -> float | None:
         return None
     if abs(engine_prompt / client_prompt - 1) > _PROMPT_COUNTER_TOLERANCE:
         return None
-    return share if share <= theoretical else None
+    return share
 
 
 def _fail_multinode_adapter(message: str, *, fatal: bool) -> int:

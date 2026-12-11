@@ -354,17 +354,29 @@ def test_build_power_window_rejects_ambiguous_inputs(
     assert expected_reason in reasons
 
 
-@pytest.mark.parametrize(("cached", "listed"), [
-    ((90, 150), [90, 150]),
+@pytest.mark.parametrize(("cached", "theoretical", "listed"), [
+    ((90, 150), 85.0, [90, 150]),
+    ((0, 0), 0.0, [0, 0]),
     # A list missing one request would pair the counts with the wrong requests.
-    ((90, None), None),
+    ((90, None), 85.0, None),
+    # The uniform share's test: an engine that sends 0 without tracking hits measures nothing
+    # on a trace with reuse, and no engine reuses more than the trace allows.
+    ((0, 0), 60.0, None),
+    ((90, 150), 60.0, None),
+    ((90, 150), None, None),
 ])
-def test_build_power_window_lists_cached_counts_only_when_every_request_has_one(
-    tmp_path: Path, cached: tuple[int | None, int | None], listed: list[int] | None
+def test_build_power_window_lists_cached_counts_only_when_they_measure_prefix_hits(
+    tmp_path: Path,
+    cached: tuple[int | None, int | None],
+    theoretical: float | None,
+    listed: list[int] | None,
 ):
     from infx.results.agentic.power_adapter import build_power_window
 
-    result_dir = _write_artifacts(tmp_path, records=[
+    aggregate = {"start_time": "2023-11-14T22:13:21+00:00", "end_time": "2023-11-14T22:13:24+00:00"}
+    if theoretical is not None:
+        aggregate["theoretical_prefix_cache_hit"] = {"unit": "%", "avg": theoretical}
+    result_dir = _write_artifacts(tmp_path, aggregate=aggregate, records=[
         _record(start_ns=1_700_000_001_500_000_000, end_ns=1_700_000_002_000_000_000,
                 cached_tokens=cached[0]),
         _record(start_ns=1_700_000_002_500_000_000, end_ns=1_700_000_003_500_000_000,
