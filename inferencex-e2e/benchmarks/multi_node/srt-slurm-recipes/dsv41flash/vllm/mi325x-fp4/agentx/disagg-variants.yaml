@@ -72,8 +72,8 @@ base:
         HF_HOME: /hf_hub_cache
         HF_HUB_CACHE: /hf_hub_cache/hub
         UCX_NET_DEVICES: '@fabric.rdma-device-ports'
-        # Registering over ~64 GiB of GPU memory on these bnxt_re NICs breaks HIP kernel loads (code 209).
-        UCX_IB_GPU_DIRECT_RDMA: 'no'
+        # On these hosts dma-buf registration of >=128 GiB breaks HIP kernel loads; peer memory does not.
+        UCX_ROCM_COPY_DMABUF: 'no'
         PYTHONUNBUFFERED: '1'
     decode:
       nodes: 1
@@ -109,8 +109,8 @@ base:
         HF_HOME: /hf_hub_cache
         HF_HUB_CACHE: /hf_hub_cache/hub
         UCX_NET_DEVICES: '@fabric.rdma-device-ports'
-        # Registering over ~64 GiB of GPU memory on these bnxt_re NICs breaks HIP kernel loads (code 209).
-        UCX_IB_GPU_DIRECT_RDMA: 'no'
+        # On these hosts dma-buf registration of >=128 GiB breaks HIP kernel loads; peer memory does not.
+        UCX_ROCM_COPY_DMABUF: 'no'
         PYTHONUNBUFFERED: '1'
 
 override_1p1d_tp4_c128_seqs132:
