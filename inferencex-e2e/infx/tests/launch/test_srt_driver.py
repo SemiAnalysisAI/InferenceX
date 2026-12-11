@@ -941,6 +941,20 @@ def test_tilert_uses_upstream_submission_and_prepared_weights(harness):
     assert json.loads(point.read_text()) == {"conc": 4}
 
 
+def test_a_dynamo_tilert_lane_stages_its_prefill_and_decode_images(harness):
+    lane = LANE_FRAGMENT.replace("  decode:\n", '  decode:\n    container: "decode:tag"\n')
+    env = lane_env(
+        harness, "mi355x-amds", lane, MODEL_PREFIX="glm5.3", PRECISION="fp8",
+        FRAMEWORK="dynamo-tilert", MODEL="zai-org/GLM-5.3", SPEC_DECODING="none",
+        PREFILL_IMAGE="prefill:tag",
+    )  # fmt: skip
+    assert_ok(launch(env, harness.config, harness.workspace))
+
+    [call] = srtctl_calls(harness.logs)
+    config = srtslurm(Path(call["cwd"]))
+    assert {"test:tag", "prefill:tag", "decode:tag"} <= set(config["containers"])
+
+
 def test_eval_only_runs_the_eval_recipe_with_real_verification(harness):
     mirror = harness.workspace / "benchmarks/multi_node/srt-slurm-recipes/test"
     (mirror / "trtllm").mkdir(parents=True)

@@ -29,6 +29,7 @@ OUTPUT_DIR = "/logs"
 SRT_ENVIRONMENT = {"EVAL_ONLY": "false", "RUN_EVAL": "true"}
 EXEMPT_FRAMEWORKS = {
     "tilert": "TileRT rejects streaming /v1/completions and serves no metrics",
+    "dynamo-tilert": "the TileRT decode behind the Dynamo frontend still serves no metrics",
 }
 LEADER_ONLY_METRICS = (
     "srtctl gives the gate only the leader's metrics of this multi-node Dynamo vLLM "
