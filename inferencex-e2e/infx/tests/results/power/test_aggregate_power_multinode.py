@@ -110,6 +110,18 @@ def _rows(power_fn=None):
     return rows, seq
 
 
+def run_aggregated(pkg: Package, **kwargs) -> int:
+    """Run the package as one aggregated deployment of its four GPUs."""
+    manifest_path = pkg.power_dir / "manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    for device in manifest["expected_devices"]:
+        for assignment in device["assignments"]:
+            assignment["worker_role"] = "agg"
+            assignment["het_group"] = None
+    manifest_path.write_text(json.dumps(manifest, indent=2))
+    return pkg.run(prefill_gpus=0, decode_gpus=0, aggregate_gpus=4, **kwargs)
+
+
 def build_package(tmp_path, power_fn=None, publication_valid=True, bench_extra=None) -> Package:
     pkg = Package(tmp_path)
     pkg.windows_dir.mkdir(parents=True)
@@ -397,6 +409,59 @@ class TestValidPackage:
         }
         assert set(sidecar["per_gpu_energy_j"]) == set(sidecar["per_gpu_role"])
 
+    CACHED = {"input_lens": [4096] * 8, "output_lens": [512] * 8,
+              "cached_lens": [4096] * 6 + [3584, 512]}
+
+    @pytest.mark.parametrize(("lists", "aggregated", "expected"), [
+        pytest.param(CACHED, True, (5250.0, 19950.0, "per_request"), id="cached-counts"),
+        # Uniform requests split evenly: decode may count prefill's KV as cached.
+        pytest.param(CACHED, False, (10500.0, 10500.0, "total_tokens"),
+                     id="disaggregated-cached-counts-ignored"),
+        pytest.param(
+            # The fixed-sequence client lists a failed request with 0 output tokens.
+            {"input_lens": [1792] * 6 + [4096, 4096, 17920], "output_lens": [512] * 7 + [0, 512]},
+            False, (5250.0, 19950.0, "total_tokens"),
+            id="failed-request-left-out",
+        ),
+        pytest.param(
+            {"input_lens": [4096] * 8, "output_lens": [512] * 7 + [513]}, False, None,
+            id="lists-disagree-with-totals",
+        ),
+        # A cached count above its prompt drops the cached counts, not the requests.
+        pytest.param({**CACHED, "cached_lens": [4096] * 7 + [4097]}, False,
+                     (10500.0, 10500.0, "total_tokens"), id="disaggregated-cached-over-input"),
+        pytest.param({**CACHED, "cached_lens": [4096] * 7 + [4097]}, True,
+                     (10500.0, 10500.0, "total_tokens"), id="aggregated-cached-over-input"),
+        pytest.param({**CACHED, "cached_lens": ["4096"] * 8}, True,
+                     (10500.0, 10500.0, "total_tokens"), id="malformed-cached-counts-dropped"),
+        # Totals that match but overflow a float leave the row as it was, without the fields.
+        pytest.param({"input_lens": [10**305] + [4096] * 7, "output_lens": [512] * 8,
+                      "total_input_tokens": 10**305 + 4096 * 7}, False, None,
+                     id="token-counts-overflow-energy"),
+    ])  # fmt: skip
+    def test_allocates_window_energy_to_requests_by_active_tokens(
+        self, tmp_path, lists, aggregated, expected
+    ):
+        pkg = build_package(tmp_path, bench_extra=lists)
+        assert (run_aggregated(pkg) if aggregated else pkg.run()) == 0
+        agg = pkg.agg()
+        assert agg["power_valid"] == 1
+        assert agg["joules_per_successful_query"] == 10500.0
+        published = {key: value for key, value in agg.items() if key.startswith("active_token")}
+        if expected is None:
+            assert published == {}
+            return
+        p50, p90, source = expected
+        assert published == {
+            "active_token_joules_per_query_p50": p50,
+            "active_token_joules_per_query_p90": p90,
+            "active_token_request_count": 8,
+            "active_token_weight_source": source,
+        }
+        sidecar = pkg.sidecar()
+        assert sidecar["metrics"]["active_token_weight_source"] == source
+        assert not any(key.startswith("active_token") for key in sidecar["selected_window"]["metrics"])
+
     def test_role_and_deployment_power_use_their_own_gpu_counts(self, tmp_path):
         """Role means must not divide by the whole deployment's GPU count."""
 
@@ -420,20 +485,7 @@ class TestValidPackage:
 
     def test_aggregate_topology_emits_only_whole_deployment_metrics(self, tmp_path):
         pkg = build_package(tmp_path)
-        manifest_path = pkg.power_dir / "manifest.json"
-        manifest = json.loads(manifest_path.read_text())
-        for device in manifest["expected_devices"]:
-            for assignment in device["assignments"]:
-                assignment["worker_role"] = "agg"
-                assignment["het_group"] = None
-        manifest_path.write_text(json.dumps(manifest, indent=2))
-
-        assert pkg.run(
-            prefill_gpus=0,
-            decode_gpus=0,
-            aggregate_gpus=4,
-            require_power=True,
-        ) == 0
+        assert run_aggregated(pkg, require_power=True) == 0
 
         agg = pkg.agg()
         assert agg["power_valid"] == 1
