@@ -72,9 +72,16 @@ These values are recorded with each result and never block it.
 
 - Frozen-frame fraction. No calibrated threshold exists yet.
 - Reference PSNR, as [Reference PSNR](README.md#reference-psnr) describes.
-  `quality_status` stays `unjudged`. Only `h3-v2.yaml` `release-v1` has references
-  and no row runs it, so every current H3 and Wan2.2 clip stays unscored. BF16 engines and layouts already spread widely in PSNR against one
-  reference, so the score cannot gate.
+  `quality_status` stays `unjudged`. Both workloads have Diffusers references: one
+  H3 `release-v2` set for every GPU, and one Wan2.2 set each for Hopper and
+  Blackwell, the GPU families every Wan2.2 row runs on
+  ([descriptors](reference/README.md#descriptors)). On 2026-12-11 every published
+  clip is scored: 920 H3 clips at 10.08–37.06 dB and 540 Wan2.2 clips at
+  11.38–27.57 dB. The score cannot gate, because a low score does not show that an
+  engine is wrong: on 17 of the 20 Wan2.2 Hopper cases, an H200 vLLM-Omni clip and
+  an H100 SGLang clip match each other more closely than either matches the
+  reference (`watch-turntable`: 23.0 dB between them, 16.8 and 16.9 dB to the
+  reference).
 - TF32 and other settings that change how FP32 matrix multiplies compute or
   accumulate. They are not weight or activation precisions, which the precision
   tiers fix.
