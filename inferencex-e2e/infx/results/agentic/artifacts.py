@@ -11,7 +11,7 @@ from typing import Any
 _AFTER_ID_KEY = re.compile(r'[ \t\r\n]*(:[ \t\r\n]*(?:"([^"]*)")?)?')
 # srt-slurm names each worker's node log <host>_<mode>_w<index>.out; host names differ per cluster.
 _WORKER_LOG_GLOBS = ("*_prefill_w*.out", "*_decode_w*.out", "*_agg_w*.out")
-# Only the SGLang parser is checked against node logs of every cluster; other parsers keep the watchtower logs.
+# Only the SGLang parser is checked against node logs of every cluster.
 _WATCHTOWER_LOG_GLOBS = ("watchtower-*.out",)
 
 

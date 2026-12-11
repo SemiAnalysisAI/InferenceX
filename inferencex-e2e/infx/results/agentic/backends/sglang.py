@@ -178,9 +178,9 @@ class SglangBackend(ServerMetricsBackend):
     def kv_cache_pool_tokens_from_server_log(cls, server_log: str | None) -> int | None:
         """Return the KV pool tokens from max_total_num_tokens lines in ``server_log``, or None.
 
-        Only TP rank 0 logs the pool, once per PP stage, so lines tagged DP, PP or TP count
-        one pool per DP rank (no DP tag is DP rank 0). DP attention logs DP rank 0 alone, so
-        a single logged DP rank is scaled by the DP rank count.
+        Only TP rank 0 logs the pool, once per PP stage, so rank-tagged lines count one pool
+        per DP rank (no DP tag means DP rank 0). Under DP attention only DP rank 0 logs, so a
+        single logged DP rank is scaled by the DP rank count.
         """
         if not server_log:
             return None

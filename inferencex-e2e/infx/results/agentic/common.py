@@ -148,11 +148,10 @@ def sum_stat(
 ) -> float | None:
     """Sum the preferred stat over engines of ``metric_names``, or None when no series has one.
 
-    An exporter is the series of one endpoint that share all non-rank labels. Exporters whose
-    label sets (labels without rank labels and ``worker_id``) match can be nodes of one engine,
-    so the engines are the exporters of the rank position (the rank labels of one series) that
-    the most exporters export; each adds the mean of its rank copies. This assumes engines
-    sharing a label set have the same rank layout.
+    Each exporter (one endpoint's series sharing all non-rank labels) adds the mean of its rank
+    copies. Of exporters whose labels match apart from ranks and ``worker_id``, only those
+    exporting the most common rank-label set count, one per engine, assuming those engines
+    share a rank layout.
     """
     names = [metric_names] if isinstance(metric_names, str) else metric_names
     copies: defaultdict[tuple[Any, ...], list[float]] = defaultdict(list)
