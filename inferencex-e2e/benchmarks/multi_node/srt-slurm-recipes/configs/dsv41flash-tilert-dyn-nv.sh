@@ -1,8 +1,4 @@
 #!/usr/bin/env bash
-# Per-role setup for the DeepSeek-V4.1-Flash TileRT recipe with the Dynamo frontend on GB300.
-# The images carry no tilert; every role installs the pinned public release from PyPI here.
-# The Dynamo runtime is not installed here: srt-slurm pip-installs dynamo.source.wheel into
-# every container (frontend, prefill workers and decode workers) itself.
 set -eo pipefail
 
 source /infmax-workspace/benchmarks/check_env.sh
@@ -29,13 +25,14 @@ pip_retry() {
 # BOOTSTRAP_TORCH=<torch spec>: the decode container is the plain CUDA runtime image (no Python
 # stack); install Python, pip and the pinned official Torch wheel before tilert.
 if [[ "$TILERT_ROLE" == decode && -n "${BOOTSTRAP_TORCH:-}" ]]; then
+    check_env_vars TORCH_INDEX_URL
     if ! command -v python3 >/dev/null 2>&1 || ! python3 -m pip --version >/dev/null 2>&1; then
         export DEBIAN_FRONTEND=noninteractive
         apt-get update -qq
         apt-get install -y -qq --no-install-recommends python3 python3-pip python3-dev >/dev/null
     fi
     export PIP_BREAK_SYSTEM_PACKAGES=1  # the container's own Python is the serving Python
-    pip_retry install --quiet --no-cache-dir --index-url "${TORCH_INDEX_URL:-https://download.pytorch.org/whl/cu132}" "$BOOTSTRAP_TORCH"
+    pip_retry install --quiet --no-cache-dir --index-url "$TORCH_INDEX_URL" "$BOOTSTRAP_TORCH"
 fi
 
 # Every role but the frontend runs the exact wheel that was tested and signed off for this

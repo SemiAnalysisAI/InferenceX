@@ -7207,12 +7207,6 @@ dsv41flash-fp4-gb300-tilert-agentic-dspark-dep:
           ep: 32
           dp-attn: true
 
-# TileRT decode behind the Dynamo 1.7.0 kv router: the vLLM prefill workers register in-process
-# through tilert's Dynamo prefill entry (python3 -m tilert.pd_vllm.dynamo_prefill, which
-# registers the TileRT connector names with Dynamo and runs Dynamo's vLLM worker unchanged; no
-# vLLM or Dynamo file is modified) and the TileRT decode registers its front processes with the
-# frontend's etcd discovery; one public tilert release, one official vLLM image. A separate
-# dynamo-tilert curve: the tilert curve below keeps its own points, and nothing of it is rerun.
 dsv41flash-fp4-gb300-dynamo-tilert-agentic-dspark-dep:
   image: vllm/vllm-openai:cu134-nightly-aarch64-01fba62-1111d@sha256:9aa51d63c0f9e408a6a38df5aaeac2794da5de766d7398035a380bdf3d41389a
   model: deepseek-ai/DeepSeek-V4.1-Flash

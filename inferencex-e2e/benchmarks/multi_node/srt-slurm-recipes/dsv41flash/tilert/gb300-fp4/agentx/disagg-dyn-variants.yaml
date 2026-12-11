@@ -1,14 +1,5 @@
 schema: 2
 
-# The Dynamo 1.7.0 frontend in front of the TileRT P/D stack of disagg-dep-variants.yaml: a
-# separate dynamo-tilert curve on the two shapes the public tilert 0.2.2 release serves, 32
-# and 64 sequences per decode GPU at five drafts (concurrency 6000; 8000, 8500, 9000 and
-# 10288, one shape at four concurrencies). The prefill stays the official vLLM image, running as
-# in-process Dynamo workers through tilert's Dynamo prefill
-# entry (python3 -m tilert.pd_vllm.dynamo_prefill): the entry registers the TileRT connector
-# names with Dynamo's KV-connector registry and then runs Dynamo's vLLM worker unchanged, so
-# neither vLLM nor Dynamo files are modified; the TileRT decode registers its front processes
-# with the frontend instead of being routed by the TileRT router.
 base:
   name: dsv41flash-fp4-gb300-tilert-agentx-dyn
   identity:
@@ -77,9 +68,6 @@ base:
         NCCL_CUMEM_ENABLE: "1"
         NCCL_MNNVL_ENABLE: "1"
         NCCL_NVLS_ENABLE: "1"
-        # TODO: no FlashInfer autotune results are seeded for this image (the
-        # VLLM_FLASHINFER_AUTOTUNE_CACHE_DIR / AUTOTUNE_CACHE_SEED / AUTOTUNE_CONFIG_HASH keys
-        # disagg-dep-variants.yaml sets for its image); a cold start tunes them itself.
       args:
         served-model-name: "deepseek-ai/DeepSeek-V4.1-Flash"
         tokenizer-mode: deepseek_v41
@@ -151,6 +139,7 @@ base:
         # the official Torch wheel the release library is built against, then the pinned
         # serving stack; srt-slurm pip-installs ai-dynamo for the registering fronts.
         BOOTSTRAP_TORCH: "torch==2.13.0+cu132"
+        TORCH_INDEX_URL: https://download.pytorch.org/whl/cu132
         # That apt Python is externally managed (PEP 668), so pip refuses to touch it without
         # this; the worker exports it before the setup script, whose own export covers only
         # the script itself, not the ai-dynamo install that follows it in the worker shell.
@@ -284,6 +273,3 @@ override_12p1d_dep2_dep32_eb64:
   benchmark:
     env:
       KV_OFFLOAD_DRAM_SIZE: '4080GiB'  # prefill cpu_bytes_to_use: 24 DP ranks x 170 GiB
-
-# No 128-sequences point: the release's point table holds (32, 5) and (64, 5) only, and the
-# three-draft (128, 3) shape (the golden AL 2.90 one) would need a later release.

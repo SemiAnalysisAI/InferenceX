@@ -341,10 +341,12 @@ def write_lane_config(
     power: PowerDecision,
     model_paths: dict[str, str],
     frontend_image: str | None = None,
+    role_images: Sequence[str] = (),
 ) -> None:
     """Stage a multi-node job's images, create its mounts, and write its srtslurm.yaml.
 
-    ``frontend_image`` is the image of its own the recipe's frontend runs in, if any.
+    ``frontend_image`` is the image of its own the recipe's frontend runs in, if any, and
+    ``role_images`` the images its roles name.
     """
     backend, request = run.backend, run.request
     container = backend.stage_image(
@@ -361,6 +363,9 @@ def write_lane_config(
         containers[prefill_image] = backend.stage_image(prefill_image).reference
     if frontend_image and frontend_image != request.image:
         containers[frontend_image] = backend.stage_image(frontend_image).reference
+    for image in role_images:
+        if image not in containers and image != request.image:
+            containers[image] = backend.stage_image(image).reference
     if power.dcgm:
         image, reference = stage_gpu_exporter(run)
         containers["dcgm-exporter"] = reference
