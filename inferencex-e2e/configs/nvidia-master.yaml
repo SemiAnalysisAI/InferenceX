@@ -3694,6 +3694,25 @@ minimaxm31flash-fp4-h200-vllm-agentic-dspark:
       # KV per 141 GB GPU, about 1.3x MiniMax-M3 H200 (run to c14).
       - { gpus-per-worker: 8, tp: 8, kv-offloading: none, spec-decoding: mtp, conc-list: [1, 2, 4, 8, 12, 16, 20, 24], srt-recipe: agentic.yaml }
 
+ergo-fp4-h200-vllm-agentic-dspark:
+  image: vllm/vllm-openai:amazon-fmr-ergo@sha256:ce9a16ef7397842efaaaed5eaf41ac81a8c7eda3514bee23ebd9f8ffbe36b40b
+  model: Amazon-FMR/Ergo
+  model-prefix: ergo
+  runner: cluster:h200-dgxc
+  precision: fp4
+  framework: vllm
+  multinode: false
+  srt-recipe-dir: ergo/vllm/h200-fp4-mtp
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - { gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true, spec-decoding: mtp, kv-offloading: none, conc-list: [1], router: { name: vllm-router, version: "0.1.17" }, srt-recipe: 'agentic.yaml:override_dp2tp4_c1' }
+      - { gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true, spec-decoding: mtp, kv-offloading: none, conc-list: [4], router: { name: vllm-router, version: "0.1.17" }, srt-recipe: 'agentic.yaml:override_dp2tp4_c4' }
+      - { gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true, spec-decoding: mtp, kv-offloading: none, conc-list: [8], router: { name: vllm-router, version: "0.1.17" }, srt-recipe: 'agentic.yaml:override_dp2tp4_c8' }
+      - { gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true, spec-decoding: mtp, kv-offloading: none, conc-list: [16], router: { name: vllm-router, version: "0.1.17" }, srt-recipe: 'agentic.yaml:override_dp2tp4_c16' }
+      - { gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true, spec-decoding: mtp, kv-offloading: none, conc-list: [32], router: { name: vllm-router, version: "0.1.17" }, srt-recipe: 'agentic.yaml:override_dp2tp4_c32' }
+      - { gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true, spec-decoding: mtp, kv-offloading: none, conc-list: [64], router: { name: vllm-router, version: "0.1.17" }, srt-recipe: 'agentic.yaml:override_dp2tp4_c64' }
+
 # Qwen3.8-Flash-Next NVFP4 AgentX on B200 via SGLang with native NEXTN MTP.
 # TP1 matches the verified single-node recipe.
 qwen3.8next-fp4-b200-sglang-agentic-mtp:
