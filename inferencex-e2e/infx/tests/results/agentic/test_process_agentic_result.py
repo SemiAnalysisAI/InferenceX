@@ -1001,6 +1001,8 @@ def test_processor_handles_missing_server_metrics(tmp_path: Path):
     assert agg["request_metrics"]["cache"]["theoretical_cache_hit_rate"] is None
     assert server_metrics["tokens"]["prompt_total"] == 840
     assert server_metrics["tokens"]["generation_total"] == 275
+    assert agg["request_metrics"]["tokens"]["input"]["total"] == 840
+    assert agg["request_metrics"]["tokens"]["output_actual"]["total"] == 275
     assert server_metrics["tokens"]["requests_completed"] == 5
     _assert_stable_server_metrics_schema(agg)
     assert agg["server_metrics"]["present"] is False
