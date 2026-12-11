@@ -57,6 +57,7 @@ SRT_LANES: dict[tuple[str, LaunchPath], SrtLane] = {
             "dynamo-sglang",
             "dynamo-trt",
             "dynamo-vllm",
+            "llmd-sglang",
             "llmd-vllm",
             "sglang",
             "tokenspeed",
