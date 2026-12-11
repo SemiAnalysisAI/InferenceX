@@ -17,10 +17,14 @@ from power_model.base import (
 from power_model.models.advanced.components.grace_cpu import GraceCPU, GraceWorkloadProfile
 from power_model.models.advanced.components.lpddr5x import LPDDR5XMemory
 from power_model.models.advanced.profiles import (
+    BIANCA_OTHER_MODULE_POWER,
     GPU_INPUT,
     GRACE_CPU_SOCKET_INPUT,
     GRACE_SOCKET_INPUT,
 )
+
+# Module power the GPU and Grace socket meters do not see: median of 12 measured hosts.
+OTHER_MODULE_POWER_W = 39.3
 
 
 class BiancaBoard(FrozenModel):
@@ -34,14 +38,15 @@ class BiancaBoard(FrozenModel):
     workload_profile: GraceWorkloadProfile = GraceWorkloadProfile()
     provenance: Provenance = Provenance(
         profile_id="bianca-board",
-        version="2",
+        version="3",
         kind="estimated",
         source="User-specified two-GPU / one-Grace / 512 GB board inventory",
         input_boundary="Modeled GPU, CPU and memory loads downstream of the compute-tray converter",
         assumptions=(
             "GPU input includes local GPU module regulation but excludes tray DC/DC loss.",
             "One 48 V-class converter belongs to the compute tray; no per-Grace converter.",
-            "No separate board-level regulation loss is added to this selected inventory.",
+            "Other module power covers the rest of the NVML module; no further board-level "
+            "regulation loss is added.",
             "512 GB memory is one pool, not power per DIMM or SOCAMM module.",
         ),
     )
@@ -101,8 +106,13 @@ class BiancaBoard(FrozenModel):
                     ),
                 ),
                 *grace,
+                PowerComponentBreakdown(
+                    name="Other module power",
+                    power_w=OTHER_MODULE_POWER_W,
+                    provenance=BIANCA_OTHER_MODULE_POWER,
+                ),
             ),
             provenance=self.provenance,
-            # GPU and Grace heat is cold-plated; only the modeled LPDDR5X share reaches tray air.
+            # GPU, Grace and other module heat is cold-plated; only modeled LPDDR5X reaches air.
             details=(("air_heat_w", memory.power_w),),
         )
