@@ -700,14 +700,11 @@ def test_a_frontend_image_of_its_own_is_staged_like_the_main_image(harness):
         "  enable_multiple_frontends: false\n"
         '  container_image: "registry.example/router:1"\n'
     )
-    # The llm-d sidecar needs one KV transfer backend shared by both SGLang roles.
-    lane = LANE_FRAGMENT
-    for role in ("prefill", "decode"):
-        lane = lane.replace(
-            f"  {role}:\n    nodes: 1\n    workers: 1\n    gpus: 8\n    args:\n",
-            f"  {role}:\n    nodes: 1\n    workers: 1\n    gpus: 8\n    args:\n"
-            "      disaggregation-transfer-backend: nixl\n",
-        )
+    # llm-d with SGLang needs one KV transfer backend in both roles.
+    lane = LANE_FRAGMENT.replace(
+        "    args:\n", "    args:\n      disaggregation-transfer-backend: nixl\n"
+    )
+    assert lane.count("disaggregation-transfer-backend: nixl") == 2
     env = lane_env(
         harness, "gb300-nv", lane + frontend, MODEL_PREFIX="dsr1", PRECISION="fp8",
         FRAMEWORK="dynamo-sglang", MODEL="deepseek-ai/DeepSeek-R1-0528",
