@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, quote, urlsplit
 
@@ -114,7 +115,8 @@ def main() -> None:
         os.environ["GITHUB_SERVER_URL"],
         staging_site,
     )
-    actions.write_outputs(os.environ["GITHUB_OUTPUT"], {"comment-id": comment_id})
+    with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
+        output.write(f"comment-id={comment_id}\n")
 
 
 if __name__ == "__main__":
