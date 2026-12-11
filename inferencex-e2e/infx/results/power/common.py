@@ -262,10 +262,14 @@ def _completed_requests(
     if not (_token_counts(inputs) and _token_counts(outputs) and len(inputs) == len(outputs)):
         return ()
     cached = bench.get("cached_lens")
-    if cached is None:
+    # Cached counts only refine the split: a list that cannot be used, such as a decode worker
+    # counting more cached tokens than a prompt has, drops the counts, not the requests.
+    if not (
+        _token_counts(cached)
+        and len(cached) == len(inputs)
+        and all(hit <= prompt for hit, prompt in zip(cached, inputs, strict=True))
+    ):
         cached = [None] * len(inputs)
-    elif not (_token_counts(cached) and len(cached) == len(inputs)):
-        return ()
     requests = tuple(map(RequestTokens, inputs, outputs, cached))
     if len(requests) != counts["completed"]:
         requests = tuple(request for request in requests if request.output > 0)
@@ -273,9 +277,6 @@ def _completed_requests(
         len(requests) != counts["completed"]
         or sum(request.input for request in requests) != counts["total_input_tokens"]
         or sum(request.output for request in requests) != counts["total_output_tokens"]
-        or any(
-            request.cached is not None and request.cached > request.input for request in requests
-        )
     ):
         return ()
     return requests

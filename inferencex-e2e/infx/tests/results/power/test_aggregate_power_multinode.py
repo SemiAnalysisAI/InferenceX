@@ -425,6 +425,13 @@ class TestValidPackage:
             {"input_lens": [4096] * 8, "output_lens": [512] * 7 + [513]}, False, None,
             id="lists-disagree-with-totals",
         ),
+        # A cached count above its prompt drops the cached counts, not the requests.
+        pytest.param({**CACHED, "cached_lens": [4096] * 7 + [4097]}, False,
+                     (10500.0, 10500.0, "total_tokens"), id="disaggregated-cached-over-input"),
+        pytest.param({**CACHED, "cached_lens": [4096] * 7 + [4097]}, True,
+                     (10500.0, 10500.0, "total_tokens"), id="aggregated-cached-over-input"),
+        pytest.param({**CACHED, "cached_lens": ["4096"] * 8}, True,
+                     (10500.0, 10500.0, "total_tokens"), id="malformed-cached-counts-dropped"),
         # Totals that match but overflow a float leave the row as it was, without the fields.
         pytest.param({"input_lens": [10**305] + [4096] * 7, "output_lens": [512] * 8,
                       "total_input_tokens": 10**305 + 4096 * 7}, False, None,
