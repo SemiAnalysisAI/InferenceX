@@ -784,6 +784,110 @@ class TestTopologyGates:
         )
 
 
+def _sample_extra_gpu(pkg, host, idx):
+    """Add the samples an exporter reports for a GPU the manifest does not plan."""
+    _rewrite_samples(
+        pkg,
+        lambda body: body
+        + [
+            row[:3] + [host, str(idx), _uuid(host, idx), "50.0"]
+            for row in body
+            if row[3:5] == ["node-p", "0"]
+        ],
+    )
+    manifest = json.loads((pkg.power_dir / "manifest.json").read_text())
+    device = {
+        "hostname": host,
+        "gpu_index": idx,
+        "gpu_uuids": [_uuid(host, idx)],
+        "first_sample_time_unix": FIRST_TS,
+        "last_sample_time_unix": LAST_TS,
+    }
+    _edit_manifest(
+        pkg,
+        observed_devices=sorted(
+            [*manifest["observed_devices"], device],
+            key=lambda entry: (entry["hostname"], entry["gpu_index"]),
+        ),
+        sample_row_count=manifest["sample_row_count"] + manifest["scrape_count"],
+    )
+
+
+def _worker_identity(*, error=None, prefill_uuids=("GPU-node-p-0", "GPU-node-p-1")):
+    held = (
+        ("decode", "node-d", 1, ["GPU-node-d-0", "GPU-node-d-1"]),
+        ("prefill", "node-p", 0, list(prefill_uuids)),
+    )
+    return {
+        "captured_at_unix": 995.0,
+        "error": error,
+        "workers": [
+            {
+                "hostname": host,
+                "assignment": {
+                    "worker_role": role,
+                    "worker_index": 0,
+                    "worker_process": 0,
+                    "het_group": het,
+                },
+                "step_name": f"{role}_0",
+                "step_id": "12345.0",
+                "gpu_uuids": uuids,
+            }
+            for role, host, het, uuids in held
+        ],
+    }
+
+
+class TestIdleWorkerGpus:
+    def test_proven_workers_excuse_an_idle_gpu_on_their_node(self, tmp_path):
+        pkg = build_package(tmp_path)
+        _sample_extra_gpu(pkg, "node-p", 2)
+        _edit_manifest(pkg, worker_identity_proof=_worker_identity())
+        assert pkg.run(require_power=True) == 0
+
+        agg = pkg.agg()
+        assert agg["power_valid"] == 1
+        assert agg["total_gpu_energy_j"] == 84000.0
+        assert agg["avg_power_w"] == 350.0
+        assert agg["prefill_avg_power_w"] == 400.0
+        assert "node-p/GPU-node-p-2" not in pkg.sidecar()["per_gpu_energy_j"]
+
+    @pytest.mark.parametrize(
+        ("host", "idx", "proof", "reason"),
+        [
+            ("node-p", 2, None, "unexpected_device"),
+            ("node-p", 2, _worker_identity(error="probe timed out"), "worker_identity_invalid"),
+            (
+                "node-p",
+                2,
+                {**_worker_identity(), "workers": _worker_identity()["workers"][:1]},
+                "worker_identity_invalid",
+            ),
+            ("node-x", 0, _worker_identity(), "unexpected_device"),
+        ],
+        ids=["no_probe", "probe_failed", "worker_not_probed", "node_without_a_worker"],
+    )
+    def test_unproven_extra_gpu_withholds(self, tmp_path, host, idx, proof, reason):
+        pkg = build_package(tmp_path)
+        _sample_extra_gpu(pkg, host, idx)
+        _edit_manifest(pkg, worker_identity_proof=proof)
+        sidecar = assert_invalid(pkg, "package_recompute_invalid")
+        assert any(reason in failure for failure in sidecar["failures"])
+
+    def test_worker_holding_gpus_other_than_those_sampled_withholds(self, tmp_path):
+        pkg = build_package(tmp_path)
+        proof = _worker_identity(prefill_uuids=("GPU-node-p-0", "GPU-node-p-7"))
+        _edit_manifest(pkg, worker_identity_proof=proof)
+        sidecar = assert_invalid(pkg, "package_recompute_invalid")
+        assert any("worker_gpu_uuid_mismatch" in failure for failure in sidecar["failures"])
+
+    def test_malformed_worker_identity_rejected(self, tmp_path):
+        pkg = build_package(tmp_path)
+        _edit_manifest(pkg, worker_identity_proof={"captured_at_unix": 995.0, "error": None})
+        assert_invalid(pkg, "manifest_malformed")
+
+
 class TestManifestGates:
     def test_wire_contract_mismatch_rejected(self, tmp_path):
         pkg = build_package(tmp_path)

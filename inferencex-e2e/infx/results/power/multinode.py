@@ -177,6 +177,19 @@ class ExpectedDevice:
 
 
 @dataclass(frozen=True)
+class WorkerGpuIdentity:
+    hostname: str
+    assignment: DeviceAssignment
+    gpu_uuids: frozenset[str]
+
+
+@dataclass(frozen=True)
+class WorkerIdentityProof:
+    workers: tuple[WorkerGpuIdentity, ...]
+    error: str | None
+
+
+@dataclass(frozen=True)
 class ExpectedWindow:
     benchmark_type: str
     concurrency: int
@@ -248,6 +261,20 @@ def _role(value: Any, roles: tuple[str, ...] = WORKER_ROLES) -> str:
     return value
 
 
+def _parse_assignment(assignment: dict, roles: tuple[str, ...]) -> DeviceAssignment:
+    """Parse one worker assignment whose role is one of ``roles``."""
+    return DeviceAssignment(
+        worker_role=_role(assignment["worker_role"], roles),
+        worker_index=_whole(assignment["worker_index"], "worker_index", minimum=0),
+        worker_process=_whole(assignment["worker_process"], "worker_process", minimum=0),
+        het_group=(
+            None
+            if assignment.get("het_group") is None
+            else _whole(assignment["het_group"], "het_group", minimum=0)
+        ),
+    )
+
+
 def _parse_expected_devices(
     manifest: dict, roles: tuple[str, ...] = WORKER_ROLES
 ) -> list[ExpectedDevice]:
@@ -260,19 +287,7 @@ def _parse_expected_devices(
         raw_assignments = entry.get("assignments") or []
         if not isinstance(raw_assignments, list) or not raw_assignments:
             raise ValueError(f"assignments is not a non-empty list: {raw_assignments!r}")
-        assignments = tuple(
-            DeviceAssignment(
-                worker_role=_role(assignment["worker_role"], roles),
-                worker_index=_whole(assignment["worker_index"], "worker_index", minimum=0),
-                worker_process=_whole(assignment["worker_process"], "worker_process", minimum=0),
-                het_group=(
-                    None
-                    if assignment.get("het_group") is None
-                    else _whole(assignment["het_group"], "het_group", minimum=0)
-                ),
-            )
-            for assignment in raw_assignments
-        )
+        assignments = tuple(_parse_assignment(assignment, roles) for assignment in raw_assignments)
         devices.append(
             ExpectedDevice(
                 hostname=_text(entry["hostname"], "hostname"),
@@ -281,6 +296,27 @@ def _parse_expected_devices(
             )
         )
     return devices
+
+
+def _parse_worker_identity(manifest: dict) -> WorkerIdentityProof | None:
+    """Parse the GPU UUIDs the producer probed each engine worker holding; None if it ran no probe.
+
+    Raises TypeError, ValueError or KeyError on a malformed record.
+    """
+    proof = manifest.get("worker_identity_proof")
+    if proof is None:
+        return None
+    return WorkerIdentityProof(
+        workers=tuple(
+            WorkerGpuIdentity(
+                hostname=_text(worker["hostname"], "hostname"),
+                assignment=_parse_assignment(worker["assignment"], WORKER_ROLES),
+                gpu_uuids=frozenset(worker["gpu_uuids"]),
+            )
+            for worker in proof["workers"]
+        ),
+        error=proof["error"],
+    )
 
 
 def _parse_expected_windows(manifest: dict) -> list[ExpectedWindow]:
@@ -491,7 +527,7 @@ def planned_role_gpus(
     """GPUs per engine role in the placement of ``bench_result``'s own power package.
 
     None unless the manifest comes from ``expected_producer_sha`` and parses, ``samples.csv``
-    covers exactly the planned GPUs with resolvable roles, and ``bench_result`` binds to one
+    covers the planned GPUs with resolvable roles, and ``bench_result`` binds to one
     of the package's completed windows, the identity check aggregation runs. A point whose
     samples break inside its window still binds, so it keeps its deployment's counts.
     Raises whatever reading or parsing the package raises.
@@ -502,7 +538,9 @@ def planned_role_gpus(
     _parse_expected_windows(manifest)
     rows, sample_reasons = read_samples(power_dir / SAMPLES_FILENAME)
     device_reasons, roles = _validate_devices(
-        _parse_expected_devices(manifest), derive_observed_devices(rows)
+        _parse_expected_devices(manifest),
+        derive_observed_devices(rows),
+        _parse_worker_identity(manifest),
     )
     if sample_reasons or device_reasons or not roles:
         return None
@@ -533,19 +571,64 @@ def _resolve_het_groups(
     return groups, []
 
 
+def _worker_identity_reasons(
+    proof: WorkerIdentityProof,
+    expected: list[ExpectedDevice],
+    observed: list[ObservedDevice],
+) -> list[str]:
+    """Return why ``proof`` fails to show each planned engine worker holding the UUIDs sampled at its devices."""
+    planned: dict[tuple[str, DeviceAssignment], set[tuple[str, int]]] = {}
+    for device in expected:
+        for assignment in device.assignments:
+            if assignment.worker_role in WORKER_ROLES:
+                planned.setdefault((device.hostname, assignment), set()).add(device.key)
+    probed = {(worker.hostname, worker.assignment) for worker in proof.workers}
+    if proof.error is not None or not probed or probed != set(planned):
+        return ["worker_identity_invalid"]
+    sampled = {device.key: device.gpu_uuids[0] for device in observed if len(device.gpu_uuids) == 1}
+    for worker in proof.workers:
+        keys = planned[(worker.hostname, worker.assignment)]
+        if keys <= sampled.keys() and {sampled[key] for key in keys} != worker.gpu_uuids:
+            return ["worker_gpu_uuid_mismatch"]
+    return []
+
+
 def _validate_devices(
     expected: list[ExpectedDevice],
     observed: list[ObservedDevice],
+    worker_identity: WorkerIdentityProof | None = None,
 ) -> tuple[list[str], dict[tuple[str, int], str]]:
-    """Compare ``expected`` and ``observed`` devices and return the mismatch reasons and the role per device."""
+    """Compare ``expected`` and ``observed`` devices and return the mismatch reasons and the role per device.
+
+    An engine worker node's exporter also reports the GPUs no worker uses. The plan and the
+    exporter are joined on GPU index alone, so those are excused only when ``worker_identity``
+    shows every engine worker holding the UUIDs sampled at its planned indices.
+    """
     reasons: list[str] = []
     expected_keys = {device.key for device in expected}
     observed_keys = {device.key for device in observed}
+    extra_keys = observed_keys - expected_keys
+    worker_hosts = {
+        device.hostname
+        for device in expected
+        if any(assignment.worker_role in WORKER_ROLES for assignment in device.assignments)
+    }
+    idle_worker_gpus = {key for key in extra_keys if key[0] in worker_hosts}
+    identity_reasons = (
+        []
+        if worker_identity is None
+        else _worker_identity_reasons(worker_identity, expected, observed)
+    )
 
     if not expected_keys or expected_keys - observed_keys:
         reasons.append("expected_device_missing")
-    if observed_keys - expected_keys:
+    if extra_keys - idle_worker_gpus or (
+        idle_worker_gpus and (worker_identity is None or identity_reasons)
+    ):
         reasons.append("unexpected_device")
+    # A mismatch means the planned rows belong to other GPUs, so it blocks without idle GPUs too.
+    if idle_worker_gpus or "worker_gpu_uuid_mismatch" in identity_reasons:
+        reasons.extend(identity_reasons)
     if any(len(device.gpu_uuids) != 1 for device in observed):
         reasons.append("gpu_uuid_changed")
     else:
@@ -1104,6 +1187,7 @@ def _validate_gpu_leg(
     try:
         expected_devices = _parse_expected_devices(manifest, (*WORKER_ROLES, *service_gpus))
         expected_windows = _parse_expected_windows(manifest)
+        worker_identity = _parse_worker_identity(manifest)
     except (AttributeError, KeyError, TypeError, ValueError) as exc:
         _add_reason(audit, "manifest_malformed", f"manifest malformed: {exc!r}")
         audit.recomputed_publication_valid = False
@@ -1114,7 +1198,7 @@ def _validate_gpu_leg(
     recompute_failures += [f"{reason} in {SAMPLES_FILENAME}" for reason in sample_reasons]
 
     observed = derive_observed_devices(rows)
-    device_reasons, roles = _validate_devices(expected_devices, observed)
+    device_reasons, roles = _validate_devices(expected_devices, observed, worker_identity)
     recompute_failures += [f"{reason} (device identity/topology)" for reason in device_reasons]
 
     artifact_errors: list[dict] = []
