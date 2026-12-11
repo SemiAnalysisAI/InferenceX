@@ -76,7 +76,7 @@ These values are recorded with each result and never block it.
   H3 `release-v2` set for every GPU, and one Wan2.2 set each for Hopper and
   Blackwell, the GPU families every Wan2.2 row runs on
   ([descriptors](reference/README.md#descriptors)). On 2026-12-11 every published
-  clip is scored: 920 H3 clips at 10.08–37.06 dB and 540 Wan2.2 clips at
+  clip of the two is scored: 920 H3 clips at 10.08–37.06 dB and 540 Wan2.2 clips at
   11.38–27.57 dB. The score cannot gate, because a low score does not show that an
   engine is wrong: on 17 of the 20 Wan2.2 Hopper cases, an H200 vLLM-Omni clip and
   an H100 SGLang clip match each other more closely than either matches the
