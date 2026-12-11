@@ -8309,7 +8309,7 @@ wan22-bf16-h100-vllm-omni-video:
             conc-list: [1]
 
 wan22-bf16-h200-sglang-video:
-  image: lmsysorg/sglang:v1.0.0@sha256:e48aa4d5616bcd0c6e817a91625b0664148b389be8d542fc987021ac8a0a2475
+  image: lmsysorg/sglang:v0.5.23@sha256:f7876bef696ccf9cf75a2bf7ccb82970f5fac577f082fb8ca95c9a59d2160eb5
   model: Wan-AI/Wan2.2-T2V-A14B-Diffusers
   model-prefix: wan22
   runner: cluster:h200-dgxc
