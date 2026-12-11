@@ -14291,7 +14291,7 @@
     - dsv41flash-fp4-b200-dynamo-sglang-agentic-dspark-agg
   scenario-type: [agentic-coding]
   description:
-    - "Add a Dynamo + SGLang AgentX config for DeepSeek-V4.1 Flash on B200 with lmsysorg/sglang:nightly-dev-cu13-20261207-11249fb5, one aggregated worker per point: TP4 at concurrency 1, 4, 10, 16 and 24, and DEP8 at 64, 96, 160, 224, 384 and 512."
-    - "From concurrency 10 on, max-running-requests is below the concurrency (TP4 2-4; DEP8 2-24 per attention-DP rank): waiting turns queue in the scheduler, so decode runs small batches at a higher per-user rate and the wait shows in TTFT."
-    - "TP4 keeps the Engram tables in host memory, which frees 47 GiB of HBM per GPU for KV; DEP8 keeps them in HBM, an eighth on each rank (peer_read), and adds a HiCache host tier the size of the device pool."
+    - "Add a Dynamo + SGLang AgentX config for DeepSeek-V4.1 Flash on B200 with lmsysorg/sglang:nightly-dev-cu13-20261207-11249fb5, one aggregated worker per point: TP4 at concurrency 1, 10, 16 and 24, DEP4 at 64, and DEP8 at 224, 384 and 512. DEP4 c64 runs with prefill-decode intervals of 32, 64 and 96 and with Engram in HBM; DEP8 c224 runs with intervals of 16 and 64 and with and without a running-request cap."
+    - "TP4 from concurrency 10 and DEP8 cap max-running-requests below the concurrency (TP4 2-4; DEP8 8-24 per attention-DP rank): waiting turns queue in the scheduler, so decode runs small batches at a higher per-user rate and the wait shows in TTFT. DEP4 admits every conversation."
+    - "TP4 and DEP4 keep the Engram tables in host memory, which frees HBM for KV; DEP8 keeps them in HBM, an eighth on each rank (peer_read). DEP4 and DEP8 add a HiCache host tier of 2.0 and 1.0 times the device pool."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5433
