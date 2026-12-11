@@ -14316,3 +14316,11 @@
   description:
     - "Rerun two aggregated keys to publish the per-query energy median and P90 from the engine cache share (vLLM AgentX) and all prompt tokens (fixed sequence)."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5543
+
+- config-keys:
+    - kimik3.1-fp4-mi355x-tokenspeed-agentic-dspark-disagg
+  scenario-type: [agentic-coding]
+  description:
+    - "Add TokenSpeed Kimi K3.1 Pro MXFP4 MI355X disaggregated AgentX with DSpark: five points of TP8 prefill and decode workers behind one SMG gateway, 1P3D at concurrency 24, 32 and 48 (decode batch 1, 2 and 4), 1P2D at concurrency 64 (decode batch 16) and 2P3D at concurrency 264 (decode batch 96)."
+    - "Prefill runs KV parallel 8 with 16,384-token steps, eager prefill padding, short-prefill-first scheduling, up to 8 running requests per prefill worker (24 at concurrency 264) and a 176 GB per GPU Host L2. Decode runs plain TP8 with 7 drafts at batch 1 to 4, and KV parallel 8 with DCP8 at batch 16 (7 drafts) and 96 (4 drafts)."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5468
