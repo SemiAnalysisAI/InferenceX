@@ -1,0 +1,126 @@
+schema: 2
+
+base:
+  name: ergo-fp4-gb200-sglang-agentx-agg
+  identity:
+    model: {}
+    container: {}
+
+  # The first run downloads the 626 GB MXFP4 checkpoint from the Hub.
+  health_check:
+    interval_seconds: 10
+    max_attempts: 720
+
+  resources:
+    gpu_type: "gb200"
+    gpus_per_node: 4
+
+  # One SGLang instance spans both trays, so its own HTTP server is the endpoint.
+  frontend:
+    type: sglang
+    enable_multiple_frontends: false
+
+  # Applies the unmerged SGLang KV-dtype and BF16-query changes to the pinned nightly.
+  setup_script: sglang-ergo-kv-skip-layers-bf16-query.sh
+
+  observability:
+    enabled: false
+    tachometer:
+      enabled: false
+
+  engine: sglang
+
+  roles:
+    agg:
+      nodes: 2
+      env:
+        PYTHONNOUSERSITE: "1"
+        PYTHONUNBUFFERED: "1"
+        # Outlast AIPerf's pooled connections past Uvicorn's keep-alive.
+        SGLANG_TIMEOUT_KEEP_ALIVE: "900"
+        SGLANG_TOOL_STRICT_LEVEL: "1"
+        SGLANG_DEEPEP_V2_NUM_MAX_DISPATCH_TOKENS_PER_RANK: "2048"
+        # Both trays share one NVLink domain.
+        NCCL_CUMEM_ENABLE: "1"
+        NCCL_MNNVL_ENABLE: "1"
+        HF_HUB_CACHE: "/hf_hub_cache"
+        HUGGINGFACE_HUB_CACHE: "/hf_hub_cache"
+      args:
+        served-model-name: "Amazon-FMR/Ergo"
+        tensor-parallel-size: 8
+        expert-parallel-size: 8
+        moe-runner-backend: deep_gemm
+        moe-a2a-backend: deepep_v2
+        enable-shared-experts-attn-tp: true
+        enable-fp32-lm-head: true
+        # trtllm-gen has BF16-query / FP8-KV kernels for decode only, so prefill runs on
+        # FlashInfer, which never quantizes the query.
+        prefill-attention-backend: flashinfer
+        decode-attention-backend: trtllm_mha
+        # FP8 KV on the 16 global layers; the precision policy keeps sliding-window KV BF16.
+        kv-cache-dtype: fp8_e4m3
+        kv-cache-dtype-skip-layers: sliding_window
+        # The Ergo precision policy does not allow FP8 query quantization.
+        disable-kv-cache-fp8-query: true
+        swa-full-tokens-ratio: 0.03
+        # ~78 GB of weights per 186 GB GPU: 0.85 leaves no room for MoE activations.
+        mem-fraction-static: 0.70
+        speculative-algorithm: DSPARK
+        speculative-draft-model-path: "Amazon-FMR/Ergo-dspark"
+        speculative-draft-model-revision: "dd6ea892381880c614a3b6167efb37ebd6dc781f"
+        speculative-dspark-block-size: 8
+        # Draft passes under long-context load outlast the 1800 s default watchdog.
+        watchdog-timeout: 3600
+        enable-metrics: true
+
+  sbatch_directives:
+    mem: "0"
+    cpus-per-task: "144"
+
+  srun_options:
+    container-remap-root: ""
+
+  benchmark:
+    placement:
+      node: head
+    env:
+      # Warmup can leave bytes unacknowledged past AIPerf's 30 s default.
+      AIPERF_HTTP_TCP_USER_TIMEOUT: "900000"
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: "sglang:"
+
+# max-running-requests is 2x CONC (AgentX subagent fan-out), floor 64.
+override_tp8_c1:
+  roles:
+    agg:
+      args:
+        max-running-requests: 64
+
+override_tp8_c4:
+  roles:
+    agg:
+      args:
+        max-running-requests: 64
+
+override_tp8_c8:
+  roles:
+    agg:
+      args:
+        max-running-requests: 64
+
+override_tp8_c16:
+  roles:
+    agg:
+      args:
+        max-running-requests: 64
+
+override_tp8_c32:
+  roles:
+    agg:
+      args:
+        max-running-requests: 64
+
+override_tp8_c64:
+  roles:
+    agg:
+      args:
+        max-running-requests: 128
