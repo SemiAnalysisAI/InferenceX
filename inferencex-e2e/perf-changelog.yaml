@@ -14340,3 +14340,10 @@
   description:
     - "Update the SGLang image from v1.0.0-cu130 to nightly-dev-cu13-20261210-3079fec2."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5509
+
+- config-keys:
+    - dsv41flash-fp4-h200-vllm-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the vLLM image to the 2026-12-09 rebuild of vllm/vllm-openai:v0.35.0 (digest 626d4b152473)."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5518
