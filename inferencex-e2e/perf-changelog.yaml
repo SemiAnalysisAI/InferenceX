@@ -14363,6 +14363,29 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5492
 
 - config-keys:
+    - dsv41flash-fp4-mi355x-sglang-agentic-dspark
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Move the DSV4.1-Flash MI355X SGLang AgentX points to the SGLang 1.0 ROCm nightly lmsysorg/sglang-rocm:v1.0.0-rocm10-mi35x-20261209 (sgl-project/sglang 03f956eadd, pinned by digest). The recipe uses enable-amd-monokernel, attn-dp-size and engram-config, as SGLang 1.0 requires, and tokenizes every point with fastokens."
+    - "Enable the DSpark draft-step switches (POST_FOLD, POST_FORWARD_CUDA_GRAPH, PREPARE_INPUTS_ONCE, MID_FOLD, SKIP_PREFILLED_INPUTS, CUDA_GRAPH_FILL_FAST_PATH, SMALL_FIELD_COPY_VECTORIZED) on the TP2 and TP4 points."
+    - "Route the TP2 DP-attention points through sgl-router with the session_aware policy keyed on x-smg-routing-key, and lift its stream-idle and stale-request timeouts to 14400 s: SGLang 1.0 dropped the data_parallel_rank body field the python sglang-router sends."
+    - "Cap running requests at 1 on TP2 c2 and TP4 c2, and at 2 on TP2 c8 (was 4, 4 and 16)."
+    - "Add the TP2 EP2 DP-attention points at c128 and c256 (host Engram shared per node, HiCache, shortest-prefill-first)."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5503
+
+- config-keys:
+    - ergo-fp4-gb200-vllm-agentic-dspark
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add Amazon Ergo (Amazon-FMR/Ergo, native MXFP4 routed experts) on GB200 vLLM AgentX as one curve from the vLLM recipe's gb200_dep2_tp4 and gb200_dep4_tp4 presets with the Rust frontend, on vllm/vllm-openai:amazon-fmr-ergo-arm64 (sha256:76fa1e0c83d260a2c2590af53b7a699037bc1f7c2bbcc34f12a6707aabad16bc, the arm64 image of the amazon-fmr-ergo index sha256:ce9a16ef7397842efaaaed5eaf41ac81a8c7eda3514bee23ebd9f8ffbe36b40b): two trays (8 GPUs, DP2 x TP4 attention, EP8 experts) at concurrency 1, 4, 8, 16, 32 and 64, and four trays (16 GPUs, DP4 x TP4, EP16) at concurrency 128 and 256, one API server per tray behind vllm-router 0.1.17 sticky_least_loaded keyed by AIPerf's X-Session-ID (sent from the correlation id). max-num-seqs per DP rank is 2x CONC split over the ranks with a floor of 16 (16 at concurrency 1 to 16, 32 at 32, 64 at 64 and 128, 128 at 256)."
+    - "Precision: MXFP4 expert weights on DeepGEMM MegaMoE with MXFP8 expert activations (W4A8), BF16 shared expert, FP8 KV on the global-attention layers with sliding-window layers kept BF16 (--kv-cache-dtype-skip-layers sliding_window), FlashInfer attention on trtllm-gen with Q quantization disabled (disable_flashinfer_q_quantization), balanced decode, batch-sharded sampling, NVLS off, prefix caching, 1,048,576-token context, 8192 batched tokens, no EPLB."
+    - "Draft data type: the Amazon-FMR/Ergo-dspark draft (revision dd6ea892) runs as shipped in BF16 with eight-token DSpark, probabilistic drafting and block verification, in a dedicated draft KV pool at the FP8 KV dtype it inherits from the target; throughput runs use the ergo golden AL curve from #5344."
+    - "At concurrency 64, 128 and 256, set gpu-memory-utilization to 0.9 to leave room for FlashInfer's temporary BF16 prefill buffer."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5552
+
+- config-keys:
     - dsv41flash-fp4-gb200-dynamo-sglang-agentic-agg
     - dsv41flash-fp4-gb200-dynamo-sglang-agentic-dspark-disagg-hicache
   scenario-type: [agentic-coding]
