@@ -7692,7 +7692,7 @@ musespark-fp4-gb300-trt-agentic-dflash:
 # GB/rank in host DRAM; with the DSA indexer pools that is about 1.3-1.42 TB
 # per job, inside the 1.5 TB allowed for 4 of 8 GPUs (docs/MODELS.md).
 glm5.2-fp4-b300-dynamo-sglang-agentic-agg-tp4:
-  image: lmsysorg/sglang:nightly-dev-cu13-20260901-07c8f729
+  image: lmsysorg/sglang:nightly-dev-cu13-20261211-285fab5a@sha256:6257d00faeeddae74f6f5098981d839c6e0240a01910138af47d6de87f4c4e68
   model: nvidia/GLM-5.2-NVFP4
   model-prefix: glm5.2
   runner: cluster:b300-dsxe
