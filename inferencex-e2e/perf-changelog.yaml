@@ -14375,6 +14375,17 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5503
 
 - config-keys:
+    - ergo-fp4-gb200-vllm-agentic-dspark
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add Amazon Ergo (Amazon-FMR/Ergo, native MXFP4 routed experts) on GB200 vLLM AgentX as one curve from the vLLM recipe's gb200_dep2_tp4 and gb200_dep4_tp4 presets with the Rust frontend, on vllm/vllm-openai:amazon-fmr-ergo-arm64 (sha256:76fa1e0c83d260a2c2590af53b7a699037bc1f7c2bbcc34f12a6707aabad16bc, the arm64 image of the amazon-fmr-ergo index sha256:ce9a16ef7397842efaaaed5eaf41ac81a8c7eda3514bee23ebd9f8ffbe36b40b): two trays (8 GPUs, DP2 x TP4 attention, EP8 experts) at concurrency 1, 4, 8, 16, 32 and 64, and four trays (16 GPUs, DP4 x TP4, EP16) at concurrency 128 and 256, one API server per tray behind vllm-router 0.1.17 sticky_least_loaded keyed by AIPerf's X-Session-ID (sent from the correlation id). max-num-seqs per DP rank is 2x CONC split over the ranks with a floor of 16 (16 at concurrency 1 to 16, 32 at 32, 64 at 64 and 128, 128 at 256)."
+    - "Precision: MXFP4 expert weights on DeepGEMM MegaMoE with MXFP8 expert activations (W4A8), BF16 shared expert, FP8 KV on the global-attention layers with sliding-window layers kept BF16 (--kv-cache-dtype-skip-layers sliding_window), FlashInfer attention on trtllm-gen with Q quantization disabled (disable_flashinfer_q_quantization), balanced decode, batch-sharded sampling, NVLS off, prefix caching, 1,048,576-token context, 8192 batched tokens, no EPLB."
+    - "Draft data type: the Amazon-FMR/Ergo-dspark draft (revision dd6ea892) runs as shipped in BF16 with eight-token DSpark, probabilistic drafting and block verification, in a dedicated draft KV pool at the FP8 KV dtype it inherits from the target; throughput runs use the ergo golden AL curve from #5344."
+    - "At concurrency 64, 128 and 256, set gpu-memory-utilization to 0.9 to leave room for FlashInfer's temporary BF16 prefill buffer."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5552
+
+- config-keys:
     - qwen3.8next-fp4-b300-sglang-agentic-mtp
   scenario-type:
     - agentic-coding
