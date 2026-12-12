@@ -14384,3 +14384,20 @@
     - "Draft data type: the Amazon-FMR/Ergo-dspark draft (revision dd6ea892) runs as shipped in BF16 with eight-token DSpark, probabilistic drafting and block verification, in a dedicated draft KV pool at the FP8 KV dtype it inherits from the target; throughput runs use the ergo golden AL curve from #5344."
     - "At concurrency 64, 128 and 256, set gpu-memory-utilization to 0.9 to leave room for FlashInfer's temporary BF16 prefill buffer."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5552
+
+- config-keys:
+  - kimik3.1-fp4-gb300-tokenspeed-agentic-dspark-dcp8-disagg
+  - kimik3.1-fp4-gb300-tokenspeed-agentic-dspark-disagg
+  scenario-type:
+  - agentic-coding
+  description:
+  - Add Kimi-K3.1-Pro MXFP4 AgentX on GB300 with one TP8/KVP8 prefill worker and three
+    TP8/DCP8 decode workers at concurrency 8/32/64, plus one DWDP16 prefill worker and
+    one DEP16 decode worker at concurrency 256/384/512/608. Use 170GB rank-local host cache
+    on DCP8 prefill and shared host L2 for DWDP16. Use sampled seven-token DSpark drafting
+    for DCP8 cc8 and five-token drafting for all other points. Pin the TokenSpeed
+    20261212 nightly from eb1cf8fd with FlashInfer 0.7.7 and select synthetic acceptance from the committed golden
+    curve; evals use real block verification. Limit DCP8 Mooncake memory registrations to 4 GiB.
+    Set DCP8 P/D max-num-seqs to 32 and capture decode batch sizes 1 through 32.
+    Report DWDP16 prefill with dwdp-size 16 and TP1, preserving its native server configuration.
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5441
