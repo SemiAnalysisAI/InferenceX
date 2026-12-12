@@ -1,0 +1,103 @@
+base:
+  schema: 2
+  name: ergo-fp4-b200-vllm-agentic
+  resources:
+    gpu_type: b200
+    gpus_per_node: 8
+  frontend:
+    type: vllm
+    enable_multiple_frontends: false
+  observability:
+    enabled: false
+    tachometer:
+      enabled: false
+  engine:
+    type: vllm
+    connector: null
+  # The first run downloads the 626 GB MXFP4 checkpoint from the Hub.
+  health_check:
+    interval_seconds: 10
+    max_attempts: 720
+  roles:
+    agg:
+      nodes: 1
+      args:
+        served-model-name: Amazon-FMR/Ergo
+        tensor-parallel-size: 8
+        enable-expert-parallel: true
+        moe-backend: deep_gemm_mega_moe
+        attention-backend: FLASHINFER
+        # FlashInfer Q quantization stays off until the Ergo rules settle it.
+        attention-config: '{"disable_flashinfer_q_quantization":true,"use_trtllm_attention":true,"flashinfer_balanced_decode":true,"flash_attn_balanced_decode":true}'
+        # FP8 KV on the 16 global layers; the precision policy keeps sliding-window KV BF16.
+        kv-cache-dtype: fp8
+        kv-cache-dtype-skip-layers: sliding_window
+        enable-batch-sharded-sampling: true
+        enable-prefix-caching: true
+        async-scheduling: true
+        max-model-len: 1048576
+        override-generation-config: '{"max_new_tokens": 131072}'
+        # 2x the largest CONC this base serves (c32), for AgentX subagent fan-out.
+        max-num-seqs: 64
+        max-num-batched-tokens: 8192
+        enable-auto-tool-choice: true
+        tool-call-parser: ergo
+        tool-strict-level: function
+        reasoning-parser: ergo
+        # Throughput runs replace block rejection with the golden acceptance length.
+        speculative-config: '{"method":"dspark","model":"Amazon-FMR/Ergo-dspark","revision":"dd6ea892381880c614a3b6167efb37ebd6dc781f","num_speculative_tokens":8,"attention_backend":"FLASH_ATTN","draft_sample_method":"probabilistic","rejection_sample_method":"block"}'
+        draft-kv-pool: true
+        disable-uvicorn-access-log: true
+      env:
+        VLLM_USE_RUST_FRONTEND: '1'
+        VLLM_ERGO_SP_FUSED_ALL_GATHER_MIN_ROWS: '2048'
+        VLLM_ENABLE_GEMM_RS: '1'
+        PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
+        VLLM_ENGINE_READY_TIMEOUT_S: '7200'
+        PYTHONUNBUFFERED: '1'
+  benchmark:
+    env:
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'vllm:'
+
+override_tp8_c1:
+  benchmark:
+    env:
+      CONC: '1'
+
+override_tp8_c4:
+  benchmark:
+    env:
+      CONC: '4'
+
+override_tp8_c8:
+  benchmark:
+    env:
+      CONC: '8'
+
+override_tp8_c16:
+  benchmark:
+    env:
+      CONC: '16'
+
+override_tp8_c32:
+  benchmark:
+    env:
+      CONC: '32'
+
+override_tp8_c64:
+  roles:
+    agg:
+      args:
+        max-num-seqs: 128
+  benchmark:
+    env:
+      CONC: '64'
+
+override_tp8_c128:
+  roles:
+    agg:
+      args:
+        max-num-seqs: 256
+  benchmark:
+    env:
+      CONC: '128'

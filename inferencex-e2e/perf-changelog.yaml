@@ -14288,11 +14288,109 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5474
 
 - config-keys:
+    - ergo-fp4-b300-vllm-agentic-dspark
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add Amazon Ergo (Amazon-FMR/Ergo, native MXFP4 routed experts) on B300 vLLM AgentX from the vLLM recipe's b300_tp8 preset with the Rust frontend, on vllm/vllm-openai:amazon-fmr-ergo (sha256:ce9a16ef7397842efaaaed5eaf41ac81a8c7eda3514bee23ebd9f8ffbe36b40b): TP8/EP8 with DeepGEMM MegaMoE at concurrency 1, 4, 8, 16, 32, 64, 128 and 256, with max-num-seqs at 2x concurrency (minimum 64) for subagent fan-out."
+    - "Every point: FP8 KV on global-attention layers with sliding-window layers kept BF16 (--kv-cache-dtype-skip-layers sliding_window), FlashInfer attention with Q quantization disabled (disable_flashinfer_q_quantization), prefix caching, 1,048,576-token context, 8192 batched tokens."
+    - "Draft data type: the Amazon-FMR/Ergo-dspark draft (revision dd6ea892) runs as shipped in BF16 with eight-token DSpark, probabilistic drafting and block verification, in a dedicated draft KV pool at the image's default draft KV dtype; throughput runs use the ergo golden AL curve from #5344."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5545
+
+- config-keys:
+    - ergo-fp4-h200-vllm-agentic-dspark
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add Amazon Ergo (Amazon-FMR/Ergo, native MXFP4 routed experts) on H200 vLLM AgentX from the vLLM recipe's h200_dep2_tp4 preset with the Rust frontend, on vllm/vllm-openai:amazon-fmr-ergo (sha256:ce9a16ef7397842efaaaed5eaf41ac81a8c7eda3514bee23ebd9f8ffbe36b40b): one 8x H200 node, DP2 x TP4 attention with EP8 experts on Marlin and all-gather / reduce-scatter dispatch, max-num-seqs per DP rank at 2x CONC split over the two ranks (16 at concurrency 1 to 16, 32 at 32, 64 at 64), behind vllm-router 0.1.17 sticky_least_loaded with AIPerf sending X-Session-ID from the correlation ID, at concurrency 1, 4, 8, 16, 32 and 64."
+    - "Precision: MXFP4 expert weights with MXFP8-rounded activations (Marlin W4A16 emulating the experts' MXFP8 QAT activations, which the pinned image forces on SM90), BF16 KV cache on every layer, FlashInfer attention with Q quantization disabled (disable_flashinfer_q_quantization), prefix caching, 1,048,576-token context."
+    - "Draft data type: the Amazon-FMR/Ergo-dspark draft (revision dd6ea892) runs as shipped in BF16 with eight-token DSpark, probabilistic drafting and block verification, in a dedicated BF16 draft KV pool; throughput runs use the ergo golden AL curve from #5344."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5546
+
+- config-keys:
+    - dsv41flash-fp4-a100-vllm-agentic-dspark
+    - dsr1-fp8-h200-sglang
+  scenario-type:
+    - agentic-coding
+    - fixed-seq-len
+  description:
+    - "Rerun two aggregated keys to publish the per-query energy median and P90 from the engine cache share (vLLM AgentX) and all prompt tokens (fixed sequence)."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5543
+
+- config-keys:
+    - ergo-fp4-b200-vllm-agentic-dspark
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add Amazon Ergo (Amazon-FMR/Ergo, native MXFP4 routed experts) on B200 vLLM AgentX, carrying the vLLM recipe's b300_tp8 preset to B200 (the recipe has no B200 preset; its GB200 presets run the same DeepGEMM MegaMoE built for SM100) with the Rust frontend, on vllm/vllm-openai:amazon-fmr-ergo (sha256:ce9a16ef7397842efaaaed5eaf41ac81a8c7eda3514bee23ebd9f8ffbe36b40b): TP8/EP8 with DeepGEMM MegaMoE at concurrency 1, 4, 8, 16, 32, 64 and 128, with max-num-seqs at 2x concurrency (minimum 64) for subagent fan-out."
+    - "Every point: FP8 KV on global-attention layers with sliding-window layers kept BF16 (--kv-cache-dtype-skip-layers sliding_window), FlashInfer attention with Q quantization disabled (disable_flashinfer_q_quantization), prefix caching, 1,048,576-token context, 8192 batched tokens."
+    - "Draft data type: the Amazon-FMR/Ergo-dspark draft (revision dd6ea892) runs as shipped in BF16 with eight-token DSpark, probabilistic drafting and block verification, in a dedicated draft KV pool at the image's default draft KV dtype; throughput runs use the ergo golden AL curve from #5344."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5554
+
+- config-keys:
+    - glm5.3flash-fp8-h100-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Update SGLang image from v1.0.0-cu130 to nightly-dev-cu13-20261210-3079fec2."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5508
+
+- config-keys:
+    - qwen3.8next-fp8-h200-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the SGLang image from v1.0.0-cu130 to nightly-dev-cu13-20261210-3079fec2."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5509
+
+- config-keys:
+    - dsv41flash-fp4-h200-vllm-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the vLLM image to the 2026-12-09 rebuild of vllm/vllm-openai:v0.35.0 (digest 626d4b152473)."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5518
+
+- config-keys:
+    - glm5.2-fp4-b300-dynamo-sglang-agentic-agg-tp4
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the SGLang image to nightly-dev-cu13-20261211-285fab5a with Dynamo 1.9.0.dev20261211 and renamed flags."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5566
+
+- config-keys:
+    - dsv41flash-fp4-gb200-sglang-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the SGLang image from nightly-dev-cu13-20261027-5884e4fe to nightly-dev-cu13-20261114-8c7ec052."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5492
+
+- config-keys:
+    - dsv41flash-fp4-mi355x-sglang-agentic-dspark
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Move the DSV4.1-Flash MI355X SGLang AgentX points to the SGLang 1.0 ROCm nightly lmsysorg/sglang-rocm:v1.0.0-rocm10-mi35x-20261209 (sgl-project/sglang 03f956eadd, pinned by digest). The recipe uses enable-amd-monokernel, attn-dp-size and engram-config, as SGLang 1.0 requires, and tokenizes every point with fastokens."
+    - "Enable the DSpark draft-step switches (POST_FOLD, POST_FORWARD_CUDA_GRAPH, PREPARE_INPUTS_ONCE, MID_FOLD, SKIP_PREFILLED_INPUTS, CUDA_GRAPH_FILL_FAST_PATH, SMALL_FIELD_COPY_VECTORIZED) on the TP2 and TP4 points."
+    - "Route the TP2 DP-attention points through sgl-router with the session_aware policy keyed on x-smg-routing-key, and lift its stream-idle and stale-request timeouts to 14400 s: SGLang 1.0 dropped the data_parallel_rank body field the python sglang-router sends."
+    - "Cap running requests at 1 on TP2 c2 and TP4 c2, and at 2 on TP2 c8 (was 4, 4 and 16)."
+    - "Add the TP2 EP2 DP-attention points at c128 and c256 (host Engram shared per node, HiCache, shortest-prefill-first)."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5503
+
+- config-keys:
+    - ergo-fp4-gb200-vllm-agentic-dspark
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add Amazon Ergo (Amazon-FMR/Ergo, native MXFP4 routed experts) on GB200 vLLM AgentX as one curve from the vLLM recipe's gb200_dep2_tp4 and gb200_dep4_tp4 presets with the Rust frontend, on vllm/vllm-openai:amazon-fmr-ergo-arm64 (sha256:76fa1e0c83d260a2c2590af53b7a699037bc1f7c2bbcc34f12a6707aabad16bc, the arm64 image of the amazon-fmr-ergo index sha256:ce9a16ef7397842efaaaed5eaf41ac81a8c7eda3514bee23ebd9f8ffbe36b40b): two trays (8 GPUs, DP2 x TP4 attention, EP8 experts) at concurrency 1, 4, 8, 16, 32 and 64, and four trays (16 GPUs, DP4 x TP4, EP16) at concurrency 128 and 256, one API server per tray behind vllm-router 0.1.17 sticky_least_loaded keyed by AIPerf's X-Session-ID (sent from the correlation id). max-num-seqs per DP rank is 2x CONC split over the ranks with a floor of 16 (16 at concurrency 1 to 16, 32 at 32, 64 at 64 and 128, 128 at 256)."
+    - "Precision: MXFP4 expert weights on DeepGEMM MegaMoE with MXFP8 expert activations (W4A8), BF16 shared expert, FP8 KV on the global-attention layers with sliding-window layers kept BF16 (--kv-cache-dtype-skip-layers sliding_window), FlashInfer attention on trtllm-gen with Q quantization disabled (disable_flashinfer_q_quantization), balanced decode, batch-sharded sampling, NVLS off, prefix caching, 1,048,576-token context, 8192 batched tokens, no EPLB."
+    - "Draft data type: the Amazon-FMR/Ergo-dspark draft (revision dd6ea892) runs as shipped in BF16 with eight-token DSpark, probabilistic drafting and block verification, in a dedicated draft KV pool at the FP8 KV dtype it inherits from the target; throughput runs use the ergo golden AL curve from #5344."
+    - "At concurrency 64, 128 and 256, set gpu-memory-utilization to 0.9 to leave room for FlashInfer's temporary BF16 prefill buffer."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5552
+
+- config-keys:
     - dsv41flash-fp4-gb300-dynamo-tilert-agentic-dspark-dep
   scenario-type: [agentic-coding]
   description:
     - "Add a new dynamo-tilert framework curve for GB300 NVL72 DeepSeek-V4.1-Flash FP4 AgentX: the Dynamo 1.7.0 kv router in front of the TileRT P/D stack. The vLLM prefill workers register in-process with the router through tilert's Dynamo prefill entry (python3 -m tilert.pd_vllm.dynamo_prefill, which registers the TileRT connector names with Dynamo and runs Dynamo's vLLM worker unchanged, modifying neither vLLM nor Dynamo files; etcd discovery, soft session affinity four hours, no KV events, migration limit 0), and the TileRT DEP32 decode registers its sixteen front processes with the frontend instead of being routed by the TileRT router. Eight points on the five shapes the public tilert 0.2.3 release serves: 4 sequences per decode GPU at concurrency 1200 with four prefill workers (40 GPUs), 8 and 16 sequences per decode GPU at concurrencies 2000 and 3200 with six prefill workers (44 GPUs), 32 sequences per decode GPU at concurrency 6000 with ten prefill workers (52 GPUs), and 64 sequences per decode GPU at concurrencies 8000, 8500, 9000 and 10288 with twelve prefill workers (56 GPUs; one configuration at four concurrencies, nothing else differs); each prefill worker is data-parallel 2 with expert parallel over 2 GPUs, and the decode is one TileRT DEP32 (eight trays, 32 GPUs). The prefill keeps a lazy CPU DRAM KV tier of 170 GiB per DP rank with vLLM's SimpleCPUOffloadConnector. The release selects the point from the sequences per decode GPU and pins every other point value itself (graph lanes, slot cap, first-token rule, emit floor, front count)."
-    - "The prefill and the frontend run the official vllm/vllm-openai:cu134-nightly-aarch64-01fba62-1111d image by digest, unmodified, with TileRT entering the prefill only as the KV connector; the decode is on the CUDA 13.2 runtime image by digest. Decode, prefill KV connector and the decode-front registration run tilert 0.2.3 from PyPI, sha256-checked; srt-slurm pip-installs ai-dynamo 1.7.0 into every container. The recipe needs the srt-slurm role-engines Dynamo patch under runners/srt-slurm/patches/ until the submodule pin includes it upstream (NVIDIA/srt-slurm#721)."
+    - "The prefill and the frontend run the official vllm/vllm-openai:cu134-nightly-aarch64-01fba62-1111d image by digest, unmodified, with TileRT entering the prefill only as the KV connector; the decode is on the CUDA 13.2 runtime image by digest. Decode, prefill KV connector and the decode-front registration run tilert 0.2.3 from PyPI, sha256-checked; srt-slurm pip-installs ai-dynamo 1.7.0 into every container. The role-engines Dynamo support the recipe needs is in the srt-slurm submodule pin (NVIDIA/srt-slurm#721), so no srt-slurm patch is added."
     - "DSpark with five drafts; acceptance is simulated at the golden AL 3.51 (TILERT_SIMULATE_ACC_LEN). 30-minute warm-up grace."
     - "The existing tilert framework curve (the concurrency-1 TP points and the concurrency 1200, 2000 and 3200 DEP points of dsv41flash-fp4-gb300-tilert-agentic-dspark-tp / -dep) is unchanged: its configs are not modified and none of its points is rerun. The new points are a separate curve because the framework is part of a curve's scope; every point of the new curve comes from this single run."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5551
