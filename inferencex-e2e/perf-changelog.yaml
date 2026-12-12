@@ -14361,3 +14361,10 @@
   description:
     - "Update the SGLang image from nightly-dev-cu13-20261027-5884e4fe to nightly-dev-cu13-20261114-8c7ec052."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5492
+
+- config-keys:
+    - h3-bf16-mi355x-sglang-video
+  scenario-type: [video-generation]
+  description:
+    - "Move the MI355X H3 SGLang video config from lmsysorg/sglang:v0.5.23-rocm724-mi35x to lmsysorg/sglang-rocm:v1.0.0-rocm10-mi35x-20261208, pinned by digest, and rerun 1, 2, 4 and 8 GPUs on h3-v2.yaml release-v2. The new image is built from SGLang main after sgl-project/sglang#53520 (the AITER tail-split attention fix for non-power-of-two head dims) merged, and uses ROCm 10. The recipe's VIDEO_RUNTIME_REVISION moves from the v0.5.23 SGLang commit 297e54fd to 994642fb, the SGLang commit the image is built from. The recipe also passes --log-requests --log-requests-level 1 so this SGLang logs the seed the video work attestation compares."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5475
