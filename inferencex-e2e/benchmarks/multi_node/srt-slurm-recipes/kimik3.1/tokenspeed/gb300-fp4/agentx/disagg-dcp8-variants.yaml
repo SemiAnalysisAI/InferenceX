@@ -5,7 +5,7 @@ base:
     model:
       revision: d9e99b0792a5e93b78ea9bea62a68167e36ddd9e
     frameworks:
-      tokenspeed: 0.1.1.post20261207
+      tokenspeed: 0.1.1.post20261212
   engine: tokenspeed
   setup_script: tokenspeed-nightly.sh
   resources:
@@ -35,11 +35,11 @@ base:
     NO_COLOR: '1'
     HF_HUB_CACHE: /hf_hub_cache
     PIP_NO_CACHE_DIR: 'true'
-    TOKENSPEED_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-nightly-v0.1.1.post20261207/tokenspeed-0.1.1.post20261207-py3-none-any.whl#sha256=c24bd8c29c586d22c0c38fa7fc4a774bd02114d3297f5f08f8ecff04ba6d07c4
-    TOKENSPEED_KERNEL_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-kernel-nightly-v0.1.5.post20261207-cu130/tokenspeed_kernel-0.1.5.post20261207-cp312-cp312-manylinux_2_28_aarch64.whl#sha256=43432b37331bddcc4941d564aa76d4aa3a34fa4cf194ca4a06e7d5af81a72226
-    TOKENSPEED_ENGINE_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-engine-v0.1.1.post20261207/tokenspeed_engine-0.1.1.post20261207-cp312-abi3-manylinux_2_28_aarch64.whl#sha256=2ae225227a382dca5febc54c48b5271b740bb29983333ce6d8d069f7424e8fef
+    TOKENSPEED_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-nightly-v0.1.1.post20261212/tokenspeed-0.1.1.post20261212-py3-none-any.whl#sha256=32cfb5f9da1bf8cf6a551148bfadf52b347ee1e9ac353d36d3a031cac3476616
+    TOKENSPEED_KERNEL_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-kernel-nightly-v0.1.5.post20261212-cu130/tokenspeed_kernel-0.1.5.post20261212-cp312-cp312-manylinux_2_28_aarch64.whl#sha256=1857203bbdf2c3c5681bec7bca62528a11e89f4c9f3b080498634b15bc7611ad
+    TOKENSPEED_ENGINE_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-engine-v0.1.1.post20261212/tokenspeed_engine-0.1.1.post20261212-cp312-abi3-manylinux_2_28_aarch64.whl#sha256=ff1fd6478de7a623d78a785fc8c7399655cd773c0ad1da682d0f78c8edb98034
     TOKENSPEED_SCHEDULER_VERSION: 0.1.58
-    TOKENSPEED_FLASHINFER_VERSION: 0.7.6
+    TOKENSPEED_FLASHINFER_VERSION: 0.7.7
     TOKENSPEED_CUDA_VERSION: '13.0'
     PYTORCH_ALLOC_CONF: pinned_max_round_threshold_mb:1024
     OMP_NUM_THREADS: '4'
