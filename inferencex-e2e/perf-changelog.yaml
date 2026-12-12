@@ -14384,3 +14384,13 @@
     - "Draft data type: the Amazon-FMR/Ergo-dspark draft (revision dd6ea892) runs as shipped in BF16 with eight-token DSpark, probabilistic drafting and block verification, in a dedicated draft KV pool at the FP8 KV dtype it inherits from the target; throughput runs use the ergo golden AL curve from #5344."
     - "At concurrency 64, 128 and 256, set gpu-memory-utilization to 0.9 to leave room for FlashInfer's temporary BF16 prefill buffer."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5552
+
+- config-keys:
+    - ergo-fp4-gb300-vllm-agentic-dspark
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add Amazon Ergo (Amazon-FMR/Ergo, native MXFP4 routed experts) on GB300 vLLM AgentX from the vLLM recipe's gb300_dep2_tp4 and gb300_dep4_tp4 presets with the Rust frontend, on vllm/vllm-openai:amazon-fmr-ergo (sha256:ce9a16ef7397842efaaaed5eaf41ac81a8c7eda3514bee23ebd9f8ffbe36b40b): one aggregated engine with TP4 attention per tray, DP across trays and DeepGEMM MegaMoE experts, one API server per tray behind vllm-router 0.1.17 sticky_least_loaded keyed on X-Session-ID. Two trays (8 GPUs, DP2 x TP4, EP8) at concurrency 1, 4, 8, 16, 32, 64 and 128; four trays (16 GPUs, DP4 x TP4, EP16) at concurrency 128, 256 and 512. max-num-seqs per DP rank is 2x concurrency split over the ranks, at least 16."
+    - "Precision: MXFP4 expert weights with MXFP8 activations (MegaMoE fp8xfp4), FP8 KV on global-attention layers with sliding-window layers kept BF16 (--kv-cache-dtype-skip-layers sliding_window), FlashInfer attention with Q quantization disabled (disable_flashinfer_q_quantization), balanced decode, batch-sharded sampling, prefix caching, 1,048,576-token context, 8192 batched tokens, GPU memory utilization 0.9 to leave room for the FP8-KV prefill dequant buffer."
+    - "Draft data type: the Amazon-FMR/Ergo-dspark draft (revision dd6ea892) runs as shipped in BF16 with eight-token DSpark, probabilistic drafting and block verification, in a dedicated draft KV pool at the image's default draft KV dtype; throughput runs use the ergo golden AL curve from #5344."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5553
