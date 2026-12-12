@@ -39,7 +39,7 @@ fi
 # recipe: download it, check its sha256, then use that file. A version without a pinned sha256
 # here does not start.
 declare -A TILERT_WHEEL_SHA256=(
-    [0.2.2]=69ec6212ed1d819a22878cf5f4bc4ddb9b7765ba32cd6b0534dae728c919f48d
+    [0.2.3]=cafcdbbd22b82b56ea1318aaf7a9bc5c0b383966824b63508f0636560616d172
 )
 if [[ "$TILERT_ROLE" != frontend ]]; then
     want_sha=${TILERT_WHEEL_SHA256[$TILERT_VERSION]:-}

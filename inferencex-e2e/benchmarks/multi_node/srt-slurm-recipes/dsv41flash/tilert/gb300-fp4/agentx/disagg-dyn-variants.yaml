@@ -28,7 +28,7 @@ base:
     gpus_per_node: 4
   environment:
     PYTHONHASHSEED: "0"
-    TILERT_VERSION: "0.2.2"
+    TILERT_VERSION: "0.2.3"
     # Dynamo discovery for every Dynamo process of the job (frontend, prefill workers, decode
     # fronts): etcd, srt-slurm's default, served by the job's own etcd service below. Set it to
     # "file" to switch the whole job to file discovery under DYN_FILE_KV (a directory in the
@@ -154,10 +154,10 @@ base:
         CUDA_MODULE_LOADING: EAGER
         CUDA_CACHE_MAXSIZE: "4294967296"
         # TILERT_EP_BATCH (sequences per decode GPU, set per point below) selects the point the
-        # release serves, 32 or 64 at five drafts. Everything else about the point is decided by
-        # the package: graph lanes, slot cap, the first token at first_decode, the 50 ms emit
-        # floor and the sixteen front processes. A pinned value set here to something else is
-        # rejected at startup, so the recipe sets none of them.
+        # release serves, 4, 8, 16, 32 or 64 at five drafts. Everything else about the point
+        # is decided by the package: graph lanes, slot cap, the first token at first_decode,
+        # the 50 ms emit floor and the sixteen front processes. A pinned value set here to
+        # something else is rejected at startup, so the recipe sets none of them.
         # The fronts on the decode's first node take the other nodes' token frames on TCP ports
         # 23333 to 23348 (base + front index); a multi-node decode does not start without it.
         # They listen only on MASTER_ADDR, which the nodes' heads connect to. MASTER_ADDR is not
@@ -273,3 +273,52 @@ override_12p1d_dep2_dep32_eb64:
   benchmark:
     env:
       KV_OFFLOAD_DRAM_SIZE: '4080GiB'  # prefill cpu_bytes_to_use: 24 DP ranks x 170 GiB
+
+override_4p1d_dep2_dep32_eb4_c1200:
+  name: dsv41flash-fp4-gb300-tilert-agentx-4p1d-dep2-dep32-eb4-dyn-c1200
+  roles:
+    prefill:
+      # Four prefill workers (two trays, 8 prefill GPUs); the peer group spans every prefill
+      # GPU and the store must be per job.
+      nodes: 2
+      args:
+        engram-config: '{"cpu_offload":false,"embedding_across_dp":true,"use_thp":false,"peer_group_size":8,"peer_group_store":"/logs/engram-peers/store"}'
+    decode:
+      env:
+        TILERT_EP_BATCH: "4"
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '1360GiB'  # prefill cpu_bytes_to_use: 8 DP ranks x 170 GiB
+
+override_6p1d_dep2_dep32_eb8_c2000:
+  name: dsv41flash-fp4-gb300-tilert-agentx-6p1d-dep2-dep32-eb8-dyn-c2000
+  roles:
+    prefill:
+      # Six prefill workers (three trays, 12 prefill GPUs); the peer group spans every prefill
+      # GPU and the store must be per job.
+      nodes: 3
+      args:
+        engram-config: '{"cpu_offload":false,"embedding_across_dp":true,"use_thp":false,"peer_group_size":12,"peer_group_store":"/logs/engram-peers/store"}'
+    decode:
+      env:
+        TILERT_EP_BATCH: "8"
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '2040GiB'  # prefill cpu_bytes_to_use: 12 DP ranks x 170 GiB
+
+override_6p1d_dep2_dep32_eb16_c3200:
+  name: dsv41flash-fp4-gb300-tilert-agentx-6p1d-dep2-dep32-eb16-dyn-c3200
+  roles:
+    prefill:
+      # The c2000 shape at a higher point: the same six prefill workers (three trays,
+      # 12 prefill GPUs) and the same decode; only the point and the concurrency differ.
+      nodes: 3
+      args:
+        engram-config: '{"cpu_offload":false,"embedding_across_dp":true,"use_thp":false,"peer_group_size":12,"peer_group_store":"/logs/engram-peers/store"}'
+    decode:
+      env:
+        TILERT_EP_BATCH: "16"
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '2040GiB'  # prefill cpu_bytes_to_use: 12 DP ranks x 170 GiB
+
