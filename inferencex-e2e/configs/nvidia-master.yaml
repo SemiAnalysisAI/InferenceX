@@ -6212,7 +6212,6 @@ ergo-fp4-b200-sglang-agentic-dspark:
       - { gpus-per-worker: 8, tp: 8, ep: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [16], srt-recipe: 'agentic.yaml:override_tp8_c16' }
       - { gpus-per-worker: 8, tp: 8, ep: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [32], srt-recipe: 'agentic.yaml:override_tp8_c32' }
       - { gpus-per-worker: 8, tp: 8, ep: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [64], srt-recipe: 'agentic.yaml:override_tp8_c64' }
-      - { gpus-per-worker: 8, tp: 8, ep: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [128], srt-recipe: 'agentic.yaml:override_tp8_c128' }
 
 dsv41flash-fp4-b200-sglang-agentic-dspark:
   image: lmsysorg/sglang:nightly-dev-cu13-20261107-e45e1d0c@sha256:81eb456abfaa3cf50a2ac463abe02705486f3f1e10929ca306e5929b937d5388
