@@ -103,7 +103,7 @@ python -m atom.entrypoints.openai_server \
    其中 `1` 是目标模型保证生成的验证 token。结果四舍五入到小数点后两位。按轮次汇总的收集脚本会在同一个服务上重复第 4 步，并累加每一轮的计数器增量；详见[运行间波动](#运行间波动)。
 6. 收集脚本生成 YAML 矩阵。工作流将其发布到 GitHub Actions step summary，并上传为 `speedbench-reference-al-<model-prefix>` artifact。
 7. 工作流保留服务日志和逐请求详细结果，以便审阅者确认输出合理、思考模式正确，并且没有静默的服务或聊天模板故障。
-8. 审阅完成后，将矩阵连同准确的采样元数据、[收集设置](#收集设置)和源 Actions run URL 一并提交到本目录。设置 `open-pr=true` 和 `golden-curve=<曲线文件名>`（例如 `deepseek-v4-pro__mtp__native__default-default`）时，工作流会写入本目录下的 `<曲线文件名>.yaml`，`source_run` 键为源 run URL，再通过 `python -m infx.golden_al_distribution show` 加载校验，然后开启 PR。它会替换整个文件，因此本次未收集的格子会被删除。
+8. 审阅完成后，通过 PR 将矩阵连同准确的采样元数据、[收集设置](#收集设置)提交到本目录，并在 `source_run` 键中写入源 Actions run URL。开启 PR 前，先用 `python -m infx.golden_al_distribution show <曲线文件名>` 确认文件能正常加载。
 
 收集过程仅通过测量真实草稿头质量来建立黄金曲线。之后，AgentX 对所有可比较提交使用该已提交曲线作为合成接受目标。
 
@@ -161,8 +161,7 @@ gh workflow run speedbench-al.yml \
   -f output-len=4096 \
   -f al-min-passes=4 \
   -f al-max-passes=8 \
-  -f al-target-rel-ci=0.01 \
-  -f open-pr=false
+  -f al-target-rel-ci=0.01
 ```
 
 在接受更新后的曲线之前，审阅者应验证：
