@@ -8,7 +8,7 @@ import json
 import math
 import sys
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -59,6 +59,29 @@ def _append_reason(reasons: list[str], reason: str) -> None:
         reasons.append(reason)
 
 
+@dataclass
+class SideLegAudit:
+    """The verdict of a leg judged beside GPU power (CPU, NVSwitch); never ``power_valid``."""
+
+    valid: bool = False
+    reason_codes: list[str] = field(default_factory=list)
+    metrics: dict[str, float] = field(default_factory=dict)
+
+    def invalidate(self, *reasons: str) -> None:
+        for reason in reasons:
+            _append_reason(self.reason_codes, reason)
+        self.valid = False
+        self.metrics = {}
+
+    def publish(self, metrics: dict[str, float]) -> None:
+        """Mark the leg valid with ``metrics``, or invalid when any of them is not finite."""
+        if any(not math.isfinite(value) for value in metrics.values()):
+            self.invalidate("non_finite_power_metric")
+            return
+        self.metrics = metrics
+        self.valid = True
+
+
 def _interpolate_power(samples: list[tuple[float, float]], timestamp: float) -> float:
     """Linearly interpolate power at a timestamp bracketed by ``samples``."""
     times = [sample_time for sample_time, _ in samples]
@@ -84,6 +107,14 @@ def _bracketing_sequence(times: tuple[float, ...], start: float, end: float) -> 
         return None
     inside = [value for value in times if start < value < end]
     return [before[-1], *inside, after[0]]
+
+
+def _max_sample_gap(samples: list[tuple[float, float]], start: float, end: float) -> float | None:
+    """The widest gap between the samples bracketing ``[start, end]``; None when not bracketed."""
+    sequence = _bracketing_sequence(tuple(t for t, _ in samples), start, end)
+    if sequence is None:
+        return None
+    return max((later - earlier for earlier, later in itertools.pairwise(sequence)), default=0.0)
 
 
 def _integrate_device(

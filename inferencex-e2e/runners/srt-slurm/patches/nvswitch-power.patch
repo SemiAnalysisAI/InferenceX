@@ -1,0 +1,391 @@
+diff --git a/src/srtctl/core/power/contract.py b/src/srtctl/core/power/contract.py
+index c87663c6..ea1d6f6e 100644
+--- a/src/srtctl/core/power/contract.py
++++ b/src/srtctl/core/power/contract.py
+@@ -57,6 +57,32 @@ UTILIZATION_METRICS: tuple[UtilizationMetric, ...] = (
+     UtilizationMetric(column="sm_active", metric=SM_ACTIVE_METRIC, unit="fraction", max_value=1.0),
+ )
+ 
++# DCGM NVSwitch rails 705-707 on FE_SWITCH entities, integer watts. NVLink 5 HGX switches
++# report VDD alone; NVLink 4 switches split their power across all three rails. dcgm-exporter
++# names a metric as its counters file does, and go-dcgm before 1.4601 knows only the
++# names without _WATTS, so both spellings are read.
++NVSWITCH_RAIL_COLUMNS = ("vdd_w", "dvdd_w", "hvdd_w")
++NVSWITCH_RAIL_METRICS = tuple(
++    (f"DCGM_FI_DEV_NVSWITCH_POWER_{column.removesuffix('_w').upper()}{suffix}", column)
++    for suffix in ("", "_WATTS")
++    for column in NVSWITCH_RAIL_COLUMNS
++)
++NVSWITCH_LABEL = "nvswitch"
++# dcgm-exporter's GPU model label: a reader needs it to tell NVLink 4 from NVLink 5 switches.
++NVSWITCH_GPU_MODEL_LABEL = "modelName"
++NVSWITCH_SCHEMA_VERSION = 1
++# Written beside samples.csv only once a scrape carries a switch rail.
++NVSWITCH_SAMPLES_FILENAME = "nvswitch_samples.csv"
++NVSWITCH_SAMPLES_HEADER = (
++    "schema_version",
++    "timestamp_unix",
++    "scrape_seq",
++    "hostname",
++    "switch",
++    "gpu_model",
++    *NVSWITCH_RAIL_COLUMNS,
++)
++
+ MANIFEST_FILENAME = "manifest.json"
+ SAMPLES_FILENAME = "samples.csv"
+ WINDOWS_DIRNAME = "windows"
+diff --git a/src/srtctl/core/power/mapping.py b/src/srtctl/core/power/mapping.py
+index b314764c..ac036437 100644
+--- a/src/srtctl/core/power/mapping.py
++++ b/src/srtctl/core/power/mapping.py
+@@ -17,6 +17,7 @@ from __future__ import annotations
+ from dataclasses import dataclass
+ 
+ from srtctl.core.power.contract import (
++    NVSWITCH_RAIL_METRICS,
+     POWER_METRIC,
+     POWER_SCOPE,
+     TEMPERATURE_METRIC,
+@@ -42,6 +43,8 @@ class PowerMetricMapping:
+     with ``mig_instance_unsupported``. ``utilization_metrics`` fill contract
+     columns with the contract's unit and range. ``temperature_metric``, when
+     set, fills the optional ``temperature_c`` column in Celsius.
++    ``switch_rail_metrics`` pairs each NVSwitch power metric with its
++    ``nvswitch_samples.csv`` column.
+     """
+ 
+     power_metric: str
+@@ -51,6 +54,7 @@ class PowerMetricMapping:
+     utilization_metrics: tuple[UtilizationMetric, ...] = ()
+     instance_labels: tuple[str, ...] = ()
+     temperature_metric: str | None = None
++    switch_rail_metrics: tuple[tuple[str, str], ...] = ()
+ 
+ 
+ DCGM_POWER_MAPPING = PowerMetricMapping(
+@@ -61,6 +65,7 @@ DCGM_POWER_MAPPING = PowerMetricMapping(
+     utilization_metrics=UTILIZATION_METRICS,
+     instance_labels=("GPU_I_ID", "GPU_I_PROFILE"),
+     temperature_metric=TEMPERATURE_METRIC,
++    switch_rail_metrics=NVSWITCH_RAIL_METRICS,
+ )
+ 
+ 
+diff --git a/src/srtctl/core/power/nvswitch_samples.py b/src/srtctl/core/power/nvswitch_samples.py
+new file mode 100644
+index 00000000..4e8287eb
+--- /dev/null
++++ b/src/srtctl/core/power/nvswitch_samples.py
+@@ -0,0 +1,82 @@
++# SPDX-FileCopyrightText: Copyright (c) 2025 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
++# SPDX-License-Identifier: Apache-2.0
++
++"""``nvswitch_samples.csv`` writer: per-scrape NVSwitch rail watts beside the GPU samples.
++
++Best-effort like the CPU leg: the file is outside the manifest's digest and
++validator, and a write failure stops only this file. It is created on the
++first scrape that carries a switch rail, so a node without visible switches
++leaves the package unchanged.
++"""
++
++from __future__ import annotations
++
++import csv
++import logging
++from collections.abc import Iterable
++from dataclasses import dataclass
++from pathlib import Path
++from typing import TextIO
++
++from srtctl.core.power.contract import NVSWITCH_RAIL_COLUMNS, NVSWITCH_SAMPLES_HEADER, NVSWITCH_SCHEMA_VERSION
++
++logger = logging.getLogger(__name__)
++
++
++@dataclass(frozen=True)
++class SwitchSampleRow:
++    """One NVSwitch's reported rails in one scrape; an unreported rail stays blank."""
++
++    timestamp_unix: float
++    scrape_seq: int
++    hostname: str
++    switch: str
++    gpu_model: str
++    rails: tuple[tuple[str, float], ...]
++
++    def to_csv(self) -> list[str | int]:
++        found = dict(self.rails)
++        return [
++            NVSWITCH_SCHEMA_VERSION,
++            repr(self.timestamp_unix),
++            self.scrape_seq,
++            self.hostname,
++            self.switch,
++            self.gpu_model,
++            *(repr(found[column]) if column in found else "" for column in NVSWITCH_RAIL_COLUMNS),
++        ]
++
++
++class SwitchSampleWriter:
++    """Lazily created, append-only writer owned by the collector thread."""
++
++    def __init__(self, path: Path):
++        self.path = path
++        self._handle: TextIO | None = None
++        self._stopped = False
++
++    def append(self, rows: Iterable[SwitchSampleRow]) -> None:
++        rows = list(rows)
++        if not rows or self._stopped:
++            return
++        try:
++            handle = self._handle
++            if handle is None:
++                handle = self._handle = open(self.path, "w", newline="", encoding="utf-8")  # noqa: SIM115
++                csv.writer(handle).writerow(NVSWITCH_SAMPLES_HEADER)
++            csv.writer(handle).writerows(row.to_csv() for row in rows)
++            handle.flush()
++        except OSError:
++            logger.exception("NVSwitch samples write failed; switch power is no longer recorded")
++            self.close()
++
++    def close(self) -> None:
++        """Stop for good: a later append must not reopen and truncate the file."""
++        self._stopped = True
++        if self._handle is None:
++            return
++        try:
++            self._handle.close()
++        except OSError:
++            logger.exception("NVSwitch samples close failed")
++        self._handle = None
+diff --git a/src/srtctl/core/power/parser.py b/src/srtctl/core/power/parser.py
+index ab407eee..2e7135bd 100644
+--- a/src/srtctl/core/power/parser.py
++++ b/src/srtctl/core/power/parser.py
+@@ -19,7 +19,7 @@ from dataclasses import dataclass
+ 
+ from prometheus_client.parser import text_string_to_metric_families
+ 
+-from srtctl.core.power.contract import Reason, dedupe, is_valid_temperature_c
++from srtctl.core.power.contract import NVSWITCH_GPU_MODEL_LABEL, NVSWITCH_LABEL, Reason, dedupe, is_valid_temperature_c
+ from srtctl.core.power.mapping import DCGM_POWER_MAPPING, PowerMetricMapping
+ 
+ 
+@@ -35,12 +35,24 @@ class PowerReading:
+     temperature_c: float | None = None
+ 
+ 
++@dataclass(frozen=True)
++class SwitchReading:
++    """One NVSwitch's rail watts within a single scrape, keyed by column name."""
++
++    switch: str
++    rails: tuple[tuple[str, float], ...]
++
++
+ @dataclass(frozen=True)
+ class ParsedScrape:
+     """Readings that may be persisted, plus why anything was dropped."""
+ 
+     readings: tuple[PowerReading, ...] = ()
+     reason_codes: tuple[str, ...] = ()
++    # Best-effort side channel: never contributes reason codes or GPU readings.
++    switch_readings: tuple[SwitchReading, ...] = ()
++    # The node's one GPU model name, blank when the scrape names none or several.
++    gpu_model: str = ""
+ 
+ 
+ def parse_power_scrape(text: str, mapping: PowerMetricMapping = DCGM_POWER_MAPPING) -> ParsedScrape:
+@@ -64,16 +76,31 @@ def parse_power_scrape(text: str, mapping: PowerMetricMapping = DCGM_POWER_MAPPI
+     # column -> gpu_index -> value; a duplicate poisons that (column, gpu) pair.
+     utilization: dict[str, dict[int, float]] = {metric.column: {} for metric in mapping.utilization_metrics}
+     duplicated_utilization: dict[str, set[int]] = {metric.column: set() for metric in mapping.utilization_metrics}
++    switch_columns = dict(mapping.switch_rail_metrics)
++    switch_rails: dict[tuple[str, str], float] = {}
++    duplicated_switch_rails: set[tuple[str, str]] = set()
++    gpu_models: set[str] = set()
+ 
+     for family in families:
+         for sample in family.samples:
+             if sample.name == mapping.power_metric:
+                 saw_power_sample = True
++                if switch_columns:
++                    gpu_models.add(sample.labels.get(NVSWITCH_GPU_MODEL_LABEL, "").strip())
+                 _collect_power(sample.labels, sample.value, power_by_index, duplicated_power, reasons, mapping)
+                 continue
+             if mapping.temperature_metric is not None and sample.name == mapping.temperature_metric:
+                 _collect_temperature(sample.labels, sample.value, temperatures, duplicated_temperatures, mapping)
+                 continue
++            if sample.name in switch_columns:
++                _collect_switch_rail(
++                    sample.labels.get(NVSWITCH_LABEL, "").strip(),
++                    switch_columns[sample.name],
++                    sample.value,
++                    switch_rails,
++                    duplicated_switch_rails,
++                )
++                continue
+             spec = utilization_by_metric.get(sample.name)
+             if spec is None:
+                 continue
+@@ -107,7 +134,48 @@ def parse_power_scrape(text: str, mapping: PowerMetricMapping = DCGM_POWER_MAPPI
+         readings.append(
+             PowerReading(gpu_index=gpu_index, gpu_uuid=gpu_uuid, power_w=power_w, temperature_c=temperature, **extras)
+         )
+-    return ParsedScrape(readings=tuple(readings), reason_codes=dedupe(reasons))
++    return ParsedScrape(
++        readings=tuple(readings),
++        reason_codes=dedupe(reasons),
++        switch_readings=_switch_readings(switch_rails, duplicated_switch_rails, mapping),
++        gpu_model=next(iter(gpu_models)) if len(gpu_models) == 1 else "",
++    )
++
++
++def _collect_switch_rail(
++    switch: str,
++    column: str,
++    value: float,
++    rails: dict[tuple[str, str], float],
++    duplicated: set[tuple[str, str]],
++) -> None:
++    if not switch or not math.isfinite(value) or value < 0:
++        return
++    key = (switch, column)
++    if key in rails:
++        duplicated.add(key)
++    rails[key] = float(value)
++
++
++def _switch_readings(
++    rails: dict[tuple[str, str], float],
++    duplicated: set[tuple[str, str]],
++    mapping: PowerMetricMapping,
++) -> tuple[SwitchReading, ...]:
++    """Group rails per switch; a rail repeated under one switch label is dropped.
++
++    dcgm-exporter before 4.8.4 labels every switch entity ``nvswitch0``, so its
++    repeated rails cannot be told apart and yield no reading.
++    """
++    by_switch: dict[str, list[tuple[str, float]]] = {}
++    for (switch, column), watts in rails.items():
++        if (switch, column) not in duplicated:
++            by_switch.setdefault(switch, []).append((column, watts))
++    columns = list(dict.fromkeys(column for _, column in mapping.switch_rail_metrics))
++    return tuple(
++        SwitchReading(switch=switch, rails=tuple(sorted(found, key=lambda rail: columns.index(rail[0]))))
++        for switch, found in sorted(by_switch.items())
++    )
+ 
+ 
+ def _collect_power(
+diff --git a/src/srtctl/core/power/session.py b/src/srtctl/core/power/session.py
+index d3428e52..bd796340 100644
+--- a/src/srtctl/core/power/session.py
++++ b/src/srtctl/core/power/session.py
+@@ -17,7 +17,7 @@ import queue
+ import threading
+ import time
+ from collections.abc import Callable, Sequence
+-from dataclasses import dataclass
++from dataclasses import dataclass, field
+ from pathlib import Path
+ from typing import Any
+ 
+@@ -27,6 +27,7 @@ from srtctl.core.power.contract import (
+     COLLECT_CYCLE_TIMEOUT_GRACE_SECONDS,
+     FATAL_LIFECYCLE_REASONS,
+     MANIFEST_FILENAME,
++    NVSWITCH_SAMPLES_FILENAME,
+     OPERATIONAL_FAILURE_REASONS,
+     SAMPLES_FILENAME,
+     STARTUP_FAILURE_REASONS,
+@@ -48,6 +49,7 @@ from srtctl.core.power.manifest import (
+     PowerManifest,
+ )
+ from srtctl.core.power.mapping import DCGM_POWER_MAPPING, PowerMetricMapping
++from srtctl.core.power.nvswitch_samples import SwitchSampleRow, SwitchSampleWriter
+ from srtctl.core.power.parser import parse_power_scrape
+ from srtctl.core.power.samples import SampleRow, SampleWriter, derive_observed_devices, read_samples
+ from srtctl.core.power.topology import ExpectedDevice, validate_devices
+@@ -111,6 +113,7 @@ class _EndpointResult:
+     duration_seconds: float | None
+     timing: dict[str, Any] | None = None
+     started_monotonic: float | None = None
++    switch_rows: list[SwitchSampleRow] = field(default_factory=list)
+ 
+ 
+ class PowerTelemetrySession:
+@@ -139,6 +142,7 @@ class PowerTelemetrySession:
+         self._ready_at_monotonic: float | None = None
+         self._thread: threading.Thread | None = None
+         self._writer: SampleWriter | None = None
++        self._switch_writer: SwitchSampleWriter | None = None
+         self._diagnostics: ScrapeDiagnostics | None = None
+         self._exporters: list[ManagedProcess] = []
+ 
+@@ -200,6 +204,7 @@ class PowerTelemetrySession:
+         """Create the exact CSV header and the ``starting`` manifest."""
+         self.windows_dir.mkdir(parents=True, exist_ok=True)
+         self._writer = SampleWriter(self.samples_path)
++        self._switch_writer = SwitchSampleWriter(self.power_dir / NVSWITCH_SAMPLES_FILENAME)
+         self._diagnostics = ScrapeDiagnostics(self.power_dir / "scrape-timings.jsonl")
+         self._write_manifest()
+ 
+@@ -361,6 +366,8 @@ class PowerTelemetrySession:
+                     write_error = type(exc).__name__
+                     raise
+                 written = True
++                if self._switch_writer is not None:
++                    self._switch_writer.append(row for result in results for row in result.switch_rows)
+                 observed_keys = {(row.hostname, row.gpu_index) for row in rows}
+                 if (
+                     self._expected_device_keys
+@@ -445,9 +452,25 @@ class PowerTelemetrySession:
+             if endpoint.hostname not in self._worker_hosts
+             or (endpoint.hostname, reading.gpu_index) in self._expected_device_keys
+         ]
++        switch_rows = (
++            [
++                SwitchSampleRow(
++                    timestamp_unix=timestamp_unix,
++                    scrape_seq=scrape_seq,
++                    hostname=endpoint.hostname,
++                    switch=reading.switch,
++                    gpu_model=scrape.gpu_model,
++                    rails=reading.rails,
++                )
++                for reading in scrape.switch_readings
++            ]
++            if scrape is not None
++            else []
++        )
+         return _EndpointResult(
+             hostname=endpoint.hostname,
+             rows=rows,
++            switch_rows=switch_rows,
+             reason_codes=list(scrape.reason_codes) if scrape is not None else reasons,
+             duration_seconds=settled_monotonic - started_monotonic if body is not None else None,
+             started_monotonic=started_monotonic,
+@@ -530,6 +553,8 @@ class PowerTelemetrySession:
+             self._mutation_disabled = True
+             if self._writer is not None:
+                 self._writer.close()
++            if self._switch_writer is not None:
++                self._switch_writer.close()
+         finally:
+             self._writer_lock.release()
+ 
+diff --git a/src/srtctl/core/schema.py b/src/srtctl/core/schema.py
+index fd546314..84cba4a9 100755
+--- a/src/srtctl/core/schema.py
++++ b/src/srtctl/core/schema.py
+@@ -2078,6 +2078,7 @@ class TelemetryExporterConfig:
+             ),
+             instance_labels=tuple(labels.instance),
+             temperature_metric=metrics.temperature.metric if metrics.temperature is not None else None,
++            switch_rail_metrics=DCGM_POWER_MAPPING.switch_rail_metrics if self.kind == "dcgm" else (),
+         )
+ 
+ 
