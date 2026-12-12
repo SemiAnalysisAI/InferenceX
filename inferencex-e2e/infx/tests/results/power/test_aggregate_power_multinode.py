@@ -65,6 +65,8 @@ class Package:
         sha=PRODUCER_SHA,
         require_power=False,
         expected_cpu=False,
+        declared_gpus=None,
+        service_gpus=None,
     ):
         return apm.run(
             self.power_dir,
@@ -78,6 +80,8 @@ class Package:
             validation_result=self.validation_result,
             require_power=require_power,
             expected_cpu=expected_cpu,
+            declared_gpus=declared_gpus,
+            service_gpus=service_gpus,
         )
 
     def agg(self):
@@ -102,6 +106,18 @@ def _rows(power_fn=None):
         seq += 1
         ts += 1.0
     return rows, seq
+
+
+def run_aggregated(pkg: Package, **kwargs) -> int:
+    """Run the package as one aggregated deployment of its four GPUs."""
+    manifest_path = pkg.power_dir / "manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    for device in manifest["expected_devices"]:
+        for assignment in device["assignments"]:
+            assignment["worker_role"] = "agg"
+            assignment["het_group"] = None
+    manifest_path.write_text(json.dumps(manifest, indent=2))
+    return pkg.run(prefill_gpus=0, decode_gpus=0, aggregate_gpus=4, **kwargs)
 
 
 def build_package(tmp_path, power_fn=None, publication_valid=True, bench_extra=None) -> Package:
@@ -379,6 +395,7 @@ class TestValidPackage:
         sidecar = pkg.sidecar()
         assert sidecar["power_valid"] is True
         assert sidecar["reasons"] == []
+        assert "warnings" not in sidecar
         assert sidecar["producer"]["stored_publication_valid"] is True
         assert sidecar["producer"]["recomputed_publication_valid"] is True
         assert sidecar["selected_window"]["window_file"] == f"windows/{RESULT_STEM}.json"
@@ -389,6 +406,59 @@ class TestValidPackage:
             "node-p/GPU-node-p-1": "prefill",
         }
         assert set(sidecar["per_gpu_energy_j"]) == set(sidecar["per_gpu_role"])
+
+    CACHED = {"input_lens": [4096] * 8, "output_lens": [512] * 8,
+              "cached_lens": [4096] * 6 + [3584, 512]}
+
+    @pytest.mark.parametrize(("lists", "aggregated", "expected"), [
+        pytest.param(CACHED, True, (5250.0, 19950.0, "per_request"), id="cached-counts"),
+        # Uniform requests split evenly: decode may count prefill's KV as cached.
+        pytest.param(CACHED, False, (10500.0, 10500.0, "total_tokens"),
+                     id="disaggregated-cached-counts-ignored"),
+        pytest.param(
+            # The fixed-sequence client lists a failed request with 0 output tokens.
+            {"input_lens": [1792] * 6 + [4096, 4096, 17920], "output_lens": [512] * 7 + [0, 512]},
+            False, (5250.0, 19950.0, "total_tokens"),
+            id="failed-request-left-out",
+        ),
+        pytest.param(
+            {"input_lens": [4096] * 8, "output_lens": [512] * 7 + [513]}, False, None,
+            id="lists-disagree-with-totals",
+        ),
+        # A cached count above its prompt drops the cached counts, not the requests.
+        pytest.param({**CACHED, "cached_lens": [4096] * 7 + [4097]}, False,
+                     (10500.0, 10500.0, "total_tokens"), id="disaggregated-cached-over-input"),
+        pytest.param({**CACHED, "cached_lens": [4096] * 7 + [4097]}, True,
+                     (10500.0, 10500.0, "total_tokens"), id="aggregated-cached-over-input"),
+        pytest.param({**CACHED, "cached_lens": ["4096"] * 8}, True,
+                     (10500.0, 10500.0, "total_tokens"), id="malformed-cached-counts-dropped"),
+        # Totals that match but overflow a float leave the row as it was, without the fields.
+        pytest.param({"input_lens": [10**305] + [4096] * 7, "output_lens": [512] * 8,
+                      "total_input_tokens": 10**305 + 4096 * 7}, False, None,
+                     id="token-counts-overflow-energy"),
+    ])  # fmt: skip
+    def test_allocates_window_energy_to_requests_by_active_tokens(
+        self, tmp_path, lists, aggregated, expected
+    ):
+        pkg = build_package(tmp_path, bench_extra=lists)
+        assert (run_aggregated(pkg) if aggregated else pkg.run()) == 0
+        agg = pkg.agg()
+        assert agg["power_valid"] == 1
+        assert agg["joules_per_successful_query"] == 10500.0
+        published = {key: value for key, value in agg.items() if key.startswith("active_token")}
+        if expected is None:
+            assert published == {}
+            return
+        p50, p90, source = expected
+        assert published == {
+            "active_token_joules_per_query_p50": p50,
+            "active_token_joules_per_query_p90": p90,
+            "active_token_request_count": 8,
+            "active_token_weight_source": source,
+        }
+        sidecar = pkg.sidecar()
+        assert sidecar["metrics"]["active_token_weight_source"] == source
+        assert not any(key.startswith("active_token") for key in sidecar["selected_window"]["metrics"])
 
     def test_role_and_deployment_power_use_their_own_gpu_counts(self, tmp_path):
         """Role means must not divide by the whole deployment's GPU count."""
@@ -413,20 +483,7 @@ class TestValidPackage:
 
     def test_aggregate_topology_emits_only_whole_deployment_metrics(self, tmp_path):
         pkg = build_package(tmp_path)
-        manifest_path = pkg.power_dir / "manifest.json"
-        manifest = json.loads(manifest_path.read_text())
-        for device in manifest["expected_devices"]:
-            for assignment in device["assignments"]:
-                assignment["worker_role"] = "agg"
-                assignment["het_group"] = None
-        manifest_path.write_text(json.dumps(manifest, indent=2))
-
-        assert pkg.run(
-            prefill_gpus=0,
-            decode_gpus=0,
-            aggregate_gpus=4,
-            require_power=True,
-        ) == 0
+        assert run_aggregated(pkg, require_power=True) == 0
 
         agg = pkg.agg()
         assert agg["power_valid"] == 1
@@ -683,27 +740,61 @@ class TestWindowAndResultGates:
 
 
 class TestTopologyGates:
-    def test_role_counts_must_match_workflow_env(self, tmp_path):
+    @pytest.mark.parametrize(
+        "row",
+        [
+            {"prefill_gpus": 4, "decode_gpus": 2},
+            {"prefill_gpus": 0, "decode_gpus": 0, "aggregate_gpus": 4},
+        ],
+        ids=["prefill_count_differs", "aggregate_against_disaggregated_plan"],
+    )
+    def test_row_role_counts_must_match_manifest(self, tmp_path, row):
         pkg = build_package(tmp_path)
-        assert_invalid(pkg, "topology_env_mismatch", prefill_gpus=4, decode_gpus=2)
+        assert_invalid(pkg, "topology_row_mismatch", **row)
 
-    def test_aggregate_role_count_must_match_aggregate_topology(self, tmp_path):
+    @pytest.mark.parametrize(
+        ("relabel", "row"),
+        [
+            ({"decode": "agg"}, {"prefill_gpus": 2, "decode_gpus": 0, "aggregate_gpus": 2}),
+            (
+                {"prefill": "agg", "decode": "agg"},
+                {"prefill_gpus": 0, "decode_gpus": 0, "service_gpus": {"agg": 4}},
+            ),
+        ],
+        ids=["aggregate_with_roles", "service_named_like_a_worker_role"],
+    )
+    def test_row_mixing_roles_withholds_even_when_counts_match(self, tmp_path, relabel, row):
         pkg = build_package(tmp_path)
-        manifest_path = pkg.power_dir / "manifest.json"
-        manifest = json.loads(manifest_path.read_text())
+        manifest = json.loads((pkg.power_dir / "manifest.json").read_text())
         for device in manifest["expected_devices"]:
             for assignment in device["assignments"]:
-                assignment["worker_role"] = "agg"
-                assignment["het_group"] = None
-        manifest_path.write_text(json.dumps(manifest, indent=2))
+                role = assignment["worker_role"]
+                assignment.update(worker_role=relabel.get(role, role), het_group=None)
+        _edit_manifest(pkg, expected_devices=manifest["expected_devices"])
+        assert_invalid(pkg, "topology_row_mismatch", **row)
 
-        assert_invalid(
-            pkg,
-            "topology_env_mismatch",
-            prefill_gpus=0,
-            decode_gpus=0,
-            aggregate_gpus=8,
-        )
+    def test_workflow_counts_disagreeing_with_manifest_publish_with_warning(self, tmp_path):
+        pkg = build_package(tmp_path)
+        assert pkg.run(declared_gpus={"prefill": 4, "decode": 2}, require_power=True) == 0
+
+        agg = pkg.agg()
+        assert agg["power_valid"] == 1
+        assert agg["prefill_gpu_energy_j"] == 48000.0
+        assert agg["prefill_avg_power_w"] == 400.0
+        sidecar = pkg.sidecar()
+        assert sidecar["reasons"] == []
+        assert sidecar["warnings"] == ["topology_env_mismatch_warning"]
+        assert len(sidecar["warning_details"]) == 1
+
+    def test_planned_device_never_sampled_withholds(self, tmp_path):
+        pkg = build_package(tmp_path)
+        manifest = json.loads((pkg.power_dir / "manifest.json").read_text())
+        extra = {**manifest["expected_devices"][-1], "gpu_index": 2}
+        _edit_manifest(pkg, expected_devices=[*manifest["expected_devices"], extra])
+
+        sidecar = assert_invalid(pkg, "package_recompute_invalid", prefill_gpus=3)
+        assert any("expected_device_missing" in failure for failure in sidecar["failures"])
+        assert "warnings" not in sidecar
 
     def test_roles_sharing_het_group_rejected(self, tmp_path):
         pkg = build_package(tmp_path)
@@ -712,7 +803,7 @@ class TestTopologyGates:
             for assignment in device["assignments"]:
                 assignment["het_group"] = 0
         (pkg.power_dir / "manifest.json").write_text(json.dumps(manifest, indent=2))
-        sidecar = assert_invalid(pkg, "topology_env_mismatch")
+        sidecar = assert_invalid(pkg, "het_group_invalid")
         assert any("share a het group" in failure for failure in sidecar["failures"])
 
     def test_none_het_groups_valid_for_non_het_deployments(self, tmp_path):
@@ -738,7 +829,7 @@ class TestTopologyGates:
                 if assignment["worker_role"] == "decode":
                     assignment["het_group"] = None
         (pkg.power_dir / "manifest.json").write_text(json.dumps(manifest, indent=2))
-        sidecar = assert_invalid(pkg, "topology_env_mismatch")
+        sidecar = assert_invalid(pkg, "het_group_invalid")
         assert any(
             "het group None while other devices" in failure
             for failure in sidecar["failures"]

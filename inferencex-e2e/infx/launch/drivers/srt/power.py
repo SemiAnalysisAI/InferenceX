@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from infx.launch.context import LaunchError
+from infx.launch.event import SkipReason
 from infx.launch.policy import LaunchPath
 
 if TYPE_CHECKING:
@@ -38,9 +39,24 @@ class PowerDecision:
     expect_cpu: bool = False
     # Invalid AgentX power leaves the benchmark result standing.
     best_effort: bool = False
+    skipped_reason: SkipReason | None = None
+
+    def __post_init__(self) -> None:
+        """Require a reason exactly when the decision measures no GPU power."""
+        if self.dcgm == (self.skipped_reason is not None):
+            raise ValueError(f"dcgm={self.dcgm} contradicts skipped_reason={self.skipped_reason!r}")
 
 
-NO_POWER = PowerDecision(dcgm=False, agentx=False)
+def skip_power(reason: SkipReason) -> PowerDecision:
+    """The decision of a launch that measures no power, for ``reason``."""
+    return PowerDecision(dcgm=False, agentx=False, skipped_reason=reason)
+
+
+def _skip_unless_required(request: MultiNodeRequest, reason: SkipReason) -> PowerDecision:
+    """Skip power for ``reason``; raise ``PowerPolicyError`` when REQUIRE_POWER demands it."""
+    if request.require_power:
+        raise PowerPolicyError(f"REQUIRE_POWER is on, but the point cannot measure power: {reason}")
+    return skip_power(reason)
 
 
 def decide_power(
@@ -51,22 +67,23 @@ def decide_power(
     dedicated_discovery: Callable[[], bool] = lambda: False,
 ) -> PowerDecision:
     """Measure power on every benchmark point of a cluster with a GPU exporter, except one
-    without ``power`` whose recipe runs ``dedicated_discovery``.
+    without ``power`` whose recipe runs ``dedicated_discovery``. A skipped launch says why.
 
-    Raises ``PowerPolicyError`` when the point asks for power the cluster cannot measure.
+    Raises ``PowerPolicyError`` when the point asks for power the cluster cannot measure, or
+    when REQUIRE_POWER is on and a benchmark point would skip it.
     """
     if request.eval_only:
-        return NO_POWER
+        return skip_power("eval_only")
     if srt.gpu_exporter_image is None:
         if request.power:
             raise PowerPolicyError(f"cluster {cluster_id!r} measures no GPU power on {path}")
-        return NO_POWER
+        return _skip_unless_required(request, "no_gpu_exporter")
     if request.cpu_power and srt.cpu_power_exporter is None:
         raise PowerPolicyError(
             f"cluster {cluster_id!r} declares no srt-slurm.cpu-power-exporter for cpu-power"
         )
     if not request.power and dedicated_discovery():
-        return NO_POWER
+        return _skip_unless_required(request, "dedicated_discovery")
     return PowerDecision(
         dcgm=True,
         agentx=request.is_agentic,

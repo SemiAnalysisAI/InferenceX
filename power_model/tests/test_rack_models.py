@@ -87,7 +87,9 @@ def test_rack_gpu_tdp_is_fixed_metadata_and_actual_gpu_power_remains_the_input(
         ("agentic-cpu-offloading", 85, 17.44223125),
     ],
 )
-def test_bianca_counts_gpu_cpu_and_the_whole_memory_pool_without_a_converter(workload, cpu, memory):
+def test_bianca_counts_gpu_cpu_memory_and_other_module_power_without_a_converter(
+    workload, cpu, memory
+):
     tree = GB200BiancaBoard().estimate_breakdown(
         400, operating_state=OperatingState(workload_state=workload)
     )
@@ -96,9 +98,31 @@ def test_bianca_counts_gpu_cpu_and_the_whole_memory_pool_without_a_converter(wor
     assert named(tree, "GraceCPU")[0].power_w == cpu
     assert named(tree, "LPDDR5XMemory")[0].power_w == pytest.approx(memory)
     assert named(tree, "LPDDR5XMemory")[0].quantity == 1
-    assert tree.power_w == pytest.approx(800 + cpu + memory)
-    assert len(tree.children) == 3
+    assert named(tree, "Other module power")[0].power_w == 39.3
+    assert tree.power_w == pytest.approx(800 + cpu + memory + 39.3)
+    assert len(tree.children) == 4
     assert dict(named(tree, "LPDDR5XMemory")[0].details)["capacity_gb_per_pool"] == 512
+
+
+@pytest.mark.parametrize(
+    "board,gpu_w,socket_w,module_w",
+    [
+        # Published AgentX window means per board: GPU and Grace socket meters, NVML module.
+        (GB200BiancaBoard(), 795.47, 102.85, 1732.81),
+        (GB300BiancaBoard(), 314.287, 97.432, 764.62),
+        (GB300BiancaBoard(), 1065.03, 100.428, 2271.6),
+    ],
+)
+def test_board_with_measured_grace_socket_matches_measured_module_power(
+    board, gpu_w, socket_w, module_w
+):
+    modeled = board.estimate_breakdown(
+        gpu_w,
+        cpu_and_dram_measured_power_per_socket=socket_w,
+        operating_state=OperatingState(workload_state="agentic"),
+    )
+    # The 12 measured points leave module - board between -2.2 and +6.9 W around the median.
+    assert -2.2 <= module_w - modeled.power_w <= 6.9
 
 
 @pytest.mark.parametrize("bandwidth,power", [(0, 3.396), (100, 9.015397), (384, 24.9679084032)])
@@ -121,7 +145,7 @@ def test_explicit_idle_calibration_and_missing_profile_error():
             idle=GraceWorkloadPoint(cpu_power_w=50, memory_bandwidth_gbps=0)
         ),
     )
-    assert board.estimate_breakdown(0, operating_state=state).power_w == pytest.approx(53.396)
+    assert board.estimate_breakdown(0, operating_state=state).power_w == pytest.approx(92.696)
 
 
 def test_converter_idle_interpolation_and_overload():
@@ -209,13 +233,13 @@ def test_controlled_compute_tray_is_additive_and_resolves_state(workload, scale_
     result = tray.estimate_breakdown(
         400, operating_state=OperatingState(workload_state=workload, using_scale_out=scale_out)
     )
-    # 1600 GPU + 200 CPU + 6.792 memory + 60/100 NIC + 32 optics + 40 NVMe + 28 fans
-    # plus exactly one converter's 60 W loss, covering both boards and all tray auxiliaries.
-    assert result.power_w == pytest.approx(expected + 6.792)
+    # 1600 GPU + 200 CPU + 6.792 memory + 78.6 other module + 60/100 NIC + 32 optics + 40 NVMe
+    # + 28 fans plus exactly one converter's 60 W loss, covering both boards and all auxiliaries.
+    assert result.power_w == pytest.approx(expected + 6.792 + 78.6)
     loss = named(result, "DC/DC converter loss")
     assert len(loss) == 1
     assert (loss[0].quantity, loss[0].power_w) == (1, 60)
-    assert dict(loss[0].details)["output_power_w"] == pytest.approx(expected - 60 + 6.792)
+    assert dict(loss[0].details)["output_power_w"] == pytest.approx(expected - 60 + 6.792 + 78.6)
 
 
 def test_controlled_switch_tray_counts_switches_cpu_fans_and_loss():
@@ -384,6 +408,9 @@ def test_measured_cpu_only_replaces_grace_cpu_but_keeps_modeled_memory(system):
     assert (cpu.quantity, cpu.power_w, cpu.provenance.kind) == (36, 6480, "measured")
     assert named(measured_rack, "LPDDR5XMemory") == named(modeled_rack, "LPDDR5XMemory")
     assert named(measured_rack, "Grace socket (measured)") == []
+    other = named(measured_rack, "Other module power")
+    assert other == named(modeled_rack, "Other module power")
+    assert sum(node.power_w for node in other) == pytest.approx(36 * 39.3)
 
 
 @pytest.mark.parametrize("socket_w", [None, 98.066])
