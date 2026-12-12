@@ -1,0 +1,92 @@
+schema: 2
+
+base:
+  identity:
+    model: {}
+    container: {}
+  slurm:
+    time_limit: "5:00:00"
+  sbatch_directives:
+    # One Slurm task per node; the default gave eight GPU workers just two CPUs.
+    cpus-per-task: "64"
+  resources:
+    gpu_type: h100
+    gpus_per_node: 8
+  frontend:
+    type: vllm
+    enable_multiple_frontends: false
+  engine:
+    type: vllm
+    connector: null
+  health_check:
+    # TP16 engine initialization finished 34 seconds after the previous two-hour deadline.
+    interval_seconds: 10
+    max_attempts: 900
+  environment:
+    PYTHONHASHSEED: "0"
+  roles:
+    agg:
+      nodes: 2
+      args:
+        served-model-name: Amazon-FMR/Ergo
+        tensor-parallel-size: 16
+        enable-expert-parallel: true
+        # The SM90 Marlin path emulates the experts' MXFP8 activations with BF16 GEMMs.
+        moe-backend: marlin
+        all2all-backend: allgather_reducescatter
+        attention-backend: FLASHINFER
+        attention-config: '{"disable_flashinfer_q_quantization":true}'
+        kv-cache-dtype: fp8
+        kv-cache-dtype-skip-layers: sliding_window
+        enable-prefix-caching: true
+        async-scheduling: true
+        max-model-len: 1048576
+        max-num-batched-tokens: 8192
+        override-generation-config: '{"max_new_tokens": 131072}'
+        enable-auto-tool-choice: true
+        tool-call-parser: ergo
+        tool-strict-level: function
+        reasoning-parser: ergo
+        speculative-config: '{"method":"dspark","model":"Amazon-FMR/Ergo-dspark","revision":"dd6ea892381880c614a3b6167efb37ebd6dc781f","num_speculative_tokens":8,"attention_backend":"FLASH_ATTN","draft_sample_method":"probabilistic","rejection_sample_method":"block"}'
+        draft-kv-pool: true
+        disable-uvicorn-access-log: true
+      env:
+        VLLM_USE_RUST_FRONTEND: '1'
+        NCCL_CUMEM_ENABLE: '1'
+        NCCL_DEBUG: INFO
+        NCCL_DEBUG_SUBSYS: INIT,NET
+        VLLM_ALLREDUCE_USE_SYMM_MEM: '0'
+        VLLM_ENGINE_READY_TIMEOUT_S: '9000'
+        VLLM_HTTP_TIMEOUT_KEEP_ALIVE: '900'
+        HF_HUB_CACHE: /hf_hub_cache
+        PYTHONUNBUFFERED: '1'
+  benchmark:
+    placement:
+      node: head
+    env:
+      AIPERF_SERVER_METRICS_URLS: 'http://localhost:8000/metrics'
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'vllm:'
+
+override_tp16_c1:
+  roles:
+    agg:
+      args:
+        max-num-seqs: 2
+
+override_tp16_c4:
+  roles:
+    agg:
+      args:
+        max-num-seqs: 8
+
+override_tp16_c8:
+  roles:
+    agg:
+      args:
+        max-num-seqs: 16
+
+override_tp16_c16:
+  roles:
+    agg:
+      args:
+        max-num-seqs: 32
