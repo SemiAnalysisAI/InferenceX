@@ -14384,3 +14384,13 @@
     - "Draft data type: the Amazon-FMR/Ergo-dspark draft (revision dd6ea892) runs as shipped in BF16 with eight-token DSpark, probabilistic drafting and block verification, in a dedicated draft KV pool at the FP8 KV dtype it inherits from the target; throughput runs use the ergo golden AL curve from #5344."
     - "At concurrency 64, 128 and 256, set gpu-memory-utilization to 0.9 to leave room for FlashInfer's temporary BF16 prefill buffer."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5552
+
+- config-keys:
+    - dsv41flash-fp4-b200-dynamo-sglang-agentic-dspark-agg
+  scenario-type: [agentic-coding]
+  description:
+    - "Add a Dynamo + SGLang AgentX config for DeepSeek-V4.1 Flash on B200 with lmsysorg/sglang:nightly-dev-cu13-20261207-11249fb5, one aggregated worker per point: TP4 at concurrency 1, 10, 16 and 24, and DEP8 at 224, 384 and 512."
+    - "TP4 from concurrency 10 caps max-running-requests at 2-4, below the concurrency: waiting turns queue in the scheduler, so decode runs small batches at a higher per-user rate and the wait shows in TTFT."
+    - "DEP8 c224 admits every conversation and runs 64 decode steps between prefill batches; c384 and c512 cap the running requests at 16 and 24 per attention-DP rank and prefill every 16 steps."
+    - "TP4 keeps the Engram tables in host memory, which frees HBM for KV; DEP8 keeps them in HBM, an eighth on each rank (peer_read), and adds a HiCache host tier the size of the device pool."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5433
