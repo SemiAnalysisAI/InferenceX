@@ -1211,6 +1211,113 @@ class TestCpuSidePower:
         assert pkg.sidecar()["power_valid"] is True
 
 
+
+NVSWITCH_HEADER = [
+    "schema_version", "timestamp_unix", "scrape_seq", "hostname", "switch", "gpu_model",
+    "vdd_w", "dvdd_w", "hvdd_w",
+]
+# Recorded shapes: NVLink 4 HGX (H200) splits a switch across three rails; NVLink 5 HGX
+# (B300) reports VDD only and leaves DVDD and HVDD blank.
+H200_RAILS = ("NVIDIA H200", "20", "5", "3")
+B300_RAILS = ("NVIDIA B300 SXM6 AC", "41", "", "")
+
+
+def add_nvswitch_samples(pkg, rails_by_host, *, switches=4, drop=lambda host, switch, ts: False):
+    with open(pkg.power_dir / "nvswitch_samples.csv", "w", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(NVSWITCH_HEADER)
+        seq, ts = 0, FIRST_TS
+        while ts <= LAST_TS:
+            for host, rails in rails_by_host.items():
+                for switch in range(switches):
+                    if not drop(host, switch, ts):
+                        writer.writerow([1, repr(ts), seq, host, f"nvswitch{switch}", *rails])
+            seq, ts = seq + 1, ts + 1.0
+
+
+def _non_nvswitch_fields(agg):
+    return {
+        k: v
+        for k, v in agg.items()
+        if k != "nvswitch_power_valid" and k not in apm.NVSWITCH_METRIC_KEYS
+    }
+
+
+class TestNvSwitchPower:
+    @pytest.mark.parametrize(
+        ("rails", "switches", "node_w", "label"),
+        [(H200_RAILS, 4, 112.0, "vdd+dvdd+hvdd"), (B300_RAILS, 2, 82.0, "vdd")],
+        ids=["h200", "b300"],
+    )
+    def test_switch_power_per_node_beside_gpu_power(self, tmp_path, rails, switches, node_w, label):
+        pkg = build_package(tmp_path)
+        add_nvswitch_samples(pkg, {host: rails for host in CPU_HOSTS}, switches=switches)
+        assert pkg.run(require_power=True) == 0
+        agg = pkg.agg()
+        assert agg["nvswitch_power_valid"] == 1
+        assert agg["avg_nvswitch_node_power_w"] == node_w
+        assert agg["avg_total_nvswitch_power_w"] == 2 * node_w
+        assert agg["total_nvswitch_energy_j"] == 2 * node_w * (WINDOW_END - WINDOW_START)
+        assert _non_nvswitch_fields(agg) == _reference_agg(tmp_path)
+        per_host = pkg.sidecar()["nvswitch"]["per_host"]
+        assert {host: (e["switch_count"], e["rails"], e["avg_power_w"]) for host, e in per_host.items()} == {
+            host: (switches, label, node_w) for host in CPU_HOSTS
+        }
+
+    def test_a_missing_rail_reading_drops_that_sample_not_the_rail(self, tmp_path):
+        pkg = build_package(tmp_path)
+        add_nvswitch_samples(pkg, {host: H200_RAILS for host in CPU_HOSTS})
+        path = pkg.power_dir / "nvswitch_samples.csv"
+        lines = path.read_text().splitlines()
+        # One H200 scrape where DCGM returned N/A for HVDD must not count as VDD-only.
+        lines[100] = ",".join(lines[100].split(",")[:-1] + [""])
+        path.write_text("\n".join(lines) + "\n")
+        assert pkg.run() == 0
+        assert pkg.agg()["avg_nvswitch_node_power_w"] == 112.0
+
+    @pytest.mark.parametrize(
+        ("drop", "reason"),
+        [
+            (lambda host, switch, ts: host == "node-p", "nvswitch_host_missing"),
+            (
+                lambda host, switch, ts: switch == 1 and 1020.0 <= ts <= 1024.0,
+                "nvswitch_sample_gap_exceeded",
+            ),
+            (lambda host, switch, ts: switch == 1 and ts >= 1050.0, "nvswitch_window_not_bracketed"),
+        ],
+        ids=["host", "gap", "bracket"],
+    )
+    def test_incomplete_coverage_withholds_switch_watts_only(self, tmp_path, drop, reason):
+        pkg = build_package(tmp_path)
+        add_nvswitch_samples(pkg, {host: H200_RAILS for host in CPU_HOSTS}, drop=drop)
+        assert pkg.run(require_power=True) == 0
+        agg = pkg.agg()
+        assert agg["nvswitch_power_valid"] == 0
+        assert set(apm.NVSWITCH_METRIC_KEYS).isdisjoint(agg)
+        assert _non_nvswitch_fields(agg) == _reference_agg(tmp_path)
+        assert reason in pkg.sidecar()["nvswitch"]["reason_codes"]
+
+    @pytest.mark.parametrize(
+        "rails_by_host",
+        [
+            # An unprivileged DCGM host engine finds the H200 switches but reads every rail as 0.
+            {host: ("NVIDIA H200", "0", "0", "0") for host in CPU_HOSTS},
+            # VDD alone is not an H200 switch's power.
+            {host: ("NVIDIA H200", "20", "0", "") for host in CPU_HOSTS},
+            {"node-x": H200_RAILS},
+        ],
+        ids=["all-zero", "h200-vdd-only", "unplanned-host"],
+    )
+    def test_unreadable_switch_power_publishes_nothing(self, tmp_path, rails_by_host):
+        pkg = build_package(tmp_path)
+        add_nvswitch_samples(pkg, rails_by_host)
+        assert pkg.run(require_power=True) == 0
+        agg = pkg.agg()
+        assert "nvswitch_power_valid" not in agg
+        assert agg == _reference_agg(tmp_path)
+        nvswitch = pkg.sidecar()["nvswitch"]
+        assert nvswitch["reported"] is False
+
 def test_each_cluster_cpu_source_reads_the_socket_meter_srt_slurm_writes(monkeypatch):
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[4] / "utils/srt-slurm/src"))
     from srtctl.core.power.cpu_rails import SENSOR_SUFFIXES

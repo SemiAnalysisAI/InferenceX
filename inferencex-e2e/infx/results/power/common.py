@@ -86,6 +86,14 @@ def _bracketing_sequence(times: tuple[float, ...], start: float, end: float) -> 
     return [before[-1], *inside, after[0]]
 
 
+def _max_sample_gap(samples: list[tuple[float, float]], start: float, end: float) -> float | None:
+    """The widest gap between the samples bracketing ``[start, end]``; None when not bracketed."""
+    sequence = _bracketing_sequence(tuple(t for t, _ in samples), start, end)
+    if sequence is None:
+        return None
+    return max((later - earlier for earlier, later in itertools.pairwise(sequence)), default=0.0)
+
+
 def _integrate_device(
     samples: list[tuple[float, float]],
     *,

@@ -22,7 +22,6 @@ leg; the caller decides whether an invalid leg fails the job.
 from __future__ import annotations
 
 import csv
-import itertools
 import math
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -32,8 +31,8 @@ from typing import Any, NamedTuple
 from .common import (
     MAX_SAMPLE_GAP_SECONDS,
     _append_reason,
-    _bracketing_sequence,
     _integrate_device,
+    _max_sample_gap,
     audit_metrics,
 )
 
@@ -234,14 +233,6 @@ def _socket_series(rows: Iterable[CpuSampleRow]) -> tuple[SocketSeries, set[str]
         for family, watts in row.rails:
             by_family.setdefault(family, {})[row.timestamp_unix] = watts
     return series, sources, duplicate
-
-
-def _max_sample_gap(samples: list[tuple[float, float]], start: float, end: float) -> float | None:
-    """The widest gap between the samples bracketing ``[start, end]``; None when not bracketed."""
-    sequence = _bracketing_sequence(tuple(t for t, _ in samples), start, end)
-    if sequence is None:
-        return None
-    return max((later - earlier for earlier, later in itertools.pairwise(sequence)), default=0.0)
 
 
 def validate_cpu_leg(
