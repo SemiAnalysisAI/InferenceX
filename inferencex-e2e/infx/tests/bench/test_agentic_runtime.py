@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from infx.bench.agentic import venv
 from infx.bench.agentic.venv import Runtime, bootstrap
 from infx.bench.env import BenchError
 from infx.tests.bench.stubs import executable
@@ -95,6 +96,24 @@ def test_bootstrap_builds_a_fresh_venv_with_the_client_requirements(
     assert caches == {str(tmp_path / "runtime" / "uv-cache")}
     assert not (tmp_path / "forbidden").exists()
     assert (tmp_path / "runtime/uv/bin/uv").is_file() == (not uv_on_path)
+
+
+@pytest.mark.parametrize(("model_prefix", "version"), [("madeup", "9.8.7"), ("other", "1.2.3")])
+def test_bootstrap_installs_the_models_harness_version_else_the_pinned_one(
+    tmp_path, tools, monkeypatch, model_prefix, version
+):
+    executable(tools / "uv", FAKE_UV)
+    pinned = tmp_path / "requirements.txt"
+    pinned.write_text("agentx-harness==1.2.3\ndatasets>=4.7.0\n")
+    monkeypatch.setattr(venv, "REQUIREMENTS", pinned)
+    monkeypatch.setattr(venv, "HARNESS_VERSIONS", {"madeup": "9.8.7"})
+    monkeypatch.setenv("MODEL_PREFIX", model_prefix)
+
+    assert bootstrap(Runtime(tmp_path / "runtime")) == 0
+
+    *_, flag, installed = (tmp_path / "uv-calls").read_text().splitlines()
+    assert flag == "-r"
+    assert Path(installed).read_text() == f"agentx-harness=={version}\ndatasets>=4.7.0\n"
 
 
 def test_failed_venv_creation_returns_uv_status_without_installing(tmp_path, tools, monkeypatch):

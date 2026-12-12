@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from infx.launch import event as job_event
+from infx.bench.agentic import venv
 from infx.launch.evidence import error_detail
 from infx.launch.event import JobError, JobEvent, JobEventBuilder, Topology, annotation
 from infx.results.agentic import build_result
@@ -24,7 +24,8 @@ def test_annotation_escapes_workflow_command_data_and_title():
 def test_an_agentic_point_records_no_sequence_lengths_and_its_pinned_versions(tmp_path, monkeypatch):
     requirements = tmp_path / "requirements.txt"
     requirements.write_text("agentx-harness==9.8.7\ndatasets>=4.7.0\n")
-    monkeypatch.setattr(job_event, "REQUIREMENTS", requirements)
+    monkeypatch.setattr(venv, "REQUIREMENTS", requirements)
+    monkeypatch.setattr(venv, "HARNESS_VERSIONS", {"madeup": "1.2.3"})
     digest = "sha256:" + "ab" * 32
     env = {
         "SCENARIO_TYPE": "agentic-coding", "ISL": "0", "OSL": "0", "IS_MULTINODE": "true",
@@ -42,6 +43,9 @@ def test_an_agentic_point_records_no_sequence_lengths_and_its_pinned_versions(tm
         "decode": {"num_workers": 1, "tp": 8, "ep": 8, "dp_attn": False},
     }  # fmt: skip
     assert (record.github.pr_number, record.github.event_name) == (3807, "pull_request")
+
+    selected = JobEventBuilder.begin({**env, "MODEL_PREFIX": "madeup"}).event
+    assert selected.versions.agentx_harness == "1.2.3"
 
     fixed = JobEventBuilder.begin({**env, "SCENARIO_TYPE": "fixed-seq-len", "ISL": "8192"}).event
     assert (fixed.isl, fixed.versions.agentx_harness) == (8192, None)

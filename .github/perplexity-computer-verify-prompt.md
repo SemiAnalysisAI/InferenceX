@@ -65,7 +65,7 @@ A. The run is the thing being merged
 - A2. The run started after the latest change on main to the golden AL file it uses, and after any harness or metrics fix the PR's description or diff names as a dependency. A reused run that predates one of those is a FAIL. Other changes on main after the run started are not a WARN.
 - A3. Every row's image (tag and digest), model, precision, framework, hardware, tp/ep and recipe_fingerprint are what the PR sets.
 - A4. No point has two passing copies from a "rerun failed jobs". List rows with run_attempt above 1.
-- A5. The agentx-harness version in benchmark.log is the one main pins in inferencex-e2e/infx/bench/agentic/requirements.txt.
+- A5. The agentx-harness version in benchmark.log is the one HARNESS_VERSIONS in main's inferencex-e2e/infx/bench/agentic/venv.py gives the model prefix, or without an entry the one main pins in inferencex-e2e/infx/bench/agentic/requirements.txt.
 
 B. Coverage and curve composition
 - B1. Every planned config and concurrency has exactly one row. run_stats n_success equals total. No job ended with formal_benchmark_result_missing.

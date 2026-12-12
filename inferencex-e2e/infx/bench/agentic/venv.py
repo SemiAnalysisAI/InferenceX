@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -16,6 +17,16 @@ from infx.bench.env import BenchError
 
 PYTHON_VERSION = "3.11"
 REQUIREMENTS = Path(__file__).with_name("requirements.txt")
+HARNESS_PIN = re.compile(r"^agentx-harness==(\S+)", re.MULTILINE)
+# Model prefix to agentx-harness version; every other model runs the pinned one.
+HARNESS_VERSIONS: dict[str, str] = {}
+
+
+def requirements(environ: Mapping[str, str]) -> str:
+    """``requirements.txt``, with the harness at ``MODEL_PREFIX``'s ``HARNESS_VERSIONS`` entry."""
+    pinned = REQUIREMENTS.read_text()
+    version = HARNESS_VERSIONS.get(environ.get("MODEL_PREFIX", ""))
+    return HARNESS_PIN.sub(f"agentx-harness=={version}", pinned) if version else pinned
 
 
 @dataclass(frozen=True)
@@ -79,8 +90,10 @@ def bootstrap(runtime: Runtime) -> int:
     rc = proc.call([uv_exe, "venv", "--python", PYTHON_VERSION, str(runtime.venv)], env)
     if rc:
         return rc
+    selected = runtime.root / REQUIREMENTS.name
+    selected.write_text(requirements(os.environ))
     install = [uv_exe, "pip", "install", "--python", str(runtime.python)]
-    install += ["--no-config", "-r", str(REQUIREMENTS)]
+    install += ["--no-config", "-r", str(selected)]
     if proc.call(install, {**env, "UV_HTTP_TIMEOUT": "120", "UV_HTTP_RETRIES": "3"}):
         raise BenchError(
             "benchmark client dependency bootstrap failed; inspect network/package "
