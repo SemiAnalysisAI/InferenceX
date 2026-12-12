@@ -202,7 +202,9 @@ base:
     mem: "0"
     exclusive: ""
   srun_options:
-    container-remap-root: ""
+    # No container-remap-root: the eval step inherits these options, and a remapped
+    # root cannot write the shared Hub cache that GPQA Diamond downloads into. Dynamo
+    # is not installed at runtime, so nothing here needs root.
     # Engram host tables need the node's full memory in every worker step.
     mem: "0"
   benchmark:
