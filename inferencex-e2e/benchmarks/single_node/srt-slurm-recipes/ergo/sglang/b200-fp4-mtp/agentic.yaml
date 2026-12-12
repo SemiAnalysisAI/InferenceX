@@ -102,6 +102,8 @@ override_tp8_c128:
     agg:
       args:
         max-running-requests: 256
+        # The 2304-token decode graph OOMs at capture with the base 0.70.
+        mem-fraction-static: 0.55
       env:
         # DeepEP v2 sizes the decode graph at max-running-requests x 9 tokens (8 DSpark drafts + 1).
         SGLANG_DEEPEP_V2_NUM_MAX_DISPATCH_TOKENS_PER_RANK: '2304'
