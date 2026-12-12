@@ -9210,13 +9210,13 @@ kimik3.1-fp4-gb300-dynamo-sglang-agentic-dflash-agg-mk:
         worker: { num-worker: 1, gpus-per-worker: 16, tp: 16, ep: 1, dp-attn: false }
 
 kimik3.1-fp4-gb300-dynamo-vllm-agentic-dspark-mooncake-dcp8-disagg:
-  image: vllm/vllm-openai:kimi-k31-mc-f4c9618@sha256:01257a77db1a749f97a542431d40c89cbec750c2f1585282e5975b4872ea7b19
+  image: vllm/vllm-openai:kimi-k31-mc-cu132-d72a8848@sha256:81b0cbd5269fc6f9ee3219b86678c0ba5f858a90f669d81c80712c3baa2a49df
   model: moonshotai/Kimi-K3.1-Pro
   model-prefix: kimik3.1
   runner: cluster:gb300-nv
   precision: fp4
   framework: dynamo-vllm
-  router: { name: dynamo-router, version: ec06c09e7232e24f6faeec4069acdc61e4379916 }
+  router: { name: dynamo-router, version: "1.8.0.dev20261203" }
   kv-p2p-transfer: nixl
   multinode: true
   disagg: true
@@ -9227,57 +9227,21 @@ kimik3.1-fp4-gb300-dynamo-vllm-agentic-dspark-mooncake-dcp8-disagg:
       - spec-decoding: mtp
         kv-offloading: dram
         kv-offload-backend: { name: mooncake, version: 0.3.14 }
-        conc-list: [44]
-        srt-recipe: disagg-variants.yaml:override_1p5d_k5
-        eval-srt-recipe: disagg-variants.yaml:override_1p5d_k5_eval
+        conc-list: [46]
+        srt-recipe: disagg-variants.yaml:override_1p5d_c46
+        eval-srt-recipe: disagg-variants.yaml:override_1p5d_c46_eval
         power: true
         prefill: { num-worker: 1, gpus-per-worker: 8, tp: 8, dcp-size: 8, ep: 8, dp-attn: false }
         decode: { num-worker: 5, gpus-per-worker: 8, tp: 8, dcp-size: 8, ep: 1, dp-attn: false }
-      - spec-decoding: mtp
-        kv-offloading: dram
-        kv-offload-backend: { name: mooncake, version: 0.3.14 }
-        conc-list: [104]
-        srt-recipe: disagg-variants.yaml:override_1p5d_lpt
-        eval-srt-recipe: disagg-variants.yaml:override_1p5d_lpt_eval
-        power: true
-        prefill: { num-worker: 1, gpus-per-worker: 8, tp: 8, dcp-size: 8, ep: 8, dp-attn: false }
-        decode: { num-worker: 5, gpus-per-worker: 8, tp: 8, dcp-size: 8, ep: 1, dp-attn: false }
-      - spec-decoding: mtp
-        kv-offloading: dram
-        kv-offload-backend: { name: mooncake, version: 0.3.14 }
-        conc-list: [448]
-        srt-recipe: disagg-variants.yaml:override_hyb4_3p1d
-        eval-srt-recipe: disagg-variants.yaml:override_hyb4_3p1d_eval
-        power: true
-        prefill: { num-worker: 3, gpus-per-worker: 8, tp: 8, dcp-size: 8, ep: 8, dp-attn: false }
-        decode: { num-worker: 1, gpus-per-worker: 32, tp: 32, dcp-size: 8, ep: 32, dp-attn: true }
-      - spec-decoding: mtp
-        kv-offloading: dram
-        kv-offload-backend: { name: mooncake, version: 0.3.14 }
-        conc-list: [448]
-        srt-recipe: disagg-variants.yaml:override_hyb4_3p1d_rerun
-        eval-srt-recipe: disagg-variants.yaml:override_hyb4_3p1d_eval
-        power: true
-        prefill: { num-worker: 3, gpus-per-worker: 8, tp: 8, dcp-size: 8, ep: 8, dp-attn: false }
-        decode: { num-worker: 1, gpus-per-worker: 32, tp: 32, dcp-size: 8, ep: 32, dp-attn: true }
-      - spec-decoding: mtp
-        kv-offloading: dram
-        kv-offload-backend: { name: mooncake, version: 0.3.14 }
-        conc-list: [256]
-        srt-recipe: disagg-variants.yaml:override_hyb4_2p1d_lpt4k
-        eval-srt-recipe: disagg-variants.yaml:override_hyb4_2p1d_lpt4k_eval
-        power: true
-        prefill: { num-worker: 2, gpus-per-worker: 8, tp: 8, dcp-size: 8, ep: 8, dp-attn: false }
-        decode: { num-worker: 1, gpus-per-worker: 32, tp: 32, dcp-size: 8, ep: 32, dp-attn: true }
 
-kimik3.1-fp4-gb300-dynamo-vllm-agentic-dspark-mooncake-dep16-disagg:
-  image: vllm/vllm-openai:kimi-k31-mc@sha256:5c243ce00d2d289a295065e3d794d5beb783e9c9a85eba3d2eef7024f822a531
-  model: moonshotai/Kimi-K3.1-Pro
+kimik3.1-fp4-gb300-dynamo-vllm-agentic-dspark-mooncake-ep-disagg:
+  image: vllm/vllm-openai:kimi-k31-mc-cu132-d72a8848@sha256:81b0cbd5269fc6f9ee3219b86678c0ba5f858a90f669d81c80712c3baa2a49df
+  model: nvidia/Kimi-K3.1-Pro-NVFP4
   model-prefix: kimik3.1
   runner: cluster:gb300-nv
   precision: fp4
   framework: dynamo-vllm
-  router: { name: dynamo-router, version: 3dd0744eb72c707d76d4c520ae4dea9e286a4ab6 }
+  router: { name: dynamo-router, version: "1.8.0.dev20261203" }
   kv-p2p-transfer: nixl
   multinode: true
   disagg: true
@@ -9285,58 +9249,42 @@ kimik3.1-fp4-gb300-dynamo-vllm-agentic-dspark-mooncake-dep16-disagg:
   scenarios:
     agentic-coding:
     - search-space:
+      - spec-decoding: mtp
+        kv-offloading: dram
+        kv-offload-backend: { name: mooncake, version: 0.3.14 }
+        conc-list: [752, 1024]
+        srt-recipe: disagg-dep-variants.yaml:override_1p1d_dep24_c1024
+        eval-srt-recipe: disagg-dep-variants.yaml:override_1p1d_dep24_c1024_eval
+        power: true
+        prefill: { num-worker: 1, gpus-per-worker: 32, tp: 8, pp: 4, ep: 8, dp-attn: true }
+        decode: { num-worker: 1, gpus-per-worker: 24, tp: 24, ep: 24, dp-attn: true }
       - spec-decoding: mtp
         kv-offloading: dram
         kv-offload-backend: { name: mooncake, version: 0.3.14 }
         conc-list: [352]
-        srt-recipe: disagg-dep16.yaml:override_1p1d_kvb
-        eval-srt-recipe: disagg-dep16.yaml:override_1p1d_kvb_eval
+        srt-recipe: disagg-hyb4.yaml:override_hyb4_1p1d
+        eval-srt-recipe: disagg-hyb4.yaml:override_hyb4_1p1d_eval
         power: true
         prefill: { num-worker: 1, gpus-per-worker: 16, tp: 16, ep: 16, dp-attn: true }
-        decode: { num-worker: 1, gpus-per-worker: 16, tp: 16, ep: 16, dp-attn: true }
-
-kimik3.1-fp4-gb300-dynamo-vllm-agentic-dspark-mooncake-dep32-disagg:
-  image: vllm/vllm-openai:kimi-k31-mc-f4c9618@sha256:01257a77db1a749f97a542431d40c89cbec750c2f1585282e5975b4872ea7b19
-  model: moonshotai/Kimi-K3.1-Pro
-  model-prefix: kimik3.1
-  runner: cluster:gb300-nv
-  precision: fp4
-  framework: dynamo-vllm
-  router: { name: dynamo-router, version: ec06c09e7232e24f6faeec4069acdc61e4379916 }
-  kv-p2p-transfer: nixl
-  multinode: true
-  disagg: true
-  srt-recipe-dir: kimik3.1/vllm/gb300-fp4/agentx
-  scenarios:
-    agentic-coding:
-    - search-space:
+        decode: { num-worker: 1, gpus-per-worker: 32, tp: 32, dcp-size: 8, ep: 32, dp-attn: true }
       - spec-decoding: mtp
         kv-offloading: dram
         kv-offload-backend: { name: mooncake, version: 0.3.14 }
-        conc-list: [960]
-        srt-recipe: disagg-dep32.yaml:override_1p1d_dep32
-        eval-srt-recipe: disagg-dep32.yaml:override_1p1d_dep32_eval
+        conc-list: [448]
+        srt-recipe: disagg-hyb4.yaml:override_hyb4_1p1d_pkv85
+        eval-srt-recipe: disagg-hyb4.yaml:override_hyb4_1p1d_pkv85_eval
         power: true
-        prefill: { num-worker: 1, gpus-per-worker: 32, tp: 32, ep: 32, dp-attn: true }
-        decode: { num-worker: 1, gpus-per-worker: 32, tp: 32, ep: 32, dp-attn: true }
-      - spec-decoding: mtp
-        kv-offloading: dram
-        kv-offload-backend: { name: mooncake, version: 0.3.14 }
-        conc-list: [960]
-        srt-recipe: disagg-dep32.yaml:override_1p1d_dep32_head
-        eval-srt-recipe: disagg-dep32.yaml:override_1p1d_dep32_eval
-        power: true
-        prefill: { num-worker: 1, gpus-per-worker: 32, tp: 32, ep: 32, dp-attn: true }
-        decode: { num-worker: 1, gpus-per-worker: 32, tp: 32, ep: 32, dp-attn: true }
+        prefill: { num-worker: 1, gpus-per-worker: 16, tp: 16, ep: 16, dp-attn: true }
+        decode: { num-worker: 1, gpus-per-worker: 32, tp: 32, dcp-size: 8, ep: 32, dp-attn: true }
 
 kimik3.1-fp4-gb300-dynamo-vllm-agentic-dspark-mooncake-agg:
-  image: vllm/vllm-openai:kimi-k31-mc-f4c9618@sha256:01257a77db1a749f97a542431d40c89cbec750c2f1585282e5975b4872ea7b19
+  image: vllm/vllm-openai:kimi-k31-mc-cu132-d72a8848@sha256:81b0cbd5269fc6f9ee3219b86678c0ba5f858a90f669d81c80712c3baa2a49df
   model: moonshotai/Kimi-K3.1-Pro
   model-prefix: kimik3.1
   runner: cluster:gb300-nv
   precision: fp4
   framework: dynamo-vllm
-  router: { name: dynamo-router, version: ec06c09e7232e24f6faeec4069acdc61e4379916 }
+  router: { name: dynamo-router, version: "1.8.0.dev20261203" }
   multinode: true
   disagg: false
   srt-recipe-dir: kimik3.1/vllm/gb300-fp4/agentx
