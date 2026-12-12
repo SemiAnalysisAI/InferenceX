@@ -14361,3 +14361,15 @@
   description:
     - "Update the SGLang image from nightly-dev-cu13-20261027-5884e4fe to nightly-dev-cu13-20261114-8c7ec052."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5492
+
+- config-keys:
+    - dsv41flash-fp4-mi355x-sglang-agentic-dspark
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Move the DSV4.1-Flash MI355X SGLang AgentX points to the SGLang 1.0 ROCm nightly lmsysorg/sglang-rocm:v1.0.0-rocm10-mi35x-20261209 (sgl-project/sglang 03f956eadd, pinned by digest). The recipe uses enable-amd-monokernel, attn-dp-size and engram-config, as SGLang 1.0 requires, and tokenizes every point with fastokens."
+    - "Enable the DSpark draft-step switches (POST_FOLD, POST_FORWARD_CUDA_GRAPH, PREPARE_INPUTS_ONCE, MID_FOLD, SKIP_PREFILLED_INPUTS, CUDA_GRAPH_FILL_FAST_PATH, SMALL_FIELD_COPY_VECTORIZED) on the TP2 and TP4 points."
+    - "Route the TP2 DP-attention points through sgl-router with the session_aware policy keyed on x-smg-routing-key, and lift its stream-idle and stale-request timeouts to 14400 s: SGLang 1.0 dropped the data_parallel_rank body field the python sglang-router sends."
+    - "Cap running requests at 1 on TP2 c2 and TP4 c2, and at 2 on TP2 c8 (was 4, 4 and 16)."
+    - "Add the TP2 EP2 DP-attention points at c128 and c256 (host Engram shared per node, HiCache, shortest-prefill-first)."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5503
