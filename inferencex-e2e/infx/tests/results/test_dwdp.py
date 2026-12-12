@@ -8,12 +8,14 @@ from infx.launch.drivers.srt.submit import eval_args
 from infx.matrix.generate import (
     filter_exp_names,
     multinode_agentic_exp_name,
+    with_worker_parallelism_defaults,
 )
 from infx.matrix.validation import WorkerConfig
 from infx.results.agentic import _gpu_shape
 from infx.results.artifacts import agentic_key, benchmark_key
 from infx.results.eval_artifacts import eval_key
 from infx.results.topology import Parallelism, validate_parallelism
+from infx.srt_slurm.generate import point_environment
 
 
 def worker(**overrides):
@@ -56,25 +58,26 @@ def test_result_layout_rejects_tp_combination():
         validate_parallelism(Parallelism(tp=2, ep=1, dwdp_size=8))
 
 
-def test_agentic_metadata_counts_groups():
-    fields, total, _, _, _ = _gpu_shape(
-        {
-            "IS_MULTINODE": "true",
-            "DISAGG": "true",
-            "PREFILL_TP": "1",
-            "PREFILL_EP": "1",
-            "PREFILL_DWDP_SIZE": "8",
-            "PREFILL_NUM_WORKERS": "2",
-            "PREFILL_GPUS_PER_WORKER": "8",
-            "DECODE_TP": "8",
-            "DECODE_EP": "8",
-            "DECODE_NUM_WORKERS": "1",
-            "DECODE_GPUS_PER_WORKER": "8",
-        }
-    )
+@pytest.mark.parametrize("dwdp_size", [None, 8])
+def test_agentic_metadata_counts_groups(dwdp_size):
+    prefill = worker()
+    if dwdp_size is None:
+        prefill.pop("dwdp-size")
+        prefill["tp"] = 8
+    point = {
+        "image": "org/image:1", "model": "org/model", "model-prefix": "kimi",
+        "precision": "fp4", "framework": "tokenspeed", "spec-decoding": "mtp",
+        "scenario-type": "agentic-coding", "kv-offloading": "none", "disagg": True,
+        "srt-recipe": "fixture.yaml", "conc": [16],
+        "prefill": with_worker_parallelism_defaults(prefill),
+        "decode": with_worker_parallelism_defaults(worker(**{
+            "num-worker": 1, "tp": 8, "ep": 8, "dp-attn": True, "dwdp-size": 1,
+        })),
+    }  # fmt: skip
+    fields, total, _, _, _ = _gpu_shape(point_environment(point))
     assert (fields["num_prefill_gpu"], fields["num_decode_gpu"], total) == (16, 8, 24)
-    assert fields["prefill_tp"] == 1
-    assert fields["prefill_dwdp_size"] == 8
+    assert fields["prefill_tp"] == prefill["tp"]
+    assert fields.get("prefill_dwdp_size", 1) == (dwdp_size or 1)
 
 
 def test_eval_metadata_keeps_dwdp():

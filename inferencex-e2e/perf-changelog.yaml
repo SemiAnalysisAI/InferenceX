@@ -14399,4 +14399,5 @@
     20261207 nightly from 80bdd65b and select synthetic acceptance from the committed golden
     curve; evals use real block verification. Limit DCP8 Mooncake memory registrations to 4 GiB.
     Set DCP8 P/D max-num-seqs to 32 and capture decode batch sizes 1 through 32.
+    Report DWDP16 prefill with dwdp-size 16 and TP1, preserving its native server configuration.
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5441

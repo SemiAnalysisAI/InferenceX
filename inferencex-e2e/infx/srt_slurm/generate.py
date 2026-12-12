@@ -103,6 +103,7 @@ def point_environment(point: Mapping[str, Any]) -> dict[str, str]:
         environment.update(
             IS_MULTINODE="true",
             DISAGG=str(point["disagg"]).lower(),
+            PREFILL_DWDP_SIZE=str(point["prefill"].get("dwdp-size", 1)),
             **{
                 f"{role.upper()}_{field}": str(point[role][key]).lower()
                 for role in ("prefill", "decode")

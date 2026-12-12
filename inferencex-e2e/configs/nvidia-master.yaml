@@ -9576,9 +9576,10 @@ kimik3.1-fp4-gb300-tokenspeed-agentic-dspark-disagg:
         prefill:
           num-worker: 1
           gpus-per-worker: 16
-          tp: 16
+          tp: 1
           ep: 1
-          dp-attn: true
+          dp-attn: false
+          dwdp-size: 16
         decode:
           num-worker: 1
           gpus-per-worker: 16
