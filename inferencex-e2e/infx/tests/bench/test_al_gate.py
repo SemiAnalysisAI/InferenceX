@@ -151,6 +151,17 @@ def test_the_gate_replays_the_golden_collection_and_reports_the_verdict(gate, af
     }  # fmt: skip
 
 
+def test_a_recipe_tokenizer_path_renders_and_replays_instead_of_the_hub_id(gate, monkeypatch):
+    monkeypatch.setattr(al_gate, "_tokenizer", {"/model": gate.tokenizer}.get)
+
+    assert gate.run(TOKENIZER="/model") == 0
+
+    assert gate.document()["status"] == "below"
+    assert len(gate.tokenizer.calls) == 3
+    argv = gate.argv.read_text().splitlines()
+    assert argv[argv.index("--tokenizer") + 1] == "/model"
+
+
 def test_failed_requests_make_the_measurement_an_error(gate):
     with pytest.raises(BenchError, match="1 of 3 requests failed"):
         gate.run(FAILED="1")
