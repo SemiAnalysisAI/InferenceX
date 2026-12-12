@@ -53,6 +53,8 @@ base:
       AIPERF_HTTP_TCP_USER_TIMEOUT: '900000'
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
       KV_OFFLOADING: dram
+      # Host pools per rank: 270.00 GB KV + 17.23 GB DSA indexer; eight ranks.
+      KV_OFFLOAD_DRAM_SIZE: '2298GB'
 
 # One variant per point: admission is 2x CONC and the graph batch matches it,
 # capped at 64. Use K=5 at c1/c4/c8/c20; retain K=3 elsewhere. The connector
@@ -62,7 +64,7 @@ override_c1:
     agg:
       args:
         max-running-requests: 2
-        cuda-graph-max-bs: 2
+        cuda-graph-max-bs-decode: 2
         speculative-num-steps: 5
         speculative-num-draft-tokens: 6
   benchmark:
@@ -74,7 +76,7 @@ override_c4:
     agg:
       args:
         max-running-requests: 8
-        cuda-graph-max-bs: 8
+        cuda-graph-max-bs-decode: 8
         speculative-num-steps: 5
         speculative-num-draft-tokens: 6
   benchmark:
@@ -86,7 +88,7 @@ override_c8:
     agg:
       args:
         max-running-requests: 16
-        cuda-graph-max-bs: 16
+        cuda-graph-max-bs-decode: 16
         speculative-num-steps: 5
         speculative-num-draft-tokens: 6
   benchmark:
@@ -98,7 +100,7 @@ override_c12:
     agg:
       args:
         max-running-requests: 24
-        cuda-graph-max-bs: 24
+        cuda-graph-max-bs-decode: 24
   benchmark:
     env:
       CONC: '12'
@@ -108,7 +110,7 @@ override_c16:
     agg:
       args:
         max-running-requests: 32
-        cuda-graph-max-bs: 32
+        cuda-graph-max-bs-decode: 32
   benchmark:
     env:
       CONC: '16'
@@ -118,7 +120,7 @@ override_c20:
     agg:
       args:
         max-running-requests: 40
-        cuda-graph-max-bs: 40
+        cuda-graph-max-bs-decode: 40
         speculative-num-steps: 5
         speculative-num-draft-tokens: 6
   benchmark:
@@ -130,7 +132,7 @@ override_c24:
     agg:
       args:
         max-running-requests: 48
-        cuda-graph-max-bs: 48
+        cuda-graph-max-bs-decode: 48
   benchmark:
     env:
       CONC: '24'
@@ -140,7 +142,7 @@ override_c28:
     agg:
       args:
         max-running-requests: 56
-        cuda-graph-max-bs: 56
+        cuda-graph-max-bs-decode: 56
   benchmark:
     env:
       CONC: '28'
@@ -150,7 +152,7 @@ override_c32:
     agg:
       args:
         max-running-requests: 64
-        cuda-graph-max-bs: 64
+        cuda-graph-max-bs-decode: 64
   benchmark:
     env:
       CONC: '32'
@@ -160,7 +162,7 @@ override_c40:
     agg:
       args:
         max-running-requests: 80
-        cuda-graph-max-bs: 64
+        cuda-graph-max-bs-decode: 64
   benchmark:
     env:
       CONC: '40'
@@ -170,7 +172,7 @@ override_c48:
     agg:
       args:
         max-running-requests: 96
-        cuda-graph-max-bs: 64
+        cuda-graph-max-bs-decode: 64
   benchmark:
     env:
       CONC: '48'
