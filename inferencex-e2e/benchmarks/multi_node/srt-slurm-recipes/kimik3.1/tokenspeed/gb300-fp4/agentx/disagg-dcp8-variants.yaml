@@ -1,6 +1,6 @@
 schema: 2
 base:
-  name: kimik3.1-fp4-gb300-tokenspeed-agentx-dcp8
+  name: kimik3.1-fp4-gb300-tokenspeed-agentx-dcp8-1p3d
   identity:
     model:
       revision: d9e99b0792a5e93b78ea9bea62a68167e36ddd9e
@@ -43,6 +43,7 @@ base:
     TOKENSPEED_CUDA_VERSION: '13.0'
     PYTORCH_ALLOC_CONF: pinned_max_round_threshold_mb:1024
     OMP_NUM_THREADS: '4'
+    MC_MAX_MR_SIZE: '4294967296'
     TOKENSPEED_STARTUP_TIMING: '1'
     TOKENSPEED_DISAGGREGATION_BOOTSTRAP_TIMEOUT: '3600'
     TOKENSPEED_DISAGGREGATION_WAITING_TIMEOUT: '3600'
@@ -61,51 +62,108 @@ base:
       worker-wedge-secs: 0
       request-timeout-secs: 21600
       queue-timeout-secs: 21600
+      pd-admission-wait-secs: 21600
       max-concurrent-requests: -1
       zmq-startup-timeout-secs: 14400
       worker-startup-timeout-secs: 14400
       log-level: info
+      dp-aware: true
+      prefill-dp-aware: 'true'
+      decode-dp-aware: 'true'
+      prefill-policy: least_load
+      least-load-kv-pressure-weight: 0.15
+      least-load-default-throughput: 2000
+      assignment-mode: min_load
+      max-idle-secs: 14400
+      decode-policy: power_of_two
+      power-of-two-load-metric: resident_tokens:1000000
+      load-monitor-interval: 1
+      routing-key-headers:
+      - x-smg-routing-key
   roles:
-    agg:
+    prefill:
       nodes: 2
-      env:
+      env: &worker_env
         MOONCAKE_LOCAL_HOSTNAME: '{node}'
       args:
-        trust-remote-code: true
-        language-model-only: true
-        attn-tp-size: 8
-        dense-tp-size: 8
-        moe-tp-size: 8
-        data-parallel-size: 1
-        ep-size: 1
-        kv-parallel-size: 8
-        decode-context-parallel-size: 8
-        attention-backend: dsa
-        kda-backend: auto
-        moe-backend: flashinfer_trtllm
-        kv-cache-dtype: fp8
-        mamba-ssm-dtype: bfloat16
-        dsa-index-k-format: mxfp4
-        indexer-logits-dtype: bfloat16
-        max-model-len: 1048576
-        max-num-seqs: 32
-        gpu-memory-utilization: 0.9
+        <<: &model_args
+          trust-remote-code: true
+          language-model-only: true
+          attn-tp-size: 8
+          dense-tp-size: 8
+          data-parallel-size: 1
+          kv-parallel-size: 8
+          query-context-parallel-size: 1
+          attention-backend: dsa
+          kda-backend: auto
+          moe-backend: flashinfer_trtllm
+          all2all-backend: none
+          kv-cache-dtype: fp8
+          mamba-ssm-dtype: bfloat16
+          dsa-index-k-format: mxfp4
+          indexer-logits-dtype: bfloat16
+          max-model-len: 1048576
+          max-num-seqs: 32
+          gpu-memory-utilization: 0.9
+          disaggregation-transfer-backend: mooncake
+          disaggregation-layerwise-interval: 0
+          disaggregation-ib-device: '@fabric.rdma-devices'
+          speculative-algorithm: DSPARK
+          speculative-num-steps: 5
+          speculative-num-draft-tokens: 6
+          speculative-eagle-topk: 1
+          drafter-attention-backend: mha
+          lm-head-tp-size: 8
+          sampling-backend: flashinfer
+          checkpoint-retention-leaf-distance: 1
+          checkpoint-retention-requests: 512
+          disable-prefill-graph: true
+          prefill-graph-max-tokens: 0
+          seed: 42
+          enable-log-request-stats: true
+          enable-metrics: true
+          metrics-host: 0.0.0.0
+          served-model-name: moonshotai/Kimi-K3.1-Pro
+          revision: d9e99b0792a5e93b78ea9bea62a68167e36ddd9e
+          speculative-draft-model-path: Inferact/Kimi-K3.1-Pro-DSpark
+          speculative-draft-model-revision: 46ea9cb020652016de0d6e60ee6e4510fd6ec986
+        moe-tp-size: 1
+        ep-size: 8
+        decode-context-parallel-size: 1
         max-prefill-tokens: 16384
         chunked-prefill-size: 16384
-        speculative-algorithm: DSPARK
-        speculative-num-steps: 5
-        speculative-num-draft-tokens: 6
-        speculative-eagle-topk: 1
-        drafter-attention-backend: mha
-        lm-head-tp-size: 8
-        sampling-backend: flashinfer
-        enable-speculative-sampling: true
-        speculative-rejection-sample-method: block
+        prefill-chunk-yield-tokens: 4096
+        deepseek-v4-indexer-prefill-max-logits-mb: 2048
+        enforce-eager: true
+        disable-overlap-schedule: true
+        disable-autotune: true
+        disaggregation-decode-allocation-policy: early
         kvstore-size: 170
         kvstore-release-checkpoint-cache: true
-        checkpoint-retention-leaf-distance: 1
-        checkpoint-retention-requests: 512
+        kv-events-config:
+          enable_kv_cache_events: true
+          publisher: zmq
+          endpoint: tcp://*:20300
+    decode:
+      nodes: 6
+      env: *worker_env
+      args:
+        <<: *model_args
+        moe-tp-size: 8
+        ep-size: 1
+        decode-context-parallel-size: 8
+        max-prefill-tokens: 4096
+        chunked-prefill-size: 4096
+        disaggregation-decode-extra-slots: 4
+        disable-kvstore: true
+        retraction-snapshot-host-gb: 20.0
+        enable-speculative-sampling: true
+        speculative-rejection-sample-method: block
         disable-cuda-graph-padding: true
+        kv-events-config:
+          enable_kv_cache_events: true
+          publisher: zmq
+          endpoint: tcp://*:20400
         cudagraph-capture-sizes:
         - 1
         - 2
@@ -139,15 +197,6 @@ base:
         - 30
         - 31
         - 32
-        prefill-graph-capture-batch-sizes: [1, 32]
-        seed: 42
-        enable-log-request-stats: true
-        enable-metrics: true
-        metrics-host: 0.0.0.0
-        served-model-name: moonshotai/Kimi-K3.1-Pro
-        revision: d9e99b0792a5e93b78ea9bea62a68167e36ddd9e
-        speculative-draft-model-path: Inferact/Kimi-K3.1-Pro-DSpark
-        speculative-draft-model-revision: 46ea9cb020652016de0d6e60ee6e4510fd6ec986
   benchmark:
     placement:
       node: head
@@ -160,13 +209,31 @@ base:
       AIPERF_BENCHMARK_GRACE_PERIOD: '900'
       AIPERF_EXTRA_INPUTS: '{"ignore_eos":true,"temperature":1.0,"top_p":0.95,"top_k":-1}'
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'tokenspeed:'
-override_dcp8:
+override_dcp8_1p3d_c32_c64:
   frontend:
     args:
       reasoning-parser: passthrough
       tool-call-parser: passthrough
-override_dcp8_eval:
+override_dcp8_1p3d_c32_c64_eval:
   frontend:
     args:
       reasoning-parser: kimi_k3
       tool-call-parser: kimi_k3
+override_dcp8_1p3d_c8:
+  frontend:
+    args:
+      reasoning-parser: passthrough
+      tool-call-parser: passthrough
+  roles: &seven_draft_roles
+    prefill:
+      args: &seven_draft_args
+        speculative-num-steps: 7
+        speculative-num-draft-tokens: 8
+    decode:
+      args: *seven_draft_args
+override_dcp8_1p3d_c8_eval:
+  frontend:
+    args:
+      reasoning-parser: kimi_k3
+      tool-call-parser: kimi_k3
+  roles: *seven_draft_roles
