@@ -227,23 +227,6 @@ override_dep4_c64_pdi96:
     env:
       KV_OFFLOAD_DRAM_SIZE: '440GiB'
 
-# As pdi64, with each rank holding a quarter of the Engram tables in HBM (peer_read,
-# about 47 GiB) instead of host memory.
-override_dep4_c64_pdi64_engram_hbm:
-  name: dsv41flash-fp4-b200-dynamo-sglang-agentx-agg-dep4-c64-pdi64-engram-hbm
-  roles:
-    agg:
-      env: *dep_env
-      args:
-        <<: *dep4_args
-        prefill-decode-interval: 64
-        engram-config: '{"lookup":"peer_read"}'
-        mem-fraction-static: 0.78
-      kv_events: true
-  benchmark:
-    env:
-      KV_OFFLOAD_DRAM_SIZE: '440GiB'
-
 # One DEP8 worker on a node. Each rank holds an eighth of the Engram tables in HBM
 # (peer_read, about 23.6 GiB), so host memory carries only the HiCache tier, the size of
 # the device pool (about 66 GiB a rank).

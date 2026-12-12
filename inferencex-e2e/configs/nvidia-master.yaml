@@ -6278,17 +6278,6 @@ dsv41flash-fp4-b200-dynamo-sglang-agentic-dspark-agg:
       - spec-decoding: mtp
         kv-offloading: dram
         kv-offload-backend: { name: hicache }
-        srt-recipe: agg-variants.yaml:override_dep4_c64_pdi64_engram_hbm
-        conc-list: [64]
-        worker:
-          num-worker: 1
-          gpus-per-worker: 4
-          tp: 4
-          ep: 4
-          dp-attn: true
-      - spec-decoding: mtp
-        kv-offloading: dram
-        kv-offload-backend: { name: hicache }
         srt-recipe: agg-variants.yaml:override_dep8_c224_run64
         conc-list: [224]
         worker:
