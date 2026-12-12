@@ -14384,3 +14384,12 @@
     - "Draft data type: the Amazon-FMR/Ergo-dspark draft (revision dd6ea892) runs as shipped in BF16 with eight-token DSpark, probabilistic drafting and block verification, in a dedicated draft KV pool at the FP8 KV dtype it inherits from the target; throughput runs use the ergo golden AL curve from #5344."
     - "At concurrency 64, 128 and 256, set gpu-memory-utilization to 0.9 to leave room for FlashInfer's temporary BF16 prefill buffer."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5552
+
+- config-keys:
+    - glm5.3flash-fp8-gb200-sglang-agentic-mtp
+    - qwen3.8next-fp8-mi355x-sglang-agentic-mtp
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Rerun one NVIDIA and one AMD AgentX config so each point records every GPU's own energy counter, power limits, throttle counters and driver and VBIOS versions beside the unchanged power integral."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5535

@@ -115,6 +115,21 @@ Eval selection, the `--no-evals` / `--evals-only` / `--all-evals` flags, and cha
   - A worker spanning trays repeats its index once per host, so it can be modeled per tray.
   - `workers[]` is omitted when a GPU belongs to two workers.
 
+### Device energy counter and state
+
+A record beside the published integral, for checking it. It changes no key above, no `power_valid` verdict, no reason code and no threshold, and it stays out of `power_audit` and of every result row.
+
+- Source: `power/extra-metrics.csv`, which srt-slurm carry patch `901-extra-gpu-metrics.patch` writes with one row per `samples.csv` row. Its columns are the exporter's own names: DCGM's on NVIDIA, built into the patch, and the `gpu_extra_metrics` and `gpu_extra_labels` of the AMD exporter block in `inferencex-e2e/configs/runners.yaml`.
+- When the file is readable, `inferencex-e2e/infx/results/power/extra_metrics.py` adds four optional keys to `power_validation*.json`:
+  - `per_gpu_counter_energy_j`: the device counter's increase over the selected window in joules (DCGM counts mJ, AMD uJ), each bound interpolated between scrapes. It is `null` for a GPU whose counter is absent, falls inside the window (a reset), or whose two samples around a bound are more than the sample-gap limit apart.
+  - `per_gpu_counter_energy_rel_diff`: `(counter - integral) / integral` against `per_gpu_energy_j`.
+  - `counter_energy`: the metric read, its joules per unit, and `flagged_gpus`, the GPUs whose difference exceeds 2% either way. The flag is diagnostic only.
+  - `per_gpu_device_state`, for each GPU over the window:
+    - Driver and VBIOS version, and the configured and enforced power limit seen (NVIDIA only; the pinned AMD exporter serves none).
+    - Each throttle counter's raw increase with its `throttle_seconds` and `throttle_window_share`. DCGM counts violation time in ns; AMD counts residency in ticks of `gpu_violation_current_accumulated_counter`, so its share is the residency's rise over that counter's.
+    - `power_throttled` and `thermal_throttled`: true when a counter's share reaches `throttle_flag_share_at_least` (1%), `null` when it cannot be read or comes out above 100%.
+- A package without a readable file gets none of the four keys.
+
 ### Schema version
 
 - Every power result, valid or invalid, carries `power_metric_schema_version`.
@@ -166,7 +181,7 @@ CPU verdict:
 - CI derives `POWER_PRODUCER_SHA` from the launcher stamp.
 - The aggregate-power and AgentX power tests check telemetry and provenance. They do not prove that real hardware collects power.
 - Eligible `dynamo-sglang` dcgm-power lanes are validated.
-- Power audit artifacts are named `power_audit_<result>` and contain the `power_validation*.json` sidecars plus, for native telemetry jobs, `LOGS/power/` (`samples.csv` v3 with `temperature_c`, `manifest.json`, `windows/`). They are uploaded even when validation fails, and a failed upload is retried after 10 s and 30 s like `bmk_` results, so only a third failed attempt fails the job.
+- Power audit artifacts are named `power_audit_<result>` and contain the `power_validation*.json` sidecars plus, for native telemetry jobs, `LOGS/power/` (`samples.csv` v3 with `temperature_c`, `manifest.json`, `windows/`, and `extra-metrics.csv`). They are uploaded even when validation fails, and a failed upload is retried after 10 s and 30 s like `bmk_` results, so only a third failed attempt fails the job.
 
 ## Result artifacts and metrics
 

@@ -42,6 +42,9 @@ RANDOM_RANGE_RATIO = "0.8"
 THINKING_MODE = "thinking_on"
 # benchmark-tmpl.yml mounts the cluster's HF hub cache here inside every job.
 HF_HUB_CACHE = "/mnt/hf_hub_cache/"
+# GPU exporter keys that runners/srt-slurm/patches/901-extra-gpu-metrics.patch adds to the srtctl
+# a job runs. The pinned submodule this process imports does not know them; delete with the patch.
+CARRIED_EXPORTER_KEYS = frozenset({"gpu_extra_metrics", "gpu_extra_labels"})
 
 
 def is_video(point: Mapping[str, Any]) -> bool:
@@ -248,6 +251,17 @@ def _cluster_fabric(cluster: Cluster) -> dict[str, str | None]:
     return srt.fabric.rendered()
 
 
+def pinned_cluster_config(cluster_config: Mapping[str, Any]) -> dict[str, Any]:
+    """``cluster_config`` as the pinned srtctl schema accepts it: without the carried keys."""
+    pinned = dict(cluster_config)
+    exporter = pinned.get("default_gpu_exporter")
+    if isinstance(exporter, Mapping):
+        pinned["default_gpu_exporter"] = {
+            key: value for key, value in exporter.items() if key not in CARRIED_EXPORTER_KEYS
+        }
+    return pinned
+
+
 def _apply_acceptance_and_validate(
     recipe: dict[str, Any],
     environment: Mapping[str, str],
@@ -274,7 +288,7 @@ def _apply_acceptance_and_validate(
         ),
     )
     resolved = resolve_config_with_defaults(
-        deepcopy(recipe), dict(cluster_defaults) if cluster_defaults else None
+        deepcopy(recipe), pinned_cluster_config(cluster_defaults) if cluster_defaults else None
     )
     expand_engine_config_defaults(resolved)
     try:
