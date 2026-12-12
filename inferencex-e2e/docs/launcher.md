@@ -133,6 +133,8 @@ sequenceDiagram
     WF->>W: validate agentic result, or<br/>fixed_sequence writes agg_*.json
     WF->>WF: upload artifacts: bmk_*, job_event_*,<br/>eval_*, server logs, power audit
     WF->>WF: verify eval scores
+    WF->>L: infx.launch check-power
+    L-->>WF: exit 1 if job_event.json names power_missing
     WF->>L: infx.launch cleanup (post-run)
     L-->>WF: exit 0
     Note over WF: collect-results.yml + collect-job-events.yml<br/>download the artifacts across the whole sweep
@@ -157,7 +159,7 @@ Paths are relative to [`infx/launch`](../infx/launch).
 
 | File | What it holds |
 |---|---|
-| `__main__.py` | Entry point: the `run` and `cleanup` commands |
+| `__main__.py` | Entry point: the `run`, `check-power` and `cleanup` commands |
 | `request.py` | `LaunchRequest`, the typed view of the workflow environment; each path adds its own fields |
 | `policy.py` | `launch_path()` and the per-cluster rule tables |
 | `drivers/__init__.py` | `ROUTES`, the path-to-driver map, and the scheduler check |

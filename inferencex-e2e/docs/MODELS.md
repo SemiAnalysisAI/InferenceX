@@ -111,6 +111,14 @@ The table also records both the agreed plan-of-record (PoR) draft-model mapping 
 | GLM-5.3-Flash (`glm5.3flash`) | native/upstream SGLang engine | native MTP | None | Additional non-vLLM/SGLang engines under the ordering guideline and exceptions above |
 | Qwen3.8-Flash-Next (`qwen3.8next`) | native/upstream SGLang engine | TBD | native MTP (built-in 4B multi-step module; golden AL collector: [`qwen3.8next_fp4_b300_vllm.sh`](../benchmarks/single_node/speedbench/qwen3.8next_fp4_b300_vllm.sh)) | Additional non-vLLM/SGLang engines under the ordering guideline and exceptions above |
 
+### Framework key policy
+
+The `framework` key in `*-master.yaml` names only the base serving engine, such as `vllm`, `sglang`, `trt` (TensorRT-LLM), `atom`, `tokenspeed`, or `vllm-omni`. It never encodes disaggregation, the router, or the orchestration layer: values such as `dynamo-vllm`, `dynamo-sglang`, `dynamo-trt`, `vllm-disagg`, `sglang-disagg`, `atom-disagg`, `vllm-llmd`, and `llmd-vllm` are not allowed.
+
+Disaggregated serving and routers or orchestrators such as SMG, vllm-router, Dynamo, atomesh, and llm-d remain allowed. Declare disaggregation with `disagg: true` and the router or orchestrator with the `router` metadata key (see [config fields](../configs/CONFIGS.md)); neither changes `framework`.
+
+The following existing models are grandfathered and may keep their current composite `framework` values: Kimi-K3.1-Pro (`kimik3.1`), DeepSeek-V4.1-Flash (`dsv41flash`), MiniMax-M3.1-Flash (`minimaxm31flash`), Muse Spark Open 816B-A42B (`musespark`), GLM-5.3-Flash (`glm5.3flash`), GLM-5.3 (`glm5.3`), GLM-5.2 (`glm5.2`), Qwen3.8-Flash-Next (`qwen3.8next`), and DeepSeek-R1-0528 (`dsr1`). Every other model, including all newly added models, must use the base framework value.
+
 ### KV cache offloading policy
 
 To align with the design principle of shipping quickly by limiting scope, the initial AgentX policy permits only CPU DRAM KV cache offloading, and its use is optional. Supported approaches include the vLLM Connector, LMCache, SGLang HiCache, Mooncake CPU DRAM Connector, Dynamo KVBM, CPU DRAM P2P pooling, and similar CPU-memory mechanisms. Vendors may enable or disable CPU KV cache offloading for each submission at their discretion, including disabling it when that produces better Pareto points.
@@ -156,10 +164,46 @@ Agreed by the vLLM and SGLang communities for week-1 official AgentX results. "N
 - Engines outside vLLM, SGLang, TileRT and TokenSpeed on widely available hardware (i.e. not MI455X, Rubin, etc.) must first pass KVV (and/or TB 4.0), with logs and reproduction scripts, before submitting.
 - Any rule may be revisited after week 1 with a passing KVV (and/or TB 4.0) result. Passing requires public reproduction scripts and full logs.
 
+### Amazon Ergo precision policy
+
+Applies to every submitter of official AgentX results on Amazon Ergo (vLLM, SGLang, NVIDIA, AMD, Amazon and others). Reasonable changes can be made if mutually agreed upon. "Native" means the precision of the original released checkpoint, [Amazon-FMR/Ergo](https://huggingface.co/Amazon-FMR/Ergo) (MXFP4 routed experts).
+
+InferenceX is an accelerator benchmark. Official submissions from both vLLM and SGLang are supported on this model, but vLLM and SGLang results on the same accelerator SKU are not shown side by side on the same dashboard.
+
+| Component | Rule |
+|---|---|
+| Linear ops (attention QKV/O projections, dense first-layer FFN) weights | Must match native (BF16) |
+| Shared expert weights | MXFP8 or BF16 (native BF16) |
+| Shared expert activations | MXFP8 or BF16 |
+| MoE weights | Must match native MXFP4 (official Amazon-FMR/Ergo checkpoint) |
+| MoE activations | MXFP8 or W4A8 allowed. W4A4 not allowed |
+| MoE EP dispatch | MX-style quantization allowed |
+| MoE EP combine | Native: BF16 input, FP32 accumulation |
+| Chip-to-chip reductions (AllReduce, ReduceScatter, MoE EP combine, etc.) | Native: BF16 input, FP32 accumulation |
+| KV cache (global-attention layers) | BF16 or FP8 |
+| KV cache (sliding-window layers) | BF16 only |
+| KV cache (all layers) | FP4 not allowed |
+| Attention query (Q) | BF16 only. FP8 query quantization is not allowed until the Amazon model team confirms whether production uses it |
+| Embedding | BF16 or FP32 (native FP32) |
+| LM head weights | Must match native (BF16) |
+| Router / gating weights | Must match native (BF16 gate, FP32 bias) |
+| Norms and residual scales | BF16 or FP32 (native FP32) |
+| Draft model (native DSpark) | Serve as it ships, per [Draft-model precision](../../CONTRIBUTING.md#draft-model-precision) ([Amazon-FMR/Ergo-dspark](https://huggingface.co/Amazon-FMR/Ergo-dspark), native BF16) |
+| Draft KV cache | Must follow the draft KV-cache dtype rule in [Draft-model precision](../../CONTRIBUTING.md#draft-model-precision) |
+
+- EPLB: none or dynamic, static EPLB not allowed.
+- W4A4 MoE is not allowed: Amazon reports quality degradation with FP4 activations on this model in production.
+- Sliding-window KV cache stays BF16 because Amazon runs sliding-window attention in BF16 in production.
+- FP8 query quantization is not allowed until the Amazon model team confirms whether they use it in production. This covers FlashInfer Q quantization, which vLLM disables with `attention-config` `"disable_flashinfer_q_quantization": true`, and prefill query quantization, so vLLM `attention-config` `"use_prefill_query_quantization": true` is not allowed.
+- Speculative decoding: every submission uses the native Ergo DSpark drafter.
+- Golden AL: SemiAnalysis collected the curve with the standard SPEED-Bench coding collector ([#5344](https://github.com/SemiAnalysisAI/InferenceX/pull/5344), [curve](../infx/golden_al_distribution/ergo-mxfp8__dspark__ergo-dspark__probabilistic-block.yaml)).
+- Any rule may be revisited with a passing hard SOTA evals result. Passing requires public reproduction scripts and full logs.
+
 ## Model support matrix
 
 | Model architecture class | Prefix | Date added | Active scenarios | Deprecated scenarios |
 |---|---|---|---|---|
+| Amazon Ergo | `ergo` | 2026-12-11 | Agentic coding (vLLM DSpark on B300; golden AL curve `ergo-mxfp8__dspark__ergo-dspark__probabilistic-block.yaml`; [precision policy](#amazon-ergo-precision-policy)) | |
 | GLM-5.3-Flash | `glm5.3flash` | 2026-11-05 ([#4708](https://github.com/SemiAnalysisAI/InferenceX/pull/4708)) | Agentic coding (SGLang MTP; golden AL curve `glm-5.3-flash__mtp__native__default-default.yaml`) | |
 | Kimi-K3.1-Pro | `kimik3.1` | 2026-11-04 ([#4795](https://github.com/SemiAnalysisAI/InferenceX/pull/4795)) | Agentic coding (vLLM and SGLang DSpark; golden AL curve `kimi-k3.1-pro__dspark__kimi-k3.1-pro-dspark__probabilistic-block.yaml`; [week-1 precision policy](#kimi-k31-pro-week-1-precision-policy)) | |
 | MiniMax-M3.1-Flash | `minimaxm31flash` | 2026-10-23 | Agentic coding (vLLM DSpark; golden AL curve `minimax-m3.1-flash__dspark__native__probabilistic-block.yaml`) | |
