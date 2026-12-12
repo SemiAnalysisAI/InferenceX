@@ -6,7 +6,7 @@ base:
     model: {}
     container: {}
     frameworks:
-      vllm: "0.1.dev26887+gcbadf192e.d20261208"
+      vllm: "0.1.dev26903+gd72a88484"
       dynamo: "1.8.0.dev20261203"
   dynamo:
     install: true

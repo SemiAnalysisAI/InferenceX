@@ -14392,7 +14392,7 @@
   scenario-type:
     - agentic-coding
   description:
-    - "Move the Kimi-K3.1-Pro GB300 Dynamo+vLLM AgentX configs to vllm/vllm-openai:kimi-k31-cbadf19 (vLLM 0.1.dev26887+gcbadf192e.d20261208) with Dynamo 1.8.0.dev20261203 and replace their points with six new ones."
+    - "Move the Kimi-K3.1-Pro GB300 Dynamo+vLLM AgentX configs to vllm/vllm-openai:kimi-k31-mc-cu132-d72a8848 (vLLM 0.1.dev26903+gd72a88484; adds a fix for the DSpark draft norm being applied twice at TP16) with Dynamo 1.8.0.dev20261203 and replace their points with six new ones."
     - "dcp8-disagg (moonshotai/Kimi-K3.1-Pro): TP8/DCP8 1P5D at concurrency 46 (12 nodes), with start_loads_early on the Mooncake store connector of prefill and decode."
     - "New ep-disagg (nvidia/Kimi-K3.1-Pro-NVFP4, served as shipped): PP4 x DEP8 prefill + DEP24 decode at concurrency 752 and 1024 (15 nodes, client on its own node) and DEP16 prefill + four TP8/DCP8 decode engines in DP with MegaMoE EP32 at 352 and 448 (12 nodes; the c448 point gives the prefill engine 85 GiB of KV cache, kv-cache-memory-bytes in disagg-hyb4.yaml)."
     - "The c752 and c1024 points run the DSA indexer KV cache in FP8 with FP32 logits on prefill and decode (attention-config indexer_kv_dtype fp8, indexer_logits_dtype float32 in disagg-dep-variants.yaml); the other points keep the MXFP4 indexer KV cache."
