@@ -938,7 +938,7 @@ dsv41flash-fp4-mi355x-vllm-agentic-dspark-dep8:
   scenarios:
     agentic-coding:
     - search-space:
-      - { gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true, kv-offloading: none, spec-decoding: mtp, conc-list: [256, 512, 1024, 1280], router: { name: vllm-router, version: "0.1.14" }, srt-recipe: agentic.yaml }
+      - { gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true, kv-offloading: none, spec-decoding: mtp, conc-list: [256, 512, 1024], router: { name: vllm-router, version: "0.1.14" }, srt-recipe: agentic.yaml }
 
 dsv41flash-fp4-mi355x-vllm-agentic-dspark-disagg:
   # vLLM main a7969e711 nightly: carries vllm-project/vllm#69415, #71195, #71196, #71862, #72215, #72322 and #72383.
