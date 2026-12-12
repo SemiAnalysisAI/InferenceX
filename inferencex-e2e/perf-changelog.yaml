@@ -14395,8 +14395,8 @@
     TP8/DCP8 decode workers at concurrency 8/32/64, plus one DWDP16 prefill worker and
     one DEP16 decode worker at concurrency 256/384/512/608. Use 170GB rank-local host cache
     on DCP8 prefill and shared host L2 for DWDP16. Use sampled seven-token DSpark drafting
-    for DCP8 cc8 and five-token drafting for all other points. Pin the replacement TokenSpeed
-    20261207 nightly from 80bdd65b and select synthetic acceptance from the committed golden
+    for DCP8 cc8 and five-token drafting for all other points. Pin the TokenSpeed
+    20261212 nightly from eb1cf8fd with FlashInfer 0.7.7 and select synthetic acceptance from the committed golden
     curve; evals use real block verification. Limit DCP8 Mooncake memory registrations to 4 GiB.
     Set DCP8 P/D max-num-seqs to 32 and capture decode batch sizes 1 through 32.
     Report DWDP16 prefill with dwdp-size 16 and TP1, preserving its native server configuration.
