@@ -158,13 +158,14 @@ override_tp4_c24_run4:
         prefill-decode-interval: 16
         schedule-policy: shortest-prefill-first
 
-# One DEP4 worker on four GPUs, admitting every conversation: under attention DP a
-# smaller batch does not shorten the step, which the ranks take together. The
-# prefill-decode interval is synchronized across the ranks, so all of them prefill on
-# the same step and decode for the interval's steps in between. max-running-requests
-# and swa-prefix-tails are split across the attention-DP ranks.
-override_dep4_c64_pdi32:
-  name: dsv41flash-fp4-b200-dynamo-sglang-agentx-agg-dep4-c64-pdi32
+# One DEP8 worker on a node. Each rank holds an eighth of the Engram tables in HBM
+# (peer_read, about 23.6 GiB), so host memory carries only the HiCache tier, the size of
+# the device pool (about 66 GiB a rank). max-running-requests and swa-prefix-tails are
+# split across the attention-DP ranks. The prefill-decode interval is synchronized across
+# the ranks: all of them prefill on the same step and decode in between. At c224 every
+# conversation is admitted and prefill waits 64 decode steps.
+override_dep8_c224_pdi64:
+  name: dsv41flash-fp4-b200-dynamo-sglang-agentx-agg-dep8-c224-pdi64
   roles:
     agg:
       env: &dep_env
@@ -173,81 +174,29 @@ override_dep4_c64_pdi32:
         SGLANG_OPT_DSV41_BF16_INDEX_LOGITS: "1"
         SGLANG_OPT_DSV41_MEGA_MHC_PREFILL: "1"
         NCCL_CUMEM_ENABLE: "1"
-      args: &dep4_args
-        tensor-parallel-size: 4
-        attn-dp-size: 4
-        expert-parallel-size: 4
+      args: &dep8_args
+        tensor-parallel-size: 8
+        attn-dp-size: 8
+        expert-parallel-size: 8
         enable-dp-lm-head: true
         enable-dp-attention-local-control-broadcast: true
         moe-a2a-backend: megamoe
         dsv4-attn-backend: flashmla_mega
         cuda-graph-backend-prefill: disabled
+        engram-config: '{"lookup":"peer_read"}'
+        mem-fraction-static: 0.78
         enable-encoder-swa-bounded-replay: true
         enable-hierarchical-cache: true
-        hicache-ratio: 2.0
+        hicache-ratio: 1.0
         hicache-mem-layout: page_first_direct
         hicache-io-backend: direct
         hicache-write-policy: write_back
         # Node totals: 8192-token chunks on each rank.
-        chunked-prefill-size: 32768
-        prefill-decode-interval: 32
-        schedule-policy: shortest-prefill-first
-        max-running-requests: 64
-        cuda-graph-max-bs-decode: 16
-        swa-prefix-tails: 1024
-      kv_events: true
-  benchmark:
-    env:
-      # A host tier of about 110 GiB on each of the 4 ranks.
-      KV_OFFLOAD_DRAM_SIZE: '440GiB'
-
-override_dep4_c64_pdi64:
-  name: dsv41flash-fp4-b200-dynamo-sglang-agentx-agg-dep4-c64-pdi64
-  roles:
-    agg:
-      env: *dep_env
-      args:
-        <<: *dep4_args
-        prefill-decode-interval: 64
-      kv_events: true
-  benchmark:
-    env:
-      KV_OFFLOAD_DRAM_SIZE: '440GiB'
-
-override_dep4_c64_pdi96:
-  name: dsv41flash-fp4-b200-dynamo-sglang-agentx-agg-dep4-c64-pdi96
-  roles:
-    agg:
-      env: *dep_env
-      args:
-        <<: *dep4_args
-        prefill-decode-interval: 96
-      kv_events: true
-  benchmark:
-    env:
-      KV_OFFLOAD_DRAM_SIZE: '440GiB'
-
-# One DEP8 worker on a node. Each rank holds an eighth of the Engram tables in HBM
-# (peer_read, about 23.6 GiB), so host memory carries only the HiCache tier, the size of
-# the device pool (about 66 GiB a rank).
-override_dep8_c224_run64:
-  name: dsv41flash-fp4-b200-dynamo-sglang-agentx-agg-dep8-c224-run64
-  roles:
-    agg:
-      env: *dep_env
-      args: &dep8_args
-        <<: *dep4_args
-        tensor-parallel-size: 8
-        attn-dp-size: 8
-        expert-parallel-size: 8
-        engram-config: '{"lookup":"peer_read"}'
-        mem-fraction-static: 0.78
-        hicache-ratio: 1.0
-        # Node totals: 8192-token chunks on each rank.
         chunked-prefill-size: 65536
-        prefill-decode-interval: 16
-        max-running-requests: 64
-        cuda-graph-max-bs-decode: 8
+        prefill-decode-interval: 64
+        schedule-policy: shortest-prefill-first
+        max-running-requests: 224
+        cuda-graph-max-bs-decode: 32
         swa-prefix-tails: 1792
       kv_events: true
   benchmark:
@@ -255,34 +204,8 @@ override_dep8_c224_run64:
       # A host tier of about 66 GiB on each of the 8 ranks.
       KV_OFFLOAD_DRAM_SIZE: '528GiB'
 
-override_dep8_c224_run64_pdi64:
-  name: dsv41flash-fp4-b200-dynamo-sglang-agentx-agg-dep8-c224-run64-pdi64
-  roles:
-    agg:
-      env: *dep_env
-      args:
-        <<: *dep8_args
-        prefill-decode-interval: 64
-      kv_events: true
-  benchmark:
-    env:
-      KV_OFFLOAD_DRAM_SIZE: '528GiB'
-
-override_dep8_c224_pdi64:
-  name: dsv41flash-fp4-b200-dynamo-sglang-agentx-agg-dep8-c224-pdi64
-  roles:
-    agg:
-      env: *dep_env
-      args:
-        <<: *dep8_args
-        prefill-decode-interval: 64
-        max-running-requests: 224
-        cuda-graph-max-bs-decode: 32
-      kv_events: true
-  benchmark:
-    env:
-      KV_OFFLOAD_DRAM_SIZE: '528GiB'
-
+# c384 and c512 cap the running requests at 16 and 24 a rank and prefill every 16
+# decode steps.
 override_dep8_c384_run128:
   name: dsv41flash-fp4-b200-dynamo-sglang-agentx-agg-dep8-c384-run128
   roles:
@@ -290,6 +213,7 @@ override_dep8_c384_run128:
       env: *dep_env
       args:
         <<: *dep8_args
+        prefill-decode-interval: 16
         max-running-requests: 128
         cuda-graph-max-bs-decode: 16
         swa-prefix-tails: 3072
@@ -305,6 +229,7 @@ override_dep8_c512_run192:
       env: *dep_env
       args:
         <<: *dep8_args
+        prefill-decode-interval: 16
         max-running-requests: 192
         cuda-graph-max-bs-decode: 24
         swa-prefix-tails: 4096
