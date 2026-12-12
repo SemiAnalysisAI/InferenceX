@@ -14404,3 +14404,14 @@
     - "The native BF16 Amazon-FMR/Ergo-dspark draft (revision dd6ea892) uses eight draft tokens, probabilistic drafting and block verification with a separate draft KV pool at the image default. Throughput uses the Ergo golden acceptance curve from #5344."
     - "Request 64 logical CPUs per node for the eight GPU workers and colocated services."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5581
+
+- config-keys:
+    - ergo-fp4-mi355x-vllm-agentic-dspark
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add Amazon Ergo on MI355X with native MXFP4 routed experts, the vLLM Rust frontend, AITER MoE, and ROCM_AITER_FA attention. Use TP8/EP8 at concurrency 1, 4, 8, 32, and 64, and one TP4/EP4 worker at concurrency 6, 8, 10, 12, and 14."
+    - "Use the FlyDSL monokernel at TP8 concurrency 1, 4, and 8 and at every TP4 point. Enable dual-batch overlap at TP8 concurrency 32 and 64 and at every TP4 point. Use a 16,384-token batch cap at TP8 concurrency 1, 4, and 8 and TP4 concurrency 12, and a 32,768-token cap elsewhere."
+    - "Keep FP8 global KV, BF16 sliding-window KV, native-precision reductions, prefix caching, and the model's default context length. The image is vllm/vllm-openai-rocm:amazon-fmr-ergo-2573ec592e@sha256:b0aa564310a9810fb13da4e9adbd4028be7e45713d93dcf0e98d0d9b926efd9d."
+    - "Use the native BF16 Amazon-FMR/Ergo-dspark draft at revision dd6ea892 with six draft tokens, TRITON_ATTN, probabilistic drafting, and block verification. AgentX throughput uses the Ergo golden acceptance curve from #5344."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5547
