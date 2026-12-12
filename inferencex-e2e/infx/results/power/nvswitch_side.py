@@ -14,6 +14,7 @@ from typing import Any
 
 from .common import (
     MAX_SAMPLE_GAP_SECONDS,
+    SideLegAudit,
     _append_reason,
     _integrate_device,
     _max_sample_gap,
@@ -52,22 +53,13 @@ class SwitchRow:
 
 
 @dataclass
-class NvSwitchPowerAudit:
+class NvSwitchPowerAudit(SideLegAudit):
     """Everything the sidecar needs to explain the NVSwitch verdict."""
 
-    valid: bool = False
     # False when no planned host has a usable sample: the aggregate then gets no NVSwitch field.
     reported: bool = False
     sample_row_count: int = 0
-    reason_codes: list[str] = field(default_factory=list)
     per_host: dict[str, dict[str, Any]] = field(default_factory=dict)
-    metrics: dict[str, float] = field(default_factory=dict)
-
-    def invalidate(self, *reasons: str) -> None:
-        for reason in reasons:
-            _append_reason(self.reason_codes, reason)
-        self.valid = False
-        self.metrics = {}
 
     def to_payload(self) -> dict[str, Any]:
         return {
@@ -233,9 +225,5 @@ def validate_nvswitch_leg(
         "avg_total_nvswitch_power_w": total / duration,
         "total_nvswitch_energy_j": total,
     }
-    if any(not math.isfinite(value) for value in metrics.values()):
-        audit.invalidate("non_finite_power_metric")
-        return audit
-    audit.metrics = metrics
-    audit.valid = True
+    audit.publish(metrics)
     return audit

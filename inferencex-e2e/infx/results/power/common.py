@@ -8,7 +8,7 @@ import json
 import math
 import sys
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -57,6 +57,29 @@ def _append_reason(reasons: list[str], reason: str) -> None:
     """Append a validation reason once while preserving discovery order."""
     if reason not in reasons:
         reasons.append(reason)
+
+
+@dataclass
+class SideLegAudit:
+    """The verdict of a leg judged beside GPU power (CPU, NVSwitch); never ``power_valid``."""
+
+    valid: bool = False
+    reason_codes: list[str] = field(default_factory=list)
+    metrics: dict[str, float] = field(default_factory=dict)
+
+    def invalidate(self, *reasons: str) -> None:
+        for reason in reasons:
+            _append_reason(self.reason_codes, reason)
+        self.valid = False
+        self.metrics = {}
+
+    def publish(self, metrics: dict[str, float]) -> None:
+        """Mark the leg valid with ``metrics``, or invalid when any of them is not finite."""
+        if any(not math.isfinite(value) for value in metrics.values()):
+            self.invalidate("non_finite_power_metric")
+            return
+        self.metrics = metrics
+        self.valid = True
 
 
 def _interpolate_power(samples: list[tuple[float, float]], timestamp: float) -> float:
