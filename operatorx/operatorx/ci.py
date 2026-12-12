@@ -1,0 +1,999 @@
+"""CPU-only planning and Slurm execution for the OperatorX Actions workflow."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import platform
+import pwd
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+from collections import defaultdict
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+if str(ROOT.parent) not in sys.path:  # also when run by path on a compute node
+    sys.path.insert(0, str(ROOT.parent))
+from operatorx import registry  # noqa: E402
+
+# runner labels (as the workflows request them), each a record in platforms.json
+RUNNERS = tuple(json.loads((ROOT / "platforms.json").read_text())["platforms"])
+MODES = ("timing", "counters")
+MAX_CHUNK = 4000
+# Planning estimate of one shard's benchmark time, for sizing shards to the Slurm time (from
+# H100 runs): a part's processes start (imports, distributed init); a layer's first case pays
+# its kernel JIT and autotuning (attention: an engine); the rest of its ladder reuses it.
+EST_PART_S = 180.0
+# per op type; attention layers each start a fresh process and engine; DeepSeek-V4 attention
+# measured up to 20 s per case on B200
+EST_LAYER_S = {"gemm": 30.0, "moe": 60.0, "dsv4_attn": 240.0}
+EST_CASE_S = {"gemm": 1.0, "moe": 1.5, "dsv4_attn": 20.0}
+EST_ATTENTION_LAYER_S = 210.0
+EST_ATTENTION_CASE_S = 6.0
+EST_SHARD_S = 30 * 60
+# per-kernel hardware counters; a counters run's latencies are perturbed by the profiler
+NCU_METRICS = ",".join((
+    "gpu__time_duration.sum", "sm__cycles_elapsed.avg.per_second",
+    "gpc__cycles_elapsed.avg.per_second", "dram__cycles_elapsed.avg.per_second",
+    "sm__throughput.avg.pct_of_peak_sustained_elapsed",
+    "dram__throughput.avg.pct_of_peak_sustained_elapsed",
+    "sm__pipe_tensor_cycles_active.avg.pct_of_peak_sustained_elapsed",
+    "sm__warps_active.avg.pct_of_peak_sustained_active",
+    "sm__cycles_active.sum", "sm__cycles_active.avg", "sm__cycles_active.min",
+    "sm__cycles_active.max", "dram__bytes_read.sum", "dram__bytes_read.avg",
+    "dram__bytes_read.min", "dram__bytes_read.max", "dram__bytes_write.sum",
+    "lts__t_sectors.sum", "lts__t_sectors.avg", "lts__t_sectors.min", "lts__t_sectors.max",
+    "lts__t_sector_hit_rate.pct", "lts__t_sectors_lookup_hit.sum",
+    "lts__t_sectors_lookup_miss.sum", "lts__t_sectors_op_read.sum",
+    "lts__t_sectors_op_write.sum", "lts__t_sectors_op_atom.sum", "lts__t_sectors_op_red.sum",
+    "lts__t_sectors_aperture_sysmem_op_read.sum", "lts__t_sectors_aperture_sysmem_op_write.sum",
+    "l1tex__t_sector_hit_rate.pct", "l1tex__t_sectors_pipe_lsu_mem_global_op_ld.sum",
+    "l1tex__t_sectors_pipe_lsu_mem_global_op_st.sum",
+    "l1tex__t_sectors_pipe_lsu_mem_local_op_ld.sum",
+    "l1tex__t_sectors_pipe_lsu_mem_local_op_st.sum",
+    "l1tex__data_pipe_lsu_wavefronts_mem_shared_op_ld.sum",
+    "l1tex__data_pipe_lsu_wavefronts_mem_shared_op_st.sum",
+))
+# host Nsight Compute: real installs (<root>/nsight-compute[-]<version>/ncu), then PATH
+NCU_SEARCH = (
+    "ls -d /opt/nvidia/nsight-compute/*/ncu /usr/local/cuda*/nsight-compute*/ncu "
+    "/opt/nvidia/nsight-compute*/ncu $(command -v ncu) 2>/dev/null | xargs -r readlink -f | sort -u"
+)
+
+
+def pick_ncu(paths: list[str]) -> Path | None:
+    """Newest real Nsight Compute install; a PATH wrapper (e.g. cuda/bin/ncu) only as a fallback."""
+    def version(p: Path) -> tuple:
+        name = p.parent.name.removeprefix("nsight-compute").lstrip("-")
+        return tuple(int(x) for x in re.findall(r"\d+", name))
+    real = [Path(p) for p in paths if "nsight-compute" in Path(p).parent.as_posix()]
+    if real:
+        return max(real, key=version)
+    return Path(paths[-1]) if paths else None
+# rocprofv3 fits only a few counters per hardware pass: a counters run repeats per pass
+ROCPROF_PASSES = {
+    "fetch": ["FETCH_SIZE"],
+    "hm": ["TCC_HIT_sum", "TCC_MISS_sum"],
+    "rdhist": ["TCC_EA0_RDREQ_128B_sum", "TCC_EA0_RDREQ_32B_sum", "TCC_EA0_RDREQ_64B_sum",
+               "TCC_EA0_RDREQ_sum"],
+    "sqcomp": ["SQ_BUSY_CYCLES", "SQ_INSTS_MFMA", "SQ_INSTS_VALU", "SQ_VALU_MFMA_BUSY_CYCLES",
+               "SQ_WAVES", "SQ_WAVE_CYCLES"],
+    "sqmem": ["SQ_INSTS_LDS_LOAD", "SQ_INSTS_LDS_STORE", "SQ_INSTS_SMEM", "SQ_INSTS_VMEM_RD",
+              "SQ_INSTS_VMEM_WR", "SQ_LDS_BANK_CONFLICT"],
+    "stalls": ["TCC_BUBBLE_sum", "TCC_EA0_RDREQ_DRAM_CREDIT_STALL_sum",
+               "TCC_EA0_WRREQ_DRAM_CREDIT_STALL_sum"],
+    "tccops": ["TCC_ATOMIC_sum", "TCC_READ_sum", "TCC_REQ_sum", "TCC_WRITE_sum"],
+    "tcp": ["TCP_TAGRAM0_REQ_sum", "TCP_TOTAL_CACHE_ACCESSES_sum", "TCP_TOTAL_READ_sum",
+            "TCP_TOTAL_WRITE_sum"],
+    "util": ["LdsUtil", "MemUnitStalled", "SALUBusy", "VALUBusy", "VALUUtilization"],
+    "util2": ["GPU_UTIL", "SQC_DCACHE_HITS", "SQC_ICACHE_HITS", "TD_TD_BUSY_sum"],
+    "wom": ["GRBM_GUI_ACTIVE", "MfmaUtil", "OccupancyPercent", "WRITE_SIZE"],
+    "wrdst": ["TCC_EA0_RDREQ_DRAM_sum", "TCC_EA0_WRREQ_64B_sum", "TCC_EA0_WRREQ_DRAM_sum",
+              "TCC_EA0_WRREQ_sum"],
+}
+
+
+def load_platforms(path: Path) -> dict:
+    """Per runner label: its cluster id, platform, GPUs per node, image platform and Slurm settings."""
+    return json.loads(path.read_text())["platforms"]
+
+
+# a multi-node network profile the runner may export; single node needs none
+_NETWORK_ENV = ("NCCL_NET", "NCCL_SOCKET_IFNAME", "NCCL_IB_", "NVSHMEM_", "MORI_RDMA_", "UCCL_")
+
+
+def family(name: str) -> str:
+    """Hardware family of a runner label: 'cluster:mi355x-amds' -> 'mi355x'."""
+    return name.removeprefix("cluster:").split("-")[0]
+
+
+def is_amd(runner: str) -> bool:
+    return family(runner).startswith("mi")
+
+
+def write_json(path: Path, value: object) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(json.dumps(value, indent=2) + "\n")
+    temporary.replace(path)
+
+
+def coverage(vendor: str, backend: str, runner: str, testlists: list[str]) -> dict:
+    """{"image", "testlists": {name: image}}: the image an implementation runs each of these
+    testlists in on this runner (submissions/<vendor>/<backend>/config.yaml: image, runners, and
+    testlists, each of which may name an image or runners of its own). ValueError where the
+    implementation does not cover the runner or a testlist."""
+    if backend == "reference":  # the harness's own reference: any testlist, on any platform it has an image for
+        import tomllib
+        image = tomllib.loads((ROOT / "reference" / "images.toml").read_text()).get(vendor)
+        if not image:
+            raise ValueError(f"the reference has no {vendor} image")
+        return {"image": image, "testlists": {}}
+    import yaml
+    path = ROOT.parent / "submissions" / vendor / backend / "config.yaml"
+    if not path.is_file():
+        raise ValueError(f"no implementation submissions/{vendor}/{backend}")
+    config = yaml.safe_load(path.read_text())
+    if not isinstance(config, dict) or set(config) != {"image", "runners", "testlists"}:
+        raise ValueError(f"{path}: expected the keys image, runners and testlists")
+    label = runner.removeprefix("cluster:")
+    out = {}
+    for name in testlists:
+        if name not in config["testlists"]:
+            raise ValueError(f"{vendor}/{backend} does not list testlist {name}")
+        own = config["testlists"][name] or {}
+        if set(own) - {"image", "runners"}:
+            raise ValueError(f"{path}: testlist {name} may set image and runners only")
+        if label not in own.get("runners", config["runners"]):
+            raise ValueError(f"{vendor}/{backend} does not run {name} on {label}")
+        out[name] = own.get("image", config["image"])
+    return {"image": config["image"], "testlists": out}
+
+
+def plan(
+    runner: str,
+    backends: list[str],
+    testlists: dict[str, list[dict]],
+    images: dict[str, dict],
+    world_sizes: list[int],
+    chunk_size: int,
+    platforms: dict[str, dict],
+    mode: str = "timing",
+) -> dict:
+    """Shards for a selection: per implementation image, each holding parts per parallel split.
+    images: {implementation: {"image", "testlists": {name: image}}} (coverage())."""
+    from operatorx.core import parallel
+    if runner not in platforms:
+        raise ValueError(f"unsupported runner: {runner}")
+    if mode not in MODES:
+        raise ValueError(f"mode must be one of {', '.join(MODES)}")
+    hardware = platforms[runner]
+    gpus = hardware["gpus_per_node"]
+    image_platform = hardware["image_platform"]
+    if type(gpus) is not int or gpus not in (4, 8):
+        raise ValueError("runner must supply four or eight GPUs per physical node")
+    if image_platform not in ("linux/amd64", "linux/arm64"):
+        raise ValueError("unsupported image platform")
+    if not backends or set(backends) - images.keys():
+        raise ValueError("select at least one implementation with an image for this platform")
+    if not world_sizes or set(world_sizes) - {1, 2, 4, 8}:
+        raise ValueError("world sizes must be selected from 1,2,4,8 (single node)")
+    if any(ws > gpus for ws in world_sizes):
+        raise ValueError(f"world size exceeds the runner's {gpus}-GPU physical node")
+    if not 1 <= chunk_size <= MAX_CHUNK:
+        raise ValueError(f"chunk size must be between 1 and {MAX_CHUNK}")
+    import operatorx.ops  # noqa: F401  registers the op specs
+    from operatorx.core import op_registry
+    groups = defaultdict(list)
+    excluded = 0
+    for name, entries in sorted(testlists.items()):
+        for index, entry in enumerate(entries):
+            try:
+                expanded = op_registry.expand(entry["type"], entry["args"])
+            except KeyError as e:
+                raise ValueError(f"{name}: {e.args[0]}") from e
+            split = parallel.normalize(entry["args"].get("parallel"))
+            if parallel.world_size(split) not in world_sizes:
+                excluded += len(expanded)
+                continue
+            # attention ops never share a process with gemm/moe (an implementation may hold an
+            # engine per attention module)
+            state = "layer" if entry["type"] in ("gemm", "moe") else "engine"
+            # the entry's cases stay together: its layer is built once and every size timed on it
+            groups[(json.dumps(split, sort_keys=True), state)].append(
+                [{"testlist": name, "entry": index, "shape": {**entry, "args": args}} for args in expanded])
+    # the implementations that run a testlist in one image share its shards
+    image_groups = defaultdict(lambda: defaultdict(list))
+    for backend in sorted(set(backends)):
+        for name in testlists:
+            image = images[backend].get("testlists", {}).get(name, images[backend]["image"])
+            image_groups[image][name].append(backend)
+    # units: one entry's cases under one split and image
+    units = []
+    for (split, state), layers in sorted(groups.items()):
+        split = json.loads(split)
+        for image, selected in sorted(image_groups.items()):
+            for layer in layers:
+                running = selected.get(layer[0]["testlist"])
+                for offset in range(0, len(layer) if running else 0, chunk_size):
+                    units.append((image, running, split, state, layer[offset : offset + chunk_size]))
+    # counters runs keep one split and one process per shard (profiler output is per rank)
+    lanes_for = (lambda ws: max(1, gpus // ws)) if mode == "timing" else (lambda ws: 1)
+    packs = defaultdict(list)  # (image, backends) -> shards in progress
+    shards = []
+    for image, selected, split, state, cases in units:
+        key = json.dumps([image, selected], sort_keys=True)
+        part_key = json.dumps([split, state], sort_keys=True)
+        op = cases[0]["shape"]["type"]
+        cost = (EST_LAYER_S.get(op, EST_ATTENTION_LAYER_S)
+                + EST_CASE_S.get(op, EST_ATTENTION_CASE_S) * len(cases))
+        open_ = packs[key][-1] if packs[key] else None
+        if open_ is not None and mode != "timing" and part_key not in open_["parts"]:
+            open_ = None
+        if open_ is not None:
+            part = open_["parts"].get(part_key) or {"loads": [0.0] * lanes_for(parallel.world_size(split))}
+            lane = min(range(len(part["loads"])), key=part["loads"].__getitem__)
+            before = max(part["loads"])
+            after = max(before, part["loads"][lane] + cost)
+            if part_key not in open_["parts"]:
+                after += EST_PART_S
+            if (len(open_["cases"]) + len(cases) > chunk_size
+                    or open_["cost"] - before + after > EST_SHARD_S and open_["cases"]):
+                open_ = None
+        if open_ is None:
+            # offset: cases planned before this shard under the same image
+            offset = sum(len(p["cases"]) for p in packs[key])
+            open_ = {"image": image, "backends": selected, "parts": {}, "cases": [], "cost": 0.0,
+                     "offset": offset}
+            packs[key].append(open_)
+            shards.append(open_)
+        if part_key not in open_["parts"]:
+            open_["cost"] += EST_PART_S
+        part = open_["parts"].setdefault(
+            part_key, {"loads": [0.0] * lanes_for(parallel.world_size(split)), "index": len(open_["parts"])})
+        lane = min(range(len(part["loads"])), key=part["loads"].__getitem__)
+        before = max(part["loads"])
+        part["loads"][lane] += cost
+        open_["cost"] += max(part["loads"]) - before
+        part.setdefault("lanes", [[] for _ in part["loads"]])
+        part["lanes"][lane] += range(len(open_["cases"]), len(open_["cases"]) + len(cases))
+        part["split"] = split
+        open_["cases"] += cases
+    cells = []
+    for shard in shards:
+        splits = {json.dumps(json.loads(k)[0], sort_keys=True) for k in shard["parts"]}
+        sizes = [parallel.world_size(json.loads(k)[0]) for k in shard["parts"]]
+        cell = {
+            "runner": runner,
+            "cluster": hardware["cluster"],
+            "nodes": 1,
+            "gpus_per_node": gpus,
+            "image_platform": image_platform,
+            "world_size": max(sizes),
+            "image": shard["image"],
+            "mode": mode,
+            "backends": shard["backends"],
+            "offset": shard["offset"],
+            "cases": shard["cases"],
+        }
+        if len(splits) == 1:
+            cell["parallel"] = json.loads(next(iter(splits)))
+        # processes run part by part; a part's lanes (case indices) run side by side on the node
+        cell["parts"] = [{"parallel": p["split"], "lanes": [lane for lane in p["lanes"] if lane]}
+                         for p in sorted(shard["parts"].values(), key=lambda p: p["index"])]
+        identity = hashlib.sha256(json.dumps(cell, sort_keys=True).encode()).hexdigest()[:16]
+        cells.append({"id": f"{runner.removeprefix('cluster:')}-{identity}", **cell})
+    if not cells:
+        raise ValueError("selection contains no runnable shapes")
+    if len(cells) > 256:
+        raise ValueError(
+            "selection exceeds 256 shards; narrow the testlists/backends/world sizes"
+        )
+    return {"version": 1, "excluded_shapes": excluded, "include": cells}
+
+
+def command(argv: list[str], log: Path, *, env=None) -> None:
+    print(f"[operatorx] phase={log.stem}", flush=True)
+    with log.open("a") as stream:
+        process = subprocess.Popen(
+            argv, stdout=stream, stderr=subprocess.STDOUT, env=env
+        )
+        try:
+            rc = process.wait()
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+        if rc:
+            print(log.read_text(errors="replace")[-16000:], file=sys.stderr)
+            raise subprocess.CalledProcessError(rc, argv)
+
+
+def allocation_ids(root: Path) -> list[str]:
+    log = root / "allocation.log"
+    if not log.exists():
+        return []
+    return sorted(
+        set(re.findall(r"(?:Granted|Pending) job allocation ([0-9]+)", log.read_text()))
+    )
+
+
+def cleanup(root: Path, timeout_seconds: int) -> None:
+    if timeout_seconds <= 0:
+        raise ValueError("cleanup timeout must be positive")
+    for job in allocation_ids(root):
+        subprocess.run(["scancel", job], check=False, timeout=15)
+        deadline = time.monotonic() + timeout_seconds
+        while time.monotonic() < deadline:
+            state = subprocess.run(
+                ["squeue", "-h", "-u", str(os.getuid()), "-o", "%A"],
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            with (root / "cleanup.log").open("a") as log:
+                log.write(
+                    f"job={job} rc={state.returncode} active={state.stdout!r} "
+                    f"error={state.stderr!r}\n"
+                )
+            if state.returncode == 0 and job not in state.stdout.split():
+                break
+            time.sleep(1)
+        else:
+            raise RuntimeError(
+                f"allocation {job} did not terminate; retaining staged evidence"
+            )
+
+
+def _pinned_digest(image: str) -> str:
+    """The digest of a digest-pinned reference (image:tag@sha256:...), else empty."""
+    return image.rpartition("@")[2] if "@sha256:" in image else ""
+
+
+def resolve_digests(cells: list[dict], resolve=registry.resolve_image_digest) -> None:
+    """Set each cell's image digest; RuntimeError for an image the registry did not answer for."""
+    digests: dict[str, str] = {}
+    for cell in cells:
+        image = cell["image"]
+        if image not in digests:
+            digests[image] = _pinned_digest(image) or resolve(image)
+        if not digests[image]:
+            raise RuntimeError(f"cannot resolve image digest: {image}")
+        cell["digest"] = digests[image]
+
+
+def image_key(image: str, digest: str, image_platform: str) -> str:
+    # keep the existing amd64 cache keys; Arm imports get their own
+    suffix = "" if image_platform == "linux/amd64" else f":{image_platform}"
+    return hashlib.sha256((image + digest + suffix).encode()).hexdigest()
+
+
+def shared_base(profile: dict, runner: str) -> Path:
+    """The runner's configured/shared account storage, never a temporary HOME."""
+    if profile.get("stage_dir"):
+        roots = [Path(profile["stage_dir"])]
+    elif is_amd(runner):
+        runner_temp = Path(os.environ["RUNNER_TEMP"])
+        if (
+            runner_temp.parts[-2:] != ("_work", "_temp")
+            or not runner_temp.is_absolute()
+        ):
+            raise ValueError("AMD staging requires the shared runner _work/_temp path")
+        roots = [runner_temp.parent.parent]
+    elif family(runner) in ("b300", "h100"):
+        # compute-visible account home; the shared squash parent isn't
+        # writable by the GHA service account (the dsxe pools share one setup)
+        roots = [Path(pwd.getpwuid(os.getuid()).pw_dir)]
+    elif profile.get("squash_dir"):
+        roots = [Path(profile["squash_dir"]).parent]
+    else:
+        roots = [Path(root) for root in profile["storage_roots"]]
+    for root in roots:
+        if root.is_dir() and os.access(root, os.W_OK | os.X_OK):
+            return root / f".operatorx-{os.getuid()}"
+    raise ValueError("no writable shared storage root configured for this runner")
+
+
+def import_image(args) -> None:
+    # runs on the import host, with a compute-visible cache and lock
+    import fcntl
+
+    image, digest = args.image, args.digest
+    machines = {"linux/amd64": {"x86_64", "amd64"}, "linux/arm64": {"aarch64", "arm64"}}
+    if platform.machine() not in machines[args.image_platform]:
+        raise ValueError("image platform does not match the import host")
+    args.cache.mkdir(parents=True, exist_ok=True)
+    key = image_key(image, digest, args.image_platform)
+    squash = args.cache / f"{key}.sqsh"
+    with (args.cache / f"{key}.lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if (
+            squash.exists()
+            and subprocess.run(
+                ["unsquashfs", "-s", str(squash)],
+                stdout=subprocess.DEVNULL,
+                check=False,
+            ).returncode
+            == 0
+        ):
+            return
+        temporary = squash.with_suffix(".partial")
+        temporary.unlink(missing_ok=True)
+        try:
+            # the planner's InferenceX import URI (by digest for a pinned image), else by tag
+            uri = getattr(args, "uri", "")
+            if not uri:
+                host, repository, tag = registry.registry_reference(image)
+                uri = f"docker://{host}#{repository}:{tag}"
+            # B300 homes are node-local: private temp paths unless a shared cache is configured
+            with tempfile.TemporaryDirectory(prefix="operatorx-enroot-") as scratch:
+                env = dict(os.environ)
+                env["TMPDIR"] = scratch
+                for name in ("TEMP", "DATA", "RUNTIME"):
+                    directory = Path(scratch) / name.lower()
+                    directory.mkdir()
+                    env[f"ENROOT_{name}_PATH"] = str(directory)
+                if "ENROOT_CACHE_PATH" not in env:
+                    cache = Path(scratch) / "cache"
+                    cache.mkdir()
+                    env["ENROOT_CACHE_PATH"] = str(cache)
+                subprocess.run(
+                    ["enroot", "import", "-o", str(temporary), uri],
+                    stdin=subprocess.DEVNULL,
+                    check=True,
+                    env=env,
+                )
+            subprocess.run(["unsquashfs", "-s", str(temporary)], check=True)
+            # imported by tag: refuse a tag that moved since planning
+            if not _pinned_digest(image) and registry.resolve_image_digest(image) != digest:
+                raise RuntimeError(
+                    "image tag moved or digest verification failed; dispatch again"
+                )
+            temporary.replace(squash)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
+def finalize(root: Path, cleanup_seconds: int) -> None:
+    if not root.exists():
+        return
+    cleanup(root, cleanup_seconds)
+    execution = root / "execution.json"
+    if execution.exists():
+        data = json.loads(execution.read_text())
+        stage = Path(data["stage"])
+        expected_parent = f".operatorx-{os.getuid()}"
+        if (
+            stage.parent.name != expected_parent
+            or not stage.name.startswith(
+                f"{data['run_id']}-{data['attempt']}-{data['cell']['id']}-"
+            )
+            or stage.is_symlink()
+        ):
+            raise ValueError("refusing unsafe stage cleanup")
+        if (stage / "results").exists():
+            shutil.copytree(stage / "results", root / "results", dirs_exist_ok=True)
+        if stage.exists():
+            shutil.rmtree(stage)
+
+
+def recover(
+    artifacts: Path, run_id: str, runner: str, platform_config: Path, cleanup_seconds: int
+) -> None:
+    profile = load_platforms(platform_config)[runner]["operator"]
+    base = shared_base(profile, runner).resolve()
+    recovered = 0
+    for execution in artifacts.rglob("execution.json"):
+        data = json.loads(execution.read_text())
+        if data["run_id"] != run_id or data["cell"]["runner"] != runner:
+            raise ValueError("recovery artifact does not match requested run/runner")
+        stage = Path(data["stage"])
+        if stage.parent.resolve() != base:
+            raise ValueError("recovery stage does not belong to this runner/user")
+        finalize(execution.parent, cleanup_seconds)
+        recovered += 1
+    if not recovered:
+        raise ValueError("no execution artifacts found to recover")
+    print(f"Recovered {recovered} execution(s) from run {run_id}", flush=True)
+
+
+def staged_entries(cases: list[dict]) -> list[dict]:
+    """A lane's cases of one testlist as testlist entries again: consecutive cases of one entry
+    become one entry listing their sizes."""
+    from operatorx.core import op_registry
+    runs: list[list[dict]] = []
+    for case in cases:
+        if runs and case.get("entry") is not None and runs[-1][0].get("entry") == case["entry"]:
+            runs[-1].append(case)
+        else:
+            runs.append([case])
+    return [{**run[0]["shape"], "args": op_registry.collapse([c["shape"]["args"] for c in run])} for run in runs]
+
+
+def parallel_world_size(split: dict | None) -> int:
+    split = split or {}
+    return int(split.get("tp", 1)) * int(split.get("dp", 1))
+
+
+def cell_parts(cell: dict) -> list[dict]:
+    """The cell's parts; a manifest planned before parts is one part of one process."""
+    if cell.get("parts"):
+        return cell["parts"]
+    return [{"parallel": cell.get("parallel") or {}, "lanes": [list(range(len(cell["cases"])))]}]
+
+
+def execute(args) -> None:
+    root = args.output.resolve()
+    root.mkdir(parents=True, exist_ok=False, mode=0o700)
+    manifest = json.loads(args.manifest.read_text())
+    if manifest["source_sha"] != args.source_sha or manifest["run_id"] != args.run_id:
+        raise ValueError("manifest source/run mismatch")
+    cells = manifest["include"]
+    cell = next(c for c in cells if c["id"] == args.shard)
+    hardware = load_platforms(args.platform_config)[cell["runner"]]
+    profile = hardware["operator"]
+    gpus = hardware["gpus_per_node"]
+    image_platform = hardware["image_platform"]
+    if (
+        cell["gpus_per_node"] != gpus
+        or cell["image_platform"] != image_platform
+        or cell["world_size"] > gpus
+    ):
+        raise ValueError("manifest hardware differs from the selected runner")
+    parts = cell_parts(cell)
+    if any(parallel_world_size(p["parallel"]) * len(p["lanes"]) > gpus for p in parts):
+        raise ValueError("a part's processes need more GPUs than the node has")
+    base = shared_base(profile, cell["runner"])
+    base.mkdir(mode=0o700, exist_ok=True)
+    if (
+        base.is_symlink()
+        or base.stat().st_uid != os.getuid()
+        or base.stat().st_mode & 0o077
+    ):
+        raise RuntimeError("unsafe shared OperatorX stage directory")
+    stage = Path(
+        tempfile.mkdtemp(prefix=f"{args.run_id}-{args.attempt}-{cell['id']}-", dir=base)
+    )
+    write_json(
+        root / "execution.json",
+        {
+            "cell": cell,
+            "source_sha": args.source_sha,
+            "run_id": args.run_id,
+            "attempt": args.attempt,
+            "stage": str(stage),
+        },
+    )
+
+    def interrupted(signum, frame):
+        raise SystemExit(128 + signum)
+
+    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, interrupted)
+    rc = 1
+    try:
+        shutil.copytree(
+            ROOT,
+            stage / "source/operatorx",
+            ignore=shutil.ignore_patterns("__pycache__"),
+        )
+        shutil.copytree(
+            ROOT.parent / "submissions",
+            stage / "source/submissions",
+            ignore=shutil.ignore_patterns("__pycache__"),
+        )
+        (stage / "cache").mkdir()  # per-process compile caches, kept across parts
+        for i, part in enumerate(parts):
+            for j, lane in enumerate(part["lanes"]):
+                cases = [cell["cases"][k] for k in lane]
+                for name in sorted({c["testlist"] for c in cases}):
+                    write_json(
+                        stage / "testlists" / f"p{i}-l{j}" / f"{name}.json",
+                        staged_entries([c for c in cases if c["testlist"] == name]),
+                    )
+        (stage / "results").mkdir()
+        allocation = [
+            "salloc",
+            "--no-shell",
+            f"--partition={profile['partition']}",
+            "--nodes=1",
+            f"--gres=gpu:{gpus}",
+            f"--ntasks-per-node={gpus}",
+            "--exclusive",
+            f"--time={args.time_minutes}",
+            f"--job-name={args.runner_name}",
+        ]
+        for field, flag in (
+            ("account", "account"),
+            ("qos", "qos"),
+            ("exclude_nodes", "exclude"),
+        ):
+            if profile.get(field):
+                allocation.append(f"--{flag}={profile[field]}")
+        hw = family(cell["runner"])
+        if hw in ("b200", "b300", "h100", "gb200", "gb300"):
+            allocation.append("--mem=0")
+        if hw in ("gb200", "gb300"):
+            allocation.append("--cpus-per-task=35")
+        if is_amd(cell["runner"]):
+            allocation.append(f"--cpus-per-task={profile['cpus_per_node'] // gpus}")
+        command(allocation, root / "allocation.log")
+        jobs = allocation_ids(root)
+        if len(jobs) != 1:
+            raise RuntimeError("could not identify the unique Slurm allocation")
+        job = jobs[0]
+        cache = base / "containers"
+        launcher = stage / "source/operatorx/ci.py"
+        import_command = [
+            "srun",
+            f"--jobid={job}",
+            "--nodes=1",
+            "--ntasks=1",
+            "--chdir=/tmp",
+            "python3",
+            str(launcher),
+            "import",
+            "--cache",
+            str(cache),
+            "--image",
+            cell["image"],
+            "--digest",
+            cell["digest"],
+            "--uri",
+            cell.get("import_uri", ""),
+            "--image-platform",
+            image_platform,
+        ]
+        # import on the allocated node (B300's submit host lacks extraction space)
+        import_env = dict(os.environ)
+        if profile.get("enroot_cache_path"):
+            import_env["ENROOT_CACHE_PATH"] = profile["enroot_cache_path"]
+        command(import_command, root / "import.log", env=import_env)
+        key = image_key(cell["image"], cell["digest"], image_platform)
+        env = dict(os.environ)
+        env.update(
+            OPERATORX_CLUSTER=cell["cluster"],
+            OPERATORX_CONTAINER_IMAGE=cell["image"],
+            OPERATORX_IMAGE_DIGEST=cell["digest"],
+            OPERATORX_IMAGE_PLATFORM=image_platform,
+            OPERATORX_GPUS_PER_NODE=str(gpus),
+            OPERATORX_SOURCE_SHA=args.source_sha,
+            OPERATORX_GITHUB_RUN_ID=args.run_id,
+            OPERATORX_GITHUB_RUN_ATTEMPT=args.attempt,
+            OPERATORX_SHARD_ID=cell["id"],
+            OPERATORX_BACKENDS=",".join(cell["backends"]),
+            OPERATORX_MODE=cell.get("mode", "timing"),
+            OPERATORX_TESTLISTS=",".join(
+                sorted({c["testlist"] for c in cell["cases"]})
+            ),
+            PYTHONPATH="/opx/source",
+            PYTHONDONTWRITEBYTECODE="1",
+            MASTER_ADDR="127.0.0.1",
+            MASTER_PORT=str(29500 + int(hashlib.sha256(f"{job}:{cell['id']}".encode()).hexdigest(), 16) % 2000),
+        )
+        # --export=ALL forwards the runner's network profile; single node needs none
+        for key in [k for k in env if k.startswith(_NETWORK_ENV)]:
+            del env[key]
+        if not is_amd(cell["runner"]):
+            env["NCCL_CUMEM_ENABLE"] = "1"
+        mounts = f"{stage}:/opx"
+        # NVIDIA images carry no Nsight Compute; counters runs mount the node's newest.
+        if cell.get("mode") == "counters" and not is_amd(cell["runner"]):
+            found = subprocess.run(
+                ["srun", f"--jobid={job}", "--nodes=1", "--ntasks=1", "bash", "-c", NCU_SEARCH],
+                capture_output=True, text=True, timeout=120,
+            ).stdout.split()
+            (root / "ncu.log").write_text("\n".join(found) + "\n")
+            ncu = pick_ncu(found)
+            if ncu is not None:
+                # ncu finds its install relative to itself: mount the whole tree in place
+                mounts += f",{ncu.parent.parent}:{ncu.parent.parent}"
+                env["OPERATORX_NCU"] = str(ncu)
+        if hw in ("mi300x", "mi325x"):
+            mounts += ",/dev/kfd:/dev/kfd,/dev/dri:/dev/dri"
+        container = [
+            "--kill-on-bad-exit=1",
+            "--chdir=/tmp",
+            f"--container-image={cache / (key + '.sqsh')}",
+            f"--container-mounts={mounts}",
+            "--container-workdir=/opx",
+            "--no-container-mount-home",
+            "--no-container-entrypoint",
+            "--container-writable",
+            "--export=ALL",
+        ]
+        if hw in ("h200", "b300", "h100", "gb200", "gb300") or is_amd(cell["runner"]):
+            container.append("--container-remap-root")
+        # the AWS dsxe pools (b300, h100) share one Slurm and pyxis setup
+        if hw in ("b300", "h100"):
+            container.append("--mpi=none")
+        cpus = subprocess.run(["squeue", "-h", "-j", job, "-o", "%C"], capture_output=True, text=True,
+                              timeout=60, check=True).stdout.strip()
+        # parts run one after another in the allocation, each part's lanes side by side
+        deadline = time.monotonic() + max(300, args.time_minutes * 60 - 300)
+        failed = None
+        for i, part in enumerate(parts):
+            ws = parallel_world_size(part["parallel"])
+            left = int(deadline - time.monotonic())
+            if left < 240:
+                failed = failed or RuntimeError(f"no time left for parts {i}..{len(parts) - 1}")
+                break
+            part_env = dict(
+                env,
+                WORLD_SIZE=str(ws),
+                OPERATORX_PARALLEL=json.dumps(part["parallel"] or {}),
+                OPERATORX_PART=str(i),
+                OPERATORX_LANES=str(len(part["lanes"])),
+                # the drivers stop a hung case themselves, with its row and stacks, before the timeout below
+                OPERATORX_PART_SECONDS=str(left - 150),
+                MASTER_PORT=str(int(env["MASTER_PORT"]) + 40 * i),
+            )
+            # one task holding every CPU of the allocation: it starts a driver per lane, each
+            # with a worker process per GPU. By path: an image's own PYTHONPATH (ROCm images set
+            # one) replaces the host's; timeout bounds a part that hangs without failing
+            run = ["timeout", "-k", "30", str(left), "srun", f"--jobid={job}", "--nodes=1",
+                   "--ntasks=1", "--ntasks-per-node=1", f"--cpus-per-task={cpus}", *container,
+                   "python3", "/opx/source/operatorx/ci.py", "part"]
+            try:
+                command(run, root / "benchmark.log", env=part_env)
+            except subprocess.CalledProcessError as e:  # later parts still run; finished rows are kept
+                failed = failed or e
+        if failed is not None:
+            raise failed
+        rc = 0
+    finally:
+        # stop writers before collecting; a failed cleanup keeps the evidence
+        for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            signal.signal(sig, signal.SIG_IGN)
+        finalize(root, args.cleanup_seconds)
+        write_json(
+            root / "status.json", {"exit_code": rc, "slurm_jobs": allocation_ids(root)}
+        )
+
+
+def _lane_devices(lane: int, ws: int, env: dict) -> None:
+    """Restrict a lane's processes to its GPUs (the node's GPUs in order, ws per lane)."""
+    gpus = int(env.get("OPERATORX_GPUS_PER_NODE", "8"))
+    pick = slice(lane * ws, (lane + 1) * ws)
+    if Path("/dev/kfd").exists():  # ROCm: the lowest layer, then HIP/CUDA renumber from 0
+        base = env["ROCR_VISIBLE_DEVICES"].split(",") if env.get("ROCR_VISIBLE_DEVICES") else [
+            str(i) for i in range(gpus)]
+        env["ROCR_VISIBLE_DEVICES"] = ",".join(base[pick])
+        for name in ("HIP_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES"):
+            if env.get(name):
+                env[name] = ",".join(str(i) for i in range(ws))
+        return
+    base = env["CUDA_VISIBLE_DEVICES"].split(",") if env.get("CUDA_VISIBLE_DEVICES") else [
+        str(i) for i in range(gpus)]
+    env["CUDA_VISIBLE_DEVICES"] = ",".join(base[pick])
+
+
+def part() -> None:
+    """One part of a shard, inside its container: a driver (python -m operatorx) per lane, side
+    by side, each with its own GPUs, cases (testlists/p<part>-l<lane>) and worker processes."""
+    ws = int(os.environ["WORLD_SIZE"])
+    lanes = int(os.environ["OPERATORX_LANES"])
+    index = os.environ["OPERATORX_PART"]
+    counters = os.environ.get("OPERATORX_MODE", "timing") == "counters"
+    source = "/opx/source"
+    paths = [x for x in os.environ.get("PYTHONPATH", "").split(":") if x and x != source]
+    drivers = []
+    for lane in range(lanes):
+        env = dict(os.environ, PYTHONPATH=":".join([source, *paths]),
+                   MASTER_PORT=str(int(os.environ["MASTER_PORT"]) + lane),
+                   # per lane and rank, kept on the stage across parts so later parts reuse compiled kernels
+                   OPERATORX_CACHE=f"/opx/cache/lane{lane}")
+        if lanes > 1:
+            env["OPERATORX_LANE"] = str(lane)
+            _lane_devices(lane, ws, env)
+        testlists = Path("/opx/testlists") / f"p{index}-l{lane}"
+        env["OPERATORX_TESTLISTS"] = ",".join(sorted(p.stem for p in testlists.glob("*.json")))
+        bench = [sys.executable, "-m", "operatorx", "--strict", "--testlist-dir", str(testlists),
+                 "--results-dir", "/opx/results", "--time-limit-s", os.environ["OPERATORX_PART_SECONDS"]]
+        if not counters:
+            drivers.append([subprocess.Popen(bench, env=env)])
+            continue
+        out = Path("/opx/results/counters")
+        out.mkdir(parents=True, exist_ok=True)
+        rocprof = shutil.which("rocprofv3")
+        ncu = os.environ.get("OPERATORX_NCU") or shutil.which("ncu")
+        if rocprof:  # a few counters per hardware pass: the workers run once per pass
+            for i, (tag, names) in enumerate(ROCPROF_PASSES.items()):
+                prefix = [rocprof, "--pmc", *names, "--kernel-trace", "--marker-trace", "--output-format", "csv",
+                          "-d", str(out / tag), "-o", "rank{rank}", "--"]
+                run = [*bench, "--worker-prefix", json.dumps(prefix)]
+                if i:  # results rows come from the first pass only
+                    run[run.index("/opx/results")] = f"/opx/cache/lane{lane}/results-{tag}"
+                subprocess.run(run, env=env, check=True)
+        elif ncu:
+            prefix = [ncu, "--clock-control", "none", "--target-processes", "all", "--nvtx", "--nvtx-include",
+                      "regex:opx[0-9]+/", "--metrics", NCU_METRICS, "--csv", "--log-file",
+                      str(out / "ncu-rank{rank}.csv")]
+            drivers.append([subprocess.Popen([*bench, "--worker-prefix", json.dumps(prefix)], env=env)])
+        else:
+            raise RuntimeError(
+                "counters mode needs ncu: none in the image, and the node has none under "
+                "/opt/nvidia/nsight-compute, /usr/local/cuda*/nsight-compute* or on PATH")
+    # a driver exits 1 for error rows or none ok: the shard summary reports those; anything else is a failure here
+    codes = [d[0].wait() for d in drivers]
+    sys.exit(max((c for c in codes if c not in (0, 1)), default=0))
+
+
+def summarize(manifest: dict, artifacts: Path) -> dict:
+    latest = {}
+    for execution in artifacts.rglob("execution.json"):
+        data = json.loads(execution.read_text())
+        if (
+            data["run_id"] != manifest["run_id"]
+            or data["source_sha"] != manifest["source_sha"]
+        ):
+            raise ValueError("artifact provenance does not match the requested run")
+        identity = data["cell"]["id"]
+        attempt = int(data["attempt"])
+        if identity not in latest or attempt > latest[identity][0]:
+            latest[identity] = (attempt, execution.parent)
+    rows = []
+    for cell in manifest["include"]:
+        record = {
+            "shard": cell["id"],
+            "requested_shapes": len(cell["cases"]),
+            "status": "missing",
+            "ok": 0,
+            "unsupported": 0,
+            "error": 0,
+        }
+        if cell["id"] in latest:
+            attempt, directory = latest[cell["id"]]
+            record["attempt"] = attempt
+            for result in (directory / "results").rglob("*.json"):
+                for row in json.loads(result.read_text())["rows"]:
+                    status = row["status"]
+                    if status not in ("ok", "unsupported", "error"):
+                        raise ValueError(f"invalid result status: {status}")
+                    record[status] += 1
+            status_file = directory / "status.json"
+            success = (
+                status_file.exists()
+                and json.loads(status_file.read_text())["exit_code"] == 0
+                and record["ok"] > 0
+                and record["error"] == 0
+            )
+            record["status"] = "success" if success else "failed"
+        rows.append(record)
+    return {
+        "shards": rows,
+        "success": bool(rows) and all(r["status"] == "success" for r in rows),
+    }
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="command", required=True)
+    p = sub.add_parser("plan")
+    for name in (
+        "runner",
+        "backends",
+        "testlists",
+        "world-sizes",
+        "run-id",
+        "attempt",
+        "source-sha",
+    ):
+        p.add_argument("--" + name, required=True)
+    p.add_argument("--chunk-size", required=True, type=int)
+    p.add_argument("--mode", default="timing", choices=MODES)
+    p.add_argument("--platform-config", required=True, type=Path)
+    p.add_argument("--out", required=True, type=Path)
+    p = sub.add_parser("execute")
+    for name in ("shard", "run-id", "attempt", "source-sha", "runner-name"):
+        p.add_argument("--" + name, required=True)
+    p.add_argument("--time-minutes", required=True, type=int)
+    p.add_argument("--cleanup-seconds", required=True, type=int)
+    p.add_argument("--manifest", required=True, type=Path)
+    p.add_argument("--platform-config", required=True, type=Path)
+    p.add_argument("--output", required=True, type=Path)
+    p = sub.add_parser("import")
+    p.add_argument("--cache", required=True, type=Path)
+    p.add_argument("--image", required=True)
+    p.add_argument("--digest", required=True)
+    p.add_argument("--uri", default="")
+    p.add_argument(
+        "--image-platform", required=True, choices=("linux/amd64", "linux/arm64")
+    )
+    sub.add_parser("part")
+    p = sub.add_parser("finalize")
+    p.add_argument("--cleanup-seconds", required=True, type=int)
+    p.add_argument("--output", required=True, type=Path)
+    p = sub.add_parser("summarize")
+    p.add_argument("--manifest", required=True, type=Path)
+    p.add_argument("--artifacts", required=True, type=Path)
+    p.add_argument("--out", required=True, type=Path)
+    p = sub.add_parser("recover")
+    p.add_argument("--cleanup-seconds", required=True, type=int)
+    p.add_argument("--artifacts", required=True, type=Path)
+    p.add_argument("--run-id", required=True)
+    p.add_argument("--runner", required=True, choices=tuple(RUNNERS))
+    p.add_argument("--platform-config", required=True, type=Path)
+    args = parser.parse_args()
+    if args.command == "plan":
+        names = args.testlists.split(",")
+        if any(not re.fullmatch(r"[A-Za-z0-9_-]+", n) for n in names):
+            raise ValueError("invalid testlist name")
+        paths = {p.stem: p for p in (ROOT.parent / "testlists").glob("*/*.json")}
+        if missing := [n for n in names if n not in paths]:
+            raise ValueError(f"unknown testlist(s): {missing}")
+        lists = {n: json.loads(paths[n].read_text()) for n in names}
+        platforms = load_platforms(args.platform_config)
+        vendor = platforms[args.runner]["platform"]
+        # fail before any node is allocated for an implementation that does not cover the selection
+        images = {b: coverage(vendor, b, args.runner, names) for b in args.backends.split(",")}
+        result = plan(
+            args.runner,
+            args.backends.split(","),
+            lists,
+            images,
+            [int(w) for w in args.world_sizes.split(",")],
+            args.chunk_size,
+            platforms,
+            args.mode,
+        )
+        resolve_digests(result["include"])
+        for cell in result["include"]:
+            cell["import_uri"] = registry.enroot_uri(cell["image"])  # a digest-pinned image imports by digest
+        result.update(
+            source_sha=args.source_sha, run_id=args.run_id, attempt=args.attempt
+        )
+        write_json(args.out, result)
+        slim = {
+            "include": [
+                {k: c[k] for k in ("id", "runner", "nodes")}
+                for c in result["include"]
+            ]
+        }
+        print(json.dumps(slim, separators=(",", ":")))
+    elif args.command == "summarize":
+        report = summarize(json.loads(args.manifest.read_text()), args.artifacts)
+        write_json(args.out, report)
+        print(
+            "| Shard | Status | Shapes requested | OK rows | "
+            "Unsupported rows | Error rows |"
+        )
+        print("| --- | --- | ---: | ---: | ---: | ---: |")
+        for row in report["shards"]:
+            print(
+                f"| {row['shard']} | {row['status']} | {row['requested_shapes']} | "
+                f"{row['ok']} | {row['unsupported']} | {row['error']} |"
+            )
+        raise SystemExit(0 if report["success"] else 1)
+    elif args.command == "recover":
+        recover(
+            args.artifacts,
+            args.run_id,
+            args.runner,
+            args.platform_config,
+            args.cleanup_seconds,
+        )
+    elif args.command == "execute":
+        execute(args)
+    elif args.command == "finalize":
+        finalize(args.output, args.cleanup_seconds)
+    elif args.command == "import":
+        import_image(args)
+    else:
+        part()
+
+
+if __name__ == "__main__":
+    main()

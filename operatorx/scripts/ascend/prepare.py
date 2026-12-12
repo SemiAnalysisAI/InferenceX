@@ -119,7 +119,9 @@ def main() -> None:
         value = value["cases"] if isinstance(value, dict) else value
         if not isinstance(value, list):
             raise ValueError("Input must be a testlist array or a cases object")
-        entries.extend(value)
+        for entry in value:  # a testlist entry may list several m: one case each
+            m = entry["args"].get("m")
+            entries.extend({**entry, "args": {**entry["args"], "m": v}} for v in (m if isinstance(m, list) else [m]))
     plan = make_plan(entries, args.kind, args.memory_budget_bytes)
     with args.output.open("x") as target:
         json.dump(plan, target, indent=2, allow_nan=False)
