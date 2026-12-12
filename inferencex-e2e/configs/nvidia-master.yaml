@@ -4153,7 +4153,7 @@ glm5.2-fp4-b300-sglang-agentic-mtp:
 # One recipe per concurrency. Golden AL is selected from each variant's K;
 # reduced admission caps can increase queueing and TTFT.
 glm5.2-fp8-b300-sglang-agentic-mtp:
-  image: lmsysorg/sglang@sha256:2d53500cb72184020c59fe16aab3512d53b1aa8ee6195bfb2aaf5855d58099df
+  image: lmsysorg/sglang:nightly-dev-cu13-20261211-285fab5a@sha256:6257d00faeeddae74f6f5098981d839c6e0240a01910138af47d6de87f4c4e68
   model: zai-org/GLM-5.2-FP8
   model-prefix: glm5.2
   runner: cluster:b300-dsxe
