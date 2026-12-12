@@ -49,17 +49,24 @@ class GraceWorkloadProfile(FrozenModel):
     idle: GraceWorkloadPoint | None = None
     provenance: Provenance = GRACE_BASELINE
 
-    def resolve(self, state: OperatingState) -> GraceWorkloadPoint:
-        state = OperatingState.model_validate(state)
-        point = {
+    def _point(self, state: OperatingState) -> GraceWorkloadPoint | None:
+        return {
             WorkloadState.FIXED_SEQ_LEN: self.fixed_seq_len,
             WorkloadState.AGENTIC: self.agentic,
             WorkloadState.AGENTIC_CPU_OFFLOADING: self.agentic_cpu_offloading,
             WorkloadState.IDLE: self.idle,
-        }[state.workload_state]
+        }[OperatingState.model_validate(state).workload_state]
+
+    def resolve(self, state: OperatingState) -> GraceWorkloadPoint:
+        point = self._point(state)
         if point is None:
             raise ValueError("Grace idle power requires an explicit calibrated workload profile")
         return point
+
+    def memory_bandwidth_gbps(self, state: OperatingState) -> float:
+        """LPDDR5X bandwidth in ``state``; an uncalibrated idle state moves no data."""
+        point = self._point(state)
+        return 0.0 if point is None else point.memory_bandwidth_gbps
 
 
 class GraceCPU(GenericComponent):
