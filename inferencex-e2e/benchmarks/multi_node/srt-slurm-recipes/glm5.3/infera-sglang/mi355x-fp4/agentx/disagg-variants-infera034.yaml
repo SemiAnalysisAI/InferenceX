@@ -118,8 +118,8 @@ base:
       args:
         <<: *server
         tp-size: 8
-        dp-size: 8
-        enable-dp-attention: true
+        # This image's SGLang takes the DP-attention width directly.
+        attn-dp-size: 8
         chunked-prefill-size: 32768
         mem-fraction-static: 0.92
         cuda-graph-max-bs-decode: 256
@@ -156,6 +156,12 @@ override_1p1d:
   frontend:
     args:
       decode-request-weight: 1000000
+  roles:
+    decode:
+      args:
+        # This image's SGLang exposes DP attention as --attn-dp-size; the decode worker
+        # balances its own ranks on the requests each one holds.
+        load-balance-method: total_requests
 
 # One PP4 prefill and a 4-GPU decode (8 GPUs). KV-bound, so token-only decode demand.
 override_1p1d_d4:
@@ -163,4 +169,5 @@ override_1p1d_d4:
     decode:
       args:
         tp-size: 4
-        dp-size: 4
+        attn-dp-size: 4
+        load-balance-method: total_tokens
