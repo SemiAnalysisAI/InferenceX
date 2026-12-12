@@ -90,6 +90,7 @@ base:
     env:
       AIPERF_SERVER_METRICS_URLS: "http://localhost:8000/metrics"
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: "vllm:"
+      KV_OFFLOAD_DRAM_SIZE: '1680GiB'  # cpu_bytes_to_use_per_rank 112742379520 x 16 ranks (world size)
 
 override_tp16_c1:
   roles:
