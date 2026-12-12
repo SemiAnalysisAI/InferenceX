@@ -499,6 +499,23 @@ def selects_frontend_image(recipe: str, *, agentic: bool, root: Path) -> str | N
     return (selected.get("frontend") or {}).get("container_image") or None
 
 
+def selects_role_images(recipe: str, *, agentic: bool, root: Path) -> list[str]:
+    """The images of their own that the roles of the variant ``recipe`` selects run in.
+
+    The launcher stages them like the frontend's: srtctl hands an image missing from
+    ``containers`` to Pyxis as written, and Enroot cannot import a ``tag@digest`` reference.
+    """
+    _, selected = select_multinode(recipe, agentic=agentic, root=root, expand=expand_variants)
+    roles = selected.get("roles")
+    if not isinstance(roles, Mapping):
+        return []  # the binder reports the malformed recipe
+    return [
+        role["container"]
+        for role in roles.values()
+        if isinstance(role, Mapping) and isinstance(role.get("container"), str)
+    ]
+
+
 def bind_speculation(recipe: dict[str, Any], environment: Mapping[str, str]) -> None:
     """Fail unless the matrix's SPEC_DECODING says whether the generation worker drafts, and
     give the client the algorithm and draft model it drafts with."""
