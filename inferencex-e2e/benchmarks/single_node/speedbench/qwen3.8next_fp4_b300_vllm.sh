@@ -28,8 +28,7 @@
 #     -f 'thinking-modes=off on' \
 #     -f 'thinking-kwargs={"enable_thinking": true}' \
 #     -f category=coding \
-#     -f output-len=4096 \
-#     -f open-pr=false
+#     -f output-len=4096
 #
 # Dispatch this collector through speedbench-al.yml.
 #

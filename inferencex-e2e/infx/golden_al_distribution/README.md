@@ -114,7 +114,7 @@ The push-button [`speedbench-al.yml`](../../../.github/workflows/speedbench-al.y
    The `1` is the target model's guaranteed verification token. Values are rounded to two decimal places.
 6. The collector emits a YAML matrix. The workflow publishes it in the GitHub Actions step summary and uploads it as a `speedbench-reference-al-<model-prefix>` artifact.
 7. Server logs and detailed per-request results are retained so reviewers can confirm sensible output, correct thinking mode, and the absence of silent server or chat-template failures.
-8. After review, the matrix is committed here with its exact sampling metadata, its [collection settings](#collection-settings), and source Actions run URL. With `open-pr=true` and `golden-curve=<curve stem>` (for example `deepseek-v4-pro__mtp__native__default-default`), the workflow writes `<curve stem>.yaml` here with the source run URL in its `source_run` key. It loads the file through `python -m infx.golden_al_distribution show` and then opens the PR. The whole file is replaced, so cells the run did not collect are dropped.
+8. After review, the matrix is committed here in a PR with its exact sampling metadata, its [collection settings](#collection-settings), and the source Actions run URL in its `source_run` key. Check that the file loads with `python -m infx.golden_al_distribution show <curve stem>` before opening the PR.
 
 The collection measures real head quality only to establish the golden curve. AgentX then uses that committed curve as the synthetic acceptance target for every comparable submission.
 
@@ -151,8 +151,7 @@ gh workflow run speedbench-al.yml \
   -f 'mtp-list=1 2 3 4 5 6 7 8' \
   -f 'thinking-modes=off on' \
   -f category=coding \
-  -f output-len=4096 \
-  -f open-pr=false
+  -f output-len=4096
 ```
 
 Before accepting an updated curve, reviewers should verify:
