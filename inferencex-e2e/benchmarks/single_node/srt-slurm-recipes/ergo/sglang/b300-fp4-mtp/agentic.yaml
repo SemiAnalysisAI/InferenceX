@@ -96,6 +96,8 @@ override_tp8_c64:
     agg:
       args:
         max-running-requests: 128
+        # Headroom = ~0.25 GiB of CUDA graphs per running request + ~25 GiB for prefill.
+        mem-fraction-static: 0.78
   benchmark:
     env:
       CONC: '64'
@@ -105,8 +107,8 @@ override_tp8_c128:
     agg:
       args:
         max-running-requests: 256
-        # The 2304-token decode graph OOMs at capture with the base fraction.
-        mem-fraction-static: 0.70
+        # Headroom = ~0.25 GiB of CUDA graphs per running request + ~25 GiB for prefill.
+        mem-fraction-static: 0.65
       env:
         # DeepEP v2 sizes the decode graph at max-running-requests x 9 tokens (8 DSpark drafts + 1).
         SGLANG_DEEPEP_V2_NUM_MAX_DISPATCH_TOKENS_PER_RANK: '2304'
@@ -119,8 +121,8 @@ override_tp8_c256:
     agg:
       args:
         max-running-requests: 512
-        # The 4608-token decode graph OOMs at capture with the base fraction.
-        mem-fraction-static: 0.55
+        # Headroom = ~0.25 GiB of CUDA graphs per running request + ~25 GiB for prefill.
+        mem-fraction-static: 0.42
       env:
         # DeepEP v2 sizes the decode graph at max-running-requests x 9 tokens (8 DSpark drafts + 1).
         SGLANG_DEEPEP_V2_NUM_MAX_DISPATCH_TOKENS_PER_RANK: '4608'
