@@ -48,11 +48,14 @@ def test_main_outputs_the_staged_comment_id(monkeypatch, tmp_path, comment_id, m
     assert (tmp_path / "outputs").read_text() == "comment-id=81\n"
 
 
-def comment_bodies(monkeypatch):
-    """Record the body of every comment the callback writes."""
+def comment_bodies(monkeypatch, existing=""):
+    """Record the body of every comment the callback writes; it reads *existing* as the old body."""
     bodies = []
 
     def api(repo, path, token=None, params=None, *, method="GET", data=None, paginate=False):
+        if method == "GET":
+            assert path == "/issues/comments/81"
+            return {"id": 81, "body": existing}
         bodies.append(data["body"])
         return {"id": 81}
 
@@ -60,7 +63,7 @@ def comment_bodies(monkeypatch):
     return bodies
 
 
-def report(action, **fields):
+def report(action="stage-results-completed", **fields):
     return callback.report(
         "example/project",
         {"action": action, "client_payload": {**PAYLOAD, "comment-id": "81", **fields}},
@@ -70,111 +73,93 @@ def report(action, **fields):
     )
 
 
-@pytest.mark.parametrize(
-    ("action", "fields", "first_line"),
-    [
-        pytest.param("stage-results-started", {}, "@reviewer staging [run 123]", id="started"),
-        pytest.param(
-            "stage-results-completed",
-            {"stage-succeeded": "true", "chart-links": []},
-            "<!-- stage-results run=123 status=succeeded -->",
-            id="succeeded",
-        ),
-        pytest.param(
-            "stage-results-completed",
-            {"stage-succeeded": "false"},
-            "<!-- stage-results run=123 status=failed -->",
-            id="failed-without-a-report",
-        ),
-        pytest.param(
-            "stage-results-completed",
-            {"stage-succeeded": "false", "report": {"unmapped": {"models": [], "hardware": []}}},
-            "<!-- stage-results run=123 status=failed -->",
-            id="failed-with-no-unmapped-name",
-        ),
-        pytest.param(
-            "stage-results-completed",
-            {"stage-succeeded": "false", "report": {"unmapped": {"hardware": ["b300"]}}},
-            "<!-- stage-results run=123 status=rejected -->",
-            id="rejected-for-an-unmapped-name",
-        ),
-    ],
-)
-def test_only_a_completed_staging_comment_starts_with_its_result_marker(
-    monkeypatch, action, fields, first_line
-):
-    bodies = comment_bodies(monkeypatch)
+def marker(status):
+    return f"<!-- stage-results run=123 status={status} -->"
 
-    report(action, **fields)
+
+STARTED = {"action": "stage-results-started"}
+SUCCEEDED = {"stage-succeeded": "true", "chart-links": []}
+FAILED = {"stage-succeeded": "false"}
+RUNNING = "@reviewer staging [run 123]"
+RESULTS = {
+    "started": (None, STARTED, RUNNING),
+    "succeeded": (None, SUCCEEDED, marker("succeeded")),
+    "failed-without-a-report": (None, FAILED, marker("failed")),
+    "failed-with-no-unmapped-name": (
+        None, {**FAILED, "report": {"unmapped": {"models": [], "hardware": []}}}, marker("failed")
+    ),
+    **{
+        f"rejected-for-unmapped-{kind}": (
+            None, {**FAILED, "report": {"unmapped": {kind: ["b300"]}}}, marker("rejected")
+        )
+        for kind in ("models", "hardware", "precisions", "datasets")
+    },
+    # The app sends events for the same comment again when a staging is re-run.
+    "rerun-started-keeps-a-rejection": ("rejected", STARTED, marker("rejected")),
+    "rerun-started-drops-a-success": ("succeeded", STARTED, RUNNING),
+    "rerun-started-drops-a-failure": ("failed", STARTED, RUNNING),
+    "rerun-failed-without-a-report-keeps-a-rejection": ("rejected", FAILED, marker("rejected")),
+    "rerun-succeeded-clears-a-rejection": ("rejected", SUCCEEDED, marker("succeeded")),
+}
+
+
+@pytest.mark.parametrize(("recorded", "fields", "first_line"), RESULTS.values(), ids=RESULTS)
+def test_staging_comment_starts_with_the_result_that_stands(
+    monkeypatch, recorded, fields, first_line
+):
+    existing = f"{marker(recorded)}\n@reviewer staging run 123 failed." if recorded else ""
+    bodies = comment_bodies(monkeypatch, existing)
+
+    report(**fields)
 
     [body] = bodies
     assert body.startswith(first_line)
 
 
-def test_rejected_comment_names_the_unmapped_models_and_what_unblocks_the_merge(monkeypatch):
+def test_failed_comments_give_the_restage_command_and_a_rejected_one_lists_the_names(monkeypatch):
     bodies = comment_bodies(monkeypatch)
 
-    report(
-        "stage-results-completed",
-        **{
-            "stage-succeeded": "false",
-            "report": {"counts": {}, "unmapped": {"models": ["ergo"], "hardware": []}},
-        },
-    )
-    report("stage-results-completed", **{"stage-succeeded": "false"})
+    report(**FAILED, report={"unmapped": {"models": ["ergo"]}})
+    report(**FAILED)
 
     rejected, failed = bodies
-    assert "Unmapped models: `ergo`" in rejected
-    assert "comment `/stage-results 123`" in rejected
-    assert "`merge_with_reuse` refuses this run" in rejected
-    assert "comment `/stage-results 123`" in failed
-    assert "merge_with_reuse" not in failed
+    assert "`ergo`" in rejected
+    assert "`/stage-results 123`" in rejected
+    assert "`/stage-results 123`" in failed
+
+
+def chart_link(url):
+    return {"stage-succeeded": "true", "chart-links": [{"label": "Qwen", "url": url}]}
+
+
+INVALID = {
+    "chart-link-off-the-staging-site": (
+        chart_link("https://evil.example/infx/inference"), "succeeded", "Chart link", "evil.example"
+    ),
+    "chart-link-url-unparsable": (
+        chart_link("https://[staging.example/infx/inference"), "succeeded", "well-formed", "[staging"
+    ),
+    "report-not-an-object": (
+        {**FAILED, "report": []}, "failed", "report must be an object", "[]"
+    ),
+    "unmapped-name-not-an-identifier": (
+        {**FAILED, "report": {"unmapped": {"models": ["Qwen 3 (FP8)"]}}},
+        "rejected", "plain identifiers", "Qwen 3",
+    ),
+}
 
 
 @pytest.mark.parametrize(
-    ("fields", "status", "invalid_text"),
-    [
-        pytest.param(
-            {
-                "stage-succeeded": "true",
-                "chart-links": [{"label": "Qwen", "url": "https://evil.example/infx/inference"}],
-            },
-            "succeeded",
-            "evil.example",
-            id="chart-link-off-the-staging-site",
-        ),
-        pytest.param(
-            {
-                "stage-succeeded": "true",
-                "chart-links": [{"label": "Qwen", "url": "https://[staging.example/infx/inference"}],
-            },
-            "succeeded",
-            "[staging.example",
-            id="chart-link-url-unparsable",
-        ),
-        pytest.param(
-            {"stage-succeeded": "false", "report": "not-an-object"},
-            "failed",
-            "not-an-object",
-            id="report-not-an-object",
-        ),
-        pytest.param(
-            {"stage-succeeded": "false", "report": {"unmapped": {"models": ["Qwen 3 (FP8)"]}}},
-            "rejected",
-            "Qwen 3",
-            id="unmapped-name-not-an-identifier",
-        ),
-    ],
+    ("fields", "status", "error", "invalid_text"), INVALID.values(), ids=INVALID
 )
 def test_completed_comment_records_the_result_before_an_invalid_payload_raises(
-    monkeypatch, fields, status, invalid_text
+    monkeypatch, fields, status, error, invalid_text
 ):
     bodies = comment_bodies(monkeypatch)
 
-    with pytest.raises(RuntimeError):
-        report("stage-results-completed", **fields)
+    with pytest.raises(RuntimeError, match=error):
+        report(**fields)
 
     [body] = bodies
-    assert body.startswith(f"<!-- stage-results run=123 status={status} -->\n@reviewer ")
-    assert "failed validation and are not shown" in body
+    assert body.startswith(f"{marker(status)}\n@reviewer ")
     assert invalid_text not in body

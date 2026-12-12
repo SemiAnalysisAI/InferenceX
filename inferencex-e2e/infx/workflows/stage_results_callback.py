@@ -62,11 +62,24 @@ def chart_links(
     return result
 
 
+def records_rejection(repo: str, comment_id: str, run_id: str, token: str) -> bool:
+    """Return whether comment *comment_id* already records a rejected staging of *run_id*.
+
+    The app sends events for the same comment again when a staging is re-run, and a rejection
+    stands until a staging of the run succeeds.
+    """
+    if not comment_id:
+        return False
+    previous = github.api(repo, f"/issues/comments/{comment_id}", token).get("body")
+    marker = STATUS_MARKER.match(previous or "")
+    return bool(marker) and (marker[1], marker[2]) == (run_id, "rejected")
+
+
 def report(repo: str, event: dict[str, Any], token: str, server_url: str, staging_site: str) -> str:
     """Post or update the PR comment for a staging callback event and return its id.
 
     Raises RuntimeError if the payload is malformed or from an unexpected source. A completed
-    event whose chart links or unmapped names are invalid raises after its comment is written.
+    event whose chart links or report are invalid raises after its comment is written.
     """
     payload = event["client_payload"]
     if payload.get("source-repository") != APP_REPOSITORY:
@@ -101,6 +114,8 @@ def report(repo: str, event: dict[str, Any], token: str, server_url: str, stagin
             f"[InferenceX-app staging workflow]({app_url}) is now running. "
             "Existing staged runs will be preserved; this comment will be updated when staging completes."
         )
+        if records_rejection(repo, comment_id, run_id, token):
+            status = "rejected"
     elif succeeded == "true":
         status = "succeeded"
         try:
@@ -121,18 +136,23 @@ def report(repo: str, event: dict[str, Any], token: str, server_url: str, stagin
             ]
         )
     else:
-        staged = payload.get("report")
-        unmapped = staged.get("unmapped") if isinstance(staged, dict) else staged
-        # Counted before validation, so a name that cannot be shown still rejects the run.
-        named = isinstance(unmapped, dict) and any(
-            isinstance(unmapped.get(kind), list) and unmapped[kind] for kind in UNMAPPED_KINDS
-        )
-        status = "rejected" if named else "failed"
+        staged, named = payload.get("report"), False
         try:
+            if staged is not None and not isinstance(staged, dict):
+                raise RuntimeError("Callback report must be an object")
+            unmapped = (staged or {}).get("unmapped")
+            # Counted before validation, so a name that cannot be shown still rejects the run.
+            named = isinstance(unmapped, dict) and any(
+                isinstance(unmapped.get(kind), list) and unmapped[kind] for kind in UNMAPPED_KINDS
+            )
             names = render_unmapped(unmapped)
         except RuntimeError as error:
-            names = ["", "The app's unmapped names failed validation and are not shown."]
+            names = ["", "The app's report failed validation and its names are not shown."]
             invalid = error
+        if not named and records_rejection(repo, comment_id, run_id, token):
+            named = True
+            names = [*names, "", "An earlier attempt of this staging listed unmapped names."]
+        status = "rejected" if named else "failed"
         rerun = f"comment `/stage-results {run_id}` to stage the run again"
         body = "\n".join(
             [
@@ -144,8 +164,7 @@ def report(repo: str, event: dict[str, Any], token: str, server_url: str, stagin
                 "",
                 (
                     f"Register the unmapped names in InferenceX-app, then {rerun}. "
-                    "`merge_with_reuse` refuses this run until a later staging of it completes "
-                    "without unmapped names."
+                    "`merge_with_reuse` refuses this run until a later staging of it succeeds."
                     if named
                     else f"After fixing the cause, {rerun}."
                 ),
