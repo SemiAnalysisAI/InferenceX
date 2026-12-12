@@ -280,19 +280,40 @@ class GitOps:
 
 
 def staging_status(pull: PullRequest, run_id: int) -> tuple[str | None, str | None]:
-    """Return the result and comment URL of the newest completed staging of *run_id*.
+    """Return the staging result that decides *run_id* and its comment URL.
 
-    Reads the Actions-bot comments, which GitHub lists oldest first; a staging still in flight
-    has no result. Returns (None, None) when no staging of *run_id* has completed.
+    Results are ordered by when their bot comment last changed. The newest ``rejected`` or
+    ``succeeded`` decides, else the newest ``failed``.
     """
-    newest = (None, None)
-    for comment in pull.get_issue_comments():
-        if getattr(comment.user, "login", None) != BOT_LOGIN:
-            continue
-        marker = STATUS_MARKER.match(comment.body or "")
-        if marker and int(marker[1]) == run_id:
-            newest = (marker[2], comment.html_url)
-    return newest
+    results = sorted(
+        (
+            (comment.updated_at, marker[2], comment.html_url)
+            for comment in pull.get_issue_comments()
+            if getattr(comment.user, "login", None) == BOT_LOGIN
+            and (marker := STATUS_MARKER.match(comment.body or ""))
+            and int(marker[1]) == run_id
+        ),
+        key=lambda result: result[0],
+    )
+    decisive = [result for result in results if result[1] != "failed"]
+    _, status, url = (decisive or results or [(None, None, None)])[-1]
+    return status, url
+
+
+def report_staging(status: str | None, url: str | None, run_id: int, pr: int) -> int:
+    """Report the staging result that decides *run_id* and return 1 when it stops the merge."""
+    if status == "rejected":
+        return die(
+            f"Staging rejected run {run_id}: its data has names InferenceX-app does not map "
+            f"({url}). Register the names in InferenceX-app, then comment "
+            f"`/stage-results {run_id}` on PR #{pr} to stage the run again. "
+            "--skip-staging-check merges anyway."
+        )
+    if status == "failed":
+        log(f"Staging of run {run_id} failed without naming this run's data ({url})")
+    elif status is None:
+        log(f"No staging of run {run_id} has completed")
+    return 0
 
 
 def find_eligible_run(
@@ -685,19 +706,10 @@ def _merge_pr_inner(
             )
         return die(f"PR #{pr} has no successful reusable run-sweep.yml run on a current commit")
 
-    status, comment_url = (None, None) if skip_staging_check else staging_status(pull, eligible_run)
-    if status == "rejected":
-        return die(
-            f"Staging rejected run {eligible_run}: its data has names InferenceX-app does not map "
-            f"({comment_url}). Register the names in InferenceX-app, then comment "
-            f"`/stage-results {eligible_run}` on PR #{pr} to stage the run again. "
-            "--skip-staging-check merges anyway."
-        )
-    if status == "failed":
-        log(
-            f"Staging of run {eligible_run} failed without naming this run's data "
-            f"({comment_url}); merging anyway"
-        )
+    if not skip_staging_check and report_staging(
+        *staging_status(pull, eligible_run), eligible_run, pr
+    ):
+        return 1
 
     state.local_branch = f"pr-{pr}-reuse-{os.getpid()}"
     log(f"Fetching PR branch {head_branch}")

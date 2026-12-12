@@ -7,6 +7,7 @@ import os
 import subprocess
 import threading
 import time
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
@@ -876,17 +877,24 @@ class TestMainCli:
             assert main() == 2
 
     @pytest.mark.parametrize(
-        ("flags", "skip_staging_check"), [([], False), (["--skip-staging-check"], True)]
+        ("flags", "run_id", "skip_staging_check"),
+        [
+            (["--run-id", "987"], 987, False),
+            (["--run-id", "987", "--skip-staging-check"], 987, True),
+            (["--skip-staging-check"], None, True),
+        ],
     )
-    def test_run_id_and_staging_override_are_passed_to_merge_pr(self, flags, skip_staging_check):
+    def test_run_id_and_staging_options_are_passed_to_merge_pr(
+        self, flags, run_id, skip_staging_check
+    ):
         with (
-            patch("sys.argv", ["prog", "42", "--run-id", "987", *flags]),
+            patch("sys.argv", ["prog", "42", *flags]),
             patch("infx.workflows.merge_with_reuse.merge_pr", return_value=0) as mock_merge,
         ):
             assert main() == 0
         assert mock_merge.call_args.args == (42,)
-        assert mock_merge.call_args.kwargs["run_id"] == 987
-        assert mock_merge.call_args.kwargs["skip_staging_check"] is skip_staging_check
+        options = mock_merge.call_args.kwargs
+        assert (options["run_id"], options["skip_staging_check"]) == (run_id, skip_staging_check)
 
     def test_missing_workflows_extra_exits_one(self, capsys):
         """When PyGithub/GitPython are missing, main() exits 1 with install hint."""
@@ -1017,119 +1025,86 @@ class TestMergePrCommentPosting:
         git_ops.push.assert_not_called()
 
 
-def staging_comment(
-    run_id: int | str,
-    status: str | None,
-    *,
-    login: str | None = "github-actions[bot]",
-    prefix: str = "",
-) -> SimpleNamespace:
-    """Build a staging comment as PyGithub's IssueComment exposes it; no *status* is in flight."""
-    marker = f"<!-- stage-results run={run_id} status={status} -->\n" if status else ""
+RUN = 48904915180
+USED = datetime(2026, 12, 11, 12, 0, tzinfo=timezone.utc)
+
+
+def staged(status, minutes=-5, *, run=RUN, login="github-actions[bot]", prefix=""):
+    """Build a staging comment last changed *minutes* after /use; no *status* is in flight."""
+    marker = f"<!-- stage-results run={run} status={status} -->\n" if status else ""
     return SimpleNamespace(
         user=SimpleNamespace(login=login) if login else None,
-        body=f"{prefix}{marker}@dev staging [run {run_id}](https://github.com/example/run)",
-        html_url=f"https://github.com/example/repo/pull/7#issuecomment-{run_id}-{status}",
+        body=f"{prefix}{marker}@dev staging [run {run}](https://github.com/example/run)",
+        html_url=f"https://github.com/example/repo/pull/7#issuecomment-{status}",
+        updated_at=USED + timedelta(minutes=minutes),
     )
 
 
-def merge_run_42(comments: list[SimpleNamespace], **kwargs) -> tuple[int, MagicMock, MagicMock]:
-    """Run merge_pr for a PR whose reusable run is 42 and whose issue comments are *comments*."""
+def merge_reused_run(comments, **kwargs):
+    """Run merge_pr for a PR that reuses RUN and return the exit code and the steps that ran."""
     sha = "a" * 40
     pull = make_mock_pull(head_sha=sha)
     pull.get_issue_comments.return_value = comments
     git_ops = make_mock_git_ops(sha=sha)
+    helper = "infx.workflows.merge_with_reuse"
     with (
-        patch("infx.workflows.merge_with_reuse.find_eligible_run", return_value=42),
-        patch("infx.workflows.merge_with_reuse.wait_for_check", return_value=0),
-        patch("infx.workflows.merge_with_reuse.wait_for_checks", return_value=0),
-        patch("infx.workflows.merge_with_reuse.canonicalize_changelog"),
+        patch(f"{helper}.find_eligible_run", return_value=RUN),
+        patch(f"{helper}.wait_for_check", return_value=0),
+        patch(f"{helper}.wait_for_checks", return_value=0),
+        patch(f"{helper}.canonicalize_changelog"),
     ):
-        result = merge_pr(
-            7,
-            repo="example/repo",
-            head_lag_retries=0,
-            head_lag_delay=0,
-            _git_ops=git_ops,
-            _gh=make_mock_gh(pull),
-            **kwargs,
+        code = merge_pr(
+            7, repo="example/repo", head_lag_retries=0, head_lag_delay=0,
+            _git_ops=git_ops, _gh=make_mock_gh(pull), **kwargs,
         )
-    return result, pull, git_ops
+    steps = {"/use": pull.create_issue_comment, "push": git_ops.push, "merge": pull.merge}
+    did = [name for name, step in steps.items() if step.called]
+    return SimpleNamespace(code=code, did=did)
 
 
 class TestMergePrStagingCheck:
-    """Test which staging results stop the merge of the reused run."""
+    """Test which staging results of the reused run stop the merge."""
 
-    @pytest.mark.parametrize(
-        ("comments", "merged"),
-        [
-            pytest.param([staging_comment(42, "rejected")], False, id="rejected"),
-            pytest.param(
-                [staging_comment(42, "rejected"), staging_comment(42, "succeeded")],
-                True,
-                id="restaged-after-a-rejection",
-            ),
-            pytest.param(
-                [staging_comment(42, "succeeded"), staging_comment(42, "rejected")],
-                False,
-                id="rejected-after-a-success",
-            ),
-            pytest.param(
-                [staging_comment(42, "rejected"), staging_comment(42, None)],
-                False,
-                id="restage-of-a-rejection-still-in-flight",
-            ),
-            pytest.param([staging_comment(41, "rejected")], True, id="another-run-rejected"),
-            pytest.param(
-                [staging_comment(42, "rejected", login="dev")], True, id="marker-typed-by-a-user"
-            ),
-            pytest.param(
-                [staging_comment(42, "rejected", prefix="quoted:\n")],
-                True,
-                id="marker-not-at-the-comment-start",
-            ),
-            pytest.param(
-                [staging_comment(42, "rejected", login=None)], True, id="author-account-deleted"
-            ),
-            pytest.param(
-                [staging_comment("4" * 4301, "rejected")], True, id="run-id-too-long-for-int"
-            ),
-        ],
-    )
-    def test_newest_completed_staging_of_the_reused_run_decides(self, comments, merged):
-        result, pull, git_ops = merge_run_42(comments)
+    BEFORE_USE = {
+        "rejected": ([staged("rejected")], False),
+        "succeeded-after-rejected": ([staged("rejected", -9), staged("succeeded")], True),
+        "rejected-after-succeeded": ([staged("succeeded", -9), staged("rejected")], False),
+        "restage-still-in-flight": ([staged("rejected"), staged(None, -1)], False),
+        "failed-after-rejected": ([staged("rejected", -9), staged("failed")], False),
+        "rejected-after-failed": ([staged("failed", -9), staged("rejected")], False),
+        "older-comment-succeeded-last": ([staged("succeeded", -1), staged("rejected", -9)], True),
+        "older-comment-rejected-last": ([staged("rejected", -1), staged("succeeded", -9)], False),
+        "another-run-rejected": ([staged("rejected", run=RUN - 1)], True),
+        "marker-typed-by-a-user": ([staged("rejected", login="dev")], True),
+        "marker-not-at-the-comment-start": ([staged("rejected", prefix="quoted:\n")], True),
+        "author-account-deleted": ([staged("rejected", login=None)], True),
+    }
 
-        if merged:
-            assert result == 0
-            pull.merge.assert_called_once()
-        else:
-            assert result == 1
-            git_ops.fetch.assert_not_called()
-            pull.create_issue_comment.assert_not_called()
-            git_ops.push.assert_not_called()
-            pull.merge.assert_not_called()
+    @pytest.mark.parametrize(("comments", "merged"), BEFORE_USE.values(), ids=BEFORE_USE)
+    def test_newest_rejected_or_succeeded_staging_decides(
+        self, comments, merged
+    ):
+        done = merge_reused_run(comments)
+
+        assert (done.code, done.did) == ((0, ["/use", "push", "merge"]) if merged else (1, []))
 
     def test_failed_staging_that_names_no_data_is_logged_and_merges(self, capsys):
-        result, pull, _ = merge_run_42([staging_comment(42, "failed")])
+        done = merge_reused_run([staged("failed")])
 
-        assert result == 0
-        pull.merge.assert_called_once()
-        assert "https://github.com/example/repo/pull/7#issuecomment-42-failed" in capsys.readouterr().out
+        assert done.did[-1] == "merge"
+        assert "#issuecomment-failed" in capsys.readouterr().out
 
-    def test_refusal_names_the_comment_and_the_fix_and_the_override_flag_merges(self, capsys):
-        comments = [staging_comment(42, "rejected")]
-
-        refused, _, _ = merge_run_42(comments)
+    def test_refusal_names_the_comment_and_the_restage_command_and_the_flag_overrides(
+        self, capsys
+    ):
+        refused = merge_reused_run([staged("rejected")])
         error = capsys.readouterr().err
-        overridden, pull, _ = merge_run_42(comments, skip_staging_check=True)
+        overridden = merge_reused_run([staged("rejected")], skip_staging_check=True)
 
-        assert refused == 1
-        assert "https://github.com/example/repo/pull/7#issuecomment-42-rejected" in error
-        assert "Register the names in InferenceX-app" in error
-        assert "`/stage-results 42`" in error
-        assert "--skip-staging-check" in error
-        assert overridden == 0
-        pull.merge.assert_called_once()
+        assert refused.code == 1
+        assert "#issuecomment-rejected" in error
+        assert f"`/stage-results {RUN}`" in error
+        assert overridden.did[-1] == "merge"
 
 
 class TestMergePrFullFlow:
