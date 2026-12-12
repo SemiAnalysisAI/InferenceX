@@ -14154,4 +14154,5 @@
   description:
     - "Update the H200 SGLang image to nightly-dev-cu13-20261207-11249fb5."
     - "Set the prefill/decode interval per topology: 4 decode rounds on TP4, off on TP8 (was 16 on both)."
+    - "Reuse Indexer key tiles across verification rows (SGLANG_OPT_DSV41_VERIFY_INDEXER_BF16_K_REUSE=1)."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5434

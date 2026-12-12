@@ -57,6 +57,8 @@ base:
         # AgentX measures thinking on, the regime of the golden acceptance curve.
         SGLANG_DEFAULT_THINKING: '1'
         SGLANG_DSV41_REASONING_EFFORT: high
+        # Verification rows of one request share each Indexer key tile.
+        SGLANG_OPT_DSV41_VERIFY_INDEXER_BF16_K_REUSE: '1'
   benchmark:
     env:
       # Warmup can leave bytes unacknowledged past AIPerf's 30 s default.
