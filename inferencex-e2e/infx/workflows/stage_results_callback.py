@@ -12,8 +12,14 @@ from urllib.parse import parse_qs, quote, urlsplit
 
 from infx import github
 
+from .ingest_results_callback import UNMAPPED_KINDS, render_unmapped
+
 APP_REPOSITORY = os.environ.get("APP_REPO") or "SemiAnalysisAI/InferenceX-app"
 INFERENCE_PATH = "/infx/inference"
+# The result of a completed staging: rejected is a failure that names unmapped data in the run.
+STATUS_MARKER = re.compile(
+    r"<!-- stage-results run=([0-9]{1,20}) status=(succeeded|failed|rejected) -->"
+)
 
 
 def chart_links(
@@ -37,7 +43,10 @@ def chart_links(
             raise RuntimeError("Chart link labels must be nonempty single-line strings")
         if not isinstance(url, str):
             raise RuntimeError("Chart link URLs must be strings")
-        parsed = urlsplit(url)
+        try:
+            parsed, target = urlsplit(url), quote(url, safe=":/?&=%~+-._")
+        except ValueError as error:
+            raise RuntimeError("Chart link URLs must be well-formed") from error
         query = parse_qs(parsed.query)
         if (
             f"{parsed.scheme}://{parsed.netloc}" != staging_site
@@ -49,14 +58,28 @@ def chart_links(
         ):
             raise RuntimeError("Chart link must select a Pareto line from the staged run")
         escaped = label.replace("\\", "\\\\").replace("[", "\\[").replace("]", "\\]")
-        result.append(f"- [{escaped}]({quote(url, safe=':/?&=%~+-._')})")
+        result.append(f"- [{escaped}]({target})")
     return result
+
+
+def records_rejection(repo: str, comment_id: str, run_id: str, token: str) -> bool:
+    """Return whether comment *comment_id* already records a rejected staging of *run_id*.
+
+    The app sends events for the same comment again when a staging is re-run, and a rejection
+    stands until a staging of the run succeeds.
+    """
+    if not comment_id:
+        return False
+    previous = github.api(repo, f"/issues/comments/{comment_id}", token).get("body")
+    marker = STATUS_MARKER.match(previous or "")
+    return bool(marker) and (marker[1], marker[2]) == (run_id, "rejected")
 
 
 def report(repo: str, event: dict[str, Any], token: str, server_url: str, staging_site: str) -> str:
     """Post or update the PR comment for a staging callback event and return its id.
 
-    Raises RuntimeError if the payload is malformed or from an unexpected source.
+    Raises RuntimeError if the payload is malformed or from an unexpected source. A completed
+    event whose chart links or report are invalid raises after its comment is written.
     """
     payload = event["client_payload"]
     if payload.get("source-repository") != APP_REPOSITORY:
@@ -84,14 +107,21 @@ def report(repo: str, event: dict[str, Any], token: str, server_url: str, stagin
 
     app_url = f"{server_url}/{APP_REPOSITORY}/actions/runs/{app_run_id}"
     source_url = f"{server_url}/{repo}/actions/runs/{run_id}"
+    status, invalid = None, None
     if callback_type == "stage-results-started":
         body = (
             f"@{requester} staging [run {run_id}]({source_url}). "
             f"[InferenceX-app staging workflow]({app_url}) is now running. "
             "Existing staged runs will be preserved; this comment will be updated when staging completes."
         )
+        if records_rejection(repo, comment_id, run_id, token):
+            status = "rejected"
     elif succeeded == "true":
-        links = chart_links(payload, run_id, run_date, staging_site)
+        status = "succeeded"
+        try:
+            links = chart_links(payload, run_id, run_date, staging_site)
+        except RuntimeError as error:
+            links, invalid = ["The chart links failed validation and are not shown."], error
         body = "\n".join(
             [
                 f"@{requester} staged [run {run_id}]({source_url}).",
@@ -106,13 +136,50 @@ def report(repo: str, event: dict[str, Any], token: str, server_url: str, stagin
             ]
         )
     else:
-        body = (
-            f"@{requester} staging run {run_id} failed. [Inspect the staging workflow]({app_url})."
+        staged, named = payload.get("report"), False
+        try:
+            if staged is not None and not isinstance(staged, dict):
+                raise RuntimeError("Callback report must be an object")
+            unmapped = (staged or {}).get("unmapped")
+            # Counted before validation, so a name that cannot be shown still rejects the run.
+            named = isinstance(unmapped, dict) and any(
+                isinstance(unmapped.get(kind), list) and unmapped[kind] for kind in UNMAPPED_KINDS
+            )
+            names = render_unmapped(unmapped)
+        except RuntimeError as error:
+            names = ["", "The app's report failed validation and its names are not shown."]
+            invalid = error
+        if not named and records_rejection(repo, comment_id, run_id, token):
+            named = True
+            names = [*names, "", "An earlier attempt of this staging listed unmapped names."]
+        status = "rejected" if named else "failed"
+        rerun = f"comment `/stage-results {run_id}` to stage the run again"
+        body = "\n".join(
+            [
+                (
+                    f"@{requester} staging run {run_id} failed. "
+                    f"[Inspect the staging workflow]({app_url})."
+                ),
+                *names,
+                "",
+                (
+                    f"Register the unmapped names in InferenceX-app, then {rerun}. "
+                    "`merge_with_reuse` refuses this run until a later staging of it succeeds."
+                    if named
+                    else f"After fixing the cause, {rerun}."
+                ),
+            ]
         )
+    if status:
+        # merge_with_reuse reads this marker, and only at the very start of the comment.
+        body = f"<!-- stage-results run={run_id} status={status} -->\n{body}"
     path = f"/issues/comments/{comment_id}" if comment_id else f"/issues/{pr_number}/comments"
     comment = github.api(
         repo, path, token, method="PATCH" if comment_id else "POST", data={"body": body}
     )
+    if invalid:
+        # Raised only now, so every completed staging records its result for merge_with_reuse.
+        raise invalid
     return str(comment["id"])
 
 
