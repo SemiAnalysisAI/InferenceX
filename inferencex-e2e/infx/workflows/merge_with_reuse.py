@@ -17,6 +17,7 @@ Environment variables:
 * ``CHECK_TIMEOUT_SECONDS`` -- timeout for individual check polling (default 900)
 * ``HEAD_LAG_RETRIES`` -- retries when the PR head lags after push (default 6)
 * ``HEAD_LAG_DELAY`` -- seconds between head-lag retries (default 5)
+* ``STAGING_TIMEOUT_SECONDS`` -- wait for the staging that ``/use`` starts (default 600)
 * ``GH_TOKEN`` / ``GITHUB_TOKEN`` -- GitHub personal access token
 * ``GITHUB_API_URL`` -- GitHub API base URL (default ``https://api.github.com``)
 """
@@ -35,11 +36,13 @@ from typing import TYPE_CHECKING, ClassVar
 
 from infx.config import git_repository_root, project_root
 
+from .ingest_results_callback import BOT_LOGIN
 from .prepare_perf_changelog_merge import (
     canonicalize_appended_links,
     resolve_conflict_bytes,
 )
 from .reuse import ReusePin, pin_message, requested_run
+from .stage_results_callback import STATUS_MARKER
 from .sweep_runs import (
     FULL_SWEEP_LABELS,
     artifact_names,
@@ -82,6 +85,8 @@ except ImportError:
 _WORKFLOWS_AVAILABLE = gitpython is not None
 
 if TYPE_CHECKING:
+    from datetime import datetime
+
     from github.PullRequest import PullRequest
     from github.Repository import Repository
 
@@ -90,6 +95,8 @@ DEFAULT_REPO = "SemiAnalysisAI/InferenceX"
 DEFAULT_CHECK_TIMEOUT = 900
 DEFAULT_HEAD_LAG_RETRIES = 6
 DEFAULT_HEAD_LAG_DELAY = 5
+DEFAULT_STAGING_TIMEOUT = 600
+STAGING_POLL_SECONDS = 15
 
 
 def changelog_path() -> str:
@@ -278,6 +285,66 @@ class GitOps:
         """Abort an in-progress merge, ignoring git errors."""
         with contextlib.suppress(gitpython.GitCommandError):
             self.repo.git.merge("--abort")
+
+
+def staging_status(
+    pull: PullRequest, run_id: int, since: datetime | None = None
+) -> tuple[str | None, str | None, bool]:
+    """Return the staging result that decides *run_id*, its comment URL, and whether one answered.
+
+    Results are ordered by when their bot comment last changed. The newest ``rejected`` or
+    ``succeeded`` decides, else the newest ``failed``. One answered when the newest result is at
+    or after *since*.
+    """
+    results = sorted(
+        (
+            (comment.updated_at, marker[2], comment.html_url)
+            for comment in pull.get_issue_comments()
+            if getattr(comment.user, "login", None) == BOT_LOGIN
+            and (marker := STATUS_MARKER.match(comment.body or ""))
+            and int(marker[1]) == run_id
+        ),
+        key=lambda result: result[0],
+    )
+    decisive = [result for result in results if result[1] != "failed"]
+    _, status, url = (decisive or results or [(None, None, None)])[-1]
+    return status, url, bool(since and results and results[-1][0] >= since)
+
+
+def report_staging(
+    status: str | None, url: str | None, run_id: int, pr: int, rerun: str = ""
+) -> int:
+    """Report the staging result that decides *run_id* and return 1 when it stops the merge."""
+    if status == "rejected":
+        return die(
+            f"Staging rejected run {run_id}: its data has names InferenceX-app does not map "
+            f"({url}). Register the names in InferenceX-app, then comment "
+            f"`/stage-results {run_id}` on PR #{pr} to stage the run again.{rerun} "
+            "--skip-staging-check merges anyway."
+        )
+    if status == "failed":
+        log(f"Staging of run {run_id} failed without naming this run's data ({url})")
+    elif status is None:
+        log(f"No staging of run {run_id} has completed")
+    return 0
+
+
+def wait_for_staging(
+    pull: PullRequest, run_id: int, since: datetime, deadline: float
+) -> tuple[str | None, str | None] | None:
+    """Poll until a staging of *run_id* decides it or completes at or after *since*.
+
+    Returns the deciding result and its comment URL, or None once *deadline* (monotonic) passes.
+    """
+    log(f"Waiting for the staging of run {run_id} that /use started")
+    while True:
+        status, url, answered = staging_status(pull, run_id, since)
+        if answered or status in ("rejected", "succeeded"):
+            return status, url
+        if time.monotonic() >= deadline:
+            log(f"No staging of run {run_id} completed in time; merging without its result")
+            return None
+        time.sleep(STAGING_POLL_SECONDS)
 
 
 def find_eligible_run(
@@ -577,6 +644,8 @@ def merge_pr(
     head_lag_retries: int = DEFAULT_HEAD_LAG_RETRIES,
     head_lag_delay: int = DEFAULT_HEAD_LAG_DELAY,
     run_id: int | None = None,
+    skip_staging_check: bool = False,
+    staging_timeout: int = DEFAULT_STAGING_TIMEOUT,
     _git_ops: GitOps | None = None,
     _gh: Github | None = None,
 ) -> int:
@@ -584,6 +653,8 @@ def merge_pr(
 
     Returns 0 on success, non-zero on failure. *run_id* pins the sweep run to
     reuse instead of searching for one on a current PR commit.
+    *skip_staging_check* merges even when staging rejected the reused run's data.
+    *staging_timeout* bounds the wait for the staging that ``/use`` starts.
     ``_git_ops`` and ``_gh`` are test-injection seams.
     """
     token = _resolve_token()
@@ -614,6 +685,8 @@ def merge_pr(
             head_lag_retries=head_lag_retries,
             head_lag_delay=head_lag_delay,
             run_id=run_id,
+            skip_staging_check=skip_staging_check,
+            staging_timeout=staging_timeout,
             token=token,
             gh=gh,
             git_ops=git_ops,
@@ -636,6 +709,8 @@ def _merge_pr_inner(
     head_lag_retries: int,
     head_lag_delay: int,
     run_id: int | None,
+    skip_staging_check: bool,
+    staging_timeout: int,
     token: str,
     gh: Github,
     git_ops: GitOps,
@@ -683,6 +758,12 @@ def _merge_pr_inner(
             )
         return die(f"PR #{pr} has no successful reusable run-sweep.yml run on a current commit")
 
+    staged = None
+    if not skip_staging_check:
+        staged, comment_url, _ = staging_status(pull, pin.run_id)
+        if report_staging(staged, comment_url, pin.run_id, pr):
+            return 1
+
     state.local_branch = f"pr-{pr}-reuse-{os.getpid()}"
     log(f"Fetching PR branch {head_branch}")
     git_ops.fetch("origin", f"pull/{pr}/head:{state.local_branch}", "--quiet")
@@ -729,7 +810,8 @@ def _merge_pr_inner(
     post_merge = git_ops.rev_parse()
 
     log(f"Posting /use {pin.run_id} on PR #{pr}")
-    pull.create_issue_comment(f"/use {pin.run_id}")
+    use_comment = pull.create_issue_comment(f"/use {pin.run_id}")
+    staging_deadline = time.monotonic() + staging_timeout
     ok("Comment posted")
 
     log(f"Pushing prepared commit {post_merge[:8]}")
@@ -752,6 +834,14 @@ def _merge_pr_inner(
     rc = wait_for_checks(pull, post_merge, gh_repo, check_timeout)
     if rc != 0:
         return rc
+
+    # /use started a staging of this run. Unless the run already staged cleanly, its result is
+    # the first that can reject this run's data, so the merge waits for it.
+    if not skip_staging_check and staged != "succeeded":
+        result = wait_for_staging(pull, pin.run_id, use_comment.created_at, staging_deadline)
+        rerun = " The PR branch already has the sync commit, so rerun this helper after the fix."
+        if result and report_staging(*result, pin.run_id, pr, rerun):
+            return 1
 
     pull.update()
     current_head = pull.head.sha
@@ -827,18 +917,24 @@ def main() -> int:
         return 1
 
     args = sys.argv[1:]
+    skip_staging_check = "--skip-staging-check" in args
+    args = [arg for arg in args if arg != "--skip-staging-check"]
     run_id: int | None = None
     if len(args) == 3 and args[1] == "--run-id" and re.fullmatch(r"\d+", args[2]):
         run_id = int(args[2])
         args = args[:1]
     if len(args) != 1 or not re.fullmatch(r"\d+", args[0]):
-        print(f"Usage: {sys.argv[0]} <pr-number> [--run-id <run-sweep-run-id>]", file=sys.stderr)
+        print(
+            f"Usage: {sys.argv[0]} <pr-number> [--run-id <run-sweep-run-id>] [--skip-staging-check]",
+            file=sys.stderr,
+        )
         return 2
     pr = int(args[0])
     repo = os.environ.get("REPO", DEFAULT_REPO)
     check_timeout = int(os.environ.get("CHECK_TIMEOUT_SECONDS", str(DEFAULT_CHECK_TIMEOUT)))
     head_lag_retries = int(os.environ.get("HEAD_LAG_RETRIES", str(DEFAULT_HEAD_LAG_RETRIES)))
     head_lag_delay = int(os.environ.get("HEAD_LAG_DELAY", str(DEFAULT_HEAD_LAG_DELAY)))
+    staging_timeout = int(os.environ.get("STAGING_TIMEOUT_SECONDS", str(DEFAULT_STAGING_TIMEOUT)))
 
     return merge_pr(
         pr,
@@ -847,6 +943,8 @@ def main() -> int:
         head_lag_retries=head_lag_retries,
         head_lag_delay=head_lag_delay,
         run_id=run_id,
+        skip_staging_check=skip_staging_check,
+        staging_timeout=staging_timeout,
     )
 
 

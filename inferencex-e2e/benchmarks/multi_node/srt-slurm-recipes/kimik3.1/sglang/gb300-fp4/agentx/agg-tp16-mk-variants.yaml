@@ -6,8 +6,8 @@ base:
     model: {}
     container: {}
     frameworks:
-      dynamo: "1.8.0.dev20261119"
-      sglang: "0.0.0.dev1+g03fde9cc3"
+      dynamo: "1.8.0.dev20261121"
+      sglang: "0.0.0.dev1+ga35464b38"
   dynamo:
     install: false
     request_plane: tcp
@@ -65,29 +65,34 @@ base:
       nodes: 4
       env:
         PYTHONUNBUFFERED: "1"
+        # The K3.1 GB300 schedule of the DCP1 megakernel DFlash runtime.
+        SGLANG_ENABLE_NV_MEGA_RUNTIME_K31_GB_OPTIMIZATION: "1"
         SGLANG_CUSTOM_ALL_REDUCE_V2_MAX_SIZE_KB: "32768"
-        SGLANG_DCP_PUSH_COMBINE_MAX_ROWS: "1536"
-        # At TP16 the sharded MoE front's per-rank N (1048) has no split-K tile for captured
-        # batches of 18-32 rows; the unsharded front captures every batch.
-        SGLANG_K3_SHARDED_MOE: "0"
         NCCL_MNNVL_ENABLE: "1"
         NCCL_CUMEM_ENABLE: "1"
       args:
         served-model-name: moonshotai/Kimi-K3.1-Pro
         trust-remote-code: true
-        tensor-parallel-size: 16
-        expert-parallel-size: 1
-        # The K3.1 megakernel serves TP16 verify steps of 1, 2 or 4 requests with the trtllm
-        # DSA backends, MXFP4 MoE, FP8 KV and 64-token pages; larger batches run eager.
-        enable-nvidia-megakernel: true
+        dtype: bfloat16
         # The megakernel spec requires a text-only model and an explicit context length.
         language-only: true
-        context-length: 1048576
+        context-length: 1040384
+        tensor-parallel-size: 16
+        # DCP1 selects the megakernel's single-request DFlash runtime.
+        dcp-size: 1
+        expert-parallel-size: 1
+        no-enable-megamoe-for-layernorm-sp: true
+        enable-nvidia-megakernel: true
+        max-running-requests: 1
+        kv-cache-dtype: fp8_e4m3
+        page-size: 64
+        attention-backend: dsa
         dsa-prefill-backend: trtllm
         dsa-decode-backend: trtllm
         moe-runner-backend: flashinfer_mxfp4
-        kv-cache-dtype: fp8_e4m3
-        page-size: 64
+        mamba-ssm-dtype: float32
+        cuda-graph-backend-decode: full
+        cuda-graph-bs-decode: [1]
         mem-fraction-static: 0.88
         chunked-prefill-size: 16384
         mamba-radix-cache-strategy: extra_buffer
@@ -95,12 +100,14 @@ base:
         hybrid-cache-checkpoints-level: 3
         enable-linear-replayssm-spec: true
         speculative-algorithm: DFLASH
-        speculative-draft-model-path: RadixArk/Kimi-K3.1-Dflash2-Preview
-        speculative-draft-model-revision: d0d8bc2e3c6d0a195d2e00a49017e71ca8d881f1
+        speculative-draft-model-path: RadixArk/Kimi-K3.1-Dflash2-Preview-v2
+        speculative-draft-model-revision: b5459bb8e22fd543ef08cfd882696ca2ec28d9ef
         speculative-draft-attention-backend: cutedsl_mla
         speculative-draft-kv-cache-dtype: fp8_e4m3
-        # The golden AL curve was collected with block verification.
-        speculative-use-block-verification: true
+        speculative-draft-model-quantization: unquant
+        speculative-draft-window-size: 1024
+        # No block verification: the megakernel accepts per token, and block verification would
+        # hand the accept back to SGLang. The golden curve is selected by model and method only.
         # DFlash2 verifies the current token plus 7 drafts.
         speculative-num-draft-tokens: 8
         dyn-reasoning-parser: kimi_k3
@@ -130,35 +137,9 @@ base:
       AIPERF_USE_DYNAMO_CONV_AWARE_ROUTING: "0"
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: "sglang:"
       # The client splits this value on whitespace, so it has none.
-      AIPERF_EXTRA_INPUTS: '{"chat_template_kwargs":{"thinking":true},"temperature":1,"top_p":0.95}'
+      AIPERF_EXTRA_INPUTS: '{"chat_template_kwargs":{"thinking":true},"temperature":1,"top_p":1.0}'
       AIPERF_DATASET_MMAP_CACHE_ENABLED: "true"
       AGENTIC_WARMUP_GRACE_PERIOD: "1800"
 
-# max-running-requests is half the concurrency: each verify step serves fewer requests at a
-# higher per-request rate, and every step stays on a megakernel graph.
-override_tp16_c2:
-  name: kimik3.1-fp4-gb300-dynamo-sglang-agentx-agg-tp16-mk-c2
-  roles:
-    agg:
-      args:
-        max-running-requests: 1
-
-override_tp16_c4:
-  name: kimik3.1-fp4-gb300-dynamo-sglang-agentx-agg-tp16-mk-c4
-  roles:
-    agg:
-      env:
-        # Megakernel schedule options for the 2-request verify step.
-        K31MK_ATTNRES_CARVEOUT: "100"
-        K31MK_AUX_SIDE_STREAM: "1"
-        K31MK_FUSED_INDEX_Q_VERIFY: "1"
-        K31MK_INDEX_SPLIT_COARSE_BITS: "12"
-        K31MK_INDEX_SPLIT_MIN: "320000"
-        K31MK_KDA_COMMIT: "1"
-        K31MK_MLAQ_AFTER_SCORING: "1"
-        K31MK_MLA_VALUE_EARLY_TRIGGER: "1"
-        K31MK_RANK0_BCAST: "1"
-        K31MK_RANKTOPK_BITONIC: "1"
-        K31MK_REARM_FENCE: "3"
-      args:
-        max-running-requests: 2
+override_tp16_c1:
+  name: kimik3.1-fp4-gb300-dynamo-sglang-agentx-agg-tp16-mk-c1

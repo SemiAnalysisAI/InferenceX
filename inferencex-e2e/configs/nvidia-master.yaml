@@ -3590,7 +3590,7 @@ qwen3.8next-fp4-b300-sglang-agentic-mtp:
       - { gpus-per-worker: 1, tp: 1, ep: 1, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: hicache }, conc-list: [48, 80], srt-recipe: agentic.yaml }
 
 qwen3.8next-fp8-h200-sglang-agentic-mtp:
-  image: lmsysorg/sglang:v1.0.0-cu130@sha256:02dea624d027bf1ecd8bbab4638b7c8481f8bb90a882c5b187e609c6b7110c97
+  image: lmsysorg/sglang:nightly-dev-cu13-20261210-3079fec2@sha256:ac1d812d2a2d39b82344a196f9cdf6bd2502f4a9d0efd641eab59ef50e085709
   model: Qwen/Qwen3.8-Flash-Next-FP8
   model-prefix: qwen3.8next
   runner: cluster:h200-dgxc
@@ -3601,9 +3601,11 @@ qwen3.8next-fp8-h200-sglang-agentic-mtp:
   scenarios:
     agentic-coding:
     - search-space:
-      - { gpus-per-worker: 2, tp: 2, ep: 2, spec-decoding: mtp, kv-offloading: none, conc-list: [1, 8, 12, 14, 16], srt-recipe: agentic.yaml }
-      - { gpus-per-worker: 2, tp: 2, ep: 2, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: hicache }, conc-list: [16, 20, 24], srt-recipe: agentic.yaml }
-      - { gpus-per-worker: 4, tp: 4, ep: 4, spec-decoding: mtp, kv-offloading: none, conc-list: [1, 8], srt-recipe: agentic.yaml }
+      - { gpus-per-worker: 2, tp: 2, ep: 2, spec-decoding: mtp, kv-offloading: none, conc-list: [1, 7, 8, 10, 12, 14, 16, 19, 22, 28], srt-recipe: agentic.yaml }
+      - { gpus-per-worker: 2, tp: 2, ep: 2, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: hicache }, conc-list: [16, 20, 24, 40], srt-recipe: agentic.yaml }
+      - { gpus-per-worker: 2, tp: 2, ep: 2, spec-decoding: none, kv-offloading: dram, kv-offload-backend: { name: hicache }, conc-list: [64], srt-recipe: agentic.yaml }
+      - { gpus-per-worker: 4, tp: 4, ep: 4, spec-decoding: mtp, kv-offloading: none, conc-list: [1, 5, 8], srt-recipe: agentic.yaml }
+      - { gpus-per-worker: 8, tp: 8, ep: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [1], srt-recipe: agentic.yaml }
 
 qwen3.8next-fp8-b200-sglang-agentic-mtp:
   image: lmsysorg/sglang:v0.5.23-cu130@sha256:f832b5c39559c9caa900b22ad37c76fcce66470676855c42052102c537812f1f
@@ -3691,6 +3693,25 @@ minimaxm31flash-fp4-h200-vllm-agentic-dspark:
       # TP8 is the upstream Hopper layout. The 250 GB checkpoint leaves ~88 GiB of
       # KV per 141 GB GPU, about 1.3x MiniMax-M3 H200 (run to c14).
       - { gpus-per-worker: 8, tp: 8, kv-offloading: none, spec-decoding: mtp, conc-list: [1, 2, 4, 8, 12, 16, 20, 24], srt-recipe: agentic.yaml }
+
+ergo-fp4-h200-vllm-agentic-dspark:
+  image: vllm/vllm-openai:amazon-fmr-ergo@sha256:ce9a16ef7397842efaaaed5eaf41ac81a8c7eda3514bee23ebd9f8ffbe36b40b
+  model: Amazon-FMR/Ergo
+  model-prefix: ergo
+  runner: cluster:h200-dgxc
+  precision: fp4
+  framework: vllm
+  multinode: false
+  srt-recipe-dir: ergo/vllm/h200-fp4-mtp
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - { gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true, spec-decoding: mtp, kv-offloading: none, conc-list: [1], router: { name: vllm-router, version: "0.1.17" }, srt-recipe: 'agentic.yaml:override_dp2tp4_c1' }
+      - { gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true, spec-decoding: mtp, kv-offloading: none, conc-list: [4], router: { name: vllm-router, version: "0.1.17" }, srt-recipe: 'agentic.yaml:override_dp2tp4_c4' }
+      - { gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true, spec-decoding: mtp, kv-offloading: none, conc-list: [8], router: { name: vllm-router, version: "0.1.17" }, srt-recipe: 'agentic.yaml:override_dp2tp4_c8' }
+      - { gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true, spec-decoding: mtp, kv-offloading: none, conc-list: [16], router: { name: vllm-router, version: "0.1.17" }, srt-recipe: 'agentic.yaml:override_dp2tp4_c16' }
+      - { gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true, spec-decoding: mtp, kv-offloading: none, conc-list: [32], router: { name: vllm-router, version: "0.1.17" }, srt-recipe: 'agentic.yaml:override_dp2tp4_c32' }
+      - { gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true, spec-decoding: mtp, kv-offloading: none, conc-list: [64], router: { name: vllm-router, version: "0.1.17" }, srt-recipe: 'agentic.yaml:override_dp2tp4_c64' }
 
 # Qwen3.8-Flash-Next NVFP4 AgentX on B200 via SGLang with native NEXTN MTP.
 # TP1 matches the verified single-node recipe.
@@ -5321,6 +5342,141 @@ glm5.2-fp4-gb300-dynamo-trt-agentic-disagg-mtp:
           ep: 8
           dp-attn: true
 
+glm5.3-fp4-gb300-dynamo-trt-agentic-disagg-mtp-fp8kv:
+  image: nvcr.io/nvidia/tensorrt-llm/release:glm5.3-1.4.0rc5.dev202612011737@sha256:fb77e228e154560a4d4c6b524585a00c9cb34c055f9bd357e483675ec4706ca4
+  model: nvidia/GLM-5.3-NVFP4
+  model-prefix: glm5.3
+  runner: cluster:gb300-nv
+  precision: fp4
+  framework: dynamo-trt
+  router: { name: dynamo-router, version: "1.7.0.dev20261030" }
+  kv-p2p-transfer: nixl
+  multinode: true
+  disagg: true
+  srt-recipe-dir: glm5.3/trtllm/gb300-fp4/agentx
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - spec-decoding: mtp
+        conc-list: [480]
+        kv-offloading: dram
+        kv-offload-backend: { name: native, version: "1.4.0rc5+g095d87ef" }
+        srt-recipe: dynamo-trt-disagg-variants.yaml:override_3p1d_dep16_c512_b8_mtp6_pool
+        prefill:
+          num-worker: 3
+          gpus-per-worker: 4
+          tp: 4
+          ep: 4
+          dp-attn: true
+        decode:
+          num-worker: 1
+          gpus-per-worker: 16
+          tp: 16
+          ep: 16
+          dp-attn: true
+      - spec-decoding: mtp
+        conc-list: [720]
+        kv-offloading: dram
+        kv-offload-backend: { name: native, version: "1.4.0rc5+g095d87ef" }
+        srt-recipe: dynamo-trt-disagg-variants.yaml:override_4p1d_dep32_c720_b5_mtp6_pool_bounce
+        prefill:
+          num-worker: 4
+          gpus-per-worker: 4
+          tp: 4
+          ep: 4
+          dp-attn: true
+        decode:
+          num-worker: 1
+          gpus-per-worker: 32
+          tp: 32
+          ep: 32
+          dp-attn: true
+      - spec-decoding: mtp
+        conc-list: [640]
+        kv-offloading: dram
+        kv-offload-backend: { name: native, version: "1.4.0rc5+g095d87ef" }
+        srt-recipe: dynamo-trt-disagg-variants.yaml:override_4p1d_dep32_c720_b5_mtp6_pool
+        prefill:
+          num-worker: 4
+          gpus-per-worker: 4
+          tp: 4
+          ep: 4
+          dp-attn: true
+        decode:
+          num-worker: 1
+          gpus-per-worker: 32
+          tp: 32
+          ep: 32
+          dp-attn: true
+      - spec-decoding: mtp
+        conc-list: [512]
+        kv-offloading: dram
+        kv-offload-backend: { name: native, version: "1.4.0rc5+g095d87ef" }
+        srt-recipe: dynamo-trt-disagg-variants.yaml:override_4p1d_dep32_c640_b4_mtp6_pool
+        prefill:
+          num-worker: 4
+          gpus-per-worker: 4
+          tp: 4
+          ep: 4
+          dp-attn: true
+        decode:
+          num-worker: 1
+          gpus-per-worker: 32
+          tp: 32
+          ep: 32
+          dp-attn: true
+      - spec-decoding: mtp
+        conc-list: [384]
+        kv-offloading: dram
+        kv-offload-backend: { name: native, version: "1.4.0rc5+g095d87ef" }
+        srt-recipe: dynamo-trt-disagg-variants.yaml:override_4p1d_dep32_c384_b3_mtp6_pool
+        prefill:
+          num-worker: 4
+          gpus-per-worker: 4
+          tp: 4
+          ep: 4
+          dp-attn: true
+        decode:
+          num-worker: 1
+          gpus-per-worker: 32
+          tp: 32
+          ep: 32
+          dp-attn: true
+      - spec-decoding: mtp
+        conc-list: [46]
+        kv-offloading: dram
+        kv-offload-backend: { name: native, version: "1.4.0rc5+g095d87ef" }
+        srt-recipe: dynamo-trt-disagg-variants.yaml:override_1p4d_tp8_c46_b2_mtp5
+        prefill:
+          num-worker: 1
+          gpus-per-worker: 4
+          tp: 4
+          ep: 4
+          dp-attn: true
+        decode:
+          num-worker: 4
+          gpus-per-worker: 8
+          tp: 8
+          ep: 1
+          dp-attn: false
+      - spec-decoding: mtp
+        conc-list: [30]
+        kv-offloading: dram
+        kv-offload-backend: { name: native, version: "1.4.0rc5+g095d87ef" }
+        srt-recipe: dynamo-trt-disagg-variants.yaml:override_1p4d_tp8_c30_b1_mtp5_si60
+        prefill:
+          num-worker: 1
+          gpus-per-worker: 4
+          tp: 4
+          ep: 4
+          dp-attn: true
+        decode:
+          num-worker: 4
+          gpus-per-worker: 8
+          tp: 8
+          ep: 1
+          dp-attn: false
+
 glm5.3flash-fp8-gb300-sglang-agentic-mtp:
   image: lmsysorg/sglang:v0.5.22-cu130@sha256:e3a4f06001a29542fc4a8638536d9ffc5eb9c9942b08603c09b19a56eae4a1ae
   model: zai-org/GLM-5.3-Flash
@@ -5676,7 +5832,7 @@ dsv41flash-fp4-gb200-vllm-agentic-dspark:
 # --speculative-dspark-block-size 5), thinking on, golden AL 3.51 for
 # throughput, real verification for evals.
 dsv41flash-fp4-gb200-sglang-agentic-dspark:
-  image: lmsysorg/sglang:nightly-dev-cu13-20261027-5884e4fe@sha256:61b9083bdcb7cf3741366f487cb996c05ea33ad2ddddc820d10cbc1c0cfb0a86
+  image: lmsysorg/sglang:nightly-dev-cu13-20261114-8c7ec052@sha256:c750ed3307e9d5388b8af2c41e8db08d8065f2a9bf30385bda5e84ddc580aba5
   model: deepseek-ai/DeepSeek-V4.1-Flash
   model-prefix: dsv41flash
   runner: cluster:gb200-nv
@@ -5912,6 +6068,27 @@ kimik3.1-fp4-b300-vllm-agentic-dspark:
       # admitted once every 8 engine steps.
       - { gpus-per-worker: 8, tp: 8, ep: 8, dcp-size: 8, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: vllm-simple }, conc-list: [48, 64], srt-recipe: agentic-ep.yaml }
 
+ergo-fp4-b300-vllm-agentic-dspark:
+  image: vllm/vllm-openai:amazon-fmr-ergo@sha256:ce9a16ef7397842efaaaed5eaf41ac81a8c7eda3514bee23ebd9f8ffbe36b40b
+  model: Amazon-FMR/Ergo
+  model-prefix: ergo
+  runner: cluster:b300-dsxe
+  precision: fp4
+  framework: vllm
+  multinode: false
+  srt-recipe-dir: ergo/vllm/b300-fp4-mtp
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - { gpus-per-worker: 8, tp: 8, ep: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [1], srt-recipe: 'agentic.yaml:override_tp8_c1' }
+      - { gpus-per-worker: 8, tp: 8, ep: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [4], srt-recipe: 'agentic.yaml:override_tp8_c4' }
+      - { gpus-per-worker: 8, tp: 8, ep: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [8], srt-recipe: 'agentic.yaml:override_tp8_c8' }
+      - { gpus-per-worker: 8, tp: 8, ep: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [16], srt-recipe: 'agentic.yaml:override_tp8_c16' }
+      - { gpus-per-worker: 8, tp: 8, ep: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [32], srt-recipe: 'agentic.yaml:override_tp8_c32' }
+      - { gpus-per-worker: 8, tp: 8, ep: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [64], srt-recipe: 'agentic.yaml:override_tp8_c64' }
+      - { gpus-per-worker: 8, tp: 8, ep: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [128], srt-recipe: 'agentic.yaml:override_tp8_c128' }
+      - { gpus-per-worker: 8, tp: 8, ep: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [256], srt-recipe: 'agentic.yaml:override_tp8_c256' }
+
 kimik3.1-fp4-b300-dynamo-vllm-agentic-dspark-mooncake-dcp8-disagg:
   image: vllm/vllm-openai:kimi-k31-mc-dbbc9e3@sha256:0507dd0ba274bdb5bb8223f3248c0772db2a9517cfd1c06f132ec2989713635e
   model: moonshotai/Kimi-K3.1-Pro
@@ -5994,6 +6171,26 @@ dsv41flash-fp4-b200-vllm-agentic-dspark:
       - { gpus-per-worker: 4, tp: 4, kv-offloading: none, spec-decoding: mtp, conc-list: [4, 10, 16, 24], srt-recipe: agentic.yaml }
       - { gpus-per-worker: 4, tp: 4, ep: 4, dp-attn: true, kv-offloading: none, spec-decoding: mtp, conc-list: [66], router: { name: vllm-router, version: "0.1.14" }, srt-recipe: agentic.yaml }
       - { gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true, kv-offloading: none, spec-decoding: mtp, conc-list: [224, 256, 384, 512, 544, 576], router: { name: vllm-router, version: "0.1.14" }, srt-recipe: agentic.yaml }
+
+ergo-fp4-b200-vllm-agentic-dspark:
+  image: vllm/vllm-openai:amazon-fmr-ergo@sha256:ce9a16ef7397842efaaaed5eaf41ac81a8c7eda3514bee23ebd9f8ffbe36b40b
+  model: Amazon-FMR/Ergo
+  model-prefix: ergo
+  runner: cluster:b200-nscale
+  precision: fp4
+  framework: vllm
+  multinode: false
+  srt-recipe-dir: ergo/vllm/b200-fp4-mtp
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - { gpus-per-worker: 8, tp: 8, ep: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [1], srt-recipe: 'agentic.yaml:override_tp8_c1' }
+      - { gpus-per-worker: 8, tp: 8, ep: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [4], srt-recipe: 'agentic.yaml:override_tp8_c4' }
+      - { gpus-per-worker: 8, tp: 8, ep: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [8], srt-recipe: 'agentic.yaml:override_tp8_c8' }
+      - { gpus-per-worker: 8, tp: 8, ep: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [16], srt-recipe: 'agentic.yaml:override_tp8_c16' }
+      - { gpus-per-worker: 8, tp: 8, ep: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [32], srt-recipe: 'agentic.yaml:override_tp8_c32' }
+      - { gpus-per-worker: 8, tp: 8, ep: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [64], srt-recipe: 'agentic.yaml:override_tp8_c64' }
+      - { gpus-per-worker: 8, tp: 8, ep: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [128], srt-recipe: 'agentic.yaml:override_tp8_c128' }
 
 dsv41flash-fp4-b200-sglang-agentic-dspark:
   image: lmsysorg/sglang:nightly-dev-cu13-20261107-e45e1d0c@sha256:81eb456abfaa3cf50a2ac463abe02705486f3f1e10929ca306e5929b937d5388
@@ -6177,7 +6374,7 @@ minimaxm31flash-fp4-gb300-dynamo-sglang-agentic-dspark-disagg:
 # buffer at startup, which is 16 GiB at 1M context and does not fit 80 GB
 # alongside the weights. Tracked separately.
 dsv41flash-fp4-h200-vllm-agentic-dspark:
-  image: vllm/vllm-openai:v0.33.0@sha256:d825baf9ce4b1b6bfc5ecc7b79880c7e6748c65a72d697ce3d47607aafa84c6e
+  image: vllm/vllm-openai:v0.35.0@sha256:626d4b152473e627bf5e90e91e4e37a654e9e3701c27926e89acec55a6cc3c56
   model: deepseek-ai/DeepSeek-V4.1-Flash
   model-prefix: dsv41flash
   runner: cluster:h200-dgxc
@@ -7495,7 +7692,7 @@ musespark-fp4-gb300-trt-agentic-dflash:
 # GB/rank in host DRAM; with the DSA indexer pools that is about 1.3-1.42 TB
 # per job, inside the 1.5 TB allowed for 4 of 8 GPUs (docs/MODELS.md).
 glm5.2-fp4-b300-dynamo-sglang-agentic-agg-tp4:
-  image: lmsysorg/sglang:nightly-dev-cu13-20260901-07c8f729
+  image: lmsysorg/sglang:nightly-dev-cu13-20261211-285fab5a@sha256:6257d00faeeddae74f6f5098981d839c6e0240a01910138af47d6de87f4c4e68
   model: nvidia/GLM-5.2-NVFP4
   model-prefix: glm5.2
   runner: cluster:b300-dsxe
@@ -7729,7 +7926,7 @@ musespark-fp4-h100-sglang-agentic-dflash:
       - { gpus-per-worker: 8, tp: 8, ep: 8, kv-offloading: dram, kv-offload-backend: { name: hicache }, spec-decoding: draft_model, conc-list: [1, 2, 4, 8], srt-recipe: agentic.yaml }
 
 glm5.3flash-fp8-h100-sglang-agentic-mtp:
-  image: lmsysorg/sglang:v1.0.0-cu130@sha256:02dea624d027bf1ecd8bbab4638b7c8481f8bb90a882c5b187e609c6b7110c97
+  image: lmsysorg/sglang:nightly-dev-cu13-20261210-3079fec2@sha256:ac1d812d2a2d39b82344a196f9cdf6bd2502f4a9d0efd641eab59ef50e085709
   model: zai-org/GLM-5.3-Flash
   model-prefix: glm5.3flash
   runner: cluster:h100-dsxe
@@ -8662,6 +8859,61 @@ kimik3.1-fp4-gb200-vllm-agentic-dspark-tp8pp2-disagg:
         prefill: { num-worker: 1, gpus-per-worker: 16, tp: 8, pp: 2, dcp-size: 8, ep: 8, dp-attn: false }
         decode: { num-worker: 1, gpus-per-worker: 32, tp: 32, dcp-size: 8, ep: 32, dp-attn: true }
 
+ergo-fp4-gb200-vllm-agentic-dspark:
+  image: vllm/vllm-openai:amazon-fmr-ergo-arm64@sha256:76fa1e0c83d260a2c2590af53b7a699037bc1f7c2bbcc34f12a6707aabad16bc
+  model: Amazon-FMR/Ergo
+  model-prefix: ergo
+  runner: cluster:gb200-nv
+  precision: fp4
+  framework: vllm
+  router: { name: vllm-router, version: "0.1.17" }
+  multinode: true
+  disagg: false
+  srt-recipe-dir: ergo/vllm/gb200-fp4/agentx
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - spec-decoding: mtp
+        kv-offloading: none
+        conc-list: [1]
+        srt-recipe: agg-variants.yaml:override_dp2tp4_c1
+        worker: { num-worker: 1, gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true }
+      - spec-decoding: mtp
+        kv-offloading: none
+        conc-list: [4]
+        srt-recipe: agg-variants.yaml:override_dp2tp4_c4
+        worker: { num-worker: 1, gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true }
+      - spec-decoding: mtp
+        kv-offloading: none
+        conc-list: [8]
+        srt-recipe: agg-variants.yaml:override_dp2tp4_c8
+        worker: { num-worker: 1, gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true }
+      - spec-decoding: mtp
+        kv-offloading: none
+        conc-list: [16]
+        srt-recipe: agg-variants.yaml:override_dp2tp4_c16
+        worker: { num-worker: 1, gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true }
+      - spec-decoding: mtp
+        kv-offloading: none
+        conc-list: [32]
+        srt-recipe: agg-variants.yaml:override_dp2tp4_c32
+        worker: { num-worker: 1, gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true }
+      - spec-decoding: mtp
+        kv-offloading: none
+        conc-list: [64]
+        srt-recipe: agg-variants.yaml:override_dp2tp4_c64
+        worker: { num-worker: 1, gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true }
+      - spec-decoding: mtp
+        kv-offloading: none
+        conc-list: [128]
+        srt-recipe: agg-variants.yaml:override_dp4tp4_c128
+        worker: { num-worker: 1, gpus-per-worker: 16, tp: 16, ep: 16, dp-attn: true }
+      - spec-decoding: mtp
+        kv-offloading: none
+        conc-list: [256]
+        srt-recipe: agg-variants.yaml:override_dp4tp4_c256
+        worker: { num-worker: 1, gpus-per-worker: 16, tp: 16, ep: 16, dp-attn: true }
+
 minimaxm31flash-fp4-gb300-dynamo-vllm-agentic-dspark-agg:
   image: vllm/vllm-openai:cu134-arm64-1107-mdev@sha256:1b4a9b46c217ae3665b5e793341892d555b9bd5ca81230eed26e1b94a42b5801
   model: MiniMaxAI/MiniMax-M3.1-Flash
@@ -8866,13 +9118,13 @@ minimaxm31flash-fp4-gb300-dynamo-vllm-agentic-dspark-cu135-disagg:
         decode: { num-worker: 1, gpus-per-worker: 16, tp: 16, ep: 16, dp-attn: true }
 
 kimik3.1-fp4-gb300-dynamo-sglang-agentic-dflash-disagg:
-  image: lmsysorg/sglang:nightly-dev-cu13-20261120-03fde9cc@sha256:d6f6d9720febe26aad1e40649a401cddd8504feb1d70de6b7ea374ff71785931
+  image: lmsysorg/sglang:dev-k31pro-agentx@sha256:5a3195f9ac0921268d07594883e9b2e4a4f78172c093d034c14013eb0ae8f7d8
   model: moonshotai/Kimi-K3.1-Pro
   model-prefix: kimik3.1
   runner: cluster:gb300-nv
   precision: fp4
   framework: dynamo-sglang
-  router: { name: dynamo-router, version: "1.8.0.dev20261119" }
+  router: { name: dynamo-router, version: "1.8.0.dev20261121" }
   kv-p2p-transfer: mooncake
   multinode: true
   disagg: true
@@ -8881,63 +9133,70 @@ kimik3.1-fp4-gb300-dynamo-sglang-agentic-dflash-disagg:
     agentic-coding:
     - search-space:
       - spec-decoding: draft_model
+        conc-list: [960]
+        srt-recipe: disagg-dpa-tp28-variants.yaml:override_5p1d_c960
+        kv-offloading: dram
+        kv-offload-backend: { name: hicache }
+        prefill: { num-worker: 5, gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true, dcp-size: 2 }
+        decode: { num-worker: 1, gpus-per-worker: 28, tp: 28, ep: 28, dp-attn: true, dcp-size: 2 }
+      - spec-decoding: draft_model
         conc-list: [520]
-        srt-recipe: disagg-tp16-variants.yaml:override_4p1d_c520
+        srt-recipe: disagg-dpa-tp32-variants.yaml:override_3p1d_c520
         kv-offloading: dram
         kv-offload-backend: { name: hicache }
-        prefill: { num-worker: 4, gpus-per-worker: 8, tp: 8, ep: 2, dp-attn: false, dcp-size: 8 }
-        decode: { num-worker: 1, gpus-per-worker: 16, tp: 16, ep: 16, dp-attn: false, dcp-size: 8 }
+        prefill: { num-worker: 3, gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true, dcp-size: 2 }
+        decode: { num-worker: 1, gpus-per-worker: 32, tp: 32, ep: 32, dp-attn: true, dcp-size: 8 }
       - spec-decoding: draft_model
-        conc-list: [340]
-        srt-recipe: disagg-tp16-variants.yaml:override_3p1d_c340
+        conc-list: [300]
+        srt-recipe: disagg-dpa-tp32-variants.yaml:override_2p1d_c300
         kv-offloading: dram
         kv-offload-backend: { name: hicache }
-        prefill: { num-worker: 3, gpus-per-worker: 8, tp: 8, ep: 2, dp-attn: false, dcp-size: 8 }
-        decode: { num-worker: 1, gpus-per-worker: 16, tp: 16, ep: 16, dp-attn: false, dcp-size: 8 }
+        prefill: { num-worker: 2, gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true, dcp-size: 2 }
+        decode: { num-worker: 1, gpus-per-worker: 32, tp: 32, ep: 32, dp-attn: true, dcp-size: 8 }
       - spec-decoding: draft_model
-        conc-list: [224]
-        srt-recipe: disagg-tp16-variants.yaml:override_3p1d_tp32_c224
+        conc-list: [104]
+        srt-recipe: disagg-dflashv2-mk-variants.yaml:override_1p5d_c104
         kv-offloading: dram
         kv-offload-backend: { name: hicache }
-        prefill: { num-worker: 3, gpus-per-worker: 8, tp: 8, ep: 2, dp-attn: false, dcp-size: 8 }
-        decode: { num-worker: 1, gpus-per-worker: 32, tp: 32, ep: 32, dp-attn: false, dcp-size: 8 }
+        prefill: { num-worker: 1, gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: false, dcp-size: 8 }
+        decode: { num-worker: 5, gpus-per-worker: 8, tp: 8, ep: 1, dp-attn: false, dcp-size: 8 }
       - spec-decoding: draft_model
-        conc-list: [180]
-        srt-recipe: disagg-tp16-variants.yaml:override_2p1d_c180
+        conc-list: [64]
+        srt-recipe: disagg-dflashv2-mk-variants.yaml:override_1p5d_c64
         kv-offloading: dram
         kv-offload-backend: { name: hicache }
-        prefill: { num-worker: 2, gpus-per-worker: 8, tp: 8, ep: 2, dp-attn: false, dcp-size: 8 }
-        decode: { num-worker: 1, gpus-per-worker: 16, tp: 16, ep: 16, dp-attn: false, dcp-size: 8 }
+        prefill: { num-worker: 1, gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: false, dcp-size: 8 }
+        decode: { num-worker: 5, gpus-per-worker: 8, tp: 8, ep: 1, dp-attn: false, dcp-size: 8 }
       - spec-decoding: draft_model
-        conc-list: [58]
-        srt-recipe: disagg-tp8-variants.yaml:override_1p3d_c58
+        conc-list: [44]
+        srt-recipe: disagg-dflashv2-mk-variants.yaml:override_1p5d_c44
         kv-offloading: dram
         kv-offload-backend: { name: hicache }
         prefill: { num-worker: 1, gpus-per-worker: 8, tp: 8, ep: 2, dp-attn: false, dcp-size: 8 }
-        decode: { num-worker: 3, gpus-per-worker: 8, tp: 8, ep: 2, dp-attn: false, dcp-size: 8 }
+        decode: { num-worker: 5, gpus-per-worker: 8, tp: 8, ep: 1, dp-attn: false, dcp-size: 8 }
       - spec-decoding: draft_model
-        conc-list: [36]
-        srt-recipe: disagg-tp8-variants.yaml:override_1p4d_c36
+        conc-list: [24]
+        srt-recipe: disagg-dflashv2-mk-variants.yaml:override_1p5d_c24
         kv-offloading: dram
         kv-offload-backend: { name: hicache }
         prefill: { num-worker: 1, gpus-per-worker: 8, tp: 8, ep: 2, dp-attn: false, dcp-size: 8 }
-        decode: { num-worker: 4, gpus-per-worker: 8, tp: 8, ep: 2, dp-attn: false, dcp-size: 8 }
+        decode: { num-worker: 5, gpus-per-worker: 8, tp: 8, ep: 1, dp-attn: false, dcp-size: 8 }
       - spec-decoding: draft_model
         conc-list: [16]
-        srt-recipe: disagg-tp8-variants.yaml:override_1p4d_c16
+        srt-recipe: disagg-dflashv2-mk-variants.yaml:override_1p3d_tp16_c16
         kv-offloading: dram
         kv-offload-backend: { name: hicache }
         prefill: { num-worker: 1, gpus-per-worker: 8, tp: 8, ep: 2, dp-attn: false, dcp-size: 8 }
-        decode: { num-worker: 4, gpus-per-worker: 8, tp: 8, ep: 2, dp-attn: false, dcp-size: 8 }
+        decode: { num-worker: 3, gpus-per-worker: 16, tp: 16, ep: 1, dp-attn: false, dcp-size: 16 }
 
 kimik3.1-fp4-gb300-dynamo-sglang-agentic-dflash-agg-mk:
-  image: lmsysorg/sglang:nightly-dev-cu13-20261120-03fde9cc@sha256:d6f6d9720febe26aad1e40649a401cddd8504feb1d70de6b7ea374ff71785931
+  image: lmsysorg/sglang:dev-k31pro-agentx@sha256:5a3195f9ac0921268d07594883e9b2e4a4f78172c093d034c14013eb0ae8f7d8
   model: moonshotai/Kimi-K3.1-Pro
   model-prefix: kimik3.1
   runner: cluster:gb300-nv
   precision: fp4
   framework: dynamo-sglang
-  router: { name: dynamo-router, version: "1.8.0.dev20261119" }
+  router: { name: dynamo-router, version: "1.8.0.dev20261121" }
   multinode: true
   disagg: false
   srt-recipe-dir: kimik3.1/sglang/gb300-fp4/agentx
@@ -8945,13 +9204,8 @@ kimik3.1-fp4-gb300-dynamo-sglang-agentic-dflash-agg-mk:
     agentic-coding:
     - search-space:
       - spec-decoding: draft_model
-        conc-list: [2]
-        srt-recipe: agg-tp16-mk-variants.yaml:override_tp16_c2
-        kv-offloading: none
-        worker: { num-worker: 1, gpus-per-worker: 16, tp: 16, ep: 1, dp-attn: false }
-      - spec-decoding: draft_model
-        conc-list: [4]
-        srt-recipe: agg-tp16-mk-variants.yaml:override_tp16_c4
+        conc-list: [1]
+        srt-recipe: agg-tp16-mk-variants.yaml:override_tp16_c1
         kv-offloading: none
         worker: { num-worker: 1, gpus-per-worker: 16, tp: 16, ep: 1, dp-attn: false }
 
@@ -9164,16 +9418,7 @@ kimik3.1-fp4-gb300-llmd-vllm-agentic-dspark-mooncake-dep32-disagg:
   srt-recipe-dir: kimik3.1/vllm/gb300-fp4/agentx
   scenarios:
     agentic-coding:
-    - search-space:
-      - spec-decoding: mtp
-        kv-offloading: dram
-        kv-offload-backend: { name: mooncake, version: 0.3.14 }
-        conc-list: [960]
-        srt-recipe: disagg-llm-d-dep32.yaml:override_1p1d_dep32
-        eval-srt-recipe: disagg-llm-d-dep32.yaml:override_1p1d_dep32_eval
-        power: true
-        prefill: { num-worker: 1, gpus-per-worker: 32, tp: 32, ep: 32, dp-attn: true }
-        decode: { num-worker: 1, gpus-per-worker: 32, tp: 32, ep: 32, dp-attn: true }
+    - search-space: []
 
 kimik3.1-fp4-gb300-llmd-vllm-agentic-dspark-mooncake-agg:
   image: vllm/vllm-openai:kimi-k31-mc-f4c9618@sha256:01257a77db1a749f97a542431d40c89cbec750c2f1585282e5975b4872ea7b19

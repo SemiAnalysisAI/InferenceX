@@ -1,0 +1,301 @@
+{
+  "schema_version": 1,
+  "spec": "specs/wan22-v2.yaml",
+  "set": "release-v1",
+  "release": {
+    "repository": "SemiAnalysisAI/InferenceX",
+    "tag": "wan22-v2-release-v1-hopper-references"
+  },
+  "requirements_lock_sha256": "0e79ab689f0b5285b0cd2a5b4dbb26fce396eb8fdbf599046e5a479cca675988",
+  "hardware": [
+    "h100",
+    "h200"
+  ],
+  "model_id": "Wan-AI/Wan2.2-T2V-A14B-Diffusers",
+  "model_revision": "5be7df9619b54f4e2667b2755bc6a756675b5cd7",
+  "generation": {
+    "width": 1280,
+    "height": 720,
+    "frame_count": 81,
+    "fps": 16,
+    "num_inference_steps": 40,
+    "guidance_scale": 4.0,
+    "guidance_scale_2": 3.0,
+    "boundary_ratio": 0.875,
+    "flow_shift": 12.0,
+    "negative_prompt": ""
+  },
+  "fairness": {
+    "schedule": {
+      "sigma_points": 41,
+      "denoising_updates": 40,
+      "video_flow_shift": 12.0
+    },
+    "encoding": {
+      "video_codec": "libx264",
+      "preset": "ultrafast",
+      "crf": 18,
+      "pixel_format": "yuv420p"
+    },
+    "conditioning_cache": "disabled_across_requests"
+  },
+  "reference": {
+    "implementation": "official-diffusers-t2v",
+    "diffusers_revision": "d8c1b13c756df0059bcdb6e477a1eafcd502098d",
+    "rng_policy": "cuda_generator_float32",
+    "model_revision": "5be7df9619b54f4e2667b2755bc6a756675b5cd7",
+    "schedule": {
+      "sigma_points": 41,
+      "denoising_updates": 40,
+      "flow_shift": 12.0
+    },
+    "encoding": {
+      "video_codec": "libx264",
+      "preset": "ultrafast",
+      "crf": 18,
+      "pixel_format": "yuv420p"
+    }
+  },
+  "cases": [
+    {
+      "case_id": "pottery-wheel",
+      "prompt": "A single continuous medium close-up inside a small pottery studio in late afternoon. An older potter with short gray hair, a rolled-up denim shirt and clay-streaked forearms leans over an electric wheel that spins counterclockwise. Between both hands, a wet terracotta-colored mound rises into a tall, narrow cylinder, and a thin line of gray slip runs down the potter's right wrist. Warm sunlight enters from a window on the left and lights the wet clay, while a wooden shelf of six unglazed cups stays softly out of focus in the background. A green plastic bucket of water sits on the floor beside the wheel. The camera is locked off at table height and does not move. The wheel motor hums at a steady pitch, wet hands squelch against the clay, and a sponge drips once into the bucket. Photorealistic, natural colors, shallow depth of field. The shot has no cuts, no on-screen text, no speech and no music.",
+      "seed": 11,
+      "requires_motion": true,
+      "requires_sound": false,
+      "asset": "pottery-wheel.mp4",
+      "sha256": "a3b2e924faa1bf9785fd7f2e4d3fa0bb8a4fb889c5a53de1c22fca17d0296214",
+      "bytes": 5603139,
+      "receipt_sha256": "82a843115cc643f23907daaf702bf96fbd198d885e54bdce16794078c0346a96",
+      "plan_sha256": "87d8a2c9e3111ebbe404a7310c10dfcc66a9f145176fe0d91229653733e98005"
+    },
+    {
+      "case_id": "night-market-wok",
+      "prompt": "A single continuous shot at a busy night market stall, starting at medium distance and slowly dollying toward the cook. A middle-aged cook in a white T-shirt and black apron tosses noodles, sliced red peppers and green scallions in a large carbon-steel wok over a roaring gas burner. Each toss throws the noodles above the rim, and a brief orange flame flares up from the far edge of the wok. Clouds of white steam drift up through strings of warm yellow bulbs hanging above the stall. Behind the cook, blurred customers in jackets wait under a red canopy. The camera moves forward smoothly at chest height and stops just before the edge of the counter. The burner roars, the oil sizzles loudly, the metal spatula scrapes the wok twice, and an indistinct crowd murmurs in the background. Photorealistic, cinematic night lighting with high contrast. The shot has no cuts, no on-screen text, no clear speech and no music.",
+      "seed": 23,
+      "requires_motion": true,
+      "requires_sound": false,
+      "asset": "night-market-wok.mp4",
+      "sha256": "b137dcd28731526e1b03282639f6938f2901a60d4cc19d25771b470c0875ff0b",
+      "bytes": 5884989,
+      "receipt_sha256": "4febcbb5dea742879a985af872974c7aa0e55a64b1bf0b9c8be082b9737f784c",
+      "plan_sha256": "87d8a2c9e3111ebbe404a7310c10dfcc66a9f145176fe0d91229653733e98005"
+    },
+    {
+      "case_id": "surfer-aerial",
+      "prompt": "A single continuous aerial shot from a drone flying alongside a surfer on a clear morning. A surfer in a black wetsuit rides a white surfboard across the face of a large turquoise wave, moving from the left side of the frame toward the right. The surfer carves one wide turn at the bottom of the wave and climbs back toward the lip, sending a fan of white spray into the air. The breaking wave curls behind the surfer and collapses into foam. A strip of pale sand beach with two red-and-white lifeguard flags is visible along the top edge of the frame. The drone tracks sideways at a constant height, keeping the surfer near the center. The roar of the breaking wave dominates, with wind rushing past and the board slapping the water. Photorealistic, bright sunlight, saturated blue and green ocean tones. The shot has no cuts, no on-screen text, no speech and no music.",
+      "seed": 29,
+      "requires_motion": true,
+      "requires_sound": false,
+      "asset": "surfer-aerial.mp4",
+      "sha256": "5c6c995dd70990bbc6a82e5a8823f7a306688aa0b2838178428d2ed09c6103cf",
+      "bytes": 6659556,
+      "receipt_sha256": "409ca01d37afdd2351cf552a865be922778048bee67e94f385361df3aad7257f",
+      "plan_sha256": "87d8a2c9e3111ebbe404a7310c10dfcc66a9f145176fe0d91229653733e98005"
+    },
+    {
+      "case_id": "rainy-crosswalk",
+      "prompt": "A single continuous high-angle shot of a city crosswalk at night during steady rain. About a dozen pedestrians carrying black, red and clear umbrellas cross the striped crosswalk in both directions while the walk signal glows white. The wet asphalt reflects pink and blue neon signs from the storefronts along the far sidewalk. A yellow taxi waits at the stop line on the right with its headlights on, and its windshield wipers sweep twice. Raindrops streak through the beams of the streetlights and splash in shallow puddles. The camera is fixed on a tall tripod overlooking the intersection and does not move. Rain patters on the umbrellas and the pavement, tires hiss on the wet road in the distance, and the crosswalk signal beeps in a steady rhythm. Photorealistic, moody night lighting with strong reflections. The shot has no cuts, no on-screen text, no speech and no music.",
+      "seed": 47,
+      "requires_motion": true,
+      "requires_sound": false,
+      "asset": "rainy-crosswalk.mp4",
+      "sha256": "0ed486e713b49e22da8e533f8e7ca667b1ed547469901da0eb3b9f1bffd3d367",
+      "bytes": 6835976,
+      "receipt_sha256": "70403d0e42659e8ee574272909bd8d51eff479f6637b7ada70adbadce5d9732b",
+      "plan_sha256": "87d8a2c9e3111ebbe404a7310c10dfcc66a9f145176fe0d91229653733e98005"
+    },
+    {
+      "case_id": "forest-deer",
+      "prompt": "A single continuous telephoto shot of a forest clearing at dawn. A young red deer with small velvet antlers stands in tall pale grass at the center of the frame, grazing with its head down. Halfway through the shot it lifts its head, turns its ears toward the camera, and chews slowly while looking to the left. Low mist drifts between dark pine trunks in the background, and golden sunlight breaks through the branches from the upper right, lighting the dew on the grass. A small brown bird flies across the top of the frame from right to left. The camera is locked off on a tripod at a distance and does not move. Birdsong layers over a soft breeze through the pines, and the deer's hooves rustle the grass once. Photorealistic, natural documentary style, soft warm light. The shot has no cuts, no on-screen text, no speech and no music.",
+      "seed": 83,
+      "requires_motion": true,
+      "requires_sound": false,
+      "asset": "forest-deer.mp4",
+      "sha256": "05168c3a9d8309793a8b08f82ab3df356edfece1e2c8c9608325e116912eab65",
+      "bytes": 3559899,
+      "receipt_sha256": "8bb8e3262ed3ad861f1bc6e19fe18e93b13ef2cb9c33ae325620d951295217c3",
+      "plan_sha256": "87d8a2c9e3111ebbe404a7310c10dfcc66a9f145176fe0d91229653733e98005"
+    },
+    {
+      "case_id": "latte-art",
+      "prompt": "A single continuous overhead shot looking straight down at a white ceramic cup on a dark walnut counter in a cafe. A barista's hand tilts a stainless-steel milk pitcher and pours steamed milk into the dark espresso, and a white rosetta pattern with five leaves forms on the surface as the pitcher moves backward. The pour ends with a quick thin line drawn through the center of the pattern. A small silver spoon and a brown paper sugar packet rest on the saucer beside the cup. Soft daylight from a large window falls across the counter from the top of the frame. The camera stays directly above the cup and does not move. The espresso machine hisses in the background, the milk pours with a soft gurgle, and cups clink on a nearby shelf. Photorealistic, warm neutral color grade, crisp focus on the foam. The shot has no cuts, no on-screen text, no speech and no music.",
+      "seed": 11,
+      "requires_motion": true,
+      "requires_sound": false,
+      "asset": "latte-art.mp4",
+      "sha256": "20858d89a7fc141c195ce167e1531a7d9dd7a04f7156288eb921278532c9d60a",
+      "bytes": 6369008,
+      "receipt_sha256": "bed5f187af578b8a07151cdfe4051c87d061e6e62aded7fd9365cd1982414332",
+      "plan_sha256": "87d8a2c9e3111ebbe404a7310c10dfcc66a9f145176fe0d91229653733e98005"
+    },
+    {
+      "case_id": "glass-blowing",
+      "prompt": "A single continuous medium shot inside a glassblowing workshop. A glassblower in a gray T-shirt, leather apron and safety glasses rotates a long steel blowpipe with a glowing orange gather of molten glass at its end. While turning the pipe with one hand, the glassblower presses a wet wooden block against the glass, and puffs of white steam rise as the glass becomes a smooth round bubble. Behind the worker, the open mouth of a furnace glows bright yellow and orange and lights the room. Steel tools hang on a pegboard on the right wall. The camera is fixed at shoulder height, slightly to the side, and does not move. The furnace roars steadily, the wet block hisses against the hot glass, and the blowpipe clicks as it rolls on the metal rails of the bench. Photorealistic, high contrast, with the molten glass as the brightest part of the frame. The shot has no cuts, no on-screen text, no speech and no music.",
+      "seed": 23,
+      "requires_motion": true,
+      "requires_sound": false,
+      "asset": "glass-blowing.mp4",
+      "sha256": "463712b7b3180754dcd19c8278c602e6fb18fa79bca16afea705a01dfac5ec27",
+      "bytes": 5258073,
+      "receipt_sha256": "392b6a58030e18e2e97aea837b0257e2a304a673743a06019fa4b7f28ab27da8",
+      "plan_sha256": "87d8a2c9e3111ebbe404a7310c10dfcc66a9f145176fe0d91229653733e98005"
+    },
+    {
+      "case_id": "lake-kayak",
+      "prompt": "A single continuous wide shot of a calm alpine lake surrounded by snow-capped mountains on a clear summer morning. A person in a yellow kayak and a red life vest paddles from the right side of the frame toward the center, leaving a long V-shaped wake on the glassy turquoise water. The mountains and a band of dark green pine forest reflect upside down on the surface until the wake breaks the reflection. A few small white clouds sit above the highest peak. The camera pans slowly from right to left to follow the kayak and keeps the horizon level. Each paddle stroke splashes softly, drops fall from the blade back into the water, and a distant bird calls across the lake. Photorealistic, crisp mountain air, deep blue sky and turquoise water. The shot has no cuts, no on-screen text, no speech and no music.",
+      "seed": 29,
+      "requires_motion": true,
+      "requires_sound": false,
+      "asset": "lake-kayak.mp4",
+      "sha256": "2d3443d12d2c53a23bd0107bf57a11651c6b56e7e6612e9f5d9e89d32926221b",
+      "bytes": 7749865,
+      "receipt_sha256": "b111ce3938d89e2aeedd8676edf6215e077d21e1f0a343a9e217c74493e1a538",
+      "plan_sha256": "87d8a2c9e3111ebbe404a7310c10dfcc66a9f145176fe0d91229653733e98005"
+    },
+    {
+      "case_id": "watch-turntable",
+      "prompt": "A single continuous studio product shot of a wristwatch on a slowly rotating matte black turntable. The watch has a brushed steel case, a deep blue dial with white hour markers, a red-tipped second hand and a brown leather strap. As the turntable turns about a quarter rotation clockwise, a soft highlight slides across the curved crystal and the second hand sweeps forward several ticks. The background is a smooth dark gray gradient with no other objects. A large softbox above the watch and a thin rim light from behind outline the edges of the case. The camera is locked off at a low angle close to the watch and does not move; only the turntable rotates. The watch ticks quietly, and the turntable motor gives a faint, steady whir. Photorealistic commercial look, very sharp detail, controlled reflections. The shot has no cuts, no on-screen text, no logos, no speech and no music.",
+      "seed": 47,
+      "requires_motion": true,
+      "requires_sound": false,
+      "asset": "watch-turntable.mp4",
+      "sha256": "6e405752645358179ee1e2ae7659574c4bc04a78fd5d00441c26694f97c85fc5",
+      "bytes": 2600419,
+      "receipt_sha256": "82a843115cc643f23907daaf702bf96fbd198d885e54bdce16794078c0346a96",
+      "plan_sha256": "87d8a2c9e3111ebbe404a7310c10dfcc66a9f145176fe0d91229653733e98005"
+    },
+    {
+      "case_id": "chopping-carrots",
+      "prompt": "A single continuous close-up of a home cook slicing carrots on a light wooden cutting board in a bright kitchen. The cook's left hand holds two peeled orange carrots in a claw grip while the right hand rocks a large stainless-steel chef's knife through them, producing even round slices that pile up and roll slightly to the side. A small mound of chopped green parsley and half a yellow onion sit at the top of the board. Morning light comes from a window behind the board and gives the steel blade a bright edge. The camera is fixed at a low angle near the board and does not move. The knife knocks against the board in a quick, steady rhythm, and a pot simmers softly on a stove off-screen. Photorealistic, fresh natural colors, shallow depth of field on the knife and carrots. The shot has no cuts, no on-screen text, no speech and no music.",
+      "seed": 83,
+      "requires_motion": true,
+      "requires_sound": false,
+      "asset": "chopping-carrots.mp4",
+      "sha256": "449e72cce23f5c6d03d6e280decbd326ad615fccb9d2919c636a46346a89ed9e",
+      "bytes": 3706078,
+      "receipt_sha256": "4febcbb5dea742879a985af872974c7aa0e55a64b1bf0b9c8be082b9737f784c",
+      "plan_sha256": "87d8a2c9e3111ebbe404a7310c10dfcc66a9f145176fe0d91229653733e98005"
+    },
+    {
+      "case_id": "dog-frisbee",
+      "prompt": "A single continuous tracking shot on a wide sandy beach in the late afternoon. A black-and-white border collie sprints from the left side of the frame toward the right, chasing a bright orange flying disc that floats just above the waterline. The dog leaps, catches the disc in its mouth in midair, and lands with sand spraying from its paws. Small waves wash over the wet sand behind it, and a row of dunes with tall grass runs along the top of the frame. The camera tracks sideways at the dog's height and keeps it near the center. Paws thud on the sand, the dog pants, the waves break and hiss on the shore, and gulls call in the distance. Photorealistic, golden-hour light with long shadows, warm color grade. The shot has no cuts, no on-screen text, no speech and no music.",
+      "seed": 11,
+      "requires_motion": true,
+      "requires_sound": false,
+      "asset": "dog-frisbee.mp4",
+      "sha256": "4f543e8da4520505c6cf031a8b04f3862c54157ca82f33a70fbfd3d0d838f62c",
+      "bytes": 7059366,
+      "receipt_sha256": "409ca01d37afdd2351cf552a865be922778048bee67e94f385361df3aad7257f",
+      "plan_sha256": "87d8a2c9e3111ebbe404a7310c10dfcc66a9f145176fe0d91229653733e98005"
+    },
+    {
+      "case_id": "skate-bowl",
+      "prompt": "A single continuous shot at an outdoor concrete skatepark on an overcast afternoon. A skateboarder in a green hoodie, black pants and white shoes rolls down into a smooth gray bowl, crosses the flat bottom, and rides up the opposite wall, where the back wheels grind briefly along the metal coping before the skater drops back in. Faded blue and yellow graffiti covers a low wall at the back, and two other skaters sit watching on the deck with their boards. The camera follows the skater with a smooth pan from the edge of the bowl at knee height. The wheels roar on the concrete, the metal coping grinds with a sharp scrape, and the board clacks as it lands back on the curved wall. Photorealistic, soft even daylight, slightly desaturated colors. The shot has no cuts, no on-screen text, no speech and no music.",
+      "seed": 23,
+      "requires_motion": true,
+      "requires_sound": false,
+      "asset": "skate-bowl.mp4",
+      "sha256": "a7da893fac85475cfe29667e3aee64c58fe821f47199baecab2ce463c83acdac",
+      "bytes": 4156978,
+      "receipt_sha256": "70403d0e42659e8ee574272909bd8d51eff479f6637b7ada70adbadce5d9732b",
+      "plan_sha256": "87d8a2c9e3111ebbe404a7310c10dfcc66a9f145176fe0d91229653733e98005"
+    },
+    {
+      "case_id": "window-portrait",
+      "prompt": "A single continuous close-up portrait of an elderly man sitting beside a rain-streaked window on a gray afternoon. He has a white beard, deep wrinkles around his eyes and a dark green wool sweater, and he holds a white mug of tea in both hands. He looks out the window, blinks slowly, and his chest rises and falls with calm breathing, while a faint wisp of steam curls up from the mug. Raindrops run down the glass in thin streaks, and blurred green trees are visible outside. Soft cool light from the window falls on the left side of his face, while the room behind him stays in warm shadow. The camera is locked off at eye level and does not move. Rain patters steadily on the glass, and a clock ticks quietly somewhere in the room. Photorealistic, intimate cinematic portrait, muted colors, shallow depth of field. The shot has no cuts, no on-screen text, no speech and no music.",
+      "seed": 29,
+      "requires_motion": false,
+      "requires_sound": false,
+      "asset": "window-portrait.mp4",
+      "sha256": "40281a6787c0ed3ef65b0e6f5a1adf74ba59cd4ef45bf36a7968f4bf04dd163e",
+      "bytes": 5668132,
+      "receipt_sha256": "8bb8e3262ed3ad861f1bc6e19fe18e93b13ef2cb9c33ae325620d951295217c3",
+      "plan_sha256": "87d8a2c9e3111ebbe404a7310c10dfcc66a9f145176fe0d91229653733e98005"
+    },
+    {
+      "case_id": "train-arrival",
+      "prompt": "A single continuous shot from the edge of an outdoor railway platform on a cold, clear morning. A silver commuter train with a red stripe along its side approaches from the far right and slows as it pulls into the station with its headlights on, until the front car stops near the left side of the frame. A woman in a long camel coat waits behind the yellow safety line with a small black suitcase, and her coat and hair move in the gust from the passing train. Overhead power lines and a plain white station sign frame the top of the shot. The camera is fixed at chest height on the platform and does not move. The motors whine down, the brakes squeal sharply, the rails clatter, and a short two-tone chime rings when the train stops. Photorealistic, crisp cool morning light with long shadows. The shot has no cuts, no on-screen text, no speech and no music.",
+      "seed": 47,
+      "requires_motion": true,
+      "requires_sound": false,
+      "asset": "train-arrival.mp4",
+      "sha256": "29a542e22bd3e583ba9470c08ff46839eba6f1e5076353378d4e1ca3b8ea38be",
+      "bytes": 6316864,
+      "receipt_sha256": "bed5f187af578b8a07151cdfe4051c87d061e6e62aded7fd9365cd1982414332",
+      "plan_sha256": "87d8a2c9e3111ebbe404a7310c10dfcc66a9f145176fe0d91229653733e98005"
+    },
+    {
+      "case_id": "harbor-fireworks",
+      "prompt": "A single continuous wide shot of a city harbor at night during a fireworks show. Over the dark water, three large firework shells burst one after another: first a gold willow that drips slowly toward the water, then a red peony, then a green ring that expands in a circle. Each burst lights the harbor and reflects as a long shimmering streak on the water. A row of moored sailboats with tall masts sits in the foreground, and a dark skyline with a few lit windows lines the far shore. Thin smoke drifts to the right after each burst. The camera is locked off on a tripod on the pier and does not move. Each shell launches with a thump, bursts with a deep boom that echoes across the water, and crackles as the sparks fall, while a distant crowd cheers. Photorealistic, deep black sky, vivid saturated sparks. The shot has no cuts, no on-screen text, no speech and no music.",
+      "seed": 83,
+      "requires_motion": true,
+      "requires_sound": false,
+      "asset": "harbor-fireworks.mp4",
+      "sha256": "c7fc2751a7942b2fd582ef207e47b1e90e1a90c47fd931946b7ed3ef4f69414b",
+      "bytes": 6948026,
+      "receipt_sha256": "392b6a58030e18e2e97aea837b0257e2a304a673743a06019fa4b7f28ab27da8",
+      "plan_sha256": "87d8a2c9e3111ebbe404a7310c10dfcc66a9f145176fe0d91229653733e98005"
+    },
+    {
+      "case_id": "chef-plating",
+      "prompt": "A single continuous close-up in a quiet fine-dining kitchen. A chef's hands, in a crisp white jacket with rolled cuffs, finish plating a dish on a wide matte gray plate: a seared salmon fillet with crisp skin sits at the center beside three thin green asparagus spears. With steel tweezers, the chef places two tiny purple flowers on the salmon, then drizzles a thin arc of bright yellow sauce across the plate from a small spoon. The stainless-steel counter behind the plate reflects soft overhead lights, and a folded white towel lies at the left edge of the frame. The camera slowly pushes in toward the plate at a slight high angle and stops when the dish fills most of the frame. The spoon taps the plate once, a ventilation hood hums, and pans sizzle faintly in the background. Photorealistic, clean high-key lighting, rich food colors. The shot has no cuts, no on-screen text, no speech and no music.",
+      "seed": 11,
+      "requires_motion": true,
+      "requires_sound": false,
+      "asset": "chef-plating.mp4",
+      "sha256": "1e0f75e940587a768c2ea12b2b1bab0da19768d5d35750e65d8e29a513e2863f",
+      "bytes": 4863333,
+      "receipt_sha256": "b111ce3938d89e2aeedd8676edf6215e077d21e1f0a343a9e217c74493e1a538",
+      "plan_sha256": "87d8a2c9e3111ebbe404a7310c10dfcc66a9f145176fe0d91229653733e98005"
+    },
+    {
+      "case_id": "horse-meadow",
+      "prompt": "A single continuous wide shot of a chestnut horse with a white blaze galloping freely across a green meadow at golden hour. The horse enters from the left side of the frame with its mane and tail streaming behind it, and runs toward the right past a weathered wooden fence that stretches along the middle distance. Clumps of dirt and grass fly from its hooves, and tiny insects glow in the low sunlight above the grass. Rolling hills and a line of tall poplar trees fill the background under a pale orange sky. The camera pans smoothly from left to right to keep the horse near the center of the frame. Hooves pound the ground in a fast rhythm, the horse snorts twice, and the wind rushes through the grass. Photorealistic, warm backlight with a soft glow around the horse, cinematic wide framing. The shot has no cuts, no on-screen text, no speech and no music.",
+      "seed": 23,
+      "requires_motion": true,
+      "requires_sound": false,
+      "asset": "horse-meadow.mp4",
+      "sha256": "be793f00e672ab094160a40884de8e0c776a9a693f945e66b5460b2f3eec4a96",
+      "bytes": 5800819,
+      "receipt_sha256": "82a843115cc643f23907daaf702bf96fbd198d885e54bdce16794078c0346a96",
+      "plan_sha256": "87d8a2c9e3111ebbe404a7310c10dfcc66a9f145176fe0d91229653733e98005"
+    },
+    {
+      "case_id": "kitchen-dialogue",
+      "prompt": "A single continuous medium close-up of a woman in her thirties sitting at a small kitchen table in the evening, working on a laptop. She has shoulder-length curly black hair, round glasses and a mustard-yellow cardigan. She frowns at the screen, presses one key, then leans back, smiles with relief, looks at the camera and says clearly in English, \"It finally works.\" Behind her, a pendant lamp hangs over the table, and a window shows a dark blue evening sky. A half-full glass of water and a stack of papers sit beside the laptop. The camera is fixed at eye level across the table and does not move. Her voice is clear and close, the laptop key clicks once, and a refrigerator hums softly in the background. Photorealistic, warm tungsten indoor lighting, natural skin tones, lip movement that matches the words. The shot has no cuts, no on-screen text, no subtitles and no music.",
+      "seed": 29,
+      "requires_motion": true,
+      "requires_sound": false,
+      "asset": "kitchen-dialogue.mp4",
+      "sha256": "dc8ce63ecf3c5e1b40b2b102e2548468242560e1ee2bfb1d4a58c2f048b9627f",
+      "bytes": 4629085,
+      "receipt_sha256": "4febcbb5dea742879a985af872974c7aa0e55a64b1bf0b9c8be082b9737f784c",
+      "plan_sha256": "87d8a2c9e3111ebbe404a7310c10dfcc66a9f145176fe0d91229653733e98005"
+    },
+    {
+      "case_id": "robot-plant",
+      "prompt": "A single continuous shot in a stylized 3D animated style with soft, rounded shapes. A small white robot with a round head, two large glowing blue eyes and short stubby arms stands on a sunny wooden windowsill next to a terracotta pot with a small green sprout. The robot tilts a tiny red watering can, a thin stream of water falls onto the soil, and the sprout unfurls one new leaf. The robot's eyes curve into happy arcs, and it bobs up and down twice. Outside the window, blurred green trees and a bright blue sky fill the background, and a sheer curtain on the left sways in a light breeze. The camera slowly orbits a short distance around the robot from left to right. Water trickles into the soil, the robot gives two cheerful electronic beeps, and its small motors whir. Bright, saturated colors, soft global illumination, a clean animated-film look. The shot has no cuts, no on-screen text, no speech and no music.",
+      "seed": 47,
+      "requires_motion": true,
+      "requires_sound": false,
+      "asset": "robot-plant.mp4",
+      "sha256": "5c42cfa3ce11ef71034bd7192e8269c2d91a7281d4ca265b3dcd22f3ffad1d6e",
+      "bytes": 3415475,
+      "receipt_sha256": "409ca01d37afdd2351cf552a865be922778048bee67e94f385361df3aad7257f",
+      "plan_sha256": "87d8a2c9e3111ebbe404a7310c10dfcc66a9f145176fe0d91229653733e98005"
+    },
+    {
+      "case_id": "ink-water",
+      "prompt": "A single continuous macro shot of a clear glass tank of still water against a plain white background. Three drops of ink fall into the water one after another from just above the top of the frame: first deep blue, then magenta, then gold. Each drop plunges downward, blooms into curling clouds and thin tendrils, and the three colors slowly swirl into one another as they sink toward the bottom of the tank. Tiny air bubbles cling to the inside of the glass on the right. The lighting is bright and even from behind the tank, so the colors glow against the white. The camera is locked off very close to the glass and does not move. Each drop lands with a soft plink, and the water gives a faint, low bubbling sound. Photorealistic, extremely sharp macro detail, high-key lighting, vivid ink colors. The shot has no cuts, no on-screen text, no speech and no music.",
+      "seed": 83,
+      "requires_motion": true,
+      "requires_sound": false,
+      "asset": "ink-water.mp4",
+      "sha256": "37847c92ec60f02edbf21d47965e33e84932ee91a1bd9333ead31c3eb45c6daf",
+      "bytes": 4552682,
+      "receipt_sha256": "70403d0e42659e8ee574272909bd8d51eff479f6637b7ada70adbadce5d9732b",
+      "plan_sha256": "87d8a2c9e3111ebbe404a7310c10dfcc66a9f145176fe0d91229653733e98005"
+    }
+  ]
+}
