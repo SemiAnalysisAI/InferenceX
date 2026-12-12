@@ -14394,3 +14394,13 @@
     - "Precision: MXFP4 expert weights with MXFP8 activations (MegaMoE fp8xfp4), FP8 KV on global-attention layers with sliding-window layers kept BF16 (--kv-cache-dtype-skip-layers sliding_window), FlashInfer attention with Q quantization disabled (disable_flashinfer_q_quantization), balanced decode, batch-sharded sampling, prefix caching, 1,048,576-token context, 8192 batched tokens, GPU memory utilization 0.9 to leave room for the FP8-KV prefill dequant buffer."
     - "Draft data type: the Amazon-FMR/Ergo-dspark draft (revision dd6ea892) runs as shipped in BF16 with eight-token DSpark, probabilistic drafting and block verification, in a dedicated draft KV pool at the image's default draft KV dtype; throughput runs use the ergo golden AL curve from #5344."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5553
+
+- config-keys:
+    - ergo-fp4-h100-vllm-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Add Amazon Ergo AgentX on two 8×80 GB H100 nodes. One TP16/EP16 vLLM worker serves the native MXFP4 checkpoint with Marlin W4A16 and MXFP8-rounded expert activations. Test concurrency 1, 4, 8 and 16 with max-num-seqs at twice concurrency."
+    - "Use FlashInfer with BF16 queries, FP8 global KV and BF16 sliding-window KV, a 1,048,576-token context and an 8192-token batch cap. The image is vllm/vllm-openai:amazon-fmr-ergo@sha256:ce9a16ef7397842efaaaed5eaf41ac81a8c7eda3514bee23ebd9f8ffbe36b40b."
+    - "The native BF16 Amazon-FMR/Ergo-dspark draft (revision dd6ea892) uses eight draft tokens, probabilistic drafting and block verification with a separate draft KV pool at the image default. Throughput uses the Ergo golden acceptance curve from #5344."
+    - "Request 64 logical CPUs per node for the eight GPU workers and colocated services."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5581
