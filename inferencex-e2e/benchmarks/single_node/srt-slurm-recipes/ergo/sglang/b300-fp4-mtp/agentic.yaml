@@ -1,0 +1,131 @@
+base:
+  schema: 2
+  name: ergo-fp4-b300-sglang-agentic
+  resources:
+    gpu_type: b300
+    gpus_per_node: 8
+  frontend:
+    type: sglang
+    enable_multiple_frontends: false
+  observability:
+    enabled: false
+    tachometer:
+      enabled: false
+  engine: sglang
+  # Applies the unmerged SGLang KV-dtype and BF16-query changes to the pinned nightly.
+  setup_script: sglang-ergo-kv-skip-layers-bf16-query.sh
+  # The first run downloads the 626 GB MXFP4 checkpoint from the Hub.
+  health_check:
+    interval_seconds: 10
+    max_attempts: 720
+  roles:
+    agg:
+      nodes: 1
+      args:
+        served-model-name: Amazon-FMR/Ergo
+        tensor-parallel-size: 8
+        expert-parallel-size: 8
+        moe-runner-backend: deep_gemm
+        moe-a2a-backend: deepep_v2
+        enable-shared-experts-attn-tp: true
+        enable-fp32-lm-head: true
+        # trtllm-gen has BF16-query / FP8-KV kernels for decode only, so prefill runs on
+        # FlashInfer, which never quantizes the query.
+        prefill-attention-backend: flashinfer
+        decode-attention-backend: trtllm_mha
+        # FP8 KV on the 16 global layers; the precision policy keeps sliding-window KV BF16.
+        kv-cache-dtype: fp8_e4m3
+        kv-cache-dtype-skip-layers: sliding_window
+        # The Ergo precision policy does not allow FP8 query quantization.
+        disable-kv-cache-fp8-query: true
+        swa-full-tokens-ratio: 0.03
+        mem-fraction-static: 0.85
+        speculative-algorithm: DSPARK
+        speculative-draft-model-path: Amazon-FMR/Ergo-dspark
+        speculative-draft-model-revision: dd6ea892381880c614a3b6167efb37ebd6dc781f
+        speculative-dspark-block-size: 8
+        # 2x the largest CONC this base serves (c32), for AgentX subagent fan-out.
+        max-running-requests: 64
+        # Draft passes under long-context load outlast the 1800 s default watchdog.
+        watchdog-timeout: 3600
+        enable-metrics: true
+      env:
+        PYTHONNOUSERSITE: '1'
+        PYTHONUNBUFFERED: '1'
+        # Outlast AIPerf's pooled connections past Uvicorn's keep-alive.
+        SGLANG_TIMEOUT_KEEP_ALIVE: '900'
+        SGLANG_TOOL_STRICT_LEVEL: '1'
+        SGLANG_DEEPEP_V2_NUM_MAX_DISPATCH_TOKENS_PER_RANK: '2048'
+        # B300 is EFA: without the bundled OFI plugin NCCL picks the node's two
+        # ConnectX ports and DeepEP v2 fails to set up GIN.
+        NCCL_NET_PLUGIN: ofi
+        NCCL_TUNER_PLUGIN: ofi
+  benchmark:
+    env:
+      # Warmup can leave bytes unacknowledged past AIPerf's 30 s default.
+      AIPERF_HTTP_TCP_USER_TIMEOUT: '900000'
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
+
+override_tp8_c1:
+  benchmark:
+    env:
+      CONC: '1'
+
+override_tp8_c4:
+  benchmark:
+    env:
+      CONC: '4'
+
+override_tp8_c8:
+  benchmark:
+    env:
+      CONC: '8'
+
+override_tp8_c16:
+  benchmark:
+    env:
+      CONC: '16'
+
+override_tp8_c32:
+  benchmark:
+    env:
+      CONC: '32'
+
+override_tp8_c64:
+  roles:
+    agg:
+      args:
+        max-running-requests: 128
+        # Headroom = ~0.25 GiB of CUDA graphs per running request + ~25 GiB for prefill.
+        mem-fraction-static: 0.78
+  benchmark:
+    env:
+      CONC: '64'
+
+override_tp8_c128:
+  roles:
+    agg:
+      args:
+        max-running-requests: 256
+        # Headroom = ~0.25 GiB of CUDA graphs per running request + ~25 GiB for prefill.
+        mem-fraction-static: 0.65
+      env:
+        # DeepEP v2 sizes the decode graph at max-running-requests x 9 tokens (8 DSpark drafts + 1).
+        SGLANG_DEEPEP_V2_NUM_MAX_DISPATCH_TOKENS_PER_RANK: '2304'
+  benchmark:
+    env:
+      CONC: '128'
+
+override_tp8_c256:
+  roles:
+    agg:
+      args:
+        max-running-requests: 512
+        # Headroom = ~0.25 GiB of CUDA graphs per running request + ~25 GiB for prefill.
+        mem-fraction-static: 0.42
+      env:
+        # DeepEP v2 sizes the decode graph at max-running-requests x 9 tokens (8 DSpark drafts + 1).
+        SGLANG_DEEPEP_V2_NUM_MAX_DISPATCH_TOKENS_PER_RANK: '4608'
+  benchmark:
+    env:
+      CONC: '256'
