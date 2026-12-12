@@ -68,6 +68,19 @@ jobs:
           uv sync --project inferencex-e2e --locked --all-extras --group test --no-editable
           echo "$GITHUB_WORKSPACE/inferencex-e2e/.venv/bin" >> "$GITHUB_PATH"
 
+      - name: Check that the srt-slurm pin only moves forward
+        if: matrix.check == 'Tests'
+        run: |
+          base=$(git rev-parse HEAD^1:inferencex-e2e/utils/srt-slurm)
+          head=$(git rev-parse HEAD:inferencex-e2e/utils/srt-slurm)
+          if [ "$base" != "$head" ]; then
+            git -C inferencex-e2e/utils/srt-slurm fetch --quiet origin "$base"
+            if ! git -C inferencex-e2e/utils/srt-slurm merge-base --is-ancestor "$base" "$head"; then
+              echo "::error file=inferencex-e2e/utils/srt-slurm::srt-slurm $head does not contain the base pin $base, so merging would drop upstream srt-slurm commits. A merge that staged a stale submodule checkout causes this; restore the pin with: git checkout origin/main -- inferencex-e2e/utils/srt-slurm"
+              exit 1
+            fi
+          fi
+
       - name: Check CollectiveX coverage manifest
         if: matrix.check == 'Tests'
         run: |
