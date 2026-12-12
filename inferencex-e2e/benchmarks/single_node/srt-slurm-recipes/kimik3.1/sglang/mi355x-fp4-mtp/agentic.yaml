@@ -203,6 +203,8 @@ override_tp8_dcp8_c48:
         SGLANG_HICACHE_MAMBA_HOST_DTYPE: int8
         SGLANG_HICACHE_MAMBA_HOST_RATIO: '5.5'
         SGLANG_ROCM_RUNTIME_RESERVE_GB: '12'
+        # in-launch MoE sort off: with it on, a join into a >40-row decode replay can carry NaN into a request
+        SGLANG_AMD_MONO_K31_WIDE_LAUNCH_SORT: '0'
   benchmark:
     env:
       CONC: '48'
@@ -240,6 +242,8 @@ override_tp8_dcp8_c72:
         SGLANG_HICACHE_MAMBA_HOST_DTYPE: int8
         SGLANG_HICACHE_MAMBA_HOST_RATIO: '5.5'
         SGLANG_ROCM_RUNTIME_RESERVE_GB: '12'
+        # in-launch MoE sort off: with it on, a join into a >40-row decode replay can carry NaN into a request
+        SGLANG_AMD_MONO_K31_WIDE_LAUNCH_SORT: '0'
   benchmark:
     env:
       CONC: '72'
@@ -277,6 +281,8 @@ override_tp8_dcp8_c88:
         SGLANG_HICACHE_MAMBA_HOST_DTYPE: int8
         SGLANG_HICACHE_MAMBA_HOST_RATIO: '5.5'
         SGLANG_ROCM_RUNTIME_RESERVE_GB: '12'
+        # in-launch MoE sort off: with it on, a join into a >40-row decode replay can carry NaN into a request
+        SGLANG_AMD_MONO_K31_WIDE_LAUNCH_SORT: '0'
   benchmark:
     env:
       CONC: '88'
@@ -304,12 +310,12 @@ override_tp8_dcp8_c96:
         schedule-conservativeness: 0.35
         min-free-slots-delay: 1
         # Peak throughput Pareto point: 27,390.4 tot/GPU @ 27.93 InfX P90 (32.88 P50).
-        # Next sweep candidate: speculative-num-draft-tokens: 6, prefill-decode-interval: 16, min-bs: 56.
+        # min-bs 56: at 44 the deferred-prefill join into a >40-row decode replay can carry NaN into a request
         max-running-requests: 64
         cuda-graph-bs-decode: [1, 2, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48, 52, 56, 60, 64]
         cuda-graph-backend-prefill: disabled
         prefill-decode-interval: 20
-        prefill-decode-interval-min-bs: 44
+        prefill-decode-interval-min-bs: 56
         speculative-num-draft-tokens: 4
       env:
         SGLANG_HICACHE_MAMBA_HOST_DTYPE: int8
