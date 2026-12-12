@@ -832,6 +832,8 @@ clusters:
       exclusive: true
       gres: "gpu:{gpus}"
       cpus-per-task: 128
+      # Pyxis cannot create /run/enroot on g14 (Slurm job 57124).
+      exclude: [mia1-p01-g14]
       srun-args: [--container-remap-root, --container-writable]
       volumes:
         hf-hub-cache: {path: /var/lib/hf-hub-cache, visibility: node-local}
