@@ -14349,6 +14349,13 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5518
 
 - config-keys:
+    - glm5.2-fp4-b300-dynamo-sglang-agentic-agg-tp4
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the SGLang image to nightly-dev-cu13-20261211-285fab5a with Dynamo 1.9.0.dev20261211 and renamed flags."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5566
+
+- config-keys:
     - qwen3.8next-fp4-b300-sglang-agentic-mtp
   scenario-type:
     - agentic-coding
