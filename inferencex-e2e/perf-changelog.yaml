@@ -14318,6 +14318,51 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5543
 
 - config-keys:
+    - ergo-fp4-b200-vllm-agentic-dspark
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add Amazon Ergo (Amazon-FMR/Ergo, native MXFP4 routed experts) on B200 vLLM AgentX, carrying the vLLM recipe's b300_tp8 preset to B200 (the recipe has no B200 preset; its GB200 presets run the same DeepGEMM MegaMoE built for SM100) with the Rust frontend, on vllm/vllm-openai:amazon-fmr-ergo (sha256:ce9a16ef7397842efaaaed5eaf41ac81a8c7eda3514bee23ebd9f8ffbe36b40b): TP8/EP8 with DeepGEMM MegaMoE at concurrency 1, 4, 8, 16, 32, 64 and 128, with max-num-seqs at 2x concurrency (minimum 64) for subagent fan-out."
+    - "Every point: FP8 KV on global-attention layers with sliding-window layers kept BF16 (--kv-cache-dtype-skip-layers sliding_window), FlashInfer attention with Q quantization disabled (disable_flashinfer_q_quantization), prefix caching, 1,048,576-token context, 8192 batched tokens."
+    - "Draft data type: the Amazon-FMR/Ergo-dspark draft (revision dd6ea892) runs as shipped in BF16 with eight-token DSpark, probabilistic drafting and block verification, in a dedicated draft KV pool at the image's default draft KV dtype; throughput runs use the ergo golden AL curve from #5344."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5554
+
+- config-keys:
+    - glm5.3flash-fp8-h100-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Update SGLang image from v1.0.0-cu130 to nightly-dev-cu13-20261210-3079fec2."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5508
+
+- config-keys:
+    - qwen3.8next-fp8-h200-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the SGLang image from v1.0.0-cu130 to nightly-dev-cu13-20261210-3079fec2."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5509
+
+- config-keys:
+    - dsv41flash-fp4-h200-vllm-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the vLLM image to the 2026-12-09 rebuild of vllm/vllm-openai:v0.35.0 (digest 626d4b152473)."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5518
+
+- config-keys:
+    - glm5.2-fp4-b300-dynamo-sglang-agentic-agg-tp4
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the SGLang image to nightly-dev-cu13-20261211-285fab5a with Dynamo 1.9.0.dev20261211 and renamed flags."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5566
+
+- config-keys:
+    - dsv41flash-fp4-gb200-sglang-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the SGLang image from nightly-dev-cu13-20261027-5884e4fe to nightly-dev-cu13-20261114-8c7ec052."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5492
+
+- config-keys:
     - musespark-fp4-h200-sglang-agentic-dflash
   scenario-type: [agentic-coding]
   description:
