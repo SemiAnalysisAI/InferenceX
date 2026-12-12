@@ -5779,7 +5779,7 @@ dsv41flash-fp4-gb200-dynamo-sglang-agentic-dspark-disagg-hicache:
           dp-attn: true
       - spec-decoding: mtp
         conc-list: [4992]
-        srt-recipe: disagg-hicache-variants.yaml:override_4p1d_dep4_dep16_b72_c4992
+        srt-recipe: disagg-hicache-variants.yaml:override_4p1d_dep4_dep16_b80_c4992
         kv-offloading: dram
         kv-offload-backend: { name: hicache }
         prefill:
@@ -5796,7 +5796,7 @@ dsv41flash-fp4-gb200-dynamo-sglang-agentic-dspark-disagg-hicache:
           dp-attn: true
       - spec-decoding: mtp
         conc-list: [6720]
-        srt-recipe: disagg-hicache-variants.yaml:override_5p1d_dep4_dep16_b144_c6720
+        srt-recipe: disagg-hicache-variants.yaml:override_5p1d_dep4_dep16_b128_c6720
         kv-offloading: dram
         kv-offload-backend: { name: hicache }
         prefill:

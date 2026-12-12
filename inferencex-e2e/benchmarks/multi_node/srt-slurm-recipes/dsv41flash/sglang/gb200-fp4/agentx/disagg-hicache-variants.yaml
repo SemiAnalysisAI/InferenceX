@@ -262,37 +262,46 @@ override_3p1d_dep4_dep16_b48_c3456:
       # HiCache host pools of all prefill ranks: 12 x 95 GB.
       KV_OFFLOAD_DRAM_SIZE: '1140GB'
 
-override_4p1d_dep4_dep16_b72_c4992:
-  name: dsv41flash-fp4-gb200-dynamo-sglang-agentx-disagg-hicache-4p1d-dep4-dep16-b72-c4992
+override_4p1d_dep4_dep16_b80_c4992:
+  name: dsv41flash-fp4-gb200-dynamo-sglang-agentx-disagg-hicache-4p1d-dep4-dep16-b80-c4992
   roles:
     prefill:
       nodes: 4
       args:
         engram-config: '{"placement":"cpu","replication":"group_shards","group_size":16,"group_store":"/logs/engram-group-store"}'
+        # The DSpark block matches the decode's; acceptance is gated on the block-4 golden.
+        speculative-dspark-block-size: 4
     decode:
       args:
-        max-running-requests: 1152
-        cuda-graph-max-bs-decode: 72
+        # A large decode batch is bound by the tokens it verifies per step (block + 1 per
+        # request); a block of 4 accepts more tokens per verified token than 5.
+        speculative-dspark-block-size: 4
+        mem-fraction-static: 0.78
+        max-running-requests: 1280
+        cuda-graph-max-bs-decode: 80
   benchmark:
     env:
       # HiCache host pools of all prefill ranks: 16 x 95 GB.
       KV_OFFLOAD_DRAM_SIZE: '1520GB'
 
-override_5p1d_dep4_dep16_b144_c6720:
-  name: dsv41flash-fp4-gb200-dynamo-sglang-agentx-disagg-hicache-5p1d-dep4-dep16-b144-c6720
+override_5p1d_dep4_dep16_b128_c6720:
+  name: dsv41flash-fp4-gb200-dynamo-sglang-agentx-disagg-hicache-5p1d-dep4-dep16-b128-c6720
   roles:
     prefill:
       nodes: 5
       args:
         engram-config: '{"placement":"cpu","replication":"group_shards","group_size":20,"group_store":"/logs/engram-group-store"}'
+        speculative-dspark-block-size: 3
     decode:
       args:
         # At 96 slots per rank every decode rank ran full, with its KV pool at 100% and
-        # requests queued; 0.78 grows the pool about half for 144 slots and keeps about
-        # 27 GB per GPU outside it for EPLB rebalances.
+        # requests queued; 0.78 grows the pool about half and keeps about 27 GB per GPU
+        # outside it for EPLB rebalances. A block of 3 keeps the tokens verified per step
+        # (128 x 4) below the 96 x 6 of block 5, so the larger batch keeps its step time.
+        speculative-dspark-block-size: 3
         mem-fraction-static: 0.78
-        max-running-requests: 2304
-        cuda-graph-max-bs-decode: 144
+        max-running-requests: 2048
+        cuda-graph-max-bs-decode: 128
   benchmark:
     env:
       # HiCache host pools of all prefill ranks: 20 x 95 GB.
