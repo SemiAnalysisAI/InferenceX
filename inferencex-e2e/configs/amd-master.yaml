@@ -789,7 +789,7 @@ glm5.2-fp8-mi355x-sglang-agentic-mtp:
 # depth per point (K3 for C1/C2 and C48, K5 for C4/C8, K4 for C10-C40). The TP8
 # arm stays GPU-resident with no KV offload.
 glm5.2-fp4-mi355x-atom-agentic-mtp:
-  image: rocm/atom-dev:nightly_202610181506
+  image: rocm/atom-dev:nightly_202612121521@sha256:0141a848f3118f6d2ac4d97efdc70f52016dbdfe7eeb329d3aa7e78a0bbcb16e
   model: amd/GLM-5.2-MXFP4
   model-prefix: glm5.2
   runner: cluster:mi355x-amds
@@ -810,7 +810,7 @@ glm5.2-fp4-mi355x-atom-agentic-mtp:
 # override_tp4_c2 sets ATOM_MONO_ENABLE=1. The changelog entry is evals-only;
 # throughput stays on glm5.2-fp4-mi355x-atom-agentic-mtp.
 glm5.2-fp4-mi355x-atom-agentic-mtp-mono:
-  image: rocm/atom-dev:nightly_202610181506
+  image: rocm/atom-dev:nightly_202612121521@sha256:0141a848f3118f6d2ac4d97efdc70f52016dbdfe7eeb329d3aa7e78a0bbcb16e
   model: amd/GLM-5.2-MXFP4
   model-prefix: glm5.2
   runner: cluster:mi355x-amds
@@ -824,7 +824,7 @@ glm5.2-fp4-mi355x-atom-agentic-mtp-mono:
       - { gpus-per-worker: 4, tp: 4, kv-offloading: none, conc-list: [1, 2], spec-decoding: mtp, srt-recipe: 'agentic.yaml:override_tp4_*' }
 
 glm5.2-fp4-mi355x-atom-disagg-agentic-mtp:
-  image: rocm/atom-dev:nightly_202611171508@sha256:ea74fa0b05d8c7a062ae235b901cb2b1bc0c169b0a5edd7ca07bfa3b967ca462
+  image: rocm/atom-dev:nightly_202612121521@sha256:0141a848f3118f6d2ac4d97efdc70f52016dbdfe7eeb329d3aa7e78a0bbcb16e
   model: amd/GLM-5.2-MXFP4
   model-prefix: glm5.2
   runner: cluster:mi355x-amds
@@ -862,7 +862,7 @@ glm5.2-fp4-mi355x-atom-disagg-agentic-mtp:
         decode: { num-worker: 3, gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false }
 
 glm5.2-fp4-mi355x-atom-disagg-agentic-mtp-agg:
-  image: rocm/atom-dev:nightly_202611171508@sha256:ea74fa0b05d8c7a062ae235b901cb2b1bc0c169b0a5edd7ca07bfa3b967ca462
+  image: rocm/atom-dev:nightly_202612121521@sha256:0141a848f3118f6d2ac4d97efdc70f52016dbdfe7eeb329d3aa7e78a0bbcb16e
   model: amd/GLM-5.2-MXFP4
   model-prefix: glm5.2
   runner: cluster:mi355x-amds
