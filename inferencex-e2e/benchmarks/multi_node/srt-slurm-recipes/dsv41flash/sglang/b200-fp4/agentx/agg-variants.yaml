@@ -118,18 +118,16 @@ override_tp4_c1:
         max-running-requests: 1
         swa-prefix-tails: 128
 
-# These points admit fewer requests than the benchmark's concurrency: the rest wait in
-# the scheduler queue, so each decode step runs a small batch at a higher token rate,
-# and the wait shows up in TTFT. swa-prefix-tails still follows the concurrency so idle
-# conversations keep their prefixes.
 override_tp4_c10_run2:
   name: dsv41flash-fp4-b200-dynamo-sglang-agentx-agg-tp4-c10-run2
   roles:
     agg:
       args:
         chunked-prefill-size: 8192
+        # Below the concurrency: queued turns wait in TTFT while decode runs a smaller batch.
         max-running-requests: 2
         cuda-graph-max-bs-decode: 2
+        # Sized for the concurrency so queued conversations keep their prefixes.
         swa-prefix-tails: 640
         prefill-decode-interval: 16
         schedule-policy: shortest-prefill-first
@@ -158,12 +156,6 @@ override_tp4_c24_run4:
         prefill-decode-interval: 16
         schedule-policy: shortest-prefill-first
 
-# One DEP8 worker on a node. Each rank holds an eighth of the Engram tables in HBM
-# (peer_read, about 23.6 GiB), so host memory carries only the HiCache tier, the size of
-# the device pool (about 66 GiB a rank). max-running-requests and swa-prefix-tails are
-# split across the attention-DP ranks. The prefill-decode interval is synchronized across
-# the ranks: all of them prefill on the same step and decode in between. At c224 every
-# conversation is admitted and prefill waits 64 decode steps.
 override_dep8_c224_pdi64:
   name: dsv41flash-fp4-b200-dynamo-sglang-agentx-agg-dep8-c224-pdi64
   roles:
@@ -183,18 +175,22 @@ override_dep8_c224_pdi64:
         moe-a2a-backend: megamoe
         dsv4-attn-backend: flashmla_mega
         cuda-graph-backend-prefill: disabled
+        # Each rank holds an eighth of the Engram tables in HBM (about 23.6 GiB).
         engram-config: '{"lookup":"peer_read"}'
         mem-fraction-static: 0.78
         enable-encoder-swa-bounded-replay: true
         enable-hierarchical-cache: true
+        # Host tier the size of the device pool, about 66 GiB a rank.
         hicache-ratio: 1.0
         hicache-mem-layout: page_first_direct
         hicache-io-backend: direct
         hicache-write-policy: write_back
         # Node totals: 8192-token chunks on each rank.
         chunked-prefill-size: 65536
+        # All attention-DP ranks prefill on the same step, so every pause stalls all decode.
         prefill-decode-interval: 64
         schedule-policy: shortest-prefill-first
+        # Node totals, split across the 8 attention-DP ranks, as is swa-prefix-tails.
         max-running-requests: 224
         cuda-graph-max-bs-decode: 32
         swa-prefix-tails: 1792
@@ -204,9 +200,6 @@ override_dep8_c224_pdi64:
       # A host tier of about 66 GiB on each of the 8 ranks.
       KV_OFFLOAD_DRAM_SIZE: '528GiB'
 
-# c384 and c512 cap the running requests at 16 and 24 a rank. Prefill waits 64 decode
-# steps at c384 and 32 at c512, where more conversations a rank leave more new tokens
-# to prefill and a longer wait would leave prefill behind.
 override_dep8_c384_run128_pdi64:
   name: dsv41flash-fp4-b200-dynamo-sglang-agentx-agg-dep8-c384-run128-pdi64
   roles:
@@ -230,6 +223,7 @@ override_dep8_c512_run192_pdi32:
       env: *dep_env
       args:
         <<: *dep8_args
+        # At 64 conversations a rank, a 64-step wait leaves prefill behind and costs throughput.
         prefill-decode-interval: 32
         max-running-requests: 192
         cuda-graph-max-bs-decode: 24
