@@ -34,6 +34,7 @@ from infx.launch.backends.base import (
 )
 from infx.launch.backends.slurm import cli
 from infx.launch.backends.slurm.squash import (
+    ImageError,
     ensure_image,
     registry_reference,
     reuse_or_registry,
@@ -279,8 +280,12 @@ class SlurmBackend(Backend):
         allocation: images on node-local storage are handed to Pyxis by registry
         reference. Images are imported first only where ``squash.single-node-import``
         (single-node jobs) or ``squash.multi-node-import`` (multi-node jobs) says so;
-        otherwise a valid squash is reused or Pyxis imports the image in the job. An
-        ``unchecked`` image is handed over as its squash path, untouched.
+        otherwise a valid squash is reused or Pyxis imports the image in the job. The GPU
+        exporter is always imported first: every job starts the same small image, and an
+        in-job pull that fails, such as a rate-limited one, leaves the job without GPU
+        power. A failed exporter import falls back to that in-job pull: at worst the job
+        loses its power, and points that require power fail on that. An ``unchecked`` image
+        is handed over as its squash path, untouched.
         """
         squash = self.settings.squash
         if squash is None:
@@ -288,11 +293,20 @@ class SlurmBackend(Backend):
         policy = squash.helper_policy(helper) if helper else squash.policy(framework, model_prefix)
         if policy.import_mode == "unchecked":
             return Image(image, str(squash_path(image, policy)))
-        if not (squash.single_node_import if single_node else squash.multi_node_import):
+        imports_first = helper == "dcgm-exporter" or (
+            squash.single_node_import if single_node else squash.multi_node_import
+        )
+        if not imports_first:
             return Image(image, reuse_or_registry(image, policy))
         if policy.visibility == "node-local":
             return Image(image, registry_reference(image))
-        return Image(image, self._ensure(image, policy))
+        try:
+            return Image(image, self._ensure(image, policy))
+        except ImageError as error:
+            if helper != "dcgm-exporter":
+                raise
+            print(f"WARNING: {error}; the job pulls {image} itself", file=sys.stderr, flush=True)
+            return Image(image, reuse_or_registry(image, policy))
 
     def image_provenance(self, image: Image) -> str:
         """What exactly jobs started from ``image`` run, for audit records.

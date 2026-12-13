@@ -15,13 +15,13 @@ from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from infx.results.agentic.request_metrics import extract_per_record_ints
+from infx.results.agentic.request_metrics import compute_cache_stats, extract_per_record_ints
 from infx.results.power import (
     ALL_POWER_METRIC_KEYS as _ALL_POWER_METRIC_KEYS,
     POWER_METRIC_SCHEMA_VERSION,
     with_power_metrics,
 )
-from infx.results.power.audit import audit_summary
+from infx.results.power.audit import audit_summary, power_missing
 from infx.results.power.common import _write_json_atomic
 from infx.results.power.multinode import WINDOWS_DIRNAME, run as run_multinode_power
 
@@ -31,6 +31,7 @@ _UTC_OFFSET_RE = re.compile(r"^([+-])(\d{2}):?(\d{2})$")
 _COMMIT_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 _MULTINODE_WINDOW_STEM_RE = re.compile(r"^agentic_power_concurrency_([1-9][0-9]*)$")
 _WINDOW_DIR_ENV = "SRT_MEASUREMENT_WINDOW_DIR"
+_PROMPT_COUNTER_TOLERANCE = 0.01
 
 
 def _captured_timezone(result_dir: Path) -> tuple[timezone | None, str | None]:
@@ -127,6 +128,12 @@ def build_power_window(
         or sum(output_tokens) <= 0
     ):
         return None, ["incomplete_token_accounting"]
+    # AIPerf's name for usage.prompt_tokens_details.cached_tokens, sent only by some engines.
+    cached_tokens = extract_per_record_ints(records, "usage_prompt_cache_read_tokens")
+    cached_counted = len(cached_tokens) == completed and _measures_prefix_hits(
+        sum(cached_tokens) / sum(input_tokens),
+        compute_cache_stats(aggregate)[0]["theoretical_cache_hit_rate"],
+    )
 
     return (
         {
@@ -136,9 +143,71 @@ def build_power_window(
             "completed": completed,
             "total_input_tokens": sum(input_tokens),
             "total_output_tokens": sum(output_tokens),
+            "input_lens": input_tokens,
+            "output_lens": output_tokens,
+            **({"cached_lens": cached_tokens} if cached_counted else {}),
         },
         [],
     )
+
+
+def _share(value: Any) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool) and 0 <= value <= 1
+
+
+def _positive(value: Any) -> bool:
+    """A finite number above 0; an int too large for a float is not finite."""
+    if not isinstance(value, int | float) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value) and value > 0
+    except OverflowError:
+        return False
+
+
+def _mapping(value: Any) -> Mapping[str, Any]:
+    return value if isinstance(value, Mapping) else {}
+
+
+def _measures_prefix_hits(share: float, theoretical: Any) -> bool:
+    """Whether an engine's cached share of prompt tokens can be a prefix-hit measurement.
+
+    It is at most the trace's theoretical rate, and above 0 when the trace has reuse: an engine
+    that exports no hit counter reports 0, which measures nothing.
+    """
+    return _share(theoretical) and not (share == 0 and theoretical > 0) and share <= theoretical
+
+
+def _trusted_cached_share(aggregate: Mapping[str, Any]) -> float | None:
+    """The engine's cached share of prompt tokens, or None when its counters cannot be trusted.
+
+    Same gate as InferenceX-app's measured share for J per active token: an aggregated row, an
+    engine prompt total within 1% of the client's, and a rate at most the trace's theoretical rate.
+    """
+    if aggregate.get("disagg") is not False:
+        return None
+    server = _mapping(aggregate.get("server_metrics"))
+    cache = _mapping(server.get("cache"))
+    request_metrics = _mapping(aggregate.get("request_metrics"))
+    theoretical = _mapping(request_metrics.get("cache")).get("theoretical_cache_hit_rate")
+    gpu, cpu = cache.get("gpu_cache_hit_rate"), cache.get("cpu_cache_hit_rate")
+    if not _share(theoretical) or not _share(gpu) or not (cpu is None or _share(cpu)):
+        return None
+    share = gpu + (cpu or 0.0)
+    if not _measures_prefix_hits(share, theoretical):
+        return None
+    engine_prompt = _mapping(server.get("tokens")).get("prompt_total")
+    mean_input = _mapping(_mapping(request_metrics.get("tokens")).get("input")).get("mean")
+    requests = aggregate.get("num_requests_successful")
+    if not (_positive(engine_prompt) and _positive(mean_input) and _positive(requests)):
+        return None
+    client_prompt = mean_input * requests
+    # Finite counters can still overflow to inf or underflow to 0 here; neither is a count.
+    if not _positive(client_prompt):
+        return None
+    if abs(engine_prompt / client_prompt - 1) > _PROMPT_COUNTER_TOLERANCE:
+        return None
+    return share
 
 
 def _fail_multinode_adapter(message: str, *, fatal: bool) -> int:
@@ -442,6 +511,7 @@ def run_native_agentic_power(
             validation_result=validation_result,
             require_power=require_power,
             expected_cpu=expected_cpu,
+            cached_share=_trusted_cached_share(aggregate),
         )
     if audit_source is not None:
         try:
@@ -450,6 +520,8 @@ def run_native_agentic_power(
             if not isinstance(result, dict) or not isinstance(validation, dict):
                 raise ValueError("AgentX aggregate and validation must be JSON objects")
             result.update(audit_summary(validation, audit_source))
+            if missing := power_missing(result):
+                result["power_missing"] = missing
             _write_json_atomic(agg_result, result)
         except (OSError, ValueError, TypeError) as exc:
             print(f"[agentx_power] Audit summary unavailable: {exc}", file=sys.stderr)
