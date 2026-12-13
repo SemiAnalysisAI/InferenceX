@@ -126,8 +126,8 @@ A record beside the published integral, for checking it. It changes no key above
   - `counter_energy`: the metric read, its joules per unit, and `flagged_gpus`, the GPUs whose difference exceeds 2% either way. The flag is diagnostic only.
   - `per_gpu_device_state`, for each GPU over the window:
     - Driver and VBIOS version, and the configured and enforced power limit seen (NVIDIA only; the pinned AMD exporter serves none).
-    - Each throttle counter's raw increase with its `throttle_seconds` and `throttle_window_share`. DCGM counts violation time in ns; AMD counts residency in ticks of `gpu_violation_current_accumulated_counter`, so its share is the residency's rise over that counter's.
-    - `power_throttled` and `thermal_throttled`: true when a counter's share reaches `throttle_flag_share_at_least` (1%), `null` when it cannot be read or comes out above 100%.
+    - Each throttle counter's raw increase with its `throttle_seconds` and `throttle_window_share`. DCGM counts violation time in ns; AMD counts residency in ticks of `gpu_violation_current_accumulated_counter`, so its share is the residency's rise over that counter's. Each bound is interpolated between scrapes, so throttling within one exporter refresh of an edge can land on the wrong side of it.
+    - `power_throttled` and `thermal_throttled`: true when a counter's share reaches `throttle_flag_share_at_least` (1%) and false when it stays below, even if every reading was up to `COUNTER_REFRESH_SECONDS` (5 s, AMD's slowest exporter refresh) old. `null` when that staleness could put the share on either side, when no reading comes 5 s after the window, or when the share cannot be read or comes out above 100%.
 - A package without a readable file gets none of the four keys.
 
 ### Schema version

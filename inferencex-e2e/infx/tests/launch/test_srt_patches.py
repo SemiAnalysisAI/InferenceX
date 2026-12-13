@@ -93,24 +93,25 @@ def test_the_sidecar_reads_every_extra_metric_a_dcgm_or_custom_exporter_records(
         with (power_dir / layout["filename"]).open("w", newline="") as handle:
             rows = csv.writer(handle)
             rows.writerow([*layout["key_columns"], *metrics, *labels])
-            for second in range(4):
+            # Rows run past the window, as collection does, so stale readings can be bounded.
+            for second in range(16):
                 key = [layout["schema_version"], 1000.0 + second, second, "node-a", 0, "GPU-0"]
                 rows.writerow([*key, *[second * 1e9] * len(metrics), *["v1"] * len(labels)])
 
         record = gpu_device_record(
-            power_dir, {"start_time_unix": 1000.0, "end_time_unix": 1003.0}, {GPU: 1.0}
+            power_dir, {"start_time_unix": 1000.0, "end_time_unix": 1010.0}, {GPU: 1.0}
         )
 
         dcgm = kind == "dcgm"
-        # Every series rose 3e9 units over the window; DCGM counts energy in mJ, AMD in uJ.
-        assert record["per_gpu_counter_energy_j"] == {GPU: 3e6 if dcgm else 3e3}, kind
+        # Every series rose 1e10 units over the window; DCGM counts energy in mJ, AMD in uJ.
+        assert record["per_gpu_counter_energy_j"] == {GPU: 1e7 if dcgm else 1e4}, kind
         state = record["per_gpu_device_state"][GPU]
         assert (state["driver_version"], state["firmware_version"]) == ("v1", "v1"), kind
-        # DCGM's 3e9 ns span the 3 s window; AMD's residency rose as far as its tick counter.
+        # DCGM's 1e10 ns span the 10 s window; AMD's residency rose as far as its tick counter.
         assert (state["power_throttled"], state["thermal_throttled"]) == (True, True), kind
         limits = DCGM_LIMITS if dcgm else set()
         read = {record["counter_energy"]["metric"], *state["throttle_counter_increase"], *limits}
         assert read == set(metrics), kind
         if dcgm:
-            ramp = {"min": 0.0, "max": 3e9}
+            ramp = {"min": 0.0, "max": 1e10}
             assert state["configured_power_limit_w"] == state["enforced_power_limit_w"] == ramp

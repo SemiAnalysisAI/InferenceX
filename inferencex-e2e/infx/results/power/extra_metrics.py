@@ -13,6 +13,7 @@ keep the exporter's names, documented with their units at:
 
 from __future__ import annotations
 
+import bisect
 import csv
 import itertools
 import math
@@ -67,6 +68,10 @@ AMD_THROTTLE_TICKS = "gpu_violation_current_accumulated_counter"
 # less is assumed to move throughput or energy per token by about 1% at most, inside the 2%
 # the counter-energy flag tolerates.
 THROTTLE_FLAG_SHARE = 0.01
+# A counter reading can be as old as its exporter's refresh period. dcgm-exporter refreshes every
+# second here (`--collect-interval=1000`); AMD's device-metrics-exporter refreshes the violation
+# counters with its slow group, every `SlowPeriodSecs` (5) in runners/srt-slurm/exporters/amd-power.json.
+COUNTER_REFRESH_SECONDS = 5.0
 DRIVER_VERSION_LABELS = ("DCGM_FI_DRIVER_VERSION", "driver_version")
 FIRMWARE_VERSION_LABELS = ("DCGM_FI_DEV_VBIOS_VERSION", "vbios_version")
 # dcgm-exporter 4.5.2 writes this as the value of a label field the device does not report.
@@ -118,6 +123,35 @@ def _counter_increase(series: Series, start: float, end: float) -> float | None:
     return _finite(_interpolate_power(span, end) - _interpolate_power(span, start))
 
 
+def _increase_bounds(series: Series, start: float, end: float) -> tuple[float, float | None] | None:
+    """The least and the most the counter can have grown over the window, given stale readings.
+
+    A reading at or before a bound is the least the counter held there; the first reading at
+    least ``COUNTER_REFRESH_SECONDS`` after it is the most. The most is None without such a
+    reading after the end; both are None when the counter falls anywhere in between.
+    """
+    times = [timestamp for timestamp, _ in series]
+
+    def at_or_before(bound: float) -> int | None:
+        index = bisect.bisect_right(times, bound) - 1
+        return index if index >= 0 else None
+
+    def refreshed_after(bound: float) -> int | None:
+        index = bisect.bisect_left(times, bound + COUNTER_REFRESH_SECONDS)
+        return index if index < len(series) else None
+
+    first, last = at_or_before(start), at_or_before(end)
+    start_most, end_most = refreshed_after(start), refreshed_after(end)
+    if first is None or last is None:
+        return None
+    span = series[first : (len(series) if end_most is None else end_most + 1)]
+    if any(later < earlier for (_, earlier), (_, later) in itertools.pairwise(span)):
+        return None
+    least = 0.0 if start_most is None else max(0.0, series[last][1] - series[start_most][1])
+    most = None if end_most is None else series[end_most][1] - series[first][1]
+    return least, most
+
+
 def _throttle_time(
     metric: str, increase: float | None, window_s: float, ticks: float | None
 ) -> tuple[float | None, float | None]:
@@ -141,11 +175,40 @@ def _throttle_time(
     return seconds, share
 
 
-def _throttled(shares: list[float | None]) -> bool | None:
-    """Whether a counter throttled for the flag share; None when none did and one is unknown."""
-    if any(share is not None and share >= THROTTLE_FLAG_SHARE for share in shares):
+def _throttled_by(
+    metric: str,
+    share: float | None,
+    bounds: tuple[float, float | None] | None,
+    window_s: float,
+    tick_bounds: tuple[float, float | None] | None,
+) -> bool | None:
+    """Whether ``metric`` throttled the GPU for the flag share whatever its stale readings hid.
+
+    None when its share is unknown, or when the least and the most it can have grown fall on
+    either side of the flag share.
+    """
+    if share is None or bounds is None:
+        return None
+    least, most = bounds
+    if metric in THROTTLE_UNITS_PER_SECOND:
+        unit = THROTTLE_UNITS_PER_SECOND[metric] * window_s
+        least_share, most_share = least / unit, None if most is None else most / unit
+    elif tick_bounds is not None:
+        least_ticks, most_ticks = tick_bounds
+        least_share = least / most_ticks if most_ticks else 0.0
+        most_share = most / least_ticks if most is not None and least_ticks > 0 else None
+    else:
+        return None
+    if least_share >= THROTTLE_FLAG_SHARE:
         return True
-    return False if shares and None not in shares else None
+    return False if most_share is not None and most_share < THROTTLE_FLAG_SHARE else None
+
+
+def _throttled(verdicts: list[bool | None]) -> bool | None:
+    """True when a counter throttled for the flag share; None when none did and one is unknown."""
+    if True in verdicts:
+        return True
+    return False if verdicts and None not in verdicts else None
 
 
 def _range(series: Series, start: float, end: float) -> dict[str, float] | None:
@@ -171,9 +234,11 @@ def _read(
 ) -> tuple[list[str], Rows] | None:
     """The file's columns and each GPU's rows in time order, or None for another layout.
 
-    Keeps the rows within the continuity gap of the window: one further out cannot bracket a bound.
+    Keeps the rows within the continuity gap of the window, and after the end also within the
+    counter refresh period: a row further out cannot bound a reading at either end.
     """
-    earliest, latest = start - MAX_SAMPLE_GAP_SECONDS, end + MAX_SAMPLE_GAP_SECONDS
+    earliest = start - MAX_SAMPLE_GAP_SECONDS
+    latest = end + COUNTER_REFRESH_SECONDS + MAX_SAMPLE_GAP_SECONDS
     with path.open(newline="", encoding="utf-8") as handle:
         reader = csv.DictReader(handle)
         columns = list(reader.fieldnames or [])
@@ -235,10 +300,15 @@ def _device_state(
     gpu_rows: list[Row], columns: list[str], start: float, end: float
 ) -> dict[str, Any]:
     """One GPU's versions, power limits and throttle counters over the window."""
-    increases = {
-        metric: _counter_increase(_series(gpu_rows, metric), start, end)
+    series = {
+        metric: _series(gpu_rows, metric)
         for metric in (*POWER_THROTTLE_COUNTERS, *THERMAL_THROTTLE_COUNTERS, AMD_THROTTLE_TICKS)
         if metric in columns
+    }
+    increases = {metric: _counter_increase(values, start, end) for metric, values in series.items()}
+    bounds = {
+        metric: _increase_bounds(values, start, end) if increases[metric] is not None else None
+        for metric, values in series.items()
     }
     times = {
         metric: _throttle_time(
@@ -248,6 +318,12 @@ def _device_state(
         if metric in increases
     }
     shares = {metric: share for metric, (_, share) in times.items()}
+    verdicts = {
+        metric: _throttled_by(
+            metric, shares[metric], bounds[metric], end - start, bounds.get(AMD_THROTTLE_TICKS)
+        )
+        for metric in shares
+    }
     configured = _first(CONFIGURED_POWER_LIMITS_W, columns)
     enforced = _first(ENFORCED_POWER_LIMITS_W, columns)
     return {
@@ -257,10 +333,10 @@ def _device_state(
         and _range(_series(gpu_rows, configured), start, end),
         "enforced_power_limit_w": enforced and _range(_series(gpu_rows, enforced), start, end),
         "power_throttled": _throttled(
-            [shares[metric] for metric in POWER_THROTTLE_COUNTERS if metric in shares]
+            [verdicts[metric] for metric in POWER_THROTTLE_COUNTERS if metric in verdicts]
         ),
         "thermal_throttled": _throttled(
-            [shares[metric] for metric in THERMAL_THROTTLE_COUNTERS if metric in shares]
+            [verdicts[metric] for metric in THERMAL_THROTTLE_COUNTERS if metric in verdicts]
         ),
         "throttle_flag_share_at_least": THROTTLE_FLAG_SHARE,
         "throttle_counter_increase": increases,
