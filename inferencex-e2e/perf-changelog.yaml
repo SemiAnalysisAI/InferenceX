@@ -14434,3 +14434,12 @@
     - "Add Qwen3.8-Flash-Next FP8 B200 Dynamo SGLang aggregated AgentX on lmsysorg/sglang:nightly-dev-20261128-96367507 (digest sha256:59f1dd900b4dcad7152790d5e921058736cd578ef95a466816ab86960ab55b3b) with MTP."
     - "Run TP4/EP4 concurrency 2 and TP2/EP2 concurrency 2 and 8 without KV offload, and TP2/EP2 concurrency 24, 32, 40, 50, 72 and 96 with HiCache DRAM offload."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5490
+
+- config-keys:
+    - kimik3.1-fp4-mi355x-tokenspeed-agentic-dspark-disagg
+  scenario-type: [agentic-coding]
+  description:
+    - "Test the 2P3D concurrency 264 point of #5468 on its own, with the TokenSpeed wheels updated from the December 9 nightly to the December 13 nightly (lightseekorg/tokenspeed@b4811ec3c), which adds lightseekorg/tokenspeed#4558: fewer DSA indexer launches on multi-sequence prefill chunks, and routed MoE experts that no longer wait for the shared expert's activation gather on gfx950."
+    - "At this point the SMG gateway keeps idle sessions on their prefill worker: a 268,435,456-token cache-aware tree (the default is 2^26) and balance-prefix-margin-tokens 1024, so each 1024 tokens of a held prefix add one request to the load skew needed to move it."
+    - "At this point prefill keeps short-prefill-first but ages waiting prompts by rounds (short-prefill-aging wait-rounds): from its fourth waiting round a prompt ranks as at most one chunk of work, so it moves up without overtaking shorter prompts, where the default bypass aging puts the oldest prompt first after eight later starts. A long prompt's chunks now yield up to 8192 tokens (from 4096) to whole short prompts waiting behind it."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
