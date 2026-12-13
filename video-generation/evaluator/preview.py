@@ -50,7 +50,12 @@ PRECISION = re.compile(r"[a-z0-9]+")
 COMMIT = re.compile(r"[0-9a-f]{40}")
 SHA256 = re.compile(r"[0-9a-f]{64}")
 EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[A-Za-z]{2,}")
-ABSOLUTE_PATH = re.compile(r"^(?:/|[A-Za-z]:[\\/]|~)")
+ABSOLUTE_PATH = re.compile(r"^(?:/|[A-Za-z]:[\\/]|~/)")
+EMBEDDED_PATH = re.compile(
+    r"(?:^|[\s\"'=(:])(?:/(?:home|opt|root|mnt|data|scratch|tmp|Users|var|srv)/|[A-Za-z]:\\)"
+)
+INTERNAL_SUFFIXES = (".local", ".internal", ".lan", ".corp", ".intranet", ".cluster")
+URL_HOST = re.compile(r"[a-z][a-z0-9+.-]*://(\[[^\]]+\]|[^/\s:\"'?#]+)", re.IGNORECASE)
 
 
 class _Errors(list):
@@ -58,6 +63,13 @@ class _Errors(list):
         if not condition:
             self.append(message)
         return condition
+
+
+def _reason(exc: Exception) -> str:
+    """The error without the checker's own absolute paths, so a report can be pasted."""
+    if isinstance(exc, OSError) and exc.strerror:
+        return exc.strerror
+    return str(exc)
 
 
 def _read(path: Path) -> bytes:
@@ -127,26 +139,58 @@ def released_workload(workload_id: str) -> str:
     return plan_sha256(plan_for(spec, set_id))
 
 
+def _loopback(host: str) -> bool:
+    try:
+        return ipaddress.ip_address(host.strip("[]")).is_loopback
+    except ValueError:
+        return host == "localhost"
+
+
+def _internal(host: str) -> bool:
+    """An IP literal or a name that resolves only inside the submitter's network."""
+    if _loopback(host):
+        return False
+    try:
+        ipaddress.ip_address(host.strip("[]"))
+        return True
+    except ValueError:
+        return "." not in host or host.lower().endswith(INTERNAL_SUFFIXES)
+
+
+def _strings(value: Any, where: str):
+    if isinstance(value, str):
+        yield where, value
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            yield from _strings(item, f"{where}.{key}" if where else str(key))
+    elif isinstance(value, list):
+        for index, item in enumerate(value):
+            yield from _strings(item, f"{where}[{index}]")
+
+
 def _private_fields(run: dict[str, Any], name: str) -> list[str]:
-    """Fields the importer drops and that must not reach a public repository as received."""
+    """Values the importer drops and that must not reach a public repository as received."""
     found = []
-    endpoint = (run.get("configuration") or {}).get("endpoint")
-    if isinstance(endpoint, str):
-        host = re.sub(r"^[a-z]+://", "", endpoint).split("/")[0].rsplit(":", 1)[0].strip("[]")
-        try:
-            loopback = ipaddress.ip_address(host).is_loopback
-        except ValueError:
-            loopback = host == "localhost"
-        if not loopback:
-            found.append(f"{name}: configuration.endpoint names host {host!r}")
+    for where, text in _strings(run, ""):
+        public_ok = where != "configuration.endpoint"
+        hosts = sorted(
+            {
+                h
+                for h in URL_HOST.findall(text)
+                if _internal(h) or (not public_ok and not _loopback(h))
+            }
+        )
+        if hosts:
+            found.append(f"{name}: {where} names host {', '.join(map(repr, hosts))}")
+        if ABSOLUTE_PATH.match(text) or EMBEDDED_PATH.search(text):
+            found.append(f"{name}: {where} holds a local absolute path")
     for index, record in enumerate(run.get("records") or []):
         if not isinstance(record, dict):
             continue
-        path = record.get("artifact_path")
-        if isinstance(path, str) and ABSOLUTE_PATH.match(path):
-            found.append(f"{name}: records[{index}].artifact_path is a local absolute path")
         if record.get("job_id"):
             found.append(f"{name}: records[{index}].job_id is a provider job ID")
+        if record.get("error") is not None:
+            found.append(f"{name}: records[{index}].error holds free-text engine output")
     return found
 
 
@@ -205,6 +249,8 @@ def _check_run(
         r
         for r in measured
         if r.get("status") == "succeeded"
+        and r.get("outcome") == "completed"
+        and r.get("error") is None
         and isinstance(r.get("media"), dict)
         and r["media"].get("valid") is True
         and isinstance(r.get("latency_seconds"), (int, float))
@@ -220,8 +266,8 @@ def _check_run(
     )
     errors.need(
         summary.get("valid") == len(valid) == scheduled,
-        f"{name}: {len(valid)} of {scheduled} measured clips are valid, timed and carry"
-        " media.video.duration_seconds; every one must",
+        f"{name}: {len(valid)} of {scheduled} measured clips are valid; every one must have"
+        " succeeded, completed without error, be timed and carry media.video.duration_seconds",
     )
 
 
@@ -235,7 +281,7 @@ def check_preview(directory: str | Path) -> dict[str, Any]:
     try:
         manifest = _json(_read(root / "manifest.json"), "manifest.json")
     except (OSError, ValueError) as exc:
-        errors.append(f"manifest.json: {exc}")
+        errors.append(f"manifest.json: {_reason(exc)}")
         return result
     errors.need(
         set(manifest) == MANIFEST_KEYS, f"manifest must have exactly {sorted(MANIFEST_KEYS)}"
@@ -253,6 +299,7 @@ def check_preview(directory: str | Path) -> dict[str, Any]:
     errors.need(bundle_id == root.resolve().name, f"id {bundle_id!r} must equal the directory name")
     errors.need(_text(manifest.get("vendor")), "vendor must be a nonempty string")
     hardware = _object(manifest.get("hardware"), {"sku", "interconnect"}, "hardware", errors)
+    # The app importer checks the key against its hardware registry.
     errors.need(
         isinstance(hardware.get("sku"), str) and SKU.fullmatch(hardware["sku"]) is not None,
         "hardware.sku must be an InferenceX hardware key such as ascend950pr",
@@ -330,7 +377,7 @@ def check_preview(directory: str | Path) -> dict[str, Any]:
                 raw = _read(root / path)
                 run = _json(raw, str(path))
             except (OSError, ValueError) as exc:
-                errors.append(f"{path}: {exc}")
+                errors.append(f"{path}: {_reason(exc)}")
                 continue
             digest = hashlib.sha256(raw).hexdigest()
             errors.need(
@@ -364,7 +411,7 @@ def check_preview(directory: str | Path) -> dict[str, Any]:
             try:
                 digest = hashlib.sha256(_read(root / path)).hexdigest()
             except (OSError, ValueError) as exc:
-                errors.append(f"{path}: {exc}")
+                errors.append(f"{path}: {_reason(exc)}")
                 continue
             errors.need(entry.get("sha256") == digest, f"{where}.sha256 must be {digest}")
     for file in sorted(root.rglob("*")):

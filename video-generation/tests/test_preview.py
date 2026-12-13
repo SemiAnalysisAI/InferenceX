@@ -216,15 +216,36 @@ def test_duplicate_json_key(bundle: Path) -> None:
 
 def test_private_fields_are_reported(bundle: Path) -> None:
     def expose(run: dict) -> None:
-        run["configuration"]["endpoint"] = "http://10.1.2.3:30000"
+        run["configuration"]["endpoint"] = "http://npu-host-7.example.com:30000"
         run["records"][1]["artifact_path"] = "/home/vendor/out/a.mp4"
         run["records"][1]["job_id"] = "job-42"
+        run["plan"]["note"] = "see https://huggingface.co/MiniMaxAI"
+        run["records"][0]["provider_status"] = "fetched http://10.1.2.3:9000/v1 from /opt/vendor/x"
 
     _edit_run(bundle, 1, expose)
-    result = check_preview(bundle)
-    assert result["status"] == "valid"
-    assert result["private_fields"] == [
-        "1/run.json: configuration.endpoint names host '10.1.2.3'",
-        "1/run.json: records[1].artifact_path is a local absolute path",
+    found = check_preview(bundle)["private_fields"]
+    assert found == [
+        "1/run.json: configuration.endpoint names host 'npu-host-7.example.com'",
+        "1/run.json: records[0].provider_status names host '10.1.2.3'",
+        "1/run.json: records[0].provider_status holds a local absolute path",
+        "1/run.json: records[1].artifact_path holds a local absolute path",
         "1/run.json: records[1].job_id is a provider job ID",
     ]
+
+
+def test_failed_outcome_is_not_valid(bundle: Path) -> None:
+    def contradict(run: dict) -> None:
+        run["records"][4]["outcome"] = "failed"
+        run["records"][4]["error"] = "Traceback /opt/huawei/run.py token=abc"
+
+    _edit_run(bundle, 1, contradict)
+    result = check_preview(bundle)
+    assert "19 of 20 measured clips are valid" in "\n".join(result["errors"])
+    assert "1/run.json: records[4].error holds free-text engine output" in result["private_fields"]
+
+
+def test_missing_file_error_is_relative(bundle: Path) -> None:
+    shutil.rmtree(bundle / "2")
+    errors = _errors(bundle)
+    assert str(bundle) not in errors
+    assert "2/run.json: No such file or directory" in errors

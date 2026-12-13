@@ -81,7 +81,8 @@ uv run --no-project --python 3.12 --with 'pyyaml>=6,<7' \
 
 The command prints a JSON report and exits 0 when `status` is `valid`. It checks:
 
-- the manifest has exactly the fields above, with well-formed values;
+- the manifest has exactly the fields above, with well-formed values (the importer also checks
+  `hardware.sku` against the InferenceX hardware registry);
 - each run file exists, is listed once and matches its `run_json_sha256`;
 - each run's recorded plan hashes to its `plan_sha256` and equals the named released set;
 - each run is `complete`, closed loop at concurrency 1, measured from submit to downloaded media,
@@ -90,8 +91,8 @@ The command prints a JSON report and exits 0 when `status` is `valid`. It checks
 - each run's engine and model revisions equal the manifest's;
 - every evidence file matches its hash, and no file is unlisted.
 
-`private_fields` lists values the dashboard never shows, such as non-loopback endpoint hosts,
-local absolute paths and provider job IDs. They do not fail the check, but they are why the raw
+`private_fields` lists values the dashboard never shows: the endpoint host, internal hosts and IP
+addresses in any URL, local absolute paths, provider job IDs and free-text request errors. They do not fail the check, but they are why the raw
 bundle stays out of public repositories.
 
 The check is separate from official CI. It runs no sweep and does not make a result reusable.

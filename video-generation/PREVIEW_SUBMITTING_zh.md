@@ -78,7 +78,8 @@ uv run --no-project --python 3.12 --with 'pyyaml>=6,<7' \
 
 该命令打印一份 JSON 报告，`status` 为 `valid` 时以 0 退出。它检查：
 
-- manifest 恰好包含上表中的字段，且取值格式正确；
+- manifest 恰好包含上表中的字段，且取值格式正确（导入工具还会按 InferenceX 硬件注册表检查
+  `hardware.sku`）；
 - 每个运行文件都存在、只列出一次，且与其 `run_json_sha256` 一致；
 - 每个运行记录的计划哈希等于其 `plan_sha256`，且与指定的已发布集合相同；
 - 每个运行均为 `complete`、并发度 1 的闭环测试，从提交请求计时到媒体下载完成，
@@ -87,8 +88,8 @@ uv run --no-project --python 3.12 --with 'pyyaml>=6,<7' \
 - 每个运行的引擎与模型 revision 与 manifest 一致；
 - 每个 evidence 文件都与其哈希一致，且没有未列出的文件。
 
-`private_fields` 列出仪表盘从不显示的值，例如非回环的端点主机、本地绝对路径和 provider
-任务 ID。它们不会导致检查失败，但正因为有这些值，原始 bundle 不进入公开仓库。
+`private_fields` 列出仪表盘从不显示的值：端点主机、任意 URL 中的内网主机和 IP 地址、本地绝对路径、
+provider 任务 ID 以及请求错误的自由文本。它们不会导致检查失败，但正因为有这些值，原始 bundle 不进入公开仓库。
 
 该检查独立于官方 CI。它不运行 sweep，也不会使结果可复用。
 
