@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 import time
 from collections.abc import Mapping
 from pathlib import Path
@@ -44,7 +45,10 @@ def requested_seconds(environ: Mapping[str, str] = os.environ) -> int:
 
 
 def hold(directory: Path, seconds: int) -> None:
-    """Send nothing for ``seconds``, then record that interval as ``directory/idle_window.json``."""
+    """Send nothing for ``seconds``, then record that interval as ``directory/idle_window.json``.
+
+    A failed write only warns: idle power is optional and must not stop the benchmark.
+    """
     if seconds == 0:
         return
     print(f"Holding the server idle for {seconds} s to measure its idle power", flush=True)
@@ -58,5 +62,8 @@ def hold(directory: Path, seconds: int) -> None:
         "settle_seconds": SETTLE_SECONDS,
     }
     temporary = directory / f".{FILENAME}.tmp"
-    temporary.write_text(json.dumps(window, indent=2))
-    temporary.replace(directory / FILENAME)
+    try:
+        temporary.write_text(json.dumps(window, indent=2))
+        temporary.replace(directory / FILENAME)
+    except OSError as error:
+        print(f"WARNING: idle window not recorded: {error}", file=sys.stderr, flush=True)

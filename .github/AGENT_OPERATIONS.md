@@ -163,7 +163,7 @@ CPU verdict:
 ### Idle window
 
 - Off by default. A recipe turns it on with `benchmark.env.IDLE_WINDOW_SECONDS` (0, or 30 to 600); `60` is the intended setting. It runs only on points that measure power.
-- The benchmark command holds the ready server idle for that many seconds before its first request and writes `idle_window.json` beside the result: once per server start, so a multi-node fixed-sequence job's concurrencies share one, and each AgentX concurrency has its own. The file never goes in `power/windows/`, where srt-slurm treats an unexpected file as an artifact error.
+- The benchmark command holds the ready server idle for that many seconds before its first request and writes `idle_window.json` beside the result: once per server start, so a multi-node fixed-sequence job's concurrencies share one, and each AgentX concurrency has its own. The file never goes in `power/windows/`, where srt-slurm treats an unexpected file as an artifact error. A failed write only warns, and the benchmark goes on without idle data.
 - The validator averages the same GPU samples, and the CPU sub-package when present, over the window after a 15 s settle (Assumed). It publishes `idle_power_valid`, `idle_avg_power_w` (per GPU) and the other `idle_*` metrics; `power_audit` and the sidecar's `idle` block keep the window bounds, sample count and reason codes.
 - Gate (thresholds Assumed), by reason code:
   - `idle_package_invalid`: the package is not pinned, or its GPUs, topology or het groups differ from the plan.
