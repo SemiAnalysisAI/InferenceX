@@ -160,8 +160,8 @@ base:
       # dp_sticky keys sessions on X-Session-ID.
       AIPERF_HTTP_X_SESSION_ID_FROM_CORRELATION_ID: 'true'
       AIPERF_HTTP_X_DYNAMO_SESSION_ID_FROM_CORRELATION_ID: 'true'
-      # The primers rebuild every lane's ~130K-token prefix from cold caches; at C2048 they take
-      # ~1320 s of the 1800 s AgentX default even when the router spreads them evenly.
+      # The primers rebuild every lane's ~130K-token prefix from cold caches, which at the highest
+      # concurrencies comes close to the 1800 s AgentX default.
       AGENTIC_WARMUP_GRACE_PERIOD: '3600'
       # Host KV pool over the deployment: SimpleCPUOffloadConnector's cpu_bytes_to_use per prefill
       # server (one per DP rank), 2 workers x 2 ranks x 150 GB.
@@ -183,19 +183,3 @@ override_3p1d_c1024: &three_prefill
       KV_OFFLOAD_DRAM_SIZE: '900GB'
 
 override_3p1d_c1280: *three_prefill
-
-override_2p1d_dep4_c2048:
-  roles:
-    prefill:
-      args:
-        data-parallel-size: 4
-        kv-transfer-config: '{"kv_connector":"MultiConnector","kv_role":"kv_both","kv_connector_extra_config":{"connectors":[{"kv_connector":"MooncakeConnector","kv_role":"kv_producer","kv_connector_extra_config":{"mooncake_protocol":"rdma","num_workers":10,"canonical_kv":true}},{"kv_connector":"SimpleCPUOffloadConnector","kv_role":"kv_both","kv_connector_extra_config":{"cpu_bytes_to_use":150000000000,"lazy_offload":false,"cpu_lru_eviction":true,"canonical_kv":true}}]}}'
-    decode:
-      args:
-        max-num-seqs: 128
-        # Capture sizes up to 128 requests x (1 + 5 draft tokens).
-        compilation-config: '{"cudagraph_capture_sizes":[6,12,18,24,30,36,42,48,60,72,84,96,120,144,168,192,240,288,336,384,480,576,768],"max_cudagraph_capture_size":768}'
-  benchmark:
-    env:
-      # 2 workers x 4 ranks x 150 GB.
-      KV_OFFLOAD_DRAM_SIZE: '1200GB'

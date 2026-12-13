@@ -14427,8 +14427,6 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5579
 
 - config-keys:
-
-- config-keys:
     - dsv41flash-fp4-mi355x-vllm-agentic-dspark
     - dsv41flash-fp4-mi355x-vllm-agentic-dspark-tp8-c1
     - dsv41flash-fp4-mi355x-vllm-agentic-dspark-dep8
@@ -14445,8 +14443,8 @@
     - "Draft data type unchanged: the DSpark draft (mtp.0-2 in the target checkpoint) runs as shipped, with FP8 E4M3 32x32 UE8M0 block-scaled attention, shared-expert and main_proj weights run as MXFP8, MXFP4 routed experts (a8w4), BF16 gate, norms and the shared LM head, and the KV cache dtype it inherits from the target (fp8_ds_mla by default, per-tensor fp8_e4m3 at DEP8)."
     - "Add DeepSeek-V4.1-Flash PD-disaggregated AgentX on MI355X with vLLM main nightly a7969e711 (vllm/vllm-openai-rocm:nightly-a7969e711d0c399ab6e652d833873969d54ad5e4, digest-pinned; it carries vllm-project/vllm#69415, #71195, #71196, #71862, #72215, #72322 and #72383) and the ATOMesh router (atomesh 0.2.0.dev202612080744 wheel from ROCm/ATOM 3fb1f87, installed into the model image by the setup script atomesh-router.sh; dp_sticky on prefill and decode)."
     - "Prefill: N DEP2 workers, one vLLM server per DP rank (data-parallel-external-lb), AITER MoE, amd_kernels off, 32768 batched tokens, Engram on host, and a SimpleCPUOffloadConnector host KV tier (eager with LRU eviction: 150 GB per rank). Decode: one DEP8 worker with aiter_mega_moe, amd_kernels on, the S49 static expert placement shipped with vllm-project/vllm#72383 (--enable-eplb with initial_placement expert_plan_S49.npz and rebalance off), Engram embedding_across_dp, MoRI all2all, max-num-seqs 72 with one CUDA graph per request count."
-    - "Points: 2xDEP2 + DEP8 (12 GPUs) at concurrency 512 and 768; 3xDEP2 + DEP8 (14 GPUs) at 1024 and 1280; 2xDEP4 + DEP8 (16 GPUs, decode max-num-seqs 128) at 2048. FP8 E4M3 KV over MooncakeConnector (RDMA); DSpark with 5 draft tokens at the golden AL."
-    - "No engine patches. The AgentX warm-up grace is 3600 s: its primers rebuild every lane's ~130K-token prefix from cold caches, which takes ~1320 s at C2048. The srt-slurm submodule pin includes NVIDIA/srt-slurm#678 (bfa81cb8a: per-rank vLLM prefill servers behind ATOMesh, setup script in the router container), so no srt-slurm patch is needed."
+    - "Points: 2xDEP2 + DEP8 (12 GPUs) at concurrency 512 and 768; 3xDEP2 + DEP8 (14 GPUs) at 1024 and 1280. FP8 E4M3 KV over MooncakeConnector (RDMA); DSpark with 5 draft tokens at the golden AL."
+    - "No engine patches. The AgentX warm-up grace is 3600 s: its primers rebuild every lane's ~130K-token prefix from cold caches, which comes close to the 1800 s AgentX default at the highest concurrencies. The srt-slurm submodule pin includes NVIDIA/srt-slurm#678 (bfa81cb8a: per-rank vLLM prefill servers behind ATOMesh, setup script in the router container), so no srt-slurm patch is needed."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5383
 
 - config-keys:
