@@ -1,0 +1,207 @@
+base:
+  schema: 2
+  name: ergo-fp4-mi355x-vllm-agentic
+  resources:
+    gpu_type: mi355x
+    gpus_per_node: 8
+  frontend:
+    type: vllm
+    enable_multiple_frontends: false
+  observability:
+    enabled: false
+    tachometer:
+      enabled: false
+  engine:
+    type: vllm
+    connector: null
+  # The first run downloads the 626 GB MXFP4 checkpoint from the Hub.
+  health_check:
+    interval_seconds: 10
+    max_attempts: 720
+  roles:
+    agg:
+      nodes: 1
+      args:
+        served-model-name: Amazon-FMR/Ergo
+        tensor-parallel-size: 8
+        enable-expert-parallel: true
+        moe-backend: aiter
+        # The serving image must preserve BF16 queries in prefill and decode.
+        attention-backend: ROCM_AITER_FA
+        # FP8 KV on the 16 global layers; sliding-window KV and draft KV stay BF16.
+        kv-cache-dtype: fp8
+        kv-cache-dtype-skip-layers: sliding_window
+        enable-prefix-caching: true
+        async-scheduling: true
+        override-generation-config: '{"max_new_tokens": 131072}'
+        max-num-batched-tokens: 16384
+        prefill-schedule-interval: 128
+        enable-auto-tool-choice: true
+        tool-call-parser: ergo
+        reasoning-parser: ergo
+        # Throughput runs replace block rejection with the golden acceptance length (#5344).
+        speculative-config: '{"method":"dspark","model":"Amazon-FMR/Ergo-dspark","revision":"dd6ea892381880c614a3b6167efb37ebd6dc781f","num_speculative_tokens":6,"attention_backend":"TRITON_ATTN","draft_sample_method":"probabilistic","rejection_sample_method":"block"}'
+        disable-uvicorn-access-log: true
+      env:
+        VLLM_USE_RUST_FRONTEND: '1'
+        VLLM_ROCM_USE_AITER: '1'
+        # Native BF16 inputs / FP32 accumulation (no INT4 QuickReduce).
+        VLLM_ROCM_QUICK_REDUCE_QUANTIZATION: NONE
+        VLLM_ROCM_ERGO_FUSED_AR_NORM: '1'
+        VLLM_ROCM_ERGO_OVERLAP_SHARED_AR: '1'
+        VLLM_ROCM_ERGO_SHARED_EXPERT_STREAM: '1'
+        VLLM_ERGO_MONO_MAX_ROWS: '16'
+        HSA_DISABLE_COREDUMP_ON_EXCEPTION: '1'
+        VLLM_ENGINE_READY_TIMEOUT_S: '7200'
+        PYTHONUNBUFFERED: '1'
+  benchmark:
+    env:
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'vllm:'
+
+override_tp8_c1:
+  roles:
+    agg:
+      args:
+        max-num-seqs: 16
+        monokernel: true
+  benchmark:
+    env:
+      CONC: '1'
+
+override_tp8_c4:
+  roles:
+    agg:
+      args:
+        max-num-seqs: 16
+        monokernel: true
+  benchmark:
+    env:
+      CONC: '4'
+
+override_tp8_c8:
+  roles:
+    agg:
+      args:
+        max-num-seqs: 16
+        monokernel: true
+  benchmark:
+    env:
+      CONC: '8'
+
+override_tp4_c6:
+  resources:
+    gpus_per_node: 4
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 4
+        max-num-seqs: 16
+        max-num-batched-tokens: 32768
+        prefill-schedule-interval: 128
+        monokernel: true
+        enable-dbo: true
+        dbo-prefill-token-threshold: 2048
+        dbo-decode-token-threshold: 65536
+  benchmark:
+    env:
+      CONC: '6'
+
+override_tp4_c8:
+  resources:
+    gpus_per_node: 4
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 4
+        max-num-seqs: 16
+        max-num-batched-tokens: 32768
+        prefill-schedule-interval: 128
+        monokernel: true
+        enable-dbo: true
+        dbo-prefill-token-threshold: 2048
+        dbo-decode-token-threshold: 65536
+  benchmark:
+    env:
+      CONC: '8'
+
+override_tp4_c10:
+  resources:
+    gpus_per_node: 4
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 4
+        max-num-seqs: 20
+        max-num-batched-tokens: 32768
+        prefill-schedule-interval: 128
+        monokernel: true
+        enable-dbo: true
+        dbo-prefill-token-threshold: 2048
+        dbo-decode-token-threshold: 65536
+  benchmark:
+    env:
+      CONC: '10'
+
+override_tp4_c12:
+  resources:
+    gpus_per_node: 4
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 4
+        max-num-seqs: 24
+        max-num-batched-tokens: 16384
+        prefill-schedule-interval: 96
+        monokernel: true
+        enable-dbo: true
+        dbo-prefill-token-threshold: 2048
+        dbo-decode-token-threshold: 65536
+  benchmark:
+    env:
+      CONC: '12'
+
+override_tp4_c14:
+  resources:
+    gpus_per_node: 4
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 4
+        max-num-seqs: 28
+        max-num-batched-tokens: 32768
+        prefill-schedule-interval: 128
+        monokernel: true
+        enable-dbo: true
+        dbo-prefill-token-threshold: 2048
+        dbo-decode-token-threshold: 65536
+  benchmark:
+    env:
+      CONC: '14'
+
+override_tp8_c32:
+  roles:
+    agg:
+      args:
+        max-num-seqs: 64
+        max-num-batched-tokens: 32768
+        prefill-schedule-interval: 96
+        enable-dbo: true
+        dbo-prefill-token-threshold: 2048
+        dbo-decode-token-threshold: 65536
+  benchmark:
+    env:
+      CONC: '32'
+
+override_tp8_c64:
+  roles:
+    agg:
+      args:
+        max-num-seqs: 128
+        max-num-batched-tokens: 32768
+        prefill-schedule-interval: 96
+        enable-dbo: true
+        dbo-prefill-token-threshold: 2048
+        dbo-decode-token-threshold: 65536
+  benchmark:
+    env:
+      CONC: '64'
