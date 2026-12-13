@@ -66,6 +66,7 @@ base:
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
 
 # One variant per point. Admission is 2x CONC, capped at the decode graph batch.
+# From c64 the decode graph batch rises to 128 so admission stays inside it.
 # TP4 runs four decode rounds between prefill chunks so active requests keep
 # progressing while long prefixes are queued; TP8 leaves the interval off.
 override_tp4_c1:
@@ -128,6 +129,44 @@ override_tp4_c16:
       CONC: '16'
       AGENTIC_WARMUP_GRACE_PERIOD: '1800'
 
+override_tp4_c32:
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 4
+        prefill-decode-interval: 4
+        max-running-requests: 64
+  benchmark:
+    env:
+      CONC: '32'
+      AGENTIC_WARMUP_GRACE_PERIOD: '1800'
+
+override_tp4_c64:
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 4
+        prefill-decode-interval: 4
+        cuda-graph-max-bs-decode: 128
+        max-running-requests: 128
+  benchmark:
+    env:
+      CONC: '64'
+      AGENTIC_WARMUP_GRACE_PERIOD: '1800'
+
+override_tp4_c128:
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 4
+        prefill-decode-interval: 4
+        cuda-graph-max-bs-decode: 128
+        max-running-requests: 128
+  benchmark:
+    env:
+      CONC: '128'
+      AGENTIC_WARMUP_GRACE_PERIOD: '1800'
+
 override_tp8_c1:
   roles:
     agg:
@@ -181,4 +220,39 @@ override_tp8_c16:
   benchmark:
     env:
       CONC: '16'
+      AGENTIC_WARMUP_GRACE_PERIOD: '1800'
+
+override_tp8_c32:
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 8
+        max-running-requests: 64
+  benchmark:
+    env:
+      CONC: '32'
+      AGENTIC_WARMUP_GRACE_PERIOD: '1800'
+
+override_tp8_c64:
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 8
+        cuda-graph-max-bs-decode: 128
+        max-running-requests: 128
+  benchmark:
+    env:
+      CONC: '64'
+      AGENTIC_WARMUP_GRACE_PERIOD: '1800'
+
+override_tp8_c128:
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 8
+        cuda-graph-max-bs-decode: 128
+        max-running-requests: 128
+  benchmark:
+    env:
+      CONC: '128'
       AGENTIC_WARMUP_GRACE_PERIOD: '1800'
