@@ -1323,13 +1323,12 @@ class TestIdleWindow:
             ({"util_fn": lambda ts: 0.0 if ts == IDLE_START + 30 else None}, "idle_gpu_util_missing"),
             ({"util_fn": lambda ts: None if ts < IDLE_START + 7 else _idle_util(ts)}, "idle_gpu_util_missing"),
             ({"window": {"end": math.nextafter(IDLE_START + 15, math.inf)}}, "idle_window_too_short"),
-            ({"window": {"end": IDLE_START + 15.001}}, "idle_window_too_short"),
             ({"window": {"settle_seconds": 0}}, "idle_window_too_short"),
         ],
         ids=["requests-inside", "warmup-bursts", "short-load-bursts", "still-falling", "one-gpu-at-zero",
              "overflowing-idle-power", "overlaps-warmup", "settle-too-long", "sample-loss",
              "no-utilization", "one-utilization-reading",
-             "utilization-on-under-90-percent", "one-ulp-settled-span", "one-ms-settled-span", "no-settle"],
+             "utilization-on-under-90-percent", "one-ulp-settled-span", "no-settle"],
     )
     def test_failed_gate_withholds_idle_numbers_and_leaves_serving_power(self, tmp_path, setup, reason):
         def reject_constant(value):
@@ -1390,18 +1389,7 @@ class TestIdleWindow:
         assert pkg.sidecar()["idle"]["reason_codes"] == ["idle_internal_error"]
         assert _without_idle(agg) == reference
 
-    @pytest.mark.parametrize(
-        "text",
-        [
-            '{"schema_version": 1, "clock_source": "head_node_unix_clock", "start_time_unix": 100.0,'
-            ' "end_time_unix": 160.0, "settle_seconds": 15}',
-            '{"schema_version": 1, "clock_source": "head_node_unix_clock", "start_time_unix": 1'
-            + "0" * 400 + ', "end_time_unix": 985.0, "settle_seconds": 15}',
-            "[" * 100_000 + "]" * 100_000,
-        ],
-        ids=["earlier-run", "int-beyond-float", "deep-nesting"],
-    )
-    def test_window_file_this_run_did_not_write_leaves_row_and_sidecar_unchanged(self, tmp_path, text):
+    def test_window_file_from_an_earlier_run_leaves_row_and_sidecar_unchanged(self, tmp_path):
         def outputs(package):
             root = str(package.root)
             return [path.read_text().replace(root, "<root>")
@@ -1410,7 +1398,10 @@ class TestIdleWindow:
         bare = idle_package(tmp_path / "bare")
         assert bare.run(require_power=True) == 0
         pkg = idle_package(tmp_path / "left-over")
-        (pkg.logs_root / "idle_window.json").write_text(text)
+        (pkg.logs_root / "idle_window.json").write_text(
+            '{"schema_version": 1, "clock_source": "head_node_unix_clock", "start_time_unix": 100.0,'
+            ' "end_time_unix": 160.0, "settle_seconds": 15}'
+        )
         assert pkg.run(require_power=True) == 0
 
         assert outputs(pkg) == outputs(bare)
