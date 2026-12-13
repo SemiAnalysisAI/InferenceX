@@ -6,7 +6,7 @@ base:
     model: {}
     container: {}
     frameworks:
-      vllm: "0.1.dev25356+gdbbc9e310"
+      vllm: "0.1.dev26903+gd72a88484"
       dynamo: "229be5cff1156859b0e3e43b598ee800b2f81ccc"
 
   # Dynamo v1.7.0-kimi-k3.1-pro-dev.1, which registers the kimi_k31 model type.
