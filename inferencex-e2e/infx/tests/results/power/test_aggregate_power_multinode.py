@@ -1312,6 +1312,8 @@ class TestIdleWindow:
             ({"util_fn": lambda ts: 95.0 if 950 <= ts < 953 else _idle_util(ts)}, "idle_gpu_busy"),
             ({"power_fn": lambda h, i, ts: ts - 800.0 if ts < WINDOW_START else _idle_power(h, i, ts)},
              "idle_not_settled"),
+            ({"power_fn": lambda h, i, ts: 0.0 if (h, i) == ("node-d", 0) and ts < WINDOW_START
+              else _idle_power(h, i, ts)}, "idle_gpu_power_not_positive"),
             ({"window": {"start": 945.0, "end": 1005.0}}, "idle_window_overlaps_benchmark"),
             ({"window": {"settle_seconds": 60}}, "idle_window_malformed"),
             ({"manifest": {"sample_interval_seconds": 0.5}}, "idle_sample_loss_exceeded"),
@@ -1322,8 +1324,9 @@ class TestIdleWindow:
             ({"window": {"end": IDLE_START + 15.001}}, "idle_window_too_short"),
             ({"window": {"settle_seconds": 0}}, "idle_window_too_short"),
         ],
-        ids=["requests-inside", "warmup-bursts", "short-load-bursts", "still-falling", "overlaps-warmup",
-             "settle-too-long", "sample-loss", "no-utilization", "one-utilization-reading",
+        ids=["requests-inside", "warmup-bursts", "short-load-bursts", "still-falling", "one-gpu-at-zero",
+             "overlaps-warmup", "settle-too-long", "sample-loss", "no-utilization",
+             "one-utilization-reading",
              "utilization-on-under-90-percent", "one-ulp-settled-span", "one-ms-settled-span", "no-settle"],
     )
     def test_failed_gate_withholds_idle_numbers_and_leaves_serving_power(self, tmp_path, setup, reason):

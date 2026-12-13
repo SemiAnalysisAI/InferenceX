@@ -219,19 +219,20 @@ def validate_idle_leg(
 
     settled = start + settle
     middle = (settled + end) / 2
-    halves = []
-    for left, right in ((settled, middle), (middle, end)):
-        joules = sum(
-            _integrate_device(
-                [(time, power) for time, power, _ in gpu.samples], start_unix=left, end_unix=right
-            )
-            for gpu in gpus
-        )
-        halves.append(joules / (right - left))
+    watts = [[(time, power) for time, power, _ in gpu.samples] for gpu in gpus]
+    halves = [
+        sum(_integrate_device(series, start_unix=left, end_unix=right) for series in watts)
+        / (right - left)
+        for left, right in ((settled, middle), (middle, end))
+    ]
     audit.settled_halves_avg_total_gpu_power_w = halves
+    # The halves compare totals, which pass a GPU that reads 0 W for the whole window.
+    if any(_integrate_device(series, start_unix=settled, end_unix=end) <= 0 for series in watts):
+        audit.invalidate("idle_gpu_power_not_positive")
     mean = sum(halves) / 2
     if abs(halves[0] - halves[1]) > MAX_SETTLED_HALVES_DIFFERENCE * mean:
         audit.invalidate("idle_not_settled")
+    if audit.reason_codes:
         return audit
 
     metrics = {

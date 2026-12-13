@@ -173,6 +173,7 @@ CPU verdict:
   - `idle_window_not_bracketed`, `idle_sample_gap_exceeded`, `idle_sample_loss_exceeded`: a planned GPU is not bracketed, has a gap over `max_sample_gap_seconds`, or has under 90% of its expected samples.
   - `idle_gpu_util_missing`: under 90% of a GPU's samples carry utilization.
   - `idle_gpu_busy`: a GPU's median or mean utilization is over 5%, or over 5% of its settled samples are above 5%.
+  - `idle_gpu_power_not_positive`: a GPU's mean power over the settled span is not above 0 W.
   - `idle_not_settled`: the two halves of the settled span differ by more than 3%.
 - Independent of `power_valid` and `cpu_power_valid`, and never changes the exit code. A failed gate records `idle_power_valid: 0` and drops every idle number; an error inside the idle validator does the same as `idle_internal_error`. Results carry no idle keys unless `idle_window.json` starts after the package's `started_at_unix`, so a file left by an earlier run, or one that cannot be read, changes nothing.
 
