@@ -14425,3 +14425,13 @@
     - "The image is patched at launch by a setup script, which the no-engine-patch rule does not allow: it applies sgl-project/sglang#57396 (--kv-cache-dtype-skip-layers) and its unmerged follow-up (per-layer KV dtype in FlashInfer prefill, --disable-kv-cache-fp8-query). Every point: FP8 KV on global-attention layers with sliding-window layers kept BF16, BF16 query on FlashInfer prefill and trtllm_mha decode, 1,048,576-token context."
     - "Draft data type: the Amazon-FMR/Ergo-dspark draft (revision dd6ea892) runs as shipped in BF16 with eight-token DSpark in its own BF16 KV pool; throughput runs use the ergo golden AL curve from #5344."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5579
+
+- config-keys:
+    - glm5.3-fp4-gb300-dynamo-trt-agentic-disagg-mtp-fp8kv
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Update GLM-5.3 (nvidia/GLM-5.3-NVFP4) GB300 Dynamo TensorRT-LLM disaggregated AgentX curve to nvcr.io/nvidia/tensorrt-llm/release:glm5.3-1.4.0rc5.dev202612120738@sha256:9e4613904f21b2e61b783a2ac5fad63c2f8690caa0d80b5834021edfdd26bb5b (TRT_LLM_GIT_COMMIT 8a6532150b0b6daf48ca623454cc5ef97d57e285, kv-offload-backend native 1.4.0rc5+g8a653215) across all 7 existing points (c480, c720, c640, c512, c384, c46, c30) and add an 8th point at concurrency 160 (override_2p1d_dp8tp4_c160_b5_mtp6_x300_lw8)."
+    - "The new concurrency-160 point runs 40 GPUs across 10 nodes behind dynamo-router 1.7.0.dev20261030: 2 DEP4 prefill workers (TP4/EP4, DP attention) sharing an FP8 host KV pool (192 GiB per prefill rank, 1536 GiB total, IB rails mlx5_0-mlx5_3 with cuda_ipc disabled on the pool transport agent, TRTLLM_KV_POOL_LOAD_WORKERS=8, free_gpu_memory_fraction=0.85) and 1 DP8xTP4 decode worker (TP32/EP32, DP attention with TRTLLM_ADPTP_ATTN_TP=4, MEGAMOE_CUTEDSL, max_batch_size 5, decode KV bounce disabled), with OMP_NUM_THREADS=1, OPENBLAS_NUM_THREADS=1, and MIMALLOC_PURGE_DELAY=1000 on both roles."
+    - "All 8 points run FP8 KV cache, 1,048,576-token context, stream_interval <= 60 (20 on c46, 60 on the remaining points), enable_iter_perf_stats=true, iter_perf_stats_interval=40, kv_cache_config.iteration_stats_interval=20, engine.publish_metrics=true, and native MTP (max_draft_len 5 on c30/c46, 6 on c160-c720) served as shipped with the committed GLM-5.3 golden acceptance-length curve for throughput."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5588
