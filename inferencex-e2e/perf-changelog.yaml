@@ -14391,5 +14391,5 @@
   scenario-type:
     - agentic-coding
   description:
-    - "Rerun one NVIDIA and one AMD AgentX config so each point records every GPU's own energy counter, power limits, throttle counters and driver and VBIOS versions beside the unchanged power integral."
+    - "Rerun one NVIDIA and one AMD AgentX config so each point records every GPU's own energy counter, throttle counters and driver and VBIOS versions, plus NVIDIA power limits, beside the unchanged power integral."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5535
