@@ -4224,14 +4224,14 @@ def eval_entry(tp):
     }  # fmt: skip
 
 
-def public_eval(run, score, tp=8, workers=0):
+def public_eval(run, score, tp=8, workers=0, task="gsm8k", samples=1319):
     return {
         "model": "dsr1", "hardware": "fixture", "framework": "sglang", "precision": "fp8",
         "spec_method": "none", "disagg": bool(workers), "is_multinode": False, "prefill_tp": tp,
         "prefill_ep": 1, "prefill_dp_attention": False, "prefill_num_workers": workers,
         "decode_tp": tp, "decode_ep": 1, "decode_dp_attention": False,
         "decode_num_workers": workers,
-        "task": "gsm8k", "conc": 8, "metrics": {"em_strict": score, "n_eff": 1319},
+        "task": task, "conc": 8, "metrics": {"em_strict": score, "n_eff": samples},
         "run_url": f"https://github.com/example/project/actions/runs/{run}",
     }  # fmt: skip
 
@@ -4267,6 +4267,20 @@ def test_baseline_evals_use_artifact_keys_of_verified_producers(monkeypatch, row
     assert "| gsm8k/em_strict · c8 | 96% (+1.00 pp) | 1,319 each |" in reporting.eval_table(
         [attempt], baseline
     )
+
+
+def test_baseline_evals_match_gpqa_beside_gsm8k_of_one_eval(monkeypatch):
+    rows = [public_eval(42, 0.95), public_eval(42, 0.85, task="gpqa_diamond", samples=396)]
+    monkeypatch.setattr(api, "fetch", lambda resource, **_: Feed(
+        url=f"https://inferencex.semianalysis.com/api/v1/{resource}",
+        retrieved_at="2026-09-20T00:00:00Z", sha256="0" * 64, payload=rows,
+    ))  # fmt: skip
+
+    _, evals = reporting.published_evals("example/project", {"evals": [eval_entry(8)]}, {42})
+
+    assert [(row.suite, row.score, row.samples) for row in evals] == [
+        ("gpqa_diamond", 0.85, 396), ("gsm8k", 0.95, 1319)
+    ]
 
 
 def test_attempt_rejects_unnumbered_infrastructure_retries():
