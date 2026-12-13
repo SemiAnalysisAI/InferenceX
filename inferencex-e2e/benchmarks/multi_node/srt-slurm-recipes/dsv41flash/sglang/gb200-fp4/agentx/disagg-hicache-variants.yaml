@@ -223,8 +223,8 @@ base:
 
 
 
-override_3p1d_dep4_dep32_b24_c3456:
-  name: dsv41flash-fp4-gb200-dynamo-sglang-agentx-disagg-hicache-3p1d-dep4-dep32-b24-c3456
+override_3p1d_dep4_dep32_b20_c3456:
+  name: dsv41flash-fp4-gb200-dynamo-sglang-agentx-disagg-hicache-3p1d-dep4-dep32-b20-c3456
   frontend:
     args:
       router-session-affinity-mode: soft
@@ -243,8 +243,11 @@ override_3p1d_dep4_dep32_b24_c3456:
         expert-parallel-size: 32
         ep-num-redundant-experts: 32
         load-balance-method: total_requests
-        max-running-requests: 768
-        cuda-graph-max-bs-decode: 24
+        # Every decode step waits for its busiest rank, so the per-rank cap sets the
+        # step time; 20 sits above the mean load and below where the busiest rank slows
+        # every request.
+        max-running-requests: 640
+        cuda-graph-max-bs-decode: 20
         disaggregation-decode-extra-slots: 128
   benchmark:
     env:
@@ -298,8 +301,7 @@ override_5p1d_dep4_dep16_b128_c6720:
         speculative-dspark-block-size: 3
     decode:
       args:
-        # At 96 slots per rank every decode rank ran full, with its KV pool at 100% and
-        # requests queued; 0.78 grows the pool about half and keeps about 27 GB per GPU
+        # 0.78 sizes the KV pool for 128 slots per rank and keeps about 27 GB per GPU
         # outside it for EPLB rebalances. A block of 3 keeps the tokens verified per step
         # (128 x 4) below the 96 x 6 of block 5, so the larger batch keeps its step time.
         speculative-dspark-block-size: 3
