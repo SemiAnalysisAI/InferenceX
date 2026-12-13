@@ -1,8 +1,8 @@
 diff --git a/docs/power-telemetry.md b/docs/power-telemetry.md
-index a78f2940..16e61505 100644
+index 288ce9a2..1ac14cf0 100644
 --- a/docs/power-telemetry.md
 +++ b/docs/power-telemetry.md
-@@ -159,6 +159,39 @@ The artifact layout is identical for every exporter. `manifest.json` records
+@@ -159,6 +159,41 @@ The artifact layout is identical for every exporter. `manifest.json` records
  `source_metric`, `power_scope`, `utilization_metrics` and `temperature_metric`, so a consumer can tell
  the measurement boundaries apart without the config.
  
@@ -30,19 +30,21 @@ index a78f2940..16e61505 100644
 +`schema_version,timestamp_unix,scrape_seq,hostname,gpu_index,gpu_uuid`, then one
 +column per metric name, then one per label name. Each row belongs to the
 +`samples.csv` row with the same `(scrape_seq, hostname, gpu_index)` and carries
-+its timestamp. Labels are read from the GPU's power sample. A metric the
++its timestamp. Labels are read from the GPU's accepted power sample. A metric the
 +exporter does not serve, serves twice for one GPU, or serves as a non-finite
 +value leaves an empty cell.
 +
 +The file is outside the publication contract. It never changes `samples.csv`,
-+`manifest.json`, readiness, a reason code or the exit code, and a failed write
-+ends the file without failing the run. The exporter must be configured to
-+serve the named series; the collector does not change the exporter's field list.
++`manifest.json`, readiness, a reason code or the exit code. Its own thread writes
++it from a bounded queue, so a slow filesystem drops extra rows rather than delay
++a sample or the collector's shutdown, and a failed write ends the file without
++failing the run. The exporter must be configured to serve the named series; the
++collector does not change the exporter's field list.
 +
  ### Example: a `kind: custom` exporter
  
  Any Prometheus exporter that reports per-GPU power can be used. This example
-@@ -209,6 +242,7 @@ For any `kind: custom` exporter:
+@@ -209,6 +244,7 @@ For any `kind: custom` exporter:
  <log_dir>/<storage_subdir>/
  ├── manifest.json
  ├── samples.csv
@@ -51,7 +53,7 @@ index a78f2940..16e61505 100644
      └── <benchmark-result-stem>.json
  ```
 diff --git a/docs/schema-reference.md b/docs/schema-reference.md
-index 212089ef..a8670778 100644
+index 8299e132..9ed2240d 100644
 --- a/docs/schema-reference.md
 +++ b/docs/schema-reference.md
 @@ -502,6 +502,8 @@ Configuration for a metrics exporter deployed on worker nodes.
@@ -105,7 +107,7 @@ index 89f12303..409cab10 100644
        },
        "description": "Configuration for a metrics exporter deployed on worker nodes.",
 diff --git a/docs/schema/recipe.schema.json b/docs/schema/recipe.schema.json
-index 20bc330b..0b16d890 100644
+index aaf5233d..690257f5 100644
 --- a/docs/schema/recipe.schema.json
 +++ b/docs/schema/recipe.schema.json
 @@ -4048,6 +4048,36 @@
@@ -222,7 +224,7 @@ index b314764c..85007442 100644
  
  
 diff --git a/src/srtctl/core/power/parser.py b/src/srtctl/core/power/parser.py
-index ab407eee..72a56974 100644
+index ab407eee..c87f81f8 100644
 --- a/src/srtctl/core/power/parser.py
 +++ b/src/srtctl/core/power/parser.py
 @@ -6,6 +6,8 @@
@@ -283,7 +285,7 @@ index ab407eee..72a56974 100644
 +    """Copy the mapping's extra metrics and labels per GPU; any failure yields no extras.
 +
 +    A metric cell is empty when its series is absent, non-finite, or repeated for
-+    that GPU. Label cells come from the GPU's power sample.
++    that GPU. Label cells come from the GPU's accepted power sample, never a rejected one.
 +    """
 +    if not (mapping.extra_metrics or mapping.extra_labels):
 +        return {}
@@ -317,7 +319,7 @@ index ab407eee..72a56974 100644
 +                    elif math.isfinite(sample.value):
 +                        row[column] = sample.value
 +                    seen.add((key, column))
-+                if is_power:
++                if is_power and math.isfinite(sample.value) and sample.value >= 0:
 +                    for offset, label in enumerate(mapping.extra_labels, start=len(mapping.extra_metrics)):
 +                        row[offset] = sample.labels.get(label) or None
 +        for key, column in repeated:
@@ -398,19 +400,20 @@ index bcd28b47..97f9d1ce 100644
              raise ValueError("samples.csv writer is closed")
          for row in rows:
 diff --git a/src/srtctl/core/power/session.py b/src/srtctl/core/power/session.py
-index d3428e52..7c636fba 100644
+index d3428e52..34c9deb4 100644
 --- a/src/srtctl/core/power/session.py
 +++ b/src/srtctl/core/power/session.py
-@@ -17,7 +17,7 @@ import queue
+@@ -17,7 +17,8 @@ import queue
  import threading
  import time
  from collections.abc import Callable, Sequence
 -from dataclasses import dataclass
++from contextlib import suppress
 +from dataclasses import dataclass, field
  from pathlib import Path
  from typing import Any
  
-@@ -25,6 +25,8 @@ import requests
+@@ -25,6 +26,8 @@ import requests
  
  from srtctl.core.power.contract import (
      COLLECT_CYCLE_TIMEOUT_GRACE_SECONDS,
@@ -419,7 +422,7 @@ index d3428e52..7c636fba 100644
      FATAL_LIFECYCLE_REASONS,
      MANIFEST_FILENAME,
      OPERATIONAL_FAILURE_REASONS,
-@@ -49,7 +51,13 @@ from srtctl.core.power.manifest import (
+@@ -49,7 +52,13 @@ from srtctl.core.power.manifest import (
  )
  from srtctl.core.power.mapping import DCGM_POWER_MAPPING, PowerMetricMapping
  from srtctl.core.power.parser import parse_power_scrape
@@ -434,23 +437,86 @@ index d3428e52..7c636fba 100644
  from srtctl.core.power.topology import ExpectedDevice, validate_devices
  from srtctl.core.power.windows import convert_running_windows, validate_expected_windows
  from srtctl.core.processes import ManagedProcess
-@@ -111,6 +119,7 @@ class _EndpointResult:
+@@ -111,6 +120,70 @@ class _EndpointResult:
      duration_seconds: float | None
      timing: dict[str, Any] | None = None
      started_monotonic: float | None = None
 +    extra_rows: list[ExtraMetricsRow] = field(default_factory=list)
++
++
++# Scrape cycles of extra rows waiting for their writer; a full queue drops the newest cycle.
++_MAX_PENDING_EXTRA_CYCLES = 128
++
++
++class _ExtraMetricsFile:
++    """``extra-metrics.csv`` written by its own daemon thread from a bounded queue.
++
++    The collector only enqueues, so a slow or stalled filesystem can delay or drop extra rows but
++    never a sample, the readiness signal or the collector's shutdown. A write error ends the file.
++    """
++
++    def __init__(self, path: Path, header: Sequence[str]):
++        self._writer = SampleWriter(path, header)
++        self._queue: queue.Queue[list[ExtraMetricsRow] | None] = queue.Queue(_MAX_PENDING_EXTRA_CYCLES)
++        self._lock = threading.Lock()
++        self._stopped = False
++        self._dropped_cycles = 0
++        self._thread = threading.Thread(target=self._run, name="PowerExtraMetrics", daemon=True)
++        self._thread.start()
++
++    def submit(self, rows: list[ExtraMetricsRow]) -> None:
++        with self._lock:
++            if self._stopped:
++                return
++            try:
++                self._queue.put_nowait(rows)
++            except queue.Full:
++                self._dropped_cycles += 1
++
++    def close(self, deadline: float) -> None:
++        """Stop taking rows and wait until ``deadline`` for the queued ones to be written."""
++        with self._lock:
++            self._stopped = True
++            # A full queue drains on its own once the stop flag is set.
++            with suppress(queue.Full):
++                self._queue.put_nowait(None)
++        self._thread.join(timeout=max(0.0, deadline - time.monotonic()))
++        if self._thread.is_alive():
++            logger.warning("Extra GPU metrics still writing at shutdown; extra-metrics.csv may be incomplete")
++        if self._dropped_cycles:
++            logger.warning("Extra GPU metrics dropped %d scrape cycles behind a slow write", self._dropped_cycles)
++
++    def _run(self) -> None:
++        try:
++            while True:
++                rows = self._queue.get()
++                if rows is None:
++                    break
++                self._writer.append(rows)
++                self._writer.flush()
++                if self._stopped and self._queue.empty():
++                    break
++        except Exception:
++            logger.warning("Extra GPU metrics stopped", exc_info=True)
++            with self._lock:
++                self._stopped = True
++        finally:
++            try:
++                self._writer.close()
++            except Exception:
++                logger.warning("Extra GPU metrics not closed cleanly", exc_info=True)
  
  
  class PowerTelemetrySession:
-@@ -139,6 +148,7 @@ class PowerTelemetrySession:
+@@ -139,6 +212,7 @@ class PowerTelemetrySession:
          self._ready_at_monotonic: float | None = None
          self._thread: threading.Thread | None = None
          self._writer: SampleWriter | None = None
-+        self._extra_writer: SampleWriter | None = None
++        self._extra_writer: _ExtraMetricsFile | None = None
          self._diagnostics: ScrapeDiagnostics | None = None
          self._exporters: list[ManagedProcess] = []
  
-@@ -200,9 +210,42 @@ class PowerTelemetrySession:
+@@ -200,9 +274,33 @@ class PowerTelemetrySession:
          """Create the exact CSV header and the ``starting`` manifest."""
          self.windows_dir.mkdir(parents=True, exist_ok=True)
          self._writer = SampleWriter(self.samples_path)
@@ -458,42 +524,33 @@ index d3428e52..7c636fba 100644
          self._diagnostics = ScrapeDiagnostics(self.power_dir / "scrape-timings.jsonl")
          self._write_manifest()
  
-+    def _open_extra_writer(self) -> SampleWriter | None:
++    def _open_extra_writer(self) -> _ExtraMetricsFile | None:
 +        """``extra-metrics.csv`` exists only when the mapping names extra metrics or labels."""
 +        mapping = self._settings.mapping
 +        columns = (*mapping.extra_metrics, *mapping.extra_labels)
 +        if not columns:
 +            return None
 +        try:
-+            return SampleWriter(self.power_dir / EXTRA_METRICS_FILENAME, (*EXTRA_METRICS_KEY_COLUMNS, *columns))
++            return _ExtraMetricsFile(self.power_dir / EXTRA_METRICS_FILENAME, (*EXTRA_METRICS_KEY_COLUMNS, *columns))
 +        except Exception:
 +            logger.warning("Extra GPU metrics unavailable", exc_info=True)
 +            return None
 +
 +    def _append_extras(self, results: Sequence[_EndpointResult]) -> None:
-+        """Best-effort, after the samples are flushed: a failed write ends the extras file and nothing else."""
-+        writer = self._extra_writer
-+        if writer is None:
-+            return
-+        try:
-+            writer.append(row for result in results for row in result.extra_rows)
-+            writer.flush()
-+        except Exception:
-+            logger.warning("Extra GPU metrics stopped", exc_info=True)
-+            self._close_extras()
++        """Queue the cycle's extra rows after its samples are flushed; never waits on the file."""
++        if self._extra_writer is not None:
++            self._extra_writer.submit([row for result in results for row in result.extra_rows])
 +
-+    def _close_extras(self) -> None:
++    def _close_extras(self, deadline: float = 0.0) -> None:
++        """Waits for queued extra rows until ``deadline``, a ``time.monotonic()`` value; 0 waits for none."""
 +        writer, self._extra_writer = self._extra_writer, None
 +        if writer is not None:
-+            try:
-+                writer.close()
-+            except Exception:
-+                logger.warning("Extra GPU metrics not closed cleanly", exc_info=True)
++            writer.close(deadline)
 +
      def add_exporter(self, process: ManagedProcess) -> None:
          """Track an exporter the registry already owns."""
          with self._exporters_lock:
-@@ -369,6 +412,7 @@ class PowerTelemetrySession:
+@@ -369,6 +467,7 @@ class PowerTelemetrySession:
                  ):
                      self._ready_at_monotonic = time.monotonic()
                      self._ready.set()
@@ -501,7 +558,7 @@ index d3428e52..7c636fba 100644
              return len(rows)
          finally:
              finished_at = time.monotonic()
-@@ -445,9 +489,13 @@ class PowerTelemetrySession:
+@@ -445,9 +544,13 @@ class PowerTelemetrySession:
              if endpoint.hostname not in self._worker_hosts
              or (endpoint.hostname, reading.gpu_index) in self._expected_device_keys
          ]
@@ -515,19 +572,27 @@ index d3428e52..7c636fba 100644
              reason_codes=list(scrape.reason_codes) if scrape is not None else reasons,
              duration_seconds=settled_monotonic - started_monotonic if body is not None else None,
              started_monotonic=started_monotonic,
-@@ -530,6 +578,7 @@ class PowerTelemetrySession:
+@@ -525,6 +628,7 @@ class PowerTelemetrySession:
+             self._outcome = self._minimal_terminal_manifest()
+             if self._diagnostics is not None:
+                 self._diagnostics.close(deadline)
++            self._close_extras(deadline)
+             return self._outcome
+         try:
              self._mutation_disabled = True
-             if self._writer is not None:
-                 self._writer.close()
-+            self._close_extras()
-         finally:
-             self._writer_lock.release()
+@@ -536,6 +640,7 @@ class PowerTelemetrySession:
+         self._outcome = self._finalize_manifest(allow_window_mutation=allow_window_mutation)
+         if self._diagnostics is not None:
+             self._diagnostics.close(deadline)
++        self._close_extras(deadline)
+         return self._outcome
  
+     def _minimal_terminal_manifest(self) -> SessionOutcome:
 diff --git a/src/srtctl/core/schema.py b/src/srtctl/core/schema.py
-index 3a03cd76..e442d01b 100755
+index fd546314..cfc04413 100755
 --- a/src/srtctl/core/schema.py
 +++ b/src/srtctl/core/schema.py
-@@ -65,6 +65,7 @@ from srtctl.core.formatting import (
+@@ -66,6 +66,7 @@ from srtctl.core.formatting import (
  # Leaf modules (stdlib and prometheus-free imports), so these cannot cycle back into schema.
  from srtctl.core.power.contract import (
      CONTAINER_LOG_DIR,
@@ -535,7 +600,7 @@ index 3a03cd76..e442d01b 100755
      GPU_UTIL_METRIC,
      SM_ACTIVE_METRIC,
      TEMPERATURE_METRIC,
-@@ -2047,17 +2048,43 @@ class TelemetryExporterConfig:
+@@ -2048,17 +2049,43 @@ class TelemetryExporterConfig:
      gpu_labels: GpuLabelsConfig | None = None
      # GPU power telemetry: per-GPU metrics to record; unset means DCGM.
      gpu_metrics: GpuMetricsConfig | None = None
@@ -579,7 +644,7 @@ index 3a03cd76..e442d01b 100755
      @property
      def power_mapping(self) -> PowerMetricMapping:
          """How the power collector reads this exporter's scrape."""
-@@ -2077,6 +2104,8 @@ class TelemetryExporterConfig:
+@@ -2078,6 +2105,8 @@ class TelemetryExporterConfig:
              ),
              instance_labels=tuple(labels.instance),
              temperature_metric=metrics.temperature.metric if metrics.temperature is not None else None,
@@ -589,18 +654,19 @@ index 3a03cd76..e442d01b 100755
  
  
 diff --git a/tests/test_power_mapping.py b/tests/test_power_mapping.py
-index ca8c00da..a7cc7863 100644
+index ca8c00da..53b355fc 100644
 --- a/tests/test_power_mapping.py
 +++ b/tests/test_power_mapping.py
-@@ -11,6 +11,7 @@ exercises every place that used to hard-code a DCGM metric or label.
+@@ -11,6 +11,8 @@ exercises every place that used to hard-code a DCGM metric or label.
  from __future__ import annotations
  
  import json
++import threading
 +from dataclasses import replace
  from pathlib import Path
  from unittest.mock import MagicMock, patch
  
-@@ -19,7 +20,14 @@ from marshmallow import ValidationError
+@@ -19,11 +21,18 @@ from marshmallow import ValidationError
  
  from srtctl.cli.mixins.telemetry_stage import TelemetryStageMixin, resolve_exporter_command
  from srtctl.core.config import resolve_config_with_defaults
@@ -616,7 +682,12 @@ index ca8c00da..a7cc7863 100644
  from srtctl.core.power.manifest import DcgmExporterIdentity, ExpectedWindow, PowerManifest
  from srtctl.core.power.mapping import DCGM_EXPORTER_COMMAND_TEMPLATE, DCGM_POWER_MAPPING, TACHOMETER_SCRAPE
  from srtctl.core.power.parser import parse_power_scrape
-@@ -588,3 +596,177 @@ class TestTemperature:
+-from srtctl.core.power.samples import read_samples
++from srtctl.core.power.samples import SampleWriter, read_samples
+ from srtctl.core.power.session import PowerEndpoint, PowerSessionSettings, PowerTelemetrySession
+ from srtctl.core.power.topology import build_expected_devices
+ from srtctl.core.power.validate_artifacts import validate_power_artifacts
+@@ -588,3 +597,218 @@ class TestTemperature:
          assert AMD.temperature_metric is None
          body = _amd_body(count=1) + 'gpu_junction_temperature{gpu_id="0",serial_number="SN0"} 61.0\n'
          assert [r.temperature_c for r in parse_power_scrape(body, AMD).readings] == [None]
@@ -683,6 +754,15 @@ index ca8c00da..a7cc7863 100644
 +        assert [reading.power_w for reading in extended.readings] == [400.0, 401.0]
 +        assert extended.extras[(0, "GPU-0")] == gpu0
 +
++    @pytest.mark.parametrize("rejected_first", [False, True], ids=["accepted_first", "rejected_first"])
++    def test_labels_come_from_the_accepted_power_sample(self, rejected_first):
++        accepted = _dcgm_line("DCGM_FI_DEV_POWER_USAGE", 0, 400.0)
++        rejected = f'DCGM_FI_DEV_POWER_USAGE{{gpu="0",UUID="GPU-0",{DRIVER}="stale"}} NaN\n'
++        scrape = parse_power_scrape(rejected + accepted if rejected_first else accepted + rejected, DCGM_EXTRAS)
++
++        assert [reading.power_w for reading in scrape.readings] == [400.0]
++        assert scrape.extras[(0, "GPU-0")] == (None, None, "580.126.20")
++
 +    def test_a_failing_extras_pass_drops_the_extras_and_keeps_the_readings(self):
 +        unhashable_label = replace(DCGM_EXTRAS, extra_labels=([],))
 +        scrape = parse_power_scrape(POWER_TWO_GPUS + _dcgm_line(ENERGY, 0, 5e9), unhashable_label)
@@ -708,7 +788,7 @@ index ca8c00da..a7cc7863 100644
 +class TestSessionWithExtraMetrics:
 +    BODY = POWER_TWO_GPUS + _dcgm_line(ENERGY, 0, 5e9) + _dcgm_line(ENERGY, 1, 7e9) + _dcgm_line(LIMIT, 1, 300)
 +
-+    def _session(self, tmp_path, mapping, *, gpus=range(2)):
++    def _session(self, tmp_path, mapping, *, gpus=range(2), join_timeout=5.0):
 +        settings = PowerSessionSettings(
 +            power_dir=tmp_path / "logs" / "power",
 +            log_dir=tmp_path / "logs",
@@ -717,7 +797,7 @@ index ca8c00da..a7cc7863 100644
 +            sample_interval_seconds=0.05,
 +            startup_timeout_seconds=2.0,
 +            request_timeout_seconds=0.5,
-+            collector_join_timeout_seconds=5.0,
++            collector_join_timeout_seconds=join_timeout,
 +            required=True,
 +            exporter_port=9401,
 +            exporter_image="dcgm-exporter",
@@ -787,10 +867,42 @@ index ca8c00da..a7cc7863 100644
 +    def test_a_failed_extras_write_ends_the_extras_file_and_keeps_the_cycle(self, tmp_path):
 +        plain = self._session(tmp_path / "plain", NO_EXTRAS)
 +        extended = self._session(tmp_path / "extended", DCGM_EXTRAS)
-+        with patch.object(extended._extra_writer, "append", side_effect=OSError("disk full")):
-+            assert self._collect(extended) == 2
-+        assert self._collect(extended) == 2
++        append = SampleWriter.append
++
++        def fail_extras(writer, rows):
++            if writer.path.name == EXTRA_METRICS_FILENAME:
++                raise OSError("disk full")
++            append(writer, rows)
++
++        with patch.object(SampleWriter, "append", fail_extras):
++            assert [self._collect(extended), self._collect(extended)] == [2, 2]
++            published = self._published(extended)
 +        assert [self._collect(plain), self._collect(plain)] == [2, 2]
 +
-+        assert self._published(extended) == self._published(plain)
++        assert published == self._published(plain)
 +        assert (extended.power_dir / EXTRA_METRICS_FILENAME).read_text().count("\n") == 1
++
++    def test_a_stalled_extras_write_never_holds_up_the_collector(self, tmp_path):
++        plain = self._session(tmp_path / "plain", NO_EXTRAS, join_timeout=1.0)
++        extended = self._session(tmp_path / "extended", DCGM_EXTRAS, join_timeout=1.0)
++        stalled, release = threading.Event(), threading.Event()
++        flush = SampleWriter.flush
++
++        def stall_extras(writer):
++            if writer.path.name == EXTRA_METRICS_FILENAME:
++                stalled.set()
++                release.wait(10)
++            flush(writer)
++
++        with (
++            patch("srtctl.core.power.session.requests.get", return_value=_FakeResponse(self.BODY)),
++            patch.object(SampleWriter, "flush", stall_extras),
++        ):
++            try:
++                assert plain.start_and_wait_for_readiness() and extended.start_and_wait_for_readiness()
++                assert stalled.wait(2)
++                outcomes = [session.stop_and_finalize() for session in (plain, extended)]
++            finally:
++                release.set()
++
++        assert outcomes[1] == outcomes[0]
