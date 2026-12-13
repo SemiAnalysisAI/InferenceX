@@ -65,6 +65,8 @@ base:
         DYN_TCP_RPC_HOST: enP22s22f0np0
         DYN_TCP_RESPONSE_STREAM_HOST: enP22s22f0np0
         DYN_EVENT_PLANE_HOST: enP22s22f0np0
+        OMP_NUM_THREADS: '1'
+        OPENBLAS_NUM_THREADS: '1'
       args:
         attention_dp_config:
           enable_kv_cache_aware_routing: false
@@ -147,6 +149,8 @@ base:
         DYN_TCP_RPC_HOST: enP22s22f0np0
         DYN_TCP_RESPONSE_STREAM_HOST: enP22s22f0np0
         DYN_EVENT_PLANE_HOST: enP22s22f0np0
+        OMP_NUM_THREADS: '1'
+        OPENBLAS_NUM_THREADS: '1'
       args:
         cache_transceiver_config:
           backend: NIXL
@@ -926,8 +930,6 @@ override_2p1d_dp8tp4_c160_b5_mtp6_x300_lw8:
         UCX_TLS: rc,ud,cuda_ipc,cuda_copy,sm,self,tcp
         UCX_CUDA_IPC_CACHE_MAX_REGIONS: '32768'
         UCX_CUDA_COPY_DMABUF: 'no'
-        OMP_NUM_THREADS: '1'
-        OPENBLAS_NUM_THREADS: '1'
         # Cap concurrent KV pool loads per prefill rank (default 2) so context admission is not starved.
         TRTLLM_KV_POOL_LOAD_WORKERS: '8'
       args:
@@ -978,8 +980,6 @@ override_2p1d_dp8tp4_c160_b5_mtp6_x300_lw8:
         TLLM_Z_FIX: pin,dropfile
         TLLM_Z_FIX_AT: '64'
         TLLM_Z_REPIN_ITERS: '3000'
-        OMP_NUM_THREADS: '1'
-        OPENBLAS_NUM_THREADS: '1'
       args:
         cache_transceiver_config:
           agent_bounce_buffer_enable: null
