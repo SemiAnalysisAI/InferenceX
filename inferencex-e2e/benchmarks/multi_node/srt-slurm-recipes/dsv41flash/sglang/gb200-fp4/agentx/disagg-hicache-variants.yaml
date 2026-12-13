@@ -19,9 +19,6 @@ base:
       - deepseek_v41
       - --dyn-reasoning-parser
       - deepseek_v41
-  # gb200-nv serves this model from the Hub; read it from the shared mounted cache.
-  environment:
-    HF_HUB_CACHE: /hf_hub_cache
   # Tachometer's per-node exporters slow decode steps and add head-node host memory;
   # InferenceX does not read its output.
   observability:
@@ -52,6 +49,11 @@ base:
     placement:
       node: dedicated
     env:
+      # gb200-nv serves this model from the Hub; the frontend and workers read it from
+      # the shared mounted cache. Set per role, not in the global environment, which
+      # also reaches the eval step: GPQA Diamond downloads its dataset there and cannot
+      # write the shared cache.
+      HF_HUB_CACHE: /hf_hub_cache
       DYN_ROUTER_TEMPERATURE: "0"
       DYN_ROUTER_QUEUE_THRESHOLD: None
       DYN_ROUTER_ACTIVE_REQUEST_EXPIRY_SECS: "3600"
@@ -71,6 +73,7 @@ base:
     prefill:
       nodes: 3
       env:
+        HF_HUB_CACHE: /hf_hub_cache
         PYTHONUNBUFFERED: "1"
         SGLANG_DSV4_KV_LAYOUT: v41_new
         SGLANG_DISAGGREGATION_BOOTSTRAP_TIMEOUT: "3600"
@@ -142,6 +145,7 @@ base:
     decode:
       nodes: 4
       env:
+        HF_HUB_CACHE: /hf_hub_cache
         PYTHONUNBUFFERED: "1"
         SGLANG_DSV4_KV_LAYOUT: v41_new
         SGLANG_DISAGGREGATION_BOOTSTRAP_TIMEOUT: "3600"
@@ -202,9 +206,7 @@ base:
     mem: "0"
     exclusive: ""
   srun_options:
-    # No container-remap-root: the eval step inherits these options, and a remapped
-    # root cannot write the shared Hub cache that GPQA Diamond downloads into. Dynamo
-    # is not installed at runtime, so nothing here needs root.
+    container-remap-root: ""
     # Engram host tables need the node's full memory in every worker step.
     mem: "0"
   benchmark:
