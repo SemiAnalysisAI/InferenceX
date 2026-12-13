@@ -329,9 +329,18 @@ primary label starts a fresh sweep. Source-run label history is not inspected,
 so pin only runs produced without them. To force a fresh sweep after a reuse
 command, remove and re-add the primary sweep label.
 
+When staging fails, the staging comment gives the `/stage-results <run_id>` command
+that stages the run again and lists any names the app could not map.
+
 `uv run --extra workflows python -m infx.workflows.merge_with_reuse <pr-number>` is the supported merge path for reuse.
 It merges `main`, preserves changelog bytes, fixes an appended `XXX` PR link,
-pushes a synchronization commit, waits for checks, then merges.
+pushes a synchronization commit, waits for checks, then merges. It also reads staging:
+
+- A run whose staging listed unmapped names is refused until a later staging of it
+  succeeds. Other staging failures do not stop the merge.
+- Unless the run already staged cleanly, the helper waits for the staging its `/use`
+  starts, up to `STAGING_TIMEOUT_SECONDS` (default 600), and merges if none answers.
+- `--skip-staging-check` skips both.
 
 At merge, `merge-ingest.yml` ("Merge Ingest") publishes the reused sweep. It
 runs on pushes to `main` that change `inferencex-e2e/perf-changelog.yaml`. Its
