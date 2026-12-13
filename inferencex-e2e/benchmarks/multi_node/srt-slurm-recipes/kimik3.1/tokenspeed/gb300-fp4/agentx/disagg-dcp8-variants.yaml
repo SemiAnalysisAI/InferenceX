@@ -99,7 +99,7 @@ base:
           moe-backend: flashinfer_trtllm
           all2all-backend: none
           kv-cache-dtype: fp8
-          mamba-ssm-dtype: bfloat16
+          mamba-ssm-dtype: float32
           dsa-index-k-format: mxfp4
           indexer-logits-dtype: bfloat16
           max-model-len: 1048576

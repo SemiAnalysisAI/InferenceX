@@ -9719,7 +9719,7 @@ kimik3.1-fp4-gb300-tokenspeed-agentic-dspark-disagg:
         kv-offloading: dram
         kv-offload-backend:
           name: native
-        conc-list: [256, 384, 512, 608]
+        conc-list: [256, 384, 512]
         srt-recipe: disagg-dwdp16-dep16-variants.yaml:override_dwdp16_dep16
         eval-srt-recipe: disagg-dwdp16-dep16-variants.yaml:override_dwdp16_dep16_eval
         prefill:
