@@ -92,6 +92,10 @@ def _text(value: Any) -> bool:
     return isinstance(value, str) and bool(value.strip())
 
 
+def _positive(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0
+
+
 def _object(value: Any, keys: set[str], where: str, errors: _Errors) -> dict[str, Any]:
     if not errors.need(isinstance(value, dict), f"{where} must be an object"):
         return {}
@@ -204,6 +208,7 @@ def _check_run(
         and isinstance(r.get("media"), dict)
         and r["media"].get("valid") is True
         and isinstance(r.get("latency_seconds"), (int, float))
+        and _positive((r["media"].get("video") or {}).get("duration_seconds"))
     ]
     summary = run.get("summary") if isinstance(run.get("summary"), dict) else {}
     scheduled = (
@@ -215,7 +220,8 @@ def _check_run(
     )
     errors.need(
         summary.get("valid") == len(valid) == scheduled,
-        f"{name}: {len(valid)} of {scheduled} measured clips are valid; every one must be",
+        f"{name}: {len(valid)} of {scheduled} measured clips are valid, timed and carry"
+        " media.video.duration_seconds; every one must",
     )
 
 

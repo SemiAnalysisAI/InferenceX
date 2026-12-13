@@ -159,6 +159,11 @@ def test_partial_run_is_rejected(bundle: Path) -> None:
     assert "19 of 20 measured clips are valid" in errors
 
 
+def test_clip_duration_is_required(bundle: Path) -> None:
+    _edit_run(bundle, 2, lambda run: run["records"][5]["media"]["video"].pop("duration_seconds"))
+    assert "19 of 20 measured clips are valid" in _errors(bundle)
+
+
 def test_boundary_and_mode(bundle: Path) -> None:
     def change(run: dict) -> None:
         run["measurement"]["boundary"] = "submit_to_terminal"

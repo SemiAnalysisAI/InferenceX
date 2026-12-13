@@ -26,7 +26,7 @@ Wan2.2 用 `wan22-v2.yaml/release-v1`。不要缩减集合。重复次数或 war
 - 将 `runtime_revision` 设为引擎在公开仓库中的 40 字符 commit。
 - 将 `hardware_label` 设为 `<hardware name> x<chip count> / <PRECISION>`，例如
   `Ascend 950PR x8 / BF16`。
-- 每段测量视频都必须有效。`status` 不是 `complete` 的运行不能作为预览结果。
+- 每段测量视频都必须有效，并保留解码得到的 `media.video.duration_seconds`，仪表盘的每小时视频秒数轴依赖该值。`status` 不是 `complete` 的运行不能作为预览结果。
 - 与官方运行一样，引擎不得使用 step caching、量化、LoRA 或 sparse attention。
 
 ## 2. 组装 bundle
@@ -82,7 +82,7 @@ uv run --no-project --python 3.12 --with 'pyyaml>=6,<7' \
 - 每个运行文件都存在、只列出一次，且与其 `run_json_sha256` 一致；
 - 每个运行记录的计划哈希等于其 `plan_sha256`，且与指定的已发布集合相同；
 - 每个运行均为 `complete`、并发度 1 的闭环测试，从提交请求计时到媒体下载完成，
-  且每段计划内的测量视频都有效；
+  且每段计划内的测量视频都有效、有计时并带有解码时长；
 - 每个 `hardware_label` 写明其芯片数和 manifest 中的精度；
 - 每个运行的引擎与模型 revision 与 manifest 一致；
 - 每个 evidence 文件都与其哈希一致，且没有未列出的文件。

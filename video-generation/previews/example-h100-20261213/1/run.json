@@ -232,8 +232,12 @@
       "job_id": null,
       "latency_seconds": 240.0,
       "media": {
-        "frame_count": 124,
-        "valid": true
+        "valid": true,
+        "video": {
+          "duration_seconds": 5.166666666666667,
+          "frame_count": 124,
+          "present": true
+        }
       },
       "media_validation_seconds": 0.5,
       "outcome": "completed",
@@ -265,8 +269,12 @@
       "job_id": null,
       "latency_seconds": 240.25,
       "media": {
-        "frame_count": 124,
-        "valid": true
+        "valid": true,
+        "video": {
+          "duration_seconds": 5.166666666666667,
+          "frame_count": 124,
+          "present": true
+        }
       },
       "media_validation_seconds": 0.5,
       "outcome": "completed",
@@ -298,8 +306,12 @@
       "job_id": null,
       "latency_seconds": 240.5,
       "media": {
-        "frame_count": 124,
-        "valid": true
+        "valid": true,
+        "video": {
+          "duration_seconds": 5.166666666666667,
+          "frame_count": 124,
+          "present": true
+        }
       },
       "media_validation_seconds": 0.5,
       "outcome": "completed",
@@ -331,8 +343,12 @@
       "job_id": null,
       "latency_seconds": 240.75,
       "media": {
-        "frame_count": 124,
-        "valid": true
+        "valid": true,
+        "video": {
+          "duration_seconds": 5.166666666666667,
+          "frame_count": 124,
+          "present": true
+        }
       },
       "media_validation_seconds": 0.5,
       "outcome": "completed",
@@ -364,8 +380,12 @@
       "job_id": null,
       "latency_seconds": 241.0,
       "media": {
-        "frame_count": 124,
-        "valid": true
+        "valid": true,
+        "video": {
+          "duration_seconds": 5.166666666666667,
+          "frame_count": 124,
+          "present": true
+        }
       },
       "media_validation_seconds": 0.5,
       "outcome": "completed",
@@ -397,8 +417,12 @@
       "job_id": null,
       "latency_seconds": 241.25,
       "media": {
-        "frame_count": 124,
-        "valid": true
+        "valid": true,
+        "video": {
+          "duration_seconds": 5.166666666666667,
+          "frame_count": 124,
+          "present": true
+        }
       },
       "media_validation_seconds": 0.5,
       "outcome": "completed",
@@ -430,8 +454,12 @@
       "job_id": null,
       "latency_seconds": 241.5,
       "media": {
-        "frame_count": 124,
-        "valid": true
+        "valid": true,
+        "video": {
+          "duration_seconds": 5.166666666666667,
+          "frame_count": 124,
+          "present": true
+        }
       },
       "media_validation_seconds": 0.5,
       "outcome": "completed",
@@ -463,8 +491,12 @@
       "job_id": null,
       "latency_seconds": 241.75,
       "media": {
-        "frame_count": 124,
-        "valid": true
+        "valid": true,
+        "video": {
+          "duration_seconds": 5.166666666666667,
+          "frame_count": 124,
+          "present": true
+        }
       },
       "media_validation_seconds": 0.5,
       "outcome": "completed",
@@ -496,8 +528,12 @@
       "job_id": null,
       "latency_seconds": 242.0,
       "media": {
-        "frame_count": 124,
-        "valid": true
+        "valid": true,
+        "video": {
+          "duration_seconds": 5.166666666666667,
+          "frame_count": 124,
+          "present": true
+        }
       },
       "media_validation_seconds": 0.5,
       "outcome": "completed",
@@ -529,8 +565,12 @@
       "job_id": null,
       "latency_seconds": 242.25,
       "media": {
-        "frame_count": 124,
-        "valid": true
+        "valid": true,
+        "video": {
+          "duration_seconds": 5.166666666666667,
+          "frame_count": 124,
+          "present": true
+        }
       },
       "media_validation_seconds": 0.5,
       "outcome": "completed",
@@ -562,8 +602,12 @@
       "job_id": null,
       "latency_seconds": 242.5,
       "media": {
-        "frame_count": 124,
-        "valid": true
+        "valid": true,
+        "video": {
+          "duration_seconds": 5.166666666666667,
+          "frame_count": 124,
+          "present": true
+        }
       },
       "media_validation_seconds": 0.5,
       "outcome": "completed",
@@ -595,8 +639,12 @@
       "job_id": null,
       "latency_seconds": 242.75,
       "media": {
-        "frame_count": 124,
-        "valid": true
+        "valid": true,
+        "video": {
+          "duration_seconds": 5.166666666666667,
+          "frame_count": 124,
+          "present": true
+        }
       },
       "media_validation_seconds": 0.5,
       "outcome": "completed",
@@ -628,8 +676,12 @@
       "job_id": null,
       "latency_seconds": 243.0,
       "media": {
-        "frame_count": 124,
-        "valid": true
+        "valid": true,
+        "video": {
+          "duration_seconds": 5.166666666666667,
+          "frame_count": 124,
+          "present": true
+        }
       },
       "media_validation_seconds": 0.5,
       "outcome": "completed",
@@ -661,8 +713,12 @@
       "job_id": null,
       "latency_seconds": 243.25,
       "media": {
-        "frame_count": 124,
-        "valid": true
+        "valid": true,
+        "video": {
+          "duration_seconds": 5.166666666666667,
+          "frame_count": 124,
+          "present": true
+        }
       },
       "media_validation_seconds": 0.5,
       "outcome": "completed",
@@ -694,8 +750,12 @@
       "job_id": null,
       "latency_seconds": 243.5,
       "media": {
-        "frame_count": 124,
-        "valid": true
+        "valid": true,
+        "video": {
+          "duration_seconds": 5.166666666666667,
+          "frame_count": 124,
+          "present": true
+        }
       },
       "media_validation_seconds": 0.5,
       "outcome": "completed",
@@ -727,8 +787,12 @@
       "job_id": null,
       "latency_seconds": 243.75,
       "media": {
-        "frame_count": 124,
-        "valid": true
+        "valid": true,
+        "video": {
+          "duration_seconds": 5.166666666666667,
+          "frame_count": 124,
+          "present": true
+        }
       },
       "media_validation_seconds": 0.5,
       "outcome": "completed",
@@ -760,8 +824,12 @@
       "job_id": null,
       "latency_seconds": 244.0,
       "media": {
-        "frame_count": 124,
-        "valid": true
+        "valid": true,
+        "video": {
+          "duration_seconds": 5.166666666666667,
+          "frame_count": 124,
+          "present": true
+        }
       },
       "media_validation_seconds": 0.5,
       "outcome": "completed",
@@ -793,8 +861,12 @@
       "job_id": null,
       "latency_seconds": 244.25,
       "media": {
-        "frame_count": 124,
-        "valid": true
+        "valid": true,
+        "video": {
+          "duration_seconds": 5.166666666666667,
+          "frame_count": 124,
+          "present": true
+        }
       },
       "media_validation_seconds": 0.5,
       "outcome": "completed",
@@ -826,8 +898,12 @@
       "job_id": null,
       "latency_seconds": 244.5,
       "media": {
-        "frame_count": 124,
-        "valid": true
+        "valid": true,
+        "video": {
+          "duration_seconds": 5.166666666666667,
+          "frame_count": 124,
+          "present": true
+        }
       },
       "media_validation_seconds": 0.5,
       "outcome": "completed",
@@ -859,8 +935,12 @@
       "job_id": null,
       "latency_seconds": 244.75,
       "media": {
-        "frame_count": 124,
-        "valid": true
+        "valid": true,
+        "video": {
+          "duration_seconds": 5.166666666666667,
+          "frame_count": 124,
+          "present": true
+        }
       },
       "media_validation_seconds": 0.5,
       "outcome": "completed",
@@ -892,8 +972,12 @@
       "job_id": null,
       "latency_seconds": 245.0,
       "media": {
-        "frame_count": 124,
-        "valid": true
+        "valid": true,
+        "video": {
+          "duration_seconds": 5.166666666666667,
+          "frame_count": 124,
+          "present": true
+        }
       },
       "media_validation_seconds": 0.5,
       "outcome": "completed",
@@ -967,7 +1051,7 @@
     },
     "peak_client_in_flight": 1,
     "submitted": 20,
-    "valid_video_seconds_per_second": null
+    "valid_video_seconds_per_second": 0.021294865189764728
   },
   "started_at": "2026-12-13T00:00:00Z",
   "status": "complete",
