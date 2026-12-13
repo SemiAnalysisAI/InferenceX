@@ -93,8 +93,7 @@ def test_the_sidecar_reads_every_extra_metric_a_dcgm_or_custom_exporter_records(
         with (power_dir / layout["filename"]).open("w", newline="") as handle:
             rows = csv.writer(handle)
             rows.writerow([*layout["key_columns"], *metrics, *labels])
-            # Rows run past the window, as collection does, so stale readings can be bounded.
-            for second in range(16):
+            for second in range(16):  # past the window, as collection runs
                 key = [layout["schema_version"], 1000.0 + second, second, "node-a", 0, "GPU-0"]
                 rows.writerow([*key, *[second * 1e9] * len(metrics), *["v1"] * len(labels)])
 

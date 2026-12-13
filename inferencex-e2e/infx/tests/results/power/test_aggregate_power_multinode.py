@@ -1470,10 +1470,8 @@ class TestDeviceCounterAndState:
         with (tmp_path / "extra-metrics.csv").open("w", newline="") as handle:
             writer = csv.writer(handle)
             writer.writerow([*EXTRA_KEY_COLUMNS, *increases])
-            after = COUNTER_REFRESH_SECONDS + 0.5
-            for seq, ts in enumerate(
-                (start - 0.5, start + 0.5, start + after, end - 0.5, end + 0.5, end + after)
-            ):
+            later = COUNTER_REFRESH_SECONDS + 0.5
+            for seq, ts in enumerate((start - 0.5, start + 0.5, start + later, end - 0.5, end + 0.5, end + later)):
                 cells = [rise * (1 + (ts - start) / CANARY_SECONDS) for rise in increases.values()]
                 writer.writerow(["1", repr(ts), seq, "node-a", 0, "GPU-0", *map(repr, cells)])
 
@@ -1488,31 +1486,15 @@ class TestDeviceCounterAndState:
         assert state["throttle_window_share"][power] == (share and pytest.approx(share))
         assert state["throttle_seconds"][power] == (share and pytest.approx(share * CANARY_SECONDS))
 
-    @pytest.mark.parametrize(
-        ("refresh_s", "throttled_from", "power_throttled"),
-        [(1, 0, False), (1, 894, True), (5, 0, None), (5, 894, None)],
-    )
-    def test_throttling_a_slow_refresh_hides_at_a_window_edge_is_unknown(
-        self, tmp_path, refresh_s, throttled_from, power_throttled
-    ):
-        # 10 s of power throttling straddles one edge of a 900 s window, scraped every second: the
-        # window holds 6 s of it at the start and 10 s at the end, against a 9 s flag share. AMD
-        # refreshes these counters every 5 s, so a reading can be that old.
-        gpu = "node-a/GPU-0"
+    @pytest.mark.parametrize(("refresh_s", "onset", "flag"), [(1, 0, False), (1, 894, True), (5, 0, None), (5, 894, None)])
+    def test_throttling_a_slow_refresh_hides_at_a_window_edge_is_unknown(self, tmp_path, refresh_s, onset, flag):
+        # 10 s of throttling straddles an edge of a 900 s window: 6 s inside at the start, 10 s at the end, flag at 9 s.
+        stale = [s // refresh_s * refresh_s for s in range(910)]
+        rows = [["1", 1000 + s, s, "n", 0, "g", t * 100, min(10, max(0, t - onset)) * 100] for s, t in enumerate(stale)]
         with (tmp_path / "extra-metrics.csv").open("w", newline="") as handle:
-            writer = csv.writer(handle)
-            writer.writerow([*EXTRA_KEY_COLUMNS, AMD_TICKS, AMD_PPT])
-            for second in range(910):
-                refreshed = second // refresh_s * refresh_s
-                throttled = min(10, max(0, refreshed - throttled_from))
-                row = [refreshed * 100, throttled * 100]
-                writer.writerow(["1", repr(1000.0 + second), second, "node-a", 0, "GPU-0", *row])
-
-        state = gpu_device_record(
-            tmp_path, {"start_time_unix": 1004.0, "end_time_unix": 1904.0}, {gpu: 1.0}
-        )["per_gpu_device_state"][gpu]
-
-        assert state["power_throttled"] is power_throttled
+            csv.writer(handle).writerows([[*EXTRA_KEY_COLUMNS, AMD_TICKS, AMD_PPT], *rows])
+        record = gpu_device_record(tmp_path, {"start_time_unix": 1004.0, "end_time_unix": 1904.0}, {"n/g": 1.0})
+        assert record["per_gpu_device_state"]["n/g"]["power_throttled"] is flag
 
     @pytest.mark.parametrize(
         "content",

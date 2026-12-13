@@ -124,11 +124,8 @@ def _counter_increase(series: Series, start: float, end: float) -> float | None:
 
 
 def _increase_bounds(series: Series, start: float, end: float) -> tuple[float, float | None] | None:
-    """The least and the most the counter can have grown over the window, given stale readings.
-
-    A reading at or before a bound is the least the counter held there; the first reading at
-    least ``COUNTER_REFRESH_SECONDS`` after it is the most. The most is None without such a
-    reading after the end; both are None when the counter falls anywhere in between.
+    """(least, most) growth over the window: a bound's last reading is a floor there, the first
+    reading ``COUNTER_REFRESH_SECONDS`` later a ceiling. None on a fall; most None without it.
     """
     times = [timestamp for timestamp, _ in series]
 
