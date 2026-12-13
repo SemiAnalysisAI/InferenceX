@@ -1,7 +1,5 @@
 # Submit a VideoGenX vendor preview
 
-**English** | [中文](PREVIEW_SUBMITTING_zh.md)
-
 A vendor preview is a result a hardware vendor measures on its own systems, the way Huawei
 submitted Ascend 950PR. It shows on `/vgx` as a labeled Preview point next to official results of
 the same frozen workload. It never enters official History, never gets a `/use` comment and never

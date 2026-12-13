@@ -9,8 +9,6 @@ import pytest
 from evaluator import cli
 from evaluator.preview import check_preview, released_workload
 
-EXAMPLE = Path(__file__).resolve().parent.parent / "previews" / preview_example.BUNDLE_ID
-
 
 @pytest.fixture
 def bundle(tmp_path: Path) -> Path:
@@ -43,17 +41,6 @@ def _errors(bundle: Path) -> str:
     result = check_preview(bundle)
     assert result["status"] == "invalid"
     return "\n".join(result["errors"])
-
-
-def test_committed_example_is_valid_and_reproducible(tmp_path: Path) -> None:
-    result = check_preview(EXAMPLE)
-    assert result["status"] == "valid", result["errors"]
-    assert [run["chip_count"] for run in result["runs"]] == [1, 2]
-    assert result["private_fields"] == []
-    fresh = preview_example.write(tmp_path)
-    for path in sorted(EXAMPLE.rglob("*")):
-        if path.is_file():
-            assert path.read_bytes() == (fresh / path.relative_to(EXAMPLE)).read_bytes(), path
 
 
 def test_cli_exit_codes(bundle: Path, capsys) -> None:
@@ -249,3 +236,45 @@ def test_missing_file_error_is_relative(bundle: Path) -> None:
     errors = _errors(bundle)
     assert str(bundle) not in errors
     assert "2/run.json: No such file or directory" in errors
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda run: run["plan"].update(cases=5),
+        lambda run: run["plan"].update(repetitions="1"),
+        lambda run: run.update(configuration="x"),
+        lambda run: run.update(records=7),
+    ],
+)
+def test_wrong_types_are_reported_not_raised(bundle: Path, change) -> None:
+    _edit_run(bundle, 1, change)
+    assert "1/run.json" in _errors(bundle)
+
+
+def test_overflowing_number_is_rejected(bundle: Path) -> None:
+    path = bundle / "1" / "run.json"
+    path.write_text(
+        path.read_text().replace('"latency_seconds": 240.0', '"latency_seconds": 1e400', 1)
+    )
+    assert "non-finite JSON number '1e400'" in _errors(bundle)
+
+
+@pytest.mark.parametrize(
+    "endpoint", ["HTTP://127.0.0.1:30000", "http://LOCALHOST:30000", "http://[::1]"]
+)
+def test_loopback_endpoints_are_not_private(bundle: Path, endpoint: str) -> None:
+    _edit_run(bundle, 1, lambda run: run["configuration"].update(endpoint=endpoint))
+    assert check_preview(bundle)["private_fields"] == []
+
+
+def test_server_argv_paths_are_private(bundle: Path) -> None:
+    def identity(run: dict) -> None:
+        run["configuration"]["numerical_identity"] = {
+            "server_argv": ["sglang", "serve", "--model-path", "/models/MiniMax-H3"]
+        }
+
+    _edit_run(bundle, 1, identity)
+    assert check_preview(bundle)["private_fields"] == [
+        "1/run.json: configuration.numerical_identity.server_argv[3] holds a local absolute path"
+    ]

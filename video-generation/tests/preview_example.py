@@ -1,10 +1,3 @@
-"""Write the SYNTHETIC preview bundle under ``previews/`` that the docs and tests use.
-
-Every number is made up. The run documents have the shape ``evaluator/runner.py`` writes, on the
-real ``h3-v2.yaml/release-v2`` plan, so ``vgbench preview-check`` and the app importer treat the
-bundle as a vendor's. Rewrite it with ``python tests/preview_example.py`` from ``video-generation``.
-"""
-
 from __future__ import annotations
 
 import hashlib

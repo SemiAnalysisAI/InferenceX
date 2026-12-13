@@ -1,20 +1,9 @@
-"""Check a vendor-run VideoGenX preview bundle before it is imported into the dashboard.
-
-A preview bundle is a directory ``<id>/`` holding ``manifest.json`` and one
-``<chip_count>/run.json`` per chip count, each written by ``evaluator/runner.py`` against a
-released workload set. No InferenceX sweep sealed these runs, so the check proves only that the
-bundle is complete, self-consistent and measured on the frozen workload it names. It never makes a
-result official: previews have no ``/use``, no reuse and no place in History.
-
-The InferenceX-app importer (``bun run vgx:preview``) re-hashes the same files and stays the
-canonical projection; this check runs first so a vendor can fix a bundle without the app.
-"""
-
 from __future__ import annotations
 
 import hashlib
 import ipaddress
 import json
+import math
 import re
 import stat
 from datetime import datetime
@@ -94,7 +83,13 @@ def _json(data: bytes, name: str) -> dict[str, Any]:
     def constant(value: str) -> None:
         raise ValueError(f"non-finite JSON value {value!r} in {name}")
 
-    value = json.loads(data, object_pairs_hook=unique, parse_constant=constant)
+    def finite(text: str) -> float:
+        value = float(text)
+        if not math.isfinite(value):
+            raise ValueError(f"non-finite JSON number {text!r} in {name}")
+        return value
+
+    value = json.loads(data, object_pairs_hook=unique, parse_constant=constant, parse_float=finite)
     if not isinstance(value, dict):
         raise ValueError(f"{name} must hold a JSON object")
     return value
@@ -143,7 +138,7 @@ def _loopback(host: str) -> bool:
     try:
         return ipaddress.ip_address(host.strip("[]")).is_loopback
     except ValueError:
-        return host == "localhost"
+        return host.lower() == "localhost"
 
 
 def _internal(host: str) -> bool:
@@ -383,8 +378,12 @@ def check_preview(directory: str | Path) -> dict[str, Any]:
             errors.need(
                 entry.get("run_json_sha256") == digest, f"{where}.run_json_sha256 must be {digest}"
             )
-            _check_run(run, str(path), chips, manifest, frozen, errors)
-            private.extend(_private_fields(run, str(path)))
+            try:
+                _check_run(run, str(path), chips, manifest, frozen, errors)
+                private.extend(_private_fields(run, str(path)))
+            except (TypeError, AttributeError, KeyError) as exc:
+                errors.append(f"{path}: a field has the wrong type ({type(exc).__name__}: {exc})")
+                continue
             summary = run.get("summary") if isinstance(run.get("summary"), dict) else {}
             runs_out.append(
                 {
