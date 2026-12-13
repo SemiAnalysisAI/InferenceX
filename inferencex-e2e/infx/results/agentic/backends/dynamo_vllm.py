@@ -13,11 +13,16 @@ class DynamoVllmBackend(VllmBackend):
     name = "dynamo-vllm"
 
     def matches(self, metrics: dict[str, dict[str, Any]], framework: str) -> bool:
-        """Return True for dynamo frameworks or dynamo_ metrics, except from dynamo-sglang."""
+        """Return True for dynamo frameworks or dynamo_ metrics, except dynamo-sglang with sglang metrics."""
+        metric_names = set(metrics)
         framework = framework.lower()
-        if framework == "dynamo-sglang":
+        if framework == "dynamo-sglang" and any(
+            name.startswith("sglang:") for name in metric_names
+        ):
             return False
-        return framework.startswith("dynamo") or any(name.startswith("dynamo_") for name in metrics)
+        return framework.startswith("dynamo") or any(
+            name.startswith("dynamo_") for name in metric_names
+        )
 
     def prompt_generation_totals(
         self,

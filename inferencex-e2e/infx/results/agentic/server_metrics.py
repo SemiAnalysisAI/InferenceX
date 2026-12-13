@@ -7,7 +7,7 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 from urllib.parse import urlsplit
 
-from .backends import detect_backend
+from .backends import SglangBackend, detect_backend
 from .backends.base import (
     SERVER_CACHE_FLAT_FIELDS,
     apply_profile_totals,
@@ -55,10 +55,14 @@ def compute_server_metrics(
         nested["adapter"] = adapter.name
         adapter.populate(metrics, flat, nested)
 
-    capacity = adapter.gpu_kv_capacity_tokens(metrics, server_logs) if adapter else None
+    is_dynamo_sglang = framework.lower() == "dynamo-sglang"
+    capacity_backend = SglangBackend() if is_dynamo_sglang else adapter
+    capacity = (
+        capacity_backend.gpu_kv_capacity_tokens(metrics, server_logs) if capacity_backend else None
+    )
     if capacity is not None:
         nested["kv_cache"]["gpu_total_tokens"] = capacity
-    elif framework.lower() == "dynamo-sglang":
+    elif is_dynamo_sglang:
         # A Dynamo sidecar scrapes each engine on its leader node only, missing other nodes' DP ranks.
         nested["kv_cache"]["gpu_total_tokens"] = None
         warnings.append(

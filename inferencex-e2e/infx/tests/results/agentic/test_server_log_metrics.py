@@ -178,12 +178,6 @@ _LEADER_ONLY_SCRAPE = {
             3_289_216,
             id="empty-scrape",
         ),
-        pytest.param(
-            {"dynamo_frontend_input_sequence_tokens": {"series": []}},
-            [_node_log(None, "[2026-11-27 04:56:15 TP0 PID3063681] max_total_num_tokens=3289216, ")],
-            3_289_216,
-            id="dynamo-only-scrape",
-        ),
     ],
 )
 def test_dynamo_sglang_kv_capacity_comes_from_sglang_node_logs_only(
@@ -195,6 +189,26 @@ def test_dynamo_sglang_kv_capacity_comes_from_sglang_node_logs_only(
 
     assert nested["kv_cache"]["gpu_total_tokens"] == expected
     assert any("needs a node log" in warning for warning in warnings) == (expected is None)
+
+
+def test_dynamo_sglang_dynamo_only_scrape_keeps_frontend_metrics_and_log_capacity() -> None:
+    metrics = {
+        "dynamo_frontend_input_sequence_tokens": {"series": [{"stats": {"total": 1000}}]},
+        "dynamo_frontend_cached_tokens": {"series": [{"stats": {"total": 250}}]},
+        "dynamo_component_router_kv_hit_rate": {"series": [{"stats": {"avg": 0.5}}]},
+    }
+    _, nested, warnings = compute_server_metrics(
+        {"metrics": metrics},
+        framework="dynamo-sglang",
+        records=[],
+        server_logs=[_node_log(None, "[2026-11-27 04:56:15 TP0 PID3063681] max_total_num_tokens=3289216, ")],
+    )
+
+    assert nested["cache"]["frontend_cache_hit_rate"] == 0.25
+    assert nested["cache"]["router_kv_hit_rate"] == 0.5
+    assert nested["tokens"]["prompt_total"] == 1000
+    assert nested["kv_cache"]["gpu_total_tokens"] == 3_289_216
+    assert not warnings
 
 
 def test_dynamo_vllm_uses_vllm_server_log_capacity_parser(tmp_path: Path) -> None:
