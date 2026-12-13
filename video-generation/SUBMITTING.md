@@ -17,6 +17,9 @@ sweep runs, what a result bundle contains, and how reuse is validated.
 | [8. Reuse and merge](#8-reuse-and-merge) | An authorized maintainer |
 | [9. Verify publication](#9-verify-publication) | Merge Ingest publishes. You verify. |
 
+A vendor that measures on its own systems submits a labeled preview instead, which never
+enters History: see [PREVIEW_SUBMITTING.md](PREVIEW_SUBMITTING.md).
+
 ## 1. Choose the deployment
 
 The configured deployments are the `*-video` keys in

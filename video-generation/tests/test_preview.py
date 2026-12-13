@@ -1,0 +1,225 @@
+import hashlib
+import json
+import shutil
+from pathlib import Path
+
+import preview_example
+import pytest
+
+from evaluator import cli
+from evaluator.preview import check_preview, released_workload
+
+EXAMPLE = Path(__file__).resolve().parent.parent / "previews" / preview_example.BUNDLE_ID
+
+
+@pytest.fixture
+def bundle(tmp_path: Path) -> Path:
+    return preview_example.write(tmp_path)
+
+
+def _manifest(bundle: Path) -> dict:
+    return json.loads((bundle / "manifest.json").read_text())
+
+
+def _save(bundle: Path, manifest: dict) -> None:
+    (bundle / "manifest.json").write_text(json.dumps(manifest))
+
+
+def _edit_run(bundle: Path, chips: int, change) -> None:
+    """Change one run.json and re-pin its hash, as a careless vendor would."""
+    path = bundle / str(chips) / "run.json"
+    run = json.loads(path.read_text())
+    change(run)
+    raw = json.dumps(run).encode()
+    path.write_bytes(raw)
+    manifest = _manifest(bundle)
+    for entry in manifest["runs"]:
+        if entry["chip_count"] == chips:
+            entry["run_json_sha256"] = hashlib.sha256(raw).hexdigest()
+    _save(bundle, manifest)
+
+
+def _errors(bundle: Path) -> str:
+    result = check_preview(bundle)
+    assert result["status"] == "invalid"
+    return "\n".join(result["errors"])
+
+
+def test_committed_example_is_valid_and_reproducible(tmp_path: Path) -> None:
+    result = check_preview(EXAMPLE)
+    assert result["status"] == "valid", result["errors"]
+    assert [run["chip_count"] for run in result["runs"]] == [1, 2]
+    assert result["private_fields"] == []
+    fresh = preview_example.write(tmp_path)
+    for path in sorted(EXAMPLE.rglob("*")):
+        if path.is_file():
+            assert path.read_bytes() == (fresh / path.relative_to(EXAMPLE)).read_bytes(), path
+
+
+def test_cli_exit_codes(bundle: Path, capsys) -> None:
+    assert cli.main(["preview-check", str(bundle)]) == 0
+    assert json.loads(capsys.readouterr().out)["status"] == "valid"
+    (bundle / "2" / "run.json").write_text("{}")
+    assert cli.main(["preview-check", str(bundle)]) == 1
+
+
+def test_missing_manifest(tmp_path: Path) -> None:
+    assert "manifest.json" in _errors(tmp_path)
+
+
+def test_missing_run(bundle: Path) -> None:
+    shutil.rmtree(bundle / "2")
+    assert "2/run.json" in _errors(bundle)
+
+
+def test_run_hash_must_match(bundle: Path) -> None:
+    (bundle / "1" / "run.json").write_text((bundle / "1" / "run.json").read_text() + " ")
+    assert "runs[0].run_json_sha256 must be" in _errors(bundle)
+
+
+def test_manifest_keys_are_exact(bundle: Path) -> None:
+    manifest = _manifest(bundle)
+    del manifest["contact"]
+    manifest["email"] = "x"
+    _save(bundle, manifest)
+    assert "manifest must have exactly" in _errors(bundle)
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "message"),
+    [
+        ("preview", False, "preview must be true"),
+        ("id", "Example-H100", "id must be"),
+        ("precision", "BF16", "precision must be lowercase"),
+        ("contact", "someone@example.com", "contact must be a GitHub handle"),
+        ("submitted_at", "2026-12-13T00:00:00", "submitted_at must carry a UTC offset"),
+        ("runs", [], "runs must be a nonempty list"),
+    ],
+)
+def test_manifest_fields(bundle: Path, field: str, value, message: str) -> None:
+    manifest = _manifest(bundle)
+    manifest[field] = value
+    _save(bundle, manifest)
+    assert message in _errors(bundle)
+
+
+def test_engine_revision_must_be_a_commit(bundle: Path) -> None:
+    manifest = _manifest(bundle)
+    manifest["engine"]["revision"] = "v1.0.0"
+    _save(bundle, manifest)
+    errors = _errors(bundle)
+    assert "engine.revision must be a 40-character" in errors
+    assert "runtime_revision differs from engine.revision" in errors
+
+
+def test_workload_must_be_released(bundle: Path) -> None:
+    manifest = _manifest(bundle)
+    manifest["workload"]["id"] = "h3.yaml/frozen-c124"
+    _save(bundle, manifest)
+    assert "must name a released set" in _errors(bundle)
+
+
+def test_workload_hash_must_match_the_spec(bundle: Path) -> None:
+    manifest = _manifest(bundle)
+    manifest["workload"]["frozen_spec_sha256"] = "0" * 64
+    _save(bundle, manifest)
+    assert "frozen_spec_sha256 must be" in _errors(bundle)
+
+
+def test_run_on_another_workload_is_rejected(bundle: Path) -> None:
+    manifest = _manifest(bundle)
+    manifest["workload"] = {
+        "id": "h3-v2.yaml/release-v1",
+        "frozen_spec_sha256": released_workload("h3-v2.yaml/release-v1"),
+    }
+    _save(bundle, manifest)
+    assert "plan is not the frozen workload h3-v2.yaml/release-v1" in _errors(bundle)
+
+
+def test_edited_plan_is_rejected(bundle: Path) -> None:
+    _edit_run(bundle, 1, lambda run: run["plan"]["cases"].pop())
+    errors = _errors(bundle)
+    assert "plan_sha256 does not match the recorded plan" in errors
+
+
+def test_hardware_label_must_name_the_chip_count(bundle: Path) -> None:
+    _edit_run(bundle, 2, lambda run: run["configuration"].update(hardware_label="H100 x8 / BF16"))
+    assert "must end with ' x2 / BF16'" in _errors(bundle)
+
+
+def test_partial_run_is_rejected(bundle: Path) -> None:
+    def fail_one(run: dict) -> None:
+        run["status"] = "partial"
+        run["records"][3]["media"]["valid"] = False
+        run["summary"]["valid"] -= 1
+
+    _edit_run(bundle, 1, fail_one)
+    errors = _errors(bundle)
+    assert "status must be complete" in errors
+    assert "19 of 20 measured clips are valid" in errors
+
+
+def test_boundary_and_mode(bundle: Path) -> None:
+    def change(run: dict) -> None:
+        run["measurement"]["boundary"] = "submit_to_terminal"
+        run["serving"]["mode"] = "open_loop"
+
+    _edit_run(bundle, 1, change)
+    errors = _errors(bundle)
+    assert "measurement.boundary must be" in errors
+    assert "serving.mode must be closed_loop" in errors
+
+
+def test_unlisted_file_is_rejected(bundle: Path) -> None:
+    (bundle / "1" / "server.log").write_text("x")
+    assert "1/server.log is not listed in the manifest" in _errors(bundle)
+
+
+def test_evidence_is_hashed(bundle: Path) -> None:
+    (bundle / "evidence.txt").write_text("npu-smi output")
+    manifest = _manifest(bundle)
+    manifest["evidence"] = [{"path": "evidence.txt", "sha256": "f" * 64}]
+    _save(bundle, manifest)
+    assert "evidence[0].sha256 must be" in _errors(bundle)
+    manifest["evidence"][0]["sha256"] = hashlib.sha256(b"npu-smi output").hexdigest()
+    _save(bundle, manifest)
+    assert check_preview(bundle)["status"] == "valid"
+
+
+def test_paths_stay_inside(bundle: Path) -> None:
+    manifest = _manifest(bundle)
+    manifest["runs"][0]["run_json"] = "../1/run.json"
+    _save(bundle, manifest)
+    assert "must stay inside the bundle" in _errors(bundle)
+
+
+def test_symlinked_run_is_rejected(bundle: Path) -> None:
+    target = bundle / "1" / "run.json"
+    moved = bundle.parent / "outside.json"
+    target.rename(moved)
+    target.symlink_to(moved)
+    assert "must be a regular file" in _errors(bundle)
+
+
+def test_duplicate_json_key(bundle: Path) -> None:
+    text = (bundle / "manifest.json").read_text()
+    (bundle / "manifest.json").write_text(
+        text.replace('"preview": true', '"preview": true, "preview": true')
+    )
+    assert "duplicate JSON key 'preview'" in _errors(bundle)
+
+
+def test_private_fields_are_reported(bundle: Path) -> None:
+    def expose(run: dict) -> None:
+        run["configuration"]["endpoint"] = "http://10.1.2.3:30000"
+        run["records"][1]["artifact_path"] = "/home/vendor/out/a.mp4"
+        run["records"][1]["job_id"] = "job-42"
+
+    _edit_run(bundle, 1, expose)
+    result = check_preview(bundle)
+    assert result["status"] == "valid"
+    assert result["private_fields"] == [
+        "1/run.json: configuration.endpoint names host '10.1.2.3'",
+        "1/run.json: records[1].artifact_path is a local absolute path",
+        "1/run.json: records[1].job_id is a provider job ID",
+    ]
