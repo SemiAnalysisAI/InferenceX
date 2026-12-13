@@ -3695,7 +3695,7 @@ minimaxm31flash-fp4-h200-vllm-agentic-dspark:
       - { gpus-per-worker: 8, tp: 8, kv-offloading: none, spec-decoding: mtp, conc-list: [1, 2, 4, 8, 12, 16, 20, 24], srt-recipe: agentic.yaml }
 
 ergo-fp4-h100-vllm-agentic-dspark:
-  image: vllm/vllm-openai:amazon-fmr-ergo@sha256:ce9a16ef7397842efaaaed5eaf41ac81a8c7eda3514bee23ebd9f8ffbe36b40b
+  image: vllm/vllm-openai:nightly-c6a0f5563f33f071335ab1956f5b27dbfa4b9102@sha256:ce30ed09dd797dc3f846891fc6d87fafa2fe4251be4e2ed0d3d0f6fce1885026
   model: Amazon-FMR/Ergo
   model-prefix: ergo
   runner: cluster:h100-dsxe

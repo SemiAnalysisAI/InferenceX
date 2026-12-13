@@ -48,7 +48,6 @@ base:
         tool-strict-level: function
         reasoning-parser: ergo
         speculative-config: '{"method":"dspark","model":"Amazon-FMR/Ergo-dspark","revision":"dd6ea892381880c614a3b6167efb37ebd6dc781f","num_speculative_tokens":8,"attention_backend":"FLASH_ATTN","draft_sample_method":"probabilistic","rejection_sample_method":"block"}'
-        draft-kv-pool: true
         disable-uvicorn-access-log: true
       env:
         VLLM_USE_RUST_FRONTEND: '1'
