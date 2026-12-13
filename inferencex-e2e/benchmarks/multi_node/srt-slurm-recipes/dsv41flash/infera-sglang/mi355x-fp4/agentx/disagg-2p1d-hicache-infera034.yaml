@@ -55,6 +55,9 @@ roles:
     kv_events: true
     args:
       <<: &engine_args
+        # infera-router matches the request's model name exactly; serve the id the client sends
+        # (srtctl's default is the checkpoint directory name, DeepSeek-V4.1-Flash).
+        served-model-name: deepseek-ai/DeepSeek-V4.1-Flash
         trust-remote-code: true
         speculative-algorithm: DSPARK
         speculative-dspark-block-size: 5
