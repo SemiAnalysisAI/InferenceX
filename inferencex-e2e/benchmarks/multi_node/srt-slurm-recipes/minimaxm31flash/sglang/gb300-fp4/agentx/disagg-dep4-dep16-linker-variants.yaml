@@ -268,7 +268,6 @@ base:
         SGLANG_MINIMAX_M3_DEP_NORM_ADD_SHARED: '1'
         SGLANG_MINIMAX_M3_QKV_FUSED_PREFETCH: '6'
         SGLANG_DSPARK_TOP_P_ONE_CALL: '1'
-        SGLANG_DSPARK_TOP_P_ONE_CALL_PLAIN_RADIX: '1'
         SGLANG_DSPARK_FUSED_KV_WRITE_FP8: '1'
         SGLANG_DISAGG_DECODE_LATE_RANK_BIND: '1'
         SGLANG_OPT_USE_MSA_DECODE_WORK_LIST: '1'
@@ -296,6 +295,7 @@ base:
         watchdog-timeout: 3600
         enable-metrics: true
         stream-interval: 20
+        stream-hold-first-chunk: true
         disaggregation-decode-allocation-policy: prefill_complete
         moe-dense-tp-size: 1
         enable-request-time-stats-logging: true
