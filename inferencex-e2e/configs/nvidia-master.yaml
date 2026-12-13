@@ -7150,7 +7150,7 @@ dsv41flash-fp4-gb200-dynamo-vllm-agentic-dspark-disagg:
           dp-attn: true
 
 dsv41flash-fp4-gb200-tokenspeed-agentic-dspark-agg:
-  image: ghcr.io/lightseekorg/tokenspeed-runner:cu130-torch-2.14.0-flashinfer-0.7.6@sha256:2a75c35bf81395f4fffbc8474e07e0961c8adec0c6f36d939699c0b56c548909
+  image: ghcr.io/lightseekorg/tokenspeed-runner:cu130-torch-2.14.0-flashinfer-0.7.7@sha256:a7d4606890bc6134002bfd924bca2e72749729be342371cda1681e297a89e36e
   model: deepseek-ai/DeepSeek-V4.1-Flash
   model-prefix: dsv41flash
   runner: cluster:gb200-nv
@@ -7180,7 +7180,7 @@ dsv41flash-fp4-gb200-tokenspeed-agentic-dspark-agg:
         worker: { num-worker: 1, gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false }
 
 dsv41flash-fp4-gb200-tokenspeed-agentic-dspark-disagg:
-  image: ghcr.io/lightseekorg/tokenspeed-runner:cu130-torch-2.14.0-flashinfer-0.7.6@sha256:2a75c35bf81395f4fffbc8474e07e0961c8adec0c6f36d939699c0b56c548909
+  image: ghcr.io/lightseekorg/tokenspeed-runner:cu130-torch-2.14.0-flashinfer-0.7.7@sha256:a7d4606890bc6134002bfd924bca2e72749729be342371cda1681e297a89e36e
   model: deepseek-ai/DeepSeek-V4.1-Flash
   model-prefix: dsv41flash
   runner: cluster:gb200-nv
