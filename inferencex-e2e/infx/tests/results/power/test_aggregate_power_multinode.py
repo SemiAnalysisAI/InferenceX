@@ -1314,6 +1314,8 @@ class TestIdleWindow:
              "idle_not_settled"),
             ({"power_fn": lambda h, i, ts: 0.0 if (h, i) == ("node-d", 0) and ts < WINDOW_START
               else _idle_power(h, i, ts)}, "idle_gpu_power_not_positive"),
+            ({"power_fn": lambda h, i, ts: 1e307 if ts < 990 else _idle_power(h, i, ts)},
+             "non_finite_power_metric"),
             ({"window": {"start": 945.0, "end": 1005.0}}, "idle_window_overlaps_benchmark"),
             ({"window": {"settle_seconds": 60}}, "idle_window_malformed"),
             ({"manifest": {"sample_interval_seconds": 0.5}}, "idle_sample_loss_exceeded"),
@@ -1325,11 +1327,14 @@ class TestIdleWindow:
             ({"window": {"settle_seconds": 0}}, "idle_window_too_short"),
         ],
         ids=["requests-inside", "warmup-bursts", "short-load-bursts", "still-falling", "one-gpu-at-zero",
-             "overlaps-warmup", "settle-too-long", "sample-loss", "no-utilization",
-             "one-utilization-reading",
+             "overflowing-idle-power", "overlaps-warmup", "settle-too-long", "sample-loss",
+             "no-utilization", "one-utilization-reading",
              "utilization-on-under-90-percent", "one-ulp-settled-span", "one-ms-settled-span", "no-settle"],
     )
     def test_failed_gate_withholds_idle_numbers_and_leaves_serving_power(self, tmp_path, setup, reason):
+        def reject_constant(value):
+            raise AssertionError(f"non-finite JSON constant in sidecar: {value}")
+
         pkg = idle_package(
             tmp_path,
             power_fn=setup.get("power_fn", _idle_power),
@@ -1342,7 +1347,8 @@ class TestIdleWindow:
 
         agg = pkg.agg()
         assert {key: agg[key] for key in agg if key.startswith("idle_")} == {"idle_power_valid": 0}
-        assert reason in pkg.sidecar()["idle"]["reason_codes"]
+        sidecar = json.loads(pkg.validation_result.read_text(), parse_constant=reject_constant)
+        assert reason in sidecar["idle"]["reason_codes"]
         assert _without_idle(agg) == _reference_agg(tmp_path)
 
     @pytest.mark.parametrize(

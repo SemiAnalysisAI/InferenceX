@@ -98,7 +98,10 @@ class IdlePowerAudit:
             "per_gpu_median_util_pct": dict(self.per_gpu_median_util_pct),
             "per_gpu_mean_util_pct": dict(self.per_gpu_mean_util_pct),
             "per_gpu_busy_sample_fraction": dict(self.per_gpu_busy_sample_fraction),
-            "settled_halves_avg_total_gpu_power_w": list(self.settled_halves_avg_total_gpu_power_w),
+            "settled_halves_avg_total_gpu_power_w": [
+                value if math.isfinite(value) else None
+                for value in self.settled_halves_avg_total_gpu_power_w
+            ],
             "metrics": audit_metrics(self.metrics),
             "cpu": None if self.cpu is None else self.cpu.to_payload(),
         }
