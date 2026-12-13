@@ -1470,6 +1470,7 @@ def _idle_leg(
                 for key in sorted(labels)
             ],
             sample_interval_s=manifest.get("sample_interval_seconds"),
+            session_start_unix=manifest.get("started_at_unix"),
             first_window_start_unix=min(parsed.start_unix for parsed in parsed_windows.values()),
             cpu_dir=power_dir / CPU_DIRNAME,
             expected_hosts=audit.expected_worker_hosts,

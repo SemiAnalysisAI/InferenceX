@@ -1259,7 +1259,9 @@ def write_idle_window(pkg, start=IDLE_START, end=IDLE_END, **changes):
 
 def idle_package(tmp_path, power_fn=_idle_power, util_fn=_idle_util):
     """A package sampled from 920 s, idle at 100 W per GPU until the formal window opens."""
-    return build_package(tmp_path, power_fn=power_fn, first_ts=920.0, util_fn=util_fn)
+    pkg = build_package(tmp_path, power_fn=power_fn, first_ts=920.0, util_fn=util_fn)
+    _edit_manifest(pkg, started_at_unix=919.0)
+    return pkg
 
 
 def _without_idle(agg):
@@ -1313,7 +1315,7 @@ class TestIdleWindow:
             ({"window": {"start": 945.0, "end": 1005.0}}, "idle_window_overlaps_benchmark"),
             ({"window": {"settle_seconds": 60}}, "idle_window_malformed"),
             ({"manifest": {"sample_interval_seconds": 0.5}}, "idle_sample_loss_exceeded"),
-            ({"v1_samples": True}, "idle_gpu_util_missing"),
+            ({"util_fn": None}, "idle_gpu_util_missing"),
             ({"util_fn": lambda ts: 0.0 if ts == IDLE_START + 30 else None}, "idle_gpu_util_missing"),
             ({"util_fn": lambda ts: None if ts < IDLE_START + 7 else _idle_util(ts)}, "idle_gpu_util_missing"),
             ({"window": {"end": math.nextafter(IDLE_START + 15, math.inf)}}, "idle_window_too_short"),
@@ -1325,14 +1327,11 @@ class TestIdleWindow:
              "utilization-on-under-90-percent", "one-ulp-settled-span", "one-ms-settled-span", "no-settle"],
     )
     def test_failed_gate_withholds_idle_numbers_and_leaves_serving_power(self, tmp_path, setup, reason):
-        if setup.get("v1_samples"):
-            pkg = build_package(tmp_path, power_fn=_idle_power, first_ts=920.0)
-        else:
-            pkg = idle_package(
-                tmp_path,
-                power_fn=setup.get("power_fn", _idle_power),
-                util_fn=setup.get("util_fn", _idle_util),
-            )
+        pkg = idle_package(
+            tmp_path,
+            power_fn=setup.get("power_fn", _idle_power),
+            util_fn=setup.get("util_fn", _idle_util),
+        )
         write_idle_window(pkg, **setup.get("window", {}))
         if "manifest" in setup:
             _edit_manifest(pkg, **setup["manifest"])
@@ -1385,19 +1384,24 @@ class TestIdleWindow:
     @pytest.mark.parametrize(
         "text",
         [
+            '{"schema_version": 1, "clock_source": "head_node_unix_clock", "start_time_unix": 100.0,'
+            ' "end_time_unix": 160.0, "settle_seconds": 15}',
             '{"schema_version": 1, "clock_source": "head_node_unix_clock", "start_time_unix": 1'
             + "0" * 400 + ', "end_time_unix": 985.0, "settle_seconds": 15}',
             "[" * 100_000 + "]" * 100_000,
         ],
-        ids=["int-beyond-float", "deep-nesting"],
+        ids=["earlier-run", "int-beyond-float", "deep-nesting"],
     )
-    def test_unparseable_idle_window_leaves_serving_power(self, tmp_path, text):
-        pkg = idle_package(tmp_path)
+    def test_window_file_this_run_did_not_write_leaves_row_and_sidecar_unchanged(self, tmp_path, text):
+        def outputs(package):
+            root = str(package.root)
+            return [path.read_text().replace(root, "<root>")
+                    for path in (package.agg_result, package.validation_result)]
+
+        bare = idle_package(tmp_path / "bare")
+        assert bare.run(require_power=True) == 0
+        pkg = idle_package(tmp_path / "left-over")
         (pkg.logs_root / "idle_window.json").write_text(text)
         assert pkg.run(require_power=True) == 0
 
-        agg = pkg.agg()
-        assert {key: agg[key] for key in agg if key.startswith("idle_")} == {"idle_power_valid": 0}
-        assert pkg.sidecar()["idle"]["reason_codes"] == ["idle_window_malformed"]
-        assert _without_idle(agg) == _reference_agg(tmp_path)
-
+        assert outputs(pkg) == outputs(bare)

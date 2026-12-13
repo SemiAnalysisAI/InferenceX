@@ -113,16 +113,19 @@ def _finite(value: Any) -> bool:
         return False
 
 
-def _read_window(path: Path) -> tuple[float, float, float] | None:
-    """The (start, end, settle) of a well-formed idle window file, else None."""
+def _load_window(path: Path) -> dict[str, Any] | None:
+    """The JSON object in the idle window file, else None."""
     if path.is_symlink() or not path.is_file():
         return None
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError, RecursionError):
         return None
-    if not isinstance(payload, dict):
-        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def _read_window(payload: dict[str, Any]) -> tuple[float, float, float] | None:
+    """The (start, end, settle) of a well-formed idle window, else None."""
     start, end = payload.get("start_time_unix"), payload.get("end_time_unix")
     settle = payload.get("settle_seconds")
     if (
@@ -143,20 +146,27 @@ def validate_idle_leg(
     package_valid: bool,
     gpus: Sequence[GpuSeries],
     sample_interval_s: Any,
+    session_start_unix: Any,
     first_window_start_unix: float,
     cpu_dir: Path,
     expected_hosts: Iterable[str],
 ) -> IdlePowerAudit | None:
-    """Judge and integrate the idle window at ``path``; None when the client recorded none.
+    """Judge and integrate the idle window at ``path``; None when this run recorded none.
 
-    ``gpus`` are the package's planned GPUs and ``sample_interval_s`` the manifest's sampling
-    interval. ``first_window_start_unix`` is the earliest measurement window of the package,
-    which the idle window must end before.
+    ``gpus`` are the package's planned GPUs and ``sample_interval_s`` and ``session_start_unix``
+    the manifest's sampling interval and power session start. ``first_window_start_unix`` is the
+    earliest measurement window of the package, which the idle window must end before.
     """
-    if not path.exists() and not path.is_symlink():
+    payload = _load_window(path)
+    window_start = None if payload is None else payload.get("start_time_unix")
+    # srt-slurm starts the power session before the server is healthy, so a window this run held
+    # starts after it. Any other file is an earlier run's and must not change this row.
+    if not (
+        _finite(window_start) and _finite(session_start_unix) and window_start >= session_start_unix
+    ):
         return None
     audit = IdlePowerAudit(window_file=window_file)
-    window = _read_window(path)
+    window = _read_window(payload)
     if window is None:
         audit.invalidate("idle_window_malformed")
         return audit
