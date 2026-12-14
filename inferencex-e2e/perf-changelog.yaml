@@ -14455,3 +14455,12 @@
   description:
     - "Retire the Kimi-K3.1-Pro GB300 llm-d+vLLM dep32-disagg config and delete disagg-llm-d-dep32.yaml; the ep-disagg points replace it."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5559
+
+- config-keys:
+    - kimik3.1-fp4-gb300-llmd-vllm-agentic-dspark-mooncake-dep24-disagg
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Move the Kimi-K3.1-Pro GB300 llm-d+vLLM PP4 x DEP8 prefill + DEP24 decode points (concurrency 752 and 1024, 15 nodes) from ep-disagg to their own dep24-disagg key; ep-disagg keeps concurrency 352 and 448."
+    - "Switch prefill and decode in disagg-llm-d-dep-variants.yaml from NixlConnector (pull) to NixlPushConnector. vLLM 0.1.dev26903+gd72a88484 rejects NIXL pull mode with pipeline_parallel_size > 1 for this model's KV layout, so both points failed at engine start in the sweep reused by #5559 and have no results yet."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
