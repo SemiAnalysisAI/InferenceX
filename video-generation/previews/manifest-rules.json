@@ -1,0 +1,434 @@
+{
+  "schema_version": 1,
+  "manifest": {
+    "type": "object",
+    "keys": {
+      "schema_version": {
+        "const": 1
+      },
+      "preview": {
+        "const": true
+      },
+      "id": {
+        "type": "string",
+        "pattern": "[a-z0-9]+(?:-[a-z0-9]+)*-[0-9]{8}",
+        "description": "must be <vendor>-<hardware>-<yyyymmdd> in lowercase letters, digits and hyphens"
+      },
+      "vendor": {
+        "type": "string",
+        "nonempty": true,
+        "description": "must be a nonempty string"
+      },
+      "hardware": {
+        "type": "object",
+        "keys": {
+          "sku": {
+            "type": "string",
+            "pattern": "[a-z0-9]+",
+            "description": "must be an InferenceX hardware key such as ascend950pr"
+          },
+          "interconnect": {
+            "type": "string",
+            "nonempty": true,
+            "description": "must be a nonempty string"
+          }
+        }
+      },
+      "precision": {
+        "type": "string",
+        "pattern": "[a-z0-9]+",
+        "description": "must be lowercase, such as bf16"
+      },
+      "engine": {
+        "type": "object",
+        "keys": {
+          "name": {
+            "type": "string",
+            "nonempty": true,
+            "description": "must be a nonempty string"
+          },
+          "repo": {
+            "type": "string",
+            "pattern": "https://[^\\s]+",
+            "description": "must be an https URL of the public source"
+          },
+          "revision": {
+            "type": "string",
+            "pattern": "[0-9a-f]{40}",
+            "description": "must be a 40-character lowercase commit"
+          }
+        }
+      },
+      "model": {
+        "type": "object",
+        "keys": {
+          "id": {
+            "type": "string",
+            "nonempty": true,
+            "description": "must be a nonempty string"
+          },
+          "revision": {
+            "type": "string",
+            "pattern": "[0-9a-f]{40}",
+            "description": "must be a 40-character lowercase commit"
+          }
+        }
+      },
+      "workload": {
+        "type": "object",
+        "keys": {
+          "id": {
+            "type": "string",
+            "enum": [
+              "h3-v2.yaml/release-v1",
+              "h3-v2.yaml/release-v2",
+              "h3.yaml/release-v1",
+              "wan22-v2.yaml/release-v1",
+              "wan22.yaml/release-v1"
+            ],
+            "description": "must name a released set (<spec file>/release-v<N>)"
+          },
+          "frozen_spec_sha256": {
+            "type": "string",
+            "pattern": "[0-9a-f]{64}",
+            "description": "must be 64 lowercase hex digits"
+          }
+        }
+      },
+      "runs": {
+        "type": "array",
+        "min_items": 1,
+        "description": "must be a nonempty list",
+        "items": {
+          "type": "object",
+          "keys": {
+            "chip_count": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "must be an integer of at least 1"
+            },
+            "run_json": {
+              "type": "string",
+              "template": "{chip_count}/run.json"
+            },
+            "run_json_sha256": {
+              "type": "string",
+              "pattern": "[0-9a-f]{64}",
+              "description": "must be 64 lowercase hex digits"
+            },
+            "server_command": {
+              "type": "string",
+              "template": "{chip_count}/server_command.txt"
+            },
+            "server_command_sha256": {
+              "type": "string",
+              "pattern": "[0-9a-f]{64}",
+              "description": "must be 64 lowercase hex digits"
+            }
+          }
+        }
+      },
+      "evidence": {
+        "type": "array",
+        "min_items": 0,
+        "description": "must be a list, possibly empty",
+        "items": {
+          "type": "object",
+          "keys": {
+            "path": {
+              "type": "string",
+              "nonempty": true,
+              "description": "must be a relative path"
+            },
+            "sha256": {
+              "type": "string",
+              "pattern": "[0-9a-f]{64}",
+              "description": "must be 64 lowercase hex digits"
+            }
+          }
+        }
+      },
+      "contact": {
+        "type": "string",
+        "nonempty": true,
+        "not_pattern": "[^@\\s]+@[^@\\s]+\\.[A-Za-z]{2,}",
+        "description": "must be a GitHub handle or team name; send emails privately"
+      },
+      "submitted_at": {
+        "type": "string",
+        "pattern": "[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]+)?(?:Z|[+-][0-9]{2}:[0-9]{2})",
+        "description": "must be ISO 8601 and carry a UTC offset"
+      }
+    }
+  },
+  "server_command_max_bytes": 65536,
+  "known_workloads": {
+    "h3-v2.yaml/release-v1": "a5c800f14c801c74ff6902bdefcfa008d95fbcf98abe3b4920c7e525a4dba457",
+    "h3-v2.yaml/release-v2": "2622ec83b24a841719992780607bf075efd31c2159df3ffb8b52f6acd85e193e",
+    "h3.yaml/release-v1": "83d0bee3463cd6fa2ea3bdc58453ba1e4eeb85e05b4a541edc0ccfa88235d082",
+    "wan22-v2.yaml/release-v1": "87d8a2c9e3111ebbe404a7310c10dfcc66a9f145176fe0d91229653733e98005",
+    "wan22.yaml/release-v1": "d1f6d1d429e123c0b717f347510d4b72bb00b2d8fc839104ad6bef5033a52016"
+  },
+  "conformance": [
+    {
+      "name": "example",
+      "expect": "valid"
+    },
+    {
+      "name": "preview_false",
+      "expect": "invalid",
+      "manifest_set": {
+        "preview": false
+      }
+    },
+    {
+      "name": "schema_version_2",
+      "expect": "invalid",
+      "manifest_set": {
+        "schema_version": 2
+      }
+    },
+    {
+      "name": "unknown_key",
+      "expect": "invalid",
+      "manifest_set": {
+        "extra": 1
+      }
+    },
+    {
+      "name": "missing_contact",
+      "expect": "invalid",
+      "manifest_delete": [
+        "contact"
+      ]
+    },
+    {
+      "name": "missing_interconnect",
+      "expect": "invalid",
+      "manifest_delete": [
+        "hardware.interconnect"
+      ]
+    },
+    {
+      "name": "empty_interconnect",
+      "expect": "invalid",
+      "manifest_set": {
+        "hardware.interconnect": " "
+      }
+    },
+    {
+      "name": "bad_id",
+      "expect": "invalid",
+      "manifest_set": {
+        "id": "Example-H100"
+      }
+    },
+    {
+      "name": "id_not_directory",
+      "expect": "invalid",
+      "manifest_set": {
+        "id": "other-h100-20261213"
+      }
+    },
+    {
+      "name": "upper_precision",
+      "expect": "invalid",
+      "manifest_set": {
+        "precision": "BF16"
+      }
+    },
+    {
+      "name": "http_repo",
+      "expect": "invalid",
+      "manifest_set": {
+        "engine.repo": "http://github.com/sgl-project/sglang"
+      }
+    },
+    {
+      "name": "tag_revision",
+      "expect": "invalid",
+      "manifest_set": {
+        "engine.revision": "v1.0.0"
+      }
+    },
+    {
+      "name": "short_model_revision",
+      "expect": "invalid",
+      "manifest_set": {
+        "model.revision": "abc"
+      }
+    },
+    {
+      "name": "unknown_set",
+      "expect": "invalid",
+      "manifest_set": {
+        "workload.id": "h3-v2.yaml/release-v9"
+      }
+    },
+    {
+      "name": "wrong_frozen_hash",
+      "expect": "invalid",
+      "manifest_set": {
+        "workload.frozen_spec_sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    {
+      "name": "other_released_set",
+      "expect": "invalid",
+      "manifest_set": {
+        "workload.id": "h3-v2.yaml/release-v1",
+        "workload.frozen_spec_sha256": "a5c800f14c801c74ff6902bdefcfa008d95fbcf98abe3b4920c7e525a4dba457"
+      }
+    },
+    {
+      "name": "email_contact",
+      "expect": "invalid",
+      "manifest_set": {
+        "contact": "someone@example.com"
+      }
+    },
+    {
+      "name": "no_offset",
+      "expect": "invalid",
+      "manifest_set": {
+        "submitted_at": "2026-12-13T00:00:00"
+      }
+    },
+    {
+      "name": "empty_runs",
+      "expect": "invalid",
+      "manifest_set": {
+        "runs": []
+      }
+    },
+    {
+      "name": "chip_count_zero",
+      "expect": "invalid",
+      "manifest_set": {
+        "runs[0].chip_count": 0
+      }
+    },
+    {
+      "name": "chip_count_bool",
+      "expect": "invalid",
+      "manifest_set": {
+        "runs[0].chip_count": true
+      }
+    },
+    {
+      "name": "duplicate_chip_count",
+      "expect": "invalid",
+      "manifest_set": {
+        "runs[1].chip_count": 1
+      }
+    },
+    {
+      "name": "run_json_wrong_path",
+      "expect": "invalid",
+      "manifest_set": {
+        "runs[0].run_json": "2/run.json"
+      }
+    },
+    {
+      "name": "run_json_traversal",
+      "expect": "invalid",
+      "manifest_set": {
+        "runs[0].run_json": "../1/run.json"
+      }
+    },
+    {
+      "name": "run_hash_mismatch",
+      "expect": "invalid",
+      "manifest_set": {
+        "runs[0].run_json_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+      }
+    },
+    {
+      "name": "missing_server_command_key",
+      "expect": "invalid",
+      "manifest_delete": [
+        "runs[0].server_command"
+      ]
+    },
+    {
+      "name": "server_command_wrong_path",
+      "expect": "invalid",
+      "manifest_set": {
+        "runs[0].server_command": "1/launch.sh"
+      }
+    },
+    {
+      "name": "server_command_hash_mismatch",
+      "expect": "invalid",
+      "manifest_set": {
+        "runs[0].server_command_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+      }
+    },
+    {
+      "name": "missing_run_file",
+      "expect": "invalid",
+      "file_delete": [
+        "2/run.json"
+      ]
+    },
+    {
+      "name": "missing_server_command",
+      "expect": "invalid",
+      "file_delete": [
+        "2/server_command.txt"
+      ]
+    },
+    {
+      "name": "unlisted_file",
+      "expect": "invalid",
+      "file_write": {
+        "1/server.log": "x"
+      }
+    },
+    {
+      "name": "symlinked_run",
+      "expect": "invalid",
+      "file_symlink": {
+        "1/run.json": "2/run.json"
+      }
+    },
+    {
+      "name": "evidence_bad_hash",
+      "expect": "invalid",
+      "file_write": {
+        "evidence.txt": "npu-smi output"
+      },
+      "manifest_set": {
+        "evidence": [
+          {
+            "path": "evidence.txt",
+            "sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+          }
+        ]
+      }
+    },
+    {
+      "name": "evidence_ok",
+      "expect": "valid",
+      "file_write": {
+        "evidence.txt": "npu-smi output"
+      },
+      "manifest_set": {
+        "evidence": [
+          {
+            "path": "evidence.txt",
+            "sha256": "733d2f673b6133a830590fe3a5a01349ca2b43e2a7f230ec68570efd54a9c3df"
+          }
+        ]
+      }
+    },
+    {
+      "name": "duplicate_manifest_key",
+      "expect": "invalid",
+      "manifest_raw_replace": [
+        "\"preview\": true",
+        "\"preview\": true, \"preview\": true"
+      ]
+    }
+  ]
+}
