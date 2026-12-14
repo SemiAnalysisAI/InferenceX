@@ -202,7 +202,8 @@ def stage_nvswitch_exporter(run: SrtRun, *, single_node: bool = False) -> dict[s
     image = run.srt.nvswitch_exporter_image
     if image is None:
         return {}
-    return {image: run.backend.stage_image(image, helper="dcgm-exporter", single_node=single_node).reference}
+    staged = run.backend.stage_image(image, helper="dcgm-exporter", single_node=single_node)
+    return {image: staged.reference}
 
 
 def srun_options(settings: SlurmSettings) -> str | None:
