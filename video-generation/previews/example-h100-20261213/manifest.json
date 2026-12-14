@@ -25,12 +25,16 @@
     {
       "chip_count": 1,
       "run_json": "1/run.json",
-      "run_json_sha256": "e64a2930b269d0e5ee2f71e9fc3200726130fd280b59509c6b5c25682b6f5dd6"
+      "run_json_sha256": "e64a2930b269d0e5ee2f71e9fc3200726130fd280b59509c6b5c25682b6f5dd6",
+      "server_command": "1/server_command.txt",
+      "server_command_sha256": "84200170795ef048003aacdcea87d0c201baade27706b2b8a29d9a13d9bf6627"
     },
     {
       "chip_count": 2,
       "run_json": "2/run.json",
-      "run_json_sha256": "81c9683de500091c331ef63653f1c43b151a2fcf0ac0fe0c8d32efe6aef14a02"
+      "run_json_sha256": "81c9683de500091c331ef63653f1c43b151a2fcf0ac0fe0c8d32efe6aef14a02",
+      "server_command": "2/server_command.txt",
+      "server_command_sha256": "3828146e035e32dcf63a02827c1003ce05c43ee01c03977990afea72d46ab4cc"
     }
   ],
   "evidence": [],

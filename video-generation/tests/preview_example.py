@@ -132,11 +132,18 @@ def write(directory: Path) -> Path:
         path.parent.mkdir(parents=True, exist_ok=True)
         raw = (json.dumps(run_document(chips), indent=2, sort_keys=True) + "\n").encode()
         path.write_bytes(raw)
+        command = (
+            "sglang serve --model-path MiniMaxAI/MiniMax-H3"
+            f" --num-gpus {chips} --ulysses-degree {chips} --host 127.0.0.1 --port 30000\n"
+        ).encode()
+        (bundle / str(chips) / "server_command.txt").write_bytes(command)
         runs.append(
             {
                 "chip_count": chips,
                 "run_json": f"{chips}/run.json",
                 "run_json_sha256": hashlib.sha256(raw).hexdigest(),
+                "server_command": f"{chips}/server_command.txt",
+                "server_command_sha256": hashlib.sha256(command).hexdigest(),
             }
         )
     spec_name, set_id = WORKLOAD.split("/")

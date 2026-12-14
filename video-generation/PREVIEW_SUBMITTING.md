@@ -39,12 +39,15 @@ Put the run documents in one directory named by the bundle ID,
 huawei-ascend950pr-20261213/
   manifest.json
   1/run.json
+  1/server_command.txt
   2/run.json
-  4/run.json
-  8/run.json
+  2/server_command.txt
+  ...
 ```
 
-Copy each `run.json` exactly as the runner wrote it. Every file in the directory must be listed in
+Copy each `run.json` exactly as the runner wrote it. Next to it, `server_command.txt` holds the
+complete engine launch command that served that chip count, with every flag and environment
+variable, as UTF-8 text. Every file in the directory must be listed in
 the manifest, and no file may be a link.
 
 | Field | Value |
@@ -60,7 +63,7 @@ the manifest, and no file may be a link.
 | `model.id`, `model.revision` | checkpoint and its 40-character revision, as the plan records them |
 | `workload.id` | `<spec file>/<release set>` |
 | `workload.frozen_spec_sha256` | that set's `plan_sha256`, which `python specs/video_spec.py specs/<spec file>` prints (not its `spec_sha256`) |
-| `runs[]` | `chip_count`, `run_json` (`<chip_count>/run.json`) and `run_json_sha256` of the file bytes |
+| `runs[]` | `chip_count`, `run_json` (`<chip_count>/run.json`), `run_json_sha256`, `server_command` (`<chip_count>/server_command.txt`) and `server_command_sha256`, each hash over the file bytes |
 | `evidence[]` | optional extra files (`path`, `sha256`), such as device inventory output |
 | `contact` | a GitHub handle or team name, never an email address |
 | `submitted_at` | ISO 8601 with a UTC offset |
@@ -81,7 +84,8 @@ The command prints a JSON report and exits 0 when `status` is `valid`. It checks
 
 - the manifest has exactly the fields above, with well-formed values (the importer also checks
   `hardware.sku` against the InferenceX hardware registry);
-- each run file exists, is listed once and matches its `run_json_sha256`;
+- each run file and server command exists, is listed once and matches its hash, and the command is
+  nonempty;
 - each run's recorded plan hashes to its `plan_sha256` and equals the named released set;
 - each run is `complete`, closed loop at concurrency 1, measured from submit to downloaded media,
   with every scheduled measured clip valid, timed and carrying its decoded duration;

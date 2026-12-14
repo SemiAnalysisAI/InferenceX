@@ -278,3 +278,31 @@ def test_server_argv_paths_are_private(bundle: Path) -> None:
     assert check_preview(bundle)["private_fields"] == [
         "1/run.json: configuration.numerical_identity.server_argv[3] holds a local absolute path"
     ]
+
+
+def test_server_command_is_required_and_hashed(bundle: Path) -> None:
+    (bundle / "1" / "server_command.txt").write_text("sglang serve --tp 2\n")
+    assert "runs[0].server_command_sha256 must be" in _errors(bundle)
+    (bundle / "2" / "server_command.txt").unlink()
+    assert "2/server_command.txt: No such file or directory" in _errors(bundle)
+
+
+def test_server_command_must_not_be_empty(bundle: Path) -> None:
+    (bundle / "1" / "server_command.txt").write_bytes(b"  \n")
+    manifest = _manifest(bundle)
+    manifest["runs"][0]["server_command_sha256"] = hashlib.sha256(b"  \n").hexdigest()
+    _save(bundle, manifest)
+    assert "must hold the full engine launch command" in _errors(bundle)
+
+
+def test_server_command_paths_are_private(bundle: Path) -> None:
+    raw = b"sglang serve --model-path /data/vendor/MiniMax-H3 --host 10.0.0.5\n"
+    (bundle / "1" / "server_command.txt").write_bytes(raw)
+    manifest = _manifest(bundle)
+    manifest["runs"][0]["server_command_sha256"] = hashlib.sha256(raw).hexdigest()
+    _save(bundle, manifest)
+    result = check_preview(bundle)
+    assert result["status"] == "valid"
+    assert result["private_fields"] == [
+        "1/server_command.txt: server_command[3] holds a local absolute path"
+    ]

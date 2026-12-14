@@ -33,6 +33,8 @@ MANIFEST_KEYS = {
     "contact",
     "submitted_at",
 }
+RUN_KEYS = {"chip_count", "run_json", "run_json_sha256", "server_command", "server_command_sha256"}
+MAX_COMMAND_BYTES = 64 * 1024
 ID = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*-\d{8}")
 SKU = re.compile(r"[a-z0-9]+")
 PRECISION = re.compile(r"[a-z0-9]+")
@@ -266,6 +268,39 @@ def _check_run(
     )
 
 
+def _check_command(
+    root: Path, entry: dict[str, Any], chips: int, where: str, listed: set, errors: _Errors
+) -> list[str]:
+    """Hash the engine launch command that served this chip count and scan it for private values."""
+    path = _relative(entry.get("server_command"), f"{where}.server_command", errors)
+    if path is None:
+        return []
+    errors.need(
+        path == PurePosixPath(f"{chips}/server_command.txt"),
+        f"{where}.server_command must be {chips}/server_command.txt",
+    )
+    errors.need(path not in listed, f"{where}.server_command {path} is listed twice")
+    listed.add(path)
+    try:
+        raw = _read(root / path)
+    except (OSError, ValueError) as exc:
+        errors.append(f"{path}: {_reason(exc)}")
+        return []
+    digest = hashlib.sha256(raw).hexdigest()
+    errors.need(
+        entry.get("server_command_sha256") == digest,
+        f"{where}.server_command_sha256 must be {digest}",
+    )
+    try:
+        command = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        errors.append(f"{path}: must be UTF-8 text")
+        return []
+    errors.need(bool(command.strip()), f"{path}: must hold the full engine launch command")
+    errors.need(len(raw) <= MAX_COMMAND_BYTES, f"{path}: exceeds {MAX_COMMAND_BYTES // 1024} KiB")
+    return _private_fields({"server_command": command.split()}, str(path))
+
+
 def check_preview(directory: str | Path) -> dict[str, Any]:
     """Return ``{"status", "id", "errors", "private_fields", "runs"}`` for one bundle."""
     root = Path(directory)
@@ -351,7 +386,7 @@ def check_preview(directory: str | Path) -> dict[str, Any]:
         seen: set[int] = set()
         for index, entry in enumerate(runs):
             where = f"runs[{index}]"
-            entry = _object(entry, {"chip_count", "run_json", "run_json_sha256"}, where, errors)
+            entry = _object(entry, RUN_KEYS, where, errors)
             chips = entry.get("chip_count")
             if not errors.need(
                 isinstance(chips, int) and not isinstance(chips, bool) and chips >= 1,
@@ -368,6 +403,7 @@ def check_preview(directory: str | Path) -> dict[str, Any]:
                 f"{where}.run_json must be {chips}/run.json",
             )
             listed.add(path)
+            private.extend(_check_command(root, entry, chips, where, listed, errors))
             try:
                 raw = _read(root / path)
                 run = _json(raw, str(path))
