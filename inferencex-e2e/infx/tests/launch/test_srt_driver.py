@@ -252,6 +252,14 @@ def video_env(harness, cluster_id: str, **overrides: str) -> dict[str, str]:
     return {**harness.env, **VIDEO_ENV, "RUNNER_NAME": runner, **overrides}
 
 
+# Cluster keys a carried patch adds to srtctl's schema; tests import the unpatched submodule.
+PATCHED_CLUSTER_KEYS = {"default_nvswitch_exporter"}  # nvswitch-power.patch
+
+
+def load_cluster_config(rendered: dict) -> None:
+    ClusterConfig.Schema().load({k: v for k, v in rendered.items() if k not in PATCHED_CLUSTER_KEYS})
+
+
 def test_video_point_stages_every_concurrency_and_fails_without_valid_power(harness):
     workspace = harness.workspace
     allocation = "cpu=16,gres/gpu=8,mem=128G,node=1"
@@ -272,12 +280,13 @@ def test_video_point_stages_every_concurrency_and_fails_without_valid_power(harn
     assert bound["telemetry"]["enabled"] is True
     assert {"--json", "--yes", "--output", WORKDIR, 'srun_options.gpus-per-node="2"'} <= set(argv)
     rendered = srtslurm(workspace)
-    ClusterConfig.Schema().load(rendered)
+    load_cluster_config(rendered)
     mounts = rendered["default_mounts"]
     assert mounts[str(workspace.parent / "video-generation")] == "/video-package"
     assert rendered["default_time_limit"] == "75"
     assert "/mnt/hf_hub_cache/" in mounts.values()
     assert rendered["containers"][rendered["default_gpu_exporter"]["container_image"]]
+    assert rendered["containers"][rendered["default_nvswitch_exporter"]["container_image"]]
     # Every concurrency's aggregate and validation sidecar, the point summary, and the app bundle.
     for conc in (1, 2):
         aggregate = json.loads((workspace / f"point-identity_conc{conc}.json").read_text())
@@ -321,7 +330,7 @@ def test_single_node_native_power_is_bound_and_retained(
     selected = Path(argv[argv.index("--file") + 1])
     assert selected.name == "recipe.yaml"
     rendered = srtslurm(workspace)
-    ClusterConfig.Schema().load(rendered)
+    load_cluster_config(rendered)
     variant = yaml.safe_load(selected.read_text())
     sets = [argv[i + 1] for i, arg in enumerate(argv) if arg == "--set"]
     apply_overrides_to_recipe(variant, parse_overrides(sets, []))

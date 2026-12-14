@@ -55,6 +55,7 @@ from typing import Any
 from . import (
     ALL_POWER_METRIC_KEYS as _ALL_POWER_METRIC_KEYS,
     CPU_METRIC_KEYS as CPU_METRIC_KEYS,
+    NVSWITCH_METRIC_KEYS as NVSWITCH_METRIC_KEYS,
     POWER_METRIC_SCHEMA_VERSION,
     ROLE_METRIC_KEYS as ROLE_METRIC_KEYS,
     WHOLE_METRIC_KEYS as WHOLE_METRIC_KEYS,
@@ -76,6 +77,7 @@ from .common import (
     benchmark_window_payload,
 )
 from .cpu_side import CPU_DIRNAME, CpuPowerAudit, validate_cpu_leg
+from .nvswitch_side import NvSwitchPowerAudit, validate_nvswitch_leg
 
 SCHEMA_VERSION = 1
 PRODUCER = "srt-slurm.dcgm-power"
@@ -968,6 +970,8 @@ class MultinodePowerAudit:
     expected_worker_hosts: tuple[str, ...] = ()
     # None when the package carried no cpu/ sub-package.
     cpu: CpuPowerAudit | None = None
+    # None when the package carried no nvswitch_samples.csv.
+    nvswitch: NvSwitchPowerAudit | None = None
 
 
 def _canonical_sha256(payload: dict) -> str:
@@ -1040,6 +1044,9 @@ def validate_and_integrate(
         window=window,
         expected_hosts=audit.expected_worker_hosts,
         expected=expected_cpu,
+    )
+    audit.nvswitch = validate_nvswitch_leg(
+        power_dir, window=window, expected_hosts=audit.expected_worker_hosts
     )
     return audit
 
@@ -1463,6 +1470,7 @@ def _host_workers(audit: MultinodePowerAudit) -> list[dict]:
 def _patch_agg(agg_path: Path, audit: MultinodePowerAudit) -> None:
     """Write the ``audit`` verdict and power metrics into the aggregate JSON at ``agg_path``."""
     cpu = audit.cpu
+    nvswitch = audit.nvswitch if audit.nvswitch is not None and audit.nvswitch.reported else None
     data = json.loads(agg_path.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
         raise ValueError(f"aggregate is not a JSON object: {agg_path}")
@@ -1474,6 +1482,8 @@ def _patch_agg(agg_path: Path, audit: MultinodePowerAudit) -> None:
         metrics=audit.metrics,
         cpu_power_valid=None if cpu is None else cpu.valid,
         cpu_metrics={} if cpu is None else cpu.metrics,
+        nvswitch_power_valid=None if nvswitch is None else nvswitch.valid,
+        nvswitch_metrics={} if nvswitch is None else nvswitch.metrics,
     )
     data.pop("workers", None)
     if workers := _host_workers(audit):
@@ -1481,12 +1491,14 @@ def _patch_agg(agg_path: Path, audit: MultinodePowerAudit) -> None:
     _write_json_atomic(agg_path, data)
 
 
-def _withhold_metrics(audit: MultinodePowerAudit, cpu_reason: str | None = None) -> None:
-    """Drop every publishable number; the CPU leg only when the failure is shared."""
+def _withhold_metrics(audit: MultinodePowerAudit, shared_reason: str | None = None) -> None:
+    """Drop every publishable number; the CPU and NVSwitch legs only when the failure is shared."""
     audit.power_valid = False
     audit.metrics = {}
-    if audit.cpu is not None and cpu_reason is not None:
-        audit.cpu.invalidate(cpu_reason)
+    if shared_reason is not None:
+        for leg in (audit.cpu, audit.nvswitch):
+            if leg is not None:
+                leg.invalidate(shared_reason)
 
 
 def _sidecar_payload(
@@ -1543,6 +1555,8 @@ def _sidecar_payload(
         payload["warning_details"] = list(audit.warning_details)
     if audit.cpu is not None:
         payload["cpu"] = audit.cpu.to_payload()
+    if audit.nvswitch is not None:
+        payload["nvswitch"] = audit.nvswitch.to_payload()
     return payload
 
 

@@ -22,7 +22,6 @@ leg; the caller decides whether an invalid leg fails the job.
 from __future__ import annotations
 
 import csv
-import itertools
 import math
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -31,9 +30,10 @@ from typing import Any, NamedTuple
 
 from .common import (
     MAX_SAMPLE_GAP_SECONDS,
+    SideLegAudit,
     _append_reason,
-    _bracketing_sequence,
     _integrate_device,
+    _max_sample_gap,
     audit_metrics,
 )
 
@@ -104,25 +104,16 @@ class CpuSampleRow:
 
 
 @dataclass
-class CpuPowerAudit:
+class CpuPowerAudit(SideLegAudit):
     """Everything the sidecar needs to explain the CPU-side verdict."""
 
-    valid: bool = False
     sensor_kind: str | None = None
     source: str | None = None
     expected_sockets: int = 0
     observed_sockets: int = 0
     sample_row_count: int = 0
-    reason_codes: list[str] = field(default_factory=list)
     per_series_energy_j: dict[str, float] = field(default_factory=dict)
     per_series_max_sample_gap_s: dict[str, float] = field(default_factory=dict)
-    metrics: dict[str, float] = field(default_factory=dict)
-
-    def invalidate(self, *reasons: str) -> None:
-        for reason in reasons:
-            _append_reason(self.reason_codes, reason)
-        self.valid = False
-        self.metrics = {}
 
     def to_payload(self) -> dict[str, Any]:
         return {
@@ -236,14 +227,6 @@ def _socket_series(rows: Iterable[CpuSampleRow]) -> tuple[SocketSeries, set[str]
     return series, sources, duplicate
 
 
-def _max_sample_gap(samples: list[tuple[float, float]], start: float, end: float) -> float | None:
-    """The widest gap between the samples bracketing ``[start, end]``; None when not bracketed."""
-    sequence = _bracketing_sequence(tuple(t for t, _ in samples), start, end)
-    if sequence is None:
-        return None
-    return max((later - earlier for earlier, later in itertools.pairwise(sequence)), default=0.0)
-
-
 def validate_cpu_leg(
     cpu_dir: Path,
     *,
@@ -326,9 +309,5 @@ def validate_cpu_leg(
         if rail in energy and rail not in dropped_rails:
             metrics[f"avg_total_{rail}_power_w"] = energy[rail] / duration
             metrics[f"total_{rail}_energy_j"] = energy[rail]
-    if any(not math.isfinite(value) for value in metrics.values()):
-        audit.invalidate("non_finite_power_metric")
-        return audit
-    audit.metrics = metrics
-    audit.valid = True
+    audit.publish(metrics)
     return audit
