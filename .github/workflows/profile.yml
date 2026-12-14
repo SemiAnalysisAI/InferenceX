@@ -49,7 +49,6 @@ env:
   HF_TOKEN: ${{ secrets.INFERENCEX_OFFICIAL_RO_HF_TOKEN }}
   HF_HUB_CACHE: '/mnt/hf_hub_cache/'
   RANDOM_RANGE_RATIO: '0.8'
-  PERFETTO_RELAY_URL: https://semianalysisai.github.io/InferenceX-trace-storage
   PYTHONDONTWRITEBYTECODE: '1'
   PYTHONPYCACHEPREFIX: /tmp/inferencex-pycache
 
@@ -424,76 +423,3 @@ jobs:
           name: moe_debug_${{ env.RESULT_FILENAME }}
           path: ${{ env.INFERENCEX_E2E_ROOT }}/moe_debug.tp0.log
           if-no-files-found: ignore
-
-      - name: Checkout storage repo
-        id: checkout-storage
-        if: ${{ steps.run.outputs.trace != '' }}
-        continue-on-error: true
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: &storage-inputs
-          repository: SemiAnalysisAI/InferenceX-trace-storage
-          path: storage
-          ref: master
-          # Storage-repository deploy key for authorized profiling dispatches.
-          ssh-key: ${{ secrets.PROFILER_STORAGE_DEPLOY_KEY }} # zizmor: ignore[secrets-outside-env]
-          fetch-depth: 0
-          # This separate storage checkout pushes trace commits using its scoped deploy key.
-          persist-credentials: true # zizmor: ignore[artipacked]
-
-      - name: Wipe storage repo after failed checkout
-        if: ${{ steps.checkout-storage.outcome == 'failure' }}
-        run: rm -rf "$GITHUB_WORKSPACE/storage"
-
-      - name: Retry storage repo checkout
-        if: ${{ steps.checkout-storage.outcome == 'failure' }}
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: *storage-inputs # zizmor: ignore[artipacked]
-
-      - name: Push profile to storage repo
-        if: ${{ steps.run.outputs.trace != '' }}
-        id: push
-        env:
-          MATRIX_CONFIG_RUNNER: ${{ matrix.config.runner }}
-          MATRIX_CONFIG_EXP_NAME: ${{ matrix.config['exp-name'] }}
-          MATRIX_EP: ${{ matrix.config.ep || 1 }}
-          TRACE_LOCAL: ${{ steps.run.outputs.trace }}
-        shell: bash
-        run: |
-          set -eo pipefail
-
-          dest_dir="storage/profiles/${GITHUB_SHA}/${MATRIX_CONFIG_RUNNER}/${FRAMEWORK}/${MATRIX_CONFIG_EXP_NAME}_${PRECISION}_tp${TP}_pp${PP_SIZE}_dcp${DCP_SIZE}_pcp${PCP_SIZE}_ep${MATRIX_EP}_conc${CONC}"
-          mkdir -p "$dest_dir"
-          cp "$TRACE_LOCAL" "$dest_dir/trace.json.gz"
-
-          pushd storage >/dev/null
-          git config user.name "github-actions"
-          git config user.email "github-actions@github.com"
-          git add -A
-          git commit -m "Add profile: ${GITHUB_SHA} ${MATRIX_CONFIG_EXP_NAME} tp${TP} pp${PP_SIZE} dcp${DCP_SIZE} pcp${PCP_SIZE} ep${MATRIX_EP} conc${CONC}" || echo "Nothing to commit"
-          git push
-          STORAGE_SHA="$(git rev-parse HEAD)"
-          popd >/dev/null
-
-          export RAW_URL="https://raw.githubusercontent.com/SemiAnalysisAI/InferenceX-trace-storage/${STORAGE_SHA}/profiles/${GITHUB_SHA}/${MATRIX_CONFIG_RUNNER}/${FRAMEWORK}/${MATRIX_CONFIG_EXP_NAME}_${PRECISION}_tp${TP}_pp${PP_SIZE}_dcp${DCP_SIZE}_pcp${PCP_SIZE}_ep${MATRIX_EP}_conc${CONC}/trace.json.gz"
-          export TITLE="${MATRIX_CONFIG_EXP_NAME}_${PRECISION}_tp${TP}_pp${PP_SIZE}_dcp${DCP_SIZE}_pcp${PCP_SIZE}_ep${MATRIX_EP}_conc${CONC}"
-
-          enc_src="$(python3 -c 'import os,urllib.parse; print(urllib.parse.quote(os.environ["RAW_URL"], safe=""))')"
-          enc_title="$(python3 -c 'import os,urllib.parse; print(urllib.parse.quote(os.environ["TITLE"], safe=""))')"
-
-          relay="${PERFETTO_RELAY_URL%/}"
-          RELAY_URL="${relay}/?src=${enc_src}&title=${enc_title}"
-
-          echo "raw_url=$RAW_URL" >> "$GITHUB_OUTPUT"
-          echo "relay_url=$RELAY_URL" >> "$GITHUB_OUTPUT"
-
-      - name: Print Perfetto link (relay)
-        if: ${{ steps.push.outputs.relay_url != '' }}
-        env:
-          RELAY_URL: ${{ steps.push.outputs.relay_url }}
-          RAW_URL: ${{ steps.push.outputs.raw_url }}
-        shell: bash
-        run: |
-          set -eo pipefail
-          echo "RAW trace URL: $RAW_URL"
-          echo "Perfetto Relay URL: $RELAY_URL"
-          printf "\n**Perfetto (Relay):** %s\n" "$RELAY_URL" >> "$GITHUB_STEP_SUMMARY"

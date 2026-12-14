@@ -329,9 +329,18 @@ primary label starts a fresh sweep. Source-run label history is not inspected,
 so pin only runs produced without them. To force a fresh sweep after a reuse
 command, remove and re-add the primary sweep label.
 
+When staging fails, the staging comment gives the `/stage-results <run_id>` command
+that stages the run again and lists any names the app could not map.
+
 `uv run --extra workflows python -m infx.workflows.merge_with_reuse <pr-number>` is the supported merge path for reuse.
 It merges `main`, preserves changelog bytes, fixes an appended `XXX` PR link,
-pushes a synchronization commit, waits for checks, then merges.
+pushes a synchronization commit, waits for checks, then merges. It also reads staging:
+
+- A run whose staging listed unmapped names is refused until a later staging of it
+  succeeds. Other staging failures do not stop the merge.
+- Unless the run already staged cleanly, the helper waits for the staging its `/use`
+  starts, up to `STAGING_TIMEOUT_SECONDS` (default 600), and merges if none answers.
+- `--skip-staging-check` skips both.
 
 At merge, `merge-ingest.yml` ("Merge Ingest") publishes the reused sweep. It
 runs on pushes to `main` that change `inferencex-e2e/perf-changelog.yaml`. Its
@@ -387,7 +396,7 @@ them against the same vectors. The `h3-results` video bundle is not redacted, be
 
 Scheduled and run-completion jobs (Klaud, the runner offline digest,
 `close-inactive`, scheduled AL gate prompt warming, video quality scoring) and
-the pull request bots (Claude review, recipe reminder, infx diff comment,
+the pull request bots (recipe reminder, infx diff comment,
 CODEOWNER sign-off verification) run only in `SemiAnalysisAI/InferenceX`.
 Sweeps, CI, staging, ingest, and manual dispatches run in any repository,
 configured by these repository variables:
@@ -396,6 +405,33 @@ configured by these repository variables:
 | ----------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `APP_REPO`        | `SemiAnalysisAI/InferenceX-app`                               | App repository that `merge-ingest`, `recover-reused-ingest`, `operatorx-sweep`, and `stage-results` dispatch ingest, video, and staging events to, and the only source the ingest and staging callbacks accept. `FRONTEND_PAT` must be able to dispatch to it. |
 | `STAGING_APP_URL` | Required, no default                                          | Origin of that app's staging site, without a trailing slash. Staged-run comments link to it, and the staging callback accepts chart links only on it. Set it to the app repository's own `STAGING_APP_URL`; the callback fails while it is unset.               |
+| `COMPUTER_VERIFY_WEBHOOK_URL` | Unset, verification off                           | Perplexity Computer automation webhook. After a run is staged successfully, the staging callback POSTs the PR, run, and staged chart links to it with the `PERPLEXITY_COMPUTER_VERIFY_WEBHOOK_TOKEN` secret in the `X-Pplx-Automation-Webhook-Token` header, and Computer reviews the run and comments on the PR. Once the POST is accepted, the callback adds a line to the staged comment saying the verification is running. When the `PERPLEXITY_COMPUTER_VERIFY_PRIVATE_INSTRUCTIONS` secret is set, its text is sent as `private_instructions` and tells Computer where else to deliver the result. A failed POST does not fail the callback. |
+
+## Staged verification publisher
+
+`staged-verdict.yml` accepts a structured report from the Butter worker through
+`workflow_dispatch` on `main`. The sender is restricted to `functionstackx`.
+Protect the `butter-perf` environment with a main-only deployment policy.
+An owner provisions its `BUTTER_KLAUD_PAT` environment secret for the
+`Klaud-Cold` account with access to this repository's PR comments only.
+The worker never receives the publishing credential.
+
+Pass `mode` and a JSON string called `verdict`. The JSON fields are:
+
+- `pr`, `run`, `stage`, `workflow`: positive integers identifying the PR, sweep,
+  successful Actions staging comment, and linked InferenceX-app staging run.
+- `checks`: all 44 checklist rows, each with `id`, `status` (PASS, WARN, FAIL or N/A)
+  and a single-line plain-text `detail` starting with `Check name: `. Use the optional
+  `evidence` field for a run, job, artifact or staging log URL. Do not include
+  mentions or Markdown links in the detail.
+- `charts`: staging links with `label`, `url` and optional GitHub attachment `image`.
+- `table`: Markdown table lines, including the header and separator.
+
+`preview` verifies the report without publishing. `test` can post one separately
+marked comment for the approved PR #5553 staging only. `publish` requires
+`BUTTER_PERF_LIVE=true` and an unset `COMPUTER_VERIFY_WEBHOOK_URL` to prevent
+two concurrent publishers. It updates an existing matching Klaud-Cold verdict
+in place. To roll back, disable live publishing before restoring the webhook.
 
 ## Validation Architecture
 
