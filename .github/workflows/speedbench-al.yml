@@ -22,7 +22,7 @@ on: # zizmor: ignore[concurrency-limits]
         description: "Serving framework; selects the <model-prefix>_fp4_b300_<framework>[_<collector-variant>].sh collector"
         required: false
         type: choice
-        options: [vllm, sglang]
+        options: [vllm, sglang, atom, trt]
         default: 'vllm'
       collector-variant:
         description: "Collector variant suffix; non-empty selects <model-prefix>_fp4_b300_<framework>_<collector-variant>.sh (e.g. probabilistic_sample_method_block_rejection_sample_method)"
