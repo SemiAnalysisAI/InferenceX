@@ -405,7 +405,7 @@ configured by these repository variables:
 | ----------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `APP_REPO`        | `SemiAnalysisAI/InferenceX-app`                               | App repository that `merge-ingest`, `recover-reused-ingest`, `operatorx-sweep`, and `stage-results` dispatch ingest, video, and staging events to, and the only source the ingest and staging callbacks accept. `FRONTEND_PAT` must be able to dispatch to it. |
 | `STAGING_APP_URL` | Required, no default                                          | Origin of that app's staging site, without a trailing slash. Staged-run comments link to it, and the staging callback accepts chart links only on it. Set it to the app repository's own `STAGING_APP_URL`; the callback fails while it is unset.               |
-| `COMPUTER_VERIFY_WEBHOOK_URL` | Unset, verification off                           | Perplexity Computer automation webhook. After a run is staged successfully, the staging callback POSTs the PR, run, and staged chart links to it with the `PERPLEXITY_COMPUTER_VERIFY_WEBHOOK_TOKEN` secret in the `X-Pplx-Automation-Webhook-Token` header, and Computer reviews the run and comments on the PR. Once the POST is accepted, the callback adds a line to the staged comment saying the verification is running. When the `PERPLEXITY_COMPUTER_VERIFY_PRIVATE_INSTRUCTIONS` secret is set, its text is sent as `private_instructions` and tells Computer where else to deliver the result. A failed POST does not fail the callback. |
+| `COMPUTER_VERIFY_WEBHOOK_URL` | Unset, verification off                           | Webhook of the staged-run checker. After a run is staged successfully, the staging callback POSTs the PR, run, and staged chart links to it with the `PERPLEXITY_COMPUTER_VERIFY_WEBHOOK_TOKEN` secret in the `X-Pplx-Automation-Webhook-Token` header. The checker reviews the run and publishes its verdict through `staged-verdict.yml`; its checklist is kept with the checker, not in this repository. Once the POST is accepted, the callback adds a line to the staged comment saying the verification is running. A failed POST does not fail the callback. |
 
 ## Staged verification publisher
 
@@ -423,7 +423,7 @@ InferenceX-app staging run. The worker supplies the complete Markdown in
 The publisher sends it unchanged. Keep it below 65,000 UTF-8 bytes.
 
 The first line must start with `##` and contain `Staged run verification:`,
-or match the checklist’s one-line verification-skipped notice for this run.
+or match the checker's one-line verification-skipped notice for this run.
 End with exactly `<!-- computer-verify run=N -->` on its own line, replacing
 `N` with the sweep run ID. Use `<!-- butter-perf-test run=N -->` for test mode.
 Do not include a trailing newline. Supply the inputs as JSON on standard input
