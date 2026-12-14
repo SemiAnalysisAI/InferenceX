@@ -84,6 +84,30 @@ test('a named check can link evidence from this run only', () => {
   assert.throws(() => render(input));
 });
 
+test('preserves code spans and multiple evidence links in a single #5553 check', () => {
+  const input = fixture();
+  const detail = 'Server `generation_total` vs `records_profiled` ' +
+    '([agg_bmk.json](https://github.com/SemiAnalysisAI/InferenceX/actions/runs/48881877985/artifacts/16635147923)) ' +
+    '[logs](https://inferencemax-app-git-staging-semianalysisai.vercel.app/api/v1/server-log?id=449600&file=a_b)';
+  Object.assign(input.checks.find(c => c.id === 'C4'), { status: 'FAIL', detail: 'Server vs client: ' + detail });
+  assert.ok(render(input, true).includes('C4 (Server vs client): FAIL — ' + detail));
+});
+
+test('rejects out-of-scope detail markup, including inside a valid-looking link', () => {
+  const input = fixture();
+  for (const detail of [
+    '[x](https://example.org/a)', '[x](https://github.com.example.org/a)',
+    '[x](https://github.com:8443/a)', '[x](http://github.com/a)',
+    '[x](https://github.com@elsewhere.example/a)', '[x](//github.com/a)',
+    '[x](https://github.com/a) [x](https://other.example/a)', '![image](https://github.com/a)',
+    '[@someone](https://github.com/a)', '`@someone`', '`<img>`', '[<b>](https://github.com/)',
+    'broken `span', 'raw https://other.example/a', '[x][ref]', '[x](javascript:alert(1))',
+  ]) {
+    input.checks[0].detail = detail;
+    assert.throws(() => render(input), detail);
+  }
+});
+
 test('a warning overrides passes', () => {
   const input = fixture();
   input.checks[0].status = 'WARN';

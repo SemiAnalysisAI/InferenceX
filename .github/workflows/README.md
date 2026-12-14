@@ -421,14 +421,16 @@ Pass `mode` and a JSON string called `verdict`. The JSON fields are:
 - `pr`, `run`, `stage`, `workflow`: positive integers identifying the PR, sweep,
   successful Actions staging comment, and linked InferenceX-app staging run.
 - `checks`: all 44 checklist rows, each with `id`, `status` (PASS, WARN, FAIL or N/A)
-  and a single-line plain-text `detail` starting with `Check name: `. Use the optional
-  `evidence` field for a run, job, artifact or staging log URL. Do not include
-  mentions or Markdown links in the detail.
+  and a single-line `detail` starting with `Check name: `. Details may include
+  backtick code spans and inline Markdown links to HTTPS URLs on github.com or
+  the staging app origin. Mentions, images and HTML are rejected. The optional
+  `evidence` field still accepts a run, job, artifact or staging log URL.
 - `charts`: staging links with `label`, `url` and optional GitHub attachment `image`.
 - `table`: Markdown table lines, including the header and separator.
 
 `preview` verifies the report without publishing. `test` can post one separately
-marked comment for the approved PR #5553 staging only. `publish` requires
+marked comment for the approved PR #5553 staging only. A changed test report
+updates that same test comment without touching the production marker. `publish` requires
 `BUTTER_PERF_LIVE=true` and updates a matching Klaud-Cold verdict in place.
 When `COMPUTER_VERIFY_WEBHOOK_URL` is set, publishing also requires the repository
 variable `COMPUTER_VERIFY_DELEGATES_PUBLISH=true`. Set it only after the receiving

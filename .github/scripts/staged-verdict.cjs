@@ -14,12 +14,43 @@ function number(n) {
   return n;
 }
 
-function plain(s) {
+function singleLine(s) {
   assert(typeof s === 'string' && s.trim() && s.length <= 1400, 'Invalid evidence length');
-  assert(!/[\x00-\x1f\x7f<>@\\\[\]\u202a-\u202e\u2066-\u2069]|:\/\/|www\./iu.test(s),
-    'Expected single-line plain evidence without mentions or links');
-  assert(!/[\p{Cf}\u2028\u2029]/u.test(s), 'Hidden formatting is not allowed');
+  assert(!/[\p{Cc}\p{Cf}\u2028\u2029<>@\\]/u.test(s), 'Invalid formatting, HTML or mention');
+}
+
+function plain(s) {
+  singleLine(s);
+  assert(!/[\[\]]|:\/\/|www\./iu.test(s), 'Links are not allowed here');
   return s.replaceAll('&', '&amp;').replace(/[*_`~]/g, '\\$&');
+}
+
+function formatDetail(s) {
+  singleLine(s);
+  // Parse the name before Markdown so a URL or code span cannot split the title.
+  const parts = /^([^:`\[\]]{1,64}): (.+)$/.exec(s);
+  const title = parts ? plain(parts[1]) : '';
+  const body = parts ? parts[2] : s;
+  const token = /`[^`]+`|\[([^\[\]`]+)\]\((https:\/\/[^\s()`\[\]]+)\)|[^`\[\]]+/uy;
+  let text = '';
+  while (token.lastIndex < body.length) {
+    const match = token.exec(body);
+    assert(match, 'Malformed inline Markdown');
+    const [raw, label, href] = match;
+    if (href) {
+      const url = new URL(href);
+      assert(!text.endsWith('!') && label.trim() && !url.username && !url.password &&
+        url.protocol === 'https:' && [staging, 'https://github.com'].includes(url.origin) &&
+        !/&#|&[a-z]+;/iu.test(href), 'Invalid inline link');
+      text += raw;
+    } else if (raw.startsWith('`')) {
+      assert(!text.endsWith('`'), 'Adjacent delimiters are not supported');
+      text += raw;
+    } else {
+      text += raw.trim() ? plain(raw) : raw;
+    }
+  }
+  return { title, text };
 }
 
 function render({ pr, run, checks, charts, table }, test = false) {
@@ -29,9 +60,8 @@ function render({ pr, run, checks, charts, table }, test = false) {
   const rows = new Map();
   for (const { id, status, detail, evidence } of checks) {
     assert(ids.includes(id) && !rows.has(id) && icons.has(status), 'Invalid or duplicate check');
-    const text = plain(detail);
-    const parts = /^([^:]{1,64}): (.+)$/.exec(text);
-    const title = parts ? id + ' (' + parts[1] + ')' : id;
+    const { title: name, text } = formatDetail(detail);
+    const title = name ? id + ' (' + name + ')' : id;
     let link = '';
     if (evidence !== undefined) {
       assert(typeof evidence === 'string' && !/[\s()<>\\]/.test(evidence));
@@ -47,7 +77,7 @@ function render({ pr, run, checks, charts, table }, test = false) {
       link = ' ([evidence](' + evidence + '))';
     }
     rows.set(id, { status, text: icons.get(status) + ' ' + title + ': ' + status + ' — ' +
-      (parts ? parts[2] : text) + link });
+      text + link });
   }
   const lines = status => ids.filter(id => rows.get(id).status === status).map(id => rows.get(id).text);
   const result = lines('FAIL').length ? 'FAIL' : lines('WARN').length ? 'WARN' : 'PASS';
@@ -146,7 +176,7 @@ function main() {
   const previous = comments.filter(c => c.user.login === 'Klaud-Cold' && c.body.trim().endsWith(marker));
   assert(previous.length <= 1, 'Ambiguous previous verdict');
   const existing = previous[0];
-  if (existing && (test || existing.body === body)) {
+  if (existing && existing.body === body) {
     console.log('Already published: ' + existing.html_url);
     return;
   }
