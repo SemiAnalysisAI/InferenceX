@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 _SECRET_NAME = re.compile(r"TOKEN(?!S|IZER)|SECRET|API_?KEY|PASSWORD", re.IGNORECASE)
-# Trees of hundreds of forking processes halted within 2.2 s in lab/tree_churn.py.
+# Measured: trees of hundreds of forking processes halt within 2.2 s.
 HALT_WAIT_S = 5.0
 
 
