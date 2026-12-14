@@ -165,7 +165,7 @@ base:
         VLLM_HTTP_TIMEOUT_KEEP_ALIVE: '300'
         UCX_LOG_LEVEL: info
         VLLM_WORKER_MULTIPROC_METHOD: spawn
-        KV_OFFLOAD_CPU_BYTES: '96636764160'
+        KV_OFFLOAD_CPU_BYTES: '75161927680'
         PYTHONHASHSEED: '0'
         VLLM_USE_RUST_FRONTEND: '1'
         NCCL_CUMEM_ENABLE: '1'
@@ -181,7 +181,7 @@ base:
         TORCH_SYMM_MEM_ALLOW_OVERLAPPING_DEVICES: '1'
         VLLM_USE_NCCL_SYMM_MEM: '0'
       args:
-        kv-transfer-config: '{"kv_connector":"MultiConnector","kv_role":"kv_both","kv_load_failure_policy":"fail","kv_connector_extra_config":{"connectors":[{"kv_connector":"NixlConnector","kv_role":"kv_both","kv_load_failure_policy":"fail","kv_buffer_device":"cuda","kv_connector_extra_config":{"backends":["UCX"],"enforce_handshake_compat":false}},{"kv_connector":"SimpleCPUOffloadConnector","kv_role":"kv_both","kv_connector_extra_config":{"cpu_bytes_to_use":96636764160,"cpu_bytes_to_use_per_rank":96636764160,"lazy_offload":true}}]}}'
+        kv-transfer-config: '{"kv_connector":"MultiConnector","kv_role":"kv_both","kv_load_failure_policy":"fail","kv_connector_extra_config":{"connectors":[{"kv_connector":"NixlConnector","kv_role":"kv_both","kv_load_failure_policy":"fail","kv_buffer_device":"cuda","kv_connector_extra_config":{"backends":["UCX"],"enforce_handshake_compat":false}},{"kv_connector":"SimpleCPUOffloadConnector","kv_role":"kv_both","kv_connector_extra_config":{"cpu_bytes_to_use":75161927680,"cpu_bytes_to_use_per_rank":75161927680,"lazy_offload":true}}]}}'
         served-model-name: deepseek-ai/DeepSeek-V4.1-Flash
         language-model-only: true
         tokenizer-mode: deepseek_v41
@@ -352,7 +352,7 @@ override_3p8d_dep32_c3018:
         disable-ep-weight-filter: true
   benchmark:
     env:
-      KV_OFFLOAD_DRAM_SIZE: '1080GiB'
+      KV_OFFLOAD_DRAM_SIZE: '840GiB'
 override_4p1d_dep16_c4096:
   name: dsv41flash-fp4-gb200-llmd-vllm-agentx-disagg-4p1d-dep16-c4096
   roles:
@@ -369,7 +369,7 @@ override_4p1d_dep16_c4096:
         enable-ep-weight-filter: true
   benchmark:
     env:
-      KV_OFFLOAD_DRAM_SIZE: '1440GiB'
+      KV_OFFLOAD_DRAM_SIZE: '1120GiB'
 override_5p1d_dep16_c5600:
   name: dsv41flash-fp4-gb200-llmd-vllm-agentx-disagg-5p1d-dep16-c5600
   roles:
@@ -381,4 +381,4 @@ override_5p1d_dep16_c5600:
         enable-ep-weight-filter: true
   benchmark:
     env:
-      KV_OFFLOAD_DRAM_SIZE: '1800GiB'
+      KV_OFFLOAD_DRAM_SIZE: '1400GiB'
