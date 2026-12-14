@@ -238,6 +238,14 @@ class SrtSlurmSettings(Record):
         exporter = self.extra.get("default_gpu_exporter")
         return (exporter.get("container_image") or None) if isinstance(exporter, dict) else None
 
+    @property
+    def nvswitch_exporter_image(self) -> str | None:
+        """The image of the cluster's NVSwitch exporter, srtctl's ``default_nvswitch_exporter``;
+        None where the cluster declares none.
+        """
+        exporter = self.extra.get("default_nvswitch_exporter")
+        return (exporter.get("container_image") or None) if isinstance(exporter, dict) else None
+
     @model_validator(mode="before")
     @classmethod
     def _host_setup_fabric(cls, data: Any) -> Any:
