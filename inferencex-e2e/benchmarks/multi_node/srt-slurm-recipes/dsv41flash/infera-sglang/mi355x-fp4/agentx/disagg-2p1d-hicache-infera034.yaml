@@ -33,6 +33,13 @@ resources:
 frontend:
   type: infera
   enable_multiple_frontends: false
+  # The router resolves its tokenizer from the model id with huggingface_hub. Point it at the HF
+  # cache the job's pre-download fills and the engines read (/hf_hub_cache), offline, so it makes
+  # no Hub API call (a shared-quota 429 there killed the router in run 49083567384).
+  env:
+    HF_HOME: /hf_hub_cache
+    HF_HUB_CACHE: /hf_hub_cache/hub
+    HF_HUB_OFFLINE: '1'
   args:
     router-policy: kv-aware
     kv-prefill-overlap-weight: 20
