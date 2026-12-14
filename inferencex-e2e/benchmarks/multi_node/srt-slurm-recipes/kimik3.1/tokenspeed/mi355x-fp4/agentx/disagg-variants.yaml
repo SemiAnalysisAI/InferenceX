@@ -7,11 +7,11 @@ base:
       revision: d9e99b0792a5e93b78ea9bea62a68167e36ddd9e
     container: {}
     frameworks:
-      tokenspeed: 0.1.1.post20261209
-      tokenspeed-kernel: 0.1.5.post20261209
-      tokenspeed-kernel-amd: 0.1.4.post20261209
+      tokenspeed: 0.1.1.post20261213
+      tokenspeed-kernel: 0.1.5.post20261213
+      tokenspeed-kernel-amd: 0.1.4.post20261213
       tokenspeed-scheduler: 0.1.58
-      tokenspeed-engine: 0.1.1.post20261209
+      tokenspeed-engine: 0.1.1.post20261213
   slurm:
     time_limit: '08:00:00'
   sbatch_directives:
@@ -64,11 +64,11 @@ base:
   engine: tokenspeed
   setup_script: tokenspeed-nightly-rocm.sh
   environment:
-    TOKENSPEED_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-nightly-v0.1.1.post20261209/tokenspeed-0.1.1.post20261209-py3-none-any.whl#sha256=0c4502c5dad30a1c8603bb542afdbed27b04abfcd87a6aa8d0e762121f79f765
-    TOKENSPEED_KERNEL_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-kernel-nightly-v0.1.5.post20261209-rocm72/tokenspeed_kernel-0.1.5.post20261209-cp312-cp312-manylinux_2_28_x86_64.whl#sha256=c749447d67f8ea1e01d58f010eb01f24e1a777a9d5f26a45dd4dd566fad60d73
-    TOKENSPEED_KERNEL_AMD_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-kernel-amd-nightly-v0.1.4.post20261209/tokenspeed_kernel_amd-0.1.4.post20261209-py3-none-any.whl#sha256=8aa7b2b8133f5cf20db867661812615a5b580b55b3eb5aed767da7a2cf176db3
+    TOKENSPEED_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-nightly-v0.1.1.post20261213/tokenspeed-0.1.1.post20261213-py3-none-any.whl#sha256=ce27cfe289ace61f3e8240e250c6dce3be9b8788b7a3f7faff85b0493d199df7
+    TOKENSPEED_KERNEL_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-kernel-nightly-v0.1.5.post20261213-rocm72/tokenspeed_kernel-0.1.5.post20261213-cp312-cp312-manylinux_2_28_x86_64.whl#sha256=b688b1bbc73cd5449fa1ef71812c90572c57d0eb978c59faf9569472d3a45f94
+    TOKENSPEED_KERNEL_AMD_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-kernel-amd-nightly-v0.1.4.post20261213/tokenspeed_kernel_amd-0.1.4.post20261213-py3-none-any.whl#sha256=3216ad4118b2cb1f28bf5c2d3fb600f2c135c41a2ec77c60673046622ae6a03a
     TOKENSPEED_SCHEDULER_VERSION: 0.1.58
-    TOKENSPEED_ENGINE_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-engine-v0.1.1.post20261209/tokenspeed_engine-0.1.1.post20261209-cp312-abi3-manylinux_2_28_x86_64.whl#sha256=f06ec0c59686cfd26d087236582b8c887fa2d4738ad6c3e4d7e6ab1a09926a9a
+    TOKENSPEED_ENGINE_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-engine-v0.1.1.post20261213/tokenspeed_engine-0.1.1.post20261213-cp312-abi3-manylinux_2_28_x86_64.whl#sha256=8a0d86e3e95447e3396233db1ecb9938c5d6093fd31e3c8ee7d0bbce4cad6100
   roles:
     prefill:
       nodes: 1
@@ -179,7 +179,7 @@ base:
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'tokenspeed:'
 
 # Per point: the decode batch cap with a CUDA graph for each batch size, and extra slots for
-# requests whose KV is still arriving. Decode is plain TP8 at batch 1 to 4; at batch 16 and 96
+# requests whose KV is still arriving. Decode is plain TP8 at batch 1 to 6; at batch 16 and 96
 # it splits each request's KV over its eight GPUs, as prefill does.
 override_1p3d_c24:
   roles:
@@ -212,10 +212,12 @@ override_1p3d_c48:
     decode:
       nodes: 3
       args:
-        max-num-seqs: 4
-        max-cudagraph-capture-size: 4
-        cudagraph-capture-sizes: [1, 2, 3, 4]
-        disaggregation-decode-extra-slots: 4
+        # Eight resident requests per node, as before, with six of them decoding: at four,
+        # most of the time to first token was waiting for a decode slot.
+        max-num-seqs: 6
+        max-cudagraph-capture-size: 6
+        cudagraph-capture-sizes: [1, 2, 3, 4, 5, 6]
+        disaggregation-decode-extra-slots: 2
   benchmark:
     env: *one_prefill_node_env
 
@@ -235,6 +237,15 @@ override_1p2d_c64:
     env: *one_prefill_node_env
 
 override_2p3d_c264:
+  frontend:
+    args:
+      # The default tree, 2^26 tokens summed over all workers, evicts idle sessions at c264,
+      # and a returning turn can then land on the other prefill worker and prefill its whole
+      # history again.
+      max-tree-size: 268435456
+      # Each 1024 tokens of a held prefix add one request to the load skew needed to move it,
+      # up to the absolute threshold, so a long session keeps its prefill worker.
+      balance-prefix-margin-tokens: 1024
   roles:
     prefill:
       nodes: 2
