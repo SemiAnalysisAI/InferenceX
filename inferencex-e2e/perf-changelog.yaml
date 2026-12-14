@@ -14815,4 +14815,4 @@
   description:
     - "Add GB300 AgentX configurations for Qwen3.8-Flash-Next NVFP4 using the Dynamo KV router and SGLang workers with native MTP and FP8 KV caches."
     - "Cover aggregated TP1 with HiCache DRAM offload and TP4/EP4, plus disaggregated TP1 prefill with HiCache and DEP4 or DEP8 decode using Mooncake KV transfer."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5623
