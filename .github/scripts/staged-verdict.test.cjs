@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { render, validateStage, authorizePublication } = require('./staged-verdict.cjs');
+const { render, validateStage, authorizePublication, publishVerdict } = require('./staged-verdict.cjs');
 
 test('a configured webhook must delegate publication explicitly', () => {
   const env = { WEBHOOK_CONFIGURED: 'true', LIVE_ENABLED: 'true' };
@@ -100,7 +100,7 @@ test('rejects out-of-scope detail markup, including inside a valid-looking link'
     '[x](https://github.com:8443/a)', '[x](http://github.com/a)',
     '[x](https://github.com@elsewhere.example/a)', '[x](//github.com/a)',
     '[x](https://github.com/a) [x](https://other.example/a)', '![image](https://github.com/a)',
-    '[@someone](https://github.com/a)', '`@someone`', '`<img>`', '[<b>](https://github.com/)',
+    '[@someone](https://github.com/a)', 'unquoted @someone', '[<b>](https://github.com/)',
     'broken `span', 'raw https://other.example/a', '[x][ref]', '[x](javascript:alert(1))',
   ]) {
     input.checks[0].detail = detail;
@@ -138,13 +138,71 @@ test('duplicate checks cannot silently overwrite a failure', () => {
   assert.throws(() => render(input), /duplicate check/);
 });
 
-for (const detail of ['Ask @reviewer', '<b>Verified</b>', 'Hidden\u200Btext']) {
+for (const detail of ['Ask @reviewer', 'Hidden\u200Btext']) {
   test('rejects check detail: ' + detail, () => {
     const input = fixture();
     input.checks[0].detail = detail;
     assert.throws(() => render(input));
   });
 }
+
+test('original #5553 digest and draft references survive unchanged', () => {
+  const input = fixture();
+  const lines = [
+    "⚠️ J4 (Engine version): WARN — every server log reports vLLM `0.1.dev26190+g7fd7b0f93.d20261201`, a build string with a `.d20261201` dirty suffix, from image `vllm/vllm-openai:amazon-fmr-ergo@sha256:ce9a16ef…` ([run](https://github.com/SemiAnalysisAI/InferenceX/actions/runs/48881877985)).",
+    "✅ A3 (Row identity): PASS — all 10 rows carry image `vllm/vllm-openai:amazon-fmr-ergo@sha256:ce9a16ef…b40b`, ergo, fp4, vllm, gb300 and tp8/ep8 (7 rows) or tp16/ep16 (3 rows) as the master config sets; `recipe_fingerprint` equals agg_bmk.json per point. Server logs show TP4 x DP2 and TP4 x DP4.",
+    "✅ D1 (Speculation on): PASS — every DP rank on every point runs dspark with draft `Amazon-FMR/Ergo-dspark@dd6ea892` and `num_speculative_tokens` 8; each node log has 42 to 409 `SpecDecoding metrics` lines.",
+  ];
+  for (const line of lines) {
+    const [, id, title, status, message] = line.match(/^\S+ (\w+) \(([^)]+)\): (\w+) — (.*)$/);
+    Object.assign(input.checks.find(row => row.id === id), { status, detail: title + ': ' + message });
+  }
+  const body = render(input);
+  for (const line of lines) assert.ok(body.includes(line));
+});
+
+test('angle brackets are escaped outside code and literal inside it', () => {
+  const input = fixture();
+  input.checks[0].detail = 'A < B > C <b>ok</b> `<tag>@digest`';
+  assert.ok(render(input).includes('A &lt; B &gt; C &lt;b&gt;ok&lt;/b&gt; `<tag>@digest`'));
+});
+
+test('a restage posts even an identical verdict before deleting only its earlier marker', () => {
+  const input = { ...fixture(), stage: 50 };
+  const body = render(input);
+  const old = { id: 20, user: { login: 'Klaud-Cold' }, body };
+  const other = { ...old, id: 21, user: { login: 'another' } };
+  const shadow = { ...old, id: 22, body: render(input, true) };
+  const calls = [];
+  const posted = publishVerdict(input, [old, other, shadow], body, (args, data) => {
+    calls.push([args[2] || 'GET', args[0]]);
+    if (args[2] === 'POST') return { ...old, id: 60, body: data.body };
+    if (args.length === 1) return old;
+  });
+  assert.equal(posted.id, 60);
+  const path = 'repos/SemiAnalysisAI/InferenceX/issues/';
+  assert.deepEqual(calls, [['POST', path + '5553/comments'], ['GET', path + 'comments/20'],
+    ['DELETE', path + 'comments/20']]);
+  const retry = [];
+  publishVerdict(input, [old, posted], body, args => { retry.push(args[2] || 'GET'); return old; });
+  assert.deepEqual(retry, ['GET', 'DELETE']);
+});
+
+test('a failed or mismatched post never removes the old verdict', () => {
+  const input = { ...fixture(), stage: 50 };
+  const body = render(input, true);
+  const old = { id: 20, user: { login: 'Klaud-Cold' }, body };
+  for (const response of [null, { ...old, id: 65, body: 'changed' },
+    { ...old, id: 65, user: { login: 'another' } }]) {
+    const calls = [];
+    assert.throws(() => publishVerdict(input, [old], body, args => {
+      calls.push(args[2]);
+      if (!response) throw Error('Post failed');
+      return response;
+    }));
+    assert.deepEqual(calls, ['POST']);
+  }
+});
 
 test('rejects charts hosted outside staging', () => {
   const input = fixture();

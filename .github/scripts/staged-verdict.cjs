@@ -16,13 +16,14 @@ function number(n) {
 
 function singleLine(s) {
   assert(typeof s === 'string' && s.trim() && s.length <= 1400, 'Invalid evidence length');
-  assert(!/[\p{Cc}\p{Cf}\u2028\u2029<>@\\]/u.test(s), 'Invalid formatting, HTML or mention');
+  assert(!/[\p{Cc}\p{Cf}\u2028\u2029\\]/u.test(s), 'Invalid formatting');
 }
 
 function plain(s) {
   singleLine(s);
-  assert(!/[\[\]]|:\/\/|www\./iu.test(s), 'Links are not allowed here');
-  return s.replaceAll('&', '&amp;').replace(/[*_`~]/g, '\\$&');
+  assert(!/[@\[\]]|:\/\/|www\./iu.test(s), 'Unexpected link or mention');
+  return s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+    .replace(/[*`~]|(?<!\w)_|_(?!\w)/g, '\\$&');
 }
 
 function formatDetail(s) {
@@ -39,7 +40,7 @@ function formatDetail(s) {
     const [raw, label, href] = match;
     if (href) {
       const url = new URL(href);
-      assert(!text.endsWith('!') && label.trim() && !url.username && !url.password &&
+      assert(!text.endsWith('!') && label.trim() && !/[<>@]/.test(raw) && !url.username && !url.password &&
         url.protocol === 'https:' && [staging, 'https://github.com'].includes(url.origin) &&
         !/&#|&[a-z]+;/iu.test(href), 'Invalid inline link');
       text += raw;
@@ -142,7 +143,7 @@ function gh(args, payload) {
   const output = execFileSync('gh', ['api', ...args], {
     input: payload && JSON.stringify(payload), encoding: 'utf8', maxBuffer: 32 * 1024 * 1024,
   });
-  return JSON.parse(output);
+  return output.trim() ? JSON.parse(output) : null;
 }
 
 function authorizePublication(mode, input, env) {
@@ -172,19 +173,31 @@ function main() {
   }
   authorizePublication(mode, input, process.env);
   assert(gh(['user']).login === 'Klaud-Cold', 'Publisher identity mismatch');
-  const marker = body.split('\n').at(-1);
-  const previous = comments.filter(c => c.user.login === 'Klaud-Cold' && c.body.trim().endsWith(marker));
-  assert(previous.length <= 1, 'Ambiguous previous verdict');
-  const existing = previous[0];
-  if (existing && existing.body === body) {
-    console.log('Already published: ' + existing.html_url);
-    return;
-  }
-  const dest = existing ? 'repos/' + repo + '/issues/comments/' + existing.id : path;
-  const posted = gh([dest, '--method', existing ? 'PATCH' : 'POST', '--input', '-'], { body });
-  assert(posted.user.login === 'Klaud-Cold' && posted.body === body, 'Unexpected publication result');
-  console.log(posted.html_url);
+  console.log(publishVerdict(input, comments, body, gh).html_url);
 }
 
-module.exports = { render, validateStage, authorizePublication };
+function publishVerdict(input, comments, body, api) {
+  const marker = body.split('\n').at(-1);
+  const matches = c => c.user.login === 'Klaud-Cold' && c.body.trim().split('\n').at(-1) === marker;
+  const previous = comments.filter(matches).sort((a, b) => b.id - a.id);
+  // A retry after a failed cleanup must not create a third copy.
+  const latest = previous[0];
+  const retry = latest && latest.id > input.stage && latest.body === body;
+  assert(previous.length <= (retry ? 2 : 1), 'Ambiguous previous verdict');
+  const path = 'repos/' + repo + '/issues/' + input.pr + '/comments';
+  const posted = retry ? latest : api([path, '--method', 'POST', '--input', '-'], { body });
+  assert(posted.user.login === 'Klaud-Cold' && posted.body === body &&
+    number(posted.id) > input.stage, 'Unexpected publication result');
+  const old = previous[retry ? 1 : 0];
+  if (old) {
+    assert(number(old.id) < posted.id, 'Unexpected comment order');
+    const target = 'repos/' + repo + '/issues/comments/' + old.id;
+    const current = api([target]);
+    assert(current.id === old.id && matches(current) && current.body === old.body, 'Previous verdict changed');
+    api([target, '--method', 'DELETE']);
+  }
+  return posted;
+}
+
+module.exports = { render, validateStage, authorizePublication, publishVerdict };
 if (require.main === module) main();
