@@ -1554,7 +1554,7 @@ h3-bf16-mi355x-vllm-omni-video:
             conc-list: [1]
 
 kimik3.1-fp4-mi355x-vllm-agentic-disagg-mtp:
-  image: vllm/vllm-openai-rocm:kimi-k31-278c367@sha256:b600bb42f82e3ce0102eb10a8deb80d83b7f4f300da19e65271b828e1925b6d2
+  image: vllm/vllm-openai-rocm:kimi-k31-9b5f808@sha256:05c6b206e2e27f634f98e6e578628d2b371bb5e81c3baca947b5fa7f87640ecc
   model: moonshotai/Kimi-K3.1-Pro
   model-prefix: kimik3.1
   runner: cluster:mi355x-amds
