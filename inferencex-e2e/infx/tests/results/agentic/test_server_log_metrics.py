@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from hypothesis import given, strategies as st
 
 from infx.results.agentic.backends import detect_backend, sglang, vllm
@@ -77,6 +78,31 @@ def test_sglang_kv_pool_sums_each_dp_rank_once_however_its_tag_is_spaced(pools, 
     ]
     log = "\n".join(data.draw(st.permutations(lines)))
     assert sglang.kv_cache_pool_tokens_from_server_log(log) == sum(pools.values())
+
+
+@pytest.mark.parametrize(
+    ("server_args", "expected"),
+    [
+        ("ServerArgs(tp_size=4, dp_size=4)", 4000),
+        ("{'tp_size': 2, 'dp_size': 1, 'attn_dp_size': 2}", 2000),
+        ("{'tp_size': 4, 'dp_size': 4, 'attn_dp_size': 1}", 4000),
+        ("{'tp_size': 4, 'dp_size': 2, 'attn_dp_size': 2}", 4000),
+        ("{'tp_size': 8, 'moe_dp_size': 8, 'dp_size': 1, 'attn_dp_size': 1}", 1000),
+    ],
+)
+@pytest.mark.parametrize("rank_tags", ["TP0 EP0", "DP0 TP0 EP0"])
+def test_kv_cache_pool_tokens_scales_the_one_logged_rank_by_dp_rank_count(
+    server_args: str, expected: int, rank_tags: str
+) -> None:
+    # SGLang logs the pool once, from TP0, so the other DP ranks' pools are not in the log.
+    log = "\n".join(
+        [
+            f"[2026-12-10 03:00:00] server_args={server_args}",
+            f"[2026-12-10 03:01:00 {rank_tags}] max_total_num_tokens=1000, chunked_prefill_size=4096",
+        ]
+    )
+
+    assert sglang.kv_cache_pool_tokens_from_server_log(log) == expected
 
 
 def test_dynamo_vllm_uses_vllm_server_log_capacity_parser(tmp_path: Path) -> None:
