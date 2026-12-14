@@ -112,7 +112,7 @@ base:
         trust-remote-code: true
         watchdog-timeout: 3600
         model-loader-extra-config: '{"enable_multithread_load":true}'
-        disaggregation-ib-device: rdma_vf_rail0,rdma_vf_rail1,rdma_vf_rail2,rdma_vf_rail3
+        disaggregation-ib-device: '@fabric.rdma-devices'
         enable-nvidia-megakernel: true
     decode:
       env:
@@ -148,7 +148,7 @@ base:
         watchdog-timeout: 3600
         model-loader-extra-config: '{"enable_multithread_load":true}'
         disable-flashinfer-autotune: true
-        disaggregation-ib-device: rdma_vf_rail0,rdma_vf_rail1,rdma_vf_rail2,rdma_vf_rail3
+        disaggregation-ib-device: '@fabric.rdma-devices'
         enable-nvidia-megakernel: true
   sbatch_directives:
     mem: "0"
@@ -243,7 +243,7 @@ override_5p3d_tp4_tp8_c650:
         store_config:
           metadata_server: P2PHANDSHAKE
           protocol: rdma
-          device_name: rdma_vf_rail0,rdma_vf_rail1,rdma_vf_rail2,rdma_vf_rail3
+          device_name: '@fabric.rdma-devices'
           global_segment_size: 0
           local_buffer_size: 67108864
     - name: store-prefill
@@ -259,7 +259,8 @@ override_5p3d_tp4_tp8_c650:
         - --master_server_address={infra_ip}:8700
         - --metadata_server=P2PHANDSHAKE
         - --protocol=rdma
-        - --device_names=rdma_vf_rail0,rdma_vf_rail1,rdma_vf_rail2,rdma_vf_rail3
+        - --device_names
+        - '@fabric.rdma-devices'
         - --threads=8
         - --logtostderr=true
       env:
@@ -280,7 +281,8 @@ override_5p3d_tp4_tp8_c650:
         - --master_server_address={infra_ip}:8700
         - --metadata_server=P2PHANDSHAKE
         - --protocol=rdma
-        - --device_names=rdma_vf_rail0,rdma_vf_rail1,rdma_vf_rail2,rdma_vf_rail3
+        - --device_names
+        - '@fabric.rdma-devices'
         - --threads=8
         - --logtostderr=true
       env:
@@ -371,7 +373,7 @@ override_3p3d_tp4_tp8_c400:
         store_config:
           metadata_server: P2PHANDSHAKE
           protocol: rdma
-          device_name: rdma_vf_rail0,rdma_vf_rail1,rdma_vf_rail2,rdma_vf_rail3
+          device_name: '@fabric.rdma-devices'
           global_segment_size: 0
           local_buffer_size: 67108864
     - name: store-prefill
@@ -387,7 +389,8 @@ override_3p3d_tp4_tp8_c400:
         - --master_server_address={infra_ip}:8700
         - --metadata_server=P2PHANDSHAKE
         - --protocol=rdma
-        - --device_names=rdma_vf_rail0,rdma_vf_rail1,rdma_vf_rail2,rdma_vf_rail3
+        - --device_names
+        - '@fabric.rdma-devices'
         - --threads=8
         - --logtostderr=true
       env:
@@ -408,7 +411,8 @@ override_3p3d_tp4_tp8_c400:
         - --master_server_address={infra_ip}:8700
         - --metadata_server=P2PHANDSHAKE
         - --protocol=rdma
-        - --device_names=rdma_vf_rail0,rdma_vf_rail1,rdma_vf_rail2,rdma_vf_rail3
+        - --device_names
+        - '@fabric.rdma-devices'
         - --threads=8
         - --logtostderr=true
       env:
@@ -499,7 +503,7 @@ override_2p3d_tp4_tp8_c250:
         store_config:
           metadata_server: P2PHANDSHAKE
           protocol: rdma
-          device_name: rdma_vf_rail0,rdma_vf_rail1,rdma_vf_rail2,rdma_vf_rail3
+          device_name: '@fabric.rdma-devices'
           global_segment_size: 0
           local_buffer_size: 67108864
     - name: store-prefill
@@ -515,7 +519,8 @@ override_2p3d_tp4_tp8_c250:
         - --master_server_address={infra_ip}:8700
         - --metadata_server=P2PHANDSHAKE
         - --protocol=rdma
-        - --device_names=rdma_vf_rail0,rdma_vf_rail1,rdma_vf_rail2,rdma_vf_rail3
+        - --device_names
+        - '@fabric.rdma-devices'
         - --threads=8
         - --logtostderr=true
       env:
@@ -536,7 +541,8 @@ override_2p3d_tp4_tp8_c250:
         - --master_server_address={infra_ip}:8700
         - --metadata_server=P2PHANDSHAKE
         - --protocol=rdma
-        - --device_names=rdma_vf_rail0,rdma_vf_rail1,rdma_vf_rail2,rdma_vf_rail3
+        - --device_names
+        - '@fabric.rdma-devices'
         - --threads=8
         - --logtostderr=true
       env:
