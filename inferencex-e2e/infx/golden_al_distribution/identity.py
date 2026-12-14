@@ -27,6 +27,7 @@ METHODS = ("mtp", "eagle3", "dspark", "dflash")
 DRAFT_FAMILIES = ("default", "gqa")
 SAMPLERS = ("greedy", "probabilistic")
 VERIFIERS = ("standard", "block", "relaxed")
+SELECT_KEYS = ("draft", "draft_family", "draft_sample", "verify", "draft_kv_cache_dtype")
 # Spellings of one KV cache dtype; "auto" leaves the engine default.
 DTYPE_ALIASES = {"fp8_e4m3": "fp8", "bfloat16": "bf16", "auto": None}
 # A Hugging Face cache path names its repo as models--<org>--<name>.
@@ -85,16 +86,7 @@ class Selector:
 
     @property
     def specificity(self) -> int:
-        return sum(
-            key is not None
-            for key in (
-                self.draft,
-                self.draft_family,
-                self.draft_sample,
-                self.verify,
-                self.draft_kv_cache_dtype,
-            )
-        )
+        return sum(getattr(self, key) is not None for key in SELECT_KEYS)
 
 
 @dataclass(frozen=True)
@@ -193,11 +185,7 @@ def parse_identity(name: str, data: Any) -> CurveIdentity:
         selector = Selector(
             model_prefixes=prefixes,
             method=select["method"],
-            draft=select.get("draft"),
-            draft_family=select.get("draft_family"),
-            draft_sample=select.get("draft_sample"),
-            verify=select.get("verify"),
-            draft_kv_cache_dtype=select.get("draft_kv_cache_dtype"),
+            **{key: select.get(key) for key in SELECT_KEYS},
         )
         if not prefixes or selector.method not in METHODS:
             raise ValueError("select needs model_prefixes and a known method")
@@ -289,17 +277,7 @@ def select_curve(
     ]
     if near:
         options = "; ".join(
-            ", ".join(
-                f"{key}={value}"
-                for key, value in (
-                    ("draft", s.draft),
-                    ("draft_family", s.draft_family),
-                    ("draft_sample", s.draft_sample),
-                    ("verify", s.verify),
-                    ("draft_kv_cache_dtype", s.draft_kv_cache_dtype),
-                )
-                if value
-            )
+            ", ".join(f"{key}={getattr(s, key)}" for key in SELECT_KEYS if getattr(s, key))
             for s in near
         )
         raise ValueError(

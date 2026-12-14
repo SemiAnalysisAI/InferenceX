@@ -19,6 +19,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from infx.core.engines import ENGINES
+from infx.core.scenario import is_agentic
 from infx.golden_al_distribution import GOLDEN_DIR, curve_name, golden_length
 from infx.golden_al_distribution.identity import (
     Collection,
@@ -28,7 +30,7 @@ from infx.golden_al_distribution.identity import (
     normalize_kv_dtype,
     normalize_method,
 )
-from infx.srt_slurm.synthetic_acceptance import ENGINES, spec_parameters, verifier
+from infx.srt_slurm.synthetic_acceptance import is_integer, spec_parameters, verifier
 
 # Arguments of a generation role that describe speculative decoding, per engine spelling.
 SPEC_ARGUMENTS = (
@@ -66,14 +68,17 @@ def _vllm(spec: Mapping[str, Any]) -> dict[str, Fact]:
     }
 
 
-def _sglang(args: Mapping[str, Any], method: str) -> dict[str, Fact]:
+def _topology(args: Mapping[str, Any], unset: Fact) -> Fact:
+    """The draft tree speculative-eagle-topk sets, or ``unset`` without an integer topk."""
     topk = args.get("speculative-eagle-topk")
-    if method in ("dspark", "dflash"):
-        topology = CHAIN  # block drafters propose one sequence
-    elif isinstance(topk, int) and not isinstance(topk, bool):
-        topology = Fact("chain" if topk == 1 else f"tree-topk{topk}", "explicit")
-    else:
-        topology = DEFAULT  # SGLang chooses topk itself when it is unset
+    if not is_integer(topk):
+        return unset
+    return Fact("chain" if topk == 1 else f"tree-topk{topk}", "explicit")
+
+
+def _sglang(args: Mapping[str, Any], method: str) -> dict[str, Fact]:
+    # Block drafters propose one sequence; SGLang chooses topk itself when it is unset.
+    topology = CHAIN if method in ("dspark", "dflash") else _topology(args, DEFAULT)
     return {
         "draft_sample": DEFAULT,
         "adaptive": NOT_ADAPTIVE,
@@ -100,13 +105,7 @@ def _atom(method: str) -> dict[str, Fact]:
 
 
 def _tokenspeed(args: Mapping[str, Any]) -> dict[str, Fact]:
-    topk = args.get("speculative-eagle-topk")
-    topology = (
-        Fact("chain" if topk == 1 else f"tree-topk{topk}", "explicit")
-        if isinstance(topk, int) and not isinstance(topk, bool)
-        else UNKNOWN
-    )
-    return {"draft_sample": UNKNOWN, "adaptive": UNKNOWN, "topology": topology}
+    return {"draft_sample": UNKNOWN, "adaptive": UNKNOWN, "topology": _topology(args, UNKNOWN)}
 
 
 def _dtype(value: Any) -> Fact:
@@ -195,12 +194,12 @@ def spec_arguments(role: Mapping[str, Any]) -> dict[str, Any]:
 
 def snapshot(matrix: list[Mapping[str, Any]], root: Path) -> list[dict[str, Any]]:
     """Audit every distinct speculative generation role of a matrix's agentic rows."""
-    from infx.srt_slurm.generate import bound_variant, point_environment
+    from infx.srt_slurm.bind import bound_variant, point_environment
     from infx.srt_slurm.variants import expand_variants
 
     cases: dict[str, dict[str, Any]] = {}
     for row in matrix:
-        if row.get("scenario-type") != "agentic-coding" or not row.get("srt-recipe"):
+        if not is_agentic(row) or not row.get("srt-recipe"):
             continue
         if row.get("spec-decoding", "none") == "none":
             continue
