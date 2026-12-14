@@ -5,7 +5,7 @@ base:
     model: {}
     container: {}
     frameworks:
-      vllm: 0.33.0rc1.dev3352+g2ef14f90f
+      vllm: 0.35.0rc1.dev807+gb94097132
   dynamo:
     install: false
   environment:
