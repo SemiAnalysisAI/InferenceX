@@ -42,8 +42,11 @@ COMMIT = re.compile(r"[0-9a-f]{40}")
 SHA256 = re.compile(r"[0-9a-f]{64}")
 EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[A-Za-z]{2,}")
 ABSOLUTE_PATH = re.compile(r"^(?:/|[A-Za-z]:[\\/]|~/)")
-EMBEDDED_PATH = re.compile(
-    r"(?:^|[\s\"'=(:])(?:/(?:home|opt|root|mnt|data|scratch|tmp|Users|var|srv)/|[A-Za-z]:\\)"
+EMBEDDED_PATH = re.compile(r"(?:^|[\s\"'=(:])(?:(?:/[\w.~-]+){2,}|[A-Za-z]:\\)")
+IPV4 = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])")
+HOST_FLAG = re.compile(
+    r"--?[\w-]*(?:host|addr|address|endpoint)[\w-]*(?:=|\s+)(\[[^\]\s]+\]|[^\s:=/\"']+)",
+    re.IGNORECASE,
 )
 INTERNAL_SUFFIXES = (".local", ".internal", ".lan", ".corp", ".intranet", ".cluster")
 URL_HOST = re.compile(r"[a-z][a-z0-9+.-]*://(\[[^\]]+\]|[^/\s:\"'?#]+)", re.IGNORECASE)
@@ -165,6 +168,21 @@ def _strings(value: Any, where: str):
             yield from _strings(item, f"{where}[{index}]")
 
 
+def _bare_addresses(text: str):
+    """Non-loopback IP literals, and the host given to a host or address flag."""
+    for candidate in IPV4.findall(text):
+        try:
+            address = ipaddress.ip_address(candidate)
+        except ValueError:
+            continue
+        if not (address.is_loopback or address.is_unspecified):
+            yield candidate
+    for host in HOST_FLAG.findall(text):
+        host = host.strip("[]")
+        if not (_loopback(host) or host in {"0.0.0.0", "::"} or IPV4.fullmatch(host)):
+            yield host
+
+
 def _private_fields(run: dict[str, Any], name: str) -> list[str]:
     """Values the importer drops and that must not reach a public repository as received."""
     found = []
@@ -181,6 +199,9 @@ def _private_fields(run: dict[str, Any], name: str) -> list[str]:
             found.append(f"{name}: {where} names host {', '.join(map(repr, hosts))}")
         if ABSOLUTE_PATH.match(text) or EMBEDDED_PATH.search(text):
             found.append(f"{name}: {where} holds a local absolute path")
+        addresses = sorted(set(_bare_addresses(text)) - set(hosts))
+        if addresses:
+            found.append(f"{name}: {where} names address {', '.join(map(repr, addresses))}")
     for index, record in enumerate(run.get("records") or []):
         if not isinstance(record, dict):
             continue
@@ -298,7 +319,7 @@ def _check_command(
         return []
     errors.need(bool(command.strip()), f"{path}: must hold the full engine launch command")
     errors.need(len(raw) <= MAX_COMMAND_BYTES, f"{path}: exceeds {MAX_COMMAND_BYTES // 1024} KiB")
-    return _private_fields({"server_command": command.split()}, str(path))
+    return _private_fields({"server_command": command}, str(path))
 
 
 def check_preview(directory: str | Path) -> dict[str, Any]:

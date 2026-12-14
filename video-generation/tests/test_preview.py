@@ -304,5 +304,28 @@ def test_server_command_paths_are_private(bundle: Path) -> None:
     result = check_preview(bundle)
     assert result["status"] == "valid"
     assert result["private_fields"] == [
-        "1/server_command.txt: server_command[3] holds a local absolute path"
+        "1/server_command.txt: server_command holds a local absolute path",
+        "1/server_command.txt: server_command names address '10.0.0.5'",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("command", "address"),
+    [
+        (
+            "sglang serve --host npu-17.internal.huawei.com --port 30000",
+            "npu-17.internal.huawei.com",
+        ),
+        ("sglang serve --dist-init-addr 10.12.0.5:5000", "10.12.0.5"),
+        ("torchrun --master_addr=gpu-node-3 x.py", "gpu-node-3"),
+    ],
+)
+def test_bare_hosts_in_commands_are_private(bundle: Path, command: str, address: str) -> None:
+    raw = (command + "\n").encode()
+    (bundle / "1" / "server_command.txt").write_bytes(raw)
+    manifest = _manifest(bundle)
+    manifest["runs"][0]["server_command_sha256"] = hashlib.sha256(raw).hexdigest()
+    _save(bundle, manifest)
+    assert check_preview(bundle)["private_fields"] == [
+        f"1/server_command.txt: server_command names address {address!r}"
     ]
