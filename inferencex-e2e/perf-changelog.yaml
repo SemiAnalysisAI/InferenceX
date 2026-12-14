@@ -14464,6 +14464,13 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5573
 
 - config-keys:
+    - minimaxm31flash-fp4-b200-vllm-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the vLLM image from minimax-m31-flash to minimax-m31-flash-x86_64-cu135-9e77ae7, declaring the DRAM offload size."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5556
+
+- config-keys:
     - h3-bf16-h200-sglang-video
   scenario-type: [video-generation]
   description:
