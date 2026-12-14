@@ -269,7 +269,6 @@ base:
         SGLANG_MINIMAX_M3_QKV_FUSED_PREFETCH: '6'
         SGLANG_DSPARK_TOP_P_ONE_CALL: '1'
         SGLANG_DSPARK_FUSED_KV_WRITE_FP8: '1'
-        SGLANG_DISAGG_DECODE_LATE_RANK_BIND: '1'
         SGLANG_OPT_USE_MSA_DECODE_WORK_LIST: '1'
       args:
         served-model-name: MiniMaxAI/MiniMax-M3.1-Flash
@@ -326,6 +325,15 @@ override_1p:
         MOONCAKE_HBM_SEGMENT_SIZE: '0'
       args:
         max-total-tokens: 3932160
+    decode:
+      env:
+        SGLANG_DISAGG_DECODE_LATE_RANK_BIND: '1'
+        SGLANG_DISAGG_DECODE_LATE_RANK_BIND_BY_TOKENS: '1'
+        SGLANG_DISAGG_DECODE_LATE_RANK_BIND_TOKENS_COUNT_SLACK: '1'
+        SGLANG_MINIMAX_M3_LOW_BATCH_OPROJ: '1'
+        SGLANG_MINIMAX_M3_TINY_ROUTER_MAX_TOKENS: '64'
+      args:
+        load-balance-method: total_requests
   benchmark:
     env:
       KV_OFFLOAD_DRAM_SIZE: 4000GiB
@@ -335,6 +343,15 @@ override_2p:
   roles:
     prefill:
       nodes: 2
+    decode:
+      env:
+        SGLANG_DISAGG_DECODE_LATE_RANK_BIND: '1'
+        SGLANG_DISAGG_DECODE_LATE_RANK_BIND_BY_TOKENS: '1'
+        SGLANG_DISAGG_DECODE_LATE_RANK_BIND_TOKENS_COUNT_SLACK: '1'
+        SGLANG_MINIMAX_M3_LOW_BATCH_OPROJ: '1'
+        SGLANG_MINIMAX_M3_TINY_ROUTER_MAX_TOKENS: '64'
+      args:
+        load-balance-method: total_requests
   benchmark:
     env:
       KV_OFFLOAD_DRAM_SIZE: 4800GiB
