@@ -32,7 +32,8 @@ function formatDetail(s) {
   const parts = /^([^:`\[\]]{1,64}): (.+)$/.exec(s);
   const title = parts ? plain(parts[1]) : '';
   const body = parts ? parts[2] : s;
-  const token = /`[^`]+`|\[([^\[\]`]+)\]\((https:\/\/[^\s()`\[\]]+)\)|[^`\[\]]+/uy;
+  // Prefer a complete link. Escape prose brackets, but don't swallow a malformed link destination.
+  const token = /`[^`]+`|\[([^\[\]`]+)\]\((https:\/\/[^\s()`\[\]]+)\)|[^`\[\]]+|\[|\](?!\()/uy;
   let text = '';
   while (token.lastIndex < body.length) {
     const match = token.exec(body);
@@ -44,6 +45,8 @@ function formatDetail(s) {
         url.protocol === 'https:' && [staging, 'https://github.com'].includes(url.origin) &&
         !/&#|&[a-z]+;/iu.test(href), 'Invalid inline link');
       text += raw;
+    } else if (raw === '[' || raw === ']') {
+      text += '\\' + raw;
     } else if (raw.startsWith('`')) {
       assert(!text.endsWith('`'), 'Adjacent delimiters are not supported');
       text += raw;

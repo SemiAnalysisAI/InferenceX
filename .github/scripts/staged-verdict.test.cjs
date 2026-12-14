@@ -101,11 +101,21 @@ test('rejects out-of-scope detail markup, including inside a valid-looking link'
     '[x](https://github.com@elsewhere.example/a)', '[x](//github.com/a)',
     '[x](https://github.com/a) [x](https://other.example/a)', '![image](https://github.com/a)',
     '[@someone](https://github.com/a)', 'unquoted @someone', '[<b>](https://github.com/)',
-    'broken `span', 'raw https://other.example/a', '[x][ref]', '[x](javascript:alert(1))',
+    'broken `span', 'raw https://other.example/a', '[x](javascript:alert(1))',
   ]) {
     input.checks[0].detail = detail;
     assert.throws(() => render(input), detail);
   }
+});
+
+test('#5471 E3 escapes a literal rate range without changing links or code', () => {
+  const input = fixture();
+  const link = '[run](https://github.com/SemiAnalysisAI/InferenceX/pull/5471)';
+  const row = input.checks.find(c => c.id === 'E3');
+  row.detail = 'Rate ranges: every non-null rate is in [0, 1]; overall equals gpu on every row …';
+  assert.ok(render(input).includes('E3 (Rate ranges): PASS — every non-null rate is in \\[0, 1\\]; overall equals gpu on every row …'));
+  row.detail = '[0, 1] ' + link + ' `[unchanged]` [x][ref] unmatched ] [';
+  assert.ok(render(input).includes('\\[0, 1\\] ' + link + ' `[unchanged]` \\[x\\]\\[ref\\] unmatched \\] \\['));
 });
 
 test('a warning overrides passes', () => {
