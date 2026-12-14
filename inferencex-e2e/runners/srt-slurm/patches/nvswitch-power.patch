@@ -161,7 +161,7 @@ index 00000000..4e8287eb
 +            logger.exception("NVSwitch samples close failed")
 +        self._handle = None
 diff --git a/src/srtctl/core/power/parser.py b/src/srtctl/core/power/parser.py
-index ab407eee..2e7135bd 100644
+index ab407eee..0e82167f 100644
 --- a/src/srtctl/core/power/parser.py
 +++ b/src/srtctl/core/power/parser.py
 @@ -19,7 +19,7 @@ from dataclasses import dataclass
@@ -198,13 +198,13 @@ index ab407eee..2e7135bd 100644
  
  
  def parse_power_scrape(text: str, mapping: PowerMetricMapping = DCGM_POWER_MAPPING) -> ParsedScrape:
-@@ -64,16 +76,31 @@ def parse_power_scrape(text: str, mapping: PowerMetricMapping = DCGM_POWER_MAPPI
+@@ -64,16 +76,28 @@ def parse_power_scrape(text: str, mapping: PowerMetricMapping = DCGM_POWER_MAPPI
      # column -> gpu_index -> value; a duplicate poisons that (column, gpu) pair.
      utilization: dict[str, dict[int, float]] = {metric.column: {} for metric in mapping.utilization_metrics}
      duplicated_utilization: dict[str, set[int]] = {metric.column: set() for metric in mapping.utilization_metrics}
 +    switch_columns = dict(mapping.switch_rail_metrics)
-+    switch_rails: dict[tuple[str, str], float] = {}
-+    duplicated_switch_rails: set[tuple[str, str]] = set()
++    # (label, column) -> watts in scrape order; None keeps an unusable value's place.
++    switch_rails: dict[tuple[str, str], list[float | None]] = {}
 +    gpu_models: set[str] = set()
  
      for family in families:
@@ -219,18 +219,15 @@ index ab407eee..2e7135bd 100644
                  _collect_temperature(sample.labels, sample.value, temperatures, duplicated_temperatures, mapping)
                  continue
 +            if sample.name in switch_columns:
-+                _collect_switch_rail(
-+                    sample.labels.get(NVSWITCH_LABEL, "").strip(),
-+                    switch_columns[sample.name],
-+                    sample.value,
-+                    switch_rails,
-+                    duplicated_switch_rails,
-+                )
++                switch = sample.labels.get(NVSWITCH_LABEL, "").strip()
++                if switch:
++                    value = sample.value if math.isfinite(sample.value) and sample.value >= 0 else None
++                    switch_rails.setdefault((switch, switch_columns[sample.name]), []).append(value)
 +                continue
              spec = utilization_by_metric.get(sample.name)
              if spec is None:
                  continue
-@@ -107,7 +134,48 @@ def parse_power_scrape(text: str, mapping: PowerMetricMapping = DCGM_POWER_MAPPI
+@@ -107,7 +131,34 @@ def parse_power_scrape(text: str, mapping: PowerMetricMapping = DCGM_POWER_MAPPI
          readings.append(
              PowerReading(gpu_index=gpu_index, gpu_uuid=gpu_uuid, power_w=power_w, temperature_c=temperature, **extras)
          )
@@ -238,40 +235,26 @@ index ab407eee..2e7135bd 100644
 +    return ParsedScrape(
 +        readings=tuple(readings),
 +        reason_codes=dedupe(reasons),
-+        switch_readings=_switch_readings(switch_rails, duplicated_switch_rails, mapping),
++        switch_readings=_switch_readings(switch_rails, mapping),
 +        gpu_model=next(iter(gpu_models)) if len(gpu_models) == 1 else "",
 +    )
 +
 +
-+def _collect_switch_rail(
-+    switch: str,
-+    column: str,
-+    value: float,
-+    rails: dict[tuple[str, str], float],
-+    duplicated: set[tuple[str, str]],
-+) -> None:
-+    if not switch or not math.isfinite(value) or value < 0:
-+        return
-+    key = (switch, column)
-+    if key in rails:
-+        duplicated.add(key)
-+    rails[key] = float(value)
-+
-+
 +def _switch_readings(
-+    rails: dict[tuple[str, str], float],
-+    duplicated: set[tuple[str, str]],
++    rails: dict[tuple[str, str], list[float | None]],
 +    mapping: PowerMetricMapping,
 +) -> tuple[SwitchReading, ...]:
-+    """Group rails per switch; a rail repeated under one switch label is dropped.
++    """Group rails per switch, telling repeated labels apart by scrape order.
 +
-+    dcgm-exporter before 4.8.4 labels every switch entity ``nvswitch0``, so its
-+    repeated rails cannot be told apart and yield no reading.
++    dcgm-exporter before 4.8.4 labels every switch entity ``nvswitch0``; the
++    n-th repeat of a label becomes ``<label>#<n>``, in the same order for every rail.
 +    """
 +    by_switch: dict[str, list[tuple[str, float]]] = {}
-+    for (switch, column), watts in rails.items():
-+        if (switch, column) not in duplicated:
-+            by_switch.setdefault(switch, []).append((column, watts))
++    for (label, column), values in rails.items():
++        for occurrence, watts in enumerate(values):
++            if watts is not None:
++                switch = f"{label}#{occurrence}" if occurrence else label
++                by_switch.setdefault(switch, []).append((column, float(watts)))
 +    columns = list(dict.fromkeys(column for _, column in mapping.switch_rail_metrics))
 +    return tuple(
 +        SwitchReading(switch=switch, rails=tuple(sorted(found, key=lambda rail: columns.index(rail[0]))))
