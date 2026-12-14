@@ -6,9 +6,16 @@ base:
     model: {}
     container: {}
   dynamo:
-    install: true
-    source:
-      wheel: "1.8.0.dev20261119"
+    install: false
+    request_plane: tcp
+    sidecar: true
+    sidecar_args:
+      - --grpc-startup-deadline-secs
+      - "3600"
+      - --dyn-reasoning-parser
+      - muse
+      - --dyn-tool-call-parser
+      - muse
   environment:
     HF_HUB_OFFLINE: "1"
     HF_HUB_CACHE: /hf_hub_cache
@@ -31,22 +38,27 @@ base:
         node: infra
       options:
         max_payload_mb: 32
+    - name: otel-collector
+      type: otel-collector
+      enabled: false
   frontend:
     type: dynamo
-    nginx_session_affinity: true
-    nginx_session_affinity_header: X-Dynamo-Session-ID
     enable_multiple_frontends: false
     env:
       DYN_NATS_REQUEST_TIMEOUT_SECS: "1800"
       DYN_ROUTER_USE_KV_EVENTS: "false"
       DYN_ROUTER_TTL_SECS: "14400"
+      DYN_TOKENIZER: fastokens
+      DYN_TOKENIZER_CACHE_BYTES: "34359738368"
+      DYN_DEFAULT_CHAT_TEMPLATE_KWARGS: "{\"current_date\": \"\"}"
     args:
       router-mode: "kv"
       active-decode-blocks-threshold: "None"
       active-prefill-tokens-threshold: "None"
       active-prefill-tokens-threshold-frac: "None"
+      router-decode-active-request-weight: 100000
     placement:
-      node: head
+      node: first_decode
   observability:
     enabled: false
     tachometer:
@@ -55,42 +67,33 @@ base:
   roles:
     prefill:
       env:
-        DYN_SKIP_SGLANG_LOG_FORMATTING: "1"
-        HF_HUB_CACHE: /hf_hub_cache
-        HF_HUB_OFFLINE: "1"
-        MC_FORCE_MNNVL: "1"
         NCCL_CUMEM_ENABLE: "1"
         NCCL_MNNVL_ENABLE: "1"
         PYTHONNOUSERSITE: "1"
         PYTHONUNBUFFERED: "1"
         PYTORCH_CUDA_ALLOC_CONF: "expandable_segments:True"
         SGLANG_DISAGGREGATION_BOOTSTRAP_TIMEOUT: "14400"
-        SGLANG_DISAGGREGATION_WAITING_TIMEOUT: "14400"
-        SGLANG_DISAGG_PREFILL_EARLY_SEND_CACHED_PREFIX: "0"
         SGLANG_FLASHINFER_NVFP4_PER_TOKEN_ACTIVATION: "0"
-        SGLANG_MOONCAKE_CUSTOM_MEM_POOL: "True"
         SGLANG_OPT_UNIFIED_CACHE_FREE_OUT_OF_WINDOW_SLOTS: "1"
-        SGLANG_DISAGGREGATION_THREAD_POOL_SIZE: "32"
-        SGLANG_DISAGGREGATION_QUEUE_SIZE: "8"
+        DG_MEGA_MOE_SIMT_PULL: "1"
+        CUDA_CACHE_MAXSIZE: "4294967296"
+        SGLANG_ENABLE_MOONCAKE_TP_UP_DIRECT_WRITE: "1"
+        SGLANG_ENABLE_DFLASH_DRAFT_KV_RING: "1"
       args:
         chunked-prefill-size: 32768
         context-length: 1048576
         cuda-graph-max-bs-decode: 64
         disaggregation-transfer-backend: mooncake
-        dyn-reasoning-parser: muse
-        dyn-tool-call-parser: muse
         enable-cache-report: true
         enable-hierarchical-cache: true
         enable-layernorm-sp: true
         enable-megamoe-for-layernorm-sp: true
         enable-metrics: true
-        expert-parallel-size: 8
-        hicache-size: 150
-        hicache-write-policy: write_back
+        expert-parallel-size: 4
         kv-cache-dtype: fp8_e4m3
         max-prefill-tokens: 32768
         max-running-requests: 256
-        mem-fraction-static: 0.85
+        mem-fraction-static: 0.888
         mm-feature-transport: cpu
         moe-runner-backend: flashinfer_trtllm
         optimistic-prefill-attempts: 0
@@ -104,45 +107,28 @@ base:
         speculative-draft-model-revision: "46c90f412549c472941a68382d91a99e5e6372a0"
         speculative-num-draft-tokens: 8
         stream-interval: 20
-        swa-full-tokens-ratio: 0.16
-        tensor-parallel-size: 8
+        tensor-parallel-size: 4
         trust-remote-code: true
         watchdog-timeout: 3600
-        weight-loader-drop-cache-after-load: false
         model-loader-extra-config: '{"enable_multithread_load":true}'
-        speculative-draft-attention-backend: trtllm_mha
+        disaggregation-ib-device: rdma_vf_rail0,rdma_vf_rail1,rdma_vf_rail2,rdma_vf_rail3
+        enable-nvidia-megakernel: true
     decode:
       env:
-        DYN_SKIP_SGLANG_LOG_FORMATTING: "1"
-        HF_HUB_CACHE: /hf_hub_cache
-        HF_HUB_OFFLINE: "1"
-        MC_FORCE_MNNVL: "1"
-        NCCL_CUMEM_ENABLE: "1"
-        NCCL_MNNVL_ENABLE: "1"
         PYTHONNOUSERSITE: "1"
         PYTHONUNBUFFERED: "1"
         PYTORCH_CUDA_ALLOC_CONF: "expandable_segments:True"
-        SGLANG_DISAGGREGATION_BOOTSTRAP_TIMEOUT: "14400"
         SGLANG_DISAGGREGATION_WAITING_TIMEOUT: "14400"
         SGLANG_FLASHINFER_NVFP4_PER_TOKEN_ACTIVATION: "0"
-        SGLANG_MOONCAKE_CUSTOM_MEM_POOL: "True"
-        SGLANG_OPT_UNIFIED_CACHE_FREE_OUT_OF_WINDOW_SLOTS: "1"
-        SGLANG_TRTLLM_MHA_FULL_ATTN_KV_SPLITS: "16"
-        SGLANG_DISAGGREGATION_THREAD_POOL_SIZE: "32"
-        SGLANG_DISAGGREGATION_QUEUE_SIZE: "8"
-        SGLANG_DISAGG_PREFILL_EARLY_SEND_CACHED_PREFIX: "0"
+        CUDA_CACHE_MAXSIZE: "4294967296"
+        SGLANG_ENABLE_DFLASH_DRAFT_KV_RING: "1"
       args:
         context-length: 1048576
         disaggregation-transfer-backend: mooncake
-        dyn-reasoning-parser: muse
-        dyn-tool-call-parser: muse
         enable-cache-report: true
-        enable-layernorm-sp: false
-        enable-megamoe-for-layernorm-sp: false
         enable-metrics: true
         expert-parallel-size: 8
         kv-cache-dtype: fp8_e4m3
-        mem-fraction-static: 0.92
         mm-feature-transport: cpu
         moe-runner-backend: flashinfer_trtllm
         preferred-sampling-params: '{"temperature":1.0,"top_p":1.0,"top_k":64}'
@@ -158,16 +144,17 @@ base:
         tensor-parallel-size: 8
         trust-remote-code: true
         watchdog-timeout: 3600
-        weight-loader-drop-cache-after-load: false
         model-loader-extra-config: '{"enable_multithread_load":true}'
-        speculative-draft-attention-backend: trtllm_mha
+        disable-flashinfer-autotune: true
+        disaggregation-ib-device: rdma_vf_rail0,rdma_vf_rail1,rdma_vf_rail2,rdma_vf_rail3
+        enable-nvidia-megakernel: true
   sbatch_directives:
     mem: "0"
   srun_options:
     mem: "0"
   benchmark:
     placement:
-      node: head
+      node: dedicated
     env:
       HF_HUB_OFFLINE: "0"
       TOKENIZER: /model
@@ -176,62 +163,420 @@ base:
       AIPERF_HTTP_X_DYNAMO_SESSION_ID_FROM_CORRELATION_ID: "true"
       AIPERF_USE_DYNAMO_CONV_AWARE_ROUTING: "0"
       AGENTIC_WARMUP_GRACE_PERIOD: "3600"
+      AIPERF_DYNAMO_SESSION_TIMEOUT_SECONDS: "3600"
+      AIPERF_EXTRA_INPUTS: "{\"chat_template_kwargs\":{\"current_date\":\"\"}}"
 
-override_3p4d_tp8_tp8_c672:
+override_5p3d_tp4_tp8_c650:
   roles:
     prefill:
-      nodes: 6
+      env:
+        SGLANG_UNIFIED_RADIX_TREE_CORE_BACKEND: python
+        SGLANG_HICACHE_STORAGE_TOUCH_INTERVAL: "30"
+        SGLANG_HICACHE_STORAGE_SWA_WINDOWS_PER_PATH: "2"
+        SGLANG_HICACHE_STORAGE_PREFETCH_IO_THREADS: "4"
+        SGLANG_DISAGGREGATION_QUEUE_SIZE: "8"
+        SGLANG_DISAGGREGATION_THREAD_POOL_SIZE: "32"
+        SGLANG_NUMA_BIND_V2: "0"
       args:
-        hicache-size: 175
-    decode:
-      nodes: 8
-      args:
-        cuda-graph-max-bs-decode: 56
-        max-running-requests: 56
-        disaggregation-decode-extra-slots: 56
+        hicache-size: 48
+        hicache-write-policy: write_through
+        swa-full-tokens-ratio: 0.15
+        speculative-draft-attention-backend: trtllm_mha
         disable-flashinfer-autotune: true
+        hicache-host-memory-mode: buffer_only
+        hicache-storage-backend: mooncake
+        hicache-storage-prefetch-policy: wait_complete
+        page-size: "64"
+        hicache-load-block-quota: "16"
+        prefill-long-chunk-tokens: "64000"
+        prefill-pace-min-forward-tokens: "60000"
+        prefill-chunk-share-min-tokens: "4096"
+        shortest-prefill-age-cap-s: "120"
+        shortest-prefill-small-bypass-tokens: "16384"
+      nodes: 5
+      workers: 5
+      gpus: 4
+    decode:
+      env:
+        SGLANG_NUMA_BIND_V2: "0"
+      args:
+        mem-fraction-static: 0.92
+        speculative-draft-attention-backend: trtllm_mha
+        cuda-graph-max-bs-decode: 64
+        disaggregation-decode-extra-slots: 192
+        disaggregation-decode-retraction-backup: cpu_tensor
+        max-running-requests: 62
+        page-size: "64"
+      nodes: 6
+      workers: 3
+      gpus: 8
+  services:
+    - name: etcd
+      type: etcd
+      placement:
+        node: infra
+    - name: nats
+      type: nats
+      placement:
+        node: infra
+      options:
+        max_payload_mb: 32
+    - name: otel-collector
+      type: otel-collector
+      enabled: false
+    - name: mooncake-master
+      type: mooncake-master
+      command:
+        - /opt/sglang/bin/mooncake_master
+        - --rpc_port=8700
+        - --metrics_port=8702
+        - --eviction_high_watermark_ratio=0.97
+        - --eviction_ratio=0.01
+        - --logtostderr=true
+        - --allocation_strategy=free_ratio_first
+      readiness:
+        port: 8700
+        timeout_seconds: 300
+      options:
+        store_config:
+          metadata_server: P2PHANDSHAKE
+          protocol: rdma
+          device_name: rdma_vf_rail0,rdma_vf_rail1,rdma_vf_rail2,rdma_vf_rail3
+          global_segment_size: 0
+          local_buffer_size: 67108864
+    - name: store-prefill
+      type: mooncake-store
+      placement:
+        node: prefill
+      command:
+        - /opt/sglang/bin/mooncake_client
+      args:
+        - --host={node}
+        - --port=8552
+        - --global_segment_size=550GB
+        - --master_server_address={infra_ip}:8700
+        - --metadata_server=P2PHANDSHAKE
+        - --protocol=rdma
+        - --device_names=rdma_vf_rail0,rdma_vf_rail1,rdma_vf_rail2,rdma_vf_rail3
+        - --threads=8
+        - --logtostderr=true
+      env:
+        CUDA_VISIBLE_DEVICES: ""
+      readiness:
+        port: 8552
+        timeout_seconds: 300
+    - name: store-decode
+      type: mooncake-store
+      placement:
+        node: decode
+      command:
+        - /opt/sglang/bin/mooncake_client
+      args:
+        - --host={node}
+        - --port=8552
+        - --global_segment_size=750GB
+        - --master_server_address={infra_ip}:8700
+        - --metadata_server=P2PHANDSHAKE
+        - --protocol=rdma
+        - --device_names=rdma_vf_rail0,rdma_vf_rail1,rdma_vf_rail2,rdma_vf_rail3
+        - --threads=8
+        - --logtostderr=true
+      env:
+        CUDA_VISIBLE_DEVICES: ""
+      readiness:
+        port: 8552
+        timeout_seconds: 300
   frontend:
     args:
       router-session-affinity-mode: soft
       router-session-affinity-ttl-secs: 14400
-      router-decode-active-request-weight: 100000
   benchmark:
     env:
-      KV_OFFLOAD_DRAM_SIZE: '4200GB'
+      KV_OFFLOAD_DRAM_SIZE: '8210GB'
 
-override_1p2d_tp8_tp8_c176:
+override_3p3d_tp4_tp8_c400:
   roles:
     prefill:
-      nodes: 2
+      env:
+        SGLANG_UNIFIED_RADIX_TREE_CORE_BACKEND: python
+        SGLANG_HICACHE_STORAGE_TOUCH_INTERVAL: "30"
+        SGLANG_HICACHE_STORAGE_SWA_WINDOWS_PER_PATH: "2"
+        SGLANG_HICACHE_STORAGE_PREFETCH_IO_THREADS: "4"
+        SGLANG_DISAGGREGATION_QUEUE_SIZE: "8"
+        SGLANG_DISAGGREGATION_THREAD_POOL_SIZE: "32"
+        SGLANG_NUMA_BIND_V2: "0"
       args:
-        hicache-size: 180
-    decode:
-      nodes: 4
-      args:
-        cuda-graph-max-bs-decode: 24
-        max-running-requests: 24
-        disaggregation-decode-extra-slots: 24
+        hicache-size: 48
+        hicache-write-policy: write_through
+        swa-full-tokens-ratio: 0.15
+        speculative-draft-attention-backend: trtllm_mha
         disable-flashinfer-autotune: true
-  benchmark:
-    env:
-      KV_OFFLOAD_DRAM_SIZE: '1440GB'
-
-override_1p3d_tp8_tp8_c192:
-  roles:
-    prefill:
-      nodes: 2
-      args:
-        hicache-size: 180
+        hicache-host-memory-mode: buffer_only
+        hicache-storage-backend: mooncake
+        hicache-storage-prefetch-policy: wait_complete
+        page-size: "64"
+        hicache-load-block-quota: "16"
+        prefill-long-chunk-tokens: "64000"
+        prefill-pace-min-forward-tokens: "60000"
+        prefill-chunk-share-min-tokens: "4096"
+        shortest-prefill-age-cap-s: "120"
+        shortest-prefill-small-bypass-tokens: "16384"
+      nodes: 3
+      workers: 3
+      gpus: 4
     decode:
+      env:
+        SGLANG_NUMA_BIND_V2: "0"
+      args:
+        mem-fraction-static: 0.92
+        speculative-draft-attention-backend: trtllm_mha
+        cuda-graph-max-bs-decode: 32
+        disaggregation-decode-extra-slots: 64
+        disaggregation-decode-retraction-backup: cpu_tensor
+        max-running-requests: 30
+        page-size: "64"
       nodes: 6
+      workers: 3
+      gpus: 8
+  services:
+    - name: etcd
+      type: etcd
+      placement:
+        node: infra
+    - name: nats
+      type: nats
+      placement:
+        node: infra
+      options:
+        max_payload_mb: 32
+    - name: otel-collector
+      type: otel-collector
+      enabled: false
+    - name: mooncake-master
+      type: mooncake-master
+      command:
+        - /opt/sglang/bin/mooncake_master
+        - --rpc_port=8700
+        - --metrics_port=8702
+        - --eviction_high_watermark_ratio=0.97
+        - --eviction_ratio=0.01
+        - --logtostderr=true
+        - --allocation_strategy=free_ratio_first
+      readiness:
+        port: 8700
+        timeout_seconds: 300
+      options:
+        store_config:
+          metadata_server: P2PHANDSHAKE
+          protocol: rdma
+          device_name: rdma_vf_rail0,rdma_vf_rail1,rdma_vf_rail2,rdma_vf_rail3
+          global_segment_size: 0
+          local_buffer_size: 67108864
+    - name: store-prefill
+      type: mooncake-store
+      placement:
+        node: prefill
+      command:
+        - /opt/sglang/bin/mooncake_client
       args:
-        cuda-graph-max-bs-decode: 20
-        max-running-requests: 20
-        disaggregation-decode-extra-slots: 20
-        disable-flashinfer-autotune: true
+        - --host={node}
+        - --port=8552
+        - --global_segment_size=550GB
+        - --master_server_address={infra_ip}:8700
+        - --metadata_server=P2PHANDSHAKE
+        - --protocol=rdma
+        - --device_names=rdma_vf_rail0,rdma_vf_rail1,rdma_vf_rail2,rdma_vf_rail3
+        - --threads=8
+        - --logtostderr=true
+      env:
+        CUDA_VISIBLE_DEVICES: ""
+      readiness:
+        port: 8552
+        timeout_seconds: 300
+    - name: store-decode
+      type: mooncake-store
+      placement:
+        node: decode
+      command:
+        - /opt/sglang/bin/mooncake_client
+      args:
+        - --host={node}
+        - --port=8552
+        - --global_segment_size=750GB
+        - --master_server_address={infra_ip}:8700
+        - --metadata_server=P2PHANDSHAKE
+        - --protocol=rdma
+        - --device_names=rdma_vf_rail0,rdma_vf_rail1,rdma_vf_rail2,rdma_vf_rail3
+        - --threads=8
+        - --logtostderr=true
+      env:
+        CUDA_VISIBLE_DEVICES: ""
+      readiness:
+        port: 8552
+        timeout_seconds: 300
   frontend:
     args:
-      router-decode-active-request-weight: 100000
+      router-session-affinity-mode: soft
+      router-session-affinity-ttl-secs: 14400
   benchmark:
     env:
-      KV_OFFLOAD_DRAM_SIZE: '1440GB'
+      KV_OFFLOAD_DRAM_SIZE: '6726GB'
+
+override_2p3d_tp4_tp8_c250:
+  roles:
+    prefill:
+      env:
+        SGLANG_UNIFIED_RADIX_TREE_CORE_BACKEND: python
+        SGLANG_HICACHE_STORAGE_TOUCH_INTERVAL: "30"
+        SGLANG_HICACHE_STORAGE_SWA_WINDOWS_PER_PATH: "2"
+        SGLANG_HICACHE_STORAGE_PREFETCH_IO_THREADS: "4"
+        SGLANG_DISAGGREGATION_QUEUE_SIZE: "8"
+        SGLANG_DISAGGREGATION_THREAD_POOL_SIZE: "32"
+        SGLANG_NUMA_BIND_V2: "0"
+      args:
+        hicache-size: 48
+        hicache-write-policy: write_through
+        swa-full-tokens-ratio: 0.15
+        speculative-draft-attention-backend: trtllm_mha
+        disable-flashinfer-autotune: true
+        hicache-host-memory-mode: buffer_only
+        hicache-storage-backend: mooncake
+        hicache-storage-prefetch-policy: wait_complete
+        page-size: "64"
+        hicache-load-block-quota: "16"
+        prefill-long-chunk-tokens: "64000"
+        prefill-pace-min-forward-tokens: "60000"
+        grpc-response-timeout-secs: 3600
+        prefill-chunk-share-min-tokens: "4096"
+        shortest-prefill-age-cap-s: "120"
+        shortest-prefill-small-bypass-tokens: "16384"
+      nodes: 2
+      workers: 2
+      gpus: 4
+    decode:
+      env:
+        SGLANG_NUMA_BIND_V2: "0"
+      args:
+        mem-fraction-static: 0.92
+        speculative-draft-attention-backend: trtllm_mha
+        cuda-graph-max-bs-decode: 24
+        disaggregation-decode-extra-slots: 64
+        disaggregation-decode-retraction-backup: cpu_tensor
+        max-running-requests: 18
+        page-size: "64"
+        grpc-response-timeout-secs: 3600
+      nodes: 6
+      workers: 3
+      gpus: 8
+  services:
+    - name: etcd
+      type: etcd
+      placement:
+        node: infra
+    - name: nats
+      type: nats
+      placement:
+        node: infra
+      options:
+        max_payload_mb: 32
+    - name: otel-collector
+      type: otel-collector
+      enabled: false
+    - name: mooncake-master
+      type: mooncake-master
+      command:
+        - /opt/sglang/bin/mooncake_master
+        - --rpc_port=8700
+        - --metrics_port=8702
+        - --eviction_high_watermark_ratio=0.97
+        - --eviction_ratio=0.01
+        - --logtostderr=true
+        - --allocation_strategy=free_ratio_first
+      readiness:
+        port: 8700
+        timeout_seconds: 300
+      options:
+        store_config:
+          metadata_server: P2PHANDSHAKE
+          protocol: rdma
+          device_name: rdma_vf_rail0,rdma_vf_rail1,rdma_vf_rail2,rdma_vf_rail3
+          global_segment_size: 0
+          local_buffer_size: 67108864
+    - name: store-prefill
+      type: mooncake-store
+      placement:
+        node: prefill
+      command:
+        - /opt/sglang/bin/mooncake_client
+      args:
+        - --host={node}
+        - --port=8552
+        - --global_segment_size=550GB
+        - --master_server_address={infra_ip}:8700
+        - --metadata_server=P2PHANDSHAKE
+        - --protocol=rdma
+        - --device_names=rdma_vf_rail0,rdma_vf_rail1,rdma_vf_rail2,rdma_vf_rail3
+        - --threads=8
+        - --logtostderr=true
+      env:
+        CUDA_VISIBLE_DEVICES: ""
+      readiness:
+        port: 8552
+        timeout_seconds: 300
+    - name: store-decode
+      type: mooncake-store
+      placement:
+        node: decode
+      command:
+        - /opt/sglang/bin/mooncake_client
+      args:
+        - --host={node}
+        - --port=8552
+        - --global_segment_size=750GB
+        - --master_server_address={infra_ip}:8700
+        - --metadata_server=P2PHANDSHAKE
+        - --protocol=rdma
+        - --device_names=rdma_vf_rail0,rdma_vf_rail1,rdma_vf_rail2,rdma_vf_rail3
+        - --threads=8
+        - --logtostderr=true
+      env:
+        CUDA_VISIBLE_DEVICES: ""
+      readiness:
+        port: 8552
+        timeout_seconds: 300
+  frontend:
+    args:
+      router-session-affinity-mode: soft
+      router-session-affinity-ttl-secs: 14400
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '5984GB'
+
+override_1p2d_tp4_tp8_c56:
+  roles:
+    prefill:
+      args:
+        hicache-size: 180
+        hicache-write-policy: write_back
+        swa-full-tokens-ratio: 0.16
+        speculative-draft-attention-backend: fa4
+        page-size: "128"
+      nodes: 1
+      workers: 1
+      gpus: 4
+    decode:
+      env:
+        SGLANG_OPT_DFLASH_TP_AUX_FC: "1"
+      args:
+        mem-fraction-static: 0.88
+        speculative-draft-attention-backend: fa4
+        cuda-graph-max-bs-decode: 4
+        disaggregation-decode-extra-slots: 12
+        max-running-requests: 4
+        page-size: "128"
+      nodes: 4
+      workers: 2
+      gpus: 8
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '720GB'

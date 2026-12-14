@@ -6,9 +6,16 @@ base:
     model: {}
     container: {}
   dynamo:
-    install: true
-    source:
-      wheel: "1.8.0.dev20261119"
+    install: false
+    request_plane: tcp
+    sidecar: true
+    sidecar_args:
+      - --grpc-startup-deadline-secs
+      - "3600"
+      - --dyn-reasoning-parser
+      - muse
+      - --dyn-tool-call-parser
+      - muse
   environment:
     HF_HUB_OFFLINE: "1"
     HF_HUB_CACHE: /hf_hub_cache
@@ -31,6 +38,9 @@ base:
         node: infra
       options:
         max_payload_mb: 32
+    - name: otel-collector
+      type: otel-collector
+      enabled: false
   frontend:
     type: dynamo
     nginx_session_affinity: true
@@ -51,41 +61,27 @@ base:
   engine: sglang
   roles:
     agg:
-      nodes: 1
       env:
-        HF_HUB_OFFLINE: "1"
         PYTHONNOUSERSITE: "1"
         PYTHONUNBUFFERED: "1"
-        SGLANG_TIMEOUT_KEEP_ALIVE: "900"
         SGLANG_OPT_UNIFIED_CACHE_FREE_OUT_OF_WINDOW_SLOTS: "1"
         SGLANG_FLASHINFER_NVFP4_PER_TOKEN_ACTIVATION: "0"
-        SGLANG_TRTLLM_MHA_FULL_ATTN_KV_SPLITS: "16"
+        SGLANG_ENABLE_DFLASH_DRAFT_KV_RING: "1"
       args:
         served-model-name: "meta-models/Muse-Spark-Open-816B-A42B-NVFP4"
         trust-remote-code: true
-        tensor-parallel-size: 4
-        expert-parallel-size: 4
         quantization: modelopt_fp4
         moe-runner-backend: flashinfer_trtllm
         kv-cache-dtype: fp8_e4m3
-        enable-layernorm-sp: true
-        enable-megamoe-for-layernorm-sp: true
         speculative-algorithm: DFLASH
         speculative-draft-model-path: "RadixArk/Muse-Spark-Open-DFlash2"
         speculative-draft-model-revision: "46c90f412549c472941a68382d91a99e5e6372a0"
-        speculative-num-draft-tokens: 8
         mm-feature-transport: cpu
         preferred-sampling-params: '{"temperature":1.0,"top_p":1.0,"top_k":64}'
         reasoning-parser: muse
-        dyn-reasoning-parser: muse
-        dyn-tool-call-parser: muse
-        kv-events-config: '{"publisher":"zmq","topic":"kv-events","endpoint":"tcp://*:5557"}'
-        watchdog-timeout: 3600
         enable-metrics: true
-        weight-loader-drop-cache-after-load: false
         model-loader-extra-config: '{"enable_multithread_load":true}'
-        stream-interval: 20
-        layernorm-sp-min-tokens: 1024
+        enable-nvidia-megakernel: true
   sbatch_directives:
     mem: "0"
   srun_options:
@@ -99,167 +95,101 @@ base:
       AIPERF_HTTP_X_DYNAMO_SESSION_ID_FROM_CORRELATION_ID: "true"
       AIPERF_USE_DYNAMO_CONV_AWARE_ROUTING: "0"
       AGENTIC_WARMUP_GRACE_PERIOD: "3600"
+      AIPERF_DYNAMO_SESSION_TIMEOUT_SECONDS: "3600"
+      AIPERF_EXTRA_INPUTS: "{\"chat_template_kwargs\":{\"current_date\":\"\"}}"
 
-override_tp4_c76:
+override_tp4_c64:
   roles:
     agg:
+      nodes: 1
       env:
-        SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK: "4096"
+        FLASHINFER_TRTLLM_GEN_MULTI_WAVE_KV_SPLIT: "2"
       args:
+        tensor-parallel-size: 4
+        expert-parallel-size: 4
+        enable-layernorm-sp: true
+        enable-megamoe-for-layernorm-sp: true
+        speculative-num-draft-tokens: 8
+        kv-events-config: '{"publisher":"zmq","topic":"kv-events","endpoint":"tcp://*:5557"}'
+        watchdog-timeout: 3600
+        weight-loader-drop-cache-after-load: false
+        stream-interval: 60
+        layernorm-sp-min-tokens: 1024
         mem-fraction-static: 0.96
         swa-full-tokens-ratio: 0.2
-        max-running-requests: 72
-        cuda-graph-max-bs-decode: 72
+        max-running-requests: 34
+        cuda-graph-max-bs-decode: 34
         chunked-prefill-size: 16384
         max-prefill-tokens: 16384
         cuda-graph-backend-prefill: breakable
-        schedule-policy: fcfs
-        prefill-decode-interval: 8
+        schedule-policy: lpm
+        prefill-decode-interval: 6
         enable-hierarchical-cache: true
-        hicache-size: 195
+        hicache-size: 180
         hicache-write-policy: write_back
         speculative-draft-attention-backend: trtllm_mha
+        page-size: 128
   benchmark:
     env:
-      KV_OFFLOAD_DRAM_SIZE: '780GB'
+      KV_OFFLOAD_DRAM_SIZE: '720GB'
 
-override_tp4_c56:
+override_tp8_c4:
   roles:
     agg:
+      nodes: 2
       env:
-        SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK: "4096"
+        PYTORCH_CUDA_ALLOC_CONF: "expandable_segments:True"
+        SGLANG_MOE_NVFP4_DISPATCH: "0"
+        SGLANG_OPT_DFLASH_SPARSE_VERIFY: "1"
+        FLASHINFER_TRTLLM_GEN_MULTI_WAVE_KV_SPLIT: "2"
       args:
-        mem-fraction-static: 0.96
-        swa-full-tokens-ratio: 0.2
-        max-running-requests: 32
-        cuda-graph-max-bs-decode: 32
+        tensor-parallel-size: 8
+        expert-parallel-size: 8
+        enable-layernorm-sp: true
+        speculative-num-draft-tokens: 8
+        kv-events-config: '{"publisher":"zmq","topic":"kv-events","endpoint":"tcp://*:5557"}'
+        watchdog-timeout: 3600
+        weight-loader-drop-cache-after-load: false
+        stream-interval: 60
+        layernorm-sp-min-tokens: 1024
+        mem-fraction-static: 0.88
+        swa-full-tokens-ratio: 0.3
+        max-running-requests: 2
+        cuda-graph-max-bs-decode: 2
+        schedule-policy: shortest-prefill-first
+        prefill-decode-interval: 1000
+        speculative-draft-attention-backend: fa4
+        page-size: 128
+        attention-backend: trtllm_mha
         chunked-prefill-size: 16384
-        max-prefill-tokens: 16384
-        cuda-graph-backend-prefill: breakable
-        schedule-policy: fcfs
-        prefill-decode-interval: 16
-        enable-hierarchical-cache: true
-        hicache-size: 170
-        hicache-write-policy: write_back
-        speculative-draft-attention-backend: trtllm_mha
-  benchmark:
-    env:
-      KV_OFFLOAD_DRAM_SIZE: '680GB'
+        moe-a2a-backend: flashinfer_nvlink_one_sided
+        disable-attn-tp-gather: true
+        no-enable-megamoe-for-layernorm-sp: true
 
-override_tp8_c32:
+override_tp16_c4:
   roles:
     agg:
-      nodes: 2
+      nodes: 4
       env:
-        NCCL_CUMEM_ENABLE: "1"
-        NCCL_MNNVL_ENABLE: "1"
         PYTORCH_CUDA_ALLOC_CONF: "expandable_segments:True"
+        CUDA_CACHE_MAXSIZE: "4294967296"
+        SGLANG_OPT_DFLASH_TP_AUX_FC: "1"
+        SGLANG_OPT_SCHEDULER_SHM_SYNC: "1"
+        SGLANG_OPT_SCHEDULER_SHM_SYNC_MULTIHOST: "1"
       args:
-        tensor-parallel-size: 8
-        expert-parallel-size: 8
-        mem-fraction-static: 0.88
-        swa-full-tokens-ratio: 0.3
-        max-running-requests: 8
-        cuda-graph-max-bs-decode: 8
-        schedule-policy: shortest-prefill-first
-        prefill-decode-interval: 128
-        prefill-decode-interval-min-bs: 4
-        speculative-draft-attention-backend: fa4
-
-override_tp8_c26:
-  roles:
-    agg:
-      nodes: 2
-      env:
-        NCCL_CUMEM_ENABLE: "1"
-        NCCL_MNNVL_ENABLE: "1"
-        PYTORCH_CUDA_ALLOC_CONF: "expandable_segments:True"
-      args:
-        tensor-parallel-size: 8
-        expert-parallel-size: 8
-        mem-fraction-static: 0.88
-        swa-full-tokens-ratio: 0.3
-        max-running-requests: 6
-        cuda-graph-max-bs-decode: 6
-        schedule-policy: shortest-prefill-first
-        prefill-decode-interval: 128
-        prefill-decode-interval-min-bs: 4
-        speculative-draft-attention-backend: fa4
-
-override_tp8_c21:
-  roles:
-    agg:
-      nodes: 2
-      env:
-        NCCL_CUMEM_ENABLE: "1"
-        NCCL_MNNVL_ENABLE: "1"
-        PYTORCH_CUDA_ALLOC_CONF: "expandable_segments:True"
-      args:
-        tensor-parallel-size: 8
-        expert-parallel-size: 8
-        mem-fraction-static: 0.88
-        swa-full-tokens-ratio: 0.3
-        max-running-requests: 5
-        cuda-graph-max-bs-decode: 5
-        schedule-policy: shortest-prefill-first
-        prefill-decode-interval: 128
-        prefill-decode-interval-min-bs: 2
-        speculative-draft-attention-backend: fa4
-
-override_tp8_c16:
-  roles:
-    agg:
-      nodes: 2
-      env:
-        NCCL_CUMEM_ENABLE: "1"
-        NCCL_MNNVL_ENABLE: "1"
-        PYTORCH_CUDA_ALLOC_CONF: "expandable_segments:True"
-      args:
-        tensor-parallel-size: 8
-        expert-parallel-size: 8
-        mem-fraction-static: 0.88
-        swa-full-tokens-ratio: 0.3
-        max-running-requests: 3
-        cuda-graph-max-bs-decode: 3
-        schedule-policy: shortest-prefill-first
-        prefill-decode-interval: 256
-        prefill-decode-interval-min-bs: 3
-        speculative-draft-attention-backend: fa4
-
-override_tp8_c15:
-  roles:
-    agg:
-      nodes: 2
-      env:
-        NCCL_CUMEM_ENABLE: "1"
-        NCCL_MNNVL_ENABLE: "1"
-        PYTORCH_CUDA_ALLOC_CONF: "expandable_segments:True"
-      args:
-        tensor-parallel-size: 8
-        expert-parallel-size: 8
-        mem-fraction-static: 0.88
-        swa-full-tokens-ratio: 0.3
-        max-running-requests: 3
-        cuda-graph-max-bs-decode: 3
-        schedule-policy: shortest-prefill-first
-        prefill-decode-interval: 128
-        speculative-draft-attention-backend: fa4
-
-override_tp8_c8:
-  roles:
-    agg:
-      nodes: 2
-      env:
-        NCCL_CUMEM_ENABLE: "1"
-        NCCL_MNNVL_ENABLE: "1"
-        PYTORCH_CUDA_ALLOC_CONF: "expandable_segments:True"
-      args:
-        tensor-parallel-size: 8
-        expert-parallel-size: 8
-        mem-fraction-static: 0.88
-        swa-full-tokens-ratio: 0.3
-        max-running-requests: 1
+        tensor-parallel-size: 16
+        expert-parallel-size: 16
+        speculative-num-draft-tokens: 8
+        watchdog-timeout: 3600
+        stream-interval: 20
         cuda-graph-max-bs-decode: 1
-        schedule-policy: shortest-prefill-first
+        default-chat-template-kwargs: "{\"current_date\": \"\"}"
+        enable-cache-report: true
+        max-running-requests: 1
+        mem-fraction-static: 0.88
+        page-size: "128"
         prefill-decode-interval: 128
+        schedule-policy: shortest-prefill-first
         speculative-draft-attention-backend: fa4
+        swa-full-tokens-ratio: 0.3
+        tool-call-parser: muse

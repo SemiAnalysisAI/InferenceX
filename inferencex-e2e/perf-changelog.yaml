@@ -14816,3 +14816,21 @@
     - "Add GB300 AgentX configurations for Qwen3.8-Flash-Next NVFP4 using the Dynamo KV router and SGLang workers with native MTP and FP8 KV caches."
     - "Cover aggregated TP1 with HiCache DRAM offload and TP4/EP4, plus disaggregated TP1 prefill with HiCache and DEP4 or DEP8 decode using Mooncake KV transfer."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5623
+
+- config-keys:
+    - musespark-fp4-gb300-dynamo-sglang-agentic-dflash-agg
+    - musespark-fp4-gb300-dynamo-sglang-agentic-dflash-disagg
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Move Muse Spark Open GB300 Dynamo SGLang AgentX to lmsysorg/sglang:dev-muse-spark-agentx (sha256:77604ccd04b63e0d957ce7bdbe240ab29cefef7a74187a2bc55abf0bd56d21fa), built from sgl-project/sglang muse-spark-agentx/consolidated 52015b72db, sgl-project/sgl-nvidia-mega muse-spark-agentx/consolidated f67314e522 and ai-dynamo 1.9.0.dev20261212, and replace both curves with seven points. Every worker serves through the Dynamo sidecar on SGLang's Rust server behind the Dynamo frontend; DFlash2 draft with 8 draft tokens at InferenceX's golden acceptance."
+    - "musespark-fp4-gb300-dynamo-sglang-agentic-dflash-agg: one TP4/EP4 worker on one node at concurrency 64 with HiCache DRAM offload (180 GB per GPU, write_back), one TP8/EP8 worker over two nodes at concurrency 4 and one TP16/EP16 worker over four nodes at concurrency 4, without offload."
+    - "musespark-fp4-gb300-dynamo-sglang-agentic-dflash-disagg: TP4 prefill workers on one node each and TP8 decode workers over two nodes each, Mooncake KV transfer, benchmark client on a dedicated node. 5P3D at concurrency 650, 3P3D at 400 and 2P3D at 250 back prefill HiCache (48 GB per GPU, buffer_only, write_through) with a Mooncake store: a mooncake-master service on the infra node and a mooncake_client on every prefill node (550 GB) and decode node (750 GB). 1P2D at concurrency 56 uses prefill HiCache DRAM offload (180 GB per GPU, write_back) without the Mooncake store."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
+
+- config-keys:
+    - musespark-fp4-gb300-dynamo-sglang-agentic-dflash-mk-agg
+  retired: true
+  description:
+    - "Retire the Muse Spark GB300 megakernel (--enable-nvidia-megakernel) concurrency-1 config and delete its recipe agg-mk-variants.yaml; the TP8 and TP16 concurrency-4 points above cover the low-concurrency end of the curve."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
