@@ -14457,6 +14457,20 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5559
 
 - config-keys:
+    - glm5.2-fp4-b300-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the SGLang image to nightly-dev-cu13-20261211-285fab5a with the renamed --cuda-graph-max-bs-decode flag."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5573
+
+- config-keys:
+    - minimaxm31flash-fp4-b200-vllm-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the vLLM image from minimax-m31-flash to minimax-m31-flash-x86_64-cu135-9e77ae7, declaring the DRAM offload size."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5556
+
+- config-keys:
     - kimik3.1-fp4-mi355x-tokenspeed-agentic-dspark-disagg
   scenario-type: [agentic-coding]
   description:
