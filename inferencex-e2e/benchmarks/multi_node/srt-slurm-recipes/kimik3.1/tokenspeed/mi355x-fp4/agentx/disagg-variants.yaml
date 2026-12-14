@@ -223,6 +223,12 @@ override_1p3d_c48:
 
 override_1p2d_c64:
   roles:
+    prefill:
+      args:
+        # Prefill slots and scheduling as at c264; see the comments there.
+        max-num-seqs: 24
+        short-prefill-aging: wait-rounds
+        prefill-chunk-yield-tokens: 8192
     decode:
       nodes: 2
       args:
@@ -257,6 +263,12 @@ override_2p3d_c264:
         # A request keeps its slot until decode has its KV, about two steps after it starts,
         # so with 8 slots four in ten prefill steps ran short of 16384 tokens at c264.
         max-num-seqs: 24
+        # From its fourth waiting round a prompt ranks as at most one chunk of work, so it moves
+        # up without overtaking shorter prompts. The default puts the oldest prompt first after
+        # eight later starts, and at c264 that is often one that fills a prefill node for seconds.
+        short-prefill-aging: wait-rounds
+        # At most half of chunked-prefill-size.
+        prefill-chunk-yield-tokens: 8192
     decode:
       nodes: 3
       args:
