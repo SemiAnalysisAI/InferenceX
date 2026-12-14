@@ -1211,7 +1211,6 @@ class TestCpuSidePower:
         assert pkg.sidecar()["power_valid"] is True
 
 
-
 NVSWITCH_HEADER = [
     "schema_version", "timestamp_unix", "scrape_seq", "hostname", "switch", "gpu_model",
     "vdd_w", "dvdd_w", "hvdd_w",
@@ -1315,8 +1314,8 @@ class TestNvSwitchPower:
         agg = pkg.agg()
         assert "nvswitch_power_valid" not in agg
         assert agg == _reference_agg(tmp_path)
-        nvswitch = pkg.sidecar()["nvswitch"]
-        assert nvswitch["reported"] is False
+        assert pkg.sidecar()["nvswitch"]["reported"] is False
+
 
 def test_each_cluster_cpu_source_reads_the_socket_meter_srt_slurm_writes(monkeypatch):
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[4] / "utils/srt-slurm/src"))

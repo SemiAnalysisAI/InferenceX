@@ -1,8 +1,8 @@
 diff --git a/src/srtctl/core/power/contract.py b/src/srtctl/core/power/contract.py
-index c87663c6..ea1d6f6e 100644
+index c87663c6..e19ba04f 100644
 --- a/src/srtctl/core/power/contract.py
 +++ b/src/srtctl/core/power/contract.py
-@@ -57,6 +57,32 @@ UTILIZATION_METRICS: tuple[UtilizationMetric, ...] = (
+@@ -57,6 +57,31 @@ UTILIZATION_METRICS: tuple[UtilizationMetric, ...] = (
      UtilizationMetric(column="sm_active", metric=SM_ACTIVE_METRIC, unit="fraction", max_value=1.0),
  )
  
@@ -20,7 +20,6 @@ index c87663c6..ea1d6f6e 100644
 +# dcgm-exporter's GPU model label: a reader needs it to tell NVLink 4 from NVLink 5 switches.
 +NVSWITCH_GPU_MODEL_LABEL = "modelName"
 +NVSWITCH_SCHEMA_VERSION = 1
-+# Written beside samples.csv only once a scrape carries a switch rail.
 +NVSWITCH_SAMPLES_FILENAME = "nvswitch_samples.csv"
 +NVSWITCH_SAMPLES_HEADER = (
 +    "schema_version",
@@ -271,7 +270,7 @@ index ab407eee..78ca0949 100644
  
  def _collect_power(
 diff --git a/src/srtctl/core/power/session.py b/src/srtctl/core/power/session.py
-index d3428e52..92d34fe1 100644
+index d3428e52..f0578a0a 100644
 --- a/src/srtctl/core/power/session.py
 +++ b/src/srtctl/core/power/session.py
 @@ -17,7 +17,7 @@ import queue
@@ -317,9 +316,26 @@ index d3428e52..92d34fe1 100644
          self._diagnostics: ScrapeDiagnostics | None = None
          self._exporters: list[ManagedProcess] = []
  
-@@ -196,10 +202,20 @@ class PowerTelemetrySession:
-     def artifact_mutation_disabled(self) -> bool:
-         return self._mutation_disabled
+@@ -200,6 +206,7 @@ class PowerTelemetrySession:
+         """Create the exact CSV header and the ``starting`` manifest."""
+         self.windows_dir.mkdir(parents=True, exist_ok=True)
+         self._writer = SampleWriter(self.samples_path)
++        self._switch_writer = SwitchSampleWriter(self.power_dir / NVSWITCH_SAMPLES_FILENAME)
+         self._diagnostics = ScrapeDiagnostics(self.power_dir / "scrape-timings.jsonl")
+         self._write_manifest()
+ 
+@@ -361,6 +368,8 @@ class PowerTelemetrySession:
+                     write_error = type(exc).__name__
+                     raise
+                 written = True
++                if self._switch_writer is not None:
++                    self._switch_writer.append(row for result in results for row in self._aligned_switch_rows(result))
+                 observed_keys = {(row.hostname, row.gpu_index) for row in rows}
+                 if (
+                     self._expected_device_keys
+@@ -407,6 +416,15 @@ class PowerTelemetrySession:
+                     }
+                 )
  
 +    def _aligned_switch_rows(self, result: _EndpointResult) -> list[SwitchSampleRow]:
 +        """The endpoint's switch rows, or none when the scrape reports fewer switches than
@@ -330,23 +346,9 @@ index d3428e52..92d34fe1 100644
 +        self._switch_counts[result.hostname] = count
 +        return result.switch_rows
 +
-     def initialize(self) -> None:
-         """Create the exact CSV header and the ``starting`` manifest."""
-         self.windows_dir.mkdir(parents=True, exist_ok=True)
-         self._writer = SampleWriter(self.samples_path)
-+        self._switch_writer = SwitchSampleWriter(self.power_dir / NVSWITCH_SAMPLES_FILENAME)
-         self._diagnostics = ScrapeDiagnostics(self.power_dir / "scrape-timings.jsonl")
-         self._write_manifest()
- 
-@@ -361,6 +377,8 @@ class PowerTelemetrySession:
-                     write_error = type(exc).__name__
-                     raise
-                 written = True
-+                if self._switch_writer is not None:
-+                    self._switch_writer.append(row for result in results for row in self._aligned_switch_rows(result))
-                 observed_keys = {(row.hostname, row.gpu_index) for row in rows}
-                 if (
-                     self._expected_device_keys
+     def _poll(self, endpoint: PowerEndpoint, scrape_seq: int) -> _EndpointResult:
+         """One endpoint request, timestamped adjacently on the head-node clock."""
+         started_unix = time.time()
 @@ -445,9 +463,25 @@ class PowerTelemetrySession:
              if endpoint.hostname not in self._worker_hosts
              or (endpoint.hostname, reading.gpu_index) in self._expected_device_keys

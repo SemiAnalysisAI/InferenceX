@@ -220,10 +220,11 @@ def validate_nvswitch_leg(
         return audit
 
     duration = end - start
-    metrics = {
-        "avg_nvswitch_node_power_w": total / duration / len(audit.per_host),
-        "avg_total_nvswitch_power_w": total / duration,
-        "total_nvswitch_energy_j": total,
-    }
-    audit.publish(metrics)
+    audit.publish(
+        {
+            "avg_nvswitch_node_power_w": total / duration / len(audit.per_host),
+            "avg_total_nvswitch_power_w": total / duration,
+            "total_nvswitch_energy_j": total,
+        }
+    )
     return audit
