@@ -412,8 +412,8 @@ configured by these repository variables:
 `staged-verdict.yml` accepts a structured report from the Butter worker through
 `workflow_dispatch` on `main`. The sender is restricted to `functionstackx`.
 Protect the `butter-perf` environment with a main-only deployment policy.
-An owner provisions its `BUTTER_KLAUD_PAT` environment secret for the
-`Klaud-Cold` account with access to this repository's PR comments only.
+The publish step comments as `Klaud-Cold` with the `AGENT_PAT` repository
+secret, the same token the Klaud workflows use.
 The worker never receives the publishing credential.
 
 Pass `mode` and a JSON string called `verdict`. The JSON fields are:
