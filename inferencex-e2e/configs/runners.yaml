@@ -589,7 +589,12 @@ clusters:
         single-node-import: true
       srt-slurm:
         extra:
-          default_gpu_exporter: *nvidia-exporter
+          # Reads the host's root DCGM 4.5.1 hostengine, which alone sees NVSwitches: the
+          # exporter's DCGM must match it, and before 4.8.4 every switch is labeled nvswitch0.
+          default_gpu_exporter:
+            container_image: nvcr.io#nvidia/k8s/dcgm-exporter:4.5.2-4.8.1-distroless
+            port: 9401
+            command: "dcgm-exporter --collect-interval=1000 --address :{port} -r localhost:5555 -f /configs/dcgm-counters-nvswitch.csv"
         network-interface: ""
         fabric:
           rdma-devices: [rdmap86s0, rdmap87s0, rdmap101s0, rdmap102s0, rdmap116s0, rdmap117s0,
@@ -602,7 +607,6 @@ clusters:
         single-node-models: staged
         container-aliases: [dynamo-trtllm, dynamo-sglang, dynamo-vllm]
         nginx-aliases: [nginx-sqsh]
-        power-exporter-port: 9401
   gb200-nv:
     gpus-per-node: 4
     available-cpu-dram-mib: 860_160
