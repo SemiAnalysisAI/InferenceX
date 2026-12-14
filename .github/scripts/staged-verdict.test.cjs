@@ -31,6 +31,12 @@ test('only the latest matching successful staging after an explicit request qual
       '[Staging workflow](https://github.com/SemiAnalysisAI/InferenceX-app/actions/runs/99)',
   };
   validateStage(input, [command, bot]);
+  for (const body of ['/use\t48881877985', '/use  48881877985', '/stage-results', '/stage-results\n48881877985']) {
+    validateStage(input, [{ ...command, body }, bot]);
+  }
+  assert.throws(() => validateStage(input, [{ ...command, body: '/use' }, bot]));
+  assert.throws(() => validateStage(input, [command, bot,
+    { ...bot, id: 23, body: '@requester staging [run 48881877985](url)' }]));
   assert.throws(() => validateStage(input, [bot]));
   assert.throws(() => validateStage(input, [command, { ...bot, user: command.user }]));
   assert.throws(() => validateStage({ ...input, workflow: 10 }, [command, bot]));
@@ -89,12 +95,12 @@ test('B2 does not substitute for missing B2b', () => {
 
 test('duplicate checks cannot silently overwrite a failure', () => {
   const input = fixture();
-  input.checks.push({ ...input.checks[0] });
+  input.checks[1] = { ...input.checks[0] };
   input.checks[0].status = 'FAIL';
-  assert.throws(() => render(input));
+  assert.throws(() => render(input), /duplicate check/);
 });
 
-for (const detail of ['Ask @reviewer', '<b>Verified</b>']) {
+for (const detail of ['Ask @reviewer', '<b>Verified</b>', 'Hidden\u200Btext']) {
   test('rejects check detail: ' + detail, () => {
     const input = fixture();
     input.checks[0].detail = detail;

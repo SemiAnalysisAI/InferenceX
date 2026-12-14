@@ -3,7 +3,9 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 
 const repo = 'SemiAnalysisAI/InferenceX';
-const staging = 'https://inferencemax-app-git-staging-semianalysisai.vercel.app';
+const staging = new URL(process.env.STAGING_APP_URL ??
+  'https://inferencemax-app-git-staging-semianalysisai.vercel.app').origin;
+const appRepo = process.env.APP_REPO ?? 'SemiAnalysisAI/InferenceX-app';
 const ids = 'A1 A2 A3 A4 A5 B1 B2 B2b B3 B4 C1 C2 C3 C4 C5 C6 D1 D2 D3 D4 E1 E2 E3 E4 E5 E6 E7 F1 F2 F3 F4 F5 G1 G2 G3 H1 H2 H3 I1 I2 J1 J2 J3 J4'.split(' ');
 const icons = new Map([['FAIL', '❌'], ['WARN', '⚠️'], ['PASS', '✅'], ['N/A', '➖']]);
 
@@ -16,7 +18,8 @@ function plain(s) {
   assert(typeof s === 'string' && s.trim() && s.length <= 1400, 'Invalid evidence length');
   assert(!/[\x00-\x1f\x7f<>@\\\[\]\u202a-\u202e\u2066-\u2069]|:\/\/|www\./iu.test(s),
     'Expected single-line plain evidence without mentions or links');
-  return s.replace(/[*_`~]/g, '\\$&');
+  assert(!/[\p{Cf}\u2028\u2029]/u.test(s), 'Hidden formatting is not allowed');
+  return s.replaceAll('&', '&amp;').replace(/[*_`~]/g, '\\$&');
 }
 
 function render({ pr, run, checks, charts, table }, test = false) {
@@ -91,12 +94,18 @@ function validateStage(input, comments) {
   const bot = comments.find(c => c.id === stage);
   const marker = '<!-- stage-results run=' + run + ' status=succeeded -->';
   assert(bot?.user.login === 'github-actions[bot]' && bot.body.startsWith(marker + '\n') &&
-    bot.body.includes('[Staging workflow](https://github.com/' + repo + '-app/actions/runs/' + workflow + ')'),
+    bot.body.includes('[Staging workflow](https://github.com/' + appRepo + '/actions/runs/' + workflow + ')'),
     'Not a successful staging callback for this PR and workflow');
-  assert(comments.some(c => c.id < stage && ['/use ' + run, '/stage-results ' + run].includes(c.body.trim())),
+  const matches = body => {
+    const command = body.trim().split(/\s+/u);
+    return command.length === 1 ? command[0] === '/stage-results' :
+      command.length === 2 && ['/stage-results', '/use'].includes(command[0]) && command[1] === String(run);
+  };
+  assert(comments.some(c => c.id < stage && matches(c.body)),
     'No preceding staging command');
   assert(!comments.some(c => c.user.login === 'github-actions[bot]' && c.id > stage &&
-    c.body.startsWith('<!-- stage-results run=' + run + ' ')), 'Superseded staging');
+    (c.body.startsWith('<!-- stage-results run=' + run + ' ') ||
+      c.body.includes(' staging [run ' + run + ']('))), 'Superseded staging');
 }
 
 function gh(args, payload) {
