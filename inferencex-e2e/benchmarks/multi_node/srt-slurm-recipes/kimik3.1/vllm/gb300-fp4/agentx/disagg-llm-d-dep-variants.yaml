@@ -270,8 +270,8 @@ base:
         VLLM_SPARSE_INDEXER_MAX_LOGITS_MB: "2048"
         VLLM_PD_ROLE: "decode"
       args:
-        # Prefill runs PP4, and NIXL pull mode rejects pipeline parallelism for this model's KV layout, so both roles use NixlPushConnector.
-        kv-transfer-config: '{"kv_connector":"MultiConnector","kv_role":"kv_both","kv_load_failure_policy":"fail","kv_connector_extra_config":{"connectors":[{"kv_connector":"NixlPushConnector","kv_role":"kv_consumer","kv_load_failure_policy":"fail","kv_buffer_device":"cuda","kv_connector_extra_config":{"enforce_handshake_compat":false,"enable_cross_layers_blocks":false,"kv_lease_duration":120}},{"kv_connector":"MooncakeStoreConnector","kv_role":"kv_consumer","kv_load_failure_policy":"fail","kv_connector_extra_config":{"load_async":true,"lookup_async":true,"lookup_prefetch_limit":16,"lookup_prefetch_ttl_s":30,"enable_cross_layers_blocks":false,"enable_offload":false,"store_tp_size":1,"store_chunk_size":1024,"lookup_timeout_s":10.0}}]}}'
+        # Prefill runs PP4, and NIXL pull mode rejects pipeline parallelism for this model's KV layout, so both roles set transfer_mode push. The class name stays NixlConnector because srtctl maps that name to the llm-d sidecar's nixlv2 protocol.
+        kv-transfer-config: '{"kv_connector":"MultiConnector","kv_role":"kv_both","kv_load_failure_policy":"fail","kv_connector_extra_config":{"connectors":[{"kv_connector":"NixlConnector","kv_role":"kv_consumer","kv_load_failure_policy":"fail","kv_buffer_device":"cuda","kv_connector_extra_config":{"transfer_mode":"push","enforce_handshake_compat":false,"enable_cross_layers_blocks":false,"kv_lease_duration":120}},{"kv_connector":"MooncakeStoreConnector","kv_role":"kv_consumer","kv_load_failure_policy":"fail","kv_connector_extra_config":{"load_async":true,"lookup_async":true,"lookup_prefetch_limit":16,"lookup_prefetch_ttl_s":30,"enable_cross_layers_blocks":false,"enable_offload":false,"store_tp_size":1,"store_chunk_size":1024,"lookup_timeout_s":10.0}}]}}'
         served-model-name: "nvidia/Kimi-K3.1-Pro-NVFP4"
         load-format: fastsafetensors
         kv-cache-dtype: fp8
@@ -328,8 +328,8 @@ override_1p1d_dep24_c1024:
       args:
         data-parallel-size: 8
         eplb-config: '{"num_redundant_experts":0,"window_size":300,"step_interval":1000,"communicator":"symm_mem","log_balancedness":false,"log_balancedness_interval":500}'
-        # PP4 prefill needs NixlPushConnector: NIXL pull mode rejects pipeline parallelism for this model's KV layout.
-        kv-transfer-config: '{"kv_connector":"MultiConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"connectors":[{"kv_connector":"NixlPushConnector","kv_role":"kv_producer","kv_load_failure_policy":"fail","kv_buffer_device":"cuda","kv_connector_extra_config":{"enforce_handshake_compat":false,"enable_cross_layers_blocks":false,"kv_lease_duration":120}},{"kv_connector":"MooncakeStoreConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"load_async":true,"lookup_async":true,"lookup_prefetch_limit":16,"lookup_prefetch_ttl_s":30,"enable_cross_layers_blocks":false,"enable_offload":false,"store_tp_size":1,"store_chunk_size":1024,"lookup_timeout_s":10.0}}]}}'
+        # PP4 prefill needs transfer_mode push: NIXL pull mode rejects pipeline parallelism for this model's KV layout.
+        kv-transfer-config: '{"kv_connector":"MultiConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"connectors":[{"kv_connector":"NixlConnector","kv_role":"kv_producer","kv_load_failure_policy":"fail","kv_buffer_device":"cuda","kv_connector_extra_config":{"transfer_mode":"push","enforce_handshake_compat":false,"enable_cross_layers_blocks":false,"kv_lease_duration":120}},{"kv_connector":"MooncakeStoreConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"load_async":true,"lookup_async":true,"lookup_prefetch_limit":16,"lookup_prefetch_ttl_s":30,"enable_cross_layers_blocks":false,"enable_offload":false,"store_tp_size":1,"store_chunk_size":1024,"lookup_timeout_s":10.0}}]}}'
     decode:
       nodes: 6
       args:
@@ -347,7 +347,7 @@ override_1p1d_dep24_c1024_eval:
       args:
         data-parallel-size: 8
         eplb-config: '{"num_redundant_experts":0,"window_size":300,"step_interval":1000,"communicator":"symm_mem","log_balancedness":false,"log_balancedness_interval":500}'
-        kv-transfer-config: '{"kv_connector":"MultiConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"connectors":[{"kv_connector":"NixlPushConnector","kv_role":"kv_producer","kv_load_failure_policy":"fail","kv_buffer_device":"cuda","kv_connector_extra_config":{"enforce_handshake_compat":false,"enable_cross_layers_blocks":false,"kv_lease_duration":120}},{"kv_connector":"MooncakeStoreConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"load_async":true,"lookup_async":true,"lookup_prefetch_limit":16,"lookup_prefetch_ttl_s":30,"enable_cross_layers_blocks":false,"enable_offload":false,"store_tp_size":1,"store_chunk_size":1024,"lookup_timeout_s":10.0}}]}}'
+        kv-transfer-config: '{"kv_connector":"MultiConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"connectors":[{"kv_connector":"NixlConnector","kv_role":"kv_producer","kv_load_failure_policy":"fail","kv_buffer_device":"cuda","kv_connector_extra_config":{"transfer_mode":"push","enforce_handshake_compat":false,"enable_cross_layers_blocks":false,"kv_lease_duration":120}},{"kv_connector":"MooncakeStoreConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"load_async":true,"lookup_async":true,"lookup_prefetch_limit":16,"lookup_prefetch_ttl_s":30,"enable_cross_layers_blocks":false,"enable_offload":false,"store_tp_size":1,"store_chunk_size":1024,"lookup_timeout_s":10.0}}]}}'
         reasoning-parser: kimi_k3
         tool-call-parser: kimi_k3
         enable-auto-tool-choice: true
