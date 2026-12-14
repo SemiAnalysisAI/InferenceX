@@ -55,8 +55,21 @@ class TokenSpeedBackend(ServerMetricsBackend):
         # Hits are counted at admission, so they divide by admitted, not ended, prompt tokens.
         admitted = _counter(metrics, "prefix_prompt_tokens", serves_prefill)
         device_hits = _counter(metrics, "prefix_device_hit_tokens", serves_prefill)
-        # Includes tokens the Host cache loaded from L3; absent when no Host cache is configured.
+        # Includes tokens the Host cache loaded from L3. The counter is absent until the Host
+        # cache serves a hit, so a configured Host cache falls back to the admission histogram,
+        # whose sum is Host hit tokens. That histogram is exported with no Host cache as well.
         host_hits = _counter(metrics, "prefix_host_hit_tokens", serves_prefill)
+        if host_hits is None and gauge_stat(
+            metrics,
+            "tokenspeed:host_cache_blocks",
+            series_filter=lambda series: (series.get("labels") or {}).get("state") == "total",
+        ):
+            host_hits = sum_stat(
+                metrics,
+                "tokenspeed:prefix_host_hit_ratio",
+                preferred_keys=("sum",),
+                series_filter=serves_prefill,
+            )
         cached_by_source = {
             source: hits
             for source, hits in (("device", device_hits), ("host", host_hits))
