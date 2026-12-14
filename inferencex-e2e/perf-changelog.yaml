@@ -14455,3 +14455,15 @@
   description:
     - "Retire the Kimi-K3.1-Pro GB300 llm-d+vLLM dep32-disagg config and delete disagg-llm-d-dep32.yaml; the ep-disagg points replace it."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5559
+
+- config-keys:
+    - ergo-fp4-gb300-vllm-agentic-dspark
+    - ergo-fp4-gb300-vllm-agentic-dspark-disagg
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Move Amazon Ergo GB300 vLLM AgentX to vllm/vllm-openai:ergo-agentx-arm64-cu130-7db3c47 (sha256:eb576fce03c939d89365765127bfe5f4e2d924ebf002fa61f6f788ba0658ad78) and replace its points. The aggregated key keeps one point: one TP8/EP8 worker over two nodes at concurrency 1 behind vllm-router, with Ergo's latency-specialized decode (additional-config decode_backend latency_specialized), block size 128 and max-num-seqs 64."
+    - "New disaggregated key: Dynamo 1.7.1 frontend (KV router without KV events, soft session affinity, least-loaded prefill selection), NIXL prefill-to-decode KV transfer and a Mooncake 0.3.14 CPU DRAM store (160 GB segments, no SSD offload). One TP8 prefill and two TP8 decode workers at concurrency 32, 64, 96 and 160; two TP8 prefill and two TP8 decode workers at 256, 320 and 384; one TP4 prefill and one TP8 decode worker at 48."
+    - "Disaggregated prefill uses MXFP4 MegaMoE (deep_gemm_mega_moe) with a 32,768-token batch cap (8,192 for TP4); decode uses the default MoE backend with VLLM_ERGO_KVB_DECODE, the fused boundary and the fused router-up GEMM, max-num-seqs 128 (96 at concurrency 48), CUDA graphs up to 9 tokens per request, block size 64 and stream interval 1."
+    - "Every point: FlashInfer with BF16 queries, FP8 global KV and BF16 sliding-window KV, a 1,048,576-token context, and the native BF16 Amazon-FMR/Ergo-dspark draft (revision dd6ea892) with eight draft tokens, probabilistic drafting and block verification; throughput uses the Ergo golden acceptance curve from #5344."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
