@@ -54,6 +54,16 @@ test('complete report includes each check once, chart, table and final run marke
   assert.ok(report.trimEnd().endsWith('<!-- computer-verify run=48881877985 -->'));
 });
 
+test('a named check can link evidence from this run only', () => {
+  const input = fixture();
+  const row = input.checks[0];
+  row.detail = 'Head commit: matches';
+  row.evidence = 'https://github.com/SemiAnalysisAI/InferenceX/actions/runs/48881877985/job/123';
+  assert.ok(render(input).includes('A1 (Head commit): PASS — matches ([evidence](' + row.evidence + '))'));
+  row.evidence = row.evidence.replace('48881877985', '123');
+  assert.throws(() => render(input));
+});
+
 test('a warning overrides passes', () => {
   const input = fixture();
   input.checks[0].status = 'WARN';

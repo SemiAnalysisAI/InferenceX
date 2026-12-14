@@ -24,9 +24,27 @@ function render({ pr, run, checks, charts, table }, test = false) {
   number(run);
   assert(Array.isArray(checks) && checks.length === ids.length, 'Expected all 44 checks');
   const rows = new Map();
-  for (const { id, status, detail } of checks) {
+  for (const { id, status, detail, evidence } of checks) {
     assert(ids.includes(id) && !rows.has(id) && icons.has(status), 'Invalid or duplicate check');
-    rows.set(id, { status, text: icons.get(status) + ' ' + id + ': ' + status + ' — ' + plain(detail) });
+    const text = plain(detail);
+    const parts = /^([^:]{1,64}): (.+)$/.exec(text);
+    const title = parts ? id + ' (' + parts[1] + ')' : id;
+    let link = '';
+    if (evidence !== undefined) {
+      assert(typeof evidence === 'string' && !/[\s()<>\\]/.test(evidence));
+      const url = new URL(evidence);
+      const runPath = '/' + repo + '/actions/runs/' + run;
+      const action = url.origin === 'https://github.com' &&
+        (url.pathname === runPath || (url.pathname.startsWith(runPath + '/') &&
+          /^\/(job|artifacts|attempts)\/\d+$/.test(url.pathname.slice(runPath.length))));
+      const log = url.origin === staging &&
+        /^\/api\/v1\/(server-log|server-log-files|trace-server-metrics|request-chart-data)$/.test(url.pathname) &&
+        /^\d+$/.test(url.searchParams.get('id'));
+      assert(!url.username && !url.password && (action || log), 'Invalid evidence target');
+      link = ' ([evidence](' + evidence + '))';
+    }
+    rows.set(id, { status, text: icons.get(status) + ' ' + title + ': ' + status + ' — ' +
+      (parts ? parts[2] : text) + link });
   }
   const lines = status => ids.filter(id => rows.get(id).status === status).map(id => rows.get(id).text);
   const result = lines('FAIL').length ? 'FAIL' : lines('WARN').length ? 'WARN' : 'PASS';
@@ -54,7 +72,8 @@ function render({ pr, run, checks, charts, table }, test = false) {
   const body = [
     '## ' + icons.get(result) + (test ? ' Butter test: ' : ' ') + 'Staged run verification: ' + result,
     'Automated check of the data staged from run [' + run + '](https://github.com/' + repo +
-      '/actions/runs/' + run + '). This is separate from the PR review verdict.',
+      '/actions/runs/' + run + '): the ingested rows, logs, artifacts and staging charts. ' +
+      'This is separate from the PR review verdict.',
     ...lines('FAIL'), ...lines('WARN'),
     '<details>\n<summary>Passed and not applicable checks</summary>',
     ...lines('PASS'), ...lines('N/A'), '</details>',

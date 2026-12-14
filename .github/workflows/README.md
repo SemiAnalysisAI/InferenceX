@@ -421,7 +421,9 @@ Pass `mode` and a JSON string called `verdict`. The JSON fields are:
 - `pr`, `run`, `stage`, `workflow`: positive integers identifying the PR, sweep,
   successful Actions staging comment, and linked InferenceX-app staging run.
 - `checks`: all 44 checklist rows, each with `id`, `status` (PASS, WARN, FAIL or N/A)
-  and a single-line plain-text `detail`. Do not include mentions or Markdown links.
+  and a single-line plain-text `detail` starting with `Check name: `. Use the optional
+  `evidence` field for a run, job, artifact or staging log URL. Do not include
+  mentions or Markdown links in the detail.
 - `charts`: staging links with `label`, `url` and optional GitHub attachment `image`.
 - `table`: Markdown table lines, including the header and separator.
 
