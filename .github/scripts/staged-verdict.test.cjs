@@ -1,26 +1,69 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { render, validateStage } = require('./staged-verdict.cjs');
+const { parseReport, validateStage, authorizePublication, publishVerdict } = require('./staged-verdict.cjs');
 
-const ids = [
-  'A1', 'A2', 'A3', 'A4', 'A5', 'B1', 'B2', 'B2b', 'B3', 'B4',
-  'C1', 'C2', 'C3', 'C4', 'C5', 'C6', 'D1', 'D2', 'D3', 'D4',
-  'E1', 'E2', 'E3', 'E4', 'E5', 'E6', 'E7', 'F1', 'F2', 'F3', 'F4', 'F5',
-  'G1', 'G2', 'G3', 'H1', 'H2', 'H3', 'I1', 'I2', 'J1', 'J2', 'J3', 'J4',
-];
+test('a configured webhook must delegate publication explicitly', () => {
+  const env = { WEBHOOK_CONFIGURED: 'true', LIVE_ENABLED: 'true' };
+  const input = { pr: 7, run: 42, stage: 123 };
+  assert.throws(() => authorizePublication('publish', input, env));
+  assert.throws(() => authorizePublication('publish', input, { ...env, DELEGATES_PUBLISH: 'false' }));
+  const delegated = { ...env, DELEGATES_PUBLISH: 'true' };
+  authorizePublication('publish', input, delegated);
+  assert.throws(() => authorizePublication('publish', input, { ...delegated, LIVE_ENABLED: 'false' }));
+  assert.throws(() => authorizePublication('publish', input, { LIVE_ENABLED: 'true' }));
+  authorizePublication('publish', input, { LIVE_ENABLED: 'true', WEBHOOK_CONFIGURED: 'false' });
+  assert.throws(() => authorizePublication('test', input, { LIVE_ENABLED: 'true' }));
+  authorizePublication('test', { pr: 5553, run: 48881877985, stage: 7682404349 }, env);
+});
 
-function fixture() {
+function fixture(mode = 'publish') {
+  const tag = mode === 'test' ? 'butter-perf-test' : 'computer-verify';
   return {
-    pr: 5553,
-    run: 48881877985,
-    checks: ids.map(id => ({ id, status: 'PASS', detail: 'Verified data' })),
-    charts: [{
-      label: 'P90 TTFT',
-      url: 'https://inferencemax-app-git-staging-semianalysisai.vercel.app/infx/inference?i_dates=2026-12-11~r48881877985',
-    }],
-    table: ['| Conc | Rate |', '| --- | --- |', '| 1 | 20 |'],
+    pr: 5553, run: 48881877985, stage: 7682404349, workflow: 49177670015, mode,
+    body: '## Staged run verification: FAIL\n\n' +
+      'E3: [0, 1] `image@sha256:abc` [run](https://github.com/SemiAnalysisAI/InferenceX)\n' +
+      '<details><summary>Checks</summary>\n\n`x < y`\n</details>\n' +
+      '<!-- ' + tag + ' run=48881877985 -->',
   };
 }
+
+test('dispatch accepts decimal identifiers and preserves worker Markdown byte for byte', () => {
+  const report = fixture();
+  assert.deepEqual(parseReport({ ...report, pr: '5553', run: '48881877985',
+    stage: '7682404349', workflow: '49177670015' }), report);
+  for (const pr of ['0', '1e3', '-1', '9007199254740992']) {
+    assert.throws(() => parseReport({ ...report, pr }));
+  }
+});
+
+test('requires the matching mode, first line, run and exact last line', () => {
+  const input = fixture();
+  parseReport(fixture('test'));
+  parseReport(fixture('preview'));
+  for (const change of [
+    { mode: 'test' }, { mode: 'other' }, { run: 42 }, { body: 'prefix\n' + input.body },
+    { body: input.body.slice(1) }, { body: input.body.replace('verification:', 'report:') },
+    { body: input.body + '\n' }, { body: input.body + ' ' }, { body: undefined },
+  ]) assert.throws(() => parseReport({ ...input, ...change }));
+  assert.throws(() => parseReport({ ...fixture('test'), mode: 'publish' }));
+});
+
+test('accepts only the checklist skip sentence and its marker for this run', () => {
+  const input = fixture();
+  const first = 'Staged run verification skipped: run [48881877985](https://github.com/SemiAnalysisAI/InferenceX/actions/runs/48881877985) has no staged benchmark results, so there is nothing to check. This verification covers fixed-sequence and agentic runs.';
+  const body = first + '\n\n<!-- computer-verify run=48881877985 -->';
+  assert.equal(parseReport({ ...input, body }).body, body);
+  assert.throws(() => parseReport({ ...input, body: body.replace('48881877985', '42') }));
+  assert.throws(() => parseReport({ ...input, body: body.replace('\n\n', '\nextra\n') }));
+});
+
+test('the limit is strictly below 65000 UTF-8 bytes', () => {
+  const input = fixture();
+  const base = '## Staged run verification: WARN\n⚠️\n<!-- computer-verify run=48881877985 -->';
+  const body = base.replace('⚠️', '⚠️' + 'a'.repeat(64999 - Buffer.byteLength(base)));
+  assert.equal(parseReport({ ...input, body }).body, body);
+  assert.throws(() => parseReport({ ...input, body: body.replace('WARN', 'WARN!') }));
+});
 
 test('only the latest matching successful staging after an explicit request qualifies', () => {
   const input = { ...fixture(), stage: 22, workflow: 99 };
@@ -43,73 +86,39 @@ test('only the latest matching successful staging after an explicit request qual
   assert.throws(() => validateStage(input, [command, bot, { ...bot, id: 23 }]));
 });
 
-test('test comment cannot replace a production verdict', () => {
-  const body = render(fixture(), true);
-  assert.ok(body.endsWith('<!-- butter-perf-test run=48881877985 -->'));
-  assert.ok(!body.includes('computer-verify'));
-});
-
-test('complete report includes each check once, chart, table and final run marker', () => {
-  const input = fixture();
-  const report = render(input);
-  assert.match(report, /^## .*Staged run verification: PASS\n/);
-  assert.deepEqual(report.match(/\b[A-J]\d+b?\b/g), ids);
-  assert.ok(report.includes(input.charts[0].label));
-  assert.ok(report.includes(input.charts[0].url));
-  assert.ok(report.includes(input.table.join('\n')));
-  assert.ok(report.trimEnd().endsWith('<!-- computer-verify run=48881877985 -->'));
-});
-
-test('a named check can link evidence from this run only', () => {
-  const input = fixture();
-  const row = input.checks[0];
-  row.detail = 'Head commit: matches';
-  row.evidence = 'https://github.com/SemiAnalysisAI/InferenceX/actions/runs/48881877985/job/123';
-  assert.ok(render(input).includes('A1 (Head commit): PASS — matches ([evidence](' + row.evidence + '))'));
-  row.evidence = row.evidence.replace('48881877985', '123');
-  assert.throws(() => render(input));
-});
-
-test('a warning overrides passes', () => {
-  const input = fixture();
-  input.checks[0].status = 'WARN';
-  assert.match(render(input), /^## .*Staged run verification: WARN\n/);
-});
-
-test('failures precede warnings and both stay outside the collapsed checks', () => {
-  const input = fixture();
-  input.checks[0].status = 'WARN';
-  input.checks.at(-1).status = 'FAIL';
-  const report = render(input);
-  assert.match(report, /^## .*Staged run verification: FAIL\n/);
-  const [visible, collapsed] = report.split('<details>');
-  assert.deepEqual(visible.match(/\b[A-J]\d+b?\b/g), ['J4', 'A1']);
-  assert.deepEqual(collapsed.match(/\b[A-J]\d+b?\b/g), ids.slice(1, -1));
-});
-
-test('B2 does not substitute for missing B2b', () => {
-  const input = fixture();
-  input.checks = input.checks.filter(check => check.id !== 'B2b');
-  assert.throws(() => render(input));
-});
-
-test('duplicate checks cannot silently overwrite a failure', () => {
-  const input = fixture();
-  input.checks[1] = { ...input.checks[0] };
-  input.checks[0].status = 'FAIL';
-  assert.throws(() => render(input), /duplicate check/);
-});
-
-for (const detail of ['Ask @reviewer', '<b>Verified</b>', 'Hidden\u200Btext']) {
-  test('rejects check detail: ' + detail, () => {
-    const input = fixture();
-    input.checks[0].detail = detail;
-    assert.throws(() => render(input));
+test('a restage posts even an identical verdict before deleting only its earlier marker', () => {
+  const input = { ...fixture(), stage: 50 };
+  const body = input.body;
+  const old = { id: 20, user: { login: 'Klaud-Cold' }, body };
+  const other = { ...old, id: 21, user: { login: 'another' } };
+  const shadow = { ...old, id: 22, body: fixture('test').body };
+  const calls = [];
+  const posted = publishVerdict(input, [old, other, shadow], body, (args, data) => {
+    calls.push([args[2] || 'GET', args[0]]);
+    if (args[2] === 'POST') return { ...old, id: 60, body: data.body };
+    if (args.length === 1) return old;
   });
-}
+  assert.equal(posted.id, 60);
+  const path = 'repos/SemiAnalysisAI/InferenceX/issues/';
+  assert.deepEqual(calls, [['POST', path + '5553/comments'], ['GET', path + 'comments/20'],
+    ['DELETE', path + 'comments/20']]);
+  const retry = [];
+  publishVerdict(input, [old, posted], body, args => { retry.push(args[2] || 'GET'); return old; });
+  assert.deepEqual(retry, ['GET', 'DELETE']);
+});
 
-test('rejects charts hosted outside staging', () => {
-  const input = fixture();
-  input.charts[0].url = input.charts[0].url.replace('vercel.app', 'vercel.app.example.org');
-  assert.throws(() => render(input));
+test('a failed or mismatched post never removes the old verdict', () => {
+  const input = { ...fixture(), stage: 50 };
+  const body = fixture('test').body;
+  const old = { id: 20, user: { login: 'Klaud-Cold' }, body };
+  for (const response of [null, { ...old, id: 65, body: 'changed' },
+    { ...old, id: 65, user: { login: 'another' } }]) {
+    const calls = [];
+    assert.throws(() => publishVerdict(input, [old], body, args => {
+      calls.push(args[2]);
+      if (!response) throw Error('Post failed');
+      return response;
+    }));
+    assert.deepEqual(calls, ['POST']);
+  }
 });
