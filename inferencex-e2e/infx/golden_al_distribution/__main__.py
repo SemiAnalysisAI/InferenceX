@@ -23,6 +23,7 @@ from .curves import (
     list_curves,
     load_curve,
 )
+from .identity import ENGINES, VERIFIERS
 
 
 def token_range(tokens: list[int]) -> str:
@@ -97,12 +98,16 @@ def lookup_command(args: argparse.Namespace) -> None:
         spec["draft_sample_method"] = args.draft_sample_method
     if args.draft_kv_cache_dtype:
         spec["kv_cache_dtype"] = args.draft_kv_cache_dtype
-    value = golden_length(args.model, spec, args.thinking, args.golden_dir, args.verify)
+    value = golden_length(
+        args.model, spec, args.thinking, args.golden_dir, args.verify, args.engine
+    )
     if args.json:
         print(
             json.dumps(
                 {
-                    "curve": curve_name(args.model, spec, args.golden_dir, args.verify),
+                    "curve": curve_name(
+                        args.model, spec, args.golden_dir, args.verify, args.engine
+                    ),
                     "thinking": args.thinking,
                     "tokens": args.tokens,
                     "acceptance_length": value,
@@ -155,8 +160,13 @@ def main(argv: list[str] | None = None) -> int:
     )
     lookup_parser.add_argument(
         "--verify",
-        choices=("standard", "block", "relaxed"),
-        help="the run's verifier; omit when unknown (selects block-verified curves only by it)",
+        choices=VERIFIERS,
+        help="the run's verifier; omit when unknown (selects verifier-specific curves only by it)",
+    )
+    lookup_parser.add_argument(
+        "--engine",
+        choices=ENGINES,
+        help="the run's serving engine; omit when unknown (selects engine-specific curves only by it)",
     )
     lookup_parser.add_argument("--json", action="store_true")
     lookup_parser.set_defaults(handler=lookup_command)

@@ -47,6 +47,52 @@ TILERT_VARIABLES = ("TILERT_SIMULATE_ACC_LEN", "TILERT_SIMULATE_ACC_METHOD")
 KIMI_VLLM_PARSER_ARGS = ("enable-auto-tool-choice", "tool-call-parser", "reasoning-parser")
 
 
+def _env_truthy(env: Mapping[str, Any], key: str) -> bool:
+    return str(env.get(key, "")).strip().lower() in ("1", "true", "yes", "on")
+
+
+def _json_mapping(raw: Any) -> dict[str, Any]:
+    if raw is None:
+        return {}
+    data = json.loads(raw) if isinstance(raw, str) else raw
+    return dict(data) if isinstance(data, Mapping) else {}
+
+
+def _threshold_relaxed(args: Mapping[str, Any]) -> bool:
+    for key in ("speculative-accept-threshold-single", "speculative-accept-threshold-acc"):
+        value = args.get(key)
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and value < 1.0:
+            return True
+    return False
+
+
+def is_adaptive(role: Mapping[str, Any], engine: str) -> bool:
+    """Whether ``role`` adapts its draft or verification length per step/batch."""
+    args = role.get("args") or {}
+    env = role.get("env") or {}
+    if engine == "vllm":
+        spec = spec_parameters(role, engine)
+        return spec.get("enable_adaptive_verification") is True or bool(
+            spec.get("num_speculative_tokens_per_batch_size")
+        )
+    if engine == "sglang":
+        ragged = str(env.get("SGLANG_RAGGED_VERIFY_MODE", "")).strip().lower()
+        return args.get("speculative-adaptive") is True or ragged in ("cap-accept", "compact")
+    if engine == "trtllm":
+        config = args.get("speculative_config") or {}
+        return config.get("enable_confidence_scheduling") is True or bool(
+            config.get("draft_len_schedule")
+        )
+    if engine == "atom":
+        return _json_mapping(args.get("dspark-config")).get("confidence_schedule") is True
+    if engine == "tokenspeed":
+        mode = args.get("speculative-exec-mode")
+        return args.get("enable-dsv41-adaptive-dspark") is True or (
+            isinstance(mode, int) and not isinstance(mode, bool) and mode in (0, 1, 2)
+        )
+    return False
+
+
 def spec_parameters(role: Mapping[str, Any], engine: str) -> dict[str, Any]:
     """Return a role's speculative config for ``engine`` as method, draft length and draft model.
 
@@ -54,6 +100,7 @@ def spec_parameters(role: Mapping[str, Any], engine: str) -> dict[str, Any]:
     current token. Raises ValueError on a malformed or conflicting config.
     """
     args = role.get("args", {})
+    env = role.get("env") or {}
     if engine == "tokenspeed":
         if "speculative-config" in args:
             raise ValueError(
@@ -62,24 +109,18 @@ def spec_parameters(role: Mapping[str, Any], engine: str) -> dict[str, Any]:
         algorithm = str(args.get("speculative-algorithm", "")).lower()
         if not algorithm:
             return {}
-        if algorithm == "mtp":
-            return {"method": "mtp", "num_speculative_tokens": args.get("speculative-num-steps")}
-        if algorithm == "dflash":
-            return {
-                "method": "dflash",
-                "num_speculative_tokens": args.get("speculative-num-steps"),
-                "model": args.get("speculative-draft-model-path", ""),
-            }
-        if algorithm != "dspark":
+        if algorithm not in ("mtp", "dflash", "dspark"):
             raise ValueError("TokenSpeed AgentX supports MTP, DFLASH and DSPARK speculation")
-        return {
-            "method": "dspark",
+        result: dict[str, Any] = {
+            "method": algorithm,
             "num_speculative_tokens": args.get("speculative-num-steps"),
-            "model": args.get("speculative-draft-model-path", ""),
             "draft_sample_method": "probabilistic"
             if args.get("enable-speculative-sampling") is True
             else "greedy",
         }
+        if algorithm in ("dflash", "dspark"):
+            result["model"] = args.get("speculative-draft-model-path", "")
+        return result
     if engine == "tilert":
         if args.get("with-mtp") is not True:
             return {}
@@ -89,13 +130,21 @@ def spec_parameters(role: Mapping[str, Any], engine: str) -> dict[str, Any]:
         method = args.get("method")
         if not method:
             return {}
-        spec = {
+        spec: dict[str, Any] = {
             "method": str(method).lower(),
-            "num_speculative_tokens": args.get("num-speculative-tokens"),
+            "num_speculative_tokens": args.get("num-speculative-tokens", 1),
             "model": args.get("draft-model", ""),
         }
         if spec["method"] == "dspark":
-            spec["draft_sample_method"] = "probabilistic"
+            # ATOM DSpark drafts greedily by default unless lossless sampling is enabled.
+            spec["draft_sample_method"] = (
+                "probabilistic" if _env_truthy(env, "ATOM_SPEC_LOSSLESS_SAMPLING") else "greedy"
+            )
+        draft_kv = args.get("spec-decode-kv-cache-dtype") or _json_mapping(
+            args.get("dspark-config")
+        ).get("draft_kv_dtype")
+        if draft_kv is not None:
+            spec["kv_cache_dtype"] = draft_kv
         return spec
     if engine == "vllm":
         raw = args.get("speculative-config")
@@ -104,7 +153,11 @@ def spec_parameters(role: Mapping[str, Any], engine: str) -> dict[str, Any]:
         spec = json.loads(raw) if isinstance(raw, str) else raw
         if not isinstance(spec, dict):
             raise ValueError("speculative-config must be a JSON object")
-        return dict(spec)
+        result = dict(spec)
+        scale = result.get("draft_temperature_scale")
+        if isinstance(scale, (int, float)) and not isinstance(scale, bool) and scale == 0:
+            result["draft_sample_method"] = "greedy"
+        return result
     if engine == "sglang":
         algorithms = {
             str(args[key]).lower()
@@ -117,57 +170,90 @@ def spec_parameters(role: Mapping[str, Any], engine: str) -> dict[str, Any]:
         if not algorithm:
             return {}
         if algorithm == "dflash":
-            width = args.get("speculative-num-draft-tokens")
-            return {
+            width = args.get(
+                "speculative-num-draft-tokens", args.get("speculative-dflash-block-size")
+            )
+            result = {
                 "method": "dflash",
                 "num_speculative_tokens": width - 1
                 if isinstance(width, int) and not isinstance(width, bool)
                 else None,
                 "model": args.get("speculative-draft-model-path", ""),
             }
-        return {
-            "method": "dspark" if algorithm == "dspark" else algorithm,
-            "num_speculative_tokens": args.get(
-                "speculative-dspark-block-size"
-                if algorithm == "dspark"
-                else "speculative-num-steps"
-            ),
-            "model": args.get("speculative-draft-model-path", ""),
-        }
+        else:
+            result = {
+                "method": "dspark" if algorithm == "dspark" else algorithm,
+                "num_speculative_tokens": args.get(
+                    "speculative-dspark-block-size"
+                    if algorithm == "dspark"
+                    else "speculative-num-steps"
+                ),
+                "model": args.get("speculative-draft-model-path", ""),
+            }
+        if algorithm == "dspark":
+            result["draft_sample_method"] = (
+                "greedy" if _env_truthy(env, "SGLANG_DSPARK_USE_GREEDY_DRAFT") else "probabilistic"
+            )
+        elif algorithm in ("eagle", "eagle3", "nextn") and (
+            args.get("speculative-use-rejection-sampling") is True
+            or args.get("speculative-use-block-verification") is True
+        ):
+            result["draft_sample_method"] = "probabilistic"
+        if "speculative-draft-kv-cache-dtype" in args:
+            result["kv_cache_dtype"] = args["speculative-draft-kv-cache-dtype"]
+        return result
     spec = args.get("speculative_config") or {}
     if not spec:
         return {}
-    result = {
-        "method": str(spec.get("decoding_type", "")).lower(),
-        "num_speculative_tokens": spec.get("max_draft_len"),
+    raw_method = str(spec.get("decoding_type", "")).lower()
+    tokens = spec.get("max_draft_len")
+    if tokens is None:
+        tokens = spec.get("num_nextn_predict_layers")
+    # TRT-LLM drafts greedily unless use_rejection_sampling is enabled.
+    return {
+        "method": "eagle3" if raw_method == "eagle" else raw_method,
+        "num_speculative_tokens": tokens,
         "model": spec.get("speculative_model", ""),
-    }
-    if result["method"] == "dspark":
-        # TRT-LLM samples DSpark drafts from the draft distribution only under rejection sampling.
-        result["draft_sample_method"] = (
+        "draft_sample_method": (
             "probabilistic" if spec.get("use_rejection_sampling") is True else "greedy"
-        )
-    return result
+        ),
+    }
 
 
 def verifier(role: Mapping[str, Any], engine: str) -> Fact:
     """How a role verifies drafts. Block, relaxed and adaptive verification are opt-in, so an
-    unset flag means standard; a synthetic sampler becomes block on real runs. ATOM and TileRT
-    do not expose their verifier, and TokenSpeed's is known only when the role sets it."""
+    unset flag means standard; a synthetic sampler becomes block on real runs."""
     args = role.get("args") or {}
-    if engine == "tokenspeed" and (method := args.get("speculative-rejection-sample-method")):
-        return Fact(method, "explicit")
+    env = role.get("env") or {}
+    if engine == "tokenspeed":
+        method = args.get("speculative-rejection-sample-method")
+        return Fact(method, "explicit") if method else Fact("standard", "documented")
     if engine == "vllm":
         method = spec_parameters(role, engine).get("rejection_sample_method")
         if method == "synthetic":
             return Fact("block", "documented")
         return Fact(method, "explicit") if method else Fact("standard", "documented")
-    if engine == "sglang" and args.get("speculative-use-block-verification") is True:
-        return Fact("block", "explicit")
-    config = args.get("speculative_config") or {}
-    if engine == "trtllm" and config.get("use_relaxed_acceptance_for_thinking") is True:
-        return Fact("relaxed", "explicit")
-    if engine in ("sglang", "trtllm"):
+    if engine == "sglang":
+        if args.get("speculative-use-block-verification") is True:
+            return Fact("block", "explicit")
+        if _threshold_relaxed(args):
+            return Fact("relaxed", "explicit")
+        return Fact("standard", "documented")
+    if engine == "trtllm":
+        config = args.get("speculative_config") or {}
+        if config.get("use_relaxed_acceptance_for_thinking") is True:
+            return Fact("relaxed", "explicit")
+        if config.get("use_rejection_sampling") is True and (
+            method := config.get("rejection_sample_method")
+        ):
+            return Fact(str(method).lower(), "explicit")
+        return Fact("standard", "documented")
+    if engine == "atom":
+        if _env_truthy(env, "ATOM_ENABLE_RELAXED_MTP"):
+            return Fact("relaxed", "explicit")
+        if _env_truthy(env, "ATOM_SPEC_LOSSLESS_SAMPLING"):
+            # Lossless verification uses block or token-wise ratio depending on the draft class.
+            return Fact(None, "unknown")
         return Fact("standard", "documented")
     return Fact(None, "unknown")
 
@@ -181,12 +267,10 @@ def acceptance_length(
 ) -> float | None:
     """The golden AL the generation role of a speculative AgentX throughput run simulates,
     else None."""
+    engine = ENGINES.get(framework)
     roles = recipe.get("roles", {})
     generation = roles.get("decode", roles.get("agg", {}))
-    if (
-        ENGINES.get(framework) == "vllm"
-        and spec_parameters(generation, "vllm").get("enable_adaptive_verification") is True
-    ):
+    if engine is not None and is_adaptive(generation, engine):
         return None
     return _simulated_length(recipe, framework, environment, golden_dir=golden_dir)
 
@@ -212,8 +296,8 @@ def _simulated_length(
     spec = spec_parameters(generation, engine)
     if not (synthetic and spec):
         return None
-    if engine == "vllm" and all(
-        spec_parameters(role, engine).get("enable_adaptive_verification") is True
+    if all(
+        is_adaptive(role, engine)
         for name, role in roles.items()
         if name in ("agg", "prefill", "decode") and spec_parameters(role, engine)
     ):
@@ -224,6 +308,7 @@ def _simulated_length(
         environment["THINKING_MODE"],
         golden_dir,
         verifier(generation, engine).value,
+        engine,
     )
     if engine == "tokenspeed":
         args = generation.get("args", {})
@@ -302,6 +387,8 @@ def build_overrides(
             if name != "decode" or worker_engine != "tilert":
                 worker_al = None
         worker_spec = spec_parameters(role, worker_engine)
+        if worker_al is not None and is_adaptive(role, worker_engine):
+            worker_al = None
         if engine == "tilert" and (worker_al is None or not worker_spec):
             for key in TILERT_VARIABLES:
                 if key in (role.get("env") or {}):
@@ -309,7 +396,7 @@ def build_overrides(
         if worker_engine == "vllm":
             if not worker_spec:
                 continue
-            if worker_spec.get("enable_adaptive_verification") is True:
+            if is_adaptive(role, worker_engine):
                 if (
                     worker_spec.get("rejection_sample_method") == "synthetic"
                     or "synthetic_acceptance_length" in worker_spec

@@ -28,13 +28,26 @@ from infx.golden_al_distribution.identity import (
     normalize_kv_dtype,
     normalize_method,
 )
-from infx.srt_slurm.synthetic_acceptance import ENGINES, spec_parameters, verifier
+from infx.srt_slurm.synthetic_acceptance import (
+    ENGINES,
+    is_adaptive,
+    spec_parameters,
+    verifier,
+)
 
 # Arguments of a generation role that describe speculative decoding, per engine spelling.
 SPEC_ARGUMENTS = (
     "speculative", "with-mtp", "num-mtp", "method", "num-speculative-tokens", "draft-model",
     "kv-cache-dtype", "kv_cache_dtype", "kv_cache_config", "enable-speculative-sampling",
+    "spec-decode-kv-cache-dtype", "dspark-config", "sampling-backend",
+    "enable-dsv41-adaptive-dspark", "speculative-exec-mode",
 )  # fmt: skip
+SPEC_ENV_VARS = (
+    "ATOM_SPEC_LOSSLESS_SAMPLING",
+    "ATOM_ENABLE_RELAXED_MTP",
+    "SGLANG_DSPARK_USE_GREEDY_DRAFT",
+    "SGLANG_RAGGED_VERIFY_MODE",
+)
 DEFAULT = Fact(None, "default")
 UNKNOWN = Fact(None, "unknown")
 CHAIN = Fact("chain", "documented")
@@ -44,29 +57,43 @@ NOT_ADAPTIVE = Fact(False, "documented")
 HF_CACHE_REPO = re.compile(r"models--([^/]+)--([^/]+)")
 
 
-def speculation_facts(model_prefix: str, spec: Mapping[str, Any]) -> tuple[str, str]:
+def _env_truthy(env: Mapping[str, Any], key: str) -> bool:
+    return str(env.get(key, "")).strip().lower() in ("1", "true", "yes", "on")
+
+
+def speculation_facts(
+    model_prefix: str, spec: Mapping[str, Any], engine: str | None = None
+) -> tuple[str, str]:
     """A drafting role's method in the identity vocabulary and its draft model: the repo the
     engine loads, or ``native`` when the served checkpoint drafts for itself."""
     model = str(spec.get("model") or "")
     if cached := HF_CACHE_REPO.search(model):
         model = f"{cached[1]}/{cached[2]}"
-    return normalize_method(model_prefix, str(spec.get("method", ""))), model or "native"
+    return normalize_method(model_prefix, str(spec.get("method", "")), engine), model or "native"
 
 
 def _set(value: Any) -> Fact:
     return DEFAULT if value is None else Fact(value, "explicit")
 
 
-def _vllm(spec: Mapping[str, Any]) -> dict[str, Fact]:
-    adaptive = spec.get("enable_adaptive_verification")
+def _vllm(role: Mapping[str, Any], spec: Mapping[str, Any]) -> dict[str, Fact]:
+    if is_adaptive(role, "vllm"):
+        adaptive = Fact(True, "explicit")
+    elif spec.get("enable_adaptive_verification") is False:
+        adaptive = Fact(False, "explicit")
+    else:
+        adaptive = NOT_ADAPTIVE
     return {
         "draft_sample": _set(spec.get("draft_sample_method")),
-        "adaptive": (NOT_ADAPTIVE if adaptive is None else Fact(adaptive, "explicit")),
+        "adaptive": adaptive,
         "topology": CHAIN,
     }
 
 
-def _sglang(args: Mapping[str, Any], method: str) -> dict[str, Fact]:
+def _sglang(
+    role: Mapping[str, Any], args: Mapping[str, Any], spec: Mapping[str, Any], method: str
+) -> dict[str, Fact]:
+    env = role.get("env") or {}
     topk = args.get("speculative-eagle-topk")
     if method in ("dspark", "dflash"):
         topology = CHAIN  # block drafters propose one sequence
@@ -74,39 +101,101 @@ def _sglang(args: Mapping[str, Any], method: str) -> dict[str, Fact]:
         topology = Fact("chain" if topk == 1 else f"tree-topk{topk}", "explicit")
     else:
         topology = DEFAULT  # SGLang chooses topk itself when it is unset
+    if args.get("speculative-use-rejection-sampling") is True:
+        draft_sample = Fact("probabilistic", "explicit")
+    elif method == "dspark" and _env_truthy(env, "SGLANG_DSPARK_USE_GREEDY_DRAFT"):
+        draft_sample = Fact("greedy", "explicit")
+    elif sampler := spec.get("draft_sample_method"):
+        draft_sample = Fact(sampler, "documented")
+    else:
+        draft_sample = DEFAULT
+    if is_adaptive(role, "sglang"):
+        adaptive = Fact(True, "explicit")
+    elif args.get("speculative-adaptive") is False:
+        adaptive = Fact(False, "explicit")
+    else:
+        adaptive = NOT_ADAPTIVE
     return {
-        "draft_sample": DEFAULT,
-        "adaptive": NOT_ADAPTIVE,
+        "draft_sample": draft_sample,
+        "adaptive": adaptive,
         "topology": topology,
     }
 
 
-def _trtllm(spec: Mapping[str, Any]) -> dict[str, Fact]:
-    sampler = spec.get("draft_sample_method")
+def _trtllm(
+    role: Mapping[str, Any], args: Mapping[str, Any], spec: Mapping[str, Any]
+) -> dict[str, Fact]:
+    config = args.get("speculative_config") or {}
+    rejection = config.get("use_rejection_sampling")
+    if rejection is True:
+        draft_sample = Fact("probabilistic", "explicit")
+    elif rejection is False:
+        draft_sample = Fact("greedy", "explicit")
+    elif sampler := spec.get("draft_sample_method"):
+        draft_sample = Fact(sampler, "documented")
+    else:
+        draft_sample = DEFAULT
+    if is_adaptive(role, "trtllm"):
+        adaptive = Fact(True, "explicit")
+    elif config.get("enable_confidence_scheduling") is False:
+        adaptive = Fact(False, "explicit")
+    else:
+        adaptive = NOT_ADAPTIVE
+    if config.get("use_dynamic_tree") is True:
+        topk = config.get("dynamic_tree_max_topK")
+        topology = (
+            Fact(f"tree-topk{topk}", "explicit")
+            if isinstance(topk, int) and not isinstance(topk, bool) and topk > 1
+            else UNKNOWN
+        )
+    else:
+        topology = CHAIN
     return {
-        "draft_sample": DEFAULT if sampler is None else Fact(sampler, "documented"),
-        "adaptive": NOT_ADAPTIVE,
+        "draft_sample": draft_sample,
+        "adaptive": adaptive,
+        "topology": topology,
+    }
+
+
+def _atom(role: Mapping[str, Any], method: str) -> dict[str, Fact]:
+    env = role.get("env") or {}
+    if method == "dspark":
+        draft_sample = (
+            Fact("probabilistic", "explicit")
+            if _env_truthy(env, "ATOM_SPEC_LOSSLESS_SAMPLING")
+            else Fact("greedy", "documented")
+        )
+    else:
+        draft_sample = UNKNOWN
+    adaptive = Fact(True, "explicit") if is_adaptive(role, "atom") else NOT_ADAPTIVE
+    return {
+        "draft_sample": draft_sample,
+        "adaptive": adaptive,
         "topology": CHAIN,
     }
 
 
-def _atom(method: str) -> dict[str, Fact]:
-    return {
-        # spec_parameters gives ATOM DSpark probabilistic drafting; ATOM has no sampler flag.
-        "draft_sample": Fact("probabilistic", "assumed") if method == "dspark" else UNKNOWN,
-        "adaptive": DEFAULT,
-        "topology": CHAIN,
-    }
-
-
-def _tokenspeed(args: Mapping[str, Any]) -> dict[str, Fact]:
+def _tokenspeed(role: Mapping[str, Any], args: Mapping[str, Any]) -> dict[str, Fact]:
     topk = args.get("speculative-eagle-topk")
     topology = (
         Fact("chain" if topk == 1 else f"tree-topk{topk}", "explicit")
         if isinstance(topk, int) and not isinstance(topk, bool)
         else UNKNOWN
     )
-    return {"draft_sample": UNKNOWN, "adaptive": UNKNOWN, "topology": topology}
+    sampled = args.get("enable-speculative-sampling")
+    if sampled is True:
+        draft_sample = Fact("probabilistic", "explicit")
+    elif sampled is False:
+        draft_sample = Fact("greedy", "explicit")
+    else:
+        draft_sample = Fact("greedy", "documented")
+    if is_adaptive(role, "tokenspeed"):
+        adaptive = Fact(True, "explicit")
+    elif args.get("enable-dsv41-adaptive-dspark") is False:
+        adaptive = Fact(False, "explicit")
+    else:
+        adaptive = NOT_ADAPTIVE
+    return {"draft_sample": draft_sample, "adaptive": adaptive, "topology": topology}
 
 
 def _dtype(value: Any) -> Fact:
@@ -127,6 +216,9 @@ def _precision(args: Mapping[str, Any], spec: Mapping[str, Any], engine: str) ->
     elif engine == "tokenspeed":
         draft = args.get("speculative-draft-model-quantization")
         draft_kv = None
+    elif engine == "atom":
+        draft = None
+        draft_kv = spec.get("kv_cache_dtype")
     else:
         draft = draft_kv = None
     unread = engine == "tilert"  # TileRT's draft settings are not readable here
@@ -138,7 +230,7 @@ def _precision(args: Mapping[str, Any], spec: Mapping[str, Any], engine: str) ->
 
 
 def _tilert() -> dict[str, Fact]:
-    return {"draft_sample": UNKNOWN, "adaptive": DEFAULT, "topology": CHAIN}
+    return {"draft_sample": UNKNOWN, "adaptive": UNKNOWN, "topology": CHAIN}
 
 
 def run_collection(model_prefix: str, role: Mapping[str, Any], framework: str) -> Collection | None:
@@ -149,15 +241,15 @@ def run_collection(model_prefix: str, role: Mapping[str, Any], framework: str) -
     spec = spec_parameters(role, engine)
     if not spec:
         return None
-    method = normalize_method(model_prefix, str(spec.get("method", "")))
+    method = normalize_method(model_prefix, str(spec.get("method", "")), engine)
     args = role.get("args") or {}
     facts = {
-        "vllm": lambda: _vllm(spec),
-        "sglang": lambda: _sglang(args, method),
-        "trtllm": lambda: _trtllm(spec),
-        "atom": lambda: _atom(method),
+        "vllm": lambda: _vllm(role, spec),
+        "sglang": lambda: _sglang(role, args, spec, method),
+        "trtllm": lambda: _trtllm(role, args, spec),
+        "atom": lambda: _atom(role, method),
         "tilert": _tilert,
-        "tokenspeed": lambda: _tokenspeed(args),
+        "tokenspeed": lambda: _tokenspeed(role, args),
     }[engine]()
     facts |= _precision(args, spec, engine)
     facts["verify"] = verifier(role, engine)
@@ -175,13 +267,14 @@ def audit(
     run = run_collection(model_prefix, role, framework)
     if run is None:
         return None
-    spec = spec_parameters(role, ENGINES[framework])
+    engine = ENGINES[framework]
+    spec = spec_parameters(role, engine)
     verify = run.verify.value
-    curve = curve_name(model_prefix, spec, golden_dir, verify)
+    curve = curve_name(model_prefix, spec, golden_dir, verify, engine)
     return {
         "curve": curve,
         "draft_tokens": spec["num_speculative_tokens"],
-        "golden": golden_length(model_prefix, spec, thinking, golden_dir, verify),
+        "golden": golden_length(model_prefix, spec, thinking, golden_dir, verify, engine),
         "findings": [f.as_list() for f in compare(run, load_identities(golden_dir)[curve])],
     }
 
@@ -191,6 +284,12 @@ def spec_arguments(role: Mapping[str, Any]) -> dict[str, Any]:
     args = (role.get("args") or {}).items()
     # TileRT's draft method follows its model profile.
     return {k: v for k, v in args if k.startswith(SPEC_ARGUMENTS) or k == "model"}
+
+
+def spec_env(role: Mapping[str, Any]) -> dict[str, Any]:
+    """The speculative environment variables of a role, as the snapshot records them."""
+    env = role.get("env") or {}
+    return {k: env[k] for k in SPEC_ENV_VARS if k in env}
 
 
 def snapshot(matrix: list[Mapping[str, Any]], root: Path) -> list[dict[str, Any]]:
@@ -206,8 +305,16 @@ def snapshot(matrix: list[Mapping[str, Any]], root: Path) -> list[dict[str, Any]
             continue
         _, recipe = bound_variant(row, point_environment(row), root, expand=expand_variants)
         roles = recipe.get("roles") or {}
-        args = spec_arguments(roles.get("decode", roles.get("agg", {})))
-        case = {"model_prefix": row["model-prefix"], "framework": row["framework"], "args": args}
+        role = roles.get("decode", roles.get("agg", {}))
+        args = spec_arguments(role)
+        env = spec_env(role)
+        case: dict[str, Any] = {
+            "model_prefix": row["model-prefix"],
+            "framework": row["framework"],
+            "args": args,
+        }
+        if env:
+            case["env"] = env
         key = json.dumps(case, sort_keys=True)
         if key not in cases:
             cases[key] = {**case, "recipes": set(), "rows": 0}
@@ -215,7 +322,10 @@ def snapshot(matrix: list[Mapping[str, Any]], root: Path) -> list[dict[str, Any]
         cases[key]["rows"] += 1
     result = []
     for case in cases.values():
-        expected = audit(case["model_prefix"], {"args": case["args"]}, case["framework"])
+        role = {"args": case["args"]}
+        if "env" in case:
+            role["env"] = case["env"]
+        expected = audit(case["model_prefix"], role, case["framework"])
         result.append({**case, "recipes": sorted(case["recipes"]), "expected": expected})
     return sorted(
         result,
