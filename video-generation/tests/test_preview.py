@@ -318,6 +318,7 @@ def test_server_command_paths_are_private(bundle: Path) -> None:
         ),
         ("sglang serve --dist-init-addr 10.12.0.5:5000", "10.12.0.5"),
         ("torchrun --master_addr=gpu-node-3 x.py", "gpu-node-3"),
+        ("sglang serve --host fd00::17", "fd00::17"),
     ],
 )
 def test_bare_hosts_in_commands_are_private(bundle: Path, command: str, address: str) -> None:
@@ -328,4 +329,15 @@ def test_bare_hosts_in_commands_are_private(bundle: Path, command: str, address:
     _save(bundle, manifest)
     assert check_preview(bundle)["private_fields"] == [
         f"1/server_command.txt: server_command names address {address!r}"
+    ]
+
+
+def test_flag_urls_report_the_host_once(bundle: Path) -> None:
+    raw = b"engine --kv-endpoint=http://kv.internal:9000\n"
+    (bundle / "1" / "server_command.txt").write_bytes(raw)
+    manifest = _manifest(bundle)
+    manifest["runs"][0]["server_command_sha256"] = hashlib.sha256(raw).hexdigest()
+    _save(bundle, manifest)
+    assert check_preview(bundle)["private_fields"] == [
+        "1/server_command.txt: server_command names host 'kv.internal'"
     ]

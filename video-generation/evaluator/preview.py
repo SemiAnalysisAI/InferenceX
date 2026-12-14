@@ -45,8 +45,7 @@ ABSOLUTE_PATH = re.compile(r"^(?:/|[A-Za-z]:[\\/]|~/)")
 EMBEDDED_PATH = re.compile(r"(?:^|[\s\"'=(:])(?:(?:/[\w.~-]+){2,}|[A-Za-z]:\\)")
 IPV4 = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])")
 HOST_FLAG = re.compile(
-    r"--?[\w-]*(?:host|addr|address|endpoint)[\w-]*(?:=|\s+)(\[[^\]\s]+\]|[^\s:=/\"']+)",
-    re.IGNORECASE,
+    r"--?[\w-]*(?:host|addr|address|endpoint)[\w-]*(?:=|\s+)([^\s\"']+)", re.IGNORECASE
 )
 INTERNAL_SUFFIXES = (".local", ".internal", ".lan", ".corp", ".intranet", ".cluster")
 URL_HOST = re.compile(r"[a-z][a-z0-9+.-]*://(\[[^\]]+\]|[^/\s:\"'?#]+)", re.IGNORECASE)
@@ -177,8 +176,16 @@ def _bare_addresses(text: str):
             continue
         if not (address.is_loopback or address.is_unspecified):
             yield candidate
-    for host in HOST_FLAG.findall(text):
-        host = host.strip("[]")
+    for value in HOST_FLAG.findall(text):
+        if "://" in value:
+            continue
+        try:
+            host = str(ipaddress.ip_address(value.strip("[]")))
+        except ValueError:
+            host = value.rsplit("]", 1)[0].strip("[") if value.startswith("[") else value
+            host = host.split(":")[0].split("/")[0]
+        if not host:
+            continue
         if not (_loopback(host) or host in {"0.0.0.0", "::"} or IPV4.fullmatch(host)):
             yield host
 
