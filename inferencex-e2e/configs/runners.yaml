@@ -671,6 +671,7 @@ clusters:
         GLM-5.3-Flash-NVFP4: {root: data-models, dir: GLM-5.3-Flash-NVFP4}
         GLM-5.3-NVFP4: {root: data-models, dir: GLM-5.3-NVFP4}
         Kimi-K3.1-Pro: {root: scratch, dir: Kimi-K3.1-Pro}
+        Kimi-K3.1-Pro-NVFP4: {root: scratch, dir: Kimi-K3.1-Pro-NVFP4}
         MiniMax-M3.1-Flash: {root: data-models, dir: MiniMax-M3.1-Flash}
         Muse-Spark-Open-816B-A42B-NVFP4: {root: data-models, dir: Muse-Spark-Open-816B-A42B-NVFP4}
     scheduler: slurm
@@ -692,7 +693,9 @@ clusters:
         dir: /data/home/sa-shared/gharunners/squash
         visibility: shared
         import: compute
-        lock-timeout-s: 600
+        # Every multi-node job of a sweep waits on the first one's import of a new image; a 16 GiB (compressed)
+        # TensorRT-LLM release takes longer than 600 s.
+        lock-timeout-s: 3600
         import-step-args: [--exclusive]
         single-node-import: true
       srt-slurm:
@@ -820,6 +823,8 @@ clusters:
       exclusive: true
       gres: "gpu:{gpus}"
       cpus-per-task: 128
+      # Pyxis cannot create /run/enroot on g14 (Slurm job 57124).
+      exclude: [mia1-p01-g14]
       srun-args: [--container-remap-root, --container-writable]
       volumes:
         hf-hub-cache: {path: /var/lib/hf-hub-cache, visibility: node-local}
