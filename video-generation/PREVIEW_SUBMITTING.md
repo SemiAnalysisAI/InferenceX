@@ -12,7 +12,7 @@ replaces a sweep. An official result follows [SUBMITTING.md](SUBMITTING.md) inst
 | [3. Check the bundle](#3-check-the-bundle) | Vendor, then a maintainer |
 | [4. Hand it in](#4-hand-it-in) | Vendor |
 | [5. Import and review](#5-import-and-review) | A maintainer opens an InferenceX-app PR |
-| [6. Display](#6-display) | An InferenceX owner approves the app PR |
+| [6. Display](#6-display) | An InferenceX core member approves the app PR; the maintainer posts the production link and screenshot |
 
 ## 1. Run the frozen workload
 
@@ -68,6 +68,10 @@ the manifest, and no file may be a link.
 | `contact` | a GitHub handle or team name, never an email address |
 | `submitted_at` | ISO 8601 with a UTC offset |
 
+[`previews/manifest-rules.json`](previews/manifest-rules.json) holds these rules as data, with the
+known workload hashes and the conformance cases. `preview-check` and the app importer both read
+it, so a change to the rules lands in that one file.
+
 [`previews/example-h100-20261213/`](previews/example-h100-20261213/) is a complete SYNTHETIC
 bundle. Its numbers are invented and it is not a submission.
 
@@ -122,3 +126,9 @@ paths or contact. Its output goes into an InferenceX-app PR with `/vgx` screensh
 After an InferenceX owner approves and merges the app PR, `/vgx` shows the points labeled Preview.
 They appear only while official History holds an approved result of the same workload, and they
 stay out of History, its CSV and every official comparison.
+
+Publishing needs an InferenceX core member's approval, recorded on the registry entry. Once the
+app deploys, the maintainer posts the production link,
+[inferencex.semianalysis.com/vgx](https://inferencex.semianalysis.com/vgx), with a screenshot of
+the ingested Preview points in the request thread. If the points are not in production, report the
+ingest as blocked and name the failing step.

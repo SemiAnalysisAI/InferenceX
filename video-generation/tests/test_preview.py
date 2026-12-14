@@ -1,13 +1,15 @@
 import hashlib
 import json
+import re
 import shutil
 from pathlib import Path
 
 import preview_example
 import pytest
+from specs.video_spec import load_spec
 
 from evaluator import cli
-from evaluator.preview import check_preview, released_workload
+from evaluator.preview import KNOWN_WORKLOADS, RULES, SPECS, check_preview, released_workload
 
 
 @pytest.fixture
@@ -79,7 +81,11 @@ def test_manifest_keys_are_exact(bundle: Path) -> None:
         ("id", "Example-H100", "id must be"),
         ("precision", "BF16", "precision must be lowercase"),
         ("contact", "someone@example.com", "contact must be a GitHub handle"),
-        ("submitted_at", "2026-12-13T00:00:00", "submitted_at must carry a UTC offset"),
+        (
+            "submitted_at",
+            "2026-12-13T00:00:00",
+            "submitted_at must be ISO 8601 and carry a UTC offset",
+        ),
         ("runs", [], "runs must be a nonempty list"),
     ],
 )
@@ -341,3 +347,45 @@ def test_flag_urls_report_the_host_once(bundle: Path) -> None:
     assert check_preview(bundle)["private_fields"] == [
         "1/server_command.txt: server_command names host 'kv.internal'"
     ]
+
+
+def test_known_workloads_match_every_released_set() -> None:
+    released = {
+        f"{path.name}/{set_id}": released_workload(f"{path.name}/{set_id}")
+        for path in sorted(SPECS.glob("*.yaml"))
+        for set_id in load_spec(path)["sets"]
+        if set_id.startswith("release-v")
+    }
+    assert KNOWN_WORKLOADS == released
+
+
+def _at(document, path: str):
+    parts = re.findall(r"[^.\[\]]+|\[\d+\]", path)
+    keys = [int(p[1:-1]) if p.startswith("[") else p for p in parts]
+    for key in keys[:-1]:
+        document = document[key]
+    return document, keys[-1]
+
+
+@pytest.mark.parametrize("case", RULES["conformance"], ids=lambda case: case["name"])
+def test_conformance_case(bundle: Path, case: dict) -> None:
+    manifest = _manifest(bundle)
+    for path, value in case.get("manifest_set", {}).items():
+        parent, key = _at(manifest, path)
+        parent[key] = value
+    for path in case.get("manifest_delete", []):
+        parent, key = _at(manifest, path)
+        del parent[key]
+    text = json.dumps(manifest, indent=2)
+    if "manifest_raw_replace" in case:
+        old, new = case["manifest_raw_replace"]
+        text = text.replace(old, new, 1)
+    (bundle / "manifest.json").write_text(text)
+    for path, content in case.get("file_write", {}).items():
+        (bundle / path).write_text(content)
+    for path in case.get("file_delete", []):
+        (bundle / path).unlink()
+    for path, target in case.get("file_symlink", {}).items():
+        (bundle / path).unlink()
+        (bundle / path).symlink_to(bundle / target)
+    assert check_preview(bundle)["status"] == case["expect"]

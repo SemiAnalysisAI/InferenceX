@@ -6,7 +6,6 @@ import json
 import math
 import re
 import stat
-from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -14,33 +13,8 @@ from specs.video_spec import canonical_json_bytes, load_spec, plan_for, plan_sha
 
 SPECS = Path(__file__).resolve().parent.parent / "specs"
 MAX_FILE_BYTES = 64 * 1024 * 1024
-SCHEMA_VERSION = 1
 BOUNDARY = "submit_to_downloaded_media"
 MODE = "closed_loop"
-
-MANIFEST_KEYS = {
-    "schema_version",
-    "preview",
-    "id",
-    "vendor",
-    "hardware",
-    "precision",
-    "engine",
-    "model",
-    "workload",
-    "runs",
-    "evidence",
-    "contact",
-    "submitted_at",
-}
-RUN_KEYS = {"chip_count", "run_json", "run_json_sha256", "server_command", "server_command_sha256"}
-MAX_COMMAND_BYTES = 64 * 1024
-ID = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*-\d{8}")
-SKU = re.compile(r"[a-z0-9]+")
-PRECISION = re.compile(r"[a-z0-9]+")
-COMMIT = re.compile(r"[0-9a-f]{40}")
-SHA256 = re.compile(r"[0-9a-f]{64}")
-EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[A-Za-z]{2,}")
 ABSOLUTE_PATH = re.compile(r"^(?:/|[A-Za-z]:[\\/]|~/)")
 EMBEDDED_PATH = re.compile(r"(?:^|[\s\"'=(:])(?:(?:/[\w.~-]+){2,}|[A-Za-z]:\\)")
 IPV4 = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])")
@@ -49,6 +23,56 @@ HOST_FLAG = re.compile(
 )
 INTERNAL_SUFFIXES = (".local", ".internal", ".lan", ".corp", ".intranet", ".cluster")
 URL_HOST = re.compile(r"[a-z][a-z0-9+.-]*://(\[[^\]]+\]|[^/\s:\"'?#]+)", re.IGNORECASE)
+
+
+RULES = json.loads(
+    (Path(__file__).resolve().parent.parent / "previews" / "manifest-rules.json").read_text()
+)
+KNOWN_WORKLOADS: dict[str, str] = RULES["known_workloads"]
+
+
+def _apply_rule(value: Any, rule: dict[str, Any], where: str, siblings: dict, errors) -> None:
+    """Check ``value`` against one node of manifest-rules.json, which the app importer shares."""
+    name = where or "manifest"
+    message = f"{name} {rule.get('description', 'is malformed')}"
+    if "const" in rule:
+        errors.need(
+            value == rule["const"] and type(value) is type(rule["const"]),
+            f"{name} must be {json.dumps(rule['const'])}",
+        )
+        return
+    kind = rule.get("type")
+    if kind == "object":
+        if not errors.need(isinstance(value, dict), f"{name} must be an object"):
+            return
+        keys = rule["keys"]
+        errors.need(set(value) == set(keys), f"{name} must have exactly the keys {sorted(keys)}")
+        for key, child in keys.items():
+            if key in value:
+                _apply_rule(value[key], child, f"{where}.{key}" if where else key, value, errors)
+    elif kind == "array":
+        ok = isinstance(value, list) and len(value) >= rule.get("min_items", 0)
+        if errors.need(ok, message):
+            for index, item in enumerate(value):
+                _apply_rule(item, rule["items"], f"{where}[{index}]", {}, errors)
+    elif kind == "integer":
+        ok = isinstance(value, int) and not isinstance(value, bool)
+        errors.need(ok and value >= rule.get("minimum", value), message)
+    elif kind == "string":
+        ok = isinstance(value, str)
+        if ok and rule.get("nonempty"):
+            ok = bool(value.strip())
+        if ok and "pattern" in rule:
+            ok = re.fullmatch(rule["pattern"], value) is not None
+        if ok and "not_pattern" in rule:
+            ok = re.search(rule["not_pattern"], value) is None
+        if ok and "enum" in rule:
+            ok = value in rule["enum"]
+        if "template" in rule:
+            expected = rule["template"].format(**siblings) if siblings else None
+            errors.need(ok and value == expected, f"{name} must be {expected}")
+            return
+        errors.need(ok, message)
 
 
 class _Errors(list):
@@ -105,13 +129,6 @@ def _text(value: Any) -> bool:
 
 def _positive(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0
-
-
-def _object(value: Any, keys: set[str], where: str, errors: _Errors) -> dict[str, Any]:
-    if not errors.need(isinstance(value, dict), f"{where} must be an object"):
-        return {}
-    errors.need(set(value) == keys, f"{where} must have exactly the keys {sorted(keys)}")
-    return value
 
 
 def _relative(value: Any, where: str, errors: _Errors) -> PurePosixPath | None:
@@ -301,12 +318,8 @@ def _check_command(
 ) -> list[str]:
     """Hash the engine launch command that served this chip count and scan it for private values."""
     path = _relative(entry.get("server_command"), f"{where}.server_command", errors)
-    if path is None:
+    if path is None or path != PurePosixPath(f"{chips}/server_command.txt"):
         return []
-    errors.need(
-        path == PurePosixPath(f"{chips}/server_command.txt"),
-        f"{where}.server_command must be {chips}/server_command.txt",
-    )
     errors.need(path not in listed, f"{where}.server_command {path} is listed twice")
     listed.add(path)
     try:
@@ -325,7 +338,8 @@ def _check_command(
         errors.append(f"{path}: must be UTF-8 text")
         return []
     errors.need(bool(command.strip()), f"{path}: must hold the full engine launch command")
-    errors.need(len(raw) <= MAX_COMMAND_BYTES, f"{path}: exceeds {MAX_COMMAND_BYTES // 1024} KiB")
+    limit = RULES["server_command_max_bytes"]
+    errors.need(len(raw) <= limit, f"{path}: exceeds {limit // 1024} KiB")
     return _private_fields({"server_command": command}, str(path))
 
 
@@ -341,95 +355,33 @@ def check_preview(directory: str | Path) -> dict[str, Any]:
     except (OSError, ValueError) as exc:
         errors.append(f"manifest.json: {_reason(exc)}")
         return result
-    errors.need(
-        set(manifest) == MANIFEST_KEYS, f"manifest must have exactly {sorted(MANIFEST_KEYS)}"
-    )
-    errors.need(
-        manifest.get("schema_version") == SCHEMA_VERSION, f"schema_version must be {SCHEMA_VERSION}"
-    )
-    errors.need(manifest.get("preview") is True, "preview must be true")
+    _apply_rule(manifest, RULES["manifest"], "", {}, errors)
     bundle_id = manifest.get("id")
     result["id"] = bundle_id
-    errors.need(
-        isinstance(bundle_id, str) and ID.fullmatch(bundle_id) is not None,
-        "id must be <vendor>-<hardware>-<yyyymmdd> in lowercase letters, digits and hyphens",
-    )
     errors.need(bundle_id == root.resolve().name, f"id {bundle_id!r} must equal the directory name")
-    errors.need(_text(manifest.get("vendor")), "vendor must be a nonempty string")
-    hardware = _object(manifest.get("hardware"), {"sku", "interconnect"}, "hardware", errors)
-    # The app importer checks the key against its hardware registry.
-    errors.need(
-        isinstance(hardware.get("sku"), str) and SKU.fullmatch(hardware["sku"]) is not None,
-        "hardware.sku must be an InferenceX hardware key such as ascend950pr",
-    )
-    errors.need(_text(hardware.get("interconnect")), "hardware.interconnect must be nonempty")
-    errors.need(
-        isinstance(manifest.get("precision"), str)
-        and PRECISION.fullmatch(manifest["precision"]) is not None,
-        "precision must be lowercase, such as bf16",
-    )
-    engine = _object(manifest.get("engine"), {"name", "repo", "revision"}, "engine", errors)
-    errors.need(_text(engine.get("name")), "engine.name must be nonempty")
-    errors.need(
-        isinstance(engine.get("repo"), str) and engine["repo"].startswith("https://"),
-        "engine.repo must be an https URL of the public source",
-    )
-    errors.need(
-        isinstance(engine.get("revision"), str)
-        and COMMIT.fullmatch(engine["revision"]) is not None,
-        "engine.revision must be a 40-character lowercase commit",
-    )
-    model = _object(manifest.get("model"), {"id", "revision"}, "model", errors)
-    errors.need(_text(model.get("id")), "model.id must be nonempty")
-    errors.need(
-        isinstance(model.get("revision"), str) and COMMIT.fullmatch(model["revision"]) is not None,
-        "model.revision must be a 40-character lowercase commit",
-    )
-    workload = _object(manifest.get("workload"), {"id", "frozen_spec_sha256"}, "workload", errors)
-    frozen = None
-    if errors.need(_text(workload.get("id")), "workload.id must be <spec file>/<release set>"):
-        try:
-            frozen = released_workload(workload["id"])
-        except (OSError, ValueError, KeyError) as exc:
-            errors.append(str(exc))
+    workload = manifest.get("workload") if isinstance(manifest.get("workload"), dict) else {}
+    frozen = KNOWN_WORKLOADS.get(workload.get("id"))
     if frozen is not None:
         errors.need(
             workload.get("frozen_spec_sha256") == frozen,
             f"workload.frozen_spec_sha256 must be {frozen}, the plan hash of {workload['id']}",
         )
-    contact = manifest.get("contact")
-    errors.need(
-        _text(contact) and EMAIL.search(contact) is None,
-        "contact must be a GitHub handle or team name; send emails privately",
-    )
-    try:
-        stamp = datetime.fromisoformat(str(manifest.get("submitted_at")))
-        errors.need(stamp.tzinfo is not None, "submitted_at must carry a UTC offset")
-    except ValueError:
-        errors.append("submitted_at must be an ISO 8601 timestamp")
 
     listed = {PurePosixPath("manifest.json")}
     runs = manifest.get("runs")
-    if errors.need(isinstance(runs, list) and bool(runs), "runs must be a nonempty list"):
+    if isinstance(runs, list):
         seen: set[int] = set()
         for index, entry in enumerate(runs):
             where = f"runs[{index}]"
-            entry = _object(entry, RUN_KEYS, where, errors)
+            entry = entry if isinstance(entry, dict) else {}
             chips = entry.get("chip_count")
-            if not errors.need(
-                isinstance(chips, int) and not isinstance(chips, bool) and chips >= 1,
-                f"{where}.chip_count must be an integer of at least 1",
-            ):
+            if not (isinstance(chips, int) and not isinstance(chips, bool) and chips >= 1):
                 continue
             errors.need(chips not in seen, f"{where}.chip_count {chips} repeats")
             seen.add(chips)
             path = _relative(entry.get("run_json"), f"{where}.run_json", errors)
-            if path is None:
+            if path is None or path != PurePosixPath(f"{chips}/run.json"):
                 continue
-            errors.need(
-                path == PurePosixPath(f"{chips}/run.json"),
-                f"{where}.run_json must be {chips}/run.json",
-            )
             listed.add(path)
             private.extend(_check_command(root, entry, chips, where, listed, errors))
             try:
@@ -458,19 +410,15 @@ def check_preview(directory: str | Path) -> dict[str, Any]:
                 }
             )
     evidence = manifest.get("evidence")
-    if errors.need(isinstance(evidence, list), "evidence must be a list, possibly empty"):
+    if isinstance(evidence, list):
         for index, entry in enumerate(evidence):
             where = f"evidence[{index}]"
-            entry = _object(entry, {"path", "sha256"}, where, errors)
+            entry = entry if isinstance(entry, dict) else {}
             path = _relative(entry.get("path"), f"{where}.path", errors)
             if path is None:
                 continue
             errors.need(path not in listed, f"{where}.path {path} is listed twice")
             listed.add(path)
-            errors.need(
-                isinstance(entry.get("sha256"), str) and SHA256.fullmatch(entry["sha256"]),
-                f"{where}.sha256 must be 64 lowercase hex digits",
-            )
             try:
                 digest = hashlib.sha256(_read(root / path)).hexdigest()
             except (OSError, ValueError) as exc:
