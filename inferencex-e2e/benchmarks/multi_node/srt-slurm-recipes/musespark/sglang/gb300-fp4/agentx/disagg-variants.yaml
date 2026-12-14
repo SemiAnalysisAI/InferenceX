@@ -90,6 +90,7 @@ base:
         enable-megamoe-for-layernorm-sp: true
         enable-metrics: true
         expert-parallel-size: 4
+        grpc-response-timeout-secs: 3600
         kv-cache-dtype: fp8_e4m3
         max-prefill-tokens: 32768
         max-running-requests: 256
@@ -128,6 +129,7 @@ base:
         enable-cache-report: true
         enable-metrics: true
         expert-parallel-size: 8
+        grpc-response-timeout-secs: 3600
         kv-cache-dtype: fp8_e4m3
         mm-feature-transport: cpu
         moe-runner-backend: flashinfer_trtllm
@@ -446,7 +448,6 @@ override_2p3d_tp4_tp8_c250:
         hicache-load-block-quota: "16"
         prefill-long-chunk-tokens: "64000"
         prefill-pace-min-forward-tokens: "60000"
-        grpc-response-timeout-secs: 3600
         prefill-chunk-share-min-tokens: "4096"
         shortest-prefill-age-cap-s: "120"
         shortest-prefill-small-bypass-tokens: "16384"
@@ -464,7 +465,6 @@ override_2p3d_tp4_tp8_c250:
         disaggregation-decode-retraction-backup: cpu_tensor
         max-running-requests: 18
         page-size: "64"
-        grpc-response-timeout-secs: 3600
       nodes: 6
       workers: 3
       gpus: 8

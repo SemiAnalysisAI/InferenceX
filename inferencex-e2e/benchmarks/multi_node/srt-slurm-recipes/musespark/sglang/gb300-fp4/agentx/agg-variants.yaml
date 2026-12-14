@@ -82,6 +82,7 @@ base:
         enable-metrics: true
         model-loader-extra-config: '{"enable_multithread_load":true}'
         enable-nvidia-megakernel: true
+        grpc-response-timeout-secs: 3600
   sbatch_directives:
     mem: "0"
   srun_options:
