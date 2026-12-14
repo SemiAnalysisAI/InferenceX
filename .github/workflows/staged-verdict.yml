@@ -3,8 +3,24 @@ name: Publish staged verification
 on:
   workflow_dispatch:
     inputs:
-      verdict:
-        description: Structured staged verification JSON (see workflows README)
+      pr:
+        description: InferenceX PR number
+        required: true
+        type: string
+      run:
+        description: Sweep run ID
+        required: true
+        type: string
+      stage:
+        description: Successful staging comment ID
+        required: true
+        type: string
+      workflow:
+        description: Linked InferenceX-app staging run ID
+        required: true
+        type: string
+      body:
+        description: Complete Markdown verdict with final marker
         required: true
         type: string
       mode:
@@ -17,7 +33,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: staged-verdict-${{ fromJSON(inputs.verdict).pr }}-${{ fromJSON(inputs.verdict).run }}-${{ inputs.mode }}
+  group: staged-verdict-${{ inputs.pr }}-${{ inputs.run }}-${{ inputs.mode }}
   cancel-in-progress: false
 
 jobs:
@@ -29,7 +45,7 @@ jobs:
       github.actor == 'functionstackx' &&
       github.triggering_actor == github.actor
     permissions:
-      contents: read # Check out the main-branch renderer
+      contents: read # Check out the main-branch publisher
       pull-requests: read # Verify the staging request and bot callback
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -39,12 +55,11 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: .github/scripts
-      - name: Test verdict renderer
+      - name: Test verdict publisher
         run: node --test .github/scripts/staged-verdict.test.cjs
       - name: Validate report and staging provenance
         env:
           APP_REPO: ${{ vars.APP_REPO || 'SemiAnalysisAI/InferenceX-app' }}
-          STAGING_APP_URL: ${{ vars.STAGING_APP_URL }}
           GH_TOKEN: ${{ github.token }}
           PREVIEW_ONLY: 'true'
         run: node .github/scripts/staged-verdict.cjs
@@ -52,8 +67,8 @@ jobs:
         if: inputs.mode != 'preview'
         env:
           APP_REPO: ${{ vars.APP_REPO || 'SemiAnalysisAI/InferenceX-app' }}
-          STAGING_APP_URL: ${{ vars.STAGING_APP_URL }}
           GH_TOKEN: ${{ secrets.AGENT_PAT }}
           LIVE_ENABLED: ${{ vars.BUTTER_PERF_LIVE }}
-          LEGACY_ENABLED: ${{ vars.COMPUTER_VERIFY_WEBHOOK_URL != '' }}
+          WEBHOOK_CONFIGURED: ${{ vars.COMPUTER_VERIFY_WEBHOOK_URL != '' }}
+          DELEGATES_PUBLISH: ${{ vars.COMPUTER_VERIFY_DELEGATES_PUBLISH }}
         run: node .github/scripts/staged-verdict.cjs

@@ -409,29 +409,35 @@ configured by these repository variables:
 
 ## Staged verification publisher
 
-`staged-verdict.yml` accepts a structured report from the Butter worker through
+`staged-verdict.yml` accepts a finished Markdown verdict from the Butter worker through
 `workflow_dispatch` on `main`. The sender is restricted to `functionstackx`.
 Protect the `butter-perf` environment with a main-only deployment policy.
 The publish step comments as `Klaud-Cold` with the `AGENT_PAT` repository
 secret, the same token the Klaud workflows use.
 The worker never receives the publishing credential.
 
-Pass `mode` and a JSON string called `verdict`. The JSON fields are:
+Pass six workflow inputs: `mode`, `pr`, `run`, `stage`, `workflow`, and `body`.
+The four IDs identify the PR, sweep, successful staging comment, and linked
+InferenceX-app staging run. The worker supplies the complete Markdown in
+`body`, including chart images, evidence links and the per-point table.
+The publisher sends it unchanged. Keep it below 65,000 UTF-8 bytes.
 
-- `pr`, `run`, `stage`, `workflow`: positive integers identifying the PR, sweep,
-  successful Actions staging comment, and linked InferenceX-app staging run.
-- `checks`: all 44 checklist rows, each with `id`, `status` (PASS, WARN, FAIL or N/A)
-  and a single-line plain-text `detail` starting with `Check name: `. Use the optional
-  `evidence` field for a run, job, artifact or staging log URL. Do not include
-  mentions or Markdown links in the detail.
-- `charts`: staging links with `label`, `url` and optional GitHub attachment `image`.
-- `table`: Markdown table lines, including the header and separator.
+The first line must start with `##` and contain `Staged run verification:`,
+or match the checklist’s one-line verification-skipped notice for this run.
+End with exactly `<!-- computer-verify run=N -->` on its own line, replacing
+`N` with the sweep run ID. Use `<!-- butter-perf-test run=N -->` for test mode.
+Do not include a trailing newline. Supply the inputs as JSON on standard input
+to `gh workflow run staged-verdict.yml --ref main --json`.
 
 `preview` verifies the report without publishing. `test` can post one separately
 marked comment for the approved PR #5553 staging only. `publish` requires
-`BUTTER_PERF_LIVE=true` and an unset `COMPUTER_VERIFY_WEBHOOK_URL` to prevent
-two concurrent publishers. It updates an existing matching Klaud-Cold verdict
-in place. To roll back, disable live publishing before restoring the webhook.
+`BUTTER_PERF_LIVE=true`. On a new staging or changed report, the publisher posts
+the new comment, verifies its author and body, then removes the previous
+Klaud-Cold verdict with the same marker. Test and production markers are separate.
+When `COMPUTER_VERIFY_WEBHOOK_URL` is set, publishing also requires the repository
+variable `COMPUTER_VERIFY_DELEGATES_PUBLISH=true`. Set it only after the receiving
+checker dispatches this workflow instead of posting directly. Clear it before
+switching back to a direct publisher so the two cannot post duplicate verdicts.
 
 ## Validation Architecture
 
