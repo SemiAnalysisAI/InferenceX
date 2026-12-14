@@ -115,6 +115,15 @@ function gh(args, payload) {
   return JSON.parse(output);
 }
 
+function authorizePublication(mode, input, env) {
+  if (mode === 'test') {
+    assert(input.pr === 5553 && input.run === 48881877985 && input.stage === 7682404349,
+      'Test limited to the approved staging');
+    return;
+  }
+  assert(mode === 'publish' && env.LIVE_ENABLED === 'true', 'Live publishing disabled');
+}
+
 function main() {
   const { verdict, mode } = JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH)).inputs;
   const input = JSON.parse(verdict);
@@ -128,10 +137,7 @@ function main() {
     console.log('Validated staged verdict for PR #' + input.pr);
     return;
   }
-  if (test) assert(input.pr === 5553 && input.run === 48881877985 && input.stage === 7682404349,
-    'Test limited to the approved staging');
-  else assert(process.env.LIVE_ENABLED === 'true' && process.env.LEGACY_ENABLED === 'false',
-    'Live publishing disabled or original webhook still configured');
+  authorizePublication(mode, input, process.env);
   assert(gh(['user']).login === 'Klaud-Cold', 'Publisher identity mismatch');
   const marker = body.split('\n').at(-1);
   const previous = comments.filter(c => c.user.login === 'Klaud-Cold' && c.body.trim().endsWith(marker));
@@ -147,5 +153,5 @@ function main() {
   console.log(posted.html_url);
 }
 
-module.exports = { render, validateStage };
+module.exports = { render, validateStage, authorizePublication };
 if (require.main === module) main();

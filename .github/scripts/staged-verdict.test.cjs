@@ -1,6 +1,16 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { render, validateStage } = require('./staged-verdict.cjs');
+const { render, validateStage, authorizePublication } = require('./staged-verdict.cjs');
+
+test('a configured webhook neither blocks nor enables live publishing', () => {
+  const env = { LEGACY_ENABLED: 'true', COMPUTER_VERIFY_WEBHOOK_URL: 'https://example.invalid' };
+  const input = { pr: 7, run: 42, stage: 123 };
+  assert.throws(() => authorizePublication('publish', input, env));
+  assert.throws(() => authorizePublication('publish', input, { ...env, LIVE_ENABLED: 'false' }));
+  authorizePublication('publish', input, { ...env, LIVE_ENABLED: 'true' });
+  assert.throws(() => authorizePublication('test', input, { LIVE_ENABLED: 'true' }));
+  authorizePublication('test', { pr: 5553, run: 48881877985, stage: 7682404349 }, env);
+});
 
 const ids = [
   'A1', 'A2', 'A3', 'A4', 'A5', 'B1', 'B2', 'B2b', 'B3', 'B4',

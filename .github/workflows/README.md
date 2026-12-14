@@ -429,9 +429,12 @@ Pass `mode` and a JSON string called `verdict`. The JSON fields are:
 
 `preview` verifies the report without publishing. `test` can post one separately
 marked comment for the approved PR #5553 staging only. `publish` requires
-`BUTTER_PERF_LIVE=true` and an unset `COMPUTER_VERIFY_WEBHOOK_URL` to prevent
-two concurrent publishers. It updates an existing matching Klaud-Cold verdict
-in place. To roll back, disable live publishing before restoring the webhook.
+`BUTTER_PERF_LIVE=true` and updates a matching Klaud-Cold verdict in place.
+`COMPUTER_VERIFY_WEBHOOK_URL` can stay configured: it delivers staging events
+to the checker. Before enabling live publishing, confirm that the receiving
+checker dispatches this workflow instead of posting directly. Running both
+publishers can produce duplicate comments. Disable live publishing before
+switching the callback back to a direct publisher.
 
 ## Validation Architecture
 

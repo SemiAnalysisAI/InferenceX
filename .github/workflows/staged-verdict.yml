@@ -55,5 +55,4 @@ jobs:
           STAGING_APP_URL: ${{ vars.STAGING_APP_URL }}
           GH_TOKEN: ${{ secrets.AGENT_PAT }}
           LIVE_ENABLED: ${{ vars.BUTTER_PERF_LIVE }}
-          LEGACY_ENABLED: ${{ vars.COMPUTER_VERIFY_WEBHOOK_URL != '' }}
         run: node .github/scripts/staged-verdict.cjs
