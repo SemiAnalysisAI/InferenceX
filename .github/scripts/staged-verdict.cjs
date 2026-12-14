@@ -122,6 +122,9 @@ function authorizePublication(mode, input, env) {
     return;
   }
   assert(mode === 'publish' && env.LIVE_ENABLED === 'true', 'Live publishing disabled');
+  assert(env.WEBHOOK_CONFIGURED === 'false' ||
+    (env.WEBHOOK_CONFIGURED === 'true' && env.DELEGATES_PUBLISH === 'true'),
+    'Webhook publication must be explicitly delegated to Actions');
 }
 
 function main() {

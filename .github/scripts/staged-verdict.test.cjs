@@ -2,12 +2,16 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const { render, validateStage, authorizePublication } = require('./staged-verdict.cjs');
 
-test('a configured webhook neither blocks nor enables live publishing', () => {
-  const env = { LEGACY_ENABLED: 'true', COMPUTER_VERIFY_WEBHOOK_URL: 'https://example.invalid' };
+test('a configured webhook must delegate publication explicitly', () => {
+  const env = { WEBHOOK_CONFIGURED: 'true', LIVE_ENABLED: 'true' };
   const input = { pr: 7, run: 42, stage: 123 };
   assert.throws(() => authorizePublication('publish', input, env));
-  assert.throws(() => authorizePublication('publish', input, { ...env, LIVE_ENABLED: 'false' }));
-  authorizePublication('publish', input, { ...env, LIVE_ENABLED: 'true' });
+  assert.throws(() => authorizePublication('publish', input, { ...env, DELEGATES_PUBLISH: 'false' }));
+  const delegated = { ...env, DELEGATES_PUBLISH: 'true' };
+  authorizePublication('publish', input, delegated);
+  assert.throws(() => authorizePublication('publish', input, { ...delegated, LIVE_ENABLED: 'false' }));
+  assert.throws(() => authorizePublication('publish', input, { LIVE_ENABLED: 'true' }));
+  authorizePublication('publish', input, { LIVE_ENABLED: 'true', WEBHOOK_CONFIGURED: 'false' });
   assert.throws(() => authorizePublication('test', input, { LIVE_ENABLED: 'true' }));
   authorizePublication('test', { pr: 5553, run: 48881877985, stage: 7682404349 }, env);
 });
