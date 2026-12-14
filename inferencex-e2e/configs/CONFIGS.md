@@ -327,6 +327,14 @@ schema; unknown keys fail.
   [`runners/srt-slurm/exporters/amd-power.json`](../runners/srt-slurm/exporters/amd-power.json);
   [`runners/srt-slurm/patches/README.md`](../runners/srt-slurm/patches/README.md) lists
   the srt-slurm patches native power collection relies on.
+  - The AMD block's `gpu_extra_metrics` and `gpu_extra_labels` name the exporter series
+    and labels that carry patch `901-extra-gpu-metrics.patch` copies into
+    `power/extra-metrics.csv`; each must also be in the `Fields` or `Labels` of
+    `amd-power.json`. The pinned schema lacks both keys, so `infx generate` drops them
+    before checking a recipe. NVIDIA blocks set neither: the patch keeps DCGM's names for
+    a `kind: dcgm` block, and
+    [`dcgm-counters-noprof.csv`](../benchmarks/multi_node/srt-slurm-recipes/configs/dcgm-counters-noprof.csv)
+    asks the exporter for them.
 - `slurm.srt-slurm.workspace-mounts` maps files relative to `inferencex-e2e/` into
   job containers. The renderer resolves each source against the job checkout;
   host-absolute paths belong in `mounts`, and volume aliases in `volume-mounts`.
