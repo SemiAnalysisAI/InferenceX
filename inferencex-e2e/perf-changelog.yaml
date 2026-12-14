@@ -14457,6 +14457,54 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5559
 
 - config-keys:
+    - glm5.2-fp4-b300-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the SGLang image to nightly-dev-cu13-20261211-285fab5a with the renamed --cuda-graph-max-bs-decode flag."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5573
+
+- config-keys:
+    - minimaxm31flash-fp4-b200-vllm-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the vLLM image from minimax-m31-flash to minimax-m31-flash-x86_64-cu135-9e77ae7, declaring the DRAM offload size."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5556
+
+- config-keys:
+    - h3-bf16-h200-sglang-video
+  scenario-type: [video-generation]
+  description:
+    - "Update the H200 SGLang H3 BF16 video sweep from v0.5.23 to v1.0.0."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5513
+
+- config-keys:
+    - wan22-bf16-h200-sglang-video
+  scenario-type: [video-generation]
+  description:
+    - "Update the H200 SGLang Wan2.2 BF16 video sweep from v0.5.23 to v1.0.0."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5537
+
+- config-keys:
+    - kimik3.1-fp4-mi355x-sglang-agentic-dflash
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Move the Kimi-K3.1-Pro MI355X SGLang AgentX points from the dev build to lmsysorg/sglang-staging:k31-agentx-rocm10-mi35x-4e37a95 (SGLang k3.1-amd-agentX b394bcdc3e, sgl-amd-mono 4e37a95aeb, pinned by digest) and to the RadixArk/Kimi-K3.1-Dflash2-Preview-v2 draft (b5459bb8)."
+    - "Points: C1 and C4 one running request with 8 draft tokens; C16 and C32 shortest-prefill-first with caps 6 and 8 and 8 draft tokens; C48, C72, C88 and C96 TP8 DCP8 with the FP4 indexer, page size 8, lpm, HiCache with an int8 Mamba host pool and state-cost radix eviction, and the K3.1 runtime switches, at caps 48, 48, 52 and 64 with 6, 6, 6 and 4 draft tokens."
+    - "C8, C24 and C56 are dropped: each sits on or under the curve of the remaining points."
+    - "Monokernels and language-model-only on every point."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5511
+
+- config-keys:
+    - kimik3.1-fp4-gb300-llmd-vllm-agentic-dspark-mooncake-dep24-disagg
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Move the Kimi-K3.1-Pro GB300 llm-d+vLLM PP4 x DEP8 prefill + DEP24 decode points (concurrency 752 and 1024, 15 nodes) from ep-disagg to their own dep24-disagg key; ep-disagg keeps concurrency 352 and 448."
+    - "Set transfer_mode push on NixlConnector for prefill and decode in disagg-llm-d-dep-variants.yaml. vLLM 0.1.dev26903+gd72a88484 rejects NIXL pull mode with pipeline_parallel_size > 1 for this model's KV layout, so both points failed at engine start in the sweep reused by #5559 and have no results yet."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5613
+
+- config-keys:
     - qwen3.8next-fp8-b200-sglang-agentic-mtp
   scenario-type:
     - agentic-coding
