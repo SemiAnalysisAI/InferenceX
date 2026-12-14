@@ -11,6 +11,7 @@ from infx.golden_al_distribution.identity import (
     parse_identity,
 )
 from infx.srt_slurm.spec_identity import audit, run_collection, spec_arguments, spec_env
+from infx.srt_slurm.synthetic_acceptance import spec_parameters
 
 DEFAULT = {"value": None, "source": "default"}
 CHAIN = {"value": "chain", "source": "documented"}
@@ -236,22 +237,54 @@ def test_trtllm_dspark_rejection_sampling_matches_the_kimi_k31_draft_sampler() -
     assert ["mismatch", "verify", "standard (documented)", "block (explicit)"] in result["findings"]
 
 
-def test_atom_dspark_defaults_greedy_and_lossless_enables_probabilistic() -> None:
-    args = {"method": "dspark", "num-speculative-tokens": 4, "draft-model": "Inferact/Kimi-K3-DSpark"}
-    default_audit = audit("kimik3", _role(**args), "atom")
+def test_atom_dspark_defaults_greedy_and_lossless_follows_model_support() -> None:
+    kimi_args = {
+        "method": "dspark",
+        "num-speculative-tokens": 4,
+        "draft-model": "Inferact/Kimi-K3-DSpark",
+    }
+    default_audit = audit("kimik3", _role(**kimi_args), "atom")
     assert default_audit["curve"] == "kimi-k3__dspark__kimi-k3-dspark__default-default"
-    assert run_collection("kimik3", _role(**args), "atom").draft_sample == Fact(
+    assert run_collection("kimik3", _role(**kimi_args), "atom").draft_sample == Fact(
         "greedy", "documented"
     )
-    assert run_collection("kimik3", _role(**args), "atom").verify == Fact("standard", "documented")
+    assert run_collection("kimik3", _role(**kimi_args), "atom").verify == Fact(
+        "standard", "documented"
+    )
 
-    lossless_role = {"args": args, "env": {"ATOM_SPEC_LOSSLESS_SAMPLING": "1"}}
-    lossless_audit = audit("kimik3", lossless_role, "atom")
-    assert lossless_audit["curve"] == "kimi-k3__dspark__kimi-k3-dspark__probabilistic-block"
-    assert ["unverified", "verify", "unknown", "block (explicit)"] in lossless_audit["findings"]
+    # ATOM's _flag_env treats any non-empty value outside 0/false/no/off as enabled.
+    kimi_lossless = {"args": kimi_args, "env": {"ATOM_SPEC_LOSSLESS_SAMPLING": "2"}}
+    kimi_lossless_audit = audit("kimik3", kimi_lossless, "atom")
+    assert kimi_lossless_audit["curve"] == "kimi-k3__dspark__kimi-k3-dspark__probabilistic-default"
+    assert run_collection("kimik3", kimi_lossless, "atom").verify == Fact("standard", "documented")
+
+    dsv41_lossless = {
+        "args": {
+            "method": "dspark",
+            "num-speculative-tokens": 5,
+            "served-model-name": "deepseek-ai/DeepSeek-V4.1-Flash",
+        },
+        "env": {"ATOM_SPEC_LOSSLESS_SAMPLING": "1"},
+    }
+    assert run_collection("dsv41flash", dsv41_lossless, "atom").verify == Fact(
+        "block", "documented"
+    )
+
+    # MiniMax-M3.1 never arms lossless sampling in ATOM, so it stays greedy/standard.
+    minimax_lossless = {
+        "args": {
+            "method": "dspark",
+            "num-speculative-tokens": 7,
+            "served-model-name": "amd/MiniMax-M3.1-Flash-Quark-MXFP4",
+        },
+        "env": {"ATOM_SPEC_LOSSLESS_SAMPLING": "1"},
+    }
+    minimax_run = run_collection("minimaxm31flash", minimax_lossless, "atom")
+    assert minimax_run.draft_sample == Fact("greedy", "documented")
+    assert minimax_run.verify == Fact("standard", "documented")
 
 
-def test_atom_reads_draft_kv_relaxed_and_adaptive_settings() -> None:
+def test_atom_reads_draft_kv_relaxed_adaptive_defaults_and_zero_disable() -> None:
     args = {
         "method": "dspark",
         "num-speculative-tokens": 7,
@@ -263,6 +296,20 @@ def test_atom_reads_draft_kv_relaxed_and_adaptive_settings() -> None:
     assert run.draft_kv_cache_dtype == Fact("fp8", "explicit")
     assert run.adaptive == Fact(True, "explicit")
     assert run.verify == Fact("relaxed", "explicit")
+
+    # ATOM_ENABLE_RELAXED_MTP only activates on exact "1".
+    not_relaxed = {"args": args, "env": {"ATOM_ENABLE_RELAXED_MTP": "true"}}
+    assert run_collection("minimaxm31flash", not_relaxed, "atom").verify == Fact(
+        "standard", "documented"
+    )
+
+    # Omitted num-speculative-tokens defaults to 1; 0 disables speculation; MTP drafts greedily.
+    mtp_default = _role(method="mtp")
+    assert spec_parameters(mtp_default, "atom")["num_speculative_tokens"] == 1
+    assert run_collection("glm5.2", mtp_default, "atom").draft_sample == Fact(
+        "greedy", "documented"
+    )
+    assert spec_parameters(_role(method="mtp", **{"num-speculative-tokens": 0}), "atom") == {}
 
 
 @pytest.mark.parametrize(
@@ -316,26 +363,10 @@ def test_tokenspeed_reads_sampling_on_mtp_dflash_and_adaptive_flags() -> None:
     assert run.adaptive == Fact(True, "explicit")
 
 
-def test_engine_selector_prefers_engine_specific_curve_and_rejects_mismatch(tmp_path) -> None:
-    general = _identity("m")
-    specific = _identity("m")
-    specific["select"]["engine"] = "tokenspeed"
-    specific["collection"]["engine"] = "tokenspeed"
-    assert (
-        canonical_name("m", parse_identity("x", specific))
-        == "m__mtp__native__default-default__tokenspeed"
-    )
-    (tmp_path / "identities.yaml").write_text(
-        yaml.safe_dump({"general": general, "ts": specific})
-    )
-    assert curve_name("m", {"method": "mtp"}, tmp_path, engine="tokenspeed") == "ts"
-    assert curve_name("m", {"method": "mtp"}, tmp_path, engine="vllm") == "general"
-    assert curve_name("m", {"method": "mtp"}, tmp_path, engine=None) == "general"
-
-    bad = _identity("m")
-    bad["select"]["engine"] = "atom"
-    with pytest.raises(ValueError, match="select engine must equal the collection's engine"):
-        parse_identity("bad", bad)
+def test_tokenspeed_is_a_valid_collection_engine() -> None:
+    data = _identity("m")
+    data["collection"]["engine"] = "tokenspeed"
+    assert parse_identity("m_ts", data).collection.engine == "tokenspeed"
 
 
 def test_trtllm_reads_rejection_sampling_block_verify_tree_adaptive_and_eagle() -> None:
@@ -363,12 +394,12 @@ def test_trtllm_reads_rejection_sampling_block_verify_tree_adaptive_and_eagle() 
         "dynamic_tree_max_topK": 4,
         "enable_confidence_scheduling": True,
     }
+    parsed = spec_parameters(_role(speculative_config=eagle_tree), "trtllm")
+    assert parsed["method"] == "eagle3"
+    assert parsed["num_speculative_tokens"] == 3
     tree_run = run_collection("dsv4", _role(speculative_config=eagle_tree), "dynamo-trt")
     assert tree_run.topology == Fact("tree-topk4", "explicit")
     assert tree_run.adaptive == Fact(True, "explicit")
-    assert curve_name("minimaxm3", {"method": "eagle"}, engine="trtllm").startswith(
-        "minimax-m3__eagle3__"
-    )
 
 
 def test_sglang_reads_rejection_sampling_thresholds_dspark_env_and_adaptive() -> None:
@@ -379,18 +410,24 @@ def test_sglang_reads_rejection_sampling_thresholds_dspark_env_and_adaptive() ->
     )
     assert dspark_default.draft_sample == Fact("probabilistic", "documented")
 
+    # Greedy draft with block verify normalizes to standard verification.
     dspark_greedy = run_collection(
         "dsv41flash",
         {
-            "args": {"speculative-algorithm": "DSPARK", "speculative-dspark-block-size": 5},
-            "env": {"SGLANG_DSPARK_USE_GREEDY_DRAFT": "1", "SGLANG_RAGGED_VERIFY_MODE": "compact"},
+            "args": {
+                "speculative-algorithm": "DSPARK",
+                "speculative-dspark-block-size": 5,
+                "speculative-use-block-verification": True,
+            },
+            "env": {"SGLANG_DSPARK_USE_GREEDY_DRAFT": "y", "SGLANG_RAGGED_VERIFY_MODE": "compact"},
         },
         "sglang",
     )
     assert dspark_greedy.draft_sample == Fact("greedy", "explicit")
+    assert dspark_greedy.verify == Fact("standard", "documented")
     assert dspark_greedy.adaptive == Fact(True, "explicit")
 
-    relaxed_eagle = run_collection(
+    relaxed_single = run_collection(
         "glm5.2",
         _role(
             **{
@@ -402,8 +439,21 @@ def test_sglang_reads_rejection_sampling_thresholds_dspark_env_and_adaptive() ->
         ),
         "sglang",
     )
-    assert relaxed_eagle.verify == Fact("relaxed", "explicit")
-    assert relaxed_eagle.adaptive == Fact(True, "explicit")
+    assert relaxed_single.verify == Fact("relaxed", "explicit")
+    assert relaxed_single.adaptive == Fact(True, "explicit")
+
+    relaxed_acc = run_collection(
+        "glm5.2",
+        _role(
+            **{
+                "speculative-algorithm": "EAGLE",
+                "speculative-num-steps": 3,
+                "speculative-accept-threshold-acc": 0.8,
+            }
+        ),
+        "sglang",
+    )
+    assert relaxed_acc.verify == Fact("relaxed", "explicit")
 
     block_eagle = run_collection(
         "glm5.2",
@@ -418,8 +468,14 @@ def test_sglang_reads_rejection_sampling_thresholds_dspark_env_and_adaptive() ->
     )
     assert block_eagle.draft_sample == Fact("probabilistic", "documented")
 
+    dflash_alias = spec_parameters(
+        _role(**{"speculative-algorithm": "DFLASH", "speculative-dflash-block-size": 8}),
+        "sglang",
+    )
+    assert dflash_alias["num_speculative_tokens"] == 7
 
-def test_vllm_fly_verifier_draft_temp_zero_and_dynamic_sd() -> None:
+
+def test_vllm_fly_verifier_draft_temp_scale_and_dynamic_sd() -> None:
     spec = {
         "method": "dspark",
         "num_speculative_tokens": 5,
@@ -433,14 +489,44 @@ def test_vllm_fly_verifier_draft_temp_zero_and_dynamic_sd() -> None:
     assert run.verify == Fact("fly", "explicit")
     assert run.adaptive == Fact(True, "explicit")
 
-
-def test_tilert_adaptive_is_unknown_and_spec_env_captures_flags() -> None:
-    role = {
-        "args": {"model": "dsv41", "with-mtp": True, "num-mtp": 5},
-        "env": {"ATOM_SPEC_LOSSLESS_SAMPLING": "1", "UNRELATED": "x"},
+    scaled = {
+        "method": "dspark",
+        "num_speculative_tokens": 5,
+        "draft_sample_method": "probabilistic",
+        "draft_temperature_scale": 0.5,
     }
+    assert run_collection("dsv41flash", _role(**{"speculative-config": scaled}), "vllm").draft_sample == (
+        Fact(None, "unknown")
+    )
+
+
+def test_greedy_block_selection_matches_standard_curve(tmp_path) -> None:
+    std = _identity("m")
+    std["select"]["verify"] = "standard"
+    blk = _identity("m")
+    blk["select"]["verify"] = "block"
+    (tmp_path / "identities.yaml").write_text(yaml.safe_dump({"std": std, "blk": blk}))
+    assert curve_name("m", {"method": "mtp", "draft_sample_method": "greedy"}, tmp_path, "block") == "std"
+    assert (
+        curve_name("m", {"method": "mtp", "draft_sample_method": "probabilistic"}, tmp_path, "block")
+        == "blk"
+    )
+
+
+def test_tilert_adaptive_is_unknown() -> None:
+    role = _role(model="dsv41", **{"with-mtp": True, "num-mtp": 5})
     assert run_collection("dsv41flash", role, "tilert").adaptive == Fact(None, "unknown")
-    assert spec_env(role) == {"ATOM_SPEC_LOSSLESS_SAMPLING": "1"}
+
+
+def test_spec_env_captures_speculative_variables() -> None:
+    role = {
+        "args": {},
+        "env": {"ATOM_SPEC_LOSSLESS_SAMPLING": "1", "SGLANG_RAGGED_VERIFY_MODE": "static", "OTHER": "x"},
+    }
+    assert spec_env(role) == {
+        "ATOM_SPEC_LOSSLESS_SAMPLING": "1",
+        "SGLANG_RAGGED_VERIFY_MODE": "static",
+    }
 
 
 def test_tokenspeed_dspark_reads_its_draft_and_explicit_verifier() -> None:

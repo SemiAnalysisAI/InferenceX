@@ -187,24 +187,23 @@ gh workflow run speedbench-al.yml \
 
 ## 曲线身份与命名
 
-每个曲线文件命名为 `<model>__<method>__<draft>__<draft_sample>-<verify>.yaml`：曲线的模型键、方法（模型原生头为 `mtp`，以及 `eagle3`、`dspark`、`dflash`）、草稿模型（`native` 或草稿模型名），以及收集脚本设置的草稿采样器和验证器（沿用引擎默认值时为 `default`）。按 `draft_kv_cache_dtype` 选择的曲线在末尾加 `__draft-kv-<dtype>`，按 `engine` 选择的曲线在末尾加 `__<engine>`。
+每个曲线文件命名为 `<model>__<method>__<draft>__<draft_sample>-<verify>.yaml`：曲线的模型键、方法（模型原生头为 `mtp`，以及 `eagle3`、`dspark`、`dflash`）、草稿模型（`native` 或草稿模型名），以及收集脚本设置的草稿采样器和验证器（沿用引擎默认值时为 `default`）。按 `draft_kv_cache_dtype` 选择的曲线在末尾加 `__draft-kv-<dtype>`。
 
 [`identities.yaml`](identities.yaml) 为每条曲线提供两个块。新曲线合并前必须同时具备二者；测试会据此检查每个文件名。
 
-`select` 决定哪些运行使用该曲线。`curve_name` 返回最具体的匹配曲线（声明 `engine`、`draft`、`draft_family`、`draft_sample`、`verify`、`draft_kv_cache_dtype` 最多的那条），没有匹配或最具体的多条并列时报错。
+`select` 决定哪些运行使用该曲线。`curve_name` 返回最具体的匹配曲线（声明 `draft`、`draft_family`、`draft_sample`、`verify`、`draft_kv_cache_dtype` 最多的那条），没有匹配或最具体的多条并列时报错。
 
 | 键 | 含义 |
 | --- | --- |
 | `model_prefixes` | 使用该曲线的 InferenceX 模型前缀 |
 | `method` | `mtp`、`eagle3`、`dspark` 或 `dflash`。SGLang 的 `EAGLE` 和 `NEXTN` 表示模型原生 `mtp` 头，MiniMax-M3 的 EAGLE 和 TRT-LLM 的 `Eagle` 除外，其为 `eagle3` |
-| `engine` | 仅在同一模型的曲线因推理引擎而不同时设置（`vllm`、`sglang`、`trtllm`、`atom`、`tilert`、`tokenspeed`）：必须等于该曲线的 `collection.engine` |
 | `draft` | 仅在同一模型的曲线因草稿仓库而不同时设置：运行的草稿模型必须指向同一仓库（`org/name` id、本地副本或 Hugging Face 缓存路径，按仓库名比较），且必须等于该曲线的 `collection.draft`。当某模型同一方法的曲线都设置此键时，草稿与任何曲线都不匹配的运行没有曲线，会报错 |
 | `draft_family` | 仅在同一模型的曲线因草稿模型而不同时设置：草稿模型名含 `gqa` 时为 `gqa`，否则为 `default` |
 | `draft_sample` | 仅在同一模型的曲线因草稿采样器而不同时设置：运行的 `draft_sample_method` 必须与之相等 |
-| `verify` | 仅在同一模型的曲线因验证器而不同时设置：`standard`、`block`、`relaxed` 或 `fly`。运行的验证器按审计相同的方式读取；未知验证器（TileRT，或启用 `ATOM_SPEC_LOSSLESS_SAMPLING` 的 ATOM）不会匹配设置了 `verify` 的曲线 |
+| `verify` | 仅在同一模型的曲线因验证器而不同时设置：`standard`、`block`、`relaxed` 或 `fly`。运行的验证器按审计相同的方式读取；贪心草稿会将 `block` 归一化为 `standard`，未知验证器（TileRT，或未识别的无损 ATOM 草稿）不会匹配设置了 `verify` 的曲线 |
 | `draft_kv_cache_dtype` | 仅在同一模型的曲线因草稿 KV cache dtype 而不同时设置：运行的草稿 KV 配置中归一化后的 `kv_cache_dtype` 必须与之相等（`fp8_e4m3` 即 `fp8`）。未设置该项的运行选择不含此键的曲线 |
 
-`collection` 记录曲线的测量方式：`engine`、`draft`、`draft_sample`（`greedy`、`probabilistic`）、`verify`（`standard`、`block`、`relaxed`）、`adaptive`、`topology`（`chain`、`tree-topk<N>`）、`draft_precision`（草稿权重的量化方式）、`draft_kv_cache_dtype` 和 `kv_cache_dtype`（目标模型的）。`provisional: true` 表示该曲线并非针对该模型测量。每项为 `{value, source}`：
+`collection` 记录曲线的测量方式：`engine`、`draft`、`draft_sample`（`greedy`、`probabilistic`）、`verify`（`standard`、`block`、`relaxed`、`fly`）、`adaptive`、`topology`（`chain`、`tree-topk<N>`）、`draft_precision`（草稿权重的量化方式）、`draft_kv_cache_dtype` 和 `kv_cache_dtype`（目标模型的）。`provisional: true` 表示该曲线并非针对该模型测量。每项为 `{value, source}`：
 
 | Source | 含义 |
 | --- | --- |

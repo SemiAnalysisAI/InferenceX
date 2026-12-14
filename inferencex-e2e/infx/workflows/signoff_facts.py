@@ -661,11 +661,8 @@ def golden_al(
     pinned: float | None,
     verify: str | None = None,
 ) -> dict[str, Any]:
-    from infx.srt_slurm.synthetic_acceptance import ENGINES
-
-    engine = ENGINES.get(framework.lower())
-    name = curves.curve_name(model, spec, verify=verify, engine=engine)
-    expected = curves.golden_length(model, spec, thinking, verify=verify, engine=engine)
+    name = curves.curve_name(model, spec, verify=verify)
+    expected = curves.golden_length(model, spec, thinking, verify=verify)
     trt = "trt" in framework.lower()
     setting = expected - 1 if trt else expected
     report = {

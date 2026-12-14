@@ -84,7 +84,7 @@ def plan(
         return skipped(LEADER_ONLY_METRICS, environment)
     try:
         verify = verifier(role, engine).value
-        name = curve_name(environment["MODEL_PREFIX"], spec, golden_dir, verify, engine)
+        name = curve_name(environment["MODEL_PREFIX"], spec, golden_dir, verify)
         curve = load_curve(name, golden_dir)
         tokens = spec.get("num_speculative_tokens")
         golden = curve.acceptance(environment["THINKING_MODE"], tokens)

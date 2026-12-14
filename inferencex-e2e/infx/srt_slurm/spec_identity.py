@@ -57,19 +57,22 @@ NOT_ADAPTIVE = Fact(False, "documented")
 HF_CACHE_REPO = re.compile(r"models--([^/]+)--([^/]+)")
 
 
-def _env_truthy(env: Mapping[str, Any], key: str) -> bool:
-    return str(env.get(key, "")).strip().lower() in ("1", "true", "yes", "on")
+def _sglang_env_bool(env: Mapping[str, Any], key: str) -> bool:
+    return str(env.get(key, "")).strip().lower() in ("1", "true", "yes", "y", "on")
 
 
-def speculation_facts(
-    model_prefix: str, spec: Mapping[str, Any], engine: str | None = None
-) -> tuple[str, str]:
+def _atom_flag_env(env: Mapping[str, Any], key: str) -> bool:
+    value = str(env.get(key, "")).strip().lower()
+    return bool(value) and value not in ("0", "false", "no", "off")
+
+
+def speculation_facts(model_prefix: str, spec: Mapping[str, Any]) -> tuple[str, str]:
     """A drafting role's method in the identity vocabulary and its draft model: the repo the
     engine loads, or ``native`` when the served checkpoint drafts for itself."""
     model = str(spec.get("model") or "")
     if cached := HF_CACHE_REPO.search(model):
         model = f"{cached[1]}/{cached[2]}"
-    return normalize_method(model_prefix, str(spec.get("method", "")), engine), model or "native"
+    return normalize_method(model_prefix, str(spec.get("method", ""))), model or "native"
 
 
 def _set(value: Any) -> Fact:
@@ -83,8 +86,13 @@ def _vllm(role: Mapping[str, Any], spec: Mapping[str, Any]) -> dict[str, Fact]:
         adaptive = Fact(False, "explicit")
     else:
         adaptive = NOT_ADAPTIVE
+    scale = spec.get("draft_temperature_scale")
+    if isinstance(scale, (int, float)) and not isinstance(scale, bool) and scale > 0 and scale != 1:
+        draft_sample = UNKNOWN
+    else:
+        draft_sample = _set(spec.get("draft_sample_method"))
     return {
-        "draft_sample": _set(spec.get("draft_sample_method")),
+        "draft_sample": draft_sample,
         "adaptive": adaptive,
         "topology": CHAIN,
     }
@@ -103,7 +111,7 @@ def _sglang(
         topology = DEFAULT  # SGLang chooses topk itself when it is unset
     if args.get("speculative-use-rejection-sampling") is True:
         draft_sample = Fact("probabilistic", "explicit")
-    elif method == "dspark" and _env_truthy(env, "SGLANG_DSPARK_USE_GREEDY_DRAFT"):
+    elif method == "dspark" and _sglang_env_bool(env, "SGLANG_DSPARK_USE_GREEDY_DRAFT"):
         draft_sample = Fact("greedy", "explicit")
     elif sampler := spec.get("draft_sample_method"):
         draft_sample = Fact(sampler, "documented")
@@ -157,16 +165,16 @@ def _trtllm(
     }
 
 
-def _atom(role: Mapping[str, Any], method: str) -> dict[str, Fact]:
+def _atom(role: Mapping[str, Any], spec: Mapping[str, Any], method: str) -> dict[str, Fact]:
     env = role.get("env") or {}
-    if method == "dspark":
-        draft_sample = (
-            Fact("probabilistic", "explicit")
-            if _env_truthy(env, "ATOM_SPEC_LOSSLESS_SAMPLING")
-            else Fact("greedy", "documented")
-        )
+    if (
+        method == "dspark"
+        and spec.get("draft_sample_method") == "probabilistic"
+        and _atom_flag_env(env, "ATOM_SPEC_LOSSLESS_SAMPLING")
+    ):
+        draft_sample = Fact("probabilistic", "explicit")
     else:
-        draft_sample = UNKNOWN
+        draft_sample = Fact("greedy", "documented")
     adaptive = Fact(True, "explicit") if is_adaptive(role, "atom") else NOT_ADAPTIVE
     return {
         "draft_sample": draft_sample,
@@ -241,13 +249,13 @@ def run_collection(model_prefix: str, role: Mapping[str, Any], framework: str) -
     spec = spec_parameters(role, engine)
     if not spec:
         return None
-    method = normalize_method(model_prefix, str(spec.get("method", "")), engine)
+    method = normalize_method(model_prefix, str(spec.get("method", "")))
     args = role.get("args") or {}
     facts = {
         "vllm": lambda: _vllm(role, spec),
         "sglang": lambda: _sglang(role, args, spec, method),
         "trtllm": lambda: _trtllm(role, args, spec),
-        "atom": lambda: _atom(role, method),
+        "atom": lambda: _atom(role, spec, method),
         "tilert": _tilert,
         "tokenspeed": lambda: _tokenspeed(role, args),
     }[engine]()
@@ -267,14 +275,13 @@ def audit(
     run = run_collection(model_prefix, role, framework)
     if run is None:
         return None
-    engine = ENGINES[framework]
-    spec = spec_parameters(role, engine)
+    spec = spec_parameters(role, ENGINES[framework])
     verify = run.verify.value
-    curve = curve_name(model_prefix, spec, golden_dir, verify, engine)
+    curve = curve_name(model_prefix, spec, golden_dir, verify)
     return {
         "curve": curve,
         "draft_tokens": spec["num_speculative_tokens"],
-        "golden": golden_length(model_prefix, spec, thinking, golden_dir, verify, engine),
+        "golden": golden_length(model_prefix, spec, thinking, golden_dir, verify),
         "findings": [f.as_list() for f in compare(run, load_identities(golden_dir)[curve])],
     }
 

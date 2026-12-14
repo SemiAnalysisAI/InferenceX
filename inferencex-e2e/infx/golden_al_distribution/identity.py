@@ -77,7 +77,6 @@ class Selector:
 
     model_prefixes: tuple[str, ...]
     method: str
-    engine: str | None = None
     draft: str | None = None
     draft_family: str | None = None
     draft_sample: str | None = None
@@ -89,7 +88,6 @@ class Selector:
         return sum(
             key is not None
             for key in (
-                self.engine,
                 self.draft,
                 self.draft_family,
                 self.draft_sample,
@@ -126,15 +124,12 @@ class Finding:
         return [self.kind, self.field, self.run, self.curve]
 
 
-def normalize_method(model_prefix: str, method: str, engine: str | None = None) -> str:
+def normalize_method(model_prefix: str, method: str) -> str:
     """The identity vocabulary's method for an engine's method name.
 
-    SGLang names a model-native MTP head EAGLE or NEXTN; MiniMax-M3's EAGLE head and TRT-LLM's
-    Eagle one-model drafter are EAGLE3.
+    SGLang names a model-native MTP head EAGLE or NEXTN; MiniMax-M3's EAGLE head is EAGLE3.
     """
     method = method.lower()
-    if method == "eagle" and engine == "trtllm":
-        return "eagle3"
     if method in ("eagle", "nextn"):
         return "eagle3" if model_prefix == "minimaxm3" else "mtp"
     return method
@@ -166,7 +161,7 @@ def draft_slug(draft_model: str) -> str:
 
 def canonical_name(model: str, identity: CurveIdentity) -> str:
     """``<model>__<method>__<draft>__<draft_sample>-<verify>``, "default" for unset settings,
-    with ``__draft-kv-<dtype>`` and ``__<engine>`` when the curve selects on them."""
+    with ``__draft-kv-<dtype>`` when the curve selects on the draft KV cache dtype."""
     collection = identity.collection
     parts = [
         _slug(model),
@@ -179,8 +174,6 @@ def canonical_name(model: str, identity: CurveIdentity) -> str:
     ]
     if identity.select.draft_kv_cache_dtype:
         parts.append(f"draft-kv-{identity.select.draft_kv_cache_dtype}")
-    if identity.select.engine:
-        parts.append(identity.select.engine)
     return "__".join(parts)
 
 
@@ -200,7 +193,6 @@ def parse_identity(name: str, data: Any) -> CurveIdentity:
         selector = Selector(
             model_prefixes=prefixes,
             method=select["method"],
-            engine=select.get("engine"),
             draft=select.get("draft"),
             draft_family=select.get("draft_family"),
             draft_sample=select.get("draft_sample"),
@@ -209,8 +201,6 @@ def parse_identity(name: str, data: Any) -> CurveIdentity:
         )
         if not prefixes or selector.method not in METHODS:
             raise ValueError("select needs model_prefixes and a known method")
-        if selector.engine is not None and selector.engine != collection["engine"]:
-            raise ValueError("select engine must equal the collection's engine")
         if selector.draft is not None and selector.draft != collection["draft"]:
             raise ValueError("select draft must equal the collection's draft")
         if selector.draft_family not in (None, *DRAFT_FAMILIES):
@@ -251,17 +241,11 @@ def load_identities(golden_dir: Path = IDENTITY_DIR) -> dict[str, CurveIdentity]
 
 
 def _selects(
-    selector: Selector,
-    model_prefix: str,
-    spec: Mapping[str, Any],
-    verify: str | None,
-    engine: str | None = None,
+    selector: Selector, model_prefix: str, spec: Mapping[str, Any], verify: str | None
 ) -> bool:
     if model_prefix not in selector.model_prefixes:
         return False
-    if normalize_method(model_prefix, str(spec.get("method", "")), engine) != selector.method:
-        return False
-    if selector.engine and engine != selector.engine:
+    if normalize_method(model_prefix, str(spec.get("method", ""))) != selector.method:
         return False
     if selector.draft and draft_slug(str(spec.get("model") or "")) != draft_slug(selector.draft):
         return False
@@ -282,23 +266,25 @@ def select_curve(
     spec: Mapping[str, Any],
     golden_dir: Path = IDENTITY_DIR,
     verify: str | None = None,
-    engine: str | None = None,
 ) -> str:
     """The most specific curve whose ``select`` block matches, or ValueError.
 
-    ``verify`` and ``engine`` are None when unknown; an unknown value matches only curves that
-    do not select on it. Ties for the most specific match are an error.
+    ``verify`` is the run's verifier, None when unknown; an unknown verifier matches only
+    curves that do not select on it. Ties for the most specific match are an error.
     """
+    if verify == "block" and spec.get("draft_sample_method") == "greedy":
+        # Point-mass greedy drafts make block and standard verification equivalent.
+        verify = "standard"
     identities = load_identities(golden_dir).values()
-    matches = [i for i in identities if _selects(i.select, model_prefix, spec, verify, engine)]
+    matches = [i for i in identities if _selects(i.select, model_prefix, spec, verify)]
     if matches:
         best = max(i.select.specificity for i in matches)
         names = [i.name for i in matches if i.select.specificity == best]
         if len(names) == 1:
             return names[0]
-        method = normalize_method(model_prefix, str(spec.get("method", "")), engine)
+        method = normalize_method(model_prefix, str(spec.get("method", "")))
         raise ValueError(f"{model_prefix} {method} matches several golden curves: {names}")
-    method = normalize_method(model_prefix, str(spec.get("method", "")), engine)
+    method = normalize_method(model_prefix, str(spec.get("method", "")))
     near = [
         i.select
         for i in identities
@@ -309,7 +295,6 @@ def select_curve(
             ", ".join(
                 f"{key}={value}"
                 for key, value in (
-                    ("engine", s.engine),
                     ("draft", s.draft),
                     ("draft_family", s.draft_family),
                     ("draft_sample", s.draft_sample),
@@ -321,7 +306,7 @@ def select_curve(
             for s in near
         )
         raise ValueError(
-            f"No {model_prefix} {method} golden curve for engine {engine!r}, draft model "
+            f"No {model_prefix} {method} golden curve for draft model "
             f"{spec.get('model')!r}, draft sampling {spec.get('draft_sample_method')!r} and "
             f"verify {verify!r}; curves need {options}"
         )

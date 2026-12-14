@@ -47,8 +47,31 @@ TILERT_VARIABLES = ("TILERT_SIMULATE_ACC_LEN", "TILERT_SIMULATE_ACC_METHOD")
 KIMI_VLLM_PARSER_ARGS = ("enable-auto-tool-choice", "tool-call-parser", "reasoning-parser")
 
 
-def _env_truthy(env: Mapping[str, Any], key: str) -> bool:
-    return str(env.get(key, "")).strip().lower() in ("1", "true", "yes", "on")
+def _atom_flag_env(env: Mapping[str, Any], key: str) -> bool:
+    value = str(env.get(key, "")).strip().lower()
+    return bool(value) and value not in ("0", "false", "no", "off")
+
+
+def _atom_relaxed_mtp(env: Mapping[str, Any]) -> bool:
+    # ATOM only enables relaxed MTP for exact "1", and only applies it to all-greedy batches.
+    return str(env.get("ATOM_ENABLE_RELAXED_MTP", "")) == "1"
+
+
+def _sglang_env_bool(env: Mapping[str, Any], key: str) -> bool:
+    return str(env.get(key, "")).strip().lower() in ("1", "true", "yes", "y", "on")
+
+
+def _atom_model_tag(args: Mapping[str, Any]) -> str:
+    return " ".join(
+        str(args.get(key, "")) for key in ("served-model-name", "model", "draft-model")
+    ).lower()
+
+
+def _atom_lossless_armed(args: Mapping[str, Any], env: Mapping[str, Any], method: str) -> bool:
+    if method != "dspark" or not _atom_flag_env(env, "ATOM_SPEC_LOSSLESS_SAMPLING"):
+        return False
+    # ATOM's MiniMax-M3.1 DSpark draft never sets supports_lossless_draft.
+    return "minimax" not in _atom_model_tag(args)
 
 
 def _json_mapping(raw: Any) -> dict[str, Any]:
@@ -130,16 +153,19 @@ def spec_parameters(role: Mapping[str, Any], engine: str) -> dict[str, Any]:
         method = args.get("method")
         if not method:
             return {}
+        tokens = args.get("num-speculative-tokens", 1)
+        if isinstance(tokens, int) and not isinstance(tokens, bool) and tokens <= 0:
+            return {}
+        method_name = str(method).lower()
         spec: dict[str, Any] = {
-            "method": str(method).lower(),
-            "num_speculative_tokens": args.get("num-speculative-tokens", 1),
+            "method": method_name,
+            "num_speculative_tokens": tokens,
             "model": args.get("draft-model", ""),
+            # ATOM drafts greedily with exact match unless lossless DSpark sampling arms.
+            "draft_sample_method": (
+                "probabilistic" if _atom_lossless_armed(args, env, method_name) else "greedy"
+            ),
         }
-        if spec["method"] == "dspark":
-            # ATOM DSpark drafts greedily by default unless lossless sampling is enabled.
-            spec["draft_sample_method"] = (
-                "probabilistic" if _env_truthy(env, "ATOM_SPEC_LOSSLESS_SAMPLING") else "greedy"
-            )
         draft_kv = args.get("spec-decode-kv-cache-dtype") or _json_mapping(
             args.get("dspark-config")
         ).get("draft_kv_dtype")
@@ -155,8 +181,11 @@ def spec_parameters(role: Mapping[str, Any], engine: str) -> dict[str, Any]:
             raise ValueError("speculative-config must be a JSON object")
         result = dict(spec)
         scale = result.get("draft_temperature_scale")
-        if isinstance(scale, (int, float)) and not isinstance(scale, bool) and scale == 0:
-            result["draft_sample_method"] = "greedy"
+        if isinstance(scale, (int, float)) and not isinstance(scale, bool):
+            if scale == 0:
+                result["draft_sample_method"] = "greedy"
+            elif scale > 0 and scale != 1:
+                result.pop("draft_sample_method", None)
         return result
     if engine == "sglang":
         algorithms = {
@@ -192,7 +221,9 @@ def spec_parameters(role: Mapping[str, Any], engine: str) -> dict[str, Any]:
             }
         if algorithm == "dspark":
             result["draft_sample_method"] = (
-                "greedy" if _env_truthy(env, "SGLANG_DSPARK_USE_GREEDY_DRAFT") else "probabilistic"
+                "greedy"
+                if _sglang_env_bool(env, "SGLANG_DSPARK_USE_GREEDY_DRAFT")
+                else "probabilistic"
             )
         elif algorithm in ("eagle", "eagle3", "nextn") and (
             args.get("speculative-use-rejection-sampling") is True
@@ -220,9 +251,7 @@ def spec_parameters(role: Mapping[str, Any], engine: str) -> dict[str, Any]:
     }
 
 
-def verifier(role: Mapping[str, Any], engine: str) -> Fact:
-    """How a role verifies drafts. Block, relaxed and adaptive verification are opt-in, so an
-    unset flag means standard; a synthetic sampler becomes block on real runs."""
+def _raw_verifier(role: Mapping[str, Any], engine: str) -> Fact:
     args = role.get("args") or {}
     env = role.get("env") or {}
     if engine == "tokenspeed":
@@ -249,13 +278,31 @@ def verifier(role: Mapping[str, Any], engine: str) -> Fact:
             return Fact(str(method).lower(), "explicit")
         return Fact("standard", "documented")
     if engine == "atom":
-        if _env_truthy(env, "ATOM_ENABLE_RELAXED_MTP"):
-            return Fact("relaxed", "explicit")
-        if _env_truthy(env, "ATOM_SPEC_LOSSLESS_SAMPLING"):
-            # Lossless verification uses block or token-wise ratio depending on the draft class.
+        method = str(args.get("method", "")).lower()
+        if _atom_lossless_armed(args, env, method):
+            tag = _atom_model_tag(args)
+            if "kimi" in tag:
+                return Fact("standard", "documented")
+            if "dsv41" in tag or "deepseek-v4.1" in tag or "deepseek_v41" in tag:
+                return Fact("block", "documented")
             return Fact(None, "unknown")
+        if _atom_relaxed_mtp(env):
+            return Fact("relaxed", "explicit")
         return Fact("standard", "documented")
     return Fact(None, "unknown")
+
+
+def verifier(role: Mapping[str, Any], engine: str) -> Fact:
+    """How a role verifies drafts. Block, relaxed and adaptive verification are opt-in, so an
+    unset flag means standard; a synthetic sampler becomes block on real runs."""
+    fact = _raw_verifier(role, engine)
+    if (
+        fact.value == "block"
+        and spec_parameters(role, engine).get("draft_sample_method") == "greedy"
+    ):
+        # For point-mass greedy drafts, block verification is equivalent to standard.
+        return Fact("standard", "documented")
+    return fact
 
 
 def acceptance_length(
@@ -308,7 +355,6 @@ def _simulated_length(
         environment["THINKING_MODE"],
         golden_dir,
         verifier(generation, engine).value,
-        engine,
     )
     if engine == "tokenspeed":
         args = generation.get("args", {})
@@ -439,6 +485,8 @@ def build_overrides(
             else:
                 if key in args:
                     overrides += ["--unset", f"{prefix}.args.{key}"]
+                if is_adaptive(role, worker_engine):
+                    continue
                 if worker_spec.get("method") == "dflash":
                     # Only the triton sampler reads the DFlash2 draft distribution.
                     overrides += ["--set", f'{prefix}.args.sampling-backend="triton"']
