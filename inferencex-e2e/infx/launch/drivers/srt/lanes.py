@@ -81,6 +81,14 @@ SRT_LANES: dict[tuple[str, LaunchPath], SrtLane] = {
         write_eval_meta=True,
         time_limit="4:00:00",
     ),
+    ("h100-dsxe", LaunchPath.SRT_MULTI): SrtLane(
+        frameworks=any_of("vllm"),
+        mounts=(
+            LaneMount(Match(agentic=True), "hf-hub-cache", "/hf_hub_cache"),
+            LaneMount(Match(agentic=True), "aiperf-cache", "/aiperf_mmap_cache"),
+        ),
+        time_limit="4:00:00",
+    ),
     ("h200-dgxc", LaunchPath.SRT_MULTI): SrtLane(
         frameworks=any_of("dynamo-sglang", "dynamo-trt", "vllm"),
         time_limit="4:00:00",
