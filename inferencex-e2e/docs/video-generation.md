@@ -140,6 +140,9 @@ the pinned run against it, so a video row changed after the sweep fails on the P
 checked only by Merge Ingest. To clear a failure, remove and re-add the primary sweep
 label to sweep the current head, then `/use` the new run.
 
+Merge Ingest also requires the pinned attempt after downloading the bundles, so a bundle
+a re-run uploads after the merge is never published.
+
 After authorized reuse and merge, Merge Ingest uploads `video-publication-selection.json`
 as the `video-publication-selection` artifact. Its version 1 payload records
 `source_run_id`, `source_run_attempt`, `source_head_sha`, and for each deployment the

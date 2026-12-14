@@ -17,6 +17,7 @@ import git as gitpython
 import pytest
 import requests
 
+from infx import github
 from infx.workflows.merge_with_reuse import (
     changelog_path,
     canonicalize_changelog,
@@ -36,6 +37,34 @@ from infx.workflows.merge_with_reuse import (
     wait_for_check,
     wait_for_checks,
 )
+from infx.workflows.reuse import ReusePin, read_pin
+
+PIN = ReusePin(42, 2)
+
+
+@pytest.fixture(autouse=True)
+def github_api(monkeypatch):
+    """Answer GitHub REST paths from a dict in which PR #7's reuse request selects PIN."""
+    responses = {
+        "/issues/7/comments": [{
+            "created_at": "2026-05-13T00:00:00Z", "user": {"login": "maintainer"},
+            "body": "/use 42",
+        }],
+        "/collaborators/maintainer/permission": {"permission": "write", "role_name": "write"},
+        "/pulls/7": {"labels": []},
+        "/actions/runs/42": {
+            "id": 42, "event": "pull_request", "status": "completed", "conclusion": "success",
+            "path": ".github/workflows/run-sweep.yml", "head_sha": "abc123", "run_attempt": 2,
+        },
+        "/actions/runs/42/artifacts": [{"name": "results_bmk"}],
+    }
+
+    def respond(repo, path, token, *args, **kwargs):
+        return responses[path]
+
+    monkeypatch.setattr(github, "api", respond)
+    monkeypatch.setattr(github, "paginate", respond)
+    return responses
 
 
 
@@ -74,11 +103,14 @@ def make_mock_pull(
     return pull
 
 
-def make_mock_gh(pull: MagicMock | None = None) -> MagicMock:
-    """Build a mock Github client with a mock Repository."""
+def make_mock_gh(pull: MagicMock | None = None, squash_body: str = "* fix: a change") -> MagicMock:
+    """Build a mock Github client with a mock Repository and GitHub's default squash body."""
     gh = MagicMock()
     gh_repo = MagicMock()
     gh.get_repo.return_value = gh_repo
+    gh.requester.graphql_query.return_value = (
+        {}, {"data": {"repository": {"pullRequest": {"viewerMergeBodyText": squash_body}}}},
+    )
     if pull is not None:
         gh_repo.get_pull.return_value = pull
     return gh
@@ -227,12 +259,12 @@ class TestFindEligibleRun:
         ):
             mock_shas.return_value = {"abc123"}
             mock_runs.return_value = [
-                {"id": 42, "conclusion": "success", "head_sha": "abc123"},
+                {"id": 42, "conclusion": "success", "head_sha": "abc123", "run_attempt": 2},
             ]
             mock_artifacts.return_value = {"results_bmk", "run-stats"}
 
             result = find_eligible_run("owner/repo", 7, "feature", "token")
-            assert result == 42
+            assert result == ReusePin(42, 2)
 
     def test_returns_none_when_no_matching_artifacts(self):
         with (
@@ -292,11 +324,11 @@ class TestFindEligibleRun:
         ):
             mock_runs.return_value = [
                 {"id": 50, "conclusion": "success", "head_sha": "new_sha"},
-                {"id": 42, "conclusion": "success", "head_sha": "rebuilt_away"},
+                {"id": 42, "conclusion": "success", "head_sha": "rebuilt_away", "run_attempt": 2},
             ]
             mock_artifacts.return_value = {"results_bmk"}
             result = find_eligible_run("owner/repo", 7, "feature", "token", run_id=42)
-            assert result == 42
+            assert result == ReusePin(42, 2)
             mock_shas.assert_not_called()
 
     @pytest.mark.parametrize(
@@ -323,12 +355,12 @@ class TestFindEligibleRun:
         ):
             mock_shas.return_value = {"abc123"}
             mock_runs.return_value = [
-                {"id": 99, "conclusion": "success", "head_sha": "abc123"},
+                {"id": 99, "conclusion": "success", "head_sha": "abc123", "run_attempt": 1},
             ]
             mock_artifacts.return_value = {"bmk_agentic_example"}
 
             result = find_eligible_run("owner/repo", 7, "feature", "token")
-            assert result == 99
+            assert result == ReusePin(99, 1)
 
 
 
@@ -1014,7 +1046,7 @@ class TestMergePrCommentPosting:
         git_ops = make_mock_git_ops()
         git_ops.push.side_effect = StopIteration("stop at push")
         with (
-            patch("infx.workflows.merge_with_reuse.find_eligible_run", return_value=123),
+            patch("infx.workflows.merge_with_reuse.find_eligible_run", return_value=ReusePin(123, 1)),
             patch("infx.workflows.merge_with_reuse.canonicalize_changelog"),
             pytest.raises(StopIteration),
         ):
@@ -1027,7 +1059,7 @@ class TestMergePrCommentPosting:
         git_ops = make_mock_git_ops()
         git_ops.merge.return_value = 1
         git_ops.diff_name_only_unmerged.return_value = "README.md"
-        with patch("infx.workflows.merge_with_reuse.find_eligible_run", return_value=123):
+        with patch("infx.workflows.merge_with_reuse.find_eligible_run", return_value=ReusePin(123, 1)):
             result = merge_pr(7, repo="example/repo", _git_ops=git_ops, _gh=gh)
         assert result == 1
         pull.create_issue_comment.assert_not_called()
@@ -1067,7 +1099,8 @@ def merge_reused_run(comments, later=None, checks=0, **kwargs):
         return 0
 
     with (
-        patch(f"{helper}.find_eligible_run", return_value=RUN),
+        patch(f"{helper}.find_eligible_run", return_value=ReusePin(RUN, 1)),
+        patch(f"{helper}.requested_run", return_value={"id": RUN, "run_attempt": 1}),
         patch(f"{helper}.wait_for_check", return_value=0),
         patch(f"{helper}.wait_for_checks", side_effect=lambda *_: tick(checks)),
         patch(f"{helper}.canonicalize_changelog"),
@@ -1166,7 +1199,7 @@ class TestMergePrFullFlow:
         with (
             patch(
                 "infx.workflows.merge_with_reuse.find_eligible_run",
-                return_value=42,
+                return_value=PIN,
             ),
             patch(
                 "infx.workflows.merge_with_reuse.wait_for_check",
@@ -1207,7 +1240,7 @@ class TestMergePrFullFlow:
         with (
             patch(
                 "infx.workflows.merge_with_reuse.find_eligible_run",
-                return_value=42,
+                return_value=PIN,
             ),
             patch(
                 "infx.workflows.merge_with_reuse.wait_for_check",
@@ -1230,18 +1263,21 @@ class TestMergePrFullFlow:
         assert result == 1
 
     def test_merge_calls_squash_with_sha(self):
-        """Verify merge is called with merge_method=squash and sha pinned."""
+        """The squash keeps GitHub's default body, minus planted pins, and ends in the reuse pin."""
         sha = "a" * 40
         merge_sha = "b" * 40
         pull = make_mock_pull(head_sha=sha)
         pull.merge.return_value = SimpleNamespace(merged=True, sha=merge_sha, message="ok")
-        gh = make_mock_gh(pull)
+        gh = make_mock_gh(pull, squash_body=(
+            " Reuse-Run-Id: 99\n* fix: a change\rreuse-run-id: 98\n\n* docs: note\n\n"
+            "Co-authored-by: Dev <dev@example.com>"
+        ))
         git_ops = make_mock_git_ops(sha=sha)
 
         with (
             patch(
                 "infx.workflows.merge_with_reuse.find_eligible_run",
-                return_value=42,
+                return_value=PIN,
             ),
             patch(
                 "infx.workflows.merge_with_reuse.wait_for_check",
@@ -1262,7 +1298,57 @@ class TestMergePrFullFlow:
                 _gh=gh,
             )
         assert result == 0
-        pull.merge.assert_called_once_with(merge_method="squash", sha=sha)
+        pull.merge.assert_called_once()
+        merge = pull.merge.call_args.kwargs
+        assert (merge["merge_method"], merge["sha"]) == ("squash", sha)
+        assert merge["commit_message"] == (
+            "* fix: a change\n\n* docs: note\n\nCo-authored-by: Dev <dev@example.com>\n"
+            f"Reuse-Run-Id: 42\nReuse-Run-Attempt: 2\nReuse-Head-Sha: {sha}"
+        )
+        assert read_pin(f"Title (#7)\n\n{merge['commit_message']}", sha) == PIN
+
+    @pytest.mark.parametrize("change", [
+        {"/actions/runs/42": {"run_attempt": 3}},
+        {"/issues/7/comments": {"body": "/use 43"}, "/actions/runs/43": {"id": 43}},
+    ], ids=["rerun", "another-run-requested"])
+    def test_reuse_source_changed_during_checks_exits_before_merge(self, github_api, change):
+        sha = "a" * 40
+        pull = make_mock_pull(head_sha=sha)
+        gh = make_mock_gh(pull)
+        git_ops = make_mock_git_ops(sha=sha)
+        github_api["/actions/runs/43/artifacts"] = github_api["/actions/runs/42/artifacts"]
+        github_api["/actions/runs/43"] = github_api["/actions/runs/42"]
+        for path, fields in change.items():
+            current = github_api[path]
+            github_api[path] = [{**current[0], **fields}] if isinstance(current, list) else {
+                **current, **fields,
+            }
+
+        with (
+            patch(
+                "infx.workflows.merge_with_reuse.find_eligible_run",
+                return_value=PIN,
+            ),
+            patch(
+                "infx.workflows.merge_with_reuse.wait_for_check",
+                return_value=0,
+            ),
+            patch(
+                "infx.workflows.merge_with_reuse.wait_for_checks",
+                return_value=0,
+            ),
+            patch("infx.workflows.merge_with_reuse.canonicalize_changelog"),
+        ):
+            result = merge_pr(
+                7,
+                repo="example/repo",
+                head_lag_retries=0,
+                head_lag_delay=0,
+                _git_ops=git_ops,
+                _gh=gh,
+            )
+        assert result == 1
+        pull.merge.assert_not_called()
 
     @pytest.mark.parametrize("failing", ["check-changelog", "video-reuse-check"])
     def test_named_check_failure_exits_before_merge(self, failing):
@@ -1274,7 +1360,7 @@ class TestMergePrFullFlow:
         with (
             patch(
                 "infx.workflows.merge_with_reuse.find_eligible_run",
-                return_value=42,
+                return_value=PIN,
             ),
             patch(
                 "infx.workflows.merge_with_reuse.wait_for_check",
@@ -1315,7 +1401,7 @@ class TestMergePrFullFlow:
         with (
             patch(
                 "infx.workflows.merge_with_reuse.find_eligible_run",
-                return_value=42,
+                return_value=PIN,
             ),
             patch(
                 "infx.workflows.merge_with_reuse.wait_for_check",
@@ -1357,7 +1443,7 @@ class TestMergePrFullFlow:
         with (
             patch(
                 "infx.workflows.merge_with_reuse.find_eligible_run",
-                return_value=42,
+                return_value=PIN,
             ),
             patch("infx.workflows.merge_with_reuse.canonicalize_changelog"),
         ):
@@ -1394,7 +1480,7 @@ class TestMergePrFullFlow:
         with (
             patch(
                 "infx.workflows.merge_with_reuse.find_eligible_run",
-                return_value=42,
+                return_value=PIN,
             ),
             patch(
                 "infx.workflows.merge_with_reuse.wait_for_check",
@@ -1429,7 +1515,7 @@ class TestMergePrFullFlow:
         with (
             patch(
                 "infx.workflows.merge_with_reuse.find_eligible_run",
-                return_value=42,
+                return_value=PIN,
             ),
             patch(
                 "infx.workflows.merge_with_reuse.wait_for_check",
@@ -1491,7 +1577,7 @@ class TestTokenNeverLeaks:
         with (
             patch(
                 "infx.workflows.merge_with_reuse.find_eligible_run",
-                return_value=42,
+                return_value=PIN,
             ),
             patch(
                 "infx.workflows.merge_with_reuse.wait_for_check",
@@ -1814,7 +1900,7 @@ def test_merge_from_nested_directory_survives_historical_checkout(
     monkeypatch.setenv("GH_TOKEN", "fixture-token")
     monkeypatch.setattr(merger, "pr_commit_shas", lambda *_: {legacy_sha})
     monkeypatch.setattr(merger, "completed_pr_runs", lambda *_: [{
-        "id": 42, "conclusion": "success", "head_sha": legacy_sha,
+        "id": 42, "conclusion": "success", "head_sha": legacy_sha, "run_attempt": 2,
     }])
     monkeypatch.setattr(merger, "artifact_names", lambda *_: {"results_bmk"})
     git_ops = GitOps(repo)
@@ -1840,6 +1926,9 @@ def test_merge_from_nested_directory_survives_historical_checkout(
         assert origin.git.show("legacy-pr:inferencex-e2e/perf-changelog.yaml") == (
             base + contribution.replace("XXX", "https://github.com/SemiAnalysisAI/InferenceX/pull/7")
         ).rstrip("\n")
+        pushed_head = origin.commit("refs/heads/legacy-pr").hexsha
+        message = pull.merge.call_args.kwargs["commit_message"]
+        assert read_pin(f"Title (#7)\n\n{message}", pushed_head) == PIN
     else:
         with pytest.raises(RuntimeError, match="controlled fetch failure"):
             merge_pr(7, _git_ops=git_ops, _gh=gh)

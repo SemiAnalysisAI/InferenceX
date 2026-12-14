@@ -3,7 +3,9 @@
 Merge ``origin/main`` into the PR branch (a ``perf-changelog.yaml`` conflict is
 resolved by keeping main's entries and re-appending the PR's with the canonical
 PR URL), post ``/use <run_id>``, push a sync commit so the reuse gate sees
-the authorization on the new head, then squash-merge with admin bypass.
+the authorization on the new head, then squash-merge with admin bypass. The squash
+commit message pins the run, its attempt and the merged head; Merge Ingest publishes
+only that pin.
 
 From the repository root::
 
@@ -39,6 +41,7 @@ from .prepare_perf_changelog_merge import (
     canonicalize_appended_links,
     resolve_conflict_bytes,
 )
+from .reuse import ReusePin, pin_message, requested_run
 from .stage_results_callback import STATUS_MARKER
 from .sweep_runs import (
     FULL_SWEEP_LABELS,
@@ -350,13 +353,14 @@ def find_eligible_run(
     head_branch: str,
     token: str,
     run_id: int | None = None,
-) -> int | None:
+) -> ReusePin | None:
     """Find a successful run-sweep.yml run with reusable artifacts on a PR commit.
 
     With *run_id*, only that run is considered, and it may sit on a commit no
     longer in the PR (for example after a force-pushed rebuild): it must still
     be a successful run-sweep.yml run of this PR's branch with reusable
-    artifacts. Returns the run ID, or None if no eligible run exists.
+    artifacts. Returns the run at its current attempt, or None if no eligible
+    run exists.
     """
     pr_shas: set[str] = set()
     if run_id is None:
@@ -375,8 +379,24 @@ def find_eligible_run(
             continue
         names = artifact_names(repo, int(run["id"]), token)
         if has_reusable_result_artifacts(names):
-            return int(run["id"])
+            return ReusePin.of(run)
     return None
+
+
+def default_squash_body(gh: Github, repo: str, pr: int) -> str:
+    """Return the body GitHub writes by default when squash-merging ``pr``.
+
+    Under the repository's ``COMMIT_MESSAGES`` default it holds the PR's commit messages and
+    ``Co-authored-by`` trailers, which a ``commit_message`` passed to the merge would replace.
+    """
+    owner, name = repo.split("/", 1)
+    _, data = gh.requester.graphql_query(
+        "query($owner: String!, $name: String!, $number: Int!) {"
+        " repository(owner: $owner, name: $name) {"
+        " pullRequest(number: $number) { viewerMergeBodyText(mergeType: SQUASH) } } }",
+        {"owner": owner, "name": name, "number": pr},
+    )
+    return str(data["data"]["repository"]["pullRequest"]["viewerMergeBodyText"])
 
 
 def _check_run_recency(cr: object) -> tuple:
@@ -729,8 +749,8 @@ def _merge_pr_inner(
             f"PR #{pr} uses {', '.join(incompatible)}, which is not eligible for artifact reuse"
         )
 
-    eligible_run = find_eligible_run(repo, pr, head_branch, token, run_id=run_id)
-    if eligible_run is None:
+    pin = find_eligible_run(repo, pr, head_branch, token, run_id=run_id)
+    if pin is None:
         if run_id is not None:
             return die(
                 f"Run {run_id} is not a successful run-sweep.yml run of PR #{pr}'s branch "
@@ -740,8 +760,8 @@ def _merge_pr_inner(
 
     staged = None
     if not skip_staging_check:
-        staged, comment_url, _ = staging_status(pull, eligible_run)
-        if report_staging(staged, comment_url, eligible_run, pr):
+        staged, comment_url, _ = staging_status(pull, pin.run_id)
+        if report_staging(staged, comment_url, pin.run_id, pr):
             return 1
 
     state.local_branch = f"pr-{pr}-reuse-{os.getpid()}"
@@ -789,8 +809,8 @@ def _merge_pr_inner(
 
     post_merge = git_ops.rev_parse()
 
-    log(f"Posting /use {eligible_run} on PR #{pr}")
-    use_comment = pull.create_issue_comment(f"/use {eligible_run}")
+    log(f"Posting /use {pin.run_id} on PR #{pr}")
+    use_comment = pull.create_issue_comment(f"/use {pin.run_id}")
     staging_deadline = time.monotonic() + staging_timeout
     ok("Comment posted")
 
@@ -818,9 +838,9 @@ def _merge_pr_inner(
     # /use started a staging of this run. Unless the run already staged cleanly, its result is
     # the first that can reject this run's data, so the merge waits for it.
     if not skip_staging_check and staged != "succeeded":
-        result = wait_for_staging(pull, eligible_run, use_comment.created_at, staging_deadline)
+        result = wait_for_staging(pull, pin.run_id, use_comment.created_at, staging_deadline)
         rerun = " The PR branch already has the sync commit, so rerun this helper after the fix."
-        if result and report_staging(*result, eligible_run, pr, rerun):
+        if result and report_staging(*result, pin.run_id, pr, rerun):
             return 1
 
     pull.update()
@@ -828,9 +848,25 @@ def _merge_pr_inner(
     if current_head != post_merge:
         return die(f"PR head changed to {current_head[:8]}; expected {post_merge[:8]}")
 
-    log(f"Squash-merging PR #{pr} into main")
+    # The reuse gate resolved this same request between the sync push and here. An unchanged
+    # run and attempt at both ends means the gate checked the pin the commit records.
     try:
-        merge_status = pull.merge(merge_method="squash", sha=post_merge)
+        requested = requested_run(repo, pr, token)
+    except RuntimeError as exc:
+        return die(f"PR #{pr} reuse request no longer validates: {exc}")
+    if requested is None or ReusePin.of(requested) != pin:
+        return die(
+            f"PR #{pr} reuse request no longer selects run {pin.run_id} attempt "
+            f"{pin.run_attempt}; its checks did not validate the run this merge would pin"
+        )
+
+    log(f"Squash-merging PR #{pr} into main, pinning run {pin.run_id} attempt {pin.run_attempt}")
+    try:
+        merge_status = pull.merge(
+            merge_method="squash",
+            sha=post_merge,
+            commit_message=pin_message(default_squash_body(gh, repo, pr), pin, post_merge),
+        )
     except GithubException as exc:
         api_message = (
             exc.data.get("message", str(exc.status))
@@ -845,7 +881,7 @@ def _merge_pr_inner(
     merge_sha = merge_status.sha
     ok(
         f"PR #{pr} merged as {merge_sha[:8]} -- "
-        f"the push-to-main run will reuse the prior successful sweep."
+        f"the push-to-main run will reuse run {pin.run_id} attempt {pin.run_attempt}."
     )
     return 0
 
