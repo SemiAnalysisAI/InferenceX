@@ -1359,6 +1359,33 @@ dsv41flash-fp4-mi355x-sglang-agentic-dspark:
       - { gpus-per-worker: 2, tp: 2, ep: 1, dp-attn: true, kv-offloading: none, spec-decoding: mtp, conc-list: [32, 64], srt-recipe: agentic.yaml }
       - { gpus-per-worker: 2, tp: 2, ep: 2, dp-attn: true, kv-offloading: dram, kv-offload-backend: { name: hicache }, spec-decoding: mtp, conc-list: [128, 256], srt-recipe: agentic.yaml }
 
+# DeepSeek-V4.1-Flash FP4 AgentX on one MI355X node: stock SGLang prefill/decode disaggregation behind
+# the Infera router. Workers start through infera.engine.sglang and register in etcd; the router routes
+# kv-aware with prefill session affinity and decode input demand. Two TP2 / EP2 DP-attention prefills
+# with HiCache, one TP4 / EP4 DP-attention decode, DSpark on both roles, KV over Mooncake.
+dsv41flash-fp4-mi355x-sglang-agentic-dspark-disagg-infera034:
+  image: lmsysorg/sglang-rocm:v0.5.23-rocm10-mi35x-20261111@sha256:190c60d49255f084121606f63728265c27dfd98acbfa3eb4996928c128b57a1c
+  model: deepseek-ai/DeepSeek-V4.1-Flash
+  model-prefix: dsv41flash
+  runner: cluster:mi355x-amds
+  precision: fp4
+  framework: sglang
+  kv-p2p-transfer: mooncake
+  router: { name: infera-router, version: "0.3.4" }
+  multinode: true
+  disagg: true
+  srt-recipe-dir: dsv41flash/infera-sglang/mi355x-fp4/agentx
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - spec-decoding: mtp
+        conc-list: [768, 896, 1024]
+        kv-offloading: dram
+        kv-offload-backend: { name: hicache }
+        srt-recipe: disagg-2p1d-hicache-infera034.yaml
+        prefill: { num-worker: 2, gpus-per-worker: 2, tp: 2, ep: 2, dp-attn: true }
+        decode: { num-worker: 1, gpus-per-worker: 4, tp: 4, ep: 4, dp-attn: true }
+
 musespark-fp4-mi355x-sglang-agentic-dflash:
   image: lmsysorg/sglang-rocm:v1.0.0-rocm10-mi35x-20261205@sha256:84cb806da54e742298045c262374d9f55c2d09f2c3d27dde13f9cba18a90b5fb
   model: amd/Muse-Spark-Open-816B-A42B-Quark-MXFP4
