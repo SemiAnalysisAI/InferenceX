@@ -14445,11 +14445,11 @@
     - "Prefill: N DEP2 workers, one vLLM server per DP rank (data-parallel-external-lb), AITER MoE, amd_kernels off, 32768 batched tokens, Engram on host, and a SimpleCPUOffloadConnector host KV tier (eager with LRU eviction: 150 GB per rank). Decode: one DEP8 worker with aiter_mega_moe, amd_kernels on, the S49 static expert placement shipped with vllm-project/vllm#72383 (--enable-eplb with initial_placement expert_plan_S49.npz and rebalance off), Engram embedding_across_dp, MoRI all2all, max-num-seqs 72 with one CUDA graph per request count."
     - "Points: 2xDEP2 + DEP8 (12 GPUs) at concurrency 512 and 768; 3xDEP2 + DEP8 (14 GPUs) at 1024 and 1280. FP8 E4M3 KV over MooncakeConnector (RDMA); DSpark with 5 draft tokens at the golden AL."
     - "No engine patches. The AgentX warm-up grace is 3600 s: its primers rebuild every lane's ~130K-token prefix from cold caches, which comes close to the 1800 s AgentX default at the highest concurrencies. The srt-slurm submodule pin includes NVIDIA/srt-slurm#678 (bfa81cb8a: per-rank vLLM prefill servers behind ATOMesh, setup script in the router container), so no srt-slurm patch is needed."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5383
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5603
 
 - config-keys:
     - dsv41flash-fp4-mi355x-vllm-agentic-dspark-umbp
   description:
     - "Retire (as in #5416) the MI355X vLLM DeepSeek-V4.1-Flash DP2 points (DP2 c128, DP2 UMBP c256/c384) and remove their recipe overrides. They are off the throughput-interactivity Pareto frontier: DEP8 c512 and c1024 reach more throughput per GPU at higher interactivity."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5383
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5603
   retired: true
