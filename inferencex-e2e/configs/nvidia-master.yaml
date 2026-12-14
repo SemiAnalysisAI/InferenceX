@@ -8121,7 +8121,7 @@ musespark-fp4-h100-sglang-agentic-dflash:
       - { gpus-per-worker: 8, tp: 8, ep: 8, kv-offloading: dram, kv-offload-backend: { name: hicache }, spec-decoding: draft_model, conc-list: [1, 2, 4, 8], srt-recipe: agentic.yaml }
 
 glm5.3flash-fp8-h100-sglang-agentic-mtp:
-  image: lmsysorg/sglang:nightly-dev-cu13-20261210-3079fec2@sha256:ac1d812d2a2d39b82344a196f9cdf6bd2502f4a9d0efd641eab59ef50e085709
+  image: lmsysorg/sglang:nightly-dev-cu13-20261214-42783e2d@sha256:984d5cb098216c522aba2462c3e4becf8f3e2cc8d96cce6ac4b85924fa4a5354
   model: zai-org/GLM-5.3-Flash
   model-prefix: glm5.3flash
   runner: cluster:h100-dsxe
