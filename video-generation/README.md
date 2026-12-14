@@ -3,28 +3,30 @@
 **English** | [中文](README_zh.md)
 
 This package is the client and server side of the `video-generation` benchmark
-scenario: MiniMax-H3 or Wan2.2-T2V-A14B served by one diffusion engine on one node,
-the selected frozen YAML workload sent one request at a time, each generated clip
-decoded and validated, and every cell's
-measured window published to srt-slurm's native GPU power telemetry.
+scenario. In each job:
 
-InferenceX owns scheduling and results. `inferencex-e2e/configs/nvidia-master.yaml`
-and `amd-master.yaml` declare the deployments (`h3-bf16-<sku>-<engine>-video`), `infx.matrix` plans
-them from `perf-changelog.yaml`, `run-sweep.yml` runs the `video` bucket through
-`benchmark-tmpl.yml`, and `python -m infx.launch run` takes the `srt-video` path:
-the SKU recipe under `benchmarks/single_node/srt-slurm-recipes/<model>/` starts the
-engine through `python3 -m infx.bench video serve` as a generic service and runs
-`python3 -m infx.bench video client` as `benchmark.type: custom`. This directory
-is mounted into the job as `/video-package`. Each `*-video` entry in the master
-configs names its spec and set. See
-[native video delivery](../inferencex-e2e/docs/video-generation.md) for
-artifact identity, reuse validation and post-merge publication.
+- one diffusion engine serves the model (MiniMax-H3 or Wan2.2) on one node;
+- the selected frozen YAML workload is sent at each concurrency in the deployment's
+  `conc-list` (C1 in every current deployment);
+- each generated clip is decoded and validated;
+- every cell's measured window is published to srt-slurm's native GPU power telemetry.
 
-## VideoGenX Standard
+This directory is mounted into the job as `/video-package`. See
+[native video delivery](../inferencex-e2e/docs/video-generation.md) for artifact
+identity, reuse validation and post-merge publication.
 
-[`STANDARD.md`](STANDARD.md) holds the rules a result must meet to count toward
-VideoGenX v0.1, the BF16 and FP8 precision tiers, and what the code on `main` checks today.
-[`SUBMITTING.md`](SUBMITTING.md) walks through adding or changing a deployment.
+## Scheduling
+
+InferenceX owns scheduling and results:
+
+1. `inferencex-e2e/configs/nvidia-master.yaml` and `amd-master.yaml` declare the
+   deployments (`<model>-<precision>-<sku>-<engine>-video`).
+2. `infx.matrix` plans them from `perf-changelog.yaml`.
+3. `run-sweep.yml` runs the `video` bucket through `benchmark-tmpl.yml`.
+4. `python -m infx.launch run` takes the `srt-video` path.
+5. The SKU recipe under `benchmarks/single_node/srt-slurm-recipes/h3/` or `wan22/`
+   starts the engine through `python3 -m infx.bench video serve` as a generic service.
+6. The recipe runs `python3 -m infx.bench video client` as `benchmark.type: custom`.
 
 ## Entry points
 

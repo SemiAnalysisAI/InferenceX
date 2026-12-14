@@ -1,6 +1,6 @@
 # VideoGenX Standard v0.1
 
-Scope, owned by `@edwingao28`:
+Scope:
 
 - Models: MiniMax-H3 ([`specs/h3-v2.yaml`](specs/h3-v2.yaml) set `release-v2`) and
   Wan2.2-T2V-A14B ([`specs/wan22-v2.yaml`](specs/wan22-v2.yaml) set `release-v1`),
@@ -20,21 +20,21 @@ method, whose PR adds it to the [precision table](#precision-tiers).
 A result counts toward VideoGenX v0.1 only when it meets every rule below. Rule 12
 defines the latency metric; every other rule blocks a result that breaks it.
 
-| # | Rule | Why | Owner |
-| --- | --- | --- | --- |
-| 1 | Every measured deployment runs a released set, `release-v<N>`, of its model's spec in [`specs/`](specs/), and a released set never changes: a prompt, seed or run-count change adds the next `release-v<N>` to the same file, and a change to its `model`, `generation` or `fairness` block, such as denoising steps or resolution, adds a new spec file starting at `release-v1`. | Deployments with the same plan hash ran the same work. | `@functionstackx` |
-| 2 | The image is pinned by SHA256 digest, the engine by its 40-character commit (`VIDEO_RUNTIME_REVISION`) and the model by revision. | Anyone can rerun the exact point. | `@edwingao28` |
-| 3 | Each deployment is one node at one GPU count and names a `video/agg-<layout>.yaml` recipe whose `<layout>` states the GPU split; a degree without a number, as in `agg-ulysses.yaml`, takes the row's GPU count. | Each layout qualifies on its own sweep. | `@edwingao28` |
-| 4 | Concurrency 1. | Rule 11's zero failure tolerance and fixed sample count assume one request at a time. | `@edwingao28` |
-| 5 | Every engine encodes with libx264 `ultrafast`, CRF 18 and yuv420p; H3 adds AAC audio at 32 kHz stereo. | Encoding time is inside the measured latency. | `@functionstackx` |
-| 6 | No work is reused across requests: the prompt-embedding (conditioning) cache is off. | Each request's latency covers its full work. | `@functionstackx` |
-| 7 | Every result declares one [precision tier](#precision-tiers), BF16 or FP8, in its row's `precision`; its engine flags match that tier, nothing outside the tier's list changes what is computed, and tiers are never merged into one curve. | FP8 changes the output and v0.1 has no score comparing an FP8 clip with its BF16 twin, so FP8 is shown beside BF16, never ranked against it; any other lossy speedup would need that score too. | `@functionstackx` |
-| 8 | A row may use only the engine settings and optimizations a registry lists as reviewed; anything outside it is refused. | A new technique cannot enter either tier unreviewed. | `@SemiAnalysisAI/core` |
-| 9 | All configuration lives in the recipe and the master config row: no launcher or client change, no cache patching, no launch flags outside the recipe, no secrets in settings. | The recipe fingerprint describes the whole deployment. | `@edwingao28` |
-| 10 | Every clip passes the technical checks: full decode; H.264 yuv420p video at a stable resolution; matching frame count, fps within 0.1% and even frame spacing; duration within one frame; a picture that is not blank; frames that change where the prompt needs motion; and for H3, AAC 32 kHz stereo audio with continuous timestamps, above −80 dBFS where the prompt needs sound. | A clip that fails cannot count toward speed. | `@functionstackx` |
-| 11 | A deployment qualifies only when its warmup clip is valid, all 20 measured clips are valid and its native power is valid. | The median is taken over the complete population. | `@functionstackx` |
-| 12 | Latency per clip is `submit_to_media_seconds`, from submit until the finished MP4 is downloaded, including encoding and polling; charts use its median over the valid measured clips, without the warmup. | One definition for every engine. | `@functionstackx` |
-| 13 | The qualifying run is a full regular sweep from any PR, selected by a maintainer with `/use <run_id>`, whose video rows carry the merged commit's recipe fingerprints and whose `validate-video-results` job passed; merging publishes that run without rerunning anything on `main`. | The published number is the reviewed number. | `@SemiAnalysisAI/core` |
+| # | Rule | Why |
+| --- | --- | --- |
+| 1 | Every measured deployment runs a released set, `release-v<N>`, of its model's spec in [`specs/`](specs/), and a released set never changes: a prompt, seed or run-count change adds the next `release-v<N>` to the same file, and a change to its `model`, `generation` or `fairness` block, such as denoising steps or resolution, adds a new spec file starting at `release-v1`. | Deployments with the same plan hash ran the same work. |
+| 2 | The image is pinned by SHA256 digest, the engine by its 40-character commit (`VIDEO_RUNTIME_REVISION`) and the model by revision. | Anyone can rerun the exact point. |
+| 3 | Each deployment is one node at one GPU count and names a `video/agg-<layout>.yaml` recipe whose `<layout>` states the GPU split; a degree without a number, as in `agg-ulysses.yaml`, takes the row's GPU count. | Each layout qualifies on its own sweep. |
+| 4 | Concurrency 1. | Rule 11's zero failure tolerance and fixed sample count assume one request at a time. |
+| 5 | Every engine encodes with libx264 `ultrafast`, CRF 18 and yuv420p; H3 adds AAC audio at 32 kHz stereo. | Encoding time is inside the measured latency. |
+| 6 | No work is reused across requests: the prompt-embedding (conditioning) cache is off. | Each request's latency covers its full work. |
+| 7 | Every result declares one [precision tier](#precision-tiers), BF16 or FP8, in its row's `precision`; its engine flags match that tier, nothing outside the tier's list changes what is computed, and tiers are never merged into one curve. | FP8 changes the output and v0.1 has no score comparing an FP8 clip with its BF16 twin, so FP8 is shown beside BF16, never ranked against it; any other lossy speedup would need that score too. |
+| 8 | A row may use only the engine settings and optimizations a registry lists as reviewed; anything outside it is refused. | A new technique cannot enter either tier unreviewed. |
+| 9 | All configuration lives in the recipe and the master config row: no launcher or client change, no cache patching, no launch flags outside the recipe, no secrets in settings. | The recipe fingerprint describes the whole deployment. |
+| 10 | Every clip passes the technical checks: full decode; H.264 yuv420p video at a stable resolution; matching frame count, fps within 0.1% and even frame spacing; duration within one frame; a picture that is not blank; frames that change where the prompt needs motion; and for H3, AAC 32 kHz stereo audio with continuous timestamps, above −80 dBFS where the prompt needs sound. | A clip that fails cannot count toward speed. |
+| 11 | A deployment qualifies only when its warmup clip is valid, all 20 measured clips are valid and its native power is valid. | The median is taken over the complete population. |
+| 12 | Latency per clip is `submit_to_media_seconds`, from submit until the finished MP4 is downloaded, including encoding and polling; charts use its median over the valid measured clips, without the warmup. | One definition for every engine. |
+| 13 | The qualifying run is a full regular sweep from any PR, selected by a maintainer with `/use <run_id>`, whose video rows carry the merged commit's recipe fingerprints and whose `validate-video-results` job passed; merging publishes that run without rerunning anything on `main`. | The published number is the reviewed number. |
 
 ## Precision tiers
 
@@ -89,11 +89,11 @@ These values are recorded with each result and never block it.
 
 These do not gate a single result. They are what v0.1 delivers as a project.
 
-| Deliverable | What it requires | Why | Owner |
-| --- | --- | --- | --- |
-| VLM judge calibration | A VLM judge is calibrated offline against human-rated clips; v0.1 requires only the calibration report. The judge never blocks publication, and the dashboard does not change in v0.1. | The technical checks cannot tell whether a clip shows its prompt. | `@edwingao28` |
-| Engine coverage | SGLang, vLLM-Omni and Sol-Engine all run under these rules. | Every engine in scope is measured the same way. | `@edwingao28` |
-| Workload size | Each workload states its size per clip: latent tokens, DiT forward passes (denoising steps × guidance branches) and estimated DiT FLOPs. The size describes the workload and never ranks results; results from different workloads are never merged into one curve. | Video seconds do not measure work: H3 and Wan2.2 clips are both about 5 s long, yet Wan2.2 at 1280x720 needs about 3× H3's estimated DiT compute per clip. | `@edwingao28` |
+| Deliverable | What it requires | Why |
+| --- | --- | --- |
+| VLM judge calibration | A VLM judge is calibrated offline against human-rated clips; v0.1 requires only the calibration report. The judge never blocks publication, and the dashboard does not change in v0.1. | The technical checks cannot tell whether a clip shows its prompt. |
+| Engine coverage | SGLang, vLLM-Omni and Sol-Engine all run under these rules. | Every engine in scope is measured the same way. |
+| Workload size | Each workload states its size per clip: latent tokens, DiT forward passes (denoising steps × guidance branches) and estimated DiT FLOPs. The size describes the workload and never ranks results; results from different workloads are never merged into one curve. | Video seconds do not measure work: H3 and Wan2.2 clips are both about 5 s long, yet Wan2.2 at 1280x720 needs about 3× H3's estimated DiT compute per clip. |
 
 ## Trust boundary
 
