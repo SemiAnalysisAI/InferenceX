@@ -161,7 +161,7 @@ index 00000000..4e8287eb
 +            logger.exception("NVSwitch samples close failed")
 +        self._handle = None
 diff --git a/src/srtctl/core/power/parser.py b/src/srtctl/core/power/parser.py
-index ab407eee..0e82167f 100644
+index ab407eee..78ca0949 100644
 --- a/src/srtctl/core/power/parser.py
 +++ b/src/srtctl/core/power/parser.py
 @@ -19,7 +19,7 @@ from dataclasses import dataclass
@@ -227,7 +227,7 @@ index ab407eee..0e82167f 100644
              spec = utilization_by_metric.get(sample.name)
              if spec is None:
                  continue
-@@ -107,7 +131,34 @@ def parse_power_scrape(text: str, mapping: PowerMetricMapping = DCGM_POWER_MAPPI
+@@ -107,7 +131,41 @@ def parse_power_scrape(text: str, mapping: PowerMetricMapping = DCGM_POWER_MAPPI
          readings.append(
              PowerReading(gpu_index=gpu_index, gpu_uuid=gpu_uuid, power_w=power_w, temperature_c=temperature, **extras)
          )
@@ -248,9 +248,16 @@ index ab407eee..0e82167f 100644
 +
 +    dcgm-exporter before 4.8.4 labels every switch entity ``nvswitch0``; the
 +    n-th repeat of a label becomes ``<label>#<n>``, in the same order for every rail.
++    The exporter skips a rail it has no value for, so a label whose rails repeat a
++    different number of times cannot be aligned and yields no reading.
 +    """
++    counts: dict[str, set[int]] = {}
++    for (label, _), values in rails.items():
++        counts.setdefault(label, set()).add(len(values))
 +    by_switch: dict[str, list[tuple[str, float]]] = {}
 +    for (label, column), values in rails.items():
++        if len(counts[label]) > 1:
++            continue
 +        for occurrence, watts in enumerate(values):
 +            if watts is not None:
 +                switch = f"{label}#{occurrence}" if occurrence else label
@@ -264,7 +271,7 @@ index ab407eee..0e82167f 100644
  
  def _collect_power(
 diff --git a/src/srtctl/core/power/session.py b/src/srtctl/core/power/session.py
-index d3428e52..bd796340 100644
+index d3428e52..92d34fe1 100644
 --- a/src/srtctl/core/power/session.py
 +++ b/src/srtctl/core/power/session.py
 @@ -17,7 +17,7 @@ import queue
@@ -300,15 +307,30 @@ index d3428e52..bd796340 100644
  
  
  class PowerTelemetrySession:
-@@ -139,6 +142,7 @@ class PowerTelemetrySession:
+@@ -139,6 +142,9 @@ class PowerTelemetrySession:
          self._ready_at_monotonic: float | None = None
          self._thread: threading.Thread | None = None
          self._writer: SampleWriter | None = None
 +        self._switch_writer: SwitchSampleWriter | None = None
++        # Most switches each host has reported: a scrape with fewer skipped a rail.
++        self._switch_counts: dict[str, int] = {}
          self._diagnostics: ScrapeDiagnostics | None = None
          self._exporters: list[ManagedProcess] = []
  
-@@ -200,6 +204,7 @@ class PowerTelemetrySession:
+@@ -196,10 +202,20 @@ class PowerTelemetrySession:
+     def artifact_mutation_disabled(self) -> bool:
+         return self._mutation_disabled
+ 
++    def _aligned_switch_rows(self, result: _EndpointResult) -> list[SwitchSampleRow]:
++        """The endpoint's switch rows, or none when the scrape reports fewer switches than
++        before: rows named by scrape order would then shift onto the wrong switch."""
++        count = len(result.switch_rows)
++        if count < self._switch_counts.get(result.hostname, 0):
++            return []
++        self._switch_counts[result.hostname] = count
++        return result.switch_rows
++
+     def initialize(self) -> None:
          """Create the exact CSV header and the ``starting`` manifest."""
          self.windows_dir.mkdir(parents=True, exist_ok=True)
          self._writer = SampleWriter(self.samples_path)
@@ -316,16 +338,16 @@ index d3428e52..bd796340 100644
          self._diagnostics = ScrapeDiagnostics(self.power_dir / "scrape-timings.jsonl")
          self._write_manifest()
  
-@@ -361,6 +366,8 @@ class PowerTelemetrySession:
+@@ -361,6 +377,8 @@ class PowerTelemetrySession:
                      write_error = type(exc).__name__
                      raise
                  written = True
 +                if self._switch_writer is not None:
-+                    self._switch_writer.append(row for result in results for row in result.switch_rows)
++                    self._switch_writer.append(row for result in results for row in self._aligned_switch_rows(result))
                  observed_keys = {(row.hostname, row.gpu_index) for row in rows}
                  if (
                      self._expected_device_keys
-@@ -445,9 +452,25 @@ class PowerTelemetrySession:
+@@ -445,9 +463,25 @@ class PowerTelemetrySession:
              if endpoint.hostname not in self._worker_hosts
              or (endpoint.hostname, reading.gpu_index) in self._expected_device_keys
          ]
@@ -351,7 +373,7 @@ index d3428e52..bd796340 100644
              reason_codes=list(scrape.reason_codes) if scrape is not None else reasons,
              duration_seconds=settled_monotonic - started_monotonic if body is not None else None,
              started_monotonic=started_monotonic,
-@@ -530,6 +553,8 @@ class PowerTelemetrySession:
+@@ -530,6 +564,8 @@ class PowerTelemetrySession:
              self._mutation_disabled = True
              if self._writer is not None:
                  self._writer.close()
