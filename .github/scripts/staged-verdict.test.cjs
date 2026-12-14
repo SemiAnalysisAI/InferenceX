@@ -1,0 +1,99 @@
+const assert = require('node:assert/strict');
+const test = require('node:test');
+const { render, validateStage } = require('./staged-verdict.cjs');
+
+const ids = [
+  'A1', 'A2', 'A3', 'A4', 'A5', 'B1', 'B2', 'B2b', 'B3', 'B4',
+  'C1', 'C2', 'C3', 'C4', 'C5', 'C6', 'D1', 'D2', 'D3', 'D4',
+  'E1', 'E2', 'E3', 'E4', 'E5', 'E6', 'E7', 'F1', 'F2', 'F3', 'F4', 'F5',
+  'G1', 'G2', 'G3', 'H1', 'H2', 'H3', 'I1', 'I2', 'J1', 'J2', 'J3', 'J4',
+];
+
+function fixture() {
+  return {
+    pr: 5553,
+    run: 48881877985,
+    checks: ids.map(id => ({ id, status: 'PASS', detail: 'Verified data' })),
+    charts: [{
+      label: 'P90 TTFT',
+      url: 'https://inferencemax-app-git-staging-semianalysisai.vercel.app/infx/inference?i_dates=2026-12-11~r48881877985',
+    }],
+    table: ['| Conc | Rate |', '| --- | --- |', '| 1 | 20 |'],
+  };
+}
+
+test('only the latest matching successful staging after an explicit request qualifies', () => {
+  const input = { ...fixture(), stage: 22, workflow: 99 };
+  const command = { id: 20, body: '/stage-results 48881877985', user: { login: 'requester' } };
+  const bot = {
+    id: 22, user: { login: 'github-actions[bot]' },
+    body: '<!-- stage-results run=48881877985 status=succeeded -->\n' +
+      '[Staging workflow](https://github.com/SemiAnalysisAI/InferenceX-app/actions/runs/99)',
+  };
+  validateStage(input, [command, bot]);
+  assert.throws(() => validateStage(input, [bot]));
+  assert.throws(() => validateStage(input, [command, { ...bot, user: command.user }]));
+  assert.throws(() => validateStage({ ...input, workflow: 10 }, [command, bot]));
+  assert.throws(() => validateStage(input, [command, bot, { ...bot, id: 23 }]));
+});
+
+test('test comment cannot replace a production verdict', () => {
+  const body = render(fixture(), true);
+  assert.ok(body.endsWith('<!-- butter-perf-test run=48881877985 -->'));
+  assert.ok(!body.includes('computer-verify'));
+});
+
+test('complete report includes each check once, chart, table and final run marker', () => {
+  const input = fixture();
+  const report = render(input);
+  assert.match(report, /^## .*Staged run verification: PASS\n/);
+  assert.deepEqual(report.match(/\b[A-J]\d+b?\b/g), ids);
+  assert.ok(report.includes(input.charts[0].label));
+  assert.ok(report.includes(input.charts[0].url));
+  assert.ok(report.includes(input.table.join('\n')));
+  assert.ok(report.trimEnd().endsWith('<!-- computer-verify run=48881877985 -->'));
+});
+
+test('a warning overrides passes', () => {
+  const input = fixture();
+  input.checks[0].status = 'WARN';
+  assert.match(render(input), /^## .*Staged run verification: WARN\n/);
+});
+
+test('failures precede warnings and both stay outside the collapsed checks', () => {
+  const input = fixture();
+  input.checks[0].status = 'WARN';
+  input.checks.at(-1).status = 'FAIL';
+  const report = render(input);
+  assert.match(report, /^## .*Staged run verification: FAIL\n/);
+  const [visible, collapsed] = report.split('<details>');
+  assert.deepEqual(visible.match(/\b[A-J]\d+b?\b/g), ['J4', 'A1']);
+  assert.deepEqual(collapsed.match(/\b[A-J]\d+b?\b/g), ids.slice(1, -1));
+});
+
+test('B2 does not substitute for missing B2b', () => {
+  const input = fixture();
+  input.checks = input.checks.filter(check => check.id !== 'B2b');
+  assert.throws(() => render(input));
+});
+
+test('duplicate checks cannot silently overwrite a failure', () => {
+  const input = fixture();
+  input.checks.push({ ...input.checks[0] });
+  input.checks[0].status = 'FAIL';
+  assert.throws(() => render(input));
+});
+
+for (const detail of ['Ask @reviewer', '<b>Verified</b>']) {
+  test('rejects check detail: ' + detail, () => {
+    const input = fixture();
+    input.checks[0].detail = detail;
+    assert.throws(() => render(input));
+  });
+}
+
+test('rejects charts hosted outside staging', () => {
+  const input = fixture();
+  input.charts[0].url = input.charts[0].url.replace('vercel.app', 'vercel.app.example.org');
+  assert.throws(() => render(input));
+});
