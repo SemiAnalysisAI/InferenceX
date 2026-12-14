@@ -357,6 +357,40 @@ override_1p4d_tp2_c64:
         max-running-requests: 64
         cuda-graph-max-bs-decode: 32
 
+override_1p1d_tp4_dep8_c128:
+  name: glm5.3flash-fp4-gb300-dynamo-sglang-agentx-disagg-1p1d-tp4-dep8-c128
+  roles:
+    decode:
+      nodes: 2
+      env:
+        SGLANG_FLASHINFER_SWAPAB_AUTOTUNE_CUDA_GRAPH: '1'
+        SGLANG_EP_K1_MOEX_TAIL: '1'
+        SGLANG_EP_K1_FOLD_SHARED: '1'
+        SGLANG_EP_K1_FRECV: '1'
+        SGLANG_K4_FRECV_MCTA: '1'
+        SGLANG_K4_MULTICAST_DRAFT_LM_HEAD: '1'
+        SGLANG_K4_MULTICAST_DENSE_MLP: '1'
+        SGLANG_OPT_SPEC_DRAFT_TP_LM_HEAD: '1'
+        SGLANG_K4_DRAFT_LM_HEAD_ALLOW_AGG: '1'
+        SGLANG_OPT_KDA_FOLD_SM103: '1'
+        SGLANG_OPT_KDA_FOLD_SM103_VARIANT: '4'
+        SGLANG_FLASHINFER_WORKSPACE_SIZE: '402653184'
+      args:
+        tensor-parallel-size: 8
+        attn-dp-size: 8
+        expert-parallel-size: 8
+        enable-dp-lm-head: true
+        moe-runner-backend: flashinfer_cutedsl
+        moe-a2a-backend: flashinfer_nvlink_one_sided
+        speculative-moe-runner-backend: flashinfer_trtllm
+        flashinfer-autotune-skip-ops: CuteDslMoEWrapper::run::w4a4::Swiglu
+        speculative-num-steps: 4
+        speculative-num-draft-tokens: 5
+        disaggregation-decode-extra-slots: 32
+        mem-fraction-static: 0.86
+        max-running-requests: 320
+        cuda-graph-max-bs-decode: 36
+
 override_2p1d_tp2_dep8_c256:
   name: glm5.3flash-fp4-gb300-dynamo-sglang-agentx-disagg-2p1d-tp2-dep8-c256
   roles:
