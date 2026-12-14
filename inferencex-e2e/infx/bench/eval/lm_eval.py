@@ -27,6 +27,10 @@ GPQA_TASK = "gpqa_diamond"
 GPQA_REPORT = "gpqa_report.json"
 # Long enough for 99% of GLM-5.3 max-effort replies; the rest run away to the full context.
 GPQA_MAX_OUTPUT_TOKENS = 262144
+# Lower output limits that a model's serving stack enforces, by model prefix. SMG's GLM-5.3-Flash
+# profile rejects max_tokens above 131072 (max_tokens_out_of_range), so a larger budget fails
+# every GPQA request.
+GPQA_MAX_OUTPUT_TOKENS_BY_PREFIX = {"glm5.3flash": 131072}
 GPQA_MIN_CONC = 16  # infx.matrix.generate.MIN_EVAL_CONC
 GPQA_TIMEOUT_S = "7200"
 
@@ -230,7 +234,9 @@ def gpqa_request(ctx: EvalContext) -> tuple[dict[str, Any], int]:
     )
     gen_kwargs = {
         **sampling,
-        "max_tokens": max_output_tokens(ctx.context_length, GPQA_MAX_OUTPUT_TOKENS),
+        "max_tokens": max_output_tokens(
+            ctx.context_length, GPQA_MAX_OUTPUT_TOKENS_BY_PREFIX.get(prefix, GPQA_MAX_OUTPUT_TOKENS)
+        ),
     }
     return {"task": GPQA_TASK, "status": "failed", "gen_kwargs": gen_kwargs}, timeout
 

@@ -628,7 +628,9 @@ that fails or times out fails the eval, and the `exact_match,strict-match` score
   [golden AL curve](../golden_al_distribution/README.md#collection-settings) that records them
   for the model prefix. `--gen_kwargs` would apply to both tasks, so each task gets its settings
   from a derived task YAML that `include`s the checked-in one. `max_tokens` is the request
-  context less 4096, capped at 262144. GSM8K's request settings are unchanged.
+  context less 4096, capped at 262144, or at a lower output limit the model's serving stack
+  enforces (`GPQA_MAX_OUTPUT_TOKENS_BY_PREFIX`: 131072 for GLM-5.3-Flash). GSM8K's request
+  settings are unchanged.
 - GPQA is skipped, with its reason, for a custom `EVAL_TASKS_DIR`, a batched concurrency list, a
   concurrency below 16, or a model without such settings; GSM8K then runs alone. A skipped GPQA
   does not fail the eval. `EVAL_GPQA_TIMEOUT_S` (default 7200) bounds the combined call and each

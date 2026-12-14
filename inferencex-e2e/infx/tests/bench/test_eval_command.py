@@ -488,13 +488,22 @@ def agentic_env(base_env):
     }  # fmt: skip
 
 
-@pytest.mark.parametrize(("context", "max_tokens"), [("40000", 40000 - 4096), ("1048576", 262144)])
+@pytest.mark.parametrize(
+    ("prefix", "context", "max_tokens"),
+    [
+        ("qwen3.5", "40000", 40000 - 4096),
+        ("qwen3.5", "1048576", 262144),
+        # GLM-5.3-Flash's serving profile rejects more than 131072 output tokens.
+        ("glm5.3flash", "40000", 40000 - 4096),
+        ("glm5.3flash", "1048576", 131072),
+    ],
+)
 def test_agentic_lm_eval_runs_gsm8k_and_gpqa_in_one_call_with_each_tasks_settings(
-    agentic_env, openai, tmp_path, context, max_tokens
+    agentic_env, openai, tmp_path, prefix, context, max_tokens
 ):
     staged = tmp_path / "out"
 
-    environ = {**agentic_env, "EVAL_MAX_MODEL_LEN": context}
+    environ = {**agentic_env, "MODEL_PREFIX": prefix, "EVAL_MAX_MODEL_LEN": context}
     assert evaluate(openai.url, "16", staged, environ=environ) == 0
 
     [run] = trace(tmp_path / "lm_eval.jsonl")
@@ -509,7 +518,7 @@ def test_agentic_lm_eval_runs_gsm8k_and_gpqa_in_one_call_with_each_tasks_setting
     }  # fmt: skip
     assert gpqa["generation_kwargs"] == {
         **lm_eval.generation_kwargs("infx/evals/gpqa_diamond.yaml"),
-        **lm_eval.gpqa_sampling("qwen3.5"),
+        **lm_eval.gpqa_sampling(prefix),
         "max_tokens": max_tokens,
     }
     assert "num_concurrent=16" in model_args(run) and "timeout=7200" in model_args(run)
@@ -519,7 +528,7 @@ def test_agentic_lm_eval_runs_gsm8k_and_gpqa_in_one_call_with_each_tasks_setting
     ]  # fmt: skip
     report = json.loads((staged / "gpqa_report.json").read_text())
     assert (report["status"], report["score"], report["score_stderr"], report["n_eff"]) == ("ok", 0.75, 0.02, 396)
-    assert report["gen_kwargs"] == {**lm_eval.gpqa_sampling("qwen3.5"), "max_tokens": max_tokens}
+    assert report["gen_kwargs"] == {**lm_eval.gpqa_sampling(prefix), "max_tokens": max_tokens}
     assert json.loads((staged / "meta_env.json").read_text())["eval_suite"] == "gsm8k"
 
 
