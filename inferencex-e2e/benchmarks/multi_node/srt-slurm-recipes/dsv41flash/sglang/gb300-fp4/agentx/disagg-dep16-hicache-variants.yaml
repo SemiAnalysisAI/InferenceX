@@ -5,8 +5,8 @@ base:
   identity:
     model: {}
     frameworks:
-      dynamo: "1.8.0.dev20261201"
-      sglang: "0.0.0.dev1+g0361759ad"
+      dynamo: "1.9.0.dev20261212"
+      sglang: "0.0.0.dev1+g42783e2df"
   dynamo:
     install: false
     request_plane: tcp
@@ -220,6 +220,10 @@ override_6p1d_dep2_dep32_b24_c4000:
     args:
       router-session-affinity-mode: soft
       router-decode-active-request-weight: "1000000"
+  benchmark:
+    env:
+      # Allocated host pools per prefill rank: 111.60 GB KV (c1+c2) + 26.35 GB indexer; 12 ranks (6P x TP2).
+      KV_OFFLOAD_DRAM_SIZE: "1655GB"
   roles:
     prefill:
       nodes: 3
@@ -240,6 +244,10 @@ override_6p1d_dep2_dep32_b24_c4000:
 
 override_12p1d_dep2_dep32_b72_c10288:
   name: dsv41flash-fp4-gb300-dynamo-sglang-agentx-disagg-dep32-hicache-12p1d-dep2-dep32-b72-c10288
+  benchmark:
+    env:
+      # Allocated host pools per prefill rank: 132.13 GB KV (c1+c2) + 31.20 GB indexer; 24 ranks (12P x TP2).
+      KV_OFFLOAD_DRAM_SIZE: "3920GB"
   roles:
     prefill:
       nodes: 6
@@ -260,6 +268,10 @@ override_12p1d_dep2_dep32_b72_c10288:
 
 override_7p1d_dep2_dep16_b128_c6600:
   name: dsv41flash-fp4-gb300-dynamo-sglang-agentx-disagg-dep16-hicache-7p1d-dep2-dep16-b128-c6600
+  benchmark:
+    env:
+      # Allocated host pools per prefill rank: 119.86 GB KV (c1+c2) + 28.30 GB indexer; 14 ranks (7P x TP2).
+      KV_OFFLOAD_DRAM_SIZE: "2074GB"
   roles:
     prefill:
       args:
@@ -272,6 +284,10 @@ override_7p1d_dep2_dep16_b128_c6600:
 
 override_8p1d_dep2_dep16_b160_c7600:
   name: dsv41flash-fp4-gb300-dynamo-sglang-agentx-disagg-dep16-hicache-8p1d-dep2-dep16-b160-c7600
+  benchmark:
+    env:
+      # Allocated host pools per prefill rank: 119.86 GB KV (c1+c2) + 28.30 GB indexer; 16 ranks (8P x TP2).
+      KV_OFFLOAD_DRAM_SIZE: "2371GB"
   roles:
     prefill:
       args:
@@ -284,6 +300,10 @@ override_8p1d_dep2_dep16_b160_c7600:
 
 override_8p1d_dep2_dep16_b192_c9000:
   name: dsv41flash-fp4-gb300-dynamo-sglang-agentx-disagg-dep16-hicache-8p1d-dep2-dep16-b192-c9000
+  benchmark:
+    env:
+      # Allocated host pools per prefill rank: 119.86 GB KV (c1+c2) + 28.30 GB indexer; 16 ranks (8P x TP2).
+      KV_OFFLOAD_DRAM_SIZE: "2371GB"
   roles:
     prefill:
       args:

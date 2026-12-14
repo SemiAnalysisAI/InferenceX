@@ -29,6 +29,8 @@ SAMPLERS = ("greedy", "probabilistic")
 VERIFIERS = ("standard", "block", "relaxed")
 # Spellings of one KV cache dtype; "auto" leaves the engine default.
 DTYPE_ALIASES = {"fp8_e4m3": "fp8", "bfloat16": "bf16", "auto": None}
+# A Hugging Face cache path names its repo as models--<org>--<name>.
+HF_CACHE_REPO = re.compile(r"models--([^/]+)--([^/]+)")
 
 
 @dataclass(frozen=True)
@@ -75,6 +77,7 @@ class Selector:
 
     model_prefixes: tuple[str, ...]
     method: str
+    draft: str | None = None
     draft_family: str | None = None
     draft_sample: str | None = None
     verify: str | None = None
@@ -85,6 +88,7 @@ class Selector:
         return sum(
             key is not None
             for key in (
+                self.draft,
                 self.draft_family,
                 self.draft_sample,
                 self.verify,
@@ -146,6 +150,15 @@ def _slug(text: str) -> str:
     return re.sub(r"[^a-z0-9.]+", "-", text.rsplit("/", 1)[-1].lower()).strip("-")
 
 
+def draft_slug(draft_model: str) -> str:
+    """The draft repo's name as ``_slug`` spells it, for a repo id, a local copy or an HF cache
+    snapshot path."""
+    draft_model = draft_model.rstrip("/")
+    if cached := HF_CACHE_REPO.search(draft_model):
+        draft_model = cached[2]
+    return _slug(draft_model)
+
+
 def canonical_name(model: str, identity: CurveIdentity) -> str:
     """``<model>__<method>__<draft>__<draft_sample>-<verify>``, "default" for unset settings,
     with ``__draft-kv-<dtype>`` when the curve selects on the draft KV cache dtype."""
@@ -180,6 +193,7 @@ def parse_identity(name: str, data: Any) -> CurveIdentity:
         selector = Selector(
             model_prefixes=prefixes,
             method=select["method"],
+            draft=select.get("draft"),
             draft_family=select.get("draft_family"),
             draft_sample=select.get("draft_sample"),
             verify=select.get("verify"),
@@ -187,6 +201,8 @@ def parse_identity(name: str, data: Any) -> CurveIdentity:
         )
         if not prefixes or selector.method not in METHODS:
             raise ValueError("select needs model_prefixes and a known method")
+        if selector.draft is not None and selector.draft != collection["draft"]:
+            raise ValueError("select draft must equal the collection's draft")
         if selector.draft_family not in (None, *DRAFT_FAMILIES):
             raise ValueError(f"draft_family must be one of {', '.join(DRAFT_FAMILIES)}")
         if selector.draft_sample not in (None, *SAMPLERS):
@@ -231,6 +247,8 @@ def _selects(
         return False
     if normalize_method(model_prefix, str(spec.get("method", ""))) != selector.method:
         return False
+    if selector.draft and draft_slug(str(spec.get("model") or "")) != draft_slug(selector.draft):
+        return False
     if selector.draft_family and draft_family(str(spec.get("model", ""))) != selector.draft_family:
         return False
     if selector.verify and verify != selector.verify:
@@ -274,6 +292,7 @@ def select_curve(
             ", ".join(
                 f"{key}={value}"
                 for key, value in (
+                    ("draft", s.draft),
                     ("draft_family", s.draft_family),
                     ("draft_sample", s.draft_sample),
                     ("verify", s.verify),

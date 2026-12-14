@@ -59,11 +59,14 @@ def parallelism_constraints(
             "pipeline-parallel-size": (args["pipeline-parallel-size"], 1),
         }
     if engine == "sglang":
+        # attn-dp-size sets attention DP; data-parallel-size counts replicas.
+        attn_dp = args.get("attn-dp-size", 1)
+        data_parallel = attn_dp if attn_dp > 1 else args.get("data-parallel-size", 1)
         return {
             "tensor-parallel-size": (args["tensor-parallel-size"], tp),
-            "data-parallel-size": (args.get("data-parallel-size", 1), tp if dp_attention else 1),
+            "data-parallel-size": (data_parallel, tp if dp_attention else 1),
             "expert-parallel-size": (args.get("expert-parallel-size", args.get("ep-size", 1)), ep),
-            "DP_ATTENTION": (args.get("enable-dp-attention", False), dp_attention),
+            "DP_ATTENTION": (args.get("enable-dp-attention", False) or attn_dp > 1, dp_attention),
         }
     if engine == "trtllm":
         return {
@@ -311,13 +314,28 @@ def runtime_arguments(config: str, environment: Mapping[str, str]) -> list[str]:
     return [*overrides, "--set", 'benchmark.env.RESULT_DIR="/logs"']
 
 
-def submission_fields(path: Path) -> tuple[str, str]:
-    """Accept exactly one successful native JSON submission, never scrape prose."""
-    record = json.loads(path.read_text())
-    if not isinstance(record, dict):
-        raise ValueError("SRT submission manifest is not a JSON object")
-    if record.get("status") != "submitted":
-        raise ValueError("SRT did not submit a job")
+def manifest_records(path: Path) -> list[dict[str, Any]]:
+    """The records ``srtctl apply --json`` wrote, one JSON object per line.
+
+    A submission writes ``accepted`` once Slurm takes the job, then ``submitted`` when it
+    finished; a failure writes an ``error`` record with a ``code`` and an ``error`` message.
+    """
+    records = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+    if not records or not all(isinstance(record, dict) for record in records):
+        raise ValueError("SRT submission manifest is not JSON object records")
+    return records
+
+
+def manifest_failures(records: list[dict[str, Any]]) -> list[str]:
+    """Every ``error`` record as ``[code] message``."""
+    return [
+        f"[{record.get('code', 'unknown')}] {record.get('error', '')}".rstrip()
+        for record in records
+        if record.get("status") == "error"
+    ]
+
+
+def _job_fields(record: Mapping[str, Any]) -> tuple[str, str]:
     job_id = str(record["slurm_job_id"])
     output = str(record["output_dir"])
     if not job_id.isascii() or not job_id.isdecimal() or int(job_id) <= 0:
@@ -325,6 +343,35 @@ def submission_fields(path: Path) -> tuple[str, str]:
     if not Path(output).is_absolute() or "\n" in output:
         raise ValueError("SRT output directory must be absolute")
     return job_id, output
+
+
+def submission_fields(path: Path) -> tuple[str, str]:
+    """Accept exactly one successful native JSON submission, never scrape prose."""
+    records = manifest_records(path)
+    if failures := manifest_failures(records):
+        raise ValueError("srtctl reported " + "; ".join(failures))
+    statuses = {record.get("status") for record in records}
+    submitted = [record for record in records if record.get("status") == "submitted"]
+    if len(submitted) != 1 or not statuses <= {"accepted", "submitted"}:
+        raise ValueError("SRT did not submit a job")
+    return _job_fields(submitted[0])
+
+
+def accepted_job_fields(path: Path) -> tuple[str, str]:
+    """The one job Slurm accepted, for exit cleanup, even when its submission then failed.
+
+    A failure after Slurm accepted the job leaves the job's ``accepted`` record, and possibly
+    a failure record carrying its ID, but no ``submitted`` record; the job may still be queued
+    or running.
+    """
+    jobs = {
+        _job_fields(record)
+        for record in manifest_records(path)
+        if "slurm_job_id" in record and "output_dir" in record
+    }
+    if len(jobs) != 1:
+        raise ValueError("SRT submission manifest names no single accepted job")
+    return jobs.pop()
 
 
 def main() -> None:

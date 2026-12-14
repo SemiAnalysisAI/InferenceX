@@ -83,8 +83,9 @@ base:
       DYN_TOKENIZER: fastokens
       DYN_TOKENIZER_CACHE: '1'
       DYN_TOKENIZER_CACHE_BYTES: '8000000000'
-    worker_selection:
-      prefill: prefill-least-loaded
+    router_policy_config:
+      worker_selection:
+        prefill: prefill-least-loaded
     placement:
       node: dedicated
   engine:
@@ -247,12 +248,13 @@ base:
 override_2p1d_dep8_dep32_c940:
   name: minimaxm31flash-gb200-disagg-mooncake-cu135-2p1d-dep8-dep32-c940
   frontend:
-    worker_selection:
-      instances:
-      - name: prefill-least-loaded
-        type: dynamo-two-tier-cost-fn
-        parameters:
-          cache_threshold: 0.8
+    router_policy_config:
+      worker_selection:
+        instances:
+        - name: prefill-least-loaded
+          type: dynamo-two-tier-cost-fn
+          parameters:
+            cache_threshold: 0.8
   roles:
     prefill:
       nodes: 4
@@ -271,12 +273,13 @@ override_2p1d_dep8_dep32_c940:
 override_2p1d_dep8_dep16_c800:
   name: minimaxm31flash-gb200-disagg-mooncake-cu135-2p1d-dep8-dep16-c800
   frontend:
-    worker_selection:
-      instances:
-      - name: prefill-least-loaded
-        type: dynamo-two-tier-cost-fn
-        parameters:
-          cache_threshold: 0.8
+    router_policy_config:
+      worker_selection:
+        instances:
+        - name: prefill-least-loaded
+          type: dynamo-two-tier-cost-fn
+          parameters:
+            cache_threshold: 0.8
   roles:
     prefill:
       nodes: 4
@@ -297,12 +300,13 @@ override_2p1d_dep8_dep16_c800:
 override_1p1d_dep8_dep32_c460:
   name: minimaxm31flash-gb200-disagg-mooncake-cu135-1p1d-dep8-dep32-c460
   frontend:
-    worker_selection:
-      instances:
-      - name: prefill-least-loaded
-        type: dynamo-two-tier-cost-fn
-        parameters:
-          cache_threshold: 0.8
+    router_policy_config:
+      worker_selection:
+        instances:
+        - name: prefill-least-loaded
+          type: dynamo-two-tier-cost-fn
+          parameters:
+            cache_threshold: 0.8
   roles:
     prefill:
       nodes: 2

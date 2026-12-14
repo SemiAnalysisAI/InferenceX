@@ -138,11 +138,40 @@ def _events(tmp_path: Path) -> list[str]:
             {"KV_OFFLOADING": "dram", "KV_OFFLOAD_BACKEND": "none"},
             "KV_OFFLOAD_BACKEND is required",
         ),
+        ({"KV_OFFLOADING": "nvme"}, "KV_OFFLOAD_BACKEND is required when KV_OFFLOADING=nvme"),
+        (
+            {"KV_OFFLOADING": "dram-nvme"},
+            "KV_OFFLOAD_BACKEND is required when KV_OFFLOADING=dram-nvme",
+        ),
         ({"KV_OFFLOADING": "cpu"}, "unsupported KV_OFFLOADING value 'cpu'"),
         ({"KV_OFFLOADING": None}, "  - KV_OFFLOADING"),
         (
             {"IS_AGENTIC": None, "SCENARIO_TYPE": "agentic-coding", "KV_OFFLOADING": None},
             "  - KV_OFFLOADING",
+        ),
+        ({"KV_OFFLOAD_DRAM_SIZE": "64GB"}, "KV_OFFLOAD_DRAM_SIZE must be empty when KV_OFFLOADING=none"),
+        (
+            {"KV_OFFLOADING": "dram", "KV_OFFLOAD_BACKEND": "vllm-simple"},
+            "KV_OFFLOAD_DRAM_SIZE is required when KV_OFFLOADING=dram",
+        ),
+        (
+            {
+                "KV_OFFLOADING": "dram", "KV_OFFLOAD_BACKEND": "umbp",
+                "KV_OFFLOAD_DRAM_SIZE": "64GB", "KV_OFFLOAD_NVME_SIZE": "2000GB",
+            },
+            "KV_OFFLOAD_NVME_SIZE must be empty when KV_OFFLOADING=dram",
+        ),
+        (
+            {"KV_OFFLOADING": "nvme", "KV_OFFLOAD_BACKEND": "umbp"},
+            "KV_OFFLOAD_NVME_SIZE is required when KV_OFFLOADING=nvme",
+        ),
+        (
+            {"KV_OFFLOADING": "dram-nvme", "KV_OFFLOAD_BACKEND": "umbp", "KV_OFFLOAD_NVME_SIZE": "2000GB"},
+            "KV_OFFLOAD_DRAM_SIZE is required when KV_OFFLOADING=dram-nvme",
+        ),
+        (
+            {"KV_OFFLOADING": "dram", "KV_OFFLOAD_BACKEND": "umbp", "KV_OFFLOAD_DRAM_SIZE": "64"},
+            "KV_OFFLOAD_DRAM_SIZE must be a whole number followed by GB, GiB, TB or TiB",
         ),
         ({"CONC_LIST": "4 8"}, "CONC_LIST='4 8' must equal CONC='8'"),
         ({"CONC_LIST": ""}, "CONC_LIST='' must equal CONC='8'"),
@@ -163,6 +192,34 @@ def test_points_that_cannot_be_measured_fail_before_setup(tmp_path, overrides, m
 def test_standalone_srt_slurm_point_needs_no_kv_offload_declaration(tmp_path):
     plan = Plan.from_env(_point(tmp_path, IS_AGENTIC=None, KV_OFFLOADING=None))
     assert plan.result_filename == "agentx"
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"KV_OFFLOADING": "dram", "KV_OFFLOAD_BACKEND": "vllm-simple", "KV_OFFLOAD_DRAM_SIZE": "160GB"},
+        {
+            "KV_OFFLOADING": "nvme", "KV_OFFLOAD_BACKEND": "umbp",
+            "KV_OFFLOAD_DRAM_SIZE": "64GB", "KV_OFFLOAD_NVME_SIZE": "2000GB",
+        },
+        {"KV_OFFLOADING": "nvme", "KV_OFFLOAD_BACKEND": "umbp", "KV_OFFLOAD_NVME_SIZE": "2000GB"},
+        {
+            "KV_OFFLOADING": "dram-nvme", "KV_OFFLOAD_BACKEND": "umbp",
+            "KV_OFFLOAD_DRAM_SIZE": "64GB", "KV_OFFLOAD_NVME_SIZE": "2000GB",
+        },
+    ],
+)
+def test_kv_offload_point_with_required_pool_sizes_is_measurable(tmp_path, overrides):
+    plan = Plan.from_env(_point(tmp_path, **overrides))
+    assert plan.result_filename == "agentx"
+
+
+def test_eval_only_offload_point_needs_no_pool_sizes(tmp_path):
+    plan = Plan.from_env(_point(
+        tmp_path, KV_OFFLOADING="dram", KV_OFFLOAD_BACKEND="vllm-simple", EVAL_ONLY="true",
+        EVAL_ENDPOINT_READY_TIMEOUT_SECONDS="60", EVAL_MODEL_STABILIZATION_SECONDS="0",
+    ))
+    assert plan.chat_budget is not None
 
 
 WINDOW = {
@@ -200,7 +257,7 @@ def test_single_node_native_power_records_windows_without_local_sampler(tmp_path
         ),
         pytest.param(
             {**WINDOW, "ENABLE_AGENTX_POWER": "0", "KV_OFFLOADING": "dram",
-             "KV_OFFLOAD_BACKEND": "lmcache"},
+             "KV_OFFLOAD_BACKEND": "lmcache", "KV_OFFLOAD_DRAM_SIZE": "160GB"},
             0,
             ["replay", "aggregate agentx_conc8", "analyze", "validate"],
             {f"conc_8/{name}" for name in REPLAYED},

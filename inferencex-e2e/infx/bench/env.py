@@ -49,6 +49,21 @@ def parse_positive_int(name: str, value: str) -> int:
     return int(value)
 
 
+KV_OFFLOAD_POOL_SIZE = {"dram": "KV_OFFLOAD_DRAM_SIZE", "nvme": "KV_OFFLOAD_NVME_SIZE"}
+SIZE_UNITS = {"GB": 10**9, "GiB": 2**30, "TB": 10**12, "TiB": 2**40}
+
+
+def parse_size_gb(name: str, value: object) -> int:
+    """Parse a whole number with a GB, GiB, TB or TiB unit as decimal GB, rounded to whole GB."""
+    match = re.fullmatch(r"([1-9][0-9]*)(GB|GiB|TB|TiB)", str(value))
+    if not match:
+        raise InputError(
+            f"{name} must be a whole number followed by GB, GiB, TB or TiB, written the way the "
+            f"offload backend sizes the pool (for example '64GB' or '160GiB'), got {value!r}"
+        )
+    return round(int(match[1]) * SIZE_UNITS[match[2]] / 10**9)
+
+
 def non_negative_int(name: str, env: Mapping[str, str] = os.environ) -> int:
     """Parse a required non-negative decimal integer input."""
     value = require(name, env=env)[name]

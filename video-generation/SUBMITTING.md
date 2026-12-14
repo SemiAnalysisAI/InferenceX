@@ -124,8 +124,8 @@ every label and modifier.
 The qualifying run is a full sweep of the final changelog matrix on a commit in the
 PR. Its `validate-video-results` job must pass. That job checks the
 [reuse conditions](../inferencex-e2e/docs/video-generation.md) against the retained
-evidence of every selected deployment. A valid `release-v1` deployment needs 20
-valid measured C1 clips plus its separate warmup. Keep failed attempts. An ad hoc
+evidence of every selected deployment. A valid deployment of a schema version 2
+set needs 20 valid measured C1 clips plus its separate warmup. Keep failed attempts. An ad hoc
 diagnostic run cannot replace the qualifying sweep.
 
 Inspect the run's artifacts:
@@ -172,8 +172,10 @@ comparison must not publish it. Do not copy media by hand.
 
 After a same-repository Run Sweep finishes, the
 [Video Quality](../.github/workflows/video-quality.yml) workflow scores each measured
-clip against the public Diffusers reference videos. It uploads the scores as the
-`h3-quality-<run>-<attempt>` artifact. It does not score a trusted fork sweep
+clip against the public Diffusers reference videos of its workload and, for Wan2.2,
+its GPU family. It uploads each workload's scores as an artifact such as
+`h3-quality-<run>-<attempt>`; [the descriptor list](reference/README.md#descriptors)
+names them all. It does not score a trusted fork sweep
 automatically. A maintainer dispatches it with that run's `run_id` and
 `run_attempt`.
 

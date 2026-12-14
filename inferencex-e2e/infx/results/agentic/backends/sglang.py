@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Iterable
 from typing import Any
@@ -21,9 +22,14 @@ from .base import ServerMetricsBackend, counter_int
 
 class SglangBackend(ServerMetricsBackend):
     name = "sglang"
-    _RANK_RE = re.compile(r"\b(?P<tag>DP\d+\s+TP\d+\s+EP\d+)\b")
+    _TP_RANK_RE = re.compile(r"\bTP\d+\b")
+    _DP_RANK_RE = re.compile(r"\bDP(?P<dp>\d+)\b")
     _MAX_TOKENS_RE = re.compile(r"\bmax_total_num_tokens=(?P<tokens>\d+)\b")
-    _DP_SIZE_RE = re.compile(r"\bdp_size=(?P<dp_size>\d+)\b")
+    # ServerArgs logs `dp_size=N` as a repr and `'dp_size': N` as a dict.
+    _DP_SIZE_RES = tuple(
+        re.compile(rf"\b{name}['\"]?\s*[=:]\s*(?P<size>\d+)\b")
+        for name in ("dp_size", "attn_dp_size")
+    )
 
     def matches(self, metrics: dict[str, dict[str, Any]], framework: str) -> bool:
         """Return True for sglang: metric names, or for an empty scrape when ``framework`` is sglang."""
@@ -158,12 +164,13 @@ class SglangBackend(ServerMetricsBackend):
     def kv_cache_pool_tokens_from_server_log(cls, server_log: str | None) -> int | None:
         """Return the KV pool tokens from max_total_num_tokens lines in ``server_log``, or None.
 
-        Sums distinct DP/TP/EP ranks and scales a single logged rank by dp_size.
+        Sums one pool per DP rank, since TP/EP ranks of a DP rank each log that rank's
+        pool, and scales a single logged DP rank by the DP rank count.
         """
         if not server_log:
             return None
 
-        per_rank: dict[tuple[str, ...], int] = {}
+        per_dp: dict[str, int] = {}
         bare_total = 0
         bare_count = 0
         dp_size = cls._dp_size(server_log)
@@ -177,26 +184,28 @@ class SglangBackend(ServerMetricsBackend):
             tokens = int(size_match.group("tokens"))
             if tokens <= 0:
                 continue
-            tag_match = cls._RANK_RE.search(line)
-            if tag_match:
-                per_rank[tuple(tag_match.group("tag").split())] = tokens
+            if cls._TP_RANK_RE.search(line):
+                dp_match = cls._DP_RANK_RE.search(line)
+                per_dp[dp_match.group("dp") if dp_match else "0"] = tokens
             else:
                 bare_total += tokens
                 bare_count += 1
 
-        if per_rank:
-            if dp_size is not None and len(per_rank) == 1 and dp_size > 1:
-                return next(iter(per_rank.values())) * dp_size
-            return sum(per_rank.values())
+        if per_dp:
+            if dp_size is not None and len(per_dp) == 1 and dp_size > 1:
+                return next(iter(per_dp.values())) * dp_size
+            return sum(per_dp.values())
         if bare_count == 1 and dp_size is not None and dp_size > 1:
             return bare_total * dp_size
         return bare_total if bare_count else None
 
     @classmethod
     def _dp_size(cls, server_log: str) -> int | None:
-        """Return the positive dp_size logged in ``server_log``, or None."""
-        match = cls._DP_SIZE_RE.search(server_log)
-        if not match:
+        """Return the DP rank count ``dp_size * attn_dp_size`` logged in ``server_log``, or None.
+
+        Replicas and attention-DP ranks each run a scheduler; a size the log omits counts as 1.
+        """
+        sizes = [int(m.group("size")) for rx in cls._DP_SIZE_RES if (m := rx.search(server_log))]
+        if not sizes or min(sizes) <= 0:
             return None
-        dp_size = int(match.group("dp_size"))
-        return dp_size if dp_size > 0 else None
+        return math.prod(sizes)

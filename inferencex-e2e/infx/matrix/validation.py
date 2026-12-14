@@ -135,6 +135,24 @@ class KVOffloadBackendMetadata(BaseModel):
         return version
 
 
+def kv_offloading_mode(value: str | list[str]) -> str:
+    """Return the canonical ``kv-offloading`` string, joining a tier list as ``dram-nvme``.
+
+    Raise ValueError for a repeated tier.
+    """
+    if not isinstance(value, list):
+        return value
+    if len(set(value)) != len(value):
+        raise ValueError(f"{Fields.KV_OFFLOADING.value} repeats a tier: {value}")
+    return "-".join(tier for tier in ("dram", "nvme") if tier in value) or "none"
+
+
+KVOffloading = Literal["none", "dram", "nvme", "dram-nvme"]
+KVOffloadingTiers = Annotated[
+    Literal["none", "dram"] | list[Literal["dram", "nvme"]], AfterValidator(kv_offloading_mode)
+]
+
+
 def _validate_tp_context_topology(self: Any) -> Any:
     """Return the model, raising ValueError unless its TP is divisible by its DCP size."""
     if self.tp % self.dcp_size != 0:
@@ -333,7 +351,7 @@ class SingleNodeAgenticMatrixEntry(BaseModel):
         default="none", alias=Fields.SPEC_DECODING.value
     )
     conc: int
-    kv_offloading: Literal["none", "dram"] = Field(alias=Fields.KV_OFFLOADING.value)
+    kv_offloading: KVOffloading = Field(alias=Fields.KV_OFFLOADING.value)
     kv_offload_backend: KVOffloadBackendMetadata | None = Field(
         default=None, alias=Fields.KV_OFFLOAD_BACKEND.value
     )
@@ -383,7 +401,7 @@ class MultiNodeAgenticMatrixEntry(BaseModel):
     prefill: WorkerConfig
     decode: WorkerConfig
     conc: list[int]
-    kv_offloading: Literal["none", "dram"] = Field(alias=Fields.KV_OFFLOADING.value)
+    kv_offloading: KVOffloading = Field(alias=Fields.KV_OFFLOADING.value)
     kv_offload_backend: KVOffloadBackendMetadata | None = Field(
         default=None, alias=Fields.KV_OFFLOAD_BACKEND.value
     )
@@ -788,9 +806,7 @@ class AgenticCodingSearchSpaceEntry(BaseModel):
     worker: AggregateWorkerConfig | None = None
     prefill: WorkerConfig | None = None
     decode: WorkerConfig | None = None
-    kv_offloading: Literal["none", "dram"] | None = Field(
-        default=None, alias=Fields.KV_OFFLOADING.value
-    )
+    kv_offloading: KVOffloadingTiers | None = Field(default=None, alias=Fields.KV_OFFLOADING.value)
     kv_offload_backend: KVOffloadBackendMetadata | None = Field(
         default=None, alias=Fields.KV_OFFLOAD_BACKEND.value
     )
@@ -880,12 +896,12 @@ class AgenticCodingConfig(BaseModel):
     def validate_dram_offload_hardware(self) -> Self:
         """Return the config, raising ValueError for unsupported heterogeneous DRAM offload."""
         for entry in self.search_space:
-            if entry.kv_offloading != "dram":
+            if entry.kv_offloading in (None, "none"):
                 continue
             if entry.prefill is not None and entry.prefill.hardware is not None:
                 raise ValueError(
-                    f"{Fields.KV_OFFLOADING.value}='dram' does not support per-worker "
-                    f"'{Fields.HARDWARE.value}'"
+                    f"{Fields.KV_OFFLOADING.value}='{entry.kv_offloading}' does not support "
+                    f"per-worker '{Fields.HARDWARE.value}'"
                 )
         return self
 

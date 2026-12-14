@@ -22,6 +22,8 @@ base:
         data-parallel-size: 1
         expert-parallel-size: 1
         attention-backend: aiter
+        # GDN prefill only; decode and MTP verify stay on Triton.
+        linear-attn-prefill-backend: flydsl
         page-size: 64
         kv-cache-dtype: auto
         mem-fraction-static: 0.88
@@ -61,6 +63,7 @@ override_tp1_c1:
         expert-parallel-size: 1
         max-running-requests: 2
         cuda-graph-max-bs-decode: 2
+        hybrid-cache-checkpoints-level: 3
   benchmark:
     env:
       CONC: '1'
@@ -74,6 +77,7 @@ override_tp1_c2:
         expert-parallel-size: 1
         max-running-requests: 4
         cuda-graph-max-bs-decode: 4
+        hybrid-cache-checkpoints-level: 3
   benchmark:
     env:
       CONC: '2'
@@ -87,6 +91,7 @@ override_tp1_c4:
         expert-parallel-size: 1
         max-running-requests: 8
         cuda-graph-max-bs-decode: 8
+        hybrid-cache-checkpoints-level: 3
   benchmark:
     env:
       CONC: '4'
@@ -101,6 +106,7 @@ override_tp1_c8:
         max-running-requests: 16
         cuda-graph-max-bs-decode: 16
         enable-linear-replayssm-spec: true
+        kv-cache-dtype: fp8_e4m3
   benchmark:
     env:
       CONC: '8'
@@ -115,6 +121,7 @@ override_tp1_c12:
         max-running-requests: 24
         cuda-graph-max-bs-decode: 24
         enable-linear-replayssm-spec: true
+        kv-cache-dtype: fp8_e4m3
   benchmark:
     env:
       CONC: '12'
@@ -129,6 +136,7 @@ override_tp1_c16:
         max-running-requests: 32
         cuda-graph-max-bs-decode: 32
         enable-linear-replayssm-spec: true
+        kv-cache-dtype: fp8_e4m3
   benchmark:
     env:
       CONC: '16'
@@ -144,7 +152,6 @@ override_tp1_c24_hicache:
         cuda-graph-max-bs-decode: 48
         enable-linear-replayssm-spec: true
         kv-cache-dtype: fp8_e4m3
-        speculative-draft-kv-cache-dtype: fp8_e4m3
         mamba-radix-cache-strategy: extra_buffer_lazy
         mamba-track-interval: 256
         enable-hierarchical-cache: true
@@ -156,6 +163,7 @@ override_tp1_c24_hicache:
     env:
       CONC: '24'
       KV_OFFLOADING: dram
+      KV_OFFLOAD_DRAM_SIZE: '298GB'
 
 override_tp1_c48_hicache:
   roles:
@@ -165,9 +173,9 @@ override_tp1_c48_hicache:
         expert-parallel-size: 1
         max-running-requests: 96
         cuda-graph-max-bs-decode: 96
+        max-mamba-cache-size: 448
         enable-linear-replayssm-spec: true
         kv-cache-dtype: fp8_e4m3
-        speculative-draft-kv-cache-dtype: fp8_e4m3
         mamba-radix-cache-strategy: extra_buffer_lazy
         mamba-track-interval: 256
         enable-hierarchical-cache: true
@@ -179,3 +187,4 @@ override_tp1_c48_hicache:
     env:
       CONC: '48'
       KV_OFFLOADING: dram
+      KV_OFFLOAD_DRAM_SIZE: '298GB'

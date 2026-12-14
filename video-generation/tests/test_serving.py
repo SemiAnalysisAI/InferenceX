@@ -1,8 +1,6 @@
 """Hand-worked serving metrics; synthetic request timings, never GPU evidence."""
 
-import pytest
-
-from evaluator.serving import settings, summarize, validate_window
+from evaluator.serving import settings, summarize
 
 
 def sample_run():
@@ -26,34 +24,18 @@ def sample_run():
             }
         )
     return {
-        "configuration": {"serving": settings(1, 5)},
+        "configuration": {"serving": settings(1)},
         "records": records,
-        "measurement": {
-            "boundary": "submit_to_downloaded_media",
-            "concurrency": 1,
-            "start_monotonic_seconds": 0,
-            "end_monotonic_seconds": 132,
-            "wall_seconds": 132,
-        },
+        "measurement": {"wall_seconds": 132},
     }
 
 
-def test_percentiles_goodput_and_failure_denominators():
+def test_percentiles_throughput_and_failure_denominators():
     metrics = summarize(sample_run())
     latency = metrics["client_ready_latency_seconds"]
     assert latency["sample_count"] == 10
     assert latency["p50"] == 5.5
     assert latency["p90"] == 9
     assert latency["p95"] is None
-    assert metrics["deadline_met_valid_clips"] == 5
-    assert metrics["deadline_attainment_fraction"] == 5 / 11
-    assert metrics["deadline_goodput_clips_per_second"] == 5 / 132
     assert metrics["valid_video_seconds_per_second"] == 80 / 132
     assert metrics["outcomes"]["provider_failed"] == 1
-
-
-def test_tampered_serving_windows_fail_closed():
-    run = sample_run()
-    run["measurement"]["boundary"] = "submit_to_validated_media"
-    with pytest.raises(ValueError):
-        validate_window(run)

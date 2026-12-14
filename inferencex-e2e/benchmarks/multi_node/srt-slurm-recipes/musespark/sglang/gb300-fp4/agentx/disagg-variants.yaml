@@ -195,6 +195,9 @@ override_3p4d_tp8_tp8_c672:
       router-session-affinity-mode: soft
       router-session-affinity-ttl-secs: 14400
       router-decode-active-request-weight: 100000
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '4200GB'
 
 override_1p2d_tp8_tp8_c176:
   roles:
@@ -209,6 +212,9 @@ override_1p2d_tp8_tp8_c176:
         max-running-requests: 24
         disaggregation-decode-extra-slots: 24
         disable-flashinfer-autotune: true
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '1440GB'
 
 override_1p3d_tp8_tp8_c192:
   roles:
@@ -226,3 +232,6 @@ override_1p3d_tp8_tp8_c192:
   frontend:
     args:
       router-decode-active-request-weight: 100000
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '1440GB'

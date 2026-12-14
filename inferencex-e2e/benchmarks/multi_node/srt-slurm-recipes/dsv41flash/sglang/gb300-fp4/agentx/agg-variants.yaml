@@ -5,8 +5,8 @@ base:
   identity:
     model: {}
     frameworks:
-      dynamo: "1.8.0.dev20261201"
-      sglang: "0.0.0.dev1+g0361759ad"
+      dynamo: "1.9.0.dev20261212"
+      sglang: "0.0.0.dev1+g42783e2df"
   dynamo:
     install: false
     request_plane: tcp
@@ -141,6 +141,7 @@ override_tp8_c1:
       env:
         NCCL_CUMEM_ENABLE: "1"
         NCCL_MNNVL_ENABLE: "1"
+        SGLANG_FLASHINFER_AUTOTUNE_PROFILE_REPLAYS: "20"
 
 override_tp4_mk8:
   name: dsv41flash-fp4-gb300-dynamo-sglang-agentx-agg-tp4ep1-mk8

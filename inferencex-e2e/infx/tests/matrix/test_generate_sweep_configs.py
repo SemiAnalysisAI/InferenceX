@@ -2830,7 +2830,16 @@ class TestAgenticGeneration:
         assert result[0]["decode"]["dcp-size"] == 2
         assert result[0]["decode"]["pcp-size"] == 1
 
-    def test_multinode_agentic_preserves_kv_offload_fields(self, sample_runner_config, generate_agentic_sweep):
+    @pytest.mark.parametrize(("tiers", "mode", "suffix"), [
+        ([], "none", ""),
+        ("dram", "dram", "_kvdram-hicache"),
+        (["dram", "nvme"], "dram-nvme", "_kvdram-nvme-hicache"),
+        (["nvme", "dram"], "dram-nvme", "_kvdram-nvme-hicache"),
+    ])  # fmt: skip
+    def test_multinode_agentic_emits_canonical_kv_offload_fields(
+        self, sample_runner_config, generate_agentic_sweep, tiers, mode, suffix
+    ):
+        backend = {"kv-offload-backend": {"name": "hicache"}} if suffix else {}
         config = {
             "dsv4-agentic-hicache": {
                 "image": "sglang-rocm",
@@ -2846,8 +2855,8 @@ class TestAgenticGeneration:
                     "agentic-coding": [{
                         "search-space": [{
                             "conc-list": [16],
-                            "kv-offloading": "dram",
-                            "kv-offload-backend": {"name": "hicache"},
+                            "kv-offloading": tiers,
+                            **backend,
                             "prefill": {"num-worker": 1, "gpus-per-worker": 8, "tp": 8, "ep": 1, "dp-attn": False},
                             "decode": {"num-worker": 1, "gpus-per-worker": 8, "tp": 8, "ep": 1, "dp-attn": False},
                         }],
@@ -2859,9 +2868,9 @@ class TestAgenticGeneration:
         result = generate_agentic_sweep(config, sample_runner_config)
 
         assert len(result) == 1
-        assert result[0]["kv-offloading"] == "dram"
-        assert result[0]["kv-offload-backend"] == {"name": "hicache"}
-        assert result[0]["exp-name"] == "dsv4_p1x8_d1x8_conc16_kvdram-hicache"
+        assert result[0]["kv-offloading"] == mode
+        assert result[0].get("kv-offload-backend") == backend.get("kv-offload-backend")
+        assert result[0]["exp-name"] == f"dsv4_p1x8_d1x8_conc16{suffix}"
 
 
 class TestApplyNodeTypeDefaults:

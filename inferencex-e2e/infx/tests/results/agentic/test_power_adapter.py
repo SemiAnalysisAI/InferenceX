@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -14,16 +15,28 @@ import pytest
 from infx.tests.results.power.test_aggregate_power_multinode import PRODUCER_SHA, build_package
 
 
+# A cached share of 0.5 that the engine's prompt counter (8 requests x 4096) backs.
+TRUSTED_CACHE_FIELDS = {
+    "num_requests_successful": 8,
+    "server_metrics": {"cache": {"gpu_cache_hit_rate": 0.5}, "tokens": {"prompt_total": 32768}},
+    "request_metrics": {
+        "cache": {"theoretical_cache_hit_rate": 0.6}, "tokens": {"input": {"mean": 4096.0}},
+    },
+}
+
+
 @pytest.mark.parametrize("require_power", [False, True])
 @pytest.mark.parametrize("failure", [None, "samples_csv_missing", "agentic_gpu_topology_invalid",
-                                     "producer_commit_mismatch"])
+                                     "producer_commit_mismatch", "power_artifacts_missing"])
 def test_single_node_collector_finalizes_native_agentx_power(
     tmp_path: Path, require_power: bool, failure: str | None,
 ) -> None:
     from infx.launch.drivers.srt.collect import finalize_single_node_results
     from infx.launch.lifecycle import Lifecycle
 
-    pkg = build_package(tmp_path)
+    pkg = build_package(tmp_path, bench_extra={
+        "input_lens": [2048] * 6 + [4096, 16384], "output_lens": [256] * 6 + [512, 2048],
+    })
     result_dir = pkg.logs_root / "agentic"
     result_dir.mkdir()
     stem = "agentic_power_concurrency_4"
@@ -48,9 +61,12 @@ def test_single_node_collector_finalizes_native_agentx_power(
         "conc": 4, "num_gpus": 0 if failure == "agentic_gpu_topology_invalid" else 4,
         "is_multinode": False, "disagg": False,
         "power_valid": 1, "avg_power_w": 999, "total_gpu_energy_j": 999,
+        **TRUSTED_CACHE_FIELDS,
     }))
     if failure == "samples_csv_missing":
         (pkg.power_dir / "samples.csv").unlink()
+    if failure == "power_artifacts_missing":
+        shutil.rmtree(pkg.power_dir)
     env = {**os.environ, "INFERENCEX_RESULTS_PYTHON": sys.executable,
            "REQUIRE_POWER": str(int(require_power)),
            "PYTHONPATH": str(Path(__file__).resolve().parents[4])}
@@ -69,18 +85,66 @@ def test_single_node_collector_finalizes_native_agentx_power(
     assert not (result_dir / "power_validation.json").exists()
     assert aggregate["power_valid"] == int(failure is None)
     assert aggregate["power_audit"]["source"] == "power_validation_point.json"
+    no_package = failure == "power_artifacts_missing"
+    assert aggregate.get("power_missing") == ("power_artifacts_missing" if no_package else None)
     if failure is None:
         assert aggregate["total_gpu_energy_j"] == 84_000
         assert aggregate["avg_power_w"] == 350
         assert aggregate["power_audit"]["expected_gpu_count"] == 4
         assert aggregate["power_audit"]["producer_sha"] == PRODUCER_SHA
         assert aggregate["power_invalid_reasons"] == []
+        assert aggregate["active_token_weight_source"] == "uniform_share"
+        assert aggregate["active_token_joules_per_query_p50"] == 5250
+        assert aggregate["active_token_joules_per_query_p90"] == 19950
     else:
         assert "avg_power_w" not in aggregate
         assert "total_gpu_energy_j" not in aggregate
         reason = "package_recompute_invalid" if failure == "samples_csv_missing" else failure
         assert reason in aggregate["power_invalid_reasons"]
         assert reason in validation["reasons"]
+
+
+@pytest.mark.parametrize(("change", "share"), [
+    pytest.param({}, 0.5, id="trusted"),
+    pytest.param({"disagg": True}, None, id="disaggregated"),
+    pytest.param({"server_metrics": {"cache": {"gpu_cache_hit_rate": 0.5},
+                                     "tokens": {"prompt_total": 33424}}}, None,
+                 id="prompt-counter-2pct-high"),
+    pytest.param({"server_metrics": {"cache": {"gpu_cache_hit_rate": 0.7},
+                                     "tokens": {"prompt_total": 32768}}}, None,
+                 id="above-theoretical"),
+    pytest.param({"server_metrics": {"cache": {"gpu_cache_hit_rate": 0.0},
+                                     "tokens": {"prompt_total": 32768}}}, None,
+                 id="no-hit-counter"),
+    pytest.param({"server_metrics": "unavailable"}, None, id="malformed-server-metrics"),
+    # A share of 0 counts on a trace with no reuse, as in the app's measured share.
+    pytest.param({"server_metrics": {"cache": {"gpu_cache_hit_rate": 0.0},
+                                     "tokens": {"prompt_total": 32768}},
+                  "request_metrics": {"cache": {"theoretical_cache_hit_rate": 0.0},
+                                      "tokens": {"input": {"mean": 4096.0}}}}, 0.0,
+                 id="no-reuse-trace-zero-share"),
+    # Counters that overflow a float, underflow to 0 or divide inf by inf are not trusted.
+    pytest.param({"server_metrics": {"cache": {"gpu_cache_hit_rate": 0.5},
+                                     "tokens": {"prompt_total": 10**400}}}, None,
+                 id="prompt-counter-overflows-float"),
+    pytest.param({"num_requests_successful": 10**400}, None, id="request-count-overflows-float"),
+    pytest.param({"num_requests_successful": 1e-200,
+                  "request_metrics": {"cache": {"theoretical_cache_hit_rate": 0.6},
+                                      "tokens": {"input": {"mean": 1e-200}}}}, None,
+                 id="client-prompt-underflows"),
+    pytest.param({"server_metrics": {"cache": {"gpu_cache_hit_rate": 0.5},
+                                     "tokens": {"prompt_total": float("inf")}},
+                  "request_metrics": {"cache": {"theoretical_cache_hit_rate": 0.6},
+                                      "tokens": {"input": {"mean": float("inf")}}}}, None,
+                 id="infinite-counters"),
+    pytest.param({"request_metrics": {"cache": {"theoretical_cache_hit_rate": 0.6},
+                                      "tokens": {"input": 4096.0}}}, None,
+                 id="malformed-input-tokens"),
+])  # fmt: skip
+def test_cached_share_is_used_only_when_engine_counters_check_out(change, share):
+    from infx.results.agentic.power_adapter import _trusted_cached_share
+
+    assert _trusted_cached_share({"disagg": False, **TRUSTED_CACHE_FIELDS, **change}) == share
 
 
 @pytest.mark.parametrize("require_power", [False, True])
@@ -140,6 +204,7 @@ def _record(
     end_ns: int,
     input_tokens: int | None = 100,
     output_tokens: int | None = 50,
+    cached_tokens: int | None = None,
     phase: str = "profiling",
     error: dict | None = None,
 ) -> dict:
@@ -148,6 +213,8 @@ def _record(
         metrics["input_sequence_length"] = {"value": input_tokens, "unit": "tokens"}
     if output_tokens is not None:
         metrics["output_sequence_length"] = {"value": output_tokens, "unit": "tokens"}
+    if cached_tokens is not None:
+        metrics["usage_prompt_cache_read_tokens"] = {"value": cached_tokens, "unit": "tokens"}
     return {
         "metadata": {
             "benchmark_phase": phase,
@@ -287,6 +354,40 @@ def test_build_power_window_rejects_ambiguous_inputs(
     assert expected_reason in reasons
 
 
+@pytest.mark.parametrize(("cached", "theoretical", "listed"), [
+    ((90, 150), 85.0, [90, 150]),
+    ((0, 0), 0.0, [0, 0]),
+    # A list missing one request would pair the counts with the wrong requests.
+    ((90, None), 85.0, None),
+    # The uniform share's test: an engine that sends 0 without tracking hits measures nothing
+    # on a trace with reuse, and no engine reuses more than the trace allows.
+    ((0, 0), 60.0, None),
+    ((90, 150), 60.0, None),
+    ((90, 150), None, None),
+])
+def test_build_power_window_lists_cached_counts_only_when_they_measure_prefix_hits(
+    tmp_path: Path,
+    cached: tuple[int | None, int | None],
+    theoretical: float | None,
+    listed: list[int] | None,
+):
+    from infx.results.agentic.power_adapter import build_power_window
+
+    aggregate = {"start_time": "2023-11-14T22:13:21+00:00", "end_time": "2023-11-14T22:13:24+00:00"}
+    if theoretical is not None:
+        aggregate["theoretical_prefix_cache_hit"] = {"unit": "%", "avg": theoretical}
+    result_dir = _write_artifacts(tmp_path, aggregate=aggregate, records=[
+        _record(start_ns=1_700_000_001_500_000_000, end_ns=1_700_000_002_000_000_000,
+                cached_tokens=cached[0]),
+        _record(start_ns=1_700_000_002_500_000_000, end_ns=1_700_000_003_500_000_000,
+                input_tokens=200, cached_tokens=cached[1]),
+    ])  # fmt: skip
+    boundary, reasons = build_power_window(result_dir)
+    assert reasons == []
+    assert boundary is not None
+    assert boundary.get("cached_lens") == listed
+
+
 @pytest.mark.parametrize(
     ("aggregate", "records"),
     [(["2023-11-14T22:13:21+00:00"], None), (None, [["not", "an", "object"]])],
@@ -387,6 +488,8 @@ def test_multinode_window_writer_publishes_boundary_identical_result_last(
         "completed": 2,
         "total_input_tokens": 300,
         "total_output_tokens": 150,
+        "input_lens": [100, 200],
+        "output_lens": [50, 100],
     }
     assert completed["status"] == "completed"
     assert completed["benchmark_start_time_unix"] == result_payload["benchmark_start_time_unix"]
@@ -396,44 +499,88 @@ def test_multinode_window_writer_publishes_boundary_identical_result_last(
 
 
 @pytest.mark.parametrize(
-    ("window_subdir", "result_subdir", "require_power", "expected_exit"),
+    ("window_dir", "result_dir", "concurrency", "cause"),
     [
-        (None, "logs/agentic/conc_8", False, 0),
-        (None, "logs/agentic/conc_8", True, 1),
-        ("logs/power/win", "logs/agentic/conc_8", True, 1),
-        ("logs/power", "logs/agentic/conc_8", True, 1),
-        ("logs/power/windows", "elsewhere/agentic/conc_8", True, 1),
-        ("missing/power/windows", "logs/agentic/conc_8", True, 1),
+        ("{tmp}/logs/power/win", "{tmp}/logs/agentic/conc_8", 8, "ending in windows"),
+        ("/power/windows", "{tmp}/logs/agentic/conc_8", 8, "has no log root two levels above it"),
+        ("{tmp}/missing/power/windows", "{tmp}/logs/agentic/conc_8", 8,
+         "missing/power/windows does not exist"),
+        ("{tmp}/logs/power/windows", "{tmp}/elsewhere/agentic/conc_8", 8,
+         "elsewhere/agentic/conc_8 is outside the log root"),
+        ("{tmp}/logs/power/windows", "logs/agentic/conc_8", 8, "is not absolute"),
+        ("{tmp}/logs/power/windows", "{tmp}/logs/agentic/conc_8", 0, "concurrency 0 is not"),
+        ("{tmp}/logs/power/windows", "{tmp}/logs/agentic/conc_8", True, "concurrency True is not"),
     ],
-)
-def test_multinode_window_writer_fails_closed_on_invalid_window_environment(
+)  # fmt: skip
+def test_a_window_that_cannot_open_fails_the_point_and_names_the_cause(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
-    window_subdir: str | None,
-    result_subdir: str,
-    require_power: bool,
-    expected_exit: int,
+    window_dir: str,
+    result_dir: str,
+    concurrency: int,
+    cause: str,
 ):
     from infx.results.agentic.power_adapter import write_multinode_power_window
 
-    result_dir = tmp_path / result_subdir
-    result_dir.mkdir(parents=True)
-    (tmp_path / "logs" / "power" / "windows").mkdir(parents=True)
-    (tmp_path / "logs" / "power" / "win").mkdir()
-    monkeypatch.delenv("SRT_MEASUREMENT_WINDOW_DIR", raising=False)
-    if window_subdir is not None:
-        monkeypatch.setenv("SRT_MEASUREMENT_WINDOW_DIR", str(tmp_path / window_subdir))
+    for subdir in ("logs/power/windows", "logs/power/win", "logs/agentic/conc_8", "elsewhere/agentic/conc_8"):
+        (tmp_path / subdir).mkdir(parents=True)
+    monkeypatch.setenv("SRT_MEASUREMENT_WINDOW_DIR", window_dir.format(tmp=tmp_path))
 
     exit_code = write_multinode_power_window(
-        result_dir=result_dir,
-        concurrency=8,
-        state="running",
-        require_power=require_power,
+        result_dir=Path(result_dir.format(tmp=tmp_path)), concurrency=concurrency, state="running"
     )
 
-    assert exit_code == expected_exit
-    assert "formal measurement-window contract" in capsys.readouterr().err
+    assert exit_code == 1
+    error = capsys.readouterr().err
+    assert "Invalid formal measurement-window contract for multinode AgentX" in error
+    assert cause in error
+    assert not list((tmp_path / "logs/power/windows").iterdir())
+
+
+@pytest.mark.parametrize("require_power", [False, True])
+def test_a_window_that_cannot_close_fails_only_a_point_that_requires_power(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    require_power: bool,
+):
+    from infx.results.agentic.power_adapter import write_multinode_power_window
+
+    (tmp_path / "logs/power/windows").mkdir(parents=True)
+    result_dir = tmp_path / "elsewhere/agentic/conc_8"
+    result_dir.mkdir(parents=True)
+    monkeypatch.setenv("SRT_MEASUREMENT_WINDOW_DIR", str(tmp_path / "logs/power/windows"))
+
+    exit_code = write_multinode_power_window(
+        result_dir=result_dir, concurrency=8, state="completed", require_power=require_power
+    )
+
+    assert exit_code == int(require_power)
+    assert "is outside the log root" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("require_power", [False, True])
+def test_a_running_window_that_cannot_be_written_fails_only_a_point_that_requires_power(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    require_power: bool,
+):
+    from infx.results.agentic.power_adapter import write_multinode_power_window
+
+    windows = tmp_path / "logs/power/windows"
+    result_dir = tmp_path / "logs/agentic/conc_8"
+    (windows / "agentic_power_concurrency_8.json").mkdir(parents=True)
+    result_dir.mkdir(parents=True)
+    monkeypatch.setenv("SRT_MEASUREMENT_WINDOW_DIR", str(windows))
+
+    exit_code = write_multinode_power_window(
+        result_dir=result_dir, concurrency=8, state="running", require_power=require_power
+    )
+
+    assert exit_code == int(require_power)
+    assert "Failed to write formal measurement-window contract" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(

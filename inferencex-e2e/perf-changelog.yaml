@@ -5595,7 +5595,7 @@
     - "Image ghcr.io/tile-ai/tilert:0.1.5 (tilert 0.1.5.post2 installed at container start); commands aligned to TileRT README Topology A -- NIXL KV transfer, --kv-cache-dtype fp8_ds_mla (prefill) <-> fp8 (decode), max-seq-len 202752; MTP speculative-config wired via spec-decoding=mtp"
     - "Topology: 1 prefill node (TP8) + 1 decode node (TP8), each 8xB200 exclusive; TileRT decode is bs=1 only so conc-list is a single point [1], ISL 1k/8k OSL 1k"
     - "Runner: launch_b200-dgxc.sh tilert early-return branch (zero impact on the dynamo path); tilert_utils/submit.sh issues two srun --ntasks=1, one per role, because prefill and decode need different container images; roles are dispatched by the TILERT_ROLE it exports, and torn down across nodes via a sentinel file on the shared /workspace"
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/2533
 
 - config-keys:
     - qwen3.5-fp8-b200-sglang-agentic-mtp
@@ -9724,7 +9724,7 @@
     - "Replace the TP4/EP1 and TP2/EP1 C1-C128 sweeps with TP4/EP4 points at concurrency 1, 4, 8 and 16, plus aggregated TP4/EP4 points with DP attention (DP4) at concurrency 32, 64, 128 and 192 behind sglang-router 0.3.2."
     - "Apply the point-specific prefill-decode interval, prefill chunking, admission, memory and SWA prefix-tail settings from the single-node recipe; all points use the default fcfs schedule policy."
     - "No data-type or precision change to the DSpark draft: the bundled draft of deepseek-ai/DeepSeek-V4.1-Flash runs as shipped with block size 5."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/3927
 
 - config-keys:
     - kimik3-fp4-mi355x-vllm-disagg-agentic
@@ -10287,7 +10287,7 @@
   description:
     - "Update the image from lmsysorg/sglang:nightly-dev-cu13-20260923-06008c17 to lmsysorg/sglang:nightly-dev-cu13-20261013-7224fce1."
     - "Set TP4 concurrency 2 max-running-requests to 2 and sweep concurrency 1 to 16 on TP4 and TP8."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/4327
 
 - config-keys:
     - dsv4-fp4-mi355x-sglang-agentic-mtp
@@ -10694,7 +10694,7 @@
   description:
     - "Replace the Muse Spark Open B300 TP8/EP8 search space with per-concurrency AgentX settings: TP8/EP8 with GPU-resident KV at concurrency 1, 4, 8 and 14; TP4/EP4 with GPU-resident KV at concurrency 4; TP4/EP4 with 120-175 GB per-rank DRAM HiCache at concurrency 10, 16, 20, 28, 36 and 40."
     - "Tune request admission, decode graph batch limits, memory fraction, SWA/full ratio, prefill-decode interval and chunked prefill per concurrency; enable layernorm SP and MegaMoE at the HiCache points and shortest-prefill-first from concurrency 16."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/4341
 
 - config-keys:
     - musespark-fp4-b200-sglang-agentic-dflash
@@ -10703,7 +10703,7 @@
   description:
     - "Configure Muse Spark Open B200 SGLang AgentX request admission, scheduling, memory allocation, HiCache, and draft attention per concurrency, adding TP4/EP4 at concurrency 8, 10, 16, and 24 and TP8 at concurrency 6, 10, and 56."
     - "Drop TP8 concurrency 12, 16, 24, 32, 48, and 64."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/4350
 
 - config-keys:
     - qwen3.5-fp8-b300-sglang-mtp
@@ -10789,7 +10789,7 @@
     - "Disagg: replace the DEP8 prefill + Mooncake store ladder with TP1 x PP8 prefill workers that keep a 2x HiCache host tier, and run W4A4 MegaMoE for the target model on prefill and decode while the DSpark draft MoE stays at the image default (W4A8)."
     - "Disagg points: 1P+DEP16 at concurrency 80, 160 and 200 with the KV router and token-balanced decode; 1P+DEP16 c300, 2P+DEP16 c720, 2P+DEP12 c800 and 2P+DEP8 c880 with a round-robin frontend and request-balanced decode. DSpark block size 6, 6, 5, 5 and 4, matched on prefill and decode."
     - "Agg: TP8 over two nodes at concurrency 1; TP4 on one node at concurrency 1 and 4 with the fastokens tokenizer. DSpark block size 6."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/4401
 
 - config-keys:
     - glm5.2-fp4-gb200-dynamo-sglang-agentic-agg
@@ -10810,7 +10810,7 @@
   description:
     - "Update the Muse Spark Open GB300 curve to lmsysorg/sglang:nightly-dev-20261021-c1c287a4 and set SGLANG_FLASHINFER_NVFP4_PER_TOKEN_ACTIVATION=0 and --stream-interval 20 at every concurrency."
     - "Lower max-running-requests to 3 at concurrency 10, raise prefill-decode-interval to 96 at concurrency 24, switch HiCache to write_back, and replace concurrency 16, 20 and 40 with 28, 30, 44 and 48."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/4404
 
 - config-keys:
     - musespark-fp4-b200-sglang-agentic-dflash
@@ -11250,7 +11250,7 @@
     - minimaxm31flash-fp4-gb300-sglang-agentic-dspark
   description:
     - "Add TP2 points with DRAM KV offload, and adjust the memory settings on the DRAM KV offload points."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/4511
   scenario-type: [agentic-coding]
 
 - config-keys:
@@ -12219,7 +12219,7 @@
   description:
     - "Update the Muse Spark Open B200 curve to lmsysorg/sglang:nightly-dev-cu13-20261030-302b78cc and retune request admission, prefill-decode interval and stream interval per concurrency."
     - "Add TP4/EP4 concurrency 7 and 40; drop TP8 concurrency 2, 6, 8 and 56 and TP4 concurrency 8 and 10."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/4707
 
 - config-keys:
     - musespark-fp4-gb200-sglang-agentic-dflash
@@ -12228,7 +12228,7 @@
   description:
     - "Retune the Muse Spark Open GB200 curve and set SGLANG_FLASHINFER_NVFP4_PER_TOKEN_ACTIVATION=0 at every concurrency; run TP4/EP4 at concurrency 1 without KV offload and at concurrency 4, 7, 10, 14, 16, 28, 36, 40 with HiCache, dropping concurrency 2, 6, 8, 20, 24 and 32."
     - "Use prefill-decode interval 64-256 and stream interval 20 at every HiCache point, shortest-prefill-first except at concurrency 7, request admission 2-6 at concurrency 4-16, 16K chunked prefill at concurrency 28-40, and at concurrency 40 mem-fraction-static 0.93, a 160 GB HiCache pool and CUDA graphs up to 48."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/4670
 
 - config-keys:
     - glm5.3flash-fp8-b200-sglang-agentic-mtp
@@ -12807,7 +12807,7 @@
     - "C1-C16 run DSpark 7 with the KV cache on the GPUs. The c1-c8 mono decode lane (FP8 KV and indexer caches, VLLM_ROCM_MINIMAX_M3_MONO, shuffled KV layout, FULL_DECODE_ONLY graphs, 8192-token prefill steps) is removed: mono decode takes over the MoE and norm paths and turns the image's MoE, norm and sequence-parallel prefill routes off, while the NVFP4 lane keeps every route on."
     - "C32 joins C64 on the SimpleCPUOffloadConnector tier (1349 GB, dram-utilization 0.90) with LRU eviction (cpu_lru_eviction). C32 keeps DSpark 7; C64 keeps DSpark 3 at 0.90 GPU memory utilization."
     - "Removed env switches, which the image's validation runs do not set: VLLM_USE_RUST_FRONTEND, VLLM_ROCM_USE_SKINNY_GEMM, VLLM_ROCM_PARALLEL_INDEX_TOPK, VLLM_ROCM_MINIMAX_M3_MONO_DRAFTER, VLLM_ROCM_MINIMAX_M3_SP_PREFILL. PYTHONHASHSEED is 0 at every point (42 at c64 before)."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5035
 
 - config-keys:
     - qwen3.5-fp4-gb300-dynamo-trt-agentic-disagg
@@ -13698,11 +13698,749 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5168
 
 - config-keys:
+    - h3-bf16-a100-sglang-video
+    - h3-bf16-a100-vllm-omni-video
+    - h3-bf16-b200-sglang-video
+    - h3-bf16-b200-vllm-omni-video
+    - h3-bf16-h100-sglang-video
+    - h3-bf16-h100-vllm-omni-video
+    - h3-bf16-h200-sglang-video
+    - h3-bf16-h200-vllm-omni-video
+    - h3-bf16-mi355x-sglang-video
+    - h3-bf16-mi355x-vllm-omni-video
+    - wan22-bf16-b200-vllm-omni-video
+    - wan22-bf16-b300-vllm-omni-video
+    - wan22-bf16-h100-sglang-video
+    - wan22-bf16-h100-vllm-omni-video
+    - wan22-bf16-h200-sglang-video
+    - wan22-bf16-h200-vllm-omni-video
+    - wan22-fp8-b200-vllm-omni-video
+    - wan22-fp8-b300-vllm-omni-video
+  scenario-type: [video-generation]
+  description:
+    - "Rerun every video config on one shared workload of 20 long prompts plus a separate warmup (h3-v2.yaml release-v2, wan22-v2.yaml release-v1), with Wan2.2 at 1280x720."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5309
+
+- config-keys:
+    - kimik3.1-fp4-mi355x-vllm-agentic-dspark
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Switch to the vllm/vllm-openai-rocm:kimi-k31-020490a image (kk31-amd-kernels vLLM on the ROCm 10 nightly) and move the FP8-KV draft attention at concurrency 16-48 from TRITON_ATTN to KIMI_K3_FLYDSL_SWA_GQA."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5196
+
+- config-keys:
+    - dsv41flash-fp4-mi355x-vllm-agentic-dspark
+    - dsv41flash-fp4-mi355x-vllm-agentic-dspark-tp8-c1
+    - dsv41flash-fp4-mi355x-vllm-agentic-dspark-umbp
+    - dsv41flash-fp4-mi355x-vllm-agentic-dspark-dep8
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the image of the existing MI355X vLLM DeepSeek-V4.1-Flash AgentX entries (TP4/TP2 c1-64, TP8 c1, UMBP c128/c256/c384) from vllm/vllm-openai-rocm:nightly-9c1d45c21836370104d4eb51d3b46eda20719c47 to vllm/vllm-openai-rocm:deepseek-v41-flash-8a13616, which the new DEP8 entry also uses. The image is built from the vllm-project/vllm branch dsv41f-amd-kernels at 8a136163b6: main 647a76866 (which contains 9c1d45c2) plus 50 commits."
+    - "Add dsv41flash-fp4-mi355x-vllm-agentic-dspark-dep8: DEP8 (TP1 x DP8 with expert parallelism over the 8 ranks) behind a consistent-hash vllm-router 0.1.14 at concurrency 256, 512 and 1024. The search spaces and concurrencies of the existing entries are unchanged."
+    - "The existing points add kernel-config amd_kernels.enabled=false, so the amd_kernels bridge in the new image resolves no routes and they keep the stock vLLM kernels. Their other recipe settings are unchanged."
+    - "The DEP8 points run AITER MegaMoE over MoRI (--moe-backend aiter_mega_moe, --all2all-backend mori), the per-tensor FP8 KV cache (--kv-cache-dtype fp8_e4m3), Engram tables in HBM with embedding_across_dp, max-num-seqs 128 (160 at concurrency 1024), max-num-batched-tokens 32768, long-prefill-token-threshold 8192, max-cudagraph-capture-size 1024, monokernel off, and the inherited five-token DSpark."
+    - "The DEP8 points use the cross-DP prefill delayer (--prefill-schedule-policy delayer, --prefill-max-wait-ms 5000, --prefill-schedule-interval 96) and turn on every amd_kernels route (--kernel-config) with the static 49-slot-per-rank expert placement expert_plan_S49.npz shipped in the image."
+    - "The DEP8 router runs with LD_PRELOAD=/opt/dsv41f/lib/listen_backlog_shim.so and LISTEN_BACKLOG_MIN=4096, which raise its listen() backlog from the 128 that vllm-router 0.1.14 hard-codes and that resets connections in the AgentX warm-up burst."
+    - "The mi355x-amds cluster no longer excludes node mia1-p01-g11 from slurm jobs; mia1-p01-g09 stays out of multi-node jobs only, as on main."
+    - "Framework changes in the new image: the amd_kernels DEP8 routes and static expert placement (vllm-project/vllm#69097, stacked on #67850, with the kernels of Inferact/amd-kernels#12), the cross-DP prefill delayer (#65655) and hold (#66927); these four vLLM PRs are unmerged; from main, the fused compressed-KV insert (#67364), the one-launch sparse-MLA ragged top-k (#67365) and the DSpark draft packed_modules_mapping (#65647)."
+    - "Draft data type unchanged: the DSpark draft (mtp.0-2 in the target checkpoint) runs as shipped, with FP8 E4M3 32x32 UE8M0 block-scaled attention, shared-expert and main_proj weights run as MXFP8, MXFP4 routed experts (a8w4), BF16 gate, norms and the shared LM head, and the KV cache dtype it inherits from the target (fp8_ds_mla by default, per-tensor fp8_e4m3 at DP2 c128-c384 and DEP8). At DEP8, the amd_kernels routes keep the same MXFP8 and BF16 weight codes, scales and activation formats as the stock path."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5195
+
+- config-keys:
+    - kimik3.1-fp4-mi355x-vllm-agentic-dspark
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Reapply #5196 (reverted in #5357): the vllm/vllm-openai-rocm:kimi-k31-020490a image (kk31-amd-kernels vLLM on the ROCm 10 nightly) and KIMI_K3_FLYDSL_SWA_GQA draft attention at concurrency 16-48, rerun on the current Kimi DSpark golden AL curves (#5250, #5335)."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5360
+
+- config-keys:
+    - glm5.2-fp8-h200-dynamo-sglang-agentic-mtp-2p2d
+    - glm5.2-fp8-h200-dynamo-sglang-agentic-mtp-1p1d-hicache
+    - glm5.2-fp8-h200-dynamo-sglang-agentic-mtp-agg
+  retired: true
+  description:
+    - "Retire the GLM-5.2 FP8 H200 Dynamo SGLang AgentX configs and delete their recipes. The KV pool of an 8xH200 FP8 TP8 worker capped inputs at about 219k tokens (218,362 to 219,514 across the three recipes), so SGLang rejected every longer turn with a 400 abort: 12-15% of profiling requests in each published run. The pinned Dynamo builds (1.3.0.dev1 and 1.5.0.dev20260913) predate ai-dynamo/dynamo#15065 and returned those rejections as HTTP 200 with a one-token completion, so the 10% error gate did not see them."
+    - "The AgentX trace set has turns up to 950,586 input tokens and about 18% of turns exceed the pool. The longest turn needs roughly 60 GB of KV per GPU at TP8, more than the 49 GB free after the FP8 weights load, so one 8xH200 node cannot serve the full trace set at any mem-fraction-static. The four published runs are purged in SemiAnalysisAI/InferenceX-app#1949."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5379
+
+- config-keys:
+    - glm5.3flash-fp4-gb300-dynamo-sglang-agentic-disagg
+  description:
+    - "Add GLM-5.3-Flash NVFP4 AgentX disaggregated serving on GB300 with Dynamo, SGLang MTP, Mooncake KV transfer, and FP8 KV cache."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5354
+
+- config-keys:
+    - glm5.3-fp4-b300-sglang-agentic-mtp
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Update the SGLang image from v0.5.20-cu130 to v0.5.22-cu130. v0.5.20 attaches the glm47 EBNF grammar to every chat request, which ends AgentX turns before the trace's output length despite ignore_eos; v0.5.22 applies it only to requests that carry tools."
+    - "Recipe, search space and every other flag are unchanged."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5375
+
+- config-keys:
+    - minimaxm31flash-fp4-b300-dynamo-vllm-agentic-dspark-cu135-agg
+    - minimaxm31flash-fp4-b300-dynamo-vllm-agentic-dspark-cu135-disagg
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add MiniMax-M3.1-Flash NVFP4 AgentX on B300 with Dynamo + vLLM (Dynamo 1.6.0.dev20261023) and DSpark, 7 draft tokens (vllm/vllm-openai:minimax-m31-flash-x86_64-cu135-3a94b79, digest-pinned, no patches)."
+    - "Aggregated on one node with the latency-specialized decode path: TP8 at concurrency 5 with one request running at a time, TP4 at concurrency 17 and 20 with two and four (max-num-active-seqs)."
+    - "Disaggregated: one DEP2 prefill and one DEP4 decode sharing one node at concurrency 128 and 144 (decode max-num-seqs 48 per rank); one DEP4 prefill and one DEP8 decode on two nodes at concurrency 192 and 256 (4 and 12 per rank); two DEP4 prefill and one DEP8 decode on two nodes at concurrency 384 (16 per rank)."
+    - "Mooncake store host-DRAM KV tier for prefill (pooled over both nodes on the two-node layout); NIXL KV transfer; Dynamo KV router with session affinity."
+    - "NVFP4 KV cache, no reasoning parser. Every point runs its eval on an identical _eval recipe."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5308
+
+- config-keys:
+    - glm5.2-fp8-mi355x-sglang-agentic-mtp
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Update the SGLang image from lmsysorg/sglang-rocm:v0.5.19-rocm720-mi35x-20260917 to lmsysorg/sglang:v0.5.22-rocm720-mi35x. The old image attaches the glm47 EBNF grammar to every chat request, which ends AgentX turns before the trace's output length despite ignore_eos; v0.5.22 applies it only to requests that carry tools."
+    - "Recipe, search space and every other flag are unchanged."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5374
+
+- config-keys:
+    - kimik3.1-fp4-b200-dynamo-vllm-agentic-dspark-tp8pp2-agg
+  scenario-type: [agentic-coding]
+  description:
+    - "Add Kimi-K3.1-Pro B200 vLLM AgentX config on vllm/vllm-openai:kimi-k31-x86_64-cu135-1ef4684."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5279
+
+- config-keys:
+    - kimik3.1-fp4-b300-vllm-agentic-dspark
+    - kimik3.1-fp4-b300-dynamo-vllm-agentic-dspark-mooncake-dcp8-disagg
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Rerun Kimi K3.1 Pro AgentX on B300 with the translation-adjusted probabilistic-block DSpark golden AL from #5335 for the single-node and Mooncake disaggregated vLLM configurations."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5336
+
+- config-keys:
+    - kimik3.1-fp4-gb200-vllm-agentic-dspark-tp8pp2-agg
+    - kimik3.1-fp4-gb200-vllm-agentic-dspark-tp16-disagg
+    - kimik3.1-fp4-gb200-vllm-agentic-dspark-tp16-agg
+    - kimik3.1-fp4-gb200-vllm-agentic-dspark-tp16dcp16-disagg
+    - kimik3.1-fp4-gb200-vllm-agentic-dspark-tp8pp2-disagg
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Rerun Kimi K3.1 Pro AgentX on GB200 with the translation-adjusted probabilistic-block DSpark calibration from #5335."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5358
+
+- config-keys:
+  - kimik3.1-fp4-mi355x-vllm-agentic-disagg-mtp
+  description:
+  - 'Add K3.1 Pro DI points 1P1D c8, 1P2D c16, 1P3D c48, 1P2D c64 and 2P3D c264
+    using vllm/vllm-openai-rocm:kimi-k31-278c367, MoRIIO WRITE and the shared DSpark
+    golden acceptance curve. The c8/c16 points have no CPU offload; c48/c64/c264
+    use THP-backed distributed UMBP managed by SA services. Reuse the worker memlock
+    helper and job-scoped socket directories through shared mounts. D sequence limits are
+    1/2/5/16/96 respectively; all roles use a 96 MiB hipBLASLt workspace.'
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5313
+
+- config-keys:
+    - kimik3.1-fp4-mi355x-tokenspeed-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the TokenSpeed wheels from the November 24 nightly (lightseekorg/tokenspeed@c75135ef6) to the December 2 nightly (lightseekorg/tokenspeed@9bdb146b8). Recipe settings are unchanged."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5342
+
+- config-keys:
+    - dsv41flash-fp4-mi355x-tilert-agentic-dspark
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Rerun DeepSeek V4.1 Flash TileRT AgentX on MI355X with client results written under the srt-slurm log root, so the point carries measured power."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5385
+
+- config-keys:
+    - dsv41flash-fp4-b300-dynamo-sglang-agentic-dspark-agg
+    - dsv41flash-fp4-b300-dynamo-sglang-agentic-dspark-disagg-hicache
+  scenario-type: [agentic-coding]
+  description:
+    - "Add Dynamo + SGLang AgentX configs for DeepSeek-V4.1 Flash on B300 with lmsysorg/sglang:nightly-dev-cu13-20261203-daba845f: aggregated TP4 at concurrency 1 and 16, and 2-5 x DEP2 prefill with one DEP8 decode at concurrency 256, 768, 1280, 2048 and 3584, with a HiCache host tier on prefill and Mooncake KV transfer."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5366
+
+- config-keys:
+    - kimik3.1-fp4-mi355x-tokenspeed-agentic-dflash
+    - kimik3.1-fp4-mi355x-tokenspeed-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Add Kimi K3.1 Pro MXFP4 MI355X AgentX on TokenSpeed with the RadixArk/Kimi-K3.1-Dflash2-Preview-v2 draft at concurrency 1, 4, 8, 16, 24, 32 and 48: the draft at revision b5459bb8 as it ships (BF16) on the MLA drafter backend, five drafts per step, seven at concurrency 1 and 4 and four at 32, memory fraction 0.92 (0.95 at 1 and 4). Worker, KV cache, context, Host L2 and every point's running-request cap and prefill/decode intervals are the DSpark recipe's."
+    - "Pin the December 5 TokenSpeed 0.1.1.post20261205, ROCm 7.2 kernel 0.1.5.post20261205, kernel-amd 0.1.4.post20261205 and engine 0.1.1.post20261205 wheels by release URL and SHA256, built from lightseekorg/tokenspeed@0a2dd1893177b6852cdf41d6aebd01dfb40bb389, the first nightly with lightseekorg/tokenspeed PR 4203; scheduler 0.1.58 and tokenspeed-smg 1.16.0.post20261204. The runner image and checkpoint revision are the DSpark entry's."
+    - "Select golden DFlash2 v2 acceptance (block verification) and the greedy sampler for TokenSpeed DFLASH throughput; evals verify for real with the triton sampler, speculative sampling and block verification."
+    - "Also rerun kimik3.1-fp4-mi355x-tokenspeed-agentic-dspark with its recipe unchanged, so TokenSpeed's DSpark and DFlash points publish together; an AgentX curve takes its points from a single run, whatever the spec method."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5388
+
+- config-keys:
+    - kimik3.1-fp4-gb300-dynamo-vllm-agentic-dspark-mooncake-dcp8-disagg
+    - kimik3.1-fp4-gb300-dynamo-vllm-agentic-dspark-mooncake-dep16-disagg
+    - kimik3.1-fp4-gb300-dynamo-vllm-agentic-dspark-mooncake-dep32-disagg
+    - kimik3.1-fp4-gb300-dynamo-vllm-agentic-dspark-mooncake-agg
+    - kimik3.1-fp4-gb300-llmd-vllm-agentic-dspark-mooncake-dcp8-disagg
+    - kimik3.1-fp4-gb300-llmd-vllm-agentic-dspark-mooncake-dep32-disagg
+    - kimik3.1-fp4-gb300-llmd-vllm-agentic-dspark-mooncake-agg
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Rerun Kimi K3.1 Pro AgentX on GB300 with the translation-adjusted probabilistic-block DSpark calibration from #5335."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5359
+
+- config-keys:
+    - kimik3.1-fp4-gb300-dynamo-vllm-agentic-dspark-mooncake-dep32-disagg
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Append Dynamo DEP32 1P1D c960 to #5359's Kimi K3.1 Pro GB300 AgentX curve (translation-adjusted DSpark calibration from #5335) as a 16-node variant: override_1p1d_dep32's engines with the AgentX client on the prefill head node instead of a dedicated 17th node, and remove the GB300 Slurm node exclude list so the 16-node job also fits a batch_1 partition (14 usable nodes under the list). Throughput only."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5397
+  append-only: true
+  no-evals: true
+
+- config-keys:
+    - kimik3.1-fp4-gb300-dynamo-vllm-agentic-dspark-mooncake-dcp8-disagg
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Append Dynamo hybrid 3P1D c448 to #5359's Kimi K3.1 Pro GB300 AgentX curve (translation-adjusted DSpark calibration from #5335), stacked on #5397. override_hyb4_3p1d_rerun is override_hyb4_3p1d unchanged under a new name; #5359's c448 job failed on im-gb300-r01-c017 (corrupt container files), which is now excluded. Throughput only."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5400
+  append-only: true
+  no-evals: true
+
+- config-keys:
+    - qwen3.8next-fp4-mi355x-sglang-agentic-mtp
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Best-performance Qwen3.8-Flash-Next Quark MXFP4 (FP8 attention, FP8 PLE) AgentX recipe on MI355X: SGLang native NEXTN MTP (3 steps, eagle-topk 1, 4 draft tokens), TP1/EP1, concurrency 1/2/12/24 with GPU-resident KV and 48/80 with HiCache DRAM KV offload. TP1 because the ~116 GiB checkpoint fits on one MI355X."
+    - "Serve amd/Qwen3.8-Flash-Next-Quark-MXFP4-AttnFP8-PLEFP8 from lmsysorg/sglang-rocm:v1.0.0-rocm10-mi35x-20261202@sha256:9e8f3e796f74a82df24565fd7ae7a85219664a2fd06ed397fa02d96f8d6de674 with quark quantization, the aiter attention backend, page-size 64, chunked-prefill-size 16384 and mamba-ssm-dtype bfloat16. The PLE n-gram table is offloaded to CPU pinned memory (--ple-offload-embedding, ple_embedding_dtype float8_e4m3fn), which cuts GPU weight memory from ~130 GB to ~82 GB and grows the KV pool from ~2.1M to ~3.7M tokens."
+    - "No patches and no setup_script: the image is used as shipped. It includes sglang#53137 (the monokernel draft capture-check fix that the 20261124 image lacked). It already has the FlyDSL kernels (aiter #5992, #6670, #6496, #5993), the merged sglang#45196 and #48649, the monokernel, the AITER topk gating router (sglang #40708), ratio-3 GDN packing (sglang #44302) and the 128-row hc_mix (sglang #41880). Of the SGLang PRs that earlier revisions of this recipe patched in, sglang #41879 and #48648 have since merged and are in the image: the FlyDSL causal conv1d prefill (#41879) runs whenever SGLANG_USE_AITER is set on gfx950, and the fused hyper-connection norm (#48648) stays off because the recipe leaves SGLANG_ROCM_OPT_QWEN4_FUSED_HC unset. The still-open sglang #45529, #44103 and #48090 are not applied, so their env flags are gone from the recipe."
+    - "Env: SGLANG_USE_AITER, AITER_GDR_FLYDSL and SGLANG_AITER_HONOR_EXPLICIT_MEM_FRACTION at every concurrency; SGLANG_USE_AITER_UNIFIED_ATTN and SGLANG_AITER_K3_OPT at 12/24/48/80. SGLANG_AITER_K3_OPT keeps the MXFP4 experts at their native intermediate width of 640 instead of zero-padding them to 768, so the image AITER's tuned fused-MoE rows for this checkpoint (model_dim 2560, inter_dim 640, 513 experts, top-k 11) bind instead of the default 2-stage kernels; c1 and c2 leave it unset because the monokernel reads the padded expert layout. The FlyDSL QSA decode (sglang #45196, in the image) needs no flag: it is on whenever SGLANG_USE_AITER is set on gfx950. ROCM_QUICK_REDUCE_QUANTIZATION=NONE (the image defaults to INT8) at every concurrency. This keeps the serving settings of #4832 on the v1.0.0 image without patches."
+    - "c1 and c2 run the FlyDSL monokernel for MTP target verify and draft that the image ships (--enable-amd-monokernel, 3 steps / 4 draft tokens). Its verify writes the per-draft SSM states and its prelude reads the PLE table on the GPU, so these points drop ReplaySSM and the PLE offload, admit CONC requests (max-running-requests = cuda-graph-max-bs-decode) and use mem-fraction-static 0.9 as given."
+    - "c12 and c24 join c1 and c2 in the GPU-KV search-space entry (kv-offloading: none, no HiCache); c48 and c80 are a second entry with HiCache DRAM KV offload (kv-offloading: dram, backend hicache) that takes the 299 GB DRAM share of dram-utilization 0.80 (hicache-size 298). c12, c24, c48 and c80 store the target and draft KV caches in FP8 E4M3, use mem-fraction-static 0.88 as given, keep ReplaySSM and the PLE offload, and set the Mamba checkpoint interval to 262144 tokens (extra_buffer_lazy, max-mamba-cache-size 960, 720 and 640). Admission is 24 requests at c12 and 48 at c24 (2x CONC) and 128 at c48 and c80, with decode CUDA graphs up to the same size; at c48 and c80 HiCache uses the kernel IO backend, page_first layout and write_back policy. c80 also sets strip-thinking-cache and mamba-max-states-per-path 2. Prefill CUDA graphs use the breakable backend (--cuda-graph-backend-prefill breakable)."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5206
+
+- config-keys:
+    - dsv41flash-fp4-mi355x-atom-agentic-dspark
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Update the image from rocm/atom-dev:nightly_202611101510 (ATOM e5b74bc86) to nightly_202612050750@sha256:926389878ea2f309ad10158597e9ae7d3a394a426f80724247a4e4b1d687d8b0 (ATOM 55f811b4c, AITER e161aeea8, Mooncake 206d6340, ROCm 7.2.4) in the master config, and the AToMesh frontend container_image from sha256:160a4ec49379e7f1980a4e783254366b1d5c643b012abca57a21c0bcbbfe83a7 to the same tag and digest."
+    - "Replace plain TP2 at concurrency [1, 2, 16, 32], DTP2 (DP attention) at 64, DEP2 (DP attention plus expert parallelism) at [128, 256] and plain TP4 at [1, 2, 4, 8, 32] with plain TP8 at [1, 2, 4], plain TP4 at [4, 8, 16, 32] and DEP8 at [128, 256, 384, 512]. Every TP2, DTP2 and DEP2 point and TP4 c1 and c2 are dropped; TP8 c1, c2 and c4, TP4 c16 and DEP8 c128 to c512 are new."
+    - "TP8 c1 runs max-num-seqs 1 with decode graph [1] and ATOM's default prefill decode interval (0), and TP8 c2 and c4 run ATOM_PREFILL_DECODE_INTERVAL=192, the setting TP2 and TP4 used at those concurrencies. TP4 c4 and c8 (192) and c32 (16) are unchanged, and the new TP4 c16 runs interval 96. Every point keeps the MXFP8 KV cache."
+    - "DEP8 runs MegaMoE (moe-backend mega) with AITER_MEGA_SHARED_IN=1, adaptive prefill admission, 4 API servers, share_cache DP routing with lockstep placement (--dp-share-cache-lockstep), online EPLB without redundant experts (load window 200, rebalance interval 800, 4 layers per chunk), decode graphs 1 to 48 plus 56, 64, 72, 80, 96 and 128, ATOM_PREFILL_DECODE_INTERVAL=0, ATOM_DP_SESSION_AFFINITY=0, ATOM_DP_LB_REQ_EQUIV=512, ATOM_FRONTEND_PREFIX_HASH=1, ATOM_DP_LM_HEAD_MODE=off, ATOM_GRAPH_SIDE_STREAMS=0, GPU_MAX_HW_QUEUES=5 and MORI_SHMEM_HEAP_SIZE=16G."
+    - "DEP8 offloads KV to CPU DRAM (kv-offloading dram) through ATOM_KV_OFFLOAD=mooncake_store: a Mooncake master and two NUMA-bound 256 GiB Mooncake Store owners on rdma0-7 of the inference node, 1024 MiB load and 256 MiB save pools, OFFLOAD_MIN_LOAD_TOKENS and OFFLOAD_MIN_SAVE_TOKENS 512, OFFLOAD_MAX_PENDING_SAVES 8, one QP per endpoint, destination-device affinity, the memlock soft limit raised to the hard limit before the worker starts and a 3600 s health-check window."
+    - "The DEP8 points no longer use least_tokens routing, session affinity or the X-Dynamo-Session-Id header from AIPerf."
+    - "Framework changes in the new ATOM (e5b74bc86..55f811b4c) that matter here: share_cache lockstep DP placement (ROCm/ATOM#3837, opt-in since #4074), adaptive prefill admission (#3647), the target shared expert handed to the MegaMoE routed call through AITER shared_in (#3894) with its MXFP8 input taken from the FFN seam (#3940), one-launch MegaMoE decode routing including the 48-expert layout (#3938) and route selection (#3187), EPLB on the pre-decoder layers and empty-window skip (#3186, #3952), the DSpark draft tail and DP-sharded draft argmax (#4104, #3939), ATOM_DP_LM_HEAD_MODE and the idle-rank LM head (#3353, #4025), event-driven Store loads with a failed-save retry cap (#3772, #3781), the V4.1 mono decode build plan with DSpark draft column sharding at TP4 and TP8 (#4032), the mono TP8 run kernel (#4001) and step-begin fence (#4221), the DSpark draft window taken from the decoder step's rows (#4205), DP-unified decode profiled before KV sizing (#4087) and worker outputs sent from the main thread (#4226); AITER e161aeea8 keeps ROCm/aiter#9076, which returns BF16 from the DSpark draft MegaMoE."
+    - "Draft data type unchanged: the DSpark draft (mtp.0-2 in the target checkpoint) runs as shipped at both images, with FP8 E4M3 32x32 UE8M0 block-scaled attention, shared-expert and main_proj weights run as MXFP8, MXFP4 routed experts with MXFP8 activations (a8w4; ATOM_MEGA_MOE_QUANT is left at auto), and BF16 gate, norms and the shared LM head. The draft attends over the target's MXFP8 KV pool: the native path reads BF16 windows, and the default V4.1 mono decode path, which serves draft passes of up to 8 requests at TP4 and TP8 and 2 per rank at DEP8, reads them with the MXFP8 query ATOM applies to FP8 KV at both images."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5271
+
+- config-keys:
+  - dsv41flash-fp4-gb200-tokenspeed-agentic-dspark-agg
+  - dsv41flash-fp4-gb200-tokenspeed-agentic-dspark-disagg
+  scenario-type: [agentic-coding]
+  description:
+  - 'Cover both ends of the GB200 TokenSpeed DeepSeek-V4.1-Flash FP4 AgentX curve with
+    three low-latency TP4 aggregate points and four high-throughput P/D points on CUDA
+    nightly RC 0.1.1rc1.post20261204 from lightseekorg/tokenspeed@991bf1a (Publish
+    nightly run 47284935687). The TP4 points run at C4/C8/C12 with SMG active-request
+    caps of 1/2/3. The P/D points pair 3/4/5 DEP4 prefill workers with one DEP16
+    decode worker at C3456/C4992/C6720, plus a C3456 point that keeps three prefill
+    workers and uses one DEP32 decode worker.'
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5390
+
+- config-keys:
+    - glm5.3flash-fp8-b200-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the SGLang image from v0.5.22-cu130 to v0.5.23-cu130."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5165
+
+- config-keys:
+    - minimaxm31flash-fp4-mi355x-atom-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Update ATOM image from rocm/atom-dev:nightly_202611200431 to nightly_202611251520."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5254
+
+- config-keys:
+    - glm5.3flash-fp8-mi355x-sglang-agentic-mtp
+  description:
+    - "Update the SGLang image from v0.5.22-rocm10-mi35x to v0.5.23-rocm10-mi35x."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5262
+  scenario-type: [agentic-coding]
+
+- config-keys:
+    - glm5.2-fp4-b200-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the SGLang image from nightly-dev-cu13-20261027-5884e4fe to nightly-dev-cu13-20261128-96367507."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5285
+
+- config-keys:
+    - musespark-fp4-gb300-dynamo-trt-agentic-dflash2-disagg
+    - musespark-fp4-gb300-dynamo-trt-agentic-dflash2-agg
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add GB300 AgentX recipes for Muse-Spark-Open NVFP4 with Dynamo and TensorRT-LLM, using the released DFlash2 draft with seven draft tokens, rejection sampling, and FP8 KV cache."
+    - "Use TP4/EP4 prefill with TP4/EP4 or TP8/EP8 decode for disaggregated serving, with Mooncake Store or native host DRAM for prefix caching. The aggregated recipes use TP8/EP8 with no KV offload, and TP4/EP4 at concurrency 64 with 192.2 GB of native host DRAM per rank."
+    - "Use the checkpoint chat template, Dynamo KV routing, golden acceptance for replay, and iteration and KV-cache metrics on every serving role."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5264
+
+- config-keys:
+    - dsv41flash-fp4-h200-sglang-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the H200 SGLang image to nightly-dev-cu13-20261202-0361759a and set Engram host placement via --engram-config."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5347
+
+- config-keys:
+    - dsv41flash-fp4-mi300x-vllm-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the vLLM image from nightly-rocm100-f5d93296 to nightly-rocm100-f8b29fab."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5172
+
+- config-keys:
+    - dsv41flash-fp4-mi325x-vllm-agentic-dspark
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Update the vLLM ROCm image from nightly-rocm100-f5d93296 to nightly-rocm100-de7cf7f8."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5317
+
+- config-keys:
+    - qwen3.8next-fp4-b200-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Update SGLang image from v0.5.23-cu130 to nightly-dev-cu13-20261121-a8ac8659 and keep hybrid cache checkpoint level 3."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5178
+
+- config-keys:
+    - h3-bf16-h200-vllm-omni-video
+  scenario-type: [video-generation]
+  description:
+    - "Update the H200 H3 BF16 video sweep from vLLM-Omni v0.32.0 to nightly 6793dedc for the H3 denoising, tiled VAE decode and worker MP4 encoding updates."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5405
+
+- config-keys:
+    - h3-bf16-h100-vllm-omni-video
+  scenario-type: [video-generation]
+  description:
+    - "Update the H100 H3 BF16 video sweep from vLLM-Omni v0.32.0 to nightly 6793dedc for the H3 denoising, tiled VAE decode and worker MP4 encoding updates."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5406
+
+- config-keys:
+    - dsv41flash-fp4-h100-vllm-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the vLLM image from nightly-00b6c4c5 to nightly-1b7ddf0e and leave gpu-memory-utilization unset."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5340
+
+- config-keys:
+    - glm5.3flash-fp8-gb200-sglang-agentic-mtp
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Update the SGLang image from v0.5.22-cu130 to v1.0.0-cu130, keeping the v0.5.22 Mamba state pool settings."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5318
+
+- config-keys:
+    - glm5.3flash-fp8-h200-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Update SGLang image from v0.5.22-cu130 to v1.0.0-cu130, keeping v0.5.22 Mamba prefix-cache settings."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5341
+
+- config-keys:
+    - glm5.3flash-fp8-mi300x-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Update SGLang image from v0.5.23-rocm10-mi30x to v1.0.0-rocm10-mi30x, keeping v0.5.23 Mamba prefix-cache settings."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5377
+
+- config-keys:
+    - glm5.3flash-fp8-mi325x-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the SGLang image from v0.5.23-rocm10-mi30x to sglang-rocm v0.5.23-rocm10-mi30x-20261128."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5286
+
+- config-keys:
+    - qwen3.8next-fp8-mi355x-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the SGLang image from v0.5.23-rocm10-mi35x-20261128 to v1.0.0-rocm10-mi35x-20261203, pinned by digest. The new image packs the FP8 GDN input projections for Qwen3.8-Flash-Next on ROCm (sgl-project/sglang#50024), runs the GDN prefill causal conv1d on AITER FlyDSL on gfx950 by default (sgl-project/sglang#41879) and speeds up the HIP speculative-verify sampling (sgl-project/sglang#46808); aiter and Triton are unchanged."
+    - "Run the GDN prefill on the AITER FlyDSL linear-attention backend (linear-attn-prefill-backend flydsl, sgl-project/sglang#39595) at every point; decode and MTP verify stay on Triton."
+    - "Use FP8 E4M3 KV at concurrency 8, 12, and 16 for more KV capacity. The MTP draft inherits the target KV dtype at all points. Concurrency 1, 2, and 4 keep BF16 KV, and concurrency 24 and 48 keep FP8 KV and HiCache."
+    - "Set hybrid-cache-checkpoints-level to 3 at concurrency 1, 2, and 4 to retain recurrent states near reusable prompt ends in AgentX. Higher concurrencies keep level 2."
+    - "Cap the Mamba state pool at 448 slots at concurrency 48 to allocate more GPU memory to the KV cache. The search space is unchanged."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5382
+
+- config-keys:
+    - qwen3.8next-fp8-h200-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the H200 SGLang image from v0.5.23-cu130 to v1.0.0-cu130 and set hybrid-cache-checkpoints-level to 3."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5426
+
+- config-keys:
+    - glm5.3flash-fp8-mi325x-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the SGLang image from sglang-rocm v0.5.23-rocm10-mi30x-20261128 to v1.0.0-rocm10-mi30x-20261207."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5443
+
+- config-keys:
+    - glm5.3flash-fp4-gb200-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Update SGLang image from v0.5.22-cu130 to v1.0.0-cu130 and pin the Mamba state pool flags to their prior values."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5436
+
+- config-keys:
+    - musespark-fp4-gb300-dynamo-sglang-agentic-dflash-mk-agg
+    - musespark-fp4-gb300-dynamo-sglang-agentic-dflash-agg
+    - musespark-fp4-gb300-dynamo-sglang-agentic-dflash-disagg
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add musespark-fp4-gb300-dynamo-sglang-agentic-dflash-mk-agg: Muse Spark Open on the sgl-muse-mega NVIDIA megakernel (--enable-nvidia-megakernel) at concurrency 1, one TP8/EP8 worker over two GB300 nodes, on lmsysorg/sglang:dev-e2ec302-20261202-cu13-arm64 (SGLang 5884e4fec, sgl-muse-mega e2ec302, ai-dynamo 1.7.0.dev20261026). sgl-muse-mega e2ec302 runs the DFlash2 draft LM head in BF16."
+    - "Linear DFlash2 chain of 7 drafts (8 draft tokens, SGLANG_MUSE_MEGA_TREE=0) on the committed golden curve, BF16 KV cache, 128-token pages, trtllm_mha attention and a 1M context length. Requests are greedy: under simulated acceptance the megakernel runs only greedy batch-1 decode steps. The draft is read from its pinned local snapshot, which the megakernel's draft build requires."
+    - "The agg and disagg keys are listed so the whole Muse Spark GB300 Dynamo + SGLang curve comes from this sweep: the new key shares its model, hardware, framework and precision, and the newest run replaces that curve. Their image, recipes and points are unchanged from #5143: agg TP4 c56 and c76 and two-node TP8 c8, c15, c16, c21, c26 and c32; multi-node disagg with separate prefill and decode workers (6 to 14 GB300 nodes per point), 1P2D c176, 1P3D c192 and 3P4D c672."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5063
+
+- config-keys:
+    - glm5.3-fp4-mi355x-tokenspeed-agentic-mtp
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add GLM-5.3 Quark MXFP4 (FP8 attention) TokenSpeed AgentX on MI355X with the checkpoint's native MTP head, served as it ships, on the 20261207 nightly wheels built from lightseekorg/tokenspeed@80bdd65b929dafd9358847d9149b316284a728e1 and the digest-pinned ROCm 7.2.4 runner image. One aggregated worker with attention and MoE TP and EP1, FP8 KV, prefix caching, no Host L2, a 1,048,576-token context, 8192-token prefill chunks and a running cap of twice the concurrency: TP4 at concurrency 4, 8, 10, 12 and 16 (three drafts, prefill graphs up to 2048 tokens, INT8 prefill all-reduce), TP8 at 1, 2 and 4 (five drafts, exact all-reduce)."
+    - "The TP4 points set --allreduce-quantization int8 --comm-fusion-max-num-tokens 256: fused all-reduce + RMSNorm launches of more than 256 rows (prefill chunks) send INT8 codes with an FP32 scale per 32 elements, while decode-sized forwards keep the exact fused all-reduce. GLM-5.3 is grandfathered under the integer all-reduce policy in MODELS.md. The TP8 points keep TokenSpeed's exact defaults: forwards of up to 2048 rows take the fused all-reduce + RMSNorm, and longer prefill chunks reduce through RCCL. Synthetic acceptance comes from the GLM-5.3 golden MTP curve with the greedy sampler; evals verify for real with the triton sampler."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5420
+
+- config-keys:
+    - dsv41flash-fp4-h100-vllm-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the vLLM image from nightly-1b7ddf0e to nightly-f07ca063."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5449
+
+- config-keys:
+    - glm5.3-fp4-mi355x-sglang-agentic-mtp
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Move the GLM-5.3 Quark MXFP4 MI355X SGLang AgentX config to lmsysorg/sglang-rocm:v0.5.23-rocm10-mi35x-20261120, whose sgl-amd-mono (32a1220) serves this checkpoint on the gfx950 monokernel. Images from 20261121 to 20261130 include SGLang's EAGLE draft capture check (2b248971db), which rejects the monokernel's NextN draft at startup; sgl-project/sglang#53137 lifts it for draft runners from the 20261201 image on (not yet validated here). All points rerun on the new image."
+    - "TP8/EP1 C1, C2 and C4 enable the AMD monokernel with EAGLE MTP 3/1/4 (the NextN draft's row-table Triton kernel needs a power-of-two draft width), the auto MoE runner and admission/decode graph caps of 80. The NextN draft runs at its stored precision (block-FP8 attention, MXFP4 experts). TP4/EP4 HiCache points keep MTP 5/1/6."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5306
+
+- config-keys:
+    - musespark-fp4-mi355x-sglang-agentic-dflash
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Bump to lmsysorg/sglang-rocm:v1.0.0-rocm10-mi35x-20261205 (pinned by digest)."
+    - "TP8/EP8 with GPU-only KV at concurrency 1, 4, 7, 17, 28 and 32: concurrency 1 to 17 enable the AMD monokernel backend (--enable-amd-monokernel, SGLANG_ROCM_ENABLE_DFLASH_SWA_DRAFT_KV=0) and concurrency 28 and 32 run the non-mono path with shortest-prefill-first scheduling."
+    - "TP4/EP4 with a 310 GB-per-rank HiCache DRAM tier at concurrency 24, 28, 36, 48 and 58, dropping expandable_segments and setting SGLANG_OPT_UNIFIED_CACHE_FREE_OUT_OF_WINDOW_SLOTS=1 and HSA_ENABLE_SCRATCH_ASYNC_RECLAIM=0 across all TP4 points, with mem-fraction-static 0.84 and SGLANG_USE_AITER_AG=0 at concurrency 48 and 58."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5422
+
+- config-keys:
+    - dsv41flash-fp4-a100-vllm-agentic-dspark
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add the A100 AgentX arm for DeepSeek-V4.1-Flash on vLLM: TP8 over eight A100-SXM4-80GB on the new CoreWeave a100-cw cluster, five-token DSpark, concurrency 1, 2, 4, 8, 16, 24 and 28."
+    - "Image vllm/vllm-openai:nightly-f07ca06331e194be6b7ef56504f38a0f258535ee (vLLM main of 2026-12-08), pinned by digest. It includes vllm-project/vllm#66497, which adds the SM80 decode kernels for this model."
+    - "The recipe is the H100 arm's without the c20 point and without PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True: SM80 falls back to the custom all-reduce, which cannot IPC-register CUDA graph buffers backed by CUDA VMM memory."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/4993
+
+- config-keys:
+    - qwen3.8next-fp4-mi355x-tokenspeed-agentic-mtp
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Require valid GPU power on every point and rerun them with the GPU exporter image cached on the cluster."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5430
+
+- config-keys:
+    - h3-bf16-a100-vllm-omni-video
+  scenario-type: [video-generation]
+  description:
+    - "Update the A100 H3 BF16 video sweep from vLLM-Omni v0.32.0 to nightly 6793dedc."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5425
+
+- config-keys:
+    - glm5.3flash-fp8-gb200-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Update SGLang image from v1.0.0-cu130 to nightly-dev-cu13-20261208-51d9f3de."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5450
+
+- config-keys:
+    - glm5.3flash-fp4-gb200-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the SGLang image from v1.0.0-cu130 to nightly-dev-cu13-20261208-51d9f3de."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5453
+
+- config-keys:
+    - glm5.3flash-fp8-mi325x-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the SGLang image from sglang-rocm v1.0.0-rocm10-mi30x-20261207 to v1.0.0-rocm10-mi30x-20261208."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5454
+
+- config-keys:
+    - dsv41flash-fp4-mi325x-vllm-agentic-dspark
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Update the vLLM ROCm image from nightly-rocm100-de7cf7f8 to nightly-rocm101-f07ca063."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5470
+
+- config-keys:
+    - musespark-fp4-h200-sglang-agentic-dflash
+  scenario-type: [agentic-coding]
+  description:
+    - "Update Muse Spark Open H200 SGLang AgentX from dev-muse-spark-open to nightly-dev-cu13-20261209-3517ced1."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5478
+
+- config-keys:
+    - glm5.3flash-fp8-h100-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the H100 GLM-5.3-Flash FP8 SGLang AgentX image from v0.5.22 to v1.0.0, pinning v0.5.22 Mamba cache settings."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5481
+
+- config-keys:
+    - dsv41flash-fp4-h200-vllm-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the vLLM image from v0.33.0 to v0.35.0, raising HTTP keep-alive and bounding max-num-seqs and KV sizing on TP8."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5447
+
+- config-keys:
+    - glm5.3-fp4-gb300-dynamo-trt-agentic-disagg-mtp-fp8kv
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add GLM-5.3 (nvidia/GLM-5.3-NVFP4) GB300 Dynamo TensorRT-LLM AgentX: seven disaggregated points behind the Dynamo 1.7.0.dev20261030 frontend, on the public TensorRT-LLM release nvcr.io/nvidia/tensorrt-llm/release:glm5.3-1.4.0rc5.dev202612011737 (095d87ef8f5402c8e436749da04f4b0d28d086bd), whose decode code routes every point by default with no overlay and no environment switch. Each point except c384 was measured on gb300-nv at 3600 s with 0 errors and TTFT p90 under 10 s; c384 is new."
+    - "Points (x = 1000 / ITL p90, tok/s/GPU, TTFT p90, E2E p90 expected): 3 DEP4 + DEP16 b8 c480, MTP 6: 161.0 / 90,910 / 7.42 s / 22.27 s; 4 DEP4 + DEP32 b5 c720, MTP 6, decode KV-transfer bounce on: 185.5 / 80,352 / 8.83 s / 21.96 s; 4 DEP4 + DEP32 b5 c640, MTP 6: 200.0 / 75,409 / 8.11 s / 19.77 s; 4 DEP4 + DEP32 b4 c512, MTP 6: 210.5 / 61,054 / 7.92 s / 17.93 s; 4 DEP4 + DEP32 b3 c384, MTP 6 (the c512 recipe with decode max batch 3 and CUDA graphs 1-3): about 220 / 51,500 / 8.0 s / 17.5 s; 1 DEP4 + 4 TP8 b2 c46, MTP 5, stream interval 20: 408.1 / 9,526 / 3.87 s / 8.92 s; 1 DEP4 + 4 TP8 b1 c30, MTP 5: 574.0 / 6,012 / 6.55 s / 10.48 s."
+    - "Every point: FP8 KV cache on both roles, a 1,048,576-token context, iteration stats every 40 iterations with the iteration log on, stream interval 60 unless stated, no KV-cache compression, no static EPLB; MTP drafts forced at InferenceX's golden-curve acceptance (2.70 at MTP 6, 2.48 at MTP 5). DEP16 / DEP32 points: MEGAMOE_CUTEDSL experts with KV-balanced admission, TRTLLM_THROWAWAY_TOPK on the MTP 6 points' prefill, one FP8 KV pool over all servers (kv_pool_config: 192 GiB of host memory per prefill rank, 176 GiB per decode rank) whose transfer agent uses the four IB rails. TP8 points: a per-rank prefill host tier (192 GiB at c46, 128 GiB at c30) and the 1024 MB transfer-agent bounce on both roles."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5399
+
+- config-keys:
+    - qwen3.8next-fp8-h200-sglang-agentic-mtp
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add TP2/EP2 concurrency 7, 10, 19, 22, 28, 40 and 64, TP4/EP4 concurrency 5 and TP8/EP8 concurrency 1 points to the existing curve."
+    - "Existing points and the lmsysorg/sglang:v1.0.0-cu130 image are unchanged."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5460
+
+- config-keys:
+    - kimik3.1-fp4-gb300-dynamo-sglang-agentic-dflash-disagg
+    - kimik3.1-fp4-gb300-dynamo-sglang-agentic-dflash-agg-mk
+  scenario-type: [agentic-coding]
+  description:
+    - "Move both entries to lmsysorg/sglang:dev-k31pro-agentx (sha256:5a3195f9ac0921268d07594883e9b2e4a4f78172c093d034c14013eb0ae8f7d8), built from sgl-project/sglang k31pro-agentx/consolidated a35464b38d, sgl-project/sgl-nvidia-mega k31pro-agentx/consolidated 2439cee and ai-dynamo 1.8.0.dev20261121, and to the RadixArk/Kimi-K3.1-Dflash2-Preview-v2 draft at b5459bb8 (golden AL curve from #5370)."
+    - "Replace the search space with nine points: attention-DP TP8 prefill (DP4 x DCP2, EP8 MegaMoE) feeding one TP32 decoder (DP4 x DCP8, EP32) at concurrency 300 (2P) and 520 (3P) and one TP28 decoder (DP14 x DCP2, EP28) at 960 (5P); one TP8/DCP8 prefill feeding five TP8/DCP8 megakernel decoders at 24, 44, 64 and 104 or three TP16/DCP16 megakernel decoders at 16; and one aggregated TP16/DCP1 megakernel worker at 1. The previous points (concurrency 16-520 from disagg-tp8/tp16-variants.yaml, aggregated 2 and 4) and those two recipe files are removed."
+    - "Prefill workers run shortest-prefill-first with a 16K-token small class and 120 s / 240 s age caps (--shortest-prefill-small-bypass-tokens 16384, --shortest-prefill-age-cap-s 120), and a prompt prefilled in chunks keeps a quarter of each per-rank pass for itself (--prefill-chunk-share-min-tokens 4096, 2048 at concurrency 300 and 960, 3072 at 520)."
+    - "The client sends top_p 1.0 instead of 0.95 (thinking on, temperature 1)."
+    - "Framework changes in the image: the K3.1 GB300 attention-DP, DCP megakernel and DCP1 megakernel serving lines of the SGLang and sgl-nvidia-mega k31pro-agentx/consolidated branches, the prefill admission options of sgl-project/sglang#54939 and #54949 (unmerged), and the late-bind decode change of ai-dynamo/dynamo#19785 (unmerged) in dynamo/sglang/register.py, applied in the image build."
+    - "Draft data type: the DFlash2 draft (DFlash2DominoDraftModel) runs as shipped in BF16 with an FP8 E4M3 draft KV cache; block verification at concurrency 16-960, per-token megakernel accept at concurrency 1."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5371
+
+- config-keys:
+    - minimaxm31flash-fp4-mi355x-atom-disagg-agentic-dspark
+    - minimaxm31flash-fp4-mi355x-atom-disagg-agentic-dspark-agg
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add MiniMax-M3.1-Flash (amd/MiniMax-M3.1-Flash-Quark-MXFP4) on ATOM from the TP4 and 1P2D recipes of ROCm/ATOM#4273 (at 828b67341), on rocm/atom-dev:nightly_202612070634 (ATOM fce1aa5f3, Mooncake 206d634) pinned by digest: TP4 at concurrency 1, 4, 8 and 16 (minimaxm31flash-fp4-mi355x-atom-disagg-agentic-dspark-agg) and 1P2D at 160, 200 and 240 (minimaxm31flash-fp4-mi355x-atom-disagg-agentic-dspark)."
+    - "Every server runs seven-token DSpark (golden acceptance 4.04), NVFP4 KV and index caches, 128-token blocks, max-model-len 1048576 and gpu-memory-utilization 0.9. The TP4 server and both decodes run TP MegaMoE (--moe-backend mega) with AITER_FLY_AR_PULL_MXFP8=1, admit 256 requests and capture 32 graph sizes up to 256; TP4 batches 8192 tokens and the decodes 16384. The TP4 server also runs sequence-parallel prefill (ATOM_M3_SP_PREFILL=1) and adaptive prefill admission (--prefill-admit-policy adaptive)."
+    - "1P2D runs a PP4 x TP1 eager prefill with Triton attention (layers 16/16/16/12, 24 requests, 8192 batched tokens, ATOM_FORCE_ATTN_TRITON=1) on GPUs 0-3 of one node and both TP4 decodes on a second node (GPUs 0-3 and 4-7), behind the AToMesh router at fce1aa5f3 with cache_aware prefill and decode policies. Each prefill stage sends KV over Mooncake RDMA from its own process (ATOM_PD_SEND_PROCESS=1, early handoff off), staged per decode rank (ATOM_PD_MINIMAX_LANDING=1); each decode rank receives on its GPU's NIC. Every container mounts the host's ionic verbs provider, since the image's supports only kernel ABI 4 and the hosts' ionic driver reports ABI 1. Both roles keep the draft's sliding-window KV in a per-request ring (draft_window_state), with prefix-cache state checkpoints off (--state-checkpoint-interval-tokens -1)."
+    - "The prefill offloads KV to a Mooncake Store (kv-offloading dram) of four pools, one per prefill NIC, 3392 GiB in all, and loads every Store hit (OFFLOAD_MIN_LOAD_TOKENS=0). Owners hold 1392 GiB (1495 GB) on the prefill node and 2000 GiB (2147 GB) on the decode node, four per NUMA node, within each node's allowance (1.5 TB for 4 of 8 GPUs, 3 TB for 8); each master starts evicting at 89% occupancy, 2% at a time."
+    - "Deviations from the recipe: 1P2D puts both decodes on one node and the prefill alone on the other, rather than a decode beside the prefill, which srtctl does not place while another node is free, so the Store's owners hold 1392 / 2000 GiB per node instead of the recipe's 1408 / 1984 GiB. The decodes run without the recipe's decode admission (pd_admission), which srtctl's ATOM backend cannot pass in the Mooncake connector config. The chat-template default thinking_mode=enabled is omitted because the checkpoint's chat template never reads thinking_mode."
+    - "Draft data types: the DSpark draft weights run as shipped, MXFP8 (1x32 UE8M0 scales) attention and MLP linears with BF16 fc, Markov and confidence heads, sharing the target's embedding and LM head (ATOM fce1aa5f3 loads the draft with its own MXFP8 config, no online quantization); the draft path is the MiniMaxAI snapshot whose dspark/ files are byte-identical to the served checkpoint's. Its KV cache, in a pool of its own, is FP8 (--spec-decode-kv-cache-dtype fp8, as in the ATOM recipes) at every point, below ATOM's BF16 default beside an NVFP4 target; the draft KV-cache rule allows it, and the golden AL identity records draft_kv_cache_dtype fp8."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5414
+
+- config-keys:
+    - glm5.3flash-fp8-mi355x-tokenspeed-agentic-mtp
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add GLM-5.3-Flash FP8 TokenSpeed AgentX on MI355X with the checkpoint's native MTP head, served as it ships, on the 20261209 nightly wheels built from lightseekorg/tokenspeed@e5b38d9f80e5e134125981998cde891f23015ea9 and the digest-pinned ROCm 7.2.4 runner image. One aggregated TP4 worker (attention and MoE TP, EP1), FP8 KV, prefix caching with in-forward state checkpoints, exact all-reduce, a 1,048,576-token context, 8192-token prefill chunks and a running cap of twice the concurrency, at concurrency 1, 2, 8, 16, 24, 32, 40 and 48."
+    - "Five drafts at concurrency 1, 2 and 8, four at 16, three from 24. Mixed prefill/decode batches from concurrency 8, and a 160 GB per-rank Host L2 (640 GB) at 40 and 48. Synthetic acceptance comes from the GLM-5.3-Flash golden MTP curve with the greedy sampler; evals verify for real with the triton sampler."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5471
+
+- config-keys:
+    - minimaxm31flash-fp4-mi355x-vllm-agentic-dspark
+    - minimaxm31flash-fp4-mi355x-vllm-agentic-dspark-umbp-ssd
+    - minimaxm31flash-fp4-mi355x-vllm-agentic-dspark-disagg
+  scenario-type: [agentic-coding]
+  description:
+    - "Run MiniMax-M3.1 Flash MI355X vLLM AGG with 2 TB and 6 TB SSD variants, and PD c56/c80."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5474
+
+- config-keys:
+    - ergo-fp4-b300-vllm-agentic-dspark
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add Amazon Ergo (Amazon-FMR/Ergo, native MXFP4 routed experts) on B300 vLLM AgentX from the vLLM recipe's b300_tp8 preset with the Rust frontend, on vllm/vllm-openai:amazon-fmr-ergo (sha256:ce9a16ef7397842efaaaed5eaf41ac81a8c7eda3514bee23ebd9f8ffbe36b40b): TP8/EP8 with DeepGEMM MegaMoE at concurrency 1, 4, 8, 16, 32, 64, 128 and 256, with max-num-seqs at 2x concurrency (minimum 64) for subagent fan-out."
+    - "Every point: FP8 KV on global-attention layers with sliding-window layers kept BF16 (--kv-cache-dtype-skip-layers sliding_window), FlashInfer attention with Q quantization disabled (disable_flashinfer_q_quantization), prefix caching, 1,048,576-token context, 8192 batched tokens."
+    - "Draft data type: the Amazon-FMR/Ergo-dspark draft (revision dd6ea892) runs as shipped in BF16 with eight-token DSpark, probabilistic drafting and block verification, in a dedicated draft KV pool at the image's default draft KV dtype; throughput runs use the ergo golden AL curve from #5344."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5545
+
+- config-keys:
+    - ergo-fp4-h200-vllm-agentic-dspark
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add Amazon Ergo (Amazon-FMR/Ergo, native MXFP4 routed experts) on H200 vLLM AgentX from the vLLM recipe's h200_dep2_tp4 preset with the Rust frontend, on vllm/vllm-openai:amazon-fmr-ergo (sha256:ce9a16ef7397842efaaaed5eaf41ac81a8c7eda3514bee23ebd9f8ffbe36b40b): one 8x H200 node, DP2 x TP4 attention with EP8 experts on Marlin and all-gather / reduce-scatter dispatch, max-num-seqs per DP rank at 2x CONC split over the two ranks (16 at concurrency 1 to 16, 32 at 32, 64 at 64), behind vllm-router 0.1.17 sticky_least_loaded with AIPerf sending X-Session-ID from the correlation ID, at concurrency 1, 4, 8, 16, 32 and 64."
+    - "Precision: MXFP4 expert weights with MXFP8-rounded activations (Marlin W4A16 emulating the experts' MXFP8 QAT activations, which the pinned image forces on SM90), BF16 KV cache on every layer, FlashInfer attention with Q quantization disabled (disable_flashinfer_q_quantization), prefix caching, 1,048,576-token context."
+    - "Draft data type: the Amazon-FMR/Ergo-dspark draft (revision dd6ea892) runs as shipped in BF16 with eight-token DSpark, probabilistic drafting and block verification, in a dedicated BF16 draft KV pool; throughput runs use the ergo golden AL curve from #5344."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5546
+
+- config-keys:
+    - dsv41flash-fp4-a100-vllm-agentic-dspark
+    - dsr1-fp8-h200-sglang
+  scenario-type:
+    - agentic-coding
+    - fixed-seq-len
+  description:
+    - "Rerun two aggregated keys to publish the per-query energy median and P90 from the engine cache share (vLLM AgentX) and all prompt tokens (fixed sequence)."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5543
+
+- config-keys:
+    - ergo-fp4-b200-vllm-agentic-dspark
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add Amazon Ergo (Amazon-FMR/Ergo, native MXFP4 routed experts) on B200 vLLM AgentX, carrying the vLLM recipe's b300_tp8 preset to B200 (the recipe has no B200 preset; its GB200 presets run the same DeepGEMM MegaMoE built for SM100) with the Rust frontend, on vllm/vllm-openai:amazon-fmr-ergo (sha256:ce9a16ef7397842efaaaed5eaf41ac81a8c7eda3514bee23ebd9f8ffbe36b40b): TP8/EP8 with DeepGEMM MegaMoE at concurrency 1, 4, 8, 16, 32, 64 and 128, with max-num-seqs at 2x concurrency (minimum 64) for subagent fan-out."
+    - "Every point: FP8 KV on global-attention layers with sliding-window layers kept BF16 (--kv-cache-dtype-skip-layers sliding_window), FlashInfer attention with Q quantization disabled (disable_flashinfer_q_quantization), prefix caching, 1,048,576-token context, 8192 batched tokens."
+    - "Draft data type: the Amazon-FMR/Ergo-dspark draft (revision dd6ea892) runs as shipped in BF16 with eight-token DSpark, probabilistic drafting and block verification, in a dedicated draft KV pool at the image's default draft KV dtype; throughput runs use the ergo golden AL curve from #5344."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5554
+
+- config-keys:
+    - glm5.3flash-fp8-h100-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Update SGLang image from v1.0.0-cu130 to nightly-dev-cu13-20261210-3079fec2."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5508
+
+- config-keys:
+    - qwen3.8next-fp8-h200-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the SGLang image from v1.0.0-cu130 to nightly-dev-cu13-20261210-3079fec2."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5509
+
+- config-keys:
+    - dsv41flash-fp4-h200-vllm-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the vLLM image to the 2026-12-09 rebuild of vllm/vllm-openai:v0.35.0 (digest 626d4b152473)."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5518
+
+- config-keys:
+    - glm5.2-fp4-b300-dynamo-sglang-agentic-agg-tp4
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the SGLang image to nightly-dev-cu13-20261211-285fab5a with Dynamo 1.9.0.dev20261211 and renamed flags."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5566
+
+- config-keys:
+    - dsv41flash-fp4-gb200-sglang-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the SGLang image from nightly-dev-cu13-20261027-5884e4fe to nightly-dev-cu13-20261114-8c7ec052."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5492
+
+- config-keys:
+    - dsv41flash-fp4-mi355x-sglang-agentic-dspark
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Move the DSV4.1-Flash MI355X SGLang AgentX points to the SGLang 1.0 ROCm nightly lmsysorg/sglang-rocm:v1.0.0-rocm10-mi35x-20261209 (sgl-project/sglang 03f956eadd, pinned by digest). The recipe uses enable-amd-monokernel, attn-dp-size and engram-config, as SGLang 1.0 requires, and tokenizes every point with fastokens."
+    - "Enable the DSpark draft-step switches (POST_FOLD, POST_FORWARD_CUDA_GRAPH, PREPARE_INPUTS_ONCE, MID_FOLD, SKIP_PREFILLED_INPUTS, CUDA_GRAPH_FILL_FAST_PATH, SMALL_FIELD_COPY_VECTORIZED) on the TP2 and TP4 points."
+    - "Route the TP2 DP-attention points through sgl-router with the session_aware policy keyed on x-smg-routing-key, and lift its stream-idle and stale-request timeouts to 14400 s: SGLang 1.0 dropped the data_parallel_rank body field the python sglang-router sends."
+    - "Cap running requests at 1 on TP2 c2 and TP4 c2, and at 2 on TP2 c8 (was 4, 4 and 16)."
+    - "Add the TP2 EP2 DP-attention points at c128 and c256 (host Engram shared per node, HiCache, shortest-prefill-first)."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5503
+
+- config-keys:
+    - ergo-fp4-gb200-vllm-agentic-dspark
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add Amazon Ergo (Amazon-FMR/Ergo, native MXFP4 routed experts) on GB200 vLLM AgentX as one curve from the vLLM recipe's gb200_dep2_tp4 and gb200_dep4_tp4 presets with the Rust frontend, on vllm/vllm-openai:amazon-fmr-ergo-arm64 (sha256:76fa1e0c83d260a2c2590af53b7a699037bc1f7c2bbcc34f12a6707aabad16bc, the arm64 image of the amazon-fmr-ergo index sha256:ce9a16ef7397842efaaaed5eaf41ac81a8c7eda3514bee23ebd9f8ffbe36b40b): two trays (8 GPUs, DP2 x TP4 attention, EP8 experts) at concurrency 1, 4, 8, 16, 32 and 64, and four trays (16 GPUs, DP4 x TP4, EP16) at concurrency 128 and 256, one API server per tray behind vllm-router 0.1.17 sticky_least_loaded keyed by AIPerf's X-Session-ID (sent from the correlation id). max-num-seqs per DP rank is 2x CONC split over the ranks with a floor of 16 (16 at concurrency 1 to 16, 32 at 32, 64 at 64 and 128, 128 at 256)."
+    - "Precision: MXFP4 expert weights on DeepGEMM MegaMoE with MXFP8 expert activations (W4A8), BF16 shared expert, FP8 KV on the global-attention layers with sliding-window layers kept BF16 (--kv-cache-dtype-skip-layers sliding_window), FlashInfer attention on trtllm-gen with Q quantization disabled (disable_flashinfer_q_quantization), balanced decode, batch-sharded sampling, NVLS off, prefix caching, 1,048,576-token context, 8192 batched tokens, no EPLB."
+    - "Draft data type: the Amazon-FMR/Ergo-dspark draft (revision dd6ea892) runs as shipped in BF16 with eight-token DSpark, probabilistic drafting and block verification, in a dedicated draft KV pool at the FP8 KV dtype it inherits from the target; throughput runs use the ergo golden AL curve from #5344."
+    - "At concurrency 64, 128 and 256, set gpu-memory-utilization to 0.9 to leave room for FlashInfer's temporary BF16 prefill buffer."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5552
+
+- config-keys:
+    - ergo-fp4-gb300-vllm-agentic-dspark
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add Amazon Ergo (Amazon-FMR/Ergo, native MXFP4 routed experts) on GB300 vLLM AgentX from the vLLM recipe's gb300_dep2_tp4 and gb300_dep4_tp4 presets with the Rust frontend, on vllm/vllm-openai:amazon-fmr-ergo (sha256:ce9a16ef7397842efaaaed5eaf41ac81a8c7eda3514bee23ebd9f8ffbe36b40b): one aggregated engine with TP4 attention per tray, DP across trays and DeepGEMM MegaMoE experts, one API server per tray behind vllm-router 0.1.17 sticky_least_loaded keyed on X-Session-ID. Two trays (8 GPUs, DP2 x TP4, EP8) at concurrency 1, 4, 8, 16, 32, 64 and 128; four trays (16 GPUs, DP4 x TP4, EP16) at concurrency 128, 256 and 512. max-num-seqs per DP rank is 2x concurrency split over the ranks, at least 16."
+    - "Precision: MXFP4 expert weights with MXFP8 activations (MegaMoE fp8xfp4), FP8 KV on global-attention layers with sliding-window layers kept BF16 (--kv-cache-dtype-skip-layers sliding_window), FlashInfer attention with Q quantization disabled (disable_flashinfer_q_quantization), balanced decode, batch-sharded sampling, prefix caching, 1,048,576-token context, 8192 batched tokens, GPU memory utilization 0.9 to leave room for the FP8-KV prefill dequant buffer."
+    - "Draft data type: the Amazon-FMR/Ergo-dspark draft (revision dd6ea892) runs as shipped in BF16 with eight-token DSpark, probabilistic drafting and block verification, in a dedicated draft KV pool at the image's default draft KV dtype; throughput runs use the ergo golden AL curve from #5344."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5553
+
+- config-keys:
+    - ergo-fp4-h100-vllm-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Add Amazon Ergo AgentX on two 8×80 GB H100 nodes. One TP16/EP16 vLLM worker serves the native MXFP4 checkpoint with Marlin W4A16 and MXFP8-rounded expert activations. Test concurrency 1, 4, 8 and 16 with max-num-seqs at twice concurrency."
+    - "Use FlashInfer with BF16 queries, FP8 global KV and BF16 sliding-window KV, a 1,048,576-token context and an 8192-token batch cap. The image is vllm/vllm-openai:amazon-fmr-ergo@sha256:ce9a16ef7397842efaaaed5eaf41ac81a8c7eda3514bee23ebd9f8ffbe36b40b."
+    - "The native BF16 Amazon-FMR/Ergo-dspark draft (revision dd6ea892) uses eight draft tokens, probabilistic drafting and block verification with a separate draft KV pool at the image default. Throughput uses the Ergo golden acceptance curve from #5344."
+    - "Request 64 logical CPUs per node for the eight GPU workers and colocated services."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5581
+
+- config-keys:
+    - ergo-fp4-mi355x-vllm-agentic-dspark
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add Amazon Ergo on MI355X with native MXFP4 routed experts, the vLLM Rust frontend, AITER MoE, and ROCM_AITER_FA attention. Use TP8/EP8 at concurrency 1, 4, 8, 32, and 64, and one TP4/EP4 worker at concurrency 6, 8, 10, 12, and 14."
+    - "Use the FlyDSL monokernel at TP8 concurrency 1, 4, and 8 and at every TP4 point. Enable dual-batch overlap at TP8 concurrency 32 and 64 and at every TP4 point. Use a 16,384-token batch cap at TP8 concurrency 1, 4, and 8 and TP4 concurrency 12, and a 32,768-token cap elsewhere."
+    - "Keep FP8 global KV, BF16 sliding-window KV, native-precision reductions, prefix caching, and the model's default context length. The image is vllm/vllm-openai-rocm:amazon-fmr-ergo-2573ec592e@sha256:b0aa564310a9810fb13da4e9adbd4028be7e45713d93dcf0e98d0d9b926efd9d."
+    - "Use the native BF16 Amazon-FMR/Ergo-dspark draft at revision dd6ea892 with six draft tokens, TRITON_ATTN, probabilistic drafting, and block verification. AgentX throughput uses the Ergo golden acceptance curve from #5344."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5547
+
+- config-keys:
+    - ergo-fp4-gb200-sglang-agentic-dspark
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add Amazon Ergo (Amazon-FMR/Ergo, native MXFP4 routed experts) on GB200 SGLang AgentX: one SGLang instance across two trays, TP8/EP8 with DeepGEMM and DeepEP v2 in hybrid mode, at concurrency 1, 4, 8, 16, 32 and 64, with max-running-requests at 2x concurrency (minimum 64) for subagent fan-out and mem-fraction-static 0.70, on lmsysorg/sglang:nightly-dev-cu13-20261212-ef615896 (sha256:439f64f30053fcf3bdf291232a1aaf03f74bb60646d2f5af86e58886455d400e). The vLLM entry's four-tray points are not mirrored."
+    - "The image is patched at launch by a setup script, which the no-engine-patch rule does not allow: it applies sgl-project/sglang#57396 (--kv-cache-dtype-skip-layers) and its unmerged follow-up (per-layer KV dtype in FlashInfer prefill, --disable-kv-cache-fp8-query). Every point: FP8 KV on global-attention layers with sliding-window layers kept BF16, BF16 query on FlashInfer prefill and trtllm_mha decode, 1,048,576-token context."
+    - "Draft data type: the Amazon-FMR/Ergo-dspark draft (revision dd6ea892) runs as shipped in BF16 with eight-token DSpark in its own BF16 KV pool; throughput runs use the ergo golden AL curve from #5344."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5579
+
+- config-keys:
+    - qwen3.8next-fp8-b200-dynamo-sglang-agentic-agg-mtp
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add Qwen3.8-Flash-Next FP8 B200 Dynamo SGLang aggregated AgentX on lmsysorg/sglang:nightly-dev-20261128-96367507 (digest sha256:59f1dd900b4dcad7152790d5e921058736cd578ef95a466816ab86960ab55b3b) with MTP."
+    - "Run TP4/EP4 concurrency 2 and TP2/EP2 concurrency 2 and 8 without KV offload, and TP2/EP2 concurrency 24, 32, 40, 50, 72 and 96 with HiCache DRAM offload."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5490
+
+- config-keys:
     - dsv41flash-fp4-gb300-dynamo-sglang-agentic-agg
     - dsv41flash-fp4-gb300-dynamo-sglang-agentic-dspark-disagg-hicache
   scenario-type: [agentic-coding]
   description:
-    - "Replace the aggregated concurrency-1 point (override_tp4_c1, 1-node TP4 EP1) with override_tp8_c1 (2-node 8-GPU TP8 EP2, --ep-num-redundant-experts 384, NCCL_CUMEM_ENABLE=1, NCCL_MNNVL_ENABLE=1) using the NVIDIA megakernel (sgl-project/sgl-nvidia-mega#94 auto-selects SGLANG_DSV4_KV_LAYOUT=v41_new, attn_core_lean, moe_balanced, and TP8 slots with no manual slot list or KV layout override)."
-    - "Upgrade both agg and disagg keys to lmsysorg/sglang:nightly-dev-cu13-20261202-0361759a (digest-pinned, Dynamo 1.8.0.dev20261201 sidecar mode, sgl-nvidia-mega@64154d55 API v4) and drop the obsolete API-v2 SGLANG_NVIDIA_MEGAKERNEL_SLOTS list from override_tp4_mk8 (c4), override_tp4_cap2 (c8), and override_tp4_cap6 (c32) so all aggregated points run with the plugin's default slot selection on megakernel API v4."
+    - "Replace the aggregated concurrency-1 point (override_tp4_c1, 1-node TP4 EP1) with override_tp8_c1 (2-node 8-GPU TP8 EP2, --ep-num-redundant-experts 384, NCCL_CUMEM_ENABLE=1, NCCL_MNNVL_ENABLE=1, SGLANG_FLASHINFER_AUTOTUNE_PROFILE_REPLAYS=20 via sgl-project/sglang#54633) using the NVIDIA megakernel (auto-selects SGLANG_DSV4_KV_LAYOUT=v41_new and default TP8 slots with no manual slot list or KV layout override)."
+    - "Upgrade both agg and disagg keys to lmsysorg/sglang:nightly-dev-cu13-20261214-42783e2d (digest-pinned, Dynamo 1.9.0.dev20261212 sidecar mode, SGLang 0.0.0.dev1+g42783e2df, sgl-nvidia-mega@9a9e6a16 API v4, FlashInfer 0.7.6.post1) and drop the obsolete API-v2 SGLANG_NVIDIA_MEGAKERNEL_SLOTS list from override_tp4_mk8 (c4), override_tp4_cap2 (c8), and override_tp4_cap6 (c32). The image bundles the merged DSv4.1-Flash megakernel decode stack (sgl-project/sgl-nvidia-mega#140, #145, #159, #165; sgl-project/sglang#56899), MetadataGlueGraph pre-capture and CUDA graph pre-upload (sgl-project/sglang#56316), mHC/RMSNorm PDL triggers and redundant fork_mega_moe removal (sgl-project/sglang#54951), FlashInfer autotune stream-pool fix (sgl-project/sglang#54633), speculative copy cleanups (sgl-project/sglang#54952, #55260), Engram decode overlap (sgl-project/sglang#51636), HiCache+DSA prefetch sync fixes (sgl-project/sglang#53317), and sgl-deep-gemm 0.3.0 (sgl-project/sglang#55423)."
     - "Add a high-throughput disaggregated point at concurrency 9000 (override_8p1d_dep2_dep16_b192_c9000: 8P TP2/EP2/DPA x 1D DEP16, decode max-running-requests 3072, CUDA graph batch 192, mem-fraction-static 0.72, 128 extra slots), enable SGLANG_OPT_DSV41_ENGRAM_HOST_STAGING=1 on disaggregated prefill, and enable SGLANG_OPT_DSV41_BLOCKWISE_REJECTION=1, SGLANG_OPT_FP8_WO_A_FUSED_INVROPE=1, and SGLANG_OPT_DSV41_VERIFY_INDEXER_BF16_K_REUSE=1 in base disaggregated decode so both DEP16 and DEP32 points share them; list both keys to rerun the full curve together."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5312

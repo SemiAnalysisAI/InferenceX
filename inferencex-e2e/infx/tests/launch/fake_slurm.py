@@ -114,11 +114,17 @@ output = base / "42"
 logs = output / "logs"
 logs.mkdir(parents=True, exist_ok=True)
 (logs / "sweep_42.log").write_text(os.environ.get("FAKE_SWEEP_LOG", "benchmark complete\n"))
+# srtctl creates the power package when its telemetry starts, before the benchmark.
+if "-f" in argv and os.environ.get("EVAL_ONLY") != "true":
+    telemetry = yaml.safe_load(pathlib.Path(argv[argv.index("-f") + 1]).read_text()).get("telemetry") or {}
+    if telemetry.get("enabled") is True and os.environ.get("FAKE_POWER_PACKAGE") != "absent":
+        (logs / telemetry.get("storage_subdir", "power")).mkdir(exist_ok=True)
 result = os.environ["RESULT_FILENAME"]
 mode = os.environ["FAKE_RESULTS"]
-if mode == "single":
-    (logs / "power").mkdir()
+if mode == "single" and os.environ.get("FAKE_POWER_PACKAGE") != "absent":
+    (logs / "power").mkdir(exist_ok=True)
     (logs / "power/samples.csv").write_text("retained native samples\n")
+if mode == "single":
     (logs / f"{result}.json").write_text(os.environ.get("FAKE_RESULT", '{"completed": 2}'))
 elif mode == "fixed":
     point = logs / "sweep_isl_1024_osl_1024"
@@ -140,7 +146,7 @@ elif mode == "video":
     # The client runs the plan the launcher declared before startup (video-identity.json).
     workspace = pathlib.Path(os.environ["INFMAX_WORKSPACE"])
     declared = json.loads((workspace / "video-identity.json").read_text())
-    (logs / "power").mkdir()
+    (logs / "power").mkdir(exist_ok=True)
     (logs / "power/samples.csv").write_text("retained native samples\n")
     (logs / "video/server").mkdir(parents=True)
     (logs / "video/server/spec.json").write_text(json.dumps({"gpu_uuids": ["GPU-a", "GPU-b"], "plan": declared["workload_plan"],
@@ -173,7 +179,16 @@ if os.environ.get("RUN_EVAL") == "true" or os.environ.get("EVAL_ONLY") == "true"
 if os.environ.get("FAKE_ACTIVE"):
     pathlib.Path(os.environ["FAKE_ACTIVE"]).touch()
 if "--json" in argv:
-    print(os.environ.get("FAKE_MANIFEST") or json.dumps({"status": "submitted", "slurm_job_id": "42", "output_dir": str(output)}))
+    # srtctl writes one record per line: accepted, then submitted or a failure (FAKE_SRTCTL_JSON=failed).
+    # FAKE_SRTCTL_JSON=single writes the submitted record alone.
+    job = {"schema_version": 1, "submission_index": 1, "slurm_job_id": "42", "output_dir": str(output)}
+    records = {
+        "single": [{"status": "submitted", "slurm_job_id": "42", "output_dir": str(output)}],
+        "records": [{**job, "status": "accepted"}, {**job, "status": "submitted"}],
+        "failed": [{**job, "status": "accepted"},
+                   {**job, "status": "error", "code": "job_preparation_failed", "error": "No space left on device"}],
+    }[os.environ.get("FAKE_SRTCTL_JSON", "records")]
+    print(os.environ.get("FAKE_MANIFEST") or "\n".join(json.dumps(record) for record in records))
 else:
     print("✅ Job 42 submitted!")
 sys.exit(int(os.environ.get("FAKE_SRTCTL_RC", "0")))

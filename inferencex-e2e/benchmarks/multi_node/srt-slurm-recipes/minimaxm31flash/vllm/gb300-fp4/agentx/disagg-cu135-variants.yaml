@@ -83,8 +83,9 @@ base:
       DYN_TOKENIZER: fastokens
       DYN_TOKENIZER_CACHE: '1'
       DYN_TOKENIZER_CACHE_BYTES: '8000000000'
-    worker_selection:
-      prefill: prefill-least-loaded
+    router_policy_config:
+      worker_selection:
+        prefill: prefill-least-loaded
     placement:
       node: dedicated
   engine:
@@ -248,12 +249,13 @@ base:
 override_1p1d_dep16_c260:
   name: minimaxm31flash-gb300-disagg-mooncake-cu135-1p1d-dep16-c260
   frontend:
-    worker_selection:
-      instances:
-      - name: prefill-least-loaded
-        type: dynamo-two-tier-cost-fn
-        parameters:
-          cache_threshold: 0.8
+    router_policy_config:
+      worker_selection:
+        instances:
+        - name: prefill-least-loaded
+          type: dynamo-two-tier-cost-fn
+          parameters:
+            cache_threshold: 0.8
   roles:
     prefill:
       nodes: 1
@@ -276,12 +278,13 @@ override_1p1d_dep16_c260:
 override_1p1d_dep16_c340:
   name: minimaxm31flash-gb300-disagg-mooncake-cu135-1p1d-dep16-c340
   frontend:
-    worker_selection:
-      instances:
-      - name: prefill-least-loaded
-        type: dynamo-two-tier-cost-fn
-        parameters:
-          cache_threshold: 0.8
+    router_policy_config:
+      worker_selection:
+        instances:
+        - name: prefill-least-loaded
+          type: dynamo-two-tier-cost-fn
+          parameters:
+            cache_threshold: 0.8
   roles:
     prefill:
       nodes: 1
@@ -304,12 +307,13 @@ override_1p1d_dep16_c340:
 override_2p1d_dep16_c590:
   name: minimaxm31flash-gb300-disagg-mooncake-cu135-2p1d-dep16-c590
   frontend:
-    worker_selection:
-      instances:
-      - name: prefill-least-loaded
-        type: dynamo-two-tier-cost-fn
-        parameters:
-          cache_threshold: 1.0
+    router_policy_config:
+      worker_selection:
+        instances:
+        - name: prefill-least-loaded
+          type: dynamo-two-tier-cost-fn
+          parameters:
+            cache_threshold: 1.0
   roles:
     prefill:
       nodes: 2
@@ -328,12 +332,13 @@ override_4p1d_dep16_c950:
   frontend:
     args:
       router-session-affinity-ttl-secs: 15
-    worker_selection:
-      instances:
-      - name: prefill-least-loaded
-        type: dynamo-two-tier-cost-fn
-        parameters:
-          cache_threshold: 1.0
+    router_policy_config:
+      worker_selection:
+        instances:
+        - name: prefill-least-loaded
+          type: dynamo-two-tier-cost-fn
+          parameters:
+            cache_threshold: 1.0
   roles:
     prefill:
       nodes: 4

@@ -302,8 +302,11 @@ _REVIEWED = {
     # refuses any other setting before a GPU runs it.
     "sglang": _Reviewed(
         engine="SGLang",
-        switches=frozenset({"--disable-conditioning-cache"}),
+        # --log-requests with level 1 makes builds with request privacy (sglang#51786) log the
+        # seed the attestation compares; level 2 and up also log prompts, so only 1 is reviewed.
+        switches=frozenset({"--disable-conditioning-cache", "--log-requests"}),
         flags={
+            "--log-requests-level": frozenset({"1"}),
             "--model-type": None,
             "--model-path": None,
             "--model-id": None,

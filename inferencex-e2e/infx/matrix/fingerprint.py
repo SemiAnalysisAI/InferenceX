@@ -9,6 +9,7 @@ from typing import Any
 
 import yaml
 
+from infx.bench.env import KV_OFFLOAD_POOL_SIZE, InputError, parse_size_gb
 from infx.config import repository_root
 from infx.srt_slurm.generate import bound_variant, point_environment
 from infx.srt_slurm.variants import expand_variants
@@ -20,6 +21,9 @@ RECIPE_EXCLUDED = (
     ("benchmark", "env", "CONC"),
     ("benchmark", "env", "SPEC_ALGORITHM"),
     ("benchmark", "env", "SPEC_DRAFT_MODEL"),
+    # Pool sizes only price host memory; the served recipe is the same with or without them.
+    ("benchmark", "env", "KV_OFFLOAD_DRAM_SIZE"),
+    ("benchmark", "env", "KV_OFFLOAD_NVME_SIZE"),
     ("telemetry", "dcgm_exporter", "port"),
 )
 BIND_ERRORS = (OSError, KeyError, TypeError, ValueError, yaml.YAMLError)
@@ -102,6 +106,61 @@ def engine_environment(entry: Mapping[str, Any], root: Path) -> str:
         },
         sort_keys=True,
     )
+
+
+def check_kv_offload_pools(entry: Mapping[str, Any], root: Path) -> None:
+    """Raise ValueError unless the row's bound srt recipe declares each offload tier's pool.
+
+    Pools are sizes with a unit in the bound variant's ``benchmark.env``. A tier the row does not
+    offload to may not declare one, except the DRAM staging buffer of an NVMe-only row.
+    """
+    kv_offloading = entry.get("kv-offloading", "none")
+    tiers = set() if kv_offloading == "none" else set(kv_offloading.split("-"))
+    where = f"{entry['srt-recipe']} ({entry.get('exp-name')})"
+    try:
+        _, recipe = bound_variant(entry, point_environment(entry), root, expand=expand_variants)
+    except BIND_ERRORS as error:
+        raise ValueError(f"{where}: {error}") from error
+    env = (recipe.get("benchmark") or {}).get("env") or {}
+    _check_pool_env(env, kv_offloading, tiers, where)
+
+
+def _check_pool_env(
+    env: Mapping[str, Any], kv_offloading: str, tiers: set[str], where: str
+) -> None:
+    """Raise ValueError naming ``where`` unless ``env`` declares exactly the pools ``tiers`` use."""
+    missing = [
+        name for tier, name in KV_OFFLOAD_POOL_SIZE.items() if tier in tiers and not env.get(name)
+    ]
+    if missing:
+        example = "\n".join(
+            f"      {name}: '<size>'  # e.g. '64GB' or '160GiB'" for name in missing
+        )
+        raise ValueError(
+            f"{where}: kv-offloading is {kv_offloading}, so the recipe variant this point runs "
+            f"must declare the size of each offload pool it uses. Missing from benchmark.env: "
+            f"{', '.join(missing)}.\n"
+            "Set each to the pool the offload backend is configured with (for example "
+            "UMBP_DRAM_CAPACITY, cpu_bytes_to_use or hicache-size), summed over the whole "
+            "deployment, as a whole number with the unit the backend uses (GB, GiB, TB or TiB):\n"
+            f"  benchmark:\n    env:\n{example}\n"
+            "The dashboard prices host memory by use from these sizes. "
+            "See configs/CONFIGS.md, kv-offloading."
+        )
+    for tier, name in KV_OFFLOAD_POOL_SIZE.items():
+        value = env.get(name)
+        if value in (None, ""):
+            continue
+        if tier not in tiers and not (tier == "dram" and "nvme" in tiers):
+            raise ValueError(
+                f"{where}: benchmark.env sets {name}, but kv-offloading is {kv_offloading}. "
+                f"Remove it, or add {tier} to kv-offloading in the master config if the point "
+                "offloads there."
+            )
+        try:
+            parse_size_gb(name, value)
+        except InputError as error:
+            raise ValueError(f"{where}: benchmark.env {error}") from None
 
 
 def main() -> None:
