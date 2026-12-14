@@ -9134,7 +9134,7 @@ ergo-fp4-gb300-vllm-agentic-dspark:
       - spec-decoding: mtp
         kv-offloading: none
         conc-list: [1]
-        srt-recipe: agg-tp8-c1.yaml
+        srt-recipe: agg-variants.yaml:override_tp8_c1
         worker: { num-worker: 1, gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: false }
 
 ergo-fp4-gb300-vllm-agentic-dspark-disagg:
