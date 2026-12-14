@@ -14464,6 +14464,13 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5573
 
 - config-keys:
+    - minimaxm31flash-fp4-b200-vllm-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the vLLM image from minimax-m31-flash to minimax-m31-flash-x86_64-cu135-9e77ae7, declaring the DRAM offload size."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5556
+
+- config-keys:
     - qwen3.8next-fp4-b300-sglang-agentic-mtp
   scenario-type:
     - agentic-coding
