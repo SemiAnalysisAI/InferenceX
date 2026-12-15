@@ -253,7 +253,7 @@ def video_env(harness, cluster_id: str, **overrides: str) -> dict[str, str]:
 
 
 # Cluster keys a carried patch adds to srtctl's schema; tests import the unpatched submodule.
-PATCHED_CLUSTER_KEYS = {"default_nvswitch_exporter"}  # nvswitch-power.patch
+PATCHED_CLUSTER_KEYS = {"default_nvswitch_exporter"}  # 725-nvswitch-power.patch
 
 
 def load_cluster_config(rendered: dict) -> None:

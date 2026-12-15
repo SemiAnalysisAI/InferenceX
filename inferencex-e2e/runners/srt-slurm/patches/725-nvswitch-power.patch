@@ -154,6 +154,36 @@ index c87663c6..e19ba04f 100644
  MANIFEST_FILENAME = "manifest.json"
  SAMPLES_FILENAME = "samples.csv"
  WINDOWS_DIRNAME = "windows"
+diff --git a/src/srtctl/core/power/cpu_session.py b/src/srtctl/core/power/cpu_session.py
+index e7b3be0e..fecd801f 100644
+--- a/src/srtctl/core/power/cpu_session.py
++++ b/src/srtctl/core/power/cpu_session.py
+@@ -24,7 +24,7 @@ import requests
+ from srtctl.core.power.contract import CPU_MANIFEST_FILENAME, CPU_SAMPLES_FILENAME, atomic_write_json
+ from srtctl.core.power.cpu_parser import parse_cpu_scrape
+ from srtctl.core.power.cpu_samples import CpuSampleRow, CpuSampleWriter
+-from srtctl.core.power.session import _run_daemon_workers
++from srtctl.core.power.session import _run_daemon_workers, _run_paced
+ from srtctl.core.processes import ManagedProcess
+ from srtctl.core.slurm import get_hostname_ip
+ 
+@@ -110,15 +110,7 @@ class CpuPowerCollector:
+         self._thread.start()
+ 
+     def _run(self) -> None:
+-        interval = self._settings.sample_interval_seconds
+-        next_cycle = time.monotonic()
+-        while not self._stop.is_set():
+-            try:
+-                self._collect_once()
+-            except Exception:
+-                logger.exception("CPU power collector cycle failed; continuing")
+-            next_cycle += interval
+-            self._stop.wait(max(0.0, next_cycle - time.monotonic()))
++        _run_paced(self._stop, self._settings.sample_interval_seconds, self._collect_once, "CPU power")
+ 
+     def _collect_once(self) -> None:
+         endpoints = list(self._endpoints)
 diff --git a/src/srtctl/core/power/nvswitch_samples.py b/src/srtctl/core/power/nvswitch_samples.py
 new file mode 100644
 index 00000000..88e1d22a
@@ -245,10 +275,10 @@ index 00000000..88e1d22a
 +        self._handle = None
 diff --git a/src/srtctl/core/power/nvswitch_session.py b/src/srtctl/core/power/nvswitch_session.py
 new file mode 100644
-index 00000000..90cd614c
+index 00000000..83649af2
 --- /dev/null
 +++ b/src/srtctl/core/power/nvswitch_session.py
-@@ -0,0 +1,227 @@
+@@ -0,0 +1,216 @@
 +# SPDX-FileCopyrightText: Copyright (c) 2025 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 +# SPDX-License-Identifier: Apache-2.0
 +
@@ -281,7 +311,7 @@ index 00000000..90cd614c
 +    NVSWITCH_SAMPLES_FILENAME,
 +)
 +from srtctl.core.power.nvswitch_samples import SwitchSampleRow, SwitchSampleWriter
-+from srtctl.core.power.session import _run_daemon_workers
++from srtctl.core.power.session import _run_daemon_workers, _run_paced
 +from srtctl.core.processes import ManagedProcess
 +from srtctl.core.slurm import get_hostname_ip
 +
@@ -306,12 +336,9 @@ index 00000000..90cd614c
 +
 +
 +def parse_switch_scrape(text: str) -> SwitchScrape:
-+    """Group the scrape's switch rails per switch, telling repeated labels apart by scrape order.
++    """Group switch rails per switch; the n-th repeat of a label becomes ``<label>#<n>``.
 +
-+    dcgm-exporter before 4.8.4 labels every switch entity ``nvswitch0``; the n-th repeat
-+    of a label becomes ``<label>#<n>``, in the same order for every rail. The exporter
-+    skips a rail it has no value for, so a label whose rails repeat a different number of
-+    times cannot be aligned and yields no reading.
++    A label whose rails repeat a different number of times cannot be aligned and yields no reading.
 +    """
 +    # (label, column) -> watts in scrape order; None keeps an unusable value's place.
 +    rails: dict[tuple[str, str], list[float | None]] = {}
@@ -410,15 +437,7 @@ index 00000000..90cd614c
 +        self._thread.start()
 +
 +    def _run(self) -> None:
-+        interval = self._settings.sample_interval_seconds
-+        next_cycle = time.monotonic()
-+        while not self._stop.is_set():
-+            try:
-+                self.collect_once()
-+            except Exception:
-+                logger.exception("NVSwitch power collector cycle failed; continuing")
-+            next_cycle += interval
-+            self._stop.wait(max(0.0, next_cycle - time.monotonic()))
++        _run_paced(self._stop, self._settings.sample_interval_seconds, self.collect_once, "NVSwitch power")
 +
 +    def collect_once(self) -> None:
 +        scrape_seq = self._scrape_seq
@@ -476,6 +495,29 @@ index 00000000..90cd614c
 +            if self._thread.is_alive():
 +                logger.warning("NVSwitch power collector thread did not stop in time")
 +        self._writer.close()
+diff --git a/src/srtctl/core/power/session.py b/src/srtctl/core/power/session.py
+index d3428e52..352973cd 100644
+--- a/src/srtctl/core/power/session.py
++++ b/src/srtctl/core/power/session.py
+@@ -672,6 +672,18 @@ def _exporter_identity(settings: PowerSessionSettings) -> DcgmExporterIdentity:
+     )
+ 
+ 
++def _run_paced(stop: threading.Event, interval_seconds: float, cycle: Callable[[], None], what: str) -> None:
++    """Call ``cycle`` every ``interval_seconds`` until ``stop``; a failing cycle is logged, not fatal."""
++    next_cycle = time.monotonic()
++    while not stop.is_set():
++        try:
++            cycle()
++        except Exception:
++            logger.exception("%s collector cycle failed; continuing", what)
++        next_cycle += interval_seconds
++        stop.wait(max(0.0, next_cycle - time.monotonic()))
++
++
+ def _run_daemon_workers(
+     jobs: Sequence[tuple[str, Callable[[Any], Any], Any]],
+     *,
 diff --git a/src/srtctl/core/schema.py b/src/srtctl/core/schema.py
 index fd546314..7ac65fb4 100755
 --- a/src/srtctl/core/schema.py
