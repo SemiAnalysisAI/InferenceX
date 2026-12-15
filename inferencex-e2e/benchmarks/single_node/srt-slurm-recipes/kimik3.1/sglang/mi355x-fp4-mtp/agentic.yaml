@@ -1,10 +1,7 @@
-# Updated from SemiAnalysisAI/InferenceX#5511 (2f46089ea8) for Wave-11A-E k3.1-amd-agentX:
-#   - sgl-project/sglang:k3.1-amd-agentX @ ad009a9c4c
-#   - sgl-project/sgl-amd-mono:k3.1-amd-agentX @ bc12fd4c3c
-# Keeps only strict Pareto-frontier rungs on (tot tok/s/GPU, InferenceX P90 = 1000 / ITL_p90)
-# plus PR #5511's low-concurrency c1/c4/c16/c32 points, with the minimal code-verified env surface
-# (11 redundant/default-on env vars removed; HSA_NO_SCRATCH_RECLAIM=1 kept for MEC fw 38 cluster nodes).
-# No SGLANG_SIMULATE_ACC_* (InferenceX sets acceptance).
+# The single-node image in amd-master.yaml pins both k3.1-amd-agentX checkouts.
+#   sgl-project/sglang @ 9f0669ea33
+#   sgl-project/sgl-amd-mono @ 6b24c74c52
+# InferenceX sets simulated acceptance for throughput and disables it for evaluation.
 
 base:
   schema: 2
