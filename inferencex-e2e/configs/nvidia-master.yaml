@@ -6132,6 +6132,39 @@ dsv41flash-fp4-a100-vllm-agentic-dspark:
     - search-space:
       - { gpus-per-worker: 8, tp: 8, kv-offloading: none, spec-decoding: mtp, conc-list: [1, 2, 4, 8, 16, 24, 28], srt-recipe: agentic.yaml }
 
+# RTX PRO 6000 baseline: eight 96 GB SM120 GPUs on PCIe, so TP8 on one node.
+# DeepGEMM and FlashMLA do not target SM120, so the recipe starts from the A100
+# fallback-kernel path and its concurrency range.
+dsv41flash-fp4-rtx6000pro-vllm-agentic-dspark:
+  image: vllm/vllm-openai:nightly-f07ca06331e194be6b7ef56504f38a0f258535ee@sha256:7678c1f0bd1f042e0b9e8069dfa91005dc75c649e4352f540698aa0e4fc05f1d
+  model: deepseek-ai/DeepSeek-V4.1-Flash
+  model-prefix: dsv41flash
+  runner: cluster:rtx6000pro-cw
+  precision: fp4
+  framework: vllm
+  multinode: false
+  srt-recipe-dir: dsv41flash/vllm/rtx6000pro-fp4-mtp
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - { gpus-per-worker: 8, tp: 8, kv-offloading: none, spec-decoding: mtp, conc-list: [1, 2, 4, 8, 16, 24, 28], srt-recipe: agentic.yaml }
+
+# RTX PRO 6000 baseline for SGLang: the H100 TP8 recipe, whose MXFP4 Marlin MoE
+# runs on SM120, on the Blackwell CUDA 13 nightly that the B200 row uses.
+dsv41flash-fp4-rtx6000pro-sglang-agentic-dspark:
+  image: lmsysorg/sglang:nightly-dev-cu13-20261107-e45e1d0c@sha256:81eb456abfaa3cf50a2ac463abe02705486f3f1e10929ca306e5929b937d5388
+  model: deepseek-ai/DeepSeek-V4.1-Flash
+  model-prefix: dsv41flash
+  runner: cluster:rtx6000pro-cw
+  precision: fp4
+  framework: sglang
+  multinode: false
+  srt-recipe-dir: dsv41flash/sglang/rtx6000pro-fp4-mtp
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - { gpus-per-worker: 8, tp: 8, ep: 8, kv-offloading: none, spec-decoding: mtp, conc-list: [1, 2, 4, 8, 16, 20], srt-recipe: agentic.yaml }
+
 # SGLang arm for DeepSeek-V4.1-Flash AgentX on H100, from the SGLang cookbook
 # (https://lmsysorg.mintlify.app/cookbook/autoregressive/DeepSeek/DeepSeek-V4_1).
 # Latest upstream CUDA 13 nightly, verified 2026-09-22. Manifest digest:
