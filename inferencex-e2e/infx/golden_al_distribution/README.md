@@ -114,7 +114,7 @@ The push-button [`speedbench-al.yml`](../../../.github/workflows/speedbench-al.y
    The `1` is the target model's guaranteed verification token. Values are rounded to two decimal places.
 6. The collector emits a YAML matrix. The workflow publishes it in the GitHub Actions step summary and uploads it as a `speedbench-reference-al-<model-prefix>` artifact.
 7. Server logs and detailed per-request results are retained so reviewers can confirm sensible output, correct thinking mode, and the absence of silent server or chat-template failures.
-8. After review, the matrix is committed here with its exact sampling metadata, its [collection settings](#collection-settings), and source Actions run URL. With `open-pr=true` and `golden-curve=<curve stem>` (for example `deepseek-v4-pro__mtp__native__default-default`), the workflow writes `<curve stem>.yaml` here with the source run URL in its `source_run` key. It loads the file through `python -m infx.golden_al_distribution show` and then opens the PR. The whole file is replaced, so cells the run did not collect are dropped.
+8. After review, the matrix is committed here in a PR with its exact sampling metadata, its [collection settings](#collection-settings), and the source Actions run URL in its `source_run` key. Check that the file loads with `python -m infx.golden_al_distribution show <curve stem>` before opening the PR.
 
 The collection measures real head quality only to establish the golden curve. AgentX then uses that committed curve as the synthetic acceptance target for every comparable submission.
 
@@ -151,8 +151,7 @@ gh workflow run speedbench-al.yml \
   -f 'mtp-list=1 2 3 4 5 6 7 8' \
   -f 'thinking-modes=off on' \
   -f category=coding \
-  -f output-len=4096 \
-  -f open-pr=false
+  -f output-len=4096
 ```
 
 Before accepting an updated curve, reviewers should verify:
@@ -209,22 +208,22 @@ Every curve file is named `<model>__<method>__<draft>__<draft_sample>-<verify>.y
 | Key | Meaning |
 | --- | --- |
 | `model_prefixes` | InferenceX model prefixes that use the curve |
-| `method` | `mtp`, `eagle3`, `dspark` or `dflash`. SGLang `EAGLE` and `NEXTN` mean the model's native `mtp` head, except MiniMax-M3's EAGLE, which is `eagle3` |
+| `method` | `mtp`, `eagle3`, `dspark` or `dflash`. SGLang `EAGLE` and `NEXTN` mean the model's native `mtp` head, except MiniMax-M3's EAGLE and TRT-LLM's `Eagle`, which are `eagle3` |
 | `draft` | Only where one model's curves differ by draft repo: the run's draft model must name the same repo (an `org/name` id, a local copy or a Hugging Face cache path, compared by repo name). It must equal the curve's `collection.draft`. When a model's curves for one method set this key, a run whose draft matches none of them has no curve and fails |
 | `draft_family` | Only where one model's curves differ by draft: `gqa` when the draft model id contains `gqa`, else `default` |
 | `draft_sample` | Only where one model's curves differ by draft sampler: the run's `draft_sample_method` must equal it |
-| `verify` | Only where one model's curves differ by verifier: `standard`, `block` or `relaxed`. The run's verifier is read as the audit reads it; an unknown verifier (ATOM, TileRT) never matches a curve that sets `verify` |
-| `draft_kv_cache_dtype` | Only where one model's curves differ by draft KV cache dtype: the normalized `kv_cache_dtype` of the run's vLLM speculative config must equal it (`fp8_e4m3` is `fp8`). Runs that leave it unset select the curve without this key |
+| `verify` | Only where one model's curves differ by verifier: `standard`, `block`, `relaxed` or `fly`. The run's verifier is read as the audit reads it; greedy drafts normalize `block` to `standard`, and an unknown verifier (TileRT, or an unrecognized ATOM lossless draft) never matches a curve that sets `verify` |
+| `draft_kv_cache_dtype` | Only where one model's curves differ by draft KV cache dtype: the normalized `kv_cache_dtype` of the run's draft KV config must equal it (`fp8_e4m3` is `fp8`). Runs that leave it unset select the curve without this key |
 
-`collection` records how the curve was measured: `engine`, `draft`, `draft_sample` (`greedy`, `probabilistic`), `verify` (`standard`, `block`, `relaxed`), `adaptive`, `topology` (`chain`, `tree-topk<N>`), `draft_precision` (the draft weights' quantization), `draft_kv_cache_dtype` and `kv_cache_dtype` (the target's). `provisional: true` marks a curve not measured for its model. Each fact is `{value, source}`:
+`collection` records how the curve was measured: `engine`, `draft`, `draft_sample` (`greedy`, `probabilistic`), `verify` (`standard`, `block`, `relaxed`, `fly`), `adaptive`, `topology` (`chain`, `tree-topk<N>`), `draft_precision` (the draft weights' quantization), `draft_kv_cache_dtype` and `kv_cache_dtype` (the target's). `provisional: true` marks a curve not measured for its model. Each fact is `{value, source}`:
 
 | Source | Meaning |
 | --- | --- |
 | `explicit` | Set by the collector or recipe |
 | `documented` | Fixed by the connector or engine: a recipe's synthetic sampler becomes `block`, and block, relaxed and adaptive verification are opt-in, so unset means `standard` and not adaptive |
-| `assumed` | The connector's own reading, such as ATOM DSpark drafting probabilistically |
+| `assumed` | The connector's own reading, where neither the recipe nor the engine's documentation settles it |
 | `default` | Unset, so the engine default; `value` is null |
-| `unknown` | Not readable, such as ATOM's verifier; `value` is null |
+| `unknown` | Not readable, such as TileRT's verifier; `value` is null |
 
 [`infx/srt_slurm/spec_identity.py`](../srt_slurm/spec_identity.py) describes a run's generation role in the same vocabulary and audits it against its selected curve without changing the selection. KV cache dtypes are normalized: `fp8_e4m3` is `fp8`, `bfloat16` is `bf16` and `auto` is the engine default. Findings are `mismatch` (both values known and different), `unverified` (an engine default or unknown on either side, other than the same engine's default on both), `adaptive` (no fixed-k curve applies), `provisional` and `engine`. To audit every speculative role of the sweep matrix:
 
