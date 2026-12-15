@@ -174,7 +174,9 @@ comparison must not publish it. Do not copy media by hand.
 The app encodes web playback previews from the sealed candidate and reference MP4s.
 To regenerate previews, follow the
 [InferenceX-app backfill procedure](https://github.com/SemiAnalysisAI/InferenceX-app/blob/main/docs/video-history.md#web-playback-renditions)
-with `--previews-only`. No sweep or quality rerun is needed. The measured MP4s,
+with `--previews-only`. Add `--dry-run --run <source run ID>` to check which previews
+one run needs before writing anything. Existing previews remain available until each
+replacement has a receipt. No sweep or quality rerun is needed. The measured MP4s,
 `SHA256SUMS`, publication approvals, and PSNR remain unchanged.
 
 Post the production link,
