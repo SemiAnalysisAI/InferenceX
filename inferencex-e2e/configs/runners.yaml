@@ -671,7 +671,6 @@ clusters:
         GLM-5.3-Flash-NVFP4: {root: data-models, dir: GLM-5.3-Flash-NVFP4}
         GLM-5.3-NVFP4: {root: data-models, dir: GLM-5.3-NVFP4}
         Kimi-K3.1-Pro: {root: scratch, dir: Kimi-K3.1-Pro}
-        Kimi-K3.1-Pro-NVFP4: {root: scratch, dir: Kimi-K3.1-Pro-NVFP4}
         MiniMax-M3.1-Flash: {root: data-models, dir: MiniMax-M3.1-Flash}
         Muse-Spark-Open-816B-A42B-NVFP4: {root: data-models, dir: Muse-Spark-Open-816B-A42B-NVFP4}
     scheduler: slurm
@@ -682,7 +681,7 @@ clusters:
       account: benchmark
       exclusive: false
       # 2026-12: r01-c017 read null bytes from container files during the c448 run of SemiAnalysisAI/InferenceX run 47018623431.
-      exclude: [im-gb300-r01-c017]
+      exclude: [im-gb300-r01-c017, im-gb300-r03-c013]
       volumes:
         hf-hub-cache: {path: /data/home/sa-shared/gharunners/hf-hub-cache}
         aiperf-cache: {path: /data/home/sa-shared/gharunners/ai-perf-cache}
