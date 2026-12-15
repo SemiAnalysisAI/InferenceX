@@ -1253,19 +1253,17 @@ JSON_SCALAR = st.none() | st.booleans() | st.integers(-2, 2) | st.sampled_from([
 
 
 @given(
-    decoding=st.sampled_from(["DSpark", "dspark", "MTP", "Eagle"]),
+    decoding=st.sampled_from(["DSpark", "dspark", "MTP", "Eagle", "DFlash"]),
     rejection=st.just({}) | st.builds(lambda value: {"use_rejection_sampling": value}, JSON_SCALAR),
 )
-def test_trtllm_dspark_drafts_sample_probabilistically_only_under_rejection_sampling(
+def test_trtllm_drafts_sample_probabilistically_only_under_rejection_sampling(
     decoding: str, rejection: dict[str, Any]
 ) -> None:
     config = {"decoding_type": decoding, "max_draft_len": 4, "speculative_model": "m", **rejection}
 
     spec = spec_parameters({"args": {"speculative_config": config}}, "trtllm")
 
-    if decoding.lower() != "dspark":
-        assert "draft_sample_method" not in spec
-    elif rejection.get("use_rejection_sampling") is True:
+    if rejection.get("use_rejection_sampling") is True:
         assert spec["draft_sample_method"] == "probabilistic"
     else:
         assert spec["draft_sample_method"] == "greedy"
