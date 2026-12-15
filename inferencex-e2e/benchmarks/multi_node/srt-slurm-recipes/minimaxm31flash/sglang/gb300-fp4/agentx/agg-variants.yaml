@@ -6,7 +6,7 @@ base:
     model: {}
     frameworks:
       dynamo: "1.9.0.dev20261214"
-      sglang: "0.0.0.dev1+g102986578"
+      sglang: "0.0.0.dev1+g930922de4"
   dynamo:
     install: false
     request_plane: tcp
@@ -112,6 +112,7 @@ override_tp8_c4:
         NCCL_CUMEM_ENABLE: "1"
         NVSHMEM_REMOTE_TRANSPORT: none
         TORCH_DISTRIBUTED_DEFAULT_TIMEOUT: "1800"
+        SGLANG_FORCE_COARSE_WAR_BARRIER: "1"
         SGLANG_ENABLE_NV_MEGA_RUNTIME_OPTIMIZATION: "1"
         SGLANG_MINIMAX_M3_LOW_BATCH_SPARSE_ATTN: "1"
         SGLANG_MINIMAX_M3_QKNORM_ROPE_STORE: "1"

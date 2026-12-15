@@ -6561,7 +6561,7 @@ minimaxm31flash-fp4-gb300-sglang-agentic-dspark:
       - { gpus-per-worker: 2, tp: 2, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: hicache }, conc-list: [40], srt-recipe: 'agentic-spf.yaml:zip_override_tp2_hicache_spf_interval32[5]' }
 
 minimaxm31flash-fp4-gb300-dynamo-sglang-agentic-dspark-agg:
-  image: lmsysorg/sglang-staging:nightly-cu134-20261215-1029865@sha256:40fb1551c03092bb85264a8c300dd13422dc0174705a5d1838e436766d39e9d0
+  image: lmsysorg/sglang-staging:nightly-cu134-20261215-930922d@sha256:c7ead1c93e50c586c110ef03cca094ff2f2e9d370b71d184ad703d9344f78a5c
   model: MiniMaxAI/MiniMax-M3.1-Flash
   model-prefix: minimaxm31flash
   runner: cluster:gb300-nv
@@ -6586,7 +6586,7 @@ minimaxm31flash-fp4-gb300-dynamo-sglang-agentic-dspark-agg:
         worker: { num-worker: 1, gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false }
 
 minimaxm31flash-fp4-gb300-dynamo-sglang-agentic-dspark-disagg:
-  image: lmsysorg/sglang-staging:nightly-cu134-20261215-1029865@sha256:40fb1551c03092bb85264a8c300dd13422dc0174705a5d1838e436766d39e9d0
+  image: lmsysorg/sglang-staging:nightly-cu134-20261215-930922d@sha256:c7ead1c93e50c586c110ef03cca094ff2f2e9d370b71d184ad703d9344f78a5c
   model: MiniMaxAI/MiniMax-M3.1-Flash
   model-prefix: minimaxm31flash
   runner: cluster:gb300-nv
