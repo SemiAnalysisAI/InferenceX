@@ -220,7 +220,10 @@ the gate weights for replay. The 4:3 range limits the largest raw weight to 4/3 
 lightest top-16 gate is at least 4.7%, above the combine oracle's 2% magnitude floor. The oracle
 keeps the last quarter of the output columns as markers, one per expert: each holds only the gates
 of the experts that contributed to it, so a missing, doubled or substituted copy is a whole-value
-error there rather than a few percent of the token's output. The seed also determines synthetic activations.
+error there rather than a few percent of the token's output. The 32 source-identity columns
+pass through the check at full gate weight, without the per-expert scale, so a copy from another
+token flips their signs. One limit remains: two gates of one token applied to each other's
+experts change the output by less than the tolerance when the two weights are close, and pass. The seed also determines synthetic activations.
 Each rank takes its slice of the global batch, and the global routing must match across ranks
 before a case can succeed. Adapters may not generate routing.
 

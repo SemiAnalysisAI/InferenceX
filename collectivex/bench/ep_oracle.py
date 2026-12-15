@@ -66,9 +66,16 @@ def _markers(torch, expert, coefficient, ncols):
     in its expectation alike, so they hold exactly the gates of the experts that contributed.
     """
     count = max(1, ncols // 4)
+    # With more experts than marker columns, two experts of one token could share a column.
     values = torch.zeros((expert.shape[0], count), dtype=torch.float32, device=expert.device)
     values.scatter_add_(1, expert.clamp(min=0).to(torch.int64) % count, coefficient.to(torch.float32))
     return ncols - count, values
+
+
+# The leading columns carry the source token's identity as signs (routing.SOURCE_ID_BITS). The
+# combine check keeps them free of the per-expert scale and offsets, so a copy that came from
+# another token flips signs at full gate weight instead of at a scale that can be 1/32.
+SOURCE_COLUMNS = 32
 
 
 def _column_pattern(torch, ncols, device):
@@ -110,6 +117,8 @@ class CombineModel:
         transformed = payload.float() * scale_sum + offset_a_sum + offset_b_sum * pattern.unsqueeze(0)
         first, markers = _markers(torch, expert, coefficient, payload.shape[1])
         transformed[:, first:] = markers
+        transformed[:, :SOURCE_COLUMNS] = (
+            payload[:, :SOURCE_COLUMNS].float() * coefficient.sum(dim=1, keepdim=True))
         return transformed.to(payload.dtype)
 
     def expected(self, torch, problem, experts_per_rank, scale_up_domain):
@@ -142,6 +151,8 @@ class WeightedKernelSum(CombineModel):
             first, markers = _markers(
                 torch, expert_ids[:, slot:slot + 1], valid[:, slot:slot + 1], x.shape[1])
             transform[:, first:] = markers
+            transform[:, :SOURCE_COLUMNS] = (
+                x[:, :SOURCE_COLUMNS].float() * valid[:, slot:slot + 1].to(torch.float32))
             transform = transform.to(x.dtype).float()
             expected += (weights[:, slot:slot + 1] * valid[:, slot:slot + 1].to(torch.float32)) * transform
         return expected
@@ -176,6 +187,8 @@ class RankSum(CombineModel):
             )
             first, markers = _markers(torch, expert_ids, gate, x.shape[1])
             message[:, first:] = markers
+            message[:, :SOURCE_COLUMNS] = (
+                x[:, :SOURCE_COLUMNS].float() * gate.sum(dim=1, keepdim=True))
             return message.to(x.dtype).float()
 
         present = sorted(destination[valid].unique().tolist())
