@@ -215,9 +215,7 @@ override_tp8_amdk_c8:
         max-num-seqs: 64
         max-num-batched-tokens: 32768
         prefill-schedule-interval: 96
-        enable-dbo: true
-        dbo-prefill-token-threshold: 2048
-        dbo-decode-token-threshold: 65536
+        # No dual-batch overlap: --monokernel refuses micro-batching.
         monokernel: true
   benchmark:
     env:
@@ -230,9 +228,7 @@ override_tp8_amdk_c16:
         max-num-seqs: 64
         max-num-batched-tokens: 32768
         prefill-schedule-interval: 96
-        enable-dbo: true
-        dbo-prefill-token-threshold: 2048
-        dbo-decode-token-threshold: 65536
+        # No dual-batch overlap: --monokernel refuses micro-batching.
         monokernel: true
   benchmark:
     env:
