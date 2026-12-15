@@ -18,7 +18,10 @@ from infx.bench.agentic.replay import (
     ReplayConfig,
     replay_argv,
 )
-from infx.bench.agentic.venv import Runtime, bootstrap
+from infx.bench.agentic.venv import Runtime, reexec
+from infx.core.kv import KV_OFFLOAD_POOL_SIZE, kv_pool_allowed, kv_tiers
+from infx.core.scenario import AGENTIC_CODING
+from infx.core.values import POWER_FLAGS
 
 REQUIRED = (
     "RESULT_DIR",
@@ -29,7 +32,6 @@ REQUIRED = (
 )
 POWER_SWITCHES = ("ENABLE_AGENTX_POWER", "REQUIRE_POWER")
 FAILED_REQUEST_THRESHOLD = "0.10"
-TRUE_VALUES = frozenset({"1", "true", "TRUE", "yes", "YES"})
 PowerMode = Literal["off", "window", "missing"]
 
 
@@ -52,7 +54,7 @@ class Plan:
         """Validate every input before any setup, so a bad point fails in seconds."""
         values = inputs.require(*REQUIRED, *REPLAY_REQUIRED, env=env)
         multinode = inputs.flag("IS_MULTINODE", env)
-        matrix_point = env.get("IS_AGENTIC") == "1" or env.get("SCENARIO_TYPE") == "agentic-coding"
+        matrix_point = env.get("IS_AGENTIC") == "1" or env.get("SCENARIO_TYPE") == AGENTIC_CODING
         switches = inputs.require(*POWER_SWITCHES, env=env) if multinode or matrix_point else {}
         result_dir = Path(values["RESULT_DIR"]).absolute()
         result_filename = values["RESULT_FILENAME"]
@@ -71,7 +73,7 @@ class Plan:
             result_filename=result_filename,
             chat_budget=server.chat_route_budget(env) if eval_only else None,
             power=_power_mode(switches, env),
-            require_power=switches.get("REQUIRE_POWER") in TRUE_VALUES,
+            require_power=switches.get("REQUIRE_POWER") in POWER_FLAGS,
             required_metric_prefix=inputs.optional("AIPERF_REQUIRED_SERVER_METRIC_PREFIX", env),
         )
 
@@ -106,11 +108,11 @@ def _validate_kv_offload(env: Mapping[str, str], *, require_pools: bool) -> None
         raise inputs.InputError(
             f"unsupported KV_OFFLOADING value {mode!r} (expected one of: none, dram, nvme, dram-nvme)"
         )
-    tiers = set(mode.split("-")) if mode != "none" else set()
-    for tier, name in inputs.KV_OFFLOAD_POOL_SIZE.items():
+    tiers = kv_tiers(mode)
+    for tier, name in KV_OFFLOAD_POOL_SIZE.items():
         value = env.get(name)
         if value:
-            if tier not in tiers and not (tier == "dram" and "nvme" in tiers):
+            if not kv_pool_allowed(tier, tiers):
                 raise inputs.InputError(
                     f"{name} must be empty when KV_OFFLOADING={mode}: the point does not "
                     f"offload to {tier}"
@@ -126,7 +128,7 @@ def _validate_kv_offload(env: Mapping[str, str], *, require_pools: bool) -> None
 
 def _power_mode(switches: Mapping[str, str], env: Mapping[str, str]) -> PowerMode:
     """Pick the power mode from ``ENABLE_AGENTX_POWER`` and the srt-slurm window directory."""
-    if switches.get("ENABLE_AGENTX_POWER") not in TRUE_VALUES:
+    if switches.get("ENABLE_AGENTX_POWER") not in POWER_FLAGS:
         return "off"
     return "window" if env.get("SRT_MEASUREMENT_WINDOW_DIR") else "missing"
 
@@ -157,7 +159,7 @@ def execute(plan: Plan, runtime: Runtime, environ: Mapping[str, str]) -> int:
     argv = replay_argv(cfg, runtime.agentx)
     (plan.result_dir / "benchmark_command.txt").write_text(f"{shlex.join(argv)}\n")
     log = plan.result_dir / "benchmark.log"
-    with proc.DeferSignals() as signals:
+    with proc.RelaySignals() as signals:
         replay_rc = 0 if signals.received else proc.tee(argv, log, env)
     if signals.received:
         return 128 + signals.received
@@ -272,11 +274,6 @@ def main(argv: list[str]) -> int:
     ).parse_args(argv)
     plan = Plan.from_env(os.environ)
     runtime = Runtime.for_job(os.environ)
-    if not runtime.active():
-        print(f"Preparing the AgentX runtime in {runtime.venv}", flush=True)
-        rc = bootstrap(runtime)
-        if rc:
-            return rc
-        environ = {**os.environ, "PYTHONPATH": proc.pythonpath(), "PYTHONSAFEPATH": "1"}
-        runtime.exec_python(["-m", "infx.bench", "agentic", *argv], environ)
+    if not runtime.active() and (rc := reexec(runtime, "AgentX", ["agentic", *argv], os.environ)):
+        return rc
     return execute(plan, runtime, os.environ)

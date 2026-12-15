@@ -445,7 +445,7 @@ jobs:
         with:
             config: ${{ toJSON(matrix.config) }}
             pr-number: &pr-number ${{ github.event.pull_request.number }}
-            klaud-run: &klaud-run ${{ github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'Klaud-Cold' && (startsWith(github.head_ref, 'klaud/auto-') || startsWith(github.head_ref, 'klaude/auto-')) }}
+            klaud-run: &klaud-run ${{ github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.id == 256449835 && (startsWith(github.head_ref, 'klaud/auto-') || startsWith(github.head_ref, 'klaude/auto-')) }}
             runner: ${{ matrix.config.runner }}
             queue-token: ${{ matrix.config['queue-token'] }}
             dp-attn: ${{ matrix.config.dp-attn }}
@@ -453,7 +453,7 @@ jobs:
             require-power: ${{ matrix.config['require-power'] == true }}
             scenario-type: ${{ matrix.config['scenario-type'] || 'fixed-seq-len' }}
             duration: ${{ matrix.config.duration || '3600' }}
-            agentx-fast: ${{ contains(github.event.pull_request.labels.*.name, 'agentx-fast') }}
+            agentx-fast: ${{ contains(github.event.pull_request.labels.*.name, 'agentx-fast') && matrix.config['scenario-type'] == 'agentic-coding' }}
 
     canary-multi-node-sweep:
         needs: canary-select
@@ -1080,8 +1080,8 @@ jobs:
 
     validate-video-results:
         name: validate-video-results
-        needs: [setup, canary-sweep, sweep-video, upload-changelog-metadata]
-        if: ${{ !cancelled() && (contains(github.event.pull_request.labels.*.name, 'full-sweep-enabled') || contains(github.event.pull_request.labels.*.name, 'non-canary-full-sweep-enabled') || contains(github.event.pull_request.labels.*.name, 'full-sweep-fail-fast')) && !contains(github.event.pull_request.labels.*.name, 'evals-only') && !contains(github.event.pull_request.labels.*.name, 'agentx-fast') && needs.setup.result == 'success' && toJson(fromJson(needs.setup.outputs.search-space-config).single_node.video) != 'null' && toJson(fromJson(needs.setup.outputs.search-space-config).single_node.video) != '[]' }}
+        needs: [setup, canary-sweep, canary-multi-node-sweep, sweep-video, upload-changelog-metadata]
+        if: ${{ !cancelled() && (contains(github.event.pull_request.labels.*.name, 'full-sweep-enabled') || contains(github.event.pull_request.labels.*.name, 'non-canary-full-sweep-enabled') || contains(github.event.pull_request.labels.*.name, 'full-sweep-fail-fast')) && !contains(github.event.pull_request.labels.*.name, 'evals-only') && !contains(github.event.pull_request.labels.*.name, 'agentx-fast') && needs.setup.result == 'success' && (needs.canary-sweep.result == 'success' || needs.canary-sweep.result == 'skipped') && (needs.canary-multi-node-sweep.result == 'success' || needs.canary-multi-node-sweep.result == 'skipped') && toJson(fromJson(needs.setup.outputs.search-space-config).single_node.video) != 'null' && toJson(fromJson(needs.setup.outputs.search-space-config).single_node.video) != '[]' }}
         runs-on: ubuntu-latest
         permissions:
             actions: read # Download the current run's video artifacts.

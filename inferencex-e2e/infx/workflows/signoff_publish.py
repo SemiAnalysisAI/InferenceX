@@ -8,8 +8,10 @@ from pathlib import Path
 from typing import Any
 
 from infx import github
+from infx.bot_identity import is_bot
 
-VERIFIER_AUTHORS = {"github-actions[bot]", "Klaud-Cold"}
+from . import actions
+
 SIGNOFF_KEY = re.compile(r"(?:issuecomment-|pullrequestreview-|discussion_r)[1-9][0-9]*")
 SUCCESS_HEADER = "## ✅✅✅ **Verdict: PASS** ✅✅✅"
 REJECT = "## ❌❌❌ **REJECTED** ❌❌❌"
@@ -37,8 +39,8 @@ INVALID = (
     "The verifier did not produce a valid verdict. Retry the sign-off verification."
 )
 
-
 CHECKS = range(19)
+WARN_NOTICES = {14: ESCALATION, 16: NVIDIA_OVERVIEW_WARNING}
 
 
 def normalize_verdict(verdict: str) -> str:
@@ -109,7 +111,8 @@ def _is_verdict_for(comment: dict[str, Any], signoff_key: str) -> bool:
     """Return True if comment is a verifier bot's verdict for signoff_key."""
     author = comment.get("user") or {}
     body = comment.get("body") or ""
-    return author.get("login") in VERIFIER_AUTHORS and body.startswith(f"{marker(signoff_key)}\n")
+    is_verifier = is_bot(author) or author.get("login") == "github-actions[bot]"
+    return is_verifier and body.startswith(f"{marker(signoff_key)}\n")
 
 
 def verdict_body(verdict: str, head_sha: str, signoff_key: str) -> tuple[str, str]:
@@ -123,11 +126,7 @@ def verdict_body(verdict: str, head_sha: str, signoff_key: str) -> tuple[str, st
     if errors:
         verdict = INVALID
     else:
-        notices = []
-        if checks.get(14) == "WARN":
-            notices.append(ESCALATION)
-        if checks.get(16) == "WARN":
-            notices.append(NVIDIA_OVERVIEW_WARNING)
+        notices = [notice for check, notice in WARN_NOTICES.items() if checks.get(check) == "WARN"]
         if notices:
             header, _, rest = verdict.partition("\n")
             notice = "\n\n".join(notices)
@@ -165,22 +164,14 @@ def publish(
     matches = [comment for comment in comments if _is_verdict_for(comment, signoff_key)]
     current = matches[-1] if matches else None
     if current is None:
-        github.api(repo, f"/issues/{pr_number}/comments", token, method="POST", data={"body": body})
+        actions.write_comment(repo, pr_number, body, token)
     elif current.get("body") != body:
         try:
-            github.api(
-                repo,
-                f"/issues/comments/{current['id']}",
-                token,
-                method="PATCH",
-                data={"body": body},
-            )
+            actions.write_comment(repo, pr_number, body, token, current["id"])
         except github.APIError as exc:
             if exc.status != 404:
                 raise
-            github.api(
-                repo, f"/issues/{pr_number}/comments", token, method="POST", data={"body": body}
-            )
+            actions.write_comment(repo, pr_number, body, token)
     print(f"CODEOWNER sign-off={status} for assessed commit {head_sha}")
 
 

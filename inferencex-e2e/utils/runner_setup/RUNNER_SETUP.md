@@ -326,6 +326,25 @@ other workflows (profiling, SpeedBench, multi-node) keep their admission labels 
 run here. Deploy a collector and remove that exception before the cluster shares capacity
 with multi-node or externally submitted work.
 
+### CoreWeave RTX PRO 6000 outside the priority controller
+
+`rtx6000pro-cw` is a one-node CoreWeave SUNK cluster with eight RTX PRO 6000 Blackwell Server
+Edition 96 GB GPUs (Slurm partition `rtx6000-bw`, account `cw-sup`). Runner `rtx6000pro-cw_00`
+runs as `wenyao` on the login pod, under `/mnt/home/wenyao/gharunners/gharunner00/actions-runner`,
+in the default `github-actions` tmux session. Provision with `setup.sh` and tags
+`slurm,rtx6000pro,cluster:rtx6000pro-cw`.
+
+The cluster is set up like `a100-cw` above: caches on `/mnt/data`, image imports on the compute
+node, and a listener to start again after a pod restart:
+
+```sh
+bash ~/gharunners/start_runners.sh 0 0 ~/gharunners
+```
+
+It runs no Slurm collector either, so `benchmark-tmpl.yml` requests a `cluster:rtx6000pro-cw` or
+node-name label alone. Target `cluster:rtx6000pro-cw` in a config, not the `rtx6000pro` SKU:
+`rtx6000pro-exo` shares that SKU with four GPUs per node and goes through admission.
+
 ### Exo Labs RTX workstations
 
 `rtx5090-exo` (two RTX 5090 32 GB GPUs, Slurm partition `rtx5090`) and `rtx6000pro-exo`

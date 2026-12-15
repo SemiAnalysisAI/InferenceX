@@ -1155,19 +1155,19 @@ class CaseArgvContract(unittest.TestCase):
     CASE = {
         "backend": "deepep-v2", "mode": "normal", "precision": "bf16",
         "phase": "decode",
-        "routing": "uniform", "ep": 16, "nodes": 2, "gpus_per_node": 8,
+        "routing": "speedbench-coding", "ep": 16, "nodes": 2, "gpus_per_node": 8,
         "scale_up_domain": 8, "scope": "scale-out",
         "scale_up_transport": "nvlink", "scale_out_transport": "rdma",
         "transport": "nvlink-rdma", "topology_class": "h200-nvlink-rdma",
-        "hidden": 7168, "topk": 8, "experts": 256, "seed": 67,
+        "hidden": 3584, "topk": 16, "experts": 896, "seed": 67,
         "ladder": "1 2 4",
         # The producer shape: an object naming every knob (sweep_matrix emits this).
         "timing": {
             "iters_per_trial": 8, "trials_per_point": 256, "warmup_iters_per_trial": 32,
             "chain_iters_per_trial": 128, "chain_trials_per_point": 4, "chain_drop": 16,
         },
-        "case_id": "h200-dgxc-deepep-v2-deepseek-v3-normal-decode-ep16-uniform-bf16",
-        "suite": "ep-core", "workload": "deepseek-v3",
+        "case_id": "h200-dgxc-deepep-v2-kimi-k3-1-pro-normal-decode-ep16-speedbench-coding-bf16",
+        "suite": "ep-core", "workload": "kimi-k3.1-pro",
     }
 
     def _run_ep_parser(self) -> argparse.ArgumentParser:
@@ -1204,10 +1204,11 @@ class CaseArgvContract(unittest.TestCase):
         args = self._run_ep_parser().parse_args(argv)
         self.assertEqual(
             (args.backend, args.mode, args.phase, args.routing, args.scope),
-            ("deepep-v2", "normal", "decode", "uniform", "scale-out"),
+            ("deepep-v2", "normal", "decode", "speedbench-coding", "scale-out"),
         )
+        self.assertEqual(args.workload_name, "kimi-k3.1-pro")
         self.assertEqual(args.precision, "bf16")
-        self.assertEqual((args.hidden, args.topk, args.experts), (7168, 8, 256))
+        self.assertEqual((args.hidden, args.topk, args.experts), (3584, 16, 896))
         self.assertEqual((args.gpus_per_node, args.scale_up_domain), (8, 8))
         self.assertEqual(args.tokens_ladder, "1 2 4")
         self.assertEqual(args.scale_out_transport, "rdma")

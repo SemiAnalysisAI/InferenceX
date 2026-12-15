@@ -22,8 +22,9 @@ from typing import Any
 
 from infx.bench import env as inputs, proc, speedbench
 from infx.bench.agentic import replay
-from infx.bench.agentic.venv import Runtime, bootstrap
+from infx.bench.agentic.venv import Runtime, reexec
 from infx.bench.env import BenchError, InputError
+from infx.core.engines import ENGINES
 
 REQUIRED = (
     "AL_GATE", "AL_GATE_CURVE", "AL_GATE_DRAFT_TOKENS", "AL_GATE_DATASET", "AL_GATE_OUTPUT_DIR",
@@ -93,20 +94,13 @@ def _measure(
     prompts = speedbench.load(dataset)
     if (actual := speedbench.digest(prompts)) != speedbench.PROMPTS_SHA256:
         raise BenchError(f"{dataset} has sha256 {actual}, not {speedbench.PROMPTS_SHA256}")
-    if not runtime.active():
-        print(f"Preparing the AIPerf runtime in {runtime.venv}", flush=True)
-        rc = bootstrap(runtime)
-        if rc:
-            document["error"] = f"creating the AIPerf runtime exited with code {rc}"
-            return rc
-        # The venv interpreter needs the same safe sys.path as this one had.
-        environ = {**env, "PYTHONPATH": proc.pythonpath(), "PYTHONSAFEPATH": "1"}
-        runtime.exec_python(["-m", "infx.bench", "al-gate"], environ)
+    if not runtime.active() and (rc := reexec(runtime, "AIPerf", ["al-gate"], env)):
+        document["error"] = f"creating the AIPerf runtime exited with code {rc}"
+        return rc
 
-    # Client venv only: PyYAML for the curves, Python 3.11 for infx.results and infx.srt_slurm.
+    # Client venv only: PyYAML for the curves, Python 3.11 for infx.results.
     from infx.golden_al_distribution import GOLDEN_DIR, load_curve
     from infx.results.agentic.spec_decode import READERS, increase
-    from infx.srt_slurm.synthetic_acceptance import ENGINES
 
     thinking = values["THINKING_MODE"]
     curve = load_curve(values["AL_GATE_CURVE"], golden_dir or GOLDEN_DIR)
@@ -160,15 +154,21 @@ def _measure(
         time.sleep(SETTLE_INTERVAL_S)
     (raw / "metrics_after.json").write_text(json.dumps(after, indent=2))
     accepted, verifications = counted or (None, None)
+    # Recorded before the arithmetic, so a SIGTERM stop during it keeps the counters.
     document.update(accepted_tokens=accepted, verifications=verifications)
+    document.update(verdict(counted, golden))
+    return 0
+
+
+def verdict(counted: tuple[float, float] | None, golden: float) -> dict[str, Any]:
+    """The status, realized AL and golden ratio of settled ``(accepted, verifications)`` counters."""
+    accepted, verifications = counted or (None, None)
     if not verifications:
-        document["status"] = "no-counters" if counted is None else "no-drafting"
-        return 0
+        return {"status": "no-counters" if counted is None else "no-drafting"}
     length = 1 + accepted / verifications
     ratio = round(length / golden, 4)
     status = "below" if ratio < MIN_RATIO else "pass" if ratio <= MAX_RATIO else "above"
-    document.update(acceptance_length=round(length, 4), ratio=ratio, status=status)
-    return 0
+    return {"acceptance_length": round(length, 4), "ratio": ratio, "status": status}
 
 
 def render(prompt: str, renderer: str, kwargs: Mapping[str, Any], tokenizer: Any) -> str:

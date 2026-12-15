@@ -88,12 +88,14 @@ def add_common_args(ap: argparse.ArgumentParser) -> None:
     ap.add_argument("--topk", type=int, required=True)
     ap.add_argument("--experts", type=int, required=True,
                     help="TOTAL experts (fixed across EP degrees)")
-    ap.add_argument("--routing", required=True, choices=["uniform"])
+    ap.add_argument("--routing", required=True, choices=["uniform", "speedbench-coding"])
     ap.add_argument("--case-id", required=True)
     ap.add_argument("--suite", required=True)
     ap.add_argument("--workload-name", required=True)
     ap.add_argument("--seed", type=int, required=True,
-                    help="routing-trace seed; part of the workload identity in configs/sweep.json")
+                    help="seed for activations and gate weights. Trace replay takes expert indices "
+                         "from the pinned phase table. The keyed counter's 4:3 weight range keeps "
+                         "top-16 gates above the combine oracle's magnitude floor.")
     ap.add_argument("--version", type=int, required=True,
                     help="iterable benchmark version copied verbatim into the emitted result")
     # The single cross-SKU timing profile (configs/sweep.json `timing:`), baked in by the matrix.
