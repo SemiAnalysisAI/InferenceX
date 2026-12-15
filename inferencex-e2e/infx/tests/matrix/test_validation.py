@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from hypothesis import HealthCheck, assume, given, settings, strategies as st
 from pydantic import ValidationError
 from infx.workflows import benchmark_schema
 from infx.matrix.validation import (
@@ -26,14 +27,15 @@ from infx.matrix.validation import (
     MultiNodeMasterConfigEntry,
     ChangelogEntry,
     ChangelogMatrixEntry,
-    validate_matrix_entry,
-    validate_agentic_matrix_entry,
+    validate_row,
     validate_master_config,
     validate_runner_config,
     load_config_files,
     load_runner_file,
 )
 
+# A YAML 1.1 key that never resolves to a bool or null.
+RECIPE_KEY = st.from_regex(r"[a-z]{2,6}_[a-z0-9]{1,3}", fullmatch=True)
 
 
 @pytest.fixture
@@ -202,7 +204,6 @@ def recipe_root(tmp_path):
             "base": {}, "override_a": {}, "zip_override_z": {"benchmark": {"c": [1, 2], "d": [3]}},
         }))
         (recipes / "broken.yaml").write_text("base: [\n")
-        (recipes / "repeated.yaml").write_text("resources:\n  gpu: 8\n  gpu: 4\n")
     return tmp_path
 
 
@@ -282,7 +283,8 @@ class TestSingleNodeMatrixEntry:
 
 class TestAgenticMatrixEntries:
 
-    def test_arbitrary_backend_is_valid_for_single_node_agentic_entry(self):
+    @pytest.mark.parametrize("mode", ["dram", "nvme", "dram-nvme"])
+    def test_arbitrary_backend_is_valid_for_single_node_agentic_entry(self, mode):
         entry = SingleNodeAgenticMatrixEntry(**{
             "image": "cquil/vllm-openai:v0.21.0-8813c92",
             "model": "deepseek-ai/DeepSeek-V4-Pro",
@@ -297,13 +299,13 @@ class TestAgenticMatrixEntries:
             "ep": 1,
             "dp-attn": False,
             "conc": 1,
-            "kv-offloading": "dram",
+            "kv-offloading": mode,
             "kv-offload-backend": {"name": "future-backend"},
             "duration": 3600,
-            "exp-name": "dsv4_tp8_conc1_kvdram-future-backend",
+            "exp-name": f"dsv4_tp8_conc1_kv{mode}-future-backend",
             "scenario-type": "agentic-coding",
         })
-        assert entry.kv_offloading == "dram"
+        assert entry.kv_offloading == mode
         assert entry.kv_offload_backend.name == "future-backend"
         assert entry.kv_offload_backend.version is None
 
@@ -420,6 +422,29 @@ class TestAgenticMatrixEntries:
                 "conc-list": [1, 2],
             })
 
+    @pytest.mark.parametrize(("tiers", "mode"), [
+        ("none", "none"), ([], "none"), ("dram", "dram"), (["dram"], "dram"),
+        (["nvme"], "nvme"), (["dram", "nvme"], "dram-nvme"), (["nvme", "dram"], "dram-nvme"),
+    ])  # fmt: skip
+    def test_kv_offloading_tiers_become_one_canonical_string(self, tiers, mode):
+        backend = {} if mode == "none" else {"kv-offload-backend": {"name": "umbp"}}
+        entry = AgenticCodingSearchSpaceEntry(**{
+            "gpus-per-worker": 8, "tp": 8, "kv-offloading": tiers, "conc-list": [1], **backend,
+        })
+        assert entry.kv_offloading == mode
+
+    @pytest.mark.parametrize(("tiers", "message"), [
+        (["dram", "dram"], "repeats a tier"),
+        (["none"], "Input should be 'dram' or 'nvme'"),
+        ("dram-nvme", "Input should be 'none' or 'dram'"),
+        (["dram", "nvme"], "kv-offload-backend is required when kv-offloading is 'dram-nvme'"),
+    ])  # fmt: skip
+    def test_kv_offloading_rejects_invalid_tiers(self, tiers, message):
+        with pytest.raises(ValidationError, match=message):
+            AgenticCodingSearchSpaceEntry(**{
+                "gpus-per-worker": 8, "tp": 8, "kv-offloading": tiers, "conc-list": [1],
+            })
+
     def test_single_node_agentic_requires_explicit_kv_offloading(self):
         with pytest.raises(ValidationError, match="kv-offloading"):
             AgenticCodingSearchSpaceEntry(**{
@@ -427,11 +452,12 @@ class TestAgenticMatrixEntries:
                 "conc-list": [1, 2],
             })
 
-    def test_dram_kv_offload_rejects_per_worker_hardware(self):
+    @pytest.mark.parametrize("tiers", ["dram", ["dram", "nvme"]])
+    def test_dram_kv_offload_rejects_per_worker_hardware(self, tiers):
         with pytest.raises(ValidationError, match="per-worker 'hardware'"):
             AgenticCodingConfig(**{
                 "search-space": [{
-                    "kv-offloading": "dram",
+                    "kv-offloading": tiers,
                     "kv-offload-backend": {"name": "mooncake"},
                     "prefill": {"hardware": "gb200", "num-worker": 1, "gpus-per-worker": 4, "tp": 4, "ep": 1, "dp-attn": False},
                     "decode": {"hardware": "b200", "num-worker": 1, "gpus-per-worker": 4, "tp": 4, "ep": 1, "dp-attn": False},
@@ -538,13 +564,13 @@ class TestValidateMatrixEntry:
     def test_invalid_single_node_raises_valueerror(self, valid_single_node_matrix_entry):
         del valid_single_node_matrix_entry["tp"]
         with pytest.raises(ValueError) as exc_info:
-            validate_matrix_entry(valid_single_node_matrix_entry, is_multinode=False)
+            validate_row(valid_single_node_matrix_entry, "fixed-seq-len", multinode=False)
         assert "failed validation" in str(exc_info.value)
 
     def test_invalid_multinode_raises_valueerror(self, valid_multinode_matrix_entry):
         del valid_multinode_matrix_entry["prefill"]
         with pytest.raises(ValueError) as exc_info:
-            validate_matrix_entry(valid_multinode_matrix_entry, is_multinode=True)
+            validate_row(valid_multinode_matrix_entry, "fixed-seq-len", multinode=True)
         assert "failed validation" in str(exc_info.value)
 
 
@@ -1083,7 +1109,6 @@ class TestValidateMasterConfig:
         ("srt-recipe", "bundle.yaml:zip_override_z[2]", r"has no variant zip_override_z\[2\]"),
         ("srt-recipe", "recipe.yaml:base", "only an override bundle"),
         ("srt-recipe", "broken.yaml", "fixture/broken.yaml is not valid YAML"),
-        ("srt-recipe", "repeated.yaml", "fixture/repeated.yaml is not valid YAML"),
     ])
     def test_load_time_validation_resolves_the_selected_variant(
         self, recipe_root, valid_multinode_master_config, field, reference, error,
@@ -1095,6 +1120,47 @@ class TestValidateMasterConfig:
             assert validate_master_config(configs, recipe_root) is configs
             return
         with pytest.raises(ValueError, match=error):
+            validate_master_config(configs, recipe_root)
+
+    @pytest.mark.parametrize("bundle", [
+        "base: []\noverride_a: {name: a}\n",
+        "base: {name: fixture}\noverride_a:\n",
+        "base: {name: fixture}\nzip_override_z: 3\n",
+    ])
+    def test_a_bundle_whose_base_or_override_block_is_not_a_mapping_is_refused(
+        self, recipe_root, valid_multinode_master_config, bundle,
+    ):
+        row = valid_multinode_master_config["scenarios"]["fixed-seq-len"][0]["search-space"][0]
+        row["srt-recipe"] = "malformed.yaml"
+        recipe = recipe_root / "benchmarks/multi_node/srt-slurm-recipes/fixture/malformed.yaml"
+        recipe.write_text(bundle)
+        with pytest.raises(ValueError, match="fixture/malformed.yaml: base and every override"):
+            validate_master_config({"fixture": valid_multinode_master_config}, recipe_root)
+
+    @settings(max_examples=60, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
+    @given(
+        path=st.lists(RECIPE_KEY, max_size=3), key=RECIPE_KEY, sibling=RECIPE_KEY,
+        values=st.lists(st.integers(0, 99), min_size=2, max_size=2, unique=True), between=st.booleans(),
+    )
+    def test_a_recipe_that_sets_a_key_twice_at_any_depth_is_refused(
+        self, recipe_root, valid_multinode_master_config, path, key, sibling, values, between,
+    ):
+        assume(sibling not in (key, f"{key}x"))
+
+        def document(second):
+            lines = [f"{'  ' * depth}{part}:" for depth, part in enumerate(path)]
+            indent = "  " * len(path)
+            middle = [f"{indent}{sibling}: 0"] if between else []
+            return "\n".join([*lines, f"{indent}{key}: {values[0]}", *middle, f"{indent}{second}: {values[1]}", ""])
+
+        row = valid_multinode_master_config["scenarios"]["fixed-seq-len"][0]["search-space"][0]
+        row["srt-recipe"] = "generated.yaml"
+        configs = {"fixture": valid_multinode_master_config}
+        recipe = recipe_root / "benchmarks/multi_node/srt-slurm-recipes/fixture/generated.yaml"
+        recipe.write_text(document(f"{key}x"))
+        assert validate_master_config(configs, recipe_root) is configs
+        recipe.write_text(document(key))
+        with pytest.raises(ValueError, match="fixture/generated.yaml is not valid YAML"):
             validate_master_config(configs, recipe_root)
 
 
@@ -1318,21 +1384,21 @@ class TestMultiNodeAgenticMatrixEntry:
         with pytest.raises(ValidationError, match="node-count"):
             MultiNodeAgenticMatrixEntry(**row)
 
-    def test_validate_agentic_matrix_entry_dispatches_on_prefill_key(self):
-        """The dispatcher in validate_agentic_matrix_entry() picks
-        MultiNodeAgenticMatrixEntry vs SingleNodeAgenticMatrixEntry based on
-        whether the entry has a `prefill` key."""
-        validate_agentic_matrix_entry(dict(MULTINODE_AGENTIC_EVAL_ROW))
+    def test_validate_row_picks_the_agentic_schema_by_node_type(self):
+        """validate_row() checks a multinode agentic row against
+        MultiNodeAgenticMatrixEntry and a single-node one against
+        SingleNodeAgenticMatrixEntry."""
+        validate_row(dict(MULTINODE_AGENTIC_EVAL_ROW), "agentic-coding", multinode=True)
 
         without_prefill = {
             k: v for k, v in MULTINODE_AGENTIC_EVAL_ROW.items()
             if k not in ("prefill", "decode")
         }
         with pytest.raises(ValueError):
-            validate_agentic_matrix_entry(without_prefill)
+            validate_row(without_prefill, "agentic-coding", multinode=False)
 
     def test_smoke_rows_satisfy_the_dispatch_schema(self):
-        from infx.matrix.generate import smoke_entries
+        from infx.matrix.evals import smoke_entries
 
         row = {**MULTINODE_AGENTIC_EVAL_ROW, "conc": [8, 32]}
         del row["eval-only"]
@@ -1341,7 +1407,7 @@ class TestMultiNodeAgenticMatrixEntry:
         assert [(entry["conc"], entry.get("eval-only", False)) for entry in rows] == [
             ([8], False), ([32], True)]
         for entry in rows:
-            validate_agentic_matrix_entry(entry)
+            validate_row(entry, "agentic-coding", multinode=True)
 
 
 class TestLoadConfigFiles:
@@ -1524,3 +1590,49 @@ def test_multinode_resources_belong_to_worker_objects():
             "gpus-per-worker": 8, "conc-list": [1],
             "worker": {"gpus-per-worker": 8, "tp": 8, "ep": 1, "dp-attn": False},
         })
+
+
+CONC = st.integers(-2, 64)
+
+
+@given(
+    conc_list=st.none() | st.lists(CONC, min_size=1, max_size=4),
+    conc_start=st.none() | CONC,
+    conc_end=st.none() | CONC,
+)
+def test_search_space_concurrency_is_one_positive_unique_list_or_one_positive_range(
+    conc_list, conc_start, conc_end
+):
+    fields = {"conc-list": conc_list, "conc-start": conc_start, "conc-end": conc_end}
+    entry = {
+        "gpus-per-worker": 4, "tp": 4,
+        **{key: value for key, value in fields.items() if value is not None},
+    }
+    if conc_list is not None:
+        valid = (
+            conc_start is None and conc_end is None
+            and min(conc_list) > 0 and len(set(conc_list)) == len(conc_list)
+        )
+    else:
+        valid = conc_start is not None and conc_end is not None and 0 < conc_start <= conc_end
+    if valid:
+        SingleNodeSearchSpaceEntry(**entry)
+    else:
+        with pytest.raises(ValidationError):
+            SingleNodeSearchSpaceEntry(**entry)
+
+
+@settings(suppress_health_check=[HealthCheck.function_scoped_fixture])
+@given(data=st.data())
+def test_matrix_rows_accept_only_kebab_case_keys(
+    data, valid_single_node_matrix_entry, valid_multinode_matrix_entry
+):
+    schema, valid = data.draw(st.sampled_from([
+        (SingleNodeMatrixEntry, valid_single_node_matrix_entry),
+        (MultiNodeMatrixEntry, valid_multinode_matrix_entry),
+    ]))
+    key = data.draw(st.sampled_from(sorted(key for key in valid if "-" in key)))
+    row = copy.deepcopy(valid)
+    row[key.replace("-", "_")] = row.pop(key)
+    with pytest.raises(ValidationError):
+        schema(**row)

@@ -32,6 +32,7 @@ def test_canary_leaves_every_video_deployment_scheduled_once(tmp_path):
     assert [r for r in canary if r.get("scenario-type") == "video-generation"] + remaining["video"] == video
 
 
+@pytest.mark.repo_data
 def test_merge_ingest_routes_video_and_llm_independently(tmp_path):
     workspace = tmp_path / "workspace"
     benchmarks = workspace / "inferencex-e2e/benchmarks"
@@ -77,4 +78,4 @@ def test_trusted_external_dispatch_records_reusable_video_matrix(tmp_path, agent
         return
     assert output.read_text() == "video-manifest=true\n"
     assert json.loads((tmp_path / "sweep_manifest.json").read_text()) == {
-        "head": head, "run-id": 123, "run-attempt": 2, "video-full-sweep": True, "matrix": plan}
+        "head": head, "run-id": 123, "run-attempt": 2, "matrix": plan}

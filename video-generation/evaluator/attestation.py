@@ -31,6 +31,7 @@ class Policy:
     recorded_args: tuple[str, ...]
     dense_attention: frozenset[str]
     dit_dtypes: Mapping[str, str]
+    optimizations: Mapping[str, re.Pattern[str]]
 
 
 SGLANG = Policy(
@@ -44,8 +45,19 @@ SGLANG = Policy(
         "lora_path": None,
         "disable_conditioning_cache": True,
     },
+    # The logged arguments are the resolved ones: performance_mode may have chosen offload or
+    # FSDP from the GPU count and free memory. Placement is allowed but counts in latency.
     recorded_args=(
         "performance_mode",
+        "component_residency",
+        "cpu_offload_components",
+        "dit_cpu_offload",
+        "dit_layerwise_offload",
+        "layerwise_offload_components",
+        "text_encoder_cpu_offload",
+        "image_encoder_cpu_offload",
+        "vae_cpu_offload",
+        "use_fsdp_inference",
         "allow_bf16_reduced_precision_reduction",
         "allow_cudnn_tf32",
         "enable_torch_compile",
@@ -62,6 +74,10 @@ SGLANG = Policy(
         {"fa", "fa2", "torch_sdpa", "torch_cudnn_sdpa", "dynamic_cudnn_sdpa", "aiter"}
     ),
     dit_dtypes={"bf16": "torch.bfloat16"},
+    # What SGLang logs when it mounts cache-dit on one transformer or on two.
+    # SGLANG_CACHE_DIT_ENABLED and per-request cache-dit leave server_args.cache_dit_config
+    # null, so the log line is the only evidence.
+    optimizations={"cache-dit": re.compile(r"Enabling cache-dit on ")},
 )
 POLICIES: dict[str, Policy] = {"sglang": SGLANG}
 
@@ -76,6 +92,12 @@ _IPC_FALLBACK = "IPC all-to-all (multi-rank) unavailable"
 _SAMPLING = re.compile(r"^\[[^\]\n]*\] Sampling params:\n((?:[ \t]+\w+: .*\n)*)", re.M)
 _FIELD = re.compile(r"^[ \t]+(\w+): (.*)$", re.M)
 _PROGRESS = re.compile(r"(\d+)/(\d+) \[")
+# SGLang builds with request privacy (sgl-project/sglang#51786) no longer log output_file_path,
+# so a Sampling params block does not name its job. The client polling the job it created is
+# then the only line that does; it follows the block until the next request's block.
+_POLLED_JOB = re.compile(
+    r"GET /v1/videos/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?:/\w+)? HTTP"
+)
 # Logged sampling field -> plan.generation key; the seed comes from the client record.
 _PLAN_FIELDS = {
     "width": "width",
@@ -126,6 +148,7 @@ def _server(policy: Policy, text: str, precision: str) -> tuple[dict, list[dict]
     observed = {key: present[key] for key in policy.recorded_args if key in present}
     observed["reduced_precision_numerics"] = bool(_REDUCED_NUMERICS.search(text))
     ipc_fallbacks = text.count(_IPC_FALLBACK)
+    optimizations = sorted(name for name, line in policy.optimizations.items() if line.search(text))
     return observed, [
         _check(
             "server.args",
@@ -140,6 +163,13 @@ def _server(policy: Policy, text: str, precision: str) -> tuple[dict, list[dict]
             {key: present[key] for key in required if key in present},
             dict(required),
             "no step cache, quantization, precision override or LoRA; conditioning cache disabled",
+        ),
+        _check(
+            "server.optimizations",
+            not optimizations,
+            optimizations,
+            [],
+            "the log shows no lossy optimization running",
         ),
         _check(
             "server.attention_backends",
@@ -171,8 +201,14 @@ def _requests(text: str, generation: Mapping[str, Any], records: list[dict]) -> 
     for index, block in enumerate(blocks):
         fields = dict(_FIELD.findall(block.group(1)))
         end = blocks[index + 1].start() if index + 1 < len(blocks) else len(text)
+        region = text[block.end() : end]
         job = PurePosixPath(fields.get("output_file_path", "")).stem
-        by_job.setdefault(job, []).append((fields, text[block.end() : end]))
+        if not job:
+            # Bind by polling only when exactly one job is polled in the region, so
+            # overlapping requests stay unbound and fail instead of being guessed.
+            polled = set(_POLLED_JOB.findall(region))
+            job = polled.pop() if len(polled) == 1 else ""
+        by_job.setdefault(job, []).append((fields, region))
     steps = generation.get("num_inference_steps")
     full_schedule = {"completed": steps, "totals": [steps]}
     declared = {name: generation.get(key) for name, key in _PLAN_FIELDS.items()}

@@ -48,6 +48,9 @@ base:
         # Draft passes under long-context load outlast the 1800 s default watchdog.
         watchdog-timeout: 3600
         enable-metrics: true
+        # Move the fp8 Engram tables to row-sharded host memory, freeing ~23 GiB
+        # of HBM per GPU. With them on GPU, c128 died at startup (run 35304458924).
+        engram-config: '{"placement":"cpu"}'
       env:
         PYTHONNOUSERSITE: '1'
         PYTHONUNBUFFERED: '1'
@@ -56,10 +59,6 @@ base:
         # AgentX measures thinking on, the regime of the golden acceptance curve.
         SGLANG_DEFAULT_THINKING: '1'
         SGLANG_DSV41_REASONING_EFFORT: high
-        # Move the fp8 Engram tables to row-sharded host memory, freeing ~23 GiB
-        # of HBM per GPU. With them on GPU, c128 died at startup (run 35304458924).
-        SGLANG_ENABLE_DSV41_ENGRAM_HOST_TABLE: '1'
-        SGLANG_DSV41_ENGRAM_HOST_TABLE_LAYOUT: per_rank
   benchmark:
     env:
       # Warmup can leave bytes unacknowledged past AIPerf's 30 s default.

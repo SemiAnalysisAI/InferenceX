@@ -23,13 +23,13 @@ from infx.srt_slurm.workload import NATIVE
 
 if TYPE_CHECKING:
     from infx.clusters import Cluster
-    from infx.clusters.slurm import SlurmSettings, SrtSlurmSettings
+    from infx.clusters.slurm import CpuPowerSource, SlurmSettings, SrtSlurmSettings
     from infx.launch.drivers.srt.checkout import Checkout
     from infx.launch.drivers.srt.lanes import SrtLane
     from infx.launch.drivers.srt.power import PowerDecision
     from infx.launch.drivers.srt.run import SrtRun
     from infx.launch.request import SrtRequest
-    from infx.srt_slurm.workload import CpuPowerSource, GpuPower
+    from infx.srt_slurm.workload import GpuPower
 
 NGINX_IMAGE = "nginx:1.27.4"
 EXPORTER_PROVENANCE = "exporter-image.sha256"
@@ -62,7 +62,7 @@ class SrtJob:
     mounts: Sequence[tuple[str, str]] = ()
     single_node: bool = False
     account: str | None = None
-    mem_mib: int | None = 0
+    mem_mib: int = 0
     cpu_power_source: CpuPowerSource | None = None
 
 
@@ -152,15 +152,14 @@ def render(cluster: Cluster, job: SrtJob) -> dict[str, Any]:
     exclusive = srt.single_node_exclusive if job.single_node else settings.exclusive
     config["use_exclusive_sbatch_directive"] = exclusive
     directives: dict[str, str] = {}
-    if settings.exclude:
-        directives["exclude"] = ",".join(settings.exclude)
+    exclude = (*settings.exclude, *(() if job.single_node else srt.multi_node_exclude))
+    if exclude:
+        directives["exclude"] = ",".join(exclude)
     directives.update(settings.cpu_directives())
-    if job.mem_mib is not None:
-        directives["mem"] = f"{job.mem_mib}M" if job.mem_mib else "0"
+    directives["mem"] = f"{job.mem_mib}M" if job.mem_mib else "0"
     if srt.gpus_per_node_directive is False and (gres := settings.gres_for(cluster.gpus_per_node)):
         directives["gres"] = gres
-    if directives:
-        config["default_sbatch_directives"] = directives
+    config["default_sbatch_directives"] = directives
     if srt.host_setup is not None:
         setup = srt.host_setup
         words = [f"{name}={shlex.quote(value)}" for name, value in setup.env.items()]
@@ -279,7 +278,8 @@ def agentic_client_env(
     targets = dict(srt.volume_mounts)
     for volume, target, _ in _lane_volumes(srt, lane, request):
         targets[volume] = target or str(volume_path(cluster, volume))
-    env = {"RESULT_DIR": lane.agentic_result_dir}
+    # The power-window writer accepts results only below srt-slurm's log root, mounted at /logs.
+    env = {"RESULT_DIR": "/logs/agentic"}
     for name, (volumes, unmounted) in _CLIENT_CACHES.items():
         env[name] = next((targets[volume] for volume in volumes if volume in targets), unmounted)
     return env
@@ -312,8 +312,7 @@ def binder_inputs(
     GPU power is the DCGM block on the cluster's ``power-exporter-port`` where it declares one,
     else the cluster's own GPU exporter. The CPU source is the cluster's CPU exporter when the
     point selected cpu-power. The client marks power windows exactly when the launcher collects
-    the point's AgentX power, and fails invalid power when the workflow or the lane's power rule
-    requires it.
+    the point's AgentX power, and fails invalid power when the workflow requires it.
     """
     gpu_power: GpuPower | None = None
     if decision.dcgm:
@@ -327,8 +326,8 @@ def binder_inputs(
         {
             **agentic_client_env(cluster, srt, lane, request),
             "IS_MULTINODE": str(request.is_multinode).lower(),
-            "ENABLE_AGENTX_POWER": "1" if decision.agentx or decision.adapter else "0",
-            "REQUIRE_POWER": "1" if decision.require or request.require_power else "0",
+            "ENABLE_AGENTX_POWER": "1" if decision.agentx else "0",
+            "REQUIRE_POWER": "1" if request.require_power else "0",
         },
     )
 
@@ -339,8 +338,12 @@ def write_lane_config(
     checkout: Checkout,
     power: PowerDecision,
     model_paths: dict[str, str],
+    frontend_image: str | None = None,
 ) -> None:
-    """Stage a multi-node job's images, create its mounts, and write its srtslurm.yaml."""
+    """Stage a multi-node job's images, create its mounts, and write its srtslurm.yaml.
+
+    ``frontend_image`` is the image of its own the recipe's frontend runs in, if any.
+    """
     backend, request = run.backend, run.request
     container = backend.stage_image(
         request.image, framework=request.framework, model_prefix=request.model_prefix
@@ -354,6 +357,8 @@ def write_lane_config(
     if request.framework == "tilert":
         prefill_image = request.env["PREFILL_IMAGE"]
         containers[prefill_image] = backend.stage_image(prefill_image).reference
+    if frontend_image and frontend_image != request.image:
+        containers[frontend_image] = backend.stage_image(frontend_image).reference
     if power.dcgm:
         image, reference = stage_gpu_exporter(run)
         containers["dcgm-exporter"] = reference

@@ -28,7 +28,7 @@ InferenceX-e2e runs on a fixed GPU pool with a small team, so scenarios, precisi
 
 In general, we should be benchmarking free & ~open engines that is used in production by actual customers. Priority goes towards stuff that is used more in prod
 
-- **Pending A/B baseline retirement (not yet enacted):** standalone non-spec-decode baselines kept only for comparison with speculative decoding are slated for retirement. This covers `qwen3.5` non-MTP, whose active configs still contain non-spec-decode points. `glm5.2` has no active non-spec-decode configs. Retire one only once replacement coverage exists for the affected model, hardware, and engine. A spec-decode counterpart existing is not by itself a reason to remove a config.
+- **Pending A/B baseline retirement (not yet enacted):** standalone non-spec-decode baselines kept only for comparison with speculative decoding are slated for retirement. `glm5.2` has no active non-spec-decode configs. Retire one only once replacement coverage exists for the affected model, hardware, and engine. A spec-decode counterpart existing is not by itself a reason to remove a config.
 - **No separate A/B tracks for new models:** [`infx/golden_al_distribution/`](../infx/golden_al_distribution) pins speculative AgentX runs to one measured acceptance-length curve, so spec-decode results are comparable on their own. New models do not need a non-spec-decode baseline from day 0.
 - **Publish the best Pareto points, with or without speculative decoding.** Recipes may disable MTP, EAGLE/EAGLE3, DSpark, or another draft method when that gives a better operating point. Valid non-spec-decode results stay eligible under the [North-star Pareto policy](#north-star-pareto-policy), so a frontier may mix both.
 
@@ -46,7 +46,7 @@ For non-grandfathered models, `ROCM_QUICK_REDUCE_QUANTIZATION`, `VLLM_ROCM_QUICK
 |---|---|---|
 | Agentic coding | Long Context, Multi Turn Realistic traffic trace replay with sub agents | Active. This is the trace-replay agentic-coding benchmark (see the srt-slurm recipes under [`benchmarks/single_node/srt-slurm-recipes/`](../benchmarks/single_node/srt-slurm-recipes) and the shared client [`benchmarks/srt_agentic.sh`](../benchmarks/srt_agentic.sh)). Going forward, new models will likely be onboarded with agentic coding only. Speculative decoding may be enabled or disabled to produce the best Pareto points; a separate non-spec-decode A/B baseline is not required (see [Deprecation policy](#deprecation-policy)). |
 | Single-turn 8k1k | 8192 / 1024 | Active. This is the primary fixed-sequence-length scenario. |
-| Video generation | H3: 124 frames at 24 fps, 1344x768, C1 | MiniMax-H3 uses native srt-slurm: SGLang selects 20-clip `h3-v2.yaml` C1 points on 1, 2, 4 and 8 B200, H200 or MI355X GPUs and 2, 4 and 8 H100 or A100 GPUs, and vLLM-Omni the same B200, H200, H100, A100 and MI355X points. Wan2.2-T2V-A14B (`wan22.yaml`: 81 frames at 16 fps, 832x480, 20 clips) runs on vLLM-Omni on 1, 2, 4 and 8 H100, H200, B200 or B300 GPUs and on SGLang on 1, 2, 4 and 8 H200 GPUs and 4 and 8 H100 GPUs. The client and server live in [`video-generation`](../../video-generation); energy is reported per valid clip. Config presence does not qualify execution, power, or quality. See [video delivery](video-generation.md). |
+| Video generation | H3: 124 frames at 24 fps, 1344x768, C1 | MiniMax-H3 uses native srt-slurm: SGLang selects 20-clip `h3-v2.yaml` `release-v2` C1 points on 1, 2, 4 and 8 B200, H200 or MI355X GPUs and 2, 4 and 8 H100 or A100 GPUs, and vLLM-Omni the same B200, H200, H100, A100 and MI355X points. Wan2.2-T2V-A14B (`wan22-v2.yaml` `release-v1`: the same prompts and seeds, 81 frames at 16 fps, 1280x720, 20 clips) runs on vLLM-Omni on 1, 2, 4 and 8 B200 or B300 GPUs and 2, 4 and 8 H100 or H200 GPUs, also in FP8 on B200 and B300, and on SGLang on 2, 4 and 8 H200 GPUs and 4 and 8 H100 GPUs. The client and server live in [`video-generation`](../../video-generation); energy is reported per valid clip. Config presence does not qualify execution, power, or quality. See [video delivery](video-generation.md). |
 | Single-turn 1k1k | 1024 / 1024 | Deprecated since 2026-07-17 ([#2263](https://github.com/SemiAnalysisAI/InferenceX/pull/2263)), to save GPU cluster time for higher-priority real-world agentic-coding benchmarks and new frontier models. Archived configs lived in `configs/deprecated/` until it was deleted (#3463); see git history. The GLM-5.1 B200 TileRT point added later in [#2533](https://github.com/SemiAnalysisAI/InferenceX/pull/2533) was the last 1k1k config; it was retired on 2026-10-01 ([#3638](https://github.com/SemiAnalysisAI/InferenceX/pull/3638)). |
 | Single-turn 1k8k | 1024 / 8192 | **Deprecated for all models** since 2026-03-27 ([#911](https://github.com/SemiAnalysisAI/InferenceX/pull/911)), to save GPU cluster time for higher-priority real-world agentic-coding benchmarks and new frontier models. Configs were removed, not archived. |
 
@@ -109,8 +109,15 @@ The table also records both the agreed plan-of-record (PoR) draft-model mapping 
 |---|---|---|---|---|
 | GLM-5.2 (`glm5.2`) | native/upstream SGLang engine | native MTP | None | Additional non-vLLM/SGLang engines under the ordering guideline and exceptions above |
 | GLM-5.3-Flash (`glm5.3flash`) | native/upstream SGLang engine | native MTP | None | Additional non-vLLM/SGLang engines under the ordering guideline and exceptions above |
-| Qwen3.5-397B-A17B (`qwen3.5`) | native/upstream SGLang engine | native MTP | None | Additional non-vLLM/SGLang engines under the ordering guideline and exceptions above |
 | Qwen3.8-Flash-Next (`qwen3.8next`) | native/upstream SGLang engine | TBD | native MTP (built-in 4B multi-step module; golden AL collector: [`qwen3.8next_fp4_b300_vllm.sh`](../benchmarks/single_node/speedbench/qwen3.8next_fp4_b300_vllm.sh)) | Additional non-vLLM/SGLang engines under the ordering guideline and exceptions above |
+
+### Framework key policy
+
+The `framework` key in `*-master.yaml` names only the base serving engine, such as `vllm`, `sglang`, `trt` (TensorRT-LLM), `atom`, `tokenspeed`, or `vllm-omni`. It never encodes disaggregation, the router, or the orchestration layer: values such as `dynamo-vllm`, `dynamo-sglang`, `dynamo-trt`, `vllm-disagg`, `sglang-disagg`, `atom-disagg`, `vllm-llmd`, and `llmd-vllm` are not allowed.
+
+Disaggregated serving and routers or orchestrators such as SMG, vllm-router, Dynamo, atomesh, and llm-d remain allowed. Declare disaggregation with `disagg: true` and the router or orchestrator with the `router` metadata key (see [config fields](../configs/CONFIGS.md)); neither changes `framework`.
+
+The following existing models are grandfathered and may keep their current composite `framework` values: Kimi-K3.1-Pro (`kimik3.1`), DeepSeek-V4.1-Flash (`dsv41flash`), MiniMax-M3.1-Flash (`minimaxm31flash`), Muse Spark Open 816B-A42B (`musespark`), GLM-5.3-Flash (`glm5.3flash`), GLM-5.3 (`glm5.3`), GLM-5.2 (`glm5.2`), Qwen3.8-Flash-Next (`qwen3.8next`), and DeepSeek-R1-0528 (`dsr1`). Every other model, including all newly added models, must use the base framework value.
 
 ### KV cache offloading policy
 
@@ -157,10 +164,46 @@ Agreed by the vLLM and SGLang communities for week-1 official AgentX results. "N
 - Engines outside vLLM, SGLang, TileRT and TokenSpeed on widely available hardware (i.e. not MI455X, Rubin, etc.) must first pass KVV (and/or TB 4.0), with logs and reproduction scripts, before submitting.
 - Any rule may be revisited after week 1 with a passing KVV (and/or TB 4.0) result. Passing requires public reproduction scripts and full logs.
 
+### Amazon Ergo precision policy
+
+Applies to every submitter of official AgentX results on Amazon Ergo (vLLM, SGLang, NVIDIA, AMD, Amazon and others). Reasonable changes can be made if mutually agreed upon. "Native" means the precision of the original released checkpoint, [Amazon-FMR/Ergo](https://huggingface.co/Amazon-FMR/Ergo) (MXFP4 routed experts).
+
+InferenceX is an accelerator benchmark. Official submissions from both vLLM and SGLang are supported on this model, but vLLM and SGLang results on the same accelerator SKU are not shown side by side on the same dashboard.
+
+| Component | Rule |
+|---|---|
+| Linear ops (attention QKV/O projections, dense first-layer FFN) weights | Must match native (BF16) |
+| Shared expert weights | MXFP8 or BF16 (native BF16) |
+| Shared expert activations | MXFP8 or BF16 |
+| MoE weights | Must match native MXFP4 (official Amazon-FMR/Ergo checkpoint) |
+| MoE activations | MXFP8 or W4A8 allowed. W4A4 not allowed |
+| MoE EP dispatch | MX-style quantization allowed |
+| MoE EP combine | Native: BF16 input, FP32 accumulation |
+| Chip-to-chip reductions (AllReduce, ReduceScatter, MoE EP combine, etc.) | Native: BF16 input, FP32 accumulation |
+| KV cache (global-attention layers) | BF16 or FP8 |
+| KV cache (sliding-window layers) | BF16 only |
+| KV cache (all layers) | FP4 not allowed |
+| Attention query (Q) | BF16 only. FP8 query quantization is not allowed until the Amazon model team confirms whether production uses it |
+| Embedding | BF16 or FP32 (native FP32) |
+| LM head weights | Must match native (BF16) |
+| Router / gating weights | Must match native (BF16 gate, FP32 bias) |
+| Norms and residual scales | BF16 or FP32 (native FP32) |
+| Draft model (native DSpark) | Serve as it ships, per [Draft-model precision](../../CONTRIBUTING.md#draft-model-precision) ([Amazon-FMR/Ergo-dspark](https://huggingface.co/Amazon-FMR/Ergo-dspark), native BF16) |
+| Draft KV cache | Must follow the draft KV-cache dtype rule in [Draft-model precision](../../CONTRIBUTING.md#draft-model-precision) |
+
+- EPLB: none or dynamic, static EPLB not allowed.
+- W4A4 MoE is not allowed: Amazon reports quality degradation with FP4 activations on this model in production.
+- Sliding-window KV cache stays BF16 because Amazon runs sliding-window attention in BF16 in production.
+- FP8 query quantization is not allowed until the Amazon model team confirms whether they use it in production. This covers FlashInfer Q quantization, which vLLM disables with `attention-config` `"disable_flashinfer_q_quantization": true`, and prefill query quantization, so vLLM `attention-config` `"use_prefill_query_quantization": true` is not allowed.
+- Speculative decoding: every submission uses the native Ergo DSpark drafter.
+- Golden AL: SemiAnalysis collected the curve with the standard SPEED-Bench coding collector ([#5344](https://github.com/SemiAnalysisAI/InferenceX/pull/5344), [curve](../infx/golden_al_distribution/ergo-mxfp8__dspark__ergo-dspark__probabilistic-block.yaml)).
+- Any rule may be revisited with a passing hard SOTA evals result. Passing requires public reproduction scripts and full logs.
+
 ## Model support matrix
 
 | Model architecture class | Prefix | Date added | Active scenarios | Deprecated scenarios |
 |---|---|---|---|---|
+| Amazon Ergo | `ergo` | 2026-12-11 | Agentic coding (vLLM DSpark configs for B200, B300, H200 and two-node H100; golden AL curve `ergo-mxfp8__dspark__ergo-dspark__probabilistic-block.yaml`; [precision policy](#amazon-ergo-precision-policy)) | |
 | GLM-5.3-Flash | `glm5.3flash` | 2026-11-05 ([#4708](https://github.com/SemiAnalysisAI/InferenceX/pull/4708)) | Agentic coding (SGLang MTP; golden AL curve `glm-5.3-flash__mtp__native__default-default.yaml`) | |
 | Kimi-K3.1-Pro | `kimik3.1` | 2026-11-04 ([#4795](https://github.com/SemiAnalysisAI/InferenceX/pull/4795)) | Agentic coding (vLLM and SGLang DSpark; golden AL curve `kimi-k3.1-pro__dspark__kimi-k3.1-pro-dspark__probabilistic-block.yaml`; [week-1 precision policy](#kimi-k31-pro-week-1-precision-policy)) | |
 | MiniMax-M3.1-Flash | `minimaxm31flash` | 2026-10-23 | Agentic coding (vLLM DSpark; golden AL curve `minimax-m3.1-flash__dspark__native__probabilistic-block.yaml`) | |
@@ -175,7 +218,7 @@ Agreed by the vLLM and SGLang communities for week-1 official AgentX results. "N
 | GLM-5 / GLM-5.1 | `glm5`, `glm5.1` | 2026-03-06 ([#762](https://github.com/SemiAnalysisAI/InferenceX/pull/762)), with GLM-5.1 added 2026-04-21 ([#1098](https://github.com/SemiAnalysisAI/InferenceX/pull/1098)) | None (fully retired 2026-10-01, [#3638](https://github.com/SemiAnalysisAI/InferenceX/pull/3638)) | The earlier GLM-5 / GLM-5.1 recipes were retired 2026-07-18 ([#2276](https://github.com/SemiAnalysisAI/InferenceX/pull/2276)); the GLM-5.1 B200 TileRT 1k1k and 8k1k points (added 2026-08-09, [#2533](https://github.com/SemiAnalysisAI/InferenceX/pull/2533)) were retired 2026-10-01 ([#3638](https://github.com/SemiAnalysisAI/InferenceX/pull/3638)) |
 | MiniMax-M2.5/2.7 | `minimaxm2.5` | 2026-02-18 ([#755](https://github.com/SemiAnalysisAI/InferenceX/pull/755)) | None (retired 2026-06-20, [#1874](https://github.com/SemiAnalysisAI/InferenceX/pull/1874)) | Single-turn 1k1k, Single-turn 1k8k, Single-turn 8k1k |
 | Kimi-K2.5/2.6/2.7-Code | `kimik2.5` | 2026-02-17 ([#734](https://github.com/SemiAnalysisAI/InferenceX/pull/734)) | None (fully retired 2026-08-07, [#2527](https://github.com/SemiAnalysisAI/InferenceX/pull/2527)) | Single-turn 1k1k, Single-turn 1k8k, Agentic coding (removed 2026-08-04, [#2493](https://github.com/SemiAnalysisAI/InferenceX/pull/2493)), Single-turn 8k1k (removed 2026-08-07, [#2527](https://github.com/SemiAnalysisAI/InferenceX/pull/2527)) |
-| Qwen3.5-397B-A17B | `qwen3.5` | 2026-02-16 ([#704](https://github.com/SemiAnalysisAI/InferenceX/pull/704)) | Agentic coding, limited to fp8/fp4 | Single-turn 8k1k (removed 2026-11-02, [#4697](https://github.com/SemiAnalysisAI/InferenceX/pull/4697)); Single-turn 1k1k, Single-turn 1k8k, all bf16 recipes (removed 2026-08-04, [#2493](https://github.com/SemiAnalysisAI/InferenceX/pull/2493)) |
+| Qwen3.5-397B-A17B | `qwen3.5` | 2026-02-16 ([#704](https://github.com/SemiAnalysisAI/InferenceX/pull/704)) | None (retired 2026-12-01) | Agentic coding (removed 2026-12-01); Single-turn 8k1k (removed 2026-11-02, [#4697](https://github.com/SemiAnalysisAI/InferenceX/pull/4697)); Single-turn 1k1k, Single-turn 1k8k, all bf16 recipes (removed 2026-08-04, [#2493](https://github.com/SemiAnalysisAI/InferenceX/pull/2493)) |
 | gpt-oss-120b | `gptoss` | 2025-09-09 | None (retired 2026-07-06, [#2101](https://github.com/SemiAnalysisAI/InferenceX/pull/2101)) | Single-turn 1k1k, Single-turn 1k8k, Single-turn 8k1k |
 | DeepSeek-R1-0528 | `dsr1` | 2025-08-13 | Single-turn 8k1k | Single-turn 1k1k, Single-turn 1k8k |
 | Llama-3.1-70B-Instruct | `llama70b` | 2025-08-12 | None (retired 2025-10-29, [#149](https://github.com/SemiAnalysisAI/InferenceX/pull/149)) | Single-turn 1k1k, Single-turn 1k8k, Single-turn 8k1k [^1] |
@@ -188,6 +231,7 @@ Agreed by the vLLM and SGLang communities for week-1 official AgentX results. "N
 - "Retired" means the model no longer has any active scenario. Retired models' configs are deleted from the master configs; the former `configs/deprecated/` archive was removed in #3463, so past settings live in git history and `perf-changelog.yaml`.
 - MiniMax-M3 and DeepSeek-V4-Pro retirement does not affect MiniMax-M3.1-Flash or DeepSeek-V4.1-Flash. Their SPEED-Bench collectors, golden AL curves, and B300 checkpoint mappings remain available for acceptance-length research and historical result interpretation; CollectiveX's DeepSeek-V4-Pro communication shape is also independent of serving benchmark coverage.
 - Kimi-K3 retirement removes all serving benchmark configs. Its SPEED-Bench collectors, golden AL curves, B300 checkpoint mapping, and vendor-eval tooling remain available for research and historical result interpretation. OperatorX retains Kimi-K3 operator shapes, but no longer inherits their retired serving recipes. Those cases use the current hardware/backend default image without recipe-specific env or engine args. Removing the entries also changes the vLLM default images for other unmatched cases on MI355X and B300; [`operatorx/perf-changelog.yaml`](../../operatorx/perf-changelog.yaml) records the runtime changes.
+- Qwen3.5 retirement removes all serving benchmark configs and recipes. Its SPEED-Bench collector, golden AL curve, B300 checkpoint mappings, eval thresholds, and OperatorX shapes remain available for research and historical result interpretation.
 - Deprecating a precision (e.g. Qwen3.5 bf16) or one arm of an A/B pair (e.g. non-MTP) narrows a model's recipe coverage without retiring the model. The model stays listed as active as long as one scenario still runs.
 - Klaud Cold reads the Scenarios table and this page's Model support matrix when it freezes an image-refresh baseline. A published single-turn point is exempt from re-measurement only if the family no longer runs any point with its ISL/OSL; the only Scenarios row for that ISL/OSL starts with `Deprecated since YYYY-MM-DD ([#N](PR link))` or `**Deprecated for all models** since YYYY-MM-DD ([#N](PR link))`, dated after the baseline and linking a PR of this repository; and the model's row lists that scenario under deprecated and not under active scenarios. Removing only some topologies or concurrencies exempts nothing. Keep that wording, one row per ISL/OSL and per model, and one cell per column when editing these tables; see [Klaud Cold reporting instructions](../../.github/klaud-candidate-prompt.md).
 - `dsr1` began as the DeepSeek-V3 workflow templates in the initial repo import and was switched to DeepSeek-R1 benchmarking on 2025-08-13 (renamed `dsv3` → `dsr1` on 2025-08-20).

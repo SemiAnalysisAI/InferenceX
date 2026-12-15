@@ -178,8 +178,16 @@ override_tp8_c1:
       args:
         tensor-parallel-size: 8
         expert-parallel-size: 1
-        max-running-requests: 2
-        cuda-graph-max-bs-decode: 2
+        # The gfx950 monokernel serves verify steps of one or two running requests (4 or 8 rows).
+        # Its NextN draft's row-table Triton kernel (tl.arange) needs a power-of-two draft
+        # width, so MTP runs 3/1/4 here (5/1/6 fails to compile), and the monokernel
+        # accepts only the aiter/auto MoE runner.
+        enable-amd-monokernel: true
+        speculative-num-steps: 3
+        speculative-num-draft-tokens: 4
+        moe-runner-backend: auto
+        max-running-requests: 80
+        cuda-graph-max-bs-decode: 80
   benchmark:
     env:
       CONC: '1'
@@ -191,8 +199,16 @@ override_tp8_c2:
       args:
         tensor-parallel-size: 8
         expert-parallel-size: 1
-        max-running-requests: 4
-        cuda-graph-max-bs-decode: 4
+        # The gfx950 monokernel serves verify steps of one or two running requests (4 or 8 rows).
+        # Its NextN draft's row-table Triton kernel (tl.arange) needs a power-of-two draft
+        # width, so MTP runs 3/1/4 here (5/1/6 fails to compile), and the monokernel
+        # accepts only the aiter/auto MoE runner.
+        enable-amd-monokernel: true
+        speculative-num-steps: 3
+        speculative-num-draft-tokens: 4
+        moe-runner-backend: auto
+        max-running-requests: 80
+        cuda-graph-max-bs-decode: 80
   benchmark:
     env:
       CONC: '2'
@@ -204,8 +220,16 @@ override_tp8_c4:
       args:
         tensor-parallel-size: 8
         expert-parallel-size: 1
-        max-running-requests: 8
-        cuda-graph-max-bs-decode: 8
+        # The gfx950 monokernel serves verify steps of one or two running requests (4 or 8 rows).
+        # Its NextN draft's row-table Triton kernel (tl.arange) needs a power-of-two draft
+        # width, so MTP runs 3/1/4 here (5/1/6 fails to compile), and the monokernel
+        # accepts only the aiter/auto MoE runner.
+        enable-amd-monokernel: true
+        speculative-num-steps: 3
+        speculative-num-draft-tokens: 4
+        moe-runner-backend: auto
+        max-running-requests: 80
+        cuda-graph-max-bs-decode: 80
   benchmark:
     env:
       CONC: '4'

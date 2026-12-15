@@ -11,7 +11,7 @@ Arguments (`$ARGUMENTS`): `<engine> <target-tag> [filter]`
 - `target-tag`. For example, use `v0.22.0` for NVIDIA/CUDA. For SGLang, the NVIDIA and AMD tag
   strings usually differ (CUDA `…-cu130` vs ROCm `…-rocm720-mi35x-…`), so confirm
   the exact tag per image repo with the user before editing.
-- `filter` (optional). Restrict the scope to a model and/or SKU substring (e.g. `qwen3.5`,
+- `filter` (optional). Restrict the scope to a model and/or SKU substring (e.g. `glm5.2`,
   `b300`, `dsr1 mi355x`). If omitted, all matching recipes are in scope.
 
 ## Image repos by engine + vendor
