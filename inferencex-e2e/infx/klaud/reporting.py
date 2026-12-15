@@ -12,9 +12,11 @@ import re
 import zlib
 from typing import TYPE_CHECKING, Any
 
+from infx.bot_identity import is_bot
+
 from . import github
 from .github import VerificationError
-from .models import BOT, Contract, identity
+from .models import Contract, identity
 
 if TYPE_CHECKING:
     from infx.klaud.lifecycle import Session
@@ -41,7 +43,7 @@ def comments_path(pull: dict) -> str:
 
 def bot_comments(comments: list[dict], marker: str) -> list[dict]:
     """The bot's comments among ``comments`` whose body starts with ``marker``."""
-    return [c for c in comments if c["user"]["login"] == BOT and c["body"].startswith(marker)]
+    return [c for c in comments if is_bot(c["user"]) and c["body"].startswith(marker)]
 
 
 def newest_marked(comments: list[dict], marker: str) -> dict | None:
@@ -101,7 +103,7 @@ def reported_runs(session: Session, pull: dict) -> set[int]:
     return {
         int(match[1])
         for c in github.items(session.repository, comments_path(pull))
-        if c["user"]["login"] == BOT
+        if is_bot(c["user"])
         and (
             match := re.fullmatch(r"run-(\d+)-\d+", c["body"].split("\n", 1)[0].rpartition(":")[2])
         )
@@ -114,7 +116,7 @@ def attempt_comments(session: Session, pull: dict) -> list[dict]:
     return [
         c
         for c in github.items(session.repository, comments_path(pull))
-        if c["user"]["login"] == BOT
+        if is_bot(c["user"])
         and re.fullmatch(r"run-\d+-\d+", name := c["body"].split("\n", 1)[0].rpartition(":")[2])
         and c["body"].startswith(marker(session, name))
     ]

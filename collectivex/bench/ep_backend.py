@@ -396,7 +396,7 @@ class EPBackend(abc.ABC):
         ep_size = self.world_size
         global_tokens = tokens_per_rank * ep_size
         idx_g, w_g = routing.build_global_routing(
-            global_tokens, args.experts, args.topk, args.routing, args.seed
+            global_tokens, args.experts, args.topk, args.routing, args.seed, args.phase
         )
         idx_s, w_s = routing.rank_slice(idx_g, w_g, self.rank, tokens_per_rank)
         activations = routing.rank_activations(

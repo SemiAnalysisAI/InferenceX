@@ -24,6 +24,7 @@ from infx.klaud.models import (
     stamp,
     utc,
 )
+from infx.tests.klaud.actors import actor_user
 from infx.tests.klaud.test_klaud_github import (
     ended_session_sweep,
     family_configs,
@@ -50,7 +51,7 @@ def frozen_clock(monkeypatch):
 
 
 def workflow_run(run_id, event, title="Klaud Cold auto-sweep", actor="maintainer", hours=1):
-    return {"id": run_id, "event": event, "actor": {"login": actor}, "display_title": title,
+    return {"id": run_id, "event": event, "actor": actor_user(actor), "display_title": title,
             "created_at": ago(hours)}  # fmt: skip
 
 
@@ -112,7 +113,7 @@ def test_history_lists_only_auto_sweeps_and_klaud_resume_runs(monkeypatch):
         workflow_run(2, "schedule", title="Klaud Cold wake", hours=4),
         workflow_run(3, "workflow_dispatch", title="Klaud Cold wake", actor="github-actions[bot]"),
         workflow_run(4, "workflow_dispatch", title=f"Klaud Cold resume 1 {resumed} session 2",
-                     actor="Klaud-Cold", hours=2),
+                     actor="butter-robot-infx", hours=2),
         workflow_run(5, "workflow_dispatch", actor="maintainer", hours=3),
     ]  # fmt: skip
     artifacts = {1: [session(10, swept, 5)], 2: [session(20, woken, 4)],
@@ -189,7 +190,7 @@ def test_a_repeated_failure_holds_its_candidate_longer(monkeypatch, earlier, hou
         resume = f"Klaud Cold resume {plan} {candidate} session 2"
         runs.extend([workflow_run(plan, "schedule", hours=hours + 4),
                      workflow_run(plan + 1, "workflow_dispatch", title=resume,
-                                  actor="Klaud-Cold", hours=hours)])  # fmt: skip
+                                  actor="butter-robot-infx", hours=hours)])  # fmt: skip
         artifacts[plan] = [session(plan * 10, candidate, hours + 4)]
         artifacts[plan + 1] = [session(plan * 10 + 10, candidate, hours)]
         records[plan * 10], records[plan * 10 + 10] = None, record
@@ -735,7 +736,7 @@ def test_plan_holds_no_op_images_and_claimed_demand_and_orders_idle_clusters_fir
 def open_pull(number, finished):
     """A ready Klaud PR whose status label a maintainer removed, or a draft with a stale label."""
     return {"number": number, "title": f"Klaud PR {number}", "html_url": f"https://pr/{number}",
-            "user": {"login": "Klaud-Cold"}, "draft": not finished, "created_at": ago(1),
+            "user": actor_user(), "draft": not finished, "created_at": ago(1),
             "head": {"ref": f"klaud/auto-{number:016x}-{'0' * 16}", "sha": "a" * 40,
                      "repo": {"full_name": "example/project"}},
             "labels": [] if finished else [{"name": "klaud-finished"}]}  # fmt: skip

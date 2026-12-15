@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import importlib
 import os
+import subprocess
 import sys
+import tempfile
 import types
 import unittest
 from pathlib import Path
@@ -104,7 +106,7 @@ def _adapter(ue8m0=False):
 
 def _args(**updates):
     values = dict(
-        mode="normal", phase="decode", precision="bf16", experts=384, topk=6, hidden=7168,
+        mode="normal", phase="decode", precision="bf16", experts=896, topk=16, hidden=3584,
         scale_up_domain=8, scale_up_transport="nvlink", runner="h200-dgxc", tokens_ladder="",
     )
     values.update(updates)
@@ -165,7 +167,7 @@ class ElasticBufferContract(unittest.TestCase):
         backend = _built(module, world_size=16)
         # The model is called exactly as dispatch(num_sms=0) calls it, so the cached count is the
         # one the kernels run with, and dispatch and combine pass nothing of their own.
-        self.assertEqual(backend.buffer.sm_calls, [((384, 6), {})])
+        self.assertEqual(backend.buffer.sm_calls, [((896, 16), {})])
         backend.dispatch(_problem(3))
         problem = _problem(3)
         output = backend.combine(problem, types.SimpleNamespace(combine_input="staged", handle="h"))
@@ -184,7 +186,7 @@ class ElasticBufferContract(unittest.TestCase):
     def test_efa_supplies_the_rate_the_ibstat_probe_cannot_see(self):
         module = _adapter()
         backend = _built(module, world_size=16, env={"COLLX_RDMA_GBS": "100"})
-        self.assertEqual(backend.buffer.sm_calls, [((384, 6), {"rdma_gbs": 100.0})])
+        self.assertEqual(backend.buffer.sm_calls, [((896, 16), {"rdma_gbs": 100.0})])
         backend.dispatch(_problem(3))
         self.assertEqual(backend.buffer.dispatches[-1]["num_sms"], 64)
         self.assertEqual(backend.implementation_details()["sm_model_rdma_gbs"], 100.0)
@@ -215,12 +217,14 @@ class ElasticBufferContract(unittest.TestCase):
 
     def test_library_version_prefers_the_installed_wheel_then_the_module(self):
         module = _adapter()
-        backend = module.DeepEPV2Backend(_args(), 0, 8, 0, "cpu")
+        source = "https://github.com/deepseek-ai/DeepEP@" + "a" * 40
+        with mock.patch.dict(os.environ, {"COLLX_DEEPEP_SOURCE": source}):
+            backend = module.DeepEPV2Backend(_args(), 0, 8, 0, "cpu")
         with mock.patch.object(module.metadata, "version", return_value="2.1.0+local"):
-            self.assertEqual(backend.library_version.split("@")[0], "2.1.0+local")
+            self.assertEqual(backend.library_version, f"2.1.0+local@{'a' * 40}+ll-h3584-top16")
         with mock.patch.object(module.metadata, "version",
                                side_effect=module.metadata.PackageNotFoundError):
-            self.assertEqual(backend.library_version.split("@")[0], "2.1.0")
+            self.assertEqual(backend.library_version, f"2.1.0@{'a' * 40}+ll-h3584-top16")
 
 
 class LowLatencyContract(unittest.TestCase):
@@ -235,7 +239,7 @@ class LowLatencyContract(unittest.TestCase):
             with self.subTest(transport=transport):
                 backend = self._ll(scale_up_transport=transport)
                 init = backend.buffer.init
-                self.assertEqual(init["num_qps_per_rank"], 384 // 8)
+                self.assertEqual(init["num_qps_per_rank"], 112)
                 self.assertTrue(init["allow_nvlink_for_low_latency_mode"])
                 self.assertTrue(init["low_latency_mode"])
                 self.assertIs(init["allow_mnnvl"], mnnvl)
@@ -270,7 +274,7 @@ class LowLatencyContract(unittest.TestCase):
                 self.assertEqual(
                     backend.implementation_details()["fp8_scales"], "ue8m0-packed" if blackwell else "fp32")
                 # The wire still carries one FP32 scale per 128-value block either way.
-                self.assertEqual(backend.dispatch_scale_bytes_per_copy, 7168 // 128 * 4)
+                self.assertEqual(backend.dispatch_scale_bytes_per_copy, 112)
                 quantize = backend._fp8_codec[0].__name__ if blackwell else backend._fp8_codec[0]
                 self.assertEqual(quantize, "ue8m0_cast_to_fp8" if blackwell else "quantize")
 
@@ -407,6 +411,140 @@ class LowLatencyCapDecoupling(unittest.TestCase):
                 self.assertEqual(vendor_buffer.call_args.kwargs["num_rdma_bytes"], 4096)
             with self.assertRaisesRegex(RuntimeError, "exceeds"):
                 backend.create_buffer(types.SimpleNamespace(max_tokens_per_rank=129))
+
+
+def _v26_adapter():
+    """A fresh ep_deepep_v26 against a deep_ep that exposes only V2.6's EPBuffer."""
+    buffer = type("EPBuffer", (_ElasticBuffer,), {})
+    deep_ep = types.ModuleType("deep_ep")
+    deep_ep.EPBuffer, deep_ep.topk_idx_t, deep_ep.__version__ = buffer, "int64", "2.6.0"
+    with mock.patch.dict(sys.modules, {**_fakes.stub_torch(), "deep_ep": deep_ep}):
+        for name in ("ep_legacy_ll", "ep_deepep_v2", "ep_deepep_v26"):
+            sys.modules.pop(name, None)
+        return importlib.import_module("ep_deepep_v26"), sys.modules["ep_deepep_v2"]
+
+
+class DeepEPV26Contract(unittest.TestCase):
+    """deepep-v26 is V2's adapter on EPBuffer: its own series, normal only, no handle copy."""
+
+    def setUp(self):
+        env = mock.patch.dict(os.environ, {
+            "COLLX_DEEPEP_SOURCE": "https://github.com/deepseek-ai/DeepEP@" + "b" * 40,
+            "EP_JIT_CACHE_DIR": "/tmp/jit",
+        })
+        env.start()
+        self.addCleanup(env.stop)
+
+    def _backend(self, cls):
+        backend = cls(_args(), 0, 8, 0, "cpu")
+        backend.create_buffer(types.SimpleNamespace(max_tokens_per_rank=512))
+        return backend
+
+    def test_v26_runs_its_own_series_on_epbuffer(self):
+        module, base = _v26_adapter()
+        backend = self._backend(module.DeepEPV26Backend)
+        with mock.patch.object(base.metadata, "version", return_value="2.6.0"):
+            self.assertEqual(backend.library_version, f"2.6.0@{'b' * 40}")
+        self.assertEqual(backend.buffer.kwargs["hidden"], 3584)
+        self.assertEqual(backend.buffer.kwargs["num_topk"], 16)
+        self.assertEqual(backend.buffer.sm_calls, [((896, 16), {})])
+        self.assertEqual(backend.kernel_generation, "v26-ep-buffer-vllm-nosync")
+        backend._normal_dispatch(_problem(8))
+        dispatch = backend.buffer.dispatches[-1]
+        self.assertIs(dispatch["do_handle_copy"], False)  # V2.5+ asserts it off
+        self.assertIs(dispatch["do_cpu_sync"], False)
+
+    def test_v26_requires_its_source(self):
+        del os.environ["COLLX_DEEPEP_SOURCE"]
+        cls = _v26_adapter()[0].DeepEPV26Backend
+        with self.assertRaisesRegex(RuntimeError, "COLLX_DEEPEP_SOURCE"):
+            cls(_args(), 0, 8, 0, "cpu")
+
+    def test_v26_rejects_low_latency(self):
+        cls = _v26_adapter()[0].DeepEPV26Backend
+        with self.assertRaisesRegex(ValueError, "low-latency"):
+            cls(_args(mode="low-latency"), 0, 8, 0, "cpu")
+
+    def test_v26_has_no_relaxed_ordering_series(self):
+        cls = _v26_adapter()[0].DeepEPV26Backend
+        with mock.patch.dict(os.environ, {"EP_WIN_RELAXED_ORDERING": "1"}):
+            backend = cls(_args(), 0, 16, 0, "cpu")
+        self.assertEqual(backend.kernel_generation, "v26-ep-buffer-vllm-nosync")
+
+    def test_v2_fails_closed_on_a_v26_wheel(self):
+        v2 = _v26_adapter()[1].DeepEPV2Backend
+        with self.assertRaisesRegex(RuntimeError, "ElasticBuffer is absent"):
+            self._backend(v2)
+
+
+class DeepEPV26Preparation(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name).resolve()
+        self.venv = root / "venv"
+        self.site = self.venv / "lib/python3/site-packages"
+        self.image = root / "image"
+        self.site.mkdir(parents=True)
+        (self.venv / "bin").mkdir()
+        (self.venv / "bin/python").symlink_to(sys.executable)
+        self.install_nccl(self.image, "2.30.7")
+        (self.image / "deep_ep.py").write_text("class EPBuffer: pass")
+        (self.site / "deep_ep.py").write_text("class EPBuffer: pass")
+
+    def install_nccl(self, site: Path, version: str) -> None:
+        (site / "nvidia/nccl/lib").mkdir(parents=True)
+        (site / "nvidia/nccl/lib/libnccl.so.2").touch()
+        info = site / f"nvidia_nccl_cu13-{version}.dist-info"
+        info.mkdir()
+        (info / "METADATA").write_text(f"Name: nvidia-nccl-cu13\nVersion: {version}\n")
+        (info / "RECORD").write_text("nvidia/nccl/lib/libnccl.so.2,,\n")
+
+    def probe(self) -> subprocess.CompletedProcess[str]:
+        script = """
+            set -eo pipefail
+            source "$1/runtime/common.sh"
+            source "$1/runtime/prepare_backend.sh"
+            COLLX_DEEPEP_V26_NCCL_SPEC=nvidia-nccl-cu13==2.32.3
+            deepep_v26_activate_nccl "$VIRTUAL_ENV"
+            deepep_v26_probe
+            echo "$EP_NCCL_ROOT_DIR" "$LD_LIBRARY_PATH" "$LIBRARY_PATH"
+        """
+        return subprocess.run(
+            ["bash", "-c", script, "test", ROOT], capture_output=True, text=True,
+            env={**os.environ, "PYTHONOPTIMIZE": "1", "VIRTUAL_ENV": str(self.venv),
+                 "PYTHONPATH": str(self.image), "LD_LIBRARY_PATH": "/image", "LIBRARY_PATH": "/build"},
+        )
+
+    def test_venv_wins_over_image_for_imports_headers_and_linking(self) -> None:
+        self.install_nccl(self.site, "2.32.3")
+        result = self.probe()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        nccl = self.site / "nvidia/nccl"
+        self.assertEqual(result.stdout.strip(), f"{nccl} {nccl}/lib:/image {nccl}/lib:/build")
+
+    def test_image_nccl_cannot_supply_the_build_root(self) -> None:
+        result = self.probe()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("NCCL root outside the venv", result.stderr)
+
+    def test_newer_nccl_is_not_the_pinned_version(self) -> None:
+        self.install_nccl(self.site, "2.33.1")
+        result = self.probe()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("NCCL 2.33.1 installed, expected nvidia-nccl-cu13==2.32.3", result.stderr)
+
+    def test_wrong_api_and_image_wheel_fail_even_under_optimization(self) -> None:
+        self.install_nccl(self.site, "2.32.3")
+        module = self.site / "deep_ep.py"
+        module.write_text("class ElasticBuffer: pass")
+        result = self.probe()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("requires deep_ep.EPBuffer", result.stderr)
+        module.unlink()
+        result = self.probe()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("loaded outside the venv", result.stderr)
 
 
 if __name__ == "__main__":

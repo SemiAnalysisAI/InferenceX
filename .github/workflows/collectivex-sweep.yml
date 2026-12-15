@@ -16,7 +16,7 @@ on:
         description: EP backend (all = every backend the pool declares)
         type: choice
         default: all
-        options: [all, deepep-v2, mori, uccl-ep, nccl-ep, flashinfer-ep]
+        options: [all, deepep-v2, deepep-v26, mori, uccl-ep, nccl-ep, flashinfer-ep]
       ep_sizes:
         description: Comma-separated EP sizes, e.g. 8,16 (blank = all)
         type: string

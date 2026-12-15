@@ -15,6 +15,8 @@ import subprocess
 from datetime import datetime, timedelta
 from typing import NoReturn
 
+from infx.bot_identity import is_bot
+
 from . import github
 from .github import STATE_ERRORS, VerificationError
 from .lifecycle import (
@@ -25,7 +27,7 @@ from .lifecycle import (
     post_comment,
     terminal,
 )
-from .models import BOT, stamp, utc
+from .models import stamp, utc
 from .render import marked, park_text, resume_text, run_links
 from .reporting import comments_path, hidden, newest_marked
 
@@ -179,7 +181,7 @@ def unfinished_draft(session: Session, pull: dict | None) -> bool:
         and pull["state"] == "open"
         and pull["draft"]
         and not pull["merged_at"]
-        and pull["user"]["login"] == BOT
+        and is_bot(pull["user"])
         and (pull["head"]["repo"] or {}).get("full_name") == session.repository
     )
 
@@ -448,7 +450,7 @@ def granted(session: Session, pull: dict, number: int) -> bool:
     """Whether recovery granted this candidate's session ``number``."""
     marker = resume_marker(session.parent["id"], session.candidate.id, number)
     return any(
-        comment["user"]["login"] == BOT and comment["body"].startswith(marker)
+        is_bot(comment["user"]) and comment["body"].startswith(marker)
         for comment in github.items(session.repository, comments_path(pull))
     )
 
