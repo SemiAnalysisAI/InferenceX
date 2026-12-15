@@ -49,6 +49,11 @@ base:
         # compiled for gfx942. Use the portable Torch path, no fused top-k.
         SGLANG_DSA_FUSE_TOPK: 'false'
         SGLANG_OPT_USE_TOPK_V2: 'false'
+        # Unset, v1.0.0 runs unquantized all-reduce, the AITER CK block-FP8 GEMM
+        # and init-only speculative TP sync.
+        ROCM_QUICK_REDUCE_QUANTIZATION: INT8
+        SGLANG_AITER_GFX942_BLOCKSCALE_USE_CK: 'false'
+        SGLANG_SPEC_TP_SYNC: all
   benchmark:
     env:
       AIPERF_HTTP_TCP_USER_TIMEOUT: '900000'
