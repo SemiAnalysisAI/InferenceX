@@ -1,4 +1,5 @@
 import io
+import itertools
 import json
 import sys
 
@@ -174,6 +175,31 @@ def test_unknown_criteria_credit_nothing_without_raising(criteria):
     assert facts_for(entry, frozenset(criteria)) == {**BLANK_FACTS, "node-count": 1}
 
 
+def test_adding_a_criterion_never_withdraws_a_credited_fact_and_all_criteria_credit_everything():
+    universe = ("multi-node", "agentic", "eval-only", "fp4", "mtp", "sglang", "dsv4", "glm5.3")
+    entries = [
+        {**FULL_ENTRY, "framework": framework, "model-prefix": prefix, "precision": precision,
+         "eval-only": eval_only}
+        for framework, prefix, precision, eval_only in itertools.product(
+            ("sglang-disagg", "sglangx", "vllm"), ("dsv4", "dsv4-mini", "glm5.3flash"),
+            ("fp4", "fp4-mx"), (True, "true"),
+        )
+    ]
+    entries += [{"framework": "sglang", "model-prefix": "glm5.3"}]
+    subsets = [frozenset(c) for n in range(len(universe) + 1)
+               for c in itertools.combinations(universe, n)]
+    for entry in entries:
+        unscoped = facts_for(entry)
+        for criteria in subsets:
+            facts = facts_for(entry, criteria)
+            for extra in set(universe) - criteria:
+                wider = facts_for(entry, criteria | {extra})
+                assert all(wider[key] == value for key, value in facts.items()
+                           if value not in ("", False)), (entry, criteria, extra)
+        assert facts_for(entry, frozenset(universe) | {entry["framework"], entry["model-prefix"],
+                                                       entry.get("precision", "")}) == unscoped
+
+
 @pytest.mark.parametrize("node_count", [0, -1, 1.5, True, None, "2"])
 def test_node_count_must_be_a_positive_integer(node_count):
     with pytest.raises(ValueError, match="positive integer"):
@@ -196,6 +222,7 @@ def test_run_facts_report_patchwork_and_checklist(criteria, patchwork, checklist
     }
 
 
+@pytest.mark.repo_data
 def test_catalog_covers_the_master_configs():
     criteria = supported_criteria(repository_root())
 

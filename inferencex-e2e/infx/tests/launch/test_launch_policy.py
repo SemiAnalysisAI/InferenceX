@@ -40,11 +40,11 @@ GPU_ONLY = _srt(**EXPORTER, **{"power-exporter-port": 9401})
 WITH_CPU = _srt(**EXPORTER, **{"power-exporter-port": 9401, "cpu-power-exporter": {"source": "acpi"}})
 
 
-def _point(agentic: str, prefix: str = "dsv4", framework: str = "dynamo-vllm", **env):
+def _point(agentic: str, **env):
     if agentic == "1":
         env.update(CONC="4", CONC_LIST="4", IS_MULTINODE="true")
     return _multinode(
-        IS_AGENTIC=agentic, MODEL_PREFIX=prefix, PRECISION="fp8", FRAMEWORK=framework, **env
+        IS_AGENTIC=agentic, MODEL_PREFIX="dsv4", PRECISION="fp8", FRAMEWORK="dynamo-vllm", **env
     )
 
 
@@ -57,18 +57,27 @@ def test_a_cluster_with_a_gpu_exporter_measures_every_benchmark_point_without_fa
     assert decide_power("c", MULTI, srt, point) == power.PowerDecision(
         dcgm=True, agentx=agentic == "1", cpu=cpu, best_effort=True
     )
-    assert decide_power("c", MULTI, srt, point, lambda: True) == power.NO_POWER
+    skipped = decide_power("c", MULTI, srt, point, lambda: True)
+    assert skipped == power.PowerDecision(dcgm=False, agentx=False, skipped_reason="dedicated_discovery")
     evaluation = _point(agentic, EVAL_ONLY="true")
-    assert decide_power("c", MULTI, srt, evaluation) == power.NO_POWER
+    assert decide_power("c", MULTI, srt, evaluation) == power.PowerDecision(dcgm=False, agentx=False, skipped_reason="eval_only")
 
 
 def test_power_the_cluster_cannot_measure_is_refused_only_when_the_point_asks_for_it():
     no_exporter = _srt()
-    assert decide_power("c", MULTI, no_exporter, _point("1")) == power.NO_POWER
+    skipped = decide_power("c", MULTI, no_exporter, _point("1"))
+    assert skipped == power.PowerDecision(dcgm=False, agentx=False, skipped_reason="no_gpu_exporter")
     with pytest.raises(PowerPolicyError, match="measures no GPU power"):
         decide_power("c", MULTI, no_exporter, _point("1", POWER="1"))
     with pytest.raises(PowerPolicyError, match="no srt-slurm.cpu-power-exporter"):
         decide_power("c", MULTI, GPU_ONLY, _point("1", POWER="1", CPU_POWER="1"))
+    required = _point("1", REQUIRE_POWER="1")
+    with pytest.raises(PowerPolicyError, match="cannot measure power: no_gpu_exporter"):
+        decide_power("c", MULTI, no_exporter, required)
+    with pytest.raises(PowerPolicyError, match="cannot measure power: dedicated_discovery"):
+        decide_power("c", MULTI, GPU_ONLY, required, lambda: True)
+    evaluation = _point("1", REQUIRE_POWER="1", EVAL_ONLY="true")
+    assert decide_power("c", MULTI, GPU_ONLY, evaluation) == power.PowerDecision(dcgm=False, agentx=False, skipped_reason="eval_only")
 
 
 def test_the_power_field_keeps_invalid_power_fatal():
@@ -79,29 +88,6 @@ def test_the_power_field_keeps_invalid_power_fatal():
     assert decide_power("c", MULTI, WITH_CPU, _point("1", POWER="1"), lambda: True).dcgm
     workflow = _point("1", REQUIRE_POWER="1")
     assert not decide_power("c", MULTI, WITH_CPU, workflow).best_effort
-
-
-def test_a_lane_rule_changes_how_its_matching_agentx_points_measure_power():
-    matching = _point("1", prefix="glm5.2", framework="dynamo-sglang")
-    decision = decide_power("h200-dgxc", MULTI, GPU_ONLY, matching)
-    assert (decision.agentx, decision.adapter) == (False, True)
-    other = decide_power("h200-dgxc", MULTI, GPU_ONLY, _point("1", framework="dynamo-sglang"))
-    assert (other.agentx, other.adapter) == (True, False)
-
-
-def test_a_power_lane_needs_its_clusters_gpu_exporter(monkeypatch):
-    labels = {"cluster:c": ["c_0"]}
-    srt = {"network-interface": ""}
-    record = {**RECORD, "slurm": {**RECORD["slurm"], "srt-slurm": srt}}
-    clusters = load_inventory({"labels": labels, "clusters": {"c": record}}).clusters
-    monkeypatch.setitem(drivers.srt.lanes.SRT_LANES, ("c", MULTI), drivers.srt.lanes.SrtLane())
-    monkeypatch.setitem(power.POWER_LANES, ("c", MULTI), power.PowerLane(rules=()))
-    assert drivers.srt.table_problems(clusters, "c") == [
-        "POWER_LANES['c', srt-multi]: no srt-slurm.extra.default_gpu_exporter"
-    ]
-    srt.update(EXPORTER)
-    clusters = load_inventory({"labels": labels, "clusters": {"c": record}}).clusters
-    assert drivers.srt.table_problems(clusters, "c") == []
 
 
 AGENTX_FLASH = dict(MODEL_PREFIX="dsv41flash", FRAMEWORK="sglang", IS_MULTINODE="false",

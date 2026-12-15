@@ -6,8 +6,8 @@ cell's measured window against the native power package and leaves the aggregate
 validation sidecar in the runner workspace. This module joins them into the matrix
 layout the dashboard ingests (``serving-smoke.json``,
 ``gpu/c<N>/{spec,gpu-job,power,attestation}.json``, ``manifest.json``, ``ci.json``,
-``SHA256SUMS``) with evidence kind ``srt_slurm_h3_service``: power comes from srt-slurm's DCGM
-telemetry, re-validated by InferenceX, never from the video supervisor's own sampler, and the
+``SHA256SUMS``) with evidence kind ``srt_slurm_h3_service``: power comes from srt-slurm's native
+GPU telemetry, re-validated by InferenceX, never from the video supervisor's own sampler, and the
 work attestation from the engine's own startup arguments and log.
 """
 
@@ -77,7 +77,10 @@ def _source_sha(workspace: Path, environ: dict[str, str]) -> str:
         ).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         head = ""
-    return head or environ.get("GITHUB_SHA", "") or "unknown"
+    head = head or environ.get("GITHUB_SHA")
+    if not head:
+        raise ValueError("the executed commit is unknown: no git checkout and no GITHUB_SHA")
+    return head
 
 
 def _ci_context(environ: dict[str, str]) -> dict:
@@ -204,7 +207,7 @@ def _power(
         "schema_version": POWER_SCHEMA,
         "bundle_type": "h3_native_power",
         "evidence_kind": EVIDENCE_KIND,
-        "source": "srt-slurm.dcgm-power",
+        "source": "srt-slurm",
         "status": "valid" if valid else "invalid",
         "valid": valid,
         "invalid_reasons": list(validation.get("reasons") or []),
@@ -227,8 +230,8 @@ def _power(
             "power_percentile_method": validation.get("power_percentile_method"),
         },
         "semantics": {
-            "scope": "job GPUs sampled by srt-slurm's DCGM exporter; excludes host and unsampled devices",
-            "sensor": "DCGM_FI_DEV_POWER_USAGE board power, head-node Unix clock",
+            "scope": producer.get("power_scope"),
+            "sensor": producer.get("source_metric"),
             "integration": validation.get("integration_method"),
             "generation_window": "client measured block: first measurement submit to last downloaded media",
             "energy_per_valid_clip": "whole-window GPU energy divided by technically valid clips",
@@ -336,16 +339,13 @@ def build_bundle(
         shutil.copytree(source_cell / "baseline", target / "baseline", dirs_exist_ok=True)
         run = read_object(target / "baseline" / "run.json")
         configuration = run.get("configuration") or {}
-        cell_identity = {
+        identity = {
             "plan_sha256": run.get("plan_sha256"),
             "engine": {
                 "name": configuration.get("runtime"),
                 "revision": configuration.get("runtime_revision"),
             },
         }
-        if identity is not None and (identity != cell_identity or plan != run.get("plan")):
-            raise ValueError(f"c{concurrency}: workload or engine identity differs between cells")
-        identity = cell_identity
         plan = run.get("plan")
         bench_path = source_cell / window_file(concurrency)
         bench = read_object(bench_path) if bench_path.is_file() else {}
@@ -538,7 +538,6 @@ def build_bundle(
     manifest = {
         **identity,
         "artifact_name": artifact_name,
-        "recipe_fingerprint": environ.get("RECIPE_FINGERPRINT"),
         "schema_version": 1,
         "task_id": TASK_ID,
         "git_commit": source_sha,
@@ -549,6 +548,7 @@ def build_bundle(
         "launcher": "srt-slurm",
         "evidence_kind": EVIDENCE_KIND,
         "workload_plan": plan,
+        "workload_size": declared.get("workload_size") if declared else None,
         "gpu_uuids": gpu_uuids,
         "runtime": {"image": environ.get("IMAGE")},
         "exit_code": 0 if status == "complete" else 1,

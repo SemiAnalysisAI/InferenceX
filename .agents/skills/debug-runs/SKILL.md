@@ -51,7 +51,7 @@ A PR's sweep is kicked by labels. The `/sweep` comment trigger was removed, so a
 - **`full-sweep-fail-fast`** runs a canary first when a point qualifies: the lowest-concurrency non-eval single-node point, else a multi-node AgentX point. Sweeps with only multi-node fixed-sequence or eval points have none and fan out at once. If the canary fails, every other matrix is skipped. Each matrix bails on its first failure for faster feedback while debugging. It is the **strongly recommended default** and the label that `/nuke` attaches.
 - **`full-sweep-enabled`** has the same canary gate but no fail-fast, so every job runs to completion despite failures. Use it only when a flaky job killing its matrix's in-flight results is unacceptable.
 - **`non-canary-full-sweep-enabled`** has neither a canary nor fail-fast, so every job runs to completion despite failures. Use it only when canary gating is also unsuitable.
-- Modifiers need a primary label; alone they start no GPU sweep (`check-changelog` still runs). `all-evals` expands eval selection to every eligible config, keeps throughput, and stays reuse-eligible. `evals-only` suppresses throughput. `agentx-fast` uses one AgentX warmup request per lane and a 20-minute profile. Reuse is rejected while the PR carries `evals-only` or `agentx-fast`.
+- Modifiers need a primary label; alone they start no GPU sweep (`check-changelog` still runs). `all-evals` expands eval selection to every eligible config, keeps throughput, and stays reuse-eligible. `evals-only` suppresses throughput. `agentx-fast` uses one AgentX warmup request per lane and a 20-minute profile. `evals-last` starts eval jobs only after every throughput job finishes (same-repository sweeps only); without it they start alongside throughput. Reuse is rejected while the PR carries `evals-only` or `agentx-fast`.
 - No label trims concurrency. For a lowest-concurrency smoke, dispatch `e2e-tests.yml` (below) with `-f trim-conc=true`.
 - Adding or removing a primary or modifier label cancels the in-progress sweep, and a new one starts only while a primary label remains. To re-trigger a sweep without a new commit, remove and re-add the primary label.
 
@@ -90,11 +90,13 @@ record for every benchmark or eval job that wrote none (runner setup, checkout, 
 cancelled run keeps only the per-job artifacts. A failure's `error` names the first failing
 stage and type, marks likely infrastructure faults `retriable` (a hint, not a diagnosis),
 points `evidence` at the log to open first, and quotes that log's likeliest cause line and
-last lines in `detail`.
+last lines in `detail`. A measured job that left no power package keeps `outcome` `success`
+with `power_missing` set, and fails afterwards at the `Fail on a missing power package` step.
 
 ```bash
 gh run download "$RUN_ID" --repo SemiAnalysisAI/InferenceX -n job_events
 jq -r 'select(.outcome == "failure") | [.error.stage, .error.type, .result_filename, (.error.detail // "" | split("\n")[0])] | @tsv' events.jsonl
+jq -r 'select(.power_missing) | [.result_filename, .power_missing] | @tsv' events.jsonl
 gh run view "$RUN_ID" --repo SemiAnalysisAI/InferenceX --json jobs \
   --jq '.jobs[] | select(.conclusion=="failure") | "\(.databaseId)\t\(.name)"'
 gh run view "$RUN_ID" --repo SemiAnalysisAI/InferenceX --log-failed > /tmp/sweep_failed.txt

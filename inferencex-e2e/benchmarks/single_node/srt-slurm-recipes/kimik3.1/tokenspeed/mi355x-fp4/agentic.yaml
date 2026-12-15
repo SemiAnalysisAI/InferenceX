@@ -6,11 +6,11 @@ base:
       revision: d9e99b0792a5e93b78ea9bea62a68167e36ddd9e
     container: {}
     frameworks:
-      tokenspeed: 0.1.1.post20261119
-      tokenspeed-kernel: 0.1.5.post20261119
-      tokenspeed-kernel-amd: 0.1.4.post20261119
+      tokenspeed: 0.1.1.post20261202
+      tokenspeed-kernel: 0.1.5.post20261202
+      tokenspeed-kernel-amd: 0.1.4.post20261202
       tokenspeed-scheduler: 0.1.58
-      tokenspeed-engine: 0.1.1.post20261119
+      tokenspeed-engine: 0.1.1.post20261202
   resources:
     gpu_type: mi355x
     gpus_per_node: 8
@@ -39,11 +39,11 @@ base:
   engine: tokenspeed
   setup_script: tokenspeed-nightly-rocm.sh
   environment:
-    TOKENSPEED_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-nightly-v0.1.1.post20261119/tokenspeed-0.1.1.post20261119-py3-none-any.whl#sha256=a50cc6aca1e6dec22c14a914d9e593b5f6490b44ee26062f75718b6591dc69c4
-    TOKENSPEED_KERNEL_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-kernel-nightly-v0.1.5.post20261119-rocm72/tokenspeed_kernel-0.1.5.post20261119-cp312-cp312-manylinux_2_28_x86_64.whl#sha256=0d045c1bfeafa1e1118606a511cd7fb2195dbc693d335d93a0273678f5d36523
-    TOKENSPEED_KERNEL_AMD_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-kernel-amd-nightly-v0.1.4.post20261119/tokenspeed_kernel_amd-0.1.4.post20261119-py3-none-any.whl#sha256=cfb38b114f4a1ccb75e36f2dc0ae407c7be25844d21b4bd66754cb87eea83334
+    TOKENSPEED_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-nightly-v0.1.1.post20261202/tokenspeed-0.1.1.post20261202-py3-none-any.whl#sha256=e9fc6e03f30280f18d36d0cdc2604c6ccaaaa768edf03da602eae672c1530430
+    TOKENSPEED_KERNEL_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-kernel-nightly-v0.1.5.post20261202-rocm72/tokenspeed_kernel-0.1.5.post20261202-cp312-cp312-manylinux_2_28_x86_64.whl#sha256=6f4dd0d5906e70cee62474fddeb87cf8dab18dac9212237d0ccf0421e7755ca3
+    TOKENSPEED_KERNEL_AMD_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-kernel-amd-nightly-v0.1.4.post20261202/tokenspeed_kernel_amd-0.1.4.post20261202-py3-none-any.whl#sha256=c69791a7834fc53d40580c8999034564853c08b7949ca9d79f3f21706514d046
     TOKENSPEED_SCHEDULER_VERSION: 0.1.58
-    TOKENSPEED_ENGINE_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-engine-v0.1.1.post20261119/tokenspeed_engine-0.1.1.post20261119-cp312-abi3-manylinux_2_28_x86_64.whl#sha256=2034d53a09fd05667d297cf0f960c94383954087da9b2dd3976b2ae2c0d7e401
+    TOKENSPEED_ENGINE_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-engine-v0.1.1.post20261202/tokenspeed_engine-0.1.1.post20261202-cp312-abi3-manylinux_2_28_x86_64.whl#sha256=ba3dd99410b54afab7474da65484ae0ccbcbce15c22361e03c203cdec248df67
   roles:
     agg:
       nodes: 1

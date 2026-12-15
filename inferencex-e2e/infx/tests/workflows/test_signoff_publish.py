@@ -5,6 +5,7 @@ import subprocess
 from copy import deepcopy
 
 import pytest
+from hypothesis import given, strategies as st
 
 from infx import github
 from infx.workflows import signoff_publish
@@ -163,7 +164,7 @@ def test_edit_updates_only_the_verdict_for_that_signoff(publish):
         },
         {
             "id": 3,
-            "user": {"login": "Klaud-Cold"},
+            "user": {"login": "butter-robot-infx", "id": 256449835},
             "body": "<!-- codeowner-signoff-verify -->\nLegacy",
         },
     ]
@@ -173,6 +174,22 @@ def test_edit_updates_only_the_verdict_for_that_signoff(publish):
         marker() + "\n" + verdict() + f"\n\nAssessed commit: `{SHA}`.\n"
     )
     assert result["writes"] == [("PATCH", "repos/example/repo/issues/comments/1")]
+
+
+@pytest.mark.parametrize("login", ["butter-robot-infx", "renamed-robot"])
+def test_butter_verdict_is_updated_by_account_id(publish, login):
+    author = {"login": login, "id": 256449835}
+    result = publish(verdict(), [{"id": 1, "user": author, "body": marker() + "\nOld"}])
+    assert result["writes"] == [("PATCH", "repos/example/repo/issues/comments/1")]
+
+
+@pytest.mark.parametrize(
+    "author", [{"login": "butter-robot-infx"}, {"login": "butter-robot-infx", "id": 42}]
+)
+def test_butter_login_without_matching_id_is_not_trusted(publish, author):
+    comment = {"id": 1, "user": author, "body": marker() + "\nOld"}
+    result = publish(verdict(), [comment])
+    assert result["writes"] == [("POST", "repos/example/repo/issues/7/comments")]
 
 
 def test_missing_verdict_creates_one_without_touching_other_or_spoofed_comments(
@@ -301,12 +318,12 @@ def test_update_errors_other_than_missing_comment_propagate(publish):
         (verdict().replace("PASS — curve-a: 5/5.", "PASS — "), True),
     ],
 )
-def test_invalid_or_failed_verification_publishes_rejection(
+def test_invalid_or_failed_verification_publishes_verifier_failure(
     publish, content, succeeded
 ):
     result = publish(content, succeeded=succeeded)
     assert result["comments"][0]["body"] == (
-        marker() + "\n## ❌❌❌ **REJECTED** ❌❌❌\n\n"
+        marker() + "\n## **VERIFICATION FAILED**\n\n"
         "The verifier did not produce a valid verdict. Retry the sign-off verification.\n\n"
         f"Assessed commit: `{SHA}`.\n"
     )
@@ -422,3 +439,60 @@ def test_metrics_check_is_published_independently_of_architecture(
     assert body == marker() + "\n" + content + f"\n\nAssessed commit: `{SHA}`.\n"
     result = publish(content)
     assert result["comments"][0]["body"] == body
+
+
+@st.composite
+def passing_verdict_with_na_slips(draw):
+    statuses = {
+        check: draw(st.sampled_from(["PASS", "N/A"])) for check in signoff_publish.CHECKS
+    }
+    rows = []
+    for check, status in statuses.items():
+        emoji = "✅" if status == "PASS" or draw(st.booleans()) else "➖"  # noqa: RUF001
+        bullet = draw(st.sampled_from(["", "- ", "* "]))
+        rows.append(f"{bullet}{emoji} Check {check} (Requirement): {status} — Reason {check}.")
+    return statuses, PASS + "\n\n" + "\n".join(draw(st.permutations(rows)))
+
+
+@given(passing_verdict_with_na_slips())
+def test_na_rows_marked_with_the_pass_emoji_still_publish_as_passing(case):
+    statuses, content = case
+    assert signoff_publish.verdict_errors(content) == []
+    body, status = signoff_publish.verdict_body(content, SHA, KEY)
+    assert status == "success"
+    assert signoff_publish.parse_verdict(body.split("\n", 1)[1])[0] == statuses
+
+
+WARN_CHECKS = {4, 13, 14, 15, 16, 18}
+NO_FAIL_CHECKS = {4, 14, 15, 16}
+EMOJI = {"PASS": "✅", "N/A": "➖", "WARN": "⚠️", "FAIL": "❌"}  # noqa: RUF001
+
+
+@st.composite
+def allowed_verdicts(draw):
+    # The worst status any row may take, so passing, warning and failing verdicts are all common.
+    worst = draw(st.sampled_from(["PASS", "WARN", "FAIL"]))
+    statuses = {}
+    for check in signoff_publish.CHECKS:
+        options = ["PASS", "N/A"]
+        options += ["WARN"] if check in WARN_CHECKS and worst != "PASS" else []
+        options += ["FAIL"] if check not in NO_FAIL_CHECKS and worst == "FAIL" else []
+        statuses[check] = draw(st.sampled_from(options))
+    values = set(statuses.values())
+    header = REJECT if "FAIL" in values else WARN if "WARN" in values else PASS
+    rows = [
+        f"{EMOJI[status]} Check {check} (Requirement): {status} — Reason {check}."
+        for check, status in statuses.items()
+    ]
+    return statuses, header + "\n\n" + "\n".join(draw(st.permutations(rows)))
+
+
+@given(allowed_verdicts())
+def test_any_allowed_verdict_publishes_with_its_severity_and_only_its_own_notices(case):
+    statuses, content = case
+    body, status = signoff_publish.verdict_body(content, SHA, KEY)
+    values = set(statuses.values())
+    assert status == ("failure" if "FAIL" in values else "warning" if "WARN" in values else "success")
+    assert "did not produce a valid verdict" not in body
+    assert (signoff_publish.ESCALATION in body) == (statuses[14] == "WARN")
+    assert (signoff_publish.NVIDIA_OVERVIEW_WARNING in body) == (statuses[16] == "WARN")

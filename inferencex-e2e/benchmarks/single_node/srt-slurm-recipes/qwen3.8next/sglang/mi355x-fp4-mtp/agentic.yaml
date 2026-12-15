@@ -236,6 +236,8 @@ override_c48:
   benchmark:
     env: &hicache_client
       KV_OFFLOADING: dram
+      # One TP1 rank; the pool is hicache-size 298 GB.
+      KV_OFFLOAD_DRAM_SIZE: '298GB'
       CONC: '48'
 
 override_c80:

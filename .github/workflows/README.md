@@ -147,7 +147,7 @@ test-config --config-keys dsr1* --config-files configs/nvidia-master.yaml
 
 **Mix exact keys and patterns:**
 ```
-test-config --config-keys dsr1-fp4-b200-sglang qwen3.5* --config-files configs/nvidia-master.yaml
+test-config --config-keys dsr1-fp4-b200-sglang glm5.2* --config-files configs/nvidia-master.yaml
 ```
 
 **Override concurrency for targeted testing:**
@@ -177,7 +177,10 @@ All primary labels run the full selected concurrency matrix. Modifiers require
 a primary label: `all-evals` expands eligible evals while retaining throughput;
 `evals-only` suppresses throughput; `agentx-fast` uses one extra AgentX warmup
 request after mandatory primers and a 20-minute profile, leaving fixed-sequence
-and eval settings canonical. `all-evals`/`evals-only` reject changelog additions
+and eval settings canonical; `evals-last` holds the eval jobs until every
+throughput job has finished with any result, where by default they start
+alongside throughput. `evals-last` applies to same-repository sweeps only and
+its runs stay reusable. `all-evals`/`evals-only` reject changelog additions
 with `append-only: true` or `no-evals: true`. Do not reuse an `evals-only` or
 `agentx-fast` run. For lowest-concurrency smoke, dispatch `e2e-tests.yml` with
 `trim-conc: true`; no PR label trims concurrency.
@@ -213,7 +216,8 @@ its verdict; unknown provenance alone does not qualify. Actual patching still
 counts when configured through YAML or environment variables.
 
 The canary is the lowest-concurrency non-eval candidate among single-node
-fixed-sequence 1k/1k, 8k/1k, or AgentX entries, falling back to multi-node AgentX.
+fixed-sequence 1k/1k, 8k/1k, AgentX, or video entries (a video entry counts as
+concurrency 1), falling back to multi-node AgentX.
 It is removed from the remaining matrix. If none qualify, fan-out proceeds
 without a canary; otherwise all matrices require canary success. Fail-fast
 cancels siblings within each matrix family, not every independent family.
@@ -315,7 +319,9 @@ one was applied. A PR without a primary label can instead stage only the run
 pinned by its latest authorized `/use <run_id>`, after the same validation that
 acknowledges the request. It posts a staging comment, or a rejection comment
 when neither applies. Comments do not trigger or cancel GPU sweeps. Later commits
-skip a new sweep after changelog/matrix and source-run validation. Merge-time
+skip a new sweep after changelog/matrix and source-run validation. When the PR
+plans video rows, `video-reuse-check` also runs Merge Ingest's video validation of
+the pinned run against the PR merge ref. Merge-time
 validation remains authoritative; an acknowledgment cannot override expired or
 invalid artifacts. Reuse is rejected while the PR currently carries
 `evals-only` or `agentx-fast`, checked when `/use` is acknowledged and at merge
@@ -324,9 +330,18 @@ primary label starts a fresh sweep. Source-run label history is not inspected,
 so pin only runs produced without them. To force a fresh sweep after a reuse
 command, remove and re-add the primary sweep label.
 
+When staging fails, the staging comment gives the `/stage-results <run_id>` command
+that stages the run again and lists any names the app could not map.
+
 `uv run --extra workflows python -m infx.workflows.merge_with_reuse <pr-number>` is the supported merge path for reuse.
 It merges `main`, preserves changelog bytes, fixes an appended `XXX` PR link,
-pushes a synchronization commit, waits for checks, then merges.
+pushes a synchronization commit, waits for checks, then merges. It also reads staging:
+
+- A run whose staging listed unmapped names is refused until a later staging of it
+  succeeds. Other staging failures do not stop the merge.
+- Unless the run already staged cleanly, the helper waits for the staging its `/use`
+  starts, up to `STAGING_TIMEOUT_SECONDS` (default 600), and merges if none answers.
+- `--skip-staging-check` skips both.
 
 At merge, `merge-ingest.yml` ("Merge Ingest") publishes the reused sweep. It
 runs on pushes to `main` that change `inferencex-e2e/perf-changelog.yaml`. Its
@@ -354,7 +369,9 @@ The app downloads source artifacts, keeps the newest upload for each exact
 artifact name, and ingests them with changelog metadata from the merge run. The
 normal ingestion code skips failed benchmark rows. Benchmark rows and public
 links retain source-run provenance. Source coverage is authoritative, so later
-matrix/eval policy changes do not invalidate reuse.
+matrix/eval policy changes do not invalidate reuse. Video is the exception: Merge
+Ingest publishes only when the merge commit's video rows have the recipe
+fingerprints of the reused run's `video-sweep-manifest`.
 
 When the app's ingest finishes, on success or failure, it sends
 `ingest-results-completed` back with per-run counts (benchmark, eval, trace and
@@ -367,11 +384,20 @@ Reuse fails closed when authorized but ineligible or invalid. Pushes to `main`
 never run a sweep: `run-sweep.yml` is PR-only, and without reuse authorization
 the Merge Ingest run fails and nothing is benchmarked or ingested.
 
+## Stored Artifact Sanitization
+
+Benchmark, multi-node, SpeedBench AL, profile, CollectiveX and OperatorX jobs run
+`Redact stored artifacts` (`python -m infx.results.redact`) on the files they upload, right
+before the first upload. Profile traces are redacted before they are uploaded or pushed to the
+trace storage repository. The rules are the app's `log-redaction.ts`, and both repositories test
+them against the same vectors. The `h3-results` video bundle is not redacted, because its
+`SHA256SUMS` and evidence digests seal every file.
+
 ## Repository Scope
 
-Scheduled and run-completion jobs (Klaud, the runner offline digest,
-`close-inactive`, scheduled AL gate prompt warming, video quality scoring) and
-the pull request bots (Claude review, recipe reminder, infx diff comment,
+Scheduled and run-completion jobs (Klaud, `close-inactive`,
+scheduled AL gate prompt warming, video quality scoring) and
+the pull request bots (recipe reminder, infx diff comment,
 CODEOWNER sign-off verification) run only in `SemiAnalysisAI/InferenceX`.
 Sweeps, CI, staging, ingest, and manual dispatches run in any repository,
 configured by these repository variables:
@@ -379,7 +405,41 @@ configured by these repository variables:
 | Variable          | Default                                                       | Effect                                                                                                                                                                                                                                                         |
 | ----------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `APP_REPO`        | `SemiAnalysisAI/InferenceX-app`                               | App repository that `merge-ingest`, `recover-reused-ingest`, `operatorx-sweep`, and `stage-results` dispatch ingest, video, and staging events to, and the only source the ingest and staging callbacks accept. `FRONTEND_PAT` must be able to dispatch to it. |
-| `STAGING_APP_URL` | `https://inferencemax-app-git-staging-semianalysisai.vercel.app` | Origin of that app's staging site, without a trailing slash. Staged-run comments link to it, and the staging callback accepts chart links only on it. Set it to the app repository's own `STAGING_APP_URL`.                                                   |
+| `STAGING_APP_URL` | Required, no default                                          | Origin of that app's staging site, without a trailing slash. Staged-run comments link to it, and the staging callback accepts chart links only on it. Set it to the app repository's own `STAGING_APP_URL`; the callback fails while it is unset.               |
+| `COMPUTER_VERIFY_WEBHOOK_URL` | Unset, verification off                           | Webhook of the staged-run checker. After a run is staged successfully, the staging callback POSTs the PR, run, and staged chart links to it with the `PERPLEXITY_COMPUTER_VERIFY_WEBHOOK_TOKEN` secret in the `X-Pplx-Automation-Webhook-Token` header. The checker reviews the run and publishes its verdict through `staged-verdict.yml`; its checklist is kept with the checker, not in this repository. Once the POST is accepted, the callback adds a line to the staged comment saying the verification is running. A failed POST does not fail the callback. |
+
+## Staged verification publisher
+
+`staged-verdict.yml` accepts a finished Markdown verdict from the Butter worker through
+`workflow_dispatch` on `main`. The sender is restricted to `functionstackx`.
+Protect the `butter-perf` environment with a main-only deployment policy.
+The publish step checks both GitHub account ID `256449835` and login
+`butter-robot-infx` before posting with the `AGENT_PAT` repository
+secret, the same token the Klaud workflows use.
+The worker never receives the publishing credential.
+
+Pass six workflow inputs: `mode`, `pr`, `run`, `stage`, `workflow`, and `body`.
+The four IDs identify the PR, sweep, successful staging comment, and linked
+InferenceX-app staging run. The worker supplies the complete Markdown in
+`body`, including chart images, evidence links and the per-point table.
+The publisher sends it unchanged. Keep it below 65,000 UTF-8 bytes.
+
+The first line must start with `##` and contain `Staged run verification:`,
+or match the checker's one-line verification-skipped notice for this run.
+End with exactly `<!-- computer-verify run=N -->` on its own line, replacing
+`N` with the sweep run ID. Use `<!-- butter-perf-test run=N -->` for test mode.
+Do not include a trailing newline. Supply the inputs as JSON on standard input
+to `gh workflow run staged-verdict.yml --ref main --json`.
+
+`preview` verifies the report without publishing. `test` can post one separately
+marked comment for the approved PR #5553 staging only. `publish` requires
+`BUTTER_PERF_LIVE=true`. On a new staging or changed report, the publisher posts
+the new comment, verifies its author and body, then removes the previous
+verdict from that account with the same marker. Test and production markers are separate.
+When `COMPUTER_VERIFY_WEBHOOK_URL` is set, publishing also requires the repository
+variable `COMPUTER_VERIFY_DELEGATES_PUBLISH=true`. Set it only after the receiving
+checker dispatches this workflow instead of posting directly. Clear it before
+switching back to a direct publisher so the two cannot post duplicate verdicts.
 
 ## Validation Architecture
 

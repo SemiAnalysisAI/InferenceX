@@ -1,0 +1,288 @@
+{
+  "schema_version": 1,
+  "spec": "specs/wan22.yaml",
+  "set": "release-v1",
+  "release": {
+    "repository": "SemiAnalysisAI/InferenceX",
+    "tag": "wan22-release-v1-hopper-references"
+  },
+  "requirements_lock_sha256": "0e79ab689f0b5285b0cd2a5b4dbb26fce396eb8fdbf599046e5a479cca675988",
+  "hardware": [
+    "h100",
+    "h200"
+  ],
+  "model_id": "Wan-AI/Wan2.2-T2V-A14B-Diffusers",
+  "model_revision": "5be7df9619b54f4e2667b2755bc6a756675b5cd7",
+  "generation": {
+    "width": 832,
+    "height": 480,
+    "frame_count": 81,
+    "fps": 16,
+    "num_inference_steps": 40,
+    "guidance_scale": 4.0,
+    "guidance_scale_2": 3.0,
+    "boundary_ratio": 0.875,
+    "flow_shift": 12.0,
+    "negative_prompt": ""
+  },
+  "fairness": null,
+  "reference": {
+    "implementation": "official-diffusers-t2v",
+    "diffusers_revision": "d8c1b13c756df0059bcdb6e477a1eafcd502098d",
+    "rng_policy": "cuda_generator_float32",
+    "model_revision": "5be7df9619b54f4e2667b2755bc6a756675b5cd7",
+    "schedule": {
+      "sigma_points": 41,
+      "denoising_updates": 40,
+      "flow_shift": 12.0
+    },
+    "encoding": {
+      "video_codec": "libx264",
+      "preset": "ultrafast",
+      "crf": 18,
+      "pixel_format": "yuv420p"
+    }
+  },
+  "cases": [
+    {
+      "case_id": "drum-taps-s11",
+      "prompt": "A single continuous medium shot of a drummer tapping a snare drum three times in a rehearsal room. The drumsticks visibly contact the drumhead on each tap. The camera remains still. No subtitles or scene cuts.",
+      "seed": 11,
+      "requires_motion": true,
+      "requires_sound": false,
+      "asset": "drum-taps-s11.mp4",
+      "sha256": "2d8997261fb516fad6a90e9292f77eeb1836b4a553831c90c383306034c39643",
+      "bytes": 2293977,
+      "receipt_sha256": "5905015f527f78bfbb1dc3f4571aca4ae30e21fb54c3806f58eb6167b78effdd",
+      "plan_sha256": "d1f6d1d429e123c0b717f347510d4b72bb00b2d8fc839104ad6bef5033a52016"
+    },
+    {
+      "case_id": "drum-taps-s23",
+      "prompt": "A single continuous medium shot of a drummer tapping a snare drum three times in a rehearsal room. The drumsticks visibly contact the drumhead on each tap. The camera remains still. No subtitles or scene cuts.",
+      "seed": 23,
+      "requires_motion": true,
+      "requires_sound": false,
+      "asset": "drum-taps-s23.mp4",
+      "sha256": "b6e7f2630574291a188056fc3c02ffc746bc586e9c65651578e88ce7f5af62ae",
+      "bytes": 1638890,
+      "receipt_sha256": "42f9cdd4ccfd75b6cd42da64cb798374e1f1520cfb59e6424465de70746084e6",
+      "plan_sha256": "d1f6d1d429e123c0b717f347510d4b72bb00b2d8fc839104ad6bef5033a52016"
+    },
+    {
+      "case_id": "drum-taps-s37",
+      "prompt": "A single continuous medium shot of a drummer tapping a snare drum three times in a rehearsal room. The drumsticks visibly contact the drumhead on each tap. The camera remains still. No subtitles or scene cuts.",
+      "seed": 37,
+      "requires_motion": true,
+      "requires_sound": false,
+      "asset": "drum-taps-s37.mp4",
+      "sha256": "b0d4e546de0cfe28bab8af2b3fec922ef4a9db0ea921e348ee342c6e3d4fff58",
+      "bytes": 1756556,
+      "receipt_sha256": "045994c22ca53bfa83d4e5223397b8e107fdb84586172de1acab281a2267018f",
+      "plan_sha256": "d1f6d1d429e123c0b717f347510d4b72bb00b2d8fc839104ad6bef5033a52016"
+    },
+    {
+      "case_id": "drum-taps-s53",
+      "prompt": "A single continuous medium shot of a drummer tapping a snare drum three times in a rehearsal room. The drumsticks visibly contact the drumhead on each tap. The camera remains still. No subtitles or scene cuts.",
+      "seed": 53,
+      "requires_motion": true,
+      "requires_sound": false,
+      "asset": "drum-taps-s53.mp4",
+      "sha256": "db3462ff95e2d65fd95aa0346acbf79c526cb515ade346438a54f300867c1dae",
+      "bytes": 2356602,
+      "receipt_sha256": "40fbadbc36c3961e463372cf1aadb2c68d303d9533284c76c31158b73f79ab46",
+      "plan_sha256": "d1f6d1d429e123c0b717f347510d4b72bb00b2d8fc839104ad6bef5033a52016"
+    },
+    {
+      "case_id": "drum-taps-s111",
+      "prompt": "A single continuous medium shot of a drummer tapping a snare drum three times in a rehearsal room. The drumsticks visibly contact the drumhead on each tap. The camera remains still. No subtitles or scene cuts.",
+      "seed": 111,
+      "requires_motion": true,
+      "requires_sound": false,
+      "asset": "drum-taps-s111.mp4",
+      "sha256": "ea75ab55fe4475b34fd7252b2aa399b8e0282e680b6bb2a01522aab1126fd108",
+      "bytes": 1562576,
+      "receipt_sha256": "4c0471a5abeb5ef116801edc30bf93aaed1f387eef227dc4a2e69d0397928c88",
+      "plan_sha256": "d1f6d1d429e123c0b717f347510d4b72bb00b2d8fc839104ad6bef5033a52016"
+    },
+    {
+      "case_id": "pouring-water-s11",
+      "prompt": "A single continuous close-up of a hand steadily pouring water from a clear glass jug into an empty drinking glass on a wooden table. The water level visibly rises. Daylight, a still camera, no subtitles or scene cuts.",
+      "seed": 11,
+      "requires_motion": true,
+      "requires_sound": false,
+      "asset": "pouring-water-s11.mp4",
+      "sha256": "12457363165f91b3abc24e2ab91a91015a339205ba44265bfb2298589cff4d8b",
+      "bytes": 1789723,
+      "receipt_sha256": "e4b5929a2e3598aaa67c645fa5ab8818ae8cea89d0326826dbc6d31f8345a4da",
+      "plan_sha256": "d1f6d1d429e123c0b717f347510d4b72bb00b2d8fc839104ad6bef5033a52016"
+    },
+    {
+      "case_id": "pouring-water-s23",
+      "prompt": "A single continuous close-up of a hand steadily pouring water from a clear glass jug into an empty drinking glass on a wooden table. The water level visibly rises. Daylight, a still camera, no subtitles or scene cuts.",
+      "seed": 23,
+      "requires_motion": true,
+      "requires_sound": false,
+      "asset": "pouring-water-s23.mp4",
+      "sha256": "e8010fd87a219b37f6ff6a248d29ed4a1ee18e840a5f89572a81937bfa8536f2",
+      "bytes": 2194245,
+      "receipt_sha256": "b4ec884967f399bd56c6727974d6324fbddd51a25b5fd51b8ee948cad5349e8c",
+      "plan_sha256": "d1f6d1d429e123c0b717f347510d4b72bb00b2d8fc839104ad6bef5033a52016"
+    },
+    {
+      "case_id": "pouring-water-s37",
+      "prompt": "A single continuous close-up of a hand steadily pouring water from a clear glass jug into an empty drinking glass on a wooden table. The water level visibly rises. Daylight, a still camera, no subtitles or scene cuts.",
+      "seed": 37,
+      "requires_motion": true,
+      "requires_sound": false,
+      "asset": "pouring-water-s37.mp4",
+      "sha256": "0878586a9ba16a3a74b0f6cc9665e7cc07d4358f7b9cf3a53b3975aa92f73e2d",
+      "bytes": 1806083,
+      "receipt_sha256": "8a9bd0046e5c49ae275a998812be7f683d1a6595a9ad451d466587a853b5d849",
+      "plan_sha256": "d1f6d1d429e123c0b717f347510d4b72bb00b2d8fc839104ad6bef5033a52016"
+    },
+    {
+      "case_id": "pouring-water-s53",
+      "prompt": "A single continuous close-up of a hand steadily pouring water from a clear glass jug into an empty drinking glass on a wooden table. The water level visibly rises. Daylight, a still camera, no subtitles or scene cuts.",
+      "seed": 53,
+      "requires_motion": true,
+      "requires_sound": false,
+      "asset": "pouring-water-s53.mp4",
+      "sha256": "eff4d03bf8cedbbf15fdada316c08cafd8523403b3c1055a5b046245ff43b91a",
+      "bytes": 1643574,
+      "receipt_sha256": "5905015f527f78bfbb1dc3f4571aca4ae30e21fb54c3806f58eb6167b78effdd",
+      "plan_sha256": "d1f6d1d429e123c0b717f347510d4b72bb00b2d8fc839104ad6bef5033a52016"
+    },
+    {
+      "case_id": "pouring-water-s111",
+      "prompt": "A single continuous close-up of a hand steadily pouring water from a clear glass jug into an empty drinking glass on a wooden table. The water level visibly rises. Daylight, a still camera, no subtitles or scene cuts.",
+      "seed": 111,
+      "requires_motion": true,
+      "requires_sound": false,
+      "asset": "pouring-water-s111.mp4",
+      "sha256": "9feda141798d73cf93dfc0b005d1d58958aa9c8f1d01601b6586e0f36807dfcb",
+      "bytes": 1725548,
+      "receipt_sha256": "42f9cdd4ccfd75b6cd42da64cb798374e1f1520cfb59e6424465de70746084e6",
+      "plan_sha256": "d1f6d1d429e123c0b717f347510d4b72bb00b2d8fc839104ad6bef5033a52016"
+    },
+    {
+      "case_id": "bicycle-pass-s11",
+      "prompt": "A single continuous wide shot of a cyclist riding from the left side of the frame to the right along a park path. The moving wheels remain visible. The camera stays still. No subtitles or scene cuts.",
+      "seed": 11,
+      "requires_motion": true,
+      "requires_sound": false,
+      "asset": "bicycle-pass-s11.mp4",
+      "sha256": "ef93d2c073af2d69c12207b4ca2099f7161434062b12c1946708b4b10d1bcbe2",
+      "bytes": 2123123,
+      "receipt_sha256": "045994c22ca53bfa83d4e5223397b8e107fdb84586172de1acab281a2267018f",
+      "plan_sha256": "d1f6d1d429e123c0b717f347510d4b72bb00b2d8fc839104ad6bef5033a52016"
+    },
+    {
+      "case_id": "bicycle-pass-s23",
+      "prompt": "A single continuous wide shot of a cyclist riding from the left side of the frame to the right along a park path. The moving wheels remain visible. The camera stays still. No subtitles or scene cuts.",
+      "seed": 23,
+      "requires_motion": true,
+      "requires_sound": false,
+      "asset": "bicycle-pass-s23.mp4",
+      "sha256": "49a024c0ea12fd4ade348b779d7ba91e6d4ab955af56f7c2d7018b48f08a1e85",
+      "bytes": 4174145,
+      "receipt_sha256": "40fbadbc36c3961e463372cf1aadb2c68d303d9533284c76c31158b73f79ab46",
+      "plan_sha256": "d1f6d1d429e123c0b717f347510d4b72bb00b2d8fc839104ad6bef5033a52016"
+    },
+    {
+      "case_id": "bicycle-pass-s37",
+      "prompt": "A single continuous wide shot of a cyclist riding from the left side of the frame to the right along a park path. The moving wheels remain visible. The camera stays still. No subtitles or scene cuts.",
+      "seed": 37,
+      "requires_motion": true,
+      "requires_sound": false,
+      "asset": "bicycle-pass-s37.mp4",
+      "sha256": "aaa951d75a6d3e5b1c3dd2af04db28365c2a51e898d8292a6ae4bb703aa93feb",
+      "bytes": 3725222,
+      "receipt_sha256": "4c0471a5abeb5ef116801edc30bf93aaed1f387eef227dc4a2e69d0397928c88",
+      "plan_sha256": "d1f6d1d429e123c0b717f347510d4b72bb00b2d8fc839104ad6bef5033a52016"
+    },
+    {
+      "case_id": "bicycle-pass-s53",
+      "prompt": "A single continuous wide shot of a cyclist riding from the left side of the frame to the right along a park path. The moving wheels remain visible. The camera stays still. No subtitles or scene cuts.",
+      "seed": 53,
+      "requires_motion": true,
+      "requires_sound": false,
+      "asset": "bicycle-pass-s53.mp4",
+      "sha256": "9377f759d35a213618b77b7c365a839679c8ba8aa7ce8dcb7ab6ba23404e3ffa",
+      "bytes": 3812478,
+      "receipt_sha256": "e4b5929a2e3598aaa67c645fa5ab8818ae8cea89d0326826dbc6d31f8345a4da",
+      "plan_sha256": "d1f6d1d429e123c0b717f347510d4b72bb00b2d8fc839104ad6bef5033a52016"
+    },
+    {
+      "case_id": "bicycle-pass-s111",
+      "prompt": "A single continuous wide shot of a cyclist riding from the left side of the frame to the right along a park path. The moving wheels remain visible. The camera stays still. No subtitles or scene cuts.",
+      "seed": 111,
+      "requires_motion": true,
+      "requires_sound": false,
+      "asset": "bicycle-pass-s111.mp4",
+      "sha256": "098961025d333e7c8d1c82b33395a65d7599455d83da44ebf6cb33db1dd36631",
+      "bytes": 2079362,
+      "receipt_sha256": "b4ec884967f399bd56c6727974d6324fbddd51a25b5fd51b8ee948cad5349e8c",
+      "plan_sha256": "d1f6d1d429e123c0b717f347510d4b72bb00b2d8fc839104ad6bef5033a52016"
+    },
+    {
+      "case_id": "footsteps-s11",
+      "prompt": "A single continuous low-angle shot of a person in ordinary shoes walking across a wooden floor from left to right. Each step visibly lands on the floor. The camera stays still. No subtitles or scene cuts.",
+      "seed": 11,
+      "requires_motion": true,
+      "requires_sound": false,
+      "asset": "footsteps-s11.mp4",
+      "sha256": "f8de15f0be825412fd409d0dd4ca3a43c57ef3ef3417bf6e9fb71325c1038918",
+      "bytes": 1198531,
+      "receipt_sha256": "8a9bd0046e5c49ae275a998812be7f683d1a6595a9ad451d466587a853b5d849",
+      "plan_sha256": "d1f6d1d429e123c0b717f347510d4b72bb00b2d8fc839104ad6bef5033a52016"
+    },
+    {
+      "case_id": "footsteps-s23",
+      "prompt": "A single continuous low-angle shot of a person in ordinary shoes walking across a wooden floor from left to right. Each step visibly lands on the floor. The camera stays still. No subtitles or scene cuts.",
+      "seed": 23,
+      "requires_motion": true,
+      "requires_sound": false,
+      "asset": "footsteps-s23.mp4",
+      "sha256": "556743c54f50c8c615b75234e805490ba304f7aca23dc0185eea340dfa1286ff",
+      "bytes": 1203746,
+      "receipt_sha256": "8a9bd0046e5c49ae275a998812be7f683d1a6595a9ad451d466587a853b5d849",
+      "plan_sha256": "d1f6d1d429e123c0b717f347510d4b72bb00b2d8fc839104ad6bef5033a52016"
+    },
+    {
+      "case_id": "footsteps-s37",
+      "prompt": "A single continuous low-angle shot of a person in ordinary shoes walking across a wooden floor from left to right. Each step visibly lands on the floor. The camera stays still. No subtitles or scene cuts.",
+      "seed": 37,
+      "requires_motion": true,
+      "requires_sound": false,
+      "asset": "footsteps-s37.mp4",
+      "sha256": "30fcbd9068e83fce0887fd1e7696058c71a251881bb84c998026212a2d003691",
+      "bytes": 1296897,
+      "receipt_sha256": "5905015f527f78bfbb1dc3f4571aca4ae30e21fb54c3806f58eb6167b78effdd",
+      "plan_sha256": "d1f6d1d429e123c0b717f347510d4b72bb00b2d8fc839104ad6bef5033a52016"
+    },
+    {
+      "case_id": "footsteps-s53",
+      "prompt": "A single continuous low-angle shot of a person in ordinary shoes walking across a wooden floor from left to right. Each step visibly lands on the floor. The camera stays still. No subtitles or scene cuts.",
+      "seed": 53,
+      "requires_motion": true,
+      "requires_sound": false,
+      "asset": "footsteps-s53.mp4",
+      "sha256": "9dcf1b83fca0fddab75547d845c3b90f7270dd1906f9d30cdc35fa6a2e231c4c",
+      "bytes": 1361908,
+      "receipt_sha256": "42f9cdd4ccfd75b6cd42da64cb798374e1f1520cfb59e6424465de70746084e6",
+      "plan_sha256": "d1f6d1d429e123c0b717f347510d4b72bb00b2d8fc839104ad6bef5033a52016"
+    },
+    {
+      "case_id": "footsteps-s111",
+      "prompt": "A single continuous low-angle shot of a person in ordinary shoes walking across a wooden floor from left to right. Each step visibly lands on the floor. The camera stays still. No subtitles or scene cuts.",
+      "seed": 111,
+      "requires_motion": true,
+      "requires_sound": false,
+      "asset": "footsteps-s111.mp4",
+      "sha256": "58467f1db98d27e3598dd718fb5075af229c3dab025456c260264917908a932e",
+      "bytes": 1045126,
+      "receipt_sha256": "045994c22ca53bfa83d4e5223397b8e107fdb84586172de1acab281a2267018f",
+      "plan_sha256": "d1f6d1d429e123c0b717f347510d4b72bb00b2d8fc839104ad6bef5033a52016"
+    }
+  ]
+}
