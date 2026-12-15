@@ -14589,4 +14589,4 @@
   description:
     - "Add three agg points on the unchanged image: TP4/EP1 concurrency 10 and 34, and TP8/EP2 concurrency 12."
     - "Existing points are unchanged."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5661
