@@ -22,16 +22,20 @@ def percentile(data: list[float], p: float) -> float:
     return sorted_data[f] + (k - f) * (sorted_data[c] - sorted_data[f])
 
 
-def stats_for(prefix: str, values: list[float]) -> dict[str, float]:
-    """Return mean, p50, p75, p90, p95 and std of ``values`` keyed with ``prefix``, or {} when empty."""
+def stats_for(prefix: str, values: list[float] | list[int]) -> dict[str, float]:
+    """Return mean, p50, p75, p90, p95 and std of ``values`` keyed with ``prefix``, or {} when empty.
+
+    Percentiles are taken over the values as floats.
+    """
     if not values:
         return {}
+    as_floats = [float(value) for value in values]
     return {
         f"mean_{prefix}": statistics.mean(values),
-        f"p50_{prefix}": percentile(values, 50),
-        f"p75_{prefix}": percentile(values, 75),
-        f"p90_{prefix}": percentile(values, 90),
-        f"p95_{prefix}": percentile(values, 95),
+        f"p50_{prefix}": percentile(as_floats, 50),
+        f"p75_{prefix}": percentile(as_floats, 75),
+        f"p90_{prefix}": percentile(as_floats, 90),
+        f"p95_{prefix}": percentile(as_floats, 95),
         f"std_{prefix}": statistics.pstdev(values) if len(values) > 1 else 0.0,
     }
 
@@ -165,15 +169,33 @@ def sum_stat(
     return sum(statistics.mean(values) for values in engines.values()) if engines else None
 
 
-def gauge_stat(
+def first_counter_total(
     metrics: dict[str, dict[str, Any]],
-    metric_names: str | list[str],
-    *,
-    preferred_keys: tuple[str, ...] = ("max", "avg", "total"),
-    combine: str = "max",
+    metric_names: list[str],
     series_filter: Callable[[dict[str, Any]], bool] | None = None,
 ) -> float | None:
-    """Combine the preferred stat of matching series by max, avg or sum per ``combine``, or None."""
+    """Return the first non-None counter total among ``metric_names`` in ``metrics``."""
+    for metric_name in metric_names:
+        value = sum_stat(metrics, metric_name, series_filter=series_filter)
+        if value is not None:
+            return value
+    return None
+
+
+def counter_int(value: float | None) -> int | None:
+    """Round a counter ``value`` to an int, keeping None."""
+    if value is None:
+        return None
+    return round(value)
+
+
+def _series_values(
+    metrics: dict[str, dict[str, Any]],
+    metric_names: str | list[str],
+    preferred_keys: tuple[str, ...],
+    series_filter: Callable[[dict[str, Any]], bool] | None,
+) -> list[float]:
+    """Return the preferred stat of every kept series of ``metric_names`` that has one."""
     values: list[float] = []
     for series in metric_series(metrics, metric_names):
         if series_filter is not None and not series_filter(series):
@@ -181,13 +203,28 @@ def gauge_stat(
         value = series_stat(series, preferred_keys)
         if value is not None:
             values.append(value)
-    if not values:
-        return None
-    if combine == "avg":
-        return statistics.mean(values)
-    if combine == "sum":
-        return sum(values)
-    return max(values)
+    return values
+
+
+def gauge_stat(
+    metrics: dict[str, dict[str, Any]],
+    metric_names: str | list[str],
+    *,
+    series_filter: Callable[[dict[str, Any]], bool] | None = None,
+) -> float | None:
+    """Return the largest max (else avg, else total) of matching gauge series, or None."""
+    values = _series_values(metrics, metric_names, ("max", "avg", "total"), series_filter)
+    return max(values) if values else None
+
+
+def average_rate(
+    metrics: dict[str, dict[str, Any]],
+    metric_names: str | list[str],
+    series_filter: Callable[[dict[str, Any]], bool] | None = None,
+) -> float | None:
+    """Return the average of a hit-rate gauge's series as a 0..1 fraction, or None."""
+    values = _series_values(metrics, metric_names, ("avg", "max", "total"), series_filter)
+    return normalize_fraction(statistics.mean(values)) if values else None
 
 
 def label_value(series: dict[str, Any], key: str) -> str | None:
@@ -199,11 +236,6 @@ def label_value(series: dict[str, Any], key: str) -> str | None:
     if value is None:
         return None
     return str(value)
-
-
-def label_equals(key: str, value: str) -> Callable[[dict[str, Any]], bool]:
-    """Return a series filter that keeps series whose label ``key`` equals ``value``."""
-    return lambda series: label_value(series, key) == value
 
 
 def sum_by_label(
