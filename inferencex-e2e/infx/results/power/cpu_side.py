@@ -22,7 +22,6 @@ leg; the caller decides whether an invalid leg fails the job.
 from __future__ import annotations
 
 import csv
-import itertools
 import math
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -32,9 +31,9 @@ from typing import Any, NamedTuple
 from .common import (
     MAX_SAMPLE_GAP_SECONDS,
     _append_reason,
-    _bracketing_sequence,
     _integrate_device,
     audit_metrics,
+    max_sample_gap,
 )
 
 CPU_DIRNAME = "cpu"
@@ -236,14 +235,6 @@ def _socket_series(rows: Iterable[CpuSampleRow]) -> tuple[SocketSeries, set[str]
     return series, sources, duplicate
 
 
-def _max_sample_gap(samples: list[tuple[float, float]], start: float, end: float) -> float | None:
-    """The widest gap between the samples bracketing ``[start, end]``; None when not bracketed."""
-    sequence = _bracketing_sequence(tuple(t for t, _ in samples), start, end)
-    if sequence is None:
-        return None
-    return max((later - earlier for earlier, later in itertools.pairwise(sequence)), default=0.0)
-
-
 def validate_cpu_leg(
     cpu_dir: Path,
     *,
@@ -298,7 +289,7 @@ def validate_cpu_leg(
         for family in families:
             samples = sorted(by_family[family].items())
             label = f"{host}/socket{socket}/{family}"
-            gap = _max_sample_gap(samples, start, end)
+            gap = max_sample_gap([timestamp for timestamp, _ in samples], start, end)
             if gap is not None:
                 audit.per_series_max_sample_gap_s[label] = gap
             if gap is None or gap > MAX_SAMPLE_GAP_SECONDS:

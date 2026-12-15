@@ -26,7 +26,11 @@ from typing import Any
 
 import yaml
 
+from infx import yamlio
 from infx.config import MASTER_CONFIGS, repository_root
+from infx.core.cluster import CLUSTER_LABEL_PREFIX
+from infx.core.identity import row_concs
+from infx.core.scenario import is_multinode
 from infx.klaud.api import ReadError, fetch
 from infx.matrix.revision import Revision, snapshot
 from infx.results.published_metrics import (
@@ -41,13 +45,13 @@ from infx.results.published_metrics import (
     plotted,
     published,
 )
-from infx.srt_slurm.generate import bound_variant, point_environment
+from infx.srt_slurm import BIND_ERRORS
+from infx.srt_slurm.bind import bound_variant, point_environment
 from infx.srt_slurm.variants import expand_variants
 
 INFERENCEX = "SemiAnalysisAI/InferenceX"
 RUN_URL = re.compile(r"https://github\.com/([\w.-]+/[\w.-]+)/actions/runs/(\d+)")
 PULL_URL = re.compile(r"/pull/(\d+)")
-BIND_ERRORS = (OSError, KeyError, TypeError, ValueError, yaml.YAMLError)
 IDENTITY = ("id", "model", "hardware", "framework", "precision", "conc", "benchmark_type")
 
 
@@ -77,7 +81,7 @@ def model_key(configs: list[Path], hf_model: str) -> str | None:
     keys = {
         str(config.get("model-prefix"))
         for path in configs
-        for config in (yaml.safe_load(path.read_text()) or {}).values()
+        for config in (yamlio.safe_load(path.read_text()) or {}).values()
         if isinstance(config, dict) and str(config.get("model")).casefold() == hf_model.casefold()
     }
     return keys.pop() if len(keys) == 1 else None
@@ -168,7 +172,7 @@ def points(
     configs = [
         (key, config)
         for path in revision.master_configs
-        for key, config in (yaml.safe_load(Path(path).read_text()) or {}).items()
+        for key, config in (yamlio.safe_load(Path(path).read_text()) or {}).items()
         if isinstance(config, dict)
         and config.get("model-prefix") in models
         and str(config.get("precision")).lower() == precision
@@ -177,11 +181,7 @@ def points(
         key for key, _ in configs
     ]
     rows = revision.generate(keys, []) if keys else []
-    return [
-        {**row, "conc": conc}
-        for row in rows
-        for conc in (row["conc"] if isinstance(row["conc"], list) else [row["conc"]])
-    ]
+    return [{**row, "conc": conc} for row in rows for conc in row_concs(row)]
 
 
 def bind(rows: list[dict], matrix: list[dict]) -> tuple[list[tuple[dict, list[str]]], dict]:
@@ -214,11 +214,11 @@ def variant(revision: Revision, point: dict) -> dict[str, Any]:
     srtctl expands it. Raise one of BIND_ERRORS when the point has no bindable recipe."""
     if not point.get("srt-recipe"):
         raise ValueError("the point has no srt recipe")
-    run = {**point, "conc": [point["conc"]]} if "prefill" in point else point
+    run = {**point, "conc": [point["conc"]]} if is_multinode(point) else point
     selector, _ = bound_variant(run, point_environment(run), revision.root, expand=expand_variants)
     path = point["srt-recipe"].partition(":")[0]
     text = (revision.root / path).read_text()
-    expanded = expand_variants(yaml.safe_load(text), selector)
+    expanded = expand_variants(yamlio.safe_load(text), selector)
     if len(expanded) != 1:
         raise ValueError(f"{path}:{selector} expands to {len(expanded)} variants, not one")
     return {"path": path, "selector": selector, "text": text, "recipe": expanded[0][1]}
@@ -262,7 +262,7 @@ def evaluated(rows: list[dict], target: Mapping[str, Any], precision: str) -> li
 
 def runs_on(point: Mapping[str, Any], hardware: str) -> bool:
     """Whether a matrix point's runner (``cluster:gb300-nv``) is named for ``hardware``."""
-    runner = str(point.get("runner")).removeprefix("cluster:").lower()
+    runner = str(point.get("runner")).removeprefix(CLUSTER_LABEL_PREFIX).lower()
     return runner == hardware or runner.startswith(hardware + "-")
 
 
@@ -344,8 +344,44 @@ def bind_commits(
     return variants, unbound, found_hints
 
 
-def main(argv: list[str] | None = None) -> int:
-    """Write the snapshot named on the command line and return the exit status."""
+def coverage_warnings(rows: list[dict], prices: Mapping[str, Any]) -> list[str]:
+    """Why some of ``rows`` will have no tok/$ or no frontier mark."""
+    warnings = []
+    if unpriced := sorted(
+        {row["hardware"] for row in rows if not (prices.get(row["hardware"]) or {}).get(PRICE_KEY)}
+    ):
+        warnings.append(
+            f"/api/v1/views/options has no costPerHour.{PRICE_KEY} for {unpriced}: tok_per_usd null"
+        )
+    if unplotted := len([row for row in rows if not plotted(row)]):
+        warnings.append(f"{unplotted} rows lack P90 ITL or tput_per_gpu: on_frontier null")
+    return warnings
+
+
+def marked_entries(
+    rows: list[dict], prices: Mapping[str, Any], frontiers: list[tuple[str, ...]] | None
+) -> list[dict]:
+    """Each of ``rows`` as published, marked on its line's default frontier and on ``frontiers``."""
+    entries = [published(row, prices) for row in rows]
+    lines: dict[str, list[dict]] = {}
+    for entry in entries:
+        lines.setdefault(json.dumps(line_of(entry)), []).append(entry)
+    marked = {
+        axes: {id(entry) for group in lines.values() for entry in frontier(group, axes)}
+        for axes in (DEFAULT_FRONTIER, *(frontiers or []))
+    }
+    for entry in entries:
+        entry["on_frontier"] = id(entry) in marked[DEFAULT_FRONTIER] if plotted(entry) else None
+        if frontiers:
+            entry["frontiers"] = {
+                ",".join(axes): id(entry) in marked[axes] if plotted(entry, axes) else None
+                for axes in frontiers
+            }
+    return entries
+
+
+def _parser() -> argparse.ArgumentParser:
+    """The command line of ``main``."""
     summary, _, details = __doc__.partition("\n\n")
     parser = argparse.ArgumentParser(
         description=summary,
@@ -369,6 +405,12 @@ def main(argv: list[str] | None = None) -> int:
         metavar="X,Y",
         help=f"also mark each row's frontier on these axes (repeatable): {', '.join(BETTER)}",
     )
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Write the snapshot named on the command line and return the exit status."""
+    parser = _parser()
     args = parser.parse_args(argv)
     out = args.output_dir
     if out.exists() and any(out.iterdir()):
@@ -418,14 +460,7 @@ def main(argv: list[str] | None = None) -> int:
         entry.get("key"): entry.get("costPerHour")
         for entry in options.payload.get("hardware") or []
     }
-    if unpriced := sorted(
-        {row["hardware"] for row in rows if not (prices.get(row["hardware"]) or {}).get(PRICE_KEY)}
-    ):
-        warnings.append(
-            f"/api/v1/views/options has no costPerHour.{PRICE_KEY} for {unpriced}: tok_per_usd null"
-        )
-    if unplotted := len([row for row in rows if not plotted(row)]):
-        warnings.append(f"{unplotted} rows lack P90 ITL or tput_per_gpu: on_frontier null")
+    warnings += coverage_warnings(rows, prices)
     producers = {str(row["id"]): producer(row, payloads, args.repository) for row in mine}
     out.mkdir(parents=True, exist_ok=True)
     commits: dict[str, list[dict]] = {}
@@ -437,22 +472,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     unbound |= {key: found["unbound"] for key, found in producers.items() if "unbound" in found}
     files = {row_id: item["file"] for item in variants for row_id in item["row_ids"]}
-    entries = [published(row, prices) for row in rows]
-    lines: dict[str, list[dict]] = {}
-    for entry in entries:
-        lines.setdefault(json.dumps(line_of(entry)), []).append(entry)
-    marked = {
-        axes: {id(entry) for group in lines.values() for entry in frontier(group, axes)}
-        for axes in (DEFAULT_FRONTIER, *(args.frontier or []))
-    }
-    snapshot_rows = []
+    entries = marked_entries(rows, prices, args.frontier)
     for row, entry in zip(rows, entries, strict=True):
-        entry["on_frontier"] = id(entry) in marked[DEFAULT_FRONTIER] if plotted(entry) else None
-        if args.frontier:
-            entry["frontiers"] = {
-                ",".join(axes): id(entry) in marked[axes] if plotted(entry, axes) else None
-                for axes in args.frontier
-            }
         if str(row["id"]) in producers:
             entry |= {
                 "requested": True,
@@ -461,7 +482,6 @@ def main(argv: list[str] | None = None) -> int:
                 "unbound": unbound.get(str(row["id"])),
                 "hints": found_hints.get(str(row["id"])),
             }
-        snapshot_rows.append(entry)
     document = {
         "fetched_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "target": {
@@ -475,7 +495,7 @@ def main(argv: list[str] | None = None) -> int:
             for feed in (options, benchmarks, evaluations, *infos.values())
             if feed
         },
-        "rows": snapshot_rows,
+        "rows": entries,
         "variants": variants,
         "evaluations": evaluated(evaluations.payload, target, args.precision)
         if evaluations

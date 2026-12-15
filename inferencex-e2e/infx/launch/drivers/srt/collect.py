@@ -350,10 +350,8 @@ def collect(
                 expected_cpu=power.expect_cpu,
             )
             if power_rc:
-                event.fail(
-                    "PowerValidationFailed",
-                    "AgentX power validation failed; staging audit and server artifacts",
-                )
+                message = "AgentX power validation failed; staging audit and server artifacts"
+                event.fail("PowerValidationFailed", message)
             rc = rc or power_rc
         logs_staged = True
         _stage_logs(run, logs, power)

@@ -19,6 +19,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from infx.core.engines import ENGINES
+from infx.core.scenario import is_agentic
 from infx.golden_al_distribution import GOLDEN_DIR, curve_name, golden_length
 from infx.golden_al_distribution.identity import (
     Collection,
@@ -29,8 +31,10 @@ from infx.golden_al_distribution.identity import (
     normalize_method,
 )
 from infx.srt_slurm.synthetic_acceptance import (
-    ENGINES,
+    atom_flag_env,
     is_adaptive,
+    is_integer,
+    sglang_env_bool,
     spec_parameters,
     verifier,
 )
@@ -55,15 +59,6 @@ CHAIN = Fact("chain", "documented")
 NOT_ADAPTIVE = Fact(False, "documented")
 # A Hugging Face cache path names its repo as models--<org>--<name>.
 HF_CACHE_REPO = re.compile(r"models--([^/]+)--([^/]+)")
-
-
-def _sglang_env_bool(env: Mapping[str, Any], key: str) -> bool:
-    return str(env.get(key, "")).strip().lower() in ("1", "true", "yes", "y", "on")
-
-
-def _atom_flag_env(env: Mapping[str, Any], key: str) -> bool:
-    value = str(env.get(key, "")).strip().lower()
-    return bool(value) and value not in ("0", "false", "no", "off")
 
 
 def speculation_facts(model_prefix: str, spec: Mapping[str, Any]) -> tuple[str, str]:
@@ -98,20 +93,23 @@ def _vllm(role: Mapping[str, Any], spec: Mapping[str, Any]) -> dict[str, Fact]:
     }
 
 
+def _topology(args: Mapping[str, Any], unset: Fact) -> Fact:
+    """The draft tree speculative-eagle-topk sets, or ``unset`` without an integer topk."""
+    topk = args.get("speculative-eagle-topk")
+    if not is_integer(topk):
+        return unset
+    return Fact("chain" if topk == 1 else f"tree-topk{topk}", "explicit")
+
+
 def _sglang(
     role: Mapping[str, Any], args: Mapping[str, Any], spec: Mapping[str, Any], method: str
 ) -> dict[str, Fact]:
     env = role.get("env") or {}
-    topk = args.get("speculative-eagle-topk")
-    if method in ("dspark", "dflash"):
-        topology = CHAIN  # block drafters propose one sequence
-    elif isinstance(topk, int) and not isinstance(topk, bool):
-        topology = Fact("chain" if topk == 1 else f"tree-topk{topk}", "explicit")
-    else:
-        topology = DEFAULT  # SGLang chooses topk itself when it is unset
+    # Block drafters propose one sequence; SGLang chooses topk itself when it is unset.
+    topology = CHAIN if method in ("dspark", "dflash") else _topology(args, DEFAULT)
     if args.get("speculative-use-rejection-sampling") is True:
         draft_sample = Fact("probabilistic", "explicit")
-    elif method == "dspark" and _sglang_env_bool(env, "SGLANG_DSPARK_USE_GREEDY_DRAFT"):
+    elif method == "dspark" and sglang_env_bool(env, "SGLANG_DSPARK_USE_GREEDY_DRAFT"):
         draft_sample = Fact("greedy", "explicit")
     elif sampler := spec.get("draft_sample_method"):
         draft_sample = Fact(sampler, "documented")
@@ -170,7 +168,7 @@ def _atom(role: Mapping[str, Any], spec: Mapping[str, Any], method: str) -> dict
     if (
         method == "dspark"
         and spec.get("draft_sample_method") == "probabilistic"
-        and _atom_flag_env(env, "ATOM_SPEC_LOSSLESS_SAMPLING")
+        and atom_flag_env(env, "ATOM_SPEC_LOSSLESS_SAMPLING")
     ):
         draft_sample = Fact("probabilistic", "explicit")
     else:
@@ -184,12 +182,6 @@ def _atom(role: Mapping[str, Any], spec: Mapping[str, Any], method: str) -> dict
 
 
 def _tokenspeed(role: Mapping[str, Any], args: Mapping[str, Any]) -> dict[str, Fact]:
-    topk = args.get("speculative-eagle-topk")
-    topology = (
-        Fact("chain" if topk == 1 else f"tree-topk{topk}", "explicit")
-        if isinstance(topk, int) and not isinstance(topk, bool)
-        else UNKNOWN
-    )
     sampled = args.get("enable-speculative-sampling")
     if sampled is True:
         draft_sample = Fact("probabilistic", "explicit")
@@ -203,7 +195,11 @@ def _tokenspeed(role: Mapping[str, Any], args: Mapping[str, Any]) -> dict[str, F
         adaptive = Fact(False, "explicit")
     else:
         adaptive = NOT_ADAPTIVE
-    return {"draft_sample": draft_sample, "adaptive": adaptive, "topology": topology}
+    return {
+        "draft_sample": draft_sample,
+        "adaptive": adaptive,
+        "topology": _topology(args, UNKNOWN),
+    }
 
 
 def _dtype(value: Any) -> Fact:
@@ -301,12 +297,12 @@ def spec_env(role: Mapping[str, Any]) -> dict[str, Any]:
 
 def snapshot(matrix: list[Mapping[str, Any]], root: Path) -> list[dict[str, Any]]:
     """Audit every distinct speculative generation role of a matrix's agentic rows."""
-    from infx.srt_slurm.generate import bound_variant, point_environment
+    from infx.srt_slurm.bind import bound_variant, point_environment
     from infx.srt_slurm.variants import expand_variants
 
     cases: dict[str, dict[str, Any]] = {}
     for row in matrix:
-        if row.get("scenario-type") != "agentic-coding" or not row.get("srt-recipe"):
+        if not is_agentic(row) or not row.get("srt-recipe"):
             continue
         if row.get("spec-decoding", "none") == "none":
             continue
