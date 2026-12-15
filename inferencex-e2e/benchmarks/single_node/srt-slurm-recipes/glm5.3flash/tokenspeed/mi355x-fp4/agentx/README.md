@@ -57,11 +57,11 @@ loaded as it ships: FP8 E4M3 128x128 block-scale linears and experts, with
 Its KV cache uses the target's FP8 KV cache dtype. The verify window is the
 draft count plus one, with one draft per position (`speculative-eagle-topk: 1`).
 
-The recipe installs the TokenSpeed `0.1.1.post20261214`, ROCm 7.2 kernel
-`0.1.5.post20261214`, kernel-amd `0.1.4.post20261214` and engine
-`0.1.1.post20261214` wheels by release URL and SHA256, all built from
-`lightseekorg/tokenspeed@920e6af6a177f38c39692379c36e9142658c728f`, with `tokenspeed-scheduler`
-`0.1.58` and `tokenspeed-smg` `1.16.0.post20261204`, the gateway that revision
+The recipe installs the TokenSpeed `0.1.1.post20261215`, ROCm 7.2 kernel
+`0.1.5.post20261215`, kernel-amd `0.1.4.post20261215` and engine
+`0.1.1.post20261215` wheels by release URL and SHA256, all built from
+`lightseekorg/tokenspeed@d605479c1ff61fdcb6e51cfc77be43463033fc05`, with `tokenspeed-scheduler`
+`0.1.58` and `tokenspeed-smg` `1.16.0.post20261205`, the gateway that revision
 pins. The runner image, pinned by digest in the master config, provides ROCm
 torch; `tokenspeed-nightly-rocm.sh` installs the pinned packages without
 replacing it. The worker pins the checkpoint revision
