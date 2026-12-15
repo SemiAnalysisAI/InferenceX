@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 
 import infx.evals.kimi_vendor_eval as kve
+from infx.evals.eval_result import RESULT_FORMAT
 
 
 def _report(stream_status: str = "passed") -> dict[str, Any]:
@@ -224,7 +225,7 @@ def test_projects_upstream_outcomes(
     assert _score(output_dir) == expected_score
     assert _n_eff(output_dir) == expected_n_eff
     projected = _result(output_dir)
-    assert projected["result_format"] == kve.RESULT_FORMAT
+    assert projected["result_format"] == RESULT_FORMAT
     assert projected["eval_adapter"] == kve.ADAPTER_NAME
     if expected_error is None:
         assert "integration_error" not in projected

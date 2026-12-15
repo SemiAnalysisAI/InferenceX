@@ -251,6 +251,7 @@ def test_deepseek_v41_prompts_render_as_vllms_tokenizer_mode_did(kwargs, effort,
     assert prompt == f"{BOS}{prefix}{USER}Fix it.{ASSISTANT}{opening}"
 
 
+@pytest.mark.repo_data
 @NEEDS_TIMEOUT
 def test_the_srt_shim_records_a_gate_whose_inputs_are_missing_and_exits_0(tmp_path):
     tools = tmp_path / "tools"
@@ -278,6 +279,7 @@ def test_the_srt_shim_records_a_gate_whose_inputs_are_missing_and_exits_0(tmp_pa
     assert missing in document["error"]
 
 
+@pytest.mark.repo_data
 @NEEDS_TIMEOUT
 def test_the_srt_shim_stops_a_stalled_gate_at_its_cap_so_the_eval_still_runs(tmp_path):
     tools = tmp_path / "tools"
