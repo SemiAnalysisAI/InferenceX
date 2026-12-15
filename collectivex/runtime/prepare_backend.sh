@@ -399,7 +399,9 @@ deepep_v26_activate() {
   toolchain="$(cuda_toolchain_paths)" || return 1
   IFS=$'\t' read -r cuda_home cccl <<< "$toolchain"
   [ -n "$cuda_home" ] && [ -n "$cccl" ] || return 1
-  execution_id="${COLLECTIVEX_EXECUTION_ID:-manual}"
+  [ -n "${COLLECTIVEX_EXECUTION_ID-}" ] \
+    || { collx_log "ERROR: DeepEP V2.6 needs COLLECTIVEX_EXECUTION_ID (run.sh exports it)"; return 1; }
+  execution_id="$COLLECTIVEX_EXECUTION_ID"
   [[ "$execution_id" =~ ^[A-Za-z0-9._-]+$ ]] \
     || { collx_log "ERROR: DeepEP V2.6 execution identity is invalid"; return 1; }
   # DeepJIT compiles kernels at run time, so the toolkit, the NCCL headers and the elfutils
