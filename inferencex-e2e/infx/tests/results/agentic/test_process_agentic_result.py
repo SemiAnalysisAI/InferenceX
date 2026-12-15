@@ -1630,6 +1630,70 @@ def test_processor_normalizes_sglang_server_metrics(tmp_path: Path, framework: s
         )
 
 
+def test_processor_counts_sglang_prompts_on_the_prefill_workers(tmp_path: Path):
+    result_dir = _write_fixture(tmp_path)
+    artifact = result_dir / "aiperf_artifacts"
+    prefill_url = "http://10.0.0.1:6100/metrics"
+    decode_urls = ("http://10.0.0.2:6100/metrics", "http://10.0.0.3:6100/metrics")
+
+    def counter(by_endpoint: dict[str, float], **labels: str) -> list[dict]:
+        return [
+            {
+                "endpoint_url": url,
+                "labels": {"engine_type": role, **labels},
+                "stats": {"total": total},
+            }
+            for (url, role), total in by_endpoint.items()
+        ]
+
+    prefill = (prefill_url, "prefill")
+    decode = [(url, "decode") for url in decode_urls]
+    server_metrics = {
+        "metrics": {
+            # The decode nodes count each prompt again when its KV arrives, with its hits.
+            "sglang:prompt_tokens": {
+                "type": "counter",
+                "series": counter({prefill: 1000.0, decode[0]: 500.0, decode[1]: 500.0}),
+            },
+            "sglang:generation_tokens": {
+                "type": "counter",
+                "series": counter({prefill: 10.0, decode[0]: 100.0, decode[1]: 90.0}),
+            },
+            "sglang:cached_tokens": {
+                "type": "counter",
+                "series": counter({prefill: 800.0, decode[0]: 400.0, decode[1]: 400.0}, cache_source="device")
+                + counter({prefill: 100.0}, cache_source="host"),
+            },
+            "sglang:token_usage": {
+                "type": "gauge",
+                "series": [
+                    {"endpoint_url": url, "labels": {"engine_type": role}, "stats": {"max": usage}}
+                    for (url, role), usage in ((prefill, 0.5), (decode[0], 0.25), (decode[1], 0.75))
+                ],
+            },
+        }
+    }
+    with open(artifact / "server_metrics_export.json", "w") as f:
+        json.dump(server_metrics, f)
+
+    agg = _run_processor(result_dir, tmp_path / "out", env_overrides={"FRAMEWORK": "dynamo-sglang"})
+
+    server = agg["server_metrics"]
+    _assert_stable_server_metrics_schema(agg)
+    assert server["tokens"]["prompt_total"] == 1000
+    assert server["tokens"]["generation_total"] == 200
+    assert server["cache"]["gpu_cache_hit_rate"] == pytest.approx(0.8)
+    assert server["cache"]["cpu_cache_hit_rate"] == pytest.approx(0.1)
+    assert server["cache"]["overall_cache_hit_rate"] == pytest.approx(0.9)
+    assert [(s["role"], s["prompt_tokens"], s["generation_tokens"]) for s in server["sources"]] == [
+        ("prefill", 1000.0, 10.0),
+        ("decode", 500.0, 100.0),
+        ("decode", 500.0, 90.0),
+    ]
+    assert server["sources"][0]["prefix_cache_hit_rate"] == pytest.approx(0.9)
+    assert server["sources"][2]["gpu_kv_cache_usage_pct"] == pytest.approx(0.75)
+
+
 def test_processor_normalizes_trtllm_server_metrics(tmp_path: Path):
     result_dir = _write_fixture(tmp_path)
     artifact = result_dir / "aiperf_artifacts"

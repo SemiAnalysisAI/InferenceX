@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from typing import Any
 
 from infx.results.agentic.common import (
@@ -12,6 +12,7 @@ from infx.results.agentic.common import (
     counter_int,
     gauge_stat,
     label_value,
+    metric_series,
     normalize_fraction,
     rate,
     sum_by_label,
@@ -29,9 +30,17 @@ _DP_SIZE_RES = tuple(
 
 
 def populate(metrics: dict[str, dict[str, Any]], nested: dict[str, Any]) -> None:
-    """Fill token totals, cache hit rates by source and GPU/host KV usage from SGLang ``metrics``."""
-    prompt_total = sum_stat(metrics, "sglang:prompt_tokens")
-    cached_by_source = sum_by_label(metrics, "sglang:cached_tokens", "cache_source")
+    """Fill token totals, cache hit rates by source and GPU/host KV usage from SGLang ``metrics``.
+
+    A disaggregated decode worker counts every prompt it receives by KV transfer again, with
+    its cache hits, so prompt and cached tokens come from the prefill workers when the series
+    name their role; generation tokens sum every worker.
+    """
+    scope = _prefill_scope(metrics)
+    prompt_total = sum_stat(metrics, "sglang:prompt_tokens", series_filter=scope)
+    cached_by_source = sum_by_label(
+        metrics, "sglang:cached_tokens", "cache_source", series_filter=scope
+    )
     device_hits = cached_by_source.get("device")
     host_hits = cached_by_source.get("host")
     total_cached = sum(cached_by_source.values()) if cached_by_source else None
@@ -82,6 +91,58 @@ def populate(metrics: dict[str, dict[str, Any]], nested: dict[str, Any]) -> None
             },
         }
     )
+    nested["sources"] = _sources(metrics)
+
+
+_ROLE_LABELS = ("engine_type", "component", "dynamo_component")
+
+
+def _role(series: dict[str, Any]) -> str | None:
+    """The worker role a series names (``prefill``, ``decode``, ...), lowercased, or None."""
+    for key in _ROLE_LABELS:
+        if value := label_value(series, key):
+            return value.lower()
+    return None
+
+
+def _prefill_scope(
+    metrics: dict[str, dict[str, Any]],
+) -> Callable[[dict[str, Any]], bool] | None:
+    """A filter keeping prefill series when any prompt-token series names the prefill role."""
+    if any(_role(series) == "prefill" for series in metric_series(metrics, "sglang:prompt_tokens")):
+        return lambda series: _role(series) == "prefill"
+    return None
+
+
+def _sources(metrics: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    """Per-endpoint role, token totals, prefix hit rate and KV usage, sorted by endpoint."""
+    roles: dict[str, str] = {}
+    for series in metric_series(metrics, "sglang:prompt_tokens"):
+        if endpoint := series.get("endpoint_url"):
+            roles.setdefault(str(endpoint), _role(series) or "worker")
+    sources: list[dict[str, Any]] = []
+    for endpoint in sorted(roles):
+
+        def at_endpoint(series: dict[str, Any], endpoint: str = endpoint) -> bool:
+            return str(series.get("endpoint_url", "")) == endpoint
+
+        prompt = sum_stat(metrics, "sglang:prompt_tokens", series_filter=at_endpoint)
+        cached = sum_stat(metrics, "sglang:cached_tokens", series_filter=at_endpoint)
+        sources.append(
+            {
+                "id": f"{roles[endpoint]}|{endpoint}",
+                "role": roles[endpoint],
+                "prompt_tokens": prompt,
+                "generation_tokens": sum_stat(
+                    metrics, "sglang:generation_tokens", series_filter=at_endpoint
+                ),
+                "prefix_cache_hit_rate": rate(cached, prompt),
+                "gpu_kv_cache_usage_pct": normalize_fraction(
+                    gauge_stat(metrics, "sglang:token_usage", series_filter=at_endpoint)
+                ),
+            }
+        )
+    return sources
 
 
 def gpu_kv_capacity_tokens(
