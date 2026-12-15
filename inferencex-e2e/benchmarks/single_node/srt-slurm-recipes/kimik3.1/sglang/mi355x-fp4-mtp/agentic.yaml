@@ -179,26 +179,28 @@ override_tp8_dcp8_c48:
         dcp-comm-backend: a2a
         enable-dsa-fp4-indexer: true
         page-size: 8
-        mem-fraction-static: 0.890
+        mem-fraction-static: 0.855
         mamba-full-memory-ratio: 0.65
-        max-mamba-cache-size: 320
+        max-mamba-cache-size: 256
         enable-hierarchical-cache: true
         hicache-ratio: 2.95
         hicache-io-backend: kernel
         hicache-mem-layout: page_first
         hicache-write-policy: write_back
         radix-eviction-policy: state_cost
-        schedule-policy: lpm
+        schedule-policy: uniboost
         schedule-conservativeness: 0.35
         min-free-slots-delay: 1
-        # DSpark-interactivity Pareto point (InfX P90 >= 52; Wave-6G measured 22,718.6 @ 52.27 P90,
-        # Wave-11E projected >25-27k @ 52-60 P90 beating TokenSpeed DSpark on both axes).
         max-running-requests: 48
-        cuda-graph-bs-decode: [1, 2, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48]
+        cuda-graph-bs-decode: [1, 2, 4, 6, 8, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 30, 32, 36, 40, 44, 48]
         cuda-graph-backend-prefill: disabled
-        prefill-decode-interval: 64
-        prefill-decode-interval-min-bs: 12
+        prefill-decode-interval: 56
+        prefill-decode-interval-min-bs: 16
         speculative-num-draft-tokens: 6
+        chunked-prefill-size: 24576
+        max-prefill-tokens: 24576
+        uniboost-gamma: 0.5
+        prefill-decode-interval-min-steps: 4
       env:
         SGLANG_HICACHE_MAMBA_HOST_DTYPE: int8
         SGLANG_HICACHE_MAMBA_HOST_RATIO: '5.5'
