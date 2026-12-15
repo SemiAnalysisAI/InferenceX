@@ -125,11 +125,17 @@ def write_json(path: Path, value: object) -> None:
     temporary.replace(path)
 
 
+def _image(value, label: str) -> str | None:
+    """An image, or the one a {runner: image} map names for this runner (None: it names none)."""
+    return value.get(label) if isinstance(value, dict) else value
+
+
 def coverage(vendor: str, backend: str, runner: str, testlists: list[str]) -> dict:
     """{"image", "testlists": {name: image}}: the image an implementation runs each of these
     testlists in on this runner (submissions/<vendor>/<backend>/config.yaml: image, runners, and
-    testlists, each of which may name an image or runners of its own). ValueError where the
-    implementation does not cover the runner or a testlist."""
+    testlists, each of which may name an image or runners of its own; an image is one reference
+    or a {runner: image} map, and a runner a testlist's map leaves out gets the implementation's).
+    ValueError where the implementation does not cover the runner or a testlist."""
     if backend == "reference":  # the harness's own reference: any testlist, on any platform it has an image for
         import tomllib
         image = tomllib.loads((ROOT / "reference" / "images.toml").read_text()).get(vendor)
@@ -144,6 +150,9 @@ def coverage(vendor: str, backend: str, runner: str, testlists: list[str]) -> di
     if not isinstance(config, dict) or set(config) != {"image", "runners", "testlists"}:
         raise ValueError(f"{path}: expected the keys image, runners and testlists")
     label = runner.removeprefix("cluster:")
+    default = _image(config["image"], label)
+    if not default:
+        raise ValueError(f"{path}: no image for {label}")
     out = {}
     for name in testlists:
         if name not in config["testlists"]:
@@ -153,8 +162,8 @@ def coverage(vendor: str, backend: str, runner: str, testlists: list[str]) -> di
             raise ValueError(f"{path}: testlist {name} may set image and runners only")
         if label not in own.get("runners", config["runners"]):
             raise ValueError(f"{vendor}/{backend} does not run {name} on {label}")
-        out[name] = own.get("image", config["image"])
-    return {"image": config["image"], "testlists": out}
+        out[name] = _image(own.get("image"), label) or default
+    return {"image": default, "testlists": out}
 
 
 def plan(
