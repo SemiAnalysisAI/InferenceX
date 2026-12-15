@@ -427,18 +427,26 @@ deepep_v26_activate() {
 # and the vLLM image ships no elfutils headers: unpack Ubuntu's into <root>/elfutils.
 # Noble's release-pocket build: the pool drops superseded security builds, never this one.
 deepep_v26_elfutils_headers() {
-  local root="$1" arch pool deb
+  local root="$1" arch pool deb digest
   arch="$(dpkg --print-architecture)" || return 1
   case "$arch" in
     amd64) pool="https://archive.ubuntu.com/ubuntu/pool/main/e/elfutils" ;;
     arm64) pool="https://ports.ubuntu.com/ubuntu-ports/pool/main/e/elfutils" ;;
     *) collx_log "ERROR: no elfutils header source for $arch"; return 1 ;;
   esac
-  # Only the package version is pinned. The amd64 and arm64 archives lack verified SHA-256 pins.
+  # sha256 of 0.190-1.1build4, as Noble's Packages index lists them.
   for deb in libdw-dev libelf-dev; do
-    curl -fsSL --retry 3 -o "$root/$deb.deb" "$pool/${deb}_0.190-1.1build4_$arch.deb" \
+    case "$deb-$arch" in
+      libdw-dev-amd64) digest=f53aecb757f4375654047e5194f175a44aa091424baa788d075e4ca132b9ff54 ;;
+      libelf-dev-amd64) digest=540ef7d433b642c9333374e9580dd3cc21b1ef9532787d994998b5131ef82ea4 ;;
+      libdw-dev-arm64) digest=d7dcee9d241a4ae1468bd4b492f769aa9c3e33f7dbc7e61621119f1a12d21062 ;;
+      libelf-dev-arm64) digest=2e17cf1db4b1c7dd4ecbcb72e8eaa044d27bc54ffeeb6859a767215d02be5dea ;;
+    esac
+    curl -fsSL --retry 8 --retry-all-errors --retry-delay 5 -o "$root/$deb.deb" \
+        "$pool/${deb}_0.190-1.1build4_$arch.deb" \
+      && echo "$digest  $root/$deb.deb" | sha256sum -c --quiet - \
       && dpkg-deb -x "$root/$deb.deb" "$root/elfutils" \
-      || { collx_log "ERROR: elfutils headers ($deb) unavailable"; return 1; }
+      || { collx_log "ERROR: elfutils headers ($deb) unavailable or not the pinned build"; return 1; }
   done
 }
 
