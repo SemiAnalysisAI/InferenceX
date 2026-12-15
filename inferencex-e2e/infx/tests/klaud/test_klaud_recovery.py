@@ -6,10 +6,12 @@ from collections import Counter
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from hypothesis import given, settings, strategies as st
 
 from infx.klaud import __main__ as klaud
-from infx.klaud import claims, github, lifecycle, reporting
-from infx.klaud.models import CandidateOutcome, OwnedCandidate, Ownership, identity
+from infx.klaud import abandoned, claims, github, lifecycle, parking, recovery, reporting, schemas
+from infx.klaud import status_labels
+from infx.klaud.models import CandidateOutcome, OwnedCandidate, Ownership, identity, stamp
 from infx.tests.historical_revision import FAMILY
 from infx.tests.klaud.test_klaud_github import (
     CANDIDATE_ID,
@@ -111,43 +113,101 @@ def test_a_malformed_family_claim_still_stops_recovery_for_inspection(monkeypatc
     assert world.writes == []
 
 
-@pytest.mark.parametrize(("deleted", "released"), [
-    pytest.param(None, True, id="deleted"),
-    pytest.param(404, True, id="already-gone"),
-    pytest.param(422, True, id="already-deleted"),
-    pytest.param(500, False, id="server-error"),
+class ClaimRefs:
+    """GitHub for one family claim: ref listings, commit reads, the REST ref DELETE (which
+    deletes whatever the ref names) and GraphQL updateRefs, which deletes the ref only while it
+    points at ``beforeOid``. ``interfere`` runs once, just before the first delete lands."""
+
+    def __init__(self, monkeypatch, name, sha, commits, interfere):
+        self.name, self.refs, self.commits = name, {name: sha}, commits
+        self.interfere, self.reads, self.deletes = interfere, [], []
+        monkeypatch.setattr(claims, "commits", {})
+        monkeypatch.setattr(github, "repository_ids", {})
+        monkeypatch.setattr(github, "items", self.items)
+        monkeypatch.setattr(github, "read", self.read)
+        monkeypatch.setattr(github.subprocess, "run", self.gh)
+
+    def items(self, _repository, path, _key=None):
+        prefix = path.removeprefix("git/matching-refs/heads/")
+        return [{"ref": "refs/heads/" + name, "object": {"sha": sha}}
+                for name, sha in self.refs.items() if name.startswith(prefix)]
+
+    def read(self, _repository, path):
+        self.reads.append(path)
+        return {"message": self.commits[path.removeprefix("git/commits/")]}
+
+    def gh(self, args, **kwargs):
+        """Answer like gh under subprocess.run: a failure exits 1 with ``gh: <message>``."""
+        def reply(stdout, stderr="", returncode=0):
+            if not kwargs.get("capture_output"):
+                stdout = stderr = None
+            if returncode and kwargs.get("check"):
+                raise subprocess.CalledProcessError(returncode, args, stdout, stderr)
+            return subprocess.CompletedProcess(args, returncode, stdout, stderr)
+
+        if args[:3] == ["gh", "api", "graphql"]:
+            body = json.loads(kwargs["input"])
+            variables = body["variables"]
+            if "updateRefs" not in body["query"]:
+                assert variables == {"owner": "example", "name": "project"}
+                return reply('{"data": {"repository": {"id": "R_1"}}}')
+            assert (variables["repository"], variables["after"]) == ("R_1", "0" * 40)
+            name, expected = variables["ref"].removeprefix("refs/heads/"), variables["before"]
+        else:
+            assert args[args.index("--method") + 1] == "DELETE"
+            name, expected = args[4].removeprefix("repos/example/project/git/refs/heads/"), None
+        self.deletes.append((name, expected))
+        fault, self.interfere = self.interfere(self), lambda _refs: None
+        if fault == "unapplied":
+            return reply("", "gh: HTTP 502\n", 1)
+        if name not in self.refs or expected not in (None, self.refs[name]):
+            return reply('{"errors": [{}]}', "gh: Reference cannot be updated\n", 1)
+        del self.refs[name]
+        if fault == "reply-lost":
+            return reply("", "gh: HTTP 502\n", 1)
+        return reply('{"data": {"updateRefs": {}}}')
+
+
+NEWER_SHA = "e" * 40
+
+
+def released_first(refs):
+    del refs.refs[refs.name]
+
+
+def released_and_claimed_by_run_14(refs):
+    refs.refs[refs.name] = NEWER_SHA
+
+
+@pytest.mark.parametrize(("interfere", "raises", "left"), [
+    pytest.param(lambda _refs: None, False, None, id="released"),
+    pytest.param(released_first, False, None, id="another-pass-released-it-first"),
+    pytest.param(released_and_claimed_by_run_14, False, NEWER_SHA, id="a-newer-claim-survives"),
+    pytest.param(lambda _refs: "unapplied", True, CLAIM_SHA, id="failed-delete-keeps-the-claim"),
+    pytest.param(lambda _refs: "reply-lost", False, None, id="applied-but-reply-lost"),
 ])  # fmt: skip
-def test_releasing_a_claim_reuses_its_commit_and_accepts_one_another_pass_deleted(
-    monkeypatch, deleted, released
-):
+def test_a_release_deletes_only_the_claim_it_read(monkeypatch, interfere, raises, left):
     candidate = OwnedCandidate(id=f"{identity(FAMILY)[:16]}-{'2' * 16}", family=FAMILY, base="a" * 40)
     owner = Ownership(run_id=42, candidates=[candidate])
-    claim = {"ref": "refs/heads/" + claims.family_name(candidate), "object": {"sha": CLAIM_SHA}}
-    reads, writes = [], []
-    monkeypatch.setattr(claims, "commits", {})
-    monkeypatch.setattr(github, "items", lambda _r, path, _key=None: (
-        [claim] if path.startswith("git/matching-refs/heads/klaud/claim-") else pytest.fail(path)))
-
-    def read(_repository, path):
-        reads.append(path)
-        return {"message": json.dumps(owner.model_dump(by_alias=True))}
-
-    def write(_repository, path, method, _payload=None):
-        writes.append((method, path))
-        if deleted:
-            raise http_error(deleted)
-
-    monkeypatch.setattr(github, "read", read)
-    monkeypatch.setattr(github, "write", write)
+    newer = Ownership(run_id=14, candidates=[candidate])
+    name = claims.family_name(candidate)
+    refs = ClaimRefs(monkeypatch, name, CLAIM_SHA, {
+        CLAIM_SHA: json.dumps(owner.model_dump(by_alias=True)),
+        NEWER_SHA: json.dumps(newer.model_dump(by_alias=True)),
+    }, interfere)
 
     assert claims.family_owners("example/project") == [owner]
-    if released:
-        claims.release_family("example/project", candidate, 42)
-    else:
+    writes = github.writes
+    if raises:
         with pytest.raises(subprocess.CalledProcessError):
             claims.release_family("example/project", candidate, 42)
-    assert reads == ["git/commits/" + CLAIM_SHA]
-    assert writes == [("DELETE", "git/refs/heads/" + claims.family_name(candidate))]
+    else:
+        claims.release_family("example/project", candidate, 42)
+
+    assert refs.refs.get(name) == left
+    assert refs.reads == ["git/commits/" + CLAIM_SHA]
+    assert refs.deletes == [(name, CLAIM_SHA)]
+    assert github.writes == writes + 1
 
 
 @pytest.mark.parametrize("comment", [422, 502])
@@ -184,7 +244,7 @@ def test_sweep_steps_go_on_past_finished_targets_and_name_a_failed_write(
     monkeypatch.setattr(github, "write", write)
 
     owners = claims.family_owners("example/project")
-    assert lifecycle.sweep_abandoned("example/project", set(), owners, set()) == set()
+    assert abandoned.sweep_abandoned("example/project", set(), owners, set()) == set()
     assert world.released == [(candidate.id, 42)]
     assert attempted == [
         ("POST", "actions/runs/501/cancel"),
@@ -225,7 +285,7 @@ def test_recovery_frees_families_unless_the_sweep_cannot_tell_live_work(
 
     monkeypatch.setattr(github, "items", items)
     monkeypatch.setattr(github, "write", flaky)
-    monkeypatch.setattr(lifecycle, "reconcile", mismatch)
+    monkeypatch.setattr(recovery, "reconcile", mismatch)
 
     recovery_pass(monkeypatch, tmp_path)
 
@@ -274,7 +334,7 @@ def parked_on_live_sweeps(monkeypatch, count):
                 return [{**world.sweep, "id": 900 + n, "pull_requests": [{"number": pull["number"]}]}]
             if path == f"issues/{pull['number']}/comments?per_page=100":
                 return [{"id": 70, "user": {"login": "Klaud-Cold"}, "body": (
-                    lifecycle.park_marker(42, candidate.id, 1) + json.dumps({"runs": [900 + n]})
+                    parking.park_marker(42, candidate.id, 1) + json.dumps({"runs": [900 + n]})
                     + "\n-->\nParked.")}]
         return serve(repository, path, key)
 
@@ -326,7 +386,7 @@ def rerun_comment(world, number, due="2026-10-15T01:00:00Z"):
     failed attempt 1 after ``due``."""
     record = {"runs": [], "rerun": {"run": 9, "attempt": 1, "not-before": due}}
     return {"id": 70 + number, "user": {"login": "Klaud-Cold"}, "body": (
-        lifecycle.park_marker(42, world.session.candidate.id, number) + json.dumps(record)
+        parking.park_marker(42, world.session.candidate.id, number) + json.dumps(record)
         + "\n-->\nParked.")}
 
 
@@ -346,7 +406,7 @@ def test_recovery_reruns_a_parked_infrastructure_failure_once_when_due_then_resu
     assert world.writes == leases == []
     assert "(Infrastructure rerun is waiting for its requested time)" in summary.read_text()
     fresh = lifecycle.Session("example/project", world.session.parent, world.session.candidate)
-    assert lifecycle.status_label(fresh, world.pull) == "klaud-parked"
+    assert status_labels.status_label(fresh, world.pull) == "klaud-parked"
 
     recovery_pass(monkeypatch, tmp_path, now="2026-10-15T01:00:00Z")
     assert world.writes == [rerun]
@@ -377,9 +437,9 @@ def test_a_requested_rerun_waits_for_its_time_and_gives_up_after_a_day(monkeypat
 
     if outcome:
         with pytest.raises(lifecycle.AwaitingRerun, match=outcome):
-            lifecycle.reconcile(world.session, lifecycle.utc(now))
+            recovery.reconcile(world.session, lifecycle.utc(now))
     else:
-        assert lifecycle.reconcile(world.session, lifecycle.utc(now)) is True
+        assert recovery.reconcile(world.session, lifecycle.utc(now)) is True
     rerun = [("POST", "actions/runs/9/rerun-failed-jobs")]
     assert world.writes == (rerun if outcome and outcome.startswith("Reran") else [])
     assert world.finished == ([] if outcome else [UNEXPECTED_ERROR])
@@ -422,7 +482,7 @@ def test_park_records_when_recovery_may_rerun_a_reported_failed_run_and_wakes_it
 
     after = datetime.now(UTC)
     fresh = lifecycle.Session("example/project", world.session.parent, world.session.candidate)
-    record = lifecycle.park_record(fresh, world.pull, 1)
+    record = parking.park_record(fresh, world.pull, 1)
     due = lifecycle.utc(record["rerun"].pop("not-before"))
     assert record == {"runs": [], "rerun": {"run": 9, "attempt": 1}}
     assert before + timedelta(minutes=minutes) <= due <= after + timedelta(minutes=minutes)
@@ -433,7 +493,7 @@ def test_park_records_when_recovery_may_rerun_a_reported_failed_run_and_wakes_it
             "ref": "main",
             "inputs": {
                 "candidate": world.session.candidate.id,
-                "not-before": lifecycle.stamp(due.replace(microsecond=0)),
+                "not-before": stamp(due.replace(microsecond=0)),
             },
         }
     ]
@@ -445,7 +505,7 @@ def test_park_records_when_recovery_may_rerun_a_reported_failed_run_and_wakes_it
     pytest.param(None, 1, ["failure"], True, 9, "Only an ended owned run", id="still-running"),
     pytest.param("success", 1, ["success"], True, 9, "Only an ended owned run", id="nothing-failed"),
     pytest.param("failure", 1, ["failure"], True, 77, "Only an ended owned run", id="not-owned"),
-    pytest.param("failure", lifecycle.MAX_RUN_ATTEMPTS, ["failure"], True, 9,
+    pytest.param("failure", parking.MAX_RUN_ATTEMPTS, ["failure"], True, 9,
                  "Only an ended owned run", id="out-of-attempts"),
     pytest.param("failure", 1, ["failure"], False, 9, "Publish an attempt report", id="unreported"),
 ])  # fmt: skip
@@ -459,7 +519,7 @@ def test_park_refuses_a_rerun_recovery_could_not_make(
     session = lifecycle.Session("example/project", world.session.parent, world.session.candidate)
 
     with pytest.raises(github.VerificationError, match=error):
-        lifecycle.park(session, 1, overdue=False, rerun=(run, lifecycle.utc("2026-10-15T01:00:00Z")))
+        parking.park(session, 1, overdue=False, rerun=(run, lifecycle.utc("2026-10-15T01:00:00Z")))
     assert world.writes == []
 
 
@@ -616,7 +676,7 @@ def test_a_dispatched_resume_run_counts_as_a_running_session_before_its_job_exis
     monkeypatch.setattr(github, "items", items)
 
     # A queued resume run has no candidate job yet, but its session is about to run.
-    assert lifecycle.plan_activity("example/project") == ({queued, ended}, {queued}, {4303})
+    assert recovery.plan_activity("example/project") == ({queued, ended}, {queued}, {4303})
 
 
 def test_a_wake_defers_a_resume_while_another_pass_just_filled_the_last_slot(monkeypatch, tmp_path):
@@ -697,7 +757,7 @@ def test_deferred_resume_records_round_trip_through_their_branch_names(monkeypat
 ])  # fmt: skip
 def test_recover_cli_reconciles_one_well_formed_candidate_or_every_one(monkeypatch, args, target):
     passes = []
-    monkeypatch.setattr(lifecycle, "recover", lambda *args: passes.append(args))
+    monkeypatch.setattr(recovery, "recover", lambda *args: passes.append(args))
     monkeypatch.setattr(sys, "argv", ["klaud", "recover", "--max-sessions", "5", *args])
 
     if target is SystemExit:
@@ -718,7 +778,7 @@ def mark_unstarted(monkeypatch, runs):
         listed = serve(repository, path, key)
         run = path.removeprefix("actions/runs/").partition("/")[0]
         if path.endswith("/jobs?filter=all&per_page=100") and run.isdigit() and int(run) in runs:
-            return [{**job, "steps": [*job["steps"], {"name": lifecycle.UNSTARTED_STEP,
+            return [{**job, "steps": [*job["steps"], {"name": parking.UNSTARTED_STEP,
                                                       "conclusion": "success"}]} for job in listed]
         return listed
 
@@ -734,12 +794,12 @@ def test_a_session_whose_agent_never_used_a_tool_does_not_expire(monkeypatch, un
     mark_unstarted(monkeypatch, unstarted)
     later = lifecycle.utc("2026-10-15T02:00:00Z")
 
-    assert lifecycle.sessions_started(world.session) == EXPIRED
+    assert parking.sessions_started(world.session) == EXPIRED
     if approved:
         with pytest.raises(lifecycle.ResumeSession):
-            lifecycle.reconcile(world.session, later)
+            recovery.reconcile(world.session, later)
     else:
-        assert lifecycle.reconcile(world.session, later) is True
+        assert recovery.reconcile(world.session, later) is True
     assert world.finished == ([] if approved else [UNEXPECTED_ERROR])
 
 
@@ -758,14 +818,14 @@ def test_resumes_back_off_after_sessions_that_ended_without_parking(
     mark_unstarted(monkeypatch, unstarted)
     if parked:
         world.comments.append(park_comment(world, len(sessions)))
-    ended = lifecycle.utc(lifecycle.candidate_jobs(world.session)[-1]["completed_at"])
+    ended = lifecycle.utc(parking.candidate_jobs(world.session)[-1]["completed_at"])
     due = ended + timedelta(minutes=minutes)
 
     if minutes:
         with pytest.raises(lifecycle.PendingCleanup, match="backing off"):
-            lifecycle.reconcile(world.session, due - timedelta(seconds=1))
+            recovery.reconcile(world.session, due - timedelta(seconds=1))
     with pytest.raises(lifecycle.ResumeSession):
-        lifecycle.reconcile(world.session, due)
+        recovery.reconcile(world.session, due)
     assert world.writes == world.finished == []
 
 
@@ -848,11 +908,11 @@ def test_recovery_stops_a_final_sweep_whose_last_two_attempts_never_got_a_runner
     world.listings["actions/runs/9/attempts/1/jobs?per_page=100"] = previous
 
     if starved:
-        assert lifecycle.reconcile(world.session, NOW) is True
+        assert recovery.reconcile(world.session, NOW) is True
         assert world.writes == []
     else:
         with pytest.raises(lifecycle.AwaitingRerun, match="Reran preempted run"):
-            lifecycle.reconcile(world.session, NOW)
+            recovery.reconcile(world.session, NOW)
         assert world.writes == [("POST", "actions/runs/9/rerun-failed-jobs")]
     assert world.finished == ([NO_CAPACITY] if starved else [])
 
@@ -884,10 +944,10 @@ def test_recovery_stops_a_run_still_waiting_for_a_runner_two_days_after_its_atte
     at = lifecycle.utc(now)
 
     if starved:
-        assert lifecycle.check_waiting(world.session, at) is None
-        assert lifecycle.reconcile(world.session, at) is True
+        assert recovery.check_waiting(world.session, at) is None
+        assert recovery.reconcile(world.session, at) is True
     else:
-        for step in (lifecycle.check_waiting, lifecycle.reconcile):
+        for step in (recovery.check_waiting, recovery.reconcile):
             with pytest.raises(lifecycle.PendingCleanup, match="Owned work is still running"):
                 step(world.session, at)
     assert world.finished == ([NO_CAPACITY] if starved else [])
@@ -905,7 +965,7 @@ def test_an_unreadable_final_sweep_listing_keeps_the_session_for_a_later_pass(mo
     monkeypatch.setattr(github, "items", items)
 
     with pytest.raises(lifecycle.PendingCleanup, match="evidence unreadable"):
-        lifecycle.reconcile(world.session, NOW)
+        recovery.reconcile(world.session, NOW)
     assert world.finished == world.writes == []
 
 
@@ -948,7 +1008,7 @@ def test_recovery_writes_its_outputs_whatever_deleting_a_done_ownership_artifact
         return write(repository, path, method, payload)
 
     monkeypatch.setattr(github, "write", flaky)
-    monkeypatch.setattr(lifecycle, "reconcile", lambda _session, _now: True)
+    monkeypatch.setattr(recovery, "reconcile", lambda _session, _now: True)
 
     _, output = recovery_pass(monkeypatch, tmp_path)
 
@@ -984,7 +1044,7 @@ def test_recovery_finishes_a_validated_pr_a_maintainer_closed_as_closed_by_maint
     world.comments.append(validated_report(world))
 
     if closer == "maintainer":
-        assert lifecycle.reconcile(world.session, NOW) is True
+        assert recovery.reconcile(world.session, NOW) is True
         assert world.finished == [
             CandidateOutcome(
                 outcome="closed-by-maintainer",
@@ -996,16 +1056,16 @@ def test_recovery_finishes_a_validated_pr_a_maintainer_closed_as_closed_by_maint
         ]
     else:
         with pytest.raises(github.VerificationError, match="must remain ready for review"):
-            lifecycle.reconcile(world.session, NOW)
+            recovery.reconcile(world.session, NOW)
         assert world.finished == []
 
 
 def attempt_report(world, run, kind, number, chunked=False):
     """A Klaud report of attempt ``kind`` ``number`` on attempt 1 of the world's run ``run``."""
-    record = reporting.Attempt(
+    record = schemas.Attempt(
         kind=kind, number=number, head="c" * 40, image="example/image:next", run_id=run,
-        run_attempt=1, status="failed", change=reporting.Prose(en="Pin the image.", zh="固定镜像。"),
-        next=reporting.Prose(en="Pin the image.", zh="固定镜像。"), benchmarks_expected=1,
+        run_attempt=1, status="failed", change=schemas.Prose(en="Pin the image.", zh="固定镜像。"),
+        next=schemas.Prose(en="Pin the image.", zh="固定镜像。"), benchmarks_expected=1,
         benchmarks_passed=0, evals_expected=0, evals_passed=0, points=[],
     ).model_dump(by_alias=True)
     data = {"record": record, "chunks": [f"run-{run}-1-part-1-{'0' * 16}"]} if chunked else record
@@ -1024,7 +1084,7 @@ def test_recovery_reports_the_repairs_its_session_published(monkeypatch):
         attempt_report(world, 9, "final", 0),
     ])
 
-    assert lifecycle.reconcile(world.session, NOW) is True
+    assert recovery.reconcile(world.session, NOW) is True
     assert world.finished == [CandidateOutcome(
         outcome="validated", phase="final-sweep", pull_request=7, run_ids=[9], repairs_used=2,
     )]
@@ -1107,3 +1167,107 @@ def test_finishing_validated_posts_use_for_the_verified_final_sweep_once(
 
     uses = [write for write in writes if write[2].startswith("/use")]
     assert uses == ([("POST", "issues/7/comments", "/use 9")] if posted else [])
+
+
+SESSION_REPORTS = st.lists(st.tuples(
+    st.sampled_from([("initial", 0), ("final", 0), *(("repair", n) for n in range(1, 6)),
+                     ("infrastructure-retry", 1), ("infrastructure-retry", 2)]),
+    st.sampled_from(["Klaud-Cold", "maintainer"]), st.booleans()), max_size=6)  # fmt: skip
+
+
+@settings(max_examples=40)
+@given(SESSION_REPORTS)
+def test_recovery_reports_the_highest_repair_its_session_published(reports):
+    with pytest.MonkeyPatch.context() as mp:
+        world = ended_session_sweep(mp, conclusion="success")
+        mp.setattr(world.session, "validation", lambda _run: None)
+        world.comments.extend(
+            {**attempt_report(world, 10 + index, kind, number, chunked), "user": {"login": author}}
+            for index, ((kind, number), author, chunked) in enumerate(reports)
+        )
+
+        assert recovery.reconcile(world.session, NOW) is True
+
+    repairs = [number for (kind, number), author, _ in reports
+               if kind == "repair" and author == "Klaud-Cold"]  # fmt: skip
+    assert world.finished == [CandidateOutcome(
+        outcome="validated", phase="final-sweep", pull_request=7, run_ids=[9],
+        repairs_used=max(repairs, default=0),
+    )]  # fmt: skip
+
+
+@settings(max_examples=40)
+@given(st.lists(st.tuples(st.sampled_from(["Klaud-Cold", "maintainer"]),
+                          st.sampled_from(["success", "failure", "cancelled", "skipped", None])),
+                max_size=4))  # fmt: skip
+def test_recovery_leaves_a_session_alone_only_for_maintainer_runs_that_did_work(late):
+    with pytest.MonkeyPatch.context() as mp:
+        world = ended_session_sweep(mp, sessions=("failure",))
+        runs = [world.sweep, *(
+            {**world.sweep, "id": 99 + index, "actor": {"login": actor}, "conclusion": conclusion,
+             "status": "in_progress" if conclusion is None else "completed",
+             "created_at": "2026-10-20T00:00:00Z", "updated_at": "2026-10-20T00:00:01Z"}
+            for index, (actor, conclusion) in enumerate(late))]  # fmt: skip
+        serve = github.items
+        mp.setattr(github, "items", lambda repository, path, key=None: (
+            runs if path.startswith("actions/workflows/run-sweep.yml/runs?per_page=100&created=")
+            else serve(repository, path, key)))  # fmt: skip
+
+        if any(actor == "maintainer" and conclusion != "skipped" for actor, conclusion in late):
+            with pytest.raises(github.VerificationError, match="leave them intact"):
+                world.session.runs()
+        else:
+            assert world.session.runs() == runs
+
+
+LABELS = st.sampled_from([SCHEDULED, UNSCHEDULED])
+WAITING_JOBS = st.lists(st.builds(gpu_job, st.integers(101, 149), labels=LABELS), min_size=1,
+                        max_size=2)  # fmt: skip
+ATTEMPT_JOBS = {
+    "waiting": WAITING_JOBS,
+    "ran": st.tuples(
+        st.builds(gpu_job, st.integers(150, 199), st.just("gpu-0"),
+                  st.sampled_from(["success", "cancelled"]), labels=LABELS),
+        st.lists(st.builds(gpu_job, st.integers(101, 149), labels=LABELS), max_size=1),
+    ).map(lambda jobs: [jobs[0], *jobs[1]]),
+    "failed": st.tuples(
+        st.builds(gpu_job, st.integers(150, 199), st.just("gpu-0"), st.just("failure"),
+                  labels=LABELS),
+        WAITING_JOBS,
+    ).map(lambda jobs: [jobs[0], *jobs[1]]),
+    "idle": st.just([]),
+}  # fmt: skip
+ATTEMPTS = st.sampled_from(sorted(ATTEMPT_JOBS)).flatmap(lambda kind: st.tuples(
+    st.just(kind), ATTEMPT_JOBS[kind],
+    st.lists(st.sampled_from([HOSTED, gpu_job(200, conclusion="skipped"),
+                              gpu_job(201, "gpu-0", "success", copied=True)]), max_size=2),
+))  # fmt: skip
+
+
+@settings(max_examples=150)
+@given(current=ATTEMPTS, previous=ATTEMPTS)
+def test_recovery_stops_a_final_sweep_only_when_its_last_two_attempts_never_got_a_runner(
+    current, previous
+):
+    """Hosted, skipped and copied jobs ride along with each attempt's own GPU jobs."""
+    starved = current[0] == previous[0] == "waiting"
+    preempted = current[0] != "failed"
+    current, previous = ([*extra, *jobs] for _, jobs, extra in (current, previous))
+    with pytest.MonkeyPatch.context() as mp:
+        world = ended_session_sweep(mp, attempt=2)
+        world.listings["actions/runs/9/attempts/2/jobs?per_page=100"] = current
+        world.listings["actions/runs/9/attempts/1/jobs?per_page=100"] = previous
+        world.listings.update(
+            (f"check-runs/{job['id']}/annotations?per_page=100", []) for job in current
+        )
+        if not starved and preempted:
+            with pytest.raises(lifecycle.AwaitingRerun, match="Reran preempted run"):
+                recovery.reconcile(world.session, NOW)
+        else:
+            assert recovery.reconcile(world.session, NOW) is True
+
+    assert world.finished == (
+        [NO_CAPACITY] if starved else [] if preempted
+        else [CandidateOutcome(outcome="no-outcome", phase="cleanup", pull_request=7,
+                               run_ids=[9], repairs_used=0)]
+    )  # fmt: skip
