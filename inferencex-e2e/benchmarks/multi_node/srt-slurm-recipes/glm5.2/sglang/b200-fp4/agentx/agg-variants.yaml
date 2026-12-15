@@ -6,7 +6,7 @@ base:
       revision: aec724e8c7b8ee9db3b48c01c320f63f9cdaf8aa
     container: {}
     frameworks:
-      dynamo: b4540b8767aaa8d98582251bbe9e2ceaba1ed1b1
+      dynamo: 1.8.0.dev20261130
   resources:
     gpu_type: b200
     gpus_per_node: 8
@@ -15,7 +15,7 @@ base:
   dynamo:
     install: true
     source:
-      rev: b4540b8767aaa8d98582251bbe9e2ceaba1ed1b1
+      pypi: 1.8.0.dev20261130
   frontend:
     type: dynamo
     env:
@@ -156,8 +156,7 @@ override_tp8_dp8attn_c32:
     agg:
       args:
         tensor-parallel-size: 8
-        data-parallel-size: 8
-        enable-dp-attention: true
+        attn-dp-size: 8
         enable-dp-lm-head: true
         # Aligns the DP ranks' prefills to cut idle time in the shared MoE passes.
         enable-prefill-delayer: true
