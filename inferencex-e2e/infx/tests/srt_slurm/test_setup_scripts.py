@@ -11,6 +11,8 @@ import pytest
 from infx.srt_slurm.workload import INSTALLERS, VERSION_ENV
 from infx.tests.bench.stubs import executable
 
+pytestmark = pytest.mark.repo_data
+
 ROOT = Path(__file__).resolve().parents[3]
 CONFIGS = ROOT / "benchmarks/multi_node/srt-slurm-recipes/configs"
 PYTHON3 = f"""#!{sys.executable}

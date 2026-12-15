@@ -193,6 +193,8 @@ base:
       AIPERF_HTTP_TCP_USER_TIMEOUT: "900000"
       # The client splits this value on whitespace, so it has none.
       AIPERF_EXTRA_INPUTS: '{"chat_template_kwargs":{"reasoning_effort":"high","thinking":true},"temperature":1}'
+      # Allocated HiCache host pools per prefill rank: 117.37 GB; 2 prefill workers x 2 ranks.
+      KV_OFFLOAD_DRAM_SIZE: '469GB'
 
 override_2p1d_dep2_dep8_b18_c256:
   name: dsv41flash-fp4-b300-dynamo-sglang-agentx-disagg-hicache-2p1d-dep2-dep8-b18-c256
@@ -220,6 +222,10 @@ override_3p1d_dep2_dep8_b72_c1280:
         max-running-requests: 576
         cuda-graph-max-bs-decode: 72
         disaggregation-decode-extra-slots: 144
+  benchmark:
+    env:
+      # Allocated HiCache host pools per prefill rank: 117.37 GB; 3 prefill workers x 2 ranks.
+      KV_OFFLOAD_DRAM_SIZE: '704GB'
 
 override_4p1d_dep2_dep8_b132_c2048:
   name: dsv41flash-fp4-b300-dynamo-sglang-agentx-disagg-hicache-4p1d-dep2-dep8-b132-c2048
@@ -229,6 +235,10 @@ override_4p1d_dep2_dep8_b132_c2048:
         max-running-requests: 1056
         cuda-graph-max-bs-decode: 132
         disaggregation-decode-extra-slots: 264
+  benchmark:
+    env:
+      # Allocated HiCache host pools per prefill rank: 117.37 GB; 4 prefill workers x 2 ranks.
+      KV_OFFLOAD_DRAM_SIZE: '939GB'
 
 override_5p1d_dep2_dep8_b168_c3584:
   name: dsv41flash-fp4-b300-dynamo-sglang-agentx-disagg-hicache-5p1d-dep2-dep8-b168-c3584
@@ -240,3 +250,7 @@ override_5p1d_dep2_dep8_b168_c3584:
         max-running-requests: 1344
         cuda-graph-max-bs-decode: 168
         disaggregation-decode-extra-slots: 336
+  benchmark:
+    env:
+      # Allocated HiCache host pools per prefill rank: 117.37 GB; 5 prefill workers x 2 ranks.
+      KV_OFFLOAD_DRAM_SIZE: '1174GB'

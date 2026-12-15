@@ -150,7 +150,21 @@ _UPPER_KEYS = (
     "PASSWD",
 )
 _LOWER_KEYS = ("token", "api_key", "apikey", "secret", "secret_key", "password", "passwd")
-_KEY_WORD = re.compile(r"TOKEN|API_?KEY|SECRET|ACCESS_KEY|PASSW|token|api_?key|secret|passw")
+# Where `_assignment_at` can match: a key word, then a character `_ASSIGNED` can start with. Each
+# pattern starts with a literal, which the regex engine finds far faster than an alternation.
+_KEY_WORDS = tuple(
+    re.compile(rf"{word}(?=[\\\"' \t=:])")
+    for word in (
+        "TOKEN", "API_?KEY", "SECRET(?:_KEY)?", "ACCESS_KEY", "PASSW(?:ORD|D)",
+        "token", "api_?key", "secret(?:_key)?", "passw(?:ord|d)",
+    )
+)  # fmt: skip
+# The key words of both cases in a lowered ASCII text, where a match starts where it does in the
+# text. Fewer patterns than above, so fewer passes over the text.
+_LOWERED_KEY_WORDS = tuple(
+    re.compile(rf"{word}(?=[\\\"' \t=:])")
+    for word in ("token", "api_?key", "secret(?:_key)?", "access_key", "passw(?:ord|d)")
+)
 # The app's key lookbehinds, run forward over a window that ends at the key word. 160 characters
 # hold the longest key (24 for an escape, 99 for three lower-case segments, 10 for the word).
 _KEY_WINDOW = 160
@@ -220,6 +234,10 @@ _IPV4 = re.compile(
     rf"(?:{_OCTET}\.){{3}}{_OCTET}(?![A-Za-z0-9_]|\.[0-9])",
     re.ASCII,
 )
+# Every IPv6 match holds `:`, up to four hex digits and `:`, and every IPv4 match holds `.` and
+# two dotted octets. Both start with a literal, so they find the lines worth matching quickly.
+_IPV6_HINT = re.compile(r":[0-9A-Fa-f]{0,4}:")
+_IPV4_HINT = re.compile(r"\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]")
 _VERSION_OPERATORS = frozenset(("==", "!=", ">=", "<=", "~="))
 _ALNUM = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789")
 _PIP_SATISFIED = "Requirement already satisfied:"
@@ -280,18 +298,23 @@ def _assignment_at(text: str, start: int) -> re.Match[str] | None:
     return None
 
 
-def _secret_assignments(text: str) -> str:
+def _secret_assignments(text: str, lowered: str) -> str:
+    """The app's ``SECRET_ASSIGNMENT`` rule on ``text``, whose lowered form is ``lowered``."""
+    if text.isascii():
+        words = (word for pattern in _LOWERED_KEY_WORDS for word in pattern.finditer(lowered))
+    else:
+        words = (word for pattern in _KEY_WORDS for word in pattern.finditer(text))
     pieces: list[str] = []
-    last = position = 0
-    while (word := _KEY_WORD.search(text, position)) is not None:
-        start = word.start()
+    last = 0
+    for start in sorted(word.start() for word in words):
+        if start < last:
+            continue
         assignment = _assignment_at(text, start)
         if assignment is None:
-            position = start + 1
             continue
         end = assignment.end()
         pieces += (text[last:start], _secret_value(text[start:end], assignment["value"]))
-        last = position = end
+        last = end
     return "".join([*pieces, text[last:]]) if pieces else text
 
 
@@ -385,6 +408,28 @@ def _ipv6(match: re.Match[str]) -> str:
     except ValueError:
         return address
     return REDACTED if int(address.split(":", 1)[0] or "0", 16) >> 13 == 1 else address
+
+
+def _sub_lines(
+    pattern: re.Pattern[str],
+    hint: re.Pattern[str],
+    replace: Callable[[re.Match[str]], str],
+    text: str,
+) -> str:
+    """``pattern.sub(replace, text)`` run only on the lines that hold ``hint``.
+
+    No match spans a line break, and the search of a line ends after its ``\\n``, so the
+    lookarounds see the characters they see in the whole text.
+    """
+    pieces: list[str] = []
+    last = at = 0
+    while (hint_match := hint.search(text, at)) is not None:
+        start = text.rfind("\n", 0, hint_match.start()) + 1
+        at = text.find("\n", hint_match.end()) + 1 or len(text)
+        for match in pattern.finditer(text, start, at):
+            pieces += (text[last : match.start()], replace(match))
+            last = match.end()
+    return "".join([*pieces, text[last:]]) if pieces else text
 
 
 def _space_before(text: str, index: int) -> int:
@@ -538,11 +583,16 @@ class _Redactor:
 
     def redact(self, text: str) -> str:
         original = text
+        # Rules only replace spans with REDACTED, which holds none of the words below, so a word
+        # missing from the original text is missing when its rule runs.
+        lowered = text.lower()
         for pattern in _TOKENS:
             text = pattern.sub(REDACTED, text)
-        text = _AUTHORIZATION.sub(lambda match: match["prefix"] + REDACTED, text)
-        text = _BEARER.sub(_bearer, text)
-        text = _secret_assignments(text)
+        if "authorization" in lowered:
+            text = _AUTHORIZATION.sub(lambda match: match["prefix"] + REDACTED, text)
+        if "bearer" in lowered:
+            text = _BEARER.sub(_bearer, text)
+        text = _secret_assignments(text, lowered if text is original else text.lower())
         text = _SECRET_FLAG.sub(lambda match: _secret_value(match[0], match["value"]), text)
         text = _url_passwords(text)
         hinted = _EMAIL_HINT.search(text) is not None
@@ -551,9 +601,10 @@ class _Redactor:
             emailed = _emails(text)
             self.emailed |= emailed != text
             text = emailed
-        text = _oracle_vcn(text)
-        text = _IPV6.sub(_ipv6, text)
-        text = _IPV4.sub(self._ipv4, text)
+        if "oraclevcn.com" in lowered:
+            text = _oracle_vcn(text)
+        text = _sub_lines(_IPV6, _IPV6_HINT, _ipv6, text)
+        text = _sub_lines(_IPV4, _IPV4_HINT, self._ipv4, text)
         self.context = _next_context(self.context, text)
         self.changed |= text != original
         return text
@@ -604,6 +655,14 @@ class _Redactor:
             sink.write(
                 block if redacted == decoded else redacted.encode("utf-8", "surrogateescape")
             )
+
+    def changes(self, source: IO[bytes]) -> bool:
+        """Whether redacting ``source`` changes it, read only up to the first block that does."""
+        for block in _blocks(source):
+            decoded = block.decode("utf-8", "surrogateescape")
+            if self.redact(decoded) != decoded:
+                return True
+        return False
 
 
 def redact_text(text: str) -> str:
@@ -732,6 +791,19 @@ def _chunks(handle: IO[bytes], size: int) -> list[tuple[int, int]]:
     return bounds
 
 
+def _guessed_context(window: bytes, partial: bool, emails: bool) -> str:
+    """The context left by the whole lines of ``window``, the text right before a chunk.
+
+    ``partial`` says whether text precedes ``window``, whose first line is then cut.
+    """
+    if partial:
+        window = window[window.find(b"\n") + 1 :]
+    guess = _Redactor(emails=emails)
+    guess.context = "\0" if partial else ""
+    guess.redact(window.decode("utf-8", "surrogateescape"))
+    return guess.context
+
+
 def _redact_range(
     source: str, start: int, end: int, part: str, emails: bool, context: str | None
 ) -> tuple[str, str, bool, bool, bool]:
@@ -745,18 +817,209 @@ def _redact_range(
         if context is None:
             begin = max(0, start - _LOOKBACK_BYTES)
             handle.seek(begin)
-            window = handle.read(start - begin)
-            if begin:
-                window = window[window.find(b"\n") + 1 :]
-            guess = _Redactor(emails=emails)
-            guess.context = "\0" if begin else ""
-            guess.redact(window.decode("utf-8", "surrogateescape"))
-            context = guess.context
+            context = _guessed_context(handle.read(start - begin), begin > 0, emails)
         redactor = _Redactor(emails=emails)
         redactor.context = context
         handle.seek(start)
         redactor.copy(io.BytesIO(handle.read(end - start)), sink)
     return context, redactor.context, redactor.hinted, redactor.emailed, redactor.changed
+
+
+def _scan_chunk(
+    window: bytes, partial: bool, data: bytes, context: str | None
+) -> tuple[str, str, bool]:
+    """Whether redacting the chunk ``data`` changes it, with its starting and ending contexts.
+
+    Starts from ``context``, or when it is None from the one ``_guessed_context`` gives for
+    ``window`` and ``partial``.
+    """
+    if context is None:
+        context = _guessed_context(window, partial, emails=True)
+    redactor = _Redactor(emails=True)
+    redactor.context = context
+    changed = redactor.changes(io.BytesIO(data))
+    return context, redactor.context, changed
+
+
+def _scan_range(source: str, start: int, end: int, context: str | None) -> tuple[str, str, bool]:
+    """``_scan_chunk`` of bytes ``[start, end)`` of the file ``source``."""
+    begin = start if context is not None else max(0, start - _LOOKBACK_BYTES)
+    with open(source, "rb") as handle:
+        handle.seek(begin)
+        window = handle.read(start - begin)
+        data = handle.read(end - start)
+    return _scan_chunk(window, begin > 0, data, context)
+
+
+def _stream_chunks(stream: IO[bytes]) -> Iterator[tuple[bytes, bool, bytes]]:
+    """``_scan_chunk`` arguments for ``stream`` in chunks of about ``_CHUNK_BYTES`` cut after a
+    ``\\n``, each with up to ``_LOOKBACK_BYTES`` before it as its window."""
+    window, offset, pending = b"", 0, b""
+    while True:
+        data = stream.read(_CHUNK_BYTES)
+        text = pending + data
+        cut = text.rfind(b"\n") + 1 if data else len(text)
+        if cut:
+            chunk, pending = text[:cut], text[cut:]
+            yield window, offset > len(window), chunk
+            offset += cut
+            window = (
+                chunk[-_LOOKBACK_BYTES:]
+                if len(chunk) >= _LOOKBACK_BYTES
+                else (window + chunk)[-_LOOKBACK_BYTES:]
+            )
+        else:
+            pending = text
+        if not data:
+            return
+
+
+class _Prefixed:
+    """``stream`` read after ``head``, the bytes already taken from it."""
+
+    def __init__(self, head: bytes, stream: IO[bytes]) -> None:
+        self.head, self.stream = head, stream
+
+    def read(self, size: int) -> bytes:
+        if not self.head:
+            return self.stream.read(size)
+        head, self.head = self.head[:size], self.head[size:]
+        return head + self.stream.read(size - len(head))
+
+
+# A scan task: a worker function, its arguments and the context its text starts from, empty at
+# the start of a text and None for a chunk whose context the worker guesses.
+_Task = tuple[Callable[..., tuple[str, str, bool]], tuple[object, ...], str | None]
+_READ_ERRORS = (OSError, EOFError, tarfile.TarError, zlib.error)
+
+
+def _text_tasks(stream: IO[bytes]) -> Iterator[_Task]:
+    """The tasks of the text ``stream``, none if its first ``_SNIFF_BYTES`` show it is binary."""
+    head = stream.read(_SNIFF_BYTES)
+    if b"\0" in head:
+        return
+    for window, partial, chunk in _stream_chunks(_Prefixed(head, stream)):
+        yield _scan_chunk, (window, partial, chunk), None if window else ""
+
+
+def _file_tasks(path: Path) -> Iterator[_Task]:
+    """The tasks of every text of ``path``, in order.
+
+    An archive is read as one gzip stream and its members sent to the workers; the workers read
+    the chunks of a plain file themselves.
+    """
+    if path.name.endswith((".tar.gz", ".tgz")):
+        # Through gzip, which reads every gzip member as the rewrite does, unlike tarfile's "r|gz".
+        with (
+            gzip.open(path, "rb") as packed,
+            tarfile.open(fileobj=packed, mode="r|", bufsize=_BLOCK_BYTES) as archive,
+        ):
+            for member in archive:
+                data = archive.extractfile(member) if member.isfile() else None
+                if data is not None:
+                    yield from _text_tasks(data)
+        return
+    if path.name.endswith(".gz"):
+        with gzip.open(path, "rb") as source:
+            yield from _text_tasks(source)
+        return
+    with path.open("rb") as handle:
+        if b"\0" in handle.read(_SNIFF_BYTES):
+            return
+        bounds = _chunks(handle, path.stat().st_size)
+    for start, end in bounds:
+        yield _scan_range, (str(path), start, end), None if start else ""
+
+
+def _inline(
+    function: Callable[..., tuple[str, str, bool]], *args: object
+) -> concurrent.futures.Future:
+    future: concurrent.futures.Future = concurrent.futures.Future()
+    try:
+        future.set_result(function(*args))
+    except _READ_ERRORS as error:
+        future.set_exception(error)
+    return future
+
+
+def _scan_files(files: list[Path], pool: concurrent.futures.Executor | None) -> set[Path]:
+    """The files whose scan finds a text that redaction changes, or that cannot be read.
+
+    The tasks of all files run on ``pool``, or here one by one. They are joined in order as in
+    ``_redact_chunks``: a chunk whose guessed context differs from the one the chunk before it
+    ends with is scanned again here. The first change in a file ends its scan.
+    """
+    changed: set[Path] = set()
+    pending: collections.deque = collections.deque()
+    window = 2 * max(1, _WORKERS.jobs) if pool else 1
+    previous = ""
+
+    def join() -> None:
+        nonlocal previous
+        path, function, args, context, future = pending.popleft()
+        if path in changed:
+            future.cancel()
+            return
+        try:
+            assumed, ended, change = future.result()
+            if context is None and not _same_context(assumed, previous):
+                _, ended, change = function(*args, previous)
+        except _READ_ERRORS:
+            change = True
+        else:
+            previous = ended
+        if change:
+            changed.add(path)
+
+    try:
+        for path in files:
+            with contextlib.closing(_file_tasks(path)) as tasks:
+                while path not in changed:
+                    try:
+                        function, args, context = next(tasks)
+                    except StopIteration:
+                        break
+                    except _READ_ERRORS:
+                        changed.add(path)
+                        break
+                    if pool is None:
+                        future = _inline(function, *args, previous if context is None else context)
+                    else:
+                        future = pool.submit(function, *args, context)
+                    pending.append((path, function, args, context, future))
+                    while len(pending) >= window:
+                        join()
+        while pending:
+            join()
+    finally:
+        for *_, future in pending:
+            future.cancel()
+        concurrent.futures.wait([future for *_, future in pending])
+    return changed
+
+
+def _changed_files(files: list[Path]) -> set[Path]:
+    """The files that redaction may change, scanned before anything is written.
+
+    A scan runs the email-everywhere pass of ``_redact_stream``, and only a change it makes can
+    lead to the pass without emails, so a file whose scan changes nothing is left as it is. The
+    workers start only when the files hold at least ``_PARALLEL_BYTES``, counting a gzip file as
+    four times its size.
+    """
+    size = sum(path.stat().st_size * (4 if path.name.endswith(".gz") else 1) for path in files)
+    pool = _WORKERS.executor() if size >= _PARALLEL_BYTES else None
+    if pool is None:
+        return _scan_files(files, None)
+    try:
+        return _scan_files(files, pool)
+    except (OSError, NotImplementedError, concurrent.futures.BrokenExecutor) as error:
+        print(f"::warning::parallel scan failed ({error}); scanning serially")
+        _WORKERS.shutdown(off=not isinstance(error, OSError))
+    _WORKERS.paused = True
+    try:
+        return _scan_files(files, None)
+    finally:
+        _WORKERS.paused = False
 
 
 def _redact_chunks(
@@ -1047,10 +1310,15 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     files = _files(args.paths)
-    digests = _referenced_digests(files)
     outcomes: Counter[str] = Counter()
     try:
+        changed = _changed_files(files)
+        # Digests only guard files that change. A file the digest scan cannot read fails its
+        # change scan too, so its warning is still printed.
+        digests = _referenced_digests(files) if changed else frozenset()
         for path in files:
+            if path not in changed:
+                continue
             try:
                 outcome = _redact_file_or_serially(path, digests)
             except (OSError, EOFError, ValueError, tarfile.TarError, zlib.error) as error:
