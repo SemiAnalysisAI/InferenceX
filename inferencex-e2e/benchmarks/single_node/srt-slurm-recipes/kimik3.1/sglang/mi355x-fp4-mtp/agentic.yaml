@@ -1,8 +1,3 @@
-# The single-node image in amd-master.yaml pins both k3.1-amd-agentX checkouts.
-#   sgl-project/sglang @ 9f0669ea33
-#   sgl-project/sgl-amd-mono @ 6b24c74c52
-# InferenceX sets simulated acceptance for throughput and disables it for evaluation.
-
 base:
   schema: 2
   name: kimik3.1-fp4-mi355x-sglang-agentic
@@ -17,7 +12,6 @@ base:
     tachometer:
       enabled: false
   engine: sglang
-  # Loading the 1.56 TB checkpoint plus decode and prefill graph capture (~4m22s warm with fast_cache).
   health_check:
     max_attempts: 720
     interval_seconds: 10
@@ -49,45 +43,34 @@ base:
         speculative-draft-model-revision: b5459bb8e22fd543ef08cfd882696ca2ec28d9ef
         speculative-draft-attention-backend: triton
         speculative-draft-kv-cache-dtype: fp8_e4m3
-        # The golden AL curve was collected with block verification.
         speculative-use-block-verification: true
-        # The current token plus 7 drafts.
         speculative-num-draft-tokens: 8
-        # Without ReplaySSM, DFLASH keeps one KDA state per draft token and the KV pool collapses.
         enable-linear-replayssm-spec: true
         random-seed: 42
         language-model-only: true
       env:
         PYTHONNOUSERSITE: '1'
-        # Outlast AIPerf's pooled connections past Uvicorn's keep-alive.
         SGLANG_TIMEOUT_KEEP_ALIVE: '900'
-        # Core SGLang / AITER / K3.1 kernel masters (minimal non-default set on k3.1-amd-agentX).
         SGLANG_USE_AITER: '1'
         SGLANG_AITER_K3_OPT: '1'
         SGLANG_ENABLE_AMD_MONO_RUNTIME_K31_OPTIMIZATION: '1'
         SGLANG_DOMINO_FUSED_ROLLOUT: '1'
         AITER_SITUV2_A8W4: '1'
-        # Runtime & decode fast-paths (default False on AMD).
         SGLANG_OPT_MAMBA_SKIP_DECODE_LOCK: '1'
         SGLANG_OPT_CUDA_GRAPH_FILL_FAST_PATH: '1'
         SGLANG_EAGER_INPUT_NO_COPY: '1'
-        # AITER custom collective cutoffs (16 MiB empirical crossover vs RCCL on MI355X).
         AITER_CUSTOM_AR_DISABLE_LAMPORT: '1'
         AITER_CUSTOM_AR_MAX_SIZE: '16777216'
         AITER_CUSTOM_RS_MAX_SIZE: '16777216'
         SGLANG_ROCM_RUNTIME_RESERVE_GB: '16'
-        # ROCm / HIP runtime stability knobs.
         DEBUG_HIP_DYNAMIC_QUEUES: '0'
         HSA_DISABLE_COREDUMP_ON_EXCEPTION: '1'
-        # Pinned host pools; registered pageable pools stall every GPU queue on page migration.
         HSA_USERPTR_FOR_PAGED_MEM: '0'
-        # The MI355X nodes report MEC firmware 38, below the 177 that fixes the
-        # RCCL memory reclaim issue.
+        # RCCL workaround for older MEC firmware.
         HSA_NO_SCRATCH_RECLAIM: '1'
         RUSTUP_TOOLCHAIN: stable
   benchmark:
     env:
-      # Warmup can leave bytes unacknowledged past AIPerf's 30 s default.
       AIPERF_HTTP_TCP_USER_TIMEOUT: '900000'
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
 
@@ -95,12 +78,10 @@ override_tp8_c1:
   roles:
     agg:
       args:
-        # One running request: agent fan-out queues instead of sharing decode steps.
         max-running-requests: 1
         cuda-graph-max-bs-decode: 1
         chunked-prefill-size: 32768
       env:
-        # Tiled copies of the narrow launches' bf16 weights (~7.4 GB/GPU); only one request runs.
         SGLANG_AMD_MONO_K3_TILED: '1'
   benchmark:
     env:
@@ -111,14 +92,13 @@ override_tp8_c4:
   roles:
     agg:
       args:
-        # Allow the four sessions to progress together and bound individual prefills.
         max-running-requests: 4
         cuda-graph-max-bs-decode: 4
         max-prefill-tokens: 16384
         schedule-policy: uniboost
         uniboost-gamma: 0.5
         prefill-decode-interval: 16
-        prefill-decode-interval-min-bs: 4
+        prefill-decode-interval-min-bs: 2
         prefill-decode-interval-min-steps: 4
         max-mamba-cache-size: 150
   benchmark:
@@ -133,23 +113,15 @@ override_tp8_dcp8_c16:
         dcp-size: 8
         dcp-comm-backend: a2a
         mamba-full-memory-ratio: 0.65
-        enable-hierarchical-cache: true
-        hicache-ratio: 2.0
-        hicache-io-backend: kernel
-        hicache-mem-layout: page_first
-        hicache-write-policy: write_back
         max-running-requests: 6
         cuda-graph-max-bs-decode: 6
         prefill-decode-interval-min-bs: 4
-      env:
-        SGLANG_HICACHE_MAMBA_HOST_RATIO: '5'
   benchmark:
     env:
       CONC: '16'
-      KV_OFFLOADING: dram
-      KV_OFFLOAD_DRAM_SIZE: '950GB'
+      KV_OFFLOADING: none
 
-# Hold the server fixed across C32 and C48 to measure the effect of client load.
+# Shared C32 and C48 server settings.
 override_tp8_dcp8_c32:
   roles: &tp8_dcp8_mid
     agg:
@@ -294,8 +266,6 @@ override_tp8_dcp8_c96:
         schedule-policy: lpm
         schedule-conservativeness: 0.35
         min-free-slots-delay: 1
-        # Peak throughput Pareto point: 27,390.4 tot/GPU @ 27.93 InfX P90 (32.88 P50).
-        # Next sweep candidate: speculative-num-draft-tokens: 6, prefill-decode-interval: 16, min-bs: 56.
         max-running-requests: 64
         cuda-graph-bs-decode: [1, 2, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48, 52, 56, 60, 64]
         cuda-graph-backend-prefill: disabled
