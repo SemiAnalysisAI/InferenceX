@@ -12,7 +12,7 @@ from routing_trace import TRACES, load_rows
 _MASK64 = (1 << 64) - 1
 
 SOURCE_ID_BITS = 32
-WEIGHT_FLOOR, WEIGHT_SPAN = 57344, 8192
+WEIGHT_FLOOR, WEIGHT_SPAN = 49152, 16384
 SOURCE_ID_COLUMNS = SOURCE_ID_BITS
 ROUTINGS = ("uniform", *TRACES)
 
@@ -30,9 +30,9 @@ def build_global_routing(global_tokens: int, experts: int, topk: int, routing: s
     if global_tokens <= 0 or experts <= 0 or topk <= 0 or topk > experts:
         raise ValueError("global_tokens/experts/topk must be positive and topk <= experts")
     lightest = WEIGHT_FLOOR / (WEIGHT_FLOOR + (int(topk) - 1) * (WEIGHT_FLOOR + WEIGHT_SPAN - 1))
-    if lightest <= 1.75 / 32:
+    if lightest <= 2 * 2e-2:
         raise ValueError(f"top-{topk} leaves a gate weight of {lightest:.3f}, too close to the "
-                         "oracle's 1/32 tolerance to prove every expert's contribution")
+                         "oracle's 0.02 magnitude floor to prove every expert's contribution")
 
     # Keyed BLAKE2b as a deterministic random oracle over the coordinate tuple:
     # stdlib, byte-stable on every runtime, and uniform by construction.
@@ -62,9 +62,9 @@ def build_global_routing(global_tokens: int, experts: int, topk: int, routing: s
                 attempt += 1
         if trace is not None:
             selected = trace[token % trace.shape[0]].tolist()
-        # Gate weights stay within an 8:7 ratio of each other, so every expert carries a share of
-        # the combined output well above the oracle's tolerance (at top-16 at least 5.5% against
-        # 3.125%). A wider range let a dropped or doubled low-weight expert pass unnoticed.
+        # Gate weights stay within a 4:3 ratio of each other, so every gate (at least 4.7% at
+        # top-16) is above the oracle's 2% magnitude floor. Below the floor a gate's marker
+        # column would be judged absolutely and a dropped expert could pass.
         raw = [WEIGHT_FLOOR + counter(token, slot, 0, 1) % WEIGHT_SPAN for slot in range(int(topk))]
         denominator = float(sum(raw))
         indices.append(selected)

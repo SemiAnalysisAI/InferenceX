@@ -23,7 +23,7 @@ experts uniformly. Each is pinned by SHA-256 in `routing_trace.TRACES`.
 - **Replay** — A case with T tokens per rank uses the first G = T × EP rows of its phase,
   wrapping to the start when G exceeds the table. The keyed BLAKE2b counter supplies only
   the gate weights. Their 4:3 range keeps the lightest top-16 weight above the oracle's
-  relative tolerance.
+  magnitude floor.
 
 ### Layer selection and replay imbalance
 

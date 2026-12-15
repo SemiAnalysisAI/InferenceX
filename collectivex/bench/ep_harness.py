@@ -94,8 +94,8 @@ def add_common_args(ap: argparse.ArgumentParser) -> None:
     ap.add_argument("--workload-name", required=True)
     ap.add_argument("--seed", type=int, required=True,
                     help="seed for activations and gate weights. Trace replay takes expert indices "
-                         "from the pinned phase table. The keyed counter's 8:7 weight range keeps "
-                         "top-16 gates above the combine oracle's tolerance.")
+                         "from the pinned phase table. The keyed counter's 4:3 weight range keeps "
+                         "top-16 gates above the combine oracle's magnitude floor.")
     ap.add_argument("--version", type=int, required=True,
                     help="iterable benchmark version copied verbatim into the emitted result")
     # The single cross-SKU timing profile (configs/sweep.json `timing:`), baked in by the matrix.

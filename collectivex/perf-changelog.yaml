@@ -188,7 +188,7 @@
   description:
     - Run Kimi K3.1 Pro's shape (896 experts, top-16, 3584-wide tokens) instead of DeepSeek-V4-Pro's (384 experts, top-6, 7168-wide). Results are a new workload, not comparable case by case with earlier ones.
     - Replay expert choices captured from Kimi K3.1 Pro on the SPEED-Bench coding prompts (routing speedbench-coding) instead of uniform routing.
-    - Keep gate weights within an 8:7 ratio, and the check's per-expert scale within 28/32 to 31/32, so the correctness check sees every expert's contribution at top-16.
+    - Keep gate weights within a 4:3 ratio and give the correctness check one marker column per expert, so a missing, doubled or substituted expert copy fails at top-16.
 - date: 2026-12-15
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5653
   pools: [h200-dgxc, b200-nscale, gb200, gb300]
