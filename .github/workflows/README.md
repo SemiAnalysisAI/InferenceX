@@ -413,7 +413,8 @@ configured by these repository variables:
 `staged-verdict.yml` accepts a finished Markdown verdict from the Butter worker through
 `workflow_dispatch` on `main`. The sender is restricted to `functionstackx`.
 Protect the `butter-perf` environment with a main-only deployment policy.
-The publish step comments as `Klaud-Cold` with the `AGENT_PAT` repository
+The publish step checks both GitHub account ID `256449835` and login
+`butter-robot-infx` before posting with the `AGENT_PAT` repository
 secret, the same token the Klaud workflows use.
 The worker never receives the publishing credential.
 
@@ -434,7 +435,7 @@ to `gh workflow run staged-verdict.yml --ref main --json`.
 marked comment for the approved PR #5553 staging only. `publish` requires
 `BUTTER_PERF_LIVE=true`. On a new staging or changed report, the publisher posts
 the new comment, verifies its author and body, then removes the previous
-Klaud-Cold verdict with the same marker. Test and production markers are separate.
+verdict from that account with the same marker. Test and production markers are separate.
 When `COMPUTER_VERIFY_WEBHOOK_URL` is set, publishing also requires the repository
 variable `COMPUTER_VERIFY_DELEGATES_PUBLISH=true`. Set it only after the receiving
 checker dispatches this workflow instead of posting directly. Clear it before
