@@ -23,17 +23,7 @@ except Exception as exc:  # pragma: no cover - requires the benchmark image
     raise
 
 
-# The source pin in runtime/common.sh is upstream main, which carries #630 and #640; pools that opt
-# into AWS's EFA fork build it instead (collx_select_deepep_v2_source), and backend preparation
-# exports the chosen source as COLLX_DEEPEP_SOURCE (repo@commit). This adapter does not check the
-# wheel's commit tag, only that the loaded deep_ep exposes ElasticBuffer. The commit feeds
-# `library_version`, since the wheel reports 2.1.0+local (the build patches the tree, so setup.py
-# finds no clean git hash).
 _UPSTREAM_REPO = "https://github.com/deepseek-ai/DeepEP"
-_DEEPEP_REPO, _, _DEEPEP_COMMIT = (
-    os.environ.get("COLLX_DEEPEP_SOURCE") or f"{_UPSTREAM_REPO}@01dc3aaac82068020353dce2c302e38153c0bfaa"
-).rpartition("@")
-_EFA_FORK = _DEEPEP_REPO != _UPSTREAM_REPO
 
 # vLLM's ElasticBuffer flags: VLLM_DEEPEP_V2_PREFER_OVERLAP and
 # VLLM_DEEPEP_V2_ALLOW_MULTIPLE_REDUCTION both default to 0 (vllm/envs.py) and reach the buffer
@@ -133,6 +123,7 @@ class DeepEPV2Backend(LegacyBufferLL, EPBackend):
     # must expose, whether dispatch copies the handle, and whether the build carries the
     # EP_WIN_RELAXED_ORDERING opt-out patch.
     _buffer_class = "ElasticBuffer"
+    _default_source = f"{_UPSTREAM_REPO}@01dc3aaac82068020353dce2c302e38153c0bfaa"
     # prepare_backend.sh patches the legacy low-latency kernels for hidden 3584 and top-16
     # (patch_ll_shape.py); the version says so, since the pinned commit alone would not.
     _source_patches = "+ll-h3584-top16"
@@ -163,6 +154,12 @@ class DeepEPV2Backend(LegacyBufferLL, EPBackend):
         # Mode picks the kernel family (normal ElasticBuffer vs low-latency legacy
         # Buffer); base SUPPORTED_MODES enforces the allowed set.
         super().__init__(args, rank, world_size, local_rank, device)
+        # The patched wheel can report only a local version, so preparation supplies the commit.
+        source = os.environ.get("COLLX_DEEPEP_SOURCE") or self._default_source
+        self._repo, _, self._commit = source.rpartition("@")
+        if not self._repo or not self._commit:
+            raise RuntimeError(f"{self.name} requires COLLX_DEEPEP_SOURCE=repo@commit")
+        self._efa_fork = self._repo != _UPSTREAM_REPO
         self.group = dist.group.WORLD
         # Under FP8, normal mode quantizes inside the timed dispatch and low-latency casts inside
         # the dispatch kernel; either way the dequant lands in stage() (stage_device_work).
@@ -183,7 +180,7 @@ class DeepEPV2Backend(LegacyBufferLL, EPBackend):
         if (self._window_opt_out and os.environ.get("EP_WIN_RELAXED_ORDERING") == "1" and self.mode == "normal"
                 and world_size > int(args.scale_up_domain)):
             self.kernel_generation += "-relaxed-ordering"  # its own series; see methodology.md
-        if _EFA_FORK and self.mode == "normal":
+        if self._efa_fork and self.mode == "normal":
             self.kernel_generation += "-aws-efa-fork"  # AWS's EFA kernels; its own series
         if self.mode == "low-latency":
             self._enable_ll("legacy-buffer-ll")  # the legacy Buffer IBGDA decode kernels
@@ -198,12 +195,12 @@ class DeepEPV2Backend(LegacyBufferLL, EPBackend):
 
     @property
     def library_version(self) -> str:
-        """The installed wheel at the pinned source commit, e.g. 2.1.0+local@01dc3aa..."""
+        """The installed wheel, declared source commit and build patches."""
         try:
             wheel = metadata.version("deep_ep")
         except metadata.PackageNotFoundError:
             wheel = getattr(deep_ep, "__version__", "unknown")
-        return f"{wheel}@{_DEEPEP_COMMIT}{self._source_patches}"
+        return f"{wheel}@{self._commit}{self._source_patches}"
 
     def _dispatch_capacity(self, tokens):
         """Per-call `num_max_tokens_per_rank`: without the host sync DeepEP receives that many
@@ -303,9 +300,9 @@ class DeepEPV2Backend(LegacyBufferLL, EPBackend):
             "buffer_tokens_per_rank": getattr(self, "max_tokens", None),
             "zero_copy": False,
             "finalize_copy": True,
-            "deepep_source": _DEEPEP_REPO.removeprefix("https://github.com/"),
+            "deepep_source": self._repo.removeprefix("https://github.com/"),
             # The fork's scale-out kernel pair (unordered by default); upstream has one.
-            "hybrid_kernel": os.environ.get("EP_HYBRID_KERNEL", "unordered") if _EFA_FORK else "ordered",
+            "hybrid_kernel": os.environ.get("EP_HYBRID_KERNEL", "unordered") if self._efa_fork else "ordered",
         })
         return details
 

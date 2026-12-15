@@ -50,7 +50,7 @@ COLLX_DEEPEP_V26_REPO="https://github.com/deepseek-ai/DeepEP"
 COLLX_DEEPEP_V26_COMMIT="009ee50ae7f076c2e73a15318a4429a442971c5f"
 # V2.6 requires NCCL 2.32.3 (the vLLM v0.32.0 image carries 2.30.7). Part of the venv cache key.
 COLLX_DEEPEP_V26_NCCL_SPEC="nvidia-nccl-cu13==2.32.3"
-COLLX_DEEPEP_V26_BUILD_GEN="v26-1"
+COLLX_DEEPEP_V26_BUILD_GEN="v26-2"
 
 # Must match the image's CUDA line: the cu12 wheel's r12 host library on cu130 images survives
 # on sm90/sm100 but poisons the CUDA context during symmetric-heap init over MNNVL on sm103

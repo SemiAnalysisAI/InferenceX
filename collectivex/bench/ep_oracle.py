@@ -3,10 +3,7 @@ from __future__ import annotations
 
 import math
 
-# Combine is always BF16 and an FP8 dispatch is modeled exactly (the oracle applies the same
-# quant->dequant round-trip), so one frozen gate covers every precision. The models reproduce each
-# kernel's rounding, leaving only accumulation-order ambiguity: at most topk (8) BF16 stores at one
-# ulp (2^-8) each. A new model must be checked against that budget.
+# At top-16 the 4:3 gate range gives the lightest weight at least 4.7% versus 3.125% tolerance.
 # Below the magnitude floor the gate is effectively absolute.
 COMBINE_REL_TOL = 8 * 2.0 ** -8
 COMBINE_MAG_FLOOR = 2e-2

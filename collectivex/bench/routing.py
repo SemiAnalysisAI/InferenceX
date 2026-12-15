@@ -4,45 +4,21 @@ from __future__ import annotations
 
 import hashlib
 import struct
-from pathlib import Path
 
 import torch
+
+from routing_trace import TRACES, load_rows
 
 _MASK64 = (1 << 64) - 1
 
 SOURCE_ID_BITS = 32
 WEIGHT_FLOOR, WEIGHT_SPAN = 49152, 16384
 SOURCE_ID_COLUMNS = SOURCE_ID_BITS
-
-
-# Captured routing traces, by routing name: (file under traces/, sha256). A trace is real expert
-# choices recorded from the workload's model; see traces/README.md for how each was captured.
-TRACE_DIR = Path(__file__).resolve().parent / "traces"
-TRACES = {
-    "speedbench-coding": ("kimi-k3.1-pro-speedbench-coding.npz", "53b9d43006a036d76445cff0d5cb4d111bc6a75563cd159ee467b38d60ea0fa8"),
-}
 ROUTINGS = ("uniform", *TRACES)
 
 
-def load_trace(routing: str, phase: str, experts: int, topk: int):
-    """Return the captured [rows, topk] expert choices for one phase, checked against the pin."""
-    import numpy
-
-    name, digest = TRACES[routing]
-    path = TRACE_DIR / name
-    actual = hashlib.sha256(path.read_bytes()).hexdigest()
-    if actual != digest:
-        raise ValueError(f"routing trace {name} has sha256 {actual}, not the pinned {digest}")
-    with numpy.load(path) as archive:
-        if phase not in archive.files:
-            raise ValueError(f"routing trace {name} has no {phase!r} rows")
-        rows = archive[phase]
-        trace_experts = int(archive["experts"])
-    if rows.ndim != 2 or rows.shape[1] != topk or trace_experts != experts:
-        raise ValueError(
-            f"routing trace {name} is {trace_experts} experts, top-{rows.shape[-1]}; "
-            f"the workload is {experts} experts, top-{topk}"
-        )
+def load_trace(routing: str, phase: str | None, experts: int, topk: int) -> torch.Tensor:
+    rows = load_rows(routing, phase, experts, topk)
     return torch.from_numpy(rows.astype("int64"))
 
 

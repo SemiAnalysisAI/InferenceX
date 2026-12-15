@@ -1,16 +1,5 @@
 #!/usr/bin/env bash
 # Prepare one backend per allocated node and persist its rank environment.
-set -eo pipefail
-
-cd /ix/collectivex
-# shellcheck source=../runtime/common.sh
-source runtime/common.sh
-
-: "${COLLX_RUNNER:?COLLX_RUNNER not set}"
-: "${COLLX_BENCH:?COLLX_BENCH not set}"
-
-collx_log "backend preparation: runner=$COLLX_RUNNER bench=$COLLX_BENCH nodes=${COLLX_NODES:-1}"
-
 # Fresh rank tasks source only these backend-created values. Network variables
 # are reapplied by the rank wrapper from the platform profile.
 readonly -a RANK_ENV_VARS=(
@@ -368,27 +357,45 @@ deepep_v26_cache_root() {
 }
 
 deepep_v26_probe() {
-  "$VIRTUAL_ENV/bin/python" - <<'PY'
+  "$VIRTUAL_ENV/bin/python" - "$COLLX_DEEPEP_V26_NCCL_SPEC" <<'PY'
 import inspect
 import os
-import deep_ep
+import sys
 from importlib import metadata
-assert inspect.isclass(deep_ep.EPBuffer)
-# The image ships V2's deep_ep; the venv's build must be the one loaded.
-assert os.path.realpath(deep_ep.__file__).startswith(os.path.realpath(os.environ["VIRTUAL_ENV"]) + os.sep), deep_ep.__file__
-nccl = tuple(int(part) for part in metadata.version("nvidia-nccl-cu13").split(".")[:3])
-assert nccl >= (2, 32, 3), nccl
+from pathlib import Path
+
+import deep_ep
+
+if not inspect.isclass(getattr(deep_ep, "EPBuffer", None)):
+    raise SystemExit("DeepEP V2.6 requires deep_ep.EPBuffer")
+if Path(os.environ["VIRTUAL_ENV"]).resolve() not in Path(deep_ep.__file__).resolve().parents:
+    raise SystemExit(f"DeepEP V2.6 loaded outside the venv: {deep_ep.__file__}")
+installed = metadata.version("nvidia-nccl-cu13")
+if f"nvidia-nccl-cu13=={installed}" != sys.argv[1]:
+    raise SystemExit(f"NCCL {installed} installed, expected {sys.argv[1]}")
 PY
 }
 
-deepep_v26_activate() {
-  local root="$1" venv="$1/venv" venv_site nccl_root toolchain cuda_home cccl execution_id
+deepep_v26_activate_nccl() {
+  local venv="$1" venv_site nccl_root
   [ -x "$venv/bin/python" ] \
     || { collx_log "ERROR: DeepEP V2.6 venv interpreter is unavailable"; return 1; }
   for venv_site in "$venv"/lib/python*/site-packages; do break; done
   [ -d "$venv_site" ] || { collx_log "ERROR: DeepEP V2.6 venv site-packages is unavailable"; return 1; }
+  # The image may expose a different NCCL wheel through the inherited PYTHONPATH.
+  export PYTHONPATH="$venv_site${PYTHONPATH:+:$PYTHONPATH}"
   nccl_root="$(nvidia_package_root "$venv/bin/python" nvidia-nccl-cu13 nccl)" \
     || { collx_log "ERROR: DeepEP V2.6 NCCL package root is unavailable"; return 1; }
+  [[ "$nccl_root" == "$venv/"* ]] \
+    || { collx_log "ERROR: DeepEP V2.6 NCCL root outside the venv: $nccl_root"; return 1; }
+  export EP_NCCL_ROOT_DIR="$nccl_root" \
+    LD_LIBRARY_PATH="$nccl_root/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+    LIBRARY_PATH="$nccl_root/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
+}
+
+deepep_v26_activate() {
+  local root="$1" venv="$1/venv" toolchain cuda_home cccl execution_id
+  deepep_v26_activate_nccl "$venv" || return 1
   toolchain="$(cuda_toolchain_paths)" || return 1
   IFS=$'\t' read -r cuda_home cccl <<< "$toolchain"
   [ -n "$cuda_home" ] && [ -n "$cccl" ] || return 1
@@ -400,16 +407,12 @@ deepep_v26_activate() {
   export \
     VIRTUAL_ENV="$venv" \
     PATH="$venv/bin:${PATH#"$venv/bin:"}" \
-    PYTHONPATH="$venv_site${PYTHONPATH:+:$PYTHONPATH}" \
     CUDA_HOME="$cuda_home" \
     CPATH="$cccl:${CPATH:-}${CPATH:+:}$root/cuda-include:$root/elfutils/usr/include" \
     NVCC_PREPEND_FLAGS="-I$cccl ${NVCC_PREPEND_FLAGS:-}" \
-    EP_NCCL_ROOT_DIR="$nccl_root" \
     EP_JIT_CACHE_DIR="/tmp/collectivex-deepep-v26-jit-$execution_id" \
     EP_REUSE_NCCL_COMM=1 \
-    NCCL_CUMEM_ENABLE=1 \
-    LD_LIBRARY_PATH="$nccl_root/lib:${LD_LIBRARY_PATH:-}" \
-    LIBRARY_PATH="$nccl_root/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
+    NCCL_CUMEM_ENABLE=1
   unset "${DEEPEP_RANK_UNSETS[@]}"
   [ ! -L "$EP_JIT_CACHE_DIR" ] || { collx_log "ERROR: DeepEP V2.6 JIT cache path is unsafe"; return 1; }
   if ! mkdir -p "$EP_JIT_CACHE_DIR" || ! chmod 700 "$EP_JIT_CACHE_DIR"; then
@@ -429,6 +432,7 @@ deepep_v26_elfutils_headers() {
     arm64) pool="https://ports.ubuntu.com/ubuntu-ports/pool/main/e/elfutils" ;;
     *) collx_log "ERROR: no elfutils header source for $arch"; return 1 ;;
   esac
+  # Only the package version is pinned. The amd64 and arm64 archives lack verified SHA-256 pins.
   for deb in libdw-dev libelf-dev; do
     curl -fsSL --retry 3 -o "$root/$deb.deb" "$pool/${deb}_0.190-1.1build4_$arch.deb" \
       && dpkg-deb -x "$root/$deb.deb" "$root/elfutils" \
@@ -1204,6 +1208,19 @@ main() {
   esac
   write_rank_env
 }
+
+if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then return 0; fi
+
+set -eo pipefail
+
+cd /ix/collectivex
+# shellcheck source=../runtime/common.sh
+source runtime/common.sh
+
+: "${COLLX_RUNNER:?COLLX_RUNNER not set}"
+: "${COLLX_BENCH:?COLLX_BENCH not set}"
+
+collx_log "backend preparation: runner=$COLLX_RUNNER bench=$COLLX_BENCH nodes=${COLLX_NODES:-1}"
 
 rc=0; main || rc=$?
 collx_log "backend preparation: bench=$COLLX_BENCH rc=$rc"

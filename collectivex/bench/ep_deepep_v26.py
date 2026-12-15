@@ -19,6 +19,7 @@ class DeepEPV26Backend(DeepEPV2Backend):
     CUDA_GRAPH_MODES = ("normal",)
     kernel_generation = "v26-ep-buffer-vllm-nosync"
     _buffer_class = "EPBuffer"
+    _default_source = ""
     _source_patches = ""  # built unpatched
     _handle_copy = False  # asserted off since V2.5: handle copying was removed
     # Upstream registers the data window relaxed-ordering itself (#863), so there is no opt-out.

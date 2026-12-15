@@ -1,99 +1,111 @@
-#!/usr/bin/env python3
-"""The committed routing trace: pinned bytes, the workload's shape, and how it is replayed."""
 from __future__ import annotations
 
 import hashlib
 import json
-import re
 import sys
+import tempfile
 import unittest
+from importlib.util import find_spec
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
-BENCH = ROOT / "bench"
-sys.path.insert(0, str(BENCH))
+sys.path.insert(0, str(ROOT / "bench"))
 
-try:
-    import numpy
-except ImportError:  # pragma: no cover - numpy ships with every benchmark image
-    numpy = None
-try:
-    import torch  # noqa: F401
-    import routing
-except ImportError:  # pragma: no cover - torch is absent on plain CI runners
-    routing = None
-
-SWEEP = json.loads((ROOT / "configs" / "sweep.json").read_text(encoding="utf-8"))
-SOURCE = (BENCH / "routing.py").read_text(encoding="utf-8")
+HAS_NUMPY = find_spec("numpy") is not None
+HAS_TORCH = find_spec("torch") is not None
+if HAS_NUMPY:
+    import numpy as np
+    import routing_trace
+    if HAS_TORCH:
+        import torch
+        import routing
+        from ep_backend import EPBackend
 
 
-def pinned() -> dict[str, tuple[str, str]]:
-    """routing name -> (file, sha256), read from routing.py without importing torch."""
-    return {name: (file, digest) for name, file, digest in
-            re.findall(r'"([a-z0-9-]+)": \("([^"]+\.npz)", "([0-9a-f]{64})"\)', SOURCE)}
-
-
+@unittest.skipUnless(HAS_NUMPY, "numpy is not installed")
 class TraceAsset(unittest.TestCase):
-    def test_the_sweep_routing_is_a_pinned_trace(self) -> None:
-        self.assertIn(SWEEP["routing"], pinned())
-
-    def test_bytes_match_the_pin(self) -> None:
-        for file, digest in pinned().values():
-            actual = hashlib.sha256((BENCH / "traces" / file).read_bytes()).hexdigest()
-            self.assertEqual(actual, digest, file)
-
-    @unittest.skipIf(numpy is None, "numpy is not installed")
-    def test_rows_are_the_workload_shape(self) -> None:
-        workload = SWEEP["workload"]
-        file, _ = pinned()[SWEEP["routing"]]
-        with numpy.load(BENCH / "traces" / file) as archive:
-            self.assertEqual(int(archive["experts"]), workload["routed_experts"])
-            for phase in workload["token_ladders"]:
-                rows = archive[phase]
-                self.assertEqual(rows.shape[1], workload["topk"])
-                self.assertLess(int(rows.max()), workload["routed_experts"])
-                # top-k picks distinct experts; a repeated one would double a token's copy.
-                ordered = numpy.sort(rows, axis=1)
-                self.assertTrue(bool((ordered[:, 1:] != ordered[:, :-1]).all()), phase)
+    def test_pinned_trace_supplies_valid_experts_for_the_sweep(self) -> None:
+        sweep = json.loads((ROOT / "configs" / "sweep.json").read_text())
+        workload = sweep["workload"]
+        experts, topk = workload["routed_experts"], workload["topk"]
+        for phase in workload["token_ladders"]:
+            with self.subTest(phase=phase):
+                rows = routing_trace.load_rows(sweep["routing"], phase, experts, topk)
+                self.assertEqual(rows.shape[1], topk)
+                self.assertGreaterEqual(rows.min(), 0)
+                self.assertLess(rows.max(), experts)
+                ordered = np.sort(rows, axis=1)
+                self.assertTrue((ordered[:, 1:] != ordered[:, :-1]).all())
 
 
-@unittest.skipIf(routing is None, "torch is not installed")
+@unittest.skipUnless(HAS_NUMPY, "numpy is not installed")
 class TraceReplay(unittest.TestCase):
     def setUp(self) -> None:
-        workload = SWEEP["workload"]
-        self.experts, self.topk = workload["routed_experts"], workload["topk"]
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name) / "fixture.npz"
+        directory = mock.patch.object(routing_trace, "TRACE_DIR", self.path.parent)
+        directory.start()
+        self.addCleanup(directory.stop)
+        pins = mock.patch.dict(routing_trace.TRACES)
+        pins.start()
+        self.addCleanup(pins.stop)
+        self.pin(decode=[[0, 1], [2, 3], [4, 5]], prefill=[[5, 4], [3, 2], [1, 0]])
 
-    def build(self, tokens: int, phase: str):
-        return routing.build_global_routing(
-            tokens, self.experts, self.topk, SWEEP["routing"], 67, phase)
+    def pin(self, **phases: list[list[int]]) -> None:
+        np.savez(self.path, experts=6, topk=2, model_layer=1,
+                 **{key: np.array(rows, dtype=np.uint16) for key, rows in phases.items()})
+        digest = hashlib.sha256(self.path.read_bytes()).hexdigest()
+        routing_trace.TRACES["speedbench-coding"] = (self.path.name, digest)
 
-    def test_replay_is_the_first_rows_and_wraps(self) -> None:
-        trace = routing.load_trace(SWEEP["routing"], "decode", self.experts, self.topk)
-        idx, weights = self.build(64, "decode")
-        self.assertTrue(bool((idx == trace[:64]).all()))
-        self.assertEqual(tuple(weights.shape), (64, self.topk))
-        prefill = routing.load_trace(SWEEP["routing"], "prefill", self.experts, self.topk)
-        rows = prefill.shape[0]
-        idx, _ = self.build(rows + 8, "prefill")
-        self.assertTrue(bool((idx[rows:] == prefill[:8]).all()))
+    def test_modified_bytes_fail_before_loading(self) -> None:
+        self.path.write_bytes(b"corrupt")
+        with self.assertRaisesRegex(ValueError, "sha256"):
+            routing_trace.load_rows("speedbench-coding", "decode", 6, 2)
 
-    def test_replay_is_deterministic_and_phase_specific(self) -> None:
-        first, _ = self.build(128, "decode")
-        again, _ = self.build(128, "decode")
-        other, _ = self.build(128, "prefill")
-        self.assertTrue(bool((first == again).all()))
-        self.assertFalse(bool((first == other).all()))
-
-    def test_a_trace_needs_its_phase_and_shape(self) -> None:
+    def test_wrong_workload_or_malformed_table(self) -> None:
+        for experts, topk in ((8, 2), (6, 3)):
+            with self.subTest(experts=experts, topk=topk), self.assertRaises(ValueError):
+                routing_trace.load_rows("speedbench-coding", "decode", experts, topk)
+        self.pin(decode=[])
         with self.assertRaises(ValueError):
-            self.build(8, "train")
-        with self.assertRaises(ValueError):
-            routing.build_global_routing(8, 384, 6, SWEEP["routing"], 67, "decode")
+            routing_trace.load_rows("speedbench-coding", "decode", 6, 2)
 
-    def test_weights_match_uniform_routing(self) -> None:
-        _, traced = self.build(32, "decode")
-        _, uniform = routing.build_global_routing(32, self.experts, self.topk, "uniform", 67)
-        self.assertTrue(bool((traced == uniform).all()))
+    def test_missing_phase_and_metadata_are_rejected(self) -> None:
+        self.pin(decode=[[0, 1]])
+        with self.assertRaisesRegex(ValueError, "no 'prefill' rows"):
+            routing_trace.load_rows("speedbench-coding", "prefill", 6, 2)
+        for phase in ("experts", "topk", "model_layer", "train", None):
+            with self.subTest(phase=phase), self.assertRaisesRegex(ValueError, "invalid trace phase"):
+                routing_trace.load_rows("speedbench-coding", phase, 6, 2)
+
+    def test_each_phase_reads_its_own_rows(self) -> None:
+        decode = routing_trace.load_rows("speedbench-coding", "decode", 6, 2)
+        prefill = routing_trace.load_rows("speedbench-coding", "prefill", 6, 2)
+        self.assertEqual(decode.tolist(), [[0, 1], [2, 3], [4, 5]])
+        self.assertEqual(prefill.tolist(), [[5, 4], [3, 2], [1, 0]])
+
+    @unittest.skipUnless(HAS_TORCH, "torch is not installed")
+    def test_rank_one_crosses_the_wrap_in_the_requested_phase(self) -> None:
+        backend = SimpleNamespace(world_size=2, rank=1, device="cpu")
+        args = SimpleNamespace(experts=6, topk=2, routing="speedbench-coding", seed=67, hidden=32)
+        for phase, expected in (("decode", [[4, 5], [0, 1]]), ("prefill", [[1, 0], [5, 4]])):
+            with self.subTest(phase=phase):
+                args.phase = phase
+                inputs = EPBackend._build_rank_inputs(backend, args, 2)
+                self.assertEqual(inputs.topk_idx.tolist(), expected)
+                self.assertEqual(inputs.topk_idx.dtype, torch.int64)
+
+    @unittest.skipUnless(HAS_TORCH, "torch is not installed")
+    def test_seed_changes_only_the_replayed_weights(self) -> None:
+        first, weights = routing.build_global_routing(4, 6, 2, "speedbench-coding", 67, "decode")
+        again, other = routing.build_global_routing(4, 6, 2, "speedbench-coding", 68, "decode")
+        self.assertEqual(first.tolist(), [[0, 1], [2, 3], [4, 5], [0, 1]])
+        self.assertTrue(torch.equal(first, again))
+        self.assertFalse(torch.equal(weights, other))
+        torch.testing.assert_close(weights.sum(dim=1), torch.ones(4))
 
 
 if __name__ == "__main__":

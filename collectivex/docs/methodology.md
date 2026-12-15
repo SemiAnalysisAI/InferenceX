@@ -9,18 +9,20 @@ back. No expert compute runs, so it measures neither overlap nor serving through
 rank or recommend.
 
 **Intent: benchmark what production does.** Each library runs the configuration a serving engine
-selects for it. Configurations no engine can select today (UCCL-EP, NCCL EP `normal` mode and NCCL
-EP FP8) still run, as library rows labelled `candidate`. The intent covers configuration only: the
-workload is synthetic.
+selects for it. Configurations no engine can select today (DeepEP V2.6, UCCL-EP, NCCL EP
+`normal` mode and NCCL EP FP8) still run as library rows labelled `candidate`. The workload
+is synthetic.
 
 - **Shape** `kimi-k3.1-pro`: hidden 3584 (the width Kimi K3.1 Pro routes after its
   down-projection), top-k 16, 896 experts, packed placement.
 - **Routing** `speedbench-coding`: each token's 16 experts are replayed from a capture of Kimi K3.1
   Pro on the 80 SPEED-Bench coding prompts used for golden acceptance lengths, one median layer,
-  decode and prefill tables separately ([details](../bench/traces/README.md)). Deterministic and
-  proven identical on every rank. Per-GPU load is close to even at EP8 (spread 0.04 to 0.05 of the
-  mean) and less so at EP16 (0.12 to 0.13); each row publishes its own figure as
-  `routing.payload_rank_cv`.
+  decode and prefill tables separately ([details](../bench/traces/README.md)). Each row reports
+  `routing.payload_rank_cv`, the standard deviation of per-rank token copies divided by their
+  mean, counting a token once per destination rank. The large batches sampled for layer selection
+  gave 0.04–0.05 at EP8 and 0.12–0.13 at EP16. Small decode windows can be much less balanced.
+  In replay, approximate EP8/EP16 values are 0.17/0.27 at T=1, 0.07/0.13 at T=8, 0.04/0.11 at
+  T=64 and 0.04/0.12 at T=512. Prefill is about 0.05/0.135 across the ladder.
 - **Earlier workload** `deepseek-v4-pro` (hidden 7168, top-k 6, 384 experts, uniform routing): its
   cases stay listed in `results/archived-cases.json` so the dashboard keeps showing their results.
   They are not generated or run any more.
@@ -69,9 +71,11 @@ Each backend/topology runs one pinned configuration. Token ladders live in `conf
 
 `sweep_matrix.py` turns the requested SKUs, backends, EP sizes, modes, precisions and ladders into
 shards of one allocation each; a filter shrinks the matrix without changing the contract.
-`results/cases.json` is the committed snapshot of the full matrix, and a unit test fails when it
-drifts from the configs. A cell whose backend runs on that SKU only at another EP size is listed as
-`unsupported`. Success is decided only by the benchmark's return code.
+`results/cases.json` covers 574 cases. The live matrix contains 310 cases (282 runnable EP,
+18 swap-blocks and 10 unsupported EP). The archive adds 264 DeepSeek-V4-Pro cases for display
+only (254 runnable and 10 unsupported). CI regenerates the unfiltered two-suite export and
+checks it against the committed file. A cell whose backend runs on that SKU only at another
+EP size is listed as `unsupported`. Success is decided only by the benchmark's return code.
 
 ### Ladder Clamps
 
@@ -81,14 +85,15 @@ ladders stop at 256. NCCL EP sizes its group to the ladder's top and runs every 
 
 ### Unmeasured Cases
 
-Eleven registered EP cases have no published result:
+Kimi K3.1 Pro coverage has yet to be measured. The published DeepSeek-V4-Pro run lacked results
+for eleven registered EP cases.
 
-- **h100-dgxc EP16 prefill, deepep-v2 `normal` and nccl-ep `low-latency`** (four cases): they do not
+- **h100-dgxc EP16 prefill, deepep-v2 `normal` and nccl-ep `low-latency`** (four cases) did not
   finish through the EFA proxy inside `COLLX_RUN_TIMEOUT`.
-- **mi355x mori EP16** (six cases): two-node MoRI does not start on the vLLM v0.32.0 ROCm image until
-  the hosts' AINIC user space matches the image's.
-- **mi325x uccl-ep `low-latency` EP16 FP8**: UCCL stalls before the first measurement
-  ([uccl-project/uccl#1111](https://github.com/uccl-project/uccl/issues/1111)); BF16 runs.
+- **mi355x mori EP16** (six cases) failed to start because the hosts' AINIC user space differed
+  from the vLLM v0.32.0 ROCm image's.
+- **mi325x uccl-ep `low-latency` EP16 FP8** stalled before the first measurement
+  ([uccl-project/uccl#1111](https://github.com/uccl-project/uccl/issues/1111)). BF16 ran.
 
 ### Precision
 
@@ -117,8 +122,14 @@ quant-format mismatch fallback does. It is a verification hatch, not a second me
 ## Backends
 
 Each backend runs the configuration its reference engine selects: vLLM, except TensorRT-LLM for NCCL
-EP low-latency ([nccl-ep.md](nccl-ep.md)). Backend source pins live in `runtime/common.sh` and are
-enforced by exact fetched-commit comparison; each adapter's import probe rejects any other build.
+EP low-latency ([nccl-ep.md](nccl-ep.md)). Preparation checks fetched commits against the source
+pins in `runtime/common.sh`. Import probes check the installed API and location. The source commit
+in `implementation.library_version` comes from the build record or the launch environment.
+
+DeepEP V2 records `<wheel>@<commit>+ll-h3584-top16` because its legacy kernels add hidden 3584
+and raise the shared top-k limit to 16. UCCL-EP records `patch:ll-h3584` among its build flags.
+These markers apply to every row from the patched build. DeepEP V2.6 uses the unpatched
+`EPBuffer` and records `<wheel>@<commit>` without a suffix.
 
 ### DeepEP V2
 
@@ -158,7 +169,9 @@ Built from source with `USE_DMABUF=1 PER_EXPERT_BATCHING=1` (`implementation.lib
   polls the host before launching, so it stays eager and passes the host gate
   ([Rank Alignment](#rank-alignment)). Its pair period therefore runs above its roundtrip at small T
   (by up to 95 µs BF16 and 230 µs FP8).
-- **`low-latency`** issues DeepEP V2's calls with vLLM's 256-token receive.
+- **`low-latency`** issues DeepEP V2's calls with vLLM's 256-token receive. MI300X and MI325X
+  are excluded because HIP dispatch has at most 16 warps. Top-16 requires 16 sending warps
+  plus one to count assignments.
 - **AMD builds** use pinned host memory for managed allocations, a plain launch instead of
   `cudaLaunchKernelEx`, and UCCL's aggressive-atomic and inflight-byte settings; `library_config`
   does not record these.
@@ -201,10 +214,13 @@ DeepSeek blockwise scales as a fourth payload.
 
 ## Workload Identity
 
-One deterministic workload is generated over the global token batch from the seed and sliced by
-source rank. A keyed BLAKE2b counter gives byte-identical expert indices and gate weights on every
-runtime, and the routing trace must match across ranks before a case can succeed. Adapters may not
-generate routing.
+For `speedbench-coding`, the first `T × EP` rows of the pinned phase table supply the expert
+indices, wrapping to the start as needed. The seed keys a BLAKE2b counter that generates only
+the gate weights for replay. The 4:3 range limits the largest raw weight to 4/3 of the smallest. After
+normalization even the lightest top-16 gate carries at least 4.7% of the weight, above the
+combine oracle's 3.125% relative tolerance. The seed also determines synthetic activations.
+Each rank takes its slice of the global batch, and the global routing must match across ranks
+before a case can succeed. Adapters may not generate routing.
 
 ## Measurement
 
@@ -236,9 +252,9 @@ two cells whose MAX gap is smaller than the larger spread are not separated. Iso
 ### CUDA Graph Replay
 
 Engines capture decode, so graph-compatible decode pairs replay CUDA graphs; prefill stays eager
-everywhere, and `COLLX_CUDA_GRAPH=0` forces eager. Graphed: deepep-v2 (both modes), nccl-ep (both
-modes; HT runs NCCL graph usage mode 1, `-gum1`), mori (both modes), flashinfer-ep, and uccl-ep
-low-latency intranode only.
+everywhere, and `COLLX_CUDA_GRAPH=0` forces eager. Graphed decode covers deepep-v2 (both modes),
+deepep-v26 (normal), nccl-ep (both modes, HT runs NCCL graph usage mode 1, `-gum1`),
+mori (both modes), flashinfer-ep, and uccl-ep low-latency intranode only.
 
 Only the launch changes. Each fresh-entry component captures one pair with the alignment ahead of its
 first event; each chain sibling is one graph of 128 pairs. Capture uses torch's `global` error mode,
@@ -346,9 +362,9 @@ the verdict.
 
 The combine model follows `implementation.combine_reduction`: `domain-fp32` (uccl-ep, MoRI, nccl-ep
 HT, FlashInfer) reduces in FP32 per scale-up domain and casts before the scale-out sum; `rank-fp32`
-(deepep-v2, nccl-ep low-latency rank-major) sums per destination rank in FP32. The gate is max
-relative error (denominator clamped at 0.02) below `8 * 2^-8`. Under FP8 the oracle applies the
-backend's exact quantize, so the payload check stays bit-exact.
+(deepep-v2 normal, deepep-v26, nccl-ep low-latency rank-major) sums per destination rank in FP32.
+The gate requires max relative error (denominator clamped at 0.02) below `8 * 2^-8`. Under FP8
+the oracle applies the backend's exact quantize, so the payload check stays bit-exact.
 
 ## Result Document
 
@@ -412,8 +428,9 @@ because compute nodes may have no network.
 Each image tag is imported once per cluster into a squash, refreshed when the registry digest moves
 (`COLLX_IMAGE_REFRESH=1` forces it) and validated on each use. Backends the image does not ship are
 built at their pins into a mode-0700 cache mounted as `/cx-cache`, keyed by CPU and GPU architecture,
-image and pin. DeepEP V2 builds against the image's torch and NCCL, as vLLM does; the b300 EFA fork
-carries NCCL 2.32.3 and torch 2.11.0. `runtime.framework` and `runtime.collective_library` record the
+image and pin. DeepEP V2 builds against the image's torch and NCCL, as vLLM does. The b300 EFA fork
+carries NCCL 2.32.3 and torch 2.11.0. DeepEP V2.6 uses the image's torch and requires the exact
+NCCL 2.32.3 wheel in its own venv. `runtime.framework` and `runtime.collective_library` record the
 pair. A cache that fails its runtime probes is rejected, never reset.
 
 ## Result Delivery

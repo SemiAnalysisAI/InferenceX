@@ -1,34 +1,54 @@
 #!/usr/bin/env python3
-"""Let the DeepEP-lineage low-latency kernels take the Kimi K3.1 Pro shape (hidden 3584, top-16).
-
-Both DeepEP V2's legacy low-latency kernels and UCCL-EP's compile a fixed list of hidden sizes,
-and DeepEP caps top-k at 11. This adds the 3584 case and raises the cap to 16; no other shape's
-kernel changes. A pin that moves either site fails here instead of building unpatched.
+"""Add hidden 3584 to the legacy launch switch and raise DeepEP's shared top-k caps to 16.
 
 usage: patch_ll_shape.py <launch header> [<internode_ll.cu>]
 """
+from __future__ import annotations
+
 import re
 import sys
+from pathlib import Path
 
 HIDDEN = 3584
 TOPK = 16
 
-launch = sys.argv[1]
-src = open(launch).read()
-case = re.compile(r"^(\s*)case 2560:(\s*\\)\n(\s*)case_macro\(2560\);(\s*\\)\n", re.M)
-found = case.findall(src)
-assert len(found) == 1, f"{launch}: hidden-size switch changed shape"
-if f"case {HIDDEN}:" not in src:
-    def add(m):
-        both = m.group(0)
-        return both + both.replace("2560", str(HIDDEN))
-    src = case.sub(add, src)
-    open(launch, "w").write(src)
 
-if len(sys.argv) > 2:
-    kernel = sys.argv[2]
-    src = open(kernel).read()
-    cap = re.compile(r"(constexpr int kNumMaxTop[Kk] = )(\d+);")
-    caps = cap.findall(src)
-    assert len(caps) == 2 and all(int(v) <= TOPK for _, v in caps), f"{kernel}: top-k caps changed"
-    open(kernel, "w").write(cap.sub(rf"\g<1>{TOPK};", src))
+def arm(size: int) -> re.Pattern[str]:
+    return re.compile(
+        rf"^[ \t]*case {size}:[ \t]*\\\n[ \t]*case_macro\({size}\);[ \t]*\\\n", re.M
+    )
+
+
+def patch_launch(path: Path) -> str:
+    src = path.read_text()
+    anchors = list(arm(2560).finditer(src))
+    if len(anchors) != 1:
+        raise SystemExit(f"{path}: expected one hidden-size switch arm for 2560")
+    anchor = anchors[0]
+    pos = anchor.end()
+    # Only the arm next to the anchor belongs to the switch we patched.
+    if not re.search(rf"\bcase\s+{HIDDEN}\s*:", src):
+        src = src[:pos] + anchor.group().replace("2560", str(HIDDEN)) + src[pos:]
+    if (not arm(HIDDEN).match(src, pos)
+            or len(re.findall(rf"\bcase\s+{HIDDEN}\s*:", src)) != 1
+            or len(re.findall(rf"\bcase_macro\s*\(\s*{HIDDEN}\s*\)", src)) != 1):
+        raise SystemExit(f"{path}: expected exactly one complete hidden-size switch arm for {HIDDEN}")
+    return src
+
+
+def patch_caps(path: Path) -> str:
+    src = path.read_text()
+    cap = re.compile(r"^([ \t]*constexpr int kNumMaxTop[Kk] = )(\d+);", re.M)
+    values = [int(value) for _, value in cap.findall(src)]
+    if values not in ([11, 11], [TOPK, TOPK]):
+        raise SystemExit(f"{path}: expected two matching top-k caps of 11 or {TOPK}, found {values}")
+    return cap.sub(rf"\g<1>{TOPK};", src)
+
+
+if __name__ == "__main__":
+    launch = Path(sys.argv[1])
+    header = patch_launch(launch)
+    if len(sys.argv) > 2:
+        kernel = Path(sys.argv[2])
+        kernel.write_text(patch_caps(kernel))
+    launch.write_text(header)

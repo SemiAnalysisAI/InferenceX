@@ -371,16 +371,16 @@ def extract_shard(matrix_path: str, shard_id: str, output_path: str) -> dict[str
 ARCHIVED_CASES = Path(__file__).resolve().parent / "results" / "archived-cases.json"
 
 
-def archived_cases(live: dict[str, Any]) -> list[dict[str, Any]]:
+def archived_cases(live: dict[str, Any], path: Path) -> list[dict[str, Any]]:
     """Cases of earlier workloads, kept in the dashboard's coverage so their results stay shown.
 
     The dashboard keeps a stored result only while its case is still listed as runnable. These
     are listed verbatim and never generated or run again; one whose id the sweep now generates
     is dropped in favour of the live case.
     """
-    archive = json.loads(ARCHIVED_CASES.read_text(encoding="utf-8"))
+    archive = json.loads(path.read_text(encoding="utf-8"))
     if archive["version"] != live["version"]:
-        raise SystemExit(f"{ARCHIVED_CASES.name} is version {archive['version']}, "
+        raise SystemExit(f"{path.name} is version {archive['version']}, "
                          f"not the sweep's {live['version']}")
     current = {item["case"]["case_id"] for item in live["requested_cases"]}
     return [item for item in archive["requested_cases"]
@@ -405,8 +405,15 @@ def main() -> int:
     parser.add_argument("--shard-id", default="")
     parser.add_argument("--out", default="")
     parser.add_argument("--cases-json", default="", metavar="PATH",
-                        help="also write {version, requested_cases}, the dashboard's coverage")
+                        help="write dashboard coverage including the archive (full matrix only)")
     args = parser.parse_args()
+
+    if args.cases_json and (
+        args.extract_from or args.backend != "all" or args.only_sku or args.ep_sizes
+        or args.precisions or args.modes or _comma_subset("suites", args.suites, SUITES) != set(SUITES)
+    ):
+        parser.error("--cases-json requires the unfiltered full matrix (--suites ep,swap-blocks). "
+                     "Use --out for filtered matrices.")
 
     if args.extract_from:
         if not all((args.shard_id, args.out)):
@@ -432,7 +439,7 @@ def main() -> int:
         )
     if args.cases_json:
         cases = {key: matrix[key] for key in ("version", "requested_cases")}
-        cases["requested_cases"] = cases["requested_cases"] + archived_cases(cases)
+        cases["requested_cases"] = cases["requested_cases"] + archived_cases(cases, ARCHIVED_CASES)
         Path(args.cases_json).write_text(json.dumps(cases, indent=1, sort_keys=True) + "\n",
                                          encoding="utf-8")
     runnable = sum(item["disposition"] == "runnable" for item in matrix["requested_cases"])
