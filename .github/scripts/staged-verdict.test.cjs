@@ -86,14 +86,30 @@ test('only the latest matching successful staging after an explicit request qual
   assert.throws(() => validateStage(input, [command, bot, { ...bot, id: 23 }]));
 });
 
+const publisher = { id: 256449835, login: 'butter-robot-infx' };
+
+test('rejects an unexpected publisher before any comment operation', () => {
+  const input = fixture();
+  for (const user of [null, {}, { login: publisher.login }, { ...publisher, id: 1 },
+    { ...publisher, id: String(publisher.id) }, { ...publisher, login: 'Klaud-Cold' }]) {
+    const calls = [];
+    assert.throws(() => publishVerdict(input, [], input.body, args => {
+      calls.push(args);
+      return user;
+    }), /Publisher identity mismatch/);
+    assert.deepEqual(calls, [['user']]);
+  }
+});
+
 test('a restage posts even an identical verdict before deleting only its earlier marker', () => {
   const input = { ...fixture(), stage: 50 };
   const body = input.body;
-  const old = { id: 20, user: { login: 'Klaud-Cold' }, body };
-  const other = { ...old, id: 21, user: { login: 'another' } };
+  const old = { id: 20, user: publisher, body };
+  const other = { ...old, id: 21, user: { ...publisher, id: 1 } };
   const shadow = { ...old, id: 22, body: fixture('test').body };
   const calls = [];
   const posted = publishVerdict(input, [old, other, shadow], body, (args, data) => {
+    if (args[0] === 'user') return publisher;
     calls.push([args[2] || 'GET', args[0]]);
     if (args[2] === 'POST') return { ...old, id: 60, body: data.body };
     if (args.length === 1) return old;
@@ -103,22 +119,41 @@ test('a restage posts even an identical verdict before deleting only its earlier
   assert.deepEqual(calls, [['POST', path + '5553/comments'], ['GET', path + 'comments/20'],
     ['DELETE', path + 'comments/20']]);
   const retry = [];
-  publishVerdict(input, [old, posted], body, args => { retry.push(args[2] || 'GET'); return old; });
+  publishVerdict(input, [old, posted], body, args => {
+    if (args[0] === 'user') return publisher;
+    retry.push(args[2] || 'GET');
+    return old;
+  });
   assert.deepEqual(retry, ['GET', 'DELETE']);
 });
 
 test('a failed or mismatched post never removes the old verdict', () => {
   const input = { ...fixture(), stage: 50 };
   const body = fixture('test').body;
-  const old = { id: 20, user: { login: 'Klaud-Cold' }, body };
+  const old = { id: 20, user: publisher, body };
   for (const response of [null, { ...old, id: 65, body: 'changed' },
+    { ...old, id: 65, user: { ...publisher, id: 1 } },
     { ...old, id: 65, user: { login: 'another' } }]) {
     const calls = [];
     assert.throws(() => publishVerdict(input, [old], body, args => {
+      if (args[0] === 'user') return publisher;
       calls.push(args[2]);
       if (!response) throw Error('Post failed');
       return response;
     }));
     assert.deepEqual(calls, ['POST']);
   }
+});
+
+test('cleanup rechecks the account ID before deleting a previous verdict', () => {
+  const input = { ...fixture(), stage: 50 };
+  const old = { id: 20, user: publisher, body: input.body };
+  const posted = { ...old, id: 60 };
+  const calls = [];
+  assert.throws(() => publishVerdict(input, [old, posted], input.body, args => {
+    if (args[0] === 'user') return publisher;
+    calls.push(args[2] || 'GET');
+    return { ...old, user: { ...publisher, id: 1 } };
+  }), /Previous verdict changed/);
+  assert.deepEqual(calls, ['GET']);
 });
