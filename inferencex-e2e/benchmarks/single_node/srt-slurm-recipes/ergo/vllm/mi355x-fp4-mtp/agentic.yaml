@@ -239,17 +239,15 @@ override_tp8_amdk_c16:
       CONC: '16'
 
 # Concurrency 32 and 64: the recipe tuned by Aditya Nandakumar. No dual-batch overlap,
-# a short prefill interval with 8192-token chunks, eight draft tokens, two amd_kernels options
+# shorter prefill intervals (24 at c32, 22 at c64), eight draft tokens, two amd_kernels options
 # and a larger prefill context-parallel chunk for ROCM_AITER_FA.
 override_tp8_amdk_c32:
   roles:
     agg:
       args:
         max-num-seqs: 24
-        # max-num-batched-tokens and prefill-schedule-interval at concurrency 32 are inferred from
-        # the concurrency 64 settings, pending confirmation from the recipe author.
         max-num-batched-tokens: 8192
-        prefill-schedule-interval: 10
+        prefill-schedule-interval: 24
         monokernel: true
         # Dual-weight attention projection and replicated vocab table; packed FFN weights stay off.
         kernel-config: '{"amd_kernels":{"ergo_attn_proj_dual_weights":true,"ergo_replicated_vocab_table":true}}'
@@ -265,9 +263,9 @@ override_tp8_amdk_c64:
   roles:
     agg:
       args:
-        max-num-seqs: 64
-        max-num-batched-tokens: 8192
-        prefill-schedule-interval: 10
+        max-num-seqs: 56
+        max-num-batched-tokens: 16384
+        prefill-schedule-interval: 22
         monokernel: true
         # Dual-weight attention projection and replicated vocab table; packed FFN weights stay off.
         kernel-config: '{"amd_kernels":{"ergo_attn_proj_dual_weights":true,"ergo_replicated_vocab_table":true}}'
