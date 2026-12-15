@@ -42,6 +42,7 @@ SWEEP_BACKENDS = tuple(dict.fromkeys(
 # A precision the backend does not list is gated out at generation (no case emitted).
 BACKEND_PRECISIONS = {
     "deepep-v2": ("bf16", "fp8"),
+    "deepep-v26": ("bf16", "fp8"),
     "mori": ("bf16", "fp8"),
     "uccl-ep": ("bf16", "fp8"),
     # Native DS_FP8E3M4 dispatch, low-latency prefill and decode (the mode gate below).
@@ -367,6 +368,25 @@ def extract_shard(matrix_path: str, shard_id: str, output_path: str) -> dict[str
     return control
 
 
+ARCHIVED_CASES = Path(__file__).resolve().parent / "results" / "archived-cases.json"
+
+
+def archived_cases(live: dict[str, Any]) -> list[dict[str, Any]]:
+    """Cases of earlier workloads, kept in the dashboard's coverage so their results stay shown.
+
+    The dashboard keeps a stored result only while its case is still listed as runnable. These
+    are listed verbatim and never generated or run again; one whose id the sweep now generates
+    is dropped in favour of the live case.
+    """
+    archive = json.loads(ARCHIVED_CASES.read_text(encoding="utf-8"))
+    if archive["version"] != live["version"]:
+        raise SystemExit(f"{ARCHIVED_CASES.name} is version {archive['version']}, "
+                         f"not the sweep's {live['version']}")
+    current = {item["case"]["case_id"] for item in live["requested_cases"]}
+    return [item for item in archive["requested_cases"]
+            if item["case"]["case_id"] not in current]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="CollectiveX matrix resolver")
     parser.add_argument("--backend", default="all")
@@ -412,6 +432,7 @@ def main() -> int:
         )
     if args.cases_json:
         cases = {key: matrix[key] for key in ("version", "requested_cases")}
+        cases["requested_cases"] = cases["requested_cases"] + archived_cases(cases)
         Path(args.cases_json).write_text(json.dumps(cases, indent=1, sort_keys=True) + "\n",
                                          encoding="utf-8")
     runnable = sum(item["disposition"] == "runnable" for item in matrix["requested_cases"])

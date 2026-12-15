@@ -409,5 +409,48 @@ class LowLatencyCapDecoupling(unittest.TestCase):
                 backend.create_buffer(types.SimpleNamespace(max_tokens_per_rank=129))
 
 
+def _v26_adapter():
+    """A fresh ep_deepep_v26 against a deep_ep that exposes only V2.6's EPBuffer."""
+    buffer = type("EPBuffer", (_ElasticBuffer,), {})
+    deep_ep = types.ModuleType("deep_ep")
+    deep_ep.EPBuffer, deep_ep.topk_idx_t, deep_ep.__version__ = buffer, "int64", "2.6.0"
+    with mock.patch.dict(sys.modules, {**_fakes.stub_torch(), "deep_ep": deep_ep}):
+        for name in ("ep_legacy_ll", "ep_deepep_v2", "ep_deepep_v26"):
+            sys.modules.pop(name, None)
+        return importlib.import_module("ep_deepep_v26"), sys.modules["ep_deepep_v2"]
+
+
+class DeepEPV26Contract(unittest.TestCase):
+    """deepep-v26 is V2's adapter on EPBuffer: its own series, normal only, no handle copy."""
+
+    def _backend(self, cls, **updates):
+        backend = cls(_args(**updates), 0, 8, 0, "cpu")
+        with mock.patch.dict(os.environ, {"EP_JIT_CACHE_DIR": "/tmp/jit"}, clear=True):
+            backend.create_buffer(types.SimpleNamespace(max_tokens_per_rank=512))
+        return backend
+
+    def test_v26_runs_its_own_series_on_epbuffer(self):
+        cls = _v26_adapter()[0].DeepEPV26Backend
+        self.assertEqual((cls.name, cls.maturity), ("deepep-v26", "candidate"))
+        self.assertEqual(cls.SUPPORTED_MODES, ("normal",))
+        backend = self._backend(cls)
+        self.assertEqual(backend.kernel_generation, "v26-ep-buffer-vllm-nosync")
+        backend._normal_dispatch(_problem(8))
+        dispatch = backend.buffer.dispatches[-1]
+        self.assertIs(dispatch["do_handle_copy"], False)  # V2.5+ asserts it off
+        self.assertIs(dispatch["do_cpu_sync"], False)
+
+    def test_v26_has_no_relaxed_ordering_series(self):
+        cls = _v26_adapter()[0].DeepEPV26Backend
+        with mock.patch.dict(os.environ, {"EP_WIN_RELAXED_ORDERING": "1"}):
+            backend = cls(_args(), 0, 16, 0, "cpu")
+        self.assertEqual(backend.kernel_generation, "v26-ep-buffer-vllm-nosync")
+
+    def test_v2_fails_closed_on_a_v26_wheel(self):
+        v2 = _v26_adapter()[1].DeepEPV2Backend
+        with self.assertRaisesRegex(RuntimeError, "ElasticBuffer is absent"):
+            self._backend(v2)
+
+
 if __name__ == "__main__":
     unittest.main()

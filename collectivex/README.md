@@ -9,7 +9,8 @@ copies through the same matrix and pool launchers.
 The intent is to benchmark what production does: each library runs the configuration a serving
 engine selects for it, with no tuning sweep. Configurations no engine can select today (UCCL-EP,
 NCCL EP `normal` mode and NCCL EP FP8) still run, as library rows labelled `candidate`. The intent
-covers configuration only: the workload is synthetic, with no expert compute and uniform routing.
+covers configuration only: the workload is synthetic, with no expert compute. Its shape is Kimi K3.1
+Pro's and its routing replays that model's expert choices on SPEED-Bench coding prompts.
 
 CollectiveX runs through the [CollectiveX Sweep](#running-in-ci) workflow or by hand on each pool
 (see [Running By Hand](#running-by-hand)). Uploading the
@@ -34,20 +35,22 @@ runs the decode and prefill ladders; `low-latency` runs decode, plus prefill for
 | Backend | Engine selector (`maturity`) | `normal` | `low-latency` |
 |---|---|---|---|
 | `deepep-v2` | vLLM `--all2all-backend deepep_v2`, SGLang `--moe-a2a-backend deepep` (`production`) | EP8, EP16: H100, H200, B200, B300, GB200, GB300 | EP8: H100. EP8, EP16: H200, B200, GB200, GB300 |
+| `deepep-v26` | none yet; no engine image builds DeepEP V2.6 (`candidate`) | EP8, EP16: H200, B200, GB200, GB300 | none; V2.5 removed the legacy low-latency kernels |
 | `mori` | vLLM `--all2all-backend mori_*`, SGLang `--moe-a2a-backend mori` (`production`) | EP8, EP16: MI300X, MI325X, MI355X | EP16: MI300X, MI325X, MI355X |
 | `uccl-ep` | none; engines load it as a drop-in `deep_ep` under vLLM's DeepEP backends (`candidate`) | EP8: H100, H200, B200, MI300X, MI325X, MI355X. EP16: H100, H200, B200, MI300X, MI325X | EP8: B200. EP8, EP16: H100, H200. EP16: MI300X, MI325X |
 | `nccl-ep` | TensorRT-LLM `NcclEP` (`production` for low-latency rank-major BF16 where it matches, `candidate` otherwise) | EP8, EP16: H100, H200, B200, B300, GB200, GB300 | EP8: B300. EP8, EP16: H100, H200, B200, GB200, GB300 |
 | `flashinfer-ep` | vLLM `--all2all-backend flashinfer_nvlink_one_sided` (`production`) | EP8: H100, H200, B200, B300. EP8, EP16: GB200, GB300 | none |
 
 Every backend runs a BF16 dispatch control and an FP8 dispatch; nccl-ep's FP8 is its internal
-DS_FP8E3M4 recipe, low-latency prefill and decode. Combine is always BF16. Coverage is uniform routing only.
+DS_FP8E3M4 recipe, low-latency prefill and decode. Combine is always BF16. Coverage is one routing,
+`speedbench-coding` ([how it was captured](bench/traces/README.md)).
 
 Eleven of the registered EP cases are unmeasured in the published run: MI355X MoRI EP16, H100 EP16
 prefill for DeepEP V2 and NCCL EP low-latency, and MI325X UCCL-EP low-latency EP16 FP8.
 [docs/methodology.md](docs/methodology.md#unmeasured-cases) gives each reason.
 
-`results/cases.json` is the committed copy of the full matrix: 282 requested cases, of which 254 are
-runnable EP cases, 18 are swap-blocks cases (two per pool) and 10 are unsupported EP cells (UCCL-EP
+`results/cases.json` is the committed copy of the full matrix: 314 requested cases, of which 286 are
+runnable EP cases (32 of them the DeepEP V2.6 library rows), 18 are swap-blocks cases (two per pool) and 10 are unsupported EP cells (UCCL-EP
 EP16 on MI355X and FlashInfer EP16 on H100, H200, B200 and B300, once per phase; FlashInfer's MNNVL
 workspace needs every rank inside one NVLink domain).
 A cell is listed as unsupported only when its backend runs on that SKU at another EP size, and

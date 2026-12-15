@@ -13,8 +13,17 @@ selects for it. Configurations no engine can select today (UCCL-EP, NCCL EP `nor
 EP FP8) still run, as library rows labelled `candidate`. The intent covers configuration only: the
 workload is synthetic.
 
-- **Shape** `deepseek-v4-pro`: hidden 7168, top-k 6, 384 experts, packed placement, uniform
-  deterministic routing, proven identical on every rank.
+- **Shape** `kimi-k3.1-pro`: hidden 3584 (the width Kimi K3.1 Pro routes after its
+  down-projection), top-k 16, 896 experts, packed placement.
+- **Routing** `speedbench-coding`: each token's 16 experts are replayed from a capture of Kimi K3.1
+  Pro on the 80 SPEED-Bench coding prompts used for golden acceptance lengths, one median layer,
+  decode and prefill tables separately ([details](../bench/traces/README.md)). Deterministic and
+  proven identical on every rank. Per-GPU load is close to even at EP8 (spread 0.04 to 0.05 of the
+  mean) and less so at EP16 (0.12 to 0.13); each row publishes its own figure as
+  `routing.payload_rank_cv`.
+- **Earlier workload** `deepseek-v4-pro` (hidden 7168, top-k 6, 384 experts, uniform routing): its
+  cases stay listed in `results/archived-cases.json` so the dashboard keeps showing their results.
+  They are not generated or run any more.
 - **`T` is tokens per rank**: decode 1-512, prefill 1024-8192, powers of two.
 - **Precision**: dispatch BF16, or FP8 (per-128-block e4m3, FP32 scales) where the backend supports
   it upstream; combine always BF16.
@@ -26,6 +35,7 @@ workload is synthetic.
 | Backend | Maturity | Launch | Engine contract |
 |---|---|---|---|
 | deepep-v2 | production | graph; normal prefill eager | vLLM `deepep_v2` and `deepep_low_latency` (MNNVL opt-in on GB pools); LL stops at T=256 |
+| deepep-v26 | candidate | graph; normal prefill eager | vLLM's `deepep_v2` call configuration on DeepEP V2.6's `EPBuffer` (upstream `009ee50`, NCCL 2.32.3); normal only. No H100 or B300: it has not been run on EFA |
 | nccl-ep | production for LL rank-major BF16; library otherwise | graph decode; prefill eager | TensorRT-LLM `NcclEP` with NVIDIA/TensorRT-LLM#20631 |
 | uccl-ep | candidate | normal eager; LL graph at EP8, eager at EP16 | vLLM's DeepEP configuration on UCCL's drop-in `deep_ep` |
 | mori | production | graph decode; eager prefill | vLLM's MoRI IntraNode / InterNodeV1, LL EP16 only |
@@ -43,7 +53,7 @@ workload is synthetic.
 - EFA pools (b300, h100) run EP16 through a CPU proxy, so those rows measure the proxy.
 - Vendor tables time kernels in a profiler; compare them with `cross_rank_min_us` or
   `chain_floor_us`.
-- Limits: no compute between ops, uniform routing, no L2 flush, unlocked clocks (`slow_gpu` flags
+- Limits: no compute between ops, one routing trace from one model layer, no L2 flush, unlocked clocks (`slow_gpu` flags
   outliers), interior chain pairs unvalidated.
 
 # Methodology
@@ -84,7 +94,7 @@ Eleven registered EP cases have no published result:
 
 Combine is always BF16. Dispatch is a BF16 control plus, where FP8 dispatch is supported upstream, an
 FP8 dispatch (`BACKEND_PRECISIONS` in `sweep_matrix.py`). Every FP8 codec is per-128-block e4m3 with
-FP32 scales: 7168 value bytes plus 224 scale bytes per copy.
+FP32 scales: 3584 value bytes plus 112 scale bytes per copy.
 
 - **MoRI** quantizes as vLLM's MoRI `prepare()` does (aiter `per_1x128`): e4m3fnuz on gfx942, e4m3fn
   on gfx950. **UCCL-EP** uses e4m3fnuz on gfx942 and e4m3fn elsewhere.
@@ -367,6 +377,7 @@ each re-run. Unsupported or never-run cells produce none.
 | Backend | Families |
 |---|---|
 | deepep-v2 | `v2-elastic-buffer-vllm-nosync` (+`-relaxed-ordering`, `-aws-efa-fork`); `legacy-buffer-ll-hook` (+`-ue8m0`) |
+| deepep-v26 | `v26-ep-buffer-vllm-nosync` |
 | uccl-ep | `uccl-legacy-buffer-vllm-ht`; `uccl-legacy-buffer-ll-hook` (+`-ue8m0`) |
 | mori | `intranode-vllm`, `inter-node-v1-vllm`, `inter-node-v1ll-vllm` (+`-sdma`) |
 | nccl-ep | `nccl-ep-v02-ht-routed-zc-static`, `nccl-ep-v02-ll-rm`, `nccl-ep-v02-ll-em`, with suffixes in [nccl-ep.md](nccl-ep.md) |

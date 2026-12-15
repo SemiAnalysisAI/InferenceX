@@ -16,7 +16,8 @@ from ep_legacy_ll import LegacyBufferLL
 
 try:
     import deep_ep
-    from deep_ep import ElasticBuffer  # type: ignore
+    # V2.5 renamed ElasticBuffer to EPBuffer and kept every argument used here (deepep-v26).
+    ElasticBuffer = getattr(deep_ep, "ElasticBuffer", None) or getattr(deep_ep, "EPBuffer")
 except Exception as exc:  # pragma: no cover - requires the benchmark image
     print(f"ERROR: DeepEP V2 import failed: {exc!r}", file=sys.stderr)
     raise
@@ -128,6 +129,15 @@ class DeepEPV2Backend(LegacyBufferLL, EPBackend):
     # phases ("-vllm-nosync").
     kernel_generation = "v2-elastic-buffer-vllm-nosync"
     SUPPORTED_MODES = ("normal", "low-latency")
+    # What a later DeepEP generation changes (ep_deepep_v26): the buffer class the loaded deep_ep
+    # must expose, whether dispatch copies the handle, and whether the build carries the
+    # EP_WIN_RELAXED_ORDERING opt-out patch.
+    _buffer_class = "ElasticBuffer"
+    # prepare_backend.sh patches the legacy low-latency kernels for hidden 3584 and top-16
+    # (patch_ll_shape.py); the version says so, since the pinned commit alone would not.
+    _source_patches = "+ll-h3584-top16"
+    _handle_copy = True
+    _window_opt_out = True
     SUPPORTED_PRECISIONS = ("bf16", "fp8")
     # Legacy decode kernels are graph compatible; ElasticBuffer normal replays at decode only.
     CUDA_GRAPH_MODES = ("normal", "low-latency")
@@ -170,7 +180,7 @@ class DeepEPV2Backend(LegacyBufferLL, EPBackend):
         # (host_synced_dispatch stays False).
         if self.mode == "normal":
             self.combine_reduction = "domain-fp32" if _ALLOW_MULTIPLE_REDUCTION else "rank-fp32"
-        if (os.environ.get("EP_WIN_RELAXED_ORDERING") == "1" and self.mode == "normal"
+        if (self._window_opt_out and os.environ.get("EP_WIN_RELAXED_ORDERING") == "1" and self.mode == "normal"
                 and world_size > int(args.scale_up_domain)):
             self.kernel_generation += "-relaxed-ordering"  # its own series; see methodology.md
         if _EFA_FORK and self.mode == "normal":
@@ -193,7 +203,7 @@ class DeepEPV2Backend(LegacyBufferLL, EPBackend):
             wheel = metadata.version("deep_ep")
         except metadata.PackageNotFoundError:
             wheel = getattr(deep_ep, "__version__", "unknown")
-        return f"{wheel}@{_DEEPEP_COMMIT}"
+        return f"{wheel}@{_DEEPEP_COMMIT}{self._source_patches}"
 
     def _dispatch_capacity(self, tokens):
         """Per-call `num_max_tokens_per_rank`: without the host sync DeepEP receives that many
@@ -209,6 +219,9 @@ class DeepEPV2Backend(LegacyBufferLL, EPBackend):
         # goes hybrid only when the NVLink (LSA) team is smaller than the world, so passing False
         # inside one domain selects the same direct kernels while skipping the GIN set-up.
         allow_hybrid_mode = _configure_gin_mode(args, world_size)
+        # Fail closed on the other generation's wheel (a V2 row loading V2.6 or the reverse).
+        if ElasticBuffer.__name__ != self._buffer_class:
+            raise RuntimeError(f"invalid DeepEP runtime: deep_ep.{self._buffer_class} is absent")
         self.buffer = ElasticBuffer(
             self.group,
             num_max_tokens_per_rank=self.max_tokens,
@@ -360,7 +373,7 @@ class DeepEPV2Backend(LegacyBufferLL, EPBackend):
             expert_alignment=1,
             num_sms=self._dispatch_num_sms,  # 0 (DeepEP's model) unless rdma_gbs is set
             async_with_compute_stream=False,
-            do_handle_copy=True,
+            do_handle_copy=self._handle_copy,
             do_cpu_sync=False,
             do_expand=False,
         )

@@ -42,6 +42,16 @@ collx_select_deepep_v2_source() {
   COLLX_DEEPEP_V2_TORCH_SPEC="torch==2.11.0"
 }
 
+# DeepEP V2.6 (deepep-v26): EPBuffer replaces ElasticBuffer, V1 and NVSHMEM are gone, and kernels
+# compile at run time through DeepJIT. Upstream main: the V2.6 release (091d508) plus the hybrid
+# tail-signal fix, runtime GIN backend selection (#862) and the split signal/data windows (#863).
+# Both key the venv cache.
+COLLX_DEEPEP_V26_REPO="https://github.com/deepseek-ai/DeepEP"
+COLLX_DEEPEP_V26_COMMIT="009ee50ae7f076c2e73a15318a4429a442971c5f"
+# V2.6 requires NCCL 2.32.3 (the vLLM v0.32.0 image carries 2.30.7). Part of the venv cache key.
+COLLX_DEEPEP_V26_NCCL_SPEC="nvidia-nccl-cu13==2.32.3"
+COLLX_DEEPEP_V26_BUILD_GEN="v26-1"
+
 # Must match the image's CUDA line: the cu12 wheel's r12 host library on cu130 images survives
 # on sm90/sm100 but poisons the CUDA context during symmetric-heap init over MNNVL on sm103
 # (gb300); every CUDA call after buffer creation fails cudaErrorUnknown. Part of the venv cache key.
@@ -52,7 +62,7 @@ COLLX_DEEPEP_V2_TORCH_SPEC="image"
 
 # Build-recipe generation for the DeepEP venv cache key: bump when build flags change without
 # any pin changing, so venvs that already carry .ready are not reused with a stale recipe.
-COLLX_DEEPEP_V2_BUILD_GEN="imgstack1"
+COLLX_DEEPEP_V2_BUILD_GEN="imgstack2"
 
 COLLX_UCCL_REPO="https://github.com/uccl-project/uccl"
 COLLX_UCCL_COMMIT="df000fd3001da04a397253fd6a2204bde62d32aa"
@@ -136,6 +146,8 @@ collx_stage_with_backend_cache() {
   case "$COLLX_BENCH" in
     deepep-v2) collx_prepare_deepep_source "$MOUNT_SRC" \
       || collx_die "cannot stage the pinned DeepEP source" ;;
+    deepep-v26) collx_prepare_deepep_v26_source "$MOUNT_SRC" \
+      || collx_die "cannot stage the pinned DeepEP V2.6 source" ;;
     uccl-ep) collx_prepare_uccl_source "$MOUNT_SRC" \
       || collx_die "cannot stage the pinned UCCL source" ;;
   esac
@@ -822,6 +834,11 @@ collx_prepare_deepep_source() {
   collx_select_deepep_v2_source
   collx_prepare_pinned_source "$1" deepep-v2 "$COLLX_DEEPEP_V2_REPO" "$COLLX_DEEPEP_V2_COMMIT" \
     DeepEP third-party/fmt
+}
+
+collx_prepare_deepep_v26_source() {
+  collx_prepare_pinned_source "$1" deepep-v26 "$COLLX_DEEPEP_V26_REPO" "$COLLX_DEEPEP_V26_COMMIT" \
+    "DeepEP V2.6" third-party/deep_jit
 }
 
 # Skips the thirdparty submodules (rccl/mscclpp, for other targets) but keeps the whole tree:

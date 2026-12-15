@@ -52,6 +52,7 @@ def _runtime_info(torch, *, vendor: str) -> dict:
 # backend name -> (module, class), imported only after torch initializes.
 BACKENDS = {
     "deepep-v2": ("ep_deepep_v2", "DeepEPV2Backend"),
+    "deepep-v26": ("ep_deepep_v26", "DeepEPV26Backend"),
     "mori": ("ep_mori", "MoRIBackend"),
     "uccl-ep": ("ep_uccl", "UCCLEPBackend"),
     "nccl-ep": ("ep_nccl", "NCCLEPBackend"),

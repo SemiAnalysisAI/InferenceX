@@ -88,7 +88,7 @@ def add_common_args(ap: argparse.ArgumentParser) -> None:
     ap.add_argument("--topk", type=int, required=True)
     ap.add_argument("--experts", type=int, required=True,
                     help="TOTAL experts (fixed across EP degrees)")
-    ap.add_argument("--routing", required=True, choices=["uniform"])
+    ap.add_argument("--routing", required=True, choices=["uniform", "speedbench-coding"])
     ap.add_argument("--case-id", required=True)
     ap.add_argument("--suite", required=True)
     ap.add_argument("--workload-name", required=True)

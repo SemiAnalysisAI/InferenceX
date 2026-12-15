@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import struct
+from pathlib import Path
 
 import torch
 
@@ -13,10 +14,42 @@ SOURCE_ID_BITS = 32
 SOURCE_ID_COLUMNS = SOURCE_ID_BITS
 
 
-def build_global_routing(global_tokens: int, experts: int, topk: int, routing: str, seed: int):
-    """Return one byte-stable counter-generated routing window on CPU."""
-    if routing != "uniform":
-        raise ValueError(f"unknown routing {routing!r} (uniform)")
+# Captured routing traces, by routing name: (file under traces/, sha256). A trace is real expert
+# choices recorded from the workload's model; see traces/README.md for how each was captured.
+TRACE_DIR = Path(__file__).resolve().parent / "traces"
+TRACES = {
+    "speedbench-coding": ("kimi-k3.1-pro-speedbench-coding.npz", "53b9d43006a036d76445cff0d5cb4d111bc6a75563cd159ee467b38d60ea0fa8"),
+}
+ROUTINGS = ("uniform", *TRACES)
+
+
+def load_trace(routing: str, phase: str, experts: int, topk: int):
+    """Return the captured [rows, topk] expert choices for one phase, checked against the pin."""
+    import numpy
+
+    name, digest = TRACES[routing]
+    path = TRACE_DIR / name
+    actual = hashlib.sha256(path.read_bytes()).hexdigest()
+    if actual != digest:
+        raise ValueError(f"routing trace {name} has sha256 {actual}, not the pinned {digest}")
+    with numpy.load(path) as archive:
+        if phase not in archive.files:
+            raise ValueError(f"routing trace {name} has no {phase!r} rows")
+        rows = archive[phase]
+        trace_experts = int(archive["experts"])
+    if rows.ndim != 2 or rows.shape[1] != topk or trace_experts != experts:
+        raise ValueError(
+            f"routing trace {name} is {trace_experts} experts, top-{rows.shape[-1]}; "
+            f"the workload is {experts} experts, top-{topk}"
+        )
+    return torch.from_numpy(rows.astype("int64"))
+
+
+def build_global_routing(global_tokens: int, experts: int, topk: int, routing: str, seed: int,
+                         phase: str | None = None):
+    """Return one byte-stable routing window on CPU: counter-generated, or a captured trace."""
+    if routing not in ROUTINGS:
+        raise ValueError(f"unknown routing {routing!r} ({', '.join(ROUTINGS)})")
     if global_tokens <= 0 or experts <= 0 or topk <= 0 or topk > experts:
         raise ValueError("global_tokens/experts/topk must be positive and topk <= experts")
 
@@ -30,10 +63,14 @@ def build_global_routing(global_tokens: int, experts: int, topk: int, routing: s
             hashlib.blake2b(message, key=key, digest_size=8).digest(), "little"
         )
 
+    # A trace supplies the expert choices; the gate weights stay counter-generated either way,
+    # since the capture records which experts a token went to and not their weights. The window
+    # is the trace's first global_tokens rows, repeated from the start if the trace is shorter.
+    trace = load_trace(routing, phase, int(experts), int(topk)) if routing in TRACES else None
     indices, weights = [], []
     for token in range(int(global_tokens)):
         selected, used = [], set()
-        for slot in range(int(topk)):
+        for slot in range(int(topk) if trace is None else 0):
             attempt = 0
             while True:
                 expert = counter(token, slot, attempt, 0) % int(experts)
@@ -42,6 +79,8 @@ def build_global_routing(global_tokens: int, experts: int, topk: int, routing: s
                     selected.append(expert)
                     break
                 attempt += 1
+        if trace is not None:
+            selected = trace[token % trace.shape[0]].tolist()
         raw = [1 + counter(token, slot, 0, 1) % 65535 for slot in range(int(topk))]
         denominator = float(sum(raw))
         indices.append(selected)
