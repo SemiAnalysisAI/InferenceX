@@ -36,6 +36,8 @@ DSPARK 配置设置 `enable-speculative-sampling: true` 时为 `probabilistic` �
 仅评测和固定序列长度运行会移除该接受长度并进行真实验证：MTP 使用
 `sampling-backend: flashinfer`，DFLASH 使用 `sampling-backend: triton` 和
 `enable-speculative-sampling: true`，DSPARK 保留配置自身与平台相关的验证设置。
+除非该采样器为 `greedy` 或 `sonic`，或该角色使用自适应验证，这些运行还会移除
+`enable-dp-local-cuda-graph`，因为 TokenSpeed 在其他采样器下拒绝该参数；DP-local CUDA graph 只改变图捕获方式，不影响数值。
 TokenSpeed 连接器接受显式 MTP、DFLASH 和 DSPARK 参数，拒绝其他投机算法和 JSON `speculative-config` 简写。
 
 vLLM 通过合成拒绝采样支持这一策略。例如，EAGLE3 运行可以通过 `synthetic_acceptance_length` 注入所选 YAML 值：

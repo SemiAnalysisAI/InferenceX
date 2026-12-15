@@ -232,6 +232,46 @@ def test_tokenspeed_greedy_dspark_has_no_kimi_k31_curve(golden_dir: Path) -> Non
         )
 
 
+def tokenspeed_dp_local_decode(**args: Any) -> dict[str, Any]:
+    return {"roles": {"decode": {"args": {
+        "speculative-algorithm": "DSPARK", "speculative-num-steps": 3,
+        "speculative-num-draft-tokens": 4, "speculative-eagle-topk": 1,
+        "enable-speculative-sampling": True, "enable-dp-local-cuda-graph": True, **args,
+    }}}}
+
+
+def test_tokenspeed_block_verification_drops_dp_local_graphs_only_for_real_verification(
+    tmp_path: Path, golden_dir: Path
+) -> None:
+    recipe = tokenspeed_dp_local_decode(**{
+        "sampling-backend": "flashinfer", "speculative-rejection-sample-method": "block",
+    })
+    environment = {**ENV, "MODEL_PREFIX": "dsv41flash"}
+    assert build_overrides(recipe, "tokenspeed", environment, golden_dir=golden_dir) == [
+        "--set", "roles.decode.args.synthetic-acceptance-length=3.3",
+        "--set", 'roles.decode.args.sampling-backend="greedy"',
+        "--unset", "roles.decode.args.enable-speculative-sampling",
+        "--unset", "roles.decode.args.speculative-rejection-sample-method",
+    ]  # fmt: skip
+    assert build_overrides(
+        recipe, "tokenspeed", {**environment, "EVAL_ONLY": "true"}, golden_dir=tmp_path / "absent"
+    ) == ["--unset", "roles.decode.args.enable-dp-local-cuda-graph"]
+
+
+@pytest.mark.parametrize("args", [
+    {"sampling-backend": "sonic"},
+    {"sampling-backend": "flashinfer", "enable-dsv41-adaptive-dspark": True},
+])
+def test_tokenspeed_real_verification_keeps_dp_local_graphs_on_sonic_or_adaptive_dspark(
+    tmp_path: Path, args: dict[str, Any]
+) -> None:
+    recipe = tokenspeed_dp_local_decode(**args)
+    assert build_overrides(
+        recipe, "tokenspeed", {**ENV, "MODEL_PREFIX": "dsv41flash", "EVAL_ONLY": "true"},
+        golden_dir=tmp_path / "absent",
+    ) == []
+
+
 def trtllm_dspark(**config: Any) -> dict[str, Any]:
     return {"roles": {"decode": {"args": {"speculative_config": {
         "decoding_type": "DSpark", "max_draft_len": 4,
@@ -271,11 +311,12 @@ def test_tokenspeed_non_synthetic_runs_remove_forced_acceptance(
 ) -> None:
     recipe = {"roles": {"agg": {"args": {
         "speculative-algorithm": "MTP", "synthetic-acceptance-length": 2.5,
-        "sampling-backend": "greedy",
+        "sampling-backend": "greedy", "enable-dp-local-cuda-graph": True,
     }}}}
     result = apply_native(recipe, build_overrides(
         recipe, "tokenspeed", {**ENV, **environment}, golden_dir=tmp_path / "absent",
     ))
+    # DP-local graphs follow the sampler real verification selects, not the recipe's greedy.
     assert result["roles"]["agg"]["args"] == {
         "speculative-algorithm": "MTP", "sampling-backend": "flashinfer",
     }

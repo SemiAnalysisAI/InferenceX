@@ -45,9 +45,12 @@ greedy sampler rejects sampled verification, and the synthetic length conflicts
 with block verification. Eval-only and fixed-sequence runs remove that length
 and verify for real: MTP with `sampling-backend: flashinfer`, DFLASH with
 `sampling-backend: triton` and `enable-speculative-sampling: true`, DSPARK with
-the recipe's own, platform-specific verification settings. TokenSpeed's
-connector accepts explicit MTP, DFLASH and DSPARK flags; other speculative
-algorithms and the JSON `speculative-config` shorthand are rejected.
+the recipe's own, platform-specific verification settings. Unless that sampler
+is `greedy` or `sonic` or the role uses adaptive verification, these runs also
+remove `enable-dp-local-cuda-graph`, which TokenSpeed rejects with other
+samplers; DP-local CUDA graphs change only graph capture, not numerics.
+TokenSpeed's connector accepts explicit MTP, DFLASH and DSPARK flags; other
+speculative algorithms and the JSON `speculative-config` shorthand are rejected.
 
 vLLM supports this through synthetic rejection sampling. For example, an EAGLE3 run can inject the selected YAML value through `synthetic_acceptance_length`:
 

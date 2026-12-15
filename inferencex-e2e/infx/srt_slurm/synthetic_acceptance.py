@@ -452,7 +452,8 @@ def _vllm_overrides(
 def _tokenspeed_overrides(
     prefix: str, role: Mapping[str, Any], spec: dict[str, Any], al: float | None
 ) -> list[str]:
-    """Simulate ``al`` with the greedy sampler, or pick the sampler real verification needs."""
+    """Simulate ``al`` with the greedy sampler, or pick the sampler real verification needs and
+    drop the DP-local CUDA graphs that sampler does not support."""
     args = role.get("args") or {}
     if al is not None and spec:
         arguments = ["--set", f"{prefix}.args.synthetic-acceptance-length={al:g}"]
@@ -462,17 +463,23 @@ def _tokenspeed_overrides(
         flags = ("enable-speculative-sampling", "speculative-rejection-sample-method")
         return arguments + _unset(args, flags, f"{prefix}.args")
     arguments = _unset(args, ("synthetic-acceptance-length",), f"{prefix}.args")
-    if is_adaptive(role, "tokenspeed"):
+    if not spec or is_adaptive(role, "tokenspeed"):
         return arguments
+    sampler = args.get("sampling-backend")
     if spec.get("method") == "dflash":
         # Only the triton sampler reads the DFlash2 draft distribution.
+        sampler = "triton"
         arguments += ["--set", f'{prefix}.args.sampling-backend="triton"']
         arguments += ["--set", f"{prefix}.args.enable-speculative-sampling=true"]
     # DSPARK keeps the recipe's verification, which depends on the platform. So does MTP with a
     # recipe's real-verification sampler, such as triton on ROCm, which has no FlashInfer
     # sampler; none, or one that synthetic acceptance runs on, becomes FlashInfer.
-    elif spec.get("method") == "mtp" and args.get("sampling-backend") in (None, "greedy", "sonic"):
+    elif spec.get("method") == "mtp" and sampler in (None, "greedy", "sonic"):
+        sampler = "flashinfer"
         arguments += ["--set", f'{prefix}.args.sampling-backend="flashinfer"']
+    if sampler not in ("greedy", "sonic"):
+        # DP-local graphs require greedy or sonic and only change graph capture, not numerics.
+        arguments += _unset(args, ("enable-dp-local-cuda-graph",), f"{prefix}.args")
     return arguments
 
 
