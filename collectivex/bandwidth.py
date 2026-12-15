@@ -169,6 +169,7 @@ def _sort_key(document: dict):
     # mode sorts before phase: a cell's normal and low-latency rows are otherwise
     # indistinguishable here, and they are different kernel families.
     return (document["identity"]["case_factors"]["sku"], case["backend"],
+            case["workload"], case["routing"],
             case["mode"], case["precision"], case["phase"], case["ep"],
             document.get("generated_at", ""))
 
@@ -197,6 +198,7 @@ def render(documents: list[dict]) -> str:
         ep = _ep(document)
         lines.append(
             f"### {document['identity']['case_factors']['sku']} `{case['backend']}` "
+            f"{case['workload']} {case['routing']} "
             f"{case['mode']} {case['precision']} {case['phase']} ep{ep} — "
             f"{document['outcome']['status']}"
         )
