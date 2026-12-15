@@ -75,3 +75,5 @@ zip_override_tp8_hicache:
     env:
       CONC: ['1', '2', '4', '8', '16', '24', '32', '48', '64']
       KV_OFFLOADING: dram
+      # Per rank: the 120 GB hicache-size pool plus a 22.73 GB DFlash draft pool, eight ranks.
+      KV_OFFLOAD_DRAM_SIZE: '1142GB'

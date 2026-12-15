@@ -17,6 +17,9 @@ sweep runs, what a result bundle contains, and how reuse is validated.
 | [8. Reuse and merge](#8-reuse-and-merge) | An authorized maintainer |
 | [9. Verify publication](#9-verify-publication) | Merge Ingest publishes. You verify. |
 
+A vendor that measures on its own systems submits a labeled preview instead, which never
+enters History: see [PREVIEW_SUBMITTING.md](PREVIEW_SUBMITTING.md).
+
 ## 1. Choose the deployment
 
 The configured deployments are the `*-video` keys in
@@ -168,12 +171,19 @@ requires. Then use the App's published History and read-only video API to retrie
 the original source. An unpublished source is not an official result, and opening a
 comparison must not publish it. Do not copy media by hand.
 
+Post the production link,
+[inferencex.semianalysis.com/vgx](https://inferencex.semianalysis.com/vgx), with a screenshot of the
+ingested result in the PR or request thread. If the result is not in production, report the ingest
+as blocked and name the failing step.
+
 ## Reference quality (PSNR)
 
 After a same-repository Run Sweep finishes, the
 [Video Quality](../.github/workflows/video-quality.yml) workflow scores each measured
-clip against the public Diffusers reference videos. It uploads the scores as the
-`h3-quality-<run>-<attempt>` artifact. It does not score a trusted fork sweep
+clip against the public Diffusers reference videos of its workload and, for Wan2.2,
+its GPU family. It uploads each workload's scores as an artifact such as
+`h3-quality-<run>-<attempt>`; [the descriptor list](reference/README.md#descriptors)
+names them all. It does not score a trusted fork sweep
 automatically. A maintainer dispatches it with that run's `run_id` and
 `run_attempt`.
 

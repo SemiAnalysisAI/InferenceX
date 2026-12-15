@@ -28,6 +28,8 @@ from throughput. Selection lives in `mark_eval_entries()` in
   above covers gets one eval at its highest concurrency. Throughput for every
   agentic point still runs. Scores use the same GSM8K floors in
   `thresholds.yaml` as fixed-sequence 8k1k evals.
+- **Agentic GPQA Diamond:** each agentic lm-eval eval also runs
+  [GPQA Diamond](#agentic-gpqa-diamond) in the same lm-eval call as GSM8K, gated like GSM8K.
 - **Kimi K3 agentic, in addition:** every generated point automatically runs
   `kimi-vendor` with `kimi_tool_call_schema_full` (204 schema cases in two
   stream modes, 408 checks). The two-check smoke requires an explicit override.
@@ -613,6 +615,32 @@ are gated.
 - The result travels in the eval artifact; the raw replay files (`al_gate/`) are in the eval
   server logs. `collect-evals` adds a "Speculative acceptance gate" table to its step summary.
 
+### Agentic GPQA Diamond
+
+An agentic lm-eval eval (`IS_AGENTIC=1`) runs `infx/evals/gpqa_diamond.yaml` and GSM8K in one
+lm-eval call: the 198 Diamond questions twice with seeded shuffled options (396 requests), 0-shot
+chain of thought, graded on the last `Answer: X` line. lm-eval sends one task's requests after
+the other's, so the server never sees more than the eval concurrency. It gates like GSM8K: a call
+that fails or times out fails the eval, and the `exact_match,strict-match` score must meet the
+`gpqa_diamond` threshold in `thresholds.yaml` (`0.80` by default).
+
+- Thinking is on, with the `thinking_on` `chat_template_kwargs` and `sampling` of the first
+  [golden AL curve](../golden_al_distribution/README.md#collection-settings) that records them
+  for the model prefix. `--gen_kwargs` would apply to both tasks, so each task gets its settings
+  from a derived task YAML that `include`s the checked-in one. `max_tokens` is the request
+  context less 4096, capped at 262144. GSM8K's request settings are unchanged.
+- GPQA is skipped, with its reason, for a custom `EVAL_TASKS_DIR`, a batched concurrency list, a
+  concurrency below 16, or a model without such settings; GSM8K then runs alone. A skipped GPQA
+  does not fail the eval. `EVAL_GPQA_TIMEOUT_S` (default 7200) bounds the combined call and each
+  of its requests.
+- Both tasks land in one `results_*.json`, as collection and reuse read one result file per
+  eval. The suite stays `gsm8k`; rows are told apart by task. `gpqa_report.json` records the
+  outcome, settings and score. `collect-evals` lists every report, skipped ones included, in a
+  "GPQA Diamond" table. Klaud validates `gpqa_diamond` as its own suite, with the same
+  regression check and score floor as GSM8K.
+- `Idavidrein/gpqa` is gated on Hugging Face: the job's `HF_TOKEN` must belong to an account that
+  has accepted its terms. Multi-node evals receive `HF_TOKEN` through `post_eval.passthrough_env`.
+
 ### Workflow structure
 - `e2e-tests.yml`: `test-sweep-evals` (single-node fixed-seq-len), `test-sweep-multi-node-evals`
   (multi-node fixed-seq-len), `test-sweep-agentic-evals` (single-node agentic), and
@@ -685,6 +713,7 @@ attempt cannot replace a newer failed retry.
 | `EVAL_TASKS_DIR` | `infx/evals/gsm8k.yaml` | lm-eval task YAML (or task name), relative to `inferencex-e2e/` |
 | `EVAL_MAX_MODEL_LEN` | unset | Explicit lm-eval request budget. Unset means `MAX_MODEL_LEN` capped at the model's native maximum, or 16384 when neither is known |
 | `EVAL_CONC` | Workflow-selected; srt-slurm falls back to the highest benchmark concurrency | Multi-node eval concurrency, passed as `--concurrency`. A space-separated list enables sequential batched evals against one live engine |
+| `EVAL_GPQA_TIMEOUT_S` | `7200` | Deadline of the agentic lm-eval call that runs GSM8K and GPQA Diamond |
 | `EVAL_LIMIT` | empty | Limit eval to first N instances (smoke tests). Empty means the full set |
 
 ### Score validation
