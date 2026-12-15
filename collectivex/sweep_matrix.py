@@ -411,6 +411,7 @@ def main() -> int:
     if args.cases_json and (
         args.extract_from or args.backend != "all" or args.only_sku or args.ep_sizes
         or args.precisions or args.modes or _comma_subset("suites", args.suites, SUITES) != set(SUITES)
+        or args.swap_profile != "smoke"
     ):
         parser.error("--cases-json requires the unfiltered full matrix (--suites ep,swap-blocks). "
                      "Use --out for filtered matrices.")

@@ -184,6 +184,9 @@ class DeepEPV2Backend(LegacyBufferLL, EPBackend):
             self.kernel_generation += "-aws-efa-fork"  # AWS's EFA kernels; its own series
         if self.mode == "low-latency":
             self._enable_ll("legacy-buffer-ll")  # the legacy Buffer IBGDA decode kernels
+            # No engine build takes this shape in low-latency mode: the kernels run here only
+            # with patch_ll_shape.py applied (hidden 3584, top-16), so the row is a library row.
+            self.maturity = "candidate"
 
     @property
     def cuda_graph_supported(self) -> bool:

@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import math
 
-# At top-16 the 4:3 gate range gives the lightest weight at least 4.7% versus 3.125% tolerance.
+# At top-16 the 8:7 gate range gives the lightest weight at least 5.5%, and the per-expert scale
+# below stays within 28/32 to 31/32, so the lightest expert still carries at least 5.0% of a
+# token's combined output versus the 3.125% tolerance: a dropped or doubled expert fails.
 # Below the magnitude floor the gate is effectively absolute.
 COMBINE_REL_TOL = 8 * 2.0 ** -8
 COMBINE_MAG_FLOOR = 2e-2
@@ -49,7 +51,9 @@ def oracle_report(**fields):
 
 def _expert_coefficients(torch, expert):
     """Per-expert affine coefficients shared by the transform and its expectation."""
-    scale = ((expert * 17 + 5) % 31 + 1).to(torch.float32) / 32
+    # Four scales close to one. A wider range (it was 1/32 to 1) let an expert with a small scale
+    # contribute less than the tolerance, so its copy could go missing unnoticed.
+    scale = ((expert * 17 + 5) % 4 + 28).to(torch.float32) / 32
     offset_a = (((expert * 29 + 7) % 37) - 18).to(torch.float32) / 64
     offset_b = (((expert * 43 + 11) % 41) - 20).to(torch.float32) / 128
     return scale, offset_a, offset_b
