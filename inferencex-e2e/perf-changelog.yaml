@@ -14581,3 +14581,12 @@
     Set DCP8 P/D max-num-seqs to 32 and capture decode batch sizes 1 through 32.
     Report DWDP16 prefill with dwdp-size 16 and TP1, preserving its native server configuration.
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5441
+
+- config-keys:
+    - glm5.2-fp4-mi355x-sglang-agentic-mtp
+    - glm5.2-fp4-mi355x-sglang-agentic-disagg-sglrouter
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Rerun the GLM-5.2 MXFP4 MI355X SGLang AgentX single-node and prefill/decode configs in one sweep, unchanged, so the published curve carries both: the dashboard shows one run per curve, and the two were last swept separately."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
