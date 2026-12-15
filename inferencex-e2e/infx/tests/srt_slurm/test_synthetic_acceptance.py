@@ -637,17 +637,32 @@ def test_real_runs_clear_synthetic_without_a_curve(
 
 
 @pytest.mark.parametrize(
-    ("prefix", "args", "expected"),
+    ("prefix", "args", "role_env", "expected"),
     [
-        ("dsv4", {"method": "dspark"}, 2.7),
-        ("kimik3", {"method": "dspark", "draft-model": "Inferact/Kimi-K3-DSpark"}, 2.9),
-        ("minimaxm3", {"method": "eagle3", "draft-model": "Inferact/MiniMax-M3-EAGLE3-GQA"}, 2.6),
+        ("dsv4", {"method": "dspark"}, {}, 2.7),
+        ("kimik3", {"method": "dspark", "draft-model": "Inferact/Kimi-K3-DSpark"}, {}, 2.8),
+        (
+            "kimik3",
+            {"method": "dspark", "draft-model": "Inferact/Kimi-K3-DSpark"},
+            {"ATOM_SPEC_LOSSLESS_SAMPLING": "1"},
+            3.0,
+        ),
+        (
+            "minimaxm3",
+            {"method": "eagle3", "draft-model": "Inferact/MiniMax-M3-EAGLE3-GQA"},
+            {},
+            2.6,
+        ),
     ],
 )
 def test_atom_forces_golden_acceptance_by_server_flag(
-    golden_dir: Path, prefix: str, args: dict[str, Any], expected: float
+    golden_dir: Path,
+    prefix: str,
+    args: dict[str, Any],
+    role_env: dict[str, str],
+    expected: float,
 ) -> None:
-    recipe = {"roles": {"agg": {"args": {**args, "num-speculative-tokens": 3}, "env": {}}}}
+    recipe = {"roles": {"agg": {"args": {**args, "num-speculative-tokens": 3}, "env": role_env}}}
     env = {**ENV, "MODEL_PREFIX": prefix}
     result = apply_native(recipe, build_overrides(recipe, "atom", env, golden_dir=golden_dir))
     assert result["roles"]["agg"]["args"]["spec-decode-acceptance-length"] == expected
@@ -655,6 +670,68 @@ def test_atom_forces_golden_acceptance_by_server_flag(
         result, build_overrides(result, "atom", {**env, "EVAL_ONLY": "true"}, golden_dir=golden_dir)
     )
     assert "spec-decode-acceptance-length" not in evaluated["roles"]["agg"]["args"]
+
+
+def test_atom_confidence_schedule_skips_golden_acceptance(golden_dir: Path) -> None:
+    recipe = {
+        "roles": {
+            "agg": {
+                "args": {
+                    "method": "dspark",
+                    "num-speculative-tokens": 3,
+                    "dspark-config": '{"confidence_schedule": true}',
+                },
+                "env": {},
+            }
+        }
+    }
+    env = {**ENV, "MODEL_PREFIX": "dsv4"}
+    assert acceptance_length(recipe, "atom", env, golden_dir=golden_dir) is None
+    assert build_overrides(recipe, "atom", env, golden_dir=golden_dir) == []
+
+
+def test_vllm_dynamic_sd_skips_golden_acceptance_and_clears_stale_synthetic(
+    golden_dir: Path,
+) -> None:
+    spec = {
+        "method": "dspark",
+        "num_speculative_tokens": 3,
+        "num_speculative_tokens_per_batch_size": [[1, 8, 3], [9, 64, 1]],
+        "rejection_sample_method": "synthetic",
+        "synthetic_acceptance_length": 2.7,
+    }
+    recipe = {"roles": {"agg": {"args": {"speculative-config": json.dumps(spec)}}}}
+    env = {**ENV, "SPEC_DECODING": "dspark"}
+    assert acceptance_length(recipe, "vllm", env, golden_dir=golden_dir) is None
+    result = apply_native(recipe, build_overrides(recipe, "vllm", env, golden_dir=golden_dir))
+    updated = json.loads(result["roles"]["agg"]["args"]["speculative-config"])
+    assert updated["rejection_sample_method"] == "block"
+    assert "synthetic_acceptance_length" not in updated
+
+
+def test_tokenspeed_adaptive_skips_golden_without_rewriting_sampler(golden_dir: Path) -> None:
+    recipe = {
+        "roles": {
+            "agg": {
+                "args": {
+                    "speculative-algorithm": "DFLASH",
+                    "speculative-num-steps": 3,
+                    "speculative-num-draft-tokens": 4,
+                    "speculative-eagle-topk": 1,
+                    "speculative-draft-model-path": "RadixArk/Muse-Spark-Open-DFlash2",
+                    "enable-dsv41-adaptive-dspark": True,
+                    "sampling-backend": "greedy",
+                    "synthetic-acceptance-length": 3.4,
+                }
+            }
+        }
+    }
+    env = {**ENV, "MODEL_PREFIX": "musespark"}
+    assert acceptance_length(recipe, "tokenspeed", env, golden_dir=golden_dir) is None
+    result = apply_native(recipe, build_overrides(recipe, "tokenspeed", env, golden_dir=golden_dir))
+    assert "synthetic-acceptance-length" not in result["roles"]["agg"]["args"]
+    assert result["roles"]["agg"]["args"]["sampling-backend"] == "greedy"
+    assert "enable-speculative-sampling" not in result["roles"]["agg"]["args"]
 
 
 def tilert_recipe() -> dict[str, Any]:
@@ -1176,19 +1253,17 @@ JSON_SCALAR = st.none() | st.booleans() | st.integers(-2, 2) | st.sampled_from([
 
 
 @given(
-    decoding=st.sampled_from(["DSpark", "dspark", "MTP", "Eagle"]),
+    decoding=st.sampled_from(["DSpark", "dspark", "MTP", "Eagle", "DFlash"]),
     rejection=st.just({}) | st.builds(lambda value: {"use_rejection_sampling": value}, JSON_SCALAR),
 )
-def test_trtllm_dspark_drafts_sample_probabilistically_only_under_rejection_sampling(
+def test_trtllm_drafts_sample_probabilistically_only_under_rejection_sampling(
     decoding: str, rejection: dict[str, Any]
 ) -> None:
     config = {"decoding_type": decoding, "max_draft_len": 4, "speculative_model": "m", **rejection}
 
     spec = spec_parameters({"args": {"speculative_config": config}}, "trtllm")
 
-    if decoding.lower() != "dspark":
-        assert "draft_sample_method" not in spec
-    elif rejection.get("use_rejection_sampling") is True:
+    if rejection.get("use_rejection_sampling") is True:
         assert spec["draft_sample_method"] == "probabilistic"
     else:
         assert spec["draft_sample_method"] == "greedy"

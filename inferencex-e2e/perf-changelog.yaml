@@ -14513,3 +14513,34 @@
     - "Add TP2/EP2 concurrency 3 (no KV offload, max-running-requests and cuda-graph-max-bs-decode 1), TP2/EP2 concurrency 50, 52, 96 and 112 (HiCache DRAM offload, 430 GB), and TP1/EP1 concurrency 6 (no KV offload) and 10, 16 and 20 (HiCache DRAM offload, 185 GB), all with hybrid-cache-checkpoints-level: 3."
     - "KV-cache and indexer dtypes: existing TP4/EP4 concurrency 2 switches from default BF16 KV to kv-cache-dtype: fp8_e4m3 and speculative-draft-kv-cache-dtype: fp8_e4m3, lowers max-running-requests and cuda-graph-max-bs-decode from 4 to 1, and sets hybrid-cache-checkpoints-level: 3; all new TP1/EP1 points (c6, c10, c16, c20) and TP2/EP2 c50, c52, c96 and c112 run fp8_e4m3 target and draft KV (existing TP2 c24, c32 and c48 retain fp8_e4m3 KV with explicit KV_OFFLOAD_DRAM_SIZE: 400GB, while TP4 c1 and TP2 c1, c3, c4, c8 and c16 keep default BF16 KV); TP2/EP2 c50, c52, c96 and c112 also set qsa-indexer-dtype: fp8_e4m3."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5488
+
+- config-keys:
+    - minimaxm31flash-fp4-b200-dynamo-vllm-agentic-dspark-agg
+    - minimaxm31flash-fp4-b200-dynamo-vllm-agentic-dspark-disagg
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add MiniMax-M3.1-Flash NVFP4 AgentX on B200 with Dynamo + vLLM (Dynamo 1.6.0.dev20261023) and DSpark, 7 draft tokens (vllm/vllm-openai:minimax-m31-flash-x86_64-cu135-3a94b79, digest-pinned, no patches)."
+    - "Aggregated on one node with KV on GPU: TP8 at concurrency 1 (uncapped) and 8 (two requests running at a time), TP4 at concurrency 8 and 20 with two and four (max-num-active-seqs)."
+    - "Disaggregated: two DEP4 prefill and one DEP8 decode on two nodes at concurrency 192, 256 and 288 (12 per decode rank); 256 and 288 give the draft model's KV its own pool. The Dynamo frontend runs on a third node whose GPUs are not counted."
+    - "Mooncake store host-DRAM KV tier for prefill, pooled over both worker nodes; NIXL KV transfer (nixl-cu13 1.5.2, installed at job start); Dynamo KV router with session affinity."
+    - "NVFP4 KV cache, no reasoning parser."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5489
+
+- config-keys:
+    - kimik3.1-fp4-gb300-llmd-vllm-agentic-dspark-mooncake-ep-disagg
+    - kimik3.1-fp4-gb300-llmd-vllm-agentic-dspark-mooncake-dep24-disagg
+  retired: true
+  description:
+    - "Retire the two GB300 llm-d configurations using MXFP8 KDA projections and shared experts."
+    - "Restore the pre-#5559 and pre-#5613 recipe files without requesting fresh results for the retained aggregate and DCP8 keys."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5643
+
+- config-keys:
+    - glm5.2-fp4-mi355x-sglang-agentic-mtp
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Use lmsysorg/sglang-rocm:v1.0.0-rocm724-mi35x-20261202 for the GLM-5.2 MXFP4 MI355X SGLang AgentX config; it carries sgl-project/sglang#45205, which lets a DCP decode group run on the hierarchical cache. The GLM-5.2 FP8 and GLM-5.3 configs stay on the images they run today: this one cannot capture their decode graphs."
+    - "GLM-5.2 MXFP4 DCP4 arm: 256 GB/rank write-through host tier at concurrency 16, 24, 32, 40 and 48 (32 is new). The dense TP4/EP4 HiCache arm gives up concurrency 16 and stops at 14."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5128
