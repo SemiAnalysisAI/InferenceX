@@ -170,14 +170,7 @@ Confirm that the post-merge jobs pass, as [After merging](../CONTRIBUTING.md#aft
 requires. Then use the App's published History and read-only video API to retrieve
 the original source. An unpublished source is not an official result, and opening a
 comparison must not publish it. Do not copy media by hand.
-
-The app encodes web playback previews from the sealed candidate and reference MP4s.
-To regenerate previews, follow the
-[InferenceX-app backfill procedure](https://github.com/SemiAnalysisAI/InferenceX-app/blob/main/docs/video-history.md#web-playback-renditions)
-with `--previews-only`. Add `--dry-run --run <source run ID>` to check which previews
-one run needs before writing anything. Existing previews remain available until each
-replacement has a receipt. No sweep or quality rerun is needed. The measured MP4s,
-`SHA256SUMS`, publication approvals, and PSNR remain unchanged.
+For playback previews, use the [app’s backfill procedure](https://github.com/SemiAnalysisAI/InferenceX-app/blob/main/docs/video-history.md#web-playback-renditions).
 
 Post the production link,
 [inferencex.semianalysis.com/vgx](https://inferencex.semianalysis.com/vgx), with a screenshot of the
