@@ -278,6 +278,8 @@ def _raw_verifier(role: Mapping[str, Any], engine: str) -> Fact:
     env = role.get("env") or {}
     if engine == "tokenspeed":
         method = args.get("speculative-rejection-sample-method")
+        if method == "synthetic" and args.get("enable-speculative-sampling") is True:
+            return Fact("block", "documented")
         return Fact(method, "explicit") if method else Fact("standard", "documented")
     if engine == "vllm":
         method = spec_parameters(role, engine).get("rejection_sample_method")
@@ -450,12 +452,25 @@ def _vllm_overrides(
 
 
 def _tokenspeed_overrides(
-    prefix: str, role: Mapping[str, Any], spec: dict[str, Any], al: float | None
+    prefix: str,
+    role: Mapping[str, Any],
+    spec: dict[str, Any],
+    al: float | None,
+    *,
+    sampled_flashinfer: bool = False,
 ) -> list[str]:
-    """Simulate ``al`` with the greedy sampler, or pick the sampler real verification needs."""
+    """Preserve sampled FlashInfer drafts; other simulations use greedy verification."""
     args = role.get("args") or {}
+    if sampled_flashinfer and prefix == "roles.prefill":
+        return _unset(args, ("synthetic-acceptance-length",), f"{prefix}.args")
     if al is not None and spec:
         arguments = ["--set", f"{prefix}.args.synthetic-acceptance-length={al:g}"]
+        if sampled_flashinfer:
+            return [
+                *arguments,
+                "--set",
+                f'{prefix}.args.speculative-rejection-sample-method="synthetic"',
+            ]
         arguments += ["--set", f'{prefix}.args.sampling-backend="greedy"']
         # Greedy verifies by exact match and rejects sampled verification; a synthetic length
         # is itself the rejection method, so it conflicts with block.
@@ -464,6 +479,8 @@ def _tokenspeed_overrides(
     arguments = _unset(args, ("synthetic-acceptance-length",), f"{prefix}.args")
     if is_adaptive(role, "tokenspeed"):
         return arguments
+    if sampled_flashinfer and args.get("speculative-rejection-sample-method") == "synthetic":
+        arguments += ["--set", f'{prefix}.args.speculative-rejection-sample-method="block"']
     if spec.get("method") == "dflash":
         # Only the triton sampler reads the DFlash2 draft distribution.
         arguments += ["--set", f'{prefix}.args.sampling-backend="triton"']
@@ -512,6 +529,11 @@ def build_overrides(
     if engine is None:
         return []
     al = _simulated_length(recipe, framework, environment, golden_dir=golden_dir)
+    generation_args = (generation_role(recipe).get("args") or {}) if engine == "tokenspeed" else {}
+    sampled_flashinfer = (
+        generation_args.get("enable-speculative-sampling") is True
+        and generation_args.get("sampling-backend") == "flashinfer"
+    )
     variables = SIMULATED_ENV[engine][0] if engine in SIMULATED_ENV else ()
     overrides = _unset(recipe.get("environment"), variables, "environment")
     for name, role in recipe.get("roles", {}).items():
@@ -532,7 +554,9 @@ def build_overrides(
         if worker_engine == "vllm":
             overrides += _vllm_overrides(prefix, role, spec, worker_al, environment)
         elif worker_engine == "tokenspeed":
-            overrides += _tokenspeed_overrides(prefix, role, spec, worker_al)
+            overrides += _tokenspeed_overrides(
+                prefix, role, spec, worker_al, sampled_flashinfer=sampled_flashinfer
+            )
         elif worker_engine == "atom":
             overrides += _atom_overrides(prefix, role, spec, worker_al)
         else:
