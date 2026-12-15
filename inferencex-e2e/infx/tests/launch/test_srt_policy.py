@@ -70,6 +70,12 @@ def test_each_cluster_routes_requests_to_its_launch_path(cluster_id, env, path):
     assert launch_path(cluster_id, request(**env)) is path
 
 
+@pytest.mark.parametrize("env", [MULTI, dict(SINGLE, IS_AGENTIC="1")], ids=["multi-node", "agentic"])
+def test_a_multi_node_or_agentic_video_point_is_refused(env):
+    with pytest.raises(LaunchError, match="single-node and not agentic"):
+        launch_path("h100-cw", request(SCENARIO_TYPE="video-generation", **env))
+
+
 def test_a_path_without_a_lane_on_the_cluster_is_refused():
     with pytest.raises(LaunchError, match="cluster 'h100-cw' has no srt-multi srt-slurm lane"):
         srt_lane("h100-cw", LaunchPath.SRT_MULTI)
