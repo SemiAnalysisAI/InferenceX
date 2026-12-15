@@ -7,7 +7,6 @@ settled span. Its verdict, ``idle_power_valid``, never changes ``power_valid``.
 
 from __future__ import annotations
 
-import itertools
 import json
 import math
 import statistics
@@ -21,9 +20,9 @@ from infx.bench.idle_window import CLOCK_SOURCE, MINIMUM_SECONDS, SCHEMA_VERSION
 from .common import (
     MAX_SAMPLE_GAP_SECONDS,
     _append_reason,
-    _bracketing_sequence,
     _integrate_device,
     audit_metrics,
+    max_sample_gap,
 )
 from .cpu_side import CpuPowerAudit, validate_cpu_leg
 
@@ -185,13 +184,12 @@ def validate_idle_leg(
     expected_samples = MIN_SAMPLE_FRACTION * (end - start) / sample_interval_s
     for gpu in gpus:
         times = tuple(sample[0] for sample in gpu.samples)
-        sequence = _bracketing_sequence(times, start, end)
-        if sequence is None:
+        gap = max_sample_gap(times, start, end)
+        if gap is None:
             audit.invalidate("idle_window_not_bracketed")
             continue
         inside = [sample for sample in gpu.samples if start <= sample[0] <= end]
         audit.per_gpu_sample_count[gpu.label] = len(inside)
-        gap = max((later - earlier for earlier, later in itertools.pairwise(sequence)), default=0.0)
         audit.per_gpu_max_sample_gap_s[gpu.label] = gap
         if gap > MAX_SAMPLE_GAP_SECONDS:
             audit.invalidate("idle_sample_gap_exceeded")

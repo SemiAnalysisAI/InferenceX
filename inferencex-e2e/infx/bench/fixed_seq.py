@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from infx.bench import env, idle_window, proc, server
+from infx.core.names import srt_result_name
 
 PYTHON = "python3"
 SINGLE_NODE_BACKENDS = {"sglang": "vllm", "atom": "vllm", "trt": "openai", "tokenspeed": "vllm"}
@@ -61,10 +62,14 @@ def client_argv(point: Point) -> list[str]:
     return argv
 
 
-def _run_client(point: Point) -> int:
-    """Run the benchmark client for ``point``, relaying signals, and return its status."""
-    with proc.RelaySignals() as relay:
-        return relay.run(client_argv(point))
+def _measure(relay: proc.RelaySignals, point: Point, *, window: bool) -> int:
+    """Run ``point``'s client, then publish its power window if ``window`` and the client passed."""
+    rc = relay.run(client_argv(point))
+    if rc == 0 and window:
+        rc = relay.run(
+            [PYTHON, "-m", "infx.results.power.window", str(point.result), str(point.conc)]
+        )
+    return rc
 
 
 def served_model(base_url: str) -> str:
@@ -114,10 +119,7 @@ def srt_single(args: argparse.Namespace) -> int:
     env.require("SRT_MEASUREMENT_WINDOW_DIR")
     idle_window.hold(result_dir, idle_seconds)
     with proc.RelaySignals() as relay:
-        rc = relay.run(client_argv(point))
-        if rc:
-            return rc
-        return relay.run([PYTHON, "-m", "infx.results.power.window", str(point.result), str(conc)])
+        return _measure(relay, point, window=True)
 
 
 def srt_sweep(args: argparse.Namespace) -> int:
@@ -147,7 +149,7 @@ def srt_sweep(args: argparse.Namespace) -> int:
         idle_window.hold(result_dir, idle_seconds)
     with proc.RelaySignals() as relay:
         for conc in concs:
-            name = f"results_concurrency_{conc}_gpus_{ctx + gen}_ctx_{ctx}_gen_{gen}.json"
+            name = srt_result_name(conc, ctx, gen)
             point = Point(
                 base_url=base_url,
                 model=model,
@@ -162,10 +164,7 @@ def srt_sweep(args: argparse.Namespace) -> int:
                 use_chat_template=True,
                 trust_remote_code=True,
             )
-            rc = relay.run(client_argv(point))
-            if rc == 0 and windows:
-                window = [PYTHON, "-m", "infx.results.power.window", str(point.result), str(conc)]
-                rc = relay.run(window)
+            rc = _measure(relay, point, window=bool(windows))
             if rc:
                 return rc
     return 0
@@ -173,20 +172,20 @@ def srt_sweep(args: argparse.Namespace) -> int:
 
 def explicit_point(args: argparse.Namespace) -> int:
     """Benchmark one point described entirely by ``args`` and return the client's status."""
-    return _run_client(
-        Point(
-            base_url=args.base_url,
-            model=args.model,
-            backend=args.backend,
-            tokenizer=args.tokenizer,
-            isl=env.parse_positive_int("--isl", args.isl),
-            osl=env.parse_positive_int("--osl", args.osl),
-            random_range_ratio=args.random_range_ratio,
-            conc=env.parse_positive_int("--conc", args.conc),
-            num_prompts=env.parse_positive_int("--num-prompts", args.num_prompts),
-            result=args.result,
-        )
+    point = Point(
+        base_url=args.base_url,
+        model=args.model,
+        backend=args.backend,
+        tokenizer=args.tokenizer,
+        isl=env.parse_positive_int("--isl", args.isl),
+        osl=env.parse_positive_int("--osl", args.osl),
+        random_range_ratio=args.random_range_ratio,
+        conc=env.parse_positive_int("--conc", args.conc),
+        num_prompts=env.parse_positive_int("--num-prompts", args.num_prompts),
+        result=args.result,
     )
+    with proc.RelaySignals() as relay:
+        return _measure(relay, point, window=False)
 
 
 def main(argv: list[str]) -> int:
