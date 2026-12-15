@@ -30,6 +30,11 @@ base:
         tool-call-parser: auto
         watchdog-timeout: 1800
         enable-metrics: true
+        # The image's Glm5Next default is extra_buffer_lazy; eager slots keep the measured state tracking.
+        mamba-radix-cache-strategy: extra_buffer
+        # Checkpoint Mamba state every prefill chunk; the image's level 2 only checkpoints at
+        # branch points and request ends, which lowers the agentic prefix-cache hit rate.
+        hybrid-cache-checkpoints-level: 3
       env:
         PYTHONNOUSERSITE: '1'
         # Both default off in the pinned image; explicit so the shipped draft head keeps its stored precision.
@@ -77,6 +82,8 @@ override_dram:
         # Auto-sized host pools, not the cookbook's 32 GB/rank tier, which is smaller than the
         # device pool. 0.76 is the largest fraction whose pools fit the 3 TB node DRAM cap.
         hicache-host-memory-fraction: 0.76
+        # The image's Glm5Next default shrinks the Mamba state pool to 0.25 of KV.
+        mamba-full-memory-ratio: 0.9
         # SGLang resets admission to 48 under EAGLE when unset; 96 is the measured-safe cap.
         max-running-requests: 96
   benchmark:
