@@ -221,9 +221,9 @@ Every curve file is named `<model>__<method>__<draft>__<draft_sample>-<verify>.y
 | --- | --- |
 | `explicit` | Set by the collector or recipe |
 | `documented` | Fixed by the connector or engine: a recipe's synthetic sampler becomes `block`, and block, relaxed and adaptive verification are opt-in, so unset means `standard` and not adaptive |
-| `assumed` | The connector's own reading, such as ATOM DSpark drafting probabilistically |
+| `assumed` | The connector's own reading, where neither the recipe nor the engine's documentation settles it |
 | `default` | Unset, so the engine default; `value` is null |
-| `unknown` | Not readable, such as ATOM's verifier; `value` is null |
+| `unknown` | Not readable, such as TileRT's verifier; `value` is null |
 
 [`infx/srt_slurm/spec_identity.py`](../srt_slurm/spec_identity.py) describes a run's generation role in the same vocabulary and audits it against its selected curve without changing the selection. KV cache dtypes are normalized: `fp8_e4m3` is `fp8`, `bfloat16` is `bf16` and `auto` is the engine default. Findings are `mismatch` (both values known and different), `unverified` (an engine default or unknown on either side, other than the same engine's default on both), `adaptive` (no fixed-k curve applies), `provisional` and `engine`. To audit every speculative role of the sweep matrix:
 

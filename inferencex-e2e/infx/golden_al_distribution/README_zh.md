@@ -209,9 +209,9 @@ gh workflow run speedbench-al.yml \
 | --- | --- |
 | `explicit` | 由收集脚本或配方显式设置 |
 | `documented` | 由 connector 或引擎确定：配方中的 synthetic 采样器会变为 `block`；block、relaxed 和 adaptive 验证均需显式开启，未设置即为 `standard` 且非自适应 |
-| `assumed` | connector 自身的判断，例如 ATOM DSpark 采用 probabilistic 草稿 |
+| `assumed` | connector 自身的判断，适用于配方和引擎文档均未明确的情况 |
 | `default` | 未设置，沿用引擎默认值；`value` 为 null |
-| `unknown` | 无法读取，例如 ATOM 的验证器；`value` 为 null |
+| `unknown` | 无法读取，例如 TileRT 的验证器；`value` 为 null |
 
 [`infx/srt_slurm/spec_identity.py`](../srt_slurm/spec_identity.py) 用同一词汇描述运行的生成角色，并对照所选曲线进行审计，但不改变选择结果。KV cache dtype 会做归一化：`fp8_e4m3` 即 `fp8`，`bfloat16` 即 `bf16`，`auto` 为引擎默认值。结果类型包括 `mismatch`（双方值均已知且不同）、`unverified`（任一方为引擎默认值或未知，双方同为同一引擎默认值时除外）、`adaptive`（不适用固定 k 曲线）、`provisional` 和 `engine`。审计扫描矩阵中的每个推测解码角色：
 
