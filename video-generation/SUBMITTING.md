@@ -171,6 +171,12 @@ requires. Then use the App's published History and read-only video API to retrie
 the original source. An unpublished source is not an official result, and opening a
 comparison must not publish it. Do not copy media by hand.
 
+The app encodes web playback previews from the sealed candidate and reference MP4s.
+To regenerate previews, follow the
+[InferenceX-app backfill procedure](https://github.com/SemiAnalysisAI/InferenceX-app/blob/main/docs/video-history.md#web-playback-renditions)
+with `--previews-only`. No sweep or quality rerun is needed. The measured MP4s,
+`SHA256SUMS`, publication approvals, and PSNR remain unchanged.
+
 Post the production link,
 [inferencex.semianalysis.com/vgx](https://inferencex.semianalysis.com/vgx), with a screenshot of the
 ingested result in the PR or request thread. If the result is not in production, report the ingest
