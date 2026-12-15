@@ -91,7 +91,7 @@ const publisher = { id: 256449835, login: 'butter-robot-infx' };
 test('rejects an unexpected publisher before any comment operation', () => {
   const input = fixture();
   for (const user of [null, {}, { login: publisher.login }, { ...publisher, id: 1 },
-    { ...publisher, id: String(publisher.id) }, { ...publisher, login: 'Klaud-Cold' }]) {
+    { ...publisher, id: String(publisher.id) }, { ...publisher, login: 'unexpected' }]) {
     const calls = [];
     assert.throws(() => publishVerdict(input, [], input.body, args => {
       calls.push(args);
