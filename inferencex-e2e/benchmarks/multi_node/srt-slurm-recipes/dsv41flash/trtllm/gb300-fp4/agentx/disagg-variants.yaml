@@ -231,6 +231,8 @@ override_5p1d_dep2_dep8_c7000:
     # The client's thousands of concurrent sessions stay off the decode node's CPUs.
     placement:
       node: dedicated
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '1450GiB'  # kv_cache_config.host_cache_size: 10 prefill ranks x 145 GiB
   roles:
     prefill:
       nodes: 3
@@ -303,6 +305,8 @@ override_7p1d_dep2_dep32_c7600:
     # The client's thousands of concurrent sessions stay off the decode node's CPUs.
     placement:
       node: dedicated
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '1554GiB'  # kv_cache_config.host_cache_size: 14 prefill ranks x 111 GiB
   roles:
     prefill:
       nodes: 4
@@ -368,6 +372,9 @@ override_7p1d_dep2_dep32_c7600:
 
 override_1p1d_dep2_tep8:
   name: dsv41flash-fp4-gb300-dynamo-trt-agentx-disagg-1p1d-dep2-tep8
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '160GiB'  # kv_cache_config.host_cache_size: 2 prefill ranks x 80 GiB
   frontend:
     args:
       # One prefill and one decode worker need neither session affinity nor KV events.
@@ -411,6 +418,8 @@ override_7p1d_dep2_dep16_c7900:
     # The client's thousands of concurrent sessions stay off the decode node's CPUs.
     placement:
       node: dedicated
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '1960GiB'  # kv_cache_config.host_cache_size: 14 prefill ranks x 140 GiB
   roles:
     prefill:
       nodes: 4
@@ -475,6 +484,9 @@ override_7p1d_dep2_dep16_c7900:
 
 override_1p4d_dep2_tep8_c240:
   name: dsv41flash-fp4-gb300-dynamo-trt-agentx-disagg-1p4d-dep2-tep8-c240
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '160GiB'  # kv_cache_config.host_cache_size: 2 prefill ranks x 80 GiB
   frontend:
     args:
       # Session affinity pins each session to one small-batch decode worker, leaving others idle.
@@ -514,6 +526,9 @@ override_1p4d_dep2_tep8_c240:
 
 override_1p4d_dep2_tep8_c140:
   name: dsv41flash-fp4-gb300-dynamo-trt-agentx-disagg-1p4d-dep2-tep8-c140
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '160GiB'  # kv_cache_config.host_cache_size: 2 prefill ranks x 80 GiB
   frontend:
     args:
       # Session affinity pins each session to one small-batch decode worker, leaving others idle.
@@ -557,6 +572,8 @@ override_10p1d_dep2_dep16_c11718:
     # The client's thousands of concurrent sessions stay off the decode node's CPUs.
     placement:
       node: dedicated
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '2500GiB'  # kv_cache_config.host_cache_size: 20 prefill ranks x 125 GiB
   roles:
     prefill:
       nodes: 5
@@ -627,6 +644,8 @@ override_3p1d_dep2_dep32_c2286:
     # The client's thousands of concurrent sessions stay off the decode node's CPUs.
     placement:
       node: dedicated
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '666GiB'  # kv_cache_config.host_cache_size: 6 prefill ranks x 111 GiB
   roles:
     prefill:
       nodes: 2
@@ -696,6 +715,8 @@ override_2p1d_dep2_dep32_c1283:
     # The client's thousands of concurrent sessions stay off the decode node's CPUs.
     placement:
       node: dedicated
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '444GiB'  # kv_cache_config.host_cache_size: 4 prefill ranks x 111 GiB
   roles:
     prefill:
       nodes: 1
@@ -761,6 +782,9 @@ override_2p1d_dep2_dep32_c1283:
 
 override_1p6d_dep2_tp4_c174:
   name: dsv41flash-fp4-gb300-dynamo-trt-agentx-disagg-1p6d-dep2-tp4-c174
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '160GiB'  # kv_cache_config.host_cache_size: 2 prefill ranks x 80 GiB
   frontend:
     args:
       # Session affinity pins each session to one small-batch decode worker, leaving others idle.
@@ -800,6 +824,9 @@ override_1p6d_dep2_tp4_c174:
 
 override_1p6d_dep2_tp4_c114:
   name: dsv41flash-fp4-gb300-dynamo-trt-agentx-disagg-1p6d-dep2-tp4-c114
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '160GiB'  # kv_cache_config.host_cache_size: 2 prefill ranks x 80 GiB
   frontend:
     args:
       # Session affinity pins each session to one small-batch decode worker, leaving others idle.
