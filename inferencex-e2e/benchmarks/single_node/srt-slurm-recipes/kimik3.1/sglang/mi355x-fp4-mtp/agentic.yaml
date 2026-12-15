@@ -291,16 +291,16 @@ override_tp8_dcp8_c96:
         hicache-mem-layout: page_first
         hicache-write-policy: write_back
         radix-eviction-policy: state_cost
-        schedule-policy: lpm
+        schedule-policy: uniboost
+        uniboost-gamma: 0.5
         schedule-conservativeness: 0.35
         min-free-slots-delay: 1
-        # Peak throughput Pareto point: 27,390.4 tot/GPU @ 27.93 InfX P90 (32.88 P50).
-        # Next sweep candidate: speculative-num-draft-tokens: 6, prefill-decode-interval: 16, min-bs: 56.
         max-running-requests: 64
         cuda-graph-bs-decode: [1, 2, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48, 52, 56, 60, 64]
         cuda-graph-backend-prefill: disabled
         prefill-decode-interval: 20
         prefill-decode-interval-min-bs: 44
+        prefill-decode-interval-min-steps: 2
         speculative-num-draft-tokens: 4
       env:
         SGLANG_HICACHE_MAMBA_HOST_DTYPE: int8

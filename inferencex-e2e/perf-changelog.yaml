@@ -14553,5 +14553,5 @@
     - "Update the MI355X Kimi K3.1 Pro SGLang AgentX image to SGLang 9f0669ea33 and sgl-amd-mono 6b24c74c52 for all eight single-node points."
     - "At C4 allow four running requests with 16,384-token prefills, UniBoost gamma 0.5 and DFlash L8. Space prefills by 16 decode steps or four steps below four running requests."
     - "Share a TP8 DCP8 server configuration at C32 and C48 with 48 running requests, DFlash L6, UniBoost gamma 0.5 and 24,576-token prefills. Use a 56-step decode interval and four steps below 16 active requests. Set the static memory fraction to 0.855, Mamba capacity to 256, HiCache ratio to 2.95, the host pool declaration to 980GB and capture 30 decode batch sizes."
-    - "At C72 and C88 use UniBoost gamma 0.5 with a two-step minimum below the existing batch thresholds. Keep the C1 and C96 serving settings as controls."
+    - "At C72, C88 and C96 use UniBoost gamma 0.5 with a two-step minimum below the existing batch thresholds. Keep C96 at 64 running requests with DFlash L4. Keep the C1 serving settings as a control."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
