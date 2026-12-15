@@ -181,3 +181,17 @@
   suites: [swap-blocks]
   description:
     - Take 40 iterations per swap-blocks point instead of 100, so p99 is the slowest sample.
+- date: 2026-12-15
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5653
+  pools: [h100-dgxc, h200-dgxc, b200-nscale, b300, gb200, gb300, mi300x, mi325x, mi355x]
+  suites: [ep-core]
+  description:
+    - Run Kimi K3.1 Pro's shape (896 experts, top-16, 3584-wide tokens) instead of DeepSeek-V4-Pro's (384 experts, top-6, 7168-wide). Results are a new workload, not comparable case by case with earlier ones.
+    - Replay expert choices captured from Kimi K3.1 Pro on the SPEED-Bench coding prompts (routing speedbench-coding) instead of uniform routing.
+    - Keep gate weights within a 4:3 ratio so the correctness check sees every expert's contribution at top-16.
+- date: 2026-12-15
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5653
+  pools: [h200-dgxc, b200-nscale, gb200, gb300]
+  backends: [deepep-v26]
+  description:
+    - Add DeepEP V2.6 (upstream 009ee50) as the deepep-v26 backend, normal mode, as a candidate library row.
