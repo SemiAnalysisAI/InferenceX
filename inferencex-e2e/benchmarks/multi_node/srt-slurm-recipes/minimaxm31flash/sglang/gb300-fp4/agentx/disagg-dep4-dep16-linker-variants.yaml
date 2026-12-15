@@ -7,8 +7,8 @@ base:
   identity:
     model: {}
     frameworks:
-      dynamo: 1.9.0.dev20261207
-      sglang: 0.0.0.dev1+ga340f91e9
+      dynamo: 1.9.0.dev20261214
+      sglang: 0.0.0.dev1+g102986578
   dynamo:
     install: false
     request_plane: tcp
@@ -196,6 +196,7 @@ base:
         SGLANG_LINKER_OWNED_DRAIN_AFTER_S: '-1'
         SGLANG_NUMA_BIND_V2: '0'
         SGLANG_DSPARK_DRAFT_KV_TAIL_RING: '1'
+        SGLANG_MINIMAX_M3_PREFILL_AUTOTUNE: '1'
       args:
         served-model-name: MiniMaxAI/MiniMax-M3.1-Flash
         trust-remote-code: true
@@ -294,7 +295,7 @@ base:
         watchdog-timeout: 3600
         enable-metrics: true
         stream-interval: 20
-        stream-hold-first-chunk: true
+        disaggregation-decode-first-token-stream: admission
         disaggregation-decode-allocation-policy: prefill_complete
         moe-dense-tp-size: 1
         enable-request-time-stats-logging: true
@@ -328,8 +329,6 @@ override_1p:
     decode:
       env:
         SGLANG_DISAGG_DECODE_LATE_RANK_BIND: '1'
-        SGLANG_DISAGG_DECODE_LATE_RANK_BIND_BY_TOKENS: '1'
-        SGLANG_DISAGG_DECODE_LATE_RANK_BIND_TOKENS_COUNT_SLACK: '1'
         SGLANG_MINIMAX_M3_LOW_BATCH_OPROJ: '1'
         SGLANG_MINIMAX_M3_TINY_ROUTER_MAX_TOKENS: '64'
       args:
@@ -346,8 +345,6 @@ override_2p:
     decode:
       env:
         SGLANG_DISAGG_DECODE_LATE_RANK_BIND: '1'
-        SGLANG_DISAGG_DECODE_LATE_RANK_BIND_BY_TOKENS: '1'
-        SGLANG_DISAGG_DECODE_LATE_RANK_BIND_TOKENS_COUNT_SLACK: '1'
         SGLANG_MINIMAX_M3_LOW_BATCH_OPROJ: '1'
         SGLANG_MINIMAX_M3_TINY_ROUTER_MAX_TOKENS: '64'
       args:
@@ -358,3 +355,9 @@ override_2p:
 
 override_4p:
   name: minimaxm31flash-fp4-gb300-dynamo-sglang-agentx-disagg-4p-dep4-dep16-linker
+  roles:
+    decode:
+      env:
+        SGLANG_DISAGG_DECODE_LATE_RANK_BIND: '1'
+      args:
+        load-balance-method: total_requests
