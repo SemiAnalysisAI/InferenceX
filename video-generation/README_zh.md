@@ -123,5 +123,5 @@ PYTHONPATH=../inferencex-e2e uv run --no-project --python 3.12 \
 ## 提交部署
 
 - [`STANDARD.md`](STANDARD.md)（英文）写明结果计入 VideoGenX v0.1 须满足的规则、
-  BF16 和 FP8 两个精度档的范围，以及 `main` 上的代码检查到哪一步。
+  BF16 精度规则，以及 `main` 上的代码检查到哪一步。
 - 新增或修改部署的步骤见 [`SUBMITTING.md`](SUBMITTING.md)（英文）。

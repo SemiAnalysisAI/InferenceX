@@ -8,11 +8,10 @@ Scope:
 - Deployments: one node with 1, 2, 4 or 8 GPUs at concurrency 1, on SGLang and
   vLLM-Omni. The [deployment list](../inferencex-e2e/docs/video-generation.md) has
   the GPU counts each one runs.
-- Precision: the BF16 [precision tier](#precision-tiers) and, on vLLM-Omni, the FP8 tier.
+- Precision: BF16 only; see [Precision](#precision).
 
-Changing a rule bumps the version. Two additions under unchanged rules do not: a
-new model, whose PR adds its spec with a `release-v1` set, and an engine's FP8
-method, whose PR adds it to the [precision table](#precision-tiers).
+Changing a rule bumps the version. A new model under unchanged rules does not: its
+PR adds its spec with a `release-v1` set.
 [Trust boundary](#trust-boundary) states what a merge requires.
 
 ## Rules for a result
@@ -28,29 +27,20 @@ defines the latency metric; every other rule blocks a result that breaks it.
 | 4 | Concurrency 1. | Rule 11's zero failure tolerance and fixed sample count assume one request at a time. |
 | 5 | Every engine encodes with libx264 `ultrafast`, CRF 18 and yuv420p; H3 adds AAC audio at 32 kHz stereo. | Encoding time is inside the measured latency. |
 | 6 | No work is reused across requests: the prompt-embedding (conditioning) cache is off. | Each request's latency covers its full work. |
-| 7 | Every result declares one [precision tier](#precision-tiers), BF16 or FP8, in its row's `precision`; its engine flags match that tier, nothing outside the tier's list changes what is computed, and tiers are never merged into one curve. | FP8 changes the output and v0.1 has no score comparing an FP8 clip with its BF16 twin, so FP8 is shown beside BF16, never ranked against it; any other lossy speedup would need that score too. |
-| 8 | A row may use only the engine settings and optimizations a registry lists as reviewed; anything outside it is refused. | A new technique cannot enter either tier unreviewed. |
+| 7 | Every result runs at [BF16](#precision) and declares `bf16` in its row's `precision`; its engine flags pass no quantization, and nothing outside the allowed list changes what is computed. | v0.1 has no score that compares a lossy clip with its BF16 twin, so any lossy speedup, FP8 included, is out of scope. |
+| 8 | A row may use only the engine settings and optimizations a registry lists as reviewed; anything outside it is refused. | A new technique cannot enter unreviewed. |
 | 9 | All configuration lives in the recipe and the master config row: no launcher or client change, no cache patching, no launch flags outside the recipe, no secrets in settings. | The recipe fingerprint describes the whole deployment. |
 | 10 | Every clip passes the technical checks: full decode; H.264 yuv420p video at a stable resolution; matching frame count, fps within 0.1% and even frame spacing; duration within one frame; a picture that is not blank; frames that change where the prompt needs motion; and for H3, AAC 32 kHz stereo audio with continuous timestamps, above −80 dBFS where the prompt needs sound. | A clip that fails cannot count toward speed. |
 | 11 | A deployment qualifies only when its warmup clip is valid, all 20 measured clips are valid and its native power is valid. | The median is taken over the complete population. |
 | 12 | Latency per clip is `submit_to_media_seconds`, from submit until the finished MP4 is downloaded, including encoding and polling; charts use its median over the valid measured clips, without the warmup. | One definition for every engine. |
 | 13 | The qualifying run is a full regular sweep from any PR, selected by a maintainer with `/use <run_id>`, whose video rows carry the merged commit's recipe fingerprints and whose `validate-video-results` job passed; merging publishes that run without rerunning anything on `main`. | The published number is the reviewed number. |
 
-## Precision tiers
+## Precision
 
-The two tiers run the same workload and checks and differ only in the precision of
-the DiT's linear layers.
-
-- **BF16.** Weights and activations are BF16 throughout. This is the lossless
-  tier.
-- **FP8.** The linear layers inside the DiT's transformer blocks run in FP8, with
-  weights quantized at load and activations at run time; attention, the embedders,
-  the text encoder and the VAE stay BF16. An engine enters the tier through a
-  reviewed FP8 method in the precision table, `_PRECISION_FLAGS` in
-  [`srt_slurm/video.py`](../inferencex-e2e/infx/srt_slurm/video.py); in v0.1 only
-  vLLM-Omni has one, `--quantization fp8`.
-
-In both tiers:
+v0.1 is lossless: every module runs at the reference's precision or higher. Weights
+and activations are BF16, and modules the reference runs in FP32 stay FP32.
+Quantized checkpoints and on-the-fly quantization, FP8 and FP4 included, are out of
+scope for v0.1.
 
 - Allowed, because they change how the work is scheduled, not what is computed:
   tensor, Ulysses, ring and CFG parallelism; text-encoder tensor parallelism; VAE
@@ -63,8 +53,8 @@ In both tiers:
   memory.
 - Not allowed:
   - changing any workload or encoding setting;
-  - a precision the tier does not name, including FP4 and FP8 outside the DiT's
-    linear layers;
+  - any precision below the reference's, including FP8 and FP4 weights or
+    activations;
   - quantized attention, such as INT8 query-key products;
   - work reused across requests, or step caching such as TeaCache or FirstBlockCache;
   - sparse attention or LoRA;
@@ -82,8 +72,8 @@ These values are recorded with each result and never block it.
   wrong: two engines' clips can match each other more closely than either matches
   the reference.
 - TF32 and other settings that change how FP32 matrix multiplies compute or
-  accumulate. They are not weight or activation precisions, which the precision
-  tiers fix.
+  accumulate. They are not weight or activation precisions, which
+  [Precision](#precision) fixes.
 
 ## v0.1 deliverables
 
@@ -135,7 +125,7 @@ part of the rule) or Not checked.
 | 4 | Enforced | Config and matrix validation ([`validation.py`](../inferencex-e2e/infx/matrix/validation.py)) accept only `conc-list: [1]` for a video row; `validate_video_artifacts` requires the cells to match it. |  |
 | 5 | Enforced | [`h3-v2.yaml`](specs/h3-v2.yaml) and [`wan22-v2.yaml`](specs/wan22-v2.yaml) are schema 2 specs, which put the encoding in the plan hash. The runner ([`runner.py`](evaluator/runner.py)) refuses a schema 2 plan without a preset and CRF and requests that encoding from each engine; [`media.py`](evaluator/media.py) checks codec, pixel format and AAC and reads CRF and preset from the x264 SEI header. | Nothing refuses a row that names the schema 1 `wan22.yaml`, which still holds a `release-v1` set; such a row would run with no encoding request or check. |
 | 6 | Enforced | The binder ([`srt_slurm/video.py`](../inferencex-e2e/infx/srt_slurm/video.py)) requires SGLang `--disable-conditioning-cache` and vLLM-Omni `OMNI_DIFFUSION_PROMPT_EMBED_CACHE=0` for every spec. The SGLang attestation requires `disable_conditioning_cache`. | vLLM-Omni is checked only as declared; see rule 7. |
-| 7 | Partial | The binder's `_PRECISION_FLAGS` ([`srt_slurm/video.py`](../inferencex-e2e/infx/srt_slurm/video.py)) allows SGLang only `bf16` and vLLM-Omni `bf16` or `fp8`; an `fp8` row must pass `--quantization fp8` and a `bf16` row may not pass `--quantization`. The binder refuses a vLLM-Omni `--cache-config` that turns any cache on and requires each cache the model turns on by default to be passed as false (`_refuse_cached_vllm_omni`); any other cache flag, and any attention backend outside its list, is not in `_REVIEWED` and is refused. The SGLang attestation ([`attestation.py`](evaluator/attestation.py)) checks, from the engine's startup arguments and log, that no cache-dit config, quantization, precision override or LoRA is set, that the log shows no cache-dit, that every attention backend is dense, that the DiT weights load in BF16, and that every request ran the declared shape, seed and steps; it records weight placement without gating on it. Publication requires a valid attestation for every SGLang cell (`validate_video_artifacts`). The App gives each tier its own series ([`deployment.ts`](https://github.com/SemiAnalysisAI/InferenceX-app/blob/main/packages/app/src/components/video-benchmark/deployment.ts)) and shows BF16 by default. | Known v0.1 gap: vLLM-Omni has no runtime evidence. `validate_video_artifacts` exempts it from the attestation (`UNATTESTED`), so its rows, FP8 included, are checked only as declared, and nothing after the binder checks precision. |
+| 7 | Partial | The binder's `_PRECISION_FLAGS` ([`srt_slurm/video.py`](../inferencex-e2e/infx/srt_slurm/video.py)) refuses a `bf16` row that passes `--quantization`. The binder refuses a vLLM-Omni `--cache-config` that turns any cache on and requires each cache the model turns on by default to be passed as false (`_refuse_cached_vllm_omni`); any other cache flag, and any attention backend outside its list, is not in `_REVIEWED` and is refused. The SGLang attestation ([`attestation.py`](evaluator/attestation.py)) checks, from the engine's startup arguments and log, that no cache-dit config, quantization, precision override or LoRA is set, that the log shows no cache-dit, that every attention backend is dense, that the DiT weights load in BF16, and that every request ran the declared shape, seed and steps; it records weight placement without gating on it. Publication requires a valid attestation for every SGLang cell (`validate_video_artifacts`). | Known v0.1 gap: `_PRECISION_FLAGS` still accepts a vLLM-Omni `fp8` row with `--quantization fp8`; only review keeps such a row out. vLLM-Omni has no runtime evidence: `validate_video_artifacts` exempts it from the attestation (`UNATTESTED`), so its rows are checked only as declared, and nothing after the binder checks precision. |
 | 8 | Partial | `_REVIEWED` ([`srt_slurm/video.py`](../inferencex-e2e/infx/srt_slurm/video.py)) lists, per engine, the flags a row may pass and their allowed values, the environment variables, the exact preambles and the required flags; `_REVIEWED_MODELS` adds per-model entries. The binder refuses anything else. | Only MiniMax-H3 has a model row, so Wan2.2 is held only to the engine-wide entries. `--enable-torch-compile`, `--model-type` and `--warmup-*` take any value. InferenceX records no `configuration.optimizations`, which the App reads (`resultsEvidence`) and classifies with its registry ([`optimizations.ts`](https://github.com/SemiAnalysisAI/InferenceX-app/blob/main/packages/app/src/components/video-benchmark/optimizations.ts)), so every published run reads as having no optimization. |
 | 9 | Partial | `check_video_fragment` ([`srt_slurm/video.py`](../inferencex-e2e/infx/srt_slurm/video.py)) lets a recipe set only `schema`, `name`, `resources.gpu_type` and one `video-server` service's `name`, `args`, `env`, `preamble` and `readiness.timeout_seconds`. `compose_video_recipe` refuses a recipe that restates an environment variable the shared [`video.yaml`](../inferencex-e2e/configs/srt-recipes/video.yaml) sets for the server; no other key a recipe may set overlaps that file. Environment names must be on the list, `_declared_server_env_keys` refuses launcher-owned and credential-like names (`CREDENTIAL_ENV`), and a preamble must equal a reviewed one. | The shared [`video.yaml`](../inferencex-e2e/configs/srt-recipes/video.yaml) puts the repository checkout on the Python path, so an edit to `evaluator/srt_selected.py` or `infx/bench/video.py` changes the launch after the binder's checks. That code, the shared blocks, the registries themselves and the image's contents get human review only. |
 | 10 | Enforced | The runner ([`runner.py`](evaluator/runner.py)) builds the checks from the plan; [`media.py`](evaluator/media.py) marks a clip valid only when every check passes. It checks audio only when the encoding names an audio codec, and the runner requires audio for every model except Wan2.2 (`audio_required`). | `video.picture_presence` fails only a clip whose every frame is blank. Publication reads each clip's verdict from the bundle and does not decode it again. |
