@@ -1125,7 +1125,7 @@ ergo-fp4-mi355x-vllm-agentic-dspark:
 
 ergo-fp4-mi355x-vllm-agentic-dspark-amd-kernels:
   # vLLM nightly 44d15cc + vllm-project/vllm#71245, #74450, #74493 + Inferact/amd-kernels v20261215.01+4e5d7fd
-  image: rocm/vllm-dev:ergo-amd-stack-20261215@sha256:2e8a615934d4f7bcdab8f24de7ca0e28c955b56fcc7db1c2ef4e411fc6018895
+  image: vllm/vllm-openai-rocm:amazon-fmr-ergo-36a9c105@sha256:2e8a615934d4f7bcdab8f24de7ca0e28c955b56fcc7db1c2ef4e411fc6018895
   model: Amazon-FMR/Ergo
   model-prefix: ergo
   runner: cluster:mi355x-amds
