@@ -3995,8 +3995,8 @@
        "scale": {
         "dtype": "bf16",
         "group": [
-         -1,
-         1
+         1,
+         -1
         ],
         "static": true
        }
@@ -4019,8 +4019,8 @@
        "scale": {
         "dtype": "bf16",
         "group": [
-         -1,
-         1
+         1,
+         -1
         ],
         "static": true
        }
@@ -4043,8 +4043,8 @@
        "scale": {
         "dtype": "bf16",
         "group": [
-         -1,
-         1
+         1,
+         -1
         ],
         "static": true
        }
@@ -4067,8 +4067,8 @@
        "scale": {
         "dtype": "bf16",
         "group": [
-         -1,
-         1
+         1,
+         -1
         ],
         "static": true
        }
@@ -4091,8 +4091,8 @@
        "scale": {
         "dtype": "bf16",
         "group": [
-         -1,
-         1
+         1,
+         -1
         ],
         "static": true
        }
@@ -4115,8 +4115,8 @@
        "scale": {
         "dtype": "bf16",
         "group": [
-         -1,
-         1
+         1,
+         -1
         ],
         "static": true
        }
@@ -4139,8 +4139,8 @@
        "scale": {
         "dtype": "bf16",
         "group": [
-         -1,
-         1
+         1,
+         -1
         ],
         "static": true
        }
@@ -4163,8 +4163,8 @@
        "scale": {
         "dtype": "bf16",
         "group": [
-         -1,
-         1
+         1,
+         -1
         ],
         "static": true
        }
@@ -4187,8 +4187,8 @@
        "scale": {
         "dtype": "bf16",
         "group": [
-         -1,
-         1
+         1,
+         -1
         ],
         "static": true
        }
