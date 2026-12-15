@@ -205,3 +205,67 @@ override_tp8_c64:
   benchmark:
     env:
       CONC: '64'
+
+override_tp8_amdk_c8:
+  roles:
+    agg:
+      args:
+        max-num-seqs: 64
+        max-num-batched-tokens: 32768
+        prefill-schedule-interval: 96
+        enable-dbo: true
+        dbo-prefill-token-threshold: 2048
+        dbo-decode-token-threshold: 65536
+        monokernel: true
+        kernel-config: '{"amd_kernels":{"enabled":true}}'
+  benchmark:
+    env:
+      CONC: '8'
+
+override_tp8_amdk_c16:
+  roles:
+    agg:
+      args:
+        max-num-seqs: 64
+        max-num-batched-tokens: 32768
+        prefill-schedule-interval: 96
+        enable-dbo: true
+        dbo-prefill-token-threshold: 2048
+        dbo-decode-token-threshold: 65536
+        monokernel: true
+        kernel-config: '{"amd_kernels":{"enabled":true}}'
+  benchmark:
+    env:
+      CONC: '16'
+
+override_tp8_amdk_c32:
+  roles:
+    agg:
+      args:
+        max-num-seqs: 64
+        max-num-batched-tokens: 32768
+        prefill-schedule-interval: 96
+        enable-dbo: true
+        dbo-prefill-token-threshold: 2048
+        dbo-decode-token-threshold: 65536
+        monokernel: true
+        kernel-config: '{"amd_kernels":{"enabled":true}}'
+  benchmark:
+    env:
+      CONC: '32'
+
+override_tp8_amdk_c64:
+  roles:
+    agg:
+      args:
+        max-num-seqs: 128
+        max-num-batched-tokens: 32768
+        prefill-schedule-interval: 96
+        enable-dbo: true
+        dbo-prefill-token-threshold: 2048
+        dbo-decode-token-threshold: 65536
+        monokernel: true
+        kernel-config: '{"amd_kernels":{"enabled":true}}'
+  benchmark:
+    env:
+      CONC: '64'
