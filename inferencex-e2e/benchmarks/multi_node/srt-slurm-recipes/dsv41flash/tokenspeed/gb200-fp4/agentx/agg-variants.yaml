@@ -87,6 +87,8 @@ base:
         speculative-num-steps: 5
         speculative-num-draft-tokens: 6
         speculative-eagle-topk: 1
+        enable-speculative-sampling: true
+        speculative-rejection-sample-method: block
         sampling-backend: flashinfer
         stream-interval: 20
         enable-metrics: true

@@ -14513,3 +14513,11 @@
     - "Add TP2/EP2 concurrency 3 (no KV offload, max-running-requests and cuda-graph-max-bs-decode 1), TP2/EP2 concurrency 50, 52, 96 and 112 (HiCache DRAM offload, 430 GB), and TP1/EP1 concurrency 6 (no KV offload) and 10, 16 and 20 (HiCache DRAM offload, 185 GB), all with hybrid-cache-checkpoints-level: 3."
     - "KV-cache and indexer dtypes: existing TP4/EP4 concurrency 2 switches from default BF16 KV to kv-cache-dtype: fp8_e4m3 and speculative-draft-kv-cache-dtype: fp8_e4m3, lowers max-running-requests and cuda-graph-max-bs-decode from 4 to 1, and sets hybrid-cache-checkpoints-level: 3; all new TP1/EP1 points (c6, c10, c16, c20) and TP2/EP2 c50, c52, c96 and c112 run fp8_e4m3 target and draft KV (existing TP2 c24, c32 and c48 retain fp8_e4m3 KV with explicit KV_OFFLOAD_DRAM_SIZE: 400GB, while TP4 c1 and TP2 c1, c3, c4, c8 and c16 keep default BF16 KV); TP2/EP2 c50, c52, c96 and c112 also set qsa-indexer-dtype: fp8_e4m3."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5488
+
+- config-keys:
+    - dsv41flash-fp4-gb200-tokenspeed-agentic-dspark-agg
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Enable enable-speculative-sampling: true and speculative-rejection-sample-method: block in dsv41flash/tokenspeed/gb200-fp4/agentx/agg-variants.yaml so real verification uses probabilistic drafting with block verification matching the DeepSeek-V4.1-Flash probabilistic-block golden AL curve."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
