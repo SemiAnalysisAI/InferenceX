@@ -6,12 +6,12 @@ base:
     model: {}
     container: {}
     frameworks:
-      dynamo: "1.7.0.dev20261110"
-      tensorrt_llm: "1.4.0rc5.dev202611240007"
+      dynamo: "1.8.0.dev20261201"
+      tensorrt_llm: "1.4.0rc6.dev202612040007"
   dynamo:
     install: true
     source:
-      wheel: "1.7.0.dev20261110"
+      wheel: "1.8.0.dev20261201"
     request_plane: tcp
     event_plane: zmq
   observability:
@@ -91,10 +91,16 @@ base:
         TLLM_INDEXER_MQA_LOGITS_ELEM_BUDGET: "1073741824"
         # NIXL registers the KV pool as GPU memory only through UCX's CUDA transports.
         UCX_TLS: cuda_ipc,cuda_copy,sm,self,tcp
+        UCX_CUDA_IPC_ENABLE_MNNVL: "y"
+        UCX_RNDV_SCHEME: put_zcopy
+        # Neither srtctl nor dynamo.trtllm sets the role. As context, the prefill worker keeps only
+        # the DSpark draft's KV layers and skips its MoE, FFN and QO weights, leaving that memory to
+        # the KV cache.
+        TRTLLM_DISAGG_ROLE: context
         DYN_ENGINE_CONV_AFFINITY: "1"
         DYN_TOOL_CALL_PARSER: deepseek_v41
         DYN_REASONING_PARSER: deepseek_v41
-        # Dynamo 1.7 backend admission rejects turns with 529 once a DP rank holds
+        # Dynamo backend admission rejects turns with 529 once a DP rank holds
         # max_batch_size requests; the TensorRT-LLM scheduler queues them instead.
         DYN_BACKEND_ADMISSION_ENGINE_REQUEST_LIMIT: "10000"
         DYN_BACKEND_ADMISSION_ENGINE_REQUEST_WAITING_LIMIT: "10000"
@@ -142,6 +148,12 @@ base:
           capacity_scheduler_policy: MAX_UTILIZATION
         sparse_attention_config:
           algorithm: csa2
+        # The decode worker rejects KV transfers that lack the draft's KV layers, so prefill runs
+        # the same DSpark draft (each point sets its draft length to match decode). The draft's
+        # routed experts ship as MXFP4; CUTLASS keeps their default W4A8 (MXFP8 activation) path.
+        speculative_config:
+          decoding_type: DSpark
+          moe_backend: CUTLASS
         tensor_parallel_size: 2
     decode:
       env:
@@ -156,6 +168,9 @@ base:
         TRTLLM_PINNED_WEIGHT_STAGING: "1"
         TLLM_PROFILE_LOG_RANKS: all
         UCX_TLS: cuda_ipc,cuda_copy,sm,self,tcp
+        UCX_CUDA_IPC_ENABLE_MNNVL: "y"
+        UCX_RNDV_SCHEME: put_zcopy
+        TRTLLM_DISAGG_ROLE: generation
         # Hands attention-DP placement to TensorRT-LLM instead of a strict Dynamo-chosen rank.
         DYN_ENGINE_CONV_AFFINITY: "1"
         DYN_TOOL_CALL_PARSER: deepseek_v41
@@ -231,6 +246,9 @@ override_5p1d_dep2_dep8_c7000:
           fp8_context_mla_kv_len_cap: 8000000
           free_gpu_memory_fraction: 0.9
           host_cache_size: 155692564480
+        speculative_config:
+          max_draft_len: 3
+          block_size: 3
     decode:
       nodes: 2
       args:
@@ -273,10 +291,10 @@ override_5p1d_dep2_dep8_c7000:
         speculative_config:
           max_draft_len: 3
           block_size: 3
-          # The draft's routed experts ship as MXFP4; CUTLASS keeps their default W4A8 (MXFP8
-          # activation) path, while a MegaMoE draft would re-encode them as NVFP4.
-          moe_backend: CUTLASS
-        stream_interval: 20
+          # MegaMoE DeepGEMM runs the draft's routed experts at their shipped MXFP4 precision;
+          # MegaMoE CuTe DSL would re-encode them as NVFP4.
+          moe_backend: MEGAMOE_DEEPGEMM
+        stream_interval: 40
         tensor_parallel_size: 8
 
 override_7p1d_dep2_dep32_c7600:
@@ -299,6 +317,9 @@ override_7p1d_dep2_dep32_c7600:
         kv_cache_config:
           fp8_context_mla_kv_len_cap: 8000000
           host_cache_size: 119185342464
+        speculative_config:
+          max_draft_len: 5
+          block_size: 5
     decode:
       nodes: 8
       env:
@@ -339,10 +360,10 @@ override_7p1d_dep2_dep32_c7600:
         speculative_config:
           max_draft_len: 5
           block_size: 5
-          # The draft's routed experts ship as MXFP4; CUTLASS keeps their default W4A8 (MXFP8
-          # activation) path, while a MegaMoE draft would re-encode them as NVFP4.
-          moe_backend: CUTLASS
-        stream_interval: 20
+          # MegaMoE DeepGEMM runs the draft's routed experts at their shipped MXFP4 precision;
+          # MegaMoE CuTe DSL would re-encode them as NVFP4.
+          moe_backend: MEGAMOE_DEEPGEMM
+        stream_interval: 40
         tensor_parallel_size: 32
 
 override_1p1d_dep2_tep8:
@@ -360,6 +381,9 @@ override_1p1d_dep2_tep8:
       args:
         kv_cache_config:
           host_cache_size: 85899345920
+        speculative_config:
+          max_draft_len: 5
+          block_size: 5
     decode:
       nodes: 2
       args:
@@ -401,6 +425,9 @@ override_7p1d_dep2_dep16_c7900:
         kv_cache_config:
           fp8_context_mla_kv_len_cap: 8000000
           host_cache_size: 150323855360
+        speculative_config:
+          max_draft_len: 3
+          block_size: 3
     decode:
       nodes: 4
       args:
@@ -440,10 +467,10 @@ override_7p1d_dep2_dep16_c7900:
         speculative_config:
           max_draft_len: 3
           block_size: 3
-          # The draft's routed experts ship as MXFP4; CUTLASS keeps their default W4A8 (MXFP8
-          # activation) path, while a MegaMoE draft would re-encode them as NVFP4.
-          moe_backend: CUTLASS
-        stream_interval: 20
+          # MegaMoE DeepGEMM runs the draft's routed experts at their shipped MXFP4 precision;
+          # MegaMoE CuTe DSL would re-encode them as NVFP4.
+          moe_backend: MEGAMOE_DEEPGEMM
+        stream_interval: 40
         tensor_parallel_size: 16
 
 override_1p4d_dep2_tep8_c240:
@@ -461,6 +488,9 @@ override_1p4d_dep2_tep8_c240:
       args:
         kv_cache_config:
           host_cache_size: 85899345920
+        speculative_config:
+          max_draft_len: 3
+          block_size: 3
     decode:
       nodes: 8
       args:
@@ -497,6 +527,9 @@ override_1p4d_dep2_tep8_c140:
       args:
         kv_cache_config:
           host_cache_size: 85899345920
+        speculative_config:
+          max_draft_len: 5
+          block_size: 5
     decode:
       nodes: 8
       args:
@@ -538,6 +571,9 @@ override_10p1d_dep2_dep16_c11718:
         kv_cache_config:
           fp8_context_mla_kv_len_cap: 8000000
           host_cache_size: 134217728000
+        speculative_config:
+          max_draft_len: 3
+          block_size: 3
     decode:
       nodes: 4
       args:
@@ -579,10 +615,10 @@ override_10p1d_dep2_dep16_c11718:
         speculative_config:
           max_draft_len: 3
           block_size: 3
-          # The draft's routed experts ship as MXFP4; CUTLASS keeps their default W4A8 (MXFP8
-          # activation) path, while a MegaMoE draft would re-encode them as NVFP4.
-          moe_backend: CUTLASS
-        stream_interval: 20
+          # MegaMoE DeepGEMM runs the draft's routed experts at their shipped MXFP4 precision;
+          # MegaMoE CuTe DSL would re-encode them as NVFP4.
+          moe_backend: MEGAMOE_DEEPGEMM
+        stream_interval: 40
         tensor_parallel_size: 16
 
 override_3p1d_dep2_dep32_c2286:
@@ -605,6 +641,9 @@ override_3p1d_dep2_dep32_c2286:
         kv_cache_config:
           fp8_context_mla_kv_len_cap: 8000000
           host_cache_size: 119185342464
+        speculative_config:
+          max_draft_len: 5
+          block_size: 5
     decode:
       nodes: 8
       env:
@@ -645,10 +684,10 @@ override_3p1d_dep2_dep32_c2286:
         speculative_config:
           max_draft_len: 5
           block_size: 5
-          # The draft's routed experts ship as MXFP4; CUTLASS keeps their default W4A8 (MXFP8
-          # activation) path, while a MegaMoE draft would re-encode them as NVFP4.
-          moe_backend: CUTLASS
-        stream_interval: 20
+          # MegaMoE DeepGEMM runs the draft's routed experts at their shipped MXFP4 precision;
+          # MegaMoE CuTe DSL would re-encode them as NVFP4.
+          moe_backend: MEGAMOE_DEEPGEMM
+        stream_interval: 40
         tensor_parallel_size: 32
 
 override_2p1d_dep2_dep32_c1283:
@@ -671,6 +710,9 @@ override_2p1d_dep2_dep32_c1283:
         kv_cache_config:
           fp8_context_mla_kv_len_cap: 8000000
           host_cache_size: 119185342464
+        speculative_config:
+          max_draft_len: 5
+          block_size: 5
     decode:
       nodes: 8
       env:
@@ -711,14 +753,14 @@ override_2p1d_dep2_dep32_c1283:
         speculative_config:
           max_draft_len: 5
           block_size: 5
-          # The draft's routed experts ship as MXFP4; CUTLASS keeps their default W4A8 (MXFP8
-          # activation) path, while a MegaMoE draft would re-encode them as NVFP4.
-          moe_backend: CUTLASS
-        stream_interval: 20
+          # MegaMoE DeepGEMM runs the draft's routed experts at their shipped MXFP4 precision;
+          # MegaMoE CuTe DSL would re-encode them as NVFP4.
+          moe_backend: MEGAMOE_DEEPGEMM
+        stream_interval: 40
         tensor_parallel_size: 32
 
-override_1p6d_dep2_tp4_c180:
-  name: dsv41flash-fp4-gb300-dynamo-trt-agentx-disagg-1p6d-dep2-tp4-c180
+override_1p6d_dep2_tp4_c174:
+  name: dsv41flash-fp4-gb300-dynamo-trt-agentx-disagg-1p6d-dep2-tp4-c174
   frontend:
     args:
       # Session affinity pins each session to one small-batch decode worker, leaving others idle.
@@ -732,6 +774,9 @@ override_1p6d_dep2_tp4_c180:
       args:
         kv_cache_config:
           host_cache_size: 85899345920
+        speculative_config:
+          max_draft_len: 5
+          block_size: 5
     decode:
       nodes: 6
       args:
@@ -768,6 +813,9 @@ override_1p6d_dep2_tp4_c114:
       args:
         kv_cache_config:
           host_cache_size: 85899345920
+        speculative_config:
+          max_draft_len: 5
+          block_size: 5
     decode:
       nodes: 6
       args:
