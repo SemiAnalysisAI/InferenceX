@@ -14436,6 +14436,27 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5490
 
 - config-keys:
+    - kimik3.1-fp4-gb300-llmd-vllm-agentic-dspark-mooncake-dcp8-disagg
+    - kimik3.1-fp4-gb300-llmd-vllm-agentic-dspark-mooncake-ep-disagg
+    - kimik3.1-fp4-gb300-llmd-vllm-agentic-dspark-mooncake-agg
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Move the Kimi-K3.1-Pro GB300 llm-d+vLLM AgentX configs to vllm/vllm-openai:kimi-k31-mc-cu132-d72a8848 (vLLM 0.1.dev26903+gd72a88484; adds a fix for the DSpark draft norm being applied twice at TP16) with llm-d-router v1.0.0 and replace their points with six new ones."
+    - "dcp8-disagg (moonshotai/Kimi-K3.1-Pro): TP8/DCP8 1P5D at concurrency 46 (12 nodes), with start_loads_early on the Mooncake store connector of prefill and decode."
+    - "New ep-disagg (nvidia/Kimi-K3.1-Pro-NVFP4, served as shipped): PP4 x DEP8 prefill + DEP24 decode at concurrency 752 and 1024 (15 nodes, client on its own node; external-LB per DP rank on prefill and decode; NIXL pull because llm-d-router v1.0.0 nixlv2 sidecar does not emit transfer_id for NIXL push) and DEP16 external-LB prefill + four TP8/DCP8 decode engines in DP with MegaMoE EP32 at 352 and 448 (12 nodes; the c448 point gives the prefill engine 85 GiB of KV cache, kv-cache-memory-bytes in disagg-llm-d-hyb4-variants.yaml)."
+    - "The c752 and c1024 points run the DSA indexer KV cache in FP8 with FP32 logits on prefill and decode (attention-config indexer_kv_dtype fp8, indexer_logits_dtype float32 in disagg-llm-d-dep-variants.yaml); the other points keep the MXFP4 indexer KV cache."
+    - "agg (moonshotai/Kimi-K3.1-Pro): TP16/DCP16 at concurrency 1 with 7 draft tokens (4 nodes)."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5559
+
+- config-keys:
+    - kimik3.1-fp4-gb300-llmd-vllm-agentic-dspark-mooncake-dep32-disagg
+  retired: true
+  description:
+    - "Retire the Kimi-K3.1-Pro GB300 llm-d+vLLM dep32-disagg config and delete disagg-llm-d-dep32.yaml; the ep-disagg points replace it."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5559
+
+- config-keys:
     - glm5.2-fp4-b300-sglang-agentic-mtp
   scenario-type: [agentic-coding]
   description:
@@ -14475,6 +14496,15 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5511
 
 - config-keys:
+    - kimik3.1-fp4-gb300-llmd-vllm-agentic-dspark-mooncake-dep24-disagg
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Move the Kimi-K3.1-Pro GB300 llm-d+vLLM PP4 x DEP8 prefill + DEP24 decode points (concurrency 752 and 1024, 15 nodes) from ep-disagg to their own dep24-disagg key; ep-disagg keeps concurrency 352 and 448."
+    - "Set transfer_mode push on NixlConnector for prefill and decode in disagg-llm-d-dep-variants.yaml. vLLM 0.1.dev26903+gd72a88484 rejects NIXL pull mode with pipeline_parallel_size > 1 for this model's KV layout, so both points failed at engine start in the sweep reused by #5559 and have no results yet."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5613
+
+- config-keys:
     - qwen3.8next-fp8-b200-sglang-agentic-mtp
   scenario-type:
     - agentic-coding
@@ -14496,3 +14526,20 @@
     - "Mooncake store host-DRAM KV tier for prefill, pooled over both worker nodes; NIXL KV transfer (nixl-cu13 1.5.2, installed at job start); Dynamo KV router with session affinity."
     - "NVFP4 KV cache, no reasoning parser."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5489
+
+- config-keys:
+    - kimik3.1-fp4-gb300-llmd-vllm-agentic-dspark-mooncake-dcp8-disagg
+    - kimik3.1-fp4-gb300-llmd-vllm-agentic-dspark-mooncake-agg
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Restore the GB300 llm-d Kimi K3.1 Pro configuration from before #5559 and #5613, including the empty DEP32 placeholder. No results are ingested by this rollback."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5643
+
+- config-keys:
+    - kimik3.1-fp4-gb300-llmd-vllm-agentic-dspark-mooncake-ep-disagg
+    - kimik3.1-fp4-gb300-llmd-vllm-agentic-dspark-mooncake-dep24-disagg
+  retired: true
+  description:
+    - "Retire the two GB300 llm-d configurations using MXFP8 KDA projections and shared experts."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5643
