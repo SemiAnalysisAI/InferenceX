@@ -14546,6 +14546,26 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5128
 
 - config-keys:
+    - glm5.2-fp4-mi355x-sglang-agentic-disagg-sglrouter
+  scenario-type:
+    - agentic-coding
+  description:
+    - "GLM-5.2 MXFP4 AgentX on MI355X with stock SGLang prefill/decode disaggregation behind SGLang's own router: #5138's recipe (lmsysorg/sglang-rocm:v0.5.23-rocm720-mi35x-20261117@sha256:e016f33423250be30bde9e0888d159b67b01e00944de1edc11f36dd1f3dd0269, engine flags and env unchanged) with the Infera router replaced by the SGLang Model Gateway (sglang-router 0.3.2, srt-slurm frontend.type sglang-router) run from lmsysorg/sgl-model-gateway:v0.3.2@sha256:83711812e5e7dc706a1b71ba67734be4abb332ab44327544c4af9ab0a20f5d00, since the SGLang ROCm image has no sglang_router module."
+    - "Infera features mapped best effort: cache_aware prefill routing (prefix tree over request text; also keeps a session's turns on one prefill) for Infera's kv-aware routing and prefill session affinity; decode DP balancing by SGLang's DP controller (--load-balance-method total_requests on the 8-GPU decode, matching Infera's request-weighted decode demand, and total_tokens on the 4-GPU decode, matching its token-only demand), since the gateway has no DP-rank routing in P/D mode. Workers start with plain sglang.launch_server; raise-memlock-soft-limit.sh lifts RLIMIT_MEMLOCK for Mooncake's registrations, as Infera's setup script did."
+    - "Prefill TP1 x PP4 (20/20/20/18 layers) with write-back HiCache 250 GB per stage; decode TP + DP attention; EAGLE MTP 5/1/6; KV over Mooncake on the eight rails. Shapes: 1P1D with an 8-GPU decode (12 GPUs), conc 32/48/64/88; 1P1D with a 4-GPU decode (8 GPUs), conc 64/80."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5403
+
+- config-keys:
+    - dsv41flash-fp4-b200-dynamo-sglang-agentic-dspark-agg
+  scenario-type: [agentic-coding]
+  description:
+    - "Add a Dynamo + SGLang AgentX config for DeepSeek-V4.1 Flash on B200 with lmsysorg/sglang:nightly-dev-cu13-20261207-11249fb5, one aggregated worker per point: TP4 at concurrency 1, 10, 16 and 24, and DEP8 at 224, 384 and 512."
+    - "TP4 from concurrency 10 caps max-running-requests at 2-4, below the concurrency: waiting turns queue in the scheduler, so decode runs small batches at a higher per-user rate and the wait shows in TTFT."
+    - "DEP8 c224 admits every conversation and runs 64 decode steps between prefill batches; c384 and c512 cap the running requests at 16 and 24 per attention-DP rank and prefill every 64 and 32 steps."
+    - "TP4 keeps the Engram tables in host memory, which frees HBM for KV; DEP8 keeps them in HBM, an eighth on each rank (peer_read), and adds a HiCache host tier the size of the device pool."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5433
+
+- config-keys:
     - kimik3.1-fp4-mi355x-sglang-agentic-dflash
   scenario-type:
     - agentic-coding
