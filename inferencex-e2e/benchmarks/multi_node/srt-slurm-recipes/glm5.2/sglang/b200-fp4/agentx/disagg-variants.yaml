@@ -142,6 +142,8 @@ base:
       AIPERF_HTTP_TCP_USER_TIMEOUT: '900000'
       AIPERF_USE_DYNAMO_CONV_AWARE_ROUTING: '0'
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
+      # Allocated prefill host pools per rank: 110.00 GB KV + 7.02 GB DSA indexer; eight ranks.
+      KV_OFFLOAD_DRAM_SIZE: '936GB'
   services:
     - name: etcd
       type: etcd
