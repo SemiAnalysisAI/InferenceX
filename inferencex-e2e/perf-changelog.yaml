@@ -14581,3 +14581,11 @@
     Set DCP8 P/D max-num-seqs to 32 and capture decode batch sizes 1 through 32.
     Report DWDP16 prefill with dwdp-size 16 and TP1, preserving its native server configuration.
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5441
+
+- config-keys:
+    - ergo-fp4-mi355x-vllm-agentic-dspark
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Set VLLM_ROCM_ERGO_OVERLAP_SHARED_AR=0 at every point: overlapping the shared-expert all-reduce on a side stream slows each long-context prefill all-reduce to about 10 ms under load, against 1.3 ms for the same size in isolation."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5662
