@@ -14872,4 +14872,4 @@
   description:
     - "Move Qwen3.8-Flash-Next FP4 SGLang AgentX on B300 to lmsysorg/sglang:nightly-dev-cu13-20261206-291fbfcc."
     - "Add TP1/EP1 concurrency 3, 20, 36, 52 and 88 and TP4/EP4 concurrency 4 points."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5630
