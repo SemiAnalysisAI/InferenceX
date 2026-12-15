@@ -8,11 +8,16 @@ on a developer machine.
 
 from __future__ import annotations
 
+import atexit
+import copy
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import sys
+import tempfile
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -34,7 +39,7 @@ esac
 printf '%s\n' "$*" >> "$FAKE_LOG_DIR/uv.log"
 if [[ "$1" == venv ]]; then
   dest="${@: -1}"; mkdir -p "$dest/bin"
-  printf '#!/bin/bash\nexec "%s" "$@"\n' "$FAKE_PYTHON" > "$dest/bin/python"; chmod +x "$dest/bin/python"
+  ln -f "${0%/*}/.venv-python" "$dest/bin/python"
 fi
 """,
     "make": r"""
@@ -114,11 +119,17 @@ output = base / "42"
 logs = output / "logs"
 logs.mkdir(parents=True, exist_ok=True)
 (logs / "sweep_42.log").write_text(os.environ.get("FAKE_SWEEP_LOG", "benchmark complete\n"))
+# srtctl creates the power package when its telemetry starts, before the benchmark.
+if "-f" in argv and os.environ.get("EVAL_ONLY") != "true":
+    telemetry = yaml.safe_load(pathlib.Path(argv[argv.index("-f") + 1]).read_text()).get("telemetry") or {}
+    if telemetry.get("enabled") is True and os.environ.get("FAKE_POWER_PACKAGE") != "absent":
+        (logs / telemetry.get("storage_subdir", "power")).mkdir(exist_ok=True)
 result = os.environ["RESULT_FILENAME"]
 mode = os.environ["FAKE_RESULTS"]
-if mode == "single":
-    (logs / "power").mkdir()
+if mode == "single" and os.environ.get("FAKE_POWER_PACKAGE") != "absent":
+    (logs / "power").mkdir(exist_ok=True)
     (logs / "power/samples.csv").write_text("retained native samples\n")
+if mode == "single":
     (logs / f"{result}.json").write_text(os.environ.get("FAKE_RESULT", '{"completed": 2}'))
 elif mode == "fixed":
     point = logs / "sweep_isl_1024_osl_1024"
@@ -140,7 +151,7 @@ elif mode == "video":
     # The client runs the plan the launcher declared before startup (video-identity.json).
     workspace = pathlib.Path(os.environ["INFMAX_WORKSPACE"])
     declared = json.loads((workspace / "video-identity.json").read_text())
-    (logs / "power").mkdir()
+    (logs / "power").mkdir(exist_ok=True)
     (logs / "power/samples.csv").write_text("retained native samples\n")
     (logs / "video/server").mkdir(parents=True)
     (logs / "video/server/spec.json").write_text(json.dumps({"gpu_uuids": ["GPU-a", "GPU-b"], "plan": declared["workload_plan"],
@@ -173,7 +184,16 @@ if os.environ.get("RUN_EVAL") == "true" or os.environ.get("EVAL_ONLY") == "true"
 if os.environ.get("FAKE_ACTIVE"):
     pathlib.Path(os.environ["FAKE_ACTIVE"]).touch()
 if "--json" in argv:
-    print(os.environ.get("FAKE_MANIFEST") or json.dumps({"status": "submitted", "slurm_job_id": "42", "output_dir": str(output)}))
+    # srtctl writes one record per line: accepted, then submitted or a failure (FAKE_SRTCTL_JSON=failed).
+    # FAKE_SRTCTL_JSON=single writes the submitted record alone.
+    job = {"schema_version": 1, "submission_index": 1, "slurm_job_id": "42", "output_dir": str(output)}
+    records = {
+        "single": [{"status": "submitted", "slurm_job_id": "42", "output_dir": str(output)}],
+        "records": [{**job, "status": "accepted"}, {**job, "status": "submitted"}],
+        "failed": [{**job, "status": "accepted"},
+                   {**job, "status": "error", "code": "job_preparation_failed", "error": "No space left on device"}],
+    }[os.environ.get("FAKE_SRTCTL_JSON", "records")]
+    print(os.environ.get("FAKE_MANIFEST") or "\n".join(json.dumps(record) for record in records))
 else:
     print("✅ Job 42 submitted!")
 sys.exit(int(os.environ.get("FAKE_SRTCTL_RC", "0")))
@@ -195,18 +215,46 @@ print("4242")
 """
 
 
-def install_fakes(directory: Path) -> Path:
-    """Write the fake binaries into ``directory`` and return it."""
-    directory.mkdir(parents=True, exist_ok=True)
-    for name, body in _BASH_FAKES.items():
-        binary = directory / name
-        binary.write_text(f"#!/bin/bash\n{body.strip()}\n")
-        binary.chmod(0o755)
+def _texts() -> dict[str, str]:
+    """Each fake's file name and text. ``uv venv`` links ``.venv-python`` as the venv's python."""
+    texts = {name: f"#!/bin/bash\n{body.strip()}\n" for name, body in _BASH_FAKES.items()}
     for name, body in {"srtctl": _SRTCTL, "sbatch": _SBATCH}.items():
-        binary = directory / name
-        binary.write_text(f"#!/bin/sh\nexec {shlex.quote(sys.executable)} -c {shlex.quote(body.lstrip())} \"$@\"\n")
-        binary.chmod(0o755)
+        command = f"exec {shlex.quote(sys.executable)} -c {shlex.quote(body.lstrip())}"
+        texts[name] = f'#!/bin/sh\n{command} "$@"\n'
+    texts[".venv-python"] = f'#!/bin/bash\nexec "{sys.executable}" "$@"\n'
+    return texts
+
+
+@cache
+def _masters() -> Path:
+    """This process's read-only fakes, written once.
+
+    macOS assesses each newly written executable on its first run, about 25 ms apiece, and a
+    hard link shares the assessed file. Read-only, so a test can only replace its own link.
+    """
+    masters = Path(tempfile.mkdtemp(prefix="infx-fakes-"))
+    atexit.register(shutil.rmtree, masters, ignore_errors=True)
+    for name, text in _texts().items():
+        (masters / name).write_text(text)
+        (masters / name).chmod(0o555)
+    return masters
+
+
+def install_fakes(directory: Path) -> Path:
+    """Link the fake binaries into ``directory`` and return it."""
+    directory.mkdir(parents=True, exist_ok=True)
+    masters = _masters()
+    for name in _texts():
+        (directory / name).hardlink_to(masters / name)
     return directory
+
+
+def replace_fake(directory: Path, name: str, text: str) -> None:
+    """Make ``directory``'s fake ``name`` an executable with ``text``, leaving other tests' alone."""
+    binary = directory / name
+    binary.unlink(missing_ok=True)
+    binary.write_text(text)
+    binary.chmod(0o755)
 
 
 def _sandboxed(value: str, sandbox: Path) -> str:
@@ -216,9 +264,15 @@ def _sandboxed(value: str, sandbox: Path) -> str:
     return str(sandbox / value.lstrip("/"))
 
 
+@cache
+def _runner_records() -> dict[str, Any]:
+    """configs/runners.yaml, parsed once per process. Callers copy it before changing it."""
+    return yaml.safe_load((ROOT / "configs/runners.yaml").read_text())
+
+
 def sandbox_runner_config(sandbox: Path) -> Path:
     """Write configs/runners.yaml with every cluster host path moved under ``sandbox``."""
-    data: dict[str, Any] = yaml.safe_load((ROOT / "configs/runners.yaml").read_text())
+    data = copy.deepcopy(_runner_records())
     for cluster in data["clusters"].values():
         slurm = cluster["slurm"]
         squash = slurm.get("squash") or {}
@@ -251,7 +305,7 @@ def sandbox_runner_config(sandbox: Path) -> Path:
 
 def runner_for(cluster_id: str) -> str:
     """The first physical runner of ``cluster:<cluster_id>``."""
-    labels = yaml.safe_load((ROOT / "configs/runners.yaml").read_text())["labels"]
+    labels = _runner_records()["labels"]
     return labels[f"cluster:{cluster_id}"][0]
 
 
@@ -285,7 +339,6 @@ def base_env(*, fakes: Path, logs: Path, workspace: Path, sandbox: Path) -> dict
         USER="runner",
         GITHUB_WORKSPACE=str(workspace),
         FAKE_LOG_DIR=str(logs),
-        FAKE_PYTHON=sys.executable,
         FAKE_SRT_COMMIT="0123456789abcdef0123456789abcdef01234567",
         ENROOT_IMPORT_TIME_LIMIT="10",
         SALLOC_TIME_LIMIT="10",

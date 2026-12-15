@@ -22,14 +22,14 @@ from urllib.parse import quote
 
 from infx import github
 
+from . import actions
 from .sweep_runs import (
-    REUSABLE_AGGREGATE_ARTIFACTS as REUSABLE_AGGREGATE_ARTIFACTS,
-    artifact_names as artifact_names,
+    artifact_names,
     completed_pr_runs,
-    has_reusable_result_artifacts as has_reusable_result_artifacts,
-    pr_commit_shas as pr_commit_shas,
-    run_pr_number as run_pr_number,
-    source_head_sha as source_head_sha,
+    has_reusable_result_artifacts,
+    pr_commit_shas,
+    run_pr_number,
+    source_head_sha,
     source_identity,
     trusted_external_pr,
 )
@@ -45,14 +45,6 @@ def label_names(pr: dict[str, Any]) -> set[str]:
         for label in pr.get("labels", [])
         if isinstance(label, dict) and label.get("name")
     }
-
-
-def write_outputs(path: str | None, outputs: dict[str, str]) -> None:
-    """Write outputs for GitHub Actions."""
-    if not path:
-        return
-    with open(path, "a") as handle:
-        handle.writelines(f"{key}={value}\n" for key, value in outputs.items())
 
 
 def result(
@@ -103,18 +95,10 @@ def can_authorize_reuse(repo: str, login: str, token: str) -> bool:
 
 
 def find_reuse_request(
-    repo: str,
-    pr_number: int,
-    token: str,
-    command: str,
+    repo: str, pr_number: int, token: str, command: str
 ) -> tuple[dict[str, Any] | None, int | None]:
     """Find the most recent reuse comment on a PR whose author has write access."""
-    comments = github.paginate(
-        repo,
-        f"/issues/{pr_number}/comments",
-        token,
-        "",
-    )
+    comments = github.paginate(repo, f"/issues/{pr_number}/comments", token, "")
     comments.sort(key=lambda comment: str(comment.get("created_at") or ""))
     authorized: dict[str, bool] = {}
     for comment in reversed(comments):
@@ -130,10 +114,7 @@ def find_reuse_request(
 
 
 def find_reuse_authorization(
-    repo: str,
-    pr_number: int,
-    token: str,
-    command: str,
+    repo: str, pr_number: int, token: str, command: str
 ) -> tuple[bool, int | None]:
     """Return whether an allowed reuse command exists on the PR, and the run ID it pins if any."""
     comment, pinned_run_id = find_reuse_request(repo, pr_number, token, command)
@@ -141,11 +122,7 @@ def find_reuse_authorization(
 
 
 def find_latest_successful_pr_run(
-    repo: str,
-    workflow_id: str,
-    head_branch: str,
-    valid_shas: set[str],
-    token: str,
+    repo: str, workflow_id: str, head_branch: str, valid_shas: set[str], token: str
 ) -> dict[str, Any] | None:
     """Latest successful PR sweep run whose head_sha is in ``valid_shas``.
 
@@ -154,16 +131,13 @@ def find_latest_successful_pr_run(
     """
     if not head_branch or not valid_shas:
         return None
-    runs = completed_pr_runs(repo, workflow_id, head_branch, token)
-    for run in runs:
-        if run.get("conclusion") != "success":
-            continue
-        if str(run.get("head_sha") or "") not in valid_shas:
-            continue
-        names = artifact_names(repo, int(run["id"]), token)
-        if not has_reusable_result_artifacts(names):
-            continue
-        return run
+    for run in completed_pr_runs(repo, workflow_id, head_branch, token):
+        if (
+            run.get("conclusion") == "success"
+            and str(run.get("head_sha") or "") in valid_shas
+            and has_reusable_result_artifacts(artifact_names(repo, int(run["id"]), token))
+        ):
+            return run
     return None
 
 
@@ -175,11 +149,7 @@ def workflow_path(workflow_id: str) -> str:
 
 
 def validate_reusable_run(
-    repo: str,
-    workflow_id: str,
-    run: dict[str, Any],
-    token: str,
-    allow_failed: bool = False,
+    repo: str, workflow_id: str, run: dict[str, Any], token: str, allow_failed: bool = False
 ) -> None:
     """Fail closed unless an Actions run is a valid reusable source run."""
     run_id = int(run["id"])
@@ -201,12 +171,9 @@ def validate_reusable_run(
         raise RuntimeError(
             f"Reusable source run {run_id} is from {run_path}, expected {expected_path}."
         )
-    run_head_sha = str(run.get("head_sha") or "")
-    if not run_head_sha:
+    if not run.get("head_sha"):
         raise RuntimeError(f"Reusable source run {run_id} has no head_sha.")
-
-    names = artifact_names(repo, run_id, token)
-    if not has_reusable_result_artifacts(names):
+    if not has_reusable_result_artifacts(artifact_names(repo, run_id, token)):
         raise RuntimeError(
             f"Reusable source run {run_id} has no benchmark, eval, or agentic result artifact."
         )
@@ -237,13 +204,8 @@ def resolve_reusable_run(
         pr_shas = pr_commit_shas(repo, pr_number, token)
         if not pr_shas:
             raise RuntimeError(f"PR #{pr_number} has no commits.")
-        run = find_latest_successful_pr_run(
-            repo,
-            workflow_id,
-            str(pr.get("head", {}).get("ref") or ""),
-            pr_shas,
-            token,
-        )
+        head_ref = str(pr.get("head", {}).get("ref") or "")
+        run = find_latest_successful_pr_run(repo, workflow_id, head_ref, pr_shas, token)
         if not run:
             raise RuntimeError(
                 f"PR #{pr_number} has {command} authorization but no "
@@ -251,13 +213,7 @@ def resolve_reusable_run(
                 f"its {len(pr_shas)} commit(s); pin a specific run with "
                 f"`{command} <run_id>`."
             )
-    validate_reusable_run(
-        repo,
-        workflow_id,
-        run,
-        token,
-        allow_failed=pinned_run_id is not None,
-    )
+    validate_reusable_run(repo, workflow_id, run, token, allow_failed=pinned_run_id is not None)
     if pinned_run_id is not None and (external_pr := trusted_external_pr(run)) is not None:
         if (identity := source_identity(repo, run, token)) is not None:
             modifiers = {
@@ -275,6 +231,114 @@ def resolve_reusable_run(
                 f"{', '.join(sorted(modifiers))}."
             )
     return run
+
+
+def _source_run(
+    args: argparse.Namespace, token: str, pr_number: int, pr: dict[str, Any], pinned: int | None
+) -> dict[str, Any]:
+    """Select and validate the reuse source run of pr_number under the CLI arguments."""
+    labels = {value.strip() for value in args.reuse_incompatible_label.split(",") if value.strip()}
+    return resolve_reusable_run(
+        args.repo,
+        args.workflow_id,
+        pr_number,
+        pr,
+        token,
+        pinned,
+        incompatible_labels=labels,
+        command=args.pinned_run_command,
+    )
+
+
+def _pull_request_outputs(args: argparse.Namespace, token: str) -> dict[str, str]:
+    """Return the reuse gate outputs for a pull_request event."""
+    command = args.pinned_run_command
+    if args.event_action != "synchronize":
+        return result(
+            enabled=False,
+            reason=f"pull_request action {args.event_action or 'unknown'} is not synchronize",
+        )
+    if args.pr_number is None:
+        raise RuntimeError("--pr-number is required for pull_request synchronize")
+    authorized, pinned_run_id = find_reuse_authorization(args.repo, args.pr_number, token, command)
+    # The selected run lets video-reuse-check validate it against this head's plan.
+    source: dict[str, str] = {}
+    if authorized:
+        pr = github.api(args.repo, f"/pulls/{args.pr_number}", token)
+        run = _source_run(args, token, args.pr_number, pr, pinned_run_id)
+        source = {
+            "source_run_id": str(run["id"]),
+            "source_run_attempt": str(run.get("run_attempt") or "1"),
+            "source_head_sha": source_head_sha(args.repo, run, token),
+        }
+    return result(
+        enabled=False,
+        skip_pr_sweep=authorized,
+        reason=f"PR #{args.pr_number} has {'' if authorized else 'no '}{command} authorization",
+        source_pr_number=str(args.pr_number),
+        **source,
+    )
+
+
+def _push_outputs(args: argparse.Namespace, token: str) -> dict[str, str]:
+    """Return the merge ingest outputs for a push of a merge commit to main."""
+    command = args.pinned_run_command
+    pulls = github.api(args.repo, f"/commits/{args.commit_sha}/pulls", token)
+    if not isinstance(pulls, list) or len(pulls) == 0:
+        return result(enabled=False, reason="no associated pull request")
+    if len(pulls) > 1:
+        authorized_prs: list[int] = []
+        for pr in pulls:
+            if not pr.get("number"):
+                continue
+            number = int(pr["number"])
+            if find_reuse_authorization(args.repo, number, token, command)[0]:
+                authorized_prs.append(number)
+        if authorized_prs:
+            raise RuntimeError(
+                f"Commit {args.commit_sha} maps to multiple PRs "
+                f"({', '.join(str(pr.get('number')) for pr in pulls)}); "
+                f"found reuse authorization on {', '.join(f'#{n}' for n in authorized_prs)}; "
+                "refusing to reuse artifacts."
+            )
+        return result(enabled=False, reason="multiple associated pull requests")
+
+    pr_number = int(pulls[0]["number"])
+    authorized, pinned_run_id = find_reuse_authorization(args.repo, pr_number, token, command)
+    if not authorized:
+        return result(
+            enabled=False,
+            reason=f"PR #{pr_number} has no {command} authorization",
+            source_pr_number=str(pr_number),
+        )
+    pr = github.api(args.repo, f"/pulls/{pr_number}", token)
+    if not pr.get("merged_at"):
+        raise RuntimeError(f"PR #{pr_number} is not marked as merged.")
+    run = _source_run(args, token, pr_number, pr, pinned_run_id)
+    run_id = int(run["id"])
+    head_sha = source_head_sha(args.repo, run, token)
+    if head_sha in pr_commit_shas(args.repo, pr_number, token):
+        source_pr: int | None = pr_number
+    else:
+        source_pr = run_pr_number(args.repo, run, token)
+    return result(
+        enabled=True,
+        reason=f"PR #{pr_number} approved sweep reuse from run {run_id}",
+        source_run_id=str(run_id),
+        source_run_attempt=str(run.get("run_attempt") or "1"),
+        source_run_url=str(run.get("html_url") or ""),
+        source_pr_number=str(source_pr or ""),
+        source_head_sha=head_sha,
+    )
+
+
+def decide(args: argparse.Namespace, token: str) -> dict[str, str]:
+    """Return the reuse outputs for the workflow event described by the CLI arguments."""
+    if args.event_name == "pull_request":
+        return _pull_request_outputs(args, token)
+    if args.event_name != "push" or args.ref != "refs/heads/main":
+        return result(enabled=False, reason="not a push to main")
+    return _push_outputs(args, token)
 
 
 def main() -> int:
@@ -298,150 +362,8 @@ def main() -> int:
     parser.add_argument("--pinned-run-command", default="/reuse-sweep-run")
     parser.add_argument("--github-output", default=os.environ.get("GITHUB_OUTPUT"))
     args = parser.parse_args()
-
-    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
-    if not token:
-        raise RuntimeError("GH_TOKEN or GITHUB_TOKEN is required")
-    incompatible_labels = {
-        value.strip() for value in args.reuse_incompatible_label.split(",") if value.strip()
-    }
-
-    if args.event_name == "pull_request":
-        if args.event_action != "synchronize":
-            outputs = result(
-                enabled=False,
-                reason=f"pull_request action {args.event_action or 'unknown'} is not synchronize",
-            )
-        else:
-            if args.pr_number is None:
-                raise RuntimeError("--pr-number is required for pull_request synchronize")
-            authorized, pinned_run_id = find_reuse_authorization(
-                args.repo,
-                args.pr_number,
-                token,
-                args.pinned_run_command,
-            )
-            # The selected run lets video-reuse-check validate it against this head's plan.
-            source: dict[str, str] = {}
-            if authorized:
-                pr = github.api(args.repo, f"/pulls/{args.pr_number}", token)
-                run = resolve_reusable_run(
-                    args.repo,
-                    args.workflow_id,
-                    args.pr_number,
-                    pr,
-                    token,
-                    pinned_run_id,
-                    incompatible_labels=incompatible_labels,
-                    command=args.pinned_run_command,
-                )
-                source = {
-                    "source_run_id": str(run["id"]),
-                    "source_run_attempt": str(run.get("run_attempt") or "1"),
-                    "source_head_sha": source_head_sha(args.repo, run, token),
-                }
-            outputs = result(
-                enabled=False,
-                skip_pr_sweep=authorized,
-                reason=(
-                    f"PR #{args.pr_number} has {args.pinned_run_command} authorization"
-                    if authorized
-                    else f"PR #{args.pr_number} has no {args.pinned_run_command} authorization"
-                ),
-                source_pr_number=str(args.pr_number),
-                **source,
-            )
-        write_outputs(args.github_output, outputs)
-        print(json.dumps(outputs, indent=2))
-        return 0
-
-    if args.event_name != "push" or args.ref != "refs/heads/main":
-        outputs = result(enabled=False, reason="not a push to main")
-        write_outputs(args.github_output, outputs)
-        print(json.dumps(outputs, indent=2))
-        return 0
-
-    pulls = github.api(args.repo, f"/commits/{args.commit_sha}/pulls", token)
-    if not isinstance(pulls, list) or len(pulls) == 0:
-        outputs = result(enabled=False, reason="no associated pull request")
-        write_outputs(args.github_output, outputs)
-        print(json.dumps(outputs, indent=2))
-        return 0
-
-    if len(pulls) > 1:
-        authorized_prs: list[int] = []
-        for pr in pulls:
-            if not pr.get("number"):
-                continue
-            pr_number = int(pr["number"])
-            authorized, _ = find_reuse_authorization(
-                args.repo,
-                pr_number,
-                token,
-                args.pinned_run_command,
-            )
-            if authorized:
-                authorized_prs.append(pr_number)
-        if authorized_prs:
-            numbers = ", ".join(str(pr.get("number")) for pr in pulls)
-            authorized = ", ".join(f"#{n}" for n in authorized_prs)
-            raise RuntimeError(
-                f"Commit {args.commit_sha} maps to multiple PRs ({numbers}); "
-                f"found reuse authorization on {authorized}; refusing to reuse artifacts."
-            )
-        outputs = result(enabled=False, reason="multiple associated pull requests")
-        write_outputs(args.github_output, outputs)
-        print(json.dumps(outputs, indent=2))
-        return 0
-
-    pr_number = int(pulls[0]["number"])
-    authorized, pinned_run_id = find_reuse_authorization(
-        args.repo,
-        pr_number,
-        token,
-        args.pinned_run_command,
-    )
-    if not authorized:
-        outputs = result(
-            enabled=False,
-            reason=f"PR #{pr_number} has no {args.pinned_run_command} authorization",
-            source_pr_number=str(pr_number),
-        )
-        write_outputs(args.github_output, outputs)
-        print(json.dumps(outputs, indent=2))
-        return 0
-
-    pr = github.api(args.repo, f"/pulls/{pr_number}", token)
-    if not pr.get("merged_at"):
-        raise RuntimeError(f"PR #{pr_number} is not marked as merged.")
-    run = resolve_reusable_run(
-        args.repo,
-        args.workflow_id,
-        pr_number,
-        pr,
-        token,
-        pinned_run_id,
-        incompatible_labels=incompatible_labels,
-        command=args.pinned_run_command,
-    )
-    run_id = int(run["id"])
-    reason = f"PR #{pr_number} approved sweep reuse from run {run_id}"
-    head_sha = source_head_sha(args.repo, run, token)
-    if head_sha in pr_commit_shas(args.repo, pr_number, token):
-        source_pr: int | None = pr_number
-    else:
-        source_pr = run_pr_number(args.repo, run, token)
-
-    outputs = result(
-        enabled=True,
-        reason=reason,
-        source_run_id=str(run_id),
-        source_run_attempt=str(run.get("run_attempt") or "1"),
-        source_run_url=str(run.get("html_url") or ""),
-        source_pr_number=str(source_pr or ""),
-        source_head_sha=head_sha,
-    )
-    write_outputs(args.github_output, outputs)
+    outputs = decide(args, actions.token())
+    actions.write_outputs(args.github_output, outputs)
     print(json.dumps(outputs, indent=2))
     return 0
 

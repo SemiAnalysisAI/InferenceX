@@ -9,8 +9,8 @@ validator (the server is a recipe service, so its GPUs carry the service's name 
 role, and energy is normalized per valid clip), and summarizes the point.
 
 Invalid or missing power never publishes as measured: the aggregate records
-``power_valid=0`` with the validation sidecar's reasons; REQUIRE_POWER fails the point.
-An incomplete cell (valid clips != scheduled) fails the point regardless.
+``power_valid=0`` with the validation sidecar's reasons and fails the point, as does an
+incomplete cell (valid clips != scheduled).
 """
 
 from __future__ import annotations
@@ -24,15 +24,27 @@ from pathlib import Path
 from typing import Any
 
 from infx.bench.video import cell_dir, read_object, run_complete, window_file
+from infx.core.scenario import VIDEO_GENERATION
 from infx.results.power import multinode
 from infx.results.power.audit import audit_summary
 from infx.results.power.common import _write_json_atomic
 
-SCENARIO_TYPE = "video-generation"
 SERVICE = "video-server"
 VIDEO_DIR = "video"
 POWER_DIR = "power"
 IDENTITY = ("cluster", "model", "image", "framework", "precision", "spec")
+SUMMARY_FIELDS = (
+    "scheduled", "completed", "valid", "failed", "technical_success_rate",
+    "latency_median_seconds", "latency_mean_seconds", "latency_max_seconds",
+)  # fmt: skip
+WINDOW_FIELDS = (
+    "benchmark_start_time_unix", "benchmark_end_time_unix", "duration", "energy_normalization",
+)  # fmt: skip
+# What the point summary repeats of each cell's patched aggregate.
+CELL_FIELDS = (
+    "power_valid", "latency_median_seconds", "valid_clips_per_second", "avg_total_gpu_power_w",
+    "joules_per_successful_query",
+)  # fmt: skip
 
 
 def _sha256(path: Path) -> str:
@@ -40,22 +52,16 @@ def _sha256(path: Path) -> str:
 
 
 def _server_gpu_uuids(logs_root: Path, gpu_count: int) -> tuple[str, ...]:
-    """The actual server assignment, sealed in both native video launch records."""
-    server = logs_root / VIDEO_DIR / "server"
-    spec = read_object(server / "spec.json").get("gpu_uuids")
-    launch = read_object(server / "launch.json").get("gpu_uuids")
+    """The actual server assignment, sealed in the native video launch record."""
+    uuids = read_object(logs_root / VIDEO_DIR / "server" / "launch.json").get("gpu_uuids")
     if (
-        not isinstance(spec, list)
-        or len(spec) != gpu_count
-        or any(not isinstance(uuid, str) or not uuid for uuid in spec)
-        or len(set(spec)) != gpu_count
-        or not isinstance(launch, list)
-        or len(launch) != gpu_count
-        or any(not isinstance(uuid, str) or not uuid for uuid in launch)
-        or set(launch) != set(spec)
+        not isinstance(uuids, list)
+        or len(uuids) != gpu_count
+        or any(not isinstance(uuid, str) or not uuid for uuid in uuids)
+        or len(set(uuids)) != gpu_count
     ):
-        raise ValueError("server spec and launch GPU UUIDs are missing or disagree")
-    return tuple(spec)
+        raise ValueError("server launch GPU UUIDs are missing or malformed")
+    return tuple(uuids)
 
 
 def build_aggregate(
@@ -67,22 +73,17 @@ def build_aggregate(
     identity: Mapping[str, str],
     run_path: str,
     run_sha256: str,
+    ci: Mapping[str, str | None],
 ) -> dict[str, Any]:
     """The flat per-concurrency result the dashboard and power validator consume."""
     summary = run.get("summary") or {}
     serving = run.get("serving") or {}
     measurement = run.get("measurement") or {}
     plan = run.get("plan") or {}
-    if measurement.get("concurrency") != concurrency or bench.get("max_concurrency") != concurrency:
-        raise ValueError(f"cell c{concurrency}: run and window disagree with the concurrency")
-    if bench.get("completed") != summary.get("valid") or bench.get("scheduled") != summary.get(
-        "scheduled"
-    ):
-        raise ValueError(f"cell c{concurrency}: window counts do not match the run summary")
     valid_per_second = summary.get("valid_clips_per_second")
     return {
         "schema_version": 1,
-        "scenario_type": SCENARIO_TYPE,
+        "scenario_type": VIDEO_GENERATION,
         "evidence_kind": "srt_slurm_h3_service",
         **{key: identity.get(key) for key in IDENTITY},
         "model_id": plan.get("model_id"),
@@ -97,14 +98,7 @@ def build_aggregate(
         "generation": plan.get("generation"),
         "max_concurrency": concurrency,
         "serving_mode": serving.get("mode"),
-        "scheduled": summary.get("scheduled"),
-        "completed": summary.get("completed"),
-        "valid": summary.get("valid"),
-        "failed": summary.get("failed"),
-        "technical_success_rate": summary.get("technical_success_rate"),
-        "latency_median_seconds": summary.get("latency_median_seconds"),
-        "latency_mean_seconds": summary.get("latency_mean_seconds"),
-        "latency_max_seconds": summary.get("latency_max_seconds"),
+        **{key: summary.get(key) for key in SUMMARY_FIELDS},
         "client_ready_p50_seconds": (serving.get("client_ready_latency_seconds") or {}).get("p50"),
         "valid_clips_per_second": valid_per_second,
         "clips_per_hour": valid_per_second * 3600
@@ -112,18 +106,11 @@ def build_aggregate(
         else None,
         "valid_video_seconds_per_second": serving.get("valid_video_seconds_per_second"),
         "measurement_wall_seconds": measurement.get("wall_seconds"),
-        "benchmark_start_time_unix": bench.get("benchmark_start_time_unix"),
-        "benchmark_end_time_unix": bench.get("benchmark_end_time_unix"),
-        "duration": bench.get("duration"),
-        "energy_normalization": bench.get("energy_normalization"),
+        **{key: bench.get(key) for key in WINDOW_FIELDS},
         "run_status": run.get("status"),
         "run_path": run_path,
         "run_sha256": run_sha256,
-        "ci": {
-            "run_id": os.environ.get("GITHUB_RUN_ID"),
-            "run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT"),
-            "runner_name": os.environ.get("RUNNER_NAME"),
-        },
+        "ci": dict(ci),
     }
 
 
@@ -136,10 +123,9 @@ def run(
     gpu_count: int,
     expected_producer_sha: str,
     identity: Mapping[str, str],
-    require_power: bool,
     service: str = SERVICE,
 ) -> int:
-    """Validate every cell; return 1 when any cell is incomplete, or invalid under REQUIRE_POWER."""
+    """Validate every cell; return 1 when any cell is incomplete or its power is invalid."""
     power_dir = logs_root / POWER_DIR
     try:
         server_gpu_uuids = _server_gpu_uuids(logs_root, gpu_count)
@@ -147,6 +133,11 @@ def run(
         print(f"[video] unusable server GPU identity: {error}", file=sys.stderr)
         server_gpu_uuids = ()
     rc = 0
+    ci = {
+        "run_id": os.environ.get("GITHUB_RUN_ID"),
+        "run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT"),
+        "runner_name": os.environ.get("RUNNER_NAME"),
+    }
     cells: dict[str, Any] = {}
     for concurrency in concurrencies:
         cell = logs_root / VIDEO_DIR / cell_dir(concurrency)
@@ -159,7 +150,7 @@ def run(
             aggregate = build_aggregate(
                 cell_run, read_object(bench), concurrency=concurrency, gpu_count=gpu_count,
                 identity=identity, run_path=run_path.relative_to(logs_root).as_posix(),
-                run_sha256=_sha256(run_path),
+                run_sha256=_sha256(run_path), ci=ci,
             )  # fmt: skip
         except (OSError, ValueError) as error:
             print(f"[video] c{concurrency}: unusable video result: {error}", file=sys.stderr)
@@ -172,7 +163,7 @@ def run(
             prefill_gpus=0, decode_gpus=0, aggregate_gpus=0, service_gpus={service: gpu_count},
             expected_producer_sha=expected_producer_sha, logs_root=logs_root,
             server_gpu_uuids=server_gpu_uuids, validation_result=sidecar,
-            require_power=require_power,
+            require_power=True,
         )  # fmt: skip
         patched = read_object(agg)
         patched.update(audit_summary(read_object(sidecar), sidecar.name))
@@ -188,16 +179,12 @@ def run(
             "status": "complete" if complete else "incomplete",
             "result": agg.name,
             "power_validation": sidecar.name,
-            "power_valid": patched.get("power_valid"),
-            "latency_median_seconds": patched.get("latency_median_seconds"),
-            "valid_clips_per_second": patched.get("valid_clips_per_second"),
-            "avg_total_gpu_power_w": patched.get("avg_total_gpu_power_w"),
-            "joules_per_successful_query": patched.get("joules_per_successful_query"),
+            **{key: patched.get(key) for key in CELL_FIELDS},
         }
         rc = rc or step or int(not complete)
     summary = {
         "schema_version": 1,
-        "scenario_type": SCENARIO_TYPE,
+        "scenario_type": VIDEO_GENERATION,
         **{key: identity.get(key) for key in IDENTITY},
         "num_gpus": gpu_count,
         "concurrencies": [int(c) for c in concurrencies],
@@ -217,7 +204,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--gpu-count", type=int, required=True)
     parser.add_argument("--expected-producer-sha", required=True)
     parser.add_argument("--service", default=SERVICE)
-    parser.add_argument("--require-power", action="store_true")
     for key in IDENTITY:
         parser.add_argument(f"--{key}", default="")
     args = parser.parse_args(argv)
@@ -226,7 +212,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         result_filename=args.result_filename, concurrencies=args.concurrencies,
         gpu_count=args.gpu_count, expected_producer_sha=args.expected_producer_sha,
         identity={key: getattr(args, key) for key in IDENTITY},
-        require_power=args.require_power, service=args.service,
+        service=args.service,
     )  # fmt: skip
 
 

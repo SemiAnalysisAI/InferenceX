@@ -17,6 +17,9 @@ sweep runs, what a result bundle contains, and how reuse is validated.
 | [8. Reuse and merge](#8-reuse-and-merge) | An authorized maintainer |
 | [9. Verify publication](#9-verify-publication) | Merge Ingest publishes. You verify. |
 
+A vendor that measures on its own systems submits a labeled preview instead, which never
+enters History: see [PREVIEW_SUBMITTING.md](PREVIEW_SUBMITTING.md).
+
 ## 1. Choose the deployment
 
 The configured deployments are the `*-video` keys in
@@ -41,12 +44,16 @@ the Python client. Keep the native serve and client entrypoints and the telemetr
 binding.
 
 - Put the complete engine command after the `--` in `services[].args`.
-- Put nonsecret process settings in `services[].env` or the recipe-wide
-  `environment`. [Native video delivery](../inferencex-e2e/docs/video-generation.md)
+- Put nonsecret process settings in `services[].env`.
+  [Native video delivery](../inferencex-e2e/docs/video-generation.md)
   lists the placeholders the binder substitutes and the names it rejects.
 - Set `services[].env.VIDEO_RUNTIME_REVISION` to the engine's 40-character commit.
   The binder rejects any other value, and the server records it as the engine
   revision.
+- Set only the keys `_RECIPE_KEYS` in
+  [`video.py`](../inferencex-e2e/infx/srt_slurm/video.py) lists, on the one `video-server`
+  service; the binder rejects any other key, so a recipe cannot change the image, the node
+  pool or the srun options.
 - Pin the image by SHA256 digest, and use its real interpreter and architecture.
   The A100, H100, H200, and B200 SGLang rows, the B200, H200, H100 and A100 vLLM-Omni H3 rows, and
   the H100, H200, B200 and B300 vLLM-Omni Wan2.2 rows use the public CUDA amd64 image. The MI355X SGLang
@@ -120,8 +127,8 @@ every label and modifier.
 The qualifying run is a full sweep of the final changelog matrix on a commit in the
 PR. Its `validate-video-results` job must pass. That job checks the
 [reuse conditions](../inferencex-e2e/docs/video-generation.md) against the retained
-evidence of every selected deployment. A valid `release-v1` deployment needs 20
-valid measured C1 clips plus its separate warmup. Keep failed attempts. An ad hoc
+evidence of every selected deployment. A valid deployment of a schema version 2
+set needs 20 valid measured C1 clips plus its separate warmup. Keep failed attempts. An ad hoc
 diagnostic run cannot replace the qualifying sweep.
 
 Inspect the run's artifacts:
@@ -164,12 +171,19 @@ requires. Then use the App's published History and read-only video API to retrie
 the original source. An unpublished source is not an official result, and opening a
 comparison must not publish it. Do not copy media by hand.
 
+Post the production link,
+[inferencex.semianalysis.com/vgx](https://inferencex.semianalysis.com/vgx), with a screenshot of the
+ingested result in the PR or request thread. If the result is not in production, report the ingest
+as blocked and name the failing step.
+
 ## Reference quality (PSNR)
 
 After a same-repository Run Sweep finishes, the
 [Video Quality](../.github/workflows/video-quality.yml) workflow scores each measured
-clip against the public Diffusers reference videos. It uploads the scores as the
-`h3-quality-<run>-<attempt>` artifact. It does not score a trusted fork sweep
+clip against the public Diffusers reference videos of its workload and, for Wan2.2,
+its GPU family. It uploads each workload's scores as an artifact such as
+`h3-quality-<run>-<attempt>`; [the descriptor list](reference/README.md#descriptors)
+names them all. It does not score a trusted fork sweep
 automatically. A maintainer dispatches it with that run's `run_id` and
 `run_attempt`.
 

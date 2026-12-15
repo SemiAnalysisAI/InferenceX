@@ -1,0 +1,213 @@
+schema: 2
+
+base:
+  name: dsv41flash-fp4-gb200-tokenspeed-agentx-disagg
+  identity:
+    model:
+      revision: 314113f8a7dadb388215396ba5fbee2c610a04d6
+    frameworks:
+      tokenspeed: 0.1.1rc1.post20261204
+  engine: tokenspeed
+  setup_script: tokenspeed-nightly.sh
+  resources:
+    gpu_type: gb200
+    gpus_per_node: 4
+  slurm:
+    time_limit: "6:00:00"
+  srun_options:
+    container-remap-root: ''
+  health_check:
+    max_attempts: 720
+    interval_seconds: 5
+  observability:
+    enabled: false
+    tachometer:
+      enabled: false
+  environment:
+    NVIDIA_VISIBLE_DEVICES: all
+    NVIDIA_DRIVER_CAPABILITIES: compute,utility
+    PYTHONNOUSERSITE: '1'
+    PYTHONUNBUFFERED: '1'
+    PYTHONSAFEPATH: '1'
+    NO_COLOR: '1'
+    HF_HUB_CACHE: /hf_hub_cache
+    TOKENSPEED_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-nightly-v0.1.1rc1.post20261204/tokenspeed-0.1.1rc1.post20261204-py3-none-any.whl
+    TOKENSPEED_KERNEL_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-kernel-nightly-v0.1.5rc1.post20261204-cu130/tokenspeed_kernel-0.1.5rc1.post20261204-cp312-cp312-manylinux_2_28_aarch64.whl#sha256=d1f0c0a1681b2e7f3a6300a13f79535952e7ad9097d37e62e02fbc5029ac3cf1
+    TOKENSPEED_ENGINE_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-engine-v0.1.1rc1.post20261204/tokenspeed_engine-0.1.1rc1.post20261204-cp312-abi3-manylinux_2_28_aarch64.whl
+    TOKENSPEED_SCHEDULER_VERSION: 0.1.58
+    TOKENSPEED_FLASHINFER_VERSION: 0.7.6
+    TOKENSPEED_CUDA_VERSION: '13.0'
+  frontend:
+    type: smg
+    enable_multiple_frontends: false
+    placement:
+      node: dedicated
+    args:
+      reasoning-parser: deepseek_v41
+      tool-call-parser: deepseek_v41
+      disable-circuit-breaker: true
+      disable-retries: true
+      disable-load-monitoring: true
+      tokenizer-cache-enable-l0: true
+      tokenizer-cache-enable-l1: true
+      log-level: warn
+      routing-key-headers: [x-dynamo-parent-session-id, x-correlation-id]
+      prefill-policy: manual
+      assignment-mode: min_load
+      decode-policy: power_of_two
+      power-of-two-load-metric: least_requests
+      disable-worker-overload-protection: true
+      disable-pd-admission: true
+      worker-wedge-secs: 10
+      worker-startup-timeout-secs: 3600
+      max-concurrent-requests: 16384
+      queue-size: 16384
+      queue-timeout-secs: 1800
+      request-timeout-secs: 1800
+      # The AgentX connection pool keeps idle sockets for 300 seconds.
+      idle-connection-timeout-secs: 360
+  roles:
+    prefill:
+      env: &worker_env
+        PYTORCH_CUDA_ALLOC_CONF: per_process_memory_fraction:0.95
+        TOKENSPEED_DSV41_MQA_REDUCE_DTYPE: bfloat16
+        TOKENSPEED_PREFILL_INDEX_LOGITS_MB: '2048'
+        TOKENSPEED_DISAGGREGATION_BOOTSTRAP_TIMEOUT: '3600'
+        TOKENSPEED_DISAGGREGATION_WAITING_TIMEOUT: '3600'
+      args:
+        <<: &worker_args
+          served-model-name: deepseek-ai/DeepSeek-V4.1-Flash
+          revision: 314113f8a7dadb388215396ba5fbee2c610a04d6
+          trust-remote-code: true
+          language-model-only: true
+          reasoning-parser: deepseek_v41
+          max-model-len: 1048576
+          attn-tp-size: 1
+          pipeline-parallel-size: 1
+          moe-backend: mega_moe
+          chunked-prefill-size: 32768
+          max-prefill-tokens: 32768
+          speculative-algorithm: DSPARK
+          speculative-num-steps: 5
+          speculative-num-draft-tokens: 6
+          speculative-eagle-topk: 1
+          sampling-backend: flashinfer
+          stream-interval: 20
+          enable-metrics: true
+          metrics-host: 0.0.0.0
+          disaggregation-transfer-backend: mooncake
+          disaggregation-ib-device: '@fabric.rdma-devices'
+          disaggregation-layerwise-interval: 0
+        data-parallel-size: 4
+        ep-size: 4
+        engram-host-table: true
+        gpu-memory-utilization: 0.90
+        max-num-seqs: 256
+        prefill-graph-max-tokens: 8192
+        prefill-graph-decoder-capture-token-sizes:
+          [6, 12, 18, 24, 30, 36, 48, 60, 72, 96, 120, 144, 192, 240, 288, 384, 480, 576, 768, 1020, 1536, 2048]
+        kvstore-size: 120
+        kvstore-write-policy: write_back
+    decode:
+      nodes: 4
+      env: *worker_env
+      args:
+        <<: *worker_args
+        data-parallel-size: 16
+        ep-size: 16
+        gpu-memory-utilization: 0.85
+        deepseek-v4-mega-moe-max-num-tokens: 1920
+        disable-kvstore: true
+        disable-prefill-graph: true
+        disable-prefix-caching: true
+        enable-eplb: true
+        eplb-balance-draft: true
+        ep-num-redundant-experts: 16
+        expert-distribution-recorder-mode: stat
+        ep-dispatch-algorithm: static
+        eplb-window-size: 3000
+        eplb-rebalance-num-iterations: 15000
+        eplb-rebalance-layers-per-chunk: 8
+        engram-group-size: 16
+        engram-group-store: /logs/engram-decode
+  benchmark:
+    placement:
+      node: dedicated
+    colocate_with_frontend: true
+    env:
+      AIPERF_HTTP_X_DYNAMO_SESSION_ID_FROM_CORRELATION_ID: 'true'
+
+override_3p1d_dep4_dep32_c3456:
+  roles:
+    prefill:
+      nodes: 3
+    decode:
+      nodes: 8
+      args:
+        data-parallel-size: 32
+        ep-size: 32
+        ep-num-redundant-experts: 32
+        engram-group-size: 32
+        max-num-seqs: 576
+        disaggregation-decode-extra-slots: 18
+        max-cudagraph-capture-size: 18
+        cudagraph-capture-sizes: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]
+
+override_3p1d_dep4_dep16_c3456:
+  roles:
+    prefill:
+      nodes: 3
+    decode:
+      args:
+        max-num-seqs: 768
+        disaggregation-decode-extra-slots: 48
+        max-cudagraph-capture-size: 48
+        cudagraph-capture-sizes:
+          [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
+           17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32,
+           33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48]
+
+override_4p1d_dep4_dep16_c4992:
+  roles:
+    prefill:
+      nodes: 4
+      args: &dspark4
+        hf-overrides: '{"dspark_block_size":4}'
+        speculative-num-steps: 4
+        speculative-num-draft-tokens: 5
+    decode:
+      args:
+        <<: *dspark4
+        max-num-seqs: 1280
+        disaggregation-decode-extra-slots: 80
+        max-cudagraph-capture-size: 80
+        cudagraph-capture-sizes:
+          [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
+           17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32,
+           33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48,
+           49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64,
+           65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80]
+
+override_5p1d_dep4_dep16_c6720:
+  roles:
+    prefill:
+      nodes: 5
+      args: &dspark3
+        hf-overrides: '{"dspark_block_size":3}'
+        speculative-num-steps: 3
+        speculative-num-draft-tokens: 4
+    decode:
+      args:
+        <<: *dspark3
+        max-num-seqs: 2048
+        disaggregation-decode-extra-slots: 128
+        max-cudagraph-capture-size: 128
+        cudagraph-capture-sizes:
+          [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
+           17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32,
+           33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48,
+           49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64,
+           65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80,
+           81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96,
+           97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112,
+           113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128]
