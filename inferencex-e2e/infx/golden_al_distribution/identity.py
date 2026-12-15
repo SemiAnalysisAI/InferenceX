@@ -22,11 +22,11 @@ FACTS = (
     "draft_sample", "verify", "adaptive", "topology",
     "draft_precision", "draft_kv_cache_dtype", "kv_cache_dtype",
 )  # fmt: skip
-ENGINES = ("vllm", "sglang", "trtllm", "atom", "tilert")
+ENGINES = ("vllm", "sglang", "trtllm", "atom", "tilert", "tokenspeed")
 METHODS = ("mtp", "eagle3", "dspark", "dflash")
 DRAFT_FAMILIES = ("default", "gqa")
 SAMPLERS = ("greedy", "probabilistic")
-VERIFIERS = ("standard", "block", "relaxed")
+VERIFIERS = ("standard", "block", "relaxed", "fly")
 SELECT_KEYS = ("draft", "draft_family", "draft_sample", "verify", "draft_kv_cache_dtype")
 # Spellings of one KV cache dtype; "auto" leaves the engine default.
 DTYPE_ALIASES = {"fp8_e4m3": "fp8", "bfloat16": "bf16", "auto": None}
@@ -260,6 +260,9 @@ def select_curve(
     ``verify`` is the run's verifier, None when unknown; an unknown verifier matches only
     curves that do not select on it. Ties for the most specific match are an error.
     """
+    if verify == "block" and spec.get("draft_sample_method") == "greedy":
+        # Point-mass greedy drafts make block and standard verification equivalent.
+        verify = "standard"
     identities = load_identities(golden_dir).values()
     matches = [i for i in identities if _selects(i.select, model_prefix, spec, verify)]
     if matches:
