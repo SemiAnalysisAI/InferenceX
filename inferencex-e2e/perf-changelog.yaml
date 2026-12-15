@@ -14581,3 +14581,12 @@
     Set DCP8 P/D max-num-seqs to 32 and capture decode batch sizes 1 through 32.
     Report DWDP16 prefill with dwdp-size 16 and TP1, preserving its native server configuration.
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5441
+
+- config-keys:
+    - dsv41flash-fp4-gb300-dynamo-sglang-agentic-agg
+  scenario-type: [agentic-coding]
+  append-only: true
+  description:
+    - "Add three agg points on the unchanged image: TP4/EP1 concurrency 10 and 34, and TP8/EP2 concurrency 12."
+    - "Existing points are unchanged."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5661

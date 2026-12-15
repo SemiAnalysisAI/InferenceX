@@ -7060,6 +7060,33 @@ dsv41flash-fp4-gb300-dynamo-sglang-agentic-agg:
           tp: 4
           ep: 1
           dp-attn: false
+      - spec-decoding: mtp
+        conc-list: [10]
+        srt-recipe: agg-variants.yaml:override_tp4_mk1_c10
+        worker:
+          num-worker: 1
+          gpus-per-worker: 4
+          tp: 4
+          ep: 1
+          dp-attn: false
+      - spec-decoding: mtp
+        conc-list: [12]
+        srt-recipe: agg-variants.yaml:override_tp8_mk1_c12
+        worker:
+          num-worker: 1
+          gpus-per-worker: 8
+          tp: 8
+          ep: 2
+          dp-attn: false
+      - spec-decoding: mtp
+        conc-list: [34]
+        srt-recipe: agg-variants.yaml:override_tp4_cap3_gp
+        worker:
+          num-worker: 1
+          gpus-per-worker: 4
+          tp: 4
+          ep: 1
+          dp-attn: false
 
 dsv41flash-fp4-gb300-dynamo-sglang-agentic-dspark-disagg-hicache:
   image: lmsysorg/sglang:nightly-dev-cu13-20261128-96367507@sha256:59f1dd900b4dcad7152790d5e921058736cd578ef95a466816ab86960ab55b3b
