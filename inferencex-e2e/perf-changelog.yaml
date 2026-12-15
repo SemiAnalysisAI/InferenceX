@@ -14526,3 +14526,11 @@
     - "Mooncake store host-DRAM KV tier for prefill, pooled over both worker nodes; NIXL KV transfer (nixl-cu13 1.5.2, installed at job start); Dynamo KV router with session affinity."
     - "NVFP4 KV cache, no reasoning parser."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5489
+
+- config-keys:
+    - glm5.2-fp8-mi325x-sglang-agentic-mtp
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Update the SGLang image from v0.5.23-rocm720-mi30x to v1.0.0-rocm720-mi30x, pinning three previous engine defaults."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5634
