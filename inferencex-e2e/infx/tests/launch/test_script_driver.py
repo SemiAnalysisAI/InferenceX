@@ -7,13 +7,17 @@ import signal
 import subprocess
 import sys
 import time
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
 import yaml
+from hypothesis import given
+from hypothesis import strategies as st
 
 from infx.clusters import load_inventory
 from infx.launch.__main__ import launch
+from infx.launch.context import LaunchError
+from infx.launch.drivers.script import script_outputs
 from infx.launch.event import JobEventBuilder
 from infx.launch.request import LaunchRequest
 
@@ -369,3 +373,21 @@ def test_sigterm_while_salloc_is_queued_cancels_the_pending_request(fakes, works
         launcher.wait()
     assert ["scancel", "--user=runner", "--name=fixture_00"] in fakes()
     assert [call for call in fakes() if call[0] == "squeue"] == []
+
+
+@given(
+    workdir=st.sampled_from(["/workspace", "/ix"]),
+    rooted=st.booleans(),
+    segments=st.lists(st.sampled_from(["..", ".", "a", "workspace", "ix", "out.yaml"]), min_size=1, max_size=6),
+)
+def test_out_yaml_is_returned_only_as_a_path_inside_the_container_workspace(workdir, rooted, segments):
+    out_yaml = ("/" if rooted else "") + "/".join(segments)
+    request = LaunchRequest.from_env({"RUNNER_NAME": "r_0", "OUT_YAML": out_yaml})
+
+    try:
+        relative, _ = script_outputs(request, PurePosixPath(workdir))
+    except LaunchError:
+        assert rooted or ".." in segments
+        return
+    assert not relative.is_absolute()
+    assert ".." not in relative.parts
