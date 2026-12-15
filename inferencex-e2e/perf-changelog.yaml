@@ -14526,3 +14526,12 @@
     - "Mooncake store host-DRAM KV tier for prefill, pooled over both worker nodes; NIXL KV transfer (nixl-cu13 1.5.2, installed at job start); Dynamo KV router with session affinity."
     - "NVFP4 KV cache, no reasoning parser."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5489
+
+- config-keys:
+    - kimik3.1-fp4-gb300-llmd-vllm-agentic-dspark-mooncake-ep-disagg
+    - kimik3.1-fp4-gb300-llmd-vllm-agentic-dspark-mooncake-dep24-disagg
+  retired: true
+  description:
+    - "Retire the two GB300 llm-d configurations using MXFP8 KDA projections and shared experts."
+    - "Restore the pre-#5559 and pre-#5613 recipe files without requesting fresh results for the retained aggregate and DCP8 keys."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5643
