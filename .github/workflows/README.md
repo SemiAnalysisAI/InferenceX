@@ -216,7 +216,8 @@ its verdict; unknown provenance alone does not qualify. Actual patching still
 counts when configured through YAML or environment variables.
 
 The canary is the lowest-concurrency non-eval candidate among single-node
-fixed-sequence 1k/1k, 8k/1k, or AgentX entries, falling back to multi-node AgentX.
+fixed-sequence 1k/1k, 8k/1k, AgentX, or video entries (a video entry counts as
+concurrency 1), falling back to multi-node AgentX.
 It is removed from the remaining matrix. If none qualify, fan-out proceeds
 without a canary; otherwise all matrices require canary success. Fail-fast
 cancels siblings within each matrix family, not every independent family.
