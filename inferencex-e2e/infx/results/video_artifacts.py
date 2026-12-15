@@ -84,6 +84,102 @@ def require_merged_rows(swept: dict[str, dict], merged: dict[str, dict]) -> None
     )
 
 
+def _validate_population(
+    name: str, run: dict, row: dict, cell: dict, inventory: dict[str, str]
+) -> None:
+    """Reject a run whose plan is not the row's or whose measured requests are not exactly its
+    plan's slots, each sealed once."""
+    plan = run.get("plan")
+    plan_sha = hashlib.sha256(
+        json.dumps(
+            plan,
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+            allow_nan=False,
+        ).encode()
+    ).hexdigest()
+    if (
+        not isinstance(plan, dict)
+        or run.get("plan_sha256") != plan_sha
+        or plan.get("model_id") != row["model"]
+    ):
+        raise ValueError(f"{name}: selected workload plan mismatch")
+    repetitions, cases = plan.get("repetitions"), plan.get("cases")
+    if (
+        not isinstance(repetitions, int)
+        or repetitions <= 0
+        or not isinstance(cases, list)
+        or not cases
+    ):
+        raise ValueError(f"{name}: invalid measured workload population")
+    expected_slots = {
+        f"measurement-r{repetition:03d}-c{index:03d}": {**case, "repetition": repetition}
+        for repetition in range(1, repetitions + 1)
+        for index, case in enumerate(cases, 1)
+    }
+    summary = run.get("summary", {})
+    measured = [r for r in run.get("records", []) if r.get("phase") == "measurement"]
+    if (
+        run.get("status") != "complete"
+        or summary.get("scheduled") != len(expected_slots)
+        or summary.get("valid") != len(expected_slots)
+        or len(measured) != len(expected_slots)
+        or {r.get("slot_id") for r in measured} != expected_slots.keys()
+    ):
+        raise ValueError(f"{name}: incomplete measured request population")
+    media_paths = set()
+    for record in measured:
+        expected_slot = expected_slots[record["slot_id"]]
+        if (
+            any(
+                record.get(key) != expected_slot[key]
+                for key in ("case_id", "prompt", "seed", "repetition")
+            )
+            or record.get("status") != "succeeded"
+            or record.get("media", {}).get("valid") is not True
+        ):
+            raise ValueError(f"{name}: invalid measured workload slot")
+        path = _reference(
+            inventory,
+            {"path": record.get("artifact_path"), "sha256": record.get("sha256")},
+            prefix=PurePosixPath(cell["run"]["path"]).parent.as_posix(),
+        )
+        if path in media_paths:
+            raise ValueError(f"{name}: duplicate measured media reference")
+        media_paths.add(path)
+
+
+def _validate_cell(
+    name: str, bundle: Path, inventory: dict[str, str], row: dict, matrix: dict, cell: dict
+) -> None:
+    """Reject a concurrency cell whose evidence, power, attestation or workload does not hold."""
+    for field in ("run", "receipt", "power"):
+        _reference(inventory, cell[field])
+    run = read_object(bundle / cell["run"]["path"])
+    if read_object(bundle / cell["power"]["path"]).get("valid") is not True:
+        raise ValueError(f"{name}: invalid native power measurement")
+    # The sweep manifest row, not the bundle, names the framework, so a dropped or
+    # foreign attestation is caught.
+    if row["framework"] not in UNATTESTED and "attestation" not in cell:
+        raise ValueError(f"{name}: missing engine work attestation")
+    if "attestation" in cell:
+        attestation = read_object(bundle / _reference(inventory, cell["attestation"]))
+        if (
+            attestation.get("valid") is not True
+            or attestation.get("runtime") != row["framework"]
+            or attestation.get("bundle_type") != "h3_work_attestation"
+        ):
+            raise ValueError(f"{name}: engine work attestation failed")
+    _validate_population(name, run, row, cell, inventory)
+    if (
+        run.get("configuration", {}).get("runtime") != row["framework"]
+        or len(set(matrix.get("gpu_uuids", []))) != row["gpus"]
+        or len(matrix.get("gpu_uuids", [])) != row["gpus"]
+    ):
+        raise ValueError(f"{name}: selected engine or GPU count mismatch")
+
+
 def validate_video_artifacts(
     root: Path,
     *,
@@ -142,88 +238,7 @@ def validate_video_artifacts(
         if sorted(cell["concurrency"] for cell in cells) != sorted(row["conc-list"]):
             raise ValueError(f"{name}: concurrency coverage mismatch")
         for cell in cells:
-            for field in ("run", "receipt", "power"):
-                _reference(inventory, cell[field])
-            run = read_object(bundle / cell["run"]["path"])
-            if read_object(bundle / cell["power"]["path"]).get("valid") is not True:
-                raise ValueError(f"{name}: invalid native power measurement")
-            # The sweep manifest row, not the bundle, names the framework, so a dropped or
-            # foreign attestation is caught.
-            if row["framework"] not in UNATTESTED and "attestation" not in cell:
-                raise ValueError(f"{name}: missing engine work attestation")
-            if "attestation" in cell:
-                attestation = read_object(bundle / _reference(inventory, cell["attestation"]))
-                if (
-                    attestation.get("valid") is not True
-                    or attestation.get("runtime") != row["framework"]
-                    or attestation.get("bundle_type") != "h3_work_attestation"
-                ):
-                    raise ValueError(f"{name}: engine work attestation failed")
-            plan = run.get("plan")
-            plan_sha = hashlib.sha256(
-                json.dumps(
-                    plan,
-                    sort_keys=True,
-                    separators=(",", ":"),
-                    ensure_ascii=False,
-                    allow_nan=False,
-                ).encode()
-            ).hexdigest()
-            if (
-                not isinstance(plan, dict)
-                or run.get("plan_sha256") != plan_sha
-                or plan.get("model_id") != row["model"]
-            ):
-                raise ValueError(f"{name}: selected workload plan mismatch")
-            repetitions, cases = plan.get("repetitions"), plan.get("cases")
-            if (
-                not isinstance(repetitions, int)
-                or repetitions <= 0
-                or not isinstance(cases, list)
-                or not cases
-            ):
-                raise ValueError(f"{name}: invalid measured workload population")
-            expected_slots = {
-                f"measurement-r{repetition:03d}-c{index:03d}": {**case, "repetition": repetition}
-                for repetition in range(1, repetitions + 1)
-                for index, case in enumerate(cases, 1)
-            }
-            summary = run.get("summary", {})
-            measured = [r for r in run.get("records", []) if r.get("phase") == "measurement"]
-            if (
-                run.get("status") != "complete"
-                or summary.get("scheduled") != len(expected_slots)
-                or summary.get("valid") != len(expected_slots)
-                or len(measured) != len(expected_slots)
-                or {r.get("slot_id") for r in measured} != expected_slots.keys()
-            ):
-                raise ValueError(f"{name}: incomplete measured request population")
-            media_paths = set()
-            for record in measured:
-                expected_slot = expected_slots[record["slot_id"]]
-                if (
-                    any(
-                        record.get(key) != expected_slot[key]
-                        for key in ("case_id", "prompt", "seed", "repetition")
-                    )
-                    or record.get("status") != "succeeded"
-                    or record.get("media", {}).get("valid") is not True
-                ):
-                    raise ValueError(f"{name}: invalid measured workload slot")
-                path = _reference(
-                    inventory,
-                    {"path": record.get("artifact_path"), "sha256": record.get("sha256")},
-                    prefix=PurePosixPath(cell["run"]["path"]).parent.as_posix(),
-                )
-                if path in media_paths:
-                    raise ValueError(f"{name}: duplicate measured media reference")
-                media_paths.add(path)
-            if (
-                run.get("configuration", {}).get("runtime") != row["framework"]
-                or len(set(matrix.get("gpu_uuids", []))) != row["gpus"]
-                or len(matrix.get("gpu_uuids", [])) != row["gpus"]
-            ):
-                raise ValueError(f"{name}: selected engine or GPU count mismatch")
+            _validate_cell(name, bundle, inventory, row, matrix, cell)
         selected.append(
             {"name": name, "manifest_sha256": inventory["manifest.json"], "sha256sums_sha256": sums}
         )
