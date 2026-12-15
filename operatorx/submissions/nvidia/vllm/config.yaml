@@ -1,4 +1,4 @@
-image: vllm/vllm-openai:nightly-39983a5e7a5a575a7829f5d5ada50a33d9337ec1@sha256:9c482f0f927b7064777c7baf0faafe5721804a9eb8b9bfea9d939cfbc3138348
+image: vllm/vllm-openai:nightly-8ca766326652caf4b8e50d1b9118d8a22f6adc73@sha256:b6d1cfc60cce1f6405d37ea77645a36a46065230fb643abc2eeb93a5dc8fb79b
 runners:
   - h100-dsxe
   - h200-dgxc
@@ -8,97 +8,22 @@ runners:
   - gb300-nv
 testlists:
   attn_deepseek_v4:
-    image:
-      h100-dsxe: &minimax_m31_flash vllm/vllm-openai:minimax-m31-flash@sha256:86f582dae25ea92802353727164ae4eb03b37b18baf9119b805ffaec2a7ef07c
-      h200-dgxc: &v0_33_0 vllm/vllm-openai:v0.33.0@sha256:d825baf9ce4b1b6bfc5ecc7b79880c7e6748c65a72d697ce3d47607aafa84c6e
-      b200-nscale: &cu134_nightly_40941f2c vllm/vllm-openai:cu134-nightly-40941f2c4ba96fba0a7e282a5355e89cd74d9ac5@sha256:13e92fcd97268013d13d07fb97d80803227cf0beae0161f8dce95a8200eaafb0
-      b300-dsxe: &cu134_nightly_a2bcb565 vllm/vllm-openai:cu134-nightly-a2bcb5657a881a002e79d0adab3c6b5e39436121@sha256:76a533475156ffdb3656ccc389d0c71f5cec16897c0f490ac43e4f379c4b4f0d
   attn_formats:
   attn_kimi_k3:
-    image:
-      h100-dsxe: *minimax_m31_flash
-      h200-dgxc: *v0_33_0
-      b200-nscale: *minimax_m31_flash
-      b300-dsxe: *cu134_nightly_a2bcb565
   attn_minimax_m3:
-    image:
-      h100-dsxe: *minimax_m31_flash
-      h200-dgxc: *v0_33_0
-      b200-nscale: *minimax_m31_flash
-      b300-dsxe: *cu134_nightly_a2bcb565
   attn_qwen3_5:
-    image:
-      h100-dsxe: &nightly_8ca76632 vllm/vllm-openai:nightly-8ca766326652caf4b8e50d1b9118d8a22f6adc73@sha256:b6d1cfc60cce1f6405d37ea77645a36a46065230fb643abc2eeb93a5dc8fb79b
-      h200-dgxc: *nightly_8ca76632
-      b200-nscale: *minimax_m31_flash
-      b300-dsxe: *minimax_m31_flash
   gemm_deepseek_v4:
-    image:
-      h100-dsxe: *minimax_m31_flash
-      h200-dgxc: *minimax_m31_flash
-      b200-nscale: *cu134_nightly_40941f2c
-      b300-dsxe: *minimax_m31_flash
   gemm_formats:
   gemm_glm5:
-    image:
-      h100-dsxe: *minimax_m31_flash
-      h200-dgxc: *minimax_m31_flash
-      b200-nscale: *cu134_nightly_40941f2c
-      b300-dsxe: *minimax_m31_flash
   gemm_gpt_oss:
-    image:
-      h100-dsxe: *minimax_m31_flash
-      h200-dgxc: *minimax_m31_flash
-      b200-nscale: *cu134_nightly_40941f2c
-      b300-dsxe: *minimax_m31_flash
   gemm_kimi_k3:
-    image:
-      h100-dsxe: *minimax_m31_flash
-      h200-dgxc: *minimax_m31_flash
-      b200-nscale: *cu134_nightly_40941f2c
-      b300-dsxe: *minimax_m31_flash
   gemm_minimax_m3:
-    image:
-      h100-dsxe: *minimax_m31_flash
-      h200-dgxc: *minimax_m31_flash
-      b200-nscale: *cu134_nightly_40941f2c
-      b300-dsxe: *minimax_m31_flash
   gemm_perf:
   gemm_qwen3_5:
-    image:
-      h100-dsxe: *nightly_8ca76632
-      h200-dgxc: *nightly_8ca76632
-      b200-nscale: *minimax_m31_flash
-      b300-dsxe: *minimax_m31_flash
   gemm_synthetic:
-    image:
-      h100-dsxe: *minimax_m31_flash
-      h200-dgxc: *minimax_m31_flash
-      b200-nscale: *cu134_nightly_40941f2c
-      b300-dsxe: *minimax_m31_flash
   moe_deepseek_v4:
-    image:
-      h100-dsxe: *minimax_m31_flash
-      h200-dgxc: *v0_33_0
-      b200-nscale: *cu134_nightly_40941f2c
-      b300-dsxe: *minimax_m31_flash
   moe_formats:
   moe_kimi_k3:
-    image:
-      h100-dsxe: *minimax_m31_flash
-      h200-dgxc: *v0_33_0
-      b200-nscale: *cu134_nightly_40941f2c
-      b300-dsxe: *minimax_m31_flash
   moe_minimax_m3:
-    image:
-      h100-dsxe: *minimax_m31_flash
-      h200-dgxc: *v0_33_0
-      b200-nscale: *cu134_nightly_40941f2c
-      b300-dsxe: *minimax_m31_flash
   moe_qwen3_5:
-    image:
-      h100-dsxe: *nightly_8ca76632
-      h200-dgxc: *nightly_8ca76632
-      b200-nscale: *minimax_m31_flash
-      b300-dsxe: *minimax_m31_flash
   smoke_parallel:
