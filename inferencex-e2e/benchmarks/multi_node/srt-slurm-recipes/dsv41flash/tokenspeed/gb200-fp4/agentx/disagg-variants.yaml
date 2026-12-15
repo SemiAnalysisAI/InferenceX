@@ -91,6 +91,8 @@ base:
           speculative-num-steps: 5
           speculative-num-draft-tokens: 6
           speculative-eagle-topk: 1
+          enable-speculative-sampling: true
+          speculative-rejection-sample-method: block
           sampling-backend: flashinfer
           stream-interval: 20
           enable-metrics: true
@@ -152,6 +154,10 @@ override_3p1d_dep4_dep32_c3456:
         disaggregation-decode-extra-slots: 18
         max-cudagraph-capture-size: 18
         cudagraph-capture-sizes: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]
+  benchmark:
+    env:
+      # Host L2 kvstore-size per prefill rank: 120 GB; 3 prefill workers x 4 ranks.
+      KV_OFFLOAD_DRAM_SIZE: '1440GB'
 
 override_3p1d_dep4_dep16_c3456:
   roles:
@@ -166,6 +172,10 @@ override_3p1d_dep4_dep16_c3456:
           [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
            17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32,
            33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48]
+  benchmark:
+    env:
+      # Host L2 kvstore-size per prefill rank: 120 GB; 3 prefill workers x 4 ranks.
+      KV_OFFLOAD_DRAM_SIZE: '1440GB'
 
 override_4p1d_dep4_dep16_c4992:
   roles:
@@ -187,6 +197,10 @@ override_4p1d_dep4_dep16_c4992:
            33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48,
            49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64,
            65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80]
+  benchmark:
+    env:
+      # Host L2 kvstore-size per prefill rank: 120 GB; 4 prefill workers x 4 ranks.
+      KV_OFFLOAD_DRAM_SIZE: '1920GB'
 
 override_5p1d_dep4_dep16_c6720:
   roles:
@@ -211,3 +225,7 @@ override_5p1d_dep4_dep16_c6720:
            81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96,
            97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112,
            113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128]
+  benchmark:
+    env:
+      # Host L2 kvstore-size per prefill rank: 120 GB; 5 prefill workers x 4 ranks.
+      KV_OFFLOAD_DRAM_SIZE: '2400GB'
