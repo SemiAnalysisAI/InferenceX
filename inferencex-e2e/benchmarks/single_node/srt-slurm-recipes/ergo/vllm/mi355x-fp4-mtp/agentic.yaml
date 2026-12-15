@@ -206,6 +206,8 @@ override_tp8_c64:
     env:
       CONC: '64'
 
+# amd_kernels Ergo routes and the mono decode kernel: the locally measured recipe at every
+# concurrency. The amd_kernels routes are on by default wherever the package is installed.
 override_tp8_amdk_c8:
   roles:
     agg:
@@ -217,7 +219,6 @@ override_tp8_amdk_c8:
         dbo-prefill-token-threshold: 2048
         dbo-decode-token-threshold: 65536
         monokernel: true
-        kernel-config: '{"amd_kernels":{"enabled":true}}'
   benchmark:
     env:
       CONC: '8'
@@ -233,7 +234,6 @@ override_tp8_amdk_c16:
         dbo-prefill-token-threshold: 2048
         dbo-decode-token-threshold: 65536
         monokernel: true
-        kernel-config: '{"amd_kernels":{"enabled":true}}'
   benchmark:
     env:
       CONC: '16'
@@ -249,7 +249,6 @@ override_tp8_amdk_c32:
         dbo-prefill-token-threshold: 2048
         dbo-decode-token-threshold: 65536
         monokernel: true
-        kernel-config: '{"amd_kernels":{"enabled":true}}'
   benchmark:
     env:
       CONC: '32'
@@ -265,7 +264,6 @@ override_tp8_amdk_c64:
         dbo-prefill-token-threshold: 2048
         dbo-decode-token-threshold: 65536
         monokernel: true
-        kernel-config: '{"amd_kernels":{"enabled":true}}'
   benchmark:
     env:
       CONC: '64'
