@@ -26,11 +26,12 @@ from infx.srt_slurm.single_node import (
 )
 
 if TYPE_CHECKING:
+    from infx.clusters.slurm import CpuPowerSource
     from infx.launch.backends.slurm import SlurmBackend, SlurmJob
     from infx.launch.drivers.srt.checkout import Checkout
     from infx.launch.drivers.srt.lanes import SrtLane
     from infx.launch.drivers.srt.run import SrtRun
-    from infx.srt_slurm.workload import CpuPowerSource, GpuPower
+    from infx.srt_slurm.workload import GpuPower
 
 SINGLE_NODE_SUBMISSION = "srt-single-node-submission.json"
 VIDEO_SUBMISSION = "srt-video-submission.json"
@@ -51,7 +52,7 @@ WORKLOAD_ENV = (
     "TP", "EP_SIZE", "DP_ATTENTION", "PP_SIZE", "DCP_SIZE", "PCP_SIZE", "CONC",
     "PREFILL_DWDP_SIZE",
     "IS_AGENTIC", "SCENARIO_TYPE",
-    "OPENAI_API_KEY", "REQUIRE_POWER", "ENABLE_AGENTX_POWER", "VLLM_ENGINE_READY_TIMEOUT_S",
+    "OPENAI_API_KEY", "HF_TOKEN", "REQUIRE_POWER", "ENABLE_AGENTX_POWER", "VLLM_ENGINE_READY_TIMEOUT_S",
     "SGLANG_TORCH_PROFILER_DIR", "VLLM_TORCH_PROFILER_DIR",
 )  # fmt: skip
 _SHELL_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")

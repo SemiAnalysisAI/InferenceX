@@ -22,8 +22,10 @@ from pathlib import Path
 from types import MappingProxyType
 
 import pytest
+from hypothesis import given, strategies as st
 
-from infx.results.agentic.artifacts import iter_trace_blobs
+from infx.results.agentic.artifacts import _error_category, iter_trace_blobs
+from infx.results.agentic.common import stats_for
 from infx.results.agentic.request_metrics import (
     compute_qps_stats,
     compute_request_metrics,
@@ -1001,6 +1003,8 @@ def test_processor_handles_missing_server_metrics(tmp_path: Path):
     assert agg["request_metrics"]["cache"]["theoretical_cache_hit_rate"] is None
     assert server_metrics["tokens"]["prompt_total"] == 840
     assert server_metrics["tokens"]["generation_total"] == 275
+    assert agg["request_metrics"]["tokens"]["input"]["total"] == 840
+    assert agg["request_metrics"]["tokens"]["output_actual"]["total"] == 275
     assert server_metrics["tokens"]["requests_completed"] == 5
     _assert_stable_server_metrics_schema(agg)
     assert agg["server_metrics"]["present"] is False
@@ -1214,6 +1218,50 @@ def test_processor_normalizes_tokenspeed_prefix_cache_counters(
         assert cache["external_prefix_cache_queries"] is None
         assert cache["cached_tokens_by_source"] == {"device": 900}
         assert server["tokens"]["prompt_by_source"]["computed"] == 300
+
+
+@pytest.mark.parametrize(
+    ("host_blocks", "host_hit_tokens", "cpu_rate"),
+    [(12283.0, 0.0, 0.0), (12283.0, 120.0, 0.1), (0.0, 0.0, None)],
+)
+def test_processor_reads_tokenspeed_host_hits_from_the_histogram_without_the_counter(
+    tmp_path: Path, host_blocks: float, host_hit_tokens: float, cpu_rate: float | None,
+) -> None:
+    result_dir = _write_fixture(tmp_path)
+    labels = {"dp_rank": "0"}
+    metrics = {
+        f"tokenspeed:{stem}": {
+            "type": "counter", "series": [{"labels": labels, "stats": {"total": total}}],
+        }
+        for stem, total in {
+            "prompt_tokens": 1000.0, "prefix_prompt_tokens": 1200.0,
+            "prefix_device_hit_tokens": 900.0,
+        }.items()
+    }
+    # TokenSpeed exports both of these with the Host cache off, as an empty pool and a zero sum.
+    metrics["tokenspeed:host_cache_blocks"] = {
+        "type": "gauge",
+        "series": [
+            {"labels": {**labels, "state": "total"}, "stats": {"avg": host_blocks, "max": host_blocks}},
+            {"labels": {**labels, "state": "free"}, "stats": {"avg": 0.0, "max": 0.0}},
+        ],
+    }
+    metrics["tokenspeed:prefix_host_hit_ratio"] = {
+        "type": "histogram",
+        "series": [{"labels": labels, "stats": {"count": 1200, "sum": host_hit_tokens}}],
+    }
+    (result_dir / "aiperf_artifacts/server_metrics_export.json").write_text(
+        json.dumps({"metrics": metrics}),
+    )
+
+    agg = _run_processor(result_dir, tmp_path / "out", env_overrides={"FRAMEWORK": "tokenspeed"})
+    cache = agg["server_metrics"]["cache"]
+
+    assert cache["gpu_cache_hit_rate"] == pytest.approx(0.75)
+    assert cache["cpu_cache_hit_rate"] == (None if cpu_rate is None else pytest.approx(cpu_rate))
+    assert cache["external_prefix_cache_hits"] == (None if cpu_rate is None else host_hit_tokens)
+    expected_sources = {"device": 900} if cpu_rate is None else {"device": 900, "host": host_hit_tokens}
+    assert cache["cached_tokens_by_source"] == expected_sources
 
 
 def test_processor_excludes_warmup_phase_records(tmp_path: Path):
@@ -1745,11 +1793,11 @@ def test_trtllm_aggregated_hit_rate_uses_window_token_counters():
         **_trtllm_roles({"a": "prefill_and_decode", "b": "prefill_and_decode"}),
     }
 
-    flat, nested, _ = compute_server_metrics(
+    nested, _ = compute_server_metrics(
         {"metrics": metrics}, framework="dynamo-trt", records=[]
     )
 
-    assert flat["server_gpu_cache_hit_rate"] == pytest.approx(0.9)
+    assert nested["cache"]["gpu_cache_hit_rate"] == pytest.approx(0.9)
     assert nested["cache"]["prefix_cache_queries"] == 1000.0
 
 
@@ -1765,13 +1813,13 @@ def test_trtllm_disaggregated_hit_rate_reads_unsuffixed_counters():
         **_trtllm_roles({"ctx": "prefill", "gen": "backend"}),
     }
 
-    flat, nested, _ = compute_server_metrics(
+    nested, _ = compute_server_metrics(
         {"metrics": metrics}, framework="dynamo-trt", records=[]
     )
 
-    assert flat["server_gpu_cache_hit_rate"] == pytest.approx(0.97)
+    assert nested["cache"]["gpu_cache_hit_rate"] == pytest.approx(0.97)
     assert nested["cache"]["prefix_cache_queries"] == 1000.0
-    assert flat["total_prompt_tokens"] == 1000
+    assert nested["tokens"]["prompt_total"] == 1000
     assert nested["tokens"]["prompt_by_source"]["computed"] == 30
 
 
@@ -1793,11 +1841,11 @@ def test_trtllm_disaggregated_hit_rate_reads_unsuffixed_counters():
 def test_trtllm_disaggregated_hit_rate_fallbacks_count_only_prefill(metrics):
     metrics = {**metrics, **_trtllm_roles({"ctx": "prefill", "gen": "decode"})}
 
-    flat, nested, _ = compute_server_metrics(
+    nested, _ = compute_server_metrics(
         {"metrics": metrics}, framework="dynamo-trt", records=[]
     )
 
-    assert flat["server_gpu_cache_hit_rate"] == pytest.approx(0.97)
+    assert nested["cache"]["gpu_cache_hit_rate"] == pytest.approx(0.97)
     assert nested["cache"]["prefix_cache_hits"] is None
 
 
@@ -1813,11 +1861,11 @@ def test_trtllm_endpoint_role_survives_generic_dynamo_labels():
         },
     }
 
-    flat, nested, _ = compute_server_metrics(
+    nested, _ = compute_server_metrics(
         {"metrics": metrics}, framework="dynamo-trt", records=[]
     )
 
-    assert flat["server_gpu_cache_hit_rate"] == pytest.approx(0.97)
+    assert nested["cache"]["gpu_cache_hit_rate"] == pytest.approx(0.97)
     assert nested["sources"][0]["role"] == "prefill"
 
 
@@ -1851,11 +1899,11 @@ def test_trtllm_sidecar_hit_rate_reads_roles_from_openengine_phase():
         **_openengine_phases({"ctx": ["prefill"], "gen-a": ["decode"], "gen-b": ["decode"]}),
     }
 
-    flat, nested, _ = compute_server_metrics(
+    nested, _ = compute_server_metrics(
         {"metrics": metrics}, framework="dynamo-trt", records=[]
     )
 
-    assert flat["server_gpu_cache_hit_rate"] == pytest.approx(0.97)
+    assert nested["cache"]["gpu_cache_hit_rate"] == pytest.approx(0.97)
     assert nested["cache"]["prefix_cache_queries"] == 1000.0
     assert {source["id"] for source in nested["sources"]} == {
         "prefill|ctx",
@@ -1871,12 +1919,12 @@ def test_trtllm_openengine_endpoint_serving_both_phases_is_combined():
         **_openengine_phases({"agg": ["prefill", "decode"]}),
     }
 
-    flat, nested, _ = compute_server_metrics(
+    nested, _ = compute_server_metrics(
         {"metrics": metrics}, framework="dynamo-trt", records=[]
     )
 
     assert [source["role"] for source in nested["sources"]] == ["combined"]
-    assert flat["server_gpu_cache_hit_rate"] == pytest.approx(0.9)
+    assert nested["cache"]["gpu_cache_hit_rate"] == pytest.approx(0.9)
 
 
 _DISAGG_ENV = {"KV_OFFLOADING": "none", "FRAMEWORK": "dynamo-trt", "GPU_COUNT": "2"}
@@ -2077,7 +2125,7 @@ def test_vllm_decode_local_prefill_still_counts():
             },
         }
     }
-    flat, nested, _ = compute_server_metrics(metrics, framework="dynamo-vllm", records=[])
+    nested, _ = compute_server_metrics(metrics, framework="dynamo-vllm", records=[])
     assert nested["cache"]["gpu_cache_hit_rate"] == pytest.approx(980 / 1100)
     assert nested["cache"]["external_cache_hit_rate"] == pytest.approx(0.0)
     assert nested["cache"]["overall_cache_hit_rate"] == pytest.approx(980 / 1100)
@@ -2094,7 +2142,7 @@ def test_vllm_aggregated_backend_keeps_external_hits():
             },
         }
     }
-    _, nested, _ = compute_server_metrics(metrics, framework="dynamo-vllm", records=[])
+    nested, _ = compute_server_metrics(metrics, framework="dynamo-vllm", records=[])
     assert nested["cache"]["gpu_cache_hit_rate"] == pytest.approx(0.7)
     assert nested["cache"]["external_cache_hit_rate"] == pytest.approx(0.2)
     assert nested["cache"]["overall_cache_hit_rate"] == pytest.approx(0.9)
@@ -2109,7 +2157,7 @@ def test_vllm_unmatched_srt_endpoints_warn():
             },
         }
     }
-    _, _, warnings = compute_server_metrics(
+    _, warnings = compute_server_metrics(
         raw, framework="llmd-vllm", records=[], endpoint_roles={"10.0.0.1:8000": "prefill"}
     )
     assert any("match no scraped endpoint_url" in w for w in warnings)
@@ -2145,7 +2193,7 @@ def test_vllm_unlabelled_disagg_uses_srt_endpoint_roles():
     roles = endpoint_roles_from_env(
         {"SRT_PREFILL_ENDPOINTS": "10.0.0.1:8000", "SRT_DECODE_ENDPOINTS": "10.0.0.2:8000"}
     )
-    _, nested, _ = compute_server_metrics(
+    nested, _ = compute_server_metrics(
         raw, framework="llmd-vllm", records=[], endpoint_roles=roles
     )
     assert json.dumps(raw, sort_keys=True) == before
@@ -2177,7 +2225,7 @@ def test_dynamo_overall_cache_hit_rate_falls_back_to_frontend_then_router(
             "type": "gauge", "series": [{"stats": {"avg": router_shared}}],
         }
 
-    _, nested, _ = compute_server_metrics(
+    nested, _ = compute_server_metrics(
         {"metrics": metrics}, framework="dynamo-vllm", records=[],
     )
 
@@ -2541,6 +2589,38 @@ def test_qps_windows_exclude_right_boundary_and_preserve_duplicates(offsets, exp
         assert flat["p95_qps"] == pytest.approx(expected_p95)
 
 
+@given(st.lists(st.integers(0, 80), min_size=2, max_size=30))
+def test_qps_counts_every_completion_in_its_half_open_one_second_window(eighths):
+    # Completions on a 125 ms grid, so every window edge is exact in binary.
+    records = [
+        {"metadata": {"request_end_ns": 1_000_000_000 + eighth * 125_000_000}} for eighth in eighths
+    ]
+    ends = sorted(1 + eighth / 8 for eighth in eighths)
+    flat, nested = compute_qps_stats(records)
+    if ends[-1] == ends[0]:
+        assert (flat, nested) == ({}, {})
+        return
+    counts = []
+    while ends[0] + len(counts) + 1 <= ends[-1]:
+        start = ends[0] + len(counts)
+        counts.append(sum(start <= end < start + 1 for end in ends))
+    assert nested["samples"] == len(counts)
+    if counts:
+        assert flat == stats_for("qps", [float(count) for count in counts])
+    else:
+        assert flat == {"mean_qps": len(ends) / (ends[-1] - ends[0])}
+
+
+@given(st.text(), st.text(" \t\r\n", max_size=4), st.booleans())
+def test_error_category_ignores_surrounding_blank_space(message, blank, wrapped):
+    error = {"message": blank + message + blank} if wrapped else blank + message + blank
+    category = _error_category(error)
+    assert category == _error_category(message)
+    assert 0 < len(category) <= 120
+    if not message.strip():
+        assert category == "unknown"
+
+
 @pytest.mark.parametrize("invalid_turn", [-1, -3, 2])
 def test_expected_output_tokens_ignore_out_of_range_trace_turns(invalid_turn):
     records = [{"metadata": {"conversation_id": "root", "turn_index": index}}
@@ -2550,3 +2630,45 @@ def test_expected_output_tokens_ignore_out_of_range_trace_turns(invalid_turn):
     _, metrics = compute_request_metrics(records, traces=traces)
     assert metrics["tokens"]["output_expected"]["mean"] == 20
     assert metrics["tokens"]["output_expected"]["std"] == 9
+
+
+TOKEN_COUNT = st.integers(0, 10**6).map(float)
+
+
+@st.composite
+def disaggregated_trtllm_counters(draw):
+    prefill = draw(st.lists(st.tuples(TOKEN_COUNT, TOKEN_COUNT), min_size=1, max_size=3))
+    prefill = [(cached, cached + extra + 1) for cached, extra in prefill]
+    decode = draw(st.lists(st.tuples(TOKEN_COUNT, TOKEN_COUNT), min_size=1, max_size=3))
+    roles = {f"ctx{i}": "prefill" for i in range(len(prefill))}
+    roles |= {f"gen{i}": draw(st.sampled_from(["decode", "backend"])) for i in range(len(decode))}
+    suffix = draw(st.sampled_from(["", "_total"]))
+    counts = dict(zip(roles, prefill + decode, strict=True))
+    metrics = {
+        f"trtllm_prompt_tokens{suffix}": _trtllm_series(
+            "counter", "total", {url: queried for url, (_, queried) in counts.items()}
+        ),
+        f"trtllm_prompt_cached_tokens{suffix}": _trtllm_series(
+            "counter", "total", {url: cached for url, (cached, _) in counts.items()}
+        ),
+        "trtllm_kv_cache_hit_rate": _trtllm_series(
+            "gauge", "avg", {url: draw(st.floats(0, 1)) for url in roles}
+        ),
+        **_trtllm_roles(roles),
+    }
+    hits = sum(cached for cached, _ in prefill)
+    queries = sum(queried for _, queried in prefill)
+    return metrics, hits, queries
+
+
+@given(disaggregated_trtllm_counters())
+def test_trtllm_disaggregated_hit_rate_counts_only_prefill_window_counters(case):
+    metrics, hits, queries = case
+    nested, _ = compute_server_metrics(
+        {"metrics": metrics}, framework="dynamo-trt", records=[]
+    )
+    assert nested["cache"]["gpu_cache_hit_rate"] == pytest.approx(hits / queries)
+    assert nested["cache"]["overall_cache_hit_rate"] == nested["cache"]["gpu_cache_hit_rate"]
+    assert (nested["cache"]["prefix_cache_hits"], nested["cache"]["prefix_cache_queries"]) == (
+        hits, queries,
+    )

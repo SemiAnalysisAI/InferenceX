@@ -285,6 +285,8 @@ base:
       AIPERF_USE_DYNAMO_CONV_AWARE_ROUTING: '0'
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'vllm:'
       AIPERF_SERVER_METRICS_COLLECTION_INTERVAL: '1.0'
+      # Mooncake stores (GB read as GiB): 1376 GiB on the prefill node, 1392 + 1392 GiB on the decode node.
+      KV_OFFLOAD_DRAM_SIZE: '4160GiB'
   srun_options:
     container-remap-root: ''
 
@@ -361,5 +363,9 @@ override_2p1d_dep4_dep8_c384: &override_2p1d_dep4_dep8_c384
       args:
         max-num-seqs: 16
         max-cudagraph-capture-size: 128
+  benchmark:
+    env:
+      # Mooncake stores (GB read as GiB): 1376 + 1376 GiB on the prefill node, 1392 + 1392 GiB on the decode node.
+      KV_OFFLOAD_DRAM_SIZE: '5536GiB'
 
 override_2p1d_dep4_dep8_c384_eval: *override_2p1d_dep4_dep8_c384

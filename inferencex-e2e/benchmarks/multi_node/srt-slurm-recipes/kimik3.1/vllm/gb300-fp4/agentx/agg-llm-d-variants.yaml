@@ -204,6 +204,7 @@ base:
       node: head
     env:
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: "vllm:"
+      KV_OFFLOAD_DRAM_SIZE: "2560GiB"  # 16 ranks x 160 GiB
       AIPERF_HTTP_X_SESSION_ID_FROM_CORRELATION_ID: "true"
 
 override_agg16_c1:
