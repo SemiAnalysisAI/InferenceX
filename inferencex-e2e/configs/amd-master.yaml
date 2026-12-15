@@ -1124,8 +1124,8 @@ ergo-fp4-mi355x-vllm-agentic-dspark:
       - { gpus-per-worker: 8, tp: 8, ep: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [64], srt-recipe: 'agentic.yaml:override_tp8_c64' }
 
 ergo-fp4-mi355x-vllm-agentic-dspark-amd-kernels:
-  # TODO: image TBD (vLLM #74450 + #74493 + amd-kernels #48)
-  image: vllm/vllm-openai-rocm:TBD-ergo-amd-kernels
+  # vLLM nightly 44d15cc + vllm-project/vllm#71245, #74450, #74493 + Inferact/amd-kernels v20261215.01+4e5d7fd
+  image: rocm/vllm-dev:ergo-amd-stack-20261215@sha256:2e8a615934d4f7bcdab8f24de7ca0e28c955b56fcc7db1c2ef4e411fc6018895
   model: Amazon-FMR/Ergo
   model-prefix: ergo
   runner: cluster:mi355x-amds
