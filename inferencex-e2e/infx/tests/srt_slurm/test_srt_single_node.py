@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pytest
 import yaml
+from hypothesis import HealthCheck, given, settings
+from hypothesis import strategies as st
 
 from infx.srt_slurm import single_node
 from infx.srt_slurm.single_node import (
@@ -142,6 +144,7 @@ def test_agentx_fragments_are_composed_and_bound_to_the_point(point):
         select_recipe(f"{path}:base", agentic)
 
 
+@pytest.mark.repo_data
 def test_the_agentx_clients_result_dir_opens_its_power_window_in_srt_slurms_log_mount(
     point, tmp_path, monkeypatch
 ):
@@ -190,6 +193,14 @@ def test_a_variant_missing_a_required_field_is_reported_not_raised(point):
     assert select_recipe(str(path), env)[0] == f"{path}:override_good"
     with pytest.raises(ValueError, match="override_broken: .*'tensor-parallel-size'"):
         select_recipe(f"{path}:override_broken", env)
+
+
+@pytest.mark.parametrize("engine", [["sglang"], {"type": ["sglang"]}])
+def test_a_variant_naming_an_engine_that_is_not_a_string_is_reported_as_unsupported(point, engine):
+    path, recipe, env = point
+    path.write_text(yaml.safe_dump({"base": {**recipe, "engine": engine}}))
+    with pytest.raises(ValueError, match=r"base: Unsupported single-node SRT engine: \['sglang'\]$"):
+        select_recipe(f"{path}:base", env)
 
 
 def test_prepare_refuses_an_arguments_file_named_like_the_bound_recipe(
@@ -466,6 +477,26 @@ def test_submission_manifest(tmp_path, record, expected):
             submission_fields(path)
     else:
         assert submission_fields(path) == expected
+
+
+JSON = st.recursive(
+    st.none() | st.booleans() | st.integers() | st.floats(allow_nan=False) | st.text(max_size=8),
+    lambda inner: st.lists(inner, max_size=3) | st.dictionaries(st.text(max_size=4), inner, max_size=3),
+    max_leaves=6,
+)
+
+
+@settings(max_examples=30, suppress_health_check=[HealthCheck.function_scoped_fixture])
+@given(
+    records=st.lists(JSON, min_size=1, max_size=3).filter(
+        lambda records: not all(isinstance(record, dict) for record in records)
+    )
+)
+def test_a_manifest_with_any_record_that_is_not_a_json_object_is_rejected(tmp_path, records):
+    path = write_records(tmp_path, records)
+
+    with pytest.raises(ValueError, match="not JSON object records"):
+        submission_fields(path)
 
 
 ACCEPTED = {"schema_version": 1, "status": "accepted", "submission_index": 1, "slurm_job_id": "42",

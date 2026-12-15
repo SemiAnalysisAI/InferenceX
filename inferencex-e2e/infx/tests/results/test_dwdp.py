@@ -5,13 +5,11 @@ from pydantic import ValidationError
 
 from infx.bench.eval.meta import build
 from infx.launch.drivers.srt.submit import eval_args
-from infx.matrix.generate import (
-    filter_exp_names,
-    multinode_agentic_exp_name,
-)
+from infx.matrix.generate import filter_exp_names
+from infx.matrix.rows import multinode_agentic_exp_name
 from infx.matrix.validation import WorkerConfig
 from infx.results.agentic import _gpu_shape
-from infx.results.artifacts import agentic_key, benchmark_key
+from infx.results.artifacts import agentic_key
 from infx.results.eval_artifacts import eval_key
 from infx.results.topology import Parallelism, validate_parallelism
 
@@ -108,7 +106,7 @@ def test_agentic_names_select_dwdp_variants_without_ambiguity():
     assert filter_exp_names(entries, [name(8)]) == [entries[2]]
 
 
-@pytest.mark.parametrize("key", [benchmark_key, agentic_key, eval_key])
+@pytest.mark.parametrize("key", [agentic_key, eval_key])
 def test_artifact_identity_separates_dwdp(key):
     base = {"is_multinode": True, "prefill_tp": 1, "prefill_ep": 1}
     assert key(base) == key({**base, "prefill_dwdp_size": 1})

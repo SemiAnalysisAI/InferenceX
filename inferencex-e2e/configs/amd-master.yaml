@@ -726,17 +726,17 @@ dsv41flash-fp4-mi325x-vllm-agentic-dspark:
 
 # GLM-5.2 FP4 agentic-coding benchmark on MI355X via SGLang with MTP speculative
 # decoding. Four arms:
-# (1) TP4/EP1 on the sgl-amd-mono monokernel with MTP3 and HiCache KV offloading to
-#     DRAM and a prefill hold (PDI) at concurrency [4, 8, 10, 12]; the monokernel holds
+# (1) TP4/EP1 on the sgl-amd-mono monokernel with MTP3, HiCache KV offloading to
+#     DRAM and a prefill hold at concurrency [4, 8, 10, 12]; the monokernel holds
 #     every expert on each rank.
-# (2) TP4/EP4 with HiCache at concurrency [14, 16], where most verify steps exceed the
-#     monokernel's 12 rows.
-# (3) TP4/EP4 with DCP4 and HiCache at concurrency [16, 24, 32, 40, 48]; striping the
-#     latent KV across the four ranks shrinks the on-device working set, and
-#     sgl-project/sglang#45205 lets a 256 GB/rank host tier sit under it. Concurrency 16
-#     runs on arm (2) as well, so the sweep measures the two arms against each other.
-# (4) TP8/EP1 on the monokernel with MTP3 and no KV offloading, concurrency [1, 2, 4];
-#     GPU-resident KV keeps latency independent of DRAM bandwidth.
+# (2) TP4/EP4 with HiCache at concurrency [14, 16], where most verify steps exceed
+#     the monokernel's 12 rows. Concurrency 16 also runs on arm (3), so the sweep
+#     measures the dense point and the DCP4 point against each other.
+# (3) TP4/EP4 with DCP4 on HiCache at concurrency [16, 24, 32, 40, 48]; striping
+#     the latent KV across the four ranks keeps the device pool ahead of the
+#     working set, and the 256 GB/rank host tier carries the rest.
+# (4) TP8/EP1 on the monokernel with MTP3 and no KV offloading, concurrency
+#     [1, 2, 4]; GPU-resident KV keeps latency independent of DRAM bandwidth.
 # SA selects the Pareto-optimal arm per concurrency point.
 glm5.2-fp4-mi355x-sglang-agentic-mtp:
   # Its sgl-amd-mono serves the MXFP4 checkpoint (#126, #123, #110) and takes verify steps
@@ -1400,7 +1400,7 @@ musespark-fp4-mi355x-tokenspeed-agentic-dflash:
       - { gpus-per-worker: 4, tp: 4, ep: 4, kv-offloading: dram, kv-offload-backend: { name: kvstore }, spec-decoding: draft_model, conc-list: [28, 36, 40], srt-recipe: agentic.yaml }
 
 kimik3.1-fp4-mi355x-sglang-agentic-dflash:
-  image: lmsysorg/sglang:dev-kimi-k31-pro-mi35x@sha256:5901db1401ad7b8bc62ac67175f6f013b1b868e2a2dab063ee8848e7290fa9a7
+  image: lmsysorg/sglang-staging:k31-agentx-rocm10-mi35x-4e37a95@sha256:37739e2a213a7aab5c72696b8b0bfeed059fc407ae27a59047deaa8933cf772a
   model: moonshotai/Kimi-K3.1-Pro
   model-prefix: kimik3.1
   runner: cluster:mi355x-amds
@@ -1412,7 +1412,7 @@ kimik3.1-fp4-mi355x-sglang-agentic-dflash:
     agentic-coding:
     - search-space:
       - { gpus-per-worker: 8, tp: 8, ep: 1, kv-offloading: none, spec-decoding: draft_model, conc-list: [1, 4], srt-recipe: agentic.yaml }
-      - { gpus-per-worker: 8, tp: 8, ep: 1, dcp-size: 8, kv-offloading: dram, kv-offload-backend: { name: hicache }, spec-decoding: draft_model, conc-list: [8, 16, 24, 32, 48, 56], srt-recipe: agentic.yaml }
+      - { gpus-per-worker: 8, tp: 8, ep: 1, dcp-size: 8, kv-offloading: dram, kv-offload-backend: { name: hicache }, spec-decoding: draft_model, conc-list: [16, 32, 48, 72, 88, 96], srt-recipe: agentic.yaml }
 
 kimik3.1-fp4-mi355x-sglang-agentic-dflash-disagg:
   image: lmsysorg/sglang:dev-kimi-k31-pro-mi35x@sha256:5901db1401ad7b8bc62ac67175f6f013b1b868e2a2dab063ee8848e7290fa9a7

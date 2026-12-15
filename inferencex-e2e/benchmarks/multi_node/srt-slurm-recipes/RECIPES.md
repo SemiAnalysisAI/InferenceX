@@ -83,6 +83,26 @@ is a boolean, not a count, so these checks do not encode every possible engine
 topology. They prevent running and labeling a benchmark with inconsistent
 recipe and master settings; the recipe still owns the native configuration.
 
+## Multi-node label validation
+
+Results are filed under the master row's labels, so a label the recipe contradicts
+mislabels every point it measures. Loading the master configs compares each multi-node
+search-space entry with every recipe variant its `srt-recipe` selects
+([`labels.py`](../../../infx/srt_slurm/labels.py)). A value is compared only where the
+recipe states it. An argument left to the engine default is never compared.
+
+| Master field | SGLang | TensorRT-LLM | vLLM |
+|---|---|---|---|
+| worker `tp` | `tensor-parallel-size` or `tp-size` | `tensor_parallel_size` | `tensor-parallel-size * data-parallel-size` |
+| worker `ep` | `expert-parallel-size` or `ep-size` | `moe_expert_parallel_size` | not compared |
+| worker `dp-attn` | `enable-dp-attention` | `enable_attention_dp` | `data-parallel-size > 1` |
+| `kv-p2p-transfer`, prefill and decode roles | `disaggregation-transfer-backend` | not compared | the transport of a `NixlConnector`, `NixlPushConnector`, `MooncakeConnector`, `MoRIIOConnector` or `P2pNcclConnector` in `kv-transfer-config` |
+| AgentX `kv-offloading: none` | refused with `enable-hierarchical-cache: true` | refused with a positive `kv_cache_config.host_cache_size` | refused with an `OffloadingConnector`, `SimpleCPUOffloadConnector`, `MooncakeStoreConnector` or `UMBPStoreConnector` in `kv-transfer-config` |
+
+vLLM's EP flag is a switch, not a size, and SGLang's `attn-dp-size` does not say whether
+the row uses DP attention, so neither is compared. Other engines and KV connectors are
+not compared.
+
 ## Recipe fragments
 
 Active recipes, fixed-sequence and AgentX, single- and multi-node, are fragments: native srt-slurm YAML holding only recipe-specific settings. At launch the fragment is composed and bound:

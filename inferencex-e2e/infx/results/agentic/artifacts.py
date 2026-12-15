@@ -11,14 +11,16 @@ from typing import Any
 _AFTER_ID_KEY = re.compile(r'[ \t\r\n]*(:[ \t\r\n]*(?:"([^"]*)")?)?')
 
 
-def resolve_artifact_dir(result_dir: Path) -> Path:
-    """Find the dir containing aiperf's profile_export* files."""
-    base = result_dir / "aiperf_artifacts"
-    if (base / "profile_export.jsonl").is_file():
+def find_artifact_dir(base: Path, filename: str) -> Path:
+    """Return ``base`` or its first child dir by name holding ``filename``, else ``base``.
+
+    aiperf writes its exports directly into ``base`` or into one directory per run.
+    """
+    if (base / filename).is_file():
         return base
     if base.is_dir():
         for child in sorted(base.iterdir()):
-            if child.is_dir() and (child / "profile_export.jsonl").is_file():
+            if child.is_dir() and (child / filename).is_file():
                 return child
     return base
 
