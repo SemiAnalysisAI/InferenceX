@@ -3,7 +3,24 @@ import socket
 import pytest
 
 from infx.bench.env import BenchError
-from infx.bench.dsv41_al import available_port, measure_al, read_counters
+from infx.bench.dsv41_al import available_port, measure_al, read_counters, verify_kv
+
+
+def test_kv_requires_runtime_format_not_auto(tmp_path):
+    log = tmp_path / "server_dspark5.log"
+    log.write_text("kv_cache_dtype=auto\nUsing DeepSeek's nvfp4_ds_mla KV cache format.\n")
+    verify_kv(log)
+
+
+@pytest.mark.parametrize("formats", [[], ["fp8"], ["bfloat16"], ["nvfp4_ds_mla", "fp8"]])
+def test_reject_unverified_or_mismatched_kv(tmp_path, formats):
+    log = tmp_path / "server_dspark1.log"
+    log.write_text(
+        "kv_cache_dtype=auto\n"
+        + "".join(f"Using DeepSeek's {fmt} KV cache format.\n" for fmt in formats)
+    )
+    with pytest.raises(BenchError, match="Expected 1017 KV format"):
+        verify_kv(log)
 
 
 def test_acceptance_uses_counter_deltas_across_workers():

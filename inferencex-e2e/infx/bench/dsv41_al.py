@@ -15,6 +15,22 @@ from pathlib import Path
 from infx.bench import env, server, speedbench
 
 COUNTERS = ("vllm:spec_decode_num_accepted_tokens_total", "vllm:spec_decode_num_drafts_total")
+BASELINE_KV = "nvfp4_ds_mla"
+
+
+def verify_kv(log: Path) -> None:
+    """Match the effective KV format reported at all eight widths in run 39037801564."""
+    formats = set(
+        re.findall(
+            r"Using DeepSeek's (\S+) KV cache format",
+            log.read_text(errors="replace"),
+        )
+    )
+    if formats != {BASELINE_KV}:
+        raise env.BenchError(
+            f"Expected 1017 KV format {BASELINE_KV} in {log.name}; "
+            f"observed {sorted(formats) or 'no format marker'}"
+        )
 
 
 def read_counters(text: str) -> tuple[float, float]:
@@ -185,6 +201,7 @@ def collect(settings: dict[str, str], results: Path, dataset: Path) -> None:
             )
             try:
                 server.wait_ready(f"http://127.0.0.1:{port}/health", pid=process.pid, log=log)
+                verify_kv(log)
                 for mode in modes:
                     cell = f"{mode}_mtp{length}"
                     kwargs = (
@@ -215,6 +232,7 @@ def collect(settings: dict[str, str], results: Path, dataset: Path) -> None:
                 stop_server(process)
     lines = [
         f"# revision: {settings['MODEL_REVISION']}",
+        f"# KV cache format verified from server logs: {BASELINE_KV}",
         f"# model: {model} | image: {settings['IMAGE']} | TP: {settings['TP']}",
         f"# coding | temperature: 1.0 | output_len: {settings['SPEEDBENCH_OUTPUT_LEN']}",
         f"# thinking_on: {settings['CHAT_TEMPLATE_KWARGS_ON']}",
