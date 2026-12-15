@@ -153,6 +153,32 @@ The other paths keep phases 1 and 3 and change the middle of phase 2:
 | `srt-batch` | The launcher submits a wrapper that reruns the same command inside the allocation with `INFX_BATCH_REENTRY=1`. The inner run follows the diagram and the outer one merges its `job_event.json`. |
 | `srt-video` | Same shape as `srt-single` with a services-only recipe. The exit cleanup is `finish_video`. |
 
+## AgentX artifacts
+
+Deploy the InferenceX-app ingest reader before enabling the producer contract below.
+The app derives server token counts, cache statistics and KV capacity from the raw
+artifacts. Match all three uploads by `RESULT_FILENAME` within the same run attempt:
+
+| Artifact | Contents |
+|---|---|
+| `bmk_agentic_<RESULT_FILENAME>` | One JSON row per concurrency with client metrics, request accounting, topology, power audit and `server_metrics_metadata`. |
+| `agentic_<RESULT_FILENAME>` | AIPerf exports under `aiperf_artifacts/`, prefixed by `conc_<N>/` on multinode runs. Includes `profile_export.jsonl`, `profile_export_aiperf.json` and any `server_metrics_export.*` files (JSON, CSV or JSONL). |
+| `server_logs_<RESULT_FILENAME>` or `multinode_server_logs_<RESULT_FILENAME>` | Worker logs in `srt-single-node-logs.tar.gz` or `multinode_server_logs.tar.gz`. |
+
+Version 1 rows carry `server_metrics_metadata.version = 1` and a possibly empty
+`server_metrics_metadata.endpoint_roles` map from `host:port` to `prefill`, `decode`
+or `router`. Use it for series without role labels. A redacted address cannot
+identify a worker uniquely. The producer omits `server_metrics`, `kv_cache_pool_tokens`
+and server parser warnings. For client counts use `num_requests_successful`,
+`request_metrics.tokens.input.total` and `request_metrics.tokens.output_actual.total`.
+These exclude warmup and failed requests.
+
+The power audit uses per-request cached token counts when available. Without those
+counts, version 1 rows weight each request by input plus output tokens
+(`active_token_weight_source = total_tokens`). Older aggregates can supply a trusted
+server cache share (`uniform_share`). The weighting affects the median and P90 joules
+per query, not the measured GPU energy or request count.
+
 ## Where things live
 
 Paths are relative to [`infx/launch`](../infx/launch).

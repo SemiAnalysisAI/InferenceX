@@ -12,35 +12,21 @@ from infx.results.metadata import speculation_fields
 from infx.results.topology import Parallelism, validate_parallelism
 
 from .request_metrics import compute_request_metrics
-from .server_metrics import compute_server_metrics, endpoint_roles_from_env
-
-# Eviction under load costs up to ~0.2 on healthy runs; a wider gap points at the metric.
-SERVER_HIT_RATE_WARN_GAP = 0.25
 
 
-def _server_hit_rate_warnings(
-    disagg: bool, server_nested: dict[str, Any], request_nested: dict[str, Any]
-) -> list[str]:
-    """Return warnings for a server KV hit rate that cannot be trusted as a prefill hit rate."""
-    warnings: list[str] = []
-    roles = {source.get("role") for source in server_nested.get("sources") or []}
-    if disagg and roles and "prefill" not in roles:
-        warnings.append(
-            "Disaggregated run, but no server metrics endpoint is labelled prefill; "
-            "the server KV cache hit rate counts every endpoint"
-        )
-    server_hit_rate = server_nested["cache"].get("gpu_cache_hit_rate")
-    theoretical_hit_rate = request_nested["cache"].get("theoretical_cache_hit_rate")
-    if (
-        server_hit_rate is not None
-        and theoretical_hit_rate is not None
-        and server_hit_rate < theoretical_hit_rate - SERVER_HIT_RATE_WARN_GAP
-    ):
-        warnings.append(
-            f"Server KV cache hit rate {server_hit_rate:.1%} is more than "
-            f"{SERVER_HIT_RATE_WARN_GAP:.0%} below the theoretical {theoretical_hit_rate:.1%}"
-        )
-    return warnings
+def _endpoint_roles(env: Mapping[str, str], *, has_router: bool) -> dict[str, str]:
+    """Keep the SRT worker roles for scrapes without per-series role labels."""
+    roles: dict[str, str] = {}
+    for var, role in (("SRT_PREFILL_ENDPOINTS", "prefill"), ("SRT_DECODE_ENDPOINTS", "decode")):
+        for endpoint in env.get(var, "").split(","):
+            if endpoint.strip():
+                roles[endpoint.strip()] = role
+    host, port = env.get("SRT_FRONTEND_HOST"), env.get("SRT_FRONTEND_PORT")
+    if has_router and host and port:
+        frontend = f"{host}:{port}"
+        if frontend not in env.get("SRT_AGG_ENDPOINTS", "").split(","):
+            roles.setdefault(frontend, "router")
+    return roles
 
 
 def _env_int(env: Mapping[str, str], name: str, default: int = 0) -> int:
@@ -193,25 +179,21 @@ def _role_parallelism(env: Mapping[str, str], role: str, *, with_dwdp: bool) -> 
 def build_result(
     records: list[dict[str, Any]],
     aggregate: dict[str, Any],
-    server_metrics: dict[str, Any],
     env: Mapping[str, str],
     *,
     request_accounting: dict[str, Any] | None = None,
     traces: Iterable[dict[str, Any]] = (),
-    server_logs: Iterable[str | None] = (),
 ) -> dict[str, Any]:
     """Build an unrounded AgentX aggregate from explicit inputs.
 
     Does not read process environment or open files. Inputs are not mutated;
     dataset and request-accounting mappings remain shared with the result.
-    Optional traces and logs are consumed once, only when needed. Traces must
-    belong to the aggregate's dataset; each log item is one decoded file head.
+    Optional traces are consumed once and must belong to the aggregate's dataset.
     Preserve CLI validation order and errors, including SystemExit for invalid
     required metadata. The caller owns serialization and output rounding.
     """
     kv_offloading, kv_offload_backend = _validate_kv_offload_env(env)
     multinode_fields, num_gpus, tp, ep, dp_attention = _gpu_shape(env)
-    framework = env.get("FRAMEWORK", "")
     request_accounting = request_accounting or {
         "records_total": len(records),
         "records_profiled": len(records),
@@ -228,7 +210,7 @@ def build_result(
         "recipe_fingerprint": env.get("RECIPE_FINGERPRINT", ""),
         "model": env.get("MODEL", ""),
         "infmax_model_prefix": env.get("MODEL_PREFIX", ""),
-        "framework": framework,
+        "framework": env.get("FRAMEWORK", ""),
         "precision": env.get("PRECISION", ""),
         "spec_decoding": env.get("SPEC_DECODING", "none"),
         "disagg": _env_bool(env, "DISAGG"),
@@ -260,6 +242,10 @@ def build_result(
     router = _optional_component_metadata(env, "ROUTER_METADATA")
     if router is not None:
         agg["router"] = router
+    agg["server_metrics_metadata"] = {
+        "version": 1,
+        "endpoint_roles": _endpoint_roles(env, has_router=router is not None),
+    }
 
     kv_p2p_transfer = env.get("KV_P2P_TRANSFER")
     if kv_p2p_transfer:
@@ -272,15 +258,6 @@ def build_result(
             agg["dataset"] = dataset
 
     request_flat, request_nested = compute_request_metrics(records, aggregate, traces=traces)
-    server_nested, warnings = compute_server_metrics(
-        server_metrics,
-        framework=framework,
-        records=records,
-        server_logs=server_logs,
-        endpoint_roles=endpoint_roles_from_env(env),
-    )
-
-    warnings.extend(_server_hit_rate_warnings(agg["disagg"], server_nested, request_nested))
 
     if "total_tput_tps" in request_flat and num_gpus > 0:
         request_nested["throughput"]["per_gpu"] = {
@@ -290,8 +267,4 @@ def build_result(
         }
 
     agg["request_metrics"] = request_nested
-    agg["server_metrics"] = server_nested
-    agg["kv_cache_pool_tokens"] = server_nested["kv_cache"]["gpu_total_tokens"]
-    if warnings:
-        agg["warnings"] = warnings
     return agg
