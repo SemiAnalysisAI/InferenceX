@@ -12,12 +12,17 @@ from infx.results.agentic.common import (
     counter_int,
     gauge_stat,
     label_value,
+    metric_series,
     normalize_fraction,
     rate,
     sum_by_label,
     sum_server_log_capacities,
     sum_stat,
 )
+
+# SGLang names a disaggregated worker's role in engine_type, Dynamo in dynamo_component, and
+# server_metrics.label_endpoint_roles in component for scrapes without either (llm-d).
+_ROLE_LABELS = ("engine_type", "dynamo_component", "component")
 
 _TP_RANK_RE = re.compile(r"\bTP\d+\b")
 _DP_RANK_RE = re.compile(r"\bDP(?P<dp>\d+)\b")
@@ -30,17 +35,29 @@ _DP_SIZE_RES = tuple(
 
 def populate(metrics: dict[str, dict[str, Any]], nested: dict[str, Any]) -> None:
     """Fill token totals, cache hit rates by source and GPU/host KV usage from SGLang ``metrics``."""
-    prompt_total = sum_stat(metrics, "sglang:prompt_tokens")
-    cached_by_source = sum_by_label(metrics, "sglang:cached_tokens", "cache_source")
+    # A disaggregated decode worker counts each prompt again, as cached, for the KV it
+    # receives, so prompt and prefix-cache counters come from prefill workers when any exist.
+    scope = (
+        _serves_prefill
+        if any(_serves_prefill(series) for series in metric_series(metrics, "sglang:prompt_tokens"))
+        else None
+    )
+    prompt_total = sum_stat(metrics, "sglang:prompt_tokens", series_filter=scope)
+    cached_by_source = sum_by_label(
+        metrics, "sglang:cached_tokens", "cache_source", series_filter=scope
+    )
     device_hits = cached_by_source.get("device")
     host_hits = cached_by_source.get("host")
+    host_used = gauge_stat(metrics, "sglang:hicache_host_used_tokens")
+    host_total = gauge_stat(metrics, "sglang:hicache_host_total_tokens")
+    # SGLang exports the host cache_source series only after the first host hit.
+    if host_hits is None and cached_by_source and host_total:
+        host_hits = 0.0
     total_cached = sum(cached_by_source.values()) if cached_by_source else None
     host_rate = rate(host_hits, prompt_total)
     overall_rate = rate(total_cached, prompt_total)
     if overall_rate is None:
         overall_rate = average_rate(metrics, "sglang:cache_hit_rate")
-    host_used = gauge_stat(metrics, "sglang:hicache_host_used_tokens")
-    host_total = gauge_stat(metrics, "sglang:hicache_host_total_tokens")
 
     nested["cache"].update(
         {
@@ -76,12 +93,20 @@ def populate(metrics: dict[str, dict[str, Any]], nested: dict[str, Any]) -> None
                 "computed": sum_stat(
                     metrics,
                     "sglang:realtime_tokens",
-                    series_filter=lambda series: label_value(series, "mode") == "prefill_compute",
+                    series_filter=lambda series: (
+                        label_value(series, "mode") == "prefill_compute"
+                        and (scope is None or scope(series))
+                    ),
                 ),
                 "raw": cached_by_source,
             },
         }
     )
+
+
+def _serves_prefill(series: dict[str, Any]) -> bool:
+    """Return whether ``series`` was scraped from a disaggregated prefill worker."""
+    return any(label_value(series, label) == "prefill" for label in _ROLE_LABELS)
 
 
 def gpu_kv_capacity_tokens(
