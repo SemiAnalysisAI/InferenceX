@@ -180,6 +180,8 @@ class ElasticBufferContract(unittest.TestCase):
         self.assertFalse({"num_sms", "num_qps"} & set(combined))
         # Realized: 64 SMs; hybrid EP16 wants 64 x 16 + 1 QPs and gets the 33 allocated.
         details = backend.implementation_details()
+        self.assertIs(dispatched["do_handle_copy"], True)
+        self.assertIs(details["do_handle_copy"], dispatched["do_handle_copy"])
         self.assertEqual(
             (details["num_sms"], details["num_qps"], details["num_allocated_qps"]), (64, 33, 33))
 
@@ -452,6 +454,7 @@ class DeepEPV26Contract(unittest.TestCase):
         backend._normal_dispatch(_problem(8))
         dispatch = backend.buffer.dispatches[-1]
         self.assertIs(dispatch["do_handle_copy"], False)  # V2.5+ asserts it off
+        self.assertIs(backend.implementation_details()["do_handle_copy"], dispatch["do_handle_copy"])
         self.assertIs(dispatch["do_cpu_sync"], False)
 
     def test_v26_requires_its_source(self):
