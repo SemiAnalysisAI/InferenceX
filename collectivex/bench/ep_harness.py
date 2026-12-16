@@ -452,7 +452,7 @@ class Sweep:
         return run_expert_oracle(
             self.torch, self.routing, self.backend, point.problem, point.global_idx,
             point.global_weights, self.rank, self.experts_per_rank, self.args.scale_up_domain,
-            self.args.seed,
+            self.args.seed, point.snapshot[0],
         )
 
     def _prepare(self, inputs, T):
@@ -460,8 +460,10 @@ class Sweep:
         identical across ranks, then run the expert oracle."""
         torch, args = self.torch, self.args
         problem = self.backend.make_problem(
-            T, inputs.topk_idx.to(self.device), inputs.topk_weights.to(self.device), inputs.activations
+            T, inputs.topk_idx.to(self.device, copy=True),
+            inputs.topk_weights.to(self.device, copy=True), inputs.activations,
         )
+        snapshot = (problem.x.clone(), problem.topk_idx.clone(), problem.topk_weights.clone())
         self.backend.warm(problem, CONDITIONING_ROUNDS_PER_SHAPE)
         torch.cuda.synchronize()
         idx_g, w_g = inputs.global_idx, inputs.global_weights
@@ -473,11 +475,12 @@ class Sweep:
         consistent = _same_tensors_across_ranks(torch, self.dist, self.device, idx_g, w_g)
         point = Point(
             T=T, problem=problem, global_idx=idx_g, global_weights=w_g,
-            snapshot=(problem.x.clone(), problem.topk_idx.clone(), problem.topk_weights.clone()),
+            snapshot=snapshot,
             rstats=rstats, oracle_pre=None, pre_input_unchanged=False,
         )
-        point.oracle_pre = self._oracle(point)
         point.pre_input_unchanged = point.inputs_unchanged(torch)
+        point.oracle_pre = self._oracle(point)
+        point.pre_input_unchanged &= point.inputs_unchanged(torch)
         return point, consistent
 
     def _sample_fresh(self):
@@ -591,6 +594,7 @@ class Sweep:
         """Pass 3: the inputs were never written, and the full oracle still passes."""
         point.input_unchanged = point.pre_input_unchanged and point.inputs_unchanged(self.torch)
         point.oracle_post = self._oracle(point)
+        point.input_unchanged &= point.inputs_unchanged(self.torch)
         assert point.oracle_chain is not None, "chained oracle missing despite a validated budget"
         point.chain_ok = bool(point.oracle_chain["passed"])
         point.graph_ok = point.graph_output_rewritten and (point.graph_output_ok or not self.graph)
