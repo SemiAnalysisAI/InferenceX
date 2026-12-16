@@ -3771,7 +3771,7 @@ glm5.3flash-fp8-h200-sglang-agentic-mtp:
 # RTX PRO 6000 baseline, the first vLLM recipe for GLM-5.3-Flash: eight 96 GB SM120
 # GPUs on PCIe, so TP8 on one node, from vLLM's TP8 serve flags with three MTP tokens.
 glm5.3flash-fp8-rtx6000pro-vllm-agentic-mtp:
-  image: vllm/vllm-openai:v0.35.0@sha256:626d4b152473e627bf5e90e91e4e37a654e9e3701c27926e89acec55a6cc3c56
+  image: vllm/vllm-openai:nightly-5443de9e975463966b139b7d0432f074b3f0cfc2@sha256:dcf6956985060928409ca5a818d8de1a0e40a3c907231ed7ebab1806f15e31e2
   model: zai-org/GLM-5.3-Flash
   model-prefix: glm5.3flash
   runner: cluster:rtx6000pro-cw
@@ -3786,7 +3786,7 @@ glm5.3flash-fp8-rtx6000pro-vllm-agentic-mtp:
 
 # The FP4 arm serves the NVFP4 checkpoint that the GB300 SGLang FP4 row uses.
 glm5.3flash-fp4-rtx6000pro-vllm-agentic-mtp:
-  image: vllm/vllm-openai:v0.35.0@sha256:626d4b152473e627bf5e90e91e4e37a654e9e3701c27926e89acec55a6cc3c56
+  image: vllm/vllm-openai:nightly-5443de9e975463966b139b7d0432f074b3f0cfc2@sha256:dcf6956985060928409ca5a818d8de1a0e40a3c907231ed7ebab1806f15e31e2
   model: nvidia/GLM-5.3-Flash-NVFP4
   model-prefix: glm5.3flash
   runner: cluster:rtx6000pro-cw
