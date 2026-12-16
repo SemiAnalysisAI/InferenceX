@@ -2,9 +2,10 @@ import sys
 from pathlib import Path
 
 import pytest
+from hypothesis import given, settings, strategies as st
 
-from infx.launch.resources import WorkerResources
-from infx.srt_slurm.memory import bind_memory
+from infx.srt_slurm.memory import bind_memory, gpu_share_mib
+from infx.srt_slurm.resources import WorkerResources
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "utils/srt-slurm/src"))
@@ -171,6 +172,25 @@ def test_shadow_engines_cannot_each_duplicate_the_logical_worker_budget():
 def test_fractional_mib_share_cannot_become_unlimited_slurm_memory():
     with pytest.raises(ValueError, match="less than one MiB"):
         bind_memory(recipe({"agg": {}}), 1, 8, {"agg": WorkerResources(1, 1)})
+
+
+@settings(max_examples=40, deadline=None)
+@given(nodes=st.integers(1, 3), workers=st.integers(1, 6), gpus=st.sampled_from([1, 2, 4, 8, 16, 24]))
+def test_a_recipe_binds_only_when_its_nodes_hold_every_requested_worker(nodes, workers, gpus):
+    item = recipe({"agg": {"nodes": nodes}})
+    request = {"agg": WorkerResources(workers, gpus)}
+    if workers * gpus > nodes * 8:
+        with pytest.raises(ValueError, match=f"reserves {nodes} node"):
+            bind_memory(item, 8000, 8, request)
+        return
+    roles = bind_memory(item, 8000, 8, request)["roles"]
+    assert (roles["agg"]["nodes"], roles["agg"]["workers"], roles["agg"]["gpus"]) == (nodes, workers, gpus)
+
+
+def test_a_share_is_at_most_the_whole_node_and_more_gpus_than_it_has_are_refused():
+    assert gpu_share_mib(8001, 8, 8) == 8001
+    with pytest.raises(ValueError, match="exceed the physical node"):
+        gpu_share_mib(8001, 9, 8)
 
 
 def test_shared_host_memory_role_inherits_the_job_allocation():

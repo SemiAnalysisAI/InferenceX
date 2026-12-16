@@ -7,18 +7,32 @@ import struct
 
 import torch
 
+from routing_trace import TRACES, load_rows
+
 _MASK64 = (1 << 64) - 1
 
 SOURCE_ID_BITS = 32
+WEIGHT_FLOOR, WEIGHT_SPAN = 49152, 16384
 SOURCE_ID_COLUMNS = SOURCE_ID_BITS
+ROUTINGS = ("uniform", *TRACES)
 
 
-def build_global_routing(global_tokens: int, experts: int, topk: int, routing: str, seed: int):
-    """Return one byte-stable counter-generated routing window on CPU."""
-    if routing != "uniform":
-        raise ValueError(f"unknown routing {routing!r} (uniform)")
+def load_trace(routing: str, phase: str | None, experts: int, topk: int) -> torch.Tensor:
+    rows = load_rows(routing, phase, experts, topk)
+    return torch.from_numpy(rows.astype("int64"))
+
+
+def build_global_routing(global_tokens: int, experts: int, topk: int, routing: str, seed: int,
+                         phase: str | None = None):
+    """Return one byte-stable routing window on CPU: counter-generated, or a captured trace."""
+    if routing not in ROUTINGS:
+        raise ValueError(f"unknown routing {routing!r} ({', '.join(ROUTINGS)})")
     if global_tokens <= 0 or experts <= 0 or topk <= 0 or topk > experts:
         raise ValueError("global_tokens/experts/topk must be positive and topk <= experts")
+    lightest = WEIGHT_FLOOR / (WEIGHT_FLOOR + (int(topk) - 1) * (WEIGHT_FLOOR + WEIGHT_SPAN - 1))
+    if lightest <= 2 * 2e-2:
+        raise ValueError(f"top-{topk} leaves a gate weight of {lightest:.3f}, too close to the "
+                         "oracle's 0.02 magnitude floor to prove every expert's contribution")
 
     # Keyed BLAKE2b as a deterministic random oracle over the coordinate tuple:
     # stdlib, byte-stable on every runtime, and uniform by construction.
@@ -30,10 +44,14 @@ def build_global_routing(global_tokens: int, experts: int, topk: int, routing: s
             hashlib.blake2b(message, key=key, digest_size=8).digest(), "little"
         )
 
+    # A trace supplies the expert choices; the gate weights stay counter-generated either way,
+    # since the capture records which experts a token went to and not their weights. The window
+    # is the trace's first global_tokens rows, repeated from the start if the trace is shorter.
+    trace = load_trace(routing, phase, int(experts), int(topk)) if routing in TRACES else None
     indices, weights = [], []
     for token in range(int(global_tokens)):
         selected, used = [], set()
-        for slot in range(int(topk)):
+        for slot in range(int(topk) if trace is None else 0):
             attempt = 0
             while True:
                 expert = counter(token, slot, attempt, 0) % int(experts)
@@ -42,7 +60,12 @@ def build_global_routing(global_tokens: int, experts: int, topk: int, routing: s
                     selected.append(expert)
                     break
                 attempt += 1
-        raw = [1 + counter(token, slot, 0, 1) % 65535 for slot in range(int(topk))]
+        if trace is not None:
+            selected = trace[token % trace.shape[0]].tolist()
+        # Gate weights stay within a 4:3 ratio of each other, so every gate (at least 4.7% at
+        # top-16) is above the oracle's 2% magnitude floor. Below the floor a gate's marker
+        # column would be judged absolutely and a dropped expert could pass.
+        raw = [WEIGHT_FLOOR + counter(token, slot, 0, 1) % WEIGHT_SPAN for slot in range(int(topk))]
         denominator = float(sum(raw))
         indices.append(selected)
         weights.append([value / denominator for value in raw])

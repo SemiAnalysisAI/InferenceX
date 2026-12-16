@@ -3,10 +3,10 @@ from __future__ import annotations
 
 import math
 
-# Combine is always BF16 and an FP8 dispatch is modeled exactly (the oracle applies the same
-# quant->dequant round-trip), so one frozen gate covers every precision. The models reproduce each
-# kernel's rounding, leaving only accumulation-order ambiguity: at most topk (8) BF16 stores at one
-# ulp (2^-8) each. A new model must be checked against that budget.
+# The tolerance alone cannot prove every expert arrived: at top-16 one expert is about 6% of a
+# token's output, and less once its scale is small. The marker columns (_markers) carry each
+# expert's gate on its own, so a missing, doubled or substituted copy is a whole-value error
+# there. Gate weights stay within 4:3 (routing.py), which keeps every marker above the floor.
 # Below the magnitude floor the gate is effectively absolute.
 COMBINE_REL_TOL = 8 * 2.0 ** -8
 COMBINE_MAG_FLOOR = 2e-2
@@ -58,6 +58,26 @@ def _expert_coefficients(torch, expert):
     return scale, offset_a, offset_b
 
 
+def _markers(torch, expert, coefficient, ncols):
+    """The last quarter of the columns, as one marker column per expert (modulo their count).
+
+    Returns (first marker column, [rows, markers]): each row's coefficients scattered to their
+    experts' columns. These columns replace the affine transform there, in the combine input and
+    in its expectation alike, so they hold exactly the gates of the experts that contributed.
+    """
+    count = max(1, ncols // 4)
+    # With more experts than marker columns, two experts of one token could share a column.
+    values = torch.zeros((expert.shape[0], count), dtype=torch.float32, device=expert.device)
+    values.scatter_add_(1, expert.clamp(min=0).to(torch.int64) % count, coefficient.to(torch.float32))
+    return ncols - count, values
+
+
+# The leading columns carry the source token's identity as signs (routing.SOURCE_ID_BITS). The
+# combine check keeps them free of the per-expert scale and offsets, so a copy that came from
+# another token flips signs at full gate weight instead of at a scale that can be 1/32.
+SOURCE_COLUMNS = 32
+
+
 def _column_pattern(torch, ncols, device):
     columns = torch.arange(ncols, device=device, dtype=torch.int64)
     return (((columns * 13) % 17) - 8).to(torch.float32) / 8
@@ -95,6 +115,10 @@ class CombineModel:
         offset_b_sum = (coefficient * offset_b).sum(dim=1, keepdim=True)
         pattern = _column_pattern(torch, payload.shape[1], payload.device)
         transformed = payload.float() * scale_sum + offset_a_sum + offset_b_sum * pattern.unsqueeze(0)
+        first, markers = _markers(torch, expert, coefficient, payload.shape[1])
+        transformed[:, first:] = markers
+        transformed[:, :SOURCE_COLUMNS] = (
+            payload[:, :SOURCE_COLUMNS].float() * coefficient.sum(dim=1, keepdim=True))
         return transformed.to(payload.dtype)
 
     def expected(self, torch, problem, experts_per_rank, scale_up_domain):
@@ -123,7 +147,13 @@ class WeightedKernelSum(CombineModel):
                 x.float() * scale[:, slot:slot + 1]
                 + offset_a[:, slot:slot + 1]
                 + offset_b[:, slot:slot + 1] * pattern.unsqueeze(0)
-            ).to(x.dtype).float()
+            )
+            first, markers = _markers(
+                torch, expert_ids[:, slot:slot + 1], valid[:, slot:slot + 1], x.shape[1])
+            transform[:, first:] = markers
+            transform[:, :SOURCE_COLUMNS] = (
+                x[:, :SOURCE_COLUMNS].float() * valid[:, slot:slot + 1].to(torch.float32))
+            transform = transform.to(x.dtype).float()
             expected += (weights[:, slot:slot + 1] * valid[:, slot:slot + 1].to(torch.float32)) * transform
         return expected
 
@@ -150,11 +180,16 @@ class RankSum(CombineModel):
         def rank_message(rank_id):
             # The adapter's narrowing (torch staging the combine input), so always round-to-nearest.
             gate = weights * (destination == rank_id) * valid
-            return (
+            message = (
                 x.float() * (gate * scale).sum(dim=1, keepdim=True)
                 + (gate * offset_a).sum(dim=1, keepdim=True)
                 + (gate * offset_b).sum(dim=1, keepdim=True) * pattern.unsqueeze(0)
-            ).to(x.dtype).float()
+            )
+            first, markers = _markers(torch, expert_ids, gate, x.shape[1])
+            message[:, first:] = markers
+            message[:, :SOURCE_COLUMNS] = (
+                x[:, :SOURCE_COLUMNS].float() * gate.sum(dim=1, keepdim=True))
+            return message.to(x.dtype).float()
 
         present = sorted(destination[valid].unique().tolist())
         return self.reduce(torch, x, destination, valid, present, rank_message, scale_up_domain)

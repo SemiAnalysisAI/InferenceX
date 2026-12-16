@@ -127,6 +127,7 @@ The below list describes what each field is:
       - (Optional) `pcp-size`: Prefill context-parallel size. Default is 1. These are engine parallelism settings; resource allocation comes from `gpus-per-worker`. DCP does not add GPUs.
       - For single-node entries, set `pp`, `dcp-size`, and `pcp-size` directly in the search-space entry.
       - For multinode entries, set them independently inside each `prefill` and `decode` worker block. A worker pool allocates `num-worker * gpus-per-worker` GPUs.
+      - Multinode `tp`, `ep`, `dp-attn`, `kv-p2p-transfer` and an AgentX `kv-offloading: none` must agree with the selected recipe variant wherever it states them. See [multi-node label validation](../benchmarks/multi_node/srt-slurm-recipes/RECIPES.md#multi-node-label-validation).
   - `agentic-coding`: Agentic trace replay benchmarks using real conversation traces. Each entry has:
     - `search-space`: Same structure as `fixed-seq-len` search-space entries, plus `kv-offloading` (required for single-node entries) and `kv-offload-backend` (required when offloading, forbidden otherwise).
       - `kv-offloading` lists the offload tiers the point uses, from `dram` and `nvme`, in any order and without repeats. `[]` means no offloading. The scalars `none` and `dram` are shorthand for `[]` and `[dram]`.
@@ -178,11 +179,13 @@ distributed weight-data parallel group. It defaults to 1 (disabled). For DWDP,
 false. `num-worker` counts groups, not ranks: two workers with `dwdp-size: 8`
 must also declare `gpus-per-worker: 8`, allocating 16 prefill GPUs. Decode workers cannot enable DWDP.
 
-The native TensorRT-LLM recipe must enable the corresponding DWDP mode and match
+The native engine recipe must enable the corresponding DWDP mode and match
 the declared group layout. This field records topology and sizes allocations;
 it does not inject backend launch flags or enable a benchmark recipe. Results
 carry `prefill_dwdp_size` when greater than 1; TP remains 1. Existing result
 identities are unchanged when DWDP is disabled.
+For TokenSpeed, keep the recipe’s `data-parallel-size` and
+`moe-weight-sharing-size` unchanged; they describe the native execution group.
 
 See NVIDIA's [DWDP implementation notes](https://raw.githubusercontent.com/NVIDIA/TensorRT-LLM/main/docs/source/blogs/tech_blog/blog19_DWDP_Distributed_Weight_Data_Parallelism_for_High_Performance_LLM_Inference_on_NVL72.md).
 
