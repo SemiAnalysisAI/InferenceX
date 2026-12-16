@@ -583,3 +583,50 @@ def test_precision_and_kv_cache_dtypes_are_read_per_engine() -> None:
 def test_snapshot_arguments_keep_the_tilert_model_profile() -> None:
     role = _role(model="dsv41", **{"with-mtp": True, "num-mtp": 5, "model-weights-dir": "/w"})
     assert spec_arguments(role) == {"model": "dsv41", "with-mtp": True, "num-mtp": 5}
+
+
+def test_standard_and_greedy_committed_curves_match_matching_runs() -> None:
+    ergo_std = audit(
+        "ergo",
+        _role(
+            **{
+                "speculative-algorithm": "DSPARK",
+                "speculative-draft-model-path": "Amazon-FMR/Ergo-dspark",
+                "speculative-dspark-block-size": 7,
+                "kv-cache-dtype": "fp8_e4m3",
+            }
+        ),
+        "sglang",
+    )
+    assert ergo_std["curve"] == "ergo-mxfp8__dspark__ergo-dspark__probabilistic-default"
+    assert not [f for f in ergo_std["findings"] if f[1] == "verify"]
+
+    k31_std = audit(
+        "kimik3.1",
+        _role(
+            **{
+                "speculative-algorithm": "DFLASH",
+                "speculative-draft-model-path": "RadixArk/Kimi-K3.1-Dflash2-Preview-v2",
+                "speculative-num-draft-tokens": 8,
+                "speculative-draft-kv-cache-dtype": "fp8_e4m3",
+                "kv-cache-dtype": "fp8_e4m3",
+            }
+        ),
+        "sglang",
+    )
+    assert k31_std["curve"] == "kimi-k3.1-pro__dflash__kimi-k3.1-dflash2-preview-v2__default-default"
+    assert not [f for f in k31_std["findings"] if f[1] == "verify"]
+
+    minimax_greedy = audit(
+        "minimaxm31flash",
+        _role(
+            method="dspark",
+            **{
+                "num-speculative-tokens": 7,
+                "served-model-name": "amd/MiniMax-M3.1-Flash-Quark-MXFP4",
+            },
+        ),
+        "atom",
+    )
+    assert minimax_greedy["curve"] == "minimax-m3.1-flash__dspark__native__greedy-default"
+    assert not [f for f in minimax_greedy["findings"] if f[1] in ("draft_sample", "verify")]
