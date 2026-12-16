@@ -35,6 +35,8 @@ base:
         attention-config: '{"indexer_kv_dtype":"nvfp4","use_prefill_query_quantization":true}'
         disable-hybrid-kv-cache-manager: true
         enable-prefix-caching: true
+        # Measured-memory KV sizing leaves ~7% fewer GPU KV tokens at TP2, raising DRAM reloads and TTFT.
+        no-enable-extensible-kv-cache: true
         gpu-memory-utilization: 0.92
         max-model-len: 1048576
         max-num-batched-tokens: 16384

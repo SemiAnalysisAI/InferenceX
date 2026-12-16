@@ -14656,5 +14656,5 @@
     - minimaxm31flash-fp4-b300-vllm-agentic-dspark
   scenario-type: [agentic-coding]
   description:
-    - "Update the vLLM image from minimax-m31-flash to minimax-m31-flash-x86_64-cu135-9e77ae7, declaring the DRAM offload sizes."
+    - "Update the vLLM image from minimax-m31-flash to minimax-m31-flash-x86_64-cu135-9e77ae7 with the extensible KV cache off."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5691
