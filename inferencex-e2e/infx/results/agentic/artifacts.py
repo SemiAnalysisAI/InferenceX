@@ -6,13 +6,25 @@ import json
 import re
 from collections.abc import Collection, Iterator, Mapping
 from functools import partial
+from ipaddress import ip_address
 from pathlib import Path
 from typing import IO, Any
 
-from infx.results.redact import _replace, redact_text
+from infx.results.redact import _replace
 
 _AFTER_ID_KEY = re.compile(r'[ \t\r\n]*(:[ \t\r\n]*(?:"([^"]*)")?)?')
-_METRIC_HOST = re.compile(rb"(?<![\w.])(?:\d{1,3}(?:\.\d{1,3}){3}|\[[\da-fA-F:]+\])(?=:\d+\b)")
+_METRIC_HOST = re.compile(
+    rb'(?P<prefix>^"?|:(?:\\?/){2}|"(?:endpoint(?:_url)?|url|host)"\s*:\s*"|(?P<other>[",]))'
+    rb"(?P<host>[\w.-]+|\[[\da-fA-F:.]+\])(?=:\d+\b(?!:))",
+    re.IGNORECASE,
+)
+
+
+def _is_loopback(host: bytes) -> bool:
+    try:
+        return ip_address(host.strip(b"[]").decode("ascii")).is_loopback
+    except ValueError:
+        return host == b"localhost"
 
 
 def alias_metric_hosts(artifact_dir: Path, roles: Mapping[str, str]) -> dict[str, str]:
@@ -20,13 +32,16 @@ def alias_metric_hosts(artifact_dir: Path, roles: Mapping[str, str]) -> dict[str
     aliases: dict[bytes, bytes] = {}
 
     def alias(match: re.Match[bytes]) -> bytes:
-        host = match[0]
+        host = match["host"].lower().removesuffix(b".")
         if host not in aliases:
-            address = host.decode("ascii")
-            aliases[host] = host
-            if redact_text(address) != address:
-                aliases[host] = f"worker-{len(aliases)}.invalid".encode()
-        return aliases[host]
+            # Outside endpoint fields, an unknown short name could be a label like "cuda:1".
+            if match["other"] and b"." not in host and b":" not in host:
+                return match[0]
+            if _is_loopback(host) or re.fullmatch(rb"worker-\d+\.invalid", host):
+                aliases[host] = match["host"]
+            else:
+                aliases[host] = f"worker-{len(aliases) + 1}.invalid".encode()
+        return match["prefix"] + aliases[host]
 
     def rewrite(source: IO[bytes], sink: IO[bytes]) -> bool:
         for line in source:
@@ -68,7 +83,7 @@ def load_aggregate(path: Path) -> dict[str, Any]:
 
 
 def load_records(path: Path) -> list[dict[str, Any]]:
-    """Return the profiled, error-free records from the profile_export.jsonl at ``path``."""
+    """Return successful profiling records from the profile_export.jsonl at ``path``."""
     records, _ = load_records_with_accounting(path)
     return records
 
@@ -97,7 +112,8 @@ def load_records_with_accounting(
                 continue
             obj = json.loads(line)
             accounting["records_total"] += 1
-            phase = obj.get("metadata", {}).get("benchmark_phase")
+            metadata = obj.get("metadata", {})
+            phase = metadata.get("benchmark_phase")
             is_warmup = phase is not None and phase != "profiling"
             error = obj.get("error")
             if is_warmup:
@@ -107,7 +123,7 @@ def load_records_with_accounting(
                 category = _error_category(error)
                 categories = accounting["error_categories"]
                 categories[category] = categories.get(category, 0) + 1
-            if error or is_warmup:
+            if error or is_warmup or metadata.get("was_cancelled") is True:
                 continue
             records.append(obj)
     accounting["records_profiled"] = len(records)

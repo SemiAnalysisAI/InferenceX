@@ -943,13 +943,13 @@ def test_processor_leaves_raw_exports_and_worker_logs_for_ingest(tmp_path: Path)
         "SRT_FRONTEND_HOST": "frontend", "SRT_FRONTEND_PORT": "9876",
         "ROUTER_METADATA": json.dumps({"name": "vllm-router", "version": "0.1.14"}),
     })
-    assert agg["server_metrics_metadata"] == {
-        "version": 1,
-        "endpoint_roles": {
-            "prefill:1234": "prefill", "decode-a:5678": "decode",
-            "decode-b:5678": "decode", "frontend:9876": "router",
-        },
-    }
+    metadata = agg["server_metrics_metadata"]
+    assert metadata["version"] == 1
+    roles = metadata["endpoint_roles"]
+    assert all(key.startswith("worker-") for key in roles)
+    assert sorted((key.split(":")[1], role) for key, role in roles.items()) == [
+        ("1234", "prefill"), ("5678", "decode"), ("5678", "decode"), ("9876", "router"),
+    ]
     assert {"server_metrics", "kv_cache_pool_tokens", "warnings"}.isdisjoint(agg)
     assert agg["num_requests_successful"] == 5
     assert agg["request_metrics"]["tokens"]["input"]["total"] == 840
@@ -957,11 +957,18 @@ def test_processor_leaves_raw_exports_and_worker_logs_for_ingest(tmp_path: Path)
         assert path.read_bytes() == contents
 
 
-def test_public_workers_sharing_a_port_stay_distinct_after_redaction(tmp_path: Path) -> None:
+@pytest.mark.parametrize("hosts", [
+    ("203.0.113.1", "203.0.113.2", "203.0.113.3"),
+    ("node-a.one.oraclevcn.com", "node-a.two.oraclevcn.com", "decode-b"),
+    ("10.0.0.1", "[fd00::2]", "worker.example.org"),
+])
+def test_workers_sharing_a_port_stay_distinct_after_redaction(
+    tmp_path: Path, hosts: tuple[str, str, str],
+) -> None:
     result_dir = _write_fixture(tmp_path)
     artifact = result_dir / "aiperf_artifacts"
     output = tmp_path / "out"
-    workers = ["203.0.113.1:6100", "203.0.113.2:6100", "203.0.113.3:6100"]
+    workers = [f"{host}:6100" for host in hosts]
     metric = "sglang:generation_tokens_total"
     scrape = artifact / "server_metrics_export.csv"
     scrape.write_text(
@@ -973,7 +980,12 @@ def test_public_workers_sharing_a_port_stay_distinct_after_redaction(tmp_path: P
     )
     export = artifact / "server_metrics_export.json"
     series = [{"endpoint_url": f"http://{worker}/metrics"} for worker in reversed(workers)]
-    export.write_text(json.dumps({"metrics": {metric: {"series": series}}}))
+    export.write_text(json.dumps({"endpoints": workers, "metrics": {metric: {"series": series}}}))
+    samples = artifact / "server_metrics_export.jsonl"
+    samples.write_text("".join(
+        json.dumps({"endpoint_url": f"{host}:7200/prometheus", "device": "cuda:1"}) + "\n"
+        for host in hosts
+    ))
     _run_processor(result_dir, output, {"SRT_DECODE_ENDPOINTS": ",".join(workers[:2])})
 
     assert redact.main([str(output), str(artifact)]) == 0
@@ -984,16 +996,34 @@ def test_public_workers_sharing_a_port_stay_distinct_after_redaction(tmp_path: P
     assert first == repeated
     assert len(set(endpoints)) == 3
     for endpoint in endpoints:
-        assert endpoint.endswith(":6100")
-        assert "203.0.113." not in endpoint
+        assert endpoint.endswith(".invalid:6100")
         assert redact.REDACTED not in endpoint
     assert aggregate["server_metrics_metadata"]["endpoint_roles"] == {
         first: "decode", second: "decode",
     }
-    series = json.loads(export.read_text())["metrics"][metric]["series"]
+    exported = json.loads(export.read_text())
+    assert exported["endpoints"] == [first, second, third]
+    series = exported["metrics"][metric]["series"]
     assert [row["endpoint_url"] for row in series] == [
         f"http://{ep}/metrics" for ep in (third, second, first)
     ]
+    assert [json.loads(line) for line in samples.read_text().splitlines()] == [
+        {"endpoint_url": f"{ep.split(':')[0]}:7200/prometheus", "device": "cuda:1"}
+        for ep in (first, second, third)
+    ]
+
+
+def test_processor_preserves_loopback_endpoints(tmp_path: Path) -> None:
+    result_dir = _write_fixture(tmp_path)
+    endpoints = ["localhost:8000", "127.0.0.1:8000", "[::1]:8000"]
+    scrape = result_dir / "aiperf_artifacts" / "server_metrics_export.csv"
+    contents = "Endpoint,Type,Metric,total\n" + "".join(
+        f"{ep},counter,trtllm_generation_tokens,10\n" for ep in endpoints
+    )
+    scrape.write_text(contents)
+    agg = _run_processor(result_dir, tmp_path / "out", {"SRT_DECODE_ENDPOINTS": ",".join(endpoints)})
+    assert agg["server_metrics_metadata"]["endpoint_roles"] == dict.fromkeys(endpoints, "decode")
+    assert scrape.read_text() == contents
 
 
 def test_aggregate_frontend_with_whitespace_is_not_a_router(tmp_path: Path) -> None:
@@ -1006,12 +1036,15 @@ def test_aggregate_frontend_with_whitespace_is_not_a_router(tmp_path: Path) -> N
     assert agg["server_metrics_metadata"]["endpoint_roles"] == {}
 
 
-def test_processor_excludes_warmup_phase_records(tmp_path: Path):
+@pytest.mark.parametrize(("phase", "cancelled"), [("warmup", False), ("profiling", True)])
+def test_processor_excludes_warmup_and_cancelled_records(
+    tmp_path: Path, phase: str, cancelled: bool,
+) -> None:
     result_dir = tmp_path / "results"
     artifact = result_dir / "aiperf_artifacts"
     artifact.mkdir(parents=True)
 
-    warmup = _make_record(
+    excluded = _make_record(
         conv_id="trace-A",
         turn_index=0,
         isl=10_000,
@@ -1022,7 +1055,7 @@ def test_processor_excludes_warmup_phase_records(tmp_path: Path):
         start_ns=1_000_000_000,
         end_ns=2_000_000_000,
     )
-    warmup["metadata"]["benchmark_phase"] = "warmup"
+    excluded["metadata"].update(benchmark_phase=phase, was_cancelled=cancelled)
 
     profiling = _make_record(
         conv_id="trace-A",
@@ -1037,7 +1070,7 @@ def test_processor_excludes_warmup_phase_records(tmp_path: Path):
     )
 
     with open(artifact / "profile_export.jsonl", "w") as f:
-        f.write(json.dumps(warmup) + "\n")
+        f.write(json.dumps(excluded) + "\n")
         f.write(json.dumps(profiling) + "\n")
     with open(artifact / "profile_export_aiperf.json", "w") as f:
         json.dump({"request_count": 1}, f)
@@ -1049,7 +1082,7 @@ def test_processor_excludes_warmup_phase_records(tmp_path: Path):
     assert agg["request_accounting"]["records_total"] == 2
     assert agg["request_accounting"]["records_profiled"] == 1
     assert agg["request_accounting"]["records_dropped_total"] == 1
-    assert agg["request_accounting"]["records_warmup_dropped"] == 1
+    assert agg["request_accounting"]["records_warmup_dropped"] == int(phase == "warmup")
     assert agg["request_accounting"]["records_error_dropped"] == 0
     assert agg["request_metrics"]["tokens"]["input"]["total"] == 100
     assert agg["request_metrics"]["tokens"]["output_actual"]["total"] == 50

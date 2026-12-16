@@ -167,13 +167,14 @@ artifacts. Match all three uploads by `RESULT_FILENAME` within the same run atte
 
 Version 1 rows carry `server_metrics_metadata.version = 1` and a possibly empty
 `server_metrics_metadata.endpoint_roles` map from `host:port` to `prefill`, `decode`
-or `router`. Use it for series without role labels. Within each point, public worker
-IPs get the same opaque host aliases in the role map and server metric exports.
-Ports are preserved so workers sharing a host or port remain distinct.
+or `router`. Use it for series without role labels. Before upload redaction, the
+producer gives each non-loopback worker IP or hostname the same opaque alias in
+the role map and all server metric exports for that point. Ports are preserved
+so workers sharing a host or port remain distinct.
 The producer omits `server_metrics`, `kv_cache_pool_tokens`
 and server parser warnings. For client counts use `num_requests_successful`,
 `request_metrics.tokens.input.total` and `request_metrics.tokens.output_actual.total`.
-These exclude warmup and failed requests.
+These exclude warmup, failed and cancelled requests.
 
 Disaggregated prefill/decode (P/D) runs always weight each request by input plus
 output tokens (`active_token_weight_source = total_tokens`). Decode workers can
