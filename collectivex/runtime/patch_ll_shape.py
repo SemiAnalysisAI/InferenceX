@@ -40,6 +40,9 @@ def patch_caps(path: Path) -> str:
     src = path.read_text()
     cap = re.compile(r"^([ \t]*constexpr int kNumMaxTop[Kk] = )(\d+);", re.M)
     values = [int(value) for _, value in cap.findall(src)]
+    assignments = re.findall(r"\bkNumMaxTopK\s*=(?!=)", src, re.I)
+    if len(assignments) != len(values):
+        raise SystemExit(f"{path}: unrecognized declaration among {len(assignments)} top-k caps")
     if values not in ([11, 11], [TOPK, TOPK]):
         raise SystemExit(f"{path}: expected two matching top-k caps of 11 or {TOPK}, found {values}")
     return cap.sub(rf"\g<1>{TOPK};", src)

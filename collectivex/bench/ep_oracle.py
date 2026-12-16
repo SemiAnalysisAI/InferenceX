@@ -2,14 +2,12 @@
 from __future__ import annotations
 
 import math
+from types import SimpleNamespace
 
-# The tolerance alone cannot prove every expert arrived: at top-16 one expert is about 6% of a
-# token's output, and less once its scale is small. The marker columns (_markers) carry each
-# expert's gate on its own, so a missing, doubled or substituted copy is a whole-value error
-# there. Gate weights stay within 4:3 (routing.py), which keeps every marker above the floor.
-# Below the magnitude floor the gate is effectively absolute.
 COMBINE_REL_TOL = 8 * 2.0 ** -8
 COMBINE_MAG_FLOOR = 2e-2
+# Even in another expert's column, the lightest top-16 baseline exceeds 4% before rounding.
+MARKER_BASELINE = 0.5
 
 # Combine semantics is a BACKEND fact: DeepEP's legacy-Buffer decode combine applies the gate
 # inside the kernel, MoRI's decode kernels keep the plain rank sum. Normal mode is frozen to the
@@ -59,16 +57,12 @@ def _expert_coefficients(torch, expert):
 
 
 def _markers(torch, expert, coefficient, ncols):
-    """The last quarter of the columns, as one marker column per expert (modulo their count).
-
-    Returns (first marker column, [rows, markers]): each row's coefficients scattered to their
-    experts' columns. These columns replace the affine transform there, in the combine input and
-    in its expectation alike, so they hold exactly the gates of the experts that contributed.
-    """
+    """Each expert contributes a baseline everywhere and its own coefficient in one column."""
     count = max(1, ncols // 4)
-    # With more experts than marker columns, two experts of one token could share a column.
-    values = torch.zeros((expert.shape[0], count), dtype=torch.float32, device=expert.device)
-    values.scatter_add_(1, expert.clamp(min=0).to(torch.int64) % count, coefficient.to(torch.float32))
+    coefficient = coefficient.to(torch.float32)
+    baseline = coefficient.sum(dim=1, keepdim=True) * MARKER_BASELINE
+    values = baseline.expand(-1, count).clone()
+    values.scatter_add_(1, expert.clamp(min=0).to(torch.int64) % count, coefficient)
     return ncols - count, values
 
 
@@ -398,8 +392,13 @@ def _check_token_expert(torch, routing, backend, problem, view, source_ids, glob
 
 
 def run_expert_oracle(torch, routing, backend, problem, global_idx, global_weights,
-                      rank: int, experts_per_rank: int, scale_up_domain: int, seed: int):
+                      rank: int, experts_per_rank: int, scale_up_domain: int, seed: int,
+                      pre_warm_x=None):
     """Verify one real dispatch/transform/combine without entering a timed region."""
+    # BF16 aliases the live input. FP8 has its own pre-warm reconstruction.
+    source_x = getattr(problem, "oracle_x", problem.x)
+    if source_x is problem.x:
+        source_x = pre_warm_x if pre_warm_x is not None else source_x.clone()
     handle = backend.dispatch(problem)
     torch.cuda.synchronize()
     try:
@@ -426,7 +425,13 @@ def run_expert_oracle(torch, routing, backend, problem, global_idx, global_weigh
     transformed = model.transform(torch, view.payload, ids, weights)
     combined = backend.combine_transformed(problem, handle, transformed)
     torch.cuda.synchronize()
-    expected = model.expected(torch, problem, experts_per_rank, scale_up_domain)
+    idx, gates = routing.rank_slice(global_idx, global_weights, rank, source_x.shape[0])
+    reference = SimpleNamespace(
+        x=source_x, topk_idx=idx.to(source_x.device), topk_weights=gates.to(source_x.device),
+    )
+    checks["metadata"] &= torch.equal(problem.topk_idx, reference.topk_idx)
+    checks["weights"] &= torch.equal(problem.topk_weights, reference.topk_weights)
+    expected = model.expected(torch, reference, experts_per_rank, scale_up_domain)
     max_absolute_error = max_relative_error = None
     checks["combine_values"] = False
     if combined.shape == expected.shape:

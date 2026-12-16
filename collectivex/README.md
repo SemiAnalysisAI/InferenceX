@@ -7,8 +7,9 @@ result file per case into `results/` on the cluster that ran it. A second suite,
 copies through the same matrix and pool launchers.
 
 The intent is to benchmark what production does: each library runs the configuration a serving
-engine selects for it, with no tuning sweep. Configurations no engine can select today (DeepEP V2.6,
-UCCL-EP, NCCL EP `normal` mode and NCCL EP FP8) still run as library rows labelled `candidate`.
+engine selects for it, with no tuning sweep. Configurations no engine can select today (DeepEP V2
+low-latency at this shape, DeepEP V2.6, UCCL-EP, NCCL EP `normal` mode and NCCL EP FP8) still run
+as library rows labelled `candidate`.
 The workload is synthetic, with no expert compute. Its shape is Kimi K3.1 Pro's and its routing
 replays that model's expert choices on SPEED-Bench coding prompts.
 

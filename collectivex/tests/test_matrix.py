@@ -2,7 +2,10 @@
 """Matrix, subset, and shard-extraction tests."""
 from __future__ import annotations
 
+import json
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -18,6 +21,30 @@ def matrix(**options):
 
 
 class MatrixTests(unittest.TestCase):
+    def test_kimi_shards_and_archived_deepseek_coverage(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "cases.json"
+            result = subprocess.run(
+                [sys.executable, ROOT / "sweep_matrix.py", "--suites", "ep,swap-blocks",
+                 "--cases-json", path], check=True, capture_output=True, text=True,
+            )
+            coverage = json.loads(path.read_text())["requested_cases"]
+        live = [case for shard in json.loads(result.stdout)["include"]
+                for case in shard["cases"] if case["backend"] != "swap-blocks"]
+        self.assertEqual(
+            {(c["workload"], c["hidden"], c["topk"], c["experts"], c["routing"]) for c in live},
+            {("kimi-k3.1-pro", 3584, 16, 896, "speedbench-coding")},
+        )
+        runnable = {i["case"]["case_id"]: i for i in coverage if i["disposition"] == "runnable"}
+        for case in live:
+            self.assertEqual(runnable[case["case_id"]]["case"], case)
+        archive = json.loads(sweep_matrix.ARCHIVED_CASES.read_text())["requested_cases"]
+        deepseek = [i for i in archive if i["disposition"] == "runnable"
+                    and i["case"]["workload"] == "deepseek-v4-pro"]
+        self.assertTrue(deepseek)
+        for item in deepseek:
+            self.assertEqual(runnable[item["case"]["case_id"]], item)
+
     def test_nccl_fp8_low_latency_prefill_and_decode(self):
         document = matrix(backend="nccl-ep", precisions="fp8")
         cases = [case for shard in document["include"] for case in shard["cases"]]

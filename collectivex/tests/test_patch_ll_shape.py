@@ -89,9 +89,13 @@ class PatchShape(unittest.TestCase):
     def test_wrong_cap_count_leaves_both_files_untouched(self) -> None:
         header, kernel = self.root / "launch.cuh", self.root / "internode_ll.cu"
         header.write_text(DEEPEP)
-        kernel.write_text("constexpr int kNumMaxTopK = 11;\n")
-        result = self.patch(header, kernel)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("top-k caps", result.stderr)
-        self.assertEqual(header.read_text(), DEEPEP)
-        self.assertEqual(kernel.read_text(), "constexpr int kNumMaxTopK = 11;\n")
+        for source in ("constexpr int kNumMaxTopK = 11;\n",
+                       CAPS + "constexpr int kNumMaxTopk=11;\n",
+                       CAPS + "constexpr int kNumMaxTOPK = 11;\n"):
+            with self.subTest(source=source):
+                kernel.write_text(source)
+                result = self.patch(header, kernel)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("top-k caps", result.stderr)
+                self.assertEqual(header.read_text(), DEEPEP)
+                self.assertEqual(kernel.read_text(), source)
