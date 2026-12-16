@@ -304,6 +304,10 @@ override_1p3d_eval:
 # drops older tails it consumed, and store lookups start before admission (up to 16 in flight), which cuts
 # store evictions and the prefill work they cause.
 override_2p3d_kv98:
+  benchmark:
+    env:
+      # Mooncake parses 190GB as 190 GiB per TP rank across five TP8 workers.
+      KV_OFFLOAD_DRAM_SIZE: '7600GiB'
   roles:
     prefill: &override_2p3d_kv98_prefill
       nodes: 2
