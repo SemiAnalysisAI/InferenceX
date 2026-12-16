@@ -1630,6 +1630,142 @@ def test_processor_normalizes_sglang_server_metrics(tmp_path: Path, framework: s
         )
 
 
+@pytest.mark.parametrize(
+    ("prefill_labels", "decode_labels"),
+    [
+        ({"engine_type": "prefill"}, {"engine_type": "decode"}),
+        ({"dynamo_component": "prefill"}, {"dynamo_component": "backend"}),
+    ],
+)
+@pytest.mark.parametrize("with_host_pool", [True, False])
+def test_processor_counts_sglang_disagg_prompts_on_prefill_workers(
+    tmp_path: Path, prefill_labels: dict, decode_labels: dict, with_host_pool: bool
+) -> None:
+    result_dir = _write_fixture(tmp_path)
+    prefill_url = "http://10.0.0.1:7500/metrics"
+    decode_urls = ("http://10.0.0.2:7501/metrics", "http://10.0.0.3:7502/metrics")
+
+    def series(url: str, role: dict, total: float, **labels: str) -> dict:
+        return {"endpoint_url": url, "labels": {**role, **labels}, "stats": {"total": total}}
+
+    metrics = {
+        "sglang:prompt_tokens": {
+            "type": "counter",
+            "series": [
+                series(prefill_url, prefill_labels, 1000.0),
+                series(decode_urls[0], decode_labels, 600.0),
+                series(decode_urls[1], decode_labels, 400.0),
+            ],
+        },
+        "sglang:cached_tokens": {
+            "type": "counter",
+            "series": [
+                series(prefill_url, prefill_labels, 900.0, cache_source="device"),
+                series(decode_urls[0], decode_labels, 580.0, cache_source="device"),
+                series(decode_urls[1], decode_labels, 380.0, cache_source="device"),
+            ],
+        },
+        "sglang:realtime_tokens": {
+            "type": "counter",
+            "series": [
+                series(prefill_url, prefill_labels, 100.0, mode="prefill_compute"),
+                series(prefill_url, prefill_labels, 900.0, mode="prefill_cache"),
+                series(decode_urls[0], decode_labels, 50.0, mode="decode"),
+            ],
+        },
+    }
+    if with_host_pool:
+        metrics["sglang:hicache_host_total_tokens"] = {
+            "type": "gauge",
+            "series": [series(prefill_url, prefill_labels, 5000.0)],
+        }
+    (result_dir / "aiperf_artifacts/server_metrics_export.json").write_text(
+        json.dumps({"metrics": metrics}),
+    )
+
+    agg = _run_processor(
+        result_dir, tmp_path / "out", env_overrides={"FRAMEWORK": "dynamo-sglang"}
+    )
+    server = agg["server_metrics"]
+    by_source = server["tokens"]["prompt_by_source"]
+    host_rate = 0.0 if with_host_pool else None
+
+    _assert_stable_server_metrics_schema(agg)
+    assert server["tokens"]["prompt_total"] == 1000
+    assert server["cache"]["gpu_cache_hit_rate"] == pytest.approx(0.9)
+    assert server["cache"]["overall_cache_hit_rate"] == pytest.approx(0.9)
+    assert server["cache"]["cpu_cache_hit_rate"] == host_rate
+    assert server["cache"]["external_cache_hit_rate"] == host_rate
+    assert server["cache"]["cached_tokens_by_source"] == {"device": 900.0}
+    assert by_source["gpu_cache_hit"] == 900.0
+    assert by_source["cpu_or_external_cache_hit"] == host_rate
+    assert by_source["computed"] == 100.0
+
+
+def test_processor_counts_sglang_prompts_on_the_prefill_workers(tmp_path: Path):
+    result_dir = _write_fixture(tmp_path)
+    artifact = result_dir / "aiperf_artifacts"
+    prefill_url = "http://10.0.0.1:6100/metrics"
+    decode_urls = ("http://10.0.0.2:6100/metrics", "http://10.0.0.3:6100/metrics")
+
+    def counter(by_endpoint: dict[str, float], **labels: str) -> list[dict]:
+        return [
+            {
+                "endpoint_url": url,
+                "labels": {"engine_type": role, **labels},
+                "stats": {"total": total},
+            }
+            for (url, role), total in by_endpoint.items()
+        ]
+
+    prefill = (prefill_url, "prefill")
+    decode = [(url, "decode") for url in decode_urls]
+    server_metrics = {
+        "metrics": {
+            # The decode nodes count each prompt again when its KV arrives, with its hits.
+            "sglang:prompt_tokens": {
+                "type": "counter",
+                "series": counter({prefill: 1000.0, decode[0]: 500.0, decode[1]: 500.0}),
+            },
+            "sglang:generation_tokens": {
+                "type": "counter",
+                "series": counter({prefill: 10.0, decode[0]: 100.0, decode[1]: 90.0}),
+            },
+            "sglang:cached_tokens": {
+                "type": "counter",
+                "series": counter({prefill: 800.0, decode[0]: 400.0, decode[1]: 400.0}, cache_source="device")
+                + counter({prefill: 100.0}, cache_source="host"),
+            },
+            "sglang:token_usage": {
+                "type": "gauge",
+                "series": [
+                    {"endpoint_url": url, "labels": {"engine_type": role}, "stats": {"max": usage}}
+                    for (url, role), usage in ((prefill, 0.5), (decode[0], 0.25), (decode[1], 0.75))
+                ],
+            },
+        }
+    }
+    with open(artifact / "server_metrics_export.json", "w") as f:
+        json.dump(server_metrics, f)
+
+    agg = _run_processor(result_dir, tmp_path / "out", env_overrides={"FRAMEWORK": "dynamo-sglang"})
+
+    server = agg["server_metrics"]
+    _assert_stable_server_metrics_schema(agg)
+    assert server["tokens"]["prompt_total"] == 1000
+    assert server["tokens"]["generation_total"] == 200
+    assert server["cache"]["gpu_cache_hit_rate"] == pytest.approx(0.8)
+    assert server["cache"]["cpu_cache_hit_rate"] == pytest.approx(0.1)
+    assert server["cache"]["overall_cache_hit_rate"] == pytest.approx(0.9)
+    assert [(s["role"], s["prompt_tokens"], s["generation_tokens"]) for s in server["sources"]] == [
+        ("prefill", 1000.0, 10.0),
+        ("decode", 500.0, 100.0),
+        ("decode", 500.0, 90.0),
+    ]
+    assert server["sources"][0]["prefix_cache_hit_rate"] == pytest.approx(0.9)
+    assert server["sources"][2]["gpu_kv_cache_usage_pct"] == pytest.approx(0.75)
+
+
 def test_processor_normalizes_trtllm_server_metrics(tmp_path: Path):
     result_dir = _write_fixture(tmp_path)
     artifact = result_dir / "aiperf_artifacts"
