@@ -50,6 +50,19 @@ deepseek-v4.1-flash__dspark__native__greedy-default:
     draft_kv_cache_dtype: {value: null, source: default}
     kv_cache_dtype: {value: fp8, source: explicit}
 
+deepseek-v4.1-flash__dspark__native__probabilistic-default:
+  select: {model_prefixes: [dsv41flash], method: dspark, draft_sample: probabilistic, verify: standard}
+  collection:
+    engine: vllm
+    draft: native
+    draft_sample: {value: probabilistic, source: explicit}
+    verify: {value: standard, source: documented}
+    adaptive: {value: false, source: explicit}
+    topology: {value: chain, source: documented}
+    draft_precision: {value: null, source: default}
+    draft_kv_cache_dtype: {value: null, source: default}
+    kv_cache_dtype: {value: fp8, source: explicit}
+
 ergo-mxfp8__dspark__ergo-dspark__probabilistic-block:
   select: {model_prefixes: [ergo], method: dspark}
   collection:
@@ -159,7 +172,7 @@ kimi-k3.1-pro__dflash__kimi-k3.1-dflash2-preview__default-block:
   collection:
     engine: sglang
     draft: RadixArk/Kimi-K3.1-Dflash2-Preview
-    draft_sample: {value: null, source: default}
+    draft_sample: {value: probabilistic, source: documented}
     verify: {value: block, source: explicit}
     adaptive: {value: false, source: documented}
     topology: {value: chain, source: documented}
@@ -172,7 +185,7 @@ kimi-k3.1-pro__dflash__kimi-k3.1-dflash2-preview-v2__default-block:
   collection:
     engine: sglang
     draft: RadixArk/Kimi-K3.1-Dflash2-Preview-v2
-    draft_sample: {value: null, source: default}
+    draft_sample: {value: probabilistic, source: documented}
     verify: {value: block, source: explicit}
     adaptive: {value: false, source: documented}
     topology: {value: chain, source: documented}
@@ -185,7 +198,7 @@ kimi-k3.1-pro__dflash__kimi-k3.1-dflash2-preview-v2__default-default:
   collection:
     engine: sglang
     draft: RadixArk/Kimi-K3.1-Dflash2-Preview-v2
-    draft_sample: {value: null, source: default}
+    draft_sample: {value: probabilistic, source: documented}
     verify: {value: standard, source: documented}
     adaptive: {value: false, source: documented}
     topology: {value: chain, source: documented}
@@ -289,7 +302,7 @@ muse-spark-open-816b-a42b-nvfp4__dflash__muse-spark-open-dflash2__default-defaul
   collection:
     engine: sglang
     draft: RadixArk/Muse-Spark-Open-DFlash2
-    draft_sample: {value: null, source: default}
+    draft_sample: {value: probabilistic, source: documented}
     verify: {value: standard, source: documented}
     adaptive: {value: false, source: documented}
     topology: {value: chain, source: documented}
@@ -302,7 +315,7 @@ muse-spark-open-816b-a42b-nvfp4__dflash__muse-spark-open-dflash2__default-block:
   collection:
     engine: sglang
     draft: RadixArk/Muse-Spark-Open-DFlash2
-    draft_sample: {value: null, source: default}
+    draft_sample: {value: probabilistic, source: documented}
     verify: {value: block, source: explicit}
     adaptive: {value: false, source: documented}
     topology: {value: chain, source: documented}
