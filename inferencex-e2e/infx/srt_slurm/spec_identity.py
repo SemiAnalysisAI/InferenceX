@@ -121,10 +121,18 @@ def _sglang(
         adaptive = Fact(False, "explicit")
     else:
         adaptive = NOT_ADAPTIVE
+    window = args.get("speculative-draft-window-size")
+    sink = args.get("speculative-draft-sink-size")
+    if is_integer(window):
+        label: Any = f"{window}+sink{sink}" if is_integer(sink) else window
+        draft_window = Fact(label, "explicit")
+    else:
+        draft_window = DEFAULT
     return {
         "draft_sample": draft_sample,
         "adaptive": adaptive,
         "topology": topology,
+        "draft_window_size": draft_window,
     }
 
 
