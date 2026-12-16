@@ -30,12 +30,11 @@ TokenSpeed MTP、DFLASH 和 DSPARK 配置同样根据 `speculative-num-steps` �
 `speculative-num-draft-tokens` 等于步数加一，且 `speculative-eagle-topk: 1`。
 DSPARK 配置设置 `enable-speculative-sampling: true` 时为 `probabilistic` 草稿采样，
 未设置时为 `greedy`；设置了 `speculative-rejection-sample-method` 时以其为验证器。
-连接器为 AgentX 吞吐测试设置 `synthetic-acceptance-length` 和所需的
-`sampling-backend: greedy`，并移除 `enable-speculative-sampling` 和
-`speculative-rejection-sample-method`：greedy 采样器不接受采样验证，合成接受长度也与块验证冲突。
-仅评测和固定序列长度运行会移除该接受长度并进行真实验证：MTP 使用
-`sampling-backend: flashinfer`，DFLASH 使用 `sampling-backend: triton` 和
-`enable-speculative-sampling: true`，DSPARK 保留配置自身与平台相关的验证设置。
+显式设置 `sampling-backend: flashinfer` 和 `enable-speculative-sampling: true` 时，
+连接器会保留采样草稿，并在生成角色上使用合成拒绝采样和黄金 AL；P/D prefill 角色保留自身采样设置，
+不注入强制 AL。仅评测运行会移除该长度并恢复块验证。其他采样后端保留 greedy 合成吞吐路径。
+真实验证时，MTP 默认使用 FlashInfer，或保留配置选择的真实采样器；DFLASH 使用 Triton 和采样验证，
+DSPARK 保留配置自身与平台相关的验证设置。
 TokenSpeed 连接器接受显式 MTP、DFLASH 和 DSPARK 参数，拒绝其他投机算法和 JSON `speculative-config` 简写。
 
 vLLM 通过合成拒绝采样支持这一策略。例如，EAGLE3 运行可以通过 `synthetic_acceptance_length` 注入所选 YAML 值：
@@ -196,22 +195,22 @@ gh workflow run speedbench-al.yml \
 | 键 | 含义 |
 | --- | --- |
 | `model_prefixes` | 使用该曲线的 InferenceX 模型前缀 |
-| `method` | `mtp`、`eagle3`、`dspark` 或 `dflash`。SGLang 的 `EAGLE` 和 `NEXTN` 表示模型原生 `mtp` 头，MiniMax-M3 的 EAGLE 除外，其为 `eagle3` |
+| `method` | `mtp`、`eagle3`、`dspark` 或 `dflash`。SGLang 的 `EAGLE` 和 `NEXTN` 表示模型原生 `mtp` 头，MiniMax-M3 的 EAGLE 和 TRT-LLM 的 `Eagle` 除外，其为 `eagle3` |
 | `draft` | 仅在同一模型的曲线因草稿仓库而不同时设置：运行的草稿模型必须指向同一仓库（`org/name` id、本地副本或 Hugging Face 缓存路径，按仓库名比较），且必须等于该曲线的 `collection.draft`。当某模型同一方法的曲线都设置此键时，草稿与任何曲线都不匹配的运行没有曲线，会报错 |
 | `draft_family` | 仅在同一模型的曲线因草稿模型而不同时设置：草稿模型名含 `gqa` 时为 `gqa`，否则为 `default` |
 | `draft_sample` | 仅在同一模型的曲线因草稿采样器而不同时设置：运行的 `draft_sample_method` 必须与之相等 |
-| `verify` | 仅在同一模型的曲线因验证器而不同时设置：`standard`、`block` 或 `relaxed`。运行的验证器按审计相同的方式读取；未知验证器（ATOM、TileRT）不会匹配设置了 `verify` 的曲线 |
-| `draft_kv_cache_dtype` | 仅在同一模型的曲线因草稿 KV cache dtype 而不同时设置：运行的 vLLM speculative config 中归一化后的 `kv_cache_dtype` 必须与之相等（`fp8_e4m3` 即 `fp8`）。未设置该项的运行选择不含此键的曲线 |
+| `verify` | 仅在同一模型的曲线因验证器而不同时设置：`standard`、`block`、`relaxed` 或 `fly`。运行的验证器按审计相同的方式读取；贪心草稿会将 `block` 归一化为 `standard`，未知验证器（TileRT，或未识别的无损 ATOM 草稿）不会匹配设置了 `verify` 的曲线 |
+| `draft_kv_cache_dtype` | 仅在同一模型的曲线因草稿 KV cache dtype 而不同时设置：运行的草稿 KV 配置中归一化后的 `kv_cache_dtype` 必须与之相等（`fp8_e4m3` 即 `fp8`）。未设置该项的运行选择不含此键的曲线 |
 
-`collection` 记录曲线的测量方式：`engine`、`draft`、`draft_sample`（`greedy`、`probabilistic`）、`verify`（`standard`、`block`、`relaxed`）、`adaptive`、`topology`（`chain`、`tree-topk<N>`）、`draft_precision`（草稿权重的量化方式）、`draft_kv_cache_dtype` 和 `kv_cache_dtype`（目标模型的）。`provisional: true` 表示该曲线并非针对该模型测量。每项为 `{value, source}`：
+`collection` 记录曲线的测量方式：`engine`、`draft`、`draft_sample`（`greedy`、`probabilistic`）、`verify`（`standard`、`block`、`relaxed`、`fly`）、`adaptive`、`topology`（`chain`、`tree-topk<N>`）、`draft_precision`（草稿权重的量化方式）、`draft_kv_cache_dtype` 和 `kv_cache_dtype`（目标模型的）。`provisional: true` 表示该曲线并非针对该模型测量。每项为 `{value, source}`：
 
 | Source | 含义 |
 | --- | --- |
 | `explicit` | 由收集脚本或配方显式设置 |
 | `documented` | 由 connector 或引擎确定：配方中的 synthetic 采样器会变为 `block`；block、relaxed 和 adaptive 验证均需显式开启，未设置即为 `standard` 且非自适应 |
-| `assumed` | connector 自身的判断，例如 ATOM DSpark 采用 probabilistic 草稿 |
+| `assumed` | connector 自身的判断，适用于配方和引擎文档均未明确的情况 |
 | `default` | 未设置，沿用引擎默认值；`value` 为 null |
-| `unknown` | 无法读取，例如 ATOM 的验证器；`value` 为 null |
+| `unknown` | 无法读取，例如 TileRT 的验证器；`value` 为 null |
 
 [`infx/srt_slurm/spec_identity.py`](../srt_slurm/spec_identity.py) 用同一词汇描述运行的生成角色，并对照所选曲线进行审计，但不改变选择结果。KV cache dtype 会做归一化：`fp8_e4m3` 即 `fp8`，`bfloat16` 即 `bf16`，`auto` 为引擎默认值。结果类型包括 `mismatch`（双方值均已知且不同）、`unverified`（任一方为引擎默认值或未知，双方同为同一引擎默认值时除外）、`adaptive`（不适用固定 k 曲线）、`provisional` 和 `engine`。审计扫描矩阵中的每个推测解码角色：
 

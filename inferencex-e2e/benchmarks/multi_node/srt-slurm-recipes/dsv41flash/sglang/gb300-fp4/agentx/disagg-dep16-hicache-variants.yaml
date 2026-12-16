@@ -5,8 +5,8 @@ base:
   identity:
     model: {}
     frameworks:
-      dynamo: "1.9.0.dev20261212"
-      sglang: "0.0.0.dev1+g42783e2df"
+      dynamo: "1.9.0.dev20261214"
+      sglang: "0.0.0.dev1+gb7dd2d4ac"
   dynamo:
     install: false
     request_plane: tcp
@@ -254,6 +254,7 @@ override_12p1d_dep2_dep32_b72_c10288:
       args:
         hicache-ratio: 3.0
         mem-fraction-static: 0.89
+        speculative-dspark-block-size: 3
         engram-config: '{"placement":"gpu","replication":"group_shards","group_size":24,"group_store":"/logs/engram-group-store"}'
     decode:
       nodes: 8
@@ -265,6 +266,7 @@ override_12p1d_dep2_dep32_b72_c10288:
         load-balance-method: total_requests
         max-running-requests: 2304
         cuda-graph-max-bs-decode: 72
+        speculative-dspark-block-size: 3
 
 override_7p1d_dep2_dep16_b128_c6600:
   name: dsv41flash-fp4-gb300-dynamo-sglang-agentx-disagg-dep16-hicache-7p1d-dep2-dep16-b128-c6600
@@ -276,11 +278,13 @@ override_7p1d_dep2_dep16_b128_c6600:
     prefill:
       args:
         stream-interval: 32
+        speculative-dspark-block-size: 3
         engram-config: '{"placement":"cpu","replication":"group_shards","group_size":14,"group_store":"/logs/engram-group-store"}'
     decode:
       args:
         max-running-requests: 2048
         cuda-graph-max-bs-decode: 128
+        speculative-dspark-block-size: 3
 
 override_8p1d_dep2_dep16_b160_c7600:
   name: dsv41flash-fp4-gb300-dynamo-sglang-agentx-disagg-dep16-hicache-8p1d-dep2-dep16-b160-c7600
@@ -292,11 +296,13 @@ override_8p1d_dep2_dep16_b160_c7600:
     prefill:
       args:
         stream-interval: 32
+        speculative-dspark-block-size: 3
         engram-config: '{"placement":"cpu","replication":"group_shards","group_size":16,"group_store":"/logs/engram-group-store"}'
     decode:
       args:
         max-running-requests: 2560
         cuda-graph-max-bs-decode: 160
+        speculative-dspark-block-size: 3
 
 override_8p1d_dep2_dep16_b192_c9000:
   name: dsv41flash-fp4-gb300-dynamo-sglang-agentx-disagg-dep16-hicache-8p1d-dep2-dep16-b192-c9000
@@ -308,6 +314,7 @@ override_8p1d_dep2_dep16_b192_c9000:
     prefill:
       args:
         stream-interval: 32
+        speculative-dspark-block-size: 3
         engram-config: '{"placement":"cpu","replication":"group_shards","group_size":16,"group_store":"/logs/engram-group-store"}'
     decode:
       args:
@@ -315,3 +322,4 @@ override_8p1d_dep2_dep16_b192_c9000:
         max-running-requests: 3072
         cuda-graph-max-bs-decode: 192
         disaggregation-decode-extra-slots: 128
+        speculative-dspark-block-size: 3

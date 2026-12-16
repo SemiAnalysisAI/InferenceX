@@ -191,6 +191,7 @@ def point_argv(result: Path) -> list[str]:
     return ["fixed-seq", "point", *(token for pair in flags.items() for token in pair)]
 
 
+@pytest.mark.repo_data
 @pytest.mark.parametrize("client_failed", [True, False])
 def test_single_node_does_not_report_success_without_a_completed_window(
     tmp_path, tools, client_failed,
@@ -210,6 +211,7 @@ def test_single_node_does_not_report_success_without_a_completed_window(
     assert not (windows / "point_conc4.json").exists()
 
 
+@pytest.mark.repo_data
 @pytest.mark.parametrize(
     ("framework", "chat_template", "args", "flags"),
     [
@@ -282,6 +284,7 @@ def test_single_node_point_runs_nothing_when_eval_only_or_misconfigured(
     assert list((tmp_path / "logs").iterdir()) == []
 
 
+@pytest.mark.repo_data
 def test_multi_node_shim_writes_one_result_and_power_window_per_concurrency(
     tmp_path, tools, http_server
 ):

@@ -5,8 +5,8 @@ base:
   identity:
     model: {}
     frameworks:
-      dynamo: "1.9.0.dev20261212"
-      sglang: "0.0.0.dev1+g42783e2df"
+      dynamo: "1.9.0.dev20261214"
+      sglang: "0.0.0.dev1+gb7dd2d4ac"
   dynamo:
     install: false
     request_plane: tcp
@@ -163,12 +163,15 @@ override_tp4_cap2:
         prefill-decode-interval: 96
         swa-prefix-tails: 4096
 
-override_tp4_cap6:
-  name: dsv41flash-fp4-gb300-dynamo-sglang-agentx-agg-tp4ep1-cap6
+override_tp4_cap3:
+  name: dsv41flash-fp4-gb300-dynamo-sglang-agentx-agg-tp4ep1-cap3
   roles:
     agg:
       args:
-        max-running-requests: 6
-        cuda-graph-max-bs-decode: 6
-        prefill-decode-interval: 96
+        max-running-requests: 3
+        cuda-graph-max-bs-decode: 3
+        prefill-decode-interval: 128
         swa-prefix-tails: 4096
+        cuda-graph-backend-prefill: breakable
+        cuda-graph-bs-prefill: [512, 1024, 2048, 4096, 8192]
+        cuda-graph-prefill-max-context: 1048576

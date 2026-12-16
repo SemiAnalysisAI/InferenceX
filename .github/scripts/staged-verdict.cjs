@@ -3,89 +3,34 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 
 const repo = 'SemiAnalysisAI/InferenceX';
-const staging = new URL(process.env.STAGING_APP_URL ??
-  'https://inferencemax-app-git-staging-semianalysisai.vercel.app').origin;
 const appRepo = process.env.APP_REPO ?? 'SemiAnalysisAI/InferenceX-app';
-const ids = 'A1 A2 A3 A4 A5 B1 B2 B2b B3 B4 C1 C2 C3 C4 C5 C6 D1 D2 D3 D4 E1 E2 E3 E4 E5 E6 E7 F1 F2 F3 F4 F5 G1 G2 G3 H1 H2 H3 I1 I2 J1 J2 J3 J4'.split(' ');
-const icons = new Map([['FAIL', '❌'], ['WARN', '⚠️'], ['PASS', '✅'], ['N/A', '➖']]);
+function isPublisher(user) {
+  return user?.id === 256449835 && user.login === 'butter-robot-infx';
+}
 
 function number(n) {
   assert(Number.isSafeInteger(n) && n > 0, 'Expected a positive integer');
   return n;
 }
 
-function plain(s) {
-  assert(typeof s === 'string' && s.trim() && s.length <= 1400, 'Invalid evidence length');
-  assert(!/[\x00-\x1f\x7f<>@\\\[\]\u202a-\u202e\u2066-\u2069]|:\/\/|www\./iu.test(s),
-    'Expected single-line plain evidence without mentions or links');
-  assert(!/[\p{Cf}\u2028\u2029]/u.test(s), 'Hidden formatting is not allowed');
-  return s.replaceAll('&', '&amp;').replace(/[*_`~]/g, '\\$&');
-}
-
-function render({ pr, run, checks, charts, table }, test = false) {
-  number(pr);
-  number(run);
-  assert(Array.isArray(checks) && checks.length === ids.length, 'Expected all 44 checks');
-  const rows = new Map();
-  for (const { id, status, detail, evidence } of checks) {
-    assert(ids.includes(id) && !rows.has(id) && icons.has(status), 'Invalid or duplicate check');
-    const text = plain(detail);
-    const parts = /^([^:]{1,64}): (.+)$/.exec(text);
-    const title = parts ? id + ' (' + parts[1] + ')' : id;
-    let link = '';
-    if (evidence !== undefined) {
-      assert(typeof evidence === 'string' && !/[\s()<>\\]/.test(evidence));
-      const url = new URL(evidence);
-      const runPath = '/' + repo + '/actions/runs/' + run;
-      const action = url.origin === 'https://github.com' &&
-        (url.pathname === runPath || (url.pathname.startsWith(runPath + '/') &&
-          /^\/(job|artifacts|attempts)\/\d+$/.test(url.pathname.slice(runPath.length))));
-      const log = url.origin === staging &&
-        /^\/api\/v1\/(server-log|server-log-files|trace-server-metrics|request-chart-data)$/.test(url.pathname) &&
-        /^\d+$/.test(url.searchParams.get('id'));
-      assert(!url.username && !url.password && (action || log), 'Invalid evidence target');
-      link = ' ([evidence](' + evidence + '))';
-    }
-    rows.set(id, { status, text: icons.get(status) + ' ' + title + ': ' + status + ' — ' +
-      (parts ? parts[2] : text) + link });
+function parseReport({ pr, run, stage, workflow, body, mode }) {
+  assert(['preview', 'test', 'publish'].includes(mode), 'Unknown publication mode');
+  const input = {};
+  for (const [key, value] of Object.entries({ pr, run, stage, workflow })) {
+    assert(/^[1-9][0-9]*$/.test(value), 'Invalid ' + key);
+    input[key] = number(Number(value));
   }
-  const lines = status => ids.filter(id => rows.get(id).status === status).map(id => rows.get(id).text);
-  const result = lines('FAIL').length ? 'FAIL' : lines('WARN').length ? 'WARN' : 'PASS';
-  assert(Array.isArray(charts) && charts.length > 0 && charts.length <= 32, 'Missing or excessive charts');
-  const plots = charts.map(({ url, label, image }) => {
-    assert(typeof url === 'string' && !/[\s()<>\\]/.test(url), 'Invalid chart URL');
-    const target = new URL(url);
-    assert(target.origin === staging && !target.username && !target.password &&
-      target.pathname === '/infx/inference' && !target.hash &&
-      target.searchParams.get('i_dates')?.split('~').includes('r' + run), 'Wrong staging target');
-    const title = plain(label);
-    if (image) assert(/^https:\/\/github\.com\/user-attachments\/assets\/[a-f0-9-]{36}$/.test(image),
-      'Invalid chart asset');
-    return title + '\n' + (image ? '![' + title + '](' + image + ')\n' : '') +
-      '[Open this chart on staging](' + url + ')';
-  });
-  assert(Array.isArray(table) && table.length >= 3 && table.length <= 300, 'Invalid point table');
-  const points = table.map(line => {
-    assert(typeof line === 'string' && line.startsWith('|') && line.endsWith('|') &&
-      line.split('|').length === table[0].split('|').length, 'Invalid table row');
-    return plain(line);
-  });
-  assert(/^\|[ |:-]+\|$/.test(points[1]), 'Invalid table separator');
-  const tag = test ? 'butter-perf-test' : 'computer-verify';
-  const body = [
-    '## ' + icons.get(result) + (test ? ' Butter test: ' : ' ') + 'Staged run verification: ' + result,
-    'Automated check of the data staged from run [' + run + '](https://github.com/' + repo +
-      '/actions/runs/' + run + '): the ingested rows, logs, artifacts and staging charts. ' +
-      'This is separate from the PR review verdict.',
-    ...lines('FAIL'), ...lines('WARN'),
-    '<details>\n<summary>Passed and not applicable checks</summary>',
-    ...lines('PASS'), ...lines('N/A'), '</details>',
-    '<details>\n<summary>Staging charts and per-point table</summary>',
-    ...plots, points.join('\n'), '</details>',
-    '<!-- ' + tag + ' run=' + run + ' -->',
-  ].join('\n\n');
-  assert(Buffer.byteLength(body) < 65000, 'Comment too large');
-  return body;
+  assert(typeof body === 'string' && Buffer.byteLength(body) < 65000, 'Invalid comment size');
+  const lines = body.split('\n');
+  const tag = mode === 'test' ? 'butter-perf-test' : 'computer-verify';
+  assert(lines.at(-1) === '<!-- ' + tag + ' run=' + run + ' -->', 'Wrong verdict marker');
+  const skipped = 'Staged run verification skipped: run [' + run + '](https://github.com/' +
+    repo + '/actions/runs/' + run + ') has no staged benchmark results, so there is nothing to check. ' +
+    'This verification covers fixed-sequence and agentic runs.';
+  assert((lines[0].startsWith('##') && lines[0].includes('Staged run verification:')) ||
+    (lines[0] === skipped && lines.slice(1, -1).every(line => !line.trim())),
+    'Invalid verdict heading or skip notice');
+  return { ...input, body, mode };
 }
 
 function validateStage(input, comments) {
@@ -112,15 +57,24 @@ function gh(args, payload) {
   const output = execFileSync('gh', ['api', ...args], {
     input: payload && JSON.stringify(payload), encoding: 'utf8', maxBuffer: 32 * 1024 * 1024,
   });
-  return JSON.parse(output);
+  return output.trim() ? JSON.parse(output) : null;
+}
+
+function authorizePublication(mode, input, env) {
+  if (mode === 'test') {
+    assert(input.pr === 5553 && input.run === 48881877985 && input.stage === 7682404349,
+      'Test limited to the approved staging');
+    return;
+  }
+  assert(mode === 'publish' && env.LIVE_ENABLED === 'true', 'Live publishing disabled');
+  assert(env.WEBHOOK_CONFIGURED === 'false' ||
+    (env.WEBHOOK_CONFIGURED === 'true' && env.DELEGATES_PUBLISH === 'true'),
+    'Webhook publication must be explicitly delegated to Actions');
 }
 
 function main() {
-  const { verdict, mode } = JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH)).inputs;
-  const input = JSON.parse(verdict);
-  assert(['preview', 'test', 'publish'].includes(mode));
-  const test = mode === 'test';
-  const body = render(input, test);
+  const input = parseReport(JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH)).inputs);
+  const { mode, body } = input;
   const path = 'repos/' + repo + '/issues/' + input.pr + '/comments';
   const comments = gh([path + '?per_page=100', '--paginate', '--slurp']).flat();
   validateStage(input, comments);
@@ -128,24 +82,33 @@ function main() {
     console.log('Validated staged verdict for PR #' + input.pr);
     return;
   }
-  if (test) assert(input.pr === 5553 && input.run === 48881877985 && input.stage === 7682404349,
-    'Test limited to the approved staging');
-  else assert(process.env.LIVE_ENABLED === 'true' && process.env.LEGACY_ENABLED === 'false',
-    'Live publishing disabled or original webhook still configured');
-  assert(gh(['user']).login === 'Klaud-Cold', 'Publisher identity mismatch');
-  const marker = body.split('\n').at(-1);
-  const previous = comments.filter(c => c.user.login === 'Klaud-Cold' && c.body.trim().endsWith(marker));
-  assert(previous.length <= 1, 'Ambiguous previous verdict');
-  const existing = previous[0];
-  if (existing && (test || existing.body === body)) {
-    console.log('Already published: ' + existing.html_url);
-    return;
-  }
-  const dest = existing ? 'repos/' + repo + '/issues/comments/' + existing.id : path;
-  const posted = gh([dest, '--method', existing ? 'PATCH' : 'POST', '--input', '-'], { body });
-  assert(posted.user.login === 'Klaud-Cold' && posted.body === body, 'Unexpected publication result');
-  console.log(posted.html_url);
+  authorizePublication(mode, input, process.env);
+  console.log(publishVerdict(input, comments, body, gh).html_url);
 }
 
-module.exports = { render, validateStage };
+function publishVerdict(input, comments, body, api) {
+  assert(isPublisher(api(['user'])), 'Publisher identity mismatch');
+  const marker = body.split('\n').at(-1);
+  const matches = c => isPublisher(c.user) && c.body.trim().split('\n').at(-1) === marker;
+  const previous = comments.filter(matches).sort((a, b) => b.id - a.id);
+  // A retry after a failed cleanup must not create a third copy.
+  const latest = previous[0];
+  const retry = latest && latest.id > input.stage && latest.body === body;
+  assert(previous.length <= (retry ? 2 : 1), 'Ambiguous previous verdict');
+  const path = 'repos/' + repo + '/issues/' + input.pr + '/comments';
+  const posted = retry ? latest : api([path, '--method', 'POST', '--input', '-'], { body });
+  assert(isPublisher(posted.user) && posted.body === body &&
+    number(posted.id) > input.stage, 'Unexpected publication result');
+  const old = previous[retry ? 1 : 0];
+  if (old) {
+    assert(number(old.id) < posted.id, 'Unexpected comment order');
+    const target = 'repos/' + repo + '/issues/comments/' + old.id;
+    const current = api([target]);
+    assert(current.id === old.id && matches(current) && current.body === old.body, 'Previous verdict changed');
+    api([target, '--method', 'DELETE']);
+  }
+  return posted;
+}
+
+module.exports = { parseReport, validateStage, authorizePublication, publishVerdict };
 if (require.main === module) main();
