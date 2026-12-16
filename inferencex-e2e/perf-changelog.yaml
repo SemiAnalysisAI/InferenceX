@@ -14677,3 +14677,10 @@
   description:
     - "Update the vLLM image from nightly-f07ca06 to nightly-5a6706e (pinned by digest)."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5679
+
+- config-keys:
+    - minimaxm31flash-fp4-h100-vllm-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the vLLM image from nightly-8ca7663 to the v0.35.0 release (pinned by digest)."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5697
