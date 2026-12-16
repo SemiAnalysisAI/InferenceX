@@ -14592,3 +14592,12 @@
     - "PD points: 3 prefill workers + DEP32 decode at c3456 (decode batch 20, 640 slots, extra slots 128, soft session affinity with router-decode-active-request-weight 1000000, blockwise rejection); 3 + DEP16 at c3456 (batch 48); 4 + DEP16 at c4992 (batch 80, 1280 slots, DSpark block 4); 5 + DEP16 at c6720 (batch 128, 2048 slots, DSpark block 3). At c4992 and c6720 the decode runs mem-fraction-static 0.78 and a smaller DSpark block, since a large decode batch is bound by the tokens it verifies per step. Each prefill worker is DEP4 (tp/attn-dp/ep 4, max-running-requests 256, mem-fraction-static 0.85, MegaMoE cap 65536 tokens per rank), where the GB300 key runs DEP2: at DEP2 the expert weights per GPU leave a 186 GB GB200 too little HBM for a KV pool. The prefill keeps the GB300 recipe's local HiCache tier at hicache-ratio 3.0 and shares one Engram table on the host across all prefill GPUs (group_shards, group_size the prefill GPU count)."
     - "The decode runs EPLB with as many redundant experts as decode GPUs (16 or 32), a rebalance every 15000 iterations and peer-read Engram lookup, as on GB300, at mem-fraction-static 0.70 (0.78 at c4992 and c6720) to leave room for rebalances on the smaller GPU. Mooncake moves KV over RDMA on the fabric devices. No change to quantization, KV cache dtype, checkpoint or the DSpark spec method."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5432
+
+- config-keys:
+    - dsv41flash-fp4-gb200-sglang-agentic-dspark
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Set dsv4-attn-backend to flashmla_mega for DEP4 HiCache concurrency 64, 96, 160 and 256 and to flashmla for TP4/EP1 concurrency 32."
+    - "Move concurrency 16 from TP4/EP4 to TP4/EP1."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5666
