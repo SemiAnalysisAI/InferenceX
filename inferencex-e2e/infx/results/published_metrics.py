@@ -135,7 +135,7 @@ def physical_gpus(row: Mapping[str, Any]) -> int | None:
 
 
 def engine(framework: str) -> str:
-    return str(framework).removeprefix("dynamo-").removeprefix("infera-")
+    return str(framework).removeprefix("dynamo-")
 
 
 def engine_source(row: Mapping[str, Any]) -> dict[str, str | None]:

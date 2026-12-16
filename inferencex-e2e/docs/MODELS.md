@@ -117,7 +117,7 @@ The `framework` key in `*-master.yaml` names only the base serving engine, such 
 
 Disaggregated serving and routers or orchestrators such as SMG, vllm-router, NVIDIA Dynamo, AMD [Infera](https://github.com/AMD-AGI/Infera), atomesh, and llm-d remain allowed. Declare disaggregation with `disagg: true` and the router or orchestrator with the `router` metadata key (see [config fields](../configs/CONFIGS.md)); neither changes `framework`. For example, SGLang behind the Infera router is `framework: sglang` with `router: { name: infera-router, version: "<amd-infera version>" }`.
 
-The following existing models are grandfathered and may keep their current composite `framework` values: Kimi-K3.1-Pro (`kimik3.1`), DeepSeek-V4.1-Flash (`dsv41flash`), MiniMax-M3.1-Flash (`minimaxm31flash`), Muse Spark Open 816B-A42B (`musespark`), GLM-5.3-Flash (`glm5.3flash`), GLM-5.3 (`glm5.3`), GLM-5.2 (`glm5.2`), Qwen3.8-Flash-Next (`qwen3.8next`), and DeepSeek-R1-0528 (`dsr1`). Every other model, including all newly added models, must use the base framework value.
+The following existing models are grandfathered and may keep their current composite `framework` values: Kimi-K3.1-Pro (`kimik3.1`), DeepSeek-V4.1-Flash (`dsv41flash`), MiniMax-M3.1-Flash (`minimaxm31flash`), Muse Spark Open 816B-A42B (`musespark`), GLM-5.3-Flash (`glm5.3flash`), GLM-5.3 (`glm5.3`), GLM-5.2 (`glm5.2`), Qwen3.8-Flash-Next (`qwen3.8next`), and DeepSeek-R1-0528 (`dsr1`). Every other model, including all newly added models, must use the base framework value. No model used an `infera-*` value when this policy took effect, so none is grandfathered: Infera deployments always declare the base engine and `router:`.
 
 ### KV cache offloading policy
 
