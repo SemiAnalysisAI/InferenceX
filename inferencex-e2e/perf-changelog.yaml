@@ -14652,11 +14652,11 @@
     - "The DEP8 router moves from vllm-router 0.1.14 to 0.1.18.1 with --listen-backlog 4096, so the AgentX warm-up burst of new connections is not reset. All other DEP8 settings are unchanged: AITER MegaMoE over MoRI, per-tensor FP8 KV cache, Engram tables in HBM with embedding_across_dp, max-num-seqs 128 (160 at concurrency 1024 and 1280), max-num-batched-tokens 32768, long-prefill-token-threshold 8192, max-cudagraph-capture-size 1024, monokernel off, consistent-hash routing."
     - "The non-DEP8 points keep kernel-config amd_kernels.enabled=false and all their other recipe settings."
     - "Draft data type unchanged: the DSpark draft (mtp.0-2 in the target checkpoint) runs as shipped, with FP8 E4M3 32x32 UE8M0 block-scaled attention, shared-expert and main_proj weights run as MXFP8, MXFP4 routed experts (a8w4), BF16 gate, norms and the shared LM head, and the KV cache dtype it inherits from the target (fp8_ds_mla by default, per-tensor fp8_e4m3 at DEP8)."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/TBD
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5677
 
 - config-keys:
     - dsv41flash-fp4-mi355x-vllm-agentic-dspark-umbp
   description:
     - "Retire the MI355X vLLM DeepSeek-V4.1-Flash DP2 points (DP2 c128, DP2 UMBP c256/c384) and remove their recipe overrides. They are off the throughput-interactivity Pareto frontier: DEP8 c512 and c1024 reach more throughput per GPU at higher interactivity."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/TBD
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5677
   retired: true
