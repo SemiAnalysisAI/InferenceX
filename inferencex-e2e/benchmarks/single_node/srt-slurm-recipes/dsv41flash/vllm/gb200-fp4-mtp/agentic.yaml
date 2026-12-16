@@ -20,6 +20,7 @@ base:
     max_attempts: 1440
   roles:
     agg:
+      shared_host_memory: true
       nodes: 1
       args:
         served-model-name: deepseek-ai/DeepSeek-V4.1-Flash

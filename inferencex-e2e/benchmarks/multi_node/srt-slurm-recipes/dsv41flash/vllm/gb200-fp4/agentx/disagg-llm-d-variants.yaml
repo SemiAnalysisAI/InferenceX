@@ -136,14 +136,13 @@ base:
         - pluginRef: queue-scorer
           weight: 1
         - pluginRef: max-score-picker
+  engine:
+    type: vllm
+    connector: null
+    dp_launch_mode: per_node
+    set_visible_devices: true
   roles:
     prefill:
-      engine:
-        type: vllm
-        connector: null
-        dp_launch_mode: per_gpu
-        set_visible_devices: true
-      shared_host_memory: true
       nodes: 3
       workers: 3
       gpus: 4
@@ -221,11 +220,6 @@ base:
         enable-chunked-prefill: true
         enable-prefix-caching: true
     decode:
-      engine:
-        type: vllm
-        connector: null
-        dp_launch_mode: per_node
-        set_visible_devices: true
       nodes: 4
       workers: 1
       gpus: 16
