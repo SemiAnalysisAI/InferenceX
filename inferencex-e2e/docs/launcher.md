@@ -174,7 +174,9 @@ so workers sharing a host or port remain distinct.
 The producer omits `server_metrics`, `kv_cache_pool_tokens`
 and server parser warnings. For client counts use `num_requests_successful`,
 `request_metrics.tokens.input.total` and `request_metrics.tokens.output_actual.total`.
-These exclude warmup, failed and cancelled requests.
+These counts exclude warmup requests, failed or cancelled requests, and requests
+skipped because of context overflow. An error in either the request metadata or
+the top-level record also excludes the request.
 
 Disaggregated prefill/decode (P/D) runs always weight each request by input plus
 output tokens (`active_token_weight_source = total_tokens`). Decode workers can

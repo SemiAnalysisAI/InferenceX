@@ -12,6 +12,7 @@ from typing import IO, Any
 
 from infx.results.redact import _replace
 
+_REQUEST_FLAGS = ("was_failed", "was_cancelled", "context_overflow_skip")
 _AFTER_ID_KEY = re.compile(r'[ \t\r\n]*(:[ \t\r\n]*(?:"([^"]*)")?)?')
 _METRIC_HOST = re.compile(
     rb'(?P<prefix>^"?|:(?:\\?/){2}|"(?:endpoint(?:_url)?|url|host)"\s*:\s*"|(?P<other>[",]))'
@@ -115,20 +116,28 @@ def load_records_with_accounting(
             metadata = obj.get("metadata", {})
             phase = metadata.get("benchmark_phase")
             is_warmup = phase is not None and phase != "profiling"
-            error = obj.get("error")
             if is_warmup:
                 accounting["records_warmup_dropped"] += 1
-            if error:
+            error = _record_error(metadata, obj)
+            if error is not None:
                 accounting["records_error_dropped"] += 1
                 category = _error_category(error)
                 categories = accounting["error_categories"]
                 categories[category] = categories.get(category, 0) + 1
-            if error or is_warmup or metadata.get("was_cancelled") is True:
+                continue
+            if is_warmup or any(metadata.get(flag, False) is not False for flag in _REQUEST_FLAGS):
                 continue
             records.append(obj)
     accounting["records_profiled"] = len(records)
     accounting["records_dropped_total"] = accounting["records_total"] - len(records)
     return records, accounting
+
+
+def _record_error(metadata: Mapping[str, Any], row: Mapping[str, Any]) -> Any:
+    for error in (metadata.get("error"), row.get("error")):
+        if error is not None and error is not False and error != "":
+            return error
+    return None
 
 
 def _error_category(error: Any) -> str:

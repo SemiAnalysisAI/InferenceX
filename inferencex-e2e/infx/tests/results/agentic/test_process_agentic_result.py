@@ -15,7 +15,11 @@ import pytest
 from hypothesis import given, strategies as st
 
 from infx.results import redact
-from infx.results.agentic.artifacts import _error_category, iter_trace_blobs
+from infx.results.agentic.artifacts import (
+    _error_category,
+    iter_trace_blobs,
+    load_records_with_accounting,
+)
 from infx.results.agentic.common import stats_for
 from infx.results.agentic.request_metrics import (
     compute_qps_stats,
@@ -851,12 +855,16 @@ def test_gpu_shape_preserves_parsing_and_validation_order(env, error_type, messa
         _gpu_shape(env)
 
 
-@pytest.mark.parametrize("error,category", [
-    ({"type": "HTTPStatusError", "message": "500 server error"}, "HTTPStatusError"),
-    (" \t\r\n", "unknown"),
-    ({"message": " \t\r\n"}, "unknown"),
+@pytest.mark.parametrize("metadata_error,error,category", [
+    (False, {"type": "HTTPStatusError", "message": "500 server error"}, "HTTPStatusError"),
+    ("Timeout: deadline exceeded", None, "Timeout"),
+    ({"type": "Timeout"}, "HTTPStatusError", "Timeout"),
+    (None, " \t\r\n", "unknown"),
+    ("", {"message": " \t\r\n"}, "unknown"),
 ])
-def test_processor_surfaces_request_accounting(tmp_path: Path, error, category):
+def test_processor_surfaces_request_accounting(
+    tmp_path: Path, metadata_error: object, error: object, category: str,
+) -> None:
     result_dir = tmp_path / "results"
     artifact = result_dir / "aiperf_artifacts"
     artifact.mkdir(parents=True)
@@ -895,6 +903,7 @@ def test_processor_surfaces_request_accounting(tmp_path: Path, error, category):
         start_ns=3_000_000_000,
         end_ns=4_000_000_000,
     )
+    errored["metadata"]["error"] = metadata_error
     errored["error"] = error
 
     with open(artifact / "profile_export.jsonl", "w") as f:
@@ -1036,9 +1045,14 @@ def test_aggregate_frontend_with_whitespace_is_not_a_router(tmp_path: Path) -> N
     assert agg["server_metrics_metadata"]["endpoint_roles"] == {}
 
 
-@pytest.mark.parametrize(("phase", "cancelled"), [("warmup", False), ("profiling", True)])
-def test_processor_excludes_warmup_and_cancelled_records(
-    tmp_path: Path, phase: str, cancelled: bool,
+@pytest.mark.parametrize(("metadata", "warmup_dropped"), [
+    pytest.param({"benchmark_phase": "warmup"}, 1, id="warmup"),
+    pytest.param({"was_cancelled": True}, 0, id="cancelled"),
+    pytest.param({"was_failed": True}, 0, id="failed"),
+    pytest.param({"context_overflow_skip": True}, 0, id="context-overflow"),
+])
+def test_processor_excludes_warmup_and_unsuccessful_records(
+    tmp_path: Path, metadata: dict[str, str | bool], warmup_dropped: int,
 ) -> None:
     result_dir = tmp_path / "results"
     artifact = result_dir / "aiperf_artifacts"
@@ -1055,7 +1069,8 @@ def test_processor_excludes_warmup_and_cancelled_records(
         start_ns=1_000_000_000,
         end_ns=2_000_000_000,
     )
-    excluded["metadata"].update(benchmark_phase=phase, was_cancelled=cancelled)
+    excluded["metadata"].update(metadata)
+    del excluded["error"]
 
     profiling = _make_record(
         conv_id="trace-A",
@@ -1068,6 +1083,8 @@ def test_processor_excludes_warmup_and_cancelled_records(
         start_ns=3_000_000_000,
         end_ns=4_000_000_000,
     )
+    profiling["metadata"].update(was_failed=False, context_overflow_skip=False, error="")
+    profiling["error"] = False
 
     with open(artifact / "profile_export.jsonl", "w") as f:
         f.write(json.dumps(excluded) + "\n")
@@ -1082,11 +1099,28 @@ def test_processor_excludes_warmup_and_cancelled_records(
     assert agg["request_accounting"]["records_total"] == 2
     assert agg["request_accounting"]["records_profiled"] == 1
     assert agg["request_accounting"]["records_dropped_total"] == 1
-    assert agg["request_accounting"]["records_warmup_dropped"] == int(phase == "warmup")
+    assert agg["request_accounting"]["records_warmup_dropped"] == warmup_dropped
     assert agg["request_accounting"]["records_error_dropped"] == 0
     assert agg["request_metrics"]["tokens"]["input"]["total"] == 100
     assert agg["request_metrics"]["tokens"]["output_actual"]["total"] == 50
     assert agg["request_metrics"]["latency"]["ttft"]["mean"] == pytest.approx(0.03)
+
+
+def test_malformed_status_values_do_not_count_as_successes(tmp_path: Path) -> None:
+    path = tmp_path / "profile_export.jsonl"
+    rows = [
+        {"metadata": {"benchmark_phase": "profiling", "was_failed": "false"}},
+        {"metadata": {"benchmark_phase": "profiling", "context_overflow_skip": 0}},
+        {"metadata": {"benchmark_phase": "profiling", "was_cancelled": None}},
+        {"metadata": {"benchmark_phase": "profiling", "error": {}}},
+        {"metadata": {"benchmark_phase": "profiling"}, "error": 0},
+    ]
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+
+    records, accounting = load_records_with_accounting(path)
+
+    assert records == []
+    assert accounting["records_dropped_total"] == 5
 
 
 def test_processor_uses_aiperf_theoretical_cache_metric(tmp_path: Path):
