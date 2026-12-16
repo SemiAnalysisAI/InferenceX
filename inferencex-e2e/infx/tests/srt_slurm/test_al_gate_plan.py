@@ -217,3 +217,15 @@ def test_the_summary_tabulates_every_downloaded_gate(tmp_path, capsys):
         f"| `b` | lm-eval | {DSV4} | 3 | 2.40 | 2.20 | 0.917 | below |",
     ]
     assert al_gate.summarize([]) == ""
+
+
+def test_role_tokenizer_path_propagates_to_gate_unless_benchmark_sets_tokenizer(golden_dir):
+    recipe = vllm_recipe(MTP3, **{"tokenizer-path": "/mnt/hf/pinned-snap"})
+    gate = al_gate.plan(recipe, "vllm", EVAL, golden_dir=golden_dir)
+    assert gate["tokenizer"] == "/mnt/hf/pinned-snap"
+    result = apply_native(recipe, al_gate.overrides(gate, EVAL))
+    assert result["benchmark"]["env"]["TOKENIZER"] == "/mnt/hf/pinned-snap"
+
+    recipe["benchmark"]["env"] = {"TOKENIZER": "/model"}
+    explicit = al_gate.plan(recipe, "vllm", EVAL, golden_dir=golden_dir)
+    assert "tokenizer" not in explicit
