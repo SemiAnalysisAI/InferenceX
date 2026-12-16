@@ -22,6 +22,40 @@ pip_retry() {
     return 1
 }
 
+# srtctl pip-installs ai-dynamo in every role right after this script (worker preamble:
+# bash <this script> && the install, flock-wrapped on the Python prefix with a completion
+# sentinel). One corrupted pypi.nvidia.com wheel download has killed eval jobs (pip hash
+# mismatch, a different wrong hash each time), so run the same install here first, with
+# retries, and leave the sentinel for srtctl's wrapper to skip. PIP_BREAK_SYSTEM_PACKAGES
+# (decode's apt Python is externally managed) reaches the install from the recipe's worker
+# env; this script is a bash child, so an export here would not reach srtctl's own
+# install either.
+dynamo_preinstall() {
+    if [ ! -f /srtctl-runtime/dynamo_wheels.py ] || [ -z "${DYNAMO_VERSION:-}" ]; then
+        return 0  # a launch path without srtctl's dynamo wheel install
+    fi
+    local attempt
+    DYN_LOCK_DIR="$(python3 -c 'import sys; print(sys.prefix)' 2>/dev/null || echo "${HOME:-/root}")"
+    (
+        flock -x 200
+        if [ -f "$DYN_LOCK_DIR/.srtctl_dynamo_install.complete" ]; then
+            echo 'dynamo install already completed in this environment, skipping'
+            exit 0
+        fi
+        for attempt in 1 2 3; do
+            # PIP_NO_CACHE_DIR: a retry must not reuse a corrupted download.
+            if PIP_NO_CACHE_DIR=1 python3 /srtctl-runtime/dynamo_wheels.py install; then
+                touch "$DYN_LOCK_DIR/.srtctl_dynamo_install.complete"
+                exit 0
+            fi
+            echo "dynamo install failed (attempt $attempt of 3); retrying" >&2
+            if [ "$attempt" -lt 3 ]; then sleep $((attempt * 10)); fi
+        done
+        echo "ERROR: dynamo install failed 3 times in the setup script pre-install" >&2
+        exit 1
+    ) 200>"$DYN_LOCK_DIR/.srtctl_dynamo_install.lock"
+}
+
 # BOOTSTRAP_TORCH=<torch spec>: the decode container is the plain CUDA runtime image (no Python
 # stack); install Python, pip and the pinned official Torch wheel before tilert.
 if [[ "$TILERT_ROLE" == decode && -n "${BOOTSTRAP_TORCH:-}" ]]; then
@@ -149,3 +183,7 @@ if got != want:
 PY
     fi
 fi
+
+# The retrying ai-dynamo pre-install (dynamo_preinstall above); with the sentinel in place,
+# srtctl's own install right after this script skips.
+dynamo_preinstall
