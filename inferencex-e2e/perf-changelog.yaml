@@ -14638,3 +14638,10 @@
     - "Disaggregated prefill uses MXFP4 MegaMoE (deep_gemm_mega_moe) with a 32,768-token batch cap (8,192 for TP4); decode uses the default MoE backend with VLLM_ERGO_KVB_DECODE, the fused boundary and the fused router-up GEMM, max-num-seqs 128 (96 at concurrency 48), CUDA graphs up to 9 tokens per request, block size 64 and stream interval 1."
     - "Every point: FlashInfer with BF16 queries, FP8 global KV and BF16 sliding-window KV, a 1,048,576-token context, and the native BF16 Amazon-FMR/Ergo-dspark draft (revision dd6ea892) with eight draft tokens, probabilistic drafting and block verification; throughput uses the Ergo golden acceptance curve from #5344."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5675
+
+- config-keys:
+    - dsv41flash-fp4-b200-vllm-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the vLLM image from cu134-nightly-40941f2 to cu134-nightly-f5d9329, pinned by digest."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5682
