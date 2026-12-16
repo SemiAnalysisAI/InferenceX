@@ -65,6 +65,8 @@ base:
         chunked-prefill-size: 65536
         max-running-requests: 16
         cuda-graph-max-bs-decode: 16
+        # Capturing prefill graph buckets up to 8192 tokens exhausts GPU memory at this mem fraction.
+        cuda-graph-max-bs-prefill: 2048
         dsa-prefill-backend: trtllm
         dsa-decode-backend: trtllm
         moe-runner-backend: flashinfer_cutlass

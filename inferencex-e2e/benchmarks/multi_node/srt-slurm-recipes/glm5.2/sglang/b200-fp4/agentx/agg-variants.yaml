@@ -170,6 +170,8 @@ override_tp8_dp8attn_c32:
         chunked-prefill-size: 65536
         max-running-requests: 128
         cuda-graph-max-bs-decode: 16
+        # DP ranks replay one shared largest prefill graph bucket; keep it at 2048 tokens.
+        cuda-graph-max-bs-prefill: 2048
         # Unsplit attention weights per rank; leaves room for the DSA indexer's fp32 prefill logits.
         mem-fraction-static: 0.82
   benchmark:
