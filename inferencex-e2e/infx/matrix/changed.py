@@ -5,39 +5,55 @@ import json
 import os
 import subprocess
 import threading
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
 import yaml
 
 from infx.config import MASTER_CONFIGS, RUNNER_CONFIG, git_repository_root
+from infx.core.scenario import SCENARIOS, VIDEO_GENERATION, is_multinode, is_video
 
 from .fingerprint import recipe_fingerprint, row_fingerprint
-from .generate import SCENARIO_TYPES, generate_config_matrix
+from .generate import generate_config_matrix
 from .revision import NESTED_PROJECT, REPOSITORY_PATHS, SNAPSHOT_PATHS, Revision, snapshot
 from .validation import config_root, load_config_files, load_runner_file
 
 Matrix = dict[str, tuple[dict[tuple[str, int], dict[str, Any]], list[str]]]
+VIDEO_FLAGS = ["--no-evals", "--scenario-type", VIDEO_GENERATION]
 
 
-def _points(rows: list[dict], root: Path) -> tuple[dict, list[str]]:
+def _base_fingerprint(row: dict, base: Revision) -> str:
+    """The fingerprint ``base``'s generator printed on ``row``, else its fingerprinter's.
+
+    Raise ValueError with the fingerprinter's message when it cannot render the row's recipe.
+    """
+    if "recipe-fingerprint" in row:
+        return row["recipe-fingerprint"]
+    try:
+        return base.fingerprints([row])[0]
+    except subprocess.CalledProcessError as error:
+        raise ValueError(error.stderr.rpartition("\nValueError: ")[2].strip()) from error
+
+
+def _points(rows: list[dict], root: Path, base: Revision | None = None) -> tuple[dict, list[str]]:
     """Expand generated rows into one point per concurrency, keyed by (fingerprint, conc).
 
-    Return the points and the messages of rows whose recipe could not be fingerprinted.
+    Rows that ``base`` generated take its own fingerprint. Return the points and the messages
+    of rows whose recipe could not be fingerprinted.
     """
     points, errors = {}, []
     for row in rows:
         try:
-            fingerprint = recipe_fingerprint(row, root)
+            fingerprint = (
+                recipe_fingerprint(row, root) if base is None else _base_fingerprint(row, base)
+            )
             identity = fingerprint
         except ValueError as error:
             fingerprint = None
             identity = row_fingerprint(row)
             errors.append(str(error))
-        concurrencies = (
-            row["conc-list"] if row.get("scenario-type") == "video-generation" else row["conc"]
-        )
+        concurrencies = row["conc-list"] if is_video(row) else row["conc"]
         for conc in concurrencies if isinstance(concurrencies, list) else [concurrencies]:
             points[identity, conc] = {**row, "conc": conc, "recipe-fingerprint": fingerprint}
     return points, errors
@@ -46,7 +62,7 @@ def _points(rows: list[dict], root: Path) -> tuple[dict, list[str]]:
 def config_points(key: str, master: dict, runners: dict, root: Path) -> tuple[dict, list[str]]:
     """Every point of config ``key``, across the scenario types a changelog entry can select."""
     rows = generate_config_matrix(
-        [key], master, runners, scenario_types=SCENARIO_TYPES, eval_mode="none", root=root
+        [key], master, runners, scenario_types=SCENARIOS, eval_mode="none", root=root
     )
     return _points(rows, root)
 
@@ -56,17 +72,17 @@ def head_matrix(master: dict, runners: dict, root: Path) -> Matrix:
     return {key: config_points(key, master, runners, root) for key in master}
 
 
-def _base_video_points(revision: Revision, key: str, single: str) -> tuple[dict, list[str]]:
-    """The video points of config ``key`` at ``revision``, or its generator's failure as an error.
+def _base_video_points(
+    rows: list[dict] | subprocess.CalledProcessError, revision: Revision
+) -> tuple[dict, list[str]]:
+    """The video points of a config key at ``revision``, or its generator's failure as an
+    error.
 
     That generator exits when a video recipe cannot be bound, where head records the error per key.
     """
-    flags = ["--no-evals", "--scenario-type", "video-generation"]
-    try:
-        rows = revision.generate([key], flags, [single])
-    except subprocess.CalledProcessError as error:
-        return {}, [error.stderr.strip().rsplit("\n", 1)[-1]]
-    return _points(rows, revision.root)
+    if isinstance(rows, subprocess.CalledProcessError):
+        return {}, [rows.stderr.strip().rsplit("\n", 1)[-1]]
+    return _points(rows, revision.root, revision)
 
 
 def same_inputs(ref: str, revision: Revision, config_files: list[str], runner_config: str) -> bool:
@@ -129,20 +145,34 @@ def base_matrix(
         singles = {key: configs / f"changed-{index}.yaml" for index, key in enumerate(master)}
 
         def generate(keys: list[str]) -> Matrix:
-            """Run ``ref``'s generator for each of ``keys`` and return their points."""
+            """Run ``ref``'s generator for each of ``keys`` and return their points.
+
+            The video scenarios of each key run as their own requests, whose failures are recorded
+            as the key's errors.
+            """
             if not keys:
                 return {}
             for key in keys:
                 singles[key].write_text(yaml.safe_dump({key: master[key]}, sort_keys=False))
-            requests = [([key], ["--no-evals"], [str(singles[key])]) for key in keys]
-            rows = revision.generate_each(requests, os.cpu_count() or 1)
+            video_keys = [
+                key for key in keys if "video-generation" in master[key].get("scenarios", {})
+            ]
+            requests = [
+                *(([key], ["--no-evals"], [str(singles[key])]) for key in keys),
+                *(([key], VIDEO_FLAGS, [str(singles[key])]) for key in video_keys),
+            ]
+            workers = os.cpu_count() or 1
+            if video_keys:
+                failures = range(len(keys), len(requests))
+                rows = revision.generate_each(requests, workers, failures=failures)
+            else:
+                rows = revision.generate_each(requests, workers)
+            video = dict(zip(video_keys, rows[len(keys) :], strict=True))
             generated: Matrix = {}
-            for key, key_rows in zip(keys, rows, strict=True):
-                points, errors = _points(key_rows, revision.root)
-                if "video-generation" in master[key].get("scenarios", {}):
-                    video_points, video_errors = _base_video_points(
-                        revision, key, str(singles[key])
-                    )
+            for key, key_rows in zip(keys, rows[: len(keys)], strict=True):
+                points, errors = _points(key_rows, revision.root, revision)
+                if key in video:
+                    video_points, video_errors = _base_video_points(video[key], revision)
                     points.update(video_points)
                     errors.extend(video_errors)
                 generated[key] = (points, errors)
@@ -189,15 +219,54 @@ def compare(base: Matrix, head: Matrix) -> list[dict]:
 
 def _label(point: dict) -> str:
     """Describe a point in one line by experiment, shape, conc, and short fingerprint."""
-    if point.get("scenario-type") == "video-generation":
+    if is_video(point):
         shape = f"gpus{point['gpus']}"
-    elif "prefill" in point:
+    elif is_multinode(point):
         shape = str(point.get("srt-recipe", "")).rpartition("/")[2]
     else:
         shape = f"tp{point['tp']} ep{point['ep']}"
     fingerprint = point["recipe-fingerprint"]
     recipe = fingerprint[:12] if fingerprint else "no fingerprint"
     return f"{point['exp-name']} {shape} conc {point['conc']} {recipe}"
+
+
+def report(base_ref: str, base: Matrix, head: Matrix, as_json: bool) -> Iterator[str]:
+    """Yield the lines that report the config keys whose points differ from ``base_ref``."""
+    changed = compare(base, head)
+    keys = _keys(base, head)
+    if as_json:
+        errors = [
+            {"config-key": key, "revision": revision, "error": message}
+            for revision, matrix in (("base", base), ("head", head))
+            for key, (_, messages) in matrix.items()
+            for message in messages
+        ]
+        document = {
+            "base": base_ref,
+            "config-keys": len(keys),
+            "changed": changed,
+            "errors": errors,
+        }
+        yield json.dumps(document, indent=2)
+        return
+    for change in changed:
+        yield (
+            f"{change['config-key']}: {change['base-points']} -> {change['head-points']} points, "
+            f"{len(change['added'])} added, {len(change['removed'])} removed"
+        )
+        for sign, points in (("+", change["added"]), ("-", change["removed"])):
+            for point in points:
+                yield f"  {sign} {_label(point)}"
+    yield f"{len(changed)} of {len(keys)} config keys changed since {base_ref}."
+    for key in keys:
+        current, previous = head.get(key, ({}, []))[1], base.get(key, ({}, []))[1]
+        if current:
+            yield f"warning: {len(current)} rows of {key} have no fingerprint: {current[0][:300]}"
+        if previous and previous != current:
+            yield (
+                f"warning: {len(previous)} rows of {key} have no fingerprint at {base_ref}: "
+                f"{previous[0][:300]}"
+            )
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -267,37 +336,8 @@ def main(argv: list[str] | None = None) -> None:
         if isinstance(error, subprocess.CalledProcessError):
             parser.exit(1, f"{args.base} could not generate its matrix:\n{error.stderr}")
         raise
-    head = finished_head()
-    changed = compare(base, head)
-    keys = _keys(base, head)
-    if args.json:
-        errors = [
-            {"config-key": key, "revision": revision, "error": message}
-            for revision, matrix in (("base", base), ("head", head))
-            for key, (_, messages) in matrix.items()
-            for message in messages
-        ]
-        report = {"base": args.base, "config-keys": len(keys), "changed": changed, "errors": errors}
-        print(json.dumps(report, indent=2))
-        return
-    for change in changed:
-        print(
-            f"{change['config-key']}: {change['base-points']} -> {change['head-points']} points, "
-            f"{len(change['added'])} added, {len(change['removed'])} removed"
-        )
-        for sign, points in (("+", change["added"]), ("-", change["removed"])):
-            for point in points:
-                print(f"  {sign} {_label(point)}")
-    print(f"{len(changed)} of {len(keys)} config keys changed since {args.base}.")
-    for key in keys:
-        current, previous = head.get(key, ({}, []))[1], base.get(key, ({}, []))[1]
-        if current:
-            print(f"warning: {len(current)} rows of {key} have no fingerprint: {current[0][:300]}")
-        if previous and previous != current:
-            print(
-                f"warning: {len(previous)} rows of {key} have no fingerprint at {args.base}: "
-                f"{previous[0][:300]}"
-            )
+    for line in report(args.base, base, finished_head(), args.json):
+        print(line)
 
 
 if __name__ == "__main__":

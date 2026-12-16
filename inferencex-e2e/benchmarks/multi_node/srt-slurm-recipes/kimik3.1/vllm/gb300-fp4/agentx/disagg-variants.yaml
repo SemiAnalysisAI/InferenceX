@@ -414,10 +414,10 @@ override_1p3d_mns256_eval:
 
 # Hybrid decode: four TP8 x DCP8 engines in DP, MegaMoE EP32 across 32 GPUs.
 override_hyb4_3p1d:
-  engine:
+  engine: &override_hyb4_3p1d_engine
     # Lets vLLM bind each spawned worker to its GPU's NUMA node.
     set_visible_devices: true
-  roles:
+  roles: &override_hyb4_3p1d_roles
     prefill: &override_hyb4_3p1d_prefill
       nodes: 6
       env: &override_hyb_prefill_env
@@ -656,3 +656,8 @@ override_1p5d_k5_eval:
         dyn-tool-call-parser: kimi_k3
         dyn-reasoning-parser: kimi_k3
         dyn-enable-structural-tag: true
+
+override_hyb4_3p1d_rerun:
+  # override_hyb4_3p1d unchanged, under a new name so an append-only sweep can rerun the c448 point.
+  engine: *override_hyb4_3p1d_engine
+  roles: *override_hyb4_3p1d_roles

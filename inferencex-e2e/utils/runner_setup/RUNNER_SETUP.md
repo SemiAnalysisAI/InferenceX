@@ -326,6 +326,44 @@ other workflows (profiling, SpeedBench, multi-node) keep their admission labels 
 run here. Deploy a collector and remove that exception before the cluster shares capacity
 with multi-node or externally submitted work.
 
+### CoreWeave RTX PRO 6000 outside the priority controller
+
+`rtx6000pro-cw` is a one-node CoreWeave SUNK cluster with eight RTX PRO 6000 Blackwell Server
+Edition 96 GB GPUs (Slurm partition `rtx6000-bw`, account `cw-sup`). Runner `rtx6000pro-cw_00`
+runs as `wenyao` on the login pod, under `/mnt/home/wenyao/gharunners/gharunner00/actions-runner`,
+in the default `github-actions` tmux session. Provision with `setup.sh` and tags
+`slurm,rtx6000pro,cluster:rtx6000pro-cw`.
+
+The cluster is set up like `a100-cw` above: caches on `/mnt/data`, image imports on the compute
+node, and a listener to start again after a pod restart:
+
+```sh
+bash ~/gharunners/start_runners.sh 0 0 ~/gharunners
+```
+
+It runs no Slurm collector either, so `benchmark-tmpl.yml` requests a `cluster:rtx6000pro-cw` or
+node-name label alone. Target `cluster:rtx6000pro-cw` in a config, not the `rtx6000pro` SKU:
+`rtx6000pro-exo` shares that SKU with four GPUs per node and goes through admission.
+
+### Exo Labs RTX workstations
+
+`rtx5090-exo` (two RTX 5090 32 GB GPUs, Slurm partition `rtx5090`) and `rtx6000pro-exo`
+(four RTX PRO 6000 Blackwell Max-Q 96 GB GPUs, partition `rtxpro6000`) are single-node Slurm
+workstations lent by Exo Labs. Each host is both the login and the compute node, so the runner
+home and every cache sit on its local disk under `/home/inferencex`. One runner per host,
+`rtx5090-exo_00` or `rtx6000pro-exo_00`, runs as `inferencex` in the default `github-actions`
+tmux session. Provision with tags `slurm,rtx5090,cluster:rtx5090-exo` or
+`slurm,rtx6000pro,cluster:rtx6000pro-exo`.
+
+The hosts reach the internet only through an HTTP proxy set in `/etc/environment`. An SSH login
+shell loads it, so runners started from one with `start_runners.sh` inherit it, and their Slurm
+jobs inherit it from the runner. A systemd unit does not read that file: the dashboard collector
+units load it with `EnvironmentFile=-/etc/environment`, and without it name resolution fails.
+
+Both hosts run the dashboard collector, so the priority controller admits their jobs like any
+other cluster. The RTX 5090 host holds neither H3 nor Wan2.2 in bf16 across its 64 GB, so no
+video config targets it yet.
+
 The login node (where the runners live) and the Slurm compute nodes (where benchmarks
 run) exchange everything through the filesystem, so every path the CI touches must be
 visible from the compute node that the job lands on. Each path must either live on

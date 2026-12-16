@@ -88,12 +88,14 @@ def add_common_args(ap: argparse.ArgumentParser) -> None:
     ap.add_argument("--topk", type=int, required=True)
     ap.add_argument("--experts", type=int, required=True,
                     help="TOTAL experts (fixed across EP degrees)")
-    ap.add_argument("--routing", required=True, choices=["uniform"])
+    ap.add_argument("--routing", required=True, choices=["uniform", "speedbench-coding"])
     ap.add_argument("--case-id", required=True)
     ap.add_argument("--suite", required=True)
     ap.add_argument("--workload-name", required=True)
     ap.add_argument("--seed", type=int, required=True,
-                    help="routing-trace seed; part of the workload identity in configs/sweep.json")
+                    help="seed for activations and gate weights. Trace replay takes expert indices "
+                         "from the pinned phase table. The keyed counter's 4:3 weight range keeps "
+                         "top-16 gates above the combine oracle's magnitude floor.")
     ap.add_argument("--version", type=int, required=True,
                     help="iterable benchmark version copied verbatim into the emitted result")
     # The single cross-SKU timing profile (configs/sweep.json `timing:`), baked in by the matrix.
@@ -450,7 +452,7 @@ class Sweep:
         return run_expert_oracle(
             self.torch, self.routing, self.backend, point.problem, point.global_idx,
             point.global_weights, self.rank, self.experts_per_rank, self.args.scale_up_domain,
-            self.args.seed,
+            self.args.seed, point.snapshot[0],
         )
 
     def _prepare(self, inputs, T):
@@ -458,8 +460,10 @@ class Sweep:
         identical across ranks, then run the expert oracle."""
         torch, args = self.torch, self.args
         problem = self.backend.make_problem(
-            T, inputs.topk_idx.to(self.device), inputs.topk_weights.to(self.device), inputs.activations
+            T, inputs.topk_idx.to(self.device, copy=True),
+            inputs.topk_weights.to(self.device, copy=True), inputs.activations,
         )
+        snapshot = (problem.x.clone(), problem.topk_idx.clone(), problem.topk_weights.clone())
         self.backend.warm(problem, CONDITIONING_ROUNDS_PER_SHAPE)
         torch.cuda.synchronize()
         idx_g, w_g = inputs.global_idx, inputs.global_weights
@@ -471,11 +475,12 @@ class Sweep:
         consistent = _same_tensors_across_ranks(torch, self.dist, self.device, idx_g, w_g)
         point = Point(
             T=T, problem=problem, global_idx=idx_g, global_weights=w_g,
-            snapshot=(problem.x.clone(), problem.topk_idx.clone(), problem.topk_weights.clone()),
+            snapshot=snapshot,
             rstats=rstats, oracle_pre=None, pre_input_unchanged=False,
         )
-        point.oracle_pre = self._oracle(point)
         point.pre_input_unchanged = point.inputs_unchanged(torch)
+        point.oracle_pre = self._oracle(point)
+        point.pre_input_unchanged &= point.inputs_unchanged(torch)
         return point, consistent
 
     def _sample_fresh(self):
@@ -589,6 +594,7 @@ class Sweep:
         """Pass 3: the inputs were never written, and the full oracle still passes."""
         point.input_unchanged = point.pre_input_unchanged and point.inputs_unchanged(self.torch)
         point.oracle_post = self._oracle(point)
+        point.input_unchanged &= point.inputs_unchanged(self.torch)
         assert point.oracle_chain is not None, "chained oracle missing despite a validated budget"
         point.chain_ok = bool(point.oracle_chain["passed"])
         point.graph_ok = point.graph_output_rewritten and (point.graph_output_ok or not self.graph)

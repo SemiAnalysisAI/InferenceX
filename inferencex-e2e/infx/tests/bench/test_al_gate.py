@@ -159,6 +159,16 @@ def test_failed_requests_make_the_measurement_an_error(gate):
     assert (document["status"], document["error"]) == ("error", "1 of 3 requests failed")
 
 
+def test_recipe_tokenizer_override_renders_and_replays_instead_of_hub_id(gate, monkeypatch):
+    monkeypatch.setattr(al_gate, "_tokenizer", {"/model": gate.tokenizer}.get)
+
+    assert gate.run(TOKENIZER="/model") == 0
+
+    assert len(gate.tokenizer.calls) == 3
+    argv = gate.argv.read_text().splitlines()
+    assert argv[argv.index("--tokenizer") + 1] == "/model"
+
+
 @pytest.mark.parametrize(("framework", "replayed"), [("sglang", True), ("tilert", False)])
 def test_without_the_generation_engines_counters_the_verdict_is_no_counters(
     gate, framework, replayed
@@ -251,6 +261,7 @@ def test_deepseek_v41_prompts_render_as_vllms_tokenizer_mode_did(kwargs, effort,
     assert prompt == f"{BOS}{prefix}{USER}Fix it.{ASSISTANT}{opening}"
 
 
+@pytest.mark.repo_data
 @NEEDS_TIMEOUT
 def test_the_srt_shim_records_a_gate_whose_inputs_are_missing_and_exits_0(tmp_path):
     tools = tmp_path / "tools"
@@ -278,6 +289,7 @@ def test_the_srt_shim_records_a_gate_whose_inputs_are_missing_and_exits_0(tmp_pa
     assert missing in document["error"]
 
 
+@pytest.mark.repo_data
 @NEEDS_TIMEOUT
 def test_the_srt_shim_stops_a_stalled_gate_at_its_cap_so_the_eval_still_runs(tmp_path):
     tools = tmp_path / "tools"

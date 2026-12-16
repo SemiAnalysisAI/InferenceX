@@ -218,6 +218,11 @@ def _reuse_text(source: str, target: str) -> Callable[[dict[str, Any]], None]:
             "fairness.schedule must match",
         ),
         (
+            "h3-v2.yaml",
+            lambda doc: doc["fairness"]["encoding"].pop("audio_codec"),
+            "fairness.encoding must be a mapping with exactly the keys",
+        ),
+        (
             "h3.yaml",
             lambda doc: doc["sets"]["engine-compare-v1"]["cases"][1].update(seed=11),
             "cases must not repeat a prompt text with the same seed",
@@ -233,6 +238,44 @@ def test_loader_rejects_invalid_workloads(
     path.write_text(yaml.safe_dump(document))
     with pytest.raises(ValueError, match=re.escape(message)):
         video_spec.load_spec(path)
+
+
+def _silent(document: dict[str, Any]) -> dict[str, Any]:
+    """Strip every audio field, and the reference identity, from a schema 2 spec."""
+    for key in ("audio_channels", "audio_flow_shift", "audio_sample_rate_hz"):
+        del document["generation"][key]
+    del document["fairness"]["schedule"]["audio_flow_shift"]
+    for key in ("audio_codec", "audio_sample_rate_hz", "audio_channels"):
+        del document["fairness"]["encoding"][key]
+    del document["fairness"]["reference_identity"]
+    return document
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda doc: doc["fairness"]["schedule"].update(audio_flow_shift=3.0),
+        lambda doc: doc["fairness"]["encoding"].update(audio_codec="aac"),
+    ],
+)
+def test_schema_2_takes_audio_fields_only_when_generation_has_audio(
+    tmp_path: Path, mutate: Callable[[dict[str, Any]], None]
+) -> None:
+    document = _silent(yaml.safe_load((SPECS / "h3-v2.yaml").read_text()))
+    plan = video_spec.plan_for(_load(document, tmp_path), "release-v1")
+    assert plan["fairness"] == {
+        "schedule": {"sigma_points": 50, "denoising_updates": 49, "video_flow_shift": 12.0},
+        "encoding": {
+            "video_codec": "libx264",
+            "preset": "ultrafast",
+            "crf": 18,
+            "pixel_format": "yuv420p",
+        },
+        "conditioning_cache": "disabled_across_requests",
+    }
+    mutate(document)
+    with pytest.raises(ValueError, match="must be a mapping with exactly the keys"):
+        _load(document, tmp_path)
 
 
 def test_canonical_json_bytes_is_sorted_compact_utf8_and_finite() -> None:

@@ -7,11 +7,20 @@ from pathlib import Path
 
 import pytest
 import yaml
+from hypothesis import HealthCheck, given, settings
+from hypothesis import strategies as st
 
 from infx.srt_slurm import single_node
-from infx.srt_slurm.single_node import main, runtime_arguments, select_recipe, submission_fields
+from infx.srt_slurm.single_node import (
+    accepted_job_fields,
+    main,
+    runtime_arguments,
+    select_recipe,
+    submission_fields,
+)
 from infx.srt_slurm.synthetic_acceptance import Planned, plan_commands
 from infx.srt_slurm.variants import expand_variants
+from infx.tests.agentx_power_window import open_window_in_srt_log_mount
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "utils/srt-slurm/src"))
@@ -135,6 +144,30 @@ def test_agentx_fragments_are_composed_and_bound_to_the_point(point):
         select_recipe(f"{path}:base", agentic)
 
 
+@pytest.mark.repo_data
+def test_the_agentx_clients_result_dir_opens_its_power_window_in_srt_slurms_log_mount(
+    point, tmp_path, monkeypatch
+):
+    """The single-node ``RESULT_DIR`` a bound AgentX recipe carries sits under srt-slurm's log
+    mount, so the client opens its power window there."""
+    recipe_path, _, env = point
+    agentic = {**env, "IS_AGENTIC": "1", "DURATION": "20"}
+    _, bound = select_recipe(f"{recipe_path}:base", agentic)
+    argv = runtime_arguments(f"{recipe_path}:base", agentic)
+    apply_overrides_to_recipe(bound, parse_overrides(argv[1::2], []))
+    telemetry = yaml.safe_load((ROOT / "configs/srt-recipes/telemetry-native.yaml").read_text())
+
+    accepted = open_window_in_srt_log_mount(
+        tmp_path,
+        monkeypatch,
+        storage_subdir=telemetry["telemetry"]["storage_subdir"],
+        result_dir=bound["benchmark"]["env"]["RESULT_DIR"],
+        concurrency=2,
+    )
+
+    assert accepted == ["agentic/agentic_power_concurrency_2.json"]
+
+
 def test_a_variant_with_another_offloading_mode_is_rejected(point):
     path, recipe, env = point
     path.write_text(yaml.safe_dump({"base": recipe, "override_c2_dram": {"benchmark": {"env": {
@@ -160,6 +193,14 @@ def test_a_variant_missing_a_required_field_is_reported_not_raised(point):
     assert select_recipe(str(path), env)[0] == f"{path}:override_good"
     with pytest.raises(ValueError, match="override_broken: .*'tensor-parallel-size'"):
         select_recipe(f"{path}:override_broken", env)
+
+
+@pytest.mark.parametrize("engine", [["sglang"], {"type": ["sglang"]}])
+def test_a_variant_naming_an_engine_that_is_not_a_string_is_reported_as_unsupported(point, engine):
+    path, recipe, env = point
+    path.write_text(yaml.safe_dump({"base": {**recipe, "engine": engine}}))
+    with pytest.raises(ValueError, match=r"base: Unsupported single-node SRT engine: \['sglang'\]$"):
+        select_recipe(f"{path}:base", env)
 
 
 def test_prepare_refuses_an_arguments_file_named_like_the_bound_recipe(
@@ -311,19 +352,21 @@ def test_eval_binding_changes_context_without_changing_selected_concurrency(poin
     assert actual["benchmark"]["env"]["CONC"] == "4"
 
 
-def test_dp_attention_is_validated_without_replacing_recipe_topology(point):
+@pytest.mark.parametrize(
+    "dp_args",
+    [{"data-parallel-size": 4, "enable-dp-attention": True}, {"attn-dp-size": 4}],
+)
+def test_dp_attention_is_validated_without_replacing_recipe_topology(point, dp_args):
     path, recipe, env = point
-    recipe["roles"]["agg"]["args"].update({
-        "data-parallel-size": 4, "expert-parallel-size": 4, "enable-dp-attention": True,
-    })
+    recipe["roles"]["agg"]["args"].update({"expert-parallel-size": 4, **dp_args})
     path.write_text(yaml.safe_dump({"base": recipe}))
     env = {**env, "DP_ATTENTION": "true", "EP_SIZE": "4"}
     actual = copy.deepcopy(recipe)
     argv = runtime_arguments(f"{path}:base", env)
     apply_overrides_to_recipe(actual, parse_overrides(argv[1::2], []))
     assert actual["roles"]["agg"]["args"] == {
-        "tensor-parallel-size": 4, "data-parallel-size": 4,
-        "max-running-requests": 32, "expert-parallel-size": 4, "enable-dp-attention": True,
+        "tensor-parallel-size": 4, "data-parallel-size": 1,
+        "max-running-requests": 32, "expert-parallel-size": 4, **dp_args,
     }
     with pytest.raises(ValueError, match="data-parallel-size|DP_ATTENTION"):
         runtime_arguments(f"{path}:base", {**env, "DP_ATTENTION": "false"})
@@ -434,6 +477,73 @@ def test_submission_manifest(tmp_path, record, expected):
             submission_fields(path)
     else:
         assert submission_fields(path) == expected
+
+
+JSON = st.recursive(
+    st.none() | st.booleans() | st.integers() | st.floats(allow_nan=False) | st.text(max_size=8),
+    lambda inner: st.lists(inner, max_size=3) | st.dictionaries(st.text(max_size=4), inner, max_size=3),
+    max_leaves=6,
+)
+
+
+@settings(max_examples=30, suppress_health_check=[HealthCheck.function_scoped_fixture])
+@given(
+    records=st.lists(JSON, min_size=1, max_size=3).filter(
+        lambda records: not all(isinstance(record, dict) for record in records)
+    )
+)
+def test_a_manifest_with_any_record_that_is_not_a_json_object_is_rejected(tmp_path, records):
+    path = write_records(tmp_path, records)
+
+    with pytest.raises(ValueError, match="not JSON object records"):
+        submission_fields(path)
+
+
+ACCEPTED = {"schema_version": 1, "status": "accepted", "submission_index": 1, "slurm_job_id": "42",
+            "output_dir": "/shared/42", "job_name": "job"}
+SUBMITTED = {**ACCEPTED, "status": "submitted"}
+FAILED = {"schema_version": 1, "status": "error", "code": "metadata_write_failed",
+          "error": "Could not write job metadata", "submission_index": 1}
+
+
+def write_records(tmp_path: Path, records: list[dict]) -> Path:
+    path = tmp_path / "submission.json"
+    path.write_text("".join(json.dumps(record) + "\n" for record in records))
+    return path
+
+
+@pytest.mark.parametrize("records,expected", [
+    ([ACCEPTED, SUBMITTED], ("42", "/shared/42")),
+    ([ACCEPTED], "did not submit"),
+    ([ACCEPTED, SUBMITTED, {**SUBMITTED, "slurm_job_id": "43"}], "did not submit"),
+    ([ACCEPTED, FAILED], r"\[metadata_write_failed\] Could not write job metadata"),
+    ([ACCEPTED, SUBMITTED, FAILED], r"\[metadata_write_failed\]"),
+    ([], "not JSON object records"),
+])  # fmt: skip
+def test_submission_manifest_records(tmp_path, records, expected):
+    path = write_records(tmp_path, records)
+    if isinstance(expected, tuple):
+        assert submission_fields(path) == expected
+    else:
+        with pytest.raises(ValueError, match=expected):
+            submission_fields(path)
+
+
+@pytest.mark.parametrize("records,expected", [
+    ([SUBMITTED], ("42", "/shared/42")),
+    ([ACCEPTED, SUBMITTED], ("42", "/shared/42")),
+    ([ACCEPTED, FAILED], ("42", "/shared/42")),
+    ([ACCEPTED, {**FAILED, "slurm_job_id": "42", "output_dir": "/shared/42"}], ("42", "/shared/42")),
+    ([FAILED], None),
+    ([ACCEPTED, {**ACCEPTED, "slurm_job_id": "43", "output_dir": "/shared/43"}], None),
+])  # fmt: skip
+def test_cleanup_finds_the_job_slurm_accepted(tmp_path, records, expected):
+    path = write_records(tmp_path, records)
+    if expected is None:
+        with pytest.raises(ValueError):
+            accepted_job_fields(path)
+    else:
+        assert accepted_job_fields(path) == expected
 
 
 def test_runtime_container_options_remain_native_mapping(point):

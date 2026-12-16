@@ -31,9 +31,36 @@ ENV = {
     "FRAMEWORK": "vllm-omni",
     "HF_HUB_CACHE": "/mnt/hf_hub_cache",
     "RESULT_FILENAME": "h3-native-release",
+    "REQUIRE_POWER": "0",
 }
 
 
+@pytest.mark.repo_data
+@pytest.mark.parametrize(("require_power", "required"), [("1", True), ("0", False)])
+def test_the_workflows_power_switch_decides_whether_telemetry_is_required(
+    native_fragment, require_power, required
+):
+    raw, write = native_fragment
+    raw["services"][0]["args"].append("--disable-conditioning-cache")
+    selected = {**ENV, "FRAMEWORK": "sglang", "REQUIRE_POWER": require_power}
+
+    recipe = video.prepare(write(raw), selected, root=ROOT)
+
+    assert recipe["telemetry"]["required"] is required
+    assert recipe["benchmark"]["env"]["REQUIRE_POWER"] == require_power
+
+
+@pytest.mark.repo_data
+def test_a_point_without_the_power_switch_is_refused(native_fragment):
+    raw, write = native_fragment
+    raw["services"][0]["args"].append("--disable-conditioning-cache")
+    selected = {name: value for name, value in ENV.items() if name != "REQUIRE_POWER"}
+
+    with pytest.raises(ValueError, match="Missing workload input: REQUIRE_POWER"):
+        video.prepare(write(raw), {**selected, "FRAMEWORK": "sglang"}, root=ROOT)
+
+
+@pytest.mark.repo_data
 @pytest.mark.parametrize("spec", ["h3-v2.yaml", "h3.yaml"])
 def test_fairness_requires_disabled_cross_request_caches(native_fragment, spec):
     raw, write = native_fragment
@@ -93,6 +120,7 @@ def native_fragment(tmp_path):
     return raw, write
 
 
+@pytest.mark.repo_data
 def test_selected_engine_revision_must_match_bound_point(native_fragment):
     raw, write = native_fragment
     args = raw["services"][0]["args"]
@@ -112,6 +140,7 @@ def _as_vllm(raw):
     server["env"] = {"VIDEO_RUNTIME_REVISION": "b" * 40}
 
 
+@pytest.mark.repo_data
 @pytest.mark.parametrize(("fault", "refusal"), [
     ({"args": ["--cache-backend", "tea_cache"]}, "argument '--cache-backend'"),
     ({"args": ["--quantization", "fp8"]}, "argument '--quantization'"),
@@ -138,6 +167,7 @@ def test_vllm_omni_recipe_binds_only_reviewed_settings(native_fragment, fault, r
         video.prepare(write(raw), ENV, root=ROOT)
 
 
+@pytest.mark.repo_data
 @pytest.mark.parametrize(("args", "env", "refusal"), [
     (["--quantization", "fp8"], {}, "argument '--quantization'"),
     (["--attention-backend", "sage_attn"], {}, "flag --attention-backend='sage_attn'"),
@@ -157,6 +187,24 @@ def test_sglang_recipe_binds_only_reviewed_settings(native_fragment, args, env, 
         video.prepare(write(raw), {**ENV, "FRAMEWORK": "sglang"}, root=ROOT)
 
 
+@pytest.mark.repo_data
+@pytest.mark.parametrize(("args", "refusal"), [
+    (["--log-requests-level", "2"], "flag --log-requests-level='2' is not a reviewed value"),
+    (["--log-requests-level", "3"], "flag --log-requests-level='3' is not a reviewed value"),
+    (["--log-requests"], "argument --log-requests is given twice"),
+])  # fmt: skip
+def test_sglang_recipe_may_log_the_seed_but_not_the_prompts(native_fragment, args, refusal):
+    raw, write = native_fragment
+    [server] = raw["services"]
+    server["args"] += ["--disable-conditioning-cache", "--log-requests", "--log-requests-level", "1"]
+    video.prepare(write(raw), {**ENV, "FRAMEWORK": "sglang"}, root=ROOT)
+
+    server["args"] += args
+    with pytest.raises(ValueError, match=re.escape(refusal)):
+        video.prepare(write(raw), {**ENV, "FRAMEWORK": "sglang"}, root=ROOT)
+
+
+@pytest.mark.repo_data
 def test_an_fp8_row_must_quantize_on_an_engine_that_reviewed_fp8(native_fragment):
     raw, write = native_fragment
     fp8 = {**ENV, "PRECISION": "fp8"}
@@ -179,6 +227,7 @@ def test_an_fp8_row_must_quantize_on_an_engine_that_reviewed_fp8(native_fragment
         video.prepare(write(raw), {**fp8, "FRAMEWORK": "sglang"}, root=ROOT)
 
 
+@pytest.mark.repo_data
 def test_sglang_recipe_must_reach_the_engine_through_the_harness_and_fix_its_mode(native_fragment):
     raw, write = native_fragment
     args = raw["services"][0]["args"]
@@ -193,6 +242,7 @@ def test_sglang_recipe_must_reach_the_engine_through_the_harness_and_fix_its_mod
         video.prepare(write(raw), {**ENV, "FRAMEWORK": "sglang"}, root=ROOT)
 
 
+@pytest.mark.repo_data
 def test_a_model_row_reviews_its_flags_for_that_model_only(native_fragment, tmp_path):
     raw, write = native_fragment
     raw["services"][0]["args"] += ["--disable-conditioning-cache", "--model-variant", "fl2va"]
@@ -207,6 +257,7 @@ def test_a_model_row_reviews_its_flags_for_that_model_only(native_fragment, tmp_
         video.prepare(write(raw), other, root=project)
 
 
+@pytest.mark.repo_data
 def test_vllm_omni_recipe_must_turn_off_a_cache_its_engine_defaults_on(native_fragment):
     raw, write = native_fragment
     _as_vllm(raw)
@@ -221,21 +272,20 @@ def test_vllm_omni_recipe_must_turn_off_a_cache_its_engine_defaults_on(native_fr
         video.prepare(write(raw), ENV, root=ROOT)
 
 
+@pytest.mark.repo_data
 def test_bound_selected_service_executes_its_engine_and_retains_launch_receipts(native_fragment, tmp_path):
     raw, write = native_fragment
-    # Reviewed SGLang names stand in for any recipe setting.
-    raw["environment"] = {"ROCM_QUICK_REDUCE_QUANTIZATION": "NONE", "SGLANG_USE_AITER": "global-override"}
     engine = tmp_path / "engine.py"
     engine.write_text(
         "import json, os, sys\n"
         "from pathlib import Path\n"
         "Path(os.environ['CHILD_RECEIPT']).write_text(json.dumps({"
         "'argv': sys.argv, 'tunable': os.environ['SGLANG_USE_AITER'], "
-        "'global_tunable': os.environ['ROCM_QUICK_REDUCE_QUANTIZATION'], "
         "'metadata_present': 'VIDEO_RECIPE_ENV_KEYS' in os.environ, "
         "'gpu_uuids': os.environ['VGBENCH_GPU_UUIDS']}))\n"
     )
     raw["services"][0]["args"].append("--disable-conditioning-cache")
+    # Reviewed SGLang names stand in for any recipe setting.
     raw["services"][0]["env"]["SGLANG_USE_AITER"] = "{model_revision}"
     environment = {**ENV, "FRAMEWORK": "sglang", "HF_HUB_CACHE": str(tmp_path / "cache")}
     bound = video.prepare(write(raw), environment, root=ROOT)
@@ -249,7 +299,6 @@ def test_bound_selected_service_executes_its_engine_and_retains_launch_receipts(
     output = tmp_path / "result"
     process_env = {
         **os.environ,
-        **bound.get("environment", {}),
         **server["env"],
         "PYTHONPATH": os.pathsep.join((str(video.video_package(ROOT)), str(ROOT))),
         "VIDEO_SPEC_PATH": str(video.video_package(ROOT) / "specs/h3.yaml"),
@@ -278,15 +327,13 @@ def test_bound_selected_service_executes_its_engine_and_retains_launch_receipts(
     assert launch["environment"]["SGLANG_USE_AITER"] == launch["model_revision"]
     assert launch["argv"] == expected_command == spec["baseline"]["argv"]
     assert child["tunable"] == launch["model_revision"]
-    assert child["global_tunable"] == raw["environment"]["ROCM_QUICK_REDUCE_QUANTIZATION"]
     assert child["metadata_present"] is False
-    assert launch["environment"]["ROCM_QUICK_REDUCE_QUANTIZATION"] == child["global_tunable"]
     assert "VIDEO_RECIPE_ENV_KEYS" not in launch["environment"]
     assert child["gpu_uuids"].split(",") == launch["gpu_uuids"] == spec["gpu_uuids"]
     assert launch["model_revision"] == spec["baseline"]["model_revision"]
 
 
-def test_fragment_extends_the_shared_blocks_and_may_not_restate_their_keys(tmp_path):
+def test_recipe_sets_only_allowlisted_keys_on_the_one_shared_server(tmp_path):
     shared = {
         "name": "video-server", "type": "generic", "nodes": 1,
         "env": {"VIDEO_SERVER_PORT": "30283", "HF_HUB_OFFLINE": "1"},
@@ -305,11 +352,12 @@ def test_fragment_extends_the_shared_blocks_and_may_not_restate_their_keys(tmp_p
         return video.compose_video_recipe(fragment, root=tmp_path)
 
     lean = {
-        "name": "video-server", "args": ["--tp-size", "1"],
+        "name": "video-server", "preamble": "export FIXTURE=1", "args": ["--tp-size", "1"],
         "env": {"VIDEO_RUNTIME_REVISION": "b" * 40}, "readiness": {"timeout_seconds": 60},
     }
     complete = {
-        "name": "video-server", "type": "generic", "nodes": 1, "args": ["--tp-size", "1"],
+        "name": "video-server", "type": "generic", "nodes": 1,
+        "preamble": "export FIXTURE=1", "args": ["--tp-size", "1"],
         "env": {
             "VIDEO_SERVER_PORT": "30283", "HF_HUB_OFFLINE": "1",
             "VIDEO_RUNTIME_REVISION": "b" * 40,
@@ -319,26 +367,54 @@ def test_fragment_extends_the_shared_blocks_and_may_not_restate_their_keys(tmp_p
             "timeout_seconds": 60,
         },
     }
-    sidecar = {"name": "sidecar", "command": ["true"]}
-    extended = compose(lean, sidecar, benchmark={"env": {"CLIENT_ENV": "kept"}})
-    assert extended["services"] == [complete, sidecar]
-    assert extended["benchmark"] == {**client, "env": {**client["env"], "CLIENT_ENV": "kept"}}
+    composed = compose(lean, name="fixture", resources={"gpu_type": "fixture"})
+    assert composed["services"] == [complete]
+    assert composed["benchmark"] == client
 
+    own_server = {**lean, "name": "own-server", "nodes": 1, "command": ["true"]}
     for declared, blocks, refusal in (
-        (
-            {**lean, "nodes": 2, "env": {"HF_HUB_OFFLINE": "0"}}, {},
-            "env.HF_HUB_OFFLINE, nodes from service 'video-server'",
-        ),
-        (
-            complete, {},
-            "env.HF_HUB_OFFLINE, env.VIDEO_SERVER_PORT, nodes, readiness.http, "
-            "readiness.interval_seconds, type from service 'video-server'",
-        ),
-        (
-            lean, {"benchmark": {"type": "custom", "env": {"VIDEO_SERVER_PORT": "1"}}},
-            "benchmark.env.VIDEO_SERVER_PORT, benchmark.type from the fragment",
-        ),
-        (lean, {"frontend": {"type": "none"}}, "frontend.type from the fragment"),
+        # srtctl appends each srun option after its own --container-image.
+        ([lean], {"srun_options": {"container-image": "other/engine:1"}}, "remove srun_options;"),
+        ([{**lean, "container": "other/engine:1"}], {}, "remove services.container;"),
+        ([{**lean, "readiness": {"http": {"port": 1}}}], {}, "remove services.readiness.http;"),
+        ([lean, {"name": "sidecar", "command": ["true"]}], {}, "a video recipe declares exactly"),
+        ([own_server], {}, "a video recipe declares exactly"),
+        ([{**lean, "env": {"HF_HUB_OFFLINE": "0"}}], {}, "remove env.HF_HUB_OFFLINE;"),
     ):
-        with pytest.raises(ValueError, match=f"agg-tp1.yaml: remove {refusal}"):
-            compose(declared, **blocks)
+        with pytest.raises(ValueError, match=f"agg-tp1.yaml: {refusal}"):
+            compose(*declared, **blocks)
+
+
+def test_load_spec_follows_edits_to_the_spec_and_its_helper(tmp_path):
+    specs = tmp_path / "video-generation" / "specs"
+    specs.mkdir(parents=True)
+    helper = (
+        "import json\n"
+        "from pathlib import Path\n"
+        "def load_spec(path):\n"
+        "    return json.loads(Path(path).read_text())\n"
+        "def plan_for(spec, set_id):\n"
+        "    return {'set': set_id, 'frames': spec['sets'][set_id]}\n"
+        "def plan_sha256(plan):\n"
+        "    return 'sha-{frames}'.format(**plan)\n"
+    )
+    (specs / "video_spec.py").write_text(helper)
+    spec = specs / "s.yaml"
+    root = tmp_path / "inferencex-e2e"
+
+    spec.write_text('{"sets": {"a": 8}}')
+    first = video.load_spec("s.yaml", root=root, set_id="a")
+    first["plan"]["frames"] = 0
+    again = video.load_spec("s.yaml", root=root, set_id="a")
+    spec.write_text('{"sets": {"a": 16}}')
+    edited_spec = video.load_spec("s.yaml", root=root, set_id="a")
+    (specs / "video_spec.py").write_text(helper.replace("'sha-{frames}'", "'v2-{frames}'"))
+    edited_helper = video.load_spec("s.yaml", root=root, set_id="a")
+    spec.write_text('{"sets": {"a": 8}}')
+
+    assert (again, edited_spec, edited_helper, video.load_spec("s.yaml", root=root, set_id="a")) == (
+        {"plan": {"set": "a", "frames": 8}, "plan_sha256": "sha-8"},
+        {"plan": {"set": "a", "frames": 16}, "plan_sha256": "sha-16"},
+        {"plan": {"set": "a", "frames": 16}, "plan_sha256": "v2-16"},
+        {"plan": {"set": "a", "frames": 8}, "plan_sha256": "v2-8"},
+    )

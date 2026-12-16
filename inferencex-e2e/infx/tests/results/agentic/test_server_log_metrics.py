@@ -2,9 +2,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from infx.results.agentic.backends.dynamo_vllm import DynamoVllmBackend
-from infx.results.agentic.backends.sglang import SglangBackend
-from infx.results.agentic.backends.vllm import VllmBackend
+import pytest
+from hypothesis import given, strategies as st
+
+from infx.results.agentic.backends import detect_backend, sglang, vllm
 from infx.results.agentic.artifacts import (
     find_server_log_paths,
     load_server_log_head,
@@ -12,12 +13,12 @@ from infx.results.agentic.artifacts import (
 
 
 def test_kv_cache_pool_tokens_from_server_log_missing() -> None:
-    assert VllmBackend.kv_cache_pool_tokens_from_server_log(None) is None
-    assert VllmBackend.kv_cache_pool_tokens_from_server_log("") is None
-    assert VllmBackend.kv_cache_pool_tokens_from_server_log("INFO no kv cache line") is None
-    assert SglangBackend.kv_cache_pool_tokens_from_server_log(None) is None
-    assert SglangBackend.kv_cache_pool_tokens_from_server_log("") is None
-    assert SglangBackend.kv_cache_pool_tokens_from_server_log("INFO no kv cache line") is None
+    assert vllm.kv_cache_pool_tokens_from_server_log(None) is None
+    assert vllm.kv_cache_pool_tokens_from_server_log("") is None
+    assert vllm.kv_cache_pool_tokens_from_server_log("INFO no kv cache line") is None
+    assert sglang.kv_cache_pool_tokens_from_server_log(None) is None
+    assert sglang.kv_cache_pool_tokens_from_server_log("") is None
+    assert sglang.kv_cache_pool_tokens_from_server_log("INFO no kv cache line") is None
 
 
 def test_kv_cache_pool_tokens_sums_bare_lines() -> None:
@@ -28,7 +29,7 @@ def test_kv_cache_pool_tokens_sums_bare_lines() -> None:
         ]
     )
 
-    assert VllmBackend.kv_cache_pool_tokens_from_server_log(log) == 3_234_567
+    assert vllm.kv_cache_pool_tokens_from_server_log(log) == 3_234_567
 
 
 def test_kv_cache_pool_tokens_from_sglang_per_rank_lines() -> None:
@@ -40,7 +41,68 @@ def test_kv_cache_pool_tokens_from_sglang_per_rank_lines() -> None:
         ]
     )
 
-    assert SglangBackend.kv_cache_pool_tokens_from_server_log(log) == 2200
+    assert sglang.kv_cache_pool_tokens_from_server_log(log) == 2200
+
+
+def test_kv_cache_pool_tokens_from_sglang_counts_each_dp_rank_once() -> None:
+    # Every TP/EP rank of a DP rank logs that DP rank's pool.
+    log = "\n".join(
+        [f"[2026-12-01 10:00:00 DP0 TP{tp} EP{tp}] max_total_num_tokens=1000" for tp in range(4)]
+        + [f"[2026-12-01 10:00:00 DP1 TP{tp} EP{tp}] max_total_num_tokens=1200" for tp in range(4, 8)]
+    )
+    tp_only = "\n".join(f"[2026-12-01 10:00:00 TP{tp}] max_total_num_tokens=1000" for tp in range(8))
+    # SGLang prefixes PP (and MOE_DP) between DP and TP.
+    dp_pp = "\n".join(
+        f"[2026-12-01 10:00:00 DP{dp} PP{pp} TP{dp}] max_total_num_tokens=1000"
+        for dp in range(2)
+        for pp in range(2)
+    )
+
+    assert sglang.kv_cache_pool_tokens_from_server_log(log) == 2200
+    assert sglang.kv_cache_pool_tokens_from_server_log(tp_only) == 1000
+    assert sglang.kv_cache_pool_tokens_from_server_log(dp_pp) == 2000
+
+
+@given(
+    st.dictionaries(st.integers(0, 3), st.integers(1, 10**6), min_size=2, max_size=4),
+    st.data(),
+)
+def test_sglang_kv_pool_sums_each_dp_rank_once_however_its_tag_is_spaced(pools, data) -> None:
+    gaps = st.text(" \t", min_size=1, max_size=3)
+    lines = [
+        f"[2026-06-23 01:10:14 DP{dp}{data.draw(gaps)}TP{tp}{data.draw(gaps)}EP{tp}] "
+        f"max_total_num_tokens={tokens}"
+        for dp, tokens in pools.items()
+        for tp in range(data.draw(st.integers(1, 4)))
+        for _ in range(data.draw(st.integers(1, 2)))
+    ]
+    log = "\n".join(data.draw(st.permutations(lines)))
+    assert sglang.kv_cache_pool_tokens_from_server_log(log) == sum(pools.values())
+
+
+@pytest.mark.parametrize(
+    ("server_args", "expected"),
+    [
+        ("ServerArgs(tp_size=4, dp_size=4)", 4000),
+        ("{'tp_size': 2, 'dp_size': 1, 'attn_dp_size': 2}", 2000),
+        ("{'tp_size': 4, 'dp_size': 4, 'attn_dp_size': 1}", 4000),
+        ("{'tp_size': 4, 'dp_size': 2, 'attn_dp_size': 2}", 4000),
+        ("{'tp_size': 8, 'moe_dp_size': 8, 'dp_size': 1, 'attn_dp_size': 1}", 1000),
+    ],
+)
+@pytest.mark.parametrize("rank_tags", ["TP0 EP0", "DP0 TP0 EP0"])
+def test_kv_cache_pool_tokens_scales_the_one_logged_rank_by_dp_rank_count(
+    server_args: str, expected: int, rank_tags: str
+) -> None:
+    # SGLang logs the pool once, from TP0, so the other DP ranks' pools are not in the log.
+    log = "\n".join(
+        [
+            f"[2026-12-10 03:00:00] server_args={server_args}",
+            f"[2026-12-10 03:01:00 {rank_tags}] max_total_num_tokens=1000, chunked_prefill_size=4096",
+        ]
+    )
+
+    assert sglang.kv_cache_pool_tokens_from_server_log(log) == expected
 
 
 def test_dynamo_vllm_uses_vllm_server_log_capacity_parser(tmp_path: Path) -> None:
@@ -54,7 +116,8 @@ def test_dynamo_vllm_uses_vllm_server_log_capacity_parser(tmp_path: Path) -> Non
         )
     )
 
-    assert DynamoVllmBackend().gpu_kv_capacity_tokens({}, [load_server_log_head(worker_log)]) == 11_500_000
+    dynamo_vllm = detect_backend({}, "dynamo-vllm")
+    assert dynamo_vllm.gpu_kv_capacity_tokens({}, [load_server_log_head(worker_log)]) == 11_500_000
 
 
 def test_find_server_log_paths_includes_multinode_watchtower_logs(tmp_path: Path) -> None:

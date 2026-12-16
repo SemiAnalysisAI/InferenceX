@@ -37,8 +37,7 @@ services:
       - --flow-shift
       - "12.0"
       - --warmup-resolutions
-      - 832x480
-      # The release set reuses each prompt across five seeds; cached text embeddings would skip work.
+      - 1280x720
       - --disable-conditioning-cache
       - --performance-mode
       - speed
@@ -51,6 +50,6 @@ services:
       - --dit-cpu-offload
       - "false"
     env:
-      VIDEO_RUNTIME_REVISION: 297e54fd105e974cdf401e5b4d20253a22c16f90
+      VIDEO_RUNTIME_REVISION: 168f85b3a1d85935da845cef2dd7fdd777329db1
     readiness:
       timeout_seconds: 3600

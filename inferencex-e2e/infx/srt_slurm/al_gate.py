@@ -15,13 +15,10 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from infx.core.cluster import CLUSTER_LABEL_PREFIX
+from infx.core.engines import ENGINES
 from infx.golden_al_distribution import GOLDEN_DIR, curve_name, load_curve
-from infx.srt_slurm.synthetic_acceptance import (
-    ENGINES,
-    generation_role,
-    spec_parameters,
-    verifier,
-)
+from infx.srt_slurm.synthetic_acceptance import generation_role, spec_parameters, verifier
 
 COMMAND = "bash /infmax-workspace/benchmarks/srt_al_gate.sh"
 OUTPUT_DIR = "/logs"
@@ -52,7 +49,7 @@ def leader_only_metrics(
         return False
     gpus_per_node = (recipe.get("resources") or {}).get("gpus_per_node")
     if gpus_per_node is None:  # srtctl then uses the cluster's, from runners.yaml
-        from infx.clusters import CLUSTER_LABEL_PREFIX, load_clusters
+        from infx.clusters import load_clusters
 
         cluster = environment["RUNNER_TYPE"].removeprefix(CLUSTER_LABEL_PREFIX)
         gpus_per_node = load_clusters()[cluster].gpus_per_node
@@ -92,7 +89,16 @@ def plan(
         return skipped(f"no golden AL: {error}", environment)
     if curve.collection is None:
         return skipped(f"golden curve {curve.name} records no collection to replay", environment)
-    return {"curve": curve.name, "draft_tokens": tokens, "golden_acceptance_length": golden}
+    result: dict[str, Any] = {
+        "curve": curve.name,
+        "draft_tokens": tokens,
+        "golden_acceptance_length": golden,
+    }
+    benchmark_env = (recipe.get("benchmark") or {}).get("env") or {}
+    tokenizer_path = (role.get("args") or {}).get("tokenizer-path")
+    if tokenizer_path and not benchmark_env.get("TOKENIZER"):
+        result["tokenizer"] = str(tokenizer_path)
+    return result
 
 
 def skipped(reason: str, environment: Mapping[str, str]) -> dict[str, Any]:
@@ -126,6 +132,7 @@ def overrides(gate: Mapping[str, Any], environment: Mapping[str, str]) -> list[s
             for name in ("EVAL_FRAMEWORK", "EVAL_SUITE")
             if environment.get(name)
         },
+        **({"TOKENIZER": gate["tokenizer"]} if gate.get("tokenizer") else {}),
     }
     arguments = [
         "--set", 'benchmark.type="custom"',
