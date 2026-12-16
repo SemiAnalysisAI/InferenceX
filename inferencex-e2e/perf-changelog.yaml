@@ -14670,3 +14670,12 @@
   description:
     - "Remove the empty GB300 llm-d DEP32 placeholder."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5644
+
+- config-keys:
+    - minimaxm31flash-fp4-h200-vllm-agentic-dspark-metrics-c8
+  scenario-type:
+    - agentic-coding
+  no-evals: true
+  description:
+    - "Compare warmup and profiling token counts on the existing H200 MiniMax M3.1 Flash TP8 recipe at c8. Diagnostic only; do not publish."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5685
