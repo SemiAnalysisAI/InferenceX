@@ -14581,6 +14581,7 @@
     Set DCP8 P/D max-num-seqs to 32 and capture decode batch sizes 1 through 32.
     Report DWDP16 prefill with dwdp-size 16 and TP1, preserving its native server configuration.
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5441
+
 - config-keys:
     - dsv41flash-fp4-gb200-llmd-vllm-agentic-dspark-disagg
   scenario-type: [agentic-coding]
