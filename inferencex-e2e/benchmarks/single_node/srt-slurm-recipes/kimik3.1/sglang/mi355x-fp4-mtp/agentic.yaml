@@ -88,22 +88,23 @@ override_tp8_c1:
       CONC: '1'
       KV_OFFLOADING: none
 
-override_tp8_dcp8_c4:
+override_tp8_c4:
   roles:
     agg:
       args:
-        dcp-size: 8
-        dcp-comm-backend: a2a
-        mamba-full-memory-ratio: 0.65
+        mem-fraction-static: 0.895
         max-running-requests: 4
         cuda-graph-max-bs-decode: 4
         max-prefill-tokens: 16384
         schedule-policy: uniboost
         uniboost-gamma: 0.5
-        prefill-decode-interval: 16
+        prefill-decode-interval: 32
         prefill-decode-interval-min-bs: 2
         prefill-decode-interval-min-steps: 4
-        max-mamba-cache-size: 150
+        max-mamba-cache-size: 128
+        pre-warm-nccl: true
+      env:
+        SGLANG_AMD_MONO_K3_TILED: '1'
   benchmark:
     env:
       CONC: '4'
@@ -119,11 +120,13 @@ override_tp8_dcp8_c16:
         max-running-requests: 8
         cuda-graph-max-bs-decode: 8
         schedule-policy: uniboost
-        uniboost-gamma: 0.5
-        prefill-decode-interval: 64
+        uniboost-gamma: 0.25
+        prefill-decode-interval: 80
         prefill-decode-interval-min-bs: 4
         prefill-decode-interval-min-steps: 4
         pre-warm-nccl: true
+      env:
+        SGLANG_ROCM_K3_A4W4_MIN_TOKENS: '8192'
   benchmark:
     env:
       CONC: '16'
