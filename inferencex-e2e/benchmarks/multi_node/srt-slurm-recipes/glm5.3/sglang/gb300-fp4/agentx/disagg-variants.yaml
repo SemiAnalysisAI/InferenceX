@@ -243,6 +243,11 @@ override_3p1d_pp4_dep8_c350:
         max-running-requests: 256
         load-balance-method: total_requests
         load-snapshot-publish-interval: 4
+  benchmark:
+    env:
+      # Host tier 185 GB x 12 prefill ranks (2220 GB) plus the decode-DRAM L3, 400 GiB x 4 decode
+      # sockets (1718 GB).
+      KV_OFFLOAD_DRAM_SIZE: '3938GB'
 
 override_4p1d_pp4_dep16_c380:
   name: glm5.3-fp4-gb300-dynamo-sglang-agentx-disagg-4p1d-pp4-dep16-c380
@@ -261,3 +266,8 @@ override_4p1d_pp4_dep16_c380:
         mem-fraction-static: 0.9
         # Divided across the 16 DP ranks: 32 per rank, the decode graph batch.
         max-running-requests: 512
+  benchmark:
+    env:
+      # Host tier 185 GB x 16 prefill ranks (2960 GB) plus the decode-DRAM L3, 400 GiB x 8 decode
+      # sockets (3436 GB).
+      KV_OFFLOAD_DRAM_SIZE: '6396GB'
