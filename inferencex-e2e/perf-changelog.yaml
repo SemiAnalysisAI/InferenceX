@@ -14603,3 +14603,10 @@
     - "All other settings are unchanged at every point: AITER MoE, ROCM_AITER_FA attention, FP8 global KV with BF16 sliding-window KV, native-precision reductions, prefix caching, the vLLM Rust frontend, no EPLB."
     - "Draft data type unchanged: the native BF16 Amazon-FMR/Ergo-dspark draft at revision dd6ea892 with TRITON_ATTN, probabilistic drafting and block verification, six draft tokens at concurrency 8 and 16 and eight at 32 and 64; AgentX throughput uses the Ergo golden acceptance curve from #5344 (AL 3.96 at six tokens, 4.28 at eight, thinking on)."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5655
+
+- config-keys:
+    - glm5.3flash-fp8-mi325x-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the SGLang image from sglang-rocm v1.0.0-rocm10-mi30x-20261208 to v1.0.0-rocm10-mi30x-20261215."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5667
