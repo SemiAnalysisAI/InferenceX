@@ -4,6 +4,10 @@ const fs = require('node:fs');
 
 const repo = 'SemiAnalysisAI/InferenceX';
 const appRepo = process.env.APP_REPO ?? 'SemiAnalysisAI/InferenceX-app';
+function isPublisher(user) {
+  return user?.id === 256449835 && user.login === 'butter-robot-infx';
+}
+
 function number(n) {
   assert(Number.isSafeInteger(n) && n > 0, 'Expected a positive integer');
   return n;
@@ -79,13 +83,13 @@ function main() {
     return;
   }
   authorizePublication(mode, input, process.env);
-  assert(gh(['user']).login === 'Klaud-Cold', 'Publisher identity mismatch');
   console.log(publishVerdict(input, comments, body, gh).html_url);
 }
 
 function publishVerdict(input, comments, body, api) {
+  assert(isPublisher(api(['user'])), 'Publisher identity mismatch');
   const marker = body.split('\n').at(-1);
-  const matches = c => c.user.login === 'Klaud-Cold' && c.body.trim().split('\n').at(-1) === marker;
+  const matches = c => isPublisher(c.user) && c.body.trim().split('\n').at(-1) === marker;
   const previous = comments.filter(matches).sort((a, b) => b.id - a.id);
   // A retry after a failed cleanup must not create a third copy.
   const latest = previous[0];
@@ -93,7 +97,7 @@ function publishVerdict(input, comments, body, api) {
   assert(previous.length <= (retry ? 2 : 1), 'Ambiguous previous verdict');
   const path = 'repos/' + repo + '/issues/' + input.pr + '/comments';
   const posted = retry ? latest : api([path, '--method', 'POST', '--input', '-'], { body });
-  assert(posted.user.login === 'Klaud-Cold' && posted.body === body &&
+  assert(isPublisher(posted.user) && posted.body === body &&
     number(posted.id) > input.stage, 'Unexpected publication result');
   const old = previous[retry ? 1 : 0];
   if (old) {
