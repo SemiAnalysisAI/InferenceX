@@ -35,25 +35,20 @@ def populate(
     The totals are the first counter found among ``prompt_names`` and ``generation_names``.
     """
     cache, tokens, offload = nested["cache"], nested["tokens"], nested["kv_offload"]
-    tokens["prompt_total"] = counter_int(first_counter_total(metrics, list(prompt_names)))
+    tokens["prompt_total"] = counter_int(_first_prefill_total(metrics, prompt_names))
     tokens["generation_total"] = counter_int(first_counter_total(metrics, list(generation_names)))
 
-    # A disaggregated decode worker receives each prompt's KV from prefill and reports it
-    # as external_kv_transfer; that is a handoff, not reuse, and counts the prompt twice.
-    # Counters without a per-source split are kept to prefill when roles are known; each
-    # hits/queries pair shares one gate. A decode worker's own offload hits share the
-    # external_kv_transfer label and cannot be separated, so they are dropped too.
+    # A disaggregated decode worker reports every prompt again: the part it already holds
+    # as local_cache_hit and the rest, received from prefill, as external_kv_transfer.
+    # Prompt counters are therefore kept to prefill when roles are known; each hits/queries
+    # pair shares one gate.
     prefix_filter = _prefill_series_filter(
         metrics, ["vllm:prefix_cache_hits", "vllm:prefix_cache_queries"]
     )
     external_filter = _prefill_series_filter(
         metrics, ["vllm:external_prefix_cache_hits", "vllm:external_prefix_cache_queries"]
     )
-    by_source_filter = (
-        _not_decode_kv_transfer
-        if _prefill_series_filter(metrics, "vllm:prompt_tokens_by_source")
-        else None
-    )
+    by_source_filter = _prefill_series_filter(metrics, "vllm:prompt_tokens_by_source")
     prefix_hits = sum_stat(metrics, "vllm:prefix_cache_hits", series_filter=prefix_filter)
     prefix_queries = sum_stat(metrics, "vllm:prefix_cache_queries", series_filter=prefix_filter)
     external_hits = sum_stat(
@@ -176,10 +171,15 @@ def _prefill_series_filter(
     return is_prefill if any(map(is_prefill, metric_series(metrics, metric_names))) else None
 
 
-def _not_decode_kv_transfer(series: dict[str, Any]) -> bool:
-    """Return False for a decode worker's prefill->decode ``external_kv_transfer`` series."""
-    is_transfer = label_value(series, "source") == "external_kv_transfer"
-    return not (is_transfer and _role(series) == "decode")
+def _first_prefill_total(
+    metrics: dict[str, dict[str, Any]], metric_names: tuple[str, ...]
+) -> float | None:
+    """Return the first counter total among ``metric_names``, kept to prefill series when any."""
+    for name in metric_names:
+        value = sum_stat(metrics, name, series_filter=_prefill_series_filter(metrics, name))
+        if value is not None:
+            return value
+    return None
 
 
 def _vllm_sources(metrics: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
