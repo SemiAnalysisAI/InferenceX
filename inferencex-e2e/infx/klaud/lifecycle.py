@@ -13,9 +13,11 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlencode
 
+from infx.bot_identity import BOT_LOGIN, is_bot
+
 from . import claims, github
 from .github import VerificationError
-from .models import BOT, LEGACY_OUTCOMES, CandidateOutcome, OwnedCandidate, utc
+from .models import LEGACY_OUTCOMES, CandidateOutcome, OwnedCandidate, utc
 from .render import cleanup_text, marked, outcome_text
 from .reporting import comments_path, hidden, latest_next, newest_marked
 from .schemas import Prose
@@ -192,7 +194,7 @@ class Session:
             raise VerificationError("Ambiguous candidate PR")
         if pulls:
             pull = pulls[0]
-            if pull["user"]["login"] != BOT or pull["head"]["repo"]["full_name"] != self.repository:
+            if not is_bot(pull["user"]) or pull["head"]["repo"]["full_name"] != self.repository:
                 raise VerificationError("Candidate ownership mismatch")
         return pulls
 
@@ -209,7 +211,7 @@ class Session:
             + urlencode(
                 {
                     "event": "workflow_dispatch",
-                    "actor": BOT,
+                    "actor": BOT_LOGIN,
                     "created": ">=" + self.parent["created_at"],
                     "per_page": 100,
                 }
@@ -223,7 +225,7 @@ class Session:
                 if run["display_title"].startswith(prefix)
                 and run["display_title"].removeprefix(prefix).isdigit()
                 and run["head_branch"] == "main"
-                and run["actor"]["login"] == BOT
+                and is_bot(run["actor"])
             ),
             key=lambda run: run["created_at"],
         )
@@ -280,7 +282,7 @@ class Session:
             run
             for run in targeted
             if run["display_title"] == title
-            and run["actor"]["login"] == BOT
+            and is_bot(run["actor"])
             and run["head_repository"]["full_name"] == self.repository
         ]
         sweeps = self.listing(
@@ -310,7 +312,7 @@ class Session:
         if self.recovering and any(
             ended
             and utc(run["created_at"]) > utc(ended)
-            and run["actor"]["login"] != BOT
+            and not is_bot(run["actor"])
             and run.get("conclusion") != "skipped"
             for run in sweeps
         ):
@@ -322,7 +324,7 @@ class Session:
         if pull["state"] != "closed" or pull["merged_at"]:
             return False
         closer = github.read(self.repository, f"issues/{pull['number']}").get("closed_by") or {}
-        return closer.get("login") != BOT
+        return not is_bot(closer)
 
     def refresh(self, pull: dict) -> dict:
         """Return fresh ``pull``, raising VerificationError if it moved, merged or changed hands."""
@@ -331,7 +333,7 @@ class Session:
         if (
             current["head"]["sha"] != pull["head"]["sha"]
             or current["merged_at"]
-            or current["user"]["login"] != BOT
+            or not is_bot(current["user"])
         ):
             raise VerificationError("Ownership changed; leave maintainer work intact")
         return current
@@ -530,7 +532,7 @@ class Session:
             proof = sweep_proof(pull, final)
             use = f"/use {final['id']}"
             if not any(
-                comment["user"]["login"] == BOT and comment["body"].strip() == use
+                is_bot(comment["user"]) and comment["body"].strip() == use
                 for comment in self.listing(comments_path(pull))
             ):
                 post_comment(self.repository, pull["number"], use)
