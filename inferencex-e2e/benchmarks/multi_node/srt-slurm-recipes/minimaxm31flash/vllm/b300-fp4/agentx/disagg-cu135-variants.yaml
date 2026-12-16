@@ -188,8 +188,6 @@ base:
         FI_EFA_ENABLE_SHM_TRANSFER: '0'
         VLLM_NIXL_CHUNKED_KV_REGISTRATION: '1'
         VLLM_MOONCAKE_LOAD_RECV_THREADS: '8'
-        # Registers device KV with the store in 2 GiB pieces, so each piece stays on the GPU's own NICs.
-        VLLM_MOONCAKE_STORE_CHUNKED_KV_REGISTRATION: '1'
         # Register GPU KV only on the NICs beside its GPU, so a transfer never crosses the socket.
         MC_EFA_NIC_SELECTION: local
         MC_ENABLE_DEST_DEVICE_AFFINITY: '1'
