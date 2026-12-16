@@ -356,8 +356,10 @@ oracle calls. The oracle checks local IDs and gates against the rank's slice of 
 It also verifies receive counts, source identities, multiplicity, metadata, payloads and combined
 values.
 
-Each oracle dispatch feeds two untimed transforms and combines. Both must pass `combine_values`.
-The oracle reports the larger absolute error and the larger relative error across the two.
+Each oracle call runs two full untimed dispatch/combine pairs, first with sparse markers and
+then with dense markers. Each pair inspects and transforms its own dispatch. Both must pass
+every check, and their receive counts must agree. The oracle reports the larger error for
+each error metric across the two pairs.
 Both transforms encode the source ID as signs at full gate weight in the first 32 columns.
 They differ only in the last quarter of the columns.
 

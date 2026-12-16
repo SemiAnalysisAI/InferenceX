@@ -33,6 +33,8 @@ class _LLBackend:
     def __init__(self, experts_per_rank: int, skip_gates=False):
         self.experts_per_rank = experts_per_rank
         self.skip_gates = skip_gates
+        self.pending = None
+        self.pairs = 0
 
     def make_problem(self, T, idx, weights, x):
         return types.SimpleNamespace(T=T, x=x, oracle_x=x, topk_idx=idx, topk_weights=weights)
@@ -41,14 +43,17 @@ class _LLBackend:
         return x  # BF16 control: no quantization round-trip
 
     def dispatch(self, p):
+        if self.pending is not None:
+            raise RuntimeError("dispatch without combine")
         slot_expert, order = p.topk_idx.flatten().sort()
-        return types.SimpleNamespace(
+        self.pending = types.SimpleNamespace(
             slot_token=order // p.topk_idx.shape[1],
             slot_expert=slot_expert,
             order=order,
             counts=_torch.bincount(slot_expert % self.experts_per_rank,
                                    minlength=self.experts_per_rank),
         )
+        return self.pending
 
     def recv_tokens(self, h):
         return int(h.slot_token.numel())
@@ -60,7 +65,17 @@ class _LLBackend:
             local_expert_counts=h.counts,
         )
 
+    def stage(self, p, h):
+        h.staged = p.x.index_select(0, h.slot_token)
+
+    def combine(self, p, h):
+        return self.combine_transformed(p, h, h.staged)
+
     def combine_transformed(self, p, h, transformed):
+        if self.pending is None or h is not self.pending:
+            raise RuntimeError("combine without dispatch")
+        self.pending = None
+        self.pairs += 1
         rows = transformed.float()
         if not self.skip_gates:
             rows *= p.topk_weights.flatten()[h.order, None]
@@ -70,6 +85,36 @@ class _LLBackend:
 
 @unittest.skipUnless(_torch is not None, "low-latency oracle e2e check requires torch")
 class LowLatencyOracleEndToEnd(unittest.TestCase):
+    def test_each_pattern_consumes_one_dispatch_even_if_inspection_fails(self):
+        import routing
+
+        idx, gates = routing.build_global_routing(2, 16, 4, "uniform", 67)
+        x = routing.rank_activations(2, 128, 67, 0, "cpu")
+        for failure in (None, 1, 2, "counts"):
+            with self.subTest(failure=failure), mock.patch.object(_torch.cuda, "synchronize"):
+                backend = _LLBackend(16)
+                problem = backend.make_problem(2, idx, gates, x)
+                inspect = backend.inspect_dispatch
+
+                def inspect_pair(p, h):
+                    if backend.pairs + 1 == failure:
+                        raise ValueError("cannot inspect")
+                    view = inspect(p, h)
+                    if failure == "counts" and backend.pairs == 1:
+                        view.local_expert_counts[0] += 1
+                    return view
+
+                backend.inspect_dispatch = mock.Mock(side_effect=inspect_pair)
+                report = ep_oracle.run_expert_oracle(
+                    _torch, routing, backend, problem, idx, gates, 0, 16, 1, 67)
+                self.assertEqual(backend.inspect_dispatch.call_count, 2)
+                self.assertEqual(backend.pairs, 2)
+                self.assertIsNone(backend.pending)
+                self.assertEqual(report["passed"], failure is None)
+                self.assertEqual(report["checks"]["metadata"], failure is None)
+                self.assertEqual(report["receive_count"], 0 if failure == 1 else 8)
+                self.assertEqual(problem.recv_tokens, 8)
+
     def test_corrupted_combine_trips_the_gate(self):
         import routing
 
@@ -131,7 +176,8 @@ class LowLatencyOracleEndToEnd(unittest.TestCase):
         def overwrite(problem: types.SimpleNamespace, handle: types.SimpleNamespace,
                       transformed: _torch.Tensor) -> _torch.Tensor:
             output = combine(problem, handle, transformed)
-            problem.x.zero_()
+            if backend.pairs == last_pair:
+                problem.x.zero_()
             return output
 
         for corrupt in (False, True):
@@ -139,6 +185,7 @@ class LowLatencyOracleEndToEnd(unittest.TestCase):
                 inputs = ep_backend.EPBackend._build_rank_inputs(backend, sweep.args, 2)
                 point, _ = sweep._prepare(inputs, 2)
                 point.oracle_chain = sweep._oracle(point)
+                last_pair = backend.pairs + len(ep_oracle.MARKER_PATTERNS)
                 final_combine = overwrite if corrupt else combine
                 with mock.patch.object(backend, "combine_transformed", final_combine):
                     sweep._final_oracle(point)
@@ -203,32 +250,21 @@ class CombineCopies(unittest.TestCase):
         return p, view, backend
 
     def test_sparse_transform_matches_isolated_expert_gates(self) -> None:
-        import routing
-
         torch = _torch
-        ids = torch.tensor([[1, 257, -1], [3, 167, 220]])
-        weights = torch.tensor([[0.21, 0.33, 0.46], [0.5, 0.38, 0.12]])
-        x = routing.rank_activations(2, 1024, 67, 0, "cpu")
-        expert = ids.clamp_min(0)
-        scale = ((expert * 17 + 5) % 31 + 1).float() / 32
-        a = (((expert * 29 + 7) % 37) - 18).float() / 64
-        b = (((expert * 43 + 11) % 41) - 20).float() / 128
-        pattern = (((torch.arange(x.shape[1]) * 13) % 17) - 8).float() / 8
+        ids = torch.tensor([[0, 16, 1, -1]])
+        weights = torch.tensor([[1/8, 3/8, 1/4, 1/4]])
+        x = torch.ones((1, 64), dtype=torch.bfloat16)
+        x[0, 0] = -1
+        # Experts 0 and 16 share marker 48. Columns 32 and 33 sample the affine transform.
+        rank_sum = [-3/4, 3/4, 21/32, 1421/2048, 1/2, 1/4]
+        kernel_sum = [-3, 3, 67/32, 570/256, 2, 1]
         for model in self.models:
             with self.subTest(model=type(model).__name__):
-                coeff = ((ids >= 0).float() if isinstance(model, ep_oracle.WeightedKernelSum)
-                         else weights.masked_fill(ids < 0, 0))
-                expected = (x.float() * (coeff * scale).sum(1, keepdim=True)
-                            + (coeff * a).sum(1, keepdim=True)
-                            + (coeff * b).sum(1, keepdim=True) * pattern)
-                expected[:, :32] = x[:, :32].float() * coeff.sum(1, keepdim=True)
-                count = max(1, x.shape[1] // 4)
-                markers = torch.zeros((len(ids), count), dtype=torch.float32)
-                markers.scatter_add_(1, expert % count, coeff)
-                expected[:, -count:] = markers
+                expected = kernel_sum if isinstance(model, ep_oracle.WeightedKernelSum) else rank_sum
                 actual = model.transform(torch, x, ids, weights, ep_oracle.MARKER_PATTERNS[0])
                 self.assertTrue(torch.equal(
-                    actual.view(torch.int16), expected.bfloat16().view(torch.int16)))
+                    actual[0, [0, 31, 32, 33, 48, 49]], torch.tensor(expected, dtype=x.dtype)))
+                self.assertEqual(actual[0, 50:].count_nonzero().item(), 0)
 
     def test_rank_contribution_faults(self) -> None:
         import routing
@@ -273,10 +309,12 @@ class CombineCopies(unittest.TestCase):
                 for model in models:
                     with self.subTest(token=target, dtype=dtype, model=type(model).__name__):
                         for corrupt in (False, True):
-                            passed, _, relative = ep_oracle._check_combines(
-                                torch, model, ref, per_rank, 8, combine)
-                            self.assertEqual(passed, not corrupt)
-                            self.assertEqual(relative >= ep_oracle.COMBINE_REL_TOL, corrupt)
+                            results = [ep_oracle._check_combine(
+                                combine(fn), model.expected(torch, ref, per_rank, 8, fn))
+                                for fn in ep_oracle.MARKER_PATTERNS]
+                            self.assertEqual(all(ok for ok, _, _ in results), not corrupt)
+                            worst = max(relative for _, _, relative in results)
+                            self.assertEqual(worst >= ep_oracle.COMBINE_REL_TOL, corrupt)
 
     def test_gate_swap_sensitivity_at_ep8(self) -> None:
         import routing
