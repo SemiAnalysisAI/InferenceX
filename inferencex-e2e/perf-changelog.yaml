@@ -14609,9 +14609,10 @@
   scenario-type:
     - agentic-coding
   description:
-    - "Update the MI355X Kimi K3.1 Pro SGLang AgentX image to SGLang 9f0669ea33 and sgl-amd-mono 6b24c74c52 for all eight single-node points."
+    - "Update the MI355X Kimi K3.1 Pro SGLang AgentX image to SGLang 80d4e8259d and sgl-amd-mono 6b24c74c52 for all eight single-node points."
     - "At C4 use DCP8 with all-to-all communication and allow four running requests with 16,384-token prefills, UniBoost gamma 0.5 and DFlash L8. Space prefills by 16 decode steps or four steps below two running requests."
-    - "Disable HiCache at C16 and remove its 950GB host pool declaration. Keep six running requests and DFlash L8. Use UniBoost gamma 1.0 and space prefills by 32 decode steps at batch sizes of four or more."
-    - "Use TP8 DCP8 at C32 and C48 with 48 running requests, DFlash L6, 24,576-token prefills, 30 decode graph sizes, a static memory fraction of 0.855, 256 Mamba slots, HiCache ratio 2.95 and a 980GB host pool. At C32 use UniBoost gamma 0.5 and a 56-step interval, dropping to four steps below batch 16. At C48 use gamma 1.0 and a 60-step interval, dropping to four steps below batch 18."
+    - "At C16 remove HiCache and its 950GB host pool. Use eight active slots, DFlash L8, NCCL warmup and UniBoost gamma 0.5. Allow 64 decode steps between prefills, or four below batch four."
+    - "At C32 and C48 use TP8 DCP8, 48 active slots, 24,576-token prefills and DFlash L6. Enable the compact KDA ring and replicate shared experts for prefill from layer 39. Use A4W4 from 4,096 tokens, disable sparse MLA FP8 prefill and warm up NCCL."
+    - "Set the static memory fraction to 0.89 with 256 Mamba slots and a HiCache ratio of 3.5 at C32 and C48. At C32 use UniBoost gamma 0.5 and 56 decode steps between prefills, or 16 below batch 12. At C48 use gamma 1.25 and 58 steps, or four below batch 19."
     - "Use UniBoost gamma 0.25 at C72 and C88. At C72 keep a two-step minimum below batch 32. At C88 use 24,576-token prefills every 30 steps or three steps below batch 40, static memory fraction 0.875 and HiCache ratio 3.4. Keep the C1 and C96 serving settings as controls."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5647
