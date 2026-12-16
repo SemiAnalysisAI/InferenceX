@@ -14651,3 +14651,12 @@
     - "glm5.3-fp4-gb300-dynamo-sglang-agentic-disagg-megakernel: NIXL transfer, PP4 prefill with a HiCache host tier and no L3, 1P x 5D TP4 megakernel decode at concurrency 30 with the GB300 low-latency kernel units (SGLANG_NVIDIA_MEGAKERNEL_GLM_SM103_LL_EXT=1) and chain top-p verify sampling (SGLANG_OPT_SPEC_CHAIN_TOPP_SAMPLING=1); replaces the 1P x 5D concurrency-30 and 1P x 3D concurrency-40 points."
     - "glm5.3-fp4-gb300-dynamo-sglang-agentic-agg-megakernel: one aggregated TP4 megakernel worker on one node and one aggregated TP8 megakernel worker over two nodes, each at concurrency 1 (MTP 5, 100 GB HiCache host tier per rank, the GB300 low-latency kernel units); the TP4 worker also uses chain top-p verify sampling. Replaces TP4 and TP8 at concurrency 4 and the previous TP8 concurrency-1 point."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5676
+
+- config-keys:
+    - qwen3.8next-fp8-b200-dynamo-sglang-agentic-agg-mtp-metrics-c96
+  scenario-type:
+    - agentic-coding
+  no-evals: true
+  description:
+    - "Validate host and device cache accounting across warmup and profiling with the unchanged B200 TP2 HiCache recipe at c96. Diagnostic only; do not publish."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
