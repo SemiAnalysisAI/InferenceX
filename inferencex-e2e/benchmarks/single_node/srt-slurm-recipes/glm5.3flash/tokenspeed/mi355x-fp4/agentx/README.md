@@ -3,7 +3,7 @@
 The `agg-variants.yaml` bundle backs the
 `glm5.3flash-fp4-mi355x-tokenspeed-agentic-mtp` matrix: one aggregated
 TokenSpeed worker serving AMD's Quark checkpoint
-`amd/GLM-5.3-Flash-Quark-MXFP4` on four or eight MI355X GPUs, with attention
+`amd/GLM-5.3-Flash-Quark-MXFP4` on four MI355X GPUs, with attention
 and MoE tensor-parallel and EP1. Each concurrency selects its own override:
 
 | TP | Concurrency | `max-num-seqs` | MTP drafts per step | Mixed batches |
@@ -16,9 +16,6 @@ and MoE tensor-parallel and EP1. Each concurrency selects its own override:
 | 4 | 32 | 64 | 3 | yes |
 | 4 | 40 | 80 | 3 | yes |
 | 4 | 48 | 96 | 3 | yes |
-| 8 | 1 | 2 | 5 | no |
-| 8 | 2 | 4 | 5 | no |
-| 8 | 4 | 8 | 5 | no |
 
 The checkpoint is served as it ships (`quantization: mxfp4` selects its Quark
 scheme). The routed and shared experts of the 42 decoder MoE layers hold
@@ -43,9 +40,8 @@ TokenSpeed's default): GLM-5.3-Flash is not grandfathered under the integer
 all-reduce policy in [`MODELS.md`](../../../../../../../docs/MODELS.md#all-reduce-policy).
 
 Deeper drafting pays off while decode batches are small; as concurrency grows,
-each draft adds a verify row per request to every decode step, so the TP4
-draft count falls from five to three, and the TP8 points, at most four
-requests, keep five. From concurrency 8, `enable-mixed-batch` runs a prefill
+each draft adds a verify row per request to every decode step, so the draft
+count falls from five to three. From concurrency 8, `enable-mixed-batch` runs a prefill
 chunk in the same forward as the running requests' decode step instead of in
 a separate round that stalls them, trading some time to first token for
 steadier decode. No point uses a Host L2
