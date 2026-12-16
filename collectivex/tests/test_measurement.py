@@ -115,9 +115,9 @@ def _row(tokens, nbytes, latency, passed=True):
     }
 
 
-def _doc(rows, ep=2, mode="normal"):
+def _doc(rows, ep=2, mode="normal", workload="deepseek-v4-pro", routing="uniform"):
     case = {"ep": ep, "backend": "deepep-v2", "precision": "bf16", "phase": "decode",
-            "mode": mode, "suite": "s", "routing": "uniform"}
+            "mode": mode, "suite": "s", "workload": workload, "routing": routing}
     return {
         "generated_at": "2026-07-25T22:12:55.760511+00:00",
         "identity": {"attempt_ordinal": 1, "allocation_factors": {"run_id": "30177021271"},
@@ -136,6 +136,18 @@ LADDER = ((8, 1e6), (16, 2e6), (32, 3e6))
 
 
 class BandwidthMath(unittest.TestCase):
+    def test_headings_group_attempts_by_workload_and_routing(self) -> None:
+        out = bandwidth.render([
+            _doc([], workload="kimi-k3.1-pro"),
+            _doc([], workload="kimi-k3.1-pro", routing="speedbench-coding"),
+            _doc([]),
+        ])
+        self.assertEqual([line for line in out.splitlines() if line.startswith("### ")], [
+            "### h100 `deepep-v2` deepseek-v4-pro uniform normal bf16 decode ep2 — success",
+            "### h100 `deepep-v2` kimi-k3.1-pro speedbench-coding normal bf16 decode ep2 — success",
+            "### h100 `deepep-v2` kimi-k3.1-pro uniform normal bf16 decode ep2 — success",
+        ])
+
     def test_fit_is_none_when_undefensible(self):
         flat = [_row(t, b, 12.0) for t, b in LADDER]            # slope <= 0
         self.assertIsNone(bandwidth.fit_alpha_beta(_doc(_linear(LADDER[:2])), "dispatch"))

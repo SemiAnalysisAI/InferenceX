@@ -164,7 +164,7 @@ def test_edit_updates_only_the_verdict_for_that_signoff(publish):
         },
         {
             "id": 3,
-            "user": {"login": "Klaud-Cold"},
+            "user": {"login": "butter-robot-infx", "id": 256449835},
             "body": "<!-- codeowner-signoff-verify -->\nLegacy",
         },
     ]
@@ -174,6 +174,22 @@ def test_edit_updates_only_the_verdict_for_that_signoff(publish):
         marker() + "\n" + verdict() + f"\n\nAssessed commit: `{SHA}`.\n"
     )
     assert result["writes"] == [("PATCH", "repos/example/repo/issues/comments/1")]
+
+
+@pytest.mark.parametrize("login", ["butter-robot-infx", "renamed-robot"])
+def test_butter_verdict_is_updated_by_account_id(publish, login):
+    author = {"login": login, "id": 256449835}
+    result = publish(verdict(), [{"id": 1, "user": author, "body": marker() + "\nOld"}])
+    assert result["writes"] == [("PATCH", "repos/example/repo/issues/comments/1")]
+
+
+@pytest.mark.parametrize(
+    "author", [{"login": "butter-robot-infx"}, {"login": "butter-robot-infx", "id": 42}]
+)
+def test_butter_login_without_matching_id_is_not_trusted(publish, author):
+    comment = {"id": 1, "user": author, "body": marker() + "\nOld"}
+    result = publish(verdict(), [comment])
+    assert result["writes"] == [("POST", "repos/example/repo/issues/7/comments")]
 
 
 def test_missing_verdict_creates_one_without_touching_other_or_spoofed_comments(
