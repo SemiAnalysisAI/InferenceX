@@ -201,11 +201,12 @@ failed, find peers with `signoff_facts evals` and name how they differ.
 APPLICABILITY. Read this first. The deciding factor is whether a serving setting
 is useful in a realistic production deployment. The upstream recipe requirement
 covers every affected vLLM/SGLang production serving configuration: single-node
-agg, multi-node agg, single-node disagg, and multi-node disagg. Dynamo is a
-deployment layer; `dynamo-vllm` needs vLLM recipe coverage and `dynamo-sglang`
-needs SGLang cookbook coverage, just like direct engine deployments and
-`sglang-disagg`. Node count, `multinode: true`, `disagg: true`, benchmark paths,
-or Dynamo use MUST NOT be used as an exemption. A sign-off note like "this is a
+agg, multi-node agg, single-node disagg, and multi-node disagg. Dynamo and AMD
+Infera are deployment layers; `dynamo-vllm` needs vLLM recipe coverage, and
+`dynamo-sglang`, `infera-sglang`, and SGLang behind the Infera router need SGLang
+cookbook coverage, just like direct engine deployments and `sglang-disagg`.
+Node count, `multinode: true`, `disagg: true`, benchmark paths, or Dynamo or
+Infera use MUST NOT be used as an exemption. A sign-off note like "this is a
 disagg submission, no recipe update required" does not satisfy this criterion.
 
 Inspect the affected master-config entries under `inferencex-e2e/configs/*-master.yaml`
@@ -356,12 +357,13 @@ frameworks; apply (c) only to official InferenceX (non-preview) submissions.
   separator as `#`, e.g. `nvcr.io#nvidia/...`. Treat `#` as `/`.)
 - (b) ENGINE-FIRST ORDERING: the ordering rule separates open-source engines from
   vendor-specific frameworks. Open-source engine entries are every vLLM or SGLang
-  deployment, whether served directly or through Dynamo or disaggregated serving:
-  `framework:` of `vllm`, `dynamo-vllm`, `sglang`, `sglang-disagg`, or `dynamo-sglang`.
-  Dynamo is a deployment layer, not a separate engine, so these entries are never
-  subject to this ordering rule. Vendor-specific framework entries are every other
-  engine, including `framework:` of `trt`, `dynamo-trt`, `atom`, or `atom-disagg`, and
-  images like `rocm/atom*` and `nvcr.io...tensorrt-llm...`.
+  deployment, whether served directly or through Dynamo, Infera or disaggregated
+  serving: `framework:` of `vllm`, `dynamo-vllm`, `sglang`, `sglang-disagg`,
+  `dynamo-sglang`, or `infera-sglang`. Dynamo and Infera are deployment layers, not
+  separate engines, so these entries are never subject to this ordering rule.
+  Vendor-specific framework entries are every other engine, including `framework:`
+  of `trt`, `dynamo-trt`, `atom`, or `atom-disagg`, and images like `rocm/atom*` and
+  `nvcr.io...tensorrt-llm...`.
   - If this PR adds a vendor-specific framework entry, check whether
     `inferencex-e2e/configs/*-master.yaml` already contains an open-source engine entry
     (any of the frameworks listed above) for the same model (`model-prefix`) and SKU
@@ -908,8 +910,8 @@ This is a listing check, separate from Check 3's recipe-completeness requirement
   TPUv7/TPUv6e, Trainium3, and SN50. In mixed-vendor PRs, assess
   only the affected NVIDIA configurations. Unknown vendor identity is unverified,
   not permission to classify the hardware as NVIDIA.
-- Include direct vLLM/SGLang, `sglang-disagg`, `dynamo-vllm`, and
-  `dynamo-sglang`. Map the deployment wrapper to its underlying engine. TRT-LLM
+- Include direct vLLM/SGLang, `sglang-disagg`, `dynamo-vllm`, `dynamo-sglang`,
+  and `infera-sglang`. Map the deployment wrapper to its underlying engine. TRT-LLM
   or another engine's listing does not cover a vLLM/SGLang pair.
 - Establish merged/published coverage in the corresponding vLLM Recipes or
   SGLang Cookbook using the evidence from Check 3. An open upstream PR does not

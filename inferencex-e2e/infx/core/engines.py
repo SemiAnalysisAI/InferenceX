@@ -11,6 +11,7 @@ ENGINES = {
     "dynamo-vllm": "vllm",
     "llmd-vllm": "vllm",
     "dynamo-sglang": "sglang",
+    "infera-sglang": "sglang",
     "trt": "trtllm",
     "dynamo-trt": "trtllm",
     "atom": "atom",

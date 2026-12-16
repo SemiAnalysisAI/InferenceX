@@ -98,6 +98,7 @@ def test_published_adds_curve_gpus_price_and_engine():
 
 @pytest.mark.parametrize("framework,image,source", [
     ("dynamo-trt", "nvcr.io/nvidia/tensorrt-llm/release:1.3.0rc28", ("NVIDIA/TensorRT-LLM", None)),
+    ("infera-sglang", "lmsysorg/sglang-rocm:v0.5.23-rocm720-mi35x-20261117", ("sgl-project/sglang", None)),
     ("vllm", "vllm/vllm-openai:nightly-20261019", ("vllm-project/vllm", None)),
     ("atom", "rocm/atom:v1-0123abc", (None, "0123abc")),
 ])
