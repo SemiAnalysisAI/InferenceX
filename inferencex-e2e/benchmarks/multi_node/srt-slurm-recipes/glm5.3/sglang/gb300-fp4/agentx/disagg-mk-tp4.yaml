@@ -167,6 +167,8 @@ benchmark:
     AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
     # The client splits this value on whitespace, so it has none.
     AIPERF_EXTRA_INPUTS: '{"chat_template_kwargs":{"enable_thinking":true},"temperature":1,"top_p":1.0}'
+    # Host tier 185 GB per prefill rank (SGLANG_HICACHE_SIZE_BY_HEADROOM on GB300 nodes), four ranks.
+    KV_OFFLOAD_DRAM_SIZE: '740GB'
 services:
   - name: etcd
     type: etcd
