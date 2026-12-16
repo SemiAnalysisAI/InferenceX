@@ -152,7 +152,7 @@ override_tp8_dcp8_c32:
         schedule-policy: uniboost
         schedule-conservativeness: 0.35
         min-free-slots-delay: 1
-        max-running-requests: 48
+        max-running-requests: 24
         cuda-graph-bs-decode: [1, 2, 4, 6, 8, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 30, 32, 36, 40, 44, 48]
         cuda-graph-backend-prefill: disabled
         prefill-decode-interval: 56
@@ -183,6 +183,7 @@ override_tp8_dcp8_c48:
     agg:
       args:
         <<: *mid_args
+        max-running-requests: 48
         prefill-decode-interval-min-steps: 4
         prefill-decode-interval: 58
         prefill-decode-interval-min-bs: 19

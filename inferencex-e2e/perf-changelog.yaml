@@ -14660,7 +14660,7 @@
     - "Update the MI355X Kimi K3.1 Pro SGLang AgentX image to SGLang 80d4e8259d and sgl-amd-mono 6b24c74c52 for all eight single-node points."
     - "At C4 use DCP1, tiled BF16, four active requests and 128 Mamba slots. Set static memory fraction to 0.895, warm up NCCL and space 16,384-token prefills by 32 decode steps or four below batch two."
     - "At C16 use eight active slots, DFlash L8 and NCCL warmup without HiCache. Set UniBoost gamma to 0.25 and the A4W4 threshold to 8,192 tokens. Allow 80 decode steps between prefills, or four below batch four."
-    - "At C32 and C48 use TP8 DCP8, 48 active slots, 24,576-token prefills and DFlash L6. Enable the compact KDA ring and replicate shared experts for prefill from layer 39. Use A4W4 from 4,096 tokens, disable sparse MLA FP8 prefill and warm up NCCL."
+    - "At C32 and C48 use TP8 DCP8, 24,576-token prefills and DFlash L6. Allow 24 active requests at C32 and 48 at C48. Enable the compact KDA ring and replicate shared experts for prefill from layer 39. Use A4W4 from 4,096 tokens, disable sparse MLA FP8 prefill and warm up NCCL."
     - "Set the static memory fraction to 0.89 with 256 Mamba slots and a HiCache ratio of 3.5 at C32 and C48. At C32 use UniBoost gamma 0.5 and 56 decode steps between prefills, or 16 below batch 12. At C48 use gamma 1.25 and 58 steps, or four below batch 19."
     - "Use UniBoost gamma 0.25 at C72 and C88. At C72 keep a two-step minimum below batch 32. At C88 use 24,576-token prefills every 30 steps or three steps below batch 40, static memory fraction 0.875 and HiCache ratio 3.4. Keep the C1 and C96 serving settings as controls."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5647
