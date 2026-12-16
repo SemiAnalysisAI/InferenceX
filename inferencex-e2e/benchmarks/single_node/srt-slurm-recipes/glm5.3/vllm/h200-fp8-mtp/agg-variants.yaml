@@ -1,0 +1,104 @@
+base:
+  schema: 2
+  name: glm5.3-fp8-h200-vllm-agentx-agg-tp8
+  resources:
+    gpu_type: h200
+    gpus_per_node: 8
+  frontend:
+    type: vllm
+    enable_multiple_frontends: false
+  observability:
+    enabled: false
+    tachometer:
+      enabled: false
+  engine:
+    type: vllm
+    connector: null
+  health_check:
+    max_attempts: 720
+    interval_seconds: 10
+  roles:
+    agg:
+      nodes: 1
+      env:
+        VLLM_ENGINE_READY_TIMEOUT_S: '7200'
+        PYTHONUNBUFFERED: '1'
+        PYTHONHASHSEED: '0'
+        VLLM_HTTP_TIMEOUT_KEEP_ALIVE: '900'
+      args:
+        served-model-name: zai-org/GLM-5.3
+        trust-remote-code: true
+        tensor-parallel-size: 8
+        decode-context-parallel-size: 8
+        kv-cache-dtype: auto
+        kv-cache-memory-bytes: 31138512896
+        max-model-len: 1048576
+        enable-prefix-caching: true
+        max-num-batched-tokens: 8192
+        max-num-seqs: 64
+        speculative-config: '{"method": "mtp", "num_speculative_tokens": 4, "use_local_argmax_reduction": true}'
+        compilation-config: '{"max_prefill_cudagraph_capture_tokens": 2048}'
+        performance-mode: interactivity
+        stream-interval: 50
+        tool-call-parser: glm47
+        enable-auto-tool-choice: true
+        chat-template-content-format: string
+        safetensors-load-strategy: prefetch
+        disable-uvicorn-access-log: true
+        enable-logging-iteration-details: true
+        kv-transfer-config: '{"kv_connector":"SimpleCPUOffloadConnector","kv_role":"kv_both","kv_connector_extra_config":{"cpu_bytes_to_use":1234000000000,"lazy_offload":false}}'
+  benchmark:
+    env:
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'vllm:'
+      AIPERF_HTTP_TCP_USER_TIMEOUT: '900000'
+      KV_OFFLOAD_DRAM_SIZE: '1234GB'
+
+override_tp8_c1:
+  roles:
+    agg:
+      args:
+        max-num-active-seqs: 1
+  benchmark:
+    env:
+      CONC: '1'
+
+override_tp8_c9:
+  roles:
+    agg:
+      args:
+        max-num-active-seqs: 4
+  benchmark:
+    env:
+      CONC: '9'
+
+override_tp8_c11:
+  roles:
+    agg:
+      args:
+        max-num-active-seqs: 11
+  benchmark:
+    env:
+      CONC: '11'
+
+override_tp8_c15:
+  benchmark:
+    env:
+      CONC: '15'
+
+override_tp8_c17:
+  roles:
+    agg:
+      args:
+        max-num-active-seqs: 10
+  benchmark:
+    env:
+      CONC: '17'
+
+override_tp8_c20:
+  roles:
+    agg:
+      args:
+        max-num-active-seqs: 12
+  benchmark:
+    env:
+      CONC: '20'
