@@ -649,3 +649,17 @@ def test_standard_and_greedy_committed_curves_match_matching_runs() -> None:
         == "muse-spark-open-816b-a42b-nvfp4__dflash__muse-spark-open-dflash2__default-block"
     )
     assert not [f for f in musespark_block["findings"] if f[1] == "verify"]
+
+    dsv41_greedy = audit(
+        "dsv41flash",
+        _role(
+            method="dspark",
+            **{
+                "num-speculative-tokens": 5,
+                "served-model-name": "deepseek-ai/DeepSeek-V4.1-Flash",
+            },
+        ),
+        "atom",
+    )
+    assert dsv41_greedy["curve"] == "deepseek-v4.1-flash__dspark__native__greedy-default"
+    assert not [f for f in dsv41_greedy["findings"] if f[1] in ("draft_sample", "verify")]

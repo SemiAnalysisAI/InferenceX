@@ -37,6 +37,19 @@ deepseek-v4.1-flash__dspark__native__probabilistic-block:
     draft_kv_cache_dtype: {value: null, source: unknown}
     kv_cache_dtype: {value: null, source: unknown}
 
+deepseek-v4.1-flash__dspark__native__greedy-default:
+  select: {model_prefixes: [dsv41flash], method: dspark, draft_sample: greedy}
+  collection:
+    engine: vllm
+    draft: native
+    draft_sample: {value: greedy, source: explicit}
+    verify: {value: standard, source: documented}
+    adaptive: {value: false, source: explicit}
+    topology: {value: chain, source: documented}
+    draft_precision: {value: null, source: default}
+    draft_kv_cache_dtype: {value: null, source: default}
+    kv_cache_dtype: {value: fp8, source: explicit}
+
 ergo-mxfp8__dspark__ergo-dspark__probabilistic-block:
   select: {model_prefixes: [ergo], method: dspark}
   collection:
