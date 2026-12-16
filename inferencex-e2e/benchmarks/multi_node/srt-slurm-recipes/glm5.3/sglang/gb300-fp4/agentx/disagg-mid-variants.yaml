@@ -256,6 +256,11 @@ override_5p1d_pp4_dp8tp4_ep32_c460:
         max-running-requests: 144
         cuda-graph-max-bs-decode: 20
         cuda-graph-bs-decode: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
+  benchmark:
+    env:
+      # Host tier 185 GB x 20 prefill ranks (3700 GB) plus the decode-DRAM L3, 400 GiB x 16 decode
+      # sockets (6872 GB).
+      KV_OFFLOAD_DRAM_SIZE: '10572GB'
 
 override_2p1d_pp4_dp8tp4_ep32_c190:
   name: glm5.3-fp4-gb300-dynamo-sglang-agentx-disagg-mid-2p1d-pp4-dp8tp4-ep32-c190
@@ -268,3 +273,8 @@ override_2p1d_pp4_dp8tp4_ep32_c190:
         max-running-requests: 64
         cuda-graph-max-bs-decode: 8
         cuda-graph-bs-decode: [1, 2, 3, 4, 5, 6, 7, 8]
+  benchmark:
+    env:
+      # Host tier 185 GB x 8 prefill ranks (1480 GB) plus the decode-DRAM L3, 400 GiB x 16 decode
+      # sockets (6872 GB).
+      KV_OFFLOAD_DRAM_SIZE: '8352GB'
