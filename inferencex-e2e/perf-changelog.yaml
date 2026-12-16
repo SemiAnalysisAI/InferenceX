@@ -14670,3 +14670,11 @@
   description:
     - "Remove the empty GB300 llm-d DEP32 placeholder."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5644
+
+- config-keys:
+    - qwen3.8next-fp8-b300-sglang-agentic-mtp
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Update the SGLang image from v0.5.23-cu130 to v1.0.0-cu130 and declare the HiCache DRAM pool size."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5690
