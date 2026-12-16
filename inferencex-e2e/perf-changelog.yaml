@@ -14613,3 +14613,16 @@
     - "Use FlashInfer MXFP4 at concurrency 1 and DeepGEMM MegaMoE with HiCache DRAM write-back for the other points. The TP8/EP8 concurrency-36 point uses a dedicated benchmark client node."
     - "Use BF16 attention queries, FP8 E4M3 global attention KV, BF16 sliding-window KV, and the BF16 draft and draft KV defaults. Use FP32 cross-GPU reduction accumulation and an FP32 LM head."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5629
+
+- config-keys:
+    - glm5.2-fp4-mi355x-sglang-disagg-agentic-mtp
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add GLM-5.2 MXFP4 on MI355X with SGLang prefill/decode disaggregation behind the SGLang router, Mooncake RDMA transfer and MTP (EAGLE), on lmsysorg/sglang-rocm:v1.0.0-rocm724-mi35x-20261202: the SGLang counterpart of glm5.2-fp4-mi355x-atom-disagg-agentic-mtp with its topologies, MTP depths and concurrencies."
+    - "Every point has one PP4 x TP1 prefill (SGLANG_PP_LAYER_PARTITION 20/20/20/18, 8192-token chunks): 1P1D with a colocated TP4 DCP4 decode at concurrency 56, 72, 96 and 112 (MTP 3); 1P2D with two TP4 DCP4 decodes at 56 (MTP 4); 1P3D with three at 24 (MTP 5). Unlike ATOM's 1P3D the decodes keep DCP4: a plain TP4 decode fails to capture its MTP 5 batch-48 graph in this image. The decode MoE runs tensor-parallel, as ATOM's does, on aiter's tuned GLM-5 FP4 MoE kernels; the prefill sets SGLANG_PP_COMM_OVERLAP so a stage's next step does not wait for its previous PP send."
+    - "The prefix tier is HiCache in pinned DRAM on each PP stage, 280 GB a stage (write-through), in place of ATOM's Mooncake Store owners. The decodes keep a radix cache backed by their own HiCache DRAM tier, 200 GB a rank (write-through), so a turn receives only the KV past its session's cached prefix even after the decode's GPU KV evicts the session; the decodes run at mem-fraction-static 0.90 against the prefill's 0.85. 1P2D and 1P3D route decodes cache-aware to keep a session on one decode."
+    - "The router runs without health checks or a circuit breaker: a loaded decode answers /health past the router's timeout, and with one decode marked unhealthy every request fails with 503."
+    - "A setup script lets the DSA DCP decode take PD transfers on ROCm with Mooncake; the image rejects DSA DCP under any non-NPU PD deployment. It also makes the prefill send the DCP decode its whole indexer K: the image sends each decode rank only its own tokens' indexer K, which GLM-5.2's decode keeps whole on every rank, so answers break once the context exceeds the DSA top-k."
+    - "Mooncake on the Ionic rails runs one QP per endpoint without RDMA notifications, and every worker registers all eight rails with destination-device affinity on the prefill."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
