@@ -356,14 +356,17 @@ oracle calls. The oracle checks local IDs and gates against the rank's slice of 
 It also verifies receive counts, source identities, multiplicity, metadata, payloads and combined
 values.
 
-Only the oracle applies an expert-specific transform. In the last quarter of the columns,
-each expert contributes 1/32 of its gate to every marker and subtracts its full gate from its
-own marker. The sign of the entire pattern alternates every 128 columns so copying an adjacent
-block changes even the markers for unselected experts. With gates summing to one, an unselected
-marker has magnitude 1/32 before rounding, above the 0.02 floor. Zeroing one rank's contribution
-there produces a relative error equal to that rank's share of the gates before rounding.
-The first 32 columns carry the source ID as signs at full gate weight, so a copy from another
-token changes at least one sign in that contribution.
+Each oracle dispatch feeds two untimed transforms and combines. Both must pass `combine_values`.
+The oracle reports the larger absolute error and the larger relative error across the two.
+Both transforms encode the source ID as signs at full gate weight in the first 32 columns.
+They differ only in the last quarter of the columns.
+
+- **Sparse markers** put each expert's gate in its own column and leave unselected columns
+  at zero. This isolates a wrong gate from changes in other ranks' contributions.
+- **Dense markers** add 1/32 of each expert's gate to every marker and subtract its full gate
+  from its own marker. The sign alternates every 128 columns to expose adjacent block copies.
+  With gates summing to one, an unselected marker has magnitude 1/32 before rounding, above
+  the 0.02 floor. Zeroing one rank's contribution there exposes its share of the gates.
 
 Each fresh-entry graph gets an extra replay after timing. Its combined output is filled with
 NaNs first and must come back finite. A separate untimed single-pair graph includes staging.
@@ -375,8 +378,10 @@ untouched. The harness compares the replay with a drained pair on the same resca
 The three chain graphs receive no individual poison check.
 
 Any failure makes the case `invalid` (`correctness.passed`). Interior chain pairs stay unvalidated,
-since checking them would put work in the timed loop. An error that is not finite (a NaN output or a
-shape mismatch) is recorded as `null` beside its failed verdict.
+since checking them would put work in the timed loop. A nonfinite error makes the published
+maximum `null`. An oracle combine shape mismatch fails the check without producing a magnitude.
+The maximum still includes other measured errors. An oracle pass with no magnitude contributes
+zero to `correctness.max_relative_error`, so always read the verdict alongside it.
 
 Each trial compares the period chain's final output with a drained pair only where the chain
 stages per pair. This check reports `null` otherwise, which covers every FP8 row by default.
@@ -390,9 +395,9 @@ before the scale-out sum. `rank-fp32` (deepep-v2 normal, deepep-v26, nccl-ep low
 rank-major) sums one BF16 row per destination rank in FP32. For token-expert receives the
 source applies the gate to each expert's BF16 row and accumulates in FP32.
 Every element must satisfy `abs(actual - expected) / max(abs(expected), 0.02) < 8 * 2^-8`.
-For a selected expert with gate `g`, the marker denominator is `max(abs(g - 1/32), 0.02)`
-before rounding. Subtraction makes gate swaps easier to detect. A small swap or the loss of
-only another rank's baseline in that column can leave every element within tolerance. Under
+For a selected expert with gate `g` and normalized gates, the marker denominator before rounding
+is `max(g, 0.02)` for sparse markers and `max(abs(g - 1/32), 0.02)` for dense markers.
+A small swap can leave both transforms within tolerance. Under
 FP8 the payload check compares the reconstructed BF16 values exactly. A block-scale change
 that leaves those values unchanged is invisible.
 

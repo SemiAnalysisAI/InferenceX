@@ -77,6 +77,7 @@ class PatchShape(unittest.TestCase):
         uses = "template <int kNumMaxTopk, int N> void check();\nreturn kNumMaxTopK == 16;\n"
         for mention in (
             "template <int kNumMaxTopK> void check_one();\n",
+            "template<int kNumMaxTopK=16> void check_default();\n",
             "template <const int kNumMaxTopK, int N> void check_two();\n",
             "constexpr int kTile = 1'024; // don't change kNumMaxTopK = 11\n",
             "// kNumMaxTopK = 11\n",

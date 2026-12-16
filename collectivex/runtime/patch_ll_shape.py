@@ -47,12 +47,13 @@ def patch_caps(path: Path) -> str:
     src = path.read_text()
     # Consume digit separators with their numbers before matching character literals.
     code = NON_CODE.sub(lambda m: m["number"] or re.sub(r"[^\n]", " ", m[0]), src)
-    # The kernel also uses the cap name as an integer template parameter.
+    # A defaulted integer template parameter looks like a cap assignment.
+    declarations = re.sub(r"\btemplate\s*<[^<>;{}]*>", " ", code)
     candidates = re.findall(
         r"\bconstexpr\s+\w+\s+kNumMaxTopK\b"
         r"|\b(?:const\s+\w+|int|auto)\s+kNumMaxTopK\b(?!\s*[,>])"
         r"|\bkNumMaxTopK\b(?=\s*(?:=(?!=)|[({]))",
-        code, re.I,
+        declarations, re.I,
     )
     caps = list(re.finditer(r"^[ \t]*constexpr int kNumMaxTop[Kk] = (\d+);", code, re.M))
     if len(candidates) != len(caps):

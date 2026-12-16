@@ -57,6 +57,14 @@ def _expert_coefficients(torch, expert):
 
 
 def _markers(torch, expert, coefficient, ncols):
+    """Isolate each expert's gate so other ranks' baselines cannot mask its error."""
+    count = max(1, ncols // 4)
+    values = torch.zeros((expert.shape[0], count), dtype=torch.float32, device=expert.device)
+    values.scatter_add_(1, expert.clamp(min=0).to(torch.int64) % count, coefficient.to(torch.float32))
+    return ncols - count, values
+
+
+def _dense_markers(torch, expert, coefficient, ncols):
     """Subtract each gate from its marker's baseline to amplify relative gate errors."""
     count = max(1, ncols // 4)
     coefficient = coefficient.to(torch.float32)
@@ -67,6 +75,9 @@ def _markers(torch, expert, coefficient, ncols):
     for start in range(128, count, 256):
         values[:, start:start + 128].neg_()
     return ncols - count, values
+
+
+MARKER_PATTERNS = (_markers, _dense_markers)
 
 
 # The leading columns carry the source token's identity as signs (routing.SOURCE_ID_BITS). The
@@ -101,7 +112,7 @@ class CombineModel:
     def coefficient(self, torch, weights, valid):
         raise NotImplementedError
 
-    def transform(self, torch, payload, expert_ids, weights):
+    def transform(self, torch, payload, expert_ids, weights, marker_fn=_markers):
         """The per-received-token combine input the staged combine consumes."""
         valid = expert_ids >= 0
         expert = expert_ids.clamp(min=0).to(torch.int64)
@@ -112,13 +123,13 @@ class CombineModel:
         offset_b_sum = (coefficient * offset_b).sum(dim=1, keepdim=True)
         pattern = _column_pattern(torch, payload.shape[1], payload.device)
         transformed = payload.float() * scale_sum + offset_a_sum + offset_b_sum * pattern.unsqueeze(0)
-        first, markers = _markers(torch, expert, coefficient, payload.shape[1])
+        first, markers = marker_fn(torch, expert, coefficient, payload.shape[1])
         transformed[:, first:] = markers
         transformed[:, :SOURCE_COLUMNS] = (
             payload[:, :SOURCE_COLUMNS].float() * coefficient.sum(dim=1, keepdim=True))
         return transformed.to(payload.dtype)
 
-    def expected(self, torch, problem, experts_per_rank, scale_up_domain):
+    def expected(self, torch, problem, experts_per_rank, scale_up_domain, marker_fn=_markers):
         raise NotImplementedError
 
 
@@ -131,7 +142,7 @@ class WeightedKernelSum(CombineModel):
     def coefficient(self, torch, weights, valid):
         return valid.to(torch.float32)
 
-    def expected(self, torch, problem, experts_per_rank, scale_up_domain):
+    def expected(self, torch, problem, experts_per_rank, scale_up_domain, marker_fn=_markers):
         x = getattr(problem, "oracle_x", problem.x)
         expert_ids = problem.topk_idx.to(torch.int64)
         weights = problem.topk_weights.to(torch.float32)
@@ -145,7 +156,7 @@ class WeightedKernelSum(CombineModel):
                 + offset_a[:, slot:slot + 1]
                 + offset_b[:, slot:slot + 1] * pattern.unsqueeze(0)
             )
-            first, markers = _markers(
+            first, markers = marker_fn(
                 torch, expert_ids[:, slot:slot + 1], valid[:, slot:slot + 1], x.shape[1])
             transform[:, first:] = markers
             transform[:, :SOURCE_COLUMNS] = (
@@ -164,7 +175,7 @@ class RankSum(CombineModel):
     def coefficient(self, torch, weights, valid):
         return weights.to(torch.float32).masked_fill(~valid, 0)
 
-    def expected(self, torch, problem, experts_per_rank, scale_up_domain):
+    def expected(self, torch, problem, experts_per_rank, scale_up_domain, marker_fn=_markers):
         x = getattr(problem, "oracle_x", problem.x)
         expert_ids = problem.topk_idx.to(torch.int64)
         weights = problem.topk_weights.to(torch.float32)
@@ -182,7 +193,7 @@ class RankSum(CombineModel):
                 + (gate * offset_a).sum(dim=1, keepdim=True)
                 + (gate * offset_b).sum(dim=1, keepdim=True) * pattern.unsqueeze(0)
             )
-            first, markers = _markers(torch, expert_ids, gate, x.shape[1])
+            first, markers = marker_fn(torch, expert_ids, gate, x.shape[1])
             message[:, first:] = markers
             message[:, :SOURCE_COLUMNS] = (
                 x[:, :SOURCE_COLUMNS].float() * gate.sum(dim=1, keepdim=True))
@@ -394,10 +405,32 @@ def _check_token_expert(torch, routing, backend, problem, view, source_ids, glob
     return count, expert_ids.reshape(count, 1), slot_weight, 0.0, checks
 
 
+def _check_combines(torch, model, reference, experts_per_rank, scale_up_domain, combine):
+    """Consume each result before the next combine reuses its output buffer."""
+    passed = True
+    absolute_errors, relative_errors = [], []
+    for marker_fn in MARKER_PATTERNS:
+        combined = combine(marker_fn)
+        expected = model.expected(torch, reference, experts_per_rank, scale_up_domain, marker_fn)
+        if combined.shape != expected.shape:
+            passed = False
+            continue
+        absolute = relative = 0.0
+        if combined.numel():
+            error = (combined.float() - expected).abs()
+            absolute = float(error.max().item())
+            relative = float((error / expected.abs().clamp_min(COMBINE_MAG_FLOOR)).max().item())
+        passed &= relative < COMBINE_REL_TOL
+        # A NaN in either pass must survive the maximum as a nonfinite error.
+        absolute_errors.append(absolute if math.isfinite(absolute) else math.inf)
+        relative_errors.append(relative if math.isfinite(relative) else math.inf)
+    return passed, max(absolute_errors, default=None), max(relative_errors, default=None)
+
+
 def run_expert_oracle(torch, routing, backend, problem, global_idx, global_weights,
                       rank: int, experts_per_rank: int, scale_up_domain: int, seed: int,
                       pre_warm_x=None):
-    """Verify one real dispatch/transform/combine without entering a timed region."""
+    """Verify one dispatch and both transformed combines outside the timed region."""
     # BF16 aliases the live input. FP8 has its own pre-warm reconstruction.
     source_x = getattr(problem, "oracle_x", problem.x)
     if source_x is problem.x:
@@ -412,8 +445,9 @@ def run_expert_oracle(torch, routing, backend, problem, global_idx, global_weigh
         try:
             problem.recv_tokens = backend.recv_tokens(handle)
             backend.stage(problem, handle)
-            backend.combine(problem, handle)
-            torch.cuda.synchronize()
+            for _ in MARKER_PATTERNS:
+                backend.combine(problem, handle)
+                torch.cuda.synchronize()
         except Exception as cleanup_error:
             raise inspection_error from cleanup_error
         return oracle_report(combine_weight_semantics=backend.combine_weight_semantics)
@@ -425,29 +459,23 @@ def run_expert_oracle(torch, routing, backend, problem, global_idx, global_weigh
     )
     problem.recv_tokens = receive_count
     model = backend.combine_model
-    transformed = model.transform(torch, view.payload, ids, weights)
-    combined = backend.combine_transformed(problem, handle, transformed)
-    torch.cuda.synchronize()
+    # NCCL-EP stages combine in place over the dispatch receive buffer.
+    payload = view.payload.clone()
     idx, gates = routing.rank_slice(global_idx, global_weights, rank, source_x.shape[0])
     reference = SimpleNamespace(
         x=source_x, topk_idx=idx.to(source_x.device), topk_weights=gates.to(source_x.device),
     )
-    checks["metadata"] &= torch.equal(problem.topk_idx, reference.topk_idx)
-    checks["weights"] &= torch.equal(problem.topk_weights, reference.topk_weights)
-    expected = model.expected(torch, reference, experts_per_rank, scale_up_domain)
-    max_absolute_error = max_relative_error = None
-    checks["combine_values"] = False
-    if combined.shape == expected.shape:
-        # Zero errors stand when the rank legitimately combined nothing.
-        max_absolute_error = max_relative_error = 0.0
-        checks["combine_values"] = True
-        if combined.numel():
-            absolute_error = (combined.float() - expected).abs()
-            max_absolute_error = float(absolute_error.max().item())
-            max_relative_error = float(
-                (absolute_error / expected.abs().clamp_min(COMBINE_MAG_FLOOR)).max().item()
-            )
-            checks["combine_values"] = max_relative_error < COMBINE_REL_TOL
+
+    def combine(marker_fn):
+        transformed = model.transform(torch, payload, ids, weights, marker_fn)
+        combined = backend.combine_transformed(problem, handle, transformed)
+        torch.cuda.synchronize()
+        checks["metadata"] &= torch.equal(problem.topk_idx, reference.topk_idx)
+        checks["weights"] &= torch.equal(problem.topk_weights, reference.topk_weights)
+        return combined
+
+    checks["combine_values"], max_absolute_error, max_relative_error = _check_combines(
+        torch, model, reference, experts_per_rank, scale_up_domain, combine)
     return oracle_report(
         passed=all(checks.values()),
         combine_weight_semantics=model.semantics,

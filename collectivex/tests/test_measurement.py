@@ -202,19 +202,88 @@ class CombineCopies(unittest.TestCase):
         )
         return p, view, backend
 
+    def test_sparse_transform_matches_isolated_expert_gates(self) -> None:
+        import routing
+
+        torch = _torch
+        ids = torch.tensor([[1, 257, -1], [3, 167, 220]])
+        weights = torch.tensor([[0.21, 0.33, 0.46], [0.5, 0.38, 0.12]])
+        x = routing.rank_activations(2, 1024, 67, 0, "cpu")
+        expert = ids.clamp_min(0)
+        scale = ((expert * 17 + 5) % 31 + 1).float() / 32
+        a = (((expert * 29 + 7) % 37) - 18).float() / 64
+        b = (((expert * 43 + 11) % 41) - 20).float() / 128
+        pattern = (((torch.arange(x.shape[1]) * 13) % 17) - 8).float() / 8
+        for model in self.models:
+            with self.subTest(model=type(model).__name__):
+                coeff = ((ids >= 0).float() if isinstance(model, ep_oracle.WeightedKernelSum)
+                         else weights.masked_fill(ids < 0, 0))
+                expected = (x.float() * (coeff * scale).sum(1, keepdim=True)
+                            + (coeff * a).sum(1, keepdim=True)
+                            + (coeff * b).sum(1, keepdim=True) * pattern)
+                expected[:, :32] = x[:, :32].float() * coeff.sum(1, keepdim=True)
+                count = max(1, x.shape[1] // 4)
+                markers = torch.zeros((len(ids), count), dtype=torch.float32)
+                markers.scatter_add_(1, expert % count, coeff)
+                expected[:, -count:] = markers
+                actual = model.transform(torch, x, ids, weights, ep_oracle.MARKER_PATTERNS[0])
+                self.assertTrue(torch.equal(
+                    actual.view(torch.int16), expected.bfloat16().view(torch.int16)))
+
+    def test_rank_contribution_faults(self) -> None:
+        import routing
+
+        torch = _torch
+        for trace, ep, tokens, experts, topk, hidden, target, donor, rank, start in (
+            ("speedbench-coding", 16, 1024, 896, 16, 3584, 2349, 2950, 6, 3072),
+            ("uniform", 8, 256, 384, 6, 7168, 371, 430, 2, 5376),
+            ("uniform", 8, 1024, 384, 6, 7168, 7178, None, 2, None),
+        ):
+            per_rank = experts // ep
+            idx, gates = routing.build_global_routing(ep * tokens, experts, topk, trace, 67, "prefill")
+            sources = torch.tensor([target] if donor is None else [target, donor])
+            idx, gates = idx[sources], gates[sources]
+            x = routing.activations_for_source_ids(sources, hidden, 67)
+
+            def combine(marker_fn):
+                def message(r):
+                    local = idx // per_rank == r
+                    ids, weights = ep_oracle._normalized_expert_metadata(
+                        torch, idx.masked_fill(~local, -1), gates.masked_fill(~local, 0))
+                    if corrupt and r == rank and donor is None:
+                        i, j = (ids[0].tolist().index(e) for e in (108, 104))
+                        weights[0, [i, j]] = weights[0, [j, i]]
+                    rows = model.transform(torch, payload, ids, weights, marker_fn)
+                    if corrupt and r == rank and donor is not None:
+                        rows[0, start:start + 128] = rows[1, start:start + 128]
+                    return rows[:1].float()
+
+                return model.reduce(torch, ref.x, idx[:1] // per_rank, idx[:1] >= 0,
+                                    range(ep), message, 8).bfloat16()
+
+            for dtype, limit in ((None, None), (torch.float8_e4m3fn, 448.0),
+                                 (torch.float8_e4m3fnuz, 240.0)):
+                payload = x
+                if dtype is not None:
+                    quantize, dequantize = ep_backend.blockwise_fp8_codec(dtype, limit)
+                    payload = dequantize(*quantize(x))
+                ref = types.SimpleNamespace(x=payload[:1], topk_idx=idx[:1], topk_weights=gates[:1])
+                models = (ep_oracle.RankFP32(),) if donor is None else (
+                    ep_oracle.RankFP32(), ep_oracle.DomainFP32())
+                for model in models:
+                    with self.subTest(token=target, dtype=dtype, model=type(model).__name__):
+                        for corrupt in (False, True):
+                            passed, _, relative = ep_oracle._check_combines(
+                                torch, model, ref, per_rank, 8, combine)
+                            self.assertEqual(passed, not corrupt)
+                            self.assertEqual(relative >= ep_oracle.COMBINE_REL_TOL, corrupt)
+
     def test_gate_swap_sensitivity_at_ep8(self) -> None:
         import routing
 
         torch = _torch
         tokens = torch.tensor([0, 36, 96, 149, 160, 161, 234, 255])
         quantize, dequantize = ep_backend.blockwise_fp8_codec(torch.float8_e4m3fn, 448.0)
-
-        def isolated_markers(torch: types.ModuleType, expert: _torch.Tensor,
-                             coefficient: _torch.Tensor, ncols: int) -> tuple[int, _torch.Tensor]:
-            count = max(1, ncols // 4)
-            values = torch.zeros((len(expert), count), dtype=torch.float32)
-            values.scatter_add_(1, expert.clamp_min(0).long() % count, coefficient.float())
-            return ncols - count, values
 
         for trace, experts, topk, hidden in (
             ("speedbench-coding", 896, 16, 3584), ("uniform", 384, 6, 7168),
@@ -225,14 +294,13 @@ class CombineCopies(unittest.TestCase):
                 for model in self.models:
                     with self.subTest(trace=trace, model=type(model).__name__, fp8=fp8):
                         args = model, payload, tokens, idx, gates, experts // 8
-                        with mock.patch.object(ep_oracle, "_markers", isolated_markers):
-                            main = self._accepted_swaps(*args)
-                        accepted = self._accepted_swaps(*args)
-                        self.assertTrue(accepted <= main, sorted(accepted - main))
+                        sparse = self._accepted_swaps(*args, ep_oracle._markers)
+                        dense = self._accepted_swaps(*args, ep_oracle._dense_markers)
+                        self.assertTrue(dense <= sparse, sorted(dense - sparse))
 
     def _accepted_swaps(self, model: ep_oracle.CombineModel, payload: _torch.Tensor,
                         tokens: _torch.Tensor, idx: _torch.Tensor, gates: _torch.Tensor,
-                        per_rank: int) -> set[tuple[int, int, int]]:
+                        per_rank: int, marker_fn) -> set[tuple[int, int, int]]:
         torch = _torch
         left, right = torch.triu_indices(gates.shape[1], gates.shape[1], offset=1)
         rows = torch.arange(1, len(left) + 1)
@@ -244,7 +312,7 @@ class CombineCopies(unittest.TestCase):
             weights[rows, right] = gates[token, left]
             problem = types.SimpleNamespace(x=x.expand(len(weights), -1), topk_weights=weights,
                                             topk_idx=idx[token].expand_as(weights))
-            expected = model.expected(torch, problem, per_rank, 8)
+            expected = model.expected(torch, problem, per_rank, 8, marker_fn)
             combined = expected.bfloat16()
             self.assertTrue(ep_oracle.chain_output_matches(combined[0], expected[0])[0])
             pairs = zip(idx[token, left].tolist(), idx[token, right].tolist())
@@ -280,8 +348,9 @@ class CombineCopies(unittest.TestCase):
                         swapped[row, [i, j]] = p.topk_weights[row, [j, i]]
                         faulty = types.SimpleNamespace(x=p.oracle_x, topk_idx=p.topk_idx,
                                                        topk_weights=swapped)
-                        backend.combine_transformed = mock.Mock(
-                            return_value=model.expected(torch, faulty, per_rank, 8).bfloat16())
+                        backend.combine_transformed = mock.Mock(side_effect=(
+                            model.expected(torch, faulty, per_rank, 8, fn).bfloat16()
+                            for fn in ep_oracle.MARKER_PATTERNS))
                         report = ep_oracle.run_expert_oracle(
                             torch, routing, backend, p, idx, gates, rank, per_rank, 8, 67)
                         self.assertEqual([k for k, ok in report["checks"].items() if not ok],
@@ -311,19 +380,21 @@ class CombineCopies(unittest.TestCase):
             gates.fill_(1)
         weighted = isinstance(model, ep_oracle.WeightedKernelSum)
         p, view, backend = self._loopback(model, fp8, idx, gates, per_rank, hidden, 0, 1)
-        remote = model.transform(torch, view.payload[:1].expand(topk - 1, -1),
-                                 idx[:1, 1:].T, gates[:1, 1:].T)
 
         def combine(problem, handle, staged):
+            marker_fn = next(patterns)
+            remote = model.transform(torch, view.payload[:1].expand(topk - 1, -1),
+                                     idx[:1, 1:].T, gates[:1, 1:].T, marker_fn)
             rows = torch.cat((staged[:1], remote))
-            if fault is None:
+            if fault is None and marker_fn is ep_oracle._dense_markers:
                 self.assertTrue((rows[:, -hidden // 4:] != 0).all().item())
             elif fault == "dropped":
                 rows[0].zero_()
             elif fault == "doubled":
                 rows[0] *= 2
             elif fault == "substituted":
-                rows[:1] = model.transform(torch, view.payload[:1], idx[:1, :1] + 1, gates[:1, :1])
+                rows[:1] = model.transform(
+                    torch, view.payload[:1], idx[:1, :1] + 1, gates[:1, :1], marker_fn)
             elif fault == "wrong source":
                 rows[0] = staged[1]
             elif fault == "zeroed columns":
@@ -342,6 +413,7 @@ class CombineCopies(unittest.TestCase):
                       "zeroed columns", "copied block"):
             with self.subTest(fault=fault, unit_gates=unit_gates), \
                     mock.patch.object(torch.cuda, "synchronize"):
+                patterns = iter(ep_oracle.MARKER_PATTERNS)
                 report = ep_oracle.run_expert_oracle(
                     torch, routing, backend, p, idx, gates, 0, per_rank, 8, 67)
                 self.assertEqual(report["passed"], fault is None)
