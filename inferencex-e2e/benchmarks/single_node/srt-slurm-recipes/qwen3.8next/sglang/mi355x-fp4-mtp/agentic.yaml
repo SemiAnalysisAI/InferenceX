@@ -63,6 +63,9 @@ base:
         # The FlyDSL QSA sparse decode (sglang#45196, in the image) is on whenever SGLANG_USE_AITER
         # is set on gfx950.
         SGLANG_USE_AITER: '1'
+        # Fold the decode-sized hyper-connection norm and inject GEMV into the FlyDSL mix
+        # (sglang#48648); needs SGLANG_USE_AITER, which the image sets.
+        SGLANG_ROCM_OPT_QWEN4_FUSED_HC: '1'
   benchmark:
     env:
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
