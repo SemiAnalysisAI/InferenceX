@@ -255,7 +255,7 @@ override_5p3d_tp4_tp8_c650:
       command:
         - /opt/sglang/bin/mooncake_client
       args:
-        - --host={node}
+        - --host={node_ip}
         - --port=8552
         - --global_segment_size=550GB
         - --master_server_address={infra_ip}:8700
@@ -277,7 +277,7 @@ override_5p3d_tp4_tp8_c650:
       command:
         - /opt/sglang/bin/mooncake_client
       args:
-        - --host={node}
+        - --host={node_ip}
         - --port=8552
         - --global_segment_size=750GB
         - --master_server_address={infra_ip}:8700
@@ -385,7 +385,7 @@ override_3p3d_tp4_tp8_c400:
       command:
         - /opt/sglang/bin/mooncake_client
       args:
-        - --host={node}
+        - --host={node_ip}
         - --port=8552
         - --global_segment_size=550GB
         - --master_server_address={infra_ip}:8700
@@ -407,7 +407,7 @@ override_3p3d_tp4_tp8_c400:
       command:
         - /opt/sglang/bin/mooncake_client
       args:
-        - --host={node}
+        - --host={node_ip}
         - --port=8552
         - --global_segment_size=750GB
         - --master_server_address={infra_ip}:8700
@@ -515,7 +515,7 @@ override_2p3d_tp4_tp8_c250:
       command:
         - /opt/sglang/bin/mooncake_client
       args:
-        - --host={node}
+        - --host={node_ip}
         - --port=8552
         - --global_segment_size=550GB
         - --master_server_address={infra_ip}:8700
@@ -537,7 +537,7 @@ override_2p3d_tp4_tp8_c250:
       command:
         - /opt/sglang/bin/mooncake_client
       args:
-        - --host={node}
+        - --host={node_ip}
         - --port=8552
         - --global_segment_size=750GB
         - --master_server_address={infra_ip}:8700
