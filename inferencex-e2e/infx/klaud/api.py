@@ -39,7 +39,7 @@ ENDPOINTS = {
     "options": PUBLIC + "/api/v1/views/options",
     "derived-agentic-metrics": PUBLIC + "/api/v1/derived-agentic-metrics",
 }
-USER_AGENT = "InferenceX-Klaud-Cold/1.0"
+USER_AGENT = "InferenceX-Klaud/1.0"
 MAX_BYTES = 16 * 1024 * 1024
 RETRY_DELAYS_SECONDS = (0.5, 1.5)
 KLAUD_JOB = re.compile(r"(?:^| / )klaud \| ", re.IGNORECASE)

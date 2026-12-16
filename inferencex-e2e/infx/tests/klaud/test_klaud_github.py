@@ -38,6 +38,7 @@ from infx.tests.historical_revision import (
     commit_history,
     forbid_current_config_parsing,
 )
+from infx.tests.klaud.actors import actor_user
 from infx.tests.srt_recipes import VIDEO_RECIPE, shared_blocks, single_node_fragment
 
 
@@ -411,7 +412,7 @@ def test_cooldown_ages_each_candidates_newest_artifact_including_resumed_session
     # The infrastructure cooldown plus the waves in which an older planner run may still resume.
     assert queries == [
         "actions/workflows/klaud-plan.yml/runs?event=schedule&created=>=2026-10-06",
-        "actions/workflows/klaud-plan.yml/runs?event=workflow_dispatch&actor=Klaud-Cold"
+        "actions/workflows/klaud-plan.yml/runs?event=workflow_dispatch&actor=butter-robot-infx"
         "&created=>=2026-10-06",
     ]
 
@@ -598,7 +599,7 @@ def test_sweep_frees_klaud_work_only_after_its_session_and_final_sweep_end(
 
     def pull(name, number, *, draft=True):
         return {
-            "number": number, "draft": draft, "user": {"login": "Klaud-Cold"},
+            "number": number, "draft": draft, "user": actor_user(),
             "head": {"ref": f"klaud/auto-{ids[name]}", "repo": {"full_name": "example/project"}},
             "created_at": "2026-10-15T00:00:00Z", "merged_at": None,
         }  # fmt: skip
@@ -607,13 +608,13 @@ def test_sweep_frees_klaud_work_only_after_its_session_and_final_sweep_end(
         pull("dead", 1), pull("session", 2), pull("sweeping", 3), pull("human", 5),
         pull("ready", 6, draft=False),
     ]  # fmt: skip
-    closed = {"leftover": (7, "Klaud-Cold"), "closed-by-human": (8, "maintainer")}
+    closed = {"leftover": (7, "butter-robot-infx"), "closed-by-human": (8, "maintainer")}
     smoke = {"dead": 501, "ready": 502}
 
     def items(_repository, path, _key=None):
         if path.startswith("actions/workflows/e2e-tests.yml/runs?status=queued"):
             return [{"id": run, "display_title": f"e2e Test - klaud-99-{ids[name]}",
-                     "actor": {"login": "Klaud-Cold"}} for name, run in smoke.items()]
+                     "actor": actor_user()} for name, run in smoke.items()]
         if path.startswith("actions/workflows/run-sweep.yml/runs?status=in_progress"):
             return [{"head_branch": f"klaud/auto-{ids['sweeping']}"}]
         if path.startswith("actions/workflows/klaud-plan.yml/runs?status=in_progress"):
@@ -631,7 +632,7 @@ def test_sweep_frees_klaud_work_only_after_its_session_and_final_sweep_end(
             return [pull(name, closed[name][0])]
         if path.startswith("pulls/"):
             author = "maintainer" if path.startswith("pulls/5/") else "github-actions[bot]"
-            return [{"committer": {"login": author}}]
+            return [{"committer": actor_user(author)}]
         if path == "git/matching-refs/heads/klaud/auto-":
             return [{"ref": f"refs/heads/klaud/auto-{ids[name]}", "object": {"sha": name}}
                     for name in ("dead", "session", "leftover", "closed-by-human")]
@@ -646,7 +647,7 @@ def test_sweep_frees_klaud_work_only_after_its_session_and_final_sweep_end(
             return {"status": "in_progress" if active else "completed",
                     "conclusion": None if active else "cancelled"}
         number = int(path.split("/")[1])
-        return {"closed_by": {"login": next(c for n, c in closed.values() if n == number)}}
+        return {"closed_by": actor_user(next(c for n, c in closed.values() if n == number))}
 
     writes, released = [], []
     monkeypatch.setenv("GITHUB_RUN_ID", "1000")
@@ -712,12 +713,12 @@ def ended_session_sweep(monkeypatch, *, attempt=1, jobs=(), conclusion="cancelle
               "created_at": stamp(start),
               "updated_at": stamp(start + timedelta(hours=6 * attempts))}
     pull = {"number": 7, "state": state, "draft": True, "merged_at": None,
-            "user": {"login": "Klaud-Cold"}, "created_at": "2026-10-14T01:00:00Z",
+            "user": actor_user(), "created_at": "2026-10-14T01:00:00Z",
             "labels": [{"name": "full-sweep-fail-fast"}],
             "head": {"ref": branch, "sha": "c" * 40, "repo": {"full_name": "example/project"}}}
     sweep = {"id": 9, "event": "pull_request", "head_sha": "c" * 40, "run_attempt": attempt,
              "status": "completed" if conclusion else "in_progress", "conclusion": conclusion,
-             "actor": {"login": "Klaud-Cold"}, "created_at": "2026-10-14T02:00:00Z",
+             "actor": actor_user(), "created_at": "2026-10-14T02:00:00Z",
              "run_started_at": "2026-10-14T20:00:00Z", "updated_at": "2026-10-15T00:00:00Z",
              "head_repository": {"full_name": "example/project"}, "pull_requests": [{"number": 7}]}
 
@@ -764,7 +765,7 @@ def ended_session_sweep(monkeypatch, *, attempt=1, jobs=(), conclusion="cancelle
     ]}
     resume_runs = []
 
-    def start_resume(number, outcome=None, run_id=None, actor="Klaud-Cold", hours=None):
+    def start_resume(number, outcome=None, run_id=None, actor="butter-robot-infx", hours=None):
         """Add resume run ``run_id`` (4200 + ``number`` by default), dispatched by ``actor``
         ``hours`` after 2026-10-14 00:00 UTC (the next free 6-hour slot by default), for session
         ``number``; its job ended ``outcome``."""
@@ -774,7 +775,7 @@ def ended_session_sweep(monkeypatch, *, attempt=1, jobs=(), conclusion="cancelle
         ended = {"ungranted": "failure", "gated-off": "success"}.get(outcome, outcome)
         resume_runs.append({
             "id": run_id, "display_title": lifecycle.resume_title(42, candidate.id, number),
-            "head_branch": "main", "event": "workflow_dispatch", "actor": {"login": actor},
+            "head_branch": "main", "event": "workflow_dispatch", "actor": actor_user(actor),
             "run_attempt": 1, "status": "in_progress" if outcome is None else "completed",
             "conclusion": ended, "created_at": stamp(began),
             "updated_at": stamp(began + timedelta(hours=6)),
@@ -828,7 +829,7 @@ def ended_session_sweep(monkeypatch, *, attempt=1, jobs=(), conclusion="cancelle
         raise AssertionError(path)
 
     reads = {"actions/runs/42": parent, "pulls/7": pull,
-             "issues/7": {"closed_by": {"login": "Klaud-Cold"}},
+             "issues/7": {"closed_by": actor_user()},
              "actions/runs/42/attempts/1": {"updated_at": stamp(start + timedelta(hours=6))},
              f"actions/runs/9/attempts/{attempt}": {"run_started_at": "2026-10-14T20:00:00Z"}}
     world = SimpleNamespace(
@@ -840,7 +841,7 @@ def ended_session_sweep(monkeypatch, *, attempt=1, jobs=(), conclusion="cancelle
     def write(_repository, path, method, payload=None):
         world.writes.append((method, path))
         if (method, path) == ("POST", "issues/7/comments"):
-            comments.append({"id": 100 + len(world.writes), "user": {"login": "Klaud-Cold"},
+            comments.append({"id": 100 + len(world.writes), "user": actor_user(),
                              "body": payload["body"]})
             return comments[-1]
         if (method, path) == DISPATCH:
@@ -868,6 +869,21 @@ def ended_session_sweep(monkeypatch, *, attempt=1, jobs=(), conclusion="cancelle
     monkeypatch.setattr(claims, "clear_deferred", lambda _r, run, owned, number: (
         world.deferred.remove((run, owned, number))))
     return world
+
+
+def test_candidate_recovery_follows_account_id_across_a_rename(monkeypatch):
+    world = ended_session_sweep(monkeypatch)
+    world.pull["user"] = {"id": 256449835, "login": "renamed-account"}
+    assert world.session.pull()["number"] == 7
+
+
+@pytest.mark.parametrize("author_id", [None, 42, "256449835"])
+def test_candidate_recovery_never_trusts_the_login_alone(monkeypatch, author_id):
+    world = ended_session_sweep(monkeypatch)
+    world.pull["user"] = {"id": author_id, "login": "butter-robot-infx"}
+    with pytest.raises(github.VerificationError, match="Candidate ownership mismatch"):
+        world.session.pull()
+    assert not world.writes
 
 
 @pytest.mark.parametrize(("now", "attempt", "jobs", "state", "waiting", "rerun"), [
@@ -1165,13 +1181,13 @@ NOW = lifecycle.utc("2026-10-15T01:00:00Z")
 def recorded(session, marker="klaud-outcome:"):
     """A Klaud comment recording ``UNEXPECTED_ERROR`` under ``session``'s ``marker``."""
     record = {"head": "c" * 40, "outcome": UNEXPECTED_ERROR.model_dump(by_alias=True)}
-    return {"id": 1, "user": {"login": "Klaud-Cold"}, "body": (
+    return {"id": 1, "user": actor_user(), "body": (
         session.marker.replace("klaud-outcome:", marker) + json.dumps(record) + "\n-->\nDone.")}
 
 
-def grant_comment(world, number, author="Klaud-Cold"):
+def grant_comment(world, number, author="butter-robot-infx"):
     """A PR comment granting the world's candidate session ``number`` of planner run 42."""
-    return {"id": 50 + number, "user": {"login": author}, "body": (
+    return {"id": 50 + number, "user": actor_user(author), "body": (
         parking.resume_marker(42, world.session.candidate.id, number) + "\nResumed.")}
 
 
@@ -1196,7 +1212,7 @@ def resume_check(tmp_path, monkeypatch, world, number, attempt=1, run=None, sess
 
 def park_comment(world, number, runs=(9,)):
     """A Klaud comment recording that the world's session ``number`` parked on ``runs``."""
-    return {"id": 70 + number, "user": {"login": "Klaud-Cold"}, "body": (
+    return {"id": 70 + number, "user": actor_user(), "body": (
         parking.park_marker(42, world.session.candidate.id, number)
         + json.dumps({"runs": list(runs)}) + "\n-->\nParked.")}
 
@@ -1314,7 +1330,7 @@ def test_recovery_reruns_the_preempted_final_sweep_or_a_newer_targeted_run(
     run = {
         "id": 11, "event": "workflow_dispatch", "head_sha": "a" * 40, "run_attempt": 1,
         "display_title": f"e2e Test - klaud-42-{world.session.candidate.id}",
-        "actor": {"login": "Klaud-Cold"}, "head_repository": {"full_name": "example/project"},
+        "actor": actor_user(), "head_repository": {"full_name": "example/project"},
         "status": "completed", "conclusion": targeted,
         "created_at": "2026-10-14T04:00:00Z", "run_started_at": "2026-10-14T04:00:00Z",
         "updated_at": "2026-10-15T00:00:00Z",
@@ -1354,7 +1370,7 @@ def test_recovery_resumes_a_candidate_whose_job_ended_while_its_planner_run_cont
 
 def report_comment(world, run):
     """A Klaud attempt report on the world's PR for attempt 1 of owned run ``run``."""
-    return {"id": 90 + run, "user": {"login": "Klaud-Cold"},
+    return {"id": 90 + run, "user": actor_user(),
             "body": reporting.marker(world.session, f"run-{run}-1") + "{}\n-->\nQueued."}
 
 
@@ -1488,7 +1504,7 @@ def test_only_an_agent_whose_log_shows_no_tool_call_counts_as_unstarted(tmp_path
 def close_by(world, closer):
     """Mark the world's PR closed by ``closer``."""
     world.pull["state"] = "closed"
-    world.reads["issues/7"] = {"closed_by": {"login": closer}}
+    world.reads["issues/7"] = {"closed_by": actor_user(closer)}
 
 
 @pytest.mark.parametrize("change", [
@@ -1510,7 +1526,7 @@ def test_recovery_never_resumes_a_closed_or_recorded_pr(monkeypatch, change):
 @pytest.mark.parametrize(("conclusion", "closer", "outcome"), [
     pytest.param(None, "maintainer", "closed-by-maintainer", id="running"),
     pytest.param("failure", "maintainer", "closed-by-maintainer", id="finished"),
-    pytest.param("failure", "Klaud-Cold", "no-outcome", id="closed-by-klaud"),
+    pytest.param("failure", "butter-robot-infx", "no-outcome", id="closed-by-klaud"),
 ])  # fmt: skip
 def test_a_maintainer_closing_the_pr_finishes_the_candidate_as_closed_by_maintainer(
     monkeypatch, conclusion, closer, outcome
@@ -1604,7 +1620,7 @@ def outcome_comment(session, outcome, marker="klaud-outcome:", reason=None):
     }
     return {
         "id": 1,
-        "user": {"login": "Klaud-Cold"},
+        "user": actor_user(),
         "body": (
             session.marker.replace("klaud-outcome:", marker) + json.dumps(record) + "\n-->\nDone."
         ),
@@ -1649,7 +1665,7 @@ def test_status_label_follows_outcome_park_and_owned_runs(monkeypatch, conclusio
 def test_outcomes_recorded_under_old_names_read_back_under_current_ones(monkeypatch, old, new):
     world = ended_session_sweep(monkeypatch, sessions=("failure",))
     record = {**UNEXPECTED_ERROR.model_dump(by_alias=True), "outcome": old, "phase": "cleanup"}
-    world.comments.append({"id": 1, "user": {"login": "Klaud-Cold"}, "body": (
+    world.comments.append({"id": 1, "user": actor_user(), "body": (
         world.session.marker + json.dumps({"head": "c" * 40, "outcome": record}) + "\n-->\n.")})
 
     assert world.session.report(world.pull)["outcome"]["outcome"] == new
@@ -1910,7 +1926,7 @@ def test_a_resume_run_starts_only_the_session_recovery_granted_it(
     if change != "ungranted":
         world.comments.append(grant_comment(
             world, number * 10 if change == "other-session" else number,
-            author="maintainer" if change == "forged" else "Klaud-Cold"))
+            author="maintainer" if change == "forged" else "butter-robot-infx"))
     if change == "outcome-recorded":
         world.comments.append(recorded(world.session))
     if change == "maintainer-closed":
@@ -3408,7 +3424,7 @@ def test_finish_and_recovery_rederive_retirements_before_readiness(monkeypatch):
         session.validation({"id": 9, "head_sha": "c" * 40, "run_attempt": 1})
 
 
-def attempt_comment(number, en, zh, *, author="Klaud-Cold", parent=42, candidate=CANDIDATE_ID,
+def attempt_comment(number, en, zh, *, author="butter-robot-infx", parent=42, candidate=CANDIDATE_ID,
                     run=9, chunked=False):
     record = schemas.Attempt(
         kind="initial", number=0, head="c" * 40, image="example/image:next", run_id=run,
@@ -3417,7 +3433,7 @@ def attempt_comment(number, en, zh, *, author="Klaud-Cold", parent=42, candidate
         benchmarks_passed=0, evals_expected=0, evals_passed=0, points=[],
     ).model_dump(by_alias=True)
     data = {"record": record, "chunks": [f"run-{run}-1-part-1-{'0' * 16}"]} if chunked else record
-    return {"id": number, "user": {"login": author}, "body": (
+    return {"id": number, "user": actor_user(author), "body": (
         f"<!-- klaud-report:{parent}:{candidate}:run-{run}-1\n{json.dumps(data)}\n-->\nRendered.")}
 
 
@@ -3557,7 +3573,7 @@ def test_closing_report_states_why_from_the_latest_own_attempt(
         attempt_comment(3, *other, author="maintainer"),
         attempt_comment(4, *other, parent=41),
         attempt_comment(5, *other, candidate="3" * 16 + "-" + "4" * 16),
-        {"id": 6, "user": {"login": "Klaud-Cold"}, "body": (
+        {"id": 6, "user": actor_user(), "body": (
             f"<!-- klaud-report:42:{CANDIDATE_ID}:run-9-1-part-1-{'0' * 16}\n"
             '{"points": [], "evals": []}\n-->\nRendered.')},
     ]
@@ -3600,8 +3616,8 @@ def test_every_candidate_pr_body_says_how_to_stop_the_candidate(monkeypatch):
 def test_the_planner_holds_a_family_for_a_week_after_a_maintainer_closes_its_pr(monkeypatch):
     now = holds.datetime(2026, 10, 25, tzinfo=holds.UTC)
 
-    def pull(number, family, closed, *, merged=False, author="Klaud-Cold", branch=None, labels=()):
-        return {"number": number, "user": {"login": author}, "closed_at": closed,
+    def pull(number, family, closed, *, merged=False, author="butter-robot-infx", branch=None, labels=()):
+        return {"number": number, "user": actor_user(author), "closed_at": closed,
                 "updated_at": closed, "merged_at": closed if merged else None,
                 "labels": [{"name": name} for name in labels],
                 "head": {"ref": branch or f"klaud/auto-{family * 16}-{'0' * 16}"}}
@@ -3619,7 +3635,7 @@ def test_the_planner_holds_a_family_for_a_week_after_a_maintainer_closes_its_pr(
         pull(200, "1", "2026-10-18T00:00:01Z"),
         pull(201, "2", "2026-10-17T23:59:59Z"),
     ]
-    closers = {1: "maintainer", 2: "Klaud-Cold", 4: "maintainer", 6: "maintainer", 10: "maintainer",
+    closers = {1: "maintainer", 2: "butter-robot-infx", 4: "maintainer", 6: "maintainer", 10: "maintainer",
                200: "maintainer", 201: "maintainer"}
     pages = []
 
@@ -3628,7 +3644,7 @@ def test_the_planner_holds_a_family_for_a_week_after_a_maintainer_closes_its_pr(
             pages.append(int(path.rsplit("=", 1)[1]))
             return {1: first, 2: second}[pages[-1]]
         if path.startswith("issues/"):
-            return {"closed_by": {"login": closers[int(path.split("/")[1])]}}
+            return {"closed_by": actor_user(closers[int(path.split("/")[1])])}
         raise AssertionError(path)
 
     monkeypatch.setattr(github, "read", read)
@@ -4351,8 +4367,8 @@ def test_attempt_rejects_unnumbered_infrastructure_retries():
 
 CLOSED_PULLS = st.lists(st.fixed_dictionaries({
     "family": st.sampled_from("abc"), "image": st.sampled_from("01"),
-    "author": st.sampled_from(["Klaud-Cold", "maintainer"]), "merged": st.booleans(),
-    "closer": st.sampled_from(["Klaud-Cold", "maintainer"]), "days": st.integers(0, 9),
+    "author": st.sampled_from(["butter-robot-infx", "maintainer"]), "merged": st.booleans(),
+    "closer": st.sampled_from(["butter-robot-infx", "maintainer"]), "days": st.integers(0, 9),
     "requeued": st.booleans(),
 }), max_size=10)  # fmt: skip
 
@@ -4361,7 +4377,7 @@ CLOSED_PULLS = st.lists(st.fixed_dictionaries({
 def test_a_requeued_close_never_holds_its_family(drawn):
     now = holds.datetime(2026, 10, 25, tzinfo=holds.UTC)
     pulls = [
-        {"number": number, "user": {"login": pull["author"]},
+        {"number": number, "user": actor_user(pull["author"]),
          "closed_at": stamp(now - timedelta(days=pull["days"])),
          "updated_at": stamp(now - timedelta(days=pull["days"])),
          "merged_at": "2026-10-01T00:00:00Z" if pull["merged"] else None,
@@ -4374,7 +4390,7 @@ def test_a_requeued_close_never_holds_its_family(drawn):
         def read(_repository, path):
             if path.startswith("pulls?state=closed&"):
                 return listed
-            return {"closed_by": {"login": drawn[int(path.split("/")[1]) - 1]["closer"]}}
+            return {"closed_by": actor_user(drawn[int(path.split("/")[1]) - 1]["closer"])}
 
         with pytest.MonkeyPatch.context() as mp:
             mp.setattr(github, "read", read)
@@ -4387,7 +4403,7 @@ def test_a_requeued_close_never_holds_its_family(drawn):
     assert requeued == {
         pull["head"]["ref"].removeprefix("klaud/auto-")
         for pull, drawn_pull in zip(pulls, drawn, strict=True)
-        if drawn_pull["requeued"] and drawn_pull["author"] == "Klaud-Cold"
+        if drawn_pull["requeued"] and drawn_pull["author"] == "butter-robot-infx"
         and not drawn_pull["merged"] and drawn_pull["days"] <= 7
     }  # fmt: skip
 
@@ -4972,4 +4988,3 @@ def test_diagnostics_verify_a_park_only_when_the_agent_step_succeeded_right_afte
         assert diagnostics["candidate-outcome"] is None
     else:
         assert diagnostics["candidate-outcome"]["outcome"] == "no-outcome"
-

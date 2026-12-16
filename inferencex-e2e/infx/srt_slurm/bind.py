@@ -107,6 +107,7 @@ def point_environment(point: Mapping[str, Any]) -> dict[str, str]:
         fields["DP_ATTENTION"] = fields["DP_ATTENTION"].lower()
         return {**environment, **fields}
     environment["DISAGG"] = str(point["disagg"]).lower()
+    environment["PREFILL_DWDP_SIZE"] = str(point["prefill"].get("dwdp-size", 1))
     for role in ("prefill", "decode"):
         fields = _text_fields(point[role], WORKER_FIELDS)
         environment.update((f"{role.upper()}_{name}", value) for name, value in fields.items())
