@@ -6,6 +6,7 @@ from hypothesis import given, strategies as st
 
 from infx.klaud import finished, github, recovery, reporting, schemas
 from infx.klaud.models import OwnedCandidate, Ownership, utc
+from infx.tests.klaud.actors import actor_user
 from infx.tests.klaud.test_klaud_github import ended_session_sweep, recovery_pass
 from infx.workflows.validate_perf_changelog import parse_changelog
 
@@ -36,7 +37,7 @@ def commit(repo, message, **files):
 
 
 def finished_pr(head, number=7, branch=BRANCH, created="2026-10-20T00:00:00Z"):
-    return {"number": number, "draft": False, "user": {"login": "Klaud-Cold"},
+    return {"number": number, "draft": False, "user": actor_user(),
             "created_at": created,
             "head": {"ref": branch, "sha": head, "repo": {"full_name": REPOSITORY}}}  # fmt: skip
 

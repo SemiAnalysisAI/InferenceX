@@ -326,7 +326,7 @@ jobs:
       github.repository == 'SemiAnalysisAI/InferenceX' && github.ref == 'refs/heads/main'
       && github.run_attempt == 1
       && inputs.resume-parent != ''
-      && github.actor == 'Klaud-Cold'
+      && github.actor_id == '256449835'
     permissions: *candidate-permissions
     uses: $/.github/workflows/klaud-candidate.yml
     with:

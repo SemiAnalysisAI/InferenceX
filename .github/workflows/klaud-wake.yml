@@ -68,7 +68,7 @@ jobs:
               const [targeted, sweeps, plans] = await Promise.all([
                 Promise.all(statuses.map(
                   (status) => runs('e2e-tests.yml', {
-                    actor: 'Klaud-Cold', event: 'workflow_dispatch', status,
+                    actor: 'butter-robot-infx', event: 'workflow_dispatch', status,
                   }),
                 )),
                 runs('run-sweep.yml', { branch }),
@@ -115,7 +115,7 @@ jobs:
     if: >-
       github.repository == 'SemiAnalysisAI/InferenceX' && github.event_name == 'workflow_dispatch'
       && github.ref == 'refs/heads/main'
-      && github.actor == 'Klaud-Cold'
+      && github.actor_id == '256449835'
     runs-on: ubuntu-latest
     timeout-minutes: 250
     # Every pass that holds the same rerun asks for the same wake; keep only the newest.
