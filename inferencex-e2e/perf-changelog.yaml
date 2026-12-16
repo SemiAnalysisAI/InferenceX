@@ -14646,4 +14646,4 @@
     - agentic-coding
   description:
     - "Enable SGLANG_ROCM_OPT_QWEN4_FUSED_HC=1 on every point: the decode-sized hyper-connection norm and inject GEMV fold into the FlyDSL mix kernel (sglang#48648). A local MXFP4 concurrency-12 AgentX A/B on MI355X measured P90 interactivity 138.9 vs 130.0 tok/s/user (+6.8%) and median ITL 5.03 vs 5.31 ms."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5681
