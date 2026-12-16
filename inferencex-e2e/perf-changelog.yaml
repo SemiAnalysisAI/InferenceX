@@ -14653,6 +14653,40 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5676
 
 - config-keys:
+    - kimik3.1-fp4-gb300-llmd-vllm-agentic-dspark-mooncake-agg
+    - kimik3.1-fp4-gb300-llmd-vllm-agentic-dspark-mooncake-dcp8-disagg
+    - kimik3.1-fp4-gb300-llmd-vllm-agentic-dspark-mooncake-ep-disagg
+    - kimik3.1-fp4-gb300-llmd-vllm-agentic-dspark-mooncake-dep24-disagg
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Run GB300 llm-d + vLLM d72a88484 on moonshotai/Kimi-K3.1-Pro at c1, c46, c352, c448, c752 and c1024. Use native BF16 linear layers and shared experts, MXFP4 routed weights, BF16 convolution state, FP32 recurrent KDA state and FP8 KV."
+    - "Use DeepGEMM MegaMoE on hybrid prefill. Keep NIXL push for the two PP4 points and the pinned DSpark draft at seven tokens for c1 and five elsewhere."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5644
+
+- config-keys:
+    - kimik3.1-fp4-gb300-llmd-vllm-agentic-dspark-mooncake-dep32-disagg
+  retired: true
+  description:
+    - "Remove the empty GB300 llm-d DEP32 placeholder."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5644
+
+- config-keys:
+    - dsv41flash-fp4-h100-vllm-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the vLLM image from nightly-f07ca06 to nightly-5a6706e (pinned by digest)."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5679
+
+- config-keys:
+    - glm5.2-fp4-b200-dynamo-sglang-agentic-agg
+    - glm5.2-fp4-b200-dynamo-sglang-agentic-disagg
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the SGLang image from v0.5.22-cu130 to v1.0.0-cu130, replacing two flags that SGLang 1.0 removed."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5654
+
+- config-keys:
     - minimaxm31flash-fp4-b300-vllm-agentic-dspark
   scenario-type: [agentic-coding]
   description:

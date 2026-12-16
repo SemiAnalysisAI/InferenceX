@@ -70,6 +70,7 @@ class Collection:
     draft_precision: Fact
     draft_kv_cache_dtype: Fact
     kv_cache_dtype: Fact
+    draft_window_size: Fact = Fact(None, "default")
 
 
 @dataclass(frozen=True)
@@ -309,6 +310,9 @@ def compare(run: Collection, curve: CurveIdentity) -> list[Finding]:
                 findings.append(Finding("mismatch", field, mine.render(), theirs.render()))
         elif not (same_engine and mine.source == theirs.source == "default"):
             findings.append(Finding("unverified", field, mine.render(), theirs.render()))
+    if run.draft_window_size.known:
+        window = run.draft_window_size.render()
+        findings.append(Finding("mismatch", "draft_window_size", window, "full (documented)"))
     if curve.provisional:
         findings.append(Finding("provisional", "values", "-", "not measured for this model"))
     if not same_engine:
