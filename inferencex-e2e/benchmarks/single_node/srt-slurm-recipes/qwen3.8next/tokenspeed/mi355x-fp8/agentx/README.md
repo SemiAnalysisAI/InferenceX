@@ -65,11 +65,12 @@ their own last use.
 
 ## Wheels
 
-The recipe installs TokenSpeed `0.1.1.post20261215`, ROCm 7.2 kernel
-`0.1.5.post20261215` and kernel-amd `0.1.4.post20261215`, each rebuilt with
-four open TokenSpeed pull requests applied, and the unmodified engine
-`0.1.1.post20261215`, by release URL and SHA256, with `tokenspeed-scheduler`
-`0.1.58` and `tokenspeed-smg` `1.16.0.post20261205`. The nightly is built from
+The recipe installs TokenSpeed `0.1.1.post20261215+mk12`, ROCm 7.2 kernel
+`0.1.5.post20261215+mk12` and kernel-amd `0.1.4.post20261215+mk12`, the
+`20261215` nightly's wheels rebuilt with four open TokenSpeed pull requests
+applied, and the unmodified engine `0.1.1.post20261215`, by release URL and
+SHA256, with `tokenspeed-scheduler` `0.1.58` and `tokenspeed-smg`
+`1.16.0.post20261205`. The nightly is built from
 `lightseekorg/tokenspeed@d605479c1ff61fdcb6e51cfc77be43463033fc05`; the rebuilt
 wheels are that nightly plus:
 

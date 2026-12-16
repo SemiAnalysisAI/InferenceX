@@ -7,9 +7,9 @@ base:
       revision: 7fb48d708ca6cd8eeed8f4db0433be18af96984f
     container: {}
     frameworks:
-      tokenspeed: 0.1.1.post20261215
-      tokenspeed-kernel: 0.1.5.post20261215
-      tokenspeed-kernel-amd: 0.1.4.post20261215
+      tokenspeed: 0.1.1.post20261215+mk12
+      tokenspeed-kernel: 0.1.5.post20261215+mk12
+      tokenspeed-kernel-amd: 0.1.4.post20261215+mk12
       tokenspeed-scheduler: 0.1.58
       tokenspeed-engine: 0.1.1.post20261215
   resources:
