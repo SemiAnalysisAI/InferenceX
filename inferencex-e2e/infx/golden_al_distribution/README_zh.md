@@ -108,7 +108,7 @@ python -m atom.entrypoints.openai_server \
 
 ## 收集设置
 
-每个曲线 YAML 在模型键旁的保留顶层键 `collection` 中记录该次收集使用的 SPEED-Bench 客户端设置，`load_curve(name).collection` 会返回这些设置（没有该块的曲线返回 `None`）。每个 agentic 投机解码评测都会先运行仅作报告的接受长度门禁：它在评测自身的服务上以真实验证重放这些设置，并将测得的 AL 与黄金 AL 比较，详见[投机解码接受门禁](../evals/EVALS.md#speculative-acceptance-gate)。
+每个曲线 YAML 在模型键旁的保留顶层键 `collection` 中记录该次收集使用的 SPEED-Bench 客户端设置，`load_curve(name).collection` 会返回这些设置（没有该块的曲线返回 `None`）。每个 agentic 投机解码评测都会先运行阻断式接受长度门禁：它在评测自身的服务上以真实验证重放这些设置，并将测得的 AL 与黄金 AL 比较，详见[投机解码接受门禁](../evals/EVALS.md#speculative-acceptance-gate)。
 
 ```yaml
 collection:
