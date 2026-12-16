@@ -6,16 +6,14 @@ base:
     model: {}
     container: {}
     frameworks:
-      dynamo: 1.8.0.dev20261119
-      sglang: 0.0.0.dev1+ga8ac86595
+      dynamo: 1.8.0
+      sglang: 0.0.0.dev1+g67338f741
   resources:
     gpu_type: gb300
     gpus_per_node: 4
-  # Dynamo 1.7 and older pass Engine.async_generate(data_parallel_rank=), which this SGLang rejects.
+  # The image ships the Dynamo runtime the frontend and workers use.
   dynamo:
-    install: true
-    source:
-      wheel: 1.8.0.dev20261119
+    install: false
   # Tachometer's per-node exporters slow decode steps and add host memory;
   # InferenceX does not read its output.
   observability:
@@ -37,7 +35,7 @@ base:
   engine: sglang
   roles:
     prefill:
-      nodes: 1
+      nodes: 3
       env:
         TORCH_DISTRIBUTED_DEFAULT_TIMEOUT: '1800'
         SGLANG_TIMEOUT_KEEP_ALIVE: '900'
@@ -50,29 +48,57 @@ base:
         NCCL_MNNVL_ENABLE: '1'
         NCCL_CUMEM_ENABLE: '1'
         NVSHMEM_REMOTE_TRANSPORT: none
+        # The default 19,19,20,20 split also gives the last stage the LM head and MTP draft layer.
+        SGLANG_PP_LAYER_PARTITION: 20,20,20,18
+        SGLANG_HICACHE_MOONCAKE_REUSE_TE: '0'
+        # The decode-DRAM L3 is exclusive of the host tier.
+        SGLANG_ENABLE_HICACHE_EXCLUSIVE_L3: '1'
+        SGLANG_ENABLE_OPTIMISTIC_PREFILL_L3_WRITE_BACK: '1'
+        SGLANG_ENABLE_HICACHE_WRITE_BACK_DEVICE_ANCHOR_LOOKUP: '1'
+        # PP0 settles its own L3 lookup misses at the next tick, and a reload from the exclusive L3
+        # moves the pages instead of copying them.
+        SGLANG_ENABLE_HICACHE_L3_SETTLE_MISS_AT_PP0: '1'
+        SGLANG_ENABLE_HICACHE_EXCLUSIVE_L3_MOVE_ON_RELOAD: '1'
+        # Host tier per rank from the node's measured headroom: 185 GB from 760 GiB, 180 GB from
+        # 735 GiB, else hicache-size.
+        SGLANG_HICACHE_SIZE_BY_HEADROOM: 760:185,735:180
+        SGLANG_LOG_HICACHE_LAYER_WAITS: '1'
+        SGLANG_LOG_IDLE_BATCH_STATS: '1'
+        PYTORCH_CUDA_ALLOC_CONF: per_process_memory_fraction:0.96
+        # PP stage messages on the copy engine; prefill results and the KV send's DSA indexer pages
+        # copied to the host on the copy stream; eviction backups overlapped with the forward.
+        SGLANG_ENABLE_PP_COPY_ENGINE_TRANSPORT: '1'
+        SGLANG_ENABLE_PP_PREFILL_RESULT_ASYNC_D2H: '1'
+        SGLANG_ENABLE_PD_PREFILL_DSA_PAGES_ASYNC_D2H: '1'
+        SGLANG_ENABLE_HICACHE_EVICTION_BACKUP_OVERLAP: '1'
+        SGLANG_OPT_DSA_ATTN_OUT_IN_PLACE: '1'
+        # Without PDL the prefill CuteDSL MoE's swap-AB autotune cannot deadlock on GB300 (PDL launched the
+        # second GEMM onto a still-running persistent first GEMM); outputs are bitwise equal.
+        SGLANG_DISABLE_CUTEDSL_MOE_PDL_ON_PREFILL: '1'
       args:
         served-model-name: nvidia/GLM-5.3-NVFP4
         trust-remote-code: true
         watchdog-timeout: 1000000
         quantization: modelopt_fp4
-        disaggregation-transfer-backend: nixl
+        disaggregation-transfer-backend: mooncake
         tensor-parallel-size: 1
         pipeline-parallel-size: 4
-        chunked-prefill-size: 16384
-        max-prefill-tokens: 16384
-        max-running-requests: 16
-        # This SGLang refuses --disable-cuda-graph at parse time.
-        disable-decode-cuda-graph: true
-        disable-prefill-cuda-graph: true
+        chunked-prefill-size: 8192
+        max-prefill-tokens: 8192
+        max-running-requests: 32
+        pp-max-micro-batch-size: 4
+        pp-async-batch-depth: 1
         moe-runner-backend: flashinfer_cutedsl
         fp4-gemm-backend: flashinfer_cutedsl
         weight-loader-prefetch-checkpoints: true
         model-loader-extra-config: '{"enable_multithread_load":true}'
-        mem-fraction-static: 0.83
+        mem-fraction-static: 0.88
         context-length: 1048576
         enable-hierarchical-cache: true
         hicache-write-policy: write_back
-        hicache-io-backend: direct
+        hicache-io-backend: direct_kernel
+        hicache-size: 170
+        hicache-storage-backend: mooncake
         speculative-algorithm: EAGLE
         speculative-moe-runner-backend: flashinfer_trtllm
         speculative-num-steps: 5
@@ -85,6 +111,9 @@ base:
         enable-metrics: true
         enable-cache-report: true
         enable-request-time-stats-logging: true
+        disable-decode-cuda-graph: true
+        cuda-graph-backend-prefill: breakable
+        disaggregation-decode-allocation-policy: just_in_time
     decode:
       env:
         TORCH_DISTRIBUTED_DEFAULT_TIMEOUT: '1800'
@@ -99,12 +128,14 @@ base:
         NCCL_MNNVL_ENABLE: '1'
         NCCL_CUMEM_ENABLE: '1'
         NVSHMEM_REMOTE_TRANSPORT: none
+        SGLANG_OPT_SPEC_MULTI_CTA_SAMPLING: '1'
+        SGLANG_LOG_IDLE_BATCH_STATS: '1'
       args:
         served-model-name: nvidia/GLM-5.3-NVFP4
         trust-remote-code: true
         watchdog-timeout: 1000000
         quantization: modelopt_fp4
-        disaggregation-transfer-backend: nixl
+        disaggregation-transfer-backend: mooncake
         speculative-algorithm: EAGLE
         speculative-num-steps: 5
         speculative-eagle-topk: 1
@@ -116,8 +147,8 @@ base:
         stream-interval: 30
         weight-loader-prefetch-checkpoints: true
         model-loader-extra-config: '{"enable_multithread_load":true}'
-        mem-fraction-static: 0.9
         disaggregation-decode-extra-slots: 0
+        disaggregation-decode-allocation-policy: just_in_time
         # Advertised to the frontend's decode router: the active-request term
         # dominates KV overlap, so decode picks balance request counts.
         router-mode: kv
@@ -126,6 +157,20 @@ base:
         enable-metrics: true
         enable-cache-report: true
         enable-request-time-stats-logging: true
+        moe-a2a-backend: flashinfer_nvlink_one_sided
+        moe-runner-backend: flashinfer_cutedsl
+        speculative-moe-runner-backend: flashinfer_trtllm
+        moe-dense-tp-size: 1
+        disable-radix-cache: true
+        cuda-graph-max-bs-decode: 32
+        # The decode steps run sgl-nvidia-mega's DP-attention kernels: the MoE dispatch and combine
+        # as push all-to-all kernels, the router on the tiny GEMM, and o_proj / q_b on TGV.
+        enable-nvidia-megakernel: true
+        # The megakernel's DP-attention branch refuses any other KV dtype, page size or DSA decode kernel.
+        kv-cache-dtype: fp8_e4m3
+        page-size: 64
+        attention-backend: dsa
+        dsa-decode-backend: trtllm
   health_check:
     max_attempts: 1440
     interval_seconds: 10
@@ -134,7 +179,7 @@ base:
       AIPERF_HTTP_X_DYNAMO_SESSION_ID_FROM_CORRELATION_ID: 'true'
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
       # The client splits this value on whitespace, so it has none.
-      AIPERF_EXTRA_INPUTS: '{"chat_template_kwargs":{"enable_thinking":true},"temperature":1,"top_p":0.95}'
+      AIPERF_EXTRA_INPUTS: '{"chat_template_kwargs":{"enable_thinking":true},"temperature":1,"top_p":1.0}'
   services:
     - name: etcd
       type: etcd
@@ -150,6 +195,29 @@ base:
     - name: otel-collector
       type: otel-collector
       enabled: false
+    - name: mooncake-master
+      type: mooncake-master
+      # free_ratio_first puts each object on the segment with the most free space, so both sockets
+      # of every decode node fill evenly.
+      args:
+        - --eviction_high_watermark_ratio=0.9
+        - --allocation_strategy=free_ratio_first
+      options:
+        # The prefill HiCache clients own no segment and reach the decode nodes' EGM segments over NVLink.
+        store_config:
+          metadata_server: P2PHANDSHAKE
+          protocol: nvlink
+          global_segment_size: 0gb
+          device_name: ''
+    # 400 GiB of each decode socket's host DRAM (800 GiB = 819,200 MiB per decode tray, under its
+    # 920,000 MiB allowance; the decode workers keep no host KV pool).
+    - name: decode-dram
+      type: mooncake-store
+      placement:
+        node: decode
+      options:
+        egm:
+          lend_gib_per_socket: 400
   sbatch_directives:
     mem: '0'
     cpus-per-task: '144'
@@ -157,94 +225,39 @@ base:
     mem: '0'
     container-remap-root: ''
 
-override_1p1d_pp4_dep8_c56:
-  name: glm5.3-fp4-gb300-dynamo-sglang-agentx-disagg-1p1d-pp4-dep8-c56
+override_3p1d_pp4_dep8_c350:
+  name: glm5.3-fp4-gb300-dynamo-sglang-agentx-disagg-3p1d-pp4-dep8-c350
   roles:
-    prefill:
-      args:
-        chunked-prefill-size: 8192
-        max-prefill-tokens: 8192
-        mem-fraction-static: 0.75
     decode:
       nodes: 2
+      env:
+        # Binds each request's decode DP rank when its prefill is ready (just_in_time allocation), not at
+        # bootstrap.
+        SGLANG_DISAGG_DECODE_LATE_DP_PLACEMENT: '1'
       args:
         tensor-parallel-size: 8
         attn-dp-size: 8
         expert-parallel-size: 8
-        moe-a2a-backend: flashinfer_nvlink_one_sided
-        moe-runner-backend: flashinfer_trtllm
-        speculative-moe-a2a-backend: none
-        speculative-moe-runner-backend: flashinfer_trtllm
-        disable-radix-cache: true
+        mem-fraction-static: 0.96
         # Divided across the 8 DP ranks: 32 per rank, the decode graph batch.
         max-running-requests: 256
-        cuda-graph-max-bs-decode: 32
+        load-balance-method: total_requests
+        load-snapshot-publish-interval: 4
 
-override_3p1d_pp4_dep8_c216:
-  name: glm5.3-fp4-gb300-dynamo-sglang-agentx-disagg-3p1d-pp4-dep8-c216
-  roles:
-    prefill:
-      nodes: 3
-      env:
-        # The default 19,19,20,20 split also gives the last stage the LM head and MTP draft layer.
-        SGLANG_PP_LAYER_PARTITION: 20,20,20,18
-    decode:
-      nodes: 2
-      args:
-        tensor-parallel-size: 8
-        attn-dp-size: 8
-        expert-parallel-size: 8
-        moe-a2a-backend: flashinfer_nvlink_one_sided
-        moe-runner-backend: flashinfer_trtllm
-        speculative-moe-a2a-backend: none
-        speculative-moe-runner-backend: flashinfer_trtllm
-        disable-radix-cache: true
-        max-running-requests: 256
-        cuda-graph-max-bs-decode: 32
-
-override_3p1d_pp4_dep8_c264:
-  name: glm5.3-fp4-gb300-dynamo-sglang-agentx-disagg-3p1d-pp4-dep8-hicache185-c264
-  roles:
-    prefill:
-      nodes: 3
-      env:
-        SGLANG_PP_LAYER_PARTITION: 20,20,20,18
-      args:
-        chunked-prefill-size: 8192
-        max-prefill-tokens: 8192
-        mem-fraction-static: 0.88
-        hicache-size: 185
-    decode:
-      nodes: 2
-      args:
-        tensor-parallel-size: 8
-        attn-dp-size: 8
-        expert-parallel-size: 8
-        moe-a2a-backend: flashinfer_nvlink_one_sided
-        moe-runner-backend: flashinfer_trtllm
-        speculative-moe-a2a-backend: none
-        speculative-moe-runner-backend: flashinfer_trtllm
-        disable-radix-cache: true
-        mem-fraction-static: 0.94
-        max-running-requests: 256
-        cuda-graph-max-bs-decode: 32
-
-override_4p1d_pp4_dep16_c256:
-  name: glm5.3-fp4-gb300-dynamo-sglang-agentx-disagg-4p1d-pp4-dep16-c256
+override_4p1d_pp4_dep16_c380:
+  name: glm5.3-fp4-gb300-dynamo-sglang-agentx-disagg-4p1d-pp4-dep16-c380
   roles:
     prefill:
       nodes: 4
+      env:
+        # The direct_kernel page-row copy is C2C-bound from 8 CTAs on GB300; more only take SMs from forwards.
+        SGLANG_HICACHE_DIRECT_KERNEL_CTA_CAP: '16'
     decode:
       nodes: 4
       args:
         tensor-parallel-size: 16
         attn-dp-size: 16
         expert-parallel-size: 16
-        moe-a2a-backend: flashinfer_nvlink_one_sided
-        moe-runner-backend: flashinfer_trtllm
-        speculative-moe-a2a-backend: none
-        speculative-moe-runner-backend: flashinfer_trtllm
-        disable-radix-cache: true
+        mem-fraction-static: 0.9
         # Divided across the 16 DP ranks: 32 per rank, the decode graph batch.
         max-running-requests: 512
-        cuda-graph-max-bs-decode: 32
