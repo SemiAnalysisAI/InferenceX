@@ -1,9 +1,11 @@
 """Attention modules: one op type per module, each timed whole.
 
 From post-input_layernorm x [T, hidden] (+ positions) to the module output before the
-residual add: projections, norms, RoPE, cache/state writes, selection and attention; the
-tp all-reduce, residual, hyper-connections and MTP are outside. The cache/state holds
-each request's ctx tokens of random, format-valid data.
+residual add: projections, norms, RoPE, cache/state writes, selection and attention, and at
+a tensor-parallel split the all-reduce that sums the ranks' partial outputs into the module
+output (the reference's output is the one-device output). The residual, hyper-connections
+and MTP are outside. The cache/state holds each request's ctx tokens of random, format-valid
+data.
 
 Shared args:
   proj: {"<checkpoint module>": {"a": operand, "b": operand}} (gemm operands); omitted: bf16 x bf16.
