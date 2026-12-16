@@ -14684,4 +14684,4 @@
   description:
     - "Add GLM-5.3 FP8 H200 vLLM AgentX with TP8, decode context parallel 8 and MTP."
     - "Add concurrency 1, 9, 11, 15, 17 and 20 points."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5699
