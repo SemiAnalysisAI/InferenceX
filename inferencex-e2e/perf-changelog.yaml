@@ -14638,3 +14638,12 @@
     - "Disaggregated prefill uses MXFP4 MegaMoE (deep_gemm_mega_moe) with a 32,768-token batch cap (8,192 for TP4); decode uses the default MoE backend with VLLM_ERGO_KVB_DECODE, the fused boundary and the fused router-up GEMM, max-num-seqs 128 (96 at concurrency 48), CUDA graphs up to 9 tokens per request, block size 64 and stream interval 1."
     - "Every point: FlashInfer with BF16 queries, FP8 global KV and BF16 sliding-window KV, a 1,048,576-token context, and the native BF16 Amazon-FMR/Ergo-dspark draft (revision dd6ea892) with eight draft tokens, probabilistic drafting and block verification; throughput uses the Ergo golden acceptance curve from #5344."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5675
+
+- config-keys:
+    - qwen3.8next-fp4-mi355x-sglang-agentic-mtp
+    - qwen3.8next-fp8-mi355x-sglang-agentic-mtp
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Enable SGLANG_ROCM_OPT_QWEN4_FUSED_HC=1 on every point: the decode-sized hyper-connection norm and inject GEMV fold into the FlyDSL mix kernel (sglang#48648). A local MXFP4 concurrency-12 AgentX A/B on MI355X measured P90 interactivity 138.9 vs 130.0 tok/s/user (+6.8%) and median ITL 5.03 vs 5.31 ms."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5681

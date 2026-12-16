@@ -50,6 +50,9 @@ base:
         SGLANG_ENABLE_SPEC_V2: '1'
         # Use mem-fraction-static as given instead of the aiter backend's 0.85 scaling.
         SGLANG_AITER_HONOR_EXPLICIT_MEM_FRACTION: '1'
+        # Fold the decode-sized hyper-connection norm and inject GEMV into the FlyDSL mix
+        # (sglang#48648); needs SGLANG_USE_AITER, which the image sets.
+        SGLANG_ROCM_OPT_QWEN4_FUSED_HC: '1'
   benchmark:
     env:
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
