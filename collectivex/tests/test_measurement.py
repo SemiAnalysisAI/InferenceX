@@ -88,7 +88,8 @@ class LowLatencyOracleEndToEnd(unittest.TestCase):
         self.assertIsNotNone(report["max_elementwise_relative_error"])
         self.assertGreaterEqual(report["max_elementwise_relative_error"], report["rel_tol"])
 
-    def test_warm_up_cannot_redefine_the_inputs(self):
+    @staticmethod
+    def _sweep() -> ep_harness.Sweep:
         import routing
 
         args = types.SimpleNamespace(experts=896, topk=16, hidden=3584, routing="speedbench-coding",
@@ -98,6 +99,11 @@ class LowLatencyOracleEndToEnd(unittest.TestCase):
         sweep = ep_harness.Sweep(args, backend, _torch, mock.Mock(), "cpu", 0, 1)
         sweep.dist.get_rank.return_value = 0
         sweep.routing, sweep.experts_per_rank = routing, args.experts
+        return sweep
+
+    def test_warm_up_cannot_redefine_the_inputs(self):
+        sweep = self._sweep()
+        backend, args = sweep.backend, sweep.args
         for field in (None, "topk_weights", "topk_idx", "x"):
             with self.subTest(field=field), mock.patch.object(_torch.cuda, "synchronize"):
                 inputs = ep_backend.EPBackend._build_rank_inputs(backend, args, 2)
@@ -115,6 +121,30 @@ class LowLatencyOracleEndToEnd(unittest.TestCase):
                 self.assertEqual(point.oracle_pre["passed"], field is None)
                 if field in ("topk_weights", "x"):
                     self.assertFalse(point.oracle_pre["checks"]["combine_values"])
+
+    def test_final_combine_cannot_overwrite_activations(self) -> None:
+        sweep = self._sweep()
+        backend = sweep.backend
+        backend.warm = mock.Mock()
+        combine = backend.combine_transformed
+
+        def overwrite(problem: types.SimpleNamespace, handle: types.SimpleNamespace,
+                      transformed: _torch.Tensor) -> _torch.Tensor:
+            output = combine(problem, handle, transformed)
+            problem.x.zero_()
+            return output
+
+        for corrupt in (False, True):
+            with self.subTest(corrupt=corrupt), mock.patch.object(_torch.cuda, "synchronize"):
+                inputs = ep_backend.EPBackend._build_rank_inputs(backend, sweep.args, 2)
+                point, _ = sweep._prepare(inputs, 2)
+                point.oracle_chain = sweep._oracle(point)
+                final_combine = overwrite if corrupt else combine
+                with mock.patch.object(backend, "combine_transformed", final_combine):
+                    sweep._final_oracle(point)
+                self.assertTrue(point.oracle_post["passed"])
+                self.assertEqual(point.local_ok, not corrupt)
+                self.assertEqual(point.input_unchanged, not corrupt)
 
     def test_canonical_rank_slice_checks_even_a_numerically_invisible_change(self):
         import routing
@@ -172,13 +202,66 @@ class CombineCopies(unittest.TestCase):
         )
         return p, view, backend
 
+    def test_gate_swap_sensitivity_at_ep8(self) -> None:
+        import routing
+
+        torch = _torch
+        tokens = torch.tensor([0, 36, 96, 149, 160, 161, 234, 255])
+        quantize, dequantize = ep_backend.blockwise_fp8_codec(torch.float8_e4m3fn, 448.0)
+
+        def isolated_markers(torch: types.ModuleType, expert: _torch.Tensor,
+                             coefficient: _torch.Tensor, ncols: int) -> tuple[int, _torch.Tensor]:
+            count = max(1, ncols // 4)
+            values = torch.zeros((len(expert), count), dtype=torch.float32)
+            values.scatter_add_(1, expert.clamp_min(0).long() % count, coefficient.float())
+            return ncols - count, values
+
+        for trace, experts, topk, hidden in (
+            ("speedbench-coding", 896, 16, 3584), ("uniform", 384, 6, 7168),
+        ):
+            idx, gates = routing.build_global_routing(8 * 32, experts, topk, trace, 67, "decode")
+            x = routing.activations_for_source_ids(tokens, hidden, 67)
+            for fp8, payload in ((False, x), (True, dequantize(*quantize(x)))):
+                for model in self.models:
+                    with self.subTest(trace=trace, model=type(model).__name__, fp8=fp8):
+                        args = model, payload, tokens, idx, gates, experts // 8
+                        with mock.patch.object(ep_oracle, "_markers", isolated_markers):
+                            main = self._accepted_swaps(*args)
+                        accepted = self._accepted_swaps(*args)
+                        self.assertTrue(accepted <= main, sorted(accepted - main))
+
+    def _accepted_swaps(self, model: ep_oracle.CombineModel, payload: _torch.Tensor,
+                        tokens: _torch.Tensor, idx: _torch.Tensor, gates: _torch.Tensor,
+                        per_rank: int) -> set[tuple[int, int, int]]:
+        torch = _torch
+        left, right = torch.triu_indices(gates.shape[1], gates.shape[1], offset=1)
+        rows = torch.arange(1, len(left) + 1)
+        accepted = set()
+        for token, x in zip(tokens.tolist(), payload):
+            # Row zero is the clean control. Each other row exchanges just two gates.
+            weights = gates[token].repeat(len(rows) + 1, 1)
+            weights[rows, left] = gates[token, right]
+            weights[rows, right] = gates[token, left]
+            problem = types.SimpleNamespace(x=x.expand(len(weights), -1), topk_weights=weights,
+                                            topk_idx=idx[token].expand_as(weights))
+            expected = model.expected(torch, problem, per_rank, 8)
+            combined = expected.bfloat16()
+            self.assertTrue(ep_oracle.chain_output_matches(combined[0], expected[0])[0])
+            pairs = zip(idx[token, left].tolist(), idx[token, right].tolist())
+            for row, (a, b) in enumerate(pairs, start=1):
+                if ep_oracle.chain_output_matches(combined[row], expected[0])[0]:
+                    accepted.add((token, a, b))
+        return accepted
+
     def test_gate_swaps_at_ep8(self):
         import routing
 
         torch = _torch
         for trace, experts, topk, hidden, token, a, b in (
             ("speedbench-coding", 896, 16, 3584, 157, 169, 539),
+            ("speedbench-coding", 896, 16, 3584, 160, 327, 475),
             ("uniform", 384, 6, 7168, 214, 307, 2),
+            ("uniform", 384, 6, 7168, 234, 32, 152),
         ):
             idx, gates = routing.build_global_routing(8 * 32, experts, topk, trace, 67, "decode")
             rank, row = divmod(token, 32)
@@ -188,7 +271,7 @@ class CombineCopies(unittest.TestCase):
             low, high = sorted(gates[token, [i, j]].tolist())
             for model in self.models:
                 for fp8 in (False, True):
-                    with self.subTest(trace=trace, model=type(model).__name__, fp8=fp8), \
+                    with self.subTest(token=token, model=type(model).__name__, fp8=fp8), \
                             mock.patch.object(torch.cuda, "synchronize"):
                         p, _, backend = self._loopback(
                             model, fp8, idx, gates, per_rank, hidden, rank, 32)
@@ -203,7 +286,6 @@ class CombineCopies(unittest.TestCase):
                             torch, routing, backend, p, idx, gates, rank, per_rank, 8, 67)
                         self.assertEqual([k for k, ok in report["checks"].items() if not ok],
                                          ["combine_values"], report)
-                        # A baseline smaller than the lighter gate retains at least half the signal.
                         self.assertGreater(report["max_elementwise_relative_error"],
                                            (high - low) / (2 * low))
 
@@ -235,7 +317,7 @@ class CombineCopies(unittest.TestCase):
         def combine(problem, handle, staged):
             rows = torch.cat((staged[:1], remote))
             if fault is None:
-                self.assertTrue((rows[:, -hidden // 4:] > 0).all().item())
+                self.assertTrue((rows[:, -hidden // 4:] != 0).all().item())
             elif fault == "dropped":
                 rows[0].zero_()
             elif fault == "doubled":
@@ -246,6 +328,8 @@ class CombineCopies(unittest.TestCase):
                 rows[0] = staged[1]
             elif fault == "zeroed columns":
                 rows[0, -128:] = 0
+            elif fault == "copied block":
+                rows[0, -128:] = rows[0, -256:-128]
             rows = rows.float()
             if weighted:
                 rows *= gates[:1].T
@@ -254,7 +338,8 @@ class CombineCopies(unittest.TestCase):
             return rows.sum(0, keepdim=True).bfloat16()
 
         backend.combine_transformed = combine
-        for fault in (None, "dropped", "doubled", "substituted", "wrong source", "zeroed columns"):
+        for fault in (None, "dropped", "doubled", "substituted", "wrong source",
+                      "zeroed columns", "copied block"):
             with self.subTest(fault=fault, unit_gates=unit_gates), \
                     mock.patch.object(torch.cuda, "synchronize"):
                 report = ep_oracle.run_expert_oracle(

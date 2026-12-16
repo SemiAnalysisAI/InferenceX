@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -21,11 +22,51 @@ def matrix(**options):
 
 
 class MatrixTests(unittest.TestCase):
-    def test_kimi_shards_and_archived_deepseek_coverage(self):
+    def test_kimi_shards_and_archived_deepseek_coverage(self) -> None:
+        workload = {
+            "name": "kimi-fixture", "hidden": 3584, "topk": 16, "routed_experts": 896,
+            "seed": 67, "token_ladders": {"decode": [32]},
+        }
+        sweep = {
+            "version": 1, "suite": "ep-core", "workload": workload, "routing": "fixture-trace",
+            "ep_degrees": [8], "precisions": ["bf16", "fp8"], "modes": {"normal": ["decode"]},
+            "timing": {"iters_per_trial": 2, "trials_per_point": 1, "warmup_iters_per_trial": 1,
+                       "chain_iters_per_trial": 4, "chain_trials_per_point": 1, "chain_drop": 1},
+        }
+        platform = {
+            "product": "test-gpu", "arch": "sm100", "gpus_per_node": 8, "scale_up_domain": 8,
+            "scale_up_transport": "nvlink", "launcher": "test", "backends": {"deepep-v2": [8]},
+        }
+        swap = {
+            "suite": "swap-blocks", "layouts": ["random"], "directions": ["d2d"], "device": 0,
+            "seed": 1, "images": {"nvidia": "test"}, "sku_images": {}, "allocation_minutes": 1,
+            "profiles": {"smoke": {"block_bytes": [8], "num_blocks": [1], "max_payload_bytes": 8,
+                                   "warmup": 1, "iterations": 2}},
+        }
+        archived = {
+            "sku": "test-sku", "disposition": "runnable", "reason": None, "detail": None,
+            "case": {"case_id": "archived-decode", "workload": "deepseek-fixture",
+                     "backend": "deepep-v2", "routing": "uniform", "hidden": 7168, "topk": 6,
+                     "experts": 384},
+        }
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "cases.json"
+            root = Path(directory)
+            shutil.copy(ROOT / "sweep_matrix.py", root)
+            (root / "bench").symlink_to(ROOT / "bench", target_is_directory=True)
+            configs = root / "configs"
+            configs.mkdir()
+            (configs / "sweep.json").write_text(json.dumps(sweep))
+            (configs / "swap_sweep.json").write_text(json.dumps(swap))
+            (configs / "platform_config.json").write_text(json.dumps({
+                "platforms": {"test-sku": platform},
+            }))
+            (root / "results").mkdir()
+            (root / "results" / "archived-cases.json").write_text(json.dumps({
+                "version": sweep["version"], "requested_cases": [archived],
+            }))
+            path = root / "cases.json"
             result = subprocess.run(
-                [sys.executable, ROOT / "sweep_matrix.py", "--suites", "ep,swap-blocks",
+                [sys.executable, root / "sweep_matrix.py", "--suites", "ep,swap-blocks",
                  "--cases-json", path], check=True, capture_output=True, text=True,
             )
             coverage = json.loads(path.read_text())["requested_cases"]
@@ -33,17 +74,13 @@ class MatrixTests(unittest.TestCase):
                 for case in shard["cases"] if case["backend"] != "swap-blocks"]
         self.assertEqual(
             {(c["workload"], c["hidden"], c["topk"], c["experts"], c["routing"]) for c in live},
-            {("kimi-k3.1-pro", 3584, 16, 896, "speedbench-coding")},
+            {(workload["name"], workload["hidden"], workload["topk"], workload["routed_experts"],
+              sweep["routing"])},
         )
         runnable = {i["case"]["case_id"]: i for i in coverage if i["disposition"] == "runnable"}
         for case in live:
             self.assertEqual(runnable[case["case_id"]]["case"], case)
-        archive = json.loads(sweep_matrix.ARCHIVED_CASES.read_text())["requested_cases"]
-        deepseek = [i for i in archive if i["disposition"] == "runnable"
-                    and i["case"]["workload"] == "deepseek-v4-pro"]
-        self.assertTrue(deepseek)
-        for item in deepseek:
-            self.assertEqual(runnable[item["case"]["case_id"]], item)
+        self.assertEqual(runnable["archived-decode"], archived)
 
     def test_nccl_fp8_low_latency_prefill_and_decode(self):
         document = matrix(backend="nccl-ep", precisions="fp8")

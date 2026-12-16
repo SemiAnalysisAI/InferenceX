@@ -76,6 +76,9 @@ class PatchShape(unittest.TestCase):
         header, kernel = self.root / "launch.cuh", self.root / "internode_ll.cu"
         uses = "template <int kNumMaxTopk, int N> void check();\nreturn kNumMaxTopK == 16;\n"
         for mention in (
+            "template <int kNumMaxTopK> void check_one();\n",
+            "template <const int kNumMaxTopK, int N> void check_two();\n",
+            "constexpr int kTile = 1'024; // don't change kNumMaxTopK = 11\n",
             "// kNumMaxTopK = 11\n",
             "/* kNumMaxTopK = 11 */\n",
             "/*\nconstexpr int kNumMaxTopK = 11;\n*/\n",
@@ -111,6 +114,8 @@ class PatchShape(unittest.TestCase):
                        CAPS + "constexpr int kNumMaxTopk(11);\n",
                        CAPS + "constexpr int kNumMaxTopK;\n",
                        CAPS + "int kNumMaxTopK;\n",
+                       CAPS + "constexpr int a = 1, kNumMaxTopK = 11;\n",
+                       CAPS + "constexpr int kTile = 1'024, kNumMaxTopK = 11, kSize = 2'048;\n",
                        CAPS + "constexpr int kNumMaxTOPK = 11;\n"):
             with self.subTest(source=source):
                 header.write_text(DEEPEP)

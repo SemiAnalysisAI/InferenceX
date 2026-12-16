@@ -594,6 +594,7 @@ class Sweep:
         """Pass 3: the inputs were never written, and the full oracle still passes."""
         point.input_unchanged = point.pre_input_unchanged and point.inputs_unchanged(self.torch)
         point.oracle_post = self._oracle(point)
+        point.input_unchanged &= point.inputs_unchanged(self.torch)
         assert point.oracle_chain is not None, "chained oracle missing despite a validated budget"
         point.chain_ok = bool(point.oracle_chain["passed"])
         point.graph_ok = point.graph_output_rewritten and (point.graph_output_ok or not self.graph)

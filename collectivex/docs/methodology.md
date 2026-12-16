@@ -349,19 +349,21 @@ weight in combine), and `logical_copies` says which applies. Bandwidth is never 
 
 ## Correctness
 
-The harness snapshots each rank's activations, expert IDs and gates before warm-up and checks
-that they stay unchanged. A separate untimed oracle runs before timing, after the last chain
-trial at each point and after timing. It checks local IDs and gates against the rank's slice
-of global routing. It also verifies receive counts, source identities, multiplicity, metadata,
-payloads and combined values.
+The harness snapshots each rank's activations, expert IDs and gates before warm-up. An untimed
+oracle runs before timing, after the last chain trial at each point and after timing. The harness
+checks the inputs against the snapshot immediately before and after both the first and final
+oracle calls. The oracle checks local IDs and gates against the rank's slice of global routing.
+It also verifies receive counts, source identities, multiplicity, metadata, payloads and combined
+values.
 
 Only the oracle applies an expert-specific transform. In the last quarter of the columns,
-each expert contributes 3/128 of its gate to every marker plus its full gate to its own marker.
-The gates sum to one, so an unselected marker has an expected value of 3/128 before rounding.
-That puts it above the 0.02 floor. Zeroing one rank's contribution there produces a relative
-error equal to that rank's share of the gates before rounding. The first 32 columns carry the
-source ID as signs at full gate weight, so a copy from another token changes at least one sign
-in that contribution.
+each expert contributes 1/32 of its gate to every marker and subtracts its full gate from its
+own marker. The sign of the entire pattern alternates every 128 columns so copying an adjacent
+block changes even the markers for unselected experts. With gates summing to one, an unselected
+marker has magnitude 1/32 before rounding, above the 0.02 floor. Zeroing one rank's contribution
+there produces a relative error equal to that rank's share of the gates before rounding.
+The first 32 columns carry the source ID as signs at full gate weight, so a copy from another
+token changes at least one sign in that contribution.
 
 Each fresh-entry graph gets an extra replay after timing. Its combined output is filled with
 NaNs first and must come back finite. A separate untimed single-pair graph includes staging.
@@ -388,11 +390,11 @@ before the scale-out sum. `rank-fp32` (deepep-v2 normal, deepep-v26, nccl-ep low
 rank-major) sums one BF16 row per destination rank in FP32. For token-expert receives the
 source applies the gate to each expert's BF16 row and accumulates in FP32.
 Every element must satisfy `abs(actual - expected) / max(abs(expected), 0.02) < 8 * 2^-8`.
-For a selected expert with gate `g`, the marker denominator is `g + 3/128` before rounding.
-The 3.125% tolerance applies to that sum. A small gate swap or the loss of only another
-rank's baseline in that column can leave every element within tolerance. Under FP8 the payload
-check compares the reconstructed BF16 values exactly. A block-scale change that leaves those
-values unchanged is invisible.
+For a selected expert with gate `g`, the marker denominator is `max(abs(g - 1/32), 0.02)`
+before rounding. Subtraction makes gate swaps easier to detect. A small swap or the loss of
+only another rank's baseline in that column can leave every element within tolerance. Under
+FP8 the payload check compares the reconstructed BF16 values exactly. A block-scale change
+that leaves those values unchanged is invisible.
 
 ## Result Document
 

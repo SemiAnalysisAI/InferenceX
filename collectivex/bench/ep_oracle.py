@@ -6,8 +6,8 @@ from types import SimpleNamespace
 
 COMBINE_REL_TOL = 8 * 2.0 ** -8
 COMBINE_MAG_FLOOR = 2e-2
-# Smallest baseline above the floor that keeps 1 + baseline exact in BF16 for unit messages.
-MARKER_BASELINE = 3 / 128
+# A power of two above the floor and below the lightest gate keeps unit rank sums BF16-exact.
+MARKER_BASELINE = 1 / 32
 
 # Combine semantics is a BACKEND fact: DeepEP's legacy-Buffer decode combine applies the gate
 # inside the kernel, MoRI's decode kernels keep the plain rank sum. Normal mode is frozen to the
@@ -57,12 +57,15 @@ def _expert_coefficients(torch, expert):
 
 
 def _markers(torch, expert, coefficient, ncols):
-    """Each expert contributes a baseline everywhere and its own coefficient in one column."""
+    """Subtract each gate from its marker's baseline to amplify relative gate errors."""
     count = max(1, ncols // 4)
     coefficient = coefficient.to(torch.float32)
     baseline = coefficient.sum(dim=1, keepdim=True) * MARKER_BASELINE
     values = baseline.expand(-1, count).clone()
-    values.scatter_add_(1, expert.clamp(min=0).to(torch.int64) % count, coefficient)
+    values.scatter_add_(1, expert.clamp(min=0).to(torch.int64) % count, -coefficient)
+    # Opposite signs expose adjacent block copies even where neither block has a local expert.
+    for start in range(128, count, 256):
+        values[:, start:start + 128].neg_()
     return ncols - count, values
 
 

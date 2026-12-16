@@ -14,6 +14,7 @@ TOPK = 16
 NON_CODE = re.compile(
     r'//(?:\\\n|[^\n])*|/\*.*?\*/'
     r'|R"([^\s()\\]{0,16})\(.*?\)\1"'
+    r"|(?P<number>\b\d[\w']*)"
     r'|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\\n])*\'',
     re.S,
 )
@@ -44,12 +45,12 @@ def patch_launch(path: Path) -> str:
 
 def patch_caps(path: Path) -> str:
     src = path.read_text()
-    # Preserve offsets so only the live numeric literals change in the original source.
-    code = NON_CODE.sub(lambda match: re.sub(r"[^\n]", " ", match.group()), src)
+    # Consume digit separators with their numbers before matching character literals.
+    code = NON_CODE.sub(lambda m: m["number"] or re.sub(r"[^\n]", " ", m[0]), src)
     # The kernel also uses the cap name as an integer template parameter.
     candidates = re.findall(
-        r"\b(?:constexpr|const)\s+\w+\s+kNumMaxTopK\b"
-        r"|\b(?:int|auto)\s+kNumMaxTopK\b(?!\s*[,>])"
+        r"\bconstexpr\s+\w+\s+kNumMaxTopK\b"
+        r"|\b(?:const\s+\w+|int|auto)\s+kNumMaxTopK\b(?!\s*[,>])"
         r"|\bkNumMaxTopK\b(?=\s*(?:=(?!=)|[({]))",
         code, re.I,
     )
