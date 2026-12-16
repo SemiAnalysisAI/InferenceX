@@ -14680,7 +14680,9 @@
 
 - config-keys:
     - minimaxm31flash-fp4-gb200-dynamo-sglang-agentic-dspark-agg-n1121
+    - minimaxm31flash-fp4-gb200-dynamo-sglang-agentic-dspark-disagg-dep8-linker
   scenario-type: [agentic-coding]
   description:
     - "Add MiniMax-M3.1-Flash NVFP4 GB200 Dynamo SGLang aggregated TP4 AgentX points at concurrency 1, 8 and 15 on a new key with a staging image; the Dynamo frontend runs the reasoning and tool-call parsers. Published keys are unchanged and not rerun."
+    - "Add GB200 disaggregated AgentX points with one DEP8 prefill worker and DEP16 decode at c320 and c400 or DEP32 at c460, and two DEP8 prefill workers with DEP16 at c640 and c800 or DEP32 at c940. Use owned Mooncake Linker loads, decode allocation at prefill completion and late rank binding. Decode and multi-worker prefill lend spare HBM automatically."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5294
