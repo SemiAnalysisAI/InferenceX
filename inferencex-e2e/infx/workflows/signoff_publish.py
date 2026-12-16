@@ -8,10 +8,10 @@ from pathlib import Path
 from typing import Any
 
 from infx import github
+from infx.bot_identity import is_bot
 
 from . import actions
 
-VERIFIER_AUTHORS = {"github-actions[bot]", "Klaud-Cold"}
 SIGNOFF_KEY = re.compile(r"(?:issuecomment-|pullrequestreview-|discussion_r)[1-9][0-9]*")
 SUCCESS_HEADER = "## ✅✅✅ **Verdict: PASS** ✅✅✅"
 REJECT = "## ❌❌❌ **REJECTED** ❌❌❌"
@@ -111,7 +111,8 @@ def _is_verdict_for(comment: dict[str, Any], signoff_key: str) -> bool:
     """Return True if comment is a verifier bot's verdict for signoff_key."""
     author = comment.get("user") or {}
     body = comment.get("body") or ""
-    return author.get("login") in VERIFIER_AUTHORS and body.startswith(f"{marker(signoff_key)}\n")
+    is_verifier = is_bot(author) or author.get("login") == "github-actions[bot]"
+    return is_verifier and body.startswith(f"{marker(signoff_key)}\n")
 
 
 def verdict_body(verdict: str, head_sha: str, signoff_key: str) -> tuple[str, str]:

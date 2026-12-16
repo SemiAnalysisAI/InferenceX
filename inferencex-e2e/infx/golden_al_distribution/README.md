@@ -38,14 +38,14 @@ TokenSpeed MTP, DFLASH and DSPARK recipes use the same automatic selection from
 count plus one and `speculative-eagle-topk: 1`. A DSPARK recipe drafts
 `probabilistic` with `enable-speculative-sampling: true` and `greedy` without
 it, and its verifier is `speculative-rejection-sample-method` when set. The
-connector sets `synthetic-acceptance-length` and the required
-`sampling-backend: greedy` for AgentX throughput and removes
-`enable-speculative-sampling` and `speculative-rejection-sample-method`: the
-greedy sampler rejects sampled verification, and the synthetic length conflicts
-with block verification. Eval-only and fixed-sequence runs remove that length
-and verify for real: MTP with `sampling-backend: flashinfer`, DFLASH with
-`sampling-backend: triton` and `enable-speculative-sampling: true`, DSPARK with
-the recipe's own, platform-specific verification settings. TokenSpeed's
+connector preserves `sampling-backend: flashinfer` with explicit
+`enable-speculative-sampling: true`: AgentX throughput selects synthetic rejection
+and the golden AL on the generation role, while a P/D prefill role keeps its own
+sampling and receives no forced AL. Eval-only runs remove the forced length and
+restore block verification. Other sampling backends retain greedy synthetic
+throughput. Real MTP runs use FlashInfer unless the recipe selects a real sampler;
+DFLASH uses Triton with sampled verification, and DSPARK keeps the recipe's
+platform-specific verification settings. TokenSpeed's
 connector accepts explicit MTP, DFLASH and DSPARK flags; other speculative
 algorithms and the JSON `speculative-config` shorthand are rejected.
 
