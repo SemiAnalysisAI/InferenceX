@@ -583,3 +583,33 @@ def test_precision_and_kv_cache_dtypes_are_read_per_engine() -> None:
 def test_snapshot_arguments_keep_the_tilert_model_profile() -> None:
     role = _role(model="dsv41", **{"with-mtp": True, "num-mtp": 5, "model-weights-dir": "/w"})
     assert spec_arguments(role) == {"model": "dsv41", "with-mtp": True, "num-mtp": 5}
+
+
+def test_sglang_dflash2_selector_and_draft_window_truncation_are_audited() -> None:
+    dflash2 = _role(
+        **{
+            "speculative-algorithm": "DFLASH",
+            "speculative-draft-model-path": "RadixArk/Muse-Spark-Open-DFlash2",
+            "speculative-num-draft-tokens": 8,
+            "kv-cache-dtype": "fp8_e4m3",
+            "speculative-draft-window-size": 2048,
+        }
+    )
+    run = run_collection("musespark", dflash2, "sglang")
+    assert run.draft_sample == Fact("probabilistic", "documented")
+    assert run.draft_window_size == Fact(2048, "explicit")
+    findings = audit("musespark", dflash2, "sglang")["findings"]
+    assert findings == [["mismatch", "draft_window_size", "2048 (explicit)", "full (documented)"]]
+
+    with_sink = _role(
+        **{
+            "speculative-algorithm": "DFLASH",
+            "speculative-draft-model-path": "RadixArk/Plain-DFlash",
+            "speculative-num-draft-tokens": 8,
+            "speculative-draft-window-size": 1024,
+            "speculative-draft-sink-size": 4,
+        }
+    )
+    plain = run_collection("musespark", with_sink, "sglang")
+    assert plain.draft_sample == Fact(None, "default")
+    assert plain.draft_window_size == Fact("1024+sink4", "explicit")

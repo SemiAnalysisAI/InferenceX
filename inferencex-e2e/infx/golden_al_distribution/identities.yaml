@@ -133,7 +133,7 @@ kimi-k3.1-pro__dflash__kimi-k3.1-dflash2-preview__default-block:
   collection:
     engine: sglang
     draft: RadixArk/Kimi-K3.1-Dflash2-Preview
-    draft_sample: {value: null, source: default}
+    draft_sample: {value: probabilistic, source: documented}
     verify: {value: block, source: explicit}
     adaptive: {value: false, source: documented}
     topology: {value: chain, source: documented}
@@ -146,7 +146,7 @@ kimi-k3.1-pro__dflash__kimi-k3.1-dflash2-preview-v2__default-block:
   collection:
     engine: sglang
     draft: RadixArk/Kimi-K3.1-Dflash2-Preview-v2
-    draft_sample: {value: null, source: default}
+    draft_sample: {value: probabilistic, source: documented}
     verify: {value: block, source: explicit}
     adaptive: {value: false, source: documented}
     topology: {value: chain, source: documented}
@@ -237,7 +237,7 @@ muse-spark-open-816b-a42b-nvfp4__dflash__muse-spark-open-dflash2__default-defaul
   collection:
     engine: sglang
     draft: RadixArk/Muse-Spark-Open-DFlash2
-    draft_sample: {value: null, source: default}
+    draft_sample: {value: probabilistic, source: documented}
     verify: {value: standard, source: documented}
     adaptive: {value: false, source: documented}
     topology: {value: chain, source: documented}
