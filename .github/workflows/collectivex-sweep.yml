@@ -106,6 +106,8 @@ jobs:
     timeout-minutes: 350
     strategy:
       fail-fast: false
+      # TEMPORARY (never merge): two-node AMD shards share one fabric and must run one at a time.
+      max-parallel: ${{ inputs.ep_sizes == '16' && 1 || 16 }}
       matrix: ${{ fromJSON(needs.setup.outputs.matrix) }}
     runs-on: >- # zizmor: ignore[self-hosted-runner] GPU Slurm runners by design; this job runs only on workflow_dispatch
       ${{ fromJSON(format('["self-hosted",{0}{1}{2}]',
@@ -139,8 +141,9 @@ jobs:
           if [ -n "$stage" ] && [ ! -e "$default_config" ]; then
             mkdir -p "$stage"
             export COLLECTIVEX_OPERATOR_CONFIG="$RUNNER_TEMP/collectivex-operator.json"
+            # TEMPORARY (never merge): mi325x compute nodes have no writable registry squash_dir.
             jq -n --arg sku "$CX_SHARD_SKU" --arg stage "$stage" \
-              '{runners: {($sku): {stage_dir: $stage}}}' > "$COLLECTIVEX_OPERATOR_CONFIG"
+              '{runners: {($sku): ({stage_dir: $stage} + (if $sku == "mi325x" then {squash_dir: ($stage + "-squash")} else {} end))}}' > "$COLLECTIVEX_OPERATOR_CONFIG"
           fi
           args=(--suite "$CX_SUITES" --backend "$CX_BACKEND" --swap-profile "$CX_SWAP_PROFILE")
           [ -z "$CX_EP_SIZES" ] || args+=(--ep "$CX_EP_SIZES")
