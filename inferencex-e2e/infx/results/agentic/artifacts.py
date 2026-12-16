@@ -5,10 +5,46 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Collection, Iterator, Mapping
+from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
+
+from infx.results.redact import _replace, redact_text
 
 _AFTER_ID_KEY = re.compile(r'[ \t\r\n]*(:[ \t\r\n]*(?:"([^"]*)")?)?')
+_METRIC_HOST = re.compile(rb"(?<![\w.])(?:\d{1,3}(?:\.\d{1,3}){3}|\[[\da-fA-F:]+\])(?=:\d+\b)")
+
+
+def alias_metric_hosts(artifact_dir: Path, roles: Mapping[str, str]) -> dict[str, str]:
+    """Share point-local aliases across role hints and scrapes before upload redaction."""
+    aliases: dict[bytes, bytes] = {}
+
+    def alias(match: re.Match[bytes]) -> bytes:
+        host = match[0]
+        if host not in aliases:
+            address = host.decode("ascii")
+            aliases[host] = host
+            if redact_text(address) != address:
+                aliases[host] = f"worker-{len(aliases)}.invalid".encode()
+        return aliases[host]
+
+    def rewrite(source: IO[bytes], sink: IO[bytes]) -> bool:
+        for line in source:
+            sink.write(_METRIC_HOST.sub(alias, line))
+        return True
+
+    hints = {
+        _METRIC_HOST.sub(alias, key.encode()).decode(): role for key, role in sorted(roles.items())
+    }
+    for suffix in ("csv", "json", "jsonl"):
+        path = artifact_dir / f"server_metrics_export.{suffix}"
+        if not path.is_file():
+            continue
+        with path.open("rb") as source:
+            if any(_METRIC_HOST.sub(alias, line) != line for line in source):
+                source.seek(0)
+                _replace(path, partial(rewrite, source), frozenset())
+    return hints
 
 
 def find_artifact_dir(base: Path, filename: str) -> Path:

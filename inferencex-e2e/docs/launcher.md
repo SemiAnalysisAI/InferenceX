@@ -167,17 +167,21 @@ artifacts. Match all three uploads by `RESULT_FILENAME` within the same run atte
 
 Version 1 rows carry `server_metrics_metadata.version = 1` and a possibly empty
 `server_metrics_metadata.endpoint_roles` map from `host:port` to `prefill`, `decode`
-or `router`. Use it for series without role labels. A redacted address cannot
-identify a worker uniquely. The producer omits `server_metrics`, `kv_cache_pool_tokens`
+or `router`. Use it for series without role labels. Within each point, public worker
+IPs get the same opaque host aliases in the role map and server metric exports.
+Ports are preserved so workers sharing a host or port remain distinct.
+The producer omits `server_metrics`, `kv_cache_pool_tokens`
 and server parser warnings. For client counts use `num_requests_successful`,
 `request_metrics.tokens.input.total` and `request_metrics.tokens.output_actual.total`.
 These exclude warmup and failed requests.
 
-The power audit uses per-request cached token counts when available. Without those
-counts, version 1 rows weight each request by input plus output tokens
-(`active_token_weight_source = total_tokens`). Older aggregates can supply a trusted
-server cache share (`uniform_share`). The weighting affects the median and P90 joules
-per query, not the measured GPU energy or request count.
+Disaggregated prefill/decode (P/D) runs always weight each request by input plus
+output tokens (`active_token_weight_source = total_tokens`). Decode workers can
+report KV received from prefill as cached, so the power audit ignores their cached
+counts. Aggregated runs use per-request cached counts when available. Without them,
+version 1 rows use `total_tokens` and older aggregates can supply a trusted server
+cache share (`uniform_share`). The weighting affects the median and P90 joules per
+query. Measured GPU energy and request count stay the same.
 
 ## Where things live
 

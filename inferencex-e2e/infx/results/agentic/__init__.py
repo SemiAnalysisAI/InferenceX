@@ -24,7 +24,8 @@ def _endpoint_roles(env: Mapping[str, str], *, has_router: bool) -> dict[str, st
     host, port = env.get("SRT_FRONTEND_HOST"), env.get("SRT_FRONTEND_PORT")
     if has_router and host and port:
         frontend = f"{host}:{port}"
-        if frontend not in env.get("SRT_AGG_ENDPOINTS", "").split(","):
+        aggregate = env.get("SRT_AGG_ENDPOINTS", "").split(",")
+        if frontend not in (endpoint.strip() for endpoint in aggregate):
             roles.setdefault(frontend, "router")
     return roles
 

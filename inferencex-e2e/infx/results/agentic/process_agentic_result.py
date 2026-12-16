@@ -13,6 +13,7 @@ from infx.results.agentic.request_metrics import replayed_trace_ids
 from infx.results.metadata import run_attempt
 
 from .artifacts import (
+    alias_metric_hosts,
     find_artifact_dir,
     iter_trace_blobs,
     load_aggregate,
@@ -61,6 +62,9 @@ def main() -> int:
             traces=iter_trace_blobs(aggregate, os.environ, replayed_trace_ids(records)),
         )
     )
+
+    metadata = agg["server_metrics_metadata"]
+    metadata["endpoint_roles"] = alias_metric_hosts(artifact_dir, metadata["endpoint_roles"])
 
     if (attempt := run_attempt(os.environ)) is not None:
         agg["run_attempt"] = attempt

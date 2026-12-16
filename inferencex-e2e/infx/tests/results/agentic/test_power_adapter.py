@@ -40,7 +40,7 @@ def test_single_node_collector_finalizes_native_agentx_power(
     from infx.launch.lifecycle import Lifecycle
 
     pkg = build_package(tmp_path, bench_extra={
-        "input_lens": [2048] * 6 + [4096, 16384], "output_lens": [256] * 6 + [512, 2048],
+        "input_lens": [2560] * 6 + [4096, 13312], "output_lens": [512] * 8,
     })
     result_dir = pkg.logs_root / "agentic"
     result_dir.mkdir()
@@ -103,8 +103,8 @@ def test_single_node_collector_finalizes_native_agentx_power(
         assert aggregate["power_audit"]["producer_sha"] == PRODUCER_SHA
         assert aggregate["power_invalid_reasons"] == []
         assert aggregate["active_token_weight_source"] == ("uniform_share" if legacy else "total_tokens")
-        assert aggregate["active_token_joules_per_query_p50"] == 5250
-        assert aggregate["active_token_joules_per_query_p90"] == 19950
+        assert aggregate["active_token_joules_per_query_p50"] == (7350 if legacy else 7000)
+        assert aggregate["active_token_joules_per_query_p90"] == (16170 if legacy else 16800)
     else:
         assert "avg_power_w" not in aggregate
         assert "total_gpu_energy_j" not in aggregate

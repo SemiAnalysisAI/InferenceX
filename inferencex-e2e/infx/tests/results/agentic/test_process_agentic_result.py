@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 import json
 import os
 import subprocess
@@ -13,6 +14,7 @@ from types import MappingProxyType
 import pytest
 from hypothesis import given, strategies as st
 
+from infx.results import redact
 from infx.results.agentic.artifacts import _error_category, iter_trace_blobs
 from infx.results.agentic.common import stats_for
 from infx.results.agentic.request_metrics import (
@@ -954,6 +956,54 @@ def test_processor_leaves_raw_exports_and_worker_logs_for_ingest(tmp_path: Path)
     for path, contents in files.items():
         assert path.read_bytes() == contents
 
+
+def test_public_workers_sharing_a_port_stay_distinct_after_redaction(tmp_path: Path) -> None:
+    result_dir = _write_fixture(tmp_path)
+    artifact = result_dir / "aiperf_artifacts"
+    output = tmp_path / "out"
+    workers = ["203.0.113.1:6100", "203.0.113.2:6100", "203.0.113.3:6100"]
+    metric = "sglang:generation_tokens_total"
+    scrape = artifact / "server_metrics_export.csv"
+    scrape.write_text(
+        "Endpoint,Type,Metric,total,tp_rank\n"
+        f"{workers[0]},counter,{metric},20,0\n"
+        f"{workers[1]},counter,{metric},30,0\n"
+        f"{workers[0]},counter,{metric},20,1\n"
+        f"{workers[2]},counter,{metric},40,0\n"
+    )
+    export = artifact / "server_metrics_export.json"
+    series = [{"endpoint_url": f"http://{worker}/metrics"} for worker in reversed(workers)]
+    export.write_text(json.dumps({"metrics": {metric: {"series": series}}}))
+    _run_processor(result_dir, output, {"SRT_DECODE_ENDPOINTS": ",".join(workers[:2])})
+
+    assert redact.main([str(output), str(artifact)]) == 0
+    aggregate = json.loads((output / "agg_test.json").read_text())
+    with scrape.open() as stream:
+        endpoints = [row["Endpoint"] for row in csv.DictReader(stream)]
+    first, second, repeated, third = endpoints
+    assert first == repeated
+    assert len(set(endpoints)) == 3
+    for endpoint in endpoints:
+        assert endpoint.endswith(":6100")
+        assert "203.0.113." not in endpoint
+        assert redact.REDACTED not in endpoint
+    assert aggregate["server_metrics_metadata"]["endpoint_roles"] == {
+        first: "decode", second: "decode",
+    }
+    series = json.loads(export.read_text())["metrics"][metric]["series"]
+    assert [row["endpoint_url"] for row in series] == [
+        f"http://{ep}/metrics" for ep in (third, second, first)
+    ]
+
+
+def test_aggregate_frontend_with_whitespace_is_not_a_router(tmp_path: Path) -> None:
+    agg = _run_processor(_write_fixture(tmp_path), tmp_path / "out", {
+        "SRT_AGG_ENDPOINTS": "worker1:6100, worker2:6100 ",
+        "SRT_FRONTEND_HOST": "worker2", "SRT_FRONTEND_PORT": "6100",
+        "AIPERF_SERVER_METRICS_URLS": "http://worker1:6100/metrics,http://worker2:6100/metrics",
+        "ROUTER_METADATA": json.dumps({"name": "vllm-router", "version": "0.1.14"}),
+    })
+    assert agg["server_metrics_metadata"]["endpoint_roles"] == {}
 
 
 def test_processor_excludes_warmup_phase_records(tmp_path: Path):
