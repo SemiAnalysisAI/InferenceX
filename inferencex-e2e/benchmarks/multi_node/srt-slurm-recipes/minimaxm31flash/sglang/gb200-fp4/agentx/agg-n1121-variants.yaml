@@ -61,7 +61,6 @@ base:
         DYN_BACKEND_ADMISSION_ENGINE_REQUEST_LIMIT: "10000"
         DYN_BACKEND_ADMISSION_ENGINE_REQUEST_WAITING_LIMIT: "10000"
         DYN_BACKEND_ADMISSION_REQUEST_QUEUE_LIMIT: "10000"
-        SGLANG_PLUGINS: nvidia_megakernel
         SGLANG_RUST_BUILD_MODE: never
         SGLANG_DSPARK_FUSED_KV_WRITE_FP8: "1"
         SGLANG_DSPARK_TOP_P_ONE_CALL: "1"
@@ -90,7 +89,6 @@ base:
         speculative-num-draft-tokens: 8
         disable-attn-tp-gather: true
         enable-torch-symm-mem: true
-        enable-nvidia-megakernel: true
         fp8-gemm-backend: flashinfer_cutedsl
         stream-interval: 20
         max-running-requests: 2
