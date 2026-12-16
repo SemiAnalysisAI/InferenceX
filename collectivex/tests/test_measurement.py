@@ -113,7 +113,7 @@ class LowLatencyOracleEndToEnd(unittest.TestCase):
                 point, _ = sweep._prepare(inputs, 2)
                 self.assertEqual(point.pre_input_unchanged, field is None)
                 self.assertEqual(point.oracle_pre["passed"], field is None)
-                if field == "topk_weights":
+                if field in ("topk_weights", "x"):
                     self.assertFalse(point.oracle_pre["checks"]["combine_values"])
 
     def test_canonical_rank_slice_checks_even_a_numerically_invisible_change(self):
@@ -142,15 +142,81 @@ class LowLatencyOracleEndToEnd(unittest.TestCase):
 
 @unittest.skipUnless(_torch is not None, "combine oracle requires torch")
 class CombineCopies(unittest.TestCase):
+    models = ep_oracle.RankFP32(), ep_oracle.DomainFP32(), ep_oracle.WeightedKernelSum()
+
+    @staticmethod
+    def _loopback(model, fp8, idx, gates, per_rank, hidden, rank, tokens):
+        import routing
+
+        torch = _torch
+        quantize, dequantize = ep_backend.blockwise_fp8_codec(torch.float8_e4m3fn, 448.0)
+
+        def payload(rows):
+            return dequantize(*quantize(rows)) if fp8 else rows
+
+        x = routing.rank_activations(tokens, hidden, 67, rank, "cpu")
+        ids, weights = routing.rank_slice(idx, gates, rank, tokens)
+        p = types.SimpleNamespace(x=x, oracle_x=payload(x), topk_idx=ids, topk_weights=weights)
+        weighted = isinstance(model, ep_oracle.WeightedKernelSum)
+        local = idx // per_rank == rank
+        sources = (local if weighted else local.any(dim=1)).nonzero(as_tuple=True)[0]
+        view = types.SimpleNamespace(
+            payload=payload(routing.activations_for_source_ids(sources, hidden, 67)),
+            expert_ids=idx[local] if weighted else idx.masked_fill(~local, -1)[sources],
+            weights=gates.masked_fill(~local, 0)[sources],
+            local_expert_counts=torch.bincount(idx[local] % per_rank, minlength=per_rank),
+        )
+        backend = types.SimpleNamespace(
+            receive_layout="token-expert" if weighted else "token-rank", combine_model=model,
+            dispatch=lambda p: view, inspect_dispatch=lambda p, h: h, semantic_payload=payload,
+        )
+        return p, view, backend
+
+    def test_gate_swaps_at_ep8(self):
+        import routing
+
+        torch = _torch
+        for trace, experts, topk, hidden, token, a, b in (
+            ("speedbench-coding", 896, 16, 3584, 157, 169, 539),
+            ("uniform", 384, 6, 7168, 214, 307, 2),
+        ):
+            idx, gates = routing.build_global_routing(8 * 32, experts, topk, trace, 67, "decode")
+            rank, row = divmod(token, 32)
+            per_rank = experts // 8
+            choices = idx[token].tolist()
+            i, j = choices.index(a), choices.index(b)
+            low, high = sorted(gates[token, [i, j]].tolist())
+            for model in self.models:
+                for fp8 in (False, True):
+                    with self.subTest(trace=trace, model=type(model).__name__, fp8=fp8), \
+                            mock.patch.object(torch.cuda, "synchronize"):
+                        p, _, backend = self._loopback(
+                            model, fp8, idx, gates, per_rank, hidden, rank, 32)
+                        # Only the combine uses the exchanged gates. Dispatch metadata stays intact.
+                        swapped = p.topk_weights.clone()
+                        swapped[row, [i, j]] = p.topk_weights[row, [j, i]]
+                        faulty = types.SimpleNamespace(x=p.oracle_x, topk_idx=p.topk_idx,
+                                                       topk_weights=swapped)
+                        backend.combine_transformed = mock.Mock(
+                            return_value=model.expected(torch, faulty, per_rank, 8).bfloat16())
+                        report = ep_oracle.run_expert_oracle(
+                            torch, routing, backend, p, idx, gates, rank, per_rank, 8, 67)
+                        self.assertEqual([k for k, ok in report["checks"].items() if not ok],
+                                         ["combine_values"], report)
+                        # A baseline smaller than the lighter gate retains at least half the signal.
+                        self.assertGreater(report["max_elementwise_relative_error"],
+                                           (high - low) / (2 * low))
+
     def test_copy_faults_at_both_workload_shapes(self):
-        models = ep_oracle.RankFP32(), ep_oracle.DomainFP32(), ep_oracle.WeightedKernelSum()
         for shape in ((896, 16, 3584), (384, 6, 7168)):
-            for model in models:
+            for model in self.models:
                 for fp8 in (False, True):
                     with self.subTest(shape=shape, model=type(model).__name__, fp8=fp8):
                         self._check_copies(*shape, model, fp8)
+                        if isinstance(model, ep_oracle.RankSum):
+                            self._check_copies(*shape, model, fp8, unit_gates=True)
 
-    def _check_copies(self, experts, topk, hidden, model, fp8):
+    def _check_copies(self, experts, topk, hidden, model, fp8, unit_gates=False):
         """EP16, one token per source and one expert per destination. Fault the lightest copy."""
         import routing
 
@@ -159,21 +225,10 @@ class CombineCopies(unittest.TestCase):
         idx = (torch.arange(topk) * per_rank).repeat(16, 1)
         _, gates = routing.build_global_routing(1, experts, topk, "uniform", 67)
         gates = gates.sort().values.repeat(16, 1)
-        x = routing.rank_activations(16, hidden, 67, 0, "cpu")
+        if unit_gates:
+            gates.fill_(1)
         weighted = isinstance(model, ep_oracle.WeightedKernelSum)
-        quantize, dequantize = ep_backend.blockwise_fp8_codec(torch.float8_e4m3fn, 448.0)
-
-        def payload(rows):
-            return dequantize(*quantize(rows)) if fp8 else rows
-
-        p = types.SimpleNamespace(x=x[:1], oracle_x=payload(x[:1]),
-                                  topk_idx=idx[:1], topk_weights=gates[:1])
-        local = idx < per_rank
-        view = types.SimpleNamespace(
-            payload=payload(x), local_expert_counts=torch.bincount(idx[local], minlength=per_rank),
-            expert_ids=idx[local] if weighted else idx.masked_fill(~local, -1),
-            weights=gates.masked_fill(~local, 0),
-        )
+        p, view, backend = self._loopback(model, fp8, idx, gates, per_rank, hidden, 0, 1)
         remote = model.transform(torch, view.payload[:1].expand(topk - 1, -1),
                                  idx[:1, 1:].T, gates[:1, 1:].T)
 
@@ -198,13 +253,10 @@ class CombineCopies(unittest.TestCase):
                 rows = torch.stack([part.sum(0).bfloat16().float() for part in rows.split(8)])
             return rows.sum(0, keepdim=True).bfloat16()
 
-        backend = types.SimpleNamespace(
-            receive_layout="token-expert" if weighted else "token-rank", combine_model=model,
-            dispatch=lambda p: view, inspect_dispatch=lambda p, h: h, semantic_payload=payload,
-            combine_transformed=combine,
-        )
+        backend.combine_transformed = combine
         for fault in (None, "dropped", "doubled", "substituted", "wrong source", "zeroed columns"):
-            with self.subTest(fault=fault), mock.patch.object(torch.cuda, "synchronize"):
+            with self.subTest(fault=fault, unit_gates=unit_gates), \
+                    mock.patch.object(torch.cuda, "synchronize"):
                 report = ep_oracle.run_expert_oracle(
                     torch, routing, backend, p, idx, gates, 0, per_rank, 8, 67)
                 self.assertEqual(report["passed"], fault is None)

@@ -11,6 +11,12 @@ from pathlib import Path
 
 HIDDEN = 3584
 TOPK = 16
+NON_CODE = re.compile(
+    r'//(?:\\\n|[^\n])*|/\*.*?\*/'
+    r'|R"([^\s()\\]{0,16})\(.*?\)\1"'
+    r'|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\\n])*\'',
+    re.S,
+)
 
 
 def arm(size: int) -> re.Pattern[str]:
@@ -38,14 +44,24 @@ def patch_launch(path: Path) -> str:
 
 def patch_caps(path: Path) -> str:
     src = path.read_text()
-    cap = re.compile(r"^([ \t]*constexpr int kNumMaxTop[Kk] = )(\d+);", re.M)
-    values = [int(value) for _, value in cap.findall(src)]
-    assignments = re.findall(r"\bkNumMaxTopK\s*=(?!=)", src, re.I)
-    if len(assignments) != len(values):
-        raise SystemExit(f"{path}: unrecognized declaration among {len(assignments)} top-k caps")
+    # Preserve offsets so only the live numeric literals change in the original source.
+    code = NON_CODE.sub(lambda match: re.sub(r"[^\n]", " ", match.group()), src)
+    # The kernel also uses the cap name as an integer template parameter.
+    candidates = re.findall(
+        r"\b(?:constexpr|const)\s+\w+\s+kNumMaxTopK\b"
+        r"|\b(?:int|auto)\s+kNumMaxTopK\b(?!\s*[,>])"
+        r"|\bkNumMaxTopK\b(?=\s*(?:=(?!=)|[({]))",
+        code, re.I,
+    )
+    caps = list(re.finditer(r"^[ \t]*constexpr int kNumMaxTop[Kk] = (\d+);", code, re.M))
+    if len(candidates) != len(caps):
+        raise SystemExit(f"{path}: unrecognized declaration among {len(candidates)} top-k caps")
+    values = [int(cap.group(1)) for cap in caps]
     if values not in ([11, 11], [TOPK, TOPK]):
         raise SystemExit(f"{path}: expected two matching top-k caps of 11 or {TOPK}, found {values}")
-    return cap.sub(rf"\g<1>{TOPK};", src)
+    for cap in reversed(caps):
+        src = src[:cap.start(1)] + str(TOPK) + src[cap.end(1):]
+    return src
 
 
 if __name__ == "__main__":

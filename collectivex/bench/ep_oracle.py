@@ -6,8 +6,8 @@ from types import SimpleNamespace
 
 COMBINE_REL_TOL = 8 * 2.0 ** -8
 COMBINE_MAG_FLOOR = 2e-2
-# Even in another expert's column, the lightest top-16 baseline exceeds 4% before rounding.
-MARKER_BASELINE = 0.5
+# Smallest baseline above the floor that keeps 1 + baseline exact in BF16 for unit messages.
+MARKER_BASELINE = 3 / 128
 
 # Combine semantics is a BACKEND fact: DeepEP's legacy-Buffer decode combine applies the gate
 # inside the kernel, MoRI's decode kernels keep the plain rank sum. Normal mode is frozen to the
