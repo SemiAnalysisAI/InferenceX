@@ -630,3 +630,22 @@ def test_standard_and_greedy_committed_curves_match_matching_runs() -> None:
     )
     assert minimax_greedy["curve"] == "minimax-m3.1-flash__dspark__native__greedy-default"
     assert not [f for f in minimax_greedy["findings"] if f[1] in ("draft_sample", "verify")]
+
+    musespark_block = audit(
+        "musespark",
+        _role(
+            **{
+                "speculative-algorithm": "DFLASH",
+                "speculative-draft-model-path": "RadixArk/Muse-Spark-Open-DFlash2",
+                "speculative-num-draft-tokens": 8,
+                "speculative-use-block-verification": True,
+                "kv-cache-dtype": "fp8_e4m3",
+            }
+        ),
+        "sglang",
+    )
+    assert (
+        musespark_block["curve"]
+        == "muse-spark-open-816b-a42b-nvfp4__dflash__muse-spark-open-dflash2__default-block"
+    )
+    assert not [f for f in musespark_block["findings"] if f[1] == "verify"]

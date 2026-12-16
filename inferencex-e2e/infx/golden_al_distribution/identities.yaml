@@ -284,6 +284,19 @@ muse-spark-open-816b-a42b-nvfp4__dflash__muse-spark-open-dflash2__default-defaul
     draft_kv_cache_dtype: {value: null, source: default}
     kv_cache_dtype: {value: fp8, source: explicit}
 
+muse-spark-open-816b-a42b-nvfp4__dflash__muse-spark-open-dflash2__default-block:
+  select: {model_prefixes: [musespark], method: dflash, verify: block}
+  collection:
+    engine: sglang
+    draft: RadixArk/Muse-Spark-Open-DFlash2
+    draft_sample: {value: null, source: default}
+    verify: {value: block, source: explicit}
+    adaptive: {value: false, source: documented}
+    topology: {value: chain, source: documented}
+    draft_precision: {value: null, source: default}
+    draft_kv_cache_dtype: {value: null, source: default}
+    kv_cache_dtype: {value: fp8, source: explicit}
+
 qwen3.5-397b-a17b-nvfp4__mtp__native__default-default:
   select: {model_prefixes: [qwen3.5], method: mtp}
   collection:
