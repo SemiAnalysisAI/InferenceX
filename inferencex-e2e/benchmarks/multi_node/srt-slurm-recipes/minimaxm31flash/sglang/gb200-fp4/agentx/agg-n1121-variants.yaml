@@ -5,8 +5,8 @@ base:
   identity:
     model: {}
     frameworks:
-      dynamo: "1.8.0.dev20261121"
-      sglang: "0.0.0.dev1+g93edbeb3a"
+      dynamo: "1.9.0.dev20261214"
+      sglang: "0.0.0.dev1+g930922de4"
   dynamo:
     install: false
     request_plane: tcp
@@ -61,6 +61,12 @@ base:
         DYN_BACKEND_ADMISSION_ENGINE_REQUEST_LIMIT: "10000"
         DYN_BACKEND_ADMISSION_ENGINE_REQUEST_WAITING_LIMIT: "10000"
         DYN_BACKEND_ADMISSION_REQUEST_QUEUE_LIMIT: "10000"
+        SGLANG_PLUGINS: nvidia_megakernel
+        SGLANG_RUST_BUILD_MODE: never
+        SGLANG_DSPARK_FUSED_KV_WRITE_FP8: "1"
+        SGLANG_DSPARK_TOP_P_ONE_CALL: "1"
+        SGLANG_MINIMAX_M3_LOW_BATCH_OPROJ: "1"
+        SGLANG_MINIMAX_M3_LOW_BATCH_ATTN_AR: mnnvl
       args:
         served-model-name: MiniMaxAI/MiniMax-M3.1-Flash
         trust-remote-code: true
@@ -77,6 +83,18 @@ base:
         router-session-affinity-ttl-secs: "14400"
         watchdog-timeout: 3600
         enable-metrics: true
+        chunked-prefill-size: 32768
+        page-size: 128
+        speculative-num-steps: 1
+        speculative-eagle-topk: 1
+        speculative-num-draft-tokens: 8
+        disable-attn-tp-gather: true
+        enable-torch-symm-mem: true
+        enable-nvidia-megakernel: true
+        fp8-gemm-backend: flashinfer_cutedsl
+        stream-interval: 20
+        max-running-requests: 2
+        mem-fraction-static: 0.8
       kv_events: true
   benchmark:
     env:
@@ -89,25 +107,14 @@ override_tp4_mrr2:
   roles:
     agg:
       env:
-        SGLANG_MINIMAX_M3_LOW_BATCH_MOE: "1"
+        CUDA_HOME: /usr/local/cuda-13.4
+        SGLANG_FORCE_COARSE_WAR_BARRIER: "1"
         SGLANG_MINIMAX_M3_LOW_BATCH_FRONT: "1"
+        SGLANG_MINIMAX_M3_LOW_BATCH_SPARSE_ATTN: "1"
         SGLANG_MINIMAX_M3_TINY_ROUTER_MAX_TOKENS: "64"
-        SGLANG_MINIMAX_M3_LOW_BATCH_OPROJ: "1"
-        SGLANG_MINIMAX_M3_LOW_BATCH_ATTN_AR: mnnvl
-        SGLANG_MINIMAX_M3_PREFILL_AUTOTUNE: "1"
         SGLANG_TORCH_SYMM_MEM_AR_MAX_MB: "32"
         SGLANG_TORCH_SYMM_MEM_TWO_SHOT: "1"
       args:
         tensor-parallel-size: 4
-        chunked-prefill-size: 32768
-        page-size: 128
-        speculative-num-steps: 1
-        speculative-eagle-topk: 1
-        speculative-num-draft-tokens: 8
         speculative-draft-kv-cache-dtype: auto
-        disable-attn-tp-gather: true
-        enable-torch-symm-mem: true
-        stream-interval: 20
-        max-running-requests: 2
         cuda-graph-max-bs-decode: 4
-        mem-fraction-static: 0.8
