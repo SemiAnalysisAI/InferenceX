@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal, Self
 from pydantic import AfterValidator, Field, PlainSerializer, field_validator, model_validator
 
 from infx.clusters.base import Record, SchedulerSettings, Visibility, Volume
-from infx.srt_slurm.workload import CpuPowerSource, resolve_fabric
+from infx.core.cluster import resolve_fabric
 
 if TYPE_CHECKING:
     from infx.clusters import Cluster
@@ -171,6 +171,10 @@ class Fabric(Record):
     def rendered(self) -> dict[str, str | None]:
         """Every field as a recipe reads it, by name; None where the cluster sets none."""
         return self.model_dump(by_alias=True)
+
+
+# The CPU power exporter sources a cluster declares (srt-slurm.cpu-power-exporter).
+CpuPowerSource = Literal["acpi", "rapl"]
 
 
 class CpuPowerExporter(Record):

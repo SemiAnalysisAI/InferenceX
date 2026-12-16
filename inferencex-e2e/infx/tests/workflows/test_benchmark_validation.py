@@ -10,6 +10,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+pytestmark = pytest.mark.repo_data
+
 
 ROOT = Path(__file__).resolve().parents[3]
 

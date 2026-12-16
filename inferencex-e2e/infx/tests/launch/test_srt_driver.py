@@ -32,6 +32,7 @@ from infx.tests.launch.fake_slurm import (
     launch,
     lines,
     make_workspace,
+    replace_fake,
     runner_for,
     sandbox_runner_config,
     srtctl_calls,
@@ -41,6 +42,8 @@ sys.path.insert(0, str(ROOT / "utils/srt-slurm/src"))
 from srtctl.core.config import resolve_config_with_defaults  # noqa: E402
 from srtctl.core.overrides import apply_overrides_to_recipe, parse_overrides  # noqa: E402
 from srtctl.core.schema import ClusterConfig  # noqa: E402
+
+pytestmark = pytest.mark.repo_data
 
 POINT_RECIPE = {
     "schema": 2,
@@ -353,8 +356,9 @@ def test_single_node_eval_requires_a_successful_eval(harness):
     assert_ok(launch(env, harness.config, harness.workspace))
     exit_file = next(harness.workspace.glob("srt-single.*/outputs/42/logs/infx-eval-exit-code"))
     harness.logs.joinpath("srtctl.jsonl").unlink()
-    srtctl = Path(harness.env["PATH"].split(os.pathsep)[0]) / "srtctl"
-    srtctl.write_text(srtctl.read_text().replace('write_text("0\\n")', 'write_text("3\\n")'))
+    fakes = Path(harness.env["PATH"].split(os.pathsep)[0])
+    srtctl = (fakes / "srtctl").read_text()
+    replace_fake(fakes, "srtctl", srtctl.replace('write_text("0\\n")', 'write_text("3\\n")'))
     result = launch(env, harness.config, harness.workspace)
     assert result.returncode == 1
     assert "eval did not succeed" in result.stderr
@@ -1148,7 +1152,7 @@ def test_a_power_point_on_a_rapl_cluster_binds_the_exporter_and_grants_its_count
 
 def test_a_setup_step_killed_by_a_signal_exits_128_plus_the_signal(harness):
     fakes = Path(harness.env["PATH"].split(os.pathsep)[0])
-    (fakes / "make").write_text("#!/bin/bash\nkill -KILL $$\n")
+    replace_fake(fakes, "make", "#!/bin/bash\nkill -KILL $$\n")
     env = lane_env(
         harness, "h200-dgxc", MODEL_PREFIX="dsr1", PRECISION="fp8", FRAMEWORK="dynamo-sglang",
         MODEL="deepseek-ai/DeepSeek-R1-0528",
