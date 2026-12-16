@@ -14594,6 +14594,27 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5432
 
 - config-keys:
+    - ergo-fp4-mi355x-vllm-agentic-dspark-amd-kernels
+  scenario-type: [agentic-coding]
+  description:
+    - "Add Amazon Ergo on MI355X vLLM AgentX with the amd_kernels Ergo routes (vllm-project/vllm#74450, Inferact/amd-kernels#48: attention projection, FP8-KV verify and prefill attention, SWA verify, MoE experts and router, shared and dense FFN, shared-expert overlap, fused layer boundaries and DSpark draft / verify kernels) and the mono decode kernel (vllm-project/vllm#74493) at TP8/EP8, concurrency 1, 4, 8, 16, 32 and 64, on vllm/vllm-openai-rocm:amazon-fmr-ergo-36a9c105 (vLLM nightly 44d15cc + vllm-project/vllm#71245, #74450, #74493 + Inferact/amd-kernels v20261215.01+4e5d7fd)."
+    - "Concurrency 1, 4, 8 and 16 use the locally measured scheduler settings: max-num-seqs 64, max-num-batched-tokens 32768, prefill-schedule-interval 96, dual-batch overlap at 2048 / 65536 tokens (decode steps stay below the decode threshold, so the monokernel never sees a micro-batched step), plus --monokernel, with the amd_kernels routes at their default (on). At concurrency 8 this differs from the per-point settings of ergo-fp4-mi355x-vllm-agentic-dspark (max-num-seqs 16, max-num-batched-tokens 16384, prefill-schedule-interval 128, no dual-batch overlap)."
+    - "Concurrency 32 and 64 use the recipe tuned by Aditya Nandakumar: no dual-batch overlap; concurrency 32 max-num-seqs 24, max-num-batched-tokens 8192, prefill-schedule-interval 24; concurrency 64 max-num-seqs 56, max-num-batched-tokens 16384, prefill-schedule-interval 22; --monokernel, --kernel-config amd_kernels ergo_attn_proj_dual_weights and ergo_replicated_vocab_table on (packed FFN weights stay off), VLLM_ROCM_AITER_FA_CP_TOKENS_PER_ITER=262144 and eight DSpark draft tokens."
+    - "All other settings are unchanged at every point: AITER MoE, ROCM_AITER_FA attention, FP8 global KV with BF16 sliding-window KV, native-precision reductions, prefix caching, the vLLM Rust frontend, no EPLB."
+    - "Draft data type unchanged: the native BF16 Amazon-FMR/Ergo-dspark draft at revision dd6ea892 with TRITON_ATTN, probabilistic drafting and block verification, six draft tokens at concurrency 8 and 16 and eight at 32 and 64; AgentX throughput uses the Ergo golden acceptance curve from #5344 (AL 3.96 at six tokens, 4.28 at eight, thinking on)."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5655
+
+- config-keys:
+    - ergo-fp4-gb300-sglang-agentic-dspark
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add seven aggregated SGLang AgentX points for Amazon Ergo MXFP4 on GB300 using TP4/EP4 and TP8/EP8 with the native Ergo-dspark draft."
+    - "Use FlashInfer MXFP4 at concurrency 1 and DeepGEMM MegaMoE with HiCache DRAM write-back for the other points. The TP8/EP8 concurrency-36 point uses a dedicated benchmark client node."
+    - "Use BF16 attention queries, FP8 E4M3 global attention KV, BF16 sliding-window KV, and the BF16 draft and draft KV defaults. Use FP32 cross-GPU reduction accumulation and an FP32 LM head."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5629
+
+- config-keys:
     - dsv41flash-fp4-mi355x-vllm-agentic-dspark
     - dsv41flash-fp4-mi355x-vllm-agentic-dspark-tp8-c1
     - dsv41flash-fp4-mi355x-vllm-agentic-dspark-dep8
