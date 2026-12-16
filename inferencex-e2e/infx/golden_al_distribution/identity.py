@@ -310,18 +310,9 @@ def compare(run: Collection, curve: CurveIdentity) -> list[Finding]:
                 findings.append(Finding("mismatch", field, mine.render(), theirs.render()))
         elif not (same_engine and mine.source == theirs.source == "default"):
             findings.append(Finding("unverified", field, mine.render(), theirs.render()))
-    if (
-        run.draft_window_size.known
-        and run.draft_window_size.value != theirs_all.draft_window_size.value
-    ):
-        expected = (
-            theirs_all.draft_window_size.render()
-            if theirs_all.draft_window_size.known
-            else "full (documented)"
-        )
-        findings.append(
-            Finding("mismatch", "draft_window_size", run.draft_window_size.render(), expected)
-        )
+    if run.draft_window_size.known:
+        window = run.draft_window_size.render()
+        findings.append(Finding("mismatch", "draft_window_size", window, "full (documented)"))
     if curve.provisional:
         findings.append(Finding("provisional", "values", "-", "not measured for this model"))
     if not same_engine:

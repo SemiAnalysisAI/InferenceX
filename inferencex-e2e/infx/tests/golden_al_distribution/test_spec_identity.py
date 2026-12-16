@@ -599,7 +599,7 @@ def test_sglang_dflash2_selector_and_draft_window_truncation_are_audited() -> No
     assert run.draft_sample == Fact("probabilistic", "documented")
     assert run.draft_window_size == Fact(2048, "explicit")
     findings = audit("musespark", dflash2, "sglang")["findings"]
-    assert ["mismatch", "draft_window_size", "2048 (explicit)", "full (documented)"] in findings
+    assert findings == [["mismatch", "draft_window_size", "2048 (explicit)", "full (documented)"]]
 
     with_sink = _role(
         **{
