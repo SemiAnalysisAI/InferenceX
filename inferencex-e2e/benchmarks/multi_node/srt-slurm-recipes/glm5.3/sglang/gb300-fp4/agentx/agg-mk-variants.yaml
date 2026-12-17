@@ -119,6 +119,10 @@ override_tp4_c1:
         reasoning-parser: glm45
         tool-call-parser: glm47
         watchdog-timeout: 1800
+  benchmark:
+    env:
+      # hicache-size 100 GB per TP rank, four ranks.
+      KV_OFFLOAD_DRAM_SIZE: '400GB'
 
 override_tp8_c1:
   name: glm5.3-fp4-gb300-dynamo-sglang-agentx-agg-mk-tp8-c1-mrr1-mtp5
@@ -141,3 +145,7 @@ override_tp8_c1:
         fp4-gemm-backend: flashinfer_trtllm
         watchdog-timeout: 1000000
         enable-cache-report: true
+  benchmark:
+    env:
+      # hicache-size 100 GB per TP rank, eight ranks.
+      KV_OFFLOAD_DRAM_SIZE: '800GB'
