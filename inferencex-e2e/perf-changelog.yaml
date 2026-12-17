@@ -14726,3 +14726,13 @@
   description:
     - "Add a Muse Spark Open FP4 SGLang AgentX baseline on eight RTX PRO 6000 GPUs."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5640
+
+- config-keys:
+    - kimik3.1-fp4-b300-dynamo-sglang-agentic-dflash-agg
+    - kimik3.1-fp4-b300-dynamo-sglang-agentic-dflash-disagg
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Update Kimi K3.1 Pro FP4 B300 Dynamo SGLang AgentX recipes with DFlash2 v2, eight-GPU workers and Mooncake EFA for disaggregated serving."
+  no-evals: true
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5722
