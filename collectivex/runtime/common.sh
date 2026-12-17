@@ -31,8 +31,8 @@ COLLX_DEEPEP_V2_EFA_NCCL_SPEC="nvidia-nccl-cu13==2.32.3"
 # Selects this pool's DeepEP V2 source into COLLX_DEEPEP_V2_REPO/COMMIT/NCCL_SPEC/TORCH_SPEC (the venv cache is keyed
 # on the commit, so the two sources never share a build).
 collx_select_deepep_v2_source() {
-  # Opt-in per pool (registry network.deepep_efa_fork), not per fabric. b300 and h100-dgxc both
-  # opt in; h100-dgxc (p5, 32 EFA NICs per node) is a probe, not yet validated on hardware.
+  # Opt-in per pool (registry network.deepep_efa_fork), not per fabric. Only b300 opts in: on
+  # h100-dgxc (p5) the fork finds no GIN type (nccl.cu:163), so that pool stays on upstream.
   [ "${COLLX_DEEPEP_EFA_FORK:-}" = 1 ] || return 0
   COLLX_DEEPEP_V2_REPO="$COLLX_DEEPEP_V2_EFA_REPO"
   COLLX_DEEPEP_V2_COMMIT="$COLLX_DEEPEP_V2_EFA_COMMIT"
