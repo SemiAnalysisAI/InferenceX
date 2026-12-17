@@ -1,0 +1,1343 @@
+schema: 2
+base:
+  slurm:
+    time_limit: 08:00:00
+  sbatch_directives:
+    mem: '0'
+  reuse_container: true
+  srun_options:
+    container-remap-root: ''
+    cpu-bind: none
+    mem: '0'
+    kill-on-bad-exit: '1'
+  dynamo:
+    install: true
+    source:
+      wheel: 1.7.1
+  environment:
+    LD_LIBRARY_PATH: /usr/local/tensorrt/lib
+    PIP_BREAK_SYSTEM_PACKAGES: '1'
+    PIP_CONFIG_FILE: /dev/null
+    PIP_INDEX_URL: https://pypi.org/simple
+    PIP_EXTRA_INDEX_URL: https://pypi.nvidia.com
+    HF_HUB_CACHE: /hf_hub_cache
+    FLASHINFER_CUBIN_DIR: /hf_hub_cache/flashinfer-cubins/musespark-open-1.4.0a0.dev202612160449
+  health_check:
+    max_attempts: 720
+    interval_seconds: 10
+    extra_fatal_log_patterns:
+    - \[store_level\] FATAL
+  resources:
+    gpu_type: vr200
+    gpus_per_node: 4
+  frontend:
+    type: dynamo
+    placement:
+      node: dedicated
+    enable_multiple_frontends: false
+    env:
+      ETCD_LEASE_TTL: '120'
+      DYN_TOKENIZER_CACHE: '1'
+      DYN_TOKENIZER_CACHE_BYTES: '8000000000'
+      DYN_TOKENIZER: fastokens
+      DYN_TOKEN_IDS_AS_BYTES: '1'
+    args:
+      router-mode: kv
+      router-session-affinity-ttl-secs: '14400'
+      default-chat-template-kwargs: '{"current_date":"","reasoning_effort":"xhigh"}'
+  engine:
+    type: trtllm
+    numa_cpu_bind: true
+    numa_memory_bind: local
+    publish_metrics: true
+  roles:
+    prefill:
+      gpus: 4
+      env:
+        TLLM_KV_REMOTE_HOST_TIER: '1'
+        TLLM_KV_REMOTE_HOST_DIR: /logs/rh_handles
+        TLLM_KV_REMOTE_HOST_WAIT_S: '1800'
+        TRTLLM_KV_HOST_TIER_NUMA_RESERVE_GIB: '1:16'
+        TRTLLM_PP_STAGE_KV_BALANCE: '1'
+        PYTORCH_ALLOC_CONF: expandable_segments:True
+        TLLM_LOG_LEVEL: INFO
+        TRTLLM_SERVER_DISABLE_GC: '1'
+        TRTLLM_SERVER_GC_COLLECT_INTERVAL_S: '5'
+        TRTLLM_WORKER_DISABLE_GC: '1'
+        ENROOT_ALLOW_DEV: 'yes'
+        NCCL_GRAPH_MIXING_SUPPORT: '0'
+        MIMALLOC_ARENA_RESERVE: '0'
+        OMP_NUM_THREADS: '1'
+        TLLM_NUMA_AWARE_WORKER_AFFINITY: '1'
+        MPI_UCX_TLS: rc,ud,sm,self
+        MPI_UCX_NET_DEVICES: all
+        OMPI_MCA_coll: ^ucc,hcoll
+        TRTLLM_PP_CTX_DIAG_GUARD: '1'
+        MPI_UCX_RNDV_THRESH: '65536'
+        TLLM_PP_COMPACT_SPEC_RELAY: '1'
+        TLLM_KV_DRAFT_CONTEXT_HELD_KEYS: '1'
+        NCCL_CUMEM_ENABLE: '1'
+        NCCL_MNNVL_ENABLE: '1'
+        TRTLLM_ENABLE_PDL: '1'
+        TRTLLM_SKIP_KV_CACHE_ESTIMATION: '1'
+        TLLM_PROFILE_LOG_RANKS: '0'
+        MUSESPARK_OPEN_SM107_FUSED_KERNELS: '1'
+        TRTLLM_LOW_M_GEMM_BACKEND: auto
+        MUSESPARK_OPEN_FULL_ROUTING_ALL_BATCHES: '1'
+        MUSESPARK_OPEN_FULL_ROUTING_TORCH_ORDER: '1'
+        MUSESPARK_OPEN_FUSED_FINALIZE_AR_CHUNKED: '1'
+        MUSESPARK_OPEN_LARGE_NORM_GATE: '1'
+        MUSESPARK_OPEN_LARGE_PREPARE_OVERLAP: '1'
+        MUSESPARK_OPEN_LARGE_FINALIZE_SPARSE: '1'
+        TRTLLM_KV_HOST_TIER_DROP_PAGE_CACHE: '1'
+        TRTLLM_KV_HOST_TIER_COLLAPSE: '1'
+        TRTLLM_SCHED_SHORTEST_PREFILL_FIRST: '1'
+        UCX_TLS: cuda_ipc,cuda_copy,sm,self,tcp
+        MUSESPARK_OPEN_L061_EXPERTS_NVFP4: '0'
+        TLLM_KV_CACHE_MANAGER_V2_STREAM_ORDERED_EVENTS: '1'
+        TLLM_KV_CACHE_MANAGER_V2_KEY_CHAIN_MEMO: '1'
+        TLLM_KV_CACHE_MANAGER_V2_LAZY_SLOT_SCRUB: '1'
+        TRTLLM_GPU_KEEPALIVE: '1'
+        TLLM_PREFIX_TOKEN_CACHE_MAX_CHARS: '268435456'
+        TRTLLM_SCHED_SPF_MAX_WAIT_PASSES: '512'
+        TLLM_LOG_CACHED_KV_TOKENS_PER_REQ: '1'
+        TRTLLM_SCHED_ADMISSION_DIAG: '1'
+        LD_PRELOAD: /usr/lib/aarch64-linux-gnu/libtcmalloc_minimal.so.4
+        TCMALLOC_LARGE_ALLOC_REPORT_THRESHOLD: '1099511627776'
+        MUSESPARK_OPEN_LEVER_CONTEXT_PREP_ROWS_VEC: 'on'
+        MUSESPARK_OPEN_LEVER__ROLE: ctx
+        MUSESPARK_OPEN_LEVER_CONTEXT_FP8_DENSE: 'off'
+        TLLM_PP_RING_DEPTH: '8'
+        TRTLLM_PP_REQ_SEND_ASYNC: '1'
+        CUDA_DEVICE_MAX_CONNECTIONS: '32'
+        CUDA_DEVICE_MAX_COPY_CONNECTIONS: '32'
+        TLLM_PP_P2P_BUFFERED: '1'
+        TLLM_PP_STAGE_AGREE: '1'
+        TLLM_PP_ADOPT_LEADER_SCHEDULE: '1'
+        TLLM_PP_SWA_STAGE_KEEP_QUOTA: '1'
+        TLLM_PP_DISAGG_LAGGED_CONSENSUS: '1'
+        TLLM_ATTN_PROMPT_LENS_GUARD: fresh
+        TLLM_KV_BLOCK_OFFSETS_SNAPSHOT: '1'
+        TLLM_PP_ADOPT_IN_ADMISSION_ORDER: '1'
+        TLLM_PP_FOLLOWER_EARLY_RELEASE: '1'
+        TRTLLM_KV_BOUNCE_PP_UNEVEN_FANIN: '1'
+        TRTLLM_KV_BOUNCE_SEND_STREAM_NONBLOCKING: '1'
+        TRTLLM_KV_BOUNCE_DIRECTION: send
+        TRTLLM_KV_TRANSFER_NUM_THREADS: '4'
+        TLLM_PP_STAGE_AGREE_SPF_ORDER: '1'
+        TLLM_KV_SWA_STALE_ENDPOINT_KEEP: '2'
+        TLLM_KV_LONGCHAIN_PROTECT_ISL: '192000'
+        TLLM_KV_SUBAGENT_PARENT_RESUME_DROP_S: '60'
+        TRTLLM_PP_DFLASH_CONTEXT: '1'
+        TRTLLM_PP_STAGE_HOST_BALANCE: '1'
+        TRTLLM_DISAGG_SHARED_DRAFT_KV: '1'
+        TRTLLM_PP_CTX_DIAG: '1'
+        GLOG_v: '0'
+        TRTLLM_TORCH_MEM_SAFETY_MARGIN_MB: '2048'
+        TRTLLM_KV_BOUNCE_DIRECT_STORE: '1'
+        MUSESPARK_OPEN_PP_BF16_EXPERT_TILE: '128'
+        MUSESPARK_OPEN_PP_BF16_EXPERT_TILE_CHECK: '2'
+        MUSESPARK_OPEN_FMK_EARLY_QK: '1'
+        MUSESPARK_OPEN_FMK_EXP_F16X2: '1'
+        MUSESPARK_OPEN_FMK_FAST: '1'
+        MUSESPARK_OPEN_LEVER_FMK_PURE_CONTEXT_FMHA: 'on'
+        DYN_ENGINE_CONV_AFFINITY: '1'
+        DYN_ROUTER_MODE: kv
+        DYN_ROUTER_SESSION_AFFINITY_TTL_SECS: '14400'
+      args:
+        allreduce_strategy: NCCL
+        attn_backend: TRTLLM
+        cache_transceiver_config:
+          backend: NIXL
+          kv_cache_bounce_size_mb: 0
+          kv_transfer_timeout_ms: 600000
+          max_tokens_in_buffer: 1048576
+          transceiver_runtime: PYTHON
+        cuda_graph_config:
+          batch_sizes:
+          - 1
+          enable_padding: true
+          max_batch_size: 1
+        custom_tokenizer: musespark_open
+        disable_mm_encoder: true
+        disable_overlap_scheduler: false
+        enable_attention_dp: false
+        enable_chunked_prefill: true
+        kv_cache_config:
+          block_reuse_config:
+            policy: all_reusable
+            swa_endpoint_rewind_tokens: 512
+          dtype: fp8
+          enable_block_reuse: true
+          enable_partial_reuse: true
+          host_cache_size: 307090161664
+          pool_ratio:
+          - 0.135
+          - 0.865
+          tokens_per_block: 32
+          use_kv_cache_manager_v2: true
+          iteration_stats_interval: 20
+        max_batch_size: 64
+        max_seq_len: 1048576
+        moe_config:
+          backend: TRTLLM
+        moe_expert_parallel_size: 1
+        num_postprocess_workers: 8
+        pipeline_parallel_size: 4
+        pp_partition:
+        - 15
+        - 16
+        - 16
+        - 15
+        prefill_cuda_graph_backend: breakable
+        print_iter_log: true
+        scheduler_config:
+          capacity_scheduler_policy: MAX_UTILIZATION
+        tensor_parallel_size: 1
+        trust_remote_code: true
+        enable_iter_perf_stats: true
+        iter_perf_stats_interval: 40
+        return_perf_metrics: false
+        enable_tokenization_cache: true
+        modeling_v2: require
+        speculative_config:
+          decoding_type: DFlash
+          max_draft_len: 7
+          speculative_model: /hf_hub_cache/models--RadixArk--Muse-Spark-Open-DFlash2/snapshots/46c90f412549c472941a68382d91a99e5e6372a0
+          attention_backend: TRTLLM
+          use_rejection_sampling: false
+        stream_interval: 20
+        generation_config: auto
+    decode:
+      env:
+        TLLM_KV_REMOTE_HOST_CHUNK_GIB: '1'
+        TLLM_KV_REMOTE_HOST_DIR: /logs/rh_handles
+        TLLM_KV_REMOTE_HOST_LENDER_INDEX: auto
+        TLLM_LOG_LEVEL: INFO
+        TRTLLM_SERVER_DISABLE_GC: '1'
+        TRTLLM_WORKER_DISABLE_GC: '1'
+        ENROOT_ALLOW_DEV: 'yes'
+        NCCL_GRAPH_MIXING_SUPPORT: '0'
+        MIMALLOC_ARENA_RESERVE: '0'
+        OMP_NUM_THREADS: '1'
+        TLLM_NUMA_AWARE_WORKER_AFFINITY: '1'
+        MPI_UCX_TLS: rc,ud,sm,self
+        MPI_UCX_NET_DEVICES: all
+        OMPI_MCA_coll: ^ucc,hcoll
+        NCCL_CUMEM_ENABLE: '1'
+        NCCL_MNNVL_ENABLE: '1'
+        TRTLLM_ENABLE_PDL: '1'
+        TRTLLM_SKIP_KV_CACHE_ESTIMATION: '0'
+        TLLM_PROFILE_LOG_RANKS: '0'
+        MUSESPARK_OPEN_SM107_FUSED_KERNELS: '1'
+        TRTLLM_LOW_M_GEMM_BACKEND: auto
+        MUSESPARK_OPEN_FULL_ROUTING_ALL_BATCHES: '1'
+        MUSESPARK_OPEN_FUSED_FINALIZE_AR_CHUNKED: '1'
+        MUSESPARK_OPEN_LARGE_NORM_GATE: '1'
+        MUSESPARK_OPEN_LARGE_PREPARE_OVERLAP: '1'
+        UCX_TLS: cuda_ipc,cuda_copy,sm,self,tcp
+        MUSESPARK_OPEN_LEVER__ROLE: gen
+        TLLM_EXECUTOR_PROXY_SKIP_CUDA_INIT: '1'
+        MUSESPARK_OPEN_L061_EXPERTS_NVFP4: '0'
+        TLLM_KV_CACHE_MANAGER_V2_STREAM_ORDERED_EVENTS: '1'
+        TLLM_KV_CACHE_MANAGER_V2_KEY_CHAIN_MEMO: '1'
+        TLLM_KV_CACHE_MANAGER_V2_LAZY_SLOT_SCRUB: '1'
+        TRTLLM_GPU_KEEPALIVE: '1'
+        MUSESPARK_OPEN_LARGE_FINALIZE_SPARSE: '1'
+        LD_PRELOAD: /usr/lib/aarch64-linux-gnu/libtcmalloc_minimal.so.4
+        TCMALLOC_LARGE_ALLOC_REPORT_THRESHOLD: '1099511627776'
+        TRTLLM_KV_BOUNCE_PP_UNEVEN_FANIN: '1'
+        TRTLLM_KV_BOUNCE_DIRECTION: recv
+        TRTLLM_KV_BOUNCE_DIRECT_STORE: '1'
+        TRTLLM_KV_BOUNCE_JIT: '1'
+        TRTLLM_KV_BOUNCE_RECV_SCATTER_DRAIN: '1'
+        TRTLLM_KV_HOST_TIER_DROP_PAGE_CACHE: '1'
+        TRTLLM_DISAGG_SHARED_DRAFT_KV: '1'
+        MUSESPARK_OPEN_LEVER_CONTEXT_FP8_DENSE: 'off'
+        MUSESPARK_OPEN_LEVER_DECODE_QKV_MXFP8: 'off'
+        MUSESPARK_OPEN_LEVER_CONTEXT_FP8_ATTN_GATHER: 'off'
+        TRTLLM_RS_COMPACT_DRAFT_PROBS: '1'
+      args:
+        allreduce_strategy: NCCL
+        attn_backend: TRTLLM
+        cache_transceiver_config:
+          backend: NIXL
+          kv_cache_bounce_size_mb: 0
+          kv_transfer_timeout_ms: 600000
+          max_tokens_in_buffer: 1048576
+          transceiver_runtime: PYTHON
+        cuda_graph_config:
+          enable_padding: true
+        custom_tokenizer: musespark_open
+        disable_mm_encoder: true
+        enable_lm_head_tp_in_adp: false
+        kv_cache_config:
+          dtype: fp8
+          enable_block_reuse: false
+          enable_partial_reuse: false
+          host_cache_size: 0
+          tokens_per_block: 32
+          use_kv_cache_manager_v2: true
+          iteration_stats_interval: 20
+        max_seq_len: 1048576
+        modeling_v2: require
+        moe_config:
+          backend: TRTLLM
+        num_postprocess_workers: 8
+        pipeline_parallel_size: 1
+        print_iter_log: true
+        scheduler_config:
+          capacity_scheduler_policy: MAX_UTILIZATION
+        speculative_config:
+          decoding_type: DFlash
+          max_draft_len: 7
+          speculative_model: /hf_hub_cache/models--RadixArk--Muse-Spark-Open-DFlash2/snapshots/46c90f412549c472941a68382d91a99e5e6372a0
+          attention_backend: TRTLLM
+          use_rejection_sampling: true
+        stream_interval: 20
+        trust_remote_code: true
+        enable_iter_perf_stats: true
+        iter_perf_stats_interval: 40
+        return_perf_metrics: false
+        generation_config: auto
+  services:
+  - name: flashinfer-cubin-warm
+    type: generic
+    placement:
+      node: head
+    start: before_workers
+    critical: true
+    cpu_bind: none
+    command:
+    - bash
+    - -c
+    - |-
+      set -eo pipefail
+      source /infmax-workspace/benchmarks/check_env.sh
+      check_env_vars FLASHINFER_CUBIN_DIR
+      mkdir -p "$FLASHINFER_CUBIN_DIR"
+      if python3 -c 'import sys; from flashinfer.artifacts import get_artifacts_status as s; st = s(); m = sum(1 for _, e in st if not e); print(f"flashinfer cubin cache: {len(st) - m}/{len(st)} files present"); sys.exit(1 if m else 0)'; then
+        echo "reusing the flashinfer cubin cache"
+      else
+        FLASHINFER_CUBIN_DOWNLOAD_THREADS=32 python3 -m flashinfer download-cubin
+      fi
+      python3 -c 'from flashinfer.jit.fused_moe import gen_trtllm_gen_fused_moe_sm100_module as g; g(enable_rubin=True)'
+      touch /logs/flashinfer_cubins.ready
+      exec sleep infinity
+    readiness:
+      file:
+        path: flashinfer_cubins.ready
+      timeout_seconds: 3600
+      interval_seconds: 10
+  benchmark:
+    placement:
+      node: dedicated
+    env:
+      AIPERF_HTTP_X_DYNAMO_SESSION_ID_FROM_CORRELATION_ID: 'true'
+      AIPERF_USE_DYNAMO_CONV_AWARE_ROUTING: '0'
+      TOKENIZER: /model
+      SERVED_MODEL_NAME: muse-spark-open-816b-a42b-nvfp4
+  observability:
+    enabled: false
+    tachometer:
+      enabled: false
+override_c176:
+  name: musespark-vr200-dynamo-disagg-c176
+  environment:
+    UV_CACHE_DIR: /tmp/musespark-dflash2/c176/uv
+    XDG_CACHE_HOME: /tmp/musespark-dflash2/c176/xdg
+    TRITON_CACHE_DIR: /tmp/triton
+    TORCHINDUCTOR_CACHE_DIR: /tmp/inductor
+    CUTE_DSL_CACHE_DIR: /tmp/cute_dsl
+  roles:
+    prefill:
+      nodes: 1
+      workers: 1
+      env:
+        TLLM_KV_REMOTE_HOST_NUM_LENDERS: '8'
+        TLLM_KV_REMOTE_HOST_EXPECT_GIB: 143,143,143,143,143,143,143,143
+        TRTLLM_PP_STAGE_HOST_BALANCE: '0'
+        TRTLLM_KV_ROUND_TRIP: '1'
+        FLASHINFER_CACHE_DIR: /tmp/musespark-dflash2/c176/prefill/flashinfer
+        FLASHINFER_WORKSPACE_BASE: /tmp/musespark-dflash2/c176/prefill/flashinfer
+        MUSESPARK_OPEN_FMK_MMA2: '3'
+        MUSESPARK_OPEN_PP_BF16_EXPERT_TILE_MIN_ROWS: '2048'
+        MUSESPARK_OPEN_PP_BF16_EXPERT_TILE_SMALL: '64'
+        TLLM_PP_P2P_BUFFERED_SLOT_MB: '1024'
+        TLLM_PP_ASYNC_DEPTH: '2'
+        MUSESPARK_OPEN_PP_CUTE_EXPERTS_MIN_ROWS: '1024'
+      args:
+        kv_cache_config:
+          free_gpu_memory_fraction: 0.9
+        max_num_tokens: 8192
+        prefill_capture_num_tokens:
+        - 1
+        - 2
+        - 4
+        - 8
+        - 16
+        - 32
+        - 64
+        - 128
+        - 256
+        - 512
+        - 768
+        - 1024
+        - 1280
+        - 1536
+        - 1792
+        - 2048
+        - 2304
+        - 2560
+        - 2816
+        - 3072
+        - 3584
+        - 4096
+        - 5120
+        - 6144
+        - 7168
+        - 8192
+    decode:
+      nodes: 8
+      workers: 4
+      gpus: 8
+      env:
+        TLLM_KV_REMOTE_HOST_LEND_GIB: '143'
+        FLASHINFER_CACHE_DIR: /tmp/musespark-dflash2/c176/decode/flashinfer
+        FLASHINFER_WORKSPACE_BASE: /tmp/musespark-dflash2/c176/decode/flashinfer
+        MUSESPARK_OPEN_ALLREDUCE: MNNVL
+        MUSESPARK_OPEN_FUSED_FINALIZE_AR_MNNVL: '1'
+        MUSESPARK_OPEN_SHARDED_PROJECTIONS: '1'
+        MUSESPARK_OPEN_FULL_ROUTING_TORCH_ORDER: '1'
+        TRTLLM_DISAGG_GEN_PREFETCH_REQUESTS: '1'
+        MUSESPARK_OPEN_SPARSE_RS: '64'
+        MUSESPARK_OPEN_DRAFT_PATH_SAMPLE_BLOCK: '16'
+        MUSESPARK_OPEN_LEVER_WIDE_DRAFTER_HOPS__TEP8_TWO_SHOT_MIN_ROWS: '25'
+        TRTLLM_DISAGG_GEN_ADMIT_FAST: '1'
+        MPI_UCX_RNDV_THRESH: '8388608'
+        TLLM_KV_DISAGG_GEN_FIT_GATE: '0.998'
+        TLLM_KV_DISAGG_GEN_FIT_GATE_MIN_RESERVE: '0.002'
+        TRTLLM_KV_BOUNCE_MAX_FREE_FRACTION: '0.6'
+        MUSESPARK_OPEN_LEVER_GRAPH_START_QKV_PREFETCH: 'on'
+        MUSESPARK_OPEN_LEVER_WINDOWED_COMMIT_PARALLEL__MIN_REQUESTS: '1'
+        MUSESPARK_OPEN_LEVER_HOT_REPLICAS: 'off'
+        TRTLLM_KV_BOUNCE_RECV_SCATTER_TUNED: '1'
+        MUSESPARK_OPEN_LEVER_REJECTION_SAMPLER: 'off'
+        MUSESPARK_OPEN_LEVER_SWA_ONE_CLUSTER_BLOCK: 'on'
+        MUSESPARK_OPEN_LEVER_SWA_ONE_CLUSTER_BLOCK__TEP8_FAST: '1'
+        MUSESPARK_OPEN_LEVER_SWA_ONE_CLUSTER_BLOCK__TEP8_FAST_POSTSTAGE: '1'
+        MUSESPARK_OPEN_LEVER_SWA_ONE_CLUSTER_BLOCK__TEP8_ROW_SPLIT_MAX_REQUESTS: '4'
+        MUSESPARK_OPEN_LEVER_SWA_ONE_CLUSTER_BLOCK__TEP8_FAST_ONE_REQUEST: '1'
+        MUSESPARK_OPEN_DIE_LOCAL_EXPERTS: fc12
+        MUSESPARK_OPEN_LEVER_TEP8_POOL_PROGRAMMATIC_FORK__NORM_PREFETCH: '1'
+        MUSESPARK_OPEN_LEVER_INCREMENTAL_BLOCK_OFFSETS__POOL_GROUPS: '1'
+        MUSESPARK_OPEN_LEVER_DRAFTER_KV_FORK_BEFORE_HEAD__PAGED_COMMIT: '1'
+        MUSESPARK_OPEN_LEVER_DRAFTER_KV_FORK_BEFORE_HEAD__PAGED_CHAIN: '2'
+        MUSESPARK_OPEN_LEVER_HOP_ENTRY_TRIGGER__INPUT_BOUNDARY: '1'
+        MUSESPARK_OPEN_LEVER_STEP_COMMIT_V2__OVERLAP_FOLD: '2'
+        MUSESPARK_OPEN_LEVER_TEP8_PUBLISH_JOIN__ENTRY_TRIGGER: '1'
+        MUSESPARK_OPEN_LEVER_TEP8_RING_BUDDY_PDL__TRIGGER: '1'
+        MUSESPARK_OPEN_LEVER_TEP8_DIRECT_HOP__L2_PREFETCH: '1'
+        MUSESPARK_OPEN_LEVER_WIDE_DRAFTER_HOPS__TEP8_TWO_SHOT_MAX_ROWS: '64'
+        MUSESPARK_OPEN_LEVER_HEAD_SAMPLER_COOP_FOLD__TOPP_ROUNDS: '2'
+        MUSESPARK_OPEN_LEVER_HEAD_SAMPLER_COOP_FOLD__VERIFY_GRID: '1'
+        MUSESPARK_OPEN_LEVER_TEP8_DIRECT_HOP__POLL_FIRST: '1'
+        TLLM_AUTOTUNER_CACHE_PATH: /tmp/musespark-dflash2/c176/decode/autotuner.json
+        MUSESPARK_OPEN_LEVER_TEP8_ROUTER_PUSH__EARLY_TRIGGER: '1'
+        MUSESPARK_OPEN_LEVER_TEP8_ROUTER_PUSH__EARLY_TRIGGER_MIN_ROWS: '57'
+        MUSESPARK_OPEN_LEVER_TEP8_FINALIZE_TRANSPORT_64__INDEX_PREFETCH: '1'
+        MUSESPARK_OPEN_LEVER_TEP8_DRAFTER_WIDE_GEMMS__PDL_CONV_MAX_ROWS: '64'
+        MUSESPARK_OPEN_LEVER_TEP8_DRAFTER_WIDE_GEMMS__DEEP_STAGES: '1'
+        MUSESPARK_OPEN_LEVER_TEP8_DRAFTER_WIDE_GEMMS__SILU_FOLD: '1'
+        MUSESPARK_OPEN_LEVER_TEP8_DRAFTER_WIDE_GEMMS__WINDOW_TILES: '2'
+        MUSESPARK_OPEN_LEVER_TEP8_DRAFTER_WIDE_GEMMS__WINDOW_MIN_ROWS: '57'
+        MUSESPARK_OPEN_LEVER_TEP8_DRAFTER_WIDE_GEMMS__SELECTOR_FORK_MAX_ROWS: '56'
+        MUSESPARK_OPEN_LEVER_TEP8_DRAFTER_WIDE_GEMMS__PREFETCH: '1'
+        MUSESPARK_OPEN_SM107_BF16_EXPERT_TACTIC: 32,63:17:128
+        MUSESPARK_OPEN_LEVER_TEP8_TILE_PLACEMENT__BF16_COST_A: '85'
+        MUSESPARK_OPEN_LEVER_TEP8_TILE_PLACEMENT__BF16_COST_B: '34'
+        MUSESPARK_OPEN_LEVER_TEP8_TILE_PLACEMENT__BF16_TILE: '32'
+        MUSESPARK_OPEN_DEPLOYMENT_DEFAULTS: '0'
+        DYN_ROUTER_MODE: least-loaded
+      args:
+        cuda_graph_config:
+          batch_sizes:
+          - 1
+          - 2
+          - 3
+          - 4
+          max_batch_size: 4
+        enable_attention_dp: false
+        kv_cache_config:
+          free_gpu_memory_fraction: 0.95
+          pool_ratio:
+          - 0.047
+          - 0.953
+          max_util_for_resume: 0.998
+        max_batch_size: 4
+        max_num_tokens: 768
+        moe_expert_parallel_size: 8
+        tensor_parallel_size: 8
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: 4064GiB
+override_c275:
+  name: musespark-vr200-dynamo-disagg-c275
+  environment:
+    UV_CACHE_DIR: /tmp/musespark-dflash2/c275/uv
+    XDG_CACHE_HOME: /tmp/musespark-dflash2/c275/xdg
+    TRITON_CACHE_DIR: /tmp/triton
+    TORCHINDUCTOR_CACHE_DIR: /tmp/inductor
+    CUTE_DSL_CACHE_DIR: /tmp/cute_dsl
+  roles:
+    prefill:
+      nodes: 1
+      workers: 1
+      env:
+        TLLM_KV_REMOTE_HOST_NUM_LENDERS: '4'
+        TLLM_KV_REMOTE_HOST_EXPECT_GIB: 285,285,285,285
+        TRTLLM_PP_STAGE_HOST_BALANCE: '0'
+        TRTLLM_KV_ROUND_TRIP: '1'
+        FLASHINFER_CACHE_DIR: /tmp/musespark-dflash2/c275/prefill/flashinfer
+        FLASHINFER_WORKSPACE_BASE: /tmp/musespark-dflash2/c275/prefill/flashinfer
+        TLLM_PP_ASYNC_DEPTH: '2'
+        MUSESPARK_OPEN_FMK_MMA2: '3'
+        MUSESPARK_OPEN_PP_BF16_EXPERT_TILE_MIN_ROWS: '2048'
+        MUSESPARK_OPEN_PP_BF16_EXPERT_TILE_SMALL: '64'
+        TLLM_PP_P2P_BUFFERED_SLOT_MB: '1024'
+        MUSESPARK_OPEN_PP_CUTE_EXPERTS_MIN_ROWS: '1024'
+      args:
+        kv_cache_config:
+          free_gpu_memory_fraction: 0.9
+        max_num_tokens: 8192
+        prefill_capture_num_tokens:
+        - 1
+        - 2
+        - 4
+        - 8
+        - 16
+        - 32
+        - 64
+        - 128
+        - 256
+        - 512
+        - 768
+        - 1024
+        - 1280
+        - 1536
+        - 1792
+        - 2048
+        - 2304
+        - 2560
+        - 2816
+        - 3072
+        - 3584
+        - 4096
+        - 5120
+        - 6144
+        - 7168
+        - 8192
+    decode:
+      nodes: 4
+      workers: 2
+      gpus: 8
+      env:
+        FLASHINFER_CACHE_DIR: /tmp/musespark-dflash2/c275/decode/flashinfer
+        FLASHINFER_WORKSPACE_BASE: /tmp/musespark-dflash2/c275/decode/flashinfer
+        MUSESPARK_OPEN_ALLREDUCE: MNNVL
+        MUSESPARK_OPEN_FUSED_FINALIZE_AR_MNNVL: '1'
+        MUSESPARK_OPEN_SHARDED_PROJECTIONS: '1'
+        MUSESPARK_OPEN_FULL_ROUTING_TORCH_ORDER: '0'
+        TRTLLM_DISAGG_GEN_PREFETCH_REQUESTS: '1'
+        TRTLLM_DISAGG_GEN_ADMIT_FAST: '1'
+        MPI_UCX_RNDV_THRESH: '8388608'
+        MUSESPARK_OPEN_SPARSE_RS: '64'
+        TLLM_KV_DISAGG_GEN_FIT_GATE: '0.998'
+        TLLM_KV_DISAGG_GEN_FIT_GATE_MIN_RESERVE: '0.002'
+        TRTLLM_KV_BOUNCE_MAX_FREE_FRACTION: '0.6'
+        MUSESPARK_OPEN_LEVER_GRAPH_START_QKV_PREFETCH: 'on'
+        MUSESPARK_OPEN_LEVER_WINDOWED_COMMIT_PARALLEL__MIN_REQUESTS: '1'
+        MUSESPARK_OPEN_LEVER_HOT_REPLICAS: 'off'
+        TRTLLM_KV_BOUNCE_RECV_SCATTER_TUNED: '1'
+        MUSESPARK_OPEN_LEVER_REJECTION_SAMPLER: 'off'
+        MUSESPARK_OPEN_DX_MR_KF651: '1'
+        MUSESPARK_OPEN_DX_MR_KF651_V2: '1'
+        MUSESPARK_OPEN_LEVER_DRAFTER_KV_FORK_BEFORE_HEAD: 'on'
+        MUSESPARK_OPEN_LEVER_DRAFTER_KV_FORK_BEFORE_HEAD__MAX_BATCH: '16'
+        MUSESPARK_OPEN_LEVER_DRAFTER_KV_FORK_BEFORE_HEAD__PAGED_CHAIN: '2'
+        MUSESPARK_OPEN_LEVER_DRAFTER_KV_FORK_BEFORE_HEAD__PAGED_COMMIT: '1'
+        MUSESPARK_OPEN_LEVER_FINALIZE_ENTRY_TRIGGER: 'on'
+        MUSESPARK_OPEN_LEVER_FINALIZE_ENTRY_TRIGGER__MAX_BATCH: '16'
+        MUSESPARK_OPEN_LEVER_FULL_ATTENTION_FOLD_MULTI: 'on'
+        MUSESPARK_OPEN_LEVER_FULL_ATTENTION_FOLD_MULTI__MAX_BATCH: '16'
+        MUSESPARK_OPEN_LEVER_HEAD_SAMPLER_COOP_FOLD: 'on'
+        MUSESPARK_OPEN_LEVER_HEAD_SAMPLER_COOP_FOLD__DIST_FABRIC: '1'
+        MUSESPARK_OPEN_LEVER_HEAD_SAMPLER_COOP_FOLD__DIST_MIN_ROWS: '16'
+        MUSESPARK_OPEN_LEVER_HEAD_SAMPLER_COOP_FOLD__TOPP_ROUNDS: '2'
+        MUSESPARK_OPEN_LEVER_HEAD_SAMPLER_COOP_FOLD__VERIFY_GRID: '1'
+        MUSESPARK_OPEN_LEVER_HOP_ENTRY_TRIGGER: 'on'
+        MUSESPARK_OPEN_LEVER_HOP_ENTRY_TRIGGER__INPUT_BOUNDARY: '1'
+        MUSESPARK_OPEN_LEVER_HOP_ENTRY_TRIGGER__MAX_BATCH: '16'
+        MUSESPARK_OPEN_LEVER_INCREMENTAL_BLOCK_OFFSETS: 'on'
+        MUSESPARK_OPEN_LEVER_INCREMENTAL_BLOCK_OFFSETS__MAX_BATCH: '16'
+        MUSESPARK_OPEN_LEVER_INCREMENTAL_BLOCK_OFFSETS__POOL_GROUPS: '1'
+        MUSESPARK_OPEN_LEVER_MULTI_REQUEST_POST_ATTENTION_HOP: 'on'
+        MUSESPARK_OPEN_LEVER_MULTI_REQUEST_PREP_APPEND: 'on'
+        MUSESPARK_OPEN_LEVER_MULTI_REQUEST_SPLIT_KV: 'on'
+        MUSESPARK_OPEN_LEVER_NEXT_QKV_PREFETCH_SKIP: 'on'
+        MUSESPARK_OPEN_LEVER_NEXT_QKV_PREFETCH_SKIP__MAX_BATCH: '16'
+        MUSESPARK_OPEN_LEVER_PACKED_PREP_APPEND: 'on'
+        MUSESPARK_OPEN_LEVER_PREROUTED_EXPERTS: 'on'
+        MUSESPARK_OPEN_LEVER_PREROUTED_EXPERTS__MAX_BATCH: '16'
+        MUSESPARK_OPEN_LEVER_PREROUTED_EXPERTS__TEP8_MAX_ROWS: '256'
+        MUSESPARK_OPEN_LEVER_PROJECTION_PUBLISH: 'on'
+        MUSESPARK_OPEN_LEVER_ROUTER_GEMM: 'on'
+        MUSESPARK_OPEN_LEVER_SPLIT_KV_DEEP_RINGS: 'on'
+        MUSESPARK_OPEN_LEVER_SPLIT_KV_DEEP_RINGS__MAX_BATCH: '16'
+        MUSESPARK_OPEN_LEVER_STEP_COMMIT_V2: 'on'
+        MUSESPARK_OPEN_LEVER_STEP_COMMIT_V2__MAX_BATCH: '16'
+        MUSESPARK_OPEN_LEVER_STEP_COMMIT_V2__OVERLAP_FOLD: '2'
+        MUSESPARK_OPEN_LEVER_SWA_EIGHT_REQUESTS: 'on'
+        MUSESPARK_OPEN_LEVER_SWA_EIGHT_REQUESTS__MAX_BATCH: '16'
+        MUSESPARK_OPEN_LEVER_SWA_ONE_CLUSTER_BLOCK: 'on'
+        MUSESPARK_OPEN_LEVER_SWA_ONE_CLUSTER_BLOCK__EXACT: '1'
+        MUSESPARK_OPEN_LEVER_SWA_ONE_CLUSTER_BLOCK__MAX_BATCH: '16'
+        MUSESPARK_OPEN_LEVER_SWA_ONE_CLUSTER_BLOCK__TEP8_MAX_REQUESTS: '16'
+        MUSESPARK_OPEN_LEVER_SWA_ONE_CLUSTER_BLOCK__TEP8_TWO_CTA_MIN_REQUESTS: '12'
+        MUSESPARK_OPEN_LEVER_SWA_PREP_SPLIT: 'on'
+        MUSESPARK_OPEN_LEVER_SWA_PREP_SPLIT__MAX_BATCH: '16'
+        MUSESPARK_OPEN_LEVER_TEP8_DIRECT_HOP: 'on'
+        MUSESPARK_OPEN_LEVER_TEP8_DIRECT_HOP__L2_PREFETCH: '1'
+        MUSESPARK_OPEN_LEVER_TEP8_DIRECT_HOP__MAX_BATCH: '16'
+        MUSESPARK_OPEN_LEVER_TEP8_DIRECT_HOP__MAX_ROWS: '256'
+        MUSESPARK_OPEN_LEVER_TEP8_DIRECT_HOP__PRODUCER: 2cta
+        MUSESPARK_OPEN_LEVER_TEP8_DRAFTER_WIDE_GEMMS: 'on'
+        MUSESPARK_OPEN_LEVER_TEP8_DRAFTER_WIDE_GEMMS__DEEP_STAGES: '1'
+        MUSESPARK_OPEN_LEVER_TEP8_DRAFTER_WIDE_GEMMS__MAX_BATCH: '16'
+        MUSESPARK_OPEN_LEVER_TEP8_DRAFTER_WIDE_GEMMS__PDL_CONV_MAX_ROWS: '64'
+        MUSESPARK_OPEN_LEVER_TEP8_EARLY_MULTICAST_HOP: 'on'
+        MUSESPARK_OPEN_LEVER_TEP8_EARLY_MULTICAST_HOP__MAX_BATCH: '16'
+        MUSESPARK_OPEN_LEVER_TEP8_FC_SHARD_WIDE: 'on'
+        MUSESPARK_OPEN_LEVER_TEP8_FC_SHARD_WIDE__MAX_BATCH: '16'
+        MUSESPARK_OPEN_LEVER_TEP8_FC_SHARD_WIDE__MAX_ROWS: '128'
+        MUSESPARK_OPEN_LEVER_TEP8_FINALIZE_TRANSPORT_64: 'on'
+        MUSESPARK_OPEN_LEVER_TEP8_FINALIZE_TRANSPORT_64__CHUNKED: '1'
+        MUSESPARK_OPEN_LEVER_TEP8_FINALIZE_TRANSPORT_64__MAX_BATCH: '16'
+        MUSESPARK_OPEN_LEVER_TEP8_FINALIZE_TRANSPORT_64__TOKENS: '256'
+        MUSESPARK_OPEN_LEVER_TEP8_FINALIZE_TRANSPORT_64__TWO_PHASE_MIN_TOKENS: '145'
+        MUSESPARK_OPEN_LEVER_TEP8_POOL_PROGRAMMATIC_FORK: 'on'
+        MUSESPARK_OPEN_LEVER_TEP8_POOL_PROGRAMMATIC_FORK__MAX_BATCH: '16'
+        MUSESPARK_OPEN_LEVER_TEP8_POOL_PROGRAMMATIC_FORK__NORM_PREFETCH: '1'
+        MUSESPARK_OPEN_LEVER_TEP8_PUBLISH_JOIN: 'on'
+        MUSESPARK_OPEN_LEVER_TEP8_PUBLISH_JOIN__ENTRY_TRIGGER: '1'
+        MUSESPARK_OPEN_LEVER_TEP8_PUBLISH_JOIN__MAX_BATCH: '16'
+        MUSESPARK_OPEN_LEVER_TEP8_PUBLISH_SPLITK: 'on'
+        MUSESPARK_OPEN_LEVER_TEP8_PUBLISH_SPLITK__MAX_BATCH: '16'
+        MUSESPARK_OPEN_LEVER_TEP8_PUBLISH_SPLITK__MAX_ROWS: '256'
+        MUSESPARK_OPEN_LEVER_TEP8_PUBLISH_SPLITK__WIDE_POOL_TILE: 64x64
+        MUSESPARK_OPEN_LEVER_TEP8_PUBLISH_SPLITK__WIDE_TILE_MIN_ROWS: '97'
+        MUSESPARK_OPEN_LEVER_TEP8_PUBLISH_SPLITK__WIDE_UNPOOL_TILE: 64x64
+        MUSESPARK_OPEN_LEVER_TEP8_RING_BUDDY_PDL: 'on'
+        MUSESPARK_OPEN_LEVER_TEP8_RING_BUDDY_PDL__MAX_BATCH: '16'
+        MUSESPARK_OPEN_LEVER_TEP8_RING_BUDDY_PDL__TRIGGER: '1'
+        MUSESPARK_OPEN_LEVER_TEP8_RING_BUDDY_PDL__PAD: '1'
+        MUSESPARK_OPEN_LEVER_TEP8_RING_BUDDY_WIDE: 'on'
+        MUSESPARK_OPEN_LEVER_TEP8_RING_BUDDY_WIDE__MAX_BATCH: '16'
+        MUSESPARK_OPEN_LEVER_TEP8_RING_BUDDY_WIDE__MAX_ROWS: '256'
+        MUSESPARK_OPEN_LEVER_TEP8_ROUTER_PREWAIT: 'on'
+        MUSESPARK_OPEN_LEVER_TEP8_ROUTER_PREWAIT__MAX_BATCH: '16'
+        MUSESPARK_OPEN_LEVER_TEP8_ROUTER_PUSH: 'on'
+        MUSESPARK_OPEN_LEVER_TEP8_ROUTER_PUSH__MAX_BATCH: '16'
+        MUSESPARK_OPEN_LEVER_TEP8_ROUTER_PUSH__MIN_ROWS: '9'
+        MUSESPARK_OPEN_LEVER_TEP8_ROUTER_PUSH__ROUTE_ROW_MAX: '128'
+        MUSESPARK_OPEN_LEVER_TEP8_ROUTER_PUSH__ROUTE_WIDE_V2: '1'
+        MUSESPARK_OPEN_LEVER_TEP8_ROUTER_PUSH__TEP8_MAX_ROWS: '256'
+        MUSESPARK_OPEN_LEVER_TEP8_TILE_PLACEMENT: 'on'
+        MUSESPARK_OPEN_LEVER_TEP8_TILE_PLACEMENT__MAX_BATCH: '32'
+        MUSESPARK_OPEN_LEVER_TEP8_TILE_PLACEMENT__MAX_ROWS: '256'
+        MUSESPARK_OPEN_LEVER_TEP8_TILE_PLACEMENT__MIN_ROWS: '33'
+        MUSESPARK_OPEN_LEVER_TEP8_UNPOOL_DIRECT_WIDE: 'on'
+        MUSESPARK_OPEN_LEVER_TEP8_WIDE64_SPLITK: 'on'
+        MUSESPARK_OPEN_LEVER_TEP8_WIDE64_SPLITK__MAX_BATCH: '16'
+        MUSESPARK_OPEN_LEVER_TEP8_WIDE64_SPLITK__MAX_ROWS: '256'
+        MUSESPARK_OPEN_LEVER_TEP8_WIDE64_SPLITK__MIN_ROWS: '33'
+        MUSESPARK_OPEN_LEVER_TEP8_WIDE64_SPLITK__PREP_FOLD: '1'
+        MUSESPARK_OPEN_LEVER_TEP8_WIDE64_SPLITK__PREP_FOLD_MAX_ROWS: '256'
+        MUSESPARK_OPEN_LEVER_TEP8_WIDE64_SPLITK__WIDE2_SPLIT_K: '2'
+        MUSESPARK_OPEN_SM107_TEP8_QKV_PREPFOLD_KTILE: '128'
+        MUSESPARK_OPEN_LEVER_TEP8_WIDE64_SPLITK__WIDE_TILE: 2cta
+        MUSESPARK_OPEN_LEVER_TEP8_WIDE_PROJECTION_GATHERS: 'on'
+        MUSESPARK_OPEN_LEVER_TEP8_WIDE_PROJECTION_GATHERS__MAX_BATCH: '16'
+        MUSESPARK_OPEN_LEVER_VOCAB_PARALLEL_HEAD: auto
+        MUSESPARK_OPEN_LEVER_VOCAB_PARALLEL_HEAD__MAX_BATCH: '8'
+        MUSESPARK_OPEN_LEVER_WEIGHT_PREFETCH_AFTER_JOIN: 'on'
+        MUSESPARK_OPEN_LEVER_WEIGHT_PREFETCH_AFTER_JOIN__MAX_BATCH: '16'
+        MUSESPARK_OPEN_LEVER_WIDE_DENSE_GEMMS: 'on'
+        MUSESPARK_OPEN_LEVER_WIDE_DRAFTER_HOPS: 'on'
+        MUSESPARK_OPEN_LEVER_WIDE_DRAFTER_HOPS__TEP8_TWO_SHOT_MAX_ROWS: '64'
+        MUSESPARK_OPEN_LEVER_WIDE_DRAFTER_HOPS__TEP8_TWO_SHOT_MIN_ROWS: '25'
+        MUSESPARK_OPEN_LEVER_WIDE_FULL_ATTENTION: 'on'
+        MUSESPARK_OPEN_LEVER_WIDE_NORM_GATE_PDL: 'on'
+        MUSESPARK_OPEN_LEVER_WIDE_NORM_GATE_PDL__MAX_BATCH: '16'
+        MUSESPARK_OPEN_LEVER_WIDE_SPLIT_SAMPLER: 'on'
+        MUSESPARK_OPEN_LEVER_WIDE_SPLIT_SAMPLER__DIST_CHUNK: '1'
+        MUSESPARK_OPEN_LEVER_WIDE_SWA_BLOCK: 'on'
+        MUSESPARK_OPEN_LL_QKV_WEIGHT_LAYOUT: '0'
+        TLLM_KV_REMOTE_HOST_LEND_GIB: '285'
+        MUSESPARK_OPEN_LEVER_TEP8_ROUTER_PUSH__EARLY_TRIGGER: '1'
+        MUSESPARK_OPEN_LEVER_TEP8_ROUTER_PUSH__EARLY_TRIGGER_MIN_ROWS: '57'
+        MUSESPARK_OPEN_LEVER_TEP8_FINALIZE_TRANSPORT_64__INDEX_PREFETCH: '1'
+        MUSESPARK_OPEN_LEVER_TEP8_DRAFTER_WIDE_GEMMS__SILU_FOLD: '1'
+        MUSESPARK_OPEN_LEVER_TEP8_DRAFTER_WIDE_GEMMS__WINDOW_TILES: '2'
+        MUSESPARK_OPEN_LEVER_TEP8_DRAFTER_WIDE_GEMMS__WINDOW_MIN_ROWS: '57'
+        MUSESPARK_OPEN_LEVER_TEP8_DRAFTER_WIDE_GEMMS__SELECTOR_FORK_MAX_ROWS: '56'
+        MUSESPARK_OPEN_LEVER_TEP8_DRAFTER_WIDE_GEMMS__PREFETCH: '1'
+        MUSESPARK_OPEN_LEVER_TEP8_DIRECT_HOP__POLL_FIRST: '1'
+        MUSESPARK_OPEN_AD_FA_PREPFOLD: '1'
+        MUSESPARK_OPEN_DX_MR_KF651_STAGES: '24'
+        MUSESPARK_OPEN_LEVER_SWA_ONE_CLUSTER_BLOCK__TEP8_FAST: '1'
+        MUSESPARK_OPEN_LEVER_SWA_ONE_CLUSTER_BLOCK__TEP8_FAST_POSTSTAGE: '1'
+        MUSESPARK_OPEN_LEVER_SWA_ONE_CLUSTER_BLOCK__TEP8_ROW_SPLIT_MAX_REQUESTS: '2'
+        MUSESPARK_OPEN_LEVER_SWA_ONE_CLUSTER_BLOCK__TEP8_FAST_ONE_REQUEST: '1'
+        TLLM_AUTOTUNER_CACHE_PATH: /tmp/musespark-dflash2/c275/decode/autotuner.json
+        MUSESPARK_OPEN_DEPLOYMENT_DEFAULTS: '0'
+        MUSESPARK_OPEN_SM107_BF16_EXPERT_TACTIC: 32,63:17:128
+        MUSESPARK_OPEN_LEVER_TEP8_TILE_PLACEMENT__BF16_COST_A: '85'
+        MUSESPARK_OPEN_LEVER_TEP8_TILE_PLACEMENT__BF16_COST_B: '34'
+        MUSESPARK_OPEN_LEVER_TEP8_TILE_PLACEMENT__BF16_TILE: '32'
+        MUSESPARK_OPEN_DIE_LOCAL_EXPERTS: fc12
+        MUSESPARK_OPEN_DRAFT_PATH_SAMPLE_BLOCK: '16'
+        MUSESPARK_OPEN_LEVER_SWA_ONE_CLUSTER_BLOCK__TEP8_FAST_TWO_CTA: '1'
+        MUSESPARK_OPEN_TEP8_SHARED_EP_GROUPS: '2'
+        MUSESPARK_OPEN_TEP8_SHARED_EP_GROUP_ROWS: '128'
+        MUSESPARK_OPEN_TEP8_SHARED_EP_ASSIGN: cuda
+        MUSESPARK_OPEN_TEP8_SHARED_EP_ASSIGN_FAST: '1'
+        MUSESPARK_OPEN_TEP8_SHARED_EP_ROWBAL: '32'
+        MUSESPARK_OPEN_TEP8_SHARED_EP_TILE32_ROWS: '96'
+        MUSESPARK_OPEN_TEP8_SHARED_EP_TILE_MIN: '32'
+        MUSESPARK_OPEN_TEP8_SHARED_EP_FINALIZE: oneshot
+        MUSESPARK_OPEN_TEP8_SHARED_EP_FINALIZE_PDL: '1'
+        MUSESPARK_OPEN_TEP8_SHARED_EP_FINALIZE_P2S: '1'
+        MUSESPARK_OPEN_TEP8_SHARED_EP_FINALIZE_KEEP_POLLING: '1'
+        MUSESPARK_OPEN_TEP8_SHARED_EP_FINALIZE_PREFETCH_ROWS: 9-128
+        MUSESPARK_OPEN_TEP8_SHARED_EP_FINALIZE_PREFETCH_FRAC: '1'
+        MUSESPARK_OPEN_TEP8_SHARED_EP_POOL_PUBLISH: '1'
+        MUSESPARK_OPEN_TEP8_SHARED_EP_PUSH_IDLE_EXIT: '1'
+        MUSESPARK_OPEN_TEP8_SHARED_EP_VALID_ROWS: '1'
+        MUSESPARK_OPEN_TEP8_MK_PUSH_WIDE: '1'
+        TRTLLM_ALWAYS_STEP: '1'
+        MUSESPARK_OPEN_TEP8_SHARED_EP_BF16_RING: '2'
+        MUSESPARK_OPEN_TEP8_SHARED_EP_EXPERT_CONFIG: 32:236
+        MUSESPARK_OPEN_TEP8_SHARED_EP_DIR: /logs/shared_ep
+        DYN_ROUTER_MODE: least-loaded
+      args:
+        cuda_graph_config:
+          batch_sizes:
+          - 1
+          - 2
+          - 3
+          - 4
+          - 5
+          - 6
+          - 7
+          - 8
+          - 9
+          - 10
+          - 11
+          - 12
+          - 13
+          - 14
+          - 15
+          max_batch_size: 15
+        enable_attention_dp: false
+        kv_cache_config:
+          free_gpu_memory_fraction: 0.97
+          pool_ratio:
+          - 0.047
+          - 0.953
+          max_util_for_resume: 0.998
+        max_batch_size: 15
+        max_num_tokens: 768
+        moe_expert_parallel_size: 8
+        tensor_parallel_size: 8
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: 4080GiB
+override_c520:
+  name: musespark-vr200-dynamo-disagg-c520
+  environment:
+    UV_CACHE_DIR: /tmp/musespark-dflash2/c520/uv
+    XDG_CACHE_HOME: /tmp/musespark-dflash2/c520/xdg
+    TRITON_CACHE_DIR: /tmp/triton
+    TORCHINDUCTOR_CACHE_DIR: /tmp/inductor
+    CUTE_DSL_CACHE_DIR: /tmp/cute_dsl
+  roles:
+    prefill:
+      nodes: 2
+      workers: 2
+      env:
+        TLLM_KV_REMOTE_HOST_NUM_LENDERS: '4'
+        TLLM_KV_REMOTE_HOST_PART: auto
+        TLLM_KV_REMOTE_HOST_EXPECT_GIB: 142,142,142,142
+        TRTLLM_PP_STAGE_HOST_BALANCE: '0'
+        TRTLLM_KV_ROUND_TRIP: '1'
+        FLASHINFER_CACHE_DIR: /tmp/musespark-dflash2/c520/prefill/flashinfer
+        FLASHINFER_WORKSPACE_BASE: /tmp/musespark-dflash2/c520/prefill/flashinfer
+        TLLM_PP_ASYNC_DEPTH: '2'
+        MUSESPARK_OPEN_FMK_MMA2: '3'
+        MUSESPARK_OPEN_PP_BF16_EXPERT_TILE_MIN_ROWS: '2048'
+        MUSESPARK_OPEN_PP_BF16_EXPERT_TILE_SMALL: '64'
+        TLLM_PP_P2P_BUFFERED_SLOT_MB: '1024'
+        MUSESPARK_OPEN_PP_CUTE_EXPERTS_MIN_ROWS: '1024'
+        TLLM_KV_CACHE_MANAGER_V2_STREAM_POOL_SIZE: '16'
+      args:
+        kv_cache_config:
+          free_gpu_memory_fraction: 0.9
+        max_num_tokens: 8192
+        prefill_capture_num_tokens:
+        - 1
+        - 2
+        - 4
+        - 8
+        - 16
+        - 32
+        - 64
+        - 128
+        - 256
+        - 512
+        - 768
+        - 1024
+        - 1280
+        - 1536
+        - 1792
+        - 2048
+        - 2304
+        - 2560
+        - 2816
+        - 3072
+        - 3584
+        - 4096
+        - 5120
+        - 6144
+        - 7168
+        - 8192
+    decode:
+      nodes: 4
+      workers: 2
+      gpus: 8
+      env:
+        FLASHINFER_CACHE_DIR: /tmp/musespark-dflash2/c520/decode/flashinfer
+        FLASHINFER_WORKSPACE_BASE: /tmp/musespark-dflash2/c520/decode/flashinfer
+        MUSESPARK_OPEN_ALLREDUCE: MNNVL
+        MUSESPARK_OPEN_FUSED_FINALIZE_AR_MNNVL: '1'
+        MUSESPARK_OPEN_SHARDED_PROJECTIONS: '1'
+        MUSESPARK_OPEN_FULL_ROUTING_TORCH_ORDER: '0'
+        TRTLLM_DISAGG_GEN_PREFETCH_REQUESTS: '1'
+        TRTLLM_DISAGG_GEN_ADMIT_FAST: '1'
+        TRTLLM_DISAGG_GEN_ADMIT_CHUNK_TOKENS: '131072'
+        TRTLLM_KV_DEFER_CLOSE: '1'
+        TRTLLM_DISAGG_GEN_FREE_CHUNK_TOKENS: '131072'
+        MPI_UCX_RNDV_THRESH: '8388608'
+        MUSESPARK_OPEN_SPARSE_RS: '64'
+        TLLM_KV_DISAGG_GEN_FIT_GATE: '0.998'
+        TLLM_KV_DISAGG_GEN_FIT_GATE_MIN_RESERVE: '0.002'
+        TRTLLM_KV_BOUNCE_MAX_FREE_FRACTION: '0.6'
+        MUSESPARK_OPEN_LEVER_GRAPH_START_QKV_PREFETCH: 'on'
+        MUSESPARK_OPEN_LEVER_WINDOWED_COMMIT_PARALLEL__MIN_REQUESTS: '1'
+        MUSESPARK_OPEN_LEVER_HOT_REPLICAS: 'off'
+        TRTLLM_KV_BOUNCE_RECV_SCATTER_TUNED: '1'
+        MUSESPARK_OPEN_LEVER_REJECTION_SAMPLER: 'off'
+        MUSESPARK_OPEN_DX_MR_KF651: '1'
+        MUSESPARK_OPEN_DX_MR_KF651_V2: '1'
+        MUSESPARK_OPEN_LEVER_DRAFTER_KV_FORK_BEFORE_HEAD: 'on'
+        MUSESPARK_OPEN_LEVER_DRAFTER_KV_FORK_BEFORE_HEAD__MAX_BATCH: '16'
+        MUSESPARK_OPEN_LEVER_DRAFTER_KV_FORK_BEFORE_HEAD__PAGED_CHAIN: '2'
+        MUSESPARK_OPEN_LEVER_DRAFTER_KV_FORK_BEFORE_HEAD__PAGED_COMMIT: '1'
+        MUSESPARK_OPEN_LEVER_FINALIZE_ENTRY_TRIGGER: 'on'
+        MUSESPARK_OPEN_LEVER_FINALIZE_ENTRY_TRIGGER__MAX_BATCH: '16'
+        MUSESPARK_OPEN_LEVER_FULL_ATTENTION_FOLD_MULTI: 'on'
+        MUSESPARK_OPEN_LEVER_FULL_ATTENTION_FOLD_MULTI__MAX_BATCH: '16'
+        MUSESPARK_OPEN_LEVER_HEAD_SAMPLER_COOP_FOLD: 'on'
+        MUSESPARK_OPEN_LEVER_HEAD_SAMPLER_COOP_FOLD__DIST_FABRIC: '1'
+        MUSESPARK_OPEN_LEVER_HEAD_SAMPLER_COOP_FOLD__DIST_MIN_ROWS: '16'
+        MUSESPARK_OPEN_LEVER_HEAD_SAMPLER_COOP_FOLD__TOPP_ROUNDS: '2'
+        MUSESPARK_OPEN_LEVER_HEAD_SAMPLER_COOP_FOLD__VERIFY_GRID: '1'
+        MUSESPARK_OPEN_LEVER_HOP_ENTRY_TRIGGER: 'on'
+        MUSESPARK_OPEN_LEVER_HOP_ENTRY_TRIGGER__INPUT_BOUNDARY: '1'
+        MUSESPARK_OPEN_LEVER_HOP_ENTRY_TRIGGER__MAX_BATCH: '16'
+        MUSESPARK_OPEN_LEVER_INCREMENTAL_BLOCK_OFFSETS: 'on'
+        MUSESPARK_OPEN_LEVER_INCREMENTAL_BLOCK_OFFSETS__MAX_BATCH: '16'
+        MUSESPARK_OPEN_LEVER_INCREMENTAL_BLOCK_OFFSETS__POOL_GROUPS: '1'
+        MUSESPARK_OPEN_LEVER_MULTI_REQUEST_POST_ATTENTION_HOP: 'on'
+        MUSESPARK_OPEN_LEVER_MULTI_REQUEST_PREP_APPEND: 'on'
+        MUSESPARK_OPEN_LEVER_MULTI_REQUEST_SPLIT_KV: 'on'
+        MUSESPARK_OPEN_LEVER_NEXT_QKV_PREFETCH_SKIP: 'on'
+        MUSESPARK_OPEN_LEVER_NEXT_QKV_PREFETCH_SKIP__MAX_BATCH: '16'
+        MUSESPARK_OPEN_LEVER_PACKED_PREP_APPEND: 'on'
+        MUSESPARK_OPEN_LEVER_PREROUTED_EXPERTS: 'on'
+        MUSESPARK_OPEN_LEVER_PREROUTED_EXPERTS__MAX_BATCH: '16'
+        MUSESPARK_OPEN_LEVER_PREROUTED_EXPERTS__TEP8_MAX_ROWS: '256'
+        MUSESPARK_OPEN_LEVER_PROJECTION_PUBLISH: 'on'
+        MUSESPARK_OPEN_LEVER_ROUTER_GEMM: 'on'
+        MUSESPARK_OPEN_LEVER_SPLIT_KV_DEEP_RINGS: 'on'
+        MUSESPARK_OPEN_LEVER_SPLIT_KV_DEEP_RINGS__MAX_BATCH: '16'
+        MUSESPARK_OPEN_LEVER_STEP_COMMIT_V2: 'on'
+        MUSESPARK_OPEN_LEVER_STEP_COMMIT_V2__MAX_BATCH: '16'
+        MUSESPARK_OPEN_LEVER_STEP_COMMIT_V2__OVERLAP_FOLD: '2'
+        MUSESPARK_OPEN_LEVER_SWA_EIGHT_REQUESTS: 'on'
+        MUSESPARK_OPEN_LEVER_SWA_EIGHT_REQUESTS__MAX_BATCH: '16'
+        MUSESPARK_OPEN_LEVER_SWA_ONE_CLUSTER_BLOCK: 'on'
+        MUSESPARK_OPEN_LEVER_SWA_ONE_CLUSTER_BLOCK__EXACT: '1'
+        MUSESPARK_OPEN_LEVER_SWA_ONE_CLUSTER_BLOCK__MAX_BATCH: '16'
+        MUSESPARK_OPEN_LEVER_SWA_ONE_CLUSTER_BLOCK__TEP8_MAX_REQUESTS: '16'
+        MUSESPARK_OPEN_LEVER_SWA_ONE_CLUSTER_BLOCK__TEP8_TWO_CTA_MIN_REQUESTS: '12'
+        MUSESPARK_OPEN_LEVER_SWA_PREP_SPLIT: 'on'
+        MUSESPARK_OPEN_LEVER_SWA_PREP_SPLIT__MAX_BATCH: '16'
+        MUSESPARK_OPEN_LEVER_TEP8_DIRECT_HOP: 'on'
+        MUSESPARK_OPEN_LEVER_TEP8_DIRECT_HOP__L2_PREFETCH: '1'
+        MUSESPARK_OPEN_LEVER_TEP8_DIRECT_HOP__MAX_BATCH: '16'
+        MUSESPARK_OPEN_LEVER_TEP8_DIRECT_HOP__MAX_ROWS: '256'
+        MUSESPARK_OPEN_LEVER_TEP8_DIRECT_HOP__PRODUCER: 2cta
+        MUSESPARK_OPEN_LEVER_TEP8_DRAFTER_WIDE_GEMMS: 'on'
+        MUSESPARK_OPEN_LEVER_TEP8_DRAFTER_WIDE_GEMMS__DEEP_STAGES: '1'
+        MUSESPARK_OPEN_LEVER_TEP8_DRAFTER_WIDE_GEMMS__MAX_BATCH: '16'
+        MUSESPARK_OPEN_LEVER_TEP8_DRAFTER_WIDE_GEMMS__PDL_CONV_MAX_ROWS: '64'
+        MUSESPARK_OPEN_LEVER_TEP8_EARLY_MULTICAST_HOP: 'on'
+        MUSESPARK_OPEN_LEVER_TEP8_EARLY_MULTICAST_HOP__MAX_BATCH: '16'
+        MUSESPARK_OPEN_LEVER_TEP8_FC_SHARD_WIDE: 'on'
+        MUSESPARK_OPEN_LEVER_TEP8_FC_SHARD_WIDE__MAX_BATCH: '16'
+        MUSESPARK_OPEN_LEVER_TEP8_FC_SHARD_WIDE__MAX_ROWS: '128'
+        MUSESPARK_OPEN_LEVER_TEP8_FINALIZE_TRANSPORT_64: 'on'
+        MUSESPARK_OPEN_LEVER_TEP8_FINALIZE_TRANSPORT_64__CHUNKED: '1'
+        MUSESPARK_OPEN_LEVER_TEP8_FINALIZE_TRANSPORT_64__MAX_BATCH: '16'
+        MUSESPARK_OPEN_LEVER_TEP8_FINALIZE_TRANSPORT_64__TOKENS: '256'
+        MUSESPARK_OPEN_LEVER_TEP8_FINALIZE_TRANSPORT_64__TWO_PHASE_MIN_TOKENS: '145'
+        MUSESPARK_OPEN_LEVER_TEP8_POOL_PROGRAMMATIC_FORK: 'on'
+        MUSESPARK_OPEN_LEVER_TEP8_POOL_PROGRAMMATIC_FORK__MAX_BATCH: '16'
+        MUSESPARK_OPEN_LEVER_TEP8_POOL_PROGRAMMATIC_FORK__NORM_PREFETCH: '1'
+        MUSESPARK_OPEN_LEVER_TEP8_PUBLISH_JOIN: 'on'
+        MUSESPARK_OPEN_LEVER_TEP8_PUBLISH_JOIN__ENTRY_TRIGGER: '1'
+        MUSESPARK_OPEN_LEVER_TEP8_PUBLISH_JOIN__MAX_BATCH: '16'
+        MUSESPARK_OPEN_LEVER_TEP8_PUBLISH_SPLITK: 'on'
+        MUSESPARK_OPEN_LEVER_TEP8_PUBLISH_SPLITK__MAX_BATCH: '16'
+        MUSESPARK_OPEN_LEVER_TEP8_PUBLISH_SPLITK__MAX_ROWS: '384'
+        MUSESPARK_OPEN_LEVER_TEP8_PUBLISH_SPLITK__WIDE_POOL_TILE: 64x64
+        MUSESPARK_OPEN_LEVER_TEP8_PUBLISH_SPLITK__WIDE_TILE_MIN_ROWS: '97'
+        MUSESPARK_OPEN_LEVER_TEP8_PUBLISH_SPLITK__WIDE_UNPOOL_TILE: 64x64
+        MUSESPARK_OPEN_LEVER_TEP8_RING_BUDDY_PDL: 'on'
+        MUSESPARK_OPEN_LEVER_TEP8_RING_BUDDY_PDL__MAX_BATCH: '16'
+        MUSESPARK_OPEN_LEVER_TEP8_RING_BUDDY_PDL__TRIGGER: '1'
+        MUSESPARK_OPEN_LEVER_TEP8_RING_BUDDY_PDL__PAD: '1'
+        MUSESPARK_OPEN_LEVER_TEP8_RING_BUDDY_WIDE: 'on'
+        MUSESPARK_OPEN_LEVER_TEP8_RING_BUDDY_WIDE__MAX_BATCH: '16'
+        MUSESPARK_OPEN_LEVER_TEP8_RING_BUDDY_WIDE__MAX_ROWS: '256'
+        MUSESPARK_OPEN_LEVER_TEP8_ROUTER_PREWAIT: 'on'
+        MUSESPARK_OPEN_LEVER_TEP8_ROUTER_PREWAIT__MAX_BATCH: '16'
+        MUSESPARK_OPEN_LEVER_TEP8_ROUTER_PUSH: 'on'
+        MUSESPARK_OPEN_LEVER_TEP8_ROUTER_PUSH__MAX_BATCH: '16'
+        MUSESPARK_OPEN_LEVER_TEP8_ROUTER_PUSH__MIN_ROWS: '9'
+        MUSESPARK_OPEN_LEVER_TEP8_ROUTER_PUSH__ROUTE_ROW_MAX: '128'
+        MUSESPARK_OPEN_LEVER_TEP8_ROUTER_PUSH__ROUTE_WIDE_V2: '1'
+        MUSESPARK_OPEN_LEVER_TEP8_ROUTER_PUSH__TEP8_MAX_ROWS: '256'
+        MUSESPARK_OPEN_LEVER_TEP8_TILE_PLACEMENT: 'on'
+        MUSESPARK_OPEN_LEVER_TEP8_TILE_PLACEMENT__MAX_BATCH: '32'
+        MUSESPARK_OPEN_LEVER_TEP8_TILE_PLACEMENT__MAX_ROWS: '256'
+        MUSESPARK_OPEN_LEVER_TEP8_TILE_PLACEMENT__MIN_ROWS: '33'
+        MUSESPARK_OPEN_LEVER_TEP8_UNPOOL_DIRECT_WIDE: 'on'
+        MUSESPARK_OPEN_LEVER_TEP8_WIDE64_SPLITK: 'on'
+        MUSESPARK_OPEN_LEVER_TEP8_WIDE64_SPLITK__MAX_BATCH: '16'
+        MUSESPARK_OPEN_LEVER_TEP8_WIDE64_SPLITK__MAX_ROWS: '256'
+        MUSESPARK_OPEN_LEVER_TEP8_WIDE64_SPLITK__MIN_ROWS: '33'
+        MUSESPARK_OPEN_LEVER_TEP8_WIDE64_SPLITK__PREP_FOLD: '1'
+        MUSESPARK_OPEN_LEVER_TEP8_WIDE64_SPLITK__PREP_FOLD_MAX_ROWS: '256'
+        MUSESPARK_OPEN_LEVER_TEP8_WIDE64_SPLITK__WIDE2_SPLIT_K: '2'
+        MUSESPARK_OPEN_SM107_TEP8_QKV_PREPFOLD_KTILE: '128'
+        MUSESPARK_OPEN_LEVER_TEP8_WIDE64_SPLITK__WIDE_TILE: 2cta
+        MUSESPARK_OPEN_LEVER_TEP8_WIDE_PROJECTION_GATHERS: 'on'
+        MUSESPARK_OPEN_LEVER_TEP8_WIDE_PROJECTION_GATHERS__MAX_BATCH: '16'
+        MUSESPARK_OPEN_LEVER_VOCAB_PARALLEL_HEAD: auto
+        MUSESPARK_OPEN_LEVER_VOCAB_PARALLEL_HEAD__MAX_BATCH: '8'
+        MUSESPARK_OPEN_LEVER_WEIGHT_PREFETCH_AFTER_JOIN: 'on'
+        MUSESPARK_OPEN_LEVER_WEIGHT_PREFETCH_AFTER_JOIN__MAX_BATCH: '16'
+        MUSESPARK_OPEN_LEVER_WIDE_DENSE_GEMMS: 'on'
+        MUSESPARK_OPEN_LEVER_WIDE_DRAFTER_HOPS: 'on'
+        MUSESPARK_OPEN_LEVER_WIDE_DRAFTER_HOPS__TEP8_TWO_SHOT_MAX_ROWS: '64'
+        MUSESPARK_OPEN_LEVER_WIDE_DRAFTER_HOPS__TEP8_TWO_SHOT_MIN_ROWS: '25'
+        MUSESPARK_OPEN_LEVER_WIDE_FULL_ATTENTION: 'on'
+        MUSESPARK_OPEN_LEVER_WIDE_NORM_GATE_PDL: 'on'
+        MUSESPARK_OPEN_LEVER_WIDE_NORM_GATE_PDL__MAX_BATCH: '16'
+        MUSESPARK_OPEN_LEVER_WIDE_SPLIT_SAMPLER: 'on'
+        MUSESPARK_OPEN_LEVER_WIDE_SPLIT_SAMPLER__DIST_CHUNK: '1'
+        MUSESPARK_OPEN_LEVER_WIDE_SWA_BLOCK: 'on'
+        MUSESPARK_OPEN_LL_QKV_WEIGHT_LAYOUT: '0'
+        MUSESPARK_OPEN_LEVER_TEP8_ROUTER_PUSH__EARLY_TRIGGER: '1'
+        MUSESPARK_OPEN_LEVER_TEP8_ROUTER_PUSH__EARLY_TRIGGER_MIN_ROWS: '57'
+        MUSESPARK_OPEN_LEVER_TEP8_FINALIZE_TRANSPORT_64__INDEX_PREFETCH: '1'
+        MUSESPARK_OPEN_LEVER_TEP8_DRAFTER_WIDE_GEMMS__SILU_FOLD: '1'
+        MUSESPARK_OPEN_LEVER_TEP8_DRAFTER_WIDE_GEMMS__WINDOW_TILES: '2'
+        MUSESPARK_OPEN_LEVER_TEP8_DRAFTER_WIDE_GEMMS__WINDOW_MIN_ROWS: '57'
+        MUSESPARK_OPEN_LEVER_TEP8_DRAFTER_WIDE_GEMMS__SELECTOR_FORK_MAX_ROWS: '56'
+        MUSESPARK_OPEN_LEVER_TEP8_DRAFTER_WIDE_GEMMS__PREFETCH: '1'
+        MUSESPARK_OPEN_LEVER_TEP8_DIRECT_HOP__POLL_FIRST: '1'
+        MUSESPARK_OPEN_AD_FA_PREPFOLD: '1'
+        MUSESPARK_OPEN_DX_MR_KF651_STAGES: '24'
+        MUSESPARK_OPEN_LEVER_SWA_ONE_CLUSTER_BLOCK__TEP8_FAST: '1'
+        MUSESPARK_OPEN_LEVER_SWA_ONE_CLUSTER_BLOCK__TEP8_FAST_POSTSTAGE: '1'
+        MUSESPARK_OPEN_LEVER_SWA_ONE_CLUSTER_BLOCK__TEP8_ROW_SPLIT_MAX_REQUESTS: '2'
+        MUSESPARK_OPEN_LEVER_SWA_ONE_CLUSTER_BLOCK__TEP8_FAST_ONE_REQUEST: '1'
+        MUSESPARK_OPEN_SM107_BF16_EXPERT_TACTIC: 32,63:17:128
+        MUSESPARK_OPEN_LEVER_TEP8_TILE_PLACEMENT__BF16_COST_A: '85'
+        MUSESPARK_OPEN_LEVER_TEP8_TILE_PLACEMENT__BF16_COST_B: '34'
+        MUSESPARK_OPEN_LEVER_TEP8_TILE_PLACEMENT__BF16_TILE: '32'
+        MUSESPARK_OPEN_DIE_LOCAL_EXPERTS: fc12
+        MUSESPARK_OPEN_DRAFT_PATH_SAMPLE_BLOCK: '16'
+        MUSESPARK_OPEN_LEVER_SWA_ONE_CLUSTER_BLOCK__TEP8_FAST_TWO_CTA: '1'
+        MUSESPARK_OPEN_TEP8_SHARED_EP_GROUPS: '2'
+        MUSESPARK_OPEN_TEP8_SHARED_EP_GROUP_ROWS: '384'
+        MUSESPARK_OPEN_TEP8_SHARED_EP_ASSIGN: cuda
+        MUSESPARK_OPEN_TEP8_SHARED_EP_ASSIGN_FAST: '1'
+        MUSESPARK_OPEN_TEP8_SHARED_EP_ROWBAL: '32'
+        MUSESPARK_OPEN_TEP8_SHARED_EP_TILE32_ROWS: '96'
+        MUSESPARK_OPEN_TEP8_SHARED_EP_TILE_MIN: '32'
+        MUSESPARK_OPEN_TEP8_SHARED_EP_FINALIZE: oneshot
+        MUSESPARK_OPEN_TEP8_SHARED_EP_FINALIZE_PDL: '1'
+        MUSESPARK_OPEN_TEP8_SHARED_EP_FINALIZE_P2S: '1'
+        MUSESPARK_OPEN_TEP8_SHARED_EP_FINALIZE_KEEP_POLLING: '1'
+        MUSESPARK_OPEN_TEP8_SHARED_EP_FINALIZE_PREFETCH_ROWS: 9-384
+        MUSESPARK_OPEN_TEP8_SHARED_EP_FINALIZE_PREFETCH_FRAC: '1'
+        MUSESPARK_OPEN_TEP8_SHARED_EP_POOL_PUBLISH: '1'
+        MUSESPARK_OPEN_TEP8_SHARED_EP_PUSH_IDLE_EXIT: '1'
+        MUSESPARK_OPEN_TEP8_SHARED_EP_VALID_ROWS: '1'
+        MUSESPARK_OPEN_TEP8_MK_PUSH_WIDE: '1'
+        TRTLLM_ALWAYS_STEP: '1'
+        MUSESPARK_OPEN_TEP8_SHARED_EP_BF16_RING: '2'
+        MUSESPARK_OPEN_DEPLOYMENT_DEFAULTS: '0'
+        MUSESPARK_OPEN_TEP8_SHARED_EP_POOL_AFTER_PUSH: '2'
+        MUSESPARK_OPEN_TEP8_SHARED_EP_EXPERT_CONFIG: 32:236
+        TLLM_KV_REMOTE_HOST_LEND_GIB: '284'
+        TLLM_KV_REMOTE_HOST_LEND_PARTS: '2'
+        MUSESPARK_OPEN_TEP8_SHARED_EP_DIR: /logs/shared_ep
+        TLLM_AUTOTUNER_CACHE_PATH: /tmp/musespark-dflash2/c520/decode/autotuner.json
+        MUSESPARK_OPEN_SM107_TEP8_HOP_LARGE: 2:0:257
+        MUSESPARK_OPEN_SM107_TEP8_PREROUTED_TILE32_MAX_ROWS: '384'
+        MUSESPARK_OPEN_SM107_TEP_DIST_CHUNKS: '3'
+        DYN_ROUTER_MODE: least-loaded
+      args:
+        cuda_graph_config:
+          batch_sizes:
+          - 1
+          - 2
+          - 3
+          - 4
+          - 5
+          - 6
+          - 7
+          - 8
+          - 9
+          - 10
+          - 11
+          - 12
+          - 13
+          - 14
+          - 15
+          - 16
+          - 17
+          - 18
+          - 19
+          - 20
+          - 21
+          - 22
+          - 23
+          - 24
+          - 25
+          - 26
+          - 27
+          - 28
+          - 29
+          - 30
+          - 31
+          - 32
+          - 33
+          - 34
+          - 35
+          - 36
+          - 37
+          - 38
+          - 39
+          - 40
+          - 41
+          - 42
+          - 43
+          - 44
+          max_batch_size: 44
+        enable_attention_dp: false
+        kv_cache_config:
+          free_gpu_memory_fraction: 0.97
+          pool_ratio:
+          - 0.047
+          - 0.953
+          max_util_for_resume: 0.998
+        max_batch_size: 44
+        max_num_tokens: 768
+        moe_expert_parallel_size: 8
+        tensor_parallel_size: 8
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: 4096GiB
+override_c1024:
+  name: musespark-vr200-dynamo-disagg-c1024
+  environment:
+    UV_CACHE_DIR: /tmp/musespark-dflash2/c1024/uv
+    XDG_CACHE_HOME: /tmp/musespark-dflash2/c1024/xdg
+    TRITON_CACHE_DIR: /tmp/triton
+    TORCHINDUCTOR_CACHE_DIR: /tmp/inductor
+    CUTE_DSL_CACHE_DIR: /tmp/cute_dsl
+  roles:
+    prefill:
+      nodes: 4
+      workers: 4
+      env:
+        FLASHINFER_CACHE_DIR: /tmp/musespark-dflash2/c1024/prefill/flashinfer
+        FLASHINFER_WORKSPACE_BASE: /tmp/musespark-dflash2/c1024/prefill/flashinfer
+        TLLM_PP_P2P_BUFFERED_SLOT_MB: '896'
+        TLLM_KV_REMOTE_HOST_NUM_LENDERS: '4'
+        TLLM_KV_REMOTE_HOST_PART: auto
+        TLLM_KV_REMOTE_HOST_EXPECT_GIB: 71,71,71,71
+      args:
+        kv_cache_config:
+          free_gpu_memory_fraction: 0.935
+        max_num_tokens: 4096
+        prefill_capture_num_tokens:
+        - 1
+        - 2
+        - 4
+        - 8
+        - 16
+        - 32
+        - 64
+        - 128
+        - 256
+        - 512
+        - 768
+        - 1024
+        - 1280
+        - 1536
+        - 1792
+        - 2048
+        - 2304
+        - 2560
+        - 2816
+        - 3072
+        - 3584
+        - 4096
+    decode:
+      nodes: 4
+      workers: 1
+      gpus: 16
+      env:
+        FLASHINFER_CACHE_DIR: /tmp/musespark-dflash2/c1024/decode/flashinfer
+        FLASHINFER_WORKSPACE_BASE: /tmp/musespark-dflash2/c1024/decode/flashinfer
+        MUSESPARK_OPEN_FULL_ROUTING_TORCH_ORDER: '1'
+        TRTLLM_DISAGG_GEN_PREFETCH_REQUESTS: '2'
+        TLLM_DISAGG_GEN_PREFETCH_ADP: '1'
+        TLLM_KV_DISAGG_GEN_FIT_GATE: '0.995'
+        TLLM_KV_DISAGG_GEN_FIT_GATE_MIN_RESERVE: '0.005'
+        MUSESPARK_OPEN_LEVER_SWA_ONE_CLUSTER_BLOCK: 'off'
+        MUSESPARK_OPEN_DEP_TARGET: '1'
+        MUSESPARK_OPEN_DEP_T_PATH: draft_head,draft_head_sampled
+        MUSESPARK_OPEN_DEP_DRAFTER: block_conv
+        MUSESPARK_OPEN_DEP_FAST_PATHS: 'on'
+        TLLM_ADP_GEN_ROUTER: late3
+        TLLM_ADP_GEN_ROUTER_COST_A_MS: '0.07'
+        TLLM_ADP_GEN_ROUTER_COST_B_MS_PER_MTOK: '2.82'
+        TLLM_ADP_GEN_ROUTER_GROWTH_TOKENS: '0'
+        TLLM_ADP_GEN_ROUTER_LOG_EVERY: '100'
+        TLLM_ADP_GEN_ROUTER_CHECK: '1'
+        TLLM_ADP_GEN_ROUTER_PLACE: bestfit
+        TLLM_ADP_OWN_GRAPH: 24,28,32
+        TRTLLM_SPEC_SKIP_GREEDY_GRAPHS: '1'
+        PYTORCH_ALLOC_CONF: expandable_segments:True
+        TLLM_KV_REMOTE_HOST_LEND_GIB: '284'
+        TLLM_KV_REMOTE_HOST_LEND_PARTS: '4'
+        TORCH_EXTENSIONS_DIR: /tmp/torch_extensions_dep_mk
+        DYN_ROUTER_MODE: round-robin
+      args:
+        cuda_graph_config:
+          batch_sizes:
+          - 1
+          - 2
+          - 3
+          - 4
+          - 5
+          - 6
+          - 7
+          - 8
+          - 9
+          - 10
+          - 11
+          - 12
+          - 13
+          - 14
+          - 15
+          - 16
+          - 17
+          - 18
+          - 19
+          - 20
+          - 21
+          - 22
+          - 23
+          - 24
+          - 25
+          - 26
+          - 27
+          - 28
+          - 29
+          - 30
+          - 31
+          - 32
+          max_batch_size: 32
+        enable_attention_dp: true
+        kv_cache_config:
+          free_gpu_memory_fraction: 0.992
+          pool_ratio:
+          - 0.044
+          - 0.956
+          max_util_for_resume: 0.995
+        max_batch_size: 32
+        max_num_tokens: 256
+        moe_expert_parallel_size: 16
+        tensor_parallel_size: 16
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: 4544GiB
+override_c1152:
+  name: musespark-vr200-dynamo-disagg-c1152
+  environment:
+    UV_CACHE_DIR: /tmp/musespark-dflash2/c1152/uv
+    XDG_CACHE_HOME: /tmp/musespark-dflash2/c1152/xdg
+    TRITON_CACHE_DIR: /tmp/triton
+    TORCHINDUCTOR_CACHE_DIR: /tmp/inductor
+    CUTE_DSL_CACHE_DIR: /tmp/cute_dsl
+  roles:
+    prefill:
+      nodes: 4
+      workers: 4
+      env:
+        TRTLLM_KV_ROUND_TRIP: '1'
+        FLASHINFER_CACHE_DIR: /tmp/musespark-dflash2/c1152/prefill/flashinfer
+        FLASHINFER_WORKSPACE_BASE: /tmp/musespark-dflash2/c1152/prefill/flashinfer
+        TLLM_PP_P2P_BUFFERED_SLOT_MB: '896'
+        TLLM_KV_REMOTE_HOST_NUM_LENDERS: '4'
+        TLLM_KV_REMOTE_HOST_PART: auto
+        TLLM_KV_REMOTE_HOST_EXPECT_GIB: 71,71,71,71
+      args:
+        kv_cache_config:
+          free_gpu_memory_fraction: 0.935
+        max_num_tokens: 4096
+        prefill_capture_num_tokens:
+        - 1
+        - 2
+        - 4
+        - 8
+        - 16
+        - 32
+        - 64
+        - 128
+        - 256
+        - 512
+        - 768
+        - 1024
+        - 1280
+        - 1536
+        - 1792
+        - 2048
+        - 2304
+        - 2560
+        - 2816
+        - 3072
+        - 3584
+        - 4096
+    decode:
+      nodes: 4
+      workers: 1
+      gpus: 16
+      env:
+        FLASHINFER_CACHE_DIR: /tmp/musespark-dflash2/c1152/decode/flashinfer
+        FLASHINFER_WORKSPACE_BASE: /tmp/musespark-dflash2/c1152/decode/flashinfer
+        MUSESPARK_OPEN_FULL_ROUTING_TORCH_ORDER: '1'
+        TRTLLM_DISAGG_GEN_PREFETCH_REQUESTS: '2'
+        TLLM_DISAGG_GEN_PREFETCH_ADP: '1'
+        TLLM_KV_DISAGG_GEN_FIT_GATE: '0.995'
+        TLLM_KV_DISAGG_GEN_FIT_GATE_MIN_RESERVE: '0.005'
+        MUSESPARK_OPEN_LEVER_SWA_ONE_CLUSTER_BLOCK: 'off'
+        MUSESPARK_OPEN_DEP_TARGET: '1'
+        MUSESPARK_OPEN_DEP_T_PATH: draft_head,draft_head_sampled
+        MUSESPARK_OPEN_DEP_DRAFTER: block_conv
+        MUSESPARK_OPEN_DEP_FAST_PATHS: 'on'
+        TRTLLM_KV_ROUND_TRIP: '1'
+        TLLM_ADP_GEN_ROUTER: late3
+        TLLM_ADP_GEN_ROUTER_COST_A_MS: '0.07'
+        TLLM_ADP_GEN_ROUTER_COST_B_MS_PER_MTOK: '2.82'
+        TLLM_ADP_GEN_ROUTER_GROWTH_TOKENS: '0'
+        TLLM_ADP_GEN_ROUTER_LOG_EVERY: '100'
+        TLLM_ADP_GEN_ROUTER_CHECK: '1'
+        TLLM_ADP_GEN_ROUTER_PLACE: bestfit
+        TLLM_ADP_OWN_GRAPH: 24,28,32
+        TRTLLM_SPEC_SKIP_GREEDY_GRAPHS: '1'
+        PYTORCH_ALLOC_CONF: expandable_segments:True
+        TRTLLM_DISAGG_GEN_ADMIT_FAST: '1'
+        TLLM_KV_REMOTE_HOST_LEND_GIB: '284'
+        TLLM_KV_REMOTE_HOST_LEND_PARTS: '4'
+        TORCH_EXTENSIONS_DIR: /tmp/torch_extensions_dep_mk
+        DYN_ROUTER_MODE: round-robin
+      args:
+        cuda_graph_config:
+          batch_sizes:
+          - 1
+          - 2
+          - 3
+          - 4
+          - 5
+          - 6
+          - 7
+          - 8
+          - 9
+          - 10
+          - 11
+          - 12
+          - 13
+          - 14
+          - 15
+          - 16
+          - 17
+          - 18
+          - 19
+          - 20
+          - 21
+          - 22
+          - 23
+          - 24
+          - 25
+          - 26
+          - 27
+          - 28
+          - 29
+          - 30
+          - 31
+          - 32
+          max_batch_size: 32
+        enable_attention_dp: true
+        kv_cache_config:
+          free_gpu_memory_fraction: 0.992
+          pool_ratio:
+          - 0.044
+          - 0.956
+          max_util_for_resume: 0.995
+        max_batch_size: 32
+        max_num_tokens: 256
+        moe_expert_parallel_size: 16
+        tensor_parallel_size: 16
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: 4544GiB

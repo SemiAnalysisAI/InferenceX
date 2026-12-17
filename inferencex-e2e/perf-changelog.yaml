@@ -14742,3 +14742,11 @@
     - "Add GLM-5.3-Flash MXFP4 TokenSpeed AgentX on MI355X with AMD's Quark checkpoint amd/GLM-5.3-Flash-Quark-MXFP4 (revision b5688f25) and its native MTP head, served as it ships, on the 20261215 nightly wheels built from lightseekorg/tokenspeed@d605479c1ff61fdcb6e51cfc77be43463033fc05 with tokenspeed-smg 1.16.0.post20261205 (no 131,072-token output cap on GLM-5.3-Flash) and the digest-pinned ROCm 7.2.4 runner image. One aggregated worker (attention and MoE TP, EP1), FP8 KV, prefix caching with in-forward state checkpoints, exact all-reduce, a 1,048,576-token context, 8192-token prefill chunks and a running cap of twice the concurrency: TP4 at concurrency 1, 2, 8, 16, 24, 32, 40 and 48."
     - "TP4 drafts five tokens at concurrency 1, 2 and 8, four at 16 and three from 24, with mixed prefill/decode batches from concurrency 8. No point uses a Host L2. The NextN draft runs as it ships, with FP8 128x128 block-scale weights. Synthetic acceptance comes from the GLM-5.3-Flash golden MTP curve with the greedy sampler; evals verify for real with the triton sampler."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5606
+
+- config-keys:
+    - musespark-fp4-vr200-dynamo-trt-agentic-dflash2-agg
+    - musespark-fp4-vr200-dynamo-trt-agentic-dflash2-disagg
+  scenario-type: [agentic-coding]
+  description:
+    - "Add aggregated and disaggregated Muse Spark Open NVFP4 AgentX configurations for Vera Rubin NVL72 with Dynamo, TensorRT-LLM, and the DFlash2 drafter."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX

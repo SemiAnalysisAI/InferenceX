@@ -879,10 +879,13 @@ clusters:
         single-node-models: staged
         container-aliases: [dynamo-trtllm, dynamo-sglang]
         nginx-aliases: [nginx-sqsh]
+        env:
+          ENROOT_ROOTFS_WRITABLE: "1"
         agentic-volume-mounts:
           aiperf-cache: /aiperf_mmap_cache
           hf-hub-cache: /hf_hub_cache
         power-exporter-port: 9401
+        cpu-power-exporter: {source: acpi}
   mi300x-amd:
     gpus-per-node: 8
     available-cpu-dram-mib: 1_531_436
