@@ -180,7 +180,11 @@ request after mandatory primers and a 20-minute profile, leaving fixed-sequence
 and eval settings canonical; `evals-last` holds the eval jobs until every
 throughput job has finished with any result, where by default they start
 alongside throughput. `evals-last` applies to same-repository sweeps only and
-its runs stay reusable. `all-evals`/`evals-only` reject changelog additions
+its runs stay reusable. `low-priority` runs a same-repository sweep as
+background work, like Klaud Cold runs. Its jobs carry the `klaud | ` name
+prefix and queue behind all other work with no aging bonus. The priority
+scheduler may cancel and rerun them when other work has waited. The matrix and
+results are unchanged. `all-evals`/`evals-only` reject changelog additions
 with `append-only: true` or `no-evals: true`. Do not reuse an `evals-only` or
 `agentx-fast` run. For lowest-concurrency smoke, dispatch `e2e-tests.yml` with
 `trim-conc: true`; no PR label trims concurrency.
@@ -189,8 +193,9 @@ Labels authorize same-repository sweeps on draft or ready PRs. Marking ready
 does not dispatch a sweep. Changing a recognized primary or modifier label
 cancels the active sweep; another starts only if a primary label remains.
 To retrigger an already-labeled PR, remove and reapply its primary label.
-Merge conflicts block sweeps. Queue priority comes from the PR diff and the
-PR description's checklist, not priority labels. When
+Merge conflicts block sweeps. Apart from the `low-priority` background queue,
+queue priority comes from the PR diff and the PR description's checklist, not
+labels. When
 `PRIORITY_SCHEDULER_ENABLED` is true, each sweep's setup job uploads a
 `scheduling-facts.json` artifact. It keys every queued job by the token in its
 `ci-job-<token>` runner label and lists the facts the classifier credited
@@ -397,8 +402,7 @@ them against the same vectors. The `h3-results` video bundle is not redacted, be
 
 Scheduled and run-completion jobs (Klaud, `close-inactive`,
 scheduled AL gate prompt warming, video quality scoring) and
-the pull request bots (recipe reminder, infx diff comment,
-CODEOWNER sign-off verification) run only in `SemiAnalysisAI/InferenceX`.
+the pull request bots (recipe reminder and infx diff comment) run only in `SemiAnalysisAI/InferenceX`.
 Sweeps, CI, staging, ingest, and manual dispatches run in any repository,
 configured by these repository variables:
 

@@ -14720,6 +14720,21 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5468
 
 - config-keys:
+    - musespark-fp4-rtx6000pro-sglang-agentic-dflash
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add a Muse Spark Open FP4 SGLang AgentX baseline on eight RTX PRO 6000 GPUs."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5640
+
+- config-keys:
+    - dsv41flash-fp4-b200-vllm-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the vLLM image from cu134-nightly-40941f2 to cu134-nightly-f5d9329, pinned by digest."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5682
+
+- config-keys:
     - glm5.3flash-fp4-mi355x-tokenspeed-agentic-mtp
   scenario-type:
     - agentic-coding

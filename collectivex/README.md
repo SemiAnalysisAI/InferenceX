@@ -35,7 +35,7 @@ runs the decode and prefill ladders; `low-latency` runs decode, plus prefill for
 
 | Backend | Engine selector (`maturity`) | `normal` | `low-latency` |
 |---|---|---|---|
-| `deepep-v2` | vLLM `--all2all-backend deepep_v2`, SGLang `--moe-a2a-backend deepep` (`production` in normal mode; `candidate` in low-latency, whose kernels take this shape only with our build patch) | EP8, EP16: H100, H200, B200, B300, GB200, GB300 | EP8: H100. EP8, EP16: H200, B200, GB200, GB300 |
+| `deepep-v2` | vLLM `--all2all-backend deepep_v2`, SGLang `--moe-a2a-backend deepep` (`production` in normal mode; `candidate` in low-latency, whose kernels take top-16 only with our build patch) | EP8, EP16: H100, H200, B200, B300, GB200, GB300 | EP8: H100. EP8, EP16: H200, B200, GB200, GB300 |
 | `deepep-v26` | none yet; no engine image builds DeepEP V2.6 (`candidate`) | EP8, EP16: H200, B200, GB200, GB300 | none; V2.5 removed the legacy low-latency kernels |
 | `mori` | vLLM `--all2all-backend mori_*`, SGLang `--moe-a2a-backend mori` (`production`) | EP8, EP16: MI300X, MI325X, MI355X | EP16: MI300X, MI325X, MI355X |
 | `uccl-ep` | none; engines load it as a drop-in `deep_ep` under vLLM's DeepEP backends (`candidate`) | EP8: H100, H200, B200, MI300X, MI325X, MI355X. EP16: H100, H200, B200, MI300X, MI325X | EP8: B200. EP8, EP16: H100, H200 |
@@ -43,16 +43,12 @@ runs the decode and prefill ladders; `low-latency` runs decode, plus prefill for
 | `flashinfer-ep` | vLLM `--all2all-backend flashinfer_nvlink_one_sided` (`production`) | EP8: H100, H200, B200, B300. EP8, EP16: GB200, GB300 | none |
 
 Every backend runs a BF16 dispatch control and an FP8 dispatch; nccl-ep's FP8 is its internal
-DS_FP8E3M4 recipe, low-latency prefill and decode. Combine is always BF16. Coverage is one routing,
+DS_FP8E3M4 recipe, low-latency prefill and decode. Caller-quantized FP8 rows time the engine's own
+quantizer (vLLM's `per_token_group_quant_fp8`, AITER's `per_1x128` for MoRI) and fail rather than
+substitute another ([Precision](docs/methodology.md#precision)). Combine is always BF16. Coverage is one routing,
 `speedbench-coding` ([how it was captured](bench/traces/README.md)).
 
-UCCL-EP low-latency is disabled on MI300X and MI325X. HIP dispatch has at most 16 warps,
-and top-16 needs 17 to send to all experts and count assignments.
-
-Kimi K3.1 Pro coverage has yet to be measured. The published DeepSeek-V4-Pro run left eleven
-EP cases unmeasured across MI355X MoRI EP16, H100 EP16 prefill for DeepEP V2 and NCCL EP
-low-latency, and MI325X UCCL-EP low-latency EP16 FP8.
-[Unmeasured Cases](docs/methodology.md#unmeasured-cases) gives each reason.
+See [UCCL-EP limitations](docs/methodology.md#uccl-ep) and [unmeasured cases](docs/methodology.md#unmeasured-cases).
 
 `results/cases.json` lists 574 cases for the dashboard. The 310 live cases comprise 282 runnable
 Kimi EP cases (including 32 DeepEP V2.6 rows), 18 swap-blocks cases (two per pool) and 10 unsupported
@@ -112,6 +108,7 @@ result:
 | `CX_FP8_CONSUME=dequant` | `native` | stages every FP8 pair inside the chain, a verification hatch |
 | `COLLX_NCCL_LL_LAYOUT=expert-major` | `rank-major` | runs nccl-ep low-latency on its expert-major layout |
 | `COLLX_NCCL_LL_ZERO_COPY=0` | `1` | stages nccl-ep low-latency dispatch, TensorRT-LLM's graphed path before #20631 (drops `-zc`; a library row) |
+| `COLLX_NCCL_HT_FUSED=1` | `0` | asks nccl-ep normal mode for fused metadata exchange inside one domain (`-fmeta`, not `-routed`); the pinned wheel rejects it |
 | `COLLX_ALIGN_SPIN_US` | `2000` | the per-sample rank-alignment spin |
 
 `COLLX_TIME` (allocation minutes: 300 per EP shard and 45 per swap-blocks shard unless set),
@@ -191,21 +188,18 @@ needs its own `squash_dir` or `storage_roots` as well: each shard creates its ba
 Every non-MNNVL EP16 placement requires `rdma_devices`, the operator-approved scale-out devices.
 The other network fields are `socket_ifname`, `ib_gid_index`, `rdma_service_level`,
 `rdma_traffic_class`, `rail_isolated`, `rdma_fabric`, `rdma_relaxed_ordering`, `rdma_gbs`,
-`uccl_rdma_recv_tokens`, `host_verbs_provider`, `deepep_efa_fork` and `single_node_rdma_devices`. Without `socket_ifname` each node's default-route interface carries the
+`uccl_rdma_recv_tokens`, `uccl_inflight_bytes`, `host_verbs_provider`, `deepep_efa_fork` and `single_node_rdma_devices`. Without `socket_ifname` each node's default-route interface carries the
 cross-node sockets (h100-dgxc, h200-dgxc, b300). HCAs are never guessed, and every scale-out node must
 show its socket interface up and an active port on each listed device before backend setup; the
 methodology's [Execution Isolation](docs/methodology.md#execution-isolation) says what each field
 drives.
 
-Enroot imports the image once per pool (once per node where the squash dir is node-local, as on
-mi355x) into a squash keyed by image tag and platform; the tag's
-manifest digest in its container registry, resolved at launch, decides when it is stale, and
-`COLLX_IMAGE_REFRESH=1` forces a re-import. An image owned by another account is reused when
-readable and current, but never replaced or deleted; the launcher stops with an error instead.
-Backends the image does not ship (DeepEP V2, DeepEP V2.6 and UCCL-EP, built at their source pins in
-`runtime/common.sh`, the `nccl-extensions` wheels, FlashInfer at vLLM's pin, and aws-ofi-nccl
-where an EFA host needs it)
-are cached in a cluster-local backend cache that reaches the container only as `/cx-cache`.
+Enroot caches images by tag and platform per pool (per node for node-local storage on mi355x).
+A registry digest change detected at launch or `COLLX_IMAGE_REFRESH=1` triggers re-import.
+Another account's readable, current squash can be reused. Replacement or deletion stops the launch.
+The cluster-local [backend cache](docs/methodology.md#image-pinning-and-build-isolation) mounts
+only at `/cx-cache` (DeepEP and UCCL-EP pins in `runtime/common.sh`, `nccl-extensions` wheels,
+FlashInfer at vLLM's pin and aws-ofi-nccl where EFA requires it).
 
 ## Local Checks
 
@@ -216,5 +210,4 @@ for f in collectivex/run.sh collectivex/runtime/*.sh collectivex/launchers/*.sh;
 collectivex/run.sh h200-dgxc --dry-run   # each shard's environment, without allocating
 ```
 
-Core paths are `run.sh`, `configs/`, `sweep_matrix.py`, `bench/`, `runtime/`, `launchers/`,
-`results/cases.json` and `tests/`. `summarize.py` and `bandwidth.py` read results and gate nothing.
+`summarize.py` and `bandwidth.py` read results and gate nothing.
