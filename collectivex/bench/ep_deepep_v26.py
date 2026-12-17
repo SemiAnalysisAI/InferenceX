@@ -21,6 +21,9 @@ class DeepEPV26Backend(DeepEPV2Backend):
     _buffer_class = "EPBuffer"
     _default_source = ""
     _source_patches = ""  # built unpatched
+    # vLLM constructs deep_ep.ElasticBuffer, which V2.6 no longer exports: these rows make vLLM's
+    # deepep_v2 calls (dispatch flags, ID globalization, async combine) on a buffer it cannot load.
+    _engine_contract = "vllm-v2-call-compatible"
     _handle_copy = False  # asserted off since V2.5: handle copying was removed
     # Upstream registers the data window relaxed-ordering itself (#863), so there is no opt-out.
     _window_opt_out = False

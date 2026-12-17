@@ -13,6 +13,7 @@ inferencex-e2e/configs/nvidia-master.yaml @ankur-singh @kedarpotdar-nv @wzhao18 
 /inferencex-e2e/benchmarks/*_node/srt-slurm-recipes/**/gb300-*/ @ankur-singh @kedarpotdar-nv @wzhao18 @nvpohanh @RohitNagraj @SemiAnalysisAI/core
 /inferencex-e2e/benchmarks/*_node/srt-slurm-recipes/**/h100-*/ @ankur-singh @kedarpotdar-nv @wzhao18 @nvpohanh @RohitNagraj @SemiAnalysisAI/core
 /inferencex-e2e/benchmarks/*_node/srt-slurm-recipes/**/h200-*/ @ankur-singh @kedarpotdar-nv @wzhao18 @nvpohanh @RohitNagraj @SemiAnalysisAI/core
+/inferencex-e2e/benchmarks/*_node/srt-slurm-recipes/**/vr200-*/ @ankur-singh @kedarpotdar-nv @wzhao18 @nvpohanh @RohitNagraj @SemiAnalysisAI/core
 
 # AMD srt-slurm recipes in the single-node and multi-node trees
 /inferencex-e2e/benchmarks/*_node/srt-slurm-recipes/**/mi300x-*/ @billishyahao @chunfangamd @seungrokj @1am9trash @zijiecode @SemiAnalysisAI/core
@@ -36,3 +37,10 @@ experimental/ @functionstackx
 
 # SRT Slurm patches
 /inferencex-e2e/runners/srt-slurm/patches/ @cquil11 @SemiAnalysisAI/core
+
+# TokenSpeed (LightSeek) recipes, backend and patches
+/inferencex-e2e/benchmarks/**/tokenspeed/ @raikonenfnu @syuoni @SemiAnalysisAI/core
+/inferencex-e2e/benchmarks/multi_node/srt-slurm-recipes/configs/tokenspeed-*.sh @raikonenfnu @syuoni @SemiAnalysisAI/core
+/inferencex-e2e/infx/bench/tokenspeed_l2.py @raikonenfnu @syuoni @SemiAnalysisAI/core
+/inferencex-e2e/infx/results/agentic/backends/tokenspeed.py @raikonenfnu @syuoni @SemiAnalysisAI/core
+/inferencex-e2e/runners/srt-slurm/patches/*-tokenspeed-*.patch @raikonenfnu @syuoni @SemiAnalysisAI/core

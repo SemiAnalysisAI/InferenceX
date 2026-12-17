@@ -267,6 +267,35 @@ Do not replace the existing `github-actions` tmux session. No custom runner
 service or second collector identity is needed. Existing historical telemetry
 for `gb300-nv` is preserved.
 
+### Vera Rubin NVL72: one rack with node-local checkpoints
+
+`cluster:vr200-nv` is one NVIDIA Vera Rubin NVL72 rack: 18 nodes (`vr-r42-cn01` through
+`vr-r42-cn18`), each with four Rubin GPUs and 352 CPUs. Slurm runs in Kubernetes pods and
+has one partition, `batch`, which is `Exclusive=NODE` (every job gets its whole node) with a
+16-minute default and a 24-hour maximum time limit.
+
+Runners `vr200-nv_00` through `vr200-nv_17` run as `sa-shared-1` on the login node
+`slurm-login-sa`, which is reachable only over the cluster VPN. Log in with a personal
+account, then `sudo -iu sa-shared-1`. The runner base directory is
+`/home/sa-shared-1/gharunners`, the tmux session is `gha-vr200-00-17`, and the tags are
+`slurm,vr200,cluster:vr200-nv`. The hosts are aarch64, so register with the
+`actions-runner-linux-arm64` tarball; the runners carry `ARM64` in place of `X64`. The
+dashboard collector runs as the same user on the same node, in the
+`inferencex-collector-vr200-nv` tmux session.
+
+The login node is a pod without systemd. Both tmux sessions end when the pod restarts and
+have to be started again by hand.
+
+`/home` is the only shared filesystem, an NFS export that is nearly full. It holds the runner
+work directories and, under `/home/sa-shared-1/gharunners`, `hf-hub-cache`, `aiperf-cache` and
+`squash`. Checkpoints are on each compute node's NVMe at `/raid/common-models`, which the
+operator stages and the login node does not have. A model without a `models.entries` record
+downloads into `hf-hub-cache` on the NFS home, so have a large checkpoint staged on `/raid`
+and recorded before a job needs it. Squash images are imported on a compute node, where
+enroot's scratch is on the NVMe.
+
+Every job's prolog drops the node's page cache, so each job loads its checkpoint cold.
+
 ### Barite MI325X on the shared MI300X login host
 
 `mi325x-amd` is the nine-node `MI325X-UBUNTU` partition on Barite, not the

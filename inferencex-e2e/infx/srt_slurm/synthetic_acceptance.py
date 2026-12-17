@@ -197,6 +197,9 @@ def _sglang_spec(role: Mapping[str, Any]) -> dict[str, Any]:
     if algorithm == "dspark":
         greedy = sglang_env_bool(role.get("env") or {}, "SGLANG_DSPARK_USE_GREEDY_DRAFT")
         spec["draft_sample_method"] = "greedy" if greedy else "probabilistic"
+    elif algorithm == "dflash" and "dflash2" in str(spec["model"]).lower():
+        # SGLang DFlash2 drafts probabilistically through its candidate selector on GPU.
+        spec["draft_sample_method"] = "probabilistic"
     elif algorithm in ("eagle", "eagle3", "nextn") and (
         args.get("speculative-use-rejection-sampling") is True
         or args.get("speculative-use-block-verification") is True
@@ -371,13 +374,18 @@ def _simulated_length(
         if name in ("agg", "prefill", "decode") and spec_parameters(role, engine)
     ):
         return None
-    al = golden_length(
-        environment["MODEL_PREFIX"],
-        spec,
-        environment["THINKING_MODE"],
-        golden_dir,
-        verifier(generation, engine).value,
-    )
+    from infx.srt_slurm.spec_identity import COLLECT_RECOMMENDATION
+
+    try:
+        al = golden_length(
+            environment["MODEL_PREFIX"],
+            spec,
+            environment["THINKING_MODE"],
+            golden_dir,
+            verifier(generation, engine).value,
+        )
+    except ValueError as error:
+        raise ValueError(f"{error}. {COLLECT_RECOMMENDATION}") from error
     if engine == "tokenspeed":
         args = generation.get("args", {})
         drafts = args.get("speculative-num-draft-tokens")
