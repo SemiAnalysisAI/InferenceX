@@ -218,6 +218,7 @@ override_c36:
   benchmark:
     env:
       CONC: '36'
+      KV_OFFLOAD_DRAM_SIZE: '298GB'
 
 override_c56:
   roles:
@@ -234,6 +235,7 @@ override_c56:
   benchmark:
     env:
       CONC: '56'
+      KV_OFFLOAD_DRAM_SIZE: '298GB'
 
 override_c80:
   roles:
@@ -252,6 +254,7 @@ override_c80:
   benchmark:
     env:
       CONC: '80'
+      KV_OFFLOAD_DRAM_SIZE: '298GB'
 
 override_c108:
   roles:
@@ -270,3 +273,4 @@ override_c108:
   benchmark:
     env:
       CONC: '108'
+      KV_OFFLOAD_DRAM_SIZE: '298GB'
