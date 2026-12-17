@@ -4,12 +4,15 @@ base:
     time_limit: 08:00:00
   sbatch_directives:
     mem: '0'
-  reuse_container: true
+  reuse_container: false
   srun_options:
     container-remap-root: ''
     cpu-bind: none
     mem: '0'
     kill-on-bad-exit: '1'
+  extra_mount:
+    # The node-local DFlash2 checkpoint must be revision 46c90f412549c472941a68382d91a99e5e6372a0.
+    - /raid/common-models/muse-spark-open-dflash2:/dflash2:ro
   dynamo:
     install: true
     source:
@@ -203,7 +206,7 @@ base:
         speculative_config:
           decoding_type: DFlash
           max_draft_len: 7
-          speculative_model: /hf_hub_cache/models--RadixArk--Muse-Spark-Open-DFlash2/snapshots/46c90f412549c472941a68382d91a99e5e6372a0
+          speculative_model: /dflash2
           attention_backend: TRTLLM
           use_rejection_sampling: false
         stream_interval: 20
@@ -291,7 +294,7 @@ base:
         speculative_config:
           decoding_type: DFlash
           max_draft_len: 7
-          speculative_model: /hf_hub_cache/models--RadixArk--Muse-Spark-Open-DFlash2/snapshots/46c90f412549c472941a68382d91a99e5e6372a0
+          speculative_model: /dflash2
           attention_backend: TRTLLM
           use_rejection_sampling: true
         stream_interval: 20
