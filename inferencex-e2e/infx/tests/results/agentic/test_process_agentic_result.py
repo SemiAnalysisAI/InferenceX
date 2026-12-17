@@ -2248,23 +2248,76 @@ def _vllm_by_source(labels, local_hit, external, compute, endpoint=None):
     return out
 
 
-def test_vllm_decode_local_prefill_still_counts():
-    """Conditional disagg: decode's own local hits/compute are real; only its KV transfer is dropped."""
-    prefill = {"dynamo_component": "prefill", "worker_id": "p0"}
-    decode = {"dynamo_component": "backend", "worker_id": "d0"}
-    metrics = {
+def test_vllm_disagg_counts_prompts_on_prefill_only():
+    """A PD decode worker reports every prompt again, split into its own hits and the KV handoff."""
+    p_url, d_url = "http://10.0.0.1:6100/metrics", "http://10.0.0.2:6100/metrics"
+    raw = {
         "metrics": {
+            "vllm:prompt_tokens": {
+                "type": "counter",
+                "series": [
+                    {"endpoint_url": p_url, "stats": {"total": 1000.0}},
+                    {"endpoint_url": d_url, "stats": {"total": 1000.0}},
+                ],
+            },
             "vllm:prompt_tokens_by_source": {
                 "type": "counter",
-                "series": _vllm_by_source(prefill, 900.0, 0.0, 100.0)
-                + _vllm_by_source(decode, 80.0, 1000.0, 20.0),
+                "series": _vllm_by_source({}, 900.0, 20.0, 80.0, p_url)
+                + _vllm_by_source({}, 700.0, 300.0, 0.0, d_url),
             },
         }
     }
-    nested, _ = compute_server_metrics(metrics, framework="dynamo-vllm", records=[])
-    assert nested["cache"]["gpu_cache_hit_rate"] == pytest.approx(980 / 1100)
-    assert nested["cache"]["external_cache_hit_rate"] == pytest.approx(0.0)
-    assert nested["cache"]["overall_cache_hit_rate"] == pytest.approx(980 / 1100)
+    roles = {"10.0.0.1:6100": "prefill", "10.0.0.2:6100": "decode"}
+    nested, _ = compute_server_metrics(raw, framework="vllm", records=[], endpoint_roles=roles)
+    tokens, cache = nested["tokens"], nested["cache"]
+    assert tokens["prompt_total"] == 1000
+    assert tokens["prompt_by_source"]["raw"] == {
+        "local_cache_hit": 900.0,
+        "external_kv_transfer": 20.0,
+        "local_compute": 80.0,
+    }
+    assert cache["gpu_cache_hit_rate"] == pytest.approx(0.9)
+    assert cache["external_cache_hit_rate"] == pytest.approx(0.02)
+    assert cache["overall_cache_hit_rate"] == pytest.approx(0.92)
+
+
+@pytest.mark.parametrize(("listed", "prompt_total"), [
+    (["http://10.0.0.1:6100/metrics"], 300),
+    (["http://10.0.0.1:6100/metrics", "http://10.0.0.1:8000/metrics"], 600),
+])
+def test_builder_drops_router_copies_of_listed_engine_metrics(listed, prompt_total):
+    """AIPerf also scrapes the benchmark URL; vllm-router re-exports its engines' counters there."""
+    engine, router = "http://10.0.0.1:6100/metrics", "http://10.0.0.1:8000/metrics"
+
+    def counter(url, totals):
+        return [
+            {"endpoint_url": url, "labels": {"engine": str(rank)}, "stats": {"total": total}}
+            for rank, total in enumerate(totals)
+        ]
+
+    aggregate = {
+        "input_config": {
+            "endpoint": {"urls": ["http://10.0.0.1:8000"]},
+            "server_metrics": {"urls": listed},
+        }
+    }
+    server_metrics = {
+        "metrics": {
+            "vllm:prompt_tokens": {
+                "series": counter(engine, [100.0, 200.0]) + counter(router, [100.0, 200.0])
+            },
+            "vllm:prefix_cache_hits": {"series": counter(router, [30.0])},
+            "vllm:prefix_cache_queries": {"series": counter(router, [40.0])},
+        }
+    }
+    before = deepcopy(server_metrics)
+    env = {"KV_OFFLOADING": "none", "GPU_COUNT": "2", "FRAMEWORK": "vllm"}
+
+    result = build_result([], aggregate, server_metrics, env)
+
+    assert result["server_metrics"]["tokens"]["prompt_total"] == prompt_total
+    assert result["server_metrics"]["cache"]["gpu_cache_hit_rate"] == pytest.approx(0.75)
+    assert server_metrics == before
 
 
 def test_vllm_aggregated_backend_keeps_external_hits():

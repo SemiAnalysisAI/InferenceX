@@ -12,7 +12,11 @@ from infx.results.metadata import speculation_fields
 from infx.results.topology import Parallelism, validate_parallelism
 
 from .request_metrics import compute_request_metrics
-from .server_metrics import compute_server_metrics, endpoint_roles_from_env
+from .server_metrics import (
+    compute_server_metrics,
+    endpoint_roles_from_env,
+    implicit_frontend_endpoints,
+)
 
 # Eviction under load costs up to ~0.2 on healthy runs; a wider gap points at the metric.
 SERVER_HIT_RATE_WARN_GAP = 0.25
@@ -278,6 +282,7 @@ def build_result(
         records=records,
         server_logs=server_logs,
         endpoint_roles=endpoint_roles_from_env(env),
+        frontend_endpoints=implicit_frontend_endpoints(aggregate),
     )
 
     warnings.extend(_server_hit_rate_warnings(agg["disagg"], server_nested, request_nested))
