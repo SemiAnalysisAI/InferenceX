@@ -427,6 +427,9 @@ def test_vr200_measured_vera_socket_replaces_the_modeled_socket_at_the_gpu_power
     idle = create_power_model(system="vr200", workload_state="idle").estimate_breakdown(2300)
     idle_rack = idle.components[0].children[0]
     assert [node.power_w for node in named(idle_rack, "Vera socket")] == [36 * 184]
+    assert [(node.quantity, node.power_w) for node in named(modeled_rack, "BlueField4DPU")] == [
+        (18, 18 * 150)
+    ]
     socket = named(measured_rack, "Vera socket (measured)")
     assert [(node.quantity, node.provenance.kind) for node in socket] == [(36, "measured")]
     assert socket[0].power_w == pytest.approx(36 * 190)
