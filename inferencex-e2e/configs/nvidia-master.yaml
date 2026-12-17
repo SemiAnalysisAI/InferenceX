@@ -7170,7 +7170,7 @@ dsv41flash-fp4-gb300-dynamo-sglang-agentic-agg:
           dp-attn: false
 
 dsv41flash-fp4-gb300-dynamo-sglang-agentic-dspark-disagg-hicache:
-  image: lmsysorg/sglang-nightly:nightly-dev-cu13-20261217-ec790cfa@sha256:49e2d74fd32fe158cb428315a4e7bfdc0b4f5c190905e11866b48a695745cfc3
+  image: lmsysorg/sglang:dev-dsv41-flash-agentx@sha256:bc8641057f99fc100d4b7bae0f023156c10b75d9878a409317c67692b987fab1
   model: deepseek-ai/DeepSeek-V4.1-Flash
   model-prefix: dsv41flash
   runner: cluster:gb300-nv
