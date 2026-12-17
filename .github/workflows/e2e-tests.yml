@@ -567,6 +567,32 @@ jobs:
                   python3 -m infx.results.video_artifacts --artifacts-dir video-artifacts \
                     --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" --head-sha "$HEAD_SHA"
 
+    # Bot-dispatched sweeps can finish without a workflow_run event.
+    dispatch-video-quality:
+        name: Request video reference scores
+        needs: [get-jobs, test-sweep-video]
+        if: >-
+            !cancelled()
+            && github.event_name == 'workflow_dispatch'
+            && github.workflow_ref == 'SemiAnalysisAI/InferenceX/.github/workflows/e2e-tests.yml@refs/heads/main'
+            && inputs.source-pr-number != ''
+            && needs.get-jobs.result == 'success'
+            && needs.get-jobs.outputs.video-manifest == 'true'
+            && needs.test-sweep-video.result != 'skipped'
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        continue-on-error: true
+        permissions:
+            actions: write # Dispatch the reference scorer without checking out PR code.
+        steps:
+            - name: Dispatch Video Quality on main
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  args=(video-quality.yml --repo "$GITHUB_REPOSITORY" --ref main
+                    -f run_id="$GITHUB_RUN_ID" -f run_attempt="$GITHUB_RUN_ATTEMPT")
+                  gh workflow run "${args[@]}" || echo "::warning::Do not rerun End-to-End Tests. Retry only Video Quality with gh workflow run ${args[*]}"
+
     test-sweep-single-node:
         needs: get-jobs
         if: ${{ needs.get-jobs.outputs.single-node-config != '' && needs.get-jobs.outputs.single-node-config != '[]' }}
