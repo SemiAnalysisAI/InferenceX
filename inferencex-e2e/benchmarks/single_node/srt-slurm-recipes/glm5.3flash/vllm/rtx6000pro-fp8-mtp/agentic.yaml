@@ -42,6 +42,7 @@ base:
   benchmark:
     env:
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'vllm:'
+      EVAL_GPQA_TIMEOUT_S: '9000'
 
 # Native zip expansion creates one variant per concurrency. The scheduler batch
 # is 2x CONC for AgentX subagent fan-out.
