@@ -1,7 +1,7 @@
 schema: 2
 # Each worker node contributes four 190 GiB host segments. A single prefill
-# worker keeps its full local KV pool. With two, cap local KV before lending
-# spare HBM. Decode reserves its own KV and runtime headroom before lending.
+# worker keeps extra KV capacity with room for prefill graph capture.
+# Decode and two-worker prefill lend spare HBM after local KV allocation.
 base:
   name: minimaxm31flash-fp4-gb200-dynamo-sglang-agentx-disagg-dep8-linker
   identity:
@@ -324,7 +324,7 @@ override_1p_dep8_dep16:
       env:
         MOONCAKE_HBM_SEGMENT_SIZE: '0'
       args:
-        max-total-tokens: null
+        max-total-tokens: 2359296
     decode:
       env:
         SGLANG_MINIMAX_M3_LOW_BATCH_OPROJ: '1'
@@ -341,7 +341,7 @@ override_1p_dep8_dep32:
       env:
         MOONCAKE_HBM_SEGMENT_SIZE: '0'
       args:
-        max-total-tokens: null
+        max-total-tokens: 2359296
     decode:
       nodes: 8
       env:
