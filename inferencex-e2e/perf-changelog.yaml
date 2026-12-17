@@ -14720,6 +14720,14 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5468
 
 - config-keys:
+    - musespark-fp4-rtx6000pro-sglang-agentic-dflash
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add a Muse Spark Open FP4 SGLang AgentX baseline on eight RTX PRO 6000 GPUs."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5640
+
+- config-keys:
     - qwen3.8next-fp8-mi355x-tokenspeed-agentic-mtp
   scenario-type:
     - agentic-coding
