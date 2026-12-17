@@ -14725,6 +14725,7 @@
     - agentic-coding
   description:
     - "Add Qwen3.8-Flash-Next FP8 (Qwen/Qwen3.8-Flash-Next-FP8, block-scaled FP8 routed experts, FP8 PLE table) TokenSpeed AgentX with native MTP on MI355X: one GPU per server (TP1/EP1) at concurrency 1, 2, 7, 8, 10, 16, 26, 40 and 48, with a running limit of at least the concurrency (twice the concurrency up to 8), so no request queues."
-    - "The decode monokernel serves concurrency 1 to 16; concurrency 1, 2 and 7 run two MTP steps and the others three. The draft runs as shipped: the embedded MTP layer and the BF16 LM head."
+    - "Six more points queue requests behind a lower running limit: concurrency 12, 14, 33, 35, 44 and 64 with 1, 3, 7, 5, 14 and 40 running requests; from 33 at least eight decode rounds follow every prefill chunk (prefill-decode-min-interval)."
+    - "The decode monokernel serves concurrency 1 to 16; concurrency 1, 2, 7 and 12 run two MTP steps and the others three. The draft runs as shipped: the embedded MTP layer and the BF16 LM head."
     - "TokenSpeed 0.1.1.post20261215 nightly wheels rebuilt with lightseekorg/tokenspeed#4630, #4631, #4632 and #4739, which add the block-FP8 expert kernels (waiver: inferencex-e2e/docs/waiver/5673.md); checkpoint revision 7fb48d708ca6cd8eeed8f4db0433be18af96984f."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5673

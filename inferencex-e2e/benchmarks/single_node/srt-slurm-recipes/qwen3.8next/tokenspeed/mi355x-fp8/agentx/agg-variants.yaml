@@ -169,6 +169,34 @@ override_tp1_c10:
     env:
       CONC: '10'
 
+override_tp1_c12:
+  roles:
+    agg:
+      args:
+        decode-monokernel: true
+        # One running request: every decode step is its three verify rows on the
+        # monokernel, and the other sessions wait for the slot.
+        max-num-seqs: 1
+        max-cudagraph-capture-size: 1
+        speculative-num-steps: 2
+        speculative-num-draft-tokens: 3
+  benchmark:
+    env:
+      CONC: '12'
+
+override_tp1_c14:
+  roles:
+    agg:
+      env:
+        TOKENSPEED_QWEN4_EXP_MONOKERNEL_MAX_ROWS: '4'
+      args:
+        decode-monokernel: true
+        max-num-seqs: 3
+        max-cudagraph-capture-size: 3
+  benchmark:
+    env:
+      CONC: '14'
+
 override_tp1_c16:
   roles:
     agg:
@@ -192,6 +220,29 @@ override_tp1_c26:
     env:
       CONC: '26'
 
+override_tp1_c33:
+  roles:
+    agg:
+      args:
+        max-num-seqs: 7
+        max-cudagraph-capture-size: 7
+        # At least eight decode rounds follow every prefill chunk.
+        prefill-decode-min-interval: 8
+  benchmark:
+    env:
+      CONC: '33'
+
+override_tp1_c35:
+  roles:
+    agg:
+      args:
+        max-num-seqs: 5
+        max-cudagraph-capture-size: 5
+        prefill-decode-min-interval: 8
+  benchmark:
+    env:
+      CONC: '35'
+
 override_tp1_c40:
   roles:
     agg:
@@ -203,6 +254,17 @@ override_tp1_c40:
   benchmark:
     env:
       CONC: '40'
+
+override_tp1_c44:
+  roles:
+    agg:
+      args:
+        max-num-seqs: 14
+        max-cudagraph-capture-size: 14
+        prefill-decode-min-interval: 8
+  benchmark:
+    env:
+      CONC: '44'
 
 override_tp1_c48:
   roles:
@@ -217,3 +279,15 @@ override_tp1_c48:
   benchmark:
     env:
       CONC: '48'
+
+override_tp1_c64:
+  roles:
+    agg:
+      args:
+        max-num-seqs: 40
+        max-cudagraph-capture-size: 40
+        hf-overrides: '{"ple_offload_embedding":true}'
+        prefill-decode-min-interval: 8
+  benchmark:
+    env:
+      CONC: '64'

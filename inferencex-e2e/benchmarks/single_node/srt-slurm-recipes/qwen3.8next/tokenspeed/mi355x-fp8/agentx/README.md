@@ -8,31 +8,45 @@ client. The checkpoint stores its routed experts as block-scaled FP8
 projections, mixers and LM head are BF16. Each concurrency selects its own
 override:
 
-| Concurrency | Maximum running requests | MTP steps | Decode monokernel | PLE table |
-| ---: | ---: | ---: | --- | --- |
-| 1 | 2 | 2 | up to 8 rows | GPU |
-| 2 | 4 | 2 | up to 8 rows | GPU |
-| 7 | 14 | 2 | up to 8 rows | GPU |
-| 8 | 16 | 3 | up to 4 rows | GPU |
-| 10 | 10 | 3 | up to 4 rows | GPU |
-| 16 | 16 | 3 | up to 4 rows | GPU |
-| 26 | 26 | 3 | off | GPU |
-| 40 | 40 | 3 | off | pinned host |
-| 48 | 48 | 3 | off | pinned host |
+| Concurrency | Maximum running requests | MTP steps | Decode monokernel | `prefill-decode-min-interval` | PLE table |
+| ---: | ---: | ---: | --- | ---: | --- |
+| 1 | 2 | 2 | up to 8 rows | 0 | GPU |
+| 2 | 4 | 2 | up to 8 rows | 0 | GPU |
+| 7 | 14 | 2 | up to 8 rows | 0 | GPU |
+| 8 | 16 | 3 | up to 4 rows | 0 | GPU |
+| 10 | 10 | 3 | up to 4 rows | 0 | GPU |
+| 12 | 1 | 2 | up to 8 rows | 0 | GPU |
+| 14 | 3 | 3 | up to 4 rows | 0 | GPU |
+| 16 | 16 | 3 | up to 4 rows | 0 | GPU |
+| 26 | 26 | 3 | off | 0 | GPU |
+| 33 | 7 | 3 | off | 8 | GPU |
+| 35 | 5 | 3 | off | 8 | GPU |
+| 40 | 40 | 3 | off | 0 | pinned host |
+| 44 | 14 | 3 | off | 8 | GPU |
+| 48 | 48 | 3 | off | 0 | pinned host |
+| 64 | 40 | 3 | off | 8 | pinned host |
 
-No point queues requests: the running limit is at least the concurrency, and
-twice the concurrency up to 8, because an AgentX session can have two requests
-in flight. Decode graphs capture up to the running limit. All points use a
-262144-token context, 16384-token prefill chunks, an FP8 E4M3 KV cache, BF16
-SSM state and a 200 GB host KV store. Each MTP draft step runs its own QSA
-indexer and top-k selection; `index_share_for_mtp_iteration` is not set.
+Nine points do not queue requests (concurrency 1, 2, 7, 8, 10, 16, 26, 40 and
+48): the running limit is at least the concurrency, and twice the concurrency
+up to 8, because an AgentX session can have two requests in flight. The other
+six (12, 14, 33, 35, 44 and 64) run fewer requests than they have sessions. A
+request past the running limit waits for a slot, so decode batches stay small:
+a running request decodes faster, at the cost of the time to its first token.
+From concurrency 33 the queued points also keep a waiting prompt's prefill
+chunks at least eight decode rounds apart (`prefill-decode-min-interval`).
+
+Decode graphs capture up to the running limit. All points use a 262144-token
+context, 16384-token prefill chunks, an FP8 E4M3 KV cache, BF16 SSM state and a
+200 GB host KV store. Each MTP draft step runs its own QSA indexer and top-k
+selection; `index_share_for_mtp_iteration` is not set.
 
 ## Decode monokernel and MTP steps
 
 With `decode-monokernel`, a decode step whose verify rows fit the row limit
 runs each layer as one kernel launch; larger batches run the regular
 captured-graph path. From concurrency 26 nearly every step has more rows, and
-the points leave the monokernel off.
+the points leave the monokernel off, as do the queued points that run five
+requests or more.
 
 Concurrency 1, 2 and 7 run two MTP steps instead of three. A verify launch then
 has three rows per request, the monokernel also takes two requests' rows (six,
@@ -42,14 +56,20 @@ requests' eight rows are faster on the regular path, so concurrency 8, 10 and
 16 set `TOKENSPEED_QWEN4_EXP_MONOKERNEL_MAX_ROWS=4`: the monokernel keeps one
 request's rows and the draft steps.
 
+Concurrency 12 runs one request at a time with two MTP steps, so every decode
+step is that request's three verify rows on the monokernel. Concurrency 14
+runs three requests with three MTP steps and the row limit of 4: the
+monokernel takes the steps in which one request is decoding.
+
 The draft steps use the checkpoint's own MTP layer and the BF16 LM head, as
 shipped.
 
 ## Memory
 
 The checkpoint is 185.5 GB (174.5 GB of FP8 experts and PLE table, 11.0 GB of
-BF16). At concurrency 40 and 48 the 51.2 GB PLE table moves to pinned host
-memory, which frees HBM for KV. Concurrency 48 lowers `gpu-memory-utilization`
+BF16). At concurrency 40, 48 and 64, which run 40 requests or more, the 51.2
+GB PLE table moves to pinned host memory, which frees HBM for KV. Concurrency
+48 lowers `gpu-memory-utilization`
 to 0.88: at 0.92, a running limit of 44 ran out of HBM outside the KV pool when
 a long prompt's QSA block scores (up to 2 GB,
 `TOKENSPEED_QWEN4_EXP_QSA_MAX_LOGITS_MB`) met a full decode batch.
