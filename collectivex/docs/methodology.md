@@ -472,12 +472,14 @@ each re-run. Unsupported or never-run cells produce none.
 |---|---|
 | deepep-v2 | `v2-elastic-buffer-vllm-nosync-gids-asynccombine` (+`-relaxed-ordering`, `-aws-efa-fork`); `legacy-buffer-ll-w4096-hook` (+`-ue8m0`) |
 | deepep-v26 | `v26-ep-buffer-vllm-nosync-gids-asynccombine` |
-| uccl-ep | `uccl-legacy-buffer-vllm-ht`; `uccl-legacy-buffer-ll-w4096-hook` (+`-ue8m0`) |
+| uccl-ep | `uccl-legacy-buffer-vllm-ht` (+`-rdmarecv<tokens>`, `-inflight<bytes>`); `uccl-legacy-buffer-ll-w4096-hook` (+`-ue8m0`, `-inflight<bytes>`) |
 | mori | `intranode-vllm`, `inter-node-v1-vllm`, `inter-node-v1ll-vllm-cap512` (+`-sdma`) |
 | nccl-ep | `nccl-ep-v02-ht-fmeta-zc-static`, `nccl-ep-v02-ht-routed-zc-static`, `nccl-ep-v02-ll-rm`, `nccl-ep-v02-ll-em`, with suffixes in [nccl-ep.md](nccl-ep.md) |
 | flashinfer-ep | `flashinfer-mnnvl-one-sided-staged-<wheel version>` |
 
-Every family also ends in `-cudagraph-spin-ar` or `-eager-spin-ar`.
+An FP8 row whose dispatch times a caller-side quantizer then adds `-fp8q-vllm`, `-fp8q-vllm-torch`
+or `-fp8q-aiter` ([Precision](#precision)); in-kernel quantizers add nothing. Every family also ends
+in `-cudagraph-spin-ar` or `-eager-spin-ar`.
 
 ## Execution Isolation
 
