@@ -8,9 +8,6 @@ base:
     container-remap-root: ''
     cpu-bind: none
     mem: '0'
-  extra_mount:
-    # The node-local DFlash2 checkpoint must be revision 46c90f412549c472941a68382d91a99e5e6372a0.
-    - /raid/common-models/muse-spark-open-dflash2:/dflash2:ro
   dynamo:
     install: true
     source:
@@ -186,7 +183,7 @@ override_c1:
         speculative_config:
           decoding_type: DFlash
           max_draft_len: 7
-          speculative_model: /dflash2
+          speculative_model: /hf_hub_cache/models--RadixArk--Muse-Spark-Open-DFlash2/snapshots/46c90f412549c472941a68382d91a99e5e6372a0
           attention_backend: VANILLA
           use_rejection_sampling: true
           context_recompute_tail: 2048
