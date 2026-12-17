@@ -68,7 +68,8 @@ base:
       import json, os
       json.dump({
           "local_hostname": os.environ["MOONCAKE_LOCAL_HOSTNAME"],
-          "metadata_server": "P2PHANDSHAKE",
+          # Publish remote segments to the same metadata service as the Linker clients.
+          "metadata_server": os.environ["MOONCAKE_TE_META_DATA_SERVER"],
           "master_server_address": os.environ["MOONCAKE_MASTER"],
           "global_segment_size": os.environ["STORE_SEGMENT_SIZE"],
           "local_buffer_size": "4GB",
