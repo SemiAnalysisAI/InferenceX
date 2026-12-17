@@ -359,8 +359,6 @@ class DeepEPV2Backend(LegacyBufferLL, EPBackend):
         # DeepEP V2's kernels key routing indices on deep_ep.topk_idx_t, not int64.
         return deep_ep.topk_idx_t
 
-    # ---- normal-mode transport (LegacyBufferLL routes by mode; low-latency lives there) ----
-
     def _normal_dispatch(self, p):
         # Quantise here, not in make_problem: production runs one fused bf16->fp8 kernel per
         # forward pass immediately before this collective, so the timed window must contain it.

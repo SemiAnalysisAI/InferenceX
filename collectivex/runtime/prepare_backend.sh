@@ -10,8 +10,6 @@ readonly -a RANK_ENV_VARS=(
 )
 readonly -a DEEPEP_RANK_UNSETS=(EP_SUPPRESS_NCCL_CHECK)
 
-# discovery
-
 cuda_arch() {
   local expected detected
   expected="$(python3 - "$COLLX_RUNNER" <<'PY'
@@ -326,8 +324,6 @@ deepep_install() {
   : > "$root/.ready"
 }
 
-# DeepEP lifecycle
-
 deepep_prepare() {
   local arch root
   collx_select_deepep_v2_source
@@ -346,8 +342,6 @@ deepep_prepare() {
   deepep_probe || { collx_log "ERROR: DeepEP V2 shared runtime probe failed"; return 1; }
   collx_log "DeepEP V2 ready ($COLLX_DEEPEP_V2_COMMIT, ElasticBuffer, NCCL Device API; LSA/Gin selected by adapter)"
 }
-
-# DeepEP V2.6 lifecycle
 
 deepep_v26_cache_root() {
   local torch_key="${COLLX_DEEPEP_V2_TORCH_SPEC//==/-}" nccl_key="nccl-${COLLX_DEEPEP_V26_NCCL_SPEC##*==}"
@@ -506,8 +500,6 @@ deepep_v26_prepare() {
   deepep_v26_probe || { collx_log "ERROR: DeepEP V2.6 shared runtime probe failed"; return 1; }
   collx_log "DeepEP V2.6 ready ($COLLX_DEEPEP_V26_COMMIT, EPBuffer, NCCL ${COLLX_DEEPEP_V26_NCCL_SPEC##*==})"
 }
-
-# UCCL-EP lifecycle
 
 uccl_rocm_arch() {
   python3 - "$COLLX_RUNNER" <<'PY'
@@ -694,8 +686,6 @@ uccl_prepare() {
   collx_log "UCCL-EP ready ($COLLX_UCCL_COMMIT, deep_ep wrapper over uccl.ep CPU-proxy runtime)"
 }
 
-# NCCL EP lifecycle
-
 nccl_ep_spec_slug() {
   printf '%s' "$COLLX_NCCL_EP_SPEC" | tr -cs 'A-Za-z0-9_.-' '-'
 }
@@ -710,7 +700,7 @@ nccl_ep_cache_root() {
 # The wheel-bundled NCCL goes ahead of the image torch's older NCCL on the loader path: nccl.ep
 # needs NCCL >= 2.29.3 (Device API + GIN).
 nccl_ep_activate() {
-  local root="$1" site="$1/site" nccl_lib
+  local site="$1/site" nccl_lib
   [ -d "$site" ] || { collx_log "ERROR: NCCL EP cache site is unavailable"; return 1; }
   export PYTHONPATH="$site${PYTHONPATH:+:$PYTHONPATH}"
   for nccl_lib in "$site"/nvidia/nccl*/lib; do
@@ -948,8 +938,6 @@ validate_container_network() {
       || { collx_log "ERROR: configured scale-out RDMA device is absent"; return 1; }
   done
 }
-
-# FlashInfer lifecycle
 
 # Keys both the shared and the node-local cache, so a pin change never reuses an older venv.
 flashinfer_spec_digest() {

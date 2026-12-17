@@ -61,7 +61,6 @@ if Config is not uccl_ep.Config:
     raise ImportError("deep_ep is not UCCL's deep_ep_wrapper: its Config is not uccl.ep.Config")
 
 
-# ---- Vendored UCCL FP8 helpers (ep/bench/utils.py) --------------------------------------
 # These live in UCCL's bench dir, not the installed package, so they are vendored VERBATIM so
 # the quantization the oracle models is byte-identical to what dispatch transports. Keep in
 # lockstep with upstream ep/bench/utils.py if the pinned UCCL commit moves.
@@ -99,7 +98,6 @@ def per_token_cast_back(x_fp8: "torch.Tensor", x_scales: "torch.Tensor"):
     return (x_fp32 * x_scales).view(x_fp8.shape).to(torch.bfloat16)
 
 
-# ---- vLLM's DeepEP configuration ---------------------------------------------------------
 # DeepEPHTAll2AllManager (vllm/distributed/device_communicators/all2all.py) gives the Buffer
 # VLLM_DEEPEP_BUFFER_SIZE_MB (default 1024) MiB of NVLink buffer, the same again of RDMA buffer when
 # the group spans nodes (none inside one), and num_sms // 2 QPs per rank there (1 inside one) from
@@ -196,8 +194,6 @@ class UCCLEPBackend(LegacyBufferLL, EPBackend):
         # Normal dispatch polls its receive counters on the host before launching the transfer.
         self.host_synced_dispatch = self.mode == "normal"
 
-    # ---- buffer construction ---------------------------------------------------------------
-
     def _normal_create_buffer(self, spec):
         self.max_tokens = spec.max_tokens_per_rank
         # vLLM's deepep_ht resolves both configs from the EP size alone, on Buffer.num_sms left at
@@ -286,8 +282,6 @@ class UCCLEPBackend(LegacyBufferLL, EPBackend):
         # On top of the shared low-latency keys (ep_legacy_ll), which name the same values the same.
         return {**super().implementation_details(), **self._library_config}
 
-    # ---- normal-mode transport (LegacyBufferLL routes by mode; low-latency lives there) ----
-
     def _normal_dispatch(self, p):
         # Legacy normal dispatch, as vLLM's deepep_ht prepare runs it: compute the layout, then
         # scatter tokens to their experts. num_tokens_per_rdma_rank is None intranode (EP8) and
@@ -318,9 +312,7 @@ class UCCLEPBackend(LegacyBufferLL, EPBackend):
             h.combine_input = h.recv_x
 
     def _normal_combine(self, p, h):
-        # Normal combine is the activation-only unweighted rank-sum: topk_weights are intentionally
-        # NOT passed so the kernel sums the per-token expert aggregates across ranks without
-        # applying the gate (matches combine_weight_semantics and the two-level oracle).
+        # Omit gate weights so combine sums token aggregates across ranks unweighted.
         combined_x, _weights, _event = self.buffer.combine(
             x=h.combine_input,
             handle=h.handle,
@@ -329,24 +321,16 @@ class UCCLEPBackend(LegacyBufferLL, EPBackend):
         )
         return combined_x
 
-    # ---- correctness-oracle views ----------------------------------------------------------
-
     def _normal_inspect_dispatch(self, p, h):
-        # Legacy normal recv: recv_x is [num_recv, hidden] (each received token once) and
-        # recv_topk_idx/recv_topk_weights are [num_recv, topk] — the oracle's per-received-token
-        # 2-D contract (it sorts each row over the topk axis and sums the per-expert transforms,
-        # so token order is free and no per-(token,expert) expansion is needed). recv_topk_idx
-        # holds LOCAL expert indices [0, experts_per_rank) with non-local masked to -1 (verified
-        # against UCCL's own test_intranode: every entry is -1 or < epr).
+        # One row per received token, with local expert IDs and -1 for non-local entries.
+        # The oracle sorts each top-k row, so token order is free.
         payload = per_token_cast_back(h.recv_x[0], h.recv_x[1]) if self._fp8 else h.recv_x
         return self._local_id_view(
             payload, h.recv_topk_idx, h.recv_topk_weights, self.experts_per_rank
         )
 
     def _normal_combine_transformed(self, p, h, transformed):
-        # `transformed` is the oracle's per-received-token combine input [num_recv, hidden]
-        # (already summed over the top-k axis) — exactly the per-token buffer legacy combine
-        # consumes; combine then sums those per-token aggregates across ranks (unweighted).
+        # The oracle already summed the top-k transforms per token.
         combined, _weights, _event = self.buffer.combine(
             x=transformed.to(torch.bfloat16),
             handle=h.handle,

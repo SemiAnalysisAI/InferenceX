@@ -121,10 +121,6 @@ def _invalid_banner(documents: list[dict]) -> list[str]:
 
 
 def render(documents: list[dict]) -> str:
-    return render_ep(documents)
-
-
-def render_ep(documents: list[dict]) -> str:
     documents = sorted(documents, key=_identity)
     lines = ["## CollectiveX EP results", "", *_invalid_banner(documents)]
     lines += [

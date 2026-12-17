@@ -8,21 +8,15 @@ sends each token to the ranks owning its top-k experts, and **combine** brings t
 back. No expert compute runs, so it measures neither overlap nor serving throughput, and it does not
 rank or recommend.
 
-**Intent: benchmark what production does.** Each library runs the configuration a serving engine
-selects for it. Configurations no engine can select today (DeepEP V2 low-latency at this shape,
-DeepEP V2.6, UCCL-EP, NCCL EP `normal` mode and NCCL EP FP8) still run as library rows labelled
-`candidate`. The workload is synthetic.
+The synthetic workload uses engine-selected configurations where available and labels library-only configurations `candidate`.
 
 - **Shape** `kimi-k3.1-pro`: hidden 3584 (the width Kimi K3.1 Pro routes after its
   down-projection), top-k 16, 896 experts, packed placement.
-- **Routing** `speedbench-coding`: each token's 16 experts are replayed from a capture of Kimi K3.1
-  Pro on the 80 SPEED-Bench coding prompts used for golden acceptance lengths, one median layer,
-  decode and prefill tables separately ([details](../bench/traces/README.md)). Each row reports
-  `routing.payload_rank_cv`, the standard deviation of per-rank token copies divided by their
-  mean, counting a token once per destination rank. The large batches sampled for layer selection
-  gave 0.04–0.05 at EP8 and 0.12–0.13 at EP16. Small decode windows can be much less balanced.
-  In replay, approximate EP8/EP16 values are 0.17/0.27 at T=1, 0.07/0.13 at T=8, 0.04/0.11 at
-  T=64 and 0.04/0.12 at T=512. Prefill is about 0.05/0.135 across the ladder.
+- **Routing** `speedbench-coding` replays 16 experts per token from one median Kimi K3.1 Pro layer
+  on the 80 SPEED-Bench coding prompts used for golden acceptance lengths, separately by phase.
+  `routing.payload_rank_cv` divides the standard deviation of per-rank token copies by their mean,
+  counting once per destination rank. Small decode batches can be much less balanced
+  ([capture and replay values](../bench/traces/README.md#layer-selection-and-replay-imbalance)).
 - **Earlier workload** `deepseek-v4-pro` (hidden 7168, top-k 6, 384 experts, uniform routing): its
   cases stay listed in `results/archived-cases.json` so the dashboard keeps showing their results.
   They are not generated or run any more.
@@ -60,9 +54,6 @@ DeepEP V2.6, UCCL-EP, NCCL EP `normal` mode and NCCL EP FP8) still run as librar
 
 # Methodology
 
-Each case writes one result document into `collectivex/results/`. Uploading those files to the
-CollectiveX database publishes them; they are not committed.
-
 ## Matrix
 
 Each backend/topology runs one pinned configuration. Token ladders live in `configs/sweep.json`.
@@ -71,11 +62,8 @@ Each backend/topology runs one pinned configuration. Token ladders live in `conf
 
 `sweep_matrix.py` turns the requested SKUs, backends, EP sizes, modes, precisions and ladders into
 shards of one allocation each; a filter shrinks the matrix without changing the contract.
-`results/cases.json` covers 574 cases. The live matrix contains 310 cases (282 runnable EP,
-18 swap-blocks and 10 unsupported EP). The archive adds 264 DeepSeek-V4-Pro cases for display
-only (254 runnable and 10 unsupported). CI regenerates the unfiltered two-suite export and
-checks it against the committed file. A cell whose backend runs on that SKU only at another
-EP size is listed as `unsupported`. Success is decided only by the benchmark's return code.
+See [coverage and unsupported cells](../README.md#coverage) and [matrix regeneration](../README.md#changelog).
+Only the benchmark's return code determines success.
 
 ### Ladder Clamps
 
@@ -473,7 +461,4 @@ pair. A cache that fails its runtime probes is rejected, never reset.
 
 ## Result Delivery
 
-Each shard copies its documents to `results/<sku>/` in the checkout that ran it. They reach the
-dashboard only through the InferenceX-app upload (`admin:db:ingest:collectivex --dir`), which checks
-every file against `results/cases.json` and rejects uncommitted-code results and host-identifying
-fields.
+See [Running By Hand](../README.md#running-by-hand) for result paths and dashboard publication checks.
