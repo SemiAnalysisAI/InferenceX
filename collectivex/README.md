@@ -108,6 +108,7 @@ result:
 | `CX_FP8_CONSUME=dequant` | `native` | stages every FP8 pair inside the chain, a verification hatch |
 | `COLLX_NCCL_LL_LAYOUT=expert-major` | `rank-major` | runs nccl-ep low-latency on its expert-major layout |
 | `COLLX_NCCL_LL_ZERO_COPY=0` | `1` | stages nccl-ep low-latency dispatch, TensorRT-LLM's graphed path before #20631 (drops `-zc`; a library row) |
+| `COLLX_NCCL_HT_FUSED=0` | `1` | keeps nccl-ep normal mode on the routing-map scan inside one domain (`-routed`, not `-fmeta`) |
 | `COLLX_ALIGN_SPIN_US` | `2000` | the per-sample rank-alignment spin |
 
 `COLLX_TIME` (allocation minutes: 300 per EP shard and 45 per swap-blocks shard unless set),
@@ -187,7 +188,7 @@ needs its own `squash_dir` or `storage_roots` as well: each shard creates its ba
 Every non-MNNVL EP16 placement requires `rdma_devices`, the operator-approved scale-out devices.
 The other network fields are `socket_ifname`, `ib_gid_index`, `rdma_service_level`,
 `rdma_traffic_class`, `rail_isolated`, `rdma_fabric`, `rdma_relaxed_ordering`, `rdma_gbs`,
-`uccl_rdma_recv_tokens`, `host_verbs_provider`, `deepep_efa_fork` and `single_node_rdma_devices`. Without `socket_ifname` each node's default-route interface carries the
+`uccl_rdma_recv_tokens`, `uccl_inflight_bytes`, `host_verbs_provider`, `deepep_efa_fork` and `single_node_rdma_devices`. Without `socket_ifname` each node's default-route interface carries the
 cross-node sockets (h100-dgxc, h200-dgxc, b300). HCAs are never guessed, and every scale-out node must
 show its socket interface up and an active port on each listed device before backend setup; the
 methodology's [Execution Isolation](docs/methodology.md#execution-isolation) says what each field

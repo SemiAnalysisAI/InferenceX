@@ -476,7 +476,10 @@ deepep_v26_install() {
     || { collx_log "ERROR: DeepEP V2.6 staged source is invalid"; return 1; }
   # No window-ordering patch: upstream registers the data window relaxed-ordering itself (#863).
   # Only the host extension is built here (no device code), so no -gencode is needed.
-  (cd "$source_dir" && MAX_JOBS=16 "$venv/bin/python" -m pip install -q --no-build-isolation \
+  # setup.py bakes these two into the package as defaults for any run that leaves them unset, and
+  # the cache is shared by shards with and without a registry service level.
+  (cd "$source_dir" && env -u EP_OVERRIDE_RDMA_SL -u EP_DEFAULT_RDMA_SL MAX_JOBS=16 \
+    "$venv/bin/python" -m pip install -q --no-build-isolation \
     --no-deps --force-reinstall .) >&2 2>&1 \
     || { collx_log "ERROR: DeepEP V2.6 build failed"; return 1; }
   deepep_v26_probe || { collx_log "ERROR: DeepEP V2.6 import probe failed"; return 1; }
@@ -513,6 +516,7 @@ PY
 # UCCL_BUILD_GEN when the recipe or the record changes without the pin moving, so caches that
 # already carry .ready are rebuilt rather than reused. PER_EXPERT_BATCHING is off by default
 # upstream but is UCCL's documented drop-in deep_ep build, and it changes the low-latency kernels.
+# USE_DMABUF only selects a registration path in the CUDA build; the ROCm build ignores it.
 readonly -a UCCL_BUILD_FLAGS=(USE_DMABUF=1 PER_EXPERT_BATCHING=1)
 readonly UCCL_BUILD_GEN=rec5
 readonly UCCL_BUILD_RECORD=collx_uccl_build.json
@@ -610,11 +614,10 @@ uccl_install() {
   # the stock 4096 kernels, as vLLM does.
   if [ "${COLLX_VENDOR:-nvidia}" = amd ]; then
     arch_env="PYTORCH_ROCM_ARCH=$arch"
-    # hipMallocManaged fails on our CDNA nodes (even 4 KiB, regardless of XNACK or memlock). UCCL's
-    # HIP CPU-proxy path uses cudaMallocManaged for the d2h channel handles and proxy atomic buffer;
-    # pinned host memory (cudaMallocHost) is coherent and device-accessible on gfx942/gfx950.
-    sed -i 's/cudaMallocManaged/cudaMallocHost/g' \
-      "$source_dir/ep/src/uccl_ep.cc" "$source_dir/ep/src/uccl_proxy.cpp" \
+    # hipMallocManaged fails on our CDNA nodes (even 4 KiB, regardless of XNACK or memlock), and
+    # UCCL allocates its two d2h channel handle arrays with it; pinned host memory is coherent and
+    # device-accessible on gfx942/gfx950. The proxy's atomic buffer already has its own HIP branch.
+    python3 "$COLLX_RUNTIME_DIR/patch_uccl_hostmem.py" "$source_dir/ep/src/uccl_ep.cc" \
       || { collx_log "ERROR: UCCL AMD managed-memory patch failed"; return 1; }
     # Plain launch on AMD: hipify cannot map the cooperative cudaLaunchKernelEx path, which also
     # costs ~30 us per launch on gfx942. Defined ahead of the #ifndef-guarded upstream macros.
@@ -713,10 +716,14 @@ nccl_ep_activate() {
 }
 
 nccl_ep_probe() {
-  # torch first so libc10/libnccl are resident before nccl.ep dlopens. The version line records
-  # which libnccl_ep.so loaded, in case a stale cache or image-bundled copy shadows the wheel.
+  # torch first so libc10/libnccl are resident before nccl.ep dlopens. The lines record which
+  # libnccl_ep.so and which NCCL core loaded: the core wheel is resolved unpinned (COLLX_NCCL_EP_SPEC),
+  # and a stale cache or image-bundled copy can shadow either.
   python3 - <<'PY'
+import ctypes
+import os
 import sys
+from importlib import metadata
 
 import torch  # noqa: F401
 import nccl.core  # noqa: F401
@@ -726,6 +733,20 @@ print(
     f"nccl.ep: libnccl_ep {nccl.ep.get_lib_version()} at {nccl.ep.get_lib_path()}",
     file=sys.stderr,
 )
+try:
+    wheel = metadata.version("nvidia-nccl-cu13")
+except metadata.PackageNotFoundError:
+    wheel = "not installed"
+print(f"nccl.ep: nvidia-nccl-cu13 wheel {wheel}", file=sys.stderr)
+with open("/proc/self/maps", encoding="utf-8") as maps:
+    cores = sorted({line.split()[-1] for line in maps if "libnccl.so" in line})
+for core in cores:
+    code = ctypes.c_int()
+    ctypes.CDLL(core).ncclGetVersion(ctypes.byref(code))
+    print(f"nccl.ep: NCCL core {code.value} at {os.path.realpath(core)}", file=sys.stderr)
+if len(cores) != 1:
+    print(f"nccl.ep: WARNING {len(cores)} NCCL cores are mapped; torch and nccl.ep may not share one",
+          file=sys.stderr)
 PY
 }
 
@@ -764,9 +785,13 @@ nccl_ep_prepare() {
 
 # Multi-node EFA shards whose host plugin predates aws-ofi-nccl 1.21 build it against the host
 # libfabric the launcher binds, from a hash-pinned release tarball; the rank wrapper's EFA profile
-# then loads it in place of the host's (see COLLX_OFI_NCCL_VERSION). Proxy GIN only: configure finds
-# no libfabric GDA ops on those hosts.
+# then loads it in place of the host's (see COLLX_OFI_NCCL_VERSION). On hosts whose libfabric has
+# no GDA ops (h100-dgxc) configure builds the proxy backend only, whatever the shard requests.
 ofi_nccl_ready() { [ -f "$1/.ready" ] && [ -r "$1/lib/libnccl-net-ofi.so" ]; }
+
+# ncclGinPlugin_v14 is the table NCCL needs to offer the plugin's GIN backends at all. Its presence
+# does not show that the EFA GDA backend (type 5) is among them: only a rank's NCCL log does.
+ofi_nccl_has_gin_table() { grep -qF ncclGinPlugin_v14 "$1"; }
 
 # Static hwloc for images without its headers (see COLLX_HWLOC_VERSION).
 ofi_nccl_build_hwloc() {
@@ -850,12 +875,14 @@ ofi_nccl_prepare() {
   # host build links libhwloc.so.15, which the vLLM images lack. NCCL does not fail on a plugin it
   # cannot dlopen; it falls back to its internal IB transport on the hosts' CX-7 ports, so the build
   # below (static hwloc) stands in.
-  local host=/opt/amazon/ofi-nccl/lib/libnccl-net-ofi.so missing
-  if grep -qF ncclGinPlugin_v14 "$host"; then
+  local host=/opt/amazon/ofi-nccl/lib/libnccl-net-ofi.so missing gin="proxy GIN"
+  ! collx_efa_gda_requested \
+    || gin="EFA GDA requested, not established here: ranks must log GIN backend type 5"
+  if ofi_nccl_has_gin_table "$host"; then
     missing="$(LD_LIBRARY_PATH="/opt/amazon/efa/lib:${COLLX_EFA_HOST_ROOT:-/nonexistent}/lib:${LD_LIBRARY_PATH:-}" \
       ldd "$host" 2>&1 | awk '/not found/ {print $1}' | paste -sd, -)"
     if [ -z "$missing" ]; then
-      collx_log "aws-ofi-nccl: using the host plugin"
+      collx_log "aws-ofi-nccl: using the host plugin ($gin)"
       return 0
     fi
     collx_log "aws-ofi-nccl: the host plugin cannot load in this image (missing $missing); building it"
@@ -863,11 +890,17 @@ ofi_nccl_prepare() {
   # A plugin built on the bundled hwloc keys its own cache, so a change to that build replaces it.
   local variant="$COLLX_OFI_NCCL_VERSION"
   [ -r /usr/include/hwloc.h ] || variant+="-hwloc$COLLX_HWLOC_VERSION-pciaccess$COLLX_PCIACCESS_VERSION-merged"
+  # A GDA-requested build keys its own cache: the proxy build never passes the check below.
+  ! collx_efa_gda_requested || variant+="-gda"
   root="$(backend_cache_root ofi-nccl efa "$variant")" \
     || root="/tmp/collectivex-ofi-nccl-$variant"
   with_cache_lock "aws-ofi-nccl" "$root" ofi_nccl_ready ofi_nccl_install || return 1
+  if collx_efa_gda_requested && ! ofi_nccl_has_gin_table "$root/lib/libnccl-net-ofi.so"; then
+    collx_log "ERROR: the built aws-ofi-nccl offers no GIN backend, so NCCL_GIN_TYPE=5 cannot initialize"
+    return 1
+  fi
   export COLLX_OFI_NCCL_LIB_DIR="$root/lib"
-  collx_log "aws-ofi-nccl $COLLX_OFI_NCCL_VERSION ready"
+  collx_log "aws-ofi-nccl $COLLX_OFI_NCCL_VERSION built ($gin)"
 }
 
 # container boundary

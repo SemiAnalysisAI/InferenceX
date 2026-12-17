@@ -147,10 +147,11 @@ class UCCLEPBackend(LegacyBufferLL, EPBackend):
 
     @property
     def cuda_graph_supported(self) -> bool:
-        # Intranode only: scale-out LL runs through the CPU proxy, unvalidated under capture, whose
-        # adaptive sleeper only a host call that replay skips can wake. Inside one node the proxies
-        # never start, so every intranode LL cell replays, on every SKU and precision, as vLLM's
-        # captured decode step runs it.
+        # Intranode only: scale-out LL runs through the CPU proxy, which has not been validated
+        # under capture. The proxy's adaptive sleeper is off here (UCCL_RDMA_ADAPTIVE_SLEEP is
+        # scrubbed), so it is not the reason; replay is an open hardware experiment. Inside one node
+        # the proxies never start, so every intranode LL cell replays, on every SKU and precision,
+        # as vLLM's captured decode step runs it.
         if self.world_size > int(getattr(self.args, "scale_up_domain", self.world_size)):
             return False
         return super().cuda_graph_supported
@@ -261,6 +262,19 @@ class UCCLEPBackend(LegacyBufferLL, EPBackend):
         self._library_config = {"deep_ep": "uccl deep_ep_wrapper", **arguments,
                                 "finalize_copy": self.mode != "low-latency",
                                 "is_intranode": not self._internode, "cpu_proxy_threads": proxies}
+        if self._internode:
+            # The proxies' FIFO byte budget (null: UCCL's unlimited default). A registry override
+            # (network.uccl_inflight_bytes) changes what the proxy sends at once, so it is labelled.
+            applied = int(os.environ.get("UCCL_IB_MAX_INFLIGHT_BYTES") or 0) or None
+            self._library_config["rdma_inflight_bytes"] = applied
+            override = os.environ.get("COLLX_UCCL_INFLIGHT_BYTES")
+            if override:
+                # The EFA profile exports no UCCL_IB_* budget, so the label would name nothing.
+                if applied != int(override):
+                    raise RuntimeError(
+                        f"registry uccl_inflight_bytes={override} was not applied to this rank "
+                        f"(UCCL_IB_MAX_INFLIGHT_BYTES={applied})")
+                self.kernel_generation = f"{self.kernel_generation}-inflight{applied}"
 
     def implementation_details(self) -> dict:
         # On top of the shared low-latency keys (ep_legacy_ll), which name the same values the same.

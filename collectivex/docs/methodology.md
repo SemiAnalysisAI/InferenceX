@@ -193,9 +193,13 @@ Built from source with `USE_DMABUF=1 PER_EXPERT_BATCHING=1` (`implementation.lib
   (4096-wide padded, as vLLM would run this model). MI300X and MI325X
   are excluded because HIP dispatch has at most 16 warps. Top-16 requires 16 sending warps
   plus one to count assignments.
-- **AMD builds** use pinned host memory for managed allocations, a plain launch instead of
-  `cudaLaunchKernelEx`, and UCCL's aggressive-atomic and inflight-byte settings; `library_config`
-  does not record these.
+- **AMD builds** use pinned host memory for the two managed handle arrays, a plain launch instead
+  of `cudaLaunchKernelEx`, and UCCL's aggressive-atomic setting. Scale-out rows run UCCL's
+  Pollara inflight budget (2 MiB, normal inflight 1) on Broadcom pools too; UCCL lists 1.5 MiB for
+  Thor-2. `library_config.rdma_inflight_bytes` records it, and a registry
+  `network.uccl_inflight_bytes` replaces it and labels the row `-inflight<bytes>`.
+- **Scale-out `low-latency`** runs eager: replay through the CPU proxy is unvalidated (its adaptive
+  sleeper is off, so that is not the obstacle).
 - **h200-dgxc EP16** uses a 1040-token RDMA receive ring (`network.uccl_rdma_recv_tokens`), because
   vLLM's config deadlocks BF16 prefill
   ([uccl-project/uccl#1110](https://github.com/uccl-project/uccl/issues/1110)). Rows carry
@@ -210,7 +214,8 @@ per PE, external input buffer. The adapter fails closed if the realized tuple
 (`library_config`) differs. These are the engine-integrated tuples, not MoRI's peak tables.
 
 EP16 requires the STATIC_HEAP symmetric heap (`VMM_HEAP` corrupts cross-node combine on ROCm 7.2,
-ROCm/mori#610). `low-latency` follows vLLM's `mori_low_latency`, which differs only across nodes
+ROCm/mori#610). The adapter requests a 6 GiB heap where vLLM leaves MoRI's 4 GiB default;
+`library_config` records the mode and size requested (MoRI exposes neither once created). `low-latency` follows vLLM's `mori_low_latency`, which differs only across nodes
 (`InterNodeV1LL`), so MoRI has no EP8 low-latency cell. `MORI_ENABLE_SDMA` stays unset; rows run
 with it carry `-sdma`.
 
@@ -220,7 +225,9 @@ NVIDIA's MoE dispatch/combine on the NCCL Device API (`nccl-extensions` wheel); 
 has the full contract. EP8 and EP16 run on all six NVIDIA SKUs.
 
 - **`normal`** selects `HIGH_THROUGHPUT` (`candidate`). Its timed dispatch includes
-  `ncclEpUpdateHandle`, sized by handle capacity rather than T; NVIDIA's `ep_bench` excludes it.
+  `ncclEpUpdateHandle`; NVIDIA's `ep_bench` excludes it. Inside one scale-up domain the group asks
+  for fused metadata exchange (`-fmeta`); across nodes the update scans capacity-sized routing maps
+  (`-routed`).
 - **`low-latency`** runs TensorRT-LLM's `NcclEP`: rank-major receive, caller-side weighted
   pre-reduction, unweighted rank-sum combine, one group sized to the ladder's top. Dispatch writes a
   registered window directly within one LSA/MNNVL domain and stages across nodes.
@@ -231,7 +238,8 @@ TensorRT-LLM's one-sided MNNVL `MoeAlltoAll` from FlashInfer 0.7.1 (vLLM's pin):
 its peers' workspaces, so all ranks share one NVLink domain (EP8 on one node, EP8 and EP16 on
 GB200/GB300). `normal` only, on both ladders, through vLLM's `flashinfer_nvlink_one_sided`
 integration, so the staging copy into the workspace is timed inside `combine`. FP8 dispatch carries
-DeepSeek blockwise scales as a fourth payload.
+DeepSeek blockwise scales as a fourth payload. Like vLLM, the adapter empties torch's allocator
+cache before reserving the workspace.
 
 ## Workload Identity
 
@@ -447,7 +455,9 @@ each re-run. Unsupported or never-run cells produce none.
   `combine_reduction`, `library_version` and `library_config` (SM and QP counts, buffer sizing,
   zero-copy, `engine_contract`).
 - `topology`: device, placement, nodes, scale-up domain, world size and transports.
-- `runtime`: vendor, torch, CUDA or HIP, NCCL/RCCL and `gpu_clocks`, each rank's SM clock after every
+- `runtime`: vendor, torch, CUDA or HIP, NCCL/RCCL (`collective_libraries` lists every mapped copy
+  with its version), `cpu` (per rank: torch intra-op and inter-op threads, `OMP_NUM_THREADS`, CPU
+  affinity mask size) and `gpu_clocks`, each rank's SM clock after every
   burst, with `sm_clock_ratio_min` and `slow_gpu` (ratio below 0.95 or 5% of passes throttled).
 - `provenance`: image tag, source SHA and `source_dirty` (dirty results are never published).
 - `outcome`: `status` (`success` or `invalid`) and `reasons`.
@@ -464,7 +474,7 @@ each re-run. Unsupported or never-run cells produce none.
 | deepep-v26 | `v26-ep-buffer-vllm-nosync-gids-asynccombine` |
 | uccl-ep | `uccl-legacy-buffer-vllm-ht`; `uccl-legacy-buffer-ll-w4096-hook` (+`-ue8m0`) |
 | mori | `intranode-vllm`, `inter-node-v1-vllm`, `inter-node-v1ll-vllm-cap512` (+`-sdma`) |
-| nccl-ep | `nccl-ep-v02-ht-routed-zc-static`, `nccl-ep-v02-ll-rm`, `nccl-ep-v02-ll-em`, with suffixes in [nccl-ep.md](nccl-ep.md) |
+| nccl-ep | `nccl-ep-v02-ht-fmeta-zc-static`, `nccl-ep-v02-ht-routed-zc-static`, `nccl-ep-v02-ll-rm`, `nccl-ep-v02-ll-em`, with suffixes in [nccl-ep.md](nccl-ep.md) |
 | flashinfer-ep | `flashinfer-mnnvl-one-sided-staged-<wheel version>` |
 
 Every family also ends in `-cudagraph-spin-ar` or `-eager-spin-ar`.
@@ -473,7 +483,9 @@ Every family also ends in `-cudagraph-spin-ar` or `-eager-spin-ar`.
 
 Every non-MNNVL scale-out case needs the registry's `rdma_devices` for its fabric (HCAs are never
 guessed) and `socket_ifname` for the socket interface; both must be up and ACTIVE on every node before
-backend initialization. Each shard clears inherited NCCL, NVSHMEM, MoRI and UCCL selectors first.
+backend initialization. Each shard, and each rank inside its container on every placement, clears
+inherited NCCL, NVSHMEM, MoRI and UCCL selectors and overrides first. Ranks run vLLM's serving
+thread policy: `OMP_NUM_THREADS=1` and one torch intra-op thread. Ranks are not bound to CPUs.
 
 - **IB and RoCE pools** force `NCCL_NET=IB` on NVIDIA. AMD pools unset `NCCL_NET` so RCCL selects
   its own network plugin. Both use exact-match device lists, apply `ib_gid_index` only to
@@ -483,14 +495,31 @@ backend initialization. Each shard clears inherited NCCL, NVSHMEM, MoRI and UCCL
   from the registry's `network` block.
 - **EFA pools** (b300, h100-dgxc) bind the host's EFA and aws-ofi-nccl user space into the container,
   select the plugin (`NCCL_NET_PLUGIN=ofi`, `FI_PROVIDER=efa`) and run NCCL GIN on its CPU proxy
-  (`NCCL_GIN_TYPE=2`, GDRCopy 2.5+; type 5, EFA GDA, for deepep-v2 on the AWS fork). Shards build aws-ofi-nccl 1.21.1 where the host plugin is older
-  or cannot load in the image.
+  (`NCCL_GIN_TYPE=2`, GDRCopy 2.5+). Shards build aws-ofi-nccl 1.21.1 where the host plugin is older
+  or cannot load in the image. Only DeepEP V2 on the AWS fork requests the GPU-initiated backend
+  (`NCCL_GIN_TYPE=5`, EFA GDA); nccl-ep and UCCL-EP need strong signals and stay on the proxy.
+  Preparation cannot establish GDA; see [EFA GDA log signatures](#efa-gda-log-signatures).
 - **Single-slurm pools** (H100, H200, B200, B300) reject an allocation with a GPU in thermal slowdown
   or above 90 °C and retry, up to three allocations.
 
 The repository is staged into a mode-0700 child of the operator's `stage_dir`, visible to the login
 and allocated nodes, and removed after teardown. Pinned sources are fetched on the submit host,
 because compute nodes may have no network.
+
+### EFA GDA log signatures
+
+Run with `NCCL_DEBUG=INFO NCCL_DEBUG_SUBSYS=INIT,NET,ENV` and `EP_BUFFER_DEBUG=1`, and read every
+rank's log:
+
+| Signature | Meaning |
+|---|---|
+| `devCommCreate: GIN backend type 5` | GDA is in use (the only positive evidence) |
+| `Skipping plugin ... NCCL_GIN_TYPE=5 requested`, then `Failed to initialize any GIN plugin` | The plugin has no usable GDA backend |
+| `No GIN-capable devices found`, `NCCL GIN is unavailable` | Provider, device or rail initialization failed |
+| `GIN strong signals are required`, `GIN VA signals are required` | The kernels or the library need what GDA lacks |
+| `DeepEP hybrid dispatch (forwarding) timeout` | Scale-out tokens did not arrive (the earlier h100-dgxc failure) |
+
+EP8 never exercises GIN, so only EP16 validates the transport.
 
 ## Image Pinning And Build Isolation
 
@@ -499,8 +528,8 @@ Each image tag is imported once per cluster into a squash, refreshed when the re
 built at their pins into a mode-0700 cache mounted as `/cx-cache`, keyed by CPU and GPU architecture,
 image and pin. DeepEP V2 builds against the image's torch and NCCL, as vLLM does. The b300 EFA fork
 carries NCCL 2.32.3 and torch 2.11.0. DeepEP V2.6 uses the image's torch and requires the exact
-NCCL 2.32.3 wheel in its own venv. `runtime.framework` and `runtime.collective_library` record the
-pair. A cache that fails its runtime probes is rejected, never reset.
+NCCL 2.32.3 wheel in its own venv, as does NCCL EP's wheel site. `runtime.framework` and
+`runtime.collective_library` record the pair. A cache that fails its runtime probes is rejected, never reset.
 
 ## Result Delivery
 

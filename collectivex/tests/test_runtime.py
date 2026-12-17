@@ -314,22 +314,76 @@ class RelaxedOrderingProfileTests(unittest.TestCase):
 
 class InheritedUcclKnobTests(unittest.TestCase):
     KNOBS = ("UCCL_RDMA_ADAPTIVE_SLEEP", "UCCL_EP_TRANSPORT",
-             "UCCL_EP_DISPATCH_CONFIG", "UCCL_EP_COMBINE_CONFIG")
+             "UCCL_EP_DISPATCH_CONFIG", "UCCL_EP_COMBINE_CONFIG",
+             "UCCL_EP_DISABLE_CPU_AFFINITY", "UCCL_EP_CPU_TIMEOUT_SECS",
+             "UCCL_IB_MAX_INFLIGHT_LOW_LATENCY", "UCCL_EP_DEDICATED_NIC_PER_GPU",
+             "UCCL_IB_ROUTABLE_FLID_GID_INDEX", "UCCL_IB_ROCE_VERSION_NUM", "UCCL_UDP_SPORT_BASE",
+             "UCCL_IB_ADDR_FAMILY", "UCCL_IB_ADDR_RANGE", "UCCL_ATOMICS_USE_HOST_MEMORY",
+             "EP_WIN_RELAXED_ORDERING")
 
     def test_no_placement_hands_the_launching_shells_knobs_to_the_ranks(self) -> None:
         # Ranks get the launcher's exported environment (srun --export=ALL), and UCCL reads these
         # at run time: one left over in the launching shell would change the proxy's sleep policy
         # or transport, or the dispatch and combine configs, under an unchanged label.
-        for placement, devices in (
-                ("1 nvlink", ""), ("2 mnnvl", ""), ("2 nvlink-rdma", "mlx5_0:1")):
-            with self.subTest(placement=placement):
+        for placement, devices, fabric in (
+                ("1 nvlink", "", ""), ("2 mnnvl", "", ""), ("2 nvlink-rdma", "mlx5_0:1", ""),
+                ("2 nvlink-rdma", "rdmap86s0", "efa")):
+            with self.subTest(placement=placement, fabric=fabric):
                 exported = run_common(
                     f"collx_apply_network_profile {placement} && env", check=True,
                     env={"PATH": os.environ["PATH"], "COLLX_RDMA_DEVICES": devices,
-                         **dict.fromkeys(self.KNOBS, "stale")},
+                         "COLLX_RDMA_FABRIC": fabric, **dict.fromkeys(self.KNOBS, "stale")},
                 ).stdout.splitlines()
                 self.assertEqual(
                     [line for line in exported if line.partition("=")[0] in self.KNOBS], [])
+
+    def test_amd_ranks_keep_the_host_atomic_path_on_every_placement(self) -> None:
+        # The rank wrapper applies the profile after the backend's rank env, on one node too.
+        for vendor, placement, devices, expected in (
+                ("amd", "1 xgmi", "", "1"), ("amd", "2 xgmi-rdma", "bnxt_re0:1", "1"),
+                ("nvidia", "1 nvlink", "", "unset")):
+            with self.subTest(vendor=vendor, placement=placement):
+                stdout = run_common(
+                    f"collx_apply_network_profile {placement};"
+                    ' echo "${UCCL_EP_ENABLE_AGGRESSIVE_ATOMIC:-unset}"', check=True,
+                    env={"PATH": os.environ["PATH"], "COLLX_VENDOR": vendor,
+                         "COLLX_RDMA_DEVICES": devices, "UCCL_EP_ENABLE_AGGRESSIVE_ATOMIC": "0"},
+                ).stdout
+                self.assertEqual(stdout.strip().splitlines()[-1], expected)
+
+
+class UcclInflightBudgetTests(unittest.TestCase):
+    @staticmethod
+    def _budget(registry: str, inherited: str = "") -> subprocess.CompletedProcess:
+        return run_common(
+            "collx_apply_network_profile 2 xgmi-rdma;"
+            ' echo "$UCCL_IB_MAX_INFLIGHT_BYTES $UCCL_IB_MAX_INFLIGHT_NORMAL"',
+            env={"PATH": os.environ["PATH"], "COLLX_VENDOR": "amd", "COLLX_RDMA_DEVICES": "bnxt_re0:1",
+                 "COLLX_UCCL_INFLIGHT_BYTES": registry, "UCCL_IB_MAX_INFLIGHT_BYTES": inherited,
+                 "UCCL_IB_MAX_INFLIGHT_NORMAL": inherited},
+        )
+
+    def test_only_the_registry_moves_the_amd_byte_budget(self) -> None:
+        for registry, inherited, expected in (
+                ("", "", "2097152 1"), ("", "999", "2097152 1"), ("1572864", "999", "1572864 1")):
+            with self.subTest(registry=registry, inherited=inherited):
+                self.assertEqual(
+                    self._budget(registry, inherited).stdout.strip().splitlines()[-1], expected)
+
+    def test_the_registry_budget_reaches_nvidia_pools_too(self) -> None:
+        # The adapter labels a row from the registry value, so the profile must apply it.
+        for registry, expected in (("1572864", "1572864"), ("", "unset")):
+            with self.subTest(registry=registry):
+                stdout = run_common(
+                    "collx_apply_network_profile 2 nvlink-rdma;"
+                    ' echo "${UCCL_IB_MAX_INFLIGHT_BYTES:-unset}"', check=True,
+                    env={"PATH": os.environ["PATH"], "COLLX_RDMA_DEVICES": "mlx5_0:1",
+                         "COLLX_UCCL_INFLIGHT_BYTES": registry, "UCCL_IB_MAX_INFLIGHT_BYTES": "999"},
+                ).stdout
+                self.assertEqual(stdout.strip().splitlines()[-1], expected)
+
+    def test_a_malformed_budget_fails_closed(self) -> None:
+        self.assertNotEqual(self._budget("2MiB").returncode, 0)
 
 
 class DeepepSourceSelectionTests(unittest.TestCase):
@@ -375,6 +429,20 @@ class EfaPluginProfileTests(unittest.TestCase):
                 ).stdout
                 self.assertEqual(stdout.strip().splitlines()[-1], expected)
 
+    def test_only_deepep_v2_on_the_fork_requests_efa_gda(self) -> None:
+        # nccl.ep needs strong GIN signals, which EFA GDA lacks, so it stays on the proxy.
+        for bench, fork, gin_type in (
+                ("deepep-v2", "1", "5"), ("deepep-v2", "", "2"), ("nccl-ep", "1", "2"),
+                ("uccl-ep", "1", "2")):
+            with self.subTest(bench=bench, fork=fork):
+                stdout = run_common(
+                    "collx_apply_network_profile 2 nvlink-rdma; echo $NCCL_GIN_TYPE", check=True,
+                    env={"PATH": os.environ["PATH"], "COLLX_RDMA_FABRIC": "efa",
+                         "COLLX_RDMA_DEVICES": "rdmap86s0", "COLLX_BENCH": bench,
+                         "COLLX_DEEPEP_EFA_FORK": fork, "NCCL_GIN_TYPE": "3"},
+                ).stdout
+                self.assertEqual(stdout.strip().splitlines()[-1], gin_type)
+
     @staticmethod
     def _loader_path(root: str, start: str) -> str:
         """LD_LIBRARY_PATH after the rank wrapper's profile, re-applied over what backend
@@ -409,6 +477,42 @@ class EfaPluginProfileTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             self.assertEqual(self._loader_path(root, "/usr/local/cuda/lib64"),
                              "/usr/local/cuda/lib64")
+
+
+class EfaPluginPreparationTests(unittest.TestCase):
+    """What backend preparation builds and says for a proxy-GIN and an EFA-GDA request."""
+
+    SCRIPT = """
+source "$RUNTIME/prepare_backend.sh" || exit 1
+with_cache_lock() { "$3" "$2" || "$4" "$2"; }
+ofi_nccl_install() {
+  mkdir -p "$1/lib" && printf '%s' "$FAKE_PLUGIN" > "$1/lib/libnccl-net-ofi.so" && : > "$1/.ready"
+}
+ofi_nccl_prepare || exit 1
+echo "$COLLX_OFI_NCCL_LIB_DIR"
+"""
+
+    def _prepare(self, cache: str, bench: str, plugin: str) -> subprocess.CompletedProcess:
+        return run_common(self.SCRIPT, env={
+            "PATH": os.environ["PATH"], "RUNTIME": str(RUNTIME), "COLLX_BACKEND_CACHE_ROOT": cache,
+            "COLLX_RDMA_FABRIC": "efa", "COLLX_NODES": "2", "COLLX_BENCH": bench,
+            "COLLX_DEEPEP_EFA_FORK": "1", "FAKE_PLUGIN": plugin,
+        })
+
+    def test_a_gda_request_never_shares_the_proxy_build_or_claims_gda(self) -> None:
+        with tempfile.TemporaryDirectory() as cache:
+            proxy = self._prepare(cache, "nccl-ep", "ncclNetPlugin_v11")
+            gda = self._prepare(cache, "deepep-v2", "ncclNetPlugin_v11 ncclGinPlugin_v14")
+        self.assertEqual((proxy.returncode, gda.returncode), (0, 0), proxy.stderr + gda.stderr)
+        self.assertNotEqual(proxy.stdout.strip(), gda.stdout.strip())
+        self.assertIn("proxy GIN", proxy.stderr)
+        self.assertIn("not established here", gda.stderr)
+
+    def test_a_gda_request_fails_on_a_build_with_no_gin_backend(self) -> None:
+        with tempfile.TemporaryDirectory() as cache:
+            result = self._prepare(cache, "deepep-v2", "ncclNetPlugin_v11")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("NCCL_GIN_TYPE=5 cannot initialize", result.stderr)
 
 
 class PlacementTests(unittest.TestCase):
@@ -1273,18 +1377,25 @@ class CaseArgvContract(unittest.TestCase):
         # identity and stop at the entrypoint gate with a python3 shim that records its argv.
         with tempfile.TemporaryDirectory() as directory:
             shim = Path(directory) / "python3"
-            shim.write_text('#!/bin/sh\necho "ARGV $*"\n')
+            # The shim also prints what a rank inherits: the thread policy, and a transport knob
+            # the launching shell left set, which the profile scrubs on one node too.
+            shim.write_text('#!/bin/sh\necho "ARGV $* omp=$OMP_NUM_THREADS mkl=$MKL_NUM_THREADS'
+                            ' sleep=${UCCL_RDMA_ADAPTIVE_SLEEP:-unset}"\n')
             shim.chmod(0o755)
             wrapper = run_common("collx_slurm_rank_wrapper").stdout.replace(
-                ". /ix/collectivex/runtime/common.sh || exit 68", ":")
+                ". /ix/collectivex/runtime/common.sh || exit 68",
+                f'. "{RUNTIME / "common.sh"}" || exit 68')
             env = {**os.environ, "PATH": f"{directory}:{os.environ['PATH']}",
                    "SLURM_PROCID": "0", "SLURM_NTASKS": "1", "SLURM_LOCALID": "0",
-                   "SLURM_NODEID": "0", "COLLX_NGPUS": "1", "COLLX_GPUS_PER_NODE": "1"}
+                   "SLURM_NODEID": "0", "COLLX_NGPUS": "1", "COLLX_GPUS_PER_NODE": "1",
+                   "COLLX_NODES": "1", "COLLX_TRANSPORT": "nvlink", "OMP_NUM_THREADS": "64",
+                   "UCCL_RDMA_ADAPTIVE_SLEEP": "1"}
+            rank_env = " omp=1 mkl=1 sleep=unset"
             for argv, rc, out in (
                 (["--entrypoint", "run_swap_blocks", "--layout", "random"], 0,
-                 "ARGV bench/run_swap_blocks.py --layout random"),
+                 "ARGV bench/run_swap_blocks.py --layout random" + rank_env),
                 (["--entrypoint", "run_ep", "--backend", "mori"], 0,
-                 "ARGV bench/run_ep.py --backend mori"),
+                 "ARGV bench/run_ep.py --backend mori" + rank_env),
                 (["--entrypoint", "../../bin/sh"], 67, ""),
                 (["--backend", "mori"], 67, ""),
             ):

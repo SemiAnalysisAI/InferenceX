@@ -168,6 +168,8 @@ class FlashInferEPBackend(EPBackend):
             tp_size=self.world_size,
             moe_ep_size=self.world_size,
         )
+        # vLLM releases cached allocator blocks before FlashInfer reserves the symmetric workspace.
+        torch.accelerator.empty_cache()
         self._a2a = MoeAlltoAll(
             mapping=mapping,
             max_num_tokens=self._max_tokens,

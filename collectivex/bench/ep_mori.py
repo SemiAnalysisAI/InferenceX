@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import sys
 import types
 from importlib import metadata
@@ -28,6 +29,14 @@ try:
 except Exception as exc:  # pragma: no cover - requires the benchmark image
     print(f"ERROR: mori import failed: {exc!r}", file=sys.stderr)
     raise
+
+
+def _heap_request_bytes(text) -> int | None:
+    """MORI_SHMEM_HEAP_SIZE as MoRI's ParseSizeString reads it: every K/M/G suffix is binary."""
+    match = re.fullmatch(r"(\d+)(?:([kmg])(?:i?b)?)?", (text or "").strip(), re.IGNORECASE)
+    if not match:
+        return None
+    return int(match.group(1)) << {"": 0, "k": 10, "m": 20, "g": 30}[(match.group(2) or "").lower()]
 
 
 class _Launch(NamedTuple):
@@ -199,9 +208,11 @@ class MoRIBackend(EPBackend):
         # Every path, scale-out EP16 included, runs MoRI's default STATIC_HEAP: one
         # contiguous uncached allocation registered as a single MR. VMM_HEAP corrupts EP16
         # combine: ROCm 7.2's clr leaves VMM allocations requested uncached in the cached pool,
-        # so cross-node partials land in stale lines (ROCm/mori#610). Nothing is set here so the
-        # mode stays whatever MoRI ships as default; the guard below fails closed if that changes.
-        heap_mode = os.environ.get("MORI_SHMEM_MODE", "STATIC_HEAP").upper()
+        # so cross-node partials land in stale lines (ROCm/mori#610). MoRI reads the mode from the
+        # environment at shmem init and exposes no getter, so the default is set here: the recorded
+        # mode is then the one requested, whatever a later MoRI ships as its own default.
+        heap_mode = os.environ.setdefault("MORI_SHMEM_MODE", "STATIC_HEAP").upper()
+        heap_size = os.environ.get("MORI_SHMEM_HEAP_SIZE")
         if self._inter_node and heap_mode != "STATIC_HEAP":
             raise RuntimeError(
                 "MoRI scale-out requires STATIC_HEAP; VMM_HEAP corrupts inter-node combine on "
@@ -284,6 +295,10 @@ class MoRIBackend(EPBackend):
             "quant_type": "none",
             "sdma": self._sdma,
             "heap_mode": heap_mode,
+            # Requests MoRI read at shmem init, not values read back from it; null leaves the size
+            # to MoRI's own default for the mode.
+            "heap_size_requested": heap_size,
+            "heap_bytes_requested": _heap_request_bytes(heap_size),
             "launch_config_mode": "MANUAL",
         }
 

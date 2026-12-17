@@ -50,7 +50,8 @@ scale-out.
   `tensorrt-llm` in both regimes. A zero-copy row creates its group with `ZeroCopyMode.ON`, which
   fails any dispatch that lacks the window, so the `-zc` label cannot name a path that did not
   run. A staged row uses `OFF`. Here the low-latency combine reads the registered receive window
-  that dispatch wrote, which is the expert output in this harness.
+  that dispatch wrote, which is the expert output in this harness
+  (`library_config.combine_input_window`; FP8 combines from an unregistered BF16 plane).
 - **`COLLX_NCCL_LL_ZERO_COPY=0`** forces staged LL dispatch (default `1`, other values rejected).
   HT ignores it. In-domain rows become `candidate`, lose `-zc` and record
   `implementation.library_config.ll_zero_copy_opt_out=true`. Like `COLLX_NCCL_LL_LAYOUT`, every rank
@@ -65,11 +66,21 @@ scale-out.
 ## High-throughput: a library row
 
 No engine runs HT. Its timed dispatch still carries `ncclEpUpdateHandle`, because the API requires
-it for every routing step. Its HT work is sized by the handle's capacity, not by the token count:
-capacity-wide memsets, a routing-map conversion, an `ncclAllGather` of capacity rows, and a
-metadata scan over them (`nccl_ep.cc:4057-4137`, `4281`). So every rung carries a term set by the
-ladder's top, 512 for decode and 8192 for prefill. That capacity is part of `kernel_generation`,
-so a ladder change never pools with older rows. NVIDIA's `ep_bench` times the update separately.
+it for every routing step. NVIDIA's `ep_bench` times the update separately.
+
+- **Inside one scale-up domain (`-fmeta`)** the group is created as `ep_bench` creates it, with
+  `num_topk`, plus `MetaExchangePolicy.REQUIRE_FUSED`. Neither the handle nor the timed update asks
+  for layout outputs, so the metadata exchange rides the dispatch, which also publishes the
+  received-token count. The library rejects the handle if it cannot fuse, and a wheel without the
+  policy fails the case. The dispatch inputs carry no window, so a pull dispatch stages them.
+  `COLLX_NCCL_HT_FUSED=0` selects the scan path below.
+- **Across nodes (`-routed`)** the library cannot fuse. The update's work is sized by the handle's
+  capacity, not by the token count: capacity-wide memsets, a routing-map conversion, an
+  `ncclAllGather` of capacity rows, and a metadata scan over them. So every rung carries a term set
+  by the ladder's top, 512 for decode and 8192 for prefill.
+
+The capacity is part of `kernel_generation`, so a ladder change never pools with older rows. A
+case with an inherited `NCCL_EP_HT_*` flow override fails.
 HT runs 16 SMs for dispatch and combine. `-static` marks the combine input: FLAT combine takes
 the dispatch output's full static `[num_recv_slots, hidden]` receive plane, because a count-sized
 slice needs an `NCCL_EP_AUTO` group (`ep_nccl.py` `_bind_ht_recv_count`). HT also supports caller-quantized FP8 with forwarded
@@ -84,9 +95,11 @@ matrix, like every other backend's FP8.
 
 ## Row identity
 
-`kernel_generation` is a family, `nccl-ep-v02-ht-routed-zc-static` (HT, plus `-gum1` when graphed),
+`kernel_generation` is a family, `nccl-ep-v02-ht-fmeta-zc-static` or
+`nccl-ep-v02-ht-routed-zc-static` (HT, plus `-gum1` when graphed),
 `nccl-ep-v02-ll-rm` (plus `-zc` on the window path) or `nccl-ep-v02-ll-em`, then
-`-fp8-ds-e3m4` on FP8 rows, `-cap<N>-<wheel version>`, and the harness's regime suffix. HT's `-zc`
+`-fp8-ds-e3m4` on FP8 rows, `-cdesc` on eager rows (descriptors are built once per problem, outside
+the timed call), `-cap<N>-<wheel version>`, and the harness's regime suffix. HT's `-zc`
 is part of its family because HT always uses the window. For staged LL rows,
 `library_config.ll_zero_copy_opt_out` distinguishes explicit opt-out from scale-out staging.
 
@@ -95,9 +108,11 @@ communicator (the routing `ncclAllGather`). The communicator runs graph usage mo
 but the mode only matters to that capture.
 
 `EPBackend.implementation_details()` returns the realized configuration, which the result document
-publishes as `implementation.library_config`: `capacity_tokens_per_rank`, `zero_copy`, `num_sms`
+publishes as `implementation.library_config`: `capacity_tokens_per_rank`, `zero_copy`,
+`combine_input_window`, `ht_metadata` (`require-fused` or `scan`), `num_sms`
 (`dispatch` and `combine`), `ll_zero_copy_opt_out` (`COLLX_NCCL_LL_ZERO_COPY=0` on a low-latency
-row), and `engine_contract` (`tensorrt-llm`, or null for a library row). The
+row), `engine_contract` (`tensorrt-llm`, or null for a library row), `libnccl_ep` (version and
+path) and `nccl_core_wheel`. The
 wheel version stays in `implementation.library_version`. `num_sms` repeats the library's
 resolution: 16 for HT and every SM for low-latency, then `NCCL_EP_COMM_SMS`, then
 `NCCL_EP_DISPATCH_SMS` and `NCCL_EP_COMBINE_SMS`, each ignored outside 1 to the device's SM count
@@ -106,11 +121,12 @@ resolution: 16 for HT and every SM for low-latency, then `NCCL_EP_COMM_SMS`, the
 ## Nightly version
 
 `runtime/common.sh` pins `nccl-extensions[cu13]==0.2.0.dev20261021` alongside
-`nccl4py[cu13]==0.5.0` and `cuda-core==1.2.1`. Installation uses `--pre --extra-index-url https://pypi.nvidia.com`;
+`nccl4py[cu13]==0.5.0`, `cuda-core==1.2.1` and the NCCL core `nvidia-nccl-cu13==2.32.3`; other
+transitive packages are not locked. Installation uses `--pre --extra-index-url https://pypi.nvidia.com`;
 the package specification keys the backend cache. Each result records the installed
 wheel version verbatim in `implementation.library_version`, including the nightly date, and in
 `kernel_generation`. The value comes from distribution metadata, not the requested pin or native
 library version.
 
 Prefill runs eager; decode remains graph-capable. FP8 zero-copy runs in-domain on
-the pinned wheel. Combine remains BF16 and staged for both LL phases.
+the pinned wheel. Combine remains BF16 for both LL phases.

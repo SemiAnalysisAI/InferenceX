@@ -319,6 +319,30 @@ class MoriContract(unittest.TestCase):
         self.assertTrue(self.backend(phase="decode").cuda_graph_supported)
         self.assertFalse(self.backend(phase="prefill", max_tokens=8192).cuda_graph_supported)
 
+    def test_the_heap_the_row_records_is_the_one_mori_was_asked_for(self):
+        with mock.patch.dict(os.environ, {"MORI_SHMEM_HEAP_SIZE": "6G"}):
+            os.environ.pop("MORI_SHMEM_MODE", None)
+            details = self.backend().implementation_details()
+            # The mode is exported, not assumed: MoRI reads it from the environment at shmem init.
+            self.assertEqual(os.environ["MORI_SHMEM_MODE"], "STATIC_HEAP")
+        self.assertEqual(
+            (details["heap_mode"], details["heap_size_requested"], details["heap_bytes_requested"]),
+            ("STATIC_HEAP", "6G", 6 << 30),
+        )
+
+    def test_heap_sizes_parse_as_mori_parses_them(self):
+        parse = self.module._heap_request_bytes
+        for text, expected in (("6G", 6 << 30), ("4GiB", 4 << 30), ("512mb", 512 << 20),
+                               ("1048576", 1 << 20), ("16Kb", 16 << 10), (None, None), ("big", None)):
+            with self.subTest(text=text):
+                self.assertEqual(parse(text), expected)
+
+    def test_scale_out_refuses_a_vmm_heap(self):
+        with mock.patch.dict(os.environ, {"MORI_SHMEM_MODE": "vmm_heap"}):
+            with self.assertRaisesRegex(RuntimeError, "STATIC_HEAP"):
+                self.backend(world_size=16, scope="scale-out")
+            self.assertEqual(self.backend().implementation_details()["heap_mode"], "VMM_HEAP")
+
     def test_no_path_turns_sdma_on_as_vllm_never_sets_it(self):
         # MoRI snapshots MORI_ENABLE_SDMA at shmem init; vLLM leaves it unset on every path.
         for mode, world_size, scope, generation in (

@@ -204,6 +204,29 @@ class NormalModeLaunchConfig(unittest.TestCase):
         unset, _ = _built(self.module, world_size=16)
         self.assertEqual(unset.kernel_generation, "uccl-legacy-buffer-vllm-ht")
 
+    def test_a_registry_inflight_budget_is_recorded_and_labels_only_internode_rows(self):
+        env = {"COLLX_UCCL_INFLIGHT_BYTES": "1572864", "UCCL_IB_MAX_INFLIGHT_BYTES": "1572864"}
+        with mock.patch.dict(os.environ, env):
+            backend, _ = _built(self.module, world_size=16)
+            intranode, _ = _built(self.module, world_size=8)
+        self.assertEqual(backend.kernel_generation, "uccl-legacy-buffer-vllm-ht-inflight1572864")
+        self.assertEqual(backend.implementation_details()["rdma_inflight_bytes"], 1572864)
+        self.assertEqual(intranode.kernel_generation, "uccl-legacy-buffer-vllm-ht")
+        self.assertNotIn("rdma_inflight_bytes", intranode.implementation_details())
+        # A registry budget the rank's profile did not export (EFA) must not label the row.
+        with mock.patch.dict(os.environ, {"COLLX_UCCL_INFLIGHT_BYTES": "1572864",
+                                          "UCCL_IB_MAX_INFLIGHT_BYTES": ""}):
+            with self.assertRaisesRegex(RuntimeError, "was not applied"):
+                _built(self.module, world_size=16)
+        # The launcher's vendor default is recorded without a label; unset is UCCL's own default.
+        for exported, recorded in (("2097152", 2097152), ("", None)):
+            with self.subTest(exported=exported), \
+                    mock.patch.dict(os.environ, {"UCCL_IB_MAX_INFLIGHT_BYTES": exported}):
+                os.environ.pop("COLLX_UCCL_INFLIGHT_BYTES", None)
+                default, _ = _built(self.module, world_size=16)
+                self.assertEqual(default.kernel_generation, "uccl-legacy-buffer-vllm-ht")
+                self.assertEqual(default.implementation_details()["rdma_inflight_bytes"], recorded)
+
     def test_one_sm_budget_at_ep8_and_ep16_on_cuda_and_hip(self):
         budgets = set()
         for module in (self.module, _load(hip="7.2")):
