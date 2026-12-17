@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import functools
 import json
 import os
 import shlex
@@ -44,30 +45,38 @@ CAP_TOKENS = 256_000
 HERE = Path(__file__).resolve().parent
 SAMPLER = HERE / "sample_proxy_traces.py"
 CONVERTER = HERE / "proxy_to_weka.py"
-PLOT_WEKA = HERE / "plot_weka_distributions.py"
-PLOT_SUBAGENT = HERE / "plot_subagent_distributions.py"
+# They import infx.datasets, so they run as modules found from the build's working directory.
+PLOT_WEKA = "infx.datasets.plot_weka_distributions"
+PLOT_SUBAGENT = "infx.datasets.plot_subagent_distributions"
+SAMPLER_FILTERS = (
+    "--min-trace-version",
+    "--max-trace-version",
+    "--min-requests",
+    "--max-requests",
+    "--min-main-turns",
+    "--require-cli-min",
+    "--max-parallel-subagents",
+    "--limit",
+    "--seed",
+)
+"""Flags forwarded to the sampler, in order, when set."""
 
 
 def parse_args() -> argparse.Namespace:
     """Parse the command line and return the options, rejecting ``--dwbug-min-peak`` alone."""
     p = argparse.ArgumentParser(
-        description=__doc__,
-        formatter_class=argparse.RawDescriptionHelpFormatter,
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     p.add_argument(
-        "--repo-base",
-        required=True,
-        help="HF dataset repo id for the unfiltered build.",
+        "--repo-base", required=True, help="HF dataset repo id for the unfiltered build."
     )
     p.add_argument(
         "--repo-256k",
-        default=None,
         help="HF dataset repo id for the 256k-capped variant. Omit to skip the 256k build.",
     )
     p.add_argument(
         "--base-max-isl",
         type=int,
-        default=None,
         help="Per-request ISL cap applied to the BASE build only: "
         "drop any request whose weka `in` (hash-block count × "
         "64) exceeds this while preserving the surviving timeline. "
@@ -82,34 +91,30 @@ def parse_args() -> argparse.Namespace:
         help="Cache directory for sample/convert/upload payload.",
     )
 
-    p.add_argument("--min-trace-version", type=int, default=None)
-    p.add_argument("--max-trace-version", type=int, default=None)
+    p.add_argument("--min-trace-version", type=int)
+    p.add_argument("--max-trace-version", type=int)
     p.add_argument(
         "--min-requests",
         type=int,
-        default=None,
         help="Drop sessions with fewer than this many Anthropic requests.",
     )
     p.add_argument(
         "--max-requests",
         type=int,
-        default=None,
         help="Drop sessions with more than this many Anthropic requests.",
     )
-    p.add_argument("--min-main-turns", type=int, default=None)
-    p.add_argument("--require-cli-min", type=str, default=None)
-    p.add_argument("--max-parallel-subagents", type=int, default=None)
+    p.add_argument("--min-main-turns", type=int)
+    p.add_argument("--require-cli-min")
+    p.add_argument("--max-parallel-subagents", type=int)
     p.add_argument(
         "--limit",
         type=int,
-        default=None,
         help="Cap session count (smoke tests), taking the first sessions in --sampling order.",
     )
     p.add_argument("--sampling", choices=("top", "recent", "random"), default="top")
     p.add_argument(
         "--seed",
         type=int,
-        default=None,
         help="Salt for --sampling random (required by the sampler in that mode).",
     )
     p.add_argument(
@@ -121,17 +126,12 @@ def parse_args() -> argparse.Namespace:
     p.add_argument(
         "--dwbug-min-peak",
         type=int,
-        default=None,
         help="Peak concurrent unlabeled-trajectory threshold for the "
         "dynamic-workflow-bug filter (sampler default 3).",
     )
 
-    p.add_argument("--db-url", default=None, help="Postgres URL (else $AGENTIC_PROXY_DB_URL).")
-    p.add_argument(
-        "--hf-token",
-        default=None,
-        help="HF write token (else $HF_TOKEN or cached login).",
-    )
+    p.add_argument("--db-url", help="Postgres URL (else $AGENTIC_PROXY_DB_URL).")
+    p.add_argument("--hf-token", help="HF write token (else $HF_TOKEN or cached login).")
 
     p.add_argument(
         "--skip-sample", action="store_true", help="Reuse a completed work-dir/proxy/ sample."
@@ -142,9 +142,7 @@ def parse_args() -> argparse.Namespace:
         help="Reuse work-dir/per_trace/ if it holds exactly the sampled sessions.",
     )
     p.add_argument(
-        "--skip-upload",
-        action="store_true",
-        help="Build payloads but don't push to HF.",
+        "--skip-upload", action="store_true", help="Build payloads but don't push to HF."
     )
 
     args = p.parse_args()
@@ -166,6 +164,20 @@ def _recreate(stage_dir: Path) -> None:
     stage_dir.mkdir(parents=True)
 
 
+def _sampler_cmd(args: argparse.Namespace, prefix: list[str], out: str) -> list[str]:
+    """``prefix`` running the sampler into ``out`` with every filter ``args`` sets."""
+    cmd = [*prefix, "--out", out, "--sampling", args.sampling]
+    for flag in SAMPLER_FILTERS:
+        value = getattr(args, flag[2:].replace("-", "_"))
+        if value is not None:
+            cmd += [flag, str(value)]
+    if args.exclude_dynamic_workflow_bug:
+        cmd.append("--exclude-dynamic-workflow-bug")
+        if args.dwbug_min_peak is not None:
+            cmd += ["--dwbug-min-peak", str(args.dwbug_min_peak)]
+    return cmd
+
+
 def stage_sample(args: argparse.Namespace, work_dir: Path) -> Path:
     """Dump sampled proxy sessions into ``work_dir/proxy`` and return that directory.
 
@@ -178,32 +190,7 @@ def stage_sample(args: argparse.Namespace, work_dir: Path) -> Path:
         print(f"[sample] reusing {n} cached session JSONLs in {proxy_dir}")
         return proxy_dir
     _recreate(proxy_dir)
-    cmd: list = [
-        sys.executable,
-        str(SAMPLER),
-        "--out",
-        str(proxy_dir),
-        "--sampling",
-        args.sampling,
-    ]
-    for flag, val in [
-        ("--min-trace-version", args.min_trace_version),
-        ("--max-trace-version", args.max_trace_version),
-        ("--min-requests", args.min_requests),
-        ("--max-requests", args.max_requests),
-        ("--min-main-turns", args.min_main_turns),
-        ("--require-cli-min", args.require_cli_min),
-        ("--max-parallel-subagents", args.max_parallel_subagents),
-        ("--limit", args.limit),
-        ("--seed", args.seed),
-    ]:
-        if val is not None:
-            cmd += [flag, str(val)]
-    if args.exclude_dynamic_workflow_bug:
-        cmd.append("--exclude-dynamic-workflow-bug")
-        if args.dwbug_min_peak is not None:
-            cmd += ["--dwbug-min-peak", str(args.dwbug_min_peak)]
-    _run(cmd)
+    _run(_sampler_cmd(args, [sys.executable, str(SAMPLER)], str(proxy_dir)))
     return proxy_dir
 
 
@@ -212,20 +199,10 @@ def stage_convert(args: argparse.Namespace, proxy_dir: Path, work_dir: Path) -> 
     per_trace = work_dir / "per_trace"
     traces = {p.stem for p in per_trace.glob("*.json")}
     if args.skip_convert and traces and traces == {p.stem for p in proxy_dir.glob("*.jsonl")}:
-        n = len(traces)
-        print(f"[convert] reusing {n} cached per-trace JSONs in {per_trace}")
+        print(f"[convert] reusing {len(traces)} cached per-trace JSONs in {per_trace}")
         return per_trace
     _recreate(per_trace)
-    _run(
-        [
-            sys.executable,
-            str(CONVERTER),
-            "-i",
-            str(proxy_dir),
-            "-o",
-            str(per_trace),
-        ]
-    )
+    _run([sys.executable, str(CONVERTER), "-i", str(proxy_dir), "-o", str(per_trace)])
     return per_trace
 
 
@@ -249,12 +226,7 @@ def _concat_traces_jsonl(per_trace_dir: Path, out_path: Path) -> int:
 
 def _compute_stats(per_trace_dir: Path) -> dict:
     """Aggregate counts and token totals across every weka trace."""
-    n_traces = 0
-    n_main = 0
-    n_groups = 0
-    n_inners = 0
-    tot_in = 0
-    tot_out = 0
+    n_traces = n_main = n_groups = n_inners = tot_in = tot_out = 0
     for p in sorted(per_trace_dir.glob("*.json")):
         try:
             trace = json.loads(p.read_text())
@@ -264,14 +236,13 @@ def _compute_stats(per_trace_dir: Path) -> dict:
         for req in trace.get("requests", []):
             if req.get("type") == "subagent":
                 n_groups += 1
-                for r in req.get("requests", []):
-                    n_inners += 1
-                    tot_in += r.get("in", 0) or 0
-                    tot_out += r.get("out", 0) or 0
+                requests = req.get("requests", [])
+                n_inners += len(requests)
             else:
                 n_main += 1
-                tot_in += req.get("in", 0) or 0
-                tot_out += req.get("out", 0) or 0
+                requests = [req]
+            tot_in += sum(r.get("in", 0) or 0 for r in requests)
+            tot_out += sum(r.get("out", 0) or 0 for r in requests)
     return {
         "traces": n_traces,
         "main_turns": n_main,
@@ -285,10 +256,7 @@ def _compute_stats(per_trace_dir: Path) -> dict:
 
 def _format_stats(stats: dict) -> str:
     """Return ``stats`` as one aligned ``key: value`` line per entry."""
-    lines = []
-    for k, v in stats.items():
-        lines.append(f"{k}: {v:>15,}")
-    return "\n".join(lines) + "\n"
+    return "\n".join(f"{k}: {v:>15,}" for k, v in stats.items()) + "\n"
 
 
 def _version_label(min_v: int | None, max_v: int | None) -> str:
@@ -310,15 +278,14 @@ def _build_readme(
     is_256k: bool,
     version_label: str,
     parent_repo_id: str | None = None,
-    pretty_date: str | None = None,
     isl_cap: int | None = None,
 ) -> str:
     """Return the dataset card README for ``repo_id`` from its stats, filters, and sampler command."""
-    now = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
+    now = datetime.now(UTC)
     pretty_label = (
         f"CC Traces — Weka, With Subagents, "
         f"{'256k cap, ' if is_256k else ''}"
-        f"{version_label} ({pretty_date or datetime.now(UTC).strftime('%b %d %Y')})"
+        f"{version_label} ({now.strftime('%b %d %Y')})"
     )
     plugin_key = (
         "semianalysis_cc_traces_weka_with_subagents_256k"
@@ -404,7 +371,7 @@ def _build_readme(
         f"{front_matter}"
         f"# {repo_id}\n\n"
         f"WekaTrace corpus derived from SemiAnalysis Claude Code proxy traces. "
-        f"Built {now} via `infx.datasets.build_weka_hf_dataset`.\n"
+        f"Built {now.strftime('%Y-%m-%d %H:%M:%S UTC')} via `infx.datasets.build_weka_hf_dataset`.\n"
         f"{parent_block}\n"
         f"## Filters\n\n{filters_block}\n"
         f"{bullet_filter}"
@@ -419,28 +386,19 @@ def _build_readme(
 
 def _filters_block(args: argparse.Namespace, *, cap_256k: bool = False) -> str:
     """Return the Markdown bullet list of the sampling filters in ``args``."""
-    bits = []
-    if (
-        args.min_trace_version is not None
-        and args.max_trace_version is not None
-        and args.min_trace_version == args.max_trace_version
-    ):
-        bits.append(f"- Trace version: exactly v{args.min_trace_version}")
+    lo, hi = args.min_trace_version, args.max_trace_version
+    if lo is not None and lo == hi:
+        optional = [(lo, "- Trace version: exactly v{}")]
     else:
-        if args.min_trace_version is not None:
-            bits.append(f"- min trace version: v{args.min_trace_version}")
-        if args.max_trace_version is not None:
-            bits.append(f"- max trace version: v{args.max_trace_version}")
-    if args.min_requests is not None:
-        bits.append(f"- min Anthropic requests per session: {args.min_requests}")
-    if args.max_requests is not None:
-        bits.append(f"- max Anthropic requests per session: {args.max_requests}")
-    if args.min_main_turns is not None:
-        bits.append(f"- min main-agent turns per session: {args.min_main_turns}")
-    if args.require_cli_min is not None:
-        bits.append(f"- Claude Code CLI ≥ {args.require_cli_min} (every row)")
-    if args.max_parallel_subagents is not None:
-        bits.append(f"- peak concurrent sub-agent groups ≤ {args.max_parallel_subagents}")
+        optional = [(lo, "- min trace version: v{}"), (hi, "- max trace version: v{}")]
+    optional += [
+        (args.min_requests, "- min Anthropic requests per session: {}"),
+        (args.max_requests, "- max Anthropic requests per session: {}"),
+        (args.min_main_turns, "- min main-agent turns per session: {}"),
+        (args.require_cli_min, "- Claude Code CLI ≥ {} (every row)"),
+        (args.max_parallel_subagents, "- peak concurrent sub-agent groups ≤ {}"),
+    ]
+    bits = [template.format(value) for value, template in optional if value is not None]
     bits.append("- Non-image rows only (image content excluded at source)")
     bits.append(
         "- Classifier calls excluded "
@@ -449,7 +407,7 @@ def _filters_block(args: argparse.Namespace, *, cap_256k: bool = False) -> str:
     bits.append(
         "- Exact-duplicate proxy rows deduped by `(timestamp, model, in, out, dur_ms, agent_id)`"
     )
-    if getattr(args, "exclude_dynamic_workflow_bug", False):
+    if args.exclude_dynamic_workflow_bug:
         peak = args.dwbug_min_peak or 3
         bits.append(
             f"- Dynamic-workflow-bug sessions excluded: Claude Code CLI < 2.1.174 "
@@ -490,20 +448,20 @@ def _build_payload(
 
     plots = payload_dir / "plots"
     plots.mkdir(exist_ok=True)
-    for script in (PLOT_WEKA, PLOT_SUBAGENT):
+    for module in (PLOT_WEKA, PLOT_SUBAGENT):
+        argv = [
+            sys.executable,
+            "-m",
+            module,
+            "--in-dir",
+            str(per_trace_dir),
+            "--out-dir",
+            str(plots),
+        ]
         try:
-            _run(
-                [
-                    sys.executable,
-                    str(script),
-                    "--in-dir",
-                    str(per_trace_dir),
-                    "--out-dir",
-                    str(plots),
-                ]
-            )
+            _run(argv)
         except subprocess.CalledProcessError as e:
-            print(f"  WARN plot {script.name} failed: {e}", file=sys.stderr)
+            print(f"  WARN plot {module.rpartition('.')[2]}.py failed: {e}", file=sys.stderr)
 
     readme = _build_readme(
         repo_id=repo_id,
@@ -519,17 +477,6 @@ def _build_payload(
     return stats
 
 
-def _is_oversize(req: dict, cap: int = CAP_TOKENS) -> bool:
-    """Whether the request's input plus output tokens exceed ``cap``."""
-    return (req.get("in") or 0) + (req.get("out") or 0) > cap
-
-
-def _is_oversize_isl(req: dict, cap: int) -> bool:
-    """ISL-only predicate: drop on input length (weka `in`, i.e. the
-    hash-block count × 64) regardless of output length."""
-    return (req.get("in") or 0) > cap
-
-
 def _filter_trace(trace: dict, is_oversize: Callable[[dict], bool]) -> dict | None:
     """Drop oversized requests and subagent groups with no surviving requests.
 
@@ -538,48 +485,38 @@ def _filter_trace(trace: dict, is_oversize: Callable[[dict], bool]) -> dict | No
     Return a deep copy, or None if nothing survives.
     """
     out = copy.deepcopy(trace)
-    requests = out.get("requests", [])
     surviving: list[dict] = []
     dropped_any = False
-
-    for entry in requests:
+    for entry in out.get("requests", []):
         if entry.get("type") == "subagent":
             inners = [r for r in entry.get("requests", []) if not is_oversize(r)]
+            if not inners or len(inners) != len(entry.get("requests", [])):
+                dropped_any = True
             if not inners:
-                dropped_any = True
                 continue
-            if len(inners) != len(entry.get("requests", [])):
-                dropped_any = True
             entry["requests"] = inners
-            surviving.append(entry)
-        else:
-            if is_oversize(entry):
-                dropped_any = True
-                continue
-            surviving.append(entry)
+        elif is_oversize(entry):
+            dropped_any = True
+            continue
+        surviving.append(entry)
 
     if not surviving:
         return None
-
     if not dropped_any:
         return out
 
-    request_times = [
-        req.get("t", 0.0)
-        for entry in surviving
-        for req in (entry.get("requests", []) if entry.get("type") == "subagent" else [entry])
-    ]
-    origin = min(request_times)
+    def requests(entry: dict) -> list[dict]:
+        """The model requests of ``entry``: its inners for a subagent group, else itself."""
+        return entry["requests"] if entry.get("type") == "subagent" else [entry]
 
+    origin = min(req.get("t", 0.0) for entry in surviving for req in requests(entry))
     for entry in surviving:
         if entry.get("type") != "subagent":
             entry["t"] = entry.get("t", 0.0) - origin
             continue
-
         inners = entry["requests"]
         for inner in inners:
             inner["t"] = inner.get("t", 0.0) - origin
-
         first_t = min(inner["t"] for inner in inners)
         last_end = max(inner["t"] + (inner.get("api_time") or 0.0) for inner in inners)
         entry["t"] = first_t
@@ -588,25 +525,19 @@ def _filter_trace(trace: dict, is_oversize: Callable[[dict], bool]) -> dict | No
         entry["models"] = sorted({r["model"] for r in inners})
 
     out["requests"] = surviving
-    out["models"] = sorted(
-        {
-            m
-            for e in surviving
-            for m in (e["models"] if e.get("type") == "subagent" else [e["model"]])
-        }
-    )
+    out["models"] = sorted({r["model"] for entry in surviving for r in requests(entry)})
     return out
 
 
 def _filter_trace_256k(trace: dict, cap: int = CAP_TOKENS) -> dict | None:
     """256k variant: drop per-request `in + out > cap`."""
-    return _filter_trace(trace, lambda r: _is_oversize(r, cap))
+    return _filter_trace(trace, lambda r: (r.get("in") or 0) + (r.get("out") or 0) > cap)
 
 
 def _filter_trace_isl(trace: dict, cap: int) -> dict | None:
     """ISL variant: drop per-request `in > cap` (hash-block overcount
     artifacts)."""
-    return _filter_trace(trace, lambda r: _is_oversize_isl(r, cap))
+    return _filter_trace(trace, lambda r: (r.get("in") or 0) > cap)
 
 
 def _stage_filter(
@@ -621,11 +552,9 @@ def _stage_filter(
     dropped = 0
     for p in sorted(per_trace_dir.glob("*.json")):
         try:
-            trace = json.loads(p.read_text())
+            filtered = filter_fn(json.loads(p.read_text()))
         except json.JSONDecodeError:
-            dropped += 1
-            continue
-        filtered = filter_fn(trace)
+            filtered = None
         if filtered is None:
             dropped += 1
             continue
@@ -633,24 +562,6 @@ def _stage_filter(
         kept += 1
     print(f"[{tag}] kept {kept} traces, dropped {dropped} (empty after filter)")
     return out_dir
-
-
-def stage_256k(per_trace_dir: Path, work_dir: Path) -> Path:
-    """Apply 256k filter to every per-trace JSON; write to work_dir/per_trace_256k/."""
-    return _stage_filter(per_trace_dir, work_dir / "per_trace_256k", _filter_trace_256k, "256k")
-
-
-def stage_isl_filter(per_trace_dir: Path, work_dir: Path, cap: int) -> Path:
-    """Apply the ISL cap to every per-trace JSON; write to work_dir/per_trace_isl/.
-
-    Used for the base build to drop requests whose `in` (hash-block count
-    × 64) exceeds ``cap`` — the >~1M overcount artifacts."""
-    return _stage_filter(
-        per_trace_dir,
-        work_dir / "per_trace_isl",
-        lambda t: _filter_trace_isl(t, cap),
-        f"isl<={cap}",
-    )
 
 
 def stage_upload(
@@ -676,35 +587,28 @@ def stage_upload(
     print(f"[upload] done: https://huggingface.co/datasets/{repo_id}")
 
 
-def _reconstruct_sampler_cmd(args: argparse.Namespace) -> list:
-    """The exact sample_proxy_traces.py invocation, for the README."""
-    cmd = [
-        "python",
-        "-m",
-        "infx.datasets.sample_proxy_traces",
-        "--out",
-        "<workdir>/proxy",
-        "--sampling",
-        args.sampling,
-    ]
-    for flag, val in [
-        ("--min-trace-version", args.min_trace_version),
-        ("--max-trace-version", args.max_trace_version),
-        ("--min-requests", args.min_requests),
-        ("--max-requests", args.max_requests),
-        ("--min-main-turns", args.min_main_turns),
-        ("--require-cli-min", args.require_cli_min),
-        ("--max-parallel-subagents", args.max_parallel_subagents),
-        ("--limit", args.limit),
-        ("--seed", args.seed),
-    ]:
-        if val is not None:
-            cmd += [flag, str(val)]
-    if args.exclude_dynamic_workflow_bug:
-        cmd.append("--exclude-dynamic-workflow-bug")
-        if args.dwbug_min_peak is not None:
-            cmd += ["--dwbug-min-peak", str(args.dwbug_min_peak)]
-    return cmd
+def _publish(
+    args: argparse.Namespace,
+    per_trace_dir: Path,
+    variant: str,
+    repo_id: str,
+    sampler_cmd: list,
+    describe: str,
+    parent_repo_id: str | None = None,
+) -> None:
+    """Build the ``variant`` payload (``base`` or ``256k``) from ``per_trace_dir`` and upload it."""
+    payload = args.work_dir / variant
+    stats = _build_payload(
+        args,
+        per_trace_dir,
+        payload,
+        repo_id=repo_id,
+        is_256k=variant == "256k",
+        sampler_cmd=sampler_cmd,
+        parent_repo_id=parent_repo_id,
+    )
+    print(f"[{variant}] {stats}")
+    stage_upload(args, payload, repo_id, commit_msg=f"build: {stats['traces']} traces ({describe})")
 
 
 def main() -> int:
@@ -718,50 +622,25 @@ def main() -> int:
 
     proxy_dir = stage_sample(args, work_dir)
     per_trace_dir = stage_convert(args, proxy_dir, work_dir)
-    sampler_cmd = _reconstruct_sampler_cmd(args)
+    prefix = ["python", "-m", "infx.datasets.sample_proxy_traces"]
+    sampler_cmd = _sampler_cmd(args, prefix, "<workdir>/proxy")
 
     base_src = per_trace_dir
-    if args.base_max_isl is not None:
-        base_src = stage_isl_filter(per_trace_dir, work_dir, args.base_max_isl)
-    base_payload = work_dir / "base"
-    base_stats = _build_payload(
-        args,
-        base_src,
-        base_payload,
-        repo_id=args.repo_base,
-        is_256k=False,
-        sampler_cmd=sampler_cmd,
-    )
-    print(f"[base] {base_stats}")
-    isl_note = f", isl<={args.base_max_isl}" if args.base_max_isl is not None else ""
-    stage_upload(
-        args,
-        base_payload,
-        args.repo_base,
-        commit_msg=f"build: {base_stats['traces']} traces "
-        f"(v{args.min_trace_version or '?'}{'-' + str(args.max_trace_version) if args.max_trace_version and args.max_trace_version != args.min_trace_version else ''}{isl_note})",
-    )
+    isl_note = ""
+    if (cap := args.base_max_isl) is not None:
+        isl = functools.partial(_filter_trace_isl, cap=cap)
+        base_src = _stage_filter(per_trace_dir, work_dir / "per_trace_isl", isl, f"isl<={cap}")
+        isl_note = f", isl<={cap}"
+    lo, hi = args.min_trace_version, args.max_trace_version
+    versions = f"v{lo or '?'}{'-' + str(hi) if hi and hi != lo else ''}"
+    _publish(args, base_src, "base", args.repo_base, sampler_cmd, f"{versions}{isl_note}")
 
     if args.repo_256k:
-        per_trace_256k = stage_256k(per_trace_dir, work_dir)
-        cap_payload = work_dir / "256k"
-        cap_stats = _build_payload(
-            args,
-            per_trace_256k,
-            cap_payload,
-            repo_id=args.repo_256k,
-            is_256k=True,
-            sampler_cmd=sampler_cmd,
-            parent_repo_id=args.repo_base,
+        capped = _stage_filter(
+            per_trace_dir, work_dir / "per_trace_256k", _filter_trace_256k, "256k"
         )
-        print(f"[256k] {cap_stats}")
-        stage_upload(
-            args,
-            cap_payload,
-            args.repo_256k,
-            commit_msg=f"build: {cap_stats['traces']} traces "
-            f"(256k cap, derived from {args.repo_base})",
-        )
+        derived = f"256k cap, derived from {args.repo_base}"
+        _publish(args, capped, "256k", args.repo_256k, sampler_cmd, derived, args.repo_base)
 
     return 0
 

@@ -1,16 +1,5 @@
 #!/usr/bin/env bash
 # Prepare one backend per allocated node and persist its rank environment.
-set -eo pipefail
-
-cd /ix/collectivex
-# shellcheck source=../runtime/common.sh
-source runtime/common.sh
-
-: "${COLLX_RUNNER:?COLLX_RUNNER not set}"
-: "${COLLX_BENCH:?COLLX_BENCH not set}"
-
-collx_log "backend preparation: runner=$COLLX_RUNNER bench=$COLLX_BENCH nodes=${COLLX_NODES:-1}"
-
 # Fresh rank tasks source only these backend-created values. Network variables
 # are reapplied by the rank wrapper from the platform profile.
 readonly -a RANK_ENV_VARS=(
@@ -319,6 +308,10 @@ deepep_install() {
   [ "$(grep -c NCCL_WIN_STRICT_ORDERING "$window_cu")" = 1 ] \
     && sed -i "s/NCCL_WIN_STRICT_ORDERING/($relaxed &)/" "$window_cu" \
     || { collx_log "ERROR: DeepEP V2 window-ordering patch failed"; return 1; }
+  # Kimi K3.1 Pro shape (hidden 3584, top-16) for the legacy low-latency kernels.
+  python3 "$COLLX_RUNTIME_DIR/patch_ll_shape.py" "$source_dir/csrc/kernels/legacy/launch.cuh" \
+      "$source_dir/csrc/kernels/legacy/internode_ll.cu" \
+    || { collx_log "ERROR: DeepEP V2 low-latency shape patch failed"; return 1; }
   # The RDC device-link step (nvcc -dlink) gets no -gencode from the extension build, so nvcc
   # falls back to its default arch (sm_75 on CUDA 13) and links kernels that cannot load on the
   # target GPU (gb300/sm103: cudaErrorUnknown). NVCC_PREPEND_FLAGS reaches the dlink too.
@@ -354,6 +347,166 @@ deepep_prepare() {
   collx_log "DeepEP V2 ready ($COLLX_DEEPEP_V2_COMMIT, ElasticBuffer, NCCL Device API; LSA/Gin selected by adapter)"
 }
 
+# DeepEP V2.6 lifecycle
+
+deepep_v26_cache_root() {
+  local torch_key="${COLLX_DEEPEP_V2_TORCH_SPEC//==/-}" nccl_key="nccl-${COLLX_DEEPEP_V26_NCCL_SPEC##*==}"
+  [[ "$torch_key" =~ ^[A-Za-z0-9._-]+$ && "$nccl_key" =~ ^[A-Za-z0-9._-]+$ ]] || return 1
+  backend_cache_root deepep-v26 "sm${1/./}" "${COLLX_DEEPEP_V26_COMMIT:0:12}" \
+    "$torch_key" "$nccl_key" "${COLLX_DEEPEP_V26_BUILD_GEN:?}"
+}
+
+deepep_v26_probe() {
+  "$VIRTUAL_ENV/bin/python" - "$COLLX_DEEPEP_V26_NCCL_SPEC" <<'PY'
+import inspect
+import os
+import sys
+from importlib import metadata
+from pathlib import Path
+
+import deep_ep
+
+if not inspect.isclass(getattr(deep_ep, "EPBuffer", None)):
+    raise SystemExit("DeepEP V2.6 requires deep_ep.EPBuffer")
+if Path(os.environ["VIRTUAL_ENV"]).resolve() not in Path(deep_ep.__file__).resolve().parents:
+    raise SystemExit(f"DeepEP V2.6 loaded outside the venv: {deep_ep.__file__}")
+installed = metadata.version("nvidia-nccl-cu13")
+if f"nvidia-nccl-cu13=={installed}" != sys.argv[1]:
+    raise SystemExit(f"NCCL {installed} installed, expected {sys.argv[1]}")
+PY
+}
+
+deepep_v26_activate_nccl() {
+  local venv="$1" venv_site nccl_root
+  [ -x "$venv/bin/python" ] \
+    || { collx_log "ERROR: DeepEP V2.6 venv interpreter is unavailable"; return 1; }
+  for venv_site in "$venv"/lib/python*/site-packages; do break; done
+  [ -d "$venv_site" ] || { collx_log "ERROR: DeepEP V2.6 venv site-packages is unavailable"; return 1; }
+  # The image may expose a different NCCL wheel through the inherited PYTHONPATH.
+  export PYTHONPATH="$venv_site${PYTHONPATH:+:$PYTHONPATH}"
+  nccl_root="$(nvidia_package_root "$venv/bin/python" nvidia-nccl-cu13 nccl)" \
+    || { collx_log "ERROR: DeepEP V2.6 NCCL package root is unavailable"; return 1; }
+  [[ "$nccl_root" == "$venv/"* ]] \
+    || { collx_log "ERROR: DeepEP V2.6 NCCL root outside the venv: $nccl_root"; return 1; }
+  export EP_NCCL_ROOT_DIR="$nccl_root" \
+    LD_LIBRARY_PATH="$nccl_root/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+    LIBRARY_PATH="$nccl_root/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
+}
+
+deepep_v26_activate() {
+  local root="$1" venv="$1/venv" toolchain cuda_home cccl execution_id
+  deepep_v26_activate_nccl "$venv" || return 1
+  toolchain="$(cuda_toolchain_paths)" || return 1
+  IFS=$'\t' read -r cuda_home cccl <<< "$toolchain"
+  [ -n "$cuda_home" ] && [ -n "$cccl" ] || return 1
+  [ -n "${COLLECTIVEX_EXECUTION_ID-}" ] \
+    || { collx_log "ERROR: DeepEP V2.6 needs COLLECTIVEX_EXECUTION_ID (run.sh exports it)"; return 1; }
+  execution_id="$COLLECTIVEX_EXECUTION_ID"
+  [[ "$execution_id" =~ ^[A-Za-z0-9._-]+$ ]] \
+    || { collx_log "ERROR: DeepEP V2.6 execution identity is invalid"; return 1; }
+  # DeepJIT compiles kernels at run time, so the toolkit, the NCCL headers and the elfutils
+  # headers stay on the rank environment, not only the build's.
+  export \
+    VIRTUAL_ENV="$venv" \
+    PATH="$venv/bin:${PATH#"$venv/bin:"}" \
+    CUDA_HOME="$cuda_home" \
+    CPATH="$cccl:${CPATH:-}${CPATH:+:}$root/cuda-include:$root/elfutils/usr/include" \
+    NVCC_PREPEND_FLAGS="-I$cccl ${NVCC_PREPEND_FLAGS:-}" \
+    EP_JIT_CACHE_DIR="/tmp/collectivex-deepep-v26-jit-$execution_id" \
+    EP_REUSE_NCCL_COMM=1 \
+    NCCL_CUMEM_ENABLE=1
+  unset "${DEEPEP_RANK_UNSETS[@]}"
+  [ ! -L "$EP_JIT_CACHE_DIR" ] || { collx_log "ERROR: DeepEP V2.6 JIT cache path is unsafe"; return 1; }
+  if ! mkdir -p "$EP_JIT_CACHE_DIR" || ! chmod 700 "$EP_JIT_CACHE_DIR"; then
+    collx_log "ERROR: DeepEP V2.6 JIT cache is unavailable"
+    return 1
+  fi
+}
+
+# DeepJIT includes <elfutils/libdwfl.h> for declarations only (it dlopens libdw for stack traces),
+# and the vLLM image ships no elfutils headers: unpack Ubuntu's into <root>/elfutils.
+# Noble's release-pocket build: the pool drops superseded security builds, never this one.
+deepep_v26_elfutils_headers() {
+  local root="$1" arch pool deb digest
+  arch="$(dpkg --print-architecture)" || return 1
+  case "$arch" in
+    amd64) pool="https://archive.ubuntu.com/ubuntu/pool/main/e/elfutils" ;;
+    arm64) pool="https://ports.ubuntu.com/ubuntu-ports/pool/main/e/elfutils" ;;
+    *) collx_log "ERROR: no elfutils header source for $arch"; return 1 ;;
+  esac
+  # sha256 of 0.190-1.1build4, as Noble's Packages index lists them.
+  for deb in libdw-dev libelf-dev; do
+    case "$deb-$arch" in
+      libdw-dev-amd64) digest=f53aecb757f4375654047e5194f175a44aa091424baa788d075e4ca132b9ff54 ;;
+      libelf-dev-amd64) digest=540ef7d433b642c9333374e9580dd3cc21b1ef9532787d994998b5131ef82ea4 ;;
+      libdw-dev-arm64) digest=d7dcee9d241a4ae1468bd4b492f769aa9c3e33f7dbc7e61621119f1a12d21062 ;;
+      libelf-dev-arm64) digest=2e17cf1db4b1c7dd4ecbcb72e8eaa044d27bc54ffeeb6859a767215d02be5dea ;;
+    esac
+    curl -fsSL --retry 8 --retry-all-errors --retry-delay 5 -o "$root/$deb.deb" \
+        "$pool/${deb}_0.190-1.1build4_$arch.deb" \
+      && echo "$digest  $root/$deb.deb" | sha256sum -c --quiet - \
+      && dpkg-deb -x "$root/$deb.deb" "$root/elfutils" \
+      || { collx_log "ERROR: elfutils headers ($deb) unavailable or not the pinned build"; return 1; }
+  done
+}
+
+deepep_v26_install() {
+  local root="$1" venv="$1/venv" source_dir="$1/source" toolchain cuda_home cccl
+  local -a pip venv_flags=() tools=("pip==26.1.2" "setuptools==82.0.1" "wheel==0.47.0" "ninja==1.13.0")
+  if [ -e "$root" ] || [ -L "$root" ]; then
+    rm -rf "$root" || { collx_log "ERROR: incomplete DeepEP V2.6 cache-reset failed"; return 1; }
+  fi
+  mkdir -m 700 "$root" || { collx_log "ERROR: DeepEP V2.6 cache-create failed"; return 1; }
+  # "image" builds against the image's own torch, as deepep_install does.
+  if [ "$COLLX_DEEPEP_V2_TORCH_SPEC" = image ]; then venv_flags=(--system-site-packages)
+  else tools+=("numpy==2.2.6"); fi
+  python3 -m venv "${venv_flags[@]}" "$venv" \
+    || { collx_log "ERROR: DeepEP V2.6 venv creation failed"; return 1; }
+  pip=("$venv/bin/python" -m pip install -q --disable-pip-version-check --no-input)
+  "${pip[@]}" "${tools[@]}" >&2 2>&1 \
+    || { collx_log "ERROR: DeepEP V2.6 build-tool installation failed"; return 1; }
+  if [ "$COLLX_DEEPEP_V2_TORCH_SPEC" != image ]; then
+    "${pip[@]}" --index-url https://download.pytorch.org/whl/cu130 \
+      --extra-index-url https://pypi.org/simple "$COLLX_DEEPEP_V2_TORCH_SPEC" >&2 2>&1 \
+      || { collx_log "ERROR: $COLLX_DEEPEP_V2_TORCH_SPEC (cu130) installation failed"; return 1; }
+  fi
+  "${pip[@]}" --force-reinstall --no-deps "$COLLX_DEEPEP_V26_NCCL_SPEC" >&2 2>&1 \
+    || { collx_log "ERROR: $COLLX_DEEPEP_V26_NCCL_SPEC installation failed"; return 1; }
+  toolchain="$(cuda_toolchain_paths)" || return 1
+  IFS=$'\t' read -r cuda_home cccl <<< "$toolchain"
+  deepep_cuda_header_overlay "$root" "$cuda_home" \
+    || { collx_log "ERROR: DeepEP V2.6 CUDA header overlay failed"; return 1; }
+  deepep_v26_elfutils_headers "$root" || return 1
+  deepep_v26_activate "$root" || { collx_log "ERROR: DeepEP V2.6 environment activation failed"; return 1; }
+  collx_materialize_source "deepep-v26-$COLLX_DEEPEP_V26_COMMIT" "$source_dir" \
+    || { collx_log "ERROR: DeepEP V2.6 staged source is invalid"; return 1; }
+  # No window-ordering patch: upstream registers the data window relaxed-ordering itself (#863).
+  # Only the host extension is built here (no device code), so no -gencode is needed.
+  (cd "$source_dir" && MAX_JOBS=16 "$venv/bin/python" -m pip install -q --no-build-isolation \
+    --no-deps --force-reinstall .) >&2 2>&1 \
+    || { collx_log "ERROR: DeepEP V2.6 build failed"; return 1; }
+  deepep_v26_probe || { collx_log "ERROR: DeepEP V2.6 import probe failed"; return 1; }
+  : > "$root/.ready"
+}
+
+deepep_v26_prepare() {
+  local arch root
+  # Recorded by the adapter, as deepep_prepare does.
+  export COLLX_DEEPEP_SOURCE="$COLLX_DEEPEP_V26_REPO@$COLLX_DEEPEP_V26_COMMIT"
+  arch="$(cuda_arch)" || return 1
+  root="$(deepep_v26_cache_root "$arch")" || return 1
+  command -v flock >/dev/null || { collx_log "ERROR: flock is required for DeepEP V2.6"; return 1; }
+  mkdir -p "${root%/*}" || return 1
+  collx_log "DeepEP V2.6: preparing ${COLLX_DEEPEP_V26_REPO#https://github.com/}@$COLLX_DEEPEP_V26_COMMIT"
+  if ! with_cache_lock "DeepEP V2.6" "$root" deepep_ready deepep_v26_install; then
+    collx_log "ERROR: shared DeepEP V2.6 environment is incomplete"
+    return 1
+  fi
+  deepep_v26_activate "$root" || return 1
+  deepep_v26_probe || { collx_log "ERROR: DeepEP V2.6 shared runtime probe failed"; return 1; }
+  collx_log "DeepEP V2.6 ready ($COLLX_DEEPEP_V26_COMMIT, EPBuffer, NCCL ${COLLX_DEEPEP_V26_NCCL_SPEC##*==})"
+}
+
 # UCCL-EP lifecycle
 
 uccl_rocm_arch() {
@@ -369,7 +522,7 @@ PY
 # already carry .ready are rebuilt rather than reused. PER_EXPERT_BATCHING is off by default
 # upstream but is UCCL's documented drop-in deep_ep build, and it changes the low-latency kernels.
 readonly -a UCCL_BUILD_FLAGS=(USE_DMABUF=1 PER_EXPERT_BATCHING=1)
-readonly UCCL_BUILD_GEN=rec2
+readonly UCCL_BUILD_GEN=rec4
 readonly UCCL_BUILD_RECORD=collx_uccl_build.json
 
 uccl_probe() {
@@ -398,7 +551,9 @@ PY
 }
 
 uccl_record_build() {
-  python3 - "$1/site/$UCCL_BUILD_RECORD" "$COLLX_UCCL_COMMIT" "${3:-${UCCL_BUILD_FLAGS[*]}}" "$2" <<'PY'
+  # The record also names the source patch (patch_ll_shape.py), which the pin alone would not.
+  python3 - "$1/site/$UCCL_BUILD_RECORD" "$COLLX_UCCL_COMMIT" \
+    "${3:-${UCCL_BUILD_FLAGS[*]}} patch:ll-h3584" "$2" <<'PY'
 import json
 import sys
 
@@ -460,6 +615,9 @@ uccl_install() {
     || { collx_log "ERROR: UCCL nanobind install failed"; return 1; }
   collx_materialize_source "uccl-$COLLX_UCCL_COMMIT" "$source_dir" \
     || { collx_log "ERROR: UCCL staged source is invalid"; return 1; }
+  # Kimi K3.1 Pro hidden size (3584) for the low-latency kernels; top-16 already fits.
+  python3 "$COLLX_RUNTIME_DIR/patch_ll_shape.py" "$source_dir/ep/include/ep_launch.cuh" \
+    || { collx_log "ERROR: UCCL low-latency shape patch failed"; return 1; }
   if [ "${COLLX_VENDOR:-nvidia}" = amd ]; then
     arch_env="PYTORCH_ROCM_ARCH=$arch"
     # hipMallocManaged fails on our CDNA nodes (even 4 KiB, regardless of XNACK or memlock). UCCL's
@@ -739,7 +897,7 @@ write_rank_env() {
         || { rm -f "$temporary"; return 1; }
     fi
   done
-  if [ "$COLLX_BENCH" = deepep-v2 ]; then
+  if [[ "$COLLX_BENCH" = deepep-v2* ]]; then
     for name in "${DEEPEP_RANK_UNSETS[@]}"; do
       printf 'unset %s\n' "$name" >> "$temporary" \
         || { rm -f "$temporary"; return 1; }
@@ -1040,6 +1198,7 @@ main() {
   ofi_nccl_prepare || return 1
   case "$COLLX_BENCH" in
     deepep-v2) deepep_prepare || return 1 ;;
+    deepep-v26) deepep_v26_prepare || return 1 ;;
     mori)
       python3 -c "import mori" \
         || { collx_log "ERROR: MoRI backend import failed"; return 1; }
@@ -1059,6 +1218,19 @@ main() {
   esac
   write_rank_env
 }
+
+if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then return 0; fi
+
+set -eo pipefail
+
+cd /ix/collectivex
+# shellcheck source=../runtime/common.sh
+source runtime/common.sh
+
+: "${COLLX_RUNNER:?COLLX_RUNNER not set}"
+: "${COLLX_BENCH:?COLLX_BENCH not set}"
+
+collx_log "backend preparation: runner=$COLLX_RUNNER bench=$COLLX_BENCH nodes=${COLLX_NODES:-1}"
 
 rc=0; main || rc=$?
 collx_log "backend preparation: bench=$COLLX_BENCH rc=$rc"

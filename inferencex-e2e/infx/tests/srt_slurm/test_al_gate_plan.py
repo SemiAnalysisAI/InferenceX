@@ -100,23 +100,42 @@ def test_a_recipe_that_does_not_draft_has_no_gate(golden_dir):
     assert al_gate.plan(vllm_recipe(), "vllm", EVAL, golden_dir=golden_dir) is None
 
 
-@pytest.mark.parametrize(
-    ("framework", "prefix", "reason"),
-    [
-        ("tilert", "dsv4", "TileRT"),
-        ("vllm", "glm5.3", "records no collection to replay"),
-        ("vllm", "minimaxm3", "no golden AL"),
-    ],
-)
-def test_a_gate_that_cannot_run_is_skipped_with_its_reason(golden_dir, framework, prefix, reason):
-    environment = {**EVAL, "MODEL_PREFIX": prefix}
-
-    gate = al_gate.plan(vllm_recipe(MTP3), framework, environment, golden_dir=golden_dir)
+def test_exempt_framework_is_skipped_with_its_reason(golden_dir):
+    gate = al_gate.plan(vllm_recipe(MTP3), "tilert", EVAL, golden_dir=golden_dir)
 
     assert (gate["status"], gate["result_filename"], gate["eval_framework"]) == (
         "skipped", "point", "lm-eval",
     )  # fmt: skip
-    assert reason in gate["error"]
+    assert "TileRT" in gate["error"]
+
+
+@pytest.mark.parametrize(
+    ("prefix", "spec", "message"),
+    [
+        ("glm5.3", MTP3, "records no thinking_on collection to replay"),
+        ("minimaxm3", MTP3, "No golden curve"),
+        (
+            "dsv4",
+            {"method": "mtp", "num_speculative_tokens": 3, "rejection_sample_method": "block"},
+            "verify is block",
+        ),
+        (
+            "dsv4",
+            {"method": "mtp", "num_speculative_tokens": 3, "enable_adaptive_verification": True},
+            "adaptive is True",
+        ),
+    ],
+    ids=["no-collection", "no-curve", "verify-mismatch", "adaptive"],
+)
+def test_missing_or_mismatched_curve_fails_before_launch_and_recommends_collection(
+    golden_dir, prefix, spec, message
+):
+    environment = {**EVAL, "MODEL_PREFIX": prefix}
+
+    with pytest.raises(ValueError, match=message) as exc:
+        al_gate.plan(vllm_recipe(spec), "vllm", environment, golden_dir=golden_dir)
+
+    assert "speedbench-al.yml" in str(exc.value)
 
 
 def dp_recipe(dp: int, tp: int, gpus_per_node: int | None, pp: int = 1) -> dict[str, Any]:
@@ -179,23 +198,30 @@ def test_the_gate_runs_as_the_benchmark_stage_before_the_eval(tmp_path, golden_d
         "env": {
             "AL_GATE": "true", "AL_GATE_CURVE": DSV4, "AL_GATE_DRAFT_TOKENS": "3",
             "AL_GATE_DATASET": "al_gate_dataset/speedbench_coding.jsonl",
-            "AL_GATE_OUTPUT_DIR": "/logs", "THINKING_MODE": "thinking_on",
-            "EVAL_FRAMEWORK": "lm-eval",
+            "AL_GATE_OUTPUT_DIR": "/logs", "AL_GATE_TIMEOUT_S": "1800",
+            "THINKING_MODE": "thinking_on", "EVAL_FRAMEWORK": "lm-eval",
         },
     }  # fmt: skip
 
 
-@pytest.mark.parametrize("environment", [{"EVAL_AL_GATE": ""}, {"MODEL_PREFIX": "glm5.3"}])
-def test_an_eval_without_a_runnable_gate_is_submitted_unchanged(
-    tmp_path, golden_dir, environment
-):
+def test_an_eval_without_al_gate_requested_is_submitted_unchanged(tmp_path, golden_dir):
     path = tmp_path / "recipe.yaml"
     path.write_text(yaml.safe_dump(vllm_recipe(MTP3)))
 
-    [planned] = plan_commands(str(path), "vllm", [], {**EVAL, **environment}, golden_dir=golden_dir)
+    [planned] = plan_commands(
+        str(path), "vllm", [], {**EVAL, "EVAL_AL_GATE": ""}, golden_dir=golden_dir
+    )
 
     assert planned.environment == ()
     assert "benchmark" not in " ".join(planned.command)
+
+
+def test_plan_commands_fails_before_submission_when_curve_lacks_collection(tmp_path, golden_dir):
+    path = tmp_path / "recipe.yaml"
+    path.write_text(yaml.safe_dump(vllm_recipe(MTP3)))
+
+    with pytest.raises(ValueError, match="speedbench-al.yml"):
+        plan_commands(str(path), "vllm", [], {**EVAL, "MODEL_PREFIX": "glm5.3"}, golden_dir=golden_dir)
 
 
 def test_the_summary_tabulates_every_downloaded_gate(tmp_path, capsys):
@@ -217,3 +243,21 @@ def test_the_summary_tabulates_every_downloaded_gate(tmp_path, capsys):
         f"| `b` | lm-eval | {DSV4} | 3 | 2.40 | 2.20 | 0.917 | below |",
     ]
     assert al_gate.summarize([]) == ""
+
+
+def test_role_tokenizer_path_propagates_to_gate_unless_benchmark_sets_tokenizer(golden_dir):
+    recipe = vllm_recipe(
+        **{
+            "speculative-algorithm": "NEXTN",
+            "speculative-num-steps": 3,
+            "tokenizer-path": "/mnt/hf/pinned-snap",
+        }
+    )
+    gate = al_gate.plan(recipe, "sglang", EVAL, golden_dir=golden_dir)
+    assert gate["tokenizer"] == "/mnt/hf/pinned-snap"
+    result = apply_native(recipe, al_gate.overrides(gate, EVAL))
+    assert result["benchmark"]["env"]["TOKENIZER"] == "/mnt/hf/pinned-snap"
+
+    recipe["benchmark"]["env"] = {"TOKENIZER": "/model"}
+    explicit = al_gate.plan(recipe, "sglang", EVAL, golden_dir=golden_dir)
+    assert "tokenizer" not in explicit
