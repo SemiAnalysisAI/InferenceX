@@ -190,15 +190,7 @@ override_2p1d_dep4_c2048:
     prefill:
       args:
         data-parallel-size: 4
-        all2all-backend: mori
-        # MegaMoE with the DP-group route selection of vllm-project/vllm#67584.
-        moe-backend: aiter_mega_moe
-        # MegaMoE sizes its fused route from this; 16384 keeps the route-major payload, which AITER
-        # replaces with an indexed payload at 32768.
-        max-num-batched-tokens: 16384
-        gpu-memory-utilization: 0.80
-      env:
-        MORI_SHMEM_HEAP_SIZE: 16G
+        kv-transfer-config: '{"kv_connector":"MultiConnector","kv_role":"kv_both","kv_connector_extra_config":{"connectors":[{"kv_connector":"MooncakeConnector","kv_role":"kv_producer","kv_connector_extra_config":{"mooncake_protocol":"rdma","num_workers":10,"canonical_kv":true}},{"kv_connector":"SimpleCPUOffloadConnector","kv_role":"kv_both","kv_connector_extra_config":{"cpu_bytes_to_use":150000000000,"lazy_offload":false,"cpu_lru_eviction":true,"canonical_kv":true}}]}}'
     decode:
       args:
         max-num-seqs: 128

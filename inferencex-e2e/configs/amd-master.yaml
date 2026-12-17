@@ -1003,8 +1003,8 @@ dsv41flash-fp4-mi355x-vllm-agentic-dspark-dep8:
       - { gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true, kv-offloading: none, spec-decoding: mtp, conc-list: [256, 512], router: { name: vllm-router, version: "0.1.14" }, srt-recipe: agentic.yaml }
 
 dsv41flash-fp4-mi355x-vllm-agentic-dspark-disagg:
-  # vLLM main 124544149 nightly: carries vllm-project/vllm#67584 (MegaMoE routes for the DEP4 prefill), #69415,
-  # #71195, #71196, #71862, #72215, #72322, #74254 and #74259 (lpt_2d EPLB) and #74481 (amd-kernels fused EP8 fix).
+  # vLLM main 124544149 nightly: carries vllm-project/vllm#67584 (MegaMoE route selection), #69415, #71195,
+  # #71196, #71862, #72215, #72322, #74254 and #74259 (lpt_2d EPLB) and #74481 (amd-kernels fused EP8 fix).
   image: vllm/vllm-openai-rocm:nightly-124544149d2b97548cbac09ded95dbe51da9255f@sha256:fa6a0f2be0cde031fd4969c6df9538cc35804bcb0de27a9e4c4587aff61a566d
   model: deepseek-ai/DeepSeek-V4.1-Flash
   model-prefix: dsv41flash
