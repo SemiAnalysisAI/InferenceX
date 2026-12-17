@@ -27,7 +27,7 @@ Submit SGLang cookbook updates to [sgl-project/sglang](https://github.com/sgl-pr
 | Single-node disaggregated (disagg) | Production-useful prefill, decode, and router/frontend settings and launch commands |
 | Multi-node disaggregated (disagg) | Production-useful prefill, decode, and router/frontend settings and launch commands |
 
-Dynamo is a deployment layer; the underlying engine determines the applicable upstream cookbook. For example, `dynamo-vllm` uses vLLM recipes and `dynamo-sglang` uses the SGLang cookbook. Upstream documentation can include Dynamo installation, router/frontend commands, and engine launch commands, including separate prefill and decode commands. A link to an InferenceX or srt-slurm config alone does not document those commands for production users.
+Dynamo and AMD Infera are deployment layers; the underlying engine determines the applicable upstream cookbook. For example, `dynamo-vllm` uses vLLM recipes, and `dynamo-sglang` and SGLang behind the Infera router (`router: { name: infera-router }`) use the SGLang cookbook. Upstream documentation can include Dynamo or Infera installation, router/frontend commands, and engine launch commands, including separate prefill and decode commands. A link to an InferenceX or srt-slurm config alone does not document those commands for production users.
 
 Assess every affected production serving variant in a mixed submission. One upstream page or PR can cover several variants, but an aggregated example alone does not cover a disaggregated deployment. Sharing a dashboard curve does not waive recipe coverage for a variant.
 
