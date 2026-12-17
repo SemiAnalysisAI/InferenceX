@@ -126,6 +126,9 @@ def metrics_urls(env: Mapping[str, str], path: str = "/metrics") -> tuple[str, .
         endpoints = endpoints.removesuffix(",")
         if endpoints:
             urls = ",".join(f"http://{e}{path}" if e else "" for e in endpoints.split(","))
+    hybrid = env.get("AIPERF_VLLM_HYBRID_DP") == "1" and env.get("EVAL_ONLY") != "true"
+    if hybrid and not urls:
+        raise inputs.InputError("Missing hybrid DP metrics URLs")
     if not urls:
         return ()
     parts = urls.split(",")
@@ -136,7 +139,45 @@ def metrics_urls(env: Mapping[str, str], path: str = "/metrics") -> tuple[str, .
             "AIPERF_SERVER_METRICS_URLS must be a comma-separated list of non-empty URLs, "
             f"got {urls!r}"
         )
+    if hybrid:
+        return _hybrid_dp_urls(tuple(parts), env)
     return tuple(parts)
+
+
+def _hybrid_dp_urls(urls: tuple[str, ...], env: Mapping[str, str]) -> tuple[str, ...]:
+    """Include node-local vLLM engines for hybrid DP with one full-node decode group.
+
+    The per-node CPU exporter identifies worker hosts. Packed prefill leaders can
+    have additional ports; unlisted hosts use the full-node decode leader's port.
+    """
+    decode = env.get("SRT_DECODE_ENDPOINTS", "")
+    if env.get("FRAMEWORK") != "dynamo-vllm" or not decode or "," in decode:
+        raise inputs.InputError("Hybrid DP metrics require one Dynamo vLLM decode group")
+    leaders = {*env.get("SRT_PREFILL_ENDPOINTS", "").split(","), decode}
+    targets = [urlsplit(url) for url in urls]
+    if not leaders.issubset({target.netloc for target in targets}):
+        raise inputs.InputError("Hybrid DP metrics require all prefill and decode leaders")
+    engine = next(target for target in targets if target.netloc == decode)
+    if engine.port is None:
+        raise inputs.InputError("Missing hybrid DP engine port")
+    hosts = {target.hostname for target in targets if target.netloc in leaders}
+    by_host: dict[str, set[int]] = {}
+    for target in targets:
+        if target.hostname and target.port and target.netloc not in leaders:
+            by_host.setdefault(target.hostname, set()).add(target.port)
+    if not hosts or None in hosts or not hosts.issubset(by_host):
+        raise inputs.InputError("Missing per-node exporters for hybrid DP")
+    shared = set.intersection(*(by_host[host] for host in hosts if host))
+    if not shared:
+        raise inputs.InputError("No common per-node exporter for hybrid DP")
+    extra = (
+        engine._replace(
+            netloc=f"[{host}]:{engine.port}" if ":" in host else f"{host}:{engine.port}"
+        ).geturl()
+        for host, ports in by_host.items()
+        if host not in hosts and ports & shared and engine.port not in ports
+    )
+    return (*urls, *extra)
 
 
 def with_sglang_dp_followers(
