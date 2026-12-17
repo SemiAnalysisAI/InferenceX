@@ -49,13 +49,13 @@ base:
     placement:
       node: decode
     command: [numactl, --cpunodebind=0, --interleave=all, python3, -m, mooncake.mooncake_store_service]
-    args: [--config=/tmp/mooncake-store-decode-numa0.json, --port=8090, --max-wait-time=3600]
+    args: [--config=/tmp/mooncake-store-decode-numa0.json, --port=8090, --max-wait-time=600]
     readiness:
       port: 8090
-      timeout_seconds: 3600
+      timeout_seconds: 600
     env:
       STORE_CONFIG: /tmp/mooncake-store-decode-numa0.json
-      STORE_SEGMENT_SIZE: 1280GB
+      STORE_SEGMENT_SIZE: 384GB
       GLIBC_TUNABLES: glibc.malloc.hugetlb=1
       MC_ENABLE_DEST_DEVICE_AFFINITY: '1'
       MC_SLICE_SIZE: '1048576'
@@ -82,13 +82,13 @@ base:
     placement:
       node: decode
     command: [numactl, --cpunodebind=1, --interleave=all, python3, -m, mooncake.mooncake_store_service]
-    args: [--config=/tmp/mooncake-store-decode-numa1.json, --port=8091, --max-wait-time=3600]
+    args: [--config=/tmp/mooncake-store-decode-numa1.json, --port=8091, --max-wait-time=600]
     readiness:
       port: 8091
-      timeout_seconds: 3600
+      timeout_seconds: 600
     env:
       STORE_CONFIG: /tmp/mooncake-store-decode-numa1.json
-      STORE_SEGMENT_SIZE: 1280GB
+      STORE_SEGMENT_SIZE: 384GB
       GLIBC_TUNABLES: glibc.malloc.hugetlb=1
       MC_ENABLE_DEST_DEVICE_AFFINITY: '1'
       MC_SLICE_SIZE: '1048576'
@@ -142,7 +142,8 @@ base:
         MOONCAKE_PROTOCOL: efa
         FI_EFA_ENABLE_SHM_TRANSFER: '0'
         MC_MS_FILTERS: '@fabric.rdma-devices'
-        MOONCAKE_GLOBAL_SEGMENT_SIZE: 256gb
+        MOONCAKE_GLOBAL_SEGMENT_SIZE: 128gb
+        GLIBC_TUNABLES: glibc.malloc.hugetlb=1
         MOONCAKE_STANDALONE_STORAGE: '0'
         MC_STORE_CLIENT_METRIC_INTERVAL: '60'
         MC_TE_METRIC: '1'
@@ -265,8 +266,8 @@ base:
       AIPERF_HTTP_X_DYNAMO_SESSION_ID_FROM_CORRELATION_ID: 'true'
       AIPERF_USE_DYNAMO_CONV_AWARE_ROUTING: '0'
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
-      # Four 256 GiB prefill segments plus two 1280 GiB decode stores.
-      KV_OFFLOAD_DRAM_SIZE: 3584GiB
+      # Four 128 GiB prefill segments plus two 384 GiB decode stores.
+      KV_OFFLOAD_DRAM_SIZE: 1280GiB
 
 override_1p:
   name: minimaxm31flash-fp4-b300-dynamo-sglang-agentx-disagg-1p-dep4-dep8-linker
@@ -276,4 +277,4 @@ override_2p:
   benchmark:
     env:
       # Two DEP4 workers share the prefill node.
-      KV_OFFLOAD_DRAM_SIZE: 4608GiB
+      KV_OFFLOAD_DRAM_SIZE: 1792GiB
