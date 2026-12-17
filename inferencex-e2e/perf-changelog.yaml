@@ -14726,3 +14726,10 @@
   description:
     - "Add a Muse Spark Open FP4 SGLang AgentX baseline on eight RTX PRO 6000 GPUs."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5640
+
+- config-keys:
+    - ergo-fp4-h200-vllm-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the vLLM image from amazon-fmr-ergo (7fd7b0f) to ergo-agentx-x86_64-cu130-7db3c47."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5725
