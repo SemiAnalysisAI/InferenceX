@@ -281,11 +281,16 @@ class UCCLEPBackend(LegacyBufferLL, EPBackend):
         if self._internode:
             # The proxies' FIFO byte budget (null: UCCL's unlimited default). A registry override
             # (network.uccl_inflight_bytes) changes what the proxy sends at once, so it is labelled.
-            self._library_config["rdma_inflight_bytes"] = (
-                int(os.environ.get("UCCL_IB_MAX_INFLIGHT_BYTES") or 0) or None)
+            applied = int(os.environ.get("UCCL_IB_MAX_INFLIGHT_BYTES") or 0) or None
+            self._library_config["rdma_inflight_bytes"] = applied
             override = os.environ.get("COLLX_UCCL_INFLIGHT_BYTES")
             if override:
-                self.kernel_generation = f"{self.kernel_generation}-inflight{int(override)}"
+                # The EFA profile exports no UCCL_IB_* budget, so the label would name nothing.
+                if applied != int(override):
+                    raise RuntimeError(
+                        f"registry uccl_inflight_bytes={override} was not applied to this rank "
+                        f"(UCCL_IB_MAX_INFLIGHT_BYTES={applied})")
+                self.kernel_generation = f"{self.kernel_generation}-inflight{applied}"
 
     def implementation_details(self) -> dict:
         # On top of the shared low-latency keys (ep_legacy_ll), which name the same values the same.

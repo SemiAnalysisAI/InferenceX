@@ -207,6 +207,11 @@ class NormalModeLaunchConfig(unittest.TestCase):
         self.assertEqual(backend.implementation_details()["rdma_inflight_bytes"], 1572864)
         self.assertEqual(intranode.kernel_generation, "uccl-legacy-buffer-vllm-ht")
         self.assertNotIn("rdma_inflight_bytes", intranode.implementation_details())
+        # A registry budget the rank's profile did not export (EFA) must not label the row.
+        with mock.patch.dict(os.environ, {"COLLX_UCCL_INFLIGHT_BYTES": "1572864",
+                                          "UCCL_IB_MAX_INFLIGHT_BYTES": ""}):
+            with self.assertRaisesRegex(RuntimeError, "was not applied"):
+                _built(self.module, world_size=16)
         # The launcher's vendor default is recorded without a label; unset is UCCL's own default.
         for exported, recorded in (("2097152", 2097152), ("", None)):
             with self.subTest(exported=exported), \
