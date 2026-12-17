@@ -11,15 +11,6 @@ writes straight into the target's workspace and then sets a flag — on MNNVL, w
 is directly addressable across the 72-GPU domain, that degenerates to ordinary stores over the
 fabric with no rendezvous, which is exactly why it wins on this topology.
 
-Upstream surface (flashinfer.comm.trtllm_moe_alltoall):
-
-    MoeAlltoAll(mapping, max_num_tokens, top_k, num_experts,
-                workspace_size_per_rank=..., mnnvl_config=...)
-    .dispatch(token_selected_experts, input_payloads, runtime_max_tokens_per_rank)
-        -> list of [ep_size, runtime_max_tokens_per_rank, *] workspace-backed receives
-    .combine(payload, runtime_max_tokens_per_rank, payload_in_workspace=False[, output=...])
-        -> [local_num_tokens, elements_per_token]
-
 The contract is vLLM's integration (`FlashInferNVLinkOneSidedManager.combine_into` and the
 `flashinfer_nvlink_one_sided` prepare/finalize). Its finalize hands combine the experts' output, a
 tensor the caller owns, and never sets `payload_in_workspace`, so combine first stages that payload
@@ -86,8 +77,6 @@ _blockwise_cast_to_fp8, _blockwise_cast_back = blockwise_fp8_codec(torch.float8_
 class FlashInferEPBackend(EPBackend):
     name = "flashinfer-ep"
     maturity = "production"  # vLLM --all2all-backend flashinfer_nvlink_one_sided
-    # One kernel family and so the base's normal-only SUPPORTED_MODES; see the module docstring
-    # for why there is no low-latency mode.
     # FP8 is dispatch-side only: scales ride as a fourth payload and combine stays BF16, so none
     # of the 0.6.16+ combine-quant API is needed. vLLM accepts DeepSeek blockwise FP8 (e4m3, FP32
     # 1x128 scales) on this transport from v0.29.0, so it is an engine path like BF16.
@@ -102,7 +91,6 @@ class FlashInferEPBackend(EPBackend):
     # along as a caller payload, and vLLM applies them in the MoE layer, not in the A2A).
     # The pinned wheel accumulates combine in FP32 with one narrowing store (0.6.16 onwards).
     combine_reduction = "domain-fp32"
-    # Forced by the phase asserts described in the module docstring.
     requires_fresh_pair = True
 
     @property
@@ -121,15 +109,8 @@ class FlashInferEPBackend(EPBackend):
         # Which of vLLM's two combine calls this wheel takes; resolved in create_buffer.
         self._combine_takes_output = False
 
-    # ---- setup -------------------------------------------------------------------------------
-
     def _topk_idx_dtype(self):
-        """int32 — what the kernel reads the routing plane as.
-
-        Declaring it here means `make_problem` casts once, untimed, instead of `dispatch`
-        casting on every call inside the measured window. `topk_weights` is already FP32
-        from `make_problem`, so both payloads reach the kernel with no conversion.
-        """
+        """The kernel reads int32 expert IDs. Cast before timing. Weights arrive as FP32."""
         return torch.int32
 
     def make_problem(self, T, idx, weights, x):
@@ -200,8 +181,6 @@ class FlashInferEPBackend(EPBackend):
         # Every rank must finish mapping its workspace before any peer writes into it;
         # vLLM barriers here for the same reason. Scoped to the EP group, not the world.
         torch.distributed.barrier(group=_ep_group())
-
-    # ---- transport contract ------------------------------------------------------------------
 
     def dispatch(self, p):
         """Dispatch the activation together with the routing metadata the oracle needs back.
@@ -300,10 +279,7 @@ class FlashInferEPBackend(EPBackend):
         return output
 
     def recv_tokens(self, h):
-        # Rows the kernel actually filled, across every source plane.
         return int(self._valid_rows(h).sum().item())
-
-    # ---- correctness-oracle views ------------------------------------------------------------
 
     def _valid_rows(self, h):
         """Boolean mask over the flattened [ep_size * max_tokens] receive slots."""
