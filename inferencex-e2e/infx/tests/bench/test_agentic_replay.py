@@ -221,6 +221,24 @@ def _scraped(argv: list[str]) -> list[str]:
     return argv[argv.index("--server-metrics") + 1 : argv.index("--output-artifact-dir")]
 
 
+def test_hybrid_dp_keeps_packed_prefill_and_includes_each_follower_once():
+    env = {
+        **SIDECAR_SGLANG,
+        "FRAMEWORK": "dynamo-vllm",
+        "AIPERF_VLLM_HYBRID_DP": "1",
+        "SRT_PREFILL_ENDPOINTS": "10.0.0.1:6100,10.0.0.1:6132,10.0.0.2:6100",
+        "AIPERF_SERVER_METRICS_URLS": SIDECAR_SGLANG["AIPERF_SERVER_METRICS_URLS"]
+        + ",http://10.0.0.1:6132/metrics,http://10.0.0.4:6100/metrics",
+    }
+    assert _scraped(_argv(**env)) == [
+        *env["AIPERF_SERVER_METRICS_URLS"].split(","), "http://10.0.0.5:6100/metrics"
+    ]
+    with pytest.raises(InputError, match="per-node exporters"):
+        _argv(**{**env, "AIPERF_SERVER_METRICS_URLS": env["AIPERF_SERVER_METRICS_URLS"].replace(
+            "http://10.0.0.3:9405/metrics,", ""
+        )})
+
+
 def test_sglang_dp_followers_are_scraped_on_the_engine_port():
     scraped = _scraped(_argv(**SIDECAR_SGLANG))
 
@@ -231,7 +249,7 @@ def test_sglang_dp_followers_are_scraped_on_the_engine_port():
 @pytest.mark.parametrize(
     "overrides",
     [
-        # Other engines report every rank through the URLs srt-slurm gives.
+        # vLLM without the hybrid DP opt-in keeps the supplied list.
         {"FRAMEWORK": "dynamo-vllm"},
         # Engines on different ports: no single port to scrape followers on.
         {"SRT_DECODE_ENDPOINTS": "10.0.0.3:6200"},
