@@ -159,7 +159,10 @@ gh workflow run speedbench-al.yml \
 | DeepSeek V4 Pro | MTP | [`deepseek-v4-pro__mtp__native__default-default.yaml`](deepseek-v4-pro__mtp__native__default-default.yaml) |
 | DeepSeek V4 Pro 0813 | DSpark（概率采样草稿） | [`deepseek-v4-pro-0813__dspark__native__probabilistic-default.yaml`](deepseek-v4-pro-0813__dspark__native__probabilistic-default.yaml) |
 | DeepSeek V4.1 Flash | DSpark（概率采样草稿 + 块验证） | [`deepseek-v4.1-flash__dspark__native__probabilistic-block.yaml`](deepseek-v4.1-flash__dspark__native__probabilistic-block.yaml) |
+| DeepSeek V4.1 Flash | DSpark（概率采样草稿 + 标准验证） | [`deepseek-v4.1-flash__dspark__native__probabilistic-default.yaml`](deepseek-v4.1-flash__dspark__native__probabilistic-default.yaml) |
+| DeepSeek V4.1 Flash | DSpark（贪心草稿 + 标准验证） | [`deepseek-v4.1-flash__dspark__native__greedy-default.yaml`](deepseek-v4.1-flash__dspark__native__greedy-default.yaml) |
 | Amazon Ergo (MXFP8) | DSpark（概率采样草稿 + 块验证） | [`ergo-mxfp8__dspark__ergo-dspark__probabilistic-block.yaml`](ergo-mxfp8__dspark__ergo-dspark__probabilistic-block.yaml) |
+| Amazon Ergo (MXFP8) | DSpark（概率采样草稿 + 标准验证） | [`ergo-mxfp8__dspark__ergo-dspark__probabilistic-default.yaml`](ergo-mxfp8__dspark__ergo-dspark__probabilistic-default.yaml) |
 | Qwen3.5 397B-A17B | MTP | [`qwen3.5-397b-a17b-nvfp4__mtp__native__default-default.yaml`](qwen3.5-397b-a17b-nvfp4__mtp__native__default-default.yaml) |
 | Kimi K3 | DSpark | [`kimi-k3__dspark__kimi-k3-dspark__default-default.yaml`](kimi-k3__dspark__kimi-k3-dspark__default-default.yaml) |
 | Kimi K3 | DSpark（概率采样草稿 + 块验证） | [`kimi-k3__dspark__kimi-k3-dspark__probabilistic-block.yaml`](kimi-k3__dspark__kimi-k3-dspark__probabilistic-block.yaml) |
@@ -168,6 +171,9 @@ gh workflow run speedbench-al.yml \
 | Kimi K3.1 Pro | DSpark（概率采样草稿 + 块验证，fp8 草稿 KV） | [`kimi-k3.1-pro__dspark__kimi-k3.1-pro-dspark__probabilistic-block__draft-kv-fp8.yaml`](kimi-k3.1-pro__dspark__kimi-k3.1-pro-dspark__probabilistic-block__draft-kv-fp8.yaml) |
 | Kimi K3.1 Pro | DFLASH（RadixArk 草稿 + 块验证） | [`kimi-k3.1-pro__dflash__kimi-k3.1-dflash2-preview__default-block.yaml`](kimi-k3.1-pro__dflash__kimi-k3.1-dflash2-preview__default-block.yaml) |
 | Kimi K3.1 Pro | DFLASH（RadixArk v2 草稿 + 块验证） | [`kimi-k3.1-pro__dflash__kimi-k3.1-dflash2-preview-v2__default-block.yaml`](kimi-k3.1-pro__dflash__kimi-k3.1-dflash2-preview-v2__default-block.yaml) |
+| Kimi K3.1 Pro | DFLASH（RadixArk v2 草稿 + 标准验证） | [`kimi-k3.1-pro__dflash__kimi-k3.1-dflash2-preview-v2__default-default.yaml`](kimi-k3.1-pro__dflash__kimi-k3.1-dflash2-preview-v2__default-default.yaml) |
+| MiniMax-M3.1-Flash | DSpark（概率采样草稿 + 块验证） | [`minimax-m3.1-flash__dspark__native__probabilistic-block.yaml`](minimax-m3.1-flash__dspark__native__probabilistic-block.yaml) |
+| MiniMax-M3.1-Flash | DSpark（贪心草稿 + 标准验证） | [`minimax-m3.1-flash__dspark__native__greedy-default.yaml`](minimax-m3.1-flash__dspark__native__greedy-default.yaml) |
 | MiniMax-M3 | EAGLE3 | [`minimax-m3__eagle3__minimax-m3-eagle3__default-default.yaml`](minimax-m3__eagle3__minimax-m3-eagle3__default-default.yaml) |
 | MiniMax-M3 | EAGLE3（GQA） | [`minimax-m3__eagle3__minimax-m3-eagle3-gqa__default-default.yaml`](minimax-m3__eagle3__minimax-m3-eagle3-gqa__default-default.yaml) |
 | MiniMax-M3 | EAGLE3（GQA + 块验证） | [`minimax-m3__eagle3__minimax-m3-eagle3-gqa__default-block.yaml`](minimax-m3__eagle3__minimax-m3-eagle3-gqa__default-block.yaml) |
@@ -175,6 +181,7 @@ gh workflow run speedbench-al.yml \
 | GLM-5.3 | MTP（SGLang） | [`glm-5.3-nvfp4__mtp__native__default-default.yaml`](glm-5.3-nvfp4__mtp__native__default-default.yaml) |
 | Qwen3.8-Flash-Next | MTP (native) | [`qwen3.8-flash-next-fp8__mtp__native__default-default.yaml`](qwen3.8-flash-next-fp8__mtp__native__default-default.yaml) |
 | Muse Spark Open | DFlash2 | [`muse-spark-open-816b-a42b-nvfp4__dflash__muse-spark-open-dflash2__default-default.yaml`](muse-spark-open-816b-a42b-nvfp4__dflash__muse-spark-open-dflash2__default-default.yaml) |
+| Muse Spark Open | DFlash2（块验证） | [`muse-spark-open-816b-a42b-nvfp4__dflash__muse-spark-open-dflash2__default-block.yaml`](muse-spark-open-816b-a42b-nvfp4__dflash__muse-spark-open-dflash2__default-block.yaml) |
 
 ## 在 srt-slurm 运行中使用黄金曲线
 
