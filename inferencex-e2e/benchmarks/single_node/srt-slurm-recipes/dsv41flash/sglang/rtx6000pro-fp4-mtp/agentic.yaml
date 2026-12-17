@@ -26,6 +26,7 @@ base:
         tensor-parallel-size: 8
         data-parallel-size: 1
         expert-parallel-size: 8
+        engram-config: '{"placement":"cpu"}'
         # MXFP4 Marlin runs on SM120 with BF16 activations; the DeepGEMM and
         # TRT-LLM MoE kernels need SM90 or SM100.
         moe-runner-backend: marlin
@@ -52,9 +53,6 @@ base:
         # AgentX measures thinking on, the regime of the golden acceptance curve.
         SGLANG_DEFAULT_THINKING: '1'
         SGLANG_DSV41_REASONING_EFFORT: high
-        # Row-sharded anonymous host Engram tables; the KV cache stays on GPU.
-        SGLANG_ENABLE_DSV41_ENGRAM_HOST_TABLE: '1'
-        SGLANG_DSV41_ENGRAM_HOST_TABLE_LAYOUT: per_rank
   benchmark:
     env:
       # Warmup can leave bytes unacknowledged past AIPerf's 30 s default.
