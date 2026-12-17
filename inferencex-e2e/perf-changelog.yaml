@@ -14733,3 +14733,10 @@
   description:
     - "Update the vLLM image from cu134-nightly-40941f2 to cu134-nightly-f5d9329, pinned by digest."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5682
+
+- config-keys:
+    - ergo-fp4-h100-vllm-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the vLLM image to amazon-fmr-ergo build 11a5d8c, pinned by digest, and drop the removed draft-kv-pool flag."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5738
