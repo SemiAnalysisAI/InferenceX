@@ -397,8 +397,7 @@ them against the same vectors. The `h3-results` video bundle is not redacted, be
 
 Scheduled and run-completion jobs (Klaud, `close-inactive`,
 scheduled AL gate prompt warming, video quality scoring) and
-the pull request bots (recipe reminder, infx diff comment,
-CODEOWNER sign-off verification) run only in `SemiAnalysisAI/InferenceX`.
+the pull request bots (recipe reminder and infx diff comment) run only in `SemiAnalysisAI/InferenceX`.
 Sweeps, CI, staging, ingest, and manual dispatches run in any repository,
 configured by these repository variables:
 
