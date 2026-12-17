@@ -846,6 +846,16 @@ class EPBackend(abc.ABC):
         """Graph replay's value check (GraphTiming.replay_output)."""
         return self.timing.replay_output(problem)
 
+    def poison_replay_outputs(self, handle) -> None:
+        """Poison captured-dispatch outputs the generic replay check cannot cover (those its 0xFF
+        poison would leave looking valid, and that the result does not depend on). Untimed."""
+
+    def replay_outputs_rewritten(self, problem, handle) -> bool:
+        """Whether the checked replay rewrote what `poison_replay_outputs` poisoned. Untimed, after
+        the replay has been synchronized. Returns a verdict instead of raising: the harness runs
+        a collective pair next, which every rank must reach."""
+        return True
+
     def graph_replay_restore(self, problem):
         """Undo the value check's input rescale once its drained reference has run."""
         self.timing.restore_replay_inputs(problem)

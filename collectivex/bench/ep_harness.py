@@ -602,6 +602,8 @@ class Sweep:
             self.torch.cuda.synchronize()
             self.backend.graph_replay_restore(point.problem)
             ok, error = chain_output_matches(replayed, drained)
+            # Outputs the combined result does not depend on (DeepEP's globalized receive IDs).
+            ok = ok and bool(getattr(point.problem, "_replay_outputs_rewritten", True))
             point.graph_output_ok &= ok
             point.graph_output_error = max(point.graph_output_error, error)
 

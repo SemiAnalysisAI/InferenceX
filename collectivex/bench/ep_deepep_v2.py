@@ -510,22 +510,44 @@ class DeepEPV2Backend(LegacyBufferLL, EPBackend):
             payload = h.recv_x[:count]
         return self._globalized_id_view(payload, h.recv_topk_idx, h.recv_topk_weights, count)
 
+    def _globalized_id_fault(self, recv_topk_idx, count) -> "str | None":
+        """What is wrong with a globalized receive-ID plane, or None: every row past the receive
+        count is -1, and every other slot is -1 or one of this rank's global IDs."""
+        ids = recv_topk_idx.to(torch.int64)
+        lo, per_rank = self.rank * self.experts_per_rank, self.experts_per_rank
+        if bool((ids[count:] != -1).any()):
+            return f"a padded receive row past {count} holds an expert ID"
+        if bool(((ids < -1) | ((ids >= 0) & ((ids < lo) | (ids >= lo + per_rank)))).any()):
+            return f"a received expert ID is outside rank {self.rank}'s [{lo}, {lo + per_rank})"
+        return None
+
+    # The replay value check compares combined outputs, which do not depend on the receive IDs
+    # the captured dispatch globalizes in place, so a replay that dropped that kernel would pass.
+    # -2 is a value neither dispatch nor the kernel writes (0xFF would be -1, the kernel's own
+    # "no expert"), so anything the replay did not rewrite fails the plane check: on rank 0, where
+    # local and global IDs coincide, the padded rows are what exposes a dropped kernel.
+    _REPLAY_ID_POISON = -2
+
+    def poison_replay_outputs(self, handle) -> None:
+        if self.mode == "normal":
+            handle.recv_topk_idx.fill_(self._REPLAY_ID_POISON)
+
+    def replay_outputs_rewritten(self, problem, handle) -> bool:
+        if self.mode != "normal":
+            return True
+        return self._globalized_id_fault(handle.recv_topk_idx, self.recv_tokens(handle)) is None
+
     def _globalized_id_view(self, payload, recv_topk_idx, recv_topk_weights, count):
         """Token-rank view of a receive the timed dispatch already globalized. Checked here in
         plain torch over the whole allocated plane, independently of the Triton kernel: every
         slot is -1 or one of this rank's global IDs, and every row past the receive count is -1.
         Foreign IDs are an error, not masked, so a wrong globalization cannot pass as routing."""
-        ids = recv_topk_idx.to(torch.int64)
+        fault = self._globalized_id_fault(recv_topk_idx, count)
+        if fault:
+            raise RuntimeError(f"{self.name}: {fault}")
         lo, per_rank = self.rank * self.experts_per_rank, self.experts_per_rank
+        ids = recv_topk_idx[:count].to(torch.int64)
         valid = ids >= 0
-        if bool((ids[count:] != -1).any()):
-            raise RuntimeError(f"{self.name}: a padded receive row past {count} holds an expert ID")
-        if bool(((ids < -1) | (valid & ((ids < lo) | (ids >= lo + per_rank)))).any()):
-            raise RuntimeError(
-                f"{self.name}: a received expert ID is outside rank {self.rank}'s "
-                f"[{lo}, {lo + per_rank})"
-            )
-        ids, valid = ids[:count], valid[:count]
         return types.SimpleNamespace(
             payload=payload,
             expert_ids=ids,

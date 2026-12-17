@@ -269,6 +269,42 @@ class ElasticBufferContract(unittest.TestCase):
             (details["globalize_recv_ids"], details["triton_version"]),
             ("vllm-v0.32.0-triton", "3.6.0"))
 
+    def test_the_replay_check_poisons_the_globalized_ids_in_normal_mode_only(self):
+        module = _adapter()
+        filled = []
+        handle = types.SimpleNamespace(recv_topk_idx=types.SimpleNamespace(fill_=filled.append))
+        # -2, not the generic 0xFF poison: that reads -1, the globalize kernel's own "no expert".
+        _built(module).poison_replay_outputs(handle)
+        self.assertEqual(filled, [-2])
+        low_latency = _built(module, mode="low-latency", max_tokens=256)
+        low_latency.poison_replay_outputs(types.SimpleNamespace())  # its handle has no ID plane
+        self.assertIs(low_latency.replay_outputs_rewritten(None, types.SimpleNamespace()), True)
+
+    @unittest.skipUnless(_torch is not None, "the ID-plane check requires torch")
+    def test_a_replay_that_dropped_dispatch_or_the_globalize_kernel_fails_the_id_plane_check(self):
+        module = _adapter()
+        count, per_rank = 3, 112
+        backends = [module.DeepEPV2Backend(_args(), rank, 8, 0, "cpu") for rank in (0, 3)]
+        module.torch = _torch  # built against the stub; the check itself runs on real tensors
+        for backend in backends:
+            rank = backend.rank
+            lo = rank * per_rank
+            backend.recv_tokens = lambda handle: count
+            good = _torch.full((8, 16), -1, dtype=_torch.int32)
+            good[:count, :2] = _torch.tensor([lo, lo + per_rank - 1], dtype=_torch.int32)
+            handle = types.SimpleNamespace(recv_topk_idx=good.clone())
+            self.assertIs(backend.replay_outputs_rewritten(None, handle), True)
+            # Nothing replayed: the whole plane is still poison.
+            backend.poison_replay_outputs(handle)
+            self.assertIs(backend.replay_outputs_rewritten(None, handle), False)
+            # Dispatch replayed (local IDs in the received rows) but the kernel did not: the
+            # padded rows keep the poison on every rank, rank 0 included.
+            handle.recv_topk_idx[:count] = good[:count] - _torch.where(good[:count] >= 0, lo, 0)
+            self.assertIs(backend.replay_outputs_rewritten(None, handle), False)
+            # Local IDs with clean padding: only a rank with a nonzero offset can tell.
+            handle.recv_topk_idx[count:] = -1
+            self.assertIs(backend.replay_outputs_rewritten(None, handle), rank == 0)
+
     def test_normal_fails_closed_without_triton_and_low_latency_never_asks(self):
         module = _adapter()
 

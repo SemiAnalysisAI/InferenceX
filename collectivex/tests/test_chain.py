@@ -684,6 +684,34 @@ class GraphAlignmentAndValueCheck(unittest.TestCase):
         ])
         self.assertTrue(result.cloned)
 
+    def test_a_backend_poisons_and_verifies_outputs_the_result_does_not_depend_on(self):
+        # DeepEP's captured dispatch globalizes the receive IDs in place; combine never reads them,
+        # so the backend poisons them with the rest and reports whether the replay rewrote them.
+        for verdict in (True, False):
+            with self.subTest(verdict=verdict):
+                backend = _ChainBackend()
+                order, combined = [], _Combined(1.0)
+                handle = types.SimpleNamespace(recv_x="recv", recv_scales=None, combine_input=None)
+                graph = types.SimpleNamespace(replay=lambda: order.append("replay"))
+                backend.warm = lambda problem, count: None
+                backend.poison_replay_outputs = lambda h: order.append(("backend-poison", h))
+                backend.replay_outputs_rewritten = (
+                    lambda p, h: order.append(("backend-verify", h)) or verdict)
+                timing = ep_timing.GraphTiming(backend)
+                timing.capture_pairs = lambda problem, staged, pairs, marks: (graph, {}, combined, handle)
+                dist = types.SimpleNamespace(barrier=lambda: order.append("barrier"))
+                fake = types.SimpleNamespace(cuda=types.SimpleNamespace(synchronize=lambda: None),
+                                             distributed=dist)
+                problem = new_problem()
+                with mock.patch.dict(sys.modules, {"torch": fake, "torch.distributed": dist}), \
+                        mock.patch.object(ep_timing, "poison", lambda tensor: None):
+                    timing.replay_output(problem)
+                # Poisoned before the barrier, verified only after the checked replay; a verdict,
+                # never an exception, because a collective pair follows on every rank.
+                self.assertEqual(order, ["replay", ("backend-poison", handle), "barrier", "replay",
+                                         ("backend-verify", handle)])
+                self.assertIs(problem._replay_outputs_rewritten, verdict)
+
     def test_the_checked_replay_runs_on_rescaled_inputs_that_come_back_bitwise(self):
         # A replay that re-sent its captured inputs instead of re-reading them would still produce
         # finite output; scaling the inputs by an exact power of two between the upload replay and
@@ -1132,6 +1160,15 @@ class _BrokenGraphSweepBackend(_GraphSweepBackend):
         samples = super().benchmark_component(component, problem, warmup, iters)
         problem._cuda_graph_output_rewritten = False
         return samples
+
+
+class _UnverifiedGraphSweepBackend(_GraphSweepBackend):
+    """The replay matched the drained pair, but an output the result does not depend on was
+    left poisoned (GraphTiming.replay_output's backend verdict)."""
+
+    def graph_replay_output(self, problem):
+        problem._replay_outputs_rewritten = False
+        return super().graph_replay_output(problem)
 
 
 def make_args(out):
@@ -1601,6 +1638,14 @@ class CudaGraphPublication(unittest.TestCase):
         self.assertEqual(swept.doc["outcome"]["status"], "invalid")
         for row in swept.rows:
             self.assertIs(row["correctness"]["cuda_graph_output_rewritten"], False)
+            self.assertIs(row["correctness"]["passed"], False)
+
+    def test_a_replay_that_leaves_a_backend_output_poisoned_reds_the_case(self):
+        swept = drive(backend_factory=_UnverifiedGraphSweepBackend)
+        self.assertEqual(swept.rc, 3)
+        for row in swept.rows:
+            self.assertIs(row["correctness"]["cuda_graph_output_rewritten"], True)
+            self.assertIs(row["correctness"]["cuda_graph_last_output_passed"], False)
             self.assertIs(row["correctness"]["passed"], False)
 
 
