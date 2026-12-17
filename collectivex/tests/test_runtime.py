@@ -479,6 +479,48 @@ class EfaPluginProfileTests(unittest.TestCase):
                              "/usr/local/cuda/lib64")
 
 
+class Fp8QuantizerProbeTests(unittest.TestCase):
+    """Backend preparation binds the FP8 dispatch quantizer through the adapter's own binders and
+    reports it; it never fails preparation, since BF16 and low-latency rows do not need it."""
+
+    SCRIPT = 'source "$RUNTIME/prepare_backend.sh" || exit 1; fp8_quantizer_probe; echo "rc=$?"'
+
+    def _probe(self, bench: str, pythonpath: str = "") -> subprocess.CompletedProcess:
+        return run_common(self.SCRIPT, env={
+            "PATH": os.environ["PATH"], "RUNTIME": str(RUNTIME), "COLLX_BENCH": bench,
+            "PYTHONPATH": pythonpath,
+        })
+
+    def test_mori_binds_aiters_operator_and_names_its_version(self) -> None:
+        with tempfile.TemporaryDirectory() as packages:
+            (Path(packages) / "aiter.py").write_text(
+                "__version__ = '9.9'\n"
+                "class QuantType:\n    per_1x128 = 'per_1x128'\n"
+                "def get_hip_quant(kind):\n    return lambda x, quant_dtype=None: x\n",
+                encoding="utf-8")
+            result = self._probe("mori", packages)
+        self.assertEqual(result.stdout.strip(), "rc=0", result.stderr)
+        self.assertIn("FP8 quantizer: AITER get_hip_quant(per_1x128), aiter 9.9", result.stderr)
+
+    def test_a_missing_engine_operator_warns_without_failing_preparation(self) -> None:
+        with tempfile.TemporaryDirectory() as packages:
+            # Shadow any installed engine so the binders fail on every host.
+            for name in ("aiter", "vllm", "torch"):
+                (Path(packages) / f"{name}.py").write_text("raise ImportError('absent')\n", encoding="utf-8")
+            for bench in ("deepep-v2", "deepep-v26", "uccl-ep", "flashinfer-ep", "mori"):
+                with self.subTest(bench=bench):
+                    result = self._probe(bench, packages)
+                    self.assertEqual(result.stdout.strip(), "rc=0", result.stderr)
+                    self.assertIn("WARNING: the FP8 dispatch quantizer cannot be bound", result.stderr)
+                    self.assertIn("absent", result.stderr)
+
+    def test_backends_without_a_caller_side_quantizer_are_not_probed(self) -> None:
+        for bench in ("nccl-ep", "swap-blocks"):
+            with self.subTest(bench=bench):
+                result = self._probe(bench)
+                self.assertEqual((result.stdout.strip(), result.stderr), ("rc=0", ""))
+
+
 class EfaPluginPreparationTests(unittest.TestCase):
     """What backend preparation builds and says for a proxy-GIN and an EFA-GDA request."""
 

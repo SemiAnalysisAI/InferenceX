@@ -1210,6 +1210,46 @@ verbs_provider_prepare() {
   collx_log "verbs provider: installed host $name"
 }
 
+# FP8 normal-mode dispatch times the engine's own quantizer and fails closed without it. Bind it
+# here, through the adapter's own binders and in the interpreter the ranks will run, so a missing
+# operator is named before the cases start. A warning, not a failure: preparation knows neither
+# precision nor mode, and BF16 and low-latency rows (which quantize in-kernel) never bind it.
+fp8_quantizer_bind() {
+  python3 - "$COLLX_BENCH" "$COLLX_RUNTIME_DIR/../bench" <<'PY'
+import sys
+
+sys.path.insert(0, sys.argv[2])
+import ep_backend
+
+bench = sys.argv[1]
+if bench == "mori":  # ep_mori: AITER in both modes
+    _, facts = ep_backend.aiter_timed_quantizer(None)
+    print(f"AITER get_hip_quant(per_1x128), aiter {facts['version']}")
+elif bench.startswith("deepep-v2") and ep_backend.venv_excludes_image_packages():
+    # ep_deepep_v2 passes native=False here: the venv cannot load vLLM's operator by construction.
+    print("isolated venv, vLLM's arithmetic compiled (-fp8q-vllm-torch); no engine operator to bind")
+else:  # ep_deepep_v2/v26, ep_uccl and ep_flashinfer normal mode: _enable_vllm_fp8(native=True)
+    _, facts = ep_backend.vllm_timed_quantizer()
+    print(f"vLLM per_token_group_quant_fp8 (native), vllm {facts['version']}, "
+          f"{facts['fp8_dtype']} max {facts['fp8_max']} ue8m0={facts['ue8m0']}")
+PY
+}
+
+fp8_quantizer_probe() {
+  local outcome
+  case "$COLLX_BENCH" in
+    deepep-v2|deepep-v26|uccl-ep|flashinfer-ep|mori) ;;
+    *) return 0 ;;
+  esac
+  if outcome="$(fp8_quantizer_bind 2>&1)"; then
+    collx_log "FP8 quantizer: ${outcome##*$'\n'}"
+  else
+    collx_log "WARNING: the FP8 dispatch quantizer cannot be bound in this environment;" \
+      "FP8 normal-mode cases will fail closed: ${outcome##*$'\n'}"
+  fi
+  return 0
+}
+
 main() {
   collx_apply_network_profile "${COLLX_NODES:-1}" "${COLLX_TRANSPORT:-}" || return 1
   verbs_provider_prepare || return 1
@@ -1235,6 +1275,7 @@ main() {
       return 1
       ;;
   esac
+  fp8_quantizer_probe
   write_rank_env
 }
 
