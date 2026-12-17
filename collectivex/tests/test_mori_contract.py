@@ -248,6 +248,8 @@ class MoriContract(unittest.TestCase):
                 self.assertEqual(backend.implementation_details()["max_num_inp_token_per_rank"], 512)
         with self.assertRaisesRegex(RuntimeError, "scale-out only"):
             self.backend(mode="low-latency", max_tokens=256)
+        with self.assertRaisesRegex(RuntimeError, "communicator capacity 512"):
+            self.backend(world_size=16, scope="scale-out", mode="low-latency", max_tokens=1024)
 
     def test_fp8_carries_per_128_scales_in_the_arch_format(self):
         for arch, dtype, label in (

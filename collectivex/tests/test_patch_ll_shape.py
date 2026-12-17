@@ -33,7 +33,7 @@ class PatchShape(unittest.TestCase):
 """)
 
     def test_takes_the_kernel_source_only(self) -> None:
-        # The hidden-size switch is no longer patched: low-latency pads to a stock width.
+        # Only the kernel source carries the caps; the launch header's hidden switch stays stock.
         header, kernel = self.root / "launch.cuh", self.root / "internode_ll.cu"
         header.write_text("switch (hidden) {}\n")
         kernel.write_text(CAPS)

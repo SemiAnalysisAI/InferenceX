@@ -199,10 +199,17 @@ class MoRIBackend(EPBackend):
                 f"MoRI shmem created {shmem_qps} QPs per PE; {launch.num_qp_per_pe} required"
             )
 
-        # MoRI preallocates one communicator buffer for the case's entire ladder: the ladder
-        # maximum, and never less than a fixed floor (low-latency: _LL_CAPACITY).
-        floor = _LL_CAPACITY if self.mode == "low-latency" else self.LL_LADDER_CAP
-        self._cap = max(floor, spec.max_tokens_per_rank)
+        # MoRI preallocates one communicator buffer for the case's entire ladder: exactly
+        # _LL_CAPACITY in low-latency (the generation names it), the ladder maximum in normal mode.
+        if self.mode == "low-latency":
+            if spec.max_tokens_per_rank > _LL_CAPACITY:
+                raise RuntimeError(
+                    f"low-latency ladder maximum {spec.max_tokens_per_rank} exceeds the MoRI "
+                    f"communicator capacity {_LL_CAPACITY}"
+                )
+            self._cap = _LL_CAPACITY
+        else:
+            self._cap = max(self.LL_LADDER_CAP, spec.max_tokens_per_rank)
         scale_dim = args.hidden // FP8_BLOCK if self._fp8 else 0
         scale_type_size = torch.float32.itemsize if self._fp8 else 0
         # The engines' call: the launch tuple lives in the config and dispatch/combine pass no
