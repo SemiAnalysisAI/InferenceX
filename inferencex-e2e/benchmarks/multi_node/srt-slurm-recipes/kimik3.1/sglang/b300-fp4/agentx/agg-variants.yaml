@@ -72,7 +72,7 @@ base:
         expert-parallel-size: 1
         no-enable-megamoe-for-layernorm-sp: true
         enable-nvidia-megakernel: true
-        max-running-requests: 8
+        max-running-requests: 1
         kv-cache-dtype: fp8_e4m3
         page-size: 64
         attention-backend: dsa
@@ -81,7 +81,7 @@ base:
         moe-runner-backend: flashinfer_mxfp4
         mamba-ssm-dtype: float32
         cuda-graph-backend-decode: full
-        cuda-graph-bs-decode: [1, 2, 3, 4, 5, 6, 7, 8]
+        cuda-graph-bs-decode: [1]
         mem-fraction-static: 0.88
         chunked-prefill-size: 16384
         mamba-radix-cache-strategy: extra_buffer
