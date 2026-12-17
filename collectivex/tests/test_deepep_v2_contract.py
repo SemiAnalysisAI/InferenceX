@@ -324,6 +324,57 @@ class ElasticBufferContract(unittest.TestCase):
         self.assertEqual(built(16, NCCL_GIN_TYPE="2", EP_HYBRID_KERNEL="ordered")[1]["hybrid_kernel"], "ordered")
         built(8, NCCL_GIN_TYPE="5", EP_HYBRID_KERNEL="ordered")
 
+    def _fp8_normal(self, isolated_venv, capability=(9, 0), env=None):
+        """A normal-mode FP8 adapter built against a fake vLLM, in or out of an isolated venv."""
+        module = _adapter()
+        torch = _fakes.stub_torch(cuda=types.SimpleNamespace(
+            get_device_capability=lambda device=None: capability))
+        vllm = _fakes.stub_vllm(torch["torch"], ue8m0=True)
+        module.venv_excludes_image_packages = lambda: isolated_venv
+        with mock.patch.dict(sys.modules, {**torch, **vllm}), \
+                mock.patch.dict(os.environ, env or {}, clear=True):
+            return module.DeepEPV2Backend(_args(precision="fp8"), 0, 8, 0, "cpu"), vllm["vllm"]
+
+    def test_fp8_dispatch_times_vllms_block_quantize(self):
+        backend, vllm = self._fp8_normal(isolated_venv=False)
+        self.assertEqual(backend._quant("x"), ("vllm-q(x)", "vllm-s(x)"))
+        self.assertEqual(vllm.quantized, [("x", 128, {})])  # vLLM's defaults: nothing forced
+        self.assertIsNot(backend._fp8_codec[0], backend._quant)
+        self.assertEqual(backend._fp8_codec[1], "dequantize")  # deep_ep's cast back, as before
+        self.assertEqual(backend.semantic_payload.__func__, ep_backend.EPBackend.semantic_payload)
+        self.assertEqual((backend.fp8_quantizer, backend.fp8_quantizer_suffix),
+                         ("vllm-per_token_group_quant_fp8", "-fp8q-vllm"))
+        self.assertEqual(backend.fp8_details()["fp8_scale_rounding"], "ue8m0-pow2-ceil")
+        # BF16 rows keep their series.
+        self.assertEqual(_built(_adapter()).fp8_quantizer_suffix, "")
+
+    def test_a_venv_without_the_image_packages_times_the_arithmetic_under_its_own_label(self):
+        # The AWS fork's venv pins its own torch, so vLLM's operator cannot load there. The choice
+        # is the venv's configuration, and it never borrows the engine operator's label.
+        for capability, env, rounding in (
+            ((9, 0), {}, "ue8m0-pow2-ceil"), ((10, 3), {}, "ue8m0-pow2-ceil"), ((8, 0), {}, "none"),
+            ((10, 3), {"VLLM_USE_DEEP_GEMM_E8M0": "0"}, "none"),
+        ):
+            with self.subTest(capability=capability, env=env):
+                backend, vllm = self._fp8_normal(isolated_venv=True, capability=capability, env=env)
+                self.assertEqual(vllm.quantized, [])
+                self.assertIs(backend._quant, backend._fp8_codec[0])  # the stub compile passes through
+                self.assertEqual((backend.fp8_quantizer, backend.fp8_quantizer_suffix),
+                                 ("vllm-arithmetic-torch-compiled", "-fp8q-vllm-torch"))
+                self.assertEqual(backend.fp8_details()["fp8_scale_rounding"], rounding)
+
+    def test_fp8_without_vllm_or_its_native_operator_fails_closed(self):
+        module = _adapter()
+        module.venv_excludes_image_packages = lambda: False
+        torch = _fakes.stub_torch()
+        for label, modules in (
+            ("no vllm", {**torch, "vllm": None}),
+            ("no native operator", {**torch, **_fakes.stub_vllm(torch["torch"], native=False)}),
+        ):
+            with self.subTest(label), mock.patch.dict(sys.modules, modules), \
+                    self.assertRaisesRegex(RuntimeError, "refusing to time"):
+                module.DeepEPV2Backend(_args(precision="fp8"), 0, 8, 0, "cpu")
+
     def test_the_single_reduction_selects_the_single_level_oracle(self):
         module = _adapter()
         for world_size in (8, 16):
@@ -425,8 +476,17 @@ class LowLatencyContract(unittest.TestCase):
                 # The wire still carries one FP32 scale per 128-value block either way.
                 self.assertEqual(backend.dispatch_scale_bytes_per_copy, 112)
                 self.assertEqual(backend.transport_scale_bytes_per_copy, 128)
-                quantize = backend._fp8_codec[0].__name__ if blackwell else backend._fp8_codec[0]
-                self.assertEqual(quantize, "ue8m0_cast_to_fp8" if blackwell else "quantize")
+                # The oracle models the kernel's own arithmetic: rounded on Blackwell, else the
+                # plain calculate_fp8_scales form, never deep_ep's Python helper.
+                reference = backend._fp8_codec[0]
+                if blackwell:
+                    self.assertEqual(reference.__name__, "ue8m0_cast_to_fp8")
+                else:
+                    self.assertEqual(reference.func.__name__, "kernel_cast_to_fp8")
+                    self.assertEqual(reference.keywords, {"fp8_dtype": "float8_e4m3fn", "fp8_max": 448.0})
+                self.assertEqual((backend.fp8_quantizer, backend.fp8_quantizer_suffix), ("in-kernel", ""))
+                self.assertEqual(backend.fp8_details()["fp8_packed_scale_policy"],
+                                 "vllm-batched-deep-gemm-e8m0-default")
 
 
 @unittest.skipUnless(_torch is not None, "UE8M0 cast checks require torch")

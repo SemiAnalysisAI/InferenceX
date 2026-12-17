@@ -18,7 +18,10 @@ os.environ["MORI_SHMEM_HEAP_SIZE"] = "6G"
 import torch
 import torch.distributed as dist
 
-from ep_backend import FP8_BLOCK, EPBackend, blockwise_fp8_codec
+from ep_backend import (
+    ENGINE_AMAX_FLOOR, FP8_BLOCK, EPBackend, aiter_fp8_reference, aiter_timed_quantizer,
+    blockwise_fp8_codec,
+)
 
 try:
     import mori  # type: ignore
@@ -117,7 +120,8 @@ class MoRIBackend(EPBackend):
     # slices by the per-rung `recv_tokens`, fixed for a rung, so it is safe to capture.
     CUDA_GRAPH_MODES = ("normal", "low-latency")
     requires_fresh_pair = True
-    # InterNodeV1LL takes the caller-quantized tensor vLLM's prepare() builds, as IntraNode does.
+    # InterNodeV1LL takes the caller-quantized tensor vLLM's prepare() builds, as IntraNode does,
+    # so both modes time the same caller-side quantizer.
     ll_quantizes_in_kernel = False
 
     @property
@@ -160,7 +164,19 @@ class MoRIBackend(EPBackend):
                 (torch.float8_e4m3fn, 448.0, "fp8-e4m3fn") if arch == "gfx950"
                 else (torch.float8_e4m3fnuz, 240.0, "fp8-e4m3fnuz")
             )
-            self._enable_fp8(label, *blockwise_fp8_codec(self._fp8_dtype, fp8_max))
+            # vLLM's MoRI prepare() quantizes with AITER's get_hip_quant(QuantType.per_1x128) in
+            # both modes; the dispatch times that operator and the oracle an independent model of
+            # it. The maximum is the dtype's own, as AITER normalizes (not vLLM's 224 for fnuz).
+            timed, facts = aiter_timed_quantizer(self._fp8_dtype)
+            _, dequantize = blockwise_fp8_codec(self._fp8_dtype, fp8_max)
+            self._enable_fp8(
+                label, aiter_fp8_reference(self._fp8_dtype, fp8_max), dequantize,
+                timed_quantize=timed, quantizer="aiter-per_1x128", suffix="-fp8q-aiter",
+                facts={
+                    "fp8_amax_floor": ENGINE_AMAX_FLOOR, "fp8_max": fp8_max,
+                    "fp8_scale_rounding": "none", "fp8_quantizer_version": facts["version"],
+                },
+            )
         # External-input kernels consume the dispatch output directly, so stage has no copy of its
         # own; under FP8 it dequantizes the received payload with its scales (stage_device_work).
         self._library_config = {}

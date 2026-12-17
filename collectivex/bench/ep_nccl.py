@@ -41,6 +41,7 @@ nccl-extensions wheel and driven exactly as upstream's ep_test.py drives it.
 """
 from __future__ import annotations
 
+import functools
 import os
 import re
 import sys
@@ -50,7 +51,8 @@ from importlib import metadata
 import torch
 import torch.distributed as dist
 
-from ep_backend import EPBackend, blockwise_fp8_codec
+from ep_backend import EPBackend
+from ep_legacy_ll import kernel_cast_to_fp8
 
 try:
     import nccl.core as nccl_core
@@ -104,7 +106,10 @@ def _resolve_num_sms(default: int, device_sms: int, env: dict) -> dict:
     return budgets
 
 
-_QUANTIZE, _ = blockwise_fp8_codec(torch.float8_e4m3fn, 448.0)
+# The DS recipe's arithmetic (nccl_ep/device/device_primitives.cuh calculate_fp8_scales with
+# rounding off): amax floored at 1e-4, values cast at one float32 division 448 / amax, wire scale
+# amax times the float32 reciprocal of 448. The legacy DeepEP kernels', so their model serves.
+_QUANTIZE = functools.partial(kernel_cast_to_fp8, fp8_dtype=torch.float8_e4m3fn, fp8_max=448.0)
 
 
 def _blockwise_cast_to_fp8(x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
@@ -253,6 +258,7 @@ class NCCLEPBackend(EPBackend):
             self.kernel_generation = f"{type(self).kernel_generation}-gum1"
         if self._fp8:
             self.kernel_generation = f"{self.kernel_generation}-fp8-ds-e3m4"
+            self.fp8_quantizer = "in-kernel"
             self.dispatch_dtype = "fp8-e4m3fn"
             self.dispatch_value_bytes = 1
             self.dispatch_scale_bytes_per_copy = (args.hidden // _FP8_BLOCK_SIZE) * 4
