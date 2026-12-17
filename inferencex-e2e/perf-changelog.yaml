@@ -14760,3 +14760,12 @@
     - "Test sweep, not a published result. Full AgentX sweep with the harness pinned to the 1.1 release candidate build 1.1.0.dev5 (SemiAnalysisAI/agentx-harness sync/agentx-v1.1 at 7e1332c4, packaged as test/agentx-v1.1-rc-pkg 695ab08a). Image, engine settings and search space are unchanged from the published line, which ran harness 1.0.x. Evals were skipped."
   pr-link: https://github.com/SemiAnalysisAI/agentx-harness/tree/sync/agentx-v1.1
   no-evals: true
+
+- config-keys:
+    - dsv41flash-fp4-h200-vllm-agentic-dspark
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Test sweep, not a published result. Full AgentX sweep with the harness pinned to the 1.1 release candidate build 1.1.0.dev5 (SemiAnalysisAI/agentx-harness sync/agentx-v1.1 at 7e1332c4, packaged as test/agentx-v1.1-rc-pkg 695ab08a). Image, engine settings and search space are unchanged from the published line, which ran harness 1.0.x. Evals were skipped."
+  pr-link: https://github.com/SemiAnalysisAI/agentx-harness/tree/sync/agentx-v1.1
+  no-evals: true
