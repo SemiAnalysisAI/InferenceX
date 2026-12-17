@@ -1383,13 +1383,13 @@ dsv41flash-fp4-mi355x-tilert-agentic-dspark:
 # Every prefill is DEP (DP attention + expert-parallel MegaMoE) and offloads prefix KV to a
 # Mooncake Store in the CPU DRAM of its own node; decode is TP8 Mono at c1-c32 and DEP8 above.
 dsv41flash-fp4-mi355x-atom-disagg-agentic-dspark:
-  image: rocm/atom-dev:nightly_202612141535@sha256:cc1ca4372bee12157a10f34a8f5c1ba96012f8a76f9c5835f4cf17c566872f8c
+  image: rocm/atom-dev:nightly_202612171111@sha256:3ca70bb57804247d9154e034ed2cd86db91ae4cae707d0aa4b44d02eb818ad61
   model: deepseek-ai/DeepSeek-V4.1-Flash
   model-prefix: dsv41flash
   runner: cluster:mi355x-amds
   precision: fp4
   framework: atom
-  router: { name: atomesh, version: "2881755f7d3e591cc3b45a0aff941da263673f0f" }
+  router: { name: atomesh, version: "fd34c4eba039982a787e0c95fe821c6cc615be27" }
   kv-p2p-transfer: mooncake
   multinode: true
   disagg: true
