@@ -14718,3 +14718,11 @@
     - "At concurrency 264 the SMG gateway keeps each session on the prefill worker that holds its history: max-tree-size 268435456 (the default tree evicts idle sessions) and balance-prefix-margin-tokens 1024."
     - "At concurrency 64 and 264 prefill ranks a prompt that has waited four rounds as at most one chunk of work (short-prefill-aging wait-rounds), and a long prompt yields to waiting short ones every 8,192 tokens instead of 4,096."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5468
+
+- config-keys:
+    - dsv41flash-fp4-gb200-dynamo-sglang-agentic-dspark-disagg-hicache
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Rerun the full GB200 DeepSeek-V4.1-Flash Dynamo SGLang HiCache configuration with the updated collector to capture decode follower metrics. The image and serving recipes are unchanged."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
