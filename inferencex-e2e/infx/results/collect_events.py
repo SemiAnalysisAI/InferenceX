@@ -19,12 +19,16 @@ from pathlib import Path
 from typing import Any
 
 from infx import github
+from infx.core.cluster import CLUSTER_LABEL_PREFIX
 
 FILENAME = "job_event.json"
 SCHEMA_VERSION = 2
 NO_RECORD = "NoLauncherRecord"
+# The template's job name is the segment after the last " / " the caller adds. Reruns of runs
+# started before scores left the workflows still prefix it with "p<score> | ".
 _BENCHMARK_JOB = re.compile(
-    r"(?:^|/ )(?:klaud \| )?p[0-9.]+ \| (?P<model_prefix>\S+) (?P<precision>\S+) (?P<runner>\S+)"
+    r"(?:^|/ )(?!.* / )(?:klaud \| )?(?:p[0-9.]+ \| )?"
+    r"(?P<model_prefix>\S+) (?P<precision>\S+) (?P<runner>\S+)"
     r" .* c(?P<conc>[0-9]+(?:x[0-9]+)*)(?: \| (?P<eval>eval|eval-only))?$"
 )
 _FAILED_STEP = frozenset({"failure", "cancelled", "timed_out"})
@@ -143,7 +147,11 @@ def _synthesized(job: dict[str, Any], run_url: str) -> dict[str, Any]:
         "conc_list": concurrencies if multinode else [],
         "github": {"run_url": run_url, **outcome},
         "runner": job.get("runner_name"),
-        "cluster": runner.removeprefix("cluster:") if runner.startswith("cluster:") else None,
+        "cluster": (
+            runner.removeprefix(CLUSTER_LABEL_PREFIX)
+            if runner.startswith(CLUSTER_LABEL_PREFIX)
+            else None
+        ),
         "eval_only": identity["eval"] == "eval-only",
         "run_eval": identity["eval"] is not None,
         "started_at": job.get("started_at"),

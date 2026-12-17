@@ -1,1 +1,1 @@
-"""Video generation, measurement, comparison, and artifact reports."""
+"""Video generation, measurement, and comparison."""

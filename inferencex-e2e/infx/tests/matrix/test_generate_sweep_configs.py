@@ -1,76 +1,88 @@
 """Comprehensive tests for infx.matrix.generate."""
 import argparse
 import copy
+import itertools
 import json
 import os
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 from pathlib import Path
 
 import pytest
 import yaml
+from hypothesis import HealthCheck, example, given, settings, strategies as st
 
 from infx.matrix import generate as generate_sweep_configs
-from infx.matrix.generate import (
+from infx.matrix.evals import (
     MIN_EVAL_CONC,
-    add_multinode_node_count,
+    mark_all_eval_entries,
+    mark_eval_entries,
+    select_matrix_evals,
+    trim_conc,
+)
+from infx.matrix.generate import (
     apply_node_type_defaults,
     expand_config_keys,
     filter_exp_names,
     generate_full_sweep,
     generate_test_config_sweep,
-    mark_all_eval_entries,
-    mark_eval_entries,
-    multinode_node_count,
-    multinode_worker_pair,
-    seq_len_to_str,
-    trim_conc,
 )
-from infx.matrix.validation import validate_runner_config
+from infx.matrix.rows import (
+    add_multinode_node_count,
+    multinode_worker_pair,
+    recipe_node_count,
+    seq_len_to_str,
+)
+from infx.matrix.validation import SingleNodeScenarios, validate_runner_config
 
 
-def test_aggregated_multinode_node_count_uses_explicit_num_nodes():
-    entry = {
-        "runner": "unknown",
-        "disagg": False,
-        "prefill": {},
-        "decode": {},
-    }
 
-    add_multinode_node_count(entry, {}, num_nodes=3, root=None)
+def fixture_recipes(configs, project):
+    """Give synthetic multinode configurations concrete SRT role recipes."""
+    configured = copy.deepcopy(configs)
+    for key, config in configured.items():
+        if not config.get("multinode"):
+            continue
+        for groups in config["scenarios"].values():
+            for group in groups:
+                for point in group["search-space"]:
+                    if "srt-recipe" in point:
+                        continue
+                    config["srt-recipe-dir"] = "fixture"
+                    point["srt-recipe"] = f"{key}.yaml"
+                    path = project / "benchmarks/multi_node/srt-slurm-recipes/fixture" / point["srt-recipe"]
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    roles = ({"prefill": {"nodes": 8}, "decode": {"nodes": 8}}
+                             if config.get("disagg") else {"agg": {"nodes": 8}})
+                    path.write_text(yaml.safe_dump({"schema": 2, "roles": roles}))
+    return configured
 
+
+def generate_matrix(generate, args, configs, runners, *, root=None):
+    """Run the real generator with concrete recipe inputs for synthetic fixtures."""
+    with TemporaryDirectory() as directory:
+        project = root or Path(directory)
+        return generate(args, fixture_recipes(configs, project), runners, root=project)
+
+
+def test_multinode_node_count_reads_the_recipe_reservation(tmp_path, multinode_recipe):
+    entry = {"srt-recipe": multinode_recipe({"schema": 2, "roles": {"agg": {"nodes": 3}}})}
+    add_multinode_node_count(entry, root=tmp_path)
     assert entry["node-count"] == 3
 
 
-def test_disaggregated_multinode_node_count_rejects_num_nodes():
-    entry = {
-        "runner": "unknown",
-        "disagg": True,
-        "prefill": {},
-        "decode": {},
-    }
-
-    with pytest.raises(ValueError, match="num-nodes.*disaggregated"):
-        add_multinode_node_count(entry, {}, num_nodes=3, root=None)
-
-
-def test_disaggregated_multinode_node_count_requires_hardware_inventory():
-    entry = {
-        "runner": "cluster:unknown",
-        "disagg": True,
-        "prefill": {"num-worker": 1, "tp": 8},
-        "decode": {"num-worker": 1, "tp": 8},
-    }
-
-    with pytest.raises(ValueError, match="Cannot resolve gpus-per-node"):
-        add_multinode_node_count(entry, {}, num_nodes=None, root=None)
+@pytest.mark.parametrize("root, recipe", [(None, "recipe.yaml"), (Path(), None)])
+def test_multinode_node_count_requires_a_recipe_and_project_root(root, recipe):
+    with pytest.raises(ValueError, match="requires an SRT recipe"):
+        add_multinode_node_count({"srt-recipe": recipe}, root)
 
 
 def test_aggregated_worker_expands_to_legacy_matrix_pair():
     benchmark = {
         "worker": {
             "num-worker": 2,
-            "tp": 8,
+            "gpus-per-worker": 16, "tp": 8,
             "pp": 2,
             "ep": 1,
             "dp-attn": False,
@@ -82,7 +94,7 @@ def test_aggregated_worker_expands_to_legacy_matrix_pair():
 
     assert prefill == {
         "num-worker": 2,
-        "tp": 8,
+        "gpus-per-worker": 16, "tp": 8,
         "pp": 2,
         "dcp-size": 1,
         "pcp-size": 1,
@@ -92,7 +104,7 @@ def test_aggregated_worker_expands_to_legacy_matrix_pair():
     }
     assert decode == {
         "num-worker": 0,
-        "tp": 8,
+        "gpus-per-worker": 16, "tp": 8,
         "pp": 2,
         "dcp-size": 1,
         "pcp-size": 1,
@@ -115,21 +127,24 @@ def multinode_recipe(tmp_path):
 
 
 @pytest.mark.parametrize("roles, expected", [
-    ({"agg": {"nodes": 3, "workers": 6}}, 3),
+    ({"agg": {"nodes": 3}}, 3),
     ({"prefill": {"nodes": 2}, "decode": {"nodes": 4}}, 6),
     ({"prefill": {"nodes": 2}, "decode": {"nodes": "colocate"}}, 2),
-    ({"prefill": {"nodes": 2}, "decode": {"workers": 1}}, None),
-    ({"prefill": {"nodes": 2}, "decode": {"nodes": None}}, None),
-    ({"prefill": {"nodes": 2}, "decode": None}, None),
 ])
-def test_multinode_node_count_reads_schema_two_roles(tmp_path, multinode_recipe, roles, expected):
-    import infx.matrix.generate as generate
-    srt_recipe = multinode_recipe({"schema": 2, "roles": roles})
-    if expected is None:
-        with pytest.raises(ValueError, match="role 'decode' must specify nodes"):
-            generate.recipe_node_count(tmp_path, srt_recipe)
-    else:
-        assert generate.recipe_node_count(tmp_path, srt_recipe) == expected
+def test_recipe_node_count_reads_aggregate_disaggregate_and_colocated_nodes(
+    tmp_path, multinode_recipe, roles, expected
+):
+    reference = multinode_recipe({"schema": 2, "roles": roles})
+    assert recipe_node_count(tmp_path, reference) == expected
+
+
+@pytest.mark.parametrize("roles", [None, {}, {"agg": None}, {"agg": {}},
+                                   {"agg": {"nodes": 0}}, {"agg": {"nodes": True}},
+                                   {"agg": {"nodes": "colocate"}}])
+def test_recipe_node_count_rejects_missing_or_invalid_reservations(tmp_path, multinode_recipe, roles):
+    reference = multinode_recipe({"schema": 2, "roles": roles})
+    with pytest.raises(ValueError, match="[Rr]ole"):
+        recipe_node_count(tmp_path, reference)
 
 
 @pytest.mark.parametrize("sections", [
@@ -140,37 +155,59 @@ def test_multinode_node_count_reads_schema_two_roles(tmp_path, multinode_recipe,
     {"services": [{"type": "etcd", "placement": None}, {"type": "nats"}]},
 ])
 def test_recipe_node_count_treats_null_sections_as_absent(tmp_path, multinode_recipe, sections):
-    import infx.matrix.generate as generate
     srt_recipe = multinode_recipe(
         {"schema": 2, "roles": {"prefill": {"nodes": 1}, "decode": {"nodes": 2}}, **sections}
     )
-    assert generate.recipe_node_count(tmp_path, srt_recipe) == 3
+    assert recipe_node_count(
+        tmp_path, srt_recipe
+    ) == 3
 
 
 def test_recipe_node_count_rejects_an_empty_recipe(tmp_path, multinode_recipe):
-    import infx.matrix.generate as generate
     srt_recipe = multinode_recipe(None)
     with pytest.raises(ValueError, match="must declare schema: 2: .*test.yaml"):
-        generate.recipe_node_count(tmp_path, srt_recipe)
+        recipe_node_count(tmp_path, srt_recipe)
 
 
 @pytest.mark.parametrize("selector, expected", [
-    ("base", 3),
-    ("override_wide", 5),
-    ("override_colocated", 2),
+    ("base", 2),
+    ("override_wide", 4),
+    ("override_colocated", 1),
     ("zip_override_sweep[0]", 2),
-    ("zip_override_sweep[1]", 3),
+    ("zip_override_sweep[1]", 4),
 ])
 def test_recipe_node_count_resolves_override_selectors(tmp_path, multinode_recipe, selector, expected):
-    srt_recipe = multinode_recipe({
+    reference = multinode_recipe({
         "schema": 2,
-        "base": {"roles": {"prefill": {"nodes": 1}, "decode": {"nodes": 2}}},
-        "override_wide": {"roles": {"decode": {"nodes": 4}}},
-        "override_colocated": {"roles": {"prefill": {"nodes": 2}, "decode": {"nodes": "colocate"}}},
-        "zip_override_sweep": {"roles": {"decode": {"nodes": [1, 2]}}},
+        "base": {"roles": {"prefill": {"nodes": 1}, "decode": {"nodes": 1}}},
+        "override_wide": {"roles": {"decode": {"nodes": 3}}},
+        "override_colocated": {"roles": {"decode": {"nodes": "colocate"}}},
+        "zip_override_sweep": {"roles": {"decode": {"nodes": [1, 3]}}},
     }, "variants.yaml")
-    import infx.matrix.generate as generate
-    assert generate.recipe_node_count(tmp_path, f"{srt_recipe}:{selector}") == expected
+    assert recipe_node_count(tmp_path, f"{reference}:{selector}") == expected
+
+
+def test_recipe_schema_can_be_declared_in_bundle_base(tmp_path, multinode_recipe):
+    reference = multinode_recipe({
+        "base": {"schema": 2, "roles": {"agg": {"nodes": 2}}},
+        "override_packed": {},
+    })
+    assert recipe_node_count(tmp_path, f"{reference}:override_packed") == 2
+
+
+@pytest.mark.parametrize("other_nodes", [2, 3])
+def test_unselected_recipe_variants_must_agree_on_node_count(tmp_path, multinode_recipe, other_nodes):
+    reference = multinode_recipe({
+        "schema": 2,
+        "base": {"roles": {"agg": {"nodes": 2}}},
+        "override_base": {},
+        "override_other": {"roles": {"agg": {"nodes": other_nodes}}},
+    })
+    if other_nodes != 2:
+        with pytest.raises(ValueError, match="variants require different node counts"):
+            recipe_node_count(tmp_path, reference)
+    else:
+        assert recipe_node_count(tmp_path, reference) == 2
 
 
 @pytest.mark.parametrize("auxiliary, expected", [
@@ -192,50 +229,25 @@ def test_recipe_node_count_resolves_override_selectors(tmp_path, multinode_recip
                     "enabled": False}]}, 3),
 ])
 def test_recipe_node_count_includes_auxiliary_nodes(tmp_path, multinode_recipe, auxiliary, expected):
-    import infx.matrix.generate as generate
-
     srt_recipe = multinode_recipe({
         "schema": 2,
         "base": {"roles": {"prefill": {"nodes": 1}, "decode": {"nodes": 2}}},
         "override_auxiliary": auxiliary,
     })
 
-    assert generate.recipe_node_count(tmp_path, f"{srt_recipe}:override_auxiliary") == expected
+    assert recipe_node_count(
+        tmp_path, f"{srt_recipe}:override_auxiliary",
+    ) == expected
 
 
-def test_multinode_node_count_uses_role_gpu_footprints(sample_runner_config):
-    prefill = {"num-worker": 3, "tp": 2, "pp": 1, "pcp-size": 1}
-    decode = {"num-worker": 2, "tp": 8, "pp": 1, "pcp-size": 1}
-
-    assert multinode_node_count(
-        prefill, decode, "cluster:b300-nv", sample_runner_config, None, None
-    ) == 3
-
-
-def test_multinode_node_count_honors_explicit_role_node_settings():
-    prefill = {
-        "num-worker": 1,
-        "tp": 8,
-        "additional-settings": ["PREFILL_NODES=2"],
-    }
-    decode = {
-        "num-worker": 1,
-        "tp": 8,
-        "additional-settings": ["DECODE_NODES=1"],
-    }
-
-    assert multinode_node_count(prefill, decode, "unknown", {}, None, None) == 3
-
-
-def test_multinode_node_count_resolves_heterogeneous_worker_hardware(
-    sample_runner_config,
-):
-    prefill = {"hardware": "gb200", "num-worker": 5, "tp": 4}
-    decode = {"hardware": "h100", "num-worker": 1, "tp": 8}
-
-    assert multinode_node_count(
-        prefill, decode, "gb200", sample_runner_config, None, None
-    ) == 6
+def test_scheduler_node_count_includes_auxiliary_nodes(tmp_path, multinode_recipe):
+    reference = multinode_recipe({
+        "schema": 2, "roles": {"agg": {"nodes": 2}},
+        "services": [{"type": "custom", "nodes": 1}],
+    })
+    entry = {"srt-recipe": reference}
+    add_multinode_node_count(entry, tmp_path)
+    assert entry["node-count"] == 3
 
 
 def cluster_record(gpus_per_node, **facts):
@@ -247,18 +259,6 @@ def cluster_record(gpus_per_node, **facts):
         "scheduler": "slurm",
         "slurm": {"partition": "batch", "exclusive": True},
     }
-
-
-@pytest.mark.parametrize(("roles", "expected_nodes"), [
-    ({"agg": {"nodes": 3}}, 3),
-    ({"prefill": {"nodes": 2}, "decode": {"nodes": 3}}, 5),
-])
-def test_multinode_node_count_prefers_recipe_roles(tmp_path, multinode_recipe, roles, expected_nodes):
-    srt_recipe = multinode_recipe({"schema": 2, "roles": roles})
-    prefill = {"num-worker": 1, "tp": 8, "additional-settings": ["PREFILL_NODES=7"]}
-    decode = {"num-worker": 1, "tp": 8, "additional-settings": ["DECODE_NODES=9"]}
-
-    assert multinode_node_count(prefill, decode, "unknown", {}, srt_recipe, tmp_path) == expected_nodes
 
 
 def test_multinode_rows_resolve_recipes_and_count_nodes_from_them(
@@ -275,7 +275,7 @@ def test_multinode_rows_resolve_recipes_and_count_nodes_from_them(
         "srt-recipe": "bundle.yaml:override_wide", "eval-srt-recipe": "bundle.yaml:base",
     })
 
-    [row] = generate_test_config_sweep(
+    [row] = generate_matrix(generate_test_config_sweep,
         argparse.Namespace(config_keys=[key]), sample_multinode_config, sample_runner_config,
         root=tmp_path,
     )
@@ -335,14 +335,14 @@ def sample_single_node_config():
                         "isl": 1024,
                         "osl": 1024,
                         "search-space": [
-                            {"tp": 8, "conc-start": 4, "conc-end": 64}
+                            {"gpus-per-worker": 8, "tp": 8, "conc-start": 4, "conc-end": 64}
                         ]
                     },
                     {
                         "isl": 8192,
                         "osl": 1024,
                         "search-space": [
-                            {"tp": 8, "conc-start": 4, "conc-end": 64}
+                            {"gpus-per-worker": 8, "tp": 8, "conc-start": 4, "conc-end": 64}
                         ]
                     }
                 ]
@@ -375,9 +375,8 @@ def sample_multinode_config():
                             {
                                 "conc-list": [2150],
                                 "prefill": {
-                                    "hardware": "gb200",
                                     "num-worker": 5,
-                                    "tp": 4,
+                                    "gpus-per-worker": 4, "tp": 4,
                                     "ep": 4,
                                     "dp-attn": True,
                                     "additional-settings": [
@@ -386,9 +385,8 @@ def sample_multinode_config():
                                     ],
                                 },
                                 "decode": {
-                                    "hardware": "h100",
                                     "num-worker": 1,
-                                    "tp": 8,
+                                    "gpus-per-worker": 8, "tp": 8,
                                     "ep": 8,
                                     "dp-attn": True,
                                     "additional-settings": [
@@ -485,7 +483,7 @@ class TestMarkEvalEntries:
         base = {
             "scenario-type": "agentic-coding",
             "model": "m", "runner": "b300", "framework": "vllm",
-            "precision": "fp4", "tp": 8, "spec-decoding": "none",
+            "precision": "fp4", "gpus-per-worker": 8, "tp": 8, "spec-decoding": "none",
             "dp-attn": False, "image": "img:a",
         }
         variants = [
@@ -528,10 +526,10 @@ class TestMarkEvalEntries:
             "scenario-type": "agentic-coding",
             "model": "m", "runner": "b300", "framework": "sglang-disagg",
             "precision": "fp4", "spec-decoding": "none", "disagg": True,
-            "prefill": {"num-worker": 1, "tp": 8, "ep": 1, "dp-attn": False},
-            "decode": {"num-worker": 1, "tp": 8, "ep": 1, "dp-attn": False},
+            "prefill": {"num-worker": 1, "gpus-per-worker": 8, "tp": 8, "ep": 1, "dp-attn": False},
+            "decode": {"num-worker": 1, "gpus-per-worker": 8, "tp": 8, "ep": 1, "dp-attn": False},
         }
-        low_topology = {**common, "prefill": {**common["prefill"], "tp": 4}}
+        low_topology = {**common, "prefill": {**common["prefill"], "gpus-per-worker": 4, "tp": 4}}
         low_deployment = {**common, "model": "latency-engine"}
         matrix_values = [
             {**common, "conc": [8], "exp-name": "p1x8_d1x8_conc8"},
@@ -556,12 +554,12 @@ class TestMarkEvalEntries:
             "precision": "fp4", "spec-decoding": "none", "disagg": True,
         }
         topology_a = {
-            "prefill": {"num-worker": 1, "tp": 8, "ep": 1, "dp-attn": False},
-            "decode": {"num-worker": 1, "tp": 8, "ep": 1, "dp-attn": False},
+            "prefill": {"num-worker": 1, "gpus-per-worker": 8, "tp": 8, "ep": 1, "dp-attn": False},
+            "decode": {"num-worker": 1, "gpus-per-worker": 8, "tp": 8, "ep": 1, "dp-attn": False},
         }
         topology_b = {
-            "prefill": {"num-worker": 1, "tp": 8, "ep": 8, "dp-attn": True},
-            "decode": {"num-worker": 1, "tp": 8, "ep": 8, "dp-attn": True},
+            "prefill": {"num-worker": 1, "gpus-per-worker": 8, "tp": 8, "ep": 8, "dp-attn": True},
+            "decode": {"num-worker": 1, "gpus-per-worker": 8, "tp": 8, "ep": 8, "dp-attn": True},
         }
         matrix_values = [
             {**base, **topology_a, "conc": [16], "exp-name": "a_conc16"},
@@ -582,13 +580,13 @@ class TestMarkEvalEntries:
             {
                 "scenario-type": "agentic-coding",
                 "model": "m", "runner": "b300", "framework": "vllm",
-                "precision": "fp4", "tp": 8, "conc": 32,
+                "precision": "fp4", "gpus-per-worker": 8, "tp": 8, "conc": 32,
                 "spec-decoding": "none", "dp-attn": False, "image": "img",
             },
             {
                 "scenario-type": "agentic-coding",
                 "model": "m", "runner": "b300", "framework": "vllm",
-                "precision": "fp4", "tp": 8, "conc": 64,
+                "precision": "fp4", "gpus-per-worker": 8, "tp": 8, "conc": 64,
                 "spec-decoding": "none", "dp-attn": False, "image": "img",
             },
         ]
@@ -606,7 +604,7 @@ class TestMarkEvalEntries:
     def test_vendor_models_run_vendor_suite_everywhere_plus_gsm8k(self, all_evals, runner):
         shape = {
             "scenario-type": "agentic-coding", "runner": runner, "framework": "vllm",
-            "precision": "fp4", "tp": 8, "spec-decoding": "none", "dp-attn": False,
+            "precision": "fp4", "gpus-per-worker": 8, "tp": 8, "spec-decoding": "none", "dp-attn": False,
             "image": "img",
         }
         matrix_values = [
@@ -654,8 +652,8 @@ class TestMarkEvalEntries:
             "precision": "fp4",
             "spec-decoding": "none",
             "disagg": True,
-            "prefill": {"num-worker": 1, "tp": 8},
-            "decode": {"num-worker": 1, "tp": 8},
+            "prefill": {"num-worker": 1, "gpus-per-worker": 8, "tp": 8},
+            "decode": {"num-worker": 1, "gpus-per-worker": 8, "tp": 8},
         }
         matrix_values = [
             {**common, "conc": [2], "exp-name": "kimi-conc2"},
@@ -678,7 +676,7 @@ class TestMarkEvalEntries:
         common = {
             "scenario-type": "agentic-coding", "model-prefix": "minimaxm3",
             "model": "MiniMaxAI/MiniMax-M3", "runner": "cluster:b200-nscale",
-            "framework": "vllm", "precision": "fp4", "tp": 4, "ep": 1,
+            "framework": "vllm", "precision": "fp4", "gpus-per-worker": 4, "tp": 4, "ep": 1,
             "spec-decoding": "mtp", "dp-attn": False, "image": "img",
         }
         dram = {"kv-offloading": "dram", "kv-offload-backend": {"name": "vllm-simple"}}
@@ -714,7 +712,7 @@ class TestMarkEvalEntries:
             "osl": 1024,
             "spec-decoding": "none",
             "dp-attn": False,
-            "tp": 8,
+            "gpus-per-worker": 8, "tp": 8,
             "conc": MIN_EVAL_CONC,
         }]
 
@@ -736,7 +734,7 @@ class TestMarkEvalEntries:
                 "osl": 1024,
                 "spec-decoding": "none",
                 "dp-attn": False,
-                "tp": 8,
+                "gpus-per-worker": 8, "tp": 8,
                 "conc": 8,
             },
             {
@@ -748,7 +746,7 @@ class TestMarkEvalEntries:
                 "osl": 1024,
                 "spec-decoding": "none",
                 "dp-attn": False,
-                "tp": 8,
+                "gpus-per-worker": 8, "tp": 8,
                 "conc": MIN_EVAL_CONC,
             },
             {
@@ -760,7 +758,7 @@ class TestMarkEvalEntries:
                 "osl": 1024,
                 "spec-decoding": "none",
                 "dp-attn": False,
-                "tp": 8,
+                "gpus-per-worker": 8, "tp": 8,
                 "conc": 32,
             },
             {
@@ -772,7 +770,7 @@ class TestMarkEvalEntries:
                 "osl": 1024,
                 "spec-decoding": "none",
                 "dp-attn": False,
-                "tp": 8,
+                "gpus-per-worker": 8, "tp": 8,
                 "conc": 64,
             },
         ]
@@ -796,13 +794,13 @@ class TestMarkEvalEntries:
                 "spec-decoding": "none",
                 "prefill": {
                     "num-worker": 1,
-                    "tp": 8,
+                    "gpus-per-worker": 8, "tp": 8,
                     "ep": 1,
                     "dp-attn": False,
                 },
                 "decode": {
                     "num-worker": 1,
-                    "tp": 8,
+                    "gpus-per-worker": 8, "tp": 8,
                     "ep": 1,
                     "dp-attn": False,
                 },
@@ -827,13 +825,13 @@ class TestMarkEvalEntries:
                 "spec-decoding": "none",
                 "prefill": {
                     "num-worker": 1,
-                    "tp": 8,
+                    "gpus-per-worker": 8, "tp": 8,
                     "ep": 1,
                     "dp-attn": True,
                 },
                 "decode": {
                     "num-worker": 4,
-                    "tp": 8,
+                    "gpus-per-worker": 8, "tp": 8,
                     "ep": 1,
                     "dp-attn": False,
                 },
@@ -849,13 +847,13 @@ class TestMarkEvalEntries:
                 "spec-decoding": "none",
                 "prefill": {
                     "num-worker": 2,
-                    "tp": 4,
+                    "gpus-per-worker": 4, "tp": 4,
                     "ep": 1,
                     "dp-attn": True,
                 },
                 "decode": {
                     "num-worker": 2,
-                    "tp": 4,
+                    "gpus-per-worker": 4, "tp": 4,
                     "ep": 1,
                     "dp-attn": False,
                 },
@@ -882,13 +880,13 @@ class TestMarkEvalEntries:
                 "spec-decoding": "none",
                 "prefill": {
                     "num-worker": prefill_workers,
-                    "tp": 4,
+                    "gpus-per-worker": 4, "tp": 4,
                     "ep": 1,
                     "dp-attn": False,
                 },
                 "decode": {
                     "num-worker": decode_workers,
-                    "tp": 8,
+                    "gpus-per-worker": 8, "tp": 8,
                     "ep": 1,
                     "dp-attn": False,
                 },
@@ -918,14 +916,14 @@ class TestMarkEvalEntries:
             "spec-decoding": "none",
             "prefill": {
                 "num-worker": 1,
-                "tp": 8,
+                "gpus-per-worker": 8, "tp": 8,
                 "ep": 1,
                 "dp-attn": False,
                 "additional-settings": ["PREFILL_NODES=1"],
             },
             "decode": {
                 "num-worker": 2,
-                "tp": 8,
+                "gpus-per-worker": 8, "tp": 8,
                 "ep": 1,
                 "dp-attn": False,
                 "additional-settings": ["DECODE_NODES=2"],
@@ -948,13 +946,13 @@ class TestMarkEvalEntries:
         """Should mark highest and median concurrency for 8k1k entries."""
         entries = [
             {'model': 'm', 'runner': 'r', 'framework': 'f', 'precision': 'fp8',
-             'isl': 8192, 'osl': 1024, 'tp': 2, 'conc': 32,
+             'isl': 8192, 'osl': 1024, "gpus-per-worker": 2, 'tp': 2, 'conc': 32,
              'spec-decoding': False, 'dp-attn': False, 'run-eval': False},
             {'model': 'm', 'runner': 'r', 'framework': 'f', 'precision': 'fp8',
-             'isl': 8192, 'osl': 1024, 'tp': 2, 'conc': 128,
+             'isl': 8192, 'osl': 1024, "gpus-per-worker": 2, 'tp': 2, 'conc': 128,
              'spec-decoding': False, 'dp-attn': False, 'run-eval': False},
             {'model': 'm', 'runner': 'r', 'framework': 'f', 'precision': 'fp8',
-             'isl': 8192, 'osl': 1024, 'tp': 2, 'conc': 512,
+             'isl': 8192, 'osl': 1024, "gpus-per-worker": 2, 'tp': 2, 'conc': 512,
              'spec-decoding': False, 'dp-attn': False, 'run-eval': False},
         ]
         result = mark_eval_entries(entries)
@@ -965,7 +963,7 @@ class TestMarkEvalEntries:
     def test_non_8k1k_never_marked(self):
         entries = [
             {'model': 'm', 'runner': 'r', 'framework': 'f', 'precision': 'fp8',
-             'isl': 1024, 'osl': 1024, 'tp': 2, 'conc': 512,
+             'isl': 1024, 'osl': 1024, "gpus-per-worker": 2, 'tp': 2, 'conc': 512,
              'spec-decoding': False, 'dp-attn': False, 'run-eval': False},
         ]
         result = mark_eval_entries(entries)
@@ -978,12 +976,12 @@ class TestMarkAllEvalEntries:
         entries = [
             {
                 'model': 'm', 'runner': 'r', 'framework': 'f', 'precision': 'fp8',
-                'isl': 1024, 'osl': 1024, 'tp': 2, 'conc': 1,
+                'isl': 1024, 'osl': 1024, "gpus-per-worker": 2, 'tp': 2, 'conc': 1,
                 'spec-decoding': 'none', 'dp-attn': False, 'run-eval': False,
             },
             {
                 'model': 'm', 'runner': 'r', 'framework': 'f', 'precision': 'fp8',
-                'isl': 8192, 'osl': 1024, 'tp': 2, 'conc': 8,
+                'isl': 8192, 'osl': 1024, "gpus-per-worker": 2, 'tp': 2, 'conc': 8,
                 'spec-decoding': 'none', 'dp-attn': False, 'run-eval': False,
             },
         ]
@@ -1028,7 +1026,7 @@ class TestMarkAllEvalEntries:
         common = {
             'model': 'm', 'model-prefix': 'm', 'runner': 'r', 'framework': 'f',
             'precision': 'fp8', 'isl': 8192, 'osl': 1024, 'spec-decoding': 'none',
-            'prefill': {'tp': 8, 'dp-attn': False}, 'decode': {'tp': 8, 'dp-attn': False},
+            'prefill': {"gpus-per-worker": 8, 'tp': 8, 'dp-attn': False}, 'decode': {"gpus-per-worker": 8, 'tp': 8, 'dp-attn': False},
             'run-eval': False,
         }
         entries = [
@@ -1149,8 +1147,8 @@ class TestMarkAllEvalEntries:
             'scenario-type': 'agentic-coding',
             'model': 'm', 'runner': 'r', 'framework': 'sglang-disagg',
             'precision': 'fp4', 'spec-decoding': 'none', 'disagg': True,
-            'prefill': {'num-worker': 1, 'tp': 8, 'ep': 1, 'dp-attn': False},
-            'decode': {'num-worker': 1, 'tp': 8, 'ep': 1, 'dp-attn': False},
+            'prefill': {'num-worker': 1, "gpus-per-worker": 8, 'tp': 8, 'ep': 1, 'dp-attn': False},
+            'decode': {'num-worker': 1, "gpus-per-worker": 8, 'tp': 8, 'ep': 1, 'dp-attn': False},
         }
         entries = [
             {**common, 'conc': [2], 'exp-name': 'p1x8_d1x8_conc2'},
@@ -1185,8 +1183,8 @@ class TestMarkAllEvalEntries:
             "precision": "fp4",
             "spec-decoding": "none",
             "disagg": True,
-            "prefill": {"num-worker": 1, "tp": 8},
-            "decode": {"num-worker": 1, "tp": 8},
+            "prefill": {"num-worker": 1, "gpus-per-worker": 8, "tp": 8},
+            "decode": {"num-worker": 1, "gpus-per-worker": 8, "tp": 8},
         }
         entries = [
             {**common, "conc": [2], "exp-name": "model-conc2"},
@@ -1211,7 +1209,7 @@ class TestGenerateFullSweepSingleNode:
 
     def test_sweep_expands_each_sequence_length_across_concurrencies(self, sample_single_node_config, sample_runner_config, full_sweep_args_single_node):
         """Each input sequence pair gets the complete requested concurrency range."""
-        result = generate_full_sweep(
+        result = generate_matrix(generate_full_sweep,
             full_sweep_args_single_node,
             sample_single_node_config,
             sample_runner_config
@@ -1229,7 +1227,7 @@ class TestGenerateFullSweepSingleNode:
         ]
 
     def test_matrix_entry_structure(self, sample_single_node_config, sample_runner_config, full_sweep_args_single_node):
-        result = generate_full_sweep(
+        result = generate_matrix(generate_full_sweep,
             full_sweep_args_single_node,
             sample_single_node_config,
             sample_runner_config
@@ -1249,7 +1247,7 @@ class TestGenerateFullSweepSingleNode:
         for seq_config in explicit_config["dsr1-fp8-mi300x-sglang"]["scenarios"]["fixed-seq-len"]:
             for search_entry in seq_config["search-space"]:
                 search_entry.update({"pp": 2, "dcp-size": 2, "pcp-size": 2})
-        explicit_result = generate_full_sweep(
+        explicit_result = generate_matrix(generate_full_sweep,
             full_sweep_args_single_node,
             explicit_config,
             sample_runner_config,
@@ -1266,7 +1264,7 @@ class TestGenerateFullSweepSingleNode:
         selected = {}
         for prefixes in (["dsr1"], ["dsr1flash"], ["dsr1", "dsr1flash"]):
             full_sweep_args_single_node.model_prefix = prefixes
-            result = generate_full_sweep(
+            result = generate_matrix(generate_full_sweep,
                 full_sweep_args_single_node,
                 sample_single_node_config,
                 sample_runner_config
@@ -1291,7 +1289,7 @@ class TestGenerateFullSweepSingleNode:
         selected = {}
         for value in ("fp8", "fp4") if field == "precision" else ("sglang", "vllm"):
             setattr(full_sweep_args_single_node, field, [value])
-            result = generate_full_sweep(
+            result = generate_matrix(generate_full_sweep,
                 full_sweep_args_single_node, sample_single_node_config, sample_runner_config,
             )
             selected[value] = {row["precision"] for row in result}
@@ -1312,13 +1310,13 @@ class TestGenerateFullSweepSingleNode:
     ):
         vars(full_sweep_args_single_node).update(filters)
         with pytest.raises(ValueError, match=f"^{message}$"):
-            generate_full_sweep(
+            generate_matrix(generate_full_sweep,
                 full_sweep_args_single_node, sample_single_node_config, sample_runner_config,
             )
 
     def test_filter_by_runner_type(self, sample_single_node_config, sample_runner_config, full_sweep_args_single_node):
         full_sweep_args_single_node.runner_type = ["mi300x"]
-        result = generate_full_sweep(
+        result = generate_matrix(generate_full_sweep,
             full_sweep_args_single_node,
             sample_single_node_config,
             sample_runner_config
@@ -1326,7 +1324,7 @@ class TestGenerateFullSweepSingleNode:
         assert len(result) > 0
 
         full_sweep_args_single_node.runner_type = ["h100"]
-        result = generate_full_sweep(
+        result = generate_matrix(generate_full_sweep,
             full_sweep_args_single_node,
             sample_single_node_config,
             sample_runner_config
@@ -1336,7 +1334,7 @@ class TestGenerateFullSweepSingleNode:
     def test_invalid_runner_type_raises_error(self, sample_single_node_config, sample_runner_config, full_sweep_args_single_node):
         full_sweep_args_single_node.runner_type = ["invalid_runner"]
         with pytest.raises(ValueError) as exc_info:
-            generate_full_sweep(
+            generate_matrix(generate_full_sweep,
                 full_sweep_args_single_node,
                 sample_single_node_config,
                 sample_runner_config
@@ -1345,7 +1343,7 @@ class TestGenerateFullSweepSingleNode:
 
     def test_filter_by_seq_lens(self, sample_single_node_config, sample_runner_config, full_sweep_args_single_node):
         full_sweep_args_single_node.seq_lens = ["1k1k"]
-        result = generate_full_sweep(
+        result = generate_matrix(generate_full_sweep,
             full_sweep_args_single_node,
             sample_single_node_config,
             sample_runner_config
@@ -1356,7 +1354,7 @@ class TestGenerateFullSweepSingleNode:
     def test_max_conc_filter(self, sample_single_node_config, sample_runner_config, full_sweep_args_single_node):
         full_sweep_args_single_node.max_conc = 16
         full_sweep_args_single_node.seq_lens = ["1k1k"]
-        result = generate_full_sweep(
+        result = generate_matrix(generate_full_sweep,
             full_sweep_args_single_node,
             sample_single_node_config,
             sample_runner_config
@@ -1367,7 +1365,7 @@ class TestGenerateFullSweepSingleNode:
     def test_max_conc_creates_config_when_below_min(self, sample_single_node_config, sample_runner_config, full_sweep_args_single_node):
         full_sweep_args_single_node.max_conc = 1
         full_sweep_args_single_node.seq_lens = ["1k1k"]
-        result = generate_full_sweep(
+        result = generate_matrix(generate_full_sweep,
             full_sweep_args_single_node,
             sample_single_node_config,
             sample_runner_config
@@ -1378,7 +1376,7 @@ class TestGenerateFullSweepSingleNode:
     def test_max_conc_zero_or_negative_skips(self, sample_single_node_config, sample_runner_config, full_sweep_args_single_node):
         for invalid_value in [0, -1, -100]:
             full_sweep_args_single_node.max_conc = invalid_value
-            result = generate_full_sweep(
+            result = generate_matrix(generate_full_sweep,
                 full_sweep_args_single_node,
                 sample_single_node_config,
                 sample_runner_config
@@ -1403,8 +1401,8 @@ class TestGenerateFullSweepSingleNode:
                             "isl": 1024,
                             "osl": 1024,
                             "search-space": [
-                                {"tp": 4, "conc-start": 4, "conc-end": 64},
-                                {"tp": 8, "conc-start": 4, "conc-end": 64},
+                                {"gpus-per-worker": 4, "tp": 4, "conc-start": 4, "conc-end": 64},
+                                {"gpus-per-worker": 8, "tp": 8, "conc-start": 4, "conc-end": 64},
                             ],
                         }
                     ]
@@ -1415,7 +1413,7 @@ class TestGenerateFullSweepSingleNode:
         full_sweep_args_single_node.max_tp = 4
         full_sweep_args_single_node.seq_lens = ["1k1k"]
 
-        result = generate_full_sweep(
+        result = generate_matrix(generate_full_sweep,
             full_sweep_args_single_node,
             config,
             sample_runner_config,
@@ -1428,7 +1426,7 @@ class TestGenerateFullSweepSingleNode:
         full_sweep_args_single_node.max_tp = 2
         full_sweep_args_single_node.seq_lens = ["1k1k"]
 
-        result = generate_full_sweep(
+        result = generate_matrix(generate_full_sweep,
             full_sweep_args_single_node,
             sample_single_node_config,
             sample_runner_config,
@@ -1439,7 +1437,7 @@ class TestGenerateFullSweepSingleNode:
     def test_max_tp_zero_or_negative_skips(self, sample_single_node_config, sample_runner_config, full_sweep_args_single_node):
         for invalid_value in [0, -1, -100]:
             full_sweep_args_single_node.max_tp = invalid_value
-            result = generate_full_sweep(
+            result = generate_matrix(generate_full_sweep,
                 full_sweep_args_single_node,
                 sample_single_node_config,
                 sample_runner_config
@@ -1449,7 +1447,7 @@ class TestGenerateFullSweepSingleNode:
     def test_step_size(self, sample_single_node_config, sample_runner_config, full_sweep_args_single_node):
         full_sweep_args_single_node.step_size = 4
         full_sweep_args_single_node.seq_lens = ["1k1k"]
-        result = generate_full_sweep(
+        result = generate_matrix(generate_full_sweep,
             full_sweep_args_single_node,
             sample_single_node_config,
             sample_runner_config
@@ -1466,7 +1464,7 @@ class TestGenerateFullSweepSingleNode:
         full_sweep_args_single_node.runner_node_filter = "amd"
         full_sweep_args_single_node.seq_lens = ["1k1k"]
         full_sweep_args_single_node.max_conc = 4
-        result = generate_full_sweep(
+        result = generate_matrix(generate_full_sweep,
             full_sweep_args_single_node,
             sample_single_node_config,
             sample_runner_config
@@ -1479,7 +1477,7 @@ class TestGenerateFullSweepSingleNode:
     def test_runner_node_filter_no_match(self, sample_single_node_config, sample_runner_config, full_sweep_args_single_node):
         full_sweep_args_single_node.runner_type = ["mi300x"]
         full_sweep_args_single_node.runner_node_filter = "nonexistent"
-        result = generate_full_sweep(
+        result = generate_matrix(generate_full_sweep,
             full_sweep_args_single_node,
             sample_single_node_config,
             sample_runner_config
@@ -1492,7 +1490,7 @@ class TestGenerateFullSweepMultiNode:
 
     def test_multinode_entry_structure(self, sample_multinode_config, sample_runner_config, full_sweep_args_multi_node):
         """Multinode entries should have prefill and decode configs."""
-        result = generate_full_sweep(
+        result = generate_matrix(generate_full_sweep,
             full_sweep_args_multi_node,
             sample_multinode_config,
             sample_runner_config
@@ -1502,8 +1500,6 @@ class TestGenerateFullSweepMultiNode:
         assert entry["prefill"]["num-worker"] == 5
         assert entry["decode"]["num-worker"] == 1
         assert entry["disagg"] is True
-        assert entry["prefill"]["hardware"] == "gb200"
-        assert entry["decode"]["hardware"] == "h100"
         assert (
             entry["prefill"]["pp"],
             entry["prefill"]["dcp-size"],
@@ -1521,7 +1517,7 @@ class TestGenerateFullSweepMultiNode:
         search_entry["prefill"].update({"pp": 2, "dcp-size": 2, "pcp-size": 2})
         search_entry["decode"].update({"pp": 2, "dcp-size": 4, "pcp-size": 1})
 
-        entry = generate_full_sweep(
+        entry = generate_matrix(generate_full_sweep,
             full_sweep_args_multi_node,
             explicit_config,
             sample_runner_config,
@@ -1561,13 +1557,13 @@ class TestGenerateFullSweepMultiNode:
                                     "conc-list": [100],
                                     "prefill": {
                                         "num-worker": 1,
-                                        "tp": 4,
+                                        "gpus-per-worker": 4, "tp": 4,
                                         "ep": 4,
                                         "dp-attn": False,
                                     },
                                     "decode": {
                                         "num-worker": 1,
-                                        "tp": 8,
+                                        "gpus-per-worker": 8, "tp": 8,
                                         "ep": 8,
                                         "dp-attn": False,
                                     },
@@ -1580,7 +1576,7 @@ class TestGenerateFullSweepMultiNode:
         }
         full_sweep_args_multi_node.runner_type = ["h200"]
         full_sweep_args_multi_node.runner_node_filter = "cw"
-        result = generate_full_sweep(
+        result = generate_matrix(generate_full_sweep,
             full_sweep_args_multi_node,
             config,
             sample_runner_config
@@ -1611,14 +1607,14 @@ class TestEdgeCases:
                             "isl": 1024,
                             "osl": 1024,
                             "search-space": [
-                                {"tp": 4, "ep": 4, "dp-attn": True, "conc-start": 4, "conc-end": 4}
+                                {"gpus-per-worker": 4, "tp": 4, "ep": 4, "dp-attn": True, "conc-start": 4, "conc-end": 4}
                             ]
                         }
                     ]
                 }
             }
         }
-        result = generate_full_sweep(
+        result = generate_matrix(generate_full_sweep,
             full_sweep_args_single_node,
             config,
             sample_runner_config
@@ -1644,14 +1640,14 @@ class TestEdgeCases:
                             "isl": 1024,
                             "osl": 1024,
                             "search-space": [
-                                {"tp": 8, "spec-decoding": "mtp", "conc-start": 4, "conc-end": 4}
+                                {"gpus-per-worker": 8, "tp": 8, "spec-decoding": "mtp", "conc-start": 4, "conc-end": 4}
                             ]
                         }
                     ]
                 }
             }
         }
-        result = generate_full_sweep(
+        result = generate_matrix(generate_full_sweep,
             full_sweep_args_single_node,
             config,
             sample_runner_config
@@ -1676,14 +1672,14 @@ class TestEdgeCases:
                             "isl": 1024,
                             "osl": 1024,
                             "search-space": [
-                                {"tp": 8, "conc-list": [4, 16, 64]}
+                                {"gpus-per-worker": 8, "tp": 8, "conc-list": [4, 16, 64]}
                             ]
                         }
                     ]
                 }
             }
         }
-        result = generate_full_sweep(
+        result = generate_matrix(generate_full_sweep,
             full_sweep_args_single_node,
             config,
             sample_runner_config
@@ -1711,7 +1707,7 @@ class TestEdgeCases:
                             "isl": 1024,
                             "osl": 1024,
                             "search-space": [
-                                {"tp": 8, "conc-list": [4, 16, 64]}
+                                {"gpus-per-worker": 8, "tp": 8, "conc-list": [4, 16, 64]}
                             ],
                         }
                     ]
@@ -1721,7 +1717,7 @@ class TestEdgeCases:
         full_sweep_args_single_node.min_conc = 8
         full_sweep_args_single_node.max_conc = 32
 
-        result = generate_full_sweep(
+        result = generate_matrix(generate_full_sweep,
             full_sweep_args_single_node,
             config,
             sample_runner_config,
@@ -1738,7 +1734,7 @@ class TestEdgeCases:
         full_sweep_args_single_node.step_size = 1
 
         with pytest.raises(ValueError, match="greater than 1"):
-            generate_full_sweep(
+            generate_matrix(generate_full_sweep,
                 full_sweep_args_single_node,
                 sample_single_node_config,
                 sample_runner_config,
@@ -1754,7 +1750,7 @@ class TestEdgeCases:
         full_sweep_args_single_node.max_conc = 8
 
         with pytest.raises(ValueError, match="less than or equal"):
-            generate_full_sweep(
+            generate_matrix(generate_full_sweep,
                 full_sweep_args_single_node,
                 sample_single_node_config,
                 sample_runner_config,
@@ -1777,14 +1773,14 @@ class TestEdgeCases:
                             "isl": 1024,
                             "osl": 1024,
                             "search-space": [
-                                {"tp": 8, "conc-start": 4, "conc-end": 4}
+                                {"gpus-per-worker": 8, "tp": 8, "conc-start": 4, "conc-end": 4}
                             ]
                         }
                     ]
                 }
             }
         }
-        result = generate_full_sweep(
+        result = generate_matrix(generate_full_sweep,
             full_sweep_args_single_node,
             config,
             sample_runner_config
@@ -1815,13 +1811,13 @@ class TestEdgeCases:
                                     "conc-end": 8,
                                     "prefill": {
                                         "num-worker": 1,
-                                        "tp": 4,
+                                        "gpus-per-worker": 4, "tp": 4,
                                         "ep": 4,
                                         "dp-attn": False,
                                     },
                                     "decode": {
                                         "num-worker": 1,
-                                        "tp": 8,
+                                        "gpus-per-worker": 8, "tp": 8,
                                         "ep": 8,
                                         "dp-attn": False,
                                     },
@@ -1832,7 +1828,7 @@ class TestEdgeCases:
                 }
             }
         }
-        result = generate_full_sweep(
+        result = generate_matrix(generate_full_sweep,
             full_sweep_args_multi_node,
             config,
             sample_runner_config
@@ -1857,7 +1853,7 @@ class TestEdgeCases:
                             "isl": 1024,
                             "osl": 1024,
                             "search-space": [
-                                {"tp": 8, "ep": 8, "conc-start": 4, "conc-end": 4}
+                                {"gpus-per-worker": 8, "tp": 8, "ep": 8, "conc-start": 4, "conc-end": 4}
                             ]
                         }
                     ]
@@ -1865,7 +1861,7 @@ class TestEdgeCases:
             }
         }
         full_sweep_args_single_node.max_ep = 2
-        result = generate_full_sweep(
+        result = generate_matrix(generate_full_sweep,
             full_sweep_args_single_node,
             config,
             sample_runner_config
@@ -1890,7 +1886,7 @@ class TestEdgeCases:
                             "isl": 1024,
                             "osl": 1024,
                             "search-space": [
-                                {"tp": 8, "ep": 8, "conc-start": 4, "conc-end": 4}
+                                {"gpus-per-worker": 8, "tp": 8, "ep": 8, "conc-start": 4, "conc-end": 4}
                             ]
                         }
                     ]
@@ -1899,7 +1895,7 @@ class TestEdgeCases:
         }
         for invalid_value in [0, -1, -100]:
             full_sweep_args_single_node.max_ep = invalid_value
-            result = generate_full_sweep(
+            result = generate_matrix(generate_full_sweep,
                 full_sweep_args_single_node,
                 config,
                 sample_runner_config
@@ -1929,13 +1925,13 @@ class TestEdgeCases:
                                     "conc-list": [100, 200, 400],
                                     "prefill": {
                                         "num-worker": 1,
-                                        "tp": 4,
+                                        "gpus-per-worker": 4, "tp": 4,
                                         "ep": 4,
                                         "dp-attn": False,
                                     },
                                     "decode": {
                                         "num-worker": 1,
-                                        "tp": 8,
+                                        "gpus-per-worker": 8, "tp": 8,
                                         "ep": 8,
                                         "dp-attn": False,
                                     },
@@ -1948,7 +1944,7 @@ class TestEdgeCases:
         }
         for invalid_value in [0, -1, -100]:
             full_sweep_args_multi_node.max_conc = invalid_value
-            result = generate_full_sweep(
+            result = generate_matrix(generate_full_sweep,
                 full_sweep_args_multi_node,
                 config,
                 sample_runner_config
@@ -1978,13 +1974,13 @@ class TestEdgeCases:
                                     "conc-list": [100, 200, 400],
                                     "prefill": {
                                         "num-worker": 1,
-                                        "tp": 4,
+                                        "gpus-per-worker": 4, "tp": 4,
                                         "ep": 4,
                                         "dp-attn": False,
                                     },
                                     "decode": {
                                         "num-worker": 1,
-                                        "tp": 8,
+                                        "gpus-per-worker": 8, "tp": 8,
                                         "ep": 8,
                                         "dp-attn": False,
                                     },
@@ -1996,7 +1992,7 @@ class TestEdgeCases:
             }
         }
         full_sweep_args_multi_node.max_conc = 1
-        result = generate_full_sweep(
+        result = generate_matrix(generate_full_sweep,
             full_sweep_args_multi_node,
             config,
             sample_runner_config
@@ -2022,8 +2018,8 @@ class TestEdgeCases:
                             "isl": 1024,
                             "osl": 1024,
                             "search-space": [
-                                {"tp": 8, "ep": 8, "conc-start": 100, "conc-end": 200},
-                                {"tp": 2, "ep": 8, "conc-start": 100, "conc-end": 200},
+                                {"gpus-per-worker": 8, "tp": 8, "ep": 8, "conc-start": 100, "conc-end": 200},
+                                {"gpus-per-worker": 2, "tp": 2, "ep": 8, "conc-start": 100, "conc-end": 200},
                             ]
                         }
                     ]
@@ -2034,7 +2030,7 @@ class TestEdgeCases:
         full_sweep_args_single_node.max_ep = 1
         full_sweep_args_single_node.max_conc = 1
 
-        result = generate_full_sweep(
+        result = generate_matrix(generate_full_sweep,
             full_sweep_args_single_node,
             config,
             sample_runner_config
@@ -2279,8 +2275,8 @@ class TestCommandLine:
 
     def test_trim_conc_updates_multinode_dispatch_concurrency(self):
         low_entry = {
-            'prefill': {'num-worker': 1, 'tp': 8},
-            'decode': {'num-worker': 0, 'tp': 8},
+            'prefill': {'num-worker': 1, "gpus-per-worker": 8, 'tp': 8},
+            'decode': {'num-worker': 0, "gpus-per-worker": 8, 'tp': 8},
             'conc': [4],
         }
         high_entry = {
@@ -2299,7 +2295,7 @@ class TestCommandLine:
 
     def test_trim_conc_merges_concurrencies_whose_recipe_variants_differ(self):
         # A single-node bundle selects one variant per CONC, so each point has its own fingerprint.
-        shape = {'tp': 8, 'model': 'm', 'srt-recipe': 'agentic.yaml'}
+        shape = {"gpus-per-worker": 8, 'tp': 8, 'model': 'm', 'srt-recipe': 'agentic.yaml'}
         rows = [
             {**shape, 'conc': 8, 'recipe-fingerprint': 'b' * 64},
             {**shape, 'conc': 2, 'recipe-fingerprint': 'a' * 64},
@@ -2308,7 +2304,7 @@ class TestCommandLine:
         assert trim_conc(rows) == [{**shape, 'conc': 2, 'recipe-fingerprint': 'a' * 64}]
 
     def test_trim_conc_never_merges_a_standalone_eval_into_another_suite(self):
-        shape = {'tp': 8, 'model': 'm'}
+        shape = {"gpus-per-worker": 8, 'tp': 8, 'model': 'm'}
         vendor = {**shape, 'conc': 16, 'run-eval': True,
                   'eval-framework': 'kimi-vendor', 'eval-suite': 'kimi_tool_call_schema_full'}
         vendor_low = {**vendor, 'conc': 1}
@@ -2329,13 +2325,13 @@ class TestCommandLine:
             'dp-attn': False, 'image': 'img', 'kv-offloading': 'none',
         }
         if multinode:
-            shape |= {'prefill': {'tp': 8}, 'decode': {'tp': 8}}
+            shape |= {'prefill': {"gpus-per-worker": 8, 'tp': 8}, 'decode': {"gpus-per-worker": 8, 'tp': 8}}
             rows = [{**shape, 'conc': [4, 8]}]
         else:
-            shape |= {'tp': 4}
+            shape |= {"gpus-per-worker": 4, 'tp': 4}
             rows = [{**shape, 'conc': 4}, {**shape, 'conc': 8}]
 
-        result = generate_sweep_configs.select_matrix_evals(rows, mode='all', trim=True)
+        result = select_matrix_evals(rows, mode='all', trim=True)
 
         expected_conc = [4] if multinode else 4
         assert sorted((row['eval-framework'], row['conc']) for row in result) == [
@@ -2347,15 +2343,15 @@ class TestCommandLine:
         shape = {
             'model': 'm', 'model-prefix': 'm', 'runner': 'r', 'framework': 'f',
             'precision': 'fp4', 'spec-decoding': 'none', 'disagg': True, 'isl': 8192,
-            'osl': 1024, 'prefill': {'tp': 8, 'num-worker': 1},
-            'decode': {'tp': 8, 'num-worker': 2},
+            'osl': 1024, 'prefill': {"gpus-per-worker": 8, 'tp': 8, 'num-worker': 1},
+            'decode': {"gpus-per-worker": 8, 'tp': 8, 'num-worker': 2},
         }
         rows = [
             {**shape, 'srt-recipe': 'narrow.yaml', 'conc': [2, 64]},
             {**shape, 'srt-recipe': 'wide.yaml', 'conc': [2, 128]},
         ]
 
-        result = generate_sweep_configs.select_matrix_evals(rows, mode='default', trim=True)
+        result = select_matrix_evals(rows, mode='default', trim=True)
 
         assert [
             (row['srt-recipe'], row['conc'], row['run-eval'], row.get('eval-conc'))
@@ -2367,8 +2363,8 @@ class TestCommandLine:
         shape = {
             'scenario-type': 'agentic-coding', 'model': 'm', 'model-prefix': 'm',
             'runner': 'r', 'framework': 'f', 'precision': 'fp4', 'spec-decoding': 'none',
-            'disagg': True, 'kv-offloading': 'none', 'prefill': {'tp': 8, 'num-worker': 1},
-            'decode': {'tp': 8, 'num-worker': 1},
+            'disagg': True, 'kv-offloading': 'none', 'prefill': {"gpus-per-worker": 8, 'tp': 8, 'num-worker': 1},
+            'decode': {"gpus-per-worker": 8, 'tp': 8, 'num-worker': 1},
         }
         rows = [
             {**shape, 'srt-recipe': 'dense.yaml', 'conc': [16]},
@@ -2376,7 +2372,7 @@ class TestCommandLine:
             {**shape, 'srt-recipe': 'sparse.yaml', 'conc': [16]},
         ]
 
-        result = generate_sweep_configs.select_matrix_evals(
+        result = select_matrix_evals(
             rows, mode='default', trim=True, root=tmp_path,
         )
 
@@ -2409,8 +2405,8 @@ class TestCommandLine:
         assert all(row['run-eval'] for row in evals)
 
     def test_multinode_smoke_preserves_representative_eval_concurrency(self):
-        from infx.matrix.generate import smoke_entries
-        entry = {'prefill': {'num-worker': 1, 'tp': 8}, 'decode': {'num-worker': 1, 'tp': 8},
+        from infx.matrix.evals import smoke_entries
+        entry = {'prefill': {'num-worker': 1, "gpus-per-worker": 8, 'tp': 8}, 'decode': {'num-worker': 1, "gpus-per-worker": 8, 'tp': 8},
                  'conc': [4, 32, 64], 'run-eval': True, 'eval-conc': 64}
         result = smoke_entries([entry])
         assert [(row['conc'], row.get('eval-only', False), row['run-eval']) for row in result] == [
@@ -2418,8 +2414,8 @@ class TestCommandLine:
         assert result[1]['eval-conc'] == 64
 
     def test_smoke_does_not_turn_a_standalone_eval_into_an_idle_row(self):
-        from infx.matrix.generate import smoke_entries
-        shape = {'tp': 4, 'model': 'm'}
+        from infx.matrix.evals import smoke_entries
+        shape = {"gpus-per-worker": 4, 'tp': 4, 'model': 'm'}
         vendor = {**shape, 'conc': 4, 'run-eval': True, 'eval-framework': 'minimax-vendor'}
         gsm8k = {**shape, 'conc': 8, 'run-eval': True, 'eval-only': True,
                  'eval-framework': 'lm-eval'}
@@ -2433,6 +2429,7 @@ class TestCommandLine:
     def test_all_evals_batches_each_multinode_concurrency(
         self,
         monkeypatch,
+        tmp_path,
         sample_multinode_config,
         sample_runner_config,
     ):
@@ -2440,7 +2437,9 @@ class TestCommandLine:
 
         from infx.matrix import generate as generate_sweep_configs
 
-        config = sample_multinode_config
+        (tmp_path / "configs").mkdir()
+        (tmp_path / "configs/master.yaml").write_text("{}\n")
+        config = fixture_recipes(sample_multinode_config, tmp_path)
         seq_entry = (
             config['dsr1-fp4-gb200-dynamo-trt']['scenarios']
             ['fixed-seq-len'][0]
@@ -2463,7 +2462,7 @@ class TestCommandLine:
         monkeypatch.setattr(sys, 'argv', [
             'generate_sweep_configs.py',
             'test-config',
-            '--config-files', 'dummy.yaml',
+            '--config-files', str(tmp_path / 'configs/master.yaml'),
             '--config-keys', 'dsr1-fp4-gb200-dynamo-trt',
             '--all-evals',
         ])
@@ -2521,7 +2520,7 @@ class TestGenerateTestConfigSweep:
             runner_node_filter=None,
         )
 
-        default_result = generate_test_config_sweep(
+        default_result = generate_matrix(generate_test_config_sweep,
             args, sample_single_node_config, sample_runner_config
         )
         assert [
@@ -2533,7 +2532,7 @@ class TestGenerateTestConfigSweep:
         explicit_config["dsr1-fp8-mi300x-sglang"]["scenarios"]["fixed-seq-len"][0]["search-space"][0].update(
             {"pp": 2, "dcp-size": 2, "pcp-size": 2}
         )
-        explicit_result = generate_test_config_sweep(
+        explicit_result = generate_matrix(generate_test_config_sweep,
             args, explicit_config, sample_runner_config
         )
         assert [
@@ -2557,7 +2556,7 @@ class TestGenerateTestConfigSweep:
         search_entry["prefill"].update({"pp": 2, "dcp-size": 2, "pcp-size": 2})
         search_entry["decode"].update({"pp": 2, "dcp-size": 4, "pcp-size": 1})
 
-        entry = generate_test_config_sweep(
+        entry = generate_matrix(generate_test_config_sweep,
             args, explicit_config, sample_runner_config
         )[0]
 
@@ -2581,7 +2580,7 @@ class TestGenerateTestConfigSweep:
             runner_node_filter="gb200-nv_0",
         )
 
-        result = generate_test_config_sweep(
+        result = generate_matrix(generate_test_config_sweep,
             args,
             sample_multinode_config,
             sample_runner_config,
@@ -2598,7 +2597,7 @@ class TestGenerateTestConfigSweep:
             runner_node_filter="gb300-nv_0",
         )
 
-        result = generate_test_config_sweep(
+        result = generate_matrix(generate_test_config_sweep,
             args,
             sample_multinode_config,
             sample_runner_config,
@@ -2613,7 +2612,7 @@ def agentic_mode(request):
 
 
 @pytest.fixture
-def generate_agentic_sweep(agentic_mode, full_sweep_args_single_node):
+def generate_agentic_sweep(agentic_mode, full_sweep_args_single_node, tmp_path):
     def generate(config, runner_data, **filters):
         args = copy.copy(full_sweep_args_single_node)
         vars(args).update(
@@ -2622,7 +2621,7 @@ def generate_agentic_sweep(agentic_mode, full_sweep_args_single_node):
         )
         vars(args).update(filters)
         generate = generate_full_sweep if agentic_mode == "full-sweep" else generate_test_config_sweep
-        return generate(args, config, runner_data)
+        return generate_matrix(generate, args, config, runner_data, root=tmp_path)
     return generate
 
 
@@ -2632,14 +2631,14 @@ def agentic_config(request, sample_single_node_config):
     entry = next(iter(config.values()))
     entry.update(runner="cluster:b300-nv", multinode=request.param != "single")
     if request.param == "single":
-        benchmark = {"tp": 4, "kv-offloading": "none"}
+        benchmark = {"gpus-per-worker": 4, "tp": 4, "kv-offloading": "none"}
     elif request.param == "aggregated":
-        benchmark = {"num-nodes": 2, "worker": {"num-worker": 2, "tp": 8, "ep": 1, "dp-attn": False}}
+        benchmark = {"worker": {"num-worker": 2, "gpus-per-worker": 8, "tp": 8, "ep": 1, "dp-attn": False}}
     else:
         entry.update(disagg=True, **{"kv-p2p-transfer": "nixl"})
         benchmark = {
-            "prefill": {"num-worker": 1, "tp": 8, "ep": 1, "dp-attn": False},
-            "decode": {"num-worker": 1, "tp": 8, "ep": 1, "dp-attn": False},
+            "prefill": {"num-worker": 1, "gpus-per-worker": 8, "tp": 8, "ep": 1, "dp-attn": False},
+            "decode": {"num-worker": 1, "gpus-per-worker": 8, "tp": 8, "ep": 1, "dp-attn": False},
         }
     entry["scenarios"] = {"agentic-coding": [{"search-space": [benchmark]}]}
     return config, benchmark
@@ -2647,9 +2646,8 @@ def agentic_config(request, sample_single_node_config):
 
 class TestAgenticGeneration:
     def test_required_power_reaches_benchmarks_but_not_evals(
-        self, agentic_config, sample_runner_config, generate_agentic_sweep,
+        self, agentic_config, sample_runner_config, generate_agentic_sweep, tmp_path,
     ):
-        from infx.matrix.generate import select_matrix_evals
         from infx.matrix.validation import AgenticCodingSearchSpaceEntry
 
         config, benchmark = agentic_config
@@ -2659,9 +2657,23 @@ class TestAgenticGeneration:
         AgenticCodingSearchSpaceEntry.model_validate(benchmark)
         after = generate_agentic_sweep(config, sample_runner_config)
         assert after == [{**row, "require-power": True} for row in before]
-        evals = select_matrix_evals(copy.deepcopy(after), mode="all")
+        evals = select_matrix_evals(copy.deepcopy(after), mode="all", root=tmp_path)
         assert evals
         assert all("require-power" not in row for row in evals)
+
+    def test_every_agentic_row_runs_its_search_space_spec_decoding(
+        self, agentic_config, sample_runner_config, generate_agentic_sweep,
+    ):
+        config, benchmark = agentic_config
+        specs = ["none", "mtp", "draft_model"]
+        entry = next(iter(config.values()))
+        entry["scenarios"]["agentic-coding"][0]["search-space"] = [
+            {**benchmark, "spec-decoding": spec, "conc-list": [4, 8]} for spec in specs
+        ]
+        rows = generate_agentic_sweep(config, sample_runner_config)
+        assert sorted(row["spec-decoding"] for row in rows) == sorted(specs * 2)
+        identities = {(row["spec-decoding"], json.dumps(row["conc"])) for row in rows}
+        assert len(identities) == len(rows)
 
     def test_point_order_and_input_preservation(
         self, agentic_config, sample_runner_config, generate_agentic_sweep,
@@ -2732,10 +2744,9 @@ class TestAgenticGeneration:
                 "scenarios": {
                     "agentic-coding": [
                         {
-                            "dram-utilization": 0.80,
                             "search-space": [
                                 {
-                                    "tp": 8,
+                                    "gpus-per-worker": 8, "tp": 8,
                                     "ep": 1,
                                     "kv-offloading": "dram",
                                     "kv-offload-backend": {"name": "hicache"},
@@ -2753,74 +2764,11 @@ class TestAgenticGeneration:
         assert len(result) == 1
         assert result[0]["runner"] == "b300-nv_1"
         assert result[0]["scenario-type"] == "agentic-coding"
-        assert result[0]["total-cpu-dram-gb"] == 2399
         assert result[0]["duration"] == 3600
 
-    def test_agentic_node_dram_uses_explicit_gpu_count(self, sample_runner_config, generate_agentic_sweep):
-        config = {
-            "dsv4-b300-agentic": {
-                "image": "vllm/vllm-openai:v0.23.0",
-                "model": "deepseek-ai/DeepSeek-V4-Pro",
-                "model-prefix": "dsv4",
-                "precision": "fp4",
-                "framework": "vllm",
-                "runner": "cluster:b300-nv",
-                "multinode": False,
-                "scenarios": {
-                    "agentic-coding": [{
-                        "dram-utilization": 0.80,
-                        "search-space": [
-                            {
-                                "tp": 4,
-                                "kv-offloading": "dram",
-                                "kv-offload-backend": {"name": "native"},
-                                "conc-list": [32],
-                            },
-                            {
-                                "tp": 4,
-                                "dcp-size": 2,
-                                "pcp-size": 1,
-                                "kv-offloading": "dram",
-                                "kv-offload-backend": {"name": "native"},
-                                "conc-list": [32],
-                            },
-                            {
-                                "tp": 4,
-                                "dcp-size": 1,
-                                "pcp-size": 2,
-                                "kv-offloading": "dram",
-                                "kv-offload-backend": {"name": "native"},
-                                "conc-list": [32],
-                            },
-                            {
-                                "tp": 4,
-                                "pp": 2,
-                                "kv-offloading": "dram",
-                                "kv-offload-backend": {"name": "native"},
-                                "conc-list": [32],
-                            },
-                        ],
-                    }],
-                },
-            },
-        }
-
-        result = generate_agentic_sweep(config, sample_runner_config)
-
-        budgets = {
-            (entry["pp"], entry["dcp-size"], entry["pcp-size"]): entry["total-cpu-dram-gb"]
-            for entry in result
-        }
-        assert budgets == {
-            (1, 1, 1): 1199,
-            (1, 2, 1): 1199,
-            (1, 1, 2): 2399,
-            (2, 1, 1): 2399,
-        }
-        assert all(entry["duration"] == 3600 for entry in result)
-
     @pytest.mark.parametrize("filters", [{}, {"min_conc": 999, "conc": [999]}])
-    def test_agentic_node_dram_rejects_tp_above_runner_gpus(self, sample_runner_config, generate_agentic_sweep, filters):
+    @pytest.mark.parametrize("offloading", ["none", "dram", "ssd"])
+    def test_agentic_rejects_gpu_request_above_runner_capacity(self, sample_runner_config, generate_agentic_sweep, filters, offloading):
         config = {
             "dsv4-b300-agentic": {
                 "image": "vllm/vllm-openai:v0.23.0",
@@ -2832,11 +2780,10 @@ class TestAgenticGeneration:
                 "multinode": False,
                 "scenarios": {
                     "agentic-coding": [{
-                        "dram-utilization": 0.80,
                         "search-space": [
                             {
-                                "tp": 4,
-                                "kv-offloading": "dram",
+                                "gpus-per-worker": 4, "tp": 1,
+                                "kv-offloading": offloading,
                                 "kv-offload-backend": {"name": "native"},
                                 "conc-list": [32],
                             },
@@ -2850,43 +2797,6 @@ class TestAgenticGeneration:
 
         with pytest.raises(ValueError, match="exceeds gpus-per-node"):
             generate_agentic_sweep(config, runner_config, **filters)
-
-    def test_cluster_records_supply_agentic_dram_budget(self, generate_agentic_sweep):
-        config = {
-            "dsv4-b300-agentic": {
-                "image": "vllm/vllm-openai:v0.23.0",
-                "model": "deepseek-ai/DeepSeek-V4-Pro",
-                "model-prefix": "dsv4",
-                "precision": "fp4",
-                "framework": "vllm",
-                "runner": "cluster:b300-nv",
-                "multinode": False,
-                "scenarios": {
-                    "agentic-coding": [{
-                        "dram-utilization": 0.80,
-                        "search-space": [
-                            {
-                                "tp": 4,
-                                "pp": pp,
-                                "kv-offloading": "dram",
-                                "kv-offload-backend": {"name": "native"},
-                                "conc-list": [32],
-                            }
-                            for pp in (1, 2)
-                        ],
-                    }],
-                },
-            },
-        }
-        cluster = cluster_record(8, **{"available-cpu-dram-mib": 2964436})
-        runners = {"labels": {"cluster:b300-nv": ["b300-nv_0"]}, "clusters": {"b300-nv": cluster}}
-
-        result = generate_agentic_sweep(config, validate_runner_config(runners))
-
-        assert {entry["pp"]: entry["total-cpu-dram-gb"] for entry in result} == {1: 1199, 2: 2399}
-        del cluster["available-cpu-dram-mib"]
-        with pytest.raises(ValueError, match="requires 'available-cpu-dram-mib'"):
-            generate_agentic_sweep(config, validate_runner_config(runners))
 
     def test_multinode_agentic_isolates_each_concurrency_per_search_entry(
         self, sample_runner_config, generate_agentic_sweep
@@ -2909,8 +2819,8 @@ class TestAgenticGeneration:
                             "search-space": [
                                 {
                                     "conc-list": [16, 32, 64, 128, 256],
-                                    "prefill": {"hardware": "gb200", "num-worker": 2, "tp": 4, "pp": 2, "dcp-size": 2, "pcp-size": 2, "ep": 4, "dp-attn": False},
-                                    "decode": {"hardware": "h100", "num-worker": 1, "tp": 4, "pp": 2, "dcp-size": 2, "pcp-size": 1, "ep": 1, "dp-attn": False},
+                                    "prefill": {"num-worker": 2, "gpus-per-worker": 16, "tp": 4, "pp": 2, "dcp-size": 2, "pcp-size": 2, "ep": 4, "dp-attn": False},
+                                    "decode": {"num-worker": 1, "gpus-per-worker": 8, "tp": 4, "pp": 2, "dcp-size": 2, "pcp-size": 1, "ep": 1, "dp-attn": False},
                                 }
                             ],
                         }
@@ -2936,9 +2846,17 @@ class TestAgenticGeneration:
         assert result[0]["decode"]["pp"] == 2
         assert result[0]["decode"]["dcp-size"] == 2
         assert result[0]["decode"]["pcp-size"] == 1
-        assert {entry["node-count"] for entry in result} == {9}
 
-    def test_multinode_agentic_preserves_kv_offload_fields(self, sample_runner_config, generate_agentic_sweep):
+    @pytest.mark.parametrize(("tiers", "mode", "suffix"), [
+        ([], "none", ""),
+        ("dram", "dram", "_kvdram-hicache"),
+        (["dram", "nvme"], "dram-nvme", "_kvdram-nvme-hicache"),
+        (["nvme", "dram"], "dram-nvme", "_kvdram-nvme-hicache"),
+    ])  # fmt: skip
+    def test_multinode_agentic_emits_canonical_kv_offload_fields(
+        self, sample_runner_config, generate_agentic_sweep, tiers, mode, suffix
+    ):
+        backend = {"kv-offload-backend": {"name": "hicache"}} if suffix else {}
         config = {
             "dsv4-agentic-hicache": {
                 "image": "sglang-rocm",
@@ -2952,13 +2870,12 @@ class TestAgenticGeneration:
                 "kv-p2p-transfer": "mori",
                 "scenarios": {
                     "agentic-coding": [{
-                        "dram-utilization": 0.80,
                         "search-space": [{
                             "conc-list": [16],
-                            "kv-offloading": "dram",
-                            "kv-offload-backend": {"name": "hicache"},
-                            "prefill": {"num-worker": 1, "tp": 8, "ep": 1, "dp-attn": False},
-                            "decode": {"num-worker": 1, "tp": 8, "ep": 1, "dp-attn": False},
+                            "kv-offloading": tiers,
+                            **backend,
+                            "prefill": {"num-worker": 1, "gpus-per-worker": 8, "tp": 8, "ep": 1, "dp-attn": False},
+                            "decode": {"num-worker": 1, "gpus-per-worker": 8, "tp": 8, "ep": 1, "dp-attn": False},
                         }],
                     }],
                 },
@@ -2968,120 +2885,9 @@ class TestAgenticGeneration:
         result = generate_agentic_sweep(config, sample_runner_config)
 
         assert len(result) == 1
-        assert result[0]["kv-offloading"] == "dram"
-        assert result[0]["kv-offload-backend"] == {"name": "hicache"}
-        assert result[0]["exp-name"] == "dsv4_p1x8_d1x8_conc16_kvdram-hicache"
-        assert result[0]["total-cpu-dram-gb"] == 2399
-
-    def test_multinode_agentic_budgets_each_role_from_its_own_gpus(
-        self, sample_runner_config, generate_agentic_sweep
-    ):
-        config = {
-            "dsv4-agentic-hicache-asym": {
-                "image": "sglang-rocm",
-                "model": "deepseek-ai/DeepSeek-V4-Pro",
-                "model-prefix": "dsv4",
-                "precision": "fp4",
-                "framework": "sglang-disagg",
-                "runner": "cluster:mi355x-amds",
-                "multinode": True,
-                "disagg": True,
-                "kv-p2p-transfer": "mori",
-                "scenarios": {
-                    "agentic-coding": [{
-                        "dram-utilization": 0.80,
-                        "search-space": [{
-                            "conc-list": [16],
-                            "kv-offloading": "dram",
-                            "kv-offload-backend": {"name": "hicache"},
-                            "prefill": {"num-worker": 1, "tp": 8, "ep": 1, "dp-attn": False},
-                            "decode": {"num-worker": 1, "tp": 4, "ep": 1, "dp-attn": False},
-                        }],
-                    }],
-                },
-            },
-        }
-
-        result = generate_agentic_sweep(config, sample_runner_config)
-
-        assert len(result) == 1
-        assert result[0]["total-cpu-dram-gb"] == 2399
-        assert result[0]["decode-cpu-dram-gb"] == 1199
-
-    @pytest.mark.parametrize(("prefill_tp", "decode_tp", "role"), [(6, 8, "prefill"), (8, 6, "decode")])
-    def test_multinode_agentic_rejects_node_misaligned_worker(
-        self, sample_runner_config, generate_agentic_sweep, prefill_tp, decode_tp, role
-    ):
-        config = {
-            "dsv4-agentic-hicache-misaligned": {
-                "image": "sglang-rocm",
-                "model": "deepseek-ai/DeepSeek-V4-Pro",
-                "model-prefix": "dsv4",
-                "precision": "fp4",
-                "framework": "sglang-disagg",
-                "runner": "cluster:mi355x-amds",
-                "multinode": True,
-                "disagg": True,
-                "kv-p2p-transfer": "mori",
-                "scenarios": {
-                    "agentic-coding": [{
-                        "dram-utilization": 0.80,
-                        "search-space": [{
-                            "conc-list": [16],
-                            "kv-offloading": "dram",
-                            "kv-offload-backend": {"name": "hicache"},
-                            "prefill": {"num-worker": 1, "tp": prefill_tp, "ep": 1, "dp-attn": False},
-                            "decode": {"num-worker": 1, "tp": decode_tp, "ep": 1, "dp-attn": False},
-                        }],
-                    }],
-                },
-            },
-        }
-
-        with pytest.raises(ValueError, match=rf"^{role} tp\*pp\*pcp-size=6 does not divide"):
-            generate_agentic_sweep(config, sample_runner_config)
-
-    @pytest.mark.parametrize(
-        ("kv_offloading", "workers"),
-        [
-            ("none", {
-                "prefill": {"num-worker": 1, "tp": 8, "ep": 1, "dp-attn": False},
-                "decode": {"num-worker": 1, "tp": 8, "ep": 1, "dp-attn": False},
-            }),
-            ("dram", {"worker": {"num-worker": 1, "tp": 8, "ep": 1, "dp-attn": False}}),
-        ],
-    )
-    def test_multinode_agentic_omits_zero_decode_budget(
-        self, sample_runner_config, generate_agentic_sweep, kv_offloading, workers
-    ):
-        offload = {"kv-offloading": kv_offloading}
-        if kv_offloading == "dram":
-            offload["kv-offload-backend"] = {"name": "hicache"}
-        config = {
-            "dsv4-agentic-no-decode-budget": {
-                "image": "sglang-rocm",
-                "model": "deepseek-ai/DeepSeek-V4-Pro",
-                "model-prefix": "dsv4",
-                "precision": "fp4",
-                "framework": "sglang-disagg",
-                "runner": "cluster:mi355x-amds",
-                "multinode": True,
-                "disagg": "prefill" in workers,
-                **({"kv-p2p-transfer": "mori"} if "prefill" in workers else {}),
-                "scenarios": {
-                    "agentic-coding": [{
-                        "dram-utilization": 0.80,
-                        "search-space": [{"conc-list": [16], **offload, **workers}],
-                    }],
-                },
-            },
-        }
-
-        result = generate_agentic_sweep(config, sample_runner_config)
-
-        assert len(result) == 1
-        assert "decode-cpu-dram-gb" not in result[0]
-
+        assert result[0]["kv-offloading"] == mode
+        assert result[0].get("kv-offload-backend") == backend.get("kv-offload-backend")
+        assert result[0]["exp-name"] == f"dsv4_p1x8_d1x8_conc16{suffix}"
 
 
 class TestApplyNodeTypeDefaults:
@@ -3121,7 +2927,7 @@ class TestGenerateFullSweepMixed:
         before = copy.deepcopy(config)
         vars(full_sweep_args_both).update(min_conc=5, max_conc=7, seq_lens=["1k1k"])
 
-        rows = generate_full_sweep(full_sweep_args_both, config, sample_runner_config)
+        rows = generate_matrix(generate_full_sweep, full_sweep_args_both, config, sample_runner_config)
 
         assert [row["conc"] for row in rows] == expected
         assert config == before
@@ -3134,7 +2940,7 @@ class TestGenerateFullSweepMixed:
     ):
         sample_runner_config["labels"]["mi300x"] = node_names
         key, config = next(iter(sample_single_node_config.items()))
-        config["scenarios"]["fixed-seq-len"][0]["search-space"] = [{"tp": 8, "conc-list": [4]}]
+        config["scenarios"]["fixed-seq-len"][0]["search-space"] = [{"gpus-per-worker": 8, "tp": 8, "conc-list": [4]}]
         vars(full_sweep_args_both).update(
             config_keys=[key], runner_node_filter="mi300x", seq_lens=["1k1k"],
         )
@@ -3153,7 +2959,7 @@ class TestGenerateFullSweepMixed:
     ):
         config = next(iter(sample_single_node_config.values()))
         config["scenarios"]["agentic-coding"] = [{"search-space": [
-            {"tp": 4, "kv-offloading": "none", "conc-list": [16, 8]},
+            {"gpus-per-worker": 4, "tp": 4, "kv-offloading": "none", "conc-list": [16, 8]},
         ]}]
         excluded = copy.deepcopy(config)
         excluded["framework"] = "vllm"
@@ -3197,11 +3003,11 @@ class TestGenerateFullSweepMixed:
         benchmark.pop("conc-list")
         benchmark.update({"conc-start": 10, "conc-end": 3})
 
-        rows = generate_full_sweep(full_sweep_args_both, sample_multinode_config, sample_runner_config)
+        rows = generate_matrix(generate_full_sweep, full_sweep_args_both, sample_multinode_config, sample_runner_config)
 
         assert [row["conc"] for row in rows] == [[]]
         full_sweep_args_both.min_conc = 1
-        assert generate_full_sweep(full_sweep_args_both, sample_multinode_config, sample_runner_config) == []
+        assert generate_matrix(generate_full_sweep, full_sweep_args_both, sample_multinode_config, sample_runner_config) == []
 
     @pytest.mark.parametrize("command", ["full-sweep", "test-config"])
     def test_unmatched_runner_defers_scenario_access_only_for_selected_keys(
@@ -3212,13 +3018,13 @@ class TestGenerateFullSweepMixed:
         vars(full_sweep_args_both).update(config_keys=[key], runner_node_filter="missing")
 
         if command == "test-config":
-            assert generate_test_config_sweep(full_sweep_args_both, sample_single_node_config, sample_runner_config) == []
+            assert generate_matrix(generate_test_config_sweep, full_sweep_args_both, sample_single_node_config, sample_runner_config) == []
         else:
             with pytest.raises(KeyError, match="scenarios"):
-                generate_full_sweep(full_sweep_args_both, sample_single_node_config, sample_runner_config)
+                generate_matrix(generate_full_sweep, full_sweep_args_both, sample_single_node_config, sample_runner_config)
 
     def test_both_flags_generates_mixed(self, sample_mixed_config, sample_runner_config, full_sweep_args_both):
-        result = generate_full_sweep(
+        result = generate_matrix(generate_full_sweep,
             full_sweep_args_both,
             sample_mixed_config,
             sample_runner_config
@@ -3229,7 +3035,7 @@ class TestGenerateFullSweepMixed:
         assert has_multi, "Expected multinode entries in mixed output"
 
     def test_single_node_only_from_mixed(self, sample_mixed_config, sample_runner_config, full_sweep_args_single_node):
-        result = generate_full_sweep(
+        result = generate_matrix(generate_full_sweep,
             full_sweep_args_single_node,
             sample_mixed_config,
             sample_runner_config
@@ -3239,7 +3045,7 @@ class TestGenerateFullSweepMixed:
         assert all("tp" in entry for entry in result), "All entries should have tp field"
 
     def test_multi_node_only_from_mixed(self, sample_mixed_config, sample_runner_config, full_sweep_args_multi_node):
-        result = generate_full_sweep(
+        result = generate_matrix(generate_full_sweep,
             full_sweep_args_multi_node,
             sample_mixed_config,
             sample_runner_config
@@ -3266,7 +3072,7 @@ class TestGenerateFullSweepMixed:
                 "scenarios": {
                     "agentic-coding": [{
                         "search-space": [
-                            {"tp": 4, "pp": 2, "kv-offloading": "none", "conc-list": [16]},
+                            {"gpus-per-worker": 8, "tp": 4, "pp": 2, "kv-offloading": "none", "conc-list": [16]},
                         ],
                     }],
                 },
@@ -3286,8 +3092,8 @@ class TestGenerateFullSweepMixed:
                         "search-space": [
                             {
                                 "conc-list": [16],
-                                "prefill": {"hardware": "gb200", "num-worker": 2, "tp": 4, "pp": 2, "dcp-size": 2, "pcp-size": 2, "ep": 4, "dp-attn": False},
-                                "decode": {"hardware": "h100", "num-worker": 1, "tp": 4, "pp": 2, "dcp-size": 2, "pcp-size": 1, "ep": 1, "dp-attn": False},
+                                "prefill": {"num-worker": 2, "gpus-per-worker": 16, "tp": 4, "pp": 2, "dcp-size": 2, "pcp-size": 2, "ep": 4, "dp-attn": False},
+                                "decode": {"num-worker": 1, "gpus-per-worker": 8, "tp": 4, "pp": 2, "dcp-size": 2, "pcp-size": 1, "ep": 1, "dp-attn": False},
                             },
                         ],
                     }],
@@ -3295,12 +3101,12 @@ class TestGenerateFullSweepMixed:
             },
         }
 
-        single_result = generate_full_sweep(
+        single_result = generate_matrix(generate_full_sweep,
             full_sweep_args_single_node,
             config,
             sample_runner_config,
         )
-        multi_result = generate_full_sweep(
+        multi_result = generate_matrix(generate_full_sweep,
             full_sweep_args_multi_node,
             config,
             sample_runner_config,
@@ -3422,23 +3228,26 @@ class TestExpandConfigKeys:
             "gptoss-fp8-b200-sglang",
         ]
 
+    def test_a_key_that_exists_as_written_selects_only_itself(self):
+        assert expand_config_keys(["a?b"], ["a?b", "axb"]) == ["a?b"]
+
 
 def test_require_power_is_scoped_to_one_multinode_fixed_sequence(
-    sample_multinode_config, sample_runner_config
+    sample_multinode_config, sample_runner_config, tmp_path
 ):
-    from infx.matrix.generate import expand_full_sweep, select_matrix_evals
+    from infx.matrix.generate import expand_full_sweep
     from infx.matrix.validation import MultiNodeSeqLenConfig
 
-    config = sample_multinode_config
+    config = fixture_recipes(sample_multinode_config, tmp_path)
     entry = next(iter(config.values()))
     sequences = entry["scenarios"]["fixed-seq-len"]
     sequences.append(copy.deepcopy(sequences[0]))
     sequences[-1]["isl"] = 8192
-    before = expand_full_sweep(config, sample_runner_config)
+    before = expand_full_sweep(config, sample_runner_config, root=tmp_path)
     assert all("require-power" not in row for row in before)
     sequences[-1]["require-power"] = True
     MultiNodeSeqLenConfig.model_validate(sequences[-1])
-    after = expand_full_sweep(config, sample_runner_config)
+    after = expand_full_sweep(config, sample_runner_config, root=tmp_path)
     assert len(before) == len(after)
     for original, row in zip(before, after):
         assert row == ({**original, "require-power": True} if original["isl"] == 8192 else original)
@@ -3447,22 +3256,22 @@ def test_require_power_is_scoped_to_one_multinode_fixed_sequence(
     assert all("require-power" not in row for row in evals)
     sequences[0]["require-power"] = True
     with pytest.raises(ValueError, match="only fixed-sequence 8192/1024"):
-        expand_full_sweep(config, sample_runner_config)
+        expand_full_sweep(config, sample_runner_config, root=tmp_path)
 
 
 def test_cpu_power_reaches_the_planner_row_beside_power(
-    sample_multinode_config, sample_runner_config
+    sample_multinode_config, sample_runner_config, tmp_path
 ):
     from infx.matrix.generate import expand_full_sweep
 
-    config = sample_multinode_config
+    config = fixture_recipes(sample_multinode_config, tmp_path)
     point = next(iter(config.values()))["scenarios"]["fixed-seq-len"][0]["search-space"][0]
     point["power"] = True
-    rows = expand_full_sweep(config, sample_runner_config)
+    rows = expand_full_sweep(config, sample_runner_config, root=tmp_path)
     assert rows
     assert all(row["power"] is True and "cpu-power" not in row for row in rows)
     point["cpu-power"] = True
-    rows = expand_full_sweep(config, sample_runner_config)
+    rows = expand_full_sweep(config, sample_runner_config, root=tmp_path)
     assert all(row["cpu-power"] is True for row in rows)
 
 
@@ -3489,3 +3298,304 @@ def test_single_node_fixed_sequence_rejects_require_power(sample_single_node_con
     entry["scenarios"]["fixed-seq-len"][-1]["require-power"] = True
     with pytest.raises(ValueError, match="require-power"):
         validate_master_config(sample_single_node_config, Path())
+
+
+@pytest.mark.parametrize("gpus", [3, 4, 8, 9])
+def test_single_node_fixed_sequence_validates_explicit_allocation(
+    sample_single_node_config, sample_runner_config, gpus
+):
+    from infx.matrix.generate import expand_full_sweep
+
+    config = next(iter(sample_single_node_config.values()))
+    for sequence in config["scenarios"]["fixed-seq-len"]:
+        sequence["search-space"] = [{
+            "gpus-per-worker": gpus, "tp": 1, "pp": 2, "pcp-size": 1,
+            "conc-start": 1, "conc-end": 1,
+        }]
+    if gpus > 8:
+        with pytest.raises(ValueError, match="gpus-per-worker=9 exceeds gpus-per-node=8"):
+            expand_full_sweep(sample_single_node_config, sample_runner_config)
+    else:
+        rows = expand_full_sweep(sample_single_node_config, sample_runner_config)
+        assert rows
+        assert all(row["gpus-per-worker"] == gpus for row in rows)
+
+
+PREFIX_CHAIN = ["ds", "dsr1", "dsr1flash", "dsv4", "dsv41flash"]
+
+
+@settings(suppress_health_check=[HealthCheck.function_scoped_fixture], max_examples=40)
+@given(
+    present=st.sets(st.sampled_from(PREFIX_CHAIN), min_size=1),
+    data=st.data(),
+)
+def test_model_prefix_filter_selects_exactly_the_requested_prefixes(
+    sample_single_node_config, sample_runner_config, full_sweep_args_single_node, present, data,
+):
+    entry = sample_single_node_config["dsr1-fp8-mi300x-sglang"]
+    configs = {f"{prefix}-fp8-mi300x-sglang": {**entry, "model-prefix": prefix} for prefix in present}
+    requested = data.draw(st.lists(st.sampled_from(sorted(present)), min_size=1, unique=True))
+    args = copy.copy(full_sweep_args_single_node)
+    args.model_prefix = requested
+    result = generate_matrix(generate_full_sweep, args, configs, sample_runner_config)
+    assert {row["model-prefix"] for row in result} == set(requested)
+
+
+@st.composite
+def bundle_rows(draw):
+    rows = []
+    for index in range(draw(st.integers(1, 8))):
+        row = {
+            "gpus-per-worker": 8, "tp": draw(st.sampled_from([1, 2, 4, 8])), "model": "m",
+            "srt-recipe": "agentic.yaml", "conc": draw(st.sampled_from([1, 2, 4, 8, 16])),
+            "recipe-fingerprint": f"{index:064x}", "run-eval": draw(st.booleans()),
+        }
+        if draw(st.booleans()):
+            framework = draw(st.sampled_from(["lm-eval", "kimi-vendor"]))
+            row |= {"run-eval": True, "eval-only": True, "eval-framework": framework,
+                    "eval-suite": "" if framework == "lm-eval" else "kimi_full"}
+        rows.append(row)
+    return rows
+
+
+@given(bundle_rows())
+def test_trimming_keeps_one_lowest_conc_row_per_deployment_and_every_standalone_eval(rows):
+    def group(row):
+        if row.get("eval-only"):
+            return row["tp"], row["eval-framework"], row["eval-suite"]
+        return row["tp"], None, None
+
+    groups = {}
+    for row in rows:
+        groups.setdefault(group(row), []).append(row)
+    result = trim_conc(rows)
+    assert sorted(map(group, result), key=str) == sorted(groups, key=str)
+    for row in result:
+        members = groups[group(row)]
+        assert row["conc"] == min(member["conc"] for member in members)
+        assert row["run-eval"] == any(member["run-eval"] for member in members)
+
+
+@given(bundle_rows())
+def test_smoke_rows_are_throughput_without_evals_or_evals_without_idle_rows(rows):
+    from infx.matrix.evals import smoke_entries
+
+    result = smoke_entries(rows)
+    benchmarks = [row for row in result if not row.get("eval-only")]
+    evals = [row for row in result if row.get("eval-only")]
+    assert not any(row["run-eval"] for row in benchmarks)
+    assert all(row["run-eval"] for row in evals)
+    assert {row["tp"] for row in benchmarks} == {
+        row["tp"] for row in rows if not row.get("eval-only")
+    }
+    assert {(row["tp"], row.get("eval-framework")) for row in evals} == {
+        (row["tp"], row.get("eval-framework")) for row in rows if row["run-eval"]
+    }
+
+
+def test_a_concurrency_range_multiplies_by_the_step_and_ends_exactly_at_the_end():
+    from infx.matrix.generate import _concurrency_range
+
+    for start, end, step in itertools.product(range(1, 65), range(1, 65), range(2, 6)):
+        values = _concurrency_range(start, end, step)
+        if start > end:
+            assert values == []
+            continue
+        assert values[0] == start and values[-1] == end, (start, end, step)
+        assert all(b == a * step for a, b in zip(values, values[1:-1], strict=False)), values
+        assert all(a < b <= a * step for a, b in zip(values, values[1:], strict=False)), values
+
+
+def matrix_row_grid():
+    for tp, conc, multinode, run_eval, offload in itertools.product(
+        (1, 2), (4, 16), (False, True), (False, True), ("none", "cpu")
+    ):
+        row = {"model": "m", "model-prefix": "p", "runner": "r", "framework": "f",
+               "precision": "fp8", "isl": 8192, "osl": 1024, "exp-name": f"e{conc}",
+               "kv-offloading": offload}
+        if multinode:
+            worker = {"tp": tp, "ep": 1, "dp-attn": False, "num-worker": 1}
+            row |= {"prefill": worker, "decode": worker, "conc": [conc, conc * 2], "eval-conc": conc}
+        else:
+            row |= {"tp": tp, "ep": 1, "dp-attn": False, "conc": conc}
+        if run_eval:
+            row |= {"run-eval": True, "eval-framework": "lm-eval", "eval-suite": ""}
+        yield row
+
+
+def test_trimming_and_eval_deduplication_are_idempotent_on_every_pair_of_rows():
+    from infx.matrix.evals import _eval_concs, app_eval_identity, drop_app_colliding_evals
+
+    grid = list(matrix_row_grid())
+    for pair in itertools.chain(((row,) for row in grid), itertools.combinations(grid, 2)):
+        trimmed = trim_conc(copy.deepcopy(list(pair)))
+        assert trim_conc(copy.deepcopy(trimmed)) == trimmed, pair
+        assert any(row.get("run-eval") for row in trimmed) == any(row.get("run-eval") for row in pair)
+        deduplicated = drop_app_colliding_evals(copy.deepcopy(list(pair)))
+        claims = [app_eval_identity(row, conc) for row in deduplicated if row.get("run-eval")
+                  for conc in _eval_concs(row)]
+        assert len(claims) == len(set(claims)), pair
+        assert drop_app_colliding_evals(copy.deepcopy(deduplicated)) == deduplicated, pair
+        assert {app_eval_identity(row, conc) for row in pair if row.get("run-eval")
+                for conc in _eval_concs(row)} == set(claims), pair
+
+
+SCALARS = st.none() | st.integers(-3, 3) | st.text("ab", max_size=2)
+# Backend metadata as recipes write it: objects of scalars, non-empty scalar lists and objects.
+NESTED_METADATA = SCALARS | st.recursive(
+    st.dictionaries(st.text("ab", max_size=2), SCALARS | st.lists(SCALARS, min_size=1, max_size=3),
+                    max_size=3),
+    lambda inner: st.dictionaries(st.text("ab", max_size=2), inner, max_size=3),
+    max_leaves=6,
+)
+
+
+@given(st.lists(st.tuples(NESTED_METADATA, st.integers(1, 64)), min_size=1, max_size=8))
+def test_trimming_groups_rows_by_nested_metadata_whatever_its_key_order(rows):
+    def reordered(value):
+        if isinstance(value, dict):
+            return {key: reordered(value[key]) for key in reversed(list(value))}
+        if isinstance(value, list):
+            return [reordered(item) for item in value]
+        return value
+
+    entries = [
+        {"model": "m", "tp": 8, "conc": conc,
+         "kv-offload-backend": reordered(metadata) if index % 2 else metadata}
+        for index, (metadata, conc) in enumerate(rows)
+    ]
+    lowest = {}
+    for metadata, conc in rows:
+        key = json.dumps(metadata, sort_keys=True)
+        lowest[key] = min(conc, lowest.get(key, conc))
+    result = trim_conc(entries)
+    assert {
+        json.dumps(row["kv-offload-backend"], sort_keys=True): row["conc"] for row in result
+    } == lowest
+    assert len(result) == len(lowest)
+
+
+@settings(suppress_health_check=[HealthCheck.function_scoped_fixture], max_examples=40)
+@given(
+    space=st.lists(
+        st.tuples(st.sampled_from([1, 2, 4, 8]), st.integers(0, 3), st.integers(0, 3)),
+        min_size=1, max_size=4, unique_by=lambda entry: entry[0],
+    ),
+    max_tp=st.sampled_from([-1, 0, 1, 2, 3, 4, 8, 16]),
+)
+def test_max_tp_keeps_exactly_the_rows_within_it_without_clamping_larger_ones(
+    sample_runner_config, full_sweep_args_single_node, space, max_tp,
+):
+    config = {"max-tp-case": {
+        "image": "image", "model": "model", "model-prefix": "test", "precision": "fp8",
+        "framework": "sglang", "runner": "mi300x", "multinode": False,
+        "scenarios": {"fixed-seq-len": [{"isl": 1024, "osl": 1024, "search-space": [
+            {"gpus-per-worker": tp, "tp": tp, "conc-start": 4 << low,
+             "conc-end": 4 << (low + extra)}
+            for tp, low, extra in space
+        ]}]},
+    }}
+
+    def rows(limit):
+        args = copy.copy(full_sweep_args_single_node)
+        args.max_tp = limit
+        return generate_matrix(generate_full_sweep, args, config, sample_runner_config)
+
+    unbounded = rows(None)
+    assert rows(max_tp) == [row for row in unbounded if 0 < max_tp and row["tp"] <= max_tp]
+
+
+JSON_METADATA = st.recursive(
+    SCALARS,
+    lambda inner: st.lists(inner, max_size=3)
+    | st.dictionaries(st.text("ab", max_size=2), inner, max_size=3),
+    max_leaves=8,
+)
+
+
+@given(st.lists(st.tuples(JSON_METADATA, st.integers(1, 64)), min_size=1, max_size=8))
+@example([([], 1), ({}, 1)])
+def test_trimming_keeps_rows_whose_metadata_differ_only_in_container_type(rows):
+    entries = [
+        {"model": "m", "tp": 8, "conc": conc, "kv-offload-backend": metadata}
+        for metadata, conc in rows
+    ]
+    distinct = {json.dumps(metadata, sort_keys=True) for metadata, _ in rows}
+    assert len(trim_conc(entries)) == len(distinct)
+
+
+@settings(suppress_health_check=[HealthCheck.function_scoped_fixture], max_examples=40)
+@given(
+    space=st.lists(
+        st.tuples(st.sampled_from([4, 8]), st.sampled_from([1, 2, 4, 8])),
+        min_size=1, max_size=4, unique=True,
+    ),
+    max_ep=st.sampled_from([1, 2, 4, 8, None]),
+)
+@example(space=[(8, 8), (8, 4)], max_ep=4)
+def test_full_sweep_rows_are_unique_whatever_the_ep_limit(
+    sample_runner_config, full_sweep_args_single_node, space, max_ep,
+):
+    config = {"max-ep-case": {
+        "image": "image", "model": "model", "model-prefix": "test", "precision": "fp4",
+        "framework": "sglang", "runner": "b200", "multinode": False,
+        "scenarios": {"fixed-seq-len": [{"isl": 1024, "osl": 1024, "search-space": [
+            {"gpus-per-worker": 8, "tp": tp, "ep": ep, "conc-start": 4, "conc-end": 8}
+            for tp, ep in space
+        ]}]},
+    }}
+    args = copy.copy(full_sweep_args_single_node)
+    args.max_ep = max_ep
+    rows = generate_matrix(generate_full_sweep, args, config, sample_runner_config)
+    assert len({json.dumps(row, sort_keys=True) for row in rows}) == len(rows)
+
+
+def test_a_null_multinode_flag_generates_single_node_rows(
+    sample_single_node_config, sample_runner_config, full_sweep_args_both
+):
+    """An unvalidated config reads multinode by truthiness, so null means single node."""
+    key, config = next(iter(sample_single_node_config.items()))
+    config["multinode"] = None
+    vars(full_sweep_args_both).update(config_keys=[key])
+    rows = generate_matrix(
+        generate_test_config_sweep, full_sweep_args_both, sample_single_node_config,
+        sample_runner_config,
+    )
+    assert {(row["tp"], row["isl"], "prefill" in row) for row in rows} == {
+        (8, 1024, False), (8, 8192, False)}
+
+
+@pytest.mark.parametrize("scenario", ["fixed-seq-len", "agentic-coding", "video-generation"])
+@pytest.mark.parametrize("selected", [None, ["fixed-seq-len", "agentic-coding", "video-generation"]])
+@pytest.mark.parametrize("generate", [generate_full_sweep, generate_test_config_sweep])
+def test_a_null_scenario_generates_what_a_config_without_it_generates(
+    scenario, selected, generate, sample_single_node_config, sample_runner_config,
+    full_sweep_args_both,
+):
+    """A scenario type a config spells as null has no scenarios, as validation reads it."""
+    key, entry = next(iter(sample_single_node_config.items()))
+    entry["runner"] = "cluster:b300-nv"
+    agentic = {"gpus-per-worker": 4, "tp": 4, "kv-offloading": "none", "conc-list": [1, 4]}
+    entry["scenarios"]["agentic-coding"] = [{"search-space": [agentic]}]
+    without = copy.deepcopy(sample_single_node_config)
+    without[key]["scenarios"].pop(scenario, None)
+    entry["scenarios"][scenario] = None
+    SingleNodeScenarios.model_validate(entry["scenarios"])
+    vars(full_sweep_args_both).update(config_keys=[key], conc=None, scenario_type=selected)
+
+    rows = generate_matrix(
+        generate, full_sweep_args_both, sample_single_node_config, sample_runner_config
+    )
+
+    assert rows
+    assert rows == generate_matrix(generate, full_sweep_args_both, without, sample_runner_config)
+
+
+def test_an_eval_row_without_a_conc_is_refused():
+    """A row's eval concurrencies are read from its conc, even when eval-conc names one."""
+    from infx.matrix.evals import drop_app_colliding_evals
+
+    worker = {"tp": 8, "ep": 1, "dp-attn": False, "num-worker": 1}
+    row = {"prefill": worker, "decode": worker, "run-eval": True, "eval-conc": 4}
+    with pytest.raises(KeyError, match="conc"):
+        drop_app_colliding_evals([row])

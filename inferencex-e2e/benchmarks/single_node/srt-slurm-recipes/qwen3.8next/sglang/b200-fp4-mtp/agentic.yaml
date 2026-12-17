@@ -15,8 +15,6 @@ base:
   roles:
     agg:
       nodes: 1
-      workers: 1
-      gpus: 1
       args:
         served-model-name: RadixArk/Qwen3.8-Flash-Next-NVFP4
         trust-remote-code: true
@@ -28,6 +26,8 @@ base:
         linear-attn-decode-backend: flashinfer
         # Flashinfer linear-attn decode on SM100+ requires a bfloat16 state.
         mamba-ssm-dtype: bfloat16
+        # Keep v0.5.23 checkpointing: every chunk, no per-path state cap.
+        hybrid-cache-checkpoints-level: 3
         speculative-algorithm: NEXTN
         speculative-num-steps: 3
         speculative-eagle-topk: 1
@@ -42,7 +42,7 @@ base:
         TORCH_CUDA_ARCH_LIST: '10.0'
         PYTHONNOUSERSITE: '1'
         NCCL_NVLS_ENABLE: '1'
-        SGL_ENABLE_JIT_DEEPGEMM: 'false'
+        SGLANG_ENABLE_JIT_DEEPGEMM: 'false'
         SGLANG_ENABLE_FLASHINFER_GEMM: 'true'
         SGLANG_NVFP4_CKPT_FP8_NEXTN_MOE: '0'
         # Outlast AIPerf's 300 s client connection pool.
@@ -67,7 +67,6 @@ override_c8:
 override_tp2_c8:
   roles:
     agg:
-      gpus: 2
       args:
         tensor-parallel-size: 2
         max-running-requests: 16
@@ -99,7 +98,6 @@ override_dram_c16:
     env:
       CONC: '16'
       KV_OFFLOADING: dram
-      TOTAL_CPU_DRAM_GB: '214'
 
 override_dram_c24:
   roles:
@@ -124,7 +122,6 @@ override_dram_c24:
     env:
       CONC: '24'
       KV_OFFLOADING: dram
-      TOTAL_CPU_DRAM_GB: '214'
 
 override_dram_c32:
   roles:
@@ -146,4 +143,3 @@ override_dram_c32:
     env:
       CONC: '32'
       KV_OFFLOADING: dram
-      TOTAL_CPU_DRAM_GB: '214'

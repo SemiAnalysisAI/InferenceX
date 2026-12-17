@@ -6,6 +6,8 @@ import os
 import re
 from collections.abc import Mapping
 
+from infx.core.values import is_positive_int
+
 
 class BenchError(Exception):
     """Reported by ``python3 -m infx.bench`` as one ``ERROR:`` line, exit code 1."""
@@ -44,9 +46,23 @@ def positive_int(name: str, env: Mapping[str, str] = os.environ) -> int:
 
 def parse_positive_int(name: str, value: str) -> int:
     """Parse ``value`` as a positive decimal integer named ``name`` in errors."""
-    if not re.fullmatch(r"[1-9][0-9]*", value):
+    if not is_positive_int(value):
         raise InputError(f"{name} must be a positive integer, got {value!r}")
     return int(value)
+
+
+SIZE_UNITS = {"GB": 10**9, "GiB": 2**30, "TB": 10**12, "TiB": 2**40}
+
+
+def parse_size_gb(name: str, value: object) -> int:
+    """Parse a whole number with a GB, GiB, TB or TiB unit as decimal GB, rounded to whole GB."""
+    match = re.fullmatch(r"([1-9][0-9]*)(GB|GiB|TB|TiB)", str(value))
+    if not match:
+        raise InputError(
+            f"{name} must be a whole number followed by GB, GiB, TB or TiB, written the way the "
+            f"offload backend sizes the pool (for example '64GB' or '160GiB'), got {value!r}"
+        )
+    return round(int(match[1]) * SIZE_UNITS[match[2]] / 10**9)
 
 
 def non_negative_int(name: str, env: Mapping[str, str] = os.environ) -> int:

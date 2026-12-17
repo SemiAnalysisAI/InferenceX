@@ -1,22 +1,29 @@
 """Tests for changelog-driven sweep generation."""
 
+import contextlib
 import io
+import itertools
 import json
 import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 import yaml
+from hypothesis import HealthCheck, assume, given, settings, strategies as st
 
 from infx.matrix import plan as process_changelog
 from infx.matrix import revision
+from infx.matrix.evals import _eval_concs as eval_concs
+from infx.matrix.evals import app_eval_identity
 from infx.matrix.generate import generate_test_config_sweep
 from infx.matrix.validation import validate_master_config
 from infx.tests.srt_recipes import single_node_fragment, write_shared_blocks
+from infx.tests.trees import clone_contents, copy_package
 from infx.workflows import benchmark_schema
 
 
@@ -37,7 +44,7 @@ def _fixed_matrix_row(
         "runner": "cluster:b300-nv",
         "isl": 8192,
         "osl": 1024,
-        "tp": tp,
+        "gpus-per-worker": (tp) * (1) * (1), "tp": tp,
         "pp": 1,
         "dcp-size": 1,
         "pcp-size": 1,
@@ -245,6 +252,59 @@ def test_append_only_delta_rejects_removed_existing_point():
         raise AssertionError("removing an existing point should reject append-only mode")
 
 
+def test_append_only_delta_adds_exactly_the_new_points_of_every_small_revision_pair():
+    def subsets(values):
+        return [set(c) for n in range(len(values) + 1) for c in itertools.combinations(values, n)]
+
+    def rows(points, images, as_lists):
+        out = []
+        for tp in (4, 8):
+            concs = sorted(points[tp])
+            if as_lists and concs:
+                out.append(_fixed_matrix_row(concs, image=images[tp], tp=tp))
+            elif not as_lists:
+                out.extend(_fixed_matrix_row(conc, image=images[tp], tp=tp) for conc in concs)
+        return out
+
+    stable = {4: "old", 8: "old"}
+    for base_4, base_8, head_4, head_8 in itertools.product(
+        subsets((1, 2)), subsets((1, 2)), subsets((1, 2, 4)), subsets((1, 2, 4))
+    ):
+        base_points, head_points = {4: base_4, 8: base_8}, {4: head_4, 8: head_8}
+        for image_4, image_8, base_lists, head_lists in itertools.product(
+            ("old", "new"), ("old", "new"), (False, True), (False, True)
+        ):
+            images = {4: image_4, 8: image_8}
+            base = rows(base_points, stable, base_lists)
+            head = rows(head_points, images, head_lists)
+            kept = {tp for tp in (4, 8) if images[tp] == "old" and head_points[tp]}
+            added = {
+                (tp, conc)
+                for tp in (4, 8)
+                for conc in head_points[tp] - (base_points[tp] if tp in kept else set())
+            }
+            valid = (
+                any(base_points.values())
+                and all(tp in kept and points <= head_points[tp]
+                        for tp, points in base_points.items() if points)
+                and added
+                and all(images[tp] == "old" for tp, _ in added)
+            )
+            if not valid:
+                with pytest.raises(ValueError):
+                    process_changelog.append_only_delta(base, head)
+                continue
+            delta = process_changelog.append_only_delta(base, head)
+            emitted = [
+                (row["tp"], conc)
+                for row in delta
+                for conc in (row["conc"] if isinstance(row["conc"], list) else [row["conc"]])
+            ]
+            assert sorted(emitted) == sorted(added), (base, head)
+            for row in delta:
+                assert any({**row, "conc": 0} == {**source, "conc": 0} for source in head)
+
+
 def test_append_only_scope_allows_additive_top_level_restructuring(tmp_path):
     recipe = tmp_path / "benchmarks/single_node/srt-slurm-recipes/fixture/recipe.yaml"
     recipe.parent.mkdir(parents=True)
@@ -268,7 +328,7 @@ def test_append_only_scope_allows_additive_top_level_restructuring(tmp_path):
                         "isl": 8192,
                         "osl": 1024,
                         "search-space": [
-                            {"tp": 4, "conc-list": [1, 4, 8], "srt-recipe": "recipe.yaml"}
+                            {"gpus-per-worker": 4, "tp": 4, "conc-list": [1, 4, 8], "srt-recipe": "recipe.yaml"}
                         ],
                     }
                 ]
@@ -282,7 +342,7 @@ def test_append_only_scope_allows_additive_top_level_restructuring(tmp_path):
     ]
     search_space[0]["router"] = router_a
     search_space.append(
-        {"tp": 8, "conc-list": [12, 16], "router": router_b, "srt-recipe": "recipe.yaml"}
+        {"gpus-per-worker": 8, "tp": 8, "conc-list": [12, 16], "router": router_b, "srt-recipe": "recipe.yaml"}
     )
 
     validate_master_config(base, tmp_path)
@@ -294,8 +354,9 @@ def test_append_only_scope_allows_additive_top_level_restructuring(tmp_path):
         scenario_type=["fixed-seq-len"],
         runner_node_filter=None,
     )
-    base_rows = generate_test_config_sweep(args, base)
-    head_rows = generate_test_config_sweep(args, head)
+    runners = {"clusters": {"b200": {"gpus-per-node": 8}}}
+    base_rows = generate_test_config_sweep(args, base, runners)
+    head_rows = generate_test_config_sweep(args, head, runners)
 
     process_changelog.validate_append_only_scope(
         base, head, {"test-config": {"fixed-seq-len"}}
@@ -313,8 +374,8 @@ def test_append_only_scope_rejects_global_change_with_unselected_scenario():
         "test-config": {
             "router": {"name": "dynamo-router", "version": "0.8.1"},
             "scenarios": {
-                "fixed-seq-len": {"search-space": [{"tp": 4, "conc-list": [1]}]},
-                "agentic-coding": {"search-space": [{"tp": 4, "conc-list": [1]}]},
+                "fixed-seq-len": {"search-space": [{"gpus-per-worker": 4, "tp": 4, "conc-list": [1]}]},
+                "agentic-coding": {"search-space": [{"gpus-per-worker": 4, "tp": 4, "conc-list": [1]}]},
             },
         }
     }
@@ -339,17 +400,17 @@ def test_append_only_scope_rejects_changes_to_unselected_scenario():
     base = {
         "test-config": {
             "scenarios": {
-                "fixed-seq-len": {"search-space": [{"tp": 4, "conc-list": [1]}]},
-                "agentic-coding": {"search-space": [{"tp": 4, "conc-list": [1]}]},
+                "fixed-seq-len": {"search-space": [{"gpus-per-worker": 4, "tp": 4, "conc-list": [1]}]},
+                "agentic-coding": {"search-space": [{"gpus-per-worker": 4, "tp": 4, "conc-list": [1]}]},
             }
         }
     }
     head = {
         "test-config": {
             "scenarios": {
-                "fixed-seq-len": {"search-space": [{"tp": 4, "conc-list": [1]}]},
+                "fixed-seq-len": {"search-space": [{"gpus-per-worker": 4, "tp": 4, "conc-list": [1]}]},
                 "agentic-coding": {
-                    "search-space": [{"tp": 4, "conc-list": [1, 4]}]
+                    "search-space": [{"gpus-per-worker": 4, "tp": 4, "conc-list": [1, 4]}]
                 },
             }
         }
@@ -372,8 +433,8 @@ def planning_inputs() -> tuple[dict, dict]:
     }}}
     master = {}
     for key, multinode in (("single", False), ("multi", True)):
-        shape = ({role: {"num-worker": 1, "tp": 8, "ep": 1, "dp-attn": False}
-                  for role in ("prefill", "decode")} if multinode else {"tp": 8})
+        shape = ({role: {"num-worker": 1, "gpus-per-worker": 8, "tp": 8, "ep": 1, "dp-attn": False}
+                  for role in ("prefill", "decode")} if multinode else {"gpus-per-worker": 8, "tp": 8})
         master[key] = {
             "image": "example/image:stable", "model": key, "model-prefix": "dsr1",
             "precision": "fp8", "framework": "sglang", "runner": "cluster:fixture",
@@ -393,30 +454,40 @@ def planning_inputs() -> tuple[dict, dict]:
     return master, runners
 
 
+def write_planning_inputs(root: Path) -> tuple[dict, dict]:
+    """Write the planning project (package, configs and recipes) under ``root``."""
+    copy_package(root / "infx")
+    (root / "configs").mkdir()
+    (root / "configs/amd-master.yaml").write_text("{}\n")
+    master, runners = planning_inputs()
+    (root / "configs/runners.yaml").write_text(yaml.safe_dump(runners))
+    (root / "configs/nvidia-master.yaml").write_text(yaml.safe_dump(master, sort_keys=False))
+    write_shared_blocks(root)
+    single = root / "benchmarks/single_node/srt-slurm-recipes/fixture/recipe.yaml"
+    single.parent.mkdir(parents=True)
+    single.write_text(yaml.safe_dump(single_node_fragment(8)))
+    multi = root / "benchmarks/multi_node/srt-slurm-recipes/fixture/recipe.yaml"
+    multi.parent.mkdir(parents=True)
+    multi.write_text("schema: 2\nroles:\n  prefill: {nodes: 1}\n  decode: {nodes: 1}\n")
+    return master, runners
+
+
 @pytest.fixture
 def planning_repo(tmp_path, monkeypatch):
     """Real CLI/config/generator wiring with small, independent input recipes."""
-    source = Path(__file__).resolve().parents[3]
-    shutil.copytree(source / "infx", tmp_path / "infx", ignore=shutil.ignore_patterns("__pycache__"))
-    (tmp_path / "configs").mkdir()
-    (tmp_path / "configs/amd-master.yaml").write_text("{}\n")
-    master, runners = planning_inputs()
-    (tmp_path / "configs/runners.yaml").write_text(yaml.safe_dump(runners))
-    (tmp_path / "configs/nvidia-master.yaml").write_text(yaml.safe_dump(master, sort_keys=False))
-    write_shared_blocks(tmp_path)
-    single = tmp_path / "benchmarks/single_node/srt-slurm-recipes/fixture/recipe.yaml"
-    single.parent.mkdir(parents=True)
-    single.write_text(yaml.safe_dump(single_node_fragment(8)))
-    multi = tmp_path / "benchmarks/multi_node/srt-slurm-recipes/fixture/recipe.yaml"
-    multi.parent.mkdir(parents=True)
-    multi.write_text("schema: 2\nroles:\n  prefill: {nodes: 1}\n  decode: {nodes: 1}\n")
+    master, runners = write_planning_inputs(tmp_path)
     monkeypatch.chdir(tmp_path)
     return tmp_path, master, runners
 
 
-@pytest.fixture
-def committed_planning_repo(planning_repo):
-    root, _, _ = planning_repo
+@pytest.fixture(scope="session")
+def planning_history(tmp_path_factory):
+    """The planning project committed as base, then with one changelog entry as head.
+
+    Built once per test process. ``committed_planning_repo`` copies it.
+    """
+    root = tmp_path_factory.mktemp("planning-history")
+    write_planning_inputs(root)
     entry = {"config-keys": ["single"], "description": ["Fixture change"],
              "pr-link": "https://github.com/SemiAnalysisAI/InferenceX/pull/1",
              "scenario-type": ["fixed-seq-len"], "no-evals": True}
@@ -436,6 +507,14 @@ def committed_planning_repo(planning_repo):
     return root, base, head
 
 
+@pytest.fixture
+def committed_planning_repo(planning_history, tmp_path, monkeypatch):
+    history, base, head = planning_history
+    clone_contents(history, tmp_path)
+    monkeypatch.chdir(tmp_path)
+    return tmp_path, base, head
+
+
 @pytest.mark.parametrize("nested_layout", [False, True])
 def test_historical_generator_uses_snapshot_recipes_not_inherited_recovery_root(
     planning_repo, monkeypatch, nested_layout
@@ -446,7 +525,7 @@ def test_historical_generator_uses_snapshot_recipes_not_inherited_recovery_root(
     ] = "snapshot.yaml"
     (root / "configs/nvidia-master.yaml").write_text(yaml.safe_dump(master, sort_keys=False))
     recipe = root / "benchmarks/multi_node/srt-slurm-recipes/fixture/snapshot.yaml"
-    recipe.write_text("schema: 2\nroles:\n  prefill: {nodes: 3}\n  decode: {nodes: 4}\n")
+    recipe.write_text("schema: 2\nroles:\n  prefill: {nodes: 1}\n  decode: {nodes: 1}\nservices: [{name: pool, type: custom, nodes: 5}]\n")
     if nested_layout:
         project = root / "inferencex-e2e"
         project.mkdir()
@@ -461,7 +540,7 @@ def test_historical_generator_uses_snapshot_recipes_not_inherited_recovery_root(
         ["commit", "-qm", "committed recipe allocation"],
     ):
         subprocess.run(["git", *command], cwd=root, check=True)
-    recipe.write_text("schema: 2\nroles:\n  prefill: {nodes: 20}\n  decode: {nodes: 30}\n")
+    recipe.write_text("schema: 2\nroles:\n  prefill: {nodes: 1}\n  decode: {nodes: 1}\nservices: [{name: pool, type: custom, nodes: 48}]\n")
     unrelated = root / "other-revision"
     unrelated.mkdir()
     monkeypatch.setenv("INFERENCEX_REPOSITORY_ROOT", str(unrelated))
@@ -580,6 +659,82 @@ def test_overlapping_scenarios_preserve_eval_precedence_and_buckets(changelog_ru
     assert all(r["eval-only"] is True for r in output["evals"] + output["agentic_evals"])
 
 
+def test_eval_selection_does_not_depend_on_changelog_entry_order(changelog_run):
+    restricted = {"config-keys": ["multi"], "eval-min-prefill-ep": 2}
+    unrestricted = {"config-keys": ["multi"]}
+
+    forward = changelog_run([restricted, unrestricted])
+    backward = changelog_run([unrestricted, restricted])
+
+    assert [r["conc"] for r in backward["multinode_evals"]] == [[16, 32, 64]]
+    for bucket in ("multinode_evals", "multinode_agentic_evals"):
+        assert forward[bucket] == backward[bucket]
+
+
+def add_wide_prefill_topology(planning_repo):
+    """Give the multi-node config a second fixed-sequence topology with prefill EP 8."""
+    master, _ = planning_inputs()
+    wide = {role: {"num-worker": 1, "gpus-per-worker": 8, "tp": 8, "ep": 8, "dp-attn": False}
+            for role in ("prefill", "decode")}
+    master["multi"]["scenarios"]["fixed-seq-len"][0]["search-space"].append(
+        {**wide, "conc-list": [16, 32, 64], "srt-recipe": "recipe.yaml"})
+    master_file = planning_repo[0] / "configs/nvidia-master.yaml"
+    master_file.write_text(yaml.safe_dump(master, sort_keys=False))
+
+
+@pytest.mark.parametrize("reverse", [False, True], ids=["restricted-first", "plain-first"])
+def test_an_ep_restricted_all_evals_entry_keeps_another_entrys_lower_ep_evals(
+    planning_repo, changelog_run, reverse
+):
+    add_wide_prefill_topology(planning_repo)
+    entries = [
+        {"config-keys": ["multi"], "all-evals": True, "eval-min-prefill-ep": 2},
+        {"config-keys": ["multi"]},
+    ]
+
+    output = changelog_run(entries[::-1] if reverse else entries)
+
+    assert sorted(r["prefill"]["ep"] for r in output["multinode_evals"]) == [1, 8]
+
+
+ENTRY_OPTIONS = st.fixed_dictionaries(
+    {"config-keys": st.sampled_from([["single"], ["multi"], ["single", "multi"]])},
+    optional={
+        "all-evals": st.just(True),
+        "evals-only": st.just(True),
+        "eval-min-prefill-ep": st.sampled_from([2, 8]),
+        "scenario-type": st.sampled_from([["fixed-seq-len"], ["agentic-coding"]]),
+    },
+)
+
+
+def planned_evals(entries, all_evals):
+    """Every (bucket, app eval identity) the plan for ``entries`` runs."""
+    entries = [{"description": ["Controlled change"], "pr-link": UPSTREAM_PR, **entry}
+               for entry in entries]
+    plan = process_changelog.build_plan(
+        entries, base_ref="base", head_ref="head", all_evals=all_evals)
+    output = plan.model_dump(by_alias=True, exclude_none=True)
+    return {
+        (bucket, app_eval_identity(row, conc))
+        for bucket in ("evals", "agentic_evals", "multinode_evals", "multinode_agentic_evals")
+        for row in output[bucket]
+        for conc in eval_concs(row)
+    }
+
+
+@settings(max_examples=25, suppress_health_check=[HealthCheck.function_scoped_fixture])
+@given(entries=st.lists(ENTRY_OPTIONS, min_size=2, max_size=3), all_evals=st.booleans())
+def test_planned_evals_are_the_union_of_each_entrys_own_evals_in_any_order(
+    planning_repo, entries, all_evals
+):
+    add_wide_prefill_topology(planning_repo)
+    alone = set().union(*(planned_evals([entry], all_evals) for entry in entries))
+
+    for order in itertools.permutations(entries):
+        assert planned_evals(list(order), all_evals) == alone
+
+
 @pytest.mark.parametrize("skip", [False, True])
 def test_no_evals_preserves_throughput_and_other_entries(changelog_run, skip):
     output = changelog_run([{"no-evals": skip}, {"config-keys": ["multi"]}])
@@ -660,6 +815,7 @@ def test_retirement_records_deleted_configs_without_running_them(
         assert result.multinode_evals == result.multinode_agentic_evals == []
 
 
+@pytest.mark.repo_data
 @pytest.mark.parametrize(("mode", "expected"), [
     ("retirement", "true"), ("mixed", "false"), ("empty", None), ("still-active", None),
 ])
@@ -1008,3 +1164,79 @@ def test_added_lines_keep_an_added_line_that_starts_with_pluses(commit_changelog
     base = commit_changelog("- a\n")
     head = commit_changelog("- a\n++ b\n")
     assert process_changelog.get_added_lines(base, head, "perf-changelog.yaml") == "++ b"
+
+
+CHANGELOG_LINE = st.builds(
+    str.__add__,
+    st.sampled_from(["", "- ", "--", "---", "+", "++", "+++", "@@ "]),
+    st.text(alphabet="-+@ ab:#", max_size=4),
+)
+
+
+def _scratch_changelog_commits(root, *texts):
+    """Commit each of ``texts`` as perf-changelog.yaml in turn in a new repository at ``root``.
+
+    One ``git fast-import`` writes every commit, so an example spawns two processes, not nine.
+    """
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+    stream = b""
+    for mark, text in enumerate(texts, start=1):
+        content = text.encode()
+        stream += (
+            f"commit refs/heads/main\nmark :{mark}\n"
+            "committer Test <test@example.com> 0 +0000\ndata 9\nchangelog\n"
+            f"M 100644 inline perf-changelog.yaml\ndata {len(content)}\n"
+        ).encode() + content + b"\n"
+    marks = root / ".git/scratch-marks"
+    subprocess.run(
+        ["git", "fast-import", "--quiet", f"--export-marks={marks}"],
+        cwd=root, input=stream, check=True,
+    )  # fmt: skip
+    shas = dict(line.split() for line in marks.read_text().splitlines())
+    return [shas[f":{mark}"] for mark in range(1, len(texts) + 1)]
+
+
+@settings(max_examples=12)
+@given(
+    kept=st.lists(CHANGELOG_LINE, min_size=1, max_size=4),
+    appended=st.lists(CHANGELOG_LINE.filter(str.strip), min_size=1, max_size=4),
+    data=st.data(),
+)
+def test_added_lines_are_the_appended_lines_and_any_deletion_is_rejected(kept, appended, data):
+    head = list(kept)
+    non_blank = [line for line in kept if line.strip()]
+    deleted = non_blank and data.draw(st.booleans())
+    if deleted:
+        gone = data.draw(st.sampled_from(non_blank))
+        assume(gone not in appended)
+        head.remove(gone)
+    with tempfile.TemporaryDirectory() as tmp, contextlib.chdir(tmp):
+        base, head_sha = _scratch_changelog_commits(
+            Path(tmp), "".join(f"{line}\n" for line in kept),
+            "".join(f"{line}\n" for line in head + appended),
+        )
+        if deleted:
+            with pytest.raises(ValueError, match="Deletions are not allowed"):
+                process_changelog.get_added_lines(base, head_sha, "perf-changelog.yaml")
+        else:
+            added = process_changelog.get_added_lines(base, head_sha, "perf-changelog.yaml")
+            assert added == "\n".join(appended)
+
+
+@settings(max_examples=8)
+@given(
+    kept=st.lists(CHANGELOG_LINE, min_size=1, max_size=4),
+    blank=st.sampled_from(["", " ", "\t", "  "]),
+    appended=st.lists(CHANGELOG_LINE.filter(str.strip), min_size=1, max_size=3),
+    data=st.data(),
+)
+def test_deleting_only_blank_lines_still_reads_the_appended_lines(kept, blank, appended, data):
+    at = data.draw(st.integers(0, len(kept)))
+    base = [*kept[:at], blank, *kept[at:]]
+    with tempfile.TemporaryDirectory() as tmp, contextlib.chdir(tmp):
+        base_sha, head_sha = _scratch_changelog_commits(
+            Path(tmp), "".join(f"{line}\n" for line in base),
+            "".join(f"{line}\n" for line in kept + appended),
+        )
+        added = process_changelog.get_added_lines(base_sha, head_sha, "perf-changelog.yaml")
+    assert added == "\n".join(appended)

@@ -10,6 +10,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
+from infx.core.identity import row_concs
+from infx.core.scenario import is_agentic
 from infx.results import artifacts, eval_artifacts
 
 from . import github
@@ -18,16 +20,6 @@ from .models import OwnedCandidate, family_keys, utc
 
 if TYPE_CHECKING:
     from infx.matrix.revision import Revision
-
-SCENARIO = "agentic-coding"
-
-
-def in_scope(entry: dict) -> bool:
-    """Return True if matrix ``entry`` is an AgentX point.
-
-    Klaud autosweeps cover only AgentX, so fixed-seq-len points are out of scope.
-    """
-    return entry.get("scenario-type") == SCENARIO
 
 
 def benchmark_entries(matrix: dict) -> list[dict]:
@@ -45,8 +37,18 @@ def benchmark_points(entries: list[dict]) -> set[tuple]:
     return {
         (entry["recipe-fingerprint"], int(conc), entry["image"])
         for entry in entries
-        for conc in (entry["conc"] if isinstance(entry["conc"], list) else [entry["conc"]])
+        for conc in row_concs(entry)
     }
+
+
+def result_rows(directory: Path) -> list[dict]:
+    """The fixed-sequence aggregate rows then the AgentX point rows of sweep artifacts."""
+    paths = list((directory / "results_bmk").glob("*.json"))
+    fixed = [
+        row for _, row in artifacts.json_rows(paths) if row.get("scenario_type") != "agentic-coding"
+    ]
+    agentic = [row for _, row in artifacts.json_rows(artifacts.agentic_point_files(directory))]
+    return fixed + agentic
 
 
 def project_prefix(repository: str, head: str) -> str:
@@ -61,10 +63,10 @@ def canonical_matrix(repository: str, head: str, family: str) -> dict:
     Candidate source is data only. A future generator-policy change can require manual
     inspection of an older run; it cannot silently waive points or required evals.
     """
-    import yaml
-
+    from infx import yamlio
+    from infx.matrix.evals import mark_eval_entries
     from infx.matrix.fingerprint import recipe_fingerprint
-    from infx.matrix.generate import generate_test_config_sweep, mark_eval_entries
+    from infx.matrix.generate import generate_test_config_sweep
     from infx.matrix.validation import (
         srt_recipe_references,
         validate_master_config,
@@ -75,8 +77,8 @@ def canonical_matrix(repository: str, head: str, family: str) -> dict:
     OwnedCandidate(id="0" * 16 + "-" + "0" * 16, family=family, base=head)
     source, keys = family.split(":", 1)[0], family_keys(family)
     prefix = project_prefix(repository, head)
-    master = yaml.safe_load(github.file_at(repository, head, prefix + source))
-    runners = yaml.safe_load(github.file_at(repository, head, prefix + "configs/runners.yaml"))
+    master = yamlio.safe_load(github.file_at(repository, head, prefix + source))
+    runners = yamlio.safe_load(github.file_at(repository, head, prefix + "configs/runners.yaml"))
     family_config = {key: master[key] for key in keys}
     with tempfile.TemporaryDirectory(prefix="klaud-recipes-") as temp:
         root = Path(temp)
@@ -97,7 +99,7 @@ def canonical_matrix(repository: str, head: str, family: str) -> dict:
                 validate_runner_config(runners),
                 root,
             )
-            if in_scope(entry)
+            if is_agentic(entry)
         ]
         fingerprinted = [
             {**row, "recipe-fingerprint": recipe_fingerprint(row, root)} for row in entries
@@ -150,7 +152,7 @@ def producer_matrix(repository: str, head: str, family: str) -> dict:
             rows = throughput_rows(producer, producer_keys(producer, family))
             if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
                 raise ValueError("the generator did not print a list of matrix rows")
-            rows = [row for row in rows if in_scope(row)]
+            rows = [row for row in rows if is_agentic(row)]
             fingerprints = producer.fingerprints(rows)
     except subprocess.SubprocessError as error:
         stderr = getattr(error, "stderr", None) or b""
@@ -175,11 +177,13 @@ def producer_keys(producer: Revision, family: str) -> list[str]:
     """
     import yaml
 
+    from infx import yamlio
+
     present: set[str] = set()
     for path in map(Path, producer.master_configs):
         if path.is_file():
             try:
-                master = yaml.safe_load(path.read_text())
+                master = yamlio.safe_load(path.read_text())
             except yaml.YAMLError as error:
                 raise ValueError(f"{path.name} is not valid YAML") from error
             if isinstance(master, dict):
@@ -248,16 +252,14 @@ def check_matrix(matrix: dict, canonical: dict, head: str, family: str) -> None:
         for point in benchmark_points([entry])
     }
     for entry in benchmark_entries(matrix):
+        # Sweeps set up before scores left the workflows still carry "priority".
         measured = {
             key: value for key, value in entry.items() if key not in ("priority", "queue-token")
         }
         normalized = schema.validate_python(measured).model_dump(by_alias=True, exclude_none=True)
         if any(generated.get(point) != normalized for point in benchmark_points([entry])):
             raise VerificationError("Matrix settings do not match the canonical recipe")
-    count = sum(
-        len(entry["conc"]) if isinstance(entry["conc"], list) else 1
-        for entry in benchmark_entries(matrix)
-    )
+    count = sum(len(row_concs(entry)) for entry in benchmark_entries(matrix))
     if count != len(benchmark_points(benchmark_entries(matrix))):
         raise VerificationError("Duplicate point in final matrix")
     if not expected or benchmark_points(benchmark_entries(matrix)) != expected:
@@ -326,13 +328,9 @@ def check_coverage(
     matrix = manifest["matrix"]
     check_matrix(matrix, canonical, run["head_sha"], family)
     expected = benchmark_points(benchmark_entries(matrix))
-    paths = list((directory / "results_bmk").glob("*.json"))
-    fixed = [
-        row for _, row in artifacts.json_rows(paths) if row.get("scenario_type") != "agentic-coding"
-    ]
-    agentic = [row for _, row in artifacts.json_rows(artifacts.agentic_point_files(directory))]
     actual = [
-        (row["recipe_fingerprint"], int(row["conc"]), row["image"]) for row in fixed + agentic
+        (row["recipe_fingerprint"], int(row["conc"]), row["image"])
+        for row in result_rows(directory)
     ]
     errors = artifacts.duplicate_identity_errors("benchmark", actual)
     errors += artifacts.validate_identity_set("benchmark", expected, set(actual))
@@ -355,7 +353,7 @@ def point_labels(matrix: dict) -> dict[tuple, str]:
     return {
         (entry["recipe-fingerprint"], int(conc), entry["image"]): f"{entry['exp-name']} c{conc}"
         for entry in benchmark_entries(matrix)
-        for conc in (entry["conc"] if isinstance(entry["conc"], list) else [entry["conc"]])
+        for conc in row_concs(entry)
     }
 
 
@@ -370,6 +368,12 @@ def eval_labels(matrix: dict) -> dict[tuple, str]:
 COVERAGE_LABELS = 5
 
 
+def listed(labels: list[str]) -> str:
+    """The first COVERAGE_LABELS ``labels`` separated by commas, with how many more there are."""
+    more = len(labels) - COVERAGE_LABELS
+    return ", ".join(labels[:COVERAGE_LABELS]) + (f" and {more} more" if more > 0 else "")
+
+
 def coverage_summary(kind: str, labels: dict[tuple, str], found: set[tuple]) -> str:
     """Count the ``kind`` identities missing from or extra to ``labels``, naming a few missing.
 
@@ -377,10 +381,8 @@ def coverage_summary(kind: str, labels: dict[tuple, str], found: set[tuple]) -> 
     """
     missing = sorted(label for key, label in labels.items() if key not in found)
     extra = len(found - labels.keys())
-    named = ", ".join(missing[:COVERAGE_LABELS])
-    more = f" and {len(missing) - COVERAGE_LABELS} more" if len(missing) > COVERAGE_LABELS else ""
-    named_part = f" ({named}{more})" if missing else ""
-    return f"{len(missing)} {kind}(s) missing{named_part}, {extra} unexpected"
+    named = f" ({listed(missing)})" if missing else ""
+    return f"{len(missing)} {kind}(s) missing{named}, {extra} unexpected"
 
 
 def select_artifacts(inventory: list[dict], run: dict, attempt: dict) -> list[dict]:
@@ -451,14 +453,8 @@ def verify_sweep(repository: str, run: dict, family: str) -> tuple[dict, list[di
             github.download_json(repository, artifact, directory / artifact["name"])
         manifest = json.loads((directory / "klaud-sweep-manifest/sweep_manifest.json").read_text())
         check_coverage(directory, manifest, run, family, canonical)
-        paths = list((directory / "results_bmk").glob("*.json"))
-        fixed = [
-            row
-            for _, row in artifacts.json_rows(paths)
-            if row.get("scenario_type") != "agentic-coding"
-        ]
-        agentic = [row for _, row in artifacts.json_rows(artifacts.agentic_point_files(directory))]
+        rows = result_rows(directory)
         evals = [
             row for _, row in artifacts.json_rows((directory / "eval_results_all").glob("*.json"))
         ]
-        return canonical, fixed + agentic, evals
+        return canonical, rows, evals

@@ -34,7 +34,6 @@ class RankInputs:
     routing statistics and input snapshots.
     """
 
-    tokens_per_rank: int
     topk_idx: "torch.Tensor"
     topk_weights: "torch.Tensor"
     activations: "torch.Tensor"
@@ -44,18 +43,11 @@ class RankInputs:
 
 @dataclass
 class WorkloadSpec:
-    """Numeric shape + materialised inputs for one fully-specified sweep line.
-
-    Fully default-constructible so make_inputs can early-return a tensor-free
-    spec (ok=False + rc) on an empty ladder; the driver prints message and
-    returns rc
-    """
+    """Sweep inputs, or a tensor-free failure carrying rc and message."""
 
     ok: bool = True
     rc: int = 0
     message: str = ""
-    ep_size: int = 0
-    experts_per_rank: int = 0
     cap: "int | None" = None
     dropped: list = field(default_factory=list)
     max_tokens_per_rank: int = 0
@@ -149,8 +141,6 @@ class EPBackend(abc.ABC):
     dispatch_scale_bytes_per_copy = 0
     # (eager quantize, dequantize) of an adopted blockwise FP8 codec; see `_enable_fp8`.
     _fp8_codec = None
-    # Whether this run dispatches FP8; set from args.precision in __init__ (the class default
-    # covers partial adapters that tests build without __init__).
     _fp8 = False
     # The low-latency dispatch quantises FP8 in-kernel from BF16, so its caller-side quantize only
     # models those bits for the oracle. False where low-latency is caller-prequantized like normal.
@@ -170,34 +160,16 @@ class EPBackend(abc.ABC):
     # tensor -- nccl-ep stores its own nccl.ep wrapper -- because the shared paths below
     # only ever pass it through.
 
-    # Which production FP8 consumption path the chained roundtrip models (methodology, "fp8_consume").
-    # native (default): the expert consumes the dispatched fp8 + scales directly, as SGLang and
-    # vLLM do for this workload's 128-block shape, so no conversion sits between the collectives.
-    # dequant: vLLM's quant-format-mismatch fallback, which materialises and re-quantises. It is a
-    # verification hatch, never a sweep axis: `dequant roundtrip ~= roundtrip + stage` holds within
-    # a few percent, so measure native and derive dequant. Charging stage to the fp8 roundtrip
-    # inverted the fp8-vs-bf16 verdict in 39 of 51 comparisons.
+    # Native consumes FP8 and scales directly. Dequant models a format mismatch for verification.
     fp8_consume = os.environ.get("CX_FP8_CONSUME", "native")
     if fp8_consume not in ("native", "dequant"):
         raise ValueError(f"CX_FP8_CONSUME must be 'native' or 'dequant', got {fp8_consume!r}")
 
     @property
     def stage_excluded_from_roundtrip(self) -> bool:
-        """Whether the chained roundtrip skips the per-iteration `stage()`.
+        """Hoist device work for comparable transport times except under FP8 dequant.
 
-        `roundtrip` must mean dispatch -> combine -- the transport, staging excluded -- in every
-        row or it cannot be compared across backends, so the answer is yes whenever `stage()`
-        does device work, regardless of precision. Gating on precision as well left staging
-        inside the roundtrip for MoRI BF16 scale-up and FlashInfer BF16 alone, against 800+
-        transport-only rows.
-
-        Gated on `stage_device_work` rather than applied blanket: where `stage()` is a bare
-        pointer assignment there is nothing to lift, and hoisting anyway would hand the
-        low-latency backends a view into their double-buffered receive, whose parity flips on
-        each timed re-dispatch -- combine would then read the stale-parity buffer.
-
-        `CX_FP8_CONSUME=dequant` opts an fp8 run back into the inline stage, to model a stack
-        that really does dequantise between the two collectives (see `fp8_consume`).
+        Pointer-only stages must follow each dispatch because receive buffers alternate.
         """
         if not self.stage_device_work:
             return False
@@ -312,9 +284,6 @@ class EPBackend(abc.ABC):
             )
         self._fp8 = self.precision == "fp8"
         self.experts_per_rank = args.experts // world_size
-        # Every adapter's FP8 stage() dequantizes the received (fp8, scale) payload to the BF16
-        # combine input -- real device work, and so a separately-timed component -- while its BF16
-        # stage() is a pointer hand-off.
         self.stage_device_work = self._fp8
 
     @staticmethod
@@ -323,8 +292,6 @@ class EPBackend(abc.ABC):
         fabric. MoRI registers it with its SHMEM runtime, UCCL-EP bootstraps its Buffer and CPU-proxy
         ranks from it, and NCCL EP uses it only to broadcast its own communicator's unique id."""
         dist.init_process_group(backend="nccl", rank=rank, world_size=world_size, device_id=device)
-
-    # ---- Abstract transport contract -------------------------------------------------
 
     @abc.abstractmethod
     def create_buffer(self, spec: WorkloadSpec):
@@ -354,8 +321,6 @@ class EPBackend(abc.ABC):
     def combine_transformed(self, problem, handle, transformed):
         """Combine an oracle-transformed payload in place of the staged input."""
 
-    # ---- Input generation (shared) ---------------------------------------------------
-
     def buffer_cap(self, args):
         """Max tokens/rank the communicator can serve, or None when unbounded."""
         return self.LL_LADDER_CAP if self.mode == "low-latency" else None
@@ -367,8 +332,6 @@ class EPBackend(abc.ABC):
         runs before create_buffer. Returns a tensor-free spec with ok=False
         when the ladder is empty.
         """
-        ep_size = self.world_size
-        experts_per_rank = args.experts // ep_size
         cap = self.buffer_cap(args)
         ladder, dropped = token_ladder(args.tokens_ladder, cap)
         if not ladder:
@@ -377,8 +340,6 @@ class EPBackend(abc.ABC):
                 message=f"empty token ladder (phase={args.phase}, cap={cap})",
             )
         spec = WorkloadSpec(
-            ep_size=ep_size,
-            experts_per_rank=experts_per_rank,
             cap=cap,
             dropped=list(dropped),
             max_tokens_per_rank=max(ladder),
@@ -396,14 +357,13 @@ class EPBackend(abc.ABC):
         ep_size = self.world_size
         global_tokens = tokens_per_rank * ep_size
         idx_g, w_g = routing.build_global_routing(
-            global_tokens, args.experts, args.topk, args.routing, args.seed
+            global_tokens, args.experts, args.topk, args.routing, args.seed, args.phase
         )
         idx_s, w_s = routing.rank_slice(idx_g, w_g, self.rank, tokens_per_rank)
         activations = routing.rank_activations(
             tokens_per_rank, args.hidden, args.seed, self.rank, self.device, torch.bfloat16
         )
         return RankInputs(
-            tokens_per_rank=tokens_per_rank,
             topk_idx=idx_s.contiguous(),
             topk_weights=w_s.contiguous(),
             activations=activations,
@@ -465,8 +425,6 @@ class EPBackend(abc.ABC):
         import torch
         return torch.int64
 
-    # ---- Oracle views (shared) -------------------------------------------------------
-
     def _local_id_view(self, payload, local_idx, weights, experts_per_rank):
         """Token-rank view of a receive whose top-k ids are LOCAL expert indices, -1 where the
         expert is not this rank's: rebase the valid ones to the GLOBAL ids the oracle compares."""
@@ -516,8 +474,6 @@ class EPBackend(abc.ABC):
             expert_ids=self.rank * self.num_local_experts + h.slot_expert.to(torch.int64),
             local_expert_counts=counts,
         )
-
-    # ---- Timing: EagerTiming / GraphTiming (ep_timing.py) run the windows -----------------
 
     @property
     def combine_model(self):

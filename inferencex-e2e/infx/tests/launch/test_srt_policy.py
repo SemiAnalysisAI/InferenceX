@@ -1,6 +1,9 @@
 """Launch-path, model, cache and time-limit policy for srt-slurm lanes."""
 
+import subprocess
+
 import pytest
+from huggingface_hub.utils import filter_repo_objects
 
 from infx.clusters import Cluster, load_inventory
 from infx.clusters.slurm import SrtSlurmSettings
@@ -65,6 +68,12 @@ SINGLE = dict(IS_MULTINODE="false")
 ])  # fmt: skip
 def test_each_cluster_routes_requests_to_its_launch_path(cluster_id, env, path):
     assert launch_path(cluster_id, request(**env)) is path
+
+
+@pytest.mark.parametrize("env", [MULTI, dict(SINGLE, IS_AGENTIC="1")], ids=["multi-node", "agentic"])
+def test_a_multi_node_or_agentic_video_point_is_refused(env):
+    with pytest.raises(LaunchError, match="single-node and not agentic"):
+        launch_path("h100-cw", request(SCENARIO_TYPE="video-generation", **env))
 
 
 def test_a_path_without_a_lane_on_the_cluster_is_refused():
@@ -165,6 +174,26 @@ def test_minimax_shared_cache_keeps_m31_but_excludes_retired_m3(tmp_path, model,
     c.bind_id("mi355x-amds")
     assert single_node_hf_cache(c, request(MODEL=model, IS_AGENTIC="1")) == tmp_path / directory
 
+
+
+def test_video_models_download_only_where_the_login_node_fills_the_cache(tmp_path, monkeypatch):
+    calls: list[list] = []
+    monkeypatch.setattr(
+        models.proc, "run", lambda argv, env: calls.append(argv) or subprocess.CompletedProcess(argv, 0)
+    )
+    c = cluster(tmp_path)
+    models.download_video_model(c, {}, tmp_path, "MiniMaxAI/MiniMax-H3", "a" * 40)
+    assert calls == []
+
+    c.bind_id("a100-cw")
+    models.download_video_model(c, {}, tmp_path, "MiniMaxAI/MiniMax-H3", "a" * 40)
+    [argv] = calls
+    files = ["Ref2VA/model_index.json", "Ref2VA/transformer/w.safetensors", "FL2VA/w.safetensors"]
+    excluded = argv[argv.index("--exclude") + 1]
+    assert list(filter_repo_objects(files, ignore_patterns=[excluded])) == [
+        "Ref2VA/model_index.json",
+        "FL2VA/w.safetensors",
+    ]
 
 BUMP = TimeBump(Match(agentic=True), min_conc=64, minutes=1440)
 LANE = SrtLane(time_limit="4:00:00", long_time_limit="8:00:00", long_time=Match(any_of("dsv4"), agentic=True))

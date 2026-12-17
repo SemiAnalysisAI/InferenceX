@@ -5,11 +5,42 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-from infx.results.metadata import parse_component_metadata, speculation_fields
+from infx.bench.env import InputError, parse_size_gb
+from infx.core.kv import KV_OFFLOAD_POOL_SIZE
+from infx.core.values import parse_component_metadata
+from infx.results.metadata import speculation_fields
 from infx.results.topology import Parallelism, validate_parallelism
 
 from .request_metrics import compute_request_metrics
-from .server_metrics import compute_server_metrics
+from .server_metrics import compute_server_metrics, endpoint_roles_from_env
+
+# Eviction under load costs up to ~0.2 on healthy runs; a wider gap points at the metric.
+SERVER_HIT_RATE_WARN_GAP = 0.25
+
+
+def _server_hit_rate_warnings(
+    disagg: bool, server_nested: dict[str, Any], request_nested: dict[str, Any]
+) -> list[str]:
+    """Return warnings for a server KV hit rate that cannot be trusted as a prefill hit rate."""
+    warnings: list[str] = []
+    roles = {source.get("role") for source in server_nested.get("sources") or []}
+    if disagg and roles and "prefill" not in roles:
+        warnings.append(
+            "Disaggregated run, but no server metrics endpoint is labelled prefill; "
+            "the server KV cache hit rate counts every endpoint"
+        )
+    server_hit_rate = server_nested["cache"].get("gpu_cache_hit_rate")
+    theoretical_hit_rate = request_nested["cache"].get("theoretical_cache_hit_rate")
+    if (
+        server_hit_rate is not None
+        and theoretical_hit_rate is not None
+        and server_hit_rate < theoretical_hit_rate - SERVER_HIT_RATE_WARN_GAP
+    ):
+        warnings.append(
+            f"Server KV cache hit rate {server_hit_rate:.1%} is more than "
+            f"{SERVER_HIT_RATE_WARN_GAP:.0%} below the theoretical {theoretical_hit_rate:.1%}"
+        )
+    return warnings
 
 
 def _env_int(env: Mapping[str, str], name: str, default: int = 0) -> int:
@@ -34,6 +65,13 @@ def _required_env(env: Mapping[str, str], name: str) -> str:
     if value in (None, ""):
         raise SystemExit(f"Missing required environment variable: {name}")
     return value
+
+
+def _required_gpu_count(env: Mapping[str, str], name: str) -> int:
+    count = int(_required_env(env, name))
+    if count <= 0:
+        raise SystemExit(f"{name} must be a positive integer")
+    return count
 
 
 def _optional_component_metadata(env: Mapping[str, str], env_name: str) -> dict[str, str] | None:
@@ -101,34 +139,21 @@ def _gpu_shape(env: Mapping[str, str]) -> tuple[dict[str, Any], int, int, int, s
             "dcp_size": parallelism.dcp_size,
             "pcp_size": parallelism.pcp_size,
         }
-        return fields, parallelism.gpus_per_worker, tp, ep, dp_attention
+        return fields, _required_gpu_count(env, "GPU_COUNT"), tp, ep, dp_attention
 
     prefill_num_workers = _env_int(env, "PREFILL_NUM_WORKERS")
-    prefill = Parallelism(
-        tp=_env_int(env, "PREFILL_TP"),
-        pp=_env_int(env, "PREFILL_PP_SIZE", 1),
-        dcp_size=_env_int(env, "PREFILL_DCP_SIZE", 1),
-        pcp_size=_env_int(env, "PREFILL_PCP_SIZE", 1),
-        dwdp_size=_env_int(env, "PREFILL_DWDP_SIZE", 1),
-        ep=_env_int(env, "PREFILL_EP", 1),
-    )
+    prefill = _role_parallelism(env, "PREFILL", with_dwdp=True)
     prefill_dp_attention = env.get("PREFILL_DP_ATTN", "false")
     decode_num_workers = _env_int(env, "DECODE_NUM_WORKERS")
-    decode = Parallelism(
-        tp=_env_int(env, "DECODE_TP"),
-        pp=_env_int(env, "DECODE_PP_SIZE", 1),
-        dcp_size=_env_int(env, "DECODE_DCP_SIZE", 1),
-        pcp_size=_env_int(env, "DECODE_PCP_SIZE", 1),
-        ep=_env_int(env, "DECODE_EP", 1),
-    )
+    decode = _role_parallelism(env, "DECODE", with_dwdp=False)
     decode_dp_attention = env.get("DECODE_DP_ATTN", "false")
     validate_parallelism(prefill, decode, error_type=SystemExit)
     prefill_hardware = env.get("PREFILL_HARDWARE", "")
     decode_hardware = env.get("DECODE_HARDWARE", "")
     if bool(prefill_hardware) != bool(decode_hardware):
         raise SystemExit("PREFILL_HARDWARE and DECODE_HARDWARE must be specified together.")
-    num_prefill_gpu = prefill_num_workers * prefill.gpus_per_worker
-    num_decode_gpu = decode_num_workers * decode.gpus_per_worker
+    num_prefill_gpu = prefill_num_workers * _required_gpu_count(env, "PREFILL_GPUS_PER_WORKER")
+    num_decode_gpu = decode_num_workers * _required_gpu_count(env, "DECODE_GPUS_PER_WORKER")
     num_gpus = num_prefill_gpu + num_decode_gpu
     decode = decode.for_decode(num_decode_gpu)
     tp = prefill.tp + decode.tp
@@ -150,6 +175,19 @@ def _gpu_shape(env: Mapping[str, str]) -> tuple[dict[str, Any], int, int, int, s
         fields["prefill_hw"] = prefill_hardware
         fields["decode_hw"] = decode_hardware
     return fields, num_gpus, tp, ep, dp_attention
+
+
+def _role_parallelism(env: Mapping[str, str], role: str, *, with_dwdp: bool) -> Parallelism:
+    """Read one disaggregated role's parallelism from its ``<role>_*`` variables."""
+    sizes = {
+        "tp": _env_int(env, f"{role}_TP"),
+        "pp": _env_int(env, f"{role}_PP_SIZE", 1),
+        "dcp_size": _env_int(env, f"{role}_DCP_SIZE", 1),
+        "pcp_size": _env_int(env, f"{role}_PCP_SIZE", 1),
+    }
+    if with_dwdp:
+        sizes["dwdp_size"] = _env_int(env, f"{role}_DWDP_SIZE", 1)
+    return Parallelism(**sizes, ep=_env_int(env, f"{role}_EP", 1))
 
 
 def build_result(
@@ -202,15 +240,22 @@ def build_result(
         "dp_attention": dp_attention,
         "kv_offloading": kv_offloading,
         "kv_offload_backend": kv_offload_backend,
-        "allocated_cpu_dram_gb": _env_int(env, "TOTAL_CPU_DRAM_GB"),
         "num_requests_total": request_accounting["records_total"],
         "num_requests_successful": len(records),
         "request_accounting": request_accounting,
     }
     agg.update(multinode_fields)
     agg.update(speculation_fields(env))
-    if decode_cpu_dram_gb := _env_int(env, "DECODE_CPU_DRAM_GB", 0):
-        agg["decode_allocated_cpu_dram_gb"] = decode_cpu_dram_gb
+    if worker_memory_mib := _env_int(env, "INFERENCEX_WORKER_MEMORY_MIB"):
+        agg["allocated_cpu_dram_gb"] = worker_memory_mib * 2**20 / 1e9
+    if decode_memory_mib := _env_int(env, "INFERENCEX_DECODE_MEMORY_MIB"):
+        agg["decode_allocated_cpu_dram_gb"] = decode_memory_mib * 2**20 / 1e9
+    for tier, name in KV_OFFLOAD_POOL_SIZE.items():
+        if value := env.get(name):
+            try:
+                agg[f"kv_offload_{tier}_gb"] = parse_size_gb(name, value)
+            except InputError as error:
+                raise SystemExit(str(error)) from None
 
     router = _optional_component_metadata(env, "ROUTER_METADATA")
     if router is not None:
@@ -227,12 +272,15 @@ def build_result(
             agg["dataset"] = dataset
 
     request_flat, request_nested = compute_request_metrics(records, aggregate, traces=traces)
-    _, server_nested, warnings = compute_server_metrics(
+    server_nested, warnings = compute_server_metrics(
         server_metrics,
         framework=framework,
         records=records,
         server_logs=server_logs,
+        endpoint_roles=endpoint_roles_from_env(env),
     )
+
+    warnings.extend(_server_hit_rate_warnings(agg["disagg"], server_nested, request_nested))
 
     if "total_tput_tps" in request_flat and num_gpus > 0:
         request_nested["throughput"]["per_gpu"] = {

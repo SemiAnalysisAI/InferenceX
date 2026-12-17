@@ -1,28 +1,24 @@
 import functools
 import io
 import json
+import math
 import re
 import subprocess
+import tempfile
 import zipfile
-from copy import deepcopy
+from fractions import Fraction
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-import yaml
+from hypothesis import given, settings, strategies as st
 
 from infx import github as gh
-from infx.bench.eval import meta as eval_meta
-from infx.config import project_root
-from infx.klaud import github, lifecycle, reporting, validation
+from infx.klaud import baselines, github, lifecycle, regressions, reporting, schemas, validation
 from infx.klaud.models import OwnedCandidate, identity
 from infx.results.eval_artifacts import eval_key
-from infx.results.evals import build_row
 from infx.tests.klaud.test_klaud_github import CANDIDATE_ID, FAMILY
 from infx.tests.workflows.test_validate_reusable_sweep_artifacts import write_eval_aggregate
-
-ROOT = project_root(Path(__file__).resolve().parents[4])
-WORKFLOWS = ROOT.parent / ".github/workflows"
 
 
 @pytest.fixture
@@ -188,7 +184,7 @@ def coverage_entry(conc, name="fixture"):
         "image": "fixture:latest", "model": "fixture/model", "model-prefix": "gptoss",
         "precision": "fp4", "framework": "vllm", "spec-decoding": "none",
         "runner": "h100-dgxc-slurm", "isl": 8192, "osl": 1024,
-        "tp": 2, "pp": 1, "dcp-size": 1, "pcp-size": 1, "ep": 1, "dp-attn": False,
+        "gpus-per-worker": 2, "tp": 2, "pp": 1, "dcp-size": 1, "pcp-size": 1, "ep": 1, "dp-attn": False,
         "conc": conc, "max-model-len": 9216, "exp-name": name, "disagg": False,
         "run-eval": True, "recipe-fingerprint": "a" * 64, "eval-suite": "gsm8k",
     }  # fmt: skip
@@ -255,7 +251,7 @@ def test_coverage_failure_labels_evals_from_the_canonical_matrix_not_the_manifes
 
 AGENTX = {
     "image": "fixture:new", "model-prefix": "dsr1", "runner": "b200-dgxc", "framework": "sglang",
-    "precision": "fp4", "spec-decoding": "none", "scenario-type": "agentic-coding", "tp": 8,
+    "precision": "fp4", "spec-decoding": "none", "scenario-type": "agentic-coding", "gpus-per-worker": 8, "tp": 8,
     "ep": 1, "dp-attn": False, "exp-name": "fixture", "recipe-fingerprint": "f" * 64,
     "eval-suite": "minimax_m3_full",
 }  # fmt: skip
@@ -293,25 +289,25 @@ def agentx_eval_row(conc, score, suite="minimax_m3_full"):
 def agentx_baseline(output=100.0, dataset="cc-traces-weka-062126", evals=(), dashboard=None):
     """A frozen baseline of the AGENTX c4 and c8 points, each at ``output`` tok/s/GPU."""
     points = [
-        reporting.Point(
-            key=reporting.point_key({**AGENTX, "conc": conc}),
-            label=reporting.point_label({**AGENTX, "conc": conc}), conc=conc,
+        schemas.Point(
+            key=schemas.point_key({**AGENTX, "conc": conc}),
+            label=schemas.point_label({**AGENTX, "conc": conc}), conc=conc,
             scenario="agentic-coding", dataset=dataset,
-            values=reporting.Values(
-                output_tps_gpu=output, dashboard=dashboard or reporting.Dashboard()
+            values=schemas.Values(
+                output_tps_gpu=output, dashboard=dashboard or schemas.Dashboard()
             ),
             result="passed",
         )
         for conc in (4, 8)
     ]  # fmt: skip
-    return reporting.Baseline(
+    return schemas.Baseline(
         family=FAMILY, date="2026-09-01", image="fixture:old",
-        goal=reporting.Prose(en="Update the image.", zh="更新镜像。"), sources=[], points=points,
+        goal=schemas.Prose(en="Update the image.", zh="更新镜像。"), sources=[], points=points,
         evals=list(evals),
     )  # fmt: skip
 
 
-FROZEN_AXES = reporting.Dashboard(intvty=100.0, e2el_ms=10000.0, ttft_ms=1000.0,
+FROZEN_AXES = schemas.Dashboard(intvty=100.0, e2el_ms=10000.0, ttft_ms=1000.0,
                                   e2e_norm_intvty=50.0)  # fmt: skip
 
 
@@ -375,17 +371,17 @@ OTHER_CORPUS = "semianalysisai/cc-traces-weka-062126-256k"
 def test_final_validation_blocks_regressions_against_the_frozen_baseline(rows, baseline, blocked):
     evidence = (AGENTX_MATRIX, rows, [agentx_eval_row(8, 0.95)])
     if blocked is None:
-        reporting.check_regressions(FINAL_RUN, evidence, baseline)
+        regressions.check_regressions(FINAL_RUN, evidence, baseline)
         return
     with pytest.raises(github.VerificationError, match=re.escape(blocked)):
-        reporting.check_regressions(FINAL_RUN, evidence, baseline)
+        regressions.check_regressions(FINAL_RUN, evidence, baseline)
 
 
 def test_normalized_interactivity_regression_only_warns(capsys):
     rows = [agentx_row(4, 100.0, latency=p90(normalized=5.0)), agentx_row(8, 100.0)]
     evidence = (AGENTX_MATRIX, rows, [agentx_eval_row(8, 0.95)])
 
-    reporting.check_regressions(FINAL_RUN, evidence, agentx_baseline(dashboard=FROZEN_AXES))
+    regressions.check_regressions(FINAL_RUN, evidence, agentx_baseline(dashboard=FROZEN_AXES))
 
     assert capsys.readouterr().out.startswith(
         "::warning::Klaud: dashboard E2E normalized interactivity fell more than 10% at AgentX c4"
@@ -406,16 +402,35 @@ def test_normalized_interactivity_regression_only_warns(capsys):
 ])  # fmt: skip
 def test_final_validation_blocks_evals_far_below_baseline_or_floor(suite, score, frozen, blocked):
     row = agentx_eval_row(8, score, suite)
-    evals = [] if frozen is None else [reporting.Evaluation(
+    evals = [] if frozen is None else [schemas.Evaluation(
         key=identity(eval_key(row)), suite=suite, metric="em_strict", score=frozen,
         samples=102, result="passed",
     )]  # fmt: skip
     evidence = (agentx_matrix(suite), [agentx_row(4, 100.0), agentx_row(8, 100.0)], [row])
     if blocked is None:
-        reporting.check_regressions(FINAL_RUN, evidence, agentx_baseline(evals=evals))
+        regressions.check_regressions(FINAL_RUN, evidence, agentx_baseline(evals=evals))
         return
     with pytest.raises(github.VerificationError, match=re.escape(blocked)):
-        reporting.check_regressions(FINAL_RUN, evidence, agentx_baseline(evals=evals))
+        regressions.check_regressions(FINAL_RUN, evidence, agentx_baseline(evals=evals))
+
+
+def test_final_validation_floors_gpqa_beside_gsm8k_as_its_own_suite():
+    gsm8k = {**agentx_eval_row(8, 0.95, "gsm8k"), "task": "gsm8k", "score_name": "em_strict"}
+    gpqa = {**gsm8k, "task": "gpqa_diamond", "score": 0.2}
+    frozen = schemas.Evaluation(
+        key=identity(eval_key(gsm8k)), suite="gsm8k", metric="em_strict", score=0.95,
+        samples=1319, result="passed",
+    )  # fmt: skip
+    evidence = (agentx_matrix("gsm8k"), [agentx_row(4, 100.0), agentx_row(8, 100.0)], [gsm8k, gpqa])
+
+    assert [row.suite for row in reporting.final_evals(FINAL_RUN, [gsm8k, gpqa])] == [
+        "gsm8k", "gpqa_diamond",
+    ]
+    with pytest.raises(github.VerificationError, match="20%"):
+        regressions.check_regressions(FINAL_RUN, evidence, agentx_baseline(evals=[frozen]))
+    passing = {**gpqa, "score": 0.85}
+    evidence = (evidence[0], evidence[1], [gsm8k, passing])
+    regressions.check_regressions(FINAL_RUN, evidence, agentx_baseline(evals=[frozen]))
 
 
 def test_final_validation_runs_the_regression_guard(monkeypatch):
@@ -425,7 +440,7 @@ def test_final_validation_runs_the_regression_guard(monkeypatch):
     )  # fmt: skip
     monkeypatch.setattr(session, "pulls", lambda: [{"number": 7}])
     monkeypatch.setattr(reporting, "baseline_for", lambda *_: agentx_baseline())
-    monkeypatch.setattr(reporting, "check_baseline_coverage", lambda *_: None)
+    monkeypatch.setattr(baselines, "check_baseline_coverage", lambda *_: None)
     monkeypatch.setattr(lifecycle, "verify_sweep", lambda *_: (
         AGENTX_MATRIX, [agentx_row(4, 20.0), agentx_row(8, 20.0)], [agentx_eval_row(8, 0.95)],
     ))  # fmt: skip
@@ -436,7 +451,7 @@ def test_final_validation_runs_the_regression_guard(monkeypatch):
 
 def attempt_evals(*keys):
     return [
-        reporting.Evaluation(key=key * 64, suite="gsm8k", metric="em_strict", result="passed")
+        schemas.Evaluation(key=key * 64, suite="gsm8k", metric="em_strict", result="passed")
         for key in keys
     ]
 
@@ -458,10 +473,10 @@ def test_publishing_an_attempt_warns_when_no_eval_matches_the_baseline(
         refresh=lambda pull: pull,
         runs=lambda: [{"id": 9, "head_sha": "c" * 40, "run_attempt": 1}],
     )
-    frozen = None if baseline is None else reporting.Baseline.model_construct(
+    frozen = None if baseline is None else schemas.Baseline.model_construct(
         evals=attempt_evals(*baseline)
     )
-    record = reporting.Attempt.model_construct(
+    record = schemas.Attempt.model_construct(
         kind="initial", number=0, head="c" * 40, run_id=9, run_attempt=1, status="running",
         points=[], evals=attempt_evals(*attempt),
     )
@@ -478,82 +493,118 @@ def test_publishing_an_attempt_warns_when_no_eval_matches_the_baseline(
     assert (warning in capsys.readouterr().out) is warned
 
 
-@functools.cache
-def workflow_env(template):
-    return yaml.safe_load((WORKFLOWS / template).read_text())["env"]
-
-
-CONFIG_EXPRESSION = re.compile(
-    r"\$\{\{ (?:inputs\.scenario-type == 'agentic-coding' && '(?P<agentic>[^']*)' \|\| )?"
-    r"fromJSON\(inputs\.config\)(?:\.(?P<dotted>[\w.-]+)|\['(?P<indexed>[\w-]+)'\])"
-    r"(?: \|\| '?(?P<default>[^' }]*)'?)? \}\}"
+STATUS_FORMS = st.sampled_from(
+    ["Something went wrong (HTTP {})", "HTTP {}", "HTTP {}: Bad Gateway"]
 )
+HINTS = st.sampled_from(["", "\nTry authenticating with:  gh auth login"])
+TRANSPORT_FAILURES = (
+    "read tcp 10.0.0.1:443: read: connection reset by peer",
+    'Get "https://api.github.com/repos": unexpected EOF',
+    "net/http: TLS handshake timeout",
+    "dial tcp 140.82.112.6:443: i/o timeout",
+)
+TRANSIENT_FAILURES = st.one_of(
+    st.just(None),
+    st.builds("gh: {}{}\n".format, st.builds(str.format, STATUS_FORMS, st.integers(500, 599)),
+              HINTS),
+    st.sampled_from(TRANSPORT_FAILURES).map(lambda text: text + "\n"),
+).map(lambda stderr: (stderr, True))  # fmt: skip
+PERMANENT_FAILURES = st.one_of(
+    st.just(""),
+    st.builds("gh: {}{}\n{}".format, st.builds(str.format, STATUS_FORMS, st.integers(400, 499)),
+              HINTS, st.sampled_from(["", *TRANSPORT_FAILURES])),
+).map(lambda stderr: (stderr, False))  # fmt: skip
 
 
-def rendered(value):
-    """``value`` as GitHub Actions renders it into an environment variable."""
-    if isinstance(value, bool):
-        return str(value).lower()
-    return "" if value is None else str(value)
+@pytest.mark.parametrize("call", ["read", "download"])
+@settings(max_examples=60)
+@given(failures=st.lists(st.one_of(TRANSIENT_FAILURES, PERMANENT_FAILURES), max_size=4))
+def test_reads_repeat_only_transient_failures_and_at_most_three_times(call, failures):
+    """A None failure times out; any other is gh's stderr."""
+    errors = [
+        subprocess.TimeoutExpired(["gh", "api"], 60) if stderr is None
+        else subprocess.CalledProcessError(
+            1, ["gh", "api"], stderr=stderr if call == "read" else stderr.encode())
+        for stderr, _ in failures
+    ]  # fmt: skip
+    attempts = next(
+        (number for number, (_, transient) in enumerate(failures[:3], 1) if not transient),
+        min(len(failures) + 1, 3),
+    )
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w") as bundle:
+        bundle.writestr("plan.json", '{"ok": true}')
+    calls, delays = [], []
+
+    def respond(*args, **_kwargs):
+        calls.append(args)
+        if len(calls) <= len(errors):
+            raise errors[len(calls) - 1]
+        if call == "read":
+            return {"ok": True}
+        return subprocess.CompletedProcess(args[0], 0, archive.getvalue(), b"")
+
+    with pytest.MonkeyPatch.context() as mp, tempfile.TemporaryDirectory() as scratch:
+        mp.setattr(github, "sleep", delays.append)
+        mp.setattr(github.sys, "stderr", io.StringIO())
+        if call == "read":
+            mp.setattr(gh, "api", respond)
+            run = functools.partial(github.read, "example/project", "pulls/7")
+        else:
+            mp.setattr(github.subprocess, "run", respond)
+            run = functools.partial(
+                github.download_json, "example/project", ARTIFACT, Path(scratch)
+            )
+        if attempts <= len(errors):
+            with pytest.raises(type(errors[attempts - 1])) as raised:
+                run()
+            assert raised.value is errors[attempts - 1]
+        elif call == "read":
+            assert run() == {"ok": True}
+        else:
+            run()
+            assert json.loads((Path(scratch) / "plan.json").read_text()) == {"ok": True}
+
+    assert len(calls) == attempts
+    assert delays == [1, 4][: attempts - 1]
 
 
-def eval_environment(entry, template):
-    """The environment ``template`` gives an eval job of matrix ``entry``.
-
-    Config fields resolve through the template's own env expressions, so renaming a field in
-    either the workflow or the generator breaks the round trip.
-    """
-    environ = {"RUNNER_TYPE": entry["runner"], "EVAL_SUITE": entry.get("eval-suite") or ""}
-    for name, expression in workflow_env(template).items():
-        if expression == "${{ inputs.dp-attn }}":
-            environ[name] = rendered(entry.get("dp-attn"))
-        elif isinstance(expression, str) and (match := CONFIG_EXPRESSION.fullmatch(expression)):
-            if match["agentic"] is not None:
-                environ[name] = match["agentic"]
-                continue
-            value = entry
-            for part in (match["dotted"] or match["indexed"]).split("."):
-                value = value.get(part) if isinstance(value, dict) else None
-            environ[name] = rendered(value) or (match["default"] or "")
-        elif not isinstance(expression, str) or "${{" not in expression:
-            environ[name] = rendered(expression)
-    return environ
+def profiled_row(failed, profiled, warmup, warmup_errors):
+    """An AgentX c8 row that dropped ``warmup`` warmup requests, ``warmup_errors`` of which
+    errored, and ``failed`` of its ``profiled`` requests."""
+    return {**agentx_row(8, 100.0), "request_accounting": {
+        "records_total": warmup + profiled, "records_profiled": profiled - failed,
+        "records_dropped_total": warmup + failed, "records_warmup_dropped": warmup,
+        "records_error_dropped": failed + warmup_errors, "error_categories": {},
+    }}  # fmt: skip
 
 
-def canonical_evals():
-    """Every default eval of every live agentic family on this checkout, with its family."""
-    from infx.matrix.generate import generate_test_config_sweep, mark_eval_entries
-    from infx.matrix.validation import load_config_files, load_runner_file
+@given(counts=st.integers(1, 2000).flatmap(
+           lambda profiled: st.tuples(st.integers(0, profiled), st.just(profiled))),
+       warmup=st.integers(0, 200).flatmap(
+           lambda warmup: st.tuples(st.just(warmup), st.integers(0, warmup))))  # fmt: skip
+def test_only_profiled_request_errors_count_toward_the_error_gate(counts, warmup):
+    failed, profiled = counts
+    row = profiled_row(failed, profiled, *warmup)
+    evidence = (AGENTX_MATRIX, [agentx_row(4, 100.0), row], [agentx_eval_row(8, 0.95)])
 
-    runners = load_runner_file(str(ROOT / "configs/runners.yaml"))
-    for path in sorted((ROOT / "configs").glob("*-master.yaml")):
-        configs = load_config_files([str(path)])
-        for key in configs:
-            entries = [
-                entry
-                for entry in generate_test_config_sweep(
-                    SimpleNamespace(config_keys=[key]), configs, runners, ROOT
-                )
-                if validation.in_scope(entry)
-            ]
-            for entry in mark_eval_entries(deepcopy(entries), ROOT):
-                if entry.get("run-eval"):
-                    yield f"{path.name}:{key}", entry
+    assert schemas.values(row).request_errors == failed
+    if Fraction(failed, profiled) > Fraction(1, 20):
+        with pytest.raises(github.VerificationError, match=r"request errors exceed 5% at AgentX"):
+            regressions.check_regressions(FINAL_RUN, evidence, agentx_baseline())
+    else:
+        regressions.check_regressions(FINAL_RUN, evidence, agentx_baseline())
 
 
-def test_every_canonical_eval_identity_round_trips_through_the_collector():
-    checked, multinode = 0, set()
-    for family, entry in canonical_evals():
-        multi = entry.get("prefill") is not None
-        template = "benchmark-multinode-tmpl.yml" if multi else "benchmark-tmpl.yml"
-        environ = eval_environment(entry, template)
-        for key, _, conc in validation.eval_identities({"evals": [entry]}):
-            suite = entry.get("eval-suite") or "gsm8k"
-            document = json.loads(json.dumps(eval_meta.build(environ, conc=conc, suite=suite)))
-            row = build_row(document, {"task": suite, "strict": 0.9, "n_eff": 100})
-            assert eval_key(row) == key, family
-            checked += 1
-            if multi:
-                multinode.add(family)
-    assert checked
-    assert multinode
+@given(prefill=st.integers(1, 64), decode=st.integers(1, 64), disagg=st.booleans(),
+       published=st.floats(1.0, 10_000.0))  # fmt: skip
+def test_disaggregated_output_throughput_compares_per_decode_gpu(
+    prefill, decode, disagg, published
+):
+    gpus = prefill + decode
+    per_gpu = published * decode / gpus if disagg else published
+    row = {**agentx_row(4, per_gpu), "disagg": disagg, "num_gpus": gpus, "num_decode_gpu": decode}
+    evidence = (AGENTX_MATRIX, [row, agentx_row(8, published)], [agentx_eval_row(8, 0.95)])
+
+    assert math.isclose(schemas.values(row).output_tps_gpu, published)
+    regressions.check_regressions(FINAL_RUN, evidence, agentx_baseline(output=published))
