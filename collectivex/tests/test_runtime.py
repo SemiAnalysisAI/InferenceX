@@ -370,6 +370,18 @@ class UcclInflightBudgetTests(unittest.TestCase):
                 self.assertEqual(
                     self._budget(registry, inherited).stdout.strip().splitlines()[-1], expected)
 
+    def test_the_registry_budget_reaches_nvidia_pools_too(self) -> None:
+        # The adapter labels a row from the registry value, so the profile must apply it.
+        for registry, expected in (("1572864", "1572864"), ("", "unset")):
+            with self.subTest(registry=registry):
+                stdout = run_common(
+                    "collx_apply_network_profile 2 nvlink-rdma;"
+                    ' echo "${UCCL_IB_MAX_INFLIGHT_BYTES:-unset}"', check=True,
+                    env={"PATH": os.environ["PATH"], "COLLX_RDMA_DEVICES": "mlx5_0:1",
+                         "COLLX_UCCL_INFLIGHT_BYTES": registry, "UCCL_IB_MAX_INFLIGHT_BYTES": "999"},
+                ).stdout
+                self.assertEqual(stdout.strip().splitlines()[-1], expected)
+
     def test_a_malformed_budget_fails_closed(self) -> None:
         self.assertNotEqual(self._budget("2MiB").returncode, 0)
 

@@ -450,16 +450,14 @@ collx_apply_network_profile() {
   export UCCL_IB_HCA="=$COLLX_RDMA_DEVICES"
   export UCCL_SOCKET_IFNAME="${COLLX_SOCKET_IFNAME:-}"
   if [ "${COLLX_VENDOR:-nvidia}" = amd ]; then
-    # UCCL's README budget for Pollara (2 MiB; it lists 1.5 MiB for Broadcom Thor-2). A pool's
-    # registry uccl_inflight_bytes replaces it.
-    if [ -n "${COLLX_UCCL_INFLIGHT_BYTES:-}" ]; then
-      [[ "$COLLX_UCCL_INFLIGHT_BYTES" =~ ^[1-9][0-9]{0,9}$ ]] \
-        || collx_die "invalid private UCCL inflight byte budget"
-      export UCCL_IB_MAX_INFLIGHT_BYTES="$COLLX_UCCL_INFLIGHT_BYTES"
-    else
-      export UCCL_IB_MAX_INFLIGHT_BYTES=2097152
-    fi
-    export UCCL_IB_MAX_INFLIGHT_NORMAL=1
+    # UCCL's README budget for Pollara (2 MiB; it lists 1.5 MiB for Broadcom Thor-2).
+    export UCCL_IB_MAX_INFLIGHT_BYTES=2097152 UCCL_IB_MAX_INFLIGHT_NORMAL=1
+  fi
+  # A pool's registry uccl_inflight_bytes replaces the byte budget; the adapter labels such rows.
+  if [ -n "${COLLX_UCCL_INFLIGHT_BYTES:-}" ]; then
+    [[ "$COLLX_UCCL_INFLIGHT_BYTES" =~ ^[1-9][0-9]{0,9}$ ]] \
+      || collx_die "invalid private UCCL inflight byte budget"
+    export UCCL_IB_MAX_INFLIGHT_BYTES="$COLLX_UCCL_INFLIGHT_BYTES"
   fi
   # NCCL's default dual-port fusion collapses each card into one "fused" device, and NCCL's IB GIN
   # does not run on fused devices; the deep_ep EP16 hybrid path then asserts
