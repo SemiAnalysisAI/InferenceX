@@ -197,6 +197,9 @@ def _sglang_spec(role: Mapping[str, Any]) -> dict[str, Any]:
     if algorithm == "dspark":
         greedy = sglang_env_bool(role.get("env") or {}, "SGLANG_DSPARK_USE_GREEDY_DRAFT")
         spec["draft_sample_method"] = "greedy" if greedy else "probabilistic"
+    elif algorithm == "dflash" and "dflash2" in str(spec["model"]).lower():
+        # SGLang DFlash2 drafts probabilistically through its candidate selector on GPU.
+        spec["draft_sample_method"] = "probabilistic"
     elif algorithm in ("eagle", "eagle3", "nextn") and (
         args.get("speculative-use-rejection-sampling") is True
         or args.get("speculative-use-block-verification") is True

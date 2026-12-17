@@ -43,13 +43,16 @@ def populate(metrics: dict[str, dict[str, Any]], nested: dict[str, Any]) -> None
     )
     device_hits = cached_by_source.get("device")
     host_hits = cached_by_source.get("host")
+    host_used = gauge_stat(metrics, "sglang:hicache_host_used_tokens")
+    host_total = gauge_stat(metrics, "sglang:hicache_host_total_tokens")
+    # SGLang exports the host cache_source series only after the first host hit.
+    if host_hits is None and cached_by_source and host_total:
+        host_hits = 0.0
     total_cached = sum(cached_by_source.values()) if cached_by_source else None
     host_rate = rate(host_hits, prompt_total)
     overall_rate = rate(total_cached, prompt_total)
     if overall_rate is None:
         overall_rate = average_rate(metrics, "sglang:cache_hit_rate")
-    host_used = gauge_stat(metrics, "sglang:hicache_host_used_tokens")
-    host_total = gauge_stat(metrics, "sglang:hicache_host_total_tokens")
 
     nested["cache"].update(
         {
@@ -85,7 +88,10 @@ def populate(metrics: dict[str, dict[str, Any]], nested: dict[str, Any]) -> None
                 "computed": sum_stat(
                     metrics,
                     "sglang:realtime_tokens",
-                    series_filter=lambda series: label_value(series, "mode") == "prefill_compute",
+                    series_filter=lambda series: (
+                        label_value(series, "mode") == "prefill_compute"
+                        and (scope is None or scope(series))
+                    ),
                 ),
                 "raw": cached_by_source,
             },
