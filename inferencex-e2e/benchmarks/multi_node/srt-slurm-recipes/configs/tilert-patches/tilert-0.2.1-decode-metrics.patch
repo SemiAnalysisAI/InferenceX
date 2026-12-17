@@ -1,0 +1,216 @@
+diff -ruN a/tilert/pd_vllm/leader_iso.py b/tilert/pd_vllm/leader_iso.py
+--- a/tilert/pd_vllm/leader_iso.py
++++ b/tilert/pd_vllm/leader_iso.py
+@@ -12,6 +12,7 @@
+ import time
+ from types import SimpleNamespace
+ from typing import Any, Callable
++from tilert.pd_vllm import metrics
+ from tilert.pd_vllm import shm_ring as sr
+ logger = logging.getLogger('pd_vllm.leader_iso')
+ U_SUBMIT, U_CANCEL, U_PEND, U_FWD = (32, 33, 34, 35)
+@@ -59,12 +60,17 @@
+             ld = s.load()
+         except Exception:
+             return
+-        key = (tuple(sorted(cards.items())), tuple(sorted(ld.items())))
++        mv = metrics.COUNTERS.version
++        key = (tuple(sorted(cards.items())), tuple(sorted(ld.items())), mv)
+         if key == self._load_key:
+             return
++        fresh = self._load_key is None or self._load_key[2] != mv
+         self._load_key = key
+         self.stats['loads'] += 1
+-        self.post(0, D_LOAD, {'cards': {str(c): int(n) for c, n in cards.items()}, 'load': ld})
++        p = {'cards': {str(c): int(n) for c, n in cards.items()}, 'load': ld}
++        if fresh:
++            p['metrics'] = metrics.COUNTERS.export()
++        self.post(0, D_LOAD, p)
+ 
+     def landed(self, rid: str) -> None:
+         self.stats['landed'] += 1
+@@ -324,6 +330,7 @@
+         self.up, self.stage, self.capacity, self._rewind = (up, stage, int(capacity), bool(rewind))
+         self._load = dict(load or {'capacity': capacity, 'active': 0, 'queued': 0})
+         self._cards: dict[int, int] = {}
++        self._metrics: dict | None = None
+         self.submitted: set[int] = set()
+         self._thread = threading.current_thread()
+ 
+@@ -342,6 +349,11 @@
+     def set_load(self, p: dict) -> None:
+         self._cards = {int(c): int(n) for c, n in (p.get('cards') or {}).items()}
+         self._load = dict(p.get('load') or self._load)
++        if p.get('metrics') is not None:
++            self._metrics = p['metrics']
++
++    def metrics_export(self) -> dict | None:
++        return self._metrics
+ 
+     def load(self) -> dict:
+         return dict(self._load)
+diff -ruN a/tilert/pd_vllm/metrics.py b/tilert/pd_vllm/metrics.py
+--- a/tilert/pd_vllm/metrics.py
++++ b/tilert/pd_vllm/metrics.py
+@@ -0,0 +1,97 @@
++from __future__ import annotations
++import threading
++import time
++from typing import Any
++CONTENT_TYPE = 'text/plain; version=0.0.4; charset=utf-8'
++BUCKETS = (0.01, 0.03, 0.1, 0.3, 1, 3, 10, 30, 100, 300)
++STAGES = ('wire_wait', 'queue', 'decode')
++LOCAL_STAGES = ('wire_wait',)
++
++class Counters:
++
++    def __init__(self) -> None:
++        self._lock = threading.Lock()
++        self.version = 0
++        self.req: dict[str, int] = {}
++        self.prompt = self.gen = self.verify = 0
++        self.hist = {s: [0] * (len(BUCKETS) + 1) + [0.0] for s in STAGES}
++
++    def _observe(self, stage: str, s: float) -> None:
++        h = self.hist[stage]
++        i = 0
++        while i < len(BUCKETS) and s > BUCKETS[i]:
++            i += 1
++        h[i] += 1
++        h[-1] += s
++
++    def observe(self, stage: str, s: float) -> None:
++        with self._lock:
++            self._observe(stage, max(0.0, float(s)))
++            self.version += 1
++
++    def ended(self, r: Any) -> None:
++        now = time.time()
++        t_submit, t_admit = (getattr(r, 't_submit', now), getattr(r, 't_admit', 0.0))
++        with self._lock:
++            reason = str(getattr(r, 'finish', 'length'))
++            self.req[reason] = self.req.get(reason, 0) + 1
++            self.prompt += int(getattr(r, 'n', 0))
++            self.gen += 1 + int(getattr(r, 'accepted', 0))
++            self.verify += int(getattr(r, 'launches', 0))
++            self._observe('queue', max(0.0, (t_admit or now) - t_submit))
++            if t_admit:
++                self._observe('decode', max(0.0, now - t_admit))
++            self.version += 1
++
++    def export(self) -> dict:
++        with self._lock:
++            return {'req': dict(self.req), 'prompt': self.prompt, 'gen': self.gen, 'verify': self.verify, 'hist': {s: list(h) for s, h in self.hist.items()}}
++
++    def merged(self, base: dict | None) -> dict:
++        mine = self.export()
++        if base is None:
++            return mine
++        out = dict(base, hist=dict(base.get('hist') or {}))
++        for s in LOCAL_STAGES:
++            out['hist'][s] = mine['hist'][s]
++        return out
++COUNTERS = Counters()
++
++def _num(v: float) -> str:
++    return repr(float(v)) if isinstance(v, float) else str(int(v))
++
++def render(m: dict | None, running: int) -> str:
++    m = m or {}
++    out = []
++
++    def head(name: str, kind: str, text: str) -> None:
++        out.append(f'# HELP {name} {text}')
++        out.append(f'# TYPE {name} {kind}')
++    head('tilert:num_requests_running', 'gauge', 'Requests being decoded.')
++    out.append(f'tilert:num_requests_running {int(running)}')
++    head('tilert:request_success_total', 'counter', 'Decoded requests.')
++    for reason, n in sorted((m.get('req') or {}).items()):
++        out.append(f'tilert:request_success_total{{finished_reason="{reason}"}} {int(n)}')
++    for key, name, text in (('prompt', 'prompt_tokens', 'Prompt tokens received as KV.'), ('gen', 'generation_tokens', 'Generated tokens.'), ('verify', 'spec_verify_calls', 'MTP verify steps.')):
++        head(f'tilert:{name}_total', 'counter', text)
++        out.append(f'tilert:{name}_total {int(m.get(key, 0))}')
++    name = 'tilert:per_stage_req_latency_seconds'
++    head(name, 'histogram', 'Request time per stage.')
++    hist = m.get('hist') or {}
++    for s in STAGES:
++        h = hist.get(s) or [0] * (len(BUCKETS) + 1) + [0.0]
++        cum = 0
++        for b, n in zip((*BUCKETS, '+Inf'), h[:-1]):
++            cum += int(n)
++            le = b if isinstance(b, str) else _num(float(b))
++            out.append(f'{name}_bucket{{le="{le}",stage="{s}"}} {cum}')
++        out.append(f'{name}_count{{stage="{s}"}} {cum}')
++        out.append(f'{name}_sum{{stage="{s}"}} {_num(float(h[-1]))}')
++    return '\n'.join(out) + '\n'
++
++async def front_text(hub: Any) -> str:
++    st = await hub.rpc({'op': 'status'}, timeout=5.0)
++    ld = hub.load() or {}
++    text = render((st or {}).get('metrics'), int(ld.get('active', (st or {}).get('active', 0))))
++    hub.metrics_text = text
++    return text
+diff -ruN a/tilert/pd_vllm/out_front.py b/tilert/pd_vllm/out_front.py
+--- a/tilert/pd_vllm/out_front.py
++++ b/tilert/pd_vllm/out_front.py
+@@ -203,6 +203,18 @@
+     def capabilities():
+         return {'penalties': False, 'ignore_eos': True, 'max_concurrency': _capacity(), 'logprobs': False, 'grammar': False}
+ 
++    @app.get('/metrics')
++    async def prometheus_metrics():
++        from fastapi.responses import Response
++        from tilert.pd_vllm import metrics
++        try:
++            text = await metrics.front_text(hub)
++        except Exception:
++            text = getattr(hub, 'metrics_text', None)
++            if text is None:
++                raise
++        return Response(text, media_type=metrics.CONTENT_TYPE)
++
+     @app.get('/decode/status')
+     async def decode_status():
+         st = await hub.rpc({'op': 'status'})
+diff -ruN a/tilert/pd_vllm/proc_a.py b/tilert/pd_vllm/proc_a.py
+--- a/tilert/pd_vllm/proc_a.py
++++ b/tilert/pd_vllm/proc_a.py
+@@ -6,6 +6,7 @@
+ import threading
+ import time
+ from typing import Any, Callable
++from tilert.pd_vllm import metrics
+ logger = logging.getLogger('pd_vllm.proc_a')
+ 
+ class _Fut:
+@@ -201,6 +202,7 @@
+             refuse({'error': str(e), 'rid': rid}, 500)
+             return
+         self.emitter.accept(h, {'n': int(conv.seq_len), 'wire_wait': round(1000 * (t_recv - t0), 1), 't_recv': t_recv})
++        metrics.COUNTERS.observe('wire_wait', t_recv - t0)
+         try:
+             self.sched.submit(conv, body.get('first_token_id'), int(body['max_tokens']), body.get('sampling'), cancel, on_landed, handle=h)
+             self.stats['accepted'] += 1
+@@ -269,6 +271,8 @@
+ 
+     def snapshot(self) -> dict:
+         out = {**self.sched.load(), 'receive': self.server.state_snapshot(), 'a': dict(self.stats)}
++        got = getattr(self.sched, 'metrics_export', None)
++        out['metrics'] = metrics.COUNTERS.merged(got() if got is not None else None)
+         return out
+ 
+     def run(self, poll_s: float=0.02) -> None:
+@@ -317,8 +321,11 @@
+ 
+     def post(self, r: Any, item: Any) -> None:
+         self.inner.post(r, item)
+-        if self.control is not None and isinstance(item, tuple) and item and (item[0] in ('done', 'error')):
+-            self.control.ended(int(getattr(r, 'handle', 0)))
++        if isinstance(item, tuple) and item and (item[0] in ('done', 'error')):
++            if item[0] == 'done':
++                metrics.COUNTERS.ended(r)
++            if self.control is not None:
++                self.control.ended(int(getattr(r, 'handle', 0)))
+ 
+     def __getattr__(self, name: str) -> Any:
+         return getattr(self.inner, name)

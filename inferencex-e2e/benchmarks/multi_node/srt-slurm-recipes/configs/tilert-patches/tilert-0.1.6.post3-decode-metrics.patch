@@ -1,0 +1,140 @@
+diff -ruN a/tilert/pd_vllm/decode_server.py b/tilert/pd_vllm/decode_server.py
+--- a/tilert/pd_vllm/decode_server.py
++++ b/tilert/pd_vllm/decode_server.py
+@@ -8,11 +8,13 @@
+ import sys
+ import threading
+ import time
++from types import SimpleNamespace
+ import uvicorn
+ from fastapi import FastAPI
+-from fastapi.responses import JSONResponse, StreamingResponse
++from fastapi.responses import JSONResponse, Response, StreamingResponse
+ from pydantic import BaseModel
+ from tilert.pd_vllm.capabilities import CapabilityError, engine_capabilities, validate_generation_request
++from tilert.pd_vllm import metrics
+ from tilert.pd_vllm.grammar_spec import GrammarError, GrammarViolationError
+ from tilert.pd_vllm.receive_server import ReceiveServer
+ logger = logging.getLogger('pd_vllm.decode_server')
+@@ -43,6 +45,10 @@
+     def health():
+         return {'status': 'ok'}
+ 
++    @app.get('/metrics')
++    def prometheus_metrics():
++        return Response(metrics.render(metrics.COUNTERS.export(), lock.locked()), media_type=metrics.CONTENT_TYPE)
++
+     @app.get('/capabilities')
+     def capabilities():
+         caps = engine_capabilities(engine)
+@@ -103,6 +109,9 @@
+             _cleanup()
+ 
+     def _log_reqstat(body, req, n_tokens, timing):
++        t_admit = time.time() - timing['decode'] / 1000
++        metrics.COUNTERS.observe('wire_wait', timing['wire_wait'] / 1000)
++        metrics.COUNTERS.ended(SimpleNamespace(finish=timing.get('finish_reason', 'stop'), n=req.seq_len, accepted=n_tokens - 1, launches=timing.get('mtp_verify_calls', 0), t_submit=t_admit - (timing['convert'] + timing['inject']) / 1000, t_admit=t_admit))
+         logger.info('REQSTAT rid=%s seq=%d completion=%d %s', body.rid, req.seq_len, n_tokens, ' '.join((f'{k}={v}' for k, v in timing.items())))
+ 
+     @app.post('/pd/decode')
+diff -ruN a/tilert/pd_vllm/metrics.py b/tilert/pd_vllm/metrics.py
+--- a/tilert/pd_vllm/metrics.py
++++ b/tilert/pd_vllm/metrics.py
+@@ -0,0 +1,97 @@
++from __future__ import annotations
++import threading
++import time
++from typing import Any
++CONTENT_TYPE = 'text/plain; version=0.0.4; charset=utf-8'
++BUCKETS = (0.01, 0.03, 0.1, 0.3, 1, 3, 10, 30, 100, 300)
++STAGES = ('wire_wait', 'queue', 'decode')
++LOCAL_STAGES = ('wire_wait',)
++
++class Counters:
++
++    def __init__(self) -> None:
++        self._lock = threading.Lock()
++        self.version = 0
++        self.req: dict[str, int] = {}
++        self.prompt = self.gen = self.verify = 0
++        self.hist = {s: [0] * (len(BUCKETS) + 1) + [0.0] for s in STAGES}
++
++    def _observe(self, stage: str, s: float) -> None:
++        h = self.hist[stage]
++        i = 0
++        while i < len(BUCKETS) and s > BUCKETS[i]:
++            i += 1
++        h[i] += 1
++        h[-1] += s
++
++    def observe(self, stage: str, s: float) -> None:
++        with self._lock:
++            self._observe(stage, max(0.0, float(s)))
++            self.version += 1
++
++    def ended(self, r: Any) -> None:
++        now = time.time()
++        t_submit, t_admit = (getattr(r, 't_submit', now), getattr(r, 't_admit', 0.0))
++        with self._lock:
++            reason = str(getattr(r, 'finish', 'length'))
++            self.req[reason] = self.req.get(reason, 0) + 1
++            self.prompt += int(getattr(r, 'n', 0))
++            self.gen += 1 + int(getattr(r, 'accepted', 0))
++            self.verify += int(getattr(r, 'launches', 0))
++            self._observe('queue', max(0.0, (t_admit or now) - t_submit))
++            if t_admit:
++                self._observe('decode', max(0.0, now - t_admit))
++            self.version += 1
++
++    def export(self) -> dict:
++        with self._lock:
++            return {'req': dict(self.req), 'prompt': self.prompt, 'gen': self.gen, 'verify': self.verify, 'hist': {s: list(h) for s, h in self.hist.items()}}
++
++    def merged(self, base: dict | None) -> dict:
++        mine = self.export()
++        if base is None:
++            return mine
++        out = dict(base, hist=dict(base.get('hist') or {}))
++        for s in LOCAL_STAGES:
++            out['hist'][s] = mine['hist'][s]
++        return out
++COUNTERS = Counters()
++
++def _num(v: float) -> str:
++    return repr(float(v)) if isinstance(v, float) else str(int(v))
++
++def render(m: dict | None, running: int) -> str:
++    m = m or {}
++    out = []
++
++    def head(name: str, kind: str, text: str) -> None:
++        out.append(f'# HELP {name} {text}')
++        out.append(f'# TYPE {name} {kind}')
++    head('tilert:num_requests_running', 'gauge', 'Requests being decoded.')
++    out.append(f'tilert:num_requests_running {int(running)}')
++    head('tilert:request_success_total', 'counter', 'Decoded requests.')
++    for reason, n in sorted((m.get('req') or {}).items()):
++        out.append(f'tilert:request_success_total{{finished_reason="{reason}"}} {int(n)}')
++    for key, name, text in (('prompt', 'prompt_tokens', 'Prompt tokens received as KV.'), ('gen', 'generation_tokens', 'Generated tokens.'), ('verify', 'spec_verify_calls', 'MTP verify steps.')):
++        head(f'tilert:{name}_total', 'counter', text)
++        out.append(f'tilert:{name}_total {int(m.get(key, 0))}')
++    name = 'tilert:per_stage_req_latency_seconds'
++    head(name, 'histogram', 'Request time per stage.')
++    hist = m.get('hist') or {}
++    for s in STAGES:
++        h = hist.get(s) or [0] * (len(BUCKETS) + 1) + [0.0]
++        cum = 0
++        for b, n in zip((*BUCKETS, '+Inf'), h[:-1]):
++            cum += int(n)
++            le = b if isinstance(b, str) else _num(float(b))
++            out.append(f'{name}_bucket{{le="{le}",stage="{s}"}} {cum}')
++        out.append(f'{name}_count{{stage="{s}"}} {cum}')
++        out.append(f'{name}_sum{{stage="{s}"}} {_num(float(h[-1]))}')
++    return '\n'.join(out) + '\n'
++
++async def front_text(hub: Any) -> str:
++    st = await hub.rpc({'op': 'status'}, timeout=5.0)
++    ld = hub.load() or {}
++    text = render((st or {}).get('metrics'), int(ld.get('active', (st or {}).get('active', 0))))
++    hub.metrics_text = text
++    return text

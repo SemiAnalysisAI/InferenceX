@@ -92,6 +92,9 @@ PY
 else
     # The tilert release carries the serving layer (PD code and its engine API).
     pip_retry install --quiet --no-cache-dir "$tilert_wheel"
+    command -v patch >/dev/null 2>&1 || { apt-get update -qq && apt-get install -y -qq patch >/dev/null; }
+    patch -p1 -d "$(python3 -c 'import importlib.util as u, pathlib; print(pathlib.Path(u.find_spec("tilert").submodule_search_locations[0]).parent)')" \
+        < "/configs/tilert-patches/tilert-$ROUTER_VERSION-decode-metrics.patch"
 fi
 
 # srt-slurm starts the decode server and the router as `python -m ...`; the CUDA runtime decode
