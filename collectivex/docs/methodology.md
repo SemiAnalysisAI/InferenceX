@@ -31,7 +31,7 @@ The synthetic workload uses engine-selected configurations where available and l
 | Backend | Maturity | Launch | Engine contract |
 |---|---|---|---|
 | deepep-v2 | production in normal mode, candidate in low-latency | graph; normal prefill eager | vLLM `deepep_v2` and `deepep_low_latency` (MNNVL opt-in on GB pools); LL stops at T=256 |
-| deepep-v26 | candidate | graph; normal prefill eager | vLLM's `deepep_v2` call configuration on DeepEP V2.6's `EPBuffer` (upstream `009ee50`, NCCL 2.32.3); normal only. No H100 or B300: it has not been run on EFA |
+| deepep-v26 | candidate | graph; normal prefill eager | vLLM's `deepep_v2` calls on DeepEP V2.6's `EPBuffer`, which vLLM itself cannot load (`engine_contract = "vllm-v2-call-compatible"`; upstream `009ee50`, NCCL 2.32.3); normal only. No H100 or B300: it has not been run on EFA |
 | nccl-ep | production for LL rank-major BF16; library otherwise | graph decode; prefill eager | TensorRT-LLM `NcclEP` with NVIDIA/TensorRT-LLM#20631 |
 | uccl-ep | candidate | normal eager; LL graph at EP8, eager at EP16 | vLLM's DeepEP configuration on UCCL's drop-in `deep_ep` |
 | mori | production | graph decode; eager prefill | vLLM's MoRI IntraNode / InterNodeV1, LL EP16 only |
@@ -133,8 +133,12 @@ upstream `main`. The adapter fails closed unless the loaded `deep_ep` exposes `E
 - **`normal`** runs vLLM's `deepep_v2` configuration (`library_config.engine_contract = "vllm"`):
   `do_cpu_sync=False`, `do_expand=False`, receive bounded at the next power of two of T,
   `prefer_overlap_with_compute=False` (64 SMs), `allow_multiple_reduction=False`. No dispatch waits
-  on the host. `combine` includes vLLM's finalize copy into the layer output
-  (`library_config.finalize_copy`).
+  on the host. `dispatch` includes vLLM's receive-side expert-ID globalization, its Triton kernel
+  vendored unchanged (`library_config.globalize_recv_ids`); the adapter fails closed without
+  triton. `combine` is vLLM's `finalize_async`: combine on DeepEP's stream, a device-side join,
+  then the copy into the layer output (`combine_async`, `finalize_copy`). No shared-expert work
+  sits between combine and the join, so the overlap vLLM gets there is not measured. Rows with
+  both carry `-gids-asynccombine`.
 - **Scale-up** requires an NCCL Device API LSA team covering the whole EP world, which also matches
   vLLM's hybrid autoselect. x86 EP16 is hybrid (GIN across two scale-up domains of eight), with 33
   GIN QPs per peer to fit CX-7's QP budget; GB EP16 stays inside MNNVL on LSA. Where `ibstat` cannot
@@ -145,9 +149,12 @@ upstream `main`. The adapter fails closed unless the loaded `deep_ep` exposes `E
   gate weights applied in combine, and a send kernel plus receive hook.
   Multi-node EP16 rides NVSHMEM IBGDA (needs gdrdrv); GB EP16 stays in MNNVL. B300 registers none
   (NVSHMEM aborts on EFA), and H100 registers EP8 only.
-- **b300** builds [AWS's EFA fork](https://github.com/amazon-contributing/DeepEP) against NCCL
-  2.32.3, since upstream assumes in-order scale-out writes that EFA lacks. Rows carry `-aws-efa-fork`
-  and record `deepep_source` and `hybrid_kernel`.
+- **b300 and h100-dgxc** build [AWS's EFA fork](https://github.com/amazon-contributing/DeepEP)
+  against NCCL 2.32.3, since upstream assumes in-order scale-out writes that EFA lacks. Its
+  unordered kernels need only weak GIN signals, so the fork runs on EFA GDA (`NCCL_GIN_TYPE=5`) with
+  its own GIN context count; the ordered kernels are rejected there. Rows carry `-aws-efa-fork` and
+  record `deepep_source`, `hybrid_kernel` and `nccl_gin_type_requested`. The backend NCCL realized
+  is not exposed to Python (`nccl_gin_type_observed` is null), so check it in the NCCL log.
 - **h200-dgxc** opts into `rdma_relaxed_ordering`: ElasticBuffer's strict-ordered GIN window caps
   GPU-NIC writes near 10 GB/s in the KVM guests. The patch removes that cap, but upstream chose strict
   ordering on purpose (DeepEP #661/#674), and a passing oracle does not rule out the race. Rows carry
@@ -417,8 +424,8 @@ each re-run. Unsupported or never-run cells produce none.
 
 | Backend | Families |
 |---|---|
-| deepep-v2 | `v2-elastic-buffer-vllm-nosync` (+`-relaxed-ordering`, `-aws-efa-fork`); `legacy-buffer-ll-hook` (+`-ue8m0`) |
-| deepep-v26 | `v26-ep-buffer-vllm-nosync` |
+| deepep-v2 | `v2-elastic-buffer-vllm-nosync-gids-asynccombine` (+`-relaxed-ordering`, `-aws-efa-fork`); `legacy-buffer-ll-hook` (+`-ue8m0`) |
+| deepep-v26 | `v26-ep-buffer-vllm-nosync-gids-asynccombine` |
 | uccl-ep | `uccl-legacy-buffer-vllm-ht`; `uccl-legacy-buffer-ll-hook` (+`-ue8m0`) |
 | mori | `intranode-vllm`, `inter-node-v1-vllm`, `inter-node-v1ll-vllm` (+`-sdma`) |
 | nccl-ep | `nccl-ep-v02-ht-routed-zc-static`, `nccl-ep-v02-ll-rm`, `nccl-ep-v02-ll-em`, with suffixes in [nccl-ep.md](nccl-ep.md) |
@@ -440,7 +447,7 @@ backend initialization. Each shard clears inherited NCCL, NVSHMEM, MoRI and UCCL
   from the registry's `network` block.
 - **EFA pools** (b300, h100-dgxc) bind the host's EFA and aws-ofi-nccl user space into the container,
   select the plugin (`NCCL_NET_PLUGIN=ofi`, `FI_PROVIDER=efa`) and run NCCL GIN on its CPU proxy
-  (`NCCL_GIN_TYPE=2`, GDRCopy 2.5+). Shards build aws-ofi-nccl 1.21.1 where the host plugin is older
+  (`NCCL_GIN_TYPE=2`, GDRCopy 2.5+; type 5, EFA GDA, for deepep-v2 on the AWS fork). Shards build aws-ofi-nccl 1.21.1 where the host plugin is older
   or cannot load in the image.
 - **Single-slurm pools** (H100, H200, B200, B300) reject an allocation with a GPU in thermal slowdown
   or above 90 °C and retry, up to three allocations.

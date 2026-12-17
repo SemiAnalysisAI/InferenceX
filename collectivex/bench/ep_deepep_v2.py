@@ -6,6 +6,7 @@ from __future__ import annotations
 import inspect
 import os
 import sys
+import types
 from importlib import metadata
 from pathlib import Path
 
@@ -55,6 +56,21 @@ def _fp8_cast_helpers():
     """
     from deep_ep.utils.math import per_token_cast_to_fp8, per_token_cast_back
     return per_token_cast_to_fp8, per_token_cast_back
+
+
+def _globalize_helper():
+    """vLLM's `_globalize_recv_topk_idx` (vendored in ep_deepep_globalize) and the triton that
+    compiles it. Imported lazily so low-latency rows never need triton, and failing closed: a
+    normal row without the kernel would be the old, shorter dispatch under the new label."""
+    try:
+        import triton
+        from ep_deepep_globalize import _globalize_recv_topk_idx
+    except Exception as exc:
+        raise RuntimeError(
+            "DeepEP normal mode runs vLLM's receive-ID globalization (a Triton kernel) inside "
+            f"dispatch, and triton is not importable in this backend environment: {exc!r}"
+        ) from exc
+    return _globalize_recv_topk_idx, str(getattr(triton, "__version__", "unknown"))
 
 
 def _jit_cache_directory(
@@ -116,7 +132,7 @@ class DeepEPV2Backend(LegacyBufferLL, EPBackend):
     #                  source-side weighted-kernel-sum combine (ep_legacy_ll). kernel_generation
     #                  and the combine semantics are switched to their LL values in __init__.
     # Normal rows run vLLM's flags (overlap off, single reduction) without the host sync in both
-    # phases ("-vllm-nosync").
+    # phases ("-vllm-nosync"); __init__ appends _NORMAL_GENERATION_SUFFIX.
     kernel_generation = "v2-elastic-buffer-vllm-nosync"
     SUPPORTED_MODES = ("normal", "low-latency")
     # What a later DeepEP generation changes (ep_deepep_v26): the buffer class the loaded deep_ep
@@ -129,6 +145,10 @@ class DeepEPV2Backend(LegacyBufferLL, EPBackend):
     _source_patches = "+ll-h3584-top16"
     _handle_copy = True
     _window_opt_out = True
+    # Normal rows since dispatch globalizes the received expert IDs and combine runs vLLM's async
+    # finalize; appended in __init__ so earlier rows of either generation never pool with these.
+    _NORMAL_GENERATION_SUFFIX = "-gids-asynccombine"
+    _engine_contract = "vllm"
     SUPPORTED_PRECISIONS = ("bf16", "fp8")
     # Legacy decode kernels are graph compatible; ElasticBuffer normal replays at decode only.
     CUDA_GRAPH_MODES = ("normal", "low-latency")
@@ -177,6 +197,7 @@ class DeepEPV2Backend(LegacyBufferLL, EPBackend):
         # (host_synced_dispatch stays False).
         if self.mode == "normal":
             self.combine_reduction = "domain-fp32" if _ALLOW_MULTIPLE_REDUCTION else "rank-fp32"
+            self.kernel_generation += self._NORMAL_GENERATION_SUFFIX
         if (self._window_opt_out and os.environ.get("EP_WIN_RELAXED_ORDERING") == "1" and self.mode == "normal"
                 and world_size > int(args.scale_up_domain)):
             self.kernel_generation += "-relaxed-ordering"  # its own series; see methodology.md
@@ -222,6 +243,16 @@ class DeepEPV2Backend(LegacyBufferLL, EPBackend):
         # Fail closed on the other generation's wheel (a V2 row loading V2.6 or the reverse).
         if ElasticBuffer.__name__ != self._buffer_class:
             raise RuntimeError(f"invalid DeepEP runtime: deep_ep.{self._buffer_class} is absent")
+        # Resolved before the buffer exists, so a venv without triton fails here, not mid-dispatch.
+        self._globalize, self._triton_version = _globalize_helper()
+        # EFA GDA (NCCL_GIN_TYPE=5) has only weak GIN signals; the ordered scale-out kernels
+        # (upstream's, and the fork's EP_HYBRID_KERNEL=ordered) need strong and VA signals.
+        gin_type = os.environ.get("NCCL_GIN_TYPE")
+        if allow_hybrid_mode and gin_type == "5" and self._hybrid_kernel() == "ordered":
+            raise RuntimeError(
+                "NCCL_GIN_TYPE=5 (EFA GDA) supplies only weak GIN signals; the ordered hybrid "
+                "kernels need strong ones. Use the AWS fork's unordered kernels or NCCL_GIN_TYPE=2"
+            )
         self.buffer = ElasticBuffer(
             self.group,
             num_max_tokens_per_rank=self.max_tokens,
@@ -274,7 +305,12 @@ class DeepEPV2Backend(LegacyBufferLL, EPBackend):
             "allow_hybrid_mode": allow_hybrid_mode,
             "lsa_team_ranks": lsa_ranks,
             "sm_model_rdma_gbs": rdma_gbs or None,
-            "nccl_gin_type": os.environ.get("NCCL_GIN_TYPE"),
+            # What the launcher asked NCCL for. Neither DeepEP nor the fork exposes the backend
+            # NCCL realized (it stays in props.railedGinType, csrc/kernels/backend/nccl.cu), so
+            # observed stays None until a build does; NCCL itself skips every plugin of another
+            # type when NCCL_GIN_TYPE is set (src/plugin/gin.cc), and its INFO log names the type.
+            "nccl_gin_type_requested": gin_type,
+            "nccl_gin_type_observed": None,
         }
         self._realized = realized
         jit_cache_directory = _jit_cache_directory(
@@ -289,7 +325,7 @@ class DeepEPV2Backend(LegacyBufferLL, EPBackend):
 
     def implementation_details(self):
         # Every row here runs vLLM's configuration; see the module constants and LegacyBufferLL.
-        details = {"engine_contract": "vllm", **super().implementation_details()}
+        details = {"engine_contract": self._engine_contract, **super().implementation_details()}
         if self.mode == "low-latency":
             details.update({
                 "allow_nvlink_for_low_latency_mode": True,
@@ -307,11 +343,23 @@ class DeepEPV2Backend(LegacyBufferLL, EPBackend):
             "buffer_tokens_per_rank": getattr(self, "max_tokens", None),
             "zero_copy": False,
             "finalize_copy": True,
+            # vLLM's receiver globalizes the received expert IDs in place after every no-expand
+            # dispatch, and its finalize_async combines on DeepEP's stream, joins, then copies.
+            "globalize_recv_ids": "vllm-v0.32.0-triton",
+            "triton_version": getattr(self, "_triton_version", None),
+            "combine_async": True,
+            "combine_allocate_on_comm_stream": True,
             "deepep_source": self._repo.removeprefix("https://github.com/"),
-            # The fork's scale-out kernel pair (unordered by default); upstream has one.
-            "hybrid_kernel": os.environ.get("EP_HYBRID_KERNEL", "unordered") if self._efa_fork else "ordered",
+            "hybrid_kernel": self._hybrid_kernel(),
         })
         return details
+
+    def _hybrid_kernel(self):
+        """The scale-out kernel pair: the fork selects by EP_HYBRID_KERNEL (unordered unless set,
+        kernel_select.hpp); upstream has only the ordered one."""
+        if not self._efa_fork:
+            return "ordered"
+        return os.environ.get("EP_HYBRID_KERNEL") or "unordered"
 
     def _create_ll_buffer(self, spec):
         """Construct the legacy low-latency deep_ep.Buffer (IBGDA decode kernels).
@@ -366,7 +414,7 @@ class DeepEPV2Backend(LegacyBufferLL, EPBackend):
         # Quantise here, not in make_problem: production runs one fused bf16->fp8 kernel per
         # forward pass immediately before this collective, so the timed window must contain it.
         dispatch_x = self._quant(p.dispatch_x) if self._fp8 else p.dispatch_x
-        recv_x, recv_topk_idx, recv_topk_weights, handle, _ = self.buffer.dispatch(
+        recv_x, recv_topk_idx, recv_topk_weights, handle, event = self.buffer.dispatch(
             dispatch_x,
             topk_idx=p.topk_idx,
             topk_weights=p.topk_weights,
@@ -378,6 +426,18 @@ class DeepEPV2Backend(LegacyBufferLL, EPBackend):
             do_handle_copy=self._handle_copy,
             do_cpu_sync=False,
             do_expand=False,
+        )
+        # vLLM's receiver (deepep_v2.py _receiver): join the event if there is one (none for a
+        # synchronous dispatch), then one Triton kernel over the whole worst-case ID plane turns
+        # local expert IDs global and sets foreign slots and padded rows to -1. It reads the
+        # receive count on the device, so it is captured into the graph with the dispatch.
+        if event.event is not None:
+            event.current_stream_wait()
+        recv_topk_idx = self._globalize(
+            recv_topk_idx,
+            handle.psum_num_recv_tokens_per_scaleup_rank,
+            self.rank * self.experts_per_rank,
+            self.args.experts,
         )
         return self._normal_handle(recv_x, recv_topk_idx, recv_topk_weights, handle)
 
@@ -391,14 +451,32 @@ class DeepEPV2Backend(LegacyBufferLL, EPBackend):
             # BF16: the received buffer is already the semantic payload to combine.
             h.combine_input = h.recv_x
 
-    def _normal_combine(self, p, h):
-        # SM and QP counts default as in vLLM: the dispatch handle's SMs, DeepEP's QP model.
-        combined_x, _, _ = self.buffer.combine(
-            h.combine_input,
-            handle=h.handle,
-            async_with_compute_stream=False,
+    def _combine_as_vllm(self, combine_input, handle):
+        """vLLM's finalize_async without DBO (deepep_v2.py _finalize): combine on DeepEP's stream
+        with its result allocated there, then a device-side join (cudaStreamWaitEvent, no host
+        sync). vLLM issues the shared-expert FFN between the two; there is none here, so the join
+        follows at once. SM and QP counts default as in vLLM: the handle's SMs, DeepEP's QP model.
+        The timed combine and the oracle's transformed combine both come through here."""
+        combined_x, _, event = self.buffer.combine(
+            x=combine_input,
+            handle=handle,
+            topk_weights=None,
+            async_with_compute_stream=True,
+            allocate_on_comm_stream=True,
         )
+        if event.event is not None:
+            event.current_stream_wait()
         return combined_x
+
+    def _normal_combine(self, p, h):
+        return self._combine_as_vllm(h.combine_input, h.handle)
+
+    def combine(self, p, h):
+        if self.mode == "low-latency":
+            return super().combine(p, h)
+        # vLLM's receiver copies after the join: output.copy_(combined_x, non_blocking=True).
+        p.combine_output.copy_(self._normal_combine(p, h)[:p.T], non_blocking=True)
+        return p.combine_output
 
     def _normal_inspect_dispatch(self, p, h):
         count = self.recv_tokens(h)
@@ -408,9 +486,29 @@ class DeepEPV2Backend(LegacyBufferLL, EPBackend):
             payload = self._cast_back(h.recv_x[0][:count], h.recv_x[1][:count])
         else:
             payload = h.recv_x[:count]
-        return self._local_id_view(
-            payload, h.recv_topk_idx[:count], h.recv_topk_weights[:count],
-            self.args.experts // self.world_size,
+        return self._globalized_id_view(payload, h.recv_topk_idx, h.recv_topk_weights, count)
+
+    def _globalized_id_view(self, payload, recv_topk_idx, recv_topk_weights, count):
+        """Token-rank view of a receive the timed dispatch already globalized. Checked here in
+        plain torch over the whole allocated plane, independently of the Triton kernel: every
+        slot is -1 or one of this rank's global IDs, and every row past the receive count is -1.
+        Foreign IDs are an error, not masked, so a wrong globalization cannot pass as routing."""
+        ids = recv_topk_idx.to(torch.int64)
+        lo, per_rank = self.rank * self.experts_per_rank, self.experts_per_rank
+        valid = ids >= 0
+        if bool((ids[count:] != -1).any()):
+            raise RuntimeError(f"{self.name}: a padded receive row past {count} holds an expert ID")
+        if bool(((ids < -1) | (valid & ((ids < lo) | (ids >= lo + per_rank)))).any()):
+            raise RuntimeError(
+                f"{self.name}: a received expert ID is outside rank {self.rank}'s "
+                f"[{lo}, {lo + per_rank})"
+            )
+        ids, valid = ids[:count], valid[:count]
+        return types.SimpleNamespace(
+            payload=payload,
+            expert_ids=ids,
+            weights=recv_topk_weights[:count].to(torch.float32).masked_fill(~valid, 0),
+            local_expert_counts=torch.bincount(ids[valid] - lo, minlength=per_rank),
         )
 
     def _normal_combine_transformed(self, p, h, transformed):
@@ -421,12 +519,7 @@ class DeepEPV2Backend(LegacyBufferLL, EPBackend):
         else:
             combine_input = torch.zeros_like(h.recv_x)
         combine_input[: transformed.shape[0]].copy_(transformed.to(combine_input.dtype))
-        combined, _, _ = self.buffer.combine(
-            combine_input,
-            handle=h.handle,
-            async_with_compute_stream=False,
-        )
-        return combined
+        return self._combine_as_vllm(combine_input, h.handle)
 
     def _normal_recv_tokens(self, h):
         return int(h.handle.psum_num_recv_tokens_per_scaleup_rank[-1].item())
