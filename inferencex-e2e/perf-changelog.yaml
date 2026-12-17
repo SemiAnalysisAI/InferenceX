@@ -14728,6 +14728,13 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5640
 
 - config-keys:
+    - dsv41flash-fp4-b200-vllm-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the vLLM image from cu134-nightly-40941f2 to cu134-nightly-f5d9329, pinned by digest."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5682
+
+- config-keys:
     - minimaxm31flash-fp4-b300-dynamo-sglang-agentic-dspark-agg
     - minimaxm31flash-fp4-b300-dynamo-sglang-agentic-dspark-disagg
   scenario-type: [agentic-coding]
