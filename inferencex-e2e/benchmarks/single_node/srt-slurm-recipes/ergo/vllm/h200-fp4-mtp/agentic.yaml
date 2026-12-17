@@ -50,6 +50,9 @@ base:
         # Throughput runs replace block rejection with the golden acceptance length.
         speculative-config: '{"method":"dspark","model":"Amazon-FMR/Ergo-dspark","revision":"dd6ea892381880c614a3b6167efb37ebd6dc781f","num_speculative_tokens":8,"attention_backend":"FLASH_ATTN","draft_sample_method":"probabilistic","rejection_sample_method":"block"}'
         draft-kv-pool: true
+        # The pinned image raises this default from 0.5 to 4.0; at max-num-seqs 64 the
+        # larger drafter pool leaves no KV memory. Keep the previous image's value.
+        draft-kv-pool-cache-fraction: 0.5
         # h200-dgxc's HF cache is VIRTIOFS, where lazy mmap of the shards is ~14x slower.
         safetensors-load-strategy: prefetch
         disable-uvicorn-access-log: true

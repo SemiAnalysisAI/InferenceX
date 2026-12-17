@@ -14731,5 +14731,5 @@
     - ergo-fp4-h200-vllm-agentic-dspark
   scenario-type: [agentic-coding]
   description:
-    - "Update the vLLM image from amazon-fmr-ergo (7fd7b0f) to ergo-agentx-x86_64-cu130-7db3c47."
+    - "Update the vLLM image from amazon-fmr-ergo to ergo-agentx-x86_64-cu130-7db3c47 with draft-kv-pool-cache-fraction 0.5."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5725
