@@ -14718,3 +14718,11 @@
     - "At concurrency 264 the SMG gateway keeps each session on the prefill worker that holds its history: max-tree-size 268435456 (the default tree evicts idle sessions) and balance-prefix-margin-tokens 1024."
     - "At concurrency 64 and 264 prefill ranks a prompt that has waited four rounds as at most one chunk of work (short-prefill-aging wait-rounds), and a long prompt yields to waiting short ones every 8,192 tokens instead of 4,096."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5468
+
+- config-keys:
+    - musespark-fp4-rtx6000pro-sglang-agentic-dflash
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add a Muse Spark Open FP4 SGLang AgentX baseline on eight RTX PRO 6000 GPUs."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5640
