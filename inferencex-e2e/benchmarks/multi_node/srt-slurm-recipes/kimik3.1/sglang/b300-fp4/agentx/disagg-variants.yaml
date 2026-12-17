@@ -61,6 +61,7 @@ base:
         CUDA_MODULE_LOADING: EAGER
         DYN_SGLANG_LATE_BIND_DECODE: '1'
         SGLANG_PD_LATE_BIND: '1'
+        SGLANG_PD_LATE_BIND_POINT: complete
         SGLANG_CUSTOM_ALL_REDUCE_V2_MAX_SIZE_KB: '32768'
         SGLANG_DCP_PUSH_COMBINE_MAX_ROWS: '1536'
         SGLANG_DSA_MQA_LOGITS_FREE_MEM_FRACTION: '0.1'
@@ -105,7 +106,7 @@ base:
         mamba-radix-cache-strategy: extra_buffer
         mamba-track-interval: 256
         enable-hierarchical-cache: true
-        hicache-size: 230
+        hicache-size: 320
         hicache-write-policy: write_back
         disaggregation-transfer-backend: mooncake
         disaggregation-decode-allocation-policy: early
@@ -140,6 +141,8 @@ base:
     decode:
       nodes: 1
       env:
+        # On 148-SM B300 the default Q6 expert grid has 124 CTAs, below the kernel minimum of 128.
+        SGLANG_NVIDIA_MEGAKERNEL_SHARED_ORDER: after
         PYTHONUNBUFFERED: '1'
         SGLANG_CUSTOM_ALL_REDUCE_V2_MAX_SIZE_KB: '32768'
         SGLANG_DCP_PUSH_COMBINE_MAX_ROWS: '1536'
@@ -220,24 +223,38 @@ override_1p5d_c56:
     decode:
       nodes: 5
       args:
-        speculative-num-draft-tokens: 8
-        max-running-requests: 8
-        cuda-graph-bs-decode: null
+        max-running-requests: 2
+        cuda-graph-bs-decode: [1, 2]
   benchmark:
     env:
-      KV_OFFLOAD_DRAM_SIZE: 2009GB
+      KV_OFFLOAD_DRAM_SIZE: 2560GiB
 
-override_1p2d_c48:
-  name: kimik3.1-fp4-b300-dynamo-sglang-agentx-mk-1p2d-c48
+override_1p5d_c64:
+  name: kimik3.1-fp4-b300-dynamo-sglang-agentx-mk-1p5d-c64
   roles:
     prefill:
       nodes: 1
     decode:
-      nodes: 2
+      nodes: 5
       args:
-        speculative-num-draft-tokens: 8
-        max-running-requests: 8
-        cuda-graph-bs-decode: null
+        max-running-requests: 3
+        cuda-graph-bs-decode: [1, 2, 3]
   benchmark:
     env:
-      KV_OFFLOAD_DRAM_SIZE: 2009GB
+      KV_OFFLOAD_DRAM_SIZE: 2560GiB
+
+override_1p2d_c64:
+  name: kimik3.1-fp4-b300-dynamo-sglang-agentx-mk-1p2d-c64
+  roles:
+    prefill:
+      nodes: 1
+      env:
+        SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK: '4096'
+      args:
+        chunked-prefill-size: 32768
+        max-prefill-tokens: 32768
+    decode:
+      nodes: 2
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: 2560GiB

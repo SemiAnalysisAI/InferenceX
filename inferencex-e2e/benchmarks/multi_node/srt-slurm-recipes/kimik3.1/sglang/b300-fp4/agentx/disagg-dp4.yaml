@@ -71,7 +71,10 @@ base:
         SGLANG_ENABLE_DFLASH_DRAFT_KV_RING: '1'
         SGLANG_ENABLE_METRICS_DEVICE_TIMER: '1'
         SGLANG_K3_SP_COLLECTIVE: '0'
-        SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK: '8192'
+        DYN_SGLANG_LATE_BIND_DECODE: '1'
+        SGLANG_PD_LATE_BIND: '1'
+        SGLANG_PD_LATE_BIND_POINT: complete
+        SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK: '12288'
         SGLANG_OPT_PD_PREFILL_EARLY_RESULT: '1'
         SGLANG_OPT_MAMBA_HOST_ONLY_CHECKPOINT: '1'
         SGLANG_OPT_USE_PREFILL_LITE_TOPK: '1'
@@ -104,7 +107,8 @@ base:
         page-size: 64
         mem-fraction-static: 0.86
         max-running-requests: 160
-        chunked-prefill-size: 32768
+        chunked-prefill-size: 49152
+        optimistic-prefill-attempts: 1
         schedule-policy: shortest-prefill-first
         shortest-prefill-small-bypass-tokens: 16384
         shortest-prefill-age-cap-s: 120
@@ -116,7 +120,7 @@ base:
         mamba-radix-cache-strategy: extra_buffer
         mamba-track-interval: 256
         enable-hierarchical-cache: true
-        hicache-size: 230
+        hicache-size: 320
         hicache-write-policy: write_back
         disaggregation-transfer-backend: mooncake
         disaggregation-decode-allocation-policy: early
@@ -181,7 +185,7 @@ base:
         kv-cache-dtype: fp8_e4m3
         page-size: 64
         context-length: 1040384
-        mem-fraction-static: 0.88
+        mem-fraction-static: 0.90
         max-running-requests: 96
         cuda-graph-max-bs-decode: 96
         stream-interval: 20
@@ -225,30 +229,8 @@ base:
       AGENTIC_WARMUP_GRACE_PERIOD: '1800'
       AIPERF_HTTP_TCP_USER_TIMEOUT: '900000'
 
-override_1p2d_c96:
-  name: kimik3.1-fp4-b300-dynamo-sglang-agentx-dp4-1p2d-c96
-  roles:
-    prefill:
-      nodes: 1
-    decode:
-      nodes: 2
-  benchmark:
-    env:
-      KV_OFFLOAD_DRAM_SIZE: 2009GB
-
-override_1p2d_c168:
-  name: kimik3.1-fp4-b300-dynamo-sglang-agentx-dp4-1p2d-c168
-  roles:
-    prefill:
-      nodes: 1
-    decode:
-      nodes: 2
-  benchmark:
-    env:
-      KV_OFFLOAD_DRAM_SIZE: 2009GB
-
-override_2p3d_c264:
-  name: kimik3.1-fp4-b300-dynamo-sglang-agentx-dp4-2p3d-c264
+override_2p3d:
+  name: kimik3.1-fp4-b300-dynamo-sglang-agentx-dp4-2p3d
   roles:
     prefill:
       nodes: 2
@@ -256,4 +238,4 @@ override_2p3d_c264:
       nodes: 3
   benchmark:
     env:
-      KV_OFFLOAD_DRAM_SIZE: 4018GB
+      KV_OFFLOAD_DRAM_SIZE: 5120GiB
