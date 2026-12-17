@@ -25,13 +25,16 @@ class FakeHandle:
     def __init__(self):
         self.calls = []
         self.outputs = None
+        self.update_layouts, self.dispatch_layout = [], None
 
     def update(self, topk_idx, *, layout_info=None, stream=None):
         self.calls.append("update")
+        self.update_layouts.append(layout_info)
 
     def dispatch(self, inputs, outputs, *, layout_info=None, config=None, stream=None):
         self.calls.append("dispatch")
         self.outputs = outputs
+        self.dispatch_layout = layout_info
 
 
 def _module():
@@ -44,7 +47,9 @@ def _module():
         get_device_properties=lambda device: types.SimpleNamespace(multi_processor_count=DEVICE_SMS),
     )
     module.nccl_ep.DispatchQuantizationRecipe = types.SimpleNamespace(DS_FP8E3M4="DS_FP8E3M4")
-    module.recorded = {"group": [], "dispatch": []}
+    module.nccl_ep.MetaExchangePolicy = types.SimpleNamespace(REQUIRE_FUSED="REQUIRE_FUSED")
+    module.LayoutInfo = lambda **fields: types.SimpleNamespace(**fields)
+    module.recorded = {"group": [], "dispatch": [], "handle_layouts": []}
     module.GroupConfig = lambda **fields: module.recorded["group"].append(fields) or fields
     module.DispatchConfig = lambda **fields: module.recorded["dispatch"].append(fields) or fields
     module.DispatchOutputs = lambda **fields: types.SimpleNamespace(**fields)
@@ -62,7 +67,12 @@ def _backend(mode="low-latency", world_size=8, phase="decode", precision="bf16",
         scale_up_domain=scale_up_domain,
     )
     handle = FakeHandle()
-    group = types.SimpleNamespace(create_handle=lambda *a, **k: handle, destroy=lambda: None)
+
+    def create_handle(*a, layout_info=None, **k):
+        module.recorded["handle_layouts"].append(layout_info)
+        return handle
+
+    group = types.SimpleNamespace(create_handle=create_handle, destroy=lambda: None)
     module.nccl_ep.Group = types.SimpleNamespace(create=lambda comm, config: group)
     with mock.patch.dict(os.environ, env or {}, clear=True):
         backend = module.NCCLEPBackend(options, 0, world_size, 0, "cuda:0")
@@ -184,9 +194,9 @@ class HighThroughputIsALibraryRow(unittest.TestCase):
 
     def test_capacity_is_recorded_for_each_phase(self):
         expected = {
-            ("decode", "1"): f"nccl-ep-v02-ht-routed-zc-static-gum1-cap512-{VERSION}",
-            ("decode", "0"): f"nccl-ep-v02-ht-routed-zc-static-cdesc-cap512-{VERSION}",
-            ("prefill", "1"): f"nccl-ep-v02-ht-routed-zc-static-cdesc-cap8192-{VERSION}",
+            ("decode", "1"): f"nccl-ep-v02-ht-fmeta-zc-static-gum1-cap512-{VERSION}",
+            ("decode", "0"): f"nccl-ep-v02-ht-fmeta-zc-static-cdesc-cap512-{VERSION}",
+            ("prefill", "1"): f"nccl-ep-v02-ht-fmeta-zc-static-cdesc-cap8192-{VERSION}",
         }
         for (phase, graph), generation in expected.items():
             with self.subTest(phase=phase, graph=graph):
@@ -205,6 +215,74 @@ class HighThroughputIsALibraryRow(unittest.TestCase):
         _, backend, handle, _ = _backend(mode="normal")
         _dispatch(backend, steps=2)
         self.assertEqual(handle.calls, ["update", "dispatch", "update", "dispatch"])
+
+    def test_one_domain_requests_fused_metadata_and_asks_for_no_early_counters(self):
+        # ep_bench's group: num_topk set, so the FLAT metadata exchange can ride the dispatch.
+        # REQUIRE_FUSED makes the library refuse the handle rather than fall back to the scan.
+        for world_size, domain in ((8, 8), (16, 72)):
+            with self.subTest(world_size=world_size):
+                module, backend, handle, details = _backend(
+                    mode="normal", world_size=world_size, scale_up_domain=domain)
+                _dispatch(backend, steps=2)
+                fields = module.recorded["group"][0]
+                self.assertEqual((fields["num_topk"], fields["meta_exchange_policy"]),
+                                 (6, "REQUIRE_FUSED"))
+                self.assertEqual(details["ht_metadata"], "require-fused")
+                # No layout output before dispatch: not at handle creation, not in a timed update.
+                self.assertEqual(module.recorded["handle_layouts"], [None])
+                self.assertEqual(handle.update_layouts, [None, None])
+                # The dispatch publishes the received-token count the oracle reads afterwards.
+                self.assertEqual(
+                    set(vars(handle.dispatch_layout)), {"expert_counters", "recv_total_counter"})
+                self.assertEqual(backend.recv_tokens(backend._bound), 7)
+
+    def test_the_scan_path_keeps_its_label_across_domains_and_under_the_opt_out(self):
+        cases = {"scale-out": {"world_size": 16}, "opt-out": {"env": {"COLLX_NCCL_HT_FUSED": "0"}}}
+        for name, case in cases.items():
+            with self.subTest(case=name):
+                module, backend, handle, details = _backend(mode="normal", **case)
+                _dispatch(backend)
+                fields = module.recorded["group"][0]
+                self.assertNotIn("num_topk", fields)
+                self.assertNotIn("meta_exchange_policy", fields)
+                self.assertEqual(details["ht_metadata"], "scan")
+                self.assertEqual(backend.kernel_generation,
+                                 f"nccl-ep-v02-ht-routed-zc-static-gum1-cap512-{VERSION}")
+                # The scan publishes its counters at creation and on every update.
+                self.assertEqual(
+                    set(vars(module.recorded["handle_layouts"][0])),
+                    {"expert_counters", "recv_total_counter"})
+                self.assertIs(handle.update_layouts[0], module.recorded["handle_layouts"][0])
+                self.assertEqual(set(vars(handle.dispatch_layout)), {"expert_counters"})
+
+    def test_a_wheel_that_cannot_fuse_fails_instead_of_running_the_scan(self):
+        module = _module()
+        del module.nccl_ep.MetaExchangePolicy
+        with mock.patch.object(sys.modules[__name__], "_module", lambda: module):
+            with self.assertRaisesRegex(RuntimeError, "COLLX_NCCL_HT_FUSED=0"):
+                _backend(mode="normal")
+        module = _module()
+
+        def group_config(**fields):
+            if "num_topk" in fields:
+                raise TypeError("GroupConfig() got an unexpected keyword argument 'num_topk'")
+            return fields
+
+        module.GroupConfig = group_config
+        with mock.patch.object(sys.modules[__name__], "_module", lambda: module):
+            with self.assertRaisesRegex(RuntimeError, f"nccl-extensions {VERSION} cannot run HT"):
+                _backend(mode="normal")
+            # The explicit opt-out still runs, on the scan path.
+            _, backend, _, details = _backend(mode="normal", env={"COLLX_NCCL_HT_FUSED": "0"})
+        self.assertEqual(details["ht_metadata"], "scan")
+
+    def test_an_inherited_flow_override_is_refused(self):
+        for name in ("NCCL_EP_HT_PULL_PUSH", "NCCL_EP_HT_AG_SCAN_MODE", "NCCL_EP_HT_EM_LOCAL_DUP"):
+            with self.subTest(name=name):
+                with self.assertRaisesRegex(ValueError, name):
+                    _backend(mode="normal", env={name: "1"})
+        # Low-latency reads none of them.
+        _backend(env={"NCCL_EP_HT_PULL_PUSH": "1"})
 
     def test_low_latency_dispatch_carries_no_update(self):
         # ncclEpUpdateHandle returns before any device work in LL (nccl_ep.cc:4014-4020).
@@ -267,6 +345,7 @@ class RowLabels(unittest.TestCase):
             "capacity_tokens_per_rank": 512,
             "zero_copy": True,
             "combine_input_window": True,
+            "ht_metadata": None,
             "num_sms": {"dispatch": DEVICE_SMS, "combine": DEVICE_SMS},
             "ll_zero_copy_opt_out": False,
             "engine_contract": "tensorrt-llm",
