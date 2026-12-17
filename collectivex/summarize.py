@@ -159,8 +159,8 @@ def render(documents: list[dict]) -> str:
     if multimodal:
         lines.append(
             f"\n> **{len(multimodal)} case(s) have a pair period whose chain trials settled on "
-            "different levels** (`chain_health.trials.multimodal`; the p50 is one draw from that "
-            "range): " + ", ".join(f"`{case}`" for case in multimodal)
+            "different levels** (`chain_health.trials.multimodal`; the p50 is the median of those "
+            "levels and may sit between them): " + ", ".join(f"`{case}`" for case in multimodal)
         )
     if not documents:
         lines.append("\n> No valid native outcome documents found.")

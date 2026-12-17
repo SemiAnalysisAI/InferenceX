@@ -134,7 +134,9 @@ class UCCLEPBackend(LegacyBufferLL, EPBackend):
     #   normal      -> get_dispatch_layout/dispatch/combine; unweighted rank-sum combine.
     #   low-latency -> low_latency_dispatch/combine decode kernels; source-side weighted combine.
     # "-vllm-ht" marks normal rows on vLLM's deepep_ht launch configs with row-major FP8 scales.
-    kernel_generation = "uccl-legacy-buffer-vllm-ht"
+    # "-async-gids" marks them issuing both collectives with async_finish and joining the event,
+    # then running the deepep_ht receiver's ID globalization and per-expert count transfer.
+    kernel_generation = "uccl-legacy-buffer-vllm-ht-async-gids"
     SUPPORTED_MODES = ("normal", "low-latency")
     SUPPORTED_PRECISIONS = ("bf16", "fp8")
     # LL's only host state is the double-buffer toggle; captures hold whole pairs, so it returns
@@ -261,6 +263,9 @@ class UCCLEPBackend(LegacyBufferLL, EPBackend):
         proxies = len(getattr(self.buffer, "proxies", ())) if self._internode else 0
         self._library_config = {"deep_ep": "uccl deep_ep_wrapper", **arguments,
                                 "finalize_copy": self.mode != "low-latency",
+                                **({} if self.mode == "low-latency" else {
+                                    "dispatch_async": True, "combine_async": True,
+                                    "globalize_recv_ids": "vllm-v0.32.0-torch-where"}),
                                 "is_intranode": not self._internode, "cpu_proxy_threads": proxies}
         if self._internode:
             # The proxies' FIFO byte budget (null: UCCL's unlimited default). A registry override
@@ -290,7 +295,7 @@ class UCCLEPBackend(LegacyBufferLL, EPBackend):
         # pass right before this collective. Its scales go out row-major, as vLLM's block quantize
         # emits them; UCCL reads them through their strides, so no layout copy joins the window.
         dispatch_x = self._quant(p.dispatch_x) if self._fp8 else p.dispatch_x
-        recv_x, recv_topk_idx, recv_topk_weights, _counts, handle, _event = self.buffer.dispatch(
+        recv_x, recv_topk_idx, recv_topk_weights, counts, handle, event = self.buffer.dispatch(
             x=dispatch_x,
             num_tokens_per_rank=num_tokens_per_rank,
             num_tokens_per_rdma_rank=num_tokens_per_rdma_rank,
@@ -299,9 +304,26 @@ class UCCLEPBackend(LegacyBufferLL, EPBackend):
             topk_idx=p.topk_idx,
             topk_weights=p.topk_weights,
             config=self.dispatch_config,
-            async_finish=False,
+            async_finish=True,
+            allocate_on_comm_stream=False,
         )
-        return self._normal_handle(recv_x, recv_topk_idx, recv_topk_weights, handle)
+        h = self._normal_handle(recv_x, recv_topk_idx, recv_topk_weights, handle)
+        # vLLM's receiver: join the comm stream, move the IDs back to global expert space (a -1
+        # becomes an expert another rank owns) and ship the per-expert counts to the device. The
+        # local IDs stay on the handle for the oracle; the expert kernels would read these two.
+        self._join(event)
+        offset = self.rank * self.experts_per_rank
+        h.global_topk_idx = torch.where(
+            recv_topk_idx == -1, self.args.experts - 1 if offset == 0 else 0, recv_topk_idx + offset)
+        h.expert_num_tokens = torch.tensor(
+            counts, device="cpu", dtype=torch.int32, pin_memory=True,
+        ).to(self.device, non_blocking=True)
+        return h
+
+    @staticmethod
+    def _join(event):
+        if event.event is not None:
+            event.current_stream_wait()
 
     def _normal_stage(self, p, h):
         if self._fp8:
@@ -311,12 +333,14 @@ class UCCLEPBackend(LegacyBufferLL, EPBackend):
 
     def _normal_combine(self, p, h):
         # Omit gate weights so combine sums token aggregates across ranks unweighted.
-        combined_x, _weights, _event = self.buffer.combine(
+        combined_x, _weights, event = self.buffer.combine(
             x=h.combine_input,
             handle=h.handle,
             config=self.combine_config,
-            async_finish=False,
+            async_finish=True,
+            allocate_on_comm_stream=False,
         )
+        self._join(event)
         return combined_x
 
     def _normal_inspect_dispatch(self, p, h):

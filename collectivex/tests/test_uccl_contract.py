@@ -89,11 +89,27 @@ class FakeBuffer:
 
     def dispatch(self, **kwargs):
         self.calls.append(("dispatch", kwargs))
-        return "recv", "recv-idx", "recv-weights", [], "handle", None
+        return "recv", FakeIds(), "recv-weights", [3, 0], "handle", self._event("dispatch")
 
     def combine(self, **kwargs):
         self.calls.append(("combine", kwargs))
-        return "combined", None, None
+        return "combined", None, self._event("combine")
+
+    def _event(self, name):
+        return types.SimpleNamespace(
+            event=object(), current_stream_wait=lambda: self.calls.append((f"{name}-join", {})))
+
+
+class FakeIds:
+    """Received local expert IDs: records the arithmetic vLLM's receiver applies to them."""
+
+    def __eq__(self, other):
+        return ("ids==", other)
+
+    def __add__(self, other):
+        return ("ids+", other)
+
+    __hash__ = None
 
 
 def _stubs(*, hip=None, foreign_config=False, arch="", fnuz=False):
@@ -104,6 +120,9 @@ def _stubs(*, hip=None, foreign_config=False, arch="", fnuz=False):
             get_device_capability=lambda device=None: (9, 0), current_device=lambda: 0,
             get_device_properties=lambda device: types.SimpleNamespace(gcnArchName=arch)),
         float8_e4m3fn="e4m3fn", float8_e4m3fnuz="e4m3fnuz", int="int",
+        where=lambda *args: ("where", *args),
+        tensor=lambda values, **kwargs: types.SimpleNamespace(
+            to=lambda device, **to: ("counts", values, kwargs, device, to)),
     )
     uccl, uccl_ep = types.ModuleType("uccl"), types.ModuleType("uccl.ep")
     uccl_ep.Config = FakeConfig
@@ -197,21 +216,21 @@ class NormalModeLaunchConfig(unittest.TestCase):
         # 1024 rounds up to 1040, the next multiple of the 20-token send chunk.
         self.assertEqual(list(details["dispatch_config"].values()), [20, 36, 288, 20, 1040])
         self.assertEqual(list(details["combine_config"].values()), [20, 4, 288, 12, 132])
-        self.assertEqual(backend.kernel_generation, "uccl-legacy-buffer-vllm-ht-rdmarecv1040")
-        self.assertEqual(intranode.kernel_generation, "uccl-legacy-buffer-vllm-ht")
+        self.assertEqual(backend.kernel_generation, "uccl-legacy-buffer-vllm-ht-async-gids-rdmarecv1040")
+        self.assertEqual(intranode.kernel_generation, "uccl-legacy-buffer-vllm-ht-async-gids")
         self.assertEqual(list(intranode.implementation_details()["dispatch_config"].values()),
                          [20, 6, 256, 6, 132])
         unset, _ = _built(self.module, world_size=16)
-        self.assertEqual(unset.kernel_generation, "uccl-legacy-buffer-vllm-ht")
+        self.assertEqual(unset.kernel_generation, "uccl-legacy-buffer-vllm-ht-async-gids")
 
     def test_a_registry_inflight_budget_is_recorded_and_labels_only_internode_rows(self):
         env = {"COLLX_UCCL_INFLIGHT_BYTES": "1572864", "UCCL_IB_MAX_INFLIGHT_BYTES": "1572864"}
         with mock.patch.dict(os.environ, env):
             backend, _ = _built(self.module, world_size=16)
             intranode, _ = _built(self.module, world_size=8)
-        self.assertEqual(backend.kernel_generation, "uccl-legacy-buffer-vllm-ht-inflight1572864")
+        self.assertEqual(backend.kernel_generation, "uccl-legacy-buffer-vllm-ht-async-gids-inflight1572864")
         self.assertEqual(backend.implementation_details()["rdma_inflight_bytes"], 1572864)
-        self.assertEqual(intranode.kernel_generation, "uccl-legacy-buffer-vllm-ht")
+        self.assertEqual(intranode.kernel_generation, "uccl-legacy-buffer-vllm-ht-async-gids")
         self.assertNotIn("rdma_inflight_bytes", intranode.implementation_details())
         # A registry budget the rank's profile did not export (EFA) must not label the row.
         with mock.patch.dict(os.environ, {"COLLX_UCCL_INFLIGHT_BYTES": "1572864",
@@ -224,7 +243,7 @@ class NormalModeLaunchConfig(unittest.TestCase):
                     mock.patch.dict(os.environ, {"UCCL_IB_MAX_INFLIGHT_BYTES": exported}):
                 os.environ.pop("COLLX_UCCL_INFLIGHT_BYTES", None)
                 default, _ = _built(self.module, world_size=16)
-                self.assertEqual(default.kernel_generation, "uccl-legacy-buffer-vllm-ht")
+                self.assertEqual(default.kernel_generation, "uccl-legacy-buffer-vllm-ht-async-gids")
                 self.assertEqual(default.implementation_details()["rdma_inflight_bytes"], recorded)
 
     def test_one_sm_budget_at_ep8_and_ep16_on_cuda_and_hip(self):
@@ -247,11 +266,38 @@ class NormalModeLaunchConfig(unittest.TestCase):
         # vLLM's deepep_ht finalize copies the batch's rows into the layer output.
         self.assertIs(backend.combine(problem, handle), problem.combine_output)
         self.assertEqual(copied, ["comb"])
-        (_, dispatched), (_, combined) = buffer.calls
+        # Both collectives run async and the caller joins the event, as deepep_ht's receivers do.
+        self.assertEqual([name for name, _ in buffer.calls],
+                         ["dispatch", "dispatch-join", "combine", "combine-join"])
+        dispatched, combined = buffer.calls[0][1], buffer.calls[2][1]
         self.assertIs(dispatched["config"], backend.dispatch_config)
-        self.assertEqual((dispatched["x"], dispatched["async_finish"]), ("x", False))
+        self.assertEqual((dispatched["x"], dispatched["async_finish"]), ("x", True))
+        self.assertEqual((combined["async_finish"], combined["allocate_on_comm_stream"]),
+                         (True, False))
         self.assertIs(combined["config"], backend.combine_config)
         self.assertNotIn("topk_weights", combined)  # unweighted rank-sum, as vLLM's finalize passes None
+
+    def test_dispatch_runs_vllms_receiver_and_keeps_the_local_ids(self):
+        # deepep_ht._receiver: -1 becomes an expert another rank owns (the last one on rank 0,
+        # expert 0 elsewhere), every other ID moves by the rank's expert offset, and the
+        # per-expert counts go to the device from a pinned int32 host tensor.
+        for rank, filler in ((0, 383), (1, 0)):
+            with self.subTest(rank=rank):
+                backend, _ = _built(self.module)
+                backend.rank = rank
+                handle = backend.dispatch(
+                    types.SimpleNamespace(T=4, dispatch_x="x", topk_idx="i", topk_weights="w"))
+                offset = rank * backend.experts_per_rank
+                self.assertEqual(handle.global_topk_idx,
+                                 ("where", ("ids==", -1), filler, ("ids+", offset)))
+                self.assertIsInstance(handle.recv_topk_idx, FakeIds)
+                _, values, kwargs, device, to = handle.expert_num_tokens
+                self.assertEqual((values, kwargs["dtype"], kwargs["pin_memory"], to),
+                                 ([3, 0], "int32", True, {"non_blocking": True}))
+                details = backend.implementation_details()
+                self.assertEqual(
+                    (details["dispatch_async"], details["combine_async"], details["globalize_recv_ids"]),
+                    (True, True, "vllm-v0.32.0-torch-where"))
 
     def test_fp8_scales_go_out_row_major_as_quantized(self):
         class RowMajorScales:
@@ -371,7 +417,7 @@ class Provenance(unittest.TestCase):
         self.assertEqual(_backend(self.module).implementation_details(), {})
 
     def test_kernel_generations_split_the_vllm_normal_rows_from_the_test_script_rows(self):
-        self.assertEqual(_backend(self.module).kernel_generation, "uccl-legacy-buffer-vllm-ht")
+        self.assertEqual(_backend(self.module).kernel_generation, "uccl-legacy-buffer-vllm-ht-async-gids")
         self.assertEqual(_backend(self.module, mode="low-latency").kernel_generation, "uccl-legacy-buffer-ll-w7168-hook")
 
     def test_library_version_round_trips_the_record_the_prepare_step_writes(self):

@@ -156,7 +156,7 @@ upstream `main`. The adapter fails closed unless the loaded `deep_ep` exposes `E
   both carry `-gids-asynccombine`.
 - **Scale-up** requires an NCCL Device API LSA team covering the whole EP world, which also matches
   vLLM's hybrid autoselect. x86 EP16 is hybrid (GIN across two scale-up domains of eight), with 33
-  GIN QPs per peer to fit CX-7's QP budget; GB EP16 stays inside MNNVL on LSA. Where `ibstat` cannot
+  GIN QPs per peer on upstream DeepEP to fit CX-7's QP budget (AWS's fork sizes its own); GB EP16 stays inside MNNVL on LSA. Where `ibstat` cannot
   see the scale-out rate, the registry's `network.rdma_gbs` sets the SM model
   (`library_config.sm_model_rdma_gbs`).
 - **`low-latency`** is a `candidate` (`engine_contract = "vllm-patched-library"`): stock DeepEP
@@ -169,8 +169,8 @@ upstream `main`. The adapter fails closed unless the loaded `deep_ep` exposes `E
 - **b300 and h100-dgxc** build [AWS's EFA fork](https://github.com/amazon-contributing/DeepEP)
   against NCCL 2.32.3, since upstream assumes in-order scale-out writes that EFA lacks. Its
   unordered kernels need only weak GIN signals, so the fork requests EFA GDA (`NCCL_GIN_TYPE=5`)
-  with its own GIN context count; the ordered kernels are rejected there. GDA and the fork on
-  h100-dgxc are probes, not yet validated on hardware. Rows carry `-aws-efa-fork` and
+  with its own GIN context count; the ordered kernels are rejected there. h100-dgxc offers the
+  fork no GIN type and stays on upstream. Rows carry `-aws-efa-fork` and
   record `deepep_source`, `hybrid_kernel` and `nccl_gin_type_requested`. The backend NCCL realized
   is not exposed to Python (`nccl_gin_type_observed` is null), so check it in the NCCL log.
 - **h200-dgxc** opts into `rdma_relaxed_ordering`: ElasticBuffer's strict-ordered GIN window caps
@@ -338,8 +338,8 @@ Each trial runs three sibling chains of 128 pairs. The harness computes
 
 `chain_health.trials` publishes the raw values per trial (`span_us`, `window_p50_us`,
 `window_minus_span_us`, `tail_excluded`), the min, median and max level, and `multimodal`,
-set when (max − min) / median exceeds 10%. Read a multimodal row's p50 as one draw from that
-range. `window_overhead_us` holds the percentiles of the per-trial differences, level changes
+set when (max − min) / median exceeds 10%. A multimodal row's p50 is the median of those levels
+and may sit between them. `window_overhead_us` holds the percentiles of the per-trial differences, level changes
 included. `sample_count` stays the number of pair windows measured. Rows measured before this
 rule carry `chained-span-median`: 4 trials, every trial shifted and pooled.
 
@@ -469,9 +469,9 @@ each re-run. Unsupported or never-run cells produce none.
 
 | Backend | Families |
 |---|---|
-| deepep-v2 | `v2-elastic-buffer-vllm-nosync-gids-asynccombine` (+`-relaxed-ordering`, `-aws-efa-fork`); `legacy-buffer-ll-w4096-hook` (+`-ue8m0`) |
+| deepep-v2 | `v2-elastic-buffer-vllm-nosync-gids-asynccombine` (+`-relaxed-ordering`, `-aws-efa-fork`, `-sms<n>` where the registry rate sets the SM count); `legacy-buffer-ll-w4096-hook` (+`-ue8m0`) |
 | deepep-v26 | `v26-ep-buffer-vllm-nosync-gids-asynccombine` |
-| uccl-ep | `uccl-legacy-buffer-vllm-ht` (+`-rdmarecv<tokens>`, `-inflight<bytes>`); `uccl-legacy-buffer-ll-w4096-hook` (+`-ue8m0`, `-inflight<bytes>`) |
+| uccl-ep | `uccl-legacy-buffer-vllm-ht-async-gids` (+`-rdmarecv<tokens>`, `-inflight<bytes>`); `uccl-legacy-buffer-ll-w4096-hook` (+`-ue8m0`, `-inflight<bytes>`) |
 | mori | `intranode-vllm`, `inter-node-v1-vllm`, `inter-node-v1ll-vllm-cap512` (+`-sdma`) |
 | nccl-ep | `nccl-ep-v02-ht-routed-zc-static`, `nccl-ep-v02-ll-rm`, `nccl-ep-v02-ll-em`, with suffixes in [nccl-ep.md](nccl-ep.md) |
 | flashinfer-ep | `flashinfer-mnnvl-one-sided-staged-<wheel version>` |

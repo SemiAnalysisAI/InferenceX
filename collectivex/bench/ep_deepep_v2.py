@@ -309,6 +309,9 @@ class DeepEPV2Backend(LegacyBufferLL, EPBackend):
             self.num_sms = int(self.buffer.get_theoretical_num_sms(
                 int(args.experts), int(args.topk), rdma_gbs=rdma_gbs))
             self._dispatch_num_sms = self.num_sms
+            # The registry rate, not the library, picked this count: it is part of the row.
+            if not self.kernel_generation.endswith(f"-sms{self.num_sms}"):
+                self.kernel_generation += f"-sms{self.num_sms}"
         else:
             self.num_sms = int(self.buffer.get_theoretical_num_sms(int(args.experts), int(args.topk)))
             self._dispatch_num_sms = 0
@@ -512,13 +515,16 @@ class DeepEPV2Backend(LegacyBufferLL, EPBackend):
 
     def _globalized_id_fault(self, recv_topk_idx, count) -> "str | None":
         """What is wrong with a globalized receive-ID plane, or None: every row past the receive
-        count is -1, and every other slot is -1 or one of this rank's global IDs."""
+        count is -1, every other slot is -1 or one of this rank's global IDs, and every received
+        row names at least one of them (a token only travels to a rank that owns one)."""
         ids = recv_topk_idx.to(torch.int64)
         lo, per_rank = self.rank * self.experts_per_rank, self.experts_per_rank
         if bool((ids[count:] != -1).any()):
             return f"a padded receive row past {count} holds an expert ID"
         if bool(((ids < -1) | ((ids >= 0) & ((ids < lo) | (ids >= lo + per_rank)))).any()):
             return f"a received expert ID is outside rank {self.rank}'s [{lo}, {lo + per_rank})"
+        if bool((ids[:count] == -1).all(dim=-1).any()):
+            return "a received row names no expert on this rank"
         return None
 
     # The replay value check compares combined outputs, which do not depend on the receive IDs

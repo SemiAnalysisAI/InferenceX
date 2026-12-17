@@ -1245,7 +1245,7 @@ fp8_quantizer_probe() {
     collx_log "FP8 quantizer: ${outcome##*$'\n'}"
   else
     collx_log "WARNING: the FP8 dispatch quantizer cannot be bound in this environment;" \
-      "FP8 normal-mode cases will fail closed: ${outcome##*$'\n'}"
+      "$COLLX_BENCH FP8 cases that use it will fail closed: ${outcome##*$'\n'}"
   fi
   return 0
 }
