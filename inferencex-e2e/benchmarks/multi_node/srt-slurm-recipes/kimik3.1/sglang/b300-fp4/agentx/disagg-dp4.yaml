@@ -73,6 +73,8 @@ base:
         SGLANG_K3_SP_COLLECTIVE: '0'
         SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK: '8192'
         SGLANG_OPT_PD_PREFILL_EARLY_RESULT: '1'
+        DYN_SGLANG_LATE_BIND_DECODE: '1'
+        SGLANG_PD_LATE_BIND: '1'
         SGLANG_OPT_MAMBA_HOST_ONLY_CHECKPOINT: '1'
         SGLANG_OPT_USE_PREFILL_LITE_TOPK: '1'
         SGLANG_OPT_DSA_TOKEN_SHARD_PREFILL: '1'
@@ -120,6 +122,7 @@ base:
         hicache-write-policy: write_back
         disaggregation-transfer-backend: mooncake
         disaggregation-decode-allocation-policy: early
+        optimistic-prefill-attempts: 1
         speculative-algorithm: DFLASH
         speculative-draft-model-path: RadixArk/Kimi-K3.1-Dflash2-Preview-v2
         speculative-draft-model-revision: b5459bb8e22fd543ef08cfd882696ca2ec28d9ef
