@@ -210,7 +210,7 @@
   description:
     - Move AWS's DeepEP fork to d0645496 and request EFA GDA (GPU-initiated RDMA) instead of the CPU proxy.
 - date: 2026-12-18
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/PRNUM
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5742
   pools: [b300, h100-dgxc]
   backends: [deepep-v2]
   description:
