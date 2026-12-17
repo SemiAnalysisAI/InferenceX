@@ -518,7 +518,7 @@ PY
 # upstream but is UCCL's documented drop-in deep_ep build, and it changes the low-latency kernels.
 # USE_DMABUF only selects a registration path in the CUDA build; the ROCm build ignores it.
 readonly -a UCCL_BUILD_FLAGS=(USE_DMABUF=1 PER_EXPERT_BATCHING=1)
-readonly UCCL_BUILD_GEN=rec5
+readonly UCCL_BUILD_GEN=rec6
 readonly UCCL_BUILD_RECORD=collx_uccl_build.json
 
 uccl_probe() {
