@@ -374,13 +374,18 @@ def _simulated_length(
         if name in ("agg", "prefill", "decode") and spec_parameters(role, engine)
     ):
         return None
-    al = golden_length(
-        environment["MODEL_PREFIX"],
-        spec,
-        environment["THINKING_MODE"],
-        golden_dir,
-        verifier(generation, engine).value,
-    )
+    from infx.srt_slurm.spec_identity import COLLECT_RECOMMENDATION
+
+    try:
+        al = golden_length(
+            environment["MODEL_PREFIX"],
+            spec,
+            environment["THINKING_MODE"],
+            golden_dir,
+            verifier(generation, engine).value,
+        )
+    except ValueError as error:
+        raise ValueError(f"{error}. {COLLECT_RECOMMENDATION}") from error
     if engine == "tokenspeed":
         args = generation.get("args", {})
         drafts = args.get("speculative-num-draft-tokens")
