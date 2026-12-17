@@ -74,6 +74,7 @@ fi
 # here does not start.
 declare -A TILERT_WHEEL_SHA256=(
     [0.2.3]=cafcdbbd22b82b56ea1318aaf7a9bc5c0b383966824b63508f0636560616d172
+    [0.2.3.post1]=1f980616d2596b018e3c27ed1d0e2a9d627d7c65fcf0f12fdf2db9f5ba566b45
 )
 if [[ "$TILERT_ROLE" != frontend ]]; then
     want_sha=${TILERT_WHEEL_SHA256[$TILERT_VERSION]:-}

@@ -28,7 +28,7 @@ base:
     gpus_per_node: 4
   environment:
     PYTHONHASHSEED: "0"
-    TILERT_VERSION: "0.2.3"
+    TILERT_VERSION: "0.2.3.post1"
     # Dynamo discovery for every Dynamo process of the job (frontend, prefill workers, decode
     # fronts): etcd, srt-slurm's default, served by the job's own etcd service below. Set it to
     # "file" to switch the whole job to file discovery under DYN_FILE_KV (a directory in the
@@ -227,7 +227,7 @@ base:
     env:
       TOKENIZER: /hf_hub_cache/models--deepseek-ai--DeepSeek-V4.1-Flash/snapshots/314113f8a7dadb388215396ba5fbee2c610a04d6
       SERVED_MODEL_NAME: deepseek-ai/DeepSeek-V4.1-Flash
-      # Only the vLLM prefill serves Prometheus metrics; TileRT decode has no /metrics route.
+      # AIPerf needs the vLLM prefill's vllm: metrics; the TileRT decode serves tilert: ones.
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: "vllm:"
       # The client carries the correlation id in X-Dynamo-Session-ID so the frontend's soft
       # session affinity can pin a conversation to one prefill worker.
