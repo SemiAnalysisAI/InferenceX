@@ -27,6 +27,16 @@ except Exception:  # torch is absent in the plain CPU test image; the math check
     _torch = None
 
 
+class _Event:
+    """deep_ep.EventOverlap: `.event` is None unless the call was asynchronous."""
+
+    def __init__(self, log, armed):
+        self.log, self.event = log, ("cuda-event" if armed else None)
+
+    def current_stream_wait(self):
+        self.log.append("wait")
+
+
 class _ElasticBuffer:
     """Records the ElasticBuffer surface the adapter touches. DeepEP's SM model is stubbed to the
     64 SMs vLLM's flags yield; the QP model is upstream's (elastic.py get_theoretical_num_qps)."""
@@ -38,7 +48,7 @@ class _ElasticBuffer:
         self.allow_hybrid_mode = kwargs["allow_hybrid_mode"]
         self.num_allocated_qps = kwargs["num_allocated_qps"] or (65 if self.allow_hybrid_mode else 17)
         self.num_nvlink_ranks = _ElasticBuffer.lsa_ranks
-        self.sm_calls, self.dispatches, self.combines = [], [], []
+        self.sm_calls, self.dispatches, self.combines, self.log = [], [], [], []
 
     def get_theoretical_num_sms(self, *args, **kwargs):
         self.sm_calls.append((args, kwargs))
@@ -50,11 +60,14 @@ class _ElasticBuffer:
 
     def dispatch(self, x, **kwargs):
         self.dispatches.append(kwargs)
-        return "recv_x", "recv_idx", "recv_w", "handle", None
+        self.log.append("dispatch")
+        handle = types.SimpleNamespace(psum_num_recv_tokens_per_scaleup_rank="psum")
+        return "recv_x", "recv_idx", "recv_w", handle, _Event(self.log, False)
 
-    def combine(self, x, **kwargs):
+    def combine(self, **kwargs):
         self.combines.append(kwargs)
-        return "combined", None, None
+        self.log.append("combine")
+        return "combined", None, _Event(self.log, kwargs["async_with_compute_stream"])
 
 
 _ElasticBuffer.__name__ = "ElasticBuffer"
@@ -101,6 +114,20 @@ def _adapter(ue8m0=False):
         legacy = sys.modules["ep_legacy_ll"]
     legacy._packed_ue8m0_scales = lambda device: ue8m0
     module._fp8_cast_helpers = lambda: ("quantize", "dequantize")
+    return _stub_globalize(module)
+
+
+def _stub_globalize(module):
+    """Replace the Triton kernel with a recorder (`module.globalized`); the real lazy import stays
+    reachable as `_globalize_helper_real`."""
+    module.globalized = []
+
+    def globalize(ids, psum, offset, experts):
+        module.globalized.append((ids, psum, offset, experts))
+        return "global_idx"
+
+    module._globalize_helper_real = module._globalize_helper
+    module._globalize_helper = lambda: (globalize, "3.6.0")
     return module
 
 
@@ -123,8 +150,12 @@ def _built(module, world_size=8, env=None, max_tokens=512, **updates):
 class _Output:
     """The MoE layer's output: records what combine copied into it."""
 
-    def copy_(self, value):
-        self.value = value
+    log = None
+
+    def copy_(self, value, non_blocking=False):
+        self.value, self.non_blocking = value, non_blocking
+        if self.log is not None:
+            self.log.append("copy")
         return self
 
 
@@ -178,6 +209,7 @@ class ElasticBufferContract(unittest.TestCase):
         self.assertEqual(dispatched["num_sms"], 0)
         self.assertNotIn("num_qps", dispatched)
         self.assertFalse({"num_sms", "num_qps"} & set(combined))
+        self.assertTrue(output.non_blocking)
         # Realized: 64 SMs; hybrid EP16 wants 64 x 16 + 1 QPs and gets the 33 allocated.
         details = backend.implementation_details()
         self.assertIs(dispatched["do_handle_copy"], True)
@@ -207,7 +239,82 @@ class ElasticBufferContract(unittest.TestCase):
                          dispatched["num_max_tokens_per_rank"]), (False, False, capacity))
                 self.assertFalse(backend.host_synced_dispatch)
                 self.assertIs(backend.cuda_graph_supported, graphed)
-                self.assertEqual(backend.kernel_generation, "v2-elastic-buffer-vllm-nosync")
+                self.assertEqual(
+                    backend.kernel_generation, "v2-elastic-buffer-vllm-nosync-gids-asynccombine")
+
+    def test_dispatch_globalizes_the_received_ids_as_vllms_receiver_does(self):
+        module = _adapter()
+        for rank, world_size, offset in ((0, 8, 0), (3, 8, 336), (5, 16, 280)):
+            with self.subTest(rank=rank, world_size=world_size):
+                backend = module.DeepEPV2Backend(_args(), rank, world_size, 0, "cpu")
+                with mock.patch.dict(os.environ, {"EP_JIT_CACHE_DIR": "/tmp/jit"}, clear=True):
+                    backend.create_buffer(types.SimpleNamespace(max_tokens_per_rank=512))
+                module.globalized.clear()
+                handle = backend.dispatch(_problem(3))
+                # Once per dispatch, over the IDs dispatch returned, with vLLM's rank offset; a
+                # synchronous dispatch has no event to join.
+                self.assertEqual(module.globalized, [("recv_idx", "psum", offset, 896)])
+                self.assertEqual(handle.recv_topk_idx, "global_idx")
+                self.assertEqual(backend.buffer.log, ["dispatch"])
+        details = backend.implementation_details()
+        self.assertEqual(
+            (details["globalize_recv_ids"], details["triton_version"]),
+            ("vllm-v0.32.0-triton", "3.6.0"))
+
+    def test_normal_fails_closed_without_triton_and_low_latency_never_asks(self):
+        module = _adapter()
+
+        def absent():
+            raise RuntimeError("triton is not importable")
+
+        module._globalize_helper = absent
+        with self.assertRaisesRegex(RuntimeError, "triton"):
+            _built(module)
+        low_latency = _built(module, mode="low-latency", max_tokens=256)
+        self.assertEqual(low_latency.kernel_generation, "legacy-buffer-ll-hook")
+        # The real helper turns a missing triton into that error instead of skipping the kernel.
+        with mock.patch.dict(sys.modules, {"triton": None}):
+            with self.assertRaisesRegex(RuntimeError, "triton is not importable"):
+                _adapter()._globalize_helper_real()
+
+    def test_combine_is_vllms_async_finalize_then_join_then_copy(self):
+        module = _adapter()
+        backend = _built(module)
+        problem = _problem(3)
+        problem.combine_output.log = backend.buffer.log
+        handle = types.SimpleNamespace(combine_input="staged", handle="h")
+        backend.combine(problem, handle)
+        self.assertEqual(backend.buffer.combines[-1], dict(
+            x="staged", handle="h", topk_weights=None,
+            async_with_compute_stream=True, allocate_on_comm_stream=True))
+        self.assertEqual(backend.buffer.log, ["combine", "wait", "copy"])
+        details = backend.implementation_details()
+        self.assertIs(details["combine_async"], True)
+        self.assertIs(details["combine_allocate_on_comm_stream"], True)
+
+    def test_efa_gda_rejects_the_ordered_kernels_and_records_the_request(self):
+        module = _adapter()
+        fork = {"COLLX_DEEPEP_SOURCE": "https://github.com/amazon-contributing/DeepEP@" + "c" * 40}
+
+        def built(world_size, **env):
+            with mock.patch.dict(os.environ, fork if env.pop("fork", True) else {}):
+                backend = module.DeepEPV2Backend(_args(runner="b300"), 0, world_size, 0, "cpu")
+                with mock.patch.dict(os.environ, {"EP_JIT_CACHE_DIR": "/tmp/jit", **env}):
+                    backend.create_buffer(types.SimpleNamespace(max_tokens_per_rank=512))
+                    return backend, backend.implementation_details()
+
+        backend, details = built(16, NCCL_GIN_TYPE="5")
+        self.assertEqual(backend.buffer.kwargs["num_allocated_qps"], 0)  # the fork sizes its own
+        self.assertEqual(
+            (details["nccl_gin_type_requested"], details["nccl_gin_type_observed"],
+             details["hybrid_kernel"]), ("5", None, "unordered"))
+        self.assertTrue(backend.kernel_generation.endswith("-gids-asynccombine-aws-efa-fork"))
+        for env in (dict(EP_HYBRID_KERNEL="ordered"), dict(fork=False)):
+            with self.subTest(env=env), self.assertRaisesRegex(RuntimeError, "weak GIN signals"):
+                built(16, NCCL_GIN_TYPE="5", **env)
+        # Ordered kernels on the CPU proxy are fine, and EP8 never reaches GIN.
+        self.assertEqual(built(16, NCCL_GIN_TYPE="2", EP_HYBRID_KERNEL="ordered")[1]["hybrid_kernel"], "ordered")
+        built(8, NCCL_GIN_TYPE="5", EP_HYBRID_KERNEL="ordered")
 
     def test_the_single_reduction_selects_the_single_level_oracle(self):
         module = _adapter()
@@ -368,6 +475,36 @@ class SingleReductionOracle(unittest.TestCase):
         self.assertEqual(torch.tensor(single).to(torch.bfloat16).item(), domain)
 
 
+@unittest.skipIf(_torch is None, "needs torch")
+class GlobalizedReceiveInspector(unittest.TestCase):
+    """The untimed inspector accepts only a correctly globalized receive."""
+
+    def _view(self, ids, count=2):
+        module = _adapter()
+        backend = module.DeepEPV2Backend(_args(experts=32, topk=2), 1, 8, 0, "cpu")
+        ids = _torch.tensor(ids, dtype=_torch.int64)
+        weights = _torch.ones(ids.shape, dtype=_torch.float32)
+        with mock.patch.object(module, "torch", _torch):  # the adapter was imported on the stub
+            return backend._globalized_id_view("payload", ids, weights, count)
+
+    def test_a_globalized_receive_becomes_the_oracles_view(self):
+        # Rank 1 of 8 over 32 experts owns global IDs 4..7; rows past the count are padding.
+        view = self._view([[4, -1], [7, 5], [-1, -1], [-1, -1]])
+        self.assertEqual(view.expert_ids.tolist(), [[4, -1], [7, 5]])
+        self.assertEqual(view.weights.tolist(), [[1.0, 0.0], [1.0, 1.0]])
+        self.assertEqual(view.local_expert_counts.tolist(), [1, 1, 0, 1])
+
+    def test_local_foreign_or_stale_ids_fail_instead_of_being_masked(self):
+        for ids, message in (
+            ([[0, -1], [7, 5], [-1, -1], [-1, -1]], "outside rank 1"),   # still a local ID
+            ([[4, 8], [7, 5], [-1, -1], [-1, -1]], "outside rank 1"),    # another rank's expert
+            ([[4, -2], [7, 5], [-1, -1], [-1, -1]], "outside rank 1"),   # not the -1 sentinel
+            ([[4, -1], [7, 5], [-1, 6], [-1, -1]], "padded receive row"),  # stale padding
+        ):
+            with self.subTest(ids=ids), self.assertRaisesRegex(RuntimeError, message):
+                self._view(ids)
+
+
 class GinWindowOrdering(unittest.TestCase):
     """Relaxed-ordering rows must not merge into the strict-ordered series they would replace."""
 
@@ -423,7 +560,7 @@ def _v26_adapter():
     with mock.patch.dict(sys.modules, {**_fakes.stub_torch(), "deep_ep": deep_ep}):
         for name in ("ep_legacy_ll", "ep_deepep_v2", "ep_deepep_v26"):
             sys.modules.pop(name, None)
-        return importlib.import_module("ep_deepep_v26"), sys.modules["ep_deepep_v2"]
+        return importlib.import_module("ep_deepep_v26"), _stub_globalize(sys.modules["ep_deepep_v2"])
 
 
 class DeepEPV26Contract(unittest.TestCase):
@@ -450,8 +587,15 @@ class DeepEPV26Contract(unittest.TestCase):
         self.assertEqual(backend.buffer.kwargs["hidden"], 3584)
         self.assertEqual(backend.buffer.kwargs["num_topk"], 16)
         self.assertEqual(backend.buffer.sm_calls, [((896, 16), {})])
-        self.assertEqual(backend.kernel_generation, "v26-ep-buffer-vllm-nosync")
-        backend._normal_dispatch(_problem(8))
+        self.assertEqual(backend.kernel_generation, "v26-ep-buffer-vllm-nosync-gids-asynccombine")
+        self.assertEqual(backend.implementation_details()["engine_contract"], "vllm-v2-call-compatible")
+        base.globalized.clear()
+        handle = backend._normal_dispatch(_problem(8))
+        self.assertEqual(base.globalized, [("recv_idx", "psum", 0, 896)])
+        backend._normal_combine(_problem(8), types.SimpleNamespace(combine_input="staged", handle=handle))
+        self.assertIs(backend.buffer.combines[-1]["async_with_compute_stream"], True)
+        self.assertIs(backend.buffer.combines[-1]["allocate_on_comm_stream"], True)
+        self.assertEqual(backend.buffer.log[-2:], ["combine", "wait"])
         dispatch = backend.buffer.dispatches[-1]
         self.assertIs(dispatch["do_handle_copy"], False)  # V2.5+ asserts it off
         self.assertIs(backend.implementation_details()["do_handle_copy"], dispatch["do_handle_copy"])
@@ -468,11 +612,19 @@ class DeepEPV26Contract(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "low-latency"):
             cls(_args(mode="low-latency"), 0, 8, 0, "cpu")
 
+    def test_v26_gin_backend_is_not_judged_by_v2s_signal_rule(self):
+        module, _ = _v26_adapter()
+        with mock.patch.dict(os.environ, {"NCCL_GIN_TYPE": "5"}):
+            backend = module.DeepEPV26Backend(_args(), 0, 16, 0, "cpu")
+            backend.create_buffer(types.SimpleNamespace(max_tokens_per_rank=512))
+            self.assertEqual(os.environ["TRITON_CACHE_DIR"], "/tmp/jit/triton")
+        self.assertEqual(backend.implementation_details()["nccl_gin_type_requested"], "5")
+
     def test_v26_has_no_relaxed_ordering_series(self):
         cls = _v26_adapter()[0].DeepEPV26Backend
         with mock.patch.dict(os.environ, {"EP_WIN_RELAXED_ORDERING": "1"}):
             backend = cls(_args(), 0, 16, 0, "cpu")
-        self.assertEqual(backend.kernel_generation, "v26-ep-buffer-vllm-nosync")
+        self.assertEqual(backend.kernel_generation, "v26-ep-buffer-vllm-nosync-gids-asynccombine")
 
     def test_v2_fails_closed_on_a_v26_wheel(self):
         v2 = _v26_adapter()[1].DeepEPV2Backend
