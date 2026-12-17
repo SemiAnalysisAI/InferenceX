@@ -14718,3 +14718,10 @@
     - "At concurrency 264 the SMG gateway keeps each session on the prefill worker that holds its history: max-tree-size 268435456 (the default tree evicts idle sessions) and balance-prefix-margin-tokens 1024."
     - "At concurrency 64 and 264 prefill ranks a prompt that has waited four rounds as at most one chunk of work (short-prefill-aging wait-rounds), and a long prompt yields to waiting short ones every 8,192 tokens instead of 4,096."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5468
+
+- config-keys:
+    - minimaxm31flash-fp4-gb300-dynamo-vllm-agentic-dspark-cu135-disagg
+  scenario-type: [agentic-coding]
+  description:
+    - "Rerun the full AgentX curve with native vLLM metrics from every hybrid DP worker node. Serving parameters and images are unchanged."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
