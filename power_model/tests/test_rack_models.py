@@ -20,6 +20,7 @@ from power_model.models.advanced.components.rack_power_supply import (
     PowerShelf,
     RackPowerSupply,
     RackPSU,
+    vr200_rack_power_supply,
 )
 from power_model.models.advanced.systems import GB200NVL72RackScaleSystem
 from power_model.models.advanced.systems.rack_scale.compute_tray import GB200ComputeTray
@@ -435,6 +436,11 @@ def test_vr200_measured_vera_socket_replaces_the_modeled_socket_at_the_gpu_power
     assert tray_load(measured) - tray_load(modeled) == pytest.approx(36 * 6)
     with pytest.raises(ValueError, match="CPU-only"):
         model.estimate_breakdown(430, cpu_measured_power_per_socket=90)
+
+
+def test_vr200_shelves_carry_the_rack_tdp_with_one_shelf_failed():
+    # NVIDIA lists a 227 kW rack TDP; two surviving shelves (N+N) would carry only 219.6 kW.
+    vr200_rack_power_supply().estimate_overhead(227_000)
 
 
 @pytest.mark.parametrize("socket_w", [None, 98.066])

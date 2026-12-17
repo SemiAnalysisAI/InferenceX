@@ -123,15 +123,17 @@ class PowerShelf(FrozenModel):
 
 VR200_SHELF_BASELINE = Provenance(
     profile_id="vr200-shelves",
-    version="1",
+    version="2",
     kind="estimated",
     source=(
         "NVIDIA DGX VR NVL72 user guide: four 110 kW shelves of six air-cooled 18.3 kW PSUs, "
-        "415-480 V AC in, 54 V DC out"
+        "415-480 V AC in, 54 V DC out; Vera Rubin NVL72 reference architecture: 227 kW rack TDP"
     ),
     input_boundary="Rack AC/DC conversion loss plus shelf fans and controls; excludes PUE",
     assumptions=(
-        "All 24 supplies share load; two surviving shelves (N+N) assumed equal to GB300 policy.",
+        "All 24 supplies share load; three of four shelves must carry it (N+1). Neither NVIDIA "
+        "document states the redundancy; N+N leaves 219.6 kW, below the 227 kW rack TDP in the "
+        "Vera Rubin NVL72 reference architecture, while N+1 leaves 329.4 kW.",
         "Titanium efficiency curve, one fan per PSU and 10 W controls per shelf assumed equal "
         "to GB300 until measured.",
     ),
@@ -142,7 +144,7 @@ def vr200_rack_power_supply() -> "RackPowerSupply":
     return RackPowerSupply(
         installed_shelves=4,
         active_shelves=4,
-        surviving_shelves=2,
+        surviving_shelves=3,
         shelf=PowerShelf(
             psu=RackPSU(capacity_w=18300.0, provenance=VR200_SHELF_BASELINE),
             provenance=VR200_SHELF_BASELINE,
