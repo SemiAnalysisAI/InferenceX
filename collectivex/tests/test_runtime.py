@@ -1568,7 +1568,7 @@ class FusedQuantizeGate(unittest.TestCase):
         x = torch.randn(8, 256, dtype=torch.bfloat16)
 
         def eager(t):
-            return t.to(torch.float8_e4m3fn), t.float().view(8, 2, 128).abs().amax(dim=2)
+            return t.to(torch.float8_e4m3fn), t.float().view(t.shape[0], 2, 128).abs().amax(dim=2)
 
         def divergent(t):
             values, scales = eager(t)
