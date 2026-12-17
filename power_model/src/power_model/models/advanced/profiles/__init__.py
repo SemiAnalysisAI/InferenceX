@@ -86,9 +86,9 @@ GRACE_SOCKET_INPUT = Provenance(
         "cold-plate heat. Routing all ~42 W to air would add up to ~0.5 kW of rack IT power.",
     ),
 )
-VERA_SOCKET_BASELINE = Provenance(
+VERA_SOCKET_IDLE = Provenance(
     profile_id="vera-socket-idle",
-    version="1",
+    version="2",
     kind="estimated",
     source=(
         "ACPI 'Total Input Power' meter per Vera socket, measured idle on vr200-nv 2026-12-17: "
@@ -96,11 +96,26 @@ VERA_SOCKET_BASELINE = Provenance(
     ),
     input_boundary="One Vera socket as its ACPI total input meter reports it",
     assumptions=(
-        "184 W per socket, the mean of the four idle samples, in every workload state; serving "
-        "is not yet measured, so this is a floor.",
+        "184 W per socket in the idle workload state, the mean of the four idle samples.",
         "The total sits 68-110 W above the CPU rail, SOC rail and DRAM input meters (72-97, "
         "5.8-6.4 and 7.3-9.7 W); that remainder is unattributed.",
         "No separate DRAM line: no public SOCAMM LPDDR5X power coefficients exist.",
+    ),
+)
+VERA_SOCKET_SPEC = Provenance(
+    profile_id="vera-socket-spec",
+    version="1",
+    kind="assumed",
+    source=(
+        "NVIDIA Vera CPU performance tuning guide: 350 W CPU power, OEM configurable 250-450 W "
+        "(https://docs.nvidia.com/dccpu/vera-perf-tuning-guide/vera-cpu-and-superchip.html)"
+    ),
+    input_boundary="One Vera socket as its ACPI total input meter reports it",
+    assumptions=(
+        "350 W per socket in every serving workload state until serving is measured; the guide "
+        "does not say whether the figure includes SOCAMM memory.",
+        "Likely high: Grace serving reads only 8-12 W above its idle socket total, and the Vera "
+        "idle total is 184 W.",
     ),
 )
 VERA_SOCKET_INPUT = Provenance(

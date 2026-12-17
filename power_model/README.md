@@ -68,7 +68,7 @@ On `--system=vr200` (Vera Rubin NVL72), `--cpu-and-dram-measured-power-per-socke
 - **What it covers.** The total includes at least the `CPU Rail Input`, `SOC Rail Input` and `DRAM Input` meters. Measured idle on vr200-nv on 2026-12-17, the total read 165-196 W per socket, 68-110 W above those three inputs. That remainder is unattributed, and the model does not split it.
 - **What it replaces.** On all 36 sockets, the value replaces the modeled `Vera socket` line with one `Vera socket (measured)` line. Tray DC/DC loss, power shelves and facility power through PUE respond to it.
 - **CPU-only input.** VR200 rejects `--cpu-measured-power-per-socket` on its own, because no Vera DRAM model exists to add back.
-- **Without a measurement.** The modeled `Vera socket` is 184 W in every workload state, the mean of the idle samples. Serving is not yet measured, so treat it as a floor.
+- **Without a measurement.** The modeled `Vera socket` is 184 W in the idle workload state, the mean of the idle samples, and 350 W in every serving state, the [Vera CPU power](https://docs.nvidia.com/dccpu/vera-perf-tuning-guide/vera-cpu-and-superchip.html) NVIDIA lists (OEM configurable 250-450 W). Serving is not yet measured; Grace serving reads only 8-12 W above idle, so 350 W is likely high.
 
 ### NVL72 other module power
 
