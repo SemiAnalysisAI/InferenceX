@@ -185,6 +185,9 @@ override_4p1d_dep2_dep32_eb4_c1200:
   frontend:
     args:
       decode-capacity: 128
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '512GiB'
 
 override_6p1d_dep2_dep32_eb8_c2000:
   name: dsv41flash-fp4-gb300-tilert-agentx-6p1d-dep2-dep32-eb8-c2000
