@@ -14733,3 +14733,11 @@
   description:
     - "Update the vLLM image from cu134-nightly-40941f2 to cu134-nightly-f5d9329, pinned by digest."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5682
+
+- config-keys:
+    - ergo-fp4-mi355x-vllm-agentic-dspark-amd-kernels
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the vLLM image from amazon-fmr-ergo-36a9c105 to amazon-fmr-ergo-601890f5, pinned by digest. It is the vLLM nightly 124544149 with vllm-project/vllm#74613, #74677, #74744 and #75090 applied as a Python overlay; amd-kernels stays at v20261215.01+4e5d7fd."
+    - "Drop --enable-dbo and its two thresholds from the C1, C4, C8 and C16 points. At TP8 with EP8 and one data-parallel rank vLLM builds no micro-batch runner, so DBO changes no kernel and no step time and only costs about 0.5 GiB of KV cache per GPU. C32 and C64 already ran without it."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5737

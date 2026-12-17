@@ -206,8 +206,9 @@ override_tp8_c64:
     env:
       CONC: '64'
 
-# amd_kernels Ergo routes and the mono decode kernel: the locally measured recipe at
-# concurrency 8 and 16. The amd_kernels routes are on by default wherever the package is installed.
+# amd_kernels Ergo routes and the mono decode kernel at concurrency 1-16. No dual-batch overlap: with TP8 + EP8
+# and one data-parallel rank vLLM builds no micro-batch runner, so --enable-dbo changes no kernel or step time and
+# only costs about 0.5 GiB of KV cache per GPU. The amd_kernels routes are on by default wherever the package is installed.
 override_tp8_amdk_c1:
   roles:
     agg:
@@ -215,9 +216,6 @@ override_tp8_amdk_c1:
         max-num-seqs: 64
         max-num-batched-tokens: 32768
         prefill-schedule-interval: 96
-        enable-dbo: true
-        dbo-prefill-token-threshold: 2048
-        dbo-decode-token-threshold: 65536
         monokernel: true
   benchmark:
     env:
@@ -230,9 +228,6 @@ override_tp8_amdk_c4:
         max-num-seqs: 64
         max-num-batched-tokens: 32768
         prefill-schedule-interval: 96
-        enable-dbo: true
-        dbo-prefill-token-threshold: 2048
-        dbo-decode-token-threshold: 65536
         monokernel: true
   benchmark:
     env:
@@ -245,9 +240,6 @@ override_tp8_amdk_c8:
         max-num-seqs: 64
         max-num-batched-tokens: 32768
         prefill-schedule-interval: 96
-        enable-dbo: true
-        dbo-prefill-token-threshold: 2048
-        dbo-decode-token-threshold: 65536
         monokernel: true
   benchmark:
     env:
@@ -260,9 +252,6 @@ override_tp8_amdk_c16:
         max-num-seqs: 64
         max-num-batched-tokens: 32768
         prefill-schedule-interval: 96
-        enable-dbo: true
-        dbo-prefill-token-threshold: 2048
-        dbo-decode-token-threshold: 65536
         monokernel: true
   benchmark:
     env:
