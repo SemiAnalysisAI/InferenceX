@@ -1018,7 +1018,7 @@ dsv41flash-fp4-mi355x-vllm-agentic-dspark-disagg:
   srt-recipe-dir: dsv41flash/vllm/mi355x-fp4/agentx
   scenarios:
     agentic-coding:
-    # Prefill runs N DEP2 (DEP4 at 2048) workers, one vLLM server per DP rank; decode one DEP8 worker on its own node.
+    # Prefill runs N DEP2 workers (DEP4 at 2048, one per node), one vLLM server per DP rank; decode one DEP8 worker on its own node.
     - search-space:
       - spec-decoding: mtp
         kv-offloading: dram
