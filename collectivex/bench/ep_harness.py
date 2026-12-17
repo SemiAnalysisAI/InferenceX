@@ -103,10 +103,11 @@ def add_common_args(ap: argparse.ArgumentParser) -> None:
                     help="untimed full roundtrips before each trial/point")
     ap.add_argument("--iters", type=int, required=True, help="timed iterations per trial")
     ap.add_argument("--trials", type=int, required=True, help="timed trials")
-    # One chain call already yields chain_iters pairs, so the chain needs far fewer trials.
     ap.add_argument("--chain-iters", type=int, default=128,
                     help="free-running dispatch->combine pairs per chain trial")
-    ap.add_argument("--chain-trials", type=int, default=4, help="chain trials per ladder point")
+    # No default: the pair period is the median trial, and the count differs by phase.
+    ap.add_argument("--chain-trials", type=int, required=True,
+                    help="chain trials per ladder point (configs/sweep.json: 16 decode, 4 prefill)")
     ap.add_argument("--chain-drop", type=int, default=16,
                     help="head pairs discarded per chain trial (pipeline fill, not period)")
     ap.add_argument("--runner", required=True)
@@ -176,8 +177,9 @@ def chain_period(spans, windows):
     the median of the span levels (the mean of the middle two for an even count). The tails pool
     each trial's windows shifted so their p50 sits on that trial's own span, but only for trials
     whose two chains agreed (CHAIN_SIBLING_TOLERANCE); the others are counted and left out,
-    since shifting them would report a level change as event overhead. Tails are withheld when no
-    trial qualifies or when the qualifying trials sit below the published p50.
+    since shifting them would report a level change as event overhead. Tails are withheld unless
+    more than half the trials qualify (the row's median difference is the event overhead only
+    while most trials agree with it) and the pooled tails reach the published p50.
 
     Returns (percentiles, kept-pair count, per-trial summary); (None, 0, None) without trials.
     """
@@ -195,7 +197,7 @@ def chain_period(spans, windows):
               for value in trial]
     p50 = statistics.median(spans)
     tails = _pcts(pooled)
-    if tails is None or tails["p90"] < p50:
+    if 2 * sum(excluded) >= len(spans) or tails["p90"] < p50:
         tails = dict.fromkeys(("p90", "p95", "p99"))
     low, high = min(spans), max(spans)
     spread = (high - low) / p50 if p50 > 0 else None

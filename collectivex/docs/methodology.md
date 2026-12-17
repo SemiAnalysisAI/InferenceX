@@ -300,8 +300,8 @@ Each trial runs three sibling chains of 128 pairs. The harness computes
    p50 sits on that trial's own span. A trial gives tails only if its two chains ran at the
    same level: its window p50 minus span must sit within 5% of its span (at least 2 µs) of the
    row's median difference, which is the event overhead. Other trials are counted and left out.
-   Tails are null when no trial qualifies, when the qualifying trials sit below the p50, or when
-   a trial remained host-stalled. They include the trial-to-trial level changes.
+   Tails are null unless more than half the trials qualify and the pooled tails reach the p50,
+   and when a trial remained host-stalled. They include the trial-to-trial level changes.
 
 `chain_health.trials` publishes the raw values per trial (`span_us`, `window_p50_us`,
 `window_minus_span_us`, `tail_excluded`), the min, median and max level, and `multimodal`,

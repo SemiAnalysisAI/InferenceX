@@ -1709,13 +1709,30 @@ class TrialLevels(unittest.TestCase):
         self.assertEqual(trials["tail_excluded"], [False, False, False, False, True])
         self.assertIs(trials["multimodal"], False)
 
-    def test_tails_are_withheld_when_the_kept_trials_sit_below_the_median(self):
-        # Only the two fast trials' chains agreed; their pairs say nothing about a 459 us median.
-        spans = [301.0, 301.0, 459.0, 459.0, 459.0]
-        centers = [301.0, 301.0, 400.0, 520.0, 301.0]
+    def test_tails_need_most_trials_to_agree_on_the_overhead(self):
+        # Every trial's chains ran at different levels: the row's median difference is then just
+        # another level change, and the trial that happens to sit near it must not give tails.
+        spans = [300.0, 301.0, 302.0, 459.0, 459.0]
+        centers = [458.0, 451.0, 441.0, 314.0, 301.0]
+        percentiles, count, trials = self.period(spans, centers)
+        self.assertEqual(trials["tail_excluded"], [True, False, False, True, True])
+        self.assertEqual(count, 5 * len(self.WINDOWS))
+        _assert_tails_withheld(self, {"percentiles_us": percentiles}, p50=302.0)
+        # The reverse: the one matched trial sits far from the median difference and is excluded.
+        spans = [301.0, 302.0, 459.0, 457.0, 300.0]
+        centers = [301.0, 459.0, 302.0, 560.0, 380.0]
         percentiles, _, trials = self.period(spans, centers)
-        self.assertEqual(trials["tail_excluded"], [False, False, True, True, True])
-        _assert_tails_withheld(self, {"percentiles_us": percentiles}, p50=459.0)
+        self.assertIs(trials["tail_excluded"][0], True)
+        _assert_tails_withheld(self, {"percentiles_us": percentiles}, p50=302.0)
+
+    def test_tails_are_withheld_when_they_would_sit_below_the_median(self):
+        # 22 trials split evenly over two levels; the 12 that agree are all but one fast, so
+        # their pooled p90 is a fast pair while the median trial sits between the levels.
+        spans = [100.0] * 11 + [300.0] * 11
+        centers = [100.0] * 11 + [300.0] + [500.0] * 5 + [150.0] * 5
+        percentiles, _, trials = self.period(spans, centers)
+        self.assertEqual(trials["tail_excluded_count"], 10)
+        _assert_tails_withheld(self, {"percentiles_us": percentiles}, p50=200.0)
 
     def test_no_trials_publish_no_period(self):
         self.assertEqual(ep_harness.chain_period([], []), (None, 0, None))
