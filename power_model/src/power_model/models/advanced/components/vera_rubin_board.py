@@ -12,7 +12,7 @@ from power_model.base import (
     validate_watts,
 )
 from power_model.models.advanced.components.compute_board import ComputeBoard
-from power_model.models.advanced.profiles import GPU_INPUT, VERA_SOCKET_BASELINE, VERA_SOCKET_INPUT
+from power_model.models.advanced.profiles import VERA_SOCKET_BASELINE, VERA_SOCKET_INPUT
 
 
 class VeraRubinBoard(ComputeBoard):
@@ -69,18 +69,7 @@ class VeraRubinBoard(ComputeBoard):
         return PowerComponentBreakdown.group(
             type(self).__name__,
             (
-                PowerComponentBreakdown(
-                    name="GPUs",
-                    quantity=2,
-                    power_w=2 * per_gpu,
-                    provenance=GPU_INPUT,
-                    details=(
-                        ("gpu_family", self.gpu_family),
-                        ("gpu_tdp_w", self.gpu_tdp_w),
-                        ("gpu_level_power_per_gpu", per_gpu),
-                        ("input_boundary", "GPU module, after tray DC/DC"),
-                    ),
-                ),
+                self.gpu_breakdown(per_gpu),
                 vera,
             ),
             provenance=self.provenance,

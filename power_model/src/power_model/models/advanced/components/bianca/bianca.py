@@ -13,7 +13,6 @@ from power_model.models.advanced.components.grace_cpu import GraceCPU, GraceWork
 from power_model.models.advanced.components.lpddr5x import LPDDR5XMemory
 from power_model.models.advanced.profiles import (
     BIANCA_OTHER_MODULE_POWER,
-    GPU_INPUT,
     GRACE_CPU_SOCKET_INPUT,
     GRACE_SOCKET_INPUT,
 )
@@ -81,18 +80,7 @@ class BiancaBoard(ComputeBoard):
         return PowerComponentBreakdown.group(
             type(self).__name__,
             (
-                PowerComponentBreakdown(
-                    name="GPUs",
-                    quantity=2,
-                    power_w=2 * per_gpu,
-                    provenance=GPU_INPUT,
-                    details=(
-                        ("gpu_family", self.gpu_family),
-                        ("gpu_tdp_w", self.gpu_tdp_w),
-                        ("gpu_level_power_per_gpu", per_gpu),
-                        ("input_boundary", "GPU module, after tray DC/DC"),
-                    ),
-                ),
+                self.gpu_breakdown(per_gpu),
                 *grace,
                 PowerComponentBreakdown(
                     name="Other module power",

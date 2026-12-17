@@ -10,9 +10,10 @@ from power_model.models.advanced.components.rack_power_supply import (
     RackPowerSupply,
     vr200_rack_power_supply,
 )
-from power_model.models.advanced.networking import Generic512TEthernetSwitch, NetworkGroup
+from power_model.models.advanced.networking import NetworkGroup
 
 from .compute_tray import VR200ComputeTray
+from .gb300 import GB300NVL72RackScaleSystem
 from .nvswitch_tray import NVSwitchTray, VR200NVSwitchTray
 from .rack_scale import RackScaleSystem
 
@@ -33,19 +34,9 @@ class VR200NVL72RackScaleSystem(RackScaleSystem):
             "18 compute trays, 9 NVLink 6 switch trays, 72 Rubin GPUs and 36 Vera CPUs.",
             "This is an estimated selected-inventory profile, not a complete measured OEM rack.",
             "Rack management switches are outside scope.",
+            "Scale-out switch allocation is assumed equal to GB300 until measured.",
         ),
     )
     default_networking: ClassVar[tuple[NetworkGroup, ...]] = (
-        NetworkGroup(
-            gear=Generic512TEthernetSwitch(),
-            quantity=3.375,
-            details=(
-                ("topology", "two-tier"),
-                ("switches_per_rack", 3.375),
-                (
-                    "allocation_basis",
-                    "Assumed equal to GB300 until measured: 3.375 51.2T Ethernet switches per rack",
-                ),
-            ),
-        ),
+        GB300NVL72RackScaleSystem.default_networking
     )
