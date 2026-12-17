@@ -530,7 +530,7 @@ Each image tag is imported once per cluster into a squash, refreshed when the re
 built at their pins into a mode-0700 cache mounted as `/cx-cache`, keyed by CPU and GPU architecture,
 image and pin. DeepEP V2 builds against the image's torch and NCCL, as vLLM does. The b300 EFA fork
 carries NCCL 2.32.3 and torch 2.11.0. DeepEP V2.6 uses the image's torch and requires the exact
-NCCL 2.32.3 wheel in its own venv, as does NCCL EP's wheel site. `runtime.framework` and
+NCCL 2.32.3 wheel in its own venv; NCCL EP's wheel site leaves the core unpinned. `runtime.framework` and
 `runtime.collective_library` record the pair. A cache that fails its runtime probes is rejected, never reset.
 
 ## Result Delivery
