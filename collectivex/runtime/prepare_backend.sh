@@ -306,10 +306,10 @@ deepep_install() {
   [ "$(grep -c NCCL_WIN_STRICT_ORDERING "$window_cu")" = 1 ] \
     && sed -i "s/NCCL_WIN_STRICT_ORDERING/($relaxed &)/" "$window_cu" \
     || { collx_log "ERROR: DeepEP V2 window-ordering patch failed"; return 1; }
-  # Kimi K3.1 Pro shape (hidden 3584, top-16) for the legacy low-latency kernels.
-  python3 "$COLLX_RUNTIME_DIR/patch_ll_shape.py" "$source_dir/csrc/kernels/legacy/launch.cuh" \
-      "$source_dir/csrc/kernels/legacy/internode_ll.cu" \
-    || { collx_log "ERROR: DeepEP V2 low-latency shape patch failed"; return 1; }
+  # Kimi K3.1 Pro routes top-16; upstream's legacy low-latency kernels cap top-k at 11. The
+  # hidden size needs no patch: low-latency pads 3584 to the stock 4096 kernels, as vLLM does.
+  python3 "$COLLX_RUNTIME_DIR/patch_ll_shape.py" "$source_dir/csrc/kernels/legacy/internode_ll.cu" \
+    || { collx_log "ERROR: DeepEP V2 low-latency top-k patch failed"; return 1; }
   # The RDC device-link step (nvcc -dlink) gets no -gencode from the extension build, so nvcc
   # falls back to its default arch (sm_75 on CUDA 13) and links kernels that cannot load on the
   # target GPU (gb300/sm103: cudaErrorUnknown). NVCC_PREPEND_FLAGS reaches the dlink too.
@@ -514,7 +514,7 @@ PY
 # already carry .ready are rebuilt rather than reused. PER_EXPERT_BATCHING is off by default
 # upstream but is UCCL's documented drop-in deep_ep build, and it changes the low-latency kernels.
 readonly -a UCCL_BUILD_FLAGS=(USE_DMABUF=1 PER_EXPERT_BATCHING=1)
-readonly UCCL_BUILD_GEN=rec4
+readonly UCCL_BUILD_GEN=rec5
 readonly UCCL_BUILD_RECORD=collx_uccl_build.json
 
 uccl_probe() {
@@ -543,9 +543,8 @@ PY
 }
 
 uccl_record_build() {
-  # The record also names the source patch (patch_ll_shape.py), which the pin alone would not.
   python3 - "$1/site/$UCCL_BUILD_RECORD" "$COLLX_UCCL_COMMIT" \
-    "${3:-${UCCL_BUILD_FLAGS[*]}} patch:ll-h3584" "$2" <<'PY'
+    "${3:-${UCCL_BUILD_FLAGS[*]}}" "$2" <<'PY'
 import json
 import sys
 
@@ -607,9 +606,8 @@ uccl_install() {
     || { collx_log "ERROR: UCCL nanobind install failed"; return 1; }
   collx_materialize_source "uccl-$COLLX_UCCL_COMMIT" "$source_dir" \
     || { collx_log "ERROR: UCCL staged source is invalid"; return 1; }
-  # Kimi K3.1 Pro hidden size (3584) for the low-latency kernels; top-16 already fits.
-  python3 "$COLLX_RUNTIME_DIR/patch_ll_shape.py" "$source_dir/ep/include/ep_launch.cuh" \
-    || { collx_log "ERROR: UCCL low-latency shape patch failed"; return 1; }
+  # No low-latency shape patch: UCCL's kernels take top-16, and the benchmark pads hidden 3584 to
+  # the stock 4096 kernels, as vLLM does.
   if [ "${COLLX_VENDOR:-nvidia}" = amd ]; then
     arch_env="PYTORCH_ROCM_ARCH=$arch"
     # hipMallocManaged fails on our CDNA nodes (even 4 KiB, regardless of XNACK or memlock). UCCL's

@@ -250,8 +250,7 @@ class UCCLEPBackend(LegacyBufferLL, EPBackend):
         num_rdma_bytes = self._ll_geometry(spec, Buffer, "UCCL-EP")
         # LL requires the QP-per-rank count to equal the number of local experts.
         num_qps_per_rank = self.num_local_experts
-        # vLLM also passes enable_shrink=False, which this pin's Buffer does not accept (UCCL #1043
-        # adds it); False is UCCL's behaviour either way.
+        # vLLM also passes enable_shrink=False, this Buffer's default (it rejects only True).
         self.buffer = Buffer(
             self.group,
             _VLLM_DEEPEP_BUFFER_BYTES,

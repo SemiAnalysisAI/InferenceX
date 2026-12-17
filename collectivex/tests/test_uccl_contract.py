@@ -258,10 +258,14 @@ class LowLatencyContract(unittest.TestCase):
 
     def test_both_collectives_split_into_send_and_receive_kernels_as_vllm_runs_them(self):
         backend, buffer = _built(self.module, mode="low-latency")
-        problem = types.SimpleNamespace(T=4, dispatch_x="x", topk_idx="i", topk_weights="w")
+        output = types.SimpleNamespace(shape=(4, 7168))
+        problem = types.SimpleNamespace(T=4, dispatch_x="x", topk_idx="i", topk_weights="w",
+                                        combine_output=output)
         handle = backend.dispatch(problem)
         handle.combine_input = "staged"
-        backend.combine(problem, handle)
+        # vLLM's finalize combines straight into the layer output (`out=`), with no copy after.
+        self.assertIs(backend.combine(problem, handle), output)
+        self.assertIs(buffer.calls[2][1]["out"], output)
         self.assertEqual([name for name, _ in buffer.calls],
                          ["ll-dispatch", "ll-dispatch-hook", "ll-combine", "ll-combine-hook"])
         for name, kwargs in buffer.calls[::2]:
@@ -269,6 +273,19 @@ class LowLatencyContract(unittest.TestCase):
                 self.assertEqual((kwargs["return_recv_hook"], kwargs["async_finish"]), (True, False))
         self.assertIs(buffer.calls[2][1]["zero_copy"], False)
         self.assertIs(backend.implementation_details()["return_recv_hook"], True)
+
+    def test_kimi_width_is_padded_to_the_stock_4096_kernels_as_vllm_rounds_it(self):
+        # maybe_roundup_layer_hidden_size: 3584 is not a compiled size, so the layer runs 4096 wide.
+        backend, _ = _built(self.module, mode="low-latency", hidden=3584, experts=896, topk=16)
+        self.assertEqual(FakeBuffer.hints, [(256, 4096, 8, 896)])
+        details = backend.implementation_details()
+        self.assertEqual((details["transport_hidden"], details["combine_out"]), (4096, "preallocated"))
+        self.assertEqual(backend.kernel_generation, "uccl-legacy-buffer-ll-w4096-hook")
+        # Normal mode moves the model's own width.
+        self.assertEqual(_backend(self.module, hidden=3584).transport_hidden, 3584)
+        fp8 = _backend(self.module, mode="low-latency", hidden=3584, precision="fp8")
+        # Logical: 28 blocks' scales. On the wire: 32, four of them the padding's.
+        self.assertEqual((fp8.dispatch_scale_bytes_per_copy, fp8.transport_scale_bytes_per_copy), (112, 128))
 
     def test_only_low_latency_models_the_in_kernel_cast(self):
         # Normal mode sends the vendored helper's output; low-latency's kernel quantizes itself.
@@ -296,7 +313,7 @@ class Provenance(unittest.TestCase):
 
     def test_kernel_generations_split_the_vllm_normal_rows_from_the_test_script_rows(self):
         self.assertEqual(_backend(self.module).kernel_generation, "uccl-legacy-buffer-vllm-ht")
-        self.assertEqual(_backend(self.module, mode="low-latency").kernel_generation, "uccl-legacy-buffer-ll-hook")
+        self.assertEqual(_backend(self.module, mode="low-latency").kernel_generation, "uccl-legacy-buffer-ll-w7168-hook")
 
     def test_library_version_round_trips_the_record_the_prepare_step_writes(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -312,8 +329,8 @@ class Provenance(unittest.TestCase):
                     mock.patch.object(self.module.metadata, "version", return_value="0.1.0"):
                 self.assertEqual(
                     self.module._library_version(),
-                    "uccl@df000fd3001d deep_ep==0.1.0 USE_DMABUF=1 PER_EXPERT_BATCHING=1 "
-                    "patch:ll-h3584",
+                    # No source patch: UCCL's stock kernels take top-16 and the padded 4096 width.
+                    "uccl@df000fd3001d deep_ep==0.1.0 USE_DMABUF=1 PER_EXPERT_BATCHING=1",
                 )
                 record_path.unlink()
                 self.assertEqual(self.module._library_version(), "uccl@unrecorded deep_ep==0.1.0")
