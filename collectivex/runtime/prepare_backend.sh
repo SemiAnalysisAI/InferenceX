@@ -10,8 +10,6 @@ readonly -a RANK_ENV_VARS=(
 )
 readonly -a DEEPEP_RANK_UNSETS=(EP_SUPPRESS_NCCL_CHECK)
 
-# discovery
-
 cuda_arch() {
   local expected detected
   expected="$(python3 - "$COLLX_RUNNER" <<'PY'
@@ -308,10 +306,10 @@ deepep_install() {
   [ "$(grep -c NCCL_WIN_STRICT_ORDERING "$window_cu")" = 1 ] \
     && sed -i "s/NCCL_WIN_STRICT_ORDERING/($relaxed &)/" "$window_cu" \
     || { collx_log "ERROR: DeepEP V2 window-ordering patch failed"; return 1; }
-  # Kimi K3.1 Pro shape (hidden 3584, top-16) for the legacy low-latency kernels.
-  python3 "$COLLX_RUNTIME_DIR/patch_ll_shape.py" "$source_dir/csrc/kernels/legacy/launch.cuh" \
-      "$source_dir/csrc/kernels/legacy/internode_ll.cu" \
-    || { collx_log "ERROR: DeepEP V2 low-latency shape patch failed"; return 1; }
+  # Kimi K3.1 Pro routes top-16; upstream's legacy low-latency kernels cap top-k at 11. The
+  # hidden size needs no patch: low-latency pads 3584 to the stock 4096 kernels, as vLLM does.
+  python3 "$COLLX_RUNTIME_DIR/patch_ll_shape.py" "$source_dir/csrc/kernels/legacy/internode_ll.cu" \
+    || { collx_log "ERROR: DeepEP V2 low-latency top-k patch failed"; return 1; }
   # The RDC device-link step (nvcc -dlink) gets no -gencode from the extension build, so nvcc
   # falls back to its default arch (sm_75 on CUDA 13) and links kernels that cannot load on the
   # target GPU (gb300/sm103: cudaErrorUnknown). NVCC_PREPEND_FLAGS reaches the dlink too.
@@ -325,8 +323,6 @@ deepep_install() {
     || { collx_log "ERROR: DeepEP V2 import probe failed"; return 1; }
   : > "$root/.ready"
 }
-
-# DeepEP lifecycle
 
 deepep_prepare() {
   local arch root
@@ -346,8 +342,6 @@ deepep_prepare() {
   deepep_probe || { collx_log "ERROR: DeepEP V2 shared runtime probe failed"; return 1; }
   collx_log "DeepEP V2 ready ($COLLX_DEEPEP_V2_COMMIT, ElasticBuffer, NCCL Device API; LSA/Gin selected by adapter)"
 }
-
-# DeepEP V2.6 lifecycle
 
 deepep_v26_cache_root() {
   local torch_key="${COLLX_DEEPEP_V2_TORCH_SPEC//==/-}" nccl_key="nccl-${COLLX_DEEPEP_V26_NCCL_SPEC##*==}"
@@ -482,7 +476,10 @@ deepep_v26_install() {
     || { collx_log "ERROR: DeepEP V2.6 staged source is invalid"; return 1; }
   # No window-ordering patch: upstream registers the data window relaxed-ordering itself (#863).
   # Only the host extension is built here (no device code), so no -gencode is needed.
-  (cd "$source_dir" && MAX_JOBS=16 "$venv/bin/python" -m pip install -q --no-build-isolation \
+  # setup.py bakes these two into the package as defaults for any run that leaves them unset, and
+  # the cache is shared by shards with and without a registry service level.
+  (cd "$source_dir" && env -u EP_OVERRIDE_RDMA_SL -u EP_DEFAULT_RDMA_SL MAX_JOBS=16 \
+    "$venv/bin/python" -m pip install -q --no-build-isolation \
     --no-deps --force-reinstall .) >&2 2>&1 \
     || { collx_log "ERROR: DeepEP V2.6 build failed"; return 1; }
   deepep_v26_probe || { collx_log "ERROR: DeepEP V2.6 import probe failed"; return 1; }
@@ -507,8 +504,6 @@ deepep_v26_prepare() {
   collx_log "DeepEP V2.6 ready ($COLLX_DEEPEP_V26_COMMIT, EPBuffer, NCCL ${COLLX_DEEPEP_V26_NCCL_SPEC##*==})"
 }
 
-# UCCL-EP lifecycle
-
 uccl_rocm_arch() {
   python3 - "$COLLX_RUNNER" <<'PY'
 import json, sys
@@ -521,8 +516,9 @@ PY
 # UCCL_BUILD_GEN when the recipe or the record changes without the pin moving, so caches that
 # already carry .ready are rebuilt rather than reused. PER_EXPERT_BATCHING is off by default
 # upstream but is UCCL's documented drop-in deep_ep build, and it changes the low-latency kernels.
+# USE_DMABUF only selects a registration path in the CUDA build; the ROCm build ignores it.
 readonly -a UCCL_BUILD_FLAGS=(USE_DMABUF=1 PER_EXPERT_BATCHING=1)
-readonly UCCL_BUILD_GEN=rec4
+readonly UCCL_BUILD_GEN=rec6
 readonly UCCL_BUILD_RECORD=collx_uccl_build.json
 
 uccl_probe() {
@@ -551,9 +547,8 @@ PY
 }
 
 uccl_record_build() {
-  # The record also names the source patch (patch_ll_shape.py), which the pin alone would not.
   python3 - "$1/site/$UCCL_BUILD_RECORD" "$COLLX_UCCL_COMMIT" \
-    "${3:-${UCCL_BUILD_FLAGS[*]}} patch:ll-h3584" "$2" <<'PY'
+    "${3:-${UCCL_BUILD_FLAGS[*]}}" "$2" <<'PY'
 import json
 import sys
 
@@ -615,16 +610,14 @@ uccl_install() {
     || { collx_log "ERROR: UCCL nanobind install failed"; return 1; }
   collx_materialize_source "uccl-$COLLX_UCCL_COMMIT" "$source_dir" \
     || { collx_log "ERROR: UCCL staged source is invalid"; return 1; }
-  # Kimi K3.1 Pro hidden size (3584) for the low-latency kernels; top-16 already fits.
-  python3 "$COLLX_RUNTIME_DIR/patch_ll_shape.py" "$source_dir/ep/include/ep_launch.cuh" \
-    || { collx_log "ERROR: UCCL low-latency shape patch failed"; return 1; }
+  # No low-latency shape patch: UCCL's kernels take top-16, and the benchmark pads hidden 3584 to
+  # the stock 4096 kernels, as vLLM does.
   if [ "${COLLX_VENDOR:-nvidia}" = amd ]; then
     arch_env="PYTORCH_ROCM_ARCH=$arch"
-    # hipMallocManaged fails on our CDNA nodes (even 4 KiB, regardless of XNACK or memlock). UCCL's
-    # HIP CPU-proxy path uses cudaMallocManaged for the d2h channel handles and proxy atomic buffer;
-    # pinned host memory (cudaMallocHost) is coherent and device-accessible on gfx942/gfx950.
-    sed -i 's/cudaMallocManaged/cudaMallocHost/g' \
-      "$source_dir/ep/src/uccl_ep.cc" "$source_dir/ep/src/uccl_proxy.cpp" \
+    # hipMallocManaged fails on our CDNA nodes (even 4 KiB, regardless of XNACK or memlock), and
+    # UCCL allocates its two d2h channel handle arrays with it; pinned host memory is coherent and
+    # device-accessible on gfx942/gfx950. The proxy's atomic buffer already has its own HIP branch.
+    python3 "$COLLX_RUNTIME_DIR/patch_uccl_hostmem.py" "$source_dir/ep/src/uccl_ep.cc" \
       || { collx_log "ERROR: UCCL AMD managed-memory patch failed"; return 1; }
     # Plain launch on AMD: hipify cannot map the cooperative cudaLaunchKernelEx path, which also
     # costs ~30 us per launch on gfx942. Defined ahead of the #ifndef-guarded upstream macros.
@@ -694,8 +687,6 @@ uccl_prepare() {
   collx_log "UCCL-EP ready ($COLLX_UCCL_COMMIT, deep_ep wrapper over uccl.ep CPU-proxy runtime)"
 }
 
-# NCCL EP lifecycle
-
 nccl_ep_spec_slug() {
   printf '%s' "$COLLX_NCCL_EP_SPEC" | tr -cs 'A-Za-z0-9_.-' '-'
 }
@@ -710,7 +701,7 @@ nccl_ep_cache_root() {
 # The wheel-bundled NCCL goes ahead of the image torch's older NCCL on the loader path: nccl.ep
 # needs NCCL >= 2.29.3 (Device API + GIN).
 nccl_ep_activate() {
-  local root="$1" site="$1/site" nccl_lib
+  local site="$1/site" nccl_lib
   [ -d "$site" ] || { collx_log "ERROR: NCCL EP cache site is unavailable"; return 1; }
   export PYTHONPATH="$site${PYTHONPATH:+:$PYTHONPATH}"
   for nccl_lib in "$site"/nvidia/nccl*/lib; do
@@ -725,10 +716,14 @@ nccl_ep_activate() {
 }
 
 nccl_ep_probe() {
-  # torch first so libc10/libnccl are resident before nccl.ep dlopens. The version line records
-  # which libnccl_ep.so loaded, in case a stale cache or image-bundled copy shadows the wheel.
+  # torch first so libc10/libnccl are resident before nccl.ep dlopens. The lines record which
+  # libnccl_ep.so and which NCCL core loaded: the core wheel is resolved unpinned (COLLX_NCCL_EP_SPEC),
+  # and a stale cache or image-bundled copy can shadow either.
   python3 - <<'PY'
+import ctypes
+import os
 import sys
+from importlib import metadata
 
 import torch  # noqa: F401
 import nccl.core  # noqa: F401
@@ -738,6 +733,20 @@ print(
     f"nccl.ep: libnccl_ep {nccl.ep.get_lib_version()} at {nccl.ep.get_lib_path()}",
     file=sys.stderr,
 )
+try:
+    wheel = metadata.version("nvidia-nccl-cu13")
+except metadata.PackageNotFoundError:
+    wheel = "not installed"
+print(f"nccl.ep: nvidia-nccl-cu13 wheel {wheel}", file=sys.stderr)
+with open("/proc/self/maps", encoding="utf-8") as maps:
+    cores = sorted({line.split()[-1] for line in maps if "libnccl.so" in line})
+for core in cores:
+    code = ctypes.c_int()
+    ctypes.CDLL(core).ncclGetVersion(ctypes.byref(code))
+    print(f"nccl.ep: NCCL core {code.value} at {os.path.realpath(core)}", file=sys.stderr)
+if len(cores) != 1:
+    print(f"nccl.ep: WARNING {len(cores)} NCCL cores are mapped; torch and nccl.ep may not share one",
+          file=sys.stderr)
 PY
 }
 
@@ -776,9 +785,13 @@ nccl_ep_prepare() {
 
 # Multi-node EFA shards whose host plugin predates aws-ofi-nccl 1.21 build it against the host
 # libfabric the launcher binds, from a hash-pinned release tarball; the rank wrapper's EFA profile
-# then loads it in place of the host's (see COLLX_OFI_NCCL_VERSION). Proxy GIN only: configure finds
-# no libfabric GDA ops on those hosts.
+# then loads it in place of the host's (see COLLX_OFI_NCCL_VERSION). On hosts whose libfabric has
+# no GDA ops (h100-dgxc) configure builds the proxy backend only, whatever the shard requests.
 ofi_nccl_ready() { [ -f "$1/.ready" ] && [ -r "$1/lib/libnccl-net-ofi.so" ]; }
+
+# ncclGinPlugin_v14 is the table NCCL needs to offer the plugin's GIN backends at all. Its presence
+# does not show that the EFA GDA backend (type 5) is among them: only a rank's NCCL log does.
+ofi_nccl_has_gin_table() { grep -qF ncclGinPlugin_v14 "$1"; }
 
 # Static hwloc for images without its headers (see COLLX_HWLOC_VERSION).
 ofi_nccl_build_hwloc() {
@@ -862,12 +875,14 @@ ofi_nccl_prepare() {
   # host build links libhwloc.so.15, which the vLLM images lack. NCCL does not fail on a plugin it
   # cannot dlopen; it falls back to its internal IB transport on the hosts' CX-7 ports, so the build
   # below (static hwloc) stands in.
-  local host=/opt/amazon/ofi-nccl/lib/libnccl-net-ofi.so missing
-  if grep -qF ncclGinPlugin_v14 "$host"; then
+  local host=/opt/amazon/ofi-nccl/lib/libnccl-net-ofi.so missing gin="proxy GIN"
+  ! collx_efa_gda_requested \
+    || gin="EFA GDA requested, not established here: ranks must log GIN backend type 5"
+  if ofi_nccl_has_gin_table "$host"; then
     missing="$(LD_LIBRARY_PATH="/opt/amazon/efa/lib:${COLLX_EFA_HOST_ROOT:-/nonexistent}/lib:${LD_LIBRARY_PATH:-}" \
       ldd "$host" 2>&1 | awk '/not found/ {print $1}' | paste -sd, -)"
     if [ -z "$missing" ]; then
-      collx_log "aws-ofi-nccl: using the host plugin"
+      collx_log "aws-ofi-nccl: using the host plugin ($gin)"
       return 0
     fi
     collx_log "aws-ofi-nccl: the host plugin cannot load in this image (missing $missing); building it"
@@ -875,11 +890,17 @@ ofi_nccl_prepare() {
   # A plugin built on the bundled hwloc keys its own cache, so a change to that build replaces it.
   local variant="$COLLX_OFI_NCCL_VERSION"
   [ -r /usr/include/hwloc.h ] || variant+="-hwloc$COLLX_HWLOC_VERSION-pciaccess$COLLX_PCIACCESS_VERSION-merged"
+  # A GDA-requested build keys its own cache: the proxy build never passes the check below.
+  ! collx_efa_gda_requested || variant+="-gda"
   root="$(backend_cache_root ofi-nccl efa "$variant")" \
     || root="/tmp/collectivex-ofi-nccl-$variant"
   with_cache_lock "aws-ofi-nccl" "$root" ofi_nccl_ready ofi_nccl_install || return 1
+  if collx_efa_gda_requested && ! ofi_nccl_has_gin_table "$root/lib/libnccl-net-ofi.so"; then
+    collx_log "ERROR: the built aws-ofi-nccl offers no GIN backend, so NCCL_GIN_TYPE=5 cannot initialize"
+    return 1
+  fi
   export COLLX_OFI_NCCL_LIB_DIR="$root/lib"
-  collx_log "aws-ofi-nccl $COLLX_OFI_NCCL_VERSION ready"
+  collx_log "aws-ofi-nccl $COLLX_OFI_NCCL_VERSION built ($gin)"
 }
 
 # container boundary
@@ -948,8 +969,6 @@ validate_container_network() {
       || { collx_log "ERROR: configured scale-out RDMA device is absent"; return 1; }
   done
 }
-
-# FlashInfer lifecycle
 
 # Keys both the shared and the node-local cache, so a pin change never reuses an older venv.
 flashinfer_spec_digest() {
@@ -1191,6 +1210,46 @@ verbs_provider_prepare() {
   collx_log "verbs provider: installed host $name"
 }
 
+# FP8 normal-mode dispatch times the engine's own quantizer and fails closed without it. Bind it
+# here, through the adapter's own binders and in the interpreter the ranks will run, so a missing
+# operator is named before the cases start. A warning, not a failure: preparation knows neither
+# precision nor mode, and BF16 and low-latency rows (which quantize in-kernel) never bind it.
+fp8_quantizer_bind() {
+  python3 - "$COLLX_BENCH" "$COLLX_RUNTIME_DIR/../bench" <<'PY'
+import sys
+
+sys.path.insert(0, sys.argv[2])
+import ep_backend
+
+bench = sys.argv[1]
+if bench == "mori":  # ep_mori: AITER in both modes
+    _, facts = ep_backend.aiter_timed_quantizer(None)
+    print(f"AITER get_hip_quant(per_1x128), aiter {facts['version']}")
+elif bench.startswith("deepep-v2") and ep_backend.venv_excludes_image_packages():
+    # ep_deepep_v2 passes native=False here: the venv cannot load vLLM's operator by construction.
+    print("isolated venv, vLLM's arithmetic compiled (-fp8q-vllm-torch); no engine operator to bind")
+else:  # ep_deepep_v2/v26, ep_uccl and ep_flashinfer normal mode: _enable_vllm_fp8(native=True)
+    _, facts = ep_backend.vllm_timed_quantizer()
+    print(f"vLLM per_token_group_quant_fp8 (native), vllm {facts['version']}, "
+          f"{facts['fp8_dtype']} max {facts['fp8_max']} ue8m0={facts['ue8m0']}")
+PY
+}
+
+fp8_quantizer_probe() {
+  local outcome
+  case "$COLLX_BENCH" in
+    deepep-v2|deepep-v26|uccl-ep|flashinfer-ep|mori) ;;
+    *) return 0 ;;
+  esac
+  if outcome="$(fp8_quantizer_bind 2>&1)"; then
+    collx_log "FP8 quantizer: ${outcome##*$'\n'}"
+  else
+    collx_log "WARNING: the FP8 dispatch quantizer cannot be bound in this environment;" \
+      "$COLLX_BENCH FP8 cases that use it will fail closed: ${outcome##*$'\n'}"
+  fi
+  return 0
+}
+
 main() {
   collx_apply_network_profile "${COLLX_NODES:-1}" "${COLLX_TRANSPORT:-}" || return 1
   verbs_provider_prepare || return 1
@@ -1216,6 +1275,7 @@ main() {
       return 1
       ;;
   esac
+  fp8_quantizer_probe
   write_rank_env
 }
 

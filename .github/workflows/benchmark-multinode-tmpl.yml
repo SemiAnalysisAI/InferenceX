@@ -11,7 +11,7 @@ on:
         required: true
         type: string
       klaud-run:
-        description: "Run Klaud Cold benchmarks at background priority"
+        description: "Run at background priority, for Klaud Cold runs and low-priority sweeps"
         required: false
         type: boolean
         default: false
@@ -298,7 +298,6 @@ jobs:
           if [[ -f inferencex-e2e/configs/runners.yaml ]]; then cd inferencex-e2e; fi
           export GITHUB_WORKSPACE="$PWD"
           echo "INFERENCEX_E2E_ROOT=$PWD" >> "$GITHUB_ENV"
-          set -x
           RESULT_FILENAME=$(python3 -m infx.results.result_filename)
           export RESULT_FILENAME
           echo "RESULT_FILENAME=${RESULT_FILENAME}" >> "$GITHUB_ENV"

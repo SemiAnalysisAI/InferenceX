@@ -85,19 +85,34 @@ class MatrixTests(unittest.TestCase):
     def test_nccl_fp8_low_latency_prefill_and_decode(self):
         document = matrix(backend="nccl-ep", precisions="fp8")
         cases = [case for shard in document["include"] for case in shard["cases"]]
-        self.assertTrue(cases)
         self.assertEqual({case["phase"] for case in cases}, {"prefill", "decode"})
         self.assertEqual({case["precision"] for case in cases}, {"fp8"})
         self.assertEqual({case["mode"] for case in cases}, {"low-latency"})
 
+    def test_decode_takes_more_chain_trials_than_prefill(self):
+        # A chain settles on one level per trial, so decode takes enough trials for a median;
+        # prefill pairs are long and keep the smaller count. Every other knob is shared.
+        document = matrix(backend="all")
+        cases = [item["case"] for item in document["requested_cases"] if "timing" in item["case"]]
+        trials = {(case["phase"], case["timing"]["chain_trials_per_point"]) for case in cases}
+        self.assertEqual(trials, {("decode", 16), ("prefill", 4)})
+        self.assertIn(("nccl-ep", "low-latency", "prefill"),
+                      {(case["backend"], case["mode"], case["phase"]) for case in cases})
+        for case in cases:
+            self.assertTrue(all(type(value) is int for value in case["timing"].values()))
+            self.assertEqual(case["timing"]["chain_iters_per_trial"], 128)
+            self.assertEqual(case["timing"]["chain_drop"], 16)
+
     def test_every_shard_has_an_exact_positive_node_request(self):
         document = matrix(backend="all")
+        # A cell's bf16 and fp8 attempts are distinct identities only while precision is in the id.
+        ids = [item["case"]["case_id"] for item in document["requested_cases"]]
+        self.assertEqual(len(ids), len(set(ids)))
         self.assertTrue(document["include"])
         for shard in document["include"]:
             with self.subTest(shard=shard["id"]):
                 self.assertIs(type(shard["nodes"]), int)
                 self.assertGreater(shard["nodes"], 0)
-                self.assertTrue(shard["cases"])
                 self.assertEqual(
                     {case["nodes"] for case in shard["cases"]},
                     {shard["nodes"]},
@@ -171,12 +186,6 @@ class MatrixTests(unittest.TestCase):
                     mock.patch.dict(sweep_matrix.SWEEP, {"backend_mode_phases": overrides}), \
                     self.assertRaisesRegex(SystemExit, message):
                 matrix()
-
-    def test_case_ids_are_unique_across_the_matrix(self):
-        # A cell's bf16 and fp8 attempts are distinct identities only while precision is in the id.
-        document = matrix(backend="all")
-        ids = [item["case"]["case_id"] for item in document["requested_cases"]]
-        self.assertEqual(len(ids), len(set(ids)))
 
     def test_invalid_filters_fail_closed(self):
         for options in (

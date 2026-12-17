@@ -10,7 +10,7 @@ on:
         required: true
         type: string
       klaud-run:
-        description: "Run Klaud Cold benchmarks at background priority"
+        description: "Run at background priority, for Klaud Cold runs and low-priority sweeps"
         required: false
         type: boolean
         default: false

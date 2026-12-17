@@ -107,6 +107,7 @@ SRT_LANES: dict[tuple[str, LaunchPath], SrtLane] = {
         long_time_limit="03:00:00",
         long_time=Match(agentic=True),
     ),
+    ("vr200-nv", LaunchPath.SRT_MULTI): SrtLane(),
 }
 
 
