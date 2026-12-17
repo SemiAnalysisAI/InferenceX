@@ -31,8 +31,8 @@ COLLX_DEEPEP_V2_EFA_NCCL_SPEC="nvidia-nccl-cu13==2.32.3"
 # Selects this pool's DeepEP V2 source into COLLX_DEEPEP_V2_REPO/COMMIT/NCCL_SPEC/TORCH_SPEC (the venv cache is keyed
 # on the commit, so the two sources never share a build).
 collx_select_deepep_v2_source() {
-  # Opt-in per pool, not per fabric: on h100-dgxc (p5, 32 EFA NICs per node) the fork's
-  # unordered dispatch times out forwarding scale-out tokens, so it keeps upstream there.
+  # Opt-in per pool (registry network.deepep_efa_fork), not per fabric. b300 and h100-dgxc both
+  # opt in; h100-dgxc (p5, 32 EFA NICs per node) is a probe, not yet validated on hardware.
   [ "${COLLX_DEEPEP_EFA_FORK:-}" = 1 ] || return 0
   COLLX_DEEPEP_V2_REPO="$COLLX_DEEPEP_V2_EFA_REPO"
   COLLX_DEEPEP_V2_COMMIT="$COLLX_DEEPEP_V2_EFA_COMMIT"
@@ -335,7 +335,7 @@ collx_add_host_verbs_provider_mount() {
 # libfabric transport; point it at EFA the same way.
 # NCCL_GIN_TYPE=2 runs GIN through the plugin's CPU proxy. The plugin's GPU-initiated backend
 # (type 5, EFA GDA, aws-ofi-nccl 1.21 on EFA installer 1.50.0) has only weak signals, and nccl.ep
-# and the pinned DeepEP both require strong ones ("GIN strong signals are required, but the GIN
+# and upstream DeepEP both require strong ones ("GIN strong signals are required, but the GIN
 # plugin does not support them"), yet NCCL picks it when left to choose. Before 1.21 NCCL picked its
 # built-in GDAKI on the nodes' two ConnectX-7 IB ports instead, which are not the GPU fabric, and
 # window registration failed on most ranks (error 6) while the rest waited.
