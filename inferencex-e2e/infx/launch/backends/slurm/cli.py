@@ -14,7 +14,6 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 
-from infx.bench.proc import echo
 from infx.launch import proc
 from infx.launch.backends.base import BackendError, Job, JobState, JobStatus
 
@@ -364,7 +363,6 @@ def follow_log(job: Job, path: Path) -> None:
     # ask both to poll (the option has three hyphens).
     polling = "---disable-inotify"
     tail_argv = ["tail", "-F", "-s", "2", "-n+1", polling, str(path), f"--pid={sentinel.pid}"]
-    echo(tail_argv)
     tail = subprocess.Popen(tail_argv, stderr=subprocess.DEVNULL)
     try:
         while not _left_queue(job):
