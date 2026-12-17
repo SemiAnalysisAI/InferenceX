@@ -125,20 +125,8 @@ base:
       AGENTIC_WARMUP_GRACE_PERIOD: '1800'
       AIPERF_HTTP_TCP_USER_TIMEOUT: '900000'
 
-override_1w_c1:
-  name: kimik3.1-fp4-b300-dynamo-sglang-agentx-agg-1w-c1
-  roles:
-    agg:
-      nodes: 1
-
 override_1w_c6:
   name: kimik3.1-fp4-b300-dynamo-sglang-agentx-agg-1w-c6
   roles:
     agg:
       nodes: 1
-
-override_4w_c25:
-  name: kimik3.1-fp4-b300-dynamo-sglang-agentx-agg-4w-c25
-  roles:
-    agg:
-      nodes: 4

@@ -14735,4 +14735,4 @@
   description:
     - "Update Kimi K3.1 Pro FP4 B300 Dynamo SGLang AgentX recipes with DFlash2 v2, eight-GPU workers and Mooncake EFA for disaggregated serving."
   no-evals: true
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5722

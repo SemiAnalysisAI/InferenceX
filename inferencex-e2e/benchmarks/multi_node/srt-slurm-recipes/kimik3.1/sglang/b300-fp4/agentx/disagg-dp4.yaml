@@ -72,6 +72,7 @@ base:
         SGLANG_ENABLE_METRICS_DEVICE_TIMER: '1'
         SGLANG_K3_SP_COLLECTIVE: '0'
         SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK: '8192'
+        SGLANG_OPT_PD_PREFILL_EARLY_RESULT: '1'
         SGLANG_OPT_MAMBA_HOST_ONLY_CHECKPOINT: '1'
         SGLANG_OPT_USE_PREFILL_LITE_TOPK: '1'
         SGLANG_OPT_DSA_TOKEN_SHARD_PREFILL: '1'
@@ -101,7 +102,8 @@ base:
         dsa-decode-backend: prims_ts
         kv-cache-dtype: fp8_e4m3
         page-size: 64
-        mem-fraction-static: 0.875
+        mem-fraction-static: 0.86
+        max-running-requests: 160
         chunked-prefill-size: 32768
         schedule-policy: shortest-prefill-first
         shortest-prefill-small-bypass-tokens: 16384
@@ -109,7 +111,7 @@ base:
         prefill-chunk-share-min-tokens: 2048
         disable-decode-cuda-graph: true
         disable-prefill-cuda-graph: true
-        mamba-full-memory-ratio: 0.7
+        mamba-full-memory-ratio: 0.86
         mamba-max-states-per-path: 1
         mamba-radix-cache-strategy: extra_buffer
         mamba-track-interval: 256
@@ -152,7 +154,6 @@ base:
         SGLANG_CUSTOM_ALL_REDUCE_V2_MAX_SIZE_KB: '32768'
         SGLANG_DCP_PUSH_COMBINE_MAX_ROWS: '1536'
         SGLANG_NUMA_BIND_V2: '0'
-        SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK: '1536'
         SGLANG_DISAGGREGATION_BOOTSTRAP_TIMEOUT: '3600'
         SGLANG_DISAGGREGATION_WAITING_TIMEOUT: '3600'
         SGLANG_DISAGGREGATION_FORCE_QUERY_PREFILL_DP_RANK: '1'
@@ -172,21 +173,17 @@ base:
         served-model-name: moonshotai/Kimi-K3.1-Pro
         trust-remote-code: true
         tensor-parallel-size: 8
-        attn-dp-size: 4
-        dcp-size: 2
+        dcp-size: 8
         dcp-comm-backend: fi_a2a
-        expert-parallel-size: 8
-        moe-a2a-backend: megamoe
-        enable-dp-lm-head: true
-        enable-dense-mlp-attn-tp: true
+        expert-parallel-size: 2
         dsa-prefill-backend: prims_ts
         dsa-decode-backend: prims_ts
         kv-cache-dtype: fp8_e4m3
         page-size: 64
         context-length: 1040384
-        mem-fraction-static: 0.85
-        max-running-requests: 160
-        cuda-graph-max-bs-decode: 40
+        mem-fraction-static: 0.88
+        max-running-requests: 96
+        cuda-graph-max-bs-decode: 96
         stream-interval: 20
         decode-log-interval: 10
         disaggregation-transfer-backend: mooncake
@@ -228,6 +225,28 @@ base:
       AGENTIC_WARMUP_GRACE_PERIOD: '1800'
       AIPERF_HTTP_TCP_USER_TIMEOUT: '900000'
 
+override_1p2d_c96:
+  name: kimik3.1-fp4-b300-dynamo-sglang-agentx-dp4-1p2d-c96
+  roles:
+    prefill:
+      nodes: 1
+    decode:
+      nodes: 2
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: 2009GB
+
+override_1p2d_c168:
+  name: kimik3.1-fp4-b300-dynamo-sglang-agentx-dp4-1p2d-c168
+  roles:
+    prefill:
+      nodes: 1
+    decode:
+      nodes: 2
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: 2009GB
+
 override_2p3d_c264:
   name: kimik3.1-fp4-b300-dynamo-sglang-agentx-dp4-2p3d-c264
   roles:
@@ -238,14 +257,3 @@ override_2p3d_c264:
   benchmark:
     env:
       KV_OFFLOAD_DRAM_SIZE: 4018GB
-
-override_4p5d_c660:
-  name: kimik3.1-fp4-b300-dynamo-sglang-agentx-dp4-4p5d-c660
-  roles:
-    prefill:
-      nodes: 4
-    decode:
-      nodes: 5
-  benchmark:
-    env:
-      KV_OFFLOAD_DRAM_SIZE: 8036GB

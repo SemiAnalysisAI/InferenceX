@@ -227,28 +227,6 @@ override_1p5d_c56:
     env:
       KV_OFFLOAD_DRAM_SIZE: 2009GB
 
-override_1p5d_c64:
-  name: kimik3.1-fp4-b300-dynamo-sglang-agentx-mk-1p5d-c64
-  roles:
-    prefill:
-      nodes: 1
-    decode:
-      nodes: 5
-  benchmark:
-    env:
-      KV_OFFLOAD_DRAM_SIZE: 2009GB
-
-override_1p3d_c48:
-  name: kimik3.1-fp4-b300-dynamo-sglang-agentx-mk-1p3d-c48
-  roles:
-    prefill:
-      nodes: 1
-    decode:
-      nodes: 3
-  benchmark:
-    env:
-      KV_OFFLOAD_DRAM_SIZE: 2009GB
-
 override_1p2d_c48:
   name: kimik3.1-fp4-b300-dynamo-sglang-agentx-mk-1p2d-c48
   roles:
@@ -256,17 +234,10 @@ override_1p2d_c48:
       nodes: 1
     decode:
       nodes: 2
-  benchmark:
-    env:
-      KV_OFFLOAD_DRAM_SIZE: 2009GB
-
-override_1p2d_c64:
-  name: kimik3.1-fp4-b300-dynamo-sglang-agentx-mk-1p2d-c64
-  roles:
-    prefill:
-      nodes: 1
-    decode:
-      nodes: 2
+      args:
+        speculative-num-draft-tokens: 8
+        max-running-requests: 8
+        cuda-graph-bs-decode: null
   benchmark:
     env:
       KV_OFFLOAD_DRAM_SIZE: 2009GB
