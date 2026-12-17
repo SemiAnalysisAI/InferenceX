@@ -7,6 +7,8 @@ from collections.abc import Callable, Iterable
 from typing import Any
 
 from infx.results.agentic.common import (
+    counter_int,
+    first_counter_total,
     gauge_stat,
     label_value,
     metric_series,
@@ -17,264 +19,144 @@ from infx.results.agentic.common import (
     sum_stat,
 )
 
-from .base import ServerMetricsBackend, counter_int
+_ENGINE_TAG_RE = re.compile(r"\((?P<tag>EngineCore(?:_DP\d+)?)\s+pid=\d+\)")
+_GPU_KV_SIZE_RE = re.compile(r"GPU KV cache size:\s*(?P<tokens>[\d,]+)\s*tokens")
+_KV_USAGE = ["vllm:kv_cache_usage_perc", "vllm:gpu_cache_usage_perc"]
 
 
-class VllmBackend(ServerMetricsBackend):
-    name = "vllm"
-    _ENGINE_TAG_RE = re.compile(r"\((?P<tag>EngineCore(?:_DP\d+)?)\s+pid=\d+\)")
-    _GPU_KV_SIZE_RE = re.compile(r"GPU KV cache size:\s*(?P<tokens>[\d,]+)\s*tokens")
-
-    def matches(self, metrics: dict[str, dict[str, Any]], framework: str) -> bool:
-        """Return True for vllm: metric names, or for an empty scrape when ``framework`` is vllm."""
-        metric_names = set(metrics)
-        return any(name.startswith("vllm:") for name in metric_names) or (
-            not metrics and framework.lower() == "vllm"
-        )
-
-    def populate(
-        self,
-        metrics: dict[str, dict[str, Any]],
-        flat: dict[str, Any],
-        nested: dict[str, Any],
-    ) -> None:
-        """Fill token totals, prefix and external hit rates, KV usage, offload stats and sources from ``metrics``."""
-        prompt_total, generation_total = self.prompt_generation_totals(metrics)
-        flat["total_prompt_tokens"] = counter_int(prompt_total)
-        flat["total_generation_tokens"] = counter_int(generation_total)
-
-        # A disaggregated decode worker receives each prompt's KV from prefill and reports it
-        # as external_kv_transfer; that is a handoff, not reuse, and counts the prompt twice.
-        # Counters without a per-source split are kept to prefill when roles are known; each
-        # hits/queries pair shares one gate. A decode worker's own offload hits share the
-        # external_kv_transfer label and cannot be separated, so they are dropped too.
-        prefix_filter = _prefill_series_filter(
-            metrics, ["vllm:prefix_cache_hits", "vllm:prefix_cache_queries"]
-        )
-        external_filter = _prefill_series_filter(
-            metrics, ["vllm:external_prefix_cache_hits", "vllm:external_prefix_cache_queries"]
-        )
-        by_source_filter = (
-            _not_decode_kv_transfer
-            if _prefill_series_filter(metrics, "vllm:prompt_tokens_by_source")
-            else None
-        )
-        prefix_hits = sum_stat(
-            metrics,
-            "vllm:prefix_cache_hits",
-            preferred_keys=("total", "sum", "max", "avg"),
-            series_filter=prefix_filter,
-        )
-        prefix_queries = sum_stat(
-            metrics,
-            "vllm:prefix_cache_queries",
-            preferred_keys=("total", "sum", "max", "avg"),
-            series_filter=prefix_filter,
-        )
-        gpu_rate = rate(prefix_hits, prefix_queries)
-        flat["server_gpu_cache_hit_rate"] = gpu_rate
-
-        external_hits = sum_stat(
-            metrics,
-            "vllm:external_prefix_cache_hits",
-            preferred_keys=("total", "sum", "max", "avg"),
-            series_filter=external_filter,
-        )
-        external_queries = sum_stat(
-            metrics,
-            "vllm:external_prefix_cache_queries",
-            preferred_keys=("total", "sum", "max", "avg"),
-            series_filter=external_filter,
-        )
-        external_rate = rate(external_hits, external_queries)
-        flat["server_external_cache_hit_rate"] = external_rate
-        flat["server_cpu_cache_hit_rate"] = external_rate
-
-        prompt_by_source = sum_by_label(
-            metrics,
-            "vllm:prompt_tokens_by_source",
-            "source",
-            preferred_keys=("total", "sum", "max", "avg"),
-            series_filter=by_source_filter,
-        )
-        if prompt_by_source:
-            local_cache_hit = prompt_by_source.get("local_cache_hit")
-            external_transfer = prompt_by_source.get("external_kv_transfer")
-            local_compute = prompt_by_source.get("local_compute")
-            source_total = sum(prompt_by_source.values())
-            if source_total > 0:
-                if local_cache_hit is not None:
-                    flat["server_gpu_cache_hit_rate"] = local_cache_hit / source_total
-                if external_transfer is not None:
-                    flat["server_cpu_cache_hit_rate"] = external_transfer / source_total
-                    flat["server_external_cache_hit_rate"] = external_transfer / source_total
-                cached_total = (local_cache_hit or 0.0) + (external_transfer or 0.0)
-                flat["server_overall_cache_hit_rate"] = cached_total / source_total
-            nested["tokens"]["prompt_by_source"] = {
-                "gpu_cache_hit": local_cache_hit,
-                "cpu_or_external_cache_hit": external_transfer,
-                "computed": local_compute,
-                "raw": prompt_by_source,
-            }
-        elif gpu_rate is not None:
-            flat["server_overall_cache_hit_rate"] = gpu_rate
-
-        gpu_usage = gauge_stat(
-            metrics,
-            ["vllm:kv_cache_usage_perc", "vllm:gpu_cache_usage_perc"],
-            preferred_keys=("max", "avg", "total"),
-            combine="max",
-        )
-        flat["gpu_kv_cache_usage_pct"] = normalize_fraction(gpu_usage)
-
-        cpu_usage = gauge_stat(
-            metrics,
-            "vllm:cpu_kv_cache_usage_perc",
-            preferred_keys=("max", "avg", "total"),
-            combine="max",
-        )
-        flat["cpu_kv_cache_usage_pct"] = normalize_fraction(cpu_usage)
-
-        for metric_name, field_name in (
-            ("vllm:kv_offload_bytes_gpu_to_cpu", "kv_offload_bytes_gpu_to_cpu"),
-            ("vllm:kv_offload_bytes_cpu_to_gpu", "kv_offload_bytes_cpu_to_gpu"),
-            ("vllm:kv_offload_time_gpu_to_cpu", "kv_offload_time_gpu_to_cpu"),
-            ("vllm:kv_offload_time_cpu_to_gpu", "kv_offload_time_cpu_to_gpu"),
-        ):
-            flat[field_name] = sum_stat(
-                metrics,
-                metric_name,
-                preferred_keys=("total", "sum", "max", "avg"),
-            )
-
-        flat["kv_offload_bandwidth_gpu_to_cpu_bytes_per_second"] = rate(
-            flat["kv_offload_bytes_gpu_to_cpu"],
-            flat["kv_offload_time_gpu_to_cpu"],
-        )
-        flat["kv_offload_bandwidth_cpu_to_gpu_bytes_per_second"] = rate(
-            flat["kv_offload_bytes_cpu_to_gpu"],
-            flat["kv_offload_time_cpu_to_gpu"],
-        )
-
-        nested["cache"].update(
-            {
-                "gpu_cache_hit_rate": flat["server_gpu_cache_hit_rate"],
-                "cpu_cache_hit_rate": flat["server_cpu_cache_hit_rate"],
-                "external_cache_hit_rate": flat["server_external_cache_hit_rate"],
-                "overall_cache_hit_rate": flat["server_overall_cache_hit_rate"],
-                "prefix_cache_hits": prefix_hits,
-                "prefix_cache_queries": prefix_queries,
-                "external_prefix_cache_hits": external_hits,
-                "external_prefix_cache_queries": external_queries,
-            }
-        )
-        nested["kv_cache"].update(
-            {
-                "gpu_usage_pct": flat["gpu_kv_cache_usage_pct"],
-                "cpu_usage_pct": flat["cpu_kv_cache_usage_pct"],
-            }
-        )
-        nested["kv_offload"].update(
-            {
-                "bytes_gpu_to_cpu": flat["kv_offload_bytes_gpu_to_cpu"],
-                "bytes_cpu_to_gpu": flat["kv_offload_bytes_cpu_to_gpu"],
-                "time_gpu_to_cpu": flat["kv_offload_time_gpu_to_cpu"],
-                "time_cpu_to_gpu": flat["kv_offload_time_cpu_to_gpu"],
-                "bandwidth_gpu_to_cpu_bytes_per_second": flat[
-                    "kv_offload_bandwidth_gpu_to_cpu_bytes_per_second"
-                ],
-                "bandwidth_cpu_to_gpu_bytes_per_second": flat[
-                    "kv_offload_bandwidth_cpu_to_gpu_bytes_per_second"
-                ],
-            }
-        )
-        nested["tokens"].update(
-            {
-                "prompt_total": flat["total_prompt_tokens"],
-                "generation_total": flat["total_generation_tokens"],
-            }
-        )
-        nested["sources"] = _vllm_sources(metrics)
-
-    def prompt_generation_totals(
-        self,
-        metrics: dict[str, dict[str, Any]],
-    ) -> tuple[float | None, float | None]:
-        """Return the vLLM prompt and generation token totals from ``metrics``."""
-        prompt_total = sum_stat(
-            metrics,
-            "vllm:prompt_tokens",
-            preferred_keys=("total", "sum", "max", "avg"),
-        )
-        generation_total = sum_stat(
-            metrics,
-            "vllm:generation_tokens",
-            preferred_keys=("total", "sum", "max", "avg"),
-        )
-        return prompt_total, generation_total
-
-    def gpu_kv_capacity_tokens(
-        self,
-        metrics: dict[str, dict[str, Any]],  # noqa: ARG002
-        server_logs: Iterable[str | None],
-    ) -> int | None:
-        """Return the summed vLLM GPU KV cache size parsed from ``server_logs``, ignoring ``metrics``."""
-        return sum_server_log_capacities(
-            server_logs,
-            self.kv_cache_pool_tokens_from_server_log,
-        )
-
-    @classmethod
-    def kv_cache_pool_tokens_from_server_log(cls, server_log: str | None) -> int | None:
-        """Return the GPU KV cache size in tokens from ``server_log``, summed per EngineCore, or None."""
-        if not server_log:
-            return None
-
-        per_engine: dict[str, int] = {}
-        bare_total = 0
-        bare_found = False
-
-        for line in server_log.splitlines():
-            if "GPU KV cache size" not in line:
-                continue
-
-            size_match = cls._GPU_KV_SIZE_RE.search(line)
-            if not size_match:
-                continue
-
-            try:
-                tokens = int(size_match.group("tokens").replace(",", ""))
-            except ValueError:
-                continue
-            if tokens <= 0:
-                continue
-
-            tag_match = cls._ENGINE_TAG_RE.search(line)
-            if tag_match:
-                per_engine[tag_match.group("tag")] = tokens
-            else:
-                bare_total += tokens
-                bare_found = True
-
-        if per_engine:
-            return sum(per_engine.values())
-        return bare_total if bare_found else None
-
-
-def first_counter_total(
+def populate(
     metrics: dict[str, dict[str, Any]],
-    metric_names: list[str],
-) -> float | None:
-    """Return the first non-None counter total among ``metric_names`` in ``metrics``."""
-    for metric_name in metric_names:
-        value = sum_stat(
-            metrics,
-            metric_name,
-            preferred_keys=("total", "sum", "max", "avg"),
+    nested: dict[str, Any],
+    prompt_names: tuple[str, ...] = ("vllm:prompt_tokens",),
+    generation_names: tuple[str, ...] = ("vllm:generation_tokens",),
+) -> None:
+    """Fill token totals, prefix and external hit rates, KV usage, offload stats and sources from ``metrics``.
+
+    The totals are the first counter found among ``prompt_names`` and ``generation_names``.
+    """
+    cache, tokens, offload = nested["cache"], nested["tokens"], nested["kv_offload"]
+    tokens["prompt_total"] = counter_int(first_counter_total(metrics, list(prompt_names)))
+    tokens["generation_total"] = counter_int(first_counter_total(metrics, list(generation_names)))
+
+    # A disaggregated decode worker receives each prompt's KV from prefill and reports it
+    # as external_kv_transfer; that is a handoff, not reuse, and counts the prompt twice.
+    # Counters without a per-source split are kept to prefill when roles are known; each
+    # hits/queries pair shares one gate. A decode worker's own offload hits share the
+    # external_kv_transfer label and cannot be separated, so they are dropped too.
+    prefix_filter = _prefill_series_filter(
+        metrics, ["vllm:prefix_cache_hits", "vllm:prefix_cache_queries"]
+    )
+    external_filter = _prefill_series_filter(
+        metrics, ["vllm:external_prefix_cache_hits", "vllm:external_prefix_cache_queries"]
+    )
+    by_source_filter = (
+        _not_decode_kv_transfer
+        if _prefill_series_filter(metrics, "vllm:prompt_tokens_by_source")
+        else None
+    )
+    prefix_hits = sum_stat(metrics, "vllm:prefix_cache_hits", series_filter=prefix_filter)
+    prefix_queries = sum_stat(metrics, "vllm:prefix_cache_queries", series_filter=prefix_filter)
+    external_hits = sum_stat(
+        metrics, "vllm:external_prefix_cache_hits", series_filter=external_filter
+    )
+    external_queries = sum_stat(
+        metrics, "vllm:external_prefix_cache_queries", series_filter=external_filter
+    )
+    gpu_rate = rate(prefix_hits, prefix_queries)
+    external_rate = rate(external_hits, external_queries)
+    overall_rate = None
+
+    prompt_by_source = sum_by_label(
+        metrics, "vllm:prompt_tokens_by_source", "source", series_filter=by_source_filter
+    )
+    if prompt_by_source:
+        local_cache_hit = prompt_by_source.get("local_cache_hit")
+        external_transfer = prompt_by_source.get("external_kv_transfer")
+        source_total = sum(prompt_by_source.values())
+        if source_total > 0:
+            if local_cache_hit is not None:
+                gpu_rate = local_cache_hit / source_total
+            if external_transfer is not None:
+                external_rate = external_transfer / source_total
+            overall_rate = ((local_cache_hit or 0.0) + (external_transfer or 0.0)) / source_total
+        tokens["prompt_by_source"] = {
+            "gpu_cache_hit": local_cache_hit,
+            "cpu_or_external_cache_hit": external_transfer,
+            "computed": prompt_by_source.get("local_compute"),
+            "raw": prompt_by_source,
+        }
+    elif gpu_rate is not None:
+        overall_rate = gpu_rate
+
+    cache.update(
+        {
+            "gpu_cache_hit_rate": gpu_rate,
+            "cpu_cache_hit_rate": external_rate,
+            "external_cache_hit_rate": external_rate,
+            "overall_cache_hit_rate": overall_rate,
+            "prefix_cache_hits": prefix_hits,
+            "prefix_cache_queries": prefix_queries,
+            "external_prefix_cache_hits": external_hits,
+            "external_prefix_cache_queries": external_queries,
+        }
+    )
+    nested["kv_cache"]["gpu_usage_pct"] = normalize_fraction(gauge_stat(metrics, _KV_USAGE))
+    nested["kv_cache"]["cpu_usage_pct"] = normalize_fraction(
+        gauge_stat(metrics, "vllm:cpu_kv_cache_usage_perc")
+    )
+    for direction in ("gpu_to_cpu", "cpu_to_gpu"):
+        for quantity in ("bytes", "time"):
+            offload[f"{quantity}_{direction}"] = sum_stat(
+                metrics, f"vllm:kv_offload_{quantity}_{direction}"
+            )
+        offload[f"bandwidth_{direction}_bytes_per_second"] = rate(
+            offload[f"bytes_{direction}"], offload[f"time_{direction}"]
         )
-        if value is not None:
-            return value
-    return None
+    nested["sources"] = _vllm_sources(metrics)
+
+
+def gpu_kv_capacity_tokens(
+    metrics: dict[str, dict[str, Any]], server_logs: Iterable[str | None]
+) -> int | None:
+    """Return the summed vLLM GPU KV cache size parsed from ``server_logs``, ignoring ``metrics``."""
+    del metrics
+    return sum_server_log_capacities(server_logs, kv_cache_pool_tokens_from_server_log)
+
+
+def kv_cache_pool_tokens_from_server_log(server_log: str | None) -> int | None:
+    """Return the GPU KV cache size in tokens from ``server_log``, summed per EngineCore, or None."""
+    if not server_log:
+        return None
+
+    per_engine: dict[str, int] = {}
+    bare_total = 0
+    bare_found = False
+
+    for line in server_log.splitlines():
+        if "GPU KV cache size" not in line:
+            continue
+
+        size_match = _GPU_KV_SIZE_RE.search(line)
+        if not size_match:
+            continue
+
+        try:
+            tokens = int(size_match.group("tokens").replace(",", ""))
+        except ValueError:
+            continue
+        if tokens <= 0:
+            continue
+
+        tag_match = _ENGINE_TAG_RE.search(line)
+        if tag_match:
+            per_engine[tag_match.group("tag")] = tokens
+        else:
+            bare_total += tokens
+            bare_found = True
+
+    if per_engine:
+        return sum(per_engine.values())
+    return bare_total if bare_found else None
 
 
 def _role(series: dict[str, Any]) -> str:
@@ -323,26 +205,22 @@ def _vllm_sources(metrics: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
             """Return whether ``series`` belongs to ``source_id``."""
             return _source_id(series) == source_id
 
-        prompt_tokens = sum_stat(metrics, "vllm:prompt_tokens", series_filter=series_filter)
-        generation_tokens = sum_stat(metrics, "vllm:generation_tokens", series_filter=series_filter)
         hits = sum_stat(metrics, "vllm:prefix_cache_hits", series_filter=series_filter)
         queries = sum_stat(metrics, "vllm:prefix_cache_queries", series_filter=series_filter)
-        kv_usage = normalize_fraction(
-            gauge_stat(
-                metrics,
-                ["vllm:kv_cache_usage_perc", "vllm:gpu_cache_usage_perc"],
-                series_filter=series_filter,
-            )
-        )
-        role = source_id.split("|", 1)[0]
         sources.append(
             {
                 "id": source_id,
-                "role": role,
-                "prompt_tokens": prompt_tokens,
-                "generation_tokens": generation_tokens,
+                "role": source_id.split("|", 1)[0],
+                "prompt_tokens": sum_stat(
+                    metrics, "vllm:prompt_tokens", series_filter=series_filter
+                ),
+                "generation_tokens": sum_stat(
+                    metrics, "vllm:generation_tokens", series_filter=series_filter
+                ),
                 "prefix_cache_hit_rate": rate(hits, queries),
-                "gpu_kv_cache_usage_pct": kv_usage,
+                "gpu_kv_cache_usage_pct": normalize_fraction(
+                    gauge_stat(metrics, _KV_USAGE, series_filter=series_filter)
+                ),
             }
         )
     return sources

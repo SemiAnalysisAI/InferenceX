@@ -64,8 +64,8 @@ def _wire_basis(document: dict) -> str:
     """Which copy basis this backend's kernels actually move.
 
     Low-latency deepep-v2/uccl-ep/nccl-ep expert-major receive one copy per (token, expert); MoRI's
-    InterNodeV1LL and nccl-ep rank-major deduplicate by destination rank, so they move fewer copies
-    (~1.5x fewer at EP8) and do not do equal work.
+    InterNodeV1LL and nccl-ep rank-major deduplicate by destination rank. Kimi EP8 decode at
+    T=64 has 8,192 assignments and 3,604 distinct token-rank copies (a 2.27x ratio).
     """
     rows = document["measurement"]["rows"]
     copies = (rows[0] if rows else {}).get("logical_copies") or {}
@@ -121,10 +121,6 @@ def _invalid_banner(documents: list[dict]) -> list[str]:
 
 
 def render(documents: list[dict]) -> str:
-    return render_ep(documents)
-
-
-def render_ep(documents: list[dict]) -> str:
     documents = sorted(documents, key=_identity)
     lines = ["## CollectiveX EP results", "", *_invalid_banner(documents)]
     lines += [

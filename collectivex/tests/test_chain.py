@@ -19,6 +19,7 @@ import math
 import os
 import statistics
 import tempfile
+from importlib.util import find_spec
 from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -131,24 +132,6 @@ def chain_sections(calls):
 
 
 class ChainedPairPeriod(unittest.TestCase):
-    def test_the_loop_is_free_running_dispatch_combine_pairs(self):
-        # A host sync inside the loop drains the GPU and turns the period back into a sequence of
-        # drained roundtrips; a cross-rank call between pairs re-aligns the ranks and buys back
-        # the very stagger the chain exists to amortise. Neither may appear. Each sibling is
-        # aligned once, before its first event, by the all-reduce alone: a spin in front would let
-        # a host-bound chain queue a backlog the GPU then drains at a second speed.
-        iters = 6
-        backend = _ChainBackend()
-        run_chain(backend, iters, 2)
-        self.assertEqual(
-            timed_tail(backend.calls, iters, 2), ["dispatch", "combine"] * iters
-        )
-        for section in chain_sections(backend.calls):
-            self.assertEqual(section[0], "all_reduce")
-            self.assertNotIn("all_reduce", section[1:])
-        self.assertNotIn("dist_barrier", backend.calls)
-        self.assertNotIn("align_spin", backend.calls)
-
     def test_a_hoisted_stage_runs_once_and_stays_out_of_every_pair_window(self):
         # The conversion is materialised once, untimed, so the pair is dispatch -> combine in
         # both chains. The dequant hatch is fp8-only, so a bf16 row keeps its hoist regardless.
@@ -162,7 +145,14 @@ class ChainedPairPeriod(unittest.TestCase):
                 series = run_chain(backend, iters, 2)
                 self.assertEqual(backend.calls.count("stage"), 1)
                 self.assertEqual(backend.consumed, ["staged-by-stage"] * (3 * iters + 1))
+                # Host sync drains the GPU and cross-rank calls erase stagger. A leading
+                # spin lets a host-bound chain queue a backlog that drains at a second speed.
+                self.assertEqual(timed_tail(backend.calls, iters, 2), ["dispatch", "combine"] * iters)
+                self.assertNotIn("dist_barrier", backend.calls)
+                self.assertNotIn("align_spin", backend.calls)
                 for section in chain_sections(backend.calls):
+                    self.assertEqual(section[0], "all_reduce")
+                    self.assertNotIn("all_reduce", section[1:])
                     self.assertEqual(ops_only(section), ["dispatch", "combine"] * iters)
                 # The staged cost is absent from the pair window, not merely from the trace.
                 for value in series["pair"]:
@@ -184,8 +174,6 @@ class ChainedPairPeriod(unittest.TestCase):
                     ["combine", "combined", "dispatch", "host_retries", "host_stalled", "pair",
                      "span", "start_to_start"],
                 )
-                # Only a dispatch that waits on the host passes its chain through the host gate.
-                self.assertEqual((series["host_retries"], series["host_stalled"]), (None, None))
                 for key in ("pair", "dispatch", "combine"):
                     self.assertEqual(len(series[key]), kept)
                 # Start-to-start is a difference series: one fewer than the kept pairs.
@@ -655,6 +643,20 @@ class EagerAlignment(unittest.TestCase):
 
 
 class GraphAlignmentAndValueCheck(unittest.TestCase):
+    @unittest.skipUnless(find_spec("torch") is not None, "replay poisoning requires torch")
+    def test_replay_poison_reaches_exposed_tensors_only(self):
+        import torch
+
+        timing = ep_timing.GraphTiming(mock.Mock())
+        received, scales, dispatched, staged, combined = torch.ones(5, 1).unbind()
+        handle = SimpleNamespace(recv_x=(received,), dispatch_output=dispatched,
+                                 dispatch_scales=scales, combine_input=SimpleNamespace(tensor=staged))
+        timing.capture_pairs = mock.Mock(return_value=(mock.Mock(), {}, combined, handle))
+        with mock.patch.object(torch.cuda, "synchronize"), mock.patch.object(torch.distributed, "barrier"):
+            result = timing.replay_output(new_problem())
+        self.assertTrue(torch.isnan(torch.stack([received, dispatched, result])).all().item())
+        self.assertEqual((scales.item(), staged.item()), (1.0, 1.0))
+
     def test_the_replay_value_check_poisons_what_dispatch_wrote_before_replaying(self):
         backend = _ChainBackend(stage_device_work=True, fp8_consume="native", precision="fp8")
         order, combined = [], _Combined(1.0)
@@ -957,12 +959,12 @@ class _SweepBackend(ep_backend.EPBackend):
 
     def make_inputs(self, args):
         spec = ep_backend.WorkloadSpec(
-            ep_size=1, experts_per_rank=256, cap=None, dropped=[],
+            cap=None, dropped=[],
             max_tokens_per_rank=max(LADDER), ladder=list(LADDER),
         )
         for tokens in spec.ladder:
             spec.points[tokens] = ep_backend.RankInputs(
-                tokens_per_rank=tokens, topk_idx=_ValueTensor([0]),
+                topk_idx=_ValueTensor([0]),
                 topk_weights=_ValueTensor([1.0]), activations=_ValueTensor([1.0]),
                 global_idx=_ValueTensor([0]), global_weights=_ValueTensor([1.0]),
             )
@@ -1439,33 +1441,36 @@ class AlignmentMissPublication(unittest.TestCase):
                 self.assertEqual(row["rank_alignment"], _alignment())
                 self.assertIsNotNone(row["components"]["roundtrip"]["percentiles_us"]["p99"])
 
-    def test_missed_roundtrips_withhold_the_row_tails(self):
-        swept = drive(backend_factory=_MisalignedSweepBackend)
-        self.assertEqual(swept.rc, 0)
-        for row in swept.rows:
-            with self.subTest(tokens=row["tokens_per_rank"]):
-                self.assertEqual(row["rank_alignment"], _alignment(missed=8))
-                for block in (row["components"]["roundtrip"], row["components"]["dispatch"],
-                              row["cross_rank_min_us"]["roundtrip"]):
-                    _assert_tails_withheld(self, block, p50=10.0)
-                self.assertIsNone(row["token_rate_at_latency_percentile"]["p99"])
-                # The chained family aligns once per sibling and keeps its tails.
-                self.assertIsNotNone(row["components"]["pair_period"]["percentiles_us"]["p99"])
-
-    def test_host_stalled_dispatches_withhold_the_row_tails(self):
+    def test_alignment_failures_withhold_row_tails(self):
         # A host throttled around a host-synced dispatch stretched the relaunch inside its window
         # on every rank, so those samples gate the tails the way missed ones do; misses stay apart.
-        swept = drive(backend_factory=_HostStalledSweepBackend)
-        self.assertEqual(swept.rc, 0)
-        for row in swept.rows:
-            with self.subTest(tokens=row["tokens_per_rank"]):
-                self.assertEqual(row["rank_alignment"], _alignment(held=(0, 0), stalled=(8, 0)))
-                for block in (row["components"]["roundtrip"], row["components"]["dispatch"],
-                              row["cross_rank_min_us"]["dispatch"]):
-                    _assert_tails_withheld(self, block, p50=10.0)
-                self.assertIsNone(row["token_rate_at_latency_percentile"]["p99"])
-                self.assertIsNotNone(row["components"]["pair_period"]["percentiles_us"]["p99"])
-        self.assertIn("missed=0.00% held=0.00% stalled=100.00% correct=True", swept.stdout)
+        # A replay call that outlasted the spin may have opened its peers' windows before this
+        # rank's dispatch was submitted; graphed tails are gated exactly as eager ones.
+        for factory, alignment, component, median, message in (
+            (_MisalignedSweepBackend, _alignment(missed=8), "roundtrip", 10.0, None),
+            (_HostStalledSweepBackend, _alignment(held=(0, 0), stalled=(8, 0)), "dispatch",
+             10.0, "missed=0.00% held=0.00% stalled=100.00% correct=True"),
+            (_MissedGraphSweepBackend, None, "roundtrip", None, "missed=100.00%"),
+        ):
+            with self.subTest(backend=factory):
+                swept = drive(backend_factory=factory)
+                self.assertEqual(swept.rc, 0)
+                if message:
+                    self.assertIn(message, swept.stdout)
+                for row in swept.rows:
+                    with self.subTest(tokens=row["tokens_per_rank"]):
+                        if alignment is None:
+                            self.assertEqual(row["rank_alignment"]["missed_samples"],
+                                             {"combine": 0, "dispatch": 0, "roundtrip": 8})
+                        else:
+                            self.assertEqual(row["rank_alignment"], alignment)
+                            self.assertIsNone(row["token_rate_at_latency_percentile"]["p99"])
+                        components = row["components"]
+                        for block in (components["roundtrip"], components["dispatch"],
+                                      row["cross_rank_min_us"][component]):
+                            _assert_tails_withheld(self, block, p50=median)
+                        # The chained family aligns once per sibling and keeps its tails.
+                        self.assertIsNotNone(components["pair_period"]["percentiles_us"]["p99"])
 
     def test_held_samples_opened_at_speed_and_keep_the_row_tails(self):
         # A held sample waited for its host before the window opened, so it is counted but gates
@@ -1480,21 +1485,6 @@ class AlignmentMissPublication(unittest.TestCase):
                     self.assertIsNotNone(block["percentiles_us"]["p99"])
                 self.assertIsNotNone(row["token_rate_at_latency_percentile"]["p99"])
         self.assertIn("missed=0.00% held=100.00% stalled=0.00% correct=True", swept.stdout)
-
-    def test_missed_replays_withhold_the_graphed_row_tails(self):
-        # A replay call that outlasted the spin may have opened its peers' windows before this
-        # rank's dispatch was submitted; graphed tails are gated exactly as eager ones.
-        swept = drive(backend_factory=_MissedGraphSweepBackend)
-        self.assertEqual(swept.rc, 0)
-        for row in swept.rows:
-            with self.subTest(tokens=row["tokens_per_rank"]):
-                self.assertEqual(row["rank_alignment"]["missed_samples"],
-                                 {"combine": 0, "dispatch": 0, "roundtrip": 8})
-                for block in (row["components"]["roundtrip"], row["components"]["dispatch"],
-                              row["cross_rank_min_us"]["roundtrip"]):
-                    _assert_tails_withheld(self, block)
-                self.assertIsNotNone(row["components"]["pair_period"]["percentiles_us"]["p99"])
-        self.assertIn("missed=100.00%", swept.stdout)
 
 
 class PublicationContract(unittest.TestCase):

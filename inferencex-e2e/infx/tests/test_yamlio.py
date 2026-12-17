@@ -1,7 +1,47 @@
+import itertools
+import re
+
 import pytest
 import yaml
 
 from infx import yamlio
+from infx.tests.object_graphs import graphs, mutable_parts, same_graph
+
+LOADERS = (yaml.SafeLoader, yamlio.UniqueKeyLoader, yamlio.UniqueKeySafeLoader)
+
+
+def outcome(load, text, loader):
+    try:
+        return "value", load(text, loader)
+    except yaml.YAMLError as error:
+        return "error", (type(error), str(error))
+
+
+def assert_loads_as_pyyaml(text):
+    for loader in LOADERS:
+        kind, expected = outcome(lambda t, l: yaml.load(t, Loader=l), text, loader)  # noqa: S506
+        results = [outcome(yamlio.load, text, loader) for _ in range(2)]
+        for result in results:
+            assert result[0] == kind, (loader, text)
+            if kind == "error":
+                assert result[1] == expected, (loader, text)
+            else:
+                assert same_graph(result[1], expected), (loader, text)
+        if kind == "value":
+            assert not mutable_parts(results[0][1]) & mutable_parts(results[1][1]), (loader, text)
+
+
+def test_every_short_text_loads_as_pyyaml_loads_it_on_a_miss_and_a_hit():
+    alphabet = "a1:- \n&*[]{},!?<|#"
+    for length in range(4):
+        for chars in itertools.product(alphabet, repeat=length):
+            assert_loads_as_pyyaml("".join(chars))
+
+
+def test_every_small_shared_or_cyclic_graph_round_trips_as_pyyaml_loads_it():
+    for root in graphs(("dict", "list"), max_containers=2, max_slots=1):
+        assert_loads_as_pyyaml(yaml.safe_dump(root))
+        assert_loads_as_pyyaml(yaml.safe_dump(root, default_flow_style=True))
 
 
 def test_stream_errors_name_the_file_with_pyyamls_wording(tmp_path):
@@ -93,3 +133,87 @@ def test_a_deep_alias_chain_loads_as_pyyaml_builds_it():
     while isinstance(node, list):
         depth, node = depth + 1, node[0]
     assert (depth, node, loaded["first"] is loaded["k1199"]) == (1200, "x", True)
+
+
+def test_text_errors_keep_pyyamls_snippet_without_a_chained_cause():
+    with pytest.raises(yaml.YAMLError) as error:
+        yamlio.safe_load("a: [1\n")
+
+    assert str(error.value) == (
+        'while parsing a flow sequence\n  in "<unicode string>", line 1, column 4:\n'
+        "    a: [1\n       ^\nexpected ',' or ']', but got '<stream end>'\n"
+        '  in "<unicode string>", line 2, column 1:\n    \n    ^'
+    )
+    assert (error.value.__cause__, error.value.__context__) == (None, None)
+
+
+@pytest.mark.parametrize(
+    "loader", [yaml.SafeLoader, yamlio.UniqueKeySafeLoader, yamlio.UniqueKeyLoader]
+)
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        ("command: [pyt?hon3, -m]\n", "expected ',' or ']', but got '?'"),
+        ("a: 1\nb: x\ty\n", "found character '\\t' that cannot start any token"),
+    ],
+)
+def test_text_pyyaml_rejects_and_libyaml_accepts_still_fails(loader, text, message):
+    with pytest.raises(yaml.YAMLError, match=re.escape(message)):
+        yamlio.load(text, loader)
+
+
+def test_a_byte_order_mark_inside_a_document_is_content():
+    assert yamlio.safe_load("a: 1\n\ufeffb: 2\n") == {"a": 1, "\ufeffb": 2}
+
+
+def test_nesting_deeper_than_pyyaml_can_compose_raises_recursion_error():
+    with pytest.raises(RecursionError):
+        yamlio.safe_load("[" * 100_000 + "]" * 100_000)
+
+
+def test_nesting_within_pyyamls_reach_loads_whole():
+    loaded = yamlio.safe_load("[" * 300 + "x" + "]" * 300)
+
+    depth = 0
+    while isinstance(loaded, list):
+        depth, loaded = depth + 1, loaded[0]
+    assert (depth, loaded) == (300, "x")
+
+
+def test_safe_load_after_a_unique_key_load_of_the_same_text_is_independent_of_it():
+    accepted = "env: &e {A: '1'}\nroles: {agg: {env: *e}}\n"
+    rejected = "a: 1\na: 2\n"
+    first = yamlio.load(accepted, yamlio.UniqueKeySafeLoader)
+    first["env"]["A"] = "changed"
+    with pytest.raises(yaml.YAMLError, match="found duplicate key 'a'"):
+        yamlio.load(rejected, yamlio.UniqueKeySafeLoader)
+
+    loaded = yamlio.safe_load(accepted)
+
+    assert (loaded, loaded["env"] is loaded["roles"]["agg"]["env"]) == (
+        {"env": {"A": "1"}, "roles": {"agg": {"env": {"A": "1"}}}},
+        True,
+    )
+    assert yamlio.safe_load(rejected) == {"a": 2}
+
+
+def test_repeated_stream_loads_return_independent_values(tmp_path):
+    path = tmp_path / "runners.yaml"
+    path.write_text("labels:\n  h100: [a, b]\n")
+    with path.open() as stream:
+        first = yamlio.load(stream, yamlio.UniqueKeySafeLoader)
+    first["labels"]["h100"].append("c")
+
+    with path.open() as stream:
+        assert yamlio.load(stream, yamlio.UniqueKeySafeLoader) == {"labels": {"h100": ["a", "b"]}}
+
+
+def test_unique_key_loader_rejects_merge_keys_a_merging_loader_accepted_first():
+    text = "base: &b {x: 1}\nk: {<<: *b, y: 2}\n"
+
+    assert yamlio.load(text, yamlio.UniqueKeySafeLoader) == {
+        "base": {"x": 1},
+        "k": {"x": 1, "y": 2},
+    }
+    with pytest.raises(yaml.constructor.ConstructorError, match="tag:yaml.org,2002:merge"):
+        yamlio.load(text, yamlio.UniqueKeyLoader)

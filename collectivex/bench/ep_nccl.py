@@ -285,8 +285,6 @@ class NCCLEPBackend(EPBackend):
         # Override EPBackend's shared 256-token LL default: the group is sized from the ladder.
         return None
 
-    # ---- helpers -----------------------------------------------------------------------------
-
     @staticmethod
     def _t(x):
         """Wrap a torch tensor as an ``nccl.ep.Tensor`` (torch passthrough; the library reads
@@ -350,8 +348,6 @@ class NCCLEPBackend(EPBackend):
         graphed pair period 1.14x eager; mode 0/1 removes the gap (1.03x at T=1, 1.00x at T=256).
         """
         return nccl_core.NCCLConfig(graph_usage_mode=1)
-
-    # ---- buffer construction -----------------------------------------------------------------
 
     def create_buffer(self, spec):
         """Bootstrap the communicator, create the EP group sized from the ladder maximum, and
@@ -616,8 +612,6 @@ class NCCLEPBackend(EPBackend):
             self._bind_ht_recv_count(h)
         self._bound = h
 
-    # ---- transport contract ------------------------------------------------------------------
-
     def semantic_payload(self, x):
         if not self._fp8:
             return x
@@ -729,8 +723,6 @@ class NCCLEPBackend(EPBackend):
         if self._ll:
             return int(h.recv_count.sum().item())
         return int(h.count)
-
-    # ---- correctness-oracle views ------------------------------------------------------------
 
     def _ll_inspect_dispatch(self, p, h):
         """Flat valid-slot view over the RANK_MAJOR inference-framework receive model."""
