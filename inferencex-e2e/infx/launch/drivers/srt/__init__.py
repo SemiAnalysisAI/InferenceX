@@ -51,6 +51,7 @@ from infx.srt_slurm.workload import (
     BOUND_RECIPE,
     selects_dedicated_discovery,
     selects_frontend_image,
+    selects_role_images,
 )
 
 if TYPE_CHECKING:
@@ -311,7 +312,7 @@ def run_multinode(launch: Launch) -> int:
         if not request.eval_only and decision.agentx:
             require(request, "INFERENCEX_RESULTS_PYTHON")
         preflight = run.srt.preflight and not (model_paths and model and model.node_local)
-        if request.framework == "tilert":
+        if request.framework in ("tilert", "dynamo-tilert"):
             require(request, "PREFILL_IMAGE")
         shared = any(match(request) for match in lane.shared_run_root)
 
@@ -324,7 +325,12 @@ def run_multinode(launch: Launch) -> int:
         frontend_image = selects_frontend_image(
             mirrored, agentic=request.is_agentic, root=repository_root()
         )
-        config.write_lane_config(run, lane, checkout, decision, model_paths, frontend_image)
+        role_images = selects_role_images(
+            mirrored, agentic=request.is_agentic, root=repository_root()
+        )
+        config.write_lane_config(
+            run, lane, checkout, decision, model_paths, frontend_image, role_images
+        )
         if rc := run_setup(run, checkout, cpu_power_exporter=decision.cpu):
             return rc
         infmax = compute_workspace(run, checkout, shared=shared)
