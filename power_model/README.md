@@ -57,10 +57,11 @@ python -m power_model --system=gb200 --gpu-level-power-per-gpu=594.191 \
 - **Compute tray, 18 per rack.** Two boards of one Vera CPU and two Rubin GPUs, eight ConnectX-9 SuperNICs with one 800G optic each, five E1.S drives and one BlueField-4 DPU. The tray has no fans. The GPU rating is 2,300 W, the measured power limit.
 - **NVLink switch tray, 9 per rack.** Four NVLink 6 switch ASICs per tray and no fans.
 - **Power shelves.** Four 110 kW shelves, each with six 18.3 kW PSUs, feed a 54 V bus. Three surviving shelves (N+1, 329.4 kW) must carry the load. NVIDIA states no redundancy, but N+N (219.6 kW) is below the [227 kW rack TDP](https://docs.nvidia.com/reference-architectures/vera-rubin-nvl72-ai-factory/system-hardware).
-- **Assumed equal to GB300 until measured.** The switch ASIC (200 W), the ConnectX-9 (30 W idle, 50 W active), the management CPU, both converter curves, the Titanium shelf curve, and the scale-out switch allocation.
+- **Assumed equal to GB300 until measured.** The switch ASIC (200 W, likely low because NVLink 6 doubles per-GPU bandwidth), the ConnectX-9 (30 W idle, 50 W active; its [hardware manual](https://networking-docs.nvidia.com/connectx9hw/hardware-installation) lists 75 W slot power as an upper bound), the management CPU, both converter curves, the Titanium shelf curve and the scale-out switch allocation.
 - **BlueField-4 DPU.** 150 W in every state, the [BlueField-3 controller maximum](https://docs.nvidia.com/networking/display/bf3dpucontroller/specifications); BlueField-4 has no public figure.
 - **Assumed sizing.** The 12 kW tray converter sits above four 2,300 W GPUs plus the other tray loads.
-- **Not modeled.** VR200 has no `Other module power` line, because NVML module power is unavailable there and the remainder cannot be measured.
+- **Rack totals.** Rack AC before networking and PUE is 68.0 kW at 430 W per GPU and 211.8 kW at 2,300 W per GPU (fixed-seq-len, scale-out off), under the 227 kW TDP.
+- **Not modeled.** The two management top-of-rack switches, as on GB200 and GB300. VR200 has no `Other module power` line, because NVML module power is unavailable there and the remainder cannot be measured.
 
 ### Measured Vera socket
 

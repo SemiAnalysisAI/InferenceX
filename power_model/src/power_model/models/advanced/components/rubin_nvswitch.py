@@ -9,12 +9,13 @@ class RubinNVSwitch(FixedPowerComponent):
     power_w: Watts = 200.0
     provenance: Provenance = Provenance(
         profile_id="rack-nvlink6-switch",
-        version="1",
+        version="2",
         kind="assumed",
         source="NVIDIA DGX VR NVL72 user guide: 4 NVSwitch ASICs with 72 NVLink 6 ports per tray",
         input_boundary="One rack NVSwitch electrical load downstream of tray conversion",
         assumptions=(
-            "200 W assumed equal to the GB300 NVSwitch budget until measured; no public figure.",
+            "200 W assumed equal to the GB300 NVSwitch budget; unverified and likely low, since "
+            "NVLink 6 doubles per-GPU bandwidth. No public figure.",
             "Always powered; external scale-out state does not disable NVLink.",
         ),
     )
