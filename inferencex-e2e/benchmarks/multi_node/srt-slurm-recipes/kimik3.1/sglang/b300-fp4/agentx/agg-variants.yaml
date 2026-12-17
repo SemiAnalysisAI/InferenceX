@@ -106,11 +106,6 @@ base:
         watchdog-timeout: 3600
         enable-metrics: true
         enable-cache-report: true
-        enable-hierarchical-cache: true
-        hicache-size: 230
-        hicache-io-backend: direct
-        hicache-mem-layout: page_first_direct
-        hicache-write-policy: write_back
         dcp-comm-backend: fi_a2a
         speculative-use-block-verification: true
       kv_events: false
@@ -135,24 +130,15 @@ override_1w_c1:
   roles:
     agg:
       nodes: 1
-  benchmark:
-    env:
-      KV_OFFLOAD_DRAM_SIZE: 2035GB
 
 override_1w_c6:
   name: kimik3.1-fp4-b300-dynamo-sglang-agentx-agg-1w-c6
   roles:
     agg:
       nodes: 1
-  benchmark:
-    env:
-      KV_OFFLOAD_DRAM_SIZE: 2035GB
 
 override_4w_c25:
   name: kimik3.1-fp4-b300-dynamo-sglang-agentx-agg-4w-c25
   roles:
     agg:
       nodes: 4
-  benchmark:
-    env:
-      KV_OFFLOAD_DRAM_SIZE: 8140GB

@@ -8309,20 +8309,17 @@ kimik3.1-fp4-b300-dynamo-sglang-agentic-dflash-agg:
       - spec-decoding: draft_model
         conc-list: [1]
         srt-recipe: agg-variants.yaml:override_1w_c1
-        kv-offloading: dram
-        kv-offload-backend: { name: hicache }
+        kv-offloading: none
         worker: { num-worker: 1, gpus-per-worker: 8, tp: 8, ep: 1, dp-attn: false, dcp-size: 8 }
       - spec-decoding: draft_model
         conc-list: [6]
         srt-recipe: agg-variants.yaml:override_1w_c6
-        kv-offloading: dram
-        kv-offload-backend: { name: hicache }
+        kv-offloading: none
         worker: { num-worker: 1, gpus-per-worker: 8, tp: 8, ep: 1, dp-attn: false, dcp-size: 8 }
       - spec-decoding: draft_model
         conc-list: [25]
         srt-recipe: agg-variants.yaml:override_4w_c25
-        kv-offloading: dram
-        kv-offload-backend: { name: hicache }
+        kv-offloading: none
         worker: { num-worker: 4, gpus-per-worker: 8, tp: 8, ep: 1, dp-attn: false, dcp-size: 8 }
 
 kimik3.1-fp4-b300-dynamo-sglang-agentic-dflash-disagg:
