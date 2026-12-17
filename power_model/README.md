@@ -25,7 +25,7 @@ python -m power_model --gpu-level-power-per-gpu=400 --system=h100 \
 | Option | Meaning |
 | --- | --- |
 | `--gpu-level-power-per-gpu` | Required actual GPU electrical watts per GPU; underscore spelling also accepted |
-| `--cpu-and-dram-measured-power-per-socket` | Measured CPU and DRAM watts per socket; currently available from ACPI `Grace Power Socket` on rack-scale GB200/GB300 NVL72 |
+| `--cpu-and-dram-measured-power-per-socket` | Measured CPU and DRAM watts per socket; from ACPI `Grace Power Socket` on GB200/GB300 NVL72, or the ACPI Vera socket total on VR200 NVL72 |
 | `--cpu-measured-power-per-socket` | Measured CPU-only watts per socket, excluding DRAM; currently available from RAPL package power on HGX |
 | `--system` | Required system from the table below |
 | `--model` | `oss` (default) or `example` |
@@ -49,6 +49,26 @@ The input is also supported on HGX: it replaces both modeled `X86CPU` and `DDR5D
 python -m power_model --system=gb200 --gpu-level-power-per-gpu=594.191 \
   --cpu-and-dram-measured-power-per-socket=98.066 --power-breakdown-per-chassis
 ```
+
+### VR200 NVL72
+
+`--system=vr200` models one Vera Rubin NVL72 rack. Sources: the [NVIDIA reference architecture](https://docs.nvidia.com/reference-architectures/vera-rubin-nvl72-ai-factory/system-hardware), the [DGX VR NVL72 user guide](https://docs.nvidia.com/dgx/dgxvr-user-guide/hardware.html), the [NVIDIA Vera Rubin POD blog](https://developer.nvidia.com/blog/nvidia-vera-rubin-pod-seven-chips-five-rack-scale-systems-one-ai-supercomputer) for fanless trays, and readings on vr200-nv on 2026-12-17.
+
+- **Compute tray, 18 per rack.** Two boards of one Vera CPU and two Rubin GPUs, eight ConnectX-9 SuperNICs with one 800G optic each, and five E1.S drives. The tray has no fans. The GPU rating is 2,300 W, the measured power limit.
+- **NVLink switch tray, 9 per rack.** Four NVLink 6 switch ASICs per tray and no fans.
+- **Power shelves.** Four 110 kW shelves, each with six 18.3 kW PSUs, feed a 54 V bus.
+- **Assumed equal to GB300 until measured.** The switch ASIC (200 W), the ConnectX-9 (30 W idle, 50 W active), the management CPU, both converter curves, the Titanium shelf curve with N+N redundancy, and the scale-out switch allocation.
+- **Assumed sizing.** The 12 kW tray converter sits above four 2,300 W GPUs plus the other tray loads.
+- **Not modeled.** The BlueField-4 DPU has no public power figure, so the model leaves it out. VR200 has no `Other module power` line, because NVML module power is unavailable there and the remainder cannot be measured.
+
+### Measured Vera socket
+
+On `--system=vr200` (Vera Rubin NVL72), `--cpu-and-dram-measured-power-per-socket` takes the per-socket average of the ACPI `Total Input Power in uW socket N` meter. A PowerX `avg_cpu_socket_power_w` qualifies only when `power_audit.cpu.sensor_kind` is `vera_socket`; never pass a `grace_socket` value to VR200 or a `vera_socket` value to GB200/GB300.
+
+- **What it covers.** The total includes at least the `CPU Rail Input`, `SOC Rail Input` and `DRAM Input` meters. Measured idle on vr200-nv on 2026-12-17, the total read 165-196 W per socket, 68-110 W above those three inputs. That remainder is unattributed, and the model does not split it.
+- **What it replaces.** On all 36 sockets, the value replaces the modeled `Vera socket` line with one `Vera socket (measured)` line. Tray DC/DC loss, power shelves and facility power through PUE respond to it.
+- **CPU-only input.** VR200 rejects `--cpu-measured-power-per-socket` on its own, because no Vera DRAM model exists to add back.
+- **Without a measurement.** The modeled `Vera socket` is 184 W in every workload state, the mean of the idle samples. Serving is not yet measured, so treat it as a floor.
 
 ### NVL72 other module power
 

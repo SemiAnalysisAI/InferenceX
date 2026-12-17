@@ -13,14 +13,12 @@ from power_model.base import (
     Provenance,
     sum_watts,
 )
-from power_model.models.advanced.components.bianca import (
-    BiancaBoard,
-    GB200BiancaBoard,
-    GB300BiancaBoard,
-)
+from power_model.models.advanced.components.bianca import GB200BiancaBoard, GB300BiancaBoard
+from power_model.models.advanced.components.compute_board import ComputeBoard
 from power_model.models.advanced.components.dc_converter import (
     DCConverterAssembly,
     compute_tray_converter,
+    vr200_compute_tray_converter,
 )
 from power_model.models.advanced.components.generic import (
     NVMeDrive,
@@ -32,18 +30,20 @@ from power_model.models.advanced.components.rack_fans import RackFanAssembly, so
 from power_model.models.advanced.components.scaleoutnic import (
     ConnectX7NICCard,
     ConnectX8NICCard,
+    ConnectX9NICCard,
     ScaleOutNICCard,
 )
+from power_model.models.advanced.components.vera_rubin_board import VeraRubinBoard
 
 
 class ComputeTray(FrozenModel):
-    board: SerializeAsAny[BiancaBoard]
+    board: SerializeAsAny[ComputeBoard]
     nic_type: ClassVar[type[ScaleOutNICCard]]
     optic_type: ClassVar[type[SystemSideTransceiver]]
     board_count: ClassVar[int] = 2
     nic_count: ClassVar[int] = 4
     nvme_count: ClassVar[int] = 8
-    fans: RackFanAssembly = RackFanAssembly(fan_count=8, design_air_heat_w=500)
+    fans: RackFanAssembly | None = RackFanAssembly(fan_count=8, design_air_heat_w=500)
     converter: DCConverterAssembly = Field(default_factory=compute_tray_converter)
     provenance: Provenance = Provenance(
         profile_id="nvl72-compute-tray",
@@ -62,7 +62,7 @@ class ComputeTray(FrozenModel):
 
     @model_validator(mode="after")
     def validate_inventory(self) -> Self:
-        if self.fans.fan_count != 8:
+        if self.fans is not None and self.fans.fan_count != 8:
             raise ValueError("A compute tray must contain exactly eight fan modules")
         return self
 
@@ -86,19 +86,23 @@ class ComputeTray(FrozenModel):
         drives = NVMeDrive().estimate_breakdown().scaled(self.nvme_count)
         components = (board.scaled(self.board_count), nics, optics, drives)
         load = sum_watts(tuple(component.power_w for component in components))
-        air = sum_watts(
-            (
-                self.board_count * dict(board.details)["air_heat_w"],
-                nics.power_w,
-                optics.power_w,
-                drives.power_w,
+        fans: tuple[PowerComponentBreakdown, ...] = ()
+        if self.fans is not None:
+            air = sum_watts(
+                (
+                    self.board_count * dict(board.details)["air_heat_w"],
+                    nics.power_w,
+                    optics.power_w,
+                    drives.power_w,
+                )
             )
+            fans = (solve_cooling(load, air, self.fans, self.converter.loss_w),)
+        loss = self.converter.estimate_loss_breakdown(
+            load + sum_watts(tuple(fan.power_w for fan in fans))
         )
-        fans = solve_cooling(load, air, self.fans, self.converter.loss_w)
-        loss = self.converter.estimate_loss_breakdown(load + fans.power_w)
         return PowerComponentBreakdown.group(
             type(self).__name__,
-            (*components, fans, loss),
+            (*components, *fans, loss),
             provenance=self.provenance,
             details=(("gpu_count_per_tray", 4), ("dc_component_power_w", load)),
         )
@@ -114,3 +118,30 @@ class GB300ComputeTray(ComputeTray):
     board: SerializeAsAny[GB300BiancaBoard] = GB300BiancaBoard()
     nic_type: ClassVar[type[ScaleOutNICCard]] = ConnectX8NICCard
     optic_type: ClassVar[type[SystemSideTransceiver]] = SystemSide800GTransceiver
+
+
+class VR200ComputeTray(ComputeTray):
+    board: SerializeAsAny[VeraRubinBoard] = VeraRubinBoard()
+    nic_type: ClassVar[type[ScaleOutNICCard]] = ConnectX9NICCard
+    # Each 1.6 Tb/s ConnectX-9 module holds two SuperNICs, so one 800G optic per SuperNIC.
+    optic_type: ClassVar[type[SystemSideTransceiver]] = SystemSide800GTransceiver
+    nic_count: ClassVar[int] = 8
+    nvme_count: ClassVar[int] = 5
+    fans: RackFanAssembly | None = None
+    converter: DCConverterAssembly = Field(default_factory=vr200_compute_tray_converter)
+    provenance: Provenance = Provenance(
+        profile_id="vr200-compute-tray",
+        version="1",
+        kind="estimated",
+        source=(
+            "NVIDIA Vera Rubin NVL72 reference architecture and DGX VR user guide; NVIDIA Vera "
+            "Rubin POD blog (fanless trays); 5 NVMe devices measured on vr200-nv 2026-12-17"
+        ),
+        input_boundary="One compute-tray 54 V bus input; excludes rack AC/DC and PUE",
+        assumptions=(
+            "Two Vera Rubin boards, eight ConnectX-9 SuperNICs with one 800G optic each, four "
+            "E1.S storage drives and one boot drive.",
+            "No fans: compute trays are fanless and cold-plated.",
+            "The BlueField-4 DPU is not modeled: no public power figure.",
+        ),
+    )

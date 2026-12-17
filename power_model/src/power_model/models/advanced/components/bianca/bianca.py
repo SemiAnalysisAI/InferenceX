@@ -1,19 +1,14 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """One Grace CPU, one 512 GB memory pool, and exactly two GPUs."""
 
-from typing import ClassVar
-
-from pydantic import Field
-
 from power_model.base import (
     DEFAULT_OPERATING_STATE,
-    FrozenModel,
     OperatingState,
-    PositiveCount,
     PowerComponentBreakdown,
     Provenance,
     validate_watts,
 )
+from power_model.models.advanced.components.compute_board import ComputeBoard
 from power_model.models.advanced.components.grace_cpu import GraceCPU, GraceWorkloadProfile
 from power_model.models.advanced.components.lpddr5x import LPDDR5XMemory
 from power_model.models.advanced.profiles import (
@@ -27,14 +22,7 @@ from power_model.models.advanced.profiles import (
 OTHER_MODULE_POWER_W = 39.3
 
 
-class BiancaBoard(FrozenModel):
-    gpu_count: PositiveCount = Field(default=2, ge=2, le=2)
-    gpu_tdp_w: float = Field(
-        gt=0,
-        allow_inf_nan=False,
-        description="Maximum design power of one GPU module; separate from actual input watts",
-    )
-    gpu_family: ClassVar[str]
+class BiancaBoard(ComputeBoard):
     workload_profile: GraceWorkloadProfile = GraceWorkloadProfile()
     provenance: Provenance = Provenance(
         profile_id="bianca-board",

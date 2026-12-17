@@ -103,6 +103,7 @@ class PowerShelf(FrozenModel):
     psu_count: PositiveCount = 6
     psu: RackPSU = RackPSU()
     controller_power_w: Watts = 10.0
+    provenance: Provenance = SHELF_BASELINE
 
     def estimate_overhead(self, delivered_dc_w: float) -> PowerComponentBreakdown:
         load = validate_watts(validate_watts(delivered_dc_w) + self.controller_power_w)
@@ -113,11 +114,41 @@ class PowerShelf(FrozenModel):
                 PowerComponentBreakdown(
                     name="Shelf controller",
                     power_w=self.controller_power_w,
-                    provenance=SHELF_BASELINE,
+                    provenance=self.provenance,
                 ),
             ),
-            provenance=SHELF_BASELINE,
+            provenance=self.provenance,
         )
+
+
+VR200_SHELF_BASELINE = Provenance(
+    profile_id="vr200-shelves",
+    version="1",
+    kind="estimated",
+    source=(
+        "NVIDIA DGX VR NVL72 user guide: four 110 kW shelves of six air-cooled 18.3 kW PSUs, "
+        "415-480 V AC in, 54 V DC out"
+    ),
+    input_boundary="Rack AC/DC conversion loss plus shelf fans and controls; excludes PUE",
+    assumptions=(
+        "All 24 supplies share load; two surviving shelves (N+N) assumed equal to GB300 policy.",
+        "Titanium efficiency curve, one fan per PSU and 10 W controls per shelf assumed equal "
+        "to GB300 until measured.",
+    ),
+)
+
+
+def vr200_rack_power_supply() -> "RackPowerSupply":
+    return RackPowerSupply(
+        installed_shelves=4,
+        active_shelves=4,
+        surviving_shelves=2,
+        shelf=PowerShelf(
+            psu=RackPSU(capacity_w=18300.0, provenance=VR200_SHELF_BASELINE),
+            provenance=VR200_SHELF_BASELINE,
+        ),
+        provenance=VR200_SHELF_BASELINE,
+    )
 
 
 class RackPowerSupply(FrozenModel):

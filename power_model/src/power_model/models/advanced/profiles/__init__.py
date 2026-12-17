@@ -86,6 +86,39 @@ GRACE_SOCKET_INPUT = Provenance(
         "cold-plate heat. Routing all ~42 W to air would add up to ~0.5 kW of rack IT power.",
     ),
 )
+VERA_SOCKET_BASELINE = Provenance(
+    profile_id="vera-socket-idle",
+    version="1",
+    kind="estimated",
+    source=(
+        "ACPI 'Total Input Power' meter per Vera socket, measured idle on vr200-nv 2026-12-17: "
+        "164.8-196.1 W on socket 0 and 182.5-192.8 W on socket 1 over two samples"
+    ),
+    input_boundary="One Vera socket as its ACPI total input meter reports it",
+    assumptions=(
+        "184 W per socket, the mean of the four idle samples, in every workload state; serving "
+        "is not yet measured, so this is a floor.",
+        "The total sits 68-110 W above the CPU rail, SOC rail and DRAM input meters (72-97, "
+        "5.8-6.4 and 7.3-9.7 W); that remainder is unattributed.",
+        "No separate DRAM line: no public SOCAMM LPDDR5X power coefficients exist.",
+    ),
+)
+VERA_SOCKET_INPUT = Provenance(
+    profile_id="vera-socket-input",
+    version="1",
+    source=(
+        "cpu_and_dram_measured_power_per_socket argument; "
+        "ACPI 'Total Input Power' average per Vera socket"
+    ),
+    kind="measured",
+    input_boundary="One Vera socket as its ACPI total input meter reports it",
+    assumptions=(
+        "Covers at least the CPU rail, SOC rail and DRAM inputs plus a 68-110 W idle remainder "
+        "that is unattributed.",
+        "Replaces the modeled Vera socket; no Vera-side loss is added.",
+        "Assumed downstream of the compute-tray DC/DC converter, which stays modeled.",
+    ),
+)
 X86_CPU_SOCKET_INPUT = Provenance(
     profile_id="x86-cpu-socket-input",
     version="1",
