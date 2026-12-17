@@ -89,14 +89,19 @@ Combine is always BF16. Dispatch is a BF16 control plus, where FP8 dispatch is s
 FP8 dispatch (`BACKEND_PRECISIONS` in `sweep_matrix.py`). Every FP8 codec is per-128-block e4m3 with
 FP32 scales: 3584 value bytes plus 112 scale bytes per copy.
 
-- **MoRI** quantizes as vLLM's MoRI `prepare()` does (aiter `per_1x128`): e4m3fnuz on gfx942, e4m3fn
-  on gfx950. **UCCL-EP** uses e4m3fnuz on gfx942 and e4m3fn elsewhere.
-- **Blackwell low-latency** (DeepEP, UCCL-EP) rounds scales to powers of two and hands the receiver
-  packed UE8M0 exponents, as vLLM asks; rows carry `-ue8m0`.
-- **`normal`-mode codecs** keep unrounded FP32 scales where vLLM rounds them: timing-neutral, not
-  bit-identical.
-- **NCCL EP** uses its internal DS_FP8E3M4 recipe in low-latency only, as a library row (TensorRT-LLM
-  sends DeepSeek-FP8 activations in BF16).
+- **`normal` DeepEP V2/V2.6, UCCL-EP and FlashInfer** time vLLM's own
+  `per_token_group_quant_fp8(x, 128)` (native operator, amax floor 1e-10, vLLM's dtype, maximum and
+  power-of-two rounding for the platform); rows carry `-fp8q-vllm`. A venv without the image's
+  packages (the AWS DeepEP fork) cannot load it and times the same arithmetic compiled, as
+  `-fp8q-vllm-torch`.
+- **MoRI**, both modes, times AITER's `get_hip_quant(QuantType.per_1x128)` as vLLM's MoRI
+  `prepare()` calls it: e4m3fnuz on gfx942, e4m3fn on gfx950; rows carry `-fp8q-aiter`.
+- **Low-latency DeepEP, UCCL-EP and NCCL EP** quantize in-kernel (amax floor 1e-4). Blackwell
+  DeepEP/UCCL-EP round scales to powers of two and hand the receiver packed UE8M0 exponents, vLLM's
+  choice for its default DeepGEMM experts; rows carry `-ue8m0`. NCCL EP's DS_FP8E3M4 recipe is a
+  library row (TensorRT-LLM sends DeepSeek-FP8 activations in BF16).
+- A missing engine operator fails the row; nothing falls back. `library_config` records
+  `fp8_quantizer`, its version, maximum, floor and scale rounding.
 
 The caller-side quantize is **inside the measured dispatch**, since a forward pass pays it. An FP8
 `normal` dispatch therefore covers quantize plus transport and its BF16 control transport alone;
@@ -388,8 +393,12 @@ Every element must satisfy `abs(actual - expected) / max(abs(expected), 0.02) < 
 For a selected expert with gate `g` and normalized gates, the marker denominator before rounding
 is `max(g, 0.02)` for sparse markers and `max(abs(g - 1/32), 0.02)` for dense markers.
 A small swap can leave both transforms within tolerance. Under
-FP8 the payload check compares the reconstructed BF16 values exactly. A block-scale change
-that leaves those values unchanged is invisible.
+FP8 the payload check compares the reconstructed BF16 values exactly against an eager PyTorch
+model of the quantizer, never the timed callable. Each rung also compares the timed operator with
+that model on raw FP8 bytes and FP32 scale bits, and fails on any difference; blocks the lattice
+cannot produce (zero, near either amax floor) are compared once and recorded as
+`fp8_quantizer_edge_probe`. An in-kernel quantizer has only the BF16 check, where a block-scale
+change that leaves those values unchanged is invisible.
 
 ## Result Document
 

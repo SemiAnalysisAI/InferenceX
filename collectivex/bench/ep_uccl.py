@@ -25,11 +25,11 @@ deepep-v2's legacy-Buffer path):
   low-latency -> low_latency_dispatch/low_latency_combine; per-expert padded recv, source-side
                  weighted-kernel-sum combine.
 
-FP8 dispatch quantizes inside the timed dispatch in normal mode (blockwise e4m3fn, e4m3fnuz on
-gfx942, row-major scales as vLLM sends them); in low-latency mode the caller sends BF16 and the
+FP8 dispatch quantizes inside the timed dispatch in normal mode with vLLM's own
+per_token_group_quant_fp8 (row-major scales); in low-latency mode the caller sends BF16 and the
 decode kernel quantizes to e4m3 internally (``use_fp8``). Combine is always BF16 — the oracle
-applies the identical per-token cast round-trip via semantic_payload/oracle_x in both modes, so the
-tight combine gate (COMBINE_REL_TOL = 8*2^-8) is preserved, not loosened.
+applies an independent model of each quantizer via semantic_payload/oracle_x, so the tight combine
+gate (COMBINE_REL_TOL = 8*2^-8) is preserved, not loosened.
 """
 from __future__ import annotations
 
@@ -61,10 +61,6 @@ if Config is not uccl_ep.Config:
     raise ImportError("deep_ep is not UCCL's deep_ep_wrapper: its Config is not uccl.ep.Config")
 
 
-# These live in UCCL's bench dir, not the installed package, so they are vendored VERBATIM so
-# the quantization the oracle models is byte-identical to what dispatch transports. Keep in
-# lockstep with upstream ep/bench/utils.py if the pinned UCCL commit moves.
-
 def _fp8_e4m3_dtype() -> "torch.dtype":
     """UCCL's arch-keyed FP8 E4M3 dtype: e4m3fnuz on gfx942 (MI300X/MI325X), e4m3fn elsewhere."""
     if hasattr(torch.version, "hip") and torch.version.hip is not None:
@@ -75,21 +71,8 @@ def _fp8_e4m3_dtype() -> "torch.dtype":
     return torch.float8_e4m3fn
 
 
-def per_token_cast_to_fp8(x: "torch.Tensor"):
-    """Blockwise (per-128-channel) FP8 quantization: returns (e4m3 [m, n], scales [m, n//128])."""
-    assert x.dim() == 2 and x.size(1) % 128 == 0
-    m, n = x.shape
-    fp8_dtype = _fp8_e4m3_dtype()
-    fp8_max = 240.0 if fp8_dtype == torch.float8_e4m3fnuz else 448.0
-    x_view = x.view(m, -1, 128)
-    x_amax = x_view.abs().float().amax(dim=2).view(m, -1).clamp(1e-4)
-    return (x_view * (fp8_max / x_amax.unsqueeze(2))).to(fp8_dtype).view(m, n), (
-        x_amax / fp8_max
-    ).view(m, -1)
-
-
 def per_token_cast_back(x_fp8: "torch.Tensor", x_scales: "torch.Tensor"):
-    """Blockwise FP8 -> BF16 dequant mirroring per_token_cast_to_fp8."""
+    """Blockwise FP8 -> BF16 dequant (values x scales), as UCCL's ep/bench/utils.py has it."""
     if x_scales.dtype == torch.int:
         x_scales = x_scales.view(dtype=torch.uint8).to(torch.int) << 23
         x_scales = x_scales.view(dtype=torch.float)
@@ -178,17 +161,19 @@ class UCCLEPBackend(LegacyBufferLL, EPBackend):
         self._internode = world_size > int(args.scale_up_domain)
         self.library_version = _library_version()
         self._library_config = {}
-        if self._fp8:
+        if self._fp8 and self.mode == "low-latency":
+            # The kernel quantizes, so the oracle models its arithmetic. Its normalization maximum
+            # is 240 on every HIP build (ep_utils.cuh kFinfoAmaxE4M3), gfx950's plain e4m3
+            # included, and 448 on CUDA; only the dtype follows the arch.
             fnuz = _fp8_e4m3_dtype() == torch.float8_e4m3fnuz
-            quantize = per_token_cast_to_fp8
-            if self.mode == "low-latency":
-                # The kernel quantizes in-kernel, so the oracle models its arithmetic rather than
-                # the vendored helper's (which normal mode sends as the wire format).
-                quantize = functools.partial(
-                    kernel_cast_to_fp8,
-                    fp8_dtype=_fp8_e4m3_dtype(), fp8_max=240.0 if fnuz else 448.0,
-                )
-            self._enable_fp8("fp8-e4m3fnuz" if fnuz else "fp8-e4m3fn", quantize, per_token_cast_back)
+            hip = getattr(getattr(torch, "version", None), "hip", None)
+            self._enable_fp8("fp8-e4m3fnuz" if fnuz else "fp8-e4m3fn", functools.partial(
+                kernel_cast_to_fp8, fp8_dtype=_fp8_e4m3_dtype(), fp8_max=240.0 if hip else 448.0,
+            ), per_token_cast_back)
+        elif self._fp8:
+            # Under vLLM's deepep_ht, prepare() quantizes with per_token_group_quant_fp8(x, 128):
+            # vLLM's dtype and maximum for the platform (224 for e4m3fnuz), not UCCL's bench helper.
+            self._enable_vllm_fp8(per_token_cast_back)
         if self.mode == "low-latency":
             self._enable_ll("uccl-legacy-buffer-ll")
         # Normal dispatch polls its receive counters on the host before launching the transfer.

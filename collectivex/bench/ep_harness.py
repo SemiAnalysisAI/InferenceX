@@ -212,7 +212,8 @@ def _write_json_atomic(path: str, value) -> None:
 
 def kernel_generation(backend) -> str:
     """Identify the kernel family and the rank-alignment regime it was timed under."""
-    family = backend.kernel_generation or "n-a"
+    # An FP8 row names the quantizer its dispatch times, so a quantizer change never pools.
+    family = (backend.kernel_generation or "n-a") + getattr(backend, "fp8_quantizer_suffix", "")
     if backend.cuda_graph_enabled:
         return f"{family}-cudagraph-spin-ar"
     return f"{family}-eager-spin-ar"
@@ -857,7 +858,9 @@ class Sweep:
             "implementation": {
                 # What the library was realized with (SMs, QPs, launch configs, capacity,
                 # zero-copy, scale format): the adapter's own report, null where it has none.
-                "library_config": backend.implementation_details() or None,
+                "library_config": {
+                    **backend.implementation_details(), **getattr(backend, "fp8_details", dict)(),
+                } or None,
                 "fp8_consume": backend.fp8_consume,
                 "kernel_generation": kernel_generation(backend),
                 "rank_alignment": backend.timing.alignment,

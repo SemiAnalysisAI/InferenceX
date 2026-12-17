@@ -258,6 +258,16 @@ class RowLabels(unittest.TestCase):
         self.assertEqual(backend.library_version, VERSION)
         self.assertEqual(backend.kernel_generation, f"nccl-ep-v02-ll-rm-zc-fp8-ds-e3m4-cap512-{VERSION}")
 
+    def test_the_fp8_oracle_models_the_ds_recipes_own_arithmetic(self):
+        # calculate_fp8_scales with rounding off: one division 448 / amax for the values and
+        # amax * float32(1 / 448) on the wire, the legacy DeepEP kernels' model. Nothing is timed
+        # caller-side, so the row keeps its label.
+        module, backend, _, _ = _backend(precision="fp8")
+        self.assertEqual(module._QUANTIZE.func.__name__, "kernel_cast_to_fp8")
+        self.assertEqual(module._QUANTIZE.keywords["fp8_max"], 448.0)
+        self.assertEqual((backend.fp8_quantizer, backend.fp8_quantizer_suffix), ("in-kernel", ""))
+        self.assertEqual(backend.fp8_details(), {"fp8_quantizer": "in-kernel"})
+
     def test_library_config_is_one_json_object(self):
         # Published as `implementation.library_config`; the wheel stays in `library_version`.
         _, _, _, details = _backend(env={"COLLX_CUDA_GRAPH": "0"})

@@ -13,6 +13,7 @@ from unittest import mock
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1] / "bench")]
 
+import _fakes  # noqa: E402
 import ep_harness  # noqa: E402
 
 HIDDEN, TOPK, EP, T = 256, 2, 4, 3
@@ -49,7 +50,7 @@ class FakeView:
 
 def fake_torch(allocations):
     torch = types.ModuleType("torch")
-    for dtype in ("bfloat16", "float32", "int32", "int64", "float8_e4m3fn"):
+    for dtype in ("bfloat16", "float32", "int32", "int64", "float8_e4m3fn", "float8_e4m3fnuz"):
         setattr(torch, dtype, dtype)
 
     def allocate(kind):
@@ -147,10 +148,12 @@ class Harness:
     """One adapter built and buffered against the fakes, with the fakes kept installed."""
 
     def __init__(self, test, precision="bf16", version="0.6.8.post1", a2a_class=A2ABeforeOutput, pdl=False,
-                 phase="decode"):
+                 phase="decode", ue8m0=False):
         self.allocations, self.sizes = [], []
         modules = {**fake_torch(self.allocations),
                    **fake_flashinfer(version, a2a_class, self.sizes, pdl=pdl)}
+        modules.update(_fakes.stub_vllm(modules["torch"], ue8m0=ue8m0))
+        self.vllm = modules["vllm"]
         patcher = mock.patch.dict(sys.modules, modules)
         patcher.start()
         test.addCleanup(patcher.stop)
@@ -249,6 +252,23 @@ class Fp8Contract(unittest.TestCase):
         (call,) = rig.a2a.dispatches
         self.assertEqual([p.name for p in call["payloads"]], ["values", "scales", "idx.to(int32)", "weights"])
         self.assertEqual((call["invalid"], call["id_index"]), (-1, 2))
+
+    def test_dispatch_times_vllms_own_block_quantize_and_the_oracle_a_separate_model(self):
+        for ue8m0, rounding in ((False, "none"), (True, "ue8m0-pow2-ceil")):
+            with self.subTest(ue8m0=ue8m0):
+                rig = Harness(self, precision="fp8", ue8m0=ue8m0)
+                backend = rig.backend
+                # per_token_group_quant_fp8(x, 128) with vLLM's defaults, uncompiled.
+                self.assertEqual(backend._quant("x"), ("vllm-q(x)", "vllm-s(x)"))
+                self.assertEqual(rig.vllm.quantized, [("x", 128, {})])
+                self.assertIsNot(backend._fp8_codec[0], backend._quant)
+                details = backend.fp8_details()
+                self.assertEqual(
+                    (details["fp8_quantizer"], details["fp8_scale_rounding"], details["fp8_max"],
+                     details["fp8_amax_floor"], details["fp8_quantizer_version"]),
+                    ("vllm-per_token_group_quant_fp8", rounding, 448.0, 1e-10, "0.32.0"))
+                self.assertIn("-fp8q-vllm-", ep_harness.kernel_generation(backend))
+        self.assertNotIn("fp8q", ep_harness.kernel_generation(Harness(self).backend))
 
     def test_stage_dequantizes_filled_slots_into_a_caller_owned_bf16_payload(self):
         rig = Harness(self, precision="fp8", a2a_class=A2AWithOutput, version="0.7.0.post1")

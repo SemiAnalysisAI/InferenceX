@@ -96,11 +96,13 @@ class FakeBuffer:
         return "combined", None, None
 
 
-def _stubs(*, hip=None, foreign_config=False):
+def _stubs(*, hip=None, foreign_config=False, arch="", fnuz=False):
     modules = _fakes.stub_torch(
         version=types.SimpleNamespace(cuda=None if hip else "13.0", hip=hip),
         # Hopper: the shared low-latency path keys its Blackwell-only FP8 scale format on this.
-        cuda=types.SimpleNamespace(get_device_capability=lambda device=None: (9, 0)),
+        cuda=types.SimpleNamespace(
+            get_device_capability=lambda device=None: (9, 0), current_device=lambda: 0,
+            get_device_properties=lambda device: types.SimpleNamespace(gcnArchName=arch)),
         float8_e4m3fn="e4m3fn", float8_e4m3fnuz="e4m3fnuz", int="int",
     )
     uccl, uccl_ep = types.ModuleType("uccl"), types.ModuleType("uccl.ep")
@@ -110,11 +112,15 @@ def _stubs(*, hip=None, foreign_config=False):
     # UCCL's wrapper re-exports uccl.ep's Config; DeepSeek's DeepEP brings its own.
     deep_ep.Buffer = FakeBuffer
     deep_ep.Config = type("Config", (), {}) if foreign_config else FakeConfig
-    return {**modules, "uccl": uccl, "uccl.ep": uccl_ep, "deep_ep": deep_ep}
+    return {**modules, **_fakes.stub_vllm(modules["torch"], fnuz=fnuz),
+            "uccl": uccl, "uccl.ep": uccl_ep, "deep_ep": deep_ep}
 
 
 def _load(**stub_options):
-    return _fakes.fresh_import("ep_uccl", _stubs(**stub_options), also_pop=("ep_legacy_ll",))
+    stubs = _stubs(**stub_options)
+    module = _fakes.fresh_import("ep_uccl", stubs, also_pop=("ep_legacy_ll",))
+    module.stubs = stubs
+    return module
 
 
 def _args(**updates):
@@ -126,7 +132,7 @@ def _args(**updates):
 
 def _backend(module, world_size=8, **updates):
     # EPBackend imports torch lazily (the FP8 quantizer's compile), so the stub stays importable.
-    with mock.patch.dict(sys.modules, {"torch": module.torch}):
+    with mock.patch.dict(sys.modules, module.stubs):
         return module.UCCLEPBackend(_args(**updates), 0, world_size, 0, "cpu")
 
 
@@ -270,13 +276,31 @@ class LowLatencyContract(unittest.TestCase):
         self.assertIs(buffer.calls[2][1]["zero_copy"], False)
         self.assertIs(backend.implementation_details()["return_recv_hook"], True)
 
-    def test_only_low_latency_models_the_in_kernel_cast(self):
-        # Normal mode sends the vendored helper's output; low-latency's kernel quantizes itself.
+    def test_normal_times_vllms_block_quantize_and_low_latency_models_the_in_kernel_cast(self):
+        # Normal mode sends what vLLM's deepep_ht prepare() quantizes; low-latency's kernel
+        # quantizes itself, so nothing is timed caller-side and the row keeps its label.
         normal = _backend(self.module, precision="fp8")
-        self.assertIs(normal._fp8_codec[0], self.module.per_token_cast_to_fp8)
+        self.assertEqual(normal._quant("x"), ("vllm-q(x)", "vllm-s(x)"))
+        self.assertIsNot(normal._fp8_codec[0], normal._quant)
+        self.assertEqual((normal.fp8_quantizer, normal.fp8_quantizer_suffix, normal.dispatch_dtype),
+                         ("vllm-per_token_group_quant_fp8", "-fp8q-vllm", "fp8-e4m3fn"))
         ll = _backend(self.module, precision="fp8", mode="low-latency")
         self.assertIs(ll._fp8_codec[0].func, self.module.kernel_cast_to_fp8)
         self.assertEqual(ll._fp8_codec[0].keywords["fp8_max"], 448.0)
+        self.assertEqual((ll.fp8_quantizer, ll.fp8_quantizer_suffix), ("in-kernel", ""))
+
+    def test_hip_kernels_normalize_at_240_whatever_the_dtype(self):
+        # ep_utils.cuh sets kFinfoAmaxE4M3 = 240 for every HIP build; only gfx942 is e4m3fnuz.
+        for arch, dtype, label in (("gfx942", "e4m3fnuz", "fp8-e4m3fnuz"), ("gfx950", "e4m3fn", "fp8-e4m3fn")):
+            with self.subTest(arch=arch):
+                module = _load(hip="7.0", arch=f"{arch}:sramecc+:xnack-", fnuz=arch == "gfx942")
+                ll = _backend(module, precision="fp8", mode="low-latency")
+                self.assertEqual(ll._fp8_codec[0].keywords, {"fp8_dtype": dtype, "fp8_max": 240.0})
+                self.assertEqual(ll.dispatch_dtype, label)
+                # Normal mode takes vLLM's dtype and maximum (224 for fnuz), not UCCL's.
+                normal = _backend(module, precision="fp8")
+                self.assertEqual((normal.dispatch_dtype, normal.fp8_details()["fp8_max"]),
+                                 (label, 224.0 if arch == "gfx942" else 448.0))
 
     def test_only_intranode_low_latency_replays(self):
         # No per-SKU eager exception (b200 FP8 once had one); scale-out LL runs through the CPU

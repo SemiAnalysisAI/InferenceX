@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import functools
 import inspect
 import os
 import sys
@@ -11,8 +12,8 @@ from pathlib import Path
 
 import torch
 import torch.distributed as dist
-from ep_backend import EPBackend
-from ep_legacy_ll import LegacyBufferLL
+from ep_backend import EPBackend, venv_excludes_image_packages
+from ep_legacy_ll import LegacyBufferLL, kernel_cast_to_fp8
 
 try:
     import deep_ep
@@ -48,10 +49,9 @@ assert _LL_LADDER_CAP <= _LL_BUFFER_CAP <= 511, (
 
 
 def _fp8_cast_helpers():
-    """The pinned per-token FP8 cast pair (blockwise e4m3fn, per-128-block FP32 scale).
-
-    Imported lazily so a BF16-only run never depends on deep_ep.utils.math, and so
-    the quantization the oracle models is byte-identical to what dispatch transports.
+    """deep_ep's per-token FP8 cast pair (blockwise e4m3fn, per-128-block FP32 scale), imported
+    lazily so a BF16-only run never depends on deep_ep.utils.math. Only the dequantize is used:
+    vLLM does not quantize with deep_ep's helper (amax floor 1e-4), so neither does the dispatch.
     """
     from deep_ep.utils.math import per_token_cast_to_fp8, per_token_cast_back
     return per_token_cast_to_fp8, per_token_cast_back
@@ -164,12 +164,19 @@ class DeepEPV2Backend(LegacyBufferLL, EPBackend):
         # Under FP8, normal mode quantizes inside the timed dispatch and low-latency casts inside
         # the dispatch kernel; either way the dequant lands in stage() (stage_device_work).
         if self._fp8:
-            # Resolve the pinned cast pair once (lazily, so a BF16-only run never imports
-            # deep_ep.utils.math) so the timed stage() does no module lookup in the
-            # measured region. Low-latency keeps the eager quantize, whose bits its in-kernel
-            # quantise matches.
-            to_fp8, self._cast_back = _fp8_cast_helpers()
-            self._enable_fp8("fp8-e4m3fn", to_fp8, self._cast_back)
+            # Resolved once, so the timed stage() does no module lookup in the measured region.
+            _, self._cast_back = _fp8_cast_helpers()
+            if self.mode == "low-latency":
+                # The kernel quantizes, so the oracle models its plain-scale arithmetic
+                # (calculate_fp8_scales); `_enable_ll` swaps in the rounded model where it applies.
+                self._enable_fp8("fp8-e4m3fn", functools.partial(
+                    kernel_cast_to_fp8, fp8_dtype=torch.float8_e4m3fn, fp8_max=448.0), self._cast_back)
+            else:
+                # vLLM's deepep_v2 prepare() quantizes with per_token_group_quant_fp8(x, 128). A
+                # venv without the image's packages (the AWS fork's, on its own torch) cannot load
+                # vLLM's operator, so its rows time the same arithmetic compiled, under their own
+                # label.
+                self._enable_vllm_fp8(self._cast_back, native=not venv_excludes_image_packages())
         # Normal mode runs ElasticBuffer as vLLM does with CUDA graphs on (its default): the
         # prepare/finalize keys on the model-level flag (use_cudagraph = not enforce_eager), so every
         # batch, prefill as well as decode, dispatches without a host sync or expand, its receive

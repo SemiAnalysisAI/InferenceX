@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "bench"), str(ROOT / "tests")]
 
 # Imported before any stubbed load so the adapter binds the real shared base, which stays loaded.
+import _fakes  # noqa: E402
 import ep_backend  # noqa: E402,F401
 
 try:
@@ -120,8 +121,9 @@ def _fake_mori():
     return mori
 
 
-def _stubs(torch, mori):
-    return {"torch": torch, "torch.distributed": torch.distributed, "mori": mori}
+def _stubs(torch, mori, aiter=None):
+    return {"torch": torch, "torch.distributed": torch.distributed, "mori": mori,
+            **(aiter or _fakes.stub_aiter())}
 
 
 def _load(torch, mori):
@@ -272,15 +274,39 @@ class MoriContract(unittest.TestCase):
         self.assertEqual(backend.op.calls, [("dispatch", ("q(x)", "w", "s(x)", "i"), {})])
         backend.stage(problem, handle)
         self.assertEqual(handle.combine_input, "bf16")
-        # The oracle's expected payload is the same codec's round trip of the sent activations.
+        # The oracle's expected payload is the reference's round trip, not the timed callable's.
+        backend._fp8_codec = (lambda x: (f"ref-q({x})", f"ref-s({x})"), backend._fp8_codec[1])
         self.assertEqual(backend.semantic_payload("x"), "bf16")
-        self.assertEqual(dequantized, [("recv_x[:3]", "recv_scales[:3]"), ("q(x)", "s(x)")])
+        self.assertEqual(dequantized, [("recv_x[:3]", "recv_scales[:3]"), ("ref-q(x)", "ref-s(x)")])
 
-    def test_low_latency_compiles_the_quantize_because_v1ll_is_caller_quantized(self):
-        backend = self.backend(world_size=16, scope="scale-out", mode="low-latency", precision="fp8",
-                               max_tokens=256)
-        self.assertIsInstance(backend._quant, _Compiled)
-        self.assertIs(backend._quant.fn, backend._fp8_codec[0])
+    def test_both_modes_time_aiters_per_1x128_operator_uncompiled(self):
+        # vLLM's MoRI prepare() calls get_hip_quant(QuantType.per_1x128)(x, quant_dtype=...) for
+        # IntraNode and InterNodeV1LL alike; the oracle's reference is a separate callable.
+        for arch, dtype in (("gfx942", "float8_e4m3fnuz"), ("gfx950", "float8_e4m3fn")):
+            for mode in ({}, {"world_size": 16, "scope": "scale-out", "mode": "low-latency",
+                              "max_tokens": 256}):
+                with self.subTest(arch=arch, mode=mode.get("mode", "normal")):
+                    aiter = sys.modules["aiter"]
+                    aiter.quantized.clear()
+                    backend = self.backend(arch=arch, precision="fp8", **mode)
+                    self.assertNotIsInstance(backend._quant, _Compiled)
+                    self.assertEqual(backend._quant("x"), ("aiter-q(x)", "aiter-s(x)"))
+                    self.assertEqual(aiter.quantized,
+                                     [("per_1x128", "x", {"quant_dtype": getattr(self.torch, dtype)})])
+                    self.assertIsNot(backend._fp8_codec[0], backend._quant)
+                    self.assertEqual(backend.fp8_quantizer_suffix, "-fp8q-aiter")
+                    details = backend.fp8_details()
+                    self.assertEqual(
+                        (details["fp8_quantizer"], details["fp8_max"], details["fp8_amax_floor"],
+                         details["fp8_quantizer_version"]),
+                        ("aiter-per_1x128", 240.0 if arch == "gfx942" else 448.0, 1e-10, "0.1.9"))
+        self.assertEqual(self.backend().fp8_quantizer_suffix, "")
+
+    def test_fp8_without_aiter_fails_closed(self):
+        with mock.patch.dict(sys.modules, {"aiter": None}):
+            with self.assertRaisesRegex(RuntimeError, "refusing to time a different quantizer"):
+                self.backend(precision="fp8")
+            self.backend()  # BF16 never needs it
 
     def test_only_decode_replays_a_graph(self):
         self.assertTrue(self.backend(phase="decode").cuda_graph_supported)
