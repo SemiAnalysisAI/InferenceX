@@ -97,7 +97,8 @@ class LowLatencyZeroCopies(unittest.TestCase):
                 backend._comm.register_window.assert_called_once()
                 self.assertIs(handle.outputs.tokens.window, backend._recv_window)
                 self.assertTrue(details["zero_copy"])
-                self.assertEqual(backend.kernel_generation, f"nccl-ep-v02-ll-rm-zc-cap512-{VERSION}")
+                eager = "-cdesc" if graph == "0" else ""
+                self.assertEqual(backend.kernel_generation, f"nccl-ep-v02-ll-rm-zc{eager}-cap512-{VERSION}")
 
     def test_ep16_inside_an_mnnvl_domain_is_not_scale_out(self):
         # GB200/GB300 EP16 spans four nodes but one 72-GPU MNNVL domain: the window path applies.
@@ -109,7 +110,8 @@ class LowLatencyZeroCopies(unittest.TestCase):
                 self.assertFalse(backend._internode)
                 self.assertTrue(backend.zero_copy)
                 self.assertEqual(module.recorded["group"][0]["zero_copy"], module.ZeroCopyMode.ON)
-                self.assertEqual(backend.kernel_generation, f"nccl-ep-v02-ll-rm-zc-cap512-{VERSION}")
+                eager = "-cdesc" if graph == "0" else ""
+                self.assertEqual(backend.kernel_generation, f"nccl-ep-v02-ll-rm-zc{eager}-cap512-{VERSION}")
 
     def test_policy_keeps_excluded_paths_staged_in_both_regimes(self):
         cases = {
@@ -183,8 +185,8 @@ class HighThroughputIsALibraryRow(unittest.TestCase):
     def test_capacity_is_recorded_for_each_phase(self):
         expected = {
             ("decode", "1"): f"nccl-ep-v02-ht-routed-zc-static-gum1-cap512-{VERSION}",
-            ("decode", "0"): f"nccl-ep-v02-ht-routed-zc-static-cap512-{VERSION}",
-            ("prefill", "1"): f"nccl-ep-v02-ht-routed-zc-static-cap8192-{VERSION}",
+            ("decode", "0"): f"nccl-ep-v02-ht-routed-zc-static-cdesc-cap512-{VERSION}",
+            ("prefill", "1"): f"nccl-ep-v02-ht-routed-zc-static-cdesc-cap8192-{VERSION}",
         }
         for (phase, graph), generation in expected.items():
             with self.subTest(phase=phase, graph=graph):
@@ -264,10 +266,32 @@ class RowLabels(unittest.TestCase):
         self.assertEqual(json.loads(json.dumps(details)), {
             "capacity_tokens_per_rank": 512,
             "zero_copy": True,
+            "combine_input_window": True,
             "num_sms": {"dispatch": DEVICE_SMS, "combine": DEVICE_SMS},
             "ll_zero_copy_opt_out": False,
             "engine_contract": "tensorrt-llm",
+            # The stub bindings have no library accessors: recorded as null, never guessed.
+            "libnccl_ep": {"version": None, "path": None},
+            "nccl_core_wheel": VERSION,
         })
+
+    def test_the_loaded_libraries_are_recorded_without_their_storage_root(self):
+        module = _module()
+        module.nccl_ep.get_lib_version = lambda: "0.2.0+abc"
+        module.nccl_ep.get_lib_path = lambda: "/private/root/site/nccl/ep/lib/libnccl_ep.so"
+        module.metadata = types.SimpleNamespace(version=lambda name: {"nvidia-nccl-cu13": "2.32.3"}[name])
+        self.assertEqual(module._loaded_libraries(), {
+            "libnccl_ep": {"version": "0.2.0+abc", "path": "nccl/ep/lib/libnccl_ep.so"},
+            "nccl_core_wheel": "2.32.3",
+        })
+
+    def test_combine_is_handed_a_window_only_where_one_holds_its_input(self):
+        # BF16 combines from the registered receive plane; FP8 from its unregistered dequant plane.
+        for case, window in (({}, True), ({"precision": "fp8"}, False), ({"world_size": 16}, False),
+                             ({"mode": "normal"}, True)):
+            with self.subTest(case=case):
+                _, _, _, details = _backend(**case)
+                self.assertEqual(details["combine_input_window"], window)
 
 
 class SmBudgets(unittest.TestCase):
@@ -557,7 +581,20 @@ def _handle_backend(ll=True):
     # by then; a list stands in for the tensor because `_t` is identity here.
     b._recv_x = list(range(64))
     b._recv_x_t = ("window", "full-plane")
+    b._recv_w_t, b._recv_idx_t = "recv-weights", "recv-idx"
+    b._recv_count_t, b._ht_disp_counts_t = "recv-counts", "ht-dispatch-counts"
+    b._recv_w = b._recv_idx = b._recv_count = None
     return b
+
+
+class _Descriptor:
+    """Stands in for one nccl.ep descriptor class and counts how many were built."""
+
+    built = 0
+
+    def __init__(self, **fields):
+        type(self).built += 1
+        self.fields = fields
 
 
 def _ladder_problem(T):
@@ -588,6 +625,34 @@ class TestSingleHandle(unittest.TestCase):
         ll._t.reset_mock()
         self.assertIs(ll._ensure_handle(pa).in_weights_t, first_weights)
         ll._t.assert_not_called()
+
+    def test_timed_calls_build_no_descriptor(self):
+        """Dispatch and combine hand the library descriptors bound with the problem, so an eager
+        window carries no descriptor construction."""
+        for ll in (True, False):
+            with self.subTest(ll=ll), mock.patch.multiple(
+                    _ep_nccl, DispatchOutputs=_Descriptor, LayoutInfo=_Descriptor,
+                    CombineInputs=_Descriptor, CombineOutputs=_Descriptor, DispatchInputs=_Descriptor):
+                b = _handle_backend(ll=ll)
+                b._dispatch_cfg = b._combine_cfg = None
+                calls = []
+                b._ep_group.handle.dispatch = lambda *a, **k: calls.append(("dispatch", a, k))
+                b._ep_group.handle.combine = lambda *a, **k: calls.append(("combine", a, k))
+                problem = _ladder_problem(4)
+                h = b._ensure_handle(problem)
+                built = _Descriptor.built
+                for _ in range(3):
+                    b.combine(problem, b.dispatch(problem))
+                self.assertEqual(_Descriptor.built, built)
+                dispatch, combine = calls[-2], calls[-1]
+                self.assertIs(dispatch[1][1], h.dispatch_outputs)
+                self.assertEqual(h.dispatch_outputs.fields["tokens"], b._recv_x_t)
+                self.assertEqual(
+                    dispatch[2]["layout_info"].fields,
+                    {"src_rank_counters": "recv-counts"} if ll else {"expert_counters": "ht-dispatch-counts"},
+                )
+                self.assertEqual(combine[1][0].fields, {"tokens": b._recv_x_t})
+                self.assertEqual(combine[1][1].fields, {"tokens": h.out_t})
 
     def test_ht_combine_input_is_the_full_static_receive_plane(self):
         """The FLAT contract gives combine the dispatch output's static [num_recv_slots, hidden]

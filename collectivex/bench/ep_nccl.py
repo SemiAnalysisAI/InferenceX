@@ -104,6 +104,28 @@ def _resolve_num_sms(default: int, device_sms: int, env: dict) -> dict:
     return budgets
 
 
+def _loaded_libraries() -> dict:
+    """The libnccl_ep the bindings loaded and the NCCL core wheel beside it. The core wheel is
+    resolved by the cu13 extra, so its version is read, not assumed; the path keeps its last four
+    components. A wheel without an accessor records null."""
+    def read(name):
+        try:
+            return str(getattr(nccl_ep, name)())
+        except Exception:
+            return None
+
+    path = read("get_lib_path")
+    try:
+        core_wheel = metadata.version("nvidia-nccl-cu13")
+    except Exception:
+        core_wheel = None
+    return {
+        "libnccl_ep": {"version": read("get_lib_version"),
+                       "path": "/".join(path.split(os.sep)[-4:]) if path else None},
+        "nccl_core_wheel": core_wheel,
+    }
+
+
 _QUANTIZE, _ = blockwise_fp8_codec(torch.float8_e4m3fn, 448.0)
 
 
@@ -145,6 +167,8 @@ class NCCLEPBackend(EPBackend):
     # ncclEpUpdateHandle (see dispatch()); "v02" marks the nccl-extensions v0.2 kernels.
     # "-static" marks the combine input bound to the full static receive plane (see
     # `_bind_ht_recv_count`).
+    # Eager rows append "-cdesc": the dispatch and combine descriptors are built once per problem,
+    # not in the timed call (a captured graph never replays that host work).
     # Graphed HT decode appends "-gum1": its communicator runs graph usage mode 1 (`_comm_config`),
     # which changes nothing outside a capture.
     kernel_generation = "nccl-ep-v02-ht-routed-zc-static"
@@ -161,18 +185,22 @@ class NCCLEPBackend(EPBackend):
         return metadata.version("nccl-extensions")
 
     def implementation_details(self):
-        """The group's token capacity, whether dispatch writes a registered window (HT's combine
-        reads one too; LL's combine always stages), the SM budgets the group resolved, whether
-        COLLX_NCCL_LL_ZERO_COPY=0 turned LL zero-copy off, and the engine whose configuration the
-        row runs (None for a library row)."""
+        """The group's token capacity, whether dispatch writes a registered window and whether
+        combine is handed one (what the adapter passes; the library decides what it stages), the
+        SM budgets the group resolved, whether COLLX_NCCL_LL_ZERO_COPY=0 turned LL zero-copy off,
+        the engine whose configuration the row runs (None for a library row), and the libnccl_ep
+        and NCCL core wheel that loaded."""
         device_sms = torch.cuda.get_device_properties(self.device).multi_processor_count
         default = device_sms if self._ll else _HT_DEFAULT_NUM_SMS
         return {
             "capacity_tokens_per_rank": self.max_dispatch,
             "zero_copy": bool(self.zero_copy),
+            # FP8 combines from the unregistered BF16 plane its dequant writes.
+            "combine_input_window": bool(self.zero_copy and not self._fp8),
             "num_sms": _resolve_num_sms(default, device_sms, self._sm_env),
             "ll_zero_copy_opt_out": bool(self._ll_zero_copy_opt_out),
             "engine_contract": self.engine_contract,
+            **_loaded_libraries(),
         }
 
     @property
@@ -312,12 +340,11 @@ class NCCLEPBackend(EPBackend):
         ``Communicator.init``. This communicator is independent of PyTorch's — the torch PG is
         used only for this broadcast and for the harness's timing all-reduces/barriers.
         """
-        # Internode EP16 rides GIN over the RDMA fabric. NCCL EP's own ncclEpCreateGroup builds
-        # the internode DevComm with ginForceEnable + a RAIL connection type, so we do NOT force
-        # NCCL_GIN_TYPE here — forcing GDAKI(3) can prevent NCCL from selecting a fabric-supported
-        # GIN transport and trips an illegal-memory-access in the GIN dispatch kernel (on-metal
-        # checkpoint). Set NCCL_GIN_TYPE in the launcher env if a
-        # specific transport must be pinned.
+        # Internode EP16 rides GIN over the RDMA fabric. ncclEpCreateGroup builds the internode
+        # DevComm with ginForceEnable (LL on a FULL connection, HT on rails), so NCCL_GIN_TYPE is
+        # not forced here: forcing GDAKI(3) can keep NCCL off a fabric-supported GIN transport and
+        # trips an illegal-memory-access in the GIN dispatch kernel. The launcher pins it where a
+        # fabric needs one (EFA: the proxy, since nccl.ep requires strong signals).
         length = torch.zeros(1, dtype=torch.int64, device=self.device)
         payload = torch.zeros(_UNIQUE_ID_MAX_BYTES, dtype=torch.uint8, device=self.device)
         if self.rank == 0:
@@ -380,7 +407,10 @@ class NCCLEPBackend(EPBackend):
         self._sm_env = {
             name: os.environ.get(name) for name in (_SM_SHARED_ENV, *_SM_OPERATION_ENV.values())
         }
-        self.kernel_generation = f"{self.kernel_generation}-cap{self.max_dispatch}-{self.library_version}"
+        cached = "" if self.cuda_graph_enabled else "-cdesc"
+        self.kernel_generation = (
+            f"{self.kernel_generation}{cached}-cap{self.max_dispatch}-{self.library_version}"
+        )
 
         dev = self.device
         if self._ll_expert_major:
@@ -489,7 +519,7 @@ class NCCLEPBackend(EPBackend):
                 )
             else:
                 self._recv_scales_t = self._t(self._recv_scales)
-            # LL combine remains BF16 and staged even when dispatch writes direct windows.
+            # FP8 combines from the BF16 plane its dequant writes, which carries no window.
             self._combine_x_t = self._t(self._combine_scratch)
 
     def _ensure_handle(self, p):
@@ -555,16 +585,29 @@ class NCCLEPBackend(EPBackend):
         # LL takes layout_info only on dispatch (the API forbids it on create/update); HT needs
         # it here so this problem's counters receive its own metadata-exchange results.
         h.layout_info = ht_layout_info
-        if self._fp8:
-            if self._ll_expert_major:
-                h.dispatch_outputs = DispatchOutputs(tokens=self._recv_x_t, scales=self._recv_scales_t)
-                h.dispatch_layout_info = LayoutInfo(expert_counters=self._recv_count_t)
-            else:
-                h.dispatch_outputs = DispatchOutputs(
-                    tokens=self._recv_x_t, topk_weights=self._recv_w_t,
-                    topk_idx=self._recv_idx_t, scales=self._recv_scales_t,
-                )
-                h.dispatch_layout_info = LayoutInfo(src_rank_counters=self._recv_count_t)
+        # Every descriptor a timed call hands the library is built here, once per problem: the
+        # tensors behind them never move, and `time_us` would charge their construction to the window.
+        scales = {"scales": self._recv_scales_t} if self._fp8 else {}
+        if self._ll_expert_major:
+            h.dispatch_outputs = DispatchOutputs(tokens=self._recv_x_t, **scales)
+            h.dispatch_layout_info = LayoutInfo(expert_counters=self._recv_count_t)
+        else:
+            h.dispatch_outputs = DispatchOutputs(
+                tokens=self._recv_x_t, topk_weights=self._recv_w_t, topk_idx=self._recv_idx_t,
+                **scales,
+            )
+            h.dispatch_layout_info = (
+                LayoutInfo(src_rank_counters=self._recv_count_t) if self._ll
+                # Required by the internode GIN dispatch kernel (see create_buffer).
+                else LayoutInfo(expert_counters=self._ht_disp_counts_t)
+            )
+        # `stage` only ever selects one plane per row: the BF16 dequant plane under FP8, else the
+        # receive plane dispatch wrote.
+        h.combine_inputs = CombineInputs(tokens=self._combine_x_t if self._fp8 else self._recv_x_t)
+        h.combine_outputs = (
+            CombineOutputs(tokens=h.out_t, topk_weights=h.combine_weights_t)
+            if self._ll_expert_major else CombineOutputs(tokens=h.out_t)
+        )
         if self._handle is None:
             self._handle = self._ep_group.create_handle(
                 self._layout,
@@ -640,14 +683,8 @@ class NCCLEPBackend(EPBackend):
             # LL EXPERT_MAJOR: tokens in, 3D per-expert padded tokens out, per-expert recv
             # counts written into expert_counters. No weights on the dispatch (the gate is
             # applied by the combine kernel at the source).
-            if self._fp8:
-                dispatch_outputs = h.dispatch_outputs
-                layout_info = h.dispatch_layout_info
-            else:
-                dispatch_outputs = DispatchOutputs(tokens=self._recv_x_t)
-                layout_info = LayoutInfo(expert_counters=self._recv_count_t)
             h.handle.dispatch(
-                h.dispatch_inputs, dispatch_outputs, layout_info=layout_info,
+                h.dispatch_inputs, h.dispatch_outputs, layout_info=h.dispatch_layout_info,
                 config=self._dispatch_cfg,
                 stream=stream,
             )
@@ -655,16 +692,8 @@ class NCCLEPBackend(EPBackend):
             h.recv_count = self._recv_count
         elif self._ll:
             # LL RANK_MAJOR returns one plane per source rank.
-            if self._fp8:
-                dispatch_outputs = h.dispatch_outputs
-                layout_info = h.dispatch_layout_info
-            else:
-                dispatch_outputs = DispatchOutputs(
-                    tokens=self._recv_x_t, topk_weights=self._recv_w_t, topk_idx=self._recv_idx_t
-                )
-                layout_info = LayoutInfo(src_rank_counters=self._recv_count_t)
             h.handle.dispatch(
-                h.dispatch_inputs, dispatch_outputs, layout_info=layout_info,
+                h.dispatch_inputs, h.dispatch_outputs, layout_info=h.dispatch_layout_info,
                 config=self._dispatch_cfg,
                 stream=stream,
             )
@@ -676,13 +705,7 @@ class NCCLEPBackend(EPBackend):
             # HT FLAT: tokens + top-k weights in (FWD requires weights); received tokens,
             # received top-k weights and GLOBAL top-k expert ids out.
             h.handle.dispatch(
-                h.dispatch_inputs,
-                DispatchOutputs(
-                    tokens=self._recv_x_t,
-                    topk_weights=self._recv_w_t,
-                    topk_idx=self._recv_idx_t,
-                ),
-                layout_info=LayoutInfo(expert_counters=self._ht_disp_counts_t),
+                h.dispatch_inputs, h.dispatch_outputs, layout_info=h.dispatch_layout_info,
                 config=self._dispatch_cfg,
                 stream=stream,
             )
@@ -699,23 +722,11 @@ class NCCLEPBackend(EPBackend):
             h.combine_input = self._recv_x_t if self._ll else h.combine_in_t
 
     def combine(self, p, h):
-        stream = self._stream()
-        if self._ll_expert_major:
-            # Weighted combine: the kernel multiplies each expert contribution by the source
-            # token's gate before the FP32 accumulation.
-            h.handle.combine(
-                CombineInputs(tokens=h.combine_input),
-                CombineOutputs(tokens=h.out_t, topk_weights=h.combine_weights_t),
-                config=self._combine_cfg,
-                stream=stream,
-            )
-            return h.out
-        # HT and LL rank-major use an unweighted rank-sum combine.
+        # Expert-major is a weighted combine (the kernel applies the source token's gate before the
+        # FP32 accumulation); HT and LL rank-major are unweighted rank sums. `_ensure_handle` bound
+        # the descriptors for either.
         h.handle.combine(
-            CombineInputs(tokens=h.combine_input),
-            CombineOutputs(tokens=h.out_t),
-            config=self._combine_cfg,
-            stream=stream,
+            h.combine_inputs, h.combine_outputs, config=self._combine_cfg, stream=self._stream(),
         )
         return h.out
 
