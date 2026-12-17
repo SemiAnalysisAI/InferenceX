@@ -40,7 +40,7 @@ The synthetic workload uses engine-selected configurations where available and l
 **Reading results**
 
 - Rank on `pair_period` p50, the chained steady-state period. Each case is one run, so a small gap
-  is no result.
+  is no result, and a row flagged `chain_health.trials.multimodal` has no single level to rank.
 - Fresh-entry p90/p95/p99 are withheld once missed samples reach 10/5/1%. Do not rank multi-node
   decode on fresh-entry p99.
 - Graphed and eager rows carry different `kernel_generation` suffixes and never pool.
@@ -237,8 +237,8 @@ The diagram ([source](img/ep-timing-methodologies.excalidraw)) shows the publish
    ranks by MAX (a layer finishes with its slowest rank). `combine` runs behind an untimed dispatch.
 2. **Stage**: eager FP8 rows only.
 3. **Chain floors** (`chain_floor_us`): events around each op, MIN across ranks.
-4. **Pair period** (`pair_period`) uses the [shifted cross-rank medians](#chained-pair-period)
-   of individual pair windows. The headline is their pooled nearest-rank p50.
+4. **Pair period** (`pair_period`): the headline p50 is the [median across chain trials](#chained-pair-period)
+   of the event-free span level; the tails come from the individual pair windows.
 
 Every row also carries `cross_rank_min_us` and `cross_rank_spread_us`. Read MAX and MIN as a bracket:
 two cells whose MAX gap is smaller than the larger spread are not separated. Isolated `dispatch` and
@@ -279,24 +279,36 @@ restart together, up to three times (`chain_health.host_retried_siblings`, `host
 ### Chained Pair Period
 
 A decode loop pays the pipeline's steady-state **period** per MoE layer. `benchmark_chain` issues
-dispatch→combine pairs back to back with no host sync, drops the first 16 as fill, and pools 4
-trials.
+dispatch→combine pairs back to back with no host sync and drops the first 16 as fill. Decode
+runs 16 trials per point and prefill 4 (`configs/sweep.json`).
 
 ![Three sibling chains](img/chained-pairs.svg)
 
 Each trial runs three sibling chains of 128 pairs. The harness computes
-`components.pair_period` (`chained-span-median`) from two of them.
+`components.pair_period` (`chained-span-trial-median`) from two of them.
 
 1. The **period chain** times each pair individually. For each kept pair, take the median of
    its durations across ranks.
 2. The **span chain** times all 112 kept pairs between two events. Divide each rank's span by
    112 and take the median across ranks. Both cross-rank medians average the middle two values
    for an even rank count.
-3. Within each trial, subtract the span median from the nearest-rank p50 of the 112 pair
-   medians. Subtract this difference (`chain_health.window_overhead_us`) from every pair median
-   in that trial.
-4. Pool the 448 shifted samples across trials. The headline p50 is the 224th smallest sample.
-   The same nearest-rank rule gives p90, p95 and p99 unless a trial remained host-stalled.
+3. The headline p50 is the median of the trials' span medians (the mean of the middle two).
+   All ranks agree within a trial, but a chain can settle on a different level each time it
+   runs (UCCL-EP normal at T=1 on B200: 301 to 495 µs over 12 trials), so the trials are the
+   independent samples, not the pairs.
+4. The tails (nearest-rank p90, p95, p99) pool the pair medians, each trial's shifted so their
+   p50 sits on that trial's own span. A trial gives tails only if its two chains ran at the
+   same level: its window p50 minus span must sit within 5% of its span (at least 2 µs) of the
+   row's median difference, which is the event overhead. Other trials are counted and left out.
+   Tails are null when no trial qualifies, when the qualifying trials sit below the p50, or when
+   a trial remained host-stalled. They include the trial-to-trial level changes.
+
+`chain_health.trials` publishes the raw values per trial (`span_us`, `window_p50_us`,
+`window_minus_span_us`, `tail_excluded`), the min, median and max level, and `multimodal`,
+set when (max − min) / median exceeds 10%. Read a multimodal row's p50 as one draw from that
+range. `window_overhead_us` holds the percentiles of the per-trial differences, level changes
+included. `sample_count` stays the number of pair windows measured. Rows measured before this
+rule carry `chained-span-median`: 4 trials, every trial shifted and pooled.
 
 An engine's decode graph has no event between layers. At T=1, the pair windows read above the
 span by 4 to 14 µs on NVIDIA EP8 and about 6 µs on AMD, depending on the pool and library.

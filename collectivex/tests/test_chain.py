@@ -834,8 +834,8 @@ class ChainComponentContract(unittest.TestCase):
         )
         self.assertIsNone(ep_harness._component(None, 0)["origin"])
 
-        overridden = ep_harness._component(percentiles, 3, origin="chained-span-median")
-        self.assertEqual(overridden["origin"], "chained-span-median")
+        overridden = ep_harness._component(percentiles, 3, origin="chained-span-trial-median")
+        self.assertEqual(overridden["origin"], "chained-span-trial-median")
         self.assertEqual(overridden["availability"], "measured")
         self.assertEqual(overridden["percentiles_us"], percentiles)
         self.assertEqual(overridden["sample_count"], 3)
@@ -1373,7 +1373,7 @@ class ChainedPublication(unittest.TestCase):
                 # The span chain's time per pair, not the pair windows' PAIR_US + WINDOW_US.
                 self.assertEqual(period["percentiles_us"]["p50"], PAIR_US)
                 self.assertEqual(period["percentiles_us"]["p99"], PAIR_US)
-                self.assertEqual(period["origin"], "chained-span-median")
+                self.assertEqual(period["origin"], "chained-span-trial-median")
                 self.assertEqual(period["availability"], "measured")
                 self.assertEqual(period["sample_count"], 12)  # six kept pairs in each of two trials
                 for op, expected in (
@@ -1396,6 +1396,18 @@ class ChainedPublication(unittest.TestCase):
                 drift = health["settle_drift_us"]
                 self.assertEqual(drift["percentiles_us"]["p50"], 0.0)
                 self.assertEqual(drift["sample_count"], CHAIN_TRIALS)
+                # The trials' raw levels ride along: both chains of both trials agreed.
+                trials = health["trials"]
+                self.assertEqual(trials["count"], CHAIN_TRIALS)
+                self.assertEqual(trials["span_us"], [PAIR_US] * CHAIN_TRIALS)
+                self.assertEqual(trials["window_p50_us"], [PAIR_US + WINDOW_US] * CHAIN_TRIALS)
+                self.assertEqual(trials["window_minus_span_us"], [WINDOW_US] * CHAIN_TRIALS)
+                self.assertEqual(trials["tail_excluded"], [False] * CHAIN_TRIALS)
+                self.assertEqual(trials["tail_excluded_count"], 0)
+                self.assertEqual(trials["tail_sample_count"], 12)
+                self.assertEqual(trials["level_us"], {"min": PAIR_US, "median": PAIR_US, "max": PAIR_US})
+                self.assertEqual(trials["level_range_fraction"], 0.0)
+                self.assertIs(trials["multimodal"], False)
                 # What the event window adds to a pair, so a reader can tell it from the period.
                 overhead = health["window_overhead_us"]
                 self.assertEqual(overhead["percentiles_us"]["p50"], WINDOW_US)
@@ -1629,6 +1641,106 @@ class SettleDrift(unittest.TestCase):
                 self.assertEqual(overhead["p50"], WINDOW_US - DRIFT_US / 2)
 
 
+class _ModeSwitchingBackend(_SweepBackend):
+    """A chain that settles on a level per run of it: the first trial's span chain runs MODE_US
+    above its windowed chain, the second trial's two chains agree."""
+
+    MODE_US = 150.0
+
+    def __init__(self):
+        super().__init__()
+        self.trials = {}
+
+    def benchmark_chain(self, problem, warmup, iters, drop):
+        result = super().benchmark_chain(problem, warmup, iters, drop)
+        trial = self.trials[problem.T] = self.trials.get(problem.T, -1) + 1
+        if trial == 0:
+            result["span"] += self.MODE_US
+        return result
+
+
+class TrialLevels(unittest.TestCase):
+    """A chain settles on one level per trial, so the trials are the observations: the published
+    p50 is their median, and a trial whose two chains disagree gives no tails."""
+
+    WINDOWS = [300.0 + WINDOW_US, 301.0 + WINDOW_US, 302.0 + WINDOW_US, 310.0 + WINDOW_US]
+
+    def period(self, spans, centers=None):
+        centers = spans if centers is None else centers
+        windows = [[value - 300.0 + center for value in self.WINDOWS] for center in centers]
+        return ep_harness.chain_period(spans, windows)
+
+    def test_the_median_trial_level_is_published_not_the_pooled_pairs(self):
+        # The measured B200 UCCL-EP levels at one token: five trials near 302 us, seven above.
+        spans = [495.0, 449.0, 302.0, 301.0, 459.0, 457.0, 301.0, 302.0, 303.0, 447.0, 412.0, 356.0]
+        percentiles, count, trials = self.period(spans)
+        self.assertEqual(percentiles["p50"], (356.0 + 412.0) / 2)
+        self.assertEqual(count, len(spans) * len(self.WINDOWS))
+        self.assertEqual(trials["level_us"], {"min": 301.0, "median": 384.0, "max": 495.0})
+        self.assertAlmostEqual(trials["level_range_fraction"], 194.0 / 384.0)
+        self.assertIs(trials["multimodal"], True)
+        # Every trial's two chains agreed, so all give tails, each on its own level.
+        self.assertEqual(trials["tail_excluded_count"], 0)
+        self.assertEqual(trials["tail_sample_count"], count)
+        self.assertEqual(percentiles["p99"], 495.0 + 9.0)
+
+    def test_a_trial_whose_chains_ran_at_different_levels_gives_no_tails(self):
+        # Trial 1's windowed chain ran slow and trial 2's ran fast: neither is event overhead.
+        spans = [301.0, 301.0, 459.0, 302.0, 300.0]
+        centers = [301.0, 459.0, 301.0, 302.0, 300.0]
+        percentiles, count, trials = self.period(spans, centers)
+        self.assertEqual(trials["tail_excluded"], [False, True, True, False, False])
+        self.assertEqual(trials["tail_excluded_count"], 2)
+        self.assertEqual(trials["tail_sample_count"], 3 * len(self.WINDOWS))
+        self.assertEqual(count, 5 * len(self.WINDOWS))
+        self.assertEqual(trials["window_minus_span_us"],
+                         [WINDOW_US + 1.0, WINDOW_US + 159.0, WINDOW_US - 157.0,
+                          WINDOW_US + 1.0, WINDOW_US + 1.0])
+        self.assertEqual(percentiles["p50"], 301.0)
+        # The kept trials keep their own spread; nothing was shifted by a level change.
+        self.assertEqual(percentiles["p99"], 302.0 + 9.0)
+
+    def test_the_tolerance_is_a_share_of_the_level_with_a_floor(self):
+        # A fast row: 1 us off the row's overhead is inside the 2 us floor, 3 us is outside it.
+        _, _, trials = self.period([30.0] * 5, [30.0, 31.0, 30.0, 30.0, 33.0])
+        self.assertEqual(trials["tail_excluded"], [False, False, False, False, True])
+        # A slow row: 40 us off at 1000 us is inside 5%, 60 us is outside it.
+        _, _, trials = self.period([1000.0] * 5, [1000.0, 1040.0, 1000.0, 1000.0, 1060.0])
+        self.assertEqual(trials["tail_excluded"], [False, False, False, False, True])
+        self.assertIs(trials["multimodal"], False)
+
+    def test_tails_are_withheld_when_the_kept_trials_sit_below_the_median(self):
+        # Only the two fast trials' chains agreed; their pairs say nothing about a 459 us median.
+        spans = [301.0, 301.0, 459.0, 459.0, 459.0]
+        centers = [301.0, 301.0, 400.0, 520.0, 301.0]
+        percentiles, _, trials = self.period(spans, centers)
+        self.assertEqual(trials["tail_excluded"], [False, False, True, True, True])
+        _assert_tails_withheld(self, {"percentiles_us": percentiles}, p50=459.0)
+
+    def test_no_trials_publish_no_period(self):
+        self.assertEqual(ep_harness.chain_period([], []), (None, 0, None))
+
+    def test_a_sweep_publishes_the_mismatched_trial_and_withholds_what_it_cannot_place(self):
+        run = drive(backend_factory=_ModeSwitchingBackend)
+        self.assertEqual(run.rc, 0)
+        mode = _ModeSwitchingBackend.MODE_US
+        for row in run.rows:
+            with self.subTest(tokens=row["tokens_per_rank"]):
+                period = row["components"]["pair_period"]
+                # Two trials: the median is between them and the range is flagged, not hidden.
+                self.assertEqual(period["percentiles_us"]["p50"], PAIR_US + mode / 2)
+                self.assertEqual(period["sample_count"], 12)
+                trials = row["chain_health"]["trials"]
+                self.assertEqual(trials["span_us"], [PAIR_US + mode, PAIR_US])
+                self.assertEqual(trials["window_minus_span_us"], [WINDOW_US - mode, WINDOW_US])
+                self.assertIs(trials["multimodal"], True)
+                # With two trials the row's typical overhead is their midpoint, so neither
+                # trial can be placed, and no tail is published.
+                self.assertEqual(trials["tail_excluded_count"], 2)
+                self.assertEqual(trials["tail_sample_count"], 0)
+                _assert_tails_withheld(self, period)
+
+
 class _Vec:
     """Just enough elementwise tensor for `_chain_output_matches`: a flat list of floats."""
 
@@ -1699,7 +1811,7 @@ def document(with_period):
     }
     if with_period:
         components["pair_period"] = {
-            "percentiles_us": dict(PERIOD), "origin": "chained-span-median",
+            "percentiles_us": dict(PERIOD), "origin": "chained-span-trial-median",
         }
     return {
         "version": 1,
@@ -1733,6 +1845,15 @@ class Headline(unittest.TestCase):
         self.assertEqual((tokens, p50, p99), (64, PERIOD["p50"], PERIOD["p99"]))
         self.assertTrue(carries)
         self.assertIn("chained pair period", summarize.render([document(with_period=True)]))
+
+    def test_a_multimodal_period_is_called_out_under_the_table(self):
+        self.assertNotIn("different levels", summarize.render([document(with_period=True)]))
+        flagged = document(with_period=True)
+        flagged["identity"]["case_id"] = "stub-case"
+        flagged["measurement"]["rows"][0]["chain_health"] = {"trials": {"multimodal": True}}
+        self.assertIn("1 case(s) have a pair period whose chain trials settled on different "
+                      "levels", summarize.render([flagged]))
+        self.assertIn("`stub-case`", summarize.render([flagged]))
 
     def test_a_row_without_a_period_falls_back_to_the_roundtrip(self):
         _, p50, p99, _, _, carries = summarize._headline(document(with_period=False))
