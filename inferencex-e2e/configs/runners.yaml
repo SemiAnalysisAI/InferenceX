@@ -883,6 +883,9 @@ clusters:
           aiperf-cache: /aiperf_mmap_cache
           hf-hub-cache: /hf_hub_cache
         power-exporter-port: 9401
+        # Vera labels its ACPI meters "Total Input Power in uW socket N" (and CPU, SOC, DRAM
+        # rails), which the pinned cpu-power-exporter already classifies.
+        cpu-power-exporter: {source: acpi}
   mi300x-amd:
     gpus-per-node: 8
     available-cpu-dram-mib: 1_531_436
