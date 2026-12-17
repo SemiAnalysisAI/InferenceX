@@ -252,6 +252,9 @@ override_c22-mid2-r4-unified:
         SGLANG_GDN_FUSED_VERIFY_GLUE_MAX_BS: '8'
         DYN_BACKEND_ADMISSION_ENGINE_REQUEST_LIMIT: '48'
         DYN_BACKEND_ADMISSION_ENGINE_REQUEST_WAITING_LIMIT: '48'
+        # Past 48 admitted requests the worker answers HTTP 529 unless the gate may queue; the AL
+        # gate replays 64 at once.
+        DYN_BACKEND_ADMISSION_REQUEST_QUEUE_LIMIT: '1024'
         SGLANG_ENABLE_SM107_BF16_SMALLM_NONBITWISE_ROUTES: '1'
         SGLANG_ENABLE_QSA_MTP_LOOKUP_BATCHED: '1'
         SGLANG_ENABLE_QSA_MTP_CAPTURE_BATCHED: '1'
@@ -329,6 +332,9 @@ override_c30-mid2-r6:
         SGLANG_GDN_FUSED_VERIFY_GLUE_MAX_BS: '8'
         DYN_BACKEND_ADMISSION_ENGINE_REQUEST_LIMIT: '48'
         DYN_BACKEND_ADMISSION_ENGINE_REQUEST_WAITING_LIMIT: '48'
+        # Past 48 admitted requests the worker answers HTTP 529 unless the gate may queue; the AL
+        # gate replays 64 at once.
+        DYN_BACKEND_ADMISSION_REQUEST_QUEUE_LIMIT: '1024'
         SGLANG_ENABLE_SM107_BF16_SMALLM_NONBITWISE_ROUTES: '1'
         SGLANG_ENABLE_QSA_MTP_LOOKUP_BATCHED: '1'
         SGLANG_ENABLE_QSA_MTP_CAPTURE_BATCHED: '1'
