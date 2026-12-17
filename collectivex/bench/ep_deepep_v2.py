@@ -535,7 +535,11 @@ class DeepEPV2Backend(LegacyBufferLL, EPBackend):
     def replay_outputs_rewritten(self, problem, handle) -> bool:
         if self.mode != "normal":
             return True
-        return self._globalized_id_fault(handle.recv_topk_idx, self.recv_tokens(handle)) is None
+        fault = self._globalized_id_fault(handle.recv_topk_idx, self.recv_tokens(handle))
+        if fault:
+            # The verdict reds the row with a near-zero output error; say why on the rank that saw it.
+            print(f"[{self.name}] rank {self.rank} graph replay: {fault}", file=sys.stderr, flush=True)
+        return fault is None
 
     def _globalized_id_view(self, payload, recv_topk_idx, recv_topk_weights, count):
         """Token-rank view of a receive the timed dispatch already globalized. Checked here in
