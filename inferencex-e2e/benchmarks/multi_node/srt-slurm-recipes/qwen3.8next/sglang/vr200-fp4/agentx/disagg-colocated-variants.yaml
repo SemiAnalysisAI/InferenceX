@@ -276,6 +276,10 @@ base:
         qsa-indexer-dtype: fp8_e4m3
 override_c416-2p2d-prefill-stack-full-fp8host:
   name: qwen3.8next-fp4-vr200-dynamo-sglang-agentx-c416-2p2d-prefill-stack-full-fp8host
+  benchmark:
+    env:
+      # hicache-size 280 GB per prefill worker, two prefill workers; decode has no host pool.
+      KV_OFFLOAD_DRAM_SIZE: '560GB'
   roles:
     prefill:
       gpus: 1
@@ -328,6 +332,10 @@ override_c416-2p2d-prefill-stack-full-fp8host:
         max-mamba-cache-size: 104
 override_c416-2p3d-prefill-stack-full-decode-riders-fp8host:
   name: qwen3.8next-fp4-vr200-dynamo-sglang-agentx-c416-2p3d-prefill-stack-full-decode-riders-fp8host
+  benchmark:
+    env:
+      # hicache-size 280 GB per prefill worker, two prefill workers; decode has no host pool.
+      KV_OFFLOAD_DRAM_SIZE: '560GB'
   roles:
     prefill:
       workers: 2
@@ -427,6 +435,10 @@ override_c416-2p3d-prefill-stack-full-decode-riders-fp8host:
         - 104
 override_c320-2p3d-stack-fp8host:
   name: qwen3.8next-fp4-vr200-dynamo-sglang-agentx-c320-2p3d-stack-fp8host
+  benchmark:
+    env:
+      # hicache-size 280 GB per prefill worker, two prefill workers; decode has no host pool.
+      KV_OFFLOAD_DRAM_SIZE: '560GB'
   roles:
     prefill:
       workers: 2
@@ -460,6 +472,10 @@ override_c320-2p3d-stack-fp8host:
         max-mamba-cache-size: 416
 override_c160-1p2d-stack-fp8host:
   name: qwen3.8next-fp4-vr200-dynamo-sglang-agentx-c160-1p2d-stack-fp8host
+  benchmark:
+    env:
+      # hicache-size 280 GB per prefill worker, one prefill worker; decode has no host pool.
+      KV_OFFLOAD_DRAM_SIZE: '280GB'
   roles:
     prefill:
       workers: 1

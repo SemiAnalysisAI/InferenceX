@@ -33,6 +33,8 @@ benchmark:
     AIPERF_HTTP_X_DYNAMO_SESSION_ID_FROM_CORRELATION_ID: 'true'
     AIPERF_USE_DYNAMO_CONV_AWARE_ROUTING: '0'
     AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
+    # hicache-size 289 GB on the one TP1 worker; the 50 GB host Mamba pool is part of it.
+    KV_OFFLOAD_DRAM_SIZE: '289GB'
 roles:
   agg:
     nodes: 1
