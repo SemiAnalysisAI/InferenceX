@@ -388,7 +388,7 @@ class UcclInflightBudgetTests(unittest.TestCase):
 
 class DeepepSourceSelectionTests(unittest.TestCase):
     def test_only_opted_in_pools_build_the_aws_fork(self) -> None:
-        for fork in ("1", ""):
+        for fork in ("1", "gda", ""):
             with self.subTest(fork=fork):
                 selected, efa = (line.split() for line in run_common(
                     f"export COLLX_RDMA_FABRIC=efa COLLX_DEEPEP_EFA_FORK='{fork}';"
@@ -398,7 +398,7 @@ class DeepepSourceSelectionTests(unittest.TestCase):
                     check=True,
                 ).stdout.splitlines()[-2:][::-1])
                 # Opted in, every pin is the fork's; otherwise none is.
-                self.assertEqual([a == b for a, b in zip(selected, efa)], [fork == "1"] * 3)
+                self.assertEqual([a == b for a, b in zip(selected, efa)], [bool(fork)] * 3)
 
 
 class DeepepSourceRecordTests(unittest.TestCase):
@@ -432,8 +432,8 @@ class EfaPluginProfileTests(unittest.TestCase):
     def test_only_deepep_v2_on_the_fork_requests_efa_gda(self) -> None:
         # nccl.ep needs strong GIN signals, which EFA GDA lacks, so it stays on the proxy.
         for bench, fork, gin_type in (
-                ("deepep-v2", "1", "5"), ("deepep-v2", "", "2"), ("nccl-ep", "1", "2"),
-                ("uccl-ep", "1", "2")):
+                ("deepep-v2", "gda", "5"), ("deepep-v2", "1", "2"), ("deepep-v2", "", "2"),
+                ("nccl-ep", "gda", "2"), ("uccl-ep", "gda", "2")):
             with self.subTest(bench=bench, fork=fork):
                 stdout = run_common(
                     "collx_apply_network_profile 2 nvlink-rdma; echo $NCCL_GIN_TYPE", check=True,
@@ -563,7 +563,7 @@ echo "$COLLX_OFI_NCCL_LIB_DIR"
         return run_common(self.SCRIPT, env={
             "PATH": os.environ["PATH"], "RUNTIME": str(RUNTIME), "COLLX_BACKEND_CACHE_ROOT": cache,
             "COLLX_RDMA_FABRIC": "efa", "COLLX_NODES": "2", "COLLX_BENCH": bench,
-            "COLLX_DEEPEP_EFA_FORK": "1", "FAKE_PLUGIN": plugin,
+            "COLLX_DEEPEP_EFA_FORK": "gda", "FAKE_PLUGIN": plugin,
         })
 
     def test_a_gda_request_never_shares_the_proxy_build_or_claims_gda(self) -> None:

@@ -209,3 +209,10 @@
   backends: [deepep-v2]
   description:
     - Move AWS's DeepEP fork to d0645496 and request EFA GDA (GPU-initiated RDMA) instead of the CPU proxy.
+- date: 2026-12-18
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/PRNUM
+  pools: [b300, h100-dgxc]
+  backends: [deepep-v2]
+  description:
+    - Build AWS's DeepEP fork on b300, not h100-dgxc; the previous entry opted in the wrong pool.
+    - Run the fork on the CPU proxy. EFA GDA fails on b300 until the NVIDIA driver is loaded with PeerMappingOverride=1.
