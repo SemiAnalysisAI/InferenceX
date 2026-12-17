@@ -40,7 +40,6 @@ fi
 declare -A TILERT_WHEEL_SHA256=(
     [0.1.8]=17ae557029a14c2676e20ae5d61c895fb5658a06f0bdd232fe7b21d478f1f838
     [0.2.1]=afefcca46370eb98fddbebd5b12d8fa538dda074a2c4afdb7cbd7c2e9dfd443c
-    [0.2.3.post1]=1f980616d2596b018e3c27ed1d0e2a9d627d7c65fcf0f12fdf2db9f5ba566b45
 )
 want_sha=${TILERT_WHEEL_SHA256[$ROUTER_VERSION]:-}
 if [[ -z "$want_sha" ]]; then
