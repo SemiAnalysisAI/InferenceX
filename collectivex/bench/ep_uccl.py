@@ -25,11 +25,11 @@ deepep-v2's legacy-Buffer path):
   low-latency -> low_latency_dispatch/low_latency_combine; per-expert padded recv, source-side
                  weighted-kernel-sum combine.
 
-FP8 dispatch quantizes inside the timed dispatch in normal mode (blockwise e4m3fn, e4m3fnuz on
-gfx942, row-major scales as vLLM sends them); in low-latency mode the caller sends BF16 and the
+FP8 dispatch quantizes inside the timed dispatch in normal mode with vLLM's own
+per_token_group_quant_fp8 (row-major scales); in low-latency mode the caller sends BF16 and the
 decode kernel quantizes to e4m3 internally (``use_fp8``). Combine is always BF16 — the oracle
-applies the identical per-token cast round-trip via semantic_payload/oracle_x in both modes, so the
-tight combine gate (COMBINE_REL_TOL = 8*2^-8) is preserved, not loosened.
+applies an independent model of each quantizer via semantic_payload/oracle_x, so the tight combine
+gate (COMBINE_REL_TOL = 8*2^-8) is preserved, not loosened.
 """
 from __future__ import annotations
 
@@ -61,10 +61,6 @@ if Config is not uccl_ep.Config:
     raise ImportError("deep_ep is not UCCL's deep_ep_wrapper: its Config is not uccl.ep.Config")
 
 
-# These live in UCCL's bench dir, not the installed package, so they are vendored VERBATIM so
-# the quantization the oracle models is byte-identical to what dispatch transports. Keep in
-# lockstep with upstream ep/bench/utils.py if the pinned UCCL commit moves.
-
 def _fp8_e4m3_dtype() -> "torch.dtype":
     """UCCL's arch-keyed FP8 E4M3 dtype: e4m3fnuz on gfx942 (MI300X/MI325X), e4m3fn elsewhere."""
     if hasattr(torch.version, "hip") and torch.version.hip is not None:
@@ -75,21 +71,8 @@ def _fp8_e4m3_dtype() -> "torch.dtype":
     return torch.float8_e4m3fn
 
 
-def per_token_cast_to_fp8(x: "torch.Tensor"):
-    """Blockwise (per-128-channel) FP8 quantization: returns (e4m3 [m, n], scales [m, n//128])."""
-    assert x.dim() == 2 and x.size(1) % 128 == 0
-    m, n = x.shape
-    fp8_dtype = _fp8_e4m3_dtype()
-    fp8_max = 240.0 if fp8_dtype == torch.float8_e4m3fnuz else 448.0
-    x_view = x.view(m, -1, 128)
-    x_amax = x_view.abs().float().amax(dim=2).view(m, -1).clamp(1e-4)
-    return (x_view * (fp8_max / x_amax.unsqueeze(2))).to(fp8_dtype).view(m, n), (
-        x_amax / fp8_max
-    ).view(m, -1)
-
-
 def per_token_cast_back(x_fp8: "torch.Tensor", x_scales: "torch.Tensor"):
-    """Blockwise FP8 -> BF16 dequant mirroring per_token_cast_to_fp8."""
+    """Blockwise FP8 -> BF16 dequant (values x scales), as UCCL's ep/bench/utils.py has it."""
     if x_scales.dtype == torch.int:
         x_scales = x_scales.view(dtype=torch.uint8).to(torch.int) << 23
         x_scales = x_scales.view(dtype=torch.float)
@@ -151,7 +134,9 @@ class UCCLEPBackend(LegacyBufferLL, EPBackend):
     #   normal      -> get_dispatch_layout/dispatch/combine; unweighted rank-sum combine.
     #   low-latency -> low_latency_dispatch/combine decode kernels; source-side weighted combine.
     # "-vllm-ht" marks normal rows on vLLM's deepep_ht launch configs with row-major FP8 scales.
-    kernel_generation = "uccl-legacy-buffer-vllm-ht"
+    # "-async-gids" marks them issuing both collectives with async_finish and joining the event,
+    # then running the deepep_ht receiver's ID globalization and per-expert count transfer.
+    kernel_generation = "uccl-legacy-buffer-vllm-ht-async-gids"
     SUPPORTED_MODES = ("normal", "low-latency")
     SUPPORTED_PRECISIONS = ("bf16", "fp8")
     # LL's only host state is the double-buffer toggle; captures hold whole pairs, so it returns
@@ -164,10 +149,11 @@ class UCCLEPBackend(LegacyBufferLL, EPBackend):
 
     @property
     def cuda_graph_supported(self) -> bool:
-        # Intranode only: scale-out LL runs through the CPU proxy, unvalidated under capture, whose
-        # adaptive sleeper only a host call that replay skips can wake. Inside one node the proxies
-        # never start, so every intranode LL cell replays, on every SKU and precision, as vLLM's
-        # captured decode step runs it.
+        # Intranode only: scale-out LL runs through the CPU proxy, which has not been validated
+        # under capture. The proxy's adaptive sleeper is off here (UCCL_RDMA_ADAPTIVE_SLEEP is
+        # scrubbed), so it is not the reason; replay is an open hardware experiment. Inside one node
+        # the proxies never start, so every intranode LL cell replays, on every SKU and precision,
+        # as vLLM's captured decode step runs it.
         if self.world_size > int(getattr(self.args, "scale_up_domain", self.world_size)):
             return False
         return super().cuda_graph_supported
@@ -178,17 +164,19 @@ class UCCLEPBackend(LegacyBufferLL, EPBackend):
         self._internode = world_size > int(args.scale_up_domain)
         self.library_version = _library_version()
         self._library_config = {}
-        if self._fp8:
+        if self._fp8 and self.mode == "low-latency":
+            # The kernel quantizes, so the oracle models its arithmetic. Its normalization maximum
+            # is 240 on every HIP build (ep_utils.cuh kFinfoAmaxE4M3), gfx950's plain e4m3
+            # included, and 448 on CUDA; only the dtype follows the arch.
             fnuz = _fp8_e4m3_dtype() == torch.float8_e4m3fnuz
-            quantize = per_token_cast_to_fp8
-            if self.mode == "low-latency":
-                # The kernel quantizes in-kernel, so the oracle models its arithmetic rather than
-                # the vendored helper's (which normal mode sends as the wire format).
-                quantize = functools.partial(
-                    kernel_cast_to_fp8,
-                    fp8_dtype=_fp8_e4m3_dtype(), fp8_max=240.0 if fnuz else 448.0,
-                )
-            self._enable_fp8("fp8-e4m3fnuz" if fnuz else "fp8-e4m3fn", quantize, per_token_cast_back)
+            hip = getattr(getattr(torch, "version", None), "hip", None)
+            self._enable_fp8("fp8-e4m3fnuz" if fnuz else "fp8-e4m3fn", functools.partial(
+                kernel_cast_to_fp8, fp8_dtype=_fp8_e4m3_dtype(), fp8_max=240.0 if hip else 448.0,
+            ), per_token_cast_back)
+        elif self._fp8:
+            # Under vLLM's deepep_ht, prepare() quantizes with per_token_group_quant_fp8(x, 128):
+            # vLLM's dtype and maximum for the platform (224 for e4m3fnuz), not UCCL's bench helper.
+            self._enable_vllm_fp8(per_token_cast_back)
         if self.mode == "low-latency":
             self._enable_ll("uccl-legacy-buffer-ll")
         # Normal dispatch polls its receive counters on the host before launching the transfer.
@@ -250,8 +238,7 @@ class UCCLEPBackend(LegacyBufferLL, EPBackend):
         num_rdma_bytes = self._ll_geometry(spec, Buffer, "UCCL-EP")
         # LL requires the QP-per-rank count to equal the number of local experts.
         num_qps_per_rank = self.num_local_experts
-        # vLLM also passes enable_shrink=False, which this pin's Buffer does not accept (UCCL #1043
-        # adds it); False is UCCL's behaviour either way.
+        # vLLM also passes enable_shrink=False, this Buffer's default (it rejects only True).
         self.buffer = Buffer(
             self.group,
             _VLLM_DEEPEP_BUFFER_BYTES,
@@ -276,7 +263,23 @@ class UCCLEPBackend(LegacyBufferLL, EPBackend):
         proxies = len(getattr(self.buffer, "proxies", ())) if self._internode else 0
         self._library_config = {"deep_ep": "uccl deep_ep_wrapper", **arguments,
                                 "finalize_copy": self.mode != "low-latency",
+                                **({} if self.mode == "low-latency" else {
+                                    "dispatch_async": True, "combine_async": True,
+                                    "globalize_recv_ids": "vllm-v0.32.0-torch-where"}),
                                 "is_intranode": not self._internode, "cpu_proxy_threads": proxies}
+        if self._internode:
+            # The proxies' FIFO byte budget (null: UCCL's unlimited default). A registry override
+            # (network.uccl_inflight_bytes) changes what the proxy sends at once, so it is labelled.
+            applied = int(os.environ.get("UCCL_IB_MAX_INFLIGHT_BYTES") or 0) or None
+            self._library_config["rdma_inflight_bytes"] = applied
+            override = os.environ.get("COLLX_UCCL_INFLIGHT_BYTES")
+            if override:
+                # The EFA profile exports no UCCL_IB_* budget, so the label would name nothing.
+                if applied != int(override):
+                    raise RuntimeError(
+                        f"registry uccl_inflight_bytes={override} was not applied to this rank "
+                        f"(UCCL_IB_MAX_INFLIGHT_BYTES={applied})")
+                self.kernel_generation = f"{self.kernel_generation}-inflight{applied}"
 
     def implementation_details(self) -> dict:
         # On top of the shared low-latency keys (ep_legacy_ll), which name the same values the same.
@@ -292,7 +295,7 @@ class UCCLEPBackend(LegacyBufferLL, EPBackend):
         # pass right before this collective. Its scales go out row-major, as vLLM's block quantize
         # emits them; UCCL reads them through their strides, so no layout copy joins the window.
         dispatch_x = self._quant(p.dispatch_x) if self._fp8 else p.dispatch_x
-        recv_x, recv_topk_idx, recv_topk_weights, _counts, handle, _event = self.buffer.dispatch(
+        recv_x, recv_topk_idx, recv_topk_weights, counts, handle, event = self.buffer.dispatch(
             x=dispatch_x,
             num_tokens_per_rank=num_tokens_per_rank,
             num_tokens_per_rdma_rank=num_tokens_per_rdma_rank,
@@ -301,9 +304,26 @@ class UCCLEPBackend(LegacyBufferLL, EPBackend):
             topk_idx=p.topk_idx,
             topk_weights=p.topk_weights,
             config=self.dispatch_config,
-            async_finish=False,
+            async_finish=True,
+            allocate_on_comm_stream=False,
         )
-        return self._normal_handle(recv_x, recv_topk_idx, recv_topk_weights, handle)
+        h = self._normal_handle(recv_x, recv_topk_idx, recv_topk_weights, handle)
+        # vLLM's receiver: join the comm stream, move the IDs back to global expert space (a -1
+        # becomes an expert another rank owns) and ship the per-expert counts to the device. The
+        # local IDs stay on the handle for the oracle; the expert kernels would read these two.
+        self._join(event)
+        offset = self.rank * self.experts_per_rank
+        h.global_topk_idx = torch.where(
+            recv_topk_idx == -1, self.args.experts - 1 if offset == 0 else 0, recv_topk_idx + offset)
+        h.expert_num_tokens = torch.tensor(
+            counts, device="cpu", dtype=torch.int32, pin_memory=True,
+        ).to(self.device, non_blocking=True)
+        return h
+
+    @staticmethod
+    def _join(event):
+        if event.event is not None:
+            event.current_stream_wait()
 
     def _normal_stage(self, p, h):
         if self._fp8:
@@ -313,12 +333,14 @@ class UCCLEPBackend(LegacyBufferLL, EPBackend):
 
     def _normal_combine(self, p, h):
         # Omit gate weights so combine sums token aggregates across ranks unweighted.
-        combined_x, _weights, _event = self.buffer.combine(
+        combined_x, _weights, event = self.buffer.combine(
             x=h.combine_input,
             handle=h.handle,
             config=self.combine_config,
-            async_finish=False,
+            async_finish=True,
+            allocate_on_comm_stream=False,
         )
+        self._join(event)
         return combined_x
 
     def _normal_inspect_dispatch(self, p, h):
