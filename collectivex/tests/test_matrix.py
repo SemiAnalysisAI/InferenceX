@@ -89,6 +89,20 @@ class MatrixTests(unittest.TestCase):
         self.assertEqual({case["precision"] for case in cases}, {"fp8"})
         self.assertEqual({case["mode"] for case in cases}, {"low-latency"})
 
+    def test_decode_takes_more_chain_trials_than_prefill(self):
+        # A chain settles on one level per trial, so decode takes enough trials for a median;
+        # prefill pairs are long and keep the smaller count. Every other knob is shared.
+        document = matrix(backend="all")
+        cases = [item["case"] for item in document["requested_cases"] if "timing" in item["case"]]
+        trials = {(case["phase"], case["timing"]["chain_trials_per_point"]) for case in cases}
+        self.assertEqual(trials, {("decode", 16), ("prefill", 4)})
+        self.assertIn(("nccl-ep", "low-latency", "prefill"),
+                      {(case["backend"], case["mode"], case["phase"]) for case in cases})
+        for case in cases:
+            self.assertTrue(all(type(value) is int for value in case["timing"].values()))
+            self.assertEqual(case["timing"]["chain_iters_per_trial"], 128)
+            self.assertEqual(case["timing"]["chain_drop"], 16)
+
     def test_every_shard_has_an_exact_positive_node_request(self):
         document = matrix(backend="all")
         # A cell's bf16 and fp8 attempts are distinct identities only while precision is in the id.
