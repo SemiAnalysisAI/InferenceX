@@ -11,13 +11,14 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import NamedTuple
 
+from infx.bot_identity import BOT_LOGIN, is_bot
+
 from . import github
 from .api import ReadError
 from .discovery import family_prefixes
 from .github import STATE_ERRORS
 from .models import (
     ASSET_REASONS,
-    BOT,
     DATASET_PROVENANCE_UNAVAILABLE,
     INFRA_REASONS,
     LIMIT_REASONS,
@@ -115,7 +116,7 @@ def recent_candidate_outcomes(repository: str, cooldown_hours: int) -> History:
         try:
             runs = [
                 run
-                for query in ("event=schedule", f"event=workflow_dispatch&actor={BOT}")
+                for query in ("event=schedule", f"event=workflow_dispatch&actor={BOT_LOGIN}")
                 for run in github.items(
                     repository,
                     f"actions/workflows/klaud-plan.yml/runs?{query}&created=>={since.date()}",
@@ -402,7 +403,7 @@ def maintainer_closed_families(repository: str, now: datetime) -> tuple[set[str]
             match = re.fullmatch(r"klaud/auto-(([0-9a-f]{16})-[0-9a-f]{16})", pull["head"]["ref"])
             if (
                 not match
-                or pull["user"]["login"] != BOT
+                or not is_bot(pull["user"])
                 or pull["merged_at"]
                 or utc(pull["closed_at"]) < cutoff
             ):
@@ -411,7 +412,7 @@ def maintainer_closed_families(repository: str, now: datetime) -> tuple[set[str]
                 requeued.add(match[1])
             elif match[2] not in held:
                 closer = github.read(repository, f"issues/{pull['number']}").get("closed_by") or {}
-                if closer.get("login") != BOT:
+                if not is_bot(closer):
                     held.add(match[2])
         if len(pulls) < 100 or utc(pulls[-1]["updated_at"]) < cutoff:
             return held, requeued

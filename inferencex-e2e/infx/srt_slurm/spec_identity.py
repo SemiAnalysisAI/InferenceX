@@ -121,10 +121,18 @@ def _sglang(
         adaptive = Fact(False, "explicit")
     else:
         adaptive = NOT_ADAPTIVE
+    window = args.get("speculative-draft-window-size")
+    sink = args.get("speculative-draft-sink-size")
+    if is_integer(window):
+        label: Any = f"{window}+sink{sink}" if is_integer(sink) else window
+        draft_window = Fact(label, "explicit")
+    else:
+        draft_window = DEFAULT
     return {
         "draft_sample": draft_sample,
         "adaptive": adaptive,
         "topology": topology,
+        "draft_window_size": draft_window,
     }
 
 
@@ -280,6 +288,57 @@ def audit(
         "golden": golden_length(model_prefix, spec, thinking, golden_dir, verify),
         "findings": [f.as_list() for f in compare(run, load_identities(golden_dir)[curve])],
     }
+
+
+BLOCKING_MISMATCH_FIELDS = ("draft_sample", "verify", "topology")
+COLLECT_RECOMMENDATION = (
+    "Collect a golden AL curve for these speculative decoding settings first via "
+    ".github/workflows/speedbench-al.yml "
+    "(see inferencex-e2e/infx/golden_al_distribution/README.md)."
+)
+
+
+def require_matching_curve(
+    model_prefix: str,
+    role: Mapping[str, Any],
+    framework: str,
+    thinking: str,
+    golden_dir: Path = GOLDEN_DIR,
+    *,
+    allow_adaptive: bool = False,
+) -> tuple[str, float]:
+    """Return ``(curve_name, golden_al)`` for a drafting role, or raise ValueError.
+
+    Fails before server startup when no golden curve/cell exists or when the role's
+    algorithmic speculative settings (``draft_sample``, ``verify``, ``topology``, or
+    ``adaptive`` unless ``allow_adaptive``) disagree with the selected curve.
+    """
+    run = run_collection(model_prefix, role, framework)
+    if run is None:
+        raise ValueError(f"no speculative decoding settings found for {model_prefix} ({framework})")
+    spec = spec_parameters(role, ENGINES[framework])
+    verify = run.verify.value
+    try:
+        name = curve_name(model_prefix, spec, golden_dir, verify)
+        golden = golden_length(model_prefix, spec, thinking, golden_dir, verify)
+    except (KeyError, TypeError, ValueError) as error:
+        raise ValueError(f"{error}. {COLLECT_RECOMMENDATION}") from error
+    findings = compare(run, load_identities(golden_dir)[name])
+    blocking = [
+        finding
+        for finding in findings
+        if (finding.kind == "mismatch" and finding.field in BLOCKING_MISMATCH_FIELDS)
+        or (not allow_adaptive and finding.kind == "adaptive")
+    ]
+    if blocking:
+        details = ", ".join(
+            f"{finding.field} is {finding.run} vs curve {finding.curve}" for finding in blocking
+        )
+        raise ValueError(
+            f"no matching golden AL curve for {model_prefix} ({framework}): "
+            f"selected {name}, but {details}. {COLLECT_RECOMMENDATION}"
+        )
+    return name, golden
 
 
 def spec_arguments(role: Mapping[str, Any]) -> dict[str, Any]:
