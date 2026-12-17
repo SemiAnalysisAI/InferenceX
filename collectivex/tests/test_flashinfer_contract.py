@@ -61,6 +61,7 @@ def fake_torch(allocations):
 
     torch.empty, torch.zeros = allocate("empty"), allocate("zeros")
     torch.compile = lambda fn, **_: fn
+    torch.accelerator = types.SimpleNamespace(empty_cache=lambda: SETUP_ORDER.append("empty_cache"))
     torch._dynamo = types.SimpleNamespace(config=types.SimpleNamespace(cache_size_limit=8))
     dist = types.ModuleType("torch.distributed")
     dist.group = types.SimpleNamespace(WORLD="ep-group")
@@ -71,6 +72,8 @@ def fake_torch(allocations):
 
 # Every fake MoeAlltoAll built, newest last.
 BUILT_A2A = []
+# The allocator release and workspace construction, in the order create_buffer ran them.
+SETUP_ORDER = []
 
 
 class _A2ABase:
@@ -81,6 +84,7 @@ class _A2ABase:
                             "num_experts": num_experts, "workspace_size_per_rank": workspace_size_per_rank}
         self.dispatches, self.combines = [], []
         BUILT_A2A.append(self)
+        SETUP_ORDER.append("workspace")
 
     def dispatch(self, token_selected_experts, input_payloads, runtime_max_tokens_per_rank,
                  invalid_token_expert_id=None, expert_id_payload_index=None):
@@ -163,6 +167,7 @@ class Harness:
         )
         self.backend = self.module.FlashInferEPBackend(args, 1, EP, 1, "cuda:1")
         BUILT_A2A.clear()
+        SETUP_ORDER.clear()
         self.backend.create_buffer(types.SimpleNamespace(max_tokens_per_rank=64))
         self.a2a = BUILT_A2A[-1]
 
@@ -179,6 +184,10 @@ class Harness:
 
 
 class Bf16Contract(unittest.TestCase):
+    def test_cached_allocator_blocks_are_released_before_the_workspace_is_reserved(self):
+        Harness(self, a2a_class=A2AWithOutput, version="0.7.0.post1")
+        self.assertEqual(SETUP_ORDER, ["empty_cache", "workspace"])
+
     def test_stage_hands_off_the_receive_and_combine_stages_it(self):
         rig = Harness(self, a2a_class=A2AWithOutput, version="0.7.0.post1")
         backend, a2a = rig.backend, rig.a2a
