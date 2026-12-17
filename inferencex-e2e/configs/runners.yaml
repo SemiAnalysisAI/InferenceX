@@ -215,6 +215,24 @@ labels:
     - gb200-nv_15
     - gb200-nv_16
     - gb200-nv_17
+  cluster:gb200-nv-new:
+    - gb200-nv-new_00
+    - gb200-nv-new_01
+    - gb200-nv-new_02
+    - gb200-nv-new_03
+    - gb200-nv-new_04
+    - gb200-nv-new_05
+    - gb200-nv-new_06
+    - gb200-nv-new_07
+    - gb200-nv-new_08
+    - gb200-nv-new_09
+    - gb200-nv-new_10
+    - gb200-nv-new_11
+    - gb200-nv-new_12
+    - gb200-nv-new_13
+    - gb200-nv-new_14
+    - gb200-nv-new_15
+    - gb200-nv-new_16
   cluster:b300-dsxe:
     - b300-dsxe_00
     - b300-dsxe_01
@@ -661,6 +679,60 @@ clusters:
           hf-hub-cache: /hf_hub_cache
         power-exporter-port: 9401
         cpu-power-exporter: {source: acpi}
+  gb200-nv-new:
+    gpus-per-node: 4
+    available-cpu-dram-mib: 860_160
+    arch: aarch64
+    models:
+      entries:
+        DeepSeek-V4.1-Flash: {root: scratch, dir: DeepSeek-V4.1-Flash}
+        GLM-5.2-FP8: {root: scratch, dir: GLM-5.2-FP8}
+        GLM-5.2-NVFP4: {root: scratch, dir: GLM-5.2-NVFP4}
+        GLM-5.3-Flash: {root: scratch, dir: GLM-5.3-Flash}
+        GLM-5.3-Flash-NVFP4: {root: scratch, dir: GLM-5.3-Flash-NVFP4}
+        Kimi-K3: {root: scratch, dir: Kimi-K3}
+        Kimi-K3.1-Pro: {root: scratch, dir: Kimi-K3.1-Pro}
+        MiniMax-M3.1-Flash: {root: scratch, dir: MiniMax-M3.1-Flash}
+        Muse-Spark-Open-816B-A42B-NVFP4: {root: scratch, dir: Muse-Spark-Open-816B-A42B-NVFP4}
+        Qwen3.8-Flash-Next-FP8: {root: scratch, dir: Qwen3.8-Flash-Next-FP8}
+        Qwen3.8-Flash-Next-NVFP4: {root: scratch, dir: Qwen3.8-Flash-Next-NVFP4}
+    scheduler: slurm
+    slurm:
+      partition: batch_1
+      account: benchmark
+      exclusive: false
+      gres: "gpu:{gpus}"
+      cpus-per-gpu: 36
+      volumes:
+        hf-hub-cache: {path: /data/home/sa-gha-runner/gharunners/hf-hub-cache}
+        aiperf-cache: {path: /data/home/sa-gha-runner/gharunners/ai-perf-cache}
+        scratch: {path: /scratch/models, visibility: node-local}
+        data-models: {path: /data/models}
+      squash:
+        dir: /data/home/sa-gha-runner/gharunners/squash
+        visibility: shared
+        import: compute
+        lock-timeout-s: 3600
+        single-node-import: true
+      srt-slurm:
+        extra:
+          default_gpu_exporter: *nvidia-exporter
+        network-interface: ""
+        fabric:
+          # mlx5_2 and mlx5_5 are the Ethernet ports.
+          rdma-devices: [mlx5_0, mlx5_1, mlx5_3, mlx5_4]
+          rdma-device-ports: [mlx5_0:1, mlx5_1:1, mlx5_3:1, mlx5_4:1]
+          rdma-gid-index: 0
+        job-tag: gb200
+        default-time-limit: "6:00:00"
+        single-node-models: staged
+        segment-directive: false
+        container-aliases: [dynamo-trtllm, dynamo-sglang]
+        nginx-aliases: [nginx-sqsh]
+        agentic-volume-mounts:
+          aiperf-cache: /aiperf_mmap_cache
+          hf-hub-cache: /hf_hub_cache
+        power-exporter-port: 9401
   gb300-nv:
     gpus-per-node: 4
     available-cpu-dram-mib: 920_000
