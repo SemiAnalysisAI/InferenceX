@@ -20,7 +20,7 @@ COLLX_DEEPEP_V2_COMMIT="01dc3aaac82068020353dce2c302e38153c0bfaa"
 # hybrid kernels that need only the weak GIN signals the aws-ofi-nccl proxy provides. Upstream
 # treats EFA as unsupported (deepseek-ai/DeepEP#369).
 COLLX_DEEPEP_V2_EFA_REPO="https://github.com/amazon-contributing/DeepEP"
-COLLX_DEEPEP_V2_EFA_COMMIT="a227152ac29513b1c702860745a1d1e0111ae0dc"
+COLLX_DEEPEP_V2_EFA_COMMIT="d064549689fadafbe2ddabec7e17c406deaa459b"
 # ElasticBuffer needs NCCL >= 2.30.4. "image" uses the image's own (vLLM v0.32.0 carries 2.30.7),
 # as vLLM's installer does. The fork sets GIN signal requirements (ginStrongSignalsRequired,
 # ginVaSignalsRequired) that NCCL first declares in 2.32, so it installs that wheel into its venv.
