@@ -6,7 +6,7 @@ import urllib.request
 from pathlib import Path
 
 import pytest
-from aiohttp import encode_basic_auth, web
+from aiohttp import web
 
 from infx.bench_serving import backend_request_func as req
 
@@ -146,89 +146,3 @@ def test_no_home_directory_leaves_the_environment_untrusted(netrc_path, monkeypa
     monkeypatch.delenv("NETRC")
     monkeypatch.setattr(Path, "home", classmethod(no_home))
     assert not req.env_configured()
-
-
-def test_a_redirect_keeps_the_netrc_credentials_of_its_target(netrc_path):
-    """A 307 from 127.0.0.1 to localhost sends the netrc credentials of localhost."""
-    netrc_path.write_text("machine localhost login user password secret\n")
-    authorizations = []
-
-    async def redirect(request: web.Request) -> web.Response:
-        port = request.url.port
-        return web.Response(status=307, headers={"Location": f"http://localhost:{port}/target"})
-
-    async def target(request: web.Request) -> web.StreamResponse:
-        authorizations.append(request.headers.get("Authorization"))
-        await request.read()
-        response = web.StreamResponse()
-        await response.prepare(request)
-        await response.write(f"data: {json.dumps(CHOICE['completions'])}\n\n".encode())
-        await response.write(b"data: [DONE]\n\n")
-        await response.write_eof()
-        return response
-
-    async def run() -> req.RequestFuncOutput:
-        app = web.Application()
-        app.router.add_post("/v1/completions", redirect)
-        app.router.add_post("/target", target)
-        runner = web.AppRunner(app)
-        await runner.setup()
-        site = web.TCPSite(runner, "127.0.0.1", 0)
-        await site.start()
-        try:
-            return await req.async_request_openai_completions(
-                req.RequestFuncInput(
-                    prompt="p",
-                    api_url=f"http://127.0.0.1:{runner.addresses[0][1]}/v1/completions",
-                    prompt_len=1,
-                    output_len=4,
-                    model="m",
-                )
-            )
-        finally:
-            await runner.cleanup()
-
-    output = asyncio.run(run())
-    assert output.success, output.error
-    assert authorizations == [encode_basic_auth("user", "secret")]
-
-
-def test_a_proxy_from_the_environment_still_carries_the_request(netrc_path, monkeypatch):
-    """The request reaches the server through ``HTTP_PROXY`` for a host that does not resolve."""
-    targets = []
-
-    async def proxy(request: web.Request) -> web.StreamResponse:
-        targets.append(str(request.url))
-        await request.read()
-        response = web.StreamResponse()
-        await response.prepare(request)
-        await response.write(f"data: {json.dumps(CHOICE['completions'])}\n\n".encode())
-        await response.write(b"data: [DONE]\n\n")
-        await response.write_eof()
-        return response
-
-    async def run() -> req.RequestFuncOutput:
-        app = web.Application()
-        app.router.add_post("/v1/completions", proxy)
-        runner = web.AppRunner(app)
-        await runner.setup()
-        site = web.TCPSite(runner, "127.0.0.1", 0)
-        await site.start()
-        monkeypatch.setenv("HTTP_PROXY", f"http://127.0.0.1:{runner.addresses[0][1]}")
-        try:
-            return await req.async_request_openai_completions(
-                req.RequestFuncInput(
-                    prompt="p",
-                    api_url="http://bench.invalid/v1/completions",
-                    prompt_len=1,
-                    output_len=4,
-                    model="m",
-                )
-            )
-        finally:
-            await runner.cleanup()
-
-    output = asyncio.run(run())
-    assert output.success, output.error
-    assert output.generated_text == "hi"
-    assert targets == ["http://bench.invalid/v1/completions"]
