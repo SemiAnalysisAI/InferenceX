@@ -86,9 +86,10 @@ COLLX_FLASHINFER_JIT_CACHE_SPEC="flashinfer-jit-cache==0.7.1+cu130"
 # aws-ofi-nccl that prepare_backend.sh builds for multi-node EFA shards whose host plugin predates
 # 1.21 (h100's 1.20). That proxy thread applies every GIN signal with an inline gdrcopy
 # read-modify-write of device memory; 1.21 hands signals to a worker and drops the read (1.3-4.5x on
-# b300 EP16).
-COLLX_OFI_NCCL_VERSION="1.21.1"
-COLLX_OFI_NCCL_SHA256="2533d1ec179a86dcf0470fc39800b06cd9169cd854c0c913cc4782a42f36cff4"
+# b300 EP16). 1.22 adds the EFA GDA device layout (backend version 2) that NCCL 2.32 requests;
+# 1.21 refuses it.
+COLLX_OFI_NCCL_VERSION="1.23.1"
+COLLX_OFI_NCCL_SHA256="0e9e95d5ffbc4e0e23e3eb1fdfcde1921d270e7659b14c2612f33dfe89480cdd"
 # aws-ofi-nccl's configure requires hwloc headers, which runtime images (vLLM's) do not carry. A
 # static, position-independent build of this release goes into the plugin's cache, so the plugin
 # has no runtime hwloc dependency. 2.10.0 is the h100-dgxc hosts' distro version.

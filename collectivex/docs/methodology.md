@@ -496,7 +496,7 @@ thread policy: `OMP_NUM_THREADS=1` and one torch intra-op thread. Ranks are not 
   from the registry's `network` block.
 - **EFA pools** (b300, h100-dgxc) bind the host's EFA and aws-ofi-nccl user space into the container,
   select the plugin (`NCCL_NET_PLUGIN=ofi`, `FI_PROVIDER=efa`) and run NCCL GIN on its CPU proxy
-  (`NCCL_GIN_TYPE=2`, GDRCopy 2.5+). Shards build aws-ofi-nccl 1.21.1 where the host plugin is older
+  (`NCCL_GIN_TYPE=2`, GDRCopy 2.5+). Shards build aws-ofi-nccl 1.23.1 where the host plugin is older
   or cannot load in the image. Only DeepEP V2 on the AWS fork requests the GPU-initiated backend
   (`NCCL_GIN_TYPE=5`, EFA GDA); nccl-ep and UCCL-EP need strong signals and stay on the proxy.
   Preparation cannot establish GDA; see [EFA GDA log signatures](#efa-gda-log-signatures).
