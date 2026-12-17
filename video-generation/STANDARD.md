@@ -81,7 +81,7 @@ These do not gate a single result. They are what v0.1 delivers as a project.
 
 | Deliverable | What it requires | Why |
 | --- | --- | --- |
-| VLM judge calibration | A VLM judge is calibrated offline against human-rated clips; v0.1 requires only the calibration report. The judge never blocks publication, and the dashboard does not change in v0.1. | The technical checks cannot tell whether a clip shows its prompt. |
+| Automated visual checks | Test a vision-language model on mismatched prompts, known edits and ordinary re-encodes. Report coverage, misses and false warnings without manual scoring. After publication, the model could answer visual questions about each approved, measured clip and cite supporting frame timestamps. | Sampled frames can show prompt details but cannot verify sound or events between samples. |
 | Engine coverage | SGLang, vLLM-Omni and Sol-Engine all run under these rules. | Every engine in scope is measured the same way. |
 | Workload size | Each workload states its size per clip: latent tokens, DiT forward passes (denoising steps × guidance branches) and estimated DiT FLOPs. The size describes the workload and never ranks results; results from different workloads are never merged into one curve. | Video seconds do not measure work: H3 and Wan2.2 clips are both about 5 s long, yet Wan2.2 at 1280x720 needs about 3× H3's estimated DiT compute per clip. |
 
@@ -135,6 +135,6 @@ part of the rule) or Not checked.
 
 | Deliverable | Status | Today |
 | --- | --- | --- |
-| VLM judge calibration | Not started | No judge and no calibration report exist in this repository. |
+| Automated visual checks | Proposed | [Video Quality](../.github/workflows/video-quality.yml) on `main` has no visual judge. Optional dashboard answers would have no pass threshold and leave reference PSNR, `quality_status`, qualification, publication, latency and rankings unchanged. |
 | Engine coverage | Partial | SGLang and vLLM-Omni run. Sol-Engine is not supported: the binder accepts only `sglang` and `vllm-omni`, and only SGLang has an attestation. |
 | Workload size | Partial | Launch computes it from spec constants (`stage_video_identity` in [`collect.py`](../inferencex-e2e/infx/launch/drivers/srt/collect.py) calls `workload_size` in [`video_spec.py`](specs/video_spec.py)) and fails when the spec declares none; the bundle manifest carries it. The constants are declared by hand, sit outside the plan hash and are not checked at publication. The App does not show it. |
