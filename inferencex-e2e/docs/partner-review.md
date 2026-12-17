@@ -1,14 +1,14 @@
 # Check your first AgentX submission
 
-InferenceX compares how fast computers answer requests to an AI model. A model is a program with learned numbers called **weights**. Using those weights to generate an answer is **inference**. AgentX sends recorded coding tasks to a running model and measures its responses.
+Run the practice exercise to check two points, find a checkpoint mismatch and compare a release build.
 
-Start with the practice run. It uses invented data and needs no model, GPU (graphics processing unit) or paid service. You will make a graph, find a wrong model version and check a release. The checker reads local files. It does not start a model or send anything to InferenceX.
+You need no GPU or model. The checker reads local files and sends nothing to InferenceX.
 
 ## Practice on your computer
 
 ### 1. Get the checker
 
-Use Terminal on macOS or a Bash terminal on Linux. You need [Git](https://git-scm.com/downloads) to copy the project and [uv](https://docs.astral.sh/uv/getting-started/installation/) to run Python. Install them first if either version command fails. Use the same terminal for all steps.
+Open a Bash terminal on Linux or macOS. Use the same terminal for all steps. If either command fails, install [Git](https://git-scm.com/downloads) or [uv](https://docs.astral.sh/uv/getting-started/installation/).
 
 ```bash
 git --version
@@ -17,7 +17,7 @@ uv --version
 
 **Check:** Each line prints a version number. You need internet access for the first download.
 
-If you already have this version of InferenceX, open its `inferencex-e2e` folder. Otherwise, run these commands in a new working folder. They download the version under review in [PR #5708](https://github.com/SemiAnalysisAI/InferenceX/pull/5708). A PR, or pull request, is a proposed change to a project.
+If you already have this version of InferenceX, open its `inferencex-e2e` folder. Otherwise, run these commands in a new working folder. They download the version under review in [PR #5708](https://github.com/SemiAnalysisAI/InferenceX/pull/5708).
 
 ```bash
 git clone --depth 1 https://github.com/SemiAnalysisAI/InferenceX.git agentx-review
@@ -28,18 +28,18 @@ cd inferencex-e2e
 uv run --locked python -m infx.partner --help
 ```
 
-**Check:** Look for `--policy`, `--output` and `directory`. The first run can download Python and packages. A detached checkout is expected. It means you are reading a specific version without editing a branch.
+**Check:** Look for `--policy`, `--output` and `directory`. The first run can download Python and packages. A detached checkout is expected.
 
 ### 2. Make two practice measurements
 
-A **request** is one task sent to the model. **Concurrency** is the number of requests the client tries to keep active at once. One measurement at a given setting is a **point**. A **sweep** repeats the test at several settings. This example simulates one request at a time (`c1`) and two at a time (`c2`).
+Generate two fictional points at concurrency 1 (`c1`) and 2 (`c2`).
 
 ```bash
 uv run --locked python docs/partner_example.py
 head -n 6 practice/submission/c1/server.log
 ```
 
-**Check:** You should see this message and these first six log lines. A log is a record of events during a run.
+**Check:** You should see this message and these first six log lines.
 
 ```text
 Created practice/submission with 2 fictional points. Do not submit these files.
@@ -53,7 +53,7 @@ INFX_EVIDENCE router_dtype=fp32
 
 ### 3. Check the files
 
-The **policy** contains what the reviewer expects. The **submission** contains what the operator measured. The checker compares them and puts its findings in a new folder. `--locked` uses the project’s recorded package versions.
+Compare the practice submission with the supplied policy. Use a new output folder for each check.
 
 ```bash
 uv run --locked python -m infx.partner practice/submission --policy practice/policy.json --output practice/review
@@ -61,14 +61,14 @@ echo "Exit code: $?"
 ls practice/review
 ```
 
-**Check:** Expect `Exit code: 0` and two files, `curve.svg` and `report.json`. The checker normally prints nothing on success. Open `curve.svg` in a browser. Open `report.json` in a text editor. JSON stores labeled values as text. SVG is a picture format.
+**Check:** Expect `Exit code: 0` and two files, `curve.svg` and `report.json`. The checker normally prints nothing on success. Open `curve.svg` in a browser. Open `report.json` in a text editor.
 
 ### 4. Read the graph
 
-A **token** is a piece of text. **Throughput** counts input and output tokens processed per second per GPU. The vertical axis shows throughput. The number next to each dot identifies its concurrency.
+Check both graphs for points labeled 1 and 2. Both use throughput in tokens/s/GPU on the vertical axis.
 
-- **Left graph:** Interactivity measures the rate at which one user receives output tokens. Higher is faster. The checker uses the reciprocal of the 90th percentile time between tokens. The 90th percentile (P90) is the value at or below which about 90% of observations fall.
-- **Right graph:** End-to-end latency (E2EL) is the time in seconds from a request to the completed answer. Lower is faster. It includes the initial wait, called time to first token (TTFT).
+- **Left:** Compare P90 interactivity. Higher is better.
+- **Right:** Compare P90 E2E latency. Lower is better.
 
 ```bash
 uv run --locked python -c 'import json; print([(p["conc"], p["tput_per_gpu"], p["p90_e2el"]) for p in json.load(open("practice/review/report.json"))["curve"]])'
@@ -92,7 +92,7 @@ uv run --locked python -c 'import json; print([r["evidence"] for r in json.load(
 
 ### 6. Check the published build
 
-A **build** is the exact software that ran. On release day, the reviewer compares the published build with the one used in the test. The example supplies a matching fictional build.
+Compare the practice run with its matching release file.
 
 ```bash
 uv run --locked python -m infx.partner practice/submission --policy practice/policy.json --released-build practice/release.json --output practice/day-0
@@ -126,18 +126,18 @@ uv run --locked python -m json.tool "$WORK/policy.json"
 | Field | Where to get the value |
 |---|---|
 | `source`, `model`, `hardware` | The reviewer supplies a fixed version of the [model rules](MODELS.md) or an approved private policy, the model name and the GPU type. Use one GPU type and build per submission. |
-| `points` | One entry per concurrency. `gpus` is the number of GPUs serving that point. A **recipe** is the final set of instructions used to start the server. `recipe_digest` identifies its exact bytes, including spaces and newlines. |
-| `build.image_digest` | A container image packages the software. A **digest** is its content fingerprint. Use the platform-specific `sha256:` value from the deployed image. A tag such as `latest` can move. |
-| `build.engine_commit` | The engine runs the model. Use its full 40-character source revision, also called a Git commit. Use the engine’s build record, not the InferenceX repository version. |
+| `points` | List each concurrency and GPU count (`gpus`). Set `recipe_digest` to the SHA-256 of the exact rendered recipe, including spaces and newlines. |
+| `build.image_digest` | Use the platform-specific `sha256:` value from the deployed image. Do not use a tag such as `latest`. |
+| `build.engine_commit` | Use the full 40-character commit from the engine build, not the InferenceX checkout. |
 | `build.files` | For each changed file or file supplied from the host, map its path inside the container to its SHA-256 fingerprint. Use `{}` only if there are none. |
-| `weights` | A **checkpoint** is a saved set of weights. Use `organization/model@revision` with a fixed hexadecimal revision, preferably the full commit. Alternatively, use the SHA-256 fingerprint of the loaded safetensors file, a file that stores weights. |
-| `precision` | Precision identifies the number format used in a calculation. For example, FP32 uses 32 bits. The reviewer lists the required settings. `router_dtype` names the number format of the component that selects model experts. Include applicable key/value (KV) cache settings. This cache stores earlier calculations for reuse. |
-| `harness`, `error_limit` | The harness is the test client. Pin its version. The maximum error fraction is a decimal, so `0.1` means 10%. The [version table](../infx/partner/harness.py) flags changes that need review. |
-| `speculative` | Set this to `true` only if the engine proposes draft tokens and then verifies them. This technique is called speculative decoding. |
+| `weights` | Use `organization/model@revision` with a fixed hexadecimal revision, preferably the full commit. Alternatively, use the SHA-256 of the loaded safetensors file. |
+| `precision` | List each required setting. Include `router_dtype`, draft precision and KV cache settings where applicable. |
+| `harness`, `error_limit` | Pin the harness version. Enter the error limit as a fraction (`0.1` for 10%). Check the [version table](../infx/partner/harness.py) for mismatches. |
+| `speculative` | Set to `true` for speculative decoding and `false` otherwise. |
 
 ### 2. Collect one point before the full sweep
 
-Ask the operator to start the model with the approved recipe. Use [the standalone AgentX instructions](agentx-standalone.md#run) for the client. The operator must enable server measurements and preserve the complete startup log. Use the approved dataset, duration and warmup settings. Warmup requests prepare the system before measurement.
+Ask the operator to start the model with the approved recipe. Use [the standalone AgentX instructions](agentx-standalone.md#run) for the client. The operator must enable server measurements and preserve the complete startup log. Use the approved dataset, duration and warmup settings.
 
 For each concurrency, restart the server and use a new output folder. Keep each attempt separate. Ask for the following files in `$WORK`. This example has two points and uses speculative decoding. A run without speculation omits the four files marked with an asterisk.
 
@@ -172,9 +172,9 @@ agentx-private/
         server_metrics_export.json
 ```
 
-- **Correctness:** `eval.json` contains results from the test of answer quality. For speculation, acceptance length (AL) measures how many tokens a verification step accepts under the model’s counting rule. Run a separate test with artificial acceptance disabled. Save the command, output and server counters before and after. The checker tests for these files. The reviewer checks the numbers.
-- **Server:** `recipe.yaml` is the exact configuration used. YAML stores settings as text. `runtime.json` records the actual build and harness. `server.log` records the effective settings. Keep the original worker logs too.
-- **Client:** `benchmark_command.txt` contains the test command without secrets. `aiperf.log` records what the measurement tool did. `profile_export.jsonl` has one JSON record per line. `profile_export_aiperf.json` contains totals. The server measurements can use `server_metrics_export.csv` instead of JSON. CSV stores rows of comma-separated values.
+- **Correctness:** Save the evaluation results in `eval.json`. For speculative decoding, run a separate AL test with simulation disabled. Save the command, output and server counters before and after. The reviewer must check the values.
+- **Server:** Save the rendered `recipe.yaml`, observed build and harness in `runtime.json`, and startup settings in `server.log`. Keep the original worker logs too.
+- **Client:** Save the command without secrets in `benchmark_command.txt`. Keep `aiperf.log` and both profile exports. For server metrics, use `server_metrics_export.json` or `server_metrics_export.csv`.
 
 ```bash
 find "$WORK/submission" -type f | sort
@@ -195,7 +195,7 @@ cat practice/submission/c1/server.log
 
 **Check:** Each required value occupies its own line. The checker accepts `INFX_EVIDENCE key=value`, `key=value` and `key: value`. It also expects a line for each precision field. A timestamp or other prefix prevents a match. Do not remove it from the original log. Get the operator’s help.
 
-SHA-256 computes a fingerprint from a file’s contents. To check the recipe and the list of changed files for the first point, run:
+To check the recipe and the list of changed files for the first point, run:
 
 ```bash
 uv run --locked python - "$WORK/submission/c1" <<'PY'
@@ -255,6 +255,6 @@ echo "Exit code: $?"
 
 **Can I use an old run?** Only if it contains the required evidence. If it does not, the reviewer must decide whether additional records or a rerun are necessary.
 
-**Can I use a public fork?** A fork is your own copy on GitHub. You can use a public fork for public code. Keep private submissions outside the checkout. The checker does not require a fork or GitHub Actions.
+**Can I use a public fork?** You can use a public fork for public code. Keep private submissions outside the checkout. The checker does not require a fork or GitHub Actions.
 
 **Does a pass prove the claimed precision?** No. Matching logs show agreement between supplied records. The reviewer must inspect the engine source and [draft precision rules](../../CONTRIBUTING.md#draft-model-precision). A separate review determines whether results can appear on the dashboard.
