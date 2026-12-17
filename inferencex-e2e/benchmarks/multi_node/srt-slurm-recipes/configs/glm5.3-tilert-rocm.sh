@@ -16,6 +16,17 @@ if [[ "$TILERT_ROLE" == prefill ]]; then
 fi
 python3 -m pip install "${install_args[@]}" "tilert==$ROUTER_VERSION"
 
+if [[ "$TILERT_ROLE" == decode ]]; then
+    python3 -m pip install --quiet --no-cache-dir prometheus_client
+    python3 - <<'PY'
+import importlib.util, pathlib, urllib.request
+url = "https://raw.githubusercontent.com/SemiAnalysisAI/TileRT/233eb0851e4a05d04c6fbb103610c22359159125/tilert/pd_vllm/decode_server.py"
+dst = pathlib.Path(importlib.util.find_spec("tilert").submodule_search_locations[0]) / "pd_vllm" / "decode_server.py"
+dst.write_bytes(urllib.request.urlopen(url, timeout=60).read())
+print(f"overlaid {dst} from {url}")
+PY
+fi
+
 if ! python3 -c 'import mooncake.engine' >/dev/null 2>&1; then
     python3 -m pip install --quiet --no-cache-dir 'mooncake-transfer-engine-rocm>=0.3.13'
 fi
