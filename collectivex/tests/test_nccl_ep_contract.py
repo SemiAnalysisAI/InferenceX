@@ -142,18 +142,15 @@ class LowLatencyZeroCopies(unittest.TestCase):
                         capacity=8192 if phase == "prefill" else 512,
                     )
                     _dispatch(backend)
-                    expected = True
-                    self.assertEqual(details["zero_copy"], expected)
+                    self.assertEqual(details["zero_copy"], True)
                     self.assertEqual(module.recorded["group"][0]["zero_copy"],
-                                     module.ZeroCopyMode.ON if expected else module.ZeroCopyMode.OFF)
-                    self.assertEqual(backend._comm.register_window.call_count, 2 if expected else 0)
-                    self.assertIs(handle.outputs.tokens.window,
-                                  backend._recv_window if expected else None)
-                    self.assertIs(handle.outputs.scales.window,
-                                  backend._recv_scales_window if expected else None)
+                                     module.ZeroCopyMode.ON)
+                    self.assertEqual(backend._comm.register_window.call_count, 2)
+                    self.assertIs(handle.outputs.tokens.window, backend._recv_window)
+                    self.assertIs(handle.outputs.scales.window, backend._recv_scales_window)
                     self.assertIs(backend._combine_x_t.buffer, backend._combine_scratch)
                     self.assertIsNone(backend._combine_x_t.window)
-                    self.assertEqual("-zc" in backend.kernel_generation, expected)
+                    self.assertIn("-zc", backend.kernel_generation)
 
     def test_group_is_sized_and_configured_like_trtllm(self):
         # TensorRT-LLM: GroupConfig(LOW_LATENCY, num_experts, max_tokens_per_rank,

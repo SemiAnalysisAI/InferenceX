@@ -755,8 +755,6 @@ clusters:
       partitions: [batch_1, batch_3]
       account: benchmark
       exclusive: false
-      # 2026-12: r01-c017 read null bytes from container files during the c448 run of SemiAnalysisAI/InferenceX run 47018623431.
-      exclude: [im-gb300-r01-c017, im-gb300-r03-c013]
       volumes:
         hf-hub-cache: {path: /data/home/sa-shared/gharunners/hf-hub-cache}
         aiperf-cache: {path: /data/home/sa-shared/gharunners/ai-perf-cache}
@@ -897,8 +895,6 @@ clusters:
       exclusive: true
       gres: "gpu:{gpus}"
       cpus-per-task: 128
-      # Pyxis cannot create /run/enroot on g14 (Slurm job 57124).
-      exclude: [mia1-p01-g14]
       srun-args: [--container-remap-root, --container-writable]
       volumes:
         hf-hub-cache: {path: /var/lib/hf-hub-cache, visibility: node-local}
@@ -921,8 +917,6 @@ clusters:
         single-node-time-limit: 500
         gpus-per-node-directive: true
         segment-directive: false
-        # 7 of g09's 8 RDMA rails run LINK pause instead of PFC.
-        multi-node-exclude: [mia1-p01-g09]
         outputs: /it-share/gharunners2/srt-slurm/outputs
         cpu-power-exporter: {source: rapl}
         host-setup:
