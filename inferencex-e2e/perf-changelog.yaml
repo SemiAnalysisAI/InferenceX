@@ -14726,3 +14726,10 @@
   description:
     - "Add a Muse Spark Open FP4 SGLang AgentX baseline on eight RTX PRO 6000 GPUs."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5640
+
+- config-keys:
+    - dsv41flash-fp4-mi300x-vllm-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the vLLM ROCm image from nightly-rocm101-f07ca063 to nightly-rocm101-44d15cc4."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5710
