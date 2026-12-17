@@ -467,6 +467,42 @@ class EfaPluginProfileTests(unittest.TestCase):
                              "/usr/local/cuda/lib64")
 
 
+class EfaPluginPreparationTests(unittest.TestCase):
+    """What backend preparation builds and says for a proxy-GIN and an EFA-GDA request."""
+
+    SCRIPT = """
+source "$RUNTIME/prepare_backend.sh" || exit 1
+with_cache_lock() { "$3" "$2" || "$4" "$2"; }
+ofi_nccl_install() {
+  mkdir -p "$1/lib" && printf '%s' "$FAKE_PLUGIN" > "$1/lib/libnccl-net-ofi.so" && : > "$1/.ready"
+}
+ofi_nccl_prepare || exit 1
+echo "$COLLX_OFI_NCCL_LIB_DIR"
+"""
+
+    def _prepare(self, cache: str, bench: str, plugin: str) -> subprocess.CompletedProcess:
+        return run_common(self.SCRIPT, env={
+            "PATH": os.environ["PATH"], "RUNTIME": str(RUNTIME), "COLLX_BACKEND_CACHE_ROOT": cache,
+            "COLLX_RDMA_FABRIC": "efa", "COLLX_NODES": "2", "COLLX_BENCH": bench,
+            "COLLX_DEEPEP_EFA_FORK": "1", "FAKE_PLUGIN": plugin,
+        })
+
+    def test_a_gda_request_never_shares_the_proxy_build_or_claims_gda(self) -> None:
+        with tempfile.TemporaryDirectory() as cache:
+            proxy = self._prepare(cache, "nccl-ep", "ncclNetPlugin_v11")
+            gda = self._prepare(cache, "deepep-v2", "ncclNetPlugin_v11 ncclGinPlugin_v14")
+        self.assertEqual((proxy.returncode, gda.returncode), (0, 0), proxy.stderr + gda.stderr)
+        self.assertNotEqual(proxy.stdout.strip(), gda.stdout.strip())
+        self.assertIn("proxy GIN", proxy.stderr)
+        self.assertIn("not established here", gda.stderr)
+
+    def test_a_gda_request_fails_on_a_build_with_no_gin_backend(self) -> None:
+        with tempfile.TemporaryDirectory() as cache:
+            result = self._prepare(cache, "deepep-v2", "ncclNetPlugin_v11")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("NCCL_GIN_TYPE=5 cannot initialize", result.stderr)
+
+
 class PlacementTests(unittest.TestCase):
     @staticmethod
     def _transport(nodes: str, scale_up: str) -> str:
