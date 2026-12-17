@@ -78,6 +78,8 @@ override_tp8_c1:
         mem-fraction-static: 0.88
         stream-interval: 40
         swa-full-tokens-ratio: 0.3
+        # FlashInfer 0.7.7 re-profiles this op on every layer here; use its heuristic tactic.
+        flashinfer-autotune-skip-ops: flashinfer::trtllm_fp4_block_scale_moe
       env:
         PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
         SGLANG_OPT_UNIFIED_CACHE_FREE_OUT_OF_WINDOW_SLOTS: '1'
