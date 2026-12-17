@@ -77,10 +77,13 @@ class _LegacyBuffer:
     """The legacy low-latency Buffer surface: constructor kwargs, and each collective's kwargs plus
     how often its receive hook ran."""
 
-    def __init__(self, group, num_rdma_bytes=0, low_latency_mode=False, num_qps_per_rank=24,
-                 allow_nvlink_for_low_latency_mode=True, allow_mnnvl=False, explicitly_destroy=False):
+    hints = []
+
+    def __init__(self, group, num_nvl_bytes=0, num_rdma_bytes=0, low_latency_mode=False,
+                 num_qps_per_rank=24, allow_nvlink_for_low_latency_mode=True, allow_mnnvl=False,
+                 explicitly_destroy=False):
         self.init = dict(
-            num_rdma_bytes=num_rdma_bytes, low_latency_mode=low_latency_mode,
+            num_nvl_bytes=num_nvl_bytes, num_rdma_bytes=num_rdma_bytes, low_latency_mode=low_latency_mode,
             num_qps_per_rank=num_qps_per_rank, allow_mnnvl=allow_mnnvl,
             allow_nvlink_for_low_latency_mode=allow_nvlink_for_low_latency_mode,
         )
@@ -88,6 +91,7 @@ class _LegacyBuffer:
 
     @staticmethod
     def get_low_latency_rdma_size_hint(*args):
+        _LegacyBuffer.hints.append(args)
         return 4096
 
     def _hook(self, name):
@@ -151,6 +155,10 @@ class _Output:
     """The MoE layer's output: records what combine copied into it."""
 
     log = None
+    shape = (4, 4096)
+
+    def __getitem__(self, index):
+        return ("columns", index)
 
     def copy_(self, value, non_blocking=False):
         self.value, self.non_blocking = value, non_blocking
@@ -271,7 +279,7 @@ class ElasticBufferContract(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "triton"):
             _built(module)
         low_latency = _built(module, mode="low-latency", max_tokens=256)
-        self.assertEqual(low_latency.kernel_generation, "legacy-buffer-ll-hook")
+        self.assertEqual(low_latency.kernel_generation, "legacy-buffer-ll-w4096-hook")
         # The real helper turns a missing triton into that error instead of skipping the kernel.
         with mock.patch.dict(sys.modules, {"triton": None}):
             with self.assertRaisesRegex(RuntimeError, "triton is not importable"):
@@ -330,10 +338,10 @@ class ElasticBufferContract(unittest.TestCase):
         with mock.patch.dict(os.environ, {"COLLX_DEEPEP_SOURCE": source}):
             backend = module.DeepEPV2Backend(_args(), 0, 8, 0, "cpu")
         with mock.patch.object(module.metadata, "version", return_value="2.1.0+local"):
-            self.assertEqual(backend.library_version, f"2.1.0+local@{'a' * 40}+ll-h3584-top16")
+            self.assertEqual(backend.library_version, f"2.1.0+local@{'a' * 40}+ll-top16")
         with mock.patch.object(module.metadata, "version",
                                side_effect=module.metadata.PackageNotFoundError):
-            self.assertEqual(backend.library_version, f"2.1.0@{'a' * 40}+ll-h3584-top16")
+            self.assertEqual(backend.library_version, f"2.1.0@{'a' * 40}+ll-top16")
 
 
 class LowLatencyContract(unittest.TestCase):
@@ -352,13 +360,45 @@ class LowLatencyContract(unittest.TestCase):
                 self.assertTrue(init["allow_nvlink_for_low_latency_mode"])
                 self.assertTrue(init["low_latency_mode"])
                 self.assertIs(init["allow_mnnvl"], mnnvl)
-                self.assertIs(backend.implementation_details()["allow_mnnvl"], mnnvl)
+                # VLLM_DEEPEP_BUFFER_SIZE_MB's default, which vLLM's low-latency manager reserves too.
+                self.assertEqual(init["num_nvl_bytes"], 1 << 30)
+                details = backend.implementation_details()
+                self.assertIs(details["allow_mnnvl"], mnnvl)
+                self.assertEqual(details["num_nvl_bytes"], 1 << 30)
+
+    def test_kimi_width_is_padded_to_the_stock_4096_kernels_as_vllm_rounds_it(self):
+        _LegacyBuffer.hints.clear()
+        module = _adapter()
+        backend = _built(module, mode="low-latency", max_tokens=256)
+        # The size hint, like every collective, sees vLLM's rounded-up layer width.
+        self.assertEqual(_LegacyBuffer.hints, [(256, 4096, 8, 896)])
+        details = backend.implementation_details()
+        self.assertEqual((details["transport_hidden"], details["combine_out"]), (4096, "preallocated"))
+        self.assertEqual(backend.args.hidden, 3584)
+        rounded = module.LegacyBufferLL.transport_hidden.fget.__globals__["ll_transport_hidden"]
+        self.assertEqual([rounded(h) for h in (2048, 2049, 3584, 4096, 7168)],
+                         [2048, 2560, 4096, 4096, 7168])
+        with self.assertRaisesRegex(ValueError, "largest size"):
+            rounded(8193)
+
+    def test_rows_are_labelled_as_a_patched_library_not_as_stock_vllm(self):
+        # Stock DeepEP caps low-latency top-k at 11, so vLLM cannot run this shape unpatched.
+        details = self._ll().implementation_details()
+        self.assertEqual((details["engine_contract"], details["source_patches"]),
+                         ("vllm-patched-library", "ll-top16"))
+        normal = _built(_adapter()).implementation_details()
+        self.assertEqual(normal["engine_contract"], "vllm")
+        self.assertNotIn("source_patches", normal)
 
     def test_both_collectives_split_into_send_and_receive_hook(self):
         backend = self._ll()
         handle = backend.dispatch(_problem(4))
-        backend.combine(_problem(4), types.SimpleNamespace(combine_input="plane", ll_handle="h"))
+        problem = _problem(4)
+        output = backend.combine(problem, types.SimpleNamespace(combine_input="plane", ll_handle="h"))
         (_, dispatched), (_, combined) = backend.buffer.calls
+        # vLLM's finalize combines into the layer output (`out=`); the padding is stripped as a view.
+        self.assertIs(combined["out"], problem.combine_output)
+        self.assertEqual(output, ("columns", (slice(None), slice(None, 3584))))
         self.assertEqual(
             {k: dispatched[k] for k in ("return_recv_hook", "async_finish", "use_fp8")},
             {"return_recv_hook": True, "async_finish": False, "use_fp8": False},
@@ -369,11 +409,11 @@ class LowLatencyContract(unittest.TestCase):
         )
         self.assertEqual(backend.buffer.hooks, ["dispatch", "combine"])
         self.assertEqual(handle.ll_handle, "ll_handle")
-        self.assertEqual(backend.kernel_generation, "legacy-buffer-ll-hook")
+        self.assertEqual(backend.kernel_generation, "legacy-buffer-ll-w4096-hook")
         self.assertIs(backend.cuda_graph_supported, True)
 
     def test_fp8_scales_are_ue8m0_on_blackwell_and_fp32_on_hopper(self):
-        for blackwell, generation in ((True, "legacy-buffer-ll-hook-ue8m0"), (False, "legacy-buffer-ll-hook")):
+        for blackwell, generation in ((True, "legacy-buffer-ll-w4096-hook-ue8m0"), (False, "legacy-buffer-ll-w4096-hook")):
             with self.subTest(blackwell=blackwell):
                 backend = self._ll(ue8m0=blackwell, precision="fp8")
                 backend.dispatch(_problem(4))
@@ -384,6 +424,7 @@ class LowLatencyContract(unittest.TestCase):
                     backend.implementation_details()["fp8_scales"], "ue8m0-packed" if blackwell else "fp32")
                 # The wire still carries one FP32 scale per 128-value block either way.
                 self.assertEqual(backend.dispatch_scale_bytes_per_copy, 112)
+                self.assertEqual(backend.transport_scale_bytes_per_copy, 128)
                 quantize = backend._fp8_codec[0].__name__ if blackwell else backend._fp8_codec[0]
                 self.assertEqual(quantize, "ue8m0_cast_to_fp8" if blackwell else "quantize")
 
@@ -538,7 +579,7 @@ class LowLatencyCapDecoupling(unittest.TestCase):
         module = _adapter()
         backend = module.DeepEPV2Backend.__new__(module.DeepEPV2Backend)
         backend.mode, backend.world_size, backend.group = "low-latency", 8, object()
-        backend.args = types.SimpleNamespace(experts=256, hidden=16)
+        backend.args = types.SimpleNamespace(experts=256, hidden=2048)
         vendor_buffer = mock.Mock()
         vendor_buffer.get_low_latency_rdma_size_hint.return_value = 4096
         with mock.patch.object(module.deep_ep, "Buffer", vendor_buffer), \
@@ -546,7 +587,7 @@ class LowLatencyCapDecoupling(unittest.TestCase):
                 mock.patch.object(module.DeepEPV2Backend, "LL_LADDER_CAP", 64):
             for ladder_max in (16, 64):
                 backend.create_buffer(types.SimpleNamespace(max_tokens_per_rank=ladder_max))
-                vendor_buffer.get_low_latency_rdma_size_hint.assert_called_with(128, 16, 8, 256)
+                vendor_buffer.get_low_latency_rdma_size_hint.assert_called_with(128, 2048, 8, 256)
                 self.assertEqual(vendor_buffer.call_args.kwargs["num_rdma_bytes"], 4096)
             with self.assertRaisesRegex(RuntimeError, "exceeds"):
                 backend.create_buffer(types.SimpleNamespace(max_tokens_per_rank=129))

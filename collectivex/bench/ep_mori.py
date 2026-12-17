@@ -48,9 +48,14 @@ _VLLM_INTERNODE_V1 = {
     "gfx942": _Launch("InterNodeV1", "inter-node-v1-vllm", "vllm", 32, 16, 16, 1),
 }
 _VLLM_INTERNODE_V1LL = {
-    "gfx950": _Launch("InterNodeV1LL", "inter-node-v1ll-vllm", "vllm", 64, 32, 8, 1),
-    "gfx942": _Launch("InterNodeV1LL", "inter-node-v1ll-vllm", "vllm", 32, 16, 16, 1),
+    "gfx950": _Launch("InterNodeV1LL", "inter-node-v1ll-vllm-cap512", "vllm", 64, 32, 8, 1),
+    "gfx942": _Launch("InterNodeV1LL", "inter-node-v1ll-vllm-cap512", "vllm", 32, 16, 16, 1),
 }
+# Tokens per rank the low-latency communicator is built for ("-cap512" in the generation), fixed so
+# a partial ladder runs the same buffers as the full decode ladder. vLLM passes its scheduler's
+# max_num_batched_tokens here, and its 256-token batched-DP default covers deepep_low_latency
+# only (ParallelConfig.use_batched_dp_moe), so MoRI's low-latency ladder is not clamped to 256.
+_LL_CAPACITY = 512
 
 
 def _gfx_arch(device) -> str:
@@ -160,6 +165,10 @@ class MoRIBackend(EPBackend):
         # own; under FP8 it dequantizes the received payload with its scales (stage_device_work).
         self._library_config = {}
 
+    def buffer_cap(self, args):
+        """No ladder clamp in either mode: the communicator is sized to the ladder (see _LL_CAPACITY)."""
+        return None
+
     def create_buffer(self, spec):
         args, world_size, rank, launch = self.args, self.world_size, self.rank, self.launch
         # vLLM passes min(8, EP size), which names this placement's node size on 8-GPU nodes only.
@@ -190,9 +199,17 @@ class MoRIBackend(EPBackend):
                 f"MoRI shmem created {shmem_qps} QPs per PE; {launch.num_qp_per_pe} required"
             )
 
-        # MoRI preallocates one communicator buffer for the case's entire ladder, at least the
-        # low-latency cap (see `buffer_cap`). Normal mode still takes the larger ladder maximum.
-        self._cap = max(self.LL_LADDER_CAP, spec.max_tokens_per_rank)
+        # MoRI preallocates one communicator buffer for the case's entire ladder: exactly
+        # _LL_CAPACITY in low-latency (the generation names it), the ladder maximum in normal mode.
+        if self.mode == "low-latency":
+            if spec.max_tokens_per_rank > _LL_CAPACITY:
+                raise RuntimeError(
+                    f"low-latency ladder maximum {spec.max_tokens_per_rank} exceeds the MoRI "
+                    f"communicator capacity {_LL_CAPACITY}"
+                )
+            self._cap = _LL_CAPACITY
+        else:
+            self._cap = max(self.LL_LADDER_CAP, spec.max_tokens_per_rank)
         scale_dim = args.hidden // FP8_BLOCK if self._fp8 else 0
         scale_type_size = torch.float32.itemsize if self._fp8 else 0
         # The engines' call: the launch tuple lives in the config and dispatch/combine pass no
@@ -242,6 +259,7 @@ class MoRIBackend(EPBackend):
         self._library_config = {
             "contract": launch.contract,
             "kernel": launch.kernel,
+            "max_num_inp_token_per_rank": self._cap,
             **realized,
             "realized_from": "handle" if isinstance(info, dict) else "request",
             # Shmem created at least this many (checked above), so the op keeps the request.

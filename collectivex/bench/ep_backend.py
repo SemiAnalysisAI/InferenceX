@@ -146,8 +146,8 @@ class EPBackend(abc.ABC):
     # models those bits for the oracle. False where low-latency is caller-prequantized like normal.
     ll_quantizes_in_kernel = True
     # Low-latency receives are pre-allocated at a fixed per-rank slot count, so this bounds the
-    # measured ladder: every backend's LL ladder ends at the same rung. 256 is also vLLM's
-    # DEFAULT_MAX_NUM_BATCHED_TOKENS_FOR_BATCHED_DP.
+    # measured ladder. 256 is vLLM's DEFAULT_MAX_NUM_BATCHED_TOKENS_FOR_BATCHED_DP, which applies
+    # to deepep_low_latency (DeepEP, UCCL-EP); mori and nccl-ep override `buffer_cap`.
     LL_LADDER_CAP = 256
     # The expected-combine reduction the oracle holds the kernel to (see ep_oracle.combine_model);
     # published, because a backend may pick it per installed library version.

@@ -7,10 +7,12 @@ in how they construct the Buffer (`_create_ll_buffer`) and in their normal mode.
 The calls follow vLLM's DeepEPLLPrepareAndFinalize (prepare_finalize/deepep_ll.py): FP8 dispatch
 rounds its scales to powers of two and packs them as UE8M0 exactly where vLLM does, and an adapter
 that sets `ll_recv_hook` splits both collectives into send and receive kernels as vLLM's default
-(non-DBO) path does.
+(non-DBO) path does. Both collectives move the width vLLM gives the layer (`ll_transport_hidden`),
+and combine writes into a preallocated `out=`.
 """
 from __future__ import annotations
 
+import sys
 import types
 
 import torch
@@ -21,6 +23,26 @@ import torch.distributed as dist
 # 448 instead can land one ulp away and flip the power-of-two rounding at an exact boundary.
 _FP8_MARGIN = 1e-4
 _E4M3_MAX_INV = 1.0 / 448.0
+
+# DeepEPLLPrepareAndFinalize.SUPPORTED_HIDDEN_SIZES (vLLM v0.32.0 prepare_finalize/deepep_ll.py):
+# the widths the stock low-latency kernels are compiled for, in DeepEP and UCCL-EP alike.
+_VLLM_LL_HIDDEN_SIZES = (2048, 2560, 3072, 4096, 5120, 6144, 7168, 8192)
+
+
+def ll_transport_hidden(hidden: int) -> int:
+    """The width a low-latency collective moves for a `hidden`-wide layer, as vLLM sizes it.
+
+    maybe_roundup_layer_hidden_size makes the first supported size >= hidden the MoE layer's
+    hidden_dim; MoERunner zero-pads the activations to it before prepare (_maybe_pad_hidden_states)
+    and strips the padding from the layer output after finalize (_maybe_reduce_final_output). So
+    the size hint, dispatch, the expert plane and combine's `out` are all that wide.
+    """
+    for size in _VLLM_LL_HIDDEN_SIZES:
+        if size >= hidden:
+            return size
+    raise ValueError(
+        f"hidden {hidden} exceeds the low-latency kernels' largest size {_VLLM_LL_HIDDEN_SIZES[-1]}"
+    )
 
 
 def _packed_ue8m0_scales(device) -> bool:
@@ -87,7 +109,8 @@ def _ll_dequant_static(fp8, scales):
 
     The padded receive shape [num_local_experts, cap * num_ranks, hidden] stays fixed
     across dispatches, so static compilation can fuse the conversion into one FP32 pass.
-    For Kimi with cap 256 this is (112, 2048, 3584) at EP8 and (56, 4096, 3584) at EP16.
+    For Kimi with cap 256 this is (112, 2048, 4096) at EP8 and (56, 4096, 4096) at EP16 (hidden
+    is the padded transport width).
     Padding may decode to NaN, but the handle indexes only valid slots. Normal mode and the
     oracle's source-payload cast keep deep_ep's dynamic per_token_cast_back.
     """
@@ -118,6 +141,21 @@ class LegacyBufferLL:
     # (LL_LADDER_CAP). An adapter that keeps the two apart sets it (see deepep-v2).
     LL_BUFFER_CAP: "int | None" = None
 
+    @property
+    def transport_hidden(self) -> int:
+        """Columns each collective moves: vLLM's rounded-up width in low-latency (zero padding past
+        `args.hidden`), the model's own in normal mode."""
+        if self.mode != "low-latency":
+            return self.args.hidden
+        return ll_transport_hidden(self.args.hidden)
+
+    @property
+    def transport_scale_bytes_per_copy(self) -> int:
+        """FP32 scale bytes a dispatched copy carries at the transport width (one per 128 columns)."""
+        if not self._fp8:
+            return 0
+        return ((self.transport_hidden + 127) // 128) * 4
+
     def _enable_ll(self, kernel_generation):
         # A distinct kernel family whose combine multiplies by the gate at the source (weighted),
         # not an unweighted rank sum, over a per-expert padded receive.
@@ -133,9 +171,10 @@ class LegacyBufferLL:
             # The kernel now casts at power-of-two scales, so the oracle's payload model follows
             # it; the wire still carries one FP32 scale per 128-value block.
             self._enable_fp8(self.dispatch_dtype, ue8m0_cast_to_fp8, self._fp8_codec[1])
-        # "-hook" marks the split send/receive kernels and "-ue8m0" the power-of-two FP8 cast.
+        # "-w<width>" is the transport width (vLLM's padded layer width; these rows also combine
+        # into `out=`), "-hook" the split send/receive kernels, "-ue8m0" the power-of-two FP8 cast.
         self.kernel_generation = (
-            kernel_generation + ("-hook" if self.ll_recv_hook else "")
+            kernel_generation + f"-w{self.transport_hidden}" + ("-hook" if self.ll_recv_hook else "")
             + ("-ue8m0" if self._ll_ue8m0 else "")
         )
 
@@ -145,6 +184,9 @@ class LegacyBufferLL:
         if self.mode == "low-latency":
             details.update({
                 "receive_capacity": getattr(self, "max_tokens", None),
+                # Columns on the wire; `workload.hidden` stays the model's width.
+                "transport_hidden": self.transport_hidden,
+                "combine_out": "preallocated",
                 "num_qps_per_rank": getattr(self, "num_local_experts", None),
                 "return_recv_hook": bool(self.ll_recv_hook),
                 "zero_copy": False,
@@ -153,12 +195,22 @@ class LegacyBufferLL:
         return details
 
     def make_problem(self, T, idx, weights, x):
-        """Adds the MoE layer's output for normal mode, which vLLM's deepep_v2 and deepep_ht
-        finalize copy the combined rows into; allocated once per rung, untimed."""
+        """Adds the MoE layer's output, allocated once per rung, untimed: normal mode's finalize
+        copies the combined rows into it (vLLM's deepep_v2 and deepep_ht), low-latency combines
+        straight into it (`out=`, deepep_ll).
+
+        Low-latency also pads the dispatched activations to the transport width, once and untimed,
+        where vLLM's MoERunner pads before prepare. `x` and `oracle_x` stay the model's columns:
+        the oracle regenerates and compares those, and the padding only has to arrive as zeros."""
         problem = super().make_problem(T, idx, weights, x)
         if self.mode != "low-latency":
             problem.combine_output = torch.empty(
                 (T, self.args.hidden), dtype=torch.bfloat16, device=self.device)
+            return problem
+        width = self.transport_hidden
+        if width != x.shape[1]:
+            problem.dispatch_x = torch.nn.functional.pad(x, (0, width - x.shape[1]), value=0.0)
+        problem.combine_output = torch.empty((T, width), dtype=torch.bfloat16, device=self.device)
         return problem
 
     def create_buffer(self, spec):
@@ -192,7 +244,7 @@ class LegacyBufferLL:
 
     def inspect_dispatch(self, p, h):
         if self.mode == "low-latency":
-            return self._expert_major_view(h, self._ll_recv_bf16(h.recv_x), h.recv_count)
+            return self._ll_inspect_dispatch(p, h)
         return self._normal_inspect_dispatch(p, h)
 
     def combine_transformed(self, p, h, transformed):
@@ -243,11 +295,33 @@ class LegacyBufferLL:
                 "get_low_latency_rdma_size_hint absent"
             )
         return buffer_cls.get_low_latency_rdma_size_hint(
-            self.max_tokens, args.hidden, world_size, args.experts
+            self.max_tokens, self.transport_hidden, world_size, args.experts
         )
 
+    def _ll_inspect_dispatch(self, p, h):
+        """The oracle's view of the received rows, cut back to the model's columns.
+
+        The padding must not have touched them: every valid slot's padding columns have to arrive
+        as zeros (FP8 dequantizes an all-zero block to zero), and the padded input still has to be
+        the model's activations followed by zeros. A violation raises, which the oracle drains and
+        reports as a failed case."""
+        view = self._expert_major_view(h, self._ll_recv_bf16(h.recv_x), h.recv_count)
+        hidden = self.args.hidden
+        if view.payload.shape[1] != hidden:
+            sent = p.dispatch_x
+            if (bool((view.payload[:, hidden:] != 0).any().item())
+                    or bool((sent[:, hidden:] != 0).any().item())
+                    or not torch.equal(sent[:, :hidden], p.x)):
+                raise RuntimeError(
+                    f"low-latency padding columns {hidden}:{view.payload.shape[1]} are not zero "
+                    "on receive, or the padded input no longer matches the activations"
+                )
+            view.payload = view.payload[:, :hidden].contiguous()
+        return view
+
     def _ll_recv_bf16(self, recv_x):
-        """The padded per-expert receive as BF16 `[num_local_experts, cap*num_ranks, hidden]`.
+        """The padded per-expert receive as BF16 `[num_local_experts, cap*num_ranks, hidden]`
+        (hidden is the transport width).
 
         BF16 dispatch already returns that tensor; FP8 dispatch returns an (e4m3, per-128-block
         scale) tuple, dequantized here with `_ll_dequant_static`. The low-latency fp8 scales
@@ -289,28 +363,42 @@ class LegacyBufferLL:
 
     def _ll_combine(self, p, h, x):
         """The weighted low-latency combine of `x`, the padded per-expert BF16 plane (the kernel
-        applies p.topk_weights). vLLM passes zero_copy=False and async_finish=False as here; its
-        `out=` only names the destination tensor."""
-        combined_x, _event, hook = self.buffer.low_latency_combine(
+        applies p.topk_weights), into the layer output. vLLM passes zero_copy=False,
+        async_finish=False and `out=output` as here (deepep_ll.py _finalize); without `out` both
+        libraries allocate the result inside the call. Returns the model's columns as a view, where
+        vLLM strips the padding after finalize; no copy is charged."""
+        _combined, _event, hook = self.buffer.low_latency_combine(
             x, p.topk_idx, p.topk_weights, h.ll_handle,
             zero_copy=False, async_finish=False, return_recv_hook=self.ll_recv_hook,
+            out=p.combine_output,
         )
         if self.ll_recv_hook:
             hook()
-        return combined_x[: p.T]
+        if p.combine_output.shape[1] == self.args.hidden:
+            return p.combine_output
+        return p.combine_output[:, : self.args.hidden]
 
     def _ll_combine_transformed(self, p, h, transformed):
         """Scatter the oracle-transformed rows back into a zeroed padded combine buffer at the
         exact `(expert, slot)` coordinates inspect_dispatch read them from, then run the weighted
         LL combine. `transformed` is `[N, hidden]` in that same slot order; the kernel applies
-        p.topk_weights internally, so the staged transform is unweighted."""
+        p.topk_weights internally, so the staged transform is unweighted. The plane's padding
+        columns stay zero, so the output's must come back zero: if they do not, the result is
+        returned as NaN and the oracle's combine check fails with every rank still in step."""
         if self._fp8:
             fp8 = h.recv_x[0]
             combine_buf = torch.zeros(fp8.shape, dtype=torch.bfloat16, device=fp8.device)
         else:
             combine_buf = torch.zeros_like(h.recv_x)
-        combine_buf[h.slot_expert, h.slot_j] = transformed.to(combine_buf.dtype)
-        return self._ll_combine(p, h, combine_buf)
+        hidden = self.args.hidden
+        combine_buf[h.slot_expert, h.slot_j, :hidden] = transformed.to(combine_buf.dtype)
+        combined = self._ll_combine(p, h, combine_buf)
+        if p.combine_output.shape[1] != hidden and bool(
+                (p.combine_output[:, hidden:] != 0).any().item()):
+            print(f"ERROR: low-latency combine wrote nonzero padding columns "
+                  f"{hidden}:{p.combine_output.shape[1]}", file=sys.stderr)
+            return torch.full_like(combined, float("nan"))
+        return combined
 
     def finalize(self, rc):
         try:

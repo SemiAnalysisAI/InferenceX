@@ -140,9 +140,12 @@ class DeepEPV2Backend(LegacyBufferLL, EPBackend):
     # EP_WIN_RELAXED_ORDERING opt-out patch.
     _buffer_class = "ElasticBuffer"
     _default_source = f"{_UPSTREAM_REPO}@01dc3aaac82068020353dce2c302e38153c0bfaa"
-    # prepare_backend.sh patches the legacy low-latency kernels for hidden 3584 and top-16
-    # (patch_ll_shape.py); the version says so, since the pinned commit alone would not.
-    _source_patches = "+ll-h3584-top16"
+    # prepare_backend.sh raises the legacy low-latency kernels' top-k cap from 11 to 16
+    # (patch_ll_shape.py); the version says so, since the pinned commit alone would not. The hidden
+    # size needs no patch: low-latency pads to a stock width as vLLM does (ep_legacy_ll).
+    _source_patches = "+ll-top16"
+    # vLLM's VLLM_DEEPEP_BUFFER_SIZE_MB default, which DeepEPLLAll2AllManager passes as num_nvl_bytes.
+    _LL_NVL_BYTES = 1024 * 1024 * 1024
     _handle_copy = True
     _window_opt_out = True
     # Normal rows since dispatch globalizes the received expert IDs and combine runs vLLM's async
@@ -205,8 +208,9 @@ class DeepEPV2Backend(LegacyBufferLL, EPBackend):
             self.kernel_generation += "-aws-efa-fork"  # AWS's EFA kernels; its own series
         if self.mode == "low-latency":
             self._enable_ll("legacy-buffer-ll")  # the legacy Buffer IBGDA decode kernels
-            # No engine build takes this shape in low-latency mode: the kernels run here only
-            # with patch_ll_shape.py applied (hidden 3584, top-16), so the row is a library row.
+            # vLLM's calls and padded width over a patched library: stock DeepEP asserts
+            # num_topk <= 11 in both low-latency kernels, so no engine build runs top-16 here and
+            # the row is a library row (engine_contract says so).
             self.maturity = "candidate"
 
     @property
@@ -333,8 +337,12 @@ class DeepEPV2Backend(LegacyBufferLL, EPBackend):
         details = {"engine_contract": self._engine_contract, **super().implementation_details()}
         if self.mode == "low-latency":
             details.update({
+                # vLLM's calls, but on kernels stock vLLM cannot run at top-16.
+                "engine_contract": "vllm-patched-library",
+                "source_patches": self._source_patches.lstrip("+"),
                 "allow_nvlink_for_low_latency_mode": True,
                 "allow_mnnvl": getattr(self, "_ll_allow_mnnvl", None),
+                "num_nvl_bytes": self._LL_NVL_BYTES,
             })
             return details
         details.update(getattr(self, "_realized", {}))
@@ -397,11 +405,13 @@ class DeepEPV2Backend(LegacyBufferLL, EPBackend):
                     "MNNVL scale-up needs deep_ep.Buffer(allow_mnnvl=...); this wheel lacks it, "
                     "so the low-latency path would silently run over IBGDA"
                 )
-        # vLLM's DeepEPLLAll2AllManager also reserves a 1 GiB NVLink buffer (num_nvl_bytes); the
-        # low-latency kernels never touch it (they reach peers through the NVSHMEM heap), so it
-        # is left at 0 here.
+        # vLLM's DeepEPLLAll2AllManager reserves a 1 GiB NVLink buffer too. The low-latency
+        # kernels never read it (they reach peers through the NVSHMEM heap), but it is allocated
+        # and its handles are exchanged among each group of eight ranks, so it is passed for the
+        # same footprint and set-up.
         self.buffer = deep_ep.Buffer(
             self.group,
+            num_nvl_bytes=self._LL_NVL_BYTES,
             num_rdma_bytes=num_rdma_bytes,
             low_latency_mode=True,
             # LL requires the QP-per-rank count to equal the number of local experts.

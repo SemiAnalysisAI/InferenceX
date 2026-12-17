@@ -239,10 +239,17 @@ class MoriContract(unittest.TestCase):
                 self.assertEqual([call[0] for call in backend.op.calls], ["dispatch", "combine"])
                 self.assertEqual(
                     (backend.kernel_generation, backend.implementation_details()["contract"]),
-                    ("inter-node-v1ll-vllm", "vllm"),
+                    ("inter-node-v1ll-vllm-cap512", "vllm"),
                 )
+                # vLLM's 256-token batched-DP budget is deepep_low_latency's alone: MoRI's ladder
+                # runs through 512 on one fixed capacity, whatever part of it a shard keeps.
+                self.assertIsNone(backend.buffer_cap(backend.args))
+                self.assertEqual(config.max_num_inp_token_per_rank, 512)
+                self.assertEqual(backend.implementation_details()["max_num_inp_token_per_rank"], 512)
         with self.assertRaisesRegex(RuntimeError, "scale-out only"):
             self.backend(mode="low-latency", max_tokens=256)
+        with self.assertRaisesRegex(RuntimeError, "communicator capacity 512"):
+            self.backend(world_size=16, scope="scale-out", mode="low-latency", max_tokens=1024)
 
     def test_fp8_carries_per_128_scales_in_the_arch_format(self):
         for arch, dtype, label in (
@@ -291,7 +298,7 @@ class MoriContract(unittest.TestCase):
         for mode, world_size, scope, generation in (
             ("normal", 8, "scale-up", "intranode-vllm"),
             ("normal", 16, "scale-out", "inter-node-v1-vllm"),
-            ("low-latency", 16, "scale-out", "inter-node-v1ll-vllm"),
+            ("low-latency", 16, "scale-out", "inter-node-v1ll-vllm-cap512"),
         ):
             with self.subTest(mode=mode, world_size=world_size):
                 backend = self.backend(world_size=world_size, scope=scope, mode=mode, max_tokens=256)

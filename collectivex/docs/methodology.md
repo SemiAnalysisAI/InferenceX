@@ -67,9 +67,11 @@ Only the benchmark's return code determines success.
 
 ### Ladder Clamps
 
-`workload.ladder_measured`, `ladder_dropped` and `ladder_cap` record what ran. DeepEP V2, UCCL-EP and
-MoRI allocate their low-latency receive at 256 tokens per rank (vLLM's batched-DP budget), so those
-ladders stop at 256. NCCL EP sizes its group to the ladder's top and runs every rung.
+`workload.ladder_measured`, `ladder_dropped` and `ladder_cap` record what ran. DeepEP V2 and UCCL-EP
+allocate their low-latency receive at 256 tokens per rank (vLLM's batched-DP budget for
+`deepep_low_latency`), so those ladders stop at 256. That budget does not cover `mori_low_latency`:
+MoRI runs every rung on a 512-token communicator (`-cap512`). NCCL EP sizes its group to the
+ladder's top and runs every rung.
 
 ### Unmeasured Cases
 
@@ -88,6 +90,13 @@ for eleven registered EP cases.
 Combine is always BF16. Dispatch is a BF16 control plus, where FP8 dispatch is supported upstream, an
 FP8 dispatch (`BACKEND_PRECISIONS` in `sweep_matrix.py`). Every FP8 codec is per-128-block e4m3 with
 FP32 scales: 3584 value bytes plus 112 scale bytes per copy.
+
+DeepEP V2 and UCCL-EP `low-latency` move 4096 columns, not 3584: vLLM rounds the layer up to the
+next width the stock kernels are compiled for and zero-pads the activations, so dispatch, the
+expert plane and combine all carry 512 padding columns (`library_config.transport_hidden`, `-w4096`
+in `kernel_generation`). `byte_provenance` stays the model's 3584 columns; `wire_byte_provenance`
+counts all 4096 (8192 B per BF16 copy; 4096 + 128 scale bytes per FP8 copy). The oracle checks the
+3584 real columns and requires the padding to arrive as zeros in both directions.
 
 - **MoRI** quantizes as vLLM's MoRI `prepare()` does (aiter `per_1x128`): e4m3fnuz on gfx942, e4m3fn
   on gfx950. **UCCL-EP** uses e4m3fnuz on gfx942 and e4m3fn elsewhere.
@@ -114,10 +123,10 @@ EP low-latency ([nccl-ep.md](nccl-ep.md)). Preparation checks fetched commits ag
 pins in `runtime/common.sh`. Import probes check the installed API and location. The source commit
 in `implementation.library_version` comes from the build record or the launch environment.
 
-DeepEP V2 records `<wheel>@<commit>+ll-h3584-top16` because its legacy kernels add hidden 3584
-and raise the shared top-k limit to 16. UCCL-EP records `patch:ll-h3584` among its build flags.
-These markers apply to every row from the patched build. DeepEP V2.6 uses the unpatched
-`EPBuffer` and records `<wheel>@<commit>` without a suffix.
+DeepEP V2 records `<wheel>@<commit>+ll-top16` because its legacy low-latency kernels are built
+with the top-k limit raised from 11 to 16 (`runtime/patch_ll_shape.py`). The marker applies to
+every row from that build. UCCL-EP's kernels take top-16 and are unpatched, as is DeepEP V2.6's
+`EPBuffer` (`<wheel>@<commit>`, no suffix).
 
 Comparing V2.6 with V2 in normal mode measures the two library stacks. On pools that run both,
 V2.6 builds against NCCL 2.32.3 and disables dispatch handle copying. V2 uses the image's NCCL
@@ -144,9 +153,11 @@ upstream `main`. The adapter fails closed unless the loaded `deep_ep` exposes `E
   GIN QPs per peer to fit CX-7's QP budget; GB EP16 stays inside MNNVL on LSA. Where `ibstat` cannot
   see the scale-out rate, the registry's `network.rdma_gbs` sets the SM model
   (`library_config.sm_model_rdma_gbs`).
-- **`low-latency`** is a `candidate` because the legacy `deep_ep.Buffer` IBGDA kernels require
-  the shape patch. It follows vLLM's `deepep_low_latency` with a per-expert padded receive,
-  gate weights applied in combine, and a send kernel plus receive hook.
+- **`low-latency`** is a `candidate` (`engine_contract = "vllm-patched-library"`): stock DeepEP
+  rejects top-16 in the legacy `deep_ep.Buffer` IBGDA kernels, so vLLM cannot run this shape
+  without the top-k patch. Everything else follows vLLM's `deepep_low_latency`: the 4096-wide
+  padded layer, a per-expert padded receive, gate weights applied in combine into a preallocated
+  output, a send kernel plus receive hook, and the 1 GiB NVLink buffer vLLM also reserves.
   Multi-node EP16 rides NVSHMEM IBGDA (needs gdrdrv); GB EP16 stays in MNNVL. B300 registers none
   (NVSHMEM aborts on EFA), and H100 registers EP8 only.
 - **b300 and h100-dgxc** build [AWS's EFA fork](https://github.com/amazon-contributing/DeepEP)
@@ -172,7 +183,8 @@ Built from source with `USE_DMABUF=1 PER_EXPERT_BATCHING=1` (`implementation.lib
   polls the host before launching, so it stays eager and passes the host gate
   ([Rank Alignment](#rank-alignment)). Its pair period therefore runs above its roundtrip at small T
   (by up to 95 µs BF16 and 230 µs FP8).
-- **`low-latency`** issues DeepEP V2's calls with vLLM's 256-token receive. MI300X and MI325X
+- **`low-latency`** issues DeepEP V2's calls with vLLM's 256-token receive on unpatched kernels
+  (4096-wide padded, as vLLM would run this model). MI300X and MI325X
   are excluded because HIP dispatch has at most 16 warps. Top-16 requires 16 sending warps
   plus one to count assignments.
 - **AMD builds** use pinned host memory for managed allocations, a plain launch instead of
@@ -350,7 +362,8 @@ or report the best of a config sweep. Expect this suite's headline to read above
 
 Rows carry bytes and latency; `bandwidth.py` and the dashboard derive a per-GPU rate,
 `wire_payload_bytes / measured_latency_seconds / ep` (a row's bytes are the whole world's),
-excluding metadata, padding and buffer capacity.
+excluding metadata, unused receive slots and buffer capacity. The zero columns vLLM pads a
+low-latency layer with are payload the kernels move, so they count on the wire.
 `byte_provenance` (one copy per unique token and destination rank) is the comparable basis;
 `wire_byte_provenance` is what the kernels move (per token and expert for low-latency kernels that
 weight in combine), and `logical_copies` says which applies. Bandwidth is never labelled physical.
@@ -437,10 +450,10 @@ each re-run. Unsupported or never-run cells produce none.
 
 | Backend | Families |
 |---|---|
-| deepep-v2 | `v2-elastic-buffer-vllm-nosync-gids-asynccombine` (+`-relaxed-ordering`, `-aws-efa-fork`); `legacy-buffer-ll-hook` (+`-ue8m0`) |
+| deepep-v2 | `v2-elastic-buffer-vllm-nosync-gids-asynccombine` (+`-relaxed-ordering`, `-aws-efa-fork`); `legacy-buffer-ll-w4096-hook` (+`-ue8m0`) |
 | deepep-v26 | `v26-ep-buffer-vllm-nosync-gids-asynccombine` |
-| uccl-ep | `uccl-legacy-buffer-vllm-ht`; `uccl-legacy-buffer-ll-hook` (+`-ue8m0`) |
-| mori | `intranode-vllm`, `inter-node-v1-vllm`, `inter-node-v1ll-vllm` (+`-sdma`) |
+| uccl-ep | `uccl-legacy-buffer-vllm-ht`; `uccl-legacy-buffer-ll-w4096-hook` (+`-ue8m0`) |
+| mori | `intranode-vllm`, `inter-node-v1-vllm`, `inter-node-v1ll-vllm-cap512` (+`-sdma`) |
 | nccl-ep | `nccl-ep-v02-ht-routed-zc-static`, `nccl-ep-v02-ll-rm`, `nccl-ep-v02-ll-em`, with suffixes in [nccl-ep.md](nccl-ep.md) |
 | flashinfer-ep | `flashinfer-mnnvl-one-sided-staged-<wheel version>` |
 

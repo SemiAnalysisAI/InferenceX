@@ -669,11 +669,16 @@ class Sweep:
             for report in (point.oracle_pre, point.oracle_post, point.oracle_chain)
         )
 
-    def _bytes(self, copies):
-        """(dispatch, combine, roundtrip) byte blocks for `copies` logical copies."""
+    def _bytes(self, copies, wire=False):
+        """(dispatch, combine, roundtrip) byte blocks for `copies` logical copies. `wire` counts the
+        columns the kernels move where a backend pads the model's (DeepEP and UCCL-EP low-latency
+        send vLLM's rounded-up width); the logical blocks stay at the model's width."""
         backend, hidden = self.backend, self.args.hidden
-        dispatch = logical_byte_provenance(copies, hidden, backend.dispatch_value_bytes,
-                                           backend.dispatch_scale_bytes_per_copy)
+        scale_bytes = backend.dispatch_scale_bytes_per_copy
+        if wire:
+            hidden = getattr(backend, "transport_hidden", hidden)
+            scale_bytes = getattr(backend, "transport_scale_bytes_per_copy", scale_bytes)
+        dispatch = logical_byte_provenance(copies, hidden, backend.dispatch_value_bytes, scale_bytes)
         combine = logical_byte_provenance(copies, hidden)
         return dispatch, combine, {key: dispatch[key] + combine[key] for key in dispatch}
 
@@ -761,7 +766,7 @@ class Sweep:
         assignment_copies = int(sum(rstats["expert_assignments_per_rank"]))
         wire_basis = "per-assignment" if self.backend.receive_layout == "token-expert" else "rank-deduplicated"
         wire_copies = assignment_copies if wire_basis == "per-assignment" else int(rstats["routed_copies"])
-        wire_dispatch, wire_combine, wire_roundtrip = self._bytes(wire_copies)
+        wire_dispatch, wire_combine, wire_roundtrip = self._bytes(wire_copies, wire=True)
         stage_bytes = dict.fromkeys(dispatch_bytes, 0)
         throughput = {name: (global_tokens / (latency * 1e-6) if latency is not None else None)
                       for name, latency in pub(rtp).items()}
