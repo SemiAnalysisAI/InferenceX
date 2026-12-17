@@ -59,7 +59,7 @@ base:
       env:
         PYTHONUNBUFFERED: '1'
         CUDA_MODULE_LOADING: EAGER
-        PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
+        PYTORCH_CUDA_ALLOC_CONF: expandable_segments:False
         SGLANG_CUSTOM_ALL_REDUCE_V2_MAX_SIZE_KB: '32768'
         SGLANG_DCP_PUSH_COMBINE_MAX_ROWS: '1536'
         SGLANG_DSA_MQA_LOGITS_FREE_MEM_FRACTION: '0.1'
