@@ -12,6 +12,7 @@ concurrency:
           github.event.label.name != 'evals-only' &&
           github.event.label.name != 'agentx-fast' &&
           github.event.label.name != 'evals-last' &&
+          github.event.label.name != 'low-priority' &&
           github.run_id ||
           'active'
         }}
@@ -51,7 +52,8 @@ jobs:
               github.event.label.name == 'all-evals' ||
               github.event.label.name == 'evals-only' ||
               github.event.label.name == 'agentx-fast' ||
-              github.event.label.name == 'evals-last'
+              github.event.label.name == 'evals-last' ||
+              github.event.label.name == 'low-priority'
             )
         outputs:
             skip-pr-sweep: ${{ steps.sweep_policy.outputs.skip-pr-sweep }}
@@ -274,7 +276,8 @@ jobs:
               github.event.label.name == 'all-evals' ||
               github.event.label.name == 'evals-only' ||
               github.event.label.name == 'agentx-fast' ||
-              github.event.label.name == 'evals-last'
+              github.event.label.name == 'evals-last' ||
+              github.event.label.name == 'low-priority'
             )
         outputs:
             tooling-ref: ${{ steps.tooling.outputs.result }}
@@ -445,7 +448,7 @@ jobs:
         with:
             config: ${{ toJSON(matrix.config) }}
             pr-number: &pr-number ${{ github.event.pull_request.number }}
-            klaud-run: &klaud-run ${{ github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.id == 256449835 && (startsWith(github.head_ref, 'klaud/auto-') || startsWith(github.head_ref, 'klaude/auto-')) }}
+            klaud-run: &background-priority-run ${{ (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.id == 256449835 && (startsWith(github.head_ref, 'klaud/auto-') || startsWith(github.head_ref, 'klaude/auto-'))) || contains(github.event.pull_request.labels.*.name, 'low-priority') }}
             runner: ${{ matrix.config.runner }}
             queue-token: ${{ matrix.config['queue-token'] }}
             dp-attn: ${{ matrix.config.dp-attn }}
@@ -469,7 +472,7 @@ jobs:
         with:
             config: ${{ toJSON(matrix.config) }}
             pr-number: *pr-number
-            klaud-run: *klaud-run
+            klaud-run: *background-priority-run
             runner: ${{ matrix.config.runner }}
             node-count: ${{ matrix.config.node-count }}
             queue-token: ${{ matrix.config['queue-token'] }}
@@ -521,7 +524,7 @@ jobs:
         with: &multi-node-inputs
             config: ${{ toJSON(matrix.config) }}
             pr-number: *pr-number
-            klaud-run: *klaud-run
+            klaud-run: *background-priority-run
             runner: ${{ matrix.config.runner }}
             node-count: ${{ matrix.config.node-count }}
             queue-token: ${{ matrix.config['queue-token'] }}
@@ -571,7 +574,7 @@ jobs:
         with: &single-node-inputs
             config: ${{ toJSON(matrix.config) }}
             pr-number: *pr-number
-            klaud-run: *klaud-run
+            klaud-run: *background-priority-run
             runner: ${{ matrix.config.runner }}
             queue-token: ${{ matrix.config['queue-token'] }}
             dp-attn: ${{ matrix.config.dp-attn }}
@@ -620,7 +623,7 @@ jobs:
         with:
             config: ${{ toJSON(matrix.config) }}
             pr-number: *pr-number
-            klaud-run: *klaud-run
+            klaud-run: *background-priority-run
             runner: ${{ matrix.config.runner }}
             queue-token: ${{ matrix.config['queue-token'] }}
             dp-attn: ${{ matrix.config.dp-attn }}
@@ -652,7 +655,7 @@ jobs:
         with:
             config: ${{ toJSON(matrix.config) }}
             pr-number: *pr-number
-            klaud-run: *klaud-run
+            klaud-run: *background-priority-run
             runner: ${{ matrix.config.runner }}
             queue-token: ${{ matrix.config['queue-token'] }}
             dp-attn: ${{ matrix.config.dp-attn }}
@@ -681,7 +684,7 @@ jobs:
         with:
             config: ${{ toJSON(matrix.config) }}
             pr-number: *pr-number
-            klaud-run: *klaud-run
+            klaud-run: *background-priority-run
             runner: ${{ matrix.config.runner }}
             node-count: ${{ matrix.config.node-count }}
             queue-token: ${{ matrix.config['queue-token'] }}
@@ -719,7 +722,7 @@ jobs:
         with: &sweep-evals-with
             config: ${{ toJSON(matrix.config) }}
             pr-number: *pr-number
-            klaud-run: *klaud-run
+            klaud-run: *background-priority-run
             runner: ${{ matrix.config.runner }}
             queue-token: ${{ matrix.config['queue-token'] }}
             dp-attn: ${{ matrix.config.dp-attn }}
@@ -787,7 +790,7 @@ jobs:
         with: &sweep-agentic-evals-with
             config: ${{ toJSON(matrix.config) }}
             pr-number: *pr-number
-            klaud-run: *klaud-run
+            klaud-run: *background-priority-run
             runner: ${{ matrix.config.runner }}
             queue-token: ${{ matrix.config['queue-token'] }}
             dp-attn: ${{ matrix.config.dp-attn }}
@@ -839,7 +842,7 @@ jobs:
         with: &sweep-multi-node-evals-with
             config: ${{ toJSON(matrix.config) }}
             pr-number: *pr-number
-            klaud-run: *klaud-run
+            klaud-run: *background-priority-run
             runner: ${{ matrix.config.runner }}
             node-count: ${{ matrix.config.node-count }}
             queue-token: ${{ matrix.config['queue-token'] }}
@@ -892,7 +895,7 @@ jobs:
         with: &sweep-multi-node-agentic-evals-with
             config: ${{ toJSON(matrix.config) }}
             pr-number: *pr-number
-            klaud-run: *klaud-run
+            klaud-run: *background-priority-run
             runner: ${{ matrix.config.runner }}
             node-count: ${{ matrix.config.node-count }}
             queue-token: ${{ matrix.config['queue-token'] }}
@@ -1071,7 +1074,7 @@ jobs:
                   if-no-files-found: error
 
             - name: Upload Klaud validation manifest
-              if: *klaud-run
+              if: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.id == 256449835 && (startsWith(github.head_ref, 'klaud/auto-') || startsWith(github.head_ref, 'klaude/auto-')) }}
               uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
               with:
                   name: klaud-sweep-manifest
@@ -1217,7 +1220,8 @@ jobs:
               github.event.label.name == 'all-evals' ||
               github.event.label.name == 'evals-only' ||
               github.event.label.name == 'agentx-fast' ||
-              github.event.label.name == 'evals-last'
+              github.event.label.name == 'evals-last' ||
+              github.event.label.name == 'low-priority'
             )
         runs-on: ubuntu-latest
         concurrency:
