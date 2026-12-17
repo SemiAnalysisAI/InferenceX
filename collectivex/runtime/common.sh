@@ -450,6 +450,7 @@ collx_apply_network_profile() {
   # UCCL-EP (ep/src/rdma.cpp) honors NCCL's leading '=' exact-match and ':port' syntax; a bare
   # name list would prefix-match (mlx5_1 -> mlx5_10..19) and drop the port.
   export UCCL_IB_HCA="=$COLLX_RDMA_DEVICES"
+  # From UCCL's README; this pin's ep/ sources have no reader for it.
   export UCCL_SOCKET_IFNAME="${COLLX_SOCKET_IFNAME:-}"
   if [ "${COLLX_VENDOR:-nvidia}" = amd ]; then
     # UCCL's README budget for Pollara (2 MiB; it lists 1.5 MiB for Broadcom Thor-2).
