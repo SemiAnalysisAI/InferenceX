@@ -116,7 +116,8 @@ override_tp8_c5:
         SGLANG_MINIMAX_M3_QKNORM_ROPE_STORE: "1"
       args:
         tensor-parallel-size: 8
-        cuda-graph-max-bs-decode: 2
+        max-running-requests: 1
+        cuda-graph-max-bs-decode: 1
 
 override_tp8_c4:
   name: minimaxm31flash-fp4-b300-dynamo-sglang-agentx-agg-tp8-c4
