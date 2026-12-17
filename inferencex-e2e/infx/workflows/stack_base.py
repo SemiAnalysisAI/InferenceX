@@ -36,6 +36,8 @@ from typing import Any
 from infx import github, yamlio
 from infx.matrix.plan import get_added_lines
 
+from . import actions
+
 PR_LINK = re.compile(r"https://github\.com/([^/\s]+/[^/\s]+)/pull/([0-9]+)", re.IGNORECASE)
 
 
@@ -73,6 +75,11 @@ def split_entries(
     return own, others
 
 
+def append_only(entries: list[dict[str, Any]]) -> bool:
+    """Return whether every entry is ``append-only: true`` (vacuously true for none)."""
+    return all(entry.get("append-only") is True for entry in entries)
+
+
 def is_ancestor(ancestor: str, descendant: str) -> bool:
     """Return whether ``ancestor`` is an ancestor of (or equal to) ``descendant``."""
     result = subprocess.run(
@@ -93,11 +100,8 @@ def ensure_commit(sha: str, pr_number: int) -> None:
     )
     if present.returncode == 0:
         return
-    subprocess.run(
-        ["git", "fetch", "--no-tags", "origin", f"+refs/pull/{pr_number}/head"],
-        check=True,
-        capture_output=True,
-    )
+    fetch = ["git", "fetch", "--no-tags", "origin", f"+refs/pull/{pr_number}/head"]
+    subprocess.run(fetch, check=True, capture_output=True)
 
 
 def load_added(base_ref: str, head_ref: str, changelog_file: str) -> list[dict[str, Any]]:
@@ -111,45 +115,12 @@ def load_added(base_ref: str, head_ref: str, changelog_file: str) -> list[dict[s
     return data
 
 
-def resolve(
-    *,
-    repo: str,
-    pr_number: int,
-    base_ref: str,
-    head_ref: str,
-    changelog_file: str,
-    token: str,
-) -> StackBase:
-    """Return the planning base for PR ``pr_number``; see the module docstring."""
-    try:
-        added = load_added(base_ref, head_ref, changelog_file)
-    except (RuntimeError, ValueError) as error:
-        # Malformed diffs are reported by the changelog validator that runs next.
-        return StackBase(base_ref, reason=f"changelog additions unreadable: {error}")
-    own, others = split_entries(added, repo, pr_number)
-    if not others:
-        if any(entry.get("append-only") is True for entry in own) and not all(
-            entry.get("append-only") is True for entry in own
-        ):
-            print(
-                "::warning::append-only and regular entries are mixed, and none links another "
-                "PR. If this PR is stacked on a parent PR, give the parent's entry its "
-                "canonical pull/<number> pr-link instead of XXX so the sweep can plan against "
-                "the parent.",
-                file=sys.stderr,
-            )
-        return StackBase(base_ref, reason="no entries link another pull request")
-    if not own or not all(entry.get("append-only") is True for entry in own):
-        return StackBase(base_ref, reason="this PR's own entries are not all append-only")
-    parent_entries = [entry for entries in others.values() for entry in entries]
-    if all(entry.get("append-only") is True for entry in parent_entries):
-        return StackBase(base_ref, reason="every appended entry is append-only")
-    if len(others) != 1:
-        raise StackError(
-            "a stacked append-only PR must sit on exactly one parent PR; "
-            f"appended entries link {sorted(others)}"
-        )
-    (parent_number,) = others
+def parent_head(repo: str, parent_number: int, base_ref: str, head_ref: str, token: str) -> str:
+    """Return the head SHA of an open same-repository parent PR that the child stacks on.
+
+    Raises StackError unless the parent targets base_ref, is up to date with it, and the
+    child head contains the parent head.
+    """
     parent = github.api(repo, f"/pulls/{parent_number}", token)
     if parent.get("state") != "open":
         raise StackError(
@@ -176,6 +147,40 @@ def resolve(
             f"this PR does not contain parent PR #{parent_number}'s head {parent_sha[:12]}; "
             "merge the parent branch into this PR"
         )
+    return parent_sha
+
+
+def resolve(
+    *, repo: str, pr_number: int, base_ref: str, head_ref: str, changelog_file: str, token: str
+) -> StackBase:
+    """Return the planning base for PR ``pr_number``; see the module docstring."""
+    try:
+        added = load_added(base_ref, head_ref, changelog_file)
+    except (RuntimeError, ValueError) as error:
+        # Malformed diffs are reported by the changelog validator that runs next.
+        return StackBase(base_ref, reason=f"changelog additions unreadable: {error}")
+    own, others = split_entries(added, repo, pr_number)
+    if not others:
+        if any(entry.get("append-only") is True for entry in own) and not append_only(own):
+            print(
+                "::warning::append-only and regular entries are mixed, and none links another "
+                "PR. If this PR is stacked on a parent PR, give the parent's entry its "
+                "canonical pull/<number> pr-link instead of XXX so the sweep can plan against "
+                "the parent.",
+                file=sys.stderr,
+            )
+        return StackBase(base_ref, reason="no entries link another pull request")
+    if not own or not append_only(own):
+        return StackBase(base_ref, reason="this PR's own entries are not all append-only")
+    if append_only([entry for entries in others.values() for entry in entries]):
+        return StackBase(base_ref, reason="every appended entry is append-only")
+    if len(others) != 1:
+        raise StackError(
+            "a stacked append-only PR must sit on exactly one parent PR; "
+            f"appended entries link {sorted(others)}"
+        )
+    (parent_number,) = others
+    parent_sha = parent_head(repo, parent_number, base_ref, head_ref, token)
     child_own, child_others = split_entries(
         load_added(parent_sha, head_ref, changelog_file), repo, pr_number
     )
@@ -183,13 +188,9 @@ def resolve(
         raise StackError(
             f"on top of parent PR #{parent_number}, this PR must append only its own entries"
         )
-    if not all(entry.get("append-only") is True for entry in child_own):
+    if not append_only(child_own):
         raise StackError("on top of the parent PR, every appended entry must be append-only")
-    return StackBase(
-        parent_sha,
-        parent_pr=parent_number,
-        reason=f"stacked on PR #{parent_number}",
-    )
+    return StackBase(parent_sha, parent_pr=parent_number, reason=f"stacked on PR #{parent_number}")
 
 
 def main() -> int:
@@ -204,14 +205,7 @@ def main() -> int:
     token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
 
     try:
-        result = resolve(
-            repo=args.repo,
-            pr_number=args.pr_number,
-            base_ref=args.base_ref,
-            head_ref=args.head_ref,
-            changelog_file=args.changelog_file,
-            token=token,
-        )
+        result = resolve(**vars(args), token=token)
     except StackError as error:
         print(f"::error::{error}", file=sys.stderr)
         return 1
@@ -221,9 +215,7 @@ def main() -> int:
         with open(output, "a", encoding="utf-8") as handle:
             handle.write(f"base-ref={result.base_ref}\n")
             handle.write(f"parent-pr={result.parent_pr or ''}\n")
-    if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
-        with open(summary, "a", encoding="utf-8") as handle:
-            handle.write(f"Changelog planning base: `{result.base_ref}` ({result.reason})\n")
+    actions.append_summary(f"Changelog planning base: `{result.base_ref}` ({result.reason})\n")
     print(result.base_ref)
     return 0
 

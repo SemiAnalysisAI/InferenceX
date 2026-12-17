@@ -8,6 +8,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from hypothesis import HealthCheck, given, settings
+from hypothesis import strategies as st
 
 from infx.clusters import load_inventory
 from infx.launch.backends import slurm
@@ -328,3 +330,78 @@ def test_a_running_allocation_records_no_end_from_the_controllers_projection(fak
 def test_srun_rejects_env_value_that_would_split_export():
     with pytest.raises(ValueError, match="UCX_NET_DEVICES"):
         srun_argv(None, ["true"], container=ContainerSpec(image="i", env={"UCX_NET_DEVICES": "a,b"}))
+
+
+ENDED = ["COMPLETED", "FAILED", "TIMEOUT", "OUT_OF_MEMORY", "NODE_FAIL", "BOOT_FAIL",
+         "PREEMPTED", "CANCELLED", "CANCELLED by 1001"]  # fmt: skip
+PATCHES_SLURM = settings(suppress_health_check=[HealthCheck.function_scoped_fixture])
+
+
+@given(state=st.sampled_from(ENDED), code=st.integers(0, 255), signal=st.integers(0, 200))
+def test_an_ended_job_exits_128_plus_its_signal_or_else_with_its_status(state, code, signal):
+    status = cli.job_status(state, f"{code}:{signal}")
+
+    if (state, code, signal) == ("COMPLETED", 0, 0):
+        assert (status.state, status.exit_code) == (JobState.SUCCEEDED, 0)
+    else:
+        assert status.state in {JobState.FAILED, JobState.CANCELLED}
+        assert status.exit_code == (128 + signal if 1 <= signal <= 64 else code)
+
+
+@PATCHES_SLURM
+@given(
+    state=st.sampled_from(["PENDING", "CONFIGURING", "RUNNING", "COMPLETED", "FAILED", "TIMEOUT"]),
+    times=st.lists(st.integers(1_700_000_000, 1_900_000_000), min_size=3, max_size=3).map(sorted),
+    accounting=st.booleans(),
+)
+def test_an_unfinished_job_reports_no_projected_start_or_end(monkeypatch, state, times, accounting):
+    submitted, started, ended = times
+    fields = f"JobState={state} ExitCode=0:0 NodeList=gpu01 SubmitTime={submitted} StartTime={started} EndTime={ended}"
+    answers = {
+        "sacct": f"{state}|0:0|gpu01|{submitted}|{started}|{ended}|cpu=1" if accounting else "",
+        "scontrol": f"JobId=42 {fields} AllocTRES=cpu=1",
+    }
+    monkeypatch.setattr(cli, "_query", lambda argv, env=None: answers[argv[0]])
+
+    status = cli.observe(Job("42"))
+
+    def moment(epoch):
+        return datetime.fromtimestamp(epoch, UTC)
+
+    assert status.submitted_at == moment(submitted)
+    assert status.started_at == (None if state == "PENDING" else moment(started))
+    finished = state not in {"PENDING", "CONFIGURING", "RUNNING"}
+    assert status.ended_at == (moment(ended) if finished else None)
+
+
+LOST = {"NODE_FAIL": "JobNodeFail", "BOOT_FAIL": "JobBootFail", "PREEMPTED": "JobPreempted",
+        "CANCELLED": "JobCancelled", "CANCELLED by 1001": "JobCancelled"}  # fmt: skip
+
+
+class FinishedStep:
+    """A container step that already exited with ``returncode``."""
+
+    def __init__(self, returncode: int) -> None:
+        self.returncode = returncode
+
+    def poll(self) -> int:
+        return self.returncode
+
+
+@PATCHES_SLURM
+@given(
+    allocation=st.sampled_from([*LOST, "RUNNING", "COMPLETING", "COMPLETED", "FAILED", "TIMEOUT", ""]),
+    returncode=st.integers(1, 255) | st.integers(-64, -1),
+)
+def test_a_failed_container_step_is_retriable_exactly_when_its_allocation_was_lost(
+    monkeypatch, allocation, returncode
+):
+    monkeypatch.setattr(cli, "observe", lambda job: cli.job_status(allocation, "0:0"))
+    backend = slurm_backend()
+
+    backend.state(slurm.SlurmJob("42", step=FinishedStep(returncode)))
+
+    error = backend.life.event.finish(1).error
+    assert (error.type, error.retriable) == (
+        (LOST[allocation], True) if allocation in LOST else ("JobFailed", False)
+    )

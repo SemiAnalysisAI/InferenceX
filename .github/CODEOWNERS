@@ -36,3 +36,10 @@ experimental/ @functionstackx
 
 # SRT Slurm patches
 /inferencex-e2e/runners/srt-slurm/patches/ @cquil11 @SemiAnalysisAI/core
+
+# TokenSpeed (LightSeek) recipes, backend and patches
+/inferencex-e2e/benchmarks/**/tokenspeed/ @raikonenfnu @syuoni @SemiAnalysisAI/core
+/inferencex-e2e/benchmarks/multi_node/srt-slurm-recipes/configs/tokenspeed-*.sh @raikonenfnu @syuoni @SemiAnalysisAI/core
+/inferencex-e2e/infx/bench/tokenspeed_l2.py @raikonenfnu @syuoni @SemiAnalysisAI/core
+/inferencex-e2e/infx/results/agentic/backends/tokenspeed.py @raikonenfnu @syuoni @SemiAnalysisAI/core
+/inferencex-e2e/runners/srt-slurm/patches/*-tokenspeed-*.patch @raikonenfnu @syuoni @SemiAnalysisAI/core

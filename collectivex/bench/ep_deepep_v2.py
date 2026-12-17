@@ -16,23 +16,14 @@ from ep_legacy_ll import LegacyBufferLL
 
 try:
     import deep_ep
-    from deep_ep import ElasticBuffer  # type: ignore
+    # V2.5 renamed ElasticBuffer to EPBuffer and kept every argument used here (deepep-v26).
+    ElasticBuffer = getattr(deep_ep, "ElasticBuffer", None) or getattr(deep_ep, "EPBuffer")
 except Exception as exc:  # pragma: no cover - requires the benchmark image
     print(f"ERROR: DeepEP V2 import failed: {exc!r}", file=sys.stderr)
     raise
 
 
-# The source pin in runtime/common.sh is upstream main, which carries #630 and #640; pools that opt
-# into AWS's EFA fork build it instead (collx_select_deepep_v2_source), and backend preparation
-# exports the chosen source as COLLX_DEEPEP_SOURCE (repo@commit). This adapter does not check the
-# wheel's commit tag, only that the loaded deep_ep exposes ElasticBuffer. The commit feeds
-# `library_version`, since the wheel reports 2.1.0+local (the build patches the tree, so setup.py
-# finds no clean git hash).
 _UPSTREAM_REPO = "https://github.com/deepseek-ai/DeepEP"
-_DEEPEP_REPO, _, _DEEPEP_COMMIT = (
-    os.environ.get("COLLX_DEEPEP_SOURCE") or f"{_UPSTREAM_REPO}@01dc3aaac82068020353dce2c302e38153c0bfaa"
-).rpartition("@")
-_EFA_FORK = _DEEPEP_REPO != _UPSTREAM_REPO
 
 # vLLM's ElasticBuffer flags: VLLM_DEEPEP_V2_PREFER_OVERLAP and
 # VLLM_DEEPEP_V2_ALLOW_MULTIPLE_REDUCTION both default to 0 (vllm/envs.py) and reach the buffer
@@ -128,6 +119,16 @@ class DeepEPV2Backend(LegacyBufferLL, EPBackend):
     # phases ("-vllm-nosync").
     kernel_generation = "v2-elastic-buffer-vllm-nosync"
     SUPPORTED_MODES = ("normal", "low-latency")
+    # What a later DeepEP generation changes (ep_deepep_v26): the buffer class the loaded deep_ep
+    # must expose, whether dispatch copies the handle, and whether the build carries the
+    # EP_WIN_RELAXED_ORDERING opt-out patch.
+    _buffer_class = "ElasticBuffer"
+    _default_source = f"{_UPSTREAM_REPO}@01dc3aaac82068020353dce2c302e38153c0bfaa"
+    # prepare_backend.sh patches the legacy low-latency kernels for hidden 3584 and top-16
+    # (patch_ll_shape.py); the version says so, since the pinned commit alone would not.
+    _source_patches = "+ll-h3584-top16"
+    _handle_copy = True
+    _window_opt_out = True
     SUPPORTED_PRECISIONS = ("bf16", "fp8")
     # Legacy decode kernels are graph compatible; ElasticBuffer normal replays at decode only.
     CUDA_GRAPH_MODES = ("normal", "low-latency")
@@ -153,6 +154,12 @@ class DeepEPV2Backend(LegacyBufferLL, EPBackend):
         # Mode picks the kernel family (normal ElasticBuffer vs low-latency legacy
         # Buffer); base SUPPORTED_MODES enforces the allowed set.
         super().__init__(args, rank, world_size, local_rank, device)
+        # The patched wheel can report only a local version, so preparation supplies the commit.
+        source = os.environ.get("COLLX_DEEPEP_SOURCE") or self._default_source
+        self._repo, _, self._commit = source.rpartition("@")
+        if not self._repo or not self._commit:
+            raise RuntimeError(f"{self.name} requires COLLX_DEEPEP_SOURCE=repo@commit")
+        self._efa_fork = self._repo != _UPSTREAM_REPO
         self.group = dist.group.WORLD
         # Under FP8, normal mode quantizes inside the timed dispatch and low-latency casts inside
         # the dispatch kernel; either way the dequant lands in stage() (stage_device_work).
@@ -170,13 +177,16 @@ class DeepEPV2Backend(LegacyBufferLL, EPBackend):
         # (host_synced_dispatch stays False).
         if self.mode == "normal":
             self.combine_reduction = "domain-fp32" if _ALLOW_MULTIPLE_REDUCTION else "rank-fp32"
-        if (os.environ.get("EP_WIN_RELAXED_ORDERING") == "1" and self.mode == "normal"
+        if (self._window_opt_out and os.environ.get("EP_WIN_RELAXED_ORDERING") == "1" and self.mode == "normal"
                 and world_size > int(args.scale_up_domain)):
             self.kernel_generation += "-relaxed-ordering"  # its own series; see methodology.md
-        if _EFA_FORK and self.mode == "normal":
+        if self._efa_fork and self.mode == "normal":
             self.kernel_generation += "-aws-efa-fork"  # AWS's EFA kernels; its own series
         if self.mode == "low-latency":
             self._enable_ll("legacy-buffer-ll")  # the legacy Buffer IBGDA decode kernels
+            # No engine build takes this shape in low-latency mode: the kernels run here only
+            # with patch_ll_shape.py applied (hidden 3584, top-16), so the row is a library row.
+            self.maturity = "candidate"
 
     @property
     def cuda_graph_supported(self) -> bool:
@@ -188,12 +198,12 @@ class DeepEPV2Backend(LegacyBufferLL, EPBackend):
 
     @property
     def library_version(self) -> str:
-        """The installed wheel at the pinned source commit, e.g. 2.1.0+local@01dc3aa..."""
+        """The installed wheel, declared source commit and build patches."""
         try:
             wheel = metadata.version("deep_ep")
         except metadata.PackageNotFoundError:
             wheel = getattr(deep_ep, "__version__", "unknown")
-        return f"{wheel}@{_DEEPEP_COMMIT}"
+        return f"{wheel}@{self._commit}{self._source_patches}"
 
     def _dispatch_capacity(self, tokens):
         """Per-call `num_max_tokens_per_rank`: without the host sync DeepEP receives that many
@@ -209,6 +219,9 @@ class DeepEPV2Backend(LegacyBufferLL, EPBackend):
         # goes hybrid only when the NVLink (LSA) team is smaller than the world, so passing False
         # inside one domain selects the same direct kernels while skipping the GIN set-up.
         allow_hybrid_mode = _configure_gin_mode(args, world_size)
+        # Fail closed on the other generation's wheel (a V2 row loading V2.6 or the reverse).
+        if ElasticBuffer.__name__ != self._buffer_class:
+            raise RuntimeError(f"invalid DeepEP runtime: deep_ep.{self._buffer_class} is absent")
         self.buffer = ElasticBuffer(
             self.group,
             num_max_tokens_per_rank=self.max_tokens,
@@ -286,13 +299,14 @@ class DeepEPV2Backend(LegacyBufferLL, EPBackend):
             "allow_multiple_reduction": _ALLOW_MULTIPLE_REDUCTION,
             "do_cpu_sync": False,
             "do_expand": False,
+            "do_handle_copy": self._handle_copy,
             "receive_capacity": "next-pow2-of-tokens",
             "buffer_tokens_per_rank": getattr(self, "max_tokens", None),
             "zero_copy": False,
             "finalize_copy": True,
-            "deepep_source": _DEEPEP_REPO.removeprefix("https://github.com/"),
+            "deepep_source": self._repo.removeprefix("https://github.com/"),
             # The fork's scale-out kernel pair (unordered by default); upstream has one.
-            "hybrid_kernel": os.environ.get("EP_HYBRID_KERNEL", "unordered") if _EFA_FORK else "ordered",
+            "hybrid_kernel": os.environ.get("EP_HYBRID_KERNEL", "unordered") if self._efa_fork else "ordered",
         })
         return details
 
@@ -345,8 +359,6 @@ class DeepEPV2Backend(LegacyBufferLL, EPBackend):
         # DeepEP V2's kernels key routing indices on deep_ep.topk_idx_t, not int64.
         return deep_ep.topk_idx_t
 
-    # ---- normal-mode transport (LegacyBufferLL routes by mode; low-latency lives there) ----
-
     def _normal_dispatch(self, p):
         # Quantise here, not in make_problem: production runs one fused bf16->fp8 kernel per
         # forward pass immediately before this collective, so the timed window must contain it.
@@ -360,7 +372,7 @@ class DeepEPV2Backend(LegacyBufferLL, EPBackend):
             expert_alignment=1,
             num_sms=self._dispatch_num_sms,  # 0 (DeepEP's model) unless rdma_gbs is set
             async_with_compute_stream=False,
-            do_handle_copy=True,
+            do_handle_copy=self._handle_copy,
             do_cpu_sync=False,
             do_expand=False,
         )

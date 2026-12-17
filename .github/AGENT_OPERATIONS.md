@@ -99,6 +99,9 @@ Eval selection, the `--no-evals` / `--evals-only` / `--all-evals` flags, and cha
 - Disaggregated multi-node results add `prefill_gpu_energy_j`, `decode_gpu_energy_j`, `prefill_avg_power_w`, `decode_avg_power_w`, `prefill_joules_per_input_token` and `decode_joules_per_output_token`.
   - Role energy covers the whole formal benchmark window, not kernel-level phases.
   - Role watts = role energy ÷ window duration ÷ role GPU count.
+- Points whose completed-request token lists reproduce the result's counts add `active_token_joules_per_query_p50`, `active_token_joules_per_query_p90`, `active_token_request_count` and `active_token_weight_source`: the median and P90 of each request's share of `total_gpu_energy_j`, split by uncached prompt plus output tokens, whose mean is the J per query.
+  - `active_token_weight_source` is `per_request` (each request's cached count, aggregated runs only), `uniform_share` (the trusted engine cache share for every request) or `total_tokens` (cache ignored, as on fixed-sequence and disaggregated rows).
+  - The four keys are omitted, never published as invalid, when the counts cannot be split; they do not change `power_valid`.
 - Topology: the manifest's `expected_devices` placement is the deployment's topology.
   - GPU power publishes only when the result row's GPU counts match the placement role for role; a count mismatch withholds as `topology_row_mismatch`.
   - Power is also withheld as `het_group_invalid` when roles share or straddle het groups, and as `package_recompute_invalid` when a planned GPU was never sampled or carries two roles.

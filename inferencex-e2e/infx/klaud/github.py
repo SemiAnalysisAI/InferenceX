@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+import os
 import re
 import subprocess
 import sys
@@ -18,6 +19,7 @@ from urllib.parse import quote
 from infx import github
 
 MIN_API_BUDGET = 1000
+STATE_ERRORS = (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError)
 
 
 class VerificationError(ValueError):
@@ -94,7 +96,7 @@ def api_budget() -> int | None:
         )
         core = json.loads(result.stdout)["resources"]["core"]
         remaining, limit, reset = int(core["remaining"]), int(core["limit"]), int(core["reset"])
-    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+    except STATE_ERRORS:
         return None
     print(
         f"Klaud GitHub API budget: {remaining} of {limit} requests left, "
@@ -107,6 +109,13 @@ def budget_low() -> bool:
     """Whether gh's token has fewer than MIN_API_BUDGET requests left; unreadable is not low."""
     remaining = api_budget()
     return remaining is not None and remaining < MIN_API_BUDGET
+
+
+def append_step_file(variable: str, text: str) -> None:
+    """Append ``text`` to the Actions step file ``$variable`` names, if the step has one."""
+    if filename := os.environ.get(variable):
+        with open(filename, "a") as output:
+            output.write(text)
 
 
 writes = 0
@@ -128,6 +137,58 @@ def write(
     global writes  # noqa: PLW0603
     writes += 1
     return github.api(repository, path, token, method=method, data=payload)
+
+
+_REPOSITORY_ID = (
+    "query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { id } }"
+)
+_DELETE_REF = (
+    "mutation($repository: ID!, $ref: GitRefname!, $before: GitObjectID!, $after: GitObjectID!)"
+    " { updateRefs(input: {repositoryId: $repository, refUpdates:"
+    " [{name: $ref, beforeOid: $before, afterOid: $after}]}) { clientMutationId } }"
+)
+# GraphQL node IDs never change, so each repository's is looked up once per process.
+repository_ids: dict[str, str] = {}
+
+
+def graphql(query: str, variables: dict[str, str]) -> dict:
+    """Return the ``data`` of a GraphQL request sent through gh.
+
+    gh exits non-zero when the reply carries errors, which raises ``CalledProcessError``.
+    """
+    return json.loads(
+        subprocess.run(
+            ["gh", "api", "graphql", "--input", "-"],
+            input=json.dumps({"query": query, "variables": variables}),
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=True,
+        ).stdout
+    )["data"]
+
+
+def delete_ref(repository: str, branch: str, sha: str) -> None:
+    """Delete ``branch`` only while it still points at ``sha``, counting a write.
+
+    GitHub refuses the deletion when the branch moved or is gone; that raises
+    ``CalledProcessError`` like any other failure.
+    """
+    global writes  # noqa: PLW0603
+    if repository not in repository_ids:
+        owner, name = repository.split("/")
+        data = _retrying(lambda: graphql(_REPOSITORY_ID, {"owner": owner, "name": name}))
+        repository_ids[repository] = data["repository"]["id"]
+    writes += 1
+    graphql(
+        _DELETE_REF,
+        {
+            "repository": repository_ids[repository],
+            "ref": "refs/heads/" + branch,
+            "before": sha,
+            "after": "0" * 40,
+        },
+    )
 
 
 def artifacts(repository: str, run_id: int) -> list[dict]:

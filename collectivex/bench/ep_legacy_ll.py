@@ -85,18 +85,11 @@ def _ll_dequant_static(fp8, scales):
     """Static-shape FP32-accumulate dequant of the low-latency FP8 (e4m3, per-128-block FP32
     scale) receive buffer to BF16.
 
-    deep_ep's ``per_token_cast_back`` is ``@torch.compile(dynamic=True)``, which emits a
-    generic near-eager kernel (~3.2 ms measured on the fixed low-latency recv shape
-    ``[num_local_experts, cap*num_ranks, hidden]`` = (32, 2048, 7168) at EP8). The low-latency
-    padded shape is constant on every dispatch, so a static (``dynamic=False``) compile fuses
-    to one FP32 pass (~0.5 ms, 6.3x, bit-identical to the dynamic kernel on valid slots). The
-    dequant runs in every timed `stage` sample and once per other component's warm-up, so the
-    call count is large enough that the dynamic kernel's per-call overhead overran the leg's
-    wall-clock budget (all ranks SIGKILLed ~22 min in, no result); the static form brings FP8
-    low-latency inside the budget BF16 already meets. Padding slots decode to NaN in both
-    forms (FP8 padding bytes) — harmless, because combine is handle-indexed and never reads
-    padding. Only the padded low-latency recv uses this; normal-mode and the oracle's
-    source-payload cast keep the pinned ``per_token_cast_back``.
+    The padded receive shape [num_local_experts, cap * num_ranks, hidden] stays fixed
+    across dispatches, so static compilation can fuse the conversion into one FP32 pass.
+    For Kimi with cap 256 this is (112, 2048, 3584) at EP8 and (56, 4096, 3584) at EP16.
+    Padding may decode to NaN, but the handle indexes only valid slots. Normal mode and the
+    oracle's source-payload cast keep deep_ep's dynamic per_token_cast_back.
     """
     e, s, h = fp8.shape
     values = fp8.to(torch.float32).view(e, s, h // 128, 128)
@@ -168,8 +161,6 @@ class LegacyBufferLL:
                 (T, self.args.hidden), dtype=torch.bfloat16, device=self.device)
         return problem
 
-    # ---- transport contract, routed by mode ----------------------------------------------
-
     def create_buffer(self, spec):
         if self.mode == "low-latency":
             return self._create_ll_buffer(spec)
@@ -223,8 +214,6 @@ class LegacyBufferLL:
             recv_topk_weights=recv_topk_weights,
             handle=handle,
         )
-
-    # ---- shared low-latency pieces --------------------------------------------------------
 
     def _ll_geometry(self, spec, buffer_cls, label):
         """Fix the low-latency receive geometry and return the Buffer's RDMA byte count.

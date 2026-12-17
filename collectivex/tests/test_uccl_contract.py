@@ -6,7 +6,6 @@ from __future__ import annotations
 import importlib
 import json
 import os
-import re
 import subprocess
 import sys
 import tempfile
@@ -139,19 +138,9 @@ def _built(module, world_size=8, max_tokens=64, **updates):
     return backend, FakeBuffer.built[-1]
 
 
-def _prepare_snippet(*functions):
-    """The UCCL build constants and the named functions from prepare_backend.sh, which cannot be
-    sourced whole (it changes directory and runs its main)."""
-    text = PREPARE.read_text()
-    parts = re.findall(r"^readonly (?:-a )?UCCL_BUILD_\w+=.*$", text, re.MULTILINE)
-    for name in functions:
-        parts.append(re.search(rf"^{name}\(\) \{{$.*?^\}}$", text, re.MULTILINE | re.DOTALL).group(0))
-    return "\n".join(parts)
-
-
-def _prepare(functions, call, *args, env=None):
-    return subprocess.run(["bash", "-c", f"{_prepare_snippet(*functions)}\n{call}", "uccl", *args],
-                          capture_output=True, text=True, check=False, env={**os.environ, **(env or {})})
+def _prepare(call, *args, env=None):
+    return subprocess.run(["bash", "-c", 'source "$1" || exit 1\nshift\n' + call, "uccl", PREPARE, *args],
+                          capture_output=True, text=True, env={**os.environ, **(env or {})})
 
 
 class ImportIdentity(unittest.TestCase):
@@ -313,7 +302,7 @@ class Provenance(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             record_path = Path(tmp) / "site" / "collx_uccl_build.json"
             (Path(tmp) / "site" / "deep_ep").mkdir(parents=True)
-            written = _prepare(["uccl_record_build"], 'uccl_record_build "$1" sm90', tmp,
+            written = _prepare('uccl_record_build "$1" sm90', tmp,
                                env={"COLLX_UCCL_COMMIT": PIN})
             self.assertEqual(written.returncode, 0, written.stderr)
             record = json.loads(record_path.read_text())
@@ -321,14 +310,16 @@ class Provenance(unittest.TestCase):
             deep_ep = types.SimpleNamespace(__file__=str(Path(tmp) / "site" / "deep_ep" / "__init__.py"))
             with mock.patch.object(self.module, "deep_ep", deep_ep), \
                     mock.patch.object(self.module.metadata, "version", return_value="0.1.0"):
-                # The flags the build recorded are the flags every row publishes.
-                self.assertEqual(self.module._library_version(),
-                                 f"uccl@df000fd3001d deep_ep==0.1.0 {record['build_flags']}")
+                self.assertEqual(
+                    self.module._library_version(),
+                    "uccl@df000fd3001d deep_ep==0.1.0 USE_DMABUF=1 PER_EXPERT_BATCHING=1 "
+                    "patch:ll-h3584",
+                )
                 record_path.unlink()
                 self.assertEqual(self.module._library_version(), "uccl@unrecorded deep_ep==0.1.0")
 
     def test_the_build_keys_the_shared_cache(self):
-        rooted = _prepare(["backend_cache_root", "uccl_cache_root"], 'uccl_cache_root "$1"', "9.0", env={
+        rooted = _prepare('uccl_cache_root "$1"', "9.0", env={
             "COLLX_BACKEND_CACHE_ROOT": "/cache", "COLLECTIVEX_IMAGE": "img", "COLLX_UCCL_COMMIT": PIN})
         self.assertEqual(rooted.returncode, 0, rooted.stderr)
         # cache root, backend, cpu, arch, image, commit prefix, then the build generation.
@@ -340,7 +331,7 @@ class EfaBuild(unittest.TestCase):
     share a cache."""
 
     def _variant(self, fabric, nodes):
-        result = _prepare(["uccl_efa_build"], "uccl_efa_build", env={
+        result = _prepare("uccl_efa_build", env={
             "COLLX_RDMA_FABRIC": fabric, "COLLX_NODES": str(nodes)})
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout
@@ -371,10 +362,10 @@ class ImportProbe(unittest.TestCase):
             if shadow:  # a UCCL-shaped deep_ep ahead of the cache on the path
                 (fakes / "deep_ep").mkdir()
                 (fakes / "deep_ep" / "__init__.py").write_text(self.UCCL_WRAPPER)
-            recorded = _prepare(["uccl_record_build"], 'uccl_record_build "$1" sm90', str(site.parent),
+            recorded = _prepare('uccl_record_build "$1" sm90', str(site.parent),
                                 env={"COLLX_UCCL_COMMIT": commit})
             self.assertEqual(recorded.returncode, 0, recorded.stderr)
-            return _prepare(["uccl_probe"], 'uccl_probe "$1"', str(site.parent), env={
+            return _prepare('uccl_probe "$1"', str(site.parent), env={
                 "COLLX_UCCL_COMMIT": PIN, "PYTHONPATH": os.pathsep.join((str(fakes), str(site)))})
 
     def test_uccls_wrapper_from_the_prepared_cache_passes(self):
