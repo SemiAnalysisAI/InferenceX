@@ -453,15 +453,6 @@ wheels = [
 ]
 
 [[package]]
-name = "codeowners"
-version = "0.9.0"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/9d/da/494da11868328ada7260dfae6e535cf19b1117b05882626f4ecac8d5824f/codeowners-0.9.0.tar.gz", hash = "sha256:afa952d236c3c998b10ffddb5f92564becb27bd83cd3ce98f4566e83aa958e3c", size = 41352, upload-time = "2026-06-28T15:09:10.816Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/de/c9/6f8ac752fa58998a28d0f84bc0d0048cba1c6153bee61839f0ee1aa0588b/codeowners-0.9.0-py3-none-any.whl", hash = "sha256:28910812aeb60606c789a0dac7becdb39d7426719df4886a2ce11c9f3bab4360", size = 8826, upload-time = "2026-06-28T15:09:09.73Z" },
-]
-
-[[package]]
 name = "colorama"
 version = "0.4.6"
 source = { registry = "https://pypi.org/simple" }
@@ -1030,7 +1021,6 @@ results = [
     { name = "tabulate" },
 ]
 workflows = [
-    { name = "codeowners" },
     { name = "gitpython" },
     { name = "pygithub" },
 ]
@@ -1053,7 +1043,6 @@ test = [
 
 [package.metadata]
 requires-dist = [
-    { name = "codeowners", marker = "extra == 'workflows'", specifier = "==0.9.0" },
     { name = "gitpython", marker = "extra == 'workflows'", specifier = "==3.2.1" },
     { name = "jinja2", marker = "extra == 'recipes'", specifier = "==3.1.6" },
     { name = "marshmallow", marker = "extra == 'recipes'", specifier = "==4.3.1" },
