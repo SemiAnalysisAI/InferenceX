@@ -19,6 +19,7 @@ import math
 import os
 import statistics
 import tempfile
+from importlib.util import find_spec
 from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -655,6 +656,20 @@ class EagerAlignment(unittest.TestCase):
 
 
 class GraphAlignmentAndValueCheck(unittest.TestCase):
+    @unittest.skipUnless(find_spec("torch") is not None, "replay poisoning requires torch")
+    def test_replay_poison_reaches_exposed_tensors_only(self):
+        import torch
+
+        timing = ep_timing.GraphTiming(mock.Mock())
+        received, scales, dispatched, staged, combined = torch.ones(5, 1).unbind()
+        handle = SimpleNamespace(recv_x=(received,), dispatch_output=dispatched,
+                                 dispatch_scales=scales, combine_input=SimpleNamespace(tensor=staged))
+        timing.capture_pairs = mock.Mock(return_value=(mock.Mock(), {}, combined, handle))
+        with mock.patch.object(torch.cuda, "synchronize"), mock.patch.object(torch.distributed, "barrier"):
+            result = timing.replay_output(new_problem())
+        self.assertTrue(torch.isnan(torch.stack([received, dispatched, result])).all().item())
+        self.assertEqual((scales.item(), staged.item()), (1.0, 1.0))
+
     def test_the_replay_value_check_poisons_what_dispatch_wrote_before_replaying(self):
         backend = _ChainBackend(stage_device_work=True, fp8_consume="native", precision="fp8")
         order, combined = [], _Combined(1.0)

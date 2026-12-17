@@ -299,6 +299,7 @@ class DeepEPV2Backend(LegacyBufferLL, EPBackend):
             "allow_multiple_reduction": _ALLOW_MULTIPLE_REDUCTION,
             "do_cpu_sync": False,
             "do_expand": False,
+            "do_handle_copy": self._handle_copy,
             "receive_capacity": "next-pow2-of-tokens",
             "buffer_tokens_per_rank": getattr(self, "max_tokens", None),
             "zero_copy": False,

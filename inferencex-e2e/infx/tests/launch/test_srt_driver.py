@@ -1037,8 +1037,60 @@ def test_an_agentic_eval_runs_the_acceptance_gate_as_its_benchmark_stage(harness
     workspace = harness.workspace
     assert (workspace / "results_gsm8k.json").read_text() == "{}"
     verdict = json.loads((workspace / f"al_gate_{env['RESULT_FILENAME']}.json").read_text())
-    assert verdict == {"status": "below", "result_filename": env["RESULT_FILENAME"]}
+    assert verdict == {"status": "pass", "result_filename": env["RESULT_FILENAME"]}
     assert not (workspace / "al_gate").exists()
+
+
+def test_an_agentic_eval_fails_when_the_acceptance_gate_mismatches(harness):
+    dataset = harness.workspace / GATE_DATASET
+    dataset.parent.mkdir()
+    dataset.write_text("{}\n")
+    env = lane_env(
+        harness, "gb300-nv", DRAFTING_LANE, MODEL_PREFIX="dsv4", PRECISION="fp4",
+        FRAMEWORK="dynamo-vllm", MODEL="deepseek-ai/DeepSeek-V4-Pro", IS_AGENTIC="1",
+        SPEC_DECODING="mtp", ISL="0", OSL="0", EVAL_ONLY="true", FAKE_RESULTS="gate",
+        FAKE_AL_GATE_STATUS="below", EVAL_CONC="4", AL_GATE_DATASET=GATE_DATASET,
+    )  # fmt: skip
+    result = launch(env, harness.config, harness.workspace)
+    assert result.returncode == 1
+    assert "AL gate failed (below)" in result.stderr
+
+    verdict = json.loads((harness.workspace / f"al_gate_{env['RESULT_FILENAME']}.json").read_text())
+    assert verdict == {"status": "below", "result_filename": env["RESULT_FILENAME"]}
+
+
+def test_an_agentic_eval_fails_before_launch_when_no_golden_curve_matches(harness):
+    dataset = harness.workspace / GATE_DATASET
+    dataset.parent.mkdir()
+    dataset.write_text("{}\n")
+    mismatched_lane = LANE_FRAGMENT.replace(
+        "  decode:\n    nodes: 1\n    workers: 1\n    gpus: 8\n    args:\n",
+        "  decode:\n    nodes: 1\n    workers: 1\n    gpus: 8\n    args:\n"
+        '      speculative-config: \'{"method": "mtp", "num_speculative_tokens": 3, "rejection_sample_method": "block"}\'\n',
+    )
+    env = lane_env(
+        harness, "gb300-nv", mismatched_lane, MODEL_PREFIX="dsv4", PRECISION="fp4",
+        FRAMEWORK="dynamo-vllm", MODEL="deepseek-ai/DeepSeek-V4-Pro", IS_AGENTIC="1",
+        SPEC_DECODING="mtp", ISL="0", OSL="0", EVAL_ONLY="true", FAKE_RESULTS="gate",
+        EVAL_CONC="4", AL_GATE_DATASET=GATE_DATASET,
+    )  # fmt: skip
+    result = launch(env, harness.config, harness.workspace)
+    assert result.returncode != 0
+    assert srtctl_calls(harness.logs) == []
+    assert "speedbench-al.yml" in result.stderr
+
+
+def test_an_agentic_eval_fails_before_launch_when_configured_prompts_are_missing(harness):
+    env = lane_env(
+        harness, "gb300-nv", DRAFTING_LANE, MODEL_PREFIX="dsv4", PRECISION="fp4",
+        FRAMEWORK="dynamo-vllm", MODEL="deepseek-ai/DeepSeek-V4-Pro", IS_AGENTIC="1",
+        SPEC_DECODING="mtp", ISL="0", OSL="0", EVAL_ONLY="true", FAKE_RESULTS="gate",
+        EVAL_CONC="4", AL_GATE_DATASET=GATE_DATASET,
+    )  # fmt: skip
+    result = launch(env, harness.config, harness.workspace)
+    assert result.returncode != 0
+    assert srtctl_calls(harness.logs) == []
+    assert "blocking AL gate requires staged SPEED-Bench prompts" in result.stderr
 
 
 def test_an_agentic_eval_without_staged_prompts_runs_alone_and_records_why(harness):
