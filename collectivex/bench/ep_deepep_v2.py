@@ -236,8 +236,10 @@ class DeepEPV2Backend(LegacyBufferLL, EPBackend):
             explicitly_destroy=True,
             # 0 is upstream's use-the-default sentinel; only hybrid (GIN) mode
             # needs the explicit budget-derived allocation.
+            # The AWS fork sizes its own GIN contexts for the unordered kernels (11 by default).
             num_allocated_qps=(
-                _hybrid_num_allocated_qps(world_size) if allow_hybrid_mode else 0
+                _hybrid_num_allocated_qps(world_size)
+                if allow_hybrid_mode and not self._efa_fork else 0
             ),
         )
         # The hybrid choice above matches vLLM's autoselect only if the registry's scale-up domain
@@ -272,6 +274,7 @@ class DeepEPV2Backend(LegacyBufferLL, EPBackend):
             "allow_hybrid_mode": allow_hybrid_mode,
             "lsa_team_ranks": lsa_ranks,
             "sm_model_rdma_gbs": rdma_gbs or None,
+            "nccl_gin_type": os.environ.get("NCCL_GIN_TYPE"),
         }
         self._realized = realized
         jit_cache_directory = _jit_cache_directory(

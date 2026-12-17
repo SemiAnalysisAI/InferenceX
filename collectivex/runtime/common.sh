@@ -340,6 +340,11 @@ collx_add_host_verbs_provider_mount() {
 collx_apply_efa_profile() {
   local root="$COLLX_EFA_HOST_ROOT" path dir joined=""
   export NCCL_NET_PLUGIN=ofi NCCL_GIN_TYPE=2
+  # The AWS fork's unordered hybrid kernels need only weak signals, so DeepEP V2 on the fork runs
+  # the plugin's GPU-initiated backend (EFA GDA) instead of the CPU proxy.
+  if [ "${COLLX_BENCH:-}" = deepep-v2 ] && [ "${COLLX_DEEPEP_EFA_FORK:-}" = 1 ]; then
+    export NCCL_GIN_TYPE=5
+  fi
   if [ -n "${COLLX_OFI_NCCL_LIB_DIR:-}" ]; then
     export NCCL_NET_PLUGIN="$COLLX_OFI_NCCL_LIB_DIR/libnccl-net-ofi.so" \
       NCCL_TUNER_PLUGIN="$COLLX_OFI_NCCL_LIB_DIR/libnccl-ofi-tuner.so"
