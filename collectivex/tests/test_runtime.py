@@ -485,11 +485,20 @@ class Fp8QuantizerProbeTests(unittest.TestCase):
 
     SCRIPT = 'source "$RUNTIME/prepare_backend.sh" || exit 1; fp8_quantizer_probe; echo "rc=$?"'
 
-    def _probe(self, bench: str, pythonpath: str = "") -> subprocess.CompletedProcess:
+    def _probe(self, bench: str, pythonpath: str = "", venv: str = "") -> subprocess.CompletedProcess:
         return run_common(self.SCRIPT, env={
-            "PATH": os.environ["PATH"], "RUNTIME": str(RUNTIME), "COLLX_BENCH": bench,
-            "PYTHONPATH": pythonpath,
+            "PATH": (f"{venv}/bin:" if venv else "") + os.environ["PATH"], "RUNTIME": str(RUNTIME),
+            "COLLX_BENCH": bench, "PYTHONPATH": pythonpath,
         })
+
+    @staticmethod
+    def _venv(root: str, name: str, system_site_packages: bool) -> str:
+        """The rank interpreter: a venv that sees the image's packages, or one that does not."""
+        import venv
+
+        path = str(Path(root) / name)
+        venv.create(path, system_site_packages=system_site_packages, with_pip=False, symlinks=True)
+        return path
 
     def test_mori_binds_aiters_operator_and_names_its_version(self) -> None:
         with tempfile.TemporaryDirectory() as packages:
@@ -507,12 +516,28 @@ class Fp8QuantizerProbeTests(unittest.TestCase):
             # Shadow any installed engine so the binders fail on every host.
             for name in ("aiter", "vllm", "torch"):
                 (Path(packages) / f"{name}.py").write_text("raise ImportError('absent')\n", encoding="utf-8")
+            # Whatever interpreter runs this suite, the ranks' one sees the image's packages.
+            shared = self._venv(packages, "shared", system_site_packages=True)
             for bench in ("deepep-v2", "deepep-v26", "uccl-ep", "flashinfer-ep", "mori"):
                 with self.subTest(bench=bench):
-                    result = self._probe(bench, packages)
+                    result = self._probe(bench, packages, shared)
                     self.assertEqual(result.stdout.strip(), "rc=0", result.stderr)
                     self.assertIn("WARNING: the FP8 dispatch quantizer cannot be bound", result.stderr)
                     self.assertIn("absent", result.stderr)
+
+    def test_an_isolated_deepep_venv_reports_the_compiled_arithmetic_as_the_adapter_times_it(self) -> None:
+        # ep_deepep_v2 passes native=False there, so the probe must not ask for vLLM's operator;
+        # the other vLLM-quantizing adapters always bind it, isolated venv or not.
+        with tempfile.TemporaryDirectory() as packages:
+            (Path(packages) / "torch.py").write_text("raise ImportError('absent')\n", encoding="utf-8")
+            isolated = self._venv(packages, "isolated", system_site_packages=False)
+            for bench in ("deepep-v2", "deepep-v26"):
+                with self.subTest(bench=bench):
+                    result = self._probe(bench, packages, isolated)
+                    self.assertEqual(result.stdout.strip(), "rc=0", result.stderr)
+                    self.assertIn("FP8 quantizer: isolated venv", result.stderr)
+                    self.assertNotIn("WARNING", result.stderr)
+            self.assertIn("WARNING", self._probe("uccl-ep", packages, isolated).stderr)
 
     def test_backends_without_a_caller_side_quantizer_are_not_probed(self) -> None:
         for bench in ("nccl-ep", "swap-blocks"):
