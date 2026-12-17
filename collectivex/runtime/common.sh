@@ -20,7 +20,7 @@ COLLX_DEEPEP_V2_COMMIT="01dc3aaac82068020353dce2c302e38153c0bfaa"
 # hybrid kernels that need only the weak GIN signals the aws-ofi-nccl proxy provides. Upstream
 # treats EFA as unsupported (deepseek-ai/DeepEP#369).
 COLLX_DEEPEP_V2_EFA_REPO="https://github.com/amazon-contributing/DeepEP"
-COLLX_DEEPEP_V2_EFA_COMMIT="a227152ac29513b1c702860745a1d1e0111ae0dc"
+COLLX_DEEPEP_V2_EFA_COMMIT="d064549689fadafbe2ddabec7e17c406deaa459b"
 # ElasticBuffer needs NCCL >= 2.30.4. "image" uses the image's own (vLLM v0.32.0 carries 2.30.7),
 # as vLLM's installer does. The fork sets GIN signal requirements (ginStrongSignalsRequired,
 # ginVaSignalsRequired) that NCCL first declares in 2.32, so it installs that wheel into its venv.
@@ -31,8 +31,8 @@ COLLX_DEEPEP_V2_EFA_NCCL_SPEC="nvidia-nccl-cu13==2.32.3"
 # Selects this pool's DeepEP V2 source into COLLX_DEEPEP_V2_REPO/COMMIT/NCCL_SPEC/TORCH_SPEC (the venv cache is keyed
 # on the commit, so the two sources never share a build).
 collx_select_deepep_v2_source() {
-  # Opt-in per pool, not per fabric: on h100-dgxc (p5, 32 EFA NICs per node) the fork's
-  # unordered dispatch times out forwarding scale-out tokens, so it keeps upstream there.
+  # Opt-in per pool (registry network.deepep_efa_fork), not per fabric. Only b300 opts in: on
+  # h100-dgxc (p5) the fork finds no GIN type (nccl.cu:163), so that pool stays on upstream.
   [ "${COLLX_DEEPEP_EFA_FORK:-}" = 1 ] || return 0
   COLLX_DEEPEP_V2_REPO="$COLLX_DEEPEP_V2_EFA_REPO"
   COLLX_DEEPEP_V2_COMMIT="$COLLX_DEEPEP_V2_EFA_COMMIT"
@@ -50,7 +50,7 @@ COLLX_DEEPEP_V26_REPO="https://github.com/deepseek-ai/DeepEP"
 COLLX_DEEPEP_V26_COMMIT="009ee50ae7f076c2e73a15318a4429a442971c5f"
 # V2.6 requires NCCL 2.32.3 (the vLLM v0.32.0 image carries 2.30.7). Part of the venv cache key.
 COLLX_DEEPEP_V26_NCCL_SPEC="nvidia-nccl-cu13==2.32.3"
-COLLX_DEEPEP_V26_BUILD_GEN="v26-2"
+COLLX_DEEPEP_V26_BUILD_GEN="v26-3"
 
 # Must match the image's CUDA line: the cu12 wheel's r12 host library on cu130 images survives
 # on sm90/sm100 but poisons the CUDA context during symmetric-heap init over MNNVL on sm103
@@ -62,7 +62,7 @@ COLLX_DEEPEP_V2_TORCH_SPEC="image"
 
 # Build-recipe generation for the DeepEP venv cache key: bump when build flags change without
 # any pin changing, so venvs that already carry .ready are not reused with a stale recipe.
-COLLX_DEEPEP_V2_BUILD_GEN="imgstack2"
+COLLX_DEEPEP_V2_BUILD_GEN="imgstack3-top16"
 
 COLLX_UCCL_REPO="https://github.com/uccl-project/uccl"
 COLLX_UCCL_COMMIT="df000fd3001da04a397253fd6a2204bde62d32aa"
@@ -70,11 +70,13 @@ COLLX_UCCL_COMMIT="df000fd3001da04a397253fd6a2204bde62d32aa"
 # nccl-extensions (github.com/NVIDIA/nccl-extensions) owns nccl.ep, which nccl4py >= 0.4 does
 # not bundle; its combine-recv fence (DeepEP's LOW_LATENCY_COMBINE_RECV analogue) releases the
 # low-latency ladder clamp. nccl4py and cuda-core are pinned alongside so a rebuild resolves the
-# same tree. Whitespace-separated pip specs: the install site word-splits this deliberately, and the
-# whole string keys the shared cache dir.
+# same tree. The NCCL core wheel is not pinned: this nightly's own bound conflicts with 2.32.3, and
+# each result records the libnccl that loaded (runtime.collective_libraries). Whitespace-separated
+# pip specs: the install site word-splits this deliberately, and the whole string keys the shared
+# cache dir.
 COLLX_NCCL_EP_SPEC="nccl-extensions[cu13]==0.2.0.dev20261021 nccl4py[cu13]==0.5.0 cuda-core==1.2.1"
-# vLLM main's FlashInfer pin and the companions its one-sided all-to-all imports, installed over the
-# image's older FlashInfer. The cubin and jit-cache wheels must match flashinfer-python's version or
+# A FlashInfer newer than the v0.32.0 image's own (0.7.0.post1) and the companions its one-sided
+# all-to-all imports, installed over the image's. The cubin and jit-cache wheels must match flashinfer-python's version or
 # it refuses to import. jit-cache goes in without deps: its per-arch providers hold no all-to-all
 # kernel, which JIT-builds once into the cache. Whitespace-separated pip specs, hashed into the cache key.
 COLLX_FLASHINFER_SPEC="flashinfer-python==0.7.1 flashinfer-cubin==0.7.1 apache-tvm-ffi==0.1.11 \
@@ -84,9 +86,10 @@ COLLX_FLASHINFER_JIT_CACHE_SPEC="flashinfer-jit-cache==0.7.1+cu130"
 # aws-ofi-nccl that prepare_backend.sh builds for multi-node EFA shards whose host plugin predates
 # 1.21 (h100's 1.20). That proxy thread applies every GIN signal with an inline gdrcopy
 # read-modify-write of device memory; 1.21 hands signals to a worker and drops the read (1.3-4.5x on
-# b300 EP16).
-COLLX_OFI_NCCL_VERSION="1.21.1"
-COLLX_OFI_NCCL_SHA256="2533d1ec179a86dcf0470fc39800b06cd9169cd854c0c913cc4782a42f36cff4"
+# b300 EP16). 1.22 adds the EFA GDA device layout (backend version 2) that NCCL 2.32 requests;
+# 1.21 refuses it.
+COLLX_OFI_NCCL_VERSION="1.23.1"
+COLLX_OFI_NCCL_SHA256="0e9e95d5ffbc4e0e23e3eb1fdfcde1921d270e7659b14c2612f33dfe89480cdd"
 # aws-ofi-nccl's configure requires hwloc headers, which runtime images (vLLM's) do not carry. A
 # static, position-independent build of this release goes into the plugin's cache, so the plugin
 # has no runtime hwloc dependency. 2.10.0 is the h100-dgxc hosts' distro version.
@@ -178,7 +181,7 @@ collx_load_operator_config() {
   unset COLLX_SOCKET_IFNAME COLLX_RDMA_DEVICES COLLX_IB_GID_INDEX COLLX_RDMA_SERVICE_LEVEL
   unset COLLX_RDMA_TRAFFIC_CLASS COLLX_RAIL_ISOLATED COLLX_SINGLE_NODE_RDMA_DEVICES COLLX_RDMA_FABRIC
   unset COLLX_RDMA_RELAXED_ORDERING COLLX_RDMA_GBS COLLX_HOST_VERBS_PROVIDER
-  unset COLLX_UCCL_RDMA_RECV_TOKENS COLLX_DEEPEP_EFA_FORK
+  unset COLLX_UCCL_RDMA_RECV_TOKENS COLLX_UCCL_INFLIGHT_BYTES COLLX_DEEPEP_EFA_FORK
   unset MASTER_ADDR MASTER_PORT RANK WORLD_SIZE LOCAL_RANK LOCAL_WORLD_SIZE
   config_path="${COLLECTIVEX_OPERATOR_CONFIG:-${XDG_CONFIG_HOME:-${HOME}/.config}/inferencex/collectivex.json}"
   if [ ! -e "$config_path" ]; then
@@ -249,8 +252,8 @@ collx_export_gid_index_for_link_layer() {
     roce)
       export NVSHMEM_IB_GID_INDEX="$COLLX_IB_GID_INDEX"
       export NCCL_IB_GID_INDEX="$COLLX_IB_GID_INDEX"
-      # UCCL-EP reads only its own UCCL_IB_GID_INDEX (it does NOT consult NCCL_IB_GID_INDEX), so
-      # RoCE runs must set it here or the CPU proxies fall back to GID 0 and mis-address the fabric.
+      # UCCL-EP reads only its own UCCL_IB_GID_INDEX (not NCCL_IB_GID_INDEX); unset, it picks a
+      # GID itself, so the registry's known-good index is passed explicitly.
       export UCCL_IB_GID_INDEX="$COLLX_IB_GID_INDEX"
       ;;
     infiniband|efa) ;;
@@ -332,14 +335,23 @@ collx_add_host_verbs_provider_mount() {
 # libfabric transport; point it at EFA the same way.
 # NCCL_GIN_TYPE=2 runs GIN through the plugin's CPU proxy. The plugin's GPU-initiated backend
 # (type 5, EFA GDA, aws-ofi-nccl 1.21 on EFA installer 1.50.0) has only weak signals, and nccl.ep
-# and the pinned DeepEP both require strong ones ("GIN strong signals are required, but the GIN
+# and upstream DeepEP both require strong ones ("GIN strong signals are required, but the GIN
 # plugin does not support them"), yet NCCL picks it when left to choose. Before 1.21 NCCL picked its
 # built-in GDAKI on the nodes' two ConnectX-7 IB ports instead, which are not the GPU fabric, and
 # window registration failed on most ranks (error 6) while the rest waited.
 # Ranks load the plugin build their rank env names (COLLX_OFI_NCCL_LIB_DIR); otherwise the host's.
+# The AWS fork's unordered hybrid kernels need only weak signals, so DeepEP V2 on the fork asks for
+# the plugin's GPU-initiated backend (EFA GDA) instead of the CPU proxy. nccl-ep and UCCL stay on
+# the proxy: nccl.ep requires strong signals, which EFA GDA does not provide.
+collx_efa_gda_requested() {
+  [ "${COLLX_BENCH:-}" = deepep-v2 ] && [ "${COLLX_DEEPEP_EFA_FORK:-}" = 1 ]
+}
+
 collx_apply_efa_profile() {
   local root="$COLLX_EFA_HOST_ROOT" path dir joined=""
   export NCCL_NET_PLUGIN=ofi NCCL_GIN_TYPE=2
+  # Type 5 excludes the proxy, so a plugin without a usable GDA backend fails GIN init, not falls back.
+  ! collx_efa_gda_requested || export NCCL_GIN_TYPE=5
   if [ -n "${COLLX_OFI_NCCL_LIB_DIR:-}" ]; then
     export NCCL_NET_PLUGIN="$COLLX_OFI_NCCL_LIB_DIR/libnccl-net-ofi.so" \
       NCCL_TUNER_PLUGIN="$COLLX_OFI_NCCL_LIB_DIR/libnccl-ofi-tuner.so"
@@ -380,6 +392,15 @@ collx_apply_network_profile() {
   # UCCL reads these at run time too: the proxy thread's sleep policy and transport, and the
   # configs Buffer.get_dispatch_config / get_combine_config return in place of the recommended ones.
   unset UCCL_RDMA_ADAPTIVE_SLEEP UCCL_EP_TRANSPORT UCCL_EP_DISPATCH_CONFIG UCCL_EP_COMBINE_CONFIG
+  # Likewise proxy pinning and timeout, the low-latency inflight budget, and NIC/address selection.
+  unset UCCL_EP_DISABLE_CPU_AFFINITY UCCL_EP_CPU_TIMEOUT_SECS UCCL_IB_MAX_INFLIGHT_LOW_LATENCY
+  unset UCCL_EP_DEDICATED_NIC_PER_GPU UCCL_IB_ROUTABLE_FLID_GID_INDEX UCCL_IB_ROCE_VERSION_NUM
+  unset UCCL_UDP_SPORT_BASE UCCL_IB_ADDR_FAMILY UCCL_IB_ADDR_RANGE UCCL_ATOMICS_USE_HOST_MEMORY
+  # The patched DeepEP V2 GIN window (deepep_install) reads this on every placement; only the
+  # registry flag below sets it. V2.6 has no such reader.
+  unset EP_WIN_RELAXED_ORDERING
+  # CDNA needs UCCL's aggressive host-atomic path on every placement (its ROCm build default).
+  [ "${COLLX_VENDOR:-nvidia}" != amd ] || export UCCL_EP_ENABLE_AGGRESSIVE_ATOMIC=1
   # Single-node and MNNVL runs need only the scrub above. Single-node low-latency kernels run
   # over NVLink/XGMI (DeepEP allow_nvlink_for_low_latency_mode) and must NOT force IBGDA
   # (/dev/gdrdrv is absent on h200). Exception: a SKU may pin a single-node HCA list.
@@ -429,14 +450,20 @@ collx_apply_network_profile() {
   # UCCL-EP (ep/src/rdma.cpp) honors NCCL's leading '=' exact-match and ':port' syntax; a bare
   # name list would prefix-match (mlx5_1 -> mlx5_10..19) and drop the port.
   export UCCL_IB_HCA="=$COLLX_RDMA_DEVICES"
+  # From UCCL's README; this pin's ep/ sources have no reader for it.
   export UCCL_SOCKET_IFNAME="${COLLX_SOCKET_IFNAME:-}"
   if [ "${COLLX_VENDOR:-nvidia}" = amd ]; then
-    export UCCL_IB_MAX_INFLIGHT_BYTES="${UCCL_IB_MAX_INFLIGHT_BYTES:-2097152}"
-    export UCCL_IB_MAX_INFLIGHT_NORMAL="${UCCL_IB_MAX_INFLIGHT_NORMAL:-1}"
-    export UCCL_EP_ENABLE_AGGRESSIVE_ATOMIC="${UCCL_EP_ENABLE_AGGRESSIVE_ATOMIC:-1}"
+    # UCCL's README budget for Pollara (2 MiB; it lists 1.5 MiB for Broadcom Thor-2).
+    export UCCL_IB_MAX_INFLIGHT_BYTES=2097152 UCCL_IB_MAX_INFLIGHT_NORMAL=1
   fi
-  # NCCL's default dual-port fusion collapses each card into one "fused" device, and any fused
-  # device disables NCCL GIN (init.cc nicFused gate); the deep_ep EP16 hybrid path then asserts
+  # A pool's registry uccl_inflight_bytes replaces the byte budget; the adapter labels such rows.
+  if [ -n "${COLLX_UCCL_INFLIGHT_BYTES:-}" ]; then
+    [[ "$COLLX_UCCL_INFLIGHT_BYTES" =~ ^[1-9][0-9]{0,9}$ ]] \
+      || collx_die "invalid private UCCL inflight byte budget"
+    export UCCL_IB_MAX_INFLIGHT_BYTES="$COLLX_UCCL_INFLIGHT_BYTES"
+  fi
+  # NCCL's default dual-port fusion collapses each card into one "fused" device, and NCCL's IB GIN
+  # does not run on fused devices; the deep_ep EP16 hybrid path then asserts
   # railedGinType == NCCL_GIN_TYPE_NONE.
   export NCCL_IB_MERGE_NICS=0
   if [ -n "${COLLX_RAIL_ISOLATED:-}" ]; then
@@ -446,8 +473,7 @@ collx_apply_network_profile() {
     # black-hole at QP RTR.
     [ "$COLLX_RAIL_ISOLATED" != 1 ] || export NCCL_CROSS_NIC=0
   fi
-  # Opts the patched DeepEP GIN window out of strict ordering (deepep_install).
-  unset EP_WIN_RELAXED_ORDERING
+  # Opts the patched DeepEP V2 GIN window out of strict ordering (deepep_install).
   [ "${COLLX_RDMA_RELAXED_ORDERING:-0}" != 1 ] || export EP_WIN_RELAXED_ORDERING=1
   if [ -n "${COLLX_IB_GID_INDEX:-}" ]; then
     [[ "$COLLX_IB_GID_INDEX" =~ ^[0-9]+$ ]] && [ "$COLLX_IB_GID_INDEX" -le 255 ] \
@@ -478,6 +504,13 @@ collx_apply_network_profile() {
     esac
     collx_export_gid_index_for_link_layer "$COLLX_RDMA_LINK_LAYER"
   fi
+}
+
+# vLLM's GPU workers serve with one torch intra-op thread (set_torch_threads_for_runtime) so no OMP
+# pool spin-waits beside the step's serial code. Set before Python starts, where OpenMP reads it;
+# run_ep.py applies the torch side and records what each rank resolved.
+collx_apply_thread_policy() {
+  export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
 }
 
 # Slurm may strip NCCL_IB_HCA's leading '=' exact-match marker while propagating the
@@ -635,8 +668,10 @@ if [ "${COLLX_NODES:-1}" -gt 1 ] && [ "${COLLX_TRANSPORT:-}" != mnnvl ]; then
     [[ "$COLLX_SOCKET_IFNAME" =~ ^[A-Za-z][A-Za-z0-9_.-]{0,31}$ ]] || exit 68
     export COLLX_SOCKET_IFNAME
   fi
-  collx_apply_network_profile "$COLLX_NODES" "$COLLX_TRANSPORT" || exit 68
 fi
+# Every placement: the image's own defaults for a scrubbed variable reappear inside the container.
+collx_apply_network_profile "${COLLX_NODES:-1}" "${COLLX_TRANSPORT:-}" || exit 68
+collx_apply_thread_policy
 export RANK="$SLURM_PROCID" WORLD_SIZE="$SLURM_NTASKS"
 export LOCAL_RANK="$SLURM_LOCALID" LOCAL_WORLD_SIZE="$COLLX_GPUS_PER_NODE"
 # config.py case-args leads every argv with the suite's entrypoint.

@@ -14728,14 +14728,17 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5640
 
 - config-keys:
-    - qwen3.8next-fp4-vr200-dynamo-sglang-agentic-mtp-agg-maxtput
-    - qwen3.8next-fp4-vr200-dynamo-sglang-agentic-mtp-agg
-    - qwen3.8next-fp4-vr200-dynamo-sglang-agentic-mtp-disagg-colocated
+    - dsv41flash-fp4-b200-vllm-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the vLLM image from cu134-nightly-40941f2 to cu134-nightly-f5d9329, pinned by digest."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5682
+
+- config-keys:
+    - glm5.3flash-fp4-mi355x-tokenspeed-agentic-mtp
   scenario-type:
     - agentic-coding
   description:
-    - "Add nine Qwen3.8-Flash-Next NVFP4 AgentX points on Vera Rubin NVL72 with Dynamo SGLang on lmsysorg/sglang:qwen38-fn-rubin-c2f1df5, which ships ai-dynamo 1.8.0.dev20261201. Every point uses the checkpoint's own MTP head (NEXTN, 3 steps)."
-    - "Aggregated: TP4 at concurrency 1; TP1 at 22 and 30 with BF16 KV and a 280 GB HiCache host pool; TP1 at 128 and 256 with FP8 KV, an FP8 indexer cache, a 289 GB HiCache host pool and a 50 GB host Mamba pool."
-    - "Colocated prefill and decode with Mooncake KV transfer: 1P2D at concurrency 160, 2P3D at 320, and 2P2D and 2P3D at 416. Workers are TP1 with FP8 KV, and prefill keeps a 280 GB HiCache host pool."
-    - "Launch srt-slurm on vr200-nv with ENROOT_ROOTFS_WRITABLE=1."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5732
+    - "Add GLM-5.3-Flash MXFP4 TokenSpeed AgentX on MI355X with AMD's Quark checkpoint amd/GLM-5.3-Flash-Quark-MXFP4 (revision b5688f25) and its native MTP head, served as it ships, on the 20261215 nightly wheels built from lightseekorg/tokenspeed@d605479c1ff61fdcb6e51cfc77be43463033fc05 with tokenspeed-smg 1.16.0.post20261205 (no 131,072-token output cap on GLM-5.3-Flash) and the digest-pinned ROCm 7.2.4 runner image. One aggregated worker (attention and MoE TP, EP1), FP8 KV, prefix caching with in-forward state checkpoints, exact all-reduce, a 1,048,576-token context, 8192-token prefill chunks and a running cap of twice the concurrency: TP4 at concurrency 1, 2, 8, 16, 24, 32, 40 and 48."
+    - "TP4 drafts five tokens at concurrency 1, 2 and 8, four at 16 and three from 24, with mixed prefill/decode batches from concurrency 8. No point uses a Host L2. The NextN draft runs as it ships, with FP8 128x128 block-scale weights. Synthetic acceptance comes from the GLM-5.3-Flash golden MTP curve with the greedy sampler; evals verify for real with the triton sampler."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5606

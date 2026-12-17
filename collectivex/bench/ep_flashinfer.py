@@ -70,8 +70,8 @@ def _version_slug(version: str) -> str:
 
 
 # vLLM's layout on this transport: per_token_group_quant_fp8(x, 128), FP32 scales sent after
-# the values.
-_blockwise_cast_to_fp8, _blockwise_cast_back = blockwise_fp8_codec(torch.float8_e4m3fn, 448.0)
+# the values. The dequant is values x scales whatever arithmetic produced them.
+_, _blockwise_cast_back = blockwise_fp8_codec(torch.float8_e4m3fn, 448.0)
 
 
 class FlashInferEPBackend(EPBackend):
@@ -101,8 +101,9 @@ class FlashInferEPBackend(EPBackend):
     def __init__(self, args, rank, world_size, local_rank, device):
         super().__init__(args, rank, world_size, local_rank, device)
         if self._fp8:
-            # The codec, bytes and block size of deepep-v2/uccl-ep, so the same label.
-            self._enable_fp8("fp8-e4m3fn", _blockwise_cast_to_fp8, _blockwise_cast_back)
+            # vLLM's flashinfer_nvlink_one_sided prepare() quantizes with
+            # per_token_group_quant_fp8(x, 128); the dispatch times that operator itself.
+            self._enable_vllm_fp8(_blockwise_cast_back)
         self._a2a = None
         self._max_tokens = None
         self._workspace_sizing = {}
@@ -167,6 +168,8 @@ class FlashInferEPBackend(EPBackend):
             tp_size=self.world_size,
             moe_ep_size=self.world_size,
         )
+        # vLLM releases cached allocator blocks before FlashInfer reserves the symmetric workspace.
+        torch.accelerator.empty_cache()
         self._a2a = MoeAlltoAll(
             mapping=mapping,
             max_num_tokens=self._max_tokens,
@@ -301,8 +304,7 @@ class FlashInferEPBackend(EPBackend):
         hidden = h.recv_x.shape[-1]
         payload = h.recv_x.reshape(-1, hidden)[keep]
         if self._fp8:
-            # Dequantised with the same pair semantic_payload used, so the oracle compares like
-            # for like.
+            # Values x scales, as semantic_payload dequantizes the reference's.
             payload = _blockwise_cast_back(
                 payload, h.recv_scales.reshape(-1, h.recv_scales.shape[-1])[keep]
             )
