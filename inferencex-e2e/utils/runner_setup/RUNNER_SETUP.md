@@ -66,6 +66,10 @@ Required permissions (all of these endpoints require **admin access to the repos
 2. The host needs `curl`, `tar`, and `tmux`. Run the setup from a normal login shell so
    that the runner captures a sane `PATH`, including Slurm binaries such as `sinfo`,
    `srun`, and `sbatch`. The runner snapshots `PATH` into `.path` at configuration time.
+   Hosts that launch srt-slurm jobs also need `make`, `wget`, `dpkg-deb`, and `file` on
+   that `PATH`: srt-slurm's `make setup` downloads NATS, etcd, and process-exporter with
+   them. Without root, the `wget` and `file` binaries from the distribution packages can
+   go in the runner user's `~/.local/bin`.
 
 ## Setup
 

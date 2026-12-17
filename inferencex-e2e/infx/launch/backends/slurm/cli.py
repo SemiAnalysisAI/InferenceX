@@ -358,7 +358,11 @@ def follow_log(job: Job, path: Path) -> None:
     """Print ``path`` as it grows until ``job`` leaves the queue."""
     sentinel = subprocess.Popen(["sleep", "2147483647"])
     print(f"Tailing {path}", file=sys.stderr, flush=True)
-    tail_argv = ["tail", "-F", "-s", "2", "-n+1", str(path), f"--pid={sentinel.pid}"]
+    # The job writes the log from a compute node, and inotify never reports another host's writes
+    # to a shared file. GNU tail polls filesystems it knows are remote; uutils tail does not, so
+    # ask both to poll (the option has three hyphens).
+    polling = "---disable-inotify"
+    tail_argv = ["tail", "-F", "-s", "2", "-n+1", polling, str(path), f"--pid={sentinel.pid}"]
     tail = subprocess.Popen(tail_argv, stderr=subprocess.DEVNULL)
     try:
         while not _left_queue(job):
