@@ -206,17 +206,27 @@ override_tp8_c64:
     env:
       CONC: '64'
 
-# amd_kernels Ergo routes and the mono decode kernel at concurrency 1-16. No dual-batch overlap: with TP8 + EP8
-# and one data-parallel rank vLLM builds no micro-batch runner, so --enable-dbo changes no kernel or step time and
-# only costs about 0.5 GiB of KV cache per GPU. The amd_kernels routes are on by default wherever the package is installed.
+# amd_kernels Ergo routes and the mono decode kernel at concurrency 1-64, with the prefill options of
+# vllm-project/vllm#74613, #74744, #75090 and #74677: the token-sharded residual stream from 2048 tokens
+# (VLLM_RESIDUAL_SP_MIN_TOKENS), Ulysses prefill attention, fused-EP prefill MoE (BF16 combine), an MXFP8
+# replicated shared expert, an 8192-token FP8-KV prefill query limit and batch-sharded sampling at c32/c64.
+# The per-point settings are the recipe measured in andyluo7/ergo#2. No dual-batch overlap: with TP8 + EP8 and one
+# data-parallel rank vLLM builds no micro-batch runner, so --enable-dbo changes no kernel or step time and only costs
+# about 0.5 GiB of KV cache per GPU.
 override_tp8_amdk_c1:
   roles:
     agg:
       args:
-        max-num-seqs: 64
-        max-num-batched-tokens: 32768
+        max-num-seqs: 16
+        max-num-batched-tokens: 8192
         prefill-schedule-interval: 96
         monokernel: true
+        additional-config: '{"ulysses_prefill":"full"}'
+        kernel-config: '{"amd_kernels":{"ergo_fused_ep_prefill":true,"ergo_fused_ep_shared_mxfp8":true,"ergo_prefill_fp8kv_max_query_len":8192,"ergo_attn_proj_dual_weights":true,"ergo_replicated_vocab_table":true}}'
+      env:
+        PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
+        VLLM_RESIDUAL_SP_MIN_TOKENS: '2048'
+        VLLM_ROCM_AITER_FA_CP_TOKENS_PER_ITER: '262144'
   benchmark:
     env:
       CONC: '1'
@@ -225,10 +235,16 @@ override_tp8_amdk_c4:
   roles:
     agg:
       args:
-        max-num-seqs: 64
-        max-num-batched-tokens: 32768
-        prefill-schedule-interval: 96
+        max-num-seqs: 16
+        max-num-batched-tokens: 8192
+        prefill-schedule-interval: 24
         monokernel: true
+        additional-config: '{"ulysses_prefill":"full"}'
+        kernel-config: '{"amd_kernels":{"ergo_fused_ep_prefill":true,"ergo_fused_ep_shared_mxfp8":true,"ergo_prefill_fp8kv_max_query_len":8192,"ergo_attn_proj_dual_weights":true,"ergo_replicated_vocab_table":true}}'
+      env:
+        PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
+        VLLM_RESIDUAL_SP_MIN_TOKENS: '2048'
+        VLLM_ROCM_AITER_FA_CP_TOKENS_PER_ITER: '262144'
   benchmark:
     env:
       CONC: '4'
@@ -237,10 +253,16 @@ override_tp8_amdk_c8:
   roles:
     agg:
       args:
-        max-num-seqs: 64
-        max-num-batched-tokens: 32768
-        prefill-schedule-interval: 96
+        max-num-seqs: 16
+        max-num-batched-tokens: 8192
+        prefill-schedule-interval: 32
         monokernel: true
+        additional-config: '{"ulysses_prefill":"full"}'
+        kernel-config: '{"amd_kernels":{"ergo_fused_ep_prefill":true,"ergo_fused_ep_shared_mxfp8":true,"ergo_prefill_fp8kv_max_query_len":8192,"ergo_attn_proj_dual_weights":true,"ergo_replicated_vocab_table":true}}'
+      env:
+        PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
+        VLLM_RESIDUAL_SP_MIN_TOKENS: '2048'
+        VLLM_ROCM_AITER_FA_CP_TOKENS_PER_ITER: '262144'
   benchmark:
     env:
       CONC: '8'
@@ -249,30 +271,38 @@ override_tp8_amdk_c16:
   roles:
     agg:
       args:
-        max-num-seqs: 64
-        max-num-batched-tokens: 32768
-        prefill-schedule-interval: 96
+        max-num-seqs: 24
+        max-num-batched-tokens: 8192
+        prefill-schedule-interval: 64
         monokernel: true
+        additional-config: '{"ulysses_prefill":"full"}'
+        kernel-config: '{"amd_kernels":{"ergo_fused_ep_prefill":true,"ergo_fused_ep_shared_mxfp8":true,"ergo_prefill_fp8kv_max_query_len":8192,"ergo_attn_proj_dual_weights":true,"ergo_replicated_vocab_table":true}}'
+        # Eight draft tokens; AgentX throughput simulates the golden AL for K=8 (4.28 thinking_on).
+        speculative-config: '{"method":"dspark","model":"Amazon-FMR/Ergo-dspark","revision":"dd6ea892381880c614a3b6167efb37ebd6dc781f","num_speculative_tokens":8,"attention_backend":"TRITON_ATTN","draft_sample_method":"probabilistic","rejection_sample_method":"block"}'
+      env:
+        PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
+        VLLM_RESIDUAL_SP_MIN_TOKENS: '2048'
+        VLLM_ROCM_AITER_FA_CP_TOKENS_PER_ITER: '262144'
   benchmark:
     env:
       CONC: '16'
 
-# Concurrency 32 and 64: the recipe tuned by Aditya Nandakumar. No dual-batch overlap,
-# shorter prefill intervals (24 at c32, 22 at c64), eight draft tokens, two amd_kernels options
-# and a larger prefill context-parallel chunk for ROCM_AITER_FA.
 override_tp8_amdk_c32:
   roles:
     agg:
       args:
+        enable-batch-sharded-sampling: true
         max-num-seqs: 24
         max-num-batched-tokens: 8192
         prefill-schedule-interval: 24
         monokernel: true
-        # Dual-weight attention projection and replicated vocab table; packed FFN weights stay off.
-        kernel-config: '{"amd_kernels":{"ergo_attn_proj_dual_weights":true,"ergo_replicated_vocab_table":true}}'
+        additional-config: '{"ulysses_prefill":"full"}'
+        kernel-config: '{"amd_kernels":{"ergo_fused_ep_prefill":true,"ergo_fused_ep_shared_mxfp8":true,"ergo_prefill_fp8kv_max_query_len":8192,"ergo_attn_proj_dual_weights":true,"ergo_replicated_vocab_table":true}}'
         # Eight draft tokens; AgentX throughput simulates the golden AL for K=8 (4.28 thinking_on).
         speculative-config: '{"method":"dspark","model":"Amazon-FMR/Ergo-dspark","revision":"dd6ea892381880c614a3b6167efb37ebd6dc781f","num_speculative_tokens":8,"attention_backend":"TRITON_ATTN","draft_sample_method":"probabilistic","rejection_sample_method":"block"}'
       env:
+        PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
+        VLLM_RESIDUAL_SP_MIN_TOKENS: '2048'
         VLLM_ROCM_AITER_FA_CP_TOKENS_PER_ITER: '262144'
   benchmark:
     env:
@@ -282,15 +312,19 @@ override_tp8_amdk_c64:
   roles:
     agg:
       args:
-        max-num-seqs: 56
-        max-num-batched-tokens: 16384
-        prefill-schedule-interval: 22
-        monokernel: true
-        # Dual-weight attention projection and replicated vocab table; packed FFN weights stay off.
-        kernel-config: '{"amd_kernels":{"ergo_attn_proj_dual_weights":true,"ergo_replicated_vocab_table":true}}'
+        enable-batch-sharded-sampling: true
+        max-num-seqs: 64
+        compilation-config: '{"max_cudagraph_capture_size":576}'
+        max-num-batched-tokens: 8192
+        prefill-schedule-interval: 8
+        additional-config: '{"ulysses_prefill":"full"}'
+        # Reclaims +10.25 GiB HBM for KV cache (35.36M tokens) alongside MXFP8 replicated shared expert (+7.63 GiB).
+        kernel-config: '{"amd_kernels":{"ergo_fused_ep_prefill":true,"ergo_fused_ep_shared_mxfp8":true,"ergo_prefill_fp8kv_max_query_len":8192,"ergo_attn_proj_dual_weights":false,"ergo_replicated_vocab_table":false}}'
         # Eight draft tokens; AgentX throughput simulates the golden AL for K=8 (4.28 thinking_on).
         speculative-config: '{"method":"dspark","model":"Amazon-FMR/Ergo-dspark","revision":"dd6ea892381880c614a3b6167efb37ebd6dc781f","num_speculative_tokens":8,"attention_backend":"TRITON_ATTN","draft_sample_method":"probabilistic","rejection_sample_method":"block"}'
       env:
+        PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
+        VLLM_RESIDUAL_SP_MIN_TOKENS: '2048'
         VLLM_ROCM_AITER_FA_CP_TOKENS_PER_ITER: '262144'
   benchmark:
     env:
