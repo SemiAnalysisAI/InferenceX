@@ -1568,14 +1568,17 @@ class FusedQuantizeGate(unittest.TestCase):
         x = torch.randn(8, 256, dtype=torch.bfloat16)
 
         def eager(t):
-            return t.to(torch.float8_e4m3fn), t.float().abs().amax(dim=1)
+            return t.to(torch.float8_e4m3fn), t.float().view(8, 2, 128).abs().amax(dim=2)
 
         def divergent(t):
             values, scales = eager(t)
             return values, scales + 1          # one differing scale is enough to red a cell
-        with self.assertRaises(RuntimeError):
-            ep_backend.EPBackend.assert_quantize_identity(
-                types.SimpleNamespace(mode="normal"), eager, divergent, x)
+        backend = types.SimpleNamespace(
+            mode="normal", name="stub", fp8_quantizer="stub",
+            _quantize_mismatch=ep_backend.EPBackend._quantize_mismatch)
+        with self.assertRaisesRegex(RuntimeError, "not bitwise identical"):
+            ep_backend.EPBackend.assert_quantize_identity(backend, eager, divergent, x)
+        ep_backend.EPBackend.assert_quantize_identity(backend, eager, lambda t: eager(t), x)
 
 
 class GpuHealthProbe(unittest.TestCase):
