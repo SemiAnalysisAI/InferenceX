@@ -244,36 +244,6 @@ override_2p1d_dep2_dep32_b4_c1200:
         cuda-graph-max-bs-decode: 4
         disaggregation-decode-extra-slots: 64
 
-override_4p1d_dep2_dep32_b10_c2400:
-  name: dsv41flash-fp4-gb300-dynamo-sglang-agentx-disagg-dep32-hicache-4p1d-dep2-dep32-b10-c2400
-  frontend:
-    args:
-      router-session-affinity-mode: soft
-      router-decode-active-request-weight: "1000000"
-  benchmark:
-    env:
-      # Allocated host pools per prefill rank: 111.60 GB KV (c1+c2) + 26.35 GB indexer; 8 ranks (4P x TP2).
-      KV_OFFLOAD_DRAM_SIZE: "1104GB"
-  roles:
-    prefill:
-      nodes: 2
-      args:
-        hicache-ratio: 2.7
-        stream-interval: 32
-        engram-config: '{"placement":"cpu","replication":"group_shards","group_size":8,"group_store":"/logs/engram-group-store"}'
-    decode:
-      nodes: 8
-      args:
-        tensor-parallel-size: 32
-        attn-dp-size: 32
-        expert-parallel-size: 32
-        ep-num-redundant-experts: 32
-        load-balance-method: total_tokens
-        mem-fraction-static: 0.78
-        max-running-requests: 320
-        cuda-graph-max-bs-decode: 10
-        disaggregation-decode-extra-slots: 80
-
 override_6p1d_dep2_dep32_b20_c4000:
   name: dsv41flash-fp4-gb300-dynamo-sglang-agentx-disagg-dep32-hicache-6p1d-dep2-dep32-b20-c4000
   frontend:
