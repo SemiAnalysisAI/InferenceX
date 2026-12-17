@@ -14750,5 +14750,5 @@
   description:
     - "Add MiniMax-M3.1-Flash FP4 AgentX on B300 with Dynamo 1.9.0.dev20261214 and lmsysorg/sglang-staging:nightly-cu134-20261215-930922d. All points use DSpark block size 7, block verification and stream interval 20."
     - "Single-node TP8 c4/c5 and TP4 c18/c20 use the NVIDIA megakernel plugin and FlashInfer CuTe DSL FP8 GEMMs with 1, 1, 2 and 4 running requests respectively. TP4 uses the default draft KV dtype and all other points use fp8_e4m3."
-    - "Pair one DEP4 prefill worker at c192/c256 or two at c320/c384/c448 with one DEP8 decode worker. Use Mooncake over EFA with shared HTTP metadata, owned Linker loads, packed pages, late decode rank binding and allocation at prefill completion. The shared DRAM pool totals 1280 GiB for 1P and 1792 GiB for 2P."
+    - "Pair one DEP4 prefill worker at c192/c256 or two at c384/c448 with one DEP8 decode worker. Use Mooncake over EFA with shared HTTP metadata, owned Linker loads, packed pages, late decode rank binding and allocation at prefill completion. The shared DRAM pool totals 1280 GiB for 1P and 1792 GiB for 2P."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5721
