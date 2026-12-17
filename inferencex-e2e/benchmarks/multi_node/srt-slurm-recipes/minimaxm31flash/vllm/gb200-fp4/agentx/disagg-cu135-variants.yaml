@@ -240,12 +240,16 @@ base:
     env:
       AIPERF_HTTP_X_DYNAMO_SESSION_ID_FROM_CORRELATION_ID: 'true'
       AIPERF_USE_DYNAMO_CONV_AWARE_ROUTING: '0'
+      AIPERF_VLLM_HYBRID_DP: "1"
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'vllm:'
       AIPERF_SERVER_METRICS_COLLECTION_INTERVAL: '1.0'
     placement:
       node: dedicated
 
 override_2p1d_dep8_dep32_c940:
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '9066GiB'
   name: minimaxm31flash-gb200-disagg-mooncake-cu135-2p1d-dep8-dep32-c940
   frontend:
     router_policy_config:
@@ -271,6 +275,9 @@ override_2p1d_dep8_dep32_c940:
         eplb-config: '{"communicator":"symm_mem","num_redundant_experts":0,"window_size":1000,"step_interval":3000,"use_async":true,"log_balancedness":true,"log_balancedness_interval":3000}'
 
 override_2p1d_dep8_dep16_c800:
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '6044GiB'
   name: minimaxm31flash-gb200-disagg-mooncake-cu135-2p1d-dep8-dep16-c800
   frontend:
     router_policy_config:
@@ -298,6 +305,9 @@ override_2p1d_dep8_dep16_c800:
         eplb-config: '{"communicator":"symm_mem","num_redundant_experts":16,"window_size":1000,"step_interval":3000,"use_async":true,"log_balancedness":true,"log_balancedness_interval":3000}'
 
 override_1p1d_dep8_dep32_c460:
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '7555GiB'
   name: minimaxm31flash-gb200-disagg-mooncake-cu135-1p1d-dep8-dep32-c460
   frontend:
     router_policy_config:
