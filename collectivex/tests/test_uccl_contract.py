@@ -302,6 +302,18 @@ class LowLatencyContract(unittest.TestCase):
                 self.assertEqual((normal.dispatch_dtype, normal.fp8_details()["fp8_max"]),
                                  (label, 224.0 if arch == "gfx942" else 448.0))
 
+    def test_packed_scales_follow_vllms_deepgemm_switches_on_blackwell(self):
+        packed_scales = self.module.LegacyBufferLL._enable_ll.__globals__["_packed_ue8m0_scales"]
+        capability = self.module.torch.cuda
+        for major, env, packed in (
+            (10, {}, True), (12, {}, True), (9, {}, False),
+            (10, {"VLLM_USE_DEEP_GEMM_E8M0": "0"}, False), (10, {"VLLM_USE_DEEP_GEMM": "0"}, False),
+            (10, {"VLLM_USE_DEEP_GEMM_E8M0": "1"}, True),
+        ):
+            with self.subTest(major=major, env=env), mock.patch.dict(os.environ, env, clear=True), \
+                    mock.patch.object(capability, "get_device_capability", lambda device=None: (major, 0)):
+                self.assertIs(packed_scales("cuda:0"), packed)
+
     def test_only_intranode_low_latency_replays(self):
         # No per-SKU eager exception (b200 FP8 once had one); scale-out LL runs through the CPU
         # proxy, unvalidated under capture; normal host-syncs.

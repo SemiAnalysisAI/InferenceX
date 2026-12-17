@@ -98,7 +98,8 @@ FP32 scales: 3584 value bytes plus 112 scale bytes per copy.
   `prepare()` calls it: e4m3fnuz on gfx942, e4m3fn on gfx950; rows carry `-fp8q-aiter`.
 - **Low-latency DeepEP, UCCL-EP and NCCL EP** quantize in-kernel (amax floor 1e-4). Blackwell
   DeepEP/UCCL-EP round scales to powers of two and hand the receiver packed UE8M0 exponents, vLLM's
-  choice for its default DeepGEMM experts; rows carry `-ue8m0`. NCCL EP's DS_FP8E3M4 recipe is a
+  choice for its default DeepGEMM experts (`VLLM_USE_DEEP_GEMM[_E8M0]=0` selects plain scales, as
+  in the engine); rows carry `-ue8m0`. NCCL EP's DS_FP8E3M4 recipe is a
   library row (TensorRT-LLM sends DeepSeek-FP8 activations in BF16).
 - A missing engine operator fails the row; nothing falls back. `library_config` records
   `fp8_quantizer`, its version, maximum, floor and scale rounding.

@@ -154,6 +154,9 @@ def vllm_timed_quantizer():
             "FP8 dispatch quantizes with vLLM's per_token_group_quant_fp8, which this environment "
             f"cannot import ({exc!r}); refusing to time a different quantizer"
         ) from exc
+    # The platform module registers vLLM's extension when it is imported; ask again explicitly so
+    # the check below reads the registry after every load vLLM itself would attempt.
+    getattr(current_platform, "import_kernels", lambda: None)()
     native = getattr(getattr(torch.ops, "_C", None), "per_token_group_fp8_quant", None)
     if native is None or not current_platform.is_cuda_alike():
         # Without the operator vLLM takes its Triton fallback, which is not what an engine runs.
@@ -226,7 +229,7 @@ def _vllm_e8m0_assumed(device) -> bool:
 
     major, minor = torch.cuda.get_device_capability(device)
     supported = (major, minor) == (9, 0) or major in (10, 12)
-    switches = all(os.environ.get(name, "1") != "0"
+    switches = all(int(os.environ.get(name, "1"))
                    for name in ("VLLM_USE_DEEP_GEMM", "VLLM_USE_DEEP_GEMM_E8M0"))
     return bool(supported and switches)
 

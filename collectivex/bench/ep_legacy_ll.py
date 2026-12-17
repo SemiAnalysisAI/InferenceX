@@ -11,6 +11,7 @@ that sets `ll_recv_hook` splits both collectives into send and receive kernels a
 """
 from __future__ import annotations
 
+import os
 import types
 
 import torch
@@ -29,9 +30,14 @@ def _packed_ue8m0_scales(device) -> bool:
     deepep_ll.py passes round_scale=use_ue8m0=True exactly when its expert kernel takes packed UE8M0
     activation scales (post_init_setup). Only BatchedDeepGemmExperts does, and only with DeepGEMM
     E8M0 in use (on by default) on a Blackwell-family GPU, CUDA capability 10.x or 12.x
-    (supports_packed_ue8m0_act_scales). Hopper and ROCm keep plain FP32 scales.
+    (supports_packed_ue8m0_act_scales). Hopper and ROCm keep plain FP32 scales. No expert kernel
+    runs here, so vLLM's default one is assumed; its two DeepGEMM switches are honoured as vLLM
+    reads them, so clearing either selects plain scales as it would in the engine.
     """
     if getattr(torch.version, "hip", None):
+        return False
+    if not all(int(os.environ.get(name, "1"))
+               for name in ("VLLM_USE_DEEP_GEMM", "VLLM_USE_DEEP_GEMM_E8M0")):
         return False
     return torch.cuda.get_device_capability(device)[0] in (10, 12)
 
