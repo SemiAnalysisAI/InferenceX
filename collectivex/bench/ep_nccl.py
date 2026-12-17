@@ -179,11 +179,11 @@ class NCCLEPBackend(EPBackend):
     # ncclEpUpdateHandle (see dispatch()); "v02" marks the nccl-extensions v0.2 kernels.
     # "-static" marks the combine input bound to the full static receive plane (see
     # `_bind_ht_recv_count`).
-    # "-fmeta" replaces "-routed" inside one scale-up domain: the group is given num_topk and
-    # REQUIRE_FUSED metadata, as NVIDIA's ep_bench sizes it, so the routing metadata is exchanged
-    # inside dispatch and the update no longer gathers and scans capacity-sized bitmaps. The label
-    # names the request; the library fails the handle if it cannot fuse. Across domains the library
-    # cannot fuse, and COLLX_NCCL_HT_FUSED=0 keeps the scan path: both stay "-routed".
+    # "-fmeta" replaces "-routed" under COLLX_NCCL_HT_FUSED=1 inside one scale-up domain: the
+    # group is given num_topk and REQUIRE_FUSED metadata, as NVIDIA's ep_bench sizes it, so the
+    # routing metadata is exchanged inside dispatch and the update no longer gathers and scans
+    # capacity-sized bitmaps. The label names the request; the library fails the handle if it
+    # cannot fuse, which the pinned 0.2.0.dev20261021 wheel does (error 5), so the default is off.
     # Eager rows append "-cdesc": the dispatch and combine descriptors are built once per problem,
     # not in the timed call (a captured graph never replays that host work).
     # Graphed HT decode appends "-gum1": its communicator runs graph usage mode 1 (`_comm_config`),
@@ -258,8 +258,8 @@ class NCCLEPBackend(EPBackend):
         if ll_zero_copy not in ("0", "1"):
             raise ValueError(f"COLLX_NCCL_LL_ZERO_COPY must be '0' or '1', got {ll_zero_copy!r}")
         self._ll_zero_copy_opt_out = self._ll and ll_zero_copy == "0"
-        # COLLX_NCCL_HT_FUSED=0 keeps HT on the routing-map scan inside one domain too. LL ignores it.
-        ht_fused = os.environ.get("COLLX_NCCL_HT_FUSED", "1")
+        # COLLX_NCCL_HT_FUSED=1 asks HT for fused metadata inside one domain. LL ignores it.
+        ht_fused = os.environ.get("COLLX_NCCL_HT_FUSED", "0")
         if ht_fused not in ("0", "1"):
             raise ValueError(f"COLLX_NCCL_HT_FUSED must be '0' or '1', got {ht_fused!r}")
         self._ht_fused = not self._ll and not self._internode and ht_fused == "1"
@@ -567,7 +567,7 @@ class NCCLEPBackend(EPBackend):
     def _ht_fused_unavailable(self, detail):
         return RuntimeError(
             f"nccl-extensions {self.library_version} cannot run HT with fused metadata exchange "
-            f"({detail}); set COLLX_NCCL_HT_FUSED=0 to run the scan path under its own label"
+            f"({detail}); COLLX_NCCL_HT_FUSED=0 (the default) runs the scan path"
         )
 
     def _ht_fused_fields(self):

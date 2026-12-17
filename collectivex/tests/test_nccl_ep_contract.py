@@ -202,7 +202,8 @@ class HighThroughputIsALibraryRow(unittest.TestCase):
             with self.subTest(phase=phase, graph=graph):
                 capacity = 512 if phase == "decode" else 8192
                 module, backend, _, details = _backend(
-                    mode="normal", phase=phase, capacity=capacity, env={"COLLX_CUDA_GRAPH": graph},
+                    mode="normal", phase=phase, capacity=capacity,
+                    env={"COLLX_CUDA_GRAPH": graph, "COLLX_NCCL_HT_FUSED": "1"},
                 )
                 self.assertEqual(backend.kernel_generation, generation)
                 self.assertEqual(module.recorded["group"][0]["max_dispatch_tokens_per_rank"], capacity)
@@ -222,7 +223,8 @@ class HighThroughputIsALibraryRow(unittest.TestCase):
         for world_size, domain in ((8, 8), (16, 72)):
             with self.subTest(world_size=world_size):
                 module, backend, handle, details = _backend(
-                    mode="normal", world_size=world_size, scale_up_domain=domain)
+                    mode="normal", world_size=world_size, scale_up_domain=domain,
+                    env={"COLLX_NCCL_HT_FUSED": "1"})
                 _dispatch(backend, steps=2)
                 fields = module.recorded["group"][0]
                 self.assertEqual((fields["num_topk"], fields["meta_exchange_policy"]),
@@ -237,7 +239,7 @@ class HighThroughputIsALibraryRow(unittest.TestCase):
                 self.assertEqual(backend.recv_tokens(backend._bound), 7)
 
     def test_the_scan_path_keeps_its_label_across_domains_and_under_the_opt_out(self):
-        cases = {"scale-out": {"world_size": 16}, "opt-out": {"env": {"COLLX_NCCL_HT_FUSED": "0"}}}
+        cases = {"scale-out": {"world_size": 16, "env": {"COLLX_NCCL_HT_FUSED": "1"}}, "default": {}}
         for name, case in cases.items():
             with self.subTest(case=name):
                 module, backend, handle, details = _backend(mode="normal", **case)
@@ -260,7 +262,7 @@ class HighThroughputIsALibraryRow(unittest.TestCase):
         del module.nccl_ep.MetaExchangePolicy
         with mock.patch.object(sys.modules[__name__], "_module", lambda: module):
             with self.assertRaisesRegex(RuntimeError, "COLLX_NCCL_HT_FUSED=0"):
-                _backend(mode="normal")
+                _backend(mode="normal", env={"COLLX_NCCL_HT_FUSED": "1"})
         module = _module()
 
         def group_config(**fields):
@@ -271,9 +273,9 @@ class HighThroughputIsALibraryRow(unittest.TestCase):
         module.GroupConfig = group_config
         with mock.patch.object(sys.modules[__name__], "_module", lambda: module):
             with self.assertRaisesRegex(RuntimeError, f"nccl-extensions {VERSION} cannot run HT"):
-                _backend(mode="normal")
-            # The explicit opt-out still runs, on the scan path.
-            _, backend, _, details = _backend(mode="normal", env={"COLLX_NCCL_HT_FUSED": "0"})
+                _backend(mode="normal", env={"COLLX_NCCL_HT_FUSED": "1"})
+            # The default still runs, on the scan path.
+            _, backend, _, details = _backend(mode="normal")
         self.assertEqual(details["ht_metadata"], "scan")
 
     def test_an_inherited_flow_override_is_refused(self):

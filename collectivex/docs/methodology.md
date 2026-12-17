@@ -225,9 +225,8 @@ NVIDIA's MoE dispatch/combine on the NCCL Device API (`nccl-extensions` wheel); 
 has the full contract. EP8 and EP16 run on all six NVIDIA SKUs.
 
 - **`normal`** selects `HIGH_THROUGHPUT` (`candidate`). Its timed dispatch includes
-  `ncclEpUpdateHandle`; NVIDIA's `ep_bench` excludes it. Inside one scale-up domain the group asks
-  for fused metadata exchange (`-fmeta`); across nodes the update scans capacity-sized routing maps
-  (`-routed`).
+  `ncclEpUpdateHandle`; NVIDIA's `ep_bench` excludes it. The update scans capacity-sized routing
+  maps (`-routed`).
 - **`low-latency`** runs TensorRT-LLM's `NcclEP`: rank-major receive, caller-side weighted
   pre-reduction, unweighted rank-sum combine, one group sized to the ladder's top. Dispatch writes a
   registered window directly within one LSA/MNNVL domain and stages across nodes.
@@ -474,7 +473,7 @@ each re-run. Unsupported or never-run cells produce none.
 | deepep-v26 | `v26-ep-buffer-vllm-nosync-gids-asynccombine` |
 | uccl-ep | `uccl-legacy-buffer-vllm-ht` (+`-rdmarecv<tokens>`, `-inflight<bytes>`); `uccl-legacy-buffer-ll-w4096-hook` (+`-ue8m0`, `-inflight<bytes>`) |
 | mori | `intranode-vllm`, `inter-node-v1-vllm`, `inter-node-v1ll-vllm-cap512` (+`-sdma`) |
-| nccl-ep | `nccl-ep-v02-ht-fmeta-zc-static`, `nccl-ep-v02-ht-routed-zc-static`, `nccl-ep-v02-ll-rm`, `nccl-ep-v02-ll-em`, with suffixes in [nccl-ep.md](nccl-ep.md) |
+| nccl-ep | `nccl-ep-v02-ht-routed-zc-static`, `nccl-ep-v02-ll-rm`, `nccl-ep-v02-ll-em`, with suffixes in [nccl-ep.md](nccl-ep.md) |
 | flashinfer-ep | `flashinfer-mnnvl-one-sided-staged-<wheel version>` |
 
 An FP8 row whose dispatch times a caller-side quantizer then adds `-fp8q-vllm`, `-fp8q-vllm-torch`

@@ -68,16 +68,13 @@ scale-out.
 No engine runs HT. Its timed dispatch still carries `ncclEpUpdateHandle`, because the API requires
 it for every routing step. NVIDIA's `ep_bench` times the update separately.
 
-- **Inside one scale-up domain (`-fmeta`)** the group is created as `ep_bench` creates it, with
-  `num_topk`, plus `MetaExchangePolicy.REQUIRE_FUSED`. Neither the handle nor the timed update asks
-  for layout outputs, so the metadata exchange rides the dispatch, which also publishes the
-  received-token count. The library rejects the handle if it cannot fuse, and a wheel without the
-  policy fails the case. The dispatch inputs carry no window, so a pull dispatch stages them.
-  `COLLX_NCCL_HT_FUSED=0` selects the scan path below.
-- **Across nodes (`-routed`)** the library cannot fuse. The update's work is sized by the handle's
+- **Default (`-routed`)**: the update's work is sized by the handle's
   capacity, not by the token count: capacity-wide memsets, a routing-map conversion, an
   `ncclAllGather` of capacity rows, and a metadata scan over them. So every rung carries a term set
   by the ladder's top, 512 for decode and 8192 for prefill.
+- **`COLLX_NCCL_HT_FUSED=1` inside one scale-up domain (`-fmeta`)** creates the group as `ep_bench`
+  does, with `num_topk`, plus `MetaExchangePolicy.REQUIRE_FUSED`, so the metadata exchange rides
+  the dispatch. The pinned wheel rejects the handle (NCCL EP error 5), so no row uses it yet.
 
 The capacity is part of `kernel_generation`, so a ladder change never pools with older rows. A
 case with an inherited `NCCL_EP_HT_*` flow override fails.
@@ -95,8 +92,8 @@ matrix, like every other backend's FP8.
 
 ## Row identity
 
-`kernel_generation` is a family, `nccl-ep-v02-ht-fmeta-zc-static` or
-`nccl-ep-v02-ht-routed-zc-static` (HT, plus `-gum1` when graphed),
+`kernel_generation` is a family, `nccl-ep-v02-ht-routed-zc-static` (HT, plus `-gum1` when graphed;
+`-fmeta` replaces `-routed` under the opt-in),
 `nccl-ep-v02-ll-rm` (plus `-zc` on the window path) or `nccl-ep-v02-ll-em`, then
 `-fp8-ds-e3m4` on FP8 rows, `-cdesc` on eager rows (descriptors are built once per problem, outside
 the timed call), `-cap<N>-<wheel version>`, and the harness's regime suffix. HT's `-zc`
