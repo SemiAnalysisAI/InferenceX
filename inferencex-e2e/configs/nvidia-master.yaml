@@ -3586,8 +3586,8 @@ qwen3.8next-fp4-b300-sglang-agentic-mtp:
     agentic-coding:
     - search-space:
       - { gpus-per-worker: 4, tp: 4, ep: 4, spec-decoding: mtp, kv-offloading: none, conc-list: [1, 2], srt-recipe: agentic.yaml }
-      - { gpus-per-worker: 1, tp: 1, ep: 1, spec-decoding: mtp, kv-offloading: none, conc-list: [1, 2, 12, 24], srt-recipe: agentic.yaml }
-      - { gpus-per-worker: 1, tp: 1, ep: 1, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: hicache }, conc-list: [48, 80], srt-recipe: agentic.yaml }
+      - { gpus-per-worker: 1, tp: 1, ep: 1, spec-decoding: mtp, kv-offloading: none, conc-list: [1, 2, 8, 20], srt-recipe: agentic.yaml }
+      - { gpus-per-worker: 1, tp: 1, ep: 1, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: hicache }, conc-list: [36, 56, 80, 108], srt-recipe: agentic.yaml }
 
 qwen3.8next-fp8-h200-sglang-agentic-mtp:
   image: lmsysorg/sglang:nightly-dev-cu13-20261210-3079fec2@sha256:ac1d812d2a2d39b82344a196f9cdf6bd2502f4a9d0efd641eab59ef50e085709
