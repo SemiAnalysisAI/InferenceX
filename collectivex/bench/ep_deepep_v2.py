@@ -244,11 +244,15 @@ class DeepEPV2Backend(LegacyBufferLL, EPBackend):
         if ElasticBuffer.__name__ != self._buffer_class:
             raise RuntimeError(f"invalid DeepEP runtime: deep_ep.{self._buffer_class} is absent")
         # Resolved before the buffer exists, so a venv without triton fails here, not mid-dispatch.
+        # Triton's cache defaults to $HOME, often shared across nodes; keep it beside DeepEP's.
+        os.environ.setdefault("TRITON_CACHE_DIR", str(jit_root / "triton"))
         self._globalize, self._triton_version = _globalize_helper()
-        # EFA GDA (NCCL_GIN_TYPE=5) has only weak GIN signals; the ordered scale-out kernels
+        # EFA GDA (NCCL_GIN_TYPE=5) has only weak GIN signals; V2's ordered scale-out kernels
         # (upstream's, and the fork's EP_HYBRID_KERNEL=ordered) need strong and VA signals.
+        # V2.6 selects its GIN backend at run time and is not judged here.
         gin_type = os.environ.get("NCCL_GIN_TYPE")
-        if allow_hybrid_mode and gin_type == "5" and self._hybrid_kernel() == "ordered":
+        if (allow_hybrid_mode and gin_type == "5" and self._buffer_class == "ElasticBuffer"
+                and self._hybrid_kernel() == "ordered"):
             raise RuntimeError(
                 "NCCL_GIN_TYPE=5 (EFA GDA) supplies only weak GIN signals; the ordered hybrid "
                 "kernels need strong ones. Use the AWS fork's unordered kernels or NCCL_GIN_TYPE=2"
@@ -305,10 +309,11 @@ class DeepEPV2Backend(LegacyBufferLL, EPBackend):
             "allow_hybrid_mode": allow_hybrid_mode,
             "lsa_team_ranks": lsa_ranks,
             "sm_model_rdma_gbs": rdma_gbs or None,
-            # What the launcher asked NCCL for. Neither DeepEP nor the fork exposes the backend
-            # NCCL realized (it stays in props.railedGinType, csrc/kernels/backend/nccl.cu), so
-            # observed stays None until a build does; NCCL itself skips every plugin of another
-            # type when NCCL_GIN_TYPE is set (src/plugin/gin.cc), and its INFO log names the type.
+            # What the launcher asked NCCL for. Neither DeepEP nor the fork (read at a227152, not
+            # the pinned commit) exposes the backend NCCL realized: it stays in
+            # props.railedGinType (csrc/kernels/backend/nccl.cu). So observed stays None until a
+            # build does; NCCL skips every plugin of another type when NCCL_GIN_TYPE is set
+            # (src/plugin/gin.cc), and its INFO log names the type.
             "nccl_gin_type_requested": gin_type,
             "nccl_gin_type_observed": None,
         }

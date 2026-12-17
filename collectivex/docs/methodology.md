@@ -151,8 +151,9 @@ upstream `main`. The adapter fails closed unless the loaded `deep_ep` exposes `E
   (NVSHMEM aborts on EFA), and H100 registers EP8 only.
 - **b300 and h100-dgxc** build [AWS's EFA fork](https://github.com/amazon-contributing/DeepEP)
   against NCCL 2.32.3, since upstream assumes in-order scale-out writes that EFA lacks. Its
-  unordered kernels need only weak GIN signals, so the fork runs on EFA GDA (`NCCL_GIN_TYPE=5`) with
-  its own GIN context count; the ordered kernels are rejected there. Rows carry `-aws-efa-fork` and
+  unordered kernels need only weak GIN signals, so the fork requests EFA GDA (`NCCL_GIN_TYPE=5`)
+  with its own GIN context count; the ordered kernels are rejected there. GDA and the fork on
+  h100-dgxc are probes, not yet validated on hardware. Rows carry `-aws-efa-fork` and
   record `deepep_source`, `hybrid_kernel` and `nccl_gin_type_requested`. The backend NCCL realized
   is not exposed to Python (`nccl_gin_type_observed` is null), so check it in the NCCL log.
 - **h200-dgxc** opts into `rdma_relaxed_ordering`: ElasticBuffer's strict-ordered GIN window caps

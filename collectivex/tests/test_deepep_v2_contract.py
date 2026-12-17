@@ -612,6 +612,14 @@ class DeepEPV26Contract(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "low-latency"):
             cls(_args(mode="low-latency"), 0, 8, 0, "cpu")
 
+    def test_v26_gin_backend_is_not_judged_by_v2s_signal_rule(self):
+        module, _ = _v26_adapter()
+        with mock.patch.dict(os.environ, {"NCCL_GIN_TYPE": "5"}):
+            backend = module.DeepEPV26Backend(_args(), 0, 16, 0, "cpu")
+            backend.create_buffer(types.SimpleNamespace(max_tokens_per_rank=512))
+            self.assertEqual(os.environ["TRITON_CACHE_DIR"], "/tmp/jit/triton")
+        self.assertEqual(backend.implementation_details()["nccl_gin_type_requested"], "5")
+
     def test_v26_has_no_relaxed_ordering_series(self):
         cls = _v26_adapter()[0].DeepEPV26Backend
         with mock.patch.dict(os.environ, {"EP_WIN_RELAXED_ORDERING": "1"}):
