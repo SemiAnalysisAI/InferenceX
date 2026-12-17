@@ -14724,5 +14724,5 @@
   scenario-type:
     - agentic-coding
   description:
-    - "Update the SGLang image from v0.5.23-cu130 to v1.0.0-cu130 and declare the HiCache DRAM pool size."
+    - "Update the SGLang image from v0.5.23-cu130 to v1.0.0-cu130 and keep hybrid cache checkpoints at level 3."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5690
