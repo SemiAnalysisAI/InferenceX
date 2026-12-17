@@ -299,6 +299,7 @@ class DeepEPV2Backend(LegacyBufferLL, EPBackend):
             "allow_multiple_reduction": _ALLOW_MULTIPLE_REDUCTION,
             "do_cpu_sync": False,
             "do_expand": False,
+            "do_handle_copy": self._handle_copy,
             "receive_capacity": "next-pow2-of-tokens",
             "buffer_tokens_per_rank": getattr(self, "max_tokens", None),
             "zero_copy": False,
@@ -357,8 +358,6 @@ class DeepEPV2Backend(LegacyBufferLL, EPBackend):
     def _topk_idx_dtype(self):
         # DeepEP V2's kernels key routing indices on deep_ep.topk_idx_t, not int64.
         return deep_ep.topk_idx_t
-
-    # ---- normal-mode transport (LegacyBufferLL routes by mode; low-latency lives there) ----
 
     def _normal_dispatch(self, p):
         # Quantise here, not in make_problem: production runs one fused bf16->fp8 kernel per

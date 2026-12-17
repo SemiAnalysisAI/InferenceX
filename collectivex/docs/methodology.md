@@ -8,21 +8,15 @@ sends each token to the ranks owning its top-k experts, and **combine** brings t
 back. No expert compute runs, so it measures neither overlap nor serving throughput, and it does not
 rank or recommend.
 
-**Intent: benchmark what production does.** Each library runs the configuration a serving engine
-selects for it. Configurations no engine can select today (DeepEP V2.6, UCCL-EP, NCCL EP
-`normal` mode and NCCL EP FP8) still run as library rows labelled `candidate`. The workload
-is synthetic.
+The synthetic workload uses engine-selected configurations where available and labels library-only configurations `candidate`.
 
 - **Shape** `kimi-k3.1-pro`: hidden 3584 (the width Kimi K3.1 Pro routes after its
   down-projection), top-k 16, 896 experts, packed placement.
-- **Routing** `speedbench-coding`: each token's 16 experts are replayed from a capture of Kimi K3.1
-  Pro on the 80 SPEED-Bench coding prompts used for golden acceptance lengths, one median layer,
-  decode and prefill tables separately ([details](../bench/traces/README.md)). Each row reports
-  `routing.payload_rank_cv`, the standard deviation of per-rank token copies divided by their
-  mean, counting a token once per destination rank. The large batches sampled for layer selection
-  gave 0.04–0.05 at EP8 and 0.12–0.13 at EP16. Small decode windows can be much less balanced.
-  In replay, approximate EP8/EP16 values are 0.17/0.27 at T=1, 0.07/0.13 at T=8, 0.04/0.11 at
-  T=64 and 0.04/0.12 at T=512. Prefill is about 0.05/0.135 across the ladder.
+- **Routing** `speedbench-coding` replays 16 experts per token from one median Kimi K3.1 Pro layer
+  on the 80 SPEED-Bench coding prompts used for golden acceptance lengths, separately by phase.
+  `routing.payload_rank_cv` divides the standard deviation of per-rank token copies by their mean,
+  counting once per destination rank. Small decode batches can be much less balanced
+  ([capture and replay values](../bench/traces/README.md#layer-selection-and-replay-imbalance)).
 - **Earlier workload** `deepseek-v4-pro` (hidden 7168, top-k 6, 384 experts, uniform routing): its
   cases stay listed in `results/archived-cases.json` so the dashboard keeps showing their results.
   They are not generated or run any more.
@@ -36,7 +30,7 @@ is synthetic.
 
 | Backend | Maturity | Launch | Engine contract |
 |---|---|---|---|
-| deepep-v2 | production | graph; normal prefill eager | vLLM `deepep_v2` and `deepep_low_latency` (MNNVL opt-in on GB pools); LL stops at T=256 |
+| deepep-v2 | production in normal mode, candidate in low-latency | graph; normal prefill eager | vLLM `deepep_v2` and `deepep_low_latency` (MNNVL opt-in on GB pools); LL stops at T=256 |
 | deepep-v26 | candidate | graph; normal prefill eager | vLLM's `deepep_v2` call configuration on DeepEP V2.6's `EPBuffer` (upstream `009ee50`, NCCL 2.32.3); normal only. No H100 or B300: it has not been run on EFA |
 | nccl-ep | production for LL rank-major BF16; library otherwise | graph decode; prefill eager | TensorRT-LLM `NcclEP` with NVIDIA/TensorRT-LLM#20631 |
 | uccl-ep | candidate | normal eager; LL graph at EP8, eager at EP16 | vLLM's DeepEP configuration on UCCL's drop-in `deep_ep` |
@@ -60,9 +54,6 @@ is synthetic.
 
 # Methodology
 
-Each case writes one result document into `collectivex/results/`. Uploading those files to the
-CollectiveX database publishes them; they are not committed.
-
 ## Matrix
 
 Each backend/topology runs one pinned configuration. Token ladders live in `configs/sweep.json`.
@@ -71,11 +62,8 @@ Each backend/topology runs one pinned configuration. Token ladders live in `conf
 
 `sweep_matrix.py` turns the requested SKUs, backends, EP sizes, modes, precisions and ladders into
 shards of one allocation each; a filter shrinks the matrix without changing the contract.
-`results/cases.json` covers 574 cases. The live matrix contains 310 cases (282 runnable EP,
-18 swap-blocks and 10 unsupported EP). The archive adds 264 DeepSeek-V4-Pro cases for display
-only (254 runnable and 10 unsupported). CI regenerates the unfiltered two-suite export and
-checks it against the committed file. A cell whose backend runs on that SKU only at another
-EP size is listed as `unsupported`. Success is decided only by the benchmark's return code.
+See [coverage and unsupported cells](../README.md#coverage) and [matrix regeneration](../README.md#changelog).
+Only the benchmark's return code determines success.
 
 ### Ladder Clamps
 
@@ -131,6 +119,12 @@ and raise the shared top-k limit to 16. UCCL-EP records `patch:ll-h3584` among i
 These markers apply to every row from the patched build. DeepEP V2.6 uses the unpatched
 `EPBuffer` and records `<wheel>@<commit>` without a suffix.
 
+Comparing V2.6 with V2 in normal mode measures the two library stacks. On pools that run both,
+V2.6 builds against NCCL 2.32.3 and disables dispatch handle copying. V2 uses the image's NCCL
+and copies the handle. See `runtime.collective_library` and
+`implementation.library_config.do_handle_copy`. A latency difference cannot be attributed to
+DeepEP kernels alone.
+
 ### DeepEP V2
 
 The `ElasticBuffer` of [DeepEP #605](https://github.com/deepseek-ai/DeepEP/pull/605), pinned to
@@ -146,8 +140,9 @@ upstream `main`. The adapter fails closed unless the loaded `deep_ep` exposes `E
   GIN QPs per peer to fit CX-7's QP budget; GB EP16 stays inside MNNVL on LSA. Where `ibstat` cannot
   see the scale-out rate, the registry's `network.rdma_gbs` sets the SM model
   (`library_config.sm_model_rdma_gbs`).
-- **`low-latency`** drives the legacy `deep_ep.Buffer` IBGDA kernels as vLLM's `deepep_low_latency`
-  does: per-expert padded receive, gate weights applied in combine, send kernel plus receive hook.
+- **`low-latency`** is a `candidate` because the legacy `deep_ep.Buffer` IBGDA kernels require
+  the shape patch. It follows vLLM's `deepep_low_latency` with a per-expert padded receive,
+  gate weights applied in combine, and a send kernel plus receive hook.
   Multi-node EP16 rides NVSHMEM IBGDA (needs gdrdrv); GB EP16 stays in MNNVL. B300 registers none
   (NVSHMEM aborts on EFA), and H100 registers EP8 only.
 - **b300** builds [AWS's EFA fork](https://github.com/amazon-contributing/DeepEP) against NCCL
@@ -217,13 +212,8 @@ DeepSeek blockwise scales as a fourth payload.
 For `speedbench-coding`, the first `T × EP` rows of the pinned phase table supply the expert
 indices, wrapping to the start as needed. The seed keys a BLAKE2b counter that generates only
 the gate weights for replay. The 4:3 range limits the largest raw weight to 4/3 of the smallest, so the
-lightest top-16 gate is at least 4.7%, above the combine oracle's 2% magnitude floor. The oracle
-keeps the last quarter of the output columns as markers, one per expert: each holds only the gates
-of the experts that contributed to it, so a missing, doubled or substituted copy is a whole-value
-error there rather than a few percent of the token's output. The 32 source-identity columns
-pass through the check at full gate weight, without the per-expert scale, so a copy from another
-token flips their signs. One limit remains: two gates of one token applied to each other's
-experts change the output by less than the tolerance when the two weights are close, and pass. The seed also determines synthetic activations.
+lightest top-16 gate is at least 4.7%, above the combine oracle's 2% magnitude floor.
+The seed also determines synthetic activations.
 Each rank takes its slice of the global batch, and the global routing must match across ranks
 before a case can succeed. Adapters may not generate routing.
 
@@ -231,8 +221,8 @@ before a case can succeed. Adapters may not generate routing.
 
 Every window is a pair of CUDA events. An event costs device time of its own: two adjacent event
 nodes in a replayed graph sit 2.4 to 3.3 µs apart on NVIDIA GPUs and about 6 µs on AMD, and a window around
-real kernels carries more. Every windowed number includes that cost; only the pair period is
-measured without an event between its pairs.
+real kernels carries more. Each window includes that cost. The span chain has no events between
+pairs and sets the level of the pair-period samples.
 
 `roundtrip` is dispatch then combine. Expert-output staging is
 outside it and is reported as `stage` where it does device work. Under FP8, `stage` converts the
@@ -247,8 +237,8 @@ The diagram ([source](img/ep-timing-methodologies.excalidraw)) shows the publish
    ranks by MAX (a layer finishes with its slowest rank). `combine` runs behind an untimed dispatch.
 2. **Stage**: eager FP8 rows only.
 3. **Chain floors** (`chain_floor_us`): events around each op, MIN across ranks.
-4. **Pair period** (`pair_period`), the headline: back-to-back pairs between two events, MEDIAN
-   across ranks.
+4. **Pair period** (`pair_period`) uses the [shifted cross-rank medians](#chained-pair-period)
+   of individual pair windows. The headline is their pooled nearest-rank p50.
 
 Every row also carries `cross_rank_min_us` and `cross_rank_spread_us`. Read MAX and MIN as a bracket:
 two cells whose MAX gap is smaller than the larger spread are not separated. Isolated `dispatch` and
@@ -294,26 +284,28 @@ trials.
 
 ![Three sibling chains](img/chained-pairs.svg)
 
-Each trial runs three sibling chains of 128 pairs, so one chain's events never enter another's
-numbers: the **floors chain** records op windows, the **period chain** pair windows, and the **span
-chain** two events only, one before its first kept pair and one after its last.
+Each trial runs three sibling chains of 128 pairs. The harness computes
+`components.pair_period` (`chained-span-median`) from two of them.
 
-- `components.pair_period` (`chained-span-median`): the span chain's time per kept pair, reduced by
-  MEDIAN, since collectives phase-lock the ranks into one cadence and a MAX would publish whichever
-  rank hiccuped. An engine's decode graph has no event between its layers, and a window around each
-  pair reads above the span: 4 to 14 µs at T=1 on NVIDIA EP8 and about 6 µs on AMD, by pool and
-  library. The pair windows supply the spread: each trial's windows are shifted so their median
-  sits at that trial's span value, and the percentiles are taken over the shifted windows.
-- `chain_floor_us.dispatch` / `.combine` (`chained-cross-rank-min`): op windows reduced by MIN.
-  Each window holds its own events' cost, so the two floors can sum to more than the pair period;
-  read them as per-op upper bounds, not as a split of the period.
-- `chain_health.window_overhead_us` is what the pair windows read above the span.
-  `pair_spread_us`, `interpair_gap_us` and `settle_drift_us` check that the point is a steady
-  state.
+1. The **period chain** times each pair individually. For each kept pair, take the median of
+   its durations across ranks.
+2. The **span chain** times all 112 kept pairs between two events. Divide each rank's span by
+   112 and take the median across ranks. Both cross-rank medians average the middle two values
+   for an even rank count.
+3. Within each trial, subtract the span median from the nearest-rank p50 of the 112 pair
+   medians. Subtract this difference (`chain_health.window_overhead_us`) from every pair median
+   in that trial.
+4. Pool the 448 shifted samples across trials. The headline p50 is the 224th smallest sample.
+   The same nearest-rank rule gives p90, p95 and p99 unless a trial remained host-stalled.
 
-Chained per-op medians and p99s are never published: without a host sync, each rank's wait lands in
-an arbitrary op window, while the period is conserved. The period is always free-running, which every
-backend's receive plane tolerates.
+An engine's decode graph has no event between layers. At T=1, the pair windows read above the
+span by 4 to 14 µs on NVIDIA EP8 and about 6 µs on AMD, depending on the pool and library.
+
+The **floors chain** times dispatch and combine separately. For each operation and kept pair,
+take the minimum across ranks. `chain_floor_us.dispatch` and `.combine` (`chained-cross-rank-min`)
+publish nearest-rank p50/p90/p95/p99 over those pooled minima. Each window includes its own
+events and can include waiting, so the floors can sum to more than the pair period.
+`pair_spread_us`, `interpair_gap_us` and `settle_drift_us` help assess steady state.
 
 An eager chain can be host-bound: on GB200/GB300, deepep-v2 normal FP8 prefill at T=1024 is paced by
 the Grace host above its aligned roundtrip. There the aligned `roundtrip` is the transport number.
@@ -324,8 +316,7 @@ Defined in `configs/sweep.json` and recorded in `measurement.sampling`:
 
 - Fresh entry: 256 trials x 8 iterations = 2048 samples per component, nearest-rank p50/p90/p95/p99
   of the per-sample cross-rank MAX.
-- Chained: 4 trials x (128 - 16) = 448 windows each for the period's spread and the floors; the
-  period's level is each trial's span over its 112 kept pairs.
+- Chained: 4 trials x (128 - 16) = 448 shifted pair medians and 448 minima per operation.
 - 32 warm-ups before each component and chain trial; component order and ladder rotate per trial.
 - Every shape gets 8 untimed settling roundtrips and its correctness check before any timing.
 
@@ -346,30 +337,59 @@ weight in combine), and `logical_copies` says which applies. Bandwidth is never 
 
 ## Correctness
 
-An implementation-independent oracle with an expert-specific transform, so wrong routing cannot pass
-an identity roundtrip, verifies for every rank and point:
+The harness snapshots each rank's activations, expert IDs and gates before warm-up. An untimed
+oracle runs before timing, after the last chain trial at each point and after timing. The harness
+checks the inputs against the snapshot immediately before and after both the first and final
+oracle calls. The oracle checks local IDs and gates against the rank's slice of global routing.
+It also verifies receive counts, source identities, multiplicity, metadata, payloads and combined
+values.
 
-1. routing, multiplicity, gate weights and receive counts;
-2. dispatched payload, metadata and combined output before and after timing, with inputs unchanged;
-3. the chain's final combined output against a drained pair, then the full checks again on the state
-   the chain leaves behind;
-4. under graph replay, that every capture rewrites its poisoned output and does not replay captured
-   data.
+Each oracle call runs two full untimed dispatch/combine pairs, first with sparse markers and
+then with dense markers. Each pair inspects and transforms its own dispatch. Both must pass
+every check, and their receive counts must agree. The oracle reports the larger error for
+each error metric across the two pairs.
+Both transforms encode the source ID as signs at full gate weight in the first 32 columns.
+They differ only in the last quarter of the columns.
+
+- **Sparse markers** put each expert's gate in its own column and leave unselected columns
+  at zero. This isolates a wrong gate from changes in other ranks' contributions.
+- **Dense markers** add 1/32 of each expert's gate to every marker and subtract its full gate
+  from its own marker. The sign alternates every 128 columns to expose adjacent block copies.
+  With gates summing to one, an unselected marker has magnitude 1/32 before rounding, above
+  the 0.02 floor. Zeroing one rank's contribution there exposes its share of the gates.
+
+Each fresh-entry graph gets an extra replay after timing. Its combined output is filled with
+NaNs first and must come back finite. A separate untimed single-pair graph includes staging.
+After upload, the harness rescales the inputs and poisons the combined output. On the dispatch
+handle it poisons only nonempty PyTorch tensors exposed through `recv_x`, `recv_scales`,
+`dispatch_output` and `combine_input`, including tensors in tuples and lists. It skips non-tensor
+wrappers. MoRI's `dispatch_scales` and NCCL EP's wrapped FP8 staged combine input are left
+untouched. The harness compares the replay with a drained pair on the same rescaled inputs.
+The three chain graphs receive no individual poison check.
 
 Any failure makes the case `invalid` (`correctness.passed`). Interior chain pairs stay unvalidated,
-since checking them would put work in the timed loop. An error that is not finite (a NaN output or a
-shape mismatch) is recorded as `null` beside its failed verdict.
+since checking them would put work in the timed loop. A nonfinite error makes the published
+maximum `null`. An oracle combine shape mismatch fails the check without producing a magnitude.
+The maximum still includes other measured errors. An oracle pass with no magnitude contributes
+zero to `correctness.max_relative_error`, so always read the verdict alongside it.
 
-The chain check gates only where the chain stages per pair and reports `null` otherwise, which covers
-every FP8 row by default. Run `CX_FP8_CONSUME=dequant` when an FP8 period moves without its BF16
-sibling, and before publishing a new FP8 backend. Read `correctness.chain_last_output_error` before
-the verdict.
+Each trial compares the period chain's final output with a drained pair only where the chain
+stages per pair. This check reports `null` otherwise, which covers every FP8 row by default.
+The full post-chain oracle still runs. Run `CX_FP8_CONSUME=dequant` when an FP8 period moves
+without its BF16 sibling, and before publishing a new FP8 backend. Read
+`correctness.chain_last_output_error` before the verdict.
 
-The combine model follows `implementation.combine_reduction`: `domain-fp32` (uccl-ep, MoRI, nccl-ep
-HT, FlashInfer) reduces in FP32 per scale-up domain and casts before the scale-out sum; `rank-fp32`
-(deepep-v2 normal, deepep-v26, nccl-ep low-latency rank-major) sums per destination rank in FP32.
-The gate requires max relative error (denominator clamped at 0.02) below `8 * 2^-8`. Under FP8
-the oracle applies the backend's exact quantize, so the payload check stays bit-exact.
+For token-rank receives, `implementation.combine_reduction` selects the model. `domain-fp32`
+(uccl-ep normal, MoRI, nccl-ep HT, FlashInfer) reduces in FP32 per scale-up domain and casts
+before the scale-out sum. `rank-fp32` (deepep-v2 normal, deepep-v26, nccl-ep low-latency
+rank-major) sums one BF16 row per destination rank in FP32. For token-expert receives the
+source applies the gate to each expert's BF16 row and accumulates in FP32.
+Every element must satisfy `abs(actual - expected) / max(abs(expected), 0.02) < 8 * 2^-8`.
+For a selected expert with gate `g` and normalized gates, the marker denominator before rounding
+is `max(g, 0.02)` for sparse markers and `max(abs(g - 1/32), 0.02)` for dense markers.
+A small swap can leave both transforms within tolerance. Under
+FP8 the payload check compares the reconstructed BF16 values exactly. A block-scale change
+that leaves those values unchanged is invisible.
 
 ## Result Document
 
@@ -412,9 +432,10 @@ Every non-MNNVL scale-out case needs the registry's `rdma_devices` for its fabri
 guessed) and `socket_ifname` for the socket interface; both must be up and ACTIVE on every node before
 backend initialization. Each shard clears inherited NCCL, NVSHMEM, MoRI and UCCL selectors first.
 
-- **IB and RoCE pools** force `NCCL_NET=IB` (a socket fallback fails rather than being labelled RDMA),
-  use exact-match device lists, apply `ib_gid_index` only to all-Ethernet ports, and pin
-  `NCCL_IB_MERGE_NICS=0` (a fused device disables the GIN DeepEP's hybrid EP16 needs).
+- **IB and RoCE pools** force `NCCL_NET=IB` on NVIDIA. AMD pools unset `NCCL_NET` so RCCL selects
+  its own network plugin. Both use exact-match device lists, apply `ib_gid_index` only to
+  all-Ethernet ports, and pin `NCCL_IB_MERGE_NICS=0` (a fused device disables the GIN
+  DeepEP's hybrid EP16 needs).
   `rdma_service_level`, `rdma_traffic_class` and, on rail-isolated fabrics, `NCCL_CROSS_NIC=0` come
   from the registry's `network` block.
 - **EFA pools** (b300, h100-dgxc) bind the host's EFA and aws-ofi-nccl user space into the container,
@@ -440,7 +461,4 @@ pair. A cache that fails its runtime probes is rejected, never reset.
 
 ## Result Delivery
 
-Each shard copies its documents to `results/<sku>/` in the checkout that ran it. They reach the
-dashboard only through the InferenceX-app upload (`admin:db:ingest:collectivex --dir`), which checks
-every file against `results/cases.json` and rejects uncommitted-code results and host-identifying
-fields.
+See [Running By Hand](../README.md#running-by-hand) for result paths and dashboard publication checks.

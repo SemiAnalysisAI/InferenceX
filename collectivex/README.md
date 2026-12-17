@@ -7,8 +7,9 @@ result file per case into `results/` on the cluster that ran it. A second suite,
 copies through the same matrix and pool launchers.
 
 The intent is to benchmark what production does: each library runs the configuration a serving
-engine selects for it, with no tuning sweep. Configurations no engine can select today (DeepEP V2.6,
-UCCL-EP, NCCL EP `normal` mode and NCCL EP FP8) still run as library rows labelled `candidate`.
+engine selects for it, with no tuning sweep. Configurations no engine can select today (DeepEP V2
+low-latency at this shape, DeepEP V2.6, UCCL-EP, NCCL EP `normal` mode and NCCL EP FP8) still run
+as library rows labelled `candidate`.
 The workload is synthetic, with no expert compute. Its shape is Kimi K3.1 Pro's and its routing
 replays that model's expert choices on SPEED-Bench coding prompts.
 
@@ -45,13 +46,7 @@ Every backend runs a BF16 dispatch control and an FP8 dispatch; nccl-ep's FP8 is
 DS_FP8E3M4 recipe, low-latency prefill and decode. Combine is always BF16. Coverage is one routing,
 `speedbench-coding` ([how it was captured](bench/traces/README.md)).
 
-UCCL-EP low-latency is disabled on MI300X and MI325X. HIP dispatch has at most 16 warps,
-and top-16 needs 17 to send to all experts and count assignments.
-
-Kimi K3.1 Pro coverage has yet to be measured. The published DeepSeek-V4-Pro run left eleven
-EP cases unmeasured across MI355X MoRI EP16, H100 EP16 prefill for DeepEP V2 and NCCL EP
-low-latency, and MI325X UCCL-EP low-latency EP16 FP8.
-[Unmeasured Cases](docs/methodology.md#unmeasured-cases) gives each reason.
+See [UCCL-EP limitations](docs/methodology.md#uccl-ep) and [unmeasured cases](docs/methodology.md#unmeasured-cases).
 
 `results/cases.json` lists 574 cases for the dashboard. The 310 live cases comprise 282 runnable
 Kimi EP cases (including 32 DeepEP V2.6 rows), 18 swap-blocks cases (two per pool) and 10 unsupported
@@ -196,15 +191,12 @@ show its socket interface up and an active port on each listed device before bac
 methodology's [Execution Isolation](docs/methodology.md#execution-isolation) says what each field
 drives.
 
-Enroot imports the image once per pool (once per node where the squash dir is node-local, as on
-mi355x) into a squash keyed by image tag and platform; the tag's
-manifest digest in its container registry, resolved at launch, decides when it is stale, and
-`COLLX_IMAGE_REFRESH=1` forces a re-import. An image owned by another account is reused when
-readable and current, but never replaced or deleted; the launcher stops with an error instead.
-Backends the image does not ship (DeepEP V2, DeepEP V2.6 and UCCL-EP, built at their source pins in
-`runtime/common.sh`, the `nccl-extensions` wheels, FlashInfer at vLLM's pin, and aws-ofi-nccl
-where an EFA host needs it)
-are cached in a cluster-local backend cache that reaches the container only as `/cx-cache`.
+Enroot caches images by tag and platform per pool (per node for node-local storage on mi355x).
+A registry digest change detected at launch or `COLLX_IMAGE_REFRESH=1` triggers re-import.
+Another account's readable, current squash can be reused. Replacement or deletion stops the launch.
+The cluster-local [backend cache](docs/methodology.md#image-pinning-and-build-isolation) mounts
+only at `/cx-cache` (DeepEP and UCCL-EP pins in `runtime/common.sh`, `nccl-extensions` wheels,
+FlashInfer at vLLM's pin and aws-ofi-nccl where EFA requires it).
 
 ## Local Checks
 
@@ -215,5 +207,4 @@ for f in collectivex/run.sh collectivex/runtime/*.sh collectivex/launchers/*.sh;
 collectivex/run.sh h200-dgxc --dry-run   # each shard's environment, without allocating
 ```
 
-Core paths are `run.sh`, `configs/`, `sweep_matrix.py`, `bench/`, `runtime/`, `launchers/`,
-`results/cases.json` and `tests/`. `summarize.py` and `bandwidth.py` read results and gate nothing.
+`summarize.py` and `bandwidth.py` read results and gate nothing.

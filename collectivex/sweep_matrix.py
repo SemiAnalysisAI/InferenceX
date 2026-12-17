@@ -83,15 +83,7 @@ def _mode_phases() -> dict[str, dict[str, list[str]]]:
 
 
 def _ll_runnable(platform: dict[str, Any], backend: str, ep: int) -> bool:
-    """Whether this SKU/backend/EP cell can run the low-latency kernels.
-
-    Capability is data-driven from the platform registry's optional ``ll_backends``
-    map (backend -> runnable EP degrees), mirroring ``backends`` for normal mode. A SKU
-    with no ``ll_backends`` entry emits no low-latency cases. This is scope, not a wall:
-    the low-latency DeepEP path mandates NVSHMEM/IBGDA (and thus gdrdrv) even for
-    single-node EP8, so the LL-runnable set is narrower than and distinct from the
-    normal-mode set and is enabled per SKU as bring-up confirms it.
-    """
+    """Opt in per SKU, backend and EP degree. DeepEP needs NVSHMEM/IBGDA and gdrdrv even at EP8."""
     return ep in platform.get("ll_backends", {}).get(backend, [])
 
 
@@ -232,8 +224,6 @@ def resolve_matrix(
         raise SystemExit(f"unknown --only-sku {only_sku!r}; have {sorted(PLATFORMS)}")
 
     timing = SWEEP["timing"]
-    # Passed through as an object keyed by the sweep.json names. runtime/config.py maps each
-    # key to its run_ep flag and holds the legacy colon-string decode in one migration function.
     timing_profile = {key: int(timing[key]) for key in (
         "iters_per_trial", "trials_per_point", "warmup_iters_per_trial",
         "chain_iters_per_trial", "chain_trials_per_point", "chain_drop",
@@ -285,14 +275,8 @@ def resolve_matrix(
                             if not selected_precisions or precision in selected_precisions
                         ]
                     else:
-                        # An ep-unsupported cell records once with a placeholder mode and
-                        # precision (never dispatched). It is independent of BOTH the --modes
-                        # and --precisions filters (so a subset stays a strict subset of the
-                        # full matrix) and of the sweep.json mode/precision ORDER (so
-                        # reordering the config never silently renames unsupported case_ids):
-                        # normal mode plus sorted() pin it to the supported control (bf16
-                        # sorts first). Low-latency adds only runnable cells, never
-                        # unsupported rows.
+                        # Pin unsupported IDs across filters and config reordering.
+                        # Only normal mode emits placeholders, with the first sorted precision.
                         cell_modes = ["normal"]
                         emit_precisions = sorted(supported)[:1]
                     for mode in cell_modes:

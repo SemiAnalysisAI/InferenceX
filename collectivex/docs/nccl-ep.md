@@ -51,13 +51,10 @@ scale-out.
   fails any dispatch that lacks the window, so the `-zc` label cannot name a path that did not
   run. A staged row uses `OFF`. Here the low-latency combine reads the registered receive window
   that dispatch wrote, which is the expert output in this harness.
-- **`COLLX_NCCL_LL_ZERO_COPY=0`.** Turns low-latency zero-copy off (default `1`; any other value is
-  rejected), so in-domain rows run the staged dispatch TensorRT-LLM used under capture before
-  #20631. Those rows are library rows. HT ignores it. The row records it twice: the family loses
-  `-zc`, and `implementation.library_config.ll_zero_copy_opt_out` is `true`. Like
-  `COLLX_NCCL_LL_LAYOUT`, it is read from the launching shell's environment, which every rank
-  inherits (`srun --export=ALL`), and the `case_id` does not change, so a run with it replaces the
-  case's stored default result.
+- **`COLLX_NCCL_LL_ZERO_COPY=0`** forces staged LL dispatch (default `1`, other values rejected).
+  HT ignores it. In-domain rows become `candidate`, lose `-zc` and record
+  `implementation.library_config.ll_zero_copy_opt_out=true`. Like `COLLX_NCCL_LL_LAYOUT`, every rank
+  inherits it via `srun --export=ALL`. The unchanged `case_id` means the run replaces the stored result.
 - **Handle.** One handle, rebound to each ladder point's routing in untimed code. TensorRT-LLM
   also creates one handle and updates it every step. A low-latency update does no device work
   (`nccl_ep.cc:4014-4020`).
@@ -90,14 +87,8 @@ matrix, like every other backend's FP8.
 `kernel_generation` is a family, `nccl-ep-v02-ht-routed-zc-static` (HT, plus `-gum1` when graphed),
 `nccl-ep-v02-ll-rm` (plus `-zc` on the window path) or `nccl-ep-v02-ll-em`, then
 `-fp8-ds-e3m4` on FP8 rows, `-cap<N>-<wheel version>`, and the harness's regime suffix. HT's `-zc`
-is part of its family: HT always takes the window. Examples:
-
-- `nccl-ep-v02-ll-rm-zc-cap512-0.2.0.dev20261021-cudagraph-spin-ar`: graphed low-latency, zero-copy.
-- `nccl-ep-v02-ll-rm-cap512-0.2.0.dev20261021-cudagraph-spin-ar`: graphed low-latency, staged
-  (scale-out, or `COLLX_NCCL_LL_ZERO_COPY=0`; `library_config.ll_zero_copy_opt_out` tells them apart).
-- `nccl-ep-v02-ht-routed-zc-static-gum1-cap512-0.2.0.dev20261021-cudagraph-spin-ar`: graphed
-  HT decode.
-- `nccl-ep-v02-ht-routed-zc-static-cap8192-0.2.0.dev20261021-eager-spin-ar`: HT prefill.
+is part of its family because HT always uses the window. For staged LL rows,
+`library_config.ll_zero_copy_opt_out` distinguishes explicit opt-out from scale-out staging.
 
 `-gum1` appears only on graphed HT rows, the only capture that holds a host collective on this
 communicator (the routing `ncclAllGather`). The communicator runs graph usage mode 1 in every mode,

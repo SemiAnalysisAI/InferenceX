@@ -161,8 +161,6 @@ class LegacyBufferLL:
                 (T, self.args.hidden), dtype=torch.bfloat16, device=self.device)
         return problem
 
-    # ---- transport contract, routed by mode ----------------------------------------------
-
     def create_buffer(self, spec):
         if self.mode == "low-latency":
             return self._create_ll_buffer(spec)
@@ -216,8 +214,6 @@ class LegacyBufferLL:
             recv_topk_weights=recv_topk_weights,
             handle=handle,
         )
-
-    # ---- shared low-latency pieces --------------------------------------------------------
 
     def _ll_geometry(self, spec, buffer_cls, label):
         """Fix the low-latency receive geometry and return the Buffer's RDMA byte count.
