@@ -468,7 +468,12 @@ def test_vr200_measured_vera_socket_replaces_the_modeled_socket_at_the_gpu_power
 
 def test_vr200_shelves_carry_the_rack_tdp_with_one_shelf_failed():
     # NVIDIA lists a 227 kW rack TDP; two surviving shelves (N+N) would carry only 219.6 kW.
-    vr200_rack_power_supply().estimate_overhead(227_000)
+    supply = vr200_rack_power_supply()
+    assert supply.redundant_capacity_w == pytest.approx(3 * 6 * 18_300)
+    shelves = supply.estimate_overhead(227_000)
+    assert dict(shelves.details)["feed_loss_ac_w"] > 227_000
+    with pytest.raises(ValueError, match="redundant power-shelf capacity"):
+        supply.model_copy(update={"surviving_shelves": 2}).estimate_overhead(227_000)
 
 
 @pytest.mark.parametrize("socket_w", [None, 98.066])
