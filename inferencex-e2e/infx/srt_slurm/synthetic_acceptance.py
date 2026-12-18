@@ -7,13 +7,12 @@ import copy
 import fnmatch
 import json
 import os
+import re
 import subprocess
 import sys
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, NamedTuple
-
-from packaging.version import Version
 
 from infx import yamlio
 from infx.bench.proc import status
@@ -39,7 +38,9 @@ SIMULATED_ENV = {
 # TokenSpeed nightlies from this version on (lightseekorg/tokenspeed#4807) always verify drafts
 # by rejection sampling: --enable-speculative-sampling is gone, and drafts are sampled unless the
 # sampling backend is greedy.
-TOKENSPEED_BACKEND_DRAFTS = Version("0.1.1.post20261218")
+TOKENSPEED_BACKEND_DRAFTS = ((0, 1, 1), 20261218)
+# TokenSpeed versions: a release, optionally a release candidate, then the nightly's build date.
+TOKENSPEED_VERSION_FORM = re.compile(r"(\d+)\.(\d+)\.(\d+)(rc\d+)?(?:\.post(\d+))?")
 # A TokenSpeed role, as ``recipe_roles`` returns it, carries its recipe's TokenSpeed version here.
 TOKENSPEED_VERSION = "tokenspeed-version"
 # Synthetic acceptance streams unverified draft tokens. Kimi's parsers stop streaming on them.
@@ -106,7 +107,17 @@ def tokenspeed_backend_drafts(role: Mapping[str, Any]) -> bool:
     if it samples drafts: true from ``TOKENSPEED_BACKEND_DRAFTS`` on. A role without the
     recipe's version, which ``recipe_roles`` adds, runs an older wheel."""
     version = role.get(TOKENSPEED_VERSION)
-    return version is not None and Version(str(version)) >= TOKENSPEED_BACKEND_DRAFTS
+    if version is None:
+        return False
+    match = TOKENSPEED_VERSION_FORM.fullmatch(str(version))
+    if match is None:
+        raise ValueError(f"unrecognized TokenSpeed version {version!r}")
+    release = tuple(int(part) for part in match.group(1, 2, 3))
+    (first_release, first_build) = TOKENSPEED_BACKEND_DRAFTS
+    if release != first_release:
+        return release > first_release
+    # A release candidate precedes its release.
+    return match.group(4) is None and int(match.group(5) or 0) >= first_build
 
 
 def tokenspeed_draft_sample(role: Mapping[str, Any]) -> Fact:

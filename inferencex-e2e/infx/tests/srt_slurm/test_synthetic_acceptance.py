@@ -255,6 +255,9 @@ BACKEND_DRAFTS = "0.1.1.post20261218"
         (BACKEND_DRAFTS, {"sampling-backend": "triton"}, "probabilistic"),
         (BACKEND_DRAFTS, {"sampling-backend": "flashinfer"}, "probabilistic"),
         ("0.1.1.post20261217", {"sampling-backend": "triton"}, "greedy"),
+        # A release candidate precedes its release; a later release follows the first build.
+        ("0.1.1rc1.post20261219", {"sampling-backend": "triton"}, "greedy"),
+        ("0.1.2", {"sampling-backend": "triton"}, "probabilistic"),
         (
             "0.1.1.post20261217",
             {"sampling-backend": "triton", "enable-speculative-sampling": True},
