@@ -15,6 +15,7 @@ from power_model.models.advanced.systems.rack_scale import (
     GB200NVL72RackScaleSystem,
     GB300NVL72RackScaleSystem,
     RackScaleSystem,
+    VR200NVL72RackScaleSystem,
 )
 
 __all__ = [
@@ -30,4 +31,5 @@ __all__ = [
     "MI355HGXSystemChassis",
     "RackScaleSystem",
     "SystemGroup",
+    "VR200NVL72RackScaleSystem",
 ]

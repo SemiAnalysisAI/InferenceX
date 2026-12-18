@@ -649,7 +649,7 @@ dsr1-fp4-mi355x-sglang-disagg-mtp:
 # golden AL 3.51 for throughput, real block verification for evals, adaptive
 # verification off on ROCm.
 dsv41flash-fp4-mi300x-vllm-agentic-dspark:
-  image: vllm/vllm-openai-rocm:nightly-rocm100-f8b29fab414884206460fe63b983ca34fc6e3e9b@sha256:232840cf717626e51fc5f3af1a111b746bef368d8d4fc5d0389ac12350d9a4f2
+  image: vllm/vllm-openai-rocm:nightly-rocm101-f07ca06331e194be6b7ef56504f38a0f258535ee@sha256:9568bcda8769922d290d1f7430213e2cccf9dcd0f7cabc7c9e72135ca4d0656a
   model: deepseek-ai/DeepSeek-V4.1-Flash
   model-prefix: dsv41flash
   runner: cluster:mi300x-amd
@@ -665,7 +665,7 @@ dsv41flash-fp4-mi300x-vllm-agentic-dspark:
       # the tables would not fit beside the checkpoint share on a 192 GB card.
       # vllm-project/vllm#57491 widened the two is_cuda() gates to
       # is_cuda_alike(), so engram_config resolves on gfx942 in this image.
-      - { gpus-per-worker: 8, tp: 8, kv-offloading: none, spec-decoding: mtp, conc-list: [1, 2, 4, 8, 16, 32], srt-recipe: agentic.yaml }
+      - { gpus-per-worker: 8, tp: 8, kv-offloading: none, spec-decoding: mtp, conc-list: [1, 2, 4, 8, 16, 20, 24, 28, 32], srt-recipe: agentic.yaml }
       # TP4 halves the GPUs per server. With the Engram tables in pinned host
       # memory the resident weights are ~81 GiB per rank.
       - { gpus-per-worker: 4, tp: 4, kv-offloading: none, spec-decoding: mtp, conc-list: [1, 2, 4, 8, 16, 32], srt-recipe: agentic.yaml }
@@ -719,25 +719,25 @@ dsv41flash-fp4-mi325x-vllm-agentic-dspark:
       - { gpus-per-worker: 8, tp: 8, kv-offloading: none, spec-decoding: mtp, conc-list: [1, 2, 4, 8, 16, 32], srt-recipe: agentic.yaml }
       # TP4 halves the GPUs per server. With the Engram tables in pinned host
       # memory the resident weights are ~81 GiB per rank.
-      - { gpus-per-worker: 4, tp: 4, kv-offloading: none, spec-decoding: mtp, conc-list: [1, 2, 4, 8, 16, 32], srt-recipe: agentic.yaml }
+      - { gpus-per-worker: 4, tp: 4, kv-offloading: none, spec-decoding: mtp, conc-list: [1, 2, 4, 8, 16, 32, 48, 64], srt-recipe: agentic.yaml }
       # TP2 quarters them. Resident weights rise to ~145 GiB per rank, so the
       # recipe halves the indexer buffer and caps the scheduler here.
       - { gpus-per-worker: 2, tp: 2, kv-offloading: none, spec-decoding: mtp, conc-list: [1, 2, 4, 8, 16, 32], srt-recipe: agentic.yaml }
 
 # GLM-5.2 FP4 agentic-coding benchmark on MI355X via SGLang with MTP speculative
 # decoding. Three arms:
-# (1) TP4/EP4 with HiCache KV offloading to DRAM at concurrency [4, 8, 10, 12, 14, 16];
-#     serves the high-concurrency, throughput-dominant regime.
-# (2) TP4/EP4 with DCP4 at concurrency [16, 24, 40, 48]; striping the latent KV
-#     across the four ranks holds the working set on device without HiCache,
-#     which DSA DCP rejects.
+# (1) TP4/EP4 with HiCache KV offloading to DRAM at concurrency [4, 8, 10, 12, 14];
+#     serves the mid-concurrency, throughput-dominant regime.
+# (2) TP4/EP4 with DCP4 on HiCache at concurrency [16, 24, 32, 40, 48]; striping
+#     the latent KV across the four ranks keeps the device pool ahead of the
+#     working set, and the 256 GB/rank host tier carries the rest.
 # (3) TP8/EP1 with Gluon target MoE and no KV offloading, concurrency [1, 2];
 #     EP=1 eliminates the MoE all-to-all collective, reducing ITL at low
 #     concurrency; GPU-resident KV keeps latency independent of DRAM bandwidth.
 #     Concurrency 4 runs on arm (1), where TP4/EP4 gives more throughput per GPU.
 # SA selects the Pareto-optimal arm per concurrency point.
 glm5.2-fp4-mi355x-sglang-agentic-mtp:
-  image: lmsysorg/sglang-rocm:v0.5.23-rocm720-mi35x-20261113
+  image: lmsysorg/sglang-rocm:v1.0.0-rocm724-mi35x-20261202
   model: amd/GLM-5.2-MXFP4
   model-prefix: glm5.2
   runner: cluster:mi355x-amds
@@ -748,9 +748,71 @@ glm5.2-fp4-mi355x-sglang-agentic-mtp:
   scenarios:
     agentic-coding:
     - search-space:
-      - { gpus-per-worker: 4, tp: 4, ep: 4, kv-offloading: dram, kv-offload-backend: { name: hicache }, conc-list: [4, 8, 10, 12, 14, 16], spec-decoding: mtp, srt-recipe: agentic.yaml }
-      - { gpus-per-worker: 4, tp: 4, ep: 4, dcp-size: 4, kv-offloading: none, conc-list: [16, 24, 40, 48], spec-decoding: mtp, srt-recipe: agentic.yaml }
+      - { gpus-per-worker: 4, tp: 4, ep: 4, kv-offloading: dram, kv-offload-backend: { name: hicache }, conc-list: [4, 8, 10, 12, 14], spec-decoding: mtp, srt-recipe: agentic.yaml }
+      - { gpus-per-worker: 4, tp: 4, ep: 4, dcp-size: 4, kv-offloading: dram, kv-offload-backend: { name: hicache }, conc-list: [16, 24, 32, 40, 48], spec-decoding: mtp, srt-recipe: agentic.yaml }
       - { gpus-per-worker: 8, tp: 8, ep: 1, kv-offloading: none, conc-list: [1, 2], spec-decoding: mtp, srt-recipe: agentic.yaml }
+
+# GLM-5.2 MXFP4 AgentX on MI355X: stock SGLang prefill/decode disaggregation behind SGLang's
+# own router (SGLang Model Gateway 0.3.2, run from lmsysorg/sgl-model-gateway). #5138's
+# engine recipe with the Infera router replaced: cache_aware prefill routing, decode DP
+# balancing by the engine (total_requests on the 8-GPU decode, total_tokens on the 4-GPU
+# decode). Prefill is TP1 x PP4 on four GPUs with write-back HiCache (250 GB per stage);
+# decode is TP + DP attention; EAGLE MTP 5/1/6 on both roles; KV over Mooncake. Two shapes:
+# (1) 1P1D, 8-GPU decode (12 GPUs), conc [32, 48, 64, 88];
+# (2) 1P1D, 4-GPU decode (8 GPUs), conc [64, 80].
+glm5.2-fp4-mi355x-sglang-agentic-disagg-sglrouter:
+  image: lmsysorg/sglang-rocm:v0.5.23-rocm720-mi35x-20261117@sha256:e016f33423250be30bde9e0888d159b67b01e00944de1edc11f36dd1f3dd0269
+  model: amd/GLM-5.2-MXFP4
+  model-prefix: glm5.2
+  runner: cluster:mi355x-amds
+  precision: fp4
+  framework: sglang
+  router: { name: sglang-router, version: "0.3.2" }
+  kv-p2p-transfer: mooncake
+  multinode: true
+  disagg: true
+  srt-recipe-dir: glm5.2/sglang/mi355x-fp4/agentx
+  scenarios:
+    agentic-coding:
+    # A PP4 prefill pins 4 x 250 GB of KV plus the DSA indexer's host pool, about 1.23 TB
+    # of the 4-GPU share.
+    - search-space:
+      - spec-decoding: mtp
+        conc-list: [32, 48, 64, 88]
+        kv-offloading: dram
+        kv-offload-backend: { name: hicache }
+        srt-recipe: disagg-variants.yaml:override_1p1d
+        prefill:
+          num-worker: 1
+          gpus-per-worker: 4
+          tp: 1
+          pp: 4
+          ep: 1
+          dp-attn: false
+        decode:
+          num-worker: 1
+          gpus-per-worker: 8
+          tp: 8
+          ep: 1
+          dp-attn: true
+      - spec-decoding: mtp
+        conc-list: [64, 80]
+        kv-offloading: dram
+        kv-offload-backend: { name: hicache }
+        srt-recipe: disagg-variants.yaml:override_1p1d_d4
+        prefill:
+          num-worker: 1
+          gpus-per-worker: 4
+          tp: 1
+          pp: 4
+          ep: 1
+          dp-attn: false
+        decode:
+          num-worker: 1
+          gpus-per-worker: 4
+          tp: 4
+          ep: 1
+          dp-attn: true
 
 # GLM-5.2 FP8 agentic-coding benchmark on MI355X via SGLang with MTP speculative
 # decoding: the FP8 precision sibling of glm5.2-fp4-mi355x-sglang-agentic-mtp,
@@ -1019,6 +1081,50 @@ kimik3.1-fp4-mi355x-vllm-agentic-dspark:
       - { gpus-per-worker: 8, tp: 8, ep: 1, dcp-size: 1, spec-decoding: mtp, kv-offloading: none, conc-list: [1], srt-recipe: agentic.yaml }
       - { gpus-per-worker: 8, tp: 8, ep: 1, dcp-size: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [4], srt-recipe: agentic.yaml }
       - { gpus-per-worker: 8, tp: 8, ep: 1, dcp-size: 8, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: vllm-simple }, conc-list: [16, 24, 32, 48], srt-recipe: agentic.yaml }
+
+ergo-fp4-mi355x-vllm-agentic-dspark:
+  image: vllm/vllm-openai-rocm:amazon-fmr-ergo-2573ec592e@sha256:b0aa564310a9810fb13da4e9adbd4028be7e45713d93dcf0e98d0d9b926efd9d
+  model: Amazon-FMR/Ergo
+  model-prefix: ergo
+  runner: cluster:mi355x-amds
+  precision: fp4
+  framework: vllm
+  multinode: false
+  srt-recipe-dir: ergo/vllm/mi355x-fp4-mtp
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - { gpus-per-worker: 8, tp: 8, ep: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [1], srt-recipe: 'agentic.yaml:override_tp8_c1' }
+      - { gpus-per-worker: 8, tp: 8, ep: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [4], srt-recipe: 'agentic.yaml:override_tp8_c4' }
+      - { gpus-per-worker: 8, tp: 8, ep: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [8], srt-recipe: 'agentic.yaml:override_tp8_c8' }
+      - { gpus-per-worker: 4, tp: 4, ep: 4, spec-decoding: mtp, kv-offloading: none, conc-list: [6], srt-recipe: 'agentic.yaml:override_tp4_c6' }
+      - { gpus-per-worker: 4, tp: 4, ep: 4, spec-decoding: mtp, kv-offloading: none, conc-list: [8], srt-recipe: 'agentic.yaml:override_tp4_c8' }
+      - { gpus-per-worker: 4, tp: 4, ep: 4, spec-decoding: mtp, kv-offloading: none, conc-list: [10], srt-recipe: 'agentic.yaml:override_tp4_c10' }
+      - { gpus-per-worker: 4, tp: 4, ep: 4, spec-decoding: mtp, kv-offloading: none, conc-list: [12], srt-recipe: 'agentic.yaml:override_tp4_c12' }
+      - { gpus-per-worker: 4, tp: 4, ep: 4, spec-decoding: mtp, kv-offloading: none, conc-list: [14], srt-recipe: 'agentic.yaml:override_tp4_c14' }
+      - { gpus-per-worker: 8, tp: 8, ep: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [32], srt-recipe: 'agentic.yaml:override_tp8_c32' }
+      - { gpus-per-worker: 8, tp: 8, ep: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [64], srt-recipe: 'agentic.yaml:override_tp8_c64' }
+
+ergo-fp4-mi355x-vllm-agentic-dspark-amd-kernels:
+  # vLLM nightly 124544149 (has vllm-project/vllm#71245, #74450, #74493, #74750) + overlay of vllm-project/vllm#74613, #74677, #74744, #75090
+  # and #75381 (FP32 accumulation of the sequence-parallel reduce-scatters) + Inferact/amd-kernels v20261215.01+4e5d7fd (unchanged from the base)
+  image: vllm/vllm-openai-rocm:amazon-fmr-ergo-92248b2d@sha256:34f36389e563d228eba6ac325eab1d61bb826b55cdd83f60f8e55cd407d0eb3d
+  model: Amazon-FMR/Ergo
+  model-prefix: ergo
+  runner: cluster:mi355x-amds
+  precision: fp4
+  framework: vllm
+  multinode: false
+  srt-recipe-dir: ergo/vllm/mi355x-fp4-mtp
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - { gpus-per-worker: 8, tp: 8, ep: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [1], srt-recipe: 'agentic.yaml:override_tp8_amdk_c1' }
+      - { gpus-per-worker: 8, tp: 8, ep: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [4], srt-recipe: 'agentic.yaml:override_tp8_amdk_c4' }
+      - { gpus-per-worker: 8, tp: 8, ep: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [8], srt-recipe: 'agentic.yaml:override_tp8_amdk_c8' }
+      - { gpus-per-worker: 8, tp: 8, ep: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [16], srt-recipe: 'agentic.yaml:override_tp8_amdk_c16' }
+      - { gpus-per-worker: 8, tp: 8, ep: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [32], srt-recipe: 'agentic.yaml:override_tp8_amdk_c32' }
+      - { gpus-per-worker: 8, tp: 8, ep: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [64], srt-recipe: 'agentic.yaml:override_tp8_amdk_c64' }
 
 # MiniMax-M3.1-Flash AgentX on MI355X with SGLang: day-zero image from the SGLang
 # cookbook (https://docs.sglang.io/cookbook/autoregressive/MiniMax/MiniMax-M3.1),
@@ -1299,10 +1405,32 @@ glm5.3flash-fp8-mi355x-tokenspeed-agentic-mtp:
       - { gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: kvstore }, conc-list: [40], srt-recipe: agg-variants.yaml:override_tp4_c40 }
       - { gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: kvstore }, conc-list: [48], srt-recipe: agg-variants.yaml:override_tp4_c48 }
 
+glm5.3flash-fp4-mi355x-tokenspeed-agentic-mtp:
+  image: lightseekorg/tokenspeed-runner-amd:rocm7.2.4-pytorch-2.14.0-gfx950@sha256:25949b7a6306e9fbc0165091cc67d9bded9965ed1d664b55f9966e7df0b05e51
+  model: amd/GLM-5.3-Flash-Quark-MXFP4
+  model-prefix: glm5.3flash
+  runner: cluster:mi355x-amds
+  precision: fp4
+  framework: tokenspeed
+  multinode: false
+  router: { name: smg, version: 1.16.0.post20261205 }
+  srt-recipe-dir: glm5.3flash/tokenspeed/mi355x-fp4/agentx
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - { gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: none, conc-list: [1], srt-recipe: agg-variants.yaml:override_tp4_c1 }
+      - { gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: none, conc-list: [2], srt-recipe: agg-variants.yaml:override_tp4_c2 }
+      - { gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: none, conc-list: [8], srt-recipe: agg-variants.yaml:override_tp4_c8 }
+      - { gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: none, conc-list: [16], srt-recipe: agg-variants.yaml:override_tp4_c16 }
+      - { gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: none, conc-list: [24], srt-recipe: agg-variants.yaml:override_tp4_c24 }
+      - { gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: none, conc-list: [32], srt-recipe: agg-variants.yaml:override_tp4_c32 }
+      - { gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: none, conc-list: [40], srt-recipe: agg-variants.yaml:override_tp4_c40 }
+      - { gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: none, conc-list: [48], srt-recipe: agg-variants.yaml:override_tp4_c48 }
+
 # SGLang ROCm 10 MI35X release image. TP2/EP1 up to c32, TP4/EP1 up to c16,
 # DP2 attention with TP MoE at c32 and c64 (c32 overlaps TP2). Host Engram on all.
 dsv41flash-fp4-mi355x-sglang-agentic-dspark:
-  image: lmsysorg/sglang-rocm:v0.5.23-rocm10-mi35x-20261111
+  image: lmsysorg/sglang-rocm:v1.0.0-rocm10-mi35x-20261209@sha256:acf04a5e60cd8596609fde5ff5aa74f20c1c795a6425249f7e14380c3e1ecb0e
   model: deepseek-ai/DeepSeek-V4.1-Flash
   model-prefix: dsv41flash
   runner: cluster:mi355x-amds
@@ -1316,6 +1444,7 @@ dsv41flash-fp4-mi355x-sglang-agentic-dspark:
       - { gpus-per-worker: 2, tp: 2, ep: 1, dp-attn: false, kv-offloading: none, spec-decoding: mtp, conc-list: [1, 2, 4, 8, 16, 32], srt-recipe: agentic.yaml }
       - { gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false, kv-offloading: none, spec-decoding: mtp, conc-list: [1, 2, 4, 8, 16], srt-recipe: agentic.yaml }
       - { gpus-per-worker: 2, tp: 2, ep: 1, dp-attn: true, kv-offloading: none, spec-decoding: mtp, conc-list: [32, 64], srt-recipe: agentic.yaml }
+      - { gpus-per-worker: 2, tp: 2, ep: 2, dp-attn: true, kv-offloading: dram, kv-offload-backend: { name: hicache }, spec-decoding: mtp, conc-list: [128, 256], srt-recipe: agentic.yaml }
 
 musespark-fp4-mi355x-sglang-agentic-dflash:
   image: lmsysorg/sglang-rocm:v1.0.0-rocm10-mi35x-20261205@sha256:84cb806da54e742298045c262374d9f55c2d09f2c3d27dde13f9cba18a90b5fb
@@ -1353,7 +1482,7 @@ musespark-fp4-mi355x-tokenspeed-agentic-dflash:
       - { gpus-per-worker: 4, tp: 4, ep: 4, kv-offloading: dram, kv-offload-backend: { name: kvstore }, spec-decoding: draft_model, conc-list: [28, 36, 40], srt-recipe: agentic.yaml }
 
 kimik3.1-fp4-mi355x-sglang-agentic-dflash:
-  image: lmsysorg/sglang:dev-kimi-k31-pro-mi35x@sha256:5901db1401ad7b8bc62ac67175f6f013b1b868e2a2dab063ee8848e7290fa9a7
+  image: lmsysorg/sglang-staging:k31-agentx-rocm10-mi35x-4e37a95@sha256:37739e2a213a7aab5c72696b8b0bfeed059fc407ae27a59047deaa8933cf772a
   model: moonshotai/Kimi-K3.1-Pro
   model-prefix: kimik3.1
   runner: cluster:mi355x-amds
@@ -1365,7 +1494,7 @@ kimik3.1-fp4-mi355x-sglang-agentic-dflash:
     agentic-coding:
     - search-space:
       - { gpus-per-worker: 8, tp: 8, ep: 1, kv-offloading: none, spec-decoding: draft_model, conc-list: [1, 4], srt-recipe: agentic.yaml }
-      - { gpus-per-worker: 8, tp: 8, ep: 1, dcp-size: 8, kv-offloading: dram, kv-offload-backend: { name: hicache }, spec-decoding: draft_model, conc-list: [8, 16, 24, 32, 48, 56], srt-recipe: agentic.yaml }
+      - { gpus-per-worker: 8, tp: 8, ep: 1, dcp-size: 8, kv-offloading: dram, kv-offload-backend: { name: hicache }, spec-decoding: draft_model, conc-list: [16, 32, 48, 72, 88, 96], srt-recipe: agentic.yaml }
 
 kimik3.1-fp4-mi355x-sglang-agentic-dflash-disagg:
   image: lmsysorg/sglang:dev-kimi-k31-pro-mi35x@sha256:5901db1401ad7b8bc62ac67175f6f013b1b868e2a2dab063ee8848e7290fa9a7
@@ -1418,6 +1547,58 @@ kimik3.1-fp4-mi355x-tokenspeed-agentic-dspark:
       - { gpus-per-worker: 8, tp: 8, ep: 1, dcp-size: 8, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: kvstore }, conc-list: [24], srt-recipe: agentic.yaml:override_tp8_dcp8_c24 }
       - { gpus-per-worker: 8, tp: 8, ep: 1, dcp-size: 8, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: kvstore }, conc-list: [32], srt-recipe: agentic.yaml:override_tp8_dcp8_c32 }
       - { gpus-per-worker: 8, tp: 8, ep: 1, dcp-size: 8, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: kvstore }, conc-list: [48], srt-recipe: agentic.yaml:override_tp8_dcp8_c48 }
+
+kimik3.1-fp4-mi355x-tokenspeed-agentic-dspark-disagg:
+  image: lightseekorg/tokenspeed-runner-amd:rocm7.2.4-pytorch-2.14.0-gfx950@sha256:25949b7a6306e9fbc0165091cc67d9bded9965ed1d664b55f9966e7df0b05e51
+  model: moonshotai/Kimi-K3.1-Pro
+  model-prefix: kimik3.1
+  runner: cluster:mi355x-amds
+  precision: fp4
+  framework: tokenspeed
+  router: { name: smg, version: 1.16.0.post20261204 }
+  kv-p2p-transfer: mooncake
+  multinode: true
+  disagg: true
+  srt-recipe-dir: kimik3.1/tokenspeed/mi355x-fp4/agentx
+  scenarios:
+    agentic-coding:
+    # Each prefill GPU's Host L2 pins 176 GB, 1408 GB per prefill node.
+    - search-space:
+      - spec-decoding: mtp
+        conc-list: [24]
+        kv-offloading: dram
+        kv-offload-backend: { name: kvstore }
+        srt-recipe: disagg-variants.yaml:override_1p3d_c24
+        prefill: { num-worker: 1, gpus-per-worker: 8, tp: 8, ep: 1, dp-attn: false, dcp-size: 1 }
+        decode: { num-worker: 3, gpus-per-worker: 8, tp: 8, ep: 1, dp-attn: false, dcp-size: 1 }
+      - spec-decoding: mtp
+        conc-list: [32]
+        kv-offloading: dram
+        kv-offload-backend: { name: kvstore }
+        srt-recipe: disagg-variants.yaml:override_1p3d_c32
+        prefill: { num-worker: 1, gpus-per-worker: 8, tp: 8, ep: 1, dp-attn: false, dcp-size: 1 }
+        decode: { num-worker: 3, gpus-per-worker: 8, tp: 8, ep: 1, dp-attn: false, dcp-size: 1 }
+      - spec-decoding: mtp
+        conc-list: [48]
+        kv-offloading: dram
+        kv-offload-backend: { name: kvstore }
+        srt-recipe: disagg-variants.yaml:override_1p3d_c48
+        prefill: { num-worker: 1, gpus-per-worker: 8, tp: 8, ep: 1, dp-attn: false, dcp-size: 1 }
+        decode: { num-worker: 3, gpus-per-worker: 8, tp: 8, ep: 1, dp-attn: false, dcp-size: 1 }
+      - spec-decoding: mtp
+        conc-list: [64]
+        kv-offloading: dram
+        kv-offload-backend: { name: kvstore }
+        srt-recipe: disagg-variants.yaml:override_1p2d_c64
+        prefill: { num-worker: 1, gpus-per-worker: 8, tp: 8, ep: 1, dp-attn: false, dcp-size: 1 }
+        decode: { num-worker: 2, gpus-per-worker: 8, tp: 8, ep: 1, dp-attn: false, dcp-size: 8 }
+      - spec-decoding: mtp
+        conc-list: [264]
+        kv-offloading: dram
+        kv-offload-backend: { name: kvstore }
+        srt-recipe: disagg-variants.yaml:override_2p3d_c264
+        prefill: { num-worker: 2, gpus-per-worker: 8, tp: 8, ep: 1, dp-attn: false, dcp-size: 1 }
+        decode: { num-worker: 3, gpus-per-worker: 8, tp: 8, ep: 1, dp-attn: false, dcp-size: 8 }
 
 kimik3.1-fp4-mi355x-tokenspeed-agentic-dflash:
   image: lightseekorg/tokenspeed-runner-amd:rocm7.2.4-pytorch-2.14.0-gfx950@sha256:25949b7a6306e9fbc0165091cc67d9bded9965ed1d664b55f9966e7df0b05e51

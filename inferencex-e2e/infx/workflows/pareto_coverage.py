@@ -1,8 +1,7 @@
 """Review-time frontier counts matching InferenceX-app d507f3689274c82972709abb531bdedcb2e77946.
 
 Inputs must already be scoped and provenance-checked by the reviewer.
-See Check 14 in .github/codeowner-signoff-verify-prompt.md for the app contract
-and policy differences.
+See inferencex-e2e/docs/PR_REVIEW_CHECKLIST.md for the review recommendation.
 """
 
 from __future__ import annotations
