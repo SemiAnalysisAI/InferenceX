@@ -95,6 +95,9 @@ base:
       nodes: 1
       env:
         <<: *environment
+        # Lossless (probabilistic) draft sampling: InferenceX reads this decode-side flag with method=dspark
+        # and uses the probabilistic-block golden acceptance length (3.51) on both roles.
+        ATOM_SPEC_LOSSLESS_SAMPLING: "1"
       args:
         <<: *server
         max-num-batched-tokens: 1024

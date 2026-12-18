@@ -1124,8 +1124,9 @@ ergo-fp4-mi355x-vllm-agentic-dspark:
       - { gpus-per-worker: 8, tp: 8, ep: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [64], srt-recipe: 'agentic.yaml:override_tp8_c64' }
 
 ergo-fp4-mi355x-vllm-agentic-dspark-amd-kernels:
-  # vLLM nightly 44d15cc + vllm-project/vllm#71245, #74450, #74493 + Inferact/amd-kernels v20261215.01+4e5d7fd
-  image: vllm/vllm-openai-rocm:amazon-fmr-ergo-36a9c105@sha256:2e8a615934d4f7bcdab8f24de7ca0e28c955b56fcc7db1c2ef4e411fc6018895
+  # vLLM nightly 124544149 (has vllm-project/vllm#71245, #74450, #74493, #74750) + overlay of vllm-project/vllm#74613, #74677, #74744, #75090
+  # and #75381 (FP32 accumulation of the sequence-parallel reduce-scatters) + Inferact/amd-kernels v20261215.01+4e5d7fd (unchanged from the base)
+  image: vllm/vllm-openai-rocm:amazon-fmr-ergo-92248b2d@sha256:34f36389e563d228eba6ac325eab1d61bb826b55cdd83f60f8e55cd407d0eb3d
   model: Amazon-FMR/Ergo
   model-prefix: ergo
   runner: cluster:mi355x-amds
@@ -1383,13 +1384,13 @@ dsv41flash-fp4-mi355x-tilert-agentic-dspark:
 # Every prefill is DEP (DP attention + expert-parallel MegaMoE) and offloads prefix KV to a
 # Mooncake Store in the CPU DRAM of its own node; decode is TP8 Mono at c1-c32 and DEP8 above.
 dsv41flash-fp4-mi355x-atom-disagg-agentic-dspark:
-  image: rocm/atom-dev:nightly_202612171111@sha256:3ca70bb57804247d9154e034ed2cd86db91ae4cae707d0aa4b44d02eb818ad61
+  image: rocm/atom-dev:nightly_202612180811@sha256:1c9773d864988a2c7ac84e1062258508885d67fb2741a2921b09b5e5204d0016
   model: deepseek-ai/DeepSeek-V4.1-Flash
   model-prefix: dsv41flash
   runner: cluster:mi355x-amds
   precision: fp4
   framework: atom
-  router: { name: atomesh, version: "fd34c4eba039982a787e0c95fe821c6cc615be27" }
+  router: { name: atomesh, version: "26e8b7186f5458de5821da3408f7ba63794def8f" }
   kv-p2p-transfer: mooncake
   multinode: true
   disagg: true
@@ -1502,6 +1503,28 @@ glm5.3flash-fp8-mi355x-tokenspeed-agentic-mtp:
       - { gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: none, conc-list: [32], srt-recipe: agg-variants.yaml:override_tp4_c32 }
       - { gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: kvstore }, conc-list: [40], srt-recipe: agg-variants.yaml:override_tp4_c40 }
       - { gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: kvstore }, conc-list: [48], srt-recipe: agg-variants.yaml:override_tp4_c48 }
+
+glm5.3flash-fp4-mi355x-tokenspeed-agentic-mtp:
+  image: lightseekorg/tokenspeed-runner-amd:rocm7.2.4-pytorch-2.14.0-gfx950@sha256:25949b7a6306e9fbc0165091cc67d9bded9965ed1d664b55f9966e7df0b05e51
+  model: amd/GLM-5.3-Flash-Quark-MXFP4
+  model-prefix: glm5.3flash
+  runner: cluster:mi355x-amds
+  precision: fp4
+  framework: tokenspeed
+  multinode: false
+  router: { name: smg, version: 1.16.0.post20261205 }
+  srt-recipe-dir: glm5.3flash/tokenspeed/mi355x-fp4/agentx
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - { gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: none, conc-list: [1], srt-recipe: agg-variants.yaml:override_tp4_c1 }
+      - { gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: none, conc-list: [2], srt-recipe: agg-variants.yaml:override_tp4_c2 }
+      - { gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: none, conc-list: [8], srt-recipe: agg-variants.yaml:override_tp4_c8 }
+      - { gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: none, conc-list: [16], srt-recipe: agg-variants.yaml:override_tp4_c16 }
+      - { gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: none, conc-list: [24], srt-recipe: agg-variants.yaml:override_tp4_c24 }
+      - { gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: none, conc-list: [32], srt-recipe: agg-variants.yaml:override_tp4_c32 }
+      - { gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: none, conc-list: [40], srt-recipe: agg-variants.yaml:override_tp4_c40 }
+      - { gpus-per-worker: 4, tp: 4, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: none, conc-list: [48], srt-recipe: agg-variants.yaml:override_tp4_c48 }
 
 # SGLang ROCm 10 MI35X release image. TP2/EP1 up to c32, TP4/EP1 up to c16,
 # DP2 attention with TP MoE at c32 and c64 (c32 overlaps TP2). Host Engram on all.

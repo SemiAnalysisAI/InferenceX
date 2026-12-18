@@ -76,11 +76,11 @@ def bootstrap(runtime: Runtime) -> int:
     cache = runtime.root / "uv-cache"
     cache.mkdir(parents=True, exist_ok=True)
     env = {**os.environ, "UV_CACHE_DIR": str(cache)}
-    rc = proc.call([uv_exe, "venv", "--python", PYTHON_VERSION, str(runtime.venv)], env)
+    rc = proc.call([uv_exe, "venv", "--quiet", "--python", PYTHON_VERSION, str(runtime.venv)], env)
     if rc:
         return rc
     install = [uv_exe, "pip", "install", "--python", str(runtime.python)]
-    install += ["--no-config", "-r", str(REQUIREMENTS)]
+    install += ["--no-config", "--quiet", "-r", str(REQUIREMENTS)]
     if proc.call(install, {**env, "UV_HTTP_TIMEOUT": "120", "UV_HTTP_RETRIES": "3"}):
         raise BenchError(
             "benchmark client dependency bootstrap failed; inspect network/package "

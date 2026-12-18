@@ -12,6 +12,7 @@ concurrency:
           github.event.label.name != 'evals-only' &&
           github.event.label.name != 'agentx-fast' &&
           github.event.label.name != 'evals-last' &&
+          github.event.label.name != 'low-priority' &&
           github.run_id ||
           'active'
         }}
@@ -51,7 +52,8 @@ jobs:
               github.event.label.name == 'all-evals' ||
               github.event.label.name == 'evals-only' ||
               github.event.label.name == 'agentx-fast' ||
-              github.event.label.name == 'evals-last'
+              github.event.label.name == 'evals-last' ||
+              github.event.label.name == 'low-priority'
             )
         outputs:
             skip-pr-sweep: ${{ steps.sweep_policy.outputs.skip-pr-sweep }}
@@ -96,7 +98,7 @@ jobs:
                   fi
 
             - name: Set up uv
-              uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+              uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
             - name: Resolve stacked append-only base
               id: stack_base
@@ -197,7 +199,7 @@ jobs:
                   fetch-depth: 0
                   persist-credentials: false
 
-            - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+            - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
             # The checkout is the PR merge ref, so this is the plan Merge Ingest computes at merge.
             - name: Plan the merged video rows
@@ -220,7 +222,7 @@ jobs:
 
             - name: Download the reused video bundles and matrix
               if: steps.plan.outputs.video == 'true'
-              uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+              uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
               with:
                   github-token: ${{ github.token }}
                   run-id: ${{ needs.reuse-sweep-gate.outputs.source-run-id }}
@@ -274,7 +276,8 @@ jobs:
               github.event.label.name == 'all-evals' ||
               github.event.label.name == 'evals-only' ||
               github.event.label.name == 'agentx-fast' ||
-              github.event.label.name == 'evals-last'
+              github.event.label.name == 'evals-last' ||
+              github.event.label.name == 'low-priority'
             )
         outputs:
             tooling-ref: ${{ steps.tooling.outputs.result }}
@@ -306,7 +309,7 @@ jobs:
                         ['infx tooling', data.sha],
                       ]).write();
                       return data.sha;
-            - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+            - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
             - name: Classify priority criteria
               id: priority-criteria
               if: vars.PRIORITY_SCHEDULER_ENABLED == 'true'
@@ -367,7 +370,7 @@ jobs:
 
             - name: Upload scheduling facts
               if: vars.PRIORITY_SCHEDULER_ENABLED == 'true'
-              uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
               with:
                   path: ${{ runner.temp }}/scheduling-facts.json
                   archive: false
@@ -445,7 +448,7 @@ jobs:
         with:
             config: ${{ toJSON(matrix.config) }}
             pr-number: &pr-number ${{ github.event.pull_request.number }}
-            klaud-run: &klaud-run ${{ github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.id == 256449835 && (startsWith(github.head_ref, 'klaud/auto-') || startsWith(github.head_ref, 'klaude/auto-')) }}
+            klaud-run: &background-priority-run ${{ (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.id == 256449835 && (startsWith(github.head_ref, 'klaud/auto-') || startsWith(github.head_ref, 'klaude/auto-'))) || contains(github.event.pull_request.labels.*.name, 'low-priority') }}
             runner: ${{ matrix.config.runner }}
             queue-token: ${{ matrix.config['queue-token'] }}
             dp-attn: ${{ matrix.config.dp-attn }}
@@ -469,7 +472,7 @@ jobs:
         with:
             config: ${{ toJSON(matrix.config) }}
             pr-number: *pr-number
-            klaud-run: *klaud-run
+            klaud-run: *background-priority-run
             runner: ${{ matrix.config.runner }}
             node-count: ${{ matrix.config.node-count }}
             queue-token: ${{ matrix.config['queue-token'] }}
@@ -521,7 +524,7 @@ jobs:
         with: &multi-node-inputs
             config: ${{ toJSON(matrix.config) }}
             pr-number: *pr-number
-            klaud-run: *klaud-run
+            klaud-run: *background-priority-run
             runner: ${{ matrix.config.runner }}
             node-count: ${{ matrix.config.node-count }}
             queue-token: ${{ matrix.config['queue-token'] }}
@@ -571,7 +574,7 @@ jobs:
         with: &single-node-inputs
             config: ${{ toJSON(matrix.config) }}
             pr-number: *pr-number
-            klaud-run: *klaud-run
+            klaud-run: *background-priority-run
             runner: ${{ matrix.config.runner }}
             queue-token: ${{ matrix.config['queue-token'] }}
             dp-attn: ${{ matrix.config.dp-attn }}
@@ -620,7 +623,7 @@ jobs:
         with:
             config: ${{ toJSON(matrix.config) }}
             pr-number: *pr-number
-            klaud-run: *klaud-run
+            klaud-run: *background-priority-run
             runner: ${{ matrix.config.runner }}
             queue-token: ${{ matrix.config['queue-token'] }}
             dp-attn: ${{ matrix.config.dp-attn }}
@@ -652,7 +655,7 @@ jobs:
         with:
             config: ${{ toJSON(matrix.config) }}
             pr-number: *pr-number
-            klaud-run: *klaud-run
+            klaud-run: *background-priority-run
             runner: ${{ matrix.config.runner }}
             queue-token: ${{ matrix.config['queue-token'] }}
             dp-attn: ${{ matrix.config.dp-attn }}
@@ -681,7 +684,7 @@ jobs:
         with:
             config: ${{ toJSON(matrix.config) }}
             pr-number: *pr-number
-            klaud-run: *klaud-run
+            klaud-run: *background-priority-run
             runner: ${{ matrix.config.runner }}
             node-count: ${{ matrix.config.node-count }}
             queue-token: ${{ matrix.config['queue-token'] }}
@@ -719,7 +722,7 @@ jobs:
         with: &sweep-evals-with
             config: ${{ toJSON(matrix.config) }}
             pr-number: *pr-number
-            klaud-run: *klaud-run
+            klaud-run: *background-priority-run
             runner: ${{ matrix.config.runner }}
             queue-token: ${{ matrix.config['queue-token'] }}
             dp-attn: ${{ matrix.config.dp-attn }}
@@ -787,7 +790,7 @@ jobs:
         with: &sweep-agentic-evals-with
             config: ${{ toJSON(matrix.config) }}
             pr-number: *pr-number
-            klaud-run: *klaud-run
+            klaud-run: *background-priority-run
             runner: ${{ matrix.config.runner }}
             queue-token: ${{ matrix.config['queue-token'] }}
             dp-attn: ${{ matrix.config.dp-attn }}
@@ -839,7 +842,7 @@ jobs:
         with: &sweep-multi-node-evals-with
             config: ${{ toJSON(matrix.config) }}
             pr-number: *pr-number
-            klaud-run: *klaud-run
+            klaud-run: *background-priority-run
             runner: ${{ matrix.config.runner }}
             node-count: ${{ matrix.config.node-count }}
             queue-token: ${{ matrix.config['queue-token'] }}
@@ -892,7 +895,7 @@ jobs:
         with: &sweep-multi-node-agentic-evals-with
             config: ${{ toJSON(matrix.config) }}
             pr-number: *pr-number
-            klaud-run: *klaud-run
+            klaud-run: *background-priority-run
             runner: ${{ matrix.config.runner }}
             node-count: ${{ matrix.config.node-count }}
             queue-token: ${{ matrix.config['queue-token'] }}
@@ -1055,7 +1058,7 @@ jobs:
                   PY
 
             - name: Upload changelog artifact
-              uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
               with:
                   name: changelog-metadata
                   path: changelog_metadata.json
@@ -1063,7 +1066,7 @@ jobs:
 
             - name: Upload selected video matrix
               if: ${{ (contains(github.event.pull_request.labels.*.name, 'full-sweep-enabled') || contains(github.event.pull_request.labels.*.name, 'non-canary-full-sweep-enabled') || contains(github.event.pull_request.labels.*.name, 'full-sweep-fail-fast')) && !contains(github.event.pull_request.labels.*.name, 'evals-only') && !contains(github.event.pull_request.labels.*.name, 'agentx-fast') && toJson(fromJson(needs.setup.outputs.search-space-config).single_node.video) != 'null' && toJson(fromJson(needs.setup.outputs.search-space-config).single_node.video) != '[]' }}
-              uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
               with:
                   name: video-sweep-manifest
                   path: sweep_manifest.json
@@ -1071,8 +1074,8 @@ jobs:
                   if-no-files-found: error
 
             - name: Upload Klaud validation manifest
-              if: *klaud-run
-              uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+              if: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.id == 256449835 && (startsWith(github.head_ref, 'klaud/auto-') || startsWith(github.head_ref, 'klaude/auto-')) }}
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
               with:
                   name: klaud-sweep-manifest
                   path: sweep_manifest.json
@@ -1091,7 +1094,7 @@ jobs:
               with:
                   persist-credentials: false
             # Matching the manifest too keeps one bundle in its named directory; a single match unpacks flat.
-            - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+            - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
               with:
                   pattern: '{h3-results-*,video-sweep-manifest}'
                   path: video-artifacts
@@ -1138,7 +1141,7 @@ jobs:
                   persist-credentials: false
 
             - name: Download results artifacts
-              uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+              uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
               with:
                   path: ${{ env.RESULTS_DIR }}
                   pattern: results_*
@@ -1151,7 +1154,7 @@ jobs:
                   uv run --project "$INFERENCEX_PYTHON_PROJECT" --locked --extra workflows
                   python -m infx.workflows.calc_success_rate "$STATS_FILENAME"
 
-            - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+            - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
               with:
                   name: "run-stats"
                   path: ${{ env.STATS_FILENAME }}.json
@@ -1178,7 +1181,7 @@ jobs:
                 persist-credentials: false
 
             - name: Download results artifacts
-              uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+              uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
               with:
                   path: results/
                   pattern: results_bmk
@@ -1217,7 +1220,8 @@ jobs:
               github.event.label.name == 'all-evals' ||
               github.event.label.name == 'evals-only' ||
               github.event.label.name == 'agentx-fast' ||
-              github.event.label.name == 'evals-last'
+              github.event.label.name == 'evals-last' ||
+              github.event.label.name == 'low-priority'
             )
         runs-on: ubuntu-latest
         concurrency:
