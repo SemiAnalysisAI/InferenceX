@@ -55,9 +55,11 @@ zip_override_tp4:
           - '{"backend":"FLASHINFER_MLA_SPARSE_DSV41","indexer_kv_dtype":"mxfp4","indexer_sparse_logits":true}'
           - '{"backend":"FLASHINFER_MLA_SPARSE_DSV41","indexer_kv_dtype":"mxfp4","indexer_sparse_logits":true}'
           - '{"backend":"FLASHMLA_SPARSE_DSV41","indexer_kv_dtype":"mxfp4","indexer_sparse_logits":true}'
+          - '{"backend":"FLASHMLA_SPARSE_DSV41","indexer_kv_dtype":"mxfp4","indexer_sparse_logits":true}'
           - '{"backend":"FLASHINFER_MLA_SPARSE_DSV41","indexer_kv_dtype":"mxfp4","indexer_sparse_logits":true}'
         engram-config:
           - '{"cpu_offload":false}'
+          - '{"cpu_offload":true,"use_thp":true}'
           - '{"cpu_offload":true,"use_thp":true}'
           - '{"cpu_offload":true,"use_thp":true}'
           - '{"cpu_offload":true,"use_thp":true}'
@@ -66,10 +68,11 @@ zip_override_tp4:
           - '{"enable_flashinfer_autotune":true}'
           - '{"enable_flashinfer_autotune":true}'
           - '{"enable_flashinfer_autotune":true}'
-        max-num-seqs: [8, 16, 64, 64]
+          - '{"enable_flashinfer_autotune":true}'
+        max-num-seqs: [8, 16, 64, 64, 64]
         # Keeps decode batches small; max-num-seqs still sizes the runner and graphs.
-        max-num-active-seqs: [1, 2, 3, 4]
-        prefill-schedule-interval: [16, 96, 96, 96]
+        max-num-active-seqs: [1, 2, 3, 3, 4]
+        prefill-schedule-interval: [16, 96, 96, 96, 96]
         # Piecewise graph capture sizes are multiples of the six-token DSpark
         # verification block, denser for small batches.
         compilation-config:
@@ -77,11 +80,12 @@ zip_override_tp4:
           - '{"mode":"VLLM_COMPILE","cudagraph_mode":"FULL_AND_PIECEWISE","cudagraph_capture_sizes":[6,12,18,24,30,36,48,60,72,96,120,144,192,240,288,384,480,576,768,1020,1536,2046,3072,4092,6144,8190]}'
           - '{"mode":"VLLM_COMPILE","cudagraph_mode":"FULL_AND_PIECEWISE","cudagraph_capture_sizes":[6,12,18,24,30,36,48,60,72,96,120,144,192,240,288,384,480,576,768,1020,1536,2046,3072,4092,6144,8190],"decoder_replay_cudagraph_capture_sizes":[6,12,18,24,30,36,48,60,72,96,120,144,192,240,288,384,480,576,768,1020,1536,2048,2304,2560,2816,3072,3328,3584,3840,4096]}'
           - '{"mode":"VLLM_COMPILE","cudagraph_mode":"FULL_AND_PIECEWISE","cudagraph_capture_sizes":[6,12,18,24,30,36,48,60,72,96,120,144,192,240,288,384,480,576,768,1020,1536,2046,3072,4092,6144,8190],"decoder_replay_cudagraph_capture_sizes":[6,12,18,24,30,36,48,60,72,96,120,144,192,240,288,384,480,576,768,1020,1536,2048,2304,2560,2816,3072,3328,3584,3840,4096]}'
-        max-cudagraph-capture-size: [4092, 8190, 8190, 8190]
-        max-num-batched-tokens: [4096, 8192, 8192, 8192]
+          - '{"mode":"VLLM_COMPILE","cudagraph_mode":"FULL_AND_PIECEWISE","cudagraph_capture_sizes":[6,12,18,24,30,36,48,60,72,96,120,144,192,240,288,384,480,576,768,1020,1536,2046,3072,4092,6144,8190],"decoder_replay_cudagraph_capture_sizes":[6,12,18,24,30,36,48,60,72,96,120,144,192,240,288,384,480,576,768,1020,1536,2048,2304,2560,2816,3072,3328,3584,3840,4096]}'
+        max-cudagraph-capture-size: [4092, 8190, 8190, 8190, 8190]
+        max-num-batched-tokens: [4096, 8192, 8192, 8192, 8192]
   benchmark:
     env:
-      CONC: ['4', '10', '16', '24']
+      CONC: ['4', '10', '16', '18', '24']
 
 zip_override_dep4:
   frontend:
