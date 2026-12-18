@@ -82,7 +82,7 @@ base:
         mamba-ssm-dtype: float32
         cuda-graph-backend-decode: full
         cuda-graph-bs-decode: [1]
-        mem-fraction-static: 0.88
+        mem-fraction-static: 0.92
         chunked-prefill-size: 16384
         mamba-radix-cache-strategy: extra_buffer
         mamba-track-interval: 256
@@ -125,8 +125,8 @@ base:
       AGENTIC_WARMUP_GRACE_PERIOD: '1800'
       AIPERF_HTTP_TCP_USER_TIMEOUT: '900000'
 
-override_1w_c12:
-  name: kimik3.1-fp4-b300-dynamo-sglang-agentx-agg-1w-c12
+override_1w_c8:
+  name: kimik3.1-fp4-b300-dynamo-sglang-agentx-agg-1w-c8
   roles:
     agg:
       nodes: 1

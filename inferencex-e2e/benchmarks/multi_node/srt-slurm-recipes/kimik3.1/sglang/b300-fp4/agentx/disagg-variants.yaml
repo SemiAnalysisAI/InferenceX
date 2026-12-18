@@ -251,10 +251,14 @@ override_1p2d_c64:
       env:
         SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK: '4096'
       args:
+        mem-fraction-static: 0.90
         chunked-prefill-size: 32768
         max-prefill-tokens: 32768
     decode:
       nodes: 2
+      args:
+        max-running-requests: 64
+        cuda-graph-bs-decode: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 20, 24, 28, 32, 40, 48, 56, 64]
   benchmark:
     env:
       KV_OFFLOAD_DRAM_SIZE: 2560GiB
