@@ -1,0 +1,102 @@
+schema: 2
+name: qwen3.8next-fp4-vr200-dynamo-sglang-agentx-pareto-agg-tp4-ep4-b1
+identity:
+  model: {}
+  container: {}
+resources:
+  gpu_type: vr200
+  gpus_per_node: 4
+dynamo:
+  install: false
+frontend:
+  type: dynamo
+  enable_multiple_frontends: false
+  args:
+    router-mode: kv
+    router-session-affinity-ttl-secs: '3600'
+observability:
+  enabled: false
+  tachometer:
+    enabled: false
+engine: sglang
+health_check:
+  max_attempts: 1440
+  interval_seconds: 10
+sbatch_directives:
+  exclusive: ''
+  mem: '0'
+srun_options:
+  mem: '0'
+  container-remap-root: ''
+benchmark:
+  env:
+    AIPERF_HTTP_X_DYNAMO_SESSION_ID_FROM_CORRELATION_ID: 'true'
+    AIPERF_USE_DYNAMO_CONV_AWARE_ROUTING: '0'
+    AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
+roles:
+  agg:
+    nodes: 1
+    env:
+      SGLANG_TIMEOUT_KEEP_ALIVE: '1800'
+      SGLANG_NUMA_BIND_V2: '0'
+      DYN_SGLANG_PUSH_EGRESS: '1'
+      DYN_SGLANG_PUSH_EARLY_CLOSE: '1'
+      SGLANG_MTP_DRAFT_MOE_FRONT: '1'
+    args:
+      freeze-gc-after-startup: true
+      served-model-name: nvidia/Qwen3.8-Flash-Next-NVFP4
+      revision: fc694b54fb0174e0913e6adf86691ef85a4ead47
+      speculative-draft-model-revision: fc694b54fb0174e0913e6adf86691ef85a4ead47
+      trust-remote-code: true
+      quantization: modelopt_mixed
+      context-length: 262144
+      tensor-parallel-size: 4
+      ep-size: 4
+      attn-dp-size: 1
+      attention-backend: trtllm_mha
+      linear-attn-prefill-backend: flashinfer
+      linear-attn-decode-backend: flashinfer
+      linear-attn-verify-backend: triton
+      mamba-ssm-dtype: bfloat16
+      kv-cache-dtype: fp8_e4m3
+      qsa-indexer-dtype: auto
+      mem-fraction-static: 0.88
+      max-running-requests: 1
+      page-size: 64
+      chunked-prefill-size: 16384
+      max-prefill-tokens: 16384
+      max-mamba-cache-size: 480
+      mamba-radix-cache-strategy: extra_buffer_lazy
+      mamba-track-interval: 256
+      moe-runner-backend: flashinfer_trtllm
+      disable-shared-experts-fusion: true
+      speculative-algorithm: NEXTN
+      speculative-num-steps: 3
+      speculative-eagle-topk: 1
+      speculative-num-draft-tokens: 4
+      speculative-moe-runner-backend: flashinfer_trtllm
+      enable-linear-replayssm-spec: true
+      cuda-graph-backend-prefill: disabled
+      cuda-graph-backend-decode: full
+      cuda-graph-max-bs-decode: 2
+      cuda-graph-bs-decode:
+      - 1
+      - 2
+      enable-decode-warmup: true
+      decode-warmup-batch-sizes:
+      - 2
+      - 1
+      decode-warmup-prompt-len: 8192
+      ple-offload-embedding: true
+      ple-offload-backend: pinned
+      weight-loader-drop-cache-after-load: false
+      model-loader-extra-config: '{"enable_multithread_load":true}'
+      enable-metrics: true
+      enable-cache-report: true
+      reasoning-parser: auto
+      stream-interval: 50
+      decode-log-interval: 10
+      watchdog-timeout: 1800
+      tokenizer-worker-num: 1
+      scheduler-recv-interval: 1
+      random-seed: 35
