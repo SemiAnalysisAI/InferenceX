@@ -1,0 +1,365 @@
+schema: 2
+
+base:
+  name: minimaxm31flash-fp4-b300-dynamo-sglang-agentx-disagg-dep4-dep8-linker
+  identity:
+    model: {}
+    frameworks:
+      dynamo: 1.9.0.dev20261214
+      sglang: 0.0.0.dev1+g930922de4
+  dynamo:
+    install: false
+    request_plane: tcp
+    event_plane: zmq
+  environment:
+    HF_HUB_CACHE: /hf_hub_cache
+  observability:
+    tachometer:
+      enabled: false
+  slurm:
+    time_limit: '6:00:00'
+  health_check:
+    max_attempts: 1440
+    interval_seconds: 10
+  resources:
+    gpu_type: b300
+    gpus_per_node: 8
+  services:
+  - &etcd
+    name: etcd
+    type: etcd
+    placement:
+      node: infra
+  - &master
+    name: mooncake-master
+    type: mooncake-master
+    preamble: |
+      export PATH="$(dirname "$(python3 -c 'import sys; print(sys.executable)')"):$PATH"
+      MC_DIR=$(python3 -c 'import mooncake, os; print(os.path.dirname(mooncake.__file__))')
+      command -v mooncake_master >/dev/null || export PATH="$MC_DIR:$PATH"
+      command -v mooncake_master
+    args:
+    - --default_kv_lease_ttl=210000
+    - --eviction_high_watermark_ratio=0.995
+    - --eviction_ratio=0.005
+    - --rpc_thread_num=64
+    - --enable_kv_events
+    - --kv_events_bind_endpoint=tcp://*:5557
+    - --kv_events_backend_id=l3
+  - name: mooncake-store-prefill
+    type: mooncake-store
+    placement:
+      node: prefill
+    command: [numactl, --interleave=all, python3, -m, mooncake.mooncake_store_service]
+    args: [--config=/tmp/mooncake-store-prefill.json, --port=8090, --max-wait-time=3600]
+    readiness:
+      port: 8090
+      timeout_seconds: 3600
+    env:
+      STORE_CONFIG: /tmp/mooncake-store-prefill.json
+      STORE_SEGMENT_SIZE: 1376GB
+      MC_ENABLE_PARALLEL_REG_MR: '0'
+      GLIBC_TUNABLES: glibc.malloc.hugetlb=1
+      MC_ENABLE_DEST_DEVICE_AFFINITY: '1'
+      MC_SLICE_SIZE: '1048576'
+      MC_WORKERS_PER_CTX: '4'
+      MC_RDMA_SIGNAL_INTERVAL: '16'
+      MC_MS_FILTERS: '@fabric.rdma-devices'
+      FI_EFA_ENABLE_SHM_TRANSFER: '0'
+    preamble: &store-preamble |
+      python3 - <<'PY'
+      import json, os
+      json.dump({
+          "local_hostname": os.environ["MOONCAKE_LOCAL_HOSTNAME"],
+          # Publish remote segments to the same metadata service as the Linker clients.
+          "metadata_server": os.environ["MOONCAKE_TE_META_DATA_SERVER"],
+          "master_server_address": os.environ["MOONCAKE_MASTER"],
+          "global_segment_size": os.environ["STORE_SEGMENT_SIZE"],
+          "local_buffer_size": 0,
+          "protocol": "efa",
+          "device_name": "",
+      }, open(os.environ["STORE_CONFIG"], "w"))
+      PY
+      [ -s "$STORE_CONFIG" ]
+  - &decode0
+    name: mooncake-store-decode-numa0
+    type: mooncake-store
+    placement:
+      node: decode
+    command: [numactl, --cpunodebind=0, --interleave=all, python3, -m, mooncake.mooncake_store_service]
+    args: [--config=/tmp/mooncake-store-decode-numa0.json, --port=8090, --max-wait-time=3600]
+    readiness:
+      port: 8090
+      timeout_seconds: 3600
+    env:
+      STORE_CONFIG: /tmp/mooncake-store-decode-numa0.json
+      STORE_SEGMENT_SIZE: 1392GB
+      MC_ENABLE_PARALLEL_REG_MR: '0'
+      GLIBC_TUNABLES: glibc.malloc.hugetlb=1
+      MC_ENABLE_DEST_DEVICE_AFFINITY: '1'
+      MC_SLICE_SIZE: '1048576'
+      MC_WORKERS_PER_CTX: '4'
+      MC_RDMA_SIGNAL_INTERVAL: '16'
+      MC_MS_FILTERS: '@fabric.rdma-devices'
+      FI_EFA_ENABLE_SHM_TRANSFER: '0'
+    preamble: *store-preamble
+  - &decode1
+    name: mooncake-store-decode-numa1
+    type: mooncake-store
+    placement:
+      node: decode
+    command: [numactl, --cpunodebind=1, --interleave=all, python3, -m, mooncake.mooncake_store_service]
+    args: [--config=/tmp/mooncake-store-decode-numa1.json, --port=8091, --max-wait-time=3600]
+    readiness:
+      port: 8091
+      timeout_seconds: 3600
+    env:
+      STORE_CONFIG: /tmp/mooncake-store-decode-numa1.json
+      STORE_SEGMENT_SIZE: 1392GB
+      MC_ENABLE_PARALLEL_REG_MR: '0'
+      GLIBC_TUNABLES: glibc.malloc.hugetlb=1
+      MC_ENABLE_DEST_DEVICE_AFFINITY: '1'
+      MC_SLICE_SIZE: '1048576'
+      MC_WORKERS_PER_CTX: '4'
+      MC_RDMA_SIGNAL_INTERVAL: '16'
+      MC_MS_FILTERS: '@fabric.rdma-devices'
+      FI_EFA_ENABLE_SHM_TRANSFER: '0'
+    preamble: *store-preamble
+  - &otel
+    name: otel-collector
+    type: otel-collector
+    enabled: false
+  frontend:
+    type: dynamo
+    enable_multiple_frontends: false
+    placement:
+      node: first_decode
+    env:
+      DYN_ROUTER_TEMPERATURE: '0'
+      DYN_ROUTER_QUEUE_THRESHOLD: None
+      DYN_ROUTER_ACTIVE_REQUEST_EXPIRY_SECS: '3600'
+      DYN_TCP_CONNECT_TIMEOUT: '120'
+      DYN_TOKENIZER: fastokens
+      DYN_TOKENIZER_CACHE: '1'
+      DYN_TOKENIZER_CACHE_BYTES: '8000000000'
+    args:
+      router-mode: kv
+      router-session-affinity-ttl-secs: '14400'
+      active-decode-blocks-threshold: None
+      active-prefill-tokens-threshold: None
+      active-prefill-tokens-threshold-frac: None
+  engine: sglang
+  roles:
+    prefill:
+      nodes: 1
+      env:
+        SGLANG_RUST_BUILD_MODE: never
+        SGLANG_UNIFIED_RADIX_TREE_CORE_BACKEND: python
+        PYTHONUNBUFFERED: '1'
+        PYTHONNOUSERSITE: '1'
+        FMHA_SM100_ALLOW_JIT: '1'
+        SGLANG_TIMEOUT_KEEP_ALIVE: '1800'
+        SGLANG_DISAGGREGATION_BOOTSTRAP_TIMEOUT: '3600'
+        SGLANG_DISAGGREGATION_WAITING_TIMEOUT: '3600'
+        SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK: '32768'
+        NCCL_CUMEM_ENABLE: '1'
+        MC_ENABLE_DEST_DEVICE_AFFINITY: '1'
+        MC_TCP_BIND_ADDRESS: '{node}'
+        DYN_BACKEND_ADMISSION_ENGINE_REQUEST_LIMIT: '10000'
+        DYN_BACKEND_ADMISSION_ENGINE_REQUEST_WAITING_LIMIT: '10000'
+        DYN_BACKEND_ADMISSION_REQUEST_QUEUE_LIMIT: '10000'
+        MOONCAKE_PROTOCOL: efa
+        FI_EFA_ENABLE_SHM_TRANSFER: '0'
+        MC_MS_FILTERS: '@fabric.rdma-devices'
+        MOONCAKE_GLOBAL_SEGMENT_SIZE: '0'
+        GLIBC_TUNABLES: glibc.malloc.hugetlb=1
+        MOONCAKE_STANDALONE_STORAGE: '0'
+        MC_STORE_CLIENT_METRIC_INTERVAL: '60'
+        MC_TE_METRIC: '1'
+        MC_TE_METRIC_INTERVAL_SECONDS: '60'
+        SGLANG_ENABLE_METRICS_DP_ATTENTION: '1'
+        SGLANG_LINKER_OWNED_DRAIN_AFTER_S: '-1'
+        SGLANG_NUMA_BIND_V2: '0'
+        SGLANG_DSPARK_DRAFT_KV_TAIL_RING: '1'
+        SGLANG_MINIMAX_M3_PREFILL_AUTOTUNE: '1'
+      args:
+        served-model-name: MiniMaxAI/MiniMax-M3.1-Flash
+        trust-remote-code: true
+        reasoning-parser: minimax-m3
+        dyn-reasoning-parser: minimax_m3
+        dyn-tool-call-parser: minimax_m3
+        tensor-parallel-size: 4
+        attn-dp-size: 4
+        expert-parallel-size: 4
+        enable-dp-lm-head: true
+        moe-a2a-backend: megamoe
+        disaggregation-transfer-backend: mooncake
+        chunked-prefill-size: 32768
+        schedule-policy: shortest-prefill-first
+        max-running-requests: 256
+        mem-fraction-static: 0.88
+        speculative-algorithm: DSPARK
+        speculative-dspark-block-size: 7
+        speculative-use-block-verification: true
+        speculative-draft-kv-cache-dtype: fp8_e4m3
+        router-mode: kv
+        router-session-affinity-ttl-secs: '14400'
+        watchdog-timeout: 3600
+        enable-metrics: true
+        enable-cache-report: true
+        stream-interval: 20
+        enable-unified-cache-external-linker: true
+        unified-cache-external-linker-backend: mooncake
+        unified-cache-external-linker-config: '{"load_mode":"owned","enable_group_semantics":false,"linker_read_threads":2,"pack_page_objects":true,"draft_tail_tokens":4096,"pack_page_split":true}'
+        disaggregation-decode-allocation-policy: prefill_complete
+        enable-request-time-stats-logging: true
+      kv_events: true
+    decode:
+      nodes: 1
+      env:
+        SGLANG_RUST_BUILD_MODE: never
+        SGLANG_UNIFIED_RADIX_TREE_CORE_BACKEND: python
+        PYTHONUNBUFFERED: '1'
+        PYTHONNOUSERSITE: '1'
+        FMHA_SM100_ALLOW_JIT: '1'
+        SGLANG_TIMEOUT_KEEP_ALIVE: '1800'
+        SGLANG_DISAGG_DECODE_LATE_RANK_BIND: '1'
+        SGLANG_MINIMAX_M3_LOW_BATCH_OPROJ: '1'
+        SGLANG_MINIMAX_M3_TINY_ROUTER_MAX_TOKENS: '64'
+        DYN_SGL_GATEWAY_WORKERS: '8'
+        SGLANG_DISAGGREGATION_BOOTSTRAP_TIMEOUT: '3600'
+        SGLANG_DISAGGREGATION_WAITING_TIMEOUT: '3600'
+        SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK: '16384'
+        NCCL_CUMEM_ENABLE: '1'
+        MC_ENABLE_DEST_DEVICE_AFFINITY: '1'
+        MC_TCP_BIND_ADDRESS: '{node}'
+        MOONCAKE_PROTOCOL: efa
+        FI_EFA_ENABLE_SHM_TRANSFER: '0'
+        MC_MS_FILTERS: '@fabric.rdma-devices'
+        MC_STORE_CLIENT_METRIC_INTERVAL: '60'
+        DYN_BACKEND_ADMISSION_ENGINE_REQUEST_LIMIT: '10000'
+        DYN_BACKEND_ADMISSION_ENGINE_REQUEST_WAITING_LIMIT: '10000'
+        DYN_BACKEND_ADMISSION_REQUEST_QUEUE_LIMIT: '10000'
+        SGLANG_NUMA_BIND_V2: '0'
+        SGLANG_MINIMAX_M3_DEP_NORM_MXFP8: '1'
+        SGLANG_MINIMAX_M3_QKNORM_ROPE_STORE: '1'
+        SGLANG_MINIMAX_M3_QKV_FUSED_EPILOGUE: f32
+        SGLANG_OPT_MEGAMOE_FUSED_ROUTING: '1'
+        SGLANG_DSPARK_DRAFT_KV_TAIL_RING: '1'
+        SGLANG_MINIMAX_M3_DEP_NORM_THREADS_PER_ROW: '256'
+        SGLANG_MINIMAX_M3_DEP_NORM_MXFP8_EARLY_RELEASE: '1'
+        SGLANG_MINIMAX_M3_TOPK_ROW_LAYOUT: '1'
+        SGLANG_MINIMAX_M3_DEP_NORM_ADD_SHARED: '1'
+        SGLANG_MINIMAX_M3_QKV_FUSED_PREFETCH: '6'
+        SGLANG_DSPARK_TOP_P_ONE_CALL: '1'
+        SGLANG_DSPARK_FUSED_KV_WRITE_FP8: '1'
+        SGLANG_OPT_USE_MSA_DECODE_WORK_LIST: '1'
+      args:
+        served-model-name: MiniMaxAI/MiniMax-M3.1-Flash
+        trust-remote-code: true
+        reasoning-parser: minimax-m3
+        dyn-reasoning-parser: minimax_m3
+        dyn-tool-call-parser: minimax_m3
+        tensor-parallel-size: 8
+        attn-dp-size: 8
+        expert-parallel-size: 8
+        enable-dp-lm-head: true
+        moe-a2a-backend: megamoe
+        disaggregation-transfer-backend: mooncake
+        router-mode: least-loaded
+        load-balance-method: total_requests
+        max-running-requests: 384
+        cuda-graph-max-bs-decode: 48
+        mem-fraction-static: 0.88
+        speculative-algorithm: DSPARK
+        speculative-dspark-block-size: 7
+        speculative-use-block-verification: true
+        speculative-draft-kv-cache-dtype: fp8_e4m3
+        watchdog-timeout: 3600
+        enable-metrics: true
+        stream-interval: 20
+        disaggregation-decode-first-token-stream: admission
+        disaggregation-decode-allocation-policy: prefill_complete
+        moe-dense-tp-size: 1
+        enable-request-time-stats-logging: true
+      kv_events: false
+  sbatch_directives:
+    mem: '0'
+  srun_options:
+    container-remap-root: ''
+    mem: '0'
+  benchmark:
+    placement:
+      node: head
+    env:
+      AIPERF_HTTP_X_DYNAMO_SESSION_ID_FROM_CORRELATION_ID: 'true'
+      AIPERF_USE_DYNAMO_CONV_AWARE_ROUTING: '0'
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
+      # One 1376 GiB prefill store and two 1392 GiB decode stores.
+      KV_OFFLOAD_DRAM_SIZE: 4160GiB
+
+override_1p_c192:
+  name: minimaxm31flash-fp4-b300-dynamo-sglang-agentx-disagg-1p-dep4-dep8-linker-c192
+  roles:
+    decode:
+      args:
+        # SGLang divides this limit across eight attention DP ranks.
+        max-running-requests: 40
+
+override_1p:
+  name: minimaxm31flash-fp4-b300-dynamo-sglang-agentx-disagg-1p-dep4-dep8-linker
+
+override_2p:
+  name: minimaxm31flash-fp4-b300-dynamo-sglang-agentx-disagg-2p-dep4-dep8-linker
+  services:
+  - *etcd
+  - *master
+  - name: mooncake-store-prefill-numa0
+    type: mooncake-store
+    placement:
+      node: prefill
+    command: [numactl, --cpunodebind=0, --interleave=all, python3, -m, mooncake.mooncake_store_service]
+    args: [--config=/tmp/mooncake-store-prefill-numa0.json, --port=8090, --max-wait-time=3600]
+    readiness:
+      port: 8090
+      timeout_seconds: 3600
+    env:
+      STORE_CONFIG: /tmp/mooncake-store-prefill-numa0.json
+      STORE_SEGMENT_SIZE: 1376GB
+      MC_ENABLE_PARALLEL_REG_MR: '0'
+      GLIBC_TUNABLES: glibc.malloc.hugetlb=1
+      MC_ENABLE_DEST_DEVICE_AFFINITY: '1'
+      MC_SLICE_SIZE: '1048576'
+      MC_WORKERS_PER_CTX: '4'
+      MC_RDMA_SIGNAL_INTERVAL: '16'
+      MC_MS_FILTERS: '@fabric.rdma-devices'
+      FI_EFA_ENABLE_SHM_TRANSFER: '0'
+    preamble: *store-preamble
+  - name: mooncake-store-prefill-numa1
+    type: mooncake-store
+    placement:
+      node: prefill
+    command: [numactl, --cpunodebind=1, --interleave=all, python3, -m, mooncake.mooncake_store_service]
+    args: [--config=/tmp/mooncake-store-prefill-numa1.json, --port=8091, --max-wait-time=3600]
+    readiness:
+      port: 8091
+      timeout_seconds: 3600
+    env:
+      STORE_CONFIG: /tmp/mooncake-store-prefill-numa1.json
+      STORE_SEGMENT_SIZE: 1376GB
+      MC_ENABLE_PARALLEL_REG_MR: '0'
+      GLIBC_TUNABLES: glibc.malloc.hugetlb=1
+      MC_ENABLE_DEST_DEVICE_AFFINITY: '1'
+      MC_SLICE_SIZE: '1048576'
+      MC_WORKERS_PER_CTX: '4'
+      MC_RDMA_SIGNAL_INTERVAL: '16'
+      MC_MS_FILTERS: '@fabric.rdma-devices'
+      FI_EFA_ENABLE_SHM_TRANSFER: '0'
+    preamble: *store-preamble
+  - *decode0
+  - *decode1
+  - *otel
+  benchmark:
+    env:
+      # Two DEP4 workers share the prefill node.
+      KV_OFFLOAD_DRAM_SIZE: 5536GiB
