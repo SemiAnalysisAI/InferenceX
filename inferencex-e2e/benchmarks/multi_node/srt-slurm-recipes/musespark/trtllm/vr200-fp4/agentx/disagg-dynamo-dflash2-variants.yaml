@@ -300,35 +300,6 @@ base:
         iter_perf_stats_interval: 40
         return_perf_metrics: false
         generation_config: auto
-  services:
-  - name: flashinfer-cubin-warm
-    type: generic
-    placement:
-      node: head
-    start: before_workers
-    critical: true
-    cpu_bind: none
-    command:
-    - bash
-    - -c
-    - |-
-      set -eo pipefail
-      source /infmax-workspace/benchmarks/check_env.sh
-      check_env_vars FLASHINFER_CUBIN_DIR
-      mkdir -p "$FLASHINFER_CUBIN_DIR"
-      if python3 -c 'import sys; from flashinfer.artifacts import get_artifacts_status as s; st = s(); m = sum(1 for _, e in st if not e); print(f"flashinfer cubin cache: {len(st) - m}/{len(st)} files present"); sys.exit(1 if m else 0)'; then
-        echo "reusing the flashinfer cubin cache"
-      else
-        FLASHINFER_CUBIN_DOWNLOAD_THREADS=32 python3 -m flashinfer download-cubin
-      fi
-      python3 -c 'from flashinfer.jit.fused_moe import gen_trtllm_gen_fused_moe_sm100_module as g; g(enable_rubin=True)'
-      touch /logs/flashinfer_cubins.ready
-      exec sleep infinity
-    readiness:
-      file:
-        path: flashinfer_cubins.ready
-      timeout_seconds: 3600
-      interval_seconds: 10
   benchmark:
     placement:
       node: dedicated
