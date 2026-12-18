@@ -54,6 +54,9 @@ base:
         NCCL_CUMEM_ENABLE: '1'
         NCCL_DEBUG: INFO
         NCCL_DEBUG_SUBSYS: INIT,NET
+        # The image ships the EFA plugin only as libnccl-net-ofi.so; unset, NCCL falls back to TCP sockets.
+        NCCL_NET_PLUGIN: ofi
+        NCCL_TUNER_PLUGIN: ofi
         VLLM_ALLREDUCE_USE_SYMM_MEM: '0'
         VLLM_ENGINE_READY_TIMEOUT_S: '9000'
         VLLM_HTTP_TIMEOUT_KEEP_ALIVE: '900'
