@@ -44,6 +44,7 @@ import json
 import math
 import os
 import sys
+import traceback
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -685,6 +686,8 @@ def _idle_leg(
             expected_hosts=audit.expected_worker_hosts,
         )
     except Exception:  # noqa: BLE001 - the idle verdict must never change serving power
+        print("[aggregate_power_multinode] idle leg failed:", file=sys.stderr)
+        traceback.print_exc()
         failed = IdlePowerAudit(window_file=relative.as_posix())
         failed.invalidate("idle_internal_error")
         return failed

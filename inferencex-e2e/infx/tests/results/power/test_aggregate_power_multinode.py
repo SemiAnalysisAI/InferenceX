@@ -1376,7 +1376,9 @@ class TestIdleWindow:
         assert pkg.agg()["idle_power_valid"] == 0
         assert pkg.sidecar()["idle"]["reason_codes"] == ["idle_package_invalid"]
 
-    def test_error_inside_the_idle_leg_withholds_idle_and_leaves_serving_power(self, tmp_path, monkeypatch):
+    def test_error_inside_the_idle_leg_withholds_idle_and_leaves_serving_power(
+        self, tmp_path, monkeypatch, capsys
+    ):
         def fail(*_args, **_kwargs):
             raise ZeroDivisionError("float division by zero")
 
@@ -1389,6 +1391,7 @@ class TestIdleWindow:
         agg = pkg.agg()
         assert {key: agg[key] for key in agg if key.startswith("idle_")} == {"idle_power_valid": 0}
         assert pkg.sidecar()["idle"]["reason_codes"] == ["idle_internal_error"]
+        assert "ZeroDivisionError: float division by zero" in capsys.readouterr().err
         assert _without_idle(agg) == reference
 
     def test_window_file_from_an_earlier_run_leaves_row_and_sidecar_unchanged(self, tmp_path):
