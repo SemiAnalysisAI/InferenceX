@@ -14857,3 +14857,14 @@
   description:
     - "Add GLM-5.3-Flash FP8 and FP4 vLLM AgentX baselines on eight RTX PRO 6000 GPUs."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5641
+
+- config-keys:
+    - qwen3.8next-fp4-vr200-dynamo-sglang-agentic-mtp-pareto-agg-tp4
+    - qwen3.8next-fp4-vr200-dynamo-sglang-agentic-mtp-pareto-agg-tp1
+    - qwen3.8next-fp4-vr200-dynamo-sglang-agentic-mtp-pareto-disagg-dep4
+    - qwen3.8next-fp4-vr200-dynamo-sglang-agentic-mtp-pareto-disagg-tp1
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add aggregated and Mooncake-disaggregated Qwen3.8-Flash-Next NVFP4 AgentX configurations on VR200 with Dynamo, SGLang, and native MTP."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
