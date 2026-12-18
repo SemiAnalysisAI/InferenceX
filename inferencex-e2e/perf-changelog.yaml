@@ -14794,3 +14794,11 @@
     - "The 1P prefill GPUs lend no HBM to the shared store and keep a 3,932,160-token KV pool. At 2P and 4P each prefill GPU lends 108 GiB and the pool holds 1,523,456 tokens. The 1P, 2P and 4P deployments use 4000, 4800 and 6400 GiB of offload DRAM, respectively."
     - "The 1P and 2P decode workers also enable low-batch o_proj and set the tiny MoE router limit to 64 tokens. The 4P decode worker leaves both options off."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5506
+
+- config-keys:
+    - kimik3.1-fp4-mi355x-tokenspeed-agentic-dflash-disagg
+  scenario-type: [agentic-coding]
+  description:
+    - "Test TokenSpeed DFlash2 Preview v2 on Kimi K3.1 Pro MXFP4 at AgentX concurrency 264 on 40 MI355X GPUs. SMG routes requests to two TP8 prefill workers and three TP8 decode workers."
+    - "Each prefill worker uses 16,384-token chunks, wait-rounds aging and 176 GB of host KV storage per GPU. Each DCP8 decoder verifies three drafts and the current token for up to 72 requests with eight additional KV receive slots."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
