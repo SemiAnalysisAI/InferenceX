@@ -14798,6 +14798,6 @@
 - config-keys:
     - kimik3.1-fp4-b200-dynamo-sglang-agentic-dflash
   description:
-    - "Update SGLang image from dev-kimi-k31-pro to nightly-dev-cu13-20261215-2e64d25d with hybrid-cache-checkpoints-level 3."
+    - "Update SGLang image from dev-kimi-k31-pro to nightly-dev-cu13-20261215-2e64d25d with level-3 checkpoints and TP sync."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5750
   scenario-type: [agentic-coding]

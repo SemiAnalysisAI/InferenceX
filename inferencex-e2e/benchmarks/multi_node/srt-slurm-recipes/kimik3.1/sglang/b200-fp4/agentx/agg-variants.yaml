@@ -54,6 +54,8 @@ base:
         MSCCLPP_HCA_DEVICES: '@fabric.rdma-devices'
         SGLANG_CUSTOM_ALL_REDUCE_V2_MAX_SIZE_KB: '32768'
         SGLANG_DCP_PUSH_COMBINE_MAX_ROWS: '1536'
+        # The default off the GB300 runtime syncs only startup probes, and TP ranks desync in DFLASH decode.
+        SGLANG_SPEC_TP_SYNC: all
       args:
         served-model-name: moonshotai/Kimi-K3.1-Pro
         trust-remote-code: true
