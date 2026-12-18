@@ -7877,7 +7877,7 @@ qwen3.8next-fp4-gb300-sglang-agentic-mtp:
       - { gpus-per-worker: 1, tp: 1, ep: 1, dp-attn: false, require-power: true, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: hicache }, conc-list: [36, 56, 80], srt-recipe: agentic.yaml }
 
 qwen3.8next-fp4-vr200-dynamo-sglang-agentic-mtp-agg-maxtput:
-  image: lmsysorg/sglang:qwen38-fn-rubin-c2f1df5@sha256:a615a3826ca587e788522171180a0ec7265c3f6a5c7565efa87e8322aab60c57
+  image: lmsysorg/sglang:qwen38-fn-vr200-e4ecc50@sha256:cf4daa7f7dba9e478bc04a4a54ae07c47667927c4cb4149b0ba73df52723953a
   model: nvidia/Qwen3.8-Flash-Next-NVFP4
   model-prefix: qwen3.8next
   runner: cluster:vr200-nv
@@ -7898,7 +7898,7 @@ qwen3.8next-fp4-vr200-dynamo-sglang-agentic-mtp-agg-maxtput:
         worker: { num-worker: 1, gpus-per-worker: 1, tp: 1, ep: 1, dp-attn: false }
 
 qwen3.8next-fp4-vr200-dynamo-sglang-agentic-mtp-agg:
-  image: lmsysorg/sglang:qwen38-fn-rubin-c2f1df5@sha256:a615a3826ca587e788522171180a0ec7265c3f6a5c7565efa87e8322aab60c57
+  image: lmsysorg/sglang:qwen38-fn-vr200-e4ecc50@sha256:cf4daa7f7dba9e478bc04a4a54ae07c47667927c4cb4149b0ba73df52723953a
   model: nvidia/Qwen3.8-Flash-Next-NVFP4
   model-prefix: qwen3.8next
   runner: cluster:vr200-nv
@@ -7936,7 +7936,7 @@ qwen3.8next-fp4-vr200-dynamo-sglang-agentic-mtp-agg:
         worker: { num-worker: 1, gpus-per-worker: 1, tp: 1, ep: 1, dp-attn: false }
 
 qwen3.8next-fp4-vr200-dynamo-sglang-agentic-mtp-disagg-colocated:
-  image: lmsysorg/sglang:qwen38-fn-rubin-c2f1df5@sha256:a615a3826ca587e788522171180a0ec7265c3f6a5c7565efa87e8322aab60c57
+  image: lmsysorg/sglang:qwen38-fn-vr200-e4ecc50@sha256:cf4daa7f7dba9e478bc04a4a54ae07c47667927c4cb4149b0ba73df52723953a
   model: nvidia/Qwen3.8-Flash-Next-NVFP4
   model-prefix: qwen3.8next
   runner: cluster:vr200-nv
