@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import importlib.metadata
 import os
 import shlex
 import sys
@@ -143,6 +144,9 @@ def execute(plan: Plan, runtime: Runtime, environ: Mapping[str, str]) -> int:
         "RESULT_FILENAME": plan.result_filename,
         "AGENTIC_OUTPUT_DIR": str(plan.output_dir),
         "PYTHONPATH": proc.pythonpath(environ),
+        "HF_HUB_DISABLE_PROGRESS_BARS": "1",
+        "HF_HUB_DISABLE_UPDATE_CHECK": "1",
+        "HF_DATASETS_DISABLE_PROGRESS_BARS": "1",
     }
     rc = _download_traces(cfg, runtime, env)
     if rc:
@@ -158,6 +162,9 @@ def execute(plan: Plan, runtime: Runtime, environ: Mapping[str, str]) -> int:
         return rc
     argv = replay_argv(cfg, runtime.agentx)
     (plan.result_dir / "benchmark_command.txt").write_text(f"{shlex.join(argv)}\n")
+    # The venv install is quiet, so this file is the record of what it resolved.
+    packages = {f"{dist.name}=={dist.version}" for dist in importlib.metadata.distributions()}
+    (plan.result_dir / "client_packages.txt").write_text("\n".join(sorted(packages)) + "\n")
     log = plan.result_dir / "benchmark.log"
     with proc.RelaySignals() as signals:
         replay_rc = 0 if signals.received else proc.tee(argv, log, env)
