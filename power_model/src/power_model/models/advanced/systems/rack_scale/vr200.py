@@ -10,10 +10,9 @@ from power_model.models.advanced.components.rack_power_supply import (
     RackPowerSupply,
     vr200_rack_power_supply,
 )
-from power_model.models.advanced.networking import NetworkGroup
+from power_model.models.advanced.networking import Generic512TEthernetSwitch, NetworkGroup
 
 from .compute_tray import VR200ComputeTray
-from .gb300 import GB300NVL72RackScaleSystem
 from .nvswitch_tray import NVSwitchTray, VR200NVSwitchTray
 from .rack_scale import RackScaleSystem
 
@@ -26,7 +25,7 @@ class VR200NVL72RackScaleSystem(RackScaleSystem):
     power_supply: RackPowerSupply = Field(default_factory=vr200_rack_power_supply)
     provenance: Provenance = Provenance(
         profile_id="vr200-nvl72-rack",
-        version="2",
+        version="3",
         kind="estimated",
         source="NVIDIA Vera Rubin NVL72 reference architecture and DGX VR NVL72 user guide",
         input_boundary="Rack AC input including tray conversion and power shelves; excludes PUE",
@@ -34,9 +33,21 @@ class VR200NVL72RackScaleSystem(RackScaleSystem):
             "18 compute trays, 9 NVLink 6 switch trays, 72 Rubin GPUs and 36 Vera CPUs.",
             "This is an estimated selected-inventory profile, not a complete measured OEM rack.",
             "The two management top-of-rack switches are outside scope, as on GB200 and GB300.",
-            "Scale-out switch allocation is assumed equal to GB300 until measured.",
+            "Scale-out: 144 800G SuperNIC endpoints in a non-blocking two-tier fabric of 64-port "
+            "51.2T switches take 144 x 3 / 64 = 6.75 switches, twice GB300's 3.375 for 72.",
         ),
     )
     default_networking: ClassVar[tuple[NetworkGroup, ...]] = (
-        GB300NVL72RackScaleSystem.default_networking
+        NetworkGroup(
+            gear=Generic512TEthernetSwitch(),
+            quantity=6.75,
+            details=(
+                ("topology", "two-tier"),
+                ("switches_per_rack", 6.75),
+                (
+                    "allocation_basis",
+                    "144 800G SuperNIC endpoints x 3 switch ports each / 64 ports per switch",
+                ),
+            ),
+        ),
     )
