@@ -14899,3 +14899,12 @@
   description:
     - "Update the SGLang image from nightly-dev-cu13-20261210-3079fec2 to nightly-dev-cu13-20261212-ef615896."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5754
+
+- config-keys:
+    - kimik3.1-fp4-gb300-tokenspeed-agentic-dspark-dwdp-disagg
+  scenario-type: [agentic-coding]
+  description:
+    - "Add Kimi-K3.1-Pro GB300 AgentX points with DWDP24 + DEP24 at concurrency 960, DWDP16 + DEP32 at 512, and DWDP16 + 12 DCP4 groups within EP48 at 384."
+    - "Use the 20261218 TokenSpeed nightly, SMG 1.17.1.post20261217 and FlashInfer 0.7.8. Enable throwaway top-k on prefill, use FP32 KDA on both roles and reserve 8 GB per decode GPU for retractions."
+    - "Use five sampled DSpark draft tokens with golden acceptance for throughput and block verification for evals. Share 9170 GB of host cache on 48 GPUs and 12310 GB on 64 GPUs."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5755
