@@ -14762,3 +14762,11 @@
     - "Append two TP8-decode points to #5399's GLM-5.3 GB300 Dynamo TensorRT-LLM AgentX curve, on the same image, to fill the gap between its c384 point (223 on 1 / ITL p90) and its c46 point (408): 1 DEP4 prefill + 4 TP8 decode workers at batch 3, c69 (override_1p4d_tp8_c69_b3_mtp5) and at batch 4, c92 (override_1p4d_tp8_c92_b4_mtp5), both MTP 5. Each is the c46 recipe (override_1p4d_tp8_c46_b2_mtp5) with a higher decode max_batch_size, matching CUDA graph batch sizes and a concurrency scaled with the decode slots. The DEP16 and DEP32 decode points all sit at 199 to 223 whatever their batch size, so only the TP8 decode reaches the range between."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5499
   append-only: true
+
+- config-keys:
+    - glm5.3-fp4-mi355x-atom-agentic-mtp
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add GLM-5.3 MXFP4 (AttnFP8) on MI355X via ATOM: rocm/atom-dev:nightly_202612171111-plugin, which is nightly_202612171111 (ATOM main fd34c4eba) plus the source-free plugin_poc release wheel atom_plugin-0.1.13.dev36+gfd34c4eba.p37df95d, following the ROCm/ATOM#4591 AgentX recipe. TP8 with native MTP at three draft tokens; concurrency 1 and 2 run the plugin's GLM mono decode, 24 runs decode context parallel 8 with mono off. Weights as shipped, no online quantization; quick all-reduce off."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5729
