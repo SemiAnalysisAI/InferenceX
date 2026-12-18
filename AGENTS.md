@@ -7,7 +7,7 @@ Guidance for AI agents working with InferenceX.
 1. Read this file and the source for the component being changed. Load only the relevant command or skill.
 2. Source, schemas, workflows, launchers, and collectors are authoritative. If docs disagree, follow the implementation and fix the nearest English guide.
 3. Read [`CONTRIBUTING.md`](CONTRIBUTING.md) before opening or reviewing a PR or changing review, sweep, or merge policy. Sweep labels: [PR sweep labels](.github/workflows/README.md#pr-sweep-labels).
-4. Klaud-Cold or `claude/*` image-bump work follows the [candidate instructions](.github/klaud-candidate-prompt.md) and the relevant `.claude/commands/` entry.
+4. Klaud Cold (GitHub login: `butter-robot-infx`) or `claude/*` image-bump work follows the [candidate instructions](.github/klaud-candidate-prompt.md) and the relevant `.claude/commands/` entry.
 5. Model-invoked skills live canonically in `.agents/skills/` (`.claude/skills/` holds compatibility symlinks); add or update them there. User-invoked procedures, such as Klaud workflows and [ingest recovery](.claude/commands/recover-failed-ingest.md), live in `.claude/commands/`.
 
 The Python project is `inferencex-e2e/` (`pyproject.toml`, `uv.lock`, `.python-version`). Run `uv` from there, or use `uv run --project inferencex-e2e` from the root.
@@ -32,6 +32,7 @@ The Python project is `inferencex-e2e/` (`pyproject.toml`, `uv.lock`, `.python-v
 - Follow the nearest existing pattern. Python uses typed signatures and strict Pydantic schemas; YAML uses kebab-case fields.
 - Python under `inferencex-e2e/infx/` uses all stable Ruff rules (exclusions in `infx/ruff.toml`), line length 100, and the Ruff formatter; CI's Lint job fails on any finding. Run the [local checks](#local-checks) before pushing Python changes and fix findings where practical; justified exceptions use inline `# noqa: CODE`, never file-wide ignores.
 - Shared benchmark behavior that runs inside serving containers belongs in `inferencex-e2e/infx/bench/` as stdlib-only, Python 3.10 compatible commands (`python3 -m infx.bench <command>`) configured by env vars or flags. Bash entrypoints stay thin shims.
+- Facts about a benchmark point that more than one package reads (scenario kinds, result names, hardware labels, KV offload rules, row identity) belong in `inferencex-e2e/infx/core/` as pure functions and constants. That package is stdlib-only, imports nothing else from `infx`, and stays Python 3.7 compatible, because workflows run `python3 -m infx.results.result_filename` on the runner's own Python.
 
 ### Bash (mandatory)
 
@@ -73,6 +74,8 @@ uv run --locked --all-extras --group test python -m pytest -c pyproject.toml inf
 ```
 
 Run the focused test path first. Use `--extra workflows` for GitHub integrations and `--extra results` for result tooling. Update dependencies with `uv add` or `uv lock --upgrade-package NAME`. Workflow changes run the [Zizmor CI command](.github/workflows/zizmor.yml) with online checks; do not weaken its policy. Schema and generator checks do not prove serving behavior: run the exact config, inspect its generated fields, then collect smoke, sweep, and eval evidence.
+
+A test that reads a path listed in `infx/tests/data-roots.txt` needs `@pytest.mark.repo_data`, and `conftest.py` fails it without one. CI runs only those tests for a pull request that changes nothing but those paths, and runs every other test with the paths deleted.
 
 ## Benchmark invariants (non-negotiable)
 

@@ -101,6 +101,7 @@ def test_filename_entrypoint_retains_environment_and_point_arguments(invoke):
     assert "Expected numeric point identity" in invalid.stderr
 
 
+@pytest.mark.repo_data
 def test_run_statistics_reject_invalid_run_id_without_publishing(invoke, tmp_path):
     result = invoke(
         "infx.workflows.calc_success_rate", "stats",

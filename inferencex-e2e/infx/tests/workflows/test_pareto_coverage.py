@@ -1,5 +1,6 @@
 """Behavioral tests for the review-time dashboard frontier counter."""
 
+import itertools
 import json
 import subprocess
 import sys
@@ -7,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from infx.workflows.pareto_coverage import assess_coverage
+from infx.workflows.pareto_coverage import assess_coverage, assess_curve
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -138,3 +139,33 @@ def test_agg_and_disagg_configs_on_one_app_series_form_one_curve():
     assert combined["frontierPoints"] == 6
     assert combined["status"] == "PASS"
     assert assess([curve(agg)])[0]["frontierPoints"] == 1
+
+
+def every_small_curve():
+    grid = [(x, y) for x in (1, 2, 3) for y in (1, 2, 3)]
+    for size in range(5):
+        for coords in itertools.product(grid, repeat=size):
+            yield [{"x": x, "y": y} for x, y in coords]
+
+
+def test_frontier_is_the_plateau_frontier_of_every_small_curve_and_idempotent():
+    for points in every_small_curve():
+        frontier = assess_curve({"key": "k", "points": points})["frontier"]
+        on_frontier = {id(point) for point in frontier}
+        assert all(any(point is source for source in points) for point in frontier)
+        assert [p["x"] for p in frontier] == sorted({p["x"] for p in frontier})
+        for point in frontier:
+            assert not any(q["x"] <= point["x"] and q["y"] > point["y"] for q in points), points
+        position = {id(point): index for index, point in enumerate(points)}
+        for point in points:
+            if id(point) not in on_frontier:
+                assert any(
+                    (f["x"] <= point["x"] and f["y"] > point["y"])
+                    or ((f["x"], f["y"]) == (point["x"], point["y"])
+                        and position[id(f)] < position[id(point)])
+                    for f in frontier
+                ), points
+        again = assess_curve({"key": "k", "points": frontier})["frontier"]
+        assert [id(point) for point in again] == [id(point) for point in frontier]
+        reverse = assess_curve({"key": "k", "points": points[::-1]})["frontier"]
+        assert [(p["x"], p["y"]) for p in reverse] == [(p["x"], p["y"]) for p in frontier]

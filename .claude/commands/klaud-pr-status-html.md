@@ -1,5 +1,5 @@
 ---
-description: Render an HTML dashboard of Claude/Klaud-Cold PR states (state + check breakdown per PR) and open it in the browser
+description: Render an HTML dashboard of Claude/Klaud Cold PR states (state + check breakdown per PR) and open it in the browser
 ---
 
 Render an HTML dashboard for every open PR in `SemiAnalysisAI/InferenceX` that was opened by Claude (either a `klaud/*`, `klaud-cold/*`, or legacy `klaude/*` branch OR a title containing `[Klaud Cold]`). Each row shows the PR's current state, a check-status breakdown, the title, and empty "Reason"/"Suggested fix" cells you can fill in afterward by reading failed-run logs.
@@ -80,7 +80,7 @@ If you have per-PR diagnoses to inject (e.g. after running `/fix-klaud-cron-prs`
 ```bash
 cat > /tmp/gen_klaud_pr_status_html.py <<'PYEOF'
 #!/usr/bin/env python3
-"""Render the Claude/Klaud-Cold PR status HTML dashboard.
+"""Render the Claude/Klaud Cold PR status HTML dashboard.
 
 Per-PR ETA is computed as a *pool drain time* — for each runner pool the PR has
 pending jobs in, ETA_pool = ceil(global_pool_pending / pool_runners) × per-job
@@ -128,7 +128,7 @@ def parse_breakdown(breakdown):
         if m: counts[m.group(1)] = int(m.group(2))
     return counts
 
-# Aggregate per-pool global pending across all open Klaud-Cold/claude PRs +
+# Aggregate per-pool global pending across all open Klaud Cold/claude PRs +
 # per-PR per-pool pending (so we know which pools each PR's queue traffic hits).
 pool_global_pending = defaultdict(int)         # pool → total pending across all PRs
 pr_pool_pending = defaultdict(lambda: defaultdict(int))  # pr → pool → pending count

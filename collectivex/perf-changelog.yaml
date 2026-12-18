@@ -181,3 +181,31 @@
   suites: [swap-blocks]
   description:
     - Take 40 iterations per swap-blocks point instead of 100, so p99 is the slowest sample.
+- date: 2026-12-15
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5653
+  pools: [h100-dgxc, h200-dgxc, b200-nscale, b300, gb200, gb300, mi300x, mi325x, mi355x]
+  suites: [ep-core]
+  description:
+    - Run Kimi K3.1 Pro's shape (896 experts, top-16, 3584-wide tokens) instead of DeepSeek-V4-Pro's (384 experts, top-6, 7168-wide). Results are a new workload, not comparable case by case with earlier ones.
+    - Replay expert choices captured from Kimi K3.1 Pro on the SPEED-Bench coding prompts (routing speedbench-coding) instead of uniform routing.
+    - Keep gate weights within a 4:3 ratio and give the correctness check one marker column per expert, so a missing, doubled or substituted expert copy fails at top-16.
+- date: 2026-12-15
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5653
+  pools: [h200-dgxc, b200-nscale, gb200, gb300]
+  backends: [deepep-v26]
+  description:
+    - Add DeepEP V2.6 (upstream 009ee50) as the deepep-v26 backend, normal mode, as a candidate library row.
+- date: 2026-12-17
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5733
+  pools: [h100-dgxc, h200-dgxc, b200-nscale, b300, gb200, gb300, mi300x, mi325x, mi355x]
+  suites: [ep-core]
+  description:
+    - Report the pair period as the median over per-trial levels, from 16 decode trials instead of 4, and publish each trial with a multimodal flag.
+    - Run each adapter as vLLM v0.32.0 runs it. DeepEP V2, V2.6 and UCCL-EP normal mode add the received-ID remap and async combine; low-latency pads tokens from 3584 to 4096 wide; FP8 uses the engine's quantizer (vLLM's, or AITER's for MoRI).
+    - Not comparable case by case with earlier rows. UCCL-EP normal decode reads 1.2-1.6x higher at small token counts on B200.
+- date: 2026-12-17
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5733
+  pools: [b300]
+  backends: [deepep-v2]
+  description:
+    - Move AWS's DeepEP fork to d0645496 and request EFA GDA (GPU-initiated RDMA) instead of the CPU proxy.
