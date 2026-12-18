@@ -92,7 +92,7 @@ base:
       timeout_seconds: 600
     env:
       STORE_CONFIG: /tmp/mooncake-store-decode-numa0.json
-      STORE_SEGMENT_SIZE: 1392GB
+      STORE_SEGMENT_SIZE: 696GB
       GLIBC_TUNABLES: glibc.malloc.hugetlb=1
       MC_ENABLE_DEST_DEVICE_AFFINITY: '1'
       MC_SLICE_SIZE: '1048576'
@@ -113,7 +113,7 @@ base:
       timeout_seconds: 600
     env:
       STORE_CONFIG: /tmp/mooncake-store-decode-numa1.json
-      STORE_SEGMENT_SIZE: 1392GB
+      STORE_SEGMENT_SIZE: 696GB
       GLIBC_TUNABLES: glibc.malloc.hugetlb=1
       MC_ENABLE_DEST_DEVICE_AFFINITY: '1'
       MC_SLICE_SIZE: '1048576'
@@ -292,8 +292,8 @@ base:
       AIPERF_HTTP_X_DYNAMO_SESSION_ID_FROM_CORRELATION_ID: 'true'
       AIPERF_USE_DYNAMO_CONV_AWARE_ROUTING: '0'
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
-      # One 1376 GiB prefill store and two 1392 GiB decode stores.
-      KV_OFFLOAD_DRAM_SIZE: 4160GiB
+      # One 1376 GiB prefill store and two 696 GiB decode stores.
+      KV_OFFLOAD_DRAM_SIZE: 2768GiB
 
 override_1p:
   name: minimaxm31flash-fp4-b300-dynamo-sglang-agentx-disagg-1p-dep4-dep8-linker
@@ -314,7 +314,7 @@ override_2p:
       timeout_seconds: 600
     env:
       STORE_CONFIG: /tmp/mooncake-store-prefill-numa0.json
-      STORE_SEGMENT_SIZE: 1376GB
+      STORE_SEGMENT_SIZE: 688GB
       GLIBC_TUNABLES: glibc.malloc.hugetlb=1
       MC_ENABLE_DEST_DEVICE_AFFINITY: '1'
       MC_SLICE_SIZE: '1048576'
@@ -334,7 +334,7 @@ override_2p:
       timeout_seconds: 600
     env:
       STORE_CONFIG: /tmp/mooncake-store-prefill-numa1.json
-      STORE_SEGMENT_SIZE: 1376GB
+      STORE_SEGMENT_SIZE: 688GB
       GLIBC_TUNABLES: glibc.malloc.hugetlb=1
       MC_ENABLE_DEST_DEVICE_AFFINITY: '1'
       MC_SLICE_SIZE: '1048576'
@@ -346,7 +346,3 @@ override_2p:
   - *decode0
   - *decode1
   - *otel
-  benchmark:
-    env:
-      # Two DEP4 workers share the prefill node.
-      KV_OFFLOAD_DRAM_SIZE: 5536GiB
