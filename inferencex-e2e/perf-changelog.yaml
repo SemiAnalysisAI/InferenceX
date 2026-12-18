@@ -14857,3 +14857,11 @@
   description:
     - "Add GLM-5.3-Flash FP8 and FP4 vLLM AgentX baselines on eight RTX PRO 6000 GPUs."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5641
+
+- config-keys:
+    - musespark-fp4-vr200-dynamo-trt-agentic-dflash2-agg
+    - musespark-fp4-vr200-dynamo-trt-agentic-dflash2-disagg
+  scenario-type: [agentic-coding]
+  description:
+    - "Add aggregated and disaggregated Muse Spark Open NVFP4 AgentX configurations for Vera Rubin NVL72 with Dynamo, TensorRT-LLM, and the DFlash2 drafter."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5739
