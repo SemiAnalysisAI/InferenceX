@@ -322,10 +322,9 @@ def make_workspace(workspace: Path) -> Path:
     patches.mkdir(parents=True)
     (patches / "README.md").write_text("# srt-slurm patches\n")
     (patches / "001-fixture.patch").write_text("fixture\n")
-    prefixes = ("dsr1", "dsv4", "dsv41flash", "glm5.2", "glm5.3", "h3", "kimik3", "m")
     (workspace / "configs").mkdir()
     (workspace / "configs/agentx-harness-versions.yaml").write_text(
-        "".join(f'{prefix}: "1.0"\n' for prefix in prefixes)
+        'default: "~=1.1.1"\nlegacy: {}\n'
     )
     return workspace
 
