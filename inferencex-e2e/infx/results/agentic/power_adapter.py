@@ -499,6 +499,7 @@ def run_native_agentic_power(
             require_power=require_power,
             expected_cpu=expected_cpu,
             cached_share=_trusted_cached_share(aggregate),
+            hardware=aggregate.get("hw") or None,
         )
     if audit_source is not None:
         try:

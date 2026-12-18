@@ -31,7 +31,7 @@ The synthetic workload uses engine-selected configurations where available and l
 | Backend | Maturity | Launch | Engine contract |
 |---|---|---|---|
 | deepep-v2 | production in normal mode, candidate in low-latency | graph; normal prefill eager | vLLM `deepep_v2` and `deepep_low_latency` (MNNVL opt-in on GB pools); LL stops at T=256 |
-| deepep-v26 | candidate | graph; normal prefill eager | vLLM's `deepep_v2` call configuration on DeepEP V2.6's `EPBuffer` (upstream `009ee50`, NCCL 2.32.3); normal only. No H100 or B300: it has not been run on EFA |
+| deepep-v26 | candidate | graph; normal prefill eager | vLLM's `deepep_v2` calls on DeepEP V2.6's `EPBuffer`, which vLLM itself cannot load (`engine_contract = "vllm-v2-call-compatible"`; upstream `009ee50`, NCCL 2.32.3); normal only. No H100 or B300: it has not been run on EFA |
 | nccl-ep | production for LL rank-major BF16; library otherwise | graph decode; prefill eager | TensorRT-LLM `NcclEP` with NVIDIA/TensorRT-LLM#20631 |
 | uccl-ep | candidate | normal eager; LL graph at EP8, eager at EP16 | vLLM's DeepEP configuration on UCCL's drop-in `deep_ep` |
 | mori | production | graph decode; eager prefill | vLLM's MoRI IntraNode / InterNodeV1, LL EP16 only |
@@ -40,7 +40,7 @@ The synthetic workload uses engine-selected configurations where available and l
 **Reading results**
 
 - Rank on `pair_period` p50, the chained steady-state period. Each case is one run, so a small gap
-  is no result.
+  is no result, and a row flagged `chain_health.trials.multimodal` has no single level to rank.
 - Fresh-entry p90/p95/p99 are withheld once missed samples reach 10/5/1%. Do not rank multi-node
   decode on fresh-entry p99.
 - Graphed and eager rows carry different `kernel_generation` suffixes and never pool.
@@ -67,9 +67,11 @@ Only the benchmark's return code determines success.
 
 ### Ladder Clamps
 
-`workload.ladder_measured`, `ladder_dropped` and `ladder_cap` record what ran. DeepEP V2, UCCL-EP and
-MoRI allocate their low-latency receive at 256 tokens per rank (vLLM's batched-DP budget), so those
-ladders stop at 256. NCCL EP sizes its group to the ladder's top and runs every rung.
+`workload.ladder_measured`, `ladder_dropped` and `ladder_cap` record what ran. DeepEP V2 and UCCL-EP
+allocate their low-latency receive at 256 tokens per rank (vLLM's batched-DP budget for
+`deepep_low_latency`), so those ladders stop at 256. That budget does not cover `mori_low_latency`:
+MoRI runs every rung on a 512-token communicator (`-cap512`). NCCL EP sizes its group to the
+ladder's top and runs every rung.
 
 ### Unmeasured Cases
 
@@ -89,14 +91,27 @@ Combine is always BF16. Dispatch is a BF16 control plus, where FP8 dispatch is s
 FP8 dispatch (`BACKEND_PRECISIONS` in `sweep_matrix.py`). Every FP8 codec is per-128-block e4m3 with
 FP32 scales: 3584 value bytes plus 112 scale bytes per copy.
 
-- **MoRI** quantizes as vLLM's MoRI `prepare()` does (aiter `per_1x128`): e4m3fnuz on gfx942, e4m3fn
-  on gfx950. **UCCL-EP** uses e4m3fnuz on gfx942 and e4m3fn elsewhere.
-- **Blackwell low-latency** (DeepEP, UCCL-EP) rounds scales to powers of two and hands the receiver
-  packed UE8M0 exponents, as vLLM asks; rows carry `-ue8m0`.
-- **`normal`-mode codecs** keep unrounded FP32 scales where vLLM rounds them: timing-neutral, not
-  bit-identical.
-- **NCCL EP** uses its internal DS_FP8E3M4 recipe in low-latency only, as a library row (TensorRT-LLM
-  sends DeepSeek-FP8 activations in BF16).
+DeepEP V2 and UCCL-EP `low-latency` move 4096 columns, not 3584: vLLM rounds the layer up to the
+next width the stock kernels are compiled for and zero-pads the activations, so dispatch, the
+expert plane and combine all carry 512 padding columns (`library_config.transport_hidden`, `-w4096`
+in `kernel_generation`). `byte_provenance` stays the model's 3584 columns; `wire_byte_provenance`
+counts all 4096 (8192 B per BF16 copy; 4096 + 128 scale bytes per FP8 copy). The oracle checks the
+3584 real columns and requires the padding to arrive as zeros in both directions.
+
+- **`normal` DeepEP V2/V2.6, UCCL-EP and FlashInfer** time vLLM's own
+  `per_token_group_quant_fp8(x, 128)` (native operator, amax floor 1e-10, vLLM's dtype, maximum and
+  power-of-two rounding for the platform); rows carry `-fp8q-vllm`. A venv without the image's
+  packages (the AWS DeepEP fork) cannot load it and times the same arithmetic compiled, as
+  `-fp8q-vllm-torch`.
+- **MoRI**, both modes, times AITER's `get_hip_quant(QuantType.per_1x128)` as vLLM's MoRI
+  `prepare()` calls it: e4m3fnuz on gfx942, e4m3fn on gfx950; rows carry `-fp8q-aiter`.
+- **Low-latency DeepEP, UCCL-EP and NCCL EP** quantize in-kernel (amax floor 1e-4). Blackwell
+  DeepEP/UCCL-EP round scales to powers of two and hand the receiver packed UE8M0 exponents, vLLM's
+  choice for its default DeepGEMM experts (`VLLM_USE_DEEP_GEMM[_E8M0]=0` selects plain scales, as
+  in the engine); rows carry `-ue8m0`. NCCL EP's DS_FP8E3M4 recipe is a
+  library row (TensorRT-LLM sends DeepSeek-FP8 activations in BF16).
+- A missing engine operator fails the row; nothing falls back. `library_config` records
+  `fp8_quantizer`, its version, maximum, floor and scale rounding.
 
 The caller-side quantize is **inside the measured dispatch**, since a forward pass pays it. An FP8
 `normal` dispatch therefore covers quantize plus transport and its BF16 control transport alone;
@@ -114,10 +129,10 @@ EP low-latency ([nccl-ep.md](nccl-ep.md)). Preparation checks fetched commits ag
 pins in `runtime/common.sh`. Import probes check the installed API and location. The source commit
 in `implementation.library_version` comes from the build record or the launch environment.
 
-DeepEP V2 records `<wheel>@<commit>+ll-h3584-top16` because its legacy kernels add hidden 3584
-and raise the shared top-k limit to 16. UCCL-EP records `patch:ll-h3584` among its build flags.
-These markers apply to every row from the patched build. DeepEP V2.6 uses the unpatched
-`EPBuffer` and records `<wheel>@<commit>` without a suffix.
+DeepEP V2 records `<wheel>@<commit>+ll-top16` because its legacy low-latency kernels are built
+with the top-k limit raised from 11 to 16 (`runtime/patch_ll_shape.py`). The marker applies to
+every row from that build. UCCL-EP's kernels take top-16 and are unpatched, as is DeepEP V2.6's
+`EPBuffer` (`<wheel>@<commit>`, no suffix).
 
 Comparing V2.6 with V2 in normal mode measures the two library stacks. On pools that run both,
 V2.6 builds against NCCL 2.32.3 and disables dispatch handle copying. V2 uses the image's NCCL
@@ -133,21 +148,31 @@ upstream `main`. The adapter fails closed unless the loaded `deep_ep` exposes `E
 - **`normal`** runs vLLM's `deepep_v2` configuration (`library_config.engine_contract = "vllm"`):
   `do_cpu_sync=False`, `do_expand=False`, receive bounded at the next power of two of T,
   `prefer_overlap_with_compute=False` (64 SMs), `allow_multiple_reduction=False`. No dispatch waits
-  on the host. `combine` includes vLLM's finalize copy into the layer output
-  (`library_config.finalize_copy`).
+  on the host. `dispatch` includes vLLM's receive-side expert-ID globalization, its Triton kernel
+  vendored unchanged (`library_config.globalize_recv_ids`); the adapter fails closed without
+  triton. `combine` is vLLM's `finalize_async`: combine on DeepEP's stream, a device-side join,
+  then the copy into the layer output (`combine_async`, `finalize_copy`). No shared-expert work
+  sits between combine and the join, so the overlap vLLM gets there is not measured. Rows with
+  both carry `-gids-asynccombine`.
 - **Scale-up** requires an NCCL Device API LSA team covering the whole EP world, which also matches
   vLLM's hybrid autoselect. x86 EP16 is hybrid (GIN across two scale-up domains of eight), with 33
-  GIN QPs per peer to fit CX-7's QP budget; GB EP16 stays inside MNNVL on LSA. Where `ibstat` cannot
+  GIN QPs per peer on upstream DeepEP to fit CX-7's QP budget (AWS's fork sizes its own); GB EP16 stays inside MNNVL on LSA. Where `ibstat` cannot
   see the scale-out rate, the registry's `network.rdma_gbs` sets the SM model
   (`library_config.sm_model_rdma_gbs`).
-- **`low-latency`** is a `candidate` because the legacy `deep_ep.Buffer` IBGDA kernels require
-  the shape patch. It follows vLLM's `deepep_low_latency` with a per-expert padded receive,
-  gate weights applied in combine, and a send kernel plus receive hook.
+- **`low-latency`** is a `candidate` (`engine_contract = "vllm-patched-library"`): stock DeepEP
+  rejects top-16 in the legacy `deep_ep.Buffer` IBGDA kernels, so vLLM cannot run this shape
+  without the top-k patch. Everything else follows vLLM's `deepep_low_latency`: the 4096-wide
+  padded layer, a per-expert padded receive, gate weights applied in combine into a preallocated
+  output, a send kernel plus receive hook, and the 1 GiB NVLink buffer vLLM also reserves.
   Multi-node EP16 rides NVSHMEM IBGDA (needs gdrdrv); GB EP16 stays in MNNVL. B300 registers none
   (NVSHMEM aborts on EFA), and H100 registers EP8 only.
-- **b300** builds [AWS's EFA fork](https://github.com/amazon-contributing/DeepEP) against NCCL
-  2.32.3, since upstream assumes in-order scale-out writes that EFA lacks. Rows carry `-aws-efa-fork`
-  and record `deepep_source` and `hybrid_kernel`.
+- **b300** builds [AWS's EFA fork](https://github.com/amazon-contributing/DeepEP)
+  against NCCL 2.32.3, since upstream assumes in-order scale-out writes that EFA lacks. It runs on
+  the CPU proxy: EFA GDA (`NCCL_GIN_TYPE=5`, registry `deepep_efa_fork: "gda"`) fails on b300 until
+  the NVIDIA driver is loaded with `PeerMappingOverride=1`. h100-dgxc offers the
+  fork no GIN type and stays on upstream. Rows carry `-aws-efa-fork` and
+  record `deepep_source`, `hybrid_kernel` and `nccl_gin_type_requested`. The backend NCCL realized
+  is not exposed to Python (`nccl_gin_type_observed` is null), so check it in the NCCL log.
 - **h200-dgxc** opts into `rdma_relaxed_ordering`: ElasticBuffer's strict-ordered GIN window caps
   GPU-NIC writes near 10 GB/s in the KVM guests. The patch removes that cap, but upstream chose strict
   ordering on purpose (DeepEP #661/#674), and a passing oracle does not rule out the race. Rows carry
@@ -164,12 +189,17 @@ Built from source with `USE_DMABUF=1 PER_EXPERT_BATCHING=1` (`implementation.lib
   polls the host before launching, so it stays eager and passes the host gate
   ([Rank Alignment](#rank-alignment)). Its pair period therefore runs above its roundtrip at small T
   (by up to 95 µs BF16 and 230 µs FP8).
-- **`low-latency`** issues DeepEP V2's calls with vLLM's 256-token receive. MI300X and MI325X
+- **`low-latency`** issues DeepEP V2's calls with vLLM's 256-token receive on unpatched kernels
+  (4096-wide padded, as vLLM would run this model). MI300X and MI325X
   are excluded because HIP dispatch has at most 16 warps. Top-16 requires 16 sending warps
   plus one to count assignments.
-- **AMD builds** use pinned host memory for managed allocations, a plain launch instead of
-  `cudaLaunchKernelEx`, and UCCL's aggressive-atomic and inflight-byte settings; `library_config`
-  does not record these.
+- **AMD builds** use pinned host memory for the two managed handle arrays, a plain launch instead
+  of `cudaLaunchKernelEx`, and UCCL's aggressive-atomic setting. Scale-out rows run UCCL's
+  Pollara inflight budget (2 MiB, normal inflight 1) on Broadcom pools too; UCCL lists 1.5 MiB for
+  Thor-2. `library_config.rdma_inflight_bytes` records it, and a registry
+  `network.uccl_inflight_bytes` replaces it and labels the row `-inflight<bytes>`.
+- **Scale-out `low-latency`** runs eager: replay through the CPU proxy is unvalidated (its adaptive
+  sleeper is off, so that is not the obstacle).
 - **h200-dgxc EP16** uses a 1040-token RDMA receive ring (`network.uccl_rdma_recv_tokens`), because
   vLLM's config deadlocks BF16 prefill
   ([uccl-project/uccl#1110](https://github.com/uccl-project/uccl/issues/1110)). Rows carry
@@ -184,7 +214,8 @@ per PE, external input buffer. The adapter fails closed if the realized tuple
 (`library_config`) differs. These are the engine-integrated tuples, not MoRI's peak tables.
 
 EP16 requires the STATIC_HEAP symmetric heap (`VMM_HEAP` corrupts cross-node combine on ROCm 7.2,
-ROCm/mori#610). `low-latency` follows vLLM's `mori_low_latency`, which differs only across nodes
+ROCm/mori#610). The adapter requests a 6 GiB heap where vLLM leaves MoRI's 4 GiB default;
+`library_config` records the mode and size requested (MoRI exposes neither once created). `low-latency` follows vLLM's `mori_low_latency`, which differs only across nodes
 (`InterNodeV1LL`), so MoRI has no EP8 low-latency cell. `MORI_ENABLE_SDMA` stays unset; rows run
 with it carry `-sdma`.
 
@@ -194,7 +225,8 @@ NVIDIA's MoE dispatch/combine on the NCCL Device API (`nccl-extensions` wheel); 
 has the full contract. EP8 and EP16 run on all six NVIDIA SKUs.
 
 - **`normal`** selects `HIGH_THROUGHPUT` (`candidate`). Its timed dispatch includes
-  `ncclEpUpdateHandle`, sized by handle capacity rather than T; NVIDIA's `ep_bench` excludes it.
+  `ncclEpUpdateHandle`; NVIDIA's `ep_bench` excludes it. The update scans capacity-sized routing
+  maps (`-routed`).
 - **`low-latency`** runs TensorRT-LLM's `NcclEP`: rank-major receive, caller-side weighted
   pre-reduction, unweighted rank-sum combine, one group sized to the ladder's top. Dispatch writes a
   registered window directly within one LSA/MNNVL domain and stages across nodes.
@@ -205,7 +237,8 @@ TensorRT-LLM's one-sided MNNVL `MoeAlltoAll` from FlashInfer 0.7.1 (vLLM's pin):
 its peers' workspaces, so all ranks share one NVLink domain (EP8 on one node, EP8 and EP16 on
 GB200/GB300). `normal` only, on both ladders, through vLLM's `flashinfer_nvlink_one_sided`
 integration, so the staging copy into the workspace is timed inside `combine`. FP8 dispatch carries
-DeepSeek blockwise scales as a fourth payload.
+DeepSeek blockwise scales as a fourth payload. Like vLLM, the adapter empties torch's allocator
+cache before reserving the workspace.
 
 ## Workload Identity
 
@@ -237,8 +270,8 @@ The diagram ([source](img/ep-timing-methodologies.excalidraw)) shows the publish
    ranks by MAX (a layer finishes with its slowest rank). `combine` runs behind an untimed dispatch.
 2. **Stage**: eager FP8 rows only.
 3. **Chain floors** (`chain_floor_us`): events around each op, MIN across ranks.
-4. **Pair period** (`pair_period`) uses the [shifted cross-rank medians](#chained-pair-period)
-   of individual pair windows. The headline is their pooled nearest-rank p50.
+4. **Pair period** (`pair_period`): the headline p50 is the [median across chain trials](#chained-pair-period)
+   of the event-free span level; the tails come from the individual pair windows.
 
 Every row also carries `cross_rank_min_us` and `cross_rank_spread_us`. Read MAX and MIN as a bracket:
 two cells whose MAX gap is smaller than the larger spread are not separated. Isolated `dispatch` and
@@ -279,24 +312,36 @@ restart together, up to three times (`chain_health.host_retried_siblings`, `host
 ### Chained Pair Period
 
 A decode loop pays the pipeline's steady-state **period** per MoE layer. `benchmark_chain` issues
-dispatch→combine pairs back to back with no host sync, drops the first 16 as fill, and pools 4
-trials.
+dispatch→combine pairs back to back with no host sync and drops the first 16 as fill. Decode
+runs 16 trials per point and prefill 4 (`configs/sweep.json`).
 
 ![Three sibling chains](img/chained-pairs.svg)
 
 Each trial runs three sibling chains of 128 pairs. The harness computes
-`components.pair_period` (`chained-span-median`) from two of them.
+`components.pair_period` (`chained-span-trial-median`) from two of them.
 
 1. The **period chain** times each pair individually. For each kept pair, take the median of
    its durations across ranks.
 2. The **span chain** times all 112 kept pairs between two events. Divide each rank's span by
    112 and take the median across ranks. Both cross-rank medians average the middle two values
    for an even rank count.
-3. Within each trial, subtract the span median from the nearest-rank p50 of the 112 pair
-   medians. Subtract this difference (`chain_health.window_overhead_us`) from every pair median
-   in that trial.
-4. Pool the 448 shifted samples across trials. The headline p50 is the 224th smallest sample.
-   The same nearest-rank rule gives p90, p95 and p99 unless a trial remained host-stalled.
+3. The headline p50 is the median of the trials' span medians (the mean of the middle two).
+   All ranks agree within a trial, but a chain can settle on a different level each time it
+   runs (UCCL-EP normal at T=1 on B200: 301 to 495 µs over 12 trials), so the trials are the
+   independent samples, not the pairs.
+4. The tails (nearest-rank p90, p95, p99) pool the pair medians, each trial's shifted so their
+   p50 sits on that trial's own span. A trial gives tails only if its two chains ran at the
+   same level: its window p50 minus span must sit within 5% of its span (at least 2 µs) of the
+   row's median difference, which is the event overhead. Other trials are counted and left out.
+   Tails are null unless more than half the trials qualify and the pooled tails reach the p50,
+   and when a trial remained host-stalled. They include the trial-to-trial level changes.
+
+`chain_health.trials` publishes the raw values per trial (`span_us`, `window_p50_us`,
+`window_minus_span_us`, `tail_excluded`), the min, median and max level, and `multimodal`,
+set when (max − min) / median exceeds 10%. A multimodal row's p50 is the median of those levels
+and may sit between them. `window_overhead_us` holds the percentiles of the per-trial differences, level changes
+included. `sample_count` stays the number of pair windows measured. Rows measured before this
+rule carry `chained-span-median`: 4 trials, every trial shifted and pooled.
 
 An engine's decode graph has no event between layers. At T=1, the pair windows read above the
 span by 4 to 14 µs on NVIDIA EP8 and about 6 µs on AMD, depending on the pool and library.
@@ -330,7 +375,8 @@ or report the best of a config sweep. Expect this suite's headline to read above
 
 Rows carry bytes and latency; `bandwidth.py` and the dashboard derive a per-GPU rate,
 `wire_payload_bytes / measured_latency_seconds / ep` (a row's bytes are the whole world's),
-excluding metadata, padding and buffer capacity.
+excluding metadata, unused receive slots and buffer capacity. The zero columns vLLM pads a
+low-latency layer with are payload the kernels move, so they count on the wire.
 `byte_provenance` (one copy per unique token and destination rank) is the comparable basis;
 `wire_byte_provenance` is what the kernels move (per token and expert for low-latency kernels that
 weight in combine), and `logical_copies` says which applies. Bandwidth is never labelled physical.
@@ -388,8 +434,12 @@ Every element must satisfy `abs(actual - expected) / max(abs(expected), 0.02) < 
 For a selected expert with gate `g` and normalized gates, the marker denominator before rounding
 is `max(g, 0.02)` for sparse markers and `max(abs(g - 1/32), 0.02)` for dense markers.
 A small swap can leave both transforms within tolerance. Under
-FP8 the payload check compares the reconstructed BF16 values exactly. A block-scale change
-that leaves those values unchanged is invisible.
+FP8 the payload check compares the reconstructed BF16 values exactly against an eager PyTorch
+model of the quantizer, never the timed callable. Each rung also compares the timed operator with
+that model on raw FP8 bytes and FP32 scale bits, and fails on any difference; blocks the lattice
+cannot produce (zero, near either amax floor) are compared once and recorded as
+`fp8_quantizer_edge_probe`. An in-kernel quantizer has only the BF16 check, where a block-scale
+change that leaves those values unchanged is invisible.
 
 ## Result Document
 
@@ -404,7 +454,9 @@ each re-run. Unsupported or never-run cells produce none.
   `combine_reduction`, `library_version` and `library_config` (SM and QP counts, buffer sizing,
   zero-copy, `engine_contract`).
 - `topology`: device, placement, nodes, scale-up domain, world size and transports.
-- `runtime`: vendor, torch, CUDA or HIP, NCCL/RCCL and `gpu_clocks`, each rank's SM clock after every
+- `runtime`: vendor, torch, CUDA or HIP, NCCL/RCCL (`collective_libraries` lists every mapped copy
+  with its version), `cpu` (per rank: torch intra-op and inter-op threads, `OMP_NUM_THREADS`, CPU
+  affinity mask size) and `gpu_clocks`, each rank's SM clock after every
   burst, with `sm_clock_ratio_min` and `slow_gpu` (ratio below 0.95 or 5% of passes throttled).
 - `provenance`: image tag, source SHA and `source_dirty` (dirty results are never published).
 - `outcome`: `status` (`success` or `invalid`) and `reasons`.
@@ -417,20 +469,24 @@ each re-run. Unsupported or never-run cells produce none.
 
 | Backend | Families |
 |---|---|
-| deepep-v2 | `v2-elastic-buffer-vllm-nosync` (+`-relaxed-ordering`, `-aws-efa-fork`); `legacy-buffer-ll-hook` (+`-ue8m0`) |
-| deepep-v26 | `v26-ep-buffer-vllm-nosync` |
-| uccl-ep | `uccl-legacy-buffer-vllm-ht`; `uccl-legacy-buffer-ll-hook` (+`-ue8m0`) |
-| mori | `intranode-vllm`, `inter-node-v1-vllm`, `inter-node-v1ll-vllm` (+`-sdma`) |
+| deepep-v2 | `v2-elastic-buffer-vllm-nosync-gids-asynccombine` (+`-relaxed-ordering`, `-aws-efa-fork`, `-sms<n>` where the registry rate sets the SM count); `legacy-buffer-ll-w4096-hook` (+`-ue8m0`) |
+| deepep-v26 | `v26-ep-buffer-vllm-nosync-gids-asynccombine` |
+| uccl-ep | `uccl-legacy-buffer-vllm-ht-async-gids` (+`-rdmarecv<tokens>`, `-inflight<bytes>`); `uccl-legacy-buffer-ll-w4096-hook` (+`-ue8m0`, `-inflight<bytes>`) |
+| mori | `intranode-vllm`, `inter-node-v1-vllm`, `inter-node-v1ll-vllm-cap512` (+`-sdma`) |
 | nccl-ep | `nccl-ep-v02-ht-routed-zc-static`, `nccl-ep-v02-ll-rm`, `nccl-ep-v02-ll-em`, with suffixes in [nccl-ep.md](nccl-ep.md) |
 | flashinfer-ep | `flashinfer-mnnvl-one-sided-staged-<wheel version>` |
 
-Every family also ends in `-cudagraph-spin-ar` or `-eager-spin-ar`.
+An FP8 row whose dispatch times a caller-side quantizer then adds `-fp8q-vllm`, `-fp8q-vllm-torch`
+or `-fp8q-aiter` ([Precision](#precision)); in-kernel quantizers add nothing. Every family also ends
+in `-cudagraph-spin-ar` or `-eager-spin-ar`.
 
 ## Execution Isolation
 
 Every non-MNNVL scale-out case needs the registry's `rdma_devices` for its fabric (HCAs are never
 guessed) and `socket_ifname` for the socket interface; both must be up and ACTIVE on every node before
-backend initialization. Each shard clears inherited NCCL, NVSHMEM, MoRI and UCCL selectors first.
+backend initialization. Each shard, and each rank inside its container on every placement, clears
+inherited NCCL, NVSHMEM, MoRI and UCCL selectors and overrides first. Ranks run vLLM's serving
+thread policy: `OMP_NUM_THREADS=1` and one torch intra-op thread. Ranks are not bound to CPUs.
 
 - **IB and RoCE pools** force `NCCL_NET=IB` on NVIDIA. AMD pools unset `NCCL_NET` so RCCL selects
   its own network plugin. Both use exact-match device lists, apply `ib_gid_index` only to
@@ -440,14 +496,31 @@ backend initialization. Each shard clears inherited NCCL, NVSHMEM, MoRI and UCCL
   from the registry's `network` block.
 - **EFA pools** (b300, h100-dgxc) bind the host's EFA and aws-ofi-nccl user space into the container,
   select the plugin (`NCCL_NET_PLUGIN=ofi`, `FI_PROVIDER=efa`) and run NCCL GIN on its CPU proxy
-  (`NCCL_GIN_TYPE=2`, GDRCopy 2.5+). Shards build aws-ofi-nccl 1.21.1 where the host plugin is older
-  or cannot load in the image.
+  (`NCCL_GIN_TYPE=2`, GDRCopy 2.5+). Shards build aws-ofi-nccl 1.23.1 where the host plugin is older
+  or cannot load in the image. Only DeepEP V2 on the AWS fork can request the GPU-initiated backend
+  (`NCCL_GIN_TYPE=5`, EFA GDA), and no pool does; nccl-ep and UCCL-EP need strong signals.
+  Preparation cannot establish GDA; see [EFA GDA log signatures](#efa-gda-log-signatures).
 - **Single-slurm pools** (H100, H200, B200, B300) reject an allocation with a GPU in thermal slowdown
   or above 90 °C and retry, up to three allocations.
 
 The repository is staged into a mode-0700 child of the operator's `stage_dir`, visible to the login
 and allocated nodes, and removed after teardown. Pinned sources are fetched on the submit host,
 because compute nodes may have no network.
+
+### EFA GDA log signatures
+
+Run with `NCCL_DEBUG=INFO NCCL_DEBUG_SUBSYS=INIT,NET,ENV` and `EP_BUFFER_DEBUG=1`, and read every
+rank's log:
+
+| Signature | Meaning |
+|---|---|
+| `devCommCreate: GIN backend type 5` | GDA is in use (the only positive evidence) |
+| `Skipping plugin ... NCCL_GIN_TYPE=5 requested`, then `Failed to initialize any GIN plugin` | The plugin has no usable GDA backend |
+| `No GIN-capable devices found`, `NCCL GIN is unavailable` | Provider, device or rail initialization failed |
+| `GIN strong signals are required`, `GIN VA signals are required` | The kernels or the library need what GDA lacks |
+| `DeepEP hybrid dispatch (forwarding) timeout` | Scale-out tokens did not arrive (the earlier h100-dgxc failure) |
+
+EP8 never exercises GIN, so only EP16 validates the transport.
 
 ## Image Pinning And Build Isolation
 
@@ -456,8 +529,8 @@ Each image tag is imported once per cluster into a squash, refreshed when the re
 built at their pins into a mode-0700 cache mounted as `/cx-cache`, keyed by CPU and GPU architecture,
 image and pin. DeepEP V2 builds against the image's torch and NCCL, as vLLM does. The b300 EFA fork
 carries NCCL 2.32.3 and torch 2.11.0. DeepEP V2.6 uses the image's torch and requires the exact
-NCCL 2.32.3 wheel in its own venv. `runtime.framework` and `runtime.collective_library` record the
-pair. A cache that fails its runtime probes is rejected, never reset.
+NCCL 2.32.3 wheel in its own venv; NCCL EP's wheel site leaves the core unpinned. `runtime.framework` and
+`runtime.collective_library` record the pair. A cache that fails its runtime probes is rejected, never reset.
 
 ## Result Delivery
 

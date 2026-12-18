@@ -224,10 +224,13 @@ def resolve_matrix(
         raise SystemExit(f"unknown --only-sku {only_sku!r}; have {sorted(PLATFORMS)}")
 
     timing = SWEEP["timing"]
-    timing_profile = {key: int(timing[key]) for key in (
-        "iters_per_trial", "trials_per_point", "warmup_iters_per_trial",
-        "chain_iters_per_trial", "chain_trials_per_point", "chain_drop",
-    )}
+
+    def timing_profile(phase: str) -> dict[str, int]:
+        """A phase's flat timing knobs: a knob may be one value or a value per phase."""
+        return {key: int(timing[key][phase] if isinstance(timing[key], dict) else timing[key])
+                for key in ("iters_per_trial", "trials_per_point", "warmup_iters_per_trial",
+                            "chain_iters_per_trial", "chain_trials_per_point", "chain_drop")}
+
     workload = SWEEP["workload"]
     targets = _selected_backends(backend)
     # Fail closed on a backend with no declared precisions: defaulting to BF16 would drop its
@@ -297,7 +300,7 @@ def resolve_matrix(
                                 "seed": workload["seed"],
                                 "ladder": " ".join(map(str, ladder)),
                                 "mode": mode,
-                                "timing": timing_profile,
+                                "timing": timing_profile(phase),
                                 **{field: topology[field] for field in TOPOLOGY_FIELDS},
                             }
                             case["case_id"] = ep_harness.case_id(sku, case)

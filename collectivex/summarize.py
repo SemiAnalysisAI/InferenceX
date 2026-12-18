@@ -151,6 +151,17 @@ def render(documents: list[dict]) -> str:
             "slowest/fastest rank clock in brackets): "
             + ", ".join(f"`{case}` ({'n/a' if ratio is None else f'{ratio:.2f}'})" for case, ratio in slow)
         )
+    multimodal = [
+        document["identity"]["case_id"] for document in documents
+        if any(((row.get("chain_health") or {}).get("trials") or {}).get("multimodal")
+               for row in (document.get("measurement") or {}).get("rows") or [])
+    ]
+    if multimodal:
+        lines.append(
+            f"\n> **{len(multimodal)} case(s) have a pair period whose chain trials settled on "
+            "different levels** (`chain_health.trials.multimodal`; the p50 is the median of those "
+            "levels and may sit between them): " + ", ".join(f"`{case}`" for case in multimodal)
+        )
     if not documents:
         lines.append("\n> No valid native outcome documents found.")
     # The starred columns can hold two different quantities, so the table always says which — and

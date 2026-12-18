@@ -35,7 +35,7 @@ runs the decode and prefill ladders; `low-latency` runs decode, plus prefill for
 
 | Backend | Engine selector (`maturity`) | `normal` | `low-latency` |
 |---|---|---|---|
-| `deepep-v2` | vLLM `--all2all-backend deepep_v2`, SGLang `--moe-a2a-backend deepep` (`production` in normal mode; `candidate` in low-latency, whose kernels take this shape only with our build patch) | EP8, EP16: H100, H200, B200, B300, GB200, GB300 | EP8: H100. EP8, EP16: H200, B200, GB200, GB300 |
+| `deepep-v2` | vLLM `--all2all-backend deepep_v2`, SGLang `--moe-a2a-backend deepep` (`production` in normal mode; `candidate` in low-latency, whose kernels take top-16 only with our build patch) | EP8, EP16: H100, H200, B200, B300, GB200, GB300 | EP8: H100. EP8, EP16: H200, B200, GB200, GB300 |
 | `deepep-v26` | none yet; no engine image builds DeepEP V2.6 (`candidate`) | EP8, EP16: H200, B200, GB200, GB300 | none; V2.5 removed the legacy low-latency kernels |
 | `mori` | vLLM `--all2all-backend mori_*`, SGLang `--moe-a2a-backend mori` (`production`) | EP8, EP16: MI300X, MI325X, MI355X | EP16: MI300X, MI325X, MI355X |
 | `uccl-ep` | none; engines load it as a drop-in `deep_ep` under vLLM's DeepEP backends (`candidate`) | EP8: H100, H200, B200, MI300X, MI325X, MI355X. EP16: H100, H200, B200, MI300X, MI325X | EP8: B200. EP8, EP16: H100, H200 |
@@ -43,7 +43,9 @@ runs the decode and prefill ladders; `low-latency` runs decode, plus prefill for
 | `flashinfer-ep` | vLLM `--all2all-backend flashinfer_nvlink_one_sided` (`production`) | EP8: H100, H200, B200, B300. EP8, EP16: GB200, GB300 | none |
 
 Every backend runs a BF16 dispatch control and an FP8 dispatch; nccl-ep's FP8 is its internal
-DS_FP8E3M4 recipe, low-latency prefill and decode. Combine is always BF16. Coverage is one routing,
+DS_FP8E3M4 recipe, low-latency prefill and decode. Caller-quantized FP8 rows time the engine's own
+quantizer (vLLM's `per_token_group_quant_fp8`, AITER's `per_1x128` for MoRI) and fail rather than
+substitute another ([Precision](docs/methodology.md#precision)). Combine is always BF16. Coverage is one routing,
 `speedbench-coding` ([how it was captured](bench/traces/README.md)).
 
 See [UCCL-EP limitations](docs/methodology.md#uccl-ep) and [unmeasured cases](docs/methodology.md#unmeasured-cases).
@@ -106,6 +108,7 @@ result:
 | `CX_FP8_CONSUME=dequant` | `native` | stages every FP8 pair inside the chain, a verification hatch |
 | `COLLX_NCCL_LL_LAYOUT=expert-major` | `rank-major` | runs nccl-ep low-latency on its expert-major layout |
 | `COLLX_NCCL_LL_ZERO_COPY=0` | `1` | stages nccl-ep low-latency dispatch, TensorRT-LLM's graphed path before #20631 (drops `-zc`; a library row) |
+| `COLLX_NCCL_HT_FUSED=1` | `0` | asks nccl-ep normal mode for fused metadata exchange inside one domain (`-fmeta`, not `-routed`); the pinned wheel rejects it |
 | `COLLX_ALIGN_SPIN_US` | `2000` | the per-sample rank-alignment spin |
 
 `COLLX_TIME` (allocation minutes: 300 per EP shard and 45 per swap-blocks shard unless set),
@@ -185,7 +188,7 @@ needs its own `squash_dir` or `storage_roots` as well: each shard creates its ba
 Every non-MNNVL EP16 placement requires `rdma_devices`, the operator-approved scale-out devices.
 The other network fields are `socket_ifname`, `ib_gid_index`, `rdma_service_level`,
 `rdma_traffic_class`, `rail_isolated`, `rdma_fabric`, `rdma_relaxed_ordering`, `rdma_gbs`,
-`uccl_rdma_recv_tokens`, `host_verbs_provider`, `deepep_efa_fork` and `single_node_rdma_devices`. Without `socket_ifname` each node's default-route interface carries the
+`uccl_rdma_recv_tokens`, `uccl_inflight_bytes`, `host_verbs_provider`, `deepep_efa_fork` and `single_node_rdma_devices`. Without `socket_ifname` each node's default-route interface carries the
 cross-node sockets (h100-dgxc, h200-dgxc, b300). HCAs are never guessed, and every scale-out node must
 show its socket interface up and an active port on each listed device before backend setup; the
 methodology's [Execution Isolation](docs/methodology.md#execution-isolation) says what each field
