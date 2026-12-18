@@ -185,7 +185,7 @@ base:
         kv-cache-dtype: fp8_e4m3
         page-size: 64
         context-length: 1040384
-        mem-fraction-static: 0.90
+        mem-fraction-static: 0.88
         max-running-requests: 96
         cuda-graph-max-bs-decode: 96
         stream-interval: 20
