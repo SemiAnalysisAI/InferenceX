@@ -190,8 +190,8 @@ def test_same_engine_defaults_agree_but_cross_engine_defaults_are_unverified() -
 
 def test_verifier_mismatch_is_reported() -> None:
     spec = {"method": "dspark", "num_speculative_tokens": 4, "draft_sample_method": "probabilistic"}
-    findings = audit("dsv41flash", _role(**{"speculative-config": spec}), "vllm")
-    assert findings["curve"] == "deepseek-v4.1-flash__dspark__native__probabilistic-block"
+    findings = audit("minimaxm31flash", _role(**{"speculative-config": spec}), "vllm")
+    assert findings["curve"] == "minimax-m3.1-flash__dspark__native__probabilistic-block"
     assert ["mismatch", "verify", "standard (documented)", "block (explicit)"] in findings["findings"]
 
 
@@ -583,3 +583,127 @@ def test_precision_and_kv_cache_dtypes_are_read_per_engine() -> None:
 def test_snapshot_arguments_keep_the_tilert_model_profile() -> None:
     role = _role(model="dsv41", **{"with-mtp": True, "num-mtp": 5, "model-weights-dir": "/w"})
     assert spec_arguments(role) == {"model": "dsv41", "with-mtp": True, "num-mtp": 5}
+
+
+def test_sglang_dflash2_selector_and_draft_window_truncation_are_audited() -> None:
+    dflash2 = _role(
+        **{
+            "speculative-algorithm": "DFLASH",
+            "speculative-draft-model-path": "RadixArk/Muse-Spark-Open-DFlash2",
+            "speculative-num-draft-tokens": 8,
+            "kv-cache-dtype": "fp8_e4m3",
+            "speculative-draft-window-size": 2048,
+        }
+    )
+    run = run_collection("musespark", dflash2, "sglang")
+    assert run.draft_sample == Fact("probabilistic", "documented")
+    assert run.draft_window_size == Fact(2048, "explicit")
+    findings = audit("musespark", dflash2, "sglang")["findings"]
+    assert findings == [["mismatch", "draft_window_size", "2048 (explicit)", "full (documented)"]]
+
+    with_sink = _role(
+        **{
+            "speculative-algorithm": "DFLASH",
+            "speculative-draft-model-path": "RadixArk/Plain-DFlash",
+            "speculative-num-draft-tokens": 8,
+            "speculative-draft-window-size": 1024,
+            "speculative-draft-sink-size": 4,
+        }
+    )
+    plain = run_collection("musespark", with_sink, "sglang")
+    assert plain.draft_sample == Fact(None, "default")
+    assert plain.draft_window_size == Fact("1024+sink4", "explicit")
+
+
+def test_standard_and_greedy_committed_curves_match_matching_runs() -> None:
+    ergo_std = audit(
+        "ergo",
+        _role(
+            **{
+                "speculative-algorithm": "DSPARK",
+                "speculative-draft-model-path": "Amazon-FMR/Ergo-dspark",
+                "speculative-dspark-block-size": 7,
+                "kv-cache-dtype": "fp8_e4m3",
+            }
+        ),
+        "sglang",
+    )
+    assert ergo_std["curve"] == "ergo-mxfp8__dspark__ergo-dspark__probabilistic-default"
+    assert not [f for f in ergo_std["findings"] if f[1] == "verify"]
+
+    k31_std = audit(
+        "kimik3.1",
+        _role(
+            **{
+                "speculative-algorithm": "DFLASH",
+                "speculative-draft-model-path": "RadixArk/Kimi-K3.1-Dflash2-Preview-v2",
+                "speculative-num-draft-tokens": 8,
+                "speculative-draft-kv-cache-dtype": "fp8_e4m3",
+                "kv-cache-dtype": "fp8_e4m3",
+            }
+        ),
+        "sglang",
+    )
+    assert k31_std["curve"] == "kimi-k3.1-pro__dflash__kimi-k3.1-dflash2-preview-v2__default-default"
+    assert not [f for f in k31_std["findings"] if f[1] in ("draft_sample", "verify")]
+
+    minimax_greedy = audit(
+        "minimaxm31flash",
+        _role(
+            method="dspark",
+            **{
+                "num-speculative-tokens": 7,
+                "served-model-name": "amd/MiniMax-M3.1-Flash-Quark-MXFP4",
+            },
+        ),
+        "atom",
+    )
+    assert minimax_greedy["curve"] == "minimax-m3.1-flash__dspark__native__greedy-default"
+    assert not [f for f in minimax_greedy["findings"] if f[1] in ("draft_sample", "verify")]
+
+    musespark_block = audit(
+        "musespark",
+        _role(
+            **{
+                "speculative-algorithm": "DFLASH",
+                "speculative-draft-model-path": "RadixArk/Muse-Spark-Open-DFlash2",
+                "speculative-num-draft-tokens": 8,
+                "speculative-use-block-verification": True,
+                "kv-cache-dtype": "fp8_e4m3",
+            }
+        ),
+        "sglang",
+    )
+    assert (
+        musespark_block["curve"]
+        == "muse-spark-open-816b-a42b-nvfp4__dflash__muse-spark-open-dflash2__default-block"
+    )
+    assert not [f for f in musespark_block["findings"] if f[1] in ("draft_sample", "verify")]
+
+    dsv41_greedy = audit(
+        "dsv41flash",
+        _role(
+            method="dspark",
+            **{
+                "num-speculative-tokens": 5,
+                "served-model-name": "deepseek-ai/DeepSeek-V4.1-Flash",
+            },
+        ),
+        "atom",
+    )
+    assert dsv41_greedy["curve"] == "deepseek-v4.1-flash__dspark__native__greedy-default"
+    assert not [f for f in dsv41_greedy["findings"] if f[1] in ("draft_sample", "verify")]
+
+    dsv41_prob_std = audit(
+        "dsv41flash",
+        _role(
+            **{
+                "speculative-algorithm": "DSPARK",
+                "speculative-dspark-block-size": 5,
+                "kv-cache-dtype": "fp8_e4m3",
+            }
+        ),
+        "sglang",
+    )
+    assert dsv41_prob_std["curve"] == "deepseek-v4.1-flash__dspark__native__probabilistic-default"
+    assert not [f for f in dsv41_prob_std["findings"] if f[1] in ("draft_sample", "verify")]

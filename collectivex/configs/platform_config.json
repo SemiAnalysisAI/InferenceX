@@ -22,6 +22,7 @@
       "network": {
         "rdma_fabric": "efa",
         "rdma_gbs": 50,
+        "deepep_efa_fork": 1,
         "rdma_devices": "rdmap79s0,rdmap80s0,rdmap81s0,rdmap82s0,rdmap96s0,rdmap97s0,rdmap98s0,rdmap99s0,rdmap113s0,rdmap114s0,rdmap115s0,rdmap116s0,rdmap130s0,rdmap131s0,rdmap132s0,rdmap133s0,rdmap147s0,rdmap148s0,rdmap149s0,rdmap150s0,rdmap164s0,rdmap165s0,rdmap166s0,rdmap167s0,rdmap181s0,rdmap182s0,rdmap183s0,rdmap184s0,rdmap198s0,rdmap199s0,rdmap200s0,rdmap201s0"
       }
     },
@@ -94,7 +95,6 @@
       "network": {
         "rdma_fabric": "efa",
         "rdma_gbs": 100,
-        "deepep_efa_fork": 1,
         "rdma_devices": "rdmap86s0,rdmap87s0,rdmap101s0,rdmap102s0,rdmap116s0,rdmap117s0,rdmap131s0,rdmap132s0,rdmap146s0,rdmap147s0,rdmap161s0,rdmap162s0,rdmap176s0,rdmap177s0,rdmap191s0,rdmap192s0"
       }
     },

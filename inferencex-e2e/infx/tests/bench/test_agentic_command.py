@@ -229,7 +229,7 @@ WINDOW = {
 MISSING = {"IS_MULTINODE": "true", "ENABLE_AGENTX_POWER": "1", "REQUIRE_POWER": "1"}
 MARK = "adapter --result-dir {results}/conc_8 --concurrency 8 --write-multinode-window"
 OFFSET = "agentic_power_timezone_offset.txt"
-REPLAYED = {"benchmark.log", "benchmark_command.txt"}
+REPLAYED = {"benchmark.log", "benchmark_command.txt", "client_packages.txt"}
 
 
 def test_single_node_native_power_records_windows_without_local_sampler(tmp_path):
