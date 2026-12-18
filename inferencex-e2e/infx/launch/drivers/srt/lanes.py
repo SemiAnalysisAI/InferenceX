@@ -76,6 +76,7 @@ SRT_LANES: dict[tuple[str, LaunchPath], SrtLane] = {
             Match(any_of("dsv41flash"), frameworks=any_of("dynamo-vllm", "tokenspeed")),
         ),
     ),
+    ("gb200-nv-new", LaunchPath.SRT_MULTI): SrtLane(),
     ("gb300-nv", LaunchPath.SRT_MULTI): SrtLane(
         real_verification=Match(frameworks=any_of("dynamo-trt"), agentic=True),
         write_eval_meta=True,
