@@ -608,3 +608,243 @@ def test_disaggregated_output_throughput_compares_per_decode_gpu(
 
     assert math.isclose(schemas.values(row).output_tps_gpu, published)
     regressions.check_regressions(FINAL_RUN, evidence, agentx_baseline(output=published))
+
+
+def raw_agentx_row(conc, errors=0, osl=(800, 800), **signals):
+    """An AgentX row as the raw producer emits it: tokens, cache and request signals only.
+
+    By default 1600 output tokens over 2 s on 8 GPUs, which the local guard reads as
+    100 tok/s/GPU.
+    """
+    row = agentx_row(conc, 1.0, errors=errors)
+    row["num_gpus"] = 8
+    row["metrics"] = {
+        "request_metrics": {
+            "tokens": {"input": {"mean": 900.0}, "output_actual": {"total": sum(osl)}},
+            "cache": {"hit_rate": {"mean": 0.5}},
+        }
+    }
+    row["request_signals"] = {
+        "version": 1,
+        "duration_ns": 2_000_000_000,
+        "end_ns": [0, 10],
+        "ttft_ms": [10.0, 12.0],
+        "itl_ms": [4.0],
+        "full_response_itl_ms": [2.0, 4.0],
+        "e2el_ms": [20.0, 30.0],
+        "osl": list(osl),
+        **signals,
+    }
+    return row  # fmt: skip
+
+
+def test_raw_agentx_rows_show_unavailable_values_and_keep_the_accounting_gate():
+    rows = [raw_agentx_row(4), raw_agentx_row(8)]
+    evidence = (AGENTX_MATRIX, rows, [agentx_eval_row(8, 0.95)])
+
+    values = schemas.values(rows[0])
+
+    assert schemas.raw_throughput(rows[0])
+    assert values.total_tps_gpu is values.output_tps_gpu is None
+    assert values.ttft_ms is values.tpot_ms is None
+    assert values.dashboard == schemas.Dashboard()
+    assert values.request_errors == 0
+    regressions.check_regressions(FINAL_RUN, evidence, agentx_baseline())
+
+    failing = (AGENTX_MATRIX, [raw_agentx_row(4, errors=100), raw_agentx_row(8)], evidence[2])
+    with pytest.raises(github.VerificationError, match=r"request errors exceed 5%"):
+        regressions.check_regressions(FINAL_RUN, failing, agentx_baseline())
+
+
+def test_the_local_guard_rebuilds_raw_agentx_values_from_request_signals():
+    partial = raw_agentx_row(4)
+    partial["metrics"]["request_metrics"]["tokens"]["output_actual"]["total"] = 3200
+    assert regressions.local_guard(partial)[0] == 200.0
+    output, axes = regressions.local_guard(
+        {**raw_agentx_row(4), "disagg": True, "num_decode_gpu": 4}
+    )
+
+    assert math.isclose(output, 200.0)
+    assert math.isclose(axes.intvty, 1000.0 / 3.8)
+    assert math.isclose(axes.e2el_ms, 29.0)
+    assert math.isclose(axes.ttft_ms, 11.8)
+    assert math.isclose(axes.e2e_norm_intvty, 1.0 / (0.03 / 800 - 0.001 / 800))
+
+
+@pytest.mark.parametrize(("row", "match"), [
+    pytest.param(raw_agentx_row(4, osl=(400, 400)), "output tok/s/GPU fell more than 30%",
+                 id="slower"),
+    pytest.param(raw_agentx_row(4, duration_ns=None), r"output throughput cannot be compared",
+                 id="no-duration"),
+    pytest.param({**raw_agentx_row(4), "num_gpus": 0}, r"output throughput cannot be compared",
+                 id="no-gpus"),
+    pytest.param(raw_agentx_row(4, osl=(800,)), r"output throughput cannot be compared",
+                 id="misaligned-osl"),
+    pytest.param({**raw_agentx_row(4), "request_signals": None},
+                 r"output throughput cannot be compared", id="no-signals"),
+])  # fmt: skip
+def test_raw_agentx_throughput_fails_closed(row, match):
+    evidence = (AGENTX_MATRIX, [row, raw_agentx_row(8)], [agentx_eval_row(8, 0.95)])
+
+    with pytest.raises(github.VerificationError, match=match):
+        regressions.check_regressions(FINAL_RUN, evidence, agentx_baseline())
+
+
+@pytest.mark.parametrize(("e2el", "ttft", "match"), [
+    pytest.param(29.0, [10.0, 12.0], None, id="unchanged"),
+    pytest.param(25.0, [10.0, 12.0], "dashboard E2E latency rose more than 10%", id="slower"),
+    pytest.param(29.0, [], r"dashboard TTFT cannot be compared \(local guard unavailable\)",
+                 id="unguarded"),
+])  # fmt: skip
+def test_raw_agentx_dashboard_axes_compare_through_the_local_guard(e2el, ttft, match):
+    rows = [raw_agentx_row(4, ttft_ms=ttft), raw_agentx_row(8, ttft_ms=ttft)]
+    evidence = (AGENTX_MATRIX, rows, [agentx_eval_row(8, 0.95)])
+    baseline = agentx_baseline(dashboard=schemas.Dashboard(e2el_ms=e2el, ttft_ms=11.8))
+
+    if match is None:
+        regressions.check_regressions(FINAL_RUN, evidence, baseline)
+    else:
+        with pytest.raises(github.VerificationError, match=match):
+            regressions.check_regressions(FINAL_RUN, evidence, baseline)
+
+
+def test_the_local_guard_rebuilds_raw_fixed_values_from_physical_gpus():
+    row = {
+        "fixed_throughput_version": 1, "throughput_gpu_count": 8, "num_decode_gpu": 0,
+        "total_token_throughput": 800.0, "output_throughput": 400.0,
+        "fixed_latency_ms": {"median_tpot_ms": 20.0, "median_e2el_ms": 8000.0,
+                             "median_ttft_ms": 200.0},
+    }  # fmt: skip
+
+    output, axes = regressions.local_guard(row)
+
+    assert schemas.raw_throughput(row)
+    assert schemas.values(row).output_tps_gpu is None
+    assert output == 50.0
+    assert axes == schemas.Dashboard(intvty=50.0, e2el_ms=8000.0, ttft_ms=200.0)
+    assert regressions.local_guard({**row, "num_decode_gpu": 4})[0] == 100.0
+    assert regressions.local_guard({**row, "throughput_gpu_count": None})[0] is None
+
+
+def test_a_legacy_agentx_row_without_throughput_still_blocks_as_uncomparable():
+    row = agentx_row(4, 1.0)
+    del row["metrics"]["request_metrics"]["throughput"]["per_gpu"]["output_tput_tps"]
+    evidence = (AGENTX_MATRIX, [row, agentx_row(8, 100.0)], [agentx_eval_row(8, 0.95)])
+
+    assert not schemas.raw_throughput(row)
+    with pytest.raises(github.VerificationError, match="cannot be compared"):
+        regressions.check_regressions(FINAL_RUN, evidence, agentx_baseline())
+
+
+def fixed_job(directory, name, conc, attempt=None, image="fixture:latest"):
+    """Write per-job ``bmk_<name>`` with one fixed-sequence row, as benchmark jobs upload it."""
+    row = {"recipe_fingerprint": "a" * 64, "conc": conc, "image": image}
+    if attempt is not None:
+        row["run_attempt"] = attempt
+    job = directory / f"bmk_{name}"
+    job.mkdir()
+    (job / f"agg_{name}.json").write_text(json.dumps(row))
+
+
+def fixed_coverage(tmp_path):
+    from infx.tests.workflows.test_validate_reusable_sweep_artifacts import (
+        raw_eval_result,
+        single_eval_meta,
+        single_eval_result,
+    )
+
+    entries = [coverage_entry(conc) for conc in (1, 2)]
+    matrix = {
+        "single_node": {"all": entries}, "evals": [entries[0]],
+        "changelog_metadata": {"head_ref": "head", "entries": [{"config-keys": ["fixture"]}]},
+    }  # fmt: skip
+    manifest = {
+        "head": "head",
+        "run-id": 42,
+        "run-attempt": 2,
+        "full-sweep": True,
+        "matrix": matrix,
+    }
+    artifact = tmp_path / "eval_fixture"
+    artifact.mkdir()
+    (artifact / "meta_env.json").write_text(json.dumps(single_eval_meta(1, eval_suite="gsm8k")))
+    filename = "results_2026-01-01T00-00-00.json"
+    (artifact / filename).write_text(json.dumps(raw_eval_result(score=0.9)))
+    write_eval_aggregate(tmp_path, [
+        {**single_eval_result(1, eval_suite="gsm8k"), "source": f"eval_fixture/{filename}"},
+    ])  # fmt: skip
+    return (tmp_path, manifest, {"head_sha": "head", "id": 42, "run_attempt": 2},
+            "configs/nvidia-master.yaml:fixture", matrix)  # fmt: skip
+
+
+def test_coverage_reads_per_job_results_and_keeps_only_a_rerun_jobs_latest_attempt(tmp_path):
+    fixed_job(tmp_path, "c1_a1_runner-a", 1, attempt=1)
+    fixed_job(tmp_path, "c2_a1_runner-a", 2, attempt=1)
+    fixed_job(tmp_path, "c2_a2_runner-b", 2, attempt=2)
+    (tmp_path / "bmk_agentic_unrelated").mkdir()
+
+    validation.check_coverage(*fixed_coverage(tmp_path))
+
+    rows = validation.result_rows(tmp_path)
+    assert sorted((row["conc"], row["run_attempt"]) for row in rows) == [(1, 1), (2, 2)]
+
+
+def test_coverage_rejects_two_per_job_results_of_one_point_in_one_attempt(tmp_path):
+    fixed_job(tmp_path, "c1_a2_runner-a", 1, attempt=2)
+    fixed_job(tmp_path, "c2_a2_runner-a", 2, attempt=2)
+    fixed_job(tmp_path, "c2_a2_runner-b", 2, attempt=2)
+
+    with pytest.raises(github.VerificationError, match="coverage or consistency failed"):
+        validation.check_coverage(*fixed_coverage(tmp_path))
+
+
+def test_coverage_falls_back_to_a_legacy_aggregate_without_per_job_results(tmp_path):
+    (tmp_path / "results_bmk").mkdir()
+    (tmp_path / "results_bmk/agg.json").write_text(json.dumps([
+        {"recipe_fingerprint": "a" * 64, "conc": conc, "image": "fixture:latest"} for conc in (1, 2)
+    ]))  # fmt: skip
+
+    validation.check_coverage(*fixed_coverage(tmp_path))
+
+
+def inventory_artifact(artifact_id, name, created="2026-12-18T01:00:00Z"):
+    return {
+        "id": artifact_id, "name": name, "expired": False, "created_at": created,
+        "workflow_run": {"id": 42, "head_sha": "c" * 40},
+    }  # fmt: skip
+
+
+SELECT_RUN = {
+    "id": 42, "head_sha": "c" * 40,
+    "created_at": "2026-12-18T00:00:00Z", "updated_at": "2026-12-18T03:00:00Z",
+}  # fmt: skip
+
+
+def test_select_artifacts_takes_per_job_results_over_the_legacy_aggregate():
+    inventory = [
+        inventory_artifact(1, "klaud-sweep-manifest", "2026-12-18T02:00:00Z"),
+        inventory_artifact(2, "results_bmk"),
+        inventory_artifact(3, "bmk_c1_a1_runner-a"),
+        inventory_artifact(4, "bmk_c2_a2_runner-b", "2026-12-18T02:00:00Z"),
+        inventory_artifact(5, "bmk_agentic_c4_a1_runner-a"),
+    ]
+    attempt = {"run_started_at": "2026-12-18T01:30:00Z"}
+
+    names = {item["name"] for item in validation.select_artifacts(inventory, SELECT_RUN, attempt)}
+
+    assert names == {
+        "klaud-sweep-manifest", "bmk_c1_a1_runner-a", "bmk_c2_a2_runner-b",
+        "bmk_agentic_c4_a1_runner-a",
+    }  # fmt: skip
+
+
+def test_select_artifacts_still_rejects_a_stale_legacy_aggregate():
+    inventory = [
+        inventory_artifact(1, "klaud-sweep-manifest", "2026-12-18T02:00:00Z"),
+        inventory_artifact(2, "results_bmk"),
+        inventory_artifact(5, "bmk_agentic_c4_a2_runner-a", "2026-12-18T02:00:00Z"),
+    ]
+    attempt = {"run_started_at": "2026-12-18T01:30:00Z"}
+
+    with pytest.raises(github.VerificationError, match="Stale aggregate"):
+        validation.select_artifacts(inventory, SELECT_RUN, attempt)

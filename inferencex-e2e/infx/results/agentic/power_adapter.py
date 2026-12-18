@@ -15,7 +15,7 @@ from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from infx.results.agentic.request_metrics import compute_cache_stats, extract_per_record_ints
+from infx.results.agentic.request_metrics import cache_signal, extract_per_record_ints
 from infx.results.power import (
     ALL_POWER_METRIC_KEYS,
     POWER_METRIC_SCHEMA_VERSION,
@@ -133,7 +133,7 @@ def build_power_window(
     cached_tokens = extract_per_record_ints(records, "usage_prompt_cache_read_tokens")
     cached_counted = len(cached_tokens) == completed and _measures_prefix_hits(
         sum(cached_tokens) / sum(input_tokens),
-        compute_cache_stats(aggregate)[0]["theoretical_cache_hit_rate"],
+        _prefix_hit_limit(aggregate.get("theoretical_prefix_cache_hit")),
     )
 
     return (
@@ -170,6 +170,16 @@ def _mapping(value: Any) -> Mapping[str, Any]:
     return value if isinstance(value, Mapping) else {}
 
 
+def _prefix_hit_limit(metric: Any) -> float | None:
+    """Power validation needs the trace's upper bound before upload."""
+    signal = cache_signal(metric)
+    if signal is None:
+        return None
+    if "sum" in signal:
+        return signal["sum"] / signal["count"]
+    return signal["avg"] / 100 if signal["unit"] == "%" else signal["avg"]
+
+
 def _measures_prefix_hits(share: float, theoretical: Any) -> bool:
     """Whether an engine's cached share of prompt tokens can be a prefix-hit measurement.
 
@@ -190,7 +200,13 @@ def _trusted_cached_share(aggregate: Mapping[str, Any]) -> float | None:
     server = _mapping(aggregate.get("server_metrics"))
     cache = _mapping(server.get("cache"))
     request_metrics = _mapping(aggregate.get("request_metrics"))
-    theoretical = _mapping(request_metrics.get("cache")).get("theoretical_cache_hit_rate")
+    signals = _mapping(aggregate.get("request_signals"))
+    if "theoretical_prefix_cache_hit" in signals:
+        limit = _prefix_hit_limit(signals["theoretical_prefix_cache_hit"])
+        # Match the five-place precision of legacy aggregates and the app.
+        theoretical = round(limit, 5) if limit is not None else None
+    else:
+        theoretical = _mapping(request_metrics.get("cache")).get("theoretical_cache_hit_rate")
     gpu, cpu = cache.get("gpu_cache_hit_rate"), cache.get("cpu_cache_hit_rate")
     if not _share(theoretical) or not _share(gpu) or not (cpu is None or _share(cpu)):
         return None
@@ -198,11 +214,25 @@ def _trusted_cached_share(aggregate: Mapping[str, Any]) -> float | None:
     if not _measures_prefix_hits(share, theoretical):
         return None
     engine_prompt = _mapping(server.get("tokens")).get("prompt_total")
-    mean_input = _mapping(_mapping(request_metrics.get("tokens")).get("input")).get("mean")
+    inputs = _mapping(_mapping(request_metrics.get("tokens")).get("input"))
     requests = aggregate.get("num_requests_successful")
-    if not (_positive(engine_prompt) and _positive(mean_input) and _positive(requests)):
+    if not (_positive(engine_prompt) and _positive(requests)):
         return None
-    client_prompt = mean_input * requests
+    if "tokens" in signals:
+        lengths = _mapping(signals["tokens"]).get("input")
+        if not isinstance(lengths, list) or len(lengths) != requests:
+            return None
+        if not all(type(n) is int and n >= 0 for n in lengths):
+            return None
+        client_prompt = inputs.get("total")
+        if not _positive(client_prompt) or client_prompt != sum(lengths):
+            return None
+        client_prompt = round(client_prompt / requests, 5) * requests
+    else:
+        mean_input = inputs.get("mean")
+        if not _positive(mean_input):
+            return None
+        client_prompt = mean_input * requests
     # Finite counters can still overflow to inf or underflow to 0 here; neither is a count.
     if not _positive(client_prompt):
         return None

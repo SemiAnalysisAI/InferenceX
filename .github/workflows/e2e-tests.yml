@@ -612,26 +612,9 @@ jobs:
             ref: ${{ needs.get-jobs.outputs.benchmark-ref }}
             test-name: ${{ inputs.test-name }}
 
-    collect-results:
-        name: collect-results
-        needs: [get-jobs, test-sweep-multi-node, test-sweep-single-node, test-sweep-agentic, test-sweep-multi-node-agentic]
-        if: ${{ always() && (needs.test-sweep-multi-node.result != 'skipped' || needs.test-sweep-single-node.result != 'skipped' || needs.test-sweep-agentic.result != 'skipped' || needs.test-sweep-multi-node-agentic.result != 'skipped') }}
-        uses: $/.github/workflows/collect-results.yml
-        with:
-            result-prefix: "bmk"
-            tooling-ref: ${{ needs.get-jobs.outputs.tooling-ref }}
-
-    collect-evals:
-        name: collect-evals
-        needs: [get-jobs, test-sweep-evals, test-sweep-multi-node-evals, test-sweep-agentic-evals, test-sweep-multi-node-agentic-evals]
-        if: ${{ always() && (needs.test-sweep-evals.result != 'skipped' || needs.test-sweep-multi-node-evals.result != 'skipped' || needs.test-sweep-agentic-evals.result != 'skipped' || needs.test-sweep-multi-node-agentic-evals.result != 'skipped') }}
-        uses: $/.github/workflows/collect-evals.yml
-        with:
-            tooling-ref: ${{ needs.get-jobs.outputs.tooling-ref }}
-
     collect-job-events:
         name: collect-job-events
-        needs: [get-jobs, test-sweep-multi-node, test-sweep-multi-node-evals, test-sweep-agentic, test-sweep-agentic-evals, test-sweep-multi-node-agentic, test-sweep-multi-node-agentic-evals, test-sweep-single-node, test-sweep-evals, test-sweep-video]
+        needs: &all-sweep-jobs [get-jobs, test-sweep-multi-node, test-sweep-multi-node-evals, test-sweep-agentic, test-sweep-agentic-evals, test-sweep-multi-node-agentic, test-sweep-multi-node-agentic-evals, test-sweep-single-node, test-sweep-evals, test-sweep-video]
         if: ${{ !cancelled() && needs.get-jobs.result == 'success' }}
         permissions:
             actions: read # List the run's jobs to record the jobs that wrote no event.
@@ -640,9 +623,17 @@ jobs:
         with:
             tooling-ref: ${{ needs.get-jobs.outputs.tooling-ref }}
 
+    bundle-points:
+        name: bundle-points
+        needs: *all-sweep-jobs
+        if: ${{ !cancelled() && needs.get-jobs.result == 'success' }}
+        permissions:
+            actions: read # List point artifacts across attempts.
+        uses: $/.github/workflows/bundle-points.yml
+
     calc-success-rate:
         name: calc-success-rate
-        needs: [get-jobs, collect-results, collect-evals, test-sweep-video]
+        needs: *all-sweep-jobs
         if: ${{ always() && needs.get-jobs.outputs.tooling-ref != '' }}
         runs-on: ubuntu-latest
         permissions:
@@ -650,7 +641,6 @@ jobs:
             contents: read
 
         env:
-            RESULTS_DIR: "results/"
             STATS_FILENAME: "run_stats"
             GITHUB_TOKEN: ${{ github.token }}
 
@@ -661,16 +651,10 @@ jobs:
                   fetch-depth: 1
                   persist-credentials: false
 
-            - name: Download results artifacts
-              uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-              with:
-                  path: ${{ env.RESULTS_DIR }}
-                  pattern: results_*
-
             - name: Set up Python project
               uses: $/.github/actions/setup-python-project
 
-            - name: Calculate success rate
+            - name: Record job outcomes
               run: >-
                   uv run --project "$INFERENCEX_PYTHON_PROJECT" --locked --extra workflows
                   python -m infx.workflows.calc_success_rate "$STATS_FILENAME"

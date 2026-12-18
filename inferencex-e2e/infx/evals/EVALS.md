@@ -129,10 +129,10 @@ artifact paths; a smoke result does not establish full-suite quality.
 ### Artifact reuse
 
 Full sweeps with default or `all-evals` eval selection may reuse their eval
-artifacts. Source coverage is
-authoritative. Raw `meta_env.json` identities must match `eval_results_all`,
-and batched evals use `completed_eval_concs`. Policy drift is allowed, but
-malformed metadata, duplicates, and raw/aggregate mismatches are not. See
+artifacts. Reuse checks each job’s `meta_env.json` and latest result per
+concurrency. It rejects malformed metadata, duplicate identities and incomplete
+or failed batches. For older runs with a summary, its identities must match
+the per-job results. See
 [workflow reuse](../../../.github/workflows/README.md#reusing-an-approved-pr-full-sweep).
 
 ## How?
@@ -618,7 +618,7 @@ agentic evals are gated at runtime.
   TensorRT-LLM metrics by default, and a recipe that turns them off
   (`backend.publish_metrics: false`) fails with `no-counters`.
 - The result travels in the eval artifact; the raw replay files (`al_gate/`) are in the eval
-  server logs. `collect-evals` adds a "Speculative acceptance gate" table to its step summary.
+  server logs. The job’s step summary shows its acceptance gate verdict.
 
 ### Agentic GPQA Diamond
 
@@ -640,8 +640,8 @@ that fails or times out fails the eval, and the `exact_match,strict-match` score
   of its requests.
 - Both tasks land in one `results_*.json`, as collection and reuse read one result file per
   eval. The suite stays `gsm8k`; rows are told apart by task. `gpqa_report.json` records the
-  outcome, settings and score. `collect-evals` lists every report, skipped ones included, in a
-  "GPQA Diamond" table. Klaud validates `gpqa_diamond` as its own suite, with the same
+  outcome, settings and score, or the reason the job skipped GPQA.
+  Klaud validates `gpqa_diamond` as its own suite, with the same
   regression check and score floor as GSM8K.
 - `Idavidrein/gpqa` is gated on Hugging Face: the job's `HF_TOKEN` must belong to an account that
   has accepted its terms. Multi-node evals receive `HF_TOKEN` through `post_eval.passthrough_env`.
@@ -656,35 +656,29 @@ that fails or times out fails the eval, and the `exact_match,strict-match` score
 - All four use their respective benchmark templates (`benchmark-tmpl.yml` for single-node,
   `benchmark-multinode-tmpl.yml` for multi-node) with `eval-only: true`, `run-eval: true`
 - `al-gate-prompts` runs before the two agentic eval jobs (see [Speculative acceptance gate](#speculative-acceptance-gate))
-- `collect-evals` depends on all four eval jobs and their `-last` twins; `collect-results` only runs when benchmark jobs ran
+- Each eval job uploads its own `eval_*` artifact before score validation.
 - `infx.matrix.plan` splits eval results by node count and scenario type into `evals`
   (single-node fixed-seq-len), `agentic_evals` (single-node agentic), `multinode_evals`
   (multi-node fixed-seq-len), and `multinode_agentic_evals` (multi-node agentic)
 
 ### Result collection
 
-Eval results are collected by `.github/workflows/collect-evals.yml`:
-
-1. Downloads all `eval_*` artifacts
-2. Runs `infx/results/collect_eval_results.py` to aggregate results
-3. Outputs `agg_eval_<exp_name>.json` with all eval metrics
-4. Publishes a summary table to GitHub Step Summary
-
-Fetch and inspect eval results:
+For a completed run, download the raw bundle into an empty directory.
+For a live or older run, use `-p 'eval_*'` instead of `-n benchmark-points-v1`.
+From `inferencex-e2e/`, read the latest result for each job and concurrency:
 
 ```bash
-# Download eval results artifact
-gh run download <RUN_ID> --repo SemiAnalysisAI/InferenceX -n eval_results_all -D ./evals
+gh run download <RUN_ID> --repo SemiAnalysisAI/InferenceX -n benchmark-points-v1 -D ./evals
+uv run --locked python - <<'PY'
+from pathlib import Path
+from infx.results.eval_artifacts import inspect_eval_rows
 
-# View eval summary
-cat ./evals/agg_eval_all.json | jq -r '
-  .[] | [.hw, .framework, .precision, .tp, .conc, .task,
-    (if .infrastructure_success then ((.score * 100 | round) / 100)
-     else .integration_error.type end)]
-  | @tsv' | column -t
-
-# Filter to specific hardware
-cat ./evals/agg_eval_all.json | jq '[.[] | select(.hw == "B200")]'
+rows, errors = inspect_eval_rows(Path("evals"))
+for row in rows:
+    print(row["hw"], row["framework"], row["conc"], row["task"], row["score"], row["n_eff"])
+if errors:
+    raise SystemExit("\n".join(errors))
+PY
 ```
 
 ### Metrics
@@ -702,7 +696,7 @@ cat ./evals/agg_eval_all.json | jq '[.[] | select(.hw == "B200")]'
 
 Collection retains the latest attempt for each artifact or batched concurrency.
 Raw compatibility artifacts encode infrastructure failures with `score: 0`,
-`n_eff: 0`, and `integration_error`. Aggregation preserves the failure row but
+`n_eff: 0`, and `integration_error`. `build_rows` preserves the failure row but
 sets `score: null` and `infrastructure_success: false`, so dashboards cannot
 mistake an endpoint failure for measured model quality. An older successful
 attempt cannot replace a newer failed retry.
@@ -728,7 +722,7 @@ attempt cannot replace a newer failed retry.
 
 1. Create a task YAML in `infx/evals/` following the lm-eval task format.
 2. Set `EVAL_TASKS_DIR=infx/evals/<your_task>.yaml` when running benchmarks.
-3. Update `infx/results/collect_eval_results.py` if new metrics need extraction.
+3. Update `infx/results/evals.py` if new metrics need extraction.
 
 ### Adding a provider verifier
 

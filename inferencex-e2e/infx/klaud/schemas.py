@@ -378,39 +378,78 @@ def dashboard_axes(benchmark_type: str | None, metrics: dict) -> Dashboard:
     )
 
 
+def mapping(value: Any) -> dict:
+    """``value`` if it is a mapping, else an empty one, so absent sections read as unavailable."""
+    return value if isinstance(value, dict) else {}
+
+
+def seconds_to_ms(value: Any) -> float | None:
+    """A reported latency in seconds as milliseconds, or None when the row omits it."""
+    return value * 1000 if value is not None else None
+
+
+def positive(value: Any) -> float | None:
+    """``value`` if it is a positive number, else None, as the dashboard axes treat it."""
+    return value if isinstance(value, int | float) and value > 0 else None
+
+
 def values(row: dict) -> Values:
     """Return the throughput, latency in ms, error count and dashboard axes of result ``row``.
 
     Collector and API metrics are seconds, and only this presentation layer converts to ms.
     Disaggregated output throughput is per decode GPU, the basis the public API publishes.
+    Klaud never derives a metric: raw rows (fixed ``fixed_throughput_version`` rows without
+    per-GPU rates or interactivity, AgentX rows without ``request_metrics.throughput`` or
+    ``latency``) leave those values unavailable for the app to compute.
     """
-    metrics = row.get("metrics", row)
+    metrics = mapping(row.get("metrics", row))
     if "request_metrics" in metrics:
-        request = metrics["request_metrics"]
-        throughput = request["throughput"]["per_gpu"]
+        request = mapping(metrics["request_metrics"])
+        throughput = mapping(mapping(request.get("throughput")).get("per_gpu"))
+        latency = {name: mapping(stats) for name, stats in mapping(request.get("latency")).items()}
         output = throughput.get("output_tput_tps")
         if output is not None and row.get("disagg") and row.get("num_decode_gpu"):
             output *= row["num_gpus"] / row["num_decode_gpu"]
-        ttft = request["latency"]["ttft"].get("mean")
-        tpot = request["latency"]["tpot"].get("mean")
         flat = {
             f"{statistic}_{name}": value
-            for name, stats in request["latency"].items()
+            for name, stats in latency.items()
             for statistic, value in stats.items()
         }
         return Values(
             total_tps_gpu=throughput.get("total_tput_tps"),
             output_tps_gpu=output,
-            ttft_ms=ttft * 1000 if ttft is not None else None,
-            tpot_ms=tpot * 1000 if tpot is not None else None,
+            ttft_ms=seconds_to_ms(latency.get("ttft", {}).get("mean")),
+            tpot_ms=seconds_to_ms(latency.get("tpot", {}).get("mean")),
             request_errors=request_counts(row)[0],
             dashboard=dashboard_axes("agentic_traces", flat),
+        )
+    if "fixed_latency_ms" in metrics:
+        # Raw fixed rows report milliseconds; the app derives per-GPU rates and interactivity.
+        latency = mapping(metrics["fixed_latency_ms"])
+        return Values(
+            total_tps_gpu=metrics.get("tput_per_gpu"),
+            output_tps_gpu=metrics.get("output_tput_per_gpu"),
+            ttft_ms=latency.get("mean_ttft_ms"),
+            tpot_ms=latency.get("mean_tpot_ms"),
+            request_errors=request_counts(row)[0],
+            dashboard=Dashboard(
+                e2el_ms=positive(latency.get("median_e2el_ms")),
+                ttft_ms=positive(latency.get("median_ttft_ms")),
+            ),
         )
     return Values(
         total_tps_gpu=metrics.get("tput_per_gpu"),
         output_tps_gpu=metrics.get("output_tput_per_gpu"),
-        ttft_ms=metrics["mean_ttft"] * 1000 if metrics.get("mean_ttft") is not None else None,
-        tpot_ms=metrics["mean_tpot"] * 1000 if metrics.get("mean_tpot") is not None else None,
+        ttft_ms=seconds_to_ms(metrics.get("mean_ttft")),
+        tpot_ms=seconds_to_ms(metrics.get("mean_tpot")),
         request_errors=request_counts(row)[0],
         dashboard=dashboard_axes(row.get("benchmark_type"), metrics),
     )
+
+
+def raw_throughput(row: dict) -> bool:
+    """Whether ``row`` is a raw result whose per-GPU throughput only the app derives."""
+    metrics = mapping(row.get("metrics", row))
+    if "request_metrics" in metrics:
+        return "throughput" not in mapping(metrics["request_metrics"])
+    return row.get("fixed_throughput_version") is not None and "tput_per_gpu" not in metrics

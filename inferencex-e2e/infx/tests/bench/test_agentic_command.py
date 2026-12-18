@@ -55,7 +55,6 @@ case "$2" in
         echo "adapter ${*:3}" >> "$EVENTS"; exit "${POWER_RC:-0}" ;;
     infx.results.agentic.validate_agentic_result)
         echo validate >> "$EVENTS"; exit "${VALIDATE_RC:-0}" ;;
-    infx.results.agentic.analyze_benchmark_distributions) echo analyze >> "$EVENTS" ;;
     *) echo "unexpected $*" >> "$EVENTS"; exit 99 ;;
 esac
 """
@@ -240,7 +239,7 @@ def test_single_node_native_power_records_windows_without_local_sampler(tmp_path
     mark = f"adapter --result-dir {results} --concurrency 8 --write-multinode-window"
     assert _events(tmp_path) == [
         f"{mark} running", "replay", "aggregate agentx", f"{mark} completed",
-        "analyze", "validate",
+        "validate",
     ]
     assert not (results / "gpu_metrics.csv").exists()
 
@@ -251,7 +250,7 @@ def test_single_node_native_power_records_windows_without_local_sampler(tmp_path
         pytest.param(
             {},
             0,
-            ["replay", "aggregate agentx", "analyze", "validate"],
+            ["replay", "aggregate agentx", "validate"],
             REPLAYED,
             id="power-off",
         ),
@@ -259,7 +258,7 @@ def test_single_node_native_power_records_windows_without_local_sampler(tmp_path
             {**WINDOW, "ENABLE_AGENTX_POWER": "0", "KV_OFFLOADING": "dram",
              "KV_OFFLOAD_BACKEND": "lmcache", "KV_OFFLOAD_DRAM_SIZE": "160GB"},
             0,
-            ["replay", "aggregate agentx_conc8", "analyze", "validate"],
+            ["replay", "aggregate agentx_conc8", "validate"],
             {f"conc_8/{name}" for name in REPLAYED},
             id="multi-node-opt-out",
         ),
@@ -269,7 +268,7 @@ def test_single_node_native_power_records_windows_without_local_sampler(tmp_path
             [
                 "replay", "aggregate agentx", "adapter --result-dir {results} --agg-result {out}/agentx.json"
                 " --multinode-contract-missing --require-power",
-                "analyze", "validate",
+                "validate",
             ],
             REPLAYED,
             id="single-node-without-native-window",
@@ -278,14 +277,14 @@ def test_single_node_native_power_records_windows_without_local_sampler(tmp_path
             WINDOW,
             0,
             [f"{MARK} running", "replay", "aggregate agentx_conc8", f"{MARK} completed",
-             "analyze", "validate"],
+             "validate"],
             {f"conc_8/{name}" for name in (OFFSET, *REPLAYED)},
             id="multi-node-window",
         ),
         pytest.param(
             {**WINDOW, "REPLAY_RC": "143"},
             143,
-            [f"{MARK} running", "replay", "aggregate agentx_conc8", "analyze", "validate"],
+            [f"{MARK} running", "replay", "aggregate agentx_conc8", "validate"],
             {f"conc_8/{name}" for name in (OFFSET, *REPLAYED)},
             id="failed-replay-leaves-the-window-running",
         ),
@@ -302,7 +301,7 @@ def test_single_node_native_power_records_windows_without_local_sampler(tmp_path
             [
                 "replay", "aggregate agentx_conc8", "adapter --result-dir {results}/conc_8 --agg-result {out}/agentx_conc8.json"
                 " --multinode-contract-missing",
-                "analyze", "validate",
+                "validate",
             ],
             {f"conc_8/{name}" for name in REPLAYED},
             id="multi-node-without-window",
@@ -344,7 +343,7 @@ def test_every_step_runs_and_the_first_failure_in_precedence_wins(
 
     assert rc == expected
     assert [event.split()[0] for event in _events(tmp_path)] == [
-        "replay", "aggregate", "adapter", "analyze", "validate",
+        "replay", "aggregate", "adapter", "validate",
     ]  # fmt: skip
 
 

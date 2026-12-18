@@ -224,6 +224,17 @@ def test_plan_commands_fails_before_submission_when_curve_lacks_collection(tmp_p
         plan_commands(str(path), "vllm", [], {**EVAL, "MODEL_PREFIX": "glm5.3"}, golden_dir=golden_dir)
 
 
+def test_job_summary_reads_only_the_staged_verdict(tmp_path, capsys):
+    verdict = tmp_path / "al_gate_point.json"
+    verdict.write_text(json.dumps({"result_filename": "point", "status": "pass"}))
+    logs = tmp_path / "LOGS"
+    logs.mkdir()
+    (logs / verdict.name).write_text(verdict.read_text())
+
+    assert al_gate.main(["summarize", str(verdict)]) == 0
+    assert capsys.readouterr().out.count("| `point` |") == 1
+
+
 def test_the_summary_tabulates_every_downloaded_gate(tmp_path, capsys):
     measured = {
         "result_filename": "b", "eval_framework": "lm-eval", "eval_suite": None,

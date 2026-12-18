@@ -27,8 +27,9 @@ gh api --paginate "repos/SemiAnalysisAI/InferenceX/actions/runs/$RUN_ID/artifact
 
 | Evidence | Required checks |
 | --- | --- |
-| `results_bmk/agg_bmk.json` | JSON array; filter the intended model, hardware, topology, scenario, and concurrency. The collector parses JSON but does not validate or deduplicate rows. |
-| `eval_results_all/agg_eval_all.json` and `eval_*` | Aggregate rows must match task, concurrency, score, and `n_eff`; retain per-config `meta_env.json`, results, and samples where needed. Collection may keep completed points from failed batches; reuse requires valid coverage. |
+| `benchmark-points-v1/` | Check the raw job directories in the bundle for completed sweeps. If packaging failed or a newer job superseded it, rebuild the bundle. Do not overlay it with individual copies. |
+| `bmk_*/` | Check each point's model, hardware, topology, scenario, attempt and concurrency. Older runs can also contain `results_bmk/agg_bmk.json`. Never count that copy as another point. |
+| `eval_*` | Check each job’s `meta_env.json`, latest `results*.json` per concurrency, and samples where needed. Reuse rejects failed batches. Exclude `eval_server_logs_*` and do not count a legacy summary as another job. |
 | `bmk_agentic_<suffix>` and `agentic_<suffix>` | Pair exact suffixes, including `_concN`; raw `profile_export.jsonl` is required. Preserve dataset identity, request accounting, and relevant `server_logs_*`. `num_requests_successful` counts profiled records only, while `num_requests_total` also counts warmup drops, so their ratio is not an error rate. Read `request_accounting.records_error_dropped` and `error_categories` instead. |
 | Power audits | Retained diagnostics or `power_valid` alone do not prove successful requests, answer quality, or publishable power. Inspect the outcome and each required window's validity. |
 
@@ -42,8 +43,8 @@ Use the [result processors](../../inferencex-e2e/infx/results/) for current sche
 and the [public API](https://inferencex.semianalysis.com/api/v1) for published rows;
 bound API reads by model, hardware, date, and run, use `curl --compressed`, and do not cache-bust.
 
-Distinguish missing raw output (benchmark/launcher), missing aggregates (processing),
-missing collection artifacts (collector), wrong dispatch IDs (handoff), and failed
+Distinguish missing raw output (benchmark/launcher), missing per-job uploads,
+wrong dispatch IDs (handoff), and failed
 ETL or mapping. Missing output is not repaired by rerunning a database ingest.
 
 - If the correct app ingest exists and failed partway, verify its source/merge pair,

@@ -41,12 +41,58 @@ def benchmark_points(entries: list[dict]) -> set[tuple]:
     }
 
 
-def result_rows(directory: Path) -> list[dict]:
-    """The fixed-sequence aggregate rows then the AgentX point rows of sweep artifacts."""
-    paths = list((directory / "results_bmk").glob("*.json"))
-    fixed = [
-        row for _, row in artifacts.json_rows(paths) if row.get("scenario_type") != "agentic-coding"
+LEGACY_AGGREGATE = "results_bmk"
+
+
+def is_fixed_artifact(name: str) -> bool:
+    """Whether ``name`` is one benchmark job's fixed-sequence ``bmk_*`` result artifact."""
+    return name.startswith("bmk_") and not name.startswith("bmk_agentic_") and name != "bmk_"
+
+
+def fixed_point_files(directory: Path) -> list[Path]:
+    """The per-job fixed-sequence result files under ``directory``.
+
+    A run that has none falls back to its legacy ``results_bmk`` aggregate.
+    """
+    jobs = sorted(
+        path
+        for job in directory.glob("bmk_*")
+        if job.is_dir() and is_fixed_artifact(job.name)
+        for path in job.rglob("*.json")
+    )
+    return jobs or sorted((directory / LEGACY_AGGREGATE).glob("*.json"))
+
+
+def latest_attempt_rows(rows: list[dict]) -> list[dict]:
+    """``rows`` without any point a later ``run_attempt`` of the same point superseded.
+
+    Per-job artifact names carry the attempt, so a rerun job leaves both uploads behind.
+    Rows without an integer ``run_attempt`` are kept for the duplicate check to judge.
+    """
+
+    def point(row: dict) -> tuple:
+        return (row.get("recipe_fingerprint"), artifacts.as_int(row.get("conc")), row.get("image"))
+
+    latest: dict[tuple, int] = {}
+    for row in rows:
+        if type(row.get("run_attempt")) is int:
+            latest[point(row)] = max(row["run_attempt"], latest.get(point(row), 0))
+    return [
+        row
+        for row in rows
+        if type(row.get("run_attempt")) is not int or row["run_attempt"] == latest[point(row)]
     ]
+
+
+def result_rows(directory: Path) -> list[dict]:
+    """The fixed-sequence point rows then the AgentX point rows of sweep artifacts."""
+    fixed = latest_attempt_rows(
+        [
+            row
+            for _, row in artifacts.json_rows(fixed_point_files(directory))
+            if row.get("scenario_type") != "agentic-coding"
+        ]
+    )
     agentic = [row for _, row in artifacts.json_rows(artifacts.agentic_point_files(directory))]
     return fixed + agentic
 
@@ -313,8 +359,8 @@ def eval_identities(matrix: dict) -> list[tuple[tuple, dict, Any]]:
 
 def check_coverage(
     directory: Path, manifest: dict, run: dict, family: str, canonical: dict
-) -> None:
-    """Raise VerificationError unless the artifacts in ``directory`` cover the sweep.
+) -> list[dict]:
+    """Return the verified eval rows or raise VerificationError for incomplete coverage.
 
     ``manifest`` must match ``run``, and its matrix must match ``canonical`` for ``family``.
     """
@@ -335,9 +381,9 @@ def check_coverage(
     errors = artifacts.duplicate_identity_errors("benchmark", actual)
     errors += artifacts.validate_identity_set("benchmark", expected, set(actual))
     eval_artifacts.dedupe_reran_evals(directory)
-    eval_rows, eval_errors = eval_artifacts.inspect_eval_artifacts(directory)
+    eval_rows, eval_errors = eval_artifacts.inspect_eval_rows(directory)
     errors += eval_errors
-    found_evals = {row[:-1] for row in eval_rows}
+    found_evals = {eval_artifacts.eval_key(row) for row in eval_rows}
     errors += artifacts.validate_identity_set("eval", expected_evals(matrix), found_evals)
     if errors:
         raise VerificationError(
@@ -346,6 +392,7 @@ def check_coverage(
             + "; "
             + coverage_summary("eval", eval_labels(canonical), found_evals)
         )
+    return eval_rows
 
 
 def point_labels(matrix: dict) -> dict[tuple, str]:
@@ -389,15 +436,20 @@ def select_artifacts(inventory: list[dict], run: dict, attempt: dict) -> list[di
     """Return the newest ``inventory`` artifact of each wanted name in ``run``, never overlaid.
 
     Points from before ``attempt`` may be retained, but the manifest must be current and an
-    older aggregate only stands if none of its producers reran. Raises VerificationError.
+    older aggregate only stands if none of its producers reran. Per-job ``bmk_*`` results
+    replace the legacy ``results_bmk`` aggregate whenever the run has any. Raises
+    VerificationError.
     """
     selected: dict[str, dict] = {}
+    per_job = any(is_fixed_artifact(artifact["name"]) for artifact in inventory)
     for artifact in inventory:
         name = artifact["name"]
         wanted = (
-            name in ("klaud-sweep-manifest", "results_bmk")
-            or name.startswith("bmk_agentic_")
-            or (name.startswith("eval_") and not name.startswith("eval_server_logs_"))
+            name == "klaud-sweep-manifest"
+            or (name == LEGACY_AGGREGATE and not per_job)
+            or name.startswith("bmk_")
+            or name == eval_artifacts.LEGACY_EVAL_AGGREGATE
+            or eval_artifacts.is_eval_artifact(name)
         )
         if not wanted:
             continue
@@ -422,8 +474,8 @@ def select_artifacts(inventory: list[dict], run: dict, attempt: dict) -> list[di
         if utc(artifact["created_at"]) < utc(attempt["run_started_at"]):
             if name == "klaud-sweep-manifest":
                 raise VerificationError("Manifest belongs to an earlier run attempt")
-            if name in ("results_bmk", "eval_results_all"):
-                prefix = "bmk_" if name == "results_bmk" else "eval_"
+            if name in (LEGACY_AGGREGATE, eval_artifacts.LEGACY_EVAL_AGGREGATE):
+                prefix = "bmk_" if name == LEGACY_AGGREGATE else "eval_"
                 if any(
                     a["name"].startswith(prefix)
                     and a["name"] != name
@@ -452,9 +504,6 @@ def verify_sweep(repository: str, run: dict, family: str) -> tuple[dict, list[di
         for artifact in inventory:
             github.download_json(repository, artifact, directory / artifact["name"])
         manifest = json.loads((directory / "klaud-sweep-manifest/sweep_manifest.json").read_text())
-        check_coverage(directory, manifest, run, family, canonical)
+        evals = check_coverage(directory, manifest, run, family, canonical)
         rows = result_rows(directory)
-        evals = [
-            row for _, row in artifacts.json_rows((directory / "eval_results_all").glob("*.json"))
-        ]
         return canonical, rows, evals

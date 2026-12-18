@@ -20,10 +20,8 @@ from infx.results.agentic.artifacts import (
     iter_trace_blobs,
     load_records_with_accounting,
 )
-from infx.results.agentic.common import stats_for
 from infx.results.agentic.request_metrics import (
-    compute_qps_stats,
-    compute_request_metrics,
+    request_signals,
     replayed_trace_ids,
 )
 from infx.results.agentic import _gpu_shape
@@ -58,6 +56,7 @@ AGG_TOP_LEVEL_KEYS = {
     "num_requests_successful",
     "request_accounting",
     "request_metrics",
+    "request_signals",
     "server_metrics_metadata",
 }
 REQUEST_ACCOUNTING_KEYS = {
@@ -69,36 +68,14 @@ REQUEST_ACCOUNTING_KEYS = {
     "error_categories",
 }
 
-REQUEST_METRICS_KEYS = {"qps", "latency", "tokens", "throughput", "cache"}
-REQUEST_LATENCY_KEYS = {
-    "ttft",
-    "e2el",
-    "itl",
-    "tpot",
-    "intvty",
-    "e2e_norm_intvty",
-    "full_response_itl",
-    "full_response_intvty",
-}
-REQUEST_TOKEN_KEYS = {"input", "output_actual", "output_expected"}
-REQUEST_THROUGHPUT_KEYS = {
-    "input",
-    "output",
-    "total",
-    "duration_seconds",
-    "per_gpu",
-}
-REQUEST_CACHE_KEYS = {"theoretical_cache_hit_rate"}
-
 
 def _assert_stable_request_metrics_schema(agg: dict) -> None:
     request_metrics = agg["request_metrics"]
     assert set(agg["request_accounting"]) == REQUEST_ACCOUNTING_KEYS
-    assert set(request_metrics) == REQUEST_METRICS_KEYS
-    assert set(request_metrics["latency"]) == REQUEST_LATENCY_KEYS
-    assert set(request_metrics["tokens"]) == REQUEST_TOKEN_KEYS
-    assert set(request_metrics["throughput"]) == REQUEST_THROUGHPUT_KEYS
-    assert set(request_metrics["cache"]) == REQUEST_CACHE_KEYS
+    assert set(request_metrics) == {"tokens"}
+    assert set(request_metrics["tokens"]) == {"input", "output_actual"}
+    for block in request_metrics["tokens"].values():
+        assert set(block) <= {"total"}
 
 
 def _make_record(
@@ -297,7 +274,22 @@ def test_processor_emits_nested_request_metrics_without_server_rollups(tmp_path:
     assert {"server_metrics", "kv_cache_pool_tokens", "warnings"}.isdisjoint(agg)
     assert agg["request_metrics"]["tokens"]["input"]["total"] == 840
     assert agg["request_metrics"]["tokens"]["output_actual"]["total"] == 275
-    assert agg["request_metrics"]["throughput"]["per_gpu"]["total_tput_tps"] == 67.9878
+    assert agg["request_signals"] == {
+        "version": 1,
+        "tokens": {
+            "input": [100, 180, 120, 200, 240],
+            "output_actual": [50, 60, 40, 70, 55],
+            "output_expected": [],
+        },
+        "theoretical_prefix_cache_hit": None,
+        "ttft_ms": [30, 35, 32, 40, 33],
+        "itl_ms": [18, 18.5, 17.5, 19, 18.2],
+        "full_response_itl_ms": [],
+        "e2el_ms": [1000, 1100, 900, 1400, 1050],
+        "osl": [50, 60, 40, 70, 55],
+        "end_ns": [0, 1_700_000_000, 300_000_000, 2_500_000_000, 3_100_000_000],
+        "duration_ns": 4_100_000_000,
+    }
 
 
 def test_processor_records_run_attempt(tmp_path: Path):
@@ -427,104 +419,6 @@ def test_processor_records_declared_kv_offload_pool_sizes(tmp_path: Path, pools,
         assert agg.get(field) == expected.get(field)
 
 
-def test_processor_latency_units_are_seconds(tmp_path: Path):
-    """aiperf reports ms; legacy schema is seconds. Verify conversion."""
-    result_dir = _write_fixture(tmp_path)
-    output_dir = tmp_path / "out"
-    agg = _run_processor(result_dir, output_dir)
-    latency = agg["request_metrics"]["latency"]
-    assert latency["ttft"]["mean"] == pytest.approx(0.034)
-    assert latency["ttft"]["p50"] == pytest.approx(0.033)
-    assert latency["e2el"]["mean"] == pytest.approx(1.09)
-    assert latency["itl"]["mean"] == pytest.approx(0.01824)
-    _assert_stable_request_metrics_schema(agg)
-    assert "mean_ttft" not in agg
-    assert "p50_ttft" not in agg
-    assert "p90_itl" not in agg
-
-
-def test_processor_derives_interactivity_from_matching_itl_percentile(
-    tmp_path: Path,
-):
-    result_dir = tmp_path / "results"
-    artifact = result_dir / "aiperf_artifacts"
-    artifact.mkdir(parents=True)
-
-    for idx, itl_ms in enumerate((10.0, 20.0, 100.0)):
-        rec = _make_record(
-            conv_id=f"trace-{idx}",
-            turn_index=0,
-            isl=100,
-            osl=50,
-            ttft_ms=30.0,
-            e2e_ms=1000.0,
-            itl_ms=itl_ms,
-            start_ns=(idx + 1) * 1_000_000_000,
-            end_ns=(idx + 2) * 1_000_000_000,
-        )
-        with open(artifact / "profile_export.jsonl", "a") as f:
-            f.write(json.dumps(rec) + "\n")
-    with open(artifact / "profile_export_aiperf.json", "w") as f:
-        json.dump({"request_count": 3}, f)
-
-    agg = _run_processor(result_dir, tmp_path / "out")
-
-    metric = agg["request_metrics"]["latency"]["intvty"]
-    assert metric["p90"] == pytest.approx(11.90476)
-    assert metric["p75"] == pytest.approx(16.66667)
-    assert metric["p50"] == pytest.approx(50.0)
-    assert metric["mean"] == pytest.approx(23.07692)
-
-
-def test_processor_aggregates_e2e_normalized_interactivity_from_slow_tail(
-    tmp_path: Path,
-):
-    result_dir = tmp_path / "results"
-    artifact = result_dir / "aiperf_artifacts"
-    artifact.mkdir(parents=True)
-
-    records = [
-        _make_record(
-            conv_id="trace-fast",
-            turn_index=0,
-            isl=100,
-            osl=50,
-            ttft_ms=30.0,
-            e2e_ms=1_000.0,
-            itl_ms=10.0,
-            start_ns=1_000_000_000,
-            end_ns=2_000_000_000,
-        ),
-        _make_record(
-            conv_id="trace-slow",
-            turn_index=0,
-            isl=100,
-            osl=50,
-            ttft_ms=30.0,
-            e2e_ms=2_000.0,
-            itl_ms=10.0,
-            start_ns=2_000_000_000,
-            end_ns=4_000_000_000,
-        ),
-    ]
-    with open(artifact / "profile_export.jsonl", "w") as f:
-        for record in records:
-            f.write(json.dumps(record) + "\n")
-    with open(artifact / "profile_export_aiperf.json", "w") as f:
-        json.dump({"request_count": len(records)}, f)
-
-    agg = _run_processor(result_dir, tmp_path / "out")
-    metric = agg["request_metrics"]["latency"]["e2e_norm_intvty"]
-
-    assert metric["mean"] == pytest.approx(33.33333)
-    assert metric["p75"] == pytest.approx(28.57143)
-    assert metric["p90"] == pytest.approx(26.31579)
-    assert metric["std"] == pytest.approx(12.5)
-    assert metric["p50"] >= metric["p75"] >= metric["p90"] >= metric["p95"]
-    assert "p99" not in metric
-    _assert_stable_request_metrics_schema(agg)
-
-
 def test_e2e_normalized_interactivity_pairs_metrics_within_each_record():
     missing_osl = _make_record(
         conv_id="trace-missing-osl",
@@ -551,9 +445,10 @@ def test_e2e_normalized_interactivity_pairs_metrics_within_each_record():
     )
     del missing_e2el["metrics"]["request_latency"]
 
-    _, nested = compute_request_metrics([missing_osl, missing_e2el])
-
-    assert nested["latency"]["e2e_norm_intvty"] == {}
+    signals = request_signals([missing_osl, missing_e2el])
+    assert signals["e2el_ms"] == [1000]
+    assert signals["osl"] == [0]
+    assert signals["tokens"]["output_actual"] == [50]
 
 
 def test_e2e_normalized_interactivity_skips_nonpositive_and_nonfinite_values():
@@ -596,26 +491,13 @@ def test_e2e_normalized_interactivity_skips_nonpositive_and_nonfinite_values():
         )
     )
 
-    _, nested = compute_request_metrics(records)
-    metric = nested["latency"]["e2e_norm_intvty"]
-
-    assert metric == {
-        "mean": 50.0,
-        "p50": 50.0,
-        "p75": 50.0,
-        "p90": 50.0,
-        "p95": 50.0,
-        "std": 0.0,
-    }
+    signals = request_signals(records)
+    assert signals["e2el_ms"] == [1000] * 5
+    assert signals["osl"] == [0, 0, 0, 0, 50]
+    json.dumps(signals, allow_nan=False)
 
 
-def test_e2e_normalized_interactivity_empty_without_valid_samples():
-    _, nested = compute_request_metrics([])
-
-    assert nested["latency"]["e2e_norm_intvty"] == {}
-
-
-def test_processor_throughput_per_gpu(tmp_path: Path):
+def test_processor_preserves_gpu_count(tmp_path: Path):
     result_dir = _write_fixture(tmp_path)
     output_dir = tmp_path / "out"
     agg = _run_processor(
@@ -623,14 +505,10 @@ def test_processor_throughput_per_gpu(tmp_path: Path):
         output_dir,
         env_overrides={"TP": "4", "PP_SIZE": "2", "DCP_SIZE": "2", "PCP_SIZE": "2", "GPU_COUNT": "16"},
     )
-    per_gpu = agg["request_metrics"]["throughput"]["per_gpu"]
     assert agg["pp"] == 2
     assert agg["dcp_size"] == 2
     assert agg["pcp_size"] == 2
     assert agg["num_gpus"] == 16
-    assert per_gpu["total_tput_tps"] == pytest.approx(16.99695)
-    assert per_gpu["input_tput_tps"] == pytest.approx(12.80488)
-    assert per_gpu["output_tput_tps"] == pytest.approx(4.19207)
 
 
 def test_processor_serializes_shared_expert_gpus(tmp_path: Path):
@@ -639,7 +517,7 @@ def test_processor_serializes_shared_expert_gpus(tmp_path: Path):
     assert agg["num_gpus"] == 4
 
 
-def test_processor_aggregates_full_response_itl_and_interactivity(tmp_path: Path):
+def test_processor_preserves_unrounded_itl(tmp_path: Path):
     result_dir = tmp_path / "results"
     artifact = result_dir / "aiperf_artifacts"
     artifact.mkdir(parents=True)
@@ -668,14 +546,9 @@ def test_processor_aggregates_full_response_itl_and_interactivity(tmp_path: Path
         json.dump({"request_count": len(full_response_itls_ms)}, f)
 
     agg = _run_processor(result_dir, tmp_path / "out")
-    latency = agg["request_metrics"]["latency"]
-    full_response_itl = latency["full_response_itl"]
-    full_response_intvty = latency["full_response_intvty"]
-
-    assert full_response_itl["p50"] == pytest.approx(0.005)
-    assert full_response_itl["p75"] == pytest.approx(0.00523)
-    assert full_response_intvty["p50"] == pytest.approx(200.0)
-    assert full_response_intvty["p75"] == pytest.approx(191.02578)
+    signals = agg["request_signals"]
+    assert signals["full_response_itl_ms"] == list(full_response_itls_ms)
+    assert signals["itl_ms"] == [0.003067398] * 3
 
 
 @pytest.mark.parametrize(("worker_mib", "decode_mib"), [(None, None), ("2048", "1024")])
@@ -926,9 +799,7 @@ def test_processor_surfaces_request_accounting(
     }
     assert agg["request_metrics"]["tokens"]["input"]["total"] == 100
     assert agg["request_metrics"]["tokens"]["output_actual"]["total"] == 50
-    e2e_norm_intvty = agg["request_metrics"]["latency"]["e2e_norm_intvty"]
-    assert e2e_norm_intvty["mean"] == pytest.approx(50.0)
-    assert e2e_norm_intvty["p95"] == pytest.approx(50.0)
+    assert agg["request_signals"]["osl"] == [50]
 
 
 def test_processor_leaves_raw_exports_and_worker_logs_for_ingest(tmp_path: Path):
@@ -1103,7 +974,7 @@ def test_processor_excludes_warmup_and_unsuccessful_records(
     assert agg["request_accounting"]["records_error_dropped"] == 0
     assert agg["request_metrics"]["tokens"]["input"]["total"] == 100
     assert agg["request_metrics"]["tokens"]["output_actual"]["total"] == 50
-    assert agg["request_metrics"]["latency"]["ttft"]["mean"] == pytest.approx(0.03)
+    assert agg["request_signals"]["ttft_ms"] == [30]
 
 
 def test_malformed_status_values_do_not_count_as_successes(tmp_path: Path) -> None:
@@ -1133,7 +1004,7 @@ def test_processor_uses_aiperf_theoretical_cache_metric(tmp_path: Path):
                 "request_count": 5,
                 "theoretical_prefix_cache_hit": {
                     "unit": "%",
-                    "avg": 25.0,
+                    "avg": 90.0,
                     "count": 4,
                     "sum": 1,
                 },
@@ -1195,10 +1066,8 @@ def test_processor_uses_aiperf_theoretical_cache_metric(tmp_path: Path):
     )
     assert proc.returncode == 0, proc.stderr
     agg = json.loads((tmp_path / "out" / "agg_test.json").read_text())
-    assert agg["request_metrics"]["cache"]["theoretical_cache_hit_rate"] == pytest.approx(0.25)
-    assert agg["request_metrics"]["tokens"]["output_expected"]["mean"] == pytest.approx(
-        55.0
-    )
+    assert agg["request_signals"]["theoretical_prefix_cache_hit"] == {"sum": 1, "count": 4}
+    assert agg["request_signals"]["tokens"]["output_expected"] == [50, 60, 40, 70, 55]
 
 
 @pytest.mark.parametrize("cache_state", ["matching", "missing", "ambiguous", "no_identity"])
@@ -1229,14 +1098,11 @@ def test_processor_expected_output_uses_declared_dataset(tmp_path: Path, cache_s
 
     agg = _run_processor(result_dir, tmp_path / "out", {"HF_HUB_CACHE": str(hf_cache)})
 
-    expected = agg["request_metrics"]["tokens"]["output_expected"]
-    if cache_state == "matching":
-        assert expected["mean"] == 100
-    else:
-        assert expected == {}
-    assert agg["request_metrics"]["tokens"]["output_actual"]["mean"] == 55
+    expected = agg["request_signals"]["tokens"]["output_expected"]
+    assert expected == ([100] * 5 if cache_state == "matching" else [])
+    assert agg["request_signals"]["tokens"]["output_actual"] == [50, 60, 40, 70, 55]
     assert agg["num_requests_successful"] == 5
-    assert agg["request_metrics"]["cache"]["theoretical_cache_hit_rate"] == 0.25
+    assert agg["request_signals"]["theoretical_prefix_cache_hit"] == {"avg": 25, "unit": "%"}
 
 
 def test_processor_supports_per_run_subdir_layout(tmp_path: Path):
@@ -1301,12 +1167,11 @@ def test_builder_uses_explicit_inputs_without_environment_or_file_access(monkeyp
         )
         second = build_result(records, aggregate, {**env, "TP": "2", "GPU_COUNT": "2"})
 
-    assert result["request_metrics"]["throughput"]["per_gpu"] == {
-        "total_tput_tps": 37.5, "output_tput_tps": 12.5, "input_tput_tps": 25.0,
-    }
-    assert second["request_metrics"]["throughput"]["per_gpu"]["total_tput_tps"] == 75.0
-    assert result["request_metrics"]["tokens"]["output_expected"]["mean"] == 20
-    assert second["request_metrics"]["tokens"]["output_expected"] == {}
+    signals = deepcopy(result["request_signals"])
+    assert signals["tokens"]["output_expected"] == [11, 29]
+    signals["tokens"]["output_expected"] = []
+    assert signals == second["request_signals"]
+    assert (result["num_gpus"], second["num_gpus"]) == (4, 2)
     assert result["num_requests_total"] == 4
     assert result["num_requests_successful"] == 2
     assert result["dataset"] == {"hf_dataset_name": "example/traces"}
@@ -1355,7 +1220,7 @@ def test_a_broken_trace_the_run_did_not_replay_does_not_fail_the_point(tmp_path)
 
     result = _run_processor(result_dir, tmp_path / "out", {"HF_HUB_CACHE": str(tmp_path / "hf")})
 
-    assert result["request_metrics"]["tokens"]["output_expected"]["mean"] == 23
+    assert result["request_signals"]["tokens"]["output_expected"] == [23] * 3
 
 
 def test_replayed_traces_are_the_ones_behind_each_conversation():
@@ -1423,47 +1288,16 @@ def test_processor_trace_cache_precedence_and_last_duplicate(tmp_path, cache_env
     if cache_env == "HF_HUB_CACHE":
         env["HUGGINGFACE_HUB_CACHE"] = str(tmp_path / "wrong-hub")
     result = _run_processor(result_dir, tmp_path / "out", env)
-    expected = result["request_metrics"]["tokens"]["output_expected"]
-    assert expected["mean"] == 23
-    assert expected["std"] == 0
+    assert result["request_signals"]["tokens"]["output_expected"] == [23] * 3
 
 
-@pytest.mark.parametrize("offsets,expected_mean,expected_p95,windows", [
-    ([0, 500_000_000, 1_000_000_000, 1_500_000_000, 2_000_000_000], 2, 2, 2),
-    ([0, 1_000_000_000, 1_000_000_000, 2_000_000_000], 1.5, 1.95, 2),
-    ([0, 250_000_000, 500_000_000], 6, None, 0),
-])
-def test_qps_windows_exclude_right_boundary_and_preserve_duplicates(offsets, expected_mean, expected_p95, windows):
-    records = [{"metadata": {"request_end_ns": 1_000_000_000 + offset}} for offset in reversed(offsets)]
-    flat, nested = compute_qps_stats(records)
-    assert nested["samples"] == windows
-    assert flat["mean_qps"] == pytest.approx(expected_mean)
-    if expected_p95 is None:
-        assert "p95_qps" not in flat
-    else:
-        assert flat["p95_qps"] == pytest.approx(expected_p95)
-
-
-@given(st.lists(st.integers(0, 80), min_size=2, max_size=30))
-def test_qps_counts_every_completion_in_its_half_open_one_second_window(eighths):
-    # Completions on a 125 ms grid, so every window edge is exact in binary.
-    records = [
-        {"metadata": {"request_end_ns": 1_000_000_000 + eighth * 125_000_000}} for eighth in eighths
-    ]
-    ends = sorted(1 + eighth / 8 for eighth in eighths)
-    flat, nested = compute_qps_stats(records)
-    if ends[-1] == ends[0]:
-        assert (flat, nested) == ({}, {})
-        return
-    counts = []
-    while ends[0] + len(counts) + 1 <= ends[-1]:
-        start = ends[0] + len(counts)
-        counts.append(sum(start <= end < start + 1 for end in ends))
-    assert nested["samples"] == len(counts)
-    if counts:
-        assert flat == stats_for("qps", [float(count) for count in counts])
-    else:
-        assert flat == {"mean_qps": len(ends) / (ends[-1] - ends[0])}
+@given(st.lists(st.integers(0, 10**12), min_size=1, max_size=30))
+def test_completion_offsets_preserve_order_duplicates_and_precision(offsets):
+    epoch = 1_800_000_000_000_000_001
+    records = [{"metadata": {"request_end_ns": epoch + offset}} for offset in offsets]
+    signals = request_signals(records)
+    assert signals["end_ns"] == [offset - min(offsets) for offset in offsets]
+    assert signals["duration_ns"] is None
 
 
 @given(st.text(), st.text(" \t\r\n", max_size=4), st.booleans())
@@ -1482,6 +1316,5 @@ def test_expected_output_tokens_ignore_out_of_range_trace_turns(invalid_turn):
                for index in (0, 1, invalid_turn)]
     traces = [{"id": "root", "requests": [{"type": "n", "out": 11},
                                            {"type": "s", "out": 29}]}]
-    _, metrics = compute_request_metrics(records, traces=traces)
-    assert metrics["tokens"]["output_expected"]["mean"] == 20
-    assert metrics["tokens"]["output_expected"]["std"] == 9
+    signals = request_signals(records, traces=traces)
+    assert signals["tokens"]["output_expected"] == [11, 29]

@@ -137,7 +137,7 @@ sequenceDiagram
     L-->>WF: exit 1 if job_event.json names power_missing
     WF->>L: infx.launch cleanup (post-run)
     L-->>WF: exit 0
-    Note over WF: collect-results.yml + collect-job-events.yml<br/>download the artifacts across the whole sweep
+    Note over WF: collect-job-events.yml collects job events.<br/>Benchmark results stay in per-job bmk_* artifacts.
 ```
 
 Results reach the workspace root in `finish_single_node`, the cleanup the driver
@@ -153,6 +153,34 @@ The other paths keep phases 1 and 3 and change the middle of phase 2:
 | `srt-batch` | The launcher submits a wrapper that reruns the same command inside the allocation with `INFX_BATCH_REENTRY=1`. The inner run follows the diagram and the outer one merges its `job_event.json`. |
 | `srt-video` | Same shape as `srt-single` with a services-only recipe. The exit cleanup is `finish_video`. |
 
+## Per-job benchmark artifacts
+
+Each job uploads its own `bmk_*` or `eval_*` artifact for live previews.
+The `bundle-points` job copies these files into `benchmark-points-v1` for
+bulk download. Each directory retains the job artifact name, so two jobs
+can use the same filenames. The bundle carries the raw measurements and
+evaluation samples, not a second set of calculated scores. Retry packaging
+if the bundle is missing or older than a point. Sweeps no longer create
+`results_bmk/agg_bmk.json` or query the production database for a comparison.
+Use the app to compare runs. A fixed-sequence `agg_<point>.json` is still a
+single point, not a cross-job aggregate. With `fixed_throughput_version: 1`,
+it records total and output token rates, physical GPU allocation and raw
+`fixed_latency_ms` values. Ingestion derives per-GPU rates and interactivity.
+
+AgentX `request_signals.version: 1` holds numeric latency columns, paired
+output lengths, completion offsets and duration. Its `tokens` columns contain
+input, actual output and trace-expected output lengths, including requests
+without usable latency. The app computes their distributions and derives the
+prefix hit rate from `theoretical_prefix_cache_hit` counters or a reported
+average and its unit. It also builds latency, interactivity, QPS and throughput
+summaries. Job events omit derived values
+that were not measured by the client. Request checks, power validation and
+artifact redaction still run before publication.
+
+The `run-stats` upload keeps the original `run_stats.json` name. Version 2
+records job conclusions by hardware for all attempts. The app excludes skipped
+jobs and counts successes. An empty hardware bucket stays empty.
+
 ## AgentX artifacts
 
 Deploy the InferenceX-app ingest reader before enabling the producer contract below.
@@ -161,7 +189,7 @@ artifacts. Match all three uploads by `RESULT_FILENAME` within the same run atte
 
 | Artifact | Contents |
 |---|---|
-| `bmk_agentic_<RESULT_FILENAME>` | One JSON row per concurrency with client metrics, request accounting, topology, power audit and `server_metrics_metadata`. |
+| `bmk_agentic_<RESULT_FILENAME>` | One JSON row per concurrency with client measurements, request accounting, topology, power audit and `server_metrics_metadata`. |
 | `agentic_<RESULT_FILENAME>` | AIPerf exports under `aiperf_artifacts/`, prefixed by `conc_<N>/` on multinode runs. Includes `profile_export.jsonl`, `profile_export_aiperf.json` and any `server_metrics_export.*` files (JSON, CSV or JSONL). |
 | `server_logs_<RESULT_FILENAME>` or `multinode_server_logs_<RESULT_FILENAME>` | Worker logs in `srt-single-node-logs.tar.gz` or `multinode_server_logs.tar.gz`. |
 

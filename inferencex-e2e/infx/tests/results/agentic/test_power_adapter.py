@@ -156,6 +156,30 @@ def test_cached_share_is_used_only_when_engine_counters_check_out(change, share)
     assert _trusted_cached_share({"disagg": False, **TRUSTED_CACHE_FIELDS, **change}) == share
 
 
+@pytest.mark.parametrize(("metric", "expected"), [
+    ({"sum": 6, "count": 10}, 0.5),
+    ({"avg": 60, "unit": "%"}, 0.5),
+    ({"avg": 0.499999, "unit": ""}, 0.5),
+    ({"sum": 4, "count": 10}, None),
+    (None, None),
+])
+def test_cached_share_checks_raw_measurements_before_ingest(metric, expected):
+    from infx.results.agentic.power_adapter import _trusted_cached_share
+
+    lengths = [4096] * 8
+    row = {
+        **TRUSTED_CACHE_FIELDS,
+        "disagg": False,
+        "request_signals": {"tokens": {"input": lengths}, "theoretical_prefix_cache_hit": metric},
+        "request_metrics": {"tokens": {"input": {"total": 32768}}},
+    }
+    assert _trusted_cached_share(row) == expected
+    lengths[0] += 1
+    assert _trusted_cached_share(row) is None
+    lengths.pop()
+    assert _trusted_cached_share(row) is None
+
+
 @pytest.mark.parametrize("require_power", [False, True])
 @pytest.mark.parametrize(
     "aggregate_bytes",

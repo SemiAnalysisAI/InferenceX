@@ -492,6 +492,17 @@ jobs:
             ${{ env.INFERENCEX_E2E_ROOT }}/sample*.jsonl
           if-no-files-found: ${{ inputs.eval-only && 'error' || 'ignore' }}
 
+      - name: Summarize acceptance gate
+        if: ${{ always() && inputs.eval-only && inputs.scenario-type == 'agentic-coding' && env.SPEC_DECODING != 'none' && env.INFERENCEX_LAUNCH_PYTHON != '' }}
+        continue-on-error: true
+        env:
+          PYTHONPATH: ${{ github.workspace }}/.result-tooling/inferencex-e2e
+        run: |
+          source "$PYTHONPATH/benchmarks/check_env.sh"
+          check_env_vars INFERENCEX_LAUNCH_PYTHON INFERENCEX_E2E_ROOT RESULT_FILENAME
+          "$INFERENCEX_LAUNCH_PYTHON" -P -m infx.srt_slurm.al_gate summarize \
+            "$INFERENCEX_E2E_ROOT/al_gate_${RESULT_FILENAME}.json" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Verify eval scores
         if: ${{ (success() || failure()) && inputs.eval-only }}
         env:

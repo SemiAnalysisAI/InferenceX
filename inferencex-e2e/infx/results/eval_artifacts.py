@@ -18,6 +18,7 @@ from infx.results.artifacts import (
 )
 from infx.results.evals import (
     as_bool,
+    build_rows,
     read_eval_results,
     result_concurrency,
     result_error,
@@ -40,6 +41,16 @@ def _lowered(value: Any) -> Any:
 
 
 LEGACY_EVAL_SUITE = "<legacy-eval-suite>"
+LEGACY_EVAL_AGGREGATE = "eval_results_all"
+
+
+def is_eval_artifact(name: str) -> bool:
+    """Whether the artifact is a per-job eval result, not a summary or server log."""
+    return (
+        name.startswith("eval_")
+        and name not in {"eval_", LEGACY_EVAL_AGGREGATE}
+        and not name.startswith("eval_server_logs_")
+    )
 
 
 def invalid_eval_suite(row: dict[str, Any]) -> bool:
@@ -73,12 +84,7 @@ def eval_result_key(row: dict[str, Any]) -> tuple[Any, ...]:
 def raw_eval_artifact_dirs(artifacts_dir: Path) -> list[Path]:
     """Return raw eval result artifacts, excluding aggregate and debug artifacts."""
     return sorted(
-        path
-        for path in artifacts_dir.iterdir()
-        if path.is_dir()
-        and path.name.startswith("eval_")
-        and path.name != "eval_results_all"
-        and not path.name.startswith("eval_server_logs_")
+        path for path in artifacts_dir.iterdir() if path.is_dir() and is_eval_artifact(path.name)
     )
 
 
@@ -173,11 +179,11 @@ def _raw_results(artifact: RawEvalArtifact) -> dict[Path, dict[str, Any]]:
     return read_eval_results(artifact.path.glob("results*.json"))
 
 
-def raw_eval_key_rows(
+def _raw_eval_rows(
     artifacts_dir: Path,
-) -> tuple[list[tuple[Any, ...]], list[str]]:
-    """Build and validate logical identities from raw eval artifacts."""
-    rows: list[tuple[Any, ...]] = []
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Build scored rows from the latest validated result for each job concurrency."""
+    rows: list[dict[str, Any]] = []
     errors: list[str] = []
     for artifact_dir in raw_eval_artifact_dirs(artifacts_dir):
         artifact = read_raw_artifact(artifact_dir)
@@ -200,7 +206,7 @@ def raw_eval_key_rows(
                         f"{prefix} has result {path.name!r} for unexpected concurrency {conc}"
                     )
 
-        for _, conc in artifact.contributions:
+        for key, conc in artifact.contributions:
             latest = select_latest_result(results, concurrency=conc)
             conc_label = f" for concurrency {conc}" if conc is not None else ""
             if latest is None:
@@ -211,10 +217,17 @@ def raw_eval_key_rows(
                 errors.append(f"{prefix} latest result {latest.name!r}{conc_label} {error}")
                 continue
             contribution_meta = {**meta, "conc": conc} if conc is not None else meta
-            rows.extend(
-                eval_result_key({**contribution_meta, "task": task})
-                for task in results[latest]["results"]
+            scored = build_rows(
+                results[latest],
+                contribution_meta,
+                source=f"eval_results/{artifact_dir.name}/{latest.name}",
             )
+            if any(not row["infrastructure_success"] for row in scored):
+                errors.append(f"{prefix} latest result {latest.name!r} has no usable score")
+            elif any(eval_key(row) != key for row in scored):
+                errors.append(f"{prefix} result identity does not match meta_env.json")
+            else:
+                rows.extend(scored)
     return rows, errors
 
 
@@ -243,27 +256,34 @@ def _aggregate_rows(paths: list[Path]) -> tuple[list[tuple[Any, ...]], int, list
     return rows, row_count, errors
 
 
-def inspect_eval_artifacts(
+def inspect_eval_rows(
     artifacts_dir: Path,
-) -> tuple[list[tuple[Any, ...]], list[str]]:
-    """Return raw result identities and all raw/aggregate consistency errors."""
-    raw_rows, errors = raw_eval_key_rows(artifacts_dir)
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Validate per-job rows and cross-check a legacy aggregate when present."""
+    rows, errors = _raw_eval_rows(artifacts_dir)
+    raw_rows = [eval_result_key(row) for row in rows]
     errors.extend(duplicate_identity_errors("raw eval", raw_rows))
 
-    aggregate_dir = artifacts_dir / "eval_results_all"
+    aggregate_dir = artifacts_dir / LEGACY_EVAL_AGGREGATE
+    if not aggregate_dir.exists():
+        return rows, errors
     aggregate_files = list(aggregate_dir.glob("*.json"))
-    if not raw_rows and not aggregate_dir.exists():
-        return raw_rows, errors
     if not aggregate_files:
         errors.append("missing eval_results_all aggregate artifact")
-        return raw_rows, errors
+        return rows, errors
     aggregate_rows, row_count, aggregate_errors = _aggregate_rows(aggregate_files)
     errors.extend(aggregate_errors)
     if row_count == 0:
         errors.append("eval_results_all contains no rows")
     errors.extend(duplicate_identity_errors("eval aggregate", aggregate_rows))
     errors.extend(validate_identity_set("eval aggregate", set(raw_rows), set(aggregate_rows)))
-    return raw_rows, errors
+    return rows, errors
+
+
+def inspect_eval_artifacts(artifacts_dir: Path) -> tuple[list[tuple[Any, ...]], list[str]]:
+    """Return validated task identities and all raw/aggregate consistency errors."""
+    rows, errors = inspect_eval_rows(artifacts_dir)
+    return [eval_result_key(row) for row in rows], errors
 
 
 def _source_parts(source: Any) -> list[str]:
@@ -356,7 +376,8 @@ def dedupe_reran_evals(artifacts_dir: Path) -> list[str]:
     """Collapse reran eval duplicates in place; return a change log."""
     aggregate_sources: dict[tuple[Any, ...], list[Any]] = {}
     aggregates = {}
-    for path in sorted((artifacts_dir / "eval_results_all").glob("*.json")):
+    aggregate_dir = artifacts_dir / LEGACY_EVAL_AGGREGATE
+    for path in sorted(aggregate_dir.glob("*.json")):
         try:
             data = load_json(path)
         except (OSError, UnicodeDecodeError, json.JSONDecodeError):
@@ -369,6 +390,7 @@ def dedupe_reran_evals(artifacts_dir: Path) -> list[str]:
                 aggregate_sources.setdefault(eval_key(row), []).append(row.get("source"))
 
     best: dict[tuple[Any, ...], tuple[tuple[int, str], str, Path, dict[str, Any]]] = {}
+    unresolved: set[tuple[Any, ...]] = set()
     artifacts = []
     for path in raw_eval_artifact_dirs(artifacts_dir):
         artifact = read_raw_artifact(path)
@@ -377,6 +399,7 @@ def dedupe_reran_evals(artifacts_dir: Path) -> list[str]:
         for key, key_conc in artifact.contributions:
             latest = select_latest_result(results, concurrency=key_conc)
             if latest is None:
+                unresolved.add(key)
                 continue
             candidate = (result_order(latest), artifact.path.name, latest, results[latest])
             current = best.get(key)
@@ -384,11 +407,18 @@ def dedupe_reran_evals(artifacts_dir: Path) -> list[str]:
                 best[key] = candidate
 
     winners: dict[tuple[Any, ...], Path] = {}
+    legacy = aggregate_dir.exists()
     for key, (_, artifact_name, path, data) in best.items():
         if result_error(data) is not None:
             continue
-        if any(artifact_name in _source_parts(source) for source in aggregate_sources.get(key, [])):
-            winners[key] = path
+        if legacy:
+            sources = aggregate_sources.get(key, [])
+            if not any(artifact_name in _source_parts(source) for source in sources):
+                continue
+        elif key in unresolved:
+            # A retry with no result has no timestamp to prove it was superseded.
+            continue
+        winners[key] = path
 
     messages = _dedupe_eval_aggregate(aggregates, winners)
     for artifact in artifacts:

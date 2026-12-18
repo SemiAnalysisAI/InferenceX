@@ -355,7 +355,7 @@ def final_points(run: dict, matrix: dict, rows: list[dict]) -> list[Point]:
 
 
 def final_evals(run: dict, eval_rows: list[dict]) -> list[Evaluation]:
-    """The evals of passed sweep ``run`` from its aggregate ``eval_rows``, by concurrency."""
+    """The validated evals of passed sweep ``run``, by concurrency."""
     from infx.results.eval_artifacts import eval_key
 
     return [

@@ -11,7 +11,7 @@ from infx.core.values import parse_component_metadata
 from infx.results.metadata import speculation_fields
 from infx.results.topology import Parallelism, validate_parallelism
 
-from .request_metrics import compute_request_metrics
+from .request_metrics import cache_signal, request_signals
 
 
 def _endpoint_roles(env: Mapping[str, str], *, has_router: bool) -> dict[str, str]:
@@ -258,14 +258,17 @@ def build_result(
         if isinstance(dataset, dict):
             agg["dataset"] = dataset
 
-    request_flat, request_nested = compute_request_metrics(records, aggregate, traces=traces)
-
-    if "total_tput_tps" in request_flat and num_gpus > 0:
-        request_nested["throughput"]["per_gpu"] = {
-            "total_tput_tps": request_flat["total_tput_tps"] / num_gpus,
-            "output_tput_tps": request_flat.get("output_tput_tps", 0) / num_gpus,
-            "input_tput_tps": request_flat.get("input_tput_tps", 0) / num_gpus,
+    signals = request_signals(records, traces)
+    signals["theoretical_prefix_cache_hit"] = cache_signal(
+        aggregate.get("theoretical_prefix_cache_hit")
+    )
+    agg["request_signals"] = signals
+    # Klaud and power validation need counts before the app reads the job.
+    agg["request_metrics"] = {
+        "tokens": {
+            key: {"total": sum(values)} if values else {}
+            for key, values in signals["tokens"].items()
+            if key in ("input", "output_actual")
         }
-
-    agg["request_metrics"] = request_nested
+    }
     return agg

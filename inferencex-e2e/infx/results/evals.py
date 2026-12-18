@@ -171,7 +171,7 @@ def _configured_scores(task_results: dict[str, Any], task_config: dict[str, Any]
 
 
 def extract_metrics(data: dict[str, Any], *, source: str) -> list[dict[str, Any]]:
-    """Extract collector metrics from loaded JSON without I/O or input mutation.
+    """Extract task metrics from loaded JSON without I/O or input mutation.
 
     Configured filters use the last value in each family. Missing sample counts
     remain supported; invalid counts and integration failures produce failed
@@ -318,7 +318,7 @@ def build_rows(
     *,
     source: str,
 ) -> list[dict[str, Any]]:
-    """Build collector rows from loaded result/metadata mappings without I/O.
+    """Build scored rows from loaded result/metadata mappings without I/O.
 
     Primary scores prefer strict, accuracy, then flexible metrics. An invalid
     primary produces a failed row rather than falling back to a secondary score.

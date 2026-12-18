@@ -80,16 +80,16 @@ def agentx_aggregate() -> dict:
 @pytest.mark.parametrize(("files", "gpu_count", "expected"), [
     ({"pt.json": FIXED}, 8, dict(
         source="pt.json", conc=4, requests_completed=98, requests_failed=2, request_throughput=2.5,
-        output_throughput=1000.0, total_throughput_per_gpu=200.0, ttft_p50_ms=120.0,
+        output_throughput=1000.0, total_throughput_per_gpu=None, ttft_p50_ms=120.0,
         ttft_p99_ms=480.0, tpot_p50_ms=12.5)),
     ({f"{MULTINODE}.json": {**FIXED, "benchmark_outcome": {"failed": 5}}, f"{MULTINODE}.pytorch.json": []},
      None, dict(source=f"{MULTINODE}.json", conc=4, requests_completed=98, requests_failed=5,
-                request_throughput=2.5, output_throughput=1000.0, total_throughput_per_gpu=100.0,
+                request_throughput=2.5, output_throughput=1000.0, total_throughput_per_gpu=None,
                 ttft_p50_ms=120.0, ttft_p99_ms=480.0, tpot_p50_ms=12.5)),
     ({"pt_conc4.json": agentx_aggregate()}, None, dict(
         source="pt_conc4.json", conc=4, requests_completed=2, requests_failed=1,
-        request_throughput=1.0, output_throughput=100.0, total_throughput_per_gpu=125.0,
-        ttft_p50_ms=35.0, ttft_p99_ms=None, tpot_p50_ms=19.0)),
+        request_throughput=None, output_throughput=None, total_throughput_per_gpu=None,
+        ttft_p50_ms=None, ttft_p99_ms=None, tpot_p50_ms=None)),
 ])  # fmt: skip
 def test_the_record_reports_each_benchmark_point_the_launch_produced(tmp_path, files, gpu_count, expected):
     (tmp_path / "pt_stale.json").write_text(json.dumps(FIXED))

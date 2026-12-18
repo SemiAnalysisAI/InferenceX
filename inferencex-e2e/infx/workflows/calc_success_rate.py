@@ -44,8 +44,8 @@ def extract_hardware_from_name(
     return None
 
 
-def calculate_hardware_success_rates() -> dict[str, dict[str, int]]:
-    """Count successful and total non-skipped jobs per hardware in the current Actions run."""
+def collect_job_conclusions() -> dict[str, list[str | None]]:
+    """Keep each matched job attempt, including skipped and unfinished jobs."""
     hardware_labels = load_hardware_labels()
     patterns = build_hardware_match_patterns(hardware_labels)
     run_id = int(os.environ["GITHUB_RUN_ID"])
@@ -56,35 +56,17 @@ def calculate_hardware_success_rates() -> dict[str, dict[str, int]]:
         "jobs",
         {"filter": "all"},
     )
-    success_rates = {hardware: {"n_success": 0, "total": 0} for hardware in hardware_labels}
+    conclusions: dict[str, list[str | None]] = {hardware: [] for hardware in hardware_labels}
     for job in jobs:
         hardware = extract_hardware_from_name(job["name"], patterns)
-        if hardware and job["conclusion"] != "skipped":
-            success_rates[hardware]["total"] += 1
-            if job["conclusion"] == "success":
-                success_rates[hardware]["n_success"] += 1
-    return success_rates
-
-
-def print_success_rates(success_rates: dict[str, dict[str, int]]) -> None:
-    """Pretty print the success rates."""
-    print("\n" + "=" * 60)
-    print("Hardware Success Rates")
-    print("=" * 60)
-    print(f"{'Hardware':<20} {'Success':<10} {'Total':<10} {'Rate':<10}")
-    print("-" * 60)
-
-    for hardware, stats in sorted(success_rates.items()):
-        if stats["total"] > 0:
-            rate = (stats["n_success"] / stats["total"]) * 100
-            print(f"{hardware:<20} {stats['n_success']:<10} {stats['total']:<10} {rate:<10.2f}%")
-    print("=" * 60)
+        if hardware:
+            conclusions[hardware].append(job["conclusion"])
+    return conclusions
 
 
 def main() -> None:
-    """Print per-hardware success rates for this run and write them to <argv[1]>.json."""
-    run_stats = calculate_hardware_success_rates()
-    print_success_rates(run_stats)
+    """Write raw job conclusions for the app to aggregate."""
+    run_stats = {"version": 2, "hardware": collect_job_conclusions()}
 
     with open(f"{sys.argv[1]}.json", "w") as f:
         json.dump(run_stats, f, indent=2)

@@ -1,22 +1,19 @@
-"""Tests for eval result aggregation."""
-
 import json
 import math
 import os
-import subprocess
-import sys
 from copy import deepcopy
 from pathlib import Path
 
 import pytest
 from hypothesis import given, strategies as st
 
-from infx.results.collect_eval_results import collect_eval_rows, detect_lm_eval_jsons, gpqa_rows
+from infx.results.eval_artifacts import inspect_eval_rows
 from infx.results.evals import (
     EVAL_RESULT_FORMAT,
     build_row,
     build_rows,
     extract_metrics,
+    read_eval_results,
     result_concurrency,
     select_latest_result,
     select_latest_results,
@@ -29,11 +26,10 @@ from infx.results.evals import (
      "DECODE_TP": "8", "DECODE_DCP_SIZE": "4", "DECODE_PCP_SIZE": "2"},
     {"IS_MULTINODE": "true", "PREFILL_TP": "1", "PREFILL_DWDP_SIZE": "8", "DECODE_TP": "8"},
 ])
-def test_collected_rows_match_raw_identity_with_parallelism(
+def test_eval_rows_match_raw_identity_with_parallelism(
     tmp_path: Path, environ: dict[str, str],
 ) -> None:
     from infx.bench.eval import meta
-    from infx.results.eval_artifacts import inspect_eval_artifacts
 
     raw = tmp_path / "eval_point"
     raw.mkdir()
@@ -46,12 +42,10 @@ def test_collected_rows_match_raw_identity_with_parallelism(
         "results": {"gsm8k": {"exact_match,strict-match": 0.9}},
         "configs": {"gsm8k": {"filter_list": [{"name": "strict-match"}]}},
     }))
-    (tmp_path / "eval_results_all").mkdir()
-    (tmp_path / "eval_results_all" / "agg_eval_all.json").write_text(
-        json.dumps(collect_eval_rows(tmp_path))
-    )
 
-    assert inspect_eval_artifacts(tmp_path)[1] == []
+    rows, errors = inspect_eval_rows(tmp_path)
+    assert not errors
+    assert [row["task"] for row in rows] == ["gsm8k"]
 
 
 @pytest.mark.parametrize("batched", [False, True])
@@ -132,33 +126,31 @@ def test_extract_metrics_keeps_raw_values_for_other_callers() -> None:
     ({"exact_match,extract": 0.75, "exact_match_stderr,extract": 0.04},
      {"filter_list": [{"name": "extract"}]}, (0.75, "em_flexible", 0.04)),
 ])
-def test_collector_metric_precedence(
-    tmp_path: Path, metrics: dict, config: dict, expected: tuple,
+def test_eval_metric_precedence(
+    metrics: dict, config: dict, expected: tuple,
 ) -> None:
-    (tmp_path / "meta_env.json").write_text("{}")
-    (tmp_path / "results.json").write_text(json.dumps({
+    data = {
         "lm_eval_version": "test", "results": {"task": metrics},
         "configs": {"task": config},
-    }))
+    }
 
-    [row] = collect_eval_rows(tmp_path)
+    [row] = build_rows(data, {}, source="results.json")
 
     assert (row["score"], row["score_name"], row["score_se"]) == expected
     assert row["infrastructure_success"] is True
 
 
 @pytest.mark.parametrize("score", [True, "0.5", -0.1, 1.1, float("nan"), float("inf")])
-def test_invalid_primary_does_not_fall_back_to_valid_secondary(tmp_path: Path, score: object) -> None:
-    (tmp_path / "meta_env.json").write_text("{}")
-    (tmp_path / "results.json").write_text(json.dumps({
+def test_invalid_primary_does_not_fall_back_to_valid_secondary(score: object) -> None:
+    data = {
         "lm_eval_version": "test",
         "results": {"task": {"acc,strict": score, "acc,none": 0.5}},
         "configs": {"task": {"metric_list": [{"metric": "acc"}],
                               "filter_list": [{"name": "strict"}, {"name": "none"}]}},
         "n-samples": {"task": {"effective": 8}},
-    }))
+    }
 
-    [row] = collect_eval_rows(tmp_path)
+    [row] = build_rows(data, {}, source="results.json")
 
     assert row["score"] is None
     assert row["em_strict"] is None
@@ -170,10 +162,9 @@ def test_invalid_primary_does_not_fall_back_to_valid_secondary(tmp_path: Path, s
     }
 
 
-def test_one_sample_stderr_sentinel_is_published_as_null(tmp_path: Path) -> None:
+def test_one_sample_stderr_sentinel_is_published_as_null() -> None:
     # lm-eval writes the string "N/A" as the stderr of a metric with one sample.
-    (tmp_path / "meta_env.json").write_text("{}")
-    (tmp_path / "results.json").write_text(json.dumps({
+    data = {
         "lm_eval_version": "test",
         "results": {"gsm8k": {
             "exact_match,strict-match": 1.0, "exact_match_stderr,strict-match": "N/A",
@@ -183,14 +174,13 @@ def test_one_sample_stderr_sentinel_is_published_as_null(tmp_path: Path) -> None
             {"name": "strict-match"}, {"name": "flexible-extract"},
         ]}},
         "n-samples": {"gsm8k": {"original": 1319, "effective": 1}},
-    }))
+    }
 
-    [row] = collect_eval_rows(tmp_path)
+    [row] = build_rows(data, {}, source="results.json")
 
     assert (row["score"], row["em_strict"], row["em_flexible"]) == (1.0, 1.0, 0.0)
     assert (row["score_se"], row["em_strict_se"], row["em_flexible_se"]) == (None, None, None)
     assert row["infrastructure_success"] is True
-
 
 
 @pytest.mark.parametrize("error,expected", [
@@ -198,14 +188,13 @@ def test_one_sample_stderr_sentinel_is_published_as_null(tmp_path: Path) -> None
     ("", {"type": "IntegrationError", "message": ""}),
     ({}, {}),
 ])
-def test_collector_retains_error_value_semantics(tmp_path: Path, error: object, expected: object) -> None:
-    (tmp_path / "meta_env.json").write_text("{}")
-    (tmp_path / "results.json").write_text(json.dumps({
+def test_eval_retains_error_value_semantics(error: object, expected: object) -> None:
+    data = {
         "lm_eval_version": "test", "results": {"task": {"acc": 0.5}},
         "integration_error": error, "n-samples": {"task": {"effective": 8}},
-    }))
+    }
 
-    [row] = collect_eval_rows(tmp_path)
+    [row] = build_rows(data, {}, source="results.json")
 
     assert row["integration_error"] == expected
     assert row["infrastructure_success"] is (error is None)
@@ -218,22 +207,20 @@ def test_collector_retains_error_value_semantics(tmp_path: Path, error: object, 
     (float("inf"), False), (0.5, True), (1, True),
 ])
 def test_effective_count_accepts_only_positive_finite_numbers(
-    tmp_path: Path, effective: object, success: bool,
+    effective: object, success: bool,
 ) -> None:
     from infx.results.evals import result_error
 
-    (tmp_path / "meta_env.json").write_text("{}")
-    path = tmp_path / "results.json"
-    path.write_text(json.dumps({
+    data = {
         "lm_eval_version": "test", "results": {"task": {"acc": 0.5}},
         "n-samples": {"task": {"effective": effective}},
-    }))
+    }
 
-    [row] = collect_eval_rows(tmp_path)
+    [row] = build_rows(data, {}, source="results.json")
 
     assert row["infrastructure_success"] is success
     assert row["n_eff"] == (effective if success else 0)
-    assert (result_error(json.loads(path.read_text())) is None) is success
+    assert (result_error(data) is None) is success
 
 
 @pytest.mark.parametrize("config,error", [
@@ -242,14 +229,13 @@ def test_effective_count_accepts_only_positive_finite_numbers(
     ({"filter_list": [None]}, TypeError),
     ({"filter_list": [{}]}, KeyError),
 ])
-def test_collector_preserves_malformed_config_errors(tmp_path: Path, config: dict, error: type) -> None:
-    (tmp_path / "meta_env.json").write_text("{}")
-    (tmp_path / "results.json").write_text(json.dumps({
+def test_eval_preserves_malformed_config_errors(config: dict, error: type) -> None:
+    data = {
         "lm_eval_version": "test", "results": {"task": {"acc": 0.5}},
         "configs": {"task": config},
-    }))
+    }
     with pytest.raises(error):
-        collect_eval_rows(tmp_path)
+        build_rows(data, {}, source="results.json")
 
 
 def test_build_row_preserves_topology_defaults_and_score_precedence() -> None:
@@ -290,7 +276,7 @@ def test_result_readers_recognize_format_markers(
     path = tmp_path / "results.json"
     path.write_text(json.dumps(payload))
     expected = [path] if recognized else []
-    assert detect_lm_eval_jsons(tmp_path) == expected
+    assert list(read_eval_results([path])) == expected
 
 
 @pytest.mark.parametrize("name,expected", [
@@ -347,18 +333,6 @@ def _write_lm_eval_result(
     }))
 
 
-def test_collector_discovers_custom_names_but_not_metadata_or_nested_files(
-    tmp_path: Path,
-) -> None:
-    custom = tmp_path / "custom.json"
-    _write_lm_eval_result(custom, 0.75)
-    _write_lm_eval_result(tmp_path / "meta_env.json", 0.25)
-    nested = tmp_path / "nested"
-    nested.mkdir()
-    _write_lm_eval_result(nested / "results.json", 0.5)
-    assert detect_lm_eval_jsons(tmp_path) == [custom]
-
-
 @pytest.mark.parametrize("batched,expected_names", [
     (False, ["custom_2026-06-27T02-00-00.json"]),
     (True, [
@@ -367,7 +341,7 @@ def test_collector_discovers_custom_names_but_not_metadata_or_nested_files(
         "results_2026-06-27T01-00-00_conc16.json",
     ]),
 ])
-def test_collector_selects_retries_and_orders_concurrencies(
+def test_eval_selects_retries_and_orders_concurrencies(
     tmp_path: Path, batched: bool, expected_names: list[str],
 ) -> None:
     for name in (
@@ -380,48 +354,11 @@ def test_collector_selects_retries_and_orders_concurrencies(
     ):
         _write_lm_eval_result(tmp_path / name, 0.75)
 
-    assert [path.name for path in detect_lm_eval_jsons(tmp_path, batched)] == expected_names
+    results = read_eval_results(tmp_path.glob("*.json"))
+    assert [path.name for path in select_latest_results(results, batched=batched)] == expected_names
 
 
-def test_collector_cli_runs_outside_checkout(tmp_path: Path) -> None:
-    artifact = tmp_path / "eval_input"
-    artifact.mkdir()
-    (artifact / "meta_env.json").write_text('{"conc": 4}')
-    result = artifact / "custom.json"
-    _write_lm_eval_result(result, 0.75)
-    env = dict(os.environ)
-    env["PYTHONPATH"] = str(Path(__file__).resolve().parents[3])
-
-    completed = subprocess.run(
-        [sys.executable, "-m", "infx.results.collect_eval_results",
-         str(artifact), "test"],
-        cwd=tmp_path, env=env, capture_output=True, text=True, timeout=10,
-    )
-
-    assert completed.returncode == 0, completed.stderr
-    assert completed.stderr == ""
-    assert "### Single-Node Eval Results" in completed.stdout
-    rows = json.loads((tmp_path / "agg_eval_test.json").read_text())
-    assert len(rows) == 1
-    assert rows[0]["score"] == 0.75
-    assert rows[0]["conc"] == 4
-    assert rows[0]["source"] == str(result)
-
-
-def test_collect_eval_rows_reads_eval_sets_in_name_order(tmp_path: Path) -> None:
-    scores = {"tp8_dpa": 0.8, "tp4": 0.4, "tp8": 0.81, "tp2": 0.2, "tp4_dpa": 0.41, "tp1": 0.1}
-    for name, score in scores.items():
-        artifact = tmp_path / f"eval_dsr1_8k1k_{name}_conc64"
-        artifact.mkdir()
-        (artifact / "meta_env.json").write_text('{"conc": 64}')
-        _write_lm_eval_result(artifact / "results.json", score)
-
-    rows = collect_eval_rows(tmp_path)
-
-    assert [row["score"] for row in rows] == [0.1, 0.2, 0.4, 0.41, 0.81, 0.8]
-
-
-def test_collect_eval_rows_expands_batched_concurrencies(
+def test_eval_rows_expands_batched_concurrencies(
     tmp_path: Path,
 ) -> None:
     artifact_dir = tmp_path / "eval_batch"
@@ -456,260 +393,54 @@ def test_collect_eval_rows_expands_batched_concurrencies(
         0.91,
     )
 
-    rows = collect_eval_rows(tmp_path)
-
+    rows, errors = inspect_eval_rows(tmp_path)
+    assert not errors
     assert [row["conc"] for row in rows] == [4, 16]
     assert [row["score"] for row in rows] == [0.90, 0.91]
     assert {row["eval_suite"] for row in rows} == {"gsm8k"}
 
 
-def test_collect_eval_rows_ignores_failed_batch_points(
-    tmp_path: Path,
-) -> None:
-    artifact_dir = tmp_path / "eval_batch"
-    artifact_dir.mkdir()
-    (artifact_dir / "meta_env.json").write_text(json.dumps({
-        "is_multinode": True,
-        "eval_concs": [4, 16],
-        "completed_eval_concs": [4],
-        "failed_eval_concs": [16],
-        "conc": 4,
-    }))
-    _write_lm_eval_result(
-        artifact_dir / "results_test_conc4.json",
-        0.90,
-    )
-    _write_lm_eval_result(
-        artifact_dir / "results_test_conc16.json",
-        0.91,
-    )
-
-    rows = collect_eval_rows(tmp_path)
-
-    assert [row["conc"] for row in rows] == [4]
-
-
-
-def test_collect_eval_rows_retains_integration_and_sample_failures(
-    tmp_path: Path,
-) -> None:
-    for name, invalid in (
-        ("integration", "integration"),
-        ("zero", 0),
-        ("nonnumeric", "unknown"),
-        ("nonfinite", float("nan")),
-        ("malformed", []),
-    ):
-        artifact_dir = tmp_path / f"eval_{name}"
-        artifact_dir.mkdir()
-        (artifact_dir / "meta_env.json").write_text(json.dumps({
-            "eval_suite": "gsm8k",
-        }))
-        result_path = artifact_dir / f"results_{name}.json"
-        _write_lm_eval_result(result_path, 0.0)
-        result = json.loads(result_path.read_text())
-        if invalid == "integration":
-            result["integration_error"] = {
-                "type": "RuntimeError",
-                "message": "vendor verifier checkout failed",
-            }
-        else:
-            result["n-samples"]["gsm8k"]["effective"] = invalid
-        result_path.write_text(json.dumps(result))
-
-    rows = collect_eval_rows(tmp_path)
-    assert len(rows) == 5
-    assert all(row["infrastructure_success"] is False for row in rows)
-    assert all(row["score"] is None for row in rows)
-    assert all(row["n_eff"] == 0 for row in rows)
-    assert {
-        row["integration_error"]["type"]
-        for row in rows
-    } == {"RuntimeError", "InvalidEffectiveSampleCount"}
-
-
-def test_collect_eval_rows_handles_malformed_failure_metadata(
-    tmp_path: Path,
-) -> None:
-    for index, (configs, sample_counts) in enumerate(
-        (
-            (None, None),
-            ({"gsm8k": None}, {"gsm8k": None}),
-        )
-    ):
-        artifact_dir = tmp_path / f"eval_malformed_metadata_{index}"
-        artifact_dir.mkdir()
-        (artifact_dir / "meta_env.json").write_text(
-            json.dumps({"eval_suite": "gsm8k"})
-        )
-        result_path = artifact_dir / f"results_{index}.json"
-        _write_lm_eval_result(result_path, 0.0)
-        result = json.loads(result_path.read_text())
-        result["configs"] = configs
-        result["n-samples"] = sample_counts
-        result["integration_error"] = {
-            "type": "RuntimeError",
-            "message": "setup failed",
-        }
-        result_path.write_text(json.dumps(result))
-
-    rows = collect_eval_rows(tmp_path)
-    assert len(rows) == 2
-    assert all(row["score"] is None for row in rows)
-    assert all(row["n_eff"] == 0 for row in rows)
-    assert all(row["infrastructure_success"] is False for row in rows)
-
-
-def test_collect_eval_rows_accepts_legacy_missing_effective_count(
-    tmp_path: Path,
-) -> None:
-    artifact_dir = tmp_path / "eval_legacy"
-    artifact_dir.mkdir()
-    (artifact_dir / "meta_env.json").write_text(json.dumps({
-        "eval_suite": "gsm8k",
-    }))
-    result_path = artifact_dir / "results_legacy.json"
-    _write_lm_eval_result(result_path, 0.9)
-    result = json.loads(result_path.read_text())
-    result.pop("n-samples")
-    result_path.write_text(json.dumps(result))
-
-    rows = collect_eval_rows(tmp_path)
-
-    assert len(rows) == 1
-    assert rows[0]["score"] == 0.9
-    assert rows[0]["n_eff"] is None
-
-
-def test_collect_eval_rows_does_not_resurrect_stale_valid_result(
-    tmp_path: Path,
-) -> None:
-    artifact_dir = tmp_path / "eval_retry"
-    artifact_dir.mkdir()
-    (artifact_dir / "meta_env.json").write_text(json.dumps({
-        "eval_suite": "kimi_tool_call_schema",
-    }))
-    stale_path = (
-        artifact_dir / "results_kimi_vendor_2026-08-12T01-00-00.000000.json"
-    )
-    _write_lm_eval_result(stale_path, 1.0, task="kimi_tool_call_schema")
-    current_path = (
-        artifact_dir / "results_kimi_vendor_2026-08-12T02-00-00.000000.json"
-    )
-    _write_lm_eval_result(current_path, 0.0, task="kimi_tool_call_schema")
-    result = json.loads(current_path.read_text())
-    result["integration_error"] = {
-        "type": "RuntimeError",
-        "message": "vendor verifier checkout failed",
+@pytest.mark.parametrize("configs,sample_counts", [
+    (None, None),
+    ({"gsm8k": None}, {"gsm8k": None}),
+])
+def test_eval_rows_handle_malformed_failure_metadata(configs, sample_counts) -> None:
+    error = {"type": "RuntimeError", "message": "setup failed"}
+    data = {
+        "results": {"gsm8k": {"acc": 0.0}},
+        "configs": configs,
+        "n-samples": sample_counts,
+        "integration_error": error,
     }
-    current_path.write_text(json.dumps(result))
-    current_path.touch()
-    stale_path.touch()
-
-    rows = collect_eval_rows(tmp_path)
-    assert len(rows) == 1
-    assert rows[0]["infrastructure_success"] is False
-    assert rows[0]["integration_error"]["message"] == (
-        "vendor verifier checkout failed"
-    )
+    [row] = build_rows(data, {}, source="results.json")
+    assert row["integration_error"] == error
+    assert row["score"] is None
+    assert row["n_eff"] == 0
+    assert row["infrastructure_success"] is False
 
 
-def test_collect_eval_rows_uses_mtime_for_newer_legacy_name(
-    tmp_path: Path,
-) -> None:
-    artifact_dir = tmp_path / "eval_retry"
-    artifact_dir.mkdir()
-    (artifact_dir / "meta_env.json").write_text(
-        json.dumps({"eval_suite": "kimi_tool_call_schema"})
-    )
-    stale_path = (
-        artifact_dir / "results_kimi_vendor_2026-08-12T01-00-00.000000.json"
-    )
-    _write_lm_eval_result(stale_path, 1.0, task="kimi_tool_call_schema")
-    current_path = artifact_dir / "results.json"
-    _write_lm_eval_result(current_path, 0.0, task="kimi_tool_call_schema")
-    current = json.loads(current_path.read_text())
-    current["integration_error"] = {
-        "type": "RuntimeError",
-        "message": "latest attempt failed",
-    }
-    current_path.write_text(json.dumps(current))
-    os.utime(current_path, (2_000_000_000, 2_000_000_000))
-
-    rows = collect_eval_rows(tmp_path)
-    assert len(rows) == 1
-    assert rows[0]["infrastructure_success"] is False
-    assert rows[0]["integration_error"]["message"] == "latest attempt failed"
-
-
-def test_collect_eval_rows_retains_missing_or_out_of_range_scores(
-    tmp_path: Path,
-) -> None:
-    for index, score in enumerate(
-        (None, True, float("nan"), float("inf"), -0.1, 1.1)
-    ):
-        artifact_dir = tmp_path / f"eval_invalid_{index}"
-        artifact_dir.mkdir()
-        (artifact_dir / "meta_env.json").write_text(
-            json.dumps({"eval_suite": "kimi_tool_call_schema"})
-        )
-        _write_lm_eval_result(
-            artifact_dir / f"results_{index}.json",
-            score,
-            task="kimi_tool_call_schema",
-        )
-
-    rows = collect_eval_rows(tmp_path)
-    assert len(rows) == 6
-    assert all(row["score"] is None for row in rows)
-    assert all(row["infrastructure_success"] is False for row in rows)
-    assert {
-        row["integration_error"]["type"] for row in rows
-    } == {"InvalidPrimaryScore"}
-
-
-def test_collect_eval_rows_uses_extract_filter_as_primary_score(
-    tmp_path: Path,
-) -> None:
-    artifact_dir = tmp_path / "eval_gpqa"
-    artifact_dir.mkdir()
-    (artifact_dir / "meta_env.json").write_text(
-        json.dumps({"eval_suite": "gpqa_diamond_cot_n_shot"})
-    )
-    (artifact_dir / "results_gpqa.json").write_text(json.dumps({
-        "lm_eval_version": "0.4.0",
-        "results": {
-            "gpqa_diamond_cot_n_shot": {
-                "exact_match,extract_abcd": 0.75,
-                "exact_match_stderr,extract_abcd": 0.02,
-            },
-        },
-        "configs": {
-            "gpqa_diamond_cot_n_shot": {
-                "metric_list": [{"metric": "exact_match"}],
-                "filter_list": [{"name": "extract_abcd"}],
-            },
-        },
-        "n-samples": {
-            "gpqa_diamond_cot_n_shot": {"effective": 8},
-        },
+@pytest.mark.parametrize("legacy", [False, True])
+def test_retry_selection_does_not_resurrect_stale_valid_result(tmp_path: Path, legacy: bool) -> None:
+    stale = tmp_path / "results_2026-08-12T01-00-00.000000.json"
+    latest = tmp_path / ("results.json" if legacy else "results_2026-08-12T02-00-00.000000.json")
+    _write_lm_eval_result(stale, 1.0)
+    latest.write_text(json.dumps({
+        "lm_eval_version": "test",
+        "results": {"gsm8k": {"acc": 0.0}},
+        "integration_error": {"type": "RuntimeError", "message": "latest attempt failed"},
     }))
+    os.utime(latest, (2_000_000_000, 2_000_000_000))
+    os.utime(stale, (2_100_000_000, 2_100_000_000))
 
-    rows = collect_eval_rows(tmp_path)
-
-    assert len(rows) == 1
-    assert rows[0]["score"] == 0.75
-    assert rows[0]["score_name"] == "em_flexible"
+    results = read_eval_results([stale, latest])
+    assert select_latest_result(results) == latest
 
 
-def test_collect_eval_rows_accepts_bfcl_compatibility_and_ignores_native_report(
+def test_eval_rows_accepts_bfcl_compatibility_and_ignores_native_report(
     tmp_path: Path,
 ) -> None:
     artifact_dir = tmp_path / "eval_bfcl"
     artifact_dir.mkdir()
-    (artifact_dir / "meta_env.json").write_text(
-        json.dumps({"eval_suite": "bfcl_smoke"})
-    )
     (artifact_dir / "bfcl_report.json").write_text(
         json.dumps(
             {
@@ -749,7 +480,8 @@ def test_collect_eval_rows_accepts_bfcl_compatibility_and_ignores_native_report(
         )
     )
 
-    rows = collect_eval_rows(tmp_path)
+    [(path, data)] = read_eval_results(artifact_dir.glob("*.json")).items()
+    rows = build_rows(data, {"eval_suite": "bfcl_smoke"}, source=str(path))
 
     assert {row["task"]: row["score"] for row in rows} == tasks
     assert {row["score_name"] for row in rows} == {"accuracy"}
@@ -779,43 +511,3 @@ def test_published_standard_errors_are_finite_non_negative_numbers_or_null(
     for published, raw in ((row["em_strict_se"], strict_se), (row["em_flexible_se"], flex_se)):
         valid = type(raw) in {int, float} and math.isfinite(raw) and raw >= 0
         assert published == (raw if valid else None)
-
-
-def _write_gpqa_set(root: Path, name: str, prefix: str, report: dict) -> None:
-    directory = root / name
-    directory.mkdir()
-    meta = {"infmax_model_prefix": prefix, "hw": "b200", "framework": "sglang",
-            "precision": "fp8", "spec_decoding": "mtp", "conc": 16}
-    (directory / "meta_env.json").write_text(json.dumps(meta))
-    (directory / "gpqa_report.json").write_text(json.dumps({"task": "gpqa_diamond", **report}))
-
-
-def test_gpqa_rows_show_scores_and_list_skips(tmp_path: Path) -> None:
-    root = tmp_path / "evals"
-    root.mkdir()
-    _write_gpqa_set(root, "eval_a", "qwen3.5", {"status": "ok", "score": 0.75, "score_stderr": 0.02})
-    _write_gpqa_set(root, "eval_b", "glm5.2", {"status": "skipped", "reason": "concurrency < 16"})
-    _write_gpqa_set(root, "eval_c", "qwen3.5", {"status": "failed", "reason": "timed out after 7200s"})
-    (root / "eval_gsm8k_only").mkdir()
-    (root / "eval_gsm8k_only" / "meta_env.json").write_text("{}")
-
-    assert gpqa_rows(root) == [
-        ["qwen3.5", "B200", "SGLANG", "FP8", "mtp", 16, "75.00% ±2.00%"],
-        ["glm5.2", "B200", "SGLANG", "FP8", "mtp", 16, "skipped (concurrency < 16)"],
-        ["qwen3.5", "B200", "SGLANG", "FP8", "mtp", 16, "failed (timed out after 7200s)"],
-    ]  # fmt: skip
-
-
-def test_collector_cli_prints_the_gpqa_table(tmp_path: Path) -> None:
-    _write_gpqa_set(tmp_path, "eval_a", "qwen3.5", {"status": "ok", "score": 0.5, "score_stderr": 0.01})
-    _write_lm_eval_result(tmp_path / "eval_a" / "results_x.json", 0.95)
-    env = {**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[3])}
-
-    completed = subprocess.run(
-        [sys.executable, "-m", "infx.results.collect_eval_results", str(tmp_path), "test"],
-        cwd=tmp_path, env=env, capture_output=True, text=True, timeout=10,
-    )  # fmt: skip
-
-    assert completed.returncode == 0, completed.stderr
-    table = completed.stdout.split("### GPQA Diamond\n")[1]
-    assert "| qwen3.5 " in table and "50.00% ±1.00%" in table

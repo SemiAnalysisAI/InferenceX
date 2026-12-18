@@ -10,6 +10,7 @@ import zipfile
 from typing import Any
 
 from infx import github
+from infx.results.eval_artifacts import LEGACY_EVAL_AGGREGATE, is_eval_artifact
 from infx.results.video_artifacts import VIDEO_ARTIFACT
 
 # trusted-external-sweep.yml dispatches e2e-tests.yml on main with this title.
@@ -21,7 +22,13 @@ SOURCE_IDENTITY_FLAGS = ("evals_only", "agentx_fast", "all_evals", "fail_fast")
 FULL_SHA = re.compile(r"[0-9a-f]{40}")
 FULL_SWEEP_LABELS = ("full-sweep-enabled", "non-canary-full-sweep-enabled", "full-sweep-fail-fast")
 
-REUSABLE_AGGREGATE_ARTIFACTS = {"results_bmk", "eval_results_all"}
+REUSABLE_AGGREGATE_ARTIFACTS = {"results_bmk", LEGACY_EVAL_AGGREGATE}
+BENCHMARK_ARTIFACT_PREFIX = "bmk_"
+
+
+def is_benchmark_artifact(name: str) -> bool:
+    """Return whether ``name`` is a per-job fixed-sequence or AgentX benchmark artifact."""
+    return name.startswith(BENCHMARK_ARTIFACT_PREFIX) and len(name) > len(BENCHMARK_ARTIFACT_PREFIX)
 
 
 def completed_pr_runs(
@@ -134,7 +141,7 @@ def has_reusable_result_artifacts(names: set[str]) -> bool:
     """Return whether a run produced ingest-relevant result artifacts."""
     return (
         bool(names & REUSABLE_AGGREGATE_ARTIFACTS)
-        or any(name.startswith("bmk_agentic_") for name in names)
+        or any(is_benchmark_artifact(name) or is_eval_artifact(name) for name in names)
         or (
             "video-sweep-manifest" in names
             and any(VIDEO_ARTIFACT.fullmatch(name) for name in names)
