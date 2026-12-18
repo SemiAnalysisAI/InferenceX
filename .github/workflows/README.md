@@ -437,9 +437,12 @@ to `gh workflow run staged-verdict.yml --ref main --json`.
 
 `preview` verifies the report without publishing. `test` can post one separately
 marked comment for the approved PR #5553 staging only. `publish` requires
-`BUTTER_PERF_LIVE=true`. On a new staging or changed report, the publisher posts
-the new comment, verifies its author and body, then removes the previous
-verdict from that account with the same marker. Test and production markers are separate.
+`BUTTER_PERF_LIVE=true`. A PR keeps one verdict comment. The publisher edits the
+newest verdict from that account in place, for the same run or an earlier one, verifies
+its author, body and update time, then removes any other verdict from that account.
+It posts a new comment only when the PR has no verdict or the report text is unchanged
+after a new staging. A report is rejected when a later staging of any run has succeeded
+on the PR. Publications for one PR run one at a time. Test and production markers are separate.
 When `COMPUTER_VERIFY_WEBHOOK_URL` is set, publishing also requires the repository
 variable `COMPUTER_VERIFY_DELEGATES_PUBLISH=true`. Set it only after the receiving
 checker dispatches this workflow instead of posting directly. Clear it before

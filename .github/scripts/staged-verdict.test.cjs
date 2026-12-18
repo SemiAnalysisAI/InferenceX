@@ -84,6 +84,12 @@ test('only the latest matching successful staging after an explicit request qual
   assert.throws(() => validateStage(input, [command, { ...bot, user: command.user }]));
   assert.throws(() => validateStage({ ...input, workflow: 10 }, [command, bot]));
   assert.throws(() => validateStage(input, [command, bot, { ...bot, id: 23 }]));
+  const another = { ...bot, body: bot.body.replace('48881877985', '42') };
+  validateStage(input, [{ ...another, id: 19 }, command, bot]);
+  validateStage(input, [command, bot,
+    { ...another, id: 23, body: another.body.replace('succeeded', 'failed') }]);
+  assert.throws(() => validateStage(input, [command, bot, { ...another, id: 23 }]),
+    /A later staging succeeded/);
 });
 
 const publisher = { id: 256449835, login: 'butter-robot-infx' };
@@ -101,25 +107,64 @@ test('rejects an unexpected publisher before any comment operation', () => {
   }
 });
 
-test('a restage posts even an identical verdict before deleting only its earlier marker', () => {
+const minute = n => '2026-01-01T00:' + String(n).padStart(2, '0') + ':00Z';
+const callback = {
+  id: 50, user: { login: 'github-actions[bot]' }, body: '', created_at: minute(10), updated_at: minute(12),
+};
+const verdict = (id, body, at) => ({
+  id, user: publisher, body, created_at: minute(at), updated_at: minute(at),
+});
+const path = 'repos/SemiAnalysisAI/InferenceX/issues/';
+const forRun = (body, run) => body.replace(/run=\d+ -->$/, 'run=' + run + ' -->');
+
+test('a verdict for a new run edits the one verdict on the PR and touches no other comment', () => {
   const input = { ...fixture(), stage: 50 };
   const body = input.body;
-  const old = { id: 20, user: publisher, body };
+  const old = verdict(20, forRun(body, 42), 5);
   const other = { ...old, id: 21, user: { ...publisher, id: 1 } };
-  const shadow = { ...old, id: 22, body: fixture('test').body };
+  const shadow = verdict(22, fixture('test').body, 6);
   const calls = [];
-  const posted = publishVerdict(input, [old, other, shadow], body, (args, data) => {
+  const kept = publishVerdict(input, [old, other, shadow, callback], body, (args, data) => {
     if (args[0] === 'user') return publisher;
     calls.push([args[2] || 'GET', args[0]]);
-    if (args[2] === 'POST') return { ...old, id: 60, body: data.body };
-    if (args.length === 1) return old;
+    return args[2] === 'PATCH' ? { ...old, body: data.body, updated_at: minute(30) } : old;
+  });
+  assert.deepEqual([kept.id, kept.body, kept.created_at], [20, body, minute(5)]);
+  assert.deepEqual(calls, [['GET', path + 'comments/20'], ['PATCH', path + 'comments/20']]);
+});
+
+test('two earlier verdicts collapse into the newest one', () => {
+  const input = { ...fixture(), stage: 50 };
+  const first = verdict(20, forRun(input.body, 42), 3);
+  const second = verdict(30, forRun(input.body, 43), 6);
+  const calls = [];
+  const kept = publishVerdict(input, [first, second, callback], input.body, (args, data) => {
+    if (args[0] === 'user') return publisher;
+    calls.push([args[2] || 'GET', args[0]]);
+    if (args[2] === 'PATCH') return { ...second, body: data.body, updated_at: minute(30) };
+    return args[0].endsWith('/20') ? first : second;
+  });
+  assert.equal(kept.id, 30);
+  assert.deepEqual(calls, [['GET', path + 'comments/30'], ['PATCH', path + 'comments/30'],
+    ['GET', path + 'comments/20'], ['DELETE', path + 'comments/20']]);
+});
+
+test('a restage posts an identical verdict before deleting the earlier copy', () => {
+  const input = { ...fixture(), stage: 50 };
+  const body = input.body;
+  const old = verdict(20, body, 5);
+  const calls = [];
+  const posted = publishVerdict(input, [old, callback], body, (args, data) => {
+    if (args[0] === 'user') return publisher;
+    calls.push([args[2] || 'GET', args[0]]);
+    if (args[2] === 'POST') return { ...verdict(60, data.body, 30) };
+    return old;
   });
   assert.equal(posted.id, 60);
-  const path = 'repos/SemiAnalysisAI/InferenceX/issues/';
   assert.deepEqual(calls, [['POST', path + '5553/comments'], ['GET', path + 'comments/20'],
     ['DELETE', path + 'comments/20']]);
   const retry = [];
-  publishVerdict(input, [old, posted], body, args => {
+  publishVerdict(input, [old, callback, posted], body, args => {
     if (args[0] === 'user') return publisher;
     retry.push(args[2] || 'GET');
     return old;
@@ -127,33 +172,64 @@ test('a restage posts even an identical verdict before deleting only its earlier
   assert.deepEqual(retry, ['GET', 'DELETE']);
 });
 
-test('a failed or mismatched post never removes the old verdict', () => {
+test('a failed or mismatched write never removes another verdict', () => {
   const input = { ...fixture(), stage: 50 };
-  const body = fixture('test').body;
-  const old = { id: 20, user: publisher, body };
-  for (const response of [null, { ...old, id: 65, body: 'changed' },
-    { ...old, id: 65, user: { ...publisher, id: 1 } },
-    { ...old, id: 65, user: { login: 'another' } }]) {
+  const stale = verdict(20, input.body, 5);
+  const earlier = verdict(15, forRun(input.body, 42), 3);
+  const changed = verdict(20, forRun(input.body, 43), 5);
+  const edited = { ...changed, body: input.body, updated_at: minute(30) };
+  for (const [existing, method, response] of [
+    [stale, 'POST', null], [stale, 'POST', { ...stale, id: 65, body: 'changed' }],
+    [stale, 'POST', { ...stale, id: 65, user: { ...publisher, id: 1 } }],
+    [stale, 'POST', { ...stale, id: 40 }],
+    [changed, 'PATCH', null], [changed, 'PATCH', { ...edited, body: 'changed' }],
+    [changed, 'PATCH', { ...edited, user: { login: 'another' } }],
+    [changed, 'PATCH', { ...edited, id: 21 }], [changed, 'PATCH', { ...edited, updated_at: minute(12) }],
+  ]) {
     const calls = [];
-    assert.throws(() => publishVerdict(input, [old], body, args => {
+    assert.throws(() => publishVerdict(input, [earlier, existing, callback], input.body, args => {
       if (args[0] === 'user') return publisher;
+      if (!args[2]) return args[0].endsWith('/15') ? earlier : existing;
       calls.push(args[2]);
-      if (!response) throw Error('Post failed');
+      if (!response) throw Error('Write failed');
       return response;
     }));
-    assert.deepEqual(calls, ['POST']);
+    assert.deepEqual(calls, [method]);
   }
 });
 
-test('cleanup rechecks the account ID before deleting a previous verdict', () => {
+test('rechecks each previous verdict before editing or deleting it', () => {
   const input = { ...fixture(), stage: 50 };
-  const old = { id: 20, user: publisher, body: input.body };
-  const posted = { ...old, id: 60 };
-  const calls = [];
-  assert.throws(() => publishVerdict(input, [old, posted], input.body, args => {
-    if (args[0] === 'user') return publisher;
-    calls.push(args[2] || 'GET');
-    return { ...old, user: { ...publisher, id: 1 } };
-  }), /Previous verdict changed/);
-  assert.deepEqual(calls, ['GET']);
+  const old = verdict(20, forRun(input.body, 42), 5);
+  const posted = verdict(60, input.body, 30);
+  for (const [comments, current] of [
+    [[old, callback, posted], { ...old, user: { ...publisher, id: 1 } }],
+    [[old, callback, posted], { ...old, body: old.body + '\nlater edit' }],
+    [[old, callback], { ...old, body: 'edited by hand\n' + old.body }],
+    [[old, callback], { ...old, id: 21 }],
+  ]) {
+    const calls = [];
+    assert.throws(() => publishVerdict(input, comments, input.body, args => {
+      if (args[0] === 'user') return publisher;
+      calls.push(args[2] || 'GET');
+      return current;
+    }), /Previous verdict changed/);
+    assert.deepEqual(calls, ['GET']);
+  }
+});
+
+test('ambiguous earlier verdicts or a missing staging callback stop the publication before any write', () => {
+  const input = { ...fixture(), stage: 50 };
+  const earlier = [1, 2, 3, 4].map(n => verdict(20 + n, forRun(input.body, 40 + n), n));
+  for (const [comments, message] of [
+    [[...earlier, callback], /Ambiguous previous verdict/],
+    [[earlier[0]], /Missing staging callback/],
+  ]) {
+    const calls = [];
+    assert.throws(() => publishVerdict(input, comments, input.body, args => {
+      calls.push(args);
+      return publisher;
+    }), message);
+    assert.deepEqual(calls, [['user']]);
+  }
 });
