@@ -387,6 +387,13 @@ class UcclInflightBudgetTests(unittest.TestCase):
 
 
 class DeepepSourceSelectionTests(unittest.TestCase):
+    def test_only_b300_opts_into_the_aws_fork(self) -> None:
+        registry = json.loads((RUNTIME.parent / "configs" / "platform_config.json").read_text())
+        opted = {name: pool["network"]["deepep_efa_fork"]
+                 for name, pool in registry["platforms"].items()
+                 if "deepep_efa_fork" in pool.get("network", {})}
+        self.assertEqual(opted, {"b300": 1})
+
     def test_only_opted_in_pools_build_the_aws_fork(self) -> None:
         for fork in ("1", "gda", ""):
             with self.subTest(fork=fork):
