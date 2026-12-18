@@ -14772,3 +14772,10 @@
     - "Retune the per-point scheduler: c1, c4 and c8 use 16 sequences and prefill-schedule-interval 96, 24 and 32; c16 uses 24 sequences, interval 64 and 8 draft tokens; c32 adds batch-sharded sampling; c64 uses 64 sequences, interval 8, batch-sharded sampling and a 576-token CUDA graph capture size, turns off the dual attention weights and the replicated vocabulary table to keep KV cache, and drops --monokernel."
     - "No point runs DBO. At TP8 with EP8 and one data-parallel rank vLLM builds no micro-batch runner, so DBO changed no kernel or step time and only cost about 0.5 GiB of KV cache per GPU."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5737
+
+- config-keys:
+    - kimik3.1-fp4-b200-dynamo-sglang-agentic-dflash
+  description:
+    - "Update SGLang image from dev-kimi-k31-pro to nightly-dev-cu13-20261215-2e64d25d."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5750
+  scenario-type: [agentic-coding]
