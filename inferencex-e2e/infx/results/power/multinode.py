@@ -160,6 +160,7 @@ def validate_and_integrate(
     server_gpu_uuids: Sequence[str] | None = None,
     expected_cpu: bool = False,
     declared_gpus: Mapping[str, int] | None = None,
+    hardware: str | None = None,
 ) -> MultinodePowerAudit:
     """Recompute package validity, cross-check verdicts, and integrate energy.
 
@@ -201,6 +202,7 @@ def validate_and_integrate(
         power_dir / CPU_DIRNAME,
         window=window,
         expected_hosts=audit.expected_worker_hosts,
+        hardware=hardware,
         expected=expected_cpu,
     )
     return audit
@@ -783,9 +785,11 @@ def run(
     expected_cpu: bool = False,
     declared_gpus: Mapping[str, int] | None = None,
     cached_share: float | None = None,
+    hardware: str | None = None,
 ) -> int:
     """Validate multinode power artifacts, patch metrics, and audit the verdict.
 
+    ``hardware`` is the run's hardware label, which names the CPU behind an ACPI socket meter.
     ``cached_share`` is the point's trusted cached prompt share, which weights the requests
     when the result carries no per-request cached counts or the deployment is disaggregated.
     """
@@ -808,6 +812,7 @@ def run(
         server_gpu_uuids=server_gpu_uuids,
         expected_cpu=expected_cpu,
         declared_gpus=declared_gpus,
+        hardware=hardware,
     )
     for reason in benchmark_reasons:
         _add_reason(audit, reason)
@@ -954,6 +959,11 @@ def main() -> int:
         default=os.environ.get("REQUIRE_POWER", "").lower() in {"1", "true", "yes"},
         help="Fail when power telemetry is invalid (also enabled by REQUIRE_POWER=1)",
     )
+    parser.add_argument(
+        "--hardware",
+        default=os.environ.get("RUNNER_TYPE") or None,
+        help="Hardware label that names the CPU behind an ACPI socket meter (env RUNNER_TYPE)",
+    )
     args = parser.parse_args()
     return run(
         args.power_dir,
@@ -966,6 +976,7 @@ def main() -> int:
         logs_root=args.logs_root,
         validation_result=args.validation_result,
         require_power=args.require_power,
+        hardware=args.hardware,
     )
 
 
