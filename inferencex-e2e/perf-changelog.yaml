@@ -14848,3 +14848,12 @@
   description:
     - "Update Muse Spark Open B200 SGLang to nightly-dev-cu13-20261215-2e64d25d, skipping FP4 MoE autotune at c1, c24 and c40."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5711
+
+- config-keys:
+    - glm5.3flash-fp8-rtx6000pro-vllm-agentic-mtp
+    - glm5.3flash-fp4-rtx6000pro-vllm-agentic-mtp
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add GLM-5.3-Flash FP8 and FP4 vLLM AgentX baselines on eight RTX PRO 6000 GPUs."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5641
