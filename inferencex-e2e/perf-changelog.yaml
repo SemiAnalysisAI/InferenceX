@@ -14834,3 +14834,10 @@
   description:
     - "Retire the Muse Spark GB300 megakernel (--enable-nvidia-megakernel) concurrency-1 config and delete its recipe agg-mk-variants.yaml; the TP8 and TP16 concurrency-4 points above cover the low-concurrency end of the curve."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5605
+
+- config-keys:
+    - glm5.3flash-fp8-h200-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the SGLang image from v1.0.0-cu130 to nightly-dev-cu13-20261215-2e64d25d, pinned by digest."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5743
