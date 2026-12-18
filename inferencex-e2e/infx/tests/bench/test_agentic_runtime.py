@@ -86,9 +86,9 @@ def test_bootstrap_builds_a_fresh_venv_with_the_client_requirements(
 
     calls = (tmp_path / "uv-calls").read_text().splitlines()
     venv = tmp_path / "runtime" / "venv"
-    assert (calls[:2], calls[3]) == (["venv", "--python"], str(venv))
-    assert re.fullmatch(r"3\.\d+", calls[2])
-    install = calls[4:]
+    assert (calls[:3], calls[4]) == (["venv", "--quiet", "--python"], str(venv))
+    assert re.fullmatch(r"3\.\d+", calls[3])
+    install = calls[5:]
     assert install[:4] == ["pip", "install", "--python", str(venv / "bin/python")]
     assert "--no-config" in install
     assert not (venv / "stale").exists()

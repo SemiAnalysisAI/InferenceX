@@ -152,9 +152,9 @@ Agreed by the vLLM and SGLang communities for week-1 official AgentX results. "N
 | MoE activations | A4W4 allowed |
 | MoE dispatch | MX/NV-style quantization allowed |
 | MoE combine | Must match native (BF16) |
-| AllReduce / AG / RS | Must match native (BF16) |
+| Chip to Chip Communication reductions (All Reduce, Reduce Scatter, MoE EP Combine, etc.) | Must match native (BF16) |
 | KDA cache | FP32 |
-| Conv cache | Native (BF16) |
+| Conv cache | Native (BF16) or FP32 |
 | Indexer cache | FP4 allowed |
 | KV cache | FP8 allowed. FP4 only if the native checkpoint ships an FP4 KV cache |
 
@@ -203,6 +203,7 @@ InferenceX is an accelerator benchmark. Official submissions from both vLLM and 
 
 | Model architecture class | Prefix | Date added | Active scenarios | Deprecated scenarios |
 |---|---|---|---|---|
+| Amazon Ergo | `ergo` | 2026-12-11 | Agentic coding (vLLM DSpark configs for B200, B300, H200 and two-node H100; golden AL curve `ergo-mxfp8__dspark__ergo-dspark__probabilistic-block.yaml`; [precision policy](#amazon-ergo-precision-policy)) | |
 | GLM-5.3-Flash | `glm5.3flash` | 2026-11-05 ([#4708](https://github.com/SemiAnalysisAI/InferenceX/pull/4708)) | Agentic coding (SGLang MTP; golden AL curve `glm-5.3-flash__mtp__native__default-default.yaml`) | |
 | Kimi-K3.1-Pro | `kimik3.1` | 2026-11-04 ([#4795](https://github.com/SemiAnalysisAI/InferenceX/pull/4795)) | Agentic coding (vLLM and SGLang DSpark; golden AL curve `kimi-k3.1-pro__dspark__kimi-k3.1-pro-dspark__probabilistic-block.yaml`; [week-1 precision policy](#kimi-k31-pro-week-1-precision-policy)) | |
 | MiniMax-M3.1-Flash | `minimaxm31flash` | 2026-10-23 | Agentic coding (vLLM DSpark; golden AL curve `minimax-m3.1-flash__dspark__native__probabilistic-block.yaml`) | |
