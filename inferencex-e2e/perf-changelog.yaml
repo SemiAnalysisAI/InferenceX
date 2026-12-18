@@ -14744,6 +14744,58 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5606
 
 - config-keys:
+    - glm5.3flash-fp4-gb300-dynamo-sglang-agentic-disagg
+    - glm5.3flash-fp4-gb300-dynamo-sglang-agentic-agg-megakernel
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Pin GLM-5.3-Flash NVFP4 GB300 AgentX to lmsysorg/sglang:dev-glm53-flash-agentx@sha256:0dd53a4da901e196f9af84923cc7b4464c78670cd05ffa1c948f719be30516d9 (SGLang 5c6826e5e, sgl-nvidia-mega 00a3751db1, ai-dynamo 1.9.0.dev20261210, FlashInfer 0.7.5.post1)."
+    - "Enable --enable-nvidia-megakernel and SM103 speculative/host-gap runtime flags across low-latency disaggregated TP2/TP4/TP8 points (1P4+2D8 at concurrency 12 and 24, 1P4+4D4 at 32/48/64, 1P4+4D2 at 48/64) and add 2-node aggregated TP8 concurrency 1 (glm5.3flash-fp4-gb300-dynamo-sglang-agentic-agg-megakernel)."
+    - "Enable opt-in SM103 DEP8 fused NVFP4 MoE A2A, NVSwitch multicast DVP collectives, KDA ReplaySSM fold, dual-half EH RMSNorm, and SwapAB CUDA-graph autotuning across 1P4+1D_DEP8 (128, K=4), 2P2+1D_DEP8 (256), 4P2+1D_DEP8 (384, 512), and 6P2+1D_DEP8 (768, upgraded to K=3); preserves Pure FP8 KV cache, unquantized BF16 MTP draft, lossless BF16 MoE combine, and default LPM prefill scheduling."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5516
+
+- config-keys:
+    - glm5.3-fp4-gb300-dynamo-trt-agentic-disagg-mtp-fp8kv
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Append two TP8-decode points to #5399's GLM-5.3 GB300 Dynamo TensorRT-LLM AgentX curve, on the same image, to fill the gap between its c384 point (223 on 1 / ITL p90) and its c46 point (408): 1 DEP4 prefill + 4 TP8 decode workers at batch 3, c69 (override_1p4d_tp8_c69_b3_mtp5) and at batch 4, c92 (override_1p4d_tp8_c92_b4_mtp5), both MTP 5. Each is the c46 recipe (override_1p4d_tp8_c46_b2_mtp5) with a higher decode max_batch_size, matching CUDA graph batch sizes and a concurrency scaled with the decode slots. The DEP16 and DEP32 decode points all sit at 199 to 223 whatever their batch size, so only the TP8 decode reaches the range between."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5499
+  append-only: true
+
+- config-keys:
+    - ergo-fp4-mi355x-vllm-agentic-dspark-amd-kernels
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the vLLM image from amazon-fmr-ergo-36a9c105 to amazon-fmr-ergo-92248b2d, pinned by digest. It is the vLLM nightly 124544149 with vllm-project/vllm#74613, #74677, #74744, #75090 and #75381 applied as a Python overlay; amd-kernels stays at v20261215.01+4e5d7fd. #75381 makes every sequence-parallel reduce-scatter of Ergo on ROCm accumulate its BF16 partials in FP32, as the precision policy requires for chip-to-chip reductions."
+    - "Enable the new prefill options on all six TP8 points: the token-sharded residual stream from 2,048 tokens (VLLM_RESIDUAL_SP_MIN_TOKENS), Ulysses prefill attention, fused-EP prefill MoE with a BF16 combine, an MXFP8 replicated shared expert and an 8,192-token FP8-KV prefill query limit, with max-num-batched-tokens 8,192 at every point."
+    - "Retune the per-point scheduler: c1, c4 and c8 use 16 sequences and prefill-schedule-interval 96, 24 and 32; c16 uses 24 sequences, interval 64 and 8 draft tokens; c32 adds batch-sharded sampling; c64 uses 64 sequences, interval 8, batch-sharded sampling and a 576-token CUDA graph capture size, turns off the dual attention weights and the replicated vocabulary table to keep KV cache, and drops --monokernel."
+    - "No point runs DBO. At TP8 with EP8 and one data-parallel rank vLLM builds no micro-batch runner, so DBO changed no kernel or step time and only cost about 0.5 GiB of KV cache per GPU."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5737
+
+- config-keys:
+    - minimaxm31flash-fp4-gb200-dynamo-sglang-agentic-dspark-agg-n1121
+    - minimaxm31flash-fp4-gb200-dynamo-sglang-agentic-dspark-disagg-dep8-linker
+  scenario-type: [agentic-coding]
+  description:
+    - "Add MiniMax-M3.1-Flash NVFP4 GB200 Dynamo SGLang aggregated TP4 AgentX points at concurrency 1, 8 and 15 on a new key with a staging image; the Dynamo frontend runs the reasoning and tool-call parsers. Published keys are unchanged and not rerun."
+    - "Add GB200 disaggregated AgentX points with one DEP8 prefill worker and DEP16 decode at c320 and c400 or DEP32 at c460, and two DEP8 prefill workers with DEP16 at c640 and c800 or DEP32 at c940. Use owned Mooncake Linker loads, decode allocation at prefill completion and late rank binding. Decode and multi-worker prefill lend spare HBM automatically."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5294
+
+- config-keys:
+    - minimaxm31flash-fp4-gb300-dynamo-sglang-agentic-dspark-agg
+    - minimaxm31flash-fp4-gb300-dynamo-sglang-agentic-dspark-disagg
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the GB300 MiniMax-M3.1-Flash Dynamo SGLang AgentX image to lmsysorg/sglang-staging:nightly-cu134-20261215-930922d and the Dynamo router to 1.9.0.dev20261214."
+    - "Replace TP4 c1, c4, c8 and c16 with two aggregated points, TP8 c4 on two nodes and TP4 c18. Both use the NVIDIA megakernel plugin, FlashInfer CuTe DSL FP8 GEMMs and a limit of two running requests. The DSpark draft KV cache uses the framework default (BF16) at c18 and fp8_e4m3 at the other five points."
+    - "Replace 3P c500, 4P c680 and 6P c900 with 1P c260 and c340, 2P c590 and 4P c950. Each disaggregated point pairs DEP4 prefill workers with one DEP16 decode worker and uses the Python radix tree, the Mooncake linker with owned loads and packed page objects, and the minimax_m3 reasoning and tool-call parsers in Dynamo."
+    - "All four disaggregated points allocate decode KV at prefill completion and enable late decode rank binding with total_requests. Decode streams the first token at admission. All six points use a stream interval of 20 tokens."
+    - "The 1P prefill GPUs lend no HBM to the shared store and keep a 3,932,160-token KV pool. At 2P and 4P each prefill GPU lends 108 GiB and the pool holds 1,523,456 tokens. The 1P, 2P and 4P deployments use 4000, 4800 and 6400 GiB of offload DRAM, respectively."
+    - "The 1P and 2P decode workers also enable low-batch o_proj and set the tiny MoE router limit to 64 tokens. The 4P decode worker leaves both options off."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5506
+
+- config-keys:
     - qwen3.8next-fp4-vr200-dynamo-sglang-agentic-mtp-agg-maxtput
     - qwen3.8next-fp4-vr200-dynamo-sglang-agentic-mtp-agg
     - qwen3.8next-fp4-vr200-dynamo-sglang-agentic-mtp-disagg-colocated
