@@ -140,6 +140,7 @@ def validate_idle_leg(
     first_window_start_unix: float,
     cpu_dir: Path,
     expected_hosts: Iterable[str],
+    hardware: str | None,
 ) -> IdlePowerAudit | None:
     """Judge and integrate the idle window at ``path``; None when this run recorded none.
 
@@ -222,7 +223,9 @@ def validate_idle_leg(
         "idle_avg_power_w": total_w / len(gpus),
         "idle_avg_total_gpu_power_w": total_w,
     }
-    audit.cpu = validate_cpu_leg(cpu_dir, window=(settled, end), expected_hosts=expected_hosts)
+    audit.cpu = validate_cpu_leg(
+        cpu_dir, window=(settled, end), expected_hosts=expected_hosts, hardware=hardware
+    )
     if audit.cpu is not None and audit.cpu.valid:
         metrics["idle_avg_cpu_socket_power_w"] = audit.cpu.metrics["avg_cpu_socket_power_w"]
         if "avg_total_module_power_w" in audit.cpu.metrics:

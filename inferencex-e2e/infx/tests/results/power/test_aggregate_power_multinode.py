@@ -1299,13 +1299,18 @@ def _without_idle(agg):
 
 
 class TestIdleWindow:
-    def test_flat_idle_publishes_settled_means_beside_unchanged_serving_power(self, tmp_path):
+    @pytest.mark.parametrize(
+        ("hardware", "kind"), [("cluster:gb300-nv", "grace_socket"), ("cluster:vr200-nv", "vera_socket")]
+    )
+    def test_flat_idle_publishes_settled_means_beside_unchanged_serving_power(
+        self, tmp_path, hardware, kind
+    ):
         from infx.results.power.audit import audit_summary
 
         pkg = idle_package(tmp_path)
         write_idle_window(pkg)
         add_cpu_package(pkg, _v3(_cpu_rows(first_ts=920.0)), CPU_HEADER_V3)
-        assert pkg.run(require_power=True) == 0
+        assert pkg.run(require_power=True, hardware=hardware) == 0
 
         agg = pkg.agg()
         assert {key: agg[key] for key in agg if key.startswith("idle_")} == {
@@ -1323,6 +1328,7 @@ class TestIdleWindow:
 
         idle = pkg.sidecar()["idle"]
         assert idle["reason_codes"] == []
+        assert idle["cpu"]["sensor_kind"] == kind
         assert idle["window_file"] == "idle_window.json"
         assert idle["settled_halves_avg_total_gpu_power_w"] == [400.0, 400.0]
         power_audit = audit_summary(pkg.sidecar(), "power_validation.json")["power_audit"]

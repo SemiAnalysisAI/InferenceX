@@ -200,6 +200,7 @@ def validate_and_integrate(
         service_gpus=dict(service_gpus or {}),
         server_gpu_uuids=server_gpu_uuids,
         declared_gpus=declared_gpus,
+        hardware=hardware,
     )
     window = None
     if audit.window is not None and window_contract_holds(audit.window, audit.window_validations):
@@ -227,6 +228,7 @@ def _validate_gpu_leg(
     service_gpus: dict[str, int],
     server_gpu_uuids: Sequence[str] | None,
     declared_gpus: Mapping[str, int] | None,
+    hardware: str | None,
 ) -> MultinodePowerAudit:
     """Re-validate the GPU package and, when it and the bound window hold, integrate energy."""
     audit = MultinodePowerAudit(expected_producer_git_commit=expected_producer_sha)
@@ -270,6 +272,7 @@ def _validate_gpu_leg(
             power_dir,
             rows,
             labels,
+            hardware=hardware,
             trusted=audit.package_integrity_valid and samples_are_the_servers and topology_valid,
         )
     if (
@@ -658,6 +661,7 @@ def _idle_leg(
     rows: tuple[SampleRow, ...],
     labels: Mapping[tuple[str, int], str],
     *,
+    hardware: str | None,
     trusted: bool,
 ) -> IdlePowerAudit | None:
     """Judge the idle window the client wrote beside ``window``'s result, if it wrote one.
@@ -686,6 +690,7 @@ def _idle_leg(
             first_window_start_unix=min(parsed.start_unix for parsed in parsed_windows.values()),
             cpu_dir=power_dir / CPU_DIRNAME,
             expected_hosts=audit.expected_worker_hosts,
+            hardware=hardware,
         )
     except Exception:  # noqa: BLE001 - the idle verdict must never change serving power
         print("[aggregate_power_multinode] idle leg failed:", file=sys.stderr)
