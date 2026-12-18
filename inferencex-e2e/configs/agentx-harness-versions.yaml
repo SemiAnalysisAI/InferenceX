@@ -7,5 +7,6 @@ legacy:
   glm5.3flash: "==1.0.14"
   kimik3.1: "==1.0.14"
   minimaxm31flash: "==1.0.14"
+  minimaxm4: "==1.0.14"
   musespark: "==1.0.14"
   qwen3.8next: "==1.0.14"
