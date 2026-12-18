@@ -179,7 +179,7 @@ base:
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'tokenspeed:'
 
 # Per point: the decode batch cap with a CUDA graph for each batch size, and extra slots for
-# requests whose KV is still arriving. Decode is plain TP8 at batch 1 to 6; at batch 16 and 96
+# requests whose KV is still arriving. Decode is plain TP8 at batch 1 to 6; at batch 16 and 56
 # it splits each request's KV over its eight GPUs, as prefill does.
 override_1p3d_c24:
   roles:
@@ -273,9 +273,13 @@ override_2p3d_c264:
       nodes: 3
       args:
         <<: *four_drafts
-        max-num-seqs: 96
-        max-cudagraph-capture-size: 96
-        cudagraph-capture-sizes: [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 34, 36, 38, 40, 42, 44, 46, 48, 56, 64, 72, 80, 88, 96]
+        # Step time grows with the running batch, so the p90 user sees the busiest decode node.
+        # With 96 seats the three nodes ran p90 55 and peaked at 76 to 86 requests. With 56,
+        # p90 is 52 and the rest wait at the gateway: p90 interactivity rises from 49.6 to 55
+        # at the same throughput.
+        max-num-seqs: 56
+        max-cudagraph-capture-size: 56
+        cudagraph-capture-sizes: [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 34, 36, 38, 40, 42, 44, 46, 48, 56]
         disaggregation-decode-extra-slots: 8
         kv-parallel-size: 8
         decode-context-parallel-size: 8

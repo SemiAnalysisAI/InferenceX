@@ -14794,3 +14794,10 @@
     - "The 1P prefill GPUs lend no HBM to the shared store and keep a 3,932,160-token KV pool. At 2P and 4P each prefill GPU lends 108 GiB and the pool holds 1,523,456 tokens. The 1P, 2P and 4P deployments use 4000, 4800 and 6400 GiB of offload DRAM, respectively."
     - "The 1P and 2P decode workers also enable low-batch o_proj and set the tiny MoE router limit to 64 tokens. The 4P decode worker leaves both options off."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5506
+
+- config-keys:
+    - kimik3.1-fp4-mi355x-tokenspeed-agentic-dspark-disagg
+  scenario-type: [agentic-coding]
+  description:
+    - "Cap decode at 56 requests per worker at concurrency 264 (was 96) and drop the CUDA graphs above 56. The busiest decode node sets p90 interactivity, and with 96 seats the three decode nodes peaked at 76 to 86 running requests; at 56 the rest wait at the gateway. On development nodes p90 interactivity rose from 49.6 to 55 at the same throughput (26,449 -> 26,373 tok/s/GPU, two runs each)."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5752
