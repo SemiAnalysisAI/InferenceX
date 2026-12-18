@@ -1,0 +1,4 @@
+# file: /Users/quilicic/miniconda3/bin/pytest
+# hypothesis_version: 6.151.10
+
+['.exe', '__main__']
