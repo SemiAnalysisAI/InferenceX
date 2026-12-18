@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import shutil
@@ -19,13 +18,15 @@ from infx.bench.env import BenchError
 PYTHON_VERSION = "3.11"
 REQUIREMENTS = Path(__file__).with_name("requirements.txt")
 HARNESS_PIN = re.compile(r"^agentx-harness==(\S+)", re.MULTILINE)
-HARNESS_VERSIONS = Path(__file__).with_name("harness-versions.json")
+HARNESS_VERSIONS = Path(__file__).with_name("harness-versions.yaml")
+# This runs before any package is installed, so it reads the flat mapping without a YAML parser.
+HARNESS_VERSION = re.compile(r"^([\w.-]+): ([\w.]+)$", re.MULTILINE)
 
 
 def requirements(environ: Mapping[str, str]) -> str:
-    """``requirements.txt``, with the harness at ``MODEL_PREFIX``'s ``harness-versions.json`` entry."""
+    """``requirements.txt``, with the harness at ``MODEL_PREFIX``'s ``harness-versions.yaml`` entry."""
     pinned = REQUIREMENTS.read_text()
-    versions = json.loads(HARNESS_VERSIONS.read_text())
+    versions = dict(HARNESS_VERSION.findall(HARNESS_VERSIONS.read_text()))
     version = versions.get(environ.get("MODEL_PREFIX", ""))
     return HARNESS_PIN.sub(f"agentx-harness=={version}", pinned) if version else pinned
 

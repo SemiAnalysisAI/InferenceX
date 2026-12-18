@@ -25,8 +25,8 @@ def test_an_agentic_point_records_no_sequence_lengths_and_its_pinned_versions(tm
     requirements = tmp_path / "requirements.txt"
     requirements.write_text("agentx-harness==9.8.7\ndatasets>=4.7.0\n")
     monkeypatch.setattr(venv, "REQUIREMENTS", requirements)
-    versions = tmp_path / "harness-versions.json"
-    versions.write_text('{"madeup": "1.2.3"}')
+    versions = tmp_path / "harness-versions.yaml"
+    versions.write_text("# releases\nglm5.2: 1.0.14\nmadeup: 1.2.3\n")
     monkeypatch.setattr(venv, "HARNESS_VERSIONS", versions)
     digest = "sha256:" + "ab" * 32
     env = {
