@@ -6,17 +6,20 @@ from power_model.models.advanced.components.base import FixedPowerComponent
 
 
 class BlackwellNVSwitch(FixedPowerComponent):
-    power_w: Watts = 200.0
+    power_w: Watts = 290.0
     provenance: Provenance = Provenance(
         profile_id="rack-blackwell-nvswitch",
-        version="1",
+        version="2",
         kind="estimated",
-        source="Project Blackwell NVSwitch budget",
+        source="SemiAnalysis first-principles estimate, 280-300 W",
         input_boundary="One rack NVSwitch electrical load downstream of tray conversion",
         assumptions=(
-            "28.8 Tbit/s; 200 W borrowed provisionally from the HGX switch assumption.",
+            "NVLink 5 ASIC: 1.8 TB/s per GPU x 72 GPUs / 18 ASICs = 7.2 TB/s "
+            "(28.8 Tbit/s per direction); 290 W is the midpoint of 280-300 W.",
+            "Two ASICs per switch tray, nine trays per NVL72 rack.",
+            "For scale, the model's 51.2 Tbit/s Ethernet switch ASIC is 900 W active.",
             "Always powered; external scale-out state does not disable NVLink.",
-            "Local switch regulation is included in this provisional electrical budget.",
+            "Local switch regulation is included in this electrical budget.",
         ),
     )
 

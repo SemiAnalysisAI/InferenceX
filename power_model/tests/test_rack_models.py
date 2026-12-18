@@ -244,7 +244,7 @@ def test_controlled_compute_tray_is_additive_and_resolves_state(workload, scale_
 
 def test_controlled_switch_tray_counts_switches_cpu_fans_and_loss():
     tray = NVSwitchTray(converter=ideal_converter(), fans=fixed_fans(4, 10))
-    assert tray.estimate_breakdown().power_w == 485
+    assert tray.estimate_breakdown().power_w == 665
 
 
 @pytest.mark.parametrize("active,expected", [(8, 104575.99188743821), (4, 104202.19014057822)])
@@ -340,7 +340,7 @@ def test_rack_tree_scaling_network_and_state(
     assert named(active_rack, "GraceCPU")[0].power_w == 3060
     assert named(active_rack, "LPDDR5XMemory")[0].power_w == pytest.approx(627.920325)
     assert named(active_rack, optics)[0].power_w == named(tree, optics)[0].power_w
-    assert named(active_rack, "BlackwellNVSwitch")[0].power_w == 3600
+    assert named(active_rack, "BlackwellNVSwitch")[0].power_w == 5220
     assert (result.gpu_count, result.cooling_mode, result.pue) == (72, "liquid", 1.1)
     assert result.facility_power_w == pytest.approx(1.1 * (tree.power_w + network))
     doubled = create_power_model(system=system, systems=2).estimate_breakdown(400)
