@@ -25,11 +25,13 @@ base:
     gpu_type: b300
     gpus_per_node: 8
   services:
-  - name: etcd
+  - &etcd
+    name: etcd
     type: etcd
     placement:
       node: infra
-  - name: mooncake-master
+  - &master
+    name: mooncake-master
     type: mooncake-master
     preamble: |
       export PATH="$(dirname "$(python3 -c 'import sys; print(sys.executable)')"):$PATH"
@@ -44,18 +46,18 @@ base:
     - --enable_kv_events
     - --kv_events_bind_endpoint=tcp://*:5557
     - --kv_events_backend_id=l3
-  - name: mooncake-store-decode-numa0
+  - name: mooncake-store-prefill
     type: mooncake-store
     placement:
-      node: decode
-    command: [numactl, --cpunodebind=0, --interleave=all, python3, -m, mooncake.mooncake_store_service]
-    args: [--config=/tmp/mooncake-store-decode-numa0.json, --port=8090, --max-wait-time=600]
+      node: prefill
+    command: [numactl, --interleave=all, python3, -m, mooncake.mooncake_store_service]
+    args: [--config=/tmp/mooncake-store-prefill.json, --port=8090, --max-wait-time=600]
     readiness:
       port: 8090
       timeout_seconds: 600
     env:
-      STORE_CONFIG: /tmp/mooncake-store-decode-numa0.json
-      STORE_SEGMENT_SIZE: 384GB
+      STORE_CONFIG: /tmp/mooncake-store-prefill.json
+      STORE_SEGMENT_SIZE: 1376GB
       GLIBC_TUNABLES: glibc.malloc.hugetlb=1
       MC_ENABLE_DEST_DEVICE_AFFINITY: '1'
       MC_SLICE_SIZE: '1048576'
@@ -72,13 +74,35 @@ base:
           "metadata_server": os.environ["MOONCAKE_TE_META_DATA_SERVER"],
           "master_server_address": os.environ["MOONCAKE_MASTER"],
           "global_segment_size": os.environ["STORE_SEGMENT_SIZE"],
-          "local_buffer_size": "4GB",
+          "local_buffer_size": 0,
           "protocol": "efa",
           "device_name": "",
       }, open(os.environ["STORE_CONFIG"], "w"))
       PY
       [ -s "$STORE_CONFIG" ]
-  - name: mooncake-store-decode-numa1
+  - &decode0
+    name: mooncake-store-decode-numa0
+    type: mooncake-store
+    placement:
+      node: decode
+    command: [numactl, --cpunodebind=0, --interleave=all, python3, -m, mooncake.mooncake_store_service]
+    args: [--config=/tmp/mooncake-store-decode-numa0.json, --port=8090, --max-wait-time=600]
+    readiness:
+      port: 8090
+      timeout_seconds: 600
+    env:
+      STORE_CONFIG: /tmp/mooncake-store-decode-numa0.json
+      STORE_SEGMENT_SIZE: 1392GB
+      GLIBC_TUNABLES: glibc.malloc.hugetlb=1
+      MC_ENABLE_DEST_DEVICE_AFFINITY: '1'
+      MC_SLICE_SIZE: '1048576'
+      MC_WORKERS_PER_CTX: '4'
+      MC_RDMA_SIGNAL_INTERVAL: '16'
+      MC_MS_FILTERS: '@fabric.rdma-devices'
+      FI_EFA_ENABLE_SHM_TRANSFER: '0'
+    preamble: *store-preamble
+  - &decode1
+    name: mooncake-store-decode-numa1
     type: mooncake-store
     placement:
       node: decode
@@ -89,7 +113,7 @@ base:
       timeout_seconds: 600
     env:
       STORE_CONFIG: /tmp/mooncake-store-decode-numa1.json
-      STORE_SEGMENT_SIZE: 384GB
+      STORE_SEGMENT_SIZE: 1392GB
       GLIBC_TUNABLES: glibc.malloc.hugetlb=1
       MC_ENABLE_DEST_DEVICE_AFFINITY: '1'
       MC_SLICE_SIZE: '1048576'
@@ -98,7 +122,8 @@ base:
       MC_MS_FILTERS: '@fabric.rdma-devices'
       FI_EFA_ENABLE_SHM_TRANSFER: '0'
     preamble: *store-preamble
-  - name: otel-collector
+  - &otel
+    name: otel-collector
     type: otel-collector
     enabled: false
   frontend:
@@ -143,7 +168,7 @@ base:
         MOONCAKE_PROTOCOL: efa
         FI_EFA_ENABLE_SHM_TRANSFER: '0'
         MC_MS_FILTERS: '@fabric.rdma-devices'
-        MOONCAKE_GLOBAL_SEGMENT_SIZE: 128gb
+        MOONCAKE_GLOBAL_SEGMENT_SIZE: '0'
         GLIBC_TUNABLES: glibc.malloc.hugetlb=1
         MOONCAKE_STANDALONE_STORAGE: '0'
         MC_STORE_CLIENT_METRIC_INTERVAL: '60'
@@ -267,15 +292,61 @@ base:
       AIPERF_HTTP_X_DYNAMO_SESSION_ID_FROM_CORRELATION_ID: 'true'
       AIPERF_USE_DYNAMO_CONV_AWARE_ROUTING: '0'
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
-      # Four 128 GiB prefill segments plus two 384 GiB decode stores.
-      KV_OFFLOAD_DRAM_SIZE: 1280GiB
+      # One 1376 GiB prefill store and two 1392 GiB decode stores.
+      KV_OFFLOAD_DRAM_SIZE: 4160GiB
 
 override_1p:
   name: minimaxm31flash-fp4-b300-dynamo-sglang-agentx-disagg-1p-dep4-dep8-linker
 
 override_2p:
   name: minimaxm31flash-fp4-b300-dynamo-sglang-agentx-disagg-2p-dep4-dep8-linker
+  services:
+  - *etcd
+  - *master
+  - name: mooncake-store-prefill-numa0
+    type: mooncake-store
+    placement:
+      node: prefill
+    command: [numactl, --cpunodebind=0, --interleave=all, python3, -m, mooncake.mooncake_store_service]
+    args: [--config=/tmp/mooncake-store-prefill-numa0.json, --port=8090, --max-wait-time=600]
+    readiness:
+      port: 8090
+      timeout_seconds: 600
+    env:
+      STORE_CONFIG: /tmp/mooncake-store-prefill-numa0.json
+      STORE_SEGMENT_SIZE: 1376GB
+      GLIBC_TUNABLES: glibc.malloc.hugetlb=1
+      MC_ENABLE_DEST_DEVICE_AFFINITY: '1'
+      MC_SLICE_SIZE: '1048576'
+      MC_WORKERS_PER_CTX: '4'
+      MC_RDMA_SIGNAL_INTERVAL: '16'
+      MC_MS_FILTERS: '@fabric.rdma-devices'
+      FI_EFA_ENABLE_SHM_TRANSFER: '0'
+    preamble: *store-preamble
+  - name: mooncake-store-prefill-numa1
+    type: mooncake-store
+    placement:
+      node: prefill
+    command: [numactl, --cpunodebind=1, --interleave=all, python3, -m, mooncake.mooncake_store_service]
+    args: [--config=/tmp/mooncake-store-prefill-numa1.json, --port=8091, --max-wait-time=600]
+    readiness:
+      port: 8091
+      timeout_seconds: 600
+    env:
+      STORE_CONFIG: /tmp/mooncake-store-prefill-numa1.json
+      STORE_SEGMENT_SIZE: 1376GB
+      GLIBC_TUNABLES: glibc.malloc.hugetlb=1
+      MC_ENABLE_DEST_DEVICE_AFFINITY: '1'
+      MC_SLICE_SIZE: '1048576'
+      MC_WORKERS_PER_CTX: '4'
+      MC_RDMA_SIGNAL_INTERVAL: '16'
+      MC_MS_FILTERS: '@fabric.rdma-devices'
+      FI_EFA_ENABLE_SHM_TRANSFER: '0'
+    preamble: *store-preamble
+  - *decode0
+  - *decode1
+  - *otel
   benchmark:
     env:
       # Two DEP4 workers share the prefill node.
-      KV_OFFLOAD_DRAM_SIZE: 1792GiB
+      KV_OFFLOAD_DRAM_SIZE: 5536GiB

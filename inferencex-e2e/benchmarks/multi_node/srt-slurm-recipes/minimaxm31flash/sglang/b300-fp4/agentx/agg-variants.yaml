@@ -119,16 +119,6 @@ override_tp8_c5:
         max-running-requests: 1
         cuda-graph-max-bs-decode: 1
 
-override_tp8_c4:
-  name: minimaxm31flash-fp4-b300-dynamo-sglang-agentx-agg-tp8-c4
-  roles:
-    agg:
-      env: *tp8-env
-      args:
-        tensor-parallel-size: 8
-        max-running-requests: 1
-        cuda-graph-max-bs-decode: 1
-
 override_tp4_c18:
   name: minimaxm31flash-fp4-b300-dynamo-sglang-agentx-agg-tp4-c18
   roles:
