@@ -66,6 +66,10 @@ Required permissions (all of these endpoints require **admin access to the repos
 2. The host needs `curl`, `tar`, and `tmux`. Run the setup from a normal login shell so
    that the runner captures a sane `PATH`, including Slurm binaries such as `sinfo`,
    `srun`, and `sbatch`. The runner snapshots `PATH` into `.path` at configuration time.
+   Hosts that launch srt-slurm jobs also need `make`, `wget`, `dpkg-deb`, and `file` on
+   that `PATH`: srt-slurm's `make setup` downloads NATS, etcd, and process-exporter with
+   them. Without root, the `wget` and `file` binaries from the distribution packages can
+   go in the runner user's `~/.local/bin`.
 
 ## Setup
 
@@ -225,6 +229,20 @@ capacity authority for external users, reservations, offline compute nodes,
 and allocations submitted outside this admission path.
 
 ## Storage layout
+
+### GB200: two separate clusters
+
+`cluster:gb200-nv-new` is its own Slurm cluster (`dsxe-sa-gb200-prd0`, 17 nodes of four
+GB200 GPUs), not a partition of `cluster:gb200-nv`. Nothing is shared between the two: the
+new cluster keeps caches and squash images on Lustre under
+`/data/home/sa-gha-runner/gharunners` and stages checkpoints on each node's NVMe at
+`/scratch/models`, with a shared copy in `/data/models`.
+
+Runners `gb200-nv-new_00` through `gb200-nv-new_16` run as `sa-gha-runner` on the login node,
+in the `gha-gb200-nv-new` tmux session, with tags `slurm,cluster:gb200-nv-new`. They do not
+carry the `gb200` label, so a job reaches this cluster only when its master config names
+`cluster:gb200-nv-new`. Add `gb200` to the runners and to the `gb200` inventory label once
+the workloads that label routes have been run here.
 
 ### GB300: one cluster, two allocation partitions
 

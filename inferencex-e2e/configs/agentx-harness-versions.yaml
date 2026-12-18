@@ -1,0 +1,11 @@
+default: "~=1.1.1"
+legacy:
+  dsv41flash: "==1.0.14"
+  ergo: "==1.0.14"
+  glm5.2: "==1.0.14"
+  glm5.3: "==1.0.14"
+  glm5.3flash: "==1.0.14"
+  kimik3.1: "==1.0.14"
+  minimaxm31flash: "==1.0.14"
+  musespark: "==1.0.14"
+  qwen3.8next: "==1.0.14"
