@@ -7315,7 +7315,7 @@ dsv41flash-fp4-gb300-dynamo-sglang-agentic-dspark-disagg-hicache:
     - search-space:
       - spec-decoding: mtp
         conc-list: [1200]
-        srt-recipe: disagg-dep16-hicache-variants.yaml:override_2p1d_dep2_dep32_b4_c1200
+        srt-recipe: disagg-dep16-hicache-variants.yaml:override_2p1d_dep2_dep32_b8_c1200
         kv-offloading: dram
         kv-offload-backend: { name: hicache }
         prefill:
