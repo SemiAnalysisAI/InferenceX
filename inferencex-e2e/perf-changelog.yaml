@@ -14794,3 +14794,16 @@
     - "The 1P prefill GPUs lend no HBM to the shared store and keep a 3,932,160-token KV pool. At 2P and 4P each prefill GPU lends 108 GiB and the pool holds 1,523,456 tokens. The 1P, 2P and 4P deployments use 4000, 4800 and 6400 GiB of offload DRAM, respectively."
     - "The 1P and 2P decode workers also enable low-batch o_proj and set the tiny MoE router limit to 64 tokens. The 4P decode worker leaves both options off."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5506
+
+- config-keys:
+    - qwen3.8next-fp4-vr200-dynamo-sglang-agentic-mtp-agg-maxtput
+    - qwen3.8next-fp4-vr200-dynamo-sglang-agentic-mtp-agg
+    - qwen3.8next-fp4-vr200-dynamo-sglang-agentic-mtp-disagg-colocated
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add nine Qwen3.8-Flash-Next NVFP4 AgentX points on Vera Rubin NVL72 with Dynamo SGLang on lmsysorg/sglang:qwen38-fn-rubin-c2f1df5, which ships ai-dynamo 1.8.0.dev20261201. Every point uses the checkpoint's own MTP head (NEXTN, 3 steps)."
+    - "Aggregated: TP4 at concurrency 1; TP1 at 22 and 30 with BF16 KV and a 280 GB HiCache host pool; TP1 at 128 and 256 with FP8 KV, an FP8 indexer cache, a 289 GB HiCache host pool and a 50 GB host Mamba pool."
+    - "Colocated prefill and decode with Mooncake KV transfer: 1P2D at concurrency 160, 2P3D at 320, and 2P2D and 2P3D at 416. Workers are TP1 with FP8 KV, and prefill keeps a 280 GB HiCache host pool."
+    - "Launch srt-slurm on vr200-nv with ENROOT_ROOTFS_WRITABLE=1."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5732
