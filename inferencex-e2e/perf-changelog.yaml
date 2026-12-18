@@ -14801,4 +14801,4 @@
   description:
     - "Add MiniMax-M3.1-Flash TokenSpeed TP4 AgentX points on AMD MI355X at concurrency 1, 2, 4, 8 and 16 using public December 18 TokenSpeed wheels and the existing ROCm runner image."
     - "Use the original public checkpoint, FP8 target KV, GPU prefix caching and its shipped DSpark draft with seven speculative tokens. The standard AgentX binder selects golden acceptance for throughput and real verification for evaluation."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5757
