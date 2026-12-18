@@ -232,12 +232,12 @@ override_dwdp24_dep24: &dwdp24_dep24
     - '14400'
     - --poll-interval-s
     - '2'
-    args: [--provider-bytes, '415000000000', --head-provider-bytes, '290000000000', --decode-ranks, '24']
+    args: [--provider-bytes, '390000000000', --head-provider-bytes, '350000000000', --decode-ranks, '24']
   - &decode_providers
     <<: *prefill_providers
     name: shared-l2-decode
     placement: { node: decode }
-    args: [--provider-bytes, '370000000000', --head-provider-bytes, '290000000000', --decode-ranks, '24']
+    args: [--provider-bytes, '365000000000', --head-provider-bytes, '350000000000', --decode-ranks, '24']
   roles:
     prefill:
       nodes: 6
@@ -268,7 +268,7 @@ override_dwdp24_dep24: &dwdp24_dep24
         ]
   benchmark:
     env:
-      KV_OFFLOAD_DRAM_SIZE: '9170GB'
+      KV_OFFLOAD_DRAM_SIZE: '8980GB'
 
 override_dwdp24_dep24_eval:
   <<: *dwdp24_dep24
@@ -281,9 +281,9 @@ override_dwdp16_dep32: &dwdp16_dep32
   services:
   - *owner
   - <<: *prefill_providers
-    args: [--provider-bytes, '415000000000', --head-provider-bytes, '350000000000', --decode-ranks, '32']
+    args: [--provider-bytes, '390000000000', --head-provider-bytes, '350000000000', --decode-ranks, '32']
   - <<: *decode_providers
-    args: [--provider-bytes, '373750000000', --head-provider-bytes, '350000000000', --decode-ranks, '32']
+    args: [--provider-bytes, '350000000000', --head-provider-bytes, '350000000000', --decode-ranks, '32']
   roles:
     prefill: &dwdp16
       nodes: 4
@@ -308,7 +308,7 @@ override_dwdp16_dep32: &dwdp16_dep32
         ]
   benchmark:
     env:
-      KV_OFFLOAD_DRAM_SIZE: '9170GB'
+      KV_OFFLOAD_DRAM_SIZE: '8640GB'
 
 override_dwdp16_dep32_eval:
   <<: *dwdp16_dep32
@@ -319,9 +319,9 @@ override_dwdp16_dcp4_ep48: &dwdp16_dcp4_ep48
   - <<: *owner
     args: [--num-providers, '32']
   - <<: *prefill_providers
-    args: [--provider-bytes, '415000000000', --head-provider-bytes, '350000000000', --decode-ranks, '12']
+    args: [--provider-bytes, '390000000000', --head-provider-bytes, '350000000000', --decode-ranks, '12']
   - <<: *decode_providers
-    args: [--provider-bytes, '380000000000', --head-provider-bytes, '350000000000', --decode-ranks, '12']
+    args: [--provider-bytes, '350000000000', --head-provider-bytes, '350000000000', --decode-ranks, '12']
   roles:
     prefill: *dwdp16
     decode:
@@ -349,7 +349,7 @@ override_dwdp16_dcp4_ep48: &dwdp16_dcp4_ep48
         ]
   benchmark:
     env:
-      KV_OFFLOAD_DRAM_SIZE: '12310GB'
+      KV_OFFLOAD_DRAM_SIZE: '11440GB'
 
 override_dwdp16_dcp4_ep48_eval:
   <<: *dwdp16_dcp4_ep48
