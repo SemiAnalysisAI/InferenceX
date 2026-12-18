@@ -444,7 +444,7 @@ def test_vr200_measured_vera_socket_replaces_the_modeled_socket_at_the_gpu_power
     modeled_rack = modeled.components[0].children[0]
     measured_rack = measured.components[0].children[0]
     assert [(node.quantity, node.power_w) for node in named(modeled_rack, "Vera socket")] == [
-        (36, 36 * 350)
+        (36, 36 * 194)
     ]
     idle = create_power_model(system="vr200", workload_state="idle").estimate_breakdown(2300)
     idle_rack = idle.components[0].children[0]
@@ -461,7 +461,7 @@ def test_vr200_measured_vera_socket_replaces_the_modeled_socket_at_the_gpu_power
         tray = result.components[0].children[0].children[0]
         return tray.quantity * dict(tray.details)["dc_component_power_w"]
 
-    assert tray_load(measured) - tray_load(modeled) == pytest.approx(36 * (190 - 350))
+    assert tray_load(measured) - tray_load(modeled) == pytest.approx(36 * (190 - 194))
     with pytest.raises(ValueError, match="CPU-only"):
         model.estimate_breakdown(430, cpu_measured_power_per_socket=90)
 

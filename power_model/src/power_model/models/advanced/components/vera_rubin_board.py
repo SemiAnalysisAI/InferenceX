@@ -16,7 +16,7 @@ from power_model.models.advanced.components.compute_board import ComputeBoard
 from power_model.models.advanced.profiles import (
     VERA_SOCKET_IDLE,
     VERA_SOCKET_INPUT,
-    VERA_SOCKET_SPEC,
+    VERA_SOCKET_SERVING,
 )
 
 
@@ -25,7 +25,7 @@ class VeraRubinBoard(ComputeBoard):
     gpu_tdp_w: Literal[2300] = 2300
     gpu_family: ClassVar[str] = "Rubin"
     vera_idle_socket_power_w: Watts = 184.0
-    vera_serving_socket_power_w: Watts = 350.0
+    vera_serving_socket_power_w: Watts = 194.0
     provenance: Provenance = Provenance(
         profile_id="vera-rubin-board",
         version="1",
@@ -76,7 +76,7 @@ class VeraRubinBoard(ComputeBoard):
             vera = PowerComponentBreakdown(
                 name="Vera socket",
                 power_w=self.vera_serving_socket_power_w,
-                provenance=VERA_SOCKET_SPEC,
+                provenance=VERA_SOCKET_SERVING,
             )
         return PowerComponentBreakdown.group(
             type(self).__name__,
