@@ -1020,6 +1020,25 @@ dsv41flash-fp4-mi355x-vllm-agentic-dspark-dep8:
     - search-space:
       - { gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true, kv-offloading: none, spec-decoding: mtp, conc-list: [256, 512, 1024], router: { name: vllm-router, version: "0.1.14" }, srt-recipe: agentic.yaml }
 
+minimaxm31flash-fp4-mi355x-tokenspeed-agentic-dspark:
+  image: lightseekorg/tokenspeed-runner-amd:rocm7.2.4-pytorch-2.14.0-gfx950@sha256:25949b7a6306e9fbc0165091cc67d9bded9965ed1d664b55f9966e7df0b05e51
+  model: MiniMaxAI/MiniMax-M3.1-Flash
+  model-prefix: minimaxm31flash
+  runner: cluster:mi355x-amds
+  precision: fp4
+  framework: tokenspeed
+  router: { name: smg, version: 1.17.1.post20261217 }
+  multinode: false
+  srt-recipe-dir: minimaxm31flash/tokenspeed/mi355x-fp4/agentx
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - { gpus-per-worker: 4, tp: 4, ep: 1, kv-offloading: none, spec-decoding: mtp, conc-list: [1], srt-recipe: agg-variants.yaml:override_tp4_c1 }
+      - { gpus-per-worker: 4, tp: 4, ep: 1, kv-offloading: none, spec-decoding: mtp, conc-list: [2], srt-recipe: agg-variants.yaml:override_tp4_c2 }
+      - { gpus-per-worker: 4, tp: 4, ep: 1, kv-offloading: none, spec-decoding: mtp, conc-list: [4], srt-recipe: agg-variants.yaml:override_tp4_c4 }
+      - { gpus-per-worker: 4, tp: 4, ep: 1, kv-offloading: none, spec-decoding: mtp, conc-list: [8], srt-recipe: agg-variants.yaml:override_tp4_c8 }
+      - { gpus-per-worker: 4, tp: 4, ep: 1, kv-offloading: none, spec-decoding: mtp, conc-list: [16], srt-recipe: agg-variants.yaml:override_tp4_c16 }
+
 minimaxm31flash-fp4-mi355x-vllm-agentic-dspark:
   image: vllm/vllm-openai-rocm:m31flash-dda6553@sha256:83e2de6ab5fe7b72d2c1e16ffb27f7e0a2c36737271c9219b4f79058c2988d7d
   model: amd/MiniMax-M3.1-Flash-Quark-MXFP4
