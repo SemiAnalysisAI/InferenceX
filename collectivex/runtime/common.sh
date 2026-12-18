@@ -33,7 +33,7 @@ COLLX_DEEPEP_V2_EFA_NCCL_SPEC="nvidia-nccl-cu13==2.32.3"
 collx_select_deepep_v2_source() {
   # Opt-in per pool (registry network.deepep_efa_fork), not per fabric. Only b300 opts in: on
   # h100-dgxc (p5) the fork finds no GIN type (nccl.cu:163), so that pool stays on upstream.
-  [ "${COLLX_DEEPEP_EFA_FORK:-}" = 1 ] || return 0
+  case "${COLLX_DEEPEP_EFA_FORK:-}" in 1|gda) ;; *) return 0 ;; esac
   COLLX_DEEPEP_V2_REPO="$COLLX_DEEPEP_V2_EFA_REPO"
   COLLX_DEEPEP_V2_COMMIT="$COLLX_DEEPEP_V2_EFA_COMMIT"
   COLLX_DEEPEP_V2_NCCL_SPEC="$COLLX_DEEPEP_V2_EFA_NCCL_SPEC"
@@ -340,11 +340,13 @@ collx_add_host_verbs_provider_mount() {
 # built-in GDAKI on the nodes' two ConnectX-7 IB ports instead, which are not the GPU fabric, and
 # window registration failed on most ranks (error 6) while the rest waited.
 # Ranks load the plugin build their rank env names (COLLX_OFI_NCCL_LIB_DIR); otherwise the host's.
-# The AWS fork's unordered hybrid kernels need only weak signals, so DeepEP V2 on the fork asks for
-# the plugin's GPU-initiated backend (EFA GDA) instead of the CPU proxy. nccl-ep and UCCL stay on
-# the proxy: nccl.ep requires strong signals, which EFA GDA does not provide.
+# The AWS fork's unordered hybrid kernels need only weak signals, so DeepEP V2 on the fork can use
+# the plugin's GPU-initiated backend (EFA GDA) where the registry sets deepep_efa_fork to "gda".
+# No pool does: b300's createContext fails in host_register_iomem until the NVIDIA driver is loaded
+# with NVreg_RegistryDwords="PeerMappingOverride=1". nccl-ep and UCCL always stay on the proxy:
+# nccl.ep requires strong signals, which EFA GDA does not provide.
 collx_efa_gda_requested() {
-  [ "${COLLX_BENCH:-}" = deepep-v2 ] && [ "${COLLX_DEEPEP_EFA_FORK:-}" = 1 ]
+  [ "${COLLX_BENCH:-}" = deepep-v2 ] && [ "${COLLX_DEEPEP_EFA_FORK:-}" = gda ]
 }
 
 collx_apply_efa_profile() {

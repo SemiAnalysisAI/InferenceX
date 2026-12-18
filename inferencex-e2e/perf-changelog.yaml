@@ -14774,6 +14774,28 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5737
 
 - config-keys:
+    - minimaxm31flash-fp4-gb200-dynamo-sglang-agentic-dspark-agg-n1121
+    - minimaxm31flash-fp4-gb200-dynamo-sglang-agentic-dspark-disagg-dep8-linker
+  scenario-type: [agentic-coding]
+  description:
+    - "Add MiniMax-M3.1-Flash NVFP4 GB200 Dynamo SGLang aggregated TP4 AgentX points at concurrency 1, 8 and 15 on a new key with a staging image; the Dynamo frontend runs the reasoning and tool-call parsers. Published keys are unchanged and not rerun."
+    - "Add GB200 disaggregated AgentX points with one DEP8 prefill worker and DEP16 decode at c320 and c400 or DEP32 at c460, and two DEP8 prefill workers with DEP16 at c640 and c800 or DEP32 at c940. Use owned Mooncake Linker loads, decode allocation at prefill completion and late rank binding. Decode and multi-worker prefill lend spare HBM automatically."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5294
+
+- config-keys:
+    - minimaxm31flash-fp4-gb300-dynamo-sglang-agentic-dspark-agg
+    - minimaxm31flash-fp4-gb300-dynamo-sglang-agentic-dspark-disagg
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the GB300 MiniMax-M3.1-Flash Dynamo SGLang AgentX image to lmsysorg/sglang-staging:nightly-cu134-20261215-930922d and the Dynamo router to 1.9.0.dev20261214."
+    - "Replace TP4 c1, c4, c8 and c16 with two aggregated points, TP8 c4 on two nodes and TP4 c18. Both use the NVIDIA megakernel plugin, FlashInfer CuTe DSL FP8 GEMMs and a limit of two running requests. The DSpark draft KV cache uses the framework default (BF16) at c18 and fp8_e4m3 at the other five points."
+    - "Replace 3P c500, 4P c680 and 6P c900 with 1P c260 and c340, 2P c590 and 4P c950. Each disaggregated point pairs DEP4 prefill workers with one DEP16 decode worker and uses the Python radix tree, the Mooncake linker with owned loads and packed page objects, and the minimax_m3 reasoning and tool-call parsers in Dynamo."
+    - "All four disaggregated points allocate decode KV at prefill completion and enable late decode rank binding with total_requests. Decode streams the first token at admission. All six points use a stream interval of 20 tokens."
+    - "The 1P prefill GPUs lend no HBM to the shared store and keep a 3,932,160-token KV pool. At 2P and 4P each prefill GPU lends 108 GiB and the pool holds 1,523,456 tokens. The 1P, 2P and 4P deployments use 4000, 4800 and 6400 GiB of offload DRAM, respectively."
+    - "The 1P and 2P decode workers also enable low-batch o_proj and set the tiny MoE router limit to 64 tokens. The 4P decode worker leaves both options off."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5506
+
+- config-keys:
     - dsv41flash-fp4-gb300-dynamo-sglang-agentic-agg
     - dsv41flash-fp4-gb300-dynamo-sglang-agentic-dspark-disagg-hicache
   scenario-type: [agentic-coding]
