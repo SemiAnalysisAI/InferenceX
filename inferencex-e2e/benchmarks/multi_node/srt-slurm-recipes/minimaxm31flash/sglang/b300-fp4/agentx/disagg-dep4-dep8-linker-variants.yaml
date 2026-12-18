@@ -51,10 +51,10 @@ base:
     placement:
       node: prefill
     command: [numactl, --interleave=all, python3, -m, mooncake.mooncake_store_service]
-    args: [--config=/tmp/mooncake-store-prefill.json, --port=8090, --max-wait-time=600]
+    args: [--config=/tmp/mooncake-store-prefill.json, --port=8090, --max-wait-time=3600]
     readiness:
       port: 8090
-      timeout_seconds: 600
+      timeout_seconds: 3600
     env:
       STORE_CONFIG: /tmp/mooncake-store-prefill.json
       STORE_SEGMENT_SIZE: 1376GB
@@ -86,13 +86,13 @@ base:
     placement:
       node: decode
     command: [numactl, --cpunodebind=0, --interleave=all, python3, -m, mooncake.mooncake_store_service]
-    args: [--config=/tmp/mooncake-store-decode-numa0.json, --port=8090, --max-wait-time=600]
+    args: [--config=/tmp/mooncake-store-decode-numa0.json, --port=8090, --max-wait-time=3600]
     readiness:
       port: 8090
-      timeout_seconds: 600
+      timeout_seconds: 3600
     env:
       STORE_CONFIG: /tmp/mooncake-store-decode-numa0.json
-      STORE_SEGMENT_SIZE: 696GB
+      STORE_SEGMENT_SIZE: 1392GB
       GLIBC_TUNABLES: glibc.malloc.hugetlb=1
       MC_ENABLE_DEST_DEVICE_AFFINITY: '1'
       MC_SLICE_SIZE: '1048576'
@@ -107,13 +107,13 @@ base:
     placement:
       node: decode
     command: [numactl, --cpunodebind=1, --interleave=all, python3, -m, mooncake.mooncake_store_service]
-    args: [--config=/tmp/mooncake-store-decode-numa1.json, --port=8091, --max-wait-time=600]
+    args: [--config=/tmp/mooncake-store-decode-numa1.json, --port=8091, --max-wait-time=3600]
     readiness:
       port: 8091
-      timeout_seconds: 600
+      timeout_seconds: 3600
     env:
       STORE_CONFIG: /tmp/mooncake-store-decode-numa1.json
-      STORE_SEGMENT_SIZE: 696GB
+      STORE_SEGMENT_SIZE: 1392GB
       GLIBC_TUNABLES: glibc.malloc.hugetlb=1
       MC_ENABLE_DEST_DEVICE_AFFINITY: '1'
       MC_SLICE_SIZE: '1048576'
@@ -292,8 +292,8 @@ base:
       AIPERF_HTTP_X_DYNAMO_SESSION_ID_FROM_CORRELATION_ID: 'true'
       AIPERF_USE_DYNAMO_CONV_AWARE_ROUTING: '0'
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
-      # One 1376 GiB prefill store and two 696 GiB decode stores.
-      KV_OFFLOAD_DRAM_SIZE: 2768GiB
+      # One 1376 GiB prefill store and two 1392 GiB decode stores.
+      KV_OFFLOAD_DRAM_SIZE: 4160GiB
 
 override_1p:
   name: minimaxm31flash-fp4-b300-dynamo-sglang-agentx-disagg-1p-dep4-dep8-linker
@@ -308,13 +308,13 @@ override_2p:
     placement:
       node: prefill
     command: [numactl, --cpunodebind=0, --interleave=all, python3, -m, mooncake.mooncake_store_service]
-    args: [--config=/tmp/mooncake-store-prefill-numa0.json, --port=8090, --max-wait-time=600]
+    args: [--config=/tmp/mooncake-store-prefill-numa0.json, --port=8090, --max-wait-time=3600]
     readiness:
       port: 8090
-      timeout_seconds: 600
+      timeout_seconds: 3600
     env:
       STORE_CONFIG: /tmp/mooncake-store-prefill-numa0.json
-      STORE_SEGMENT_SIZE: 688GB
+      STORE_SEGMENT_SIZE: 1376GB
       GLIBC_TUNABLES: glibc.malloc.hugetlb=1
       MC_ENABLE_DEST_DEVICE_AFFINITY: '1'
       MC_SLICE_SIZE: '1048576'
@@ -328,13 +328,13 @@ override_2p:
     placement:
       node: prefill
     command: [numactl, --cpunodebind=1, --interleave=all, python3, -m, mooncake.mooncake_store_service]
-    args: [--config=/tmp/mooncake-store-prefill-numa1.json, --port=8091, --max-wait-time=600]
+    args: [--config=/tmp/mooncake-store-prefill-numa1.json, --port=8091, --max-wait-time=3600]
     readiness:
       port: 8091
-      timeout_seconds: 600
+      timeout_seconds: 3600
     env:
       STORE_CONFIG: /tmp/mooncake-store-prefill-numa1.json
-      STORE_SEGMENT_SIZE: 688GB
+      STORE_SEGMENT_SIZE: 1376GB
       GLIBC_TUNABLES: glibc.malloc.hugetlb=1
       MC_ENABLE_DEST_DEVICE_AFFINITY: '1'
       MC_SLICE_SIZE: '1048576'
@@ -346,3 +346,7 @@ override_2p:
   - *decode0
   - *decode1
   - *otel
+  benchmark:
+    env:
+      # Two DEP4 workers share the prefill node.
+      KV_OFFLOAD_DRAM_SIZE: 5536GiB
