@@ -14753,3 +14753,12 @@
     - "Enable --enable-nvidia-megakernel and SM103 speculative/host-gap runtime flags across low-latency disaggregated TP2/TP4/TP8 points (1P4+2D8 at concurrency 12 and 24, 1P4+4D4 at 32/48/64, 1P4+4D2 at 48/64) and add 2-node aggregated TP8 concurrency 1 (glm5.3flash-fp4-gb300-dynamo-sglang-agentic-agg-megakernel)."
     - "Enable opt-in SM103 DEP8 fused NVFP4 MoE A2A, NVSwitch multicast DVP collectives, KDA ReplaySSM fold, dual-half EH RMSNorm, and SwapAB CUDA-graph autotuning across 1P4+1D_DEP8 (128, K=4), 2P2+1D_DEP8 (256), 4P2+1D_DEP8 (384, 512), and 6P2+1D_DEP8 (768, upgraded to K=3); preserves Pure FP8 KV cache, unquantized BF16 MTP draft, lossless BF16 MoE combine, and default LPM prefill scheduling."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5516
+
+- config-keys:
+    - glm5.3-fp4-gb300-dynamo-trt-agentic-disagg-mtp-fp8kv
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Append two TP8-decode points to #5399's GLM-5.3 GB300 Dynamo TensorRT-LLM AgentX curve, on the same image, to fill the gap between its c384 point (223 on 1 / ITL p90) and its c46 point (408): 1 DEP4 prefill + 4 TP8 decode workers at batch 3, c69 (override_1p4d_tp8_c69_b3_mtp5) and at batch 4, c92 (override_1p4d_tp8_c92_b4_mtp5), both MTP 5. Each is the c46 recipe (override_1p4d_tp8_c46_b2_mtp5) with a higher decode max_batch_size, matching CUDA graph batch sizes and a concurrency scaled with the decode slots. The DEP16 and DEP32 decode points all sit at 199 to 223 whatever their batch size, so only the TP8 decode reaches the range between."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5499
+  append-only: true
