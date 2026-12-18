@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -71,7 +72,9 @@ class Runtime:
 
 def bootstrap(runtime: Runtime) -> int:
     """Create ``runtime``'s venv from scratch; return ``uv venv``'s status, else 0."""
-    minimum = require("AGENTX_HARNESS_VERSION")["AGENTX_HARNESS_VERSION"]
+    constraint = require("AGENTX_HARNESS_VERSION")["AGENTX_HARNESS_VERSION"]
+    if not re.fullmatch(r"(?:==1\.0\.[0-9]+|~=1\.1\.[1-9][0-9]*)", constraint):
+        raise BenchError(f"Invalid AGENTX_HARNESS_VERSION: {constraint!r}")
     uv_exe = uv.find(runtime.root / "uv" / "bin")
     shutil.rmtree(runtime.venv, ignore_errors=True)
     cache = runtime.root / "uv-cache"
@@ -82,9 +85,7 @@ def bootstrap(runtime: Runtime) -> int:
         return rc
     install = [uv_exe, "pip", "install", "--python", str(runtime.python)]
     install += ["--no-config", "--quiet", "-r", str(REQUIREMENTS)]
-    # The newest patch release of the minimum version's minor series is installed.
-    series = ".".join(minimum.split(".")[:2])
-    install.append(f"agentx-harness>={minimum},=={series}.*")
+    install.append(f"agentx-harness{constraint}")
     if proc.call(install, {**env, "UV_HTTP_TIMEOUT": "120", "UV_HTTP_RETRIES": "3"}):
         raise BenchError(
             "benchmark client dependency bootstrap failed; inspect network/package "

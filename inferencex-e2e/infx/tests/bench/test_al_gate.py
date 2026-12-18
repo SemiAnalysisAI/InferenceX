@@ -247,7 +247,7 @@ def test_an_inactive_runtime_is_prepared_before_any_traffic(gate, tmp_path, monk
     uv_dir.mkdir()
     executable(uv_dir / "uv", '#!/bin/sh\n[ "$1" = venv ] && exit 3\nexit 0\n')
     monkeypatch.setenv("PATH", f"{uv_dir}:{os.environ['PATH']}")
-    monkeypatch.setenv("AGENTX_HARNESS_VERSION", "1.0")
+    monkeypatch.setenv("AGENTX_HARNESS_VERSION", "==1.0.14")
 
     assert gate.run(runtime=Runtime(tmp_path / "inactive")) == 3
 

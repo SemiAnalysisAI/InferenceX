@@ -1,38 +1,46 @@
-"""The minimum agentx-harness version each model's AgentX points install."""
+"""Select the AgentX package constraint for each model prefix."""
 
 from __future__ import annotations
 
 from pathlib import Path
 from typing import Annotated
 
-from pydantic import Field, TypeAdapter
+from pydantic import BaseModel, ConfigDict, Field
+from yaml import YAMLError
 
 from infx import yamlio
 
 HARNESS_VERSIONS = "configs/agentx-harness-versions.yaml"
-# A bare 1.0 is a YAML float, so only a quoted version is accepted.
-_VERSION = Annotated[str, Field(strict=True, pattern=r"^\d+\.\d+(\.\d+)?$")]
-_VERSIONS = TypeAdapter(dict[str, _VERSION])
 
 
-def harness_versions(root: Path) -> dict[str, str]:
-    """Each model prefix's minimum agentx-harness version in ``root``'s ``HARNESS_VERSIONS``.
+class HarnessPolicy(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
 
-    Raise ValueError when the file is missing or a value is not a quoted ``major.minor`` or
-    ``major.minor.patch``.
-    """
+    default: str = Field(pattern=r"^~=1\.1\.[1-9][0-9]*$")
+    legacy: dict[
+        Annotated[str, Field(pattern=r"^\S+$")], Annotated[str, Field(pattern=r"^==1\.0\.[0-9]+$")]
+    ]
+
+    def resolve(self, model_prefix: str) -> str:
+        if not model_prefix or any(c.isspace() for c in model_prefix):
+            raise ValueError(f"Invalid AgentX model prefix: {model_prefix!r}")
+        return self.legacy.get(model_prefix, self.default)
+
+    def check_legacy(self, previous: dict[str, str]) -> None:
+        """An omitted exception silently changes the workload for every SKU of that model."""
+        for prefix, expected in previous.items():
+            actual = self.resolve(prefix)
+            if actual != expected:
+                raise ValueError(f"AgentX harness drift for {prefix}: {expected} -> {actual}")
+
+
+def harness_versions(root: Path) -> HarnessPolicy:
     try:
         text = (root / HARNESS_VERSIONS).read_text()
-        return _VERSIONS.validate_python(yamlio.load(text, yamlio.UniqueKeySafeLoader))
-    except (OSError, ValueError) as error:
+        return HarnessPolicy.model_validate(yamlio.load(text, yamlio.UniqueKeySafeLoader))
+    except (OSError, ValueError, YAMLError) as error:
         raise ValueError(f"{HARNESS_VERSIONS}: {error}") from error
 
 
 def harness_version(model_prefix: str, root: Path) -> str:
-    """The minimum version ``model_prefix`` installs; raise ValueError when it has no entry."""
-    versions = harness_versions(root)
-    if model_prefix not in versions:
-        raise ValueError(
-            f"{HARNESS_VERSIONS} has no agentx-harness version for model prefix {model_prefix!r}"
-        )
-    return versions[model_prefix]
+    return harness_versions(root).resolve(model_prefix)

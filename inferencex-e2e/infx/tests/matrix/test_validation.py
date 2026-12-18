@@ -1639,11 +1639,12 @@ def test_matrix_rows_accept_only_kebab_case_keys(
 
 
 @pytest.mark.parametrize(("versions", "error"), [
-    ('dsv4: "1.0"\n', None),
-    ('dsv4: "1.1.1"\n', None),
-    ('other: "1.0"\n', "no agentx-harness version for model prefix 'dsv4'"),
-    ("dsv4: 1.0\n", "agentx-harness-versions.yaml"),
-    ('dsv4: "1"\n', "agentx-harness-versions.yaml"),
+    ('default: "~=1.1.1"\nlegacy: {dsv4: "==1.0.14"}\n', None),
+    ('default: "~=1.1.1"\nlegacy: {}\n', None),
+    ('legacy: {}\n', "agentx-harness-versions.yaml"),
+    ('default: 1.1\nlegacy: {}\n', "agentx-harness-versions.yaml"),
+    ('default: "~=1.1.0"\nlegacy: {}\n', "agentx-harness-versions.yaml"),
+    ('default: "~=1.1.1"\nlegacy: {dsv4: "~=1.1.1"}\n', "agentx-harness-versions.yaml"),
 ])  # fmt: skip
 def test_an_agentx_config_needs_a_harness_version_for_its_model_prefix(
     recipe_root, versions, error

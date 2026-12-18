@@ -37,7 +37,7 @@ class SrtRun:
         cls, launch: Launch, request: SrtRequest, job_env: Mapping[str, str] | None = None
     ) -> SrtRun:
         """Children get the runtime settings: the cluster's, ``srt-slurm.env``, then ``job_env``; an
-        AgentX point's also get its model's minimum agentx-harness version."""
+        AgentX point also gets its model's package constraint."""
         backend = slurm_backend(launch)
         srt = backend.settings.srt_slurm
         if srt is None:
