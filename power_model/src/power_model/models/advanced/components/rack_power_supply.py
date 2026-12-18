@@ -140,19 +140,6 @@ VR200_SHELF_BASELINE = Provenance(
 )
 
 
-def vr200_rack_power_supply() -> "RackPowerSupply":
-    return RackPowerSupply(
-        installed_shelves=4,
-        active_shelves=4,
-        surviving_shelves=3,
-        shelf=PowerShelf(
-            psu=RackPSU(capacity_w=18300.0, provenance=VR200_SHELF_BASELINE),
-            provenance=VR200_SHELF_BASELINE,
-        ),
-        provenance=VR200_SHELF_BASELINE,
-    )
-
-
 class RackPowerSupply(FrozenModel):
     installed_shelves: PositiveCount = 8
     active_shelves: PositiveCount = 8
@@ -194,3 +181,16 @@ class RackPowerSupply(FrozenModel):
                 ("feed_loss_ac_w", load + reserve.power_w * self.surviving_shelves),
             ),
         )
+
+
+def vr200_rack_power_supply() -> RackPowerSupply:
+    return RackPowerSupply(
+        installed_shelves=4,
+        active_shelves=4,
+        surviving_shelves=3,
+        shelf=PowerShelf(
+            psu=RackPSU(capacity_w=18300.0, provenance=VR200_SHELF_BASELINE),
+            provenance=VR200_SHELF_BASELINE,
+        ),
+        provenance=VR200_SHELF_BASELINE,
+    )
