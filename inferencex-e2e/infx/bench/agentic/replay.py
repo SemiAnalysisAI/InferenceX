@@ -139,10 +139,18 @@ def metrics_urls(env: Mapping[str, str], path: str = "/metrics") -> tuple[str, .
     return tuple(parts)
 
 
+def _has_dp_attention(env: Mapping[str, str]) -> bool:
+    """Whether ``env`` enables SGLang attention DP on any serving role."""
+    return any(
+        env.get(name, "").strip().lower() in ("1", "true", "yes", "on")
+        for name in ("DP_ATTENTION", "PREFILL_DP_ATTN", "DECODE_DP_ATTN")
+    )
+
+
 def with_sglang_dp_followers(
     urls: tuple[str, ...], env: Mapping[str, str], path: str = "/metrics"
 ) -> tuple[str, ...]:
-    """``urls`` plus the engine URL of every SGLang worker node they leave unscraped.
+    """``urls`` plus the engine URL of every SGLang DP follower node they leave unscraped.
 
     In a Dynamo sidecar job srt-slurm gives a custom benchmark one engine URL per logical
     worker, its leader, yet each node of an SGLang attention-DP worker exports only the DP
@@ -150,9 +158,11 @@ def with_sglang_dp_followers(
     still names every worker node through a per-node exporter (srt-slurm's CPU power
     exporter), and every node of an SGLang worker serves ``/metrics`` on the worker's
     ``--port``. A node that serves that per-node port but not the engine port is such a
-    follower. The engines must share one port; anything else returns ``urls`` unchanged.
+    follower. Without attention DP, follower nodes hold pure TP/PP/EP shards of the
+    leader's engine and re-export duplicate scheduler counters, so they must not be added.
+    The engines must share one port; anything else returns ``urls`` unchanged.
     """
-    if "sglang" not in env.get("FRAMEWORK", "").lower():
+    if "sglang" not in env.get("FRAMEWORK", "").lower() or not _has_dp_attention(env):
         return urls
     endpoints = [
         endpoint.strip()

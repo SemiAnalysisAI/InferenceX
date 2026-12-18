@@ -206,6 +206,7 @@ def test_corpus_is_uncapped_unless_explicitly_capped_or_pinned(prefix, override,
 
 SIDECAR_SGLANG = {
     "FRAMEWORK": "dynamo-sglang",
+    "DECODE_DP_ATTN": "true",
     "SRT_PREFILL_ENDPOINTS": "10.0.0.1:6100,10.0.0.2:6100",
     "SRT_DECODE_ENDPOINTS": "10.0.0.3:6100",
     # One engine URL per logical leader, then srt-slurm's per-node CPU power exporters;
@@ -221,11 +222,33 @@ def _scraped(argv: list[str]) -> list[str]:
     return argv[argv.index("--server-metrics") + 1 : argv.index("--output-artifact-dir")]
 
 
-def test_sglang_dp_followers_are_scraped_on_the_engine_port():
-    scraped = _scraped(_argv(**SIDECAR_SGLANG))
+@pytest.mark.parametrize(
+    ("overrides", "expected_added"),
+    [
+        ({}, ["http://10.0.0.4:6100/metrics", "http://10.0.0.5:6100/metrics"]),
+        (
+            {
+                "DECODE_DP_ATTN": "false",
+                "PREFILL_DP_ATTN": "true",
+                "SRT_PREFILL_ENDPOINTS": None,
+                "SRT_DECODE_ENDPOINTS": None,
+                "SRT_AGG_ENDPOINTS": "10.0.0.1:6100",
+                "AIPERF_SERVER_METRICS_URLS": (
+                    "http://10.0.0.1:6100/metrics,"
+                    "http://10.0.0.1:9405/metrics,"
+                    "http://10.0.0.2:9405/metrics"
+                ),
+            },
+            ["http://10.0.0.2:6100/metrics"],
+        ),
+    ],
+)
+def test_sglang_dp_followers_are_scraped_on_the_engine_port(overrides, expected_added):
+    env = {**SIDECAR_SGLANG, **overrides}
+    scraped = _scraped(_argv(**env))
+    base = env["AIPERF_SERVER_METRICS_URLS"].split(",")
 
-    assert scraped[-2:] == ["http://10.0.0.4:6100/metrics", "http://10.0.0.5:6100/metrics"]
-    assert scraped[:-2] == SIDECAR_SGLANG["AIPERF_SERVER_METRICS_URLS"].split(",")
+    assert scraped == base + expected_added
 
 
 @pytest.mark.parametrize(
@@ -233,6 +256,22 @@ def test_sglang_dp_followers_are_scraped_on_the_engine_port():
     [
         # Other engines report every rank through the URLs srt-slurm gives.
         {"FRAMEWORK": "dynamo-vllm"},
+        # Without attention DP, follower nodes are pure TP/EP shards of the leader's engine.
+        {"PREFILL_DP_ATTN": "false", "DECODE_DP_ATTN": "false"},
+        {"DECODE_DP_ATTN": None},
+        # Multi-node non-DP aggregated worker (e.g. TP8 EP2): follower must not be scraped.
+        {
+            "PREFILL_DP_ATTN": "false",
+            "DECODE_DP_ATTN": "false",
+            "SRT_PREFILL_ENDPOINTS": None,
+            "SRT_DECODE_ENDPOINTS": None,
+            "SRT_AGG_ENDPOINTS": "10.0.0.1:6100",
+            "AIPERF_SERVER_METRICS_URLS": (
+                "http://10.0.0.1:6100/metrics,"
+                "http://10.0.0.1:9405/metrics,"
+                "http://10.0.0.2:9405/metrics"
+            ),
+        },
         # Engines on different ports: no single port to scrape followers on.
         {"SRT_DECODE_ENDPOINTS": "10.0.0.3:6200"},
         # The list already names engines beyond the leaders.
