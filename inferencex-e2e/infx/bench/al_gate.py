@@ -3,8 +3,8 @@
 An agentic eval job runs it as its srt-slurm benchmark stage, against the server its eval
 then uses. The generation engine's own Prometheus counters, scraped before and after the
 replay, give ``AL = 1 + accepted draft tokens / verification steps``; the verdict compares it
-with the curve's golden AL. Report-only: every measured verdict exits 0. A measurement that could not
-run exits non-zero, and its result document records the error.
+with the curve's golden AL. Exits 0 only on ``pass``; any mismatch, missing counters,
+zero-drafting run, or measurement error exits non-zero after writing its result document.
 """
 
 from __future__ import annotations
@@ -22,8 +22,9 @@ from typing import Any
 
 from infx.bench import env as inputs, proc, speedbench
 from infx.bench.agentic import replay
-from infx.bench.agentic.venv import Runtime, bootstrap
+from infx.bench.agentic.venv import Runtime, reexec
 from infx.bench.env import BenchError, InputError
+from infx.core.engines import ENGINES
 
 REQUIRED = (
     "AL_GATE", "AL_GATE_CURVE", "AL_GATE_DRAFT_TOKENS", "AL_GATE_DATASET", "AL_GATE_OUTPUT_DIR",
@@ -62,7 +63,7 @@ def run(env: Mapping[str, str], runtime: Runtime, golden_dir: Path | None = None
         "draft_tokens": int(tokens) if tokens.isdecimal() else None,
         "golden_acceptance_length": None, "acceptance_length": None, "ratio": None,
         "status": "error", "error": None, "accepted_tokens": None, "verifications": None,
-        "report_only": True,
+        "report_only": False,
     }  # fmt: skip
     try:
         rc = _measure(env, runtime, document, golden_dir)
@@ -71,7 +72,7 @@ def run(env: Mapping[str, str], runtime: Runtime, golden_dir: Path | None = None
         _write(env, document)
         raise
     _write(env, document)
-    print(f"AL gate result (report-only): {json.dumps(document)}", flush=True)
+    print(f"AL gate result: {json.dumps(document)}", flush=True)
     return rc
 
 
@@ -93,20 +94,13 @@ def _measure(
     prompts = speedbench.load(dataset)
     if (actual := speedbench.digest(prompts)) != speedbench.PROMPTS_SHA256:
         raise BenchError(f"{dataset} has sha256 {actual}, not {speedbench.PROMPTS_SHA256}")
-    if not runtime.active():
-        print(f"Preparing the AIPerf runtime in {runtime.venv}", flush=True)
-        rc = bootstrap(runtime)
-        if rc:
-            document["error"] = f"creating the AIPerf runtime exited with code {rc}"
-            return rc
-        # The venv interpreter needs the same safe sys.path as this one had.
-        environ = {**env, "PYTHONPATH": proc.pythonpath(), "PYTHONSAFEPATH": "1"}
-        runtime.exec_python(["-m", "infx.bench", "al-gate"], environ)
+    if not runtime.active() and (rc := reexec(runtime, "AIPerf", ["al-gate"], env)):
+        document["error"] = f"creating the AIPerf runtime exited with code {rc}"
+        return rc
 
-    # Client venv only: PyYAML for the curves, Python 3.11 for infx.results and infx.srt_slurm.
+    # Client venv only: PyYAML for the curves, Python 3.11 for infx.results.
     from infx.golden_al_distribution import GOLDEN_DIR, load_curve
     from infx.results.agentic.spec_decode import READERS, increase
-    from infx.srt_slurm.synthetic_acceptance import ENGINES
 
     thinking = values["THINKING_MODE"]
     curve = load_curve(values["AL_GATE_CURVE"], golden_dir or GOLDEN_DIR)
@@ -119,10 +113,13 @@ def _measure(
     reader = READERS.get(ENGINES.get(values["FRAMEWORK"]))
     if reader is None:
         document["status"] = "no-counters"
-        return 0
+        document["error"] = f"no speculative-decoding counter reader for {values['FRAMEWORK']}"
+        return 1
 
     renderer, kwargs = collection["renderer"], mode["chat_template_kwargs"] or {}
-    tokenizer = _tokenizer(values["MODEL"]) if renderer == "chat_template" else None
+    # Honor a recipe's local checkpoint tokenizer path before falling back to the Hub id.
+    tokenizer_source = inputs.optional("TOKENIZER", env) or values["MODEL"]
+    tokenizer = _tokenizer(tokenizer_source) if renderer == "chat_template" else None
     # vllm bench serve's SPEED-Bench loader order: random.seed(0); random.shuffle(prompts).
     random.Random(0).shuffle(prompts)  # noqa: S311
     raw = Path(values["AL_GATE_OUTPUT_DIR"]) / "al_gate"
@@ -134,7 +131,7 @@ def _measure(
     argv = [
         str(runtime.aiperf), "profile", "--endpoint-type", "completions", "--streaming",
         "--url", server, "--model", env.get("SERVED_MODEL_NAME") or values["MODEL"],
-        "--tokenizer", values["MODEL"], "--tokenizer-trust-remote-code",
+        "--tokenizer", tokenizer_source, "--tokenizer-trust-remote-code",
         "--custom-dataset-type", "single_turn", "--input-file", str(raw / "prompts.jsonl"),
         "--dataset-sampling-strategy", "sequential", "--request-count", str(len(prompts)),
         "--concurrency", str(speedbench.REPLAY_CONCURRENCY),
@@ -160,15 +157,34 @@ def _measure(
         time.sleep(SETTLE_INTERVAL_S)
     (raw / "metrics_after.json").write_text(json.dumps(after, indent=2))
     accepted, verifications = counted or (None, None)
+    # Recorded before the arithmetic, so a SIGTERM stop during it keeps the counters.
     document.update(accepted_tokens=accepted, verifications=verifications)
-    if not verifications:
-        document["status"] = "no-counters" if counted is None else "no-drafting"
+    result = verdict(counted, golden)
+    document.update(result)
+    status = result["status"]
+    if status == "pass":
         return 0
+    if status in ("below", "above"):
+        document["error"] = (
+            f"measured AL {result['acceptance_length']:.4f} is {status} golden {golden:.2f} "
+            f"(ratio {result['ratio']:.4f}, allowed {MIN_RATIO:.2f}-{MAX_RATIO:.2f})"
+        )
+    elif status == "no-drafting":
+        document["error"] = "no speculative verification steps recorded"
+    else:
+        document["error"] = f"no speculative-decoding counters reported for {values['FRAMEWORK']}"
+    return 1
+
+
+def verdict(counted: tuple[float, float] | None, golden: float) -> dict[str, Any]:
+    """The status, realized AL and golden ratio of settled ``(accepted, verifications)`` counters."""
+    accepted, verifications = counted or (None, None)
+    if not verifications:
+        return {"status": "no-counters" if counted is None else "no-drafting"}
     length = 1 + accepted / verifications
     ratio = round(length / golden, 4)
     status = "below" if ratio < MIN_RATIO else "pass" if ratio <= MAX_RATIO else "above"
-    document.update(acceptance_length=round(length, 4), ratio=ratio, status=status)
-    return 0
+    return {"acceptance_length": round(length, 4), "ratio": ratio, "status": status}
 
 
 def render(prompt: str, renderer: str, kwargs: Mapping[str, Any], tokenizer: Any) -> str:

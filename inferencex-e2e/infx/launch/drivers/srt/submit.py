@@ -26,11 +26,12 @@ from infx.srt_slurm.single_node import (
 )
 
 if TYPE_CHECKING:
+    from infx.clusters.slurm import CpuPowerSource
     from infx.launch.backends.slurm import SlurmBackend, SlurmJob
     from infx.launch.drivers.srt.checkout import Checkout
     from infx.launch.drivers.srt.lanes import SrtLane
     from infx.launch.drivers.srt.run import SrtRun
-    from infx.srt_slurm.workload import CpuPowerSource, GpuPower
+    from infx.srt_slurm.workload import GpuPower
 
 SINGLE_NODE_SUBMISSION = "srt-single-node-submission.json"
 VIDEO_SUBMISSION = "srt-video-submission.json"
@@ -61,8 +62,9 @@ def request_al_gate(run: SrtRun) -> None:
     """Ask the planner for an agentic speculative eval's acceptance gate when its prompts are
     staged.
 
-    ``EVAL_AL_GATE`` reaches the eval through ``post_eval.passthrough_env``. Without the
-    prompts, the eval runs alone and the gate's skipped result says why.
+    ``EVAL_AL_GATE`` reaches the eval through ``post_eval.passthrough_env``. Without
+    ``AL_GATE_DATASET`` set, the eval runs alone and records ``skipped``; when a dataset path is
+    configured for a non-exempt framework but missing, submission fails before launch.
     """
     request = run.request
     if not (
@@ -80,6 +82,8 @@ def request_al_gate(run: SrtRun) -> None:
     ):
         run.env["EVAL_AL_GATE"] = "true"
         return
+    if dataset and request.framework not in al_gate.EXEMPT_FRAMEWORKS:
+        raise LaunchError(f"blocking AL gate requires staged SPEED-Bench prompts at {dataset!r}")
     write_al_gate(run, al_gate.skipped(f"no SPEED-Bench prompts at {dataset!r}", run.env))
 
 
@@ -87,7 +91,7 @@ def write_al_gate(run: SrtRun, document: Mapping[str, object]) -> None:
     """Write an acceptance gate result beside the eval's, where the workflow uploads it."""
     path = run.workspace / f"al_gate_{run.request.result_filename}.json"
     path.write_text(json.dumps(document, indent=2) + "\n")
-    print(f"AL gate (report-only): {document.get('status')}: {document.get('error')}", flush=True)
+    print(f"AL gate: {document.get('status')}: {document.get('error')}", flush=True)
 
 
 def eval_args(env: Mapping[str, str], command: str) -> list[str]:
