@@ -239,15 +239,17 @@ override_dep8_c256:
         kv-cache-dtype: fp8_e4m3
         # Every amd_kernels route on.
         kernel-config: '{"amd_kernels":{"enabled":true}}'
-        # Static expert placement (vllm-project/vllm#72383): 49 slots per rank on EP8 from the plan vLLM ships, never rebalanced.
+        # lpt_2d EPLB (vllm-project/vllm#74254) moves expert replicas by the recorded decode and prefill load.
         enable-eplb: true
-        eplb-config: '{"initial_placement":"expert_plan_S49.npz","rebalance":false,"num_redundant_experts":8}'
+        eplb-config: '{"policy":"lpt_2d","num_redundant_experts":8,"window_size":1000,"step_interval":1000}'
         # Mono decode is off for the data-parallel layout.
         monokernel: null
       env:
         MORI_SHMEM_HEAP_SIZE: 64G
         VLLM_RPC_TIMEOUT: '600000'
         VLLM_RANDOMIZE_DP_DUMMY_INPUTS: '1'
+        # EPLB moves experts within the node over NIXL; keep its UCX transports off the RDMA NICs.
+        UCX_TLS: self,sm,rocm_copy,rocm_ipc,tcp
   benchmark:
     env:
       CONC: '256'
@@ -283,15 +285,17 @@ override_dep8_c512:
         kv-cache-dtype: fp8_e4m3
         # Every amd_kernels route on.
         kernel-config: '{"amd_kernels":{"enabled":true}}'
-        # Static expert placement (vllm-project/vllm#72383): 49 slots per rank on EP8 from the plan vLLM ships, never rebalanced.
+        # lpt_2d EPLB (vllm-project/vllm#74254) moves expert replicas by the recorded decode and prefill load.
         enable-eplb: true
-        eplb-config: '{"initial_placement":"expert_plan_S49.npz","rebalance":false,"num_redundant_experts":8}'
+        eplb-config: '{"policy":"lpt_2d","num_redundant_experts":8,"window_size":1000,"step_interval":1000}'
         # Mono decode is off for the data-parallel layout.
         monokernel: null
       env:
         MORI_SHMEM_HEAP_SIZE: 64G
         VLLM_RPC_TIMEOUT: '600000'
         VLLM_RANDOMIZE_DP_DUMMY_INPUTS: '1'
+        # EPLB moves experts within the node over NIXL; keep its UCX transports off the RDMA NICs.
+        UCX_TLS: self,sm,rocm_copy,rocm_ipc,tcp
   benchmark:
     env:
       CONC: '512'
@@ -329,15 +333,17 @@ override_dep8_c1024:
         kv-cache-dtype: fp8_e4m3
         # Every amd_kernels route on.
         kernel-config: '{"amd_kernels":{"enabled":true}}'
-        # Static expert placement (vllm-project/vllm#72383): 49 slots per rank on EP8 from the plan vLLM ships, never rebalanced.
+        # lpt_2d EPLB (vllm-project/vllm#74254) moves expert replicas by the recorded decode and prefill load.
         enable-eplb: true
-        eplb-config: '{"initial_placement":"expert_plan_S49.npz","rebalance":false,"num_redundant_experts":8}'
+        eplb-config: '{"policy":"lpt_2d","num_redundant_experts":8,"window_size":1000,"step_interval":1000}'
         # Mono decode is off for the data-parallel layout.
         monokernel: null
       env:
         MORI_SHMEM_HEAP_SIZE: 64G
         VLLM_RPC_TIMEOUT: '600000'
         VLLM_RANDOMIZE_DP_DUMMY_INPUTS: '1'
+        # EPLB moves experts within the node over NIXL; keep its UCX transports off the RDMA NICs.
+        UCX_TLS: self,sm,rocm_copy,rocm_ipc,tcp
   benchmark:
     env:
       CONC: '1024'
@@ -375,15 +381,17 @@ override_dep8_c1280:
         kv-cache-dtype: fp8_e4m3
         # Every amd_kernels route on.
         kernel-config: '{"amd_kernels":{"enabled":true}}'
-        # Static expert placement (vllm-project/vllm#72383): 49 slots per rank on EP8 from the plan vLLM ships, never rebalanced.
+        # lpt_2d EPLB (vllm-project/vllm#74254) moves expert replicas by the recorded decode and prefill load.
         enable-eplb: true
-        eplb-config: '{"initial_placement":"expert_plan_S49.npz","rebalance":false,"num_redundant_experts":8}'
+        eplb-config: '{"policy":"lpt_2d","num_redundant_experts":8,"window_size":1000,"step_interval":1000}'
         # Mono decode is off for the data-parallel layout.
         monokernel: null
       env:
         MORI_SHMEM_HEAP_SIZE: 64G
         VLLM_RPC_TIMEOUT: '600000'
         VLLM_RANDOMIZE_DP_DUMMY_INPUTS: '1'
+        # EPLB moves experts within the node over NIXL; keep its UCX transports off the RDMA NICs.
+        UCX_TLS: self,sm,rocm_copy,rocm_ipc,tcp
   benchmark:
     env:
       CONC: '1280'
