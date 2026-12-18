@@ -954,7 +954,7 @@ glm5.2-fp4-mi355x-atom-disagg-agentic-mtp-agg:
 dsv41flash-fp4-mi355x-vllm-agentic-dspark:
   # image carries vllm-project/vllm#59039 (decoder SWA bounded replay on ROCm), #61082 and #62131
   # (mono decode on the backbone and DSpark draft layers).
-  image: vllm/vllm-openai-rocm:nightly-a7969e711d0c399ab6e652d833873969d54ad5e4@sha256:7cb6d4cd4e840cb05144e84d9f4fb43b931ed601f0af0105844ca903b3abc4a7
+  image: vllm/vllm-openai-rocm:nightly-bbeefbde4d0914d96e92674cce4458e0bcce4b22@sha256:3fcd5af3b9c4bb369fbdb0f5d6873666059a9eb475d1c3955cf455110608fbf8
   model: deepseek-ai/DeepSeek-V4.1-Flash
   model-prefix: dsv41flash
   runner: cluster:mi355x-amds
@@ -973,7 +973,7 @@ dsv41flash-fp4-mi355x-vllm-agentic-dspark:
 
 dsv41flash-fp4-mi355x-vllm-agentic-dspark-tp8-c1:
   # image carries vllm-project/vllm#64101; --monokernel at TP8 is refused without it.
-  image: vllm/vllm-openai-rocm:nightly-a7969e711d0c399ab6e652d833873969d54ad5e4@sha256:7cb6d4cd4e840cb05144e84d9f4fb43b931ed601f0af0105844ca903b3abc4a7
+  image: vllm/vllm-openai-rocm:nightly-bbeefbde4d0914d96e92674cce4458e0bcce4b22@sha256:3fcd5af3b9c4bb369fbdb0f5d6873666059a9eb475d1c3955cf455110608fbf8
   model: deepseek-ai/DeepSeek-V4.1-Flash
   model-prefix: dsv41flash
   runner: cluster:mi355x-amds
@@ -989,7 +989,7 @@ dsv41flash-fp4-mi355x-vllm-agentic-dspark-tp8-c1:
 dsv41flash-fp4-mi355x-vllm-agentic-dspark-dep8:
   # image carries vllm-project/vllm#66927 (cross-DP prefill hold), #69415 (amd_kernels routes for
   # DeepSeek-V4.1-Flash, including the fused EP8 MoE) and #72383 (static EPLB initial placement).
-  image: vllm/vllm-openai-rocm:nightly-a7969e711d0c399ab6e652d833873969d54ad5e4@sha256:7cb6d4cd4e840cb05144e84d9f4fb43b931ed601f0af0105844ca903b3abc4a7
+  image: vllm/vllm-openai-rocm:nightly-bbeefbde4d0914d96e92674cce4458e0bcce4b22@sha256:3fcd5af3b9c4bb369fbdb0f5d6873666059a9eb475d1c3955cf455110608fbf8
   model: deepseek-ai/DeepSeek-V4.1-Flash
   model-prefix: dsv41flash
   runner: cluster:mi355x-amds
@@ -1000,7 +1000,7 @@ dsv41flash-fp4-mi355x-vllm-agentic-dspark-dep8:
   scenarios:
     agentic-coding:
     - search-space:
-      - { gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true, kv-offloading: none, spec-decoding: mtp, conc-list: [256, 512, 1024, 1280], router: { name: vllm-router, version: "0.1.14" }, srt-recipe: agentic.yaml }
+      - { gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true, kv-offloading: none, spec-decoding: mtp, conc-list: [256, 512, 1024, 1280], router: { name: vllm-router, version: "0.1.18.1" }, srt-recipe: agentic.yaml }
 
 minimaxm31flash-fp4-mi355x-vllm-agentic-dspark:
   image: vllm/vllm-openai-rocm:m31flash-dda6553@sha256:83e2de6ab5fe7b72d2c1e16ffb27f7e0a2c36737271c9219b4f79058c2988d7d

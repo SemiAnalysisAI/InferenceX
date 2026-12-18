@@ -305,6 +305,8 @@ override_dep8_c1024:
       prometheus-port: 18000
       request-timeout-secs: 14400
       disable-retries: true
+      # Accept-queue depth for the warm-up burst of new connections (vllm-project/router#712, in 0.1.18.1); the kernel caps it at net.core.somaxconn.
+      listen-backlog: 4096
   setup_script: vllm-router.sh
   roles:
     agg:
@@ -349,6 +351,8 @@ override_dep8_c1280:
       prometheus-port: 18000
       request-timeout-secs: 14400
       disable-retries: true
+      # Accept-queue depth for the warm-up burst of new connections (vllm-project/router#712, in 0.1.18.1); the kernel caps it at net.core.somaxconn.
+      listen-backlog: 4096
   setup_script: vllm-router.sh
   roles:
     agg:
