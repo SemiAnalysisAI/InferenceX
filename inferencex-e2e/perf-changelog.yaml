@@ -14598,6 +14598,6 @@
   scenario-type:
     - agentic-coding
   description:
-    - "Move DeepSeek-V4.1-Flash FP4 vLLM AgentX on B200 to vllm/vllm-openai:cu134-nightly-a2bcb5657a881a002e79d0adab3c6b5e39436121."
+    - "Move DeepSeek-V4.1-Flash FP4 vLLM AgentX on B200 to vllm/vllm-openai:cu134-nightly-f5d93296c8ec82b7e7dabdb308d24d43cb1907bf."
     - "Add TP4 concurrency 18."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5664
