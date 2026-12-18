@@ -14864,3 +14864,10 @@
   description:
     - "Move the MI355X H3 SGLang video config from lmsysorg/sglang:v0.5.23-rocm724-mi35x to lmsysorg/sglang-rocm:v1.0.0-rocm10-mi35x-20261208, pinned by digest, and rerun 1, 2, 4 and 8 GPUs on h3-v2.yaml release-v2. The new image is built from SGLang main after sgl-project/sglang#53520 (the AITER tail-split attention fix for non-power-of-two head dims) merged, and uses ROCm 10. The recipe's VIDEO_RUNTIME_REVISION moves from the v0.5.23 SGLang commit 297e54fd to 994642fb, the SGLang commit the image is built from. The recipe also passes --log-requests --log-requests-level 1 so this SGLang logs the seed the video work attestation compares."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5475
+
+- config-keys:
+    - glm5.3flash-fp4-mi355x-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Add GLM-5.3-Flash MXFP4 (amd/GLM-5.3-Flash-Quark-MXFP4) on four MI355X GPUs with upstream SGLang lmsysorg/sglang:v1.0.0-rocm10-mi35x, pinned by digest: TP4/EP1, native MTP 5/1/6, HBM-only KV, concurrency 1 to 48. The KDA prefix-state cache keeps three checkpoints per request (--hybrid-cache-checkpoints-level 3) in a state pool four times the default size (--mamba-full-memory-ratio 4.0)."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX

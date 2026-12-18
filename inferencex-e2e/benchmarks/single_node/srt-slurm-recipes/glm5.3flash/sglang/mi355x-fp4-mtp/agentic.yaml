@@ -1,0 +1,122 @@
+# GLM-5.3-Flash MXFP4 (AMD Quark) on four MI355X GPUs with upstream SGLang: TP4/EP1,
+# native MTP 5/1/6, HBM-only KV at every concurrency. The KDA prefix-state cache keeps
+# three checkpoints per request in a pool four times the default size.
+base:
+  schema: 2
+  name: glm5.3flash-fp4-mi355x-sglang-agentic
+  identity:
+    model:
+      revision: b5688f25491202978c19c4d036eef579f61bbe07
+  resources:
+    gpu_type: mi355x
+    gpus_per_node: 8
+  frontend:
+    type: sglang
+    enable_multiple_frontends: false
+  observability:
+    enabled: false
+    tachometer:
+      enabled: false
+  engine: sglang
+  roles:
+    agg:
+      nodes: 1
+      args:
+        served-model-name: amd/GLM-5.3-Flash-Quark-MXFP4
+        trust-remote-code: true
+        tensor-parallel-size: 4
+        page-size: 256
+        mem-fraction-static: 0.82
+        max-running-requests: 96
+        cuda-graph-max-bs-decode: 96
+        min-free-slots-delay: 1
+        chunked-prefill-size: 8192
+        max-prefill-tokens: 8192
+        prefill-decode-interval: 0
+        # KDA prefix-state cache: checkpoints at three positions per request, and a
+        # state pool of 1,733 slots (57.6 GB per GPU) instead of 431.
+        hybrid-cache-checkpoints-level: 3
+        mamba-full-memory-ratio: 4.0
+        dsa-prefill-backend: tilelang
+        dsa-decode-backend: tilelang
+        linear-attn-verify-backend: triton
+        kv-cache-dtype: fp8_e4m3
+        moe-runner-backend: aiter
+        speculative-algorithm: EAGLE
+        speculative-num-steps: 5
+        speculative-eagle-topk: 1
+        speculative-num-draft-tokens: 6
+        speculative-attention-mode: prefill
+        speculative-accept-threshold-single: 1.0
+        speculative-accept-threshold-acc: 1.0
+        mm-feature-transport: cpu
+        reasoning-parser: auto
+        tool-call-parser: auto
+        watchdog-timeout: 1800
+        dist-timeout: 600
+        enable-metrics: true
+      env:
+        PYTHONNOUSERSITE: '1'
+        # Outlast AIPerf's pooled connections past Uvicorn's keep-alive.
+        SGLANG_TIMEOUT_KEEP_ALIVE: '900'
+        SGLANG_USE_AITER: '1'
+        AITER_ONLINE_TUNE: '0'
+        SGLANG_OPT_FUSED_KDA_VERIFY: '1'
+        SGLANG_DSA_FUSE_TOPK: '0'
+        SGLANG_ENABLE_WAR_BARRIER: '1'
+        SGLANG_FORCE_COARSE_WAR_BARRIER: '1'
+        # The image sets INT8; MODELS.md's all-reduce policy requires NONE for new models.
+        ROCM_QUICK_REDUCE_QUANTIZATION: NONE
+  benchmark:
+    env:
+      # Warmup can leave bytes unacknowledged past AIPerf's 30 s default.
+      AIPERF_HTTP_TCP_USER_TIMEOUT: '900000'
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
+
+override_tp4_c1:
+  benchmark:
+    env:
+      CONC: '1'
+      KV_OFFLOADING: none
+
+override_tp4_c2:
+  benchmark:
+    env:
+      CONC: '2'
+      KV_OFFLOADING: none
+
+override_tp4_c8:
+  benchmark:
+    env:
+      CONC: '8'
+      KV_OFFLOADING: none
+
+override_tp4_c16:
+  benchmark:
+    env:
+      CONC: '16'
+      KV_OFFLOADING: none
+
+override_tp4_c24:
+  benchmark:
+    env:
+      CONC: '24'
+      KV_OFFLOADING: none
+
+override_tp4_c32:
+  benchmark:
+    env:
+      CONC: '32'
+      KV_OFFLOADING: none
+
+override_tp4_c40:
+  benchmark:
+    env:
+      CONC: '40'
+      KV_OFFLOADING: none
+
+override_tp4_c48:
+  benchmark:
+    env:
+      CONC: '48'
+      KV_OFFLOADING: none
