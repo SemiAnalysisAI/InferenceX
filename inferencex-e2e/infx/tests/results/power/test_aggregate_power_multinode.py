@@ -9,7 +9,6 @@ metrics; REQUIRE_POWER fails the run after the audit sidecar exists.
 
 import csv
 import json
-import math
 import shutil
 from pathlib import Path
 from typing import get_args
@@ -1303,7 +1302,7 @@ class TestIdleWindow:
         assert {key: value for key, value in power_audit.items() if key.startswith("idle_")} == {
             "idle_window_start_unix": IDLE_START,
             "idle_window_end_unix": IDLE_END,
-            "idle_sample_count": 4 * 61,
+            "idle_sample_count": 4 * 46,
             "idle_reason_codes": [],
         }
 
@@ -1324,14 +1323,14 @@ class TestIdleWindow:
             ({"manifest": {"sample_interval_seconds": 0.5}}, "idle_sample_loss_exceeded"),
             ({"util_fn": None}, "idle_gpu_util_missing"),
             ({"util_fn": lambda ts: 0.0 if ts == IDLE_START + 30 else None}, "idle_gpu_util_missing"),
-            ({"util_fn": lambda ts: None if ts < IDLE_START + 7 else _idle_util(ts)}, "idle_gpu_util_missing"),
-            ({"window": {"end": math.nextafter(IDLE_START + 15, math.inf)}}, "idle_window_too_short"),
+            ({"util_fn": lambda ts: None if ts < IDLE_START + 22 else _idle_util(ts)}, "idle_gpu_util_missing"),
+            ({"window": {"end": IDLE_START + 25}}, "idle_window_too_short"),
             ({"window": {"settle_seconds": 0}}, "idle_window_too_short"),
         ],
         ids=["requests-inside", "warmup-bursts", "short-load-bursts", "still-falling", "one-gpu-at-zero",
              "overflowing-idle-power", "overlaps-warmup", "settle-too-long", "sample-loss",
              "no-utilization", "one-utilization-reading",
-             "utilization-on-under-90-percent", "one-ulp-settled-span", "no-settle"],
+             "utilization-on-under-90-percent", "short-settled-span", "no-settle"],
     )
     def test_failed_gate_withholds_idle_numbers_and_leaves_serving_power(self, tmp_path, setup, reason):
         def reject_constant(value):

@@ -167,15 +167,15 @@ CPU verdict:
   - Once per server start: a multi-node fixed-sequence job's concurrencies share one, and each AgentX concurrency has its own.
   - Never in `power/windows/`, where srt-slurm treats an unexpected file as an artifact error.
   - A failed write only warns, and the benchmark goes on without idle data.
-- The validator averages the same GPU samples, and the CPU sub-package when present, over the window after a 15 s settle (Assumed). It publishes `idle_power_valid`, `idle_avg_power_w` (per GPU) and the other `idle_*` metrics; `power_audit` and the sidecar's `idle` block keep the window bounds, sample count and reason codes.
+- The validator averages the same GPU samples, and the CPU sub-package when present, over the window after a 15 s settle (Assumed). It publishes `idle_power_valid`, `idle_avg_power_w` (per GPU) and the other `idle_*` metrics; `power_audit` and the sidecar's `idle` block keep the window bounds, the settled span's sample count and reason codes.
 - Gate (thresholds Assumed), by reason code:
   - `idle_package_invalid`: the package is not pinned, or its GPUs, topology or het groups differ from the plan.
   - `idle_window_malformed`: `idle_window.json` has the wrong schema or clock, or its times are invalid.
   - `idle_window_too_short`: under 15 s of settle plus 15 s held.
   - `idle_window_overlaps_benchmark`: the window ends after the first measurement window starts.
-  - `idle_window_not_bracketed`, `idle_sample_gap_exceeded`, `idle_sample_loss_exceeded`: a planned GPU is not bracketed, has a gap over `max_sample_gap_seconds`, or has under 90% of its expected samples.
-  - `idle_gpu_util_missing`: under 90% of a GPU's samples carry utilization.
-  - `idle_gpu_busy`: a GPU's median or mean utilization is over 5%, or over 5% of its settled samples are above 5%.
+  - `idle_window_not_bracketed`, `idle_sample_gap_exceeded`, `idle_sample_loss_exceeded`: a planned GPU is not bracketed, has a gap over `max_sample_gap_seconds`, or has under 90% of its expected samples in the settled span.
+  - `idle_gpu_util_missing`: under 90% of a GPU's settled samples carry utilization.
+  - `idle_gpu_busy`: over 5% of a GPU's settled samples are above 5% utilization.
   - `idle_gpu_power_not_positive`: a GPU's mean power over the settled span is not above 0 W.
   - `idle_not_settled`: the two halves of the settled span differ by more than 3%.
 - Independent of `power_valid` and `cpu_power_valid`, and never changes the exit code. A failed gate records `idle_power_valid: 0` and drops every idle number; an error inside the idle validator does the same as `idle_internal_error`. Results carry no idle keys unless `idle_window.json` starts after the package's `started_at_unix`, so a file left by an earlier run, or one that cannot be read, changes nothing.
