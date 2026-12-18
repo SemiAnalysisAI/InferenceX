@@ -7,11 +7,11 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-import yaml
-
-from infx.bench.env import KV_OFFLOAD_POOL_SIZE, InputError, parse_size_gb
+from infx.bench.env import InputError, parse_size_gb
 from infx.config import repository_root
-from infx.srt_slurm.generate import bound_variant, point_environment
+from infx.core.kv import KV_OFFLOAD_POOL_SIZE, kv_pool_allowed, kv_tiers
+from infx.srt_slurm import BIND_ERRORS
+from infx.srt_slurm.bind import bound_variant, point_environment
 from infx.srt_slurm.variants import expand_variants
 
 ROW_EXCLUDED = frozenset({"conc", "exp-name", "recipe-fingerprint"})
@@ -26,7 +26,6 @@ RECIPE_EXCLUDED = (
     ("benchmark", "env", "KV_OFFLOAD_NVME_SIZE"),
     ("telemetry", "dcgm_exporter", "port"),
 )
-BIND_ERRORS = (OSError, KeyError, TypeError, ValueError, yaml.YAMLError)
 EXPORTER_PORT = 0
 
 
@@ -77,11 +76,10 @@ def recipe_fingerprint(entry: Mapping[str, Any], root: Path) -> str:
     if not entry.get("srt-recipe"):
         return row_fingerprint(entry)
     try:
-        recipes = _concrete_recipes(entry, root)
+        return _digest({"row": _row_identity(entry), "recipe": _concrete_recipes(entry, root)})
     except BIND_ERRORS as error:
         point = f"{entry.get('exp-name')} conc {entry.get('conc')}"
         raise ValueError(f"{entry['srt-recipe']} ({point}): {error}") from error
-    return _digest({"row": _row_identity(entry), "recipe": recipes})
 
 
 def engine_environment(entry: Mapping[str, Any], root: Path) -> str:
@@ -115,7 +113,7 @@ def check_kv_offload_pools(entry: Mapping[str, Any], root: Path) -> None:
     offload to may not declare one, except the DRAM staging buffer of an NVMe-only row.
     """
     kv_offloading = entry.get("kv-offloading", "none")
-    tiers = set() if kv_offloading == "none" else set(kv_offloading.split("-"))
+    tiers = kv_tiers(kv_offloading)
     where = f"{entry['srt-recipe']} ({entry.get('exp-name')})"
     try:
         _, recipe = bound_variant(entry, point_environment(entry), root, expand=expand_variants)
@@ -126,7 +124,7 @@ def check_kv_offload_pools(entry: Mapping[str, Any], root: Path) -> None:
 
 
 def _check_pool_env(
-    env: Mapping[str, Any], kv_offloading: str, tiers: set[str], where: str
+    env: Mapping[str, Any], kv_offloading: str, tiers: frozenset[str], where: str
 ) -> None:
     """Raise ValueError naming ``where`` unless ``env`` declares exactly the pools ``tiers`` use."""
     missing = [
@@ -151,7 +149,7 @@ def _check_pool_env(
         value = env.get(name)
         if value in (None, ""):
             continue
-        if tier not in tiers and not (tier == "dram" and "nvme" in tiers):
+        if not kv_pool_allowed(tier, tiers):
             raise ValueError(
                 f"{where}: benchmark.env sets {name}, but kv-offloading is {kv_offloading}. "
                 f"Remove it, or add {tier} to kv-offloading in the master config if the point "

@@ -32,6 +32,7 @@ def test_canary_leaves_every_video_deployment_scheduled_once(tmp_path):
     assert [r for r in canary if r.get("scenario-type") == "video-generation"] + remaining["video"] == video
 
 
+@pytest.mark.repo_data
 def test_merge_ingest_routes_video_and_llm_independently(tmp_path):
     workspace = tmp_path / "workspace"
     benchmarks = workspace / "inferencex-e2e/benchmarks"
