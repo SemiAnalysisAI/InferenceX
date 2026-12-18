@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 from infx.results.published_metrics import X_AXES
 
 from .github import VerificationError
@@ -10,7 +12,7 @@ from .models import (
 )
 from .render import delta, unbaselined_reasons
 from .reporting import final_evals, final_points
-from .schemas import Baseline, request_counts
+from .schemas import Baseline, Dashboard, mapping, raw_throughput, request_counts
 
 MAX_THROUGHPUT_DROP = 0.3
 MAX_DASHBOARD_REGRESSION = 0.1
@@ -56,13 +58,16 @@ def check_regressions(
     skipped. An eval is blocked below MIN_EVAL_RETENTION of its baseline score, and
     FLOORED_EVAL_SUITES below MIN_EVAL_SCORE whatever the baseline. Labels come from the
     canonical matrix, never artifact text.
+
+    Raw rows, which publish no per-GPU rate, compare through ``local_guard`` and also block
+    when it cannot rebuild their throughput or an axis their frozen point reports.
     """
     from infx.bench_serving.benchmark_outcome import MAX_FAILURE_RATE
 
     from .validation import listed
 
     matrix, rows, eval_rows = evidence
-    slower, failing, unknown, worse = point_regressions(run, matrix, rows, baseline)
+    slower, failing, unknown, worse, unguarded = point_regressions(run, matrix, rows, baseline)
     dropped, weak = eval_regressions(run, matrix, eval_rows, baseline)
     problems = [
         f"{reason} at {listed(items)}"
@@ -78,6 +83,11 @@ def check_regressions(
                 for field, name in DASHBOARD_AXES.items()
                 if field not in WARN_ONLY_AXES
             ),
+            *(
+                (f"dashboard {name} cannot be compared (local guard unavailable)", unguarded[field])
+                for field, name in DASHBOARD_AXES.items()
+                if field not in WARN_ONLY_AXES
+            ),
             (f"request errors exceed {MAX_FAILURE_RATE:.0%}", failing),
             ("output throughput cannot be compared (missing or zero)", unknown),
             (f"eval score fell below {MIN_EVAL_RETENTION:.0%} of its baseline", dropped),
@@ -86,6 +96,11 @@ def check_regressions(
         if items
     ]
     for field in WARN_ONLY_AXES:
+        if unguarded[field]:
+            print(
+                f"::warning::Klaud: dashboard {DASHBOARD_AXES[field]} cannot be compared "
+                f"(local guard unavailable) at {', '.join(unguarded[field])}"
+            )
         if worse[field]:
             print(
                 f"::warning::Klaud: dashboard {DASHBOARD_AXES[field]} fell more than "
@@ -99,11 +114,12 @@ def check_regressions(
 
 def point_regressions(
     run: dict, matrix: dict, rows: list[dict], baseline: Baseline
-) -> tuple[list[str], list[str], list[str], dict[str, list[str]]]:
+) -> tuple[list[str], list[str], list[str], dict[str, list[str]], dict[str, list[str]]]:
     """The final sweep's points that fell in throughput, failed requests or lost comparability.
 
     Returns them as labels with their change, in that order, then by dashboard field those that
-    regressed on it. Only a point comparable with its frozen point counts as slower or worse.
+    regressed on it, then by dashboard field the raw rows whose local guard could not rebuild a
+    baselined axis. Only a point comparable with its frozen point counts as slower or worse.
     """
     from infx.bench_serving.benchmark_outcome import MAX_FAILURE_RATE
 
@@ -111,6 +127,7 @@ def point_regressions(
     unbaselined = unbaselined_reasons(baseline)
     slower, failing, unknown = [], [], []
     worse: dict[str, list[str]] = {field: [] for field in DASHBOARD_AXES}
+    unguarded: dict[str, list[str]] = {field: [] for field in DASHBOARD_AXES}
     for point, row in zip(final_points(run, matrix, rows), rows, strict=True):
         rate = request_error_rate(row)
         if rate is not None and rate > MAX_FAILURE_RATE:
@@ -124,14 +141,22 @@ def point_regressions(
             or (previous.dataset and point.dataset and previous.dataset != point.dataset)
         ):
             continue
-        a, b = previous.values.output_tps_gpu, point.values.output_tps_gpu
+        raw = raw_throughput(row)
+        output, dashboard = local_guard(row) if raw else (point.values.output_tps_gpu, None)
+        a, b = previous.values.output_tps_gpu, output
         if not a or b is None:
             unknown.append(point.label)
         elif b < (1 - MAX_THROUGHPUT_DROP) * a:
             slower.append(f"{point.label} ({delta(a, b)})")
         for field in DASHBOARD_AXES:
-            a, b = getattr(previous.values.dashboard, field), getattr(point.values.dashboard, field)
-            if not a or b is None:
+            a = getattr(previous.values.dashboard, field)
+            b = getattr(dashboard if raw else point.values.dashboard, field)
+            if not a:
+                continue
+            if b is None:
+                # A raw row whose guard cannot rebuild a baselined axis fails closed.
+                if raw:
+                    unguarded[field].append(point.label)
                 continue
             if X_AXES[field.removesuffix("_ms")] == "max":
                 regressed = b < (1 - MAX_DASHBOARD_REGRESSION) * a
@@ -139,7 +164,75 @@ def point_regressions(
                 regressed = b > (1 + MAX_DASHBOARD_REGRESSION) * a
             if regressed:
                 worse[field].append(f"{point.label} ({delta(a, b)})")
-    return slower, failing, unknown, worse
+    return slower, failing, unknown, worse, unguarded
+
+
+def positive_number(value: object) -> float | None:
+    """``value`` if it is a finite positive number, else None."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return float(value) if math.isfinite(value) and value > 0 else None
+
+
+def positive_series(value: object) -> list[float]:
+    """The finite positive numbers of list ``value``, or [] when it is not a list."""
+    numbers = [positive_number(item) for item in value] if isinstance(value, list) else []
+    return [number for number in numbers if number is not None]
+
+
+def local_guard(row: dict) -> tuple[float | None, Dashboard]:
+    """Klaud's local-only output tok/s/GPU and dashboard axes of raw result ``row``.
+
+    Raw rows publish no derived metric, so the regression gate rebuilds the legacy formulas
+    from measured tokens, duration and physical GPUs. Nothing here is published or stored;
+    the app remains the source of reported values. Any input it cannot trust gives None,
+    which the gate treats as uncomparable and blocks.
+    """
+    from infx.results.agentic.common import percentile
+
+    metrics = mapping(row.get("metrics", row))
+    if "request_metrics" not in metrics:
+        decode = positive_number(row.get("num_decode_gpu"))
+        gpus = decode or positive_number(row.get("throughput_gpu_count"))
+        output = positive_number(row.get("output_throughput"))
+        latency = mapping(row.get("fixed_latency_ms"))
+        tpot = positive_number(latency.get("median_tpot_ms"))
+        return (output / gpus if output and gpus else None), Dashboard(
+            intvty=1000.0 / tpot if tpot else None,
+            e2el_ms=positive_number(latency.get("median_e2el_ms")),
+            ttft_ms=positive_number(latency.get("median_ttft_ms")),
+        )
+    signals = mapping(row.get("request_signals"))
+    if signals.get("version") != 1:
+        return None, Dashboard()
+    duration = positive_number(signals.get("duration_ns"))
+    decode = positive_number(row.get("num_decode_gpu")) if row.get("disagg") else None
+    gpus = decode or positive_number(row.get("num_gpus"))
+    e2el, osl = signals.get("e2el_ms"), signals.get("osl")
+    paired = isinstance(e2el, list) and isinstance(osl, list) and len(e2el) == len(osl)
+    # Latency samples can omit requests. Use the same all-request count as ingest.
+    counts = mapping(mapping(metrics.get("request_metrics")).get("tokens"))
+    tokens = positive_number(mapping(counts.get("output_actual")).get("total"))
+    output = tokens / (duration / 1e9) / gpus if paired and tokens and duration and gpus else None
+
+    def p90(values: list[float]) -> float | None:
+        return percentile(values, 90) if values else None
+
+    itl = p90(positive_series(signals.get("full_response_itl_ms"))) or p90(
+        positive_series(signals.get("itl_ms"))
+    )
+    ratios = [
+        latency / 1000.0 / length
+        for latency, length in (zip(e2el, osl, strict=True) if paired else ())
+        if positive_number(latency) and positive_number(length)
+    ]
+    ratio = p90(ratios)
+    return output, Dashboard(
+        intvty=1000.0 / itl if itl else None,
+        e2el_ms=p90(positive_series(e2el)),
+        ttft_ms=p90(positive_series(signals.get("ttft_ms"))),
+        e2e_norm_intvty=1.0 / ratio if ratio else None,
+    )
 
 
 def eval_regressions(

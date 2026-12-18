@@ -1,6 +1,7 @@
 import base64
 import io
 import json
+import math
 import os
 import re
 import shlex
@@ -4187,7 +4188,9 @@ def test_a_fixed_sequence_result_reports_its_failed_requests(completed, errors, 
     text = render.point_table([point])
 
     assert values.request_errors == errors
-    assert values.output_tps_gpu == 50.0
+    # Raw v1 rows leave per-GPU throughput to the app, so Klaud shows it unavailable.
+    assert values.total_tps_gpu is values.output_tps_gpu is None
+    assert (values.ttft_ms, values.tpot_ms) == (100.0, 10.0)
     notes = [line.rstrip() for line in text.splitlines() if "request error" in line]
     assert notes == ([note] if note else [])
 
@@ -4210,7 +4213,24 @@ def test_a_fixed_sequence_result_reads_the_dashboards_median_axes():
 
     axes = schemas.values(build_result(raw, env)).dashboard
 
-    assert axes == schemas.Dashboard(intvty=50.0, e2el_ms=8000.0, ttft_ms=200.0)
+    # Interactivity is derived, so only the app reports it for raw v1 rows.
+    assert axes == schemas.Dashboard(intvty=None, e2el_ms=8000.0, ttft_ms=200.0)
+
+
+def test_a_legacy_fixed_sequence_row_keeps_its_published_values():
+    row = {
+        "tput_per_gpu": 100.0, "output_tput_per_gpu": 50.0, "mean_ttft": 0.3, "mean_tpot": 0.03,
+        "median_intvty": 50.0, "median_e2el": 8.0, "median_ttft": 0.2,
+        "benchmark_outcome": {"failed": 1, "requested": 100},
+    }  # fmt: skip
+
+    values = schemas.values(row)
+
+    assert (values.total_tps_gpu, values.output_tps_gpu) == (100.0, 50.0)
+    assert math.isclose(values.ttft_ms, 300.0) and math.isclose(values.tpot_ms, 30.0)
+    assert values.request_errors == 1
+    assert values.dashboard == schemas.Dashboard(intvty=50.0, e2el_ms=8000.0, ttft_ms=200.0)
+    assert not schemas.raw_throughput(row)
 
 
 def test_baseline_notes_name_concurrency_rows_like_their_table():

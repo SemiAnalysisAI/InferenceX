@@ -1,6 +1,5 @@
 """Exercise module entrypoints across checkout boundaries."""
 
-import json
 import os
 import subprocess
 import sys
@@ -23,65 +22,6 @@ def invoke(tmp_path):
             env={**env, **environment}, capture_output=True, text=True, timeout=10,
         )
     return run
-
-
-@pytest.mark.parametrize("payload,expected", [
-    (None, None),
-    ('{"value": 3}', [{"value": 3}]),
-    ('[{"value": 3}, {"value": 4}]', [[{"value": 3}, {"value": 4}]]),
-])
-def test_collector_preserves_nested_json_and_empty_inputs(invoke, tmp_path, payload, expected):
-    inputs = tmp_path / "inputs" / "nested"
-    inputs.mkdir(parents=True)
-    if payload is not None:
-        (inputs / "result.json").write_text(payload)
-    (inputs / "ignored.txt").write_text("not JSON")
-
-    result = invoke("infx.results.collect_results", "inputs", "test")
-
-    assert result.returncode == 0, result.stderr
-    assert result.stderr == ""
-    output = tmp_path / "agg_test.json"
-    if expected is None:
-        assert result.stdout == "No benchmark JSON artifacts to aggregate.\n"
-        assert not output.exists()
-    else:
-        assert result.stdout == ""
-        assert json.loads(output.read_text()) == expected
-
-
-def test_collector_orders_rows_by_artifact_path(invoke, tmp_path):
-    for name in ("tp8_conc64", "tp4_conc4", "tp8_conc4", "tp2_conc16", "tp4_conc64", "tp1_conc1"):
-        artifact = tmp_path / "inputs" / f"bmk_dsr1_1k1k_{name}"
-        artifact.mkdir(parents=True)
-        (artifact / f"dsr1_1k1k_{name}.json").write_text(json.dumps({"point": name}))
-
-    result = invoke("infx.results.collect_results", "inputs", "test")
-
-    assert result.returncode == 0, result.stderr
-    assert [row["point"] for row in json.loads((tmp_path / "agg_test.json").read_text())] == [
-        "tp1_conc1", "tp2_conc16", "tp4_conc4", "tp4_conc64", "tp8_conc4", "tp8_conc64",
-    ]
-
-
-@pytest.mark.parametrize("published", [None, b'[{"previous": true}]\n'])
-def test_collector_does_not_publish_partial_output_on_invalid_json(invoke, tmp_path, published):
-    inputs = tmp_path / "inputs"
-    (inputs / "nested").mkdir(parents=True)
-    (inputs / "valid.json").write_text('{"value": 3}')
-    (inputs / "nested/invalid.json").write_text("{")
-    output = tmp_path / "agg_test.json"
-    if published is not None:
-        output.write_bytes(published)
-
-    result = invoke("infx.results.collect_results", "inputs", "test")
-
-    assert result.returncode != 0
-    assert "JSONDecodeError" in result.stderr
-    if published is None:
-        assert not output.exists()
-    else:
-        assert output.read_bytes() == published
 
 
 def test_filename_entrypoint_retains_environment_and_point_arguments(invoke):

@@ -1131,3 +1131,17 @@ def test_a_run_id_pins_only_from_its_commands_own_line(command, run_id, gap, lin
         # A bare /use pins nothing, and the id on a later line is just text.
         expected = (False, None) if command == "/use" else (True, None)
     assert reuse.parse_reuse_command(body, custom) == expected
+
+
+@pytest.mark.parametrize(("names", "reusable"), [
+    ({"bmk_dsr1_fp8_sglang_tp8_conc4_a1_runner"}, True),
+    ({"bmk_agentic_dsr1_conc4_a2_runner"}, True),
+    ({"results_bmk"}, True),
+    ({"eval_results_all"}, True),
+    ({"bmk_"}, False),
+    ({"server_logs_bmk_x", "run-stats", "changelog-metadata"}, False),
+])  # fmt: skip
+def test_per_job_benchmark_artifacts_are_reusable_without_an_aggregate(names, reusable):
+    from infx.workflows.sweep_runs import has_reusable_result_artifacts
+
+    assert has_reusable_result_artifacts(names) is reusable

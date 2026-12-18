@@ -656,7 +656,7 @@ that fails or times out fails the eval, and the `exact_match,strict-match` score
 - All four use their respective benchmark templates (`benchmark-tmpl.yml` for single-node,
   `benchmark-multinode-tmpl.yml` for multi-node) with `eval-only: true`, `run-eval: true`
 - `al-gate-prompts` runs before the two agentic eval jobs (see [Speculative acceptance gate](#speculative-acceptance-gate))
-- `collect-evals` depends on all four eval jobs and their `-last` twins; `collect-results` only runs when benchmark jobs ran
+- `collect-evals` depends on all four eval jobs and their `-last` twins; benchmark jobs upload their own `bmk_*` artifacts
 - `infx.matrix.plan` splits eval results by node count and scenario type into `evals`
   (single-node fixed-seq-len), `agentic_evals` (single-node agentic), `multinode_evals`
   (multi-node fixed-seq-len), and `multinode_agentic_evals` (multi-node agentic)

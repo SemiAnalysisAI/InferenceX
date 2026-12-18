@@ -20,18 +20,6 @@ from .artifacts import (
     load_records_with_accounting,
 )
 
-# Optional summary lines: (template, key path in the aggregate of the value it prints).
-_SUMMARY_LINES = (
-    (
-        "  Theoretical cache hit rate: {:.1%}",
-        ("request_metrics", "cache", "theoretical_cache_hit_rate"),
-    ),
-    (
-        "  Throughput per GPU: {:.0f} tok/s",
-        ("request_metrics", "throughput", "per_gpu", "total_tput_tps"),
-    ),
-)
-
 
 def main() -> int:
     """Build the AgentX aggregate from RESULT_DIR artifacts, write it to AGENTIC_OUTPUT_DIR and return the exit code."""
@@ -53,15 +41,17 @@ def main() -> int:
 
     records, request_accounting = load_records_with_accounting(jsonl_path)
     aggregate = load_aggregate(aggregate_path) if aggregate_path.exists() else {}
-    agg = round_floats(
-        build_result(
-            records,
-            aggregate,
-            os.environ,
-            request_accounting=request_accounting,
-            traces=iter_trace_blobs(aggregate, os.environ, replayed_trace_ids(records)),
-        )
+    agg = build_result(
+        records,
+        aggregate,
+        os.environ,
+        request_accounting=request_accounting,
+        traces=iter_trace_blobs(aggregate, os.environ, replayed_trace_ids(records)),
     )
+    # The app rounds derived metrics only after computing reciprocal rates.
+    signals = agg.pop("request_signals")
+    agg = round_floats(agg)
+    agg["request_signals"] = signals
 
     metadata = agg["server_metrics_metadata"]
     metadata["endpoint_roles"] = alias_metric_hosts(artifact_dir, metadata["endpoint_roles"])
@@ -72,7 +62,7 @@ def main() -> int:
     output_path = output_dir / f"{result_filename}.json"
     output_dir.mkdir(parents=True, exist_ok=True)
     with open(output_path, "w") as f:
-        json.dump(agg, f, indent=2)
+        json.dump(agg, f, separators=(",", ":"))
 
     print(f"Saved aggregated agentic result to {output_path}")
     print(
@@ -81,19 +71,9 @@ def main() -> int:
         f"({request_accounting['records_warmup_dropped']} warmup, "
         f"{request_accounting['records_error_dropped']} error dropped)"
     )
-    qps_metrics = agg["request_metrics"]["qps"]
-    if "mean" in qps_metrics:
-        print(
-            f"  QPS: mean={qps_metrics['mean']:.2f} "
-            f"p75={qps_metrics.get('p75', 0):.2f} "
-            f"p95={qps_metrics.get('p95', 0):.2f}"
-        )
-    for template, path in _SUMMARY_LINES:
-        value = agg
-        for key in path:
-            value = value.get(key) if isinstance(value, dict) else None
-        if value is not None:
-            print(template.format(value))
+    rate = agg["request_metrics"]["cache"]["theoretical_cache_hit_rate"]
+    if rate is not None:
+        print(f"  Theoretical cache hit rate: {rate:.1%}")
     return 0
 
 

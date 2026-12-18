@@ -11,7 +11,7 @@ from infx.core.values import parse_component_metadata
 from infx.results.metadata import speculation_fields
 from infx.results.topology import Parallelism, validate_parallelism
 
-from .request_metrics import compute_request_metrics
+from .request_metrics import compute_cache_stats, compute_workload_stats, request_signals
 
 
 def _endpoint_roles(env: Mapping[str, str], *, has_router: bool) -> dict[str, str]:
@@ -258,14 +258,9 @@ def build_result(
         if isinstance(dataset, dict):
             agg["dataset"] = dataset
 
-    request_flat, request_nested = compute_request_metrics(records, aggregate, traces=traces)
-
-    if "total_tput_tps" in request_flat and num_gpus > 0:
-        request_nested["throughput"]["per_gpu"] = {
-            "total_tput_tps": request_flat["total_tput_tps"] / num_gpus,
-            "output_tput_tps": request_flat.get("output_tput_tps", 0) / num_gpus,
-            "input_tput_tps": request_flat.get("input_tput_tps", 0) / num_gpus,
-        }
-
-    agg["request_metrics"] = request_nested
+    # Power accounting consumes token and prefix-cache measurements locally.
+    _, tokens = compute_workload_stats(records, traces)
+    _, cache = compute_cache_stats(aggregate)
+    agg["request_metrics"] = {"tokens": tokens, "cache": cache}
+    agg["request_signals"] = request_signals(records)
     return agg

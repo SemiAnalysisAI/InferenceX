@@ -195,17 +195,16 @@ def _open_power_window(plan: Plan, python: str, env: Mapping[str, str]) -> int:
 
 
 def _score(plan: Plan, python: str, env: Mapping[str, str], replay_rc: int) -> int:
-    """Aggregate, audit power, and validate; return the first failure by precedence."""
-    result_dir, artifacts = str(plan.result_dir), str(plan.replay.artifact_dir)
+    """Write evidence, audit power, and validate; preserve failure precedence."""
+    artifacts = str(plan.replay.artifact_dir)
     aggregate_rc = _results(python, env, "agentic.process_agentic_result")
     audit = _power_audit(plan, replay_rc)
     power_rc = _power_adapter(plan, python, env, *audit) if audit else 0
-    _results(python, env, "agentic.analyze_benchmark_distributions", artifacts, "-o", result_dir)
     threshold = ["--failed-request-threshold", FAILED_REQUEST_THRESHOLD]
     validation_rc = _results(python, env, "agentic.validate_agentic_result", artifacts, *threshold)
     for failed, message in (
         (replay_rc, f"agentic trace replay exited with code {replay_rc} after writing results"),
-        (aggregate_rc, f"AgentX aggregation exited with code {aggregate_rc}"),
+        (aggregate_rc, f"AgentX artifact generation exited with code {aggregate_rc}"),
         (validation_rc, "agentic trace replay produced invalid results"),
         (power_rc, "AgentX power validation failed after writing audit artifacts"),
     ):

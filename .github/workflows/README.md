@@ -309,6 +309,11 @@ The legacy `/reuse-sweep-run <run_id>` remains equivalent. Bare `/reuse-sweep-ru
 selects the latest successful eligible run automatically; bare `/use` is rejected.
 Both names share authorization, validation, and reactions.
 
+In both `run-sweep.yml` and `e2e-tests.yml`, each benchmark job uploads its
+own `bmk_*` artifact with one JSON file per point. Download all matching
+artifacts to inspect a sweep. Eval jobs still publish `eval_results_all`
+through `collect-evals.yml`.
+
 Source validation checks identity and artifacts, not full-matrix coverage.
 Acceptance does not
 certify a green full sweep. Verify coverage and pin the run ID when a full sweep

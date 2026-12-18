@@ -172,17 +172,17 @@ CPU verdict:
 
 ```bash
 gh api /repos/SemiAnalysisAI/InferenceX/actions/runs/<RUN_ID>/artifacts --jq '.artifacts[].name'
-gh run download <RUN_ID> --repo SemiAnalysisAI/InferenceX -n results_bmk -D ./results
-jq -r '.[] | [.hw, .infmax_model_prefix, "\(.isl)/\(.osl)", (.tput_per_gpu | round)] | @tsv' \
-  ./results/agg_bmk.json | column -t
+gh run download <RUN_ID> --repo SemiAnalysisAI/InferenceX -p 'bmk_*' -D ./results
+find ./results -type f -name '*.json' -exec jq -r \
+  '[.hw, .infmax_model_prefix, .conc, .run_attempt, .benchmark_outcome.status] | @tsv' \
+  {} + | column -t
 ```
 
-Never dump raw result JSON. Core metrics are `tput_per_gpu`, `output_tput_per_gpu`, `mean_ttft`, `p99_ttft`, `mean_tpot`, and `mean_e2el`.
+Never dump raw result JSON. Use the ingested run for per-GPU throughput, latency percentiles and interactivity. The job artifact records measurements and physical placement. It is not a dashboard row. Check the exact job attempt and its validation outcome before interpreting absent points.
 
 Artifacts:
 
-- `results_bmk`: `agg_bmk.json`.
-- `results_all`: all aggregated results, which may not exist.
+- `bmk_*`: one artifact per benchmark job, with one JSON file per point.
 - `eval_results_all`: `agg_eval_all.json`, which may not exist.
 - `run-stats`: `run_stats.json`, containing nodes run and success status.
 - `power_audit_<result>`: canonical power validity verdict and reason codes.
