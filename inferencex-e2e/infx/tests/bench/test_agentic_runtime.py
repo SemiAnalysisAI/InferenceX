@@ -106,7 +106,9 @@ def test_bootstrap_installs_the_models_harness_version_else_the_pinned_one(
     pinned = tmp_path / "requirements.txt"
     pinned.write_text("agentx-harness==1.2.3\ndatasets>=4.7.0\n")
     monkeypatch.setattr(venv, "REQUIREMENTS", pinned)
-    monkeypatch.setattr(venv, "HARNESS_VERSIONS", {"madeup": "9.8.7"})
+    versions = tmp_path / "harness-versions.json"
+    versions.write_text('{"madeup": "9.8.7"}')
+    monkeypatch.setattr(venv, "HARNESS_VERSIONS", versions)
     monkeypatch.setenv("MODEL_PREFIX", model_prefix)
 
     assert bootstrap(Runtime(tmp_path / "runtime")) == 0
