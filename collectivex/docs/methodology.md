@@ -166,10 +166,10 @@ upstream `main`. The adapter fails closed unless the loaded `deep_ep` exposes `E
   output, a send kernel plus receive hook, and the 1 GiB NVLink buffer vLLM also reserves.
   Multi-node EP16 rides NVSHMEM IBGDA (needs gdrdrv); GB EP16 stays in MNNVL. B300 registers none
   (NVSHMEM aborts on EFA), and H100 registers EP8 only.
-- **b300 and h100-dgxc** build [AWS's EFA fork](https://github.com/amazon-contributing/DeepEP)
-  against NCCL 2.32.3, since upstream assumes in-order scale-out writes that EFA lacks. Its
-  unordered kernels need only weak GIN signals, so the fork requests EFA GDA (`NCCL_GIN_TYPE=5`)
-  with its own GIN context count; the ordered kernels are rejected there. h100-dgxc offers the
+- **b300** builds [AWS's EFA fork](https://github.com/amazon-contributing/DeepEP)
+  against NCCL 2.32.3, since upstream assumes in-order scale-out writes that EFA lacks. It runs on
+  the CPU proxy: EFA GDA (`NCCL_GIN_TYPE=5`, registry `deepep_efa_fork: "gda"`) fails on b300 until
+  the NVIDIA driver is loaded with `PeerMappingOverride=1`. h100-dgxc offers the
   fork no GIN type and stays on upstream. Rows carry `-aws-efa-fork` and
   record `deepep_source`, `hybrid_kernel` and `nccl_gin_type_requested`. The backend NCCL realized
   is not exposed to Python (`nccl_gin_type_observed` is null), so check it in the NCCL log.
@@ -497,8 +497,8 @@ thread policy: `OMP_NUM_THREADS=1` and one torch intra-op thread. Ranks are not 
 - **EFA pools** (b300, h100-dgxc) bind the host's EFA and aws-ofi-nccl user space into the container,
   select the plugin (`NCCL_NET_PLUGIN=ofi`, `FI_PROVIDER=efa`) and run NCCL GIN on its CPU proxy
   (`NCCL_GIN_TYPE=2`, GDRCopy 2.5+). Shards build aws-ofi-nccl 1.23.1 where the host plugin is older
-  or cannot load in the image. Only DeepEP V2 on the AWS fork requests the GPU-initiated backend
-  (`NCCL_GIN_TYPE=5`, EFA GDA); nccl-ep and UCCL-EP need strong signals and stay on the proxy.
+  or cannot load in the image. Only DeepEP V2 on the AWS fork can request the GPU-initiated backend
+  (`NCCL_GIN_TYPE=5`, EFA GDA), and no pool does; nccl-ep and UCCL-EP need strong signals.
   Preparation cannot establish GDA; see [EFA GDA log signatures](#efa-gda-log-signatures).
 - **Single-slurm pools** (H100, H200, B200, B300) reject an allocation with a GPU in thermal slowdown
   or above 90 °C and retry, up to three allocations.

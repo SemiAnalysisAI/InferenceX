@@ -317,6 +317,7 @@ def aggregate_power_result(
             validation_result=validation_path,
             require_power=require_power,
             declared_gpus=declared_gpus,
+            hardware=env.get("RUNNER_TYPE"),
         )
     except Exception as exc:  # noqa: BLE001
         print(f"[process_result] power aggregation failed: {exc}", file=sys.stderr)
