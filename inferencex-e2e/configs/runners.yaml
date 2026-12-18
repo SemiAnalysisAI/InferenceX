@@ -879,6 +879,8 @@ clusters:
         single-node-models: staged
         container-aliases: [dynamo-trtllm, dynamo-sglang]
         nginx-aliases: [nginx-sqsh]
+        env:
+          ENROOT_ROOTFS_WRITABLE: "1"
         agentic-volume-mounts:
           aiperf-cache: /aiperf_mmap_cache
           hf-hub-cache: /hf_hub_cache

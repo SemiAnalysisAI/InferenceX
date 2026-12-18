@@ -33,7 +33,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: staged-verdict-${{ inputs.pr }}-${{ inputs.run }}-${{ inputs.mode }}
+  group: staged-verdict-${{ inputs.pr }}-${{ inputs.mode }}
   cancel-in-progress: false
 
 jobs:
