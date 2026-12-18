@@ -61,15 +61,18 @@ class VR200NVSwitchTray(NVSwitchTray):
     fans: RackFanAssembly | None = None
     provenance: Provenance = Provenance(
         profile_id="vr200-nvswitch-tray",
-        version="1",
+        version="2",
         kind="estimated",
         source=(
-            "NVIDIA DGX VR NVL72 user guide (4 NVSwitch ASICs per tray); NVIDIA Vera Rubin POD "
-            "blog (fanless NVLink switch trays)"
+            "NVIDIA DGX VR NVL72 user guide (4 NVSwitch ASICs, a BMC and a CPU ERoT per tray); "
+            "NVIDIA Vera Rubin POD blog (fanless NVLink switch trays)"
         ),
         input_boundary="One switch-tray rack-bus input, before rack AC/DC",
         assumptions=(
             "No fans: the tray is fanless and cold-plated.",
-            "Management CPU (45 W) and converter curve assumed equal to GB300 until measured.",
+            "The user guide lists a CPU ERoT, so the tray has a management CPU running NVOS, but "
+            "no public NVIDIA source names it; the GB300 45 W EPYC Embedded 3151 budget stands in.",
+            "BMC, management DRAM and NVOS storage have no public figure and are not modeled.",
+            "Converter curve assumed equal to GB300 until measured.",
         ),
     )

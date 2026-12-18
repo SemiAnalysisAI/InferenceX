@@ -36,6 +36,7 @@ from power_model.models.advanced.components.scaleoutnic import (
     ScaleOutNICCard,
 )
 from power_model.models.advanced.components.vera_rubin_board import VeraRubinBoard
+from power_model.models.advanced.profiles import VR200_E1S_NVME_IDLE
 
 
 class ComputeTray(FrozenModel):
@@ -45,6 +46,7 @@ class ComputeTray(FrozenModel):
     board_count: ClassVar[int] = 2
     nic_count: ClassVar[int] = 4
     nvme_count: ClassVar[int] = 8
+    drive: ClassVar[NVMeDrive] = NVMeDrive()
     dpu_type: ClassVar[type[FixedPowerComponent] | None] = None
     fans: RackFanAssembly | None = RackFanAssembly(fan_count=8, design_air_heat_w=500)
     converter: DCConverterAssembly = Field(default_factory=compute_tray_converter)
@@ -86,7 +88,7 @@ class ComputeTray(FrozenModel):
         )
         nics = self.nic_type(state=state.nic_state).estimate_breakdown().scaled(self.nic_count)
         optics = self.optic_type().estimate_breakdown().scaled(self.nic_count)
-        drives = NVMeDrive().estimate_breakdown().scaled(self.nvme_count)
+        drives = self.drive.estimate_breakdown().scaled(self.nvme_count)
         dpus = () if self.dpu_type is None else (self.dpu_type().estimate_breakdown(),)
         components = (board.scaled(self.board_count), nics, optics, drives, *dpus)
         load = sum_watts(tuple(component.power_w for component in components))
@@ -132,6 +134,7 @@ class VR200ComputeTray(ComputeTray):
     optic_type: ClassVar[type[SystemSideTransceiver]] = SystemSide800GTransceiver
     nic_count: ClassVar[int] = 8
     nvme_count: ClassVar[int] = 5
+    drive: ClassVar[NVMeDrive] = NVMeDrive(provenance=VR200_E1S_NVME_IDLE)
     dpu_type: ClassVar[type[FixedPowerComponent] | None] = BlueField4DPU
     fans: RackFanAssembly | None = None
     converter: DCConverterAssembly = Field(default_factory=vr200_compute_tray_converter)
