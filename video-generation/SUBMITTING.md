@@ -170,6 +170,7 @@ Confirm that the post-merge jobs pass, as [After merging](../CONTRIBUTING.md#aft
 requires. Then use the App's published History and read-only video API to retrieve
 the original source. An unpublished source is not an official result, and opening a
 comparison must not publish it. Do not copy media by hand.
+For playback previews, use the [app’s backfill procedure](https://github.com/SemiAnalysisAI/InferenceX-app/blob/main/docs/video-history.md#web-playback-renditions).
 
 Post the production link,
 [inferencex.semianalysis.com/vgx](https://inferencex.semianalysis.com/vgx), with a screenshot of the

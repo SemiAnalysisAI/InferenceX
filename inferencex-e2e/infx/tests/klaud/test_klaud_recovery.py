@@ -13,6 +13,7 @@ from infx.klaud import abandoned, claims, github, lifecycle, parking, recovery, 
 from infx.klaud import status_labels
 from infx.klaud.models import CandidateOutcome, OwnedCandidate, Ownership, identity, stamp
 from infx.tests.historical_revision import FAMILY
+from infx.tests.klaud.actors import actor_user
 from infx.tests.klaud.test_klaud_github import (
     CANDIDATE_ID,
     DISPATCH,
@@ -222,7 +223,7 @@ def test_sweep_steps_go_on_past_finished_targets_and_name_a_failed_write(
     def items(repository, path, key=None):
         if path.startswith("actions/workflows/e2e-tests.yml/runs?status=queued&"):
             return [{"id": 501, "display_title": f"e2e Test - klaud-42-{candidate.id}",
-                     "actor": {"login": "Klaud-Cold"}}]
+                     "actor": actor_user()}]
         if path == "git/matching-refs/heads/klaud/auto-":
             return [*serve(repository, path, key),
                     {"ref": f"refs/heads/klaud/auto-{stale}", "object": {"sha": "e" * 40}}]
@@ -333,7 +334,7 @@ def parked_on_live_sweeps(monkeypatch, count):
                     candidate.id in path):
                 return [{**world.sweep, "id": 900 + n, "pull_requests": [{"number": pull["number"]}]}]
             if path == f"issues/{pull['number']}/comments?per_page=100":
-                return [{"id": 70, "user": {"login": "Klaud-Cold"}, "body": (
+                return [{"id": 70, "user": actor_user(), "body": (
                     parking.park_marker(42, candidate.id, 1) + json.dumps({"runs": [900 + n]})
                     + "\n-->\nParked.")}]
         return serve(repository, path, key)
@@ -385,7 +386,7 @@ def rerun_comment(world, number, due="2026-10-15T01:00:00Z"):
     """A Klaud comment recording that session ``number`` parked for a rerun of run 9's
     failed attempt 1 after ``due``."""
     record = {"runs": [], "rerun": {"run": 9, "attempt": 1, "not-before": due}}
-    return {"id": 70 + number, "user": {"login": "Klaud-Cold"}, "body": (
+    return {"id": 70 + number, "user": actor_user(), "body": (
         parking.park_marker(42, world.session.candidate.id, number) + json.dumps(record)
         + "\n-->\nParked.")}
 
@@ -1029,12 +1030,12 @@ def validated_report(world):
     record = {"head": "c" * 40, "outcome": outcome.model_dump(by_alias=True, exclude_unset=True)}
     return {
         "id": 1,
-        "user": {"login": "Klaud-Cold"},
+        "user": actor_user(),
         "body": (world.session.marker + json.dumps(record) + "\n-->\nDone."),
     }
 
 
-@pytest.mark.parametrize("closer", ["maintainer", "Klaud-Cold"])
+@pytest.mark.parametrize("closer", ["maintainer", "butter-robot-infx"])
 def test_recovery_finishes_a_validated_pr_a_maintainer_closed_as_closed_by_maintainer(
     monkeypatch, closer
 ):
@@ -1069,7 +1070,7 @@ def attempt_report(world, run, kind, number, chunked=False):
         benchmarks_passed=0, evals_expected=0, evals_passed=0, points=[],
     ).model_dump(by_alias=True)
     data = {"record": record, "chunks": [f"run-{run}-1-part-1-{'0' * 16}"]} if chunked else record
-    return {"id": 60 + run, "user": {"login": "Klaud-Cold"}, "body": (
+    return {"id": 60 + run, "user": actor_user(), "body": (
         reporting.marker(world.session, f"run-{run}-1") + json.dumps(data) + "\n-->\nRendered.")}
 
 
@@ -1090,7 +1091,7 @@ def test_recovery_reports_the_repairs_its_session_published(monkeypatch):
     )]
 
 
-@pytest.mark.parametrize(("closer", "complete"), [("maintainer", True), ("Klaud-Cold", False)])
+@pytest.mark.parametrize(("closer", "complete"), [("maintainer", True), ("butter-robot-infx", False)])
 def test_cleanup_of_a_ready_pr_a_maintainer_closed_needs_no_draft(monkeypatch, closer, complete):
     world = ended_session_sweep(monkeypatch, conclusion="failure")
     close_by(world, closer)
@@ -1108,9 +1109,9 @@ def test_cleanup_of_a_ready_pr_a_maintainer_closed_needs_no_draft(monkeypatch, c
 
 @pytest.mark.parametrize(("existing", "posted"), [
     pytest.param(None, True, id="first-finish"),
-    pytest.param(("Klaud-Cold", "/use 9\n"), False, id="already-posted"),
+    pytest.param(("butter-robot-infx", "/use 9\n"), False, id="already-posted"),
     pytest.param(("maintainer", "/use 9"), True, id="posted-by-someone-else"),
-    pytest.param(("Klaud-Cold", "/use 8"), True, id="another-run"),
+    pytest.param(("butter-robot-infx", "/use 8"), True, id="another-run"),
 ])  # fmt: skip
 def test_finishing_validated_posts_use_for_the_verified_final_sweep_once(
     monkeypatch, existing, posted
@@ -1137,7 +1138,7 @@ def test_finishing_validated_posts_use_for_the_verified_final_sweep_once(
     }
     final = {**older, "id": 9, "created_at": "2026-10-15T00:00:00Z", "conclusion": "success"}
     comments = (
-        [] if existing is None else [{"id": 3, "user": {"login": existing[0]}, "body": existing[1]}]
+        [] if existing is None else [{"id": 3, "user": actor_user(existing[0]), "body": existing[1]}]
     )
     writes = []
     monkeypatch.setattr(session, "pulls", lambda: [pull])
@@ -1172,7 +1173,7 @@ def test_finishing_validated_posts_use_for_the_verified_final_sweep_once(
 SESSION_REPORTS = st.lists(st.tuples(
     st.sampled_from([("initial", 0), ("final", 0), *(("repair", n) for n in range(1, 6)),
                      ("infrastructure-retry", 1), ("infrastructure-retry", 2)]),
-    st.sampled_from(["Klaud-Cold", "maintainer"]), st.booleans()), max_size=6)  # fmt: skip
+    st.sampled_from(["butter-robot-infx", "maintainer"]), st.booleans()), max_size=6)  # fmt: skip
 
 
 @settings(max_examples=40)
@@ -1182,14 +1183,14 @@ def test_recovery_reports_the_highest_repair_its_session_published(reports):
         world = ended_session_sweep(mp, conclusion="success")
         mp.setattr(world.session, "validation", lambda _run: None)
         world.comments.extend(
-            {**attempt_report(world, 10 + index, kind, number, chunked), "user": {"login": author}}
+            {**attempt_report(world, 10 + index, kind, number, chunked), "user": actor_user(author)}
             for index, ((kind, number), author, chunked) in enumerate(reports)
         )
 
         assert recovery.reconcile(world.session, NOW) is True
 
     repairs = [number for (kind, number), author, _ in reports
-               if kind == "repair" and author == "Klaud-Cold"]  # fmt: skip
+               if kind == "repair" and author == "butter-robot-infx"]  # fmt: skip
     assert world.finished == [CandidateOutcome(
         outcome="validated", phase="final-sweep", pull_request=7, run_ids=[9],
         repairs_used=max(repairs, default=0),
@@ -1197,14 +1198,14 @@ def test_recovery_reports_the_highest_repair_its_session_published(reports):
 
 
 @settings(max_examples=40)
-@given(st.lists(st.tuples(st.sampled_from(["Klaud-Cold", "maintainer"]),
+@given(st.lists(st.tuples(st.sampled_from(["butter-robot-infx", "maintainer"]),
                           st.sampled_from(["success", "failure", "cancelled", "skipped", None])),
                 max_size=4))  # fmt: skip
 def test_recovery_leaves_a_session_alone_only_for_maintainer_runs_that_did_work(late):
     with pytest.MonkeyPatch.context() as mp:
         world = ended_session_sweep(mp, sessions=("failure",))
         runs = [world.sweep, *(
-            {**world.sweep, "id": 99 + index, "actor": {"login": actor}, "conclusion": conclusion,
+            {**world.sweep, "id": 99 + index, "actor": actor_user(actor), "conclusion": conclusion,
              "status": "in_progress" if conclusion is None else "completed",
              "created_at": "2026-10-20T00:00:00Z", "updated_at": "2026-10-20T00:00:01Z"}
             for index, (actor, conclusion) in enumerate(late))]  # fmt: skip

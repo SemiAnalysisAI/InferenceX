@@ -88,12 +88,14 @@ def add_common_args(ap: argparse.ArgumentParser) -> None:
     ap.add_argument("--topk", type=int, required=True)
     ap.add_argument("--experts", type=int, required=True,
                     help="TOTAL experts (fixed across EP degrees)")
-    ap.add_argument("--routing", required=True, choices=["uniform"])
+    ap.add_argument("--routing", required=True, choices=["uniform", "speedbench-coding"])
     ap.add_argument("--case-id", required=True)
     ap.add_argument("--suite", required=True)
     ap.add_argument("--workload-name", required=True)
     ap.add_argument("--seed", type=int, required=True,
-                    help="routing-trace seed; part of the workload identity in configs/sweep.json")
+                    help="seed for activations and gate weights. Trace replay takes expert indices "
+                         "from the pinned phase table. The keyed counter's 4:3 weight range keeps "
+                         "top-16 gates above the combine oracle's magnitude floor.")
     ap.add_argument("--version", type=int, required=True,
                     help="iterable benchmark version copied verbatim into the emitted result")
     # The single cross-SKU timing profile (configs/sweep.json `timing:`), baked in by the matrix.
@@ -101,10 +103,11 @@ def add_common_args(ap: argparse.ArgumentParser) -> None:
                     help="untimed full roundtrips before each trial/point")
     ap.add_argument("--iters", type=int, required=True, help="timed iterations per trial")
     ap.add_argument("--trials", type=int, required=True, help="timed trials")
-    # One chain call already yields chain_iters pairs, so the chain needs far fewer trials.
     ap.add_argument("--chain-iters", type=int, default=128,
                     help="free-running dispatch->combine pairs per chain trial")
-    ap.add_argument("--chain-trials", type=int, default=4, help="chain trials per ladder point")
+    # No default: the pair period is the median trial, and the count differs by phase.
+    ap.add_argument("--chain-trials", type=int, required=True,
+                    help="chain trials per ladder point (configs/sweep.json: 16 decode, 4 prefill)")
     ap.add_argument("--chain-drop", type=int, default=16,
                     help="head pairs discarded per chain trial (pipeline fill, not period)")
     ap.add_argument("--runner", required=True)
@@ -151,10 +154,68 @@ def _recorded_error(value):
     return value if value is None or math.isfinite(value) else None
 
 
-# The period's level is the span chain's time per pair; its spread is the pair windows'.
-CHAIN_PERIOD_ORIGIN = "chained-span-median"
+# The period's p50 is the median across trials of the span chain's time per pair; its tails are
+# the pair windows of the trials whose two chains agreed (chain_period).
+CHAIN_PERIOD_ORIGIN = "chained-span-trial-median"
+# A trial's pair windows read above its span chain by the event overhead, which a row's trials
+# share. A trial whose difference sits further than this from the row's median difference ran its
+# two chains at different levels, and its windows cannot be placed on its span: 5% of the trial's
+# span level, at least 2 us.
+CHAIN_SIBLING_TOLERANCE, CHAIN_SIBLING_TOLERANCE_FLOOR_US = 0.05, 2.0
+# Trials whose span levels range over more than this share of their median are flagged multimodal.
+CHAIN_MULTIMODAL_RANGE = 0.10
 CHAIN_FLOOR_ORIGIN = "chained-cross-rank-min"
 CUDA_GRAPH_ORIGIN = "cuda-graph-replay"
+
+
+def chain_period(spans, windows):
+    """The published pair period of one row from its trials' raw chains.
+
+    `spans` holds each trial's span level (time per pair with no event between pairs) and
+    `windows` each trial's event-windowed pairs, both already reduced across ranks. A chain
+    settles on one level per run of it, so the trials are the independent observations: p50 is
+    the median of the span levels (the mean of the middle two for an even count). The tails pool
+    each trial's windows shifted so their p50 sits on that trial's own span, but only for trials
+    whose two chains agreed (CHAIN_SIBLING_TOLERANCE); the others are counted and left out,
+    since shifting them would report a level change as event overhead. Tails are withheld unless
+    more than half the trials qualify (the row's median difference is the event overhead only
+    while most trials agree with it) and the pooled tails reach the published p50.
+
+    Returns (percentiles, kept-pair count, per-trial summary); (None, 0, None) without trials.
+    """
+    if not spans:
+        return None, 0, None
+    centers = [_pcts(trial)["p50"] for trial in windows]
+    deltas = [center - span for center, span in zip(centers, spans)]
+    typical = statistics.median(deltas)
+    excluded = [
+        abs(delta - typical) > max(CHAIN_SIBLING_TOLERANCE * span, CHAIN_SIBLING_TOLERANCE_FLOOR_US)
+        for delta, span in zip(deltas, spans)
+    ]
+    pooled = [value - delta
+              for trial, delta, out in zip(windows, deltas, excluded) if not out
+              for value in trial]
+    p50 = statistics.median(spans)
+    tails = _pcts(pooled)
+    if 2 * sum(excluded) >= len(spans) or tails["p90"] < p50:
+        tails = dict.fromkeys(("p90", "p95", "p99"))
+    low, high = min(spans), max(spans)
+    spread = (high - low) / p50 if p50 > 0 else None
+    summary = {
+        "count": len(spans),
+        # Per trial, in execution order.
+        "span_us": list(spans),
+        "window_p50_us": centers,
+        "window_minus_span_us": deltas,
+        "tail_excluded": excluded,
+        "tail_excluded_count": sum(excluded),
+        "tail_sample_count": len(pooled),
+        "level_us": {"min": low, "median": p50, "max": high},
+        "level_range_fraction": spread,
+        "multimodal": spread is not None and spread > CHAIN_MULTIMODAL_RANGE,
+    }
+    percentiles = {"p50": p50, **{key: tails[key] for key in ("p90", "p95", "p99")}}
+    return percentiles, sum(map(len, windows)), summary
 
 
 def _published_tails(percentiles, suspect_fraction=0.0):
@@ -210,7 +271,8 @@ def _write_json_atomic(path: str, value) -> None:
 
 def kernel_generation(backend) -> str:
     """Identify the kernel family and the rank-alignment regime it was timed under."""
-    family = backend.kernel_generation or "n-a"
+    # An FP8 row names the quantizer its dispatch times, so a quantizer change never pools.
+    family = (backend.kernel_generation or "n-a") + getattr(backend, "fp8_quantizer_suffix", "")
     if backend.cuda_graph_enabled:
         return f"{family}-cudagraph-spin-ar"
     return f"{family}-eager-spin-ar"
@@ -289,8 +351,8 @@ class Point:
     counts the samples whose start some rank held until its throttled host recovered, and
     `host_stalled` the samples some rank's host ran throttled around anyway; `suspect` counts the
     samples that were missed or stalled, once. The chained family runs on its own trials:
-    `chain`/`chain_spread` are per-iteration, `gap`, `settle` and `window_overhead` one scalar per
-    trial;
+    `chain_spread` is per-iteration, `chain_windows` one list of pair windows per trial, and
+    `chain_span`, `gap`, `settle` and `window_overhead` one scalar per trial;
     `chain_host_retries` and `chain_host_stalled` count, for a dispatch that waits on the host, the
     chain siblings restarted for a throttled host and the trials still throttled after the last
     restart (None elsewhere).
@@ -321,7 +383,8 @@ class Point:
     dispatch_min: list = field(default_factory=list)
     combine_min: list = field(default_factory=list)
     roundtrip_min: list = field(default_factory=list)
-    chain: list = field(default_factory=list)
+    chain_span: list = field(default_factory=list)
+    chain_windows: list = field(default_factory=list)
     chain_spread: list = field(default_factory=list)
     dispatch_floor: list = field(default_factory=list)
     combine_floor: list = field(default_factory=list)
@@ -450,7 +513,7 @@ class Sweep:
         return run_expert_oracle(
             self.torch, self.routing, self.backend, point.problem, point.global_idx,
             point.global_weights, self.rank, self.experts_per_rank, self.args.scale_up_domain,
-            self.args.seed,
+            self.args.seed, point.snapshot[0],
         )
 
     def _prepare(self, inputs, T):
@@ -458,8 +521,10 @@ class Sweep:
         identical across ranks, then run the expert oracle."""
         torch, args = self.torch, self.args
         problem = self.backend.make_problem(
-            T, inputs.topk_idx.to(self.device), inputs.topk_weights.to(self.device), inputs.activations
+            T, inputs.topk_idx.to(self.device, copy=True),
+            inputs.topk_weights.to(self.device, copy=True), inputs.activations,
         )
+        snapshot = (problem.x.clone(), problem.topk_idx.clone(), problem.topk_weights.clone())
         self.backend.warm(problem, CONDITIONING_ROUNDS_PER_SHAPE)
         torch.cuda.synchronize()
         idx_g, w_g = inputs.global_idx, inputs.global_weights
@@ -471,11 +536,12 @@ class Sweep:
         consistent = _same_tensors_across_ranks(torch, self.dist, self.device, idx_g, w_g)
         point = Point(
             T=T, problem=problem, global_idx=idx_g, global_weights=w_g,
-            snapshot=(problem.x.clone(), problem.topk_idx.clone(), problem.topk_weights.clone()),
+            snapshot=snapshot,
             rstats=rstats, oracle_pre=None, pre_input_unchanged=False,
         )
-        point.oracle_pre = self._oracle(point)
         point.pre_input_unchanged = point.inputs_unchanged(torch)
+        point.oracle_pre = self._oracle(point)
+        point.pre_input_unchanged &= point.inputs_unchanged(torch)
         return point, consistent
 
     def _sample_fresh(self):
@@ -536,6 +602,8 @@ class Sweep:
             self.torch.cuda.synchronize()
             self.backend.graph_replay_restore(point.problem)
             ok, error = chain_output_matches(replayed, drained)
+            # Outputs the combined result does not depend on (DeepEP's globalized receive IDs).
+            ok = ok and bool(getattr(point.problem, "_replay_outputs_rewritten", True))
             point.graph_output_ok &= ok
             point.graph_output_error = max(point.graph_output_error, error)
 
@@ -562,13 +630,13 @@ class Sweep:
                 pair = chained["pair"]
                 median, spread = self.reduce.median_spread(pair)
                 # An event node costs device time, so a window around each pair reads above the
-                # pairs of the span chain, which has no event between them. The span sets the
-                # level; the windows, shifted onto it, keep the pair-to-pair spread.
+                # pairs of the span chain, which has no event between them. Both are kept raw per
+                # trial: the two chains can settle on different levels (chain_period).
                 level = statistics.median(self.reduce.scalars(chained["span"]))
-                overhead = _pcts(median)["p50"] - level
-                point.chain += [value - overhead for value in median]
+                point.chain_span.append(level)
+                point.chain_windows.append(median)
                 point.chain_spread += spread
-                point.window_overhead.append(overhead)
+                point.window_overhead.append(_pcts(median)["p50"] - level)
                 # Per-op floors: cross-rank MIN only, since chained windows park each rank's wait.
                 point.dispatch_floor += self.reduce.vec(chained["dispatch"], MIN)
                 point.combine_floor += self.reduce.vec(chained["combine"], MIN)
@@ -589,6 +657,7 @@ class Sweep:
         """Pass 3: the inputs were never written, and the full oracle still passes."""
         point.input_unchanged = point.pre_input_unchanged and point.inputs_unchanged(self.torch)
         point.oracle_post = self._oracle(point)
+        point.input_unchanged &= point.inputs_unchanged(self.torch)
         assert point.oracle_chain is not None, "chained oracle missing despite a validated budget"
         point.chain_ok = bool(point.oracle_chain["passed"])
         point.graph_ok = point.graph_output_rewritten and (point.graph_output_ok or not self.graph)
@@ -603,11 +672,16 @@ class Sweep:
             for report in (point.oracle_pre, point.oracle_post, point.oracle_chain)
         )
 
-    def _bytes(self, copies):
-        """(dispatch, combine, roundtrip) byte blocks for `copies` logical copies."""
+    def _bytes(self, copies, wire=False):
+        """(dispatch, combine, roundtrip) byte blocks for `copies` logical copies. `wire` counts the
+        columns the kernels move where a backend pads the model's (DeepEP and UCCL-EP low-latency
+        send vLLM's rounded-up width); the logical blocks stay at the model's width."""
         backend, hidden = self.backend, self.args.hidden
-        dispatch = logical_byte_provenance(copies, hidden, backend.dispatch_value_bytes,
-                                           backend.dispatch_scale_bytes_per_copy)
+        scale_bytes = backend.dispatch_scale_bytes_per_copy
+        if wire:
+            hidden = getattr(backend, "transport_hidden", hidden)
+            scale_bytes = getattr(backend, "transport_scale_bytes_per_copy", scale_bytes)
+        dispatch = logical_byte_provenance(copies, hidden, backend.dispatch_value_bytes, scale_bytes)
         combine = logical_byte_provenance(copies, hidden)
         return dispatch, combine, {key: dispatch[key] + combine[key] for key in dispatch}
 
@@ -654,7 +728,7 @@ class Sweep:
         T, rstats, graph = point.T, point.rstats, self.graph
         global_tokens = T * self.world_size
         dp, sp, cp, rtp = _pcts(point.dispatch), _pcts(point.stage), _pcts(point.combine), _pcts(point.roundtrip)
-        chainp = _pcts(point.chain)
+        chainp, chain_count, chain_trials = chain_period(point.chain_span, point.chain_windows)
         if point.chain_host_stalled and chainp is not None:
             # A trial still throttled after its restarts: its pairs may carry the host's pace.
             chainp = {key: (value if key == "p50" else None) for key, value in chainp.items()}
@@ -695,7 +769,7 @@ class Sweep:
         assignment_copies = int(sum(rstats["expert_assignments_per_rank"]))
         wire_basis = "per-assignment" if self.backend.receive_layout == "token-expert" else "rank-deduplicated"
         wire_copies = assignment_copies if wire_basis == "per-assignment" else int(rstats["routed_copies"])
-        wire_dispatch, wire_combine, wire_roundtrip = self._bytes(wire_copies)
+        wire_dispatch, wire_combine, wire_roundtrip = self._bytes(wire_copies, wire=True)
         stage_bytes = dict.fromkeys(dispatch_bytes, 0)
         throughput = {name: (global_tokens / (latency * 1e-6) if latency is not None else None)
                       for name, latency in pub(rtp).items()}
@@ -706,7 +780,7 @@ class Sweep:
                 "isolated_sum": _component(pub(isum), 0, derived=True),
                 # What a decode loop pays per MoE layer: the steady-state period of back-to-back
                 # pairs with no event between them, cross-rank median. Do not sum it.
-                "pair_period": _component(chainp, len(point.chain), origin=CHAIN_PERIOD_ORIGIN),
+                "pair_period": _component(chainp, chain_count, origin=CHAIN_PERIOD_ORIGIN),
                 "roundtrip": measured(point.roundtrip, rtp),
                 "stage": _component(sp, len(point.stage)),
             },
@@ -722,12 +796,16 @@ class Sweep:
                 "pair_spread_us": _component(_pcts(point.chain_spread), len(point.chain_spread)),
                 "settle_drift_us": _component(_pcts(point.settle), len(point.settle)),
                 # What an event window around one pair adds: the windowed median minus the span
-                # chain's time per pair.
+                # chain's time per pair, one per trial. A trial whose two chains ran at different
+                # levels carries that difference here too; `trials` tells them apart.
                 "window_overhead_us": _component(_pcts(point.window_overhead), len(point.window_overhead)),
                 # Dispatch that waits on the host only (null elsewhere): siblings restarted for a
                 # throttled host, and trials still throttled after the last restart.
                 "host_retried_siblings": point.chain_host_retries,
                 "host_stalled_trials": point.chain_host_stalled,
+                # Each trial's raw span level and windowed p50, which trials gave tails, and
+                # whether the trial levels spread over more than one mode (chain_period).
+                "trials": chain_trials,
             },
             # Same iterations reduced by cross-rank MIN: how much of a point is rank stagger.
             "cross_rank_min_us": {
@@ -777,7 +855,12 @@ class Sweep:
             component_log = (f"disp p50/p99={dp['p50']:7.1f}/{dp['p99']:7.1f} "
                              f"comb {cp['p50']:6.1f}/{cp['p99']:6.1f} " if dp and cp
                              else "components=unavailable ")
-            period_log = f"period={chainp['p50']:7.1f}us " if chainp else "period=n/a "
+            period_log = "period=n/a "
+            if chainp:
+                level = chain_trials["level_us"]
+                period_log = (f"period={chainp['p50']:7.1f}us "
+                              f"trials[min/max]={level['min']:.1f}/{level['max']:.1f}"
+                              f"{' MULTIMODAL' if chain_trials['multimodal'] else ''} ")
             print(f"  T={T:<5} {component_log}{period_log}"
                   f"RT p50/p99={rtp['p50']:7.1f}/{rtp['p99']:7.1f}us n={len(point.roundtrip)} "
                   f"fanout={rstats['fanout_mean']:.2f} "
@@ -842,7 +925,7 @@ class Sweep:
                     "samples_per_component": args.iters * args.trials,
                     "trials": args.trials,
                     "warmup_iterations": args.warmup,
-                    # The chained family's own sampling: 128x4 is not 512x1.
+                    # The chained family's own sampling: trials are its independent observations.
                     "chain_drop": args.chain_drop,
                     "chain_iterations_per_trial": args.chain_iters,
                     "chain_trials": args.chain_trials,
@@ -851,7 +934,9 @@ class Sweep:
             "implementation": {
                 # What the library was realized with (SMs, QPs, launch configs, capacity,
                 # zero-copy, scale format): the adapter's own report, null where it has none.
-                "library_config": backend.implementation_details() or None,
+                "library_config": {
+                    **backend.implementation_details(), **getattr(backend, "fp8_details", dict)(),
+                } or None,
                 "fp8_consume": backend.fp8_consume,
                 "kernel_generation": kernel_generation(backend),
                 "rank_alignment": backend.timing.alignment,
