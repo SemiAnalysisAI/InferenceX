@@ -59,7 +59,7 @@ base:
       env:
         PYTHONUNBUFFERED: '1'
         CUDA_MODULE_LOADING: EAGER
-        PYTORCH_CUDA_ALLOC_CONF: expandable_segments:False
+        PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
         SGLANG_CUSTOM_ALL_REDUCE_V2_MAX_SIZE_KB: '32768'
         SGLANG_DCP_PUSH_COMBINE_MAX_ROWS: '1536'
         SGLANG_DSA_MQA_LOGITS_FREE_MEM_FRACTION: '0.1'
@@ -68,16 +68,12 @@ base:
         SGLANG_DISAGGREGATION_WAITING_TIMEOUT: '3600'
         SGLANG_DISAGGREGATION_FORCE_QUERY_PREFILL_DP_RANK: '1'
         SGLANG_DISAGGREGATION_DCP_FAN_OUT: '1'
+        SGLANG_MOONCAKE_CUSTOM_MEM_POOL: 'True'
         SGLANG_ENABLE_DFLASH_DRAFT_KV_RING: '1'
         SGLANG_ENABLE_METRICS_DEVICE_TIMER: '1'
         SGLANG_K3_SP_COLLECTIVE: '0'
-        DYN_SGLANG_LATE_BIND_DECODE: '1'
-        SGLANG_PD_LATE_BIND: '1'
-        SGLANG_PD_LATE_BIND_POINT: complete
-        SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK: '12288'
-        SGLANG_OPT_PD_PREFILL_EARLY_RESULT: '1'
+        SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK: '8192'
         SGLANG_OPT_MAMBA_HOST_ONLY_CHECKPOINT: '1'
-        SGLANG_OPT_USE_PREFILL_LITE_TOPK: '1'
         SGLANG_OPT_DSA_TOKEN_SHARD_PREFILL: '1'
         SGLANG_OPT_DSA_TOKEN_SHARD_STAGE2: '1'
         SGLANG_OPT_MAMBA_HOST_CHECKPOINT_FENCE: '1'
@@ -93,6 +89,7 @@ base:
       args:
         served-model-name: moonshotai/Kimi-K3.1-Pro
         trust-remote-code: true
+        language-only: true
         tensor-parallel-size: 8
         attn-dp-size: 4
         dcp-size: 2
@@ -105,17 +102,16 @@ base:
         dsa-decode-backend: prims_ts
         kv-cache-dtype: fp8_e4m3
         page-size: 64
-        mem-fraction-static: 0.86
+        mem-fraction-static: 0.88
         max-running-requests: 160
-        chunked-prefill-size: 49152
-        optimistic-prefill-attempts: 1
+        chunked-prefill-size: 32768
         schedule-policy: shortest-prefill-first
         shortest-prefill-small-bypass-tokens: 16384
         shortest-prefill-age-cap-s: 120
         prefill-chunk-share-min-tokens: 2048
         disable-decode-cuda-graph: true
         disable-prefill-cuda-graph: true
-        mamba-full-memory-ratio: 0.86
+        mamba-full-memory-ratio: 0.7
         mamba-max-states-per-path: 1
         mamba-radix-cache-strategy: extra_buffer
         mamba-track-interval: 256
@@ -162,6 +158,7 @@ base:
         SGLANG_DISAGGREGATION_WAITING_TIMEOUT: '3600'
         SGLANG_DISAGGREGATION_FORCE_QUERY_PREFILL_DP_RANK: '1'
         SGLANG_DISAGGREGATION_DCP_FAN_OUT: '1'
+        SGLANG_MOONCAKE_CUSTOM_MEM_POOL: 'True'
         SGLANG_ENABLE_DFLASH_DRAFT_KV_RING: '1'
         SGLANG_RECORD_STEP_TIME: '1'
         NVSHMEM_REMOTE_TRANSPORT: none
@@ -176,6 +173,7 @@ base:
       args:
         served-model-name: moonshotai/Kimi-K3.1-Pro
         trust-remote-code: true
+        language-only: true
         tensor-parallel-size: 8
         dcp-size: 8
         dcp-comm-backend: fi_a2a
@@ -188,7 +186,7 @@ base:
         mem-fraction-static: 0.88
         max-running-requests: 96
         cuda-graph-max-bs-decode: 96
-        stream-interval: 20
+        stream-interval: 10
         decode-log-interval: 10
         disaggregation-transfer-backend: mooncake
         disaggregation-decode-enable-radix-cache: true
