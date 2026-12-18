@@ -1,0 +1,91 @@
+base:
+  schema: 2
+  name: glm5.3-fp4-mi355x-atom-agentic
+  resources:
+    gpu_type: mi355x
+    gpus_per_node: 8
+  frontend:
+    type: atomesh
+    container_image: rocm/atom-dev:nightly_202612171111-plugin@sha256:75c921306da543eade37222525fe6543b879a034378d6ba7444f9e10d33ab9e5
+    enable_multiple_frontends: false
+  observability:
+    enabled: false
+    tachometer:
+      enabled: false
+  engine: atom
+  roles:
+    agg:
+      nodes: 1
+      args:
+        served-model-name: amd/GLM-5.3-Quark-MXFP4-AttnFP8
+        trust-remote-code: true
+        # Weights as shipped: MXFP4 experts, block-FP8 attention; no online re-quantization.
+        enable_prefix_caching: true
+        max-num-batched-tokens: 16384
+        kv_cache_dtype: fp8
+        index_cache_dtype: fp4
+        block-size: 64
+        method: mtp
+        num-speculative-tokens: 3
+      env:
+        PYTHONNOUSERSITE: '1'
+        AITER_QUICK_REDUCE_QUANTIZATION: NONE
+        AITER_USE_FLYDSL_MOE_SORTING: '1'
+        # The image carries the plugin_poc wheel; each point names its recipe below.
+        ATOM_EXTENSIONS: plugin_poc
+        PLUGIN_POC_ARM: plugin
+  benchmark:
+    env:
+      AIPERF_HTTP_TCP_USER_TIMEOUT: '900000'
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'atom:'
+      AIPERF_APPLY_CHAT_TEMPLATE: 'true'
+
+# C1 and C2: the plugin's GLM mono decode for the MoE layers and the MTP draft layer.
+override_tp8_c1:
+  roles:
+    agg:
+      args:
+        gpu-memory-utilization: 0.95
+        max-num-seqs: 1
+        cudagraph-capture-sizes: '[1]'
+      env:
+        ATOM_MONO_ENABLE: '1'
+        PLUGIN_POC_RECIPE: /opt/plugin_poc/recipes/glm53/tp8-c1/serve.json
+  benchmark:
+    env:
+      CONC: '1'
+      KV_OFFLOADING: none
+
+override_tp8_c2:
+  roles:
+    agg:
+      args:
+        gpu-memory-utilization: 0.95
+        max-num-seqs: 4
+        cudagraph-capture-sizes: '[1,2,4]'
+      env:
+        ATOM_MONO_ENABLE: '1'
+        PLUGIN_POC_RECIPE: /opt/plugin_poc/recipes/glm53/tp8-c2/serve.json
+  benchmark:
+    env:
+      CONC: '2'
+      KV_OFFLOADING: none
+
+# C24: decode context parallel 8; mono is off (it does not serve DCP), the plugin only
+# swaps in the adaptive top-k. 0.95 stalled or ran out of memory in the indexer top-k
+# all-gather in 4 of 7 hour-long runs; 0.90 was clean in 5 of 5.
+override_tp8_dcp8_c24:
+  roles:
+    agg:
+      args:
+        decode-context-parallel-size: 8
+        gpu-memory-utilization: 0.90
+        max-num-seqs: 48
+        cudagraph-capture-sizes: '[1,2,4,8,12,16,20,24,28,32,36,40,44,48]'
+      env:
+        ATOM_MONO_ENABLE: '0'
+        PLUGIN_POC_RECIPE: /opt/plugin_poc/recipes/glm53/tp8-c24/serve.json
+  benchmark:
+    env:
+      CONC: '24'
+      KV_OFFLOADING: none
