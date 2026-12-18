@@ -466,6 +466,9 @@ override_1p2d_c64:
     KV_OFFLOAD_BACKEND: umbp
     TOTAL_CPU_DRAM_GB: '1799'
     DECODE_CPU_DRAM_GB: '1799'
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '5397GB'  # umbp-pool UMBP_DRAM_CAPACITY 1799000000000 x 3 worker nodes (1P + 2D)
   name: kimik31-di-1p2d-ms16
   container_mounts: &umbp_mounts
     /dev/shm: /umbp-host
@@ -496,6 +499,9 @@ override_1p3d_c48:
       workers: 3
   services: *umbp_services
   environment: *umbp_environment
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '7196GB'  # umbp-pool UMBP_DRAM_CAPACITY 1799000000000 x 4 worker nodes (1P + 3D)
   name: kimik31-di-1p3d-ms5
   container_mounts: *umbp_mounts
 override_2p3d_c264:
@@ -529,5 +535,8 @@ override_2p3d_c264:
       workers: 3
   services: *umbp_services
   environment: *umbp_environment
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '8995GB'  # umbp-pool UMBP_DRAM_CAPACITY 1799000000000 x 5 worker nodes (2P + 3D)
   name: kimik31-di-2p3d-umbp
   container_mounts: *umbp_mounts

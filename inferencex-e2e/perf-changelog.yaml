@@ -14857,3 +14857,16 @@
   description:
     - "Add GLM-5.3-Flash FP8 and FP4 vLLM AgentX baselines on eight RTX PRO 6000 GPUs."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5641
+
+- config-keys:
+    - kimik3.1-fp4-mi355x-vllm-agentic-dspark
+    - kimik3.1-fp4-mi355x-vllm-agentic-disagg-mtp
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Update the image to vllm/vllm-openai-rocm:kimi-k31-0dab470: the kimi-k31-9b5f808 image (vllm-project/vllm k31-amd-tracking 9b5f808d65 on the kimi-k31-020490a base with Inferact/amd-kernels ff54227) plus one layer that installs AITER 0.1.29.post1 with eight MegaMoE files from ROCm/aiter 90ee93a6 and MoRI from ROCm/mori d19a67e3."
+    - "Conc 32: prefill-schedule-interval 32 -> 48 with the prefill hold (TTFT weight 0.15, max wait 1.5 s), max-num-batched-tokens 10240 -> 16384, gpu-memory-utilization 0.91 -> 0.90, and CUDA graph capture sizes up to 16384."
+    - "Conc 1: set the specialized-decode stack explicitly (KDA run kernel, K2 option word, K1 all-reduce, batched DSA indexer, DSpark draft monokernels)."
+    - "Every single-node point sets VLLM_HTTP_TIMEOUT_KEEP_ALIVE=900 so the server keeps AIPerf's pooled session connections open past uvicorn's 5 s default; a reused closed socket aborted the dram c32 warmup with a broken pipe (job 148475982195 of run 48184591007)."
+    - "Move the Kimi-K3.1 Pro MI355X disaggregated points (kimik3.1-fp4-mi355x-vllm-agentic-disagg-mtp, 1P1D c8 through 2P3D c264 from #5313) from kimi-k31-278c367 to the same kimi-k31-0dab470 image, whose vLLM source tree is the head of vllm-project/vllm#71055 (the MI355X DI stack on top of 278c367, squash-merged into k31-amd-tracking). The recipes are unchanged except that the UMBP points now declare KV_OFFLOAD_DRAM_SIZE as the deployment total of the 1799 GB per-node pools: 5397GB at 1P2D c64, 7196GB at 1P3D c48 and 8995GB at 2P3D c264."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5462
