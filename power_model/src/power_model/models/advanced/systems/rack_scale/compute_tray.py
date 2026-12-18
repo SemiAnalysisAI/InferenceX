@@ -28,11 +28,11 @@ from power_model.models.advanced.components.generic import (
     SystemSide800GTransceiver,
     SystemSideTransceiver,
 )
+from power_model.models.advanced.components.orchid import OrchidModule
 from power_model.models.advanced.components.rack_fans import RackFanAssembly, solve_cooling
 from power_model.models.advanced.components.scaleoutnic import (
     ConnectX7NICCard,
     ConnectX8NICCard,
-    ConnectX9NICCard,
     ScaleOutNICCard,
 )
 from power_model.models.advanced.components.vera_rubin_board import VeraRubinBoard
@@ -71,6 +71,14 @@ class ComputeTray(FrozenModel):
             raise ValueError("A compute tray must contain exactly eight fan modules")
         return self
 
+    def io_breakdowns(self, state: OperatingState) -> tuple[PowerComponentBreakdown, ...]:
+        """Scale-out NICs, their optics and NVMe drives, all air cooled on fanned trays."""
+        return (
+            self.nic_type(state=state.nic_state).estimate_breakdown().scaled(self.nic_count),
+            self.optic_type().estimate_breakdown().scaled(self.nic_count),
+            self.drive.estimate_breakdown().scaled(self.nvme_count),
+        )
+
     def estimate_breakdown(
         self,
         gpu_level_power_per_gpu: float,
@@ -86,21 +94,16 @@ class ComputeTray(FrozenModel):
             cpu_measured_power_per_socket=cpu_measured_power_per_socket,
             operating_state=state,
         )
-        nics = self.nic_type(state=state.nic_state).estimate_breakdown().scaled(self.nic_count)
-        optics = self.optic_type().estimate_breakdown().scaled(self.nic_count)
-        drives = self.drive.estimate_breakdown().scaled(self.nvme_count)
+        io = self.io_breakdowns(state)
         dpus = () if self.dpu_type is None else (self.dpu_type().estimate_breakdown(),)
-        components = (board.scaled(self.board_count), nics, optics, drives, *dpus)
+        components = (board.scaled(self.board_count), *io, *dpus)
         load = sum_watts(tuple(component.power_w for component in components))
         fans: tuple[PowerComponentBreakdown, ...] = ()
         if self.fans is not None:
             air = sum_watts(
                 (
                     self.board_count * dict(board.details)["air_heat_w"],
-                    nics.power_w,
-                    optics.power_w,
-                    drives.power_w,
-                    *(dpu.power_w for dpu in dpus),
+                    *(part.power_w for part in (*io, *dpus)),
                 )
             )
             fans = (solve_cooling(load, air, self.fans, self.converter.loss_w),)
@@ -129,27 +132,32 @@ class GB300ComputeTray(ComputeTray):
 
 class VR200ComputeTray(ComputeTray):
     board: SerializeAsAny[VeraRubinBoard] = VeraRubinBoard()
-    nic_type: ClassVar[type[ScaleOutNICCard]] = ConnectX9NICCard
-    # Each 1.6 Tb/s ConnectX-9 module holds two SuperNICs, so one 800G optic per SuperNIC.
-    optic_type: ClassVar[type[SystemSideTransceiver]] = SystemSide800GTransceiver
-    nic_count: ClassVar[int] = 8
-    nvme_count: ClassVar[int] = 5
-    drive: ClassVar[NVMeDrive] = NVMeDrive(provenance=VR200_E1S_NVME_IDLE)
+    orchid: OrchidModule = OrchidModule()
+    orchid_count: ClassVar[int] = 4
+    boot_drive: ClassVar[NVMeDrive] = NVMeDrive(provenance=VR200_E1S_NVME_IDLE)
     dpu_type: ClassVar[type[FixedPowerComponent] | None] = BlueField4DPU
     fans: RackFanAssembly | None = None
     converter: DCConverterAssembly = Field(default_factory=vr200_compute_tray_converter)
     provenance: Provenance = Provenance(
         profile_id="vr200-compute-tray",
-        version="2",
+        version="3",
         kind="estimated",
         source=(
-            "NVIDIA Vera Rubin NVL72 reference architecture and DGX VR user guide; NVIDIA Vera "
-            "Rubin POD blog (fanless trays); 5 NVMe devices measured on vr200-nv 2026-12-17"
+            "NVIDIA Vera Rubin NVL72 reference architecture and DGX VR user guide; SemiAnalysis "
+            "Vera Rubin Extreme Co-Design (tray modules); NVIDIA Vera Rubin POD blog (fanless "
+            "trays); 5 NVMe devices measured on vr200-nv 2026-12-17"
         ),
         input_boundary="One compute-tray 54 V bus input; excludes rack AC/DC and PUE",
         assumptions=(
-            "Two Vera Rubin boards, eight ConnectX-9 SuperNICs with one 800G optic each, four "
-            "E1.S storage drives, one boot drive and one BlueField-4 DPU.",
+            "Two Vera Rubin boards, four Orchid modules (eight ConnectX-9 SuperNICs with one 800G "
+            "optic each, four E1.S data drives), one E1.S boot drive and one BlueField-4 DPU.",
+            "The boot drive sits outside the Orchid modules; no source places it.",
             "No fans: compute trays are fanless and cold-plated.",
         ),
     )
+
+    def io_breakdowns(self, state: OperatingState) -> tuple[PowerComponentBreakdown, ...]:
+        return (
+            self.orchid.estimate_breakdown(state.nic_state).scaled(self.orchid_count),
+            self.boot_drive.estimate_breakdown(),
+        )

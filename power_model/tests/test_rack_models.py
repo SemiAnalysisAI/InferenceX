@@ -452,6 +452,15 @@ def test_vr200_measured_vera_socket_replaces_the_modeled_socket_at_the_gpu_power
     assert [(node.quantity, node.power_w) for node in named(modeled_rack, "BlueField4DPU")] == [
         (18, 18 * 150)
     ]
+    # Four Orchid modules per tray, each with two ConnectX-9 and one E1.S; the boot drive is not.
+    (orchid,) = named(modeled_rack, "OrchidModule")
+    assert orchid.quantity == 72
+    assert [(node.name, node.quantity) for node in orchid.children] == [
+        ("ConnectX9NICCard", 144),
+        ("SystemSide800GTransceiver", 144),
+        ("NVMeDrive", 72),
+    ]
+    assert [node.quantity for node in named(modeled_rack, "NVMeDrive")] == [72, 18]
     socket = named(measured_rack, "Vera socket (measured)")
     assert [(node.quantity, node.provenance.kind) for node in socket] == [(36, "measured")]
     assert socket[0].power_w == pytest.approx(36 * 190)
