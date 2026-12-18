@@ -163,13 +163,15 @@ test('a restage posts an identical verdict before deleting the earlier copy', ()
   assert.equal(posted.id, 60);
   assert.deepEqual(calls, [['POST', path + '5553/comments'], ['GET', path + 'comments/20'],
     ['DELETE', path + 'comments/20']]);
+  const first = verdict(15, forRun(body, 42), 3);
   const retry = [];
-  publishVerdict(input, [old, callback, posted], body, args => {
+  publishVerdict(input, [first, old, callback, posted], body, args => {
     if (args[0] === 'user') return publisher;
-    retry.push(args[2] || 'GET');
-    return old;
+    retry.push([args[2] || 'GET', args[0]]);
+    return args[0].endsWith('/15') ? first : old;
   });
-  assert.deepEqual(retry, ['GET', 'DELETE']);
+  assert.deepEqual(retry, [['GET', path + 'comments/20'], ['DELETE', path + 'comments/20'],
+    ['GET', path + 'comments/15'], ['DELETE', path + 'comments/15']]);
 });
 
 test('a failed or mismatched write never removes another verdict', () => {
@@ -179,9 +181,10 @@ test('a failed or mismatched write never removes another verdict', () => {
   const changed = verdict(20, forRun(input.body, 43), 5);
   const edited = { ...changed, body: input.body, updated_at: minute(30) };
   for (const [existing, method, response] of [
-    [stale, 'POST', null], [stale, 'POST', { ...stale, id: 65, body: 'changed' }],
-    [stale, 'POST', { ...stale, id: 65, user: { ...publisher, id: 1 } }],
-    [stale, 'POST', { ...stale, id: 40 }],
+    [stale, 'POST', null], [stale, 'POST', { ...verdict(65, 'changed', 30) }],
+    [stale, 'POST', { ...verdict(65, input.body, 30), user: { ...publisher, id: 1 } }],
+    [stale, 'POST', { ...stale, id: 40, updated_at: minute(30) }],
+    [stale, 'POST', verdict(65, input.body, 12)],
     [changed, 'PATCH', null], [changed, 'PATCH', { ...edited, body: 'changed' }],
     [changed, 'PATCH', { ...edited, user: { login: 'another' } }],
     [changed, 'PATCH', { ...edited, id: 21 }], [changed, 'PATCH', { ...edited, updated_at: minute(12) }],
@@ -223,6 +226,7 @@ test('ambiguous earlier verdicts or a missing staging callback stop the publicat
   const earlier = [1, 2, 3, 4].map(n => verdict(20 + n, forRun(input.body, 40 + n), n));
   for (const [comments, message] of [
     [[...earlier, callback], /Ambiguous previous verdict/],
+    [[earlier[0], earlier[1], verdict(30, input.body, 5), callback], /Ambiguous previous verdict/],
     [[earlier[0]], /Missing staging callback/],
   ]) {
     const calls = [];

@@ -126,10 +126,12 @@ function publishVerdict(input, comments, body, api) {
     assert(isPublisher(kept.user) && kept.id === latest.id && kept.body === body &&
       time(kept.updated_at) > staged, 'Unexpected publication result');
   } else {
+    // A failed cleanup after this post must leave a state the retry above accepts.
+    assert(previous.length <= 2, 'Ambiguous previous verdict');
     // An edit to identical text cannot show that the verdict follows this staging, so post it.
     kept = api([path, '--method', 'POST', '--input', '-'], { body });
-    assert(isPublisher(kept.user) && kept.body === body &&
-      number(kept.id) > input.stage, 'Unexpected publication result');
+    assert(isPublisher(kept.user) && kept.body === body && number(kept.id) > input.stage &&
+      time(kept.updated_at) > staged, 'Unexpected publication result');
   }
   for (const old of previous) {
     if (old.id === kept.id) continue;

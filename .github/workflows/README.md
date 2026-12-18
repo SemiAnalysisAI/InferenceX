@@ -441,7 +441,7 @@ marked comment for the approved PR #5553 staging only. `publish` requires
 newest verdict from that account in place, for the same run or an earlier one, verifies
 its author, body and update time, then removes any other verdict from that account.
 It posts a new comment only when the PR has no verdict or the report text is unchanged
-after a new staging. A report is rejected when a later staging of any run has succeeded
+after a new staging, and then removes the earlier copy. A report is rejected when a later staging of any run has succeeded
 on the PR. Publications for one PR run one at a time. Test and production markers are separate.
 When `COMPUTER_VERIFY_WEBHOOK_URL` is set, publishing also requires the repository
 variable `COMPUTER_VERIFY_DELEGATES_PUBLISH=true`. Set it only after the receiving
