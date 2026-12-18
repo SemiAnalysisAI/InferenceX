@@ -35,6 +35,8 @@ class VR200NVL72RackScaleSystem(RackScaleSystem):
             "The two management top-of-rack switches are outside scope, as on GB200 and GB300.",
             "Scale-out: 144 800G SuperNIC endpoints in a non-blocking two-tier fabric of 64-port "
             "51.2T switches take 144 x 3 / 64 = 6.75 switches, twice GB300's 3.375 for 72.",
+            "GB200 and GB300 trays omit their BlueField-3 DPU, so cross-generation comparisons "
+            "carry 18 x 150 W = 2.7 kW per rack on VR200 for the DPU alone.",
         ),
     )
     default_networking: ClassVar[tuple[NetworkGroup, ...]] = (
