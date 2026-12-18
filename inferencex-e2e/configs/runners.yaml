@@ -155,6 +155,25 @@ labels:
     - gb300-nv_15
     - gb300-nv_16
     - gb300-nv_17
+  vr200:
+    - vr200-nv_00
+    - vr200-nv_01
+    - vr200-nv_02
+    - vr200-nv_03
+    - vr200-nv_04
+    - vr200-nv_05
+    - vr200-nv_06
+    - vr200-nv_07
+    - vr200-nv_08
+    - vr200-nv_09
+    - vr200-nv_10
+    - vr200-nv_11
+    - vr200-nv_12
+    - vr200-nv_13
+    - vr200-nv_14
+    - vr200-nv_15
+    - vr200-nv_16
+    - vr200-nv_17
   rtx5090:
     - rtx5090-exo_00
   rtx6000pro:
@@ -215,6 +234,24 @@ labels:
     - gb200-nv_15
     - gb200-nv_16
     - gb200-nv_17
+  cluster:gb200-nv-new:
+    - gb200-nv-new_00
+    - gb200-nv-new_01
+    - gb200-nv-new_02
+    - gb200-nv-new_03
+    - gb200-nv-new_04
+    - gb200-nv-new_05
+    - gb200-nv-new_06
+    - gb200-nv-new_07
+    - gb200-nv-new_08
+    - gb200-nv-new_09
+    - gb200-nv-new_10
+    - gb200-nv-new_11
+    - gb200-nv-new_12
+    - gb200-nv-new_13
+    - gb200-nv-new_14
+    - gb200-nv-new_15
+    - gb200-nv-new_16
   cluster:b300-dsxe:
     - b300-dsxe_00
     - b300-dsxe_01
@@ -309,6 +346,25 @@ labels:
     - gb300-nv_33
     - gb300-nv_34
     - gb300-nv_35
+  cluster:vr200-nv:
+    - vr200-nv_00
+    - vr200-nv_01
+    - vr200-nv_02
+    - vr200-nv_03
+    - vr200-nv_04
+    - vr200-nv_05
+    - vr200-nv_06
+    - vr200-nv_07
+    - vr200-nv_08
+    - vr200-nv_09
+    - vr200-nv_10
+    - vr200-nv_11
+    - vr200-nv_12
+    - vr200-nv_13
+    - vr200-nv_14
+    - vr200-nv_15
+    - vr200-nv_16
+    - vr200-nv_17
   cluster:mi300x-amd:
     - mi300x-amd_00
     - mi300x-amd_01
@@ -661,6 +717,60 @@ clusters:
           hf-hub-cache: /hf_hub_cache
         power-exporter-port: 9401
         cpu-power-exporter: {source: acpi}
+  gb200-nv-new:
+    gpus-per-node: 4
+    available-cpu-dram-mib: 860_160
+    arch: aarch64
+    models:
+      entries:
+        DeepSeek-V4.1-Flash: {root: scratch, dir: DeepSeek-V4.1-Flash}
+        GLM-5.2-FP8: {root: scratch, dir: GLM-5.2-FP8}
+        GLM-5.2-NVFP4: {root: scratch, dir: GLM-5.2-NVFP4}
+        GLM-5.3-Flash: {root: scratch, dir: GLM-5.3-Flash}
+        GLM-5.3-Flash-NVFP4: {root: scratch, dir: GLM-5.3-Flash-NVFP4}
+        Kimi-K3: {root: scratch, dir: Kimi-K3}
+        Kimi-K3.1-Pro: {root: scratch, dir: Kimi-K3.1-Pro}
+        MiniMax-M3.1-Flash: {root: scratch, dir: MiniMax-M3.1-Flash}
+        Muse-Spark-Open-816B-A42B-NVFP4: {root: scratch, dir: Muse-Spark-Open-816B-A42B-NVFP4}
+        Qwen3.8-Flash-Next-FP8: {root: scratch, dir: Qwen3.8-Flash-Next-FP8}
+        Qwen3.8-Flash-Next-NVFP4: {root: scratch, dir: Qwen3.8-Flash-Next-NVFP4}
+    scheduler: slurm
+    slurm:
+      partition: batch_1
+      account: benchmark
+      exclusive: false
+      gres: "gpu:{gpus}"
+      cpus-per-gpu: 36
+      volumes:
+        hf-hub-cache: {path: /data/home/sa-gha-runner/gharunners/hf-hub-cache}
+        aiperf-cache: {path: /data/home/sa-gha-runner/gharunners/ai-perf-cache}
+        scratch: {path: /scratch/models, visibility: node-local}
+        data-models: {path: /data/models}
+      squash:
+        dir: /data/home/sa-gha-runner/gharunners/squash
+        visibility: shared
+        import: compute
+        lock-timeout-s: 3600
+        single-node-import: true
+      srt-slurm:
+        extra:
+          default_gpu_exporter: *nvidia-exporter
+        network-interface: ""
+        fabric:
+          # mlx5_2 and mlx5_5 are the Ethernet ports.
+          rdma-devices: [mlx5_0, mlx5_1, mlx5_3, mlx5_4]
+          rdma-device-ports: [mlx5_0:1, mlx5_1:1, mlx5_3:1, mlx5_4:1]
+          rdma-gid-index: 0
+        job-tag: gb200
+        default-time-limit: "6:00:00"
+        single-node-models: staged
+        segment-directive: false
+        container-aliases: [dynamo-trtllm, dynamo-sglang]
+        nginx-aliases: [nginx-sqsh]
+        agentic-volume-mounts:
+          aiperf-cache: /aiperf_mmap_cache
+          hf-hub-cache: /hf_hub_cache
+        power-exporter-port: 9401
   gb300-nv:
     gpus-per-node: 4
     available-cpu-dram-mib: 920_000
@@ -719,6 +829,62 @@ clusters:
           hf-hub-cache: /hf_hub_cache
           dynamo-wheels: /configs/dynamo-wheels
         power-exporter-port: 19401
+        cpu-power-exporter: {source: acpi}
+  vr200-nv:
+    gpus-per-node: 4
+    available-cpu-dram-mib: 1_389_437
+    arch: aarch64
+    models:
+      entries:
+        DeepSeek-V4.1-Flash: {root: common-models, dir: deepseek-v4.1-flash}
+        Ergo: {root: common-models, dir: ergo}
+        GLM-5.2-NVFP4: {root: common-models, dir: glm-5.2-nvfp4}
+        GLM-5.3-NVFP4: {root: common-models, dir: glm-5.3-nvfp4}
+        Kimi-K3.1-Pro: {root: common-models, dir: kimi-k3.1-pro}
+        MiniMax-M3-NVFP4: {root: common-models, dir: minimax-m3-nvfp4}
+        MiniMax-M3.1-Flash: {root: common-models, dir: minimax-m3.1-flash}
+        Muse-Spark-Open-816B-A42B-NVFP4: {root: common-models, dir: muse-spark-open-816b-a42b-nvfp4}
+        Qwen3.5-397B-A17B-NVFP4: {root: common-models, dir: qwen3.5-397b-a17b-nvfp4}
+        Qwen3.5-397B-A17B-NVFP4-V2: {root: common-models, dir: qwen3.5-397b-a17b-nvfp4-v2}
+        Qwen3.8-Flash-Next-NVFP4: {root: common-models, dir: qwen3.8-flash-next-nvfp4}
+    scheduler: slurm
+    slurm:
+      partition: batch
+      account: benchmark
+      # The batch partition is Exclusive=NODE: Slurm gives every job its whole node.
+      exclusive: false
+      gres: "gpu:{gpus}"
+      cpus-per-gpu: 88
+      volumes:
+        hf-hub-cache: {path: /home/sa-shared-1/gharunners/hf-hub-cache}
+        aiperf-cache: {path: /home/sa-shared-1/gharunners/aiperf-cache}
+        common-models: {path: /raid/common-models, visibility: node-local}
+      squash:
+        dir: /home/sa-shared-1/gharunners/squash
+        visibility: shared
+        # The login node's enroot scratch is on the nearly full NFS home; a compute node's is on its NVMe.
+        import: compute
+        lock-timeout-s: 3600
+        single-node-import: true
+      srt-slurm:
+        extra:
+          default_gpu_exporter: *nvidia-exporter
+        network-interface: ""
+        fabric:
+          # The InfiniBand ports; mlx5_3, mlx5_4, mlx5_9 and mlx5_10 are Ethernet.
+          rdma-devices: [mlx5_0, mlx5_1, mlx5_2, mlx5_5, mlx5_6, mlx5_7, mlx5_8, mlx5_11]
+          rdma-device-ports: [mlx5_0:1, mlx5_1:1, mlx5_2:1, mlx5_5:1, mlx5_6:1, mlx5_7:1,
+                              mlx5_8:1, mlx5_11:1]
+        job-tag: vr200
+        single-node-models: staged
+        container-aliases: [dynamo-trtllm, dynamo-sglang]
+        nginx-aliases: [nginx-sqsh]
+        agentic-volume-mounts:
+          aiperf-cache: /aiperf_mmap_cache
+          hf-hub-cache: /hf_hub_cache
+        power-exporter-port: 9401
+        # Vera labels its ACPI meters "Total Input Power in uW socket N" (and CPU, SOC, DRAM
+        # rails), which the pinned cpu-power-exporter already classifies.
         cpu-power-exporter: {source: acpi}
   mi300x-amd:
     gpus-per-node: 8

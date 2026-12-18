@@ -14728,6 +14728,52 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5640
 
 - config-keys:
+    - dsv41flash-fp4-b200-vllm-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the vLLM image from cu134-nightly-40941f2 to cu134-nightly-f5d9329, pinned by digest."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5682
+
+- config-keys:
+    - glm5.3flash-fp4-mi355x-tokenspeed-agentic-mtp
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add GLM-5.3-Flash MXFP4 TokenSpeed AgentX on MI355X with AMD's Quark checkpoint amd/GLM-5.3-Flash-Quark-MXFP4 (revision b5688f25) and its native MTP head, served as it ships, on the 20261215 nightly wheels built from lightseekorg/tokenspeed@d605479c1ff61fdcb6e51cfc77be43463033fc05 with tokenspeed-smg 1.16.0.post20261205 (no 131,072-token output cap on GLM-5.3-Flash) and the digest-pinned ROCm 7.2.4 runner image. One aggregated worker (attention and MoE TP, EP1), FP8 KV, prefix caching with in-forward state checkpoints, exact all-reduce, a 1,048,576-token context, 8192-token prefill chunks and a running cap of twice the concurrency: TP4 at concurrency 1, 2, 8, 16, 24, 32, 40 and 48."
+    - "TP4 drafts five tokens at concurrency 1, 2 and 8, four at 16 and three from 24, with mixed prefill/decode batches from concurrency 8. No point uses a Host L2. The NextN draft runs as it ships, with FP8 128x128 block-scale weights. Synthetic acceptance comes from the GLM-5.3-Flash golden MTP curve with the greedy sampler; evals verify for real with the triton sampler."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5606
+
+- config-keys:
+    - glm5.3flash-fp4-gb300-dynamo-sglang-agentic-disagg
+    - glm5.3flash-fp4-gb300-dynamo-sglang-agentic-agg-megakernel
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Pin GLM-5.3-Flash NVFP4 GB300 AgentX to lmsysorg/sglang:dev-glm53-flash-agentx@sha256:0dd53a4da901e196f9af84923cc7b4464c78670cd05ffa1c948f719be30516d9 (SGLang 5c6826e5e, sgl-nvidia-mega 00a3751db1, ai-dynamo 1.9.0.dev20261210, FlashInfer 0.7.5.post1)."
+    - "Enable --enable-nvidia-megakernel and SM103 speculative/host-gap runtime flags across low-latency disaggregated TP2/TP4/TP8 points (1P4+2D8 at concurrency 12 and 24, 1P4+4D4 at 32/48/64, 1P4+4D2 at 48/64) and add 2-node aggregated TP8 concurrency 1 (glm5.3flash-fp4-gb300-dynamo-sglang-agentic-agg-megakernel)."
+    - "Enable opt-in SM103 DEP8 fused NVFP4 MoE A2A, NVSwitch multicast DVP collectives, KDA ReplaySSM fold, dual-half EH RMSNorm, and SwapAB CUDA-graph autotuning across 1P4+1D_DEP8 (128, K=4), 2P2+1D_DEP8 (256), 4P2+1D_DEP8 (384, 512), and 6P2+1D_DEP8 (768, upgraded to K=3); preserves Pure FP8 KV cache, unquantized BF16 MTP draft, lossless BF16 MoE combine, and default LPM prefill scheduling."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5516
+
+- config-keys:
+    - glm5.3-fp4-gb300-dynamo-trt-agentic-disagg-mtp-fp8kv
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Append two TP8-decode points to #5399's GLM-5.3 GB300 Dynamo TensorRT-LLM AgentX curve, on the same image, to fill the gap between its c384 point (223 on 1 / ITL p90) and its c46 point (408): 1 DEP4 prefill + 4 TP8 decode workers at batch 3, c69 (override_1p4d_tp8_c69_b3_mtp5) and at batch 4, c92 (override_1p4d_tp8_c92_b4_mtp5), both MTP 5. Each is the c46 recipe (override_1p4d_tp8_c46_b2_mtp5) with a higher decode max_batch_size, matching CUDA graph batch sizes and a concurrency scaled with the decode slots. The DEP16 and DEP32 decode points all sit at 199 to 223 whatever their batch size, so only the TP8 decode reaches the range between."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5499
+  append-only: true
+
+- config-keys:
+    - ergo-fp4-mi355x-vllm-agentic-dspark-amd-kernels
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the vLLM image from amazon-fmr-ergo-36a9c105 to amazon-fmr-ergo-92248b2d, pinned by digest. It is the vLLM nightly 124544149 with vllm-project/vllm#74613, #74677, #74744, #75090 and #75381 applied as a Python overlay; amd-kernels stays at v20261215.01+4e5d7fd. #75381 makes every sequence-parallel reduce-scatter of Ergo on ROCm accumulate its BF16 partials in FP32, as the precision policy requires for chip-to-chip reductions."
+    - "Enable the new prefill options on all six TP8 points: the token-sharded residual stream from 2,048 tokens (VLLM_RESIDUAL_SP_MIN_TOKENS), Ulysses prefill attention, fused-EP prefill MoE with a BF16 combine, an MXFP8 replicated shared expert and an 8,192-token FP8-KV prefill query limit, with max-num-batched-tokens 8,192 at every point."
+    - "Retune the per-point scheduler: c1, c4 and c8 use 16 sequences and prefill-schedule-interval 96, 24 and 32; c16 uses 24 sequences, interval 64 and 8 draft tokens; c32 adds batch-sharded sampling; c64 uses 64 sequences, interval 8, batch-sharded sampling and a 576-token CUDA graph capture size, turns off the dual attention weights and the replicated vocabulary table to keep KV cache, and drops --monokernel."
+    - "No point runs DBO. At TP8 with EP8 and one data-parallel rank vLLM builds no micro-batch runner, so DBO changed no kernel or step time and only cost about 0.5 GiB of KV cache per GPU."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5737
+
+- config-keys:
     - dsv41flash-fp4-gb300-dynamo-sglang-agentic-agg
     - dsv41flash-fp4-gb300-dynamo-sglang-agentic-dspark-disagg-hicache
   scenario-type: [agentic-coding]

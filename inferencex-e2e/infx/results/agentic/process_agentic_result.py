@@ -13,22 +13,15 @@ from infx.results.agentic.request_metrics import replayed_trace_ids
 from infx.results.metadata import run_attempt
 
 from .artifacts import (
+    alias_metric_hosts,
     find_artifact_dir,
-    find_server_log_paths,
     iter_trace_blobs,
     load_aggregate,
     load_records_with_accounting,
-    load_server_log_head,
-    load_server_metrics,
 )
 
 # Optional summary lines: (template, key path in the aggregate of the value it prints).
 _SUMMARY_LINES = (
-    ("  GPU cache hit rate: {:.1%}", ("server_metrics", "cache", "gpu_cache_hit_rate")),
-    ("  CPU/offload cache hit rate: {:.1%}", ("server_metrics", "cache", "cpu_cache_hit_rate")),
-    ("  External cache hit rate: {:.1%}", ("server_metrics", "cache", "external_cache_hit_rate")),
-    ("  GPU KV cache usage:  {:.1%}", ("server_metrics", "kv_cache", "gpu_usage_pct")),
-    ("  GPU KV cache capacity: {} tokens", ("server_metrics", "kv_cache", "gpu_total_tokens")),
     (
         "  Theoretical cache hit rate: {:.1%}",
         ("request_metrics", "cache", "theoretical_cache_hit_rate"),
@@ -53,7 +46,6 @@ def main() -> int:
     artifact_dir = find_artifact_dir(result_dir / "aiperf_artifacts", "profile_export.jsonl")
     aggregate_path = artifact_dir / "profile_export_aiperf.json"
     jsonl_path = artifact_dir / "profile_export.jsonl"
-    server_metrics_path = artifact_dir / "server_metrics_export.json"
 
     if not jsonl_path.exists():
         print(f"ERROR: {jsonl_path} not found", file=sys.stderr)
@@ -61,19 +53,18 @@ def main() -> int:
 
     records, request_accounting = load_records_with_accounting(jsonl_path)
     aggregate = load_aggregate(aggregate_path) if aggregate_path.exists() else {}
-    server_metrics = load_server_metrics(server_metrics_path)
-    server_log_paths = find_server_log_paths(result_dir)
     agg = round_floats(
         build_result(
             records,
             aggregate,
-            server_metrics,
             os.environ,
             request_accounting=request_accounting,
             traces=iter_trace_blobs(aggregate, os.environ, replayed_trace_ids(records)),
-            server_logs=(load_server_log_head(path) for path in server_log_paths),
         )
     )
+
+    metadata = agg["server_metrics_metadata"]
+    metadata["endpoint_roles"] = alias_metric_hosts(artifact_dir, metadata["endpoint_roles"])
 
     if (attempt := run_attempt(os.environ)) is not None:
         agg["run_attempt"] = attempt
