@@ -18,8 +18,18 @@ from infx.bench.env import BenchError
 PYTHON_VERSION = "3.11"
 REQUIREMENTS = Path(__file__).with_name("requirements.txt")
 HARNESS_PIN = re.compile(r"^agentx-harness==(\S+)", re.MULTILINE)
-# Model prefix to agentx-harness version; every other model runs the pinned one.
-HARNESS_VERSIONS: dict[str, str] = {}
+# Model prefix to agentx-harness version; a model without an entry runs the pinned one.
+HARNESS_VERSIONS: dict[str, str] = {
+    "dsv41flash": "1.0.14",
+    "ergo": "1.0.14",
+    "glm5.2": "1.0.14",
+    "glm5.3": "1.0.14",
+    "glm5.3flash": "1.0.14",
+    "kimik3.1": "1.0.14",
+    "minimaxm31flash": "1.0.14",
+    "musespark": "1.0.14",
+    "qwen3.8next": "1.0.14",
+}
 
 
 def requirements(environ: Mapping[str, str]) -> str:
