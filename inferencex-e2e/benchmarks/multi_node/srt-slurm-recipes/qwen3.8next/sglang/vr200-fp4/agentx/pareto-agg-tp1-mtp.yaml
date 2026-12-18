@@ -132,4 +132,4 @@ roles:
       max-mamba-cache-size: 320
       prefill-decode-interval: 15
       prefill-decode-interval-min-bs: 44
-      qsa-indexer-dtype: fp8_e4m3
+      qsa-indexer-dtype: auto

@@ -59,7 +59,7 @@ roles:
       linear-attn-verify-backend: triton
       mamba-ssm-dtype: bfloat16
       kv-cache-dtype: fp8_e4m3
-      qsa-indexer-dtype: fp8_e4m3
+      qsa-indexer-dtype: auto
       mem-fraction-static: 0.88
       max-running-requests: 1
       page-size: 64
