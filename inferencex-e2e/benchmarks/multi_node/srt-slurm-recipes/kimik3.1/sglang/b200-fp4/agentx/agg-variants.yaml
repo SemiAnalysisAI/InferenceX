@@ -69,6 +69,8 @@ base:
         # The K3.1 week-1 precision policy requires FP32 KDA recurrent state.
         mamba-ssm-dtype: float32
         mamba-max-states-per-path: 1
+        # The default level 2 keeps no per-chunk KDA checkpoints, so replayed turns re-prefill from the last request-end state.
+        hybrid-cache-checkpoints-level: 3
         dyn-reasoning-parser: kimi_k3
         dyn-tool-call-parser: kimi_k3
         speculative-algorithm: DFLASH
