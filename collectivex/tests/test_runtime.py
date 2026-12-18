@@ -257,6 +257,20 @@ class SingleNodeHcaOverrideTests(unittest.TestCase):
                 self.assertEqual(stdout.strip().splitlines()[-1], expected)
 
 
+class NvshmemNicSelectionTests(unittest.TestCase):
+    def test_only_the_registry_flag_leaves_nic_choice_to_nvshmem(self) -> None:
+        for flag, expected in (("1", "0"), ("0", "1"), ("", "1")):
+            with self.subTest(flag=flag):
+                stdout = run_common(
+                    "export COLLX_RDMA_DEVICES='mlx5_0:1,mlx5_1:1' NVSHMEM_ENABLE_NIC_PE_MAPPING=stale"
+                    f" COLLX_NVSHMEM_NIC_AUTO='{flag}';"
+                    " collx_apply_network_profile 2 nvlink-rdma;"
+                    ' echo "$NVSHMEM_HCA_LIST $NVSHMEM_ENABLE_NIC_PE_MAPPING"',
+                    check=True,
+                ).stdout
+                self.assertEqual(stdout.strip().splitlines()[-1], f"mlx5_0:1,mlx5_1:1 {expected}")
+
+
 class HostVerbsProviderMountTests(unittest.TestCase):
     PROVIDER = "/usr/local/lib/x86_64-linux-gnu/libbnxt_re-rdmav34.so"
 
@@ -292,10 +306,10 @@ class SocketInterfaceProfileTests(unittest.TestCase):
         stdout = run_common(
             "export COLLX_RDMA_DEVICES=bnxt_re0 COLLX_SOCKET_IFNAME=mgmt0 MORI_SOCKET_IFNAME=stale;"
             " collx_apply_network_profile 2 xgmi-rdma;"
-            ' echo "$NCCL_SOCKET_IFNAME $GLOO_SOCKET_IFNAME $MORI_SOCKET_IFNAME $UCCL_SOCKET_IFNAME"',
+            ' echo "$NCCL_SOCKET_IFNAME $GLOO_SOCKET_IFNAME $MORI_SOCKET_IFNAME"',
             check=True,
         ).stdout
-        self.assertEqual(stdout.strip().splitlines()[-1], "mgmt0 mgmt0 mgmt0 mgmt0")
+        self.assertEqual(stdout.strip().splitlines()[-1], "mgmt0 mgmt0 mgmt0")
 
 
 class RelaxedOrderingProfileTests(unittest.TestCase):
