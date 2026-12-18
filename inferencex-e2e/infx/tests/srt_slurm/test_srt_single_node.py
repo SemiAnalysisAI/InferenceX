@@ -151,9 +151,10 @@ def test_the_agentx_clients_result_dir_opens_its_power_window_in_srt_slurms_log_
     """The single-node ``RESULT_DIR`` a bound AgentX recipe carries sits under srt-slurm's log
     mount, so the client opens its power window there."""
     recipe_path, _, env = point
-    agentic = {**env, "IS_AGENTIC": "1", "DURATION": "20"}
+    agentic = {**env, "IS_AGENTIC": "1", "DURATION": "20", "AGENTX_HARNESS_VERSION": "1.1.1"}
     _, bound = select_recipe(f"{recipe_path}:base", agentic)
     argv = runtime_arguments(f"{recipe_path}:base", agentic)
+    assert 'benchmark.env.AGENTX_HARNESS_VERSION="1.1.1"' in argv
     apply_overrides_to_recipe(bound, parse_overrides(argv[1::2], []))
     telemetry = yaml.safe_load((ROOT / "configs/srt-recipes/telemetry-native.yaml").read_text())
 

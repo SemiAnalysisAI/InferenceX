@@ -1,4 +1,4 @@
-"""The isolated AgentX runtime: a per-job uv venv with the pinned PyPI release."""
+"""The isolated AgentX runtime: a per-job uv venv with the job's agentx-harness release."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import NoReturn
 
 from infx.bench import proc, uv
-from infx.bench.env import BenchError
+from infx.bench.env import BenchError, require
 
 PYTHON_VERSION = "3.11"
 REQUIREMENTS = Path(__file__).with_name("requirements.txt")
@@ -71,6 +71,7 @@ class Runtime:
 
 def bootstrap(runtime: Runtime) -> int:
     """Create ``runtime``'s venv from scratch; return ``uv venv``'s status, else 0."""
+    minimum = require("AGENTX_HARNESS_VERSION")["AGENTX_HARNESS_VERSION"]
     uv_exe = uv.find(runtime.root / "uv" / "bin")
     shutil.rmtree(runtime.venv, ignore_errors=True)
     cache = runtime.root / "uv-cache"
@@ -81,6 +82,9 @@ def bootstrap(runtime: Runtime) -> int:
         return rc
     install = [uv_exe, "pip", "install", "--python", str(runtime.python)]
     install += ["--no-config", "--quiet", "-r", str(REQUIREMENTS)]
+    # The newest patch release of the minimum version's minor series is installed.
+    series = ".".join(minimum.split(".")[:2])
+    install.append(f"agentx-harness>={minimum},=={series}.*")
     if proc.call(install, {**env, "UV_HTTP_TIMEOUT": "120", "UV_HTTP_RETRIES": "3"}):
         raise BenchError(
             "benchmark client dependency bootstrap failed; inspect network/package "
