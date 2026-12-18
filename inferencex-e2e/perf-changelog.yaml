@@ -14867,4 +14867,4 @@
     - agentic-coding
   description:
     - "Add aggregated and Mooncake-disaggregated Qwen3.8-Flash-Next NVFP4 AgentX configurations on VR200 with Dynamo, SGLang, and native MTP."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5763
