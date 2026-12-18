@@ -18,6 +18,7 @@ from infx.golden_al_distribution import GOLDEN_DIR
 from infx.srt_slurm.synthetic_acceptance import (
     acceptance_length,
     build_overrides,
+    generation_role,
     plan_commands,
     selected_recipes,
     spec_parameters,
@@ -237,6 +238,125 @@ def test_tokenspeed_dflash_forces_greedy_throughput_and_restores_sampled_verific
         ),
     )
     assert evaluation == recipe
+
+
+def on_tokenspeed(version: str, recipe: dict[str, Any]) -> dict[str, Any]:
+    return {**recipe, "engine": "tokenspeed", "identity": {"frameworks": {"tokenspeed": version}}}
+
+
+# The first TokenSpeed nightly whose sampling backend decides whether drafts are sampled.
+BACKEND_DRAFTS = "0.1.1.post20261218"
+
+
+@pytest.mark.parametrize(
+    "version,args,draft_sample",
+    [
+        (BACKEND_DRAFTS, {"sampling-backend": "greedy"}, "greedy"),
+        (BACKEND_DRAFTS, {"sampling-backend": "triton"}, "probabilistic"),
+        (BACKEND_DRAFTS, {"sampling-backend": "flashinfer"}, "probabilistic"),
+        ("0.1.1.post20261217", {"sampling-backend": "triton"}, "greedy"),
+        (
+            "0.1.1.post20261217",
+            {"sampling-backend": "triton", "enable-speculative-sampling": True},
+            "probabilistic",
+        ),
+    ],
+)
+def test_tokenspeed_draft_sampling_follows_the_wheel(
+    version: str, args: dict[str, Any], draft_sample: str
+) -> None:
+    role = generation_role(on_tokenspeed(version, tokenspeed_dspark(**args)))
+    assert spec_parameters(role, "tokenspeed")["draft_sample_method"] == draft_sample
+
+
+@pytest.mark.parametrize(
+    "args,message",
+    [
+        (
+            {"sampling-backend": "triton", "enable-speculative-sampling": True},
+            "has no enable-speculative-sampling",
+        ),
+        ({}, "needs an explicit sampling-backend"),
+    ],
+)
+def test_tokenspeed_backend_drafts_reject_the_removed_flag_and_an_unset_backend(
+    args: dict[str, Any], message: str
+) -> None:
+    role = generation_role(on_tokenspeed(BACKEND_DRAFTS, tokenspeed_dspark(**args)))
+    with pytest.raises(ValueError, match=message):
+        spec_parameters(role, "tokenspeed")
+
+
+def test_tokenspeed_backend_drafts_dflash_verifies_for_real_without_the_removed_flag(
+    tmp_path: Path, golden_dir: Path
+) -> None:
+    recipe = on_tokenspeed(
+        BACKEND_DRAFTS,
+        {
+            "roles": {
+                "agg": {
+                    "args": {
+                        "speculative-algorithm": "DFLASH",
+                        "speculative-draft-model-path": "RadixArk/Muse-Spark-Open-DFlash2",
+                        "speculative-num-steps": 3,
+                        "speculative-num-draft-tokens": 4,
+                        "speculative-eagle-topk": 1,
+                        "sampling-backend": "triton",
+                    }
+                }
+            }
+        },
+    )
+    environment = {**ENV, "MODEL_PREFIX": "musespark", "SPEC_DECODING": "draft_model"}
+    throughput = apply_native(
+        recipe, build_overrides(recipe, "tokenspeed", environment, golden_dir=golden_dir)
+    )
+    args = throughput["roles"]["agg"]["args"]
+    assert args["synthetic-acceptance-length"] == 3.4
+    assert args["sampling-backend"] == "greedy"
+    evaluation = apply_native(
+        throughput,
+        build_overrides(
+            throughput,
+            "tokenspeed",
+            {**environment, "EVAL_ONLY": "true"},
+            golden_dir=tmp_path / "absent",
+        ),
+    )
+    assert evaluation == recipe
+
+
+@pytest.mark.parametrize(
+    "algorithm,model_prefix,throughput_flags",
+    [
+        (
+            "DSPARK",
+            "kimik3.1",
+            {"sampling-backend": "flashinfer", "speculative-rejection-sample-method": "synthetic"},
+        ),
+        # TokenSpeed verifies sampled MTP drafts under a synthetic length on no backend.
+        ("MTP", "glm5.3", {"sampling-backend": "greedy"}),
+    ],
+)
+def test_tokenspeed_backend_drafts_keep_sampled_flashinfer_only_on_chains_that_verify_it(
+    golden_dir: Path, algorithm: str, model_prefix: str, throughput_flags: dict[str, Any]
+) -> None:
+    curve = "kimi-k3.1-pro__dspark__kimi-k3.1-pro-dspark__probabilistic-block.yaml"
+    (golden_dir / curve).write_text(yaml.safe_dump({"kimi-k3.1-pro": {"thinking_on": {5: 3.41}}}))
+    (golden_dir / "glm-5.3-nvfp4__mtp__native__default-default.yaml").write_text(
+        yaml.safe_dump({"glm-5.3-nvfp4": {"thinking_on": {5: 3.2}}})
+    )
+    real = {
+        "speculative-algorithm": algorithm,
+        "sampling-backend": "flashinfer",
+        "speculative-rejection-sample-method": "block",
+    }
+    recipe = on_tokenspeed(BACKEND_DRAFTS, tokenspeed_dspark(**real))
+    environment = {**ENV, "MODEL_PREFIX": model_prefix}
+    overrides = build_overrides(recipe, "tokenspeed", environment, golden_dir=golden_dir)
+    args = apply_native(recipe, overrides)["roles"]["agg"]["args"]
+    assert {key: args.get(key) for key in throughput_flags} == throughput_flags
+    assert "enable-speculative-sampling" not in args
 
 
 def tokenspeed_dspark(**args: Any) -> dict[str, Any]:

@@ -13,6 +13,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, NamedTuple
 
+from packaging.version import Version
+
 from infx import yamlio
 from infx.bench.proc import status
 from infx.core.engines import ENGINES
@@ -34,6 +36,12 @@ SIMULATED_ENV = {
     "trtllm": ((TRT_VARIABLE,), lambda al: (f"{al - 1:g}",)),
     "tilert": (TILERT_VARIABLES, lambda al: (f"{al:g}", "match-expected")),
 }
+# TokenSpeed nightlies from this version on (lightseekorg/tokenspeed#4807) always verify drafts
+# by rejection sampling: --enable-speculative-sampling is gone, and drafts are sampled unless the
+# sampling backend is greedy.
+TOKENSPEED_BACKEND_DRAFTS = Version("0.1.1.post20261218")
+# A TokenSpeed role, as ``recipe_roles`` returns it, carries its recipe's TokenSpeed version here.
+TOKENSPEED_VERSION = "tokenspeed-version"
 # Synthetic acceptance streams unverified draft tokens. Kimi's parsers stop streaming on them.
 KIMI_VLLM_PARSER_ARGS = ("enable-auto-tool-choice", "tool-call-parser", "reasoning-parser")
 
@@ -93,8 +101,42 @@ def _threshold_relaxed(args: Mapping[str, Any]) -> bool:
     return False
 
 
+def tokenspeed_backend_drafts(role: Mapping[str, Any]) -> bool:
+    """Whether a TokenSpeed role's sampling backend, not --enable-speculative-sampling, decides
+    if it samples drafts: true from ``TOKENSPEED_BACKEND_DRAFTS`` on. A role without the
+    recipe's version, which ``recipe_roles`` adds, runs an older wheel."""
+    version = role.get(TOKENSPEED_VERSION)
+    return version is not None and Version(str(version)) >= TOKENSPEED_BACKEND_DRAFTS
+
+
+def tokenspeed_draft_sample(role: Mapping[str, Any]) -> Fact:
+    """Whether a TokenSpeed role drafts greedily or samples its drafts."""
+    args = role.get("args") or {}
+    sampled = args.get("enable-speculative-sampling")
+    if tokenspeed_backend_drafts(role):
+        if sampled is not None:
+            raise ValueError(
+                f"TokenSpeed {role[TOKENSPEED_VERSION]} has no enable-speculative-sampling; "
+                "its sampling-backend decides whether drafts are sampled"
+            )
+        backend = args.get("sampling-backend")
+        if backend is None:
+            # The unset backend is the platform's: flashinfer on NVIDIA, greedy elsewhere.
+            raise ValueError(
+                "TokenSpeed speculative decoding needs an explicit sampling-backend, which "
+                "decides whether drafts are sampled"
+            )
+        return Fact("greedy" if backend == "greedy" else "probabilistic", "documented")
+    if sampled is True:
+        return Fact("probabilistic", "explicit")
+    if sampled is False:
+        return Fact("greedy", "explicit")
+    return Fact("greedy", "documented")
+
+
 def _tokenspeed_spec(role: Mapping[str, Any]) -> dict[str, Any]:
-    """TokenSpeed's explicit MTP, DFlash or DSpark flags; it drafts greedily unless sampling."""
+    """TokenSpeed's explicit MTP, DFlash or DSpark flags; ``tokenspeed_draft_sample`` decides
+    whether it samples drafts."""
     args = role.get("args", {})
     if "speculative-config" in args:
         raise ValueError(
@@ -105,11 +147,10 @@ def _tokenspeed_spec(role: Mapping[str, Any]) -> dict[str, Any]:
         return {}
     if algorithm not in ("mtp", "dflash", "dspark"):
         raise ValueError("TokenSpeed AgentX supports MTP, DFLASH and DSPARK speculation")
-    sampled = args.get("enable-speculative-sampling") is True
     spec = {
         "method": algorithm,
         "num_speculative_tokens": args.get("speculative-num-steps"),
-        "draft_sample_method": "probabilistic" if sampled else "greedy",
+        "draft_sample_method": tokenspeed_draft_sample(role).value,
     }
     if algorithm != "mtp":
         spec["model"] = args.get("speculative-draft-model-path", "")
@@ -281,7 +322,10 @@ def _raw_verifier(role: Mapping[str, Any], engine: str) -> Fact:
     env = role.get("env") or {}
     if engine == "tokenspeed":
         method = args.get("speculative-rejection-sample-method")
-        if method == "synthetic" and args.get("enable-speculative-sampling") is True:
+        if (
+            method == "synthetic"
+            and spec_parameters(role, engine).get("draft_sample_method") == "probabilistic"
+        ):
             return Fact("block", "documented")
         return Fact(method, "explicit") if method else Fact("standard", "documented")
     if engine == "vllm":
@@ -362,7 +406,7 @@ def _simulated_length(
     engine = ENGINES.get(framework)
     if engine is None:
         return None
-    roles = recipe.get("roles", {})
+    roles = recipe_roles(recipe)
     synthetic = is_synthetic(environment)
     generation = generation_role(recipe)
     spec = spec_parameters(generation, engine)
@@ -419,9 +463,24 @@ def is_synthetic(environment: Mapping[str, str]) -> bool:
     )
 
 
+def recipe_roles(recipe: Mapping[str, Any]) -> dict[str, Mapping[str, Any]]:
+    """A recipe's roles; on a TokenSpeed recipe each carries the recipe's TokenSpeed version,
+    which decides how it drafts."""
+    roles = recipe.get("roles") or {}
+    version = ((recipe.get("identity") or {}).get("frameworks") or {}).get("tokenspeed")
+    if version is None or not _is_tokenspeed(recipe):
+        return dict(roles)
+    return {name: {**role, TOKENSPEED_VERSION: version} for name, role in roles.items()}
+
+
+def _is_tokenspeed(recipe: Mapping[str, Any]) -> bool:
+    engine = recipe.get("engine")
+    return (engine.get("type") if isinstance(engine, Mapping) else engine) == "tokenspeed"
+
+
 def generation_role(recipe: Mapping[str, Any]) -> Mapping[str, Any]:
     """The worker whose drafts are verified: decode, otherwise the aggregated worker."""
-    roles = recipe.get("roles", {})
+    roles = recipe_roles(recipe)
     return roles.get("decode", roles.get("agg", {}))
 
 
@@ -492,7 +551,8 @@ def _tokenspeed_overrides(
     if spec.get("method") == "dflash":
         # Only the triton sampler reads the DFlash2 draft distribution.
         arguments += ["--set", f'{prefix}.args.sampling-backend="triton"']
-        arguments += ["--set", f"{prefix}.args.enable-speculative-sampling=true"]
+        if not tokenspeed_backend_drafts(role):
+            arguments += ["--set", f"{prefix}.args.enable-speculative-sampling=true"]
     # DSPARK keeps the recipe's verification, which depends on the platform. So does MTP with a
     # recipe's real-verification sampler, such as triton on ROCm, which has no FlashInfer
     # sampler; none, or one that synthetic acceptance runs on, becomes FlashInfer.
@@ -537,14 +597,17 @@ def build_overrides(
     if engine is None:
         return []
     al = _simulated_length(recipe, framework, environment, golden_dir=golden_dir)
-    generation_args = (generation_role(recipe).get("args") or {}) if engine == "tokenspeed" else {}
+    generation = generation_role(recipe)
     sampled_flashinfer = (
-        generation_args.get("enable-speculative-sampling") is True
-        and generation_args.get("sampling-backend") == "flashinfer"
+        engine == "tokenspeed"
+        and (generation.get("args") or {}).get("sampling-backend") == "flashinfer"
+        and spec_parameters(generation, engine).get("draft_sample_method") == "probabilistic"
+        # TokenSpeed verifies sampled drafts under a synthetic length only on these chains.
+        and spec_parameters(generation, engine).get("method") in ("dspark", "dflash")
     )
     variables = SIMULATED_ENV[engine][0] if engine in SIMULATED_ENV else ()
     overrides = _unset(recipe.get("environment"), variables, "environment")
-    for name, role in recipe.get("roles", {}).items():
+    for name, role in recipe_roles(recipe).items():
         if name not in ("agg", "prefill", "decode"):
             continue
         prefix = f"roles.{name}"
