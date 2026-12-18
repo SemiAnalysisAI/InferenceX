@@ -14841,3 +14841,10 @@
   description:
     - "Update the SGLang image from v1.0.0-cu130 to nightly-dev-cu13-20261215-2e64d25d, pinned by digest."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5743
+
+- config-keys:
+    - musespark-fp4-b200-sglang-agentic-dflash
+  scenario-type: [agentic-coding]
+  description:
+    - "Update Muse Spark Open B200 SGLang to nightly-dev-cu13-20261215-2e64d25d, skipping FP4 MoE autotune at c1, c24 and c40."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5711
