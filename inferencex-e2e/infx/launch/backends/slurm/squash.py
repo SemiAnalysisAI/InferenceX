@@ -332,4 +332,10 @@ def ensure_image(
         f"import of {image}",
         lambda: _run_node_script(image, policy, "import", job=job, alloc_args=alloc_args),
     )
+    if not node_local:
+        # The node renamed the squash into place after this host looked the path up above. An
+        # NFS client keeps answering "no such file" from that lookup until its cached directory
+        # attributes expire; listing the directory revalidates them now.
+        with contextlib.suppress(OSError):
+            list(path.parent.iterdir())
     return str(path)
