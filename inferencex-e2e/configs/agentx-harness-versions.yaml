@@ -1,0 +1,11 @@
+# The minimum agentx-harness version per model prefix; a job installs the newest patch of that minor.
+# Releases: https://github.com/SemiAnalysisAI/agentx-harness/releases
+dsv41flash: "1.0"
+ergo: "1.0"
+glm5.2: "1.0"
+glm5.3: "1.0"
+glm5.3flash: "1.0"
+kimik3.1: "1.0"
+minimaxm31flash: "1.0"
+musespark: "1.0"
+qwen3.8next: "1.0"

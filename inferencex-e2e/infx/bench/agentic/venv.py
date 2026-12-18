@@ -1,9 +1,8 @@
-"""The isolated AgentX runtime: a per-job uv venv with the pinned PyPI release."""
+"""The isolated AgentX runtime: a per-job uv venv with the job's agentx-harness release."""
 
 from __future__ import annotations
 
 import os
-import re
 import shutil
 import sys
 import tempfile
@@ -13,22 +12,10 @@ from pathlib import Path
 from typing import NoReturn
 
 from infx.bench import proc, uv
-from infx.bench.env import BenchError
+from infx.bench.env import BenchError, require
 
 PYTHON_VERSION = "3.11"
 REQUIREMENTS = Path(__file__).with_name("requirements.txt")
-HARNESS_PIN = re.compile(r"^agentx-harness==(\S+)", re.MULTILINE)
-HARNESS_VERSIONS = Path(__file__).with_name("harness-versions.yaml")
-# This runs before any package is installed, so it reads the flat mapping without a YAML parser.
-HARNESS_VERSION = re.compile(r"^([\w.-]+): ([\w.]+)$", re.MULTILINE)
-
-
-def requirements(environ: Mapping[str, str]) -> str:
-    """``requirements.txt``, with the harness at ``MODEL_PREFIX``'s ``harness-versions.yaml`` entry."""
-    pinned = REQUIREMENTS.read_text()
-    versions = dict(HARNESS_VERSION.findall(HARNESS_VERSIONS.read_text()))
-    version = versions.get(environ.get("MODEL_PREFIX", ""))
-    return HARNESS_PIN.sub(f"agentx-harness=={version}", pinned) if version else pinned
 
 
 @dataclass(frozen=True)
@@ -84,6 +71,7 @@ class Runtime:
 
 def bootstrap(runtime: Runtime) -> int:
     """Create ``runtime``'s venv from scratch; return ``uv venv``'s status, else 0."""
+    minimum = require("AGENTX_HARNESS_VERSION")["AGENTX_HARNESS_VERSION"]
     uv_exe = uv.find(runtime.root / "uv" / "bin")
     shutil.rmtree(runtime.venv, ignore_errors=True)
     cache = runtime.root / "uv-cache"
@@ -92,10 +80,11 @@ def bootstrap(runtime: Runtime) -> int:
     rc = proc.call([uv_exe, "venv", "--quiet", "--python", PYTHON_VERSION, str(runtime.venv)], env)
     if rc:
         return rc
-    selected = runtime.root / REQUIREMENTS.name
-    selected.write_text(requirements(os.environ))
     install = [uv_exe, "pip", "install", "--python", str(runtime.python)]
-    install += ["--no-config", "--quiet", "-r", str(selected)]
+    install += ["--no-config", "--quiet", "-r", str(REQUIREMENTS)]
+    # The newest patch release of the minimum version's minor series is installed.
+    series = ".".join(minimum.split(".")[:2])
+    install.append(f"agentx-harness>={minimum},=={series}.*")
     if proc.call(install, {**env, "UV_HTTP_TIMEOUT": "120", "UV_HTTP_RETRIES": "3"}):
         raise BenchError(
             "benchmark client dependency bootstrap failed; inspect network/package "

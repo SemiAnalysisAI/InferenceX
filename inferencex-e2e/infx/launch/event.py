@@ -18,7 +18,7 @@ from typing import Annotated, Any, Literal, Self
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
-from infx.bench.agentic.venv import HARNESS_PIN, requirements
+from infx.agentx_harness import harness_version
 from infx.config import repository_root
 from infx.core.scenario import AGENTIC_CODING
 from infx.launch.evidence import error_detail
@@ -523,9 +523,9 @@ def _versions(env: Mapping[str, str], *, agentx: bool) -> Versions:
     pinned = _PINNED.search(env.get("IMAGE", ""))
     harness = None
     if agentx:
-        with contextlib.suppress(OSError):
-            match = HARNESS_PIN.search(requirements(env))
-            harness = match.group(1) if match else None
+        with contextlib.suppress(ValueError):
+            workspace = Path(env.get("GITHUB_WORKSPACE", ""))
+            harness = harness_version(env.get("MODEL_PREFIX", ""), workspace)
     return Versions(
         inferencex_sha=head,
         workflow_sha=workflow if workflow != head else None,

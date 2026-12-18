@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from infx.agentx_harness import harness_version
 from infx.config import repository_root
 from infx.launch.backends.slurm import SlurmBackend, cli
 from infx.launch.context import Launch, LaunchError
@@ -35,7 +36,8 @@ class SrtRun:
     def create(
         cls, launch: Launch, request: SrtRequest, job_env: Mapping[str, str] | None = None
     ) -> SrtRun:
-        """Children get the runtime settings: the cluster's, ``srt-slurm.env``, then ``job_env``."""
+        """Children get the runtime settings: the cluster's, ``srt-slurm.env``, then ``job_env``; an
+        AgentX point's also get its model's minimum agentx-harness version."""
         backend = slurm_backend(launch)
         srt = backend.settings.srt_slurm
         if srt is None:
@@ -46,6 +48,12 @@ class SrtRun:
         env.pop("VIRTUAL_ENV", None)
         root = str(repository_root())
         env["PYTHONPATH"] = os.pathsep.join(filter(None, (root, env.get("PYTHONPATH"))))
+        if request.is_agentic:
+            try:
+                version = harness_version(request.model_prefix, request.workspace)
+            except ValueError as error:
+                raise LaunchError(str(error)) from None
+            env["AGENTX_HARNESS_VERSION"] = version
         env["INFMAX_WORKSPACE"] = str(request.workspace)
         account = backend.settings.account or env.get("SLURM_ACCOUNT") or cli.default_account()
         return cls(launch.cluster, backend, request, launch.life, env, srt, account)
