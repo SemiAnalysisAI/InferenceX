@@ -18,11 +18,13 @@ import tempfile
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from infx.bot_identity import is_bot
+
 from . import github
 from .abandoned import owned_activity
 from .github import STATE_ERRORS, VerificationError
 from .lifecycle import CANDIDATE_ID, COMMITTER
-from .models import BOT, REQUEUE_LABEL, Ownership, family_keys, normalized_image, utc
+from .models import REQUEUE_LABEL, Ownership, family_keys, normalized_image, utc
 from .render import translated
 from .reporting import baseline_from_body
 
@@ -45,7 +47,7 @@ def finished(repository: str, pull: dict) -> str | None:
     if (
         match
         and not pull["draft"]
-        and pull["user"]["login"] == BOT
+        and is_bot(pull["user"])
         and (pull["head"].get("repo") or {}).get("full_name") == repository
     ):
         return match[1]

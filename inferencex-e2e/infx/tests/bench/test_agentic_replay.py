@@ -202,3 +202,49 @@ def test_corpus_is_uncapped_unless_explicitly_capped_or_pinned(prefix, override,
 
     assert (config.loader, config.dataset) == (loader, dataset)
     assert _value(replay_argv(config, "/venv/bin/agentx"), "--public-dataset") == loader
+
+
+SIDECAR_SGLANG = {
+    "FRAMEWORK": "dynamo-sglang",
+    "SRT_PREFILL_ENDPOINTS": "10.0.0.1:6100,10.0.0.2:6100",
+    "SRT_DECODE_ENDPOINTS": "10.0.0.3:6100",
+    # One engine URL per logical leader, then srt-slurm's per-node CPU power exporters;
+    # 10.0.0.4 and 10.0.0.5 are the decode worker's other nodes.
+    "AIPERF_SERVER_METRICS_URLS": ",".join(
+        [f"http://10.0.0.{n}:6100/metrics" for n in (1, 2, 3)]
+        + [f"http://10.0.0.{n}:9405/metrics" for n in (1, 2, 3, 4, 5)]
+    ),
+}
+
+
+def _scraped(argv: list[str]) -> list[str]:
+    return argv[argv.index("--server-metrics") + 1 : argv.index("--output-artifact-dir")]
+
+
+def test_sglang_dp_followers_are_scraped_on_the_engine_port():
+    scraped = _scraped(_argv(**SIDECAR_SGLANG))
+
+    assert scraped[-2:] == ["http://10.0.0.4:6100/metrics", "http://10.0.0.5:6100/metrics"]
+    assert scraped[:-2] == SIDECAR_SGLANG["AIPERF_SERVER_METRICS_URLS"].split(",")
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        # Other engines report every rank through the URLs srt-slurm gives.
+        {"FRAMEWORK": "dynamo-vllm"},
+        # Engines on different ports: no single port to scrape followers on.
+        {"SRT_DECODE_ENDPOINTS": "10.0.0.3:6200"},
+        # The list already names engines beyond the leaders.
+        {
+            "AIPERF_SERVER_METRICS_URLS": SIDECAR_SGLANG["AIPERF_SERVER_METRICS_URLS"]
+            + ",http://10.0.0.4:6100/metrics"
+        },
+        # No per-node exporter to find the worker nodes by.
+        {"AIPERF_SERVER_METRICS_URLS": ",".join(f"http://10.0.0.{n}:6100/metrics" for n in (1, 2, 3))},
+    ],
+)
+def test_sglang_dp_followers_are_added_only_when_the_list_leaves_them_out(overrides):
+    env = {**SIDECAR_SGLANG, **overrides}
+
+    assert _scraped(_argv(**env)) == env["AIPERF_SERVER_METRICS_URLS"].split(",")

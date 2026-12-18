@@ -114,24 +114,72 @@ def gate(tmp_path, http_server, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("after", "verdict"),
+    ("after", "expected_rc", "verdict"),
     [
         # 2160 - 160 accepted drafts over 1100 - 100 verifications: AL 3.0, 0.9375 x golden 3.2.
-        ((1100, 2160), {"acceptance_length": 3.0, "ratio": 0.9375, "status": "below",
-                        "accepted_tokens": 2000, "verifications": 1000}),
+        (
+            (1100, 2160),
+            1,
+            {
+                "acceptance_length": 3.0,
+                "ratio": 0.9375,
+                "status": "below",
+                "error": "measured AL 3.0000 is below golden 3.20 (ratio 0.9375, allowed 0.95-1.05)",
+                "accepted_tokens": 2000,
+                "verifications": 1000,
+            },
+        ),
+        # 2560 - 160 accepted drafts over 1000 verifications: AL 3.4, 1.0625 x golden 3.2.
+        (
+            (1100, 2560),
+            1,
+            {
+                "acceptance_length": 3.4,
+                "ratio": 1.0625,
+                "status": "above",
+                "error": "measured AL 3.4000 is above golden 3.20 (ratio 1.0625, allowed 0.95-1.05)",
+                "accepted_tokens": 2400,
+                "verifications": 1000,
+            },
+        ),
         # 2360 - 160 accepted drafts over 1000 verifications: AL 3.2.
-        ((1100, 2360), {"acceptance_length": 3.2, "ratio": 1.0, "status": "pass",
-                        "accepted_tokens": 2200, "verifications": 1000}),
+        (
+            (1100, 2360),
+            0,
+            {
+                "acceptance_length": 3.2,
+                "ratio": 1.0,
+                "status": "pass",
+                "error": None,
+                "accepted_tokens": 2200,
+                "verifications": 1000,
+            },
+        ),
+        # Zero verifications: no-drafting fails the gate.
+        (
+            (100, 160),
+            1,
+            {
+                "acceptance_length": None,
+                "ratio": None,
+                "status": "no-drafting",
+                "error": "no speculative verification steps recorded",
+                "accepted_tokens": 0,
+                "verifications": 0,
+            },
+        ),
     ],
-    ids=["below", "pass"],
-)  # fmt: skip
-def test_the_gate_replays_the_golden_collection_and_reports_the_verdict(gate, after, verdict):
-    assert gate.run(after) == 0
+    ids=["below", "above", "pass", "no-drafting"],
+)
+def test_the_gate_replays_the_golden_collection_and_enforces_the_verdict(
+    gate, after, expected_rc, verdict
+):
+    assert gate.run(after) == expected_rc
 
     assert gate.document() == {
         "result_filename": "gate", "framework": "vllm", "eval_framework": None,
-        "eval_suite": None, "curve": "testmodel_mtp", "thinking_mode": "thinking_on", "draft_tokens": 3, "golden_acceptance_length": 3.2,
-        "error": None, "report_only": True, **verdict,
+        "eval_suite": None, "curve": "testmodel_mtp", "thinking_mode": "thinking_on",
+        "draft_tokens": 3, "golden_acceptance_length": 3.2, "report_only": False, **verdict,
     }  # fmt: skip
     # In vllm bench serve's order (random.seed(0); random.shuffle), rendered client-side.
     sent = [json.loads(line) for line in (gate.raw / "prompts.jsonl").read_text().splitlines()]
@@ -159,15 +207,26 @@ def test_failed_requests_make_the_measurement_an_error(gate):
     assert (document["status"], document["error"]) == ("error", "1 of 3 requests failed")
 
 
+def test_recipe_tokenizer_override_renders_and_replays_instead_of_hub_id(gate, monkeypatch):
+    monkeypatch.setattr(al_gate, "_tokenizer", {"/model": gate.tokenizer}.get)
+
+    assert gate.run((1100, 2360), TOKENIZER="/model") == 0
+
+    assert len(gate.tokenizer.calls) == 3
+    argv = gate.argv.read_text().splitlines()
+    assert argv[argv.index("--tokenizer") + 1] == "/model"
+
+
 @pytest.mark.parametrize(("framework", "replayed"), [("sglang", True), ("tilert", False)])
 def test_without_the_generation_engines_counters_the_verdict_is_no_counters(
     gate, framework, replayed
 ):
     # The served engine exports only vLLM's families; TileRT's engine has no counter reader.
-    assert gate.run(FRAMEWORK=framework) == 0
+    assert gate.run(FRAMEWORK=framework) == 1
 
     document = gate.document()
     assert (document["status"], document["verifications"]) == ("no-counters", None)
+    assert document["error"]
     assert (gate.raw / "prompts.jsonl").exists() == replayed
 
 
@@ -253,14 +312,15 @@ def test_deepseek_v41_prompts_render_as_vllms_tokenizer_mode_did(kwargs, effort,
 
 @pytest.mark.repo_data
 @NEEDS_TIMEOUT
-def test_the_srt_shim_records_a_gate_whose_inputs_are_missing_and_exits_0(tmp_path):
+def test_the_srt_shim_records_a_gate_whose_inputs_are_missing_and_fails(tmp_path):
     tools = tmp_path / "tools"
     tools.mkdir()
     # The serving image's python3: the inputs are checked before the client venv exists.
     (tools / "python3").symlink_to(sys.executable)
     env = {
-        "PATH": f"{tools}:/usr/bin:/bin", "AL_GATE": "true", "AL_GATE_CURVE": "testmodel_mtp",
-        "AL_GATE_DRAFT_TOKENS": "3", "AL_GATE_OUTPUT_DIR": str(tmp_path), "RESULT_FILENAME": "gate",
+        "PATH": f"{tools}:/usr/bin:/bin", "AL_GATE_TIMEOUT_S": "60", "AL_GATE": "true",
+        "AL_GATE_CURVE": "testmodel_mtp", "AL_GATE_DRAFT_TOKENS": "3",
+        "AL_GATE_OUTPUT_DIR": str(tmp_path), "RESULT_FILENAME": "gate",
     }  # fmt: skip
 
     run = subprocess.run(
@@ -268,10 +328,9 @@ def test_the_srt_shim_records_a_gate_whose_inputs_are_missing_and_exits_0(tmp_pa
         env=env, capture_output=True, text=True, timeout=60, check=False,
     )  # fmt: skip
 
-    # Report-only: the eval that follows in the same job still runs.
     missing = "  - AL_GATE_DATASET\n  - THINKING_MODE\n  - MODEL\n  - FRAMEWORK"
-    assert (run.returncode, missing in run.stderr) == (0, True)
-    assert "AL gate exited 1 (report-only)" in run.stderr
+    assert (run.returncode, missing in run.stderr) == (1, True)
+    assert "AL gate failed (exit 1)" in run.stderr
     document = json.loads((tmp_path / "al_gate_gate.json").read_text())
     assert (document["curve"], document["draft_tokens"], document["status"]) == (
         "testmodel_mtp", 3, "error",
@@ -281,7 +340,7 @@ def test_the_srt_shim_records_a_gate_whose_inputs_are_missing_and_exits_0(tmp_pa
 
 @pytest.mark.repo_data
 @NEEDS_TIMEOUT
-def test_the_srt_shim_stops_a_stalled_gate_at_its_cap_so_the_eval_still_runs(tmp_path):
+def test_the_srt_shim_stops_a_stalled_gate_at_its_cap_and_fails(tmp_path):
     tools = tmp_path / "tools"
     tools.mkdir()
     (tools / "python3").symlink_to(sys.executable)
@@ -301,7 +360,7 @@ def test_the_srt_shim_stops_a_stalled_gate_at_its_cap_so_the_eval_still_runs(tmp
         env=env, capture_output=True, text=True, timeout=60, check=False,
     )  # fmt: skip
 
-    assert run.returncode == 0
-    assert "AL gate exited 124 (report-only)" in run.stderr
+    assert run.returncode == 124
+    assert "AL gate failed (exit 124)" in run.stderr
     document = json.loads((tmp_path / "al_gate_gate.json").read_text())
     assert (document["status"], document["error"]) == ("error", "stopped at the gate's 2s time cap")

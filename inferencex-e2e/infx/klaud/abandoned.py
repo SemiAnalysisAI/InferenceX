@@ -7,10 +7,12 @@ import re
 import subprocess
 from urllib.parse import urlencode
 
+from infx.bot_identity import BOT_LOGIN, is_bot
+
 from . import claims, github
 from .github import STATE_ERRORS
 from .lifecycle import ACTIVE_STATUSES, CANDIDATE_ID, COMMITTER, terminal
-from .models import BOT, Ownership
+from .models import Ownership
 from .render import translated
 
 ABANDONED = translated(
@@ -74,11 +76,11 @@ def owned_activity(repository: str) -> tuple[set[str], dict[str, list[int]]]:
         for run in sweep_items(
             repository,
             "actions/workflows/e2e-tests.yml/runs?"
-            + urlencode({**query, "actor": BOT, "event": "workflow_dispatch"}),
+            + urlencode({**query, "actor": BOT_LOGIN, "event": "workflow_dispatch"}),
             "workflow_runs",
         ):
             match = re.fullmatch(rf"e2e Test - klaud-\d+-({CANDIDATE_ID})", run["display_title"])
-            if match and run["actor"]["login"] == BOT:
+            if match and is_bot(run["actor"]):
                 targeted.setdefault(match[1], []).append(run["id"])
         for run in sweep_items(
             repository, f"actions/workflows/run-sweep.yml/runs?{urlencode(query)}", "workflow_runs"
@@ -129,7 +131,7 @@ def sweep_abandoned(
         try:
             unowned = (
                 pull["draft"]
-                and pull["user"]["login"] == BOT
+                and is_bot(pull["user"])
                 and (pull["head"]["repo"] or {}).get("full_name") == repository
                 and bot_committed(
                     sweep_items(repository, f"pulls/{pull['number']}/commits?per_page=100")
@@ -208,7 +210,7 @@ def delete_orphan_branches(repository: str, live: set[str], open_heads: set[str]
             if history:
                 latest = max(history, key=lambda pull: pull["created_at"])
                 closer = sweep_read(repository, f"issues/{latest['number']}").get("closed_by")
-                if latest["user"]["login"] != BOT or (closer or {}).get("login") != BOT:
+                if not is_bot(latest["user"]) or not is_bot(closer):
                     continue
             elif not bot_committed([sweep_read(repository, f"commits/{ref['object']['sha']}")]):
                 continue

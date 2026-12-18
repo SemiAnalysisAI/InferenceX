@@ -152,9 +152,9 @@ Agreed by the vLLM and SGLang communities for week-1 official AgentX results. "N
 | MoE activations | A4W4 allowed |
 | MoE dispatch | MX/NV-style quantization allowed |
 | MoE combine | Must match native (BF16) |
-| AllReduce / AG / RS | Must match native (BF16) |
+| Chip to Chip Communication reductions (All Reduce, Reduce Scatter, MoE EP Combine, etc.) | Must match native (BF16) |
 | KDA cache | FP32 |
-| Conv cache | Native (BF16) |
+| Conv cache | Native (BF16) or FP32 |
 | Indexer cache | FP4 allowed |
 | KV cache | FP8 allowed. FP4 only if the native checkpoint ships an FP4 KV cache |
 

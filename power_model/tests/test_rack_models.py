@@ -20,6 +20,7 @@ from power_model.models.advanced.components.rack_power_supply import (
     PowerShelf,
     RackPowerSupply,
     RackPSU,
+    vr200_rack_power_supply,
 )
 from power_model.models.advanced.systems import GB200NVL72RackScaleSystem
 from power_model.models.advanced.systems.rack_scale.compute_tray import GB200ComputeTray
@@ -433,6 +434,55 @@ def test_measured_cpu_only_replaces_grace_cpu_but_keeps_modeled_memory(system):
     other = named(measured_rack, "Other module power")
     assert other == named(modeled_rack, "Other module power")
     assert sum(node.power_w for node in other) == pytest.approx(36 * 39.3)
+
+
+def test_vr200_measured_vera_socket_replaces_the_modeled_socket_at_the_gpu_power_limit():
+    model = create_power_model(system="vr200")
+    # 2,300 W is the measured Rubin power limit; tray converter and shelves must carry it.
+    modeled = model.estimate_breakdown(2300)
+    measured = model.estimate_breakdown(2300, cpu_and_dram_measured_power_per_socket=190)
+    modeled_rack = modeled.components[0].children[0]
+    measured_rack = measured.components[0].children[0]
+    assert [(node.quantity, node.power_w) for node in named(modeled_rack, "Vera socket")] == [
+        (36, 36 * 194)
+    ]
+    idle = create_power_model(system="vr200", workload_state="idle").estimate_breakdown(2300)
+    idle_rack = idle.components[0].children[0]
+    assert [node.power_w for node in named(idle_rack, "Vera socket")] == [36 * 184]
+    assert [(node.quantity, node.power_w) for node in named(modeled_rack, "BlueField4DPU")] == [
+        (18, 18 * 150)
+    ]
+    # Four Orchid modules per tray, each with two ConnectX-9 and one E1.S; the boot drive is not.
+    (orchid,) = named(modeled_rack, "OrchidModule")
+    assert orchid.quantity == 72
+    assert [(node.name, node.quantity) for node in orchid.children] == [
+        ("ConnectX9NICCard", 144),
+        ("SystemSide800GTransceiver", 144),
+        ("NVMeDrive", 72),
+    ]
+    assert [node.quantity for node in named(modeled_rack, "NVMeDrive")] == [72, 18]
+    socket = named(measured_rack, "Vera socket (measured)")
+    assert [(node.quantity, node.provenance.kind) for node in socket] == [(36, "measured")]
+    assert socket[0].power_w == pytest.approx(36 * 190)
+    assert named(measured_rack, "Vera socket") == []
+
+    def tray_load(result):
+        tray = result.components[0].children[0].children[0]
+        return tray.quantity * dict(tray.details)["dc_component_power_w"]
+
+    assert tray_load(measured) - tray_load(modeled) == pytest.approx(36 * (190 - 194))
+    with pytest.raises(ValueError, match="CPU-only"):
+        model.estimate_breakdown(430, cpu_measured_power_per_socket=90)
+
+
+def test_vr200_shelves_carry_the_rack_tdp_with_one_shelf_failed():
+    # NVIDIA lists a 227 kW rack TDP; two surviving shelves (N+N) would carry only 219.6 kW.
+    supply = vr200_rack_power_supply()
+    assert supply.redundant_capacity_w == pytest.approx(3 * 6 * 18_300)
+    shelves = supply.estimate_overhead(227_000)
+    assert dict(shelves.details)["feed_loss_ac_w"] > 227_000
+    with pytest.raises(ValueError, match="redundant power-shelf capacity"):
+        supply.model_copy(update={"surviving_shelves": 2}).estimate_overhead(227_000)
 
 
 @pytest.mark.parametrize("socket_w", [None, 98.066])

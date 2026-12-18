@@ -51,12 +51,23 @@ def bind_memory(
     gpus_per_node: int,
     workers: Mapping[str, WorkerResources],
 ) -> dict[str, Any]:
-    """Apply InferenceX's worker budgets to the Slurm steps the SRT adapter launches."""
+    """Apply InferenceX's worker budgets to the Slurm steps the SRT adapter launches.
+
+    A role marked shared_host_memory owns every GPU on its nodes; the job's per-node
+    memory is bound to available_mib and the role's steps inherit that node budget
+    instead of a GPU-proportional step cap.
+    """
     from marshmallow import ValidationError
     from srtctl.core.config import expand_engine_config_defaults, resolve_config_with_defaults
     from srtctl.core.schema import SrtConfig
 
     bind_worker_resources(recipe, workers)
+    shared_host_memory: dict[str, bool] = {}
+    for role in workers:
+        requested = recipe["roles"][role].pop("shared_host_memory", None)
+        if requested is not None and not isinstance(requested, bool):
+            raise ValueError(f"roles.{role}.shared_host_memory must be true or false")
+        shared_host_memory[role] = requested is True
     capacity = recipe.setdefault("resources", {}).setdefault("gpus_per_node", gpus_per_node)
     if (
         isinstance(capacity, bool)
@@ -101,24 +112,51 @@ def bind_memory(
     )
     limits: dict[str, set[int]] = defaultdict(set)
     capacities: dict[str, int] = defaultdict(int)
-    occupied: dict[str, set[int]] = defaultdict(set)
+    owners: dict[str, dict[int, str]] = defaultdict(dict)
     for role, node, gpus in steps:
-        if occupied[node] & gpus:
-            raise ValueError("Worker steps must not overlap their GPU allocations")
-        occupied[node].update(gpus)
+        for gpu in gpus:
+            if gpu in owners[node]:
+                raise ValueError("Worker steps must not overlap their GPU allocations")
+            owners[node][gpu] = role
         limit = gpu_share_mib(available_mib, len(gpus), gpus_per_node)
         limits[role].add(limit)
         capacities[role] += limit
 
     for role in workers:
-        if len(limits[role]) != 1:
+        if not shared_host_memory[role]:
+            continue
+        for node, gpu_owners in owners.items():
+            if role not in gpu_owners.values():
+                continue
+            if set(gpu_owners) != set(range(gpus_per_node)) or any(
+                owner != role for owner in gpu_owners.values()
+            ):
+                raise ValueError(
+                    f"roles.{role}.shared_host_memory requires owning every GPU on {node}"
+                )
+
+    for role in workers:
+        if not limits[role]:
+            raise ValueError(f"roles.{role} has no worker steps to bind memory to")
+        if not shared_host_memory[role] and len(limits[role]) != 1:
             raise ValueError(
                 f"roles.{role} needs one uniform Slurm memory limit for its worker steps"
             )
         options = recipe["roles"][role].setdefault("srun_options", {})
         for key in _MEMORY_OPTIONS:
             options.pop(key, None)
-        options["mem"] = f"{next(iter(limits[role]))}M"
+        if not shared_host_memory[role]:
+            options["mem"] = f"{next(iter(limits[role]))}M"
+    if any(shared_host_memory.values()):
+        sbatch = recipe.get("sbatch_directives")
+        if sbatch is None:
+            sbatch = {}
+            recipe["sbatch_directives"] = sbatch
+        if not isinstance(sbatch, dict):
+            raise ValueError("sbatch_directives must be a mapping")
+        for key in _MEMORY_OPTIONS:
+            sbatch.pop(key, None)
+        sbatch["mem"] = f"{available_mib}M"
     environment = recipe.setdefault("benchmark", {}).setdefault("env", {})
     environment["INFERENCEX_WORKER_MEMORY_MIB"] = str(sum(capacities.values()))
     if "decode" in capacities:

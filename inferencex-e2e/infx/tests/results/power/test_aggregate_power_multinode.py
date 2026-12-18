@@ -71,6 +71,7 @@ class Package:
         declared_gpus=None,
         service_gpus=None,
         server_gpu_uuids=None,
+        hardware="cluster:gb300-nv",
     ):
         return apm.run(
             self.power_dir,
@@ -87,6 +88,7 @@ class Package:
             declared_gpus=declared_gpus,
             service_gpus=service_gpus,
             server_gpu_uuids=server_gpu_uuids,
+            hardware=hardware,
         )
 
     def agg(self):
@@ -1049,6 +1051,31 @@ class TestCpuSidePower:
             "sample_row_count": len(rows),
             "reason_codes": [],
         }
+
+    @pytest.mark.parametrize(
+        "hardware, kind, valid",
+        [
+            # Real label shapes: RUNNER_TYPE (fixed-seq), agentic "hw", srt cluster id (video).
+            ("gb200", "grace_socket", 1),
+            ("cluster:gb300-nv", "grace_socket", 1),
+            ("gb200-nv-new", "grace_socket", 1),
+            ("cluster:vr200-nv", "vera_socket", 1),
+            ("h100", None, 0),
+            (None, None, 0),
+        ],
+    )
+    def test_acpi_socket_kind_follows_the_hardware(self, tmp_path, hardware, kind, valid):
+        from infx.results.power.audit import audit_summary
+
+        pkg = build_package(tmp_path)
+        add_cpu_package(pkg, _cpu_rows())
+        assert pkg.run(hardware=hardware) == 0
+        assert pkg.agg()["cpu_power_valid"] == valid
+        cpu = pkg.sidecar()["cpu"]
+        assert cpu["sensor_kind"] == kind
+        assert cpu["reason_codes"] == ([] if valid else ["cpu_socket_kind_unknown"])
+        summary = audit_summary(pkg.sidecar(), "power_validation.json")["power_audit"]["cpu"]
+        assert summary.get("sensor_kind") == kind
 
     def test_rapl_package_emits_cpu_keys_without_rails(self, tmp_path):
         from infx.results.power.audit import audit_summary

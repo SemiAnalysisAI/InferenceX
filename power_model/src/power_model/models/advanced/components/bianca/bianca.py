@@ -1,24 +1,18 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """One Grace CPU, one 512 GB memory pool, and exactly two GPUs."""
 
-from typing import ClassVar
-
-from pydantic import Field
-
 from power_model.base import (
     DEFAULT_OPERATING_STATE,
-    FrozenModel,
     OperatingState,
-    PositiveCount,
     PowerComponentBreakdown,
     Provenance,
     validate_watts,
 )
+from power_model.models.advanced.components.compute_board import ComputeBoard
 from power_model.models.advanced.components.grace_cpu import GraceCPU, GraceWorkloadProfile
 from power_model.models.advanced.components.lpddr5x import LPDDR5XMemory
 from power_model.models.advanced.profiles import (
     BIANCA_OTHER_MODULE_POWER,
-    GPU_INPUT,
     GRACE_CPU_SOCKET_INPUT,
     GRACE_SOCKET_INPUT,
 )
@@ -27,14 +21,7 @@ from power_model.models.advanced.profiles import (
 OTHER_MODULE_POWER_W = 39.3
 
 
-class BiancaBoard(FrozenModel):
-    gpu_count: PositiveCount = Field(default=2, ge=2, le=2)
-    gpu_tdp_w: float = Field(
-        gt=0,
-        allow_inf_nan=False,
-        description="Maximum design power of one GPU module; separate from actual input watts",
-    )
-    gpu_family: ClassVar[str]
+class BiancaBoard(ComputeBoard):
     workload_profile: GraceWorkloadProfile = GraceWorkloadProfile()
     provenance: Provenance = Provenance(
         profile_id="bianca-board",
@@ -96,18 +83,7 @@ class BiancaBoard(FrozenModel):
         return PowerComponentBreakdown.group(
             type(self).__name__,
             (
-                PowerComponentBreakdown(
-                    name="GPUs",
-                    quantity=2,
-                    power_w=2 * per_gpu,
-                    provenance=GPU_INPUT,
-                    details=(
-                        ("gpu_family", self.gpu_family),
-                        ("gpu_tdp_w", self.gpu_tdp_w),
-                        ("gpu_level_power_per_gpu", per_gpu),
-                        ("input_boundary", "GPU module, after tray DC/DC"),
-                    ),
-                ),
+                self.gpu_breakdown(per_gpu),
                 *grace,
                 PowerComponentBreakdown(
                     name="Other module power",
