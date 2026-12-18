@@ -70,7 +70,7 @@ class Package:
         expected_cpu=False,
         declared_gpus=None,
         service_gpus=None,
-        hardware="gb300",
+        hardware="cluster:gb300-nv",
     ):
         return apm.run(
             self.power_dir,
@@ -1044,7 +1044,15 @@ class TestCpuSidePower:
 
     @pytest.mark.parametrize(
         "hardware, kind, valid",
-        [("cluster:vr200-nv", "vera_socket", 1), ("h100", None, 0), (None, None, 0)],
+        [
+            # Real label shapes: RUNNER_TYPE (fixed-seq), agentic "hw", srt cluster id (video).
+            ("gb200", "grace_socket", 1),
+            ("cluster:gb300-nv", "grace_socket", 1),
+            ("gb200-nv-new", "grace_socket", 1),
+            ("cluster:vr200-nv", "vera_socket", 1),
+            ("h100", None, 0),
+            (None, None, 0),
+        ],
     )
     def test_acpi_socket_kind_follows_the_hardware(self, tmp_path, hardware, kind, valid):
         from infx.results.power.audit import audit_summary
