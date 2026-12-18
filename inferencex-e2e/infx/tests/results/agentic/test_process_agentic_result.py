@@ -21,7 +21,6 @@ from infx.results.agentic.artifacts import (
     load_records_with_accounting,
 )
 from infx.results.agentic.request_metrics import (
-    compute_workload_stats,
     request_signals,
     replayed_trace_ids,
 )
@@ -69,17 +68,14 @@ REQUEST_ACCOUNTING_KEYS = {
     "error_categories",
 }
 
-REQUEST_METRICS_KEYS = {"tokens", "cache"}
-REQUEST_TOKEN_KEYS = {"input", "output_actual", "output_expected"}
-REQUEST_CACHE_KEYS = {"theoretical_cache_hit_rate"}
-
 
 def _assert_stable_request_metrics_schema(agg: dict) -> None:
     request_metrics = agg["request_metrics"]
     assert set(agg["request_accounting"]) == REQUEST_ACCOUNTING_KEYS
-    assert set(request_metrics) == REQUEST_METRICS_KEYS
-    assert set(request_metrics["tokens"]) == REQUEST_TOKEN_KEYS
-    assert set(request_metrics["cache"]) == REQUEST_CACHE_KEYS
+    assert set(request_metrics) == {"tokens"}
+    assert set(request_metrics["tokens"]) == {"input", "output_actual"}
+    for block in request_metrics["tokens"].values():
+        assert set(block) <= {"total"}
 
 
 def _make_record(
@@ -280,6 +276,12 @@ def test_processor_emits_nested_request_metrics_without_server_rollups(tmp_path:
     assert agg["request_metrics"]["tokens"]["output_actual"]["total"] == 275
     assert agg["request_signals"] == {
         "version": 1,
+        "tokens": {
+            "input": [100, 180, 120, 200, 240],
+            "output_actual": [50, 60, 40, 70, 55],
+            "output_expected": [],
+        },
+        "theoretical_prefix_cache_hit": None,
         "ttft_ms": [30, 35, 32, 40, 33],
         "itl_ms": [18, 18.5, 17.5, 19, 18.2],
         "full_response_itl_ms": [],
@@ -446,6 +448,7 @@ def test_e2e_normalized_interactivity_pairs_metrics_within_each_record():
     signals = request_signals([missing_osl, missing_e2el])
     assert signals["e2el_ms"] == [1000]
     assert signals["osl"] == [0]
+    assert signals["tokens"]["output_actual"] == [50]
 
 
 def test_e2e_normalized_interactivity_skips_nonpositive_and_nonfinite_values():
@@ -1001,7 +1004,7 @@ def test_processor_uses_aiperf_theoretical_cache_metric(tmp_path: Path):
                 "request_count": 5,
                 "theoretical_prefix_cache_hit": {
                     "unit": "%",
-                    "avg": 25.0,
+                    "avg": 90.0,
                     "count": 4,
                     "sum": 1,
                 },
@@ -1063,10 +1066,8 @@ def test_processor_uses_aiperf_theoretical_cache_metric(tmp_path: Path):
     )
     assert proc.returncode == 0, proc.stderr
     agg = json.loads((tmp_path / "out" / "agg_test.json").read_text())
-    assert agg["request_metrics"]["cache"]["theoretical_cache_hit_rate"] == pytest.approx(0.25)
-    assert agg["request_metrics"]["tokens"]["output_expected"]["mean"] == pytest.approx(
-        55.0
-    )
+    assert agg["request_signals"]["theoretical_prefix_cache_hit"] == {"sum": 1, "count": 4}
+    assert agg["request_signals"]["tokens"]["output_expected"] == [50, 60, 40, 70, 55]
 
 
 @pytest.mark.parametrize("cache_state", ["matching", "missing", "ambiguous", "no_identity"])
@@ -1097,14 +1098,11 @@ def test_processor_expected_output_uses_declared_dataset(tmp_path: Path, cache_s
 
     agg = _run_processor(result_dir, tmp_path / "out", {"HF_HUB_CACHE": str(hf_cache)})
 
-    expected = agg["request_metrics"]["tokens"]["output_expected"]
-    if cache_state == "matching":
-        assert expected["mean"] == 100
-    else:
-        assert expected == {}
-    assert agg["request_metrics"]["tokens"]["output_actual"]["mean"] == 55
+    expected = agg["request_signals"]["tokens"]["output_expected"]
+    assert expected == ([100] * 5 if cache_state == "matching" else [])
+    assert agg["request_signals"]["tokens"]["output_actual"] == [50, 60, 40, 70, 55]
     assert agg["num_requests_successful"] == 5
-    assert agg["request_metrics"]["cache"]["theoretical_cache_hit_rate"] == 0.25
+    assert agg["request_signals"]["theoretical_prefix_cache_hit"] == {"avg": 25, "unit": "%"}
 
 
 def test_processor_supports_per_run_subdir_layout(tmp_path: Path):
@@ -1169,10 +1167,11 @@ def test_builder_uses_explicit_inputs_without_environment_or_file_access(monkeyp
         )
         second = build_result(records, aggregate, {**env, "TP": "2", "GPU_COUNT": "2"})
 
-    assert result["request_signals"] == second["request_signals"]
+    signals = deepcopy(result["request_signals"])
+    assert signals["tokens"]["output_expected"] == [11, 29]
+    signals["tokens"]["output_expected"] = []
+    assert signals == second["request_signals"]
     assert (result["num_gpus"], second["num_gpus"]) == (4, 2)
-    assert result["request_metrics"]["tokens"]["output_expected"]["mean"] == 20
-    assert second["request_metrics"]["tokens"]["output_expected"] == {}
     assert result["num_requests_total"] == 4
     assert result["num_requests_successful"] == 2
     assert result["dataset"] == {"hf_dataset_name": "example/traces"}
@@ -1221,7 +1220,7 @@ def test_a_broken_trace_the_run_did_not_replay_does_not_fail_the_point(tmp_path)
 
     result = _run_processor(result_dir, tmp_path / "out", {"HF_HUB_CACHE": str(tmp_path / "hf")})
 
-    assert result["request_metrics"]["tokens"]["output_expected"]["mean"] == 23
+    assert result["request_signals"]["tokens"]["output_expected"] == [23] * 3
 
 
 def test_replayed_traces_are_the_ones_behind_each_conversation():
@@ -1289,9 +1288,7 @@ def test_processor_trace_cache_precedence_and_last_duplicate(tmp_path, cache_env
     if cache_env == "HF_HUB_CACHE":
         env["HUGGINGFACE_HUB_CACHE"] = str(tmp_path / "wrong-hub")
     result = _run_processor(result_dir, tmp_path / "out", env)
-    expected = result["request_metrics"]["tokens"]["output_expected"]
-    assert expected["mean"] == 23
-    assert expected["std"] == 0
+    assert result["request_signals"]["tokens"]["output_expected"] == [23] * 3
 
 
 @given(st.lists(st.integers(0, 10**12), min_size=1, max_size=30))
@@ -1319,6 +1316,5 @@ def test_expected_output_tokens_ignore_out_of_range_trace_turns(invalid_turn):
                for index in (0, 1, invalid_turn)]
     traces = [{"id": "root", "requests": [{"type": "n", "out": 11},
                                            {"type": "s", "out": 29}]}]
-    _, metrics = compute_workload_stats(records, traces=traces)
-    assert metrics["output_expected"]["mean"] == 20
-    assert metrics["output_expected"]["std"] == 9
+    signals = request_signals(records, traces=traces)
+    assert signals["tokens"]["output_expected"] == [11, 29]

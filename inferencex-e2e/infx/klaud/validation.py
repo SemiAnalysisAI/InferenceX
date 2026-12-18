@@ -359,8 +359,8 @@ def eval_identities(matrix: dict) -> list[tuple[tuple, dict, Any]]:
 
 def check_coverage(
     directory: Path, manifest: dict, run: dict, family: str, canonical: dict
-) -> None:
-    """Raise VerificationError unless the artifacts in ``directory`` cover the sweep.
+) -> list[dict]:
+    """Return the verified eval rows or raise VerificationError for incomplete coverage.
 
     ``manifest`` must match ``run``, and its matrix must match ``canonical`` for ``family``.
     """
@@ -381,9 +381,9 @@ def check_coverage(
     errors = artifacts.duplicate_identity_errors("benchmark", actual)
     errors += artifacts.validate_identity_set("benchmark", expected, set(actual))
     eval_artifacts.dedupe_reran_evals(directory)
-    eval_rows, eval_errors = eval_artifacts.inspect_eval_artifacts(directory)
+    eval_rows, eval_errors = eval_artifacts.inspect_eval_rows(directory)
     errors += eval_errors
-    found_evals = {row[:-1] for row in eval_rows}
+    found_evals = {eval_artifacts.eval_key(row) for row in eval_rows}
     errors += artifacts.validate_identity_set("eval", expected_evals(matrix), found_evals)
     if errors:
         raise VerificationError(
@@ -392,6 +392,7 @@ def check_coverage(
             + "; "
             + coverage_summary("eval", eval_labels(canonical), found_evals)
         )
+    return eval_rows
 
 
 def point_labels(matrix: dict) -> dict[tuple, str]:
@@ -447,7 +448,8 @@ def select_artifacts(inventory: list[dict], run: dict, attempt: dict) -> list[di
             name == "klaud-sweep-manifest"
             or (name == LEGACY_AGGREGATE and not per_job)
             or name.startswith("bmk_")
-            or (name.startswith("eval_") and not name.startswith("eval_server_logs_"))
+            or name == eval_artifacts.LEGACY_EVAL_AGGREGATE
+            or eval_artifacts.is_eval_artifact(name)
         )
         if not wanted:
             continue
@@ -472,7 +474,7 @@ def select_artifacts(inventory: list[dict], run: dict, attempt: dict) -> list[di
         if utc(artifact["created_at"]) < utc(attempt["run_started_at"]):
             if name == "klaud-sweep-manifest":
                 raise VerificationError("Manifest belongs to an earlier run attempt")
-            if name in (LEGACY_AGGREGATE, "eval_results_all"):
+            if name in (LEGACY_AGGREGATE, eval_artifacts.LEGACY_EVAL_AGGREGATE):
                 prefix = "bmk_" if name == LEGACY_AGGREGATE else "eval_"
                 if any(
                     a["name"].startswith(prefix)
@@ -502,9 +504,6 @@ def verify_sweep(repository: str, run: dict, family: str) -> tuple[dict, list[di
         for artifact in inventory:
             github.download_json(repository, artifact, directory / artifact["name"])
         manifest = json.loads((directory / "klaud-sweep-manifest/sweep_manifest.json").read_text())
-        check_coverage(directory, manifest, run, family, canonical)
+        evals = check_coverage(directory, manifest, run, family, canonical)
         rows = result_rows(directory)
-        evals = [
-            row for _, row in artifacts.json_rows((directory / "eval_results_all").glob("*.json"))
-        ]
         return canonical, rows, evals

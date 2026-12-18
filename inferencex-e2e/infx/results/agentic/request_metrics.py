@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 import math
-import statistics
 from collections.abc import Iterable
 from typing import Any
 
-from .common import percentile, to_float, to_int
+from .common import to_float, to_int
 
 
 def _metric_value(record: dict[str, Any], key: str) -> Any:
@@ -28,33 +27,14 @@ def extract_per_record_ints(records: list[dict[str, Any]], key: str) -> list[int
     return out
 
 
-def _distribution(prefix: str, values: list[int]) -> dict[str, float]:
-    """Return total, mean, p50, p75, p90, p95 and std of integer ``values`` keyed with ``prefix``, or {} when empty."""
-    if not values:
-        return {}
-    return {
-        f"total_{prefix}": sum(values),
-        f"mean_{prefix}": statistics.mean(values),
-        f"p50_{prefix}": percentile([float(v) for v in values], 50),
-        f"p75_{prefix}": percentile([float(v) for v in values], 75),
-        f"p90_{prefix}": percentile([float(v) for v in values], 90),
-        f"p95_{prefix}": percentile([float(v) for v in values], 95),
-        f"std_{prefix}": statistics.pstdev(values) if len(values) > 1 else 0.0,
-    }
-
-
-def _nest_stats(prefix: str, flat: dict[str, Any]) -> dict[str, Any]:
-    """Return the entries of ``flat`` ending in ``_<prefix>`` with that suffix stripped."""
-    suffix = f"_{prefix}"
-    return {key[: -len(suffix)]: value for key, value in flat.items() if key.endswith(suffix)}
-
-
 def _positive(record: dict[str, Any], key: str) -> float | None:
     value = to_float(_metric_value(record, key))
     return value if value is not None and math.isfinite(value) and value > 0 else None
 
 
-def request_signals(records: list[dict[str, Any]]) -> dict[str, Any]:
+def request_signals(
+    records: list[dict[str, Any]], traces: Iterable[dict[str, Any]] = ()
+) -> dict[str, Any]:
     """Export numeric request signals without traces or per-token arrays.
 
     Only E2EL and OSL need positional pairing. Other columns are independent;
@@ -67,6 +47,12 @@ def request_signals(records: list[dict[str, Any]]) -> dict[str, Any]:
         "full_response_itl_ms": [],
         "e2el_ms": [],
         "osl": [],
+        # Unlike paired OSL, these include requests with missing latency.
+        "tokens": {
+            "input": extract_per_record_ints(records, "input_sequence_length"),
+            "output_actual": extract_per_record_ints(records, "output_sequence_length"),
+            "output_expected": _expected_output_lengths(records, traces),
+        },
     }
     first_start: int | None = None
     ends: list[int] = []
@@ -94,64 +80,19 @@ def request_signals(records: list[dict[str, Any]]) -> dict[str, Any]:
     return signals
 
 
-def compute_workload_stats(
-    records: list[dict[str, Any]], traces: Iterable[dict[str, Any]]
-) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Return flat and nested input, actual output and trace-expected output token distributions."""
-    input_tokens = extract_per_record_ints(records, "input_sequence_length")
-    output_tokens = extract_per_record_ints(records, "output_sequence_length")
-
-    flat: dict[str, Any] = {}
-    flat.update(_distribution("input_tokens", input_tokens))
-    flat.update(_distribution("output_tokens_actual", output_tokens))
-
-    expected = _expected_output_lengths(records, traces)
-    if expected:
-        flat.update(_distribution("output_tokens_expected", expected))
-
-    nested = {
-        "input": _nest_stats("input_tokens", flat),
-        "output_actual": _nest_stats("output_tokens_actual", flat),
-        "output_expected": _nest_stats("output_tokens_expected", flat),
-    }
-    return flat, nested
-
-
-def _aiperf_percent_metric_as_rate(
-    aggregate: dict[str, Any],
-    metric_name: str,
-) -> float | None:
-    """Return aiperf ``metric_name`` from ``aggregate`` as a 0..1 rate, or None when absent."""
-    metric = aggregate.get(metric_name)
+def cache_signal(metric: Any) -> dict[str, Any] | None:
+    """Keep just the AIPerf prefix-hit counters or its reported average and scale."""
     if not isinstance(metric, dict):
         return None
-
-    hit_blocks = to_float(metric.get("sum"))
-    total_blocks = to_float(metric.get("count"))
-    if hit_blocks is not None and total_blocks is not None and total_blocks > 0:
-        return hit_blocks / total_blocks
-
+    hits, count = to_float(metric.get("sum")), to_float(metric.get("count"))
+    if hits is not None and count is not None and count > 0:
+        if not (math.isfinite(hits) and math.isfinite(count)):
+            return None
+        return {"sum": hits, "count": count}
     avg = to_float(metric.get("avg"))
-    if avg is None:
+    if avg is None or not math.isfinite(avg):
         return None
-    unit = str(metric.get("unit", "")).strip()
-    return avg / 100.0 if unit == "%" else avg
-
-
-def compute_cache_stats(
-    aggregate: dict[str, Any],
-) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Return flat and nested theoretical prefix cache hit rate from the aiperf ``aggregate``."""
-    flat: dict[str, Any] = {
-        "theoretical_cache_hit_rate": _aiperf_percent_metric_as_rate(
-            aggregate,
-            "theoretical_prefix_cache_hit",
-        ),
-    }
-
-    return flat, {
-        "theoretical_cache_hit_rate": flat["theoretical_cache_hit_rate"],
-    }
+    return {"avg": avg, "unit": "%" if str(metric.get("unit")).strip() == "%" else ""}
 
 
 def _trace_output_lengths(traces: Iterable[dict[str, Any]]) -> dict[str, list[int]]:

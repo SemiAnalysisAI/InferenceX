@@ -155,7 +155,12 @@ The other paths keep phases 1 and 3 and change the middle of phase 2:
 
 ## Per-job benchmark artifacts
 
-Sweeps upload one `bmk_*` artifact per job. They no longer create
+Each job uploads its own `bmk_*` or `eval_*` artifact for live previews.
+The `bundle-points` job copies these files into `benchmark-points-v1` for
+bulk download. Each directory retains the job artifact name, so two jobs
+can use the same filenames. The bundle carries the raw measurements and
+evaluation samples, not a second set of calculated scores. Retry packaging
+if the bundle is missing or older than a point. Sweeps no longer create
 `results_bmk/agg_bmk.json` or query the production database for a comparison.
 Use the app to compare runs. A fixed-sequence `agg_<point>.json` is still a
 single point, not a cross-job aggregate. With `fixed_throughput_version: 1`,
@@ -163,10 +168,18 @@ it records total and output token rates, physical GPU allocation and raw
 `fixed_latency_ms` values. Ingestion derives per-GPU rates and interactivity.
 
 AgentX `request_signals.version: 1` holds numeric latency columns, paired
-output lengths, completion offsets and duration. The app builds latency,
-interactivity, QPS and throughput summaries. Job events omit derived values
+output lengths, completion offsets and duration. Its `tokens` columns contain
+input, actual output and trace-expected output lengths, including requests
+without usable latency. The app computes their distributions and derives the
+prefix hit rate from `theoretical_prefix_cache_hit` counters or a reported
+average and its unit. It also builds latency, interactivity, QPS and throughput
+summaries. Job events omit derived values
 that were not measured by the client. Request checks, power validation and
 artifact redaction still run before publication.
+
+The `run-stats` upload keeps the original `run_stats.json` name. Version 2
+records job conclusions by hardware for all attempts. The app excludes skipped
+jobs and counts successes. An empty hardware bucket stays empty.
 
 ## AgentX artifacts
 

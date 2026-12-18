@@ -85,7 +85,7 @@ def run_stats_environment(tmp_path, monkeypatch):
     return output.with_suffix(".json")
 
 
-def test_success_rates_include_all_pages_and_retries(
+def test_raw_conclusions_include_all_pages_and_retries(
     run_stats_environment, monkeypatch, capsys
 ):
     jobs = [
@@ -112,14 +112,14 @@ def test_success_rates_include_all_pages_and_retries(
     success_rate.main()
 
     assert json.loads(run_stats_environment.read_text()) == {
-        "sample-a": {"n_success": 1, "total": 2},
-        "sample-b": {"n_success": 1, "total": 3},
-        "unused": {"n_success": 0, "total": 0},
+        "version": 2,
+        "hardware": {
+            "sample-a": ["failure", "success", "skipped"],
+            "sample-b": ["cancelled", None, "success"],
+            "unused": [],
+        },
     }
-    table = capsys.readouterr().out
-    rows = [line.split() for line in table.splitlines() if line.startswith("sample-")]
-    assert rows == [["sample-a", "1", "2", "50.00", "%"], ["sample-b", "1", "3", "33.33", "%"]]
-    assert "unused" not in table
+    assert capsys.readouterr().out == ""
 
 
 @pytest.mark.parametrize("response,error,match", [
@@ -159,7 +159,7 @@ def test_later_page_failure_preserves_previous_artifact(run_stats_environment, m
     assert run_stats_environment.read_text() == '{"previous": true}\n'
 
 
-def test_empty_job_list_still_writes_zero_counts(run_stats_environment, monkeypatch):
+def test_empty_job_list_preserves_all_clusters(run_stats_environment, monkeypatch):
     monkeypatch.setattr(
         success_rate.github.subprocess, "run",
         lambda args, **kwargs: subprocess.CompletedProcess(
@@ -167,9 +167,8 @@ def test_empty_job_list_still_writes_zero_counts(run_stats_environment, monkeypa
     )
     success_rate.main()
     assert json.loads(run_stats_environment.read_text()) == {
-        "sample-a": {"n_success": 0, "total": 0},
-        "sample-b": {"n_success": 0, "total": 0},
-        "unused": {"n_success": 0, "total": 0},
+        "version": 2,
+        "hardware": {"sample-a": [], "sample-b": [], "unused": []},
     }
 
 

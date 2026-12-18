@@ -927,39 +927,6 @@ jobs:
         secrets: *sweep-multi-node-agentic-evals-secrets
         with: *sweep-multi-node-agentic-evals-with
 
-    collect-evals:
-        name: collect-evals
-        needs:
-            [
-                sweep-evals,
-                sweep-agentic-evals,
-                sweep-multi-node-evals,
-                sweep-multi-node-agentic-evals,
-                sweep-evals-last,
-                sweep-agentic-evals-last,
-                sweep-multi-node-evals-last,
-                sweep-multi-node-agentic-evals-last,
-                setup,
-            ]
-        if: >-
-            ${{
-              always() &&
-              needs.setup.result != 'skipped' &&
-              (
-                needs.sweep-evals.result != 'skipped' ||
-                needs.sweep-agentic-evals.result != 'skipped' ||
-                needs.sweep-multi-node-evals.result != 'skipped' ||
-                needs.sweep-multi-node-agentic-evals.result != 'skipped' ||
-                needs.sweep-evals-last.result != 'skipped' ||
-                needs.sweep-agentic-evals-last.result != 'skipped' ||
-                needs.sweep-multi-node-evals-last.result != 'skipped' ||
-                needs.sweep-multi-node-agentic-evals-last.result != 'skipped'
-              )
-            }}
-        uses: $/.github/workflows/collect-evals.yml
-        with:
-            tooling-ref: ${{ needs.setup.outputs.tooling-ref }}
-
     collect-job-events:
         name: collect-job-events
         needs: &all-sweep-jobs
@@ -991,22 +958,17 @@ jobs:
         with:
             tooling-ref: ${{ needs.setup.outputs.tooling-ref }}
 
+    bundle-points:
+        name: bundle-points
+        needs: *all-sweep-jobs
+        if: ${{ !cancelled() && needs.setup.result == 'success' }}
+        permissions:
+            actions: read # List point artifacts across attempts.
+        uses: $/.github/workflows/bundle-points.yml
+
     upload-changelog-metadata:
         name: upload-changelog-metadata
-        needs:
-            [
-                setup,
-                canary-sweep,
-                canary-multi-node-sweep,
-                sweep-single-node-1k1k,
-                sweep-single-node-8k1k,
-                sweep-agentic,
-                sweep-multi-node-1k1k,
-                sweep-multi-node-8k1k,
-                sweep-multi-node-agentic,
-                collect-evals,
-                sweep-video,
-            ]
+        needs: *all-sweep-jobs
         if: ${{ always() && needs.setup.result == 'success' }}
         runs-on: ubuntu-latest
         steps:
@@ -1121,7 +1083,7 @@ jobs:
             - name: Set up Python project
               uses: $/.github/actions/setup-python-project
 
-            - name: Calculate success rate
+            - name: Record job outcomes
               run: >-
                   uv run --project "$INFERENCEX_PYTHON_PROJECT" --locked --extra workflows
                   python -m infx.workflows.calc_success_rate "$STATS_FILENAME"
@@ -1135,7 +1097,6 @@ jobs:
         name: comment-unofficial-run-visualizer
         needs:
             [
-                collect-evals,
                 calc-success-rate,
                 upload-changelog-metadata,
                 setup,

@@ -11,7 +11,7 @@ from infx.core.values import parse_component_metadata
 from infx.results.metadata import speculation_fields
 from infx.results.topology import Parallelism, validate_parallelism
 
-from .request_metrics import compute_cache_stats, compute_workload_stats, request_signals
+from .request_metrics import cache_signal, request_signals
 
 
 def _endpoint_roles(env: Mapping[str, str], *, has_router: bool) -> dict[str, str]:
@@ -258,9 +258,17 @@ def build_result(
         if isinstance(dataset, dict):
             agg["dataset"] = dataset
 
-    # Power accounting consumes token and prefix-cache measurements locally.
-    _, tokens = compute_workload_stats(records, traces)
-    _, cache = compute_cache_stats(aggregate)
-    agg["request_metrics"] = {"tokens": tokens, "cache": cache}
-    agg["request_signals"] = request_signals(records)
+    signals = request_signals(records, traces)
+    signals["theoretical_prefix_cache_hit"] = cache_signal(
+        aggregate.get("theoretical_prefix_cache_hit")
+    )
+    agg["request_signals"] = signals
+    # Klaud and power validation need counts before the app reads the job.
+    agg["request_metrics"] = {
+        "tokens": {
+            key: {"total": sum(values)} if values else {}
+            for key, values in signals["tokens"].items()
+            if key in ("input", "output_actual")
+        }
+    }
     return agg

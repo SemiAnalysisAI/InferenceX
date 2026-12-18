@@ -182,7 +182,8 @@ Never dump raw result JSON. Use the ingested run for per-GPU throughput, latency
 
 Artifacts:
 
+- `benchmark-points-v1`: download once for a completed run. It contains the individual benchmark and eval directories, including eval samples. Use the individual artifacts below for live and older runs.
 - `bmk_*`: one artifact per benchmark job, with one JSON file per point.
-- `eval_results_all`: `agg_eval_all.json`, which may not exist.
-- `run-stats`: `run_stats.json`, containing nodes run and success status.
+- `eval_*`: one artifact per eval job with `meta_env.json`, `results*.json` and diagnostic reports. Exclude `eval_server_logs_*` when reading scores.
+- `run-stats`: `run_stats.json` v2 contains job conclusions by hardware across all attempts. Ingest computes the success counts. Older runs contain the counts directly.
 - `power_audit_<result>`: canonical power validity verdict and reason codes.

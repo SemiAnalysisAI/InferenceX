@@ -403,11 +403,14 @@ def test_validate_reusable_run_rejects_non_success_run_by_default(conclusion) ->
         raise AssertionError(f"expected an unpinned {conclusion} run to be rejected")
 
 
-@pytest.mark.parametrize("labels,command", [
-    ([], "/reuse-sweep-run"), ([], "/use"), (["documentation"], "/use"),
-    (["full-sweep-enabled"], "/use"),
+@pytest.mark.parametrize("labels,command,artifact", [
+    ([], "/reuse-sweep-run", "results_bmk"), ([], "/use", "results_bmk"),
+    (["documentation"], "/use", "eval_results_all"),
+    (["full-sweep-enabled"], "/use", "eval_gptoss_c32_a2_runner"),
 ])
-def test_main_enables_pinned_reuse_without_sweep_label(monkeypatch, tmp_path, labels, command) -> None:
+def test_main_enables_pinned_reuse_without_sweep_label(
+    monkeypatch, tmp_path, labels, command, artifact,
+) -> None:
     comments = [
         {
             "created_at": "2026-05-13T00:00:00Z",
@@ -446,7 +449,7 @@ def test_main_enables_pinned_reuse_without_sweep_label(monkeypatch, tmp_path, la
         if path == "/pulls/1321/commits":
             return [{"sha": "abc123"}]
         if path == "/actions/runs/25763404168/artifacts":
-            return [{"name": "results_bmk"}]
+            return [{"name": artifact}]
         raise AssertionError(f"unexpected paginated GitHub API path: {path}")
 
     output_path = tmp_path / "outputs"
@@ -1138,10 +1141,12 @@ def test_a_run_id_pins_only_from_its_commands_own_line(command, run_id, gap, lin
     ({"bmk_agentic_dsr1_conc4_a2_runner"}, True),
     ({"results_bmk"}, True),
     ({"eval_results_all"}, True),
+    ({"eval_gptoss_c32_a2_runner"}, True),
+    ({"eval_", "eval_server_logs_gptoss_c32_a2_runner"}, False),
     ({"bmk_"}, False),
     ({"server_logs_bmk_x", "run-stats", "changelog-metadata"}, False),
 ])  # fmt: skip
-def test_per_job_benchmark_artifacts_are_reusable_without_an_aggregate(names, reusable):
+def test_per_job_results_are_reusable_without_an_aggregate(names, reusable):
     from infx.workflows.sweep_runs import has_reusable_result_artifacts
 
     assert has_reusable_result_artifacts(names) is reusable

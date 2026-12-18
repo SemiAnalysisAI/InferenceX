@@ -12,8 +12,9 @@ from infx.results.eval_artifacts import (
     dedupe_reran_evals,
     eval_key,
     inspect_eval_artifacts,
+    inspect_eval_rows,
 )
-from infx.results.evals import result_error, result_order
+from infx.results.evals import build_rows, result_error, result_order, select_latest_result
 
 
 @pytest.mark.parametrize("metrics,config,expected_score,expected_error", [
@@ -27,20 +28,16 @@ from infx.results.evals import result_error, result_order
      0.75, "has invalid score 'exact_match,strict-first' for task 'task': -0.1"),
 ])
 def test_reuse_preserves_stricter_and_distinct_metric_selection(
-    tmp_path: Path, metrics: dict, config: dict, expected_score: float | None,
+    metrics: dict, config: dict, expected_score: float | None,
     expected_error: str | None,
 ) -> None:
-    from infx.results.collect_eval_results import collect_eval_rows
-
-    (tmp_path / "meta_env.json").write_text("{}")
-    path = tmp_path / "results.json"
-    path.write_text(json.dumps({
+    data = {
         "lm_eval_version": "test", "results": {"task": metrics},
         "configs": {"task": config},
-    }))
+    }
 
-    assert result_error(json.loads(path.read_text())) == expected_error
-    [row] = collect_eval_rows(tmp_path)
+    assert result_error(data) == expected_error
+    [row] = build_rows(data, {}, source="results.json")
     assert row["score"] == expected_score
     assert row["infrastructure_success"] is (expected_score is not None)
 
@@ -72,8 +69,6 @@ def test_result_order_preserves_nanoseconds_and_legacy_fallback(
 
 
 def test_result_order_breaks_equal_recency_by_filename(tmp_path: Path) -> None:
-    from infx.results.collect_eval_results import detect_lm_eval_jsons
-
     early = tmp_path / "results_a_1970-01-01T00-00-01.1.json"
     late = tmp_path / "results_z_1970-01-01T00-00-01.100000000.json"
     for path in (late, early):
@@ -81,7 +76,7 @@ def test_result_order_breaks_equal_recency_by_filename(tmp_path: Path) -> None:
     os.utime(early, ns=(9_000_000_000, 9_000_000_000))
     os.utime(late, ns=(1_000_000_000, 1_000_000_000))
     assert result_order(early) < result_order(late)
-    assert detect_lm_eval_jsons(tmp_path) == [late]
+    assert select_latest_result([late, early]) == late
 
 
 def write_eval_aggregate(
@@ -424,21 +419,20 @@ def test_eval_inspection_keeps_valid_rows_and_reports_bad_metadata(
     assert errors == [f"raw eval artifact 'eval_invalid' {error}"]
 
 
-def test_collection_tolerates_decoder_failure_but_reuse_does_not(tmp_path: Path) -> None:
-    from infx.results.collect_eval_results import collect_eval_rows
-
+def test_reuse_does_not_ignore_decoder_failure(tmp_path: Path) -> None:
     write_raw_eval_artifact(tmp_path, 32)
     raw = tmp_path / "eval_result_conc32_h100-dgxc-slurm_00"
     (raw / "results_deep.json").write_text("[" * 10000 + "]" * 10000)
 
-    [row] = collect_eval_rows(tmp_path)
-    assert (row["task"], row["conc"], row["score"]) == ("gsm8k", 32, 0.9)
     with pytest.raises(RecursionError):
         inspect_eval_artifacts(tmp_path)
 
 
+@pytest.mark.parametrize("legacy", [False, True])
 @pytest.mark.parametrize("failed_rerun", [False, True])
-def test_klaud_coverage_validates_the_rerun_it_retains(tmp_path: Path, failed_rerun: bool) -> None:
+def test_klaud_coverage_validates_the_rerun_it_retains(
+    tmp_path: Path, failed_rerun: bool, legacy: bool,
+) -> None:
     from infx.klaud.github import VerificationError
     from infx.klaud.validation import check_coverage
 
@@ -467,13 +461,14 @@ def test_klaud_coverage_validates_the_rerun_it_retains(tmp_path: Path, failed_re
         artifact = tmp_path / f"eval_{name}"
         artifact.mkdir()
         (artifact / "meta_env.json").write_text(json.dumps(single_eval_meta(32, eval_suite="gsm8k")))
-        result = raw_eval_result(score=-1 if failed_rerun and name == "new" else 0.9)
+        result = raw_eval_result(score=0.9 if name == "old" else (-1 if failed_rerun else 0.4))
         filename = f"results_2026-01-{day}T00-00-00.json"
         (artifact / filename).write_text(json.dumps(result))
         aggregates.append({
             **single_eval_result(32, eval_suite="gsm8k"), "source": f"eval_{name}/{filename}",
         })
-    write_eval_aggregate(tmp_path, aggregates)
+    if legacy:
+        write_eval_aggregate(tmp_path, aggregates)
 
     args = (tmp_path, manifest, {"head_sha": "head", "id": 42, "run_attempt": 2},
             "configs/nvidia-master.yaml:fixture", matrix)
@@ -482,8 +477,12 @@ def test_klaud_coverage_validates_the_rerun_it_retains(tmp_path: Path, failed_re
             check_coverage(*args)
         assert (tmp_path / "eval_old").is_dir()
     else:
-        check_coverage(*args)
+        [row] = check_coverage(*args)
+        assert (row["task"], row["conc"], row["score"], row["n_eff"]) == ("gsm8k", 32, 0.4, 10)
         assert not (tmp_path / "eval_old").exists()
+    if not legacy:
+        assert not (tmp_path / "eval_results_all").exists()
+        return
     retained = json.loads((tmp_path / "eval_results_all/agg_eval_all.json").read_text())
     assert [row["source"] for row in retained] == (
         ["eval_old/results_2026-01-01T00-00-00.json", "eval_new/results_2026-01-02T00-00-00.json"]
@@ -850,15 +849,13 @@ def test_eval_validation_rejects_malformed_batch_metadata(
 
 
 def test_reuse_reports_unexpected_results_before_missing_concurrency(tmp_path: Path) -> None:
-    from infx.results.eval_artifacts import raw_eval_key_rows
-
     write_raw_batched_eval_artifact(tmp_path, [16, 4])
     artifact = tmp_path / "eval_gptoss_8k1k_batch"
     (artifact / "results_test_conc4.json").unlink()
     for name in ("results_test.json", "results_test_conc8.json"):
         (artifact / name).write_text(json.dumps(raw_eval_result()))
 
-    rows, errors = raw_eval_key_rows(tmp_path)
+    rows, errors = inspect_eval_rows(tmp_path)
 
     assert len(rows) == 1
     prefix = "raw eval artifact 'eval_gptoss_8k1k_batch'"
@@ -1000,6 +997,16 @@ def test_dedupe_leaves_ambiguous_artifacts_for_validation(tmp_path: Path) -> Non
     )
 
 
+def test_raw_only_dedupe_keeps_a_retry_with_no_result_for_validation(tmp_path: Path) -> None:
+    _dd_write_legacy_raw(tmp_path, "eval_old", 16, "2026-06-26T01-00-00")
+    _dd_write_legacy_raw(tmp_path, "eval_retry", 16, None)
+
+    assert dedupe_reran_evals(tmp_path) == []
+    assert inspect_eval_rows(tmp_path)[1] == [
+        "raw eval artifact 'eval_retry' has no recognized eval result"
+    ]
+
+
 def test_dedupe_is_noop_for_clean_artifacts(tmp_path: Path) -> None:
     name = "eval_minimaxm3_conc4096_b300-nv_01"
     _dd_write_legacy_raw(tmp_path, name, 4096, "2026-06-27T04-28-31.838775")
@@ -1015,7 +1022,8 @@ def test_dedupe_is_noop_for_clean_artifacts(tmp_path: Path) -> None:
     assert inspect_eval_artifacts(tmp_path)[1] == []
 
 
-def test_dedupe_prunes_superseded_batched_conc(tmp_path: Path) -> None:
+@pytest.mark.parametrize("legacy", [False, True])
+def test_dedupe_prunes_superseded_batched_conc(tmp_path: Path, legacy: bool) -> None:
     older = tmp_path / "eval_minimaxm3_batch_b300-nv_05"
     newer = tmp_path / "eval_minimaxm3_batch_b300-nv_09"
     for artifact_dir, concs, stamp in (
@@ -1030,8 +1038,14 @@ def test_dedupe_prunes_superseded_batched_conc(tmp_path: Path) -> None:
         (artifact_dir / "meta_env.json").write_text(json.dumps(meta))
         for conc in concs:
             (artifact_dir / f"results_{stamp}_conc{conc}.json").write_text(
-                json.dumps(raw_eval_result())
+                json.dumps(raw_eval_result(0.4 if artifact_dir == older else 0.9))
             )
+    if not legacy:
+        dedupe_reran_evals(tmp_path)
+        rows, errors = inspect_eval_rows(tmp_path)
+        assert not errors
+        assert sorted((r["conc"], r["score"]) for r in rows) == [(16, 0.4), (32, 0.9), (64, 0.9)]
+        return
     _dd_write_aggregate(
         tmp_path,
         [

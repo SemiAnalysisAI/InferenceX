@@ -231,7 +231,7 @@ Manual `e2e-tests.yml` has no canary and defaults `fail-fast` to false.
 
 ## Speculative acceptance gate
 
-AgentX throughput forces speculative acceptance to the committed golden acceptance length (AL). The acceptance gate, milestone M1 of [#1651](https://github.com/SemiAnalysisAI/InferenceX/issues/1651), measures each agentic speculative eval's real AL on the eval's own server, in the same Slurm job, before the eval runs. `run-sweep.yml` and `e2e-tests.yml` call [`al-gate-prompts.yml`](al-gate-prompts.yml) for the SPEED-Bench prompts before their agentic eval jobs, and `collect-evals.yml` tabulates the verdicts. The gate is report-only: a verdict, a skipped gate or a failed measurement never fails the eval or the run. See [the speculative acceptance gate](../../inferencex-e2e/infx/evals/EVALS.md#speculative-acceptance-gate) for how it is planned, run, and skipped.
+AgentX throughput forces speculative acceptance to the committed golden acceptance length (AL). The acceptance gate, milestone M1 of [#1651](https://github.com/SemiAnalysisAI/InferenceX/issues/1651), measures each agentic speculative eval's real AL on the eval's own server, in the same Slurm job, before the eval runs. `run-sweep.yml` and `e2e-tests.yml` call [`al-gate-prompts.yml`](al-gate-prompts.yml) for the SPEED-Bench prompts before their agentic eval jobs. Each job reports its own verdict. A failed measurement blocks the eval; an exempt job records why it skipped the gate. See [the speculative acceptance gate](../../inferencex-e2e/infx/evals/EVALS.md#speculative-acceptance-gate) for how it is planned, run, and skipped.
 
 ## Changelog Conflict Recovery
 
@@ -310,9 +310,16 @@ selects the latest successful eligible run automatically; bare `/use` is rejecte
 Both names share authorization, validation, and reactions.
 
 In both `run-sweep.yml` and `e2e-tests.yml`, each benchmark job uploads its
-own `bmk_*` artifact with one JSON file per point. Download all matching
-artifacts to inspect a sweep. Eval jobs still publish `eval_results_all`
-through `collect-evals.yml`.
+own `bmk_*` artifact with one JSON file per point. Each eval job uploads `meta_env.json`, its result
+files and any diagnostic reports together in an `eval_*` artifact. See
+[inspecting eval results](../../inferencex-e2e/infx/evals/EVALS.md#result-collection).
+
+After the jobs finish, `bundle-points` packages their files unchanged in
+`benchmark-points-v1`. Each top-level directory keeps the original artifact
+name. The bundle includes eval samples but excludes server logs. A rerun
+replaces the bundle using the latest upload for each artifact name across
+attempts. For a completed run, download the bundle once. For a live run or
+an older run without a bundle, use the individual artifacts. Do not read both.
 
 Source validation checks identity and artifacts, not full-matrix coverage.
 Acceptance does not

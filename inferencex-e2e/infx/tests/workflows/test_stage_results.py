@@ -81,6 +81,7 @@ def test_writes_selected_run_outputs_after_pr_head_advances(staging, monkeypatch
 
 @pytest.mark.parametrize("conclusion,result_name", [
     ("failure", "eval_results_all"), ("cancelled", "bmk_agentic_point"),
+    ("failure", "eval_gptoss_c32_a2_runner"),
 ])
 def test_automatic_staging_accepts_partial_results(staging, conclusion, result_name):
     staging["event"]["comment"]["body"] = "/stage-results"

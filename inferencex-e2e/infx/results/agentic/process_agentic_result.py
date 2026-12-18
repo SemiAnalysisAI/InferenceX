@@ -48,7 +48,7 @@ def main() -> int:
         request_accounting=request_accounting,
         traces=iter_trace_blobs(aggregate, os.environ, replayed_trace_ids(records)),
     )
-    # The app rounds derived metrics only after computing reciprocal rates.
+    # Preserve the full precision of request measurements until app ingest.
     signals = agg.pop("request_signals")
     agg = round_floats(agg)
     agg["request_signals"] = signals
@@ -71,9 +71,6 @@ def main() -> int:
         f"({request_accounting['records_warmup_dropped']} warmup, "
         f"{request_accounting['records_error_dropped']} error dropped)"
     )
-    rate = agg["request_metrics"]["cache"]["theoretical_cache_hit_rate"]
-    if rate is not None:
-        print(f"  Theoretical cache hit rate: {rate:.1%}")
     return 0
 
 

@@ -73,7 +73,7 @@ uvx --exclude-newer PT12H ruff@latest format infx
 uv run --locked --all-extras --group test python -m pytest -c pyproject.toml infx/tests/ -n 4 --dist worksteal
 ```
 
-Run the focused test path first. Use `--extra workflows` for GitHub integrations and `--extra results` for result tooling. Update dependencies with `uv add` or `uv lock --upgrade-package NAME`. Workflow changes run the [Zizmor CI command](.github/workflows/zizmor.yml) with online checks; do not weaken its policy. Schema and generator checks do not prove serving behavior: run the exact config, inspect its generated fields, then collect smoke, sweep, and eval evidence.
+Run the focused test path first. Use `--extra workflows` for GitHub integrations. Update dependencies with `uv add` or `uv lock --upgrade-package NAME`. Workflow changes run the [Zizmor CI command](.github/workflows/zizmor.yml) with online checks; do not weaken its policy. Schema and generator checks do not prove serving behavior: run the exact config, inspect its generated fields, then collect smoke, sweep, and eval evidence.
 
 A test that reads a path listed in `infx/tests/data-roots.txt` needs `@pytest.mark.repo_data`, and `conftest.py` fails it without one. CI runs only those tests for a pull request that changes nothing but those paths, and runs every other test with the paths deleted.
 

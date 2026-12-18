@@ -186,11 +186,16 @@ def summarize(results: list[Mapping[str, Any]]) -> str:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    summary = commands.add_parser("summarize", help="tabulate downloaded al_gate_*.json results")
+    summary = commands.add_parser(
+        "summarize", help="tabulate a gate verdict or directory of verdicts"
+    )
     summary.add_argument("results", type=Path)
     args = parser.parse_args(argv)
     results = []
-    for path in sorted(args.results.rglob("al_gate_*.json")):
+    paths = (
+        [args.results] if args.results.is_file() else sorted(args.results.rglob("al_gate_*.json"))
+    )
+    for path in paths:
         try:
             document = json.loads(path.read_text())
         except (OSError, ValueError) as error:

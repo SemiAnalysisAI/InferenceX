@@ -1,7 +1,6 @@
 import json
 import os
 import subprocess
-from functools import cache
 from pathlib import Path
 
 import pytest
@@ -9,36 +8,31 @@ import pytest
 
 @pytest.fixture(scope="module")
 def installed_python(tmp_path_factory):
-    @cache
-    def install(extra):
-        environment = tmp_path_factory.mktemp(f"infx-{extra or 'core'}")
-        subprocess.run(
-            [
-                "uv",
-                "sync",
-                "--project",
-                str(Path(__file__).resolve().parents[2]),
-                "--locked",
-                "--no-default-groups",
-                "--no-editable",
-                *(["--extra", extra] if extra else []),
-            ],
-            env={**os.environ, "UV_PROJECT_ENVIRONMENT": str(environment)},
-            capture_output=True,
-            text=True,
-            check=True,
-            timeout=120,
-        )
-        return str(environment / "bin/python")
-
-    return install
+    environment = tmp_path_factory.mktemp("infx-core")
+    subprocess.run(
+        [
+            "uv",
+            "sync",
+            "--project",
+            str(Path(__file__).resolve().parents[2]),
+            "--locked",
+            "--no-default-groups",
+            "--no-editable",
+        ],
+        env={**os.environ, "UV_PROJECT_ENVIRONMENT": str(environment)},
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=120,
+    )
+    return str(environment / "bin/python")
 
 
 @pytest.fixture
 def run_installed(installed_python, tmp_path):
-    def run(*args, extra="", input=None):
+    def run(*args, input=None):
         return subprocess.run(
-            [installed_python(extra), "-I", *args],
+            [installed_python, "-I", *args],
             cwd=tmp_path,
             input=input,
             capture_output=True,
@@ -161,15 +155,21 @@ _write_upstream_attribution(Path("bfcl"))
     assert "Version 2.0, January 2004" in license_text
 
 
-def test_installed_eval_collection_writes_rows_and_summary(tmp_path, run_installed):
-    artifact = tmp_path / "evals" / "job"
+def test_installed_eval_reader_loads_job_artifact(tmp_path, run_installed):
+    artifact = tmp_path / "evals" / "eval_job"
     artifact.mkdir(parents=True)
     (artifact / "meta_env.json").write_text(
         json.dumps(
             {
                 "infmax_model_prefix": "fixture",
                 "hw": "gpu",
-                "conc": "4",
+                "conc": 4,
+                "tp": 1,
+                "isl": 1024,
+                "osl": 1024,
+                "spec_decoding": "none",
+                "framework": "vllm",
+                "precision": "fp8",
             }
         )
     )
@@ -184,12 +184,19 @@ def test_installed_eval_collection_writes_rows_and_summary(tmp_path, run_install
     )
 
     result = run_installed(
-        "-m", "infx.results.collect_eval_results", "evals", "fixture", extra="results"
+        "-c",
+        """
+import json
+from pathlib import Path
+from infx.results.eval_artifacts import inspect_eval_rows
+rows, errors = inspect_eval_rows(Path("evals"))
+print(json.dumps([rows, errors]))
+""",
     )
 
     assert result.returncode == 0, result.stderr
-    rows = json.loads((tmp_path / "agg_eval_fixture.json").read_text())
+    rows, errors = json.loads(result.stdout)
+    assert not errors
     assert [(r["task"], r["score"], r["conc"], r["hw"], r["n_eff"]) for r in rows] == [
         ("fixture-task", 0.75, 4, "GPU", 4),
     ]
-    assert "75.00%" in result.stdout
