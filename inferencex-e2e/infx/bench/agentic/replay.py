@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from urllib.parse import urlsplit
 
 from infx.bench import env as inputs
 from infx.bench.agentic import traces
@@ -92,7 +91,7 @@ class ReplayConfig:
                 if max_context
                 else None
             ),
-            server_metrics_urls=with_sglang_dp_followers(metrics_urls(env), env),
+            server_metrics_urls=metrics_urls(env),
             artifact_dir=result_dir / "aiperf_artifacts",
             unsafe_override=duration < MIN_SCENARIO_DURATION_S,
             loader=loader,
@@ -137,69 +136,6 @@ def metrics_urls(env: Mapping[str, str], path: str = "/metrics") -> tuple[str, .
             f"got {urls!r}"
         )
     return tuple(parts)
-
-
-def _has_dp_attention(env: Mapping[str, str]) -> bool:
-    """Whether ``env`` enables SGLang attention DP on any serving role."""
-    return any(
-        env.get(name, "").strip().lower() in ("1", "true", "yes", "on")
-        for name in ("DP_ATTENTION", "PREFILL_DP_ATTN", "DECODE_DP_ATTN")
-    )
-
-
-def with_sglang_dp_followers(
-    urls: tuple[str, ...], env: Mapping[str, str], path: str = "/metrics"
-) -> tuple[str, ...]:
-    """``urls`` plus the engine URL of every SGLang DP follower node they leave unscraped.
-
-    In a Dynamo sidecar job srt-slurm gives a custom benchmark one engine URL per logical
-    worker, its leader, yet each node of an SGLang attention-DP worker exports only the DP
-    ranks it schedules, so the other nodes of a multi-node worker go uncounted. The list
-    still names every worker node through a per-node exporter (srt-slurm's CPU power
-    exporter), and every node of an SGLang worker serves ``/metrics`` on the worker's
-    ``--port``. A node that serves that per-node port but not the engine port is such a
-    follower. Without attention DP, follower nodes hold pure TP/PP/EP shards of the
-    leader's engine and re-export duplicate scheduler counters, so they must not be added.
-    The engines must share one port; anything else returns ``urls`` unchanged.
-    """
-    if "sglang" not in env.get("FRAMEWORK", "").lower() or not _has_dp_attention(env):
-        return urls
-    endpoints = [
-        endpoint.strip()
-        for var in ("SRT_PREFILL_ENDPOINTS", "SRT_DECODE_ENDPOINTS", "SRT_AGG_ENDPOINTS")
-        for endpoint in env.get(var, "").split(",")
-        if endpoint.strip()
-    ]
-    engine_ports = {endpoint.rpartition(":")[2] for endpoint in endpoints}
-    port = engine_ports.pop() if len(engine_ports) == 1 else ""
-    if not port.isdigit():
-        return urls
-    engine_port = int(port)
-    engine_hosts = {urlsplit(f"http://{endpoint}").hostname for endpoint in endpoints}
-
-    ports_by_host: dict[str, set[int]] = {}
-    for url in urls:
-        parts = urlsplit(url)
-        if parts.hostname is None or parts.port is None:
-            continue
-        if parts.port == engine_port and parts.hostname not in engine_hosts:
-            # The list already names engines beyond the leaders, so it covers the followers.
-            return urls
-        ports_by_host.setdefault(parts.hostname, set()).add(parts.port)
-
-    per_node_ports = set.intersection(
-        *(ports_by_host.get(host, set()) for host in engine_hosts)
-    ) - {engine_port}
-    if not per_node_ports:
-        return urls
-    followers = [
-        host
-        for host, ports in ports_by_host.items()
-        if host not in engine_hosts and ports & per_node_ports and engine_port not in ports
-    ]
-    return urls + tuple(
-        f"http://{f'[{host}]' if ':' in host else host}:{engine_port}{path}" for host in followers
-    )
 
 
 def replay_argv(cfg: ReplayConfig, cli: str | Path) -> list[str]:
