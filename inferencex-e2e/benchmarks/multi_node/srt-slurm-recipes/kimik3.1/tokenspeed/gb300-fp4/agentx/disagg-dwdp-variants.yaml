@@ -231,12 +231,12 @@ override_dwdp24_dep24: &dwdp24_dep24
     - '14400'
     - --poll-interval-s
     - '2'
-    args: [--provider-bytes, '390000000000', --head-provider-bytes, '350000000000', --decode-ranks, '24']
+    args: [--provider-bytes, '388000000000', --head-provider-bytes, '371000000000', --decode-ranks, '24']
   - &decode_providers
     <<: *prefill_providers
     name: shared-l2-decode
     placement: { node: decode }
-    args: [--provider-bytes, '365000000000', --head-provider-bytes, '350000000000', --decode-ranks, '24']
+    args: [--provider-bytes, '379000000000', --head-provider-bytes, '371000000000', --decode-ranks, '24']
   roles:
     prefill:
       nodes: 6
@@ -267,7 +267,7 @@ override_dwdp24_dep24: &dwdp24_dep24
         ]
   benchmark:
     env:
-      KV_OFFLOAD_DRAM_SIZE: '8980GB'
+      KV_OFFLOAD_DRAM_SIZE: '9170GB'
 
 override_dwdp24_dep24_eval:
   <<: *dwdp24_dep24
