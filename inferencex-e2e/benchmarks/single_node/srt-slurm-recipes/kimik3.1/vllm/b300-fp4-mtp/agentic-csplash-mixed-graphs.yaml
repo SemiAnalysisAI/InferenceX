@@ -65,6 +65,7 @@ base:
     env:
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'vllm:'
       KV_OFFLOADING: dram
+      KV_OFFLOAD_DRAM_SIZE: '2249GB'
 
 # CUDA graphs cover prefill and mixed steps up to 4096 tokens as well as decode. c12 and c24 run TP8 x DCP8
 # with the draft's 7 tokens, so decode steps are multiples of 8 rows up to 768.

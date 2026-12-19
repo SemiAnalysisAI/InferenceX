@@ -81,6 +81,7 @@ base:
     env:
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'vllm:'
       KV_OFFLOADING: dram
+      KV_OFFLOAD_DRAM_SIZE: '2999GB'
 
 # Hybrid decode: TP8 x DCP8 attention with routed experts EP8 on MegaMoE and the fused Kimi-K3 decode at every batch
 # size. Sequence-parallel MoE replicates the shared expert on each rank (about 20 GiB more weights per GPU).
