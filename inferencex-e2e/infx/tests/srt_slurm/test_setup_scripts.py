@@ -19,6 +19,8 @@ PYTHON3 = f"""#!{sys.executable}
 import json, os, sys
 with open(os.environ["STUB_PYTHON3_TRACE"], "a") as trace:
     trace.write(json.dumps(sys.argv[1:]) + "\\n")
+if sys.argv[1:2] == ["-c"] and os.environ.get("STUB_RUN_PYTHON_COMMANDS"):
+    os.execv(sys.executable, [sys.executable, *sys.argv[1:]])
 if sys.argv[1:] == ["-m", "pip", "install", "--help"]:
     print("  --break-system-packages")
 """
@@ -166,3 +168,33 @@ def test_tokenspeed_rocm_installer_keeps_the_image_torch_and_checks_it(tmp_path)
     assert calls[-3][0] == "-c" and "torch.version.hip" in calls[-3][1]
     assert calls[-2] == ["-m", "pip", "check"]
     assert calls[-1] == ["-", str(os.getpid())]
+
+
+@pytest.mark.parametrize(("arch", "accepted"), [("107a", True), ("103a", False)])
+def test_rubin_install_requires_sm107a_in_the_native_binary(tmp_path, arch, accepted):
+    site = tmp_path / "site-packages"
+    for name, version in (("nvidia-cuda-cuobjdump", "13.4.92"), ("tokenspeed-kernel", "0.1.5")):
+        metadata = site / f"{name.replace('-', '_')}-{version}.dist-info"
+        metadata.mkdir(parents=True)
+        (metadata / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n")
+    rope = site / "tokenspeed_kernel/thirdparty/cuda/objs/rope/rope.so"
+    rope.parent.mkdir(parents=True)
+    rope.write_text(f"ELF file 1: rope.sm_{arch}.cubin\n")
+    cuobjdump = site / "nvidia/cu13/bin/cuobjdump"
+    cuobjdump.parent.mkdir(parents=True)
+    executable(cuobjdump, '#!/bin/sh\n[ "$1" = "--list-elf" ] && cat "$2"\n')
+    result, installs = run(tmp_path, "tokenspeed-rubin-nightly.sh", {
+        "PYTHONPATH": str(site),
+        "STUB_RUN_PYTHON_COMMANDS": "1",
+        "CUDA_HOME": str(tmp_path / "cuda"),
+        "FLASHINFER_CUDA_ARCH_LIST": "10.7",
+        "TOKENSPEED_KERNEL_BACKEND": "cuda",
+        "TOKENSPEED_KERNEL_GIT_SHA": "a" * 40,
+        "TOKENSPEED_KERNEL_VERSION_DATE": "20261008",
+        "TOKENSPEED_WHEEL_URL": "https://example.test/tokenspeed.whl",
+        "TOKENSPEED_ENGINE_WHEEL_URL": "https://example.test/engine.whl",
+        "ROUTER_VERSION": "1.2.3",
+    })
+
+    assert "nvidia-cuda-cuobjdump==13.4.92" in installs[0]
+    assert (result.returncode == 0) is accepted, result.stdout + result.stderr
