@@ -8,6 +8,7 @@ import yaml
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from infx import yamlio
+from infx.agentx_harness import HARNESS_VERSIONS, harness_version
 from infx.clusters import RunnerInventory
 from infx.core.cluster import CLUSTER_LABEL_PREFIX
 from infx.srt_slurm.labels import label_mismatches
@@ -969,13 +970,18 @@ def _check_recipe_labels(config: BaseModel, recipes: dict[str, Any]) -> None:
 
 
 def validate_master_config(master_configs: dict, root: Path) -> dict:
-    """Return the master configs, raising ValueError if an entry or its recipes are invalid."""
+    """Return the master configs, raising ValueError if an entry or its recipes are invalid, or
+    an AgentX entry's model prefix has no agentx-harness version under ``root``."""
     recipes: dict[str, Any] = {}
+    # A checkout from before the versions file existed has none to check.
+    versioned = (root / HARNESS_VERSIONS).is_file()
     for key, config in _master_entries(master_configs).items():
         try:
             for reference in _references(config):
                 _check_srt_recipe(root, reference, recipes)
             _check_recipe_labels(config, recipes)
+            if versioned and config.scenarios.agentic_coding:
+                harness_version(config.model_prefix, root)
         except ValueError as e:
             raise ValueError(f"Master config entry '{key}' failed validation:\n{e}") from e
     return master_configs
