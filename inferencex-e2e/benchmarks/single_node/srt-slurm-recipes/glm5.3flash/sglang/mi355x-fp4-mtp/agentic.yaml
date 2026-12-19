@@ -218,3 +218,5 @@ override_tp4_c64_hicache:
     env:
       CONC: '64'
       KV_OFFLOADING: dram
+      # Allocated host pools per rank: 139.35 GB KV + 8.98 GB DSA indexer + 76.66 GB Mamba; four ranks.
+      KV_OFFLOAD_DRAM_SIZE: '900GB'
