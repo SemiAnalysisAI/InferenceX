@@ -14917,3 +14917,11 @@
   description:
     - "Update SGLang from nightly-dev-20261020-ab580b2e to nightly-dev-20261215-2e64d25d with c16 mem-fraction-static 0.83."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5774
+
+- config-keys:
+    - musespark-fp4-vr200-dynamo-trt-agentic-dflash2-agg
+    - musespark-fp4-vr200-dynamo-trt-agentic-dflash2-disagg
+  scenario-type: [agentic-coding]
+  description:
+    - "Add aggregated and disaggregated Muse Spark Open NVFP4 AgentX configurations for Vera Rubin NVL72 with Dynamo, TensorRT-LLM, and the DFlash2 drafter."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5739
