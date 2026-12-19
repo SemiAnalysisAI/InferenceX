@@ -69,6 +69,8 @@ override_tp4_c4_hicache:
     env:
       CONC: '4'
       KV_OFFLOADING: dram
+      # hicache-size on each of the four ranks.
+      KV_OFFLOAD_DRAM_SIZE: '720GB'
 
 override_tp4_c8_hicache:
   roles:
@@ -86,6 +88,8 @@ override_tp4_c8_hicache:
     env:
       CONC: '8'
       KV_OFFLOADING: dram
+      # hicache-size on each of the four ranks.
+      KV_OFFLOAD_DRAM_SIZE: '720GB'
 
 override_tp4_c10_hicache:
   roles:
@@ -103,6 +107,8 @@ override_tp4_c10_hicache:
     env:
       CONC: '10'
       KV_OFFLOADING: dram
+      # hicache-size on each of the four ranks.
+      KV_OFFLOAD_DRAM_SIZE: '720GB'
 
 override_tp4_c12_hicache:
   roles:
@@ -120,6 +126,8 @@ override_tp4_c12_hicache:
     env:
       CONC: '12'
       KV_OFFLOADING: dram
+      # hicache-size on each of the four ranks.
+      KV_OFFLOAD_DRAM_SIZE: '720GB'
 
 override_tp4_c14_hicache:
   roles:
@@ -137,6 +145,8 @@ override_tp4_c14_hicache:
     env:
       CONC: '14'
       KV_OFFLOADING: dram
+      # hicache-size on each of the four ranks.
+      KV_OFFLOAD_DRAM_SIZE: '720GB'
 
 override_tp4_c16_hicache:
   roles:
@@ -154,6 +164,8 @@ override_tp4_c16_hicache:
     env:
       CONC: '16'
       KV_OFFLOADING: dram
+      # hicache-size on each of the four ranks.
+      KV_OFFLOAD_DRAM_SIZE: '720GB'
 
 override_tp4_c20_hicache:
   roles:
@@ -171,6 +183,8 @@ override_tp4_c20_hicache:
     env:
       CONC: '20'
       KV_OFFLOADING: dram
+      # hicache-size on each of the four ranks.
+      KV_OFFLOAD_DRAM_SIZE: '720GB'
 
 override_tp8_c1:
   roles:
