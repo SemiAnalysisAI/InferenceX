@@ -14899,3 +14899,10 @@
   description:
     - "Update the SGLang image from nightly-dev-cu13-20261210-3079fec2 to nightly-dev-cu13-20261212-ef615896."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5754
+
+- config-keys:
+    - glm5.3flash-fp4-mi355x-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Add GLM-5.3-Flash MXFP4 (amd/GLM-5.3-Flash-Quark-MXFP4) on four MI355X GPUs with upstream SGLang lmsysorg/sglang-rocm:v1.0.0-rocm10-mi35x-20261206, pinned by digest: TP4/EP1, native MTP, BF16 KDA state with three checkpoints per request (--mamba-ssm-dtype bfloat16, --hybrid-cache-checkpoints-level 3). Concurrency 1 to 8 runs the gfx950 monokernel with MTP 3/1/4; 16 to 48 runs ReplaySSM with MTP 5/1/6 and HBM-only KV; 64 adds HiCache (216 GB per rank)."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5767
