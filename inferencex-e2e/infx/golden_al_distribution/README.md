@@ -47,7 +47,13 @@ throughput. Real MTP runs use FlashInfer unless the recipe selects a real sample
 DFLASH uses Triton with sampled verification, and DSPARK keeps the recipe's
 platform-specific verification settings. TokenSpeed's
 connector accepts explicit MTP, DFLASH and DSPARK flags; other speculative
-algorithms and the JSON `speculative-config` shorthand are rejected.
+algorithms and the JSON `speculative-config` shorthand are rejected. The flag rules
+above hold for TokenSpeed wheels older than `0.1.1.post20261218`, read from the
+recipe's `identity.frameworks.tokenspeed`. From that version on, TokenSpeed has
+no `enable-speculative-sampling`: a recipe must set `sampling-backend`, drafts
+are `greedy` on the greedy backend and `probabilistic` on any other, and the
+connector neither reads nor adds the flag. Sampled FlashInfer throughput then
+applies to DSPARK and DFLASH chains on `sampling-backend: flashinfer`.
 
 vLLM supports this through synthetic rejection sampling. For example, an EAGLE3 run can inject the selected YAML value through `synthetic_acceptance_length`:
 

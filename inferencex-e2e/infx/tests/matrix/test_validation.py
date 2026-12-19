@@ -1636,3 +1636,31 @@ def test_matrix_rows_accept_only_kebab_case_keys(
     row[key.replace("-", "_")] = row.pop(key)
     with pytest.raises(ValidationError):
         schema(**row)
+
+
+@pytest.mark.parametrize(("versions", "error"), [
+    ('default: "~=1.1.1"\nlegacy: {dsv4: "==1.0.14"}\n', None),
+    ('default: "~=1.1.1"\nlegacy: {}\n', None),
+    ('legacy: {}\n', "agentx-harness-versions.yaml"),
+    ('default: 1.1\nlegacy: {}\n', "agentx-harness-versions.yaml"),
+    ('default: "~=1.1.0"\nlegacy: {}\n', "agentx-harness-versions.yaml"),
+    ('default: "~=1.1.1"\nlegacy: {dsv4: "~=1.1.1"}\n', "agentx-harness-versions.yaml"),
+])  # fmt: skip
+def test_an_agentx_config_needs_a_harness_version_for_its_model_prefix(
+    recipe_root, versions, error
+):
+    (recipe_root / "configs").mkdir()
+    (recipe_root / "configs/agentx-harness-versions.yaml").write_text(versions)
+    row = {"gpus-per-worker": 8, "tp": 8, "conc-list": [1], "kv-offloading": "none",
+           "srt-recipe": "recipe.yaml"}  # fmt: skip
+    configs = {"fixture": {
+        "image": "vllm/vllm-openai:test", "model": "deepseek-ai/DeepSeek-V4-Pro",
+        "model-prefix": "dsv4", "precision": "fp4", "framework": "vllm",
+        "runner": "cluster:b200-nscale", "multinode": False, "srt-recipe-dir": "fixture",
+        "scenarios": {"agentic-coding": [{"search-space": [row]}]},
+    }}  # fmt: skip
+    if error is None:
+        assert validate_master_config(configs, recipe_root) is configs
+        return
+    with pytest.raises(ValueError, match=error):
+        validate_master_config(configs, recipe_root)
