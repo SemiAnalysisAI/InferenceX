@@ -54,6 +54,8 @@ base:
     placement:
       node: head
     args:
+      reasoning-parser: plain
+      tool-call-parser: plain
       disable-retries: true
       disable-circuit-breaker: true
       disable-worker-overload-protection: true
