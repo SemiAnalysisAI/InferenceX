@@ -9,6 +9,7 @@ repository root in an environment with the required device libraries.
 |------|-------------|--------------|
 | [gemm](gemm/bench.py) | Dense matrix multiplication latency and TFLOP/s | PyTorch with CUDA/ROCm, or compatible `torch_npu` and CANN for Ascend |
 | [mem_bw](mem_bw/bench.py) | Device copy bandwidth, counting reads and writes | PyTorch with CUDA/ROCm and Triton |
+| [mem_bw (FlyDSL)](mem_bw/bench_flydsl.py) | Device copy bandwidth with FlyDSL copy kernels tuned per size, counting reads and writes. Temporary custom-kernel measurement, not comparable with `mem_bw` results of other GPUs | AMD gfx950 GPU, PyTorch with ROCm, Triton, and `flydsl==0.5.5` |
 | [l2_distance/nvidia](l2_distance/nvidia/bench.py) | Per-SM L2 pointer-chase latency differences | NVIDIA GPU and CUDA toolkit (`nvcc`) |
 | [gpc_query](gpc_query/) | GPC/TPC configuration from cluster scheduling | NVIDIA GPU with `sm_90+` and CUDA toolkit |
 | [trn3_dma_bw](trn3_dma_bw/) | Trainium3 HBM-SBUF DMA bandwidth for static, hardware and software descriptor generation | Trainium3 instance with the Neuron driver and Docker |
