@@ -14939,3 +14939,13 @@
   description:
     - "Update the SGLang image from nightly-dev-cu13-20261208-51d9f3de to nightly-dev-cu13-20261215-2e64d25d."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5778
+
+- config-keys:
+    - qwen3.8next-fp4-mi355x-tokenspeed-agentic-mtp
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Append ten TP1 points to the Qwen3.8-Flash-Next MXFP4 MI355X TokenSpeed AgentX curve of #5305 and #5430, on the same image and 20261130 wheels. Seven run with a running cap above the concurrency, so that overlapping requests decode together instead of queueing for a running slot: concurrency 1 (cap 2) and 2 (cap 4) with two MTP steps and three verify tokens, and 8 (cap 16), 16 (cap 32), 36 (cap 72), 48 (cap 96) and 63 (cap 104) with three MTP steps. Three run with caps below the concurrency: 14 (cap 4), 26 (cap 8) and 42 (cap 15)."
+    - "All ten keep decode-monokernel on, which serves decode steps of up to eight verify rows, and the PLE table on the GPU, with the 200 GB kvstore host KV cache."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
+  append-only: true
