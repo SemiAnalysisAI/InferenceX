@@ -217,7 +217,7 @@
     - Build AWS's DeepEP fork on b300, not h100-dgxc; the previous entry opted in the wrong pool.
     - Run the fork on the CPU proxy. EFA GDA fails on b300 until the NVIDIA driver is loaded with PeerMappingOverride=1.
 - date: 2026-12-19
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/TBD
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5784
   pools: [b300]
   backends: [deepep-v2]
   modes: [normal]
