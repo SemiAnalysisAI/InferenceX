@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 set -eo pipefail
-if [[ -z "$CSPLASH_DRAFT_REPO" || -z "$CSPLASH_DRAFT_REVISION" ]]; then
-    echo "CSPLASH_DRAFT_REPO and CSPLASH_DRAFT_REVISION must be set by the recipe" >&2
+if [[ -z "$CSPLASH_DRAFT_REPO" || -z "$CSPLASH_DRAFT_REVISION" || -z "$CSPLASH_CACHE_DIR" ]]; then
+    echo "CSPLASH_DRAFT_REPO, CSPLASH_DRAFT_REVISION and CSPLASH_CACHE_DIR must be set by the recipe" >&2
     exit 1
 fi
 draft_dir="$(python3 -c '
 import os
 from huggingface_hub import snapshot_download
-print(snapshot_download(os.environ["CSPLASH_DRAFT_REPO"], revision=os.environ["CSPLASH_DRAFT_REVISION"]))
+print(snapshot_download(os.environ["CSPLASH_DRAFT_REPO"], revision=os.environ["CSPLASH_DRAFT_REVISION"],
+                        cache_dir=os.environ["CSPLASH_CACHE_DIR"]))
 ' | tail -n 1)"
 (cd "$draft_dir" && sha256sum -c --quiet SHA256SUMS && sha256sum -c --quiet runtime.sha256)
 site_dir="$(python3 -c 'import importlib.util, os; print(os.path.dirname(importlib.util.find_spec("vllm").submodule_search_locations[0]))')"
