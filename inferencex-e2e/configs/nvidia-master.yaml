@@ -7380,13 +7380,13 @@ dsv41flash-fp4-gb300-dynamo-sglang-agentic-agg:
           dp-attn: false
 
 dsv41flash-fp4-gb300-dynamo-sglang-agentic-dspark-disagg-hicache:
-  image: lmsysorg/sglang:dev-dsv41-flash-agentx@sha256:c958c11b79dc041ad69644df76ef6b97a9ef4ad586135acb4f637443a9cfb95d
+  image: lmsysorg/sglang:dev-dsv41-flash-agentx@sha256:4cf6b40a3eb487f063cbd29f34a18c4f6630c979e8a6426774a765c1c5517369
   model: deepseek-ai/DeepSeek-V4.1-Flash
   model-prefix: dsv41flash
   runner: cluster:gb300-nv
   precision: fp4
   framework: dynamo-sglang
-  router: { name: dynamo-router, version: "1.9.0.dev20261217" }
+  router: { name: dynamo-router, version: "1.9.0.dev20261218" }
   kv-p2p-transfer: mooncake
   multinode: true
   disagg: true
