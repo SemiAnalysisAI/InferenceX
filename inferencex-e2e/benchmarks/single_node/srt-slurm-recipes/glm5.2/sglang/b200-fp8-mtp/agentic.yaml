@@ -69,6 +69,8 @@ override_c1:
     env:
       CONC: '1'
       KV_OFFLOADING: dram
+      # Host pools per rank at hicache-ratio 0.75: 42.20 GB KV + 2.69 GB DSA indexer; eight ranks.
+      KV_OFFLOAD_DRAM_SIZE: '359GB'
 
 override_c4:
   roles:
@@ -80,8 +82,8 @@ override_c4:
         max-running-requests: 8
         cuda-graph-max-bs-decode: 8
         enable-hierarchical-cache: true
-        # MLA ranks hold full per-token KV: 169 GB x 8 plus the DSA indexer pool
-        # is ~1,662 GB.
+        # MLA ranks hold full per-token KV, so the host pool is an absolute
+        # 169 GB/rank; the DSA indexer pool rides on top.
         hicache-size: 169
         hicache-write-policy: write_through
         hicache-io-backend: direct
@@ -90,6 +92,8 @@ override_c4:
     env:
       CONC: '4'
       KV_OFFLOADING: dram
+      # Host pools per rank: 169.00 GB KV + 10.77 GB DSA indexer; eight ranks.
+      KV_OFFLOAD_DRAM_SIZE: '1438GB'
 
 override_c8:
   roles:
@@ -109,6 +113,7 @@ override_c8:
     env:
       CONC: '8'
       KV_OFFLOADING: dram
+      KV_OFFLOAD_DRAM_SIZE: '1438GB'
 
 override_c12:
   roles:
@@ -128,6 +133,7 @@ override_c12:
     env:
       CONC: '12'
       KV_OFFLOADING: dram
+      KV_OFFLOAD_DRAM_SIZE: '1438GB'
 
 override_c16:
   roles:
