@@ -14946,3 +14946,11 @@
   description:
     - "Update the SGLang image from v0.5.22-cu130 to v1.0.0-cu130 and declare the HiCache DRAM pool size."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5724
+
+- config-keys:
+    - dsv41flash-fp4-gb200-dynamo-vllm-agentic-dspark-agg
+    - dsv41flash-fp4-gb200-dynamo-vllm-agentic-dspark-disagg
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the vLLM image from cu134-nightly-aarch64-01fba62-1111d to cu135-nightly-8999434 with the Python 3.14 UCX path."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5787
