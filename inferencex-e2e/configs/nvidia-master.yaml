@@ -4512,7 +4512,7 @@ glm5.2-fp4-b200-sglang-agentic-mtp:
       - { gpus-per-worker: 8, tp: 8, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: hicache }, conc-list: [1, 4, 8, 12, 16], srt-recipe: agentic.yaml }
 
 glm5.2-fp8-b200-sglang-agentic-mtp:
-  image: lmsysorg/sglang:nightly-dev-20261020-ab580b2e@sha256:0af411bb320a95bb5e1c58b4c20c9852920a19aa9f12f148f69731b0dca3b576
+  image: lmsysorg/sglang:nightly-dev-20261215-2e64d25d@sha256:04b1f2ec123df7d081be35d6bc333cc01bf75668b47d7fd5029cd20c7b9dd2d1
   model: zai-org/GLM-5.2-FP8
   model-prefix: glm5.2
   runner: cluster:b200-nscale
@@ -6381,7 +6381,7 @@ dsv41flash-fp4-gb200-dynamo-sglang-agentic-dspark-disagg-hicache:
           dp-attn: true
 
 musespark-fp4-gb200-sglang-agentic-dflash:
-  image: lmsysorg/sglang:nightly-dev-20261026-8252e3af@sha256:b4e4abb9e1dc038f7e14c85805be97e4f74abb46e541bd4edd31401d50a2e593
+  image: lmsysorg/sglang:nightly-dev-20261215-2e64d25d@sha256:04b1f2ec123df7d081be35d6bc333cc01bf75668b47d7fd5029cd20c7b9dd2d1
   model: meta-models/Muse-Spark-Open-816B-A42B-NVFP4
   model-prefix: musespark
   runner: cluster:gb200-nv
@@ -8755,7 +8755,7 @@ glm5.3flash-fp4-b200-sglang-agentic-mtp:
       - { gpus-per-worker: 8, tp: 8, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: hicache }, conc-list: [40, 48], srt-recipe: agentic.yaml }
 
 glm5.3flash-fp8-gb200-sglang-agentic-mtp:
-  image: lmsysorg/sglang:nightly-dev-cu13-20261208-51d9f3de@sha256:2aaf49451ca80e4eb8f62a7e94486f65d13b8ccb71b8971e3f08193b669caafe
+  image: lmsysorg/sglang:nightly-dev-cu13-20261215-2e64d25d@sha256:04b1f2ec123df7d081be35d6bc333cc01bf75668b47d7fd5029cd20c7b9dd2d1
   model: zai-org/GLM-5.3-Flash
   model-prefix: glm5.3flash
   runner: cluster:gb200-nv
@@ -10518,3 +10518,164 @@ ergo-fp4-gb300-sglang-agentic-dspark:
         conc-list: [56]
         srt-recipe: agg-variants.yaml:override_tep4_hicache_c56
         worker: { num-worker: 1, gpus-per-worker: 4, tp: 4, ep: 4, dp-attn: false }
+
+musespark-fp4-vr200-dynamo-trt-agentic-dflash2-agg:
+  image: nvcr.io/nvidia/tensorrt-llm/release:musespark-open-1.4.0a0.dev202612160449
+  model: meta-models/Muse-Spark-Open-816B-A42B-NVFP4
+  model-prefix: musespark
+  runner: cluster:vr200-nv
+  precision: fp4
+  framework: dynamo-trt
+  router: {name: dynamo-router, version: 1.7.1}
+  multinode: true
+  disagg: false
+  srt-recipe-dir: musespark/trtllm/vr200-fp4/agentx
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - spec-decoding: draft_model
+        conc-list: [1]
+        power: true
+        cpu-power: true
+        kv-offloading: dram
+        kv-offload-backend:
+          name: native
+          version: 1.4.0a0
+        srt-recipe: agg-dynamo-dflash2-variants.yaml:override_c1
+        worker:
+          gpus-per-worker: 8
+          num-worker: 1
+          tp: 8
+          pp: 1
+          ep: 8
+          dp-attn: false
+musespark-fp4-vr200-dynamo-trt-agentic-dflash2-disagg:
+  image: nvcr.io/nvidia/tensorrt-llm/release:musespark-open-1.4.0a0.dev202612160449
+  model: meta-models/Muse-Spark-Open-816B-A42B-NVFP4
+  model-prefix: musespark
+  runner: cluster:vr200-nv
+  precision: fp4
+  framework: dynamo-trt
+  router: {name: dynamo-router, version: 1.7.1}
+  multinode: true
+  srt-recipe-dir: musespark/trtllm/vr200-fp4/agentx
+  disagg: true
+  kv-p2p-transfer: nixl
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - spec-decoding: draft_model
+        conc-list: [176]
+        power: true
+        cpu-power: true
+        kv-offloading: dram
+        kv-offload-backend:
+          name: native
+          version: 1.4.0a0
+        srt-recipe: disagg-dynamo-dflash2-variants.yaml:override_c176
+        prefill:
+          gpus-per-worker: 4
+          num-worker: 1
+          tp: 1
+          pp: 4
+          ep: 1
+          dp-attn: false
+        decode:
+          gpus-per-worker: 8
+          num-worker: 4
+          tp: 8
+          pp: 1
+          ep: 8
+          dp-attn: false
+      - spec-decoding: draft_model
+        conc-list: [275]
+        power: true
+        cpu-power: true
+        kv-offloading: dram
+        kv-offload-backend:
+          name: native
+          version: 1.4.0a0
+        srt-recipe: disagg-dynamo-dflash2-variants.yaml:override_c275
+        prefill:
+          gpus-per-worker: 4
+          num-worker: 1
+          tp: 1
+          pp: 4
+          ep: 1
+          dp-attn: false
+        decode:
+          gpus-per-worker: 8
+          num-worker: 2
+          tp: 8
+          pp: 1
+          ep: 8
+          dp-attn: false
+      - spec-decoding: draft_model
+        conc-list: [520]
+        power: true
+        cpu-power: true
+        kv-offloading: dram
+        kv-offload-backend:
+          name: native
+          version: 1.4.0a0
+        srt-recipe: disagg-dynamo-dflash2-variants.yaml:override_c520
+        prefill:
+          gpus-per-worker: 4
+          num-worker: 2
+          tp: 1
+          pp: 4
+          ep: 1
+          dp-attn: false
+        decode:
+          gpus-per-worker: 8
+          num-worker: 2
+          tp: 8
+          pp: 1
+          ep: 8
+          dp-attn: false
+      - spec-decoding: draft_model
+        conc-list: [1024]
+        power: true
+        cpu-power: true
+        kv-offloading: dram
+        kv-offload-backend:
+          name: native
+          version: 1.4.0a0
+        srt-recipe: disagg-dynamo-dflash2-variants.yaml:override_c1024
+        prefill:
+          gpus-per-worker: 4
+          num-worker: 4
+          tp: 1
+          pp: 4
+          ep: 1
+          dp-attn: false
+        decode:
+          gpus-per-worker: 16
+          num-worker: 1
+          tp: 16
+          pp: 1
+          ep: 16
+          dp-attn: true
+      - spec-decoding: draft_model
+        conc-list: [1152]
+        power: true
+        cpu-power: true
+        kv-offloading: dram
+        kv-offload-backend:
+          name: native
+          version: 1.4.0a0
+        srt-recipe: disagg-dynamo-dflash2-variants.yaml:override_c1152
+        prefill:
+          gpus-per-worker: 4
+          num-worker: 4
+          tp: 1
+          pp: 4
+          ep: 1
+          dp-attn: false
+        decode:
+          gpus-per-worker: 16
+          num-worker: 1
+          tp: 16
+          pp: 1
+          ep: 16
+          dp-attn: true
