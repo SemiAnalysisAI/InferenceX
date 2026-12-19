@@ -180,7 +180,11 @@ request after mandatory primers and a 20-minute profile, leaving fixed-sequence
 and eval settings canonical; `evals-last` holds the eval jobs until every
 throughput job has finished with any result, where by default they start
 alongside throughput. `evals-last` applies to same-repository sweeps only and
-its runs stay reusable. `all-evals`/`evals-only` reject changelog additions
+its runs stay reusable. `low-priority` runs a same-repository sweep as
+background work, like Klaud Cold runs. Its jobs carry the `klaud | ` name
+prefix and queue behind all other work with no aging bonus. The priority
+scheduler may cancel and rerun them when other work has waited. The matrix and
+results are unchanged. `all-evals`/`evals-only` reject changelog additions
 with `append-only: true` or `no-evals: true`. Do not reuse an `evals-only` or
 `agentx-fast` run. For lowest-concurrency smoke, dispatch `e2e-tests.yml` with
 `trim-conc: true`; no PR label trims concurrency.
@@ -189,8 +193,9 @@ Labels authorize same-repository sweeps on draft or ready PRs. Marking ready
 does not dispatch a sweep. Changing a recognized primary or modifier label
 cancels the active sweep; another starts only if a primary label remains.
 To retrigger an already-labeled PR, remove and reapply its primary label.
-Merge conflicts block sweeps. Queue priority comes from the PR diff and the
-PR description's checklist, not priority labels. When
+Merge conflicts block sweeps. Apart from the `low-priority` background queue,
+queue priority comes from the PR diff and the PR description's checklist, not
+labels. When
 `PRIORITY_SCHEDULER_ENABLED` is true, each sweep's setup job uploads a
 `scheduling-facts.json` artifact. It keys every queued job by the token in its
 `ci-job-<token>` runner label and lists the facts the classifier credited
@@ -432,9 +437,12 @@ to `gh workflow run staged-verdict.yml --ref main --json`.
 
 `preview` verifies the report without publishing. `test` can post one separately
 marked comment for the approved PR #5553 staging only. `publish` requires
-`BUTTER_PERF_LIVE=true`. On a new staging or changed report, the publisher posts
-the new comment, verifies its author and body, then removes the previous
-verdict from that account with the same marker. Test and production markers are separate.
+`BUTTER_PERF_LIVE=true`. A PR keeps one verdict comment. The publisher edits the
+newest verdict from that account in place, for the same run or an earlier one, verifies
+its author, body and update time, then removes any other verdict from that account.
+It posts a new comment only when the PR has no verdict or the report text is unchanged
+after a new staging, and then removes the earlier copy. A report is rejected when a later staging of any run has succeeded
+on the PR. Publications for one PR run one at a time. Test and production markers are separate.
 When `COMPUTER_VERIFY_WEBHOOK_URL` is set, publishing also requires the repository
 variable `COMPUTER_VERIFY_DELEGATES_PUBLISH=true`. Set it only after the receiving
 checker dispatches this workflow instead of posting directly. Clear it before
