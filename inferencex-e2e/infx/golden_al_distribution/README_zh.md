@@ -36,6 +36,11 @@ DSPARK 配置设置 `enable-speculative-sampling: true` 时为 `probabilistic` �
 真实验证时，MTP 默认使用 FlashInfer，或保留配置选择的真实采样器；DFLASH 使用 Triton 和采样验证，
 DSPARK 保留配置自身与平台相关的验证设置。
 TokenSpeed 连接器接受显式 MTP、DFLASH 和 DSPARK 参数，拒绝其他投机算法和 JSON `speculative-config` 简写。
+以上参数规则适用于早于 `0.1.1.post20261218` 的 TokenSpeed wheel（版本取自配置的
+`identity.frameworks.tokenspeed`）。从该版本起，TokenSpeed 不再有 `enable-speculative-sampling`：
+配置必须设置 `sampling-backend`，greedy 后端为 `greedy` 草稿，其他后端为 `probabilistic` 草稿，
+连接器既不读取也不添加该参数。此时采样的 FlashInfer 吞吐路径只用于 `sampling-backend: flashinfer`
+上的 DSPARK 和 DFLASH 链。
 
 vLLM 通过合成拒绝采样支持这一策略。例如，EAGLE3 运行可以通过 `synthetic_acceptance_length` 注入所选 YAML 值：
 
