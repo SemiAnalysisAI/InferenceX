@@ -17,3 +17,7 @@ collection:
     thinking_on:
       chat_template_kwargs: {thinking: true}
       sampling: {temperature: 1.0, top_p: 0.95, repetition_penalty: 1.0}
+  # The gate replays the measured prompts, not the selection the values above estimate
+  # (README.md#replay-acceptance).
+  replay_acceptance:
+    thinking_on: {1: 1.86, 2: 2.56, 3: 3.09, 4: 3.46, 5: 3.85, 6: 4.04, 7: 4.15}

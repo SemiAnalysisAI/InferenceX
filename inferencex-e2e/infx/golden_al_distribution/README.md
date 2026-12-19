@@ -142,6 +142,18 @@ collection:
 - Everything else is the same for every collection: the 80 prompts of the SPEED-Bench Qualitative `coding` category, in the order vLLM's loader sends them, as streaming `/v1/completions` requests with `max_tokens` 4096 and no `ignore_eos`. Collections ran at different concurrencies; the gate always replays at 64, treating AL as independent of concurrency.
 - New curves must include the block; the gate skips a curve without one. [`muse-spark-open-816b-a42b-nvfp4__dflash__muse-spark-open-dflash2__default-default.yaml`](muse-spark-open-816b-a42b-nvfp4__dflash__muse-spark-open-dflash2__default-default.yaml) was collected with SGLang's `bench_serving` client on its native `/generate` endpoint, which sends no `repetition_penalty`; the gate replays the same rendered prompts and sampling on `/v1/completions`. [`glm-5.3-nvfp4__mtp__native__default-default.yaml`](glm-5.3-nvfp4__mtp__native__default-default.yaml) was collected the same way and records the same settings.
 
+### Replay acceptance
+
+A curve whose golden values were adjusted away from what its collection measured, such as the Kimi-K3.1 DSpark curves estimated for a different prompt selection, records the unadjusted values in `collection.replay_acceptance`, one map per thinking mode:
+
+```yaml
+collection:
+  replay_acceptance:
+    thinking_on: {1: 1.86, 2: 2.56, 3: 3.08}
+```
+
+The gate replays the original prompts, so a correct deployment measures near these values rather than near the adjusted ones. The gate's upper bound becomes 5% above the higher of the golden and replay AL; the lower bound and the reported ratio still use the golden AL. Curves without the key are judged against the golden AL alone.
+
 ## Reproducing a collection
 
 Test the model-specific collector and image first, then dispatch the workflow from the branch containing that collector:
