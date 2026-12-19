@@ -79,7 +79,8 @@ base:
         stream-interval: 10
         kv-cache-dtype: fp8
         attention-config: '{"indexer_kv_dtype":"mxfp4","tokenspeed_mla_min_split_kv":32}'
-        additional-config: '{"decode_backend":"latency_specialized"}'
+        # This image's specialized decode rejects pipeline parallelism at worker start.
+        additional-config: '{"decode_backend":"auto"}'
         mamba-ssm-cache-dtype: float32
         enable-prefix-caching: true
         enable-auto-tool-choice: true
