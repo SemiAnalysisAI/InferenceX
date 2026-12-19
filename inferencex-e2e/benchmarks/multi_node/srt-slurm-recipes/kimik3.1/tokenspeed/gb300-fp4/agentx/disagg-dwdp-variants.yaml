@@ -158,7 +158,6 @@ base:
         chunked-prefill-size: 4096
         retraction-snapshot-host-gb: 8
         lm-head-tp-size: 4
-        enable-speculative-sampling: true
         speculative-rejection-sample-method: block
   benchmark:
     placement:
