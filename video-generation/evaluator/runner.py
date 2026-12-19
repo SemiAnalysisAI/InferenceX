@@ -1,9 +1,10 @@
-"""Closed-loop client for the CI-launched SGLang / vLLM-Omni video endpoint.
+"""Closed-loop client for the CI-launched SGLang / vLLM-Omni / TensorRT-LLM video endpoint.
 
-Protocol implementations were inspected at SGLang 253020450290328e9deb307eece1e402fa17f35e
-and vLLM-Omni eb11446b7f2e30ca582f8aff3afe12e9a2e66f6c. They are deliberately
-separate: SGLang accepts the H3 JSON contract, while vLLM-Omni expects multipart
-form fields. Those source pins do not attest to a supplied server's revision.
+Protocol implementations were inspected at SGLang 253020450290328e9deb307eece1e402fa17f35e,
+vLLM-Omni eb11446b7f2e30ca582f8aff3afe12e9a2e66f6c and TensorRT-LLM
+7172f6a835e616ac9d10069f82c19bd617ecf1d7. They are deliberately separate: SGLang accepts
+the H3 JSON contract, vLLM-Omni expects multipart form fields, and TensorRT-LLM accepts a
+JSON body of its own fields. Those source pins do not attest to a supplied server's revision.
 """
 
 from __future__ import annotations
@@ -42,7 +43,16 @@ SOCKET_TIMEOUT_SECONDS = 30.0
 POLL_INTERVAL_SECONDS = 0.1
 # Keeps the poll budget past the default 3600 s attempt timeout.
 MAX_POLLS = 50000
-_ACTIVE_STATUSES = {"queued", "pending", "in_progress", "processing", "running"}
+# trtllm-serve reports "generating" during inference and "postprocessing" while it encodes.
+_ACTIVE_STATUSES = {
+    "queued",
+    "pending",
+    "in_progress",
+    "processing",
+    "running",
+    "generating",
+    "postprocessing",
+}
 _FAILED_STATUSES = {"failed", "cancelled", "canceled"}
 _TERMINAL_STATUSES = _FAILED_STATUSES | {"completed", "succeeded", "success"}
 _CHUNK_BYTES = 64 * 1024
@@ -98,6 +108,8 @@ SGLANG_OUTPUT_COMPRESSION = {18: 63}
 # vLLM-Omni v0.32.0 delivers Wan2.2 at libx264 ultrafast CRF 18; SGLang defaults to fast CRF 25.
 # A schema 1 Wan2.2 plan declares no encoding, so SGLang requests vLLM-Omni's.
 _WAN22_SCHEMA_1_ENCODING = {"preset": "ultrafast", "crf": 18}
+# Runtimes whose /v1/videos takes a JSON body; vLLM-Omni takes a multipart form.
+_JSON_RUNTIMES = frozenset({"sglang", "trt"})
 
 
 def _digest(value: Any) -> str:
@@ -188,6 +200,36 @@ def _sglang_encoding(encoding: dict[str, Any]) -> dict[str, Any]:
 def _vllm_omni_codec_options(encoding: dict[str, Any]) -> dict[str, str]:
     # vLLM-Omni v0.32.0's video response encoder applies these over crf 18 for every model.
     return {"preset": encoding["preset"], "crf": str(encoding["crf"])}
+
+
+def _trt_encoding(encoding: dict[str, Any]) -> dict[str, Any]:
+    # trtllm-serve's encoder fields of a video request, read at NVIDIA/TensorRT-LLM
+    # 7172f6a835e616ac9d10069f82c19bd617ecf1d7: a libx264 preset name and a CRF that must be a
+    # JSON integer, both accepted only for MP4 output.
+    return {"x264_preset": encoding["preset"], "x264_crf": encoding["crf"]}
+
+
+def _trt_payload(plan: dict[str, Any], slot: dict[str, Any]) -> dict[str, Any]:
+    """TensorRT-LLM's H3 request, which refuses any top-level field it does not declare.
+
+    Its H3 pipeline fixes the task, both flow shifts and the audio layout, so the request names
+    none of them. The delivered stream is checked against the plan like every other engine's.
+    """
+    generation = plan["generation"]
+    return {
+        "model": plan["model_id"],
+        "prompt": slot["prompt"],
+        "seed": slot["seed"],
+        # trtllm-serve counts the schedule's sigma points, not its denoising updates.
+        "num_inference_steps": plan["fairness"]["schedule"]["sigma_points"],
+        "width": generation["width"],
+        "height": generation["height"],
+        "fps": generation["fps"],
+        "num_frames": generation["frame_count"],
+        "format": "mp4",
+        # run_plan sends this request only for a schema 2 plan, which declares its encoding.
+        **_trt_encoding(requested_encoding(plan)),
+    }
 
 
 def _case(case: Any, name: str) -> None:
@@ -364,6 +406,8 @@ def _wan22_payload(plan: dict[str, Any], slot: dict[str, Any], runtime: str) -> 
 def _payload(plan: dict[str, Any], slot: dict[str, Any], runtime: str) -> dict[str, Any]:
     if plan["model_id"] == WAN22_MODEL_ID:
         return _wan22_payload(plan, slot, runtime)
+    if runtime == "trt":
+        return _trt_payload(plan, slot)
     generation = plan["generation"]
     encoding = requested_encoding(plan)
     target = {
@@ -778,6 +822,9 @@ def run_plan(
             raise ValueError(
                 "SGLang Wan2.2 runs need a sealed server launch whose --flow-shift equals the plan"
             )
+    if runtime == "trt" and (plan["model_id"] != H3_MODEL_ID or schema_version(plan) != 2):
+        # The step count and the encoding it is sent are the schema 2 plan's fairness block.
+        raise ValueError(f"TensorRT-LLM requests are reviewed for schema 2 {H3_MODEL_ID} plans")
     _positive(timeout_seconds, "timeout_seconds", maximum=86400)
     safe_endpoint, parts, api_path = _endpoint(endpoint)
     # Resolve dependency availability before generating anything or creating a run directory.
@@ -932,7 +979,7 @@ def run_plan(
             )
             body, content_type = (
                 (canonical_json_bytes(payload), "application/json")
-                if runtime == "sglang"
+                if runtime in _JSON_RUNTIMES
                 else _multipart(payload)
             )
             if len(body) > MAX_JSON_BYTES:

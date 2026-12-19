@@ -1,0 +1,54 @@
+schema: 2
+name: h3-trtllm-agg-ulysses
+
+resources:
+  gpu_type: b200
+
+services:
+  - name: video-server
+    # The image ships no ffmpeg, which trtllm-serve encodes MP4 with.
+    preamble: >-
+      python3 -m pip install --quiet --no-cache-dir --no-deps --only-binary :all: --upgrade
+      --target /tmp/trtllm-ffmpeg imageio-ffmpeg==0.6.0
+      && ln -sf /tmp/trtllm-ffmpeg/imageio_ffmpeg/binaries/ffmpeg-linux-$(uname -m)-v7.0.2
+      /tmp/trtllm-ffmpeg/ffmpeg
+      && export PATH="$PATH:/tmp/trtllm-ffmpeg" && ffmpeg -version
+    args:
+      - --model-view
+      - snapshot
+      - --
+      - python3
+      - -m
+      - evaluator.trt_serve
+      - --model-path
+      - "{model_path}"
+      - --num-gpus
+      - "{gpus_per_node}"
+      - --ulysses-degree
+      - "{gpus_per_node}"
+      - --tp-size
+      - "1"
+      - --vae-patch-parallel-size
+      - "{gpus_per_node}"
+      - --attention-backend
+      - FA4
+      - --enable-torch-compile
+      - "false"
+      - --enable-cuda-graph
+      - "false"
+      - --warmup-resolutions
+      - 1344x768
+      - --warmup-num-frames
+      - "124"
+      - --host
+      - 0.0.0.0
+      - --port
+      - "30283"
+    env:
+      VIDEO_RUNTIME_REVISION: bbd787ac5880ea1ecb166767af97719dfaa38a96
+      # The step's own /tmp: the server writes each clip there before the client downloads it.
+      TRTLLM_MEDIA_STORAGE_PATH: /tmp/trtllm-media
+      OMP_NUM_THREADS: "8"
+    readiness:
+      # A cold node imports the image and reads the checkpoint from the shared cache first.
+      timeout_seconds: 3600

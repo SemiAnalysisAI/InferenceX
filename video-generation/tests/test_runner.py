@@ -201,6 +201,9 @@ def fixture_server():
                         if state["mode"] == "timeout"
                         else ("failed" if state["mode"] == "job_failed" else "completed")
                     )
+                    if state["mode"] == "trt":
+                        states = ("generating", "postprocessing", "completed")
+                        status = states[min(state["polls"][self.path], len(states)) - 1]
                     self.send_json(
                         200,
                         {
@@ -370,6 +373,53 @@ def test_fairness_request_and_disjoint_warmup_reach_local_http_fixture(
             == {"preset": "ultrafast", "crf": "18"}
             for post in server["posts"]
         )
+
+
+def test_trt_request_declares_the_plan_in_the_fields_trtllm_serve_accepts(
+    tmp_path, mocked_media, fixture_server
+):
+    path = Path(__file__).resolve().parents[1] / "specs/h3-v2.yaml"
+    plan = video_spec.plan_for(video_spec.load_spec(path), "release-v2")
+    plan["cases"] = plan["cases"][:1]
+    # A CRF of this test's own, so the requested one can only come from the plan.
+    plan["fairness"]["encoding"]["crf"] = 20
+    endpoint, server = fixture_server(mode="trt")
+    run = execute(plan, tmp_path / "trt", endpoint, runtime="trt")
+    assert run["status"] == "complete"
+    # The step field counts sigma points, one more than the plan's 49 denoising updates.
+    assert server["posts"][1] == {
+        "model": "MiniMaxAI/MiniMax-H3",
+        "prompt": plan["cases"][0]["prompt"],
+        "seed": plan["cases"][0]["seed"],
+        "num_inference_steps": 50,
+        "width": 1344,
+        "height": 768,
+        "fps": 24,
+        "num_frames": 124,
+        "format": "mp4",
+        "x264_preset": "ultrafast",
+        "x264_crf": 20,
+    }
+    # trtllm-serve takes the CRF as a JSON integer only: it refuses 20.0 and "20".
+    assert all(type(post["x264_crf"]) is int for post in server["posts"])
+    assert all(
+        record["expected_media"]["encoding"] == plan["fairness"]["encoding"]
+        for record in run["records"]
+    )
+    assert [record["provider_status"] for record in run["records"]] == ["completed"] * 2
+    assert sorted(server["polls"].values()) == [3, 3]
+
+
+@pytest.mark.parametrize(
+    ("spec", "set_id"), [("wan22-v2.yaml", "release-v1"), ("h3.yaml", "release-v1")]
+)
+def test_trt_serves_only_a_schema_2_h3_plan(tmp_path, fixture_server, spec, set_id):
+    path = Path(__file__).resolve().parents[1] / "specs" / spec
+    plan = video_spec.plan_for(video_spec.load_spec(path), set_id)
+    endpoint, server = fixture_server()
+    with pytest.raises(ValueError, match="reviewed for schema 2 MiniMaxAI/MiniMax-H3 plans"):
+        execute(plan, tmp_path / "run", endpoint, runtime="trt")
+    assert not (tmp_path / "run").exists() and not server["posts"]
 
 
 @pytest.mark.parametrize("spec", ["h3-v2.yaml", "wan22-v2.yaml"])

@@ -47,6 +47,11 @@ SERVER_FLAGS = {
         "--tensor-parallel-size": ("tp_size", int),
         "--usp": ("ulysses_degree", int),
     },
+    "trt": {
+        "--tp-size": ("tp_size", int),
+        "--ulysses-degree": ("ulysses_degree", int),
+        "--attention-backend": ("attention_backend", str),
+    },
 }
 
 

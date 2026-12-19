@@ -35,7 +35,8 @@ Both actions first load the selected spec and set from `specs/` and check its
 `plan_sha256` against the bound value.
 
 - `serve` records the sealed server spec and launch, then execs the engine
-  (`sglang` or `vllm-omni`) on the job's GPUs.
+  (`sglang`, `vllm-omni`, or `trtllm-serve` through its harness entry
+  `python3 -m evaluator.trt_serve`) on the job's GPUs.
 - `client` runs the same plan against the service endpoint at concurrency 1,
   the only `CONC_LIST` a validated row carries, writes the cell under
   `gpu/c1/` and publishes its measured window.

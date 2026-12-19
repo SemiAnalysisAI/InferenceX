@@ -79,7 +79,35 @@ SGLANG = Policy(
     # null, so the log line is the only evidence.
     optimizations={"cache-dit": re.compile(r"Enabling cache-dit on ")},
 )
-POLICIES: dict[str, Policy] = {"sglang": SGLANG}
+TRT = Policy(
+    # Read from the visual_gen_engine line, which states what the loaded pipeline runs with.
+    # TensorRT-LLM keeps no conditioning across requests, so the line has no field for it.
+    required_args={
+        "quant_algo": None,
+        "quant_attention": False,
+        "sparse_attention": False,
+        "step_cache": False,
+        "lora": False,
+    },
+    # Placement and compilation are allowed but count in latency.
+    recorded_args=(
+        "pipeline",
+        "world_size",
+        "tp_size",
+        "ulysses_size",
+        "cfg_size",
+        "cpu_offload",
+        "torch_compile",
+        "cuda_graphs",
+    ),
+    # AttentionConfig.backend at NVIDIA/TensorRT-LLM@7172f6a835e616ac9d10069f82c19bd617ecf1d7
+    # (tensorrt_llm/visual_gen/args.py). Quantized and sparse attention are separate settings,
+    # required off above.
+    dense_attention=frozenset({"VANILLA", "TRTLLM", "CUDNN", "FLASHINFER", "CUTEDSL", "FA4"}),
+    dit_dtypes={"bf16": "bfloat16"},
+    optimizations={},
+)
+POLICIES: dict[str, Policy] = {"sglang": SGLANG, "trt": TRT}
 
 # SGLang's log grammar. A progress fragment cannot span a line break, so interleaved
 # access-log lines split the denoise bar without corrupting any "<step>/<total> [" match.
@@ -106,6 +134,26 @@ _PLAN_FIELDS = {
     "fps": "fps",
     "infer_steps": "num_inference_steps",
     "flow_shift": "flow_shift",
+}
+
+
+# TensorRT-LLM's work log: one JSON object after each tag, as NVIDIA/TensorRT-LLM logs them
+# (read at 7172f6a835e616ac9d10069f82c19bd617ecf1d7, where every object carries
+# schema_version 1). visual_gen_engine comes once from the loaded pipeline,
+# visual_gen_request names the engine request of each job, and visual_gen_denoise carries the
+# parameters and step counts of each engine request. Its size, frame count and frame rate are
+# read from the request's output when it has one, which the line marks with from_output, and
+# are the requested values otherwise.
+_TRT_LINE = re.compile(
+    r"^\[[^\]\n]*\] \[TRT-LLM\] \[I\] (?:(?:\[[^\]\n]*\])+ )?(visual_gen_\w+): (\{.*\})$", re.M
+)
+# Logged denoise field -> plan.generation key. The engine names no flow shift: its H3 pipeline
+# fixes both. Its num_inference_steps counts the schedule's sigma points.
+_TRT_PLAN_FIELDS = {
+    "width": "width",
+    "height": "height",
+    "num_frames": "frame_count",
+    "fps": "fps",
 }
 
 
@@ -258,6 +306,137 @@ def _requests(text: str, generation: Mapping[str, Any], records: list[dict]) -> 
     return attested
 
 
+def _trt_lines(text: str) -> dict[str, list[dict]]:
+    lines: dict[str, list[dict]] = {}
+    for tag, body in _TRT_LINE.findall(text):
+        record = _json_object(body) or {}
+        # Another schema_version may give a field another meaning: such a record reads as a
+        # line that does not parse, and every check that needs it fails.
+        lines.setdefault(tag, []).append(record if record.get("schema_version") == 1 else {})
+    return lines
+
+
+def _trt_server(policy: Policy, text: str, precision: str) -> tuple[dict, list[dict]]:
+    lines = _trt_lines(text).get("visual_gen_engine", [])
+    engine = lines[0] if len(lines) == 1 else {}
+    required = policy.required_args
+    # quant_algos has one entry per transformer: a checkpoint can declare a quantization that
+    # the server settings leave unset.
+    quant_algos = engine.get("quant_algos")
+    quantized = (
+        sorted(name for name, algo in quant_algos.items() if algo is not None)
+        if isinstance(quant_algos, dict)
+        else None
+    )
+    features_off = quantized == [] and all(
+        key in engine and engine[key] == value for key, value in required.items()
+    )
+    backend = engine.get("attention_backend")
+    # dit_dtypes lists the dtype of every floating-point transformer parameter as loaded. The
+    # MiniMax-H3 checkpoint keeps its input and output projections and its timestep embedder
+    # in float32, so float32 may stand beside the declared dtype; no other dtype may.
+    dtypes = engine.get("dit_dtypes")
+    dit_dtype = policy.dit_dtypes.get(precision)
+    allowed = (dit_dtype, "float32")
+    observed = {key: engine[key] for key in policy.recorded_args if key in engine}
+    return observed, [
+        _check(
+            "server.args",
+            bool(engine),
+            len(lines),
+            1,
+            "exactly one visual_gen_engine line that parses as a JSON object of schema_version 1",
+        ),
+        _check(
+            "server.quality_features_off",
+            features_off,
+            {
+                **{key: engine[key] for key in required if key in engine},
+                "quantized_transformers": quantized,
+            },
+            {**required, "quantized_transformers": []},
+            "no quantization, step cache, LoRA, quantized or sparse attention",
+        ),
+        _check(
+            "server.attention_backends",
+            isinstance(backend, str) and backend in policy.dense_attention,
+            backend,
+            sorted(policy.dense_attention),
+            "the attention backend is dense and full precision",
+        ),
+        _check(
+            "server.dit_dtype",
+            dit_dtype is not None
+            and isinstance(dtypes, list)
+            and dit_dtype in dtypes
+            and all(name in allowed for name in dtypes),
+            dtypes,
+            None if dit_dtype is None else sorted(set(allowed)),
+            f"DiT weights load in the declared {precision} precision, or in float32",
+        ),
+    ]
+
+
+def _trt_requests(text: str, plan: Mapping[str, Any], records: list[dict]) -> list[dict]:
+    lines = _trt_lines(text)
+    engine_requests: dict[str, list[int]] = {}
+    for line in lines.get("visual_gen_request", []):
+        if isinstance(line.get("job_id"), str) and isinstance(line.get("request_id"), int):
+            engine_requests.setdefault(line["job_id"], []).append(line["request_id"])
+    denoised: dict[int, list[dict]] = {}
+    for line in lines.get("visual_gen_denoise", []):
+        if isinstance(line.get("request_id"), int):
+            denoised.setdefault(line["request_id"], []).append(line)
+    generation = plan["generation"]
+    schedule = (plan.get("fairness") or {}).get("schedule") or {}
+    declared = {name: generation.get(key) for name, key in _TRT_PLAN_FIELDS.items()}
+    declared["num_inference_steps"] = schedule.get("sigma_points")
+    updates = schedule.get("denoising_updates")
+    full_schedule = {"completed": updates, "total": updates}
+    attested = []
+    for record in records:
+        if not (record.get("attempted") and record.get("job_id")):
+            continue
+        # A job named twice, or an engine request logged twice, stays unbound and fails.
+        named = engine_requests.get(record["job_id"], [])
+        matches = denoised.get(named[0], []) if len(named) == 1 else []
+        found = len(matches) == 1
+        line = matches[0] if found else {}
+        expected = {**declared, "seed": record.get("seed")}
+        parameters = {name: line[name] for name in expected if name in line}
+        denoise = {name: line.get(name) for name in full_schedule}
+        attested.append(
+            {
+                "slot_id": record.get("slot_id"),
+                "job_id": record["job_id"],
+                "checks": [
+                    _check(
+                        "request.server_record",
+                        found,
+                        len(matches),
+                        1,
+                        "exactly one visual_gen_denoise line carries this job's engine request",
+                    ),
+                    _check(
+                        "request.parameters",
+                        found and parameters == expected,
+                        parameters or None,
+                        expected,
+                        "the engine ran the declared shape, seed and schedule",
+                    ),
+                    _check(
+                        "request.denoise_steps",
+                        found and updates is not None and denoise == full_schedule,
+                        denoise,
+                        full_schedule,
+                        "the denoise loop completed the declared number of updates",
+                    ),
+                ],
+            }
+        )
+    return attested
+
+
 def attest(runtime: str, server_log: Path, plan: dict, records: list[dict], precision: str) -> dict:
     """Check the engine's log against the plan and every attempted request; a missing log fails."""
     try:
@@ -265,8 +444,12 @@ def attest(runtime: str, server_log: Path, plan: dict, records: list[dict], prec
     except OSError:
         data = None
     text = (data or b"").decode("utf-8", errors="replace")
-    observed, server_checks = _server(POLICIES[runtime], text, precision)
-    requests = _requests(text, plan["generation"], records)
+    if runtime == "trt":
+        observed, server_checks = _trt_server(POLICIES[runtime], text, precision)
+        requests = _trt_requests(text, plan, records)
+    else:
+        observed, server_checks = _server(POLICIES[runtime], text, precision)
+        requests = _requests(text, plan["generation"], records)
     every = server_checks + [check for request in requests for check in request["checks"]]
     return {
         "schema_version": SCHEMA_VERSION,
