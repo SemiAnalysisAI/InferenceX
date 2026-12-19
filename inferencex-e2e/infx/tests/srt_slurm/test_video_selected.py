@@ -256,7 +256,8 @@ def test_trt_recipe_binds_only_reviewed_settings_through_the_harness(native_frag
     selected = {**ENV, "FRAMEWORK": "trt", "VIDEO_SPEC": "h3-v2.yaml", "VIDEO_SET": "release-v2"}
     # The engine has no conditioning reuse to switch off, so the fairness check asks for none.
     recipe = video.prepare(write(raw), selected, root=ROOT)
-    # The image has no PyAV: the client step installs it, then runs the shared client command.
+    # The image has no PyAV (the same FFmpeg gap as the server's): the client step installs it,
+    # then runs the shared client command.
     shared = video.compose_video_recipe(write(raw), root=ROOT)["benchmark"]["command"]
     assert recipe["benchmark"]["command"].endswith(f" && exec {shared}")
     [bound] = recipe["services"]

@@ -1,9 +1,13 @@
 """Serve a video model through trtllm-serve from the flags a recipe declares.
 
-trtllm-serve reads its VisualGen settings from a file (``--visual_gen_args``), and a recipe can
-set only arguments and environment. This entry takes each setting as a flag, so the binder's
-registry reviews it and the launch receipt records it, writes the file beside that receipt and
-execs trtllm-serve. A setting without a flag here keeps the engine's default.
+trtllm-serve takes its VisualGen settings (parallel layout, attention backend, compile, CUDA
+graph, warm-up) only from a YAML file (``--visual_gen_args``): it has no command-line flag for
+them, and its ``--set`` overrides do not reach them. A recipe here can set only arguments and
+environment, not a file. This entry bridges the two: it takes each setting as a flag, so the
+binder's registry reviews it and the launch receipt records it, writes the file beside that
+receipt and execs trtllm-serve. A setting without a flag here keeps the engine's default.
+The entry would not be needed if trtllm-serve accepted these settings as command-line flags,
+or if a recipe could carry an engine settings file.
 
 The file names no encoding. trtllm-serve takes the encoder settings of a clip from its request
 (NVIDIA/TensorRT-LLM at 7172f6a835e616ac9d10069f82c19bd617ecf1d7), so the

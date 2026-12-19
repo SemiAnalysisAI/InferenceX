@@ -94,15 +94,17 @@ delivers by default. TensorRT-LLM's MiniMax-H3 requests carry the plan's
 `num_inference_steps` counts the schedule's sigma points, one more than the
 denoising updates. The client refuses this engine for any plan but a schema
 version 2 MiniMax-H3 plan.
-`trtllm-serve` reads its VisualGen settings from a file, so a TensorRT-LLM recipe's
-engine command is the harness entry `python3 -m evaluator.trt_serve`. The entry
+`trtllm-serve` takes its VisualGen settings only from a YAML file and has no
+command-line flag for them, so a TensorRT-LLM recipe's engine command is the harness
+entry `python3 -m evaluator.trt_serve`. The entry
 writes the settings its reviewed flags name to `visual-gen-args.json` beside the
 launch receipt and starts `trtllm-serve` with `--visual_gen_args <file>` and
 `--no-telemetry`, two options no recipe names. It refuses to start unless the recipe
 sets `TRTLLM_MEDIA_STORAGE_PATH`, where the server writes each clip.
 It starts the engine without the job step's `PMI_*`, `PMIX_*` and
 `OMPI_COMM_WORLD_*` variables and prints the names it removed.
-The TensorRT-LLM image ships no ffmpeg, which `trtllm-serve` encodes MP4 with. The
+The TensorRT-LLM image does not ship ffmpeg with x264, which `trtllm-serve` needs for
+MP4 (H.264) output. The
 engine's one reviewed preamble installs `imageio-ffmpeg==0.6.0` from PyPI into the
 server step's `/tmp`, puts the ffmpeg 7.0.2 it carries last on `PATH`, and prints
 the version of the `ffmpeg` the engine will find. The SGLang child
@@ -118,7 +120,8 @@ block runs `python3 -m infx.bench video client` as the custom benchmark for ever
 recipe. It resolves the native service IP and measurement-window directory at
 runtime, preserving per-concurrency outputs and native power windows. Its request
 timeout and environment are supplied by that block. The client step runs in the
-engine's image. The TensorRT-LLM image has no PyAV, so for that engine alone the
+engine's image. The same FFmpeg gap leaves the TensorRT-LLM image without PyAV, so
+for that engine alone the
 binder puts `_TRT_CLIENT_SETUP` in front of the block's command: it installs
 `av==16.1.0`, the version `video-generation/pyproject.toml` pins, from PyPI into
 the client step's `/tmp`. Both installs add files outside the image's own folders,

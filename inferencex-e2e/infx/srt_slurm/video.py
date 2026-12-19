@@ -62,8 +62,10 @@ _TRT_ENCODER_PREAMBLE = (
     " /tmp/trtllm-ffmpeg/ffmpeg"
     ' && export PATH="$PATH:/tmp/trtllm-ffmpeg" && ffmpeg -version'
 )
-# The image has no PyAV, which the client reads every clip with; video-generation/pyproject.toml
-# pins 16.1.0. The client step has no preamble, so bind_video puts this before its command.
+# The same gap as _TRT_ENCODER_PREAMBLE, on the client side: the image ships no FFmpeg with x264,
+# and PyAV, the FFmpeg binding the client reads every clip with, is not in it either;
+# video-generation/pyproject.toml pins 16.1.0. The client step has no preamble, so bind_video
+# puts this before its command.
 _TRT_CLIENT_SETUP = (
     "python3 -m pip install --quiet --no-cache-dir --no-deps --only-binary :all: --upgrade"
     " --target /tmp/trtllm-pyav av==16.1.0"
@@ -444,8 +446,9 @@ _REVIEWED = {
             "--ulysses-degree": None,
             "--vae-patch-parallel-size": None,
             # AttentionConfig.backend in tensorrt_llm/visual_gen/args.py at
-            # NVIDIA/TensorRT-LLM@7172f6a835e616ac9d10069f82c19bd617ecf1d7. Quantized and sparse
-            # attention are separate settings there, which no flag here names.
+            # NVIDIA/TensorRT-LLM@7172f6a835e616ac9d10069f82c19bd617ecf1d7. It picks the kernel
+            # only. Quantized and sparse attention are separate settings there, and no flag here
+            # names them, so a row runs dense attention in BF16.
             "--attention-backend": frozenset(
                 {"VANILLA", "TRTLLM", "CUDNN", "FLASHINFER", "CUTEDSL", "FA4"}
             ),
@@ -467,8 +470,9 @@ _REVIEWED = {
             "VIDEO_RUNTIME_REVISION": None,
             "VIDEO_SERVER_PORT": None,
         },
-        # The image ships no ffmpeg, which trtllm-serve encodes MP4 with; the installed one goes
-        # last on PATH. Joined with &&, a failed install stops the step before the engine starts.
+        # The image does not ship ffmpeg with x264, which trtllm-serve needs for MP4 (H.264)
+        # output; the installed one goes last on PATH. Joined with &&, a failed install stops the
+        # step before the engine starts.
         preambles=frozenset({_TRT_ENCODER_PREAMBLE}),
         # evaluator.trt_serve starts only with every one of its flags, so a row that leaves
         # one out is refused here and not on the GPU node.

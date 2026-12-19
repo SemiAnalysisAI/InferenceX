@@ -6,7 +6,8 @@ resources:
 
 services:
   - name: video-server
-    # The image ships no ffmpeg, which trtllm-serve encodes MP4 with.
+    # The TensorRT-LLM image does not ship ffmpeg with x264, which trtllm-serve needs for MP4
+    # (H.264) output.
     preamble: >-
       python3 -m pip install --quiet --no-cache-dir --no-deps --only-binary :all: --upgrade
       --target /tmp/trtllm-ffmpeg imageio-ffmpeg==0.6.0
