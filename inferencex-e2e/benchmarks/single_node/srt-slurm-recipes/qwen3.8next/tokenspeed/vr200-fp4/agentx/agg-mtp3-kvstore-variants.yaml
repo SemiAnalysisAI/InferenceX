@@ -163,6 +163,7 @@ override_tp1_c256:
   benchmark:
     env:
       CONC: '256'
+      KV_OFFLOAD_DRAM_SIZE: '352GB'
       AIPERF_MAX_CONTEXT_LENGTH: '262144'
 
 override_tp1_c248:
@@ -197,6 +198,7 @@ override_tp1_c248:
   benchmark:
     env:
       CONC: '248'
+      KV_OFFLOAD_DRAM_SIZE: '352GB'
       AIPERF_MAX_CONTEXT_LENGTH: '262144'
 
 override_tp1_c34:
@@ -209,3 +211,4 @@ override_tp1_c34:
   benchmark:
     env:
       CONC: '34'
+      KV_OFFLOAD_DRAM_SIZE: '320GB'

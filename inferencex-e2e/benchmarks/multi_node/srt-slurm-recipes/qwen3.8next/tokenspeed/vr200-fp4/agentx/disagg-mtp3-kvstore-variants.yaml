@@ -204,3 +204,7 @@ override_1p2d_c176:
       workers: 2
       args:
         kvstore-size: 64
+  benchmark:
+    env:
+      # 352 GB on the prefill worker plus 64 GB on each of the two decode workers.
+      KV_OFFLOAD_DRAM_SIZE: '480GB'
