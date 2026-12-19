@@ -146,8 +146,10 @@ The `ElasticBuffer` of [DeepEP #605](https://github.com/deepseek-ai/DeepEP/pull/
 upstream `main`. The adapter fails closed unless the loaded `deep_ep` exposes `ElasticBuffer`.
 
 - **`normal`** runs vLLM's `deepep_v2` configuration (`library_config.engine_contract = "vllm"`):
-  `do_cpu_sync=False`, `do_expand=False`, receive bounded at the next power of two of T,
-  `prefer_overlap_with_compute=False` (64 SMs), `allow_multiple_reduction=False`. No dispatch waits
+  `do_cpu_sync=False`, `do_expand=False`, `prefer_overlap_with_compute=False` (64 SMs),
+  `allow_multiple_reduction=False`. V2 and V2.6 round receive capacity per rank up to the next
+  power of two of T, with a minimum of two capped by the allocated buffer. This avoids a slow
+  combine epilogue at T=1 on Kimi K3.1 Pro without adding a token. No dispatch waits
   on the host. `dispatch` includes vLLM's receive-side expert-ID globalization, its Triton kernel
   vendored unchanged (`library_config.globalize_recv_ids`); the adapter fails closed without
   triton. `combine` is vLLM's `finalize_async`: combine on DeepEP's stream, a device-side join,
