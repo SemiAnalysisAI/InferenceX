@@ -691,7 +691,7 @@ def test_plan_holds_no_op_images_and_claimed_demand_and_orders_idle_clusters_fir
     families[("unpublished",)] = {
         "configs/nvidia-master.yaml:claimed": discovery.Family(frozenset({"big"}), 1, 30, False)}
     items = [{"source-status": "baseline", "source-id": name, "source": source,
-              "benchmark-age-days": 1} for name, source in sources.items()]  # fmt: skip
+              "benchmark-age-days": 15} for name, source in sources.items()]  # fmt: skip
     claimed = OwnedCandidate(id=candidate_id("claimed"), family="configs/nvidia-master.yaml:claimed",
                              base="a" * 40)  # fmt: skip
 
@@ -769,7 +769,7 @@ def plan_curves(tmp_path, monkeypatch, curves, *, history=None, closed=None, pul
     monkeypatch.setattr(klaud.subprocess, "check_output", lambda *_args, **_kwargs: "a" * 40)
     monkeypatch.setattr(planner, "fetch_catalog", lambda _policy: ([
         {"source-status": "baseline", "source-id": "1", "source": source,
-         "benchmark-age-days": 0}], []))  # fmt: skip
+         "benchmark-age-days": 14}], []))  # fmt: skip
     monkeypatch.setattr(api, "fetch", lambda _resource: SimpleNamespace(payload={"models": (
         [{"name": "Model One", "dbKeys": ["m0", "m1"]}] if models is None else models)}))  # fmt: skip
     monkeypatch.setattr(github, "read", read)
@@ -1268,3 +1268,23 @@ def test_select_leaves_every_slot_a_session_holds_however_it_was_counted(active,
     assert selection["candidates"] == [context["id"] for context in contexts[:taken]]
     assert selection["deferred-reason"] == (
         "active-sessions-unavailable" if running is None and active < 5 else None)
+
+
+def test_choose_waits_for_the_bump_interval_of_the_newest_family_benchmark():
+    source = feed_source("m1", "example/sglang:v1")
+    older = {**source, "image": "example/sglang:v0", "date": "2026-09-01"}
+    target = discovery.Family(frozenset({"a"}), 1, 1, False)
+    families = {discovery.observation_key(row): {"configs/nvidia-master.yaml:f": target}
+                for row in (source, older)}  # fmt: skip
+
+    def items(age):
+        return [{"source-status": "baseline", "source-id": "new", "source": source,
+                 "benchmark-age-days": age},
+                {"source-status": "baseline", "source-id": "old", "source": older,
+                 "benchmark-age-days": 49}]  # fmt: skip
+
+    waiting = planner.choose(items(planner.BUMP_INTERVAL_DAYS - 1), {"a": 8}, set(), families)
+    due = planner.choose(items(planner.BUMP_INTERVAL_DAYS), {"a": 8}, set(), families)
+
+    assert waiting == []
+    assert [candidate["source"] for candidate in due] == [source]

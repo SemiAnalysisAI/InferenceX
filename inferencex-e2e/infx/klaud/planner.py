@@ -38,6 +38,7 @@ PRODUCER_ALTERNATES = 3
 REVIEW_PER_SLOT = 3
 REVIEW_MARGIN = 4
 FINISHED_BACKLOG_CAP = 8
+BUMP_INTERVAL_DAYS = 14
 KLAUD_BRANCH = re.compile(r"^klaud[e]?/auto-")
 
 
@@ -50,6 +51,8 @@ def choose(
     """Order one candidate per unclaimed family that fits the headroom of every target cluster.
 
     A branch or claim of the family, or of a single-key family of one of its keys, occupies it.
+    A family whose newest benchmark is younger than BUMP_INTERVAL_DAYS waits, so each family
+    moves to its newest image at most once per interval.
     The order is a weighted shuffle: a family's weight is its benchmark age in days plus one, so
     older images tend to lead without starving recent ones. Headroom is checked but not consumed
     here, so the overlap review keeps alternatives. A family whose keys use different images
@@ -66,15 +69,19 @@ def choose(
         reverse=True,
     )
     newest: dict[tuple[str, str], dict] = {}
+    recent = set()
     for item in valid:
         for family in families.get(observation_key(item["source"]), {}):
             newest.setdefault((family, observation_key(item["source"])[-1]), item["source"])
+            if item["benchmark-age-days"] < BUMP_INTERVAL_DAYS:
+                recent.add(family)
     for item in valid:
         row = item["source"]
         image = observation_key(row)[-1]
         for family, record in sorted(families.get(observation_key(row), {}).items()):
             if (
                 family in seen
+                or family in recent
                 or occupying_branches(row, family) & occupied
                 or any(headroom.get(cluster, 0) < record.node_demand for cluster in record.clusters)
             ):
