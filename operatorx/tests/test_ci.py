@@ -11,42 +11,28 @@ from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from operatorx import ci
 from operatorx import main as benchmark
-from operatorx.core import Result, UnsupportedOpError
 
 
 def platforms(runner="cluster:h100-dsxe", gpus=8, architecture="linux/amd64"):
-    return {runner: {"gpus_per_node": gpus, "image_platform": architecture}}
+    return {runner: {"cluster": "test_cluster", "platform": "nvidia", "gpus_per_node": gpus,
+                     "image_platform": architecture}}
 
 
 DIGEST = "sha256:" + "a" * 64
 
 
-def registry(digests, pruned=()):
-    return types.SimpleNamespace(
-        resolve_image_digest=lambda image: digests.get(image, ""),
-        image_tag_missing=lambda image: image in pruned,
-    )
+def registry(digests):
+    return lambda image: digests.get(image, "")
 
 
-def test_a_pruned_recipe_tag_runs_on_the_backends_own_image():
-    cells = [{"image": "recipe:gone", "backends": ["vllm"], "recipe": "r"}]
-    ci.resolve_digests(
-        cells, {"vllm": {"image": "own:1"}}, registry({"own:1": DIGEST}, {"recipe:gone"})
-    )
-    assert cells == [{
-        "image": "own:1", "backends": ["vllm"], "recipe": "r",
-        "recipe_image_unavailable": "recipe:gone", "digest": DIGEST,
-    }]
-
-
-def test_a_registry_that_does_not_answer_fails_planning_without_swapping_the_image():
-    cells = [{"image": "recipe:1", "backends": ["vllm"], "recipe": "r"}]
-    with pytest.raises(RuntimeError, match="cannot resolve image digest: recipe:1"):
-        ci.resolve_digests(cells, {"vllm": {"image": "own:1"}}, registry({"own:1": DIGEST}))
-    assert cells == [{"image": "recipe:1", "backends": ["vllm"], "recipe": "r"}]
+def test_a_registry_that_does_not_answer_fails_planning():
+    cells = [{"image": "own:1", "backends": ["vllm"]}, {"image": "gone:1", "backends": ["vllm"]}]
+    with pytest.raises(RuntimeError, match="cannot resolve image digest: gone:1"):
+        ci.resolve_digests(cells, registry({"own:1": DIGEST}))
+    assert cells[0]["digest"] == DIGEST and "digest" not in cells[1]
 
 
 def test_plan_chunks_by_world_size():
@@ -99,8 +85,8 @@ def test_plan_rejects_unexecutable_selection(runner, backends, worlds, shapes, c
 def test_plan_bounds_world_size_to_physical_arm_node():
     shapes = {
         "tiny": [
-            {"type": "gemm", "args": {"m": 2}},
-            {"type": "allreduce", "args": {"parallel": {"tp": 8}}},
+            {"type": "gemm", "args": {"m": [2, 4]}},  # one entry, two sizes
+            {"type": "gemm", "args": {"parallel": {"tp": 8}}},
         ]
     }
     hardware = platforms("cluster:gb200-nv", 4, "linux/arm64")
@@ -108,9 +94,14 @@ def test_plan_bounds_world_size_to_physical_arm_node():
         "cluster:gb200-nv", ["torch"], shapes, {"torch": {"image": "image:1"}}, [1], 50, hardware
     )
     assert result["excluded_shapes"] == 1
-    assert result["include"][0]["cases"] == [
-        {"testlist": "tiny", "shape": shapes["tiny"][0]}
+    cases = result["include"][0]["cases"]
+    assert cases == [
+        {"testlist": "tiny", "entry": 0, "shape": {"type": "gemm", "args": {"m": 2}}},
+        {"testlist": "tiny", "entry": 0, "shape": {"type": "gemm", "args": {"m": 4}}},
     ]
+    # a lane's cases are staged as the entry again, so its layer is built once
+    assert ci.staged_entries(cases) == [{"type": "gemm", "args": {"m": [2, 4]}}]
+    assert ci.staged_entries(cases[1:]) == [{"type": "gemm", "args": {"m": 4}}]
     assert result["include"][0]["image_platform"] == "linux/arm64"
     with pytest.raises(ValueError, match="4-GPU"):
         ci.plan(
@@ -144,9 +135,7 @@ def test_image_import_separates_architectures_and_refuses_wrong_host(
     monkeypatch.setattr(ci.subprocess, "run", external)
     digest = "sha256:" + "a" * 64
     # only registry traffic is faked; the real reference parser runs
-    probe = ci.probe_module()
-    monkeypatch.setattr(probe, "resolve_image_digest", lambda image: digest)
-    monkeypatch.setattr(ci, "probe_module", lambda: probe)
+    monkeypatch.setattr(ci.registry, "resolve_image_digest", lambda image: digest)
     args = types.SimpleNamespace(
         image="nvcr.io/nvidia/pytorch:test",
         digest=digest,
@@ -201,41 +190,18 @@ def test_amd_staging_uses_shared_runner_root(tmp_path, monkeypatch):
         ci.shared_base({}, "cluster:mi355x-amds")
 
 
-def test_platform_overlay_preserves_base_and_replaces_explicit_profile(tmp_path):
-    base = tmp_path / "base.json"
-    ci.write_json(
-        base,
-        {
-            "platforms": {
-                "mi300x": {"gpus_per_node": 4, "operator": {"partition": "old"}}
-            }
-        },
-    )
-    child = tmp_path / "child.json"
-    ci.write_json(
-        child,
-        {
-            "base": "base.json",
-            "platforms": {"cluster:mi300x-amd": {"operator": {"partition": "new"}}},
-        },
-    )
-    assert ci.load_platforms(child) == {
-        "cluster:mi300x-amd": {"gpus_per_node": 4, "operator": {"partition": "new"}}
-    }
-
-
 @pytest.mark.parametrize(
-    "backend,worlds,kind",
-    [("flashinfer", [1], "gemm"), ("torch", [2], "gemm"), ("torch", [1], "allreduce")],
+    "backend,kind,message",
+    [("flashinfer", "gemm", "with an image"), ("torch", "allreduce", "unknown op type")],
 )
-def test_amd_plan_rejects_unimplemented_execution(backend, worlds, kind):
-    with pytest.raises(ValueError, match="AMD CI supports|single-device"):
+def test_plan_rejects_an_implementation_without_an_image_and_an_unknown_op(backend, kind, message):
+    with pytest.raises(ValueError, match=message):
         ci.plan(
             "cluster:mi300x-amd",
             [backend],
             {"tiny": [{"type": kind, "args": {}}]},
-            {backend: {"image": "rocm:1"}},
-            worlds,
+            {"torch": {"image": "rocm:1"}},
+            [1],
             50,
             platforms("cluster:mi300x-amd"),
         )
@@ -243,30 +209,30 @@ def test_amd_plan_rejects_unimplemented_execution(backend, worlds, kind):
 
 @pytest.mark.parametrize(
     "outcome,expected_rc",
-    [("ok", 0), ("error", 1), ("unsupported", 1), ("unclaimed", 1)],
+    [("ok", 0), ("error", 1), ("unsupported", 1), ("wrong", 1)],
 )
 def test_strict_benchmark_writes_actual_status(
     tmp_path, monkeypatch, outcome, expected_rc
 ):
-    # only the GPU kernel is faked; everything else is the real main()
-    backend = types.ModuleType("operatorx.runners.testgpu.backends.kernel")
-    backend.IMPLS = (
-        [] if outcome == "unclaimed" else [types.SimpleNamespace(op_type="gemm")]
-    )
-    runner = types.ModuleType("operatorx.runners.testgpu.runner")
-
-    def kernel(op):
-        if outcome == "error":
-            raise RuntimeError("device failed")
-        if outcome == "unsupported":
-            raise UnsupportedOpError("dtype unsupported")
-        return Result(op=op, metrics={"latency_us": 12.5})
-
-    runner.run = kernel
-    monkeypatch.setitem(sys.modules, backend.__name__, backend)
-    monkeypatch.setitem(sys.modules, runner.__name__, runner)
-    monkeypatch.setenv("WORLD_SIZE", "1")
-    monkeypatch.setenv("RANK", "0")
+    # only the implementation and the platform's timing are stand-ins; the driver, the worker
+    # process and the output check are real
+    fake = tmp_path / "opx_fake"
+    fake.mkdir()
+    (fake / "__init__.py").write_text("")
+    (fake / "impl.py").write_text(f"""
+from operatorx.core import RunnableOp, UnsupportedOpError
+OUTCOME = {outcome!r}
+def build(op, data):
+    if OUTCOME == "error":
+        raise RuntimeError("device failed")
+    if OUTCOME == "unsupported":
+        raise UnsupportedOpError("dtype unsupported")
+    product = data()["a"].float() @ data()["b"].float().T
+    return RunnableOp(call=lambda: product * 0 if OUTCOME == "wrong" else product)
+""")
+    (fake / "platform.py").write_text("def measure(op, runnable):\n    return {'latency_us': 12.5}\n")
+    monkeypatch.setenv("PYTHONPATH", f"{tmp_path}{os.pathsep}{Path(__file__).resolve().parents[1]}")
+    monkeypatch.delenv("OPERATORX_PARALLEL", raising=False)
     (tmp_path / "tiny.json").write_text(
         json.dumps([{"type": "gemm", "sources": ["org/model/q_proj"],
                      "args": {"m": 2, "n": 64, "k": 64, "a": {"dtype": "bf16"},
@@ -278,9 +244,9 @@ def test_strict_benchmark_writes_actual_status(
         [
             "operatorx",
             "--platform",
-            "testgpu",
+            "opx_fake.platform",
             "--backends",
-            "kernel",
+            "opx_fake.impl",
             "--testlist-dir",
             str(tmp_path),
             "--results-dir",
@@ -290,12 +256,14 @@ def test_strict_benchmark_writes_actual_status(
     )
     assert benchmark.main() == expected_rc
     body = json.loads(next((tmp_path / "output").rglob("*.json")).read_text())
-    assert body["rows"][0]["status"] == (
-        "unsupported" if outcome == "unclaimed" else outcome
-    )
-    assert body["rows"][0]["metrics"] == (
-        {"latency_us": 12.5} if outcome == "ok" else {}
-    )
+    row = body["rows"][0]
+    assert row["status"] == ("error" if outcome == "wrong" else outcome)
+    if outcome in ("ok", "wrong"):  # the output is compared with the op's reference
+        assert row["metrics"]["latency_us"] == 12.5
+        assert row["metrics"]["check"]["ok"] == (outcome == "ok")
+        assert row["metrics"]["check"]["rel_err"] == pytest.approx(1.0 if outcome == "wrong" else 0.0, abs=1e-3)
+    else:
+        assert row["metrics"] == {}
 
 
 def test_testlist_loading_and_unknown_selection(tmp_path):
@@ -343,6 +311,9 @@ if name == 'salloc':
         time.sleep(60)
     else: print('salloc: Granted job allocation 12345')
 if name == 'squeue':
+    if '%C' in sys.argv:
+        print('64')
+        sys.exit(0)
     if '-j' in sys.argv:
         print('slurm_load_jobs error: Invalid job id specified', file=sys.stderr)
         sys.exit(1)
@@ -350,14 +321,14 @@ if name == 'squeue':
 if name == 'srun' and 'import' in sys.argv:
     launcher = sys.argv[sys.argv.index('python3') + 1]
     staged = runpy.run_path(launcher, run_name='staged_importer')
-    assert staged['probe_module']().registry_reference('image:1') == (
+    assert staged['registry'].registry_reference('image:1') == (
         'registry-1.docker.io', 'library/image', '1')
-if name == 'srun' and sys.argv[-1] == 'rank':
+if name == 'srun' and sys.argv[-1] == 'part':
     mount_arg = next(x for x in sys.argv if x.startswith('--container-mounts='))
     mount = mount_arg.split('=',1)[1].split(':')[0]
     sys.path.insert(0, os.environ['PYTHONPATH'].replace('/opx', mount))
     staged = runpy.run_module('operatorx.ci', run_name='staged_rank')
-    registry = staged['probe_module']().registry_reference('image:1')
+    registry = staged['registry'].registry_reference('image:1')
     out = pathlib.Path(mount) / 'results' / 'partial.json'
     out.write_text(json.dumps({'rows': [{'status': 'ok'}], 'registry': registry}))
     pathlib.Path(os.environ['READY']).touch()
@@ -494,8 +465,8 @@ if name == 'srun' and sys.argv[-1] == 'rank':
         assert imported["cache"] == str(tmp_path / "shared/enroot")
         assert imported["argv"][-2:] == ["--image-platform", architecture]
         assert Path(imported["argv"][0]).name == "srun"
-        launched = next(c["argv"] for c in calls if c["argv"][-1] == "rank")
-        assert "--ntasks=1" in launched
+        launched = next(c["argv"] for c in calls if c["argv"][-1] == "part")
+        assert "--ntasks=1" in launched and "--cpus-per-task=64" in launched  # every CPU of the job
         if runner in ("cluster:gb200-nv", "cluster:gb300-nv", "cluster:b300-dsxe", "cluster:h100-dsxe",
                       "cluster:mi300x-amd", "cluster:mi355x-amds"):
             assert "--container-remap-root" in launched

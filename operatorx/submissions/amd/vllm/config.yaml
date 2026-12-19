@@ -1,0 +1,26 @@
+image: vllm/vllm-openai-rocm:nightly-rocm100-f5d93296c8ec82b7e7dabdb308d24d43cb1907bf@sha256:1b1b0c7c62d8ba3503d4f2e448795ed00e261bc73ad681f6811c3690613c7084
+runners:
+  - mi300x-amd
+  - mi325x-amd
+  - mi355x-amds
+testlists:
+  attn_deepseek_v4:
+  attn_formats:
+  attn_kimi_k3:
+  attn_minimax_m3:
+  attn_qwen3_5:
+  gemm_deepseek_v4:
+  gemm_formats:
+  gemm_glm5:
+  gemm_gpt_oss:
+  gemm_kimi_k3:
+  gemm_minimax_m3:
+  gemm_perf:
+  gemm_qwen3_5:
+  gemm_synthetic:
+  moe_deepseek_v4:
+  moe_formats:
+  moe_kimi_k3:
+  moe_minimax_m3:
+  moe_qwen3_5:
+  smoke_parallel:
