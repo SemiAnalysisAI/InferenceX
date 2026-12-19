@@ -1,0 +1,222 @@
+schema: 2
+
+base:
+  name: kimik3.1-fp4-mi355x-tokenspeed-agentic-dflash-disagg
+  identity:
+    model:
+      revision: d9e99b0792a5e93b78ea9bea62a68167e36ddd9e
+    container: {}
+    frameworks:
+      tokenspeed: 0.1.1.post20261218
+      tokenspeed-kernel: 0.1.5.post20261218
+      tokenspeed-kernel-amd: 0.1.4.post20261218
+      tokenspeed-scheduler: 0.1.58
+      tokenspeed-engine: 0.1.1.post20261218
+  slurm:
+    time_limit: '08:00:00'
+  sbatch_directives:
+    mem: '0'
+  srun_options:
+    container-remap-root: ''
+    container-writable: ''
+    mem: '0'
+  container_mounts:
+    /dev/infiniband: /dev/infiniband
+  extra_mount:
+    - /usr/lib/x86_64-linux-gnu/libibverbs/libionic-rdmav34.so:/usr/lib/x86_64-linux-gnu/libibverbs/libionic-rdmav34.so:ro
+    - /etc/libibverbs.d/ionic.driver:/etc/libibverbs.d/ionic.driver:ro
+  resources:
+    gpu_type: mi355x
+    gpus_per_node: 8
+  observability:
+    enabled: false
+    tachometer:
+      enabled: false
+  health_check:
+    max_attempts: 720
+    interval_seconds: 10
+  frontend:
+    type: smg
+    enable_multiple_frontends: false
+    placement:
+      node: head
+    args:
+      reasoning-parser: plain
+      tool-call-parser: plain
+      prefill-policy: cache_aware
+      decode-policy: cache_aware
+      disable-circuit-breaker: true
+      disable-retries: true
+      disable-load-monitoring: true
+      tokenizer-cache-enable-l0: true
+      tokenizer-cache-enable-l1: true
+      log-level: warn
+      worker-startup-timeout-secs: 5400
+      health-failure-threshold: 1000
+      worker-wedge-secs: 600
+      worker-stall-secs: 60
+      pd-admission-wait-secs: 3600
+      queue-timeout-secs: 3600
+      request-timeout-secs: 3600
+  engine: tokenspeed
+  setup_script: tokenspeed-nightly-rocm.sh
+  environment:
+    TOKENSPEED_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-nightly-v0.1.1.post20261218/tokenspeed-0.1.1.post20261218-py3-none-any.whl#sha256=a64a1ef7449400ad5e544270079599b9d9819fcd7701d0e6d1d0c21b08304a0e
+    TOKENSPEED_KERNEL_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-kernel-nightly-v0.1.5.post20261218-rocm72/tokenspeed_kernel-0.1.5.post20261218-cp312-cp312-manylinux_2_28_x86_64.whl#sha256=ec2095174b2d09e4f2190e6011e5c83fed532620f3ae6bd5c34e50ab2582ae9b
+    TOKENSPEED_KERNEL_AMD_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-kernel-amd-nightly-v0.1.4.post20261218/tokenspeed_kernel_amd-0.1.4.post20261218-py3-none-any.whl#sha256=fb75e1444ad3c77d6d961f2a5d9ff876ead90c2757c144cd0d4401b17c834f85
+    TOKENSPEED_SCHEDULER_VERSION: 0.1.58
+    TOKENSPEED_ENGINE_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-engine-v0.1.1.post20261218/tokenspeed_engine-0.1.1.post20261218-cp312-abi3-manylinux_2_28_x86_64.whl#sha256=24673ef9a6aaa8dc068d4c39e783ee4ade8fe273ebdd9d32c91f2c7d3091f16a
+  roles:
+    prefill:
+      nodes: 1
+      env: &worker_env
+        GPU_MAX_HW_QUEUES: '2'
+        PYTHONNOUSERSITE: '1'
+        HF_HOME: /hf_hub_cache
+        HF_HUB_CACHE: /hf_hub_cache/hub
+        HUGGINGFACE_HUB_CACHE: /hf_hub_cache/hub
+        HSA_USERPTR_FOR_PAGED_MEM: '0'
+        HSA_NO_SCRATCH_RECLAIM: '1'
+        NCCL_SOCKET_IFNAME: '@fabric.socket-ifname'
+        GLOO_SOCKET_IFNAME: '@fabric.socket-ifname'
+        # Peer-memory registration follows the InferenceX Ionic fleet recipe.
+        MC_DISABLE_HIP: '1'
+        MOONCAKE_DISABLE_HIP_DMABUF: '1'
+        MC_MAX_MR_SIZE: '2147483648'
+        MC_GID_INDEX: '@fabric.rdma-gid-index'
+        MC_TE_METRIC: '1'
+        TOKENSPEED_DISAGGREGATION_BOOTSTRAP_TIMEOUT: '3600'
+        TOKENSPEED_DISAGGREGATION_WAITING_TIMEOUT: '3600'
+      args:
+        <<: &worker_args
+          served-model-name: moonshotai/Kimi-K3.1-Pro
+          revision: d9e99b0792a5e93b78ea9bea62a68167e36ddd9e
+          trust-remote-code: true
+          tokenizer: moonshotai/Kimi-K3.1-Pro
+          attn-tp-size: 8
+          data-parallel-size: 1
+          ep-size: 1
+          pipeline-parallel-size: 1
+          moe-backend: auto
+          kv-cache-dtype: fp8
+          dsa-index-k-format: mxfp4
+          language-model-only: true
+          max-model-len: 1048560
+          enable-prefix-caching: true
+          reasoning-parser: passthrough
+          kv-parallel-size: 8
+          drafter-attention-backend: mla
+          speculative-algorithm: DFLASH
+          speculative-draft-model-path: RadixArk/Kimi-K3.1-Dflash2-Preview-v2
+          speculative-draft-model-revision: b5459bb8e22fd543ef08cfd882696ca2ec28d9ef
+          speculative-num-steps: 5
+          speculative-num-draft-tokens: 6
+          speculative-eagle-topk: 1
+          # Real evals use block verification. The AgentX throughput connector applies golden AL.
+          sampling-backend: triton
+          enable-speculative-sampling: true
+          speculative-rejection-sample-method: block
+          distributed-timeout-seconds: 3600
+          disaggregation-transfer-backend: mooncake
+          disaggregation-layerwise-interval: 0
+          disaggregation-ib-device: '@fabric.rdma-devices'
+          enable-metrics: true
+          metrics-host: 0.0.0.0
+        chunked-prefill-size: 16384
+        max-prefill-tokens: 16384
+        enable-eager-prefill-padding: true
+        gpu-memory-utilization: 0.88
+        kvstore-size: 176
+        kvstore-write-policy: write_back
+        checkpoint-retention-requests: 2112
+        disable-prefill-graph: true
+        prefill-scheduling-policy: short-prefill-first
+        enable-state-checkpoint-in-forward: true
+    decode:
+      nodes: 1
+      env: *worker_env
+      args:
+        <<: *worker_args
+        chunked-prefill-size: 8192
+        max-prefill-tokens: 8192
+        gpu-memory-utilization: 0.92
+        disable-prefill-graph: true
+        disable-kvstore: true
+  benchmark:
+    placement:
+      node: head
+    env:
+      AIPERF_HTTP_TCP_USER_TIMEOUT: '900000'
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'tokenspeed:'
+
+override_1p2d_c48:
+  roles:
+    prefill:
+      args:
+        max-num-seqs: 24
+        short-prefill-aging: wait-rounds
+        prefill-chunk-yield-tokens: 8192
+    decode:
+      nodes: 2
+      args:
+        max-num-seqs: 10
+        max-cudagraph-capture-size: 10
+        cudagraph-capture-sizes: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        disaggregation-decode-extra-slots: 6
+        decode-context-parallel-size: 8
+        linear-attn-history-capacity: 10
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '1408GB'
+
+override_1p2d_c64:
+  roles:
+    prefill:
+      args:
+        max-num-seqs: 24
+        short-prefill-aging: wait-rounds
+        prefill-chunk-yield-tokens: 8192
+    decode:
+      nodes: 2
+      args:
+        max-num-seqs: 15
+        max-cudagraph-capture-size: 15
+        cudagraph-capture-sizes: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+        disaggregation-decode-extra-slots: 5
+        decode-context-parallel-size: 8
+        linear-attn-history-capacity: 10
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '1408GB'
+
+override_2p2d_c256:
+  frontend:
+    args:
+      grand-central: 'on'
+      worker-overload-token-usage: 0.95
+      worker-overload-waiting-requests: 512
+      max-tree-size: 268435456
+      balance-prefix-margin-tokens: 1024
+  roles:
+    prefill:
+      nodes: 2
+      args:
+        max-num-seqs: 24
+        short-prefill-aging: wait-rounds
+        prefill-chunk-yield-tokens: 8192
+        speculative-num-steps: 2
+        speculative-num-draft-tokens: 3
+    decode:
+      nodes: 2
+      args:
+        max-num-seqs: 84
+        max-cudagraph-capture-size: 84
+        cudagraph-capture-sizes: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84]
+        disaggregation-decode-extra-slots: 20
+        decode-context-parallel-size: 8
+        linear-attn-history-capacity: 10
+        speculative-num-steps: 2
+        speculative-num-draft-tokens: 3
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: '2816GB'

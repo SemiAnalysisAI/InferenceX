@@ -14883,3 +14883,14 @@
     - "The new concurrency-160 point runs 40 GPUs across 10 nodes behind dynamo-router 1.7.0.dev20261030: 2 DEP4 prefill workers (TP4/EP4, DP attention) sharing an FP8 host KV pool (192 GiB per prefill rank, 1536 GiB total, IB rails mlx5_0-mlx5_3 with cuda_ipc disabled on the pool transport agent, TRTLLM_KV_POOL_LOAD_WORKERS=8, free_gpu_memory_fraction=0.85) and 1 DP8xTP4 decode worker (TP32/EP32, DP attention with TRTLLM_ADPTP_ATTN_TP=4, MEGAMOE_CUTEDSL, max_batch_size 5, decode KV bounce disabled), with MIMALLOC_PURGE_DELAY=1000 on both roles."
     - "All 10 points run FP8 KV cache, 1,048,576-token context, OMP_NUM_THREADS=1, OPENBLAS_NUM_THREADS=1, stream_interval <= 60 (20 on c46, c69 and c92, 60 on the remaining points), enable_iter_perf_stats=true, iter_perf_stats_interval=40, kv_cache_config.iteration_stats_interval=20, engine.publish_metrics=true, and native MTP (max_draft_len 5 on c30, c46, c69 and c92, 6 on c160-c720) served as shipped with the committed GLM-5.3 golden acceptance-length curve for throughput."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5588
+
+- config-keys:
+    - kimik3.1-fp4-mi355x-tokenspeed-agentic-dflash
+    - kimik3.1-fp4-mi355x-tokenspeed-agentic-dflash-disagg
+  scenario-type: [agentic-coding]
+  description:
+    - "Update TokenSpeed Kimi K3.1 Pro MXFP4 MI355X AgentX with DFlash2 Preview v2 to the December 18 wheels and SMG 1.17.1.post20261217."
+    - "Run single-node TP8 at concurrency 1 and 4 with seven drafts and one active sequence. Enable prefill graphs through 3,072 tokens at concurrency 1. At concurrency 48, use five drafts, DCP8 and up to 32 active sequences."
+    - "Add one TP8 prefill worker and two TP8/DCP8 decode workers at concurrency 48 and 64. Each decoder has 10 active and 6 transfer slots at 48 or 15 active and 5 transfer slots at 64."
+    - "At concurrency 256, route requests with SMG Grand Central across two TP8 prefill and two TP8/DCP8 decode workers. Use two draft tokens, 84 active slots and 20 additional KV transfer slots per decoder."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
