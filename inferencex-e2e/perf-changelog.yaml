@@ -14899,3 +14899,10 @@
   description:
     - "Update the SGLang image from nightly-dev-cu13-20261210-3079fec2 to nightly-dev-cu13-20261212-ef615896."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5754
+
+- config-keys:
+    - h3-bf16-b200-vllm-omni-video
+  scenario-type: [video-generation]
+  description:
+    - "Update the B200 H3 BF16 video sweep from vLLM-Omni v0.32.0 to nightly 6793dedc for the H3 denoising, tiled VAE decode and worker MP4 encoding updates."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5404
