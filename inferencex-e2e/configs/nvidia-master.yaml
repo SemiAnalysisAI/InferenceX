@@ -5632,7 +5632,7 @@ glm5.2-fp4-gb300-dynamo-trt-agentic-disagg-mtp:
           dp-attn: true
 
 glm5.3-fp4-gb300-dynamo-trt-agentic-disagg-mtp-fp8kv:
-  image: nvcr.io/nvidia/tensorrt-llm/release:glm5.3-1.4.0rc5.dev202612011737@sha256:fb77e228e154560a4d4c6b524585a00c9cb34c055f9bd357e483675ec4706ca4
+  image: nvcr.io/nvidia/tensorrt-llm/release:glm5.3-1.4.0rc5.dev202612120738@sha256:9e4613904f21b2e61b783a2ac5fad63c2f8690caa0d80b5834021edfdd26bb5b
   model: nvidia/GLM-5.3-NVFP4
   model-prefix: glm5.3
   runner: cluster:gb300-nv
@@ -5649,7 +5649,7 @@ glm5.3-fp4-gb300-dynamo-trt-agentic-disagg-mtp-fp8kv:
       - spec-decoding: mtp
         conc-list: [480]
         kv-offloading: dram
-        kv-offload-backend: { name: native, version: "1.4.0rc5+g095d87ef" }
+        kv-offload-backend: { name: native, version: "1.4.0rc5+g8a653215" }
         srt-recipe: dynamo-trt-disagg-variants.yaml:override_3p1d_dep16_c512_b8_mtp6_pool
         prefill:
           num-worker: 3
@@ -5666,7 +5666,7 @@ glm5.3-fp4-gb300-dynamo-trt-agentic-disagg-mtp-fp8kv:
       - spec-decoding: mtp
         conc-list: [720]
         kv-offloading: dram
-        kv-offload-backend: { name: native, version: "1.4.0rc5+g095d87ef" }
+        kv-offload-backend: { name: native, version: "1.4.0rc5+g8a653215" }
         srt-recipe: dynamo-trt-disagg-variants.yaml:override_4p1d_dep32_c720_b5_mtp6_pool_bounce
         prefill:
           num-worker: 4
@@ -5683,7 +5683,7 @@ glm5.3-fp4-gb300-dynamo-trt-agentic-disagg-mtp-fp8kv:
       - spec-decoding: mtp
         conc-list: [640]
         kv-offloading: dram
-        kv-offload-backend: { name: native, version: "1.4.0rc5+g095d87ef" }
+        kv-offload-backend: { name: native, version: "1.4.0rc5+g8a653215" }
         srt-recipe: dynamo-trt-disagg-variants.yaml:override_4p1d_dep32_c720_b5_mtp6_pool
         prefill:
           num-worker: 4
@@ -5700,7 +5700,7 @@ glm5.3-fp4-gb300-dynamo-trt-agentic-disagg-mtp-fp8kv:
       - spec-decoding: mtp
         conc-list: [512]
         kv-offloading: dram
-        kv-offload-backend: { name: native, version: "1.4.0rc5+g095d87ef" }
+        kv-offload-backend: { name: native, version: "1.4.0rc5+g8a653215" }
         srt-recipe: dynamo-trt-disagg-variants.yaml:override_4p1d_dep32_c640_b4_mtp6_pool
         prefill:
           num-worker: 4
@@ -5717,7 +5717,7 @@ glm5.3-fp4-gb300-dynamo-trt-agentic-disagg-mtp-fp8kv:
       - spec-decoding: mtp
         conc-list: [384]
         kv-offloading: dram
-        kv-offload-backend: { name: native, version: "1.4.0rc5+g095d87ef" }
+        kv-offload-backend: { name: native, version: "1.4.0rc5+g8a653215" }
         srt-recipe: dynamo-trt-disagg-variants.yaml:override_4p1d_dep32_c384_b3_mtp6_pool
         prefill:
           num-worker: 4
@@ -5732,9 +5732,26 @@ glm5.3-fp4-gb300-dynamo-trt-agentic-disagg-mtp-fp8kv:
           ep: 32
           dp-attn: true
       - spec-decoding: mtp
+        conc-list: [160]
+        kv-offloading: dram
+        kv-offload-backend: { name: native, version: "1.4.0rc5+g8a653215" }
+        srt-recipe: dynamo-trt-disagg-variants.yaml:override_2p1d_dp8tp4_c160_b5_mtp6_x300_lw8
+        prefill:
+          num-worker: 2
+          gpus-per-worker: 4
+          tp: 4
+          ep: 4
+          dp-attn: true
+        decode:
+          num-worker: 1
+          gpus-per-worker: 32
+          tp: 32
+          ep: 32
+          dp-attn: true
+      - spec-decoding: mtp
         conc-list: [46]
         kv-offloading: dram
-        kv-offload-backend: { name: native, version: "1.4.0rc5+g095d87ef" }
+        kv-offload-backend: { name: native, version: "1.4.0rc5+g8a653215" }
         srt-recipe: dynamo-trt-disagg-variants.yaml:override_1p4d_tp8_c46_b2_mtp5
         prefill:
           num-worker: 1
@@ -5751,7 +5768,7 @@ glm5.3-fp4-gb300-dynamo-trt-agentic-disagg-mtp-fp8kv:
       - spec-decoding: mtp
         conc-list: [30]
         kv-offloading: dram
-        kv-offload-backend: { name: native, version: "1.4.0rc5+g095d87ef" }
+        kv-offload-backend: { name: native, version: "1.4.0rc5+g8a653215" }
         srt-recipe: dynamo-trt-disagg-variants.yaml:override_1p4d_tp8_c30_b1_mtp5_si60
         prefill:
           num-worker: 1
@@ -5768,7 +5785,7 @@ glm5.3-fp4-gb300-dynamo-trt-agentic-disagg-mtp-fp8kv:
       - spec-decoding: mtp
         conc-list: [69]
         kv-offloading: dram
-        kv-offload-backend: { name: native, version: "1.4.0rc5+g095d87ef" }
+        kv-offload-backend: { name: native, version: "1.4.0rc5+g8a653215" }
         srt-recipe: dynamo-trt-disagg-variants.yaml:override_1p4d_tp8_c69_b3_mtp5
         prefill:
           num-worker: 1
@@ -5785,7 +5802,7 @@ glm5.3-fp4-gb300-dynamo-trt-agentic-disagg-mtp-fp8kv:
       - spec-decoding: mtp
         conc-list: [92]
         kv-offloading: dram
-        kv-offload-backend: { name: native, version: "1.4.0rc5+g095d87ef" }
+        kv-offload-backend: { name: native, version: "1.4.0rc5+g8a653215" }
         srt-recipe: dynamo-trt-disagg-variants.yaml:override_1p4d_tp8_c92_b4_mtp5
         prefill:
           num-worker: 1
