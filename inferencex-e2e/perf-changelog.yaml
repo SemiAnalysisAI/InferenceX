@@ -14925,3 +14925,10 @@
   description:
     - "Add aggregated and disaggregated Muse Spark Open NVFP4 AgentX configurations for Vera Rubin NVL72 with Dynamo, TensorRT-LLM, and the DFlash2 drafter."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5739
+
+- config-keys:
+    - musespark-fp4-gb200-sglang-agentic-dflash
+  scenario-type: [agentic-coding]
+  description:
+    - "Update SGLang image from nightly-dev-20261026-8252e3af to nightly-dev-20261215-2e64d25d, limiting FlashInfer autotune."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5775
