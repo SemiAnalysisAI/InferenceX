@@ -61,11 +61,11 @@ base:
   engine: tokenspeed
   setup_script: tokenspeed-nightly-rocm.sh
   environment:
-    TOKENSPEED_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-nightly-v0.1.1.post20261218/tokenspeed-0.1.1.post20261218-py3-none-any.whl#sha256=a64a1ef7449400ad5e544270079599b9d9819fcd7701d0e6d1d0c21b08304a0e
-    TOKENSPEED_KERNEL_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-kernel-nightly-v0.1.5.post20261218-rocm72/tokenspeed_kernel-0.1.5.post20261218-cp312-cp312-manylinux_2_28_x86_64.whl#sha256=ec2095174b2d09e4f2190e6011e5c83fed532620f3ae6bd5c34e50ab2582ae9b
-    TOKENSPEED_KERNEL_AMD_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-kernel-amd-nightly-v0.1.4.post20261218/tokenspeed_kernel_amd-0.1.4.post20261218-py3-none-any.whl#sha256=fb75e1444ad3c77d6d961f2a5d9ff876ead90c2757c144cd0d4401b17c834f85
+    TOKENSPEED_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-nightly-v0.1.1.post20261218/tokenspeed-0.1.1.post20261218-py3-none-any.whl#sha256=f02dadd08d2c5df0a1c4acc123bb8316d19f021df336482e3c2181d414dc606b
+    TOKENSPEED_KERNEL_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-kernel-nightly-v0.1.5.post20261218-rocm72/tokenspeed_kernel-0.1.5.post20261218-cp312-cp312-manylinux_2_28_x86_64.whl#sha256=7e131d4b9cd997b61331c1d907acc64499a8491a4ccf2d407baae33f4e8f4593
+    TOKENSPEED_KERNEL_AMD_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-kernel-amd-nightly-v0.1.4.post20261218/tokenspeed_kernel_amd-0.1.4.post20261218-py3-none-any.whl#sha256=b17a6c4a16fccbddca99fb93c6320b48e1ab96448a46d9e715f8f5271ea9ae46
     TOKENSPEED_SCHEDULER_VERSION: 0.1.58
-    TOKENSPEED_ENGINE_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-engine-v0.1.1.post20261218/tokenspeed_engine-0.1.1.post20261218-cp312-abi3-manylinux_2_28_x86_64.whl#sha256=24673ef9a6aaa8dc068d4c39e783ee4ade8fe273ebdd9d32c91f2c7d3091f16a
+    TOKENSPEED_ENGINE_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-engine-v0.1.1.post20261218/tokenspeed_engine-0.1.1.post20261218-cp312-abi3-manylinux_2_28_x86_64.whl#sha256=86da476d22da101e0091a3697c138b48c2da897c25ba9bcf42fd5ecf7de8c7ae
   roles:
     prefill:
       nodes: 1
@@ -114,7 +114,6 @@ base:
           speculative-eagle-topk: 1
           # Real evals use block verification. The AgentX throughput connector applies golden AL.
           sampling-backend: triton
-          enable-speculative-sampling: true
           speculative-rejection-sample-method: block
           distributed-timeout-seconds: 3600
           disaggregation-transfer-backend: mooncake
