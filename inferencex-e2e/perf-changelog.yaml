@@ -14907,5 +14907,5 @@
   description:
     - "Add Kimi-K3.1-Pro GB300 AgentX points with DWDP24 + DEP24 at concurrency 960, DWDP16 + DEP32 at 512, and DWDP16 + 12 DCP4 groups within EP48 at 384."
     - "Use the 20261218 TokenSpeed nightly, SMG 1.17.1.post20261217 and FlashInfer 0.7.8. Enable throwaway top-k on prefill, use FP32 KDA on both roles and reserve 8 GB per decode GPU for retractions."
-    - "Use five sampled DSpark draft tokens with golden acceptance. Share 9170 GB of host cache at concurrency 960, 8640 GB at 512, and 11440 GB at 384."
+    - "Use five sampled DSpark draft tokens with golden acceptance. Share 8980 GB of host cache at concurrency 960, 8640 GB at 512, and 11440 GB at 384."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5755
