@@ -5,9 +5,6 @@ base:
     model: {}
     container: {}
 
-  dynamo:
-    install: false
-
   slurm:
     time_limit: "8:00:00"
 
@@ -18,6 +15,10 @@ base:
   resources:
     gpu_type: "b200"
     gpus_per_node: 8
+
+  environment:
+    # Identical prefixes must hash to identical block keys run-to-run.
+    PYTHONHASHSEED: "0"
 
   frontend:
     type: vllm
@@ -33,44 +34,61 @@ base:
     agg:
       nodes: 2
       env:
-        # Loading ~1.56 TB of MXFP4 shards can take over 20 minutes.
         VLLM_ENGINE_READY_TIMEOUT_S: "3600"
-        VLLM_SERVER_DEV_MODE: "1"
-        VLLM_LOG_STATS_INTERVAL: "1"
         VLLM_RPC_TIMEOUT: "600000"
-        NCCL_CUMEM_ENABLE: "1"
-        HF_HUB_CACHE: "/hf_hub_cache"
-        HUGGINGFACE_HUB_CACHE: "/hf_hub_cache"
+        # AIPerf reuses a session's connection across turns; outlast uvicorn's 5 s idle timeout.
+        VLLM_HTTP_TIMEOUT_KEEP_ALIVE: "600"
+        VLLM_SERVER_DEV_MODE: "1"
+        VLLM_USE_V2_MODEL_RUNNER: "1"
         CSPLASH_DRAFT_REPO: "Celeris-AI/Kimi-K3.1-Pro-CSplash"
         # The runtime files replace whole vLLM modules of this recipe's image; a later revision may target another build.
         CSPLASH_DRAFT_REVISION: "ae0a03e5bd2d8348e3fef4e1fd9ada0e60bf61d9"
-        VLLM_USE_V2_MODEL_RUNNER: "1"
         K3_DFLASH_KV_GROUP_SIZE: "4"
         K3_DFLASH_SWA_AS_FULL: "1"
         OMP_NUM_THREADS: "1"
         TOKENIZERS_PARALLELISM: "false"
+        NCCL_CUMEM_ENABLE: "1"
+        HF_HUB_CACHE: "/hf_hub_cache"
+        HUGGINGFACE_HUB_CACHE: "/hf_hub_cache"
+        VLLM_USE_DIRECT_DCP_A2A: "1"
+        VLLM_USE_DIRECT_DCP_Q_GATHER: "1"
+        VLLM_USE_DIRECT_DCP_KV_GATHER: "1"
+        VLLM_ALLREDUCE_USE_FLASHINFER: "1"
+        VLLM_USE_NCCL_SYMM_MEM: "0"
+        TOKENSPEED_MLA_FP16_PARTIALS: "0"
+        VLLM_ENABLE_GEMM_RS: "0"
+        VLLM_XPU_PP_MICROBATCH: "0"
+        VLLM_PP_LAYER_PARTITION: "46,47"
+        VLLM_KIMI_K3_SHARD_SP_SHARED_EXPERT: "0"
       args:
         served-model-name: "moonshotai/Kimi-K3.1-Pro"
+        # One 8xB200 node cannot hold the ~1.56 TB MXFP4 checkpoint; each PP stage is one node.
         tensor-parallel-size: 8
         pipeline-parallel-size: 2
-        # vLLM qualifies K3.1 DCP only at size 8, equal to TP.
         decode-context-parallel-size: 8
+        dcp-comm-backend: "a2a"
+        cp-kv-cache-interleave-size: 1
+        no-enable-flashinfer-autotune: true
         trust-remote-code: true
+        language-model-only: true
         load-format: fastsafetensors
         moe-backend: auto
-        gpu-memory-utilization: 0.92
+        gpu-memory-utilization: 0.95
         max-model-len: 1048576
+        max-num-batched-tokens: 8192
+        stream-interval: 10
         kv-cache-dtype: fp8
-        # The week-1 precision policy keeps the KDA recurrent state in FP32.
+        attention-config: '{"indexer_kv_dtype":"mxfp4","tokenspeed_mla_min_split_kv":32}'
+        additional-config: '{"decode_backend":"latency_specialized"}'
         mamba-ssm-cache-dtype: float32
         enable-prefix-caching: true
         enable-auto-tool-choice: true
         tool-call-parser: kimi_k3
         reasoning-parser: kimi_k3
-        language-model-only: true
-        # Prefix caching floors prefill chunks to K3.1's 1152-token packed DSA block.
-        max-num-batched-tokens: 10240
-        additional-config: '{"decode_backend":"auto"}'
+        # The draft loads its selector sidecar from a path beside the weights, so the model is the snapshot the setup script fetched, not a Hub id.
+        # It starts only with 7 draft tokens.
+        speculative-config: '{"model":"/hf_hub_cache/models--Celeris-AI--Kimi-K3.1-Pro-CSplash/snapshots/ae0a03e5bd2d8348e3fef4e1fd9ada0e60bf61d9","num_speculative_tokens":7,"method":"dflash","attention_backend":"FLASH_ATTN","draft_sample_method":"probabilistic","rejection_sample_method":"block"}'
+        kv-transfer-config: '{"kv_connector":"SimpleCPUOffloadConnector","kv_role":"kv_both","kv_connector_extra_config":{"cpu_bytes_to_use_per_rank":112742379520,"lazy_offload":false}}'
 
   srun_options:
     container-remap-root: ""
@@ -83,85 +101,87 @@ base:
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: "vllm:"
       AIPERF_USE_DYNAMO_CONV_AWARE_ROUTING: "0"
 
-
 override_tp8pp2_c1:
   roles:
     agg:
       args:
-        max-num-seqs: 2
-        speculative-config: '{"model":"/hf_hub_cache/models--Celeris-AI--Kimi-K3.1-Pro-CSplash/snapshots/ae0a03e5bd2d8348e3fef4e1fd9ada0e60bf61d9","num_speculative_tokens":7,"method":"dflash","attention_backend":"FLASH_ATTN","draft_sample_method":"probabilistic","rejection_sample_method":"block"}'
-        # The draft loads its selector sidecar from a path beside the weights, so the model is the snapshot the setup script fetched, not a Hub id.
-        # The draft only starts with 7 draft tokens, so graphs cover decode batches of CONC x 8 rows.
-        compilation-config: '{"mode":0,"cudagraph_mode":"FULL_DECODE_ONLY","cudagraph_capture_sizes":[8]}'
+        max-num-seqs: 16
+        compilation-config: '{"mode":0,"cudagraph_mode":"FULL_DECODE_ONLY","cudagraph_capture_sizes":[8,16,24,32,40,48,56,64,72,80,88,96,104,112,120,128]}'
+
+override_tp8pp2_c2:
+  roles:
+    agg:
+      args:
+        max-num-seqs: 16
+        compilation-config: '{"mode":0,"cudagraph_mode":"FULL_DECODE_ONLY","cudagraph_capture_sizes":[8,16,24,32,40,48,56,64,72,80,88,96,104,112,120,128]}'
 
 override_tp8pp2_c4:
   roles:
     agg:
       args:
-        max-num-seqs: 8
-        speculative-config: '{"model":"/hf_hub_cache/models--Celeris-AI--Kimi-K3.1-Pro-CSplash/snapshots/ae0a03e5bd2d8348e3fef4e1fd9ada0e60bf61d9","num_speculative_tokens":7,"method":"dflash","attention_backend":"FLASH_ATTN","draft_sample_method":"probabilistic","rejection_sample_method":"block"}'
-        compilation-config: '{"mode":0,"cudagraph_mode":"FULL_DECODE_ONLY","cudagraph_capture_sizes":[8,16,24,32]}'
+        max-num-seqs: 16
+        compilation-config: '{"mode":0,"cudagraph_mode":"FULL_DECODE_ONLY","cudagraph_capture_sizes":[8,16,24,32,40,48,56,64,72,80,88,96,104,112,120,128]}'
 
 override_tp8pp2_c8:
   roles:
     agg:
       args:
         max-num-seqs: 16
-        speculative-config: '{"model":"/hf_hub_cache/models--Celeris-AI--Kimi-K3.1-Pro-CSplash/snapshots/ae0a03e5bd2d8348e3fef4e1fd9ada0e60bf61d9","num_speculative_tokens":7,"method":"dflash","attention_backend":"FLASH_ATTN","draft_sample_method":"probabilistic","rejection_sample_method":"block"}'
-        compilation-config: '{"mode":0,"cudagraph_mode":"FULL_DECODE_ONLY","cudagraph_capture_sizes":[8,16,24,32,48,64]}'
+        compilation-config: '{"mode":0,"cudagraph_mode":"FULL_DECODE_ONLY","cudagraph_capture_sizes":[8,16,24,32,40,48,56,64,72,80,88,96,104,112,120,128]}'
 
-override_tp8pp2_c14:
+override_tp8pp2_c12:
   roles:
     agg:
       args:
-        max-num-seqs: 28
-        speculative-config: '{"model":"/hf_hub_cache/models--Celeris-AI--Kimi-K3.1-Pro-CSplash/snapshots/ae0a03e5bd2d8348e3fef4e1fd9ada0e60bf61d9","num_speculative_tokens":7,"method":"dflash","attention_backend":"FLASH_ATTN","draft_sample_method":"probabilistic","rejection_sample_method":"block"}'
-        compilation-config: '{"mode":0,"cudagraph_mode":"FULL_DECODE_ONLY","cudagraph_capture_sizes":[8,16,24,32,48,64,80,96,112]}'
+        max-num-seqs: 32
+        compilation-config: '{"mode":0,"cudagraph_mode":"FULL_DECODE_ONLY","cudagraph_capture_sizes":[8,16,24,32,40,48,56,64,72,80,88,96,104,112,120,128,136,144,152,160,168,176,184,192,200,208,216,224,232,240,248,256]}'
+
+override_tp8pp2_c16:
+  roles:
+    agg:
+      args:
+        max-num-seqs: 32
+        compilation-config: '{"mode":0,"cudagraph_mode":"FULL_DECODE_ONLY","cudagraph_capture_sizes":[8,16,24,32,40,48,56,64,72,80,88,96,104,112,120,128,136,144,152,160,168,176,184,192,200,208,216,224,232,240,248,256]}'
+
+override_tp8pp2_c20:
+  roles:
+    agg:
+      args:
+        max-num-seqs: 32
+        compilation-config: '{"mode":0,"cudagraph_mode":"FULL_DECODE_ONLY","cudagraph_capture_sizes":[8,16,24,32,40,48,56,64,72,80,88,96,104,112,120,128,136,144,152,160,168,176,184,192,200,208,216,224,232,240,248,256]}'
 
 override_tp8pp2_c24:
   roles:
     agg:
       args:
-        max-num-seqs: 48
-        speculative-config: '{"model":"/hf_hub_cache/models--Celeris-AI--Kimi-K3.1-Pro-CSplash/snapshots/ae0a03e5bd2d8348e3fef4e1fd9ada0e60bf61d9","num_speculative_tokens":7,"method":"dflash","attention_backend":"FLASH_ATTN","draft_sample_method":"probabilistic","rejection_sample_method":"block"}'
-        compilation-config: '{"mode":0,"cudagraph_mode":"FULL_DECODE_ONLY","cudagraph_capture_sizes":[8,16,24,32,48,64,80,96,112,128,160,192]}'
+        max-num-seqs: 32
+        compilation-config: '{"mode":0,"cudagraph_mode":"FULL_DECODE_ONLY","cudagraph_capture_sizes":[8,16,24,32,40,48,56,64,72,80,88,96,104,112,120,128,136,144,152,160,168,176,184,192,200,208,216,224,232,240,248,256]}'
+
+override_tp8pp2_c28:
+  roles:
+    agg:
+      args:
+        max-num-seqs: 32
+        compilation-config: '{"mode":0,"cudagraph_mode":"FULL_DECODE_ONLY","cudagraph_capture_sizes":[8,16,24,32,40,48,56,64,72,80,88,96,104,112,120,128,136,144,152,160,168,176,184,192,200,208,216,224,232,240,248,256]}'
 
 override_tp8pp2_c32:
   roles:
     agg:
       args:
         max-num-seqs: 64
-        speculative-config: '{"model":"/hf_hub_cache/models--Celeris-AI--Kimi-K3.1-Pro-CSplash/snapshots/ae0a03e5bd2d8348e3fef4e1fd9ada0e60bf61d9","num_speculative_tokens":7,"method":"dflash","attention_backend":"FLASH_ATTN","draft_sample_method":"probabilistic","rejection_sample_method":"block"}'
-        compilation-config: '{"mode":0,"cudagraph_mode":"FULL_DECODE_ONLY","cudagraph_capture_sizes":[8,16,24,32,48,64,80,96,112,128,160,192,224,256]}'
+        compilation-config: '{"mode":0,"cudagraph_mode":"FULL_DECODE_ONLY","cudagraph_capture_sizes":[8,16,24,32,40,48,56,64,72,80,88,96,104,112,120,128,136,144,152,160,168,176,184,192,200,208,216,224,232,240,248,256,264,272,280,288,296,304,312,320,328,336,344,352,360,368,376,384,392,400,408,416,424,432,440,448,456,464,472,480,488,496,504,512]}'
 
 override_tp8pp2_c48:
   roles:
     agg:
       args:
-        max-num-seqs: 96
-        speculative-config: '{"model":"/hf_hub_cache/models--Celeris-AI--Kimi-K3.1-Pro-CSplash/snapshots/ae0a03e5bd2d8348e3fef4e1fd9ada0e60bf61d9","num_speculative_tokens":7,"method":"dflash","attention_backend":"FLASH_ATTN","draft_sample_method":"probabilistic","rejection_sample_method":"block"}'
-        compilation-config: '{"mode":0,"cudagraph_mode":"FULL_DECODE_ONLY","cudagraph_capture_sizes":[8,16,24,32,48,64,80,96,112,128,160,192,224,256,320,384]}'
+        max-num-seqs: 64
+        compilation-config: '{"mode":0,"cudagraph_mode":"FULL_DECODE_ONLY","cudagraph_capture_sizes":[8,16,24,32,40,48,56,64,72,80,88,96,104,112,120,128,136,144,152,160,168,176,184,192,200,208,216,224,232,240,248,256,264,272,280,288,296,304,312,320,328,336,344,352,360,368,376,384,392,400,408,416,424,432,440,448,456,464,472,480,488,496,504,512]}'
 
-override_tp8pp2_c56:
+override_tp8pp2_c64:
   roles:
     agg:
       args:
-        max-num-seqs: 112
-        speculative-config: '{"model":"/hf_hub_cache/models--Celeris-AI--Kimi-K3.1-Pro-CSplash/snapshots/ae0a03e5bd2d8348e3fef4e1fd9ada0e60bf61d9","num_speculative_tokens":7,"method":"dflash","attention_backend":"FLASH_ATTN","draft_sample_method":"probabilistic","rejection_sample_method":"block"}'
-        compilation-config: '{"mode":0,"cudagraph_mode":"FULL_DECODE_ONLY","cudagraph_capture_sizes":[8,16,24,32,48,64,80,96,112,128,160,192,224,256,320,384,448]}'
+        max-num-seqs: 64
+        compilation-config: '{"mode":0,"cudagraph_mode":"FULL_DECODE_ONLY","cudagraph_capture_sizes":[8,16,24,32,40,48,56,64,72,80,88,96,104,112,120,128,136,144,152,160,168,176,184,192,200,208,216,224,232,240,248,256,264,272,280,288,296,304,312,320,328,336,344,352,360,368,376,384,392,400,408,416,424,432,440,448,456,464,472,480,488,496,504,512]}'
 
-override_tp8pp2_c72:
-  roles:
-    agg:
-      args:
-        max-num-seqs: 144
-        speculative-config: '{"model":"/hf_hub_cache/models--Celeris-AI--Kimi-K3.1-Pro-CSplash/snapshots/ae0a03e5bd2d8348e3fef4e1fd9ada0e60bf61d9","num_speculative_tokens":7,"method":"dflash","attention_backend":"FLASH_ATTN","draft_sample_method":"probabilistic","rejection_sample_method":"block"}'
-        compilation-config: '{"mode":0,"cudagraph_mode":"FULL_DECODE_ONLY","cudagraph_capture_sizes":[8,16,24,32,48,64,80,96,112,128,160,192,224,256,320,384,448,512,576]}'
-
-override_tp8pp2_c80:
-  roles:
-    agg:
-      args:
-        max-num-seqs: 160
-        speculative-config: '{"model":"/hf_hub_cache/models--Celeris-AI--Kimi-K3.1-Pro-CSplash/snapshots/ae0a03e5bd2d8348e3fef4e1fd9ada0e60bf61d9","num_speculative_tokens":7,"method":"dflash","attention_backend":"FLASH_ATTN","draft_sample_method":"probabilistic","rejection_sample_method":"block"}'
-        compilation-config: '{"mode":0,"cudagraph_mode":"FULL_DECODE_ONLY","cudagraph_capture_sizes":[8,16,24,32,48,64,80,96,112,128,160,192,224,256,320,384,448,512,576,640]}'
