@@ -148,7 +148,7 @@ override_tp1_c256:
         gpu-memory-utilization: 0.943
         kvstore-evict-tail-checkpoints-first: true
         kvstore-huffman-config: '{"group_id":"full_attention","packing":21,"online":{"groups_per_kind":16,"target_pages":96},"chunk_blocks":64}'
-        kvstore-size: 352
+        kvstore-size: 280
         language-model-only: true
         max-consecutive-prefill-rounds: 1
         max-cudagraph-capture-size: 128
@@ -157,13 +157,12 @@ override_tp1_c256:
         prefill-decode-interval: 40
         prefill-graph-max-tokens: 8192
         prefill-interval-min-decoding: 28
-        short-prefill-aging: wait-time
-        short-prefill-wait-seconds: 900
+        short-prefill-aging: wait-rounds
         stream-interval: 20
   benchmark:
     env:
       CONC: '256'
-      KV_OFFLOAD_DRAM_SIZE: '352GB'
+      KV_OFFLOAD_DRAM_SIZE: '280GB'
       AIPERF_MAX_CONTEXT_LENGTH: '262144'
 
 override_tp1_c248:
@@ -183,7 +182,7 @@ override_tp1_c248:
         gpu-memory-utilization: 0.943
         kvstore-evict-tail-checkpoints-first: true
         kvstore-huffman-config: '{"group_id":"full_attention","packing":21,"online":{"groups_per_kind":16,"target_pages":96},"chunk_blocks":64}'
-        kvstore-size: 352
+        kvstore-size: 280
         language-model-only: true
         max-consecutive-prefill-rounds: 1
         max-cudagraph-capture-size: 128
@@ -192,13 +191,12 @@ override_tp1_c248:
         prefill-decode-interval: 48
         prefill-graph-max-tokens: 8192
         prefill-interval-min-decoding: 26
-        short-prefill-aging: wait-time
-        short-prefill-wait-seconds: 900
+        short-prefill-aging: wait-rounds
         stream-interval: 20
   benchmark:
     env:
       CONC: '248'
-      KV_OFFLOAD_DRAM_SIZE: '352GB'
+      KV_OFFLOAD_DRAM_SIZE: '280GB'
       AIPERF_MAX_CONTEXT_LENGTH: '262144'
 
 override_tp1_c34:
@@ -207,8 +205,8 @@ override_tp1_c34:
       args:
         max-num-seqs: 4
         max-cudagraph-capture-size: 4
-        kvstore-size: 320
+        kvstore-size: 280
   benchmark:
     env:
       CONC: '34'
-      KV_OFFLOAD_DRAM_SIZE: '320GB'
+      KV_OFFLOAD_DRAM_SIZE: '280GB'

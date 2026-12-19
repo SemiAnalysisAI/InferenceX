@@ -110,7 +110,7 @@ base:
         hf-overrides: '{"ple_offload_embedding":true,"max_position_embeddings":262156}'
         max-cudagraph-capture-size: 8
         enable-prefix-caching: true
-        kvstore-size: 352
+        kvstore-size: 152
         kvstore-io-backend: kernel
         kvstore-write-policy: write_back
         enable-metrics: true
@@ -206,5 +206,5 @@ override_1p2d_c176:
         kvstore-size: 64
   benchmark:
     env:
-      # 352 GB on the prefill worker plus 64 GB on each of the two decode workers.
-      KV_OFFLOAD_DRAM_SIZE: '480GB'
+      # 152 GB on the prefill worker plus 64 GB on each of the two decode workers.
+      KV_OFFLOAD_DRAM_SIZE: '280GB'
