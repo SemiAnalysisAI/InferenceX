@@ -14905,4 +14905,4 @@
   scenario-type: [agentic-coding]
   description:
     - "Add a Kimi-K3.1-Pro GB200 vLLM AgentX curve with the Celeris-AI/Kimi-K3.1-Pro-CSplash DFlash2 draft at ae0a03e5, on the tuned TP16 DCP16 DSpark image, recipe and concurrencies (1, 4, 8) at 7 draft tokens."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/PLACEHOLDER
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5783
