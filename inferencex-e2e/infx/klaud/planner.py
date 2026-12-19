@@ -51,8 +51,9 @@ def choose(
     """Order one candidate per unclaimed family that fits the headroom of every target cluster.
 
     A branch or claim of the family, or of a single-key family of one of its keys, occupies it.
-    A family whose newest benchmark is younger than BUMP_INTERVAL_DAYS waits, so each family
-    moves to its newest image at most once per interval.
+    A family whose newest benchmark is younger than BUMP_INTERVAL_DAYS carries
+    ``interval-gate``: it may only move to a newer stable major, minor or patch release, so
+    nightly and other prerelease bumps happen at most once per interval.
     The order is a weighted shuffle: a family's weight is its benchmark age in days plus one, so
     older images tend to lead without starving recent ones. Headroom is checked but not consumed
     here, so the overlap review keeps alternatives. A family whose keys use different images
@@ -69,19 +70,19 @@ def choose(
         reverse=True,
     )
     newest: dict[tuple[str, str], dict] = {}
-    recent = set()
+    age: dict[str, int] = {}
     for item in valid:
         for family in families.get(observation_key(item["source"]), {}):
             newest.setdefault((family, observation_key(item["source"])[-1]), item["source"])
-            if item["benchmark-age-days"] < BUMP_INTERVAL_DAYS:
-                recent.add(family)
+            age[family] = min(
+                age.get(family, item["benchmark-age-days"]), item["benchmark-age-days"]
+            )
     for item in valid:
         row = item["source"]
         image = observation_key(row)[-1]
         for family, record in sorted(families.get(observation_key(row), {}).items()):
             if (
                 family in seen
-                or family in recent
                 or occupying_branches(row, family) & occupied
                 or any(headroom.get(cluster, 0) < record.node_demand for cluster in record.clusters)
             ):
@@ -90,7 +91,13 @@ def choose(
                 key: row if key_image == image else newest.get((family, key_image))
                 for key, key_image in record.images
             }
-            selected.append(family_candidate(row, family, record, sources))
+            candidate = family_candidate(row, family, record, sources)
+            if age[family] < BUMP_INTERVAL_DAYS:
+                candidate["interval-gate"] = {
+                    "benchmark-age-days": age[family],
+                    "interval-days": BUMP_INTERVAL_DAYS,
+                }
+            selected.append(candidate)
             keys.append(random.expovariate(item["benchmark-age-days"] + 1))
             seen.add(family)
     ordered = sorted(zip(keys, selected, strict=True), key=lambda pair: pair[0])
@@ -287,7 +294,13 @@ def plan(
             pr.update(changed_files(repository, pr["number"]))
     backlog = finished_backlog(open_prs, owners)
     wave = WaveCapacity({}, {}, set(), backlog)
-    candidates = sorted(candidates, key=lambda candidate: wave.blocker(candidate) == "backlog")
+    candidates = sorted(
+        candidates,
+        key=lambda candidate: (
+            "interval-gate" in candidate,
+            wave.blocker(candidate) == "backlog",
+        ),
+    )
     candidates = candidates[: min(review_batch_size, REVIEW_PER_SLOT * free_slots + REVIEW_MARGIN)]
     contexts = [
         {

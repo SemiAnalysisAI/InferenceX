@@ -13,8 +13,9 @@ import yaml
 from hypothesis import given, settings, strategies as st
 
 from infx.klaud import __main__ as klaud
-from infx.klaud import api, claims, github, lifecycle, reporting, validation
+from infx.klaud import api, claims, github, lifecycle, models, reporting, validation
 from infx.klaud import baselines, discovery, holds, hooks, parking, planner, public, schemas, wave
+from infx.klaud.github import VerificationError
 from infx.klaud.models import (
     CandidateOutcome,
     Feed,
@@ -1270,7 +1271,8 @@ def test_select_leaves_every_slot_a_session_holds_however_it_was_counted(active,
         "active-sessions-unavailable" if running is None and active < 5 else None)
 
 
-def test_choose_waits_for_the_bump_interval_of_the_newest_family_benchmark():
+
+def test_choose_gates_a_family_benchmarked_within_the_bump_interval():
     source = feed_source("m1", "example/sglang:v1")
     older = {**source, "image": "example/sglang:v0", "date": "2026-09-01"}
     target = discovery.Family(frozenset({"a"}), 1, 1, False)
@@ -1283,8 +1285,66 @@ def test_choose_waits_for_the_bump_interval_of_the_newest_family_benchmark():
                 {"source-status": "baseline", "source-id": "old", "source": older,
                  "benchmark-age-days": 49}]  # fmt: skip
 
-    waiting = planner.choose(items(planner.BUMP_INTERVAL_DAYS - 1), {"a": 8}, set(), families)
+    gated = planner.choose(items(planner.BUMP_INTERVAL_DAYS - 1), {"a": 8}, set(), families)
     due = planner.choose(items(planner.BUMP_INTERVAL_DAYS), {"a": 8}, set(), families)
 
-    assert waiting == []
-    assert [candidate["source"] for candidate in due] == [source]
+    assert [(c["source"], c["interval-gate"]) for c in gated] == [
+        (source, {"benchmark-age-days": planner.BUMP_INTERVAL_DAYS - 1,
+                  "interval-days": planner.BUMP_INTERVAL_DAYS})]  # fmt: skip
+    assert [c["source"] for c in due] == [source]
+    assert "interval-gate" not in due[0]
+
+
+@pytest.mark.parametrize(
+    ("image", "version"),
+    [
+        ("vllm/vllm-openai:v0.35.0", (0, 35, 0)),
+        ("vllm/vllm-openai:v0.35.1-cu130", (0, 35, 1)),
+        ("lmsysorg/sglang:v0.5.4.post1-cu126", (0, 5, 4)),
+        ("lmsysorg/sglang-rocm:v0.5.4-rocm700-mi35x", (0, 5, 4)),
+        ("example/image:v1.2-aarch64@sha256:abc", (1, 2, 0)),
+        ("lmsysorg/sglang:nightly-dev-20261215-2e64d25d", None),
+        ("nvcr.io#nvidia/tensorrt-llm/release:1.2.0rc6", None),
+        ("example/image:v1.0.0-rc1", None),
+        ("example/image:latest", None),
+    ],
+)
+def test_release_version_reads_stable_release_tags_only(image, version):
+    assert models.release_version(image) == version
+
+
+def gated_context(image="lmsysorg/sglang:v0.5.4-cu130"):
+    return {"source": {"image": image}, "interval-gate": {"benchmark-age-days": 3,
+                                                           "interval-days": 14}}  # fmt: skip
+
+
+def matrix_of(image):
+    return {"single_node": {"a": [{"image": image}]}}
+
+
+def test_interval_gate_rejects_a_nightly_within_the_interval():
+    with pytest.raises(VerificationError, match="interval-gate"):
+        klaud.check_interval_gate(
+            gated_context(), matrix_of("lmsysorg/sglang:nightly-dev-20261218-aaaa"))
+    with pytest.raises(VerificationError, match="interval-gate"):
+        klaud.check_interval_gate(
+            gated_context("lmsysorg/sglang:nightly-dev-20261201-bbbb"),
+            matrix_of("lmsysorg/sglang:v0.5.5"))
+
+
+@pytest.mark.parametrize("image", ["lmsysorg/sglang:v0.6.0-cu130", "lmsysorg/sglang:v1.0.0",
+                                   "lmsysorg/sglang:v0.5.5-cu130"])  # fmt: skip
+def test_interval_gate_allows_a_new_major_minor_or_patch_release(image):
+    klaud.check_interval_gate(gated_context(), matrix_of(image))
+
+
+def test_interval_gate_rejects_a_rebuild_of_the_same_release():
+    with pytest.raises(VerificationError, match="interval-gate"):
+        klaud.check_interval_gate(
+            gated_context(), matrix_of("lmsysorg/sglang:v0.5.4.post1-cu130"))
+
+
+def test_interval_gate_allows_any_image_once_the_interval_has_passed():
+    context = gated_context()
+    del context["interval-gate"]
+    klaud.check_interval_gate(context, matrix_of("lmsysorg/sglang:nightly-dev-20261218-aaaa"))
