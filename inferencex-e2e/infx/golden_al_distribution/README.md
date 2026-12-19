@@ -111,7 +111,7 @@ The push-button [`speedbench-al.yml`](../../../.github/workflows/speedbench-al.y
    AL = 1 + (delta accepted draft tokens / delta verification drafts)
    ```
 
-   The `1` is the target model's guaranteed verification token. Values are rounded to two decimal places.
+   The `1` is the target model's guaranteed verification token. Values are rounded to two decimal places. A collector that pools passes repeats step 4 on the same server and sums the counter deltas of every pass; see [run-to-run variation](#run-to-run-variation).
 6. The collector emits a YAML matrix. The workflow publishes it in the GitHub Actions step summary and uploads it as a `speedbench-reference-al-<model-prefix>` artifact.
 7. Server logs and detailed per-request results are retained so reviewers can confirm sensible output, correct thinking mode, and the absence of silent server or chat-template failures.
 8. After review, the matrix is committed here in a PR with its exact sampling metadata, its [collection settings](#collection-settings), and the source Actions run URL in its `source_run` key. Check that the file loads with `python -m infx.golden_al_distribution show <curve stem>` before opening the PR.
@@ -136,6 +136,24 @@ collection:
 - Everything else is the same for every collection: the 80 prompts of the SPEED-Bench Qualitative `coding` category, in the order vLLM's loader sends them, as streaming `/v1/completions` requests with `max_tokens` 4096 and no `ignore_eos`. Collections ran at different concurrencies; the gate always replays at 64, treating AL as independent of concurrency.
 - New curves must include the block; the gate skips a curve without one. [`muse-spark-open-816b-a42b-nvfp4__dflash__muse-spark-open-dflash2__default-default.yaml`](muse-spark-open-816b-a42b-nvfp4__dflash__muse-spark-open-dflash2__default-default.yaml) was collected with SGLang's `bench_serving` client on its native `/generate` endpoint, which sends no `repetition_penalty`; the gate replays the same rendered prompts and sampling on `/v1/completions`. [`glm-5.3-nvfp4__mtp__native__default-default.yaml`](glm-5.3-nvfp4__mtp__native__default-default.yaml) was collected the same way and records the same settings.
 
+## Run-to-run variation
+
+One pass over the 80 prompts is one random sample. The requests sample at temperature 0.6–1.0 with no seed, completion lengths vary up to the 4096-token cap, and AL is pooled over tokens, so a few long completions carry much of its weight. In run [45688362130](https://github.com/SemiAnalysisAI/InferenceX/actions/runs/45688362130), where each draft length is an independent pass over the same prompts, total generated tokens ranged ±3.2% across cells and the median prompt's output length varied by 21% (coefficient of variation). Resampling each prompt's completion across those cells puts one pass's standard deviation at about 1% of AL: ±0.04 at one draft token and ±0.08 at seven, 95% interval. A gap of that size between a golden value and an outside measurement with the same settings is sampling noise, not a difference in the draft, kernels, or sampling path.
+
+A collector that pools passes measures each cell with `python3 -m infx.bench al-passes run` on one server:
+
+- It sends the prompts `al-min-passes` times (default 4), then keeps adding passes, up to `al-max-passes` (default 8), until the 95% confidence half-width of the per-pass ALs is at most `al-target-rel-ci` of AL (default 0.01).
+- The curve value is the same token-weighted estimator over every pass: `1 + sum(accepted) / sum(drafts)`.
+- The reserved top-level `al_stats` key records each cell's pooled AL, pass count, per-pass ALs, `ci95` half-width, counter totals, and whether it met the target; `load_curve(name).al_stats` returns it (`None` for a single-pass curve).
+
+```yaml
+al_stats:
+  thinking_on:
+    7: {"al": 3.9567, "passes": 8, "ci95": 0.0312, "per_pass": [3.97, 3.93, ...], "accepted": 655302, "drafts": 223714, "converged": true}
+```
+
+The Kimi-K3.1 vLLM DSpark probabilistic-draft collectors pool passes; the other collectors still measure one pass per cell. To compare an outside measurement with a golden value, use the curve's collection settings, run at least four passes, and compare the two intervals rather than two point values.
+
 ## Reproducing a collection
 
 Test the model-specific collector and image first, then dispatch the workflow from the branch containing that collector:
@@ -151,7 +169,10 @@ gh workflow run speedbench-al.yml \
   -f 'mtp-list=1 2 3 4 5 6 7 8' \
   -f 'thinking-modes=off on' \
   -f category=coding \
-  -f output-len=4096
+  -f output-len=4096 \
+  -f al-min-passes=4 \
+  -f al-max-passes=8 \
+  -f al-target-rel-ci=0.01
 ```
 
 Before accepting an updated curve, reviewers should verify:
@@ -162,6 +183,7 @@ Before accepting an updated curve, reviewers should verify:
 - The YAML metadata matches the dispatched image, sampling settings, model, and speculative method.
 - The `collection` block matches the collector's concurrency, prompt rendering, and per-mode settings.
 - `source_run` is the Actions run that produced the artifact.
+- For a collector that pools passes, `al_stats` covers every cell, and any cell with `converged: false` is explained in the PR.
 - The committed values exactly match the workflow artifact.
 
 ## Current golden curves

@@ -59,6 +59,21 @@ on: # zizmor: ignore[concurrency-limits]
         required: false
         type: string
         default: '{"thinking": true, "reasoning_effort": "high"}'
+      al-min-passes:
+        description: "Minimum SPEED-Bench passes per cell for collectors that pool AL over passes"
+        required: false
+        type: string
+        default: '4'
+      al-max-passes:
+        description: "Maximum passes per cell (at most 31); a cell stops earlier once its 95% interval meets al-target-rel-ci"
+        required: false
+        type: string
+        default: '8'
+      al-target-rel-ci:
+        description: "Target 95% confidence half-width of a cell's AL, as a fraction of the AL"
+        required: false
+        type: string
+        default: '0.01'
       salloc-time:
         description: "Slurm allocation minutes (16 server starts ~ several hours)"
         required: false
@@ -101,6 +116,9 @@ env:
   CATEGORY: ${{ inputs.category }}
   SPEEDBENCH_OUTPUT_LEN: ${{ inputs.output-len }}
   CHAT_TEMPLATE_KWARGS_ON: ${{ inputs.thinking-kwargs }}
+  AL_MIN_PASSES: ${{ inputs.al-min-passes }}
+  AL_MAX_PASSES: ${{ inputs.al-max-passes }}
+  AL_TARGET_REL_CI: ${{ inputs.al-target-rel-ci }}
   OUT_YAML: /workspace/speedbench-reference-al.yaml
   PYTHONDONTWRITEBYTECODE: '1'
   PYTHONPYCACHEPREFIX: /tmp/inferencex-pycache
