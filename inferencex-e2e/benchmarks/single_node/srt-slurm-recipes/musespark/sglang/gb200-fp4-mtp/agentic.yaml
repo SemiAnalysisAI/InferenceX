@@ -76,8 +76,8 @@ override_tp4_c1:
         swa-full-tokens-ratio: 0.3
         enable-hierarchical-cache: null
         hicache-size: null
-        # FlashInfer 0.7.7 re-profiles this op on every layer here; use its heuristic tactic.
-        flashinfer-autotune-skip-ops: flashinfer::trtllm_fp4_block_scale_moe
+        # FlashInfer 0.7.7 re-profiles every op per layer at bs 1 and exhausts GPU memory.
+        disable-flashinfer-autotune: true
       env:
         PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
         SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK: '2048'
