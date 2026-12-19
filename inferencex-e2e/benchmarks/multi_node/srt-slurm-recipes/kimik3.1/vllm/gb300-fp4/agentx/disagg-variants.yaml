@@ -244,3 +244,39 @@ override_1p5d_c46_eval:
         dyn-tool-call-parser: kimi_k3
         dyn-reasoning-parser: kimi_k3
         dyn-enable-structural-tag: true
+
+# The concurrency-46 recipe with prefill admission first-come-first-served and no same-step leftover-budget
+# fill: VLLM_SHORT_PREFILL_FIRST unset (null deletes the base value), VLLM_LONG_PREFILL_FILL_BUDGET 0.
+override_1p5d_nf:
+  roles:
+    prefill:
+      env:
+        VLLM_SHORT_PREFILL_FIRST: null
+        VLLM_LONG_PREFILL_FILL_BUDGET: "0"
+      args:
+        kv-transfer-config: *kvtc_1p5d_c46_prefill
+    decode:
+      args:
+        max-num-seqs: 64
+        kv-transfer-config: *kvtc_1p5d_c46_decode
+
+override_1p5d_nf_eval:
+  roles:
+    prefill:
+      env:
+        VLLM_SHORT_PREFILL_FIRST: null
+        VLLM_LONG_PREFILL_FILL_BUDGET: "0"
+      args:
+        kv-transfer-config: *kvtc_1p5d_c46_prefill
+        reasoning-parser: kimi_k3
+        dyn-tool-call-parser: kimi_k3
+        dyn-reasoning-parser: kimi_k3
+        dyn-enable-structural-tag: true
+    decode:
+      args:
+        max-num-seqs: 64
+        kv-transfer-config: *kvtc_1p5d_c46_decode
+        reasoning-parser: kimi_k3
+        dyn-tool-call-parser: kimi_k3
+        dyn-reasoning-parser: kimi_k3
+        dyn-enable-structural-tag: true
