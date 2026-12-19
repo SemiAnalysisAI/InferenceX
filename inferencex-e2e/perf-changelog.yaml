@@ -14883,3 +14883,15 @@
     - "The new concurrency-160 point runs 40 GPUs across 10 nodes behind dynamo-router 1.7.0.dev20261030: 2 DEP4 prefill workers (TP4/EP4, DP attention) sharing an FP8 host KV pool (192 GiB per prefill rank, 1536 GiB total, IB rails mlx5_0-mlx5_3 with cuda_ipc disabled on the pool transport agent, TRTLLM_KV_POOL_LOAD_WORKERS=8, free_gpu_memory_fraction=0.85) and 1 DP8xTP4 decode worker (TP32/EP32, DP attention with TRTLLM_ADPTP_ATTN_TP=4, MEGAMOE_CUTEDSL, max_batch_size 5, decode KV bounce disabled), with MIMALLOC_PURGE_DELAY=1000 on both roles."
     - "All 10 points run FP8 KV cache, 1,048,576-token context, OMP_NUM_THREADS=1, OPENBLAS_NUM_THREADS=1, stream_interval <= 60 (20 on c46, c69 and c92, 60 on the remaining points), enable_iter_perf_stats=true, iter_perf_stats_interval=40, kv_cache_config.iteration_stats_interval=20, engine.publish_metrics=true, and native MTP (max_draft_len 5 on c30, c46, c69 and c92, 6 on c160-c720) served as shipped with the committed GLM-5.3 golden acceptance-length curve for throughput."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5588
+
+- config-keys:
+    - dsv41flash-fp4-gb300-dynamo-vllm-agentic-dspark-disagg-dep
+    - dsv41flash-fp4-gb300-vllm-agentic-dspark-tp8-agg
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add two GB300 DeepSeek-V4.1-Flash vLLM AgentX curves (8 points) on vllm/vllm-openai:deepseekv41-flash-7781ae3d-arm64@sha256:fc1006d30da0364af891974c7f72fc767a3f775cf962caf39ff9f69eb56c08e0."
+    - "dsv41flash-fp4-gb300-dynamo-vllm-agentic-dspark-disagg-dep: Dynamo 1.6.0.dev20261010 KV router with vLLM disaggregated serving and NIXL P/D transfer. DEP2 prefill workers use vllm-simple CPU DRAM KV offload (170 GiB per prefill rank); one DEP decode worker. 10P1D DEP16 at c11300, 8P1D DEP16 at c7475, 12P1D DEP32 at c10125, 6P1D DEP24 at c5250, 6P1D DEP32 at c5250 and 4P1D DEP32 at c2125. A dedicated frontend node runs nginx in front of two Dynamo frontends with session-tree affinity (NVIDIA/srt-slurm#739)."
+    - "dsv41flash-fp4-gb300-vllm-agentic-dspark-tp8-agg: vLLM aggregated TP8 across two nodes with the vLLM Rust frontend, max-num-seqs 1 at c8 and 4 at c24."
+    - "All points serve the shipped DSpark draft with probabilistic drafting and block verification at the committed golden acceptance length (k=2 at c11300, k=3 at c7475 and c10125, k=5 elsewhere), use the default stream interval, require power telemetry, and write step logs through output.spool_dir. VLLM_DSV41_PROFILE selects the image's per-role GB300 settings on the disaggregated prefill and decode workers."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5772
