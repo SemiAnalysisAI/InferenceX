@@ -14946,3 +14946,10 @@
   description:
     - "Update the SGLang image from v0.5.22-cu130 to v1.0.0-cu130 and declare the HiCache DRAM pool size."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5724
+
+- config-keys:
+    - h3-bf16-h100-sglang-video
+  scenario-type: [video-generation]
+  description:
+    - "Update the H100 SGLang H3 BF16 video sweep from v0.5.23 to v1.0.1, pinning VIDEO_RUNTIME_REVISION to 48602b70 and passing --log-requests --log-requests-level 1 for seed attestation."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
