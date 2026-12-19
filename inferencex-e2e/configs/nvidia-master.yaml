@@ -9171,7 +9171,7 @@ wan22-bf16-h200-sglang-video:
             conc-list: [1]
 
 wan22-bf16-h100-sglang-video:
-  image: lmsysorg/sglang:v0.5.23@sha256:f7876bef696ccf9cf75a2bf7ccb82970f5fac577f082fb8ca95c9a59d2160eb5
+  image: lmsysorg/sglang:v1.0.1@sha256:23692ebf12789ecc8e6378349fae61e87dbf23478900699e74b899ec4eb113cc
   model: Wan-AI/Wan2.2-T2V-A14B-Diffusers
   model-prefix: wan22
   runner: cluster:h100-dsxe
