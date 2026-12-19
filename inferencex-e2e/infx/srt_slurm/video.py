@@ -465,6 +465,8 @@ _REVIEWED = {
             "OMP_NUM_THREADS": frozenset({"8"}),
             "PYTHONPATH": None,
             "PYTHONUNBUFFERED": None,
+            # Required as 0 by _check_engine_settings: FP32 matmuls stay IEEE FP32.
+            "TORCH_ALLOW_TF32_CUBLAS_OVERRIDE": frozenset({"0"}),
             # Where the server writes each clip before the client downloads it.
             "TRTLLM_MEDIA_STORAGE_PATH": None,
             "VIDEO_RUNTIME_REVISION": None,
@@ -604,10 +606,14 @@ def _check_engine_settings(
     if runtime == "sglang":
         if service["args"].count("--disable-conditioning-cache") != 1:
             raise ValueError("fairness workload requires --disable-conditioning-cache")
-    # TensorRT-LLM encodes the prompt and computes the AdaLN projections once per request and
-    # keeps neither for the next, so it has no switch to require.
     elif runtime == "vllm-omni" and env.get("OMNI_DIFFUSION_PROMPT_EMBED_CACHE") != "0":
         raise ValueError("fairness workload requires OMNI_DIFFUSION_PROMPT_EMBED_CACHE=0")
+    # TensorRT-LLM encodes the prompt and computes the AdaLN projections once per request and
+    # keeps neither for the next, so it has no cache switch to require. Its image's NGC PyTorch
+    # base sets TORCH_ALLOW_TF32_CUBLAS_OVERRIDE=1, which runs FP32 matmuls in TF32; 0 keeps
+    # PyTorch's default, IEEE FP32, as in the other engines' images.
+    elif runtime == "trt" and env.get("TORCH_ALLOW_TF32_CUBLAS_OVERRIDE") != "0":
+        raise ValueError("fairness workload requires TORCH_ALLOW_TF32_CUBLAS_OVERRIDE=0")
     revision = str((service.get("env") or {}).get("VIDEO_RUNTIME_REVISION", ""))
     if not re.fullmatch(r"[0-9a-f]{40}", revision):
         raise ValueError("video service requires a pinned VIDEO_RUNTIME_REVISION")

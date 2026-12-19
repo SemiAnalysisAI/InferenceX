@@ -52,7 +52,13 @@ srt-slurm service placeholders retain their existing meaning. For every video
 spec, the binder also requires SGLang's `--disable-conditioning-cache`
 or vLLM-Omni's `OMNI_DIFFUSION_PROMPT_EMBED_CACHE=0` in the selected recipe.
 TensorRT-LLM encodes the prompt and computes the AdaLN projections once per request
-and keeps neither for the next request, so the binder requires no switch from it.
+and keeps neither for the next request, so the binder requires no cache switch from it.
+It requires `TORCH_ALLOW_TF32_CUBLAS_OVERRIDE=0` instead: the NGC PyTorch base of the
+TensorRT-LLM image sets it to 1, which runs FP32 matmuls in TF32, and 0 keeps PyTorch's
+default, IEEE FP32, as in the SGLang and vLLM-Omni images. The TensorRT-LLM row also sets
+`OMP_NUM_THREADS=8`, the one value the registry reviews, because `trtllm-serve` sets no
+CPU thread count for its ranks, and it writes each clip to `/logs/video/server/storage`,
+the directory the vLLM-Omni row uses.
 Each engine accepts only the flags, spelled in full, environment variables and
 preambles that `_REVIEWED` in [`video.py`](../infx/srt_slurm/video.py) registers
 for it, each flag and switch at most once, and SGLang rows must set

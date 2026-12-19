@@ -236,6 +236,7 @@ def test_an_fp8_row_must_quantize_on_an_engine_that_reviewed_fp8(native_fragment
     ({"backend": "SAGE"}, "flag --attention-backend='SAGE' is not a reviewed value"),
     ({"env": {"TRTLLM_VIDEO_ENCODING_X264_PRESET": "medium"}}, "variable TRTLLM_VIDEO_ENCODING_X264_PRESET"),
     ({"env": {"OMP_NUM_THREADS": "16"}}, "variable OMP_NUM_THREADS='16' is not a reviewed value"),
+    ({"env": {"TORCH_ALLOW_TF32_CUBLAS_OVERRIDE": "1"}}, "requires TORCH_ALLOW_TF32_CUBLAS_OVERRIDE=0"),
     ({"entry": "tensorrt_llm.commands.serve"}, "must run python3 -m evaluator.trt_serve"),
 ])  # fmt: skip
 def test_trt_recipe_binds_only_reviewed_settings_through_the_harness(native_fragment, fault, refusal):
@@ -252,6 +253,7 @@ def test_trt_recipe_binds_only_reviewed_settings_through_the_harness(native_frag
     server["env"] |= {
         "TRTLLM_MEDIA_STORAGE_PATH": "/logs/video/server/storage",
         "OMP_NUM_THREADS": "8",
+        "TORCH_ALLOW_TF32_CUBLAS_OVERRIDE": "0",
     }
     selected = {**ENV, "FRAMEWORK": "trt", "VIDEO_SPEC": "h3-v2.yaml", "VIDEO_SET": "release-v2"}
     # The engine has no conditioning reuse to switch off, so the fairness check asks for none.

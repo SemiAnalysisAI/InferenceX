@@ -47,9 +47,14 @@ services:
       - "30283"
     env:
       VIDEO_RUNTIME_REVISION: bbd787ac5880ea1ecb166767af97719dfaa38a96
-      # The step's own /tmp: the server writes each clip there before the client downloads it.
-      TRTLLM_MEDIA_STORAGE_PATH: /tmp/trtllm-media
+      # The server writes each clip here before the client downloads it: the directory the
+      # vLLM-Omni row writes its clips to.
+      TRTLLM_MEDIA_STORAGE_PATH: /logs/video/server/storage
+      # Caps each rank's CPU threads; trtllm-serve sets no count of its own.
       OMP_NUM_THREADS: "8"
+      # The image's NGC PyTorch base sets it to 1, which runs FP32 matmuls in TF32. 0 keeps
+      # PyTorch's default, IEEE FP32, as in the other engines' images; the binder requires it.
+      TORCH_ALLOW_TF32_CUBLAS_OVERRIDE: "0"
     readiness:
       # A cold node imports the image and reads the checkpoint from the shared cache first.
       timeout_seconds: 3600
