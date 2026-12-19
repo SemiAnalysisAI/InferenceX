@@ -14899,3 +14899,14 @@
   description:
     - "Update the SGLang image from nightly-dev-cu13-20261210-3079fec2 to nightly-dev-cu13-20261212-ef615896."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5754
+
+- config-keys:
+    - qwen3.8next-fp4-vr200-tokenspeed-agentic-mtp
+    - qwen3.8next-fp4-vr200-tokenspeed-agentic-mtp-disagg
+  scenario-type: [agentic-coding]
+  description:
+    - "Run Qwen3.8 Flash Next NVFP4 AgentX on VR200 with TokenSpeed MTP3 and DRAM KV offload at TP1 concurrencies 34, 248 and 256."
+    - "At concurrency 248 and 256, match the client context limit to the server at 262,144 tokens, compress Host KV with shared LCM overflow slots and age queued prefills after 900 seconds."
+    - "Set prefill-decode-interval and prefill-interval-min-decoding to 48 and 26 at concurrency 248, and to 40 and 28 at concurrency 256."
+    - "At concurrency 176, colocate one prefill and two decode workers with Mooncake. Allocate 352 GB of host KV to prefill and 64 GB to each decode worker."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5777

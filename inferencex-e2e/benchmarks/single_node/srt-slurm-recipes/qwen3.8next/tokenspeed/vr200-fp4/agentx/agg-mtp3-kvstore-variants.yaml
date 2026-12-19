@@ -1,0 +1,211 @@
+schema: 2
+
+base:
+  identity:
+    model:
+      revision: fc694b54fb0174e0913e6adf86691ef85a4ead47
+    container: {}
+    frameworks:
+      tokenspeed: 0.1.1.post20261216
+      tokenspeed-kernel: 0.1.5.post20261216
+      tokenspeed-engine: 0.1.1.post20261216
+  resources:
+    gpu_type: vr200
+    gpus_per_node: 4
+  slurm:
+    time_limit: '4:00:00'
+  health_check:
+    max_attempts: 720
+    interval_seconds: 5
+  frontend:
+    type: smg
+    env:
+      XDG_CACHE_HOME: /logs/cache/xdg
+    enable_multiple_frontends: false
+    args:
+      reasoning-parser: passthrough
+      health-check-timeout-secs: 610
+      disable-retries: true
+      disable-circuit-breaker: true
+      enable-rl: true
+      max-concurrent-requests: 256
+      queue-size: 1024
+      queue-timeout-secs: 1800
+      request-timeout-secs: 1800
+  engine: tokenspeed
+  setup_script: tokenspeed-rubin-nightly.sh
+  environment:
+    NVIDIA_VISIBLE_DEVICES: all
+    NVIDIA_DRIVER_CAPABILITIES: compute,utility
+    PYTHONNOUSERSITE: '1'
+    PYTHONDONTWRITEBYTECODE: '1'
+    PYTHONUNBUFFERED: '1'
+    PYTHONSAFEPATH: '1'
+    NO_COLOR: '1'
+    CUDA_HOME: /usr/local/cuda
+    HF_HUB_CACHE: /hf_hub_cache
+    TOKENSPEED_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-nightly-v0.1.1.post20261216/tokenspeed-0.1.1.post20261216-py3-none-any.whl#sha256=3c38bb8aa566c45fa768780e0c9e50bcd18ac2e4e85cacff1a4ab15cb3e10e39
+    TOKENSPEED_ENGINE_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-engine-v0.1.1.post20261216/tokenspeed_engine-0.1.1.post20261216-cp312-abi3-manylinux_2_28_aarch64.whl#sha256=de8f5d71bd4030767dd50985de2beac0c9bd0fdd357b31da79e3120dbd9b7f0a
+    TOKENSPEED_KERNEL_GIT_SHA: 7e423c79d50d24b29f3a10207b521f214a266799
+    TOKENSPEED_KERNEL_VERSION_DATE: '20261216'
+    TOKENSPEED_KERNEL_BACKEND: cuda
+    TOKENSPEED_CUDA_ARCH: '107'
+    FLASHINFER_CUDA_ARCH_LIST: '10.7'
+    TOKENIZERS_PARALLELISM: 'false'
+    TZ: UTC
+    TOKENSPEED_QWEN4_EXP_QSA_TOPK_PATH: auto
+    TOKENSPEED_QWEN4_EXP_QSA_MAX_LOGITS_MB: '2048'
+    TOKENSPEED_KERNEL_OVERRIDE_ATTENTION_QSA_SPARSE_ATTENTION: cute_dsl_blackwell_qsa_sparse_attention
+    TOKENSPEED_JIT_COMPILE_CHECK: warn
+    MC_INTRANODE_NVLINK: '1'
+    MC_INTRA_NVLINK: '1'
+    TORCH_EXTENSIONS_DIR: /logs/cache/torch-extensions
+    FLASHINFER_WORKSPACE_BASE: /logs/cache/flashinfer
+    TOKENSPEED_FLASHINFER_AUTOTUNE_CACHE_DIR: /logs/cache/autotune
+    TRITON_CACHE_DIR: /logs/cache/triton
+    CUDA_CACHE_PATH: /logs/cache/cuda
+    CUTE_DSL_CACHE_DIR: /logs/cache/cute
+    CUTLASS_DSL_CACHE_DIR: /logs/cache/cute
+  roles:
+    agg:
+      nodes: 1
+      workers: 1
+      gpus: 1
+      env:
+        XDG_CACHE_HOME: /logs/cache/xdg
+        OMP_NUM_THREADS: '32'
+        TOKENSPEED_HEALTH_CHECK_TIMEOUT: '600'
+      args:
+        served-model-name: nvidia/Qwen3.8-Flash-Next-NVFP4
+        revision: fc694b54fb0174e0913e6adf86691ef85a4ead47
+        trust-remote-code: true
+        speculative-draft-model-quantization: modelopt_mixed
+        max-model-len: 262144
+        attn-tp-size: 1
+        data-parallel-size: 1
+        ep-size: 1
+        pipeline-parallel-size: 1
+        attention-backend: trtllm
+        drafter-attention-backend: trtllm
+        moe-backend: flashinfer_trtllm
+        draft-moe-backend: flashinfer_trtllm
+        mamba-ssm-dtype: bfloat16
+        kv-cache-dtype: fp8_e4m3
+        gpu-memory-utilization: 0.95
+        chunked-prefill-size: 16384
+        max-prefill-tokens: 16384
+        speculative-algorithm: MTP
+        draft-model-path-use-base: true
+        speculative-num-steps: 3
+        speculative-eagle-topk: 1
+        speculative-num-draft-tokens: 4
+        sampling-backend: flashinfer
+        enable-state-checkpoint-in-forward: true
+        hf-overrides: '{"ple_offload_embedding":true,"max_position_embeddings":262156}'
+        enable-prefix-caching: true
+        kvstore-io-backend: kernel
+        kvstore-write-policy: write_back
+        enable-metrics: true
+        metrics-host: 0.0.0.0
+        seed: 35
+        checkpoint-retention-requests: 2048
+        checkpoint-retention-leaf-distance: 0
+        prefill-decode-interval: 15
+        prefill-decode-min-interval: 0
+        enable-qsa-prefill-bf16-scratch: true
+        kvstore-host-headroom-gib: 10
+        retraction-snapshot-host-gb: 4
+        enable-log-request-stats: true
+        sampling-stream: per-request
+  sbatch_directives:
+    mem: '0'
+    exclusive: ''
+  srun_options:
+    mem: '0'
+    container-remap-root: ''
+  benchmark:
+    env:
+      XDG_CACHE_HOME: /logs/cache/xdg
+      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'tokenspeed:'
+      AIPERF_EXPERIMENTAL_FAST: '0'
+      AIPERF_BENCHMARK_GRACE_PERIOD: '30'
+      KV_OFFLOADING: dram
+
+override_tp1_c256:
+  roles:
+    agg:
+      env:
+        TOKENSPEED_FUSED_NVFP4_ROUTING: '1'
+        TOKENSPEED_HOST_CACHE_GRID_CAP: '128'
+        TOKENSPEED_PLE_HOST_CACHE_SLOTS: '524288'
+        TOKENSPEED_QWEN_FLAT_KV: '1'
+      args:
+        cudagraph-capture-sizes: [1, 2, 4, 8, 16, 24, 32, 40, 48, 56, 64, 72, 80, 88, 96, 104, 112, 120, 127, 128]
+        decode-log-interval: 40
+        enable-ple-hot-cache: true
+        enable-short-prefill-first: true
+        gdn-verify-backend: flashinfer
+        gpu-memory-utilization: 0.943
+        kvstore-evict-tail-checkpoints-first: true
+        kvstore-huffman-config: '{"group_id":"full_attention","packing":21,"online":{"groups_per_kind":16,"target_pages":96},"chunk_blocks":64}'
+        kvstore-size: 352
+        language-model-only: true
+        max-consecutive-prefill-rounds: 1
+        max-cudagraph-capture-size: 128
+        max-num-seqs: 128
+        moe-backend: flashinfer_hybrid
+        prefill-decode-interval: 40
+        prefill-graph-max-tokens: 8192
+        prefill-interval-min-decoding: 28
+        short-prefill-aging: wait-time
+        short-prefill-wait-seconds: 900
+        stream-interval: 20
+  benchmark:
+    env:
+      CONC: '256'
+      AIPERF_MAX_CONTEXT_LENGTH: '262144'
+
+override_tp1_c248:
+  roles:
+    agg:
+      env:
+        TOKENSPEED_FUSED_NVFP4_ROUTING: '1'
+        TOKENSPEED_HOST_CACHE_GRID_CAP: '128'
+        TOKENSPEED_PLE_HOST_CACHE_SLOTS: '524288'
+        TOKENSPEED_QWEN_FLAT_KV: '1'
+      args:
+        cudagraph-capture-sizes: [1, 2, 4, 8, 16, 24, 32, 40, 48, 56, 64, 72, 80, 88, 96, 104, 112, 120, 127, 128]
+        decode-log-interval: 40
+        enable-ple-hot-cache: true
+        enable-short-prefill-first: true
+        gdn-verify-backend: flashinfer
+        gpu-memory-utilization: 0.943
+        kvstore-evict-tail-checkpoints-first: true
+        kvstore-huffman-config: '{"group_id":"full_attention","packing":21,"online":{"groups_per_kind":16,"target_pages":96},"chunk_blocks":64}'
+        kvstore-size: 352
+        language-model-only: true
+        max-consecutive-prefill-rounds: 1
+        max-cudagraph-capture-size: 128
+        max-num-seqs: 128
+        moe-backend: flashinfer_hybrid
+        prefill-decode-interval: 48
+        prefill-graph-max-tokens: 8192
+        prefill-interval-min-decoding: 26
+        short-prefill-aging: wait-time
+        short-prefill-wait-seconds: 900
+        stream-interval: 20
+  benchmark:
+    env:
+      CONC: '248'
+      AIPERF_MAX_CONTEXT_LENGTH: '262144'
+
+override_tp1_c34:
+  roles:
+    agg:
+      args:
+        max-num-seqs: 4
+        max-cudagraph-capture-size: 4
+        kvstore-size: 320
+  benchmark:
+    env:
+      CONC: '34'

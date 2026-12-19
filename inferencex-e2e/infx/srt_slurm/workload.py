@@ -101,6 +101,7 @@ BOUND_ENV = {
 INSTALLERS = {
     "tokenspeed-nightly.sh": ("router", "smg"),
     "tokenspeed-nightly-rocm.sh": ("router", "smg"),
+    "tokenspeed-rubin-nightly.sh": ("router", "smg"),
     "glm5.3-tilert-rocm.sh": ("router", "tilert-pd-router"),
     "dsv41flash-tilert-nv.sh": ("router", "tilert-pd-router"),
     "vllm-mooncake.sh": ("kv-offload-backend", "mooncake"),
