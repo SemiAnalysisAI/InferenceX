@@ -82,7 +82,7 @@ def provider_commands(
 def supervise(commands: Sequence[Sequence[str]], interval_s: float) -> int:
     """Keep every provider alive and reap all children when any exits or shutdown arrives."""
     children: list[subprocess.Popen[bytes]] = []
-    with proc.DeferSignals() as signals:
+    with proc.RelaySignals() as signals:
         try:
             for command in commands:
                 proc.echo(command)

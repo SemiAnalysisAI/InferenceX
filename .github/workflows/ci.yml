@@ -118,6 +118,13 @@ jobs:
           uv sync --project inferencex-e2e --locked --all-extras --group test --no-editable
           echo "$GITHUB_WORKSPACE/inferencex-e2e/.venv/bin" >> "$GITHUB_PATH"
 
+      - name: Check AgentX harness selection
+        if: github.event_name == 'pull_request' && matrix.tier == 'data' && matrix.shard == '1/2'
+        working-directory: inferencex-e2e
+        run: |
+          set -eo pipefail
+          git show HEAD^1:inferencex-e2e/configs/agentx-harness-versions.yaml | python -m infx.workflows.check_harness_pins
+
       - name: Check CollectiveX coverage manifest
         if: matrix.tier == 'data' && matrix.shard == '1/2' && steps.change.outputs.code == 'true'
         run: |
