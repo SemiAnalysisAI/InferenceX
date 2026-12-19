@@ -14904,5 +14904,5 @@
     - musespark-fp4-gb200-sglang-agentic-dflash
   scenario-type: [agentic-coding]
   description:
-    - "Update the SGLang image from nightly-dev-20261026-8252e3af to nightly-dev-20261215-2e64d25d, disabling c1 autotune."
+    - "Update the SGLang image from nightly-dev-20261026-8252e3af to nightly-dev-20261215-2e64d25d, limiting FlashInfer autotune."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5775

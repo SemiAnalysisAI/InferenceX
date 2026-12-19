@@ -217,6 +217,8 @@ override_tp4_c28:
         prefill-decode-interval: 96
         stream-interval: 20
         speculative-draft-attention-backend: trtllm_mha
+        # FlashInfer 0.7.7 re-profiles this op on every layer here; use its heuristic tactic.
+        flashinfer-autotune-skip-ops: flashinfer::trtllm_fp4_block_scale_moe
       env:
         PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
         SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK: '4096'
@@ -240,6 +242,7 @@ override_tp4_c36:
         prefill-decode-interval: 128
         stream-interval: 20
         speculative-draft-attention-backend: trtllm_mha
+        flashinfer-autotune-skip-ops: flashinfer::trtllm_fp4_block_scale_moe
       env:
         PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
         SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK: '4096'
@@ -264,6 +267,7 @@ override_tp4_c40:
         prefill-decode-interval: 64
         stream-interval: 20
         speculative-draft-attention-backend: trtllm_mha
+        flashinfer-autotune-skip-ops: flashinfer::trtllm_fp4_block_scale_moe
       env:
         PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
         SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK: '4096'
