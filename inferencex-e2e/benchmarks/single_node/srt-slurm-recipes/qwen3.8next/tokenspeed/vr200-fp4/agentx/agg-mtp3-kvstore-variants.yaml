@@ -144,10 +144,8 @@ override_tp1_c256:
         decode-log-interval: 40
         enable-ple-hot-cache: true
         enable-short-prefill-first: true
-        gdn-verify-backend: flashinfer
         gpu-memory-utilization: 0.943
         kvstore-evict-tail-checkpoints-first: true
-        kvstore-huffman-config: '{"group_id":"full_attention","packing":21,"online":{"groups_per_kind":16,"target_pages":96},"chunk_blocks":64}'
         kvstore-size: 280
         language-model-only: true
         max-consecutive-prefill-rounds: 1
@@ -178,10 +176,8 @@ override_tp1_c248:
         decode-log-interval: 40
         enable-ple-hot-cache: true
         enable-short-prefill-first: true
-        gdn-verify-backend: flashinfer
         gpu-memory-utilization: 0.943
         kvstore-evict-tail-checkpoints-first: true
-        kvstore-huffman-config: '{"group_id":"full_attention","packing":21,"online":{"groups_per_kind":16,"target_pages":96},"chunk_blocks":64}'
         kvstore-size: 280
         language-model-only: true
         max-consecutive-prefill-rounds: 1
