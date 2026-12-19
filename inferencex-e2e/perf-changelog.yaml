@@ -14910,3 +14910,10 @@
     - "Two differences from the GLM-5.2 recipe, both from this image: the decode sets --attn-dp-size (the image's SGLang no longer takes --dp-size with --enable-dp-attention), and every rank of both roles runs the Python TreeCore (SGLANG_UNIFIED_RADIX_TREE_CORE_BACKEND=python), as the single-node points do, because mixed TreeCores fail the write-back HiCache sync assertion (sgl-project/sglang#48112)."
     - "The single-node config glm5.3-fp4-mi355x-sglang-agentic-mtp reruns in the same sweep with its serving arguments unchanged: the dashboard shows one run per curve, and aggregated and prefill/decode lines share the curve. Its HiCache points now declare the host pool, KV_OFFLOAD_DRAM_SIZE 720GB (hicache-size 180 on each of four ranks), which sweep planning requires for kv-offloading dram."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5660
+
+- config-keys:
+    - glm5.2-fp8-b200-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Update SGLang from nightly-dev-20261020-ab580b2e to nightly-dev-20261215-2e64d25d with c16 mem-fraction-static 0.83."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5774
