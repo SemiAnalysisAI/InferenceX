@@ -6381,7 +6381,7 @@ dsv41flash-fp4-gb200-dynamo-sglang-agentic-dspark-disagg-hicache:
           dp-attn: true
 
 musespark-fp4-gb200-sglang-agentic-dflash:
-  image: lmsysorg/sglang:nightly-dev-20261026-8252e3af@sha256:b4e4abb9e1dc038f7e14c85805be97e4f74abb46e541bd4edd31401d50a2e593
+  image: lmsysorg/sglang:nightly-dev-20261215-2e64d25d@sha256:04b1f2ec123df7d081be35d6bc333cc01bf75668b47d7fd5029cd20c7b9dd2d1
   model: meta-models/Muse-Spark-Open-816B-A42B-NVFP4
   model-prefix: musespark
   runner: cluster:gb200-nv

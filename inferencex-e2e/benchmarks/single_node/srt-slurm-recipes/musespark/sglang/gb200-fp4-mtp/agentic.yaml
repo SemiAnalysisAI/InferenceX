@@ -102,6 +102,8 @@ override_tp4_c4:
     env:
       CONC: '4'
       KV_OFFLOADING: dram
+      # hicache-size is the host pool per rank.
+      KV_OFFLOAD_DRAM_SIZE: '480GB'
 
 override_tp4_c7:
   roles:
@@ -119,6 +121,7 @@ override_tp4_c7:
     env:
       CONC: '7'
       KV_OFFLOADING: dram
+      KV_OFFLOAD_DRAM_SIZE: '480GB'
 
 override_tp4_c10:
   roles:
@@ -136,7 +139,8 @@ override_tp4_c10:
         stream-interval: 20
         tokenizer-worker-num: 4
         incremental-streaming-output: true
-        speculative-draft-attention-backend: null
+        # Unset resolves to fa4 for DFlash2 on SM100; keep the target backend.
+        speculative-draft-attention-backend: trtllm_mha
       env:
         SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK: '2048'
         SGLANG_OPT_UNIFIED_CACHE_FREE_OUT_OF_WINDOW_SLOTS: '1'
@@ -144,6 +148,7 @@ override_tp4_c10:
     env:
       CONC: '10'
       KV_OFFLOADING: dram
+      KV_OFFLOAD_DRAM_SIZE: '480GB'
 
 override_tp4_c14:
   roles:
@@ -161,7 +166,7 @@ override_tp4_c14:
         stream-interval: 20
         tokenizer-worker-num: 4
         incremental-streaming-output: true
-        speculative-draft-attention-backend: null
+        speculative-draft-attention-backend: trtllm_mha
       env:
         SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK: '2048'
         SGLANG_OPT_UNIFIED_CACHE_FREE_OUT_OF_WINDOW_SLOTS: '1'
@@ -169,6 +174,7 @@ override_tp4_c14:
     env:
       CONC: '14'
       KV_OFFLOADING: dram
+      KV_OFFLOAD_DRAM_SIZE: '480GB'
 
 override_tp4_c16:
   roles:
@@ -186,7 +192,7 @@ override_tp4_c16:
         stream-interval: 20
         tokenizer-worker-num: 4
         incremental-streaming-output: true
-        speculative-draft-attention-backend: null
+        speculative-draft-attention-backend: trtllm_mha
       env:
         SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK: '2048'
         SGLANG_OPT_UNIFIED_CACHE_FREE_OUT_OF_WINDOW_SLOTS: '1'
@@ -194,6 +200,7 @@ override_tp4_c16:
     env:
       CONC: '16'
       KV_OFFLOADING: dram
+      KV_OFFLOAD_DRAM_SIZE: '480GB'
 
 override_tp4_c28:
   roles:
@@ -207,7 +214,7 @@ override_tp4_c28:
         schedule-policy: shortest-prefill-first
         prefill-decode-interval: 96
         stream-interval: 20
-        speculative-draft-attention-backend: null
+        speculative-draft-attention-backend: trtllm_mha
       env:
         PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
         SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK: '4096'
@@ -216,6 +223,7 @@ override_tp4_c28:
     env:
       CONC: '28'
       KV_OFFLOADING: dram
+      KV_OFFLOAD_DRAM_SIZE: '480GB'
 
 override_tp4_c36:
   roles:
@@ -229,7 +237,7 @@ override_tp4_c36:
         schedule-policy: shortest-prefill-first
         prefill-decode-interval: 128
         stream-interval: 20
-        speculative-draft-attention-backend: null
+        speculative-draft-attention-backend: trtllm_mha
       env:
         PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
         SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK: '4096'
@@ -238,6 +246,7 @@ override_tp4_c36:
     env:
       CONC: '36'
       KV_OFFLOADING: dram
+      KV_OFFLOAD_DRAM_SIZE: '480GB'
 
 override_tp4_c40:
   roles:
@@ -252,7 +261,7 @@ override_tp4_c40:
         schedule-policy: shortest-prefill-first
         prefill-decode-interval: 64
         stream-interval: 20
-        speculative-draft-attention-backend: null
+        speculative-draft-attention-backend: trtllm_mha
       env:
         PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
         SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK: '4096'
@@ -261,3 +270,4 @@ override_tp4_c40:
     env:
       CONC: '40'
       KV_OFFLOADING: dram
+      KV_OFFLOAD_DRAM_SIZE: '640GB'
