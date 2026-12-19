@@ -14952,4 +14952,4 @@
   scenario-type: [video-generation]
   description:
     - "Update the H200 SGLang Wan2.2 BF16 video sweep from v1.0.0 to v1.0.1, pinning VIDEO_RUNTIME_REVISION to 48602b70 and passing --log-requests --log-requests-level 1 for seed attestation."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5794
