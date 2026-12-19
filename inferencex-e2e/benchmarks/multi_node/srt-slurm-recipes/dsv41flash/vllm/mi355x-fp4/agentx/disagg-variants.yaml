@@ -10,6 +10,9 @@ base:
   resources:
     gpu_type: mi355x
     gpus_per_node: 8
+    # One prefill worker per node: AITER MegaMoE puts its buffers on cuda:<EP rank>, and a rank server's
+    # --device-ids matches its EP rank only when its worker starts at GPU 0.
+    spread_workers: true
   # Cold start (weights, JIT and graph capture on both roles) can take up to VLLM_ENGINE_READY_TIMEOUT_S.
   health_check:
     interval_seconds: 10
@@ -50,7 +53,8 @@ base:
     connector: mooncake
   roles:
     prefill:
-      nodes: 1
+      # One node per prefill worker (spread_workers).
+      nodes: 2
       args:
         <<: &common_args
           served-model-name: deepseek-ai/DeepSeek-V4.1-Flash
@@ -73,12 +77,16 @@ base:
         # One vLLM server per DP rank, so each rank has its own Mooncake bootstrap port and router entry.
         data-parallel-size: 2
         data-parallel-external-lb: true
-        moe-backend: aiter
+        all2all-backend: mori
+        # MegaMoE with the DP-group route selection of vllm-project/vllm#67584.
+        moe-backend: aiter_mega_moe
         kernel-config: '{"amd_kernels":{"enabled":false}}'
         engram-config: '{"cpu_offload":true}'
-        gpu-memory-utilization: 0.85
+        gpu-memory-utilization: 0.80
         max-num-seqs: 128
-        max-num-batched-tokens: 32768
+        # MegaMoE sizes its fused route from this; 16384 keeps the route-major payload, which AITER
+        # replaces with an indexed payload at 32768.
+        max-num-batched-tokens: 16384
         long-prefill-token-threshold: 8192
         renderer-num-workers: 8
         # 150 GB of host KV per rank, eager store with LRU eviction; every layout's ranks stay well inside the node's host DRAM.
@@ -119,6 +127,7 @@ base:
           HF_HOME: /hf_hub_cache
           HF_HUB_CACHE: /hf_hub_cache/hub
         MC_MAX_MR_SIZE: '1073741824'
+        MORI_SHMEM_HEAP_SIZE: 16G
     decode:
       nodes: 1
       args:
@@ -175,9 +184,7 @@ override_2p1d_c768: {}
 override_3p1d_c1024: &three_prefill
   roles:
     prefill:
-      args:
-        # 150 GB of host KV per rank, eager with LRU eviction: three workers share the prefill node.
-        kv-transfer-config: '{"kv_connector":"MultiConnector","kv_role":"kv_both","kv_connector_extra_config":{"connectors":[{"kv_connector":"MooncakeConnector","kv_role":"kv_producer","kv_connector_extra_config":{"mooncake_protocol":"rdma","num_workers":10,"canonical_kv":true}},{"kv_connector":"SimpleCPUOffloadConnector","kv_role":"kv_both","kv_connector_extra_config":{"cpu_bytes_to_use":150000000000,"lazy_offload":false,"cpu_lru_eviction":true,"canonical_kv":true}}]}}'
+      nodes: 3
   benchmark:
     env:
       # 3 workers x 2 ranks x 150 GB.
@@ -186,24 +193,10 @@ override_3p1d_c1024: &three_prefill
 override_3p1d_c1280: *three_prefill
 
 override_2p1d_dep4_c2048:
-  resources:
-    # One prefill worker per node: AITER MegaMoE puts its buffers on cuda:<EP rank>, and a rank server's
-    # --device-ids matches its EP rank only when its worker starts at GPU 0.
-    spread_workers: true
   roles:
     prefill:
-      nodes: 2
       args:
         data-parallel-size: 4
-        all2all-backend: mori
-        # MegaMoE with the DP-group route selection of vllm-project/vllm#67584.
-        moe-backend: aiter_mega_moe
-        # MegaMoE sizes its fused route from this; 16384 keeps the route-major payload, which AITER
-        # replaces with an indexed payload at 32768.
-        max-num-batched-tokens: 16384
-        gpu-memory-utilization: 0.80
-      env:
-        MORI_SHMEM_HEAP_SIZE: 16G
     decode:
       args:
         max-num-seqs: 128
