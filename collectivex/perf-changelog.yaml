@@ -217,6 +217,13 @@
     - Build AWS's DeepEP fork on b300, not h100-dgxc; the previous entry opted in the wrong pool.
     - Run the fork on the CPU proxy. EFA GDA fails on b300 until the NVIDIA driver is loaded with PeerMappingOverride=1.
 - date: 2026-12-19
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5762
+  pools: [h200-dgxc]
+  backends: [deepep-v2]
+  modes: [low-latency]
+  ep: [16]
+  description:
+    - Let NVSHMEM choose each rank's NIC on h200-dgxc instead of assigning NICs by list position. Low-latency EP16 reads 4-6x lower and matches b200-nscale.
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5781
   pools: [h100-dgxc, h200-dgxc, b200-nscale, b300, gb200, gb300]
   backends: [deepep-v2, deepep-v26]
