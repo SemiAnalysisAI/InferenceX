@@ -17,7 +17,7 @@ NETWORK_FIELDS = {
     "socket_ifname", "rdma_devices", "ib_gid_index", "rdma_service_level",
     "rdma_traffic_class", "rail_isolated", "single_node_rdma_devices", "rdma_fabric",
     "rdma_relaxed_ordering", "rdma_gbs", "host_verbs_provider", "uccl_rdma_recv_tokens",
-    "uccl_inflight_bytes", "deepep_efa_fork", "mori_socket_control",
+    "uccl_inflight_bytes", "deepep_efa_fork", "nvshmem_nic_auto", "mori_socket_control",
 }
 # Timing knobs paired with the run_ep flag each one drives. The names match configs/sweep.json.
 _TIMING_FLAGS = (
