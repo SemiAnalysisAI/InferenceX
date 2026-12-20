@@ -14975,3 +14975,10 @@
   description:
     - "Update the SGLang image from v0.5.22-cu130 to v1.0.1-cu130 and pin the v0.5.22 Mamba cache settings."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5788
+
+- config-keys:
+    - minimaxm31flash-fp4-b200-vllm-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Cap TP4 concurrency 56 piecewise CUDA graph capture at 8192 tokens (dropping 12288 and 16384, discovered via ReactGraph power/HBM probing) to reclaim HBM for vLLM's extensible KV cache (86.40 GiB/GPU, 6.51M tokens across 4x B200), improving GPU prefix-cache hit rate, TTFT, and throughput."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/<PR_NUMBER>
