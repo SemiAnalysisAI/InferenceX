@@ -14982,4 +14982,4 @@
   description:
     - "Update MiniMax-M3.1-Flash on MI355X to SGLang 72d76e22a4 with the AMD Quark MXFP4 checkpoint, NVFP4 KV cache and seven-token DSpark. Tune the GPU-resident TP4 points at C1, C2, C4, C8, C16 and C32."
     - "Replace C48 and C64 with two C104 HiCache points using 240 GB of DRAM per rank. The interactive configuration coalesces prefills and admits 32 requests. The throughput configuration admits 64."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5804
