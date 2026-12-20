@@ -6,12 +6,12 @@ base:
     model: {}
     container: {}
     frameworks:
-      dynamo: "1.6.0"
-      sglang: "0.0.0.dev1+ge79de62d2.d20261104"
+      dynamo: "1.9.0.dev20261218"
+      sglang: "1.0.1"
   resources:
     gpu_type: gb200
     gpus_per_node: 4
-  # The K3.1 image's Dynamo 1.6.0 lets Kimi-K3.1 decode with DCP on its DSA backend.
+  # The image's bundled Dynamo lets Kimi-K3.1 decode with DCP on its DSA backend.
   dynamo:
     install: false
     request_plane: tcp
@@ -94,6 +94,8 @@ base:
         hicache-mem-layout: page_first_direct
         hicache-write-policy: write_back
         mamba-max-states-per-path: 1
+        # The default level 2 keeps no per-chunk KDA checkpoints, so late forks recompute their prefix.
+        hybrid-cache-checkpoints-level: 3
         # A session's turns stay on one aggregated worker.
         router-mode: kv
         router-host-cache-hit-weight: 1
