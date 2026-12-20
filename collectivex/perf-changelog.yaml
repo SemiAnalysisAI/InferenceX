@@ -216,3 +216,28 @@
   description:
     - Build AWS's DeepEP fork on b300, not h100-dgxc; the previous entry opted in the wrong pool.
     - Run the fork on the CPU proxy. EFA GDA fails on b300 until the NVIDIA driver is loaded with PeerMappingOverride=1.
+- date: 2026-12-19
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5762
+  pools: [h200-dgxc]
+  backends: [deepep-v2]
+  modes: [low-latency]
+  ep: [16]
+  description:
+    - Let NVSHMEM choose each rank's NIC on h200-dgxc instead of assigning NICs by list position. Low-latency EP16 reads 4-6x lower and matches b200-nscale.
+- date: 2026-12-19
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5781
+  pools: [h100-dgxc, h200-dgxc, b200-nscale, b300, gb200, gb300]
+  backends: [deepep-v2, deepep-v26]
+  modes: [normal]
+  ep: [8, 16]
+  phases: [decode]
+  description:
+    - Reserve two receive slots per rank at T=1 to avoid a slow combine epilogue for BF16 and FP8 dispatch. V2.6 runs only on h200-dgxc, b200-nscale, gb200 and gb300.
+- date: 2026-12-19
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5784
+  pools: [b300]
+  backends: [deepep-v2]
+  modes: [normal]
+  ep: [16]
+  description:
+    - Run AWS's DeepEP fork on EFA GDA (GPU-initiated RDMA) instead of the CPU proxy, with NCCL's symmetric GIN kernels disabled. EP16 BF16 decode pair period reads 1.5-1.85x lower across 1 to 512 tokens per rank (270 vs 501 us at 1, 633 vs 1,115 us at 512).
