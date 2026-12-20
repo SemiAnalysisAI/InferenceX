@@ -7,22 +7,31 @@ layers, FP8 128x128 block-scale attention projections) on four or eight
 MI355X GPUs, with attention and MoE tensor-parallel and EP1. Each concurrency
 selects its own override:
 
-| GPUs | Concurrency | `max-num-seqs` | MTP drafts per step | Prefill graphs up to | Prefill all-reduce |
-| ---: | ---: | ---: | ---: | ---: | --- |
-| 4 | 4 | 8 | 3 | 2048 tokens | INT8 |
-| 4 | 8 | 16 | 3 | 2048 tokens | INT8 |
-| 4 | 10 | 20 | 3 | 2048 tokens | INT8 |
-| 4 | 12 | 24 | 3 | 2048 tokens | INT8 |
-| 4 | 16 | 32 | 3 | 2048 tokens | INT8 |
-| 8 | 1 | 2 | 5 | 8192 tokens | exact |
-| 8 | 2 | 4 | 5 | 8192 tokens | exact |
-| 8 | 4 | 8 | 5 | 8192 tokens | exact |
+| GPUs | KV parallel | Concurrency | `max-num-seqs` | MTP drafts per step | Prefill graphs up to | Prefill all-reduce |
+| ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 4 | 1 | 4 | 8 | 3 | 2048 tokens | INT8 |
+| 4 | 1 | 8 | 16 | 3 | 2048 tokens | INT8 |
+| 4 | 1 | 10 | 20 | 3 | 2048 tokens | INT8 |
+| 4 | 4 | 16 | 32 | 3 | 2048 tokens | INT8 |
+| 4 | 4 | 24 | 48 | 3 | 2048 tokens | INT8 |
+| 4 | 4 | 32 | 64 | 3 | 2048 tokens | INT8 |
+| 4 | 4 | 40 | 80 | 3 | 2048 tokens | INT8 |
+| 4 | 4 | 48 | 96 | 3 | 2048 tokens | INT8 |
+| 8 | 1 | 1 | 2 | 5 | 8192 tokens | exact |
+| 8 | 1 | 2 | 4 | 5 | 8192 tokens | exact |
+| 8 | 1 | 4 | 8 | 5 | 8192 tokens | exact |
 
 The running cap is twice the concurrency, because AgentX sub-agent branches
 put more requests in flight than the session count, and decode graphs are
 captured up to it. All points use the full 1,048,576-token context, 8192-token
 prefill chunks, an FP8 KV cache with prefix caching, 0.95 of GPU memory, and
 no Host L2 (`disable-kvstore`).
+
+From concurrency 16 the four GPUs shard the KV cache (`kv-parallel-size: 4`,
+`decode-context-parallel-size: 4`): each GPU stores one quarter of every
+request's KV pages and decode attends its own shard. Under plain TP4 every rank
+keeps a full copy of the latent KV, so sharding holds four times the tokens in
+the same memory, which the long AgentX sessions need at these concurrencies.
 
 The draft is the checkpoint's own NextN layer (`draft-model-path-use-base`),
 loaded as it ships: FP8 block-scale attention projections and MXFP4 experts,
@@ -50,21 +59,21 @@ chunk and exact all-reduces (`comm-fusion-max-num-tokens` 2048,
 among them, take the fused all-reduce + RMSNorm, and longer prefill chunks
 reduce through RCCL.
 
-The recipe installs the TokenSpeed `0.1.1.post20261207`, ROCm 7.2 kernel
-`0.1.5.post20261207`, kernel-amd `0.1.4.post20261207` and engine
-`0.1.1.post20261207` wheels by release URL and SHA256, all built from
-`lightseekorg/tokenspeed@80bdd65b929dafd9358847d9149b316284a728e1`, with
-`tokenspeed-scheduler` `0.1.58` and `tokenspeed-smg` `1.16.0.post20261204`,
+The recipe installs the TokenSpeed `0.1.1.post20261218`, ROCm 7.2 kernel
+`0.1.5.post20261218`, kernel-amd `0.1.4.post20261218` and engine
+`0.1.1.post20261218` wheels by release URL and SHA256, all built from
+`lightseekorg/tokenspeed@3ff8631b03b7a18ba9aacaafbc623a34902ee66d`, with
+`tokenspeed-scheduler` `0.1.58` and `tokenspeed-smg` `1.17.1.post20261217`,
 the gateway that revision pins. The runner image, pinned by digest in the
 master config, provides ROCm torch; `tokenspeed-nightly-rocm.sh` installs the
 pinned packages without replacing it. The worker pins the checkpoint revision
 `ff022d187ae21f34bee12b44a14f9155fcd1bba6`.
 
-Workers launch headless behind SMG's ZMQ transport. srtctl runs SMG directly,
-so the recipe passes the gateway settings `ts serve` applies to GLM-5.3 when
-the engine gets the passthrough reasoning parser: the `glm47_moe` tool-call
-parser, passthrough routing, L0 and L1 tokenizer caches, warn logging, and no
-retries, circuit breaker or load monitoring. The engine streams every token
+Workers launch headless behind SMG's ZMQ transport. srtctl runs SMG directly
+with the `plain` reasoning and tool-call parsers (SMG's Symphony names; `plain`
+passes the engine's text through unparsed, as the engine runs the passthrough
+reasoning parser), passthrough routing, L0 and L1 tokenizer caches, warn
+logging, and no retries, circuit breaker or load monitoring. The engine streams every token
 (TokenSpeed's default stream interval of 1).
 
 For synthetic throughput, the golden-AL connector derives acceptance from the
