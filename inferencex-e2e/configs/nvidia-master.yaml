@@ -3895,6 +3895,26 @@ ergo-fp4-h200-vllm-agentic-dspark:
       - { gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true, spec-decoding: mtp, kv-offloading: none, conc-list: [32], router: { name: vllm-router, version: "0.1.17" }, srt-recipe: 'agentic.yaml:override_dp2tp4_c32' }
       - { gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true, spec-decoding: mtp, kv-offloading: none, conc-list: [64], router: { name: vllm-router, version: "0.1.17" }, srt-recipe: 'agentic.yaml:override_dp2tp4_c64' }
 
+ergo-fp4-h200-vllm-agentic-dspark-sm90:
+  image: ghcr.io/semianalysisai/vllm-openai:ergo-h200-c6404c4@sha256:dbefbaae154c374cd298d0320e3209e339cbc94d8c370254d93f6c3dc3052ace
+  model: Amazon-FMR/Ergo
+  model-prefix: ergo
+  runner: cluster:h200-dgxc
+  precision: fp4
+  framework: vllm
+  multinode: false
+  srt-recipe-dir: ergo/vllm/h200-fp4-mtp
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - { gpus-per-worker: 8, tp: 8, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: none, conc-list: [1], router: { name: vllm-router, version: "0.1.17" }, srt-recipe: 'agg-sm90-variants.yaml:override_tp8_c1' }
+      - { gpus-per-worker: 8, tp: 8, ep: 1, dp-attn: false, spec-decoding: mtp, kv-offloading: none, conc-list: [2], router: { name: vllm-router, version: "0.1.17" }, srt-recipe: 'agg-sm90-variants.yaml:override_tp8_c2' }
+      - { gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: false, spec-decoding: mtp, kv-offloading: none, conc-list: [4], router: { name: vllm-router, version: "0.1.17" }, srt-recipe: 'agg-sm90-variants.yaml:override_tp8ep8_c4' }
+      - { gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: false, spec-decoding: mtp, kv-offloading: none, conc-list: [8], router: { name: vllm-router, version: "0.1.17" }, srt-recipe: 'agg-sm90-variants.yaml:override_tp8ep8_c8' }
+      - { gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: false, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: vllm-simple }, conc-list: [16], router: { name: vllm-router, version: "0.1.17" }, srt-recipe: 'agg-sm90-variants.yaml:override_tp8ep8_megamoe_c16' }
+      - { gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: false, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: vllm-simple }, conc-list: [32], router: { name: vllm-router, version: "0.1.17" }, srt-recipe: 'agg-sm90-variants.yaml:override_tp8ep8_megamoe_c32' }
+      - { gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: false, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: vllm-simple }, conc-list: [48], router: { name: vllm-router, version: "0.1.17" }, srt-recipe: 'agg-sm90-variants.yaml:override_tp8ep8_megamoe_c48' }
+
 # Qwen3.8-Flash-Next NVFP4 AgentX on B200 via SGLang with native NEXTN MTP.
 # TP1 matches the verified single-node recipe.
 qwen3.8next-fp4-b200-sglang-agentic-mtp:

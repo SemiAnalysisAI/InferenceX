@@ -14992,3 +14992,10 @@
   description:
     - "Update SGLang from nightly-dev-cu13-20261107-e45e1d0c to nightly-dev-cu13-20261114-8c7ec052; declare HiCache DRAM size."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5801
+
+- config-keys:
+    - ergo-fp4-h200-vllm-agentic-dspark-sm90
+  scenario-type: [agentic-coding]
+  description:
+    - "[DNM] Ergo MXFP4 AgentX on 8x H200 with the SM90a-specialized vLLM build from SemiAnalysisAI/vllm-h200-ergo#10 (c6404c4), image ghcr.io/semianalysisai/vllm-openai:ergo-h200-c6404c4 pinned by digest. Pure TP8 Humming MXFP4 with DSpark K=8 at concurrency 1 and 2; TP8+EP8 Humming K=8 at 4 and 8; TP8+EP8 DeepGEMM MegaMoE K=6 with 1050 GiB native CPU KV offload at 16, 32 and 48. FP8 KV on global layers, BF16 KV on sliding-window layers, BF16 queries, no EPLB."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/TBD
