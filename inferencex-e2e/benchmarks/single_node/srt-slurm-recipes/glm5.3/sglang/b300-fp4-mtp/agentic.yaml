@@ -137,8 +137,7 @@ override_c22:
     agg:
       args:
         enable-hierarchical-cache: true
-        # GB per rank; each TP rank holds full MLA KV. The DSA indexer pool adds
-        # about 69 GB/rank, about 2.95 TB of host DRAM per node in total.
+        # GB per rank; each TP rank holds full MLA KV.
         hicache-size: 300
         hicache-write-policy: write_back
         hicache-io-backend: direct
@@ -147,6 +146,8 @@ override_c22:
     env:
       CONC: '22'
       KV_OFFLOADING: dram
+      # Allocated host pools per rank: 300.00 GB KV + 19.15 GB DSA indexer; eight ranks.
+      KV_OFFLOAD_DRAM_SIZE: '2553GB'
 
 override_c24:
   roles:
@@ -161,6 +162,8 @@ override_c24:
     env:
       CONC: '24'
       KV_OFFLOADING: dram
+      # Allocated host pools per rank: 300.00 GB KV + 19.15 GB DSA indexer; eight ranks.
+      KV_OFFLOAD_DRAM_SIZE: '2553GB'
 
 override_c25:
   roles:
@@ -175,6 +178,8 @@ override_c25:
     env:
       CONC: '25'
       KV_OFFLOADING: dram
+      # Allocated host pools per rank: 300.00 GB KV + 19.15 GB DSA indexer; eight ranks.
+      KV_OFFLOAD_DRAM_SIZE: '2553GB'
 
 override_c28:
   roles:
@@ -189,3 +194,5 @@ override_c28:
     env:
       CONC: '28'
       KV_OFFLOADING: dram
+      # Allocated host pools per rank: 300.00 GB KV + 19.15 GB DSA indexer; eight ranks.
+      KV_OFFLOAD_DRAM_SIZE: '2553GB'

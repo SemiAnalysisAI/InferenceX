@@ -8964,7 +8964,7 @@ h3-bf16-b200-sglang-video:
             conc-list: [1]
 
 h3-bf16-b200-vllm-omni-video:
-  image: vllm/vllm-omni:v0.32.0@sha256:6b44ee504a0dc3a21eacf72e7dc5da318b7bcc8ed0e349dc928e67278414430c
+  image: vllm/vllm-omni:nightly-6793dedca04686cc093ba21f1c5f362df0ba08c9@sha256:ce15e94c329e76caccdfae1d7d568b682e5d4fb38490b518d8c6bfcfc7595f07
   model: MiniMaxAI/MiniMax-H3
   model-prefix: h3
   runner: cluster:b200-nscale
@@ -9219,7 +9219,7 @@ wan22-bf16-h100-sglang-video:
             conc-list: [1]
 
 glm5.3-fp4-b300-sglang-agentic-mtp:
-  image: lmsysorg/sglang:v0.5.22-cu130@sha256:e3a4f06001a29542fc4a8638536d9ffc5eb9c9942b08603c09b19a56eae4a1ae
+  image: lmsysorg/sglang:v1.0.0-cu130@sha256:02dea624d027bf1ecd8bbab4638b7c8481f8bb90a882c5b187e609c6b7110c97
   model: nvidia/GLM-5.3-NVFP4
   model-prefix: glm5.3
   runner: cluster:b300-dsxe
