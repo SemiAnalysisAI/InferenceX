@@ -181,7 +181,7 @@ collx_load_operator_config() {
   unset COLLX_SOCKET_IFNAME COLLX_RDMA_DEVICES COLLX_IB_GID_INDEX COLLX_RDMA_SERVICE_LEVEL
   unset COLLX_RDMA_TRAFFIC_CLASS COLLX_RAIL_ISOLATED COLLX_SINGLE_NODE_RDMA_DEVICES COLLX_RDMA_FABRIC
   unset COLLX_RDMA_RELAXED_ORDERING COLLX_RDMA_GBS COLLX_HOST_VERBS_PROVIDER
-  unset COLLX_UCCL_RDMA_RECV_TOKENS COLLX_UCCL_INFLIGHT_BYTES COLLX_DEEPEP_EFA_FORK
+  unset COLLX_UCCL_RDMA_RECV_TOKENS COLLX_UCCL_INFLIGHT_BYTES COLLX_DEEPEP_EFA_FORK COLLX_MORI_SOCKET_CONTROL
   unset MASTER_ADDR MASTER_PORT RANK WORLD_SIZE LOCAL_RANK LOCAL_WORLD_SIZE
   config_path="${COLLECTIVEX_OPERATOR_CONFIG:-${XDG_CONFIG_HOME:-${HOME}/.config}/inferencex/collectivex.json}"
   if [ ! -e "$config_path" ]; then
@@ -381,7 +381,7 @@ collx_apply_network_profile() {
   local -a selectors
   [[ "$nodes" =~ ^[1-9][0-9]*$ ]] || collx_die "invalid network placement"
   unset NCCL_NET NCCL_NET_PLUGIN NCCL_TUNER_PLUGIN NCCL_GIN_TYPE NCCL_SOCKET_IFNAME
-  unset GLOO_SOCKET_IFNAME NCCL_IB_HCA
+  unset GLOO_SOCKET_IFNAME NCCL_IB_HCA NCCL_IB_DISABLE
   unset NCCL_IB_GID_INDEX NCCL_IB_SL NCCL_IB_TC NCCL_IB_MERGE_NICS NCCL_CROSS_NIC
   unset NVSHMEM_ENABLE_NIC_PE_MAPPING
   unset NVSHMEM_HCA_LIST NVSHMEM_IB_GID_INDEX NVSHMEM_IB_SL NVSHMEM_IB_TRAFFIC_CLASS
@@ -444,6 +444,11 @@ collx_apply_network_profile() {
   # RCCL selects its own net plugin; NCCL_NET=IB breaks AMD SKUs.
   if [ "${COLLX_VENDOR:-nvidia}" = amd ]; then
     unset NCCL_NET
+    # RCCL only carries torch.distributed control messages for MoRI. Where its verbs registration
+    # fails (registry mori_socket_control) it uses sockets; MoRI keeps its own RDMA path.
+    if [ "${COLLX_BENCH:-}" = mori ] && [ "${COLLX_MORI_SOCKET_CONTROL:-}" = 1 ]; then
+      export NCCL_IB_DISABLE=1
+    fi
   else
     export NCCL_NET=IB
   fi

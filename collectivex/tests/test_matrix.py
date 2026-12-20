@@ -118,6 +118,30 @@ class MatrixTests(unittest.TestCase):
                     {shard["nodes"]},
                 )
 
+    def test_phase_limit_preserves_ids_and_excludes_prefill_from_shards(self):
+        platform = {
+            "product": "test-gpu", "gpus_per_node": 8, "scale_up_domain": 8,
+            "scale_up_transport": "xgmi", "launcher": "test-launcher",
+            "backends": {"mori": [8, 16]}, "ll_backends": {"mori": [16]},
+        }
+        with mock.patch.object(sweep_matrix, "PLATFORMS", {"test-sku": platform}):
+            baseline = matrix(backend="mori")
+            platform["phase_limits"] = {"mori": {"16": {"phases": ["decode"], "detail": "ENOMEM"}}}
+            limited = matrix(backend="mori")
+        self.assertEqual([i["case"] for i in baseline["requested_cases"]],
+                         [i["case"] for i in limited["requested_cases"]])
+        scheduled = [c for shard in limited["include"] for c in shard["cases"]]
+        self.assertEqual({c["mode"] for c in scheduled if c["ep"] == 16},
+                         {"normal", "low-latency"})
+        for item in limited["requested_cases"]:
+            case = item["case"]
+            if case["ep"] == 16 and case["phase"] == "prefill":
+                self.assertNotIn(case, scheduled)
+                self.assertEqual((item["disposition"], item["reason"], item["detail"]),
+                                 ("unsupported", "phase-unsupported", "ENOMEM"))
+            else:
+                self.assertIn(case, scheduled)
+
     def test_only_real_platform_cells_are_unsupported(self):
         platform = {
             "product": "test-gpu", "gpus_per_node": 8, "scale_up_domain": 8,

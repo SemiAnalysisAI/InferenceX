@@ -386,6 +386,25 @@ class UcclInflightBudgetTests(unittest.TestCase):
         self.assertNotEqual(self._budget("2MiB").returncode, 0)
 
 
+class MoriControlTests(unittest.TestCase):
+    def test_socket_control_requires_opt_in_and_multi_node_mori(self):
+        for flag, bench, nodes, expected in (
+            ("1", "mori", "2", "1 rdma0"),
+            ("1", "mori", "1", "unset"),
+            ("1", "uccl-ep", "2", "unset rdma0"),
+            ("", "mori", "2", "unset rdma0"),
+        ):
+            with self.subTest(flag=flag, bench=bench, nodes=nodes):
+                result = run_common(
+                    'collx_apply_network_profile "$1" xgmi-rdma; '
+                    'echo "${NCCL_IB_DISABLE:-unset} $MORI_RDMA_DEVICES"', nodes, check=True,
+                    env={"PATH": os.environ["PATH"], "COLLX_VENDOR": "amd",
+                         "COLLX_RDMA_DEVICES": "rdma0", "COLLX_BENCH": bench,
+                         "COLLX_MORI_SOCKET_CONTROL": flag, "NCCL_IB_DISABLE": "9"},
+                )
+                self.assertEqual(result.stdout.strip().splitlines()[-1], expected)
+
+
 class DeepepSourceSelectionTests(unittest.TestCase):
     def test_only_b300_opts_into_the_aws_fork(self) -> None:
         registry = json.loads((RUNTIME.parent / "configs" / "platform_config.json").read_text())
