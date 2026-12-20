@@ -126,7 +126,7 @@ base:
         max-num-batched-tokens: 8192
         prefill-schedule-interval: 96
         engram-config: '{"cpu_offload":true,"use_thp":true}'
-        kernel-config: '{"enable_flashinfer_autotune":true,"moe_backend":"deep_gemm_mega_moe","sparse_indexer_topk_backend":"deep_select"}'
+        kernel-config: '{"enable_flashinfer_autotune":true}'
         attention-config: '{"backend":"FLASHMLA_MEGA_ATTN_DSV41","indexer_kv_dtype":"mxfp4","indexer_sparse_logits":true}'
         additional-config: '{"dspark_fused_markov":true}'
         speculative-config: '{"method":"dspark","num_speculative_tokens":5,"draft_sample_method":"probabilistic","rejection_sample_method":"block","enable_adaptive_verification":false}'
@@ -161,6 +161,7 @@ override_tp4_c4:
         max-num-seqs: 8
         max-num-active-seqs: 1
         prefill-schedule-interval: 24
+        kernel-config: '{"enable_flashinfer_autotune":true,"sparse_indexer_topk_backend":"deep_select"}'
         compilation-config: '{"mode":"VLLM_COMPILE","cudagraph_mode":"FULL_AND_PIECEWISE","cudagraph_capture_sizes":[6,12,18,24,30,36,48,60,72,96,120,144,192,240,288,384,480,576,768,1020,1536,2046,3072,4092],"max_cudagraph_capture_size":4092}'
         max-cudagraph-capture-size: 4092
         max-num-batched-tokens: 4096
