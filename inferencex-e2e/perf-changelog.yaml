@@ -14967,4 +14967,4 @@
   scenario-type: [video-generation]
   description:
     - "Add MiniMax-H3 BF16 video on TensorRT-LLM (trtllm-serve): B200 at 1, 2, 4 and 8 GPUs, Ulysses and parallel VAE decode across the job's GPUs, h3-v2.yaml release-v2."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5802
