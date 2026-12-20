@@ -213,7 +213,7 @@ Built from source with `USE_DMABUF=1 PER_EXPERT_BATCHING=1` (`implementation.lib
   sleeper is off, so that is not the obstacle).
 - **h200-dgxc** sets `network.uccl_relaxed_ordering` to build UCCL with the non-EFA GPU buffer
   registration patched to add `IBV_ACCESS_RELAXED_ORDERING`. Strict ordering made low-latency EP16 about 5x slower
-  there (BF16, 256 tokens per rank: 10,051 µs strict, 1,948 µs relaxed). Patched builds report `UCCL_RELAXED_ORDERING=1` in `implementation.library_version`.
+  there (BF16, 256 tokens per rank: 10,051 µs strict, 1,929 µs relaxed). The same mask also covers the host-pinned fallback registration. Patched builds report `UCCL_RELAXED_ORDERING=1` in `implementation.library_version`.
 - **h200-dgxc EP16** uses a 1040-token RDMA receive ring (`network.uccl_rdma_recv_tokens`), because
   vLLM's config deadlocks BF16 prefill
   ([uccl-project/uccl#1110](https://github.com/uccl-project/uccl/issues/1110)). Rows carry
