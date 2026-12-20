@@ -55,5 +55,8 @@ services:
       - "false"
     env:
       VIDEO_RUNTIME_REVISION: 48602b700b00aab999a28a1925c8012bec4c604a
+      # b300-dsxe serves Wan from the runner-home HF cache on a network filesystem, where the
+      # shard mmap loader reads at ~12 MB/s; one sequential pass first fills the page cache.
+      VIDEO_PREFETCH_MODEL: "1"
     readiness:
       timeout_seconds: 3600
