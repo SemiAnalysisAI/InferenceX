@@ -14980,6 +14980,6 @@
     - minimaxm31flash-fp4-mi355x-sglang-agentic-dspark
   scenario-type: [agentic-coding]
   description:
-    - "Update MiniMax-M3.1-Flash on MI355X to SGLang 72d76e22a4 with the AMD Quark MXFP4 checkpoint, NVFP4 KV cache and seven-token DSpark. Remove C2 and C16. Use 4,096-token prefill chunks at C1, C4 and C8 and 32,768-token chunks at C32."
+    - "Update MiniMax-M3.1-Flash on MI355X to SGLang 517248668a and sgl-amd-mono 01430d70 with the AMD Quark MXFP4 checkpoint, NVFP4 KV cache and seven-token DSpark. Remove C2 and C16. Use 4,096-token prefill chunks at C1, C4 and C8 and 32,768-token chunks at C32."
     - "Replace C48 and C64 with two C104 HiCache points using 240 GB of DRAM per rank. The interactive configuration coalesces prefills and admits 32 requests. The throughput configuration admits 64."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5804

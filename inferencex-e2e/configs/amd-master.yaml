@@ -1146,7 +1146,7 @@ ergo-fp4-mi355x-vllm-agentic-dspark-amd-kernels:
 
 # Seven-token DSpark with Quark MXFP4. The two C104 points use different admission limits.
 minimaxm31flash-fp4-mi355x-sglang-agentic-dspark:
-  image: lmsysorg/sglang-staging:nightly-rocm10-mi35x-20261219-72d76e2@sha256:2de5958f1b21f00b5d2c18b65903024bcd838c7f47ce23a07a278f64d8dc9edc
+  image: lmsysorg/sglang-staging:nightly-rocm10-mi35x-20261219-72d76e2@sha256:db2258fa0d2d3762b4fd2f05e1776e2fbf67b4e81cd3986a953d0140f8177dee
   model: amd/MiniMax-M3.1-Flash-Quark-MXFP4
   model-prefix: minimaxm31flash
   runner: cluster:mi355x-amds
