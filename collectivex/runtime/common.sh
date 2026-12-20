@@ -443,7 +443,11 @@ collx_apply_network_profile() {
   # Positional mapping gives PE i the i-th listed NIC, and is what makes NVSHMEM honour the list.
   # A pool whose guests hide the GPU-NIC topology (registry nvshmem_nic_auto) lets NVSHMEM choose.
   export NVSHMEM_ENABLE_NIC_PE_MAPPING=1
-  [ "${COLLX_NVSHMEM_NIC_AUTO:-0}" != 1 ] || export NVSHMEM_ENABLE_NIC_PE_MAPPING=0
+  if [ -n "${COLLX_NVSHMEM_NIC_AUTO:-}" ]; then
+    [[ "$COLLX_NVSHMEM_NIC_AUTO" =~ ^[01]$ ]] \
+      || collx_die "invalid nvshmem_nic_auto: $COLLX_NVSHMEM_NIC_AUTO"
+    [ "$COLLX_NVSHMEM_NIC_AUTO" != 1 ] || export NVSHMEM_ENABLE_NIC_PE_MAPPING=0
+  fi
   # RCCL selects its own net plugin; NCCL_NET=IB breaks AMD SKUs.
   if [ "${COLLX_VENDOR:-nvidia}" = amd ]; then
     unset NCCL_NET

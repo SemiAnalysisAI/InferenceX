@@ -270,6 +270,12 @@ class NvshmemNicSelectionTests(unittest.TestCase):
                 ).stdout
                 self.assertEqual(stdout.strip().splitlines()[-1], f"mlx5_0:1,mlx5_1:1 {expected}")
 
+    def test_a_malformed_flag_fails_closed(self) -> None:
+        result = run_common(
+            "export COLLX_RDMA_DEVICES='mlx5_0:1' COLLX_NVSHMEM_NIC_AUTO=yes;"
+            " collx_apply_network_profile 2 nvlink-rdma")
+        self.assertNotEqual(result.returncode, 0)
+
 
 class HostVerbsProviderMountTests(unittest.TestCase):
     PROVIDER = "/usr/local/lib/x86_64-linux-gnu/libbnxt_re-rdmav34.so"

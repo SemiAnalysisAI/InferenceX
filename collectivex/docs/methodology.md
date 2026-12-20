@@ -177,7 +177,7 @@ upstream `main`. The adapter fails closed unless the loaded `deep_ep` exposes `E
   GPU-NIC writes near 10 GB/s in the KVM guests. The patch removes that cap, but upstream chose strict
   ordering on purpose (DeepEP #661/#674), and a passing oracle does not rule out the race. Rows carry
   `-relaxed-ordering`.
-- **h200-dgxc** also sets `nvshmem_nic_auto`, for DeepEP low-latency across nodes. Elsewhere the
+- **h200-dgxc** also sets `nvshmem_nic_auto`, for DeepEP low-latency across nodes. On other RDMA pools the
   runtime sets `NVSHMEM_ENABLE_NIC_PE_MAPPING=1`, which gives each rank the NIC at its position in
   the registry list. In h200-dgxc's KVM guests that made low-latency EP16 4-6x slower (BF16, 256
   tokens per rank: 9,480 µs positional, 1,681 µs with NVSHMEM choosing, b200-nscale 1,672 µs).
