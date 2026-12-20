@@ -14961,3 +14961,10 @@
     - "Move the GLM-5.3 Quark MXFP4 TokenSpeed AgentX curve on MI355X to the 20261218 nightly wheels built from lightseekorg/tokenspeed@3ff8631b03b7a18ba9aacaafbc623a34902ee66d and the SMG 1.17.1.post20261217 gateway that revision pins, on the same digest-pinned ROCm 7.2.4 runner image. SMG 1.17 takes Symphony parser names, so the gateway runs the plain reasoning and tool-call parsers, which pass the engine's text through unparsed."
     - "Replace TP4 concurrency 12 and 16 with KV-sharded TP4 at concurrency 16, 24, 32, 40 and 48 (--kv-parallel-size 4 --decode-context-parallel-size 4, DCP 4): each GPU stores one quarter of every request's KV pages and decode attends its own shard, so the KV pool holds four times the tokens of TP4. These points keep the TP4 settings: three drafts, prefill graphs up to 2048 tokens, INT8 prefill all-reduce, 0.95 of GPU memory, no Host L2 and a running cap of twice the concurrency. TP4 at 4, 8 and 10 and TP8 at 1, 2 and 4 are unchanged apart from the wheels and gateway."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5768
+
+- config-keys:
+    - glm5.3flash-fp4-mi355x-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Add GLM-5.3-Flash MXFP4 (amd/GLM-5.3-Flash-Quark-MXFP4) on four MI355X GPUs with upstream SGLang lmsysorg/sglang-rocm:v1.0.0-rocm10-mi35x-20261206, pinned by digest: TP4/EP1, native MTP, BF16 KDA state with three checkpoints per request (--mamba-ssm-dtype bfloat16, --hybrid-cache-checkpoints-level 3). Concurrency 1 to 8 runs the gfx950 monokernel with MTP 3/1/4; 16 to 48 runs ReplaySSM with MTP 5/1/6 and HBM-only KV; 64 adds HiCache (216 GB per rank)."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5767
