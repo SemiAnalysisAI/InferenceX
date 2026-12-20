@@ -463,6 +463,7 @@ def test_srt_shim_builds_the_runtime_waits_for_the_server_and_writes_the_point(
         tmp_path,
         PATH=f"{tools}:/usr/bin:/bin",
         HOME=str(tmp_path),
+        AGENTX_HARNESS_VERSION="==1.0.14",
         FAKE_AIPERF_SCRIPT=str(script),
         REPLAY_ARGV=str(tmp_path / "replay-argv"),
         HF_HUB_CACHE=str(tmp_path / "hf"),
