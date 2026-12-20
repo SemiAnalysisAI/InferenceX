@@ -219,6 +219,10 @@ Built from source with `USE_DMABUF=1 PER_EXPERT_BATCHING=1` (`implementation.lib
 
 ### MoRI
 
+MI355X EP16 runs decode only in both modes. Prefill stalls there after registration of MoRI's 6 GiB
+heap reports `ENOMEM`. PyTorch's RCCL control plane uses sockets (`NCCL_IB_DISABLE=1`) to
+avoid an `ibv_reg_mr_iova2` failure. MoRI still carries measured traffic over RDMA.
+
 `normal` runs vLLM's `MoriAll2AllManager` under MANUAL launch mode: IntraNode on one node (block_num
 80, rdma_block_num 0, 16 warps), InterNodeV1 on two (64/32/8 on gfx950, 32/16/16 on gfx942), one QP
 per PE, external input buffer. The adapter fails closed if the realized tuple
@@ -501,7 +505,8 @@ inherited NCCL, NVSHMEM, MoRI and UCCL selectors and overrides first. Ranks run 
 thread policy: `OMP_NUM_THREADS=1` and one torch intra-op thread. Ranks are not bound to CPUs.
 
 - **IB and RoCE pools** force `NCCL_NET=IB` on NVIDIA. AMD pools unset `NCCL_NET` so RCCL selects
-  its own network plugin. Both use exact-match device lists, apply `ib_gid_index` only to
+  its own network plugin. MI355X MoRI EP16 sets `mori_socket_control` to force RCCL sockets.
+  Both use exact-match device lists, apply `ib_gid_index` only to
   all-Ethernet ports, and pin `NCCL_IB_MERGE_NICS=0` (a fused device disables the GIN
   DeepEP's hybrid EP16 needs).
   `rdma_service_level`, `rdma_traffic_class` and, on rail-isolated fabrics, `NCCL_CROSS_NIC=0` come

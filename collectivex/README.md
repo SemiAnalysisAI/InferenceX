@@ -37,7 +37,7 @@ runs the decode and prefill ladders; `low-latency` runs decode, plus prefill for
 |---|---|---|---|
 | `deepep-v2` | vLLM `--all2all-backend deepep_v2`, SGLang `--moe-a2a-backend deepep` (`production` in normal mode; `candidate` in low-latency, whose kernels take top-16 only with our build patch) | EP8, EP16: H100, H200, B200, B300, GB200, GB300 | EP8: H100. EP8, EP16: H200, B200, GB200, GB300 |
 | `deepep-v26` | none yet; no engine image builds DeepEP V2.6 (`candidate`) | EP8, EP16: H200, B200, GB200, GB300 | none; V2.5 removed the legacy low-latency kernels |
-| `mori` | vLLM `--all2all-backend mori_*`, SGLang `--moe-a2a-backend mori` (`production`) | EP8, EP16: MI300X, MI325X, MI355X | EP16: MI300X, MI325X, MI355X |
+| `mori` | vLLM `--all2all-backend mori_*`, SGLang `--moe-a2a-backend mori` (`production`) | EP8, EP16: MI300X, MI325X, MI355X (EP16 decode only) | EP16: MI300X, MI325X, MI355X |
 | `uccl-ep` | none; engines load it as a drop-in `deep_ep` under vLLM's DeepEP backends (`candidate`) | EP8: H100, H200, B200, MI300X, MI325X, MI355X. EP16: H100, H200, B200, MI300X, MI325X | EP8: B200. EP8, EP16: H100, H200 |
 | `nccl-ep` | TensorRT-LLM `NcclEP` (`production` for low-latency rank-major BF16 where it matches, `candidate` otherwise) | EP8, EP16: H100, H200, B200, B300, GB200, GB300 | EP8: B300. EP8, EP16: H100, H200, B200, GB200, GB300 |
 | `flashinfer-ep` | vLLM `--all2all-backend flashinfer_nvlink_one_sided` (`production`) | EP8: H100, H200, B200, B300. EP8, EP16: GB200, GB300 | none |
@@ -50,15 +50,15 @@ substitute another ([Precision](docs/methodology.md#precision)). Combine is alwa
 
 See [UCCL-EP limitations](docs/methodology.md#uccl-ep) and [unmeasured cases](docs/methodology.md#unmeasured-cases).
 
-`results/cases.json` lists 574 cases for the dashboard. The 310 live cases comprise 282 runnable
-Kimi EP cases (including 32 DeepEP V2.6 rows), 18 swap-blocks cases (two per pool) and 10 unsupported
-EP cells. The other 264 are archived DeepSeek-V4-Pro cases (254 runnable and 10 unsupported).
+`results/cases.json` lists 574 cases for the dashboard. The 310 live cases comprise 280 runnable
+Kimi EP cases (including 32 DeepEP V2.6 rows), 18 swap-blocks cases (two per pool) and 12 unsupported
+EP cases. The other 264 are archived DeepSeek-V4-Pro cases (254 runnable and 10 unsupported).
 The scheduler only runs live cases.
 
-The unsupported cells are UCCL-EP EP16 on MI355X and FlashInfer EP16 on H100, H200, B200 and
-B300, once per phase. FlashInfer's MNNVL workspace needs every rank inside one NVLink domain.
-A cell is listed as unsupported only when its backend runs on that SKU at another EP size, and
-low-latency adds only runnable cells, so a missing low-latency cell (DeepEP V2 on B300, for example)
+Both MoRI EP16 prefill precisions are unsupported on MI355X. The other unsupported cells are
+UCCL-EP EP16 on MI355X and FlashInfer EP16 on H100, H200, B200 and B300, once per phase.
+FlashInfer's MNNVL workspace needs every rank inside one NVLink domain.
+Low-latency adds only runnable cells, so a missing low-latency cell (DeepEP V2 on B300, for example)
 appears nowhere; [docs/methodology.md](docs/methodology.md#backends) gives each reason. The NCCL EP
 contract, row identity and wheel pin are in [docs/nccl-ep.md](docs/nccl-ep.md).
 
@@ -188,7 +188,7 @@ needs its own `squash_dir` or `storage_roots` as well: each shard creates its ba
 Every non-MNNVL EP16 placement requires `rdma_devices`, the operator-approved scale-out devices.
 The other network fields are `socket_ifname`, `ib_gid_index`, `rdma_service_level`,
 `rdma_traffic_class`, `rail_isolated`, `rdma_fabric`, `rdma_relaxed_ordering`, `nvshmem_nic_auto`, `rdma_gbs`,
-`uccl_rdma_recv_tokens`, `uccl_inflight_bytes`, `host_verbs_provider`, `deepep_efa_fork` and `single_node_rdma_devices`. Without `socket_ifname` each node's default-route interface carries the
+`uccl_rdma_recv_tokens`, `uccl_inflight_bytes`, `host_verbs_provider`, `deepep_efa_fork`, `mori_socket_control` and `single_node_rdma_devices`. Without `socket_ifname` each node's default-route interface carries the
 cross-node sockets (h100-dgxc, h200-dgxc, b300). HCAs are never guessed, and every scale-out node must
 show its socket interface up and an active port on each listed device before backend setup; the
 methodology's [Execution Isolation](docs/methodology.md#execution-isolation) says what each field

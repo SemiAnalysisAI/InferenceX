@@ -241,3 +241,11 @@
   ep: [16]
   description:
     - Run AWS's DeepEP fork on EFA GDA (GPU-initiated RDMA) instead of the CPU proxy, with NCCL's symmetric GIN kernels disabled. EP16 BF16 decode pair period reads 1.5-1.85x lower across 1 to 512 tokens per rank (270 vs 501 us at 1, 633 vs 1,115 us at 512).
+- date: 2026-12-20
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5845
+  pools: [mi355x]
+  backends: [mori]
+  ep: [16]
+  description:
+    - Measure MoRI EP16 decode on mi355x with PyTorch's RCCL control plane on sockets (NCCL_IB_DISABLE=1); RCCL's verbs registration fails there and MoRI keeps its own RDMA path.
+    - Declare EP16 prefill unsupported on mi355x. It stalls after MoRI's 6 GiB heap registration reports ENOMEM.
