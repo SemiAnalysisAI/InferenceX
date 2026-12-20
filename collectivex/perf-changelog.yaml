@@ -224,6 +224,7 @@
   ep: [16]
   description:
     - Let NVSHMEM choose each rank's NIC on h200-dgxc instead of assigning NICs by list position. Low-latency EP16 reads 4-6x lower and matches b200-nscale.
+- date: 2026-12-19
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5781
   pools: [h100-dgxc, h200-dgxc, b200-nscale, b300, gb200, gb300]
   backends: [deepep-v2, deepep-v26]
