@@ -14993,6 +14993,6 @@
   description:
     - "Update TokenSpeed Kimi K3.1 Pro MXFP4 MI355X AgentX with DFlash2 Preview v2 to the December 18 wheels and SMG 1.17.1.post20261217."
     - "Run single-node TP8 at concurrency 1 and 4 with seven drafts and one active sequence. Enable prefill graphs through 3,072 tokens at concurrency 1. At concurrency 48, use five drafts, DCP8 and up to 32 active sequences."
-    - "Add one TP8 prefill worker and two TP8/DCP8 decode workers at concurrency 48 and 64. Each decoder has 10 active and 6 transfer slots at 48 or 15 active and 5 transfer slots at 64."
+    - "Use one TP8 prefill worker and two TP8/DCP8 decode workers. Each decoder has 10 active and 6 transfer slots at concurrency 44 and 48, or 15 active and 5 transfer slots at 64."
     - "At concurrency 256, route requests with SMG Grand Central across two TP8 prefill and two TP8/DCP8 decode workers. Use two draft tokens, 84 active slots and 20 additional KV transfer slots per decoder."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5771

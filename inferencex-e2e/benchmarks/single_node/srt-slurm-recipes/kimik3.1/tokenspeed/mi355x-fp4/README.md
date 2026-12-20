@@ -82,6 +82,7 @@ uses the `plain` reasoning and tool-call parsers. The worker uses
 | 1 | Single node | 1 | — | 7 | 16,384 |
 | 4 | Single node | 1 | — | 7 | 8,192 |
 | 48 | Single node | 32 | — | 5 | 16,384 |
+| 44 | 1 prefill and 2 decode nodes | 10 | 6 | 5 | 16,384 |
 | 48 | 1 prefill and 2 decode nodes | 10 | 6 | 5 | 16,384 |
 | 64 | 1 prefill and 2 decode nodes | 15 | 5 | 5 | 16,384 |
 | 256 | 2 prefill and 2 decode nodes | 84 | 20 | 2 | 16,384 |
