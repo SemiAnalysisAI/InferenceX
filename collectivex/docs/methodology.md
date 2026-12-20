@@ -146,8 +146,10 @@ The `ElasticBuffer` of [DeepEP #605](https://github.com/deepseek-ai/DeepEP/pull/
 upstream `main`. The adapter fails closed unless the loaded `deep_ep` exposes `ElasticBuffer`.
 
 - **`normal`** runs vLLM's `deepep_v2` configuration (`library_config.engine_contract = "vllm"`):
-  `do_cpu_sync=False`, `do_expand=False`, receive bounded at the next power of two of T,
-  `prefer_overlap_with_compute=False` (64 SMs), `allow_multiple_reduction=False`. No dispatch waits
+  `do_cpu_sync=False`, `do_expand=False`, `prefer_overlap_with_compute=False` (64 SMs),
+  `allow_multiple_reduction=False`. V2 and V2.6 round receive capacity per rank up to the next
+  power of two of T, with a minimum of two capped by the allocated buffer. This avoids a slow
+  combine epilogue at T=1 on Kimi K3.1 Pro without adding a token. No dispatch waits
   on the host. `dispatch` includes vLLM's receive-side expert-ID globalization, its Triton kernel
   vendored unchanged (`library_config.globalize_recv_ids`); the adapter fails closed without
   triton. `combine` is vLLM's `finalize_async`: combine on DeepEP's stream, a device-side join,
@@ -168,8 +170,11 @@ upstream `main`. The adapter fails closed unless the loaded `deep_ep` exposes `E
   (NVSHMEM aborts on EFA), and H100 registers EP8 only.
 - **b300** builds [AWS's EFA fork](https://github.com/amazon-contributing/DeepEP)
   against NCCL 2.32.3, since upstream assumes in-order scale-out writes that EFA lacks. It runs on
-  the CPU proxy: EFA GDA (`NCCL_GIN_TYPE=5`, registry `deepep_efa_fork: "gda"`) fails on b300 until
-  the NVIDIA driver is loaded with `PeerMappingOverride=1`. h100-dgxc offers the
+  EFA GDA, the plugin's GPU-initiated backend (`NCCL_GIN_TYPE=5`, registry `deepep_efa_fork: "gda"`),
+  with `NCCL_SYM_GIN_KERNELS_ENABLE=0`: NCCL's own symmetric GIN kernels request strong signals at
+  window registration, which EFA GDA lacks and DeepEP does not use. Nodes need the NVIDIA driver
+  loaded with `PeerMappingOverride=1`. EP16 on the CPU proxy (`NCCL_GIN_TYPE=2`) read about 1.7-1.8x
+  higher (BF16 decode pair period, 1 and 256 tokens per rank). h100-dgxc offers the
   fork no GIN type and stays on upstream. Rows carry `-aws-efa-fork` and
   record `deepep_source`, `hybrid_kernel` and `nccl_gin_type_requested`. The backend NCCL realized
   is not exposed to Python (`nccl_gin_type_observed` is null), so check it in the NCCL log.
@@ -177,6 +182,12 @@ upstream `main`. The adapter fails closed unless the loaded `deep_ep` exposes `E
   GPU-NIC writes near 10 GB/s in the KVM guests. The patch removes that cap, but upstream chose strict
   ordering on purpose (DeepEP #661/#674), and a passing oracle does not rule out the race. Rows carry
   `-relaxed-ordering`.
+- **h200-dgxc** also sets `nvshmem_nic_auto`, for DeepEP low-latency across nodes. On other RDMA pools the
+  runtime sets `NVSHMEM_ENABLE_NIC_PE_MAPPING=1`, which gives each rank the NIC at its position in
+  the registry list. In h200-dgxc's KVM guests that made low-latency EP16 4-6x slower (BF16, 256
+  tokens per rank: 9,480 µs positional, 1,681 µs with NVSHMEM choosing, b200-nscale 1,672 µs).
+  b200-nscale measured the same either way and keeps the positional list, which excludes its
+  quad-port NICs.
 
 ### UCCL-EP
 
@@ -361,7 +372,8 @@ Defined in `configs/sweep.json` and recorded in `measurement.sampling`:
 
 - Fresh entry: 256 trials x 8 iterations = 2048 samples per component, nearest-rank p50/p90/p95/p99
   of the per-sample cross-rank MAX.
-- Chained: 4 trials x (128 - 16) = 448 shifted pair medians and 448 minima per operation.
+- Chained: decode 16 trials x (128 - 16) = 1792 shifted pair medians and 1792 minima per operation;
+  prefill 4 trials x 112 = 448. Only qualifying trials contribute tail samples.
 - 32 warm-ups before each component and chain trial; component order and ladder rotate per trial.
 - Every shape gets 8 untimed settling roundtrips and its correctness check before any timing.
 
@@ -498,7 +510,7 @@ thread policy: `OMP_NUM_THREADS=1` and one torch intra-op thread. Ranks are not 
   select the plugin (`NCCL_NET_PLUGIN=ofi`, `FI_PROVIDER=efa`) and run NCCL GIN on its CPU proxy
   (`NCCL_GIN_TYPE=2`, GDRCopy 2.5+). Shards build aws-ofi-nccl 1.23.1 where the host plugin is older
   or cannot load in the image. Only DeepEP V2 on the AWS fork can request the GPU-initiated backend
-  (`NCCL_GIN_TYPE=5`, EFA GDA), and no pool does; nccl-ep and UCCL-EP need strong signals.
+  (`NCCL_GIN_TYPE=5`, EFA GDA), and b300 does; nccl-ep and UCCL-EP need strong signals.
   Preparation cannot establish GDA; see [EFA GDA log signatures](#efa-gda-log-signatures).
 - **Single-slurm pools** (H100, H200, B200, B300) reject an allocation with a GPU in thermal slowdown
   or above 90 °C and retry, up to three allocations.
