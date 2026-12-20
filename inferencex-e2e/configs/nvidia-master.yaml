@@ -8964,7 +8964,7 @@ h3-bf16-b200-sglang-video:
             conc-list: [1]
 
 h3-bf16-b200-vllm-omni-video:
-  image: vllm/vllm-omni:v0.32.0@sha256:6b44ee504a0dc3a21eacf72e7dc5da318b7bcc8ed0e349dc928e67278414430c
+  image: vllm/vllm-omni:nightly-6793dedca04686cc093ba21f1c5f362df0ba08c9@sha256:ce15e94c329e76caccdfae1d7d568b682e5d4fb38490b518d8c6bfcfc7595f07
   model: MiniMaxAI/MiniMax-H3
   model-prefix: h3
   runner: cluster:b200-nscale
@@ -9208,7 +9208,7 @@ glm5.3-fp4-b300-sglang-agentic-mtp:
       - { gpus-per-worker: 8, tp: 8, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: hicache }, conc-list: [22, 24, 25, 28], srt-recipe: agentic.yaml }
 
 glm5.3flash-fp8-b300-sglang-agentic-mtp:
-  image: lmsysorg/sglang:v0.5.22-cu130@sha256:e3a4f06001a29542fc4a8638536d9ffc5eb9c9942b08603c09b19a56eae4a1ae
+  image: lmsysorg/sglang:v1.0.1-cu130@sha256:a5e89fd879e37fe08dedf8f764c3a9af54a018350b5e316b73f4dea3942f1850
   model: zai-org/GLM-5.3-Flash
   model-prefix: glm5.3flash
   runner: cluster:b300-dsxe
