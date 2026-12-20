@@ -12,7 +12,7 @@ base:
     tachometer:
       enabled: false
   engine: sglang
-  # Cold loads of the Quark MXFP4 checkpoint plus FlyDSL/AKR warmup & graph capture.
+  # Allow time to load the Quark MXFP4 checkpoint.
   health_check:
     max_attempts: 1440
     interval_seconds: 5
@@ -51,7 +51,7 @@ base:
         HSA_NO_SCRATCH_RECLAIM: '0'
         SGLANG_ROCM_RUNTIME_RESERVE_GB: '10'
         PYTORCH_HIP_ALLOC_CONF: garbage_collection_threshold:0.95
-        # Native NVFP4 KV + MXFP4 MoE + FlyDSL/AKR fused decode & prefill stack
+        # Native NVFP4 KV cache and MXFP4 MoE.
         SGLANG_MINIMAX_M3_AMD_KV_FORMAT: nvfp4
         SGLANG_MINIMAX_M3_AMD_MOE: '1'
         AITER_SITUV2_A8W4: '0'
