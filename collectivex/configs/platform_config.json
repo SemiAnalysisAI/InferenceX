@@ -47,6 +47,7 @@
         "rdma_relaxed_ordering": 1,
         "nvshmem_nic_auto": 1,
         "rdma_gbs": 50,
+        "uccl_relaxed_ordering": 1,
         "uccl_rdma_recv_tokens": 1040
       }
     },

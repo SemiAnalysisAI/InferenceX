@@ -249,3 +249,9 @@
   description:
     - Measure MoRI EP16 decode on mi355x with PyTorch's RCCL control plane on sockets (NCCL_IB_DISABLE=1); RCCL's verbs registration fails there and MoRI keeps its own RDMA path.
     - Declare EP16 prefill unsupported on mi355x. It stalls after MoRI's 6 GiB heap registration reports ENOMEM.
+- date: 2026-12-20
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5846
+  pools: [h200-dgxc]
+  backends: [uccl-ep]
+  description:
+    - Build UCCL-EP on h200-dgxc with IBV_ACCESS_RELAXED_ORDERING on its GPU buffer registration. Low-latency EP16 BF16 at 256 tokens per rank reads 1,929 us, down from 10,051 us (p99 2,023 from 20,606).
