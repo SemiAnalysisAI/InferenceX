@@ -14975,3 +14975,11 @@
   description:
     - "Update the SGLang image from v0.5.22-cu130 to v1.0.1-cu130 and pin the v0.5.22 Mamba cache settings."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5788
+
+- config-keys:
+    - dsv41flash-fp4-gb300-tokenspeed-agentic-dspark-disagg
+  scenario-type: [agentic-coding]
+  description:
+    - "Add GB300 NVL72 TokenSpeed + SMG disaggregated AgentX recipes for DeepSeek-V4.1-Flash FP4 on CUDA nightly 0.1.1rc2.post20261215 (lightseekorg/tokenspeed@1c5ec498800844ecb8ee7dc4e7c6d498148feeb4) and tokenspeed-smg 1.16.0.post20261205 with five Pareto points: 4xDEP4 prefill + DEP16 decode at C7600 (dspark_block_size 3, max-num-seqs 2560, extra-slots 256, dense CG 1..160), 7xDEP4 prefill + DEP32 decode at C13200 (dspark_block_size 3, max-num-seqs 3072, extra-slots 256, dense CG 1..96), 9xDEP2 prefill + DEP32 decode at C8800 (dspark_block_size 5, max-num-seqs 1536, extra-slots 192, dense CG 1..48), 4xDEP4 prefill + DEP32 decode at C7200 (dspark_block_size 5, max-num-seqs 1216, extra-slots 192, dense CG 1..38), and 3xDEP4 prefill + DEP32 decode at C4600 (dspark_block_size 5, max-num-seqs 704, extra-slots 192, dense CG 1..22)."
+    - "Prefill uses shared HBM Engram across prefill ranks (/logs/engram-prefill), write-through host KVStore with kernel IO backend (--kvstore-io-backend kernel, 195 GB/rank on DEP4 and 185 GB/rank on DEP2, --kvstore-release-checkpoint-cache, chunked serialized host registration), 8192-token prefill graphs, and manual/min_load SMG routing with least_requests decode balancing. Workers run the target's full MQA indexer reduction in BF16 (TOKENSPEED_DSV41_MQA_REDUCE_DTYPE=bfloat16) and log kernel selections (TOKENSPEED_KERNEL_VERBOSE=1). Decode uses MegaMoE (max-num-tokens 2560) with EPLB (window 3000), DP-local CUDA graphs, and DSpark probabilistic drafts with FlashInfer block verification on both roles (--sampling-backend flashinfer, --enable-speculative-sampling, --speculative-rejection-sample-method block, --sampling-stream per-request; effective verifier block); throughput runs keep the sampled FlashInfer drafts and apply the dsv41flash golden AL curve (2.90 for block size 3, 3.51 for block size 5) through synthetic rejection on decode."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5597
