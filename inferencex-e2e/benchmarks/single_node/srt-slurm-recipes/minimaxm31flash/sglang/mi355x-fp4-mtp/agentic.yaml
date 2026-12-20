@@ -12,59 +12,102 @@ base:
     tachometer:
       enabled: false
   engine: sglang
-  # Cold loads of the 250 GB checkpoint plus graph capture outlast the default.
+  # Cold loads of the Quark MXFP4 checkpoint plus FlyDSL/AKR warmup & graph capture.
   health_check:
     max_attempts: 1440
     interval_seconds: 5
   roles:
     agg:
       nodes: 1
-      # Serve flags follow the cookbook's MI355X cells at
-      # https://docs.sglang.io/cookbook/autoregressive/MiniMax/MiniMax-M3.1.
       args:
-        served-model-name: MiniMaxAI/MiniMax-M3.1-Flash
+        served-model-name: amd/MiniMax-M3.1-Flash-Quark-MXFP4
         trust-remote-code: true
+        language-model-only: true
         reasoning-parser: minimax-m3
         tool-call-parser: minimax-m3
-        # Seven-token DSpark, the bundled draft's dspark_block_size. Throughput runs
-        # switch to synthetic acceptance at the golden acceptance length.
+        # Seven-token DSpark (bundled draft). InferenceX injects synthetic AL during
+        # throughput runs and real acceptance during accuracy eval runs.
         speculative-algorithm: DSPARK
         speculative-dspark-block-size: 7
         speculative-use-block-verification: true
+        speculative-draft-kv-cache-dtype: fp8_e4m3
         cuda-graph-backend-prefill: breakable
+        cuda-graph-max-bs-prefill: 2048
+        schedule-policy: uniboost
         tokenizer-worker-num: 8
         watchdog-timeout: 3600
         enable-metrics: true
         fp8-gemm-backend: aiter
       env:
         PYTHONNOUSERSITE: '1'
-        # srtctl pre-downloads the hf: model only when HF_HOME is set; the download fills in
-        # files the shared HF_HUB_CACHE lacks (the processor's preprocessor_config.json)
         HF_HOME: /tmp/hf_home
         PYTHONUNBUFFERED: '1'
         SGLANG_TIMEOUT_KEEP_ALIVE: '1800'
         SGLANG_USE_AITER: '1'
-        # Recompute the sparse index top-k in every layer (SGLang's ROCm default 2 shares
-        # one selection across each pair of sparse layers).
+        SGLANG_SET_CPU_AFFINITY: '0'
+        TORCH_BLAS_PREFER_HIPBLASLT: '0'
+        RAYON_NUM_THREADS: '8'
+        HSA_USERPTR_FOR_PAGED_MEM: '0'
+        HSA_NO_SCRATCH_RECLAIM: '0'
+        SGLANG_ROCM_RUNTIME_RESERVE_GB: '10'
+        PYTORCH_HIP_ALLOC_CONF: garbage_collection_threshold:0.95
+        # Native NVFP4 KV + MXFP4 MoE + FlyDSL/AKR fused decode & prefill stack
+        SGLANG_MINIMAX_M3_AMD_KV_FORMAT: nvfp4
+        SGLANG_MINIMAX_M3_AMD_MOE: '1'
+        AITER_SITUV2_A8W4: '0'
+        AITER_SITUV2_A4W4: '1'
+        SGLANG_OPT_USE_BF16_ROUTER_GEMM: '0'
+        AKR_AR_WIRE_CODEC: int8_bf16s
+        SGLANG_MINIMAX_M3_AMD_LM_HEAD: '1'
+        SGLANG_SPEC_TP_SYNC: rng
+        SGLANG_SYNC_TOKEN_IDS_ACROSS_TP: '1'
+        SGLANG_ENABLE_MINIMAX_M3_AMD_QUICK_REDUCE_INT4: '0'
+        ROCM_QUICK_REDUCE_QUANTIZATION: NONE
         SGLANG_MINIMAX_M3_INDEX_TOPK_FREQ: '1'
+        SGLANG_MINIMAX_M3_TEXT_WITHOUT_TOOLS: '1'
+        SGLANG_MINIMAX_M3_INDEXER_CP: '1'
+        SGLANG_MINIMAX_M3_AMD_FP8_INDEX_CP: '1'
+        SGLANG_MINIMAX_M3_AMD_FP8_PREFILL_INDEX: '1'
+        SGLANG_ROCM_DSPARK_BATCH_SHARDED_VERIFY: '1'
+        SGLANG_ROCM_DSPARK_LOCAL_VERIFY_GRAPH: '1'
+        SGLANG_ROCM_DSPARK_OVERLAP_VERIFY: '0'
+        SGLANG_ROCM_VERIFY_SPLIT_SOFTMAX: '1'
+        SGLANG_MINIMAX_M3_AMD_AKR_POST_NORM: '1'
+        SGLANG_MINIMAX_M3_AMD_AKR_FFN_NORM: '1'
+        SGLANG_MINIMAX_M3_AMD_AKR_NORM_ROPE: '1'
+        SGLANG_MINIMAX_M3_AMD_MXFP8_DRAFT: '1'
+        SGLANG_MINIMAX_M3_AMD_MXFP8_O: '1'
+        SGLANG_MINIMAX_M3_AMD_MXFP8_O_FUSE: '1'
+        SGLANG_MINIMAX_M3_AMD_MXFP8_DENSE: '1'
+        SGLANG_MINIMAX_M3_AMD_MXFP8_QKV: '1'
+        SGLANG_MINIMAX_M3_AMD_MXFP8_SWIGLU: '0'
+        SGLANG_MINIMAX_M3_AMD_SP_PREFILL: '1'
+        SGLANG_MINIMAX_M3_AMD_SP_SDMA: '1'
+        SGLANG_MINIMAX_M3_AMD_SP_TORCH_HIP: '1'
+        SGLANG_DSPARK_STACKED_CTX_KV: '1'
+        SGLANG_MINIMAX_M3_AMD_PREFILL_FP16_DOT: '1'
+        SGLANG_MINIMAX_M3_AMD_DRAFT_BF16_DOT: '1'
+        SGLANG_MINIMAX_M3_AMD_WAVE_TOPK: '0'
+        SGLANG_ROCM_CUSTOM_AR_CAPTURE_COPY: '1'
+        SGLANG_ROCM_CUSTOM_AR_PREFILL_COPY: '0'
   benchmark:
     env:
       # Warmup can leave bytes unacknowledged past AIPerf's 30 s default.
       AIPERF_HTTP_TCP_USER_TIMEOUT: '900000'
       AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'sglang:'
 
-# TP4 Low-Latency cell. The scheduler batch is 2x CONC (AgentX subagent fan-out),
-# capped at the cookbook's 128; the decode graph batch matches it.
+# ---- Low-latency GPU-resident TP4 cells (C1 - C32) ----
 
 override_tp4_c1:
   roles:
     agg:
       args:
         tensor-parallel-size: 4
-        chunked-prefill-size: 32768
+        chunked-prefill-size: 8192
         max-running-requests: 2
         cuda-graph-max-bs-decode: 2
-        mem-fraction-static: 0.8
+        cuda-graph-bs-decode: [1, 2]
+        mem-fraction-static: 0.89
   benchmark:
     env:
       CONC: '1'
@@ -75,10 +118,11 @@ override_tp4_c2:
     agg:
       args:
         tensor-parallel-size: 4
-        chunked-prefill-size: 32768
+        chunked-prefill-size: 8192
         max-running-requests: 4
         cuda-graph-max-bs-decode: 4
-        mem-fraction-static: 0.8
+        cuda-graph-bs-decode: [1, 2, 3, 4]
+        mem-fraction-static: 0.89
   benchmark:
     env:
       CONC: '2'
@@ -89,10 +133,11 @@ override_tp4_c4:
     agg:
       args:
         tensor-parallel-size: 4
-        chunked-prefill-size: 32768
+        chunked-prefill-size: 8192
         max-running-requests: 8
         cuda-graph-max-bs-decode: 8
-        mem-fraction-static: 0.8
+        cuda-graph-bs-decode: [1, 2, 3, 4, 5, 6, 7, 8]
+        mem-fraction-static: 0.89
   benchmark:
     env:
       CONC: '4'
@@ -103,10 +148,11 @@ override_tp4_c8:
     agg:
       args:
         tensor-parallel-size: 4
-        chunked-prefill-size: 32768
+        chunked-prefill-size: 16384
         max-running-requests: 16
         cuda-graph-max-bs-decode: 16
-        mem-fraction-static: 0.8
+        cuda-graph-bs-decode: [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16]
+        mem-fraction-static: 0.89
   benchmark:
     env:
       CONC: '8'
@@ -117,10 +163,11 @@ override_tp4_c16:
     agg:
       args:
         tensor-parallel-size: 4
-        chunked-prefill-size: 32768
-        max-running-requests: 32
-        cuda-graph-max-bs-decode: 32
-        mem-fraction-static: 0.8
+        chunked-prefill-size: 16384
+        max-running-requests: 24
+        cuda-graph-max-bs-decode: 24
+        cuda-graph-bs-decode: [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 17, 18, 19, 20, 21, 22, 23, 24]
+        mem-fraction-static: 0.89
   benchmark:
     env:
       CONC: '16'
@@ -132,54 +179,64 @@ override_tp4_c32:
       args:
         tensor-parallel-size: 4
         chunked-prefill-size: 32768
-        max-running-requests: 64
-        cuda-graph-max-bs-decode: 64
-        mem-fraction-static: 0.8
+        max-running-requests: 32
+        cuda-graph-max-bs-decode: 32
+        cuda-graph-bs-decode: [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 17, 18, 19, 20, 21, 22, 23, 24, 26, 28, 30, 32]
+        mem-fraction-static: 0.89
   benchmark:
     env:
       CONC: '32'
       KV_OFFLOADING: none
 
-# The cookbook's High-Throughput cell: HiCache keeps evicted prefixes in host memory,
-# 180 GB per rank across the main KV, index K and draft KV pools, written back on GPU
-# eviction. HSA_USERPTR_FOR_PAGED_MEM=0 backs the host pools with hipHostMalloc instead of
-# registering pageable memory (sgl-project/sglang#42553); the registered pools hit a HIP
-# illegal memory access at the first HiCache write on MI355X with this image.
+# ---- High-throughput DRAM HiCache TP4 cells (240 GB/rank write_back = 960 GB/server) ----
 
-override_tp4_hicache_c48:
+# Coalesce prefills and limit active requests to favor streaming speed.
+override_tp4_hicache_c104_interactive:
   roles:
     agg:
       args:
         tensor-parallel-size: 4
         chunked-prefill-size: 32768
-        max-running-requests: 96
-        cuda-graph-max-bs-decode: 96
-        mem-fraction-static: 0.8
+        max-running-requests: 32
+        cuda-graph-max-bs-decode: 32
+        cuda-graph-bs-decode: [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 17, 18, 19, 20, 21, 22, 23, 24, 26, 28, 30, 32]
+        mem-fraction-static: 0.89
+        min-free-slots-delay: 4
+        prefill-decode-interval: 5
+        prefill-decode-interval-min-bs: 4
+        enable-prefill-delayer: true
+        prefill-delayer-mode: coalesce
+        prefill-delayer-fill-ratio: 0.65
+        prefill-delayer-stall-ticks: 8
+        prefill-delayer-ttft-ticks: 24
         enable-hierarchical-cache: true
-        hicache-size: 180
+        hicache-size: 240
         hicache-write-policy: write_back
-      env:
-        HSA_USERPTR_FOR_PAGED_MEM: '0'
   benchmark:
     env:
-      CONC: '48'
+      CONC: '104'
       KV_OFFLOADING: dram
+      KV_OFFLOAD_DRAM_SIZE: '960GB'
 
-override_tp4_hicache_c64:
+# Admit twice as many active requests to favor aggregate throughput.
+override_tp4_hicache_c104_peak:
   roles:
     agg:
       args:
         tensor-parallel-size: 4
         chunked-prefill-size: 32768
-        max-running-requests: 128
-        cuda-graph-max-bs-decode: 128
-        mem-fraction-static: 0.8
+        max-running-requests: 64
+        cuda-graph-max-bs-decode: 64
+        cuda-graph-bs-decode: [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 17, 18, 19, 20, 21, 22, 23, 24, 26, 28, 30, 32, 36, 40, 44, 48, 52, 56, 60, 64]
+        mem-fraction-static: 0.89
+        min-free-slots-delay: 8
+        prefill-decode-interval: 6
+        prefill-decode-interval-min-bs: 8
         enable-hierarchical-cache: true
-        hicache-size: 180
+        hicache-size: 240
         hicache-write-policy: write_back
-      env:
-        HSA_USERPTR_FOR_PAGED_MEM: '0'
   benchmark:
     env:
-      CONC: '64'
+      CONC: '104'
       KV_OFFLOADING: dram
+      KV_OFFLOAD_DRAM_SIZE: '960GB'
