@@ -14991,4 +14991,4 @@
   scenario-type: [agentic-coding]
   description:
     - "Update B200 TP4 concurrency 48 (override_tp4_c48) with ReactGraph-selected settings: cap cudagraph_capture_sizes at 8192 (with 416), set max-num-batched-tokens to 8192, tighten max-num-seqs from 72 to 52, and raise gpu-memory-utilization to 0.95 (100.05 GiB/GPU HBM KV cache), improving 3600s AgentX throughput, TTFT, E2E latency, and p90 interactivity."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/PENDING
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5847
