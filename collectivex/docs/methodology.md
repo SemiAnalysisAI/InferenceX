@@ -170,8 +170,11 @@ upstream `main`. The adapter fails closed unless the loaded `deep_ep` exposes `E
   (NVSHMEM aborts on EFA), and H100 registers EP8 only.
 - **b300** builds [AWS's EFA fork](https://github.com/amazon-contributing/DeepEP)
   against NCCL 2.32.3, since upstream assumes in-order scale-out writes that EFA lacks. It runs on
-  the CPU proxy: EFA GDA (`NCCL_GIN_TYPE=5`, registry `deepep_efa_fork: "gda"`) fails on b300 until
-  the NVIDIA driver is loaded with `PeerMappingOverride=1`. h100-dgxc offers the
+  EFA GDA, the plugin's GPU-initiated backend (`NCCL_GIN_TYPE=5`, registry `deepep_efa_fork: "gda"`),
+  with `NCCL_SYM_GIN_KERNELS_ENABLE=0`: NCCL's own symmetric GIN kernels request strong signals at
+  window registration, which EFA GDA lacks and DeepEP does not use. Nodes need the NVIDIA driver
+  loaded with `PeerMappingOverride=1`. EP16 on the CPU proxy (`NCCL_GIN_TYPE=2`) read about 1.7-1.8x
+  higher (BF16 decode pair period, 1 and 256 tokens per rank). h100-dgxc offers the
   fork no GIN type and stays on upstream. Rows carry `-aws-efa-fork` and
   record `deepep_source`, `hybrid_kernel` and `nccl_gin_type_requested`. The backend NCCL realized
   is not exposed to Python (`nccl_gin_type_observed` is null), so check it in the NCCL log.
@@ -507,7 +510,7 @@ thread policy: `OMP_NUM_THREADS=1` and one torch intra-op thread. Ranks are not 
   select the plugin (`NCCL_NET_PLUGIN=ofi`, `FI_PROVIDER=efa`) and run NCCL GIN on its CPU proxy
   (`NCCL_GIN_TYPE=2`, GDRCopy 2.5+). Shards build aws-ofi-nccl 1.23.1 where the host plugin is older
   or cannot load in the image. Only DeepEP V2 on the AWS fork can request the GPU-initiated backend
-  (`NCCL_GIN_TYPE=5`, EFA GDA), and no pool does; nccl-ep and UCCL-EP need strong signals.
+  (`NCCL_GIN_TYPE=5`, EFA GDA), and b300 does; nccl-ep and UCCL-EP need strong signals.
   Preparation cannot establish GDA; see [EFA GDA log signatures](#efa-gda-log-signatures).
 - **Single-slurm pools** (H100, H200, B200, B300) reject an allocation with a GPU in thermal slowdown
   or above 90 °C and retry, up to three allocations.

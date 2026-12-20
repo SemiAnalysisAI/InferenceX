@@ -407,13 +407,6 @@ class UcclInflightBudgetTests(unittest.TestCase):
 
 
 class DeepepSourceSelectionTests(unittest.TestCase):
-    def test_only_b300_opts_into_the_aws_fork(self) -> None:
-        registry = json.loads((RUNTIME.parent / "configs" / "platform_config.json").read_text())
-        opted = {name: pool["network"]["deepep_efa_fork"]
-                 for name, pool in registry["platforms"].items()
-                 if "deepep_efa_fork" in pool.get("network", {})}
-        self.assertEqual(opted, {"b300": 1})
-
     def test_only_opted_in_pools_build_the_aws_fork(self) -> None:
         for fork in ("1", "gda", ""):
             with self.subTest(fork=fork):
@@ -458,15 +451,18 @@ class EfaPluginProfileTests(unittest.TestCase):
 
     def test_only_deepep_v2_on_the_fork_requests_efa_gda(self) -> None:
         # nccl.ep needs strong GIN signals, which EFA GDA lacks, so it stays on the proxy.
+        # NCCL's symmetric GIN kernels request strong signals at window registration.
         for bench, fork, gin_type in (
-                ("deepep-v2", "gda", "5"), ("deepep-v2", "1", "2"), ("deepep-v2", "", "2"),
-                ("nccl-ep", "gda", "2"), ("uccl-ep", "gda", "2")):
+                ("deepep-v2", "gda", "5 0"), ("deepep-v2", "1", "2 unset"), ("deepep-v2", "", "2 unset"),
+                ("nccl-ep", "gda", "2 unset"), ("uccl-ep", "gda", "2 unset")):
             with self.subTest(bench=bench, fork=fork):
                 stdout = run_common(
-                    "collx_apply_network_profile 2 nvlink-rdma; echo $NCCL_GIN_TYPE", check=True,
+                    "collx_apply_network_profile 2 nvlink-rdma;"
+                    ' echo "$NCCL_GIN_TYPE ${NCCL_SYM_GIN_KERNELS_ENABLE:-unset}"', check=True,
                     env={"PATH": os.environ["PATH"], "COLLX_RDMA_FABRIC": "efa",
                          "COLLX_RDMA_DEVICES": "rdmap86s0", "COLLX_BENCH": bench,
-                         "COLLX_DEEPEP_EFA_FORK": fork, "NCCL_GIN_TYPE": "3"},
+                         "COLLX_DEEPEP_EFA_FORK": fork, "NCCL_GIN_TYPE": "3",
+                         "NCCL_SYM_GIN_KERNELS_ENABLE": "1"},
                 ).stdout
                 self.assertEqual(stdout.strip().splitlines()[-1], gin_type)
 

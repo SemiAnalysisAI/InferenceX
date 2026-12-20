@@ -342,9 +342,10 @@ collx_add_host_verbs_provider_mount() {
 # Ranks load the plugin build their rank env names (COLLX_OFI_NCCL_LIB_DIR); otherwise the host's.
 # The AWS fork's unordered hybrid kernels need only weak signals, so DeepEP V2 on the fork can use
 # the plugin's GPU-initiated backend (EFA GDA) where the registry sets deepep_efa_fork to "gda".
-# No pool does: b300's createContext fails in host_register_iomem until the NVIDIA driver is loaded
-# with NVreg_RegistryDwords="PeerMappingOverride=1". nccl-ep and UCCL always stay on the proxy:
-# nccl.ep requires strong signals, which EFA GDA does not provide.
+# b300 does. Its createContext fails in host_register_iomem unless the NVIDIA driver is loaded with
+# NVreg_RegistryDwords="PeerMappingOverride=1". NCCL's own symmetric GIN kernels, initialized at
+# window registration, also request strong signals; DeepEP does not use them, so they are disabled.
+# nccl-ep and UCCL always stay on the proxy: nccl.ep requires strong signals.
 collx_efa_gda_requested() {
   [ "${COLLX_BENCH:-}" = deepep-v2 ] && [ "${COLLX_DEEPEP_EFA_FORK:-}" = gda ]
 }
@@ -353,7 +354,7 @@ collx_apply_efa_profile() {
   local root="$COLLX_EFA_HOST_ROOT" path dir joined=""
   export NCCL_NET_PLUGIN=ofi NCCL_GIN_TYPE=2
   # Type 5 excludes the proxy, so a plugin without a usable GDA backend fails GIN init, not falls back.
-  ! collx_efa_gda_requested || export NCCL_GIN_TYPE=5
+  ! collx_efa_gda_requested || export NCCL_GIN_TYPE=5 NCCL_SYM_GIN_KERNELS_ENABLE=0
   if [ -n "${COLLX_OFI_NCCL_LIB_DIR:-}" ]; then
     export NCCL_NET_PLUGIN="$COLLX_OFI_NCCL_LIB_DIR/libnccl-net-ofi.so" \
       NCCL_TUNER_PLUGIN="$COLLX_OFI_NCCL_LIB_DIR/libnccl-ofi-tuner.so"
@@ -380,7 +381,7 @@ collx_apply_network_profile() {
   local selector rdma_name rdma_names="" ep_nic=""
   local -a selectors
   [[ "$nodes" =~ ^[1-9][0-9]*$ ]] || collx_die "invalid network placement"
-  unset NCCL_NET NCCL_NET_PLUGIN NCCL_TUNER_PLUGIN NCCL_GIN_TYPE NCCL_SOCKET_IFNAME
+  unset NCCL_NET NCCL_NET_PLUGIN NCCL_TUNER_PLUGIN NCCL_GIN_TYPE NCCL_SYM_GIN_KERNELS_ENABLE NCCL_SOCKET_IFNAME
   unset GLOO_SOCKET_IFNAME NCCL_IB_HCA
   unset NCCL_IB_GID_INDEX NCCL_IB_SL NCCL_IB_TC NCCL_IB_MERGE_NICS NCCL_CROSS_NIC
   unset NVSHMEM_ENABLE_NIC_PE_MAPPING

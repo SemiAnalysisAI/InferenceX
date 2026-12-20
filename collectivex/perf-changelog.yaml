@@ -233,3 +233,11 @@
   phases: [decode]
   description:
     - Reserve two receive slots per rank at T=1 to avoid a slow combine epilogue for BF16 and FP8 dispatch. V2.6 runs only on h200-dgxc, b200-nscale, gb200 and gb300.
+- date: 2026-12-19
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5784
+  pools: [b300]
+  backends: [deepep-v2]
+  modes: [normal]
+  ep: [16]
+  description:
+    - Run AWS's DeepEP fork on EFA GDA (GPU-initiated RDMA) instead of the CPU proxy, with NCCL's symmetric GIN kernels disabled. EP16 BF16 decode pair period reads 1.5-1.85x lower across 1 to 512 tokens per rank (270 vs 501 us at 1, 633 vs 1,115 us at 512).
