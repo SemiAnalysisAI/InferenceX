@@ -180,7 +180,7 @@ collx_load_operator_config() {
   unset COLLX_EXCLUDE_NODES COLLX_NODELIST COLLX_LOCK_DIR COLLX_MASTER_PORT
   unset COLLX_SOCKET_IFNAME COLLX_RDMA_DEVICES COLLX_IB_GID_INDEX COLLX_RDMA_SERVICE_LEVEL
   unset COLLX_RDMA_TRAFFIC_CLASS COLLX_RAIL_ISOLATED COLLX_SINGLE_NODE_RDMA_DEVICES COLLX_RDMA_FABRIC
-  unset COLLX_RDMA_RELAXED_ORDERING COLLX_RDMA_GBS COLLX_HOST_VERBS_PROVIDER
+  unset COLLX_RDMA_RELAXED_ORDERING COLLX_RDMA_GBS COLLX_HOST_VERBS_PROVIDER COLLX_NVSHMEM_NIC_AUTO
   unset COLLX_UCCL_RDMA_RECV_TOKENS COLLX_UCCL_INFLIGHT_BYTES COLLX_DEEPEP_EFA_FORK
   unset MASTER_ADDR MASTER_PORT RANK WORLD_SIZE LOCAL_RANK LOCAL_WORLD_SIZE
   config_path="${COLLECTIVEX_OPERATOR_CONFIG:-${XDG_CONFIG_HOME:-${HOME}/.config}/inferencex/collectivex.json}"
@@ -441,7 +441,14 @@ collx_apply_network_profile() {
     return 0
   fi
   export NVSHMEM_HCA_LIST="$COLLX_RDMA_DEVICES"
+  # Positional mapping gives PE i the i-th listed NIC, and is what makes NVSHMEM honour the list.
+  # A pool whose guests hide the GPU-NIC topology (registry nvshmem_nic_auto) lets NVSHMEM choose.
   export NVSHMEM_ENABLE_NIC_PE_MAPPING=1
+  if [ -n "${COLLX_NVSHMEM_NIC_AUTO:-}" ]; then
+    [[ "$COLLX_NVSHMEM_NIC_AUTO" =~ ^[01]$ ]] \
+      || collx_die "invalid nvshmem_nic_auto: $COLLX_NVSHMEM_NIC_AUTO"
+    [ "$COLLX_NVSHMEM_NIC_AUTO" != 1 ] || export NVSHMEM_ENABLE_NIC_PE_MAPPING=0
+  fi
   # RCCL selects its own net plugin; NCCL_NET=IB breaks AMD SKUs.
   if [ "${COLLX_VENDOR:-nvidia}" = amd ]; then
     unset NCCL_NET
@@ -453,8 +460,6 @@ collx_apply_network_profile() {
   # UCCL-EP (ep/src/rdma.cpp) honors NCCL's leading '=' exact-match and ':port' syntax; a bare
   # name list would prefix-match (mlx5_1 -> mlx5_10..19) and drop the port.
   export UCCL_IB_HCA="=$COLLX_RDMA_DEVICES"
-  # From UCCL's README; this pin's ep/ sources have no reader for it.
-  export UCCL_SOCKET_IFNAME="${COLLX_SOCKET_IFNAME:-}"
   if [ "${COLLX_VENDOR:-nvidia}" = amd ]; then
     # UCCL's README budget for Pollara (2 MiB; it lists 1.5 MiB for Broadcom Thor-2).
     export UCCL_IB_MAX_INFLIGHT_BYTES=2097152 UCCL_IB_MAX_INFLIGHT_NORMAL=1

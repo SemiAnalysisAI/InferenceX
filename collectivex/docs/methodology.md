@@ -146,8 +146,10 @@ The `ElasticBuffer` of [DeepEP #605](https://github.com/deepseek-ai/DeepEP/pull/
 upstream `main`. The adapter fails closed unless the loaded `deep_ep` exposes `ElasticBuffer`.
 
 - **`normal`** runs vLLM's `deepep_v2` configuration (`library_config.engine_contract = "vllm"`):
-  `do_cpu_sync=False`, `do_expand=False`, receive bounded at the next power of two of T,
-  `prefer_overlap_with_compute=False` (64 SMs), `allow_multiple_reduction=False`. No dispatch waits
+  `do_cpu_sync=False`, `do_expand=False`, `prefer_overlap_with_compute=False` (64 SMs),
+  `allow_multiple_reduction=False`. V2 and V2.6 round receive capacity per rank up to the next
+  power of two of T, with a minimum of two capped by the allocated buffer. This avoids a slow
+  combine epilogue at T=1 on Kimi K3.1 Pro without adding a token. No dispatch waits
   on the host. `dispatch` includes vLLM's receive-side expert-ID globalization, its Triton kernel
   vendored unchanged (`library_config.globalize_recv_ids`); the adapter fails closed without
   triton. `combine` is vLLM's `finalize_async`: combine on DeepEP's stream, a device-side join,
@@ -180,6 +182,12 @@ upstream `main`. The adapter fails closed unless the loaded `deep_ep` exposes `E
   GPU-NIC writes near 10 GB/s in the KVM guests. The patch removes that cap, but upstream chose strict
   ordering on purpose (DeepEP #661/#674), and a passing oracle does not rule out the race. Rows carry
   `-relaxed-ordering`.
+- **h200-dgxc** also sets `nvshmem_nic_auto`, for DeepEP low-latency across nodes. On other RDMA pools the
+  runtime sets `NVSHMEM_ENABLE_NIC_PE_MAPPING=1`, which gives each rank the NIC at its position in
+  the registry list. In h200-dgxc's KVM guests that made low-latency EP16 4-6x slower (BF16, 256
+  tokens per rank: 9,480 µs positional, 1,681 µs with NVSHMEM choosing, b200-nscale 1,672 µs).
+  b200-nscale measured the same either way and keeps the positional list, which excludes its
+  quad-port NICs.
 
 ### UCCL-EP
 
@@ -364,7 +372,8 @@ Defined in `configs/sweep.json` and recorded in `measurement.sampling`:
 
 - Fresh entry: 256 trials x 8 iterations = 2048 samples per component, nearest-rank p50/p90/p95/p99
   of the per-sample cross-rank MAX.
-- Chained: 4 trials x (128 - 16) = 448 shifted pair medians and 448 minima per operation.
+- Chained: decode 16 trials x (128 - 16) = 1792 shifted pair medians and 1792 minima per operation;
+  prefill 4 trials x 112 = 448. Only qualifying trials contribute tail samples.
 - 32 warm-ups before each component and chain trial; component order and ladder rotate per trial.
 - Every shape gets 8 untimed settling roundtrips and its correctness check before any timing.
 
