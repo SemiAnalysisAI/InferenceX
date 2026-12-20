@@ -14975,3 +14975,11 @@
   description:
     - "Update the SGLang image from v0.5.22-cu130 to v1.0.1-cu130 and pin the v0.5.22 Mamba cache settings."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5788
+
+- config-keys:
+    - kimik3.1-fp4-gb200-dynamo-sglang-agentic-dflash-agg
+    - kimik3.1-fp4-gb200-dynamo-sglang-agentic-dflash-disagg
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the SGLang image from dev-kimi-k31-pro to v1.0.1-cu130 and set hybrid-cache-checkpoints-level 3."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5844
