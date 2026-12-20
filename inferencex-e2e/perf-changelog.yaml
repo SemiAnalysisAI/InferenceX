@@ -14901,8 +14901,12 @@
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5754
 
 - config-keys:
+    - kimik3.1-fp4-gb200-vllm-agentic-csplash-tp8pp2-agg
+    - kimik3.1-fp4-gb200-vllm-agentic-csplash-tp16-disagg
     - kimik3.1-fp4-gb200-vllm-agentic-csplash-tp16-agg
+    - kimik3.1-fp4-gb200-vllm-agentic-csplash-tp16dcp16-disagg
+    - kimik3.1-fp4-gb200-vllm-agentic-csplash-tp8pp2-disagg
   scenario-type: [agentic-coding]
   description:
-    - "Add a Kimi-K3.1-Pro GB200 vLLM AgentX curve with the Celeris-AI/Kimi-K3.1-Pro-CSplash DFlash2 draft at ae0a03e5, on the tuned TP16 DCP16 DSpark image, recipe and concurrencies (1, 4, 8) at 7 draft tokens."
+    - "Add a Kimi-K3.1-Pro GB200 vLLM AgentX curve with the Celeris-AI/Kimi-K3.1-Pro-CSplash DFlash2 draft at ae0a03e5: the five DSpark configs' recipes and concurrencies (1 to 210) at 7 draft tokens, all on vllm/vllm-openai:kimi-k31-arm64-cu135-7074371."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5783
