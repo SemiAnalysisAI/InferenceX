@@ -235,3 +235,14 @@ override_2p3d:
   benchmark:
     env:
       KV_OFFLOAD_DRAM_SIZE: 5120GiB
+
+override_3p4d:
+  name: kimik3.1-fp4-b300-dynamo-sglang-agentx-dp4-3p4d
+  roles:
+    prefill:
+      nodes: 3
+    decode:
+      nodes: 4
+  benchmark:
+    env:
+      KV_OFFLOAD_DRAM_SIZE: 7680GiB

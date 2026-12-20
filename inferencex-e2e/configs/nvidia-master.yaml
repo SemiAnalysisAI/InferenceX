@@ -8376,6 +8376,13 @@ kimik3.1-fp4-b300-dynamo-sglang-agentic-dflash-disagg:
         kv-offload-backend: { name: hicache }
         prefill: { num-worker: 3, gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: false, dcp-size: 8 }
         decode: { num-worker: 4, gpus-per-worker: 8, tp: 8, ep: 2, dp-attn: false, dcp-size: 8 }
+      - spec-decoding: draft_model
+        conc-list: [512]
+        srt-recipe: disagg-dp4.yaml:override_3p4d
+        kv-offloading: dram
+        kv-offload-backend: { name: hicache }
+        prefill: { num-worker: 3, gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: true, dcp-size: 2 }
+        decode: { num-worker: 4, gpus-per-worker: 8, tp: 8, ep: 2, dp-attn: false, dcp-size: 8 }
 
 musespark-fp4-h100-sglang-agentic-dflash:
   image: lmsysorg/sglang:dev-muse-spark-open@sha256:8cfc5a72cb296771f5f8a4a4688cb6d05685610a830cbb616fa4ab0eb7bb2b0a
