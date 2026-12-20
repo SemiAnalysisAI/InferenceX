@@ -119,7 +119,7 @@ Eval selection, the `--no-evals` / `--evals-only` / `--all-evals` flags, and cha
 
 A record beside the published integral, for checking it. It changes no key above, no `power_valid` verdict, no reason code and no threshold, and it stays out of `power_audit` and of every result row.
 
-- Source: `power/extra-metrics.csv`, which srt-slurm carry patch `901-extra-gpu-metrics.patch` writes with one row per `samples.csv` row, from its own thread: a slow filesystem drops extra rows rather than delay a sample. Its columns are the exporter's own names: DCGM's on NVIDIA, built into the patch, and the `gpu_extra_metrics` and `gpu_extra_labels` of the AMD exporter block in `inferencex-e2e/configs/runners.yaml`.
+- Source: `power/extra-metrics.csv`, which srt-slurm ([NVIDIA/srt-slurm#726](https://github.com/NVIDIA/srt-slurm/pull/726)) writes with one row per `samples.csv` row, from its own thread: a slow filesystem drops extra rows rather than delay a sample. Its columns are the exporter's own names, listed in the `gpu_extra_metrics` and `gpu_extra_labels` of `inferencex-e2e/configs/srt-recipes/telemetry-dcgm.yaml` and of the exporter blocks in `inferencex-e2e/configs/runners.yaml`.
 - When the file is readable, `inferencex-e2e/infx/results/power/extra_metrics.py` adds four optional keys to `power_validation*.json`:
   - `per_gpu_counter_energy_j`: the device counter's increase over the selected window in joules (DCGM counts mJ, AMD uJ), each bound interpolated between scrapes. It is `null` for a GPU whose counter is absent, falls inside the window (a reset), or whose two samples around a bound are more than the sample-gap limit apart.
   - `per_gpu_counter_energy_rel_diff`: `(counter - integral) / integral` against `per_gpu_energy_j`.

@@ -1,4 +1,4 @@
-"""The carry patches in ``runners/srt-slurm/patches`` against the pin and the configs they read."""
+"""The extra metrics the srtctl a job runs records against the sidecar that reads them."""
 
 import csv
 import json
@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+import yaml
 
 from infx.launch.drivers.srt import checkout
 from infx.launch.drivers.srt.recipe import RECIPES_MIRROR
@@ -34,9 +35,8 @@ json.dump({
     "labels": {kind: mapping.extra_labels for kind, mapping in mappings.items()},
 }, sys.stdout)
 """
-# A DCGM block records the patch's default extras; a custom block records the extras it lists.
-EXPORTERS = {
-    "dcgm": {"container_image": "dcgm-exporter:4.6.0", "port": 9401, "command": "dcgm-exporter"},
+# A custom block records the extras it lists; the test adds the DCGM block NVIDIA power points run.
+CUSTOM_EXPORTERS = {
     "custom": {
         "container_image": "device-metrics-exporter:1",
         "port": 19500,
@@ -72,13 +72,16 @@ def patched_srt_slurm(tmp_path_factory) -> Path:
     return checkout.prepare_checkout(run, scratch / "srt-slurm", power=False).root
 
 
+@pytest.mark.repo_data
 def test_the_sidecar_reads_every_extra_metric_a_dcgm_or_custom_exporter_records(
     patched_srt_slurm, tmp_path
 ):
+    telemetry = yaml.safe_load((ROOT / "configs/srt-recipes/telemetry-dcgm.yaml").read_text())
+    exporters = {"dcgm": {**telemetry["telemetry"]["dcgm_exporter"], "port": 9401}, **CUSTOM_EXPORTERS}
     layout = json.loads(
         subprocess.run(
             [sys.executable, "-c", EXTRA_METRICS_LAYOUT],
-            input=json.dumps(EXPORTERS),
+            input=json.dumps(exporters),
             env={**os.environ, "PYTHONPATH": str(patched_srt_slurm / "src")},
             check=True,
             capture_output=True,
@@ -86,7 +89,7 @@ def test_the_sidecar_reads_every_extra_metric_a_dcgm_or_custom_exporter_records(
         ).stdout
     )
 
-    for kind in EXPORTERS:
+    for kind in exporters:
         metrics, labels = layout["metrics"][kind], layout["labels"][kind]
         power_dir = tmp_path / kind
         power_dir.mkdir()

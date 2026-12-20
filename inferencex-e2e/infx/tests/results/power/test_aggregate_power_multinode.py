@@ -17,6 +17,7 @@ import pytest
 
 from infx.results.power import CPU_METRIC_KEYS, ROLE_METRIC_KEYS, WHOLE_METRIC_KEYS
 from infx.results.power import multinode as apm
+from infx.results.power.audit import audit_summary
 from infx.results.power.package import read_samples
 from infx.results.power.window_audit import window_contract_holds
 from infx.results.power.cpu_side import SOCKET_METERS

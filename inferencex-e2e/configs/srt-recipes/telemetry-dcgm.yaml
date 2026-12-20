@@ -10,3 +10,11 @@ telemetry:
   dcgm_exporter:
     container_image: dcgm-exporter
     command: "dcgm-exporter --collect-interval=1000 --address :{port} -f /configs/dcgm-counters-noprof.csv"
+    # Copied into power/extra-metrics.csv; dcgm-counters-noprof.csv must ask the exporter for each.
+    gpu_extra_metrics:
+      - DCGM_FI_DEV_TOTAL_ENERGY_CONSUMPTION
+      - DCGM_FI_DEV_POWER_MGMT_LIMIT
+      - DCGM_FI_DEV_ENFORCED_POWER_LIMIT
+      - DCGM_FI_DEV_POWER_VIOLATION
+      - DCGM_FI_DEV_THERMAL_VIOLATION
+    gpu_extra_labels: [DCGM_FI_DRIVER_VERSION, DCGM_FI_DEV_VBIOS_VERSION]

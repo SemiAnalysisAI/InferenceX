@@ -324,20 +324,16 @@ schema; unknown keys fail.
   measurement fails the job under `REQUIRE_POWER=1` and otherwise records an invalid
   verdict without energy metrics. NVIDIA clusters run `dcgm-exporter`; AMD clusters use
   srt-slurm's
-  [`kind: custom` schema](https://github.com/NVIDIA/srt-slurm/blob/3c7032156d3c8650a3e02d80afeca11ed1dd23f2/docs/power-telemetry.md#gpu-exporter-labels-and-metrics),
+  [`kind: custom` schema](https://github.com/NVIDIA/srt-slurm/blob/b6abf3278d919c5796e8c8623e8d0d58030c95d1/docs/power-telemetry.md#gpu-exporter-labels-and-metrics),
   which requires `gpu_labels` and `gpu_metrics` and rejects unknown keys such as the
   former `power_profile`. The AMD exporter reads
   [`runners/srt-slurm/exporters/amd-power.json`](../runners/srt-slurm/exporters/amd-power.json);
   [`runners/srt-slurm/patches/README.md`](../runners/srt-slurm/patches/README.md) lists
   the srt-slurm patches native power collection relies on.
-  - The AMD block's `gpu_extra_metrics` and `gpu_extra_labels` name the exporter series
-    and labels that carry patch `901-extra-gpu-metrics.patch` copies into
-    `power/extra-metrics.csv`; each must also be in the `Fields` or `Labels` of
-    `amd-power.json`. The pinned schema lacks both keys, so `infx generate` drops them
-    before checking a recipe. NVIDIA blocks set neither: the patch keeps DCGM's names for
-    a `kind: dcgm` block, and
-    [`dcgm-counters-noprof.csv`](../benchmarks/multi_node/srt-slurm-recipes/configs/dcgm-counters-noprof.csv)
-    asks the exporter for them.
+  - Each exporter block's `gpu_extra_metrics` and `gpu_extra_labels` name the exporter
+    series and labels srt-slurm copies into `power/extra-metrics.csv`. AMD names must also
+    be in the `Fields` or `Labels` of `amd-power.json`, and DCGM names in
+    [`dcgm-counters-noprof.csv`](../benchmarks/multi_node/srt-slurm-recipes/configs/dcgm-counters-noprof.csv).
 - `slurm.srt-slurm.workspace-mounts` maps files relative to `inferencex-e2e/` into
   job containers. The renderer resolves each source against the job checkout;
   host-absolute paths belong in `mounts`, and volume aliases in `volume-mounts`.

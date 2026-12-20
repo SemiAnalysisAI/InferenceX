@@ -25,6 +25,9 @@ RECIPE_EXCLUDED = (
     ("benchmark", "env", "KV_OFFLOAD_DRAM_SIZE"),
     ("benchmark", "env", "KV_OFFLOAD_NVME_SIZE"),
     ("telemetry", "dcgm_exporter", "port"),
+    # srt-slurm writes these to power/extra-metrics.csv, which never changes a sample or a result.
+    ("telemetry", "dcgm_exporter", "gpu_extra_metrics"),
+    ("telemetry", "dcgm_exporter", "gpu_extra_labels"),
 )
 EXPORTER_PORT = 0
 
