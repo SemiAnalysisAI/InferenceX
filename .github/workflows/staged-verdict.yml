@@ -42,7 +42,8 @@ jobs:
     if: >-
       github.repository == 'SemiAnalysisAI/InferenceX' &&
       github.ref == 'refs/heads/main' &&
-      (github.actor == 'functionstackx' || github.actor == 'inferencex-butter-bot') &&
+      (github.actor == 'functionstackx' ||
+        (github.actor == 'inferencex-butter-bot' && github.actor_id == '371364990')) &&
       github.triggering_actor == github.actor
     permissions:
       contents: read # Check out the main-branch publisher

@@ -415,7 +415,7 @@ configured by these repository variables:
 ## Staged verification publisher
 
 `staged-verdict.yml` accepts a finished Markdown verdict from the Butter worker through
-`workflow_dispatch` on `main`. Only `functionstackx` or `inferencex-butter-bot` can send it.
+`workflow_dispatch` on `main`. Only `functionstackx` or `inferencex-butter-bot` (account ID `371364990`) can send it.
 Protect the `butter-perf` environment with a main-only deployment policy.
 The publish step checks both GitHub account ID `256449835` and login
 `butter-robot-infx` before posting with the `AGENT_PAT` repository
