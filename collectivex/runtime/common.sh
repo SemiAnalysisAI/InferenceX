@@ -454,8 +454,10 @@ collx_apply_network_profile() {
     unset NCCL_NET
     # RCCL only carries torch.distributed control messages for MoRI. Where its verbs registration
     # fails (registry mori_socket_control) it uses sockets; MoRI keeps its own RDMA path.
-    if [ "${COLLX_BENCH:-}" = mori ] && [ "${COLLX_MORI_SOCKET_CONTROL:-}" = 1 ]; then
-      export NCCL_IB_DISABLE=1
+    if [ -n "${COLLX_MORI_SOCKET_CONTROL:-}" ]; then
+      [[ "$COLLX_MORI_SOCKET_CONTROL" =~ ^[01]$ ]] \
+        || collx_die "invalid mori_socket_control: $COLLX_MORI_SOCKET_CONTROL"
+      [ "${COLLX_BENCH:-}" != mori ] || [ "$COLLX_MORI_SOCKET_CONTROL" != 1 ] || export NCCL_IB_DISABLE=1
     fi
   else
     export NCCL_NET=IB
