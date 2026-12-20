@@ -6788,7 +6788,7 @@ ergo-fp4-b200-vllm-agentic-dspark:
       - { gpus-per-worker: 8, tp: 8, ep: 8, spec-decoding: mtp, kv-offloading: none, conc-list: [128], srt-recipe: 'agentic.yaml:override_tp8_c128' }
 
 dsv41flash-fp4-b200-sglang-agentic-dspark:
-  image: lmsysorg/sglang:nightly-dev-cu13-20261215-2e64d25d@sha256:04b1f2ec123df7d081be35d6bc333cc01bf75668b47d7fd5029cd20c7b9dd2d1
+  image: lmsysorg/sglang:nightly-dev-cu13-20261114-8c7ec052@sha256:c750ed3307e9d5388b8af2c41e8db08d8065f2a9bf30385bda5e84ddc580aba5
   model: deepseek-ai/DeepSeek-V4.1-Flash
   model-prefix: dsv41flash
   runner: cluster:b200-nscale

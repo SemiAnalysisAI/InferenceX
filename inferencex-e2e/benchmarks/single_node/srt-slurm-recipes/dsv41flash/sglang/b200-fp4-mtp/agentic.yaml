@@ -30,8 +30,6 @@ base:
         # Draft passes under long-context load outlast the 1800 s default watchdog.
         watchdog-timeout: 3600
         enable-metrics: true
-        # Row-sharded host Engram tables free HBM for the 1M-context working set.
-        engram-config: '{"placement": "cpu"}'
       env:
         PYTHONNOUSERSITE: '1'
         PYTHONUNBUFFERED: '1'
@@ -40,6 +38,9 @@ base:
         # AgentX measures thinking on, the regime of the golden acceptance curve.
         SGLANG_DEFAULT_THINKING: '1'
         SGLANG_DSV41_REASONING_EFFORT: high
+        # Row-sharded host Engram tables free HBM for the 1M-context working set.
+        SGLANG_ENABLE_DSV41_ENGRAM_HOST_TABLE: '1'
+        SGLANG_DSV41_ENGRAM_HOST_TABLE_LAYOUT: per_rank
   benchmark:
     env:
       # Warmup can leave bytes unacknowledged past AIPerf's 30 s default.
@@ -167,8 +168,9 @@ override_dep4_c48:
     agg:
       args:
         tensor-parallel-size: 4
-        attn-dp-size: 4
+        data-parallel-size: 4
         expert-parallel-size: 4
+        enable-dp-attention: true
         enable-dp-lm-head: true
         enable-dp-attention-local-control-broadcast: true
         load-balance-method: total_requests
@@ -217,8 +219,9 @@ override_dep4_c64:
     agg:
       args:
         tensor-parallel-size: 4
-        attn-dp-size: 4
+        data-parallel-size: 4
         expert-parallel-size: 4
+        enable-dp-attention: true
         enable-dp-lm-head: true
         enable-dp-attention-local-control-broadcast: true
         load-balance-method: total_requests
@@ -267,8 +270,9 @@ override_dep4_c96:
     agg:
       args:
         tensor-parallel-size: 4
-        attn-dp-size: 4
+        data-parallel-size: 4
         expert-parallel-size: 4
+        enable-dp-attention: true
         enable-dp-lm-head: true
         enable-dp-attention-local-control-broadcast: true
         load-balance-method: total_requests
@@ -317,8 +321,9 @@ override_dep4_c128:
     agg:
       args:
         tensor-parallel-size: 4
-        attn-dp-size: 4
+        data-parallel-size: 4
         expert-parallel-size: 4
+        enable-dp-attention: true
         enable-dp-lm-head: true
         enable-dp-attention-local-control-broadcast: true
         load-balance-method: total_requests
@@ -367,8 +372,9 @@ override_dep4_c192:
     agg:
       args:
         tensor-parallel-size: 4
-        attn-dp-size: 4
+        data-parallel-size: 4
         expert-parallel-size: 4
+        enable-dp-attention: true
         enable-dp-lm-head: true
         enable-dp-attention-local-control-broadcast: true
         load-balance-method: total_requests
@@ -417,8 +423,9 @@ override_dep4_c256:
     agg:
       args:
         tensor-parallel-size: 4
-        attn-dp-size: 4
+        data-parallel-size: 4
         expert-parallel-size: 4
+        enable-dp-attention: true
         enable-dp-lm-head: true
         enable-dp-attention-local-control-broadcast: true
         load-balance-method: total_requests
