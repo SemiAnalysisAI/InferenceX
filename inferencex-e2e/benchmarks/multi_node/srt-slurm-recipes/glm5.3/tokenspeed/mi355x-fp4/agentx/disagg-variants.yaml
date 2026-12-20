@@ -160,6 +160,12 @@ base:
         gpu-memory-utilization: 0.85
         disable-kvstore: true
         disable-prefill-graph: true
+        # srtctl gives the two servers adjacent 10-port startup blocks (8300 and 8310). On one
+        # node a TokenSpeed server that finds a port of its block busy moves the block up 10,
+        # so the prefill can take the decode's 8310 and the decode then fails to bind it. The
+        # decode starts on its own loopback port 30 above the prefill's block instead; this
+        # flag comes after srtctl's and wins.
+        dist-init-addr: 127.0.0.1:8340
   benchmark:
     placement:
       node: head
