@@ -216,9 +216,18 @@
       "runner_label": "cluster:mi355x-amds",
       "backends": {"mori": [8, 16], "uccl-ep": [8]},
       "ll_backends": {"mori": [16]},
+      "phase_limits": {
+        "mori": {
+          "16": {
+            "phases": ["decode"],
+            "detail": "MI355X EP16 prefill stalls after MoRI's 6 GiB heap registration reports ENOMEM."
+          }
+        }
+      },
       "fabric": {"nic": "Pollara 400GbE", "switch": "Arista 7060X6-64PE (Tomahawk5, 51.2T)"},
       "network": {
         "socket_ifname": "eno0",
+        "mori_socket_control": 1,
         "rdma_devices": "rdma0,rdma1,rdma2,rdma3,rdma4,rdma5,rdma6,rdma7",
         "ib_gid_index": 1
       },
