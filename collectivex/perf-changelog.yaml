@@ -242,7 +242,7 @@
   description:
     - Run AWS's DeepEP fork on EFA GDA (GPU-initiated RDMA) instead of the CPU proxy, with NCCL's symmetric GIN kernels disabled. EP16 BF16 decode pair period reads 1.5-1.85x lower across 1 to 512 tokens per rank (270 vs 501 us at 1, 633 vs 1,115 us at 512).
 - date: 2026-12-20
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/PRNUM
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5845
   pools: [mi355x]
   backends: [mori]
   ep: [16]
