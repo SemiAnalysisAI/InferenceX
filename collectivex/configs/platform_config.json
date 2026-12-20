@@ -45,6 +45,7 @@
       "network": {
         "rdma_devices": "mlx5_0,mlx5_1,mlx5_2,mlx5_3,mlx5_4,mlx5_5,mlx5_6,mlx5_7",
         "rdma_relaxed_ordering": 1,
+        "nvshmem_nic_auto": 1,
         "rdma_gbs": 50,
         "uccl_relaxed_ordering": 1,
         "uccl_rdma_recv_tokens": 1040
@@ -95,7 +96,7 @@
       "network": {
         "rdma_fabric": "efa",
         "rdma_gbs": 100,
-        "deepep_efa_fork": 1,
+        "deepep_efa_fork": "gda",
         "rdma_devices": "rdmap86s0,rdmap87s0,rdmap101s0,rdmap102s0,rdmap116s0,rdmap117s0,rdmap131s0,rdmap132s0,rdmap146s0,rdmap147s0,rdmap161s0,rdmap162s0,rdmap176s0,rdmap177s0,rdmap191s0,rdmap192s0"
       }
     },
