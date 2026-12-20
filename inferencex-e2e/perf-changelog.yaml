@@ -14978,7 +14978,7 @@
 
 - config-keys:
     - glm5.3flash-fp8-gb200-sglang-agentic-mtp
-    - qwen3.8next-fp8-mi355x-sglang-agentic-mtp
+    - glm5.3flash-fp4-mi355x-sglang-agentic-mtp
   scenario-type:
     - agentic-coding
   description:
