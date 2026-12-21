@@ -15060,3 +15060,11 @@
   description:
     - "Update SGLang from nightly-dev-cu13-20261128-96367507 to nightly-dev-cu13-20261215-2e64d25d; declare HiCache DRAM size."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5860
+
+- config-keys:
+    - ergo-fp4-gb300-vllm-agentic-dspark
+    - ergo-fp4-gb300-vllm-agentic-dspark-disagg
+  scenario-type: [agentic-coding]
+  description:
+    - "Turn off the vLLM Rust frontend (VLLM_USE_RUST_FRONTEND=0). It stops streaming tokens at EOS even with ignore_eos, so the client ends requests early and E2E latency and ITL read low."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5875

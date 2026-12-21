@@ -41,7 +41,9 @@ base:
     agg:
       nodes: 2
       env:
-        VLLM_USE_RUST_FRONTEND: "1"
+        # Python frontend: the Rust frontend stops streaming at EOS even with ignore_eos, so
+        # AIPerf ends the request early and E2E latency and ITL read low.
+        VLLM_USE_RUST_FRONTEND: "0"
         VLLM_ENGINE_READY_TIMEOUT_S: "7200"
         VLLM_ERGO_FUSED_BOUNDARY: "1"
         VLLM_ERGO_FUSED_BOUNDARY_TMAX: "2048"
