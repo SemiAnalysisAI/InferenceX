@@ -243,6 +243,8 @@ override_3p4d:
       nodes: 3
     decode:
       nodes: 4
+      args:
+        mem-fraction-static: 0.87
   benchmark:
     env:
       KV_OFFLOAD_DRAM_SIZE: 7680GiB
