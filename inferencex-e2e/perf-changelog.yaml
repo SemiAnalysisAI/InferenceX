@@ -15020,4 +15020,4 @@
   description:
     - "Bump tilert 0.1.7.post2 to 0.1.7.post3 (PyPI, 2026-12-21), which adds a Prometheus /metrics endpoint to the decode server, and rerun so the point carries decode server metrics."
     - "Set MC_FORCE_TCP=1 on the prefill. Since the MI355X ionic driver update on 2026-12-06 the decode image cannot open the RDMA devices and falls back to TCP, so the prefill has to use TCP as well."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5854
