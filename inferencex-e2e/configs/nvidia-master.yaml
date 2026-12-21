@@ -8490,6 +8490,89 @@ musespark-fp4-gb300-dynamo-trt-agentic-dflash2-disagg:
         prefill: {num-worker: 1, gpus-per-worker: 4, tp: 4, ep: 4, dp-attn: false}
         decode: {num-worker: 4, gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: false}
 
+musespark-fp4-gb300-dynamo-trt-agentic-dflash2-host-cache-disagg:
+  image: nvcr.io/nvidia/tensorrt-llm/release:musespark-open-1.4.0a0.dev202612141925
+  model: meta-models/Muse-Spark-Open-816B-A42B-NVFP4
+  model-prefix: musespark
+  runner: cluster:gb300-nv
+  precision: fp4
+  framework: dynamo-trt
+  router: {name: dynamo-router, version: "1.7.1"}
+  kv-p2p-transfer: nixl
+  multinode: true
+  disagg: true
+  srt-recipe-dir: musespark/trtllm/gb300-fp4/agentx
+  scenarios:
+    agentic-coding:
+    - search-space:
+      # DWDP prefill: one-GPU workers in expert-sharded groups of four; KV host tier: Atrium (host daemons on the
+      # decode nodes; PB1a: the decode workers' own GEN pool).
+      - spec-decoding: draft_model
+        power: true
+        cpu-power: true
+        kv-offloading: dram
+        kv-offload-backend: {name: native, version: 1.4.0a0}
+        conc-list: [24]
+        srt-recipe: disagg-dynamo-host-cache-variants.yaml:override_1p3d_dwdp4_tep16b1_c24
+        prefill: {num-worker: 4, gpus-per-worker: 1, tp: 1, ep: 1, dp-attn: false}
+        decode: {num-worker: 3, gpus-per-worker: 16, tp: 16, ep: 16, dp-attn: false}
+      - spec-decoding: draft_model
+        power: true
+        cpu-power: true
+        kv-offloading: dram
+        kv-offload-backend: {name: native, version: 1.4.0a0}
+        conc-list: [245]
+        srt-recipe: disagg-dynamo-host-cache-variants.yaml:override_2p4d_dwdp4_tep8b8_c245
+        prefill: {num-worker: 8, gpus-per-worker: 1, tp: 1, ep: 1, dp-attn: false}
+        decode: {num-worker: 4, gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: false}
+      - spec-decoding: draft_model
+        power: true
+        cpu-power: true
+        kv-offloading: dram
+        kv-offload-backend: {name: native, version: 1.4.0a0}
+        conc-list: [345]
+        srt-recipe: disagg-dynamo-host-cache-variants.yaml:override_2p4d_dwdp4_tep8b16_c345
+        prefill: {num-worker: 8, gpus-per-worker: 1, tp: 1, ep: 1, dp-attn: false}
+        decode: {num-worker: 4, gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: false}
+      - spec-decoding: draft_model
+        power: true
+        cpu-power: true
+        kv-offloading: dram
+        kv-offload-backend: {name: native, version: 1.4.0a0}
+        conc-list: [660]
+        srt-recipe: disagg-dynamo-host-cache-variants.yaml:override_4p4d_dwdp4_tep8b48_c660
+        prefill: {num-worker: 16, gpus-per-worker: 1, tp: 1, ep: 1, dp-attn: false}
+        decode: {num-worker: 4, gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: false}
+      - spec-decoding: draft_model
+        power: true
+        cpu-power: true
+        kv-offloading: dram
+        kv-offload-backend: {name: native, version: 1.4.0a0}
+        conc-list: [700]
+        srt-recipe: disagg-dynamo-host-cache-variants.yaml:override_4p1d_dwdp4_dep16b32_c700
+        prefill: {num-worker: 16, gpus-per-worker: 1, tp: 1, ep: 1, dp-attn: false}
+        decode: {num-worker: 1, gpus-per-worker: 16, tp: 16, ep: 16, dp-attn: true}
+    - search-space:
+      # TEP4 prefill with TRT-LLM's native host cache, as published.
+      - spec-decoding: draft_model
+        power: true
+        cpu-power: true
+        kv-offloading: dram
+        kv-offload-backend: {name: native, version: 1.4.0a0}
+        conc-list: [44]
+        srt-recipe: disagg-dynamo-host-cache-variants.yaml:override_1p4d_tep4_tep8b1_c44
+        prefill: {num-worker: 1, gpus-per-worker: 4, tp: 4, ep: 4, dp-attn: false}
+        decode: {num-worker: 4, gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: false}
+      - spec-decoding: draft_model
+        power: true
+        cpu-power: true
+        kv-offloading: dram
+        kv-offload-backend: {name: native, version: 1.4.0a0}
+        conc-list: [55]
+        srt-recipe: disagg-dynamo-host-cache-variants.yaml:override_1p3d_tep4_tep8b2_c55
+        prefill: {num-worker: 1, gpus-per-worker: 4, tp: 4, ep: 4, dp-attn: false}
+        decode: {num-worker: 3, gpus-per-worker: 8, tp: 8, ep: 8, dp-attn: false}
+
 musespark-fp4-gb300-dynamo-trt-agentic-dflash2-agg:
   image: nvcr.io/nvidia/tensorrt-llm/release:musesparkopen-1.4.0a0.dev202611261200
   model: meta-models/Muse-Spark-Open-816B-A42B-NVFP4
