@@ -256,7 +256,7 @@
   description:
     - Build UCCL-EP on h200-dgxc with IBV_ACCESS_RELAXED_ORDERING on its GPU buffer registration. Low-latency EP16 BF16 at 256 tokens per rank reads 1,929 us, down from 10,051 us (p99 2,023 from 20,606).
 - date: 2026-12-21
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXXX
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5857
   pools: [h100-dgxc]
   backends: [deepep-v2]
   modes: [normal]
