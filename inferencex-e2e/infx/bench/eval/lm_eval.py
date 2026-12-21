@@ -190,6 +190,20 @@ def _lm_eval(
         shutil.copyfile(proc.REPO_ROOT / PATCH, Path(patch, "sitecustomize.py"))
         pythonpath = os.pathsep.join([patch, proc.pythonpath(ctx.env)])
         environ = {**ctx.env, "PYTHONPATH": pythonpath}
+        # The raw dataset blobs live in the Hub cache, separately from the processed data.
+        private = GPQA_TASK in task_files and environ.get("EVAL_GPQA_PRIVATE_CACHE") == "1"
+        if private and not any(
+            environ.get(key, "").upper() in {"1", "ON", "YES", "TRUE"}
+            for key in ("HF_HUB_OFFLINE", "HF_DATASETS_OFFLINE", "TRANSFORMERS_OFFLINE")
+        ):
+            cache = Path(patch, ".cache")
+            hub = str(cache / "hub")
+            environ.update(
+                HF_HUB_CACHE=hub,
+                HUGGINGFACE_HUB_CACHE=hub,
+                HF_DATASETS_CACHE=str(cache / "datasets"),
+                HF_XET_CACHE=str(cache / "xet"),
+            )
         return proc.call(argv, environ, cwd=proc.REPO_ROOT, timeout=timeout)
 
 
