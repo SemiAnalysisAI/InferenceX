@@ -15062,4 +15062,4 @@
     - "Move to lmsysorg/sglang-rocm:v1.0.1-rocm10-mi35x-20261220."
     - "Enable SGLANG_ROCM_OPT_QWEN4_FUSED_HC=1 on every point: the decode-sized hyper-connection norm and inject GEMV fold into the FlyDSL mix kernel (sglang#48648)."
     - "Enable --enable-aiter-allreduce-fusion on every point."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXXX
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5865
