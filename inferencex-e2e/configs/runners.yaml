@@ -429,6 +429,14 @@ clusters:
             container_image: nvcr.io#nvidia/k8s/dcgm-exporter:4.6.0-4.8.3-distroless
             port: 9401
             command: "dcgm-exporter --collect-interval=1000 --address :{port} -f /configs/dcgm-counters-noprof.csv"
+            # Copied into power/extra-metrics.csv; dcgm-counters-noprof.csv must ask the exporter for each.
+            gpu_extra_metrics: &dcgm-extra-metrics
+              - DCGM_FI_DEV_TOTAL_ENERGY_CONSUMPTION
+              - DCGM_FI_DEV_POWER_MGMT_LIMIT
+              - DCGM_FI_DEV_ENFORCED_POWER_LIMIT
+              - DCGM_FI_DEV_POWER_VIOLATION
+              - DCGM_FI_DEV_THERMAL_VIOLATION
+            gpu_extra_labels: &dcgm-extra-labels [DCGM_FI_DRIVER_VERSION, DCGM_FI_DEV_VBIOS_VERSION]
         network-interface: ""
         gpus-per-node-directive: false
         agentic-volume-mounts:
@@ -938,6 +946,16 @@ clusters:
                 metric: gpu_gfx_activity
               temperature:
                 metric: gpu_junction_temperature
+            # Copied into power/extra-metrics.csv; amd-power.json must ask the exporter for each.
+            gpu_extra_metrics:
+              - gpu_energy_consumed
+              - gpu_violation_current_accumulated_counter
+              - gpu_violation_ppt_residency_accumulated
+              - gpu_violation_socket_thermal_residency_accumulated
+              - gpu_violation_processor_hot_residency_accumulated
+              - gpu_violation_vr_thermal_residency_accumulated
+              - gpu_violation_hbm_thermal_residency_accumulated
+            gpu_extra_labels: [driver_version, vbios_version]
   # Barite shares its login and NFS with mi300x-amd, but not its GPU partition.
   mi325x-amd:
     gpus-per-node: 8
@@ -1057,6 +1075,8 @@ clusters:
             container_image: nvcr.io#nvidia/k8s/dcgm-exporter:4.5.2-4.8.1-ubuntu22.04
             port: 9401
             command: "dcgm-exporter --collect-interval=1000 --address :{port} -f /configs/dcgm-counters-noprof.csv"
+            gpu_extra_metrics: *dcgm-extra-metrics
+            gpu_extra_labels: *dcgm-extra-labels
         network-interface: ""
         gpus-per-node-directive: false
         agentic-volume-mounts:
@@ -1114,6 +1134,8 @@ clusters:
             container_image: nvcr.io#nvidia/k8s/dcgm-exporter:4.5.2-4.8.1-ubuntu22.04
             port: 9401
             command: "dcgm-exporter --collect-interval=1000 --address :{port} -f /configs/dcgm-counters-noprof.csv"
+            gpu_extra_metrics: *dcgm-extra-metrics
+            gpu_extra_labels: *dcgm-extra-labels
         network-interface: ""
         gpus-per-node-directive: false
         agentic-volume-mounts:

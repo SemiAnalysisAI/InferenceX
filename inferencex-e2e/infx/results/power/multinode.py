@@ -67,6 +67,7 @@ from .common import (
     max_sample_gap,
 )
 from .cpu_side import CPU_DIRNAME, CpuPowerAudit, validate_cpu_leg
+from .extra_metrics import gpu_device_record
 from .package import (
     MANIFEST_FILENAME,
     SAMPLES_FILENAME,
@@ -765,6 +766,7 @@ def _sidecar_payload(
         payload["warning_details"] = list(audit.warning_details)
     if audit.cpu is not None:
         payload["cpu"] = audit.cpu.to_payload()
+    payload.update(gpu_device_record(power_dir, audit.window, audit.per_gpu_energy_j))
     return payload
 
 
