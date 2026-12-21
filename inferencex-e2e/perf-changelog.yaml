@@ -15013,3 +15013,10 @@
   description:
     - "Add a Kimi-K3.1-Pro B200 vLLM AgentX curve with the Celeris-AI/Kimi-K3.1-Pro-CSplash DFlash2 draft at ae0a03e5, on the tuned TP8 PP2 DSpark image, recipe and concurrencies (1 to 64) at 7 draft tokens."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5780
+
+- config-keys:
+    - glm5.3-fp8-mi355x-tilert-agentic
+  scenario-type: [agentic-coding]
+  description:
+    - "Bump tilert 0.1.6.post3 to 0.1.6.post4 (PyPI, 2026-12-21), which adds a Prometheus /metrics endpoint to the decode server, and rerun so the point carries decode server metrics. Images and serving parameters are unchanged."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
