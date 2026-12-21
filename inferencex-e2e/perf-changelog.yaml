@@ -15019,4 +15019,4 @@
   scenario-type: [agentic-coding]
   description:
     - "Bump tilert 0.1.8 to 0.1.8.post1 (PyPI, 2026-12-21, pinned by sha256), which adds a Prometheus /metrics endpoint to the decode server, and rerun both points so they carry decode server metrics. Images and serving parameters are unchanged."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5855
