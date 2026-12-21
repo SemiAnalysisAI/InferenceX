@@ -15090,3 +15090,11 @@
     - "Bump tilert 0.2.1 to 0.2.1.post1 (PyPI, 2026-12-21, pinned by sha256), which adds a Prometheus /metrics endpoint to the decode server, and rerun the curve so it carries decode server metrics. Images and serving parameters are unchanged."
     - "Declare the existing host KV pool, 64 GiB per prefill DP rank: 512 GiB with four prefill workers and 768 GiB with six."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5856
+
+- config-keys:
+    - dsv41flash-fp4-b300-dynamo-sglang-agentic-dspark-agg
+    - dsv41flash-fp4-b300-dynamo-sglang-agentic-dspark-disagg-hicache
+  scenario-type: [agentic-coding]
+  description:
+    - "Rerun with reasoning and tool-call parsers off (#5878). With a parser on, the server stopped sending text after the model's end-of-message token while it kept generating under ignore_eos, so E2E latency was timed to the last text chunk and came out too low. P90 E2E is up to 4% higher than published on 6 of 7 points. No serving parameter changes."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
