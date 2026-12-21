@@ -154,7 +154,7 @@ for row in "${rows[@]}"; do
   # A subshell keeps one shard's image and placement from leaking into the next. In the
   # background, because bash holds a trap until its foreground command returns.
   (
-    unset COLLX_NGPUS
+    unset COLLX_NGPUS COLLX_IMAGE_DIGEST
     export COLLX_SHARD_FILE="$control" COLLX_SHARD_SKU="$SKU" COLLX_BENCH="$backend"
     export COLLX_NODES="$nodes" COLLX_GPUS_PER_NODE="$gpn" COLLX_SCALE_UP_DOMAIN="$domain"
     export COLLECTIVEX_EXECUTION_ID="$execution"
