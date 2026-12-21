@@ -16,7 +16,7 @@ HARNESS_VERSIONS = "configs/agentx-harness-versions.yaml"
 class HarnessPolicy(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    default: str = Field(pattern=r"^~=1\.1\.[1-9][0-9]*$")
+    default: str = Field(pattern=r"^(?:~=|==)1\.1\.[1-9][0-9]*$")
     legacy: dict[
         Annotated[str, Field(pattern=r"^\S+$")], Annotated[str, Field(pattern=r"^==1\.0\.[0-9]+$")]
     ]
