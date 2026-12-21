@@ -718,6 +718,7 @@ attempt cannot replace a newer failed retry.
 | `EVAL_TASKS_DIR` | `infx/evals/gsm8k.yaml` | lm-eval task YAML (or task name), relative to `inferencex-e2e/` |
 | `EVAL_MAX_MODEL_LEN` | unset | Explicit lm-eval request budget. Unset means `MAX_MODEL_LEN` capped at the model's native maximum, or 16384 when neither is known |
 | `EVAL_CONC` | Workflow-selected; srt-slurm falls back to the highest benchmark concurrency | Multi-node eval concurrency, passed as `--concurrency`. A space-separated list enables sequential batched evals against one live engine |
+| `EVAL_GPQA_PRIVATE_CACHE` | unset | Set to `1` on GB200 so online GPQA calls download Hub blobs and processed datasets into temporary storage writable by the eval process. GSM8K in the same call shares that storage. Offline calls retain their preloaded caches. The model server keeps its existing checkpoint. |
 | `EVAL_GPQA_TIMEOUT_S` | `7200` | Deadline of the agentic lm-eval call that runs GSM8K and GPQA Diamond |
 | `EVAL_LIMIT` | empty | Limit eval to first N instances (smoke tests). Empty means the full set |
 

@@ -713,6 +713,8 @@ clusters:
           rdma-device-ports: [mlx5_0:1, mlx5_1:1, mlx5_2:1, mlx5_3:1]
           rdma-gid-index: 3
         job-tag: gb200
+        env:
+          EVAL_GPQA_PRIVATE_CACHE: "1"
         default-time-limit: "6:00:00"
         single-node-models: staged
         preflight: false
