@@ -111,6 +111,8 @@ workload，因此每个描述文件都会把它列在 `unreadable` 中。在评�
 
 ## 本地检查
 
+用离线的 [VideoGenX 事件基准](JUDGE_BENCHMARK.md) 检查自动评判器能看到或听到哪些事件。
+
 ```bash
 cd video-generation
 PYTHONPATH=../inferencex-e2e uv run --no-project --python 3.12 \
