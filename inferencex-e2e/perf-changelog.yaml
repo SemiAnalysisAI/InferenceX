@@ -15132,6 +15132,7 @@
     - ergo-fp4-b200-vllm-agentic-dspark
     - ergo-fp4-b300-vllm-agentic-dspark
     - ergo-fp4-gb200-vllm-agentic-dspark
+    - ergo-fp4-gb300-vllm-agentic-dspark
     - ergo-fp4-gb300-vllm-agentic-dspark-disagg
     - ergo-fp4-h100-vllm-agentic-dspark
     - ergo-fp4-h200-vllm-agentic-dspark
@@ -15149,7 +15150,6 @@
     - glm5.3-fp4-gb300-dynamo-sglang-agentic-agg-megakernel
     - glm5.3-fp4-mi355x-sglang-agentic-disagg-sglrouter
     - glm5.3-fp4-mi355x-sglang-agentic-mtp
-    - glm5.3-fp4-mi355x-tokenspeed-agentic-mtp
     - glm5.3flash-fp4-b200-sglang-agentic-mtp
     - glm5.3flash-fp4-gb200-sglang-agentic-mtp
     - glm5.3flash-fp4-mi355x-sglang-agentic-mtp
@@ -15197,6 +15197,7 @@
     - minimaxm31flash-fp4-gb300-dynamo-vllm-agentic-dspark-cu135-agg
     - minimaxm31flash-fp4-h100-vllm-agentic-dspark
     - minimaxm31flash-fp4-h200-vllm-agentic-dspark
+    - minimaxm31flash-fp4-mi355x-vllm-agentic-dspark
     - minimaxm31flash-fp4-mi355x-vllm-agentic-dspark-disagg
     - minimaxm31flash-fp4-mi355x-vllm-agentic-dspark-umbp-ssd
     - musespark-fp4-b200-sglang-agentic-dflash
@@ -15219,5 +15220,5 @@
     - qwen3.8next-fp8-mi355x-sglang-agentic-mtp
   scenario-type: [agentic-coding]
   description:
-    - "Turn off every reasoning and tool-call parser for AgentX throughput launches on all engines and frontends, overriding recipe settings. Some parsers stop streaming at end of message even with ignore_eos, so the client ended requests early and E2E latency and ITL read low. Eval launches keep the recipe parsers."
+    - "Turn off every reasoning and tool-call parser for AgentX throughput launches on all engines and frontends, overriding recipe settings. Some parsers stop streaming at end of message even with ignore_eos, so the client ended requests early and E2E latency read low. Eval launches keep the recipe parsers."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5878
