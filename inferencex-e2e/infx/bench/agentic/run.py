@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Literal
 
 from infx.bench import env as inputs, proc, server
+from infx.bench.agentic import resources
 from infx.bench.agentic.replay import (
     REQUIRED as REPLAY_REQUIRED,
     ReplayConfig,
@@ -166,7 +167,11 @@ def execute(plan: Plan, runtime: Runtime, environ: Mapping[str, str]) -> int:
     packages = {f"{dist.name}=={dist.version}" for dist in importlib.metadata.distributions()}
     (plan.result_dir / "client_packages.txt").write_text("\n".join(sorted(packages)) + "\n")
     log = plan.result_dir / "benchmark.log"
-    with proc.RelaySignals() as signals:
+    # A/B test only: client_resources.log sits beside benchmark.log so it is uploaded with it.
+    with (
+        proc.RelaySignals() as signals,
+        resources.sampled(plan.result_dir / "client_resources.log"),
+    ):
         replay_rc = 0 if signals.received else proc.tee(argv, log, env)
     if signals.received:
         return 128 + signals.received
