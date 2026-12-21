@@ -14999,3 +14999,10 @@
   description:
     - "Update SGLang image from v0.5.22-cu130 to v1.0.1-cu130, pinning the v0.5.22 Mamba cache settings."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5800
+
+- config-keys:
+    - kimik3.1-fp4-b300-vllm-agentic-csplash
+  scenario-type: [agentic-coding]
+  description:
+    - "Add a Kimi-K3.1-Pro B300 vLLM AgentX curve with the Celeris-AI/Kimi-K3.1-Pro-CSplash DFlash2 draft at ae0a03e5, on the DSpark curve's image, recipes and concurrencies (1 to 64) at 7 draft tokens."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5776
