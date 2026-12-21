@@ -223,8 +223,8 @@ override_hyb4_3p1d:
         VLLM_MOONCAKE_STORE_DROP_CONSUMED_TAILS: "1"
       args: &override_hyb4_3p1d_prefill_args
         max-num-batched-tokens: 16384
-        # Store and match prefixes in units of 1408 tokens on the hybrid points.
-        prefix-match-unit: 1408
+        # The KV groups of a TP8 x DCP8 engine with this draft hold 1536-token blocks, and the unit must divide them.
+        prefix-match-unit: 1536
         speculative-config: &spec_hyb '{"method":"dflash","model":"/tmp/csplash/models--Celeris-AI--Kimi-K3.1-Pro-CSplash/snapshots/ae0a03e5bd2d8348e3fef4e1fd9ada0e60bf61d9","attention_backend":"FLASH_ATTN","num_speculative_tokens":7,"draft_sample_method":"probabilistic","rejection_sample_method":"block"}'
         # Expert-parallel load balancing: re-place experts every 3000 steps from a 1000-step load window (symm_mem copy, no redundant experts).
         enable-eplb: true
@@ -245,7 +245,7 @@ override_hyb4_3p1d:
         moe-backend: deep_gemm_mega_moe
         gpu-memory-utilization: 0.92
         max-num-seqs: 256
-        prefix-match-unit: 1408
+        prefix-match-unit: 1536
         speculative-config: *spec_hyb
         # Decode graphs in multiples of 8 rows (7 draft tokens), up to max-num-seqs x 8.
         max-num-batched-tokens: 2048
@@ -290,7 +290,7 @@ override_1p5d_lpt:
         VLLM_WORKER_MULTIPROC_METHOD: "spawn"
       args:
         speculative-config: &spec_lpt '{"method":"dflash","model":"/tmp/csplash/models--Celeris-AI--Kimi-K3.1-Pro-CSplash/snapshots/ae0a03e5bd2d8348e3fef4e1fd9ada0e60bf61d9","attention_backend":"FLASH_ATTN","num_speculative_tokens":7,"draft_sample_method":"probabilistic","rejection_sample_method":"block"}'
-        prefix-match-unit: 1408
+        prefix-match-unit: 1536
         long-prefill-token-threshold: 4096
         long-prefill-token-threshold-adaptive: true
     decode:
@@ -341,7 +341,7 @@ override_1p5d_lpt:
         K31_S24FM: "1"
       args:
         speculative-config: *spec_lpt
-        prefix-match-unit: 1408
+        prefix-match-unit: 1536
 
 override_1p5d_k5:
   benchmark:
@@ -357,13 +357,13 @@ override_1p5d_k5:
         VLLM_WORKER_MULTIPROC_METHOD: "spawn"
       args:
         speculative-config: &spec_1p5d '{"method":"dflash","model":"/tmp/csplash/models--Celeris-AI--Kimi-K3.1-Pro-CSplash/snapshots/ae0a03e5bd2d8348e3fef4e1fd9ada0e60bf61d9","attention_backend":"FLASH_ATTN","num_speculative_tokens":7,"draft_sample_method":"probabilistic","rejection_sample_method":"block"}'
-        prefix-match-unit: 1408
+        prefix-match-unit: 1536
     decode:
       nodes: 10
       env:
         <<: *k31_tp8_decode_env
       args:
         speculative-config: *spec_1p5d
-        prefix-match-unit: 1408
+        prefix-match-unit: 1536
         max-cudagraph-capture-size: 512
         compilation-config: '{"cudagraph_capture_sizes":[8,16,24,32,40,48,56,64,72,80,88,96,104,112,120,128,136,144,152,160,168,176,184,192,200,208,216,224,232,240,248,256,264,272,280,288,296,304,312,320,328,336,344,352,360,368,376,384,392,400,408,416,424,432,440,448,456,464,472,480,488,496,504,512]}'
