@@ -15046,3 +15046,10 @@
     - "Use five sampled DSpark draft tokens with golden acceptance. Share 8980 GB of host cache at concurrency 960, 8640 GB at 512, and 11440 GB at 384."
     - "Use the plain format in SMG for throughput to avoid stripping Kimi markup from short responses. Keep both kimi_k3 parsers for accuracy evaluations."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5755
+
+- config-keys:
+    - glm5.3flash-fp8-b200-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the SGLang image from v0.5.23-cu130 to v1.0.1-cu130, pinning the v0.5.23 Mamba cache settings."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5861
