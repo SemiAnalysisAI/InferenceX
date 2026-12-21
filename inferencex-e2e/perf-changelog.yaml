@@ -15060,3 +15060,10 @@
   description:
     - "Update SGLang from nightly-dev-cu13-20261128-96367507 to nightly-dev-cu13-20261215-2e64d25d; declare HiCache DRAM size."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5860
+
+- config-keys:
+    - dsv41flash-fp4-gb300-tilert-agentic-dspark-tp
+  scenario-type: [agentic-coding]
+  description:
+    - "Bump tilert 0.1.8 to 0.1.8.post1 (PyPI, 2026-12-21, pinned by sha256), which adds a Prometheus /metrics endpoint to the decode server, and rerun both points so they carry decode server metrics. Images and serving parameters are unchanged."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5855
