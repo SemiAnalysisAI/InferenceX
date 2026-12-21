@@ -4074,6 +4074,24 @@ minimaxm31flash-fp4-b300-vllm-agentic-dspark:
       - { gpus-per-worker: 2, tp: 2, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: vllm-simple }, conc-list: [40], srt-recipe: 'agentic.yaml:zip_override_tp2[2]' }
       - { gpus-per-worker: 2, tp: 2, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: vllm-simple }, conc-list: [48], srt-recipe: 'agentic.yaml:zip_override_tp2[3]' }
 
+minimaxm31flash-fp4-b300-vllm-agentic-dspark-cpu-kv-capacity:
+  image: vllm/vllm-openai:minimax-m31-flash@sha256:86f582dae25ea92802353727164ae4eb03b37b18baf9119b805ffaec2a7ef07c
+  model: MiniMaxAI/MiniMax-M3.1-Flash
+  model-prefix: minimaxm31flash
+  runner: cluster:b300-dsxe
+  precision: fp4
+  framework: vllm
+  multinode: false
+  srt-recipe-dir: minimaxm31flash/vllm/b300-fp4-mtp
+  scenarios:
+    agentic-coding:
+    - search-space:
+      - { gpus-per-worker: 4, tp: 4, spec-decoding: mtp, kv-offloading: none, conc-list: [32], srt-recipe: 'agentic.yaml:override_tp4_c32' }
+      - { gpus-per-worker: 4, tp: 4, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: vllm-simple }, conc-list: [32], srt-recipe: 'agentic.yaml:override_tp4_c32_cpu_128gb' }
+      - { gpus-per-worker: 4, tp: 4, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: vllm-simple }, conc-list: [32], srt-recipe: 'agentic.yaml:override_tp4_c32_cpu_256gb' }
+      - { gpus-per-worker: 4, tp: 4, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: vllm-simple }, conc-list: [32], srt-recipe: 'agentic.yaml:override_tp4_c32_cpu_512gb' }
+      - { gpus-per-worker: 4, tp: 4, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: vllm-simple }, conc-list: [32], srt-recipe: 'agentic.yaml:override_tp4_c32_cpu_1000gb' }
+
 minimaxm31flash-fp4-b300-dynamo-vllm-agentic-dspark-agg:
   image: vllm/vllm-openai:minimax-m31-flash-arm64-cu135-f7d7346@sha256:11558bfaa7cc7827977573d707adb3764a08aedeaa2f1c2bbe9cb5a20af84518
   model: MiniMaxAI/MiniMax-M3.1-Flash
