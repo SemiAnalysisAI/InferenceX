@@ -15096,4 +15096,4 @@
   scenario-type: [agentic-coding]
   description:
     - "Add Kimi-K3.1-Pro CSplash on B300 Dynamo vLLM with TP8 DCP8 workers, Mooncake and NIXL, seven draft tokens and a runtime patch for dbbc9e3."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5880
