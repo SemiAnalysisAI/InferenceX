@@ -17,3 +17,16 @@ fi
     "tokenspeed-smg==$ROUTER_VERSION"
 python3 -c 'import torch, sys; sys.exit(0 if torch.version.hip else "torch is not a ROCm build")'
 python3 -m pip check
+
+# srtctl execs the worker from the parent shell after this setup child exits. Ionic HCAs
+# charge Mooncake's prefill/decode KV registrations against that shell's soft
+# RLIMIT_MEMLOCK, and the remapped root has no CAP_IPC_LOCK to exceed it.
+python3 - "$PPID" <<'PY'
+import resource
+import sys
+
+pid = int(sys.argv[1])
+soft, hard = resource.prlimit(pid, resource.RLIMIT_MEMLOCK)
+if soft != hard:
+    resource.prlimit(pid, resource.RLIMIT_MEMLOCK, (hard, hard))
+PY

@@ -2,16 +2,15 @@
 
 from __future__ import annotations
 
-import json
 import os
 import re
-import sys
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, quote, urlsplit
 
 from infx import github
 
+from . import actions
 from .ingest_results_callback import UNMAPPED_KINDS, render_unmapped
 
 APP_REPOSITORY = os.environ.get("APP_REPO") or "SemiAnalysisAI/InferenceX-app"
@@ -188,7 +187,7 @@ def main() -> None:
     staging_site = os.environ.get("STAGING_APP_URL")
     if not staging_site:
         raise RuntimeError("STAGING_APP_URL must be set to the app's staging site origin")
-    event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+    event = actions.event()
     comment_id = report(
         os.environ["GITHUB_REPOSITORY"],
         event,
@@ -201,8 +200,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except RuntimeError as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        sys.exit(1)
+    actions.run_step(main)
