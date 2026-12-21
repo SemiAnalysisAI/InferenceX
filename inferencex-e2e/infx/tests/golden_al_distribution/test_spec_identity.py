@@ -128,6 +128,7 @@ def test_draft_selector_must_name_the_collection_draft() -> None:
     [
         ("RadixArk/Kimi-K3.1-Dflash2-Preview", "kimi-k3.1-pro__dflash__kimi-k3.1-dflash2-preview__default-block"),
         ("RadixArk/Kimi-K3.1-Dflash2-Preview-v2", "kimi-k3.1-pro__dflash__kimi-k3.1-dflash2-preview-v2__default-block"),
+        ("Celeris-AI/Kimi-K3.1-Pro-CSplash", "kimi-k3.1-pro__dflash__kimi-k3.1-pro-csplash__probabilistic-block"),
     ],
 )  # fmt: skip
 def test_kimi_k31_dflash_runs_select_the_curve_of_the_draft_they_serve(draft, curve) -> None:
