@@ -7649,13 +7649,14 @@ dsv41flash-fp4-gb300-dynamo-vllm-agentic-dspark-disagg-dep:
         prefill: { num-worker: 4, gpus-per-worker: 2, tp: 2, ep: 2, dp-attn: true }
         decode: { num-worker: 1, gpus-per-worker: 32, tp: 32, ep: 32, dp-attn: true }
 
-dsv41flash-fp4-gb300-vllm-agentic-dspark-tp8-agg:
+dsv41flash-fp4-gb300-dynamo-vllm-agentic-dspark-tp8-agg:
   image: vllm/vllm-openai:deepseekv41-flash-7781ae3d-arm64@sha256:fc1006d30da0364af891974c7f72fc767a3f775cf962caf39ff9f69eb56c08e0
   model: deepseek-ai/DeepSeek-V4.1-Flash
   model-prefix: dsv41flash
   runner: cluster:gb300-nv
   precision: fp4
-  framework: vllm
+  framework: dynamo-vllm
+  router: { name: dynamo-router, version: "1.6.0.dev20261010" }
   multinode: true
   disagg: false
   srt-recipe-dir: dsv41flash/vllm/gb300-fp4/agentx

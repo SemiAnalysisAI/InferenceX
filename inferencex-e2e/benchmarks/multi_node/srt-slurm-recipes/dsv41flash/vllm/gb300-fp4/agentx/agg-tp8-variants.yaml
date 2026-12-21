@@ -1,34 +1,67 @@
 schema: 2
 
 base:
-  name: dsv41flash-fp4-gb300-vllm-agentx-agg-tp8
+  name: dsv41flash-fp4-gb300-dynamo-vllm-agentx-agg-tp8
+  identity:
+    model: {}
+    container: {}
+    frameworks:
+      dynamo: 1.6.0.dev20261010
+  dynamo:
+    install: true
+    source:
+      wheel: 1.6.0.dev20261010
+    request_plane: tcp
+    event_plane: zmq
+    sidecar: true
+    sidecar_args:
+      - --grpc-startup-deadline-secs
+      - '3600'
+      - --dyn-tool-call-parser
+      - deepseek_v41
+      - --dyn-reasoning-parser
+      - deepseek_v41
+  environment:
+    PYTHONHASHSEED: '0'
   resources:
     gpu_type: gb300
     gpus_per_node: 4
+  services:
+    - name: etcd
+      type: etcd
+      placement:
+        node: infra
   output:
     spool_dir: /tmp/srtctl-logs
   frontend:
-    type: vllm
+    type: dynamo
     enable_multiple_frontends: false
+    env:
+      DYN_LOG: warn
+      DYN_TOKENIZER: fastokens
+      DYN_TOKENIZER_CACHE: '1'
+      DYN_TOKENIZER_CACHE_BYTES: '8000000000'
+      DYN_TCP_CHANNEL_BUFFER: '128'
+      DYN_TCP_REQUEST_TIMEOUT: '60'
   observability:
     enabled: false
     tachometer:
       enabled: false
   engine:
     type: vllm
+    connector: null
   health_check:
     interval_seconds: 10
     max_attempts: 720
   roles:
     agg:
       nodes: 2
+      kv_events: false
       args:
         served-model-name: deepseek-ai/DeepSeek-V4.1-Flash
         language-model-only: true
         tokenizer-mode: deepseek_v41
-        tool-call-parser: deepseek_v41
-        enable-auto-tool-choice: true
-        reasoning-parser: deepseek_v41
+        reasoning-parser: None
         kv-cache-dtype: auto
         speculative-config: '{"method":"dspark","num_speculative_tokens":5,"draft_sample_method":"probabilistic","rejection_sample_method":"block","enable_adaptive_verification":false}'
         max-model-len: 1048576
@@ -45,6 +78,8 @@ base:
         max-cudagraph-capture-size: 4092
         numa-bind: true
       env:
+        OTEL_EXPORT_ENABLED: '0'
+        DYN_LIFECYCLE_TRACE_ENABLED: '0'
         VLLM_USE_V2_MODEL_RUNNER: '1'
         VLLM_USE_RUST_FRONTEND: '1'
         PYTHONUNBUFFERED: '1'
@@ -53,19 +88,24 @@ base:
         NCCL_MNNVL_ENABLE: '1'
         NCCL_NVLS_ENABLE: '0'
         VLLM_RPC_TIMEOUT: '600000'
+  srun_options:
+    container-remap-root: ''
   benchmark:
     env:
-      AIPERF_REQUIRED_SERVER_METRIC_PREFIX: 'vllm:'
+      INFMAX_CONTAINER_WORKSPACE: /infmax-workspace
+      PORT: '8000'
+      AIPERF_USE_DYNAMO_CONV_AWARE_ROUTING: '0'
+      AIPERF_HTTP_X_DYNAMO_SESSION_ID_FROM_CORRELATION_ID: 'true'
 
 override_tp8_c8:
-  name: dsv41flash-fp4-gb300-vllm-agentx-agg-tp8-c8
+  name: dsv41flash-fp4-gb300-dynamo-vllm-agentx-agg-tp8-c8
   roles:
     agg:
       args:
         max-num-seqs: 1
 
 override_tp8_c24:
-  name: dsv41flash-fp4-gb300-vllm-agentx-agg-tp8-c24
+  name: dsv41flash-fp4-gb300-dynamo-vllm-agentx-agg-tp8-c24
   roles:
     agg:
       args:
