@@ -19,9 +19,9 @@ LOGS="$RUNNER_TEMP/cpuprobe-logs"            # runner-local, copied only into th
 STATE="$RUNNER_TEMP/cpuprobe-state"          # runner-local: stage path, job id, phase codes
 JOB_NAME="cpuprobe-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
 SESSION_DIR="/dev/shm/cpuprobe-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"   # the harness creates and removes it
-JOB_LIMIT_MIN=600      # timeout-minutes of the probe job
-ALLOC_LIMIT_MIN=375    # salloc --time
-IMPORT_LIMIT_MIN=150   # upper bound for one image import pass; the cache carries over to the next run
+JOB_LIMIT_MIN=900      # timeout-minutes of the probe job
+ALLOC_LIMIT_MIN=600    # salloc --time asked first; 375 if the partition refuses it
+IMPORT_LIMIT_MIN=240   # upper bound for one image import pass; the cache carries over to the next run
 KILL_GRACE_S=300       # SIGTERM to SIGKILL; the harness needs up to 180 s to stop a point
 # age v1.4.0 linux-arm64 (the gb200-nv runner hosts are ARM64); digest matches the GitHub
 # release asset digest.
@@ -160,7 +160,7 @@ import_cmd() {
   local stage_dir; stage_dir="$(stage)"
   ( cd "$stage_dir/bundle" && enroot_env && \
       "$@" ./scripts/ci_fullpass.sh --import-only --out "$stage_dir/out/login" --images ./images.json \
-        --image-dir "$(img_dir)" --import-jobs 8 \
+        --image-dir "$(img_dir)" --import-jobs 16 \
         --setup-venv --venv-dir "$stage_dir/pyenv" --venv-arch aarch64 --venv-glibc 2.34 )
 }
 
@@ -244,9 +244,19 @@ allocate() {
   local rc=0
   say "phase=allocate"
   # salloc reports the job id and node names on stderr: file only.
-  salloc --no-shell --partition=batch --account=benchmark --nodes=1 --gres=gpu:4 \
-    --exclusive --mem=0 --time=375 --job-name="$JOB_NAME" \
-    > "$LOGS/allocation.log" 2>&1 || rc=$?
+  local t
+  for t in "$ALLOC_LIMIT_MIN" 375; do
+    rc=0
+    salloc --no-shell --partition=batch --account=benchmark --nodes=1 --gres=gpu:4 \
+      --exclusive --mem=0 --time="$t" --job-name="$JOB_NAME" \
+      > "$LOGS/allocation.log" 2>&1 || rc=$?
+    # A time limit above the partition's maximum is refused at submit time.
+    if (( rc != 0 )) && (( t != 375 )) && grep -qiE "time limit|TimeLimit|PartitionTimeLimit" "$LOGS/allocation.log"; then
+      cp "$LOGS/allocation.log" "$LOGS/allocation-$t.log"; say "allocate time=$t refused, retrying with 375"; continue
+    fi
+    break
+  done
+  printf '%s' "$t" > "$STATE/alloc_min"
   if (( rc == 0 )); then
     python3 - "$LOGS/allocation.log" "$STATE/job" <<'PY' || rc=1
 import re, sys
@@ -309,7 +319,7 @@ run() {
     say "phase=import-on-node"
     ( enroot_env && node_step "$stage_dir/bundle" timeout --preserve-status -k "$KILL_GRACE_S" "${IMPORT_LIMIT_MIN}m" \
       ./scripts/ci_fullpass.sh --import-only --out "$stage_dir/out/login" --images ./images.json \
-        --image-dir "$(img_dir)" --import-jobs 8 \
+        --image-dir "$(img_dir)" --import-jobs 16 \
         --setup-venv --venv-dir "$stage_dir/pyenv" --venv-arch aarch64 --venv-glibc 2.34 ) \
       >> "$LOGS/import.log" 2>&1 || irc=$?
     find "$(img_dir)" -maxdepth 1 -name '.import-work-*' -exec rm -rf {} + 2>/dev/null || true
@@ -324,7 +334,7 @@ run() {
   local now budget_s job_left alloc_left
   now=$(date +%s)
   job_left=$(( JOB_LIMIT_MIN * 60 - (now - $(cat "$STATE/t0")) - 20 * 60 ))
-  alloc_left=$(( ALLOC_LIMIT_MIN * 60 - (now - $(cat "$STATE/t_grant")) - KILL_GRACE_S - 5 * 60 ))
+  alloc_left=$(( $(cat "$STATE/alloc_min") * 60 - (now - $(cat "$STATE/t_grant")) - KILL_GRACE_S - 5 * 60 ))
   budget_s=$(( job_left < alloc_left ? job_left : alloc_left ))
   say "harness budget min=$(( budget_s / 60 ))"
   (( budget_s >= 30 * 60 )) || { phase_rc run budget; say "phase=run skipped (budget)"; budget_s=0; }
@@ -367,7 +377,7 @@ run() {
         --seed 20261220 --sessions 112 --mem 8G --timeout 30 \
         --session-dir "$SESSION_DIR" --out "$stage_dir/out/compute" \
         --images "$stage_dir/bundle/images.json" --image-dir "$(img_dir)" \
-        --venv-dir "$stage_dir/pyenv" --import-jobs 8 \
+        --venv-dir "$stage_dir/pyenv" --import-jobs 16 \
       > "$LOGS/harness.log" 2>&1 &
     pid=$!
     while kill -0 "$pid" 2>/dev/null; do

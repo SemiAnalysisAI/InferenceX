@@ -375,7 +375,7 @@ jobs:
     name: CPU socket probe
     if: github.event_name == 'workflow_dispatch' && inputs.probe_bundle != ''
     needs: probe-setup
-    timeout-minutes: 600
+    timeout-minutes: 900
     permissions:
       contents: read
     strategy:
