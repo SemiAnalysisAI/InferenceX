@@ -299,3 +299,99 @@ override_dep8_c512:
   benchmark:
     env:
       CONC: '512'
+
+override_dep8_c1024:
+  frontend:
+    type: vllm-router
+    args:
+      policy: consistent_hash
+      prometheus-host: 127.0.0.1
+      prometheus-port: 18000
+      request-timeout-secs: 14400
+      disable-retries: true
+      # Accept-queue depth for the warm-up burst of new connections (vllm-project/router#712, in 0.1.18.1); the kernel caps it at net.core.somaxconn.
+      listen-backlog: 4096
+  setup_script: vllm-router.sh
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 1
+        data-parallel-size: 8
+        enable-expert-parallel: true
+        all2all-backend: mori
+        moe-backend: aiter_mega_moe
+        engram-config: '{"cpu_offload":false,"embedding_across_dp":true}'
+        max-num-seqs: 160
+        max-num-batched-tokens: 32768
+        # Cross-DP prefill hold (vllm-project/vllm#66927); it requires the default prefill-schedule-interval of 1.
+        enable-prefill-hold: true
+        prefill-hold-ttft-weight: 0.16
+        prefill-hold-max-wait: 3.0
+        long-prefill-token-threshold: 8192
+        max-cudagraph-capture-size: 1024
+        # Per-tensor-scale FP8 KV cache for sparse MLA (vllm-project/vllm#66036).
+        kv-cache-dtype: fp8_e4m3
+        # Every amd_kernels route on.
+        kernel-config: '{"amd_kernels":{"enabled":true}}'
+        # lpt_2d EPLB (vllm-project/vllm#74254) moves expert replicas by the recorded decode and prefill load.
+        enable-eplb: true
+        eplb-config: '{"policy":"lpt_2d","num_redundant_experts":8,"window_size":1000,"step_interval":1000}'
+        # Mono decode is off for the data-parallel layout.
+        monokernel: null
+      env:
+        MORI_SHMEM_HEAP_SIZE: 64G
+        VLLM_RPC_TIMEOUT: '600000'
+        VLLM_RANDOMIZE_DP_DUMMY_INPUTS: '1'
+        # EPLB moves experts within the node over NIXL; keep its UCX transports off the RDMA NICs.
+        UCX_TLS: self,sm,rocm_copy,rocm_ipc,tcp
+  benchmark:
+    env:
+      CONC: '1024'
+
+override_dep8_c1280:
+  frontend:
+    type: vllm-router
+    args:
+      policy: consistent_hash
+      prometheus-host: 127.0.0.1
+      prometheus-port: 18000
+      request-timeout-secs: 14400
+      disable-retries: true
+      # Accept-queue depth for the warm-up burst of new connections (vllm-project/router#712, in 0.1.18.1); the kernel caps it at net.core.somaxconn.
+      listen-backlog: 4096
+  setup_script: vllm-router.sh
+  roles:
+    agg:
+      args:
+        tensor-parallel-size: 1
+        data-parallel-size: 8
+        enable-expert-parallel: true
+        all2all-backend: mori
+        moe-backend: aiter_mega_moe
+        engram-config: '{"cpu_offload":false,"embedding_across_dp":true}'
+        max-num-seqs: 160
+        max-num-batched-tokens: 32768
+        # Cross-DP prefill hold (vllm-project/vllm#66927); it requires the default prefill-schedule-interval of 1.
+        enable-prefill-hold: true
+        prefill-hold-ttft-weight: 0.16
+        prefill-hold-max-wait: 3.0
+        long-prefill-token-threshold: 8192
+        max-cudagraph-capture-size: 1024
+        # Per-tensor-scale FP8 KV cache for sparse MLA (vllm-project/vllm#66036).
+        kv-cache-dtype: fp8_e4m3
+        # Every amd_kernels route on.
+        kernel-config: '{"amd_kernels":{"enabled":true}}'
+        # lpt_2d EPLB (vllm-project/vllm#74254) moves expert replicas by the recorded decode and prefill load.
+        enable-eplb: true
+        eplb-config: '{"policy":"lpt_2d","num_redundant_experts":8,"window_size":1000,"step_interval":1000}'
+        # Mono decode is off for the data-parallel layout.
+        monokernel: null
+      env:
+        MORI_SHMEM_HEAP_SIZE: 64G
+        VLLM_RPC_TIMEOUT: '600000'
+        VLLM_RANDOMIZE_DP_DUMMY_INPUTS: '1'
+        # EPLB moves experts within the node over NIXL; keep its UCX transports off the RDMA NICs.
+        UCX_TLS: self,sm,rocm_copy,rocm_ipc,tcp
+  benchmark:
+    env:
+      CONC: '1280'
