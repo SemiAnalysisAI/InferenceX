@@ -82,7 +82,7 @@ uses the `plain` reasoning and tool-call parsers. The worker uses
 | 1 | Single node | 1 | — | 7 | 16,384 |
 | 4 | Single node | 1 | — | 7 | 8,192 |
 | 48 | Single node | 32 | — | 5 | 16,384 |
-| 44 | 1 prefill and 2 decode nodes | 10 | 6 | 5 | 16,384 |
+| 40 | 1 prefill and 2 decode nodes | 8 | 6 | 5 | 16,384 |
 | 48 | 1 prefill and 2 decode nodes | 10 | 6 | 5 | 16,384 |
 | 64 | 1 prefill and 2 decode nodes | 15 | 5 | 5 | 16,384 |
 | 256 | 2 prefill and 2 decode nodes | 84 | 20 | 2 | 16,384 |
@@ -94,6 +94,7 @@ At concurrency 48, the single node uses DCP8, a 128 GB Host L2 per GPU and
 wait-rounds aging. The disaggregated recipe uses a 176 GB Host L2 per
 prefill GPU and transfers KV to two DCP8 workers through Mooncake. The
 single-node and disaggregated C48 points use 8 and 24 GPUs respectively.
+Disable KDA prefill graph preparation on disaggregated prefill workers.
 At C256, SMG uses in-process Grand Central with cache-aware routing
 across two prefill and two decode workers. Throughput includes all 32 GPUs.
 

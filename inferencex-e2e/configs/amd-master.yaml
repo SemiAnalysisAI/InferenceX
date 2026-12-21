@@ -1651,7 +1651,14 @@ kimik3.1-fp4-mi355x-tokenspeed-agentic-dflash-disagg:
     # Each prefill GPU's Host L2 pins 176 GB, 1408 GB per prefill node.
     - search-space:
       - spec-decoding: draft_model
-        conc-list: [44, 48]
+        conc-list: [40]
+        kv-offloading: dram
+        kv-offload-backend: { name: kvstore }
+        srt-recipe: dflash-disagg-variants.yaml:override_1p2d_c40
+        prefill: { num-worker: 1, gpus-per-worker: 8, tp: 8, ep: 1, dp-attn: false, dcp-size: 1 }
+        decode: { num-worker: 2, gpus-per-worker: 8, tp: 8, ep: 1, dp-attn: false, dcp-size: 8 }
+      - spec-decoding: draft_model
+        conc-list: [48]
         kv-offloading: dram
         kv-offload-backend: { name: kvstore }
         srt-recipe: dflash-disagg-variants.yaml:override_1p2d_c48
