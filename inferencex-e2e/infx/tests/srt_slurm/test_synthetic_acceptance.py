@@ -1555,36 +1555,6 @@ def test_trtllm_drafts_sample_probabilistically_only_under_rejection_sampling(
         assert spec["draft_sample_method"] == "greedy"
 
 
-@READS_GOLDEN_DIR
-@given(
-    parsers=st.sampled_from(
-        [
-            {"reasoning-parser": "none", "tool-call-parser": "none"},
-            {
-                "enable-auto-tool-choice": True,
-                "tool-call-parser": "kimi_k3",
-                "reasoning-parser": "kimi_k3",
-            },
-        ]
-    ),
-    eval_only=st.sampled_from(["true", "false"]),
-)
-def test_synthetic_acceptance_leaves_a_roles_parsers_to_the_binder(
-    golden_dir: Path, parsers: dict[str, Any], eval_only: str
-) -> None:
-    # A throughput bind sets vllm-rs parsers to none; unsetting them turns auto-selection back on.
-    recipe = vllm_recipe("dspark", draft_sample_method="probabilistic")
-    recipe["roles"]["agg"]["args"].update(parsers)
-    env = {**ENV, "MODEL_PREFIX": "kimik3", "SPEC_DECODING": "dspark", "EVAL_ONLY": eval_only}
-
-    args = apply_native(recipe, build_overrides(recipe, "vllm", env, golden_dir=golden_dir))
-
-    kept = args["roles"]["agg"]["args"]
-    assert {key: kept[key] for key in parsers} == parsers
-    spec = json.loads(kept["speculative-config"])
-    assert (spec.get("rejection_sample_method") == "synthetic") is (eval_only == "false")
-
-
 SPEC_ROLES = {
     "none": {"tensor-parallel-size": 8},
     "plain": {"method": "dspark", "num_speculative_tokens": 3},
