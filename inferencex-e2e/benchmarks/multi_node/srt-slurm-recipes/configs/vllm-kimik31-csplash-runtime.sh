@@ -26,4 +26,9 @@ if [[ "$installed" -eq 0 ]]; then
     echo "runtime.sha256 lists no files" >&2
     exit 1
 fi
+if [[ -n "$CSPLASH_VLLM_PATCH" ]]; then
+    # The runtime files are whole modules of the vLLM build the draft was made on; the patch carries them to this image's build.
+    patch -p1 -d "$site_dir" < "/configs/$CSPLASH_VLLM_PATCH"
+    echo "CSplash runtime: applied $CSPLASH_VLLM_PATCH"
+fi
 echo "CSplash runtime: $installed files from $CSPLASH_DRAFT_REPO@$CSPLASH_DRAFT_REVISION installed into $site_dir"
