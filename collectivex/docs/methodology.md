@@ -211,6 +211,9 @@ Built from source with `USE_DMABUF=1 PER_EXPERT_BATCHING=1` (`implementation.lib
   `network.uccl_inflight_bytes` replaces it and labels the row `-inflight<bytes>`.
 - **Scale-out `low-latency`** runs eager: replay through the CPU proxy is unvalidated (its adaptive
   sleeper is off, so that is not the obstacle).
+- **h200-dgxc** sets `network.uccl_relaxed_ordering` to build UCCL with the non-EFA GPU buffer
+  registration patched to add `IBV_ACCESS_RELAXED_ORDERING`. Strict ordering made low-latency EP16 about 5x slower
+  there (BF16, 256 tokens per rank: 10,051 µs strict, 1,929 µs relaxed). The same mask also covers the host-pinned fallback registration. Patched builds report `UCCL_RELAXED_ORDERING=1` in `implementation.library_version`.
 - **h200-dgxc EP16** uses a 1040-token RDMA receive ring (`network.uccl_rdma_recv_tokens`), because
   vLLM's config deadlocks BF16 prefill
   ([uccl-project/uccl#1110](https://github.com/uccl-project/uccl/issues/1110)). Rows carry
@@ -218,6 +221,10 @@ Built from source with `USE_DMABUF=1 PER_EXPERT_BATCHING=1` (`implementation.lib
 - mi355x EP16 is not registered: it runs about 13x under UCCL's documented bandwidth.
 
 ### MoRI
+
+MI355X EP16 runs decode only in both modes. Prefill stalls there after registration of MoRI's 6 GiB
+heap reports `ENOMEM`. PyTorch's RCCL control plane uses sockets (`NCCL_IB_DISABLE=1`) to
+avoid an `ibv_reg_mr_iova2` failure. MoRI still carries measured traffic over RDMA.
 
 `normal` runs vLLM's `MoriAll2AllManager` under MANUAL launch mode: IntraNode on one node (block_num
 80, rdma_block_num 0, 16 warps), InterNodeV1 on two (64/32/8 on gfx950, 32/16/16 on gfx942), one QP
@@ -501,7 +508,8 @@ inherited NCCL, NVSHMEM, MoRI and UCCL selectors and overrides first. Ranks run 
 thread policy: `OMP_NUM_THREADS=1` and one torch intra-op thread. Ranks are not bound to CPUs.
 
 - **IB and RoCE pools** force `NCCL_NET=IB` on NVIDIA. AMD pools unset `NCCL_NET` so RCCL selects
-  its own network plugin. Both use exact-match device lists, apply `ib_gid_index` only to
+  its own network plugin. MI355X MoRI EP16 sets `mori_socket_control` to force RCCL sockets.
+  Both use exact-match device lists, apply `ib_gid_index` only to
   all-Ethernet ports, and pin `NCCL_IB_MERGE_NICS=0` (a fused device disables the GIN
   DeepEP's hybrid EP16 needs).
   `rdma_service_level`, `rdma_traffic_class` and, on rail-isolated fabrics, `NCCL_CROSS_NIC=0` come
