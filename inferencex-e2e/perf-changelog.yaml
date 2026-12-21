@@ -15096,4 +15096,4 @@
   scenario-type: [agentic-coding]
   description:
     - "Rerun with reasoning and tool-call parsers off (#5878). With a parser on, the server stopped sending text after the model's end-of-message token while it kept generating under ignore_eos, so E2E latency was timed to the last text chunk and came out too low. P90 E2E is up to 5% higher than published on 7 of 7 points. No serving parameter changes."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5903
