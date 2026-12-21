@@ -54,6 +54,11 @@ on:
         description: CPU socket probe only. age X25519 recipient (age1...) that encrypts the results
         type: string
         default: age1u3n95hajmfy76n2e5a49jsallaxvtn7v73rz73eetxgmwel4z53q9ft0d4
+      probe_cluster:
+        description: CPU socket probe only. GB200 cluster (one exclusive node)
+        type: choice
+        default: cluster:gb200-nv
+        options: [cluster:gb200-nv, cluster:gb200-nv-new]
       probe_socket:
         description: CPU socket probe only. Socket under test
         type: choice
@@ -346,6 +351,7 @@ jobs:
           PROBE_BUNDLE: ${{ inputs.probe_bundle }}
           PROBE_RECIPIENT: ${{ inputs.probe_recipient }}
           PROBE_POINTS: ${{ inputs.probe_points }}
+          PROBE_CLUSTER: ${{ inputs.probe_cluster }}
           PYTHONPATH: .:inferencex-e2e
         run: |
           set -euo pipefail
@@ -356,7 +362,9 @@ jobs:
             || { echo "probe_recipient must be an age1 X25519 recipient" >&2; exit 1; }
           [[ "$PROBE_POINTS" =~ ^[0-9]{1,4}(,[0-9]{1,4}){0,31}$ ]] \
             || { echo "probe_points must be comma-separated integers" >&2; exit 1; }
-          echo '[{"id":"cpu-probe","runner":"cluster:gb200-nv","framework":"cpu-probe","node-count":1}]' |
+          [[ "$PROBE_CLUSTER" == cluster:gb200-nv || "$PROBE_CLUSTER" == cluster:gb200-nv-new ]] \
+            || { echo "probe_cluster must be cluster:gb200-nv or cluster:gb200-nv-new" >&2; exit 1; }
+          jq -nc --arg r "$PROBE_CLUSTER" '[{id: "cpu-probe", runner: $r, framework: "cpu-probe", "node-count": 1}]' |
             uv run --no-project --exclude-newer PT12H --python 3.12 --with pyyaml \
               python -m infx.workflows.scheduler_facts \
               --queue-namespace "${GITHUB_RUN_ID}:${GITHUB_RUN_ATTEMPT}" \
@@ -378,6 +386,8 @@ jobs:
     timeout-minutes: 900
     permissions:
       contents: read
+    env:
+      CPUPROBE_CLUSTER: ${{ inputs.probe_cluster }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.probe-setup.outputs.matrix) }}

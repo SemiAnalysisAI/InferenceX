@@ -45,16 +45,29 @@ rc_word() {
 }
 
 shared_root() {
-  # The compute-visible shared root, read from the platform config, never printed.
-  python3 - <<'PY'
-import json, os, sys
-cfg = json.load(open("collectivex/configs/platform_config.json"))["platforms"]["gb200"]
-for root in cfg["operator"]["storage_roots"]:
-    if os.path.isdir(root) and os.access(root, os.W_OK | os.X_OK):
-        print(root)
-        sys.exit(0)
+  # The compute-visible shared squash dir of this cluster, read from runners.yaml, never printed.
+  python3 - "${CPUPROBE_CLUSTER:?}" <<'PY'
+import os, re, sys
+name = sys.argv[1].removeprefix("cluster:")
+if name not in ("gb200-nv", "gb200-nv-new"):
+    sys.exit("unsupported cluster")
+text = open("inferencex-e2e/configs/runners.yaml").read()
+block = re.search(rf"^  {re.escape(name)}:\n(.*?)(?=^  \S)", text, re.S | re.M)
+squash = block and re.search(r"^      squash:\n        dir: (\S+)\n        visibility: shared", block.group(1), re.M)
+if not squash:
+    sys.exit("no shared squash dir")
+root = squash.group(1)
+if os.path.isdir(root) and os.access(root, os.W_OK | os.X_OK):
+    print(root)
+    sys.exit(0)
 sys.exit("no writable shared root")
 PY
+}
+
+partition() {
+  case "${CPUPROBE_CLUSTER:?}" in
+    cluster:gb200-nv) echo batch ;; cluster:gb200-nv-new) echo batch_1 ;; *) return 1 ;;
+  esac
 }
 
 private_dir() {
@@ -247,7 +260,7 @@ allocate() {
   local t
   for t in "$ALLOC_LIMIT_MIN" 375; do
     rc=0
-    salloc --no-shell --partition=batch --account=benchmark --nodes=1 --gres=gpu:4 \
+    salloc --no-shell --partition="$(partition)" --account=benchmark --nodes=1 --gres=gpu:4 \
       --exclusive --mem=0 --time="$t" --job-name="$JOB_NAME" \
       > "$LOGS/allocation.log" 2>&1 || rc=$?
     # A time limit above the partition's maximum is refused at submit time.
