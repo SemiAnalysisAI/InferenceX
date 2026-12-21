@@ -759,6 +759,40 @@ class LauncherTests(unittest.TestCase):
         """, check=True)
         self.assertEqual(result.stdout.strip(), "build:::")
 
+    def test_rank_clears_inherited_flags_before_backend_exports(self):
+        with tempfile.TemporaryDirectory() as directory:
+            env = Path(directory, "node-0.sh")
+            env.write_text("export CFLAGS=backend")
+            result = run_common(r"""
+                export SLURM_NODEID=0 NVCC_PREPEND_FLAGS=x NVCC_APPEND_FLAGS=x
+                export CFLAGS=x CXXFLAGS=x CPPFLAGS=x LDFLAGS=x CUDAFLAGS=x
+                script="$(collx_source_backend_env)"
+                eval "${script/\/ix\/collectivex\/.collx_backend\/env/$1}"
+                echo "$CFLAGS:$CXXFLAGS:$CPPFLAGS:$LDFLAGS:$CUDAFLAGS:$NVCC_PREPEND_FLAGS:$NVCC_APPEND_FLAGS"
+            """, directory, check=True)
+            self.assertEqual(result.stdout.strip(), "backend::::::")
+
+    def test_failed_swap_survives_stage_cleanup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            stage = root / "job_run"
+            out = stage / "collectivex/results/test/swap.json.pending"
+            out.parent.mkdir(parents=True)
+            out.write_text('{"partial": true}')
+            run_common("""
+                RUNNER=test COLLX_BENCH=swap-blocks COLLECTIVEX_EXECUTION_ID=run
+                collx_private_log_path() { echo /dev/null; }
+                (exit 7) &
+                collx_finish_case "$!" "${1%.pending}"
+                [ "$?" = 7 ] || exit 99
+                collx_collect_results "$2" "$3" || :
+                collx_cleanup_stage "$2" "$3"
+            """, str(out), str(stage), directory, check=True)
+            self.assertFalse(stage.exists())
+            results = root / "collectivex/results"
+            self.assertFalse((results / "test/swap.json").exists())
+            self.assertEqual((results / ".attempts/run" / out.name).read_text(), '{"partial": true}')
+
     def test_swap_promotion_requires_success(self):
         for rc in (0, 1):
             with tempfile.TemporaryDirectory() as root:

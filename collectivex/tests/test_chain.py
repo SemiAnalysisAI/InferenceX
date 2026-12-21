@@ -1932,6 +1932,17 @@ class Headline(unittest.TestCase):
 
 
 class RunnerFilterIsContentBased(unittest.TestCase):
+    def test_summary_excludes_archived_attempts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            current = document(with_period=True)
+            current["record_type"] = summarize.CASE_RECORD_TYPE
+            archive = Path(directory, ".attempts", "old")
+            archive.mkdir(parents=True)
+            (archive / "case.json").write_text(json.dumps(dict(current, archived=True)))
+            (Path(directory) / "case.json").write_text(json.dumps(current))
+            for runner in (None, current["identity"]["case_factors"]["sku"]):
+                self.assertEqual(summarize.load_results(directory, runner), [current])
+
     def test_runner_filters_on_the_declared_sku_not_the_filename(self):
         # Results are named by case_id, which joins its factors with "-", so a filename-prefix
         # filter would match nothing; and a filename claiming one SKU must not admit another's row.

@@ -663,6 +663,7 @@ BASH
 collx_source_backend_env() {
   cat <<'BASH'
 case "${SLURM_NODEID:-}" in ""|*[!0-9]*) exit 66;; esac
+unset NVCC_PREPEND_FLAGS NVCC_APPEND_FLAGS CFLAGS CXXFLAGS CPPFLAGS LDFLAGS CUDAFLAGS
 . "/ix/collectivex/.collx_backend/env/node-${SLURM_NODEID}.sh" || exit 66
 BASH
 }
@@ -1264,7 +1265,12 @@ collx_collect_results() {
     || { collx_log "ERROR: cannot create checkout result directory"; return 1; }
   shopt -s nullglob
   files=("$mount_src/collectivex/results/$RUNNER/"*.json)
+  local -a pending=("$mount_src/collectivex/results/$RUNNER/"*.json.pending)
   shopt -u nullglob
+  if [ "$COLLX_BENCH" = swap-blocks ] && [ "${#pending[@]}" -gt 0 ]; then
+    local archive="$repo_root/collectivex/results/.attempts/$COLLECTIVEX_EXECUTION_ID"
+    mkdir -p "$archive" && mv -- "${pending[@]}" "$archive/" || return 1
+  fi
   [ "${#files[@]}" -gt 0 ] || { collx_log "ERROR: staged run produced no result JSON"; return 1; }
   cp -- "${files[@]}" "$dst/" >> "$log" 2>&1 \
     || { collx_log "ERROR: staged result collection failed"; return 1; }
