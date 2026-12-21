@@ -1,6 +1,7 @@
 """Tests for eval result aggregation."""
 
 import json
+import math
 import os
 import subprocess
 import sys
@@ -8,17 +9,17 @@ from copy import deepcopy
 from pathlib import Path
 
 import pytest
+from hypothesis import given, strategies as st
 
-from infx.results.collect_eval_results import (
+from infx.results.collect_eval_results import collect_eval_rows, detect_lm_eval_jsons, gpqa_rows
+from infx.results.evals import (
     EVAL_RESULT_FORMAT,
     build_row,
-    collect_eval_rows,
-    detect_lm_eval_jsons,
-    gpqa_rows,
+    build_rows,
+    extract_metrics,
     result_concurrency,
-)
-from infx.results.evals import (
-    build_rows, extract_metrics, select_latest_result, select_latest_results,
+    select_latest_result,
+    select_latest_results,
 )
 
 
@@ -301,7 +302,7 @@ def test_result_readers_recognize_format_markers(
     ("results.json", None),
 ])
 def test_result_readers_parse_concurrency_suffixes(name: str, expected: int | None) -> None:
-    assert result_concurrency(Path(name)) == expected
+    assert result_concurrency(name) == expected
 
 
 def test_build_row_preserves_sequence_lengths() -> None:
@@ -753,6 +754,31 @@ def test_collect_eval_rows_accepts_bfcl_compatibility_and_ignores_native_report(
     assert {row["task"]: row["score"] for row in rows} == tasks
     assert {row["score_name"] for row in rows} == {"accuracy"}
     assert {row["source"] for row in rows} == {str(compatibility_path)}
+
+
+STDERR_VALUES = (
+    st.none() | st.booleans() | st.integers(-5, 5) | st.floats() | st.text(max_size=4)
+    | st.lists(st.integers(), max_size=2)
+)
+
+
+@given(strict_se=STDERR_VALUES, flex_se=STDERR_VALUES)
+def test_published_standard_errors_are_finite_non_negative_numbers_or_null(
+    strict_se, flex_se
+) -> None:
+    data = {
+        "results": {"gsm8k": {
+            "exact_match,strict-match": 0.5, "exact_match_stderr,strict-match": strict_se,
+            "exact_match,flexible-extract": 0.4, "exact_match_stderr,flexible-extract": flex_se,
+        }},
+        "configs": {"gsm8k": {"filter_list": [
+            {"name": "strict-match"}, {"name": "flexible-extract"},
+        ]}},
+    }
+    [row] = build_rows(data, {}, source="results.json")
+    for published, raw in ((row["em_strict_se"], strict_se), (row["em_flexible_se"], flex_se)):
+        valid = type(raw) in {int, float} and math.isfinite(raw) and raw >= 0
+        assert published == (raw if valid else None)
 
 
 def _write_gpqa_set(root: Path, name: str, prefix: str, report: dict) -> None:

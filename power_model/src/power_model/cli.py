@@ -49,8 +49,8 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument(
         "--cpu-and-dram-measured-power-per-socket",
         type=_measured_watts,
-        help="Measured CPU and DRAM watts per socket; currently collected from ACPI Grace Power "
-        "Socket on GB200/GB300 NVL72",
+        help="Measured CPU and DRAM watts per socket: ACPI Grace Power Socket on GB200/GB300 "
+        "NVL72, or the ACPI Vera socket total on VR200 NVL72",
     )
     parser.add_argument(
         "--cpu-measured-power-per-socket",

@@ -204,6 +204,7 @@ SHARED_HF_CACHE_LANES: dict[str, tuple[Match, ...]] = {
         Match(agentic=True, model_glob="zai-org/GLM-5.3-Flash"),
         Match(agentic=True, model_glob="deepseek-ai/DeepSeek-V4.1-Flash"),
         Match(agentic=True, model_glob="amd/Muse-Spark-Open-*"),
+        Match(agentic=True, model_glob="Amazon-FMR/Ergo"),
         Match(model_glob="MiniMaxAI/MiniMax-H3"),
         Match(model_glob="Wan-AI/Wan2.2-T2V-A14B-Diffusers"),
     ),

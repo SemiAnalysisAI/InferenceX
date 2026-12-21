@@ -257,6 +257,26 @@ class SingleNodeHcaOverrideTests(unittest.TestCase):
                 self.assertEqual(stdout.strip().splitlines()[-1], expected)
 
 
+class NvshmemNicSelectionTests(unittest.TestCase):
+    def test_only_the_registry_flag_leaves_nic_choice_to_nvshmem(self) -> None:
+        for flag, expected in (("1", "0"), ("0", "1"), ("", "1")):
+            with self.subTest(flag=flag):
+                stdout = run_common(
+                    "export COLLX_RDMA_DEVICES='mlx5_0:1,mlx5_1:1' NVSHMEM_ENABLE_NIC_PE_MAPPING=stale"
+                    f" COLLX_NVSHMEM_NIC_AUTO='{flag}';"
+                    " collx_apply_network_profile 2 nvlink-rdma;"
+                    ' echo "$NVSHMEM_HCA_LIST $NVSHMEM_ENABLE_NIC_PE_MAPPING"',
+                    check=True,
+                ).stdout
+                self.assertEqual(stdout.strip().splitlines()[-1], f"mlx5_0:1,mlx5_1:1 {expected}")
+
+    def test_a_malformed_flag_fails_closed(self) -> None:
+        result = run_common(
+            "export COLLX_RDMA_DEVICES='mlx5_0:1' COLLX_NVSHMEM_NIC_AUTO=yes;"
+            " collx_apply_network_profile 2 nvlink-rdma")
+        self.assertNotEqual(result.returncode, 0)
+
+
 class HostVerbsProviderMountTests(unittest.TestCase):
     PROVIDER = "/usr/local/lib/x86_64-linux-gnu/libbnxt_re-rdmav34.so"
 
@@ -292,10 +312,10 @@ class SocketInterfaceProfileTests(unittest.TestCase):
         stdout = run_common(
             "export COLLX_RDMA_DEVICES=bnxt_re0 COLLX_SOCKET_IFNAME=mgmt0 MORI_SOCKET_IFNAME=stale;"
             " collx_apply_network_profile 2 xgmi-rdma;"
-            ' echo "$NCCL_SOCKET_IFNAME $GLOO_SOCKET_IFNAME $MORI_SOCKET_IFNAME $UCCL_SOCKET_IFNAME"',
+            ' echo "$NCCL_SOCKET_IFNAME $GLOO_SOCKET_IFNAME $MORI_SOCKET_IFNAME"',
             check=True,
         ).stdout
-        self.assertEqual(stdout.strip().splitlines()[-1], "mgmt0 mgmt0 mgmt0 mgmt0")
+        self.assertEqual(stdout.strip().splitlines()[-1], "mgmt0 mgmt0 mgmt0")
 
 
 class RelaxedOrderingProfileTests(unittest.TestCase):
@@ -314,27 +334,100 @@ class RelaxedOrderingProfileTests(unittest.TestCase):
 
 class InheritedUcclKnobTests(unittest.TestCase):
     KNOBS = ("UCCL_RDMA_ADAPTIVE_SLEEP", "UCCL_EP_TRANSPORT",
-             "UCCL_EP_DISPATCH_CONFIG", "UCCL_EP_COMBINE_CONFIG")
+             "UCCL_EP_DISPATCH_CONFIG", "UCCL_EP_COMBINE_CONFIG",
+             "UCCL_EP_DISABLE_CPU_AFFINITY", "UCCL_EP_CPU_TIMEOUT_SECS",
+             "UCCL_IB_MAX_INFLIGHT_LOW_LATENCY", "UCCL_EP_DEDICATED_NIC_PER_GPU",
+             "UCCL_IB_ROUTABLE_FLID_GID_INDEX", "UCCL_IB_ROCE_VERSION_NUM", "UCCL_UDP_SPORT_BASE",
+             "UCCL_IB_ADDR_FAMILY", "UCCL_IB_ADDR_RANGE", "UCCL_ATOMICS_USE_HOST_MEMORY",
+             "EP_WIN_RELAXED_ORDERING")
 
     def test_no_placement_hands_the_launching_shells_knobs_to_the_ranks(self) -> None:
         # Ranks get the launcher's exported environment (srun --export=ALL), and UCCL reads these
         # at run time: one left over in the launching shell would change the proxy's sleep policy
         # or transport, or the dispatch and combine configs, under an unchanged label.
-        for placement, devices in (
-                ("1 nvlink", ""), ("2 mnnvl", ""), ("2 nvlink-rdma", "mlx5_0:1")):
-            with self.subTest(placement=placement):
+        for placement, devices, fabric in (
+                ("1 nvlink", "", ""), ("2 mnnvl", "", ""), ("2 nvlink-rdma", "mlx5_0:1", ""),
+                ("2 nvlink-rdma", "rdmap86s0", "efa")):
+            with self.subTest(placement=placement, fabric=fabric):
                 exported = run_common(
                     f"collx_apply_network_profile {placement} && env", check=True,
                     env={"PATH": os.environ["PATH"], "COLLX_RDMA_DEVICES": devices,
-                         **dict.fromkeys(self.KNOBS, "stale")},
+                         "COLLX_RDMA_FABRIC": fabric, **dict.fromkeys(self.KNOBS, "stale")},
                 ).stdout.splitlines()
                 self.assertEqual(
                     [line for line in exported if line.partition("=")[0] in self.KNOBS], [])
 
+    def test_amd_ranks_keep_the_host_atomic_path_on_every_placement(self) -> None:
+        # The rank wrapper applies the profile after the backend's rank env, on one node too.
+        for vendor, placement, devices, expected in (
+                ("amd", "1 xgmi", "", "1"), ("amd", "2 xgmi-rdma", "bnxt_re0:1", "1"),
+                ("nvidia", "1 nvlink", "", "unset")):
+            with self.subTest(vendor=vendor, placement=placement):
+                stdout = run_common(
+                    f"collx_apply_network_profile {placement};"
+                    ' echo "${UCCL_EP_ENABLE_AGGRESSIVE_ATOMIC:-unset}"', check=True,
+                    env={"PATH": os.environ["PATH"], "COLLX_VENDOR": vendor,
+                         "COLLX_RDMA_DEVICES": devices, "UCCL_EP_ENABLE_AGGRESSIVE_ATOMIC": "0"},
+                ).stdout
+                self.assertEqual(stdout.strip().splitlines()[-1], expected)
+
+
+class UcclInflightBudgetTests(unittest.TestCase):
+    @staticmethod
+    def _budget(registry: str, inherited: str = "") -> subprocess.CompletedProcess:
+        return run_common(
+            "collx_apply_network_profile 2 xgmi-rdma;"
+            ' echo "$UCCL_IB_MAX_INFLIGHT_BYTES $UCCL_IB_MAX_INFLIGHT_NORMAL"',
+            env={"PATH": os.environ["PATH"], "COLLX_VENDOR": "amd", "COLLX_RDMA_DEVICES": "bnxt_re0:1",
+                 "COLLX_UCCL_INFLIGHT_BYTES": registry, "UCCL_IB_MAX_INFLIGHT_BYTES": inherited,
+                 "UCCL_IB_MAX_INFLIGHT_NORMAL": inherited},
+        )
+
+    def test_only_the_registry_moves_the_amd_byte_budget(self) -> None:
+        for registry, inherited, expected in (
+                ("", "", "2097152 1"), ("", "999", "2097152 1"), ("1572864", "999", "1572864 1")):
+            with self.subTest(registry=registry, inherited=inherited):
+                self.assertEqual(
+                    self._budget(registry, inherited).stdout.strip().splitlines()[-1], expected)
+
+    def test_the_registry_budget_reaches_nvidia_pools_too(self) -> None:
+        # The adapter labels a row from the registry value, so the profile must apply it.
+        for registry, expected in (("1572864", "1572864"), ("", "unset")):
+            with self.subTest(registry=registry):
+                stdout = run_common(
+                    "collx_apply_network_profile 2 nvlink-rdma;"
+                    ' echo "${UCCL_IB_MAX_INFLIGHT_BYTES:-unset}"', check=True,
+                    env={"PATH": os.environ["PATH"], "COLLX_RDMA_DEVICES": "mlx5_0:1",
+                         "COLLX_UCCL_INFLIGHT_BYTES": registry, "UCCL_IB_MAX_INFLIGHT_BYTES": "999"},
+                ).stdout
+                self.assertEqual(stdout.strip().splitlines()[-1], expected)
+
+    def test_a_malformed_budget_fails_closed(self) -> None:
+        self.assertNotEqual(self._budget("2MiB").returncode, 0)
+
+
+class MoriControlTests(unittest.TestCase):
+    def test_socket_control_requires_opt_in_and_multi_node_mori(self):
+        for flag, bench, nodes, expected in (
+            ("1", "mori", "2", "1 rdma0"),
+            ("1", "mori", "1", "unset"),
+            ("1", "uccl-ep", "2", "unset rdma0"),
+            ("", "mori", "2", "unset rdma0"),
+        ):
+            with self.subTest(flag=flag, bench=bench, nodes=nodes):
+                result = run_common(
+                    'collx_apply_network_profile "$1" xgmi-rdma; '
+                    'echo "${NCCL_IB_DISABLE:-unset} $MORI_RDMA_DEVICES"', nodes, check=True,
+                    env={"PATH": os.environ["PATH"], "COLLX_VENDOR": "amd",
+                         "COLLX_RDMA_DEVICES": "rdma0", "COLLX_BENCH": bench,
+                         "COLLX_MORI_SOCKET_CONTROL": flag, "NCCL_IB_DISABLE": "9"},
+                )
+                self.assertEqual(result.stdout.strip().splitlines()[-1], expected)
+
 
 class DeepepSourceSelectionTests(unittest.TestCase):
     def test_only_opted_in_pools_build_the_aws_fork(self) -> None:
-        for fork in ("1", ""):
+        for fork in ("1", "gda", ""):
             with self.subTest(fork=fork):
                 selected, efa = (line.split() for line in run_common(
                     f"export COLLX_RDMA_FABRIC=efa COLLX_DEEPEP_EFA_FORK='{fork}';"
@@ -344,7 +437,7 @@ class DeepepSourceSelectionTests(unittest.TestCase):
                     check=True,
                 ).stdout.splitlines()[-2:][::-1])
                 # Opted in, every pin is the fork's; otherwise none is.
-                self.assertEqual([a == b for a, b in zip(selected, efa)], [fork == "1"] * 3)
+                self.assertEqual([a == b for a, b in zip(selected, efa)], [bool(fork)] * 3)
 
 
 class DeepepSourceRecordTests(unittest.TestCase):
@@ -374,6 +467,23 @@ class EfaPluginProfileTests(unittest.TestCase):
                     check=True,
                 ).stdout
                 self.assertEqual(stdout.strip().splitlines()[-1], expected)
+
+    def test_only_deepep_v2_on_the_fork_requests_efa_gda(self) -> None:
+        # nccl.ep needs strong GIN signals, which EFA GDA lacks, so it stays on the proxy.
+        # NCCL's symmetric GIN kernels request strong signals at window registration.
+        for bench, fork, gin_type in (
+                ("deepep-v2", "gda", "5 0"), ("deepep-v2", "1", "2 unset"), ("deepep-v2", "", "2 unset"),
+                ("nccl-ep", "gda", "2 unset"), ("uccl-ep", "gda", "2 unset")):
+            with self.subTest(bench=bench, fork=fork):
+                stdout = run_common(
+                    "collx_apply_network_profile 2 nvlink-rdma;"
+                    ' echo "$NCCL_GIN_TYPE ${NCCL_SYM_GIN_KERNELS_ENABLE:-unset}"', check=True,
+                    env={"PATH": os.environ["PATH"], "COLLX_RDMA_FABRIC": "efa",
+                         "COLLX_RDMA_DEVICES": "rdmap86s0", "COLLX_BENCH": bench,
+                         "COLLX_DEEPEP_EFA_FORK": fork, "NCCL_GIN_TYPE": "3",
+                         "NCCL_SYM_GIN_KERNELS_ENABLE": "1"},
+                ).stdout
+                self.assertEqual(stdout.strip().splitlines()[-1], gin_type)
 
     @staticmethod
     def _loader_path(root: str, start: str) -> str:
@@ -409,6 +519,109 @@ class EfaPluginProfileTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             self.assertEqual(self._loader_path(root, "/usr/local/cuda/lib64"),
                              "/usr/local/cuda/lib64")
+
+
+class Fp8QuantizerProbeTests(unittest.TestCase):
+    """Backend preparation binds the FP8 dispatch quantizer through the adapter's own binders and
+    reports it; it never fails preparation, since BF16 and low-latency rows do not need it."""
+
+    SCRIPT = 'source "$RUNTIME/prepare_backend.sh" || exit 1; fp8_quantizer_probe; echo "rc=$?"'
+
+    def _probe(self, bench: str, pythonpath: str = "", venv: str = "") -> subprocess.CompletedProcess:
+        return run_common(self.SCRIPT, env={
+            "PATH": (f"{venv}/bin:" if venv else "") + os.environ["PATH"], "RUNTIME": str(RUNTIME),
+            "COLLX_BENCH": bench, "PYTHONPATH": pythonpath,
+        })
+
+    @staticmethod
+    def _venv(root: str, name: str, system_site_packages: bool) -> str:
+        """The rank interpreter: a venv that sees the image's packages, or one that does not."""
+        import venv
+
+        path = str(Path(root) / name)
+        venv.create(path, system_site_packages=system_site_packages, with_pip=False, symlinks=True)
+        return path
+
+    def test_mori_binds_aiters_operator_and_names_its_version(self) -> None:
+        with tempfile.TemporaryDirectory() as packages:
+            (Path(packages) / "aiter.py").write_text(
+                "__version__ = '9.9'\n"
+                "class QuantType:\n    per_1x128 = 'per_1x128'\n"
+                "def get_hip_quant(kind):\n    return lambda x, quant_dtype=None: x\n",
+                encoding="utf-8")
+            result = self._probe("mori", packages)
+        self.assertEqual(result.stdout.strip(), "rc=0", result.stderr)
+        self.assertIn("FP8 quantizer: AITER get_hip_quant(per_1x128), aiter 9.9", result.stderr)
+
+    def test_a_missing_engine_operator_warns_without_failing_preparation(self) -> None:
+        with tempfile.TemporaryDirectory() as packages:
+            # Shadow any installed engine so the binders fail on every host.
+            for name in ("aiter", "vllm", "torch"):
+                (Path(packages) / f"{name}.py").write_text("raise ImportError('absent')\n", encoding="utf-8")
+            # Whatever interpreter runs this suite, the ranks' one sees the image's packages.
+            shared = self._venv(packages, "shared", system_site_packages=True)
+            for bench in ("deepep-v2", "deepep-v26", "uccl-ep", "flashinfer-ep", "mori"):
+                with self.subTest(bench=bench):
+                    result = self._probe(bench, packages, shared)
+                    self.assertEqual(result.stdout.strip(), "rc=0", result.stderr)
+                    self.assertIn("WARNING: the FP8 dispatch quantizer cannot be bound", result.stderr)
+                    self.assertIn("absent", result.stderr)
+
+    def test_an_isolated_deepep_venv_reports_the_compiled_arithmetic_as_the_adapter_times_it(self) -> None:
+        # ep_deepep_v2 passes native=False there, so the probe must not ask for vLLM's operator;
+        # the other vLLM-quantizing adapters always bind it, isolated venv or not.
+        with tempfile.TemporaryDirectory() as packages:
+            (Path(packages) / "torch.py").write_text("raise ImportError('absent')\n", encoding="utf-8")
+            isolated = self._venv(packages, "isolated", system_site_packages=False)
+            for bench in ("deepep-v2", "deepep-v26"):
+                with self.subTest(bench=bench):
+                    result = self._probe(bench, packages, isolated)
+                    self.assertEqual(result.stdout.strip(), "rc=0", result.stderr)
+                    self.assertIn("FP8 quantizer: isolated venv", result.stderr)
+                    self.assertNotIn("WARNING", result.stderr)
+            self.assertIn("WARNING", self._probe("uccl-ep", packages, isolated).stderr)
+
+    def test_backends_without_a_caller_side_quantizer_are_not_probed(self) -> None:
+        for bench in ("nccl-ep", "swap-blocks"):
+            with self.subTest(bench=bench):
+                result = self._probe(bench)
+                self.assertEqual((result.stdout.strip(), result.stderr), ("rc=0", ""))
+
+
+class EfaPluginPreparationTests(unittest.TestCase):
+    """What backend preparation builds and says for a proxy-GIN and an EFA-GDA request."""
+
+    SCRIPT = """
+source "$RUNTIME/prepare_backend.sh" || exit 1
+with_cache_lock() { "$3" "$2" || "$4" "$2"; }
+ofi_nccl_install() {
+  mkdir -p "$1/lib" && printf '%s' "$FAKE_PLUGIN" > "$1/lib/libnccl-net-ofi.so" && : > "$1/.ready"
+}
+ofi_nccl_prepare || exit 1
+echo "$COLLX_OFI_NCCL_LIB_DIR"
+"""
+
+    def _prepare(self, cache: str, bench: str, plugin: str) -> subprocess.CompletedProcess:
+        return run_common(self.SCRIPT, env={
+            "PATH": os.environ["PATH"], "RUNTIME": str(RUNTIME), "COLLX_BACKEND_CACHE_ROOT": cache,
+            "COLLX_RDMA_FABRIC": "efa", "COLLX_NODES": "2", "COLLX_BENCH": bench,
+            "COLLX_DEEPEP_EFA_FORK": "gda", "FAKE_PLUGIN": plugin,
+        })
+
+    def test_a_gda_request_never_shares_the_proxy_build_or_claims_gda(self) -> None:
+        with tempfile.TemporaryDirectory() as cache:
+            proxy = self._prepare(cache, "nccl-ep", "ncclNetPlugin_v11")
+            gda = self._prepare(cache, "deepep-v2", "ncclNetPlugin_v11 ncclGinPlugin_v14")
+        self.assertEqual((proxy.returncode, gda.returncode), (0, 0), proxy.stderr + gda.stderr)
+        self.assertNotEqual(proxy.stdout.strip(), gda.stdout.strip())
+        self.assertIn("proxy GIN", proxy.stderr)
+        self.assertIn("not established here", gda.stderr)
+
+    def test_a_gda_request_fails_on_a_build_with_no_gin_backend(self) -> None:
+        with tempfile.TemporaryDirectory() as cache:
+            result = self._prepare(cache, "deepep-v2", "ncclNetPlugin_v11")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("NCCL_GIN_TYPE=5 cannot initialize", result.stderr)
 
 
 class PlacementTests(unittest.TestCase):
@@ -1155,19 +1368,19 @@ class CaseArgvContract(unittest.TestCase):
     CASE = {
         "backend": "deepep-v2", "mode": "normal", "precision": "bf16",
         "phase": "decode",
-        "routing": "uniform", "ep": 16, "nodes": 2, "gpus_per_node": 8,
+        "routing": "speedbench-coding", "ep": 16, "nodes": 2, "gpus_per_node": 8,
         "scale_up_domain": 8, "scope": "scale-out",
         "scale_up_transport": "nvlink", "scale_out_transport": "rdma",
         "transport": "nvlink-rdma", "topology_class": "h200-nvlink-rdma",
-        "hidden": 7168, "topk": 8, "experts": 256, "seed": 67,
+        "hidden": 3584, "topk": 16, "experts": 896, "seed": 67,
         "ladder": "1 2 4",
         # The producer shape: an object naming every knob (sweep_matrix emits this).
         "timing": {
             "iters_per_trial": 8, "trials_per_point": 256, "warmup_iters_per_trial": 32,
             "chain_iters_per_trial": 128, "chain_trials_per_point": 4, "chain_drop": 16,
         },
-        "case_id": "h200-dgxc-deepep-v2-deepseek-v3-normal-decode-ep16-uniform-bf16",
-        "suite": "ep-core", "workload": "deepseek-v3",
+        "case_id": "h200-dgxc-deepep-v2-kimi-k3-1-pro-normal-decode-ep16-speedbench-coding-bf16",
+        "suite": "ep-core", "workload": "kimi-k3.1-pro",
     }
 
     def _run_ep_parser(self) -> argparse.ArgumentParser:
@@ -1204,10 +1417,11 @@ class CaseArgvContract(unittest.TestCase):
         args = self._run_ep_parser().parse_args(argv)
         self.assertEqual(
             (args.backend, args.mode, args.phase, args.routing, args.scope),
-            ("deepep-v2", "normal", "decode", "uniform", "scale-out"),
+            ("deepep-v2", "normal", "decode", "speedbench-coding", "scale-out"),
         )
+        self.assertEqual(args.workload_name, "kimi-k3.1-pro")
         self.assertEqual(args.precision, "bf16")
-        self.assertEqual((args.hidden, args.topk, args.experts), (7168, 8, 256))
+        self.assertEqual((args.hidden, args.topk, args.experts), (3584, 16, 896))
         self.assertEqual((args.gpus_per_node, args.scale_up_domain), (8, 8))
         self.assertEqual(args.tokens_ladder, "1 2 4")
         self.assertEqual(args.scale_out_transport, "rdma")
@@ -1272,18 +1486,25 @@ class CaseArgvContract(unittest.TestCase):
         # identity and stop at the entrypoint gate with a python3 shim that records its argv.
         with tempfile.TemporaryDirectory() as directory:
             shim = Path(directory) / "python3"
-            shim.write_text('#!/bin/sh\necho "ARGV $*"\n')
+            # The shim also prints what a rank inherits: the thread policy, and a transport knob
+            # the launching shell left set, which the profile scrubs on one node too.
+            shim.write_text('#!/bin/sh\necho "ARGV $* omp=$OMP_NUM_THREADS mkl=$MKL_NUM_THREADS'
+                            ' sleep=${UCCL_RDMA_ADAPTIVE_SLEEP:-unset}"\n')
             shim.chmod(0o755)
             wrapper = run_common("collx_slurm_rank_wrapper").stdout.replace(
-                ". /ix/collectivex/runtime/common.sh || exit 68", ":")
+                ". /ix/collectivex/runtime/common.sh || exit 68",
+                f'. "{RUNTIME / "common.sh"}" || exit 68')
             env = {**os.environ, "PATH": f"{directory}:{os.environ['PATH']}",
                    "SLURM_PROCID": "0", "SLURM_NTASKS": "1", "SLURM_LOCALID": "0",
-                   "SLURM_NODEID": "0", "COLLX_NGPUS": "1", "COLLX_GPUS_PER_NODE": "1"}
+                   "SLURM_NODEID": "0", "COLLX_NGPUS": "1", "COLLX_GPUS_PER_NODE": "1",
+                   "COLLX_NODES": "1", "COLLX_TRANSPORT": "nvlink", "OMP_NUM_THREADS": "64",
+                   "UCCL_RDMA_ADAPTIVE_SLEEP": "1"}
+            rank_env = " omp=1 mkl=1 sleep=unset"
             for argv, rc, out in (
                 (["--entrypoint", "run_swap_blocks", "--layout", "random"], 0,
-                 "ARGV bench/run_swap_blocks.py --layout random"),
+                 "ARGV bench/run_swap_blocks.py --layout random" + rank_env),
                 (["--entrypoint", "run_ep", "--backend", "mori"], 0,
-                 "ARGV bench/run_ep.py --backend mori"),
+                 "ARGV bench/run_ep.py --backend mori" + rank_env),
                 (["--entrypoint", "../../bin/sh"], 67, ""),
                 (["--backend", "mori"], 67, ""),
             ):
@@ -1389,14 +1610,17 @@ class FusedQuantizeGate(unittest.TestCase):
         x = torch.randn(8, 256, dtype=torch.bfloat16)
 
         def eager(t):
-            return t.to(torch.float8_e4m3fn), t.float().abs().amax(dim=1)
+            return t.to(torch.float8_e4m3fn), t.float().view(t.shape[0], 2, 128).abs().amax(dim=2)
 
         def divergent(t):
             values, scales = eager(t)
             return values, scales + 1          # one differing scale is enough to red a cell
-        with self.assertRaises(RuntimeError):
-            ep_backend.EPBackend.assert_quantize_identity(
-                types.SimpleNamespace(mode="normal"), eager, divergent, x)
+        backend = types.SimpleNamespace(
+            mode="normal", name="stub", fp8_quantizer="stub",
+            _quantize_mismatch=ep_backend.EPBackend._quantize_mismatch)
+        with self.assertRaisesRegex(RuntimeError, "not bitwise identical"):
+            ep_backend.EPBackend.assert_quantize_identity(backend, eager, divergent, x)
+        ep_backend.EPBackend.assert_quantize_identity(backend, eager, lambda t: eager(t), x)
 
 
 class GpuHealthProbe(unittest.TestCase):

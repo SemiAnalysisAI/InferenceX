@@ -580,21 +580,26 @@ For multi-node `all-evals`, `EVAL_CONC` is a space-separated list. When it conta
 AgentX throughput forces each speculative deployment's acceptance to its golden AL, so it
 cannot show a weak draft head, and an eval cannot either: speculative decoding is lossless.
 Each agentic eval whose generation role drafts therefore also measures its real acceptance
-length (AL) on the same server, in the same Slurm job, before its eval. It is report-only:
-it never fails or blocks the eval or any submission. Only deployments that run agentic evals
-are gated.
+length (AL) on the same server, in the same Slurm job, before its eval. **The gate is
+blocking:** missing or algorithmically mismatched golden curves fail before the server
+starts, and any runtime verdict other than `pass` fails the job. Only deployments that run
+agentic evals are gated at runtime.
 
 - The `al-gate-prompts` job ([`al-gate-prompts.yml`](../../../.github/workflows/al-gate-prompts.yml))
   restores the 80 SPEED-Bench Qualitative `coding` prompts every golden curve was measured on
   from the Actions cache, keyed on `infx/bench/speedbench.py`, or prepares them on a miss
   (digest-checked). It uploads them as the `al_gate_dataset` artifact. The agentic eval jobs
-  of `run-sweep.yml` and `e2e-tests.yml` wait for it and download it; if it fails, they run
-  without the gate; a sweep's call is capped at 30 minutes. Pushes to `main` and a weekly schedule keep the cache entry warm, because
+  of `run-sweep.yml` and `e2e-tests.yml` wait for it and download it; a sweep's call is capped
+  at 30 minutes. Pushes to `main` and a weekly schedule keep the cache entry warm, because
   a cache saved by a PR run is visible only to that PR.
 - When the prompts are present, the srt driver sets `EVAL_AL_GATE=true`. The golden
   acceptance planner (`infx/srt_slurm/synthetic_acceptance.py`) reads the resolved recipe and
   `infx/srt_slurm/al_gate.py` picks the curve, by the generation role's method, draft and
-  verifier as synthetic acceptance does, and its draft length. The submission then runs
+  verifier as synthetic acceptance does, and its draft length. If no matching golden curve,
+  draft-length cell, or replayable collection exists — or if the role's algorithmic settings
+  (`draft_sample`, `verify`, `topology`, or `adaptive`) disagree with the selected curve —
+  submission fails immediately before starting the server and directs the contributor to
+  collect a golden AL curve with `speedbench-al.yml`. Otherwise the submission runs
   `benchmarks/srt_al_gate.sh` as srt-slurm's benchmark stage, the only stage that receives the
   workers' metrics endpoints, followed by the usual post-benchmark eval. srt-slurm runs a
   benchmark stage only without `EVAL_ONLY`, so the job is submitted with
@@ -604,14 +609,14 @@ are gated.
   recorded [collection settings](../golden_al_distribution/README.md#collection-settings),
   reads `AL = 1 + accepted draft tokens / verification steps` from the engine's own
   Prometheus counters, and writes `al_gate_<RESULT_FILENAME>.json` with `pass` (within 5% of
-  golden), `below`, `above`, `no-counters`, `no-drafting` or `error`. The shim always exits 0,
-  so the eval runs after any outcome. The eval shares the job's time limit, so the shim stops
-  the gate after `AL_GATE_TIMEOUT_S` (default 1800 s) and the gate records an `error`.
-- A gate that cannot run is `skipped` with its reason: no prompts, a curve without collection
-  settings, TileRT (no streaming `/v1/completions`, no metrics), or a multi-node Dynamo
-  vLLM data-parallel worker whose metrics srtctl exposes only on its leader. Dynamo TRT-LLM is
-  gated: srtctl publishes TensorRT-LLM metrics by default, and a recipe that turns them off
-  (`backend.publish_metrics: false`) reports `no-counters`.
+  golden), `below`, `above`, `no-counters`, `no-drafting` or `error`. Only `pass` exits 0;
+  any other verdict or timeout (`AL_GATE_TIMEOUT_S`, default 1800 s) exits non-zero, failing
+  the job before the downstream eval runs, and the collector also enforces the staged verdict.
+- Hardware/harness exemptions are still `skipped` with their reason: TileRT (no streaming
+  `/v1/completions`, no metrics), or a multi-node Dynamo vLLM data-parallel worker whose
+  metrics srtctl exposes only on its leader. Dynamo TRT-LLM is gated: srtctl publishes
+  TensorRT-LLM metrics by default, and a recipe that turns them off
+  (`backend.publish_metrics: false`) fails with `no-counters`.
 - The result travels in the eval artifact; the raw replay files (`al_gate/`) are in the eval
   server logs. `collect-evals` adds a "Speculative acceptance gate" table to its step summary.
 
@@ -713,6 +718,7 @@ attempt cannot replace a newer failed retry.
 | `EVAL_TASKS_DIR` | `infx/evals/gsm8k.yaml` | lm-eval task YAML (or task name), relative to `inferencex-e2e/` |
 | `EVAL_MAX_MODEL_LEN` | unset | Explicit lm-eval request budget. Unset means `MAX_MODEL_LEN` capped at the model's native maximum, or 16384 when neither is known |
 | `EVAL_CONC` | Workflow-selected; srt-slurm falls back to the highest benchmark concurrency | Multi-node eval concurrency, passed as `--concurrency`. A space-separated list enables sequential batched evals against one live engine |
+| `EVAL_GPQA_PRIVATE_CACHE` | unset | Set to `1` on GB200 so online GPQA calls download Hub blobs and processed datasets into temporary storage writable by the eval process. GSM8K in the same call shares that storage. Offline calls retain their preloaded caches. The model server keeps its existing checkpoint. |
 | `EVAL_GPQA_TIMEOUT_S` | `7200` | Deadline of the agentic lm-eval call that runs GSM8K and GPQA Diamond |
 | `EVAL_LIMIT` | empty | Limit eval to first N instances (smoke tests). Empty means the full set |
 

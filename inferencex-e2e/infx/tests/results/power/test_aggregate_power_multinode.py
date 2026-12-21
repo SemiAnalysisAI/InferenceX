@@ -15,9 +15,12 @@ from typing import get_args
 
 import pytest
 
+from infx.results.power import CPU_METRIC_KEYS, ROLE_METRIC_KEYS, WHOLE_METRIC_KEYS
 from infx.results.power import multinode as apm
+from infx.results.power.package import read_samples
+from infx.results.power.window_audit import window_contract_holds
 from infx.results.power.cpu_side import SOCKET_METERS
-from infx.srt_slurm.workload import CpuPowerSource
+from infx.clusters.slurm import CpuPowerSource
 
 PRODUCER_SHA = "a" * 40
 WINDOW_START = 1000.0
@@ -67,6 +70,7 @@ class Package:
         expected_cpu=False,
         declared_gpus=None,
         service_gpus=None,
+        hardware="cluster:gb300-nv",
     ):
         return apm.run(
             self.power_dir,
@@ -82,6 +86,7 @@ class Package:
             expected_cpu=expected_cpu,
             declared_gpus=declared_gpus,
             service_gpus=service_gpus,
+            hardware=hardware,
         )
 
     def agg(self):
@@ -247,7 +252,7 @@ def assert_invalid(pkg, expected_reason, **run_kwargs):
     agg = pkg.agg()
     assert agg["power_metric_schema_version"] == 2
     assert agg["power_valid"] == 0
-    for key in apm.WHOLE_METRIC_KEYS + apm.ROLE_METRIC_KEYS:
+    for key in WHOLE_METRIC_KEYS + ROLE_METRIC_KEYS:
         assert key not in agg
     sidecar = pkg.sidecar()
     assert sidecar["power_valid"] is False
@@ -489,7 +494,7 @@ class TestValidPackage:
         assert agg["power_valid"] == 1
         assert agg["avg_power_w"] == 350.0
         assert agg["total_gpu_energy_j"] == 84000.0
-        assert set(apm.ROLE_METRIC_KEYS).isdisjoint(agg)
+        assert set(ROLE_METRIC_KEYS).isdisjoint(agg)
         assert set(pkg.sidecar()["per_gpu_role"].values()) == {"agg"}
         # One worker across two hosts: one entry per host, both with its manifest index.
         assert agg["workers"] == [
@@ -887,7 +892,7 @@ def test_v2_samples_reject_mixed_versions_and_invalid_utilization(tmp_path, row)
         writer.writerow(["schema_version", "timestamp_unix", "scrape_seq", "hostname",
                          "gpu_index", "gpu_uuid", "power_w", "gpu_util_pct", "sm_active"])
         writer.writerow(row)
-    rows, reasons = apm.read_samples(path)
+    rows, reasons = read_samples(path)
     assert not rows
     assert reasons == ("samples_csv_malformed",)
 
@@ -899,7 +904,7 @@ def test_v3_samples_reject_invalid_temperature(tmp_path, temperature):
         "schema_version,timestamp_unix,scrape_seq,hostname,gpu_index,gpu_uuid,power_w,gpu_util_pct,sm_active,temperature_c\n"
         f"3,1000,0,node-a,0,GPU-a,400,,,{temperature}\n"
     )
-    rows, reasons = apm.read_samples(path)
+    rows, reasons = read_samples(path)
     assert rows == ()
     assert reasons == ("samples_csv_malformed",)
 
@@ -980,7 +985,7 @@ def add_cpu_package(pkg, rows, header=CPU_HEADER):
 
 
 def _gpu_fields(agg):
-    return {k: v for k, v in agg.items() if k != "cpu_power_valid" and k not in apm.CPU_METRIC_KEYS}
+    return {k: v for k, v in agg.items() if k != "cpu_power_valid" and k not in CPU_METRIC_KEYS}
 
 
 def _reference_agg(tmp_path):
@@ -1037,6 +1042,31 @@ class TestCpuSidePower:
             "reason_codes": [],
         }
 
+    @pytest.mark.parametrize(
+        "hardware, kind, valid",
+        [
+            # Real label shapes: RUNNER_TYPE (fixed-seq), agentic "hw", srt cluster id (video).
+            ("gb200", "grace_socket", 1),
+            ("cluster:gb300-nv", "grace_socket", 1),
+            ("gb200-nv-new", "grace_socket", 1),
+            ("cluster:vr200-nv", "vera_socket", 1),
+            ("h100", None, 0),
+            (None, None, 0),
+        ],
+    )
+    def test_acpi_socket_kind_follows_the_hardware(self, tmp_path, hardware, kind, valid):
+        from infx.results.power.audit import audit_summary
+
+        pkg = build_package(tmp_path)
+        add_cpu_package(pkg, _cpu_rows())
+        assert pkg.run(hardware=hardware) == 0
+        assert pkg.agg()["cpu_power_valid"] == valid
+        cpu = pkg.sidecar()["cpu"]
+        assert cpu["sensor_kind"] == kind
+        assert cpu["reason_codes"] == ([] if valid else ["cpu_socket_kind_unknown"])
+        summary = audit_summary(pkg.sidecar(), "power_validation.json")["power_audit"]["cpu"]
+        assert summary.get("sensor_kind") == kind
+
     def test_rapl_package_emits_cpu_keys_without_rails(self, tmp_path):
         from infx.results.power.audit import audit_summary
 
@@ -1049,7 +1079,7 @@ class TestCpuSidePower:
         assert agg["avg_cpu_socket_power_w"] == 250.0
         assert agg["avg_total_cpu_power_w"] == 1000.0
         assert agg["total_cpu_energy_j"] == 60000.0
-        assert {key for key in apm.CPU_METRIC_KEYS if key in agg} == {
+        assert {key for key in CPU_METRIC_KEYS if key in agg} == {
             "avg_cpu_socket_power_w", "avg_total_cpu_power_w", "total_cpu_energy_j",
         }  # fmt: skip
         assert _gpu_fields(agg) == _reference_agg(tmp_path)
@@ -1125,7 +1155,7 @@ class TestCpuSidePower:
         if cpu == "complete":
             assert_grace_keys(pkg.agg())
         else:
-            assert set(apm.CPU_METRIC_KEYS).isdisjoint(pkg.agg())
+            assert set(CPU_METRIC_KEYS).isdisjoint(pkg.agg())
             assert pkg.sidecar()["cpu"]["reason_codes"]
             if cpu == "dcgm_only":
                 # The DCGM CPU rail is not the Grace socket meter: no socket series.
@@ -1146,14 +1176,14 @@ class TestCpuSidePower:
     def test_only_gpu_coverage_failures_leave_the_cpu_window_bound(self, reason, window_trusted):
         window = {"benchmark_type": "sa-bench", "concurrency": 4}
         validations = [{**window, "reason_codes": [reason], "power_coverage_valid": False}]
-        assert apm._window_contract_holds(window, validations) is window_trusted
+        assert window_contract_holds(window, validations) is window_trusted
 
     def test_package_without_cpu_dir_emits_no_cpu_fields(self, tmp_path):
         pkg = build_package(tmp_path)
         assert pkg.run() == 0
         agg = pkg.agg()
         assert "cpu_power_valid" not in agg
-        assert set(apm.CPU_METRIC_KEYS).isdisjoint(agg)
+        assert set(CPU_METRIC_KEYS).isdisjoint(agg)
         assert "cpu" not in pkg.sidecar()
 
     def _drop(self, rows, host, socket, predicate):
@@ -1203,7 +1233,7 @@ class TestCpuSidePower:
         assert pkg.run(require_power=True) == 0
         agg = pkg.agg()
         assert agg["cpu_power_valid"] == 0
-        assert set(apm.CPU_METRIC_KEYS).isdisjoint(agg)
+        assert set(CPU_METRIC_KEYS).isdisjoint(agg)
         assert _gpu_fields(agg) == _reference_agg(tmp_path)
         cpu = pkg.sidecar()["cpu"]
         assert cpu["cpu_power_valid"] is False

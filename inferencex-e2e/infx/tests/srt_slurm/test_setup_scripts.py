@@ -11,6 +11,8 @@ import pytest
 from infx.srt_slurm.workload import INSTALLERS, VERSION_ENV
 from infx.tests.bench.stubs import executable
 
+pytestmark = pytest.mark.repo_data
+
 ROOT = Path(__file__).resolve().parents[3]
 CONFIGS = ROOT / "benchmarks/multi_node/srt-slurm-recipes/configs"
 PYTHON3 = f"""#!{sys.executable}
@@ -161,5 +163,6 @@ def test_tokenspeed_rocm_installer_keeps_the_image_torch_and_checks_it(tmp_path)
         "tokenspeed-smg==1.13.0.post20261027",
     ]]
     calls = [json.loads(line) for line in (tmp_path / "python3.jsonl").read_text().splitlines()]
-    assert calls[-2][0] == "-c" and "torch.version.hip" in calls[-2][1]
-    assert calls[-1] == ["-m", "pip", "check"]
+    assert calls[-3][0] == "-c" and "torch.version.hip" in calls[-3][1]
+    assert calls[-2] == ["-m", "pip", "check"]
+    assert calls[-1] == ["-", str(os.getpid())]

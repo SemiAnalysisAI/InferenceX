@@ -85,3 +85,35 @@ def test_signal_during_cleanups_is_held_off_and_dropped(tmp_path):
     child = subprocess.run([sys.executable, "-c", script], cwd=ROOT, timeout=20, check=False)
     assert child.returncode == 0
     assert marker.exists()
+
+
+def _scancel_failed():
+    raise OSError("scancel failed")
+
+
+@pytest.mark.parametrize(("cleanup", "returncode"), [(_scancel_failed, 1), (lambda: True, 0)])
+def test_a_raising_cleanup_alone_fails_a_green_run_but_a_true_return_does_not(cleanup, returncode):
+    with Lifecycle() as life:
+        life.callback(cleanup)
+    assert life.returncode == returncode
+
+
+def test_a_body_exiting_with_a_message_fails_the_launch():
+    with pytest.raises(SystemExit, match="bad input"), Lifecycle() as life:
+        raise SystemExit("bad input")
+    assert life.returncode == 1
+
+
+def test_the_callers_signal_handlers_receive_signals_again_after_the_launch():
+    launch_signals = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+    received = []
+    previous = {sig: signal.signal(sig, lambda signum, _: received.append(signum)) for sig in launch_signals}
+    try:
+        with Lifecycle():
+            pass
+        for sig in launch_signals:
+            signal.raise_signal(sig)
+    finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+    assert received == list(launch_signals)
