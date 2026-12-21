@@ -99,7 +99,7 @@ zip_override_tp4_dram:
 override_tp4_c32:
   roles:
     agg:
-      args:
+      args: &tp4_c32_args
         tensor-parallel-size: 4
         max-num-seqs: 64
         max-num-batched-tokens: 32768
@@ -110,6 +110,50 @@ override_tp4_c32:
   benchmark:
     env:
       CONC: '32'
+
+override_tp4_c32_cpu_128gb:
+  roles:
+    agg:
+      args:
+        <<: *tp4_c32_args
+        kv-transfer-config: '{"kv_connector":"SimpleCPUOffloadConnector","kv_role":"kv_both","kv_connector_extra_config":{"cpu_bytes_to_use":128000000000,"lazy_offload":true}}'
+  benchmark:
+    env:
+      CONC: '32'
+      KV_OFFLOAD_DRAM_SIZE: '128GB'
+
+override_tp4_c32_cpu_256gb:
+  roles:
+    agg:
+      args:
+        <<: *tp4_c32_args
+        kv-transfer-config: '{"kv_connector":"SimpleCPUOffloadConnector","kv_role":"kv_both","kv_connector_extra_config":{"cpu_bytes_to_use":256000000000,"lazy_offload":true}}'
+  benchmark:
+    env:
+      CONC: '32'
+      KV_OFFLOAD_DRAM_SIZE: '256GB'
+
+override_tp4_c32_cpu_512gb:
+  roles:
+    agg:
+      args:
+        <<: *tp4_c32_args
+        kv-transfer-config: '{"kv_connector":"SimpleCPUOffloadConnector","kv_role":"kv_both","kv_connector_extra_config":{"cpu_bytes_to_use":512000000000,"lazy_offload":true}}'
+  benchmark:
+    env:
+      CONC: '32'
+      KV_OFFLOAD_DRAM_SIZE: '512GB'
+
+override_tp4_c32_cpu_1000gb:
+  roles:
+    agg:
+      args:
+        <<: *tp4_c32_args
+        kv-transfer-config: '{"kv_connector":"SimpleCPUOffloadConnector","kv_role":"kv_both","kv_connector_extra_config":{"cpu_bytes_to_use":1000000000000,"lazy_offload":true}}'
+  benchmark:
+    env:
+      CONC: '32'
+      KV_OFFLOAD_DRAM_SIZE: '1000GB'
 
 zip_override_tp2:
   roles:

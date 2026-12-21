@@ -15053,3 +15053,11 @@
   description:
     - "Update the SGLang image from v0.5.23-cu130 to v1.0.1-cu130, pinning the v0.5.23 Mamba cache settings."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5861
+
+- config-keys:
+    - minimaxm31flash-fp4-b300-vllm-agentic-dspark-cpu-kv-capacity
+  scenario-type: [agentic-coding]
+  description:
+    - "Measure MiniMax-M3.1-Flash FP4 on B300 with vLLM TP4 at concurrency 32. Rerun the existing no-offload point alongside Simple CPU KV pools of 128, 256, 512 and 1000 GB across four GPUs."
+    - "Keep the serving image, DSpark settings, GPU memory utilization and request concurrency fixed to isolate the effect of the host cache budget."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
