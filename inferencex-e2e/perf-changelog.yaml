@@ -15053,3 +15053,12 @@
   description:
     - "Update the SGLang image from v0.5.23-cu130 to v1.0.1-cu130, pinning the v0.5.23 Mamba cache settings."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5861
+
+- config-keys:
+    - kimik3.1-fp4-gb300-dynamo-vllm-agentic-csplash-mooncake-dcp8-disagg
+    - kimik3.1-fp4-gb300-dynamo-vllm-agentic-csplash-mooncake-dep32-disagg
+    - kimik3.1-fp4-gb300-dynamo-vllm-agentic-csplash-mooncake-agg
+  scenario-type: [agentic-coding]
+  description:
+    - "Add a Kimi-K3.1-Pro GB300 Dynamo+vLLM AgentX curve with the Celeris-AI/Kimi-K3.1-Pro-CSplash DFlash2 draft at ae0a03e5: the six points of the GB300 DSpark curve (aggregated TP16/DCP16 c1, TP8/DCP8 1P5D c44 and c104, hybrid 2P1D c256 and 3P1D c448, DEP32 1P1D c960) with their recipes and parallelism at 7 draft tokens, on vllm/vllm-openai:kimi-k31-mc-f4c9618 with Dynamo ec06c09e72."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5840
