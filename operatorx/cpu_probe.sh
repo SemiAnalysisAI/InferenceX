@@ -134,15 +134,46 @@ fetch() {
   say "phase=fetched"
 }
 
+enroot_env() {
+  # Private enroot config and runtime, cache, data and temp dirs in the stage, for the login pass
+  # and the harness's `enroot version` check. A runner service user may have no /run/user dir.
+  local stage_dir d squash; stage_dir="$(stage)"; squash="$(cat "$STATE/squash")"
+  for d in config run cache data tmp; do
+    [[ -d "$stage_dir/enroot-$d" ]] || mkdir -m 700 "$stage_dir/enroot-$d"
+  done
+  export ENROOT_CONFIG_PATH="$stage_dir/enroot-config" ENROOT_RUNTIME_PATH="$stage_dir/enroot-run" \
+    ENROOT_CACHE_PATH="$stage_dir/enroot-cache" ENROOT_DATA_PATH="$stage_dir/enroot-data" \
+    ENROOT_TEMP_PATH="$stage_dir/enroot-tmp" ENROOT_SQUASH_OPTIONS="$squash"
+}
+
 import_cmd() {
   # The login pass: images into <stage>/img and the aarch64 Python stage into <stage>/pyenv.
   # "$@" is a wrapper (timeout ...). Runs from the bundle root on whichever host has enroot.
   local stage_dir; stage_dir="$(stage)"
-  ( cd "$stage_dir/bundle" && ENROOT_CONFIG_PATH="$stage_dir/enroot-config" \
-      ENROOT_SQUASH_OPTIONS="$(cat "$STATE/squash")" \
+  ( cd "$stage_dir/bundle" && enroot_env && \
       "$@" ./scripts/ci_fullpass.sh --import-only --out "$stage_dir/out/login" --images ./images.json \
         --image-dir "$stage_dir/img" --import-jobs 4 \
         --setup-venv --venv-dir "$stage_dir/pyenv" --venv-arch aarch64 --venv-glibc 2.34 )
+}
+
+encrypt_out() {
+  # Encrypts <stage>/out plus the runner-local logs and phase codes into the upload file.
+  # CI logs and phase codes can name nodes, so they travel only inside the encrypted bundle.
+  local stage_dir erc=0; stage_dir="$(stage)"
+  mkdir -p "$stage_dir/out/ci-logs" "$RUNNER_TEMP/cpuprobe-upload"
+  cp "$LOGS"/*.log "$stage_dir/out/ci-logs/" 2>/dev/null || true
+  cp "$STATE/phases.tsv" "$stage_dir/out/ci-logs/phases.tsv" 2>/dev/null || true
+  say "phase=encrypt"
+  tar -C "$stage_dir/out" -cf - . | gzip -9 \
+    | "$stage_dir/age/age" -r "${CPUPROBE_AGE_RECIPIENT:?}" -o "$RUNNER_TEMP/cpuprobe-upload/results.tar.gz.age" \
+    2> "$LOGS/encrypt.log" || erc=$?
+  say "phase=encrypt rc=$erc"
+  if (( erc == 0 )) && [[ -s "$RUNNER_TEMP/cpuprobe-upload/results.tar.gz.age" ]]; then
+    say "encrypted bytes=$(stat -c %s "$RUNNER_TEMP/cpuprobe-upload/results.tar.gz.age")"
+  else
+    rm -f "$RUNNER_TEMP/cpuprobe-upload/results.tar.gz.age"
+  fi
+  return "$erc"
 }
 
 import_images() {
@@ -172,10 +203,11 @@ import_images() {
     auto) if (( free_gib >= 400 )); then say "squash: nod"; else say "squash: lz4"; fi ;;
     *-noD*) say "squash: nod" ;; *zstd*) say "squash: zstd" ;; *) say "squash: lz4" ;;
   esac
-  mkdir -m 700 "$stage_dir/img" "$stage_dir/enroot-config"
-  if ! command -v enroot > /dev/null 2>&1; then
-    # Some runner hosts have no enroot. The import then runs on the allocated node at the start
-    # of the run step, from the same command, into the same stage.
+  mkdir -m 700 "$stage_dir/img"
+  # The harness's own first check, in the same env. Where enroot is missing or does not run on
+  # the runner host, the import runs on the allocated node at the start of the run step, from the
+  # same command, into the same stage. rc 10 or 11 from the login pass defers the same way.
+  if ! ( enroot_env && command -v enroot && enroot version ) > "$LOGS/enroot-check.log" 2>&1; then
     : > "$STATE/import-on-node"; phase_rc import deferred
     say "phase=import deferred-to-node"
     return 0
@@ -183,10 +215,15 @@ import_images() {
   say "phase=import"
   import_cmd timeout --preserve-status -k "$KILL_GRACE_S" "${IMPORT_LIMIT_MIN}m" \
     > "$LOGS/import.log" 2>&1 || rc=$?
+  if (( rc == 10 || rc == 11 )); then
+    phase_rc import "$rc"; : > "$STATE/import-on-node"
+    say "phase=import rc=$rc $(rc_word "$rc"), deferred-to-node"
+    return 0
+  fi
   find "$stage_dir/img" -maxdepth 1 -name '.import-work-*' -exec rm -rf {} + 2>/dev/null || true
   phase_rc import "$rc"
   say "phase=import rc=$rc $(rc_word "$rc")"
-  (( rc == 0 )) || exit "$rc"
+  (( rc == 0 )) || { encrypt_out; exit "$rc"; }
 }
 
 allocate() {
@@ -256,12 +293,11 @@ run() {
     # carries ENROOT_CONFIG_PATH and the squash options through srun.
     local irc=0
     say "phase=import-on-node"
-    ENROOT_CONFIG_PATH="$stage_dir/enroot-config" ENROOT_SQUASH_OPTIONS="$(cat "$STATE/squash")" \
-    node_step "$stage_dir/bundle" timeout --preserve-status -k "$KILL_GRACE_S" "${IMPORT_LIMIT_MIN}m" \
+    ( enroot_env && node_step "$stage_dir/bundle" timeout --preserve-status -k "$KILL_GRACE_S" "${IMPORT_LIMIT_MIN}m" \
       ./scripts/ci_fullpass.sh --import-only --out "$stage_dir/out/login" --images ./images.json \
         --image-dir "$stage_dir/img" --import-jobs 4 \
-        --setup-venv --venv-dir "$stage_dir/pyenv" --venv-arch aarch64 --venv-glibc 2.34 \
-      > "$LOGS/import.log" 2>&1 || irc=$?
+        --setup-venv --venv-dir "$stage_dir/pyenv" --venv-arch aarch64 --venv-glibc 2.34 ) \
+      >> "$LOGS/import.log" 2>&1 || irc=$?
     find "$stage_dir/img" -maxdepth 1 -name '.import-work-*' -exec rm -rf {} + 2>/dev/null || true
     phase_rc import-on-node "$irc"
     say "phase=import-on-node rc=$irc $(rc_word "$irc")"
@@ -306,7 +342,11 @@ run() {
     # --preserve-status keeps the harness's own rc (21 after SIGTERM). A cancelled job kills the
     # srun client, which ends the step. srun exports this environment, ENROOT_SQUASH_OPTIONS
     # included, for any image the compute pass still has to import.
-    ENROOT_SQUASH_OPTIONS="$(cat "$STATE/squash")" \
+    # The enroot paths only serve the harness's `enroot version` check; the driver and the image
+    # import set their own.
+    ENROOT_SQUASH_OPTIONS="$(cat "$STATE/squash")" ENROOT_RUNTIME_PATH="$stage_dir/enroot-run" \
+    ENROOT_CACHE_PATH="$stage_dir/enroot-cache" ENROOT_DATA_PATH="$stage_dir/enroot-data" \
+    ENROOT_TEMP_PATH="$stage_dir/enroot-tmp" \
     node_step "$stage_dir/bundle" timeout --preserve-status -k "$KILL_GRACE_S" "${budget_s}s" \
       bash "$stage_dir/bundle/scripts/ci_fullpass.sh" \
         --socket "$CPUPROBE_SOCKET" --harness-socket "$HARNESS_SOCKET" --points "${CPUPROBE_POINTS:?}" \
@@ -337,23 +377,8 @@ run() {
   # The node is no longer needed: release it before encrypting on the runner host.
   scancel --quiet "$(job_id)" >> "$LOGS/finalize.log" 2>&1 || true
 
-  # CI logs and phase codes can name nodes, so they travel only inside the encrypted bundle.
-  mkdir -p "$stage_dir/out/ci-logs"
-  cp "$LOGS"/*.log "$stage_dir/out/ci-logs/" 2>/dev/null || true
-  cp "$STATE/phases.tsv" "$stage_dir/out/ci-logs/phases.tsv"
-
-  say "phase=encrypt"
   local erc=0
-  mkdir -p "$RUNNER_TEMP/cpuprobe-upload"
-  tar -C "$stage_dir/out" -cf - . | gzip -9 \
-    | "$stage_dir/age/age" -r "${CPUPROBE_AGE_RECIPIENT:?}" -o "$RUNNER_TEMP/cpuprobe-upload/results.tar.gz.age" \
-    2> "$LOGS/encrypt.log" || erc=$?
-  say "phase=encrypt rc=$erc"
-  if (( erc == 0 )) && [[ -s "$RUNNER_TEMP/cpuprobe-upload/results.tar.gz.age" ]]; then
-    say "encrypted bytes=$(stat -c %s "$RUNNER_TEMP/cpuprobe-upload/results.tar.gz.age")"
-  else
-    rm -f "$RUNNER_TEMP/cpuprobe-upload/results.tar.gz.age"
-  fi
+  encrypt_out || erc=$?
   (( cut == 1 )) && rc=0
   (( rc == 0 && erc == 0 )) || exit $(( rc ? rc : erc ))
 }
