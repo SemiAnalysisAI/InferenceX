@@ -68,6 +68,11 @@ on:
         description: CPU socket probe only. Comma-separated concurrency points
         type: string
         default: 1,2,8,16,32,48,64
+      probe_rootfs:
+        description: CPU socket probe only. Where session rootfs unpack; disk picks a local non-network disk on the node (falls back to shm when none has 1 TiB free)
+        type: choice
+        default: shm
+        options: [shm, disk]
       probe_squash_opts:
         description: CPU socket probe only. ENROOT_SQUASH_OPTIONS for the image import; auto lets the harness pick -noD with 400 GiB free, else lz4 (200 GiB minimum)
         type: choice
@@ -418,6 +423,7 @@ jobs:
         env:
           CPUPROBE_SOCKET: ${{ inputs.probe_socket }}
           CPUPROBE_POINTS: ${{ inputs.probe_points }}
+          CPUPROBE_ROOTFS: ${{ inputs.probe_rootfs }}
           CPUPROBE_AGE_RECIPIENT: ${{ inputs.probe_recipient }}
         run: bash operatorx/cpu_probe.sh run
       - name: Release the allocation and remove the stage

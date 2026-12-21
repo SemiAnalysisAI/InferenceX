@@ -455,6 +455,45 @@ run() {
     done' _ "$stage_dir/out/compute/power/hwmon.tsv" > "$LOGS/sampler.log" 2>&1 &
   spid=$!
 
+  # Node memory every 15 s (per NUMA node, /dev/shm and the rootfs dir), encrypted with the results:
+  # on 64 KiB-page kernels an unpacked rootfs takes several times its 4 KiB-page size in tmpfs.
+  local rootfs_args=() rootfs_dir=""
+  if [[ "${CPUPROBE_ROOTFS:-shm}" == disk ]]; then
+    local pick
+    pick=$(node_step /tmp bash -c '
+      for d in /raid /local /scratch /localscratch /mnt/local /mnt/nvme /mnt/localdisk /tmp /var/tmp; do
+        [[ -d "$d" && -w "$d" ]] || continue
+        t=$(stat -f -c %T "$d" 2>/dev/null) || continue
+        case "$t" in tmpfs|ramfs|lustre|nfs*|gpfs|fuse*|overlayfs) continue;; esac
+        f=$(( $(stat -f -c "%a * %S" "$d") >> 30 ))
+        (( f >= 1024 )) && { printf "%s\t%s\t%s\n" "$d" "$t" "$f"; exit 0; }
+      done; exit 1' 2>> "$LOGS/allocation.log") || pick=""
+    if [[ -n "$pick" ]]; then
+      rootfs_dir="${pick%%$'\t'*}/cpuprobe-rootfs-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+      printf '%s' "$rootfs_dir" > "$STATE/rootfsdir"
+      rootfs_args=(--rootfs-dir "$rootfs_dir")
+      say "rootfs: local disk fs=$(cut -f2 <<< "$pick") free_gib=$(cut -f3 <<< "$pick")"
+    else
+      say "rootfs: no local disk with 1 TiB free, using shm"
+    fi
+  else
+    say "rootfs: shm"
+  fi
+  node_step /tmp bash -c '
+    out="$1" rd="$2"; { echo "# pagesize $(getconf PAGESIZE)"; printf "t\tkey\tkib\n"; } > "$out"
+    while :; do
+      now=$(date +%s)
+      { for n in /sys/devices/system/node/node[0-9]*; do
+        awk -v t="$now" -v n="${n##*node}" '\''$3 ~ /^(MemTotal|MemFree|FilePages|Shmem|AnonPages|Dirty|Writeback):$/ {sub(":","",$3); printf "%s\tnode%s.%s\t%s\n", t, n, $3, $4}'\'' "$n/meminfo"
+      done
+      for d in /dev/shm "$rd"; do
+        [[ -n "$d" && -d "$d" ]] || continue
+        printf "%s\t%s.used\t%s\n" "$now" "$([[ $d == /dev/shm ]] && echo shm || echo rootfs)" "$(df -k --output=used "$d" | tail -1 | tr -d " ")"
+      done; } >> "$out"
+      sleep 15
+    done' _ "$stage_dir/out/compute/power/mem.tsv" "$rootfs_dir" > "$LOGS/memsampler.log" 2>&1 &
+  local mpid=$!
+
   local t_run cut=0
   t_run=$(date +%s)
   if (( budget_s > 0 )); then
@@ -474,7 +513,7 @@ run() {
         --seed 20261220 --sessions 112 --mem 8G --timeout 30 \
         --session-dir "$SESSION_DIR" --out "$stage_dir/out/compute" \
         --images "$stage_dir/bundle/images.json" --image-dir "$(img_dir)" \
-        --venv-dir "$stage_dir/pyenv" --import-jobs 16 \
+        --venv-dir "$stage_dir/pyenv" --import-jobs 16 "${rootfs_args[@]}" \
       > "$LOGS/harness.log" 2>&1 &
     pid=$!
     while kill -0 "$pid" 2>/dev/null; do
@@ -492,9 +531,9 @@ run() {
     (( rc != 0 )) || rc=1
   fi
 
-  kill "$spid" 2>/dev/null || true; wait "$spid" 2>/dev/null || true
+  kill "$spid" "$mpid" 2>/dev/null || true; wait "$spid" 2>/dev/null || true; wait "$mpid" 2>/dev/null || true
   local src=0
-  node_step /tmp rm -rf "$SESSION_DIR" > "$LOGS/session-cleanup.log" 2>&1 || src=$?
+  node_step /tmp rm -rf "$SESSION_DIR" ${rootfs_dir:+"$rootfs_dir"} > "$LOGS/session-cleanup.log" 2>&1 || src=$?
   phase_rc session-cleanup "$src"
   # The node is no longer needed: release it before encrypting on the runner host.
   scancel --quiet "$(job_id)" >> "$LOGS/finalize.log" 2>&1 || true
@@ -514,8 +553,9 @@ finalize() {
     chmod -R u+rwX "$wr" 2>/dev/null || true; rm -rf --one-file-system "$wr" 2>/dev/null || true
   fi
   if [[ -n "$job" ]]; then
+    local rfs; rfs="$(cat "$STATE/rootfsdir" 2>/dev/null || true)"
     timeout 60 srun --quiet --jobid="$job" --overlap --nodes=1 --ntasks=1 --chdir=/tmp \
-      rm -rf "$SESSION_DIR" >> "$LOGS/finalize.log" 2>&1 || true
+      rm -rf "$SESSION_DIR" ${rfs:+"$rfs"} >> "$LOGS/finalize.log" 2>&1 || true
   fi
   # By name too: a salloc killed while pending never wrote its id.
   scancel --quiet --name="$JOB_NAME" --user="$(id -u)" >> "$LOGS/finalize.log" 2>&1 || true
