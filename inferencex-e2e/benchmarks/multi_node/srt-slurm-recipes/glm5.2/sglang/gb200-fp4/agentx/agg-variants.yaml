@@ -105,6 +105,10 @@ override_tp4_c1:
         cuda-graph-max-bs-decode: 4
         hicache-mem-layout: page_first_direct
         watchdog-timeout: 1800
+  benchmark:
+    env:
+      # hicache-size 100 GB per TP rank, four ranks.
+      KV_OFFLOAD_DRAM_SIZE: '400GB'
 
 override_tp8_c1:
   name: glm5.2-fp4-gb200-dynamo-sglang-agentx-agg-tp8-c1-mtp5
@@ -129,3 +133,7 @@ override_tp8_c1:
         cuda-graph-max-bs-decode: 2
         watchdog-timeout: 1000000
         enable-cache-report: true
+  benchmark:
+    env:
+      # hicache-size 100 GB per TP rank, eight ranks.
+      KV_OFFLOAD_DRAM_SIZE: '800GB'
