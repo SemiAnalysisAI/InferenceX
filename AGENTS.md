@@ -93,6 +93,7 @@ A test that reads a path listed in `infx/tests/data-roots.txt` needs `@pytest.ma
 
 - Launch only through `python -m infx.launch`; add no shell launchers. Cluster facts go in the cluster's `clusters:` record, workload rules in named policy tables; drivers never branch on a cluster id. Retiring a cluster removes its label, record, and policy rows in one PR.
 - srt-slurm host-setup hooks only check or prepare hosts: they never run benchmarks, tune engines, patch containers, or hide failures.
+- AgentX throughput launches run with every reasoning and tool-call parser off, on every engine and frontend; evals (`EVAL_ONLY` or `RUN_EVAL`) keep the recipe's parsers. The binder enforces this in [`output_parsers.py`](inferencex-e2e/infx/srt_slurm/output_parsers.py) and overrides recipe settings, so keep the parsers evals need in recipes and never strip or re-add them in launchers. Omission is not always off: vLLM's Rust frontend needs `none`, and SMG and TokenSpeed need `plain`/`passthrough`.
 - Never hard-code synthetic acceptance lengths; use the measured [golden curves](inferencex-e2e/infx/golden_al_distribution/README.md#using-golden-curves-in-srt-slurm-runs) (agentic speculative evals also run the [acceptance gate](inferencex-e2e/infx/evals/EVALS.md#speculative-acceptance-gate)).
 
 ## Deprecating benchmark configs

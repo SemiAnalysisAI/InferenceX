@@ -1534,29 +1534,6 @@ def test_an_eval_server_verifies_for_real(tmp_path: Path) -> None:
     assert json.loads(real["speculative-config"]) == {**spec, "rejection_sample_method": "block"}
 
 
-@pytest.mark.parametrize(
-    ("prefix", "eval_only"), [("kimik3", "false"), ("kimik3", "true"), ("dsv4", "false")]
-)
-def test_synthetic_throughput_drops_kimi_vllm_parsers(
-    golden_dir: Path, prefix: str, eval_only: str
-) -> None:
-    recipe = vllm_recipe("dspark", draft_sample_method="probabilistic")
-    parsers = {
-        "enable-auto-tool-choice": True,
-        "tool-call-parser": "kimi_k3",
-        "reasoning-parser": "kimi_k3",
-    }
-    recipe["roles"]["agg"]["args"].update(parsers, **{"kv-cache-dtype": "fp8"})
-    env = {**ENV, "MODEL_PREFIX": prefix, "SPEC_DECODING": "dspark", "EVAL_ONLY": eval_only}
-    overrides = build_overrides(recipe, "vllm", env, golden_dir=golden_dir)
-    args = apply_native(recipe, overrides)["roles"]["agg"]["args"]
-    assert args["kv-cache-dtype"] == "fp8"
-    if eval_only == "true" or prefix == "dsv4":
-        assert parsers.items() <= args.items()
-    else:
-        assert parsers.keys().isdisjoint(args)
-
-
 READS_GOLDEN_DIR = settings(max_examples=30, suppress_health_check=[HealthCheck.function_scoped_fixture])
 JSON_SCALAR = st.none() | st.booleans() | st.integers(-2, 2) | st.sampled_from(["true", "True", "1", ""])
 
@@ -1578,33 +1555,34 @@ def test_trtllm_drafts_sample_probabilistically_only_under_rejection_sampling(
         assert spec["draft_sample_method"] == "greedy"
 
 
-KIMI_PARSERS = {
-    "enable-auto-tool-choice": True,
-    "tool-call-parser": "kimi_k3",
-    "reasoning-parser": "kimi_k3",
-}
-
-
 @READS_GOLDEN_DIR
 @given(
-    present=st.sets(st.sampled_from(sorted(KIMI_PARSERS))),
-    prefix=st.sampled_from(["kimik3", "dsv4"]),
+    parsers=st.sampled_from(
+        [
+            {"reasoning-parser": "none", "tool-call-parser": "none"},
+            {
+                "enable-auto-tool-choice": True,
+                "tool-call-parser": "kimi_k3",
+                "reasoning-parser": "kimi_k3",
+            },
+        ]
+    ),
     eval_only=st.sampled_from(["true", "false"]),
 )
-def test_synthetic_kimi_throughput_unsets_exactly_the_parsers_its_role_sets(
-    golden_dir: Path, present: set[str], prefix: str, eval_only: str
+def test_synthetic_acceptance_leaves_a_roles_parsers_to_the_binder(
+    golden_dir: Path, parsers: dict[str, Any], eval_only: str
 ) -> None:
+    # A throughput bind sets vllm-rs parsers to none; unsetting them turns auto-selection back on.
     recipe = vllm_recipe("dspark", draft_sample_method="probabilistic")
-    parsers = {key: KIMI_PARSERS[key] for key in present}
-    recipe["roles"]["agg"]["args"].update(parsers, **{"kv-cache-dtype": "fp8"})
-    env = {**ENV, "MODEL_PREFIX": prefix, "SPEC_DECODING": "dspark", "EVAL_ONLY": eval_only}
+    recipe["roles"]["agg"]["args"].update(parsers)
+    env = {**ENV, "MODEL_PREFIX": "kimik3", "SPEC_DECODING": "dspark", "EVAL_ONLY": eval_only}
 
     args = apply_native(recipe, build_overrides(recipe, "vllm", env, golden_dir=golden_dir))
 
     kept = args["roles"]["agg"]["args"]
-    assert kept["kv-cache-dtype"] == "fp8"
-    synthetic = prefix == "kimik3" and eval_only == "false"
-    assert {key: kept[key] for key in KIMI_PARSERS if key in kept} == ({} if synthetic else parsers)
+    assert {key: kept[key] for key in parsers} == parsers
+    spec = json.loads(kept["speculative-config"])
+    assert (spec.get("rejection_sample_method") == "synthetic") is (eval_only == "false")
 
 
 SPEC_ROLES = {

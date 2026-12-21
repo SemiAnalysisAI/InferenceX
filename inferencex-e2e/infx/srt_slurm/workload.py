@@ -27,6 +27,7 @@ from infx.core.values import POWER_FLAGS, parse_component_metadata
 from infx.fastcopy import deepcopy
 from infx.srt_slurm import BIND_ERRORS
 from infx.srt_slurm.memory import bind_memory, bind_worker_resources
+from infx.srt_slurm.output_parsers import disable_output_parsers, serves_throughput_only
 from infx.srt_slurm.resources import worker_resources
 from infx.srt_slurm.spec_identity import speculation_facts
 from infx.srt_slurm.synthetic_acceptance import generation_role, selected_recipes, spec_parameters
@@ -330,8 +331,9 @@ def bind_workload(
     """Write the matrix point's values, the master versions of the components repo scripts
     install, and the launcher's client paths (``client_env``) into a selected variant.
 
-    Call after variant selection: binding a zip group would detach its concurrency
-    from the tuning it pairs with.
+    An AgentX point whose server runs no eval serves with its output parsers off, whatever
+    the recipe sets. Call after variant selection: binding a zip group would detach its
+    concurrency from the tuning it pairs with.
     """
     image, model = _required(environment, "IMAGE"), _required(environment, "MODEL")
     bound = {key: deepcopy(value) for key, value in recipe.items() if key in ("schema", "name")}
@@ -397,6 +399,8 @@ def bind_workload(
         workload["ENABLE_AGENTX_POWER"] = (
             "1" if (bound.get("telemetry") or {}).get("enabled") is True else "0"
         )
+    if serves_throughput_only(environment, agentic=agentic):
+        disable_output_parsers(bound)
     _bind_components(bound, environment)
     return bound
 
