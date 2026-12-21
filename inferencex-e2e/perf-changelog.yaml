@@ -14980,5 +14980,5 @@
     - minimaxm31flash-fp4-b200-vllm-agentic-dspark
   scenario-type: [agentic-coding]
   description:
-    - "Cap TP4 concurrency 56 piecewise CUDA graph capture at 8192 tokens (detected via ReactGraph), tighten max-num-seqs from 84 to 60, and raise gpu-memory-utilization from 0.90 to 0.94 to expand vLLM's extensible HBM KV cache to 96.19 GiB/GPU (7.25M tokens across 4x B200), improving GPU prefix-cache hit rate (61.9% -> 75.1%), TTFT, E2EL, and throughput."
+    - "Tune TP4 concurrency 56 via ReactGraph: cap CUDA graph capture and max-num-batched-tokens at 8192 (adding 480), tighten max-num-seqs from 84 to 60, and raise gpu-memory-utilization from 0.90 to 0.95 to expand vLLM's extensible HBM KV cache to 100.05 GiB/GPU (7.54M tokens across 4x B200), improving GPU prefix-cache hit rate (61.9% -> 77.1%), p90 interactivity (96.9 -> 106.9 tok/s/user), TTFT, E2EL, and throughput with zero preemptions."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5807
