@@ -23,6 +23,10 @@ base:
         weight-loader-prefetch-checkpoints: true
         model-loader-extra-config: '{"enable_multithread_load": true}'
         kv-cache-dtype: fp8_e4m3
+        # SM103 auto-selects prims_ts, whose ShardQ prefill exchange hit CUDA OOM at c70;
+        # flashmla_kv keeps the reference fp8_ds_mla KV numerics.
+        dsa-prefill-backend: flashmla_kv
+        dsa-decode-backend: flashmla_kv
         page-size: 64
         # Week-1 AgentX precision rules require FP32 KDA recurrent state.
         mamba-ssm-dtype: float32

@@ -14980,5 +14980,5 @@
     - kimik3.1-fp4-b300-sglang-agentic-dflash
   scenario-type: [agentic-coding]
   description:
-    - "Update the SGLang image from dev-kimi-k31-pro to v1.0.1-cu130 and declare the HiCache host DRAM pool size."
+    - "Update the SGLang image from dev-kimi-k31-pro to v1.0.1-cu130 and pin the flashmla_kv DSA backends."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5803
