@@ -15068,4 +15068,4 @@
   description:
     - "Add Muse-Spark-Open NVFP4 GB300 disaggregated TensorRT-LLM serving behind Dynamo with DFlash2, DWDP or TEP prefill, and Atrium or native host KV caching."
     - "Use Dynamo 1.7.1 with date-independent chat-template rendering and response stream interval 50 for prefill and decode. Enable the default accuracy evaluations."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5872
