@@ -140,7 +140,8 @@ def metrics_urls(env: Mapping[str, str], path: str = "/metrics") -> tuple[str, .
 
 def replay_argv(cfg: ReplayConfig, cli: str | Path) -> list[str]:
     """The ``agentx profile`` argv for ``cfg``; ``cli`` is the ``agentx`` executable."""
-    argv = [str(cli), "profile", "--url", cfg.url]
+    argv = [str(cli), "profile", "--scenario", "agentx"]
+    argv += ["--profile-artifact-contract", "agentx-1.0.12", "--url", cfg.url]
     argv += ["--model", cfg.model, "--tokenizer", cfg.tokenizer]
     argv += ["--concurrency", str(cfg.concurrency), "--benchmark-duration", str(cfg.duration)]
     if cfg.live_failed_request_threshold is not None:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import platform
 import re
 import shutil
 import sys
@@ -17,6 +18,11 @@ from infx.bench.env import BenchError, require
 
 PYTHON_VERSION = "3.11"
 REQUIREMENTS = Path(__file__).with_name("requirements.txt")
+NATIVE_WHEELS = "https://github.com/SemiAnalysisAI/agentx-harness/releases/download/agentx-v1.1.2"
+NATIVE_WHEEL = {
+    "x86_64": "aiperf-0.16.0.dev0-py3-none-manylinux_2_35_x86_64.whl",
+    "aarch64": "aiperf-0.16.0.dev0-py3-none-manylinux_2_34_aarch64.whl",
+}
 
 
 @dataclass(frozen=True)
@@ -85,13 +91,14 @@ def bootstrap(runtime: Runtime) -> int:
         return rc
     install = [uv_exe, "pip", "install", "--python", str(runtime.python)]
     install += ["--no-config", "--quiet", "-r", str(REQUIREMENTS)]
-    install.append(f"agentx-harness{constraint}")
+    # Rust arm of the A/B: the native build from the agentx-harness 1.1.2 release, not the Python package.
+    install.append(f"{NATIVE_WHEELS}/{NATIVE_WHEEL[platform.machine()]}")
     if proc.call(install, {**env, "UV_HTTP_TIMEOUT": "120", "UV_HTTP_RETRIES": "3"}):
         raise BenchError(
             "benchmark client dependency bootstrap failed; inspect network/package "
             "resolution before recipe repairs"
         )
-    if not (_executable(runtime.agentx) and _executable(runtime.hf)):
+    if not (_executable(runtime.aiperf) and _executable(runtime.hf)):
         raise BenchError(f"isolated AgentX environment is incomplete at {runtime.venv}")
     return 0
 

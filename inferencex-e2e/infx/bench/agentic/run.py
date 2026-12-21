@@ -160,7 +160,7 @@ def execute(plan: Plan, runtime: Runtime, environ: Mapping[str, str]) -> int:
     rc = _open_power_window(plan, python, env)
     if rc:
         return rc
-    argv = replay_argv(cfg, runtime.agentx)
+    argv = replay_argv(cfg, runtime.aiperf)
     (plan.result_dir / "benchmark_command.txt").write_text(f"{shlex.join(argv)}\n")
     # The venv install is quiet, so this file is the record of what it resolved.
     packages = {f"{dist.name}=={dist.version}" for dist in importlib.metadata.distributions()}
