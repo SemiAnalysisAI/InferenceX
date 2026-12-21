@@ -15053,3 +15053,13 @@
   description:
     - "Update the SGLang image from v0.5.23-cu130 to v1.0.1-cu130, pinning the v0.5.23 Mamba cache settings."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5861
+
+- config-keys:
+    - qwen3.8next-fp4-mi355x-sglang-agentic-mtp
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Move to lmsysorg/sglang-rocm:v1.0.1-rocm10-mi35x-20261220."
+    - "Enable SGLANG_ROCM_OPT_QWEN4_FUSED_HC=1 on every point: the decode-sized hyper-connection norm and inject GEMV fold into the FlyDSL mix kernel (sglang#48648)."
+    - "Enable --enable-aiter-allreduce-fusion on every point."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXXX
