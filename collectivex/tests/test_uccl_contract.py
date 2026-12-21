@@ -89,19 +89,40 @@ class FakeBuffer:
 
     def dispatch(self, **kwargs):
         self.calls.append(("dispatch", kwargs))
-        return "recv", "recv-idx", "recv-weights", [], "handle", None
+        return "recv", FakeIds(), "recv-weights", [3, 0], "handle", self._event("dispatch")
 
     def combine(self, **kwargs):
         self.calls.append(("combine", kwargs))
-        return "combined", None, None
+        return "combined", None, self._event("combine")
+
+    def _event(self, name):
+        return types.SimpleNamespace(
+            event=object(), current_stream_wait=lambda: self.calls.append((f"{name}-join", {})))
 
 
-def _stubs(*, hip=None, foreign_config=False):
+class FakeIds:
+    """Received local expert IDs: records the arithmetic vLLM's receiver applies to them."""
+
+    def __eq__(self, other):
+        return ("ids==", other)
+
+    def __add__(self, other):
+        return ("ids+", other)
+
+    __hash__ = None
+
+
+def _stubs(*, hip=None, foreign_config=False, arch="", fnuz=False):
     modules = _fakes.stub_torch(
         version=types.SimpleNamespace(cuda=None if hip else "13.0", hip=hip),
         # Hopper: the shared low-latency path keys its Blackwell-only FP8 scale format on this.
-        cuda=types.SimpleNamespace(get_device_capability=lambda device=None: (9, 0)),
+        cuda=types.SimpleNamespace(
+            get_device_capability=lambda device=None: (9, 0), current_device=lambda: 0,
+            get_device_properties=lambda device: types.SimpleNamespace(gcnArchName=arch)),
         float8_e4m3fn="e4m3fn", float8_e4m3fnuz="e4m3fnuz", int="int",
+        where=lambda *args: ("where", *args),
+        tensor=lambda values, **kwargs: types.SimpleNamespace(
+            to=lambda device, **to: ("counts", values, kwargs, device, to)),
     )
     uccl, uccl_ep = types.ModuleType("uccl"), types.ModuleType("uccl.ep")
     uccl_ep.Config = FakeConfig
@@ -110,11 +131,15 @@ def _stubs(*, hip=None, foreign_config=False):
     # UCCL's wrapper re-exports uccl.ep's Config; DeepSeek's DeepEP brings its own.
     deep_ep.Buffer = FakeBuffer
     deep_ep.Config = type("Config", (), {}) if foreign_config else FakeConfig
-    return {**modules, "uccl": uccl, "uccl.ep": uccl_ep, "deep_ep": deep_ep}
+    return {**modules, **_fakes.stub_vllm(modules["torch"], fnuz=fnuz),
+            "uccl": uccl, "uccl.ep": uccl_ep, "deep_ep": deep_ep}
 
 
 def _load(**stub_options):
-    return _fakes.fresh_import("ep_uccl", _stubs(**stub_options), also_pop=("ep_legacy_ll",))
+    stubs = _stubs(**stub_options)
+    module = _fakes.fresh_import("ep_uccl", stubs, also_pop=("ep_legacy_ll",))
+    module.stubs = stubs
+    return module
 
 
 def _args(**updates):
@@ -126,7 +151,7 @@ def _args(**updates):
 
 def _backend(module, world_size=8, **updates):
     # EPBackend imports torch lazily (the FP8 quantizer's compile), so the stub stays importable.
-    with mock.patch.dict(sys.modules, {"torch": module.torch}):
+    with mock.patch.dict(sys.modules, module.stubs):
         return module.UCCLEPBackend(_args(**updates), 0, world_size, 0, "cpu")
 
 
@@ -191,12 +216,35 @@ class NormalModeLaunchConfig(unittest.TestCase):
         # 1024 rounds up to 1040, the next multiple of the 20-token send chunk.
         self.assertEqual(list(details["dispatch_config"].values()), [20, 36, 288, 20, 1040])
         self.assertEqual(list(details["combine_config"].values()), [20, 4, 288, 12, 132])
-        self.assertEqual(backend.kernel_generation, "uccl-legacy-buffer-vllm-ht-rdmarecv1040")
-        self.assertEqual(intranode.kernel_generation, "uccl-legacy-buffer-vllm-ht")
+        self.assertEqual(backend.kernel_generation, "uccl-legacy-buffer-vllm-ht-async-gids-rdmarecv1040")
+        self.assertEqual(intranode.kernel_generation, "uccl-legacy-buffer-vllm-ht-async-gids")
         self.assertEqual(list(intranode.implementation_details()["dispatch_config"].values()),
                          [20, 6, 256, 6, 132])
         unset, _ = _built(self.module, world_size=16)
-        self.assertEqual(unset.kernel_generation, "uccl-legacy-buffer-vllm-ht")
+        self.assertEqual(unset.kernel_generation, "uccl-legacy-buffer-vllm-ht-async-gids")
+
+    def test_a_registry_inflight_budget_is_recorded_and_labels_only_internode_rows(self):
+        env = {"COLLX_UCCL_INFLIGHT_BYTES": "1572864", "UCCL_IB_MAX_INFLIGHT_BYTES": "1572864"}
+        with mock.patch.dict(os.environ, env):
+            backend, _ = _built(self.module, world_size=16)
+            intranode, _ = _built(self.module, world_size=8)
+        self.assertEqual(backend.kernel_generation, "uccl-legacy-buffer-vllm-ht-async-gids-inflight1572864")
+        self.assertEqual(backend.implementation_details()["rdma_inflight_bytes"], 1572864)
+        self.assertEqual(intranode.kernel_generation, "uccl-legacy-buffer-vllm-ht-async-gids")
+        self.assertNotIn("rdma_inflight_bytes", intranode.implementation_details())
+        # A registry budget the rank's profile did not export (EFA) must not label the row.
+        with mock.patch.dict(os.environ, {"COLLX_UCCL_INFLIGHT_BYTES": "1572864",
+                                          "UCCL_IB_MAX_INFLIGHT_BYTES": ""}):
+            with self.assertRaisesRegex(RuntimeError, "was not applied"):
+                _built(self.module, world_size=16)
+        # The launcher's vendor default is recorded without a label; unset is UCCL's own default.
+        for exported, recorded in (("2097152", 2097152), ("", None)):
+            with self.subTest(exported=exported), \
+                    mock.patch.dict(os.environ, {"UCCL_IB_MAX_INFLIGHT_BYTES": exported}):
+                os.environ.pop("COLLX_UCCL_INFLIGHT_BYTES", None)
+                default, _ = _built(self.module, world_size=16)
+                self.assertEqual(default.kernel_generation, "uccl-legacy-buffer-vllm-ht-async-gids")
+                self.assertEqual(default.implementation_details()["rdma_inflight_bytes"], recorded)
 
     def test_one_sm_budget_at_ep8_and_ep16_on_cuda_and_hip(self):
         budgets = set()
@@ -218,11 +266,38 @@ class NormalModeLaunchConfig(unittest.TestCase):
         # vLLM's deepep_ht finalize copies the batch's rows into the layer output.
         self.assertIs(backend.combine(problem, handle), problem.combine_output)
         self.assertEqual(copied, ["comb"])
-        (_, dispatched), (_, combined) = buffer.calls
+        # Both collectives run async and the caller joins the event, as deepep_ht's receivers do.
+        self.assertEqual([name for name, _ in buffer.calls],
+                         ["dispatch", "dispatch-join", "combine", "combine-join"])
+        dispatched, combined = buffer.calls[0][1], buffer.calls[2][1]
         self.assertIs(dispatched["config"], backend.dispatch_config)
-        self.assertEqual((dispatched["x"], dispatched["async_finish"]), ("x", False))
+        self.assertEqual((dispatched["x"], dispatched["async_finish"]), ("x", True))
+        self.assertEqual((combined["async_finish"], combined["allocate_on_comm_stream"]),
+                         (True, False))
         self.assertIs(combined["config"], backend.combine_config)
         self.assertNotIn("topk_weights", combined)  # unweighted rank-sum, as vLLM's finalize passes None
+
+    def test_dispatch_runs_vllms_receiver_and_keeps_the_local_ids(self):
+        # deepep_ht._receiver: -1 becomes an expert another rank owns (the last one on rank 0,
+        # expert 0 elsewhere), every other ID moves by the rank's expert offset, and the
+        # per-expert counts go to the device from a pinned int32 host tensor.
+        for rank, filler in ((0, 383), (1, 0)):
+            with self.subTest(rank=rank):
+                backend, _ = _built(self.module)
+                backend.rank = rank
+                handle = backend.dispatch(
+                    types.SimpleNamespace(T=4, dispatch_x="x", topk_idx="i", topk_weights="w"))
+                offset = rank * backend.experts_per_rank
+                self.assertEqual(handle.global_topk_idx,
+                                 ("where", ("ids==", -1), filler, ("ids+", offset)))
+                self.assertIsInstance(handle.recv_topk_idx, FakeIds)
+                _, values, kwargs, device, to = handle.expert_num_tokens
+                self.assertEqual((values, kwargs["dtype"], kwargs["pin_memory"], to),
+                                 ([3, 0], "int32", True, {"non_blocking": True}))
+                details = backend.implementation_details()
+                self.assertEqual(
+                    (details["dispatch_async"], details["combine_async"], details["globalize_recv_ids"]),
+                    (True, True, "vllm-v0.32.0-torch-where"))
 
     def test_fp8_scales_go_out_row_major_as_quantized(self):
         class RowMajorScales:
@@ -258,10 +333,14 @@ class LowLatencyContract(unittest.TestCase):
 
     def test_both_collectives_split_into_send_and_receive_kernels_as_vllm_runs_them(self):
         backend, buffer = _built(self.module, mode="low-latency")
-        problem = types.SimpleNamespace(T=4, dispatch_x="x", topk_idx="i", topk_weights="w")
+        output = types.SimpleNamespace(shape=(4, 7168))
+        problem = types.SimpleNamespace(T=4, dispatch_x="x", topk_idx="i", topk_weights="w",
+                                        combine_output=output)
         handle = backend.dispatch(problem)
         handle.combine_input = "staged"
-        backend.combine(problem, handle)
+        # vLLM's finalize combines straight into the layer output (`out=`), with no copy after.
+        self.assertIs(backend.combine(problem, handle), output)
+        self.assertIs(buffer.calls[2][1]["out"], output)
         self.assertEqual([name for name, _ in buffer.calls],
                          ["ll-dispatch", "ll-dispatch-hook", "ll-combine", "ll-combine-hook"])
         for name, kwargs in buffer.calls[::2]:
@@ -270,13 +349,56 @@ class LowLatencyContract(unittest.TestCase):
         self.assertIs(buffer.calls[2][1]["zero_copy"], False)
         self.assertIs(backend.implementation_details()["return_recv_hook"], True)
 
-    def test_only_low_latency_models_the_in_kernel_cast(self):
-        # Normal mode sends the vendored helper's output; low-latency's kernel quantizes itself.
+    def test_kimi_width_is_padded_to_the_stock_4096_kernels_as_vllm_rounds_it(self):
+        # maybe_roundup_layer_hidden_size: 3584 is not a compiled size, so the layer runs 4096 wide.
+        backend, _ = _built(self.module, mode="low-latency", hidden=3584, experts=896, topk=16)
+        self.assertEqual(FakeBuffer.hints, [(256, 4096, 8, 896)])
+        details = backend.implementation_details()
+        self.assertEqual((details["transport_hidden"], details["combine_out"]), (4096, "preallocated"))
+        self.assertEqual(backend.kernel_generation, "uccl-legacy-buffer-ll-w4096-hook")
+        # Normal mode moves the model's own width.
+        self.assertEqual(_backend(self.module, hidden=3584).transport_hidden, 3584)
+        fp8 = _backend(self.module, mode="low-latency", hidden=3584, precision="fp8")
+        # Logical: 28 blocks' scales. On the wire: 32, four of them the padding's.
+        self.assertEqual((fp8.dispatch_scale_bytes_per_copy, fp8.transport_scale_bytes_per_copy), (112, 128))
+
+    def test_normal_times_vllms_block_quantize_and_low_latency_models_the_in_kernel_cast(self):
+        # Normal mode sends what vLLM's deepep_ht prepare() quantizes; low-latency's kernel
+        # quantizes itself, so nothing is timed caller-side and the row keeps its label.
         normal = _backend(self.module, precision="fp8")
-        self.assertIs(normal._fp8_codec[0], self.module.per_token_cast_to_fp8)
+        self.assertEqual(normal._quant("x"), ("vllm-q(x)", "vllm-s(x)"))
+        self.assertIsNot(normal._fp8_codec[0], normal._quant)
+        self.assertEqual((normal.fp8_quantizer, normal.fp8_quantizer_suffix, normal.dispatch_dtype),
+                         ("vllm-per_token_group_quant_fp8", "-fp8q-vllm", "fp8-e4m3fn"))
         ll = _backend(self.module, precision="fp8", mode="low-latency")
         self.assertIs(ll._fp8_codec[0].func, self.module.kernel_cast_to_fp8)
         self.assertEqual(ll._fp8_codec[0].keywords["fp8_max"], 448.0)
+        self.assertEqual((ll.fp8_quantizer, ll.fp8_quantizer_suffix), ("in-kernel", ""))
+
+    def test_hip_kernels_normalize_at_240_whatever_the_dtype(self):
+        # ep_utils.cuh sets kFinfoAmaxE4M3 = 240 for every HIP build; only gfx942 is e4m3fnuz.
+        for arch, dtype, label in (("gfx942", "e4m3fnuz", "fp8-e4m3fnuz"), ("gfx950", "e4m3fn", "fp8-e4m3fn")):
+            with self.subTest(arch=arch):
+                module = _load(hip="7.0", arch=f"{arch}:sramecc+:xnack-", fnuz=arch == "gfx942")
+                ll = _backend(module, precision="fp8", mode="low-latency")
+                self.assertEqual(ll._fp8_codec[0].keywords, {"fp8_dtype": dtype, "fp8_max": 240.0})
+                self.assertEqual(ll.dispatch_dtype, label)
+                # Normal mode takes vLLM's dtype and maximum (224 for fnuz), not UCCL's.
+                normal = _backend(module, precision="fp8")
+                self.assertEqual((normal.dispatch_dtype, normal.fp8_details()["fp8_max"]),
+                                 (label, 224.0 if arch == "gfx942" else 448.0))
+
+    def test_packed_scales_follow_vllms_deepgemm_switches_on_blackwell(self):
+        packed_scales = self.module.LegacyBufferLL._enable_ll.__globals__["_packed_ue8m0_scales"]
+        capability = self.module.torch.cuda
+        for major, env, packed in (
+            (10, {}, True), (12, {}, True), (9, {}, False),
+            (10, {"VLLM_USE_DEEP_GEMM_E8M0": "0"}, False), (10, {"VLLM_USE_DEEP_GEMM": "0"}, False),
+            (10, {"VLLM_USE_DEEP_GEMM_E8M0": "1"}, True),
+        ):
+            with self.subTest(major=major, env=env), mock.patch.dict(os.environ, env, clear=True), \
+                    mock.patch.object(capability, "get_device_capability", lambda device=None: (major, 0)):
+                self.assertIs(packed_scales("cuda:0"), packed)
 
     def test_only_intranode_low_latency_replays(self):
         # No per-SKU eager exception (b200 FP8 once had one); scale-out LL runs through the CPU
@@ -295,8 +417,8 @@ class Provenance(unittest.TestCase):
         self.assertEqual(_backend(self.module).implementation_details(), {})
 
     def test_kernel_generations_split_the_vllm_normal_rows_from_the_test_script_rows(self):
-        self.assertEqual(_backend(self.module).kernel_generation, "uccl-legacy-buffer-vllm-ht")
-        self.assertEqual(_backend(self.module, mode="low-latency").kernel_generation, "uccl-legacy-buffer-ll-hook")
+        self.assertEqual(_backend(self.module).kernel_generation, "uccl-legacy-buffer-vllm-ht-async-gids")
+        self.assertEqual(_backend(self.module, mode="low-latency").kernel_generation, "uccl-legacy-buffer-ll-w7168-hook")
 
     def test_library_version_round_trips_the_record_the_prepare_step_writes(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -312,9 +434,13 @@ class Provenance(unittest.TestCase):
                     mock.patch.object(self.module.metadata, "version", return_value="0.1.0"):
                 self.assertEqual(
                     self.module._library_version(),
-                    "uccl@df000fd3001d deep_ep==0.1.0 USE_DMABUF=1 PER_EXPERT_BATCHING=1 "
-                    "patch:ll-h3584",
+                    # No source patch: UCCL's stock kernels take top-16 and the padded 4096 width.
+                    "uccl@df000fd3001d deep_ep==0.1.0 USE_DMABUF=1 PER_EXPERT_BATCHING=1",
                 )
+                written = _prepare('uccl_record_build "$1" sm90', tmp, env={
+                    "COLLX_UCCL_COMMIT": PIN, "COLLX_UCCL_RELAXED_ORDERING": "1"})
+                self.assertEqual(written.returncode, 0, written.stderr)
+                self.assertIn("UCCL_RELAXED_ORDERING=1", self.module._library_version().split())
                 record_path.unlink()
                 self.assertEqual(self.module._library_version(), "uccl@unrecorded deep_ep==0.1.0")
 
@@ -324,6 +450,18 @@ class Provenance(unittest.TestCase):
         self.assertEqual(rooted.returncode, 0, rooted.stderr)
         # cache root, backend, cpu, arch, image, commit prefix, then the build generation.
         self.assertRegex(rooted.stdout, r"^/cache/uccl-ep-[^/]+-9\.0-img-df000fd3001d-[^/-]+$")
+
+    def test_relaxed_ordering_separates_builds_and_excludes_efa(self):
+        def key(flag, fabric):
+            result = _prepare('uccl_cache_root "9.0"', env={
+                "COLLX_BACKEND_CACHE_ROOT": "/cache", "COLLECTIVEX_IMAGE": "img",
+                "COLLX_UCCL_COMMIT": PIN, "COLLX_UCCL_RELAXED_ORDERING": flag,
+                "COLLX_RDMA_FABRIC": fabric})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return result.stdout
+
+        self.assertNotEqual(key("1", ""), key("0", ""))
+        self.assertEqual(key("1", "efa"), key("0", "efa"))
 
 
 class EfaBuild(unittest.TestCase):
