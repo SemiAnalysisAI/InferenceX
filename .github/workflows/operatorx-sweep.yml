@@ -46,6 +46,28 @@ on:
         description: Ingest the results into the OperatorX database (false for test runs)
         type: boolean
         default: true
+      probe_bundle:
+        description: CPU socket probe only. Public one-layer OCI bundle pinned as ghcr.io/semianalysisai/<name>@sha256:<digest>; empty runs OperatorX
+        type: string
+        default: ''
+      probe_recipient:
+        description: CPU socket probe only. age X25519 recipient (age1...) that encrypts the results
+        type: string
+        default: age1u3n95hajmfy76n2e5a49jsallaxvtn7v73rz73eetxgmwel4z53q9ft0d4
+      probe_socket:
+        description: CPU socket probe only. Socket under test
+        type: choice
+        default: '0'
+        options: ['0', '1']
+      probe_points:
+        description: CPU socket probe only. Comma-separated concurrency points
+        type: string
+        default: 1,2,8,16,32,48,64
+      probe_squash_opts:
+        description: CPU socket probe only. ENROOT_SQUASH_OPTIONS for the image import; auto lets the harness pick -noD with 400 GiB free, else lz4 (200 GiB minimum)
+        type: choice
+        default: auto
+        options: [auto, '-comp lz4 -noD', '-comp lz4', '-comp zstd']
   pull_request:
     paths:
       - operatorx/**
@@ -65,6 +87,7 @@ env:
 jobs:
   setup:
     name: Plan OperatorX coverage
+    if: inputs.probe_bundle == ''
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -299,3 +322,102 @@ jobs:
               event_type: "ingest-operatorx",
               client_payload: { "run-id": process.env.RUN_ID }
             });
+
+  # CPU socket probe: dispatch-only, one exclusive node, no ingest. The step log carries only
+  # phase words, exit codes and progress counters; results leave age-encrypted. Host steps only
+  # (no Pyxis), public anonymous-pull bundle, no registry credentials.
+  probe-setup:
+    name: Plan CPU socket probe
+    if: github.event_name == 'workflow_dispatch' && inputs.probe_bundle != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      bundle-repo: ${{ steps.plan.outputs.bundle-repo }}
+      bundle-digest: ${{ steps.plan.outputs.bundle-digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Validate inputs and mint the queue token
+        id: plan
+        env:
+          PROBE_BUNDLE: ${{ inputs.probe_bundle }}
+          PROBE_RECIPIENT: ${{ inputs.probe_recipient }}
+          PROBE_POINTS: ${{ inputs.probe_points }}
+          PYTHONPATH: .:inferencex-e2e
+        run: |
+          set -euo pipefail
+          [[ "$PROBE_BUNDLE" =~ ^ghcr\.io/(semianalysisai/[a-z0-9][a-z0-9._-]*)@(sha256:[0-9a-f]{64})$ ]] \
+            || { echo "probe_bundle must be ghcr.io/semianalysisai/<name>@sha256:<digest>" >&2; exit 1; }
+          { echo "bundle-repo=${BASH_REMATCH[1]}"; echo "bundle-digest=${BASH_REMATCH[2]}"; } >> "$GITHUB_OUTPUT"
+          [[ "$PROBE_RECIPIENT" =~ ^age1[02-9ac-hj-np-z]{58}$ ]] \
+            || { echo "probe_recipient must be an age1 X25519 recipient" >&2; exit 1; }
+          [[ "$PROBE_POINTS" =~ ^[0-9]{1,4}(,[0-9]{1,4}){0,31}$ ]] \
+            || { echo "probe_points must be comma-separated integers" >&2; exit 1; }
+          echo '[{"id":"cpu-probe","runner":"cluster:gb200-nv","framework":"cpu-probe","node-count":1}]' |
+            uv run --no-project --exclude-newer PT12H --python 3.12 --with pyyaml \
+              python -m infx.workflows.scheduler_facts \
+              --queue-namespace "${GITHUB_RUN_ID}:${GITHUB_RUN_ATTEMPT}" \
+              --facts-file "${RUNNER_TEMP}/scheduling-facts.json" > annotated.json
+          echo "matrix=$(jq -c '{include: .}' annotated.json)" >> "$GITHUB_OUTPUT"
+      - name: Upload scheduling facts
+        if: vars.PRIORITY_SCHEDULER_ENABLED == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ runner.temp }}/scheduling-facts.json
+          archive: false
+          overwrite: true
+          if-no-files-found: error
+
+  probe:
+    name: CPU socket probe
+    if: github.event_name == 'workflow_dispatch' && inputs.probe_bundle != ''
+    needs: probe-setup
+    timeout-minutes: 400
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.probe-setup.outputs.matrix) }}
+    runs-on: >- # zizmor: ignore[self-hosted-runner] Slurm runner by design; this job runs only on workflow_dispatch
+      ${{ fromJSON(vars.PRIORITY_SCHEDULER_ENABLED == 'true' &&
+        format('["self-hosted",{0},"nodes:1",{1},{2}]',
+          toJSON(matrix.runner),
+          toJSON(format('ci-job-{0}', matrix.queue-token)),
+          toJSON(format('ci-attempt-{0}', github.run_attempt))) ||
+        format('["self-hosted",{0}]', toJSON(matrix.runner))) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Fetch the harness bundle and age
+        env:
+          CPUPROBE_BUNDLE_REPO: ${{ needs.probe-setup.outputs.bundle-repo }}
+          CPUPROBE_BUNDLE_DIGEST: ${{ needs.probe-setup.outputs.bundle-digest }}
+        run: bash operatorx/cpu_probe.sh fetch
+      - name: Import task images and build the Python env on the runner host
+        env:
+          CPUPROBE_SQUASH_OPTS: ${{ inputs.probe_squash_opts }}
+        run: bash operatorx/cpu_probe.sh import
+      - name: Allocate one exclusive node
+        run: bash operatorx/cpu_probe.sh allocate
+      - name: Run the probe
+        env:
+          CPUPROBE_SOCKET: ${{ inputs.probe_socket }}
+          CPUPROBE_POINTS: ${{ inputs.probe_points }}
+          CPUPROBE_AGE_RECIPIENT: ${{ inputs.probe_recipient }}
+        run: bash operatorx/cpu_probe.sh run
+      - name: Release the allocation and remove the stage
+        if: always()
+        run: bash operatorx/cpu_probe.sh finalize
+      - name: Upload encrypted results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cpu-probe-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/cpuprobe-upload/results.tar.gz.age
+          if-no-files-found: ignore
+          retention-days: 1

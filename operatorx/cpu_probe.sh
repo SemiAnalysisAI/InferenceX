@@ -1,0 +1,362 @@
+#!/usr/bin/env bash
+# Dispatch-only CPU socket probe on one exclusive node, run on the host (no Pyxis).
+# Subcommands, in workflow order: fetch | import | allocate | run | finalize.
+# Harness contract: scripts/ci_fullpass.sh from the bundle. Images are
+# imported on the runner host (--import-only) into the private stage before any node is held.
+# Stage layout: bundle/ (harness), img/ (images), pyenv/ (aarch64 Python stage), age/, and out/
+# (login/, compute/, ci-logs/, squash.tsv), which is the only part that leaves, encrypted.
+#
+# Log hygiene: this script prints only fixed phase words, integers and validated progress
+# counters. Every external command writes to files under $LOGS (runner-local) or the private
+# stage. Never add `set -x`, never cat a log to stdout, never echo a path, node name, job id
+# or URL.
+set -euo pipefail
+umask 077
+
+: "${RUNNER_TEMP:?}" "${GITHUB_RUN_ID:?}" "${GITHUB_RUN_ATTEMPT:?}"
+LOGS="$RUNNER_TEMP/cpuprobe-logs"            # runner-local, copied only into the encrypted bundle
+STATE="$RUNNER_TEMP/cpuprobe-state"          # runner-local: stage path, job id, phase codes
+JOB_NAME="cpuprobe-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+SESSION_DIR="/dev/shm/cpuprobe-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"   # the harness creates and removes it
+JOB_LIMIT_MIN=400      # timeout-minutes of the probe job
+ALLOC_LIMIT_MIN=375    # salloc --time
+IMPORT_LIMIT_MIN=90    # upper bound for the login-host image import
+KILL_GRACE_S=300       # SIGTERM to SIGKILL; the harness needs up to 180 s to stop a point
+# age v1.4.0 linux-arm64 (the gb200-nv runner hosts are ARM64); digest matches the GitHub
+# release asset digest.
+AGE_URL="https://github.com/FiloSottile/age/releases/download/v1.4.0/age-v1.4.0-linux-arm64.tar.gz"
+AGE_SHA256="2d6f8a8c3eb30f365103993601a71fce71e57eeccf6a4c43c42192f899eab436"
+mkdir -p "$LOGS" "$STATE"
+
+say() { printf '[cpu-probe] %s\n' "$*"; }
+phase_rc() { printf '%s\t%s\n' "$1" "$2" >> "$STATE/phases.tsv"; }
+
+rc_word() {
+  # Fixed words for ci_fullpass.sh exit codes; everything else is "other".
+  case "$1" in
+    0) echo ok ;; 2) echo bad-arguments ;; 10) echo enroot-missing ;; 11) echo no-userns ;;
+    12) echo no-mem-limit ;; 13) echo import-failed ;; 14) echo sbx-ns-failed ;;
+    15) echo images-invalid ;; 16) echo topology-or-step ;; 17) echo python-env ;;
+    18) echo no-slurm ;; 19) echo session-dir ;; 20) echo point-failed ;; 21) echo interrupted ;;
+    22) echo venv-stage-failed ;; 23) echo venv-stage-mismatch ;;
+    124|137|143) echo timeout ;; *) echo other ;;
+  esac
+}
+
+shared_root() {
+  # The compute-visible shared root, read from the platform config, never printed.
+  python3 - <<'PY'
+import json, os, sys
+cfg = json.load(open("collectivex/configs/platform_config.json"))["platforms"]["gb200"]
+for root in cfg["operator"]["storage_roots"]:
+    if os.path.isdir(root) and os.access(root, os.W_OK | os.X_OK):
+        print(root)
+        sys.exit(0)
+sys.exit("no writable shared root")
+PY
+}
+
+private_dir() {
+  # Creates or validates a 0700 directory owned by us, refusing symlinks.
+  local dir="$1"
+  [[ -d "$dir" ]] || mkdir -m 700 "$dir"
+  if [[ -L "$dir" || "$(stat -c %u "$dir")" != "$(id -u)" || "$(stat -c %a "$dir")" != 700 ]]; then
+    say "unsafe private directory"; exit 1
+  fi
+}
+
+job_id() { cat "$STATE/job" 2>/dev/null || true; }
+stage() { cat "$STATE/stage"; }
+
+fetch_bundle() {
+  # $1 stage. Anonymous ghcr pull of a one-layer OCI artifact, verified by digest end to end:
+  # manifest bytes must hash to the pinned digest, the single layer blob to its manifest digest.
+  local stage_dir="$1"
+  python3 - "${CPUPROBE_BUNDLE_REPO:?}" "${CPUPROBE_BUNDLE_DIGEST:?}" "$stage_dir" <<'PY'
+import hashlib, json, subprocess, sys
+repo, digest, stage = sys.argv[1:]
+def curl(args, out=None):
+    cmd = ["curl", "-sS", "--fail", "--retry", "3", "--max-time", "900", "--proto", "=https"]
+    return subprocess.run(cmd + args + (["-o", out] if out else []),
+                          check=True, capture_output=out is None).stdout
+token = json.loads(curl([f"https://ghcr.io/token?scope=repository:{repo}:pull"]))["token"]
+auth = ["-H", f"Authorization: Bearer {token}"]
+accept = ["-H", "Accept: application/vnd.oci.image.manifest.v1+json"]
+manifest = curl(auth + accept + [f"https://ghcr.io/v2/{repo}/manifests/{digest}"])
+if "sha256:" + hashlib.sha256(manifest).hexdigest() != digest:
+    sys.exit("manifest digest mismatch")
+layers = json.loads(manifest).get("layers", [])
+if len(layers) != 1 or not layers[0]["mediaType"].endswith("tar+gzip"):
+    sys.exit("bundle must have exactly one tar+gzip layer")
+blob = layers[0]["digest"]
+# -L follows the CDN redirect; curl drops Authorization on a cross-host redirect.
+curl(auth + ["-L", f"https://ghcr.io/v2/{repo}/blobs/{blob}"], out=f"{stage}/bundle.tar.gz")
+h = hashlib.sha256()
+with open(f"{stage}/bundle.tar.gz", "rb") as f:
+    for chunk in iter(lambda: f.read(1 << 20), b""):
+        h.update(chunk)
+if "sha256:" + h.hexdigest() != blob:
+    sys.exit("layer digest mismatch")
+PY
+  mkdir -m 700 "$stage_dir/bundle"
+  tar -C "$stage_dir/bundle" --no-same-owner --no-same-permissions -xzf "$stage_dir/bundle.tar.gz"
+  rm -f "$stage_dir/bundle.tar.gz"
+  # images.json sits at the bundle root, where ci_fullpass.sh looks by default.
+  [[ -x "$stage_dir/bundle/scripts/ci_fullpass.sh" && -f "$stage_dir/bundle/images.json" ]]
+}
+
+fetch_age() {
+  # $1 stage. Pinned age release for the ARM64 runner host, sha256-checked.
+  local stage_dir="$1"
+  curl -sS --fail --retry 3 --proto '=https' -L -o "$stage_dir/age.tgz" "$AGE_URL"
+  echo "$AGE_SHA256  $stage_dir/age.tgz" | sha256sum --check --quiet
+  mkdir -m 700 "$stage_dir/age"
+  tar -C "$stage_dir/age" --strip-components=1 -xzf "$stage_dir/age.tgz" age/age
+  rm -f "$stage_dir/age.tgz"
+}
+
+fetch() {
+  local base stage_dir rc=0
+  date +%s > "$STATE/t0"
+  base="$(shared_root)/.cpuprobe-$(id -u)"
+  private_dir "$base"
+  stage_dir="$(mktemp -d "$base/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-XXXXXX")"
+  chmod 700 "$stage_dir"
+  mkdir -m 700 "$stage_dir/out"
+  printf '%s' "$stage_dir" > "$STATE/stage"
+
+  say "phase=fetch"
+  fetch_bundle "$stage_dir" > "$LOGS/fetch.log" 2>&1 || rc=$?
+  phase_rc fetch "$rc"; (( rc == 0 )) || { say "phase=fetch rc=$rc"; exit "$rc"; }
+  fetch_age "$stage_dir" > "$LOGS/age-fetch.log" 2>&1 || rc=$?
+  phase_rc age-fetch "$rc"; (( rc == 0 )) || { say "phase=age-fetch rc=$rc"; exit "$rc"; }
+  say "phase=fetched"
+}
+
+import_images() {
+  # Login-host pass: images into <stage>/img, never the shared squash cache, and the pinned
+  # aarch64 Python stage into <stage>/pyenv. ci_images.py keeps enroot's layer cache, data and
+  # temp dirs in a work dir under the image dir and removes it when the import ends; leftovers
+  # are removed right after. An empty private ENROOT_CONFIG_PATH keeps the pull anonymous.
+  # Needs enroot and user namespaces on the login host (rc 10, 11).
+  local stage_dir rc=0 opts free_gib need_gib
+  stage_dir="$(stage)"
+  # Squash options. auto passes through: the harness picks '-comp lz4 -noD' with >= 400 GiB free
+  # on the image-dir filesystem, else '-comp lz4', and records the choice per image. Explicit
+  # choices pass as-is. Here only a floor: 200 GiB free (400 GiB for an explicit -noD). statvfs
+  # sees filesystem free space; a per-user quota can still be lower.
+  case "${CPUPROBE_SQUASH_OPTS:?}" in
+    auto|"-comp lz4"|"-comp lz4 -noD"|"-comp zstd") opts="$CPUPROBE_SQUASH_OPTS" ;;
+    *) say "squash options not allowed"; exit 2 ;;
+  esac
+  free_gib=$(python3 -c 'import os, sys; st = os.statvfs(sys.argv[1]); print(st.f_bavail * st.f_frsize >> 30)' "$stage_dir")
+  need_gib=200; [[ "$opts" == *-noD* ]] && need_gib=400
+  if (( free_gib < need_gib )); then
+    phase_rc import space; say "phase=import stage filesystem has under ${need_gib} GiB free"; exit 1
+  fi
+  printf '%s' "$opts" > "$STATE/squash"
+  printf 'requested\t%s\nfree_gib\t%s\n' "$opts" "$free_gib" > "$stage_dir/out/squash.tsv"
+  case "$opts" in
+    auto) if (( free_gib >= 400 )); then say "squash: nod"; else say "squash: lz4"; fi ;;
+    *-noD*) say "squash: nod" ;; *zstd*) say "squash: zstd" ;; *) say "squash: lz4" ;;
+  esac
+  mkdir -m 700 "$stage_dir/img" "$stage_dir/enroot-config"
+  say "phase=import"
+  ( cd "$stage_dir/bundle" && ENROOT_CONFIG_PATH="$stage_dir/enroot-config" ENROOT_SQUASH_OPTIONS="$opts" \
+      timeout --preserve-status -k "$KILL_GRACE_S" "${IMPORT_LIMIT_MIN}m" \
+      ./scripts/ci_fullpass.sh --import-only --out "$stage_dir/out/login" --images ./images.json \
+        --image-dir "$stage_dir/img" --import-jobs 4 \
+        --setup-venv --venv-dir "$stage_dir/pyenv" --venv-arch aarch64 --venv-glibc 2.34 ) \
+    > "$LOGS/import.log" 2>&1 || rc=$?
+  find "$stage_dir/img" -maxdepth 1 -name '.import-work-*' -exec rm -rf {} + 2>/dev/null || true
+  phase_rc import "$rc"
+  say "phase=import rc=$rc $(rc_word "$rc")"
+  (( rc == 0 )) || exit "$rc"
+}
+
+allocate() {
+  local rc=0
+  say "phase=allocate"
+  # salloc reports the job id and node names on stderr: file only.
+  salloc --no-shell --partition=batch --account=benchmark --nodes=1 --gres=gpu:4 \
+    --exclusive --mem=0 --time=375 --job-name="$JOB_NAME" \
+    > "$LOGS/allocation.log" 2>&1 || rc=$?
+  if (( rc == 0 )); then
+    python3 - "$LOGS/allocation.log" "$STATE/job" <<'PY' || rc=1
+import re, sys
+ids = sorted(set(re.findall(r"(?:Granted|Pending) job allocation ([0-9]+)", open(sys.argv[1]).read())))
+if len(ids) != 1:
+    sys.exit(1)
+open(sys.argv[2], "w").write(ids[0])
+PY
+  fi
+  phase_rc allocate "$rc"; (( rc == 0 )) || { say "phase=allocate rc=$rc"; exit "$rc"; }
+  date +%s > "$STATE/t_grant"
+  say "phase=allocated"
+}
+
+progress_line() {
+  # Prints one sanitized line from the harness progress file, or nothing.
+  python3 - "$1" <<'PY'
+import json, re, sys
+try:
+    p = json.load(open(sys.argv[1]))
+    point, done, total = str(p["point"]), int(p["done"]), int(p["total"])
+except Exception:
+    sys.exit(0)
+if not (re.fullmatch(r"c[0-9]{1,4}", point) and 0 <= done <= total < 10**9):
+    sys.exit(0)
+line = f"[cpu-probe] point {point}: {done}/{total} actions"
+state = p.get("state")
+if isinstance(state, str) and re.fullmatch(r"[a-z][a-z0-9_-]{0,23}", state):
+    line += f" state={state}"
+for key in ("A2", "W"):  # numbers only; anything else is dropped
+    v = p.get(key)
+    if isinstance(v, (int, float)) and not isinstance(v, bool) and abs(v) < 1e9 and v == v:
+        line += f" {key}={v:.4g}"
+print(line)
+PY
+}
+
+node_step() {
+  # A host step sharing the allocation (--overlap) with every allocated CPU (--whole), pinned to
+  # the harness socket's NUMA CPUs so orchestration and sampling stay off the socket under test
+  # (GB200: socket N = NUMA node N, CPUs 0-71 / 72-143). $1 = working directory. Callers
+  # redirect all output to files.
+  local dir="$1"; shift
+  srun --quiet --jobid="$(job_id)" --overlap --whole --nodes=1 --ntasks=1 --cpu-bind=none \
+    --chdir="$dir" \
+    bash -c 'exec taskset -c "$(cat "/sys/devices/system/node/node$1/cpulist")" "${@:2}"' \
+    _ "${HARNESS_SOCKET:?}" "$@"
+}
+
+run() {
+  local stage_dir rc=0 pid spid
+  stage_dir="$(stage)"
+  [[ -n "$(job_id)" ]] || { say "no allocation"; exit 1; }
+  HARNESS_SOCKET=$(( 1 - ${CPUPROBE_SOCKET:?} ))
+
+  # Harness time budget: end (SIGTERM plus the kill grace) inside both the allocation and the job,
+  # leaving 20 min of the job for encryption, upload and finalize. The harness runs c1 last, so a
+  # cut costs c1 (rc 21) and keeps the points already saved.
+  local now budget_s job_left alloc_left
+  now=$(date +%s)
+  job_left=$(( JOB_LIMIT_MIN * 60 - (now - $(cat "$STATE/t0")) - 20 * 60 ))
+  alloc_left=$(( ALLOC_LIMIT_MIN * 60 - (now - $(cat "$STATE/t_grant")) - KILL_GRACE_S - 5 * 60 ))
+  budget_s=$(( job_left < alloc_left ? job_left : alloc_left ))
+  say "harness budget min=$(( budget_s / 60 ))"
+  (( budget_s >= 30 * 60 )) || { phase_rc run budget; say "phase=run skipped (budget)"; budget_s=0; }
+
+  # Host-side power sampler: every hwmon power_meter channel at 1 Hz, outside any container.
+  mkdir -p "$stage_dir/out/compute/power"   # umask 077
+  node_step /tmp bash -c '
+    out="$1"; printf "t\tlabel\tuw\n" > "$out"
+    while :; do
+      now=$(date +%s.%N)
+      for d in /sys/class/hwmon/hwmon*; do
+        [ "$(cat "$d/name" 2>/dev/null || cat "$d/device/name" 2>/dev/null)" = power_meter ] || continue
+        for f in "$d"/power*_average "$d"/device/power*_average; do
+          [ -r "$f" ] || continue
+          label=$(cat "${f%_average}_oem_info" 2>/dev/null || echo "${f##*/}")
+          printf "%s\t%s\t%s\n" "$now" "$label" "$(cat "$f" 2>/dev/null)"
+        done
+      done >> "$out"
+      sleep 1
+    done' _ "$stage_dir/out/compute/power/hwmon.tsv" > "$LOGS/sampler.log" 2>&1 &
+  spid=$!
+
+  local t_run cut=0
+  t_run=$(date +%s)
+  if (( budget_s > 0 )); then
+    say "phase=run"
+    # The script spawns its own per-slot `srun --overlap --mem=8G` steps and detects --whole.
+    # --preserve-status keeps the harness's own rc (21 after SIGTERM). A cancelled job kills the
+    # srun client, which ends the step. srun exports this environment, ENROOT_SQUASH_OPTIONS
+    # included, for any image the compute pass still has to import.
+    ENROOT_SQUASH_OPTIONS="$(cat "$STATE/squash")" \
+    node_step "$stage_dir/bundle" timeout --preserve-status -k "$KILL_GRACE_S" "${budget_s}s" \
+      bash "$stage_dir/bundle/scripts/ci_fullpass.sh" \
+        --socket "$CPUPROBE_SOCKET" --harness-socket "$HARNESS_SOCKET" --points "${CPUPROBE_POINTS:?}" \
+        --seed 20261220 --sessions 112 --mem 8G --timeout 30 \
+        --session-dir "$SESSION_DIR" --out "$stage_dir/out/compute" \
+        --images "$stage_dir/bundle/images.json" --image-dir "$stage_dir/img" \
+        --venv-dir "$stage_dir/pyenv" --import-jobs 4 \
+      > "$LOGS/harness.log" 2>&1 &
+    pid=$!
+    while kill -0 "$pid" 2>/dev/null; do
+      for _ in $(seq 60); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+      progress_line "$stage_dir/out/compute/progress.json"
+    done
+    wait "$pid" || rc=$?
+    # rc 21 at the end of the budget is the planned cut, not a failure.
+    if (( rc == 21 && $(date +%s) - t_run >= budget_s - 5 )); then cut=1; fi
+    phase_rc run "$rc"
+    say "phase=run rc=$rc $(rc_word "$rc")"
+    (( cut == 0 )) || echo "::warning::CPU probe hit its time budget; the last point was cut (rc 21)"
+  else
+    rc=1
+  fi
+
+  kill "$spid" 2>/dev/null || true; wait "$spid" 2>/dev/null || true
+  local src=0
+  node_step /tmp rm -rf "$SESSION_DIR" > "$LOGS/session-cleanup.log" 2>&1 || src=$?
+  phase_rc session-cleanup "$src"
+  # The node is no longer needed: release it before encrypting on the runner host.
+  scancel --quiet "$(job_id)" >> "$LOGS/finalize.log" 2>&1 || true
+
+  # CI logs and phase codes can name nodes, so they travel only inside the encrypted bundle.
+  mkdir -p "$stage_dir/out/ci-logs"
+  cp "$LOGS"/*.log "$stage_dir/out/ci-logs/" 2>/dev/null || true
+  cp "$STATE/phases.tsv" "$stage_dir/out/ci-logs/phases.tsv"
+
+  say "phase=encrypt"
+  local erc=0
+  mkdir -p "$RUNNER_TEMP/cpuprobe-upload"
+  tar -C "$stage_dir/out" -cf - . | gzip -9 \
+    | "$stage_dir/age/age" -r "${CPUPROBE_AGE_RECIPIENT:?}" -o "$RUNNER_TEMP/cpuprobe-upload/results.tar.gz.age" \
+    2> "$LOGS/encrypt.log" || erc=$?
+  say "phase=encrypt rc=$erc"
+  if (( erc == 0 )) && [[ -s "$RUNNER_TEMP/cpuprobe-upload/results.tar.gz.age" ]]; then
+    say "encrypted bytes=$(stat -c %s "$RUNNER_TEMP/cpuprobe-upload/results.tar.gz.age")"
+  else
+    rm -f "$RUNNER_TEMP/cpuprobe-upload/results.tar.gz.age"
+  fi
+  (( cut == 1 )) && rc=0
+  (( rc == 0 && erc == 0 )) || exit $(( rc ? rc : erc ))
+}
+
+finalize() {
+  # Runs on success, failure and cancellation. Prints only phase words.
+  say "phase=finalize"
+  local job; job="$(job_id)"
+  if [[ -n "$job" ]]; then
+    timeout 60 srun --quiet --jobid="$job" --overlap --nodes=1 --ntasks=1 --chdir=/tmp \
+      rm -rf "$SESSION_DIR" >> "$LOGS/finalize.log" 2>&1 || true
+  fi
+  # By name too: a salloc killed while pending never wrote its id.
+  scancel --quiet --name="$JOB_NAME" --user="$(id -u)" >> "$LOGS/finalize.log" 2>&1 || true
+  [[ -n "$job" ]] && scancel --quiet "$job" >> "$LOGS/finalize.log" 2>&1 || true
+  for _ in $(seq 36); do
+    if [[ -z "$(squeue -h -u "$(id -u)" -n "$JOB_NAME" -o %A 2>>"$LOGS/finalize.log")" ]]; then break; fi
+    sleep 5
+  done
+  if [[ -s "$STATE/stage" ]]; then
+    local stage_dir base; stage_dir="$(stage)"; base="$(shared_root)/.cpuprobe-$(id -u)"
+    if [[ "$(dirname "$stage_dir")" == "$base" && "$(basename "$stage_dir")" == "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-"* && ! -L "$stage_dir" ]]; then
+      rm -rf "$stage_dir" >> "$LOGS/finalize.log" 2>&1 || say "stage removal failed"
+    else
+      say "refusing unsafe stage cleanup"
+    fi
+  fi
+  rm -rf "$LOGS" "$STATE"
+  say "phase=released"
+}
+
+case "${1:-}" in
+  fetch) fetch ;;
+  import) import_images ;;
+  allocate) allocate ;;
+  run) run ;;
+  finalize) finalize ;;
+  *) say "usage: fetch|import|allocate|run|finalize"; exit 2 ;;
+esac
