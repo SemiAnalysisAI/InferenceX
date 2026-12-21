@@ -129,7 +129,7 @@ The caller-side quantize is **inside the measured dispatch**, since a forward pa
 compare the two to determine whether the smaller payload offsets quantization cost.
 
 `implementation.fp8_consume` defaults to `native`. The benchmark runs no expert GEMM.
-It prepares one BF16 combine input before timing and reuses it for every pair.
+For FP8 with native consumption, it prepares one BF16 combine input before timing and reuses it for every pair.
 `CX_FP8_CONSUME=dequant` stages every pair from its own dispatch, as vLLM's
 quant-format mismatch fallback does. It is a verification hatch, not a second metric
 (`dequant roundtrip ~= roundtrip + stage`).

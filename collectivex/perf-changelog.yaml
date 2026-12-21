@@ -262,5 +262,6 @@
   modes: [normal]
   ep: [16]
   phases: [prefill]
+  precisions: [bf16]
   description:
-    - Re-measure EP16 BF16 prefill under the current adapter contract with a 5 h hang guard (COLLX_RUN_TIMEOUT=18000). The stored result predates #5733. FP8 still does not finish.
+    - "Re-measure EP16 BF16 prefill under the current adapter contract with a 5 h hang guard (COLLX_RUN_TIMEOUT=18000). The stored result predates PR 5733. FP8 still does not finish."
