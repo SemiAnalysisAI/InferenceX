@@ -15053,3 +15053,11 @@
   description:
     - "Update the SGLang image from v0.5.23-cu130 to v1.0.1-cu130, pinning the v0.5.23 Mamba cache settings."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5861
+
+- config-keys:
+    - kimik3.1-fp4-mi355x-vllm-agentic-disagg-mtp
+    - kimik3.1-fp4-mi355x-vllm-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the vLLM image from kimi-k31-278c367 and kimi-k31-020490a to kimi-k31-0dab470 and declare KV offload DRAM sizes."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5806
