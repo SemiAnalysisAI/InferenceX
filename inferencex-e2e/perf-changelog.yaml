@@ -15090,3 +15090,12 @@
     - "Bump tilert 0.2.1 to 0.2.1.post1 (PyPI, 2026-12-21, pinned by sha256), which adds a Prometheus /metrics endpoint to the decode server, and rerun the curve so it carries decode server metrics. Images and serving parameters are unchanged."
     - "Declare the existing host KV pool, 64 GiB per prefill DP rank: 512 GiB with four prefill workers and 768 GiB with six."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5856
+
+- config-keys:
+    - dsv41flash-fp4-gb200-sglang-agentic-dspark
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Set dsv4-attn-backend to flashmla_mega for DEP4 HiCache concurrency 64, 96, 160 and 256 and to flashmla for TP4/EP1 concurrency 32."
+    - "Move concurrency 16 from TP4/EP4 to TP4/EP1."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5666
