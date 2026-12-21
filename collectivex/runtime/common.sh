@@ -819,8 +819,7 @@ collx_cleanup_allocation() {
 }
 
 # Enroot cannot reliably import a digest-qualified Docker Hub reference non-interactively, so the
-# import uses the tag; the digest only stamps/checks the squash sidecar. An unresolved digest
-# reuses what is staged (COLLX_IMAGE_REFRESH=1 is then the update hatch).
+# import uses the tag; offline reuse requires a valid digest sidecar.
 collx_select_image() {
   local image="$1" digest
   [[ "$image" =~ ^[A-Za-z0-9._/-]+:[A-Za-z0-9._-]+$ ]] \
@@ -834,7 +833,7 @@ collx_select_image() {
       collx_log "image digest $digest"
     else
       unset COLLX_IMAGE_DIGEST
-      collx_log "image digest unresolved; staged squash reused as-is"
+      collx_log "image digest unresolved; requiring a stamped squash"
     fi
   fi
 }
@@ -928,8 +927,10 @@ collx_squash_verdict() {
     mtime="$(stat -c %Y "$sq" 2>/dev/null || stat -f %m "$sq" 2>/dev/null || echo 0)"
     [ "$mtime" -ge "$refresh_epoch" ] || { printf 'refresh-requested'; return; }
   fi
-  [ ! -f "$sq.digest" ] || IFS= read -r stamp < "$sq.digest" || stamp=""
-  if [ -n "$digest" ] && [ -n "$stamp" ] && [ "$stamp" != "$digest" ]; then
+  [ -f "$sq.digest" ] || { printf 'missing-stamp'; return; }
+  IFS= read -r stamp < "$sq.digest" 2>/dev/null || stamp=""
+  [[ "$stamp" =~ ^sha256:[0-9a-f]{64}$ ]] || { printf 'invalid-stamp'; return; }
+  if [ -n "$digest" ] && [ "$stamp" != "$digest" ]; then
     printf 'digest-moved'; return
   fi
   printf 'reuse'
@@ -939,9 +940,14 @@ collx_squash_verdict() {
 # import its image itself. The file name is the serving launchers' image-tag convention. Echoes the
 # staged path, or fails when there is none or a refresh was requested.
 collx_staged_squash() {
-  local image="$1" staged
+  local image="$1" staged verdict
   [ "${COLLX_IMAGE_REFRESH:-0}" = 0 ] && [ -n "${COLLX_STAGED_IMAGE_DIR:-}" ] || return 1
   staged="$COLLX_STAGED_IMAGE_DIR/$(printf '%s' "$image" | sed 's#[/:@#]#_#g').sqsh"
+  verdict="$(collx_squash_verdict "$staged" "$COLLX_IMAGE_DIGEST" "")"
+  if [ "$verdict" != reuse ]; then
+    collx_log "rejected operator-staged squash ($verdict)"
+    return 1
+  fi
   if unsquashfs -l "$staged" >/dev/null 2>&1; then
     collx_log "using operator-staged image: $staged"
     printf '%s' "$staged"
@@ -951,7 +957,20 @@ collx_staged_squash() {
   return 1
 }
 
-# Echoes the squash file path.
+collx_probe_tag() {
+  python3 "$COLLX_RUNTIME_DIR/probe.py" image-digest "$1"
+}
+
+collx_stamp_import() {
+  local sq="$1" image="$2" digest="$3" observed
+  observed="$(collx_probe_tag "$image")" || return 1
+  if [ -z "$observed" ] || [ "$observed" != "$digest" ]; then
+    echo "image digest changed or unresolved after import" >&2
+    return 1
+  fi
+  printf '%s\n' "$digest" > "$sq.digest" && chmod a+r "$sq.digest"
+}
+
 collx_ensure_squash() {
   local squash_dir="$1" image="$2" key sq locks lock_fd log verdict refresh_epoch=""
   local enroot_local="" import_rc=0 machine
@@ -990,6 +1009,8 @@ collx_ensure_squash() {
   if [ "$verdict" = reuse ]; then
     collx_log "container squash ready (reusing staged import)"
   else
+    collx_log "rejected cached squash ($verdict)"
+    [[ "$COLLX_IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || return 1
     collx_log "importing configured container image ($verdict)"
     # Never replace another user's image: shared image dirs need not be sticky.
     if [ -e "$sq" ] && [ ! -O "$sq" ]; then
@@ -1020,7 +1041,7 @@ collx_ensure_squash() {
     # World-readable so another account's launcher can reuse the squash instead of dying on
     # pyxis's "Invalid image format" against a 0600 file.
     chmod a+r "$sq" 2>/dev/null || true
-    printf '%s\n' "${COLLX_IMAGE_DIGEST:-}" > "$sq.digest" 2>> "$log" || true
+    collx_stamp_import "$sq" "$image" "$COLLX_IMAGE_DIGEST" || return 1
     # Retired per-run names of this image; the age gate spares a file a concurrent old-generation
     # run may still be reading.
     find "$squash_dir" -maxdepth 1 -type f -user "$(id -u)" \
@@ -1068,11 +1089,16 @@ collx_ensure_squash_on_job() {
       bash -s -- "$sq" "$lock" "$image" "$COLLX_IMAGE_PLATFORM" "$refresh_epoch" \
       "${COLLX_IMAGE_DIGEST:-}" "$(printf '%s' "$image" | sed 's#[/:@#]#_#g')" \
       > "$log" 2>&1 <<< "$(collx_squash_import_script)" || rc=$?
+    grep -E '^rejected cached squash |^image digest changed or unresolved after import$' "$log" >&2 || true
     [ "$rc" = 0 ] && { printf '%s' "$sq"; return 0; }
     # 13 is the remote block's architecture guard; a platform mismatch never improves on retry.
     if [ "$rc" = 13 ]; then
       collx_log "ERROR: container image platform does not match the allocated architecture"
       collx_log_tail "$log"
+      return 1
+    fi
+    if [ "$rc" = 16 ]; then
+      collx_log "ERROR: cannot resolve or stamp the image digest"
       return 1
     fi
     if [ "$rc" = 15 ]; then
@@ -1095,7 +1121,14 @@ collx_ensure_squash_on_job() {
 # The per-node import block for collx_ensure_squash_on_job. It carries collx_squash_verdict
 # because storage may be node-local, so each node judges its own staged file.
 collx_squash_import_script() {
-  declare -f collx_squash_verdict
+  declare -f collx_squash_verdict collx_stamp_import
+  # Compute nodes may not see the launcher checkout.
+  cat <<'PROBE'
+collx_probe_tag() {
+  python3 - image-digest "$1" <<'PYTHON'
+PROBE
+  cat "$COLLX_RUNTIME_DIR/probe.py"
+  printf 'PYTHON\n}\n'
   cat <<'BASH'
 set -eo pipefail
 sq="$1"; lock="$2"; image="$3"; platform="$4"
@@ -1126,6 +1159,8 @@ verdict="$(collx_squash_verdict "$sq" "$digest" "$refresh_epoch")"
 if [ "$verdict" = reuse ]; then
   echo 'container squash ready (reusing staged import)'
 else
+  echo "rejected cached squash ($verdict)" >&2
+  [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || exit 16
   echo "importing configured container image ($verdict)"
   enroot version || true
   df -hT "$ENROOT_TEMP_PATH" "$(dirname "$sq")" || true
@@ -1144,7 +1179,7 @@ else
   enroot import -o "$sq" "docker://$image" </dev/null
   unsquashfs -l "$sq" >/dev/null 2>&1
   chmod a+r "$sq" 2>/dev/null || true
-  printf '%s\n' "$digest" > "$sq.digest" || true
+  collx_stamp_import "$sq" "$image" "$digest" || exit 16
   # Retired per-run names of this image never get touched again; the age gate
   # spares a file a concurrent old-generation run may still be reading.
   find "$(dirname "$sq")" -maxdepth 1 -type f -user "$(id -u)" -name "*_${sanitized}.sqsh" \
@@ -1248,6 +1283,58 @@ collx_cleanup_stage() {
   collx_log "removed generated per-execution stage directory"
 }
 
+collx_confirm_image_digest() {
+  local stamps stamp count=0
+  # Squash storage can be node-local, even when every rank sees the same path.
+  stamps="$(srun --jobid="$JOB_ID" --nodes="$NODES" --ntasks="$NODES" --ntasks-per-node=1 \
+    --chdir=/tmp cat "$SQUASH_FILE.digest")" || return 1
+  while IFS= read -r stamp; do
+    [[ "$stamp" =~ ^sha256:[0-9a-f]{64}$ ]] || return 1
+    [ -z "$COLLX_IMAGE_DIGEST" ] || [ "$stamp" = "$COLLX_IMAGE_DIGEST" ] || return 1
+    export COLLX_IMAGE_DIGEST="$stamp"
+    count=$((count + 1))
+  done <<< "$stamps"
+  [ "$count" = "$NODES" ]
+}
+
+collx_case_timeout() {
+  if [ -n "$COLLX_RUN_TIMEOUT" ]; then
+    printf '%s' "$COLLX_RUN_TIMEOUT"
+  elif [ "$COLLX_BENCH" = swap-blocks ]; then
+    # Two cases share 45 minutes with preparation, kill grace and collection.
+    printf '1200'
+  else
+    printf '5400'
+  fi
+}
+
+collx_finish_case() {
+  # Only the scheduler sees teardown failures on ranks other than the writer.
+  local rc=0
+  wait "$1" || rc=$?
+  [ "$COLLX_BENCH" != swap-blocks ] || return "$rc"
+  if [ "$rc" = 0 ]; then
+    mv -- "$2.pending" "$2"
+    return
+  fi
+  if [ -f "$2.pending" ]; then
+    python3 - "$2" "$rc" <<'PYTHON' || collx_log "ERROR: failed to publish invalid result"
+import json
+from pathlib import Path
+import sys
+
+out = Path(sys.argv[1])
+pending = Path(str(out) + ".pending")
+doc = json.loads(pending.read_text())
+doc["outcome"]["status"] = "invalid"
+doc["outcome"]["reasons"].append(f"benchmark step failed (exit {sys.argv[2]})")
+pending.write_text(json.dumps(doc) + "\n")
+pending.replace(out)
+PYTHON
+  fi
+  return "$rc"
+}
+
 # Per-case benchmark inputs travel as benchmark argv decoded from the shard control (config.py
 # case-args), never as env; launchers supply only allocation/container policy.
 # shellcheck disable=SC2153
@@ -1259,6 +1346,7 @@ collx_run_shard() {
     || collx_die "invalid shard launcher placement"
   [ -n "${JOB_ID:-}" ] && [ -n "${SQUASH_FILE:-}" ] \
     && [ -n "${CONTAINER_MOUNTS:-}" ] || collx_die "shard launcher is incomplete"
+  collx_confirm_image_digest || collx_die "missing or inconsistent image digest stamps"
   wrap="$(collx_source_backend_env)"$'\n'"$(collx_slurm_rank_wrapper)"
 
   collx_resolve_slurm_rendezvous "$JOB_ID"
@@ -1300,10 +1388,8 @@ collx_run_shard() {
       || { rm -f "$argv_file"; collx_die "case $ci produced no benchmark arguments"; }
     collx_log "case[$((ci + 1))/$expected_cases] $COLLX_BENCH ranks=$NGPUS"
     runtime_log="$(collx_private_log_path "runtime-c$(printf '%03d' "$ci")")"
-    # A hang guard, not a work budget: FP8 prefill and multi-node EP16 prefill on pools with
-    # slow GPU-NIC p2p (see docs/methodology.md) legitimately run past 30 minutes. 5400 stays
-    # inside the 300-minute allocation. In the background, so an interrupt's trap runs at once.
-    timeout -k 30 "${COLLX_RUN_TIMEOUT:-5400}" \
+    local result="$MOUNT_SRC/collectivex/${ep_args[-1]}"
+    timeout -k 30 "$(collx_case_timeout)" \
       srun --jobid="$JOB_ID" --nodes="$NODES" \
       --ntasks="$NGPUS" --ntasks-per-node="$GPN" --chdir=/tmp \
       --container-name="$container_name" --container-image="$SQUASH_FILE" \
@@ -1311,7 +1397,7 @@ collx_run_shard() {
       --export=ALL \
       bash -c "$wrap" _ "${ep_args[@]}" \
       </dev/null >"$runtime_log" 2>&1 &
-    if ! wait "$!"; then
+    if ! collx_finish_case "$!" "$result"; then
       collx_log "ERROR: case $ci failed"
       collx_log_tail "$runtime_log"
       failed_cases=$((failed_cases + 1))

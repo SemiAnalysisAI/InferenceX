@@ -1224,14 +1224,18 @@ def _sweep(fail_indices, error_indices, chain_error, backend_factory=None,
         out = Path(directory) / "result.json"
         stdout = io.StringIO()
         with mock.patch.dict(sys.modules, {"routing": fake_routing()}), \
-                mock.patch.dict(os.environ, {"COLLX_ATTEMPT_ID": "1"}), \
+                mock.patch.dict(os.environ, {"COLLX_ATTEMPT_ID": "1", "COLLX_IMAGE_DIGEST": "sha256:" + "a"*64}), \
                 mock.patch.object(ep_harness, "run_expert_oracle", fake_oracle), \
                 mock.patch.object(ep_harness, "chain_output_matches", fake_output_match), \
                 contextlib.redirect_stdout(stdout):
             rc = ep_harness.run_sweep(
                 make_args(out), backend, value_torch(), _FakeDist(), "cuda:0", 0, 1
             )
+        if rc == 0:
+            assert not out.exists()
+            out = Path(f"{out}.pending")
         doc = json.loads(out.read_text())
+        assert doc["provenance"]["image_digest"] == "sha256:" + "a"*64
     return SimpleNamespace(
         rc=rc, doc=doc, rows=doc["measurement"]["rows"], events=events,
         oracle_calls=oracle_calls, output_checks=output_checks,

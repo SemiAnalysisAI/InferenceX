@@ -112,7 +112,7 @@ result:
 | `COLLX_ALIGN_SPIN_US` | `2000` | the per-sample rank-alignment spin |
 
 `COLLX_TIME` (allocation minutes: 300 per EP shard and 45 per swap-blocks shard unless set),
-`COLLX_RUN_TIMEOUT` (the per-case hang guard, 5400 s), `COLLX_IMAGE_REFRESH=1` (re-import the
+`COLLX_RUN_TIMEOUT` (the per-case hang guard, 5400 s for EP and 1200 s for swap-blocks), `COLLX_IMAGE_REFRESH=1` (re-import the
 image) and `COLLX_ALLOCATION=sbatch` change only how a shard runs. `COLLX_ALLOCATION=sbatch` holds
 the nodes with a batch job that only sleeps instead of `salloc`. It is for a pool whose controller
 kills interactive allocations about ten seconds after granting them while batch jobs run; every
@@ -196,6 +196,8 @@ drives.
 
 Enroot caches images by tag and platform per pool (per node for node-local storage on mi355x).
 A registry digest change detected at launch or `COLLX_IMAGE_REFRESH=1` triggers re-import.
+Each squash needs a matching `.digest` sidecar. If the registry is unavailable, all nodes must
+agree on a valid stamp. Fresh imports require a resolved digest.
 Another account's readable, current squash can be reused. Replacement or deletion stops the launch.
 The cluster-local [backend cache](docs/methodology.md#image-pinning-and-build-isolation) mounts
 only at `/cx-cache` (DeepEP and UCCL-EP pins in `runtime/common.sh`, `nccl-extensions` wheels,

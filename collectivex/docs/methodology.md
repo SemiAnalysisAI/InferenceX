@@ -75,15 +75,14 @@ ladder's top and runs every rung.
 
 ### Unmeasured Cases
 
-Kimi K3.1 Pro coverage has yet to be measured. The published DeepSeek-V4-Pro run lacked results
-for eleven registered EP cases.
+Registered cases that have produced no result:
 
-- **h100-dgxc EP16 prefill, deepep-v2 `normal` and nccl-ep `low-latency`** (four cases) did not
+- **h100-dgxc EP16 prefill, deepep-v2 `normal` and nccl-ep `low-latency`** (four cases) do not
   finish through the EFA proxy inside `COLLX_RUN_TIMEOUT`.
 - **mi355x mori EP16** (six cases) failed to start because the hosts' AINIC user space differed
   from the vLLM v0.32.0 ROCm image's.
-- **mi325x uccl-ep `low-latency` EP16 FP8** stalled before the first measurement
-  ([uccl-project/uccl#1111](https://github.com/uccl-project/uccl/issues/1111)). BF16 ran.
+
+mi355x UCCL-EP EP16 is not registered.
 
 ### Precision
 
@@ -111,11 +110,11 @@ counts all 4096 (8192 B per BF16 copy; 4096 + 128 scale bytes per FP8 copy). The
   in the engine); rows carry `-ue8m0`. NCCL EP's DS_FP8E3M4 recipe is a
   library row (TensorRT-LLM sends DeepSeek-FP8 activations in BF16).
 - A missing engine operator fails the row; nothing falls back. `library_config` records
-  `fp8_quantizer`, its version, maximum, floor and scale rounding.
+  `fp8_quantizer` and, for caller-side quantizers, its version, maximum, floor and scale rounding.
 
 The caller-side quantize is **inside the measured dispatch**, since a forward pass pays it. An FP8
 `normal` dispatch therefore covers quantize plus transport and its BF16 control transport alone;
-compare the two at the top of the ladder, where the halved payload repays the quantize launch.
+compare the two to determine whether the smaller payload offsets quantization cost.
 
 `implementation.fp8_consume` is `native` by default: the expert GEMM consumes FP8 directly, as vLLM
 and SGLang do. `CX_FP8_CONSUME=dequant` stages every pair from its own dispatch, as vLLM's
@@ -198,8 +197,8 @@ Built from source with `USE_DMABUF=1 PER_EXPERT_BATCHING=1` (`implementation.lib
 
 - **`normal`** is vLLM's `deepep_ht` path (20 SMs, per-call dispatch/combine configs). Its dispatch
   polls the host before launching, so it stays eager and passes the host gate
-  ([Rank Alignment](#rank-alignment)). Its pair period therefore runs above its roundtrip at small T
-  (by up to 95 µs BF16 and 230 µs FP8).
+  ([Rank Alignment](#rank-alignment)). Host polling can affect both the pair period and
+  roundtrip. The gap varies in sign and magnitude.
 - **`low-latency`** issues DeepEP V2's calls with vLLM's 256-token receive on unpatched kernels
   (4096-wide padded, as vLLM would run this model). MI300X and MI325X
   are excluded because HIP dispatch has at most 16 warps. Top-16 requires 16 sending warps
@@ -214,11 +213,10 @@ Built from source with `USE_DMABUF=1 PER_EXPERT_BATCHING=1` (`implementation.lib
 - **h200-dgxc** sets `network.uccl_relaxed_ordering` to build UCCL with the non-EFA GPU buffer
   registration patched to add `IBV_ACCESS_RELAXED_ORDERING`. Strict ordering made low-latency EP16 about 5x slower
   there (BF16, 256 tokens per rank: 10,051 µs strict, 1,929 µs relaxed). The same mask also covers the host-pinned fallback registration. Patched builds report `UCCL_RELAXED_ORDERING=1` in `implementation.library_version`.
-- **h200-dgxc EP16** uses a 1040-token RDMA receive ring (`network.uccl_rdma_recv_tokens`), because
+- **h200-dgxc EP16 normal dispatch** uses a 1040-token RDMA receive ring (`network.uccl_rdma_recv_tokens`), because
   vLLM's config deadlocks BF16 prefill
   ([uccl-project/uccl#1110](https://github.com/uccl-project/uccl/issues/1110)). Rows carry
   `-rdmarecv1040` and are library rows until UCCL is fixed.
-- mi355x EP16 is not registered: it runs about 13x under UCCL's documented bandwidth.
 
 ### MoRI
 
@@ -330,7 +328,8 @@ restart together, up to three times (`chain_health.host_retried_siblings`, `host
 ### Chained Pair Period
 
 A decode loop pays the pipeline's steady-state **period** per MoE layer. `benchmark_chain` issues
-dispatch→combine pairs back to back with no host sync and drops the first 16 as fill. Decode
+dispatch→combine pairs without harness synchronization between pairs and drops the first 16
+as fill. Backends can still poll on the host. Decode
 runs 16 trials per point and prefill 4 (`configs/sweep.json`).
 
 ![Three sibling chains](img/chained-pairs.svg)
@@ -345,8 +344,7 @@ Each trial runs three sibling chains of 128 pairs. The harness computes
    for an even rank count.
 3. The headline p50 is the median of the trials' span medians (the mean of the middle two).
    All ranks agree within a trial, but a chain can settle on a different level each time it
-   runs (UCCL-EP normal at T=1 on B200: 301 to 495 µs over 12 trials), so the trials are the
-   independent samples, not the pairs.
+   runs. The trials are the independent samples.
 4. The tails (nearest-rank p90, p95, p99) pool the pair medians, each trial's shifted so their
    p50 sits on that trial's own span. A trial gives tails only if its two chains ran at the
    same level: its window p50 minus span must sit within 5% of its span (at least 2 µs) of the
@@ -361,8 +359,8 @@ and may sit between them. `window_overhead_us` holds the percentiles of the per-
 included. `sample_count` stays the number of pair windows measured. Rows measured before this
 rule carry `chained-span-median`: 4 trials, every trial shifted and pooled.
 
-An engine's decode graph has no event between layers. At T=1, the pair windows read above the
-span by 4 to 14 µs on NVIDIA EP8 and about 6 µs on AMD, depending on the pool and library.
+An engine's decode graph has no event between layers. Differences between pair and span timing
+can include variation between sibling chains.
 
 The **floors chain** times dispatch and combine separately. For each operation and kept pair,
 take the minimum across ranks. `chain_floor_us.dispatch` and `.combine` (`chained-cross-rank-min`)
@@ -477,7 +475,7 @@ each re-run. Unsupported or never-run cells produce none.
   with its version), `cpu` (per rank: torch intra-op and inter-op threads, `OMP_NUM_THREADS`, CPU
   affinity mask size) and `gpu_clocks`, each rank's SM clock after every
   burst, with `sm_clock_ratio_min` and `slow_gpu` (ratio below 0.95 or 5% of passes throttled).
-- `provenance`: image tag, source SHA and `source_dirty` (dirty results are never published).
+- `provenance`: image tag, `image_digest` from the squash stamp, source SHA and `source_dirty` (dirty results are never published).
 - `outcome`: `status` (`success` or `invalid`) and `reasons`.
 
 ## Identity
@@ -489,7 +487,7 @@ each re-run. Unsupported or never-run cells produce none.
 | Backend | Families |
 |---|---|
 | deepep-v2 | `v2-elastic-buffer-vllm-nosync-gids-asynccombine` (+`-relaxed-ordering`, `-aws-efa-fork`, `-sms<n>` where the registry rate sets the SM count); `legacy-buffer-ll-w4096-hook` (+`-ue8m0`) |
-| deepep-v26 | `v26-ep-buffer-vllm-nosync-gids-asynccombine` |
+| deepep-v26 | `v26-ep-buffer-vllm-nosync-gids-asynccombine` (+`-sms<n>` where the registry rate sets the SM count) |
 | uccl-ep | `uccl-legacy-buffer-vllm-ht-async-gids` (+`-rdmarecv<tokens>`, `-inflight<bytes>`); `uccl-legacy-buffer-ll-w4096-hook` (+`-ue8m0`, `-inflight<bytes>`) |
 | mori | `intranode-vllm`, `inter-node-v1-vllm`, `inter-node-v1ll-vllm-cap512` (+`-sdma`) |
 | nccl-ep | `nccl-ep-v02-ht-routed-zc-static`, `nccl-ep-v02-ll-rm`, `nccl-ep-v02-ll-em`, with suffixes in [nccl-ep.md](nccl-ep.md) |

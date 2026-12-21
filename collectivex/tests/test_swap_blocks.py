@@ -1,7 +1,10 @@
 """Measurement behavior and optional real-GPU block-copy checks."""
 
 import argparse
+import json
+import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -11,6 +14,26 @@ import run_swap_blocks as bench
 
 
 class SwapBlocksMeasurementTests(unittest.TestCase):
+    def test_runtime_records_the_image_digest(self):
+        digest = "sha256:" + "a" * 64
+        torch = mock.Mock(__version__="test")
+        torch.version.cuda = torch.version.hip = None
+        torch.cuda.get_device_name.return_value = "test"
+        modules = {"torch": torch, "vllm": mock.Mock(__version__="test"),
+                   "vllm._custom_ops": mock.Mock()}
+        row = {"direction": "h2d", "block_bytes": 8, "num_blocks": 1,
+               "latency": {"percentiles_us": {"p50": 1.0}}}
+        with tempfile.TemporaryDirectory() as directory, mock.patch.dict(sys.modules, modules), \
+                mock.patch.dict(os.environ, {"COLLX_IMAGE_DIGEST": digest}), \
+                mock.patch.object(bench, "run_case", return_value=row), mock.patch("builtins.print"):
+            out = Path(directory) / "swap.json"
+            for expected in (digest, None):
+                if expected is None:
+                    del os.environ["COLLX_IMAGE_DIGEST"]
+                bench.main(["--directions", "h2d", "--block-bytes", "8", "--num-blocks", "1",
+                            "--output", str(out)])
+                self.assertEqual(json.loads(out.read_text())["runtime"]["image_digest"], expected)
+
     def test_payload_budget_includes_boundary_and_records_exclusions(self):
         points, skipped = bench.plan_cases(["h2d"], [8, 17], [1, 2], 16)
         self.assertEqual(

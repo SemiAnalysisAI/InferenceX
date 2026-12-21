@@ -156,6 +156,85 @@ class SquashCacheKeyTests(unittest.TestCase):
             env={"PATH": os.environ["PATH"], "COLLX_IMAGE_PLATFORM": "linux/amd64", **env},
         ).stdout
 
+    def test_node_local_stamps_must_agree_even_offline(self):
+        script = """
+        NODES=2
+        srun() { echo "$first"; echo "$second"; }
+        collx_confirm_image_digest && echo "$COLLX_IMAGE_DIGEST"
+        """
+        env = {"first": self.DIGEST, "second": self.DIGEST}
+        self.assertEqual(self._bash(script, env, []).strip(), self.DIGEST)
+        env["second"] = "sha256:" + "b" * 64
+        self.assertNotEqual(run_common(script, env=env).returncode, 0)
+
+    def test_collect_step_outcome_after_success_teardown_failure_or_timeout(self):
+        for rc in (0, 1, 124):
+            with self.subTest(rc=rc), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                relative = Path("collectivex/results/test/result.json")
+                out = root / "stage" / relative
+                out.parent.mkdir(parents=True)
+                pending = Path(f"{out}.pending")
+                pending.write_text(json.dumps({"outcome": {"status": "success", "reasons": []}}))
+                result = run_common("""
+                    RUNNER=test
+                    COLLX_BENCH=mori
+                    collx_private_log_path() { echo /dev/null; }
+                    (exit "$1") &
+                    collx_finish_case "$!" "$2"
+                    rc=$?
+                    collx_collect_results "$3/stage" "$3" || exit 99
+                    exit "$rc"
+                """, str(rc), str(out), directory)
+                self.assertEqual(result.returncode, rc, result.stderr)
+                self.assertFalse(pending.exists())
+                outcome = json.loads((root / relative).read_text())["outcome"]
+                self.assertEqual(outcome["status"], "invalid" if rc else "success")
+                self.assertEqual(outcome["reasons"], [f"benchmark step failed (exit {rc})"] if rc else [])
+
+    def test_import_stamp_requires_stable_tag_and_is_shared(self):
+        with tempfile.TemporaryDirectory() as directory:
+            sq = Path(directory) / "image.sqsh"
+            stamp = Path(f"{sq}.digest")
+            script = """
+                umask 077
+                collx_probe_tag() { echo "$registry_digest"; }
+                collx_stamp_import "$1" test:tag "$2"
+            """
+            for registry_digest in ("", "sha256:" + "cd" * 32):
+                result = run_common(script, str(sq), self.DIGEST, env={"registry_digest": registry_digest})
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse(stamp.exists())
+            self._bash(script, {"registry_digest": self.DIGEST}, [str(sq), self.DIGEST])
+            self.assertEqual(stamp.read_text(), self.DIGEST + "\n")
+            self.assertEqual(stamp.stat().st_mode & 0o444, 0o444)
+
+    def test_staged_squash_reports_stamp_rejection(self):
+        with tempfile.TemporaryDirectory() as directory:
+            sq = Path(directory) / "test_tag.sqsh"
+            sq.touch()
+            for reason in ("missing-stamp", "invalid-stamp"):
+                result = run_common('COLLX_STAGED_IMAGE_DIR="$1" collx_staged_squash test:tag',
+                                    directory)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f"operator-staged squash ({reason})", result.stderr)
+                Path(f"{sq}.digest").write_text("bad\n")
+
+    def test_swap_timeout_preserves_overrides_and_ep_budget(self):
+        for bench, override, expected in (("swap-blocks", "", "1200"), ("swap-blocks", "42", "42"),
+                                          ("mori", "", "5400")):
+            self.assertEqual(self._bash("collx_case_timeout", {
+                "COLLX_BENCH": bench, "COLLX_RUN_TIMEOUT": override}, []), expected)
+
+    def test_process_group_teardown_failure_fails_the_case(self):
+        torch = types.ModuleType("torch")
+        torch.distributed = mock.Mock()
+        torch.distributed.destroy_process_group.side_effect = RuntimeError("destroy failed")
+        with mock.patch.dict(sys.modules, {"torch": torch, "torch.distributed": torch.distributed}), \
+                contextlib.redirect_stderr(io.StringIO()) as errors:
+            self.assertEqual(ep_backend.EPBackend.finalize(None, 0), 1)
+        self.assertIn("destroy failed", errors.getvalue())
+
     def test_the_path_is_invariant_across_runs_and_digests(self) -> None:
         paths = {
             self._bash('collx_squash_path /squash "$1"', env, [self.IMAGE])
@@ -178,6 +257,9 @@ class SquashCacheKeyTests(unittest.TestCase):
             sq = Path(directory) / "img.sqsh"
             self.assertEqual(verdict(sq), "absent")
             sq.write_bytes(b"x")
+            self.assertEqual(verdict(sq, self.DIGEST), "missing-stamp")
+            Path(f"{sq}.digest").write_text("bad\n")
+            self.assertEqual(verdict(sq), "invalid-stamp")
             Path(f"{sq}.digest").write_text(self.DIGEST + "\n")
             # The registry-blip regression: an unresolved digest must reuse the
             # stamped file, never re-import tens of GB.
@@ -1009,6 +1091,7 @@ for _ in $(seq 1500); do sleep 0.2; done
     SRUN = """
 case "$*" in
   *"hostname -s"*) echo node-a ;;
+  *.sqsh.digest*) printf "sha256:%064d\\n" 1 ;;
   *prepare_backend.sh*) ;;
   *"enroot remove"*)
     [ -e "$ROOT/case-stopped" ] && echo after-the-case >> "$ROOT/removals" \\

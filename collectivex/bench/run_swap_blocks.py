@@ -260,6 +260,7 @@ def main(argv: list[str] | None = None) -> int:
             "hip": torch.version.hip,
             "device": torch.cuda.get_device_name(args.device),
             "device_index": args.device,
+            "image_digest": os.environ.get("COLLX_IMAGE_DIGEST"),
             "image": os.environ.get("COLLECTIVEX_IMAGE"),
             "source_sha": os.environ.get("COLLECTIVEX_SOURCE_SHA")
             or os.environ.get("GITHUB_SHA"),

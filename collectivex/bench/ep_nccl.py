@@ -932,7 +932,9 @@ class NCCLEPBackend(EPBackend):
             dist.barrier()
             dist.destroy_process_group()
         except Exception:
-            return 1
+            import traceback
+            traceback.print_exc()
+            rc = rc or 1
         return rc
 
     def _destroy_handles(self):
