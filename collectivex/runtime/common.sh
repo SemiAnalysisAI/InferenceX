@@ -180,8 +180,9 @@ collx_load_operator_config() {
   unset COLLX_EXCLUDE_NODES COLLX_NODELIST COLLX_LOCK_DIR COLLX_MASTER_PORT
   unset COLLX_SOCKET_IFNAME COLLX_RDMA_DEVICES COLLX_IB_GID_INDEX COLLX_RDMA_SERVICE_LEVEL
   unset COLLX_RDMA_TRAFFIC_CLASS COLLX_RAIL_ISOLATED COLLX_SINGLE_NODE_RDMA_DEVICES COLLX_RDMA_FABRIC
-  unset COLLX_RDMA_RELAXED_ORDERING COLLX_RDMA_GBS COLLX_HOST_VERBS_PROVIDER
-  unset COLLX_UCCL_RDMA_RECV_TOKENS COLLX_UCCL_INFLIGHT_BYTES COLLX_DEEPEP_EFA_FORK
+  unset COLLX_RDMA_RELAXED_ORDERING COLLX_RDMA_GBS COLLX_HOST_VERBS_PROVIDER COLLX_NVSHMEM_NIC_AUTO
+  unset COLLX_UCCL_RDMA_RECV_TOKENS COLLX_UCCL_INFLIGHT_BYTES COLLX_DEEPEP_EFA_FORK COLLX_MORI_SOCKET_CONTROL
+  unset COLLX_UCCL_RELAXED_ORDERING
   unset MASTER_ADDR MASTER_PORT RANK WORLD_SIZE LOCAL_RANK LOCAL_WORLD_SIZE
   config_path="${COLLECTIVEX_OPERATOR_CONFIG:-${XDG_CONFIG_HOME:-${HOME}/.config}/inferencex/collectivex.json}"
   if [ ! -e "$config_path" ]; then
@@ -342,9 +343,10 @@ collx_add_host_verbs_provider_mount() {
 # Ranks load the plugin build their rank env names (COLLX_OFI_NCCL_LIB_DIR); otherwise the host's.
 # The AWS fork's unordered hybrid kernels need only weak signals, so DeepEP V2 on the fork can use
 # the plugin's GPU-initiated backend (EFA GDA) where the registry sets deepep_efa_fork to "gda".
-# No pool does: b300's createContext fails in host_register_iomem until the NVIDIA driver is loaded
-# with NVreg_RegistryDwords="PeerMappingOverride=1". nccl-ep and UCCL always stay on the proxy:
-# nccl.ep requires strong signals, which EFA GDA does not provide.
+# b300 does. Its createContext fails in host_register_iomem unless the NVIDIA driver is loaded with
+# NVreg_RegistryDwords="PeerMappingOverride=1". NCCL's own symmetric GIN kernels, initialized at
+# window registration, also request strong signals; DeepEP does not use them, so they are disabled.
+# nccl-ep and UCCL always stay on the proxy: nccl.ep requires strong signals.
 collx_efa_gda_requested() {
   [ "${COLLX_BENCH:-}" = deepep-v2 ] && [ "${COLLX_DEEPEP_EFA_FORK:-}" = gda ]
 }
@@ -353,7 +355,7 @@ collx_apply_efa_profile() {
   local root="$COLLX_EFA_HOST_ROOT" path dir joined=""
   export NCCL_NET_PLUGIN=ofi NCCL_GIN_TYPE=2
   # Type 5 excludes the proxy, so a plugin without a usable GDA backend fails GIN init, not falls back.
-  ! collx_efa_gda_requested || export NCCL_GIN_TYPE=5
+  ! collx_efa_gda_requested || export NCCL_GIN_TYPE=5 NCCL_SYM_GIN_KERNELS_ENABLE=0
   if [ -n "${COLLX_OFI_NCCL_LIB_DIR:-}" ]; then
     export NCCL_NET_PLUGIN="$COLLX_OFI_NCCL_LIB_DIR/libnccl-net-ofi.so" \
       NCCL_TUNER_PLUGIN="$COLLX_OFI_NCCL_LIB_DIR/libnccl-ofi-tuner.so"
@@ -380,8 +382,8 @@ collx_apply_network_profile() {
   local selector rdma_name rdma_names="" ep_nic=""
   local -a selectors
   [[ "$nodes" =~ ^[1-9][0-9]*$ ]] || collx_die "invalid network placement"
-  unset NCCL_NET NCCL_NET_PLUGIN NCCL_TUNER_PLUGIN NCCL_GIN_TYPE NCCL_SOCKET_IFNAME
-  unset GLOO_SOCKET_IFNAME NCCL_IB_HCA
+  unset NCCL_NET NCCL_NET_PLUGIN NCCL_TUNER_PLUGIN NCCL_GIN_TYPE NCCL_SYM_GIN_KERNELS_ENABLE NCCL_SOCKET_IFNAME
+  unset GLOO_SOCKET_IFNAME NCCL_IB_HCA NCCL_IB_DISABLE
   unset NCCL_IB_GID_INDEX NCCL_IB_SL NCCL_IB_TC NCCL_IB_MERGE_NICS NCCL_CROSS_NIC
   unset NVSHMEM_ENABLE_NIC_PE_MAPPING
   unset NVSHMEM_HCA_LIST NVSHMEM_IB_GID_INDEX NVSHMEM_IB_SL NVSHMEM_IB_TRAFFIC_CLASS
@@ -440,10 +442,24 @@ collx_apply_network_profile() {
     return 0
   fi
   export NVSHMEM_HCA_LIST="$COLLX_RDMA_DEVICES"
+  # Positional mapping gives PE i the i-th listed NIC, and is what makes NVSHMEM honour the list.
+  # A pool whose guests hide the GPU-NIC topology (registry nvshmem_nic_auto) lets NVSHMEM choose.
   export NVSHMEM_ENABLE_NIC_PE_MAPPING=1
+  if [ -n "${COLLX_NVSHMEM_NIC_AUTO:-}" ]; then
+    [[ "$COLLX_NVSHMEM_NIC_AUTO" =~ ^[01]$ ]] \
+      || collx_die "invalid nvshmem_nic_auto: $COLLX_NVSHMEM_NIC_AUTO"
+    [ "$COLLX_NVSHMEM_NIC_AUTO" != 1 ] || export NVSHMEM_ENABLE_NIC_PE_MAPPING=0
+  fi
   # RCCL selects its own net plugin; NCCL_NET=IB breaks AMD SKUs.
   if [ "${COLLX_VENDOR:-nvidia}" = amd ]; then
     unset NCCL_NET
+    # RCCL only carries torch.distributed control messages for MoRI. Where its verbs registration
+    # fails (registry mori_socket_control) it uses sockets; MoRI keeps its own RDMA path.
+    if [ -n "${COLLX_MORI_SOCKET_CONTROL:-}" ]; then
+      [[ "$COLLX_MORI_SOCKET_CONTROL" =~ ^[01]$ ]] \
+        || collx_die "invalid mori_socket_control: $COLLX_MORI_SOCKET_CONTROL"
+      [ "${COLLX_BENCH:-}" != mori ] || [ "$COLLX_MORI_SOCKET_CONTROL" != 1 ] || export NCCL_IB_DISABLE=1
+    fi
   else
     export NCCL_NET=IB
   fi
@@ -452,8 +468,6 @@ collx_apply_network_profile() {
   # UCCL-EP (ep/src/rdma.cpp) honors NCCL's leading '=' exact-match and ':port' syntax; a bare
   # name list would prefix-match (mlx5_1 -> mlx5_10..19) and drop the port.
   export UCCL_IB_HCA="=$COLLX_RDMA_DEVICES"
-  # From UCCL's README; this pin's ep/ sources have no reader for it.
-  export UCCL_SOCKET_IFNAME="${COLLX_SOCKET_IFNAME:-}"
   if [ "${COLLX_VENDOR:-nvidia}" = amd ]; then
     # UCCL's README budget for Pollara (2 MiB; it lists 1.5 MiB for Broadcom Thor-2).
     export UCCL_IB_MAX_INFLIGHT_BYTES=2097152 UCCL_IB_MAX_INFLIGHT_NORMAL=1
