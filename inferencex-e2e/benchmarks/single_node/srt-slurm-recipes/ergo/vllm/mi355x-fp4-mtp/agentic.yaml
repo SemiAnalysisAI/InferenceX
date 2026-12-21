@@ -43,7 +43,9 @@ base:
         speculative-config: '{"method":"dspark","model":"Amazon-FMR/Ergo-dspark","revision":"dd6ea892381880c614a3b6167efb37ebd6dc781f","num_speculative_tokens":6,"attention_backend":"TRITON_ATTN","draft_sample_method":"probabilistic","rejection_sample_method":"block"}'
         disable-uvicorn-access-log: true
       env:
-        VLLM_USE_RUST_FRONTEND: '1'
+        # Python frontend: the Rust frontend stops streaming at EOS even with ignore_eos, so
+        # AIPerf ends the request early and E2E latency and ITL read low.
+        VLLM_USE_RUST_FRONTEND: '0'
         VLLM_ROCM_USE_AITER: '1'
         # Native BF16 inputs / FP32 accumulation (no INT4 QuickReduce).
         VLLM_ROCM_QUICK_REDUCE_QUANTIZATION: NONE
