@@ -15095,5 +15095,5 @@
     - ergo-fp4-gb200-vllm-agentic-dspark
   scenario-type: [agentic-coding]
   description:
-    - "Rerun with reasoning and tool-call parsers off (#5878). With a parser on, the server stopped sending text after the model's end-of-message token while it kept generating under ignore_eos, so E2E latency was timed to the last text chunk and came out too low. P90 E2E is up to 11% higher than published on 7 of 8 points. No serving parameter changes."
+    - "Rerun with reasoning and tool-call parsers off (#5878) and agentx-harness 1.0.15, which also times E2E latency to the end of the HTTP response. With a parser on, the server stopped sending text after the model's end-of-message token while it kept generating under ignore_eos, so E2E latency was timed to the last text chunk and came out too low. P90 E2E is up to 11% higher than published on 7 of 8 points. No serving parameter changes."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5901
