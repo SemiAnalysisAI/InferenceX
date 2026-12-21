@@ -32,6 +32,9 @@ base:
         mamba-ssm-dtype: float32
         mamba-radix-cache-strategy: extra_buffer
         mamba-track-interval: 256
+        # v1.0.1 defaults to level 2 (fork points and request ends); level 3 is the previous
+        # per-chunk checkpointing, without which AgentX replay re-prefilled ~64% more tokens.
+        hybrid-cache-checkpoints-level: 3
         chunked-prefill-size: 16384
         max-prefill-tokens: 16384
         mem-fraction-static: 0.85
