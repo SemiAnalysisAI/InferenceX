@@ -22,6 +22,7 @@ SESSION_DIR="/dev/shm/cpuprobe-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"   # the h
 JOB_LIMIT_MIN=900      # timeout-minutes of the probe job
 ALLOC_LIMIT_MIN=600    # salloc --time asked first; 375 if the partition refuses it
 IMPORT_LIMIT_MIN=240   # upper bound for one image import pass; the cache carries over to the next run
+IMPORT_STALL_MIN=45    # stop the import when no image finished for this long, so its logs come back early
 KILL_GRACE_S=300       # SIGTERM to SIGKILL; the harness needs up to 180 s to stop a point
 # age v1.4.0 linux-arm64 (the gb200-nv runner hosts are ARM64); digest matches the GitHub
 # release asset digest.
@@ -179,6 +180,20 @@ import_cmd() {
 
 free_gib() { python3 -c 'import os, sys; st = os.statvfs(sys.argv[1]); print(st.f_bavail * st.f_frsize >> 30)' "$1" 2>/dev/null || echo -1; }
 
+n_images() { find "$(img_dir)" -maxdepth 1 -name '*.digest' | wc -l; }
+
+kill_tree() {
+  # TERM a process and all its descendants, then KILL whatever is left after the grace period.
+  local pids=("$1") i=0 c
+  while (( i < ${#pids[@]} )); do
+    for c in $(ps -o pid= --ppid "${pids[i]}" 2>/dev/null); do pids+=("$c"); done
+    i=$((i + 1))
+  done
+  kill -TERM "${pids[@]}" 2>/dev/null || true
+  for _ in $(seq "$KILL_GRACE_S"); do kill -0 "$1" 2>/dev/null || return 0; sleep 1; done
+  kill -KILL "${pids[@]}" 2>/dev/null || true
+}
+
 import_progress() {
   # Numbers only: finished images, partial squash files, cache size and free space in GiB.
   local img total venv=pending; img="$(img_dir)"
@@ -254,15 +269,23 @@ import_images() {
   fi
   say "phase=import"
   import_progress
-  local ipid
+  local ipid n n_last t_last stalled=0
   import_cmd timeout --preserve-status -k "$KILL_GRACE_S" "${IMPORT_LIMIT_MIN}m" \
     > "$LOGS/import.log" 2>&1 &
   ipid=$!
+  n_last=$(n_images); t_last=$SECONDS
   while kill -0 "$ipid" 2>/dev/null; do
     for _ in $(seq 300); do kill -0 "$ipid" 2>/dev/null || break; sleep 1; done
     import_progress
+    n=$(n_images)
+    if (( n > n_last )); then n_last=$n; t_last=$SECONDS
+    elif (( SECONDS - t_last >= IMPORT_STALL_MIN * 60 )) && kill -0 "$ipid" 2>/dev/null; then
+      say "import stalled: no image finished in ${IMPORT_STALL_MIN} min, stopping it"
+      stalled=1; kill_tree "$ipid"; break
+    fi
   done
   wait "$ipid" || rc=$?
+  (( stalled )) && rc=21
   if (( rc == 10 || rc == 11 )); then
     phase_rc import "$rc"; : > "$STATE/import-on-node"
     say "phase=import rc=$rc $(rc_word "$rc"), deferred-to-node"
