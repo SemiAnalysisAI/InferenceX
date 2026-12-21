@@ -44,8 +44,10 @@ runs the decode and prefill ladders; `low-latency` runs decode, plus prefill for
 
 Every backend runs a BF16 dispatch control and an FP8 dispatch; nccl-ep's FP8 is its internal
 DS_FP8E3M4 recipe, low-latency prefill and decode. Caller-quantized FP8 rows time the engine's own
-quantizer (vLLM's `per_token_group_quant_fp8`, AITER's `per_1x128` for MoRI) and fail rather than
-substitute another ([Precision](docs/methodology.md#precision)). Combine is always BF16. Coverage is one routing,
+quantizer (vLLM's `per_token_group_quant_fp8`, AITER's `per_1x128` for MoRI).
+The AWS DeepEP fork's venv cannot load the vLLM operator. It times the same arithmetic in
+compiled PyTorch (`-fp8q-vllm-torch`). Other missing operators fail the row
+([Precision](docs/methodology.md#precision)). Combine is always BF16. Coverage is one routing,
 `speedbench-coding` ([how it was captured](bench/traces/README.md)).
 
 See [UCCL-EP limitations](docs/methodology.md#uccl-ep) and [unmeasured cases](docs/methodology.md#unmeasured-cases).

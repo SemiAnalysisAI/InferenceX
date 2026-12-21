@@ -90,9 +90,31 @@ class SwapBlocksMeasurementTests(unittest.TestCase):
         with mock.patch.object(
             bench.time, "perf_counter_ns", side_effect=lambda: clock[0]
         ):
-            samples = bench.measure(operation, synchronize, warmup=2, iterations=3)
+            samples = bench.measure(operation, synchronize, warmup=2, iterations=3, clear=mock.Mock())
         self.assertEqual(samples, [5.0, 5.0, 5.0])
         self.assertEqual(clock[0], 34000)
+
+    def test_timed_noop_cannot_reuse_warmup_copy(self):
+        torch = mock.MagicMock()
+        source, destination = mock.Mock(), mock.Mock()
+        torch.empty.side_effect = [source, destination]
+        source.cpu.return_value = torch.randint.return_value
+        destination.zero_.side_effect = lambda: setattr(destination.cpu, "return_value", None)
+        torch.equal.side_effect = lambda left, right: left is right
+        calls = 0
+
+        def swap_blocks(src, dst, mapping):
+            nonlocal calls
+            calls += 1
+            if calls <= 2:
+                dst.cpu.return_value = torch.zeros.return_value
+
+        with self.assertRaisesRegex(RuntimeError, "correctness failed"):
+            bench.run_case(
+                torch, swap_blocks, device=0, direction="d2d", block_bytes=8, count=1,
+                layout="contiguous", seed=1, warmup=1, iterations=1,
+            )
+        self.assertEqual(calls, 3)
 
     def test_mapping_copies_each_block_once_without_touching_guards(self):
         self.assertEqual(
@@ -119,7 +141,7 @@ class SwapBlocksMeasurementTests(unittest.TestCase):
             ):
                 bench.block_pairs(count, layout, 0)
         with self.assertRaises(ValueError):
-            bench.measure(None, None, warmup=-1, iterations=1)
+            bench.measure(None, None, warmup=-1, iterations=1, clear=None)
 
 
 class SwapBlocksGPUTests(unittest.TestCase):
