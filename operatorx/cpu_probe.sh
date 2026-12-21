@@ -177,6 +177,19 @@ import_cmd() {
         --setup-venv --venv-dir "$stage_dir/pyenv" --venv-arch aarch64 --venv-glibc 2.34 )
 }
 
+free_gib() { python3 -c 'import os, sys; st = os.statvfs(sys.argv[1]); print(st.f_bavail * st.f_frsize >> 30)' "$1" 2>/dev/null || echo -1; }
+
+import_progress() {
+  # Numbers only: finished images, partial squash files, cache size and free space in GiB.
+  local img total venv=pending; img="$(img_dir)"
+  total=$(python3 -c 'import json, sys; j = json.load(open(sys.argv[1])); j = j.get("images", j) if isinstance(j, dict) else j; print(len(j))' \
+    "$(stage)/bundle/images.json" 2>/dev/null || echo '?')
+  [[ -f "$(stage)/pyenv/stage.json" ]] && venv=built
+  say "import progress: images=$(find "$img" -maxdepth 1 -name '*.digest' | wc -l)/$total venv=$venv" \
+    "partial=$(find "$img" -maxdepth 1 -name '*.tmp' | wc -l) work_dirs=$(find "$img" -maxdepth 1 -name '.import-work-*' | wc -l)" \
+    "cache_gib=$(( $(du -sk "$img" 2>/dev/null | cut -f1 || echo 0) >> 20 )) free_gib=$(free_gib "$img")"
+}
+
 encrypt_out() {
   # Encrypts <stage>/out plus the runner-local logs and phase codes into the upload file.
   # CI logs and phase codes can name nodes, so they travel only inside the encrypted bundle.
@@ -188,14 +201,14 @@ encrypt_out() {
   # tar exits 1 when a file changed while read (a killed import can leave writers behind); that
   # still yields a usable archive, so only tar >= 2, gzip or age failures count.
   local st
-  set +o pipefail
+  set +e +o pipefail
   tar -C "$stage_dir/out" --ignore-failed-read -cf - . 2> "$LOGS/encrypt-tar.log" | gzip -9 \
     | "$stage_dir/age/age" -r "${CPUPROBE_AGE_RECIPIENT:?}" -o "$RUNNER_TEMP/cpuprobe-upload/results.tar.gz.age" \
     2> "$LOGS/encrypt.log"
   st=("${PIPESTATUS[@]}")
-  set -o pipefail
+  set -e -o pipefail
   if (( st[0] > 1 )); then erc=${st[0]}; elif (( st[1] != 0 )); then erc=${st[1]}; else erc=${st[2]}; fi
-  say "phase=encrypt rc=$erc"
+  say "phase=encrypt rc=$erc tar=${st[0]} gzip=${st[1]} age=${st[2]} upload_free_gib=$(free_gib "$RUNNER_TEMP")"
   if (( erc == 0 )) && [[ -s "$RUNNER_TEMP/cpuprobe-upload/results.tar.gz.age" ]]; then
     say "encrypted bytes=$(stat -c %s "$RUNNER_TEMP/cpuprobe-upload/results.tar.gz.age")"
   else
@@ -240,8 +253,16 @@ import_images() {
     return 0
   fi
   say "phase=import"
+  import_progress
+  local ipid
   import_cmd timeout --preserve-status -k "$KILL_GRACE_S" "${IMPORT_LIMIT_MIN}m" \
-    > "$LOGS/import.log" 2>&1 || rc=$?
+    > "$LOGS/import.log" 2>&1 &
+  ipid=$!
+  while kill -0 "$ipid" 2>/dev/null; do
+    for _ in $(seq 300); do kill -0 "$ipid" 2>/dev/null || break; sleep 1; done
+    import_progress
+  done
+  wait "$ipid" || rc=$?
   if (( rc == 10 || rc == 11 )); then
     phase_rc import "$rc"; : > "$STATE/import-on-node"
     say "phase=import rc=$rc $(rc_word "$rc"), deferred-to-node"
@@ -250,7 +271,7 @@ import_images() {
   find "$(img_dir)" -maxdepth 1 -name '.import-work-*' -exec rm -rf {} + 2>/dev/null || true
   phase_rc import "$rc"
   say "phase=import rc=$rc $(rc_word "$rc")"
-  (( rc == 0 )) || { encrypt_out; exit "$rc"; }
+  (( rc == 0 )) || { encrypt_out || true; exit "$rc"; }
 }
 
 allocate() {
@@ -454,7 +475,7 @@ finalize() {
       rm -rf "$img" >> "$LOGS/finalize.log" 2>&1 || say "image cache removal failed"
       say "image cache removed"
     else
-      find "$img" -maxdepth 1 -name '.import-work-*' -exec rm -rf {} + 2>/dev/null || true
+      find "$img" -maxdepth 1 \( -name '.import-work-*' -o -name '*.tmp' \) -exec rm -rf {} + 2>/dev/null || true
       say "image cache kept for the next run: $(find "$img" -maxdepth 1 -name '*.digest' | wc -l) images"
     fi
   fi
