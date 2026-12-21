@@ -19,9 +19,9 @@ LOGS="$RUNNER_TEMP/cpuprobe-logs"            # runner-local, copied only into th
 STATE="$RUNNER_TEMP/cpuprobe-state"          # runner-local: stage path, job id, phase codes
 JOB_NAME="cpuprobe-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
 SESSION_DIR="/dev/shm/cpuprobe-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"   # the harness creates and removes it
-JOB_LIMIT_MIN=400      # timeout-minutes of the probe job
+JOB_LIMIT_MIN=600      # timeout-minutes of the probe job
 ALLOC_LIMIT_MIN=375    # salloc --time
-IMPORT_LIMIT_MIN=90    # upper bound for the login-host image import
+IMPORT_LIMIT_MIN=150   # upper bound for one image import pass; the cache carries over to the next run
 KILL_GRACE_S=300       # SIGTERM to SIGKILL; the harness needs up to 180 s to stop a point
 # age v1.4.0 linux-arm64 (the gb200-nv runner hosts are ARM64); digest matches the GitHub
 # release asset digest.
@@ -67,6 +67,7 @@ private_dir() {
 }
 
 job_id() { cat "$STATE/job" 2>/dev/null || true; }
+img_dir() { cat "$STATE/imgdir"; }
 stage() { cat "$STATE/stage"; }
 
 fetch_bundle() {
@@ -131,6 +132,13 @@ fetch() {
   phase_rc fetch "$rc"; (( rc == 0 )) || { say "phase=fetch rc=$rc"; exit "$rc"; }
   fetch_age "$stage_dir" > "$LOGS/age-fetch.log" 2>&1 || rc=$?
   phase_rc age-fetch "$rc"; (( rc == 0 )) || { say "phase=age-fetch rc=$rc"; exit "$rc"; }
+  # Image cache outside the per-run stage, keyed by the bundle's images.json, so an import cut
+  # by its time limit carries over to the next run (ci_images.py skips images whose digest
+  # matches). finalize removes it after a run that reached the harness's end.
+  local key; key="$(sha256sum "$stage_dir/bundle/images.json" | cut -c1-16)"
+  private_dir "$base/img-$key"
+  printf '%s' "$base/img-$key" > "$STATE/imgdir"
+  say "image cache: $(find "$base/img-$key" -maxdepth 1 -name '*.digest' | wc -l) images"
   say "phase=fetched"
 }
 
@@ -152,7 +160,7 @@ import_cmd() {
   local stage_dir; stage_dir="$(stage)"
   ( cd "$stage_dir/bundle" && enroot_env && \
       "$@" ./scripts/ci_fullpass.sh --import-only --out "$stage_dir/out/login" --images ./images.json \
-        --image-dir "$stage_dir/img" --import-jobs 4 \
+        --image-dir "$(img_dir)" --import-jobs 8 \
         --setup-venv --venv-dir "$stage_dir/pyenv" --venv-arch aarch64 --venv-glibc 2.34 )
 }
 
@@ -164,9 +172,16 @@ encrypt_out() {
   cp "$LOGS"/*.log "$stage_dir/out/ci-logs/" 2>/dev/null || true
   cp "$STATE/phases.tsv" "$stage_dir/out/ci-logs/phases.tsv" 2>/dev/null || true
   say "phase=encrypt"
-  tar -C "$stage_dir/out" -cf - . | gzip -9 \
+  # tar exits 1 when a file changed while read (a killed import can leave writers behind); that
+  # still yields a usable archive, so only tar >= 2, gzip or age failures count.
+  local st
+  set +o pipefail
+  tar -C "$stage_dir/out" --ignore-failed-read -cf - . 2> "$LOGS/encrypt-tar.log" | gzip -9 \
     | "$stage_dir/age/age" -r "${CPUPROBE_AGE_RECIPIENT:?}" -o "$RUNNER_TEMP/cpuprobe-upload/results.tar.gz.age" \
-    2> "$LOGS/encrypt.log" || erc=$?
+    2> "$LOGS/encrypt.log"
+  st=("${PIPESTATUS[@]}")
+  set -o pipefail
+  if (( st[0] > 1 )); then erc=${st[0]}; elif (( st[1] != 0 )); then erc=${st[1]}; else erc=${st[2]}; fi
   say "phase=encrypt rc=$erc"
   if (( erc == 0 )) && [[ -s "$RUNNER_TEMP/cpuprobe-upload/results.tar.gz.age" ]]; then
     say "encrypted bytes=$(stat -c %s "$RUNNER_TEMP/cpuprobe-upload/results.tar.gz.age")"
@@ -203,7 +218,6 @@ import_images() {
     auto) if (( free_gib >= 400 )); then say "squash: nod"; else say "squash: lz4"; fi ;;
     *-noD*) say "squash: nod" ;; *zstd*) say "squash: zstd" ;; *) say "squash: lz4" ;;
   esac
-  mkdir -m 700 "$stage_dir/img"
   # The harness's own first check, in the same env. Where enroot is missing or does not run on
   # the runner host, the import runs on the allocated node at the start of the run step, from the
   # same command, into the same stage. rc 10 or 11 from the login pass defers the same way.
@@ -220,7 +234,7 @@ import_images() {
     say "phase=import rc=$rc $(rc_word "$rc"), deferred-to-node"
     return 0
   fi
-  find "$stage_dir/img" -maxdepth 1 -name '.import-work-*' -exec rm -rf {} + 2>/dev/null || true
+  find "$(img_dir)" -maxdepth 1 -name '.import-work-*' -exec rm -rf {} + 2>/dev/null || true
   phase_rc import "$rc"
   say "phase=import rc=$rc $(rc_word "$rc")"
   (( rc == 0 )) || { encrypt_out; exit "$rc"; }
@@ -295,10 +309,10 @@ run() {
     say "phase=import-on-node"
     ( enroot_env && node_step "$stage_dir/bundle" timeout --preserve-status -k "$KILL_GRACE_S" "${IMPORT_LIMIT_MIN}m" \
       ./scripts/ci_fullpass.sh --import-only --out "$stage_dir/out/login" --images ./images.json \
-        --image-dir "$stage_dir/img" --import-jobs 4 \
+        --image-dir "$(img_dir)" --import-jobs 8 \
         --setup-venv --venv-dir "$stage_dir/pyenv" --venv-arch aarch64 --venv-glibc 2.34 ) \
       >> "$LOGS/import.log" 2>&1 || irc=$?
-    find "$stage_dir/img" -maxdepth 1 -name '.import-work-*' -exec rm -rf {} + 2>/dev/null || true
+    find "$(img_dir)" -maxdepth 1 -name '.import-work-*' -exec rm -rf {} + 2>/dev/null || true
     phase_rc import-on-node "$irc"
     say "phase=import-on-node rc=$irc $(rc_word "$irc")"
     (( irc == 0 )) || rc=$irc
@@ -352,8 +366,8 @@ run() {
         --socket "$CPUPROBE_SOCKET" --harness-socket "$HARNESS_SOCKET" --points "${CPUPROBE_POINTS:?}" \
         --seed 20261220 --sessions 112 --mem 8G --timeout 30 \
         --session-dir "$SESSION_DIR" --out "$stage_dir/out/compute" \
-        --images "$stage_dir/bundle/images.json" --image-dir "$stage_dir/img" \
-        --venv-dir "$stage_dir/pyenv" --import-jobs 4 \
+        --images "$stage_dir/bundle/images.json" --image-dir "$(img_dir)" \
+        --venv-dir "$stage_dir/pyenv" --import-jobs 8 \
       > "$LOGS/harness.log" 2>&1 &
     pid=$!
     while kill -0 "$pid" 2>/dev/null; do
@@ -365,6 +379,7 @@ run() {
     if (( rc == 21 && $(date +%s) - t_run >= budget_s - 5 )); then cut=1; fi
     phase_rc run "$rc"
     say "phase=run rc=$rc $(rc_word "$rc")"
+    if (( rc == 0 || cut == 1 )); then : > "$STATE/run-done"; fi
     (( cut == 0 )) || echo "::warning::CPU probe hit its time budget; the last point was cut (rc 21)"
   else
     (( rc != 0 )) || rc=1
@@ -404,6 +419,20 @@ finalize() {
       rm -rf "$stage_dir" >> "$LOGS/finalize.log" 2>&1 || say "stage removal failed"
     else
       say "refusing unsafe stage cleanup"
+    fi
+  fi
+  if [[ -s "$STATE/imgdir" ]]; then
+    local img keep=1; img="$(img_dir)"
+    [[ -e "$STATE/run-done" ]] && keep=0
+    # Caches of other bundles are never reused.
+    find "$(dirname "$img")" -mindepth 1 -maxdepth 1 -name 'img-*' ! -path "$img" -exec rm -rf {} + \
+      >> "$LOGS/finalize.log" 2>&1 || true
+    if (( keep == 0 )); then
+      rm -rf "$img" >> "$LOGS/finalize.log" 2>&1 || say "image cache removal failed"
+      say "image cache removed"
+    else
+      find "$img" -maxdepth 1 -name '.import-work-*' -exec rm -rf {} + 2>/dev/null || true
+      say "image cache kept for the next run: $(find "$img" -maxdepth 1 -name '*.digest' | wc -l) images"
     fi
   fi
   rm -rf "$LOGS" "$STATE"
