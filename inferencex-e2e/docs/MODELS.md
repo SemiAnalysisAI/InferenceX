@@ -54,7 +54,11 @@ For non-grandfathered models, `ROCM_QUICK_REDUCE_QUANTIZATION`, `VLLM_ROCM_QUICK
 
 ### E2E normalized interactivity and Pareto-frontier policy
 
-E2E normalized interactivity is the primary user-side latency metric and default x-axis for AgentX trace-replay results. For every valid profiling request `i`, let `OSL_i` be its positive output sequence length and `E2EL_i` be its positive end-to-end latency, including both time to first token (TTFT) and generation time. First compute the per-request time per delivered output token:
+E2E normalized interactivity is the primary user-side latency metric and default x-axis for AgentX trace-replay results. For every valid profiling request `i`, let `OSL_i` be its positive output sequence length and `E2EL_i` be its positive end-to-end latency through HTTP response completion.
+
+Use `full_response_request_latency` when available. Profiles that report `time_to_first_token` and `full_decode_duration` contain the same interval as their sum. Use `request_latency` only when neither measurement is available. It ends at the last parsed content, which can arrive well before the server finishes generating tokens under `ignore_eos`.
+
+First compute the per-request time per output token:
 
 `r_i = E2EL_i / OSL_i` (seconds per output token)
 

@@ -91,27 +91,40 @@ def _interactivity_stats(
     return out
 
 
-def _e2e_normalized_interactivity_stats(
+def _request_latency_ms(record: dict[str, Any]) -> float | None:
+    """Measure through HTTP completion when the profile includes that timing."""
+    full = to_float(_metric_value(record, "full_response_request_latency"))
+    if full is not None and math.isfinite(full) and full > 0:
+        return full
+
+    # The last parsed content can precede HTTP completion by many seconds.
+    decode = to_float(_metric_value(record, "full_decode_duration"))
+    ttft = to_float(_metric_value(record, "time_to_first_token"))
+    if decode is not None and ttft is not None and decode >= 0 and ttft >= 0:
+        duration = ttft + decode
+        if math.isfinite(duration) and duration > 0:
+            return duration
+    return to_float(_metric_value(record, "request_latency"))
+
+
+def _e2e_stats(
     records: list[dict[str, Any]],
-) -> dict[str, float]:
-    """Derive per-user output rate from each request's E2EL/OSL ratio."""
+) -> tuple[dict[str, float], dict[str, float]]:
+    """Use the same request duration for E2EL and normalized interactivity."""
+    e2els: list[float] = []
     e2el_per_osl: list[float] = []
     for record in records:
-        e2el_ms = to_float(_metric_value(record, "request_latency"))
-        osl = to_float(_metric_value(record, "output_sequence_length"))
-        if (
-            e2el_ms is None
-            or osl is None
-            or not math.isfinite(e2el_ms)
-            or not math.isfinite(osl)
-            or e2el_ms <= 0
-            or osl <= 0
-        ):
+        e2el_ms = _request_latency_ms(record)
+        if e2el_ms is None or not math.isfinite(e2el_ms) or e2el_ms <= 0:
             continue
-        e2el_per_osl.append(e2el_ms / 1000.0 / osl)
+        e2el = e2el_ms / 1000.0
+        e2els.append(e2el)
+        osl = to_float(_metric_value(record, "output_sequence_length"))
+        if osl is not None and math.isfinite(osl) and osl > 0:
+            e2el_per_osl.append(e2el / osl)
 
     ratio_stats = stats_for("e2el_per_osl", e2el_per_osl)
-    return _interactivity_stats(
+    return stats_for("e2el", e2els), _interactivity_stats(
         ratio_stats,
         e2el_per_osl,
         itl_prefix="e2el_per_osl",
@@ -124,17 +137,15 @@ def compute_latency_stats(
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Return flat and nested TTFT, E2EL, ITL, TPOT and interactivity stats in seconds for ``records``."""
     ttfts = _ms_to_s(extract_per_record_floats(records, "time_to_first_token"))
-    e2els = _ms_to_s(extract_per_record_floats(records, "request_latency"))
     itls = _ms_to_s(extract_per_record_floats(records, "inter_token_latency"))
     full_response_itls = _ms_to_s(
         extract_per_record_floats(records, "full_response_inter_token_latency")
     )
     ttft_stats = stats_for("ttft", ttfts)
-    e2el_stats = stats_for("e2el", e2els)
+    e2el_stats, e2e_norm_intvty_stats = _e2e_stats(records)
     itl_stats = stats_for("itl", itls)
     tpot_stats = stats_for("tpot", itls)
     intvty_stats = _interactivity_stats(itl_stats, itls)
-    e2e_norm_intvty_stats = _e2e_normalized_interactivity_stats(records)
     full_response_itl_stats = stats_for("full_response_itl", full_response_itls)
     full_response_intvty_stats = _interactivity_stats(
         full_response_itl_stats,
