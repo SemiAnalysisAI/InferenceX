@@ -7972,7 +7972,7 @@ dsv41flash-fp4-gb300-tilert-agentic-dspark-tp:
   runner: cluster:gb300-nv
   precision: fp4
   framework: tilert
-  router: { name: tilert-pd-router, version: "0.1.8" }
+  router: { name: tilert-pd-router, version: "0.1.8.post1" }
   multinode: true
   disagg: true
   kv-p2p-transfer: nvlink
@@ -8022,7 +8022,7 @@ dsv41flash-fp4-gb300-tilert-agentic-dspark-dep:
   runner: cluster:gb300-nv
   precision: fp4
   framework: tilert
-  router: { name: tilert-pd-router, version: "0.2.1" }
+  router: { name: tilert-pd-router, version: "0.2.1.post1" }
   multinode: true
   disagg: true
   kv-p2p-transfer: nvlink
