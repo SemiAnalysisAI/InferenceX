@@ -90,6 +90,13 @@ backend_cache_root() {
   base="${COLLX_BACKEND_CACHE_ROOT:-}"
   [[ "$base" = /* ]] || return 1
   image="$(printf '%s' "${COLLECTIVEX_IMAGE:-manual}" | tr -cs 'A-Za-z0-9_.-' '-')"
+  if [ -n "$COLLX_RUNNER" ] || [ -n "$COLLX_IMAGE_DIGEST" ]; then
+    [[ "$COLLX_IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || {
+      collx_log "ERROR: backend cache requires a confirmed image digest"
+      return 1
+    }
+    image="$image-${COLLX_IMAGE_DIGEST#sha256:}"
+  fi
   printf '%s/%s-%s-%s-%s-%s' "$base" "$name" "$cpu" "$arch" "${image#-}" "$*"
 }
 
@@ -1265,6 +1272,7 @@ fp8_quantizer_probe() {
 }
 
 main() {
+  unset NVCC_PREPEND_FLAGS NVCC_APPEND_FLAGS CFLAGS CXXFLAGS CPPFLAGS LDFLAGS CUDAFLAGS
   collx_apply_network_profile "${COLLX_NODES:-1}" "${COLLX_TRANSPORT:-}" || return 1
   verbs_provider_prepare || return 1
   validate_container_network || return 1

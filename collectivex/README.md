@@ -203,6 +203,13 @@ The cluster-local [backend cache](docs/methodology.md#image-pinning-and-build-is
 only at `/cx-cache` (DeepEP and UCCL-EP pins in `runtime/common.sh`, `nccl-extensions` wheels,
 FlashInfer at vLLM's pin and aws-ofi-nccl where EFA requires it).
 
+**First launch after this change.** An owned, unstamped squash is re-imported when the
+registry is reachable. Otherwise the launch fails. Prewarm the cache from a host with registry
+access and ensure each import host can resolve the digest. If another account owns a squash
+that needs replacement, the launcher refuses it. Point `squash_dir` or `storage_roots` at
+storage you own. `COLLX_IMAGE_REFRESH=1` cannot bypass digest resolution or ownership checks.
+Digest-specific backend caches require a one-time rebuild per pool.
+
 ## Local Checks
 
 ```bash

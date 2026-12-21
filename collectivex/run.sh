@@ -174,6 +174,7 @@ for row in "${rows[@]}"; do
       echo "would run: bash collectivex/launchers/launch_$launcher.sh"
       exit 0
     fi
+    python3 "$HERE/runtime/config.py" archive-results "$control" "$SKU" "$HERE/results" || exit 1
     echo "logs: $COLLX_LOG_DIR"
     exec bash "$HERE/launchers/launch_$launcher.sh"
   ) </dev/null &

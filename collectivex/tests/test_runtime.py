@@ -706,12 +706,109 @@ echo "$COLLX_OFI_NCCL_LIB_DIR"
         self.assertIn("NCCL_GIN_TYPE=5 cannot initialize", result.stderr)
 
 
+class LauncherTests(unittest.TestCase):
+    def test_stamp_replaced_during_preparation_stops_shard(self):
+        with tempfile.TemporaryDirectory() as root:
+            shard = Path(root, "shard")
+            shard.write_text(json.dumps({"cases": [{}]}))
+            result = run_common("""
+                NODES=1 GPN=1 NGPUS=1 JOB_ID=1 SQUASH_FILE=image CONTAINER_MOUNTS=test
+                COLLX_SHARD_FILE="$1" MOUNT_SRC="$2" RUNNER=test
+                unset COLLX_IMAGE_DIGEST
+                collx_resolve_slurm_rendezvous() { :; }
+                collx_apply_network_profile() { :; }
+                collx_private_log_path() { echo /dev/null; }
+                srun() {
+                    case "$*" in
+                        *prepare_backend.sh*) touch "$MOUNT_SRC/prepared" ;;
+                        *) if [ -f "$MOUNT_SRC/prepared" ]; then echo "$second"; else echo "$first"; fi ;;
+                    esac
+                }
+                collx_run_shard
+            """, str(shard), root, env={"first": "sha256:" + "a"*64, "second": "sha256:" + "b"*64})
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("stamps changed during backend preparation", result.stderr)
+
+    def test_managed_cache_requires_and_separates_digests(self):
+        def key(digest):
+            return run_common("""
+                source "$COLLX_RUNTIME_DIR/prepare_backend.sh"
+                COLLX_RUNNER=test COLLECTIVEX_IMAGE=tag COLLX_BACKEND_CACHE_ROOT=/cache
+                COLLX_IMAGE_DIGEST="$1"
+                backend_cache_root deepep-v2 arch pin
+            """, digest)
+        self.assertNotEqual(key("").returncode, 0)
+        roots = [key("sha256:" + char * 64) for char in "ab"]
+        for result in roots:
+            result.check_returncode()
+        self.assertNotEqual(roots[0].stdout, roots[1].stdout)
+
+    def test_deepep_build_drops_inherited_flags(self):
+        result = run_common("""
+            source "$COLLX_RUNTIME_DIR/prepare_backend.sh"
+            export NVCC_PREPEND_FLAGS=bad NVCC_APPEND_FLAGS=bad CXXFLAGS=bad
+            COLLX_BENCH=deepep-v2
+            collx_apply_network_profile() { :; }
+            verbs_provider_prepare() { :; }
+            validate_container_network() { :; }
+            ofi_nccl_prepare() { :; }
+            deepep_prepare() { echo "build:$NVCC_PREPEND_FLAGS:$NVCC_APPEND_FLAGS:$CXXFLAGS"; }
+            fp8_quantizer_probe() { :; }
+            write_rank_env() { :; }
+            main
+        """, check=True)
+        self.assertEqual(result.stdout.strip(), "build:::")
+
+    def test_swap_promotion_requires_success(self):
+        for rc in (0, 1):
+            with tempfile.TemporaryDirectory() as root:
+                out = Path(root, "swap.json")
+                Path(f"{out}.pending").write_text("{}")
+                result = run_common("""
+                    COLLX_BENCH=swap-blocks
+                    (exit "$1") &
+                    collx_finish_case "$!" "$2"
+                """, str(rc), str(out))
+                self.assertEqual(result.returncode, rc)
+                self.assertEqual(list(Path(root).glob("*.json")), [] if rc else [out])
+
+    def test_archive_only_selected_results(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            sku = root / "test"
+            sku.mkdir()
+            for name in ("selected", "other"):
+                (sku / f"{name}.json").write_text(name)
+            shard = root / "shard"
+            shard.write_text(json.dumps({"cases": [{"case_id": "selected"}]}))
+            config.archive_results(str(shard), "test", directory)
+            self.assertEqual(list(sku.iterdir()), [sku / "other.json"])
+            self.assertEqual(next(root.glob(".attempts/*/selected.json")).read_text(), "selected")
+
+    def test_interrupted_batch_submission_recovers_id(self):
+        with tempfile.TemporaryDirectory() as root:
+            result = run_common("""
+                exec 3>&1
+                trap 'collx_adopt_interrupted_request; echo "$JOB_ID" >&3; exit 143' TERM
+                sbatch() { echo 4242; kill -TERM "$$"; }
+                collx_sbatch_hold_jobid "$1"
+            """, str(Path(root, "log")))
+            self.assertEqual(result.returncode, 143)
+            self.assertEqual(result.stdout.strip(), "4242")
+
+    def test_missing_placement_and_time_are_reported_together(self):
+        result = run_common("collx_set_placement nvlink", env={})
+        self.assertNotEqual(result.returncode, 0)
+        for key in ("COLLX_NODES", "COLLX_GPUS_PER_NODE", "COLLX_SCALE_UP_DOMAIN", "COLLX_TIME"):
+            self.assertIn(key, result.stdout)
+
+
 class PlacementTests(unittest.TestCase):
     @staticmethod
     def _transport(nodes: str, scale_up: str) -> str:
         return run_common(
-            'unset COLLX_NODES COLLX_GPUS_PER_NODE COLLX_SCALE_UP_DOMAIN COLLX_NGPUS;'
-            f' collx_set_placement {nodes} 4 72 {scale_up}'
+            f'COLLX_NODES={nodes} COLLX_GPUS_PER_NODE=4 COLLX_SCALE_UP_DOMAIN=72 COLLX_TIME=30;'
+            f' collx_set_placement {scale_up}'
             ' && echo "$COLLX_TRANSPORT"').stdout.strip()
 
     def test_only_a_multi_node_nvlink_shard_scales_out(self) -> None:
@@ -1246,7 +1343,7 @@ esac
         for name in ("run.sh", "sweep_matrix.py"):
             shutil.copy(source / name, collx / name)
         shutil.copytree(source / "configs", collx / "configs")
-        for name in ("bench", "summarize.py"):
+        for name in ("bench", "summarize.py", "runtime"):
             (collx / name).symlink_to(source / name)
         _executables(collx / "launchers", {
             launcher.name: self.LAUNCHER

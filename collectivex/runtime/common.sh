@@ -126,17 +126,16 @@ collx_launcher_prologue() {
   collx_load_operator_config
 }
 
-# Resolves the shard placement from the COLLX_* overrides (defaults: nodes, GPUs per node,
-# scale-up domain) and exports it for the ranks. The transport is $4 within one node and
-# $4-rdma across nodes, except mnnvl, whose scale-up domain spans the nodes.
 collx_set_placement() {
-  NODES="${COLLX_NODES:-$1}"; GPN="${COLLX_GPUS_PER_NODE:-$2}"
-  SCALE_UP_DOMAIN="${COLLX_SCALE_UP_DOMAIN:-$3}"
-  NGPUS="${COLLX_NGPUS:-$((NODES * GPN))}"
+  source "$COLLX_RUNTIME_DIR/../../inferencex-e2e/benchmarks/check_env.sh" || exit 1
+  check_env_vars COLLX_NODES COLLX_GPUS_PER_NODE COLLX_SCALE_UP_DOMAIN COLLX_TIME
+  NODES="$COLLX_NODES"; GPN="$COLLX_GPUS_PER_NODE"
+  SCALE_UP_DOMAIN="$COLLX_SCALE_UP_DOMAIN"
+  NGPUS=$((NODES * GPN))
   export COLLX_NGPUS="$NGPUS" COLLX_NODES="$NODES"
   export COLLX_GPUS_PER_NODE="$GPN" COLLX_SCALE_UP_DOMAIN="$SCALE_UP_DOMAIN"
-  COLLX_TRANSPORT="$4"
-  [ "$4" = mnnvl ] || [ "$NODES" -le 1 ] || COLLX_TRANSPORT="$4-rdma"
+  COLLX_TRANSPORT="$1"
+  [ "$1" = mnnvl ] || [ "$NODES" -le 1 ] || COLLX_TRANSPORT="$1-rdma"
   export COLLX_TRANSPORT
 }
 
@@ -773,15 +772,18 @@ collx_salloc_jobid() {
 collx_sbatch_hold_jobid() {
   local log="$1" job_id state
   shift
-  if ! job_id="$(sbatch --parsable "$@" --output=/dev/null --wrap 'exec sleep infinity' 2>>"$log")"; then
+  COLLX_SCHEDULER_LOG="$(mktemp "$log.id.XXXXXX")" || return 1
+  if ! sbatch --parsable "$@" --output=/dev/null --wrap 'exec sleep infinity' >"$COLLX_SCHEDULER_LOG" 2>>"$log"; then
     collx_log "ERROR: scheduler allocation failed"
     collx_log_tail "$log"
     return 1
   fi
+  job_id="$(cat "$COLLX_SCHEDULER_LOG")" || return 1
   job_id="${job_id%%;*}"
   [[ "$job_id" =~ ^[1-9][0-9]*$ ]] || return 1
   # Recorded before the wait, so an interrupted launch still cancels the queued job.
   JOB_ID="$job_id"
+  COLLX_SCHEDULER_LOG=""
   printf 'Pending job allocation %s (sbatch hold)\n' "$job_id" >> "$log"
   while :; do
     if state="$(squeue -h -j "$job_id" -o %T 2>/dev/null)"; then
@@ -1312,11 +1314,11 @@ collx_finish_case() {
   # Only the scheduler sees teardown failures on ranks other than the writer.
   local rc=0
   wait "$1" || rc=$?
-  [ "$COLLX_BENCH" != swap-blocks ] || return "$rc"
   if [ "$rc" = 0 ]; then
     mv -- "$2.pending" "$2"
     return
   fi
+  [ "$COLLX_BENCH" != swap-blocks ] || return "$rc"
   if [ -f "$2.pending" ]; then
     python3 - "$2" "$rc" <<'PYTHON' || collx_log "ERROR: failed to publish invalid result"
 import json
@@ -1378,6 +1380,8 @@ collx_run_shard() {
     return 1
   fi
 
+  collx_confirm_image_digest || collx_die "image digest stamps changed during backend preparation"
+
   argv_file="$(mktemp)" || return 1
   while [ "$ci" -lt "$expected_cases" ]; do
     python3 "$COLLX_RUNTIME_DIR/config.py" case-args "$shard" "$ci" "$RUNNER" \
@@ -1389,6 +1393,7 @@ collx_run_shard() {
     collx_log "case[$((ci + 1))/$expected_cases] $COLLX_BENCH ranks=$NGPUS"
     runtime_log="$(collx_private_log_path "runtime-c$(printf '%03d' "$ci")")"
     local result="$MOUNT_SRC/collectivex/${ep_args[-1]}"
+    if [ "$COLLX_BENCH" = swap-blocks ]; then ep_args[-1]+=.pending; fi
     timeout -k 30 "$(collx_case_timeout)" \
       srun --jobid="$JOB_ID" --nodes="$NODES" \
       --ntasks="$NGPUS" --ntasks-per-node="$GPN" --chdir=/tmp \
@@ -1438,8 +1443,13 @@ collx_stop_launch_children() {
 collx_adopt_interrupted_request() {
   local job_id
   [ -n "${COLLX_SCHEDULER_LOG:-}" ] || return 0
-  job_id="$(sed -nE 's/.*(Pending|Granted) job allocation ([1-9][0-9]*).*/\2/p' \
-    "$COLLX_SCHEDULER_LOG" 2>/dev/null | tail -n 1)" || return 0
+  if [[ "$COLLX_SCHEDULER_LOG" = *.id.?????? ]]; then
+    job_id="$(cat "$COLLX_SCHEDULER_LOG" 2>/dev/null)" || return 0
+    job_id="${job_id%%;*}"
+  else
+    job_id="$(sed -nE 's/.*(Pending|Granted) job allocation ([1-9][0-9]*).*/\2/p' \
+      "$COLLX_SCHEDULER_LOG" 2>/dev/null | tail -n 1)" || return 0
+  fi
   [[ "$job_id" =~ ^[1-9][0-9]*$ ]] || return 0
   JOB_ID="$job_id"
 }
