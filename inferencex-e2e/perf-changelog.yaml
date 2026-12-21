@@ -15037,6 +15037,46 @@
   retired: true
 
 - config-keys:
+    - kimik3.1-fp4-gb300-tokenspeed-agentic-dspark-disagg
+  scenario-type: [agentic-coding]
+  append-only: true
+  description:
+    - "Add Kimi-K3.1-Pro GB300 AgentX points with DWDP24 + DEP24 at concurrency 960, DWDP16 + DEP32 at 512, and DWDP16 + 12 DCP4 groups within EP48 at 384."
+    - "Use the 20261218 TokenSpeed nightly, SMG 1.17.1.post20261217 and FlashInfer 0.7.8. Enable throwaway top-k on prefill, use FP32 KDA on both roles and reserve 8 GB per decode GPU for retractions."
+    - "Use five sampled DSpark draft tokens with golden acceptance. Share 8980 GB of host cache at concurrency 960, 8640 GB at 512, and 11440 GB at 384."
+    - "Use the plain format in SMG for throughput to avoid stripping Kimi markup from short responses. Keep both kimi_k3 parsers for accuracy evaluations."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5755
+
+- config-keys:
+    - glm5.3flash-fp8-b200-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the SGLang image from v0.5.23-cu130 to v1.0.1-cu130, pinning the v0.5.23 Mamba cache settings."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5861
+
+- config-keys:
+    - glm5.2-fp4-b200-sglang-agentic-mtp
+  scenario-type: [agentic-coding]
+  description:
+    - "Update SGLang from nightly-dev-cu13-20261128-96367507 to nightly-dev-cu13-20261215-2e64d25d; declare HiCache DRAM size."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5860
+
+- config-keys:
+    - dsv41flash-fp4-gb300-tilert-agentic-dspark-tp
+  scenario-type: [agentic-coding]
+  description:
+    - "Bump tilert 0.1.8 to 0.1.8.post1 (PyPI, 2026-12-21, pinned by sha256), which adds a Prometheus /metrics endpoint to the decode server, and rerun both points so they carry decode server metrics. Images and serving parameters are unchanged."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5855
+
+- config-keys:
+    - dsv41flash-fp4-mi355x-tilert-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Bump tilert 0.1.7.post2 to 0.1.7.post3 (PyPI, 2026-12-21), which adds a Prometheus /metrics endpoint to the decode server, and rerun so the point carries decode server metrics."
+    - "Set MC_FORCE_TCP=1 on the prefill. Since the MI355X ionic driver update on 2026-12-06 the decode image cannot open the RDMA devices and falls back to TCP, so the prefill has to use TCP as well."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5854
+
+- config-keys:
     - glm5.3-fp8-mi355x-tilert-agentic
   scenario-type: [agentic-coding]
   description:
