@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Dispatch-only CPU socket probe on one exclusive node, run on the host (no Pyxis).
 # Subcommands, in workflow order: fetch | import | allocate | run | finalize.
-# Harness contract: scripts/ci_fullpass.sh from the bundle. Images are
-# imported on the runner host (--import-only) into the private stage before any node is held.
+# Harness contract: scripts/ci_fullpass.sh from the bundle. Images are imported (--import-only)
+# into the private stage on the runner host before any node is held, or on the allocated node
+# when the runner host has no enroot.
 # Stage layout: bundle/ (harness), img/ (images), pyenv/ (aarch64 Python stage), age/, and out/
 # (login/, compute/, ci-logs/, squash.tsv), which is the only part that leaves, encrypted.
 #
@@ -133,6 +134,17 @@ fetch() {
   say "phase=fetched"
 }
 
+import_cmd() {
+  # The login pass: images into <stage>/img and the aarch64 Python stage into <stage>/pyenv.
+  # "$@" is a wrapper (timeout ...). Runs from the bundle root on whichever host has enroot.
+  local stage_dir; stage_dir="$(stage)"
+  ( cd "$stage_dir/bundle" && ENROOT_CONFIG_PATH="$stage_dir/enroot-config" \
+      ENROOT_SQUASH_OPTIONS="$(cat "$STATE/squash")" \
+      "$@" ./scripts/ci_fullpass.sh --import-only --out "$stage_dir/out/login" --images ./images.json \
+        --image-dir "$stage_dir/img" --import-jobs 4 \
+        --setup-venv --venv-dir "$stage_dir/pyenv" --venv-arch aarch64 --venv-glibc 2.34 )
+}
+
 import_images() {
   # Login-host pass: images into <stage>/img, never the shared squash cache, and the pinned
   # aarch64 Python stage into <stage>/pyenv. ci_images.py keeps enroot's layer cache, data and
@@ -161,12 +173,15 @@ import_images() {
     *-noD*) say "squash: nod" ;; *zstd*) say "squash: zstd" ;; *) say "squash: lz4" ;;
   esac
   mkdir -m 700 "$stage_dir/img" "$stage_dir/enroot-config"
+  if ! command -v enroot > /dev/null 2>&1; then
+    # Some runner hosts have no enroot. The import then runs on the allocated node at the start
+    # of the run step, from the same command, into the same stage.
+    : > "$STATE/import-on-node"; phase_rc import deferred
+    say "phase=import deferred-to-node"
+    return 0
+  fi
   say "phase=import"
-  ( cd "$stage_dir/bundle" && ENROOT_CONFIG_PATH="$stage_dir/enroot-config" ENROOT_SQUASH_OPTIONS="$opts" \
-      timeout --preserve-status -k "$KILL_GRACE_S" "${IMPORT_LIMIT_MIN}m" \
-      ./scripts/ci_fullpass.sh --import-only --out "$stage_dir/out/login" --images ./images.json \
-        --image-dir "$stage_dir/img" --import-jobs 4 \
-        --setup-venv --venv-dir "$stage_dir/pyenv" --venv-arch aarch64 --venv-glibc 2.34 ) \
+  import_cmd timeout --preserve-status -k "$KILL_GRACE_S" "${IMPORT_LIMIT_MIN}m" \
     > "$LOGS/import.log" 2>&1 || rc=$?
   find "$stage_dir/img" -maxdepth 1 -name '.import-work-*' -exec rm -rf {} + 2>/dev/null || true
   phase_rc import "$rc"
@@ -236,6 +251,23 @@ run() {
   [[ -n "$(job_id)" ]] || { say "no allocation"; exit 1; }
   HARNESS_SOCKET=$(( 1 - ${CPUPROBE_SOCKET:?} ))
 
+  if [[ -e "$STATE/import-on-node" ]]; then
+    # Deferred login pass on the allocated node (the stage is on shared storage). The env
+    # carries ENROOT_CONFIG_PATH and the squash options through srun.
+    local irc=0
+    say "phase=import-on-node"
+    ENROOT_CONFIG_PATH="$stage_dir/enroot-config" ENROOT_SQUASH_OPTIONS="$(cat "$STATE/squash")" \
+    node_step "$stage_dir/bundle" timeout --preserve-status -k "$KILL_GRACE_S" "${IMPORT_LIMIT_MIN}m" \
+      ./scripts/ci_fullpass.sh --import-only --out "$stage_dir/out/login" --images ./images.json \
+        --image-dir "$stage_dir/img" --import-jobs 4 \
+        --setup-venv --venv-dir "$stage_dir/pyenv" --venv-arch aarch64 --venv-glibc 2.34 \
+      > "$LOGS/import.log" 2>&1 || irc=$?
+    find "$stage_dir/img" -maxdepth 1 -name '.import-work-*' -exec rm -rf {} + 2>/dev/null || true
+    phase_rc import-on-node "$irc"
+    say "phase=import-on-node rc=$irc $(rc_word "$irc")"
+    (( irc == 0 )) || rc=$irc
+  fi
+
   # Harness time budget: end (SIGTERM plus the kill grace) inside both the allocation and the job,
   # leaving 20 min of the job for encryption, upload and finalize. The harness runs c1 last, so a
   # cut costs c1 (rc 21) and keeps the points already saved.
@@ -246,6 +278,7 @@ run() {
   budget_s=$(( job_left < alloc_left ? job_left : alloc_left ))
   say "harness budget min=$(( budget_s / 60 ))"
   (( budget_s >= 30 * 60 )) || { phase_rc run budget; say "phase=run skipped (budget)"; budget_s=0; }
+  (( rc == 0 )) || { say "phase=run skipped (import)"; budget_s=0; }
 
   # Host-side power sampler: every hwmon power_meter channel at 1 Hz, outside any container.
   mkdir -p "$stage_dir/out/compute/power"   # umask 077
@@ -294,7 +327,7 @@ run() {
     say "phase=run rc=$rc $(rc_word "$rc")"
     (( cut == 0 )) || echo "::warning::CPU probe hit its time budget; the last point was cut (rc 21)"
   else
-    rc=1
+    (( rc != 0 )) || rc=1
   fi
 
   kill "$spid" 2>/dev/null || true; wait "$spid" 2>/dev/null || true
