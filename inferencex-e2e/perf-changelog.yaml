@@ -15060,3 +15060,12 @@
   description:
     - "Update SGLang from nightly-dev-cu13-20261128-96367507 to nightly-dev-cu13-20261215-2e64d25d; declare HiCache DRAM size."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5860
+
+- config-keys:
+    - musespark-fp4-gb300-dynamo-trt-agentic-dflash2-host-cache-disagg
+  scenario-type:
+    - agentic-coding
+  description:
+    - "Add Muse-Spark-Open NVFP4 GB300 disaggregated TensorRT-LLM serving behind Dynamo with DFlash2, DWDP or TEP prefill, and Atrium or native host KV caching."
+    - "Use Dynamo 1.7.1 with date-independent chat-template rendering and response stream interval 50 for prefill and decode. Enable the default accuracy evaluations."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
