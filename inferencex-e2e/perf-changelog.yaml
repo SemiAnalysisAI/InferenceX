@@ -15035,3 +15035,10 @@
     - "Retire the MI355X vLLM DeepSeek-V4.1-Flash DP2 points (DP2 c128, DP2 UMBP c256/c384) and remove their recipe overrides. They are off the throughput-interactivity Pareto frontier: DEP8 c512 and c1024 reach more throughput per GPU at higher interactivity."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5416
   retired: true
+
+- config-keys:
+    - minimaxm31flash-fp4-h200-vllm-agentic-dspark
+  scenario-type: [agentic-coding]
+  description:
+    - "Update the vLLM image from nightly-8ca7663 to nightly-8999434."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5862
