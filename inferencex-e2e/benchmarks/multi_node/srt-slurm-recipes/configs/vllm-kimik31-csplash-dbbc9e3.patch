@@ -1,0 +1,1030 @@
+diff -ruN a/vllm/model_executor/models/qwen3_dflash2.py b/vllm/model_executor/models/qwen3_dflash2.py
+--- a/vllm/model_executor/models/qwen3_dflash2.py
++++ b/vllm/model_executor/models/qwen3_dflash2.py
+@@ -21,6 +21,7 @@
+ from vllm.model_executor.layers.quantization.base_config import QuantizationConfig
+ from vllm.triton_utils import tl, triton
+ from vllm.utils.torch_utils import direct_register_custom_op
++from vllm.v1.worker.gpu.spec_decode.dflash2.config import DFlash2SpeculatorConfig
+
+ from .qwen3_dflash import (
+     DFlashQwen3DecoderLayer,
+@@ -312,6 +313,121 @@
+         return hidden_states, residual
+
+
++@triton.jit
++def _dflash2_score_edges_kernel(
++    predecessor_ptr,
++    successor_ptr,
++    candidate_ptr,
++    unary_ptr,
++    hidden_ptr,
++    anchor_ptr,
++    output_ptr,
++    anchor_stride,
++    vocab_size,
++    NUM_STEPS: tl.constexpr,
++    TOP_K: tl.constexpr,
++    RANK: tl.constexpr,
++    BLOCK_K: tl.constexpr,
++    BLOCK_R: tl.constexpr,
++):
++    position = tl.program_id(0)
++    req_idx = position // NUM_STEPS
++    step = position % NUM_STEPS
++    k = tl.arange(0, BLOCK_K)
++    r = tl.arange(0, BLOCK_R)
++    k_mask = k < TOP_K
++    r_mask = r < RANK
++    candidate_ids = tl.load(
++        candidate_ptr + position * TOP_K + k, mask=k_mask, other=0
++    ).to(tl.int64)
++    if step == 0:
++        # The predecessor for the first step is the anchor token.
++        anchor = tl.load(anchor_ptr + req_idx * anchor_stride).to(tl.int64)
++        anchor = tl.minimum(tl.maximum(0, anchor), vocab_size - 1)
++        predecessor_ids = tl.zeros_like(candidate_ids) + anchor
++    else:
++        predecessor_ids = tl.load(
++            candidate_ptr + (position - 1) * TOP_K + k, mask=k_mask, other=0
++        ).to(tl.int64)
++
++    unary = tl.load(unary_ptr + position * TOP_K + k, mask=k_mask, other=0.0)
++    hidden = tl.load(hidden_ptr + position * RANK + r, mask=r_mask, other=0.0)
++    mask = k_mask[:, None] & r_mask[None, :]
++    predecessors = tl.load(
++        predecessor_ptr + predecessor_ids[:, None] * RANK + r[None, :],
++        mask=mask,
++        other=0.0,
++    )
++    successors = tl.load(
++        successor_ptr + candidate_ids[:, None] * RANK + r[None, :],
++        mask=mask,
++        other=0.0,
++    )
++    weighted = predecessors.to(tl.float32) * hidden[None, :].to(tl.float32)
++    edges = tl.dot(weighted.to(successors.dtype), tl.trans(successors))
++    tl.store(
++        output_ptr + (position * TOP_K + k[:, None]) * TOP_K + k[None, :],
++        unary[None, :].to(tl.float32) + edges.to(tl.float32),
++        mask=k_mask[:, None] & k_mask[None, :],
++    )
++
++
++def _score_edges_output(candidate_ids: torch.Tensor) -> torch.Tensor:
++    num_reqs, steps, top_k = candidate_ids.shape
++    return candidate_ids.new_empty((num_reqs, steps, top_k, top_k), dtype=torch.float32)
++
++
++def dflash2_score_edges_impl(
++    predecessor_table: torch.Tensor,
++    successor_table: torch.Tensor,
++    candidate_ids: torch.Tensor,
++    unary_logits: torch.Tensor,
++    hidden: torch.Tensor,
++    anchor_token_ids: torch.Tensor,
++) -> torch.Tensor:
++    output = _score_edges_output(candidate_ids)
++    num_reqs, steps, top_k = candidate_ids.shape
++    if num_reqs * steps == 0:
++        return output
++    vocab_size, rank = predecessor_table.shape
++    _dflash2_score_edges_kernel[(num_reqs * steps,)](
++        predecessor_table,
++        successor_table,
++        candidate_ids.contiguous(),
++        unary_logits.contiguous(),
++        hidden.contiguous(),
++        anchor_token_ids,
++        output,
++        anchor_token_ids.stride(0),
++        vocab_size,
++        NUM_STEPS=steps,
++        TOP_K=top_k,
++        RANK=rank,
++        BLOCK_K=max(16, triton.next_power_of_2(top_k)),
++        BLOCK_R=max(16, triton.next_power_of_2(rank)),
++        num_warps=4,
++    )
++    return output
++
++
++def dflash2_score_edges_fake(
++    predecessor_table: torch.Tensor,
++    successor_table: torch.Tensor,
++    candidate_ids: torch.Tensor,
++    unary_logits: torch.Tensor,
++    hidden: torch.Tensor,
++    anchor_token_ids: torch.Tensor,
++) -> torch.Tensor:
++    return _score_edges_output(candidate_ids)
++
++
++direct_register_custom_op(
++    op_name="dflash2_score_edges",
++    op_func=dflash2_score_edges_impl,
++    fake_impl=dflash2_score_edges_fake,
++)
++
++
+ # ---------------------------------------------------------------------------
+ # Option A (FHFastV3 Pool_d128_un_H7168) Triton kernels (arbitrary K <= 64,
+ # including non-power-of-2 K=24 via BLOCK_K = next_power_of_2(K) + k_mask)
+@@ -743,6 +859,38 @@
+     anchor_token_ids: torch.Tensor,
+     top_k: int,
+ ) -> torch.Tensor:
++    if candidate_ids.is_cuda:
++        return torch.ops.vllm.dflash2_score_edges(
++            predecessor_table,
++            successor_table,
++            candidate_ids,
++            unary_logits,
++            hidden,
++            anchor_token_ids,
++        )
++    return _score_edges_reference(
++        predecessor_table,
++        successor_table,
++        candidate_ids,
++        unary_logits,
++        hidden,
++        anchor_token_ids,
++        top_k,
++    )
++
++
++def _score_edges_reference(
++    predecessor_table: torch.Tensor,
++    successor_table: torch.Tensor,
++    candidate_ids: torch.Tensor,
++    unary_logits: torch.Tensor,
++    hidden: torch.Tensor,
++    anchor_token_ids: torch.Tensor,
++    top_k: int,
++) -> torch.Tensor:
++    # A request still in chunked prefill anchors on its next prompt token, which
++    # can lie past the draft vocabulary (an audio placeholder, say). Its draft is
++    # discarded, so only keep the codebook lookup in range.
+     anchor_token_ids = anchor_token_ids.clamp(0, predecessor_table.shape[0] - 1)
+     successors = successor_table[candidate_ids]
+     predecessor_ids = torch.cat(
+@@ -753,7 +901,7 @@
+         dim=1,
+     )
+     predecessors = predecessor_table[predecessor_ids]
+-    return unary_logits[:, :, None] + torch.einsum(
++    return unary_logits.float()[:, :, None] + torch.einsum(
+         "blpr,blcr->blpc", predecessors * hidden[:, :, None], successors
+     )
+
+@@ -879,6 +1027,9 @@
+
+
+ class DFlash2Qwen3ForCausalLM(DFlashQwen3ForCausalLM):
++    # The speculator this is a draft model of (see SpeculativeDraftModel).
++    speculator_config_class = DFlash2SpeculatorConfig
++
+     model_cls = DFlash2Qwen3Model
+
+     def __init__(self, *, vllm_config: VllmConfig, prefix: str = "") -> None:
+diff -ruN a/vllm/models/kimi_k3/nvidia/gqa_draft.py b/vllm/models/kimi_k3/nvidia/gqa_draft.py
+--- a/vllm/models/kimi_k3/nvidia/gqa_draft.py
++++ b/vllm/models/kimi_k3/nvidia/gqa_draft.py
+@@ -2,7 +2,7 @@
+ # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+ """GQA drafts (e.g. a Qwen3 sliding-window DSpark) on Kimi-K3: their KV cache grouping.
+
+-Dense MLA drafts keep their own MLA cache (``dense_draft.py``)."""
++Dense MLA drafts keep their own MLA cache (`dense_draft.py`)."""
+
+ import os
+ from dataclasses import replace
+@@ -40,7 +40,7 @@
+
+
+ def _fit_draft_page(spec: AttentionSpec, page_size: int) -> AttentionSpec:
+-    """Shrink a draft's block until its page fits under ``page_size``."""
++    """Shrink a draft's block until its page fits under `page_size`."""
+     for block_size in range(spec.block_size, 0, -_DRAFT_BLOCK_ALIGN):
+         fitted = replace(spec, block_size=block_size)
+         if spec.block_size % block_size == 0 and fitted.page_size_bytes <= page_size:
+diff -ruN a/vllm/models/kimi_k3/nvidia/specialized_decode/runtime/__init__.py b/vllm/models/kimi_k3/nvidia/specialized_decode/runtime/__init__.py
+--- a/vllm/models/kimi_k3/nvidia/specialized_decode/runtime/__init__.py
++++ b/vllm/models/kimi_k3/nvidia/specialized_decode/runtime/__init__.py
+@@ -1,7 +1,7 @@
+ # SPDX-License-Identifier: Apache-2.0
+ # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+ """Kimi K3 specialized decode: a CuTe decode executor over the stock backbone, enabled
+-by ``additional_config={"decode_backend": "latency_specialized"}``."""
++by `additional_config={"decode_backend": "latency_specialized"}`."""
+
+ from dataclasses import dataclass
+
+@@ -171,8 +171,6 @@
+         (envs.VLLM_BATCH_INVARIANT, "batch invariance"),
+         (vllm_config.model_config.enable_sleep_mode, "sleep mode"),
+         (vllm_config.lora_config is not None, "LoRA"),
+-        # The runner's ModelState hooks build the executor and prepare the KV layouts.
+-        (not vllm_config.use_v2_model_runner, "the V1 model runner"),
+         # The decode loop runs in forward; a compiled forward would trace it.
+         (compilation.mode == CompilationMode.STOCK_TORCH_COMPILE, "torch.compile"),
+         # The loop runs only in FULL decode graphs; eager and PIECEWISE steps run stock.
+@@ -193,8 +191,10 @@
+         # in both).
+         (
+             kda_dtypes(vllm_config) not in kda_allowed,
+-            "KDA cache dtypes other than a BF16 or FP32 conv state and an FP32 "
+-            "recurrent state (mamba cache dtype)",
++            (
++                "KDA cache dtypes other than a BF16 or FP32 conv state and an FP32 "
++                "recurrent state (mamba cache dtype)"
++            ),
+         ),
+         # The verify kernels take at most 8 tokens per request (KdaSplit's barriers).
+         (
+@@ -219,9 +219,11 @@
+             dsa
+             and vllm_config.cache_config.cache_dtype
+             not in ("fp8_ds_mla", "fp8", "fp8_e4m3", "nvfp4_ds_mla"),
+-            "DSA layers on KV cache dtypes other than fp8_ds_mla (FlashMLA sparse), "
+-            "per-tensor fp8 (FlashInfer sparse) or nvfp4_ds_mla (FlashInfer sparse "
+-            "prims_ts)",
++            (
++                "DSA layers on KV cache dtypes other than fp8_ds_mla (FlashMLA "
++                "sparse), per-tensor fp8 (FlashInfer sparse) or nvfp4_ds_mla "
++                "(FlashInfer sparse prims_ts)"
++            ),
+         ),
+     )
+     reason = next((reason for failed, reason in checks if failed), None)
+diff -ruN a/vllm/models/kimi_k3/nvidia/specialized_decode/runtime/decode.py b/vllm/models/kimi_k3/nvidia/specialized_decode/runtime/decode.py
+--- a/vllm/models/kimi_k3/nvidia/specialized_decode/runtime/decode.py
++++ b/vllm/models/kimi_k3/nvidia/specialized_decode/runtime/decode.py
+@@ -17,9 +17,14 @@
+ from vllm.utils.math_utils import round_up
+
+ from ...ops import attn_res
+-from ..cutedsl.attn_res.prepared import PreparedAttnRes
++from ..cutedsl.attn_res.prepared import (
++    PreparedAttnRes,
++    statistics_blocks,
++    statistics_rows,
++)
+ from ..cutedsl.common.embedding import PreparedEmbedding
+ from ..cutedsl.common.twoshot import TwoShot
++from ..cutedsl.kda.prepared import PreparedKda
+ from ..cutedsl.moe.dense import PreparedDenseMLP
+ from ..cutedsl.moe.experts_runtime import PersistentExperts
+ from ..cutedsl.moe.front import SharedFront
+@@ -30,6 +35,7 @@
+ from ..cutedsl.oproj.prepared import OprojMailbox
+ from ..recoverssm.state import install_layers as install_recoverssm_layers
+ from ..recoverssm.state import install_model_state as install_recoverssm_model_state
++from .logits_gather import install_logits_gather
+ from .prefetch import PrefetchController
+ from .providers import (
+     ATTENTION_MAX,
+@@ -44,6 +50,8 @@
+     wide_caps,
+ )
+
++logger = init_logger(__name__)
++
+ # The attention layer kinds of the wide-step caps.
+ WIDE = sorted({*(kind for kind, _ in WIDE_ROWS), "kda"})
+
+@@ -102,8 +110,12 @@
+ class SpecializedDecode:
+     """Built once the weights are loaded; owns every prepared provider, the
+     mailboxes and the decode buffers. Reads the backbone, never modifies it (but
+-    for the deferred RecoverSSM's per-instance KDA verify, ``recoverssm.state``)."""
++    for the deferred RecoverSSM's per-instance KDA verify, `recoverssm.state`)."""
+
++    attention: dict[int, Any]
++    feed_forward: dict[int, Any]
++    wide_moe: dict[int, Any]
++
+     def __init__(self, backbone, config):
+         # The deferred RecoverSSM's KDA layers, before any provider reads them.
+         install_recoverssm_layers(
+@@ -136,6 +148,12 @@
+         wide = {m for m in rounded if q > 1 and cap < m <= min(widest, ATTENTION_MAX)}
+         self.wide = tuple(sorted(wide))
+         self.attention_rows = max((*self.batches, *self.wide))
++        logger.info_once(
++            "Specialized decode steps: batches %s, wide %s (ATTENTION_MAX %d)",
++            self.batches,
++            self.wide,
++            ATTENTION_MAX,
++        )
+         self.queries = (1, q) if q > 1 else (1,)
+         # The longest sequence the deployment serves bounds the MLA split count.
+         self.max_context, self.fi_kernels = config.max_context, config.fi_kernels
+@@ -186,15 +204,52 @@
+         end = layers[-1].layer_idx + 1
+         for index in self.aux_layers:
+             (self.final if index == end else self.before[index]).bind_aux()
++        self.bind_statistics_ahead(layers)
+         empty = partial(torch.empty, device=self.device, dtype=torch.bfloat16)
+         self.hidden = (empty((64, 7168)), empty((64, 7168)))
+         self.prefix = empty((64, 7168))
+         self.blocks = empty((64, backbone.num_attn_res_blocks, 7168))
+
++    def bind_statistics_ahead(self, layers):
++        """For the `statistics_rows` of this (TP, DCP), each KDA layer that follows
++        a KDA layer and reads one of the `statistics_blocks` saved-block counts
++        takes its AttnRes saved-block statistics precomputed by the previous layer's
++        fused o-projection, whose own AttnRes reads the same saved blocks; FP32 rows
++        in two parities by the computing layer. Other layers and rows: unchanged."""
++        rows = statistics_rows(self.tp, self.dcp) & set(self.batches)
++        counts = statistics_blocks(self.tp, self.dcp)
++        if not rows:
++            return
++        cap = round_up(max(rows), 8)  # 16-byte aligned parity rows
++        dtype = dict(device=self.device, dtype=torch.float32)
++        mixture = torch.zeros((2, cap, 7168), **dtype)
++        scal = torch.zeros((2, cap, 2), **dtype)
++        self.buffers["attn_res.statistics"] = mixture, scal
++        bound = []
++        for host, target in zip(layers, layers[1:]):
++            kinds = {attention_kind(d.self_attn) for d in (host, target)}
++            nb = target.prev_valid_blocks
++            same = nb == host.prev_valid_blocks + host.is_block_write_layer
++            if kinds != {"kda"} or nb not in counts or not same:
++                continue
++            parity = host.layer_idx % 2
++            views = mixture[parity], scal[parity]
++            output = self.attention[host.layer_idx].output
++            batches = output.bind_ahead(target, *views, rows)
++            if batches:
++                self.before[target.layer_idx].bind_statistics(*views, batches)
++                bound.append(target.layer_idx)
++        logger.info_once(
++            "Specialized decode AttnRes statistics ahead: rows %s, %d layers %s",
++            tuple(sorted(rows)),
++            len(bound),
++            tuple(bound),
++        )
++
+     def build_dep(self, rounded):
+         """DEP: no full specialized step (its MoE, o-projection and AttnRes
+         providers are TP8 / TP16 ones); every decode or uniform verify step of up
+-        to the KV cache dtype's DEP_ROWS rows runs ``run_wide`` with the DEP_KINDS
++        to the KV cache dtype's DEP_ROWS rows runs `run_wide` with the DEP_KINDS
+         attention layers specialized at TP1 (runtime.dep.DepAttention), the rest
+         stock."""
+         from .dep import (
+@@ -229,7 +284,7 @@
+                 self.wide_moe[layer.layer_idx] = moe
+
+     def wide_batches(self, kind):
+-        """The wide step rows whose ``kind`` attention layers run the specialized
++        """The wide step rows whose `kind` attention layers run the specialized
+         projection and core."""
+         return tuple(b for b in self.wide if b <= self.wide_cap[kind])
+
+@@ -248,6 +303,7 @@
+         for d in layers:  # before the prefetch tables take the weight addresses
+             if attention_kind(d.self_attn) == "dsa":
+                 pack_dsa_projection(d.self_attn)
++        self.packed = packed
+         prefetch = self.prefetch = PrefetchController(self, layers, packed)
+         state = self.moe_state = MoEScratch(tp, device, batches)
+         mailbox, tail_box, moe_layers = (
+@@ -258,10 +314,10 @@
+         twoshot = TwoShot(*owner)
+         front_box = OprojMailbox(*owner, (1, 64, 3584 + 2 * 896))
+         small_batch = small_batch_chain.SmallBatchBox(*owner)
+-        self.attention: dict[int, Attention] = {}
+-        self.feed_forward: dict[int, Any] = {}
++        self.attention = {}
++        self.feed_forward = {}
+         # Wide steps' MoE layers (moe.wide), sharing one scratch.
+-        self.wide_moe: dict[int, WideMoE] = {}
++        self.wide_moe = {}
+         wide = wide_batches(self.wide)
+         wide_state = WideScratch(tp, device, wide) if wide else None
+         for layer in layers:
+@@ -285,7 +341,7 @@
+             up = module.routed_expert_up_proj.weight
+             op = module.experts._k3_latent_moe_tail_op
+             placement = tail_box, moe_layers.index(index), len(moe_layers)
+-            tail = PreparedTail(op, norm, up, batches, placement)
++            tail = PreparedTail(op, norm, up, batches, placement, dcp=self.dcp)
+             moe = PreparedMoE(
+                 front, experts, tail, state, prefetch=prefetch, layer_idx=index
+             )
+@@ -294,14 +350,44 @@
+             )
+             self.feed_forward[index] = moe
+             if wide_state is not None:
+-                args = (module, experts, wide_state, beta, linear_beta)
+-                self.wide_moe[index] = WideMoE(*args, packed=packed[index])
++                self.wide_moe[index] = WideMoE(
++                    module,
++                    experts,
++                    wide_state,
++                    beta,
++                    linear_beta,
++                    packed=packed[index],
++                )
+
+     def bind_model_state(self, state):
+         """Install the runner-state side of the deferred RecoverSSM on the model
+-        runner state (``recoverssm.state.install_model_state``)."""
++        runner state (`recoverssm.state.install_model_state`), and the TP
++        specialized decode's target logits gather (`logits_gather`)."""
+         install_recoverssm_model_state(state)
++        model = getattr(state, "language_model", None)
++        if model is not None and not self.dep and self.hybrid is None:
++            install_logits_gather(
++                model, self.group, self.tp, self.rank, self.device, self.dcp
++            )
+
++    @torch.no_grad()
++    def process_weights_after_loading(self):
++        """After a weight reload: re-derive, in place, the copies built from the
++        weights. Everything else reads the backbone's tensors directly, which a
++        reload refills at the same addresses."""
++        for layer in self.layers:
++            if layer.is_moe_layer:
++                fresh = pack_front(layer.mlp, self.rank, self.tp)
++                self.packed[layer.layer_idx].copy_(fresh)
++            else:
++                self.feed_forward[layer.layer_idx].process_weights_after_loading(
++                    layer.mlp
++                )
++            core = self.attention[layer.layer_idx].core
++            # KDA keeps derived copies; MLA reads the backbone's tensors
++            if isinstance(core, PreparedKda):
++                core.process_weights_after_loading(layer.self_attn)
++
+     def prepare_kv(self):
+         """Compile each layer's cores for its bound KV cache layout. The memory
+         profiling's throwaway cache is left unprepared (its compiles would all be
+@@ -328,11 +414,11 @@
+         """This step's decode plan, or None to run the stock forward instead.
+
+         Steps that run the stock forward:
+-        - pipeline-parallel stage inputs (``intermediate_tensors``);
+-        - token counts without prepared providers (not in ``batches``, and not a
+-          wide verify step: q > 1 and in ``wide``, the rows past the step cap
++        - pipeline-parallel stage inputs (`intermediate_tensors`);
++        - token counts without prepared providers (not in `batches`, and not a
++          wide verify step: q > 1 and in `wide`, the rows past the step cap
+           that some attention layer kind's projection and core take, run_wide);
+-        - steps before ``prepare_kv`` bound the KV cache (the memory profiling's
++        - steps before `prepare_kv` bound the KV cache (the memory profiling's
+           cache is never prepared);
+         - steps outside a CUDA graph capture (profiling, warmup and the warmup run
+           before each capture), so every stock kernel runs before its capture;
+@@ -440,8 +526,10 @@
+             # moe.wide for the rows it prepared (65-WIDE_ROWS); dense MLP and any
+             # other wide rows (a step cap below 64): stock.
+             moe = self.wide_moe.get(layer.layer_idx)
+-            wide_moe = moe is not None and moe.serves(b)
+-            hidden = moe.run(hidden) if wide_moe else layer.mlp(hidden)
++            if moe is not None and moe.serves(b):
++                hidden = moe.run(hidden)
++            else:
++                hidden = layer.mlp(hidden)
+             if layer.layer_idx + 1 in self.aux_layers:
+                 aux.append(
+                     backbone._capture_aux_hidden_stream(
+@@ -469,7 +557,7 @@
+
+         Runs in chunks of at most 255 rows: the stock RMSNorm kernel reduces with
+         1024-thread blocks below 256 rows and 256-thread blocks above, so chunking keeps
+-        the reduction order ``compute_logits`` uses for the few sampled rows, and
++        the reduction order `compute_logits` uses for the few sampled rows, and
+         prefill logits match stock.
+         """
+         hidden, aux = output if isinstance(output, tuple) else (output, None)
+diff -ruN a/vllm/v1/core/kv_cache_planning.py b/vllm/v1/core/kv_cache_planning.py
+--- a/vllm/v1/core/kv_cache_planning.py
++++ b/vllm/v1/core/kv_cache_planning.py
+@@ -8,15 +8,21 @@
+ from collections.abc import Callable, Iterable, Sequence
+ from dataclasses import replace
+ from functools import partial, reduce
+-from typing import Any
++from typing import TYPE_CHECKING, Any
+
+ from vllm.config import SpeculativeConfig, VllmConfig
+ from vllm.logger import init_logger
+ from vllm.utils.math_utils import cdiv, round_up
+ from vllm.utils.mem_utils import format_gib
+ from vllm.utils.torch_utils import get_dtype_size
+-from vllm.v1.core.kv_cache_config_builder import KVCacheConfigBuilder
+-from vllm.v1.core.kv_cache_utils import _kv_cache_device_name
++from vllm.v1.core.kv_cache_config_builder import (
++    KVCacheConfigBuilder,
++    get_kv_cache_config_builder,
++)
++from vllm.v1.core.kv_cache_utils import (
++    _kv_cache_device_name,
++    update_kv_cache_capacity,
++)
+ from vllm.v1.hisparse.layout import (
+     get_hisparse_host_pool_bytes,
+     get_hisparse_kv_cache_config,
+@@ -28,7 +34,6 @@
+     CircularBufferSpec,
+     FullAttentionSpec,
+     HiddenStateCacheSpec,
+-    HiSparseHotSpec,
+     KVCacheConfig,
+     KVCacheGroupSpec,
+     KVCacheLayout,
+@@ -45,21 +50,63 @@
+ )
+ from vllm.v1.kv_cache_spec_registry import KVCacheSpecRegistry
+
++if TYPE_CHECKING:
++    from vllm.v1.worker.worker_base import CompilationTimes
++
++
+ logger = init_logger(__name__)
+
+
++# Auto-fit warns when it reduces max_model_len below this many tokens, since
++# common requests may not fit.
++AUTO_FIT_SHORT_MAX_MODEL_LEN = 8192
++
++
++def _more_kv_cache_memory_hint(
++    vllm_config: VllmConfig, after_warmup: bool = False
++) -> str:
++    """How the user can make room for the KV cache, for error messages.
++    after_warmup: the KV cache was sized after CUDA graph capture and warmup."""
++    cache_config = vllm_config.cache_config
++    if cache_config.enable_extensible_kv_cache:
++        used_by = "the model and its activations"
++        graphs_hint = ""
++        if after_warmup:
++            used_by = "the model, its activations, CUDA graphs and warmup"
++            graphs_hint = (
++                " CUDA graphs take less with fewer or smaller capture sizes in "
++                "the compilation config."
++            )
++        utilization = cache_config.resolved_gpu_memory_utilization
++        if utilization < 1.0:
++            return (
++                f"The KV cache gets what is left after {used_by} within "
++                f"`gpu_memory_utilization`={utilization}; increase it (with the "
++                "extensible KV cache it defaults to 1.0) or decrease "
++                f"`max_model_len` or `max_num_seqs`.{graphs_hint}"
++            )
++        return (
++            "The extensible KV cache already takes all device memory left after "
++            f"{used_by}; decrease `max_model_len` or `max_num_seqs`, or the "
++            f"model needs a device with more memory.{graphs_hint}"
++        )
++    return (
++        "Try increasing `gpu_memory_utilization` when initializing the engine "
++        "(this flag also controls CPU memory reservation on the CPU backend, "
++        "despite its name)."
++    )
++
++
+ def _check_enough_kv_cache_memory(
+     available_memory: int,
+     get_needed_memory: Callable[[], int],
+     max_model_len: int,
+     estimate_max_model_len: Callable[[int], int],
++    hint: str,
+ ):
+     if available_memory <= 0:
+         raise ValueError(
+-            "No available memory for the cache blocks. "
+-            "Try increasing `gpu_memory_utilization` when initializing the engine "
+-            "(this flag also controls CPU memory reservation on the CPU "
+-            "backend, despite its name). "
++            f"No available memory for the cache blocks. {hint} "
+             "See https://docs.vllm.ai/en/latest/configuration/conserving_memory/ "
+             "for more details."
+         )
+@@ -80,9 +127,7 @@
+             f"({max_model_len}), ({format_gib(needed_memory)} GiB KV "
+             f"cache is needed, which is larger than the available KV cache "
+             f"memory ({format_gib(available_memory)} GiB). {estimated_msg}"
+-            f"Try increasing `gpu_memory_utilization` (which also controls "
+-            f"CPU memory on the CPU backend) or decreasing `max_model_len` "
+-            f"when initializing the engine. "
++            f"{hint} Decreasing `max_model_len` also reduces what is needed. "
+             f"See https://docs.vllm.ai/en/latest/configuration/conserving_memory/ "
+             f"for more details."
+         )
+@@ -182,6 +227,7 @@
+             lambda: max_memory_usage_bytes(vllm_config, kv_cache_spec.values()),
+             vllm_config.model_config.max_model_len,
+             lambda am: estimate_max_model_len(vllm_config, kv_cache_spec, am),
++            _more_kv_cache_memory_hint(vllm_config),
+         )
+
+
+@@ -272,10 +318,10 @@
+
+     Core places one block with the builder and reads the size of its single
+     device backing. A placement with several device allocations declares the
+-    value through ``KVCacheConfigBuilder._get_pool_bytes_per_block``. HiSparse
++    value through `KVCacheConfigBuilder._get_pool_bytes_per_block`. HiSparse
+     keeps the pure computation, since probing its placement would check the host
+-    pool against ``max_model_len`` before auto-fit shortens it.
+-    ``num_gpu_blocks_override`` is suppressed so it cannot inflate the probe.
++    pool against `max_model_len` before auto-fit shortens it.
++    `num_gpu_blocks_override` is suppressed so it cannot inflate the probe.
+     """
+     if not kv_cache_groups:
+         return 0
+@@ -355,10 +401,10 @@
+     and is independent of block size; and non-MLA attention layers whose page
+     does not evenly divide the maximum (the padded page is read through a
+     strided view). MLA is excluded because sparse MLA indexes the cache in
+-    whole token rows (see ``flat_kv_row_view``), so its block stride can only
+-    be padded by its own row-aligned ``alignment``, not to an arbitrary page
++    whole token rows (see `flat_kv_row_view`), so its block stride can only
++    be padded by its own row-aligned `alignment`, not to an arbitrary page
+     size. Raise NotImplementedError if failed to unify the page size;
+-    ``get_kv_cache_groups`` catches it to try the full-allocation fallback
++    `get_kv_cache_groups` catches it to try the full-allocation fallback
+     (e.g. MLA next to an incompatible sliding-window draft).
+
+     Args:
+@@ -600,17 +646,14 @@
+         for group in kv_cache_groups
+     )
+     assert bytes_per_block > 0
+-    alignments = [
+-        group.kv_cache_spec.page_size_bytes
+-        for group in kv_cache_groups
+-        if isinstance(group.kv_cache_spec, HiSparseHotSpec)
+-    ]
+-    alignments.extend(
+-        _get_per_layer_spec(group, layer_name).get_block_stride_alignment()
+-        for group in kv_cache_groups
+-        for layer_name in group.layer_names
++    alignment = math.lcm(
++        *(
++            _get_per_layer_spec(group, layer_name).get_block_stride_alignment()
++            for group in kv_cache_groups
++            for layer_name in group.layer_names
++        )
+     )
+-    return round_up(bytes_per_block, math.lcm(*alignments))
++    return round_up(bytes_per_block, alignment)
+
+
+ def validate_kv_cache_layout(
+@@ -805,8 +848,9 @@
+                 spec,
+                 target_cls,
+                 # Promoted specs allocate blocks for all tokens and never free
+-                # below the window, so the trailing-edge extension is moot.
+-                drop=("extra_retained_tokens",),
++                # below the window, so the trailing-edge extension and replay
++                # bound are moot.
++                drop=("extra_retained_tokens", "bounded_replay"),
+                 block_size=block_size,
+                 page_size_padded=promoted_page_size_padded(spec, block_size),
+             )
+@@ -823,20 +867,24 @@
+ def _try_get_full_allocation_fallback_groups(
+     kv_cache_spec: dict[str, KVCacheSpec],
+ ) -> list[KVCacheGroupSpec] | None:
+-    """Try a supported full-allocation fallback for local-attention layers."""
++    """Try a supported full-allocation fallback for local-attention layers.
++
++    Full attention is never worse here: without a common page size, a separate
++    sliding-window group still pays for every layer's page on each block ID, so
++    freeing out-of-window blocks saves no memory.
++    """
+     if any(isinstance(spec, HiddenStateCacheSpec) for spec in kv_cache_spec.values()):
+         return None
+     if any(
+-        isinstance(spec, (SlidingWindowMLASpec, ChunkedLocalAttentionSpec))
+-        for spec in kv_cache_spec.values()
++        isinstance(spec, ChunkedLocalAttentionSpec) for spec in kv_cache_spec.values()
+     ):
+         return None
+
+     has_mla = any(isinstance(spec, MLAAttentionSpec) for spec in kv_cache_spec.values())
+-    has_regular_swa = any(
++    has_swa = any(
+         isinstance(spec, SlidingWindowSpec) for spec in kv_cache_spec.values()
+     )
+-    if not (has_mla and has_regular_swa):
++    if not (has_mla and has_swa):
+         return None
+
+     try:
+@@ -924,7 +972,7 @@
+     Greedily buckets layers into uniform-type specs. Buckets with equal layer
+     counts per page size are treated as a repeating layer pattern (one layer
+     per page size) and split into groups covering the same number of pattern
+-    repeats (picked by ``_approximate_gcd`` to minimize padding), so all
++    repeats (picked by `_approximate_gcd` to minimize padding), so all
+     groups pack into the same per-block layout. Mamba buckets are additionally
+     split to fit the block the attention buckets already need.
+     Returns None when the layout is not block-outermost or all layers already
+@@ -1212,7 +1260,7 @@
+     """Group the layers with the builder and check the result.
+
+     Core checks every grouping, whether it comes from the default grouping, a
+-    model's ``SupportsKVCacheGrouping`` or a platform builder.
++    model's `SupportsKVCacheGrouping` or a platform builder.
+     """
+     groups = builder.get_kv_cache_groups(vllm_config, kv_cache_spec)
+     _check_exact_partition(groups, kv_cache_spec)
+@@ -1266,7 +1314,7 @@
+     be padded to 9 full + 9 sliding window for uniform group sizes.
+
+     Each group independently claims blocks from the shared pool, so a request consumes
+-    the sum of the per-group block counts, i.e. ``bytes_per_block * total_blocks``.
++    the sum of the per-group block counts, i.e. `bytes_per_block * total_blocks`.
+     """
+     kv_cache_groups = [group for group in kv_cache_groups if not group.host_resident]
+     if not kv_cache_groups:
+@@ -1343,6 +1391,7 @@
+     vllm_config: VllmConfig,
+     projected_groups_per_worker: list[list[KVCacheGroupSpec]],
+     available_memory: list[int],
++    after_warmup: bool = False,
+ ) -> None:
+     """When max_model_len is set to -1, this function estimates the largest
+     context length that can be supported with the available GPU memory.
+@@ -1355,6 +1404,8 @@
+         projected_groups_per_worker: KV cache groups projected to each worker.
+         available_memory: Memory available for KV cache in bytes for each
+             worker.
++        after_warmup: Whether this re-fits a length fitted before CUDA graph
++            capture and warmup to the memory measured after them.
+
+     """
+     original_max = vllm_config.model_config.max_model_len
+@@ -1382,9 +1433,17 @@
+             limiting_worker_mem = avail_mem
+
+     if auto_fit_max <= 0:
++        hint = (
++            "CUDA graph capture and warmup left no memory for the KV cache. "
++            "Increase `gpu_memory_utilization`, reduce the memory CUDA graphs "
++            "take (fewer or smaller capture sizes in the compilation config), "
++            "or use more GPUs."
++            if after_warmup
++            else _more_kv_cache_memory_hint(vllm_config)
++        )
+         raise ValueError(
+             "Cannot auto-fit max_model_len: not enough GPU memory available "
+-            "to serve even a single token. Try increasing `gpu_memory_utilization`."
++            f"to serve even a single token. {hint}"
+         )
+
+     kv_cache_memory = (
+@@ -1394,26 +1453,75 @@
+         host_pool_gib = format_gib(get_hisparse_host_pool_bytes(vllm_config))
+         kv_cache_memory += f" + {host_pool_gib} GiB host"
+
++    # Under the extensible KV cache the length is fitted again once CUDA graphs
++    # and warmup have taken their memory; say so, and log the final length then.
++    tentative = vllm_config.cache_config.enable_extensible_kv_cache and not after_warmup
++    tentative_note = (
++        "; the final length is set after CUDA graph capture and warmup"
++        if tentative
++        else ""
++    )
+     if auto_fit_max >= original_max:
++        if after_warmup:
++            logger.info(
++                "Auto-fit max_model_len: using max_model_len=%d, which fits in "
++                "the KV cache memory left after CUDA graph capture and warmup (%s).",
++                original_max,
++                kv_cache_memory,
++            )
++            return
+         # The model's full context length fits in memory
+         logger.info_once(
+             "Auto-fit max_model_len: full model context length %d fits in "
+-            "available KV cache memory (%s)",
++            "available KV cache memory (%s)%s",
+             original_max,
+             kv_cache_memory,
++            tentative_note,
+         )
+-    else:
+-        # Need to reduce max_model_len to fit in memory
+-        vllm_config.model_config.max_model_len = auto_fit_max
++        return
++
++    # Need to reduce max_model_len to fit in memory
++    vllm_config.model_config.max_model_len = auto_fit_max
++    if tentative:
+         logger.info_once(
+             "Auto-fit max_model_len: reduced from %d to %d to fit in "
+-            "available KV cache memory (%s)",
++            "available KV cache memory (%s)%s",
+             original_max,
+             auto_fit_max,
+             kv_cache_memory,
++            tentative_note,
+         )
++        return
+
++    left = (
++        f"{kv_cache_memory} left for the KV cache after CUDA graph capture and warmup"
++        if after_warmup
++        else f"{kv_cache_memory} available for the KV cache"
++    )
++    if auto_fit_max >= AUTO_FIT_SHORT_MAX_MODEL_LEN:
++        logger.info(
++            "--max-model-len auto reduced max_model_len from %d to %d (%s).",
++            original_max,
++            auto_fit_max,
++            left,
++        )
++        return
++    hint = (
++        "Increase `gpu_memory_utilization` or set --max-model-len explicitly."
++        if vllm_config.cache_config.resolved_gpu_memory_utilization < 1.0
++        else "Use more GPUs or set --max-model-len explicitly."
++    )
++    logger.warning(
++        "--max-model-len auto reduced max_model_len from %d to %d (%s). "
++        "Requests longer than %d tokens will be rejected. %s",
++        original_max,
++        auto_fit_max,
++        left,
++        auto_fit_max,
++        hint,
++    )
+
++
+ def _project_kv_cache_groups_to_worker(
+     global_kv_cache_groups: list[KVCacheGroupSpec],
+     worker_spec: dict[str, KVCacheSpec],
+@@ -1499,8 +1607,6 @@
+         The generated KVCacheConfigs for each worker.
+
+     """
+-    from vllm.v1.core.kv_cache_config_builder import get_kv_cache_config_builder
+-
+     builder = get_kv_cache_config_builder(vllm_config)
+
+     # If original_max_model_len was -1, automatically
+@@ -1560,6 +1666,7 @@
+             partial(_max_memory_usage_bytes_from_groups, builder, vllm_config, groups),
+             vllm_config.model_config.max_model_len,
+             partial(_estimate_max_model_len_from_groups, builder, vllm_config, groups),
++            _more_kv_cache_memory_hint(vllm_config),
+         )
+
+     kv_cache_configs: list[KVCacheConfig] = []
+@@ -1605,6 +1712,11 @@
+             vllm_config.parallel_config.decode_context_parallel_size,
+         )
+
++    # Every worker receives the scheduler's new_block_ids_to_zero.
++    needs_kv_cache_zeroing = any(cfg.needs_kv_cache_zeroing for cfg in kv_cache_configs)
++    for cfg in kv_cache_configs:
++        cfg.needs_kv_cache_zeroing = needs_kv_cache_zeroing
++
+     return kv_cache_configs
+
+
+@@ -1613,8 +1725,6 @@
+     kv_cache_specs: list[dict[str, KVCacheSpec]],
+ ) -> list[KVCacheGroupSpec]:
+     """Group the layers of the whole model (all workers' specs merged)."""
+-    from vllm.v1.core.kv_cache_config_builder import get_kv_cache_config_builder
+-
+     builder = get_kv_cache_config_builder(vllm_config)
+
+     # Merge the KV cache specs of all workers. Different PP stages may have
+@@ -1664,14 +1774,14 @@
+ class DefaultKVCacheConfigBuilder(KVCacheConfigBuilder):
+     """Default grouping and placement, backed by the module-level functions here.
+
+-    .. note::
+-        This class is part of the experimental ``KVCacheConfigBuilder``
++    !!! note
++        This class is part of the experimental `KVCacheConfigBuilder`
+         interface and is subject to change.
+
+     Subclasses override only the hooks they need. The planning flow and its
+-    invariants (``num_gpu_blocks_override``, null-block reservation, auto-fit,
++    invariants (`num_gpu_blocks_override`, null-block reservation, auto-fit,
+     admission checks, cross-rank convergence) stay in the Core-owned
+-    :func:`get_kv_cache_configs`.
++    `get_kv_cache_configs`.
+     """
+
+     def get_kv_cache_groups(
+@@ -1679,9 +1789,9 @@
+         vllm_config: VllmConfig,
+         kv_cache_spec: dict[str, KVCacheSpec],
+     ) -> list[KVCacheGroupSpec]:
+-        """See ``KVCacheConfigBuilder.get_kv_cache_groups``.
++        """See `KVCacheConfigBuilder.get_kv_cache_groups`.
+
+-        A model implementing ``SupportsKVCacheGrouping`` owns the grouping
++        A model implementing `SupportsKVCacheGrouping` owns the grouping
+         decision; otherwise the default grouping is used.
+         """
+         if not vllm_config.model_config.supports_kv_cache_grouping:
+@@ -1704,7 +1814,7 @@
+         kv_cache_groups: list[KVCacheGroupSpec],
+         num_blocks: int,
+     ) -> KVCacheConfig:
+-        """See ``KVCacheConfigBuilder.get_kv_cache_config_from_groups``."""
++        """See `KVCacheConfigBuilder.get_kv_cache_config_from_groups`."""
+         if len(kv_cache_groups) == 0:
+             # Attention free models do not have KV cache.
+             # Return num_blocks=1 as BlockPool always needs a null_block.
+@@ -1720,3 +1830,85 @@
+         return get_kv_cache_config_from_groups(
+             vllm_config, kv_cache_groups, num_blocks * bytes_per_block
+         )
++
++
++def shrink_kv_cache_configs(
++    vllm_config: VllmConfig, kv_cache_configs: list[KVCacheConfig], num_blocks: int
++) -> None:
++    """Lower num_blocks of every config in place after measured sizing. The
++    tensors' size follows (their strides and offsets keep describing the
++    reservation). Raises if max_model_len no longer fits.
++    """
++    builder = get_kv_cache_config_builder(vllm_config)
++    for kv_cache_config in kv_cache_configs:
++        assert num_blocks <= kv_cache_config.num_blocks
++        kv_cache_config.kv_cache_tensors = [
++            tensor
++            if tensor.host_resident
++            else replace(
++                tensor, size=num_blocks * tensor.size // kv_cache_config.num_blocks
++            )
++            for tensor in kv_cache_config.kv_cache_tensors
++        ]
++        groups = kv_cache_config.kv_cache_groups
++        if groups:
++            # The null block is held back by the BlockPool, as in the capacity
++            # check of `get_kv_cache_configs`.
++            _check_enough_kv_cache_memory(
++                (num_blocks - 1)
++                * _pool_bytes_per_block_from_builder(builder, vllm_config, groups),
++                partial(
++                    _max_memory_usage_bytes_from_groups, builder, vllm_config, groups
++                ),
++                vllm_config.model_config.max_model_len,
++                partial(
++                    _estimate_max_model_len_from_groups, builder, vllm_config, groups
++                ),
++                _more_kv_cache_memory_hint(vllm_config, after_warmup=True),
++            )
++        kv_cache_config.num_blocks = num_blocks
++
++
++def finalize_extensible_kv_cache(
++    vllm_config: VllmConfig,
++    kv_cache_configs: list[KVCacheConfig],
++    scheduler_kv_cache_config: KVCacheConfig,
++    compilation_times: list["CompilationTimes"],
++) -> int:
++    """Settle the KV cache size from the memory workers measured after warmup.
++
++    Every rank must agree on one block count, so the minimum becomes the
++    scheduler's num_blocks; the caller commits it on the workers.
++    """
++    # No measurements: the elastic-EP scale-up path skips warmup. Elastic EP
++    # leaves the extensible KV cache off, so this branch is not reached; it
++    # keeps the capacity.
++    block_counts = (
++        times.num_kv_blocks
++        for times in compilation_times
++        if times.num_kv_blocks is not None
++    )
++    num_blocks = min(block_counts, default=scheduler_kv_cache_config.num_blocks)
++    num_blocks = min(num_blocks, scheduler_kv_cache_config.num_blocks)
++    if vllm_config.model_config.original_max_model_len == -1:
++        # The context length was fitted to the reserved capacity, before CUDA
++        # graphs and warmup took their share; fit it again to the measured one.
++        builder = get_kv_cache_config_builder(vllm_config)
++        groups_per_worker = [config.kv_cache_groups for config in kv_cache_configs]
++        available_memory = [
++            (num_blocks - 1)
++            * _pool_bytes_per_block_from_builder(builder, vllm_config, groups)
++            if groups
++            else 0
++            for groups in groups_per_worker
++        ]
++        _auto_fit_max_model_len(
++            builder, vllm_config, groups_per_worker, available_memory, after_warmup=True
++        )
++    shrink_kv_cache_configs(
++        vllm_config, kv_cache_configs + [scheduler_kv_cache_config], num_blocks
++    )
++    vllm_config.cache_config.num_gpu_blocks = num_blocks
++    if scheduler_kv_cache_config.kv_cache_groups:
++        update_kv_cache_capacity(vllm_config, scheduler_kv_cache_config)
++    return num_blocks

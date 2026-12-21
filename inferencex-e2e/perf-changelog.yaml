@@ -15090,3 +15090,10 @@
     - "Bump tilert 0.2.1 to 0.2.1.post1 (PyPI, 2026-12-21, pinned by sha256), which adds a Prometheus /metrics endpoint to the decode server, and rerun the curve so it carries decode server metrics. Images and serving parameters are unchanged."
     - "Declare the existing host KV pool, 64 GiB per prefill DP rank: 512 GiB with four prefill workers and 768 GiB with six."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5856
+
+- config-keys:
+    - kimik3.1-fp4-b300-dynamo-vllm-agentic-csplash-mooncake-dcp8-disagg
+  scenario-type: [agentic-coding]
+  description:
+    - "Add Kimi-K3.1-Pro CSplash on B300 Dynamo vLLM with TP8 DCP8 workers, Mooncake and NIXL, seven draft tokens and a runtime patch for dbbc9e3."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
