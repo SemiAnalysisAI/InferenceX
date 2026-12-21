@@ -1,4 +1,4 @@
-default: "~=1.1.1"
+default: "~=1.1.2"
 legacy:
   dsv41flash: "==1.0.14"
   ergo: "==1.0.14"
