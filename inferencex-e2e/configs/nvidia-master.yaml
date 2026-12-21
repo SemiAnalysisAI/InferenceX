@@ -8870,7 +8870,7 @@ glm5.3flash-fp8-h100-sglang-agentic-mtp:
       - { gpus-per-worker: 8, tp: 8, ep: 8, spec-decoding: mtp, kv-offloading: dram, kv-offload-backend: { name: hicache }, conc-list: [4, 6, 8, 10], srt-recipe: 'agentic.yaml:override_hicache' }
 
 glm5.3flash-fp8-b200-sglang-agentic-mtp:
-  image: lmsysorg/sglang:v0.5.23-cu130@sha256:f832b5c39559c9caa900b22ad37c76fcce66470676855c42052102c537812f1f
+  image: lmsysorg/sglang:v1.0.1-cu130@sha256:a5e89fd879e37fe08dedf8f764c3a9af54a018350b5e316b73f4dea3942f1850
   model: zai-org/GLM-5.3-Flash
   model-prefix: glm5.3flash
   runner: cluster:b200-nscale
