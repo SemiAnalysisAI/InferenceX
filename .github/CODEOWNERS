@@ -1,7 +1,7 @@
 * @SemiAnalysisAI/core
 
 # AMD master config
-inferencex-e2e/configs/amd-master.yaml @billishyahao @chunfangamd @seungrokj @1am9trash @zijiecode
+inferencex-e2e/configs/amd-master.yaml @billishyahao @chunfangamd @seungrokj @1am9trash @zijiecode @Fangzhou-Ai
 
 # NVIDIA master config
 inferencex-e2e/configs/nvidia-master.yaml @ankur-singh @kedarpotdar-nv @wzhao18 @nvpohanh @RohitNagraj @SemiAnalysisAI/core
@@ -16,24 +16,24 @@ inferencex-e2e/configs/nvidia-master.yaml @ankur-singh @kedarpotdar-nv @wzhao18 
 /inferencex-e2e/benchmarks/*_node/srt-slurm-recipes/**/vr200-*/ @ankur-singh @kedarpotdar-nv @wzhao18 @nvpohanh @RohitNagraj @SemiAnalysisAI/core
 
 # AMD srt-slurm recipes in the single-node and multi-node trees
-/inferencex-e2e/benchmarks/*_node/srt-slurm-recipes/**/mi300x-*/ @billishyahao @chunfangamd @seungrokj @1am9trash @zijiecode @SemiAnalysisAI/core
-/inferencex-e2e/benchmarks/*_node/srt-slurm-recipes/**/mi325x-*/ @billishyahao @chunfangamd @seungrokj @1am9trash @zijiecode @SemiAnalysisAI/core
-/inferencex-e2e/benchmarks/*_node/srt-slurm-recipes/**/mi355x-*/ @billishyahao @chunfangamd @seungrokj @1am9trash @zijiecode @SemiAnalysisAI/core
+/inferencex-e2e/benchmarks/*_node/srt-slurm-recipes/**/mi300x-*/ @billishyahao @chunfangamd @seungrokj @1am9trash @zijiecode @Fangzhou-Ai @SemiAnalysisAI/core
+/inferencex-e2e/benchmarks/*_node/srt-slurm-recipes/**/mi325x-*/ @billishyahao @chunfangamd @seungrokj @1am9trash @zijiecode @Fangzhou-Ai @SemiAnalysisAI/core
+/inferencex-e2e/benchmarks/*_node/srt-slurm-recipes/**/mi355x-*/ @billishyahao @chunfangamd @seungrokj @1am9trash @zijiecode @Fangzhou-Ai @SemiAnalysisAI/core
 
 # PoR for Models & general direction
 inferencex-e2e/docs/MODELS.md @ankur-singh @chunfangamd @SemiAnalysisAI/core
 
 # CollectiveX
-collectivex/ @Oseltamivir @functionstackx
+collectivex/ @Oseltamivir @functionstackx @inferencex-butter-bot
 
 # OperatorX
 operatorx/ @hbarclay
 
 # Video generation
-video-generation/ @functionstackx
+video-generation/ @functionstackx @inferencex-butter-bot
 
 # Experimental
-experimental/ @functionstackx
+experimental/ @functionstackx @inferencex-butter-bot
 
 # SRT Slurm patches
 /inferencex-e2e/runners/srt-slurm/patches/ @cquil11 @SemiAnalysisAI/core

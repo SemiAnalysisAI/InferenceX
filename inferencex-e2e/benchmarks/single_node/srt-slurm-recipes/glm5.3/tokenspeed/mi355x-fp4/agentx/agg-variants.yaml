@@ -7,11 +7,11 @@ base:
       revision: ff022d187ae21f34bee12b44a14f9155fcd1bba6
     container: {}
     frameworks:
-      tokenspeed: 0.1.1.post20261207
-      tokenspeed-kernel: 0.1.5.post20261207
-      tokenspeed-kernel-amd: 0.1.4.post20261207
+      tokenspeed: 0.1.1.post20261218
+      tokenspeed-kernel: 0.1.5.post20261218
+      tokenspeed-kernel-amd: 0.1.4.post20261218
       tokenspeed-scheduler: 0.1.58
-      tokenspeed-engine: 0.1.1.post20261207
+      tokenspeed-engine: 0.1.1.post20261218
   resources:
     gpu_type: mi355x
     gpus_per_node: 8
@@ -26,11 +26,11 @@ base:
   frontend:
     type: smg
     enable_multiple_frontends: false
-    # srtctl runs SMG directly: these are the gateway settings `ts serve` applies to GLM-5.3
-    # when the engine is given the passthrough reasoning parser.
+    # srtctl runs SMG directly. SMG takes Symphony format names: plain passes the engine's text
+    # through unparsed, as the engine runs the passthrough reasoning parser.
     args:
-      reasoning-parser: passthrough
-      tool-call-parser: glm47_moe
+      reasoning-parser: plain
+      tool-call-parser: plain
       policy: passthrough
       disable-circuit-breaker: true
       disable-retries: true
@@ -41,10 +41,10 @@ base:
   engine: tokenspeed
   setup_script: tokenspeed-nightly-rocm.sh
   environment:
-    TOKENSPEED_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-nightly-v0.1.1.post20261207/tokenspeed-0.1.1.post20261207-py3-none-any.whl#sha256=c24bd8c29c586d22c0c38fa7fc4a774bd02114d3297f5f08f8ecff04ba6d07c4
-    TOKENSPEED_KERNEL_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-kernel-nightly-v0.1.5.post20261207-rocm72/tokenspeed_kernel-0.1.5.post20261207-cp312-cp312-manylinux_2_28_x86_64.whl#sha256=edf7bd711bbc871865665fae64329b2d513fc0d291c552b6731d1bd6688b8700
-    TOKENSPEED_KERNEL_AMD_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-kernel-amd-nightly-v0.1.4.post20261207/tokenspeed_kernel_amd-0.1.4.post20261207-py3-none-any.whl#sha256=ed25030a4e7c59937bb8efeff4a54a88147a33d950981476b729fd544de0d4c3
-    TOKENSPEED_ENGINE_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-engine-v0.1.1.post20261207/tokenspeed_engine-0.1.1.post20261207-cp312-abi3-manylinux_2_28_x86_64.whl#sha256=91f8062b0adf61674cae214afc4f7a5becf8b74cedf5c8c91b3e7f57a7edf085
+    TOKENSPEED_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-nightly-v0.1.1.post20261218/tokenspeed-0.1.1.post20261218-py3-none-any.whl#sha256=f02dadd08d2c5df0a1c4acc123bb8316d19f021df336482e3c2181d414dc606b
+    TOKENSPEED_KERNEL_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-kernel-nightly-v0.1.5.post20261218-rocm72/tokenspeed_kernel-0.1.5.post20261218-cp312-cp312-manylinux_2_28_x86_64.whl#sha256=7e131d4b9cd997b61331c1d907acc64499a8491a4ccf2d407baae33f4e8f4593
+    TOKENSPEED_KERNEL_AMD_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-kernel-amd-nightly-v0.1.4.post20261218/tokenspeed_kernel_amd-0.1.4.post20261218-py3-none-any.whl#sha256=b17a6c4a16fccbddca99fb93c6320b48e1ab96448a46d9e715f8f5271ea9ae46
+    TOKENSPEED_ENGINE_WHEEL_URL: https://github.com/lightseekorg/whl/releases/download/tokenspeed-engine-v0.1.1.post20261218/tokenspeed_engine-0.1.1.post20261218-cp312-abi3-manylinux_2_28_x86_64.whl#sha256=86da476d22da101e0091a3697c138b48c2da897c25ba9bcf42fd5ecf7de8c7ae
     TOKENSPEED_SCHEDULER_VERSION: 0.1.58
   roles:
     agg:
@@ -143,31 +143,19 @@ override_tp4_c10:
     env:
       CONC: '10'
 
-override_tp4_c12:
+override_tp4_dcp4_c16:
   roles:
     agg:
       args:
         attn-tp-size: 4
-        max-num-seqs: 24
-        max-cudagraph-capture-size: 24
-        cudagraph-capture-sizes: [1, 2, 4, 8, 12, 16, 24]
-        speculative-num-steps: 3
-        speculative-num-draft-tokens: 4
-        prefill-graph-max-tokens: 2048
-        allreduce-quantization: int8
-        comm-fusion-max-num-tokens: 256
-  benchmark:
-    env:
-      CONC: '12'
-
-override_tp4_c16:
-  roles:
-    agg:
-      args:
-        attn-tp-size: 4
+        # Each GPU stores one quarter of every request's KV pages and decode attends its own
+        # shard, so the KV pool holds four times the tokens of TP4, where every rank keeps a
+        # full copy.
+        kv-parallel-size: 4
+        decode-context-parallel-size: 4
         max-num-seqs: 32
         max-cudagraph-capture-size: 32
-        cudagraph-capture-sizes: [1, 2, 4, 8, 12, 16, 24, 32]
+        cudagraph-capture-sizes: [1, 2, 4, 8, 12, 16, 20, 24, 28, 32]
         speculative-num-steps: 3
         speculative-num-draft-tokens: 4
         prefill-graph-max-tokens: 2048
@@ -176,6 +164,82 @@ override_tp4_c16:
   benchmark:
     env:
       CONC: '16'
+
+override_tp4_dcp4_c24:
+  roles:
+    agg:
+      args:
+        attn-tp-size: 4
+        kv-parallel-size: 4
+        decode-context-parallel-size: 4
+        max-num-seqs: 48
+        max-cudagraph-capture-size: 48
+        cudagraph-capture-sizes: [1, 2, 4, 8, 12, 16, 20, 24, 28, 32, 40, 48]
+        speculative-num-steps: 3
+        speculative-num-draft-tokens: 4
+        prefill-graph-max-tokens: 2048
+        allreduce-quantization: int8
+        comm-fusion-max-num-tokens: 256
+  benchmark:
+    env:
+      CONC: '24'
+
+override_tp4_dcp4_c32:
+  roles:
+    agg:
+      args:
+        attn-tp-size: 4
+        kv-parallel-size: 4
+        decode-context-parallel-size: 4
+        max-num-seqs: 64
+        max-cudagraph-capture-size: 64
+        cudagraph-capture-sizes: [1, 2, 4, 8, 12, 16, 20, 24, 28, 32, 40, 48, 56, 64]
+        speculative-num-steps: 3
+        speculative-num-draft-tokens: 4
+        prefill-graph-max-tokens: 2048
+        allreduce-quantization: int8
+        comm-fusion-max-num-tokens: 256
+  benchmark:
+    env:
+      CONC: '32'
+
+override_tp4_dcp4_c40:
+  roles:
+    agg:
+      args:
+        attn-tp-size: 4
+        kv-parallel-size: 4
+        decode-context-parallel-size: 4
+        max-num-seqs: 80
+        max-cudagraph-capture-size: 80
+        cudagraph-capture-sizes: [1, 2, 4, 8, 12, 16, 20, 24, 28, 32, 40, 48, 56, 64, 80]
+        speculative-num-steps: 3
+        speculative-num-draft-tokens: 4
+        prefill-graph-max-tokens: 2048
+        allreduce-quantization: int8
+        comm-fusion-max-num-tokens: 256
+  benchmark:
+    env:
+      CONC: '40'
+
+override_tp4_dcp4_c48:
+  roles:
+    agg:
+      args:
+        attn-tp-size: 4
+        kv-parallel-size: 4
+        decode-context-parallel-size: 4
+        max-num-seqs: 96
+        max-cudagraph-capture-size: 96
+        cudagraph-capture-sizes: [1, 2, 4, 8, 12, 16, 20, 24, 28, 32, 40, 48, 56, 64, 96]
+        speculative-num-steps: 3
+        speculative-num-draft-tokens: 4
+        prefill-graph-max-tokens: 2048
+        allreduce-quantization: int8
+        comm-fusion-max-num-tokens: 256
+  benchmark:
+    env:
+      CONC: '48'
 
 override_tp8_c1:
   roles:

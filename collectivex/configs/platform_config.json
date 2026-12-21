@@ -22,7 +22,6 @@
       "network": {
         "rdma_fabric": "efa",
         "rdma_gbs": 50,
-        "deepep_efa_fork": 1,
         "rdma_devices": "rdmap79s0,rdmap80s0,rdmap81s0,rdmap82s0,rdmap96s0,rdmap97s0,rdmap98s0,rdmap99s0,rdmap113s0,rdmap114s0,rdmap115s0,rdmap116s0,rdmap130s0,rdmap131s0,rdmap132s0,rdmap133s0,rdmap147s0,rdmap148s0,rdmap149s0,rdmap150s0,rdmap164s0,rdmap165s0,rdmap166s0,rdmap167s0,rdmap181s0,rdmap182s0,rdmap183s0,rdmap184s0,rdmap198s0,rdmap199s0,rdmap200s0,rdmap201s0"
       }
     },
@@ -46,7 +45,9 @@
       "network": {
         "rdma_devices": "mlx5_0,mlx5_1,mlx5_2,mlx5_3,mlx5_4,mlx5_5,mlx5_6,mlx5_7",
         "rdma_relaxed_ordering": 1,
+        "nvshmem_nic_auto": 1,
         "rdma_gbs": 50,
+        "uccl_relaxed_ordering": 1,
         "uccl_rdma_recv_tokens": 1040
       }
     },
@@ -95,6 +96,7 @@
       "network": {
         "rdma_fabric": "efa",
         "rdma_gbs": 100,
+        "deepep_efa_fork": "gda",
         "rdma_devices": "rdmap86s0,rdmap87s0,rdmap101s0,rdmap102s0,rdmap116s0,rdmap117s0,rdmap131s0,rdmap132s0,rdmap146s0,rdmap147s0,rdmap161s0,rdmap162s0,rdmap176s0,rdmap177s0,rdmap191s0,rdmap192s0"
       }
     },
@@ -214,9 +216,18 @@
       "runner_label": "cluster:mi355x-amds",
       "backends": {"mori": [8, 16], "uccl-ep": [8]},
       "ll_backends": {"mori": [16]},
+      "phase_limits": {
+        "mori": {
+          "16": {
+            "phases": ["decode"],
+            "detail": "MI355X EP16 prefill stalls after MoRI's 6 GiB heap registration reports ENOMEM."
+          }
+        }
+      },
       "fabric": {"nic": "Pollara 400GbE", "switch": "Arista 7060X6-64PE (Tomahawk5, 51.2T)"},
       "network": {
         "socket_ifname": "eno0",
+        "mori_socket_control": 1,
         "rdma_devices": "rdma0,rdma1,rdma2,rdma3,rdma4,rdma5,rdma6,rdma7",
         "ib_gid_index": 1
       },
