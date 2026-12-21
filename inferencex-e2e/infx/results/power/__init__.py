@@ -48,6 +48,8 @@ CPU_METRIC_KEYS = (
     "total_cpu_sysio_energy_j",
     "avg_total_module_power_w",
     "total_module_energy_j",
+    "avg_total_vera_plus_gpu_power_w",
+    "total_vera_plus_gpu_energy_j",
 )
 
 

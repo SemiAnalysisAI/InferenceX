@@ -23,7 +23,8 @@ from __future__ import annotations
 
 import csv
 import math
-from collections.abc import Iterable
+from collections import Counter
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -63,6 +64,8 @@ _SCHEMA_VERSION_BY_HEADER = {
 
 # Two sockets per worker host: a GB200/GB300 compute tray or a dual AMD EPYC host.
 SOCKETS_PER_HOST = 2
+# A Vera Rubin host: two Vera sockets with two Rubin GPUs each.
+VERA_HOST_GPUS = 4
 
 
 class SocketMeter(NamedTuple):
@@ -348,3 +351,23 @@ def validate_cpu_leg(
     audit.metrics = metrics
     audit.valid = True
     return audit
+
+
+def vera_plus_gpu_metrics(
+    cpu: CpuPowerAudit | None, per_gpu_energy_j: Mapping[str, float], duration_s: float
+) -> dict[str, float]:
+    """Vera total input plus GPU energy (``host/uuid`` keys) when every host has all its GPUs.
+
+    NVIDIA's per-socket stand-in for module power on Rubin, summed per host so no
+    GPU-to-socket map is needed; a partly used host has no such sum.
+    """
+    if cpu is None or not cpu.valid or cpu.sensor_kind != SENSOR_VERA:
+        return {}
+    gpus_per_host = Counter(label.partition("/")[0] for label in per_gpu_energy_j)
+    if not gpus_per_host or set(gpus_per_host.values()) != {VERA_HOST_GPUS}:
+        return {}
+    energy = cpu.metrics["total_cpu_energy_j"] + sum(per_gpu_energy_j.values())
+    return {
+        "avg_total_vera_plus_gpu_power_w": energy / duration_s,
+        "total_vera_plus_gpu_energy_j": energy,
+    }

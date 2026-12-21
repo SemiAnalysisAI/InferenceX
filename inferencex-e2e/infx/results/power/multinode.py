@@ -66,7 +66,7 @@ from .common import (
     benchmark_window_payload,
     max_sample_gap,
 )
-from .cpu_side import CPU_DIRNAME, CpuPowerAudit, validate_cpu_leg
+from .cpu_side import CPU_DIRNAME, CpuPowerAudit, validate_cpu_leg, vera_plus_gpu_metrics
 from .package import (
     MANIFEST_FILENAME,
     SAMPLES_FILENAME,
@@ -828,6 +828,11 @@ def run(
             **audit.metrics,
             **per_request_energy(audit.metrics["total_gpu_energy_j"], requests, cached_share),
         }
+        if audit.cpu is not None and audit.window is not None:
+            duration_s = audit.window["end_time_unix"] - audit.window["start_time_unix"]
+            audit.cpu.metrics.update(
+                vera_plus_gpu_metrics(audit.cpu, audit.per_gpu_energy_j, duration_s)
+            )
 
     if not agg_result.is_file():
         _add_reason(audit, "aggregate_result_missing", f"aggregate missing: {agg_result}")
