@@ -1,7 +1,7 @@
 # AgentX harness versions
 
 Add a new model without editing [the policy](../configs/agentx-harness-versions.yaml).
-Every unlisted `model-prefix` uses `~=1.1.1`, the latest 1.1.x release from 1.1.1 onward.
+Every unlisted `model-prefix` uses `~=1.1.2`, the latest 1.1.x release from 1.1.2 onward.
 New recipes and hardware for a listed prefix keep its exact `legacy` pin across all jobs.
 To opt out a new prefix, add it under `legacy` with a quoted exact constraint such as `"==1.0.14"`.
 

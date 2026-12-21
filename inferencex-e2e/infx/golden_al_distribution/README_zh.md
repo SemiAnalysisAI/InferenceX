@@ -36,6 +36,11 @@ DSPARK 配置设置 `enable-speculative-sampling: true` 时为 `probabilistic` �
 真实验证时，MTP 默认使用 FlashInfer，或保留配置选择的真实采样器；DFLASH 使用 Triton 和采样验证，
 DSPARK 保留配置自身与平台相关的验证设置。
 TokenSpeed 连接器接受显式 MTP、DFLASH 和 DSPARK 参数，拒绝其他投机算法和 JSON `speculative-config` 简写。
+以上参数规则适用于早于 `0.1.1.post20261218` 的 TokenSpeed wheel（版本取自配置的
+`identity.frameworks.tokenspeed`）。从该版本起，TokenSpeed 不再有 `enable-speculative-sampling`：
+配置必须设置 `sampling-backend`，greedy 后端为 `greedy` 草稿，其他后端为 `probabilistic` 草稿，
+连接器既不读取也不添加该参数。此时采样的 FlashInfer 吞吐路径只用于 `sampling-backend: flashinfer`
+上的 DSPARK 和 DFLASH 链。
 
 vLLM 通过合成拒绝采样支持这一策略。例如，EAGLE3 运行可以通过 `synthetic_acceptance_length` 注入所选 YAML 值：
 
@@ -172,6 +177,7 @@ gh workflow run speedbench-al.yml \
 | Kimi K3.1 Pro | DFLASH（RadixArk 草稿 + 块验证） | [`kimi-k3.1-pro__dflash__kimi-k3.1-dflash2-preview__default-block.yaml`](kimi-k3.1-pro__dflash__kimi-k3.1-dflash2-preview__default-block.yaml) |
 | Kimi K3.1 Pro | DFLASH（RadixArk v2 草稿 + 块验证） | [`kimi-k3.1-pro__dflash__kimi-k3.1-dflash2-preview-v2__default-block.yaml`](kimi-k3.1-pro__dflash__kimi-k3.1-dflash2-preview-v2__default-block.yaml) |
 | Kimi K3.1 Pro | DFLASH（RadixArk v2 草稿 + 标准验证） | [`kimi-k3.1-pro__dflash__kimi-k3.1-dflash2-preview-v2__default-default.yaml`](kimi-k3.1-pro__dflash__kimi-k3.1-dflash2-preview-v2__default-default.yaml) |
+| Kimi K3.1 Pro | DFLASH（Celeris CSplash 草稿，vLLM，概率采样草稿 + 块验证；仅 7 个草稿 token） | [`kimi-k3.1-pro__dflash__kimi-k3.1-pro-csplash__probabilistic-block.yaml`](kimi-k3.1-pro__dflash__kimi-k3.1-pro-csplash__probabilistic-block.yaml) |
 | MiniMax-M3.1-Flash | DSpark（概率采样草稿 + 块验证） | [`minimax-m3.1-flash__dspark__native__probabilistic-block.yaml`](minimax-m3.1-flash__dspark__native__probabilistic-block.yaml) |
 | MiniMax-M3.1-Flash | DSpark（贪心草稿 + 标准验证） | [`minimax-m3.1-flash__dspark__native__greedy-default.yaml`](minimax-m3.1-flash__dspark__native__greedy-default.yaml) |
 | MiniMax-M3 | EAGLE3 | [`minimax-m3__eagle3__minimax-m3-eagle3__default-default.yaml`](minimax-m3__eagle3__minimax-m3-eagle3__default-default.yaml) |
@@ -256,3 +262,5 @@ python -m infx.golden_al_distribution lookup kimik3 dspark 7 --draft-sample-meth
 - [InferenceX 多节点合成接受验证](https://github.com/SemiAnalysisAI/InferenceX/pull/1789)
 
 DeepSeek V4.1 Flash 包含草稿长度 1–5 在 thinking 开关两种模式下的实测值。同一镜像在[运行 34494319147](https://github.com/SemiAnalysisAI/InferenceX/actions/runs/34494319147) 中于服务启动前拒绝长度 6–8，因此未为这些长度填写 AL 数值。
+
+Kimi K3.1 Pro 搭配 Celeris CSplash 草稿时只有草稿长度 7 的实测值。同一镜像在[运行 50418124683](https://github.com/SemiAnalysisAI/InferenceX/actions/runs/50418124683) 中以长度 1–6 启动服务均失败，因此这些长度未分配 AL 值。
