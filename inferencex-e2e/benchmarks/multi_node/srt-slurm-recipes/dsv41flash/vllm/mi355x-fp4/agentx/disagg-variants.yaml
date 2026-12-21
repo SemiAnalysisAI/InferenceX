@@ -1,7 +1,7 @@
 schema: 2
 
 base:
-  name: dsv41flash-fp4-mi355x-vllm-agentic-dspark-disagg
+  name: dsv41flash-fp4-mi355x-vllm-agentic-dspark-disagg-atomesh
   identity:
     model: {}
     container: {}
