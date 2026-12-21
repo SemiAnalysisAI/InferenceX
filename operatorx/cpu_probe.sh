@@ -172,15 +172,16 @@ import_cmd() {
   # The login pass: images into <stage>/img and the aarch64 Python stage into <stage>/pyenv.
   # "$@" is a wrapper (timeout ...). Runs from the bundle root on whichever host has enroot.
   local stage_dir; stage_dir="$(stage)"
-  ( cd "$stage_dir/bundle" && enroot_env && \
+  local wr jobs=16; wr="$(cat "$STATE/workroot" 2>/dev/null || true)"; jobs="$(cat "$STATE/importjobs" 2>/dev/null || echo 16)"
+  ( cd "$stage_dir/bundle" && enroot_env && export CPUPROBE_IMPORT_WORK_ROOT="$wr" && \
       "$@" ./scripts/ci_fullpass.sh --import-only --out "$stage_dir/out/login" --images ./images.json \
-        --image-dir "$(img_dir)" --import-jobs 16 \
+        --image-dir "$(img_dir)" --import-jobs "$jobs" \
         --setup-venv --venv-dir "$stage_dir/pyenv" --venv-arch aarch64 --venv-glibc 2.34 )
 }
 
 free_gib() { python3 -c 'import os, sys; st = os.statvfs(sys.argv[1]); print(st.f_bavail * st.f_frsize >> 30)' "$1" 2>/dev/null || echo -1; }
 
-n_images() { find "$(img_dir)" -maxdepth 1 -name '*.digest' | wc -l; }
+n_images() { { find "$(img_dir)" -maxdepth 1 -name '*.digest' 2>/dev/null || true; } | wc -l; }
 
 kill_tree() {
   # TERM a process and all its descendants, then KILL whatever is left after the grace period.
@@ -195,14 +196,52 @@ kill_tree() {
 }
 
 import_progress() {
-  # Numbers only: finished images, partial squash files, cache size and free space in GiB.
-  local img total venv=pending; img="$(img_dir)"
-  total=$(python3 -c 'import json, sys; j = json.load(open(sys.argv[1])); j = j.get("images", j) if isinstance(j, dict) else j; print(len(j))' \
-    "$(stage)/bundle/images.json" 2>/dev/null || echo '?')
-  [[ -f "$(stage)/pyenv/stage.json" ]] && venv=built
-  say "import progress: images=$(find "$img" -maxdepth 1 -name '*.digest' | wc -l)/$total venv=$venv" \
-    "partial=$(find "$img" -maxdepth 1 -name '*.tmp' | wc -l) work_dirs=$(find "$img" -maxdepth 1 -name '.import-work-*' | wc -l)" \
-    "cache_gib=$(( $(du -sk "$img" 2>/dev/null | cut -f1 || echo 0) >> 20 )) free_gib=$(free_gib "$img")"
+  # Numbers only: finished images, partial squash files, sizes and free space in GiB. Never fatal:
+  # files come and go under the running import.
+  ( set +e +o pipefail
+    img="$(img_dir)"; stage_dir="$(stage)"; venv=pending; total='?'; work=shared; wfree=-1
+    [[ -f "$stage_dir/out/login/logs/images.tsv" ]] && total=$(grep -c . "$stage_dir/out/login/logs/images.tsv")
+    [[ -f "$stage_dir/pyenv/stage.json" ]] && venv=built
+    [[ -s "$STATE/workroot" ]] && { work=local; wfree=$(free_gib "$(cat "$STATE/workroot")"); }
+    kib=$(du -sk "$img" 2>/dev/null | awk '{print $1 + 0}'); kib=${kib:-0}
+    say "import progress: images=$(find "$img" -maxdepth 1 -name '*.digest' 2>/dev/null | wc -l)/$total venv=$venv" \
+      "partial=$(find "$img" -maxdepth 1 -name '*.tmp' 2>/dev/null | wc -l) cache_gib=$(( kib >> 20 )) free_gib=$(free_gib "$img")" \
+      "work=$work work_free_gib=$wfree" ) || true
+}
+
+pick_work_root() {
+  # enroot unpacks every layer into its temp dir before squashing; on the shared network
+  # filesystem that is slow enough that no image finished in 4 h. Prefer a local disk on the
+  # runner host for that scratch; the finished squash files still go to the shared cache.
+  local d t f
+  for d in /tmp /var/tmp; do
+    [[ -d "$d" && -w "$d" ]] || continue
+    t=$(stat -f -c %T "$d" 2>/dev/null || echo unknown)
+    case "$t" in lustre|nfs*|gpfs|fuse*|tmpfs|ramfs|unknown) say "work root candidate: fs=$t skipped"; continue;; esac
+    f=$(free_gib "$d")
+    say "work root candidate: fs=$t free_gib=$f"
+    if (( f >= 150 )); then
+      local w; w=$(mktemp -d "$d/cpuprobe-work-$(id -u)-XXXXXX") || continue
+      chmod 700 "$w"; printf '%s' "$w" > "$STATE/workroot"
+      if (( f >= 300 )); then echo 16 > "$STATE/importjobs"; else echo 8 > "$STATE/importjobs"; fi
+      return 0
+    fi
+  done
+  : > "$STATE/workroot"; echo 16 > "$STATE/importjobs"
+}
+
+patch_work_root() {
+  # Point the bundle's import scratch at the picked root (a copy in this run's stage only).
+  local f; f="$(stage)/bundle/scripts/ci_fullpass.sh"
+  [[ -s "$STATE/workroot" ]] || return 0
+  # shellcheck disable=SC2016  # literal $ in the bundle line
+  if grep -q '^  IW="\$IMAGE_DIR/.import-work-\$RUN_TOKEN"$' "$f"; then
+    # shellcheck disable=SC2016
+    sed -i 's|^  IW="\$IMAGE_DIR/.import-work-\$RUN_TOKEN"$|  IW="${CPUPROBE_IMPORT_WORK_ROOT:-$IMAGE_DIR}/.import-work-$RUN_TOKEN"|' "$f"
+    say "import scratch: local disk, $(cat "$STATE/importjobs") jobs"
+  else
+    say "import scratch: shared (bundle layout changed)"; : > "$STATE/workroot"; echo 16 > "$STATE/importjobs"
+  fi
 }
 
 encrypt_out() {
@@ -267,6 +306,7 @@ import_images() {
     say "phase=import deferred-to-node"
     return 0
   fi
+  pick_work_root; patch_work_root
   say "phase=import"
   import_progress
   local ipid n n_last t_last stalled=0
@@ -468,7 +508,11 @@ run() {
 finalize() {
   # Runs on success, failure and cancellation. Prints only phase words.
   say "phase=finalize"
-  local job; job="$(job_id)"
+  local job wr; job="$(job_id)"
+  wr="$(cat "$STATE/workroot" 2>/dev/null || true)"
+  if [[ -n "$wr" && "$wr" == /*/cpuprobe-work-"$(id -u)"-* ]]; then
+    chmod -R u+rwX "$wr" 2>/dev/null || true; rm -rf --one-file-system "$wr" 2>/dev/null || true
+  fi
   if [[ -n "$job" ]]; then
     timeout 60 srun --quiet --jobid="$job" --overlap --nodes=1 --ntasks=1 --chdir=/tmp \
       rm -rf "$SESSION_DIR" >> "$LOGS/finalize.log" 2>&1 || true
