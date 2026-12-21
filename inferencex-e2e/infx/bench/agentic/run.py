@@ -152,6 +152,7 @@ def execute(plan: Plan, runtime: Runtime, environ: Mapping[str, str]) -> int:
     rc = _download_traces(cfg, runtime, env)
     if rc:
         return rc
+    env["HF_HUB_CACHE"] = str(_private_hub_cache(runtime, cfg.dataset))
     print(f"Using server endpoint: {cfg.url}", flush=True)
     if plan.chat_budget is not None:
         server.wait_chat_route(cfg.url.rstrip("/"), cfg.model, plan.chat_budget)
@@ -176,6 +177,22 @@ def execute(plan: Plan, runtime: Runtime, environ: Mapping[str, str]) -> int:
     if signals.received:
         return 128 + signals.received
     return _score(plan, python, env, replay_rc)
+
+
+def _private_hub_cache(runtime: Runtime, dataset: str) -> Path:
+    """A writable hub cache for the native build, with the downloaded ``dataset`` linked in.
+
+    The native build records ``refs/main`` for the tokenizer in the hub cache, and the shared
+    cache is read-only on the clusters.
+    """
+    from huggingface_hub.constants import HF_HUB_CACHE
+
+    name = f"datasets--{dataset.replace('/', '--')}"
+    private = runtime.root / "hub"
+    private.mkdir(parents=True, exist_ok=True)
+    if not (private / name).exists():
+        (private / name).symlink_to(Path(HF_HUB_CACHE) / name)
+    return private
 
 
 def _download_traces(cfg: ReplayConfig, runtime: Runtime, env: Mapping[str, str]) -> int:
