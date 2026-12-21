@@ -15019,4 +15019,4 @@
   scenario-type: [agentic-coding]
   description:
     - "Bump tilert 0.1.6.post3 to 0.1.6.post4 (PyPI, 2026-12-21), which adds a Prometheus /metrics endpoint to the decode server, and rerun so the point carries decode server metrics. Images and serving parameters are unchanged."
-  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5853
