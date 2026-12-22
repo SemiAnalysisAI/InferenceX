@@ -6816,7 +6816,7 @@ kimik3.1-fp4-b300-dynamo-vllm-agentic-dspark-mooncake-dcp8-disagg:
     # The Mooncake store segments of each node's eight TP ranks total 1632 GB of host DRAM.
     - search-space:
       # Each worker is one B300 node: TP8 x DCP8, prefill with routed experts EP8 on MegaMoE, decode on the
-      # low-latency decode backend. DSpark drafts 5 tokens (4 at concurrency 240).
+      # low-latency decode backend. DSpark drafts 5 tokens (4 at concurrency 240 and 448).
       - spec-decoding: mtp
         kv-offloading: dram
         kv-offload-backend: { name: mooncake, version: 0.3.14 }
@@ -6854,13 +6854,13 @@ kimik3.1-fp4-b300-dynamo-vllm-agentic-dspark-mooncake-dcp8-disagg:
         power: true
         prefill: { num-worker: 2, gpus-per-worker: 8, tp: 8, dcp-size: 8, ep: 8, dp-attn: false }
         decode: { num-worker: 4, gpus-per-worker: 8, tp: 8, dcp-size: 8, ep: 1, dp-attn: false }
-      # Prefill EPLB; decode admits up to 80 requests at 0.98 of GPU memory with FlashInfer autotuning.
+      # Prefill EPLB; decode admits up to 96 requests at 0.98 of GPU memory with FlashInfer autotuning.
       - spec-decoding: mtp
         kv-offloading: dram
         kv-offload-backend: { name: mooncake, version: 0.3.14 }
         conc-list: [448]
-        srt-recipe: disagg-variants.yaml:override_3p3d_k5_mns80
-        eval-srt-recipe: disagg-variants.yaml:override_3p3d_k5_mns80_eval
+        srt-recipe: disagg-variants.yaml:override_3p3d_mns96
+        eval-srt-recipe: disagg-variants.yaml:override_3p3d_mns96_eval
         power: true
         prefill: { num-worker: 3, gpus-per-worker: 8, tp: 8, dcp-size: 8, ep: 8, dp-attn: false }
         decode: { num-worker: 3, gpus-per-worker: 8, tp: 8, dcp-size: 8, ep: 1, dp-attn: false }

@@ -128,8 +128,8 @@ base:
       args:
         kv-transfer-config: &kv_transfer_prefetch '{"kv_connector":"MultiConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"connectors":[{"kv_connector":"NixlConnector","kv_role":"kv_both","kv_load_failure_policy":"fail","kv_buffer_device":"cuda","kv_connector_extra_config":{"backends":["LIBFABRIC"],"enforce_handshake_compat":false,"enable_cross_layers_blocks":false}},{"kv_connector":"MooncakeStoreConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"load_async":true,"lookup_async":true,"enable_cross_layers_blocks":false,"enable_offload":false,"lookup_timeout_s":60,"store_tp_size":1,"store_chunk_size":4096,"lookup_prefetch_limit":16,"lookup_prefetch_ttl_s":30}}]}}'
         served-model-name: "moonshotai/Kimi-K3.1-Pro"
-        # Prefix matches use 1408-token units, the block size of the DSpark draft's sliding-window KV group
-        # with 4 draft tokens, so partial prefix-cache hits stay enabled with that group (1536 at concurrency 1).
+        # Prefix matches use 1408-token units, the block size of the DSpark draft's sliding-window KV group,
+        # so partial prefix-cache hits stay enabled with that group.
         prefix-match-unit: 1408
         load-format: "fastsafetensors"
         kv-cache-dtype: "fp8"
@@ -361,60 +361,58 @@ override_2p4d_eplb_eval:
         dyn-reasoning-parser: kimi_k3
         dyn-enable-structural-tag: true
 
-# Three prefill and three decode workers, 5 draft tokens, the highest-throughput point. Decode admits up to
-# 80 requests (80 x 6 rows) at 0.98 of GPU memory with FlashInfer autotuning, reads the Mooncake store as a
+# Three prefill and three decode workers, 4 draft tokens, the highest-throughput point. Decode admits up to
+# 96 requests (96 x 5 rows) at 0.98 of GPU memory with FlashInfer autotuning, reads the Mooncake store as a
 # consumer only (prefill and decode use different prefix-match units, so their store keys differ), keeps the
 # tail pages a request loaded and drops older consumed tails, and re-reads NIXL KV after a disconnect.
-override_3p3d_k5_mns80:
+override_3p3d_mns96:
   frontend:
     args:
       router-session-affinity-ttl-secs: null
   roles:
-    prefill: &override_3p3d_k5_mns80_prefill
+    prefill: &override_3p3d_mns96_prefill
       nodes: 3
       env:
         VLLM_PD_ROLE: "prefill"
-      args: &override_3p3d_k5_mns80_prefill_args
+      args: &override_3p3d_mns96_prefill_args
         enable-eplb: true
         eplb-config: *eplb
-        speculative-config: *spec_k5
-    decode: &override_3p3d_k5_mns80_decode
+    decode: &override_3p3d_mns96_decode
       nodes: 3
       env:
         VLLM_PD_ROLE: "decode"
         VLLM_MOONCAKE_STORE_KEEP_LOADED_TAIL: "1"
         VLLM_MOONCAKE_STORE_DROP_CONSUMED_TAILS: "1"
         VLLM_USE_RUST_FRONTEND: null
-      args: &override_3p3d_k5_mns80_decode_args
+      args: &override_3p3d_mns96_decode_args
         kv-transfer-config: '{"kv_connector":"MultiConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"connectors":[{"kv_connector":"NixlConnector","kv_role":"kv_both","kv_load_failure_policy":"fail","kv_buffer_device":"cuda","kv_connector_extra_config":{"kv_reread_on_disconnect":true,"backends":["LIBFABRIC"],"enforce_handshake_compat":false,"enable_cross_layers_blocks":false}},{"kv_connector":"MooncakeStoreConnector","kv_role":"kv_consumer","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"load_async":true,"lookup_async":true,"enable_cross_layers_blocks":false,"enable_offload":false,"lookup_timeout_s":60,"store_tp_size":1,"store_chunk_size":4096,"lookup_prefetch_limit":16,"lookup_prefetch_ttl_s":30}}]}}'
         prefix-match-unit: 704
         gpu-memory-utilization: 0.98
-        max-num-seqs: 80
+        max-num-seqs: 96
         max-num-batched-tokens: 1024
         max-cudagraph-capture-size: 480
-        compilation-config: '{"cudagraph_capture_sizes":[24,48,72,96,120,144,168,192,216,240,264,288,312,336,360,384,408,432,456,480]}'
+        compilation-config: '{"cudagraph_capture_sizes":[20,40,60,80,100,120,140,160,180,200,220,240,260,280,300,320,340,360,380,400,420,440,460,480]}'
         no-enable-flashinfer-autotune: null
         enable-flashinfer-autotune: true
-        speculative-config: *spec_k5
   benchmark:
     env:
       # Mooncake store: 190 GB (read as GiB) per TP rank, eight ranks per node, six nodes.
       KV_OFFLOAD_DRAM_SIZE: '9120GiB'
 
-override_3p3d_k5_mns80_eval:
+override_3p3d_mns96_eval:
   roles:
     prefill:
-      <<: *override_3p3d_k5_mns80_prefill
+      <<: *override_3p3d_mns96_prefill
       args:
-        <<: *override_3p3d_k5_mns80_prefill_args
+        <<: *override_3p3d_mns96_prefill_args
         reasoning-parser: kimi_k3
         dyn-tool-call-parser: kimi_k3
         dyn-reasoning-parser: kimi_k3
         dyn-enable-structural-tag: true
     decode:
-      <<: *override_3p3d_k5_mns80_decode
+      <<: *override_3p3d_mns96_decode
       args:
-        <<: *override_3p3d_k5_mns80_decode_args
+        <<: *override_3p3d_mns96_decode_args
         reasoning-parser: kimi_k3
         dyn-tool-call-parser: kimi_k3
         dyn-reasoning-parser: kimi_k3

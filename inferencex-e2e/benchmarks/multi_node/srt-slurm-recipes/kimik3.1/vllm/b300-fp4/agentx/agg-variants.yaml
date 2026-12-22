@@ -114,7 +114,7 @@ base:
         UCX_MEMTYPE_REG_WHOLE: "n"
         UCX_TCP_AF_PRIO: "inet"
         VLLM_EXECUTE_MODEL_TIMEOUT_SECONDS: "1800"
-        # NIXL transfers the KDA conv state in the DS layout.
+        # The KDA conv state uses the DS layout, as in the disaggregated recipe.
         VLLM_SSM_CONV_STATE_LAYOUT: "DS"
         TOKENSPEED_MLA_FP16_PARTIALS: "0"
         VLLM_ENGINE_READY_TIMEOUT_S: "3600"
