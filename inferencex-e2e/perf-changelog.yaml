@@ -15137,3 +15137,12 @@
   description:
     - "Update the vLLM image from nightly-8ca7663 to nightly-8999434."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5862
+
+- config-keys:
+    - kimik3.1-fp4-b200-dynamo-vllm-agentic-csplash-tp8pp2-agg-window
+    - kimik3.1-fp4-b200-dynamo-vllm-agentic-csplash-tp8pp2-agg-ep8
+  scenario-type: [agentic-coding]
+  description:
+    - "Measure Kimi K3.1 Pro CSplash on B200 TP8 PP2 with sliding-window draft KV at c24 and c32."
+    - "Test EP8 MegaMoE at c16 with full allocation and c24 with sliding-window allocation."
+  pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/XXX
