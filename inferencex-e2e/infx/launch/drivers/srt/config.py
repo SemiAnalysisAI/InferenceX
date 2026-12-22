@@ -229,7 +229,13 @@ def _lane_volumes(
         if request.is_agentic
         else []
     )
-    volumes += [(m.volume, m.target, m.world_writable) for m in lane.mounts if m.when(request)]
+    # A lane mount the cluster's agentic mounts already bind at the same target adds nothing.
+    bound = {(name, target) for name, target, _ in volumes}
+    volumes += [
+        (m.volume, m.target, m.world_writable)
+        for m in lane.mounts
+        if m.when(request) and (m.volume, m.target) not in bound
+    ]
     return volumes
 
 
