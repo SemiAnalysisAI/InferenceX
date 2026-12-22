@@ -7,8 +7,8 @@ check_env_vars TOKENSPEED_WHEEL_URL TOKENSPEED_ENGINE_WHEEL_URL TOKENSPEED_KERNE
 export TOKENSPEED_KERNEL_NIGHTLY=true
 export PIP_BREAK_SYSTEM_PACKAGES=1
 kernel_source="tokenspeed-kernel @ git+https://github.com/lightseekorg/tokenspeed.git@${TOKENSPEED_KERNEL_GIT_SHA}#subdirectory=tokenspeed-kernel/python"
-flashinfer_release=https://github.com/flashinfer-ai/flashinfer/releases/download/v0.7.7
-cubin="$flashinfer_release/flashinfer_cubin-0.7.7-py3-none-any.whl#sha256=713a28645f6ca3a46fd7b78311a1a432aef63e80b59caf71a4c7166443be4a33"
+flashinfer_release=https://github.com/flashinfer-ai/flashinfer/releases/download/v0.7.8
+cubin="$flashinfer_release/flashinfer_cubin-0.7.8-py3-none-any.whl#sha256=fafb513bf4f891ebfcafd66fda374cdd4c5ea329a9c61f5cffd392ea12ef50c9"
 
 python3 -m pip install --index-url https://pypi.org/simple "setuptools<82" wheel "apache-tvm-ffi==0.1.13.post3" "nvidia-cuda-cuobjdump==13.4.92"
 python3 -m pip install --no-build-isolation --no-cache-dir --index-url https://pypi.org/simple \

@@ -15111,8 +15111,10 @@
     - qwen3.8next-fp4-vr200-tokenspeed-agentic-mtp-disagg
   scenario-type: [agentic-coding]
   description:
-    - "Run Qwen3.8 Flash Next NVFP4 AgentX on VR200 with TokenSpeed MTP3 and DRAM KV offload at TP1 concurrencies 34, 248 and 256."
-    - "At concurrency 248 and 256, match the client context limit to the server at 262,144 tokens and age queued prefills by scheduling rounds (short-prefill-aging wait-rounds)."
-    - "Set prefill-decode-interval and prefill-interval-min-decoding to 48 and 26 at concurrency 248, and to 40 and 28 at concurrency 256."
-    - "At concurrency 176, colocate one prefill and two decode workers with Mooncake. Allocate 152 GB of host KV to prefill and 64 GB to each decode worker."
+    - "Run Qwen3.8 Flash Next NVFP4 AgentX on VR200 with TokenSpeed MTP3 and DRAM KV offload at TP4 concurrency 1 and TP1 concurrencies 34, 248 and 256."
+    - "Use SMG 1.17.1.post20261217 with the plain reasoning parser at all five points. At concurrencies 248 and 256, use FlashInfer GDN verification and Huffman compression for the full-attention host KV cache with 21 pages per block and 64 blocks per chunk."
+    - "At both high-concurrency points, promote waiting prefills after 900 seconds and match the client context limit to the server at 262,144 tokens."
+    - "Set prefill-decode-interval and prefill-interval-min-decoding to 56 and 24 at concurrency 248, and to 44 and 27 at concurrency 256."
+    - "At concurrency 176, colocate one prefill and two decode workers with Mooncake. Allocate 280 GB of host KV to prefill and 64 GB to each decode worker. Enable online Huffman compression only on the prefill worker."
+    - "Match the FlashInfer cubins to the kernel package dependency on flashinfer-python 0.7.8."
   pr-link: https://github.com/SemiAnalysisAI/InferenceX/pull/5777
