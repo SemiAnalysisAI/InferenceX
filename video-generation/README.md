@@ -70,10 +70,13 @@ H3 contract under the `release-v1` and `release-v2` selectors:
 
 ## Reference PSNR
 
-[Video Quality](../.github/workflows/video-quality.yml) scores every measured clip
-of a finished Run Sweep against the Diffusers references, which are generated
-offline, apart from serving latency, with the [pinned environment and generation
-command](reference/README.md). The job runs main's code on a GitHub-hosted runner
+[Video Quality](../.github/workflows/video-quality.yml) compares measured clips from
+Run Sweep in this repository and [trusted external PR sweeps](SUBMITTING.md#reference-quality-psnr)
+with Diffusers references.
+
+References are generated offline, outside the latency measurement, with the
+[pinned environment and generation command](reference/README.md).
+The job runs main's code on a GitHub-hosted runner
 and reads the sweep's `h3-results-*` artifacts only as data.
 
 Each [descriptor](reference/README.md#descriptors) covers one workload, a spec and
@@ -117,6 +120,25 @@ bundle. PSNR measures technical fidelity to one reference implementation, not
 cross-engine quality, so `quality_status` stays `unjudged`. To score an earlier
 run, dispatch the workflow with its `run_id` and `run_attempt`.
 
+`score-pairs` applies the same rule between two bundles instead of against a
+reference:
+
+```bash
+python -m evaluator.cli score-pairs <artifact-id>=<bundle> <artifact-id>=<bundle> \
+  --run-ids <run> <run> --pairing repeat|precision-twin \
+  --source-revision <git-sha> --output <new-dir>
+```
+
+- `repeat` pairs two runs of one cell and `precision-twin` the same cell at two
+  precisions.
+- Cluster, engine, engine revision, image, GPU count and server layout must
+  otherwise be equal, or every clip is listed as `pairing_mismatch` with the facts
+  that differ.
+- The first bundle fills each pair's `reference`; a clip whose cell it lacks is listed
+  as `no_reference`.
+- A repeat gives the PSNR that one configuration reaches against itself; read a
+  precision twin's score against that.
+
 The dashboard's [quality guide](https://inferencex.semianalysis.com/vgx/quality)
 explains how these scores judge a lossy speedup and plots one published run's
 per-clip PSNR for each GPU.
@@ -133,3 +155,9 @@ PYTHONPATH=../inferencex-e2e uv run --no-project --python 3.12 \
 [Test Video Harness](../.github/workflows/test-video-harness.yml) runs these
 CPU checks on relevant changes. They make no model, scheduler or GPU calls;
 sweep artifacts are the acceptance evidence.
+
+## Submit a deployment
+
+- [`STANDARD.md`](STANDARD.md) holds the rules a result must meet to count toward
+  VideoGenX v0.1, its BF16 precision rule, and what the code on `main` checks.
+- [`SUBMITTING.md`](SUBMITTING.md) walks through adding or changing a deployment.

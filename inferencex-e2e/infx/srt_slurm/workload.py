@@ -27,6 +27,7 @@ from infx.core.values import POWER_FLAGS, parse_component_metadata
 from infx.fastcopy import deepcopy
 from infx.srt_slurm import BIND_ERRORS
 from infx.srt_slurm.memory import bind_memory, bind_worker_resources
+from infx.srt_slurm.output_parsers import disable_output_parsers
 from infx.srt_slurm.resources import worker_resources
 from infx.srt_slurm.spec_identity import speculation_facts
 from infx.srt_slurm.synthetic_acceptance import generation_role, selected_recipes, spec_parameters
@@ -397,6 +398,9 @@ def bind_workload(
         workload["ENABLE_AGENTX_POWER"] = (
             "1" if (bound.get("telemetry") or {}).get("enabled") is True else "0"
         )
+    # An eval needs the recipe's parsers; an AgentX throughput launch serves with them off.
+    if agentic and "true" not in (environment.get("EVAL_ONLY"), environment.get("RUN_EVAL")):
+        disable_output_parsers(bound)
     _bind_components(bound, environment)
     return bound
 
@@ -492,6 +496,23 @@ def selects_frontend_image(recipe: str, *, agentic: bool, root: Path) -> str | N
     """
     _, selected = select_multinode(recipe, agentic=agentic, root=root, expand=expand_variants)
     return (selected.get("frontend") or {}).get("container_image") or None
+
+
+def selects_role_images(recipe: str, *, agentic: bool, root: Path) -> list[str]:
+    """The images of their own that the roles of the variant ``recipe`` selects run in.
+
+    The launcher stages them like the frontend's: srtctl hands an image missing from
+    ``containers`` to Pyxis as written, and Enroot cannot import a ``tag@digest`` reference.
+    """
+    _, selected = select_multinode(recipe, agentic=agentic, root=root, expand=expand_variants)
+    roles = selected.get("roles")
+    if not isinstance(roles, Mapping):
+        return []  # the binder reports the malformed recipe
+    return [
+        role["container"]
+        for role in roles.values()
+        if isinstance(role, Mapping) and isinstance(role.get("container"), str)
+    ]
 
 
 def bind_speculation(recipe: dict[str, Any], environment: Mapping[str, str]) -> None:

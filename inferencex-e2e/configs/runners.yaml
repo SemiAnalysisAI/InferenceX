@@ -485,6 +485,8 @@ clusters:
           default_gpu_exporter: *nvidia-exporter
         network-interface: ""
         single-node-models: staged
+        agentic-volume-mounts:
+          aiperf-cache: /aiperf_mmap_cache
   h200-dgxc:
     gpus-per-node: 8
     available-cpu-dram-mib: 1_471_356
@@ -638,6 +640,7 @@ clusters:
         hf-home: {path: ~/.cache/huggingface}
         hf-hub-cache: {path: ~/.cache/huggingface/hub}
         scratch: {path: /scratch/models, visibility: node-local}
+        aiperf-cache: {path: /data/home/sa-gha-runner/aiperf-cache}
         data-models: {path: /data/models}
         writable-models: {path: /data/home/sa-gha-runner/models}
       squash:
@@ -659,6 +662,8 @@ clusters:
                               mlx5_8:1, mlx5_9:1, mlx5_2:1, mlx5_3:1]
         job-tag: b300
         single-node-models: staged
+        agentic-volume-mounts:
+          aiperf-cache: /aiperf_mmap_cache
         container-aliases: [dynamo-trtllm, dynamo-sglang, dynamo-vllm]
         nginx-aliases: [nginx-sqsh]
         power-exporter-port: 9401
@@ -705,6 +710,8 @@ clusters:
           rdma-device-ports: [mlx5_0:1, mlx5_1:1, mlx5_2:1, mlx5_3:1]
           rdma-gid-index: 3
         job-tag: gb200
+        env:
+          EVAL_GPQA_PRIVATE_CACHE: "1"
         default-time-limit: "6:00:00"
         single-node-models: staged
         preflight: false
@@ -961,6 +968,8 @@ clusters:
         network-interface: ""
         single-node-time-limit: 480
         gpus-per-node-directive: true
+        agentic-volume-mounts:
+          aiperf-cache: /aiperf_mmap_cache
         segment-directive: false
         cpu-power-exporter: {source: rapl}
         mounts:
@@ -995,6 +1004,7 @@ clusters:
         shared-hf-hub-cache: {path: /it-share/hf-hub-cache}
         aiperf-cache: {path: /it-share/aiperf-cache}
         it-share-data: {path: /it-share/data}
+        compile-cache: {path: /it-share/gharunners2/srt-slurm/compile-cache}
       squash:
         dir: /it-share/gharunners2/srt-slurm/containers
         visibility: shared
@@ -1020,8 +1030,11 @@ clusters:
           # Covers the hook's 60-minute wait for prior-job VRAM to drain.
           timeout-s: 4200
           nodes: all
+        agentic-volume-mounts:
+          aiperf-cache: /aiperf_mmap_cache
         volume-mounts:
           shared-hf-hub-cache: /hf_hub_cache/hub
+        compile-cache: compile-cache
         mounts:
           /dev/kfd: /dev/kfd
           /dev/dri: /dev/dri

@@ -303,7 +303,8 @@ a primary sweep label on the PR:
 
 Keep the command and required run ID on one line. This pins an eligible completed
 `run-sweep.yml` PR run, including failed or cancelled runs with usable results. The
-run may come from any PR; its commit need not be part of this one.
+run may come from any PR; its commit need not be part of this one, though
+`merge_with_reuse` merges only some of these runs (see below).
 
 The legacy `/reuse-sweep-run <run_id>` remains equivalent. Bare `/reuse-sweep-run`
 selects the latest successful eligible run automatically; bare `/use` is rejected.
@@ -340,20 +341,78 @@ that stages the run again and lists any names the app could not map.
 
 `uv run --extra workflows python -m infx.workflows.merge_with_reuse <pr-number>` is the supported merge path for reuse.
 It merges `main`, preserves changelog bytes, fixes an appended `XXX` PR link,
-pushes a synchronization commit, waits for checks, then merges. It also reads staging:
+pushes a synchronization commit, waits for checks, then squash-merges. The sync commit
+records `Sweep-Request: <run_id>/<attempt>`. The reuse gate checks the selection against
+that commit and fails if it differs or is missing, even if someone later restores the
+original `/use`. The helper also checks staging:
 
 - A run whose staging listed unmapped names is refused until a later staging of it
   succeeds. Other staging failures do not stop the merge.
-- Unless the run already staged cleanly, the helper waits for the staging its `/use`
-  starts, up to `STAGING_TIMEOUT_SECONDS` (default 600), and merges if none answers.
+- The helper waits up to `STAGING_TIMEOUT_SECONDS` (default 600) for a success or rejection
+  matching its `/use` comment ID, run and attempt. It checks again just before merging.
+- If that result is unavailable, the latest success or rejection for the same attempt
+  decides. Older comments without attempt metadata remain eligible for this fallback
+  but cannot end the wait early.
 - `--skip-staging-check` skips both.
+
+The squash commit keeps GitHub's default message and ends with three trailers that pin
+the source:
+
+```
+Reuse-Run-Id: <run_id>
+Reuse-Run-Attempt: <run_attempt>
+Reuse-Head-Sha: <PR head SHA>
+```
+
+They name the run and attempt the PR's reuse request selected when its checks passed,
+and the head the PR merged at. Merge Ingest publishes only this pin:
+
+- Reuse comments and write-access changes after the merge have no effect.
+- The run must still be completed at the pinned attempt, and video results are checked
+  again after download. The app ingests LLM and AgentX uploads only through the pinned
+  attempt, which Merge Ingest sends with the run ID.
+- A squash commit without the trailers publishes nothing and fails at "Require sweep reuse".
+
+Recover from these failures with the
+[ingest recovery command](../../.claude/commands/recover-failed-ingest.md).
+
+`merge_with_reuse` refuses fork PRs, pins only a successful `run-sweep.yml` run of the
+PR's own branch, and posts its own `/use`, which replaces any other reuse request.
+Once the reuse request is accepted, squash-merge these PRs by hand with the three
+trailers as the commit body:
+
+- an external (fork) PR;
+- a PR that reuses another PR's run or a failed run with usable results;
+- an ingest-recovery PR, with the copy of this merge in the
+  [ingest recovery command](../../.claude/commands/recover-failed-ingest.md).
+
+Set `PR` and `RUN_ID`, then `RUN_ATTEMPT` and `HEAD_SHA` (full 40-character SHA) to the
+run attempt and PR head you reviewed. Never read the attempt or head from GitHub at
+merge time, or a later rerun or push is merged and pinned unreviewed.
+
+```bash
+: "${PR:?}" "${RUN_ID:?}" "${RUN_ATTEMPT:?}" "${HEAD_SHA:?}" &&
+test "$(gh api "repos/SemiAnalysisAI/InferenceX/actions/runs/$RUN_ID" \
+  --jq '"\(.status) \(.run_attempt)"')" = "completed $RUN_ATTEMPT" &&
+gh pr merge "$PR" --squash --match-head-commit "$HEAD_SHA" --body "Reuse-Run-Id: $RUN_ID
+Reuse-Run-Attempt: $RUN_ATTEMPT
+Reuse-Head-Sha: $HEAD_SHA"
+```
+
+It refuses to merge when a value is unset, the run is not completed at `RUN_ATTEMPT`,
+or the PR head differs from `HEAD_SHA`. Run it as one `&&` chain: an interactive shell
+runs the next line even after a line fails.
+
+`Reuse-Head-Sha` must be the head the PR merges at. No PR commit message can contain
+its own PR head's SHA, so trailers the default squash message copies from the PR's
+commits are refused.
 
 At merge, `merge-ingest.yml` ("Merge Ingest") publishes the reused sweep. It
 runs on pushes to `main` that change `inferencex-e2e/perf-changelog.yaml`. Its
 single `ingest` job first computes the changelog delta with `infx.matrix.plan`.
-For entries with results, it resolves the merge commit's PR, reuse command, and
-source run with `infx.workflows.reuse`, and fails before uploading or dispatching
-anything unless reuse is validly authorized. It then uploads merge-time `changelog-metadata`
+For entries with results, `infx.workflows.reuse` reads the pin from the merged PR's
+squash commit and fails before uploading or dispatching anything unless the pinned
+run validates. It then uploads merge-time `changelog-metadata`
 and sends one `repository_dispatch` to the app repository (`APP_REPO`, below): `ingest-agentic-results`
 (with `database-target: production`) when the delta has agentic entries,
 otherwise `ingest-results`. The payload's `source-run-id` is the reused PR
@@ -415,7 +474,7 @@ configured by these repository variables:
 ## Staged verification publisher
 
 `staged-verdict.yml` accepts a finished Markdown verdict from the Butter worker through
-`workflow_dispatch` on `main`. The sender is restricted to `functionstackx`.
+`workflow_dispatch` on `main`. The sender is restricted to `inferencex-butter-bot` (account ID `371364990`).
 Protect the `butter-perf` environment with a main-only deployment policy.
 The publish step checks both GitHub account ID `256449835` and login
 `butter-robot-infx` before posting with the `AGENT_PAT` repository

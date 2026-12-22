@@ -238,10 +238,8 @@ class DeepEPV2Backend(LegacyBufferLL, EPBackend):
         return f"{wheel}@{self._commit}{self._source_patches}"
 
     def _dispatch_capacity(self, tokens):
-        """Per-call `num_max_tokens_per_rank`: without the host sync DeepEP receives that many
-        rows per rank, so pass the next power of two of the batch, as vLLM does (deepep_v2.py).
-        """
-        return min(self.max_tokens, 1 << max(0, int(tokens) - 1).bit_length())
+        # Capacity one slows DeepEP's combine_reduce_epilogue at hidden 3584 and top-16.
+        return min(self.max_tokens, max(2, 1 << (int(tokens) - 1).bit_length()))
 
     def _normal_create_buffer(self, spec):
         args, world_size = self.args, self.world_size
@@ -362,7 +360,7 @@ class DeepEPV2Backend(LegacyBufferLL, EPBackend):
             "do_cpu_sync": False,
             "do_expand": False,
             "do_handle_copy": self._handle_copy,
-            "receive_capacity": "next-pow2-of-tokens",
+            "receive_capacity": "next-pow2-of-tokens-min-2-buffer-capped",
             "buffer_tokens_per_rank": getattr(self, "max_tokens", None),
             "zero_copy": False,
             "finalize_copy": True,

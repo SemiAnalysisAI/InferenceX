@@ -43,6 +43,9 @@ SOCKET_TIMEOUT_SECONDS = 30.0
 POLL_INTERVAL_SECONDS = 0.1
 # Keeps the poll budget past the default 3600 s attempt timeout.
 MAX_POLLS = 50000
+# A flat frame is never a picture. A calm scene shimmers above the repeat threshold, so a tenth
+# of the transitions repeating is a stall.
+PICTURE_LIMITS = {"max_flat_fraction": 0.0, "max_repeated_fraction": 0.1}
 # trtllm-serve reports "generating" during inference and "postprocessing" while it encodes.
 _ACTIVE_STATUSES = {
     "queued",
@@ -943,6 +946,7 @@ def run_plan(
             "requires_sound": slot["requires_sound"],
             "requires_picture": True,
             "audio_required": plan["model_id"] != WAN22_MODEL_ID,
+            **PICTURE_LIMITS,
         }
         expected["duration_seconds"] = expected["frame_count"] / expected["fps"]
         if encoding:

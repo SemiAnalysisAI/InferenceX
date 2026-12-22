@@ -9,8 +9,8 @@ updates, and 124 frames at 24 fps and 1344×768. A five-second request produces
 124/24 seconds of video. TensorRT-LLM selects the same workload on 1, 2, 4 and 8
 B200 GPUs (Ulysses and parallel VAE decode across all GPUs).
 Wan2.2-T2V-A14B runs vLLM-Omni on 1, 2, 4 and 8
-B200 or B300 GPUs and 2, 4 and 8 H100 or H200 GPUs, and SGLang on 2, 4 and 8
-H200 GPUs and 4 and 8 H100 GPUs (CFG parallel 1 x Ulysses 1 on one GPU, then
+B200 or B300 GPUs and 2, 4 and 8 H100 or H200 GPUs, and SGLang on 1, 2, 4 and 8
+B200 or B300 GPUs, 2, 4 and 8 H200 GPUs, and 4 and 8 H100 GPUs (CFG parallel 1 x Ulysses 1 on one GPU, then
 CFG parallel 2 x Ulysses 1, 2 and 4 on 2, 4 and 8 GPUs) using `wan22-v2.yaml` `release-v1`: the
 same 20 prompts, seeds and warmup, 40 UniPC steps, and 81 silent frames at 16 fps
 and 1280×720.
@@ -79,6 +79,12 @@ sparse attention, a dense attention backend and BF16 weights, beside which only
 float32 may stand. Each job must map to one `visual_gen_denoise` line with the
 plan's shape, seed and sigma points, and with every denoising update completed.
 It reads only records whose `schema_version` is 1.
+
+The vLLM-Omni work attestation fails when the logged quantization is not the row's
+`precision`, or a request's logged steps, guidance, seed, output shape or denoise
+progress is not the plan's. `server.declared_only` lists what the log cannot show, such
+as the caches and a multi-GPU server's attention backend. When the nightly engine
+encodes the clip, only the media check measures its shape.
 
 The launch receipt records the server `env` values after binding. Use `env` only for
 nonsecret settings: credential-like names and launcher-owned workload, device,
@@ -157,6 +163,20 @@ Every job also retains its bound plan and engine identity before startup; failed
 startup bundles retain that declaration and cannot pass qualification.
 Power producer/exporter provenance is copied before the bundle is hashed.
 
+A failed bundle's `serving-smoke.json` and `ci.json` carry `failure`: a `class` and the
+`evidence` line it was read from. The classes are `not-submitted`, `out-of-memory`,
+`infrastructure`, `engine-start-failed`, `engine-start-timeout`, `request-timeout`,
+`request-failed`, `invalid-media` and `unknown`. `_failure` in
+[`srt_bundle.py`](../../video-generation/evaluator/srt_bundle.py) holds the evidence each
+class needs; a failure with none of it is `unknown`.
+
+A video scenario lists the GPU counts it deliberately leaves out under `not-run`, each with a
+`reason` (`exceeds-gpu-memory`, `exceeds-request-time-limit` or `unsupported-by-engine`) and a
+`note`. A listed count cannot also be in `search-space`. The plan copies them to
+`video_not_run`, which the sweep manifest retains, and Merge Ingest copies the merge commit's
+to `not_run` in the publication selection. They are not matrix rows: they schedule nothing
+and change no recipe fingerprint.
+
 The `video-sweep-manifest` artifact retains the complete selected matrix for the
 current attempt and is replaced on rerun; earlier result bundles remain immutable.
 Only full video sweeps upload this reuse marker. PR
@@ -180,6 +200,9 @@ the pinned run against it, so a video row changed after the sweep fails on the P
 `merge_with_reuse` waits for it. A merge with no push after `/use`, and a fork PR, are
 checked only by Merge Ingest. To clear a failure, remove and re-add the primary sweep
 label to sweep the current head, then `/use` the new run.
+
+Merge Ingest also requires the pinned attempt after downloading the bundles, so a bundle
+a re-run uploads after the merge is never published.
 
 After authorized reuse and merge, Merge Ingest uploads `video-publication-selection.json`
 as the `video-publication-selection` artifact. Its version 1 payload records

@@ -463,7 +463,8 @@ engine-specific. Current common mappings are Kimi K3 (`kimi_k3`), MiniMax M3
 `qwen3_coder` in vLLM/SGLang, with `qwen3_xml` for vLLM's XML variant and
 `qwen3` for the corresponding TensorRT-LLM parser. The model recipe and
 installed engine version are authoritative; BFCL does not replace a missing or
-mismatched parser/chat template.
+mismatched parser/chat template. Keep these parsers in the recipe: AgentX
+throughput launches turn them off at bind time, and eval launches keep them.
 
 `bfcl_report.json` is the native report. `results_bfcl.json` is the
 `inferencex-eval-v1` compatibility result consumed by the eval command's artifact
@@ -718,6 +719,7 @@ attempt cannot replace a newer failed retry.
 | `EVAL_TASKS_DIR` | `infx/evals/gsm8k.yaml` | lm-eval task YAML (or task name), relative to `inferencex-e2e/` |
 | `EVAL_MAX_MODEL_LEN` | unset | Explicit lm-eval request budget. Unset means `MAX_MODEL_LEN` capped at the model's native maximum, or 16384 when neither is known |
 | `EVAL_CONC` | Workflow-selected; srt-slurm falls back to the highest benchmark concurrency | Multi-node eval concurrency, passed as `--concurrency`. A space-separated list enables sequential batched evals against one live engine |
+| `EVAL_GPQA_PRIVATE_CACHE` | unset | Set to `1` on GB200 so online GPQA calls download Hub blobs and processed datasets into temporary storage writable by the eval process. GSM8K in the same call shares that storage. Offline calls retain their preloaded caches. The model server keeps its existing checkpoint. |
 | `EVAL_GPQA_TIMEOUT_S` | `7200` | Deadline of the agentic lm-eval call that runs GSM8K and GPQA Diamond |
 | `EVAL_LIMIT` | empty | Limit eval to first N instances (smoke tests). Empty means the full set |
 

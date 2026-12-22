@@ -63,9 +63,11 @@
 
 ## 参考 PSNR
 
-[Video Quality](../.github/workflows/video-quality.yml) 在 Run Sweep 结束后，
-以 Diffusers 参考视频为基准，为每段测量视频计算 PSNR。参考视频按
-[固定依赖与生成命令](reference/README.md)离线生成，与服务延迟测试分开。该任务在
+[Video Quality](../.github/workflows/video-quality.yml) 将本仓库 Run Sweep 和
+[经批准的外部 PR sweep](SUBMITTING.md#reference-quality-psnr) 的测量视频与
+Diffusers 参考视频比较。
+
+参考视频按[固定依赖与生成命令](reference/README.md)离线生成，不计入服务延迟。该任务在
 GitHub 托管的 runner 上运行 main 分支的代码，sweep 的 `h3-results-*` 产物只作为
 数据读取。
 
@@ -105,6 +107,20 @@ workload，因此每个描述文件都会把它列在 `unreadable` 中。在评�
 技术保真度，不代表跨引擎质量，因此 `quality_status` 仍为 `unjudged`。如需为较早
 的运行补算，按其 `run_id` 与 `run_attempt` 手动触发该 workflow。
 
+`score-pairs` 把同一规则用在两个 bundle 之间，而不是与参考视频比较：
+
+```bash
+python -m evaluator.cli score-pairs <artifact-id>=<bundle> <artifact-id>=<bundle> \
+  --run-ids <run> <run> --pairing repeat|precision-twin \
+  --source-revision <git-sha> --output <new-dir>
+```
+
+- `repeat` 配对同一 cell 的两次运行，`precision-twin` 配对同一 cell 的两种精度。
+- 除此之外，集群、引擎、引擎版本、镜像、GPU 数量和服务端布局必须一致，否则每个视频都列为
+  `pairing_mismatch` 并注明不一致的字段。
+- 第一个 bundle 填入每对的 `reference`；它缺少的 cell 中的视频列为 `no_reference`。
+- `repeat` 给出同一配置两次运行之间的 PSNR，`precision-twin` 的分数应对照它来读。
+
 仪表板上的[质量指南](https://inferencex.semianalysis.com/zh/vgx/quality)说明如何用这些分数
 评估有损加速，并按 GPU 展示一次已发布运行中每段视频的 PSNR。
 
@@ -120,3 +136,9 @@ PYTHONPATH=../inferencex-e2e uv run --no-project --python 3.12 \
 [Test Video Harness](../.github/workflows/test-video-harness.yml) 会在相关
 变更上运行这些 CPU 检查。它们不调用模型、调度器或 GPU；sweep 产物才是验收
 证据。
+
+## 提交部署
+
+- [`STANDARD.md`](STANDARD.md)（英文）写明结果计入 VideoGenX v0.1 须满足的规则、
+  BF16 精度规则，以及 `main` 上的代码检查到哪一步。
+- 新增或修改部署的步骤见 [`SUBMITTING.md`](SUBMITTING.md)（英文）。

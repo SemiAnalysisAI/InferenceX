@@ -196,13 +196,25 @@ jobs:
           fi
 
       - name: Slurm cleanup (pre-run)
+        env:
+          INFX_CLEANUP_PHASE: pre
         run: &slurm-cleanup |
           if command -v squeue >/dev/null 2>&1; then
-            for job_name in "${RUNNER_NAME}" "inferencex-${RUNNER_NAME}"; do
-              echo "[Slurm] Cleaning up jobs with name: ${job_name} ..."
-              scancel --name="${job_name}" || true
-              while [ -n "$(squeue --name="${job_name}" --noheader --format='%i')" ]; do
-                squeue --name="${job_name}"
+            : "${RUNNER_NAME:?}"
+            names=("$RUNNER_NAME" "inferencex-$RUNNER_NAME")
+            if [[ "${INFX_CLEANUP_PHASE:?}" == pre ]]; then
+              queued=$(squeue --user="$UID" --noheader --format='%j')
+              while read -r name; do
+                [[ $name =~ ^inferencex-"$RUNNER_NAME"-[0-9]+-[0-9]+$ ]] && names+=("$name")
+              done <<< "$queued"
+            else
+              names+=("inferencex-$RUNNER_NAME-${GITHUB_RUN_ID:?}-${GITHUB_RUN_ATTEMPT:?}")
+            fi
+            for job_name in "${names[@]}"; do
+              echo "[Slurm] Cleaning up jobs named: $job_name ..."
+              scancel --user="$UID" --name="$job_name" || true
+              while [ -n "$(squeue --user="$UID" --name="$job_name" --noheader --format='%i')" ]; do
+                squeue --user="$UID" --name="$job_name"
                 sleep 5
               done
             done
@@ -232,7 +244,9 @@ jobs:
         with:
           ref: ${{ github.workflow_sha }}
           path: .result-tooling
-          sparse-checkout: inferencex-e2e
+          sparse-checkout: |
+            inferencex-e2e
+            .github/actions
           persist-credentials: false
 
       - name: Set up uv
@@ -399,7 +413,7 @@ jobs:
 
       - name: Upload video results
         if: ${{ always() && inputs.scenario-type == 'video-generation' && env.RESULT_FILENAME != '' }}
-        uses: $/.github/actions/upload-artifact-retry
+        uses: ./.result-tooling/.github/actions/upload-artifact-retry # zizmor: ignore[self-repository] loaded from the trusted .result-tooling checkout so Set up job skips the repo download
         with:
           name: ${{ env.VIDEO_ARTIFACT_NAME }}
           path: ${{ env.INFERENCEX_E2E_ROOT }}/h3-results
@@ -407,21 +421,21 @@ jobs:
 
       - name: Upload result
         if: ${{ success() && env.RESULT_FILENAME != '' && !inputs.eval-only && inputs.scenario-type != 'agentic-coding' && inputs.scenario-type != 'video-generation' }}
-        uses: $/.github/actions/upload-artifact-retry
+        uses: ./.result-tooling/.github/actions/upload-artifact-retry # zizmor: ignore[self-repository] loaded from the trusted .result-tooling checkout so Set up job skips the repo download
         with:
           name: bmk_${{ env.RESULT_FILENAME }}
           path: ${{ env.INFERENCEX_E2E_ROOT }}/agg_${{ env.RESULT_FILENAME }}.json
 
       - name: Upload agentic aggregated result
         if: ${{ always() && inputs.scenario-type == 'agentic-coding' }}
-        uses: $/.github/actions/upload-artifact-retry
+        uses: ./.result-tooling/.github/actions/upload-artifact-retry # zizmor: ignore[self-repository] loaded from the trusted .result-tooling checkout so Set up job skips the repo download
         with:
           name: bmk_agentic_${{ env.RESULT_FILENAME }}
           path: ${{ env.INFERENCEX_E2E_ROOT }}/${{ env.RESULT_FILENAME }}.json
 
       - name: Upload agentic raw results
         if: ${{ always() && inputs.scenario-type == 'agentic-coding' }}
-        uses: $/.github/actions/upload-artifact-retry
+        uses: ./.result-tooling/.github/actions/upload-artifact-retry # zizmor: ignore[self-repository] loaded from the trusted .result-tooling checkout so Set up job skips the repo download
         with:
           name: agentic_${{ env.RESULT_FILENAME }}
           path: |
@@ -449,7 +463,7 @@ jobs:
 
       - name: Upload power audit bundle
         if: ${{ always() && !inputs.eval-only }}
-        uses: $/.github/actions/upload-artifact-retry
+        uses: ./.result-tooling/.github/actions/upload-artifact-retry # zizmor: ignore[self-repository] loaded from the trusted .result-tooling checkout so Set up job skips the repo download
         with:
           name: power_audit_${{ env.RESULT_FILENAME }}
           path: |
@@ -479,7 +493,7 @@ jobs:
 
       - name: Upload eval results (if any)
         if: ${{ always() && (env.RUN_EVAL == 'true' || inputs.eval-only) }}
-        uses: $/.github/actions/upload-artifact-retry
+        uses: ./.result-tooling/.github/actions/upload-artifact-retry # zizmor: ignore[self-repository] loaded from the trusted .result-tooling checkout so Set up job skips the repo download
         with:
           name: eval_${{ env.RESULT_FILENAME }}_${{ env.EVAL_FRAMEWORK }}_${{ env.EVAL_SUITE }}_${{ github.run_attempt }}
           path: |
@@ -531,10 +545,13 @@ jobs:
 
       - name: Slurm cleanup (post-run)
         if: always()
+        env:
+          INFX_CLEANUP_PHASE: post
         run: *slurm-cleanup
 
       - name: Launcher cleanup (post-run)
         if: ${{ always() && env.INFERENCEX_LAUNCH_PYTHON != '' }}
         env:
+          INFX_CLEANUP_PHASE: post
           PYTHONPATH: ${{ github.workspace }}/.result-tooling/inferencex-e2e
         run: *launcher-cleanup
