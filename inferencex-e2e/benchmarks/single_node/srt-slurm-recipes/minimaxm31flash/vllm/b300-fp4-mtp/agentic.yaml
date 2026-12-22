@@ -35,6 +35,8 @@ base:
         attention-config: '{"indexer_kv_dtype":"nvfp4","use_prefill_query_quantization":true}'
         disable-hybrid-kv-cache-manager: true
         enable-prefix-caching: true
+        # Measured-memory KV sizing leaves ~7% fewer GPU KV tokens at TP2, raising DRAM reloads and TTFT.
+        no-enable-extensible-kv-cache: true
         gpu-memory-utilization: 0.92
         max-model-len: 1048576
         max-num-batched-tokens: 16384
@@ -81,6 +83,7 @@ override_tp4_c24:
   benchmark:
     env:
       CONC: '24'
+      KV_OFFLOAD_DRAM_SIZE: '1499GB'
 
 zip_override_tp4_dram:
   roles:
@@ -95,6 +98,7 @@ zip_override_tp4_dram:
   benchmark:
     env:
       CONC: ['40', '48', '56']
+      KV_OFFLOAD_DRAM_SIZE: '1499GB'
 
 override_tp4_c32:
   roles:
@@ -124,3 +128,4 @@ zip_override_tp2:
   benchmark:
     env:
       CONC: ['24', '32', '40', '48']
+      KV_OFFLOAD_DRAM_SIZE: '749GB'
